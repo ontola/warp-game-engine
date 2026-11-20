@@ -4240,6 +4240,10 @@ fn full_light(g: FullPixel, s: FullSurface) {
             let sh=skin_hair_direct(base*(1.0-metal),n,surface_n,geo_n,v,l,p,uv,up,ahead,shadow,far_shadow,sun_open,skin,hair,gloss);
             direct=direct*(1.0-skin-hair)+sh;
         }
+        // Skin without its sheen is scalp under a head of hair (assets
+        // warp_skin): the strands over it, finer than any sun map, let
+        // about a third of the sun through.
+        if FEATURE_SKIN_HAIR && (m.flags & 0x40000000u) != 0u { direct*=mix(0.3,1.0,min(gloss,1.0)); }
         // Authored diffuse room return; retain crevice and contact occlusion.
         // z is irradiance in lux, independent of exposure and direct shadow bias.
         ambient += vec3<f32>(1.0,0.97,0.92)*light.fog_sampling.z*ao*contact.x;

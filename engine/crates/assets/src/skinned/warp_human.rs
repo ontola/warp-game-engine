@@ -85,7 +85,7 @@ struct Bone {
 // and brows independently. The jaw follows speech under the same animated head.
 pub(super) struct FaceRig {
     /// Grown hair (warp_hair), empty for the crowd's fitted grooms.
-    pub(super) strands: std::sync::Arc<Vec<[f32; 4]>>,
+    pub(super) strands: std::sync::Arc<Vec<[u32; 4]>>,
     first: usize,
     pub(super) head: usize,
     eyes: [Vec3; 2],
@@ -548,32 +548,26 @@ impl Character {
         let traits = traits.aged(age.unwrap_or_else(|| person.age_years()));
         let mut cut = warp_hair::Cut::new(seed, fair, traits.years());
         let haircut = style.and_then(|s| s.haircut).filter(|_| close_face);
-        if let Some(choice) = haircut {
+        // The crowd's afro, locs and straight cuts are drawn from formulas
+        // round an average head. Up close the same choice grows from this
+        // person's own scalp, with their hairline and their years.
+        let choice = haircut.or(match person.hair_style() {
+            4 if close_face => Some(Haircut::Afro),
+            5 if close_face => Some(Haircut::Locs),
+            6 if close_face => Some(Haircut::Long),
+            _ => None,
+        });
+        if let Some(choice) = choice {
             cut = cut.restyled(choice);
         }
         let waves = haircut == Some(Haircut::Waves);
         let straight = waves.then(|| person.with_hair(render::humans::HairStyle::Straight));
         let person = straight.as_ref().unwrap_or(person);
-        let procedural = waves || (haircut.is_none() && person.hair_style() >= 4);
-        if procedural {
-            // The scalp bake must follow the actual GPU groom, even if
-            // this seed originally drew short or thinning hair.
-            if !waves {
-                cut = cut.restyled(match person.hair_style() {
-                    4 => Haircut::Afro,
-                    5 | 6 => Haircut::Long,
-                    _ => unreachable!(),
-                });
-            }
-            cut.coil = f32::from(!waves && person.hair_style() != 6);
-            cut.full = 1.;
-            cut.recede = 0.;
-            cut.thin = 0.;
-        }
         cut.head_scale = scale.x / scale.y;
         // Coiled hair is dark: light shades of it are rare.
-        let (hair, brows) = if cut.coil > 0.5 { (hair * 0.55, brows * 0.7) } else { (hair, brows) };
-        let groom_hair = if procedural { hair.lerp(Vec3::splat(0.65), cut.grey) } else { hair };
+        let (hair, brows) = if cut.coil > 0.5 || cut.locs { (hair * 0.75, brows * 0.7) } else { (hair, brows) };
+        // Painted hair (a moustache) has the strands' mean colour.
+        let groom_hair = hair.lerp(Vec3::splat(0.65), cut.grey);
         // Brows grey later and less than the head.
         let brows = brows.lerp(Vec3::splat(0.62), 0.6 * cut.grey * cut.grey);
         let anatomy = style.and_then(|s| s.anatomy);
@@ -617,15 +611,13 @@ impl Character {
             let groom = render::humans::Groom {
                 fit: fit.to_cols_array_2d(),
                 weights: anatomy.map_or_else(|| person.head_weights(), |p| p.weights(person.head_weights())),
-                tint: Vec3::from_array(groom_hair.to_array().map(srgb_to_linear)).extend(1.).to_array(),
-                info: [0,0,if waves { 7 } else { person.hair_style() },(person.face_phase()*16777216.) as u32],
+                tint: Vec3::from_array(hair.to_array().map(srgb_to_linear)).extend(1.).to_array(),
+                info: [0,0,3,(person.face_phase()*16777216.) as u32],
             };
             // Hair grown from the seed out of this person's own scalp.
-            let strands = std::sync::Arc::new(if procedural {
-                Vec::new()
-            } else {
-                warp_hair::strands(&body, &indices, eye_midpoint(&body), skull, cut)
-            });
+            let eyes_at = eye_midpoint(&body);
+            let (grown, cords) = warp_hair::strands(&body, &indices, eyes_at, skull, cut);
+            let strands = std::sync::Arc::new(warp_hair::packed(&grown, &cords, eyes_at, skull, &warp_hair::head_triangles(&body, &indices, eyes_at), &cut));
             FaceRig { strands, first, head, eyes, scale, phase: person.face_phase(), caricature, groom, width: cut.width() }
         });
         let street_face = (retargeted && !close_face).then(|| {
@@ -863,7 +855,7 @@ impl Character {
             if let Some(p) = anatomy {
                 name.push_str(&format!("-{:08x}-{:08x}", p.bits() & 0xf00f_ffff, composition.0.to_bits()));
             }
-            if procedural && !waves { name.push_str(&format!("-groom{}", person.hair_style())); }
+            if choice.is_some() && !waves { name.push_str(&format!("-groom{}", person.hair_style())); }
             if let Some(choice) = haircut { name.push_str(&format!("-{choice:?}")); }
             if caricature != 0 { name.push_str(&format!("-caricature{caricature}")); }
             if traits.makeup { name.push_str("-makeup"); }
@@ -1106,7 +1098,7 @@ mod fit_tests {
     use render::humans::Constraints;
 
     #[test]
-    fn shaped_heads_reuse_skinning_and_waves_need_no_strand_buffer() {
+    fn shaped_heads_reuse_skinning_under_grown_hair() {
         let rig = Character::animation_rig_from_bytes(
             include_bytes!("../../../../assets/humans/rig/player-rig.json"),
             include_bytes!("../../../../assets/humans/rig/player.anim.bin")).unwrap();
@@ -1126,9 +1118,9 @@ mod fit_tests {
             vertices += a.vertices.len();
         }
         let face = shaped.face.as_ref().unwrap();
-        assert!(face.strands.is_empty());
-        assert_eq!(face.groom.info[2], 7);
-        eprintln!("waves: {vertices} fitted vertices, {} joints, 0 CPU strands", shaped.joint_count);
+        assert!(!face.strands.is_empty());
+        assert_eq!(face.groom.info[2], 3);
+        eprintln!("waves: {vertices} fitted vertices, {} joints, {} strand points", shaped.joint_count, face.strands.len());
     }
 
     #[test]
@@ -1174,8 +1166,9 @@ mod fit_tests {
                 let fit = |close| rig.warp_human_styled(&person, None, None, false, close, Some(&style)).unwrap();
                 let close = fit(true);
                 let face = close.face.as_ref().unwrap();
-                assert!(face.strands.is_empty());
-                assert_eq!(face.groom.info[2], person.hair_style());
+                // Grown from this scalp, not the crowd's formula.
+                assert!(!face.strands.is_empty());
+                assert_eq!(face.groom.info[2], 3);
                 assert!(!shell(&close));
                 assert!(shell(&fit(false)));
                 let skin = close.surfaces.iter().find(|s| s.material.name == "warp-human-11").unwrap();
