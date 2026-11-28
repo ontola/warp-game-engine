@@ -174,6 +174,11 @@ pub fn build(race: &Race, assets: &SceneAssets, poses: &[CarPose]) -> Result<Bui
         .ok_or("Sideways render needs captured stage scenery")?;
     let mut scene = Scene::default();
     scene.graphics.instance_groups = true;
+    scene.graphics.texture_mip_bias = 1;
+    #[cfg(target_arch = "wasm32")]
+    if app::web::mobile() {
+        scene.graphics.texture_mip_bias = 2;
+    }
 
     // The terrain shader reads five adjacent layers from the first forest material.
     let mut layers = Vec::new();
