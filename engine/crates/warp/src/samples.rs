@@ -1,10 +1,10 @@
 //! Recorded sounds a game names in `samples.lock` (TOML, text only, so it
 //! lives in git and in Atomic): each `[file.ID]` says where the recording
 //! comes from (a dataset row or a URL) and its sha256; each `[[sample]]`
-//! cuts a sound out of a file (`from`, `to`, `db`, `loop`). The files
-//! themselves never go in git: `warp run` (and `warp samples DIR`) fetches
+//! cuts a sound out of a file (`from`, `to`, `db`, `loop`). Remote originals are kept outside git: `warp run` (and `warp samples DIR`) fetches
 //! missing ones into a cache and checks the hash; a packaged game carries
-//! them in its `samples/` folder (`warp samples DIR --bundle`).
+//! them in its `samples/` folder (`warp samples DIR --bundle`). A small pre-edited
+//! recording can instead declare its game-relative `path` for offline and web playback.
 //!
 //! A sample named like a synth patch (`groan`, or variants `groan.1`,
 //! `groan.2` ...) replaces that patch once its file is there, so a game
@@ -48,9 +48,12 @@ pub struct Source {
 
 fn audio_column() -> String { "audio".into() }
 
-#[derive(Deserialize, Debug)]
+#[derive(Clone, Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct File {
+    /// A cooked recording distributed inside the game, relative to its root.
+    #[serde(default)]
+    pub path: Option<PathBuf>,
     #[serde(default)]
     pub source: Option<String>,
     #[serde(default)]
@@ -96,9 +99,14 @@ pub fn read(game: &Path) -> Result<Option<Lock>, String> {
         if !lock.file.contains_key(&s.file) { return Err(format!("{LOCK}: sample {:?} names file {:?}, which is not listed", s.name, s.file)); }
     }
     for (id, f) in &lock.file {
-        if f.url.is_none() && f.source.as_ref().is_none_or(|s| !lock.source.contains_key(s)) { return Err(format!("{LOCK}: file {id:?} needs `url`, or a `source` that is listed")); }
-        if f.url.is_none() && f.row.is_none() { return Err(format!("{LOCK}: file {id:?} needs the dataset `row`")); }
-        if f.sha256.len() != 64 { return Err(format!("{LOCK}: file {id:?}: sha256 is 64 hex digits")); }
+        if let Some(path) = &f.path {
+            if path.as_os_str().is_empty() || path.components().any(|p| !matches!(p, std::path::Component::Normal(_))) {
+                return Err(format!("{LOCK}: file {id:?}: path must stay inside the game folder"));
+            }
+        }
+        if f.path.is_none() && f.url.is_none() && f.source.as_ref().is_none_or(|s| !lock.source.contains_key(s)) { return Err(format!("{LOCK}: file {id:?} needs a game-relative `path`, a `url`, or a listed `source`")); }
+        if f.path.is_none() && f.url.is_none() && f.row.is_none() { return Err(format!("{LOCK}: file {id:?} needs the dataset `row`")); }
+        if f.sha256.len() != 64 || !f.sha256.bytes().all(|b| b.is_ascii_hexdigit()) { return Err(format!("{LOCK}: file {id:?}: sha256 is 64 hex digits")); }
     }
     Ok(Some(lock))
 }
@@ -112,8 +120,23 @@ pub fn cache_dir() -> Option<PathBuf> {
 /// Where a file is: the game's own `samples/` folder, else the cache.
 pub fn find(game: &Path, sha: &str) -> Option<PathBuf> {
     let own = game.join("samples").join(sha);
-    if own.is_file() { return Some(own); }
+    if vfs::is_file(&own) { return Some(own); }
     cache_dir().map(|d| d.join(sha)).filter(|p| p.is_file())
+}
+
+impl File {
+    pub fn find(&self, game: &Path) -> Option<PathBuf> {
+        self.path.as_ref().map(|p| game.join(p)).filter(|p| vfs::is_file(p))
+            .or_else(|| find(game, &self.sha256))
+    }
+
+    pub fn read_clip(&self, path: &Path) -> Result<audio::sfx::Clip, String> {
+        let bytes = vfs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if sha256(&bytes) != self.sha256 {
+            return Err(format!("{}: recording differs from the SHA-256 in samples.lock", path.display()));
+        }
+        audio::sfx::decode_any(&bytes)
+    }
 }
 
 fn sha256(b: &[u8]) -> String {
@@ -138,7 +161,8 @@ fn get(url: &str) -> Result<Vec<u8>, String> {
 
 fn fetch_one(lock: &Lock, f: &File) -> Result<Vec<u8>, String> {
     if let Some(url) = &f.url { return get(url); }
-    let src = &lock.source[f.source.as_deref().unwrap_or_default()];
+    let src = f.source.as_ref().and_then(|key| lock.source.get(key))
+        .ok_or_else(|| format!("packaged recording {:?} is missing", f.path))?;
     let row = f.row.unwrap_or_default();
     let url = format!("{}{}offset={row}&length=1", src.rows, if src.rows.contains('?') { "&" } else { "?" });
     let json: serde_json::Value = serde_json::from_slice(&get(&url)?).map_err(|e| format!("{url}: {e}"))?;
@@ -162,13 +186,13 @@ pub fn fetch(game: &Path, into: Option<&Path>, say: &mut dyn FnMut(String)) -> R
         let target = dir.join(&f.sha256);
         if target.is_file() { continue; }
         if into.is_some() {
-            if let Some(have) = find(game, &f.sha256) {
+            if let Some(have) = f.find(game) {
                 std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
                 std::fs::copy(&have, &target).map_err(|e| format!("{}: {e}", target.display()))?;
                 got += 1;
                 continue;
             }
-        } else if find(game, &f.sha256).is_some() { continue; }
+        } else if f.find(game).is_some() { continue; }
         match fetch_one(&lock, f).and_then(|b| { let h = sha256(&b); if h == f.sha256 { Ok(b) } else { Err(format!("hash {h} is not the listed {}", f.sha256)) } }) {
             Ok(b) => {
                 std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -187,7 +211,7 @@ pub fn fetch(game: &Path, into: Option<&Path>, say: &mut dyn FnMut(String)) -> R
 pub fn fetch_later(game: &Path) {
     let game = game.to_path_buf();
     let Ok(Some(lock)) = read(&game) else { return };
-    if lock.file.values().all(|f| find(&game, &f.sha256).is_some()) { return; }
+    if lock.file.values().all(|f| f.find(&game).is_some()) { return; }
     let work = move || {
         if let Err(e) = fetch(&game, None, &mut |l| eprintln!("{l}")) { eprintln!("{e} (the synth versions play instead)"); }
     };

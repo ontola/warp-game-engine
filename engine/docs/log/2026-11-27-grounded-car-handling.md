@@ -119,6 +119,28 @@ The compact has traction control, so flooring it on grass gives almost no
 wheelspin and so little roost (a fleet test checks it is under a third of
 the same car without traction control).
 
+## Traction control off, clips on Mancave (28 November)
+
+Clips on Mancave (RTX, 1080p) showed the debris emitted but invisible with
+the compact's traction control on: 230 to 940 pieces per run, a few pixels
+each. Renderer changes (motion-blur streaks over 1/120 s, sub-pixel pieces at
+their true coverage) did not change that. With traction control off
+(`vehicles.assists`, Up / D-pad up in Warp Theft Auto) a run throws 4400 to
+6200 pieces and the roost is clearly visible on grass and in handbrake
+slides; thin on gravel at full throttle. The park lawns were asphalt for the
+tyres until `vehicles.grip_areas`.
+
+The car seemed slow without traction control, but the clips gave 1.5 s of
+throttle, not 3. On flat ground (fleet, 60 Hz steps) the compact reaches
+after 3 s: asphalt 51 km/h with traction control, 47 without; gravel 38 and
+36; grass 22 and 21. Grass rolling resistance is now 0.074, the mean of
+Petterson and Gooch's seven ATV tyres on short pasture at 10 km/h, instead
+of the low end of Bosch's field range (0.10). Those are bias-ply tyres at 5
+psi; a car's radial tyre is probably lower.
+
+Grass blades are now 3-7 mm wide (they read as shards at 1080p) and
+debris within 1.5 m of the camera fades out, as it is far out of focus.
+
 ## Open
 
 - Understeer is at the low end of real cars. Roll and force camber are in

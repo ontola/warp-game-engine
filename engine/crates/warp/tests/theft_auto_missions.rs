@@ -90,7 +90,13 @@ fn passenger_walks_to_a_real_car_rides_and_leaves_at_the_stop() {
         car.native=vehicles.spawn(state.story.target,car.yaw)
         car.active=true
     "#);
-    advance(&mut g,Controls::default(),4);
+    advance(&mut g,Controls::default(),1);
+    eval(&mut g,r#"
+        local car=state.fleet.vehicles[1]
+        assert(vector.magnitude(car.pos-car.prevPos)<.1, "replacing the chassis swept the taxi across town")
+        for _,hit in state.population.roadHits do assert(hit.vehicle~=car.index) end
+    "#);
+    advance(&mut g,Controls::default(),3);
     eval(&mut g,"assert(state.story.step==4 and not state.storyCast.people.mara.rideId)");
     advance(&mut g,Controls::default(),1250);
     eval(&mut g,r#"assert(state.story.status=="complete" and state.storyCast:arrived("mara"))"#);

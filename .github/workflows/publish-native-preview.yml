@@ -1,0 +1,69 @@
+name: Upload tested native preview
+on:
+  workflow_call:
+    inputs:
+      game:
+        type: string
+        required: true
+      entrypoint:
+        type: string
+        required: true
+      sync-store:
+        type: boolean
+        default: false
+    secrets:
+      GAMENIGHT_API_TOKEN:
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    environment: gamenight
+    concurrency:
+      group: gamenight-publish-${{ inputs.game }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.game }}-windows
+          path: package
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - if: inputs.sync-store
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          sparse-checkout: |
+            /games/${{ inputs.game }}/gamenight.json
+            /games/${{ inputs.game }}/assets/gamenight/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+          path: source
+      - uses: actions/checkout@v4
+        with:
+          repository: ontola/splitscreen-club
+          ref: 3dcb76d6dc4258cc1dce63e761833deda59afba2
+          sparse-checkout: /scripts/gamenight-publish.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+          path: publisher
+      - name: Upload the verified Windows build to the preview channel
+        env:
+          GAMENIGHT_API_TOKEN: ${{ secrets.GAMENIGHT_API_TOKEN }}
+          GAME_ID: ${{ inputs.game }}
+          ENTRYPOINT: ${{ inputs.entrypoint }}
+          VERSION: ci-${{ github.event.workflow_run.head_sha }}-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+        run: |
+          python3 publisher/scripts/gamenight-publish.py --server https://splitscreen.club push \
+            --game "$GAME_ID" --file "package/$GAME_ID-windows.zip" --platform windows \
+            --entrypoint "$ENTRYPOINT" --version "$VERSION" --channel preview
+      - if: inputs.sync-store
+        name: Sync store description and artwork
+        working-directory: source/games/${{ inputs.game }}
+        env:
+          GAMENIGHT_API_TOKEN: ${{ secrets.GAMENIGHT_API_TOKEN }}
+        run: python3 "$GITHUB_WORKSPACE/publisher/scripts/gamenight-publish.py" --server https://splitscreen.club store

@@ -503,7 +503,9 @@ impl Car {
         self.engine_omega = self.engine_omega.max(300.0 / RPM);
 
         let centre_open = self.handbrake > 0.1;
-        let shares: [f64; 4] = if centre_open {
+        // Opening an AWD centre coupling can leave its front axle driving.
+        // A pure rear-drive car has no front driveshaft to transfer torque to.
+        let shares: [f64; 4] = if centre_open && spec.drive[0] > 0.0 {
             [0.5, 0.5, 0.0, 0.0]
         } else {
             [spec.drive[0] * 0.5, spec.drive[0] * 0.5, spec.drive[1] * 0.5, spec.drive[1] * 0.5]
@@ -850,6 +852,21 @@ mod tests {
         assert_eq!(car.road_telemetry(), RoadTelemetry {
             load: -0.25, slip: 10., contact: 0.5, loose: 0.5, soft: 0.5,
         });
+    }
+
+    #[test]
+    fn rear_drive_handbrake_keeps_the_front_wheels_undriven() {
+        let mut spec = CarSpec::compact();
+        spec.drive = [0., 1.];
+        let mut world = PhysicsWorld::default();
+        let body = super::super::add_car(&mut world, &spec, Pose3::IDENTITY, false);
+        let mut car = Car::new(spec, body);
+        car.throttle = 1.;
+        car.handbrake = 0.2;
+        car.engine_omega = 4200. / RPM;
+        car.drivetrain(1. / 480., &Surfaces::default());
+        assert_eq!((car.wheels[0].omega, car.wheels[1].omega), (0., 0.));
+        assert!(car.wheels[2].omega > 0.);
     }
 
     fn loaded_wheel() -> Wheel {

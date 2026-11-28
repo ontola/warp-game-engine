@@ -416,10 +416,19 @@ async fn poll() -> Result<(), String> {
             token
         }
     };
+    // Leaving the page (Back, a closed tab) closes the room after a short
+    // grace, so the phones in it are let go (Joep 2026-11-28); a sleeping
+    // tablet only stops polling, and the room goes after 2 minutes.
+    app::web::farewell(Some(app::web::Farewell {
+        url: format!("{origin}/v1/lobbies/close"),
+        headers: vec![("authorization".into(), format!("Bearer {token}"))],
+        json: None,
+    }));
     let body = with(|h| { drop_unclaimed(h); keep_seats(h); snapshot(h) }).to_string();
     let (status, reply) = app::web::request("POST", &format!("{origin}/v1/lobbies/poll"), &[("authorization", &format!("Bearer {token}"))], Some(&body)).await?;
     if status == 401 {
         // The cloud forgot the room (a restart, or it expired): register again.
+        app::web::farewell(None);
         with(|h| { h.cloud.token = None; h.cloud.refresh = true; });
         return Ok(());
     }

@@ -45,6 +45,7 @@ pub struct WheelEffects {
     marks: Vec<Stamp>,
     contacts: Vec<wheel_fx::Contact>,
     reset_pending: bool,
+    presented_time: f64,
     emitted: [u64; 8],
     by_surface: [u64; 8],
     marks_created: u64,
@@ -67,7 +68,7 @@ impl WheelEffects {
         Self { enabled, seed, last: None, previous: [None; CARS],
             particles: wheel_fx::Emitter::new(seed), tracks: track_marks::Emitter::new(),
             births: Vec::with_capacity(BIRTH_CAPACITY), marks: Vec::new(), contacts: Vec::with_capacity(WHEELS),
-            reset_pending: true, emitted: [0; 8], by_surface: [0; 8], marks_created: 0,
+            reset_pending: true, presented_time: 0.0, emitted: [0; 8], by_surface: [0; 8], marks_created: 0,
             births_expired: 0, births_dropped: 0, marks_dropped: 0, stale_contacts: 0,
             discontinuities: 0, ignored_cars: 0, births_uploaded: 0, marks_uploaded: 0, track_stats: None }
     }
@@ -126,7 +127,7 @@ impl WheelEffects {
         if !continuous {
             self.particles.reset(hash(self.seed ^ (tick.round as u64).rotate_left(17)));
             self.tracks.reset(); self.births.clear(); self.marks.clear(); self.contacts.clear();
-            self.previous = [None; CARS]; self.reset_pending = true;
+            self.previous = [None; CARS]; self.reset_pending = true; self.presented_time = 0.0;
         }
         self.last = Some(tick);
         self.expire_births();
@@ -183,9 +184,20 @@ impl WheelEffects {
     pub fn clear_uploads(&mut self) { self.births.clear(); self.marks.clear(); }
     pub fn take_reset(&mut self) -> bool { std::mem::take(&mut self.reset_pending) }
 
+    fn presentation_time(&mut self, alpha: f64) -> f64 {
+        let tick = self.last.map_or(0, |t| t.frame);
+        if tick > 0 {
+            let interpolated = (tick.saturating_sub(1) as f64 + alpha.clamp(0.0, 1.0)) / HZ;
+            // A pause or focus change resets the frame accumulator. Hold the last
+            // displayed sample until the next tick instead of rewinding the pool.
+            self.presented_time = self.presented_time.max(interpolated);
+        }
+        self.presented_time
+    }
+
     /// Upload once for all views. Acknowledged chunks are removed only after
     /// success, so retrying a later error never duplicates particle births.
-    pub fn upload(&mut self, gpu: &render::Gpu, renderer: &mut render::Renderer) -> Result<(), String> {
+    pub fn upload(&mut self, gpu: &render::Gpu, renderer: &mut render::Renderer, alpha: f64) -> Result<(), String> {
         if self.reset_pending {
             renderer.reset_wheel_particles(); renderer.clear_tracks(gpu);
             self.reset_pending = false;
@@ -196,8 +208,11 @@ impl WheelEffects {
             self.track_stats = Some(renderer.update_tracks(gpu, &self.marks[..count])?);
             self.marks.drain(..count); self.marks_uploaded += count as u64;
         }
-        renderer.update_wheel_particles(gpu, self.simulation_time(), &self.births)?;
-        self.births_uploaded += self.births.len() as u64; self.births.clear();
+        let time = self.presentation_time(alpha);
+        let due = self.births.partition_point(|b| b.birth_time <= time);
+        renderer.update_wheel_particles(gpu, time, &self.births[..due])?;
+        self.births_uploaded += due as u64;
+        self.births.drain(..due);
         Ok(())
     }
 
@@ -261,6 +276,19 @@ mod tests {
         assert!(before["marks_queued"].as_u64().unwrap()>0);
     }
     #[test]
+    fn presentation_clock_interpolates_without_rewinding_or_showing_future_births() {
+        let mut fx=WheelEffects::with_enabled(5,true);
+        for t in 0..30 { fx.observe(tick(t),&inputs(t,1),0.0); }
+        let midpoint=fx.presentation_time(0.5);
+        assert!((midpoint-28.5/HZ).abs()<1e-9);
+        assert!(fx.births.last().is_some_and(|b| b.birth_time>midpoint));
+        assert_eq!(fx.presentation_time(0.0),midpoint);
+        assert_eq!(fx.presentation_time(1.0),29.0/HZ);
+        fx.observe(Tick {round:2,..tick(1)},&inputs(1,1),0.0);
+        assert_eq!(fx.presentation_time(0.0),0.0);
+    }
+
+    #[test]
     fn recovery_stale_contacts_and_stage_cuts_never_bridge() {
         let mut fx=WheelEffects::with_enabled(9,true);
         for t in 0..30 {fx.observe(tick(t),&inputs(t,1),0.0);}
@@ -295,7 +323,17 @@ mod tests {
     #[test]
     fn bounded_offline_queue_records_drops_and_expiry() {
         let mut fx=WheelEffects::with_enabled(1,true);
-        for t in 0..2300 {fx.observe(tick(t),&inputs(t,4),0.0);}
+        // All sixteen tyres spinning on loose gravel must still exercise ring overflow.
+        for t in 0..2300 {
+            let mut cars=inputs(t,4);
+            for car in &mut cars {
+                for wheel in &mut car.contacts {
+                    wheel.tread_speed=wheel.forward_speed+30.0;
+                    wheel.load=4500.0;
+                }
+            }
+            fx.observe(tick(t),&cars,0.0);
+        }
         assert_eq!(fx.marks.len(),MARK_CAPACITY);assert!(fx.marks_dropped>0&&fx.births_dropped>0);assert!(fx.births.len()<=BIRTH_CAPACITY);
         // One car alone no longer fills the queue, so old births age out.
         for t in 2300..2700 {fx.observe(tick(t),&inputs(t,1),0.0);}

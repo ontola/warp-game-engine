@@ -2,6 +2,7 @@
 local city = require("world")
 local cape = require("west-cape")
 local weapons = require("weapon_catalog")
+local cars = require("vehicle_catalog")
 local schema = {}
 local v = vector.create
 local function plain(t) return type(t)=="table" and getmetatable(t)==nil end
@@ -72,6 +73,7 @@ local function value(t,kind)
 		if not list(t,63,true) then return nil end
 		for _,note in t do if not text(note,140) then return nil end end
 		return t
+	elseif kind=="model" then return if type(t)=="string" and cars.models[t] then t else nil
 	elseif kind=="paint" then return if t=="ochre" or t=="teal" or t=="pearl" or t=="vermilion" then t else nil
 	elseif kind=="seat" then return if t=="driver" or t=="passenger" then t else nil
 	elseif kind=="speed" then return if number(t,.2,22) then t else nil
@@ -113,7 +115,7 @@ end
 
 local actors={
 	person={kind="key",key="key",name="name?",pos="pos",yaw="angle?",look="look?"},
-	car={kind="key",key="key",name="name?",pos="pos",yaw="angle?",paint="paint?",assists="bool?"},
+	car={kind="key",key="key",name="name?",pos="pos",yaw="angle?",paint="paint?",model="model?",assists="bool?"},
 }
 local actions={
 	walk={person="key",points="points",speed="speed?",wait="bool?"},

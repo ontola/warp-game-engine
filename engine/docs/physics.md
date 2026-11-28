@@ -33,6 +33,11 @@ velocity and drivetrain. Two empty lists remove the region. To place an existing
 car on the adjusted ground, call `vehicles.relocate(id, feet, yaw?)`. Omitting
 yaw preserves the car's rotation.
 
+`vehicles.impulse_at(id, impulse, point)` applies a world-space impulse in
+newton-seconds at a world-space contact point in metres. An off-centre hit
+also turns the chassis. A nonzero impulse wakes a parked car. The call returns
+false for a missing car.
+
 ```lua
 local car = vehicles.spawn(vector.create(10, 0, 5), 0) -- ground point and yaw
 vehicles.drive(car, { throttle = 1, steer = .2 })      -- positive steers right
@@ -41,11 +46,15 @@ local pose = vehicles.get(car)
 world.set(chassis, { pos = pose.pos, rot = pose.rot })
 ```
 
+After `vehicles.reset`, a Luau game can register named handling profiles with `vehicles.profile(name, fields)`. Fields override the stock compact's `CarSpec`, using the same names and units as Sideways' [rally cars](../../games/sideways/data/cars.luau). Array fields such as torque curves and gear ratios replace the whole array. Pass the name as the third argument to `vehicles.spawn(feet, yaw, name)`. A spawn without a profile uses the compact. Replacing a profile affects subsequent spawns. Resetting the fleet clears the registered profiles.
+
 `vehicles.drive` accepts throttle, brake and handbrake in 0–1, plus steer in
 −1–1. Passing nil parks the car when it comes to rest. `step` accepts simulation
 seconds in 0–1 and accumulates them into 120 Hz steps. `get` returns the
 axle-height origin, YXZ Euler rotation in Warp’s usual (pitch, yaw, roll) vector,
 signed forward speed, gear, RPM, engine torque in Nm and ignition cut.
+`previous_pos` and `previous_rot` are the axle pose at the start of the latest
+step. Spawning or relocating a car restarts its swept path at the destination.
 The road telemetry includes signed engine torque divided by peak torque
 (`load`), summed sliding speed at the contacting wheels in m/s (`slip`),
 the fraction of tyres touching ground (`contact`), and the shares of
@@ -77,17 +86,19 @@ stones and dust on gravel, blades and roots on grass, clods on dirt and mud,
 grain sprays on sand, tyre smoke on asphalt, spray in water. The amount
 follows the slip speed times the load (material the tread scrubs loose),
 plus a little flicked by a fast rolling tread. Under wheelspin material
-leaves the tread 5 to 45 degrees behind the contact at a share of the tread
-speed (a roost); a locked wheel ploughs material ahead; a sliding tyre
-bulldozes it sideways. `Fleet` runs it after every fixed step for up to four
-cars that are off asphalt or sliding, and Warp uploads the births to the
-renderer each frame, so every game with `vehicles` gets it. A car with
+leaves the tread at a share of its speed. Gravel chips release 2–15 degrees
+behind contact, skim the road in a short arc driven by slip and disappear as
+they land. Dry gravel dust spreads low behind the wheel. Other loose surfaces
+can throw material up to 45 degrees behind contact. A locked wheel ploughs
+material ahead and a sliding tyre pushes it sideways. `Fleet` runs it after
+every fixed step for up to four cars that are off asphalt or sliding, and Warp
+uploads the births to the renderer each frame, so every game with `vehicles` gets it. A car with
 traction control throws little when launched on grass, because its wheels
 hardly spin; sliding or a car without it (the Sideways rally cars) roosts.
-The renderer draws each fast piece as the streak it sweeps over a 1/120 s
-exposure, with its opacity spread over the streak, and a piece smaller than
-a pixel at 0.7 px with the coverage it really has, so distant gravel dims
-instead of vanishing. Flat colliders such as park lawns take their surface
+The renderer filters subpixel chips toward a 0.55 px radius, dimming them
+in proportion to their original area. Each view limits the projected
+1/120 s shutter streak to 0.75–2 px. Sideways samples their flight between
+the previous and current physics ticks. Flat colliders such as park lawns take their surface
 from `vehicles.grip_areas` (see the Warp CLI guide). Check the look with
 `cargo run --release -p render --example wheel_spray_probe -- --out DIR`.
 
@@ -205,7 +216,6 @@ that tumble, ragdolls and gibs. Its deterministic gameplay stays on
 
 - A collision layer for simple games beyond boxes: no meshes or
   heightfields in `kern::collide`.
-- A general vehicle API; Sideways' car model lives in the game.
 - Measured anatomical profiles, coupled swing/twist envelopes and skin-aware dismemberment for humanoid rigs.
 
 

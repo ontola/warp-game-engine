@@ -112,6 +112,7 @@ parser.add_argument('--package', default='app', help='crate of the example (defa
 parser.add_argument('--example', default='terrain_fly', help='example to build (default terrain_fly)')
 parser.add_argument('--glb', action='append', default=[], help='a GLB to copy into assets/, with its NAME.light.bin when present (house_view)')
 parser.add_argument('--warp', action='store_true', help='build the Game Room with Luau games (lobbies/game-room/examples/browser/main.rs)')
+parser.add_argument('--sideways', action='store_true', help='build the standalone Sideways rally game in build/sideways-web')
 parser.add_argument('--bare', action='store_true', help='with --warp: the games without the room (examples/warp_web.rs)')
 parser.add_argument('--games', default=','.join(WARP_GAMES), help='games/ folders to serve with --warp (comma separated)')
 parser.add_argument('--luau-only', action='store_true', help='only include the selected Luau games on the browser shelf')
@@ -121,6 +122,11 @@ parser.add_argument('--production-shelf', nargs=2, type=Path, metavar=('BALLKICK
                     help='build the full /play/ Game Room shelf, including build/web exports from these two source checkouts')
 parser.add_argument('--assets-only', metavar='DIR', help="with --warp: only the room's files and the games (no wasm, no page) into DIR: the Android host's bundle (build-android-host.py)")
 args = parser.parse_args()
+custom_shelf = bool(args.web_game or args.luau_only or args.games != ','.join(WARP_GAMES))
+if args.sideways:
+    if args.warp or args.production_shelf or args.assets_only or args.bare or custom_shelf:
+        parser.error('--sideways builds a standalone game; use --warp for the Game Room')
+    OUT = ROOT / 'build/sideways-web'
 if args.production_shelf:
     if args.bare or args.assets_only or args.luau_only or args.games != ','.join(WARP_GAMES):
         parser.error('--production-shelf builds the full browser lobby; use --web-game for a custom shelf')
@@ -292,7 +298,7 @@ def copy_games(names):
         lo, hi = meta['players']['min'], meta['players']['max']
         library.append({'id': game_id, 'folder': game_id, 'title': meta['title'], 'tagline': meta.get('tagline', ''),
                         'players': f'{lo}-{hi}' if lo != hi else str(lo), 'min_players': lo, 'max_players': hi,
-                        'has_cover': bool(cover), 'bots': 0, 'web_entry': relative, 'keyboard': meta['players'].get('keyboard') is True, 'mouse': meta['players'].get('mouse') is True, 'shared_keyboard': meta['players'].get('shared_keyboard', 1)})
+                        'has_cover': bool(cover), 'beta': meta.get('beta') is True, 'bots': 0, 'web_entry': relative, 'keyboard': meta['players'].get('keyboard') is True, 'mouse': meta['players'].get('mouse') is True, 'shared_keyboard': meta['players'].get('shared_keyboard', 1)})
         names.append(game_id)
     if args.production_shelf:
         extra = [g for g in library if g.get('web_entry') and g['id'] in ('ballkickers', 'frog-fighter')]
@@ -334,11 +340,26 @@ if not args.no_build:
     if found != version:
         sys.exit(f'wasm-bindgen {version} is needed (found {found}): cargo install wasm-bindgen-cli --version {version} --locked')
     env = dict(os.environ, RUSTFLAGS='--cfg getrandom_backend="wasm_js"')
-    if args.warp:
+    target_dir = ROOT / env.get('CARGO_TARGET_DIR', 'target')
+    if args.warp or args.sideways:
         luau_env(env)
+    include_sideways = args.warp and not args.bare and (args.production_shelf or not custom_shelf)
+    if args.sideways or include_sideways:
+        dest = OUT if args.sideways else OUT / 'sideways'
+        subprocess.run(['cargo', 'build', '--locked', '--release', '--lib', '--target', 'wasm32-unknown-unknown', '-p', 'sideways-web'],
+                       cwd=ROOT, env=env, check=True)
+        wasm = target_dir / 'wasm32-unknown-unknown/release/sideways_web.wasm'
+        subprocess.run([sys.executable, str(ROOT / 'games/sideways/tools/build_web.py'), '--out', str(dest)], cwd=ROOT, check=True)
+        subprocess.run([bindgen, '--target', 'web', '--no-typescript', '--out-dir', str(dest / 'pkg'), str(wasm)], check=True)
+        if include_sideways:
+            args.web_game.append((ROOT / 'games/sideways/gamenight.json', 'sideways/index.html',
+                                  ROOT / 'games/sideways/assets/gamenight/cover.png'))
+        print(f'Sideways browser build: {dest}', flush=True)
+
+if not args.no_build and not args.sideways:
     subprocess.run(['cargo', 'build', '--release', '--target', 'wasm32-unknown-unknown', '-p', args.package, '--example', args.example], cwd=ROOT, env=env, check=True)
     OUT.mkdir(parents=True, exist_ok=True)
-    wasm = ROOT / f'target/wasm32-unknown-unknown/release/examples/{args.example}.wasm'
+    wasm = target_dir / f'wasm32-unknown-unknown/release/examples/{args.example}.wasm'
     subprocess.run([bindgen, '--target', 'web', '--no-typescript', '--out-dir', str(OUT / 'pkg'), str(wasm)], check=True)
     # The Game Room's page is Splitscreen Club's own (branded loading screen,
     # the log and game buttons only with ?debug); the others are the engine's.
@@ -364,7 +385,7 @@ if not args.no_build:
         page = page.replace('src="web-catalog.js"', f'src="web-catalog.js?v={version}"')
         page = page.replace('src="error-report.js"', f'src="error-report.js?v={version}"')
         page = page.replace('src="gamedev.js"', f'src="gamedev.js?v={version}"')
-        if not args.production_shelf and (args.web_game or args.luau_only or args.games != ','.join(WARP_GAMES)):
+        if not args.production_shelf and custom_shelf:
             page = page.replace('<html lang="en"', '<html lang="en" data-custom-shelf', 1)
     (OUT / 'version.json').write_text(json.dumps({'version': version}))
     (OUT / 'index.html').write_text(page)
@@ -422,7 +443,7 @@ if args.serve:
             self.send_header('Cache-Control', 'no-cache')
             super().end_headers()
     server = ThreadingHTTPServer(('127.0.0.1', args.port), partial(Handler, directory=str(OUT)))
-    print(f'Open http://localhost:{args.port} in Chrome (or ?style=alpine, ?trees=0)', flush=True)
+    print(f'Open http://localhost:{args.port}/', flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

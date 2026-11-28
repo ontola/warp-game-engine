@@ -1,13 +1,14 @@
 {
   "$schema": "https://raw.githubusercontent.com/ontola/gamepad-party/main/catalog/schema.json",
   "id": "sideways",
-  "title": "Sideways",
+  "title": "Sideways (Beta)",
   "tagline": "Gravel rally through Finnish pine forest, everyone on the stage at once, split screen.",
   "developer": "Joep Meindertsma",
   "players": {
     "min": 1,
     "max": 4,
-    "best": 2
+    "best": 2,
+    "keyboard": true
   },
   "match_minutes": 4,
   "price": "free",
@@ -20,5 +21,6 @@
     "level": "integrated",
     "protocol": 1
   },
-  "links": {}
+  "links": {},
+  "beta": true
 }

@@ -279,6 +279,44 @@ pub async fn request(method: &str, url: &str, headers: &[(&str, &str)], json: Op
     Ok((response.status(), js_sys::Uint8Array::new(&buffer).to_vec()))
 }
 
+/// A POST the host sends as it goes away: its URL, headers and JSON body.
+#[derive(Clone, Debug, Default)]
+pub struct Farewell { pub url: String, pub headers: Vec<(String, String)>, pub json: Option<String> }
+
+thread_local! { static FAREWELL: RefCell<Option<Farewell>> = const { RefCell::new(None) }; }
+
+/// Send `f` when the page goes away (`pagehide`: a navigation away, Back,
+/// a closed tab or a reload), as a `keepalive` fetch that outlives the page;
+/// None sends nothing. On Android: as the host stops. Hiding the page (a
+/// sleeping tablet, another app) sends nothing.
+pub fn farewell(f: Option<Farewell>) {
+    FAREWELL.with(|slot| *slot.borrow_mut() = f);
+    static ARMED: std::sync::Once = std::sync::Once::new();
+    ARMED.call_once(|| {
+        let Some(window) = web_sys::window() else { return };
+        let send = wasm_bindgen::closure::Closure::<dyn FnMut()>::new(|| {
+            let Some(f) = FAREWELL.with(|slot| slot.borrow().clone()) else { return };
+            let Some(window) = web_sys::window() else { return };
+            let init = web_sys::RequestInit::new();
+            init.set_method("POST");
+            // web-sys has no setter for it here: the plain property.
+            let _ = js_sys::Reflect::set(&init, &"keepalive".into(), &true.into());
+            init.set_credentials(web_sys::RequestCredentials::Omit);
+            let Ok(h) = web_sys::Headers::new() else { return };
+            for (k, v) in &f.headers { let _ = h.set(k, v); }
+            if let Some(body) = &f.json {
+                let _ = h.set("content-type", "application/json");
+                init.set_body(&wasm_bindgen::JsValue::from_str(body));
+            }
+            init.set_headers(&h);
+            if let Ok(request) = web_sys::Request::new_with_str_and_init(&f.url, &init) { let _ = window.fetch_with_request(&request); }
+            log(&format!("left the page: {}", f.url));
+        });
+        let _ = window.add_event_listener_with_callback("pagehide", send.as_ref().unchecked_ref());
+        send.forget();
+    });
+}
+
 /// The page's `localStorage` value for `key` (None when unset or blocked).
 pub fn stored(key: &str) -> Option<String> {
     web_sys::window()?.local_storage().ok()??.get_item(key).ok()?

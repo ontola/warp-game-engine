@@ -1,4 +1,4 @@
-//! Check the shipped tailpipe against the raw four-cylinder synth at the same load.
+//! Exercise the shipped vehicle patches with repeatable driving inputs.
 use audio::{analysis, synth};
 use std::sync::Arc;
 
@@ -75,6 +75,37 @@ fn authored_muffler_geometry_survives_patch_serialization_and_edits() {
 }
 
 #[test]
+fn street_engines_keep_distinct_tones_at_the_same_rpm_and_load() {
+    let family = synth::lua::load("motor", MOTOR).unwrap();
+    let mut spectra = Vec::new();
+    for name in ["motor", "motor_sport", "motor_wagon"] {
+        let patch = family.iter().find(|p| p.name == name).unwrap().compile().unwrap();
+        assert!(patch.looping);
+        // Same seed, RPM and load, with the tyres silent.
+        let params = [("rpm", 3000.), ("throttle", 0.8), ("load", 0.8)];
+        let samples = patch.voice(&params, 41, RATE as f32).render_all(1.);
+        let steady = &samples[RATE / 2..];
+        assert!(steady.iter().all(|s| s.is_finite()) && analysis::rms(steady) > 0.01);
+
+        // Normalize the tonal band so gain differences alone cannot pass.
+        let bins = WINDOW * 2;
+        let spectrum = analysis::spectrum(steady, bins);
+        let mut tones = spectrum[35 * bins / RATE..750 * bins / RATE].to_vec();
+        let norm = tones.iter().map(|x| x * x).sum::<f32>().sqrt();
+        for bin in &mut tones {
+            *bin /= norm;
+        }
+        spectra.push(tones);
+    }
+    for (i, a) in spectra.iter().enumerate() {
+        for b in &spectra[..i] {
+            let similarity = a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>();
+            assert!(similarity < 0.90, "vehicle engine spectra overlap by {similarity:.3}");
+        }
+    }
+}
+
+#[test]
 fn street_muffler_preserves_engine_body_and_attenuates_hiss() {
     for (rpm, throttle, load) in [(900.0, 0.0, 0.08), (4200.0, 0.9, 0.8), (3200.0, 0.0, -0.4)] {
         let (raw_body, raw_hiss) = exhaust_bands(RAW, rpm, throttle, load);
@@ -113,4 +144,43 @@ fn occupied_gunner_cockpit_softens_rotor_treble_and_keeps_the_blade_beat() {
     let (inside_low, inside_high) = bands(1.0);
     assert!(high > 0. && inside_low > 0.35 * low);
     assert!(inside_high / inside_low < 0.12 * high / low);
+}
+
+#[test]
+fn packaged_street_recordings_play_spatially_and_the_pistol_keeps_its_synth_fallback() {
+    use std::path::Path;
+    use warp::sounds::{Bank, SoundOut};
+
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto");
+    let mut fallback = Bank::new(Some(dir.join("sounds")));
+    fallback.scan();
+    assert!(!fallback.is_sampled("arcade_pistol"));
+    assert_eq!(fallback.find("arcade_pistol").unwrap().name, "arcade_pistol");
+
+    let mut bank = Bank::new(None).with_samples(&dir);
+    let messages = bank.scan();
+    for (group, count) in [("panic_cry", 3), ("arcade_pistol", 2), ("rifle_report", 2), ("shotgun_report", 1)] {
+        assert_eq!(bank.sampled.get(group).map(Vec::len), Some(count), "{messages:?}");
+        if count > 1 {
+            assert_ne!(bank.find(group).unwrap().name, bank.find(group).unwrap().name);
+        }
+    }
+    let clip = bank.find("arcade_pistol.1").unwrap();
+    let near_or_far = |distance| {
+        let (sender, mut mix) = synth::mixer(synth::Layout::stereo(), 4, RATE as f32);
+        let mut out = SoundOut::new(Bank::new(None), Some(sender));
+        out.bank.sampled.insert("arcade_pistol".into(), vec![clip.clone()]);
+        // One player is a block away. The other hears the shot on their right.
+        out.ears(vec![
+            synth::Ear { pos: [-120., 0., 0.], forward: [0., 0., 1.], right: [1., 0., 0.] },
+            synth::Ear { pos: [0.; 3], forward: [0., 0., 1.], right: [1., 0., 0.] },
+        ]);
+        out.play("arcade_pistol", &[], Some([distance, 0., 0.]), -7., 1., 1).unwrap();
+        let s = mix.render_seconds(1.);
+        let channel = |i: usize| analysis::rms(&s.iter().skip(i).step_by(2).copied().collect::<Vec<_>>());
+        (channel(0), channel(1))
+    };
+    let (left, near) = near_or_far(2.);
+    let (_, far) = near_or_far(40.);
+    assert!(near > 0.004 && near > left * 1.2 && near > far * 2., "{left}, {near}, {far}");
 }

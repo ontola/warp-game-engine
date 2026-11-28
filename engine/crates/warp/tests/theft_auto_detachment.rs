@@ -75,7 +75,7 @@ fn parts_fixture(name: &str) -> (LuaGame, std::path::PathBuf) {
         let entry = entry.unwrap();
         fs::copy(entry.path(), assets.join(entry.file_name())).unwrap();
     }
-    for name in ["detachment.module.luau", "vehicles.module.luau", "charred.module.luau"] {
+    for name in ["detachment.module.luau", "vehicles.module.luau", "charred.module.luau", "coachwork_data.module.luau", "vehicle_catalog.module.luau"] {
         fs::copy(city_dir().join(name), dir.join(name)).unwrap();
     }
     fs::write(
@@ -107,6 +107,20 @@ fn parts_fixture(name: &str) -> (LuaGame, std::path::PathBuf) {
                 return loose.explode(car)
             end,
             scorch=function(i) charred.apply(state.fleet.vehicles[i]) end,
+            coachworkCar=function(id,index)
+                vehicles.profile(id,{})
+                local car=models.car(v(0,0,44+index*4),0,index,"ochre",id)
+                state.fleet.vehicles[index]=car
+            end,
+            sideOpening=function(i,height,localZ)
+                local car=state.fleet.vehicles[i]
+                local hip=models.seat(car,-1)
+                local target=v(hip.x,car.pos.y+.33+height,if localZ then car.pos.z+localZ else hip.z)
+                local origin=target-v(3,0,0)
+                local found,entry=models.raycast({car},origin,v(1,0,0),3)
+                -- The native dent query already omits a detached door.
+                return not found or models.cabinOpening(car,origin,entry,target)
+            end,
             stream=function(pos)
                 state.fleet.players[1].pos=pos
                 models.streamDamage(state.fleet,1)
@@ -235,6 +249,51 @@ fn a_wreck_scatters_its_original_parts_once_and_keeps_the_shared_debris_budget()
 }
 
 #[test]
+fn factory_wagon_wheels_keep_their_geometry_after_detachment_and_scorching() {
+    let assets = city_dir().join("assets/cars");
+    for side in ["left", "right"] {
+        let read_wheel = |prefix: &str| -> serde_json::Value {
+            let bytes = fs::read(assets.join(format!("{prefix}wheel-{side}.gltf"))).unwrap();
+            serde_json::from_slice(&bytes).unwrap()
+        };
+        let mut stock = read_wheel("wagon-");
+        let mut burnt = read_wheel("wagon-wreck-");
+        assert_eq!(stock["buffers"][0]["uri"], "wagon-wheel.bin");
+        assert_ne!(stock["buffers"], read_wheel("silver-")["buffers"]);
+        assert_ne!(stock.as_object_mut().unwrap().remove("materials"),
+                   burnt.as_object_mut().unwrap().remove("materials"));
+        assert_eq!(stock, burnt);
+    }
+    let (mut game, dir) = parts_fixture("wagon-wheels");
+    game.luau(r#"
+        local cars=state.fleet.vehicles
+        assert(world.get(cars[1].wheels[1]).shape=="assets/cars/wheel-left.gltf")
+        assert(world.get(cars[2].wheels[1]).shape=="assets/cars/silver-wheel-left.gltf")
+        coachworkCar("sport",25)
+        coachworkCar("wagon",26)
+        assert(world.get(cars[25].wheels[1]).shape=="assets/cars/silver-wheel-left.gltf")
+        local w=cars[26]
+        for i,side in {"left","right","left","right"} do
+            assert(world.get(w.wheels[i]).shape=="assets/cars/wagon-wheel-"..side..".gltf")
+        end
+        hit(26,vector.create(.759,0,-1.262),1)
+        assert(w.missingWheels==2)
+    "#).unwrap();
+    tick(&mut game, Controls::default(), 1);
+    game.luau(r#"
+        local piece=state.fleet.debris[1]
+        assert(piece.wheel and world.get(piece.entity).shape=="assets/cars/wagon-wheel-right.gltf")
+        state.looseWheel=piece.entity
+        burst(26)
+        assert(world.get(state.fleet.vehicles[26].wheels[1]).shape=="assets/cars/wagon-wreck-wheel-left.gltf")
+    "#).unwrap();
+    tick(&mut game, Controls::default(), 1);
+    game.luau(r#"assert(world.get(state.looseWheel).shape=="assets/cars/wagon-wreck-wheel-right.gltf")"#).unwrap();
+    drop(game);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn firing_repeatedly_into_the_same_deforming_door_breaks_its_original_hinges() {
     let mut game = LuaGame::load(
         &city_dir(),
@@ -287,7 +346,7 @@ fn firing_repeatedly_into_the_same_deforming_door_breaks_its_original_hinges() {
 #[test]
 fn scorch_preserves_the_dented_near_mesh_the_distant_shell_and_other_paint_instances() {
     let (mut game, dir) = parts_fixture("scorch-streaming");
-    game.luau(r#"
+    game.luau(r##"
         local c,twin=state.fleet.vehicles[1],state.fleet.vehicles[5]
         local original=world.get(c.body).shape
         assert(world.get(twin.body).shape==original)
@@ -311,7 +370,27 @@ fn scorch_preserves_the_dented_near_mesh_the_distant_shell_and_other_paint_insta
         stream(c.pos)
         assert(c.dentActive and b.dentActive and c.missingParts==4 and b.missingParts==2)
         assert(world.get(c.body).shape==b.model and world.get(twin.body).shape==original)
-    "#).unwrap();
+
+        for i,id in {"sport","wagon"} do
+            local index=24+i
+            coachworkCar(id,index)
+            local car=state.fleet.vehicles[index]
+            local shell="assets/cars/"..id
+            assert(car.model==shell.."-ochre.gltf" and car.contactProfile==id)
+            assert(sideOpening(index,.82),"front window at actual seat")
+            assert(not sideOpening(index,.35),"intact metal below the glass")
+            local door=assert(world.part_center(car.model.."#part-door-lf"))
+            hit(index,door,1)
+            stream(car.pos)
+            assert(car.dentActive and car.missingParts==4)
+            assert(sideOpening(index,.35),"detached front door exposes this seat")
+            assert(not sideOpening(index,.48,1.52),id.." fixed rear quarter stays closed after losing the front door")
+            scorch(index)
+            assert(car.model==shell.."-wreck.gltf" and world.get(car.body).shape==car.model)
+            local burntDoor=assert(world.part_center(car.model.."#part-door-lf"))
+            assert(vector.magnitude(door-burntDoor)<.001 and car.missingParts==4)
+        end
+    "##).unwrap();
     drop(game);
     fs::remove_dir_all(dir).unwrap();
 }

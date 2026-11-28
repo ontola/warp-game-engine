@@ -7,6 +7,23 @@ frame has not been confirmed since (see Open). It uses the same renderer as the 
 build, without threads, gamepads, the F10 menu, screenshots, HDR or
 adaptive quality.
 
+## Sideways
+
+Build the stand-alone rally game with the same wasm-bindgen and WASI toolchain used
+for the browser Game Room. Run the following commands from the repository root.
+
+```sh
+python3 engine/tools/build-web.py --sideways --serve
+# Open http://localhost:8790/
+```
+
+The output directory `build/sideways-web/` contains the WebAssembly race simulation,
+WebGL 2 client, car models, textures and credits. Serve the whole directory from a
+static HTTP or HTTPS host. The default `--warp` build embeds the same files under
+`sideways/` and registers the game in the lobby. The Game Room supplies the seats,
+controller frames and pause/resume messages. Isolated Luau shelves and Android asset
+packs can still be built independently. [Sideways controls](../../games/sideways/README.md#play-in-a-browser).
+
 ## Small updates for a dedicated playtest
 
 After building a single-game Game Room shelf, package it against a local copy of

@@ -8,6 +8,13 @@ use game_room_sim::world::Player;
 use serde_json::Value;
 use std::collections::HashMap;
 
+/// Every reason a catalog card, the shelf or a phone shows for a game this
+/// party can't play here ([`Host::shortfall`], [`Host::hardware_note`]).
+/// The store (app and website) shows the same words from the host: this
+/// list is `availability.room_reasons` in ontola/splitscreen-club
+/// web/catalog-filters.json, whose CI checks it against this one.
+pub const ROOM_REASONS: [&str; 8] = ["Needs {n} players", "Needs {n} controllers", "Needs {n} phones", "Needs a phone", "Needs controllers", "One player per keyboard", "Too many players", "May stutter here"];
+
 /// GDScript's `str()` of a JSON value: strings as they are, whole floats
 /// without decimals, null as `<null>`.
 pub fn s(v: &Value) -> String {
@@ -246,7 +253,8 @@ impl Host {
         fit
     }
 
-    /// Why this party can't play `game` ("" when it can).
+    /// Why this party can't play `game` ("" when it can). Every reason is
+    /// one of [`ROOM_REASONS`].
     pub fn shortfall(&self, game: &Value) -> String {
         let (humans, able, phones) = self.party_fit(game);
         if humans == 0 { return String::new(); }
@@ -264,7 +272,7 @@ impl Host {
         let able = able + bots;
         if able < low {
             if humans < low { return format!("Needs {low} players"); }
-            if matches!(play_with.as_str(), "phone" | "controller_and_phone") { return format!("Needs {low} phones"); }
+            if matches!(play_with.as_str(), "phone" | "controller_and_phone") { return if low == 1 { "Needs a phone".into() } else { format!("Needs {low} phones") }; }
             return format!("Needs {low} controllers");
         }
         if game.get("min_phones").is_some_and(|v| !v.is_null()) && phones < int(&game["min_phones"]) {
@@ -275,6 +283,14 @@ impl Host {
     }
 
     pub fn fits_party(&self, game: &Value) -> bool { self.shortfall(game).is_empty() }
+
+    /// Whether `reason` is one of [`ROOM_REASONS`] ({n} a number).
+    pub fn known_reason(reason: &str) -> bool {
+        ROOM_REASONS.iter().any(|r| match r.split_once("{n}") {
+            Some((a, b)) => reason.strip_prefix(a).and_then(|x| x.strip_suffix(b)).is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())),
+            None => reason == *r,
+        })
+    }
 
     /// "May stutter here" when the game's cost measured on this GPU (its
     /// `bench` in library.json, from lobbies/game-room/hardware-fit.json)
@@ -583,6 +599,29 @@ mod tests {
     }
 
     #[test]
+    fn every_reason_is_one_the_store_knows() {
+        let mut keys = seats(2);
+        keys[0]["controller"] = json!("web:keyboard-left");
+        keys[1]["controller"] = json!("web:keyboard-right");
+        let cases = [
+            (seats(3), json!({"id": "duo", "max_players": 2.0}), "Too many players"),
+            (seats(1), json!({"id": "four", "min_players": 4.0}), "Needs 4 players"),
+            (seats(1), json!({"id": "phones", "play_with": "phone"}), "Needs a phone"),
+            (seats(2), json!({"id": "phones", "play_with": "phone", "min_players": 2.0}), "Needs 2 phones"),
+            (seats(2), json!({"id": "phone", "min_phones": 1.0}), "Needs a phone"),
+            (keys.clone(), json!({"id": "pads"}), "Needs controllers"),
+            (keys, json!({"id": "one", "keyboard": true}), "One player per keyboard"),
+        ];
+        for (seats, game, reason) in cases {
+            let h = host(json!({"seats": seats, "library": [game.clone()], "playlist": {"entries": [], "current": null}}));
+            assert_eq!(h.shortfall(&game), reason, "{game}");
+            assert!(Host::known_reason(reason), "{reason}");
+        }
+        assert!(Host::known_reason("Needs 12 controllers") && Host::known_reason("May stutter here"));
+        assert!(!Host::known_reason("Needs  players") && !Host::known_reason("Needs some phones"));
+    }
+
+    #[test]
     fn games_that_do_not_fit_the_party_go_last_on_the_shelf_and_stay_out_of_the_queue() {
         let h = host(json!({
             "seats": seats(3),
@@ -593,7 +632,7 @@ mod tests {
         assert_eq!(h.shelf_games().iter().map(|g| get(g, "id", "")).collect::<Vec<_>>(), ["party", "duo", "phones"]);
         assert_eq!(h.upcoming(), vec![Entry { index: 1, game: "party".into(), title: "Party".into() }]);
         assert_eq!(h.shortfall(&h.library()[0]), "Too many players");
-        assert_eq!(h.shortfall(&h.library()[3]), "Needs 1 phones");
+        assert_eq!(h.shortfall(&h.library()[3]), "Needs a phone");
         // Nothing runs: the TV starts the first game and the cabinet shows what follows.
         assert_eq!(h.tv_station().label, "Play Party");
         assert!(h.cabinet_queue().is_empty());

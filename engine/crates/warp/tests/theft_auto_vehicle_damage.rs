@@ -169,3 +169,43 @@ fn ordinary_damage_starts_a_shared_fire_that_finishes_after_everyone_leaves() {
     assert_eq!(effects(&game), 0);
     assert_eq!(game.core().world.explosions.as_ref().unwrap().explosion_stats().full, 1);
 }
+
+#[test]
+fn a_road_strike_leaves_a_stain_on_the_moving_car() {
+    let mut game = city();
+    let idle = Controls::default();
+    tick(&mut game, Controls { pressed: Buttons(Buttons::NORTH), ..idle }, 1);
+    let gas = Controls { mv: [0., 1.], ..idle };
+    for _ in 0..260 {
+        tick(&mut game, gas, 1);
+        if game.luau("return state.fleet.vehicles[1].speed > 11").unwrap() == "true" { break; }
+    }
+    game.luau(r#"
+        local car=state.fleet.vehicles[1]
+        assert(car.speed>11)
+        local heading=vector.normalize(car.pos-car.prevPos)
+        world.place(state.fleet.players[2].body,car.pos+heading*6+vector.create(.24,.85,0))
+        assert(#world.find("car-stain")==0)
+    "#).unwrap();
+    for _ in 0..90 {
+        tick(&mut game, gas, 1);
+        if game.luau("return #world.find('car-stain')>0").unwrap() == "true" { break; }
+    }
+    game.luau(r#"
+        local c=state.fleet.vehicles[1]
+        local m=assert(state.combat.effects.carStains and state.combat.effects.carStains[1],"missing bumper stain")
+        local e=world.get(m.id)
+        assert(m.body==c.body and m.car==1 and e and m.anchor.z < -1.5)
+        state.stainId,state.stainStart,state.localStain=m.id,e.world_pos,e.pos
+    "#).unwrap();
+    tick(&mut game, gas, 8);
+    game.luau(r#"
+        local e=assert(world.get(state.stainId))
+        assert(vector.magnitude(e.world_pos-state.stainStart)>.6)
+        assert(vector.magnitude(e.pos-state.localStain)<.025)
+        assert(#world.find("car-stain")==1)
+        state.combat.effects.carStains[1].life=0
+    "#).unwrap();
+    tick(&mut game, idle, 1);
+    assert_eq!(game.luau("return world.exists(state.stainId)").unwrap(), "false");
+}

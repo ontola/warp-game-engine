@@ -1,6 +1,8 @@
 local crowd = require("kit/crowd")
 local impacts = require("impacts")
 local panic = require("panic")
+local cars = require("vehicles")
+local drivers = require("traffic_drivers")
 local roomStream = require("interiors")
 local population = {}
 
@@ -133,24 +135,74 @@ end
 
 -- The fitted and distant streets share the combat spatial index. The small
 -- streamed indoor roster also includes workers currently without a fitted rig.
-function population.gunshot(pop, source, building)
-	local radius=54
+local function visitNeighbours(pop,source,radius,visit)
 	local extent=v(radius,radius,radius)
-	local function hear(id,c,feet,actor)
-		if c.active==false or c.impact or c.dead or c.shotUntil then return end
-		local reach=if c.building==building then radius else 18
-		local delta=feet-source
-		if vector.dot(delta,delta)<=reach*reach then
-			panic.hear(pop,c,id,feet,source,if c.path and not actor then math.max(0,pop.selectionIn) else nil)
-		end
-	end
-	impacts.visitResidents(pop,source-extent,source+extent,hear)
+	impacts.visitResidents(pop,source-extent,source+extent,visit)
 	for _,ids in pop.rooms do
 		for _,id in ids do
 			if not pop.pedestrians.active[id] then
 				local c=pop.residents[id]
-				hear(id,c,c.pos)
+				visit(id,c,c.pos)
 			end
+		end
+	end
+end
+
+local function takeFlight(pop,c,id,feet,source,actor)
+	panic.hear(pop,c,id,feet,source,if c.path and not actor then math.max(0,pop.selectionIn) else nil)
+end
+
+function population.gunshot(pop, source, building)
+	local radius=54
+	visitNeighbours(pop,source,radius,function(id,c,feet,actor)
+		if c.active==false or c.impact or c.dead or c.shotUntil then return end
+		local reach=if c.building==building then radius else 18
+		local delta=feet-source
+		if vector.dot(delta,delta)<=reach*reach then takeFlight(pop,c,id,feet,source,actor) end
+	end)
+end
+
+local WITNESS_RANGE=35
+local PERIPHERAL=math.cos(math.rad(80))
+local CITY={tag="city"}
+local function seesImpact(fleet,feet,yaw,eyeHeight,point,ownCar)
+	local eye=feet+v(0,eyeHeight,0)
+	local delta=point-eye
+	local d2=vector.dot(delta,delta)
+	if d2>WITNESS_RANGE^2 then return false end
+	-- Humans face local +Z. Use horizontal peripheral vision at eye height.
+	local facing=delta.x*math.sin(yaw)+delta.z*math.cos(yaw)
+	if facing<PERIPHERAL*math.sqrt(delta.x^2+delta.z^2) then return false end
+	local distance=math.sqrt(d2)
+	if distance<=.2 then return true end
+	local ray=delta/distance
+	local limit=distance-.2
+	return not world.raycast(eye,ray,limit,CITY) and not cars.raycast(fleet,eye,ray,limit,ownCar)
+end
+
+function population.witnessRunOver(pop,fleet,hit)
+	local victim=hit.person
+	if hit.corpse or victim.dead then return end
+	-- Bumper and wheels can strike the same falling person on successive ticks.
+	-- New observers may still see the later contact, each reacts once per fall.
+	local fall=victim.impact
+	local seen=if fall and fall.roadWitnesses then fall.roadWitnesses else {}
+	if fall then fall.roadWitnesses=seen end
+	local point=hit.pos+v(0,if hit.kind=="bumper" then .65 else .25,0)
+	visitNeighbours(pop,point,WITNESS_RANGE,function(id,c,feet,actor)
+		if seen[id] or c==victim or c.active==false or c.dead or c.shotUntil or c.impact then return end
+		if not seesImpact(fleet,feet,c.yaw,if c.pose=="sit" then 1.10 else 1.54,point) then return end
+		seen[id]=true
+		takeFlight(pop,c,id,feet,hit.pos,actor)
+	end)
+	for key,p in fleet.drivers.people do
+		local car=fleet.vehicles[p.trafficCar]
+		if p==victim or p.dead or p.impact or not car or seen[-p.trafficCar] then continue end
+		if p.rideId and (p.rideId==hit.vehicle or car.owner) then continue end
+		if seesImpact(fleet,p.pos,p.yaw,if p.rideId then 1.10 else 1.54,point,if p.rideId then car else nil)
+			and drivers.frightenWitness(fleet,key,p,hit.pos) then
+			seen[-p.trafficCar]=true
+			if not p.rideId then panic.cry(pop,p.pos) end
 		end
 	end
 end

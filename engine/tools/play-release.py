@@ -155,6 +155,11 @@ def check(web, sha=None):
         folders = {g['folder'] for g in library}
         absent = [g for g in warp_games + rust_games if g not in folders]
         note('shelf', not absent, f'{len(library)} games' + (f', missing {absent}' if absent else ''))
+    rally_entry = next((g.get('web_entry') for g in library if g.get('id') == 'sideways'), None)
+    rally_files = ['sideways/index.html', 'sideways/pkg/sideways_web.js', 'sideways/pkg/sideways_web_bg.wasm']
+    missing = [name for name in rally_files if not (web / name).is_file()]
+    note('sideways-web', rally_entry == rally_files[0] and not missing,
+         f'entry {rally_entry}' + (f', missing {missing}' if missing else ''))
     # files per game
     for name in warp_games + rust_games:
         try:
@@ -309,6 +314,9 @@ def main():
         results += native_tests()
     if args.browser and all(r['ok'] for r in results):
         results += browser_smoke()
+        rally = subprocess.run(['node', str(ROOT / 'games/sideways/tools/browser_smoke.cjs'), str(WEB / 'sideways')], cwd=ROOT)
+        results.append({'name': 'browser:sideways', 'ok': rally.returncode == 0,
+                        'detail': f'Sideways standalone and two-seat controller check (exit {rally.returncode})'})
         results += follow_smoke()
         if args.hlsl:
             results += hlsl_check()

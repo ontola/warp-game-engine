@@ -54,6 +54,8 @@ pub struct CarPose {
     /// Axle-height chassis origin, Euler angles in Warp's YXZ order and wheel motion.
     pub pos: Vec3,
     pub rot: Vec3,
+    pub previous_pos: Vec3,
+    pub previous_rot: Vec3,
     pub speed: f64,
     pub rpm: f64,
     pub torque: f64,
@@ -83,6 +85,14 @@ impl ChassisContact {
         self.hull.cast_ray(&self.pose(), &Ray::new(crate::to(origin), crate::to(dir)), limit, true)
     }
 
+    /// First surface in axle-local coordinates, including deformed or missing panels.
+    pub fn surface_local(&self, origin: Vec3, direction: Vec3, limit: f32) -> Option<(Vec3, Vec3)> {
+        let direction = direction.try_normalize()?;
+        let ray = Ray::new(crate::to(origin), crate::to(direction));
+        let hit = self.hull.cast_local_ray_and_get_normal(&ray, limit, false)?;
+        Some((origin + direction * hit.time_of_impact, crate::from(hit.normal)))
+    }
+
     pub fn closest_point(&self, point: Vec3) -> Vec3 {
         crate::from(self.hull.project_point(&self.pose(), crate::to(point), false).point)
     }
@@ -108,6 +118,7 @@ struct FleetCar {
 pub struct Fleet {
     world: PhysicsWorld,
     cars: BTreeMap<u32, FleetCar>,
+    specs: BTreeMap<String, CarSpec>,
     contact_profiles: BTreeMap<String, SharedShape>,
     /// Model-space triangles split once per fitted body and grid, shared by all paints.
     crush_grids: BTreeMap<String, (kern::crush::Grid, Vec<(usize, [Vec3; 3])>)>,
@@ -150,7 +161,7 @@ impl Fleet {
         world.gravity = V3::new(0., -9.8, 0.);
         world.integration_parameters.dt = (1. / HZ) as f32;
         for b in boxes { world.colliders.insert(Self::box_collider(b)); }
-        Self { world, cars: BTreeMap::new(), contact_profiles: BTreeMap::new(), crush_grids: BTreeMap::new(), dent_templates:BTreeMap::new(), panel_surfaces:BTreeMap::new(), surfaces: Surfaces::default(), ground: FleetGround::default(), static_regions: BTreeMap::new(), next: 1, acc: 0., impacts: BTreeMap::new(), debris: Debris::default() }
+        Self { world, cars: BTreeMap::new(), specs: BTreeMap::new(), contact_profiles: BTreeMap::new(), crush_grids: BTreeMap::new(), dent_templates:BTreeMap::new(), panel_surfaces:BTreeMap::new(), surfaces: Surfaces::default(), ground: FleetGround::default(), static_regions: BTreeMap::new(), next: 1, acc: 0., impacts: BTreeMap::new(), debris: Debris::default() }
     }
 
     fn box_collider(b: YawBox) -> Collider {
@@ -221,6 +232,24 @@ impl Fleet {
         id
     }
 
+    /// Install a recipe once per road world. Existing vehicles own their specs,
+    /// including mutable driver assists, so replacing one affects later spawns.
+    pub fn set_spec(&mut self, name: String, spec: CarSpec) -> Result<(), String> {
+        if name.is_empty() || name.len() > 80 { return Err("vehicle profile needs a name of 1..80 bytes".into()); }
+        if self.specs.len() >= 256 && !self.specs.contains_key(&name) { return Err("at most 256 vehicle profiles".into()); }
+        spec.validate()?;
+        self.specs.insert(name, spec);
+        Ok(())
+    }
+
+    pub fn spawn_profile(&mut self, name: Option<&str>, feet: Vec3, yaw: f32) -> Result<u32, String> {
+        let spec = match name {
+            Some(id) => self.specs.get(id).ok_or_else(|| format!("unknown vehicle profile '{id}'"))?.clone(),
+            None => CarSpec::compact(),
+        };
+        Ok(self.spawn(spec, feet, yaw))
+    }
+
     pub fn count(&self) -> usize { self.cars.len() }
 
     /// Release this chassis and all of its Rapier colliders. Surviving
@@ -240,6 +269,18 @@ impl Fleet {
         let pose = Pose3::from_parts(pos, rot);
         body.set_position(pose, true);
         entry.previous = pose;
+        true
+    }
+
+    /// Apply a world-space impulse (N·s) at the point of contact, including its torque.
+    pub fn impulse_at(&mut self, id: u32, impulse: Vec3, point: Vec3) -> bool {
+        let Some(entry) = self.cars.get(&id) else { return false };
+        if !impulse.is_finite() || !point.is_finite() { return false; }
+        if impulse != Vec3::ZERO {
+            let body = &mut self.world.bodies[entry.car.body];
+            if body.is_fixed() { body.set_body_type(RigidBodyType::Dynamic, true); }
+            body.apply_impulse_at_point(crate::to(impulse), crate::to(point), true);
+        }
         true
     }
 
@@ -499,11 +540,16 @@ impl Fleet {
     }
 
     pub fn pose(&self, id: u32) -> Option<CarPose> {
-        let car = &self.cars.get(&id)?.car;
+        let entry = self.cars.get(&id)?;
+        let car = &entry.car;
         let p = car.pose(&self.world);
-        let (yaw, pitch, roll) = Rotation::from_array(p.rotation.to_array()).to_euler(EulerRot::YXZ);
+        let angles = |rotation: Quat| {
+            let (yaw, pitch, roll) = Rotation::from_array(rotation.to_array()).to_euler(EulerRot::YXZ);
+            Vec3::new(pitch, yaw, roll)
+        };
         Some(CarPose {
-            pos: Vec3::from_array(p.translation.to_array()), rot: Vec3::new(pitch, yaw, roll),
+            pos: crate::from(p.translation), rot: angles(p.rotation),
+            previous_pos: crate::from(entry.previous.translation), previous_rot: angles(entry.previous.rotation),
             speed: car.speed, gear: car.gear, cut: car.cut(), rpm: car.rpm(), torque: car.engine_torque(),
             parked: self.world.bodies[car.body].is_fixed(),
             road: car.road_telemetry(),

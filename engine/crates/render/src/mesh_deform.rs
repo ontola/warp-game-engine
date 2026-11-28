@@ -1,66 +1,117 @@
 //! Preallocate private writable vertices for a small set of deformed mesh
 //! instances. All slots and paints reuse the source triangle topology.
+use crate::cluster::GpuCluster;
 use crate::{
     cluster::Vertex,
     scene::{MeshRef, Scene},
 };
-use std::ops::Range;
+use std::{
+    collections::{BTreeMap, HashMap},
+    mem::size_of,
+    ops::Range,
+};
 
 pub struct DentModel {
     pub rest: Range<usize>,
     pub meshes: Vec<usize>,
-    pub coarse: std::collections::BTreeMap<u32, usize>,
+    pub coarse: BTreeMap<u32, usize>,
     pub removable: u32,
 }
 
-impl DentModel {
-    pub fn reserve(
-        scene: &mut Scene,
-        mesh: usize,
-        rest: Range<usize>,
-        slots: &[Range<usize>],
-        parts: &[u8],
-    ) -> Result<Self, String> {
-        let source = &scene.meshes[mesh];
-        let (first, count) = (source.first_cluster as usize, source.cluster_count as usize);
-        let mut sphere = source.sphere;
-        sphere[3] += kern::crush::DENT_ENVELOPE;
-        let clusters = &scene.clusters[first..first + count];
-        let mut cv_lo = usize::MAX;
-        let mut cv_hi = 0usize;
-        for c in clusters {
-            cv_lo = cv_lo.min(c.first_vert as usize);
+/// An imported body's rest vertices and detachable part IDs.
+pub struct DentSource<'a> {
+    pub mesh: usize,
+    pub rest: Range<usize>,
+    pub parts: &'a [u8],
+}
+
+// Additional scene tables only. The caller budgets the writable vertex pool separately.
+const TABLE_BYTES: usize = 64 << 20;
+
+struct Plan {
+    rest: Range<usize>,
+    clusters: Range<usize>,
+    indices: Range<usize>,
+    sphere: [f32; 4],
+    roots: Vec<(u32, GpuCluster)>,
+    removable: u32,
+}
+
+impl Plan {
+    fn new(scene: &Scene, source: &DentSource<'_>, slot_size: usize) -> Result<Self, String> {
+        let rest = &source.rest;
+        if rest.is_empty() || rest.end > scene.vertices.len() || slot_size < rest.len() {
+            return Err("invalid mesh vertex reservation".into());
+        }
+        let mesh = &scene.meshes[source.mesh];
+        let first = mesh.first_cluster as usize;
+        let clusters = first..first + mesh.cluster_count as usize;
+        let mut indices = usize::MAX..0;
+        let mut roots = Vec::new();
+        let mut removable = 0u32;
+        for c in &scene.clusters[clusters.clone()] {
             let tris = &scene.tris[c.first_tri as usize..(c.first_tri + c.tri_count) as usize];
             let max = tris
                 .iter()
                 .flat_map(|t| [t & 255, (t >> 8) & 255, (t >> 16) & 255])
                 .max()
                 .unwrap_or(0);
-            cv_hi = cv_hi.max(c.first_vert as usize + max as usize + 1);
+            indices.start = indices.start.min(c.first_vert as usize);
+            indices.end = indices.end.max(c.first_vert as usize + max as usize + 1);
+            if c.parent_error <= 1e30 || tris.is_empty() {
+                continue;
+            }
+            let i = scene.cluster_verts[(c.first_vert + (tris[0] & 255)) as usize] as usize;
+            if !rest.contains(&i) {
+                return Err("mesh indices outside rest vertex range".into());
+            }
+            let part = source.parts.get(i - rest.start).copied().unwrap_or(0);
+            if part >= 32 {
+                return Err("part ID must fit the 32-bit mask".into());
+            }
+            let bit = if part == 0 { 0 } else { 1u32 << part };
+            removable |= bit;
+            let mut c = *c;
+            c.own_error = 0.;
+            roots.push((bit, c));
         }
-        if cv_hi <= cv_lo
-            || rest.end > scene.vertices.len()
-            || slots.iter().any(|r| r.len() < rest.len())
-        {
+        if indices.is_empty() || indices.end > scene.cluster_verts.len() {
             return Err("invalid mesh vertex reservation".into());
         }
-        if scene.cluster_verts[cv_lo..cv_hi]
-            .iter()
-            .any(|i| !rest.contains(&(*i as usize)))
-        {
-            return Err("mesh indices outside rest vertex range".into());
+        if removable.count_ones() > 6 {
+            return Err("up to six detachable mesh groups per model".into());
         }
-        let mut meshes = Vec::with_capacity(slots.len());
-        for slot in slots {
-            let vertex_map = scene.cluster_verts.len();
-            scene.cluster_verts.extend_from_within(cv_lo..cv_hi);
-            for i in &mut scene.cluster_verts[vertex_map..] {
-                *i = (slot.start + (*i as usize - rest.start)) as u32;
-            }
+        let mut sphere = mesh.sphere;
+        sphere[3] += kern::crush::DENT_ENVELOPE;
+        Ok(Self {
+            rest: rest.clone(),
+            clusters,
+            indices,
+            sphere,
+            roots,
+            removable,
+        })
+    }
+
+    fn table_bytes(&self, slots: usize) -> u64 {
+        let masks = 1u64 << self.removable.count_ones();
+        // A fixed root occurs in every nonzero mask; a removable root occurs
+        // in the masks excluding its bit, with the undamaged mesh already available.
+        let fixed = self.roots.iter().filter(|(bit, _)| *bit == 0).count() as u64;
+        let moving = self.roots.len() as u64 - fixed;
+        let coarse = fixed * (masks - 1) + moving * (masks / 2).saturating_sub(1);
+        let clusters = self.clusters.len() as u64 * slots as u64 + coarse;
+        clusters * size_of::<GpuCluster>() as u64
+            + (slots as u64 + masks - 1) * size_of::<MeshRef>() as u64
+    }
+
+    fn append(self, scene: &mut Scene, offsets: &[usize]) -> DentModel {
+        let mut meshes = Vec::with_capacity(offsets.len());
+        for &vertex_map in offsets {
             let start = scene.clusters.len();
-            scene.clusters.extend_from_within(first..first + count);
+            scene.clusters.extend_from_within(self.clusters.clone());
             for c in &mut scene.clusters[start..] {
-                c.first_vert = (vertex_map + c.first_vert as usize - cv_lo) as u32;
+                c.first_vert = (vertex_map + (c.first_vert as usize - self.indices.start)) as u32;
                 // Every LOD samples the same field. Keep displaced surfaces in
                 // the shadow/colour frusta and compensate its local stretch.
                 c.cull[3] += kern::crush::DENT_ENVELOPE;
@@ -74,39 +125,17 @@ impl DentModel {
             meshes.push(scene.meshes.len());
             scene.meshes.push(MeshRef {
                 first_cluster: start as u32,
-                cluster_count: count as u32,
-                sphere,
+                cluster_count: self.clusters.len() as u32,
+                sphere: self.sphere,
             });
         }
-        // Root LOD masks use only compact cluster headers. Far and unselected
-        // cars keep missing panels in a single draw owner, with shared indices.
-        let mut roots = Vec::new();
-        let mut removable = 0u32;
-        for c in &scene.clusters[first..first + count] {
-            if c.parent_error <= 1e30 || c.tri_count == 0 {
-                continue;
-            }
-            let k = scene.tris[c.first_tri as usize] & 255;
-            let i = scene.cluster_verts[(c.first_vert + k) as usize] as usize;
-            let part = parts.get(i - rest.start).copied().unwrap_or(0);
-            if part >= 32 {
-                return Err("part ID must fit the 32-bit mask".into());
-            }
-            let bit = if part == 0 { 0 } else { 1u32 << part };
-            removable |= bit;
-            let mut c = *c;
-            c.own_error = 0.;
-            roots.push((bit, c));
-        }
-        if removable.count_ones() > 6 {
-            return Err("up to six detachable mesh groups per model".into());
-        }
-        let mut coarse = std::collections::BTreeMap::new();
-        let mut mask = removable;
+        // Each paint keeps its own root/material headers, sharing source topology.
+        let mut coarse = BTreeMap::new();
+        let mut mask = self.removable;
         while mask > 0 {
             let start = scene.clusters.len();
             scene.clusters.extend(
-                roots
+                self.roots
                     .iter()
                     .filter(|(bit, _)| bit & mask == 0)
                     .map(|(_, c)| *c),
@@ -115,16 +144,98 @@ impl DentModel {
             scene.meshes.push(MeshRef {
                 first_cluster: start as u32,
                 cluster_count: (scene.clusters.len() - start) as u32,
-                sphere,
+                sphere: self.sphere,
             });
-            mask = (mask - 1) & removable;
+            mask = (mask - 1) & self.removable;
         }
-        Ok(Self {
-            rest,
+        DentModel {
+            rest: self.rest,
             meshes,
             coarse,
-            removable,
-        })
+            removable: self.removable,
+        }
+    }
+}
+
+impl DentModel {
+    pub fn reserve(
+        scene: &mut Scene,
+        mesh: usize,
+        rest: Range<usize>,
+        slots: &[Range<usize>],
+        parts: &[u8],
+    ) -> Result<Self, String> {
+        let source = DentSource { mesh, rest, parts };
+        Ok(Self::reserve_all(scene, &[source], slots)?.remove(0))
+    }
+
+    /// Validate the entire fleet before extending scene buffers. Paint meshes
+    /// with equal rest-relative index streams address exactly the same slot
+    /// vertices, even when their materials, vertex positions or UVs differ.
+    pub fn reserve_all(
+        scene: &mut Scene,
+        sources: &[DentSource<'_>],
+        slots: &[Range<usize>],
+    ) -> Result<Vec<Self>, String> {
+        Self::reserve_budgeted(scene, sources, slots, TABLE_BYTES)
+    }
+
+    fn reserve_budgeted(
+        scene: &mut Scene,
+        sources: &[DentSource<'_>],
+        slots: &[Range<usize>],
+        limit: usize,
+    ) -> Result<Vec<Self>, String> {
+        let slot_size = slots.iter().map(|r| r.len()).min().ok_or("no dent slots")?;
+        let mut plans = Vec::with_capacity(sources.len());
+        let mut streams = HashMap::<Vec<u32>, usize>::new();
+        let mut bytes = 0u64;
+        for source in sources {
+            let plan = Plan::new(scene, source, slot_size)?;
+            bytes += plan.table_bytes(slots.len());
+            let index_bytes =
+                plan.indices.len() as u64 * slots.len() as u64 * size_of::<u32>() as u64;
+            if bytes > limit as u64 || index_bytes > limit as u64 {
+                return Err("dent cluster and index tables exceed memory budget".into());
+            }
+            let mut local = Vec::with_capacity(plan.indices.len());
+            for &i in &scene.cluster_verts[plan.indices.clone()] {
+                if !plan.rest.contains(&(i as usize)) {
+                    return Err("mesh indices outside rest vertex range".into());
+                }
+                local.push(i - plan.rest.start as u32);
+            }
+            let next = streams.len();
+            let index = *streams.entry(local).or_insert(next);
+            if index == next {
+                bytes += index_bytes;
+                if bytes > limit as u64 {
+                    return Err("dent cluster and index tables exceed memory budget".into());
+                }
+            }
+            plans.push((plan, index));
+        }
+
+        // Write in declaration order so mesh and cluster offsets are deterministic.
+        let mut ordered_streams = vec![Vec::new(); streams.len()];
+        for (stream, index) in streams {
+            ordered_streams[index] = stream;
+        }
+        let mut offsets = Vec::with_capacity(ordered_streams.len());
+        for stream in ordered_streams {
+            let mut starts = Vec::with_capacity(slots.len());
+            for slot in slots {
+                starts.push(scene.cluster_verts.len());
+                scene
+                    .cluster_verts
+                    .extend(stream.iter().map(|i| slot.start as u32 + i));
+            }
+            offsets.push(starts);
+        }
+        Ok(plans
+            .into_iter()
+            .map(|(plan, stream)| plan.append(scene, &offsets[stream]))
+            .collect())
     }
 
     pub fn write(
@@ -159,5 +270,62 @@ impl DentModel {
                 uv: v.uv,
             };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn budget_includes_coarse_masks_and_failure_preserves_the_scene() {
+        let mut scene = Scene::default();
+        let fixed = crate::primitives::cube(0);
+        let mut door = crate::primitives::cube(1);
+        for v in &mut door.vertices {
+            v.pos[0] += 3.;
+        }
+        let mesh = scene.add_mesh(&crate::cluster::ClusterMesh::build(&[
+            fixed.part(),
+            door.part(),
+        ]));
+        let count = scene.vertices.len();
+        let parts: Vec<_> = scene
+            .vertices
+            .iter()
+            .map(|v| if v.pos[0] > 1. { 2 } else { 0 })
+            .collect();
+        let sources = [DentSource {
+            mesh,
+            rest: 0..count,
+            parts: &parts,
+        }];
+        let slots = [count..2 * count];
+        let bytes = |s: &Scene| {
+            s.clusters.len() * size_of::<GpuCluster>()
+                + s.meshes.len() * size_of::<MeshRef>()
+                + s.cluster_verts.len() * size_of::<u32>()
+        };
+        let before = bytes(&scene);
+        let model = DentModel::reserve_all(&mut scene, &sources, &slots)
+            .unwrap()
+            .remove(0);
+        assert!(scene.meshes[model.coarse[&(1 << 2)]].cluster_count > 0);
+        let cost = bytes(&scene) - before;
+        let sizes = (
+            scene.meshes.len(),
+            scene.clusters.len(),
+            scene.cluster_verts.len(),
+        );
+        assert!(DentModel::reserve_budgeted(&mut scene, &sources, &slots, cost - 1).is_err());
+        assert_eq!(
+            sizes,
+            (
+                scene.meshes.len(),
+                scene.clusters.len(),
+                scene.cluster_verts.len()
+            )
+        );
+        assert!(DentModel::reserve_budgeted(&mut scene, &sources, &slots, cost).is_ok());
     }
 }

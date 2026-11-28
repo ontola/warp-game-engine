@@ -71,7 +71,7 @@ end
 
 function Cast:car(key,opts)
 	if duplicate(self,key) then return nil,"duplicate cast name" end
-	local car=mobility.add_car(getmetatable(self).fleet,opts.pos,opts.yaw or 0,opts.paint)
+	local car=mobility.add_car(getmetatable(self).fleet,opts.pos,opts.yaw or 0,opts.paint,opts.model or "sedan")
 	car.name,car.arrived=opts.name or key,true
 	if opts.assists==false then models.setAssists(car,false) end
 	self.cars[key]=car

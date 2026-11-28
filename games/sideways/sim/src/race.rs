@@ -103,6 +103,8 @@ pub struct Race {
     pub rng: Pcg,
     pub cars: Cars,
     pub stage: Stage,
+    /// Optional placements retained while building collision, for lightweight clients.
+    pub scenery: Option<StageScenery>,
     pub phys: Physics,
     pub surfaces: Surfaces,
     pub weather: &'static str,
@@ -129,31 +131,56 @@ impl Ground for StageGround<'_> {
     }
 }
 
-/// Colliders for a whole stage: terrain chunks (built on all cores), the
-/// road ribbon, tree trunks and barriers.
+#[derive(Default)]
+pub struct StageScenery {
+    pub trees: Vec<builder::Spot>,
+    pub rocks: Vec<builder::Spot>,
+}
+
+/// Colliders for a whole stage, inserted in the same cell order on every host.
 pub fn build_colliders(stage: &Stage) -> (Physics, usize, usize) {
+    build_colliders_for_scene(stage, None)
+}
+
+fn build_colliders_for_scene(stage: &Stage, mut scenery: Option<&mut StageScenery>) -> (Physics, usize, usize) {
     let mut phys = Physics::new();
     let cells = builder::chunk_cells(stage);
-    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(16);
-    let mut chunks: Vec<Option<builder::Chunk>> = (0..cells.len()).map(|_| None).collect();
-    std::thread::scope(|s| {
-        for (part, slot) in chunks.chunks_mut(cells.len().div_ceil(threads)).enumerate() {
-            let cells = &cells;
-            let base = part * cells.len().div_ceil(threads);
-            s.spawn(move || {
-                for (k, out) in slot.iter_mut().enumerate() {
-                    *out = Some(builder::terrain_chunk(stage, cells[base + k]));
-                }
-            });
-        }
-    });
     let mut trees = 0;
-    for c in chunks.iter().flatten() {
-        phys.add_chunk(c);
-        for t in &c.trees {
-            phys.add_trunk(t);
+    let mut insert = |chunk: builder::Chunk| {
+        phys.add_chunk(&chunk);
+        for tree in &chunk.trees {
+            phys.add_trunk(tree);
         }
-        trees += c.trees.len();
+        trees += chunk.trees.len();
+        if let Some(scene) = scenery.as_deref_mut() {
+            scene.trees.extend(chunk.trees);
+            scene.rocks.extend(chunk.rocks);
+        }
+    };
+    // Browser workers/SharedArrayBuffer are optional. Build one chunk at a time
+    // so browser boot needs neither threading nor a second copy of the terrain.
+    #[cfg(target_arch = "wasm32")]
+    for &cell in &cells {
+        insert(builder::terrain_chunk(stage, cell));
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(16);
+        let mut chunks: Vec<Option<builder::Chunk>> = (0..cells.len()).map(|_| None).collect();
+        std::thread::scope(|scope| {
+            let batch = cells.len().div_ceil(threads);
+            for (group, outputs) in chunks.chunks_mut(batch).enumerate() {
+                let input = &cells[group * batch..][..outputs.len()];
+                scope.spawn(move || {
+                    for (out, &cell) in outputs.iter_mut().zip(input) {
+                        *out = Some(builder::terrain_chunk(stage, cell));
+                    }
+                });
+            }
+        });
+        for chunk in chunks.into_iter().flatten() {
+            insert(chunk);
+        }
     }
     phys.add_road(&builder::road(stage));
     for b in builder::barriers(stage) {
@@ -168,6 +195,15 @@ impl Race {
     }
 
     pub fn from_stage_stream(rng: Pcg, settings: Settings, cars: Cars, frame: u64, previous_round: u32) -> Race {
+        Self::init(rng, settings, cars, frame, previous_round, None)
+    }
+
+    /// Race with stage placements for a renderer that shares the collision build.
+    pub fn with_scenery(seed: u64, settings: Settings, cars: Cars) -> Self {
+        Self::init(Pcg::new(seed), settings, cars, 0, 0, Some(StageScenery::default()))
+    }
+
+    fn init(rng: Pcg, settings: Settings, cars: Cars, frame: u64, previous_round: u32, scenery: Option<StageScenery>) -> Self {
         let empty = Stage::generate(&mut Pcg::new(0), 10.0);
         let mut race = Race {
             settings,
@@ -175,6 +211,7 @@ impl Race {
             stage_origin: None,
             cars,
             stage: empty,
+            scenery,
             phys: Physics::new(),
             surfaces: Surfaces::default(),
             weather: "clear",
@@ -214,7 +251,11 @@ impl Race {
         self.stage.vegetation = self.settings.vegetation;
         if let Some(land) = &self.settings.land { self.stage.vegetation.land_tint = land.tint; }
         let stage = &self.stage;
-        let (phys, chunks, trees) = timings.span("colliders", || build_colliders(stage));
+        if let Some(scene) = &mut self.scenery {
+            scene.trees.clear();
+            scene.rocks.clear();
+        }
+        let (phys, chunks, trees) = timings.span("colliders", || build_colliders_for_scene(stage, self.scenery.as_mut()));
         self.phys = phys;
         let ledges: Vec<String> = (1..self.stage.ledges.len())
             .filter(|&k| self.stage.ledges[k] != 0.0 && self.stage.ledges[k - 1] == 0.0)

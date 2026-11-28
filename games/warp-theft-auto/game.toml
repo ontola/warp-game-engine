@@ -29,8 +29,8 @@ age = [22, 77]
 seed = 51
 
 [humans.driver]
-count = 12
-reserved = 12
+count = 13
+reserved = 13
 variety = 4
 age = [21, 67]
 height = [1.61, 1.82]

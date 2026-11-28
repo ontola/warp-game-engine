@@ -5,6 +5,9 @@ local road={}
 local v=vector.create
 local MIN_BUMPER,LETHAL_BUMPER=8,18
 local MIN_WHEEL,GIB_WHEEL=4,12
+-- Effective mass coupled to the bumper at the first strike; the ragdoll
+-- world uses a moving copy of each car and cannot feed momentum back itself.
+local BUMPER_LOAD_KG=55
 local TIRE_RADIUS,TIRE_HALF_WIDTH=.331,.118
 local BODY_RADIUS=.16
 
@@ -14,15 +17,21 @@ function road.begin(pop)
 	pop.tireTracks=pop.tireTracks or {}
 end
 
-local function report(pop,kind,p,actor,seat,resident,corpse,car,pos,speed,lethal,gib)
+local function report(pop,kind,p,actor,seat,resident,corpse,car,pos,speed,lethal,gib,normal)
 	table.insert(pop.roadHits,{kind=kind,person=p,actor=actor,seat=seat,resident=resident,corpse=corpse,
-		owner=car.owner or 0,vehicle=car.id,pos=pos,velocity=car.velocity,speed=speed,lethal=lethal,gib=gib})
+		owner=car.owner or 0,vehicle=car.id,pos=pos,normal=normal,velocity=car.velocity,speed=speed,lethal=lethal,gib=gib})
 end
 
-function road.bumper(pop,p,actor,seat,resident,car,speed)
-	if not car.native or speed<MIN_BUMPER then return end
-	local point=p.pos+v(0,.53,0)-vector.normalize(car.velocity)*.17
-	report(pop,"bumper",p,actor,seat,resident,nil,car,point,speed,not seat and speed>=LETHAL_BUMPER,false)
+function road.bumper(pop,p,actor,seat,resident,car,speed,normal,feet)
+	if not car.native then return end
+	local point=models.closestPoint(car.vehicle,feet+v(0,.53,0))
+	if not point then return end
+	vehicles.impulse_at(car.native,-normal*(BUMPER_LOAD_KG*speed),point)
+	-- Scale panel crush with the normal impact energy above a gentle bump.
+	local crush=math.clamp((speed*speed-16)/1800,0,.32)
+	if crush>0 then models.hit(car.vehicle,point,crush) end
+	if speed<MIN_BUMPER then return end
+	report(pop,"bumper",p,actor,seat,resident,nil,car,point,speed,not seat and speed>=LETHAL_BUMPER,false,normal)
 end
 
 -- Intersect the bone's motion relative to the wheel with a finite tire

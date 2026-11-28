@@ -28,7 +28,7 @@ between configurations A and B to compare engine layouts and mufflers.
 single-file Windows MSVC demo with its C runtime included, use
 `cargo rustc --locked --profile quest -p warp-engine-generator --bin warp-engine-generator -- -C target-feature=+crt-static`.
 
-Luau sound patches can use the shared pulse exhaust model with `engine("inline_four", rpm, throttle, load, cut, gear, speed)` and add `tyres(speed, slip, contact, loose, soft, wet)`. Built-in engine presets include `inline_four`, `inline_five` and `boxer_four`. A caller can register additional presets or override a built-in ID. Use `sound.move_to(handle, worldPosition)` to keep a running spatial voice attached to its vehicle as it passes the listeners. [Warp Theft Auto's motor patch](../../games/warp-theft-auto/sounds/motor.luau)
+Luau sound patches can use the shared pulse exhaust model with `engine("inline_four", rpm, throttle, load, cut, gear, speed)` and add `tyres(speed, slip, contact, loose, soft, wet)`. Built-in engine presets include `inline_four`, `inline_five` and `boxer_four`. A caller can register additional presets or override a built-in ID. Warp Theft Auto builds its sedan, sport and wagon patches from one graph. Each recipe selects a firing layout and exhaust dimensions. The solver supplies each car's RPM, load and gear changes. All local listeners share the vehicle's single spatial voice. Use `sound.move_to(handle, worldPosition)` to keep a running spatial voice attached to its vehicle as it passes the listeners. [Warp Theft Auto's motor patch](../../games/warp-theft-auto/sounds/motor.luau)
 
 Each cylinder generates a blowdown pulse at its exhaust valve timing. Firing
 order, RPM, load and ignition cuts shape the source. The shared engine can
@@ -122,6 +122,12 @@ db = 0.3             # level to one loudness
 # loop = true        # a bed: plays until stopped, end crossfaded into start
 ```
 
+- For short, edited recordings that ship with the game, set a game-relative
+  `path = "assets/audio/alarm.ogg"` in the file entry alongside its SHA-256 and
+  licence. The native runner and browser read these bytes through Warp's virtual
+  filesystem and check the hash before decoding. The browser can also play
+  hash-named recordings already included under `samples/`. A remote-only entry
+  needs to be bundled before publishing a browser game.
 - `warp run` fetches missing files in the background (with the system's
   `curl`) into the user cache (`WARP_SAMPLES_CACHE` overrides it) and checks
   each hash; `warp samples DIR` does it in the foreground, `--bundle` copies

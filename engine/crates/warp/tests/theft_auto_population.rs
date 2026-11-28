@@ -440,3 +440,76 @@ fn a_grenade_launch_is_heard_by_the_occupants_of_the_shooters_room() {
         end
     "#);
 }
+
+
+#[test]
+fn a_visible_runover_panics_fitted_and_distant_witnesses_on_the_street() {
+    let mut game=load(2,1948);
+    game.tick(&[Controls { pressed:app::Buttons(app::Buttons::NORTH), ..Controls::default() },Controls::default()]);
+    let gas=Controls { mv:[0.,1.], ..Controls::default() };
+    for _ in 0..320 {
+        game.tick(&[gas,Controls::default()]);
+        if eval(&mut game,"return state.fleet.vehicles[1].speed>10")=="true" { break; }
+    }
+    eval(&mut game,r#"
+        local v=vector.create
+        local pop,car=state.population,state.fleet.vehicles[1]
+        assert(car.owner==1 and car.speed>10)
+        local d=vector.normalize(v(car.pos.x-car.prevPos.x,0,car.pos.z-car.prevPos.z))
+        local right=v(d.z,0,-d.x)
+        local incident=car.pos+d*4.8
+        local ids={}
+        for id in pop.pedestrians.active do table.insert(ids,id) end
+        table.sort(ids)
+        state.by={}
+        local function place(slot,pos,faces)
+            local id=ids[slot]
+            local c=pop.residents[id]
+            c.path,c.delta,c.impact,c.panic=nil,nil,nil,nil
+            c.pos,c.nextPos,c.action,c.active=pos,pos,"idle",true
+            c.yaw=math.atan2(faces.x,faces.z)
+            c.refuge={x0=pos.x-7,x1=pos.x+7,z0=pos.z-7,z1=pos.z+7,obstacles={}}
+            state.by[slot]=c
+            return id
+        end
+        place(1,incident,d)
+        place(2,incident+d*9+right,-d)
+        local distant=place(3,incident+d*8-right,-d)
+        humans.remove(pop.pedestrians.active[distant])
+        pop.pedestrians.active[distant]=nil
+        place(4,incident+d*9,d)
+        place(5,incident+right*8,-right)
+        place(6,incident+d*43,-d)
+        place(7,incident-right*8,right)
+        local cover=state.combat.cast:car("parked-cover",{pos=incident-right*4,yaw=math.atan2(-right.x,-right.z),model="wagon"})
+        local cast=state.fleet.drivers
+        local driver=assert(cast.people["1"])
+        assert(not driver.rideId and cast:ride("1",cover,"driver"))
+        driver.trafficCar,cover.driverActor=cover.index,driver.actor
+        state.parkedWitness=driver
+        -- The screen cuts only the fifth person's view of the bumper.
+        world.spawn("cube",{tag="city",solid=true,pos=incident+right*4+v(0,1.3,0),size=v(.9,3.2,.9)})
+        pop.selectionIn=2
+        pop.streetRevision+=1
+        humans.distant("resident",pop.street,pop.pedestrians.active,.4)
+        for _,c in state.by do assert(not c.panic) end
+    "#);
+    for _ in 0..55 {
+        game.tick(&[gas,Controls::default()]);
+        if eval(&mut game,"return state.by[1].impact~=nil")=="true" { break; }
+    }
+    eval(&mut game,r#"
+        local w=state.by
+        assert(w[1].impact and not w[1].panic,"the person hit by the real car should fall")
+        assert(w[2].panic and w[3].panic,"both fitted and distant onlookers should run")
+        assert(not w[4].panic,"a person facing away should not witness the crash")
+        assert(not w[5].panic,"a wall should block the view")
+        assert(not w[6].panic,"the incident should stay local")
+        assert(not w[7].panic,"a parked wagon between the witness and the victim should block sight")
+        local driver=state.parkedWitness
+        assert(not driver.rideId and driver.exitStep and driver.route,"the parked driver sees through their own windscreen and flees")
+        state.scaredUntil=w[2].panic.quiet
+    "#);
+    tick(&mut game,6);
+    eval(&mut game,"assert(state.by[2].panic.quiet==state.scaredUntil and not state.by[5].panic)");
+}

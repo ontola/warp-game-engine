@@ -8,6 +8,24 @@ Up to four players share a 4K output. The 120 FPS target is not yet reached.
 stable RNG/noise/math behavior without a Godot runtime. Existing Cargo package
 names are retained for script compatibility.
 
+## Play in a browser
+
+From the repository root, run `python3 engine/tools/build-web.py --sideways --serve` and open
+<http://localhost:8790/>. A static host can serve the contents of `build/sideways-web/`.
+Sideways also ships on the default Game Room shelf built with `--warp`. The standalone
+page lets you choose one to four drivers. WASD or the arrow keys drive, Space applies
+the handbrake and R puts a stranded car back on the road. A standard gamepad uses
+the left stick, RT and LT, A for the handbrake and X for recovery. With two drivers
+and one gamepad, the keyboard controls the first car and the pad controls the second.
+Touch controls are available for the first driver. A solo stage includes an AI rival.
+
+The web client runs the Sideways Rust simulation and a WebGL 2 renderer. The stage,
+vehicle handling, collisions and stage timing come from the same code as the Windows
+game. The renderer uses the rally car models, terrain textures and instanced forest
+impostors. Each local driver gets a chase camera. See the [browser build guide](../../engine/docs/browser.md#sideways).
+
+## Native playtest
+
 Run from the repository root:
 
 ```powershell
@@ -235,3 +253,13 @@ games/sideways/tools/test-play-dev.ps1
 See the [diagnostics guide](../../engine/tools/frame-budget.md) for measurement
 contracts. Splitscreen Club acceptance tools are in `tools/`. The Godot implementation,
 oracle comparison and export pipeline are removed.
+
+## Reuse a street car in Sideways
+
+A rally model can use Warp Theft Auto's cooked, detachable body panels. The body model uses axle-centred metres and points towards negative Z. Assemble a single rally body with the four wheels of a donor that matches its axle spacing, track and tyre radius. This example mounts the Comet body and its silver wheels at the Toyama's axle positions. Omit the last two inputs to use the rally donor's own wheels. Run from the repository root with Blender on the path.
+
+```sh
+blender -b --python-exit-code 1 -P games/sideways/tools/assemble_rally_car.py -- games/warp-theft-auto/assets/cars/sport-pearl.gltf games/sideways/assets/cars/toyama_xr.glb games/sideways/assets/cars/rally-comet.glb games/warp-theft-auto/assets/cars/silver-wheel-left.gltf games/warp-theft-auto/assets/cars/silver-wheel-right.gltf
+```
+
+Set the rally car's `model` field in [cars.luau](data/cars.luau) to `res://assets/cars/rally-comet.glb` to drive that shell. Sideways animates the four wheels from its own suspension and shades the paint with its existing car material. Rally handling comes from the chosen `CarSpec`; exhaust and engine timbre come from [sounds.luau](data/sounds.luau). Retain the credits for any donor meshes when distributing the export.

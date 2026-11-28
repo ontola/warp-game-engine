@@ -3,8 +3,10 @@ local damage = require("kit/car_damage")
 local detachment = require("detachment")
 local charred = require("charred")
 local v = vector.create
+local coachwork = require("coachwork_data")
+local catalog = require("vehicle_catalog")
 local models = {}
-local PAINT = { "sedan-ochre", "sedan", "sedan-pearl", "sedan-vermilion" }
+local COLORS = { "ochre", "teal", "pearl", "vermilion" }
 local BASE = "assets/cars/"
 local OFFSET = detachment.wheelOffsets
 
@@ -16,18 +18,40 @@ local IGNITION, BURN_SECONDS = .82, 6
 local WRECK_SECONDS, SMOLDER_SECONDS = 24, 10
 local FIRE_INTERVAL, FIRE_RANGE, VISIBLE_FIRES = .10, 110, 4
 
-local paints={ochre=PAINT[1],teal=PAINT[2],pearl=PAINT[3],vermilion=PAINT[4]}
+local function bodyPath(model, paint)
+	if model=="sedan" and paint=="teal" then return BASE.."sedan.gltf" end
+	return BASE..model.."-"..paint..".gltf"
+end
 
 -- Local cross sections of the shipped Toyama mesh, relative to its axle-height
 -- origin (.33 m above the road). All paints share the same bumper, bonnet and roof.
 models.contactProfile="toyama"
 function models.prepareContacts()
-	local paths={}
-	for _,name in PAINT do table.insert(paths,BASE..name..".gltf") end
-	table.insert(paths,charred.body)
+	local paths,styles,seen={},{},{}
+	for modelId,definition in catalog.models do
+		local style=definition.body or modelId
+		if not seen[style] then
+			seen[style]=true
+			table.insert(styles,style)
+		end
+	end
+	table.sort(styles)
+	for _,id in styles do
+		for _,paint in COLORS do table.insert(paths,bodyPath(id,paint)) end
+		table.insert(paths,charred.model(id))
+		if coachwork[id] then
+			vehicles.contact_profile(id,coachwork[id].bottom,coachwork[id].sections)
+		end
+	end
 	world.warm_dents(paths,8)
-	world.warm(charred.wheel(-1,true))
-	world.warm(charred.wheel(1,true))
+	local wreckWheels = {}
+	for _,definition in catalog.models do
+		for _,x in {-1,1} do wreckWheels[charred.wheel(x,true,definition.wheelFinish)] = true end
+	end
+	local warmPaths = {}
+	for path in wreckWheels do table.insert(warmPaths,path) end
+	table.sort(warmPaths)
+	for _,path in warmPaths do world.warm(path) end
 	vehicles.contact_profile(models.contactProfile,-.15,{
 		{z=-2.21,width=1.00,top=.21}, {z=-2.10,width=1.30,top=.29},
 		{z=-2.00,width=1.52,top=.40}, {z=-1.86,width=1.65,top=.48},
@@ -40,16 +64,20 @@ function models.prepareContacts()
 	})
 end
 
-function models.car(pos, yaw, index, paint)
-	local model = BASE .. (paints[paint] or PAINT[(index-1)%#PAINT+1]) .. ".gltf"
+function models.car(pos, yaw, index, paint, modelId)
+	local id = modelId or "sedan"
+	local color = if table.find(COLORS,paint) then paint else COLORS[(index-1)%#COLORS+1]
+	local style = catalog.models[id].body or id
+	local model = bodyPath(style,color)
 	local body = world.spawn(model, {pos=pos+v(0,.33,0), rot=v(0,yaw,0), tag="vehicle"})
 	local wheels = {}
+	local wheelFinish = catalog.wheelFinish(id,index)
 	for i, offset in OFFSET do
-		local name = if offset.x < 0 then "wheel-left" else "wheel-right"
-		wheels[i] = world.spawn(BASE .. name .. ".gltf", {pos=offset, solid=false, tag="wheel"}, body)
+		local wheelModel = charred.wheel(offset.x,false,wheelFinish)
+		wheels[i] = world.spawn(wheelModel, {pos=offset, solid=false, tag="wheel"}, body)
 	end
-	return {kind="car", index=index, paint=paint, pos=pos, yaw=yaw, speed=0, body=body, wheels=wheels,
-		model=model, damage=damage.new(), native=vehicles.spawn(pos,yaw), assists=true, rpm=950, gear=1, load=0, slip=0, contact=0, loose=0, soft=0, throttle=0}
+	return {kind="car", index=index, modelId=id, bodyStyle=style, wheelFinish=wheelFinish, paint=color, contactProfile=if coachwork[style] then style else models.contactProfile, pos=pos, yaw=yaw, speed=0, body=body, wheels=wheels,
+		model=model, damage=damage.new(), native=vehicles.spawn(pos,yaw,modelId), assists=true, rpm=950, gear=1, load=0, slip=0, contact=0, loose=0, soft=0, throttle=0}
 end
 
 local function localPoint(car,point)
@@ -63,12 +91,14 @@ local function localPoint(car,point)
 	return v(cz*x+sz*y,-sz*x+cz*y,-sx*d.y+cx*z)
 end
 
+models.localPoint=localPoint
+
 -- The Toyama's glazing outlines, in the same axle-centred coordinates as
 -- the contact profile. The two sides mirror each other about x=-.005.
-local panes = {}
+local toyamaPanes = {}
 local function pane(center, rim)
 	for i,a in rim do
-		table.insert(panes,{a=center,u=a-center,b=rim[i%#rim+1]-center})
+		table.insert(toyamaPanes,{a=center,u=a-center,b=rim[i%#rim+1]-center})
 	end
 end
 pane(v(0,.812,-.608),{v(-.55,1.01,-.225),v(0,1.046,-.252),v(.55,1.01,-.225),
@@ -80,14 +110,26 @@ pane(v(.654,.825,-.127),{v(.727,.637,.226),v(.739,.604,-.546),v(.684,.75,-.518),
 pane(v(.649,.844,.685),{v(.605,.955,.832),v(.723,.671,1.07),v(.725,.641,.314),
 	v(.572,1.011,.352),v(.587,.991,.729)})
 
+local shapedPanes = {}
+for id,shape in coachwork do
+	local triangles = {}
+	for _,rim in shape.windows do
+		for i=2,#rim-1 do
+			table.insert(triangles,{a=rim[1],u=rim[i]-rim[1],b=rim[i+1]-rim[1]})
+		end
+	end
+	shapedPanes[id]=triangles
+end
+
 function models.cabinOpening(car,origin,entry,contact)
 	local hit=localPoint(car,entry)
-	if hit.y<-.01 or hit.y>1.15 or hit.z< -1.10 or hit.z>1.66 then return false end
+	local shape=coachwork[car.contactProfile]
+	if hit.y<-.01 or hit.y>(if shape then shape.top+.06 else 1.15) or hit.z<(if shape then shape.sections[1].z else -1.10) or hit.z>(if shape then 2.10 else 1.66) then return false end
 	local side=if hit.x<-.005 then -1 else 1
 	-- The lower opening is exposed only once the corresponding door is off.
-	if math.abs(hit.x)>.56 and hit.y<.67 then
-		local front=hit.z>-.74 and hit.z<.20
-		local rear=hit.z>.31 and hit.z<.89
+	if math.abs(hit.x)>.56 and hit.y<(if shape then shape.doorTop else .67) then
+		local front=hit.z>(if shape then shape.frontDoor else -.74) and hit.z<(if shape then shape.pillar else .20)
+		local rear=hit.z>(if shape then shape.pillar else .31) and hit.z<(if shape then shape.rearDoor else .89)
 		local door=(if side<0 then 2 else 3)+(if rear then 2 else 0)
 		if (front or rear) and bit32.btest(car.missingParts or 0,bit32.lshift(1,door)) then return true end
 	end
@@ -99,8 +141,11 @@ function models.cabinOpening(car,origin,entry,contact)
 	-- the bonnet or a pillar cannot use a distant window to reach the cabin.
 	local start=hit-dir*.12
 	local length=math.min(.48,vector.dot(offset,dir)+.12)
-	start=v(side*(start.x+.005),start.y,start.z)
-	dir=v(side*dir.x,dir.y,dir.z)
+	local panes=shapedPanes[car.contactProfile] or toyamaPanes
+	if not shape then
+		start=v(side*(start.x+.005),start.y,start.z)
+		dir=v(side*dir.x,dir.y,dir.z)
+	end
 	for _,tri in panes do
 		local h=vector.cross(dir,tri.b)
 		local det=vector.dot(tri.u,h)
@@ -123,7 +168,7 @@ function models.closestPoint(car,worldPoint,radius)
 		local d=worldPoint-(car.pos+v(0,.78,0))
 		if vector.dot(d,d)>(radius+2.61)^2 then return nil end
 	end
-	return vehicles.closest_point(car.native,models.contactProfile,worldPoint)
+	return vehicles.closest_point(car.native,car.contactProfile or models.contactProfile,worldPoint)
 end
 
 function models.raycast(fleet,origin,direction,maxDistance,ignoreCar,secondIgnore)
@@ -135,7 +180,7 @@ function models.raycast(fleet,origin,direction,maxDistance,ignoreCar,secondIgnor
 		local along=math.clamp(vector.dot(d,direction),0,limit)
 		local offset=d-direction*along
 		if vector.dot(offset,offset)>6.8 then continue end
-		local hit=vehicles.raycast(car.native,models.contactProfile,origin,direction,limit)
+		local hit=vehicles.raycast(car.native,car.contactProfile or models.contactProfile,origin,direction,limit)
 		if hit and (not best or hit<limit or (hit==limit and car.index<best.index)) then best,limit=car,hit end
 	end
 	if best then return best,origin+direction*limit,limit end
@@ -157,7 +202,7 @@ function models.hit(car,worldPoint,amount,owner)
 	local old=car.missingParts or 0
 	detachment.hit(car,p,amount)
 	if not changed and not dented and old==(car.missingParts or 0) then return false end
-	if dented or old~=(car.missingParts or 0) then vehicles.dent_query(car.native,models.contactProfile,car.damage.dents or {},car.body,car.missingParts or 0) end
+	if dented or old~=(car.missingParts or 0) then vehicles.dent_query(car.native,car.contactProfile or models.contactProfile,car.damage.dents or {},car.body,car.missingParts or 0) end
 	car.damageDirty=true
 	return true
 end
@@ -175,7 +220,7 @@ function models.explode(car)
 	detachment.explode(car)
 	local mask=car.missingParts or 0
 	local dents=car.damage.dents or {}
-	vehicles.dent_query(car.native,models.contactProfile,dents,car.body,mask)
+	vehicles.dent_query(car.native,car.contactProfile or models.contactProfile,dents,car.body,mask)
 	world.dent(car.body,if car.dentActive then dents else nil,mask)
 	car.damageDirty=true
 	return true
@@ -334,7 +379,9 @@ end
 
 -- Warp Humans' seated pose uses a floor anchor and faces +Z; sedans face -Z.
 function models.seat(car,side)
-	return car.pos+util.right(car.yaw)*(.44*side)+util.forward(car.yaw)*.04+v(0,.02,0),car.yaw+math.pi
+	local shape=coachwork[car.bodyStyle]
+	local seat=if shape then shape.seat else v(.44,.02,-.04)
+	return car.pos+util.right(car.yaw)*(seat.x*side)-util.forward(car.yaw)*seat.z+v(0,seat.y,0),car.yaw+math.pi
 end
 
 function models.drive(input)
@@ -352,6 +399,8 @@ end
 
 function models.sync(car)
 	local p = vehicles.get(car.native)
+	-- Replacing or relocating a chassis starts a new sweep at its destination.
+	car.prevPos,car.prevYaw=p.previous_pos-v(0,.33,0),p.previous_rot.y
 	car.rotation=p.rot
 	car.pos, car.yaw, car.active = p.pos - v(0,.33,0), p.rot.y, not p.parked
 	car.speed, car.gear, car.rpm, car.cut = p.speed, p.gear, p.rpm, p.cut

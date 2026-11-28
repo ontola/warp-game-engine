@@ -26,6 +26,10 @@
 //!   the peak. Rolling: car tyre on solid sand 0.04-0.08, loose sand 0.2-0.4
 //!   (Engineering ToolBox rolling friction table, no primary source given);
 //!   the table takes firm sand, mid range.
+//! - T.C. Petterson, S.D. Gooch, "Rolling resistance of ATV tyres in
+//!   agriculture", DESIGN 2020, Table 2: seven tyres towed at 10 km/h on firm
+//!   short pasture grass (10-70 mm), 0.049-0.09, mean 0.074; the same tyres
+//!   on a hard-packed laneway 0.035-0.09 at 20 km/h.
 //! Loose gravel has no sourced friction value yet; it keeps the ratio of the
 //! earlier table (marked below). Grass's peak is not measured either: it
 //! takes gravel's sliding/peak ratio over the measured sliding friction.
@@ -93,7 +97,7 @@ const SAND: f64 = 0.68;
 pub const TABLE: [Grip; 8] = [
     g(0.60 / DRY, 0.55 / 0.60, 0.020, 0.0),   // gravel (Wong), rolled gravel (Bosch)
     g(0.52 / DRY, 0.55 / 0.60, 0.050, 0.0),   // loose gravel: earlier ratio to gravel (0.86), unsourced; unpaved road
-    g(GRASS_SLIDE / LOOSE_RATIO / DRY, LOOSE_RATIO, 0.100, 120.0), // dry rye-grass, sliding 0.37 (Cenek); field, low end (Bosch)
+    g(GRASS_SLIDE / LOOSE_RATIO / DRY, LOOSE_RATIO, 0.074, 120.0), // dry rye-grass, sliding 0.37 (Cenek); short grass (Petterson)
     g(0.68 / DRY, 0.65 / 0.68, 0.050, 200.0), // dry earth road (Wong); unpaved road (Bosch)
     g(0.50 / DRY, 0.525 / 0.60, 0.050, 0.0),  // standing water, 2 mm puddles (Bosch); wet asphalt's sliding level
     g(1.0, 0.75 / DRY, 0.013, 0.0),           // dry asphalt (Wong); asphalt (Bosch)
