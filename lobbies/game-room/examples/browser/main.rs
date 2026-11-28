@@ -592,7 +592,7 @@ pub(crate) mod page {
         {
             // The browser page's notice (index.html #club-notice), without
             // the keyboard: a phone host has none.
-            const EMPTY: &str = "Connect a controller and press A\nYou can also scan the QR code and pick Play on this phone, but a controller is the best way to play";
+            const EMPTY: &str = "Grab a controller\nConnect one to join. Or scan the QR code with your phone.";
             if empty { app::web::banner(EMPTY, None) } else { app::web::clear_banner(Some(EMPTY)) }
         }
         #[cfg(target_arch = "wasm32")]
@@ -666,7 +666,7 @@ pub(crate) mod page {
         SHOWN.with(|s| *s.borrow_mut() = Some((who.clone(), split)));
         #[cfg(target_os = "android")]
         {
-            const TEXT: &str = "Splitscreen Club is made for controllers\nConnect one and press A to take over from the keyboard";
+            const TEXT: &str = "Grab a controller\nBest with a controller: connect one and your player moves to it.";
             if who.is_some() { app::web::banner(TEXT, None) } else { app::web::clear_banner(Some(TEXT)) }
         }
         #[cfg(target_arch = "wasm32")]
