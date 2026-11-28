@@ -296,11 +296,7 @@ pub(crate) fn cameras(race: &Race, poses: &[CarPose], yaw: &[f32; 4], far: &[boo
         let velocity = p.linvel(&race.phys); let angular = p.angvel(&race.phys);
         let (position, heading) = rest[i].sample(car.pos, car.rot,
             Vec3::new(velocity.x, velocity.y, velocity.z), Vec3::new(angular.x, angular.y, angular.z));
-        let back = Quat::from_rotation_y(yaw[i]) * -heading;
-        let distance = if far[i] { 8.0 } else { 5.2 };
-        let mut pos = position + back * distance + Vec3::Y * if far[i] { 3.0 } else { 2.05 };
-        pos.y = pos.y.max(race.stage.height(pos.x as f64, pos.z as f64) as f32 + 0.7);
-        Camera { pos, target: position + Vec3::Y * 0.9 + heading * 1.5, fov_y: 64f32.to_radians(), near: 0.1 }
+        crate::chase_camera::camera(&race.stage, position, heading, yaw[i], far[i])
     }).collect()
 }
 

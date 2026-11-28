@@ -1703,6 +1703,7 @@ dependencies = [
  "script",
  "serde",
  "serde_json",
+ "sideways-web",
  "spaceracer-app",
  "spellstorm-app",
  "splitscreen-club",
@@ -5595,11 +5596,20 @@ dependencies = [
 name = "sideways-web"
 version = "0.1.0"
 dependencies = [
+ "app",
+ "audio",
+ "gdcompat",
+ "glam 0.31.1",
+ "gltf",
+ "image",
  "kern",
+ "render",
  "script",
+ "serde",
  "serde_json",
  "sideways",
- "wasm-bindgen",
+ "toml",
+ "vfs",
 ]
 
 [[package]]

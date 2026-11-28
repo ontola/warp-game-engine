@@ -133,6 +133,8 @@ impl Ground for StageGround<'_> {
 
 #[derive(Default)]
 pub struct StageScenery {
+    /// Captured collision heights and road distances, shared with the renderer.
+    pub terrain: Vec<builder::Chunk>,
     pub trees: Vec<builder::Spot>,
     pub rocks: Vec<builder::Spot>,
 }
@@ -146,15 +148,16 @@ fn build_colliders_for_scene(stage: &Stage, mut scenery: Option<&mut StageScener
     let mut phys = Physics::new();
     let cells = builder::chunk_cells(stage);
     let mut trees = 0;
-    let mut insert = |chunk: builder::Chunk| {
+    let mut insert = |mut chunk: builder::Chunk| {
         phys.add_chunk(&chunk);
         for tree in &chunk.trees {
             phys.add_trunk(tree);
         }
         trees += chunk.trees.len();
         if let Some(scene) = scenery.as_deref_mut() {
-            scene.trees.extend(chunk.trees);
-            scene.rocks.extend(chunk.rocks);
+            scene.trees.append(&mut chunk.trees);
+            scene.rocks.append(&mut chunk.rocks);
+            scene.terrain.push(chunk);
         }
     };
     // Browser workers/SharedArrayBuffer are optional. Build one chunk at a time

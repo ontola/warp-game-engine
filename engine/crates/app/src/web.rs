@@ -767,6 +767,25 @@ thread_local! {
 /// a game F4 leaves it with [`Exit::ReportBug`] instead.
 pub fn take_report_key() -> bool { REPORT_KEY.with(|r| r.replace(false)) }
 
+thread_local! {
+    static WANTS_STATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static LAST_STATE: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Ask the running game for its next Game::state snapshot and take the previous
+/// reply, if any. Poll the module which owns the canvas (page or game worker).
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn poll_game_state() -> Option<String> {
+    WANTS_STATE.set(true);
+    LAST_STATE.with(|reply| reply.borrow_mut().take())
+}
+
+pub(crate) fn sample_game_state(game: &dyn Game) {
+    if WANTS_STATE.replace(false) {
+        LAST_STATE.with(|reply| *reply.borrow_mut() = game.state());
+    }
+}
+
 /// The host tells the shell whether a game (not its room) has the screen:
 /// only then is Back the host's, read on release with its RB/LB chords
 /// ([`crate::back_chord`]). In the room Back stays the room's.
@@ -1009,6 +1028,7 @@ impl Shell {
             if !self.exited && self.game.quit() { self.exited = exit(Exit::Quit); }
         }
         if steps == 6 { self.acc = 0.0; }
+        sample_game_state(&*self.game);
         TAKES.with(|t| t.set(self.game.takes_joins()));
         let tick_ms = ms(t_tick);
         let alpha = (self.acc / step).clamp(0.0, 1.0);

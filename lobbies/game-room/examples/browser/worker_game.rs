@@ -33,11 +33,20 @@ pub async fn game_in_worker(canvas: web_sys::OffscreenCanvas, folder: String, pl
 }
 
 /// Each local player's controls, from the page: a JSON array of
-/// `{mv:[x,y], look:[x,y], aim:[x,y], triggers:[l,r], held, pressed}`.
+/// `{mv, look, aim, triggers, held, pressed, device, couch}`. Older hosts may
+/// omit the seat metadata; games then receive unassigned devices and places.
 #[wasm_bindgen]
 pub fn worker_controls(json: &str) {
     let Ok(Value::Array(list)) = serde_json::from_str::<Value>(json) else { return };
     let pair = |v: &Value| [v[0].as_f64().unwrap_or(0.0) as f32, v[1].as_f64().unwrap_or(0.0) as f32];
+    if list.iter().any(|seat| seat.get("device").is_some()) {
+        app::set_seat_devices(list.iter().map(|seat| {
+            seat["device"].as_str().and_then(|name| app::Device::parse(name).ok())
+        }).collect());
+    }
+    if list.iter().any(|seat| seat.get("couch").is_some()) {
+        app::set_seat_couch(list.iter().map(|seat| seat["couch"].as_i64()).collect());
+    }
     let players = list.iter().map(|c| Controls {
         mv: pair(&c["mv"]), look: pair(&c["look"]), aim: pair(&c["aim"]), triggers: pair(&c["triggers"]),
         held: Buttons(c["held"].as_u64().unwrap_or(0) as u32), pressed: Buttons(c["pressed"].as_u64().unwrap_or(0) as u32),
@@ -209,8 +218,9 @@ struct WorkerGame { id: u32, players: usize, back: bool, quit: bool }
 impl Game for WorkerGame {
     fn local_players(&self) -> usize { self.players }
     fn tick(&mut self, controls: &[Controls]) {
-        let list: Vec<Value> = controls.iter().map(|c| json!({
+        let list: Vec<Value> = controls.iter().enumerate().map(|(i,c)| json!({
             "mv": c.mv, "look": c.look, "aim": c.aim, "triggers": c.triggers, "held": c.held.0, "pressed": c.pressed.0,
+            "device": app::seat_device(i).map(|d| d.to_string()), "couch": app::seat_couch(i),
         })).collect();
         game_controls(self.id, &Value::Array(list).to_string());
         match take_exit(self.id).as_str() {

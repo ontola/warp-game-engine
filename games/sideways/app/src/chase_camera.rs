@@ -23,6 +23,16 @@ impl RestAnchor {
     }
 }
 
+/// Chase view shared by desktop and Game Room. Keep the eye above the same
+/// terrain the wheels collide with, including while orbiting a mountainside.
+pub fn camera(stage: &sideways::stage::Stage, position: Vec3, heading: Vec3, yaw: f32, far: bool) -> render::Camera {
+    let back = Quat::from_rotation_y(yaw) * -heading;
+    let distance = if far { 8.0 } else { 5.2 };
+    let mut pos = position + back * distance + Vec3::Y * if far { 3.0 } else { 2.05 };
+    pos.y = pos.y.max(stage.height(pos.x as f64, pos.z as f64) as f32 + 0.7);
+    render::Camera { pos, target: position + Vec3::Y * 0.9 + heading * 1.5, fov_y: 64f32.to_radians(), near: 0.1 }
+}
+
 /// Both local pads and Splitscreen Club pass raw [-1,1] axes through this one radial
 /// gate. Hysteresis prevents threshold noise from alternating orbit/recenter.
 pub fn orbit(yaw: f32, look: [f32; 2], dt: f32, active: &mut bool) -> f32 {

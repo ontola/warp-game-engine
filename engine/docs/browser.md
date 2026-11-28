@@ -9,20 +9,20 @@ adaptive quality.
 
 ## Sideways
 
-Build the stand-alone rally game with the same wasm-bindgen and WASI toolchain used
-for the browser Game Room. Run the following commands from the repository root.
+Sideways is a built-in Rust game on the `--warp` Game Room shelf. The browser
+host fetches its rally assets under `games/sideways/assets/` and presents each
+driver's view with the shared WebGPU renderer. The build needs Python Pillow
+(`python3-pil` on Debian/Ubuntu) to size the rally textures for the browser.
+
+For a focused shelf, build and serve the Game Room from the repository root:
 
 ```sh
 python3 engine/tools/build-web.py --sideways --serve
-# Open http://localhost:8790/
+# Open http://localhost:8790/?game=sideways
 ```
 
-The output directory `build/sideways-web/` contains the WebAssembly race simulation,
-WebGL 2 client, car models, textures and credits. Serve the whole directory from a
-static HTTP or HTTPS host. The default `--warp` build embeds the same files under
-`sideways/` and registers the game in the lobby. The Game Room supplies the seats,
-controller frames and pause/resume messages. Isolated Luau shelves and Android asset
-packs can still be built independently. [Sideways controls](../../games/sideways/README.md#play-in-a-browser).
+The output is in `build/sideways-web/`. Serve the whole directory over HTTPS
+or localhost. [Sideways](../../games/sideways/README.md#play-in-a-browser).
 
 ## Small updates for a dedicated playtest
 
@@ -310,6 +310,16 @@ worker). Measured on an M5 Pro in Chrome: "ready 62 ms after Play".
   the worker compiles (4 to 6 s, once per game per browser): Chrome
   compiles every context's pipelines in one process. Async pipeline
   creation (`createRenderPipelineAsync`) is the fix, not done yet.
+
+## Inspecting a running game
+
+Call `window.warp.poll_game_state()` on a Game Room page to request the active
+game’s `Game::state()` at the next frame. A subsequent call returns that JSON
+string, or `undefined` when a snapshot is unavailable. Each call also requests
+another sample. Games that draw to a worker canvas expose the same function in
+the worker’s loaded `pkg/browser.js` module. An ordinary play session incurs no
+snapshot serialization. The Sideways browser smoke test uses this to measure
+each car’s speed and position after sending input through the browser.
 
 ## Error reports (Sentry)
 

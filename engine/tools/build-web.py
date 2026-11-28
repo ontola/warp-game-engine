@@ -62,7 +62,7 @@ const games = await (await fetch('games/index.json')).json();
 const room = ROOM;
 if (room) {
   for (const g of await window.clubGameLibrary()) {
-    if (g.web_entry && !games.includes(g.folder)) games.push(g.folder);
+    if ((g.web_entry || g.builtin) && !games.includes(g.folder)) games.push(g.folder);
   }
 }
 const current = () => new URLSearchParams(location.search).get('game') || (room ? 'room' : games[0]);
@@ -112,7 +112,7 @@ parser.add_argument('--package', default='app', help='crate of the example (defa
 parser.add_argument('--example', default='terrain_fly', help='example to build (default terrain_fly)')
 parser.add_argument('--glb', action='append', default=[], help='a GLB to copy into assets/, with its NAME.light.bin when present (house_view)')
 parser.add_argument('--warp', action='store_true', help='build the Game Room with Luau games (lobbies/game-room/examples/browser/main.rs)')
-parser.add_argument('--sideways', action='store_true', help='build the standalone Sideways rally game in build/sideways-web')
+parser.add_argument('--sideways', action='store_true', help='build the Game Room with a Sideways-only shelf in build/sideways-web')
 parser.add_argument('--bare', action='store_true', help='with --warp: the games without the room (examples/warp_web.rs)')
 parser.add_argument('--games', default=','.join(WARP_GAMES), help='games/ folders to serve with --warp (comma separated)')
 parser.add_argument('--luau-only', action='store_true', help='only include the selected Luau games on the browser shelf')
@@ -125,8 +125,11 @@ args = parser.parse_args()
 custom_shelf = bool(args.web_game or args.luau_only or args.games != ','.join(WARP_GAMES))
 if args.sideways:
     if args.warp or args.production_shelf or args.assets_only or args.bare or custom_shelf:
-        parser.error('--sideways builds a standalone game; use --warp for the Game Room')
+        parser.error('--sideways selects a focused Game Room shelf')
     OUT = ROOT / 'build/sideways-web'
+    args.warp = True
+    args.games = ''
+    custom_shelf = True
 if args.production_shelf:
     if args.bare or args.assets_only or args.luau_only or args.games != ','.join(WARP_GAMES):
         parser.error('--production-shelf builds the full browser lobby; use --web-game for a custom shelf')
@@ -194,6 +197,20 @@ def luau_env(env):
 # shelf entry: `meta` a gamenight.json (cover.png beside it) or the fields
 # inline with `cover`.
 RUST_GAMES = {
+    'sideways': {
+        'root': 'games/sideways',
+        'files': [f'assets/cars/{name}.glb' for name in ('asti_stradale', 'mv6', 'toyama_xr')]
+                 + [f'assets/meshes/{name}.kmesh' for name in ('fir_a_near', 'fir_b_near', 'fir_c_near', 'rock_moss_set_01')]
+                 + [f'assets/textures/{name}_albedo.jpg' for name in ('forest_leaves_02', 'forrest_ground_03', 'grass_ground',
+                                                                      'forest_ground_04', 'rock_face_03', 'gravel_ground_01',
+                                                                      'stone_wall_04', 'mossy_rock')]
+                 + ['assets/trees/trunk_a_albedo.jpg', 'assets/trees/trunk_b_albedo.jpg', 'assets/trees/bark_albedo.jpg',
+                    'assets/trees/authored_pine_albedo.png', 'assets/sky/sky_2k.hdr'],
+        'texture_limit': 1024,
+        'meta': 'games/sideways/gamenight.json',
+        'cover': 'games/sideways/assets/gamenight/cover.png',
+        'licenses': ['assets/licenses/CREDITS.txt', 'assets/licenses/LICENSE-CC-BY-4.0.txt', 'assets/licenses/OFL-BarlowCondensed.txt'],
+    },
     'spellstorm': {'root': 'games/spellstorm/app/assets', 'files': ['kits/**/*', 'characters/**/*'],
                    'meta': 'games/spellstorm/store/gamenight.json'},
     'spaceracer': {'root': 'games/spaceracer', 'files': ['rules/*.luau'] + [f'assets/source/assets/{n}.png' for n in ('office-facade', 'corporate-posters', 'city-billboards', 'paint-wear')] + ['assets/trees/*.glb'],
@@ -264,11 +281,43 @@ def copy_games(names):
     for name, game in ({} if args.luau_only else RUST_GAMES).items():
         # A Rust game built into the engine (examples/browser/builtin.rs):
         # its files, files.json relative to its root, and its shelf entry.
+        if (args.sideways and name != 'sideways') or (name == 'sideways' and (args.assets_only or args.bare)):
+            continue
         src = ROOT / game['root']
         files = sorted({str(p.relative_to(src)).replace(os.sep, '/') for pattern in game['files'] for p in src.glob(pattern)
                         if p.is_file() and p.suffix not in ('.md', '.txt')})
+        if name == 'sideways':
+            maps = [rel.replace('_albedo.', suffix) for rel in files if '_albedo.' in rel
+                    for suffix in ('_normal.', '_rough.')]
+            files = sorted(files + [rel for rel in maps if (src / rel).is_file()])
         if not files: sys.exit(f'{name}: no files match {game["files"]} in {game["root"]}')
         for rel in files:
+            target = out / name / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if game.get('texture_limit') and target.suffix.lower() in ('.jpg', '.png'):
+                from PIL import Image
+                with Image.open(src / rel) as image:
+                    limit = game['texture_limit']
+                    if '_normal.' in rel or '_rough.' in rel:
+                        limit //= 2
+                    if max(image.size) > limit:
+                        image.thumbnail((limit, limit), Image.Resampling.LANCZOS)
+                        image.save(target, **({'quality': 90} if target.suffix == '.jpg' else {}))
+                        continue
+            shutil.copy(src / rel, target)
+        if name == 'sideways':
+            # Native grass uses the tuft at the bottom right of the Poly Haven atlas.
+            from PIL import Image
+            atlas = src / 'assets/grass'
+            tuft = 'assets/grass/tuft.png'
+            with Image.open(atlas / 'grass_medium_01_diff_2k.jpg') as colour, Image.open(atlas / 'grass_medium_01_alpha_2k.png') as mask:
+                crop = (1160, 1778, 1674, 2048)
+                patch = colour.crop(crop).convert('RGBA')
+                patch.putalpha(mask.convert('L').crop(crop))
+                (out / name / tuft).parent.mkdir(parents=True, exist_ok=True)
+                patch.save(out / name / tuft)
+            files.append(tuft)
+        for rel in game.get('licenses', []):
             (out / name / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(src / rel, out / name / rel)
         (out / name / 'files.json').write_text(json.dumps(files))
@@ -277,14 +326,14 @@ def copy_games(names):
         if cover.exists(): shutil.copy(cover, out / name / 'cover.png')
         shot = cover.with_name('gameplay.png')
         if shot.exists(): shutil.copy(shot, out / name / 'screenshot.png')
-        kb = sum((src / f).stat().st_size for f in files) / 1024
+        kb = sum((out / name / f).stat().st_size for f in files) / 1024
         print(f'build/web/games/{name}: {len(files)} files, {kb:.0f} KB (built in)')
         players = meta.get('players', {})
         lo, hi = players.get('min', 1), players.get('max', 4)
         library.append({'id': meta.get('id', name), 'folder': name, 'title': meta.get('title', name), 'tagline': meta.get('tagline', ''),
                          'players': f'{lo}-{hi}' if lo != hi else str(lo), 'min_players': lo, 'max_players': hi, 'has_cover': cover.exists(), 'has_screenshot': shot.exists(), 'bots': 0, 'builtin': True,
                          'keyboard': players.get('keyboard') is True, 'mouse': players.get('mouse') is True, 'shared_keyboard': players.get('shared_keyboard', 1),
-                         'beta': meta.get('beta') is True, 'version': str(meta.get('version') or files_version(src, files))})
+                         'beta': meta.get('beta') is True, 'version': str(meta.get('version') or files_version(out / name, files))})
     for meta, relative, cover in browser_games:
         game_id = meta['id']
         if any(g['id'] == game_id or g['folder'] == game_id for g in library):
@@ -341,22 +390,8 @@ if not args.no_build:
         sys.exit(f'wasm-bindgen {version} is needed (found {found}): cargo install wasm-bindgen-cli --version {version} --locked')
     env = dict(os.environ, RUSTFLAGS='--cfg getrandom_backend="wasm_js"')
     target_dir = ROOT / env.get('CARGO_TARGET_DIR', 'target')
-    if args.warp or args.sideways:
+    if args.warp:
         luau_env(env)
-    include_sideways = args.warp and not args.bare and (args.production_shelf or not custom_shelf)
-    if args.sideways or include_sideways:
-        dest = OUT if args.sideways else OUT / 'sideways'
-        subprocess.run(['cargo', 'build', '--locked', '--release', '--lib', '--target', 'wasm32-unknown-unknown', '-p', 'sideways-web'],
-                       cwd=ROOT, env=env, check=True)
-        wasm = target_dir / 'wasm32-unknown-unknown/release/sideways_web.wasm'
-        subprocess.run([sys.executable, str(ROOT / 'games/sideways/tools/build_web.py'), '--out', str(dest)], cwd=ROOT, check=True)
-        subprocess.run([bindgen, '--target', 'web', '--no-typescript', '--out-dir', str(dest / 'pkg'), str(wasm)], check=True)
-        if include_sideways:
-            args.web_game.append((ROOT / 'games/sideways/gamenight.json', 'sideways/index.html',
-                                  ROOT / 'games/sideways/assets/gamenight/cover.png'))
-        print(f'Sideways browser build: {dest}', flush=True)
-
-if not args.no_build and not args.sideways:
     subprocess.run(['cargo', 'build', '--release', '--target', 'wasm32-unknown-unknown', '-p', args.package, '--example', args.example], cwd=ROOT, env=env, check=True)
     OUT.mkdir(parents=True, exist_ok=True)
     wasm = target_dir / f'wasm32-unknown-unknown/release/examples/{args.example}.wasm'

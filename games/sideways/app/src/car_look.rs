@@ -96,6 +96,11 @@ impl Looks {
         Ok(looks)
     }
 
+    /// The shipped Luau surface assignments without filesystem access.
+    pub fn bundled() -> Result<Self, String> {
+        Ok(Self { doc: parse(BUILT_IN)?, overrides: Vec::new(), path: None })
+    }
+
     /// Read the same file again (after an edit).
     pub fn reload(&self) -> Result<Looks, String> {
         Looks::load(self.path.as_deref(), self.overrides.clone())

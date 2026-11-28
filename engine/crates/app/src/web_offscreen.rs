@@ -144,6 +144,7 @@ fn frame(live: &Rc<RefCell<Live>>) -> Result<(), String> {
         if l.game.quit() && !std::mem::replace(&mut l.quit, true) { post(&serde_json::json!({"type": "exit", "why": "quit"})); }
         if l.game.take_back() { post(&serde_json::json!({"type": "exit", "why": "back"})); }
     }
+    super::web::sample_game_state(&*l.game);
     // Whether the game wants the mouse locked: the page locks it (a click).
     let capture = l.game.mouse_capture();
     if capture != l.capture {

@@ -14,6 +14,7 @@ pub struct CarMeshes {
     pub wheels: [Option<usize>; 4],
 }
 
+#[derive(Clone, Copy)]
 pub struct Wheel {
     pub anchor: Vec3,
     pub compression: f32,
@@ -67,7 +68,7 @@ fn bounds<'a>(verts: impl Iterator<Item = &'a Vertex>) -> [f32; 4] {
 /// sets another. Each surface's slot is appended to `slots`, in the order
 /// of `Scene::car_materials`, so edited data can be applied later.
 pub fn load(scene: &mut Scene, path: &std::path::Path, car: usize, game_colour: [f32; 3], looks: &Looks, slots: &mut Vec<Slot>, textures: &mut HashMap<String, i32>) -> Result<CarMeshes, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let bytes = render::files::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     // Unvalidated: the cars use EXT_texture_webp, which gltf 1.4 does not know.
     let g = gltf::Gltf::from_slice_without_validation(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     let blob = g.blob.as_deref().ok_or("glb without binary chunk")?;
