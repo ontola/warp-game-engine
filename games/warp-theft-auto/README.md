@@ -36,6 +36,7 @@ A new round generates a new city seed. Pass `--seed 1948` to replay a layout. Th
 | Take a vehicle or get out | F | Y / North |
 | Accelerate or brake and reverse | W / S | RT / LT or left stick |
 | Steer and handbrake | A / D, Space | Left stick, A |
+| Traction and stability control on or off (the rally car starts with them off) | Up arrow | D-pad up |
 | Pilot: climb, descend and turn | W / S, A / D | Left stick vertically and horizontally |
 | Pilot: pitch and bank | Arrow keys | Right stick |
 | Pilot: fire rockets | Left mouse | RT |

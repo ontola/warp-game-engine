@@ -243,6 +243,7 @@ function mobility.tick(m,dt,input)
 		car.prevPos, car.prevYaw = car.pos, car.yaw
 		local inp = if car.owner then input[car.owner] or {} else nil
 		if car.kind=="car" then
+			if inp and inp.pressed and inp.pressed.up then models.setAssists(car,not car.assists) end
 			local controls = if car.auto then car.auto(car,dt) else models.drive(inp)
 			controls=models.damagedControls(car,controls)
 			if controls or car.wasDriven then vehicles.drive(car.native,controls) end

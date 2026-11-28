@@ -565,6 +565,8 @@ Walkers, world rays and overlap queries use the grid. Call `vehicles.reset("city
 
 `vehicles.grip_areas({{pos=vector.create(x,y,z), width=W, depth=D, yaw=0, grip="grass"}, ...})` paints grip onto flat colliders that are not a heightfield, such as park lawns on a city floor box. Each area is a yawed W by D rectangle in plan, within 1 m of `pos.y`; a later area wins where they overlap (a path across a lawn). It replaces the previous list; call it after `vehicles.reset`.
 
+`vehicles.assists(id, {traction_control=false, esc=false})` switches a car's driver aids, like the ESP button of a road car, and returns the settings in force (`vehicles.assists(id)` only reads them). The stock car has both on. With traction control off the driven wheels spin up when you floor it, which is what throws a roost of gravel, grass or sand.
+
 ### Your own shader
 
 Optional `lighting.wgsl` and `finish.wgsl` files control the lit colour and the per-view opaque image. See [Artist lighting and image effects](materials.md#artist-lighting-and-image-effects) for the signatures and a playable example.

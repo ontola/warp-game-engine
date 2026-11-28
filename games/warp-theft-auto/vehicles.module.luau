@@ -49,7 +49,7 @@ function models.car(pos, yaw, index, paint)
 		wheels[i] = world.spawn(BASE .. name .. ".gltf", {pos=offset, solid=false, tag="wheel"}, body)
 	end
 	return {kind="car", index=index, paint=paint, pos=pos, yaw=yaw, speed=0, body=body, wheels=wheels,
-		model=model, damage=damage.new(), native=vehicles.spawn(pos,yaw), rpm=950, gear=1, load=0, slip=0, contact=0, loose=0, soft=0, throttle=0}
+		model=model, damage=damage.new(), native=vehicles.spawn(pos,yaw), assists=true, rpm=950, gear=1, load=0, slip=0, contact=0, loose=0, soft=0, throttle=0}
 end
 
 local function localPoint(car,point)
@@ -319,6 +319,13 @@ function models.streamDamage(fleet,dt)
 			end
 		end
 	end
+end
+
+-- Traction and stability control, like a road car's ESP button. Off, the
+-- front wheels spin up when floored and throw gravel, grass and sand.
+function models.setAssists(car,on)
+	car.assists=on
+	vehicles.assists(car.native,{traction_control=on,esc=on})
 end
 
 function models.damagedControls(car,controls)

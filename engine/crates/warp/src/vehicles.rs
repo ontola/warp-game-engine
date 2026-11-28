@@ -87,6 +87,19 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             .set_grip_areas(areas).map_err(|e| error(&e))
     })?)?;
     let c = core.clone();
+    t.set("assists", lua.create_function(move |lua, (id, opts): (u32, Option<Table>)| {
+        let mut c = lock(&c);
+        let (tcs, esc) = match &opts {
+            Some(t) => (t.raw_get::<Option<bool>>("traction_control")?, t.raw_get::<Option<bool>>("esc")?),
+            None => (None, None),
+        };
+        if tcs.is_some() || esc.is_some() { sim(&c, "vehicles.assists")?; }
+        let Some((tcs, esc)) = c.world.fleet.as_mut().and_then(|f| f.set_assists(id, tcs, esc)) else { return Ok(None) };
+        let t = lua.create_table()?;
+        t.set("traction_control", tcs)?; t.set("esc", esc)?;
+        Ok(Some(t))
+    })?)?;
+    let c = core.clone();
     t.set("contact_profile", lua.create_function(move |_, (name, bottom, list): (String, f32, Table)| {
         let mut c = lock(&c);
         sim(&c, "vehicles.contact_profile")?;

@@ -243,6 +243,16 @@ impl Fleet {
         true
     }
 
+    /// Switch driver aids on one car, like the ESP button in a road car:
+    /// traction control and stability control. `None` keeps a setting.
+    /// Returns the settings now in force, or None for an unknown car.
+    pub fn set_assists(&mut self, id: u32, traction_control: Option<bool>, esc: Option<bool>) -> Option<(bool, bool)> {
+        let spec = &mut self.cars.get_mut(&id)?.car.spec;
+        if let Some(on) = traction_control { spec.traction_control = on; }
+        if let Some(on) = esc { spec.esc = on; }
+        Some((spec.traction_control, spec.esc))
+    }
+
     /// A missing driver engages the parking brake and freezes the car once it settles.
     pub fn drive(&mut self, id: u32, input: Option<Pedals>) -> bool {
         let Some(entry) = self.cars.get_mut(&id) else { return false };
@@ -601,6 +611,22 @@ mod tests {
         let w = &fleet.cars[&id].car.wheels;
         assert!(w.iter().all(|w| w.surface == Surface::Asphalt), "the later path wins over the lawn");
         assert!(fleet.set_grip_areas(vec![GripArea { half: glam::Vec2::ZERO, ..lawn }]).is_err());
+    }
+
+    #[test]
+    fn switching_traction_control_off_lets_the_driven_wheels_spin() {
+        let grid = crate::terrain::HeightGrid::new(2, 400., &[0.; 4], Surface::Grass, &[]).unwrap();
+        let mut fleet = Fleet::new(std::iter::empty());
+        fleet.add_heightfield(crate::terrain::PlacedGrid::new(Arc::new(grid), Rotation::IDENTITY, Vec3::ZERO));
+        let on = fleet.spawn(CarSpec::compact(), Vec3::ZERO, 0.);
+        let off = fleet.spawn(CarSpec::compact(), Vec3::X * 20., 0.);
+        assert_eq!(fleet.set_assists(off, Some(false), Some(false)), Some((false, false)));
+        assert_eq!(fleet.set_assists(on, None, None), Some((true, true)));
+        assert_eq!(fleet.set_assists(999, Some(false), None), None);
+        for id in [on, off] { fleet.drive(id, Some(Pedals { throttle: 1., ..Default::default() })); }
+        for _ in 0..60 { fleet.step(1. / 60.); }
+        let spin = |id: u32| { let w = &fleet.cars[&id].car.wheels[0]; w.omega * w.radius - w.vx };
+        assert!(spin(off) > 3. * spin(on).max(0.1), "{} {}", spin(off), spin(on));
     }
 
     #[test]

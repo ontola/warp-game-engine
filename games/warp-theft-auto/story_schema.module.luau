@@ -113,7 +113,7 @@ end
 
 local actors={
 	person={kind="key",key="key",name="name?",pos="pos",yaw="angle?",look="look?"},
-	car={kind="key",key="key",name="name?",pos="pos",yaw="angle?",paint="paint?"},
+	car={kind="key",key="key",name="name?",pos="pos",yaw="angle?",paint="paint?",assists="bool?"},
 }
 local actions={
 	walk={person="key",points="points",speed="speed?",wait="bool?"},

@@ -3,7 +3,8 @@
 local car="kestrel"
 return {
     id="mariner_rally", title="Mariner Ridge Rally",
-    cast={{kind="car",key=car,name="Red Kestrel",paint="vermilion",pos={place="rallyStart"}}},
+    -- A rally car runs without traction or stability control.
+    cast={{kind="car",key=car,name="Red Kestrel",paint="vermilion",pos={place="rallyStart"},assists=false}},
     steps={
         {op="enter",car=car,text="Head west out of town. Take the red Kestrel at the Mariner Wood trailhead."},
         {op="race_route",route="rally",car=car,radius=6,text="Follow the gravel road.",

@@ -280,6 +280,11 @@ function instruments.draw(cityState, fleet, clock, job, player, story, menu, tit
 		mode = if seat.mode == "drive" then string.format("%d km/h", math.floor(math.abs(seat.speed)*3.6+.5)) else string.format("%d m ALT", math.floor(seat.pos.y+.5))
 		action = if seat.mode == "fly" then "Space / A   Rise     Shift / RB   Lower" else "W / RT   Gas     S / LT   Brake"
 		if seat.mode == "drive" and math.abs(seat.speed) < 2 then action = "W / RT   Gas     F / Y   Exit" end
+		local car=if seat.mode=="drive" and seat.vehicle then fleet.vehicles[seat.vehicle] else nil
+		if car then
+			if car.assists==false then mode=mode.."   TCS OFF" end
+			action=action.."     Up / D-pad up   TCS "..(if car.assists==false then "on" else "off")
+		end
 	end
 	if seat.flightRole then
 		local car=fleet.vehicles[seat.vehicle]
