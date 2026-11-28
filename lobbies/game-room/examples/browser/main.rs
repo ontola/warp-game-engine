@@ -1104,6 +1104,10 @@ pub(crate) mod page {
                 static BUSY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
             }
             if BUSY.get() || CHECKED.get().is_some_and(|t| t.elapsed().as_secs_f32() < 2.0) { return; }
+            // The room's first paint comes first: nothing fetched beside it
+            // until it is on screen (Joep, 28 November 2026).
+            #[cfg(target_arch = "wasm32")]
+            if !app::web::room_steady() { return; }
             // A game picked before anyone joined is fetching its own files.
             if with(|h| h.waiting.is_some() || h.loading.is_some()) { return; }
             CHECKED.set(Some(web_time::Instant::now()));
@@ -1403,6 +1407,10 @@ pub(crate) mod page {
                     Err(e) => app::web::log(&format!("{url}: {e}")),
                 }
             }
+            // The screenshots (about 1 MB each) wait for the room's first
+            // paint: they only dress the TV (Joep, 28 November 2026).
+            #[cfg(target_arch = "wasm32")]
+            while !app::web::room_shown() { app::web::sleep(250).await; }
             for (game, url) in shots {
                 match app::web::fetch(&url).await {
                     Ok(png) => with(|h| h.shots.push((game, png))),

@@ -55,7 +55,7 @@ jobs:
         if: steps.exists.outputs.found == 'false'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q clang lld llvm wasi-libc libc++-dev-wasm32 libclang-rt-dev-wasm32 libasound2-dev libudev-dev xvfb mesa-vulkan-drivers
+          sudo apt-get install -y -q clang lld llvm wasi-libc libc++-dev-wasm32 libclang-rt-dev-wasm32 libasound2-dev libudev-dev xvfb mesa-vulkan-drivers zstd
           rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
           rustup default stable
       - if: steps.exists.outputs.found == 'false'

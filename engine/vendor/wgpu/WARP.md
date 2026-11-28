@@ -21,6 +21,8 @@ Change, which only matters on wasm32 (the WebGPU backend):
   (in parallel in the browser) and invalid stand-ins handed back, await
   them, then build it for real: the same pipelines come from the browser's
   cache. The browser host's "Preparing graphics" (app::web).
+  `prewarm_times()` gives each prewarm pipeline's label and when the
+  browser finished it (`now_ms()` clock), for "slowest pipelines" logs.
 
 - `wgpu::webgpu::set_shader_salt(n)` (Warp addition): renames every WGSL
   entry point to `NAME_wsN` and asks pipelines for that name, so the

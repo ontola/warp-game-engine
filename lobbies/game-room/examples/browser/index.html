@@ -4,6 +4,8 @@
 <title>Splitscreen Club</title>
 <meta name="description" content="Couch games for everyone in the room. Grab a controller, scan the code with your phone, play.">
 <link rel="icon" type="image/png" href="splitscreen-club-icon.png">
+<link rel="preload" as="image" href="room-poster.jpg" fetchpriority="high">
+<script>{ const q = new URLSearchParams(location.search); if (q.get('poster') === 'off' || q.has('game') || q.has('project')) document.documentElement.classList.add('no-poster'); }</script>
 <style>
 @font-face{font-family:Bungee;src:url(fonts/bungee-regular.ttf) format("truetype");font-display:block}
 @font-face{font-family:Outfit;src:url(fonts/outfit-600.ttf) format("truetype");font-weight:600;font-display:swap}
@@ -19,6 +21,12 @@ canvas#warp{width:100vw;height:100vh;display:block;touch-action:none;user-select
   background:radial-gradient(60% 50% at 30% 35%,rgba(255,180,84,.16),transparent 70%),radial-gradient(55% 50% at 72% 65%,rgba(167,139,250,.18),transparent 70%),var(--bg);
   transition:opacity .45s ease,visibility .45s;z-index:2}
 #warp-progress[hidden]{display:flex;opacity:0;visibility:hidden;pointer-events:none}
+/* The room itself from the first paint (engine/tools/room-poster.cjs): a
+   soft picture of it behind the card until the live room draws, which the
+   card's fade then reveals (Joep, 28 November 2026). Not on later loads. */
+#warp-progress:not(.later)::before{content:"";position:absolute;inset:-24px;z-index:-1;background:url(room-poster.jpg) center/cover no-repeat;
+  filter:blur(6px) saturate(1.1);opacity:.62;pointer-events:none}
+html.no-poster #warp-progress::before{display:none}
 .brand{display:flex;flex-direction:column;align-items:center;gap:18px;text-align:center}
 .brand img{width:112px;height:112px;border-radius:26px;box-shadow:0 18px 50px rgba(0,0,0,.45);animation:bob 2.4s ease-in-out infinite}
 @keyframes bob{50%{transform:translateY(-6px) rotate(-2deg)}}
