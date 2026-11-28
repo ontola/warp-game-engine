@@ -192,7 +192,7 @@ async function scenario(browser, root, seats, direct = false) {
   page.on('console', (message) => {
     const line = message.text();
     logs.push(line);
-    if (/^(GPU:|Sideways stage:|Sideways: renderer )|first frame completed/.test(line)) {
+    if (/^(GPU:|Sideways stage:|Sideways: renderer |pad\d+ (?:plays as |takes over ))|first frame completed/.test(line)) {
       console.log(line);
       (report.renderLog ??= []).push({ scenario: label, line });
     }
@@ -252,6 +252,23 @@ async function scenario(browser, root, seats, direct = false) {
     );
     if (!direct)
       await until('first Game Room GPU frame', () => logs.some((l) => /first frame completed in \d+ ms/.test(l)));
+    if (seats === 2) {
+      for (const index of [0, 1]) {
+        const previousPolls = await page.evaluate(() => window.qaPads.polls);
+        await button(index, 0, 1);
+        const binding = await until('Game Room samples controller ' + index, async () => {
+          const claim = logs.find((line) =>
+            [' plays as ', ' takes over '].some((action) => line.startsWith('pad' + index + action))
+          );
+          if (claim) return claim;
+          // An already assigned seat has no new join message. Keep A held across real host polls.
+          const polls = await page.evaluate(() => window.qaPads.polls);
+          return polls >= previousPolls + 12 && 'A sampled across ' + (polls - previousPolls) + ' polls';
+        });
+        (report.controllerBindings ??= []).push({ index, binding });
+        await button(index, 0, 0);
+      }
+    }
     report.viewport = { width, height, renderHeight };
     report.adapter = await page.evaluate(async () => {
       const a = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
@@ -313,9 +330,6 @@ async function scenario(browser, root, seats, direct = false) {
       });
     } else {
       await button(0, 0, 1);
-      await button(1, 0, 1);
-      await stateWhen('join both controllers', (s) => s.tick >= start.tick + 10);
-      await button(1, 0, 0);
       await button(1, 7, 1);
       const p2 = await stateWhen(
         'P2 throttle while P1 holds the handbrake',
@@ -384,7 +398,7 @@ async function scenario(browser, root, seats, direct = false) {
     });
     const url = local?.url || target;
     if (!args.includes('--direct-only')) {
-      for (const seats of [1, 2]) await scenario(browser, url, seats);
+      for (const seats of args.includes('--two-only') ? [2] : [1, 2]) await scenario(browser, url, seats);
     }
     if (args.includes('--direct') || args.includes('--direct-only')) await scenario(browser, url, 1, true);
   } finally {
