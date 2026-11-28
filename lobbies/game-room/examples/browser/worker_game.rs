@@ -80,15 +80,19 @@ thread_local! {
 /// The next game's files are here: warm it once the room is quiet ([`poll`]).
 pub(crate) fn want(folder: &str) { WANTED.with(|w| *w.borrow_mut() = Some(folder.to_string())); }
 
-/// Each room tick: `Some(players)` while the room is on screen with
-/// nothing paused or loading. After 3 s of that, once the room's first
-/// frame is on screen and it draws on its top rung, the wanted game warms.
+/// `Some(players)` while the room is on screen with nothing paused or
+/// loading (each room tick), or while a game plays that has been on screen
+/// a few seconds (main.rs `while_playing`); None otherwise. Once the room's
+/// own start is done ([`app::web::room_steady`]) and that has held for a
+/// second, the wanted game warms: the next one as soon as the room is up,
+/// the one after that as soon as the current game runs (Joep, 28 November
+/// 2026).
 pub(crate) fn poll(quiet: Option<usize>) {
     // Not before the room's own start is done (its shaders compiled).
     let Some(players) = quiet.filter(|_| app::web::room_steady()) else { return QUIET.set(None) };
     let since = *QUIET.get().get_or_insert_with(web_time::Instant::now);
     QUIET.set(Some(since));
-    if since.elapsed().as_secs_f32() < 3.0 { return; }
+    if since.elapsed().as_secs_f32() < 1.0 { return; }
     if let Some(folder) = WANTED.with(|w| w.borrow().clone()) { warm(&folder, players); }
 }
 

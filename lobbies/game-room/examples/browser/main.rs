@@ -834,8 +834,8 @@ pub(crate) mod page {
             for (game, png) in with(|h| std::mem::take(&mut h.covers)) { self.lobby.set_cover(&game, &png); }
             for (game, png) in with(|h| std::mem::take(&mut h.shots)) { self.lobby.set_screenshot(&game, &png); }
             fetch_ahead();
-            // Warmed only from the room with nothing paused: a cold shader
-            // cache stalls the page's GPU work while it compiles.
+            // Warmed from the room with nothing paused (and while a game
+            // plays, `while_playing`), once the room's own start is done.
             #[cfg(target_arch = "wasm32")]
             super::worker_game::poll(with(|h| (h.paused.is_none() && h.on_screen.is_none() && h.loading.is_none()).then_some(h.players.max(1))));
             if app::web::take_report_key() { with(|h| h.chord = Some(Chord::ReportBug)); }
@@ -1103,7 +1103,7 @@ pub(crate) mod page {
                 static FETCHED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
                 static BUSY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
             }
-            if BUSY.get() || CHECKED.get().is_some_and(|t| t.elapsed().as_secs_f32() < 2.0) { return; }
+            if BUSY.get() || CHECKED.get().is_some_and(|t| t.elapsed().as_secs_f32() < 0.5) { return; }
             // The room's first paint comes first: nothing fetched beside it
             // until it is on screen (Joep, 28 November 2026).
             #[cfg(target_arch = "wasm32")]
@@ -1151,6 +1151,24 @@ pub(crate) mod page {
                 FETCHED.with(|f| f.borrow_mut().push(folder));
                 BUSY.set(false);
             });
+        }
+    }
+
+    /// While a game is on screen the room doesn't tick: this keeps the game
+    /// after it coming (its files, and warming it in a worker where the
+    /// page does that) once the current one has run 3 s (Joep, 28 November
+    /// 2026: the next game loads as soon as the current one is loaded).
+    #[cfg(target_arch = "wasm32")]
+    async fn while_playing() {
+        let mut since: Option<(String, web_time::Instant)> = None;
+        loop {
+            app::web::sleep(500).await;
+            let playing = with(|h| (h.paused.is_none() && h.loading.is_none()).then(|| h.on_screen.clone()).flatten());
+            let Some(game) = playing else { since = None; continue };
+            if since.as_ref().is_none_or(|(g, _)| *g != game) { since = Some((game, web_time::Instant::now())); }
+            if since.as_ref().is_some_and(|(_, t)| t.elapsed().as_secs_f32() < 3.0) { continue; }
+            fetch_ahead();
+            super::worker_game::poll(Some(with(|h| h.players.max(1))));
         }
     }
 
@@ -1425,6 +1443,8 @@ pub(crate) mod page {
         // (Joep: the same notice twice). Errors still show on the page.
         app::web::quiet_progress();
         app::web::run(room_config(), Box::new(Room { lobby }));
+        #[cfg(target_arch = "wasm32")]
+        app::web::spawn(while_playing());
         super::cloud::start(players);
         #[cfg(target_arch = "wasm32")]
         super::online::start();
