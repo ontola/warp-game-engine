@@ -375,6 +375,29 @@ fn http(method: &str, url: &str, headers: &[(String, String)], json: Option<&str
     Ok((status, body))
 }
 
+/// A POST the host sends as it goes away: its URL, headers and JSON body.
+#[derive(Clone, Debug, Default)]
+pub struct Farewell { pub url: String, pub headers: Vec<(String, String)>, pub json: Option<String> }
+
+static FAREWELL: Mutex<Option<Farewell>> = Mutex::new(None);
+
+/// Send `f` as the host stops (the activity is destroyed: Back twice in
+/// the room, or the app closed), as the browser shell does on `pagehide`;
+/// None sends nothing. Pausing (another app, the screen off) sends nothing.
+pub fn farewell(f: Option<Farewell>) { if let Ok(mut slot) = FAREWELL.lock() { *slot = f; } }
+
+/// Send the [`farewell`], waiting a moment at most.
+fn send_farewell() {
+    let Some(f) = FAREWELL.lock().ok().and_then(|mut slot| slot.take()) else { return };
+    let (done, wait) = mpsc::channel();
+    std::thread::spawn(move || {
+        let result = http("POST", &f.url, &f.headers, f.json.as_deref());
+        log(&format!("stopped hosting: {} {:?}", f.url, result.map(|(status, _)| status)));
+        let _ = done.send(());
+    });
+    let _ = wait.recv_timeout(Duration::from_secs(3));
+}
+
 fn store_dir() -> Option<std::path::PathBuf> { Some(APP.get()?.internal_data_path()?.join("store")) }
 
 /// A value kept under `key` (the browser's `localStorage`).
@@ -625,6 +648,7 @@ pub fn main(app: AndroidApp, start: impl FnOnce() + Send + 'static) {
     }
     stop.store(true, std::sync::atomic::Ordering::Release);
     if let Ok(r) = render { let _ = r.join(); }
+    send_farewell();
     // The host runs in a process of its own (the app's `:host`, or the
     // standalone APK), whose statics ([`APP`], [`QUERY`]) belong to this
     // activity: end it, so the next "Host on this phone" starts fresh
