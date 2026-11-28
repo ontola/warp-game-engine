@@ -1407,6 +1407,10 @@ pub(crate) mod page {
                     Err(e) => app::web::log(&format!("{url}: {e}")),
                 }
             }
+            // The screenshots (about 1 MB each) wait for the room's first
+            // paint: they only dress the TV (Joep, 28 November 2026).
+            #[cfg(target_arch = "wasm32")]
+            while !app::web::room_shown() { app::web::sleep(250).await; }
             for (game, url) in shots {
                 match app::web::fetch(&url).await {
                     Ok(png) => with(|h| h.shots.push((game, png))),

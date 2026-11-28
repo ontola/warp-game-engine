@@ -441,6 +441,9 @@ thread_local! {
     static ROOM_LEVEL: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// The page's first frame (the room's) reached the screen.
+pub fn room_shown() -> bool { SHOWN.with(std::cell::Cell::get) }
+
 /// Whether the room has finished its own start (its first frame reached
 /// the screen, past the browser compiling its shaders) and draws on
 /// adaptive quality's top rung: work beside it (warming the next game in a
