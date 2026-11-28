@@ -147,6 +147,64 @@ fn salt_wgsl(code: &str) -> alloc::borrow::Cow<'_, str> {
     out.into()
 }
 
+static MEMO_OFF: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// Warp: whether equal shader modules, bind group and pipeline layouts and
+/// pipelines are made once per device ([`memo`]); on unless turned off.
+pub fn set_memo(on: bool) { MEMO_OFF.store(!on, core::sync::atomic::Ordering::Relaxed); }
+
+static MEMO_HITS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// Warp: how many objects [`memo`] handed back instead of making them
+/// again, on this thread's module.
+pub fn memo_hits() -> u32 { MEMO_HITS.load(core::sync::atomic::Ordering::Relaxed) }
+
+fn js_object(on: &JsValue, name: &str) -> JsValue {
+    if let Some(v) = js_sys::Reflect::get(on, &JsValue::from_str(name)).ok().filter(|v| v.is_object()) { return v; }
+    let o: JsValue = js_sys::Object::new().into();
+    let _ = js_sys::Reflect::set(on, &JsValue::from_str(name), &o);
+    o
+}
+
+/// Warp: the object `make` makes from `desc`, made once per device for
+/// each equal descriptor (labels aside). Firefox compiles every pipeline
+/// it is asked for again, with no cache for equal ones: a game whose
+/// renderer is made twice (Spellstorm's online run) or that shares shaders
+/// with the room waited for all of them once more, a minute and more on
+/// Windows. Objects in a descriptor (modules, layouts) count by identity:
+/// each gets an id.
+fn memo<T: JsCast>(device: &webgpu_sys::GpuDevice, kind: &str, desc: &JsValue, make: impl FnOnce() -> T) -> T {
+    if MEMO_OFF.load(core::sync::atomic::Ordering::Relaxed) { return make(); }
+    std::thread_local! {
+        static KEY: js_sys::Function = js_sys::Function::new_with_args("d, desc", r#"
+            const c = d.__warpMemo || (d.__warpMemo = { next: 1 });
+            return JSON.stringify(desc, function (k, v) {
+                if (k === 'label') return undefined;
+                if (v && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) !== Object.prototype) {
+                    if (!v.__warpId) v.__warpId = c.next++;
+                    return '#' + v.__warpId;
+                }
+                return v;
+            });"#);
+    }
+    let Some(key) = KEY.with(|f| f.call2(&JsValue::NULL, device, desc).ok()).filter(|k| k.is_string()) else { return make() };
+    let map = js_object(device, "__warpMemoMaps");
+    let map: js_sys::Map = match js_sys::Reflect::get(&map, &JsValue::from_str(kind)).ok().filter(|v| v.is_object()) {
+        Some(m) => m.unchecked_into(),
+        None => {
+            let m = js_sys::Map::new();
+            let _ = js_sys::Reflect::set(&map, &JsValue::from_str(kind), &m);
+            m
+        }
+    };
+    let found = map.get(&key);
+    if found.is_object() {
+        MEMO_HITS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        return found.unchecked_into();
+    }
+    let made = make();
+    map.set(&key, made.as_ref());
+    made
+}
+
 /// Warp: performance.now() in ms (0 without it), the clock of [`prewarm_times`].
 pub fn now_ms() -> f64 {
     let perf = js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("performance")).ok();
@@ -2188,8 +2246,7 @@ impl dispatch::DeviceInterface for WebDevice {
             descriptor.set_label(label);
         }
         let at = now_ms();
-        let module = self.inner.create_shader_module(&descriptor);
-        count(at, &CREATED_MODULES);
+        let module = memo(&self.inner, "module", &descriptor, || { let m = self.inner.create_shader_module(&descriptor); count(at, &CREATED_MODULES); m });
         WebShaderModule {
             module,
             compilation_info,
@@ -2347,7 +2404,7 @@ impl dispatch::DeviceInterface for WebDevice {
         if let Some(label) = desc.label {
             mapped_desc.set_label(label);
         }
-        let bind_group_layout = self.inner.create_bind_group_layout(&mapped_desc).unwrap();
+        let bind_group_layout = memo(&self.inner, "bind_group_layout", &mapped_desc, || self.inner.create_bind_group_layout(&mapped_desc).unwrap());
 
         WebBindGroupLayout {
             inner: bind_group_layout,
@@ -2444,7 +2501,7 @@ impl dispatch::DeviceInterface for WebDevice {
             mapped_desc.set_label(label);
         }
 
-        let pipeline_layout = self.inner.create_pipeline_layout(&mapped_desc);
+        let pipeline_layout = memo(&self.inner, "pipeline_layout", &mapped_desc, || self.inner.create_pipeline_layout(&mapped_desc));
 
         WebPipelineLayout {
             inner: pipeline_layout,
@@ -2562,7 +2619,9 @@ impl dispatch::DeviceInterface for WebDevice {
             mapped_vertex_state.set_entry_point("warp_prewarm_stand_in");
         }
         let at = now_ms();
-        let render_pipeline = self.inner.create_render_pipeline(&mapped_desc).unwrap();
+        let render_pipeline = if prewarm_on() { self.inner.create_render_pipeline(&mapped_desc).unwrap() } else {
+            memo(&self.inner, "render", &mapped_desc, || self.inner.create_render_pipeline(&mapped_desc).unwrap())
+        };
         count(at, &CREATED_RENDER);
 
         WebRenderPipeline {
@@ -2609,7 +2668,9 @@ impl dispatch::DeviceInterface for WebDevice {
             mapped_compute_stage.set_entry_point("warp_prewarm_stand_in");
         }
         let at = now_ms();
-        let compute_pipeline = self.inner.create_compute_pipeline(&mapped_desc);
+        let compute_pipeline = if prewarm_on() { self.inner.create_compute_pipeline(&mapped_desc) } else {
+            memo(&self.inner, "compute", &mapped_desc, || self.inner.create_compute_pipeline(&mapped_desc))
+        };
         count(at, &CREATED_COMPUTE);
 
         WebComputePipeline {

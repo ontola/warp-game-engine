@@ -1021,6 +1021,7 @@ impl Shell {
         }
         let fresh = live.renderer.is_none();
         let made = wgpu::webgpu::created();
+        let memo_at = wgpu::webgpu::memo_hits();
         // The renderer's own sections (textures, buffers, pipelines) for the
         // log line below; a browser has no KERN_STARTUP_PROFILE.
         if fresh { render::startup_profile::force(true); }
@@ -1079,8 +1080,8 @@ impl Shell {
         // then the browser compiling what it asked for (first frame below).
         if fresh && live.renderer.is_some() {
             let now = wgpu::webgpu::created();
-            log(&format!("{}: scene built here in {:.0} ms, drawn in {:.0} ms more; {} shader modules, {} render + {} compute pipelines asked of the browser ({:.0} ms in those calls)",
-                self.cfg.title, draw_ms, ms(t_out), now.modules - made.modules, now.render - made.render, now.compute - made.compute, now.call_ms - made.call_ms));
+            log(&format!("{}: scene built here in {:.0} ms, drawn in {:.0} ms more; {} shader modules, {} render + {} compute pipelines asked of the browser ({:.0} ms in those calls), {} reused",
+                self.cfg.title, draw_ms, ms(t_out), now.modules - made.modules, now.render - made.render, now.compute - made.compute, now.call_ms - made.call_ms, wgpu::webgpu::memo_hits() - memo_at));
             if let Some(p) = live.renderer.as_ref().and_then(|r| r.startup_profile()) { log(&format!("{}: renderer {}", self.cfg.title, p.slowest(8))); }
         }
         if fresh { render::startup_profile::force(false); }
@@ -1177,6 +1178,8 @@ async fn setup(window: Arc<Window>) -> Result<Live, String> {
     let size = window.inner_size();
     // `?shader_salt=N`: entry points renamed, so the browser compiles every
     // shader cold (measuring the first visit after a release).
+    // `?memo=off`: every equal shader and pipeline made again (wgpu's memo).
+    if query_param("memo").as_deref() == Some("off") { wgpu::webgpu::set_memo(false); log("memo=off: equal shaders and pipelines are made again"); }
     if let Some(n) = query_param("shader_salt").and_then(|v| v.parse::<u32>().ok()) {
         wgpu::webgpu::set_shader_salt(n);
         log(&format!("shader_salt={n} applied: entry points renamed (shade -> shade_ws{n})"));
