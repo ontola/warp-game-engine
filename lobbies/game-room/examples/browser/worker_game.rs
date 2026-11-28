@@ -114,10 +114,70 @@ pub(crate) fn enabled() -> bool {
     }
 }
 
+/// A Luau game prepared on the page where workers don't warm games
+/// (Firefox, Windows): its files, scripts and init done, no GPU work.
+struct Prepared { folder: String, players: usize, game: Option<warp::LuaGame> }
+
+thread_local! {
+    static PAGE: std::cell::RefCell<Option<Prepared>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Prepare Luau game `folder` for `players` on the page ([`Prepared`]),
+/// unless it already is; any other prepared game goes. Built-in Rust games
+/// set global render hooks as they load, so they aren't prepared beside
+/// another game.
+fn prepare_on_page(folder: &str, players: usize) {
+    if super::builtin::is_builtin(folder) { return; }
+    let fresh = PAGE.with(|p| {
+        let mut p = p.borrow_mut();
+        if p.as_ref().is_some_and(|p| p.folder == folder && p.players == players) { return false; }
+        *p = Some(Prepared { folder: folder.to_string(), players, game: None });
+        true
+    });
+    if !fresh { return; }
+    app::web::log(&format!("{folder}: preparing on the page for {players}"));
+    let folder = folder.to_string();
+    app::web::spawn(async move {
+        let started = web_time::Instant::now();
+        let result = warp::web::load_scripts(&folder, Some(players)).await;
+        // Its progress steps only logged (the room's card is quiet); clear them.
+        app::web::progress(None, "Ready");
+        PAGE.with(|p| {
+            let mut p = p.borrow_mut();
+            let Some(prep) = p.as_mut().filter(|p| p.folder == folder && p.players == players && p.game.is_none()) else { return };
+            match result {
+                Ok(game) => {
+                    prep.game = Some(game);
+                    app::web::log(&format!("{folder}: prepared on the page in {:.0} ms", started.elapsed().as_secs_f32() * 1000.0));
+                }
+                Err(e) => { app::web::log(&format!("{folder}: not prepared: {e}")); *p = None; }
+            }
+        });
+    });
+}
+
+/// The game prepared on the page, if it is `folder` for `players`
+/// ([`prepare_on_page`]); start() finishes it with warp::web::load_graphics.
+pub(crate) fn take_prepared(folder: &str, players: usize) -> Option<warp::LuaGame> {
+    PAGE.with(|p| {
+        let mut p = p.borrow_mut();
+        let prep = p.take()?;
+        if prep.folder == folder && prep.players == players && prep.game.is_some() {
+            app::web::log(&format!("{folder}: using the game prepared on the page"));
+            prep.game
+        } else {
+            // Still loading for this game and players: keep waiting for it.
+            if prep.folder == folder && prep.players == players { *p = Some(prep); }
+            None
+        }
+    })
+}
+
 /// Build `folder` for `players` in a worker, unless it already is; any
-/// other warmed game goes.
+/// other warmed game goes. Where workers don't warm games, the game is
+/// prepared on the page instead ([`prepare_on_page`]).
 pub(crate) fn warm(folder: &str, players: usize) {
-    if !enabled() { return; }
+    if !enabled() { return prepare_on_page(folder, players); }
     WARM.with(|w| {
         let mut w = w.borrow_mut();
         if w.as_ref().is_some_and(|w| w.folder == folder && w.players == players) { return; }

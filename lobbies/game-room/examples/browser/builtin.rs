@@ -8,6 +8,10 @@ use app::{Config, Game};
 
 pub(crate) type Loaded = Result<(Config, Box<dyn Game>), String>;
 
+/// Whether `folder` is one of these (not a Luau game).
+#[allow(dead_code)]
+pub(crate) fn is_builtin(folder: &str) -> bool { matches!(folder, "spellstorm" | "spaceracer" | "growing-guns") }
+
 /// Load built-in game `folder` for `players`, or None: not one of these
 /// (a Luau game). The render hooks (game surface, glow, mask) are global;
 /// a game that sets them does so while it loads, the others get them

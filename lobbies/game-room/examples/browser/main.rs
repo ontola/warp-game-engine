@@ -984,7 +984,17 @@ pub(crate) mod page {
                             app::web::sleep(100).await;
                         }
                     }
-                    warp::web::load(&folder, Some(players)).await.map(|(mut c, mut g)| {
+                    // Prepared on the page while the room or the game before
+                    // it ran (worker_game.rs): only its graphics are left.
+                    #[cfg(target_arch = "wasm32")]
+                    let prepared = super::worker_game::take_prepared(&folder, players);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let prepared: Option<warp::LuaGame> = None;
+                    let loaded = match prepared {
+                        Some(g) => warp::web::load_graphics(&folder, g).await,
+                        None => warp::web::load(&folder, Some(players)).await,
+                    };
+                    loaded.map(|(mut c, mut g)| {
                     #[cfg(target_arch = "wasm32")]
                     super::online::loaded(&folder, &with(|h| h.cloud.room_code().to_string()), &mut c, &mut g);
                     (c, Box::new(g) as Box<dyn Game>)

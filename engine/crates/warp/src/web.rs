@@ -176,6 +176,15 @@ pub async fn fetch_project(url: &str) -> Result<(String, String), String> {
 /// up; None: the game's own count). A page that seats its people
 /// ([`set_seats`]) gets them in the game, with their names and colours.
 pub async fn load(name: &str, players: Option<usize>) -> Result<(app::Config, crate::LuaGame), String> {
+    let game = load_scripts(name, players).await?;
+    load_graphics(name, game).await
+}
+
+/// The first half of [`load`]: the game's files, scripts and init, no GPU
+/// work. The browser host prepares the next game this way while another
+/// plays (where it can't warm it in a worker), and finishes it with
+/// [`load_graphics`] when it starts.
+pub async fn load_scripts(name: &str, players: Option<usize>) -> Result<crate::LuaGame, String> {
     let dir = fetch_game(name).await?;
     app::web::progress(Some(0.8), &format!("Starting {name}"));
     app::web::yield_to_browser().await;
@@ -185,7 +194,7 @@ pub async fn load(name: &str, players: Option<usize>) -> Result<(app::Config, cr
     // On a phone the scripts load and init runs on a helper thread too
     // (Warp Theft Auto builds its city there): the room keeps moving.
     #[cfg(target_os = "android")]
-    let mut game = {
+    let game = {
         let (dir, sound) = (dir.clone(), sound());
         /// A game fresh from load: its online link (the only part that is
         /// not Send, a page's WebRTC handle) is Off until the page thread
@@ -196,9 +205,15 @@ pub async fn load(name: &str, players: Option<usize>) -> Result<(app::Config, cr
         app::android::off_thread_low(move || crate::LuaGame::load_with_storage(&dir, &over, sound, crate::storage::Location::Memory).map(Fresh)).await?.0
     };
     #[cfg(not(target_os = "android"))]
-    #[allow(unused_mut)]
-    let mut game = crate::LuaGame::load_with_storage(&dir, &over, sound(), crate::storage::Location::Memory)?;
+    let game = crate::LuaGame::load_with_storage(&dir, &over, sound(), crate::storage::Location::Memory)?;
     app::web::log(&format!("{name}: scripts loaded and init ran in {:.0} ms", t1.elapsed().as_secs_f32() * 1000.0));
+    Ok(game)
+}
+
+/// The second half of [`load`]: the renderer made ahead where the page can
+/// (a phone's helper thread, a browser's parallel compile), and the config.
+#[allow(unused_mut)]
+pub async fn load_graphics(name: &str, mut game: crate::LuaGame) -> Result<(app::Config, crate::LuaGame), String> {
     // On a phone the renderer (pipelines, buffers, texture arrays: seconds
     // on a tablet) is made on a helper thread, so the room keeps moving;
     // a browser has one thread and makes it in the game's first frame.
