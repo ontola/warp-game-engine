@@ -18,23 +18,20 @@ permissions:
 jobs:
   upload:
     if: vars.GAMENIGHT_PUBLISH_ENABLED == 'true' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success'
-    uses: ontola/gamepad-party/.github/workflows/publish-game.yml@ac5e9b65272ac18cc74aee9f5694c6960c1c0a90
+    uses: ./.github/workflows/publish-native-preview.yml
     secrets:
       GAMENIGHT_API_TOKEN: ${{ secrets.GAMENIGHT_API_TOKEN }}
     with:
-      artifact: sideways-windows
       game: sideways
-      file: sideways-windows.zip
+      sync-store: true
       entrypoint: Sideways.exe
   hello-warp:
     if: vars.HELLO_WARP_PUBLISH_ENABLED == 'true' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success'
-    uses: ontola/gamepad-party/.github/workflows/publish-game.yml@ac5e9b65272ac18cc74aee9f5694c6960c1c0a90
+    uses: ./.github/workflows/publish-native-preview.yml
     secrets:
       GAMENIGHT_API_TOKEN: ${{ secrets.GAMENIGHT_API_TOKEN_HELLO_WARP }}
     with:
-      artifact: hello-warp-windows
       game: hello-warp
-      file: hello-warp-windows.zip
       entrypoint: warp.exe
   # Dead Miles and Relay Keepers (Luau games: warp.exe with the game folder)
   # go straight to stable, so they are in the store: every green main build
@@ -66,7 +63,7 @@ jobs:
       - if: steps.key.outputs.present == 'true'
         uses: actions/checkout@v4
         with:
-          repository: ontola/gamepad-party
+          repository: ontola/splitscreen-club
           ref: b7a7a797f0f5981b41127dd94a91f68c4ddfb53c
           path: .publish
           sparse-checkout: scripts/gamenight-publish.py

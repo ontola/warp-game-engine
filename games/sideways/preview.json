@@ -1,0 +1,94 @@
+{
+  "render": "960x540",
+  "cuts": [
+    {
+      "name": "duel",
+      "note": "Red and blue enter the pine-lined straight side by side.",
+      "run": [
+        "python",
+        "tools/capture_store_cut.py",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}",
+        "1",
+        "3980",
+        "4",
+        "red"
+      ],
+      "frames": 27
+    },
+    {
+      "name": "crest",
+      "note": "The yellow driver crests the gravel with green alongside.",
+      "run": [
+        "python",
+        "tools/capture_store_cut.py",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}",
+        "1",
+        "4538",
+        "4",
+        "yellow"
+      ],
+      "frames": 28
+    },
+    {
+      "name": "four-way-bend",
+      "note": "Four chase views as the pack separates at a tight bend.",
+      "run": [
+        "python",
+        "tools/capture_store_cut.py",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}",
+        "1",
+        "4784",
+        "4",
+        "all"
+      ],
+      "frames": 31
+    },
+    {
+      "name": "side-slip",
+      "note": "Red crosses the racing line in front of blue.",
+      "run": [
+        "python",
+        "tools/capture_store_cut.py",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}",
+        "1",
+        "4606",
+        "4",
+        "blue"
+      ],
+      "frames": 29
+    },
+    {
+      "name": "two-player-jump",
+      "note": "Both chase views follow the red and blue cars over a crest.",
+      "run": [
+        "python",
+        "tools/capture_store_cut.py",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}",
+        "1",
+        "4345",
+        "2",
+        "all"
+      ],
+      "frames": 35
+    }
+  ],
+  "poster": {
+    "cut": "two-player-jump",
+    "frame": 19
+  }
+}
