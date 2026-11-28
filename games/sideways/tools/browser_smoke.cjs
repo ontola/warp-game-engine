@@ -192,7 +192,10 @@ async function scenario(browser, root, seats, direct = false) {
   page.on('console', (message) => {
     const line = message.text();
     logs.push(line);
-    if (/^(GPU:|Sideways stage:)|first frame completed/.test(line)) console.log(line);
+    if (/^(GPU:|Sideways stage:|Sideways: renderer )|first frame completed/.test(line)) {
+      console.log(line);
+      (report.renderLog ??= []).push({ scenario: label, line });
+    }
     if (
       (message.type() === 'error' || fatal.test(line)) &&
       !/A valid external Instance reference no longer exists/.test(line)
