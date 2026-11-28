@@ -38,7 +38,8 @@ local function leaveRoad(fleet,key,p,car,source)
 	local feet=p.exitStep and p.exitStep.to or p.pos
 	local outward=util.flat(feet-car.pos)
 	local away=util.flat(feet-(source or car.pos))
-	local heading=math.atan2(outward.x,outward.z)
+	local direction=if source and not p.exitStep then away else outward
+	local heading=math.atan2(direction.x,direction.z)
 	local best,score=nil,-math.huge
 	for _,turn in {0,.55,-.55,1.14,-1.14,1.57,-1.57} do
 		local dir=v(math.sin(heading+turn),0,math.cos(heading+turn))
@@ -53,6 +54,18 @@ local function leaveRoad(fleet,key,p,car,source)
 		if distance>.6 and rank>score then score,best=rank,feet+dir*distance end
 	end
 	if best then fleet.drivers:walk(key,{best},4.2+(car.index%5)*.22) end
+end
+
+function drivers.frightenWitness(fleet,key,p,source)
+	local car=fleet.vehicles[p.trafficCar]
+	if p.rideId then
+		if traffic.frighten(car,source) then return true end
+		-- A waiting civilian has no driving route. They can leave a parked car.
+		if car.auto or car.owner or math.abs(car.speed)>=2 or not fleet.drivers:dismount(key,true) then return false end
+		traffic.driverDown(fleet,p)
+	end
+	leaveRoad(fleet,key,p,car,source)
+	return true
 end
 
 local function visible(fleet,pos)

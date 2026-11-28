@@ -569,6 +569,8 @@ Register a handling profile after each fleet reset with `vehicles.profile("estat
 
 `vehicles.assists(id, {traction_control=false, esc=false})` switches a car's driver aids, like the ESP button of a road car, and returns the settings in force (`vehicles.assists(id)` only reads them). The stock car has both on. With traction control off the driven wheels spin up when you floor it, which is what throws a roost of gravel, grass or sand.
 
+`vehicles.surface_local(id, profile, origin, direction, max_distance)` returns the hit point and unit normal in axle-local coordinates. It uses the current panel shape, including dents and openings. A miss returns nil for both results. Use this to attach marks to a moving car.
+
 ### Your own shader
 
 Optional `lighting.wgsl` and `finish.wgsl` files control the lit colour and the per-view opaque image. See [Artist lighting and image effects](materials.md#artist-lighting-and-image-effects) for the signatures and a playable example.

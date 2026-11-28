@@ -91,6 +91,8 @@ local function localPoint(car,point)
 	return v(cz*x+sz*y,-sz*x+cz*y,-sx*d.y+cx*z)
 end
 
+models.localPoint=localPoint
+
 -- The Toyama's glazing outlines, in the same axle-centred coordinates as
 -- the contact profile. The two sides mirror each other about x=-.005.
 local toyamaPanes = {}
@@ -397,6 +399,8 @@ end
 
 function models.sync(car)
 	local p = vehicles.get(car.native)
+	-- Replacing or relocating a chassis starts a new sweep at its destination.
+	car.prevPos,car.prevYaw=p.previous_pos-v(0,.33,0),p.previous_rot.y
 	car.rotation=p.rot
 	car.pos, car.yaw, car.active = p.pos - v(0,.33,0), p.rot.y, not p.parked
 	car.speed, car.gear, car.rpm, car.cut = p.speed, p.gear, p.rpm, p.cut

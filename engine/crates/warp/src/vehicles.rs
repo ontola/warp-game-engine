@@ -175,6 +175,15 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         Ok(())
     })?)?;
     let c = core.clone();
+    t.set("impulse_at", lua.create_function(move |_, (id, impulse, point): (u32, Value, Value)| {
+        let impulse = vec3(&impulse, "vehicle impulse")?;
+        let point = vec3(&point, "vehicle contact point")?;
+        if !impulse.is_finite() || !point.is_finite() { return Err(error("vehicles.impulse_at needs finite vectors")); }
+        let mut c = lock(&c);
+        sim(&c, "vehicles.impulse_at")?;
+        Ok(c.world.fleet.as_mut().is_some_and(|f| f.impulse_at(id, impulse, point)))
+    })?)?;
+    let c = core.clone();
     t.set("step", lua.create_function(move |_, dt: f64| {
         if !(0.0..=1.0).contains(&dt) { return Err(error("vehicles.step needs 0..1 seconds")); }
         let mut c = lock(&c);
@@ -211,6 +220,18 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         Ok(lock(&c).world.fleet.as_ref().and_then(|f| f.query_contact(id, &name)).and_then(|h| h.raycast(o, d, limit)))
     })?)?;
     let c = core.clone();
+    t.set("surface_local", lua.create_function(move |_, (id, name, o, d, limit): (u32, String, Value, Value, f32)| {
+        let origin = vec3(&o, "local ray origin")?;
+        let direction = vec3(&d, "local ray direction")?;
+        if !origin.is_finite() || !direction.is_finite() || !limit.is_finite() || limit < 0. {
+            return Err(error("vehicles.surface_local needs a finite ray and nonnegative range"));
+        }
+        let hit = lock(&c).world.fleet.as_ref()
+            .and_then(|fleet| fleet.query_contact(id, &name))
+            .and_then(|surface| surface.surface_local(origin, direction, limit));
+        Ok(hit.map(|(point, normal)| (vec(point), vec(normal))).unzip())
+    })?)?;
+    let c = core.clone();
     t.set("closest_point", lua.create_function(move |_, (id, name, p): (u32, String, Value)| {
         let p = vec3(&p, "query point")?;
         if !p.is_finite() { return Err(error("vehicles.closest_point needs a finite point")); }
@@ -235,6 +256,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         let Some(p) = c.world.fleet.as_ref().and_then(|f| f.pose(id)) else { return Ok(None) };
         let t = lua.create_table()?;
         t.set("pos", vec(p.pos))?; t.set("rot", vec(p.rot))?; t.set("speed", p.speed)?;
+        t.set("previous_pos", vec(p.previous_pos))?; t.set("previous_rot", vec(p.previous_rot))?;
         t.set("gear", p.gear)?; t.set("rpm", p.rpm)?; t.set("torque", p.torque)?;
         t.set("load", p.road.load)?; t.set("slip", p.road.slip)?; t.set("contact", p.road.contact)?;
         t.set("loose", p.road.loose)?; t.set("soft", p.road.soft)?;

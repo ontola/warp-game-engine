@@ -4,6 +4,7 @@ local Cast=require("story_cast")
 local population=require("population")
 local crowd=require("kit/crowd")
 local fx=require("combat_fx")
+local stains=require("car_stains")
 local explosions=require("explosions")
 local impacts=require("impacts")
 local corpses=require("corpses")
@@ -539,6 +540,7 @@ end
 local function roadDamage(state,hit)
 	local s,p=state.combat,hit.person
 	local speed=hit.speed
+	if hit.kind=="bumper" then stains.contact(s.effects,state.fleet.vehicles[hit.vehicle],hit) end
 	local dir=if vector.magnitude(hit.velocity)>.001 then vector.normalize(hit.velocity) else v(0,0,-1)
 	local strength=math.clamp(speed*.12,.55,4)
 	if hit.corpse then
@@ -546,6 +548,7 @@ local function roadDamage(state,hit)
 		return
 	end
 	if p.dead then return end
+	population.witnessRunOver(state.population,state.fleet,hit)
 	local killed=false
 	if hit.lethal and not hit.seat then
 		local push=dir*math.min(speed*.5,9)+v(0,1,0)
@@ -585,6 +588,7 @@ function combat.tick(state,dt,input)
 	s.crates=s.crates or explosions.placeCrates()
 	explosions.tick(s.crates,fleet)
 	fx.tick(s.effects,dt)
+	stains.tick(s.effects,fleet,dt)
 	for _,hit in state.population.roadHits or {} do roadDamage(state,hit) end
 	updateRivals(s,fleet,dt)
 	for id,player in s.players do

@@ -21,8 +21,8 @@ pub struct Bank {
     /// Recorded sounds by group (`groan` holds `groan.1`, `groan.2` ...);
     /// a group replaces the synth patch of its name.
     pub sampled: BTreeMap<String, Vec<Arc<CompiledPatch>>>,
-    /// Listed files not fetched yet (their sha256).
-    waiting: Vec<String>,
+    /// Listed recordings that have not arrived.
+    waiting: Vec<crate::samples::File>,
     decoded: HashMap<String, Arc<[f32]>>,
     picks: std::cell::Cell<u32>,
     last: std::cell::RefCell<HashMap<String, u32>>,
@@ -39,7 +39,7 @@ impl Bank {
         let Some(game) = self.game.clone() else { return };
         let path = game.join(crate::samples::LOCK);
         let stamp = vfs::stamp(&path);
-        let arrived = self.waiting.iter().any(|sha| crate::samples::find(&game, sha).is_some());
+        let arrived = self.waiting.iter().any(|file| file.find(&game).is_some());
         if stamp == self.lock_stamp && !arrived { return; }
         self.lock_stamp = stamp;
         let lock = match crate::samples::read(&game) {
@@ -52,12 +52,18 @@ impl Bank {
         let mut waiting = Vec::new();
         let mut decoded = HashMap::new();
         for s in &lock.sample {
-            let sha = &lock.file[&s.file].sha256;
+            let file = &lock.file[&s.file];
+            let sha = &file.sha256;
             let all = match decoded.get(sha).or_else(|| self.decoded.get(sha)).cloned() {
                 Some(a) => a,
-                None => match crate::samples::find(&game, sha) {
-                    None => { if !waiting.contains(sha) { waiting.push(sha.clone()); } continue; }
-                    Some(p) => match audio::sfx::load_clip(&p) {
+                None => match file.find(&game) {
+                    None => {
+                        if !waiting.iter().any(|f: &crate::samples::File| f.sha256 == *sha) {
+                            waiting.push(file.clone());
+                        }
+                        continue;
+                    }
+                    Some(p) => match file.read_clip(&p) {
                         Ok(c) => c.0,
                         Err(e) => { out.push(format!("samples: {}: {e}", s.file)); continue; }
                     },

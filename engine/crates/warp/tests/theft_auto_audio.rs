@@ -145,3 +145,42 @@ fn occupied_gunner_cockpit_softens_rotor_treble_and_keeps_the_blade_beat() {
     assert!(high > 0. && inside_low > 0.35 * low);
     assert!(inside_high / inside_low < 0.12 * high / low);
 }
+
+#[test]
+fn packaged_street_recordings_play_spatially_and_the_pistol_keeps_its_synth_fallback() {
+    use std::path::Path;
+    use warp::sounds::{Bank, SoundOut};
+
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto");
+    let mut fallback = Bank::new(Some(dir.join("sounds")));
+    fallback.scan();
+    assert!(!fallback.is_sampled("arcade_pistol"));
+    assert_eq!(fallback.find("arcade_pistol").unwrap().name, "arcade_pistol");
+
+    let mut bank = Bank::new(None).with_samples(&dir);
+    let messages = bank.scan();
+    for (group, count) in [("panic_cry", 3), ("arcade_pistol", 2), ("rifle_report", 2), ("shotgun_report", 1)] {
+        assert_eq!(bank.sampled.get(group).map(Vec::len), Some(count), "{messages:?}");
+        if count > 1 {
+            assert_ne!(bank.find(group).unwrap().name, bank.find(group).unwrap().name);
+        }
+    }
+    let clip = bank.find("arcade_pistol.1").unwrap();
+    let near_or_far = |distance| {
+        let (sender, mut mix) = synth::mixer(synth::Layout::stereo(), 4, RATE as f32);
+        let mut out = SoundOut::new(Bank::new(None), Some(sender));
+        out.bank.sampled.insert("arcade_pistol".into(), vec![clip.clone()]);
+        // One player is a block away. The other hears the shot on their right.
+        out.ears(vec![
+            synth::Ear { pos: [-120., 0., 0.], forward: [0., 0., 1.], right: [1., 0., 0.] },
+            synth::Ear { pos: [0.; 3], forward: [0., 0., 1.], right: [1., 0., 0.] },
+        ]);
+        out.play("arcade_pistol", &[], Some([distance, 0., 0.]), -7., 1., 1).unwrap();
+        let s = mix.render_seconds(1.);
+        let channel = |i: usize| analysis::rms(&s.iter().skip(i).step_by(2).copied().collect::<Vec<_>>());
+        (channel(0), channel(1))
+    };
+    let (left, near) = near_or_far(2.);
+    let (_, far) = near_or_far(40.);
+    assert!(near > 0.004 && near > left * 1.2 && near > far * 2., "{left}, {near}, {far}");
+}

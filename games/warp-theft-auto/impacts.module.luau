@@ -19,7 +19,7 @@ local function chassis(car, id, dt)
 	local pos, prev = car.pos+lift, (car.prevPos or car.pos)+lift
 	local oldYaw = car.prevYaw or car.yaw
 	local vel = (pos-prev)/dt
-	return {id=id, profile=car.contactProfile, native=car.native, owner=car.owner, missingWheels=car.missingWheels, pos=pos, prevPos=prev, size=size, yaw=car.yaw, prevYaw=oldYaw,
+	return {id=id, vehicle=car, profile=car.contactProfile, native=car.native, owner=car.owner, missingWheels=car.missingWheels, pos=pos, prevPos=prev, size=size, yaw=car.yaw, prevYaw=oldYaw,
 		right=util.right(car.yaw), forward=util.forward(car.yaw), oldRight=util.right(oldYaw),
 		oldForward=util.forward(oldYaw), velocity=vel, speed=vector.magnitude(vel)}
 end
@@ -97,7 +97,7 @@ local function contact(box, before, feet, dt)
 	local surface=closing+vector.dot(feet-before,normal)/dt
 	-- A passer-by moving alongside a fast car need not fall. Walking into
 	-- a parked car is also a gentle separation, even when the walker sprints.
-	return t,out,math.min(closing,surface)
+	return t,out,math.min(closing,surface),normal
 end
 
 local function routePoint(pop,c,feet,boxes)
@@ -247,26 +247,28 @@ local function person(pop,p,actor,seat,dt,boxes,grid,resident)
 	-- Ordinary walking, sprinting and authored routes stay below this speed.
 	-- A teleported or newly streamed body starts from the new pose at rest.
 	if vector.magnitude(p.pos-before)>12*dt then before=p.pos end
-	local first,vehicle,out,fall,speed=math.huge,nil,nil,false,0
+	local first,vehicle,out,fall,speed,normal=math.huge,nil,nil,false,0,nil
 	local nearby=nearbyCars(grid,p.pos)
 	for _,box in nearby or EMPTY do
 		if p.exitStep and box.id==p.trafficCar then continue end
-		local t,offset,closing=contact(box,before,p.pos,dt)
+		local t,offset,closing,axis=contact(box,before,p.pos,dt)
 		if t then
 			local hard=closing>=FALL_SPEED
 			if not vehicle or (hard and not fall) or (hard==fall and (t<first or t==first and box.id<vehicle.id)) then
-				first,vehicle,out,fall,speed=t,box,offset,hard,closing
+				first,vehicle,out,fall,speed,normal=t,box,offset,hard,closing,axis
 			end
 		end
 	end
 	if fall then
-		-- Keep the walker's momentum; the moving chassis supplies the entire
-		-- collision impulse at the actual bone/bumper contact in the solver.
+		-- The ragdoll solver transfers the moving chassis's velocity to its bones.
+		-- Apply the chassis reaction once, as the walker enters the down state.
 		if humans.ragdoll(actor,(p.pos-before)/dt,util.ZERO) then
 			local home=if p.impact then p.impact.home elseif p.panic and p.panic.home then p.panic.home else p.pos
 			p.panic=nil
 			p.impact={stage="down",elapsed=0,home=home,vehicle=vehicle.id}
-			road.bumper(pop,p,actor,seat,resident,vehicle,speed)
+			local relativeStep=p.pos-before-(vehicle.pos-vehicle.prevPos)
+			local contactFeet=p.pos-relativeStep*(1-first)
+			road.bumper(pop,p,actor,seat,resident,vehicle,speed,normal,contactFeet)
 			p.externalPose=true
 			if p.story then p.wasHit=true end
 			if seat then p.speed=0; p.walk.vel=util.ZERO; p.nearby=nil end

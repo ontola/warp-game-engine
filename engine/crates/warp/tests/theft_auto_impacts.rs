@@ -57,7 +57,7 @@ fn the_driver_can_knock_down_a_resident_and_a_different_seat_who_stands_and_walk
         if rose && yes(&mut g, "return state.fleet.players[2].impact==nil and state.population.residents[state.target].impact==nil") { break; }
     }
     assert!(rose);
-    let final_state = g.luau("local p=state.fleet.players[2]; local c=state.population.residents[state.target]; return {mode=p.mode,y=p.pos.y,player=p.impact,resident=c.impact,feet=c.pos}").unwrap();
+    let final_state = g.luau("local p=state.fleet.players[2]; local c=state.population.residents[state.target]; return {mode=p.mode,y=p.pos.y,player=p.impact,resident=c.impact,feet=c.pos,car=state.fleet.vehicles[1].pos,speed=state.fleet.vehicles[1].speed}").unwrap();
     assert!(yes(&mut g, "local p=state.fleet.players[2]; state.stood=p.pos; return not p.impact and p.mode=='walk' and p.pos.y>-.4 and p.pos.y<1 and state.population.residents[state.target].impact==nil"), "{final_state}");
     ticks(&mut g, 45, idle, drive);
     assert!(yes(&mut g, "return vector.magnitude(state.fleet.players[2].pos-state.stood)>1"));
@@ -82,18 +82,74 @@ fn parked_and_creeping_cars_separate_people_and_a_moving_traffic_car_can_hit_the
     assert!(yes(&mut g, "local car=state.fleet.vehicles[1]; return car.speed>.5 and car.speed<2.8"));
     g.luau("local car=state.fleet.vehicles[1]; local c=state.population.residents[state.target]; c.pos=car.pos+vector.normalize(car.pos-car.prevPos)*2.35").unwrap();
     ticks(&mut g, 1, creep, idle);
-    assert!(yes(&mut g, "local c=state.population.residents[state.target]; return not c.impact or c.impact.stage~='down'"));
+    assert!(yes(&mut g, "local c=state.population.residents[state.target]; return (not c.impact or c.impact.stage~='down') and state.fleet.vehicles[1].damage.total==0"));
 
     // Stage the second pedestrian immediately in front of an actual AI car after it accelerates.
     for _ in 0..300 {
         ticks(&mut g, 1, idle, idle);
         if yes(&mut g, "for i,car in state.fleet.vehicles do if car.auto and car.speed>5 then state.testTraffic=i; return true end end; return false") { break; }
     }
-    g.luau("local car=state.fleet.vehicles[state.testTraffic]; world.place(state.fleet.players[2].body,car.pos+vector.normalize(car.pos-car.prevPos)*2.51+vector.create(0,.85,0))").unwrap();
+    g.luau("local car=state.fleet.vehicles[state.testTraffic]; state.preContactDamage=car.damage.total; world.place(state.fleet.players[2].body,car.pos+vector.normalize(car.pos-car.prevPos)*2.51+vector.create(0,.85,0))").unwrap();
     ticks(&mut g, 4, idle, idle);
-    assert!(yes(&mut g, "local p=state.fleet.players[2]; return p.impact~=nil and p.impact.stage=='down' and p.impact.vehicle==state.testTraffic"));
+    assert!(yes(&mut g, "local p=state.fleet.players[2]; return p.impact~=nil and p.impact.stage=='down' and p.impact.vehicle==state.testTraffic and state.fleet.vehicles[state.testTraffic].damage.total>state.preContactDamage"));
 }
 
+
+#[test]
+fn a_pedestrian_hit_slows_and_turns_the_car_and_crushes_the_struck_panel_once() {
+    // Identical driver inputs and city seed. Moving player two sideways into a
+    // clear near miss gives the loss of speed relative to ordinary coasting.
+    let drive_past = |approach: i32, side: f32| {
+        let mut g = city();
+        let idle = Controls::default();
+        let gas = Controls { mv: [0., 1.], ..idle };
+        ticks(&mut g, 1, Controls { pressed: Buttons(Buttons::NORTH), ..idle }, idle);
+        for _ in 0..300 {
+            ticks(&mut g, 1, gas, idle);
+            if yes(&mut g, &format!("return state.fleet.vehicles[1].speed>{approach}")) { break; }
+        }
+        g.luau(&format!(r#"
+            local c=state.fleet.vehicles[1]
+            assert(c.speed>{approach} and not c.damage.dents)
+            local f=vector.create(-math.sin(c.yaw),0,-math.cos(c.yaw))
+            local r=vector.create(math.cos(c.yaw),0,-math.sin(c.yaw))
+            world.place(state.fleet.players[2].body,c.pos+f*2.63+r*{side}+vector.create(0,.85,0))
+        "#)).unwrap();
+        for _ in 0..10 {
+            ticks(&mut g, 1, idle, idle);
+            g.luau(r#"
+                local fields=state.fleet.vehicles[1].damage.dents
+                if fields then
+                    assert(#fields==1)
+                    if state.firstCrush then assert(fields[1].depth==state.firstCrush) end
+                    state.firstCrush=fields[1].depth
+                end
+            "#).unwrap();
+        }
+        let hit=side.abs()<1.;
+        assert_eq!(yes(&mut g, "return state.fleet.players[2].impact~=nil and state.fleet.players[2].impact.stage=='down'"), hit);
+        if hit {
+            g.luau(&format!(r#"
+                local dent=assert(state.fleet.vehicles[1].damage.dents)[1]
+                assert(dent.center.z < -1.8 and dent.center.x*{side}>.15)
+            "#)).unwrap();
+        }
+        let mut value = |expr: &str| g.luau(&format!("return {expr}")).unwrap().parse::<f64>().unwrap();
+        (value("state.fleet.vehicles[1].speed"), value("state.fleet.vehicles[1].yaw"), value("state.firstCrush or 0"))
+    };
+    let (clear_speed, clear_yaw, clear_depth) = drive_past(12, 3.);
+    let (left_speed, left_yaw, deep) = drive_past(12, -0.60);
+    let (right_speed, right_yaw, _) = drive_past(12, 0.60);
+    let (_, _, shallow) = drive_past(6, -0.60);
+    println!("coast {clear_speed:.3} m/s; left {left_speed:.3}, right {right_speed:.3}; panel depth at 6/12 m/s {shallow:.3}/{deep:.3} m");
+    assert_eq!(clear_depth, 0.);
+    assert!(deep > shallow * 1.4 && shallow > 0., "dent depths {deep}, {shallow}");
+    for speed in [left_speed, right_speed] {
+        let loss = clear_speed-speed;
+        assert!((0.15..1.2).contains(&loss), "speed loss {loss} from {clear_speed}");
+    }
+    assert!((left_yaw-clear_yaw)*(right_yaw-clear_yaw)<0., "contact yaw {left_yaw}, {right_yaw}, clear {clear_yaw}");
+}
 
 #[test]
 fn sedan_bumper_takes_the_legs_first_then_the_torso_reaches_the_bonnet() {

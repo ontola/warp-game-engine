@@ -33,6 +33,11 @@ velocity and drivetrain. Two empty lists remove the region. To place an existing
 car on the adjusted ground, call `vehicles.relocate(id, feet, yaw?)`. Omitting
 yaw preserves the car's rotation.
 
+`vehicles.impulse_at(id, impulse, point)` applies a world-space impulse in
+newton-seconds at a world-space contact point in metres. An off-centre hit
+also turns the chassis. A nonzero impulse wakes a parked car. The call returns
+false for a missing car.
+
 ```lua
 local car = vehicles.spawn(vector.create(10, 0, 5), 0) -- ground point and yaw
 vehicles.drive(car, { throttle = 1, steer = .2 })      -- positive steers right
@@ -48,6 +53,8 @@ After `vehicles.reset`, a Luau game can register named handling profiles with `v
 seconds in 0–1 and accumulates them into 120 Hz steps. `get` returns the
 axle-height origin, YXZ Euler rotation in Warp’s usual (pitch, yaw, roll) vector,
 signed forward speed, gear, RPM, engine torque in Nm and ignition cut.
+`previous_pos` and `previous_rot` are the axle pose at the start of the latest
+step. Spawning or relocating a car restarts its swept path at the destination.
 The road telemetry includes signed engine torque divided by peak torque
 (`load`), summed sliding speed at the contacting wheels in m/s (`slip`),
 the fraction of tyres touching ground (`contact`), and the shares of

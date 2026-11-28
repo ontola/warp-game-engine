@@ -122,6 +122,12 @@ db = 0.3             # level to one loudness
 # loop = true        # a bed: plays until stopped, end crossfaded into start
 ```
 
+- For short, edited recordings that ship with the game, set a game-relative
+  `path = "assets/audio/alarm.ogg"` in the file entry alongside its SHA-256 and
+  licence. The native runner and browser read these bytes through Warp's virtual
+  filesystem and check the hash before decoding. The browser can also play
+  hash-named recordings already included under `samples/`. A remote-only entry
+  needs to be bundled before publishing a browser game.
 - `warp run` fetches missing files in the background (with the system's
   `curl`) into the user cache (`WARP_SAMPLES_CACHE` overrides it) and checks
   each hash; `warp samples DIR` does it in the foreground, `--bundle` copies

@@ -255,7 +255,9 @@ impl Physics {
                     None => Support::Ground,
                     Some(rb) if rb.is_fixed() => Support::Ground,
                     Some(rb) if rb.is_kinematic() => {
-                        if rb.linvel().length_squared() > 1e-6 || rb.angvel().length_squared() > 1e-6 { Support::Moving }
+                        // Suspension can move a stopped chassis a few millimetres per
+                        // second. Keep supporting the rig while allowing it to stand.
+                        if rb.linvel().length_squared() > 0.01_f32.powi(2) || rb.angvel().length_squared() > 0.01_f32.powi(2) { Support::Moving }
                         else { Support::Parked }
                     }
                     Some(_) => continue,

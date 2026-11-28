@@ -54,6 +54,8 @@ pub struct CarPose {
     /// Axle-height chassis origin, Euler angles in Warp's YXZ order and wheel motion.
     pub pos: Vec3,
     pub rot: Vec3,
+    pub previous_pos: Vec3,
+    pub previous_rot: Vec3,
     pub speed: f64,
     pub rpm: f64,
     pub torque: f64,
@@ -81,6 +83,14 @@ impl ChassisContact {
     pub fn raycast(&self, origin: Vec3, dir: Vec3, limit: f32) -> Option<f32> {
         let dir = dir.try_normalize()?;
         self.hull.cast_ray(&self.pose(), &Ray::new(crate::to(origin), crate::to(dir)), limit, true)
+    }
+
+    /// First surface in axle-local coordinates, including deformed or missing panels.
+    pub fn surface_local(&self, origin: Vec3, direction: Vec3, limit: f32) -> Option<(Vec3, Vec3)> {
+        let direction = direction.try_normalize()?;
+        let ray = Ray::new(crate::to(origin), crate::to(direction));
+        let hit = self.hull.cast_local_ray_and_get_normal(&ray, limit, false)?;
+        Some((origin + direction * hit.time_of_impact, crate::from(hit.normal)))
     }
 
     pub fn closest_point(&self, point: Vec3) -> Vec3 {
@@ -259,6 +269,18 @@ impl Fleet {
         let pose = Pose3::from_parts(pos, rot);
         body.set_position(pose, true);
         entry.previous = pose;
+        true
+    }
+
+    /// Apply a world-space impulse (N·s) at the point of contact, including its torque.
+    pub fn impulse_at(&mut self, id: u32, impulse: Vec3, point: Vec3) -> bool {
+        let Some(entry) = self.cars.get(&id) else { return false };
+        if !impulse.is_finite() || !point.is_finite() { return false; }
+        if impulse != Vec3::ZERO {
+            let body = &mut self.world.bodies[entry.car.body];
+            if body.is_fixed() { body.set_body_type(RigidBodyType::Dynamic, true); }
+            body.apply_impulse_at_point(crate::to(impulse), crate::to(point), true);
+        }
         true
     }
 
@@ -518,11 +540,16 @@ impl Fleet {
     }
 
     pub fn pose(&self, id: u32) -> Option<CarPose> {
-        let car = &self.cars.get(&id)?.car;
+        let entry = self.cars.get(&id)?;
+        let car = &entry.car;
         let p = car.pose(&self.world);
-        let (yaw, pitch, roll) = Rotation::from_array(p.rotation.to_array()).to_euler(EulerRot::YXZ);
+        let angles = |rotation: Quat| {
+            let (yaw, pitch, roll) = Rotation::from_array(rotation.to_array()).to_euler(EulerRot::YXZ);
+            Vec3::new(pitch, yaw, roll)
+        };
         Some(CarPose {
-            pos: Vec3::from_array(p.translation.to_array()), rot: Vec3::new(pitch, yaw, roll),
+            pos: crate::from(p.translation), rot: angles(p.rotation),
+            previous_pos: crate::from(entry.previous.translation), previous_rot: angles(entry.previous.rotation),
             speed: car.speed, gear: car.gear, cut: car.cut(), rpm: car.rpm(), torque: car.engine_torque(),
             parked: self.world.bodies[car.body].is_fixed(),
             road: car.road_telemetry(),

@@ -366,7 +366,10 @@ function sidearm.discharge(player,seat,spec,gun,dt)
 		if gun.ammo==0 then gun.reloadAt=now+spec.reload end
 		player.ammo=gun.ammo
 		player.reloadRemaining=if gun.reloadAt then spec.reload else 0
-		sound.play("growing_guns_shot",{at=seat.pos,db=-12,damage=math.max(1,spec.damage),
+		local report = if spec.id=="shotgun" then "shotgun_report" elseif spec.id=="uzi" then "arcade_pistol" else "rifle_report"
+		local recorded = sound.recorded(report)
+		if recorded then sound.play(report,{at=seat.pos,db=-7}) end
+		sound.play("growing_guns_shot",{at=seat.pos,db=if recorded then -19 else -12,damage=math.max(1,spec.damage),
 			accuracy=math.clamp(1-spec.spread/.06,0,1),velocity=spec.velocity})
 	else
 		if (seat.pistolCooldown or 0)>0 then return false end
