@@ -220,6 +220,17 @@ quiet dark pill (solid panel 78 %, radius 8) with the queue place as in the
 playlist ("02") in `text`, or an amber play/pause sign for the game on now.
 No loading spinner: the progress bar along the bottom of the cover says it.
 
+**Store grids** (app Games tab, website store) show the whole store, not
+only what this host has, so every card gets one line under its cover:
+**Play** (violet) or **Open in app** when this device plays it now, **Get
+for Windows** (secondary, white 10 %) when the desktop app plays it, or
+its reason in `muted` with the cover dimmed ("Windows only", "Needs a
+WebGPU browser"); phones show the cover only. In a room the host decides,
+with the reasons in `ROOM_REASONS` (`src/host.rs`). The default (Featured)
+order puts what you can play now first, as the catalog view does. One
+definition: `availability` in ontola/splitscreen-club
+web/catalog-filters.json, whose CI checks `ROOM_REASONS` against it.
+
 ### Playlist (Up next)
 
 The queue looks the same in the room (TV cabinet and the list under
