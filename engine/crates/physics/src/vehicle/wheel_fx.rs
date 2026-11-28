@@ -243,8 +243,8 @@ fn emission(c: Contact, wet: f32) -> ([f32; 2], [Kind; 2], f32) {
     let activity = (((speed - 1.5).max(0.0) * 0.14 + (slip - 0.5).max(0.0) * 0.7) * load).min(15.0);
     let dry_dust = (1.0 - wet).powi(2);
     match c.surface {
-        Surface::Gravel => ([dig * 50.0 + flick * 1.2, (dig * 10.0 + flick * 0.6) * dry_dust], [Kind::Stone, Kind::Dust], activity),
-        Surface::Loose => ([dig * 55.0 + flick * 1.5, (dig * 9.0 + flick * 0.8) * dry_dust], [Kind::Stone, Kind::Dust], activity),
+        Surface::Gravel => ([dig * 15.0 + flick * 0.6, (dig * 3.0 + flick * 0.28) * dry_dust], [Kind::Stone, Kind::Dust], activity),
+        Surface::Loose => ([dig * 18.0 + flick * 0.75, (dig * 3.6 + flick * 0.36) * dry_dust], [Kind::Stone, Kind::Dust], activity),
         Surface::Dirt => ([dig * 40.0 + flick * 0.6, (dig * 8.0 + flick * 0.6) * dry_dust], [Kind::SoilClod, Kind::Dust], activity),
         Surface::Grass => ([dig * 40.0 + flick * 0.4, dig * 0.8 * dry_dust], [Kind::GrassBlade, Kind::Dust], activity),
         // Sand gives way easily: more, finer material per metre of slip.
@@ -296,11 +296,13 @@ fn spawn(seed: u64, c: Contact, mut kind: Kind, serial: u64, activity: f32, wet:
     let slip_direction = if shear.length_squared() > 1e-8 { shear.normalize() } else { V3::ZERO };
     // Sizes: more small pieces than big ones.
     let small = r(1) * r(1);
+    let gravel = matches!(c.surface, Surface::Gravel | Surface::Loose);
     let (radius, life) = match kind {
-        Kind::Stone => (0.005 + small * 0.02, 1.0 + r(2) * 0.8),
+        Kind::Stone => (0.0028 + small * 0.010, 0.55 + r(2) * 0.20),
         Kind::SoilClod => (0.008 + small * 0.03, 0.9 + r(2) * 0.8),
         Kind::GrassBlade => (0.02 + r(1) * 0.03, 1.2 + r(2) * 1.0),
         Kind::MudClod => (0.012 + small * 0.035, 0.8 + r(2) * 0.7),
+        Kind::Dust if gravel => (0.045 + r(1) * 0.065, 0.65 + r(2) * 0.65),
         Kind::Dust => (0.12 + r(1) * 0.22, 1.4 + r(2) * 1.6),
         Kind::TyreSmoke => (0.09 + r(1) * 0.12, 1.3 + r(2) * 1.3),
         Kind::WaterDrop => (0.008 + r(1) * 0.015, 0.45 + r(2) * 0.75),
@@ -313,21 +315,23 @@ fn spawn(seed: u64, c: Contact, mut kind: Kind, serial: u64, activity: f32, wet:
     // How much of the scrubbing is sideways (drift) rather than along the tread.
     let sideways = lat.abs() / (lat.abs() + slip_long.abs() + 1e-3);
     let spin = if tread >= 0.0 { 1.0 } else { -1.0 };
-    // Wheelspin: material sticks to the tread and leaves it 5-55 degrees
-    // behind the contact (mostly low), along the tread at a share of the tread
-    // speed relative to the hub (a roost). Braking: the locked tyre pushes material
+    // Wheelspin throws material behind the contact along the tread at a share
+    // of its speed relative to the hub. Braking: the locked tyre pushes material
     // ahead. Drift: the tyre bulldozes material out to the side.
-    let theta = 0.09 + r(5).powf(1.5) * 0.7;
+    let elevation = r(5).powf(1.5);
+    let theta = if gravel { 0.035 + elevation * 0.22 } else { 0.09 + elevation * 0.7 };
+    let travel_sign = if c.forward_speed.abs() > 0.5 { c.forward_speed.signum() } else { spin };
+    let drive_slip = if gravel { slip_long * travel_sign } else { slip_long };
     let tangent = -forward * spin * theta.cos() + normal * theta.sin();
-    let along = if slip_long >= 0.0 {
+    let along = if drive_slip >= 0.0 {
         hub + tangent * tread.abs() * (0.35 + 0.45 * r(6))
     } else {
-        hub * (0.35 + 0.4 * r(6)) + normal * (-slip_long).min(20.0) * (0.1 + 0.15 * r(7))
+        hub * (0.35 + 0.4 * r(6)) + normal * (-drive_slip).min(20.0) * (0.1 + 0.15 * r(7))
     };
     let side = hub * 0.6 + right * lat * (0.35 + 0.45 * r(6)) + normal * lat.abs() * (0.12 + 0.3 * r(7));
     let mut velocity = along * (1.0 - sideways) + side * sideways;
     let mut position = vec(c.point) + normal * radius.max(0.02);
-    if slip_long >= 0.0 && sideways < 0.5 {
+    if drive_slip >= 0.0 && sideways < 0.5 {
         position += normal * TREAD_RADIUS * (1.0 - theta.cos()) - forward * spin * TREAD_RADIUS * theta.sin();
     } else if sideways >= 0.5 {
         position += right * lat.signum() * 0.1;
@@ -338,6 +342,17 @@ fn spawn(seed: u64, c: Contact, mut kind: Kind, serial: u64, activity: f32, wet:
     if kind == Kind::Dust {
         // Dust is the fine fraction: it follows the spray slowly and billows.
         velocity = hub * 0.3 + (velocity - hub) * 0.18 + normal * (0.3 + 0.5 * r(8));
+    }
+    if gravel {
+        // A rolling, grounded tread mostly carries chips along the road. Contact
+        // slip lifts them; the chassis' heave or forward speed cannot loft them.
+        let scrub = slip_long.hypot(lat).min(24.0).sqrt();
+        let lift = if kind == Kind::Dust {
+            0.10 + (0.16 + 0.055 * scrub) * r(8)
+        } else {
+            (0.22 + 0.09 * tread.abs().min(15.0) + 0.25 * scrub) * (0.22 + 0.78 * elevation)
+        };
+        velocity += normal * (lift - velocity.dot(normal));
     }
     if matches!(kind, Kind::TyreSmoke | Kind::WaterDrop) {
         // Smoke and spray keep the earlier, gentler model.
@@ -458,6 +473,38 @@ mod tests {
         let particles = collect(&[sideways], 0.0);
         assert!(!particles.is_empty());
         assert!(particles.iter().all(|p| p.slip_direction[0] > 0.99));
+    }
+
+    #[test]
+    fn gravel_at_44_kmh_stays_close_to_the_contact_plane() {
+        let speed = 44.0 / 3.6;
+        for (label, tread, lateral) in [("rolling", speed, 0.0), ("wheelspin", speed + 8.0, 0.0), ("slide", speed, 5.0)] {
+            let mut wheel = contact(0, Surface::Gravel);
+            wheel.forward_speed = speed;
+            wheel.tread_speed = tread;
+            wheel.lateral_speed = lateral;
+            wheel.inherited_velocity = [lateral, 0.0, -speed];
+            let pieces = collect(&[wheel], 0.0);
+            let mut apexes = Vec::new();
+            let mut largest: f32 = 0.0;
+            for stone in pieces.iter().filter(|p| p.kind == Kind::Stone) {
+                // Drag can only reduce the ballistic apex above a level road.
+                let height = stone.position[1] - wheel.point[1];
+                let lift = stone.velocity[1].max(0.0);
+                apexes.push(height + lift * lift / (2.0 * 9.81));
+                largest = largest.max(stone.radius);
+            }
+            apexes.sort_by(f32::total_cmp);
+            let peak = apexes[apexes.len() - 1];
+            eprintln!("{label}: {} stones / 2s, p95 apex {:.3} m, peak {peak:.3} m, largest radius {largest:.4} m",
+                apexes.len(), apexes[apexes.len() * 95 / 100]);
+            assert!(peak < if label == "rolling" { 0.15 } else { 0.35 });
+            assert!(largest < 0.013);
+            let dust: Vec<_> = pieces.iter().filter(|piece| piece.kind == Kind::Dust).collect();
+            assert!(!dust.is_empty());
+            assert!(dust.iter().all(|p| p.velocity[1] >= 0.0 && p.velocity[1] < 0.5
+                && p.radius <= 0.11 && p.lifetime <= 1.31));
+        }
     }
 
     #[test]

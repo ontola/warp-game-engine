@@ -38,7 +38,7 @@ struct Particle {
 fn particle(b: &Birth, epoch: f64) -> Particle {
     let (color, gravity, drag, opacity) = match b.kind {
         // Gravel is a mix of rock types: grey, buff, brown and near-black pieces.
-        Kind::Stone => ([Vec3::new(0.36,0.35,0.33),Vec3::new(0.45,0.40,0.32),Vec3::new(0.30,0.24,0.18),Vec3::new(0.16,0.16,0.16)][(b.seed>>3) as usize%4],9.81,0.28,1.0),
+        Kind::Stone => ([Vec3::new(0.21,0.20,0.18),Vec3::new(0.28,0.24,0.18),Vec3::new(0.19,0.15,0.11),Vec3::new(0.10,0.10,0.095)][(b.seed>>3) as usize%4],9.81,0.28,1.0),
         Kind::SoilClod => (Vec3::new(0.14,0.085,0.041),9.81,0.45,1.0),
         // Fresh blades, some yellowed (albedo of grass leaves, about 0.1-0.25).
         Kind::GrassBlade => ([Vec3::new(0.11,0.24,0.04),Vec3::new(0.15,0.28,0.05),Vec3::new(0.24,0.26,0.08)][(b.seed>>3) as usize%3],5.5,2.0,1.0),
@@ -151,7 +151,13 @@ impl WheelParticles {
         let pool=self.pool.lock().unwrap_or_else(|e|e.into_inner());let now=(pool.now-pool.epoch)as f32;
         let mut order:Vec<_>=pool.particles.iter().enumerate().filter_map(|(i,p)|{
             let age=now-p.velocity_born[3];if age<0.0||age>=p.normal_life[3]{return None;}
-            let pos=position(p,age);let r=radius(p,age);let clip=output_vp*pos.extend(1.0);
+            let pos=position(p,age);let r=radius(p,age);
+            let kind=p.color_kind[3] as u32;
+            if kind!=Kind::Dust as u32 && kind!=Kind::TyreSmoke as u32 {
+                let above=(pos-Vec3::from_slice(&p.position_radius)).dot(Vec3::from_slice(&p.normal_life));
+                if above < -r {return None;}
+            }
+            let clip=output_vp*pos.extend(1.0);
             let scale=output_vp.y_axis.truncate().length().max(output_vp.x_axis.truncate().length());let margin=r*scale;
             let dist=pos.distance(camera.pos);let projected=margin/clip.w.max(camera.near);
             (dist<100.0&&clip.w>camera.near+r&&clip.x.abs()<clip.w+margin&&clip.y.abs()<clip.w+margin&&projected*target.height()as f32>0.02)

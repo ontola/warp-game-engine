@@ -36,8 +36,15 @@ fn spin(v:vec3<f32>,angle:f32)->vec3<f32>{
     let a=vec3<f32>(0.4364358,0.8728716,0.2182179);let c=cos(angle);let s=sin(angle);
     return v*c+cross(a,v)*s+a*dot(a,v)*(1.0-c);
 }
-fn rock_corner(i:u32,seed:f32)->vec3<f32>{
+fn rock_corner(i:u32,seed:f32,chip:bool)->vec3<f32>{
     let p=array<vec3<f32>,6>(vec3<f32>(0.,1.,0.),vec3<f32>(0.,-1.,0.),vec3<f32>(1.,0.,0.),vec3<f32>(0.,0.,1.),vec3<f32>(-1.,0.,0.),vec3<f32>(0.,0.,-1.))[i];
+    if chip {
+        // A split chip has an uneven rim and offset faces above and below it.
+        let tilt=sin(seed+f32(i)*2.13);
+        let side=cos(seed*1.61+f32(i)*3.57);
+        return p*vec3<f32>(0.88,0.39,0.74)*(0.85+0.13*tilt)
+            +vec3<f32>(0.22*side,0.13*tilt,0.19*tilt);
+    }
     return p*vec3<f32>(0.75+0.22*sin(seed),0.66+0.15*cos(seed*1.7),0.9)*(0.85+0.15*sin(f32(i)*2.1+seed));
 }
 @vertex fn particle_vs(@builtin(vertex_index) v:u32,@builtin(instance_index) instance:u32)->ParticleVertex {
@@ -58,8 +65,8 @@ fn rock_corner(i:u32,seed:f32)->vec3<f32>{
             offset=spin(vec3<f32>(width,uv.y,bend)*radius,angle);normal=spin(vec3<f32>(0.,0.,1.),angle);
         }
     } else {
-        let face=v/3u;let side=face%4u;let a=rock_corner(select(0u,1u,face>=4u),p.params.x);
-        let b=rock_corner(2u+side,p.params.x);let c=rock_corner(2u+(side+1u)%4u,p.params.x);
+        let face=v/3u;let side=face%4u;let a=rock_corner(select(0u,1u,face>=4u),p.params.x,kind==0u);
+        let b=rock_corner(2u+side,p.params.x,kind==0u);let c=rock_corner(2u+(side+1u)%4u,p.params.x,kind==0u);
         offset=spin(array<vec3<f32>,3>(a,b,c)[v%3u]*radius,angle);
         normal=normalize(cross(b-a,c-a));normal*=select(-1.0,1.0,dot(normal,a+b+c)>0.0);normal=spin(normal,angle);
     }
@@ -67,19 +74,32 @@ fn rock_corner(i:u32,seed:f32)->vec3<f32>{
     // This is not a rigid-body collision or a terrain collider query.
     var fade=1.0;
     if !dust&&!sheet {
-        // Motion blur: over a 1/120 s exposure a fast stone sweeps a streak.
-        // The mesh stretches along its velocity and its opacity spreads over
-        // the streak, so the light it covers stays the same.
+        let clip=fx.output_vp*vec4<f32>(center,1.0);
+        let w=max(clip.w,fx.right_near.w);
+        let pixels_per_metre=abs((fx.output_vp*vec4<f32>(fx.up.xyz,0.0)).y)*0.5*fx.size.y/w;
+        let radius_px=radius*pixels_per_metre;
+        // A subpixel chip can cover part of a pixel. Only expand the base mesh.
+        let grow=clamp(0.55/max(radius_px,1e-6),1.0,8.0);
+        offset*=grow;
+        fade=1.0/(grow*grow);
+
         let decay=exp(-drag*age);
-        let streak=(p.velocity_born.xyz*decay-vec3<f32>(0.,p.params.y*(1.0-decay)/drag,0.))/120.0;
-        let len=length(streak);
-        if len>1e-4 {offset+=streak*(0.5*select(-1.0,1.0,dot(offset,streak)>0.0));fade=2.0*radius/(2.0*radius+len);}
-        // Smaller than a pixel: draw at 0.7 px with the coverage it really has,
-        // so distant or tiny pieces dim instead of vanishing between pixels.
-        let w=max((fx.output_vp*vec4<f32>(center,1.0)).w,fx.right_near.w);
-        let px=radius*length(fx.output_vp[1].xyz)/w*0.5*fx.size.y;
-        let grow=clamp(0.7/max(px,1e-6),1.0,8.0);
-        offset*=grow;fade/=grow*grow;
+        let velocity=p.velocity_born.xyz*decay-vec3<f32>(0.,p.params.y*(1.0-decay)/drag,0.);
+        let streak=velocity/120.0;
+        let delta=fx.output_vp*vec4<f32>(streak,0.0);
+        let streak_px=length((delta.xy-clip.xy/w*delta.w)*fx.size.xy*(0.5/w));
+        if streak_px>1e-4 {
+            // Bound the shutter footprint in this view, including for chips moving
+            // directly past the camera. It must never inherit the subpixel enlargement.
+            let retained=min(1.0,clamp(2.0*radius_px,0.75,2.0)/streak_px);
+            offset+=streak*(0.5*retained*select(-1.0,1.0,dot(offset,streak)>0.0));
+            let width_px=2.0*radius_px*grow;
+            fade*=width_px/(width_px+streak_px*retained);
+        }
+        if kind==0u&&dot(velocity,p.normal_life.xyz)<0.0 {
+            let clearance=dot(center-p.position_radius.xyz,p.normal_life.xyz)+radius;
+            fade*=smoothstep(0.0,2.0*radius,clearance);
+        }
     }
     if !dust&&dot(center-p.position_radius.xyz,p.normal_life.xyz)< -radius {center=vec3<f32>(0.0);offset=vec3<f32>(0.0);}
     let world=center+offset;

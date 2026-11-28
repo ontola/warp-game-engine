@@ -86,17 +86,19 @@ stones and dust on gravel, blades and roots on grass, clods on dirt and mud,
 grain sprays on sand, tyre smoke on asphalt, spray in water. The amount
 follows the slip speed times the load (material the tread scrubs loose),
 plus a little flicked by a fast rolling tread. Under wheelspin material
-leaves the tread 5 to 45 degrees behind the contact at a share of the tread
-speed (a roost); a locked wheel ploughs material ahead; a sliding tyre
-bulldozes it sideways. `Fleet` runs it after every fixed step for up to four
-cars that are off asphalt or sliding, and Warp uploads the births to the
-renderer each frame, so every game with `vehicles` gets it. A car with
+leaves the tread at a share of its speed. Gravel chips release 2–15 degrees
+behind contact, skim the road in a short arc driven by slip and disappear as
+they land. Dry gravel dust spreads low behind the wheel. Other loose surfaces
+can throw material up to 45 degrees behind contact. A locked wheel ploughs
+material ahead and a sliding tyre pushes it sideways. `Fleet` runs it after
+every fixed step for up to four cars that are off asphalt or sliding, and Warp
+uploads the births to the renderer each frame, so every game with `vehicles` gets it. A car with
 traction control throws little when launched on grass, because its wheels
 hardly spin; sliding or a car without it (the Sideways rally cars) roosts.
-The renderer draws each fast piece as the streak it sweeps over a 1/120 s
-exposure, with its opacity spread over the streak, and a piece smaller than
-a pixel at 0.7 px with the coverage it really has, so distant gravel dims
-instead of vanishing. Flat colliders such as park lawns take their surface
+The renderer filters subpixel chips toward a 0.55 px radius, dimming them
+in proportion to their original area. Each view limits the projected
+1/120 s shutter streak to 0.75–2 px. Sideways samples their flight between
+the previous and current physics ticks. Flat colliders such as park lawns take their surface
 from `vehicles.grip_areas` (see the Warp CLI guide). Check the look with
 `cargo run --release -p render --example wheel_spray_probe -- --out DIR`.
 

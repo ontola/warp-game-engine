@@ -332,7 +332,7 @@ pub fn run(a: &ShotArgs) -> i32 {
     if let Err(e)=renderer.set_headlights(&setup.headlights) {eprintln!("shot headlights: {e}");return 1;}
     if let Err(e)=renderer.set_local_lights(&setup.local_lights) {eprintln!("shot local lights: {e}");return 1;}
     if let Err(e)=renderer.set_exhaust(&gpu,&setup.exhaust) {eprintln!("shot exhaust: {e}");return 1;}
-    if let Err(e)=setup.wheel_effects.upload(&gpu,&mut renderer) {eprintln!("shot wheel effects: {e}");return 1;}
+    if let Err(e)=setup.wheel_effects.upload(&gpu,&mut renderer,1.0) {eprintln!("shot wheel effects: {e}");return 1;}
     setup.metadata["wheel_effects"]=setup.wheel_effects.metadata();
     if let Err(e)=renderer.set_lighting_focus(&setup.lighting_focus) {eprintln!("shot lighting focus: {e}");return 1;}
     if let Err(e)=renderer.set_upscale(&gpu,a.upscale) {eprintln!("shot upscale: {e}");return 1;}

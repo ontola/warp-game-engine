@@ -1456,7 +1456,8 @@ impl App {
         // feature cannot reuse the previous frame's illumination.
         g.renderer.set_local_lights(&local_lights)?;
         g.renderer.set_exhaust(&g.gpu,&self.exhaust.sprites())?;
-        self.wheel_effects.upload(&g.gpu,&mut g.renderer)?;
+        let wheel_alpha = if self.scenario.is_some() || self.paused || !running { 1.0 } else { self.accumulator * 120.0 };
+        self.wheel_effects.upload(&g.gpu,&mut g.renderer,wheel_alpha)?;
         g.renderer.set_lighting_focus(&headlight_indices.iter().filter_map(|i|poses.get(*i).map(|p|p.pos)).collect::<Vec<_>>())?;
         if let Some(scenario)=&self.scenario {
             let fixed=scenario.config.frame(self.rendered).is_some_and(|f|!f.section.cameras.is_empty());
