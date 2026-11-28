@@ -756,6 +756,12 @@ pub fn on_devices(f: impl FnMut(&[(crate::Device, crate::Controls)]) -> Option<V
 pub fn run(cfg: crate::Config, game: Box<dyn Game>) {
     install_panic_hook();
     probe_refresh();
+    // `?split_shade=0|1|2`: the full shade pass as one kernel or split
+    // (render's KERN_SPLIT_FULL_SHADE), to measure the cold compile.
+    if let Some(mode) = query_param("split_shade").and_then(|m| m.parse::<u32>().ok()).filter(|m| *m <= 2) {
+        render::frame::set_split_full_shade(mode);
+        log(&format!("full shade pass: split mode {mode} (?split_shade)"));
+    }
     let mut devices = Devices::new(cfg.keyboard);
     devices.pointer_enabled = cfg.pointer;
     let shell = Shell { cfg, game, devices, window: None, live: Rc::new(RefCell::new(None)), acc: 0.0, last: Instant::now(), frames: 0, started: Instant::now(), failed: false, announced: false, hidden_editor:None, switched: Some((next_presentation(), Instant::now())), exited: false, back: Default::default(), named: 0, times: Vec::new(),

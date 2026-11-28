@@ -45,8 +45,16 @@ struct SplitFullShade {
 /// browser keeps one kernel until it is measured on WebGPU.
 fn split_full_shade_mode() -> u32 {
     let sw = &crate::switches::SPLIT_FULL_SHADE;
-    if sw.off() { 0 } else if sw.on() { 1 } else if sw.is("2") { 2 } else if cfg!(target_arch = "wasm32") { 0 } else { 2 }
+    let web = WEB_SPLIT_FULL_SHADE.load(std::sync::atomic::Ordering::Relaxed);
+    if sw.off() { 0 } else if sw.on() { 1 } else if sw.is("2") { 2 } else if web <= 2 { web } else if cfg!(target_arch = "wasm32") { 0 } else { 2 }
 }
+
+/// The browser has no environment: `?split_shade=0|1|2` there sets
+/// [`split_full_shade_mode`] through this (app::web), to measure whether
+/// smaller shade kernels compile faster in parallel (the room's shade took
+/// 2.2 s of a 3 s cold compile on an M5 Pro, 28 November 2026).
+static WEB_SPLIT_FULL_SHADE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+pub fn set_split_full_shade(mode: u32) { WEB_SPLIT_FULL_SHADE.store(mode, std::sync::atomic::Ordering::Relaxed); }
 
 #[derive(Default)]
 struct FrameResources {
