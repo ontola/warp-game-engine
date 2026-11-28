@@ -434,6 +434,21 @@ thread_local! {
     static ROOM_FRAMES: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
     static HEADROOM: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
+thread_local! {
+    /// A first frame (the room's, on this page) reached the screen.
+    static SHOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The room's adaptive rung at its last frame (0 the top).
+    static ROOM_LEVEL: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether the room has finished its own start (its first frame reached
+/// the screen, past the browser compiling its shaders) and draws on
+/// adaptive quality's top rung: work beside it (warming the next game in a
+/// worker) waits for this, so it doesn't compete with the room's own
+/// compile (Mac measurement 28 November: the worker started 0.6 s before
+/// the room's first frame).
+pub fn room_steady() -> bool { SHOWN.with(std::cell::Cell::get) && ROOM_LEVEL.with(std::cell::Cell::get) == 0 }
+
 /// Frames the room must draw on one rung before [`room_headroom`] answers.
 const HEADROOM_FRAMES: usize = 90;
 
@@ -449,6 +464,7 @@ pub fn room_headroom() -> Option<bool> { HEADROOM.with(std::cell::Cell::get) }
 
 /// One frame of the room: `level` is its adaptive rung (0 the top).
 fn room_frame(dt_ms: f64, level: usize) {
+    ROOM_LEVEL.with(|l| l.set(level));
     let Some(hz) = REFRESH.with(|r| r.get().0) else { return };
     // A game loading beside the room slows it for another reason; and once
     // it kept up, this GPU can (a later slow spell is a load, not the GPU).
@@ -1051,6 +1067,7 @@ impl Shell {
                 if PRESENTATION.with(|p| p.get()) == generation {
                     progress(None, "Ready");
                     QUIET.with(|q| q.set((q.get().0, q.get().0)));
+                    SHOWN.with(|s| s.set(true));
                     log(&format!("{title}: first frame completed in {:.0} ms ({:.0} ms of it the GPU, compiling and drawing, after the submit)", at.elapsed().as_secs_f32() * 1000.0, submitted.elapsed().as_secs_f32() * 1000.0));
                 }
             });

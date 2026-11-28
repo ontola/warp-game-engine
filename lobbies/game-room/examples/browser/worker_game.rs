@@ -81,9 +81,11 @@ thread_local! {
 pub(crate) fn want(folder: &str) { WANTED.with(|w| *w.borrow_mut() = Some(folder.to_string())); }
 
 /// Each room tick: `Some(players)` while the room is on screen with
-/// nothing paused or loading. After 3 s of that, the wanted game warms.
+/// nothing paused or loading. After 3 s of that, once the room's first
+/// frame is on screen and it draws on its top rung, the wanted game warms.
 pub(crate) fn poll(quiet: Option<usize>) {
-    let Some(players) = quiet else { return QUIET.set(None) };
+    // Not before the room's own start is done (its shaders compiled).
+    let Some(players) = quiet.filter(|_| app::web::room_steady()) else { return QUIET.set(None) };
     let since = *QUIET.get().get_or_insert_with(web_time::Instant::now);
     QUIET.set(Some(since));
     if since.elapsed().as_secs_f32() < 3.0 { return; }
