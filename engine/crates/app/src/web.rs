@@ -437,20 +437,40 @@ thread_local! {
 thread_local! {
     /// A first frame (the room's, on this page) reached the screen.
     static SHOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// The room's adaptive rung at its last frame (0 the top).
-    static ROOM_LEVEL: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The room's frames in a row under [`CALM_FRAME_MS`] since its last hitch.
+    static ROOM_CALM: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// When the first frame reached the screen.
+    static SHOWN_AT: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
 }
 
 /// The page's first frame (the room's) reached the screen.
 pub fn room_shown() -> bool { SHOWN.with(std::cell::Cell::get) }
 
+/// A room frame slower than this is a hitch for [`room_steady`].
+const CALM_FRAME_MS: f64 = 50.0;
+/// Calm frames in a row [`room_steady`] waits for (about a second).
+const CALM_FRAMES: u32 = 60;
+
 /// Whether the room has finished its own start (its first frame reached
-/// the screen, past the browser compiling its shaders) and draws on
-/// adaptive quality's top rung: work beside it (warming the next game in a
-/// worker) waits for this, so it doesn't compete with the room's own
-/// compile (Mac measurement 28 November: the worker started 0.6 s before
-/// the room's first frame).
-pub fn room_steady() -> bool { SHOWN.with(std::cell::Cell::get) && ROOM_LEVEL.with(std::cell::Cell::get) == 0 }
+/// the screen, past the browser compiling its shaders) and has drawn
+/// [`CALM_FRAMES`] frames in a row without a hitch since: work beside it
+/// (warming the next game in a worker) waits for this, so it doesn't
+/// compete with the room's own compile (Mac measurement 28 November: the
+/// worker started 0.6 s before the room's first frame). Not the adaptive
+/// rung: the compile's stall drops it, and it can take most of a minute
+/// to climb back (the worker then never started in 40 s).
+///
+/// A device that never draws a calm second (a slow GPU) is taken as
+/// steady this long after the first frame, so files still come ahead.
+pub fn room_steady() -> bool {
+    SHOWN.with(std::cell::Cell::get) && (ROOM_CALM.with(std::cell::Cell::get) >= CALM_FRAMES
+        || SHOWN_AT.with(std::cell::Cell::get).is_some_and(|t| t.elapsed().as_secs_f32() > 10.0))
+}
+
+/// Count the room's calm frames ([`room_steady`]).
+fn room_calm(dt_ms: f64) {
+    ROOM_CALM.with(|c| c.set(if dt_ms.is_finite() && dt_ms < CALM_FRAME_MS { c.get().saturating_add(1) } else { 0 }));
+}
 
 /// Frames the room must draw on one rung before [`room_headroom`] answers.
 const HEADROOM_FRAMES: usize = 90;
@@ -467,7 +487,6 @@ pub fn room_headroom() -> Option<bool> { HEADROOM.with(std::cell::Cell::get) }
 
 /// One frame of the room: `level` is its adaptive rung (0 the top).
 fn room_frame(dt_ms: f64, level: usize) {
-    ROOM_LEVEL.with(|l| l.set(level));
     let Some(hz) = REFRESH.with(|r| r.get().0) else { return };
     // A game loading beside the room slows it for another reason; and once
     // it kept up, this GPU can (a later slow spell is a load, not the GPU).
@@ -1067,6 +1086,7 @@ impl Shell {
         if fresh { render::startup_profile::force(false); }
         // The real pipelines are made: the compiled ones can go.
         if fresh && live.renderer.is_some() { WARM.with(|w| *w.borrow_mut() = Warm::Idle); }
+        if !IN_GAME.with(std::cell::Cell::get) && !fresh { room_calm(f64::from(dt) * 1000.0); }
         if self.switched.is_none() && benching.is_none() && (self.render_height.is_none() || self.mobile) {
             quality.resolution_only = self.game.adaptive_resolution_only();
             if !IN_GAME.with(std::cell::Cell::get) && !fresh { room_frame(f64::from(dt) * 1000.0, quality.level()); }
@@ -1099,6 +1119,7 @@ impl Shell {
                     progress(None, "Ready");
                     QUIET.with(|q| q.set((q.get().0, q.get().0)));
                     SHOWN.with(|s| s.set(true));
+                    SHOWN_AT.with(|s| if s.get().is_none() { s.set(Some(Instant::now())) });
                     log(&format!("{title}: first frame completed in {:.0} ms ({:.0} ms of it the GPU, compiling and drawing, after the submit)", at.elapsed().as_secs_f32() * 1000.0, submitted.elapsed().as_secs_f32() * 1000.0));
                 }
             });
