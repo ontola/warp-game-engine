@@ -620,8 +620,14 @@ pub fn prewarm() -> bool {
         // Desktop Safari too: warm it switches in 103 ms against 301 plain;
         // cold it froze the room 4.4 s against a 7.6 s shade compile plain
         // (M5 Pro, Safari 27.2, Neon Siege, 27 November 2026).
+        // Firefox (and Zen) since the pipelines made async are kept (wgpu's
+        // memo), so the real ones don't compile a second time: no faster
+        // there (its GPU process compiles one at a time), but the log says
+        // every 5 s which pipelines it is still on (Joep's Zen on Windows
+        // sat minutes at Preparing graphics, 28 November 2026).
         _ => web_sys::window().and_then(|w| w.navigator().user_agent().ok()).is_some_and(|ua| ua.contains("Chrome/")
-            || (ua.contains("Safari/") && ua.contains("Version/") && !ua.contains("Mobile"))),
+            || (ua.contains("Safari/") && ua.contains("Version/") && !ua.contains("Mobile"))
+            || (ua.contains("Firefox/") && !ua.contains("Mobile") && !ua.contains("Android"))),
     }
 }
 
@@ -1047,6 +1053,19 @@ impl Shell {
                 WARM.with(|w| *w.borrow_mut() = Warm::Compiling(generation));
                 let t = Instant::now();
                 let start = now_ms();
+                // Every 5 s until done: which pipelines the browser is still
+                // compiling (the stall report carries the log's last lines).
+                let watch = title.clone();
+                spawn(async move {
+                    let t = Instant::now();
+                    loop {
+                        sleep(5000).await;
+                        if !WARM.with(|w| matches!(*w.borrow(), Warm::Compiling(g) if g == generation)) { break; }
+                        let pending = wgpu::webgpu::prewarm_pending();
+                        if pending.is_empty() { break; }
+                        log(&format!("{watch}: after {:.0} s still compiling {} of {n} pipelines: {}", t.elapsed().as_secs_f32(), pending.len(), pending.join(", ")));
+                    }
+                });
                 spawn(async move {
                     let kept = wasm_bindgen_futures::JsFuture::from(all).await.unwrap_or(wasm_bindgen::JsValue::UNDEFINED);
                     log(&format!("{title}: {n} pipelines compiled in {:.0} ms", t.elapsed().as_secs_f32() * 1000.0));

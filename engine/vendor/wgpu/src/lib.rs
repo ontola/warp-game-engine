@@ -349,7 +349,7 @@ pub mod webgpu {
         GpuBuffer, GpuDevice, GpuQueue, GpuTexture, GpuTextureView,
     };
     pub use crate::backend::webgpu::DropCallback;
-    pub use crate::backend::webgpu::{created, now_ms, prewarm_take, prewarm_times, set_prewarm, set_shader_salt, set_memo, memo_hits, Created};
+    pub use crate::backend::webgpu::{created, now_ms, prewarm_pending, prewarm_take, prewarm_times, set_prewarm, set_shader_salt, set_memo, memo_hits, Created};
 }
 
 #[doc(hidden)]

@@ -45,7 +45,33 @@ static PREWARM: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool:
 const PREWARM_LIST: &str = "__warpPrewarm";
 
 /// Warp: see [`PREWARM`].
-pub fn set_prewarm(on: bool) { PREWARM.store(on, core::sync::atomic::Ordering::Relaxed); }
+pub fn set_prewarm(on: bool) {
+    if on && !prewarm_on() {
+        let global = js_sys::global();
+        for name in [PREWARM_ASKED, PREWARM_DONE] { let _ = js_sys::Reflect::set(&global, &JsValue::from_str(name), &js_sys::Array::new()); }
+    }
+    PREWARM.store(on, core::sync::atomic::Ordering::Relaxed);
+}
+
+const PREWARM_ASKED: &str = "__warpPrewarmAsked";
+const PREWARM_DONE: &str = "__warpPrewarmDone";
+
+fn global_list(name: &str) -> js_sys::Array {
+    let global = js_sys::global();
+    js_sys::Reflect::get(&global, &JsValue::from_str(name)).ok().and_then(|l| l.dyn_into::<js_sys::Array>().ok())
+        .unwrap_or_else(|| { let l = js_sys::Array::new(); let _ = js_sys::Reflect::set(&global, &JsValue::from_str(name), &l); l })
+}
+
+/// Warp: the labels of the pipelines asked for since prewarm mode last
+/// went on that the browser hasn't finished yet (for a stall report: which
+/// shader it is still compiling).
+pub fn prewarm_pending() -> Vec<String> {
+    let mut pending: Vec<String> = global_list(PREWARM_ASKED).iter().filter_map(|v| v.as_string()).collect();
+    for done in global_list(PREWARM_DONE).iter().filter_map(|v| v.as_string()) {
+        if let Some(i) = pending.iter().position(|p| *p == done) { pending.swap_remove(i); }
+    }
+    pending
+}
 
 fn prewarm_on() -> bool { PREWARM.load(core::sync::atomic::Ordering::Relaxed) }
 
@@ -55,7 +81,9 @@ const PREWARM_TIMES: &str = "__warpPrewarmTimes";
 /// browser finished it, for [`prewarm_times`].
 fn prewarm_push(promise: JsValue, label: Option<&str>) {
     let label = label.unwrap_or("?").to_string();
+    global_list(PREWARM_ASKED).push(&JsValue::from_str(&label));
     let done = Closure::once(move |v: JsValue| -> JsValue {
+        global_list(PREWARM_DONE).push(&JsValue::from_str(&label));
         let global = js_sys::global();
         let list = js_sys::Reflect::get(&global, &JsValue::from_str(PREWARM_TIMES)).ok().and_then(|l| l.dyn_into::<js_sys::Array>().ok())
             .unwrap_or_else(|| { let l = js_sys::Array::new(); let _ = js_sys::Reflect::set(&global, &JsValue::from_str(PREWARM_TIMES), &l); l });
@@ -172,7 +200,33 @@ fn js_object(on: &JsValue, name: &str) -> JsValue {
 /// Windows. Objects in a descriptor (modules, layouts) count by identity:
 /// each gets an id.
 fn memo<T: JsCast>(device: &webgpu_sys::GpuDevice, kind: &str, desc: &JsValue, make: impl FnOnce() -> T) -> T {
-    if MEMO_OFF.load(core::sync::atomic::Ordering::Relaxed) { return make(); }
+    let Some((map, key)) = memo_slot(device, kind, desc) else { return make() };
+    let found = map.get(&key);
+    if found.is_object() {
+        MEMO_HITS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        return found.unchecked_into();
+    }
+    let made = make();
+    map.set(&key, made.as_ref());
+    made
+}
+
+/// Warp: `promise` (a createXPipelineAsync for `desc`) with its pipeline
+/// kept by [`memo`] once it resolves: the real pipeline made after the
+/// prewarm is that one, not a second compile (Firefox has no cache).
+fn memo_async(device: &webgpu_sys::GpuDevice, kind: &str, desc: &JsValue, promise: JsValue) -> JsValue {
+    let Some((map, key)) = memo_slot(device, kind, desc) else { return promise };
+    let keep = Closure::once(move |p: JsValue| -> JsValue {
+        if p.is_object() && !map.get(&key).is_object() { map.set(&key, &p); }
+        p
+    }).into_js_value();
+    let then = js_sys::Reflect::get(&promise, &JsValue::from_str("then")).ok().and_then(|f| f.dyn_into::<js_sys::Function>().ok());
+    then.and_then(|f| f.call1(&promise, &keep).ok()).unwrap_or(promise)
+}
+
+/// Warp: [`memo`]'s map for `kind` on `device` and the key for `desc`.
+fn memo_slot(device: &webgpu_sys::GpuDevice, kind: &str, desc: &JsValue) -> Option<(js_sys::Map, JsValue)> {
+    if MEMO_OFF.load(core::sync::atomic::Ordering::Relaxed) { return None; }
     std::thread_local! {
         static KEY: js_sys::Function = js_sys::Function::new_with_args("d, desc", r#"
             const c = d.__warpMemo || (d.__warpMemo = { next: 1 });
@@ -185,24 +239,17 @@ fn memo<T: JsCast>(device: &webgpu_sys::GpuDevice, kind: &str, desc: &JsValue, m
                 return v;
             });"#);
     }
-    let Some(key) = KEY.with(|f| f.call2(&JsValue::NULL, device, desc).ok()).filter(|k| k.is_string()) else { return make() };
-    let map = js_object(device, "__warpMemoMaps");
-    let map: js_sys::Map = match js_sys::Reflect::get(&map, &JsValue::from_str(kind)).ok().filter(|v| v.is_object()) {
+    let key = KEY.with(|f| f.call2(&JsValue::NULL, device, desc).ok()).filter(|k| k.is_string())?;
+    let maps = js_object(device, "__warpMemoMaps");
+    let map: js_sys::Map = match js_sys::Reflect::get(&maps, &JsValue::from_str(kind)).ok().filter(|v| v.is_object()) {
         Some(m) => m.unchecked_into(),
         None => {
             let m = js_sys::Map::new();
-            let _ = js_sys::Reflect::set(&map, &JsValue::from_str(kind), &m);
+            let _ = js_sys::Reflect::set(&maps, &JsValue::from_str(kind), &m);
             m
         }
     };
-    let found = map.get(&key);
-    if found.is_object() {
-        MEMO_HITS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        return found.unchecked_into();
-    }
-    let made = make();
-    map.set(&key, made.as_ref());
-    made
+    Some((map, key))
 }
 
 /// Warp: performance.now() in ms (0 without it), the clock of [`prewarm_times`].
@@ -2615,7 +2662,7 @@ impl dispatch::DeviceInterface for WebDevice {
         mapped_desc.set_primitive(&mapped_primitive);
 
         if prewarm_on() {
-            prewarm_push(self.inner.create_render_pipeline_async(&mapped_desc).into(), desc.label);
+            prewarm_push(memo_async(&self.inner, "render", &mapped_desc, self.inner.create_render_pipeline_async(&mapped_desc).into()), desc.label);
             mapped_vertex_state.set_entry_point("warp_prewarm_stand_in");
         }
         let at = now_ms();
@@ -2664,7 +2711,7 @@ impl dispatch::DeviceInterface for WebDevice {
         }
 
         if prewarm_on() {
-            prewarm_push(self.inner.create_compute_pipeline_async(&mapped_desc).into(), desc.label);
+            prewarm_push(memo_async(&self.inner, "compute", &mapped_desc, self.inner.create_compute_pipeline_async(&mapped_desc).into()), desc.label);
             mapped_compute_stage.set_entry_point("warp_prewarm_stand_in");
         }
         let at = now_ms();
