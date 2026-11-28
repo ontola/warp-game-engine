@@ -8,6 +8,24 @@ Up to four players share a 4K output. The 120 FPS target is not yet reached.
 stable RNG/noise/math behavior without a Godot runtime. Existing Cargo package
 names are retained for script compatibility.
 
+## Play in a browser
+
+From the repository root, run `python3 engine/tools/build-web.py --sideways --serve` and open
+<http://localhost:8790/>. A static host can serve the contents of `build/sideways-web/`.
+Sideways also ships on the default Game Room shelf built with `--warp`. The standalone
+page lets you choose one to four drivers. WASD or the arrow keys drive, Space applies
+the handbrake and R puts a stranded car back on the road. A standard gamepad uses
+the left stick, RT and LT, A for the handbrake and X for recovery. With two drivers
+and one gamepad, the keyboard controls the first car and the pad controls the second.
+Touch controls are available for the first driver. A solo stage includes an AI rival.
+
+The web client runs the Sideways Rust simulation and a WebGL 2 renderer. The stage,
+vehicle handling, collisions and stage timing come from the same code as the Windows
+game. The renderer uses the rally car models, terrain textures and instanced forest
+impostors. Each local driver gets a chase camera. See the [browser build guide](../../engine/docs/browser.md#sideways).
+
+## Native playtest
+
 Run from the repository root:
 
 ```powershell

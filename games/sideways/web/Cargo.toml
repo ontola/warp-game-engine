@@ -1,0 +1,18 @@
+[package]
+name = "sideways-web"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "Browser bindings for the Sideways rally simulation"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+kern.workspace = true
+sideways.workspace = true
+serde_json.workspace = true
+wasm-bindgen = "0.2"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+script = { path = "../../../engine/crates/script" }

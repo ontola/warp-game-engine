@@ -5592,6 +5592,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sideways-web"
+version = "0.1.0"
+dependencies = [
+ "kern",
+ "script",
+ "serde_json",
+ "sideways",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "signal-hook-registry"
 version = "1.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -7,7 +7,8 @@
   "players": {
     "min": 1,
     "max": 4,
-    "best": 2
+    "best": 2,
+    "keyboard": true
   },
   "match_minutes": 4,
   "price": "free",
@@ -20,5 +21,6 @@
     "level": "integrated",
     "protocol": 1
   },
-  "links": {}
+  "links": {},
+  "beta": true
 }
