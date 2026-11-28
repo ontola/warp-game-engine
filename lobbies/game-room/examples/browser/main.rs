@@ -1104,6 +1104,10 @@ pub(crate) mod page {
                 static BUSY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
             }
             if BUSY.get() || CHECKED.get().is_some_and(|t| t.elapsed().as_secs_f32() < 2.0) { return; }
+            // The room's first paint comes first: nothing fetched beside it
+            // until it is on screen (Joep, 28 November 2026).
+            #[cfg(target_arch = "wasm32")]
+            if !app::web::room_steady() { return; }
             // A game picked before anyone joined is fetching its own files.
             if with(|h| h.waiting.is_some() || h.loading.is_some()) { return; }
             CHECKED.set(Some(web_time::Instant::now()));

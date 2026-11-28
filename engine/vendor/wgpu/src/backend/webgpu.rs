@@ -49,11 +49,34 @@ pub fn set_prewarm(on: bool) { PREWARM.store(on, core::sync::atomic::Ordering::R
 
 fn prewarm_on() -> bool { PREWARM.load(core::sync::atomic::Ordering::Relaxed) }
 
-fn prewarm_push(promise: JsValue) {
+const PREWARM_TIMES: &str = "__warpPrewarmTimes";
+
+/// Warp: each prewarm pipeline's label and when (performance.now, ms) the
+/// browser finished it, for [`prewarm_times`].
+fn prewarm_push(promise: JsValue, label: Option<&str>) {
+    let label = label.unwrap_or("?").to_string();
+    let done = Closure::once(move |v: JsValue| -> JsValue {
+        let global = js_sys::global();
+        let list = js_sys::Reflect::get(&global, &JsValue::from_str(PREWARM_TIMES)).ok().and_then(|l| l.dyn_into::<js_sys::Array>().ok())
+            .unwrap_or_else(|| { let l = js_sys::Array::new(); let _ = js_sys::Reflect::set(&global, &JsValue::from_str(PREWARM_TIMES), &l); l });
+        list.push(&js_sys::Array::of2(&JsValue::from_str(&label), &JsValue::from_f64(now_ms())));
+        v
+    }).into_js_value();
+    let then = js_sys::Reflect::get(&promise, &JsValue::from_str("then")).ok().and_then(|f| f.dyn_into::<js_sys::Function>().ok());
+    let promise = then.and_then(|f| f.call1(&promise, &done).ok()).unwrap_or(promise);
     let global = js_sys::global();
     let list = js_sys::Reflect::get(&global, &JsValue::from_str(PREWARM_LIST)).ok().and_then(|l| l.dyn_into::<js_sys::Array>().ok())
         .unwrap_or_else(|| { let l = js_sys::Array::new(); let _ = js_sys::Reflect::set(&global, &JsValue::from_str(PREWARM_LIST), &l); l });
     list.push(&promise);
+}
+
+/// Warp: the prewarm pipelines finished since the last call, as (label,
+/// performance.now ms), in the order the browser finished them (unordered: callers sort).
+pub fn prewarm_times() -> Vec<(String, f64)> {
+    let global = js_sys::global();
+    let list = js_sys::Reflect::get(&global, &JsValue::from_str(PREWARM_TIMES)).ok().and_then(|l| l.dyn_into::<js_sys::Array>().ok()).unwrap_or_default();
+    let _ = js_sys::Reflect::set(&global, &JsValue::from_str(PREWARM_TIMES), &js_sys::Array::new());
+    list.iter().filter_map(|e| { let e: js_sys::Array = e.dyn_into().ok()?; Some((e.get(0).as_string()?, e.get(1).as_f64()?)) }).collect()
 }
 
 /// Warp: the pipelines asked for in prewarm mode, settled
@@ -124,7 +147,8 @@ fn salt_wgsl(code: &str) -> alloc::borrow::Cow<'_, str> {
     out.into()
 }
 
-fn now_ms() -> f64 {
+/// Warp: performance.now() in ms (0 without it), the clock of [`prewarm_times`].
+pub fn now_ms() -> f64 {
     let perf = js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("performance")).ok();
     perf.and_then(|p| {
         let f: js_sys::Function = js_sys::Reflect::get(&p, &JsValue::from_str("now")).ok()?.dyn_into().ok()?;
@@ -2534,7 +2558,7 @@ impl dispatch::DeviceInterface for WebDevice {
         mapped_desc.set_primitive(&mapped_primitive);
 
         if prewarm_on() {
-            prewarm_push(self.inner.create_render_pipeline_async(&mapped_desc).into());
+            prewarm_push(self.inner.create_render_pipeline_async(&mapped_desc).into(), desc.label);
             mapped_vertex_state.set_entry_point("warp_prewarm_stand_in");
         }
         let at = now_ms();
@@ -2581,7 +2605,7 @@ impl dispatch::DeviceInterface for WebDevice {
         }
 
         if prewarm_on() {
-            prewarm_push(self.inner.create_compute_pipeline_async(&mapped_desc).into());
+            prewarm_push(self.inner.create_compute_pipeline_async(&mapped_desc).into(), desc.label);
             mapped_compute_stage.set_entry_point("warp_prewarm_stand_in");
         }
         let at = now_ms();

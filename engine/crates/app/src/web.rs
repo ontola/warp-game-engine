@@ -509,9 +509,29 @@ pub async fn prewarm_with<T>(gpu: &render::Gpu, name: &str, build: impl FnOnce()
     let (all, n) = wgpu::webgpu::prewarm_take();
     log(&format!("{name}: {n} pipelines compiling in parallel (stand-ins made in {:.0} ms)", t.elapsed().as_secs_f32() * 1000.0));
     let t = Instant::now();
+    let start = now_ms();
     let kept = wasm_bindgen_futures::JsFuture::from(all).await.unwrap_or(wasm_bindgen::JsValue::UNDEFINED);
     log(&format!("{name}: {n} pipelines compiled in {:.0} ms", t.elapsed().as_secs_f32() * 1000.0));
+    log_slowest_pipelines(name, start);
     Some(kept)
+}
+
+use wgpu::webgpu::now_ms;
+
+/// Which pipelines the browser took longest over, from when each finished
+/// (`wgpu::webgpu::prewarm_times`): the gap before each one's finish. A
+/// browser that compiles one at a time (Firefox) makes that gap its cost;
+/// in parallel (Chrome) it is a lower bound.
+fn log_slowest_pipelines(name: &str, start: f64) {
+    let mut done = wgpu::webgpu::prewarm_times();
+    if done.is_empty() { return; }
+    done.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut gaps: Vec<(String, f64)> = Vec::with_capacity(done.len());
+    let mut at = start;
+    for (label, t) in done { gaps.push((label, (t - at).max(0.0))); at = at.max(t); }
+    gaps.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let top: Vec<String> = gaps.iter().take(8).map(|(l, ms)| format!("{l} {ms:.0}")).collect();
+    log(&format!("{name}: slowest pipelines (ms before each finished): {}", top.join(", ")));
 }
 
 /// The next game's renderer is ready (made while it loaded): its first frame
@@ -960,9 +980,11 @@ impl Shell {
                 log(&format!("{title}: {n} pipelines compiling in parallel (stand-in scene built in {:.0} ms{})", ms(t), built.err().map(|e| format!(", {e}")).unwrap_or_default()));
                 WARM.with(|w| *w.borrow_mut() = Warm::Compiling(generation));
                 let t = Instant::now();
+                let start = now_ms();
                 spawn(async move {
                     let kept = wasm_bindgen_futures::JsFuture::from(all).await.unwrap_or(wasm_bindgen::JsValue::UNDEFINED);
                     log(&format!("{title}: {n} pipelines compiled in {:.0} ms", t.elapsed().as_secs_f32() * 1000.0));
+                    log_slowest_pipelines(&title, start);
                     WARM.with(|w| { let mut w = w.borrow_mut(); if matches!(*w, Warm::Compiling(g) if g == generation) { *w = Warm::Ready(generation, kept); } });
                 });
                 return Ok(());
