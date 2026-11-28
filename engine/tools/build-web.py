@@ -405,6 +405,16 @@ if not args.no_build:
             shutil.copy(light, OUT / 'assets')
     size = (OUT / f'pkg/{args.example}_bg.wasm').stat().st_size / 1e6
     print(f'build/web: {args.example}_bg.wasm {size:.1f} MB')
+    # A zstd sidecar compressed ahead (level 19, 8 MB window: every browser
+    # decodes it), for Caddy's `file_server { precompressed zstd }`: 18.5 MB
+    # over the wire instead of 22.7 MB from on-the-fly zstd (28 November).
+    wasm_out = OUT / f'pkg/{args.example}_bg.wasm'
+    if shutil.which('zstd'):
+        subprocess.run(['zstd', '-q', '-f', '-19', '-T0', str(wasm_out), '-o', f'{wasm_out}.zst'], check=True)
+        print(f"build/web: {wasm_out.name}.zst {Path(f'{wasm_out}.zst').stat().st_size / 1e6:.1f} MB")
+    else:
+        Path(f'{wasm_out}.zst').unlink(missing_ok=True)
+        print('build/web: no zstd here, so no precompressed wasm')
 
 if args.serve:
     class Handler(SimpleHTTPRequestHandler):
