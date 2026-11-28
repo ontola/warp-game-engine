@@ -563,6 +563,8 @@ matter, because the listeners follow them.
 
 Walkers, world rays and overlap queries use the grid. Call `vehicles.reset("city")` after installing the static terrain to include it in the fleet's collision snapshot. Each optional road has `points={{worldX,worldZ}, ...}`, a total `width` in metres, and a `grip` such as `"gravel"` or `"asphalt"`. The first matching road supplies tyre grip. Other terrain uses the base grip. Grip names are `asphalt`, `gravel`, `loose`, `dirt`, `grass`, `mud`, `sand` and `water`; each also sets what the wheels throw up when they spin or slide (stones, clods, grass blades, sand, dust or tyre smoke), drawn by the engine for every car.
 
+`vehicles.grip_areas({{pos=vector.create(x,y,z), width=W, depth=D, yaw=0, grip="grass"}, ...})` paints grip onto flat colliders that are not a heightfield, such as park lawns on a city floor box. Each area is a yawed W by D rectangle in plan, within 1 m of `pos.y`; a later area wins where they overlap (a path across a lawn). It replaces the previous list; call it after `vehicles.reset`.
+
 ### Your own shader
 
 Optional `lighting.wgsl` and `finish.wgsl` files control the lit colour and the per-view opaque image. See [Artist lighting and image effects](materials.md#artist-lighting-and-image-effects) for the signatures and a playable example.

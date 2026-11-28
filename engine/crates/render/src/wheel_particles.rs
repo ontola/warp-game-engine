@@ -154,7 +154,7 @@ impl WheelParticles {
             let pos=position(p,age);let r=radius(p,age);let clip=output_vp*pos.extend(1.0);
             let scale=output_vp.y_axis.truncate().length().max(output_vp.x_axis.truncate().length());let margin=r*scale;
             let dist=pos.distance(camera.pos);let projected=margin/clip.w.max(camera.near);
-            (dist<100.0&&clip.w>camera.near+r&&clip.x.abs()<clip.w+margin&&clip.y.abs()<clip.w+margin&&projected*target.height()as f32>0.4)
+            (dist<100.0&&clip.w>camera.near+r&&clip.x.abs()<clip.w+margin&&clip.y.abs()<clip.w+margin&&projected*target.height()as f32>0.02)
                 .then_some((i as u32,dist,projected*projected))
         }).collect();
         if order.is_empty(){return Ok(None);}if index>=4{return Err("wheel particles support at most four views".into());}

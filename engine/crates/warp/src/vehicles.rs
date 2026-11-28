@@ -69,6 +69,24 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             .set_static_region(&name, boxes, grids).map_err(|e| error(&e))
     })?)?;
     let c = core.clone();
+    t.set("grip_areas", lua.create_function(move |_, rows: Table| {
+        use physics::vehicle::{fleet::GripArea, surfaces::Surface};
+        let mut c = lock(&c);
+        sim(&c, "vehicles.grip_areas")?;
+        if rows.raw_len() > 4096 { return Err(error("at most 4096 grip areas")); }
+        let areas = rows.sequence_values::<Table>().map(|row| {
+            let row = row?;
+            let name: String = row.raw_get("grip")?;
+            let surface = Surface::ALL.into_iter().find(|s| s.name() == name)
+                .ok_or_else(|| error(&format!("unknown grip {name}")))?;
+            Ok(GripArea { center: vec3(&row.raw_get("pos")?, "grip area position")?,
+                half: glam::Vec2::new(row.raw_get::<f32>("width")?, row.raw_get::<f32>("depth")?) * 0.5,
+                yaw: row.raw_get::<Option<f32>>("yaw")?.unwrap_or_default(), surface })
+        }).collect::<mlua::Result<Vec<_>>>()?;
+        c.world.fleet.as_mut().ok_or_else(|| error("call vehicles.reset before grip_areas"))?
+            .set_grip_areas(areas).map_err(|e| error(&e))
+    })?)?;
+    let c = core.clone();
     t.set("contact_profile", lua.create_function(move |_, (name, bottom, list): (String, f32, Table)| {
         let mut c = lock(&c);
         sim(&c, "vehicles.contact_profile")?;

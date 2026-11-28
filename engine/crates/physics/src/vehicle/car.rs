@@ -51,6 +51,9 @@ pub trait Ground {
     fn road_surface(&self, p: Vec3, hint: i64) -> (Surface, i64);
     /// Water surface height at (x, z), -inf where dry.
     fn water_level(&self, x: f64, z: f64) -> f64;
+    /// Surface under `p` on a collider that is not the road mesh, which is
+    /// tagged `tagged` (a lawn on a flat city floor, say). Default: the tag.
+    fn box_surface(&self, _p: Vec3, tagged: Surface) -> Surface { tagged }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -445,7 +448,7 @@ impl Car {
                 w.road_hint = hint;
                 s
             } else {
-                Surface::from_u8(tag as u8)
+                ground.box_surface(w.point, Surface::from_u8(tag as u8))
             };
         }
         for axle in 0..2 {

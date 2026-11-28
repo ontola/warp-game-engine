@@ -23,6 +23,7 @@ end
 
 function mobility.new(layout)
 	vehicles.reset("city",layout.cape.solids)
+	if layout.gripAreas then vehicles.grip_areas(layout.gripAreas) end
 	models.prepareContacts()
 	cape.installSolids(layout.cape)
 	local m = {players={}, vehicles={}, layout=layout}

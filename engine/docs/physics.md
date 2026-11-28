@@ -84,8 +84,12 @@ cars that are off asphalt or sliding, and Warp uploads the births to the
 renderer each frame, so every game with `vehicles` gets it. A car with
 traction control throws little when launched on grass, because its wheels
 hardly spin; sliding or a car without it (the Sideways rally cars) roosts.
-Check the look with `cargo run --release -p render --example
-wheel_spray_probe -- --out DIR`.
+The renderer draws each fast piece as the streak it sweeps over a 1/120 s
+exposure, with its opacity spread over the streak, and a piece smaller than
+a pixel at 0.7 px with the coverage it really has, so distant gravel dims
+instead of vanishing. Flat colliders such as park lawns take their surface
+from `vehicles.grip_areas` (see the Warp CLI guide). Check the look with
+`cargo run --release -p render --example wheel_spray_probe -- --out DIR`.
 
 `CarSpec::abs` gives a car anti-lock brakes with EBD (the rear wheels never
 slip more than the fronts) and `CarSpec::traction_control` brakes a driven

@@ -15,6 +15,7 @@ struct ParticleVertex {
     @builtin(position) position:vec4<f32>,@location(0) uv:vec2<f32>,@location(1) world:vec3<f32>,
     @location(2) normal:vec3<f32>,@location(3) @interpolate(flat) id:u32,
     @location(4) @interpolate(flat) sunlight:f32,@location(5) @interpolate(flat) age:f32,
+    @location(6) @interpolate(flat) fade:f32,
 };
 fn particle_shadow(map:texture_depth_2d,vp:mat4x4<f32>,texel:f32,p:vec3<f32>)->f32 {
     let c=vp*vec4<f32>(p+fx.sun_dir.xyz*texel,1.0);let uv=c.xy*vec2<f32>(0.5,-0.5)+0.5;
@@ -64,9 +65,25 @@ fn rock_corner(i:u32,seed:f32)->vec3<f32>{
     }
     // Short-lived ballistic fragments disappear into their local contact plane.
     // This is not a rigid-body collision or a terrain collider query.
+    var fade=1.0;
+    if !dust&&!sheet {
+        // Motion blur: over a 1/120 s exposure a fast stone sweeps a streak.
+        // The mesh stretches along its velocity and its opacity spreads over
+        // the streak, so the light it covers stays the same.
+        let decay=exp(-drag*age);
+        let streak=(p.velocity_born.xyz*decay-vec3<f32>(0.,p.params.y*(1.0-decay)/drag,0.))/120.0;
+        let len=length(streak);
+        if len>1e-4 {offset+=streak*(0.5*select(-1.0,1.0,dot(offset,streak)>0.0));fade=2.0*radius/(2.0*radius+len);}
+        // Smaller than a pixel: draw at 0.7 px with the coverage it really has,
+        // so distant or tiny pieces dim instead of vanishing between pixels.
+        let w=max((fx.output_vp*vec4<f32>(center,1.0)).w,fx.right_near.w);
+        let px=radius*length(fx.output_vp[1].xyz)/w*0.5*fx.size.y;
+        let grow=clamp(0.7/max(px,1e-6),1.0,8.0);
+        offset*=grow;fade/=grow*grow;
+    }
     if !dust&&dot(center-p.position_radius.xyz,p.normal_life.xyz)< -radius {center=vec3<f32>(0.0);offset=vec3<f32>(0.0);}
     let world=center+offset;
-    return ParticleVertex(fx.output_vp*vec4<f32>(world,1.0),uv,world,normal,id,particle_sun(center),age);
+    return ParticleVertex(fx.output_vp*vec4<f32>(world,1.0),uv,world,normal,id,particle_sun(center),age,fade);
 }
 @fragment fn particle_fs(input:ParticleVertex)->@location(0) vec4<f32>{
     let p=births[input.id];let kind=u32(p.color_kind.w);let dust=kind==4u||kind==5u;
@@ -74,7 +91,7 @@ fn rock_corner(i:u32,seed:f32)->vec3<f32>{
     if clip.w<=0.0||any(uv<vec2<f32>(0.0))||any(uv>vec2<f32>(1.0)){discard;}
     let dims=vec2<i32>(textureDimensions(scene_depth));let pixel=clamp(vec2<i32>(uv*vec2<f32>(dims)),vec2<i32>(0),dims-1);
     let gap=fx.right_near.w/max(textureLoad(scene_depth,pixel,0),1e-9)-clip.w;if gap<=0.0{discard;}
-    let lifetime=p.normal_life.w;let age=input.age;var alpha=p.params.w*(1.0-smoothstep(lifetime*0.65,lifetime,age));
+    let lifetime=p.normal_life.w;let age=input.age;var alpha=p.params.w*input.fade*(1.0-smoothstep(lifetime*0.65,lifetime,age));
     var n=normalize(input.normal);var light=vec3<f32>(0.0);
     // Debris is a real convex mesh. Reject back faces explicitly so opaque
     // fragments cannot paint their hidden side over their visible front side.

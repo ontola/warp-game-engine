@@ -7,8 +7,30 @@ use rapier3d::{glamx::{Pose3, Quat, Vec3 as V3}, prelude::*};
 use std::{collections::BTreeMap, sync::{Arc, OnceLock}};
 
 #[derive(Default)]
-struct FleetGround { grids: Vec<(ColliderHandle, crate::terrain::PlacedGrid)> }
+struct FleetGround {
+    grids: Vec<(ColliderHandle, crate::terrain::PlacedGrid)>,
+    /// Grip painted onto flat colliders (lawns, sand pits), last one wins.
+    areas: Vec<GripArea>,
+}
+
+/// A yawed rectangle in plan that gives the ground under it a surface.
+#[derive(Clone, Copy, Debug)]
+pub struct GripArea { pub center: Vec3, pub half: glam::Vec2, pub yaw: f32, pub surface: Surface }
+
+impl GripArea {
+    fn contains(&self, p: V3) -> bool {
+        // The same plan rotation as kern::collide::YawBox.
+        let (dx, dz) = (p.x - self.center.x, p.z - self.center.z);
+        let (s, c) = self.yaw.sin_cos();
+        (c * dx - s * dz).abs() <= self.half.x && (s * dx + c * dz).abs() <= self.half.y
+            && (p.y - self.center.y).abs() < 1.0
+    }
+}
+
 impl Ground for FleetGround {
+    fn box_surface(&self, p: V3, tagged: Surface) -> Surface {
+        self.areas.iter().rev().find(|a| a.contains(p)).map_or(tagged, |a| a.surface)
+    }
     fn road_surface(&self, p: V3, hint: i64) -> (Surface, i64) {
         // Only terrain colliders carry the ROAD tag. Pick the support nearest the
         // contact point when two patches overlap in horizontal coordinates.
@@ -148,6 +170,17 @@ impl Fleet {
 
     pub fn add_heightfield(&mut self, grid: crate::terrain::PlacedGrid) {
         self.insert_heightfield(grid);
+    }
+
+    /// Replace the grip areas: surfaces painted onto box colliders, such as
+    /// a park lawn on a flat city floor. A later area wins where they overlap.
+    pub fn set_grip_areas(&mut self, areas: Vec<GripArea>) -> Result<(), String> {
+        if areas.len() > 4096 || areas.iter().any(|a| !a.center.is_finite() || !a.half.is_finite()
+            || a.half.min_element() <= 0. || !a.yaw.is_finite()) {
+            return Err("grip areas need at most 4096 finite rectangles of positive size".into());
+        }
+        self.ground.areas = areas;
+        Ok(())
     }
 
     /// Replace one streamed region while keeping car bodies, their velocity, and other regions.
@@ -550,6 +583,24 @@ mod tests {
         assert!(spin > 100 && held * 3 < spin, "{spin} {held}");
         assert!(run(Surface::Sand, 1., false).contains(&Kind::Sand));
         assert!(run(Surface::Asphalt, 0.3, true).is_empty());
+    }
+
+    #[test]
+    fn a_grip_area_turns_a_flat_floor_into_lawn_and_a_later_area_cuts_a_path() {
+        let floor = YawBox::new(Vec3::new(0., -0.5, 0.), Vec3::new(80., 1., 80.), 0.);
+        let mut fleet = Fleet::new([floor].into_iter());
+        let id = fleet.spawn(CarSpec::compact(), Vec3::ZERO, 0.);
+        let lawn = GripArea { center: Vec3::ZERO, half: glam::Vec2::splat(10.), yaw: 0.3, surface: Surface::Grass };
+        fleet.set_grip_areas(vec![lawn]).unwrap();
+        fleet.drive(id, Some(Pedals { throttle: 0.2, ..Default::default() }));
+        for _ in 0..30 { fleet.step(1. / 60.); }
+        assert!(fleet.cars[&id].car.wheels.iter().all(|w| w.contact && w.surface == Surface::Grass));
+        let path = GripArea { half: glam::Vec2::new(3.0, 10.), yaw: 0., surface: Surface::Asphalt, ..lawn };
+        fleet.set_grip_areas(vec![lawn, path]).unwrap();
+        for _ in 0..2 { fleet.step(1. / 60.); }
+        let w = &fleet.cars[&id].car.wheels;
+        assert!(w.iter().all(|w| w.surface == Surface::Asphalt), "the later path wins over the lawn");
+        assert!(fleet.set_grip_areas(vec![GripArea { half: glam::Vec2::ZERO, ..lawn }]).is_err());
     }
 
     #[test]

@@ -492,6 +492,14 @@ function city.build(seed,data,baked)
         end
     end
     grass.set(lawns)
+    -- Tyres grip the lawns as grass; the paths cut through them stay paved.
+    s.gripAreas = {}
+    for _,patch in lawns.patches do
+        table.insert(s.gripAreas,{pos=patch.pos,width=patch.width,depth=patch.depth,yaw=patch.yaw or 0,grip="grass"})
+    end
+    for _,cut in lawns.cutouts do
+        table.insert(s.gripAreas,{pos=cut.pos,width=cut.width,depth=cut.depth,yaw=cut.yaw or 0,grip="asphalt"})
+    end
     avenue(s)
     furniture.build(s,STEP,noise)
     for i,pos in ipairs(s.plantSites) do
