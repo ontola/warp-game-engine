@@ -1,4 +1,4 @@
-//! Check the shipped tailpipe against the raw four-cylinder synth at the same load.
+//! Exercise the shipped vehicle patches with repeatable driving inputs.
 use audio::{analysis, synth};
 use std::sync::Arc;
 
@@ -71,6 +71,37 @@ fn authored_muffler_geometry_survives_patch_serialization_and_edits() {
         MOTOR.replace("inline_four", "nonexistent_car"),
     ] {
         assert!(synth::lua::load("motor", &invalid).is_err());
+    }
+}
+
+#[test]
+fn street_engines_keep_distinct_tones_at_the_same_rpm_and_load() {
+    let family = synth::lua::load("motor", MOTOR).unwrap();
+    let mut spectra = Vec::new();
+    for name in ["motor", "motor_sport", "motor_wagon"] {
+        let patch = family.iter().find(|p| p.name == name).unwrap().compile().unwrap();
+        assert!(patch.looping);
+        // Same seed, RPM and load, with the tyres silent.
+        let params = [("rpm", 3000.), ("throttle", 0.8), ("load", 0.8)];
+        let samples = patch.voice(&params, 41, RATE as f32).render_all(1.);
+        let steady = &samples[RATE / 2..];
+        assert!(steady.iter().all(|s| s.is_finite()) && analysis::rms(steady) > 0.01);
+
+        // Normalize the tonal band so gain differences alone cannot pass.
+        let bins = WINDOW * 2;
+        let spectrum = analysis::spectrum(steady, bins);
+        let mut tones = spectrum[35 * bins / RATE..750 * bins / RATE].to_vec();
+        let norm = tones.iter().map(|x| x * x).sum::<f32>().sqrt();
+        for bin in &mut tones {
+            *bin /= norm;
+        }
+        spectra.push(tones);
+    }
+    for (i, a) in spectra.iter().enumerate() {
+        for b in &spectra[..i] {
+            let similarity = a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>();
+            assert!(similarity < 0.90, "vehicle engine spectra overlap by {similarity:.3}");
+        }
     }
 }
 

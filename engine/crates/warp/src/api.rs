@@ -951,8 +951,14 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         ("capacity", f!(core, move |_, ()| Ok(lock(&core).world.capacity()))),
         ("part_center", f!(core, move |_, path:String| Ok(lock(&core).world.part_center(&path).map(vector)))),
         ("warm_dents", f!(core, move |_, (list,count): (Table,usize)| {
-            if list.raw_len()>16 { return Err(rt("too many dent models")); }
-            let paths=list.sequence_values::<String>().collect::<mlua::Result<Vec<_>>>()?;
+            let mut paths=Vec::new();
+            let mut path_bytes=0;
+            for item in list.sequence_values::<String>() {
+                let path=item?;
+                path_bytes+=std::mem::size_of::<String>()+path.len();
+                if path_bytes>64*1024 { return Err(rt("dent model path list exceeds 64 KiB")); }
+                paths.push(path);
+            }
             let mut c=lock(&core);sim(&c,"world.warm_dents")?;
             c.world.warm_dents(paths,count).map_err(rt)
         })),

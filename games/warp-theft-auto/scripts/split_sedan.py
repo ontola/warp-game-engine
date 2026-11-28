@@ -267,6 +267,9 @@ def bake():
     for side in ("left", "right"):
         wheel = json.loads((CARS / f"wheel-{side}.gltf").read_bytes())
         yield CARS / f"wreck-wheel-{side}.gltf", wreck_descriptor(wheel)
+        alloy = next(m for m in wheel["materials"] if m["name"] == "Body_Alloy")
+        alloy["pbrMetallicRoughness"].update(baseColorFactor=[.48,.50,.52,1], metallicFactor=.8, roughnessFactor=.32)
+        yield CARS / f"silver-wheel-{side}.gltf", (json.dumps(wheel, separators=(",", ":"))+"\n").encode()
 
 
 if __name__ == "__main__":
@@ -275,7 +278,10 @@ if __name__ == "__main__":
     args = parser.parse_args()
     for path, content in bake():
         if args.check:
-            if path.read_bytes() != content:
+            actual = path.read_bytes()
+            if path.suffix == ".gltf":
+                actual = actual.replace(b"\r\n", b"\n")
+            if actual != content:
                 raise SystemExit(f"{path.name} needs rebaking")
         else:
             path.write_bytes(content)

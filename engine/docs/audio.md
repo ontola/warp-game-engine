@@ -28,7 +28,7 @@ between configurations A and B to compare engine layouts and mufflers.
 single-file Windows MSVC demo with its C runtime included, use
 `cargo rustc --locked --profile quest -p warp-engine-generator --bin warp-engine-generator -- -C target-feature=+crt-static`.
 
-Luau sound patches can use the shared pulse exhaust model with `engine("inline_four", rpm, throttle, load, cut, gear, speed)` and add `tyres(speed, slip, contact, loose, soft, wet)`. Built-in engine presets include `inline_four`, `inline_five` and `boxer_four`. A caller can register additional presets or override a built-in ID. Use `sound.move_to(handle, worldPosition)` to keep a running spatial voice attached to its vehicle as it passes the listeners. [Warp Theft Auto's motor patch](../../games/warp-theft-auto/sounds/motor.luau)
+Luau sound patches can use the shared pulse exhaust model with `engine("inline_four", rpm, throttle, load, cut, gear, speed)` and add `tyres(speed, slip, contact, loose, soft, wet)`. Built-in engine presets include `inline_four`, `inline_five` and `boxer_four`. A caller can register additional presets or override a built-in ID. Warp Theft Auto builds its sedan, sport and wagon patches from one graph. Each recipe selects a firing layout and exhaust dimensions. The solver supplies each car's RPM, load and gear changes. All local listeners share the vehicle's single spatial voice. Use `sound.move_to(handle, worldPosition)` to keep a running spatial voice attached to its vehicle as it passes the listeners. [Warp Theft Auto's motor patch](../../games/warp-theft-auto/sounds/motor.luau)
 
 Each cylinder generates a blowdown pulse at its exhaust valve timing. Firing
 order, RPM, load and ignition cuts shape the source. The shared engine can

@@ -803,3 +803,49 @@ fn shipped_trees_use_the_vegetation_cook_and_fit_the_city_triangle_budgets() {
         }
     }
 }
+
+/// Put the actual starter cars on three parallel lanes and play back identical controls.
+#[test]
+fn street_fleet_models_have_distinct_repeatable_handling() {
+    let drive = || {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto");
+        let mut game = LuaGame::load(&dir, &Overrides { seed: Some(1948), players: Some(2), ..Default::default() }, None).unwrap();
+        game.tick(&[Controls::default(); 2]);
+        assert!(game.errors().is_empty(), "{:?}", game.errors());
+        game.luau(r#"
+            local f=state.fleet
+            assert(f.players[1].nearbyModel=="sedan" and f.players[2].nearbyModel=="sport")
+            local present={}
+            for _,i in f.traffic do present[f.vehicles[i].modelId]=true end
+            assert(present.wagon and present.sport and present.sedan)
+            local v=vector.create
+            vehicles.set_static_region("fleet-course",{},{{pos=v(2000,-.5,-200),size=v(200,1,700)}})
+            assert(not pcall(vehicles.profile,"typo",{weigth=1}))
+            assert(not pcall(vehicles.profile,"bad",{mass=0}))
+            assert(not pcall(vehicles.profile,"bad",{gears={}}))
+            assert(not pcall(vehicles.spawn,v(0,0,0),0,"missing"))
+            for i,model in {"sedan","sport","wagon"} do
+                local car=f.vehicles[i]
+                assert(car.modelId==model)
+                vehicles.relocate(car.native,v(2000+10*i,0,0),0)
+                vehicles.drive(car.native,{throttle=1})
+            end
+            for _=1,360 do vehicles.step(1/60) end
+            local speed={}
+            for i=1,3 do speed[i]=vehicles.get(f.vehicles[i].native).speed end
+            assert(speed[2]>speed[1]+.7 and speed[1]>speed[3]+.7,
+                string.format("six-second acceleration: sedan %.2f sport %.2f wagon %.2f",unpack(speed)))
+            for i=1,3 do vehicles.drive(f.vehicles[i].native,{steer=.27,throttle=.3}) end
+            for _=1,45 do vehicles.step(1/60) end
+            local trace={}
+            for i=1,3 do
+                local car=vehicles.get(f.vehicles[i].native)
+                table.insert(trace,string.format("%.6f/%.6f/%.6f",speed[i],car.rot.y,car.pos.z))
+            end
+            return table.concat(trace,",")
+        "#).unwrap()
+    };
+    let first=drive();
+    assert_eq!(drive(), first);
+    println!("six-second speeds (m/s), yaw after steering (rad), final z (m), sedan/sport/wagon: {first}");
+}

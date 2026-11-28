@@ -108,6 +108,7 @@ struct FleetCar {
 pub struct Fleet {
     world: PhysicsWorld,
     cars: BTreeMap<u32, FleetCar>,
+    specs: BTreeMap<String, CarSpec>,
     contact_profiles: BTreeMap<String, SharedShape>,
     /// Model-space triangles split once per fitted body and grid, shared by all paints.
     crush_grids: BTreeMap<String, (kern::crush::Grid, Vec<(usize, [Vec3; 3])>)>,
@@ -150,7 +151,7 @@ impl Fleet {
         world.gravity = V3::new(0., -9.8, 0.);
         world.integration_parameters.dt = (1. / HZ) as f32;
         for b in boxes { world.colliders.insert(Self::box_collider(b)); }
-        Self { world, cars: BTreeMap::new(), contact_profiles: BTreeMap::new(), crush_grids: BTreeMap::new(), dent_templates:BTreeMap::new(), panel_surfaces:BTreeMap::new(), surfaces: Surfaces::default(), ground: FleetGround::default(), static_regions: BTreeMap::new(), next: 1, acc: 0., impacts: BTreeMap::new(), debris: Debris::default() }
+        Self { world, cars: BTreeMap::new(), specs: BTreeMap::new(), contact_profiles: BTreeMap::new(), crush_grids: BTreeMap::new(), dent_templates:BTreeMap::new(), panel_surfaces:BTreeMap::new(), surfaces: Surfaces::default(), ground: FleetGround::default(), static_regions: BTreeMap::new(), next: 1, acc: 0., impacts: BTreeMap::new(), debris: Debris::default() }
     }
 
     fn box_collider(b: YawBox) -> Collider {
@@ -219,6 +220,24 @@ impl Fleet {
         let previous = car.pose(&self.world);
         self.cars.insert(id, FleetCar { car, previous, hull: OnceLock::new(), query_skin: None });
         id
+    }
+
+    /// Install a recipe once per road world. Existing vehicles own their specs,
+    /// including mutable driver assists, so replacing one affects later spawns.
+    pub fn set_spec(&mut self, name: String, spec: CarSpec) -> Result<(), String> {
+        if name.is_empty() || name.len() > 80 { return Err("vehicle profile needs a name of 1..80 bytes".into()); }
+        if self.specs.len() >= 256 && !self.specs.contains_key(&name) { return Err("at most 256 vehicle profiles".into()); }
+        spec.validate()?;
+        self.specs.insert(name, spec);
+        Ok(())
+    }
+
+    pub fn spawn_profile(&mut self, name: Option<&str>, feet: Vec3, yaw: f32) -> Result<u32, String> {
+        let spec = match name {
+            Some(id) => self.specs.get(id).ok_or_else(|| format!("unknown vehicle profile '{id}'"))?.clone(),
+            None => CarSpec::compact(),
+        };
+        Ok(self.spawn(spec, feet, yaw))
     }
 
     pub fn count(&self) -> usize { self.cars.len() }

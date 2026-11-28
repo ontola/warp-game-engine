@@ -3,6 +3,7 @@
 -- the helicopter's solid hull; neither wheels nor decorative rotor blades knock people over.
 local util = require("kit/util")
 local models = require("vehicles")
+local coachwork = require("coachwork_data")
 local corpses = require("corpses")
 local road = require("road_contact")
 local v = vector.create
@@ -12,12 +13,13 @@ local HIP = v(0,.85,0)
 
 local function chassis(car, id, dt)
 	local heli = car.kind == "helicopter"
-	local size = if heli then models.apacheHull else v(1.96,1.30,4.44)
-	local lift = v(0,if heli then models.apacheScale else .80,0)
+	local shape = coachwork[car.contactProfile]
+	local size = if heli then models.apacheHull elseif shape then v(2.02,shape.top-shape.bottom,4.44) else v(1.96,1.30,4.44)
+	local lift = v(0,if heli then models.apacheScale elseif shape then .33+(shape.bottom+shape.top)*.5 else .80,0)
 	local pos, prev = car.pos+lift, (car.prevPos or car.pos)+lift
 	local oldYaw = car.prevYaw or car.yaw
 	local vel = (pos-prev)/dt
-	return {id=id, native=car.native, owner=car.owner, missingWheels=car.missingWheels, pos=pos, prevPos=prev, size=size, yaw=car.yaw, prevYaw=oldYaw,
+	return {id=id, profile=car.contactProfile, native=car.native, owner=car.owner, missingWheels=car.missingWheels, pos=pos, prevPos=prev, size=size, yaw=car.yaw, prevYaw=oldYaw,
 		right=util.right(car.yaw), forward=util.forward(car.yaw), oldRight=util.right(oldYaw),
 		oldForward=util.forward(oldYaw), velocity=vel, speed=vector.magnitude(vel)}
 end
@@ -444,7 +446,7 @@ local function sendObstacles(boxes,roots)
 	local obstacles={}
 	for i=1,math.min(#nearby,64) do
 		local b=nearby[i].box
-		obstacles[i]={id=b.id,vehicle=b.native,profile=if b.native then models.contactProfile else nil,pos=b.pos,prevPos=b.prevPos,size=b.size,yaw=b.yaw,prevYaw=b.prevYaw}
+		obstacles[i]={id=b.id,vehicle=b.native,profile=if b.native then b.profile or models.contactProfile else nil,pos=b.pos,prevPos=b.prevPos,size=b.size,yaw=b.yaw,prevYaw=b.prevYaw}
 	end
 	humans.obstacles(obstacles)
 end

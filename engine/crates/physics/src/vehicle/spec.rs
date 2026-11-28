@@ -95,6 +95,44 @@ fn tyre_scale<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f64, 
 }
 
 impl CarSpec {
+    /// Check the ranges assumed by Rapier and the drivetrain before installing
+    /// a road-fleet recipe supplied at runtime.
+    pub fn validate(&self) -> Result<(), String> {
+        let finite = |v: f64| (v as f32).is_finite();
+        let positive = |v: f64| finite(v) && (v as f32) > 0.;
+        let nonnegative = |v: f64| finite(v) && v >= 0.;
+        if ![self.mass, self.wheelbase, self.track, self.track_rear(), self.wheel_radius,
+            self.wheel_inertia, self.travel, self.engine_inertia, self.final_drive, self.clutch]
+            .into_iter().chain(self.inertia).chain(self.spring).chain(self.brake).all(positive) {
+            return Err("vehicle mass, inertia, dimensions, spring, brake and gearing must be finite and positive".into());
+        }
+        if ![self.droop_y, self.ride].into_iter().chain(self.cg).chain(self.force_steer)
+            .chain(self.torque_steer).chain(self.roll_steer).chain(self.roll_camber).chain(self.force_camber).all(finite)
+            || ![self.shift_time, self.handbrake, self.centre_lock, self.drag, self.downforce].into_iter()
+                .chain(self.bump).chain(self.rebound).chain(self.arb).chain(self.diff_preload)
+                .chain(self.diff_ramp).chain(self.friction).all(nonnegative) {
+            return Err("invalid vehicle suspension or drivetrain coefficients".into());
+        }
+        if !(0.0..90.).contains(&self.max_steer_deg) || !self.drive.into_iter().all(nonnegative)
+            || (self.drive[0] + self.drive[1] - 1.).abs() > 1e-5 {
+            return Err("vehicle needs steering below 90 degrees and an axle drive split totaling one".into());
+        }
+        if !(0. < self.idle_rpm && self.idle_rpm < self.downshift_rpm && self.downshift_rpm < self.upshift_rpm
+            && self.upshift_rpm <= self.limit_rpm && finite(self.limit_rpm)) {
+            return Err("vehicle needs increasing idle, downshift, upshift and limit rpm".into());
+        }
+        if !(2..=32).contains(&self.gears.len()) || !self.gears.iter().copied().all(positive)
+            || !(2..=256).contains(&self.torque.len()) || !self.torque.iter().flatten().copied().all(nonnegative)
+            || !self.torque.windows(2).all(|r| r[0][0] < r[1][0]) {
+            return Err("vehicle needs reverse and forward ratios and an ordered torque curve".into());
+        }
+        if !(1..=32).contains(&self.boxes.len()) || !self.boxes.iter().all(|b|
+            b[..3].iter().copied().all(positive) && b[3..].iter().copied().all(finite)) {
+            return Err("vehicle needs finite collision boxes of positive size".into());
+        }
+        Ok(())
+    }
+
     pub fn max_steer(&self) -> f64 {
         self.max_steer_deg * (std::f64::consts::PI / 180.0)
     }

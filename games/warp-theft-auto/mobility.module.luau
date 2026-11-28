@@ -4,6 +4,7 @@ local util = require("kit/util")
 local city = require("world")
 local cape = require("west-cape")
 local models = require("vehicles")
+local catalog = require("vehicle_catalog")
 local detachment = require("detachment")
 local weapons = require("weapon_catalog")
 local v = vector.create
@@ -13,9 +14,11 @@ local QUERY = { tag="city" }
 local BOARD = 3.7
 local FAST = 2.0
 
-function mobility.add_car(m, pos, yaw, paint)
+function mobility.add_car(m, pos, yaw, paint, modelId)
 	local index=(m.lastCarId or #m.vehicles)+1
-	local car = models.car(pos,yaw,index,paint)
+	local id = modelId or catalog.streetModel(index,m.layout.seed)
+	local car = models.car(pos,yaw,index,paint,id)
+	car.motorSound=catalog.models[id].motorSound
 	if m.lastCarId then m.lastCarId=index end
 	m.vehicles[index]=car
 	return car
@@ -23,6 +26,7 @@ end
 
 function mobility.new(layout)
 	vehicles.reset("city",layout.cape.solids)
+	catalog.register()
 	if layout.gripAreas then vehicles.grip_areas(layout.gripAreas) end
 	models.prepareContacts()
 	cape.installSolids(layout.cape)
@@ -66,6 +70,7 @@ function mobility.join(m, id)
 	m.players[id] = p
 	local i = nearest(m,p)
 	p.nearby = if i then m.vehicles[i].kind else nil
+	p.nearbyModel = if i then m.vehicles[i].modelId else nil
 	p.nearbyPassenger = i and p.nearby=="car" and m.vehicles[i].owner~=nil
 end
 
@@ -290,6 +295,7 @@ function mobility.tick(m,dt,input)
 			p.seatedPos,p.seatedYaw=nil,nil
 			local i = nearest(m,p)
 			p.nearby = if i then m.vehicles[i].kind else nil
+			p.nearbyModel = if i then m.vehicles[i].modelId else nil
 			p.nearbyPassenger=i and p.nearby=="car" and m.vehicles[i].owner~=nil
 			p.nearbyGunner=i and p.nearby=="helicopter" and m.vehicles[i].owner~=nil
 		end

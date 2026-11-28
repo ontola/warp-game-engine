@@ -4,6 +4,7 @@ local dispatch = require("dispatch")
 local sidearm = require("sidearm")
 local optics = require("apache_hud")
 local wheel = require("weapon_wheel")
+local catalog = require("vehicle_catalog")
 local instruments = {}
 local ink, muted, panel = "#fff6df", "#b9cbd0", "#101e26ec"
 local gold, aqua = "#ffd360", "#6bdfd0"
@@ -272,7 +273,8 @@ function instruments.draw(cityState, fleet, clock, job, player, story, menu, tit
 	local mode
 	if seat.mode == "walk" then
 		mode = "ON FOOT"
-		action = if seat.nearby then "F / Y   Take " .. (if seat.nearbyPassenger then "passenger seat" elseif seat.nearby == "car" then "car" elseif seat.nearbyGunner then "Apache gunner seat" else "Apache pilot seat") elseif seat.doorway then "Walk through the doorway" else "WASD / stick   Move"
+		local model = seat.nearbyModel and catalog.models[seat.nearbyModel]
+		action = if seat.nearby then "F / Y   Take " .. (if seat.nearbyPassenger then "passenger seat" elseif model then model.name elseif seat.nearby == "car" then "car" elseif seat.nearbyGunner then "Apache gunner seat" else "Apache pilot seat") elseif seat.doorway then "Walk through the doorway" else "WASD / stick   Move"
 	elseif seat.mode=="ride" then
 		mode=string.format("PASSENGER   %d km/h",math.floor(math.abs(seat.speed)*3.6+.5))
 		action=if math.abs(seat.speed)<=2 then "F / Y   Exit" else "Mouse / right stick   Look around"
@@ -282,6 +284,8 @@ function instruments.draw(cityState, fleet, clock, job, player, story, menu, tit
 		if seat.mode == "drive" and math.abs(seat.speed) < 2 then action = "W / RT   Gas     F / Y   Exit" end
 		local car=if seat.mode=="drive" and seat.vehicle then fleet.vehicles[seat.vehicle] else nil
 		if car then
+			local model = catalog.models[car.modelId or "sedan"]
+			if model then mode = model.name .. "   " .. mode end
 			if car.assists==false then mode=mode.."   TCS OFF" end
 			action=action.."     Up / D-pad up   TCS "..(if car.assists==false then "on" else "off")
 		end

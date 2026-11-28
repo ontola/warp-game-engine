@@ -41,6 +41,8 @@ local pose = vehicles.get(car)
 world.set(chassis, { pos = pose.pos, rot = pose.rot })
 ```
 
+After `vehicles.reset`, a Luau game can register named handling profiles with `vehicles.profile(name, fields)`. Fields override the stock compact's `CarSpec`, using the same names and units as Sideways' [rally cars](../../games/sideways/data/cars.luau). Array fields such as torque curves and gear ratios replace the whole array. Pass the name as the third argument to `vehicles.spawn(feet, yaw, name)`. A spawn without a profile uses the compact. Replacing a profile affects subsequent spawns. Resetting the fleet clears the registered profiles.
+
 `vehicles.drive` accepts throttle, brake and handbrake in 0–1, plus steer in
 −1–1. Passing nil parks the car when it comes to rest. `step` accepts simulation
 seconds in 0–1 and accumulates them into 120 Hz steps. `get` returns the
@@ -205,7 +207,6 @@ that tumble, ragdolls and gibs. Its deterministic gameplay stays on
 
 - A collision layer for simple games beyond boxes: no meshes or
   heightfields in `kern::collide`.
-- A general vehicle API; Sideways' car model lives in the game.
 - Measured anatomical profiles, coupled swing/twist envelopes and skin-aware dismemberment for humanoid rigs.
 
 

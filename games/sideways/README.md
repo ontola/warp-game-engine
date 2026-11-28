@@ -235,3 +235,13 @@ games/sideways/tools/test-play-dev.ps1
 See the [diagnostics guide](../../engine/tools/frame-budget.md) for measurement
 contracts. Splitscreen Club acceptance tools are in `tools/`. The Godot implementation,
 oracle comparison and export pipeline are removed.
+
+## Reuse a street car in Sideways
+
+A rally model can use Warp Theft Auto's cooked, detachable body panels. The body model uses axle-centred metres and points towards negative Z. Assemble a single rally body with the four wheels of a donor that matches its axle spacing, track and tyre radius. This example mounts the Comet body and its silver wheels at the Toyama's axle positions. Omit the last two inputs to use the rally donor's own wheels. Run from the repository root with Blender on the path.
+
+```sh
+blender -b --python-exit-code 1 -P games/sideways/tools/assemble_rally_car.py -- games/warp-theft-auto/assets/cars/sport-pearl.gltf games/sideways/assets/cars/toyama_xr.glb games/sideways/assets/cars/rally-comet.glb games/warp-theft-auto/assets/cars/silver-wheel-left.gltf games/warp-theft-auto/assets/cars/silver-wheel-right.gltf
+```
+
+Set the rally car's `model` field in [cars.luau](data/cars.luau) to `res://assets/cars/rally-comet.glb` to drive that shell. Sideways animates the four wheels from its own suspension and shades the paint with its existing car material. Rally handling comes from the chosen `CarSpec`; exhaust and engine timbre come from [sounds.luau](data/sounds.luau). Retain the credits for any donor meshes when distributing the export.

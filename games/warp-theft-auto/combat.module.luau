@@ -158,7 +158,7 @@ local function targetOnRay(state,origin,ray,from,distance,projectile,limited,ign
 				cabin=state.fleet.vehicles[p.rideId]
 				-- Even if the rounded hit volume grazing the face extends beyond
 				-- the roof, test the line through to its centre against the car.
-				local entry=vehicles.raycast(cabin.native,cars.contactProfile,origin,ray,inside)
+				local entry=vehicles.raycast(cabin.native,cabin.contactProfile or cars.contactProfile,origin,ray,inside)
 				if entry and not cars.cabinOpening(cabin,origin,origin+ray*entry,origin+ray*inside) then return end
 			end
 		elseif actor and p.impact and p.impact.stage=="down" then

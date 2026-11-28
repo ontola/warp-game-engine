@@ -16,7 +16,10 @@ function ambience.tick(fleet)
 		local audible = not car.wrecked and (car.owner or car.auto) and inEarshot(car.pos, fleet.players, if car.voice then 58 else 50)
 		if audible then
 			local engine = car.kind == "car"
-			if not car.voice then car.voice = sound.play(if engine then "motor" else "rotor", { at = car.pos, db = if engine then -1 else -4 }) end
+			if not car.voice then
+				local patch = if engine then car.motorSound or "motor" else "rotor"
+				car.voice = sound.play(patch, { at = car.pos, db = if engine then -1 else -4 })
+			end
 			sound.move_to(car.voice, car.pos)
 			sound.set_param(car.voice, "speed", math.abs(car.speed or 0))
 			if engine then

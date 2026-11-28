@@ -1,32 +1,41 @@
--- All four paints use one scorched shell. The glTF descriptors reference the
+-- All paints of a body style use the same scorched shell. Its descriptors reference the
 -- original geometry so part names, dent influence and wheel pivots still match.
 local BASE = "assets/cars/"
 local charred = {body = BASE .. "wreck.gltf"}
 
-function charred.wheel(x, burnt)
-	local side = if x < 0 then "left" else "right"
-	return BASE .. (if burnt then "wreck-wheel-" else "wheel-") .. side .. ".gltf"
+function charred.model(id)
+	return if not id or id=="sedan" then charred.body else BASE..id.."-wreck.gltf"
 end
 
-function charred.piece(id)
+function charred.wheel(x, burnt, finish)
+	local side = if x < 0 then "left" else "right"
+	local prefix = if finish then finish.."-" else ""
+	if burnt then
+		-- Factory gold and silver are finishes on the same Toyama alloy.
+		prefix = if finish=="silver" then "wreck-" else prefix.."wreck-"
+	end
+	return BASE .. prefix .. "wheel-" .. side .. ".gltf"
+end
+
+function charred.piece(id, modelId, wheelFinish)
 	local shape = world.get(id).shape
 	local suffix = string.match(shape, "(#part%-.+)$")
 	local target
 	if suffix then
-		target = charred.body .. suffix
-	elseif shape == charred.wheel(-1, false) then
-		target = charred.wheel(-1, true)
-	elseif shape == charred.wheel(1, false) then
-		target = charred.wheel(1, true)
+		target = charred.model(modelId) .. suffix
+	elseif string.match(shape,"wheel%-left%.gltf$") then
+		target = charred.wheel(-1, true, wheelFinish)
+	elseif string.match(shape,"wheel%-right%.gltf$") then
+		target = charred.wheel(1, true, wheelFinish)
 	end
 	if target and target ~= shape then world.set(id, {shape = target}) end
 end
 
 function charred.apply(car)
 	if car.charred then return end
-	car.charred, car.model = true, charred.body
-	world.set(car.body, {shape = charred.body})
-	for _, wheel in car.wheels do charred.piece(wheel) end
+	car.charred, car.model = true, charred.model(car.bodyStyle or car.modelId)
+	world.set(car.body, {shape = car.model})
+	for _, wheel in car.wheels do charred.piece(wheel, nil, car.wheelFinish) end
 
 	-- Changing the mesh releases its old detailed dent slot. Keep missing
 	-- panels off the replacement even when it is using the cheap distant shell.

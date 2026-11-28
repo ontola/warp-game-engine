@@ -2,7 +2,7 @@
 //! reset so each wheel queries Rapier's spatial index instead of scanning the scene.
 use crate::api::{Shared, lock, sim, vec3};
 use physics::vehicle::{CarSpec, fleet::{Fleet, HullSection, Pedals}};
-use script::mlua::{self, Lua, Table, Value, Vector};
+use script::mlua::{self, Lua, LuaSerdeExt, Table, Value, Vector};
 
 fn error(msg: &str) -> mlua::Error { mlua::Error::runtime(msg) }
 fn vec(v: glam::Vec3) -> Vector { Vector::new(v.x, v.y, v.z) }
@@ -115,7 +115,26 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             .set_contact_profile(name, bottom, &sections).map_err(|e| error(&e))
     })?)?;
     let c = core.clone();
-    t.set("spawn", lua.create_function(move |_, (pos, yaw): (Value, Option<f32>)| {
+    t.set("profile", lua.create_function(move |lua, (name, fields): (String, Table)| {
+        let mut c = lock(&c);
+        sim(&c, "vehicles.profile")?;
+        let fleet = c.world.fleet.as_mut().ok_or_else(|| error("call vehicles.reset before profile"))?;
+        // Sideways deserializes this same CarSpec with LuaSerdeExt. Merge onto
+        // road defaults once so Luau games only author what the model changes.
+        let defaults = lua.to_value(&CarSpec::compact())?;
+        let row = defaults.as_table().expect("serialized car spec is a table");
+        for pair in fields.pairs::<String, Value>() {
+            let (key, value) = pair?;
+            if !row.contains_key(key.as_str())? {
+                return Err(error(&format!("unknown vehicle profile field '{key}'")));
+            }
+            row.raw_set(key, value)?;
+        }
+        let spec = lua.from_value(defaults)?;
+        fleet.set_spec(name, spec).map_err(|e| error(&e))
+    })?)?;
+    let c = core.clone();
+    t.set("spawn", lua.create_function(move |_, (pos, yaw, profile): (Value, Option<f32>, Option<String>)| {
         let p = vec3(&pos, "vehicles.spawn position")?;
         let yaw = yaw.unwrap_or(0.);
         if !p.is_finite() || !yaw.is_finite() { return Err(error("vehicles.spawn needs a finite pose")); }
@@ -124,7 +143,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         let capacity = c.world.capacity();
         let fleet = c.world.fleet.as_mut().ok_or_else(|| error("call vehicles.reset before spawn"))?;
         if fleet.count() >= capacity { return Err(error("vehicles.spawn exceeds max_entities")); }
-        Ok(fleet.spawn(CarSpec::compact(), p, yaw))
+        fleet.spawn_profile(profile.as_deref(), p, yaw).map_err(|e| error(&e))
     })?)?;
     let c = core.clone();
     t.set("relocate", lua.create_function(move |_, (id, pos, yaw): (u32, Value, Option<f32>)| {

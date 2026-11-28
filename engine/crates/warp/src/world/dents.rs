@@ -1,7 +1,13 @@
-use super::{show, Look, Shape, World};
+use super::{Look, Shape, World, show};
 use kern::crush::Dent;
-use render::{cluster::Vertex, mesh_deform::DentModel};
-use std::{collections::BTreeMap, ops::Range};
+use render::{
+    cluster::Vertex,
+    mesh_deform::{DentModel, DentSource},
+};
+use std::{
+    collections::{BTreeMap, HashSet},
+    ops::Range,
+};
 
 #[derive(Default)]
 pub(super) struct Pool {
@@ -71,15 +77,17 @@ impl World {
         fleet.cut_query(id, profile, path, fields, mask)
     }
 
-    pub fn warm_dents(&mut self, paths: Vec<String>, count: usize) -> Result<(), String> {
+    pub fn warm_dents(&mut self, mut paths: Vec<String>, count: usize) -> Result<(), String> {
+        if !(1..=8).contains(&count) || paths.is_empty() {
+            return Err("dent pool needs model paths and 1..8 slots".into());
+        }
+        let mut unique = HashSet::new();
+        paths.retain(|path| unique.insert(path.clone()));
         if self.dents.paths == paths && self.dents.slots.len() == count {
             return Ok(());
         }
         if !self.dents.slots.is_empty() {
             return Err("one dent pool per scene; declare all models together".into());
-        }
-        if !(1..=8).contains(&count) || !(1..=16).contains(&paths.len()) {
-            return Err("dent pool needs 1..16 model paths and 1..8 slots".into());
         }
         for path in &paths {
             self.mesh(&Shape::Model(path.clone()), &Look::default())?;
@@ -90,12 +98,28 @@ impl World {
             .max()
             .unwrap_or(0);
         if max == 0
-            || max * count > 1_000_000
+            || max > 1_000_000 / count
             || paths.iter().any(|p| self.models[p].rest.is_empty())
         {
             return Err("invalid or oversized dent model".into());
         }
         let start = self.scene.vertices.len();
+        let ranges: Vec<_> = (0..count)
+            .map(|i| start + i * max..start + (i + 1) * max)
+            .collect();
+        let sources: Vec<_> = paths
+            .iter()
+            .map(|p| {
+                let m = &self.models[p];
+                DentSource {
+                    mesh: m.mesh,
+                    rest: m.rest.clone(),
+                    parts: &m.vertex_parts,
+                }
+            })
+            .collect();
+        let variants = DentModel::reserve_all(&mut self.scene, &sources, &ranges)?;
+        let models = paths.iter().cloned().zip(variants).collect();
         self.scene.vertices.resize(
             start + max * count,
             Vertex {
@@ -104,36 +128,6 @@ impl World {
                 uv: [0.; 2],
             },
         );
-        let ranges: Vec<_> = (0..count)
-            .map(|i| start + i * max..start + (i + 1) * max)
-            .collect();
-        let old_extent = (
-            self.scene.meshes.len(),
-            self.scene.clusters.len(),
-            self.scene.cluster_verts.len(),
-        );
-        let mut models = BTreeMap::new();
-        for path in &paths {
-            let m = &self.models[path];
-            match DentModel::reserve(
-                &mut self.scene,
-                m.mesh,
-                m.rest.clone(),
-                &ranges,
-                &m.vertex_parts,
-            ) {
-                Ok(model) => {
-                    models.insert(path.clone(), model);
-                }
-                Err(error) => {
-                    self.scene.vertices.truncate(start);
-                    self.scene.meshes.truncate(old_extent.0);
-                    self.scene.clusters.truncate(old_extent.1);
-                    self.scene.cluster_verts.truncate(old_extent.2);
-                    return Err(error);
-                }
-            }
-        }
         self.dents = Pool {
             paths,
             models,
@@ -257,6 +251,50 @@ mod tests {
     use crate::world::Spawn;
     use glam::Vec3;
     use std::path::Path;
+
+    #[test]
+    fn many_paints_share_slot_indices_and_keep_their_own_materials() {
+        let mut w = World::new(Path::new("."), 32);
+        let mut paths = Vec::new();
+        for paint in 0..20 {
+            let path = format!("paint-{paint}.gltf");
+            let start = w.scene.vertices.len();
+            let mesh = w.scene.add_mesh(&render::primitives::cube(paint).mesh());
+            let rest = start..w.scene.vertices.len();
+            w.models.insert(
+                path.clone(),
+                crate::world::ModelInfo {
+                    mesh,
+                    rest,
+                    min: -Vec3::ONE,
+                    max: Vec3::ONE,
+                    crush_hinge: Vec3::ZERO,
+                    part_center: Vec3::ZERO,
+                    vertex_parts: Vec::new(),
+                },
+            );
+            paths.push(path);
+        }
+        // Repeated declarations of the same descriptor cost no extra storage.
+        paths.push(paths[0].clone());
+        w.warm_dents(paths.clone(), 2).unwrap();
+        assert_eq!(w.dents.models.len(), 20);
+        let len = w.scene.cluster_verts.len();
+        w.warm_dents(paths.clone(), 2).unwrap();
+        assert_eq!(w.scene.cluster_verts.len(), len);
+        let first = &w.dents.models[&paths[0]].meshes;
+        for (paint, path) in paths[..20].iter().enumerate() {
+            let model = &w.dents.models[path];
+            for (slot, &mesh) in model.meshes.iter().enumerate() {
+                let header = &w.scene.clusters[w.scene.meshes[mesh].first_cluster as usize];
+                let shared = &w.scene.clusters[w.scene.meshes[first[slot]].first_cluster as usize];
+                assert_eq!(header.material, paint as u32);
+                assert_eq!(header.first_vert, shared.first_vert);
+                let dst = w.scene.cluster_verts[header.first_vert as usize] as usize;
+                assert!(w.dents.slots[slot].vertices.contains(&dst));
+            }
+        }
+    }
 
     #[test]
     fn dent_slots_isolate_identical_paint_and_survive_rebuilds() {

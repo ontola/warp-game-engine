@@ -3,7 +3,7 @@ import json
 import struct
 
 
-def glb(groups, materials, generator):
+def mesh_data(groups, materials, generator):
     data, views, accs, mats, prims = bytearray(), [], [], [], []
     def accessor(values,fmt,component,kind,bounds=False):
         data.extend(bytes(-len(data)%4))
@@ -29,6 +29,11 @@ def glb(groups, materials, generator):
     doc={'asset':{'version':'2.0','generator':generator},'scene':0,'scenes':[{'nodes':[0]}],
          'nodes':[{'mesh':0}],'meshes':[{'primitives':prims}],'buffers':[{'byteLength':len(data)}],
          'materials':mats,'bufferViews':views,'accessors':accs}
+    return doc, data
+
+
+def glb(groups, materials, generator):
+    doc, data = mesh_data(groups, materials, generator)
     desc=json.dumps(doc,separators=(',',':')).encode()
     desc+=b' '*(-len(desc)%4)
     data.extend(bytes(-len(data)%4))

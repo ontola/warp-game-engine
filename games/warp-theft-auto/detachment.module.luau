@@ -2,6 +2,7 @@
 -- panels and tires detach once; free pieces are shared by every local player.
 local util=require("kit/util")
 local charred=require("charred")
+local coachwork=require("coachwork_data")
 local detachment={}
 local v=vector.create
 local UP,DOWN=v(0,1,0),v(0,-1,0)
@@ -35,10 +36,12 @@ local function closestPart(car,p,amount)
 	-- A direct end-on crash also loads the nearest lid through its bumper.
 	if p.z<-.80 and (p.y>.14 or (amount>=.5 and p.z< -1.87)) and side<.88 then return 1 end
 	if p.z>1.45 and (p.y>.12 or (amount>=.5 and p.z>1.86)) and side<.86 then return 6 end
-	if side<.60 or p.y<-.14 or p.y>1.06 or p.z<-.94 or p.z>1.44 then return nil end
+	local shape=coachwork[car.contactProfile]
+	if side<.60 or p.y<-.14 or p.y>(if shape then shape.top else 1.06) or p.z<-.94 or p.z>1.44 then return nil end
 	-- Use the cooked door centers, including reverse travelling and either paint.
 	local front=if p.x<0 then 2 else 3
 	local a,b=partCenter(car,front),partCenter(car,front+2)
+	if a and not b and shape and p.z>=shape.frontDoor and p.z<=shape.rearDoor then return front end
 	if not a or not b then return nil end
 	return if math.abs(p.z-a.z)<math.abs(p.z-b.z) then front else front+2
 end
@@ -149,10 +152,11 @@ local function release(fleet,car,part,dt)
 	local wheel=id>6
 	local rotation=car.rotation or v(0,car.yaw,0)
 	local pos=detachment.worldPoint(car,center)
-	local path=if wheel then charred.wheel(center.x,car.charred) else car.model.."#part-"..NAMES[id]
+	local path=if wheel then world.get(car.wheels[id-6]).shape else car.model.."#part-"..NAMES[id]
 	local entity=world.spawn(path,{pos=pos,rot=rotation,tag="vehicle-debris",solid=false})
 	local outward=if id==1 or id==6 then v(0,.36,math.sign(center.z)) else v(math.sign(center.x),.23,0)
-	local item={entity=entity,source=car.body,part=id,wheel=wheel,door=id>=2 and id<=5,pos=pos,rot=rotation,
+	local shape=coachwork[car.contactProfile]
+	local item={half=if shape then shape.half[id] else nil,entity=entity,source=car.body,part=id,wheel=wheel,door=id>=2 and id<=5,pos=pos,rot=rotation,
 		vel=inheritedVelocity(car,dt),spin=util.ZERO,life=0,nextProbe=0}
 	if part.blast then
 		scatter(car,item,rotate(center,rotation))
@@ -165,7 +169,7 @@ local function release(fleet,car,part,dt)
 end
 
 local function supportHeight(item)
-	local half=HALF[item.part] or TIRE_HALF
+	local half=item.half or HALF[item.part] or TIRE_HALF
 	local cx=math.abs(math.cos(item.rot.x))
 	return cx*(math.abs(math.sin(item.rot.z))*half.x+math.abs(math.cos(item.rot.z))*half.y)+math.abs(math.sin(item.rot.x))*half.z
 end
@@ -229,7 +233,7 @@ function detachment.tick(fleet,dt)
 				if item.source~=car.body then continue end
 				local delta=item.pos-car.pos
 				if vector.dot(delta,delta)>4.5^2 then continue end
-				if car.charred then charred.piece(item.entity) end
+				if car.charred then charred.piece(item.entity,car.bodyStyle or car.modelId,car.wheelFinish) end
 				item.rest,item.settleRoll,item.wall,item.floor=nil,nil,nil,nil
 				item.life,item.nextProbe=0,0
 				scatter(car,item,delta)
