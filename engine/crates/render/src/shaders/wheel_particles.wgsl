@@ -54,7 +54,7 @@ fn rock_corner(i:u32,seed:f32)->vec3<f32>{
         uv=select(vec2<f32>(0.0),q,v<6u);
         if dust||sheet {offset=(fx.right_near.xyz*uv.x+fx.up.xyz*uv.y)*radius;normal=normalize(fx.camera_time.xyz-center);}
         else {
-            let width=(0.13+0.09*(1.0-uv.y))*uv.x;let bend=0.25*(uv.y*uv.y);
+            let width=(0.04+0.06*(1.0-uv.y))*uv.x;let bend=0.25*(uv.y*uv.y);
             offset=spin(vec3<f32>(width,uv.y,bend)*radius,angle);normal=spin(vec3<f32>(0.,0.,1.),angle);
         }
     } else {
@@ -92,6 +92,9 @@ fn rock_corner(i:u32,seed:f32)->vec3<f32>{
     let dims=vec2<i32>(textureDimensions(scene_depth));let pixel=clamp(vec2<i32>(uv*vec2<f32>(dims)),vec2<i32>(0),dims-1);
     let gap=fx.right_near.w/max(textureLoad(scene_depth,pixel,0),1e-9)-clip.w;if gap<=0.0{discard;}
     let lifetime=p.normal_life.w;let age=input.age;var alpha=p.params.w*input.fade*(1.0-smoothstep(lifetime*0.65,lifetime,age));
+    // A piece a hand's width from the lens is far out of focus and fills the
+    // screen as a sharp shard otherwise: fade debris out inside 1.5 m.
+    if !dust {alpha*=smoothstep(0.3,1.5,distance(input.world,fx.camera_time.xyz));}
     var n=normalize(input.normal);var light=vec3<f32>(0.0);
     // Debris is a real convex mesh. Reject back faces explicitly so opaque
     // fragments cannot paint their hidden side over their visible front side.
@@ -121,7 +124,7 @@ fn rock_corner(i:u32,seed:f32)->vec3<f32>{
         let sky=0.4+0.6*max(0.0,n.y);
         var sun=max(0.0,dot(n,fx.sun_dir.xyz));
         // Thin leaves let sunlight through: lit from behind they glow, not go black.
-        if kind==2u {sun=max(sun,0.35*abs(dot(n,fx.sun_dir.xyz)));}
+        if kind==2u {sun=max(sun,0.5*abs(dot(n,fx.sun_dir.xyz)));}
         light=(fx.ambient.rgb*sky+fx.sun_color.rgb*sun*input.sunlight)/3.14159265;
         alpha*=clamp(gap/max(0.005,p.position_radius.w*0.3),0.0,1.0);
     }
