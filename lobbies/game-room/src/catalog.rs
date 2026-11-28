@@ -628,8 +628,11 @@ pub fn draw(lobby: &Lobby, c: &mut Canvas, size: [u32; 2]) {
         let buttons_bottom = layout.buttons.iter().map(|(_, r)| r[1] + r[3]).fold(0.0, f32::max);
         let shown = queue.len().min(4);
         let title_of = |e: &crate::host::Entry| match lobby.host.loading_shown(&e.game) { Some(_) => format!("{}  {}%", e.title, lobby.host.loading_percent(&e.game)), None => e.title.clone() };
+        // Measured as at 100%: the panel keeps its width while the
+        // percentage counts up (Joep, 28 November: it moved).
+        let widest = |e: &crate::host::Entry| match lobby.host.loading_shown(&e.game) { Some(_) => format!("{}  100%", e.title), None => e.title.clone() };
         let thumb = [line * 0.62, line * 0.82];
-        let rows_w = queue.iter().take(shown).map(|e| render::hud::measure(&title_of(e), faces.regular, fs)[0]).fold(160.0 * scale, f32::max);
+        let rows_w = queue.iter().take(shown).map(|e| render::hud::measure(&widest(e), faces.regular, fs)[0]).fold(160.0 * scale, f32::max);
         let qw = pad * 2.0 + fs * 1.6 + thumb[0] + fs * 0.6 + rows_w;
         let full_h = pad * 2.0 + fs * 1.2 + line * shown as f32 + if queue.len() > shown { fs * 1.4 } else { 0.0 };
         let compact = w - qw - margin < buttons_right + margin;
@@ -639,7 +642,7 @@ pub fn draw(lobby: &Lobby, c: &mut Canvas, size: [u32; 2]) {
             let more = if queue.len() > 1 { format!("  +{}", queue.len() - 1) } else { String::new() };
             let kicker = "UP NEXT  ";
             let ks = (fs * 0.75).floor();
-            let tw = render::hud::measure(kicker, faces.bold, ks)[0] + render::hud::measure(&title_of(first), faces.regular, fs)[0] + render::hud::measure(&more, faces.regular, fs)[0];
+            let tw = render::hud::measure(kicker, faces.bold, ks)[0] + render::hud::measure(&widest(first), faces.regular, fs)[0] + render::hud::measure(&more, faces.regular, fs)[0];
             let (qw, qh) = (tw + pad * 2.0, fs * 2.4);
             let (qx, qy) = (w - qw - margin, (h - qh - margin).max(buttons_bottom + 16.0 * scale));
             crate::paint::panel_with(c, [qx, qy, qw, qh], scale, Color { a: crate::room::PANEL.a * fade, ..crate::room::PANEL }, crate::room::LINE.with_alpha(0.1 * fade));
