@@ -1,6 +1,6 @@
 """Bake the Toyama's authored panels into standard named glTF nodes.
 
-Reorder only the body's existing index streams, once for all paint variants.
+Share the body's index streams across paint variants and leave the cabin open for live occupants.
 The wreck descriptors reuse those geometry buffers and carry only new materials.
 Run with --check to verify the shipped files against Sideways' CC BY source.
 """
@@ -46,6 +46,23 @@ def islands(triangles, keys):
     for i in range(len(triangles)):
         groups[root(i)].append(i)
     return sorted(groups.values(), key=lambda group: group[0])
+
+
+def cabin_proxy(component, center, vertices):
+    # The closed rally cabin has an asymmetrical head and torso beside the two
+    # separate headrests. Its black liner also caps both rows at shoulder height.
+    if component in (2, 3):
+        return True
+    x,y,z=center
+    if component != 8 or abs(x) >= .69 or not (.60 < y < .70 and -.52 < z < 1.23):
+        return False
+    # Trim only the upper faces over the seats. Keep window sills, roof lining,
+    # dashboard ahead of the steering wheel and parcel shelf behind the back seat.
+    a,b,c=vertices
+    ux,uy,uz=(j-i for i,j in zip(a,b))
+    vx,vy,vz=(j-i for i,j in zip(a,c))
+    nx,ny,nz=uy*vz-uz*vy,uz*vx-ux*vz,ux*vy-uy*vx
+    return ny > 0 and ny*ny > .95**2 * (nx*nx + ny*ny + nz*nz)
 
 
 def assign(material, component, center):
@@ -234,7 +251,10 @@ def bake():
         for component, group in enumerate(groups):
             for t in group:
                 center = [sum(positions[i][axis] for i in triangles[t])/3 for axis in range(3)]
-                ids[t] = assign(m, component, center)
+                if m == 7 and cabin_proxy(component, center, [positions[i] for i in triangles[t]]):
+                    ids[t] = None
+                else:
+                    ids[t] = assign(m, component, center)
         view = accessors[4*m+3]["bufferView"]
         start = model["bufferViews"][view].get("byteOffset", 0)
         count = 0
@@ -248,7 +268,13 @@ def bake():
                               "count": len(chunk), "type": "SCALAR"})
             struct.pack_into("<"+"H"*len(chunk), packed, start+count*2, *chunk)
             count += len(chunk)
-        assert count == len(indices)
+        omitted = 3*ids.count(None)
+        assert count + omitted == len(indices)
+        if m == 7 and omitted != 3*(14+97+52):
+            raise ValueError("Recheck the source driver and cabin shelf")
+        # Preserve the shared wheel offsets in toyama.bin. This unreferenced
+        # end of the old index view must also reproduce when baking twice.
+        packed[start+count*2:start+(count+omitted)*2] = bytes(2*omitted)
     yield CARS / "toyama.bin", packed
     views = model["bufferViews"][:32]
     inserts = add_inserts(meshes, views, accessors)

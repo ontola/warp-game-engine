@@ -199,12 +199,41 @@ fn shared_car_then_helicopter_with_an_abrupt_pilot_departure() {
 
     // The second pedestrian walks up the curb to the same parked car.
     run(&mut g, 157, none, north);
+    g.luau(r#"
+        local fleet=state.fleet
+        local toyama=fleet.vehicles[1]
+        local waiting=assert(fleet.drivers.people["1"])
+        state.waitingActor=waiting.actor
+        assert(toyama.modelId=="sedan" and not toyama.auto and math.abs(toyama.speed)<.2)
+        assert(toyama.driverActor==waiting.actor and toyama.storyDriver==waiting.actor)
+        assert(waiting.rideId==1 and waiting.pose=="sit" and waiting.visible)
+        local head=assert(humans.head(waiting.actor))
+        assert(head.x<toyama.pos.x and head.y-toyama.pos.y>.75 and head.y-toyama.pos.y<1.45)
+        for _,id in fleet.traffic do
+            local driver=assert(fleet.drivers.people[tostring(id)])
+            assert(driver.actor~=waiting.actor and fleet.vehicles[id].driverActor==driver.actor)
+        end
+        assert(not fleet.vehicles[2].driverActor and not fleet.vehicles[3].driverActor)
+    "#).unwrap();
     check(&mut g,"state.fleet.players[2].nearby == 'car' and state.fleet.players[2].pos.z < 13");
     // Walk into its door. The physical model blocks further progress.
     run(&mut g, 36, none, Controls { mv: [-1.,0.], ..none });
     check(&mut g,"state.fleet.players[2].pos.x > 4.7 and state.fleet.players[2].pos.x < 5.8");
     run(&mut g, 1, board, board);
     check(&mut g,"state.fleet.vehicles[1].owner == 1 and state.fleet.vehicles[1].passenger == 2 and state.fleet.players[2].mode == 'ride'");
+    g.luau(r#"
+        local f=state.fleet
+        local former=f.drivers.people["1"]
+        assert(not f.vehicles[1].driverActor and not f.vehicles[1].storyDriver)
+        assert(not former.rideId and former.exitStep and former.body and world.exists(former.body))
+        for i=1,2 do
+            local avatar=state.population.avatars[i]
+            local head=assert(humans.head(avatar))
+            local seat=f.players[i].seatedPos
+            assert(avatar~=former.actor and head.y-seat.y>.85 and head.y-seat.y<1.45)
+            assert(math.abs(head.x-seat.x)<.3 and math.abs(head.z-seat.z)<.4)
+        end
+    "#).unwrap();
     run(&mut g, 24, none, Controls { mv: [1., 1.], look: [0.05, 0.], ..none });
     check(&mut g,"state.fleet.vehicles[1].throttle == 0 and math.abs(state.fleet.players[2].view-state.fleet.players[1].view)>0.7");
     check(&mut g,"vector.magnitude(camera.get(1).pos-camera.get(2).pos)>2");
@@ -219,6 +248,14 @@ fn shared_car_then_helicopter_with_an_abrupt_pilot_departure() {
     check(&mut g,"state.fleet.players[2].mode == 'walk' and not state.fleet.vehicles[1].passenger and state.fleet.vehicles[1].owner == 1");
     run(&mut g, 1, board, none);
     check(&mut g,"state.fleet.players[1].mode == 'walk' and state.fleet.vehicles[1].owner == nil");
+    g.luau(r#"
+        local f=state.fleet
+        local former=f.drivers.people["1"]
+        assert(not former.rideId and humans.head(former.actor) and not former.exitStep)
+        assert(not f.players[1].seatedPos and not f.players[2].seatedPos)
+        assert(not f.vehicles[1].driverActor and not f.vehicles[1].storyDriver and not f.vehicles[1].passenger)
+        assert(former.actor==state.waitingActor)
+    "#).unwrap();
 
     g.luau("for _,h in state.fleet.vehicles do if h.kind=='helicopter' then state.testHeli=h; break end end; world.place(state.fleet.players[1].body,state.testHeli.pos+vector.create(2.6,.85,0))").unwrap();
     run(&mut g, 1, none, none);

@@ -1,4 +1,4 @@
--- The twelve traffic drivers keep their Warp Human identity, whether seated,
+-- Traffic drivers and the motorist waiting at the starting curb keep their Warp Human identity, whether seated,
 -- running from the car or retained as a ragdoll.
 local Cast=require("story_cast")
 local crowd=require("kit/crowd")
@@ -15,13 +15,18 @@ function drivers.bind(fleet,pop)
 	local fitter=if pcall(humans.room,"driver") then crowd.new("driver") else pop.pedestrians
 	local cast=if fleet.drivers then Cast.bind(fleet.drivers,fleet,pop,fitter) else Cast.new(fleet,pop,fitter)
 	fleet.drivers=cast
-	for _,id in fleet.traffic do
+	local cars=table.clone(fleet.traffic)
+	if fleet.waitingDriverCar then table.insert(cars,fleet.waitingDriverCar) end
+	for _,id in cars do
 		local car,key=fleet.vehicles[id],tostring(id)
-		if not car or not car.driver or not car.auto or car.owner or cast.people[key] then continue end
+		if not car or car.owner or car.wrecked or car.storyDriver or cast.people[key] then continue end
+		if id~=fleet.waitingDriverCar and not (car.driver and car.auto) then continue end
 		local p=cast:person(key,{name="Driver",deferWalker=true,pos=car.pos,yaw=car.yaw+math.pi})
 		if p then
 			p.trafficCar=id
-			if cast:ride(key,car,"driver") then car.driverActor=p.actor
+			if cast:ride(key,car,"driver") then
+				car.driverActor=p.actor
+				if id==fleet.waitingDriverCar then fleet.waitingDriverCar=nil end
 			else cast:remove(key) end
 		end
 	end
@@ -66,10 +71,9 @@ function drivers.tick(fleet,dt)
 	fleet.driverVisibilityIn=(fleet.driverVisibilityIn or 0)-dt
 	local updateVisibility=fleet.driverVisibilityIn<=0
 	if updateVisibility then fleet.driverVisibilityIn=.25 end
-	for _,id in fleet.traffic do
-		local key=tostring(id)
-		local p,car=cast.people[key],fleet.vehicles[id]
-		if not p or p.dead or not car then continue end
+	for key,p in cast.people do
+		local car=fleet.vehicles[p.trafficCar]
+		if p.dead or not car then continue end
 		if updateVisibility then
 			local show=visible(fleet,p.pos)
 			if p.visible~=show then p.visible=show; humans.set(p.actor,{visible=show}) end
@@ -82,7 +86,7 @@ function drivers.tick(fleet,dt)
 				if d.blockedFor>=2.8 then d.evacuate=true end
 			else d.blockedFor=nil end
 		end
-		if p.rideId and (car.wrecked or (d and d.evacuate)) and math.abs(car.speed)<2 then
+		if p.rideId and (car.wrecked or car.burnRemaining or (d and d.evacuate)) and math.abs(car.speed)<2 then
 			if not p.nextExit or game.time()>=p.nextExit then
 				cast:dismount(key,true)
 				p.nextExit=game.time()+.35

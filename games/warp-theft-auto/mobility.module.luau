@@ -32,7 +32,9 @@ function mobility.new(layout)
 	cape.installSolids(layout.cape)
 	local m = {players={}, vehicles={}, layout=layout}
 	for _, spawn in city.vehicle_spawns(layout.seed) do
-		if spawn.kind == "car" then mobility.add_car(m,spawn.pos,spawn.yaw)
+		if spawn.kind == "car" then
+			local car=mobility.add_car(m,spawn.pos,spawn.yaw)
+			if spawn.waitingDriver then m.waitingDriverCar=car.index end
 		else
 			local helicopter=models.helicopter(spawn.pos,spawn.yaw)
 			helicopter.index=#m.vehicles+1

@@ -83,7 +83,7 @@ end
 
 function city.vehicle_spawns(seed)
     local spawns = {}
-    for i=0,3 do table.insert(spawns,{ kind="car", pos=v(3.7,0,11+i*10), yaw=0 }) end
+    for i=0,3 do table.insert(spawns,{ kind="car", pos=v(3.7,0,11+i*10), yaw=0, waitingDriver=i==0 }) end
     table.insert(spawns,{kind="car", pos=v(-60.85,0,-89), yaw=math.pi})
     table.insert(spawns,{kind="car", pos=v(116.85,0,77), yaw=0})
     table.insert(spawns,{kind="car", pos=v(-81,0,116.85), yaw=-math.pi/2})
