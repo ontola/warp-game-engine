@@ -29,6 +29,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function serve(dir) {
   const root = path.resolve(dir);
+  const wasm = fs.readFileSync(path.join(root, 'pkg/browser_bg.wasm'));
+  report.wasmSha256 = require('node:crypto').createHash('sha256').update(wasm).digest('hex');
   const mime = {
     '.wasm': 'application/wasm',
     '.js': 'text/javascript',
@@ -190,6 +192,7 @@ async function scenario(browser, root, seats, direct = false) {
   page.on('console', (message) => {
     const line = message.text();
     logs.push(line);
+    if (/^(GPU:|Sideways stage:)|first frame completed/.test(line)) console.log(line);
     if (
       (message.type() === 'error' || fatal.test(line)) &&
       !/A valid external Instance reference no longer exists/.test(line)
@@ -225,7 +228,7 @@ async function scenario(browser, root, seats, direct = false) {
   }
   try {
     const url = new URL(root);
-    url.searchParams.set('cloud', 'off');
+    if (!args.includes('--cloud')) url.searchParams.set('cloud', 'off');
     if (direct)
       url.searchParams.delete('players'); // The ordinary game link seats its first driver.
     else url.searchParams.set('players', String(seats));
@@ -240,7 +243,10 @@ async function scenario(browser, root, seats, direct = false) {
       return r.json();
     });
     const game = library.find((g) => g.folder === 'sideways');
-    assert.ok(game?.builtin === true && !game.web_entry, 'The Game Room must include Sideways as a native Warp builtin');
+    assert.ok(
+      game?.builtin === true && !game.web_entry,
+      'The Game Room must include Sideways as a native Warp builtin'
+    );
     if (!direct)
       await until('first Game Room GPU frame', () => logs.some((l) => /first frame completed in \d+ ms/.test(l)));
     report.viewport = { width, height, renderHeight };
@@ -249,6 +255,24 @@ async function scenario(browser, root, seats, direct = false) {
       if (!a) throw Error('No WebGPU adapter');
       return { vendor: a.info?.vendor, architecture: a.info?.architecture, fallback: a.info?.isFallbackAdapter };
     });
+    report.shelfVersion = game.version;
+    if (!report.textures) {
+      report.textures = await page.evaluate(async () => {
+        const names = ['gravel_ground_01_albedo.jpg', 'gravel_ground_01_normal.jpg'];
+        return Object.fromEntries(
+          await Promise.all(
+            names.map(async (name) => {
+              const reply = await fetch('games/sideways/assets/textures/' + name);
+              if (!reply.ok) throw Error('Missing rally texture ' + name);
+              const bitmap = await createImageBitmap(await reply.blob());
+              const size = [bitmap.width, bitmap.height];
+              bitmap.close();
+              return [name, size];
+            })
+          )
+        );
+      });
+    }
     const previous = direct ? 0 : logs.length;
     if (!direct) await page.evaluate(() => window.warp.switch_game('sideways'));
     await until('Sideways first GPU frame', async () => {
@@ -317,6 +341,8 @@ async function scenario(browser, root, seats, direct = false) {
     console.log('PASS native Sideways WebGPU ' + label + ' with ' + seats + ' seat(s)');
     delete report.lastState;
   } catch (e) {
+    if (shots && !page.isClosed())
+      await page.screenshot({ path: path.join(shots, label + '-failed.png'), timeout: 10000 }).catch(() => {});
     report.failedAt = step;
     report.browserErrors = faults;
     report.log = logs.slice(-60);
