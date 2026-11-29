@@ -9,6 +9,13 @@ use render::{
 use sideways::stage::Stage;
 
 pub const TREE_IDS: [&str; 4] = ["spruce", "pine", "birch", "broadleaf"];
+pub const SPECIMENS_PER_SPECIES: usize = 2;
+
+/// The first specimen is the same individual seen on minimum settings.
+pub fn specimen_seed(recipe_seed: u64, variant: usize) -> u64 {
+    if variant == 0 { return recipe_seed; }
+    mix(recipe_seed ^ (variant as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15))
+}
 
 fn mix(mut v: u64) -> u64 {
     v = (v ^ (v >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
@@ -37,6 +44,14 @@ pub fn stage_index(stage: &Stage, x: f32, z: f32) -> usize {
         x,
         z,
     )
+}
+
+/// Meshes are grouped by specimen, then by species. The local choice is
+/// independent of the grove and uses only the planted position and stage seed.
+pub fn stage_specimen_index(stage: &Stage, x: f32, z: f32) -> usize {
+    let seed = stage.vegetation.seed ^ (stage.noise_seed as u64).rotate_left(37);
+    let individual = root_key(seed, x, z) % SPECIMENS_PER_SPECIES as u64;
+    individual as usize * TREE_IDS.len() + stage_index(stage, x, z)
 }
 
 #[derive(Clone, Copy, Debug)]

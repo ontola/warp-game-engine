@@ -5,7 +5,10 @@ use glam::Vec3;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
+mod boughs;
+mod branch_sweep;
 mod sprays;
+pub use boughs::BoughAtlas;
 pub use sprays::SprayAtlas;
 
 #[derive(Clone, Copy)]
@@ -26,6 +29,7 @@ pub struct Source {
     pub botanical_name: &'static str,
     pub growth_model: &'static str,
     spray_kind: sprays::Kind,
+    buds: Vec<boughs::Bud>,
     stems: Vec<Vec<Joint>>,
     leaves: Vec<Leaf>,
 }
@@ -73,6 +77,17 @@ fn grown(kind: &str, age: u32, seed: u64) -> Source {
             radius: s.radius[1],
         });
     }
+    let buds = p.tufts.iter().map(|t| {
+        let segment = &p.segments[t.segment as usize];
+        let radius = reach * (0.3 + 0.7 * t.fullness);
+        boughs::Bud {
+            from: segment.from,
+            origin: t.at,
+            axis: t.axis,
+            radius,
+            limb: axes[t.segment as usize] as u32,
+        }
+    }).collect();
     let leaves = p
         .tufts
         .iter()
@@ -86,6 +101,7 @@ fn grown(kind: &str, age: u32, seed: u64) -> Source {
     Source {
         botanical_name: label,
         growth_model: "plant_growth",
+        buds,
         spray_kind: if kind == "pine" {
             sprays::Kind::Pine
         } else {
@@ -137,6 +153,7 @@ fn recipe(kind: &str, age: u32, seed: u64) -> Result<Source, String> {
         .collect();
     let mut stems = BTreeMap::<u32, Vec<Joint>>::new();
     let mut leaves = Vec::new();
+    let mut buds = Vec::new();
     for inst in &assembly.instances {
         let m = matrices[inst.branch as usize] * inst.rest;
         let mut group = inst.branch;
@@ -147,6 +164,11 @@ fn recipe(kind: &str, age: u32, seed: u64) -> Result<Source, String> {
             group = parent;
         }
         if assembly.materials[inst.material as usize].flags & crate::scene::THIN_FOLIAGE != 0 {
+            let origin = m.transform_point3(Vec3::ZERO);
+            let axis = m.y_axis.truncate().normalize_or(Vec3::Y);
+            let reach = extrema[inst.part as usize].iter()
+                .map(|&p| m.transform_vector3(p).length()).fold(0.0, f32::max);
+            buds.push(boughs::Bud { from: origin, origin, axis, radius: reach * 0.5, limb: group });
             for p in extrema[inst.part as usize] {
                 leaves.push(Leaf {
                     pos: m.transform_point3(p),
@@ -182,6 +204,7 @@ fn recipe(kind: &str, age: u32, seed: u64) -> Result<Source, String> {
             other => other,
         },
         growth_model: "plant_recipe",
+        buds,
         spray_kind: sprays::Kind::Recipe(recipe.foliage),
         stems: stems.into_values().collect(),
         leaves,
@@ -244,6 +267,11 @@ impl Source {
         for j in self.stems.iter_mut().flatten() {
             j.pos *= size;
             j.radius *= radial;
+        }
+        for bud in &mut self.buds {
+            bud.from *= size;
+            bud.origin *= size;
+            bud.radius *= size;
         }
         for l in &mut self.leaves {
             l.pos *= size;

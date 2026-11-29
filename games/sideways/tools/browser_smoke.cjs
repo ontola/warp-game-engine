@@ -187,7 +187,8 @@ function checkGrass(url, logs, label, seats) {
   if (forest === 'grown' || forest === 'grown-low') {
     const mode = forest === 'grown' ? 'Grown' : 'GrownLow';
     const line = logs.findLast((entry) => entry.startsWith('Sideways stage:') && entry.includes(' shared meshes)'));
-    assert.ok(line && line.includes('(' + mode + ', 4 shared meshes)'), 'Unexpected forest source: ' + line);
+    const count = forest === 'grown' ? 8 : 4;
+    assert.ok(line && line.includes('(' + mode + ', ' + count + ' shared meshes)'), 'Unexpected forest source: ' + line);
     report.checks.push({ name: 'forest-' + label, seats, forest });
   }
   if (url.searchParams.get('grass') !== 'windswept') return;

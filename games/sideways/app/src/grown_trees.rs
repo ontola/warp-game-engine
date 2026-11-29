@@ -1,21 +1,27 @@
-//! Sideways' bounded forest: one shared cluster hierarchy per species for both
+//! Sideways' bounded forest: shared cluster hierarchies for grown specimens for both
 //! native road placements and the background. The renderer selects the cut.
-use crate::plant_species::TREE_IDS;
+use crate::plant_species::{SPECIMENS_PER_SPECIES, TREE_IDS, specimen_seed};
 use glam::Vec3;
 use render::{
     Scene,
     cluster::{ClusterMesh, Part, Vertex},
-    scene::{ALPHA_TEST, BARK_LAYER, Material, THIN_FOLIAGE, TWO_SIDED},
-    woodland_tree::{Mesh, Source, SprayAtlas, Tier},
+    plant_growth_assembly::Look,
+    plant_recipe::WoodyRecipe,
+    scene::{
+        ALPHA_TEST, BARK_LAYER, CROWN_NORMAL_SCALE, FISSURED_BARK_LAYER, Material,
+        PAPER_BARK_LAYER, THIN_FOLIAGE, TWO_SIDED,
+    },
+    woodland_tree::{BoughAtlas, Mesh, Source, Tier},
 };
 use serde_json::{Value, json};
 
 const ROADSIDE_TRIANGLES: usize = 1536;
 const MID_TRIANGLES: usize = 720;
-const ATLAS_PIXELS: u32 = 256;
-// At the two-pixel rally LOD setting, keep open sprays until a tree is
-// about 220 pixels tall. Split views and different FOVs use their own cut.
+const ATLAS_PIXELS: u32 = 512;
+// At the two-pixel rally setting the detailed boughs take over at about
+// 220 pixels of tree height. The open middle canopy lasts to about 65.
 const SPRAY_HANDOFF: f32 = 0.009;
+const BOUGH_HANDOFF: f32 = 0.031;
 const DISTANT_TRIANGLES: usize = 96;
 
 fn vertices(mesh: &Mesh) -> Vec<Vertex> {
@@ -111,93 +117,150 @@ fn crown_error(near: &Mesh, far: &Mesh) -> f32 {
     error.max(0.01)
 }
 
+struct SpeciesMaterials {
+    opaque: [u32; 4],
+    bough: Option<(BoughAtlas, u32)>,
+}
+
+fn species_materials(
+    scene: &mut Scene,
+    id: &str,
+    recipe: &WoodyRecipe,
+    source: &Source,
+    stage_tint: [f32; 3],
+    realistic: bool,
+) -> Result<SpeciesMaterials, String> {
+    let (leaves, bark, layer) = match (realistic, id) {
+        (true, "spruce") => {
+            let look = Look::norway_spruce();
+            (look.needles, look.wood, FISSURED_BARK_LAYER)
+        }
+        (true, "pine") => {
+            let look = Look::jeffrey_pine();
+            (look.needles, look.wood, BARK_LAYER)
+        }
+        (true, "birch") => (recipe.foliage_colour, recipe.wood_colour, PAPER_BARK_LAYER),
+        (true, _) => (
+            recipe.foliage_colour.map(|v| v * 0.84),
+            recipe.wood_colour,
+            FISSURED_BARK_LAYER,
+        ),
+        (false, _) => (recipe.foliage_colour, recipe.wood_colour, BARK_LAYER),
+    };
+    let wood = scene.add_material(Material {
+        tint: bark,
+        layer,
+        scale: 0.1,
+        flags: 0,
+        roughness: 0.96,
+        metal: 0.0,
+    });
+    let tint: [f32; 3] = std::array::from_fn(|i| leaves[i] * stage_tint[i]);
+    let make_leaf = |gain, layer, flags| Material {
+        tint: tint.map(|v| v * gain),
+        layer,
+        scale: 1.0,
+        flags,
+        roughness: 0.92,
+        metal: 0.0,
+    };
+    let tones = [0.76, 1.0, 1.20].map(|g| scene.add_material(make_leaf(g, -1, THIN_FOLIAGE)));
+    let bough = if realistic {
+        let atlas = BoughAtlas::bake(source, ATLAS_PIXELS)?;
+        let layer = scene.add_image(&format!("grown {id} boughs"), atlas.image.clone());
+        let leaf = scene.add_material(Material {
+            scale: CROWN_NORMAL_SCALE,
+            ..make_leaf(1.0, layer, THIN_FOLIAGE | ALPHA_TEST | TWO_SIDED)
+        });
+        Some((atlas, leaf))
+    } else {
+        None
+    };
+    Ok(SpeciesMaterials {
+        opaque: [wood, tones[0], tones[1], tones[2]],
+        bough,
+    })
+}
+
 pub fn add_sources(
     scene: &mut Scene,
     tint: [f32; 3],
     mesh_names: &mut Vec<String>,
     close_sprays: bool,
 ) -> Result<(Vec<usize>, Value), String> {
-    let mut ids = Vec::with_capacity(TREE_IDS.len());
-    let mut sources = Vec::with_capacity(TREE_IDS.len());
-    let mut spray_atlases: Vec<(SprayAtlas, i32)> = Vec::new();
-    for id in TREE_IDS {
-        let recipe = crate::plant_species::find(id)?.recipe;
-        // Match the dimensions of the game's mixed-species forest. Native
-        // and background placements apply their existing width and height.
-        let age = 14;
-        let source = Source::grow(id, recipe.id, age, recipe.height, recipe.trunk_radius)?;
-        let middle = source.tier(MID_TRIANGLES)?;
-        let far = source.tier(DISTANT_TRIANGLES)?;
-        let wood = scene.add_material(Material {
-            tint: recipe.wood_colour,
-            layer: BARK_LAYER,
-            scale: 0.1,
-            flags: 0,
-            roughness: 0.96,
-            metal: 0.0,
-        });
-        let tones = [0.76, 1.0, 1.20].map(|gain| {
-            scene.add_material(Material {
-                tint: std::array::from_fn(|i| recipe.foliage_colour[i] * tint[i] * gain),
-                layer: -1,
-                scale: 1.0,
-                flags: THIN_FOLIAGE,
-                roughness: 0.92,
-                metal: 0.0,
-            })
-        });
-        let materials = [wood, tones[0], tones[1], tones[2]];
-        let error = crown_error(&middle.foliage, &far.foliage);
-        let mid_triangles = (middle.wood.indices.len() + middle.foliage.indices.len()) / 3;
-        let mut mesh = clusters(&middle, &materials).with_coarse(clusters(&far, &materials), error);
-        let close_error = recipe.height * SPRAY_HANDOFF;
-        if close_sprays {
-            // Species that grow the same shape of leaf spray can also share
-            // the uploaded mask; their palette and crown geometry stay independent.
-            let at = match spray_atlases
+    let variants = if close_sprays {
+        SPECIMENS_PER_SPECIES
+    } else {
+        1
+    };
+    let mut ids = Vec::with_capacity(TREE_IDS.len() * variants);
+    let mut sources = Vec::with_capacity(ids.capacity());
+    let mut shared = Vec::with_capacity(TREE_IDS.len());
+    for variant in 0..variants {
+        for (species, id) in TREE_IDS.into_iter().enumerate() {
+            let recipe = crate::plant_species::find(id)?.recipe;
+            let age = 14;
+            let seed = specimen_seed(recipe.id, variant);
+            let source = Source::grow(id, seed, age, recipe.height, recipe.trunk_radius)?;
+            if variant == 0 {
+                shared.push(species_materials(
+                    scene,
+                    id,
+                    &recipe,
+                    &source,
+                    tint,
+                    close_sprays,
+                )?);
+            }
+            let materials = &shared[species];
+            let middle = source.tier(MID_TRIANGLES)?;
+            let far = source.tier(DISTANT_TRIANGLES)?;
+            let error = crown_error(&middle.foliage, &far.foliage);
+            let mut mid_triangles = (middle.wood.indices.len() + middle.foliage.indices.len()) / 3;
+            let mut mesh = clusters(&middle, &materials.opaque)
+                .with_coarse(clusters(&far, &materials.opaque), error);
+            let close_error = recipe.height * SPRAY_HANDOFF;
+            let bough_error = recipe.height * BOUGH_HANDOFF;
+            if let Some((atlas, leaf)) = &materials.bough {
+                let bough_mesh = |budget| -> Result<ClusterMesh, String> {
+                    let tier = source.boughs(budget, atlas)?;
+                    Ok(spray_clusters(
+                        &tier,
+                        materials.opaque[0],
+                        *leaf,
+                        recipe.height,
+                    ))
+                };
+                let open_middle = bough_mesh(MID_TRIANGLES)?;
+                mid_triangles = open_middle.leaf_triangles();
+                mesh = open_middle.with_coarse_hierarchy(mesh, bough_error);
+                mesh = bough_mesh(ROADSIDE_TRIANGLES)?.with_coarse_hierarchy(mesh, close_error);
+            }
+            let far_cut = mesh
+                .clusters
                 .iter()
-                .position(|(atlas, _)| atlas.matches(&source))
-            {
-                Some(at) => at,
-                None => {
-                    let atlas = SprayAtlas::bake(id, ATLAS_PIXELS)?;
-                    let layer = scene.add_image(&format!("grown {id} sprays"), atlas.image.clone());
-                    spray_atlases.push((atlas, layer));
-                    spray_atlases.len() - 1
-                }
-            };
-            let (atlas, layer) = &spray_atlases[at];
-            let sprays = source.sprays(ROADSIDE_TRIANGLES, atlas)?;
-            let leaf_material = scene.add_material(Material {
-                tint: std::array::from_fn(|i| recipe.foliage_colour[i] * tint[i]),
-                layer: *layer,
-                scale: 1.0,
-                flags: THIN_FOLIAGE | ALPHA_TEST | TWO_SIDED,
-                roughness: 0.92,
-                metal: 0.0,
+                .filter(|c| c.parent_error > 1e30)
+                .map(|c| c.own_error)
+                .fold(0.0_f32, f32::max);
+            mesh.sort_coarse_first();
+            sources.push(json!({"id":id, "botanical_name":source.botanical_name, "growth_model":source.growth_model,
+                "seed":seed,"variant":variant,"age":age,"height_m":recipe.height,"trunk_radius_m":recipe.trunk_radius,
+                "source_triangles":mesh.leaf_triangles(),"mid_triangles":mid_triangles,"distant_triangles":mesh.root_triangles(),
+                "spray_cut_error_m":close_sprays.then_some(close_error),"bough_cut_error_m":close_sprays.then_some(bough_error),
+                "crown_support_error_m":error,"distant_cut_error_m":far_cut,"clusters":mesh.clusters.len(),"levels":mesh.levels}));
+            ids.push(scene.add_mesh(&mesh));
+            mesh_names.push(if variant == 0 {
+                format!("grown {id}")
+            } else {
+                format!("grown {id} {}", variant + 1)
             });
-            mesh = spray_clusters(&sprays, wood, leaf_material, recipe.height)
-                .with_coarse_hierarchy(mesh, close_error);
         }
-        let far_cut = mesh
-            .clusters
-            .iter()
-            .filter(|cluster| cluster.parent_error > 1e30)
-            .map(|cluster| cluster.own_error)
-            .fold(0.0_f32, f32::max);
-        mesh.sort_coarse_first();
-        sources.push(json!({"id":id, "botanical_name":source.botanical_name, "growth_model":source.growth_model,
-            "seed":recipe.id,"age":age,"height_m":recipe.height,"trunk_radius_m":recipe.trunk_radius,
-            "source_triangles":mesh.leaf_triangles(),"mid_triangles":mid_triangles,"distant_triangles":mesh.root_triangles(),
-            "spray_cut_error_m":close_sprays.then_some(close_error),
-            "crown_support_error_m":error,"distant_cut_error_m":far_cut,"clusters":mesh.clusters.len(),"levels":mesh.levels}));
-        ids.push(scene.add_mesh(&mesh));
-        mesh_names.push(format!("grown {id}"));
     }
     Ok((
         ids,
         json!({"route":"render::woodland_tree","species":TREE_IDS,"sources":sources,
-        "close_sprays":close_sprays,"spray_atlases":spray_atlases.len(),"roadside_triangle_budget":if close_sprays {ROADSIDE_TRIANGLES} else {MID_TRIANGLES},
+        "close_sprays":close_sprays,"spray_atlases":shared.iter().filter(|m|m.bough.is_some()).count(),
+        "roadside_triangle_budget":if close_sprays {ROADSIDE_TRIANGLES} else {MID_TRIANGLES},
         "mid_triangle_budget":MID_TRIANGLES,"distant_triangle_budget":DISTANT_TRIANGLES,
         "shared_near_far":true}),
     ))
@@ -229,36 +292,56 @@ mod tests {
         }
     }
     #[test]
-    fn close_crowns_sample_open_sprays_only_at_the_finest_cut() {
+    fn realistic_forest_keeps_open_boughs_through_middle_and_shares_species_materials() {
         let mut scene = Scene::default();
         let mut names = Vec::new();
         let (ids, source) = add_sources(&mut scene, [1.0; 3], &mut names, true).unwrap();
-        assert_eq!(
-            scene.textures.len(),
-            3,
-            "two needle tufts and one shared broadleaf spray"
-        );
-        for (mesh, stats) in ids
-            .iter()
-            .map(|&i| &scene.meshes[i])
-            .zip(source["sources"].as_array().unwrap())
-        {
+        assert_eq!(ids.len(), TREE_IDS.len() * SPECIMENS_PER_SPECIES);
+        assert_eq!(scene.textures.len(), TREE_IDS.len());
+        assert_eq!(scene.materials.len(), TREE_IDS.len() * 5);
+        let stats = source["sources"].as_array().unwrap();
+        let mut layers = Vec::new();
+        for (i, (&id, stats)) in ids.iter().zip(stats).enumerate() {
+            let mesh = &scene.meshes[id];
+            assert_eq!(stats["id"], TREE_IDS[i % TREE_IDS.len()]);
             let first = mesh.first_cluster as usize;
             let cs = &scene.clusters[first..first + mesh.cluster_count as usize];
-            let sprayed: Vec<_> = cs
+            let alpha: Vec<_> = cs
                 .iter()
                 .filter(|c| scene.materials[c.material as usize].flags & ALPHA_TEST != 0)
                 .collect();
-            assert!(!sprayed.is_empty());
-            let cut = stats["spray_cut_error_m"].as_f64().unwrap() as f32;
-            for c in &sprayed {
-                assert_eq!(c.own_error, 0.0);
-                assert!((c.parent_error - cut).abs() < 1e-5);
+            let layer = scene.materials[alpha[0].material as usize].layer;
+            assert_eq!(
+                scene.materials[alpha[0].material as usize].scale,
+                CROWN_NORMAL_SCALE
+            );
+            assert!(
+                alpha
+                    .iter()
+                    .all(|c| scene.materials[c.material as usize].layer == layer)
+            );
+            let close = stats["spray_cut_error_m"].as_f64().unwrap() as f32;
+            let middle = stats["bough_cut_error_m"].as_f64().unwrap() as f32;
+            assert!(
+                alpha
+                    .iter()
+                    .any(|c| c.own_error == 0.0 && (c.parent_error - close).abs() < 1e-5)
+            );
+            assert!(
+                alpha.iter().any(|c| (c.own_error - close).abs() < 1e-5
+                    && (c.parent_error - middle).abs() < 1e-5)
+            );
+            assert!(alpha.iter().all(|c| c.parent_error <= middle + 1e-5));
+            if i < TREE_IDS.len() {
+                assert!(!layers.contains(&layer));
+                layers.push(layer);
+                let atlas = &scene.textures[layer as usize].rgba;
+                assert_eq!(atlas.dimensions(), (ATLAS_PIXELS, ATLAS_PIXELS));
+                assert!(atlas.pixels().any(|p| p[3] == 0) && atlas.pixels().any(|p| p[3] >= 128));
+            } else {
+                assert_eq!(layers[i % TREE_IDS.len()], layer);
+                assert_ne!(stats["seed"], source["sources"][i % TREE_IDS.len()]["seed"]);
             }
-            let layer = scene.materials[sprayed[0].material as usize].layer;
-            assert!(layer >= 0);
-            let atlas = &scene.textures[layer as usize].rgba;
-            assert!(atlas.pixels().any(|p| p[3] == 0) && atlas.pixels().any(|p| p[3] >= 128));
             let near = stats["source_triangles"].as_u64().unwrap();
             let mid = stats["mid_triangles"].as_u64().unwrap();
             let far = stats["distant_triangles"].as_u64().unwrap();

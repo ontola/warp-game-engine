@@ -32,14 +32,18 @@ impl Mode {
     pub fn mesh_index(self, stage: &Stage, x: f32, z: f32, family: usize) -> usize {
         match self {
             Self::Reference => family,
-            Self::Grown | Self::GrownLow | Self::Mixed => stage_index(stage, x, z),
+            Self::Grown => crate::plant_species::stage_specimen_index(stage, x, z),
+            Self::GrownLow | Self::Mixed => stage_index(stage, x, z),
         }
     }
 }
 
-pub fn mode(value: Option<&str>) -> Result<Mode, String> {
+fn mode(value: Option<&str>, quality: Option<app::graphics::Level>, reference_probe: bool) -> Result<Mode, String> {
     match value {
-        None | Some("reference") => Ok(Mode::Reference),
+        None if reference_probe => Ok(Mode::Reference),
+        None if quality == Some(app::graphics::Level::Low) => Ok(Mode::GrownLow),
+        None => Ok(Mode::Grown),
+        Some("reference") => Ok(Mode::Reference),
         Some("mixed") => Ok(Mode::Mixed),
         Some("grown") => Ok(Mode::Grown),
         Some("grown-low") => Ok(Mode::GrownLow),
@@ -48,7 +52,9 @@ pub fn mode(value: Option<&str>) -> Result<Mode, String> {
 }
 
 pub fn configured() -> Result<Mode, String> {
-    mode(std::env::var("SIDEWAYS_TREE_SPECIES").ok().as_deref())
+    let reference_probe = ["SIDEWAYS_GENERIC_VOXEL_TREES", "SIDEWAYS_VOXEL_TREE_PATCH"]
+        .iter().any(|key| std::env::var(key).is_ok_and(|v| v != "0"));
+    mode(std::env::var("SIDEWAYS_TREE_SPECIES").ok().as_deref(), app::graphics::chosen(), reference_probe)
 }
 
 /// The live mixed forest on the engine's recipe forest
@@ -138,11 +144,34 @@ mod tests {
             counts[chosen] += 1;
         }
         assert!(counts.iter().all(|count| *count > 200));
-        assert_eq!(mode(None).unwrap(), Mode::Reference);
-        assert_eq!(mode(Some("reference")).unwrap(), Mode::Reference);
-        assert_eq!(mode(Some("mixed")).unwrap(), Mode::Mixed);
-        assert_eq!(mode(Some("grown")).unwrap(), Mode::Grown);
-        assert_eq!(mode(Some("grown-low")).unwrap(), Mode::GrownLow);
-        assert!(mode(Some("unknown")).is_err());
+    }
+
+    #[test]
+    fn multiple_specimens_keep_the_same_species_and_root_at_every_distance() {
+        let stage = Stage::generate(&mut gdcompat::Pcg::new(4242), 100.0);
+        let mut counts = [0; TREE_IDS.len() * crate::plant_species::SPECIMENS_PER_SPECIES];
+        for i in -900..900 {
+            let (x, z) = (i as f32 * 1.337, i as f32 * -2.53);
+            let mesh = Mode::Grown.mesh_index(&stage, x, z, 0);
+            assert_eq!(mesh, Mode::Grown.mesh_index(&stage, x, z, 2));
+            assert_eq!(mesh % TREE_IDS.len(), Mode::GrownLow.mesh_index(&stage, x, z, 2));
+            counts[mesh] += 1;
+        }
+        assert!(counts.into_iter().all(|count| count > 70));
+    }
+
+    #[test]
+    fn quality_selects_the_forest_and_explicit_source_takes_precedence() {
+        use app::graphics::Level::*;
+        for quality in [None, Some(Medium), Some(High)] {
+            assert_eq!(mode(None, quality, false).unwrap(), Mode::Grown);
+        }
+        assert_eq!(mode(None, Some(Low), false).unwrap(), Mode::GrownLow);
+        assert_eq!(mode(None, Some(High), true).unwrap(), Mode::Reference);
+        for (name, expected) in [("reference", Mode::Reference), ("mixed", Mode::Mixed),
+            ("grown", Mode::Grown), ("grown-low", Mode::GrownLow)] {
+            assert_eq!(mode(Some(name), Some(Low), false).unwrap(), expected);
+        }
+        assert!(mode(Some("unknown"), None, false).is_err());
     }
 }

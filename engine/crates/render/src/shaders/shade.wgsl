@@ -2737,10 +2737,49 @@ fn bark_surface(p: vec3<f32>, n: vec3<f32>, plate: f32) -> Bark {
     let normal = normalize(n - (t1 * d1 + t2 * d2) * 0.07);
     return Bark(albedo, normal, mix(0.86, 0.98, h.z), mix(1.0, 0.35, h.z));
 }
+// Other tree species supply a mean bark pigment. Both patterns live in rest
+// metres and resolve to that pigment once a pixel covers several markings.
+fn coloured_bark(p: vec3<f32>, n: vec3<f32>, plate: f32, tint: vec3<f32>, paper: bool,
+                 footprint: f32) -> Bark {
+    let relative_pixel = footprint / max(plate, 0.01);
+    if relative_pixel >= 2.0 {
+        return Bark(tint, n, select(0.93, 0.88, paper), 1.0);
+    }
+    let q = p / max(plate, 0.01);
+    let mottling = bark_noise(q * vec3<f32>(0.38, 0.15, 0.38));
+    let detail = 1.0 - smoothstep(0.08, 0.65, relative_pixel);
+    var pigment = 1.0 + 0.34 * (mottling - 0.5) * (1.0 - smoothstep(0.65, 2.0, relative_pixel));
+    if detail == 0.0 {
+        return Bark(tint * pigment, n, select(0.93, 0.88, paper), 1.0);
+    }
+    if paper {
+        // Smooth light sheets punctuated by short, laterally stretched pores.
+        let lenticels = bark_noise(q * vec3<f32>(1.6, 12.0, 1.6) + vec3<f32>(0.7 * mottling));
+        let pore = smoothstep(0.62, 0.78, lenticels) * detail;
+        return Bark(tint * (pigment - 0.67 * pore), n, 0.88 + 0.07 * pore, 1.0 - 0.12 * pore);
+    }
+    // Vertical fissures meander around old growth. The centre of each groove is
+    // dark; a noise gradient supplies a small, rest-space relief at close range.
+    let qg = q * vec3<f32>(2.0, 0.38, 2.0) + vec3<f32>(0.65 * mottling);
+    let g = bark_noise(qg);
+    let seam = (1.0 - smoothstep(0.015, 0.15, abs(g - 0.5))) * detail;
+    pigment *= 1.0 - 0.55 * seam;
+    let e = 0.05;
+    let slope = vec3<f32>(bark_noise(qg + vec3<f32>(e,0.0,0.0)) - g,
+                          0.19 * (bark_noise(qg + vec3<f32>(0.0,e,0.0)) - g),
+                          bark_noise(qg + vec3<f32>(0.0,0.0,e)) - g);
+    let relief = normalize(n + (slope - n * dot(slope,n)) * sign(0.5-g) * (3.0 * seam));
+    return Bark(tint * pigment, relief, 0.93, 1.0 - 0.16 * seam);
+}
+
+fn has_bark(layer: i32, flags: u32) -> bool {
+    return layer <= -3 && layer >= -5 && (flags & (4608u | 32768u)) == 0u;
+}
+
 // Rest vertices are shared by the static mesh and all posed branches. Both
 // visibility paths interpolate them on the actual deformed triangle.
 fn posed_bark(local: vec3<f32>, authored: vec3<f32>, inst: Instance, gust: vec3<f32>,
-              facing: vec3<f32>, plate: f32) -> Bark {
+              facing: vec3<f32>, plate: f32, layer: i32, tint: vec3<f32>, footprint: f32) -> Bark {
     // The geometric mean scale converts model units to metres. Root shear,
     // rotations and translations leave it invariant even on articulated parts.
     let c0 = cross(inst.r1.xyz, inst.r2.xyz);
@@ -2748,7 +2787,12 @@ fn posed_bark(local: vec3<f32>, authored: vec3<f32>, inst: Instance, gust: vec3<
     let c2 = cross(inst.r0.xyz, inst.r1.xyz);
     let det = dot(inst.r0.xyz, c0);
     let metres = pow(abs(det), 1.0 / 3.0);
-    var bark = bark_surface(local * metres, safe_normalize(authored), plate);
+    var bark: Bark;
+    if layer == -3 {
+        bark = bark_surface(local * metres, safe_normalize(authored), plate);
+    } else {
+        bark = coloured_bark(local * metres, safe_normalize(authored), plate, tint, layer == -5, footprint);
+    }
     // Relief is a normal in that same rest frame. The cofactor rows give the
     // full inverse transpose (up to magnitude), including CPU branch shear.
     let relief = vec3<f32>(dot(c0, bark.normal), dot(c1, bark.normal), dot(c2, bark.normal));
@@ -2767,6 +2811,13 @@ fn vnoise(p: vec2<f32>) -> f32 {
     let f = fract(p);
     let u = f * f * (3.0 - 2.0 * f);
     return mix(mix(hash2(i), hash2(i + vec2<f32>(1.0, 0.0)), u.x), mix(hash2(i + vec2<f32>(0.0, 1.0)), hash2(i + vec2<f32>(1.0, 1.0)), u.x), u.y);
+}
+
+// A bough normal encodes its position in the crown's outer surface. The
+// aggregate receives sky from that direction on either side of its cutout.
+// scene::CROWN_NORMAL_SCALE only applies to two-sided UV-cutout foliage.
+fn has_crown_normal(m: Material) -> bool {
+    return m.scale == -1.0 && (m.flags & 521u) == 521u && m.layer >= 0;
 }
 
 struct ThinFoliageResponse {direct:vec3<f32>,indirect:vec3<f32>,specular:vec3<f32>};
@@ -3392,7 +3443,7 @@ fn shade_full(wid: vec3<u32>, lid: vec3<u32>, local: u32) {
         skin_facet_slack = max(length(p1 - p0), max(length(p2 - p1), length(p0 - p2))) * turn * SKIN_FACET;
     }
     // Two-sided cards and backfaces face the viewer.
-    if dot(n, dir) > 0.0 && (m.flags & 8u) != 0u && (m.flags & 64u) == 0u {
+    if dot(n, dir) > 0.0 && (m.flags & 8u) != 0u && (m.flags & 64u) == 0u && !has_crown_normal(m) {
         n = -n;
     }
     // Keep the smooth authored normal before texture relief. Visibility
@@ -3662,9 +3713,9 @@ fn shade_full(wid: vec3<u32>, lid: vec3<u32>, local: u32) {
     // Procedural bark (scene.rs BARK_LAYER): scale is the plate size in metres.
     // Not a game surface: their layer -2 - kind is -3 for kind 1.
     var bark_ao = 1.0;
-    if mat_layer == -3 && (mat_flags & (4608u | 32768u)) == 0u {
+    if has_bark(mat_layer, mat_flags) {
         let rest = pos_of(vi[0]) * b0 + pos_of(vi[1]) * b1 + pos_of(vi[2]) * b2;
-        let b = posed_bark(rest, authored_normal, inst, gust, n, m.scale);
+        let b = posed_bark(rest, authored_normal, inst, gust, n, m.scale, mat_layer, m.tint, max(length(fp.dx),length(fp.dy)));
         base = b.albedo;
         rough_m = b.rough;
         n = b.normal;
@@ -4342,9 +4393,10 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
     let p=points[0]*b0+points[1]*b1+points[2]*b2;
     let authored=normals[0]*b0+normals[1]*b1+normals[2]*b2;
     var n=normalize(triangle_wind_normal(gust,xform_dir(inst,authored)));
-    if dot(n,dir)>0.0 {n=-n;}
+    let m=material(cl.material);
+    if dot(n,dir)>0.0 && !has_crown_normal(m) {n=-n;}
     if SHADE_PROBE == 2u { textureStore(out_hdr,px,vec4<f32>(n*0.5+0.5,1.0)); return SimpleSurface(); }
-    let m=material(cl.material);var base=m.tint;
+    var base=m.tint;
     var surface_emit = vec3<f32>(0.0);
     var sun_vis = 1.0;
     if terrain_lighting {
@@ -4361,9 +4413,14 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
             base = surface.albedo;
             n = surface.normal;
             surface_emit = surface.emission;
-        } else if m.layer == -3 && (m.flags & (4608u | 32768u)) == 0u {
+        } else if has_bark(m.layer, m.flags) {
             let rest = local_points[0]*b0 + local_points[1]*b1 + local_points[2]*b2;
-            let bark = posed_bark(rest, authored, inst, gust, n, m.scale);
+            var bark_footprint = 0.0;
+            if m.layer != -3 {
+                set_pixel_footprint(ndc, p, plane_n, distance(p, view.cam.xyz));
+                bark_footprint = max(length(fp.dx), length(fp.dy));
+            }
+            let bark = posed_bark(rest, authored, inst, gust, n, m.scale, m.layer, m.tint, bark_footprint);
             base = bark.albedo;
             n = bark.normal;
         }

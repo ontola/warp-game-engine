@@ -22,7 +22,7 @@ pub(super) enum Kind {
 pub struct SprayAtlas {
     pub image: RgbaImage,
     kind: Kind,
-    rects: [[Vec2; 2]; 3],
+    pub(super) rects: [[Vec2; 2]; 3],
 }
 
 impl SprayAtlas {
@@ -44,6 +44,10 @@ impl SprayAtlas {
                     .foliage,
             ),
         };
+        Self::for_kind(kind, size)
+    }
+
+    pub(super) fn for_kind(kind: Kind, size: u32) -> Result<Self, String> {
         let templates = match kind {
             Kind::Pine => Parts::for_look(&Look::jeffrey_pine()).tufts,
             Kind::Spruce => Parts::for_look(&Look::norway_spruce()).tufts,

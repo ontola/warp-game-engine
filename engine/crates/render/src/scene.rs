@@ -31,6 +31,10 @@ pub const NO_AMBIENT_OCCLUSION: u32 = 128;
 pub const BLEND: u32 = 256;
 /// Leaf or needle material with diffuse transmission. May also use alpha-tested coverage.
 pub const THIN_FOLIAGE: u32 = 512;
+/// UV-mapped, two-sided foliage cutouts can carry the exposed crown's normal
+/// instead of the individual raster surface's normal. This scale opts them
+/// into stable two-sided illumination as a camera passes underneath a branch.
+pub const CROWN_NORMAL_SCALE: f32 = -1.0;
 /// Self-lit surface (lava, lamps, tracers): adds `tint * scale` nits of
 /// radiance; `scale` is the emission, not a repeat. With a texture `layer`
 /// (uv-mapped) the textured colour glows instead: screens and signs.
@@ -91,6 +95,10 @@ pub const fn car_tag(flags: u32) -> u32 { (flags & CAR_MASK) >> CAR_SHIFT }
 /// has no texture: `scale` is the plate size in metres, `tint` the plates'
 /// and furrows' mean (what voxels of the wood take).
 pub const BARK_LAYER: i32 = -3;
+/// Pigment comes from the material tint. Plate width is in metres.
+pub const FISSURED_BARK_LAYER: i32 = -4;
+/// Thin papery bark with dark horizontal lenticels. The scale is their length in metres.
+pub const PAPER_BARK_LAYER: i32 = -5;
 
 /// One procedural car surface: paint, or another part of a car, with its
 /// wear and grime. The meaning of each field is in car_material.wgsl; the

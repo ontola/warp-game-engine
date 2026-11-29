@@ -374,7 +374,8 @@ pub fn build(race: &Race, assets: &SceneAssets, poses: &[CarPose], grass: GrassM
     for tree in &scenery.trees {
         let variant = match forest {
             ForestMode::Reference => stage.vegetation.tree(stage.noise_seed as u64, tree.pos.0, tree.pos.2).archetype.index(),
-            ForestMode::Grown | ForestMode::GrownLow => crate::plant_species::stage_index(stage, tree.pos.0, tree.pos.2),
+            ForestMode::Grown => crate::plant_species::stage_specimen_index(stage, tree.pos.0, tree.pos.2),
+            ForestMode::GrownLow => crate::plant_species::stage_index(stage, tree.pos.0, tree.pos.2),
         };
         let xf = Affine3A::from_scale_rotation_translation(
             tree_assets::native_scale(tree),

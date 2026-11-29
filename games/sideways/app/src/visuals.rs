@@ -405,7 +405,9 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
     // Terrain layers, in the order shade.wgsl blends them.
     // Decoded on parallel threads: one by one this was ~2.5 s of startup.
     use render::scene::NormalEncoding::{LinearUnorm, SrgbTransferred};
-    let files = [
+    use crate::plant_population::Mode;
+    let mode = crate::plant_population::configured()?;
+    let mut files = vec![
         ("assets/textures/forest_leaves_02_albedo.jpg", LinearUnorm), // moss
         ("assets/textures/forrest_ground_03_albedo.jpg", LinearUnorm), // needles
         ("assets/textures/grass_ground_albedo.jpg", LinearUnorm), // verge
@@ -415,25 +417,35 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
         // linear data. Decode before the renderer resizes/builds its normal mips.
         ("assets/textures/gravel_ground_01_albedo.jpg", SrgbTransferred),
         ("assets/textures/forest_ground_04_albedo.jpg", LinearUnorm),
-        ("assets/trees/trunk_a_albedo.jpg", LinearUnorm),
-        ("assets/trees/trunk_b_albedo.jpg", LinearUnorm),
-        ("assets/trees/bark_albedo.jpg", LinearUnorm),
-        ("assets/trees/authored_pine_albedo.png", LinearUnorm),
-    ].map(|(rel, encoding)| (r.join(rel), encoding));
+    ];
+    if mode != Mode::Grown {
+        files.extend([
+            ("assets/trees/trunk_a_albedo.jpg", LinearUnorm),
+            ("assets/trees/trunk_b_albedo.jpg", LinearUnorm),
+            ("assets/trees/bark_albedo.jpg", LinearUnorm),
+            ("assets/trees/authored_pine_albedo.png", LinearUnorm),
+        ]);
+    }
+    let files: Vec<_> = files.into_iter().map(|(rel, enc)| (r.join(rel), enc)).collect();
     let layers = scene.add_textures(&files.iter().map(|(path, encoding)| (path.as_path(), *encoding)).collect::<Vec<_>>())?;
     // Terrain layers, in the order shade.wgsl blends them.
-    let (t0, gravel, trunk_a, trunk_b, bark, crown) = (layers[0], layers[5], layers[7], layers[8], layers[9], layers[10]);
+    let (t0, gravel) = (layers[0], layers[5]);
     scene.load_sky(&r.join("assets/sky/sky_2k.hdr"))?;
     let m = |tint: [f32; 3], layer: i32, flags: u32, scale: f32| Material { tint, layer, roughness: 0.9, flags, scale, metal: 0.0 };
     // A biome's ground colour (--biome), relative to Sideways' own.
     let terrain_mat = scene.add_material(m(stage.vegetation.land_tint, t0, TERRAIN, 4.0));
     let road_mat = scene.add_material(m([1.9, 1.85, 1.8], gravel, ROAD, 3.0));
-    let trunk_a_mat = scene.add_material(m([1.0, 1.0, 1.0], trunk_a, 0, 1.0));
-    let trunk_b_mat = scene.add_material(m([1.0, 1.0, 1.0], trunk_b, 0, 1.0));
-    let bark_mat = scene.add_material(m([1.0, 1.0, 1.0], bark, 0, 1.0));
-    // Godot's foliage.gdshader tint.
     let pine_tint = stage.vegetation.pine_tint();
-    let crown_mat = scene.add_material(m([0.62 * pine_tint[0], 0.66 * pine_tint[1], 0.55 * pine_tint[2]], crown, ALPHA_TEST | TWO_SIDED, 1.0));
+    let reference_materials = match &layers[7..] {
+        &[trunk_a, trunk_b, bark, crown] => Some([
+            scene.add_material(m([1.0; 3], trunk_a, 0, 1.0)),
+            scene.add_material(m([1.0; 3], trunk_b, 0, 1.0)),
+            scene.add_material(m([1.0; 3], bark, 0, 1.0)),
+            scene.add_material(m([0.62 * pine_tint[0], 0.66 * pine_tint[1], 0.55 * pine_tint[2]], crown, ALPHA_TEST | TWO_SIDED, 1.0)),
+        ]),
+        [] => None,
+        _ => return Err("incomplete reference tree textures".into()),
+    };
     log.push(format!("vegetation: {:?}, growth {:.3}, phenotype seed {}, stage construction only; evergreen pine / grass tint and stature", stage.vegetation.season, stage.vegetation.growth(), stage.vegetation.seed));
     let barrier_mat = scene.add_material(m([0.55, 0.56, 0.57], -1, 0, 1.0));
     log.push(format!("textures and sky: {:.0} ms", t.elapsed().as_secs_f64() * 1e3));
@@ -493,12 +505,12 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
     log.push(format!("terrain + road clusters: {:.0} ms", t.elapsed().as_secs_f64() * 1e3));
 
     // Each forest builds its shared meshes before placing the native trees.
-    use crate::plant_population::Mode;
     let t = std::time::Instant::now();
-    let mode = crate::plant_population::configured()?;
     let mut tree_meshes = Vec::new();
     let (mut tree_source, tree_pool) = match mode {
         Mode::Reference => {
+            let [trunk_a_mat, trunk_b_mat, bark_mat, crown_mat] =
+                reference_materials.ok_or("missing reference tree textures")?;
             let tree_fullness = crate::tree_assets::configured_fullness()?;
             let mut tree_source_archetypes = Vec::new();
             log.push(format!("tree crown source: fullness={tree_fullness:.3}, stem-anchored frond expansion; shared near/far source, unchanged tree counts, wood/colliders, triangle counts and alpha"));
@@ -549,7 +561,7 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
             scene.add_classified_instance(tree_meshes[variant], xf, GeometryCategory::Trees);
             scene.mark_foliage();
             trees += 1;
-            families[family] += 1; species_counts[variant] += 1; juveniles += usize::from(phenotype.juvenile);
+            families[family] += 1; species_counts[variant % crate::plant_species::TREE_IDS.len()] += 1; juveniles += usize::from(phenotype.juvenile);
         }
     }
     if mode == Mode::Mixed {
@@ -581,8 +593,10 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
     // twelve-overlay route used a second geometry/normal field and caused
     // visibly different short spans even when it shared the material ID.
 
-    if let Some(summary)=crate::voxel_tree_patch::attach(&mut scene,&tree_meshes,crown_mat,cameras,&r)? {
-        log.push(summary);
+    if let Some([_, _, _, crown]) = reference_materials {
+        if let Some(summary) = crate::voxel_tree_patch::attach(&mut scene, &tree_meshes, crown, cameras, &r)? {
+            log.push(summary);
+        }
     }
 
     // Land without grass (a --biome desert) draws no ground cover at all.

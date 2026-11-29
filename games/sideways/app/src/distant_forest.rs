@@ -399,8 +399,9 @@ fn validate_tree_sources(mode: crate::plant_population::Mode, meshes: usize, gen
         if generic_voxels {
             return Err("SIDEWAYS_GENERIC_VOXEL_TREES=1 cannot use the grown forest's species meshes".into());
         }
-        if meshes != crate::plant_population::TREE_IDS.len() {
-            return Err("grown distant forest requires the same four meshes as the native forest".into());
+        let per_species = if mode == crate::plant_population::Mode::Grown { crate::plant_species::SPECIMENS_PER_SPECIES } else { 1 };
+        if meshes != crate::plant_species::TREE_IDS.len() * per_species {
+            return Err("grown distant forest needs the complete set of native specimens".into());
         }
     }
     Ok(())
@@ -474,9 +475,9 @@ pub fn add(scene:&mut Scene,stage:&Stage,chunks:&[Chunk],terrain_material:u32,so
         let family=phenotype.archetype.index();
         let species=mode.mesh_index(stage,x,z,family);
         scene.add_classified_instance(tree_ids[species],transform,GeometryCategory::Trees);scene.mark_foliage();
-        species_counts[species]+=1;families[family]+=1;juveniles+=usize::from(phenotype.juvenile);
+        species_counts[species % crate::plant_species::TREE_IDS.len()]+=1;families[family]+=1;juveniles+=usize::from(phenotype.juvenile);
     }
-    let representation=if mode.is_grown() {format!("matching grown species / 4 reused near-tree CLOD meshes with shared world-grove selection; {juveniles} juveniles")}
+    let representation=if mode.is_grown() {format!("matching grown species / {} reused near-tree CLOD meshes with shared world-grove selection; {juveniles} juveniles", tree_ids.len())}
         else if !generic_voxels && !source_tree_meshes.is_empty(){format!("matching source trees / {} reused near-tree cluster LOD meshes, {} canopy / {} tapered conifer / {} stout trunk, {juveniles} juveniles",tree_ids.len(),families[0],families[1],families[2])}else{format!("experimental generic voxel trees / 3 shared meshes ({tree_triangles} leaf / {tree_roots} root tris total; {})",tree_lods.join("; "))};
     let far_density=if habitat_m2>0.0{trees.len() as f64/habitat_m2}else{0.0};
     let parity=if trees.len()==requested{"matched count"}else if requested>budget{"LIMITED BY INSTANCE BUDGET"}else{"LIMITED BY FOREST CANDIDATES"};
@@ -496,7 +497,9 @@ mod tests{
     #[test]
     fn grown_background_requires_matching_roadside_meshes() {
         use crate::plant_population::Mode;
-        assert!(validate_tree_sources(Mode::Grown, 4, false).is_ok());
+        assert!(validate_tree_sources(Mode::Grown, 8, false).is_ok());
+        assert!(validate_tree_sources(Mode::Grown, 4, false).is_err());
+        assert!(validate_tree_sources(Mode::GrownLow, 4, false).is_ok());
         assert!(validate_tree_sources(Mode::Grown, 3, false).is_err());
         assert!(validate_tree_sources(Mode::Grown, 4, true).is_err());
         assert!(validate_tree_sources(Mode::GrownLow, 4, true).is_err());

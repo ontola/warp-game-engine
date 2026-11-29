@@ -96,21 +96,21 @@ See [r63 source equations, runtime choices and measurements](../../engine/docs/l
 
 ### Tree species
 
-Native Sideways reads `SIDEWAYS_TREE_SPECIES` when it builds the stage.
+Native Sideways selects the forest at stage creation. The standard and high graphics settings use `grown`. The low setting (`WARP_GRAPHICS=low`) uses `grown-low`. Override the choice with `SIDEWAYS_TREE_SPECIES`.
 
-- `reference` is the default. It instances the three textured evergreen assets along the road and across the distant terrain.
-- `grown` grows a Norway spruce, a Jeffrey pine, a birch and a broadleaf at scene creation. Each species shares one cluster hierarchy across the route and the horizon. Large trees on screen show open sprays with cutout textures baked from the species. Smaller trees use cheaper opaque crowns fitted to the same growth. The stage seed and habitat control placement.
-- `grown-low` uses the same specimens and placements, with opaque crowns at every distance. This saves work at the cost of visible facets close to the road.
-- `mixed` uses the recipe forest. It draws full branch assemblies near the cameras, foliage cards in the next band and voxel proxies farther out. This path plants the stage chunks and omits the distant forest extension.
+- `grown` grows two specimens each of Norway spruce, Jeffrey pine, birch and broadleaf. The stage seed determines which specimen grows at each location, including beyond the route chunks. Nearby and middle-distance trees show groups of shoots taken from the growing branches. The two specimens of each species share one cutout texture with four different boughs. The renderer switches to closed crowns as their projected size shrinks.
+- `grown-low` uses one specimen per species and opaque crowns at every distance. The same stage seed places the same species in each grove.
+- `reference` instances the three textured evergreen assets. The standalone voxel tree diagnostics use this forest unless a source is selected explicitly.
+- `mixed` draws full branch assemblies near the cameras, foliage cards in the next band and voxel proxies farther out. This experiment plants the stage chunks and omits the distant forest extension.
 
-From the repository root in PowerShell:
+To compare native tree modes, use the same stage seed, graphics preset and camera in both runs. This starts a two-player stage in PowerShell.
 
 ```powershell
 $env:SIDEWAYS_TREE_SPECIES = "grown"
-cargo run --release --locked -p cli --bin sideways -- play --views 2
+cargo run --release --locked -p cli --bin sideways -- play --views 2 --seed 4242
 ```
 
-In the browser, `?game=sideways&grass=windswept&forest=grown` selects the same growth-derived species, placements and LOD generation as the native experiment. Use `forest=grown-low` for opaque crowns, or omit `forest` for the three authored fir models. The browser grows four shared specimens once per stage and skips the authored fir downloads in both grown modes. `tree_species_compare` and `plant_spray_gallery` inspect the detailed source assemblies. `SIDEWAYS_MEADOW_SPECIES=mixed` selects three windswept grass forms in coherent world patches. See the [vegetation guide](../../engine/docs/vegetation-architecture.md) and [four-player GPU measurements](../../engine/docs/log/2026-11-29-sideways-vegetation-performance.md).
+The browser has its own selector. `?game=sideways&grass=windswept&forest=grown` requests eight shared specimens. `forest=grown-low` requests the four opaque specimens. Both share the native growth code and skip the authored fir downloads. Omit `forest` for the three authored fir models. `tree_species_compare` and `plant_spray_gallery` inspect the detailed source assemblies. `SIDEWAYS_MEADOW_SPECIES=mixed` selects three windswept grass forms in coherent world patches. See the [vegetation guide](../../engine/docs/vegetation-architecture.md) and [roadside forest comparison](../../engine/docs/log/2026-11-29-sideways-roadside-tree-realism.md).
 
 The current [r64 grass experiment](../../engine/docs/log/meadow-edge-grain-r64.md)
 adds two opt-in flags: `KERN_MEADOW_SPATIAL_FILTER=1` filters distant rendered
