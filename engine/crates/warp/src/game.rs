@@ -550,9 +550,22 @@ impl LuaGame {
     fn menu_layout(&self, size: [u32; 2]) -> (f32, f32) {
         let s = (size[1] as f32 / 720.0).max(0.5) * crate::ui_scale();
         let n = self.menu_items().len() as f32;
-        let centre = if self.host.has("menu") { size[1] as f32 * 0.26 } else { size[1] as f32 * 0.5 };
+        let under = self.host.has("menu") || !self.controls().is_empty();
+        let centre = if under { size[1] as f32 * 0.26 } else { size[1] as f32 * 0.5 };
         let top = centre - (64.0 + 56.0 * n) * s * 0.5;
         (top, top + (96.0 + 56.0 * n) * s)
+    }
+
+    /// The game's controls for the start menu: its `controls` export, a
+    /// list of `{ button, what it does }` ("move", "A", "RT"...). The engine
+    /// draws them per person, with each one's own glyph or key
+    /// ([`api::draw_controls`]); the same in every Warp game.
+    fn controls(&self) -> Vec<(String, String)> {
+        self.host.modules().iter().filter_map(|m| m.exports.as_ref())
+            .filter_map(|e| e.raw_get::<Option<Table>>("controls").ok().flatten())
+            .next()
+            .map(|t| t.sequence_values::<Table>().filter_map(|r| r.ok()).filter_map(|r| Some((r.raw_get::<String>(1).ok()?, r.raw_get::<String>(2).ok()?))).collect())
+            .unwrap_or_default()
     }
 
     pub fn open_menu(&mut self) { self.menu = Some(0); self.menu_stick = 0.0; }
@@ -1288,7 +1301,9 @@ impl Game for LuaGame {
         if self.is_following() {
             self.follow_hud(frame.size);
         } else if self.menu.is_some() {
-            let below = self.menu_layout(frame.size).1;
+            let mut below = self.menu_layout(frame.size).1;
+            let controls = self.controls();
+            if !controls.is_empty() { below = api::draw_controls(&mut self.core(), &controls, below, frame.size); }
             self.hook("menu", || Ok(mlua::MultiValue::from_vec(vec![Value::Number(below as f64)])));
         } else {
             self.hook("draw", || Ok(mlua::MultiValue::new()));

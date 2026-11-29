@@ -29,6 +29,8 @@
 -- person's controls; a bot's input is neutral and the scripts drive it.
 -- Start (Enter, Escape) opens the start menu (title, Resume, New round):
 -- the game is frozen while it is open, and New round restarts it.
+-- Export `controls = { { "move", "Move" }, { "A", "Jump" } }` and the menu
+-- lists them per player, with each one's own button or key.
 --
 -- Determinism: the same seed and inputs play out the same way. Everything
 -- that changes the game (world.spawn/set/remove/move/clear, random.*,

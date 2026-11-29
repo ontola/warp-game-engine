@@ -31,6 +31,8 @@
 -- person's controls; a bot's input is neutral and the scripts drive it.
 -- Start (Enter, Escape) opens the start menu (title, Resume, New round):
 -- the game is frozen while it is open, and New round restarts it.
+-- Export `controls = { { "move", "Move" }, { "A", "Jump" } }` and the menu
+-- lists them per player, with each one's own button or key.
 --
 -- Determinism: the same seed and inputs play out the same way. Everything
 -- that changes the game (world.spawn/set/remove/move/clear, random.*,
@@ -268,7 +270,9 @@ declare lights: {
 	-- in degrees (2 to 74, default 30), inner where it starts to fade (default
 	-- 0.6 of angle), intensity in candela (default 1000, falls off with the
 	-- square of distance), range in metres (default 15). Replaces the list.
-	spots: (list: { { pos: Vec, dir: Vec?, color: Color?, intensity: number?, range: number?, angle: number?, inner: number? } }) -> (),
+	-- Supply parent to mount pos (local metres) and dir on a world entity.
+	supports_parent: boolean,
+	spots: (list: { { pos: Vec, parent: number?, dir: Vec?, color: Color?, intensity: number?, range: number?, angle: number?, inner: number? } }) -> (),
 	clear: () -> (),
 }
 
