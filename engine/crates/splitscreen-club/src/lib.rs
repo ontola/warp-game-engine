@@ -33,11 +33,34 @@ impl Config {
     pub fn from_env(game_id: &str) -> Result<Option<Self>, String> {
         let launched_by_daemon = std::env::var("GAMENIGHT").as_deref() == Ok("1");
         let addr = std::env::var("GAMENIGHT_ADDR").unwrap_or_default();
+        if launched_by_daemon { exit_with_host(); }
         if !launched_by_daemon && addr.is_empty() { return Ok(None); }
         let addr = if addr.is_empty() { "127.0.0.1:7912" } else { &addr };
         let url = if addr.contains("://") { addr.into() } else { format!("ws://{addr}") };
         Ok(Some(Self { url, game_id: std::env::var("GAMENIGHT_GAME_ID").unwrap_or_else(|_| game_id.into()),
             token: std::env::var("GAMENIGHT_TOKEN").unwrap_or_default(), launched_by_daemon }))
+    }
+}
+
+/// A game or lobby the host started ends with the host. A host that was
+/// killed outright cannot stop its children, and a Game Room left behind kept
+/// the screen (macOS and Linux; on Windows the host's job ends them). Watches
+/// for this process being reparented, once per process.
+pub fn exit_with_host() {
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    {
+        static STARTED: std::sync::Once = std::sync::Once::new();
+        STARTED.call_once(|| {
+            let host = std::os::unix::process::parent_id();
+            if host <= 1 { return; }
+            let _ = std::thread::Builder::new().name("exit-with-host".into()).spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                if std::os::unix::process::parent_id() != host {
+                    eprintln!("Splitscreen Club host {host} is gone; exiting");
+                    std::process::exit(0);
+                }
+            });
+        });
     }
 }
 
