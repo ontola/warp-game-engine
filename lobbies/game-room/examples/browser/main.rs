@@ -108,6 +108,9 @@ pub(crate) mod page {
         /// The keyboard (or keyboard half) that last pressed a key: the one
         /// a new pad takes over when two share the keyboard.
         last_keys: Option<Device>,
+        /// G was pressed on the loading page too: once the keyboard player
+        /// is seated, a second one joins on the keyboard ([`share_keyboard`]).
+        early_share: bool,
         /// A chord to run when the room ticks.
         chord: Option<Chord>,
         /// Games started, oldest first (Back + LB plays the last again).
@@ -244,21 +247,25 @@ pub(crate) mod page {
         { let _ = index; false }
     }
 
-    /// Enter pressed on the loading page (index.html
-    /// `window.splitscreenEarlyKeyboard`): true once, then it is taken off.
-    fn early_keyboard() -> bool {
+    /// Players who joined on the keyboard on the loading page (index.html
+    /// `window.splitscreenEarlyKeyboard`: 1 after Enter, 2 after Enter
+    /// then G); taken off once read.
+    fn early_keyboard() -> u32 {
         #[cfg(target_arch = "wasm32")]
         {
-            let Some(window) = web_sys::window() else { return false };
-            let early = js_sys::Reflect::get(&window, &"splitscreenEarlyKeyboard".into()).ok().is_some_and(|v| v.is_truthy());
-            if early { let _ = js_sys::Reflect::set(&window, &"splitscreenEarlyKeyboard".into(), &false.into()); }
-            return early;
+            let Some(window) = web_sys::window() else { return 0 };
+            let n = js_sys::Reflect::get(&window, &"splitscreenEarlyKeyboard".into()).ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as u32;
+            if n > 0 { let _ = js_sys::Reflect::set(&window, &"splitscreenEarlyKeyboard".into(), &0.into()); }
+            return n;
         }
         #[allow(unreachable_code)]
-        false
+        0
     }
 
     fn devices(h: &mut Host, devices: &[(Device, Controls)]) -> Option<Vec<Vec<Device>>> {
+        // Enter then G on the loading page: the second keyboard player
+        // joins once the first is seated.
+        if h.early_share && h.bound.contains(&Some(Device::Keyboard)) { h.early_share = false; share_keyboard(h); }
         for (dev, c) in devices {
             // Any key on the keyboard: the keyboard on the room's table hops.
             // (WASD and the arrows move: they count as keys too.)
@@ -296,7 +303,7 @@ pub(crate) mod page {
             let active = match dev {
                 // Enter on the loading page joins as soon as the room is up.
                 Device::Keyboard => released || (solo_seat && !enter && (key_action || c.look != [0.0; 2]))
-                    || (early_keyboard() && !h.bound.contains(&Some(Device::Keyboard))),
+                    || { let n = early_keyboard(); h.early_share |= n >= 2; n >= 1 && !h.bound.contains(&Some(Device::Keyboard)) },
                 // As at home: A joins; anything else only jiggles the pads on the table.
                 // A pad that pressed A on the loading page joins as soon as it shows up.
                 Device::Pad(i) => c.pressed.has(Buttons::SOUTH) || (!h.seen.contains(dev) && early_pad(*i)),
