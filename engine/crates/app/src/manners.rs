@@ -31,6 +31,9 @@ pub struct Manners {
     /// The window has been shown. It opens invisible and appears with its
     /// first frame, never as an empty (white) rectangle.
     shown: bool,
+    /// Fullscreen fell short while another app was in front (macOS keeps
+    /// the menu bar then): fit it once this window has the focus again.
+    refit: bool,
 }
 
 impl Default for Manners {
@@ -38,7 +41,7 @@ impl Default for Manners {
 }
 
 impl Manners {
-    pub fn new() -> Self { Self { screen: Screen::Normal, since: Instant::now(), asked: None, settled: true, parked: false, shown: false } }
+    pub fn new() -> Self { Self { screen: Screen::Normal, since: Instant::now(), asked: None, settled: true, parked: false, shown: false, refit: false } }
 
     /// Window attributes for the first wish: the window opens invisible and
     /// shows itself with its first presented frame (`presented`). A game
@@ -96,6 +99,7 @@ impl Manners {
         if wish != Screen::Fullscreen && focused { allow_foreground(); }
         println!("{} window ({}): {:?} -> {wish:?}", stamp(), process(), self.screen);
         self.screen = wish;
+        self.refit = false;
         self.since = Instant::now();
         self.asked = None;
         self.settled = false;
@@ -106,8 +110,17 @@ impl Manners {
     pub fn step(&mut self, w: &Window, focused: bool, fullscreen: bool) {
         // A window shown by its owner (Sideways shows its own).
         if !self.shown && w.is_visible() == Some(true) { self.shown = true; }
-        if self.settled { return; }
         let now = Instant::now();
+        // The shell's flag starts true and needs a focus event to change:
+        // a window that never became key never reported losing it.
+        let focused = focused && w.has_focus();
+        if self.settled && self.refit && focused {
+            self.refit = false;
+            self.settled = false;
+            self.since = now;
+            self.asked = None;
+        }
+        if self.settled { return; }
         if self.asked.is_some_and(|t| now - t < RETRY) { return; }
         match self.screen {
             Screen::Hidden => {
@@ -137,6 +150,16 @@ impl Manners {
                 // Shown and fullscreen: one more raise, then leave it be.
                 if w.is_minimized() != Some(true) && w.fullscreen().is_some() && !self.parked && fills(w) {
                     if !focused { w.focus_window(); }
+                    self.settled = true;
+                    return;
+                }
+                // Short of the screen while the player uses another app: the
+                // window server keeps its menu bar for them. Toggling would
+                // only flicker; fit it when this window gets the focus.
+                if w.fullscreen().is_some() && !fills(w) && !focused {
+                    let (s, m) = (w.inner_size(), w.current_monitor().map(|m| m.size()).unwrap_or_default());
+                    println!("{} window ({}): {}x{} on a {}x{} screen while another app is in front; fitting it on focus", stamp(), process(), s.width, s.height, m.width, m.height);
+                    self.refit = true;
                     self.settled = true;
                     return;
                 }
