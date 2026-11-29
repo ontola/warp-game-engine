@@ -79,15 +79,23 @@ Windswept forces the aggregate off and rejects group cache. Use
 experiments below and r62 rounded shading.
 See [r63 source equations, runtime choices and measurements](../../engine/docs/log/meadow-windswept-r63.md).
 
-Detailed woody species are now built from reusable twig/foliage assemblies.
-`tree_species_compare` renders each candidate beside the retained textured tree
-at the same metre scale; `plant_spray_gallery` exposes all six component variants.
-The source path shares meshes and evaluates branch/tip poses on the GPU.
-`SIDEWAYS_TREE_SPECIES=mixed` currently fails explicitly: the rejected v1
-whole-tree flattening path has been removed, and forest-scale assembly LOD/pose
-selection is not ready. The default live forest retains its reference assets.
-`SIDEWAYS_MEADOW_SPECIES=mixed` still selects three windswept grass forms in
-coherent world patches. See [species architecture and evidence](../../engine/docs/log/vegetation-species.md).
+### Tree species
+
+Native Sideways reads `SIDEWAYS_TREE_SPECIES` when it builds the stage.
+
+- `reference` is the default. It instances the three textured evergreen assets along the road and across the distant terrain.
+- `grown` grows a Norway spruce, a Jeffrey pine, a birch and a broadleaf at scene creation. Each species shares one cluster hierarchy across the route and the horizon. Large trees on screen show open sprays with cutout textures baked from the species. Smaller trees use cheaper opaque crowns fitted to the same growth. The stage seed and habitat control placement.
+- `grown-low` uses the same specimens and placements, with opaque crowns at every distance. This saves work at the cost of visible facets close to the road.
+- `mixed` uses the recipe forest. It draws full branch assemblies near the cameras, foliage cards in the next band and voxel proxies farther out. This path plants the stage chunks and omits the distant forest extension.
+
+From the repository root in PowerShell:
+
+```powershell
+$env:SIDEWAYS_TREE_SPECIES = "grown"
+cargo run --release --locked -p cli --bin sideways -- play --views 2
+```
+
+The browser build has its own forest scene. The switch above selects the native renderer's tree source. `tree_species_compare` and `plant_spray_gallery` inspect the detailed source assemblies. `SIDEWAYS_MEADOW_SPECIES=mixed` selects three windswept grass forms in coherent world patches. See the [vegetation guide](../../engine/docs/vegetation-architecture.md) and [four-player GPU measurements](../../engine/docs/log/2026-11-29-sideways-vegetation-performance.md).
 
 The current [r64 grass experiment](../../engine/docs/log/meadow-edge-grain-r64.md)
 adds two opt-in flags: `KERN_MEADOW_SPATIAL_FILTER=1` filters distant rendered

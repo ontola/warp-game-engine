@@ -815,7 +815,19 @@ impl ClusterMesh {
     /// Fine root clusters and coarse clusters share the combined mesh bounding
     /// sphere at the `error` transition so GPU cluster selection switches
     /// atomically without gaps or double draws.
-    pub fn with_coarse(mut self, coarse: ClusterMesh, error: f32) -> ClusterMesh {
+    pub fn with_coarse(self, coarse: ClusterMesh, error: f32) -> ClusterMesh {
+        self.join_coarse(coarse, error, false)
+    }
+
+    /// At the handoff, enter the existing cut of the replacement hierarchy.
+    /// All later cuts remain available at their own mesh-space errors. Both
+    /// models use one bounding sphere so near and distant pieces agree on
+    /// the projected error, also when their individual bounds differ.
+    pub fn with_coarse_hierarchy(self, coarse: ClusterMesh, error: f32) -> ClusterMesh {
+        self.join_coarse(coarse, error, true)
+    }
+
+    fn join_coarse(mut self, coarse: ClusterMesh, error: f32, keep_hierarchy: bool) -> ClusterMesh {
         if self.clusters.is_empty() || coarse.clusters.is_empty() || !error.is_finite() || error <= 0.0 {
             return self;
         }
@@ -828,6 +840,8 @@ impl ClusterMesh {
         let sphere = bounding_sphere(&self.vertices);
         let cut_error = self.clusters.iter().map(|c| c.own_error).fold(error, |acc, e| acc.max(e + 1e-4));
         for c in &mut self.clusters {
+            // Appending clusters invalidates any earlier global error order.
+            c.order &= !CLUSTERS_COARSE_FIRST;
             c.cull = sphere;
             if c.parent_error > 1e30 {
                 c.parent = sphere;
@@ -842,19 +856,26 @@ impl ClusterMesh {
         }
         let base_depth = self.levels;
         for mut c in coarse.clusters {
-            if c.own_error > 0.0 { continue; }
+            if keep_hierarchy {
+                if c.parent_error <= cut_error { continue; }
+                c.own_error = c.own_error.max(cut_error);
+                c.depth += base_depth;
+            } else {
+                if c.own_error > 0.0 { continue; }
+                c.own_error = cut_error;
+                c.parent_error = f32::MAX;
+                c.depth = base_depth;
+            }
             c.first_vert += cvbase;
             c.first_tri += tbase;
             c.cull = sphere;
             c.own = sphere;
             c.parent = sphere;
-            c.own_error = cut_error;
-            c.parent_error = f32::MAX;
-            c.depth = base_depth;
+            c.order &= !CLUSTERS_COARSE_FIRST;
             self.clusters.push(c);
         }
         self.sphere = sphere;
-        self.levels = base_depth + 1;
+        self.levels = base_depth + if keep_hierarchy { coarse.levels } else { 1 };
         self
     }
 }
@@ -880,6 +901,31 @@ mod fixed_topology_tests {
                         mesh.cluster_verts[cluster.first_vert as usize + ((packed >> (k * 8)) & 255) as usize]))
                 })
         }).collect()
+    }
+
+    #[test]
+    fn joining_coarse_hierarchy_preserves_each_later_cut_and_rebases_geometry() {
+        let level = |id: u32| {
+            let v = vertices(3, id as f32 * 10.0);
+            ClusterMesh::build_fixed(&[Part {vertices: &v, indices: &[0, 1, 2], material: id}],
+                [10.0 * id as f32, 0.0, 0.0, 4.0])
+        };
+        // The first coarse source is already superseded at the new handoff.
+        let mut coarse = level(1).with_coarse(level(2), 0.1).with_coarse(level(3), 1.0);
+        coarse.sort_coarse_first();
+        let joined = level(0).with_coarse_hierarchy(coarse, 0.25);
+        for (cut, expected) in [(0.0, 0), (0.249, 0), (0.25, 2), (0.999, 2), (1.0, 3), (100.0, 3)] {
+            let visible: Vec<_> = joined.clusters.iter()
+                .filter(|c| c.own_error <= cut && cut < c.parent_error).collect();
+            assert_eq!(visible.len(), 1, "cut {cut} must select exactly one model");
+            let c = visible[0];
+            assert_eq!(c.material, expected, "cut {cut}");
+            let corner = joined.tris[c.first_tri as usize] & 255;
+            let vertex = joined.cluster_verts[(c.first_vert + corner) as usize];
+            assert_eq!(joined.vertices[vertex as usize].pos[0], 10.0 * expected as f32);
+            assert_eq!(c.order & CLUSTERS_COARSE_FIRST, 0);
+            assert_eq!(c.cull, joined.sphere);
+        }
     }
 
     #[test]

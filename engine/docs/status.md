@@ -129,6 +129,7 @@ Games can opt into [artist lighting and per-view image effects](materials.md#art
 Owned by the foliage work; its working checklist is
 [vegetation-architecture.md](vegetation-architecture.md).
 
+- **Native Sideways experiment.** Four shared, growth-derived tree meshes cover the route chunks and the distant terrain. `SIDEWAYS_TREE_SPECIES=grown` adds open foliage to large projected crowns. `grown-low` uses closed opaque foliage throughout. The default is `reference`. The [four-player forest chase](log/2026-11-29-sideways-vegetation-performance.md) reports the native and reconstructed GPU intervals for each mode.
 - **Default in `terrain_fly`:** one GPU route for trees and terrain grass:
   shared assemblies, a Nanite-style error-driven GPU cut (each root refines
   until its error is under the pixel target; when slots or splats run out the
