@@ -62,8 +62,20 @@ pub(crate) fn set_public(public: bool) {
     app::web::log(&format!("online: the room is {}", if public { "public" } else { "private" }));
 }
 
-#[allow(dead_code)]
 pub(crate) fn public() -> bool { PUBLIC.with(|p| p.get()) }
+
+/// What the cloud poll says about strangers (cloud relay.rs `Open`): with
+/// the switch on Public, this page hosts and is offered to signed-in
+/// strangers ("Play with strangers", strangers.js) with the game it plays
+/// and the couches here now. Null: Private, following another room, or off.
+pub(crate) fn open_to_strangers(code: &str) -> Value {
+    if !public() || off() || code.is_empty() || following() { return Value::Null; }
+    ensure_host(code);
+    PAGE.with(|p| match &*p.borrow() {
+        Page::Host { link, game, .. } => json!({"game": game, "couches": link.state().clients.len()}),
+        _ => Value::Null,
+    })
+}
 
 fn signal_room(code: &str) -> String { format!("club-{}", code.to_ascii_uppercase()) }
 

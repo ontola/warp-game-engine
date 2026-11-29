@@ -437,6 +437,7 @@ if not args.no_build:
         page = page.replace('src="error-report.js"', f'src="error-report.js?v={version}"')
         page = page.replace('src="gamedev.js"', f'src="gamedev.js?v={version}"')
         page = page.replace('src="voice.js"', f'src="voice.js?v={version}"')
+        page = page.replace('src="strangers.js"', f'src="strangers.js?v={version}"')
         if not args.production_shelf and custom_shelf:
             page = page.replace('<html lang="en"', '<html lang="en" data-custom-shelf', 1)
     (OUT / 'version.json').write_text(json.dumps({'version': version}))
@@ -454,6 +455,7 @@ if not args.no_build:
         shutil.copy(ROOT / 'lobbies/game-room/examples/browser/error-report.js', OUT)
         shutil.copy(ROOT / 'lobbies/game-room/examples/browser/gamedev.js', OUT)
         shutil.copy(ROOT / 'lobbies/game-room/examples/browser/voice.js', OUT)
+        shutil.copy(ROOT / 'lobbies/game-room/examples/browser/strangers.js', OUT)
         shutil.copy(ROOT / 'lobbies/game-room/examples/browser/game-worker.js', OUT)
         shutil.copy(ROOT / 'lobbies/game-room/examples/browser/job-worker.js', OUT)
         shutil.copytree(ROOT / 'lobbies/game-room/examples/browser/stories', OUT / 'stories', dirs_exist_ok=True)
