@@ -224,6 +224,13 @@ fn memo_async(device: &webgpu_sys::GpuDevice, kind: &str, desc: &JsValue, promis
     then.and_then(|f| f.call1(&promise, &keep).ok()).unwrap_or(promise)
 }
 
+/// Warp: the object [`memo`] made before for an equal `desc`, if any.
+fn memo_get(device: &webgpu_sys::GpuDevice, kind: &str, desc: &JsValue) -> Option<JsValue> {
+    let (map, key) = memo_slot(device, kind, desc)?;
+    let found = map.get(&key);
+    found.is_object().then(|| { MEMO_HITS.fetch_add(1, core::sync::atomic::Ordering::Relaxed); found })
+}
+
 /// Warp: [`memo`]'s map for `kind` on `device` and the key for `desc`.
 fn memo_slot(device: &webgpu_sys::GpuDevice, kind: &str, desc: &JsValue) -> Option<(js_sys::Map, JsValue)> {
     if MEMO_OFF.load(core::sync::atomic::Ordering::Relaxed) { return None; }
@@ -2661,12 +2668,15 @@ impl dispatch::DeviceInterface for WebDevice {
         let mapped_primitive = map_primitive_state(&desc.primitive);
         mapped_desc.set_primitive(&mapped_primitive);
 
-        if prewarm_on() {
+        // One made before (compiled): that one, not a stand-in. A stand-in
+        // kept by a cache that outlives the prewarm would be drawn with.
+        let known = if prewarm_on() { memo_get(&self.inner, "render", &mapped_desc) } else { None };
+        if prewarm_on() && known.is_none() {
             prewarm_push(memo_async(&self.inner, "render", &mapped_desc, self.inner.create_render_pipeline_async(&mapped_desc).into()), desc.label);
             mapped_vertex_state.set_entry_point("warp_prewarm_stand_in");
         }
         let at = now_ms();
-        let render_pipeline = if prewarm_on() { self.inner.create_render_pipeline(&mapped_desc).unwrap() } else {
+        let render_pipeline = if let Some(p) = known { p.unchecked_into() } else if prewarm_on() { self.inner.create_render_pipeline(&mapped_desc).unwrap() } else {
             memo(&self.inner, "render", &mapped_desc, || self.inner.create_render_pipeline(&mapped_desc).unwrap())
         };
         count(at, &CREATED_RENDER);
@@ -2710,12 +2720,15 @@ impl dispatch::DeviceInterface for WebDevice {
             mapped_desc.set_label(label);
         }
 
-        if prewarm_on() {
+        // One made before (compiled): that one, not a stand-in. A stand-in
+        // kept by a cache that outlives the prewarm would be drawn with.
+        let known = if prewarm_on() { memo_get(&self.inner, "compute", &mapped_desc) } else { None };
+        if prewarm_on() && known.is_none() {
             prewarm_push(memo_async(&self.inner, "compute", &mapped_desc, self.inner.create_compute_pipeline_async(&mapped_desc).into()), desc.label);
             mapped_compute_stage.set_entry_point("warp_prewarm_stand_in");
         }
         let at = now_ms();
-        let compute_pipeline = if prewarm_on() { self.inner.create_compute_pipeline(&mapped_desc) } else {
+        let compute_pipeline = if let Some(p) = known { p.unchecked_into() } else if prewarm_on() { self.inner.create_compute_pipeline(&mapped_desc) } else {
             memo(&self.inner, "compute", &mapped_desc, || self.inner.create_compute_pipeline(&mapped_desc))
         };
         count(at, &CREATED_COMPUTE);

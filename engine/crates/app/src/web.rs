@@ -653,6 +653,25 @@ pub fn prewarm() -> bool {
     }
 }
 
+/// Whether the room, drawn first with the compact shade (1.6 s for DXC
+/// against 15 s for the full one), moves to the full lighting once that has
+/// compiled in the background. Not in Firefox: it compiles on the thread
+/// that draws, so the room would stand still for that minute; it keeps the
+/// compact lighting there. `?shade=full` the full one from the start,
+/// `?shade=compact` never.
+/// Renderers made now use the compact shade: the room's, until the full
+/// lighting is compiled ([`room_shade_later`]).
+fn room_compact() -> bool {
+    !IN_GAME.with(std::cell::Cell::get) && ROOM_SHADE.get() != 2 && query_param("shade").as_deref() != Some("full")
+}
+
+fn room_shade_later() -> bool {
+    match query_param("shade").as_deref() {
+        Some("compact") | Some("full") => false,
+        _ => !web_sys::window().and_then(|w| w.navigator().user_agent().ok()).is_some_and(|ua| ua.contains("Firefox/")),
+    }
+}
+
 fn windows() -> bool {
     web_sys::window().and_then(|w| w.navigator().user_agent().ok()).is_some_and(|ua| ua.contains("Windows"))
 }
@@ -787,6 +806,9 @@ pub enum Exit {
 /// a quit game keeps running.
 thread_local! {
     static IN_GAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The room's lighting: 0 compact (its first frames), 1 the full one
+    /// compiling in the background, 3 compiled, 2 full ([`room_shade_later`]).
+    static ROOM_SHADE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
     /// F4 went down: a game leaves to report a bug on its next tick, the room reads it with [`take_report_key`].
     static REPORT_KEY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -1107,10 +1129,12 @@ impl Shell {
             if state == 0 {
                 let t = Instant::now();
                 wgpu::webgpu::set_prewarm(true);
+                render::frame::set_force_compact_shade(room_compact());
                 let scope = live.gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
                 let mut stand_in = None;
                 let mut frame = Frame { gpu: &live.gpu, size, dt, alpha, split, scene_fps: 0.0, scene_worst_ms: 0.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut stand_in };
                 let built = self.game.draw(&mut frame).map(|_| ());
+                render::frame::set_force_compact_shade(false);
                 drop(stand_in);
                 drop(scope.pop());
                 wgpu::webgpu::set_prewarm(false);
@@ -1143,6 +1167,39 @@ impl Shell {
             }
             if state == 1 { return Ok(()); }
         }
+        // The room is up with the compact lighting: compile the full one in
+        // the background (a stand-in scene, as above), then swap renderers.
+        if !IN_GAME.with(std::cell::Cell::get) && live.renderer.is_some() && ROOM_SHADE.get() == 0 && room_shade_later() && prewarm() && room_steady() {
+            ROOM_SHADE.set(1);
+            let t = Instant::now();
+            wgpu::webgpu::set_prewarm(true);
+            render::frame::set_force_compact_shade(false);
+            let scope = live.gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let mut stand_in = None;
+            let mut frame = Frame { gpu: &live.gpu, size, dt, alpha, split, scene_fps: 0.0, scene_worst_ms: 0.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut stand_in };
+            let built = self.game.draw(&mut frame).map(|_| ());
+            drop(stand_in);
+            drop(scope.pop());
+            wgpu::webgpu::set_prewarm(false);
+            let (all, n) = wgpu::webgpu::prewarm_take();
+            let title = self.cfg.title.clone();
+            log(&format!("{title}: full lighting compiling in the background, {n} pipelines (stand-in scene built in {:.0} ms{})", ms(t), built.err().map(|e| format!(", {e}")).unwrap_or_default()));
+            let (t, start) = (Instant::now(), now_ms());
+            spawn(async move {
+                let _kept = wasm_bindgen_futures::JsFuture::from(all).await;
+                log(&format!("{title}: full lighting compiled in {:.0} ms", t.elapsed().as_secs_f32() * 1000.0));
+                log_slowest_pipelines(&title, start);
+                if ROOM_SHADE.get() == 1 { ROOM_SHADE.set(3); }
+            });
+        }
+        // Compiled: the room makes its renderer again with it (the pipelines
+        // come from wgpu's memo, no compile).
+        if !IN_GAME.with(std::cell::Cell::get) && live.renderer.is_some() && ROOM_SHADE.get() == 3 {
+            ROOM_SHADE.set(2);
+            live.renderer = None;
+            log(&format!("{}: full lighting", self.cfg.title));
+        }
+        render::frame::set_force_compact_shade(room_compact());
         let fresh = live.renderer.is_none();
         let made = wgpu::webgpu::created();
         let memo_at = wgpu::webgpu::memo_hits();
@@ -1151,7 +1208,11 @@ impl Shell {
         if fresh { render::startup_profile::force(true); }
         let t_draw = Instant::now();
         let mut frame = Frame { gpu: &live.gpu, size, dt, alpha, split, scene_fps: if dt > 0.0 { 1.0 / dt } else { 0.0 }, scene_worst_ms: dt * 1000.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut live.renderer };
-        let mut draw: Draw = self.game.draw(&mut frame)?;
+        let drawn = self.game.draw(&mut frame);
+        // Only the room's own renderer: a game's made ahead between frames
+        // (warp::web::load_graphics) gets the full shade.
+        render::frame::set_force_compact_shade(false);
+        let mut draw: Draw = drawn?;
         // As natively, the adaptive rung also drops contact occlusion and
         // bloom; a phone drops them (and GI) from the start.
         if let Some(q) = &self.quality {

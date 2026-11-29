@@ -56,6 +56,13 @@ fn split_full_shade_mode() -> u32 {
 static WEB_SPLIT_FULL_SHADE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
 pub fn set_split_full_shade(mode: u32) { WEB_SPLIT_FULL_SHADE.store(mode, std::sync::atomic::Ordering::Relaxed); }
 
+static FORCE_COMPACT_SHADE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Renderers made while this is on use the compact shade (as
+/// KERN_COMPACT_SHADE=1). The browser host draws its room with it first:
+/// its full shade took DXC 15 s on the release check and Firefox on Windows
+/// a minute, the compact one 1.6 s (29 November 2026).
+pub fn set_force_compact_shade(on: bool) { FORCE_COMPACT_SHADE.store(on, std::sync::atomic::Ordering::Relaxed); }
+
 #[derive(Default)]
 struct FrameResources {
     split_target: Option<(wgpu::Texture, wgpu::TextureView)>,
@@ -2433,6 +2440,7 @@ impl Renderer {
             ..Default::default()
         });
         let compact_shade = gpu.limits.max_sampled_textures_per_shader_stage < shade_sampled_textures() || crate::switches::COMPACT_SHADE.on()
+            || FORCE_COMPACT_SHADE.load(std::sync::atomic::Ordering::Relaxed)
             || (scene.graphics.compact_shade && !crate::switches::COMPACT_SHADE.off());
         let scene_bindings = scene_layout_bindings();
         let compact_scene_layout = compact_shade.then(|| layout(gpu, "compact material lighting",
