@@ -238,7 +238,7 @@ body.debug #warp-games{display:flex!important}
 <div id="kb-nudge" class="pad-card" role="status">
   <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="4" y="12" width="40" height="22" rx="10" fill="#ffb454"/><circle cx="12" cy="30" r="9" fill="#ffb454"/><circle cx="36" cy="30" r="9" fill="#ffb454"/>
     <rect x="9" y="21" width="10" height="3.5" rx="1.75" fill="#0d1020"/><rect x="12.25" y="17.75" width="3.5" height="10" rx="1.75" fill="#0d1020"/><circle cx="33" cy="19.5" r="2.6" fill="#0d1020"/><circle cx="38" cy="24.5" r="2.6" fill="#0d1020"/></svg>
-  <div><small id="kb-nudge-who">Keyboard &amp; mouse · Player 1</small><strong><b class="no-pad">Grab a controller</b><b class="with-pad">Press <i class="pad-a">A</i> to take over</b></strong><span>Best with a controller: connect one and your player moves to it.</span><span class="kb-share">Two on one keyboard? The second player presses <kbd>G</kbd></span></div>
+  <div><small id="kb-nudge-who">Keyboard &amp; mouse · Player 1</small><strong><b class="no-pad">Grab a controller</b><b class="with-pad">Press <i class="pad-a">A</i> to take over</b></strong><span>Best with a controller: connect one and your player moves to it.</span><span class="kb-share">Two on one keyboard? Player 2 presses <kbd>,</kbd> (their A)</span></div>
   <button type="button" id="kb-nudge-hide" aria-label="Hide"><kbd>X</kbd>Hide</button>
 </div>
 <div id="key-hint" class="pad-card" role="status">
@@ -478,7 +478,7 @@ window.splitscreenEarlyKeyboard = 0;
     pill.classList.toggle('found', pads.length > 0 && !ready);
     pill.classList.toggle('ready', ready > 0);
     // Glyph only once a controller is there (nothing to press A on before).
-    const [t, line] = ready ? [(ready === 1 ? '1 player' : ready + ' players') + ' ready', 'You join when the room opens.' + (window.splitscreenEarlyKeyboard === 1 ? ' A second player on this keyboard presses <kbd>G</kbd>.' : '')]
+    const [t, line] = ready ? [(ready === 1 ? '1 player' : ready + ' players') + ' ready', 'You join when the room opens.' + (window.splitscreenEarlyKeyboard === 1 ? ' Player 2 on this keyboard presses <kbd>,</kbd>.' : '')]
       : pads.length ? ['Press ' + A + ' to join', 'Or press <kbd>Enter</kbd> to play on the keyboard, or scan the QR code with your phone.'] : ['Grab a controller', 'Connect one to join. Or press <kbd>Enter</kbd> to play on the keyboard, or scan the QR code with your phone.'];
     // The title carries A's glyph once a controller is there.
     if (title.innerHTML !== t) title.innerHTML = t;
@@ -490,7 +490,7 @@ window.splitscreenEarlyKeyboard = 0;
     if (box.classList.contains('later') || box.hidden || e.repeat) return;
     const k = window.splitscreenEarlyKeyboard;
     if (e.code === 'Enter' || e.code === 'NumpadEnter') window.splitscreenEarlyKeyboard = Math.max(k, 1);
-    else if (e.code === 'KeyG' && k >= 1) window.splitscreenEarlyKeyboard = 2;
+    else if (e.code === 'Comma' && k >= 1) window.splitscreenEarlyKeyboard = 2;
   });
 }
 const android = /Android/i.test(navigator.userAgent);

@@ -277,11 +277,11 @@ pub(crate) mod page {
                 // it: it takes nobody more, like a joined controller.
                 if !app::keyboard_split() { h.key = Some(c.pressed.0 | ((c.mv[0] > 0.0) as u32) << 30 | ((c.mv[1] > 0.0) as u32) << 31); }
             }
-            // G while one player has the whole keyboard: a second one joins
+            // Comma (player 2's A) while one player has the whole keyboard: a second one joins
             // on it, and the keyboard splits in two halves.
             let solo_seat = h.on_screen.is_some() && h.bound.as_slice() == [None] && !h.phone[0];
             if *dev == Device::Keyboard && c.pressed.has(Buttons::KEYBOARD_JOIN) {
-                // On a fresh solo link, G can claim the reserved seat and join
+                // On a fresh solo link, comma can claim the reserved seat and join
                 // the other half in one press when the game supports sharing.
                 if solo_seat && h.on_screen.as_ref().is_some_and(|g| shared_keyboard(&h.party, g) >= 2) {
                     seat_device(h, Device::Keyboard);
@@ -422,7 +422,7 @@ pub(crate) mod page {
         if app::keyboard_split() { return; }
         let Some(first) = h.bound.iter().position(|b| *b == Some(Device::Keyboard)) else { return };
         if let Some(game) = h.on_screen.clone() && shared_keyboard(&h.party, &game) < 2 {
-            return show_hint("G", &format!("{} takes one player per keyboard", title(&h.party, &game)), "A second player joins with a controller, or on the keyboard in the room");
+            return show_hint(",", &format!("{} takes one player per keyboard", title(&h.party, &game)), "A second player joins with a controller, or on the keyboard in the room");
         }
         h.bound[first] = Some(Device::KeyHalf(1));
         if !seat_device(h, Device::KeyHalf(0)) { h.bound[first] = Some(Device::Keyboard); return; }
@@ -852,7 +852,7 @@ pub(crate) mod page {
             pad_present(pad);
             self.lobby.join_with = with(|h| {
                 if pad { game_room::live::JoinWith::Pad }
-                else if h.bound.contains(&Some(Device::Keyboard)) { game_room::live::JoinWith::Key("G") }
+                else if h.bound.contains(&Some(Device::Keyboard)) { game_room::live::JoinWith::Key("JOIN2") }
                 else if h.bound.iter().any(|d| d.is_some_and(|d| d.is_keys())) { game_room::live::JoinWith::Nobody }
                 // A phone or tablet has no keyboard until one types: nothing
                 // to join with yet, so no prompt. (A browser assumes one.)

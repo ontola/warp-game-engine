@@ -118,23 +118,25 @@ fn key_button(k: KeyCode) -> u32 {
         KeyCode::ArrowDown => Buttons::DOWN,
         KeyCode::ArrowLeft => Buttons::LEFT,
         KeyCode::ArrowRight => Buttons::RIGHT,
-        KeyCode::KeyG => Buttons::KEYBOARD_JOIN,
+        // Player 2's A (the right half's): a second player joins on the keyboard.
+        KeyCode::Comma => Buttons::KEYBOARD_JOIN,
         _ => 0,
     }
 }
 
 /// Two players on one keyboard ([`split_keyboard`]): the left half
-/// (`Device::KeyHalf(0)`: WASD, Space A, left Shift B, Q X, E Y, Tab Back,
-/// 1 Start) and the right half (`KeyHalf(1)`: arrows, right Shift A, / B,
-/// . X, ' Y, Backspace Back, Enter Start). Each half is a pad: the arrows
+/// (`Device::KeyHalf(0)`: WASD, C A, V B, B X, F Y, Tab Back, 1 Start) and
+/// the right half (`KeyHalf(1)`: arrows, , A, . B, / X, L Y, Backspace
+/// Back, Enter Start). Joep 2026-11-29: each hand's buttons in a row
+/// beside its stick, Y just above them. Each half is a pad: the arrows
 /// are its stick, not its D-pad.
 fn half_button(half: u8, k: KeyCode) -> u32 {
     use KeyCode::*;
     match (half, k) {
-        (0, Space) | (1, ShiftRight) => Buttons::SOUTH,
-        (0, ShiftLeft) | (1, Slash) => Buttons::EAST,
-        (0, KeyQ) | (1, Period) => Buttons::WEST,
-        (0, KeyE) | (1, Quote) => Buttons::NORTH,
+        (0, KeyC) | (1, Comma) => Buttons::SOUTH,
+        (0, KeyV) | (1, Period) => Buttons::EAST,
+        (0, KeyB) | (1, Slash) => Buttons::WEST,
+        (0, KeyF) | (1, KeyL) => Buttons::NORTH,
         (0, Tab) | (1, Backspace) => Buttons::SELECT,
         (0, Digit1) | (1, Enter) => Buttons::START,
         _ => 0,
@@ -194,8 +196,8 @@ pub fn key_label(device: Device, button: &str) -> Option<&'static str> {
     };
     Some(match (device, b) {
         (Device::Pad(_), _) => return None,
-        (Device::KeyHalf(0), b) => match b { "a" => "Space", "b" => "L Shift", "x" => "Q", "y" => "E", "back" => "Tab", "start" => "1", "move" => "WASD", _ => return None },
-        (Device::KeyHalf(_), b) => match b { "a" => "R Shift", "b" => "/", "x" => ".", "y" => "'", "back" => "Backspace", "start" => "Enter", "move" => "Arrows", _ => return None },
+        (Device::KeyHalf(0), b) => match b { "a" => "C", "b" => "V", "x" => "B", "y" => "F", "back" => "Tab", "start" => "1", "move" => "WASD", _ => return None },
+        (Device::KeyHalf(_), b) => match b { "a" => ",", "b" => ".", "x" => "/", "y" => "L", "back" => "Backspace", "start" => "Enter", "move" => "Arrows", _ => return None },
         (Device::Keyboard, b) => match b { "a" => "Space", "b" => "Backspace", "x" => "R", "y" => "F", "lb" => "Q", "rb" => "E", "lt" => "RMB", "rt" => "LMB", "back" => "Tab", "start" => "Enter", "move" => "WASD", _ => return None },
     })
 }
@@ -709,12 +711,12 @@ mod tests {
     #[test]
     fn a_split_keyboard_is_two_halves() {
         let mut d = Devices::new(true);
-        for k in [KeyCode::KeyG, KeyCode::KeyW, KeyCode::ArrowLeft, KeyCode::Space, KeyCode::ShiftRight] { d.key(k, ElementState::Pressed, false); }
+        for k in [KeyCode::Comma, KeyCode::KeyW, KeyCode::ArrowLeft, KeyCode::Space] { d.key(k, ElementState::Pressed, false); }
         let whole = d.device_controls(0.016);
         assert_eq!(whole.len(), 1);
         assert!(whole[0].1.pressed.has(Buttons::KEYBOARD_JOIN) && whole[0].1.pressed.has(Buttons::SOUTH));
         split_keyboard(true);
-        d.key(KeyCode::Space, ElementState::Pressed, false);
+        d.key(KeyCode::KeyC, ElementState::Pressed, false);
         let halves = d.device_controls(0.016);
         split_keyboard(false);
         assert_eq!(halves.iter().map(|(d, _)| *d).collect::<Vec<_>>(), [Device::KeyHalf(0), Device::KeyHalf(1)]);
@@ -722,7 +724,7 @@ mod tests {
         assert_eq!(left.mv, [0.0, 1.0]);
         assert_eq!(right.mv, [-1.0, 0.0]);
         assert!(left.pressed.has(Buttons::SOUTH) && !right.pressed.has(Buttons::SOUTH));
-        assert!(left.held.has(Buttons::SOUTH) && right.held.has(Buttons::SOUTH), "right Shift is the right half's A");
+        assert!(left.held.has(Buttons::SOUTH) && right.held.has(Buttons::SOUTH), "comma is the right half's A");
         assert_eq!(Device::parse("keyboard-right"), Ok(Device::KeyHalf(1)));
     }
 

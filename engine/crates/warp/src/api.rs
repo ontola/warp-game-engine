@@ -1216,7 +1216,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             let i = player_arg(&c, &p)?;
             Ok(draw_button(&mut c, i, &button, x, y, size.unwrap_or(32.0).clamp(4.0, 400.0), alpha.unwrap_or(1.0).clamp(0.0, 1.0)))
         })),
-        // The key that presses `button` for player `p` ("Space", "R Shift",
+        // The key that presses `button` for player `p` ("Space", ",",
         // "WASD" for `move`), or nil on a pad.
         ("key", f!(core, move |_, (p, button): (Value, String)| {
             let c = lock(&core);

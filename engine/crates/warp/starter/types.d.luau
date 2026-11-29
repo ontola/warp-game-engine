@@ -221,7 +221,7 @@ declare hud: {
 	-- players on one keyboard). Top left at x, y; size in pixels high (default 32);
 	-- alpha 0..1. Returns its width. Call from draw (or menu).
 	button: (player: any, button: string, x: number, y: number, size: number?, alpha: number?) -> number,
-	-- The key that presses `button` for that player ("Space", "R Shift", "WASD"
+	-- The key that presses `button` for that player ("Space", ",", "WASD"
 	-- for "move"), or nil on a controller.
 	key: (player: any, button: string) -> string?,
 	-- A filled rectangle (default colour black at half alpha).

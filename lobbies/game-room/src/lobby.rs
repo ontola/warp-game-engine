@@ -930,8 +930,8 @@ impl Lobby {
             // No controller: the keyboard's join key, as a keycap. Enter
             // until someone plays on it, then G for a second player there.
             crate::live::JoinWith::Key(key) => {
-                let join = join_hint || key == "G" || self.key_activity > 0.0;
-                let label = if key == "G" { "Join player 2" } else { "Join" };
+                let join = join_hint || key == "JOIN2" || self.key_activity > 0.0;
+                let label = if key == "JOIN2" { "Join player 2" } else { "Join" };
                 self.set_prompt("join", &[(key, label, true)], true, join);
             }
             crate::live::JoinWith::Nobody => self.set_prompt("join", &[("A", "Join", true)], true, false),
