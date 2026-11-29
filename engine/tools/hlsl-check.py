@@ -14,6 +14,7 @@ naga-cli --version X --locked); dxc is Microsoft's DirectXShaderCompiler
 """
 import argparse
 import json
+import time
 import re
 import subprocess
 import sys
@@ -37,6 +38,9 @@ def main():
         sys.exit(f'{args.dir}: no .wgsl files')
     sm = args.shader_model.replace('_', '')
     results = []
+    # How long DXC takes per entry point: Firefox on Windows compiles one
+    # pipeline at a time with it, so the slowest ones hold the room back.
+    timings = []
     with tempfile.TemporaryDirectory() as tmp:
         for wgsl in files:
             source = wgsl.read_text()
@@ -57,19 +61,23 @@ def main():
                 found = re.search(r'^[A-Za-z_][\w<>]*\s+(' + re.escape(name) + r'_*)\s*\(', text, re.M)
                 name = found.group(1) if found else name
                 # The arguments wgpu-hal's DX12 backend gives DXC (dx12/shader_compilation.rs): HLSL 2018, strict.
+                started = time.monotonic()
                 out = subprocess.run([args.dxc, '-T', f'{PROFILE[stage]}_{args.shader_model}', '-E', name, '-HV', '2018', '-no-warnings', '-Ges',
                                       str(hlsl), '-Fo', str(Path(tmp) / 'out.dxil')],
                                      capture_output=True, text=True)
+                timings.append((round((time.monotonic() - started) * 1000), f'{wgsl.stem} {name}'))
                 if out.returncode != 0:
                     failures.append(f'{stage} {name}: ' + (out.stderr or out.stdout).strip()[-1200:])
             results.append({'name': wgsl.name, 'ok': not failures, 'stage': 'dxc', 'entries': len(entries), 'detail': '\n'.join(failures)})
     for r in results:
         if not r['ok']:
             print(f"FAIL {r['name']} ({r['stage']}):\n{r['detail']}\n")
+    timings.sort(reverse=True)
+    print('slowest DXC compiles (ms): ' + ', '.join(f'{name} {ms}' for ms, name in timings[:12]))
     bad = [r for r in results if not r['ok']]
     print(f'{len(results) - len(bad)} of {len(results)} WGSL modules compile through naga HLSL and DXC (SM {args.shader_model})')
     if args.report:
-        args.report.write_text(json.dumps(results, indent=1))
+        args.report.write_text(json.dumps({'modules': results, 'dxc_ms': [{'entry': n, 'ms': ms} for ms, n in timings]}, indent=1))
     sys.exit(1 if bad else 0)
 
 
