@@ -31,6 +31,7 @@ impl Config {
     /// `lobby_id`), GAMENIGHT_TOKEN and GAMENIGHT_LINKS_URL (default
     /// http://127.0.0.1:7913). A lobby always connects: the host starts it.
     pub fn from_env(lobby_id: &str) -> Self {
+        if std::env::var("GAMENIGHT").as_deref() == Ok("1") { crate::exit_with_host(); }
         let addr = std::env::var("GAMENIGHT_ADDR").ok().filter(|a| !a.is_empty()).unwrap_or_else(|| "127.0.0.1:7912".into());
         let url = if addr.contains("://") { addr } else { format!("ws://{addr}") };
         let links = std::env::var("GAMENIGHT_LINKS_URL").ok().filter(|l| !l.is_empty()).unwrap_or_else(|| "http://127.0.0.1:7913".into());
