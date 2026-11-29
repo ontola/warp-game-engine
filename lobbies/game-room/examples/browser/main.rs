@@ -63,6 +63,9 @@ pub(crate) mod page {
         /// People on the other couches of this online room (online.rs),
         /// shown in the room after this page's own players.
         pub(crate) others: Vec<Value>,
+        /// Where this page starts in the demo faces and skins: random, so two
+        /// browsers (two couches in one online room) don't share a face.
+        look_offset: usize,
         /// Each player's look before a phone profile replaced it.
         pub(crate) own_looks: Vec<Value>,
         /// The room, while a game has the screen.
@@ -575,8 +578,8 @@ pub(crate) mod page {
         look["id"] = json!(id);
         look["name"] = json!(format!("Player {}", i + 1));
         look["color"] = json!(PLAYER_COLORS[i % PLAYER_COLORS.len()]);
-        look["skin_color"] = json!(SKINS[i % SKINS.len()]);
-        look["avatar"] = json!(game_room::face::demo(i));
+        look["skin_color"] = json!(SKINS[(i + h.look_offset) % SKINS.len()]);
+        look["avatar"] = json!(game_room::face::demo(i + h.look_offset));
         look["couch"] = json!(i);
         h.own_looks.push(look.clone());
         if let Some(list) = h.party["players"].as_array_mut() { list.push(look); }
@@ -1460,6 +1463,15 @@ pub(crate) mod page {
         if let Some(list) = party["players"].as_array_mut() {
             for (i, p) in list.iter_mut().enumerate() { p["name"] = json!(format!("Player {}", i + 1)); }
         }
+        // A face and skin of its own per page (Joep, 29 November 2026: host
+        // and joiner both had the same "random" face).
+        let look_offset = (getrandom::u64().unwrap_or(0) % 60) as usize;
+        if let Some(list) = party["players"].as_array_mut() {
+            for (i, p) in list.iter_mut().enumerate() {
+                p["avatar"] = json!(game_room::face::demo(i + look_offset));
+                p["skin_color"] = json!(SKINS[(i + look_offset) % SKINS.len()]);
+            }
+        }
         let own_looks = party["players"].as_array().cloned().unwrap_or_default();
         lobby.set_party(party.clone());
         // Nobody at the doors until the cloud room reports someone.
@@ -1467,7 +1479,7 @@ pub(crate) mod page {
         lobby.set_links(links.clone());
         with(|h| {
             h.party = party; h.players = players; h.base = players; h.bound = vec![None; players];
-            h.phone = vec![false; players]; h.next_id = players; h.links = links; h.own_looks = own_looks;
+            h.phone = vec![false; players]; h.next_id = players; h.links = links; h.own_looks = own_looks; h.look_offset = look_offset;
             // A direct game load can finish before the room's first device tick.
             warp::web::set_seats(seats(h));
             app::web::set_players(players_named(h));
