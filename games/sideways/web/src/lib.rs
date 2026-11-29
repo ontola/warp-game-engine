@@ -17,6 +17,9 @@ mod chase_camera;
 mod exhaust_fx;
 #[path = "../../app/src/race_hud.rs"]
 mod hud;
+#[path = "../../app/src/driving_controls.rs"]
+mod driving_controls;
+mod controls;
 mod scene;
 mod sound;
 #[path = "../../app/src/wheel_effects.rs"]
@@ -244,6 +247,25 @@ impl Game for RallyGame {
     fn local_players(&self) -> usize {
         self.driving.seats
     }
+    fn takes_joins(&self) -> bool {
+        self.driving.race.players.get(self.driving.seats).is_some_and(|p| p.rival)
+    }
+
+    fn player_joins(&mut self, name: Option<&str>, _color: Option<[f32; 3]>) -> bool {
+        if !self.takes_joins() {
+            return false;
+        }
+        // The solo rival already has a body, render pose and audio voice.
+        let driving = &mut self.driving;
+        let player = &mut driving.race.players[driving.seats];
+        player.rival = false;
+        player.name = name.unwrap_or("Player 2").to_owned();
+        driving.seats += 1;
+        driving.race.settings.bots = driving.seats;
+        driving.race.settings.rivals -= 1;
+        true
+    }
+
     fn split(&self) -> SplitLayout {
         SplitLayout::SideBySide
     }
@@ -298,7 +320,7 @@ impl Game for RallyGame {
         let race = &self.driving.race;
         let cars: Vec<_> = race.players.iter().enumerate().map(|(i,p)| json!({
             "pos": p.car.pose(&race.phys).translation.to_array(), "speed": p.car.linvel(&race.phys).length() * 3.6,
-            "gear":p.car.gear, "along":p.along,"model":GRID[i%GRID.len()],"rival":p.rival,
+            "steer":p.car.steer_input, "gear":p.car.gear, "along":p.along,"model":GRID[i%GRID.len()],"rival":p.rival,
             "finished":p.finished,"penalty":p.penalty
         })).collect();
         Some(json!({"game":"sideways","tick":race.frame,"phase":race.phase,"clock":race.clock,"round":race.round,
@@ -347,19 +369,15 @@ impl Game for RallyGame {
             .map(|r| r.map(|v| v as u32))
             .collect();
         let mut hud = hud::build(&d.race, &order, &rects, &self.names, false, frame.size);
-        if let Some((_, menu)) = &self.menu {
-            let rows = ["Resume", "New stage", "Back to lobby"];
-            let count = if app::host_takes_back() { 3 } else { 2 };
-            let size = frame.size.map(|v| v as f32);
-            app::ui::list(
-                &mut hud,
-                u64::MAX - 22,
-                [0.0, 0.0, size[0], size[1]],
-                "Sideways",
-                &rows[..count],
-                menu.focus,
-                &app::ui::Style::for_height(size[1]),
-            );
+        if let Some((seat, menu)) = &self.menu {
+            let devices: Vec<_> = (0..d.seats).map(app::seat_device).collect();
+            controls::menu(&mut hud, *seat, menu.focus, &devices, app::host_takes_back());
+        } else if d.race.phase == "countdown" {
+            for (&seat, &rect) in order.iter().zip(&rects) {
+                let device = app::seat_device(seat);
+                let can_join = controls::can_join(d.seats, device);
+                controls::grid_hint(&mut hud, rect, seat, device, can_join);
+            }
         }
         if let Some(sound) = &mut self.sound {
             sound.update(&d.race, &cameras, frame.dt, self.menu.is_some());

@@ -258,10 +258,15 @@ pub(crate) mod page {
             }
             // G while one player has the whole keyboard: a second one joins
             // on it, and the keyboard splits in two halves.
-            if *dev == Device::Keyboard && c.pressed.has(Buttons::KEYBOARD_JOIN) && h.bound.contains(&Some(Device::Keyboard)) { share_keyboard(h); continue; }
-            // A solo game link already reserved one player. Their first movement,
-            // action or captured mouse look can claim that seat in this tick.
             let solo_seat = h.on_screen.is_some() && h.bound.as_slice() == [None] && !h.phone[0];
+            if *dev == Device::Keyboard && c.pressed.has(Buttons::KEYBOARD_JOIN) {
+                // On a fresh solo link, G can claim the reserved seat and join
+                // the other half in one press when the game supports sharing.
+                if solo_seat && h.on_screen.as_ref().is_some_and(|g| shared_keyboard(&h.party, g) >= 2) {
+                    seat_device(h, Device::Keyboard);
+                }
+                if h.bound.contains(&Some(Device::Keyboard)) { share_keyboard(h); continue; }
+            }
             if *dev == Device::Keyboard && key_action {
                 if !solo_seat && !c.pressed.has(Buttons::START) && !h.bound.contains(&Some(Device::Keyboard)) {
                     if h.on_screen.is_some() { join_hint(true, None) } else { key_hint() }

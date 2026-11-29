@@ -292,9 +292,10 @@ host builds the next playlist game in a Web Worker (`worker_game.rs`,
 paused or loading), a worker gets the page's compiled wasm module and an
 `OffscreenCanvas` over the room's canvas, with its own GPU device. It loads
 the game and draws its first frame unseen, then waits. Play hands the
-room's shell a `WorkerGame`: it forwards each player's controls (so seats,
-Back chords and pausing work as for any game) and draws nothing; the
-worker's canvas shows while controls come and the game waits once they
+room's shell a `WorkerGame`. The page forwards controls, joins and player
+names to the worker. The worker reports its current seat count and whether
+a new player can join, so mid-race joins use the same input routing as on
+the page. The worker's canvas shows while controls come and the game waits once they
 stop. Its sound renders in the worker 60 ms ahead and goes over a
 `MessageChannel` straight to an AudioWorklet node (`audio::device` in a
 worker). Measured on an M5 Pro in Chrome: "ready 62 ms after Play".

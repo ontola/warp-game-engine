@@ -54,6 +54,23 @@ pub fn worker_controls(json: &str) {
     app::web_offscreen::set_controls(players);
 }
 
+/// Party changes are infrequent, and are delivered in page order before
+/// the worker processes its next input tick.
+#[wasm_bindgen]
+pub fn worker_party(message: &str) {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum Change {
+        Join(String, Option<[f32; 3]>),
+        Names(Vec<(String, Option<[f32; 3]>)>),
+    }
+    match serde_json::from_str(message) {
+        Ok(Change::Join(name, color)) => app::web::player_joins(&name, color),
+        Ok(Change::Names(players)) => app::web::set_players(players),
+        Err(e) => app::web::log(&format!("worker party: {e}")),
+    }
+}
+
 /// The page resized the worker's canvas.
 #[wasm_bindgen]
 pub fn worker_resize(width: u32, height: u32) { app::web_offscreen::resize([width, height]); }
@@ -70,6 +87,12 @@ extern "C" {
     fn game_capture(id: u32) -> i32;
     #[wasm_bindgen(js_name = takeExit)]
     fn take_exit(id: u32) -> String;
+    #[wasm_bindgen(js_name = gamePlayers)]
+    fn game_players(id: u32) -> u32;
+    #[wasm_bindgen(js_name = gameTakesJoins)]
+    fn game_takes_joins(id: u32) -> bool;
+    #[wasm_bindgen(js_name = gameParty)]
+    fn game_party(id: u32, message: &str);
     #[wasm_bindgen(js_name = gameControls)]
     fn game_controls(id: u32, json: &str);
     #[wasm_bindgen(js_name = disposeGame)]
@@ -208,15 +231,24 @@ pub(crate) fn take(folder: &str, players: usize, title: &str) -> Option<(app::Co
         return None;
     }
     let cfg = app::Config { title: title.to_string(), keyboard: true, pointer: false, ..Default::default() };
-    Some((cfg, Box::new(WorkerGame { id: warm.id, players, back: false, quit: false })))
+    Some((cfg, Box::new(WorkerGame { id: warm.id, back: false, quit: false })))
 }
 
 /// The game in a worker, as the room's shell sees it: it hands over the
 /// players' controls and draws nothing (the worker's canvas is over it).
-struct WorkerGame { id: u32, players: usize, back: bool, quit: bool }
+struct WorkerGame { id: u32, back: bool, quit: bool }
 
 impl Game for WorkerGame {
-    fn local_players(&self) -> usize { self.players }
+    fn local_players(&self) -> usize { game_players(self.id) as usize }
+    fn takes_joins(&self) -> bool { game_takes_joins(self.id) }
+    fn player_joins(&mut self, name: Option<&str>, color: Option<[f32; 3]>) -> bool {
+        if !self.takes_joins() { return false; }
+        game_party(self.id, &json!({"join": [name.unwrap_or_default(), color]}).to_string());
+        true
+    }
+    fn players_named(&mut self, players: &[(String, Option<[f32; 3]>)]) {
+        game_party(self.id, &json!({"names": players}).to_string());
+    }
     fn tick(&mut self, controls: &[Controls]) {
         let list: Vec<Value> = controls.iter().enumerate().map(|(i,c)| json!({
             "mv": c.mv, "look": c.look, "aim": c.aim, "triggers": c.triggers, "held": c.held.0, "pressed": c.pressed.0,

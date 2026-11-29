@@ -33,6 +33,7 @@ struct Args {
     gpu_profile: Option<String>, gpu_warmup: usize, frame_profile:Option<String>,
     seed: u64, km: f64, views: usize, size: (u32, u32), weather: String,
     feedback: bool,
+    shared_keyboard: bool,
     smoke_next_stage: bool,
     smoke_frames: u64, smoke_ticks: u64, capture: Option<String>, state_out: Option<String>, trace: Option<String>, fullscreen: bool,
     hud: bool, hud_profile: Option<String>, hud_warmup: usize,
@@ -232,8 +233,10 @@ fn args(args: &[String]) -> Result<Args, String> {
     let parse = |key: &str, default: &str| opt(key, default).parse::<u64>().map_err(|_| format!("invalid {key}"));
     let size: Vec<u32> = opt("--size", "1280x720").split('x').map(str::parse).collect::<Result<_, _>>().map_err(|_| "size must be WIDTHxHEIGHT")?;
     if size.len() != 2 || size[0] < 64 || size[1] < 64 || size[0] > 7680 || size[1] > 4320 { return Err("size outside 64x64..7680x4320".into()); }
-    let views = parse("--views", "1")? as usize;
+    let shared_keyboard = args.iter().any(|a| a == "--shared-keyboard");
+    let views = parse("--views", if shared_keyboard { "2" } else { "1" })? as usize;
     if !(1..=4).contains(&views) { return Err("views must be 1..=4".into()); }
+    if shared_keyboard && views < 2 { return Err("--shared-keyboard requires at least two views".into()); }
     let km=opt("--km","3").parse::<f64>().map_err(|_|"invalid km")?;
     if !km.is_finite() || !(2.0..=8.0).contains(&km){return Err("km must be finite and in 2..=8".into());}
     let value = |key| args.iter().position(|a| a == key).and_then(|i| args.get(i + 1)).cloned();
@@ -259,7 +262,7 @@ fn args(args: &[String]) -> Result<Args, String> {
     let biome=value("--biome").or_else(||std::env::var("SIDEWAYS_BIOME").ok());
     let land=match biome.as_ref() {Some(b)=>Some(crate::biome_land::land(&b)?),None=>None};
     let hud=match opt("--hud","on").as_str(){"on"=>true,"off"=>false,_=>return Err("hud must be on or off".into())};
-    Ok(Args { feedback, biome, land, upscale:crate::upscale::parse(args)?,nature:crate::nature::Nature::parse(args)?,gpu_profile,gpu_warmup,frame_profile,seed: parse("--seed", "1")?, km, views, size: (size[0], size[1]), weather: opt("--weather", "clear"), smoke_next_stage, smoke_frames, smoke_ticks: parse("--smoke-ticks", "0")?, capture: value("--capture"), state_out: value("--state-out"), trace: value("--state-trace"), fullscreen: app::startup::fullscreen(args), hud,hud_profile,hud_warmup,autoplay:args.iter().any(|a|a=="--autoplay"),
+    Ok(Args { feedback, shared_keyboard, biome, land, upscale:crate::upscale::parse(args)?,nature:crate::nature::Nature::parse(args)?,gpu_profile,gpu_warmup,frame_profile,seed: parse("--seed", "1")?, km, views, size: (size[0], size[1]), weather: opt("--weather", "clear"), smoke_next_stage, smoke_frames, smoke_ticks: parse("--smoke-ticks", "0")?, capture: value("--capture"), state_out: value("--state-out"), trace: value("--state-trace"), fullscreen: app::startup::fullscreen(args), hud,hud_profile,hud_warmup,autoplay:args.iter().any(|a|a=="--autoplay"),
         debug_ui:args.iter().any(|a|a=="--debug-ui"),debug_ui_script:value("--debug-ui-script"),
         start_paused:args.iter().any(|a|a=="--start-paused"),
         // Hidden smoke runs stay silent unless asked.
@@ -1262,6 +1265,10 @@ impl App {
             }
         }
         self.input.poll();
+        if self.input.take_key(KeyCode::KeyG) && self.host.is_none() && self.scenario.is_none()
+            && self.args.views >= 2 && !self.debug.ui.open {
+            self.input.shared_keyboard = true;
+        }
         let mut inputs: Vec<SeatInput> = (0..self.args.views).map(|i|self.input.seat(i, self.focused)).collect();
         // The host's controllers drive the pause menu too (D-pad or stick, A).
         let mut remote_menu=([0i8,0i8],false);
@@ -1392,7 +1399,7 @@ impl App {
         let mut draw_list=if self.paused {
             let settings=self.sky_controls.desired();
             Some(crate::hud::live_pause_menu([size.width,size.height],self.pause_menu.selected,
-                settings.time_label(),settings.atmosphere.label(),self.sky_controls.status(),self.host.is_some()))
+                settings.time_label(),settings.atmosphere.label(),self.sky_controls.status(),self.host.is_some(),self.input.shared_keyboard))
         } else if self.args.hud {
             Some(crate::hud::build(&self.race,&self.view_order,&render::split_rects(self.args.views,size.width,size.height).into_iter().map(|(x,y,w,h)|[x,y,w,h]).collect::<Vec<_>>(),
                 &self.race.players.iter().map(|p|p.name.clone()).collect::<Vec<_>>(),self.paused,[size.width,size.height]))
@@ -2044,7 +2051,8 @@ pub fn run(raw:&[String])->i32{
     let mut wheel_effects=crate::wheel_effects::WheelEffects::new(a.seed);wheel_effects.step(&race);
     let start_paused=a.start_paused;
     let built_for=stage_key(&race);
-    let mut app=App{built_for,debug,hidden_editor:None,stats:app::stats::Stats::from_env(),hidden_stats:None,dev_bar:Default::default(),stats_frame_at:None,shift_down:false,alt_down:false,upscale_error:None,gpu_profile,frame_profile,scenario,startup_timing,requested_output_size:[a.size.0,a.size.1],args:a,race,built,light,exhaust,wheel_effects,sky_metadata,sky_controls,pause_menu:Default::default(),input:Input::new(),window:None,graphics:None,startup:None,last_startup:serde_json::Value::Null,focused:true,paused:start_paused,last_frame:now,started:now,last_title:now,last_trace:now,accumulator:0.0,ambient_clock,rendered:0,presented:0,initial_positions:poses.iter().map(|p|p.pos.to_array()).collect(),controls:vec![],yaw:[0.0;4],far:[false;4],orbit_active:[false;4],camera_rest,error:None,exit_reason:String::new(),host,seats,view_order,pending_settings:settings.clone(),active_settings:settings,input_edges:[(0,false);4],look:[[0.0;2];4],finished_round:0,resume_fullscreen,manners:Default::default(),hud_stats:serde_json::Value::Null,hud_samples:vec![],recorder:Default::default(),point_picker:None,feedback_writer:None,feedback_requested_at:None,cursor:None,screenshot_pending:false,screenshot_toast:None,live_edit:crate::car_look::LiveEdit::new(looks),sound:None,sound_failed:false,loading:None,tree_baseline,tree_loading:None,tree_loading_settings:tree_settings,last_tree_load:serde_json::Value::Null,last_stage_load:serde_json::Value::Null,loading_error:None,cached_picture:None,outputs:[None,None],deferred_host:vec![],ready_due:None,warm_frames:0,smoke_stage_requested:false,quality:None};
+    let input = Input::new(a.shared_keyboard && host.is_none());
+    let mut app=App{built_for,debug,hidden_editor:None,stats:app::stats::Stats::from_env(),hidden_stats:None,dev_bar:Default::default(),stats_frame_at:None,shift_down:false,alt_down:false,upscale_error:None,gpu_profile,frame_profile,scenario,startup_timing,requested_output_size:[a.size.0,a.size.1],args:a,race,built,light,exhaust,wheel_effects,sky_metadata,sky_controls,pause_menu:Default::default(),input,window:None,graphics:None,startup:None,last_startup:serde_json::Value::Null,focused:true,paused:start_paused,last_frame:now,started:now,last_title:now,last_trace:now,accumulator:0.0,ambient_clock,rendered:0,presented:0,initial_positions:poses.iter().map(|p|p.pos.to_array()).collect(),controls:vec![],yaw:[0.0;4],far:[false;4],orbit_active:[false;4],camera_rest,error:None,exit_reason:String::new(),host,seats,view_order,pending_settings:settings.clone(),active_settings:settings,input_edges:[(0,false);4],look:[[0.0;2];4],finished_round:0,resume_fullscreen,manners:Default::default(),hud_stats:serde_json::Value::Null,hud_samples:vec![],recorder:Default::default(),point_picker:None,feedback_writer:None,feedback_requested_at:None,cursor:None,screenshot_pending:false,screenshot_toast:None,live_edit:crate::car_look::LiveEdit::new(looks),sound:None,sound_failed:false,loading:None,tree_baseline,tree_loading:None,tree_loading_settings:tree_settings,last_tree_load:serde_json::Value::Null,last_stage_load:serde_json::Value::Null,loading_error:None,cached_picture:None,outputs:[None,None],deferred_host:vec![],ready_due:None,warm_frames:0,smoke_stage_requested:false,quality:None};
     app.startup_timing.mark("host_input_application_setup");
     let events=match EventLoop::new(){Ok(e)=>e,Err(e)=>{eprintln!("play event loop: {e}");return 1;}};
     app.startup_timing.mark("event_loop_creation");
@@ -2079,6 +2087,16 @@ mod local_light_tests {
 mod frame_profile_args_tests {
     use super::*;
     fn parse(values:&[&str])->Result<Args,String>{args(&values.iter().map(|v|(*v).to_owned()).collect::<Vec<_>>())}
+    #[test]
+    fn shared_keyboard_defaults_to_two_views_and_still_allows_more_players() {
+        assert_eq!(parse(&[]).unwrap().views, 1);
+        let shared = parse(&["--shared-keyboard"]).unwrap();
+        assert!(shared.shared_keyboard);
+        assert_eq!(shared.views, 2);
+        assert!(parse(&["--shared-keyboard", "--views", "1"]).is_err());
+        assert_eq!(parse(&["--views", "4", "--shared-keyboard"]).unwrap().views, 4);
+        assert!(!parse(&["--views", "2"]).unwrap().shared_keyboard);
+    }
     #[test] fn frame_profile_requires_a_path_and_an_actual_frame_loop() {
         assert!(parse(&["--frame-profile"]).is_err());
         assert!(parse(&["--frame-profile","--autoplay"]).is_err());

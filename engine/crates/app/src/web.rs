@@ -832,6 +832,22 @@ pub fn set_players(players: Vec<(String, Option<[f32; 3]>)>) {
     });
 }
 
+/// Apply queued joins and profile changes before routing the next tick's input.
+pub(crate) fn sync_party(game: &mut dyn Game, named: &mut u64, title: &str) {
+    for (name, color) in JOINS.with(|j| std::mem::take(&mut *j.borrow_mut())) {
+        let joined = game.player_joins(Some(&name), color);
+        log(&format!("{title}: {name} {}", if joined { "joined the game" } else { "joins from the next game" }));
+    }
+    let profiles = NAMED.with(|n| {
+        let n = n.borrow();
+        (n.0 != *named).then(|| (n.0, n.1.clone()))
+    });
+    if let Some((version, players)) = profiles {
+        *named = version;
+        game.players_named(&players);
+    }
+}
+
 /// Whether the running game takes a player who joins now.
 pub fn game_takes_joins() -> bool { TAKES.with(|t| t.get()) }
 
@@ -1040,15 +1056,7 @@ impl Shell {
             }
             self.game.devices(&devices);
             let page = SEATS.with(|s| s.borrow_mut().as_mut().and_then(|f| f(&devices)));
-            for (name, color) in JOINS.with(|j| std::mem::take(&mut *j.borrow_mut())) {
-                let now = self.game.player_joins(Some(&name), color);
-                log(&format!("{}: {name} {}", self.cfg.title, if now { "joined the game" } else { "joins from the next game" }));
-            }
-            let named = NAMED.with(|n| { let n = n.borrow(); (n.0 != self.named).then(|| (n.0, n.1.clone())) });
-            if let Some((version, players)) = named {
-                self.named = version;
-                self.game.players_named(&players);
-            }
+            sync_party(&mut *self.game, &mut self.named, &self.cfg.title);
             let seats = self.game.seats().or(page);
             let controls = crate::input::route(&devices, seats.as_deref(), self.game.local_players());
             self.game.tick(&controls);

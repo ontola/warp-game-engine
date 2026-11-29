@@ -17,9 +17,23 @@ simulation, tyre effects, engine sounds, rally HUD and original car models.
 The browser preset uses one-kilometre stages, textured trees and a bounded
 number of grass tufts. A solo driver shares the stage with an AI rival.
 
-Use W/S for throttle and brake and A/D to steer. On a controller use the left
-stick, RT/LT for throttle and brake, A for the handbrake and X for recovery.
-Escape or Start opens the rally menu.
+To race on one keyboard, press Enter to join the Game Room and G to add the
+second driver. On a solo game link, pressing G lets the second driver take
+over the AI car on the current stage. Each half drives its own chase view.
+
+| Action | Left view | Right view |
+| --- | --- | --- |
+| Accelerate / brake | W / S | Up / Down |
+| Steer | A / D | Left / Right |
+| Handbrake | Space | Right Shift |
+| Recover to the road | Q | Period |
+| Change camera | E | Apostrophe |
+| Start menu | 1 | Enter |
+
+The controls appear on the starting grid and in the Start menu. Solo keyboard
+drivers use WASD or arrows, Space for the handbrake and R for recovery.
+On a controller use the left stick, RT/LT, A and X. Escape also opens the
+rally menu in the main browser canvas.
 
 For a local browser playtest run `python3 engine/tools/build-web.py --sideways --serve`
 from the repository root and open <http://localhost:8790/?game=sideways>.
@@ -32,11 +46,15 @@ Run from the repository root:
 
 ```powershell
 cargo run --release -p cli -- play --views 1 --size 3840x2160
+cargo run --release -p cli -- play --shared-keyboard
 games/sideways/tools/play-dev-windows.ps1 -Views 4 -Size 3840x2160 -Restart
 games/sideways/tools/play-dev-windows.ps1 -Restart
 games/sideways/tools/play-dev-windows.ps1 -BuildOnly
 cargo run --release -p cli -- sim --ticks 45000 --seed 1 --km 2
 ```
+
+For standalone play, `--shared-keyboard` starts with two views. In a race
+already opened with two or more views, press G to share the keyboard.
 
 The launcher builds while an owned playtest runs, then restarts it after a
 successful build. Logs and executable manifests live in this game's

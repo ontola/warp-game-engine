@@ -23,6 +23,8 @@ self.onmessage = async ({data}) => {
     }
   } else if (!api) {
     early.push(data);
+  } else if (data.party) {
+    api.worker_party(data.party);
   } else if (data.controls) {
     api.worker_controls(JSON.stringify(data.controls));
   } else if (data.resize) {

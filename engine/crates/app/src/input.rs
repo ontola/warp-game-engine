@@ -147,6 +147,17 @@ fn half_stick(half: u8) -> [KeyCode; 4] {
     if half == 0 { [KeyD, KeyA, KeyW, KeyS] } else { [ArrowRight, ArrowLeft, ArrowUp, ArrowDown] }
 }
 
+/// Held buttons and stick of one shared keyboard half, including diagonal normalization.
+pub fn keyboard_half_state(half: u8, keys: &HashSet<KeyCode>) -> ([f32; 2], Buttons) {
+    let [right, left, up, down] = half_stick(half);
+    let key = |code| f32::from(u8::from(keys.contains(&code)));
+    let mut mv = [key(right) - key(left), key(up) - key(down)];
+    let length = (mv[0] * mv[0] + mv[1] * mv[1]).sqrt();
+    if length > 1.0 { mv = [mv[0] / length, mv[1] / length]; }
+    let held = keys.iter().fold(0, |bits, &code| bits | half_button(half, code));
+    (mv, Buttons(held))
+}
+
 static SPLIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Two players share the keyboard (the host sets it when a second one
@@ -501,14 +512,9 @@ impl Devices {
             k.pressed = 0;
             k.look = [0.0; 2];
             for half in 0..2u8 {
-                let key = |c| k.keys.contains(&c) as i32 as f32;
-                let [r, l, u, d] = half_stick(half);
-                let mut mv = [key(r) - key(l), key(u) - key(d)];
-                let len = (mv[0] * mv[0] + mv[1] * mv[1]).sqrt();
-                if len > 1.0 { mv = [mv[0] / len, mv[1] / len]; }
-                let held = k.keys.iter().fold(0, |a, &c| a | half_button(half, c));
+                let (mv, held) = keyboard_half_state(half, &k.keys);
                 let pressed = std::mem::take(&mut k.half_pressed[half as usize]);
-                devices.push((Device::KeyHalf(half), Controls { mv, held: Buttons(held), pressed: Buttons(pressed), ..Default::default() }));
+                devices.push((Device::KeyHalf(half), Controls { mv, held, pressed: Buttons(pressed), ..Default::default() }));
             }
         } else if self.keyboard_enabled {
             self.kb.half_pressed = [0; 2];

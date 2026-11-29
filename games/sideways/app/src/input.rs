@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use winit::keyboard::KeyCode;
 
 pub struct Input {
+    pub shared_keyboard: bool,
     pads: Option<Gilrs>,
     slots: [Option<GamepadId>; 4],
     keys: HashSet<KeyCode>,
@@ -35,12 +36,12 @@ impl Input {
         if cfg!(windows) { "gilrs-xinput" } else { "gilrs-platform-default" }
     }
 
-    pub fn new() -> Self {
+    pub fn new(shared_keyboard: bool) -> Self {
         let pads = match Gilrs::new() {
             Ok(pads) => Some(pads),
             Err(e) => { eprintln!("controllers unavailable, keyboard remains active: {e}"); None }
         };
-        let mut input = Self { pads, slots: [None; 4], keys: HashSet::new(), previous: [Buttons::default(); 4], key_edges: HashSet::new(), native_active_samples: 0 };
+        let mut input = Self { shared_keyboard, pads, slots: [None; 4], keys: HashSet::new(), previous: [Buttons::default(); 4], key_edges: HashSet::new(), native_active_samples: 0 };
         input.poll();
         println!("native controllers ({}): {}", Self::backend(), input.controllers());
         input
@@ -54,7 +55,7 @@ impl Input {
             println!("controller {}: {} connected={} mapping={:?}", usize::from(id), pad.name(), pad.is_connected(), pad.mapping_source());
             count += 1;
         }
-        println!("controllers: {count}; backend={}; keyboard available for player 1", Self::backend());
+        println!("controllers: {count}; backend={}; keyboard available for player 1 (two players with --shared-keyboard)", Self::backend());
         Ok(count)
     }
 
@@ -62,7 +63,7 @@ impl Input {
     /// creates no window, GPU, keyboard events or synthetic controller input.
     pub fn probe(seconds: u64, state_out: Option<&str>) -> Result<(), String> {
         if !(1..=60).contains(&seconds) { return Err("probe duration must be 1..=60 seconds".into()); }
-        let mut input=Self::new();
+        let mut input=Self::new(false);
         if input.pads.is_none() { return Err("native controller backend unavailable".into()); }
         let start=Instant::now();
         let mut last_report=Instant::now();
@@ -117,7 +118,7 @@ impl Input {
         let held=|a,b|self.keys.contains(&a)||self.keys.contains(&b);
         let mut axis=[i8::from(held(KeyCode::ArrowRight,KeyCode::KeyD))-i8::from(held(KeyCode::ArrowLeft,KeyCode::KeyA)),
             i8::from(held(KeyCode::ArrowDown,KeyCode::KeyS))-i8::from(held(KeyCode::ArrowUp,KeyCode::KeyW))];
-        let mut confirm=held(KeyCode::Enter,KeyCode::Space);
+        let mut confirm=if self.shared_keyboard { held(KeyCode::ShiftRight,KeyCode::Space) } else { held(KeyCode::Enter,KeyCode::Space) };
         if let Some(pads)=&self.pads {for id in self.slots.iter().flatten() {
             let pad=pads.gamepad(*id);if !pad.is_connected(){continue;}
             let horizontal=i8::from(pad.is_pressed(Button::DPadRight)||pad.value(Axis::LeftStickX)>0.55)-i8::from(pad.is_pressed(Button::DPadLeft)||pad.value(Axis::LeftStickX)< -0.55);
@@ -147,7 +148,10 @@ impl Input {
         if seat >= 4 { return SeatInput::default(); }
         let mut out = SeatInput::default();
         let mut now = Buttons::default();
-        if let (Some(pads), Some(id)) = (&self.pads, self.slots[seat]) {
+        // In shared mode both keyboard seats are exclusive. Connected pads keep
+        // their order and drive any remaining seats starting with player three.
+        let pad_slot = seat.checked_sub(if self.shared_keyboard { 2 } else { 0 });
+        if let (Some(pads), Some(id)) = (&self.pads, pad_slot.and_then(|i| self.slots[i])) {
             let pad = pads.gamepad(id);
             if pad.is_connected() {
                 out.control.steer = deadzone(pad.value(Axis::LeftStickX)) as f64;
@@ -162,7 +166,23 @@ impl Input {
                 if focused && (out.control.throttle>0.05 || out.control.brake>0.05 || out.control.steer.abs()>0.05 || out.control.handbrake>0.0 || out.look.iter().any(|x|x.abs()>0.05) || now.recover || now.camera || now.pause || now.up || now.down) { self.native_active_samples += 1; }
             }
         }
-        if seat == 0 {
+        if self.shared_keyboard && seat < 2 {
+            let (motion, held) = app::input::keyboard_half_state(seat as u8, &self.keys);
+            out.control.steer = if motion[0] == 0.0 { 0.0 } else { f64::from(motion[0].signum()) };
+            out.control.throttle = f64::from(u8::from(motion[1] > 0.0));
+            out.control.brake = f64::from(u8::from(motion[1] < 0.0));
+            out.control.handbrake = f64::from(u8::from(held.has(app::Buttons::SOUTH)));
+            now.recover = held.has(app::Buttons::WEST);
+            now.camera = held.has(app::Buttons::NORTH);
+            now.pause = held.has(app::Buttons::START) || (seat == 0 && self.keys.contains(&KeyCode::Escape));
+            let (down, up) = if seat == 0 {
+                (KeyCode::KeyZ, KeyCode::KeyX)
+            } else {
+                (KeyCode::BracketLeft, KeyCode::BracketRight)
+            };
+            now.down = self.keys.contains(&down);
+            now.up = self.keys.contains(&up);
+        } else if seat == 0 {
             let held = |a, b| self.keys.contains(&a) || self.keys.contains(&b);
             out.control.throttle = out.control.throttle.max(if held(KeyCode::KeyW, KeyCode::ArrowUp) { 1.0 } else { 0.0 });
             out.control.brake = out.control.brake.max(if held(KeyCode::KeyS, KeyCode::ArrowDown) { 1.0 } else { 0.0 });
@@ -188,6 +208,33 @@ impl Input {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shared_keyboard_routes_two_drivers_and_releases_controls_on_focus_loss() {
+        use KeyCode::*;
+        let mut input = Input {
+            shared_keyboard: false, pads: None, slots: [None; 4], keys: HashSet::new(),
+            previous: [Buttons::default(); 4], key_edges: HashSet::new(), native_active_samples: 0,
+        };
+        for key in [ArrowLeft, ArrowUp] { input.key(key, true); }
+        assert_eq!(input.seat(0, true).control.throttle, 1.0);
+        assert_eq!(input.seat(1, true).control.throttle, 0.0);
+        input.shared_keyboard = true;
+        for key in [KeyS, KeyD, KeyQ, ShiftRight, Quote, KeyZ, BracketRight] { input.key(key, true); }
+        let left = input.seat(0, true);
+        let right = input.seat(1, true);
+        assert_eq!((left.control.brake, left.control.steer, left.control.throttle), (1.0, 1.0, 0.0));
+        assert_eq!((right.control.brake, right.control.steer, right.control.throttle), (0.0, -1.0, 1.0));
+        assert_eq!((left.control.handbrake, right.control.handbrake), (0.0, 1.0));
+        assert!(left.control.recover && !left.camera_pressed && !right.control.recover && right.camera_pressed);
+        assert_eq!((left.control.shift, right.control.shift), (-1, 1));
+        assert!(!input.seat(0, true).control.recover);
+        assert!(!input.seat(1, true).camera_pressed);
+        assert_eq!(input.seat(2, true).control.throttle, 0.0);
+        input.clear_keys();
+        assert_eq!(input.seat(0, true).control.brake, 0.0);
+        assert_eq!(input.seat(1, true).control.throttle, 0.0);
+    }
+
     #[test]
     fn stick_deadzone_never_returns_nonfinite_or_out_of_range() {
         for input in [f32::NAN, f32::INFINITY, -2.0, -1.0, -0.14, 0.0, 0.14, 1.0, 2.0] {

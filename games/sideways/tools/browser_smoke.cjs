@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Drive the real Sideways builtin from the Game Room shelf.
 // xvfb-run -a node games/sideways/tools/browser_smoke.cjs build/web --report result.json --shots DIR
+// --shared-keyboard-only covers both joining in the room and joining a solo race by its direct link.
 // A full Game Room URL is also accepted. Windows: add --gpu hardware for a local GPU.
 'use strict';
 const assert = require('node:assert/strict');
@@ -117,7 +118,7 @@ async function snapshot(page) {
       context
         .evaluate(async () => {
           let module = globalThis.warp;
-          if (!module && typeof WorkerGlobalScope !== 'undefined' && globalThis.warpVersion) {
+          if (!module && typeof WorkerGlobalScope !== 'undefined' && typeof globalThis.warpVersion === 'string') {
             const url = new URL('./pkg/browser.js', location.href);
             url.searchParams.set('v', globalThis.warpVersion);
             module = await import(url.href);
@@ -180,19 +181,22 @@ async function measurePicture(page, seats, label) {
   return regions;
 }
 
-async function scenario(browser, root, seats, direct = false) {
-  const label = direct ? 'direct' : seats === 1 ? 'solo' : 'splitscreen';
+async function scenario(browser, root, label) {
+  const shared = label === 'room-keyboard' || label === 'direct-keyboard';
+  const direct = label === 'direct' || label === 'direct-keyboard';
+  const pads = label === 'splitscreen';
+  const seats = shared || pads ? 2 : 1;
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
   const faults = [],
     logs = [];
   let step = 'room';
-  await page.addInitScript(devices, seats === 2 ? 2 : 0);
+  await page.addInitScript(devices, pads ? 2 : 0);
   const fatal =
     /panicked|first (uncaptured )?GPU error|GPU error:|GPU setup failed|could not start|WebGPU could not start|device lost|frame error|wasm trap|out of memory|unreachable executed/i;
   page.on('console', (message) => {
     const line = message.text();
     logs.push(line);
-    if (/^(GPU:|Sideways stage:|Sideways: renderer |pad\d+ (?:plays as |takes over ))|first frame completed/.test(line)) {
+    if (/^(GPU:|Sideways stage:|Sideways: renderer |(?:pad\d+|keyboard(?:-left|-right)?) (?:plays as |takes over ))|first frame completed/.test(line)) {
       console.log(line);
       (report.renderLog ??= []).push({ scenario: label, line });
     }
@@ -229,11 +233,25 @@ async function scenario(browser, root, seats, direct = false) {
   async function button(index, code, value) {
     await page.evaluate(([index, code, value]) => window.qaPads.set(index, code, value), [index, code, value]);
   }
+  async function pedal(index, control, down) {
+    if (pads) return button(index, control === 'throttle' ? 7 : 0, Number(down));
+    const keys = control === 'throttle' ? ['KeyW', 'ArrowUp'] : ['Space', 'ShiftRight'];
+    if (down) await page.keyboard.down(keys[index]);
+    else await page.keyboard.up(keys[index]);
+  }
+
+  async function shareKeyboard() {
+    await page.keyboard.press('KeyG');
+    await until('G splits one physical keyboard', () =>
+      page.evaluate(() => document.documentElement.hasAttribute('data-kb-split'))
+    );
+  }
+
   try {
     const url = new URL(root);
     if (!args.includes('--cloud')) url.searchParams.set('cloud', 'off');
-    if (direct)
-      url.searchParams.delete('players'); // The ordinary game link seats its first driver.
+    if (direct || shared)
+      url.searchParams.delete('players'); // Let the host seat the keyboard players through real input.
     else url.searchParams.set('players', String(seats));
     if (renderHeight !== 'auto') url.searchParams.set('render', renderHeight);
     else url.searchParams.delete('render');
@@ -252,7 +270,17 @@ async function scenario(browser, root, seats, direct = false) {
     );
     if (!direct)
       await until('first Game Room GPU frame', () => logs.some((l) => /first frame completed in \d+ ms/.test(l)));
-    if (seats === 2) {
+    if (shared) assert.equal(game.shared_keyboard, 2, 'Sideways shelf entry must allow a shared keyboard');
+    if (shared && !direct) {
+      await page.locator('#warp').focus();
+      const polls = await page.evaluate(() => window.qaPads.polls);
+      await page.keyboard.down('Enter');
+      await until('Game Room samples Enter', () => page.evaluate((p) => window.qaPads.polls >= p + 2, polls));
+      await page.keyboard.up('Enter');
+      await until('first keyboard driver joins the room', () => logs.some((l) => l.startsWith('keyboard plays as ')));
+      await shareKeyboard();
+    }
+    if (pads) {
       for (const index of [0, 1]) {
         const previousPolls = await page.evaluate(() => window.qaPads.polls);
         await button(index, 0, 1);
@@ -307,6 +335,32 @@ async function scenario(browser, root, seats, direct = false) {
       await page.evaluate(() => typeof window.warp.poll_game_state === 'function'),
       'Missing native game-state probe in this WASM build'
     );
+    if (shared && direct) {
+      if (shots) {
+        const first = await stateWhen('solo start grid or race', (s) => s.seats === 1);
+        if (first.phase === 'countdown') await page.screenshot({ path: path.join(shots, label + '-grid.png') });
+      }
+      const solo = await stateWhen('solo race with an AI rival', (s) =>
+        s.seats === 1 && s.cars[1]?.rival && s.phase === 'racing');
+      await page.locator('#warp').focus();
+      // G is the first input on a game link. It claims P1's reserved seat and joins P2.
+      await shareKeyboard();
+      assert.ok(logs.some((l) => l.startsWith('keyboard plays as ')), 'G must claim the first keyboard driver');
+      await stateWhen('second driver takes over the rival in the running race', (s) =>
+        s.seats === 2 && s.cars[1].rival === false && s.tick >= solo.tick && s.round === solo.round);
+    }
+    if (shared) {
+      await page.keyboard.press('Enter'); // P2 Start, on the right keyboard half.
+      await stateWhen('shared keyboard opens the driving controls menu', (s) => s.paused);
+      if (shots) await page.screenshot({ path: path.join(shots, label + '-controls.png') });
+      await page.keyboard.press('Enter'); // Select Resume with the same driver's Start.
+      await stateWhen('return from controls to the race', (s) => !s.paused);
+      if (direct) {
+        await pedal(1, 'handbrake', true);
+        await stateWhen('second driver stops the former rival', (s) => s.cars[1].speed < 1.5);
+        await pedal(1, 'handbrake', false);
+      }
+    }
     const start = await stateWhen(
       'racing with ' + seats + ' seat(s)',
       (s) => s.seats === seats && s.phase === 'racing'
@@ -329,24 +383,41 @@ async function scenario(browser, root, seats, direct = false) {
         metres: moved(start.cars[0], driven.cars[0])
       });
     } else {
-      await button(0, 0, 1);
-      await button(1, 7, 1);
+      await pedal(0, 'handbrake', true);
+      await pedal(1, 'throttle', true);
       const p2 = await stateWhen(
         'P2 throttle while P1 holds the handbrake',
         (s) => s.cars[1].speed > 10 && moved(start.cars[1], s.cars[1]) > 3
       );
       assert.ok(moved(start.cars[0], p2.cars[0]) < 1.2, 'P2 throttle also moved P1');
-      await button(1, 7, 0);
-      await button(1, 0, 1);
-      await button(0, 0, 0);
-      await button(0, 7, 1);
+      await pedal(1, 'throttle', false);
+      await pedal(1, 'handbrake', true);
+      await pedal(0, 'handbrake', false);
+      await pedal(0, 'throttle', true);
       const p1 = await stateWhen('P1 throttle', (s) => s.cars[0].speed > 10 && moved(p2.cars[0], s.cars[0]) > 3);
       report.checks.push({
-        name: 'two-gamepads',
+        name: shared ? label : 'two-gamepads',
         p2Metres: moved(start.cars[1], p2.cars[1]),
         idleP1Metres: moved(start.cars[0], p2.cars[0]),
         p1Metres: moved(p2.cars[0], p1.cars[0])
       });
+      if (shared) {
+        await page.keyboard.down('KeyA');
+        await page.keyboard.down('ArrowRight');
+        const turned = await stateWhen('keyboard halves steer in opposite directions', (s) =>
+          s.cars[0].steer === -1 && s.cars[1].steer === 1);
+        await page.keyboard.up('KeyA');
+        await stateWhen('releasing left steering leaves right steering held', (s) =>
+          s.cars[0].steer === 0 && s.cars[1].steer === 1);
+        await page.keyboard.up('ArrowRight');
+        report.checks.push({ name: label + '-steering', inputs: turned.cars.map((c) => c.steer) });
+        await pedal(1, 'handbrake', false);
+        await pedal(1, 'throttle', true);
+        await stateWhen('both keyboard drivers accelerate together', (s) =>
+          s.cars.every((c, i) => c.speed > 10 && moved(c, p1.cars[i]) > 2));
+        await pedal(0, 'throttle', false);
+        await pedal(1, 'throttle', false);
+      }
     }
     report.checks.push({ name: 'picture-' + label, screens: await measurePicture(page, seats, label) });
     const at = logs.length;
@@ -397,10 +468,15 @@ async function scenario(browser, root, seats, direct = false) {
       ]
     });
     const url = local?.url || target;
-    if (!args.includes('--direct-only')) {
-      for (const seats of args.includes('--two-only') ? [2] : [1, 2]) await scenario(browser, url, seats);
+    if (args.includes('--shared-keyboard-only')) {
+      for (const mode of ['room-keyboard', 'direct-keyboard']) await scenario(browser, url, mode);
+    } else if (args.includes('--direct-only')) {
+      await scenario(browser, url, 'direct');
+    } else {
+      const modes = args.includes('--two-only') ? ['splitscreen'] : ['solo', 'splitscreen', 'room-keyboard'];
+      for (const mode of modes) await scenario(browser, url, mode);
+      if (args.includes('--direct')) await scenario(browser, url, 'direct');
     }
-    if (args.includes('--direct') || args.includes('--direct-only')) await scenario(browser, url, 1, true);
   } finally {
     if (browser) await browser.close();
     if (local) local.server.close();
