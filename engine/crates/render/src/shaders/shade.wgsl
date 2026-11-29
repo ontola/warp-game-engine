@@ -128,10 +128,9 @@ struct FarSun {
 };
 @group(0) @binding(22) var<uniform> far_sun: FarSun;
 @group(0) @binding(23) var far_sun_tex: texture_depth_2d_array;
-// Only a material approximation beneath/beyond the actual directional grass
-// aggregate, plus opt-in analytic ground-contact AO. Neither is a cast shadow.
+// Coarse meadow pigment and analytic basal contact use independent controls.
 struct MeadowSubstrate {
-    control: vec4<u32>, // albedo enabled, seed, f32 top-coverage, f32 AO strength
+    control: vec4<u32>, // feature bits (0: albedo, 1: diffuse sun), seed, f32 top-coverage, f32 contact strength
     leaf_base: vec4<f32>, // source linear RGB (height tint included), roughness
     field_bounds: vec4<f32>, // minXZ/maxXZ
     contact: vec4<f32>, // live density, basal radius, fixed anchor, blade reach
@@ -527,6 +526,11 @@ fn meadow_edge_covers(p:vec3<f32>,normal:vec3<f32>,sun_query:vec2<f32>,
         gap*=vec2<f32>(1.0)-clamp(sample.w,0.0,1.0)*footprint*height_gate;
     }}
     return vec2<f32>(1.0)-gap;
+}
+
+fn meadow_analytic_sun_enabled() -> bool {
+    // Accepted-edge shadows already provide the sun footprint for this view.
+    return (meadow_substrate.control.x & 2u) != 0u && view.grass.w < 0.5;
 }
 
 fn meadow_edge_visibility(p:vec3<f32>,normal:vec3<f32>,sun:vec3<f32>)->vec2<f32> {
@@ -3418,6 +3422,7 @@ fn shade_full(wid: vec3<u32>, lid: vec3<u32>, local: u32) {
     // (0 where hair stands over it, the scalp of a head of grown hair).
     var gloss = 1.0;
     var meadow_ground_sky = 1.0;
+    var meadow_ground_sun = 1.0;
     field_sun = 1.0;
     if FEATURE_TERRAIN && (mat_flags & 2u) != 0u && (mat_flags & 32768u) == 0u {
         // Terrain (src/shaders/terrain.gdshader): moss, needles, a grassy
@@ -3474,7 +3479,7 @@ fn shade_full(wid: vec3<u32>, lid: vec3<u32>, local: u32) {
             if FEATURE_MEADOW && contact_strength>0.0 && meadow_substrate.contact.x>0.0 {
                 let params=meadow_substrate.contact;
                 // Use the same unanimated retained/jittered root identities as
-                // source and far grass. No camera, distance, LOD or sun term.
+                // source and far grass, independent of camera, LOD and wind.
                 // Stay inside the field and away from road/support boundaries;
                 // this conservative setback deliberately omits edge AO.
                 let setback=0.9+params.z+params.w+1.415*params.y;
@@ -3486,11 +3491,29 @@ fn shade_full(wid: vec3<u32>, lid: vec3<u32>, local: u32) {
                     // Substrate count scales its average palette coverage;
                     // contact instead selects those actual retained root IDs.
                     let source_cover=clamp(bitcast<f32>(meadow_substrate.control.z)/params.x,0.0,1.0);
-                    let cover=meadow_contact_cover(wuv,meadow_substrate.control.y,params.x,params.y,source_cover);
-                    meadow_ground_sky=1.0-clamp(contact_strength,0.0,0.7)*habitat*cover;
+                    var optical_cover = source_cover;
+                    var radius = params.y;
+                    var opacity = habitat * contact_strength;
+                    var sun_offset = vec2<f32>(0.0);
+                    let soft_sun = meadow_analytic_sun_enabled() && ((mat_flags >> 16u) & 0x3fffu) == 0u;
+                    if soft_sun {
+                        // A tuft seen at an angle intercepts more light than its top projection.
+                        optical_cover = sqrt(source_cover);
+                        radius *= 0.94;
+                        // Sparse margins admit light between tufts. Dense stands reach
+                        // their full contact strength before the habitat is saturated.
+                        opacity = smoothstep(0.09, 0.47, habitat) * contact_strength * (2.0 - contact_strength);
+                        let sun_dir = light.sun_dir.xyz;
+                        if sun_dir.y > 0.0 && light.sun_dir.w > 0.0 {
+                            sun_offset = 0.08 * sun_dir.xz / max(length(sun_dir.xz), sun_dir.y);
+                        }
+                    }
+                    let cover = meadow_contact_cover(wuv, sun_offset, meadow_substrate.control.y, params.x, radius, optical_cover);
+                    meadow_ground_sky = 1.0 - opacity * cover.x;
+                    if soft_sun { meadow_ground_sun = 1.0 - opacity * cover.y * light.sun_color.w; }
                 }
             }
-            if FEATURE_MEADOW && meadow_substrate.control.x != 0u {
+            if FEATURE_MEADOW && (meadow_substrate.control.x & 1u) != 0u {
                 // Use the same habitat beyond the old roadside verge too.
                 // Source top-coverage leaves actual soil/needles in the gaps;
                 // it approximates rest coverage, not animated blade normals.
@@ -3507,7 +3530,7 @@ fn shade_full(wid: vec3<u32>, lid: vec3<u32>, local: u32) {
             // Past the meadow's blades the grass reads as a canopy: where the
             // field grows, or on the grassy verge without a field.
             var grassy = m_verge * (1.0 - m_bare);
-            if FEATURE_MEADOW && meadow_substrate.control.x != 0u {
+            if FEATURE_MEADOW && (meadow_substrate.control.x & 1u) != 0u {
                 grassy = meadow_habitat_coverage(wuv, uv.x, up, meadow_substrate.control.y) * smoothstep(1.5, 2.5, uv.x);
             }
             let canopy = meadow_canopy(c, nn, n, dir, wuv, max(length(fp.dx), length(fp.dy)), light.anim.x,
@@ -3989,7 +4012,7 @@ fn shade_full(wid: vec3<u32>, lid: vec3<u32>, local: u32) {
             let traced = traced_reflection(p, visibility_n, refl, rough, px, size, dist);
             env = mix(env, traced.rgb, traced.a);
         }
-        direct=diffuse*sun_e*sun+sun_e*back/PI+sun_e*ggx(n,v,l,rough,f0);
+        direct=diffuse*sun_e*(sun*meadow_ground_sun)+sun_e*back/PI+sun_e*ggx(n,v,l,rough,f0);
         if SHADE_PROBE == 10u { textureStore(out_hdr,px,vec4<f32>(min(diffuse*ambient+env+direct,vec3<f32>(65504.0)),1.0)); return; }
         if FEATURE_SKIN_HAIR && skin + hair > 0.0 {
             // Unshadowed sun: skin bleeds red into the shadow's edge and

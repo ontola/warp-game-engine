@@ -169,12 +169,14 @@ It stays off by default and is incompatible with the experimental group cache.
 `KERN_MEADOW_CAPTURE_RAW=1` saves pre-DLSS layers alongside scenario captures;
 it performs synchronous readback and is for explicit diagnostics only.
 
-`KERN_MEADOW_CONTACT_AO=1` separately enables soft grass-root contact footprints
-in terrain diffuse skylight. It follows canonical root placement, live size and
-density, and adds no shadow pass. Direct sun and headlights remain unchanged.
-The [r59 OFF/ON comparison](../../engine/docs/log/meadow-contact-ao-r59.md) found no
-large cost increase above run variation; the daylight effect is subtle.
-It remains off by default, without claiming directional grass shadows.
+On the native GPU meadow the terrain receives soft contact shading around
+grass roots. The full shader dims diffuse skylight and casts a soft patch up to 8 cm
+down-sun on exposed soil. Both use the same four nearby tuft centres.
+Grass size, density and habitat control the effect. The scene requests
+strength 0.60 at the authored grass size. Set
+`KERN_MEADOW_CONTACT_AO=0` for a matched comparison. It adds no shadow pass
+or texture reads. The browser uses photographed tufts with separate lighting.
+[Fixed-camera soil and root comparison](../../engine/docs/log/2026-11-29-sideways-grass-contact.md)
 
 `SIDEWAYS_MEADOW_BLADE_SHADING=rounded` is an opt-in grass appearance experiment:
 smooth blade normals along the curve and round them across the width, including

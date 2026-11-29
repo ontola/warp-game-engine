@@ -113,6 +113,41 @@ fn replay_options(captured:DebugRenderOptions,no_meadow:bool)->DebugRenderOption
     DebugRenderOptions{meadow_enabled:captured.meadow_enabled&&!no_meadow,..captured}
 }
 
+// F12 records the live size-adjusted strength. Older captures predate contact
+// AO, including those that carry no meadow diagnostics at all.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct CapturedContactAo {
+    strength: f32,
+    soft_sun: bool,
+}
+
+fn captured_contact_ao(capture: &Value) -> Result<CapturedContactAo, String> {
+    let Some(contact) = capture["render"]["meadow"].get("contact_ao") else { return Ok(CapturedContactAo::default()); };
+    let enabled = contact["enabled"].as_bool().ok_or("missing or invalid captured contact_ao.enabled")?;
+    let strength = number(&contact["strength"]).map_err(|_| "missing or invalid captured contact_ao.strength")?;
+    if !(0.0..=0.7).contains(&strength) || enabled != (strength > 0.0) {
+        return Err("captured contact_ao strength is out of range or inconsistent with enabled".into());
+    }
+    let soft_sun = contact.get("soft_sun").map(|v| v.as_bool().ok_or("invalid captured contact_ao.soft_sun")).transpose()?.unwrap_or(false);
+    Ok(CapturedContactAo { strength, soft_sun })
+}
+
+fn contact_ao_base(strength: f32, size: f32) -> f32 {
+    // At the 0.7 cap this recovers the minimum base giving the same exposure.
+    (strength / (2.0 * size / (1.0 + size))).min(0.7)
+}
+
+fn verify_contact_ao(captured: CapturedContactAo, actual: f32, soft_sun: bool, no_meadow: bool) -> Result<(), String> {
+    let expected = if no_meadow { 0.0 } else { captured.strength };
+    if !actual.is_finite() || (actual > 0.0) != (expected > 0.0) || (actual - expected).abs() > 1e-6 {
+        return Err(format!("meadow contact AO differs: expected {expected}, renderer uses {actual}; check KERN_MEADOW_CONTACT_AO and the captured meadow/lighting configuration"));
+    }
+    if expected > 0.0 && soft_sun != captured.soft_sun {
+        return Err(format!("meadow contact AO soft_sun differs: expected {}, renderer uses {soft_sun}", captured.soft_sun));
+    }
+    Ok(())
+}
+
 fn restore_trees(scene:&mut render::scene::Scene,settings:Option<tree_tuning::Settings>)->Result<Value,String> {
     let Some(settings)=settings else {
         return Ok(json!({"origin":"historical authored source; tree_applied absent","applied":false}));
@@ -592,6 +627,7 @@ fn run(capture_path:&Path,out:&Path,cpu_only:bool,lit_only:bool,overrides:&[Stri
     let local_lights=captured_local_lights(&capture)?;
     let controls=captured_controls(&capture)?;
     let effective_options=replay_options(controls.options,no_meadow);
+    let contact_ao=captured_contact_ao(&capture)?;
     if paired {
         if capture["drive"]["biome"].as_str().is_some(){return Err("static replay does not reconstruct biome stages".into());}
         if capture["render"]["debug"].as_f64().unwrap_or(0.0)!=0.0 {return Err("paired lighting needs a normally shaded capture".into());}
@@ -616,6 +652,8 @@ fn run(capture_path:&Path,out:&Path,cpu_only:bool,lit_only:bool,overrides:&[Stri
     let looks=car_look::Looks::load(None,vec![])?;
     let mut built=visuals::build_live(&stage,&[],&[camera.pos],&looks)?;
     validate_source_recipe(&capture,built.procedural_grass.as_ref(),&built.tree_source)?;
+    built.scene.meadow_contact_ao=contact_ao_base(contact_ao.strength,controls.options.meadow_size_scale);
+    built.scene.meadow_contact_sun=contact_ao.soft_sun;
     let tree_replay=restore_trees(&mut built.scene,controls.trees)?;
     if let Some(expected)=capture["state"]["grass_detail_profile"].as_str() {
         if expected!=built.scene.grass_detail.label(){return Err(format!("grass profile differs: capture={expected}, replay={}; set SIDEWAYS_GRASS_DETAIL before replay",built.scene.grass_detail.label()));}
@@ -640,6 +678,9 @@ fn run(capture_path:&Path,out:&Path,cpu_only:bool,lit_only:bool,overrides:&[Stri
     let gpu=Gpu::new()?;
     let renderer=Renderer::new(&gpu,&built.scene,&light);
     renderer.set_debug_options(effective_options)?;
+    let effective_contact_ao=renderer.meadow_contact_ao_strength();
+    let effective_contact_sun=renderer.meadow_contact_sun_enabled();
+    verify_contact_ao(contact_ao,effective_contact_ao,effective_contact_sun,no_meadow)?;
     renderer.set_headlights(&headlights)?;
     renderer.set_local_lights(&local_lights)?;
     let captured_focus = if paired {
@@ -785,6 +826,7 @@ fn run(capture_path:&Path,out:&Path,cpu_only:bool,lit_only:bool,overrides:&[Stri
         "source_image":capture["capture"]["png"],"overlay_meshes":overlays,"rows":rows,
         "sky_replay":sky.as_ref().map(|s|&s.metadata),"grass_detail_profile":built.scene.grass_detail.label(),
         "headlights_replay":capture["render"]["headlights"]});
+    report["meadow_contact_ao"]=json!({"strength":effective_contact_ao,"soft_sun":effective_contact_sun});
     report["limitations"]=json!(["native diagnostic reconstruction, not original DLSS frame","no cars or HUD; captured lamp poses preserved, car self-shadow omitted",
             "no visible exhaust, wheel particles or emissive car geometry; their captured feature toggles cannot recreate omitted dynamic geometry",
             "source recipe settings are checked where recorded; external render flags/shader versions still require the captured environment, not inferred from saved defaults",
@@ -911,6 +953,32 @@ mod replay_tests {
         assert_eq!(historical.options,captured_controls(&json!({"render":{}})).unwrap().options);
         let mut scene=render::scene::Scene::default();
         assert_eq!(restore_trees(&mut scene,None).unwrap()["applied"],false);
+    }
+    #[test]
+    fn contact_ao_replays_historical_scaled_saturated_and_disabled_captures() {
+        for capture in [json!({}), json!({"render":{"meadow":null}}), json!({"render":{"meadow":{}}})] {
+            assert_eq!(captured_contact_ao(&capture).unwrap(), CapturedContactAo::default());
+        }
+        for (base, size) in [(0.0f32, 1.0f32), (0.35, 2.0), (0.55, 0.5), (0.55, 2.0)] {
+            let scale = 2.0 * size / (1.0 + size);
+            let captured = (base * scale).min(0.7);
+            let mut capture = json!({"render":{"meadow":{"contact_ao":{"enabled":captured>0.0,"strength":captured}}}});
+            let old = captured_contact_ao(&capture).unwrap();
+            assert_eq!(old, CapturedContactAo { strength: captured, soft_sun: false });
+            let restored = (contact_ao_base(captured, size) * scale).min(0.7);
+            assert!(verify_contact_ao(old, restored, false, false).is_ok());
+            capture["render"]["meadow"]["contact_ao"]["soft_sun"] = json!(true);
+            let new = captured_contact_ao(&capture).unwrap();
+            assert!(new.soft_sun);
+            assert!(verify_contact_ao(new, restored, true, false).is_ok());
+            assert!(verify_contact_ao(new, 0.0, false, true).is_ok());
+            assert!(verify_contact_ao(new, if base == 0.0 { 0.35 } else { 0.0 }, true, false).is_err());
+            if captured > 0.0 { assert!(verify_contact_ao(new, restored, false, false).is_err()); }
+            capture["render"]["meadow"]["contact_ao"]["soft_sun"] = json!("yes");
+            assert!(captured_contact_ao(&capture).is_err());
+        }
+        let inconsistent = json!({"render":{"meadow":{"contact_ao":{"enabled":false,"strength":0.2}}}});
+        assert!(captured_contact_ao(&inconsistent).is_err());
     }
     #[test]
     fn present_invalid_controls_fail_instead_of_using_current_defaults() {

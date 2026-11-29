@@ -596,6 +596,9 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
     let mut procedural_grass=procedural_patch.map(|patch| {log.push(patch.summary);patch.metadata});
     let live_ground_cover = if meadow_field {
         let (field,summary,metadata)=crate::grass_field::build(&scene.heightfield,&chunks,stage.vegetation)?;
+        // Soft ground contact from the same roots as the GPU grass.
+        scene.meadow_contact_ao = 0.60;
+        scene.meadow_contact_sun = true;
         log.push(summary);procedural_grass=Some(metadata);scene.meadow=Some(field);
         None
     } else if live_cover {

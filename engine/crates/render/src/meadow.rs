@@ -171,7 +171,7 @@ const DRAW_STRIDE: u64 = DRAW_WORDS as u64 * 4;
 const ARGS_BYTES: u64 = DRAW_STRIDE * 3;
 // Only the serialized raster pool is compacted. MeadowPlant and the brick
 // producer retain their full branch-bearing ABI. Mixed recipes need branches.
-fn meadow_pool_profile(geometry: &crate::meadow_data::MeadowGeometry) -> f32 {
+pub(crate) fn meadow_pool_profile(geometry: &crate::meadow_data::MeadowGeometry) -> f32 {
     if geometry.vertices.iter().all(|vertex| vertex.anchor[3] > 0.0) { 2.0 }
     else if geometry.vertices.iter().any(|vertex| vertex.anchor[3] > 0.0) { 1.0 }
     else { 0.0 }

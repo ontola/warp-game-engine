@@ -2434,6 +2434,8 @@ impl Renderer {
         });
         let compact_shade = gpu.limits.max_sampled_textures_per_shader_stage < shade_sampled_textures() || crate::switches::COMPACT_SHADE.on()
             || (scene.graphics.compact_shade && !crate::switches::COMPACT_SHADE.off());
+        let simple_lighting = compact_shade || crate::switches::SIMPLE_LIGHTING.var()
+            .map_or(scene.graphics.simple_lighting, |v| v == "1");
         let scene_bindings = scene_layout_bindings();
         let compact_scene_layout = compact_shade.then(|| layout(gpu, "compact material lighting",
             &shade_subset(&scene_bindings, true, COMPACT_SHADE_SCENE)));
@@ -2516,7 +2518,7 @@ impl Renderer {
         // Clustered lights (opt-in) keep their shadow tiles in extra layers
         // of the spot shadow array, so shade binds no further texture.
         let clustered_on=crate::clustered_lights::enabled(scene.graphics.clustered_lights)
-            && !compact_shade && crate::switches::SIMPLE_LIGHTING.var().map_or(!scene.graphics.simple_lighting,|v|v!="1");
+            && !simple_lighting;
         let clustered_budget=crate::clustered_lights::budget(clustered_on);
         let headlights=crate::headlights::Resources::with_layers(gpu,clustered_budget.layers);
         let tracks=crate::tracks::Resources::new(gpu);
@@ -2571,12 +2573,17 @@ impl Renderer {
             crate::switches::MEADOW_AGGREGATE.on(),
             crate::switches::MEADOW_SUBSTRATE.get().as_deref(),
         );
-        let meadow_contact_ao = crate::switches::MEADOW_CONTACT_AO.on();
+        // Analytic root contact is consumed by full terrain lighting.
+        let meadow_contact_ao = if simple_lighting { 0.0 } else {
+            crate::meadow_substrate::contact_strength(
+                scene.meadow_contact_ao, crate::switches::MEADOW_CONTACT_AO.get().as_deref(),
+            )
+        };
         let meadow_substrate_settings = crate::meadow_substrate::Uniform::from_field(
-            scene.meadow.as_ref(), meadow_substrate_enabled || meadow_contact_ao,
-        ).expect("invalid meadow substrate material").with_features(meadow_substrate_enabled, meadow_contact_ao);
-        if meadow_contact_ao {
-            eprintln!("GPU meadow contact AO: actual strength {}; analytic retained-root basal footprint, terrain diffuse skylight only, not a cast shadow",
+            scene.meadow.as_ref(), meadow_substrate_enabled, meadow_contact_ao,
+        ).expect("invalid meadow substrate material").with_contact_sun(scene.meadow_contact_sun);
+        if meadow_substrate_settings.control[3] != 0 {
+            eprintln!("GPU meadow root contact: strength {}; analytic terrain footprint",
                 f32::from_bits(meadow_substrate_settings.control[3]));
         }
         let meadow_substrate = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -2754,7 +2761,6 @@ impl Renderer {
         // Constructor-time switches permit same-binary ABBA comparisons with
         // identical assets, LOD thresholds, lighting and camera inputs.
         let cluster_buckets = !crate::switches::CLUSTER_BUCKETS.off();
-        let simple_lighting=compact_shade || crate::switches::SIMPLE_LIGHTING.var().map_or(scene.graphics.simple_lighting,|v|v=="1");
         let occlusion = crate::occlusion::Resources::new(gpu,cluster_buckets,scene.gpu_forest.is_some());
         let plain_meshes = scene.meadow.is_none() && scene.far_grass.is_none()
             && scene.voxel_forest.is_none() && scene.foliage_world.is_none()
@@ -2915,7 +2921,7 @@ impl Renderer {
         let rock_variation=crate::switches::ROCK_VARIATION.on();
         let skip_hidden_meadow=meadow.as_ref().is_some_and(|m|m.skip_hidden_shade_enabled());
         let meadow_edge_enabled=meadow.as_ref().is_some_and(|m|m.edge_shadow_stats().is_some_and(|s|s.enabled));
-        let shade_features=crate::shade_features::ShadeFeatures::for_scene(scene,world_visibility.enabled,foliage_sun_pages.enabled,meadow_substrate_settings.control[0]!=0 || meadow_edge_enabled);
+        let shade_features=crate::shade_features::ShadeFeatures::for_scene(scene,world_visibility.enabled,foliage_sun_pages.enabled,meadow_substrate_settings.needs_shading() || meadow_edge_enabled);
         let sky_tiles=!simple_lighting && crate::switches::SKY_TILES.on();
         let mut shade_constants=shade_features.constants(rock_variation,skip_hidden_meadow);
         shade_constants.push(("FEATURE_CLUSTERED_LIGHTS", if clustered.enabled {1.0} else {0.0}));
@@ -3191,7 +3197,7 @@ impl Renderer {
             transparency,
             grass,
             meadow,
-            meadow_substrate_enabled: meadow_substrate_settings.control[0] != 0,
+            meadow_substrate_enabled: meadow_substrate_settings.albedo_enabled(),
             meadow_substrate_buffer: meadow_substrate,
             meadow_substrate_settings,
             grass_detail: scene.grass_detail,
@@ -4714,6 +4720,11 @@ impl Renderer {
     /// query. Zero without a meadow field or when live meadow/count is off.
     pub fn meadow_contact_ao_strength(&self) -> f32 {
         f32::from_bits(self.meadow_substrate_settings.with_debug(self.debug_options()).control[3])
+    }
+    /// The accepted-edge model takes precedence when it already shades the sun.
+    pub fn meadow_contact_sun_enabled(&self) -> bool {
+        self.meadow_substrate_settings.with_debug(self.debug_options()).contact_sun_enabled()
+            && !self.meadow_edge_shadow_stats().is_some_and(|stats| stats.enabled)
     }
     pub fn meadow_contact_ao_radius(&self) -> f32 {
         self.meadow_substrate_settings.with_debug(self.debug_options()).contact[1]

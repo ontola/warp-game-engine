@@ -1,8 +1,8 @@
 //! Coarse material continuity beneath/farther than the directional meadow.
 //!
 //! The default path is an albedo approximation, not additional geometry.
-//! Optional analytic basal AO affects only terrain diffuse skylight; it is
-//! not a source silhouette, cast sun shadow or additional irradiance.
+//! Analytic basal contact can attenuate terrain diffuse skylight and, when
+//! requested by the game, direct diffuse sun at occupied roots.
 //! Fine source material and rest top-view geometric coverage are reduced once
 //! per field. Coverage does not model runtime growth, wind or projected view.
 //! Terrain still supplies its actual normal, roughness and lighting;
@@ -18,10 +18,23 @@ pub(crate) fn enabled(aggregate: bool, setting: Option<&str>) -> bool {
     match setting { Some("1") => true, Some("0") => false, _ => aggregate }
 }
 
+/// An explicit opt-in preserves the original strength for scenes with no preference.
+pub(crate) fn contact_strength(scene: f32, setting: Option<&str>) -> f32 {
+    if !scene.is_finite() { return 0.0; }
+    match setting {
+        Some("1") if scene == 0.0 => 0.35,
+        None | Some("scene" | "1") => scene.clamp(0.0, 0.7),
+        _ => 0.0,
+    }
+}
+
+const ALBEDO: u32 = 1;
+const CONTACT_SUN: u32 = 2;
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct Uniform {
-    /// Albedo enabled, seed, f32 mean top-coverage bits, f32 contact strength.
+    /// Feature bits (0: albedo, 1: diffuse sun contact), seed, top-coverage bits, contact strength bits.
     pub control: [u32; 4],
     /// Fine source area-weighted linear RGB (including blade-height pigment),
     /// then roughness. No sun/sky/shadow, world tint or season applied twice.
@@ -39,7 +52,7 @@ impl Uniform {
     /// union or a new growth-dependent optical bake. Actual source and far
     /// geometry share their deterministic retained root set independently.
     pub(crate) fn with_debug(mut self, options: crate::debug_settings::DebugRenderOptions) -> Self {
-        if self.control[0] == 0 && self.control[3] == 0 { return self; }
+        if !self.needs_shading() { return self; }
         if !options.draws_meadow() { self.control[0] = 0; self.control[3] = 0; }
         self.control[2] = (f32::from_bits(self.control[2]) * options.meadow_density).to_bits();
         self.contact[0] = options.meadow_density;
@@ -47,36 +60,49 @@ impl Uniform {
             .min(ROOT_CELL * 0.96 - 0.0001);
         self.contact[3] *= options.meadow_size_scale;
         self.control[3] = (f32::from_bits(self.control[3])
-            * (2.0 * options.meadow_size_scale / (1.0 + options.meadow_size_scale))).to_bits();
+            * (2.0 * options.meadow_size_scale / (1.0 + options.meadow_size_scale))).clamp(0.0, 0.7).to_bits();
         for (color, multiplier) in self.leaf_base[..3].iter_mut().zip(options.meadow_color_multiplier) {
             *color *= multiplier;
         }
         self
     }
 
-    /// Independent material/AO switches. A scene without valid field data
-    /// remains disabled; enabling AO must not force the substrate colour on.
-    pub(crate) fn with_features(mut self, substrate: bool, contact: bool) -> Self {
-        if self.control[0] == 0 { return self; }
-        self.control[0] = u32::from(substrate);
-        self.control[3] = if contact { 0.35f32.to_bits() } else { 0 };
+    pub(crate) fn with_contact_sun(mut self, enabled: bool) -> Self {
+        self.control[0] &= !CONTACT_SUN;
+        if enabled && self.control[3] != 0 { self.control[0] |= CONTACT_SUN; }
         self
     }
 
-    pub(crate) fn from_field(field: Option<&MeadowField>, enabled: bool) -> Result<Self, String> {
-        let Some(field) = field.filter(|_| enabled) else { return Ok(Self::zeroed()); };
+    pub(crate) fn albedo_enabled(&self) -> bool { self.control[0] & ALBEDO != 0 }
+
+    pub(crate) fn contact_sun_enabled(&self) -> bool { self.control[0] & CONTACT_SUN != 0 }
+
+    /// A contact-only scene must retain terrain meadow shading during specialization.
+    pub(crate) fn needs_shading(&self) -> bool {
+        self.control[0] != 0 || self.control[3] != 0
+    }
+
+    pub(crate) fn from_field(field: Option<&MeadowField>, substrate: bool, strength: f32) -> Result<Self, String> {
+        let Some(field) = field.filter(|_| substrate || strength > 0.0) else { return Ok(Self::zeroed()); };
         field.geometry.validate()?;
-        let leaf_base = source_material(&field.geometry)?;
+        let leaf_base = if substrate { source_material(&field.geometry)? } else { [0.0; 4] };
         let coverage = crate::meadow_aggregate::top_coverage(&field.geometry)?;
         if coverage.iter().any(|v| !v.is_finite() || !(0.0..=1.0).contains(v)) {
             return Err("invalid meadow substrate geometric coverage".into());
         }
         let mean = coverage.iter().sum::<f32>() / VARIANTS as f32;
-        let max_angle = field.geometry.branch_pivots.iter().flatten()
-            .map(|p| p[3].abs()).fold(0.0f32, f32::max);
+        // Match the source generator's road clearance. Windswept rotations preserve
+        // distance to the blade anchor. Classic branch deflection needs an allowance.
+        let wind_reach = if crate::meadow::meadow_pool_profile(&field.geometry) > 0.5 {
+            1.0
+        } else {
+            let max_angle = field.geometry.branch_pivots.iter().flatten()
+                .map(|pivot| pivot[3].abs()).fold(0.0f32, f32::max);
+            1.0 + max_angle * 1.5
+        };
         let radius = field.geometry.max_anchor_radius.max(0.08).min(ROOT_CELL * 0.96 - 0.0001);
-        let blade_reach = field.geometry.max_blade_radius * field.growth * 1.3 * (1.0 + max_angle * 1.5);
-        Ok(Self { control: [1, field.seed, mean.to_bits(), 0], leaf_base,
+        let blade_reach = field.geometry.max_blade_radius * field.growth * 1.3 * wind_reach;
+        Ok(Self { control: [u32::from(substrate), field.seed, mean.to_bits(), strength.to_bits()], leaf_base,
             field_bounds: [field.origin[0], field.origin[1],
                 field.origin[0] + field.cell * field.width.saturating_sub(1) as f32,
                 field.origin[1] + field.cell * field.height.saturating_sub(1) as f32],
@@ -146,17 +172,17 @@ mod tests {
         assert_eq!(std::mem::offset_of!(Uniform, leaf_base), 16);
         assert_eq!(std::mem::offset_of!(Uniform, field_bounds), 32);
         assert_eq!(std::mem::offset_of!(Uniform, contact), 48);
-        assert_eq!(Uniform::from_field(None, true).unwrap(), Uniform::zeroed());
+        assert_eq!(Uniform::from_field(None, true, 0.0).unwrap(), Uniform::zeroed());
         assert_eq!(Uniform::zeroed().with_debug(Default::default()), Uniform::zeroed());
         let mut disabled = field();
         disabled.geometry.vertices.clear();
-        assert_eq!(Uniform::from_field(Some(&disabled), false).unwrap(), Uniform::zeroed());
-        assert!(Uniform::from_field(Some(&disabled), true).is_err());
+        assert_eq!(Uniform::from_field(Some(&disabled), false, 0.0).unwrap(), Uniform::zeroed());
+        assert!(Uniform::from_field(Some(&disabled), true, 0.0).is_err());
     }
 
     #[test]
     fn live_meadow_edits_preserve_default_bytes_and_share_tint_count_endpoints() {
-        let base=Uniform::from_field(Some(&field()),true).unwrap();
+        let base=Uniform::from_field(Some(&field()),true,0.0).unwrap();
         let defaults=crate::debug_settings::DebugRenderOptions::default();
         assert_eq!(bytemuck::bytes_of(&base),bytemuck::bytes_of(&base.with_debug(defaults)));
         let edited=base.with_debug(crate::debug_settings::DebugRenderOptions {
@@ -181,19 +207,42 @@ mod tests {
         }
         // Enabling the switch does not invent material for a scene without
         // meadow data. Renderer stores the actual constructed uniform state.
-        assert_eq!(Uniform::from_field(None, enabled(false, Some("1"))).unwrap().control[0], 0);
+        assert_eq!(Uniform::from_field(None, enabled(false, Some("1")), 0.0).unwrap().control[0], 0);
+    }
+
+    #[test]
+    fn contact_strength_obeys_scene_preference_and_explicit_overrides() {
+        let default = crate::scene::Scene::default().meadow_contact_ao;
+        assert_eq!(contact_strength(default, None), 0.0);
+        assert_eq!(contact_strength(default, Some("scene")), 0.0);
+        assert_eq!(contact_strength(default, Some("1")), 0.35);
+        for setting in [None, Some("scene"), Some("1")] {
+            assert_eq!(contact_strength(0.45, setting), 0.45);
+            assert_eq!(contact_strength(1.0, setting), 0.7);
+            assert_eq!(contact_strength(-1.0, setting), 0.0);
+            for invalid in [f32::NAN, f32::NEG_INFINITY, f32::INFINITY] {
+                assert_eq!(contact_strength(invalid, setting), 0.0);
+            }
+        }
+        assert_eq!(contact_strength(0.45, Some("0")), 0.0);
+        assert_eq!(contact_strength(0.45, Some("invalid")), 0.0);
     }
 
     #[test]
     fn contact_ao_is_independent_of_substrate_and_respects_live_empty_size_and_density() {
-        let base=Uniform::from_field(Some(&field()),true).unwrap();
+        let base=Uniform::from_field(Some(&field()),true,0.0).unwrap();
         let defaults=crate::debug_settings::DebugRenderOptions::default();
-        for substrate in [false,true] {for contact in [false,true] {
-            let configured=base.with_features(substrate,contact);
-            assert_eq!(configured.control[0],u32::from(substrate));
-            assert_eq!(f32::from_bits(configured.control[3]),if contact {0.35} else {0.0});
-        }}
-        let ao=base.with_features(false,true);
+        let field = field();
+        for substrate in [false, true] {
+            for strength in [0.0, 0.35, 0.60] {
+                let configured = Uniform::from_field(Some(&field), substrate, strength).unwrap();
+                assert_eq!(configured.control[0], u32::from(substrate));
+                assert_eq!(f32::from_bits(configured.control[3]), strength);
+                assert_eq!(configured.needs_shading(), substrate || strength > 0.0);
+            }
+        }
+        let ao = Uniform::from_field(Some(&field), false, 0.35).unwrap();
+        assert_eq!(ao.leaf_base, [0.0; 4]);
         assert_eq!(bytemuck::bytes_of(&ao),bytemuck::bytes_of(&ao.with_debug(defaults)));
         for options in [crate::debug_settings::DebugRenderOptions{meadow_enabled:false,..defaults},
             crate::debug_settings::DebugRenderOptions{meadow_density:0.0,..defaults}] {
@@ -214,24 +263,87 @@ mod tests {
             assert!(edited.contact[1]>0.0 && edited.contact[1]<=ROOT_CELL*0.96-0.0001);
             assert_eq!(edited.contact[3],ao.contact[3]*size);
         }}
-        assert_eq!(Uniform::from_field(None,true).unwrap().with_features(false,true),Uniform::zeroed());
+        let strong = Uniform::from_field(Some(&field), false, 0.7).unwrap();
+        let large = strong.with_debug(crate::debug_settings::DebugRenderOptions { meadow_size_scale: 2.0, ..defaults });
+        assert_eq!(f32::from_bits(large.control[3]), 0.7);
+        assert_eq!(Uniform::from_field(None,false,0.35).unwrap(),Uniform::zeroed());
+    }
+
+    #[test]
+    fn direct_sun_requires_its_own_request_and_active_contact() {
+        let field = field();
+        assert!(!crate::scene::Scene::default().meadow_contact_sun);
+        for substrate in [false, true] {
+            for strength in [0.0, 0.55] {
+                for sunlight in [false, true] {
+                    let settings = Uniform::from_field(Some(&field), substrate, strength).unwrap().with_contact_sun(sunlight);
+                    assert_eq!(settings.albedo_enabled(), substrate);
+                    assert_eq!(settings.contact_sun_enabled(), sunlight && strength > 0.0);
+                    assert!(!settings.with_debug(crate::debug_settings::DebugRenderOptions {
+                        meadow_density: 0.0, ..Default::default()
+                    }).contact_sun_enabled());
+                }
+            }
+        }
+        assert_eq!(Uniform::from_field(None, false, 0.55).unwrap().with_contact_sun(true), Uniform::zeroed());
+    }
+
+    #[test]
+    fn road_clearance_uses_the_source_profile_wind_envelope() {
+        let mut field = field();
+        field.growth = 1.2;
+        field.geometry.branch_pivots[0][0][3] = 0.8;
+        let reach = field.geometry.max_blade_radius * field.growth * 1.3;
+        let classic = Uniform::from_field(Some(&field), false, 0.35).unwrap();
+        assert_eq!(classic.contact[3], reach * (1.0 + 0.8 * 1.5));
+        for vertex in &mut field.geometry.vertices { vertex.anchor[3] = 1.0; }
+        let windswept = Uniform::from_field(Some(&field), false, 0.35).unwrap();
+        assert_eq!(windswept.contact[3], reach);
+        assert_eq!(classic.contact[..3], windswept.contact[..3]);
     }
 
     #[test]
     fn uniform_keeps_field_seed_and_geometric_gaps_without_double_season_tint() {
         let mut field = field();
-        let first = Uniform::from_field(Some(&field), true).unwrap();
+        let first = Uniform::from_field(Some(&field), true, 0.0).unwrap();
         assert_eq!(&first.control[..2], &[1, 123]);
         let coverage = f32::from_bits(first.control[2]);
         // A 0.2-by-0.2 triangle occupies only ~10% of one .45m patch.
         assert!((0.08..0.12).contains(&coverage), "actual geometric gaps: {coverage}");
         field.dry_season = 1.0; // Provenance cannot apply the season twice.
-        assert_eq!(Uniform::from_field(Some(&field), true).unwrap(), first);
+        assert_eq!(Uniform::from_field(Some(&field), true, 0.0).unwrap(), first);
         for vertex in &mut field.geometry.vertices { vertex.color[0] *= 0.5; }
-        let changed = Uniform::from_field(Some(&field), true).unwrap();
+        let changed = Uniform::from_field(Some(&field), true, 0.0).unwrap();
         assert_eq!(changed.control, first.control);
         assert!((changed.leaf_base[0] - first.leaf_base[0] * 0.5).abs() < 1e-7);
         assert_eq!(&changed.leaf_base[1..], &first.leaf_base[1..]);
+    }
+
+    #[test]
+    fn contact_only_specializes_the_terrain_shader_in_both_class_modes() {
+        let mut scene = crate::scene::Scene::default();
+        scene.add_material(crate::scene::Material {
+            tint: [1.0; 3], roughness: 1.0, flags: crate::scene::TERRAIN, layer: -1, scale: 1.0, metal: 0.0,
+        });
+        let field = field();
+        let configured = Uniform::from_field(Some(&field), false, 0.45).unwrap();
+        let features = crate::shade_features::ShadeFeatures::for_scene(&scene, false, false, configured.needs_shading());
+        let source = crate::wind::shade_source();
+        let module = naga::front::wgsl::parse_str(&source).unwrap();
+        let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+            .validate(&module).unwrap();
+        for class in [0, 1] {
+            let mut constants: naga::back::PipelineConstants = features.constants(false, false).into_iter()
+                .map(|(key, value)| (key.to_owned(), value)).collect();
+            assert_eq!(constants.get("FEATURE_MEADOW"), Some(&1.0));
+            constants.insert("SHADE_CLASS".into(), f64::from(class));
+            let (specialized, validated) = naga::back::pipeline_constants::process_overrides(
+                &module, &info, Some((naga::ShaderStage::Compute, "shade")), &constants,
+            ).unwrap();
+            let entry = specialized.entry_points.iter().position(|entry| entry.name == "shade").unwrap();
+            let uniform = specialized.global_variables.iter().find(|(_, g)| g.name.as_deref() == Some("meadow_substrate")).unwrap().0;
+            assert!(!validated.get_entry_point(entry)[uniform].is_empty());
+        }
     }
 
     #[test]
@@ -268,13 +380,27 @@ mod tests {
             }
         }
         let shade=include_str!("shaders/shade.wgsl");
-        // Lock the lighting scope: one neutral initializer, one terrain-only
-        // assignment, and two diffuse-sky factors (ordinary ambient and
-        // cached indoor visibility). No direct/specular/fog use.
-        assert_eq!(shade.matches("meadow_ground_sky").count(),4);
+        // Directional contact belongs only to diffuse sun. Sky and GI retain their
+        // separate visibility factors in both ordinary and cached lighting.
+        let direct = shade.lines().find(|line| line.trim_start().starts_with("direct=diffuse*sun_e")).unwrap();
+        let (diffuse, remainder) = direct.split_once('+').unwrap();
+        assert!(diffuse.contains("meadow_ground_sun"));
+        assert!(!remainder.contains("meadow_ground_sun"));
+        let full = naga::front::wgsl::parse_str(&crate::wind::shade_source()).unwrap();
+        let (shade_function, sunlight) = full.functions.iter().find_map(|(_, function)| {
+            function.local_variables.iter().find(|(_, local)| local.name.as_deref() == Some("meadow_ground_sun"))
+                .map(|(handle, _)| (function, handle))
+        }).expect("direct diffuse sun contact factor");
+        let reads = shade_function.expressions.iter().filter(|(_, expression)| {
+            matches!(expression, naga::Expression::Load { pointer }
+                if matches!(shade_function.expressions[*pointer], naga::Expression::LocalVariable(handle) if handle == sunlight))
+        }).count();
+        assert_eq!(reads, 1, "sun contact must only feed direct diffuse sunlight");
         assert!(shade.contains("sky_irradiance(n)*sky_vis*meadow_ground_sky*meadow_edge.x+bounce*(1.0-sky_vis)"));
         assert!(shade.contains("sky_irradiance(n)*sky_vis*meadow_ground_sky*meadow_edge.x*access"));
-        assert!(shade.contains("if FEATURE_MEADOW && meadow_substrate.control.x != 0u"));
+        assert!(shade.contains("if FEATURE_MEADOW && (meadow_substrate.control.x & 1u) != 0u"));
+        assert!(shade.contains("(meadow_substrate.control.x & 2u) != 0u && view.grass.w < 0.5"));
+        assert!(shade.contains("meadow_analytic_sun_enabled() && ((mat_flags >> 16u) & 0x3fffu) == 0u"));
     }
 
     fn contact_random(cell:[i32;2],salt:u32,seed:u32)->f32 {
@@ -293,45 +419,62 @@ mod tests {
     /// CPU support oracle, using a deliberately wider neighbourhood to prove
     /// the bounded shader scan omits only zero-valued kernels. No rendered
     /// image or geometric grass coverage is inferred from this approximation.
-    fn contact_cover(p:[f32;2],seed:u32,density:f32,radius:f32,padding:i32)->f32 {
-        if density<=0.0 || radius<=0.0 {return 0.0;}
-        let roundoff=8.0*f32::EPSILON*(p[0].abs().max(p[1].abs())+ROOT_CELL);
-        let r=radius.min((ROOT_CELL*0.96-0.0001-roundoff).max(0.0));
-        if r<=0.0 {return 0.0;}
-        let first=p.map(|v|(v/ROOT_CELL-0.5).floor() as i32);
-        let mut gap=1.0;
-        for z in -padding..2+padding {for x in -padding..2+padding {
-            let cell=[first[0]+x,first[1]+z];
-            if density<1.0 && contact_random(cell,191,seed)>=density {continue;}
-            let root=contact_root(cell,seed);
-            let d2=(p[0]-root[0]).powi(2)+(p[1]-root[1]).powi(2);
-            let t=((d2-0.0625*r*r)/(r*r-0.0625*r*r)).clamp(0.0,1.0);
-            let footprint=1.0-t*t*(3.0-2.0*t);
-            gap*=1.0-0.8*footprint;
-        }}
-        1.0-gap
+    fn contact_cover(receiver: [f32; 2], offset: [f32; 2], seed: u32, density: f32, radius: f32, padding: i32) -> [f32; 2] {
+        use glam::Vec2;
+        let receiver = Vec2::from_array(receiver);
+        let offset = Vec2::from_array(offset);
+        let midpoint = receiver + 0.5 * offset;
+        let roundoff = 8.0 * f32::EPSILON * (midpoint.abs().max_element() + ROOT_CELL);
+        let support_limit = ROOT_CELL * 0.96 - 0.0001 - roundoff - 0.5 * offset.abs().max_element();
+        let r = radius.min(support_limit);
+        if density <= 0.0 || r <= 0.0 { return [0.0; 2]; }
+        let first = (midpoint / ROOT_CELL - 0.5).floor().as_ivec2();
+        let mut gaps = [1.0; 2];
+        for dz in -padding..2 + padding {
+            for dx in -padding..2 + padding {
+                let cell = [first.x + dx, first.y + dz];
+                if density < 1.0 && contact_random(cell, 191, seed) >= density { continue; }
+                let root = Vec2::from_array(contact_root(cell, seed));
+                let delta = receiver - root;
+                for (gap, sample_delta) in gaps.iter_mut().zip([delta, delta + offset]) {
+                    let d2 = sample_delta.length_squared();
+                    let t = ((d2 - 0.0625 * r * r) / (r * r - 0.0625 * r * r)).clamp(0.0, 1.0);
+                    let footprint = 1.0 - t * t * (3.0 - 2.0 * t);
+                    *gap *= 1.0 - 0.8 * footprint;
+                }
+            }
+        }
+        gaps.map(|gap| 1.0 - gap)
     }
 
     #[test]
     fn contact_four_root_support_matches_wide_oracle_and_is_continuous_at_cell_seams() {
-        let radius=ROOT_CELL*0.96-0.0001;
-        // Include negative cells and the actual several-kilometre stage scale.
-        for seed in [0,123,u32::MAX] {for offset in [-6000,-7,0,9,6000] {
-            for z in 0..17 {for x in 0..17 {
-                let p=[(offset as f32+x as f32/16.0)*ROOT_CELL,
-                    (offset as f32+z as f32/16.0)*ROOT_CELL];
-                for density in [0.15,0.55,1.0] {
-                    assert_eq!(contact_cover(p,seed,density,radius,0),contact_cover(p,seed,density,radius,3),
-                        "all omitted roots must have zero support: {p:?} seed={seed}");
+        let radius = ROOT_CELL * 0.96 - 0.0001;
+        for offset in [[0.0, 0.0], [-0.08, 0.0], [0.08, 0.0], [0.0, 0.08], [0.08, -0.08], [-0.08, 0.08]] {
+            for seed in [0, 123, u32::MAX] {
+                for cell in [-6000, -7, 0, 9, 6000] {
+                    for z in 0..17 {
+                        for x in 0..17 {
+                            let p = [(cell as f32 + x as f32 / 16.0) * ROOT_CELL, (cell as f32 + z as f32 / 16.0) * ROOT_CELL];
+                            for density in [0.15, 0.55, 1.0] {
+                                let bounded = contact_cover(p, offset, seed, density, radius, 0);
+                                assert_eq!(bounded, contact_cover(p, offset, seed, density, radius, 3),
+                                    "missing root at {p:?}, offset={offset:?}, seed={seed}");
+                                if offset == [0.0; 2] { assert_eq!(bounded[0], bounded[1]); }
+                            }
+                        }
+                    }
                 }
-            }}
-        }}
-        for cell in -12..12 {for z in [-0.1,0.3,1.7] {
-            let x=(cell as f32+0.5)*ROOT_CELL;
-            let left=contact_cover([x-1e-5,z],123,0.55,radius,0);
-            let right=contact_cover([x+1e-5,z],123,0.55,radius,0);
-            assert!((left-right).abs()<0.001,"no lattice boundary jump");
-        }}
+            }
+            for cell in -12..12 {
+                for z in [-0.1, 0.3, 1.7] {
+                    let x = (cell as f32 + 0.5) * ROOT_CELL - 0.5 * offset[0];
+                    let left = contact_cover([x - 1e-5, z], offset, 123, 0.55, radius, 0);
+                    let right = contact_cover([x + 1e-5, z], offset, 123, 0.55, radius, 0);
+                    for (l, r) in left.into_iter().zip(right) { assert!((l - r).abs() < 0.001, "lattice boundary jump"); }
+                }
+            }
+        }
     }
 
     #[test]
@@ -340,7 +483,7 @@ mod tests {
         let mut occupied_centres=0;
         for z in -16..16 {for x in -16..16 {
             let cell=[x,z];let p=contact_root(cell,123);
-            let values=[0.0,0.15,0.55,1.0].map(|d|contact_cover(p,123,d,0.38,0));
+            let values=[0.0,0.15,0.55,1.0].map(|d|contact_cover(p,[0.0; 2],123,d,0.38,0)[0]);
             assert_eq!(values[0],0.0);
             assert!(values.windows(2).all(|v|v[0]<=v[1]));
             // Radius .38 is below minimum neighbour-root separation .414:

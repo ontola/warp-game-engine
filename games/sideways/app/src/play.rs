@@ -216,7 +216,8 @@ fn meadow_capture_metadata(renderer: &Renderer, gpu: &Gpu, scene: &render::Scene
             "enabled":renderer.meadow_contact_ao_strength()>0.0,
             "strength":renderer.meadow_contact_ao_strength(),
             "max_radius_m":renderer.meadow_contact_ao_radius(),
-            "scope":"Analytic retained-root basal footprints attenuate terrain diffuse skylight only; source rest coverage, conservative road setback, no camera/LOD factor. Not source-silhouette AO or a cast grass shadow."
+            "soft_sun":renderer.meadow_contact_sun_enabled(),
+            "scope":"Soft ground contact from retained grass patches. The soft_sun flag includes a short down-sun footprint on diffuse sunlight. Size, density and habitat follow the source field."
         },
         "shadow_caster":false,"far_voxels":false,
         "distant_representation":if stats.iter().any(|s|s.aggregate_enabled) { "source_derived_directional_surface_samples" } else { "none" },
