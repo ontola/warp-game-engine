@@ -4,6 +4,7 @@
 //! `--no-meadow` explicitly overrides restored controls to isolate the ground.
 //! Repeat `--pick x,y` to replace legacy probes with explicit native-output pixels.
 #![allow(dead_code)]
+#[path="../src/adaptive_quality.rs"] mod adaptive_quality;
 #[path="../src/car_look.rs"] mod car_look;
 #[path="../src/car_model.rs"] mod car_model;
 #[path="../src/distant_forest.rs"] mod distant_forest;
@@ -91,6 +92,19 @@ fn captured_controls(capture:&Value)->Result<CapturedControls,String> {
         }
     }
     options.validate()?;
+    // Old recordings can have an empty meadow even when the grass menu was on.
+    // Use the factors actually presented, across revisions of the quality ladder.
+    let quality = &capture["render"]["adaptive_quality"];
+    if !quality.is_null() {
+        let factor = |key: &str| -> Result<f32, String> {
+            let value = number(&quality[key])?;
+            if !(0.0..=1.0).contains(&value) {
+                return Err(format!("invalid captured adaptive quality {key}"));
+            }
+            Ok(value)
+        };
+        options = adaptive_quality::scale_grass(options, factor("grass_distance")?, factor("grass_count")?);
+    }
     let trees=field("tree_applied").map(|t| {
         let settings=tree_tuning::Settings {size_scale:number(&t["size_scale"])?,density:number(&t["density"])?,
             color_multiplier:rgb(&t["color_multiplier"])?};
@@ -495,14 +509,26 @@ fn sky_spec(capture:&Value)->Result<Option<(Atmosphere,SolarState,BakeQuality,Op
 }
 
 fn prepare_sky(capture:&Value,light:&mut Lighting)->Result<Option<ReplaySky>,String> {
-    let Some((model,solar,quality,fog))=sky_spec(capture)? else{return Ok(None);};
-    let baked=AtmosphereCache::default().get_or_bake(&model,solar,quality)?;
-    baked.validate()?;
+    let Some((mut model,solar,quality,fog))=sky_spec(capture)? else{return Ok(None);};
     let s=&capture["render"]["sky"];
-    for (key,actual) in [("sun_rgb_lux",baked.sun_rgb_lux),("sky_horizontal_rgb_lux",baked.sky_horizontal_rgb_lux)] {
-        let expected=vector(&s[key])?;
-        if expected.min_element()<0.0 || (actual-expected).abs().max_element()>0.02+expected.abs().max_element()*2e-6 {
-            return Err(format!("captured {key} differs from reconstructed v1 atmosphere; refusing an approximate sky"));
+    let expected_sun=Vec3::from_array(rgb(&s["sun_rgb_lux"])?);
+    let expected_sky=Vec3::from_array(rgb(&s["sky_horizontal_rgb_lux"])?);
+    let matches=|actual:Vec3,expected:Vec3| expected.min_element()>=0.0
+        && (actual-expected).abs().max_element()<=0.02+expected.abs().max_element()*2e-6;
+    let mut cache=AtmosphereCache::default();
+    let mut baked=cache.get_or_bake(&model,solar,quality)?;
+    baked.validate()?;
+    if !matches(baked.sun_rgb_lux,expected_sun) {
+        return Err("captured sun_rgb_lux differs from reconstructed v1 atmosphere; refusing an approximate sky".into());
+    }
+    if !matches(baked.sky_horizontal_rgb_lux,expected_sky) {
+        // Both generations of F4 v1 recorded the same mode string. Multiple
+        // scattering changes skylight but leaves the direct solar spectrum alone.
+        model.multiple_scattering=false;
+        baked=cache.get_or_bake(&model,solar,quality)?;
+        baked.validate()?;
+        if !matches(baked.sun_rgb_lux,expected_sun) || !matches(baked.sky_horizontal_rgb_lux,expected_sky) {
+            return Err("captured sky_horizontal_rgb_lux differs from both v1 atmosphere models; refusing an approximate sky".into());
         }
     }
     let mut physical=light.clone();baked.apply_lighting(&mut physical);
@@ -526,7 +552,7 @@ fn prepare_sky(capture:&Value,light:&mut Lighting)->Result<Option<ReplaySky>,Str
             "rayleigh_per_km":model.rayleigh_per_km.to_array(),"rayleigh_height_km":model.rayleigh_height_km,
             "mie_scattering_per_km":model.mie_scattering_per_km,"mie_absorption_per_km":model.mie_absorption_per_km,
             "mie_height_km":model.mie_height_km,"mie_g":model.mie_g,"ozone_per_km":model.ozone_per_km.to_array(),
-            "ground_albedo":model.ground_albedo.to_array(),"solar_rgb_lux":model.solar_rgb_lux.to_array()},
+            "multiple_scattering":model.multiple_scattering,"ground_albedo":model.ground_albedo.to_array(),"solar_rgb_lux":model.solar_rgb_lux.to_array()},
         "quality":{"transmittance_lut":[quality.transmittance_width,quality.transmittance_height],"transmittance_steps":quality.transmittance_steps,
             "sky_lut":[quality.sky_width,quality.sky_height],"sky_steps":quality.sky_steps},
         "actual_light":{"sun_direction":light.sun_dir.to_array(),"sun_color":light.sun_color.to_array(),
@@ -940,6 +966,23 @@ mod replay_tests {
         assert_eq!(options_metadata(off)["grass_lod_pixels"],4.0);
     }
     #[test]
+    fn adaptive_replay_uses_the_recorded_grass_factors_even_after_the_ladder_changes() {
+        let mut capture = control_capture();
+        capture["render"]["adaptive_quality"] = json!({"grass_distance": 0.1, "grass_count": 0.0});
+        let original = captured_controls(&capture).unwrap().options;
+        assert_eq!(original.meadow_density, 0.0);
+        assert_eq!(original.meadow_distance_scale, render::debug_settings::MEADOW_DISTANCE_SCALE_MIN);
+
+        capture["render"]["adaptive_quality"] = json!({"grass_distance": 0.4, "grass_count": 0.35});
+        let reduced = captured_controls(&capture).unwrap().options;
+        assert!((reduced.meadow_distance_scale - 0.30).abs() < 1e-6);
+        assert!((reduced.meadow_density - 0.1925).abs() < 1e-6);
+        capture["render"]["engine_debug"]["meadow"] = json!(false);
+        assert!(!captured_controls(&capture).unwrap().options.meadow_enabled);
+        capture["render"]["adaptive_quality"]["grass_count"] = json!(-1.0);
+        assert!(captured_controls(&capture).is_err());
+    }
+    #[test]
     fn missing_historical_controls_remain_authored_and_do_not_invent_bloom_or_saved_presets() {
         let mut capture=control_capture();
         let debug=capture["render"]["engine_debug"].as_object_mut().unwrap();
@@ -1287,6 +1330,21 @@ mod replay_tests {
         assert!(sky_spec(&broken).is_err());
     }
     #[test]
+    fn v1_sunset_haze_preserves_multiple_scattering_and_rejects_mixed_spectra() {
+        let mut c=mist_capture();
+        let sky=&mut c["render"]["sky"];
+        sky["atmosphere"]=json!("haze");
+        sky["sun_rgb_lux"]=json!([28192.646484375,7279.61767578125,529.1302490234375]);
+        sky["sky_horizontal_rgb_lux"]=json!([1960.380859375,1938.82177734375,2638.294677734375]);
+        let mut light=Lighting::default();
+        let sky=prepare_sky(&c,&mut light).unwrap().unwrap();
+        assert_eq!(sky.metadata["model"]["multiple_scattering"],true);
+        // Alter a single channel, leaving the apparent green illuminance intact.
+        c["render"]["sky"]["sky_horizontal_rgb_lux"][0]=json!(1697.654541015625);
+        assert!(prepare_sky(&c,&mut light).is_err());
+    }
+
+    #[test]
     fn captured_mist_bake_matches_and_preserves_actual_exposure_and_lux() {
         let c=mist_capture();let mut light=Lighting {ev100:11.75,sun_lux:7000.0,sky_lux:1500.0,..Default::default()};
         let sky=prepare_sky(&c,&mut light).unwrap().unwrap();
@@ -1295,6 +1353,7 @@ mod replay_tests {
         assert_eq!(light.fog_height_m,220.0);assert_eq!(light.fog_phase_g,0.8);
         assert!(light.fog_scattering_albedo.abs_diff_eq(Vec3::splat(0.9),1e-6));
         assert!((light.sun_color.x-33430.92578125/8628.9755859375).abs()<1e-5);
+        assert_eq!(sky.metadata["model"]["multiple_scattering"],false);
         assert_eq!(sky.baked.pixels.len(),256*128);assert!(sky.baked.sh.iter().flatten().all(|v|v.is_finite()));
     }
 }

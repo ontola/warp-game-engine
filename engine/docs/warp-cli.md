@@ -798,6 +798,8 @@ warp relight sideways-123.json --without gi --without shadow_strength
 warp relight sideways-123.json --pixel 2300 540 --reference 2300 385 --radius 180 --without gi --out build/rock-light
 ```
 
+When adaptive quality was active, the replay restores the grass density and distance multipliers recorded for that frame.
+
 Each `--without` produces a separate render with that control set to zero.
 Choices are `gi`, `shadow_strength`, `near_shadows`, `contact_occlusion` and
 `reflection_occlusion`. The tool needs Cargo, a render-capable GPU and the

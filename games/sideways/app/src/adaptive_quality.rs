@@ -1,5 +1,5 @@
 //! Adaptive quality: hold the display's frame rate by trading render
-//! resolution and grass (down to none), one rung of a fixed ladder at a time.
+//! resolution and grass coverage, one rung of a fixed ladder at a time.
 //!
 //! The only signal is the presented frame interval. With vsync a frame that
 //! fits shows up at the refresh period, so there is no measure of headroom:
@@ -9,23 +9,24 @@ use std::time::{Duration, Instant};
 
 /// Best first. Render scale applies to both axes of the output; the grass
 /// factors multiply the debug menu's own distance and patch-count values.
-/// Grass is the costliest layer, so it gives way before resolution drops far:
-/// a mild resolution cut, then grass down to nothing, then the rest of the
-/// resolution. Past the shortened blades the terrain shades the field as a
-/// canopy (render's meadow_canopy.wgsl), so a short reach still reads as grass.
+/// Keep grass on the near banks in a chase view. In an 80 m windswept field
+/// the shortest rung still draws to 24 m, with a fade from 19.2 m. The
+/// distance and patch fractions together retain about 3% of the full field's
+/// expected patches before habitat and view culling. Lower rungs then trade
+/// render resolution for frame time.
 const LADDER: [Rung; 12] = [
     Rung { scale: 1.00, grass_distance: 1.00, grass_count: 1.00 },
     Rung { scale: 0.90, grass_distance: 1.00, grass_count: 1.00 },
     Rung { scale: 0.85, grass_distance: 0.70, grass_count: 1.00 },
     Rung { scale: 0.80, grass_distance: 0.50, grass_count: 0.90 },
-    Rung { scale: 0.80, grass_distance: 0.35, grass_count: 0.80 },
-    Rung { scale: 0.80, grass_distance: 0.25, grass_count: 0.65 },
-    Rung { scale: 0.80, grass_distance: 0.18, grass_count: 0.50 },
-    Rung { scale: 0.80, grass_distance: 0.12, grass_count: 0.30 },
-    Rung { scale: 0.75, grass_distance: 0.10, grass_count: 0.10 },
-    Rung { scale: 0.70, grass_distance: 0.10, grass_count: 0.00 },
-    Rung { scale: 0.60, grass_distance: 0.10, grass_count: 0.00 },
-    Rung { scale: 0.50, grass_distance: 0.10, grass_count: 0.00 },
+    Rung { scale: 0.80, grass_distance: 0.40, grass_count: 0.80 },
+    Rung { scale: 0.80, grass_distance: 0.35, grass_count: 0.65 },
+    Rung { scale: 0.80, grass_distance: 0.32, grass_count: 0.50 },
+    Rung { scale: 0.80, grass_distance: 0.30, grass_count: 0.40 },
+    Rung { scale: 0.75, grass_distance: 0.30, grass_count: 0.35 },
+    Rung { scale: 0.70, grass_distance: 0.30, grass_count: 0.35 },
+    Rung { scale: 0.60, grass_distance: 0.30, grass_count: 0.35 },
+    Rung { scale: 0.50, grass_distance: 0.30, grass_count: 0.35 },
 ];
 const WINDOW: usize = 24;
 /// A median this far over the period means frames are being missed.
@@ -117,11 +118,9 @@ impl AdaptiveQuality {
     }
 
     /// The debug menu's grass settings scaled down by the current rung.
-    pub fn apply(&self, mut options: render::debug_settings::DebugRenderOptions) -> render::debug_settings::DebugRenderOptions {
+    pub fn apply(&self, options: render::debug_settings::DebugRenderOptions) -> render::debug_settings::DebugRenderOptions {
         let r = self.rung();
-        options.meadow_distance_scale = (options.meadow_distance_scale * r.grass_distance).clamp(render::debug_settings::MEADOW_DISTANCE_SCALE_MIN, 1.0);
-        options.meadow_density = (options.meadow_density * r.grass_count).clamp(0.0, 1.0);
-        options
+        scale_grass(options, r.grass_distance, r.grass_count)
     }
 
     pub fn metadata(&self) -> serde_json::Value {
@@ -135,6 +134,18 @@ impl AdaptiveQuality {
         format!("{:.0} fps target: render {:.0}%, grass reach {:.0}%, grass count {:.0}%",
             1000.0 / self.target_ms, r.scale * 100.0, r.grass_distance * 100.0, r.grass_count * 100.0)
     }
+}
+
+/// Combine the player's grass controls with live or recorded adaptive factors.
+pub(crate) fn scale_grass(
+    mut options: render::debug_settings::DebugRenderOptions,
+    distance: f32,
+    count: f32,
+) -> render::debug_settings::DebugRenderOptions {
+    options.meadow_distance_scale = (options.meadow_distance_scale * distance)
+        .clamp(render::debug_settings::MEADOW_DISTANCE_SCALE_MIN, 1.0);
+    options.meadow_density = (options.meadow_density * count).clamp(0.0, 1.0);
+    options
 }
 
 #[cfg(test)]
@@ -179,6 +190,28 @@ mod tests {
         run(&mut q, &mut now, 12.0, 40);
         assert_eq!(q.level, 3);
         assert_eq!(q.try_up, FIRST_TRY_UP * 2);
+    }
+
+    #[test]
+    fn roadside_grass_survives_at_every_rung_and_respects_the_players_settings() {
+        use render::debug_settings::DebugRenderOptions;
+        let mut quality = quality(Instant::now());
+        let requested = DebugRenderOptions { meadow_density: 0.55, ..Default::default() };
+        let mut previous = requested;
+        for level in 0..LADDER.len() {
+            quality.level = level;
+            let active = quality.apply(requested);
+            assert!(active.meadow_enabled);
+            assert!(active.meadow_distance_scale * 80.0 >= 24.0);
+            assert!(active.meadow_density >= requested.meadow_density * 0.35);
+            assert!(active.meadow_distance_scale <= previous.meadow_distance_scale);
+            assert!(active.meadow_density <= previous.meadow_density);
+            assert!(!quality.apply(DebugRenderOptions { meadow_enabled: false, ..requested }).meadow_enabled);
+            assert_eq!(quality.apply(DebugRenderOptions { meadow_density: 0.0, ..requested }).meadow_density, 0.0);
+            previous = active;
+        }
+        let footprint = previous.meadow_distance_scale.powi(2) * previous.meadow_density / requested.meadow_density;
+        assert!(footprint <= 0.032);
     }
 
     #[test]

@@ -228,6 +228,13 @@ RGB 130/90/130%, 4 px source LOD error and 100% draw range. These are the last
 applied settings from the 26 October playtest, not Warp engine defaults.
 The earlier 15% grass count is retained in the file as a named reference only.
 
+Native adaptive quality scales the chosen grass reach and patch count to meet
+the display's refresh rate. Its lowest settings keep 30% of the chosen reach
+and 35% of the chosen count. With the 80 m windswept field and saved baseline,
+the grass fades from 19.2 to 24 m and retains 19.25% of candidate patches
+before habitat and visibility culling. Setting Grass off or its count to zero
+in F10 still disables the meadow.
+
 The preset applies at startup before graphics resources are created. Applied
 tree edits carry to subsequent stages, including matching native trunk
 collisions, canopy and shadow resources. Reset restores the saved preset;

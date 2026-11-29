@@ -2776,6 +2776,29 @@ fn has_bark(layer: i32, flags: u32) -> bool {
     return layer <= -3 && layer >= -5 && (flags & (4608u | 32768u)) == 0u;
 }
 
+// A grazing caster's shadow-map slope bias can put its depth behind a trunk
+// even when the hillside is metres above the sunlight ray. Bound the extra
+// work to three points on a ray from a sunlit wood pixel. A sample can prove
+// occlusion; clear samples leave the original shadow-map result in charge.
+fn wood_terrain_sun(p: vec3<f32>, m: Material, visibility: f32) -> f32 {
+    if visibility <= 0.0 || !has_bark(m.layer, m.flags) || light.sun_dir.y <= 0.0 {
+        return visibility;
+    }
+    var result = visibility;
+    let distances = array<f32, 3>(2.0, 8.0, 32.0);
+    for (var i = 0u; i < 3u; i++) {
+        let t = distances[i];
+        let q = p + light.sun_dir.xyz * t;
+        // Only ground above the ray by more than the scene's maximum visual
+        // displacement can prove a blocker. Missing heightfield is empty.
+        let clearance = q.y - (ground_at(q.xz) - world_visibility.params.z);
+        let penumbra = 0.025 + 0.00465 * t;
+        result = min(result, smoothstep(-penumbra, 0.0, clearance));
+        if result == 0.0 { break; }
+    }
+    return result;
+}
+
 // Rest vertices are shared by the static mesh and all posed branches. Both
 // visibility paths interpolate them on the actual deformed triangle.
 fn posed_bark(local: vec3<f32>, authored: vec3<f32>, inst: Instance, gust: vec3<f32>,
@@ -3934,6 +3957,7 @@ fn shade_full(wid: vec3<u32>, lid: vec3<u32>, local: u32) {
                 s_map = mix(trees, s_map, sharp);
             }
         }
+        if world_visibility.params.x < 0.5 { s_map = wood_terrain_sun(p, m, s_map); }
         shadow = mix(1.0, s_map, light.sun_color.w);
     }
     if FEATURE_GRASS_SHADE && shadow > 0.0 && (m.flags & 70u) != 0u {shadow*=mix(1.0,grass_sun_transmittance_receiver(p,l,(m.flags & 2u)!=0u),light.sun_color.w);}
@@ -4427,6 +4451,7 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
         if sun_visibility_required() {
             sun_vis = shadow_detail_receiver(p, n, plane_n);
             if world_visibility.params.w > 0.5 { sun_vis = min(sun_vis, world_terrain_baked_sun(p)); }
+            else { sun_vis = wood_terrain_sun(p, m, sun_vis); }
         }
         sun_vis *= cloud_sun_transmittance(p, light.sun_dir.xyz, light.clouds, light.cloud_motion);
     }

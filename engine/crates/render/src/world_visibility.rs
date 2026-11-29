@@ -79,6 +79,30 @@ mod tests {
         }
     }
     #[test]
+    fn bark_sun_samples_separate_hillside_and_exposed_wood() {
+        // Terrain height minus ray height (metres) at 2, 8 and 32 m along
+        // sunlight at 2 degrees. Four actual marked-area bark receivers from
+        // Sideways seed 4242, round 1, F4 1795986949867. The hillside can
+        // still block even with its full 1.10 m render-surface allowance.
+        let visibility = |excesses: [f32; 3], error: f32, map_visibility: f32| {
+            [2.0, 8.0, 32.0].into_iter().zip(excesses).fold(map_visibility, |v, (distance, excess)| {
+                let width = 0.025 + 0.00465 * distance;
+                let t = (1.0 + (error - excess) / width).clamp(0.0, 1.0);
+                v.min(t * t * (3.0 - 2.0 * t))
+            })
+        };
+        for profile in [[0.251, 1.664, 4.908], [0.290, 1.558, 6.047],
+                        [0.438, 2.079, 6.248], [0.0, 0.915, 4.751]] {
+            assert_eq!(visibility(profile, 1.10, 1.0), 0.0);
+        }
+        for profile in [[-0.1, -0.4, -1.5], [-1e9; 3], [0.9, 0.8, 1.1]] {
+            assert_eq!(visibility(profile, 1.10, 1.0), 1.0);
+            assert_eq!(visibility(profile, 1.10, 0.3), 0.3);
+        }
+        assert_eq!(visibility([0.0; 3], 0.0, 1.0), 1.0);
+    }
+
+    #[test]
     fn terrain_escape_is_bounded_and_numeric_surface_offset_is_not_a_metre_lift() {
         let terrain=flat();
         let too_deep=origin_for_flat_ground(-1.20,1.10);
