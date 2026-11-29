@@ -98,7 +98,13 @@ pub(crate) struct Transparency {
 }
 
 struct Pipelines {
-    draw: [wgpu::RenderPipeline; 2],
+    draw: wgpu::RenderPipeline,
+    /// With DLSS motion metadata; in a browser made on first use (the
+    /// room's glass never asks, and this module is one of its slowest to
+    /// compile: 3.5 s in Chrome on Windows, 29 November 2026).
+    motion: std::sync::OnceLock<wgpu::RenderPipeline>,
+    module: wgpu::ShaderModule,
+    layout: wgpu::PipelineLayout,
     /// Depth only: the nearest refracting surface per pixel.
     front: Option<wgpu::RenderPipeline>,
 }
@@ -157,7 +163,21 @@ fn pipelines(gpu: &Gpu, layout: &wgpu::PipelineLayout, source: &str, front: Opti
         multiview_mask: None,
         cache: gpu.pipeline_cache(),
     }));
-    let draw = [false, true].map(|motion| {
+    let draw = draw_pipeline(gpu, layout, &module, false);
+    let motion = std::sync::OnceLock::new();
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = motion.set(draw_pipeline(gpu, layout, &module, true));
+    Pipelines { draw, motion, module, layout: layout.clone(), front }
+}
+
+impl Pipelines {
+    fn draw(&self, gpu: &Gpu, motion: bool) -> &wgpu::RenderPipeline {
+        if motion { self.motion.get_or_init(|| draw_pipeline(gpu, &self.layout, &self.module, true)) } else { &self.draw }
+    }
+}
+
+fn draw_pipeline(gpu: &Gpu, layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule, motion: bool) -> wgpu::RenderPipeline {
+    {
         let mut targets = vec![Some(wgpu::ColorTargetState {
             format: wgpu::TextureFormat::Rgba16Float,
             blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
@@ -174,7 +194,7 @@ fn pipelines(gpu: &Gpu, layout: &wgpu::PipelineLayout, source: &str, front: Opti
             label: Some("transparent car surfaces"),
             layout: Some(layout),
             vertex: wgpu::VertexState {
-                module: &module,
+                module,
                 entry_point: Some("transparent_vs"),
                 compilation_options: Default::default(),
                 buffers: &[],
@@ -193,7 +213,7 @@ fn pipelines(gpu: &Gpu, layout: &wgpu::PipelineLayout, source: &str, front: Opti
             }),
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
-                module: &module,
+                module,
                 entry_point: Some(if motion { "transparent_motion_fs" } else { "transparent_fs" }),
                 compilation_options: Default::default(),
                 targets: &targets,
@@ -201,8 +221,7 @@ fn pipelines(gpu: &Gpu, layout: &wgpu::PipelineLayout, source: &str, front: Opti
             multiview_mask: None,
             cache: gpu.pipeline_cache(),
         })
-    });
-    Pipelines { draw, front }
+    }
 }
 
 type MeshKey = (u32, u32);
@@ -753,7 +772,7 @@ impl Transparency {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&self.pipelines.draw[usize::from(motion)]);
+            pass.set_pipeline(self.pipelines.draw(gpu, motion));
             pass.set_bind_group(0, scene_bind, &[]);
             pass.set_bind_group(1, &view_bind, &[]);
             pass.set_bind_group(2, &order.bind, &[]);
