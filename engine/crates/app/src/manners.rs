@@ -184,8 +184,28 @@ pub fn process() -> &'static str {
 /// The window covers its monitor (true when that cannot be told).
 fn fills(w: &Window) -> bool {
     let Some(m) = w.current_monitor() else { return true };
-    let (s, m) = (w.inner_size(), m.size());
-    m.width == 0 || (s.width >= m.width && s.height >= m.height)
+    covers(w.inner_size(), m.size())
+}
+
+/// A fullscreen window on a notched MacBook stops under the notch (the safe
+/// area): 2992x1878 on a 2992x1934 screen. Count that as covering it; a
+/// window that kept its old, windowed size is much smaller.
+fn covers(s: winit::dpi::PhysicalSize<u32>, m: winit::dpi::PhysicalSize<u32>) -> bool {
+    m.width == 0 || (s.width >= m.width && s.height as u64 * 100 >= m.height as u64 * 94)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::covers;
+    use winit::dpi::PhysicalSize as S;
+
+    #[test]
+    fn notched_fullscreen_covers_the_screen() {
+        assert!(covers(S::new(2992, 1878), S::new(2992, 1934)));
+        assert!(covers(S::new(3840, 2160), S::new(3840, 2160)));
+        assert!(!covers(S::new(1600, 1000), S::new(2992, 1934)));
+        assert!(!covers(S::new(2992, 1500), S::new(2992, 1934)));
+    }
 }
 
 /// The time of day (UTC, as the host's log) for log lines that must line up
