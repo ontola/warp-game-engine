@@ -22,6 +22,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
 - [Card tier for baked trees, 3 to 4 December](2026-12-03-card-trees.md)
 - [Forest flight frame times: sun levels kept across range and ladder changes, shadow scale swings, slots that cast nothing](2026-12-02-forest-flight-frame-times.md)
 - [Tree detail flickering up close at 4K, 2 December](2026-12-02-close-tree-flicker.md)
+- [Shared grown trees in the Sideways forest chase](2026-11-29-sideways-vegetation-performance.md)
 - [Port Meridian pedestrian impacts and witnesses](2026-11-28-wta-road-witnesses.md)
 - [Port Meridian street cars and rally model reuse](2026-11-28-wta-car-fleet.md)
 - [Grounded car handling: measured tyre, surfaces, ABS](2026-11-27-grounded-car-handling.md)

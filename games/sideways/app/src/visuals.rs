@@ -493,45 +493,55 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
     scene.add_classified_instance(road, Affine3A::IDENTITY, GeometryCategory::Terrain);
     log.push(format!("terrain + road clusters: {:.0} ms", t.elapsed().as_secs_f64() * 1e3));
 
-    // Three shared evergreen archetypes, used unchanged by every distance LOD.
+    // Each forest builds its shared meshes before placing the native trees.
+    use crate::plant_population::Mode;
     let t = std::time::Instant::now();
-    let tree_fullness = crate::tree_assets::configured_fullness()?;
-    let mixed_species = crate::plant_population::configured()?;
-    if !mixed_species {
-        log.push(format!("tree crown source: fullness={tree_fullness:.3}, stem-anchored frond expansion; shared near/far source, unchanged tree counts, wood/colliders, triangle counts and alpha"));
-    }
+    let mode = crate::plant_population::configured()?;
     let mut tree_meshes = Vec::new();
-    let mut tree_source_archetypes = Vec::new();
-    let (recipe_forest, tree_pool) = if mixed_species {
-        let (log, pool) = crate::plant_population::plant_forest(&mut scene, stage, &chunks, cameras)?;
-        (Some(log), Some(pool))
-    } else { (None, None) };
-    if recipe_forest.is_none() {
-    for archetype in sideways::vegetation::TreeArchetype::ALL {
-        let surfaces = crate::tree_assets::load_with_fullness(&r, archetype, tree_fullness)?;
-        let crown_fronds = crate::tree_assets::crown_frond_count(&surfaces)?;
-        let crown_triangles: usize = surfaces.iter().filter(|(name, _, _)|
-            !name.contains("trunk") && !name.contains("bark")).map(|(_, _, i)| i.len()/3).sum();
-        let source_triangles: usize = surfaces.iter().map(|(_, _, i)| i.len()/3).sum();
-        tree_source_archetypes.push(serde_json::json!({"archetype":archetype.label(),
-            "fronds":crown_fronds,"crown_triangles":crown_triangles,"source_triangles":source_triangles}));
-        let cm = crate::tree_assets::cluster(&surfaces, trunk_a_mat, trunk_b_mat, bark_mat, crown_mat);
-        log.push(format!("{}: {} leaf tris, {} root tris, {} clusters, {} levels", archetype.label(), cm.leaf_triangles(), cm.root_triangles(), cm.clusters.len(), cm.levels));
-        tree_meshes.push(scene.add_mesh(&cm));
-        mesh_names.push(format!("evergreen {}", archetype.label()));
-    }
-    }
-    let tree_source = recipe_forest.clone().unwrap_or_else(|| serde_json::json!({"fullness":tree_fullness,
-        "recipe":"stem_anchored_frond_expansion_v1","source_archetypes":tree_source_archetypes,
-        "shared_near_far":true,"alpha_modified":false,"wood_modified_by_fullness":false}));
+    let (mut tree_source, tree_pool) = match mode {
+        Mode::Reference => {
+            let tree_fullness = crate::tree_assets::configured_fullness()?;
+            let mut tree_source_archetypes = Vec::new();
+            log.push(format!("tree crown source: fullness={tree_fullness:.3}, stem-anchored frond expansion; shared near/far source, unchanged tree counts, wood/colliders, triangle counts and alpha"));
+            for archetype in sideways::vegetation::TreeArchetype::ALL {
+                let surfaces = crate::tree_assets::load_with_fullness(&r, archetype, tree_fullness)?;
+                let crown_fronds = crate::tree_assets::crown_frond_count(&surfaces)?;
+                let crown_triangles: usize = surfaces.iter().filter(|(name, _, _)|
+                    !name.contains("trunk") && !name.contains("bark")).map(|(_, _, i)| i.len()/3).sum();
+                let source_triangles: usize = surfaces.iter().map(|(_, _, i)| i.len()/3).sum();
+                tree_source_archetypes.push(serde_json::json!({"archetype":archetype.label(),
+                    "fronds":crown_fronds,"crown_triangles":crown_triangles,"source_triangles":source_triangles}));
+                let cm = crate::tree_assets::cluster(&surfaces, trunk_a_mat, trunk_b_mat, bark_mat, crown_mat);
+                log.push(format!("{}: {} leaf tris, {} root tris, {} clusters, {} levels", archetype.label(), cm.leaf_triangles(), cm.root_triangles(), cm.clusters.len(), cm.levels));
+                tree_meshes.push(scene.add_mesh(&cm));
+                mesh_names.push(format!("evergreen {}", archetype.label()));
+            }
+            let metadata = serde_json::json!({"fullness":tree_fullness,
+                "recipe":"stem_anchored_frond_expansion_v1","source_archetypes":tree_source_archetypes,
+                "shared_near_far":true,"alpha_modified":false,"wood_modified_by_fullness":false});
+            (metadata, None)
+        }
+        Mode::Mixed => {
+            let (metadata, pool) = crate::plant_population::plant_forest(&mut scene, stage, &chunks, cameras)?;
+            (metadata, Some(pool))
+        }
+        Mode::Grown | Mode::GrownLow => {
+            if std::env::var("SIDEWAYS_VOXEL_TREE_PATCH").is_ok_and(|v| v != "0") {
+                return Err("SIDEWAYS_VOXEL_TREE_PATCH uses only reference-tree volumes".into());
+            }
+            let (meshes, metadata) = crate::plant_population::grown_trees::add_sources(&mut scene, pine_tint, &mut mesh_names, mode == Mode::Grown)?;
+            tree_meshes = meshes;
+            (metadata, None)
+        }
+    };
     let mut trees = 0;
     let mut families = [0usize; 3]; let mut juveniles = 0usize;
     let mut species_counts = [0usize; 4];
-    for c in chunks.iter().filter(|_| !mixed_species) {
+    for c in chunks.iter().filter(|_| mode != Mode::Mixed) {
         for spot in &c.trees {
             let phenotype = stage.vegetation.tree(stage.noise_seed as u64, spot.pos.0, spot.pos.2);
             let family = phenotype.archetype.index();
-            let variant = if mixed_species { crate::plant_population::stage_index(stage, spot.pos.0, spot.pos.2) } else { family };
+            let variant = mode.mesh_index(stage, spot.pos.0, spot.pos.2, family);
             let xf = Affine3A::from_scale_rotation_translation(
                 crate::tree_assets::native_scale(spot),
                 Quat::from_rotation_y(spot.yaw),
@@ -543,19 +553,30 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
             families[family] += 1; species_counts[variant] += 1; juveniles += usize::from(phenotype.juvenile);
         }
     }
-    if let Some(forest) = &recipe_forest {
-        log.push(format!("recipe forest: {forest}"));
-    } else {
+    if mode == Mode::Mixed {
+        log.push(format!("recipe forest: {tree_source}"));
+    } else if mode == Mode::Reference {
         log.push(format!("trees: {trees} instances, {} canopy / {} tapered conifer / {} stout trunk; {juveniles} juveniles; 3 shared evergreen source archetypes, {:.0} ms", families[0], families[1], families[2], t.elapsed().as_secs_f64() * 1e3));
     }
 
     // World-fixed trees extend the forested horizon, using the same source
     // models and LOD as the near forest. Native road/physics are retained.
-    if !mixed_species && std::env::var("SIDEWAYS_DISTANT_FOREST").as_deref() != Ok("0") {
-        match crate::distant_forest::add(&mut scene, stage, &chunks, terrain_mat, &tree_meshes, &mut mesh_names, Default::default(), mixed_species) {
-            Ok(summary) => log.push(summary),
+    let mut far_counts = [0usize; 4];
+    if mode != Mode::Mixed && std::env::var("SIDEWAYS_DISTANT_FOREST").as_deref() != Ok("0") {
+        match crate::distant_forest::add(&mut scene, stage, &chunks, terrain_mat, &tree_meshes, &mut mesh_names, Default::default(), mode) {
+            Ok(summary) => { far_counts = summary.species_counts; log.push(summary.log); }
+            Err(reason) if mode.is_grown() => return Err(reason),
             Err(reason) => log.push(format!("distant forest unavailable: {reason}")),
         }
+    }
+    if mode != Mode::Mixed {
+        tree_source["near_trees"] = serde_json::json!(trees);
+        tree_source["far_trees"] = serde_json::json!(far_counts.iter().sum::<usize>());
+    }
+    if mode.is_grown() {
+        tree_source["near_species_counts"] = serde_json::json!(species_counts);
+        tree_source["far_species_counts"] = serde_json::json!(far_counts);
+        log.push(format!("grown forest: {tree_source}"));
     }
     // Rock detail is part of the native terrain source mesh. The retired
     // twelve-overlay route used a second geometry/normal field and caused

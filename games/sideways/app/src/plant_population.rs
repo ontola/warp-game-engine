@@ -9,15 +9,42 @@ pub const TREE_IDS: [&str; 4] = ["spruce", "pine", "birch", "broadleaf"];
 const SHRUB_IDS: [&str; 2] = ["juniper", "shrub"];
 const MAX_SHRUBS: usize = 512;
 
-pub fn mode(value: Option<&str>) -> Result<bool, String> {
-    match value {
-        None | Some("reference") => Ok(false),
-        Some("mixed") => Ok(true),
-        _ => Err("SIDEWAYS_TREE_SPECIES must be reference or mixed".into()),
+#[path = "grown_trees.rs"]
+pub mod grown_trees;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Reference,
+    Mixed,
+    Grown,
+    GrownLow,
+}
+
+impl Mode {
+    pub fn is_grown(self) -> bool {
+        matches!(self, Self::Grown | Self::GrownLow)
+    }
+
+    /// Use the same world-space grove on either side of the terrain boundary.
+    pub fn mesh_index(self, stage: &Stage, x: f32, z: f32, family: usize) -> usize {
+        match self {
+            Self::Reference => family,
+            Self::Grown | Self::GrownLow | Self::Mixed => stage_index(stage, x, z),
+        }
     }
 }
 
-pub fn configured() -> Result<bool, String> {
+pub fn mode(value: Option<&str>) -> Result<Mode, String> {
+    match value {
+        None | Some("reference") => Ok(Mode::Reference),
+        Some("mixed") => Ok(Mode::Mixed),
+        Some("grown") => Ok(Mode::Grown),
+        Some("grown-low") => Ok(Mode::GrownLow),
+        _ => Err("SIDEWAYS_TREE_SPECIES must be reference, mixed, grown, or grown-low".into()),
+    }
+}
+
+pub fn configured() -> Result<Mode, String> {
     mode(std::env::var("SIDEWAYS_TREE_SPECIES").ok().as_deref())
 }
 
@@ -137,8 +164,11 @@ mod tests {
             counts[chosen] += 1;
         }
         assert!(counts.iter().all(|count| *count > 200));
-        assert!(!mode(None).unwrap());
-        assert!(mode(Some("mixed")).unwrap());
+        assert_eq!(mode(None).unwrap(), Mode::Reference);
+        assert_eq!(mode(Some("reference")).unwrap(), Mode::Reference);
+        assert_eq!(mode(Some("mixed")).unwrap(), Mode::Mixed);
+        assert_eq!(mode(Some("grown")).unwrap(), Mode::Grown);
+        assert_eq!(mode(Some("grown-low")).unwrap(), Mode::GrownLow);
         assert!(mode(Some("unknown")).is_err());
     }
 }

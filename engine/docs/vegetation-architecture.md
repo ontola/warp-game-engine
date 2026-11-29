@@ -6,7 +6,11 @@ plans. Architecture first; no interactive playtest until requested.
 
 ## Baking species for a fixed forest
 
-Warp Theft Auto grows its Jeffrey pines and Norway spruces with `plant_growth`. Its birch and broadleaf trees use the engine's `plant_species` recipes. The offline `bake_woodland_tree` example takes a species, seed, age, target height, trunk radius and two triangle budgets. Both meshes use the same source branches and foliage samples. On the standard tier, the cooker groups growth samples into tapered sprays along each limb. On the phone tier, it fits a small number of closed surfaces to the crown. Both tiers preserve the bends in the largest stems. The game chooses a budget for each species and keeps its planting map and trunk collision dimensions.
+Rust games can grow one specimen with `render::woodland_tree::Source::grow` and call `Source::tier` for each triangle budget. Each tier draws its wood and crown from the same branch and foliage samples. Jeffrey pine and Norway spruce use `plant_growth`. Birch and broadleaf use `plant_species` recipes. The input seed, age, height and trunk radius belong to the game. Detailed tiers group foliage into tapered sprays along the limbs. Coarse tiers fit closed surfaces to clusters of growth samples. Both retain the bends in the largest stems.
+
+For an open crown near the viewer, bake a `woodland_tree::SprayAtlas` from the species' needle or leaf template geometry and call `Source::sprays`. This tier fits folded cutouts to the specimen's actual foliage samples. The budget covers both the supporting wood and the sprays. Reuse the texture across placements with the same spray template. `ClusterMesh::with_coarse_hierarchy` can attach the lower-cost cuts to the open tier so camera and shadow selection use the renderer's projected-error test. These meshes depict a tree in its rest pose.
+
+The offline `bake_woodland_tree` example exposes the same cooker to asset pipelines. Warp Theft Auto and Space Racer use it to produce static assets. The native Sideways experiment grows four specimens at scene creation and shares their meshes across the stage. See the [Sideways forest modes](../../games/sideways/README.md#tree-species).
 
 The same example has a card tier, `bake_woodland_tree --cards SPECIES SEED AGE HEIGHT STANDARD_TRIS PHONE_TRIS OUT_DIR [STANDARD_TEXTURES PHONE_TEXTURES]` (`examples/woodland/cards.rs`), for all nine species. It keeps the wood of the closed tiers and spends the rest of the budget on foliage cards:
 
