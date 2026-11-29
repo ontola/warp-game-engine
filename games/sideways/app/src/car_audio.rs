@@ -39,12 +39,6 @@ pub fn load_sounds(path: Option<&str>) -> Result<Sounds, String> {
     }
 }
 
-/// The sound model id of a car spec (cars.luau model ids).
-pub fn sound_id(car: &Car) -> &'static str {
-    let m = &car.spec.model;
-    sideways::spec::GRID.iter().copied().find(|g| m.contains(g)).unwrap_or("base")
-}
-
 /// What the engine and tyres are doing, for the synth.
 pub fn controls(car: &Car, _phys: &Physics) -> (Controls, TyreControls) {
     let road = car.road_telemetry();

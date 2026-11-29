@@ -1,6 +1,5 @@
--- How each car's engine sounds (engine/crates/audio, after engine-sim):
--- runner pressures, delayed along their pipes, through engine-sim's
--- synthesizer and a recorded exhaust impulse response from assets/sound/ir.
+-- Each rally engine fires into its own headers and a lined expansion chamber.
+-- The EJ3 reference below uses engine-sim's recorded impulse response instead.
 --
 -- When an edit applies: at the next stage (the game's sound starts again
 -- with every stage), and `sideways sound` reads it at every run (no cargo
@@ -12,10 +11,9 @@
 
 return {
 	sounds = {
-		-- Every car in play and `sideways sound --race` gets this engine: the
-		-- engine-sim reference (Subaru EJ 3, models.ej3 below). Empty: each car
-		-- its own model.
-		every_car = "ej3",
+		-- Leave empty to use the selected car. Set to "ej3" to audition the
+		-- original engine-sim reference across the whole grid.
+		every_car = "",
 
 		-- A Rally2-like 1.6 l turbo inline four.
 		base = {
@@ -28,7 +26,9 @@ return {
 			turbo = true,
 			whistle = {1800.0, 7800.0},
 			gear_teeth = 23.0,
-			pops = 0.18,
+			-- Ignition cuts already interrupt the firing pulses during a shift.
+			-- The optional broadband anti-lag bang overwhelms the pipe voice.
+			pops = 0.0,
 			exhaust = 0.8,
 			-- Synthetic layers on top of the exhaust (intake roar, valve ticks, gear
 			-- whine, turbo whistle and blow-off). Off: engine-sim has none, and in play
@@ -74,23 +74,33 @@ return {
 				name = "Asti Stradale inline 4 turbo",
 				headers = {0.55, 0.58, 0.58, 0.55},
 				pipe = 3.3,
+				exhaust = 0.54,
+				muffler = {
+					inlet_length = 1.50, inlet_diameter = 0.056,
+					chamber_length = 0.42, chamber_diameter = 0.145,
+					outlet_length = 0.61, outlet_diameter = 0.053,
+					packing = 0.65,
+				},
 			},
 
 			-- Quattro-like five: 1-2-4-5-3, a firing every 144 degrees, the warble of
-			-- half orders (2.5 per revolution), and a lot of anti-lag.
+			-- half orders (2.5 per revolution).
 			mv6 = {
 				name = "MV6 inline 5 turbo",
 				cylinders = 5,
 				firing_order = {1, 2, 4, 5, 3},
 				headers = {0.52, 0.56, 0.60, 0.56, 0.52},
 				pipe = 2.7,
+				exhaust = 0.46,
+				muffler = {
+					inlet_length = 1.38, inlet_diameter = 0.062,
+					chamber_length = 0.35, chamber_diameter = 0.134,
+					outlet_length = 0.51, outlet_diameter = 0.060,
+					packing = 0.56,
+				},
 				roughness = {0.16, 0.06},
-				pops = 0.32,
 				whistle = {1600.0, 7000.0},
 			},
-
-			-- Not minimal_muffling_01: its 2.3 kHz resonance rings ~0.1 s after every
-			-- pulse, a high whistle in play. The base response (02) it is.
 
 			-- Impreza-like flat four: even firing, but 1-3-2-4 into unequal headers,
 			-- so the pulses reach the collector unevenly: the boxer burble.
@@ -99,11 +109,14 @@ return {
 				firing_order = {1, 3, 2, 4},
 				headers = {0.48, 0.48, 0.98, 0.98},
 				pipe = 3.1,
-				pops = 0.14,
+				exhaust = 0.52,
+				muffler = {
+					inlet_length = 1.70, inlet_diameter = 0.057,
+					chamber_length = 0.49, chamber_diameter = 0.154,
+					outlet_length = 0.63, outlet_diameter = 0.054,
+					packing = 0.72,
+				},
 			},
-
-			-- engine-sim's Subaru EJ25 uses mild_exhaust, but here that is 20 dB
-			-- under the reference above 2 kHz: muffled. The base response it is.
 
 			-- The reference: engine-sim's "Subaru EJ 3" (3_cylinder_boxer.mr), a flat
 			-- four with one cylinder missing. It fires at 0, 180 and 360 degrees, then
