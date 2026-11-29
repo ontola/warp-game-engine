@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [GPU cost of grass contact in Sideways](2026-11-29-sideways-grass-contact-timing.md)
 - [Soft ground contact around Sideways grass roots](2026-11-29-sideways-grass-contact.md)
 - [Gravel and litter on the Sideways rally bank](2026-11-29-sideways-bank-soil.md)
 - [Grass density from individual blade establishment](2026-11-29-sideways-grass-establishment.md)
