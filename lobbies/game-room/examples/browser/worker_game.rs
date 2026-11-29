@@ -171,9 +171,12 @@ fn prepare_on_page(folder: &str, players: usize) {
     let folder = folder.to_string();
     app::web::spawn(async move {
         let started = web_time::Instant::now();
+        // Nobody picked it yet: its progress is only logged. A loading card
+        // over the room read as the game starting by itself (Mancave,
+        // 29 November: "Loading Dead Miles" with nobody playing).
+        app::web::mute_progress(true);
         let result = warp::web::load_scripts(&folder, Some(players)).await;
-        // Its progress steps only logged (the room's card is quiet); clear them.
-        app::web::progress(None, "Ready");
+        app::web::mute_progress(false);
         PAGE.with(|p| {
             let mut p = p.borrow_mut();
             let Some(prep) = p.as_mut().filter(|p| p.folder == folder && p.players == players && p.game.is_none()) else { return };
