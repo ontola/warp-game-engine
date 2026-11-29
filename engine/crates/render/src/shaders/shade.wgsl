@@ -3428,7 +3428,7 @@ fn shade_full(wid: vec3<u32>, lid: vec3<u32>, local: u32) {
         // uv.y=1+macro-up separates broad geology from micro-relief normals.
         // The zero legacy encoding falls back to the old authored normal.
         let up = select(n.y, clamp(uv.y - 1.0, 0.0, 1.0), uv.y >= 1.0);
-        let m_rock = smoothstep(0.72, 0.5, up + (fbm(wuv / 3.0) - 0.5) * 0.15);
+        let m_rock = 1.0 - smoothstep(0.5, 0.72, up + (fbm(wuv / 3.0) - 0.5) * 0.15);
         var c = vec3<f32>(0.0);
         // A fully exposed rock face has no soil contribution. Reusing the
         // terrain material must not also sample four invisible soil layers.
@@ -3438,11 +3438,30 @@ fn shade_full(wid: vec3<u32>, lid: vec3<u32>, local: u32) {
             let verge = terrain_layer(mat_layer + 2, wuv, 2.6, mapping) * vec3<f32>(0.68, 0.94, 0.70);
             let ground = terrain_layer(mat_layer + 3, wuv, 3.0, mapping) * vec3<f32>(0.85, 0.8, 0.75);
             let road_d = clamp(uv.x / 14.0, 0.0, 1.0);
-            let m_needles = smoothstep(0.48, 0.62, fbm(wuv / 11.0 + 7.0));
+            let litter_field = fbm(wuv / 11.0 + 7.0);
+            let soil_field = fbm(wuv / 2.5);
+            var m_needles = smoothstep(0.48, 0.62, litter_field);
             // Grass on the verge, thinning into the wood, patchy in clearings.
-            let m_verge = clamp((1.0 - smoothstep(6.0, 24.0, uv.x)) * 0.85 + smoothstep(0.55, 0.8, fbm(wuv / 23.0 + 3.0)) * 0.5, 0.0, 1.0);
-            var m_bare = 1.0 - smoothstep(0.03, 0.12, road_d + (fbm(wuv / 2.5) - 0.5) * 0.12);
-            m_bare = max(m_bare, smoothstep(0.82, 0.62, up) * 0.8);
+            var m_verge = clamp((1.0 - smoothstep(6.0, 24.0, uv.x)) * 0.85 + smoothstep(0.55, 0.8, fbm(wuv / 23.0 + 3.0)) * 0.5, 0.0, 1.0);
+            let road_bare = 1.0 - smoothstep(0.03, 0.12, road_d + (soil_field - 0.5) * 0.12);
+            let exposure = 1.0 - smoothstep(0.62, 0.82, up);
+            let bank = exposure * smoothstep(1.0, 3.0, uv.x);
+            var exposed_soil = 0.8 * exposure;
+            var soil_tint = vec3<f32>(1.0);
+            if bank > 0.0 {
+                // Coarse grit stays exposed in some patches. Between them,
+                // leaf litter takes over. Bright grains break up the margins.
+                let grain = dot(ground, vec3<f32>(0.2126, 0.7152, 0.0722));
+                let chips = clamp(0.75 * (grain - 0.08), -0.045, 0.055);
+                let mineral = smoothstep(0.41, 0.60, mix(litter_field, soil_field, 0.70) + chips);
+                let pocket = bank * (1.0 - mineral);
+                m_needles *= 1.0 - 0.85 * pocket;
+                m_verge *= 1.0 - 0.90 * pocket;
+                exposed_soil += bank * (mix(0.09, 1.0, mineral) - 0.80);
+                soil_tint = mix(vec3<f32>(1.0),
+                    mix(vec3<f32>(0.42, 0.38, 0.34), vec3<f32>(1.30, 1.19, 1.06), mineral), bank);
+            }
+            let m_bare = max(road_bare, exposed_soil);
             c = mix(moss, needles, m_needles);
             c = mix(c, verge, m_verge);
             c = mix(c, ground, m_bare);
@@ -3450,7 +3469,7 @@ fn shade_full(wid: vec3<u32>, lid: vec3<u32>, local: u32) {
             nt = mix(nt, terrain_layer_normal(mat_layer + 2, wuv, 2.6, mapping), m_verge);
             nt = mix(nt, terrain_layer_normal(mat_layer + 3, wuv, 3.0, mapping), m_bare);
             nn = perturb_xz(n, nt);
-            c *= 0.78 + 0.34 * fbm(wuv / 31.0);
+            c *= soil_tint * (0.78 + 0.34 * fbm(wuv / 31.0));
             let contact_strength=bitcast<f32>(meadow_substrate.control.w);
             if FEATURE_MEADOW && contact_strength>0.0 && meadow_substrate.contact.x>0.0 {
                 let params=meadow_substrate.contact;

@@ -69,6 +69,8 @@ not select the meadow.
 
 On a natural bank, grass uses the steepness around each root. The photographed tufts in a native drive become sparser on exposed ground. In the GPU meadow, each individual blade has a fixed chance to establish at its anchor. Fewer blades grow toward exposed rock, and each survivor keeps its original width and height. The road clearance still follows the driving surface. [Grass on banks and exposed soil](../../engine/docs/vegetation-architecture.md#grass-on-banks-and-exposed-soil)
 
+The full terrain shader mixes the bank's gravel and forest litter in metre-scale patches. The slope and distance from the road control how strongly they appear. The same patches select the photographed surface colour and normal maps, so the grains and litter respond to light. [Fixed-camera soil comparison](../../engine/docs/log/2026-11-29-sideways-bank-soil.md)
+
 The GPU meadow defaults to `SIDEWAYS_MEADOW_PROFILE=windswept`: curved blades,
 yellow-green tips and travelling noise wind. Six segments smoothly morph into
 one triangle over growth-scaled 3â€“6 m; the cooked three-segment cut is unused.
