@@ -244,6 +244,20 @@ pub(crate) mod page {
         { let _ = index; false }
     }
 
+    /// Enter pressed on the loading page (index.html
+    /// `window.splitscreenEarlyKeyboard`): true once, then it is taken off.
+    fn early_keyboard() -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let Some(window) = web_sys::window() else { return false };
+            let early = js_sys::Reflect::get(&window, &"splitscreenEarlyKeyboard".into()).ok().is_some_and(|v| v.is_truthy());
+            if early { let _ = js_sys::Reflect::set(&window, &"splitscreenEarlyKeyboard".into(), &false.into()); }
+            return early;
+        }
+        #[allow(unreachable_code)]
+        false
+    }
+
     fn devices(h: &mut Host, devices: &[(Device, Controls)]) -> Option<Vec<Vec<Device>>> {
         for (dev, c) in devices {
             // Any key on the keyboard: the keyboard on the room's table hops.
@@ -280,7 +294,9 @@ pub(crate) mod page {
             let released = *dev == Device::Keyboard && h.kb_enter && !enter;
             if *dev == Device::Keyboard { h.kb_enter = enter && !h.bound.contains(&Some(Device::Keyboard)); }
             let active = match dev {
-                Device::Keyboard => released || (solo_seat && !enter && (key_action || c.look != [0.0; 2])),
+                // Enter on the loading page joins as soon as the room is up.
+                Device::Keyboard => released || (solo_seat && !enter && (key_action || c.look != [0.0; 2]))
+                    || (early_keyboard() && !h.bound.contains(&Some(Device::Keyboard))),
                 // As at home: A joins; anything else only jiggles the pads on the table.
                 // A pad that pressed A on the loading page joins as soon as it shows up.
                 Device::Pad(i) => c.pressed.has(Buttons::SOUTH) || (!h.seen.contains(dev) && early_pad(*i)),

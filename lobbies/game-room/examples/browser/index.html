@@ -464,6 +464,8 @@ window.warpGpuProblem = message => {
 // presses A that player is in (the room seats it at once, main.rs
 // early_pads via window.splitscreenEarlyPads).
 window.splitscreenEarlyPads = [];
+// Enter while loading: the keyboard player is in too (main.rs early_keyboard).
+window.splitscreenEarlyKeyboard = false;
 {
   const pill = document.getElementById('pad-hint'), text = document.getElementById('pad-hint-text'), title = pill.querySelector('strong');
   const A = '<i class="pad-a">A</i>';
@@ -471,7 +473,7 @@ window.splitscreenEarlyPads = [];
     if (box.classList.contains('later') || box.hidden) return;
     const pads = [...(navigator.getGamepads?.() || [])].filter(p => p && p.connected);
     for (const p of pads) if (p.buttons[0]?.pressed && !window.splitscreenEarlyPads.includes(p.index)) window.splitscreenEarlyPads.push(p.index);
-    const ready = window.splitscreenEarlyPads.length;
+    const ready = window.splitscreenEarlyPads.length + (window.splitscreenEarlyKeyboard ? 1 : 0);
     pill.classList.toggle('found', pads.length > 0 && !ready);
     pill.classList.toggle('ready', ready > 0);
     // Glyph only once a controller is there (nothing to press A on before).
@@ -483,6 +485,10 @@ window.splitscreenEarlyPads = [];
     requestAnimationFrame(watch);
   };
   requestAnimationFrame(watch);
+  addEventListener('keydown', e => {
+    if (e.code !== 'Enter' && e.code !== 'NumpadEnter' || box.classList.contains('later') || box.hidden) return;
+    window.splitscreenEarlyKeyboard = true;
+  });
 }
 const android = /Android/i.test(navigator.userAgent);
 
