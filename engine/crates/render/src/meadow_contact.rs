@@ -165,6 +165,7 @@ mod tests {
         let body = include_str!("shaders/meadow_contact_generate.wgsl");
         assert!(body.contains("meadow_generate_cell(cell,true)"));
         assert!(body.contains("meadow_road_anchor_allowed("));
+        assert!(body.contains("meadow_blade_established(habitat,anchor.xyz)"));
         assert!(body.contains("if accepted<=0.0 {return;}"));
         assert!(!body.contains("meadow_in_frustum"));
         assert!(!body.contains("meadow_occluded"));

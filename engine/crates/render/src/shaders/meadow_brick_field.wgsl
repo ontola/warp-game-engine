@@ -36,11 +36,12 @@ fn brick_source_world(job:u32)->BrickWorldSample {
     var result:BrickWorldSample;
     let max_samples=u32(brick_params.physical.z);let root_index=job/max_samples;
     let root=brick_roots_buffer[root_index];if root.valid.x==0u {return result;}
-    let plant=root.plant;let variant=plant.road_variant_tint.z;
+    let plant=root.plant;let habitat=plant.road_variant_tint.z;let variant=meadow_variant(habitat);
     if variant>=3u {return result;}
     let range=brick_params.ranges[variant];let local=job%max_samples;
     if local>=range.y {return result;}
     let source=brick_source[range.x+local];let anchor=source.anchor_branch.xyz;
+    if !meadow_blade_established(habitat,anchor) {return result;}
     let base=meadow_yaw(anchor,plant.yaw.xy);
     if !meadow_road_anchor_allowed(plant.road_variant_tint.x,bitcast<f32>(plant.road_variant_tint.y),
         base.xz,plant.root_scale.xz+base.xz,meadow.grid.z) {return result;}

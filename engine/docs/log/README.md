@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Grass density from individual blade establishment](2026-11-29-sideways-grass-establishment.md)
 - [Grass growth across the Sideways roadside bank](2026-11-29-sideways-grass-habitat.md)
 - [Shared grown trees in the Sideways forest chase](2026-11-29-sideways-vegetation-performance.md)
 - [Port Meridian pedestrian impacts and witnesses](2026-11-28-wta-road-witnesses.md)

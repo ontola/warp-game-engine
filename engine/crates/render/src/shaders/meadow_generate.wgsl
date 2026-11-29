@@ -159,13 +159,12 @@ fn meadow_generate_cell(cell:vec2<i32>,page:bool)->MeadowCandidate {
     if !page && (horizontal>=meadow.range.x || (meadow.support.z>1.5 && horizontal<meadow.shape.w)) {return result;}
     let ground=meadow_ground_at(xz);
     if !ground.valid {return result;}
-    var scale=meadow_growth_factor(xz,cell,seed)*meadow.shape.x;
+    let scale=meadow_growth_factor(xz,cell,seed)*meadow.shape.x;
+    var chance=1.0;
     if ground.site_up>=0.0 {
-        // Scale the blades around their individual anchors, not the entire
-        // patch. Edges recede smoothly without punching out a full tuft.
-        scale*=meadow_slope_suitability(ground.site_up);
+        chance=meadow_slope_suitability(ground.site_up);
     } else if ground.up<=0.7 {return result;}
-    if scale<=0.0 {return result;}
+    if chance<=0.0 || scale<=0.0 {return result;}
     let variant=meadow_source_variant(cell,xz,seed,meadow.grid.w,meadow_recipe[0].z);
     var max_angle=0.0;
     for(var branch=0u;branch<4u;branch++) {
@@ -205,11 +204,8 @@ fn meadow_generate_cell(cell:vec2<i32>,page:bool)->MeadowCandidate {
     }
     let habitat_up=select(ground.up,ground.site_up,ground.site_up>=0.0);
     let coverage=meadow_habitat_coverage(xz,ground.road,habitat_up,seed);
-    // Suitable cells retain their shared source. Gradual patch-edge density
-    // is authored into actual blade roots and recooked into the far atlas;
-    // deleting a whole cell here would expose square holes in both paths.
-    // Road/slope eligibility remains conservative; no scalar opacity proxy
-    // is substituted for the union coverage of individually thinned blades.
+    // At a marginal site the shared patch stays in the pool. Its basal
+    // anchors make individual, stable establishment decisions downstream.
     if coverage<=0.0 {return result;}
     // Exact native-triangle support plus terrain-conforming source geometry
     // needs only a small soil inset. A 2.5 cm inset buried the basal canopy.
@@ -251,7 +247,8 @@ fn meadow_generate_cell(cell:vec2<i32>,page:bool)->MeadowCandidate {
     result.plant.yaw=vec4<f32>(cos(yaw),sin(yaw),ground.slope);
     // World-cell identity has already seeded placement/wind. These formerly
     // unused render words carry the edge plane in both serialized layouts.
-    result.plant.road_variant_tint=vec4<u32>(packed_road_gradient,bitcast<u32>(usable_road),variant,meadow_pack_tint(pigment));
+    let habitat=meadow_pack_habitat(variant,chance,cell,seed);
+    result.plant.road_variant_tint=vec4<u32>(packed_road_gradient,bitcast<u32>(usable_road),habitat,meadow_pack_tint(pigment));
     if meadow_plant_words(meadow.wind_history.w)>12u {for(var branch=0u;branch<4u;branch++) {
         let pivot=meadow_recipe[9u+variant*4u+branch];
         let amplitude=pivot.w*meadow.range.y*meadow.range.z;

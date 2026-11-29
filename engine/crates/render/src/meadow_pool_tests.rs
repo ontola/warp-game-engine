@@ -110,7 +110,7 @@ fn sentinel_source() -> String {
         .lines()
         .find(|line| {
             line.trim_start()
-                .starts_with("let variant=meadow_pool[owner*")
+                .starts_with("let variant=meadow_variant(meadow_pool[owner*")
         })
         .unwrap();
     [
@@ -160,6 +160,22 @@ fn sentinel_source() -> String {
     }
     meadow_pool[footer+capacity*3u+3u]=meadow_source_owner(capacity,0u,capacity);
     meadow_pool[footer+capacity*3u+4u]=meadow_source_owner(0u,3u,capacity);
+    // Changing site probability must produce nested, independent blade sets.
+    // These anchors are shared by all source LODs; their ranks need no camera.
+    for(var band=0u;band<3u;band++) {
+        let cell=vec2<i32>(-17,23);let chance=f32(band+1u)*0.25;
+        let habitat=meadow_pack_habitat(band,chance,cell,91u);
+        var mask=0u;
+        for(var i=0u;i<32u;i++) {
+            let anchor=vec3<f32>(f32(i32(i)-15),0.0,f32(i32((i*7u)%32u)-15))/64.0;
+            if meadow_variant(habitat)==band && meadow_blade_established(habitat,anchor)
+                && meadow_blade_established(meadow_pack_habitat(band,1.0,cell,91u),anchor)
+                && !meadow_blade_established(meadow_pack_habitat(band,0.0,cell,91u),anchor) {
+                mask|=1u<<i;
+            }
+        }
+        meadow_pool[footer+capacity*3u+5u+band]=mask;
+    }
 }
 "#
         .to_owned(),
@@ -330,12 +346,14 @@ fn compact_pool_gpu_serialization_preserves_legacy_and_drawlists() {
             for owner in owners {
                 expected[footer + draw * 3] = owner;
                 expected[footer + draw * 3 + 1] = ((owner * 100) as f32).to_bits();
-                expected[footer + draw * 3 + 2] = owner * 100 + 10;
+                expected[footer + draw * 3 + 2] = (owner * 100 + 10) & 3;
                 draw += 1;
             }
         }
         expected[footer + (CAPACITY * 3 + 3) as usize] = u32::MAX;
         expected[footer + (CAPACITY * 3 + 4) as usize] = u32::MAX;
+        let masks = footer + (CAPACITY * 3 + 5) as usize;
+        expected[masks..masks + 3].copy_from_slice(&[0x09a2_0026, 0x69ae_09af, 0x6daf_1baf]);
         assert_eq!(
             actual, expected,
             "profile={profile}: owners, branches, lists, visibility or guard words changed"

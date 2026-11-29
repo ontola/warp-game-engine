@@ -27,7 +27,7 @@ struct MeadowAggregateVertex {
     let capacity=meadow_draw.y;if instance>=capacity {return out;}
     let owner=meadow_pool[capacity*MEADOW_PLANT_WORDS+instance];if owner>=capacity {return out;}
     let root=meadow_read4(owner*MEADOW_PLANT_WORDS);let yaw=meadow_read4(owner*MEADOW_PLANT_WORDS+4u);
-    let variant=meadow_pool[owner*MEADOW_PLANT_WORDS+10u];
+    let variant=meadow_variant(meadow_pool[owner*MEADOW_PLANT_WORDS+10u]);
     var angle=0.0;for(var branch=0u;branch<4u;branch++){angle=max(angle,abs(meadow_recipe[9u+variant*4u+branch].w));}
     let bound=bitcast<u32>(meadow.support.w)+216u+variant*4u;
     let margin=meadow.support.y*root.w*angle*1.5;
@@ -114,7 +114,7 @@ fn meadow_atlas_representative(surface:MeadowSurface)->MeadowSurface {
 struct MeadowAggregateSurface {vertex:MeadowVertex,depth:f32};
 fn meadow_aggregate_surface(in:MeadowAggregateVertex)->MeadowAggregateSurface {
     let offset=in.owner*MEADOW_PLANT_WORDS;let root=meadow_read4(offset);let yaw=meadow_read4(offset+4u);
-    let variant=meadow_pool[offset+10u];let inverse_yaw=vec2<f32>(yaw.x,-yaw.y);
+    let habitat=meadow_pool[offset+10u];let variant=meadow_variant(habitat);let inverse_yaw=vec2<f32>(yaw.x,-yaw.y);
     var ray_origin=view.cam.xyz;
     var world_ray=meadow_safe_normal(in.world-view.cam.xyz);
     if view.params.z>0.5 {
@@ -142,8 +142,20 @@ fn meadow_aggregate_surface(in:MeadowAggregateVertex)->MeadowAggregateSurface {
         // No epsilon cutoff: every nonzero angular contribution retains its
         // original reads, multiplication and accumulation order.
         if MEADOW_AGGREGATE_SAMPLE_PRUNE && weight==0.0 {continue;}
-        let s=meadow_atlas_sample(variant,(el0+e)*8u+(az0+a)%8u,local_origin,local_ray,footprint);
-        let covered=weight*s.color.w;
+        let direction=(el0+e)*8u+(az0+a)%8u;
+        let s=meadow_atlas_sample(variant,direction,local_origin,local_ray,footprint);
+        var covered=weight*s.color.w;
+        if habitat>=4u && covered>0.0 {
+            // A filtered atlas texel merges multiple blades. Estimate the chance that
+            // at least one survives, using the mean number of sheet crossings on
+            // covered rays in this projection. Its averaged anchor has no blade ID.
+            let missing=(habitat>>2u)&65535u;
+            let q=select(f32(missing)/65536.0,1.0,missing==65535u);
+            let view_id=variant*24u+direction;
+            let layer_base=bitcast<u32>(meadow.support.w)+216u+12u;
+            let layers=meadow_recipe[layer_base+view_id/4u][view_id%4u];
+            covered*=1.0-pow(q,layers);
+        }
         rgb+=s.color.rgb*covered;sample.normal+=s.normal*covered;total+=covered;
         if covered>strongest {strongest=covered;sample.point=s.point;sample.anchor=s.anchor;}
     }}

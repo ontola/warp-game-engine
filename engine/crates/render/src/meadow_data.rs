@@ -430,7 +430,7 @@ const GRASS_EXPOSED_UP: f32 = 0.56;
 const GRASS_FULL_UP: f32 = 0.82;
 
 /// Slope response for natural grass, shared with meadow_slope_suitability in WGSL.
-/// Gentle ground retains its full growth. On exposed banks blades taper to zero.
+/// Establishment probability on natural ground, from exposed rock to a full stand.
 pub fn grass_slope_suitability(up: f32) -> f32 {
     let t = ((up - GRASS_EXPOSED_UP) / (GRASS_FULL_UP - GRASS_EXPOSED_UP)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)

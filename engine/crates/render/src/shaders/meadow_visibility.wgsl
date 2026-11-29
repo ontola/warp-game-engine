@@ -52,7 +52,7 @@ fn meadow_visibility_surface(pixel:vec4<f32>)->MeadowVisibleSurface {
     if id.x==0u {return result;}
     let owner=(id.x&0x7fffffffu)-1u;let lod=id.y>>30u;let triangle=id.y&0x3fffffffu;
     if owner>=meadow_draw.y || lod>=3u {return result;}
-    let variant=meadow_pool[owner*meadow_plant_words(meadow.wind_history.w)+10u];
+    let variant=meadow_variant(meadow_pool[owner*meadow_plant_words(meadow.wind_history.w)+10u]);
     if variant>=3u {return result;}
     let mesh=bitcast<vec4<u32>>(meadow_recipe[variant*3u+lod]);
     if triangle>=mesh.y/3u {return result;}

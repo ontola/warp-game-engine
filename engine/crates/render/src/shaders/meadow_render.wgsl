@@ -55,13 +55,15 @@ fn meadow_source_vertex(vertex:u32,owner:u32,lod:u32,capacity:u32)->MeadowVertex
     var out:MeadowVertex;out.position=vec4<f32>(2.0,2.0,2.0,1.0);
     if lod>=3u || owner>=capacity || arrayLength(&meadow_pool)<meadow_pool_words(capacity,meadow.wind_history.w) {return out;}
     let offset=owner*meadow_plant_words(meadow.wind_history.w);let root=meadow_read4(offset);let yaw=meadow_read4(offset+4u);
-    let variant=meadow_pool[offset+10u];if variant>=3u {return out;}
+    let habitat=meadow_pool[offset+10u];let variant=meadow_variant(habitat);
+    if variant>=3u {return out;}
     let mesh=bitcast<vec4<u32>>(meadow_recipe[variant*3u+lod]);
     if vertex>=mesh.y {return out;}
     let address=MEADOW_RECIPE_VERTICES+(mesh.x+vertex)*4u;
     if address+3u>=arrayLength(&meadow_recipe) {return out;}
     let point=meadow_recipe[address];
     let anchor=meadow_recipe[address+3u];
+    if !meadow_blade_established(habitat,anchor.xyz) {return out;}
     let pivot_world=meadow_yaw(anchor.xyz,yaw.xy);
     if !meadow_road_anchor_allowed(meadow_pool[offset+8u],bitcast<f32>(meadow_pool[offset+9u]),
         pivot_world.xz,root.xz+pivot_world.xz,meadow.grid.z) {return out;}

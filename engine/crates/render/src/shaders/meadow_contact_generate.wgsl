@@ -25,15 +25,17 @@ fn generate_meadow_contact(@builtin(global_invocation_id) id:vec3<u32>) {
     let distance_to_view=distance(plant.root_scale.xz,view.cam.xz);
     if distance_to_view>=meadow.range.x {return;}
     var fraction=1.0;var centre=vec3<f32>(0.0);
-    if plant.road_variant_tint.x!=0u {
+    let habitat=plant.road_variant_tint.z;let variant=meadow_variant(habitat);
+    if plant.road_variant_tint.x!=0u || habitat>=4u {
         // Every coarse triangle represents one authored blade. All source
         // LODs apply this same anchor decision, never a frame-random alpha.
-        let mesh=bitcast<vec4<u32>>(meadow_recipe[plant.road_variant_tint.z*3u+2u]);
+        let mesh=bitcast<vec4<u32>>(meadow_recipe[variant*3u+2u]);
         var accepted=0.0;
         for(var vertex=0u;vertex<mesh.y;vertex+=3u) {
             let address=MEADOW_RECIPE_VERTICES+(mesh.x+vertex)*4u;
             if address+3u>=arrayLength(&meadow_recipe) {continue;}
             let anchor=meadow_recipe[address+3u];
+            if !meadow_blade_established(habitat,anchor.xyz) {continue;}
             let offset=meadow_yaw(anchor.xyz,plant.yaw.xy);
             if meadow_road_anchor_allowed(plant.road_variant_tint.x,bitcast<f32>(plant.road_variant_tint.y),
                 offset.xz,plant.root_scale.xz+offset.xz,meadow.grid.z) {
@@ -43,7 +45,7 @@ fn generate_meadow_contact(@builtin(global_invocation_id) id:vec3<u32>) {
         if accepted<=0.0 {return;}
         fraction=accepted/max(f32(mesh.y/3u),1.0);centre/=accepted;
     }
-    let area=meadow_contact_controls[1][min(plant.road_variant_tint.z,2u)]*plant.root_scale.w*plant.root_scale.w;
+    let area=meadow_contact_controls[1][variant]*plant.root_scale.w*plant.root_scale.w;
     let mass=(1.0-exp(-area))*fraction;
     let fade=1.0-smoothstep(meadow.shape.w,meadow.range.x,distance_to_view);
     // The fixed base remains stable under wind. Centroid terrain shear is the

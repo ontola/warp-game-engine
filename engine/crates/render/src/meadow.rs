@@ -609,6 +609,7 @@ impl MeadowRenderer {
                     packed.push(p.extend(0.0).to_array());
                 }
             }
+            packed.extend_from_slice(&atlas.mean_layers);
             Some((upload_atlas(gpu, &textures)?, atlas.cook_ms))
         } else {
             None
@@ -1012,7 +1013,7 @@ impl MeadowRenderer {
                 })
             });
             let transition=buffer(gpu,"meadow transition",bytemuck::cast_slice(&[field.fade_start,field.radius,160.0,180.0]),wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
-            let recipe_bytes=atlas.bytes+(216+12)*16;
+            let recipe_bytes=atlas.bytes+(216+12+18)*16;
             eprintln!("GPU meadow surface aggregate: {}–180 m, {} candidates/view, {} pool bytes/view, {} atlas+bounds bytes, {:.2} ms CPU cook; hardware filtered source material, one lighting resolve per pixel, NOT voxel transport",field.fade_start,aggregate_capacity,aggregate_pool_bytes,recipe_bytes,cook_ms);
             eprintln!("GPU meadow aggregate half resolution: {aggregate_half}; reduced depth/material/lighting, full source/merge; spatial reconstruction approximation");
             eprintln!("GPU meadow aggregate sample pruning: {aggregate_sample_prune}; exact-zero angular reads skipped, representative point/anchor fetched once; unchanged resolution/coverage/pose");

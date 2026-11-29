@@ -77,6 +77,9 @@ pub struct AggregateAtlas {
     /// Rest/growth-one +Y union coverage in a fixed ROOT_CELL square in XZ,
     /// measured independently at 64x64 sample centres. Not a density sum.
     pub top_coverage: [f32; VARIANTS],
+    /// Mean projected sheet crossings per covered ray for each of the 72 views.
+    /// The far shader uses this directional estimate for partially established sites.
+    pub(crate) mean_layers: [[f32; 4]; VARIANTS * VIEW_COUNT as usize / 4],
     /// CPU construction duration only; never a GPU performance measurement.
     pub cook_ms: f64,
 }
@@ -148,6 +151,7 @@ impl AggregateAtlas {
             mip_count: MIP_COUNT,
             variant_stride: view_stride as u32 * VIEW_COUNT,
             view_stride: view_stride as u32,
+            mean_layers: [[1.0; 4]; VARIANTS * VIEW_COUNT as usize / 4],
             top_coverage: top_coverage_validated(geometry),
             cook_ms: 0.0,
         };
@@ -155,7 +159,7 @@ impl AggregateAtlas {
         for variant in 0..VARIANTS {
             let vertices = source_vertices(geometry, variant);
             // Elevation-major, then azimuth atan2(x,z)=az*TAU/8.
-            for elevation in [0.0f64, 30.0, 60.0] {
+            for (el, elevation) in [0.0f64, 30.0, 60.0].into_iter().enumerate() {
                 for az in 0..8 {
                     let angle = az as f64 * std::f64::consts::TAU / 8.0;
                     let elev = elevation.to_radians();
@@ -179,12 +183,17 @@ impl AggregateAtlas {
                         word(toward, center.y as f32),
                     ]);
                     let projection = Projection { center, right, up, toward, half };
-                    let samples = raster(vertices, projection, SIZE as usize * SUPERSAMPLE);
+                    let (samples, sheet_area) = raster(vertices, projection, SIZE as usize * SUPERSAMPLE);
                     let mut level = resolve(&samples, SIZE as usize);
                     let mut side = SIZE as usize;
                     for _ in 0..MIP_COUNT {
                         for texel in &level { atlas.data.extend(texel.words()); }
                         if side > 1 { level = downsample(&level, side); side /= 2; }
+                    }
+                    let union_area = level[0].coverage * samples.len() as f64;
+                    let view_id = variant * VIEW_COUNT as usize + el * 8 + az;
+                    if union_area > 0.0 {
+                        atlas.mean_layers[view_id / 4][view_id % 4] = (sheet_area / union_area).max(1.0) as f32;
                     }
                 }
             }
@@ -236,7 +245,7 @@ fn top_coverage_validated(geometry: &MeadowGeometry) -> [f32; VARIANTS] {
         toward: DVec3::Y, half: [ROOT_CELL as f64 * 0.5; 2],
     };
     std::array::from_fn(|variant| {
-        let samples = raster(source_vertices(geometry, variant), projection, 64);
+        let (samples, _) = raster(source_vertices(geometry, variant), projection, 64);
         samples.iter().filter(|sample| sample.covered).count() as f32 / (64 * 64) as f32
     })
 }
@@ -292,7 +301,8 @@ fn edge(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> f64 {
 /// Orthographic opaque triangle union. Bounds are per triangle, not an
 /// expensive all-triangles loop at every sample. Degenerate projections have
 /// zero coverage; no minimum density/width is invented for edge-on blades.
-fn raster(vertices: &[GpuMeadowVertex], projection: Projection, side: usize) -> Vec<Sample> {
+fn raster(vertices: &[GpuMeadowVertex], projection: Projection, side: usize) -> (Vec<Sample>, f64) {
+    let mut sheet_area = 0.0;
     let mut result = vec![Sample::default(); side * side];
     for triangle in vertices.chunks_exact(3) {
         let positions = [point(&triangle[0]), point(&triangle[1]), point(&triangle[2])];
@@ -303,6 +313,7 @@ fn raster(vertices: &[GpuMeadowVertex], projection: Projection, side: usize) -> 
         });
         let area = edge(projected[0], projected[1], projected[2]);
         if !area.is_finite() || area.abs() <= 1e-14 { continue; }
+        sheet_area += area.abs() * 0.5;
         let min_x = projected.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min).floor().max(0.0) as usize;
         let min_y = projected.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min).floor().max(0.0) as usize;
         let max_x = projected.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max).ceil().clamp(0.0, side as f64) as usize;
@@ -336,7 +347,7 @@ fn raster(vertices: &[GpuMeadowVertex], projection: Projection, side: usize) -> 
             }
         }
     }
-    result
+    (result, sheet_area)
 }
 
 /// Coverage always averages the whole footprint. Surface moments are from
@@ -471,10 +482,28 @@ mod tests {
     }
 
     #[test]
+    fn partial_establishment_preserves_one_and_two_independent_layers() {
+        let sheet = quad_xz(-0.2, 0.0, -0.2, 0.2, 0.2, 0, [0.1, 0.4, 0.2]);
+        let mut stacked = sheet.clone();
+        stacked.extend(quad_xz(-0.2, 0.0, -0.2, 0.2, 0.4, 2, [0.7, 0.4, 0.1]));
+        for (vertices, expected_midpoint) in [(&sheet, 0.5), (&stacked, 0.75)] {
+            let (samples, sheet_area) = raster(vertices, Projection {
+                center: DVec3::ZERO, right: DVec3::X, up: -DVec3::Z, toward: DVec3::Y, half: [0.2; 2],
+            }, 32);
+            let union = samples.iter().filter(|sample| sample.covered).count() as f64;
+            let layers = (sheet_area / union).max(1.0);
+            for (chance, expected) in [(0.0, 0.0), (0.5, expected_midpoint), (1.0, 1.0)] {
+                let survival = 1.0 - (1.0_f64 - chance).powf(layers);
+                assert!((survival - expected).abs() < 1e-6);
+            }
+        }
+    }
+
+    #[test]
     fn nearest_opaque_surface_controls_branch_and_material_without_filling_holes() {
         let mut vertices=quad_xz(-0.2,0.0,-0.2,0.2,0.2,0,[0.1,0.2,0.3]);
         vertices.extend(quad_xz(-0.2,0.0,-0.2,0.2,0.4,2,[0.7,0.4,0.1]));
-        let samples=raster(&vertices,Projection{center:DVec3::ZERO,right:DVec3::X,up:-DVec3::Z,toward:DVec3::Y,half:[0.2;2]},32);
+        let (samples, _)=raster(&vertices,Projection{center:DVec3::ZERO,right:DVec3::X,up:-DVec3::Z,toward:DVec3::Y,half:[0.2;2]},32);
         assert_eq!(samples.iter().filter(|s|s.covered).count(),512);
         for s in samples.iter().filter(|s|s.covered) {
             assert_eq!(s.surface.branch,2);assert!((s.surface.point.y-0.4).abs()<1e-6);

@@ -18,7 +18,7 @@ struct MeadowSettings {
 struct MeadowPlant {
     root_scale:vec4<f32>,
     yaw:vec4<f32>, // cosine, sine, native terrain gradient X/Z
-    road_variant_tint:vec4<u32>, // packed road gradient, f32 usable clearance, variant, RGB10 pigment
+    road_variant_tint:vec4<u32>, // packed road gradient, f32 usable clearance, variant/habitat, RGB10 pigment
     branches:array<vec4<f32>,4>, // current sin/cos, previous sin/cos
 };
 const MEADOW_TAU:f32=6.283185307179586;
@@ -54,6 +54,23 @@ fn meadow_road_anchor_allowed(packed_gradient:u32,usable_clearance:f32,
     let anchor_key=vec2<i32>(floor(world_anchor*64.0));
     let threshold=0.12*meadow_random(anchor_key,149u,seed);
     return usable_clearance+dot(gradient,anchor_offset)>=threshold;
+}
+// Bits 0..1 select one of three meshes. Partial coverage occupies unused
+// bits of the same pool word: a 16-bit rejection threshold and a 14-bit
+// world-patch salt. A fully established patch keeps the bare variant index.
+fn meadow_pack_habitat(variant:u32,chance:f32,cell:vec2<i32>,seed:u32)->u32 {
+    let missing=u32((1.0-clamp(chance,0.0,1.0))*65535.0+0.5);
+    if missing==0u {return variant;}
+    let salt=meadow_hash(cell,229u,seed)&0xfffc0000u;
+    return salt|(missing<<2u)|variant;
+}
+fn meadow_variant(habitat:u32)->u32 {return habitat&3u;}
+fn meadow_blade_established(habitat:u32,anchor:vec3<f32>)->bool {
+    if habitat<4u {return true;}
+    let missing=(habitat>>2u)&65535u;
+    // Every vertex and every cut of a ribbon carries the same rest anchor.
+    let rank=meadow_anchor_hash(anchor,habitat>>18u)>>16u;
+    return missing<65535u && rank>=missing;
 }
 fn meadow_pack_tint(rgb:vec3<f32>)->u32 {
     let q=vec3<u32>(clamp(rgb*0.25,vec3<f32>(0.0),vec3<f32>(1.0))*1023.0+0.5);
