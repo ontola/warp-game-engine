@@ -122,21 +122,26 @@ server.on('upgrade', (q, socket) => {
 (async () => {
   await new Promise(ok => server.listen(0, '127.0.0.1', ok));
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const browser = browserName === 'firefox'
-    ? await playwright.firefox.launch({ headless: false, firefoxUserPrefs: { 'dom.webgpu.enabled': true, 'gfx.webgpu.ignore-blocklist': true } })
-    : await playwright.chromium.launch({
-      headless: false,
-      args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader',
-        '--disable-vulkan-surface', '--ignore-gpu-blocklist', '--disable-gpu-watchdog', '--disable-gpu-process-crash-limit'],
-    });
+  // Host and follower each in a browser of their own, as two people's
+  // computers: in one browser both pages share one GPU process, and on CI's
+  // software GPU the host's room (a frame every few seconds) starved the
+  // follower, which then never started (29 November 2026, run 46282154779).
+  const launch = () => browserName === 'firefox'
+      ? playwright.firefox.launch({ headless: false, firefoxUserPrefs: { 'dom.webgpu.enabled': true, 'gfx.webgpu.ignore-blocklist': true } })
+      : playwright.chromium.launch({
+        headless: false,
+        args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader',
+          '--disable-vulkan-surface', '--ignore-gpu-blocklist', '--disable-gpu-watchdog', '--disable-gpu-process-crash-limit'],
+      });
+  const browser = await launch(), browser2 = await launch();
   console.log(`${browserName} ${browser.version()} at ${origin}`);
   const results = [], log = [];
   const t0 = Date.now(), stamp = () => ((Date.now() - t0) / 1000).toFixed(1);
   const record = (name, error, detail) => { results.push({ name, ok: !error, detail: error || detail }); console.log(`${stamp()} ${error ? 'FAIL' : 'ok'} ${name}: ${error || detail}`); };
   const until = async (page, test, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (await test()) return true; await page.waitForTimeout(500); } return false; };
-  const open = async (who, url) => {
+  const open = async (who, url, on = browser) => {
     // Each its own browser profile: another device, with its own storage.
-    const context = await browser.newContext({ viewport: { width: 640, height: 360 } });
+    const context = await on.newContext({ viewport: { width: 640, height: 360 } });
     const page = await context.newPage();
     const problems = [], visited = [];
     page.on('console', m => { const t = `${who}: ${m.text()}`; log.push(t); if (/panicked|RuntimeError/.test(t)) problems.push(t); });
@@ -158,7 +163,7 @@ server.on('upgrade', (q, socket) => {
   else record('host', null, `room ${CODE} registered once, in the address bar, open to followers from the lobby`);
 
   // 2. Play on this screen, from a stale link with another code in it.
-  const follower = await open('follower', `${origin}/?follow=${CODE}&r=${STALE}&players=1&render=180`);
+  const follower = await open('follower', `${origin}/?follow=${CODE}&r=${STALE}&players=1&render=180`, browser2);
   const joined = await until(follower.page, () => sockets.some(s => s.role === 'follow' && s.room === 'club-' + CODE) || follower.problems.length, roomTimeout);
   // Long enough for the room to come up and for a bounce to happen.
   await until(follower.page, () => roomUp('follower') || follower.problems.length, roomTimeout);
@@ -184,6 +189,7 @@ server.on('upgrade', (q, socket) => {
 
   if (report) fs.writeFileSync(report, JSON.stringify({ origin, results, log: log.slice(-200) }, null, 1));
   await browser.close();
+  await browser2.close();
   server.close();
   process.exit(results.every(r => r.ok) ? 0 : 1);
 })().catch(e => { console.error(e); process.exit(2); });
