@@ -611,6 +611,44 @@ pub async fn prewarm_with<T>(gpu: &render::Gpu, name: &str, build: impl FnOnce()
 
 use wgpu::webgpu::now_ms;
 
+thread_local! {
+    /// The size the page last drew at, for [`prewarm_game`].
+    static DRAW_SIZE: std::cell::Cell<[u32; 2]> = const { std::cell::Cell::new([1280, 720]) };
+}
+
+/// Compile the pipelines `game` makes in its first frame, in parallel while
+/// the page keeps drawing (the room): one frame of it with stand-in
+/// pipelines (see [`prewarm_with`]), its renderer dropped. Any game, one
+/// way: the real ones come from wgpu's memo when a game makes them again.
+/// Draw a copy that is dropped after: a game may keep what its first frame
+/// did (Spellstorm: "no renderer" after a stand-in frame).
+pub fn prewarm_game(game: &mut dyn crate::Game, name: &str) -> impl std::future::Future<Output = Option<wasm_bindgen::JsValue>> + use<> {
+    // The frame now (the caller's render hooks in place), the wait after.
+    let started = gpu().filter(|_| prewarm()).map(|gpu| {
+        let (size, split, t) = (DRAW_SIZE.get(), game.split(), Instant::now());
+        wgpu::webgpu::set_prewarm(true);
+        let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut stand_in = None;
+        let mut frame = crate::Frame { gpu: &gpu, size, dt: 0.0, alpha: 0.0, split, scene_fps: 0.0, scene_worst_ms: 0.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut stand_in };
+        if let Err(e) = game.draw(&mut frame) { log(&format!("{name}: stand-in frame: {e}")); }
+        drop(stand_in);
+        drop(scope.pop());
+        wgpu::webgpu::set_prewarm(false);
+        let (all, n) = wgpu::webgpu::prewarm_take();
+        log(&format!("{name}: {n} pipelines compiling in parallel (stand-in frame in {:.0} ms)", t.elapsed().as_secs_f32() * 1000.0));
+        (all, n)
+    });
+    let name = name.to_string();
+    async move {
+        let (all, n) = started?;
+        let (t, start) = (Instant::now(), now_ms());
+        let kept = wasm_bindgen_futures::JsFuture::from(all).await.unwrap_or(wasm_bindgen::JsValue::UNDEFINED);
+        log(&format!("{name}: {n} pipelines compiled in {:.0} ms", t.elapsed().as_secs_f32() * 1000.0));
+        log_slowest_pipelines(&name, start);
+        Some(kept)
+    }
+}
+
 /// Which pipelines the browser took longest over, from when each finished
 /// (`wgpu::webgpu::prewarm_times`): the gap before each one's finish. A
 /// browser that compiles one at a time (Firefox) makes that gap its cost;
@@ -1047,6 +1085,7 @@ impl Shell {
             }
         }
         let size = [live.config.width, live.config.height];
+        DRAW_SIZE.set(size);
         // The browser let go of the pointer lock itself (Escape, a switch to
         // the room, another tab): show the cursor again.
         // (The lock arrives a little after the request: only once seen.)

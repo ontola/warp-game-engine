@@ -413,6 +413,20 @@ pub fn clear_game_hooks() {
     *GAME_SURFACE.lock().unwrap() = None;
     *GAME_MASK.lock().unwrap() = None;
 }
+/// A game's render hooks (surface and mask), taken out so another game's
+/// can be in place meanwhile: a browser host prepares the next game beside
+/// the room ([`take_game_hooks`], [`put_game_hooks`]).
+#[derive(Clone, Debug, Default)]
+pub struct GameHooks { surface: Option<String>, mask: Option<String> }
+/// The hooks in place now, which are cleared.
+pub fn take_game_hooks() -> GameHooks {
+    GameHooks { surface: GAME_SURFACE.lock().unwrap().take(), mask: GAME_MASK.lock().unwrap().take() }
+}
+/// Put `hooks` in place (from [`take_game_hooks`]).
+pub fn put_game_hooks(hooks: GameHooks) {
+    *GAME_SURFACE.lock().unwrap() = hooks.surface;
+    *GAME_MASK.lock().unwrap() = hooks.mask;
+}
 /// Whether a game supplied [`set_game_mask`]: it may discard any material.
 pub(crate) fn has_game_mask() -> bool { GAME_MASK.lock().unwrap().is_some() }
 pub(crate) fn game_mask() -> String {

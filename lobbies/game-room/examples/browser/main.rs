@@ -1041,7 +1041,13 @@ pub(crate) mod page {
             let warmed = if html.is_none() && !super::online::couches() { super::worker_game::take(&folder, players, &with(|h| title(&h.party, &game))) } else { None };
             #[cfg(not(target_arch = "wasm32"))]
             let warmed: Option<(Config, Box<dyn Game>)> = None;
-            let loaded = if let Some(w) = warmed { local(); Ok(w) } else if let Some(html) = html { local(); Ok(html) } else { match super::builtin::load(&folder, players).await {
+            let loaded = if let Some(w) = warmed { local(); Ok(w) } else if let Some(html) = html { local(); Ok(html) } else {
+                // Prepared on the page while the room ran (worker_game.rs).
+                #[cfg(target_arch = "wasm32")]
+                let built = match super::worker_game::take_builtin(&folder, players).await { Some(g) => Some(Ok(g)), None => super::builtin::load(&folder, players).await };
+                #[cfg(not(target_arch = "wasm32"))]
+                let built = super::builtin::load(&folder, players).await;
+                match built {
                 // A Rust game that plays online itself (rollback): it gets
                 // the page's couches; the others stay on this couch.
                 Some(Ok((c, mut g))) => {

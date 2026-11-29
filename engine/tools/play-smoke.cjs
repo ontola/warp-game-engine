@@ -213,7 +213,8 @@ function colours(png) {
         const count = re => log.filter(l => re.test(l)).length;
         const end = Date.now() + waitPrepared;
         while (Date.now() < end && !problems.length && count(/prepared on the page in .*\(graphics too\)/) <= count(/using the game prepared on the page/)) await page.waitForTimeout(500);
-        const last = log.filter(l => /prepared on the page in .*\(graphics too\)/.test(l)).pop();
+        const fresh = count(/prepared on the page in .*\(graphics too\)/) > count(/using the game prepared on the page/);
+        const last = fresh && log.filter(l => /prepared on the page in .*\(graphics too\)/.test(l)).pop();
         if (g.folder === 'next' && last) g = library.find(x => x.folder === last.split(':')[0]) || { folder: last.split(':')[0], title: last.split(':')[0] };
       }
       if (g.folder === 'next') { record('next', { error: `no game prepared within ${waitPrepared / 1000} s` }, started); break; }

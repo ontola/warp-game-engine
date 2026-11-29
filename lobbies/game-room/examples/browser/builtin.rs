@@ -20,7 +20,15 @@ pub(crate) fn is_builtin(folder: &str) -> bool {
 /// a game that sets them does so while it loads, the others get them
 /// cleared.
 pub(crate) async fn load(folder: &str, players: usize) -> Option<Loaded> {
-    let seed = getrandom::u64().unwrap_or(0x5eed) % 1_000_000_000;
+    load_seeded(folder, players, new_seed()).await
+}
+
+/// A seed for [`load_seeded`].
+pub(crate) fn new_seed() -> u64 { getrandom::u64().unwrap_or(0x5eed) % 1_000_000_000 }
+
+/// [`load`] with world seed `seed`: a copy made with the same one builds
+/// the same scene and asks for the same pipelines (worker_game.rs).
+pub(crate) async fn load_seeded(folder: &str, players: usize, seed: u64) -> Option<Loaded> {
     match folder {
         "spellstorm" => Some(spellstorm_app::web::load(players, seed).await),
         "spaceracer" => Some(spaceracer_app::web::load(players, seed).await),
