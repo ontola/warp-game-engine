@@ -37,6 +37,9 @@ const opt = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args
 const browserName = opt('--browser', 'chromium');
 const report = opt('--report'), shots = opt('--shots'), only = opt('--games'), shaderDir = opt('--shaders'), query = opt('--query');
 const roomTimeout = +opt('--room-timeout', 240) * 1000, gameTimeout = +opt('--game-timeout', 300) * 1000;
+// --gpu hardware: Chromium on the machine's own GPU (the Mancave's GPU checks,
+// gpu-checks.yml) instead of SwiftShader.
+const hardware = opt('--gpu', 'software') === 'hardware';
 const dir = path.resolve(args[0] || 'build/web');
 const library = JSON.parse(fs.readFileSync(path.join(dir, 'games/library.json'), 'utf8')).filter(g => !g.web_entry);
 const games = only ? only.split(',').map(f => library.find(g => g.folder === f) || { folder: f, title: f }) : library;
@@ -108,8 +111,8 @@ function colours(png) {
     ? await playwright.webkit.launch({ headless: false })
     : await playwright.chromium.launch({
       headless: false,
-      args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader',
-        '--disable-vulkan-surface', '--ignore-gpu-blocklist', '--disable-gpu-watchdog', '--disable-gpu-process-crash-limit', '--autoplay-policy=no-user-gesture-required'],
+      args: ['--enable-unsafe-webgpu', ...(hardware ? [] : ['--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader',
+        '--disable-vulkan-surface']), '--ignore-gpu-blocklist', '--disable-gpu-watchdog', '--disable-gpu-process-crash-limit', '--autoplay-policy=no-user-gesture-required'],
     });
   console.log(`${browserName} ${browser.version()}`);
   const page = await browser.newPage({ viewport: { width: 640, height: 360 } });

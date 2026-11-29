@@ -1,0 +1,71 @@
+# Browser checks on a real GPU: the Mancave (RTX 5070 Ti, Windows), as a
+# self-hosted runner labelled `mancave-gpu`. Joep, 29 November 2026: the
+# release checks stay fast on GitHub's runners (SwiftShader, no GPU); what
+# needs a real GPU runs here, apart, in the Mancave's idle time.
+#
+# It takes the bundle a "Play release candidate" run built for main
+# (artifact warp-web) and runs, in Chromium on the GPU:
+# - play-smoke.cjs: the Game Room and every game, pictures checked.
+# - games/sideways/tools/browser_smoke.cjs: Sideways driven through the room,
+#   one keyboard driver and two pads on their own cars.
+# It reports only: a candidate is published and promoted without it.
+#
+# Only pushes to main reach it (workflow_run on main, or by hand): never a
+# pull request, since this repository is public and the runner is Joep's PC.
+# No runner online: the run waits in the queue on its own, and the release
+# pipeline does not wait for it.
+name: GPU checks (Mancave)
+on:
+  workflow_run:
+    workflows: ['Play release candidate']
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'A "Play release candidate" run whose warp-web bundle to test'
+        required: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  # Only the newest bundle matters.
+  group: gpu-checks
+  cancel-in-progress: true
+jobs:
+  gpu:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')
+    runs-on: [self-hosted, mancave-gpu]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - uses: actions/download-artifact@v4
+        id: bundle
+        continue-on-error: true
+        with:
+          name: warp-web
+          path: build/web
+          run-id: ${{ github.event.inputs.run_id || github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - name: Playwright
+        if: steps.bundle.outcome == 'success'
+        run: |
+          npm install --no-save --no-package-lock playwright@1.63.0
+          npx playwright install chromium
+      - name: Game Room and every game
+        if: steps.bundle.outcome == 'success'
+        run: node engine/tools/play-smoke.cjs build/web --gpu hardware --game-timeout 180 --report build/gpu/smoke.json --shots build/gpu/shots
+      - name: Sideways driving
+        if: always() && steps.bundle.outcome == 'success'
+        run: node games/sideways/tools/browser_smoke.cjs build/web --gpu hardware --timeout 180 --report build/gpu/sideways.json --shots build/gpu/sideways
+      - name: Report
+        if: always() && steps.bundle.outcome == 'success'
+        run: node .github/scripts/gpu-report.cjs
+      - if: always() && steps.bundle.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpu-checks
+          path: build/gpu
+          if-no-files-found: ignore
