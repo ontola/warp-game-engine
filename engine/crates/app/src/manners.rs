@@ -112,9 +112,12 @@ impl Manners {
         if !self.shown && w.is_visible() == Some(true) { self.shown = true; }
         let now = Instant::now();
         // The shell's flag starts true and needs a focus event to change:
-        // a window that never became key never reported losing it.
-        let focused = focused && w.has_focus();
+        // a window that never became key never reported losing it. On macOS
+        // the menu bar strip follows the active app, and activating the app
+        // (Dock, Cmd+Tab, `activate`) need not make this window key.
+        let focused = (focused && w.has_focus()) || app_active();
         if self.settled && self.refit && focused {
+            println!("{} window ({}): active again; fitting fullscreen", stamp(), process());
             self.refit = false;
             self.settled = false;
             self.since = now;
@@ -203,6 +206,23 @@ pub fn process() -> &'static str {
     static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     NAME.get_or_init(|| std::env::current_exe().ok().and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or_default())
 }
+
+/// This process is the active app (macOS). Elsewhere window focus says it.
+#[cfg(target_os = "macos")]
+fn app_active() -> bool {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject};
+    unsafe {
+        let Some(class) = AnyClass::get(c"NSApplication") else { return false };
+        let app: *mut AnyObject = msg_send![class, sharedApplication];
+        if app.is_null() { return false; }
+        let active: bool = msg_send![app, isActive];
+        active
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn app_active() -> bool { false }
 
 /// The window covers its monitor (true when that cannot be told).
 fn fills(w: &Window) -> bool {
