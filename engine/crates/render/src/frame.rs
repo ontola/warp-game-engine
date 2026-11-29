@@ -2457,6 +2457,8 @@ impl Renderer {
         let voxel_scene_layout = layout(gpu, "voxel lighting scene", &voxel_scene_bindings);
         startup.mark("scene_samplers_layouts");
         let transparency = crate::transparency::Transparency::new(gpu, scene, &scene_layout);
+        crate::motion::warm(gpu);
+        crate::volumetric::warm(gpu);
         startup.mark("transparency_resources_pipelines");
         let grass = crate::grass::GrassRenderer::new(gpu, scene, &scene_layout, &instances, wind.buffer());
         startup.mark("grass_resources_pipelines");

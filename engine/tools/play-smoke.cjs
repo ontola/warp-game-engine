@@ -40,6 +40,11 @@ const roomTimeout = +opt('--room-timeout', 240) * 1000, gameTimeout = +opt('--ga
 // --gpu hardware: Chromium on the machine's own GPU (the Mancave's GPU checks,
 // gpu-checks.yml) instead of SwiftShader.
 const hardware = opt('--gpu', 'software') === 'hardware';
+// --wait-prepared S: before each Play, wait up to S seconds for the page to
+// have prepared the next game ("prepared on the page"), so the run checks
+// that a prepared game starts at once (Joep: Play must be instant). With
+// --games next, Play starts whichever game the page prepared.
+const waitPrepared = +opt('--wait-prepared', 0) * 1000;
 const dir = path.resolve(args[0] || 'build/web');
 const library = JSON.parse(fs.readFileSync(path.join(dir, 'games/library.json'), 'utf8')).filter(g => !g.web_entry);
 const games = only ? only.split(',').map(f => library.find(g => g.folder === f) || { folder: f, title: f }) : library;
@@ -201,8 +206,17 @@ function colours(png) {
     else room.detail = `first frame after ${room.ms} ms, ${n} colours`;
   }
   if (record('room', room, started)) {
-    for (const g of games) {
+    for (let g of games) {
       started = Date.now();
+      if (waitPrepared) {
+        // A prepare not yet used by a Play: more "(graphics too)" lines than uses.
+        const count = re => log.filter(l => re.test(l)).length;
+        const end = Date.now() + waitPrepared;
+        while (Date.now() < end && !problems.length && count(/prepared on the page in .*\(graphics too\)/) <= count(/using the game prepared on the page/)) await page.waitForTimeout(500);
+        const last = log.filter(l => /prepared on the page in .*\(graphics too\)/.test(l)).pop();
+        if (g.folder === 'next' && last) g = library.find(x => x.folder === last.split(':')[0]) || { folder: last.split(':')[0], title: last.split(':')[0] };
+      }
+      if (g.folder === 'next') { record('next', { error: `no game prepared within ${waitPrepared / 1000} s` }, started); break; }
       const from = log.length;
       await page.evaluate(() => { window.__warpGap = 0; window.__warpReady = 0; }).catch(() => {});
       await within(page.evaluate(name => window.warp.switch_game(name), g.folder), 120000).catch(e => problems.push('switch_game: ' + e.message));
@@ -225,7 +239,7 @@ function colours(png) {
       if (problems.length) { record(`back-from-${g.folder}`, { error: problems.join('\n') }, Date.now()); break; }
     }
   }
-  for (const g of games) if (!results.some(r => r.name === g.folder)) results.push({ name: g.folder, ok: false, detail: 'not reached' });
+  for (const g of games) if (g.folder !== 'next' && !results.some(r => r.name === g.folder)) results.push({ name: g.folder, ok: false, detail: 'not reached' });
   if (shaderDir) {
     fs.mkdirSync(shaderDir, { recursive: true });
     let i = 0;

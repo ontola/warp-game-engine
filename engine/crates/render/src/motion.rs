@@ -129,6 +129,37 @@ fn empty(gpu:&Gpu,format:wgpu::TextureFormat,bytes:usize)->wgpu::TextureView {
     gpu.queue.write_texture(tex.as_image_copy(),&[0;16][..bytes],wgpu::TexelCopyBufferLayout {offset:0,bytes_per_row:None,rows_per_image:None},wgpu::Extent3d {width:1,height:1,depth_or_array_layers:1});
     tex.create_view(&Default::default())
 }
+/// The surface motion pipeline. Equal for every renderer on a device, so in
+/// a browser one made ahead ([`warm`]) is handed back from the wgpu memo.
+fn pipeline(gpu:&Gpu)->wgpu::RenderPipeline {
+        let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("surface motion"),source:wgpu::ShaderSource::Wgsl(shader_source().into())});
+        let entries=(0..18).map(|binding|wgpu::BindGroupLayoutEntry {binding,visibility:wgpu::ShaderStages::FRAGMENT,count:None,
+            ty:match binding {
+                0=>wgpu::BindingType::Buffer {ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:None},
+                1..=5|16|17=>wgpu::BindingType::Buffer {ty:wgpu::BufferBindingType::Storage {read_only:true},has_dynamic_offset:false,min_binding_size:None},
+                _=>wgpu::BindingType::Texture {sample_type:match binding {
+                    6|8|9=>wgpu::TextureSampleType::Uint,7=>wgpu::TextureSampleType::Depth,
+                    _=>wgpu::TextureSampleType::Float {filterable:false}},view_dimension:wgpu::TextureViewDimension::D2,multisampled:false},
+            }}).collect::<Vec<_>>();
+        let bind_layout=gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {label:Some("motion typed inputs"),entries:&entries});
+        let layout=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {label:Some("motion typed inputs"),bind_group_layouts:&[Some(&bind_layout)],immediate_size:0});
+        // RG16Float is a guaranteed render target, but not a portable storage
+        // texture. One fullscreen MRT pass avoids an extra conversion image.
+        gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label:Some("surface motion"),layout:Some(&layout),
+            vertex:wgpu::VertexState {module:&module,entry_point:Some("motion_vs"),compilation_options:Default::default(),buffers:&[]},
+            primitive:Default::default(),depth_stencil:None,multisample:Default::default(),
+            fragment:Some(wgpu::FragmentState {module:&module,entry_point:Some("motion_fs"),compilation_options:Default::default(),
+                targets:&[wgpu::TextureFormat::Rg16Float,wgpu::TextureFormat::R32Float,wgpu::TextureFormat::R32Float].map(|format|Some(wgpu::ColorTargetState {format,blend:None,write_mask:wgpu::ColorWrites::ALL}))}),
+            multiview_mask:None,cache: gpu.pipeline_cache(),
+        })
+}
+
+/// Browser: make the motion pipeline with the renderer, so a game that
+/// turns on TAA or motion blur in its first frame does not compile it then
+/// (8 s of a prepared game's first frame on a software GPU, 29 November 2026).
+pub(crate) fn warm(gpu:&Gpu) { if cfg!(target_arch="wasm32") { let _=pipeline(gpu); } }
+
 impl MotionRenderer {
     pub fn new(gpu:&Gpu,instances:&wgpu::Buffer,wind:&wgpu::Buffer,instance_count:usize)->Result<Self,String> {
         Self::with_geometry(gpu,instances,wind,instance_count,None)
@@ -168,27 +199,7 @@ impl MotionRenderer {
             table[0][0]=skinned.len() as u32;
         }
         let arena_bytes=if fits {at*16}else{wind_bytes+16};
-        let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("surface motion"),source:wgpu::ShaderSource::Wgsl(shader_source().into())});
-        let entries=(0..18).map(|binding|wgpu::BindGroupLayoutEntry {binding,visibility:wgpu::ShaderStages::FRAGMENT,count:None,
-            ty:match binding {
-                0=>wgpu::BindingType::Buffer {ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:None},
-                1..=5|16|17=>wgpu::BindingType::Buffer {ty:wgpu::BufferBindingType::Storage {read_only:true},has_dynamic_offset:false,min_binding_size:None},
-                _=>wgpu::BindingType::Texture {sample_type:match binding {
-                    6|8|9=>wgpu::TextureSampleType::Uint,7=>wgpu::TextureSampleType::Depth,
-                    _=>wgpu::TextureSampleType::Float {filterable:false}},view_dimension:wgpu::TextureViewDimension::D2,multisampled:false},
-            }}).collect::<Vec<_>>();
-        let bind_layout=gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {label:Some("motion typed inputs"),entries:&entries});
-        let layout=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {label:Some("motion typed inputs"),bind_group_layouts:&[Some(&bind_layout)],immediate_size:0});
-        // RG16Float is a guaranteed render target, but not a portable storage
-        // texture. One fullscreen MRT pass avoids an extra conversion image.
-        let pipeline=gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label:Some("surface motion"),layout:Some(&layout),
-            vertex:wgpu::VertexState {module:&module,entry_point:Some("motion_vs"),compilation_options:Default::default(),buffers:&[]},
-            primitive:Default::default(),depth_stencil:None,multisample:Default::default(),
-            fragment:Some(wgpu::FragmentState {module:&module,entry_point:Some("motion_fs"),compilation_options:Default::default(),
-                targets:&[wgpu::TextureFormat::Rg16Float,wgpu::TextureFormat::R32Float,wgpu::TextureFormat::R32Float].map(|format|Some(wgpu::ColorTargetState {format,blend:None,write_mask:wgpu::ColorWrites::ALL}))}),
-            multiview_mask:None,cache: gpu.pipeline_cache(),
-        });
+        let pipeline=pipeline(gpu);
         let previous_wind=previous("previous plant wind and skinned vertices",arena_bytes);
         if fits {gpu.queue.write_buffer(&previous_wind,table_vec4*16,bytemuck::cast_slice(&table));}
         let placeholder=|label|gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some(label),size:256,usage:wgpu::BufferUsages::STORAGE,mapped_at_creation:false});

@@ -259,6 +259,11 @@ impl Passes {
     }
 }
 
+/// Browser: make the passes' pipelines with the renderer, so the frame
+/// that first lights a volume does not compile them (the wgpu memo hands
+/// them back then).
+pub(crate) fn warm(gpu: &Gpu) { if cfg!(target_arch = "wasm32") { let _ = Passes::new(gpu); } }
+
 #[derive(Default)]
 struct State { lights: Vec<GpuLight>, beams: Vec<GpuLight>, passes: Option<Passes>,
     /// Bounded, shadowed mode: occluder boxes (world-to-unit-box rows), the

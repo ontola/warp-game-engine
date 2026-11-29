@@ -146,6 +146,16 @@ pub fn created() -> Created {
     Created { modules: CREATED_MODULES.load(Relaxed), render: CREATED_RENDER.load(Relaxed), compute: CREATED_COMPUTE.load(Relaxed), call_ms: CREATED_US.load(Relaxed) as f64 / 1000.0 }
 }
 
+std::thread_local! {
+    static MADE_LABELS: core::cell::RefCell<alloc::vec::Vec<alloc::string::String>> = const { core::cell::RefCell::new(alloc::vec::Vec::new()) };
+}
+fn made_label(kind: &str, label: Option<&str>) {
+    MADE_LABELS.with(|l| { let mut l = l.borrow_mut(); if l.len() < 64 { l.push(format!("{kind} {}", label.unwrap_or("unnamed"))); } });
+}
+/// Warp: what was made anew (not memoized) since the last call, by label:
+/// names what a frame still compiled.
+pub fn made_labels() -> alloc::vec::Vec<alloc::string::String> { MADE_LABELS.with(|l| core::mem::take(&mut *l.borrow_mut())) }
+
 static SALT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 /// Warp: a salt above 0 renames every WGSL entry point to `NAME_wsN` (and
 /// the pipelines ask for that name), so the browser's shader caches miss:
@@ -2300,7 +2310,7 @@ impl dispatch::DeviceInterface for WebDevice {
             descriptor.set_label(label);
         }
         let at = now_ms();
-        let module = memo(&self.inner, "module", &descriptor, || { let m = self.inner.create_shader_module(&descriptor); count(at, &CREATED_MODULES); m });
+        let module = memo(&self.inner, "module", &descriptor, || { made_label("module", desc.label); let m = self.inner.create_shader_module(&descriptor); count(at, &CREATED_MODULES); m });
         WebShaderModule {
             module,
             compilation_info,
@@ -2343,6 +2353,7 @@ impl dispatch::DeviceInterface for WebDevice {
             descriptor.set_label(label);
         }
         let at = now_ms();
+        made_label("module", desc.label);
         let module = self.inner.create_shader_module(&descriptor);
         count(at, &CREATED_MODULES);
         WebShaderModule {
@@ -2672,12 +2683,13 @@ impl dispatch::DeviceInterface for WebDevice {
         // kept by a cache that outlives the prewarm would be drawn with.
         let known = if prewarm_on() { memo_get(&self.inner, "render", &mapped_desc) } else { None };
         if prewarm_on() && known.is_none() {
+            made_label("render", desc.label);
             prewarm_push(memo_async(&self.inner, "render", &mapped_desc, self.inner.create_render_pipeline_async(&mapped_desc).into()), desc.label);
             mapped_vertex_state.set_entry_point("warp_prewarm_stand_in");
         }
         let at = now_ms();
         let render_pipeline = if let Some(p) = known { p.unchecked_into() } else if prewarm_on() { self.inner.create_render_pipeline(&mapped_desc).unwrap() } else {
-            memo(&self.inner, "render", &mapped_desc, || self.inner.create_render_pipeline(&mapped_desc).unwrap())
+            memo(&self.inner, "render", &mapped_desc, || { made_label("render", desc.label); self.inner.create_render_pipeline(&mapped_desc).unwrap() })
         };
         count(at, &CREATED_RENDER);
 
@@ -2724,12 +2736,13 @@ impl dispatch::DeviceInterface for WebDevice {
         // kept by a cache that outlives the prewarm would be drawn with.
         let known = if prewarm_on() { memo_get(&self.inner, "compute", &mapped_desc) } else { None };
         if prewarm_on() && known.is_none() {
+            made_label("compute", desc.label);
             prewarm_push(memo_async(&self.inner, "compute", &mapped_desc, self.inner.create_compute_pipeline_async(&mapped_desc).into()), desc.label);
             mapped_compute_stage.set_entry_point("warp_prewarm_stand_in");
         }
         let at = now_ms();
         let compute_pipeline = if let Some(p) = known { p.unchecked_into() } else if prewarm_on() { self.inner.create_compute_pipeline(&mapped_desc) } else {
-            memo(&self.inner, "compute", &mapped_desc, || self.inner.create_compute_pipeline(&mapped_desc))
+            memo(&self.inner, "compute", &mapped_desc, || { made_label("compute", desc.label); self.inner.create_compute_pipeline(&mapped_desc) })
         };
         count(at, &CREATED_COMPUTE);
 

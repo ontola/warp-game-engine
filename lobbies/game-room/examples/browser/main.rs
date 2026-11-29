@@ -1072,9 +1072,10 @@ pub(crate) mod page {
                     #[cfg(target_arch = "wasm32")]
                     let prepared = super::worker_game::take_prepared(&folder, players);
                     #[cfg(not(target_arch = "wasm32"))]
-                    let prepared: Option<warp::LuaGame> = None;
+                    let prepared: Option<(warp::LuaGame, Option<app::Config>)> = None;
                     let loaded = match prepared {
-                        Some(g) => warp::web::load_graphics(&folder, g).await,
+                        Some((g, Some(cfg))) => Ok((cfg, g)),
+                        Some((g, None)) => warp::web::load_graphics(&folder, g).await,
                         None => warp::web::load(&folder, Some(players)).await,
                     };
                     loaded.map(|(mut c, mut g)| {

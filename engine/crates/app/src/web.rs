@@ -840,6 +840,12 @@ pub(crate) fn sample_game_state(game: &dyn Game) {
 /// only then is Back the host's, read on release with its RB/LB chords
 /// ([`crate::back_chord`]). In the room Back stays the room's.
 pub fn set_in_game(on: bool) { IN_GAME.with(|g| g.set(on)); }
+/// Whether a game (not the room) is on screen ([`set_in_game`]).
+pub fn in_game() -> bool { IN_GAME.with(std::cell::Cell::get) }
+/// The room's renderer is made for good: its full lighting is in (or it
+/// keeps the compact one). Until then a renderer made for another game
+/// could set the global render hooks the room's next renderer reads.
+pub fn room_lighting_settled() -> bool { ROOM_SHADE.get() == 2 || !room_shade_later() }
 
 pub fn on_exit(f: impl FnMut(Exit) -> bool + 'static) { EXIT.with(|e| *e.borrow_mut() = Some(Box::new(f))); }
 
@@ -1203,6 +1209,7 @@ impl Shell {
         let fresh = live.renderer.is_none();
         let made = wgpu::webgpu::created();
         let memo_at = wgpu::webgpu::memo_hits();
+        if fresh { let _ = wgpu::webgpu::made_labels(); }
         // The renderer's own sections (textures, buffers, pipelines) for the
         // log line below; a browser has no KERN_STARTUP_PROFILE.
         if fresh { render::startup_profile::force(true); }
@@ -1267,6 +1274,8 @@ impl Shell {
             let now = wgpu::webgpu::created();
             log(&format!("{}: scene built here in {:.0} ms, drawn in {:.0} ms more; {} shader modules, {} render + {} compute pipelines asked of the browser ({:.0} ms in those calls), {} reused",
                 self.cfg.title, draw_ms, ms(t_out), now.modules - made.modules, now.render - made.render, now.compute - made.compute, now.call_ms - made.call_ms, wgpu::webgpu::memo_hits() - memo_at));
+            let labels = wgpu::webgpu::made_labels();
+            if !labels.is_empty() && labels.len() <= 12 { log(&format!("{}: made in its first frame: {}", self.cfg.title, labels.join(", "))); }
             if let Some(p) = live.renderer.as_ref().and_then(|r| r.startup_profile()) { log(&format!("{}: renderer {}", self.cfg.title, p.slowest(8))); }
         }
         if fresh { render::startup_profile::force(false); }
