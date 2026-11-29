@@ -152,6 +152,8 @@ fn page_holds() -> bool {
 
 pub fn progress(fraction: Option<f32>, step: &str) {
     web_sys::console::log_1(&format!("loading: {step}").into());
+    // Work the player didn't ask for (a game prepared ahead): logged only.
+    if MUTED.with(|m| m.get()) > 0 { return; }
     LAST_PROGRESS.with(|l| *l.borrow_mut() = (fraction, step.to_string()));
     if fraction.is_some() && QUIET.with(|q| q.get().1) { return; }
     show_progress(fraction, step);
@@ -171,6 +173,15 @@ fn stopped(step: &str) {
     web_sys::console::log_1(&step.into());
     show_progress(Some(1.0), step);
 }
+
+thread_local! {
+    static MUTED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Background loading (a game prepared ahead of being picked): while muted,
+/// [`progress`] only logs and the page's loading card stays as it is.
+/// Calls nest: each `true` needs its `false`.
+pub fn mute_progress(on: bool) { MUTED.with(|m| m.set(if on { m.get() + 1 } else { m.get().saturating_sub(1) })); }
 
 thread_local! {
     static LAST_PROGRESS: RefCell<(Option<f32>, String)> = const { RefCell::new((None, String::new())) };

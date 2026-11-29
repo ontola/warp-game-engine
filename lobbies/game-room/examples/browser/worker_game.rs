@@ -176,8 +176,12 @@ fn prepare_on_page(folder: &str, players: usize) {
         let started = web_time::Instant::now();
         if state == 1 {
             app::web::log(&format!("{folder}: preparing on the page for {players}"));
+            // Nobody picked it yet: its progress is only logged. A loading card
+            // over the room read as the game starting by itself (Mancave,
+            // 29 November: "Loading Dead Miles" with nobody playing).
+            app::web::mute_progress(true);
             let result = warp::web::load_scripts(&folder, Some(players)).await;
-            app::web::progress(None, "Ready");
+            app::web::mute_progress(false);
             let ok = PAGE.with(|p| {
                 let mut p = p.borrow_mut();
                 let Some(prep) = p.as_mut().filter(|p| p.folder == folder && p.players == players && p.game.is_none()) else { return false };
@@ -203,8 +207,9 @@ async fn graphics_on_page(folder: &str, players: usize) {
     }
     let Some(game) = PAGE.with(|p| p.borrow_mut().as_mut().filter(|p| p.folder == folder && p.players == players).and_then(|p| p.game.take())) else { return };
     let started = web_time::Instant::now();
+    app::web::mute_progress(true);
     let result = warp::web::load_graphics(folder, game).await;
-    app::web::progress(None, "Ready");
+    app::web::mute_progress(false);
     PAGE.with(|p| {
         let mut p = p.borrow_mut();
         let Some(prep) = p.as_mut().filter(|p| p.folder == folder && p.players == players && p.game.is_none()) else { return };
