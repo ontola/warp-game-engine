@@ -126,6 +126,14 @@ TURN comes from `/v1/ice`, as for the games. Nothing is recorded.
   with `--use-fake-device-for-media-stream` (three pages: every couch
   hears the two others, a leaving couch is dropped everywhere).
 
+- Strangers ("Play with strangers", `strangers.js`): with the Game
+  Room switch on Public the page hosts at once and each cloud poll carries
+  `open` {game, couches} (`online::open_to_strangers`). The cloud's
+  `GET /v1/rooms/strangers` (signed in only) lists Public rooms with a
+  signed-in player on a seat and fewer than 4 couches, emptiest first;
+  `/play/?strangers=1` follows one of the first three at random, with a
+  card for Next couch (`?not=` the current one) and Leave.
+
 ## Not yet
 
 - **Warp Humans, vehicles, explosions (`fx.explosion`), plants, rooms,
