@@ -586,7 +586,7 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
     }
 
     // Land without grass (a --biome desert) draws no ground cover at all.
-    let bare=stage.land.as_ref().is_some_and(|l|l.grass<0.05);
+    let bare = !crate::grass_field::stage_has_grass(stage);
     let (live_cover,ground_cover)=(live_cover&&!bare,ground_cover&&!bare);
     let meadow_field=crate::grass_field::enabled()&&!bare;
     let procedural_patch=if meadow_field||bare {None} else {
@@ -595,11 +595,11 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
     let excluded=procedural_patch.as_ref().map(|patch|patch.excluded);
     let mut procedural_grass=procedural_patch.map(|patch| {log.push(patch.summary);patch.metadata});
     let live_ground_cover = if meadow_field {
-        let (field,summary,metadata)=crate::grass_field::build(&scene.heightfield,&chunks,stage.vegetation)?;
-        // Soft ground contact from the same roots as the GPU grass.
-        scene.meadow_contact_ao = 0.60;
-        scene.meadow_contact_sun = true;
-        log.push(summary);procedural_grass=Some(metadata);scene.meadow=Some(field);
+        let (summary, metadata) = crate::grass_field::attach(
+            &mut scene, &chunks, stage.vegetation, crate::grass_field::Recipe::native()?, true,
+        )?;
+        log.push(summary);
+        procedural_grass = Some(metadata);
         None
     } else if live_cover {
         let stream = crate::live_ground_cover::LiveGroundCover::reserve_with_exclusion(&mut scene, &chunks, cameras, &r, &mut mesh_names, stage.vegetation, excluded)?;

@@ -2454,7 +2454,7 @@ impl Renderer {
         startup.mark("transparency_resources_pipelines");
         let grass = crate::grass::GrassRenderer::new(gpu, scene, &scene_layout, &instances, wind.buffer());
         startup.mark("grass_resources_pipelines");
-        let meadow = crate::meadow::MeadowRenderer::new(gpu, scene, &scene_layout)
+        let meadow = crate::meadow::MeadowRenderer::new(gpu, scene, &voxel_scene_layout)
             .expect("invalid procedural meadow scene");
         startup.mark("meadow_resources_pipelines");
         let volume_view_layout=crate::volume_view::create_layout(&gpu.device);
@@ -6258,7 +6258,7 @@ impl Renderer {
                 for (slot,name) in [(0,"meadow placement"),(6,"meadow visibility")] {
                     times[slot]=self.query.as_ref().map(|(qs,_,_)| {names.push(name);(qs,timestamp_pair(&mut ts))});
                 }
-                Some(meadow.prepare_visibility(gpu,&mut enc,vi,(w,h),&self.scene_bind,&meadow_bindings,
+                Some(meadow.prepare_visibility(gpu,&mut enc,vi,(w,h),&self.voxel_scene_bind,&meadow_bindings,
                     &hdr_v,&depth,times,motion_on,debug_options)?)
             } else {None};
             // Shade scratch for this view (shade_scratch.rs): the meadow's
@@ -6651,7 +6651,7 @@ impl Renderer {
                                 name: "meadow aggregate render", children: [depth, material, illumination],
                             });
                         }
-                        meadow.render(gpu, &mut enc, vi, (w,h), &self.scene_bind, &meadow_bindings, &hdr_v, &depth, times, dlss_on, debug_options)?;
+                        meadow.render(gpu, &mut enc, vi, (w,h), &self.voxel_scene_bind, &meadow_bindings, &hdr_v, &depth, times, dlss_on, debug_options)?;
                     }
                     if let Some(humans) = self.humans.lock().unwrap().as_mut() {
                         let time = self.query.as_ref()

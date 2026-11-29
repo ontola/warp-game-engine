@@ -5,6 +5,7 @@ use render::{
     meadow_windswept::WindsweptRecipe,
     foliage_assembly::MeadowBladeBudget,
     scene::Heightfield,
+    Scene,
 };
 use sideways::{
     builder::{Chunk, N},
@@ -12,9 +13,15 @@ use sideways::{
     vegetation::{Season, Vegetation},
 };
 
+pub fn stage_has_grass(stage: &sideways::stage::Stage) -> bool {
+    !stage.land.as_ref().is_some_and(|land| land.grass < 0.05)
+}
+
 pub fn enabled() -> bool {
     std::env::var("SIDEWAYS_PROCEDURAL_GRASS").as_deref() == Ok("field")
 }
+
+const WINDSWEPT_BUDGET: MeadowBladeBudget = MeadowBladeBudget::Blades120;
 
 fn blade_budget(value: Option<&str>) -> Result<MeadowBladeBudget, String> {
     match value {
@@ -209,22 +216,62 @@ fn terrain_samples(heightfield: &Heightfield, chunks: &[Chunk]) -> Result<Vec<[f
     Ok(samples)
 }
 
-pub fn build(
-    heightfield: &Heightfield,
+pub struct Recipe {
+    profile: &'static str,
+    mixed_species: bool,
+    budget: MeadowBladeBudget,
+    shading: &'static str,
+    source_range: SourceRange,
+    override_radius: Option<String>,
+    override_band: Option<String>,
+}
+
+impl Recipe {
+    /// Mobile and split views share the native blade geometry and habitat.
+    /// An 80 m pool needs about 7.5 MiB per viewport; the native 250 m pool needs 72.
+    pub fn web_preview() -> Self {
+        Self {
+            profile: "windswept",
+            mixed_species: false,
+            budget: WINDSWEPT_BUDGET,
+            shading: "flat",
+            source_range: SourceRange { radius: 80.0, fade_start: 64.0, origin: "browser_preview" },
+            override_radius: None,
+            override_band: None,
+        }
+    }
+
+    pub fn native() -> Result<Self, String> {
+        let profile = profile(std::env::var("SIDEWAYS_MEADOW_PROFILE").ok().as_deref())?;
+        let mixed_species = mixed_species(std::env::var("SIDEWAYS_MEADOW_SPECIES").ok().as_deref(), profile)?;
+        let override_radius = std::env::var("SIDEWAYS_MEADOW_SOURCE_RADIUS").ok();
+        let override_band = std::env::var("SIDEWAYS_MEADOW_SOURCE_BAND").ok();
+        let range = if profile == "windswept" {
+            windswept_range(std::env::var("SIDEWAYS_MEADOW_WINDSWEPT_RADIUS").ok().as_deref())?
+        } else {
+            source_range(std::env::var("KERN_MEADOW_AGGREGATE").as_deref() == Ok("1"),
+                override_radius.as_deref(), override_band.as_deref())?
+        };
+        let requested_budget = std::env::var("SIDEWAYS_MEADOW_BLADE_BUDGET").ok();
+        let budget = if profile == "windswept" && requested_budget.is_none() {
+            WINDSWEPT_BUDGET
+        } else {
+            blade_budget(requested_budget.as_deref())?
+        };
+        let shading = blade_shading(std::env::var("SIDEWAYS_MEADOW_BLADE_SHADING").ok().as_deref())?;
+        Ok(Self { profile, mixed_species, budget, shading, source_range: range, override_radius, override_band })
+    }
+}
+
+pub fn attach(
+    scene: &mut Scene,
     chunks: &[Chunk],
     vegetation: Vegetation,
-) -> Result<(MeadowField, String, serde_json::Value), String> {
-    let profile = profile(std::env::var("SIDEWAYS_MEADOW_PROFILE").ok().as_deref())?;
-    let mixed_species = mixed_species(std::env::var("SIDEWAYS_MEADOW_SPECIES").ok().as_deref(), profile)?;
-    let override_radius = std::env::var("SIDEWAYS_MEADOW_SOURCE_RADIUS").ok();
-    let override_band = std::env::var("SIDEWAYS_MEADOW_SOURCE_BAND").ok();
-    let source_range = if profile == "windswept" {
-        windswept_range(std::env::var("SIDEWAYS_MEADOW_WINDSWEPT_RADIUS").ok().as_deref())?
-    } else { source_range(
-        std::env::var("KERN_MEADOW_AGGREGATE").as_deref() == Ok("1"),
-        override_radius.as_deref(),
-        override_band.as_deref(),
-    )? };
+    recipe: Recipe,
+    contact: bool,
+) -> Result<(String, serde_json::Value), String> {
+    let Recipe {profile, mixed_species, budget, shading, source_range, override_radius, override_band} = recipe;
+    let heightfield = &scene.heightfield;
     let samples = terrain_samples(heightfield, chunks)?;
     // Growth scales blades about their fixed basal anchors, not the patch
     // footprint. Season is a shared material operation at cooking time.
@@ -233,10 +280,7 @@ pub fn build(
         Season::Autumn => 0.5,
         Season::Winter => 0.8,
     };
-    let requested_budget = std::env::var("SIDEWAYS_MEADOW_BLADE_BUDGET").ok();
-    let budget = blade_budget(requested_budget.as_deref().or(if profile == "windswept" {Some("120")} else {None}))?;
     let blades = if profile == "windswept" {budget.blades() / 3} else {budget.blades()};
-    let shading = blade_shading(std::env::var("SIDEWAYS_MEADOW_BLADE_SHADING").ok().as_deref())?;
     let geometry = if mixed_species {
         MeadowGeometry::cook_windswept_recipes(vegetation.seed, dry_season, budget, SPECIES_RECIPES, SPECIES_PATCH_METRES)?
     } else if profile == "windswept" {
@@ -345,7 +389,10 @@ pub fn build(
         metadata["distant_representation_scope"] = serde_json::json!(format!(
             "Source geometry only through{}m, fading{}..{}m before live distance edits. Classic source-band and aggregate settings do not apply; no overlapping patch atlas for tall nonlinear blades.", source_range.radius, source_range.fade_start, source_range.radius));
     }
-    Ok((field, summary, metadata))
+    scene.meadow_contact_ao = if contact { 0.60 } else { 0.0 };
+    scene.meadow_contact_sun = contact;
+    scene.meadow = Some(field);
+    Ok((summary, metadata))
 }
 
 #[cfg(test)]

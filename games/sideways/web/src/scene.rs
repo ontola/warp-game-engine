@@ -13,6 +13,8 @@ use std::{collections::HashMap, path::PathBuf};
 mod car_model;
 #[path = "../../app/src/grass_clump.rs"]
 mod grass_clump;
+#[path = "../../app/src/grass_field.rs"]
+mod grass_field;
 #[path = "../../app/src/stage_mesh.rs"]
 mod stage_mesh;
 #[path = "../../app/src/tree_assets.rs"]
@@ -166,7 +168,62 @@ fn ground(chunk: &Chunk, field: &render::scene::Heightfield, material: u32) -> C
     )
 }
 
-pub fn build(race: &Race, assets: &SceneAssets, poses: &[CarPose]) -> Result<Built, String> {
+/// Normal browser profile: cap the static tuft instances for the entire rally.
+fn add_tufts(
+    scene: &mut Scene,
+    assets: &SceneAssets,
+    chunks: &[Chunk],
+    vegetation: sideways::vegetation::Vegetation,
+) -> Result<usize, String> {
+    let tuft = assets.texture(scene, "grass/tuft.png")?;
+    let grass = scene.add_material(Material {
+        tint: vegetation.grass_tint(),
+        layer: tuft,
+        roughness: 0.85,
+        metal: 0.0,
+        flags: ALPHA_TEST | TWO_SIDED | render::scene::GRASS,
+        scale: 1.0,
+    });
+    let clump = scene.add_mesh(&grass_clump::mesh(grass));
+    // Native tuft footprints are sampled in course order. Bound the total GPU
+    // instance list regardless of stage size, with the same distribution for every seat.
+    let count: usize = chunks.iter().map(|chunk| chunk.grass.len()).sum();
+    let stride = count.div_ceil(12_000).max(1);
+    for spot in chunks
+        .iter()
+        .flat_map(|chunk| &chunk.grass)
+        .step_by(stride)
+    {
+        let size = Vec3::new(spot.scale, spot.scale_y, spot.scale) * vegetation.grass_scale();
+        let xf = Affine3A::from_scale_rotation_translation(
+            size,
+            Quat::from_rotation_y(spot.yaw),
+            Vec3::new(spot.pos.0, spot.pos.1, spot.pos.2),
+        );
+        scene.add_classified_instance(clump, xf, GeometryCategory::Grass);
+        scene.mark_no_shadow();
+        scene.instances.last_mut().unwrap().flags |= render::scene::WIND_GRASS;
+    }
+    Ok(count.div_ceil(stride))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GrassMode {
+    Tufts,
+    Windswept { contact: bool },
+}
+
+impl GrassMode {
+    pub fn from_query(grass: Option<&str>, contact: Option<&str>) -> Self {
+        if grass == Some("windswept") {
+            Self::Windswept { contact: contact != Some("off") }
+        } else {
+            Self::Tufts
+        }
+    }
+}
+
+pub fn build(race: &Race, assets: &SceneAssets, poses: &[CarPose], grass: GrassMode) -> Result<Built, String> {
     let stage = &race.stage;
     let scenery = race
         .scenery
@@ -303,36 +360,17 @@ pub fn build(race: &Race, assets: &SceneAssets, poses: &[CarPose]) -> Result<Bui
         );
         scene.add_classified_instance(rock_mesh, xf, GeometryCategory::Other);
     }
-    let tuft = assets.texture(&mut scene, "grass/tuft.png")?;
-    let grass = scene.add_material(Material {
-        tint: stage.vegetation.grass_tint(),
-        layer: tuft,
-        roughness: 0.85,
-        metal: 0.0,
-        flags: ALPHA_TEST | TWO_SIDED | render::scene::GRASS,
-        scale: 1.0,
-    });
-    let clump = scene.add_mesh(&grass_clump::mesh(grass));
-    // Native tuft footprints are sampled in course order. Bound the total GPU
-    // instance list regardless of stage size, with the same distribution for every seat.
-    let count: usize = scenery.terrain.iter().map(|chunk| chunk.grass.len()).sum();
-    let stride = count.div_ceil(12_000).max(1);
-    for spot in scenery
-        .terrain
-        .iter()
-        .flat_map(|chunk| &chunk.grass)
-        .step_by(stride)
-    {
-        let size = Vec3::new(spot.scale, spot.scale_y, spot.scale) * stage.vegetation.grass_scale();
-        let xf = Affine3A::from_scale_rotation_translation(
-            size,
-            Quat::from_rotation_y(spot.yaw),
-            Vec3::new(spot.pos.0, spot.pos.1, spot.pos.2),
-        );
-        scene.add_classified_instance(clump, xf, GeometryCategory::Grass);
-        scene.mark_no_shadow();
-        scene.instances.last_mut().unwrap().flags |= render::scene::WIND_GRASS;
-    }
+    let tuft_count = match grass {
+        GrassMode::Tufts => add_tufts(&mut scene, assets, &scenery.terrain, stage.vegetation)?,
+        GrassMode::Windswept { contact } => {
+            if grass_field::stage_has_grass(stage) {
+                grass_field::attach(
+                    &mut scene, &scenery.terrain, stage.vegetation, grass_field::Recipe::web_preview(), contact,
+                )?;
+            }
+            0
+        }
+    };
     // Preserve the HDR radiance while bounding the resident CPU and GPU sky
     // at 512x256. The original 2048x1024 RGBA32F panorama alone is 32 MiB.
     let sky_path = assets.root.join("assets/sky/sky_2k.hdr");
@@ -377,10 +415,49 @@ pub fn build(race: &Race, assets: &SceneAssets, poses: &[CarPose]) -> Result<Bui
     app::web::log(&format!(
         "Sideways stage: {} trees, {} grass tufts, {} terrain chunks, {} cars. {}",
         scenery.trees.len(),
-        count.div_ceil(stride),
+        tuft_count,
         scenery.terrain.len(),
         cars.len(),
         scene.stats()
     ));
     Ok(Built { scene, cars })
+}
+
+#[cfg(test)]
+mod grass_preview_tests {
+    use super::*;
+
+    #[test]
+    fn only_explicit_windswept_selects_the_preview() {
+        assert_eq!(GrassMode::from_query(None, None), GrassMode::Tufts);
+        assert_eq!(GrassMode::from_query(None, Some("off")), GrassMode::Tufts);
+        assert_eq!(GrassMode::from_query(Some("other"), None), GrassMode::Tufts);
+        assert_eq!(GrassMode::from_query(Some("windswept"), None), GrassMode::Windswept { contact: true });
+        assert_eq!(GrassMode::from_query(Some("windswept"), Some("off")), GrassMode::Windswept { contact: false });
+    }
+
+    #[test]
+    fn contact_comparison_has_identical_source_blades_and_soil() {
+        let vegetation = sideways::vegetation::Vegetation::new(4242, 0.7, sideways::vegetation::Season::Summer).unwrap();
+        let build = |contact| {
+            let mut scene = Scene::default();
+            scene.heightfield = render::scene::Heightfield {
+                origin: [0.0; 2], cell: sideways::stage::GRID as f32, w: 2, h: 2,
+                heights: vec![0.0, 0.1, 0.3, 0.4],
+            };
+            let (_, metadata) = grass_field::attach(&mut scene, &[], vegetation, grass_field::Recipe::web_preview(), contact).unwrap();
+            assert_eq!(metadata["recipe"], "meadow_windswept_v1");
+            assert_eq!(metadata["source_blades_per_root"], 40);
+            assert_eq!(scene.meadow_contact_sun, contact);
+            assert_eq!(scene.meadow_contact_ao, if contact { 0.6 } else { 0.0 });
+            scene.meadow.unwrap()
+        };
+        let on = build(true);
+        let off = build(false);
+        assert_eq!((on.fade_start, on.radius), (64.0, 80.0));
+        assert_eq!(on.seed, off.seed);
+        assert_eq!(on.samples, off.samples);
+        assert_eq!(on.geometry.lod_ranges, off.geometry.lod_ranges);
+        assert_eq!(on.geometry.vertices, off.geometry.vertices);
+    }
 }

@@ -2,7 +2,8 @@
 // Drive the real Sideways builtin from the Game Room shelf.
 // xvfb-run -a node games/sideways/tools/browser_smoke.cjs build/web --report result.json --shots DIR
 // --shared-keyboard-only covers both joining in the room and joining a solo race by its direct link.
-// A full Game Room URL is also accepted. Windows: add --gpu hardware for a local GPU.
+// The build directory or Game Room URL may include ?grass=windswept and &grassContact=off.
+// Windows: add --gpu hardware for a local GPU.
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -179,6 +180,25 @@ async function measurePicture(page, seats, label) {
   for (const r of regions)
     assert.ok(r.colors >= 12 && r.contrast >= 18, 'Blank or flat game viewport: ' + JSON.stringify(r));
   return regions;
+}
+
+function checkGrass(url, logs, label, seats) {
+  if (url.searchParams.get('grass') !== 'windswept') return;
+  const contact = url.searchParams.get('grassContact') !== 'off';
+  const line = logs.findLast((line) => line.startsWith('Sideways stage: grass='));
+  assert.ok(line, 'Missing vegetation settings from the running Sideways renderer');
+  const match = line.match(/^Sideways stage: grass=(\S+) radius_m=(\S+) contact_requested=(\S+) contact_strength=(\S+) contact_sun=(\S+)$/);
+  assert.ok(match, 'Unexpected vegetation settings: ' + line);
+  const [, profile, radius, requested, strength, sun] = match;
+  assert.equal(profile, 'windswept');
+  assert.ok(Number(radius) > 0, 'Missing GPU meadow field');
+  assert.equal(requested, contact ? 'on' : 'off');
+  const effectiveStrength = Number(strength);
+  if (contact) assert.ok(effectiveStrength > 0 && effectiveStrength <= 1, 'Grass contact inactive: ' + line);
+  else assert.equal(effectiveStrength, 0, 'Grass contact still active: ' + line);
+  assert.equal(sun, String(contact), 'Unexpected diffuse-sun footprint: ' + line);
+  report.checks.push({ name: 'grass-' + label, seats, profile, radiusMetres: Number(radius),
+    contactStrength: effectiveStrength, contactSun: contact });
 }
 
 async function scenario(browser, root, label) {
@@ -419,6 +439,7 @@ async function scenario(browser, root, label) {
         await pedal(1, 'throttle', false);
       }
     }
+    checkGrass(url, logs, label, seats);
     report.checks.push({ name: 'picture-' + label, screens: await measurePicture(page, seats, label) });
     const at = logs.length;
     await page.evaluate(() => window.warp.back_to_room());
@@ -443,7 +464,8 @@ async function scenario(browser, root, label) {
 (async () => {
   assert.ok(target, 'Provide a Game Room build directory or URL');
   if (shots) fs.mkdirSync(shots, { recursive: true });
-  const local = /^https?:\/\//.test(target) ? null : await serve(target);
+  const [directory, query] = target.split(/\?(.*)/s, 2);
+  const local = /^https?:\/\//.test(target) ? null : await serve(directory);
   let browser;
   try {
     const gpuArgs = hardware
@@ -467,7 +489,8 @@ async function scenario(browser, root, label) {
         ...gpuArgs
       ]
     });
-    const url = local?.url || target;
+    const url = new URL(local?.url || target);
+    if (local && query) url.search = query;
     if (args.includes('--shared-keyboard-only')) {
       for (const mode of ['room-keyboard', 'direct-keyboard']) await scenario(browser, url, mode);
     } else if (args.includes('--direct-only')) {

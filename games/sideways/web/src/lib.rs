@@ -25,7 +25,7 @@ mod sound;
 #[path = "../../app/src/wheel_effects.rs"]
 mod wheel_effects;
 
-use scene::{CarPose, SceneAssets, Wheel};
+use scene::{CarPose, GrassMode, SceneAssets, Wheel};
 
 const HZ: f32 = 120.0;
 const COLORS: [[f32; 3]; 4] = [
@@ -236,6 +236,7 @@ impl Driving {
 struct RallyGame {
     driving: Driving,
     assets: SceneAssets,
+    grass: GrassMode,
     built: Option<(u32, scene::Built)>,
     sound: Option<sound::Sound>,
     names: Vec<String>,
@@ -349,7 +350,7 @@ impl Game for RallyGame {
         };
         let stage_changed = self.built.as_ref().is_none_or(|(r, _)| *r != d.race.round);
         if stage_changed {
-            self.built = Some((d.race.round, scene::build(&d.race, &self.assets, &poses)?));
+            self.built = Some((d.race.round, scene::build(&d.race, &self.assets, &poses, self.grass)?));
         }
         let (_, built) = self
             .built
@@ -357,6 +358,17 @@ impl Game for RallyGame {
             .expect("the current stage has been built");
         if stage_changed || frame.renderer().is_none() {
             frame.set_scene(&built.scene, &light);
+            #[cfg(target_arch = "wasm32")]
+            if let GrassMode::Windswept { contact } = self.grass
+                && let Some(field) = &built.scene.meadow
+                && let Some(renderer) = frame.renderer()
+            {
+                app::web::log(&format!(
+                    "Sideways stage: grass=windswept radius_m={} contact_requested={} contact_strength={:.3} contact_sun={}",
+                    field.radius, if contact { "on" } else { "off" },
+                    renderer.meadow_contact_ao_strength(), renderer.meadow_contact_sun_enabled()
+                ));
+            }
         }
         let gpu = frame.gpu;
         let renderer = frame.renderer_mut().expect("uploaded scene has a renderer");
@@ -397,7 +409,12 @@ pub async fn load(players: usize, seed: u64) -> Result<(app::Config, Box<dyn Gam
     let assets = SceneAssets::load().await?;
     app::web::progress(Some(0.8), "Building the rally stage");
     app::web::yield_to_browser().await;
-    let driving = Driving::new(players.clamp(1, 4), seed)?;
+    let grass = GrassMode::from_query(
+        app::web::query_param("grass").as_deref(), app::web::query_param("grassContact").as_deref(),
+    );
+    // Both preview links open the same stage for a contact-lighting comparison.
+    let stage_seed = match grass { GrassMode::Tufts => seed, GrassMode::Windswept { .. } => 4242 };
+    let driving = Driving::new(players.clamp(1, 4), stage_seed)?;
     let sound = match sound::Sound::new(&driving.race) {
         Ok(sound) => Some(sound),
         Err(error) => {
@@ -408,6 +425,7 @@ pub async fn load(players: usize, seed: u64) -> Result<(app::Config, Box<dyn Gam
     let game = RallyGame {
         driving,
         assets,
+        grass,
         built: None,
         sound,
         names: Vec::new(),

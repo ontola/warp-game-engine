@@ -17,6 +17,13 @@ simulation, tyre effects, engine sounds, rally HUD and original car models.
 The browser preset uses one-kilometre stages, textured trees and a bounded
 number of grass tufts. A solo driver shares the stage with an AI rival.
 
+The vegetation playtest opens at `?game=sideways&grass=windswept`. Its fixed
+stage (seed 4242) uses the native windswept recipe with 40 blades per tuft and
+an 80 m radius around each camera. The last 16 m fade out. On adapters using
+full terrain lighting, the soil receives soft contact from the tufts. Append
+`&grassContact=off` to compare the same stage and blades with contact disabled.
+The compact lighting path draws the blades and omits soil contact.
+
 To race on one keyboard, press Enter to join the Game Room and G to add the
 second driver. On a solo game link, pressing G lets the second driver take
 over the AI car on the current stage. Each half drives its own chase view.

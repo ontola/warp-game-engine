@@ -2625,6 +2625,27 @@ mod tests {
         assert!((correct - 0.02).abs() < 1e-14);
     }
     #[test]
+    fn meadow_lighting_fits_the_shared_vegetation_scene_layout() {
+        for source in [super::shader_source(), super::aggregate_resolve_source(), super::visibility::source()] {
+            let module = naga::front::wgsl::parse_str(&source).unwrap();
+            let info = naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all(),
+            ).validate(&module).unwrap();
+            for (index, entry) in module.entry_points.iter().enumerate() {
+                if !entry.name.starts_with("meadow_") { continue; }
+                let used = info.get_entry_point(index);
+                for (handle, global) in module.global_variables.iter() {
+                    let Some(binding) = &global.binding else { continue };
+                    if binding.group == 0 && !used[handle].is_empty() {
+                        assert!(crate::voxel_forest::SCENE_BINDINGS.contains(&binding.binding),
+                            "{} needs scene binding {} ({:?})", entry.name, binding.binding, global.name);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn shaders_validate() {
         for source in [
             super::generate_source(),
