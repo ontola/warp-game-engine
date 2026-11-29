@@ -148,6 +148,8 @@ Splitscreen Club's loading screen until the room's first frame; later
 loads (a game) show as a small card at the bottom. `?debug` shows the
 engine log and buttons at the top that switch games directly
 (`switch_game`) and go back to the room (`back_to_room`).
+While the GPU completes its first frame, the page can resize and the renderer
+applies the latest canvas size before submitting another frame.
 
 Resolution follows the native shell: a canvas taller than 1440 lines
 starts its 3D view at 1440, and `app::quality::AdaptiveQuality` lowers it
@@ -304,6 +306,10 @@ worker). Measured on an M5 Pro in Chrome: "ready 62 ms after Play".
   Chromium's software GPU lost the whole GPU process with the second device
   ("A valid external Instance reference no longer exists"). `?warm=worker`
   forces it, `?warm=off` turns it off. Not on phones (two engines in memory).
+- The worker inherits the page's `graphics`, `quality` and `render` options.
+  Its 3D view starts from the game's resolution cap, or 1440 lines on desktop
+  and 540 on phones when the game supplies none. Its HUD uses the full canvas.
+  The worker holds this resolution as you drive. The page shell can adjust it.
 - A worker that is not ready, failed, or was built for another player
   count is dropped and the game loads on the page as before; so does a game
   while another couch is online (the WebRTC link lives on the page).

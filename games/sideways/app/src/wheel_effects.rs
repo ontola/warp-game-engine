@@ -1,6 +1,9 @@
 //! Read-only adapter from fixed-tick wheel contacts to shared visual effects.
 //! Emission is sampled once per physics tick, never once per rendered view.
-use glam::{Quat, Vec3};
+#[path = "meadow_wake.rs"]
+mod meadow_wake;
+
+use glam::{Quat, Vec2, Vec3};
 use render::wheel_particles::{Birth, Kind};
 use render::tracks::Stamp;
 use sideways::{race::{Race, WEATHERS}, surfaces::Surface, track_marks, wheel_fx};
@@ -32,7 +35,7 @@ impl Pose {
             || turn > 0.5 + self.angular.length().max(old.angular.length()) / HZ as f32 * 2.0
     }
 }
-struct Input { pose: Pose, contacts: Vec<wheel_fx::Contact>, water: [Option<f32>; 4], stale: usize }
+struct Input { pose: Pose, wheelbase: f32, track: f32, contacts: Vec<wheel_fx::Contact>, water: [Option<f32>; 4], stale: usize }
 
 pub struct WheelEffects {
     enabled: bool,
@@ -58,6 +61,8 @@ pub struct WheelEffects {
     births_uploaded: u64,
     marks_uploaded: u64,
     track_stats: Option<render::tracks::Stats>,
+    grass_trails: [meadow_wake::Trail; CARS],
+    grass_bends: Vec<render::meadow::Bend>,
 }
 
 impl WheelEffects {
@@ -70,7 +75,8 @@ impl WheelEffects {
             births: Vec::with_capacity(BIRTH_CAPACITY), marks: Vec::new(), contacts: Vec::with_capacity(WHEELS),
             reset_pending: true, presented_time: 0.0, emitted: [0; 8], by_surface: [0; 8], marks_created: 0,
             births_expired: 0, births_dropped: 0, marks_dropped: 0, stale_contacts: 0,
-            discontinuities: 0, ignored_cars: 0, births_uploaded: 0, marks_uploaded: 0, track_stats: None }
+            discontinuities: 0, ignored_cars: 0, births_uploaded: 0, marks_uploaded: 0, track_stats: None,
+            grass_trails: Default::default(), grass_bends: Vec::with_capacity(CARS * 2) }
     }
     /// Keep the constructor's A/B setting across lifecycle resets.
     pub fn reset(&mut self, seed: u64) { *self = Self::with_enabled(seed, self.enabled); }
@@ -91,7 +97,8 @@ impl WheelEffects {
             let pose = Pose { position: Vec3::new(t.x,t.y,t.z), rotation: Quat::from_xyzw(r.x,r.y,r.z,r.w),
                 velocity: Vec3::new(v.x,v.y,v.z), angular: Vec3::new(w.x,w.y,w.z), penalty: player.penalty, ghost: player.ghost };
             let com = Vec3::new(com.x,com.y,com.z);
-            let mut input = Input { pose, contacts: Vec::with_capacity(4), water: [None; 4], stale: 0 };
+            let mut input = Input { pose, wheelbase: car.spec.wheelbase as f32,
+                track: car.spec.track.max(car.spec.track_rear()) as f32, contacts: Vec::with_capacity(4), water: [None; 4], stale: 0 };
             for (wi, wheel) in car.wheels.iter().take(4).enumerate() {
                 if !wheel.contact { continue; }
                 let point = Vec3::new(wheel.point.x,wheel.point.y,wheel.point.z);
@@ -127,6 +134,7 @@ impl WheelEffects {
         if !continuous {
             self.particles.reset(hash(self.seed ^ (tick.round as u64).rotate_left(17)));
             self.tracks.reset(); self.births.clear(); self.marks.clear(); self.contacts.clear();
+            for trail in &mut self.grass_trails { trail.clear(); }
             self.previous = [None; CARS]; self.reset_pending = true; self.presented_time = 0.0;
         }
         self.last = Some(tick);
@@ -137,6 +145,7 @@ impl WheelEffects {
             let input = inputs.get(slot);
             let cut = input.is_none_or(|p| self.previous[slot].is_none_or(|old| p.pose.discontinuous(old)));
             if continuous && cut {
+                self.grass_trails[slot].clear();
                 for wi in 0..4 { self.particles.reset_wheel((slot*4+wi) as u8); self.tracks.reset_wheel((slot*4+wi) as u8); }
                 if input.is_some() && self.previous[slot].is_some() { self.discontinuities += 1; }
             }
@@ -144,6 +153,20 @@ impl WheelEffects {
             if let Some(input) = input {
                 self.stale_contacts += input.stale as u64;
                 if continuous && !cut {
+                    let mut ground_y = 0.0;
+                    let mut count = 0;
+                    for contact in &input.contacts {
+                        if contact.grounded && contact.surface != Surface::Water {
+                            ground_y += contact.point[1];
+                            count += 1;
+                        }
+                    }
+                    if count > 0 {
+                        let pose = input.pose;
+                        self.grass_trails[slot].observe(tick.frame,
+                            Vec3::new(pose.position.x, ground_y / count as f32, pose.position.z),
+                            Vec2::new(pose.velocity.x, pose.velocity.z), input.wheelbase, input.track);
+                    }
                     self.contacts.extend(input.contacts.iter().copied());
                     water[slot*4..slot*4+4].copy_from_slice(&input.water);
                 }
@@ -209,6 +232,9 @@ impl WheelEffects {
             self.marks.drain(..count); self.marks_uploaded += count as u64;
         }
         let time = self.presentation_time(alpha);
+        self.grass_bends.clear();
+        for trail in &self.grass_trails { trail.segments(time * HZ, &mut self.grass_bends); }
+        renderer.set_meadow_bends(&self.grass_bends)?;
         let due = self.births.partition_point(|b| b.birth_time <= time);
         renderer.update_wheel_particles(gpu, time, &self.births[..due])?;
         self.births_uploaded += due as u64;
@@ -229,6 +255,7 @@ impl WheelEffects {
                 "mud":self.emitted[3],"dust":self.emitted[4],"tyre_smoke":self.emitted[5],"water":self.emitted[6],"sand":self.emitted[7]},
             "born_by_surface":self.by_surface,"surface_order":Surface::ALL.map(Surface::name),"marks_created":self.marks_created,
             "births_uploaded":self.births_uploaded,"marks_uploaded":self.marks_uploaded,
+            "meadow_bend_segments":self.grass_bends.len(),"meadow_recovery_seconds":0.4,
             "track_atlas":self.track_stats.map(|s|serde_json::json!({"stamps":s.stamps,"rejected":s.rejected,"tiles_resident":s.tiles_resident,
                 "tiles_evicted":s.tiles_evicted,"texels_written":s.texels_written,"last_upload_bytes":s.last_upload_bytes,"gpu_bytes":s.gpu_bytes,"cpu_tile_bytes":s.cpu_tile_bytes})),
             "births_expired_before_upload":self.births_expired,"birth_queue_dropped":self.births_dropped,"mark_queue_dropped":self.marks_dropped,
@@ -255,6 +282,7 @@ mod tests {
             let x = frame as f32 * 0.1;
             Input { pose: Pose { position: Vec3::new(x,0.4,slot as f32*5.0), rotation: Quat::IDENTITY,
                     velocity: Vec3::X*12.0, angular: Vec3::ZERO, penalty: 0.0, ghost: 0.0 },
+                wheelbase: 2.5, track: 1.5,
                 contacts: (0..4).map(|wi|wheel_fx::Contact { id:(slot*4+wi)as u8, grounded:true,
                     surface:Surface::Gravel, point:[x+wi as f32*0.2,0.0,slot as f32*5.0], normal:[0.0,1.0,0.0],
                     inherited_velocity:[12.0,0.0,0.0], forward:[1.0,0.0,0.0], right:[0.0,0.0,1.0],

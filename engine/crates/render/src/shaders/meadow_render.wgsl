@@ -43,6 +43,32 @@ fn meadow_source_owner(instance:u32,lod:u32,capacity:u32)->u32 {
     if lod>=3u || instance>=capacity || arrayLength(&meadow_pool)<meadow_pool_words(capacity,meadow.wind_history.w) {return 0xffffffffu;}
     return meadow_pool[capacity*meadow_plant_words(meadow.wind_history.w)+lod*capacity+instance];
 }
+// Resolve the strongest pressure and a smoothly shared direction at joins.
+fn meadow_bend_wind(p:vec3<f32>,wind:vec4<f32>,frame:u32)->vec4<f32> {
+    var direction=vec2<f32>(0.0);var pressure=0.0;
+    for(var i=0u;i<meadow.bends[frame].count.x;i++) {
+        let bend=meadow.bends[frame].segments[i];
+        let span=bend.end.xyz-bend.start.xyz;
+        let t=clamp(dot(p.xz-bend.start.xz,span.xz)*bend.shape.w,0.0,1.0);
+        let delta=p-(bend.start.xyz+t*span);
+        let d2=dot(delta.xz,delta.xz);let radius=bend.shape.z;
+        if d2>=radius*radius || abs(delta.y)>=0.9 {continue;}
+        let across=1.0-smoothstep(0.15,1.0,d2/(radius*radius));
+        let force=mix(bend.start.w,bend.end.w,t)*across*(1.0-smoothstep(0.4,0.9,abs(delta.y)));
+        // Tyres and chassis push predominantly along travel, splaying outward at the edges.
+        let side=delta.xz-bend.shape.xy*dot(delta.xz,bend.shape.xy);
+        direction+=(bend.shape.xy+0.65*side/radius)*force;
+        pressure=max(pressure,force);
+    }
+    if pressure<=0.0 || dot(direction,direction)<1e-8 {return wind;}
+    // meadow_axis applies a positive bend against its direction. Negate it to
+    // lay the blade in the direction of travel. Use the same anchored rotation
+    // and derivative as wind so roots, shading normals and the swept bound agree.
+    let combined=wind.xyz*wind.w*(1.0-pressure)-meadow_axis(direction)*(1.38*pressure);
+    let angle=length(combined);
+    if angle<1e-6 {return vec4<f32>(wind.xyz,0.0);}
+    return vec4<f32>(combined/angle,angle);
+}
 fn meadow_windswept_source_pose(address:u32,anchor:vec4<f32>,root:vec4<f32>,yaw:vec4<f32>,sc:vec4<f32>,
     wind:MeadowBladeWind)->MeadowDeformed {
     let point=meadow_recipe[address];let normal=meadow_recipe[address+1u];
@@ -73,6 +99,11 @@ fn meadow_source_vertex(vertex:u32,owner:u32,lod:u32,capacity:u32)->MeadowVertex
     var deformed:MeadowDeformed;var wind:MeadowBladeWind;
     if anchor.w>0.0 {
         wind=meadow_wind_at_anchor(anchor.xyz,root,yaw,meadow);
+        if (meadow_pool[offset+11u]&MEADOW_BENT_PATCH)!=0u {
+            let world_anchor=root.xyz+meadow_ground_shear(pivot_world,yaw.zw);
+            wind.current=meadow_bend_wind(world_anchor,wind.current,0u);
+            wind.previous=meadow_bend_wind(world_anchor,wind.previous,1u);
+        }
         deformed=meadow_windswept_source_pose(address,anchor,root,yaw,sc,wind);
     } else {
         sc=meadow_read4(offset+12u+branch*4u);

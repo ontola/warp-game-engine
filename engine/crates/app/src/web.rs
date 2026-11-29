@@ -6,7 +6,7 @@
 
 use crate::{Draw, Frame, Game, Output, Screen, input::Devices};
 use render::{Gpu, Renderer};
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{cell::RefCell, rc::Rc, sync::{Arc, atomic::{AtomicBool, Ordering}}};
 use wasm_bindgen::JsCast;
 use web_time::Instant;
 use winit::application::ApplicationHandler;
@@ -397,6 +397,9 @@ struct Shell {
     hidden_editor: Option<bool>,
     /// Presentation and start time until its first visible frame has been submitted.
     switched: Option<(u64, Instant)>,
+    /// Give the browser the event loop while the first real GPU submission compiles.
+    first_frame_pending: Arc<AtomicBool>,
+    pending_size: Option<[u32; 2]>,
     /// The running game has left once ([`on_exit`]): wait for the switch.
     exited: bool,
     /// Back and its chords in a game: the room comes on Back's release.
@@ -448,7 +451,7 @@ pub fn short_side_dp() -> Option<f32> {
 /// Phones get a cheaper preset: an Android, iPhone or iPad browser, or
 /// `?graphics=medium|low` anywhere (`?graphics=high` turns it off; the older
 /// `?quality=mobile|full` reads too). Adaptive
-/// quality then starts from [`MOBILE_BASE_HEIGHT`] lines (or `?render=H`)
+/// quality then starts from 540 lines (or `?render=H`)
 /// instead of 1440 and lowers from there, and the frame drops the passes
 /// that cost a phone GPU most.
 pub fn mobile() -> bool {
@@ -456,8 +459,13 @@ pub fn mobile() -> bool {
     // medium and low are this preset (crate::graphics).
     match crate::graphics::chosen() {
         Some(level) => level < crate::graphics::Level::High,
-        None => web_sys::window().and_then(|w| w.navigator().user_agent().ok())
-            .is_some_and(|ua| ["Android", "iPhone", "iPad", "Mobile"].iter().any(|k| ua.contains(k))),
+        None => {
+            let user_agent = match web_sys::window() {
+                Some(window) => window.navigator().user_agent(),
+                None => js_sys::global().unchecked_into::<web_sys::WorkerGlobalScope>().navigator().user_agent(),
+            };
+            user_agent.is_ok_and(|ua| ["Android", "iPhone", "iPad", "Mobile"].iter().any(|k| ua.contains(k)))
+        }
     }
 }
 
@@ -649,14 +657,11 @@ fn webkit() -> bool {
         .is_some_and(|ua| ua.contains("AppleWebKit") && !["Chrome", "Chromium", "Edg", "Android"].iter().any(|k| ua.contains(k)) || ua.contains("CriOS") || ua.contains("FxiOS") || ua.contains("EdgiOS"))
 }
 
-/// Where adaptive quality starts on a phone: about half of a 1080p panel.
-const MOBILE_BASE_HEIGHT: u32 = 540;
-
 /// The phone preset's lighting: no contact and reflection occlusion, traced
 /// reflections, bloom or lens flare. GI stays: its volume is the only light
 /// a character gets away from the lamps, which turned it pitch black in the
 /// Game Room's dark corners (tablet playtest).
-fn mobile_light(mut light: render::Lighting) -> render::Lighting {
+pub(super) fn mobile_light(mut light: render::Lighting) -> render::Lighting {
     light.contact_occlusion = 0.0;
     light.reflection_occlusion = 0.0;
     light.traced_reflections = 0.0;
@@ -871,7 +876,7 @@ pub fn run(cfg: crate::Config, game: Box<dyn Game>) {
     }
     let mut devices = Devices::new(cfg.keyboard);
     devices.pointer_enabled = cfg.pointer;
-    let shell = Shell { cfg, game, devices, window: None, live: Rc::new(RefCell::new(None)), acc: 0.0, last: Instant::now(), frames: 0, started: Instant::now(), failed: false, announced: false, hidden_editor:None, switched: Some((next_presentation(), Instant::now())), exited: false, back: Default::default(), named: 0, times: Vec::new(),
+    let shell = Shell { cfg, game, devices, window: None, live: Rc::new(RefCell::new(None)), acc: 0.0, last: Instant::now(), frames: 0, started: Instant::now(), failed: false, announced: false, hidden_editor:None, switched: Some((next_presentation(), Instant::now())), first_frame_pending: Arc::default(), pending_size: None, exited: false, back: Default::default(), named: 0, times: Vec::new(),
         render_height: query_param("render").and_then(|h| h.parse().ok()), quality: None, mobile: mobile(), lock_seen: false, lock_asked: None, game_released: false, gesture: None,
         bench: crate::bench::Bench::from_query(query_param("bench").as_deref()) };
     if shell.mobile { log("phone preset: lower resolution, no bloom or contact occlusion (?quality=full turns it off)"); }
@@ -946,6 +951,9 @@ impl Shell {
         let now = Instant::now();
         let dt = (now - self.last).as_secs_f32().min(0.1);
         self.last = now;
+        // Some drivers compile for seconds after the first submit. Submitting
+        // more frames or reconfiguring the surface here can block the page.
+        if self.first_frame_pending.load(Ordering::Relaxed) { return Ok(()); }
         self.game.tuning(&mut self.devices.tuning);
         let step = 1.0 / self.cfg.tick_hz;
         self.acc += dt;
@@ -953,6 +961,11 @@ impl Shell {
         let ms = |t: Instant| t.elapsed().as_secs_f32() * 1000.0;
         let mut live = self.live.borrow_mut();
         let Some(live) = live.as_mut() else { return Ok(()) };
+        if let Some([w, h]) = self.pending_size.take() && (w, h) != (live.config.width, live.config.height) {
+            live.config.width = w;
+            live.config.height = h;
+            live.surface.configure(&live.gpu.device, &live.config);
+        }
         if let Some((next, keep)) = NEXT.with(|n| n.borrow_mut().take()) {
             let generation = PRESENTATION.with(|p| p.get());
             // The old game's scene goes with its renderer, kept or dropped;
@@ -1167,19 +1180,9 @@ impl Shell {
         let quality = self.quality.get_or_insert_with(|| crate::quality::AdaptiveQuality::new(chase(self.game.target_fps()), screen_hz(self.mobile), Instant::now()).unwrap_or_else(|| unreachable!()));
         // The refresh rate just became known: chase what the screen can show.
         if REFRESH.with(|r| { let (hz, used) = r.get(); r.set((hz, true)); hz.is_some() && !used }) { quality.set_target_fps(chase(self.game.target_fps()), screen_hz(self.mobile)); }
-        // As natively: a large canvas starts from 1440 lines, 0 is native,
-        // and the controller scales down from there.
-        // A phone starts lower (`?render=H` is its start, not a fixed cap).
-        let base = |game: Option<u32>| match (self.mobile, game) {
-            (true, _) => self.render_height.unwrap_or(MOBILE_BASE_HEIGHT).min(game.filter(|h| *h > 0).unwrap_or(u32::MAX)).min(size[1]),
-            (false, Some(0)) => size[1],
-            (false, Some(h)) => h,
-            (false, None) => size[1].min(ADAPTIVE_BASE_HEIGHT),
-        };
-        let height = match self.render_height.filter(|_| !self.mobile) {
-            Some(h) => Some(h),
-            None => Some(quality.render_height(base(self.cfg.max_render_height))).filter(|h| *h < size[1]),
-        };
+        let height = crate::quality::browser_render_height(
+            size[1], self.cfg.max_render_height, self.render_height, self.mobile, Some(quality),
+        );
         let benching = self.bench.as_mut().and_then(|b| b.height(size));
         let height = match benching { Some(h) => Some(h).filter(|h| *h < size[1]), None => height };
         live.out.draw(&live.gpu, renderer, &draw, size, split, &view, height)?;
@@ -1202,7 +1205,9 @@ impl Shell {
             quality.resolution_only = self.game.adaptive_resolution_only();
             if !IN_GAME.with(std::cell::Cell::get) && !fresh { room_frame(f64::from(dt) * 1000.0, quality.level()); }
             if quality.frame(f64::from(dt) * 1000.0, Instant::now()) {
-                let next = quality.render_height(base(self.cfg.max_render_height));
+                let next = crate::quality::browser_render_height(
+                    size[1], self.cfg.max_render_height, self.render_height, self.mobile, Some(quality),
+                ).unwrap_or(size[1]);
                 log(&format!("{}: 3D view now {} lines high (chasing {:.0} fps)", self.cfg.title, next.min(size[1]), quality.target_fps()));
             }
             // As natively: resolution is spent and frames still miss badly,
@@ -1225,7 +1230,11 @@ impl Shell {
         if size[0] > 1 && size[1] > 1 && let Some((generation, at)) = self.switched.take() {
             let title = self.cfg.title.clone();
             let submitted = Instant::now();
+            let pending = Arc::clone(&self.first_frame_pending);
+            pending.store(true, Ordering::Relaxed);
+            progress(Some(0.98), "Drawing the first frame");
             live.gpu.queue.on_submitted_work_done(move || {
+                pending.store(false, Ordering::Relaxed);
                 if PRESENTATION.with(|p| p.get()) == generation {
                     progress(None, "Ready");
                     QUIET.with(|q| q.set((q.get().0, q.get().0)));
@@ -1278,9 +1287,6 @@ fn stats(times: &mut Vec<[f32; 4]>, title: &str, sample: [f32; 4]) {
     times.clear();
 }
 
-
-/// A canvas taller than this starts its 3D view here (as natively).
-const ADAPTIVE_BASE_HEIGHT: u32 = 1440;
 
 async fn setup(window: Arc<Window>) -> Result<Live, String> {
     let instance = render::gpu::instance();
@@ -1352,11 +1358,7 @@ impl ApplicationHandler for Shell {
     fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::Resized(size) => {
-                if let Some(l) = self.live.borrow_mut().as_mut() {
-                    l.config.width = size.width.max(1);
-                    l.config.height = size.height.max(1);
-                    l.surface.configure(&l.gpu.device, &l.config);
-                }
+                self.pending_size = Some([size.width.max(1), size.height.max(1)]);
             }
             WindowEvent::Focused(false) => { self.capture_mouse(false); self.devices.cursor(None); }
             WindowEvent::CursorMoved { position, .. } => self.devices.cursor(Some([position.x as f32, position.y as f32])),

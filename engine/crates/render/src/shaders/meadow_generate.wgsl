@@ -147,6 +147,22 @@ fn meadow_source_variant(cell:vec2<i32>,xz:vec2<f32>,seed:u32,count:u32,patch_me
     let variant=select(select(0u,1u,field>=0.38),2u,field>=0.62);
     return min(variant,variants-1u);
 }
+// Cull object influences once per visible patch; only roots in these bounds
+// ask for contact in the vertex shader. No additional raster-pool words.
+fn meadow_near_bend(root:vec2<f32>, margin:f32)->bool {
+    for(var frame=0u;frame<2u;frame++) {
+        let count=meadow.bends[frame].count.x;
+        if count==0u {continue;}
+        let bounds=meadow.bends[frame].bounds;
+        if any(root<bounds.xy-margin) || any(root>bounds.zw+margin) {continue;}
+        for(var i=0u;i<count;i++) {
+            let bend=meadow.bends[frame].segments[i];
+            let r=bend.shape.z+margin;
+            if all(root>=min(bend.start.xz,bend.end.xz)-r) && all(root<=max(bend.start.xz,bend.end.xz)+r) {return true;}
+        }
+    }
+    return false;
+}
 fn meadow_generate_cell(cell:vec2<i32>,page:bool)->MeadowCandidate {
     var result:MeadowCandidate;
     let seed=meadow.grid.z;
@@ -248,7 +264,11 @@ fn meadow_generate_cell(cell:vec2<i32>,page:bool)->MeadowCandidate {
     // World-cell identity has already seeded placement/wind. These formerly
     // unused render words carry the edge plane in both serialized layouts.
     let habitat=meadow_pack_habitat(variant,chance,cell,seed);
-    result.plant.road_variant_tint=vec4<u32>(packed_road_gradient,bitcast<u32>(usable_road),habitat,meadow_pack_tint(pigment));
+    var packed_pigment=meadow_pack_tint(pigment);
+    if meadow.wind_history.w>0.5 && (meadow.bends[0].count.x|meadow.bends[1].count.x)!=0u && meadow_near_bend(xz,meadow.support.x) {
+        packed_pigment|=MEADOW_BENT_PATCH;
+    }
+    result.plant.road_variant_tint=vec4<u32>(packed_road_gradient,bitcast<u32>(usable_road),habitat,packed_pigment);
     if meadow_plant_words(meadow.wind_history.w)>12u {for(var branch=0u;branch<4u;branch++) {
         let pivot=meadow_recipe[9u+variant*4u+branch];
         let amplitude=pivot.w*meadow.range.y*meadow.range.z;

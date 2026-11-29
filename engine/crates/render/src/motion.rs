@@ -15,6 +15,7 @@ use crate::Gpu;
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use std::sync::Mutex;
+#[cfg(test)]
 use wgpu::util::DeviceExt;
 
 #[derive(Clone, Copy)]
@@ -88,6 +89,7 @@ struct ViewHistory {
     direction: Vec3,
     frame: u64,
     outputs: MotionOutput,
+    uniform: wgpu::Buffer,
 }
 struct History {
     frame: u64,
@@ -270,7 +272,13 @@ empty_metadata:empty(gpu,wgpu::TextureFormat::Rg32Uint,8),
             let outputs=MotionOutput {vectors:texture(gpu,"DLSS pixel motion",view.size,wgpu::TextureFormat::Rg16Float),
                 depth:texture(gpu,"DLSS dominant depth",view.size,wgpu::TextureFormat::R32Float),
                 bias:texture(gpu,"DLSS bias current color",view.size,wgpu::TextureFormat::R32Float),reset:true};
-            history.views[index]=Some(ViewHistory {key:view.key,size:view.size,previous:view.view_proj,camera:view.camera,direction,frame,outputs});
+            let uniform = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("motion view"),
+                size: std::mem::size_of::<Uniform>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            history.views[index]=Some(ViewHistory {key:view.key,size:view.size,previous:view.view_proj,camera:view.camera,direction,frame,outputs,uniform});
         }
         let target=history.views[index].as_mut().unwrap();
         target.key=view.key;target.previous=view.view_proj;target.camera=view.camera;target.direction=direction;target.frame=frame;target.outputs.reset=reset;
@@ -281,9 +289,11 @@ empty_metadata:empty(gpu,wgpu::TextureFormat::Rg32Uint,8),
             flags:[u32::from(reset),u32::from(inputs.grass.is_some()),u32::from(inputs.transparency.is_some()),u32::from(inputs.far_grass.is_some())],
             grass:[grass_band.fade_start,grass_band.fade_end,u32::from(inputs.voxel.is_some()) as f32,u32::from(inputs.meadow.is_some()) as f32],
             skin:[(self.wind_bytes/16) as u32,self.topology_starts[0],self.topology_starts[1],self.skin_actors]};
-        let uniform=gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {label:Some("motion view"),contents:bytemuck::bytes_of(&uniform),usage:wgpu::BufferUsages::UNIFORM});
+        // Each split view owns its uniforms until its frame has been submitted.
+        // Avoid mapping a new GPU buffer every rendered frame on WebGPU.
+        gpu.queue.write_buffer(&target.uniform, 0, bytemuck::bytes_of(&uniform));
         let entries=[
-            (0,uniform.as_entire_binding()),(1,self.current_instances.as_entire_binding()),(2,self.previous_instances.as_entire_binding()),
+            (0,target.uniform.as_entire_binding()),(1,self.current_instances.as_entire_binding()),(2,self.previous_instances.as_entire_binding()),
             (3,self.current_wind.as_entire_binding()),(4,self.previous_wind.as_entire_binding()),(5,inputs.visible.as_entire_binding()),
             (6,wgpu::BindingResource::TextureView(inputs.visibility)),(7,wgpu::BindingResource::TextureView(inputs.opaque_depth)),
             (8,wgpu::BindingResource::TextureView(inputs.grass.unwrap_or(&self.empty_metadata))),

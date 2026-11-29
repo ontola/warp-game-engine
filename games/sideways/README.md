@@ -18,11 +18,15 @@ The browser preset uses one-kilometre stages, textured trees and a bounded
 number of grass tufts. A solo driver shares the stage with an AI rival.
 
 The vegetation playtest opens at `?game=sideways&grass=windswept`. Its fixed
-stage (seed 4242) uses the native windswept recipe with 40 blades per tuft and
-an 80 m radius around each camera. The last 16 m fade out. On adapters using
+stage (seed 4242) uses the native windswept recipe with 40 blades per tuft.
+The grass fades from 36 to 48 m around each camera on the standard browser
+preset. On high-density screens the standard preset caps the 3D scene at 1080
+lines and renders the HUD at canvas resolution. Append `&graphics=high` for
+the normal host resolution limit and a 64 to 80 m grass fade across open banks.
+Both ranges use the same blade sizes and slope-dependent distribution. On adapters using
 full terrain lighting, the soil receives soft contact from the tufts. Append
 `&grassContact=off` to compare the same stage and blades with contact disabled.
-The compact lighting path draws the blades and omits soil contact.
+The compact lighting path draws the blades and omits soil contact. Drive onto a grassy bank to see the car press the blades along its path. The roots stay planted, while the tips recover over 0.4 seconds after the car passes.
 
 To race on one keyboard, press Enter to join the Game Room and G to add the
 second driver. On a solo game link, pressing G lets the second driver take
@@ -106,7 +110,7 @@ $env:SIDEWAYS_TREE_SPECIES = "grown"
 cargo run --release --locked -p cli --bin sideways -- play --views 2
 ```
 
-The browser build has its own forest scene. The switch above selects the native renderer's tree source. `tree_species_compare` and `plant_spray_gallery` inspect the detailed source assemblies. `SIDEWAYS_MEADOW_SPECIES=mixed` selects three windswept grass forms in coherent world patches. See the [vegetation guide](../../engine/docs/vegetation-architecture.md) and [four-player GPU measurements](../../engine/docs/log/2026-11-29-sideways-vegetation-performance.md).
+In the browser, `?game=sideways&grass=windswept&forest=grown` selects the same growth-derived species, placements and LOD generation as the native experiment. Use `forest=grown-low` for opaque crowns, or omit `forest` for the three authored fir models. The browser grows four shared specimens once per stage and skips the authored fir downloads in both grown modes. `tree_species_compare` and `plant_spray_gallery` inspect the detailed source assemblies. `SIDEWAYS_MEADOW_SPECIES=mixed` selects three windswept grass forms in coherent world patches. See the [vegetation guide](../../engine/docs/vegetation-architecture.md) and [four-player GPU measurements](../../engine/docs/log/2026-11-29-sideways-vegetation-performance.md).
 
 The current [r64 grass experiment](../../engine/docs/log/meadow-edge-grain-r64.md)
 adds two opt-in flags: `KERN_MEADOW_SPATIAL_FILTER=1` filters distant rendered

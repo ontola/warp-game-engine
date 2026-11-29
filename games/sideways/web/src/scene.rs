@@ -13,6 +13,8 @@ use std::{collections::HashMap, path::PathBuf};
 mod car_model;
 #[path = "../../app/src/grass_clump.rs"]
 mod grass_clump;
+#[path = "../../app/src/grown_trees.rs"]
+mod grown_trees;
 #[path = "../../app/src/grass_field.rs"]
 mod grass_field;
 #[path = "../../app/src/stage_mesh.rs"]
@@ -37,13 +39,14 @@ pub struct SceneAssets {
 }
 
 impl SceneAssets {
-    pub async fn load() -> Result<Self, String> {
+    pub async fn load(grass: GrassMode, forest: ForestMode) -> Result<Self, String> {
         let root = PathBuf::from("games/sideways");
         #[cfg(target_arch = "wasm32")]
         {
             let paths: Vec<String> =
                 serde_json::from_slice(&app::web::fetch("games/sideways/files.json").await?)
                     .map_err(|e| format!("Sideways asset manifest: {e}"))?;
+            let paths: Vec<_> = paths.into_iter().filter(|path| needs_asset(path, grass, forest)).collect();
             for (i, path) in paths.iter().enumerate() {
                 let file = root.join(path);
                 if !vfs::is_file(&file) {
@@ -67,6 +70,17 @@ impl SceneAssets {
         let path = self.root.join("assets").join(path);
         render::files::read(&path).map_err(|err| format!("{}: {err}", path.display()))
     }
+}
+
+/// The procedural sources replace all authored fir geometry and its bark/needle maps.
+fn needs_asset(path: &str, grass: GrassMode, forest: ForestMode) -> bool {
+    if path.starts_with("assets/trees/") || path.starts_with("assets/meshes/fir_") {
+        return forest == ForestMode::Reference;
+    }
+    if path == "assets/grass/tuft.png" {
+        return grass == GrassMode::Tufts;
+    }
+    true
 }
 
 pub struct Built {
@@ -223,7 +237,48 @@ impl GrassMode {
     }
 }
 
-pub fn build(race: &Race, assets: &SceneAssets, poses: &[CarPose], grass: GrassMode) -> Result<Built, String> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForestMode {
+    Reference,
+    Grown,
+    GrownLow,
+}
+
+impl ForestMode {
+    pub fn from_query(value: Option<&str>) -> Self {
+        match value {
+            Some("grown") => Self::Grown,
+            Some("grown-low") => Self::GrownLow,
+            _ => Self::Reference,
+        }
+    }
+}
+
+fn reference_trees(scene: &mut Scene, assets: &SceneAssets, tint: [f32; 3]) -> Result<Vec<usize>, String> {
+    let wood_a = assets.texture(scene, "trees/trunk_a_albedo.jpg")?;
+    let wood_b = assets.texture(scene, "trees/trunk_b_albedo.jpg")?;
+    let bark = assets.texture(scene, "trees/bark_albedo.jpg")?;
+    let needles = assets.texture(scene, "trees/authored_pine_albedo.png")?;
+    let wood_a = surface(scene, [1.0; 3], wood_a, 0, 1.0);
+    let wood_b = surface(scene, [1.0; 3], wood_b, 0, 1.0);
+    let bark = surface(scene, [1.0; 3], bark, 0, 1.0);
+    let crown = surface(
+        scene,
+        [0.62 * tint[0], 0.66 * tint[1], 0.55 * tint[2]],
+        needles,
+        ALPHA_TEST | TWO_SIDED,
+        1.0,
+    );
+    let mut firs = Vec::with_capacity(3);
+    for archetype in TreeArchetype::ALL {
+        let source = tree_assets::load_with_fullness(&assets.root, archetype, 1.0)?;
+        let mesh = tree_assets::cluster(&source, wood_a, wood_b, bark, crown);
+        firs.push(scene.add_mesh(&mesh));
+    }
+    Ok(firs)
+}
+
+pub fn build(race: &Race, assets: &SceneAssets, poses: &[CarPose], grass: GrassMode, forest: ForestMode) -> Result<Built, String> {
     let stage = &race.stage;
     let scenery = race
         .scenery
@@ -306,38 +361,27 @@ pub fn build(race: &Race, assets: &SceneAssets, poses: &[CarPose], grass: GrassM
         }
     }
 
-    let wood_a = assets.texture(&mut scene, "trees/trunk_a_albedo.jpg")?;
-    let wood_b = assets.texture(&mut scene, "trees/trunk_b_albedo.jpg")?;
-    let bark = assets.texture(&mut scene, "trees/bark_albedo.jpg")?;
-    let needles = assets.texture(&mut scene, "trees/authored_pine_albedo.png")?;
-    let wood_a = surface(&mut scene, [1.0; 3], wood_a, 0, 1.0);
-    let wood_b = surface(&mut scene, [1.0; 3], wood_b, 0, 1.0);
-    let bark = surface(&mut scene, [1.0; 3], bark, 0, 1.0);
     let tint = stage.vegetation.pine_tint();
-    let crown = surface(
-        &mut scene,
-        [0.62 * tint[0], 0.66 * tint[1], 0.55 * tint[2]],
-        needles,
-        ALPHA_TEST | TWO_SIDED,
-        1.0,
-    );
-    let mut firs = Vec::with_capacity(3);
-    for archetype in TreeArchetype::ALL {
-        let source = tree_assets::load_with_fullness(&assets.root, archetype, 1.0)?;
-        let mesh = tree_assets::cluster(&source, wood_a, wood_b, bark, crown);
-        firs.push(scene.add_mesh(&mesh));
-    }
+    let tree_meshes = match forest {
+        ForestMode::Reference => reference_trees(&mut scene, assets, tint)?,
+        ForestMode::Grown | ForestMode::GrownLow => {
+            let (meshes, _) = grown_trees::add_sources(
+                &mut scene, tint, &mut Vec::new(), forest == ForestMode::Grown,
+            )?;
+            meshes
+        }
+    };
     for tree in &scenery.trees {
-        let family = stage
-            .vegetation
-            .tree(stage.noise_seed as u64, tree.pos.0, tree.pos.2)
-            .archetype;
+        let variant = match forest {
+            ForestMode::Reference => stage.vegetation.tree(stage.noise_seed as u64, tree.pos.0, tree.pos.2).archetype.index(),
+            ForestMode::Grown | ForestMode::GrownLow => crate::plant_species::stage_index(stage, tree.pos.0, tree.pos.2),
+        };
         let xf = Affine3A::from_scale_rotation_translation(
             tree_assets::native_scale(tree),
             Quat::from_rotation_y(tree.yaw),
             Vec3::new(tree.pos.0, tree.pos.1, tree.pos.2),
         );
-        scene.add_classified_instance(firs[family.index()], xf, GeometryCategory::Trees);
+        scene.add_classified_instance(tree_meshes[variant], xf, GeometryCategory::Trees);
         scene.mark_foliage();
     }
     let rock_tex = assets.texture(&mut scene, "textures/mossy_rock_albedo.jpg")?;
@@ -364,8 +408,9 @@ pub fn build(race: &Race, assets: &SceneAssets, poses: &[CarPose], grass: GrassM
         GrassMode::Tufts => add_tufts(&mut scene, assets, &scenery.terrain, stage.vegetation)?,
         GrassMode::Windswept { contact } => {
             if grass_field::stage_has_grass(stage) {
+                let long_range = app::graphics::chosen() == Some(app::graphics::Level::High);
                 grass_field::attach(
-                    &mut scene, &scenery.terrain, stage.vegetation, grass_field::Recipe::web_preview(), contact,
+                    &mut scene, &scenery.terrain, stage.vegetation, grass_field::Recipe::web_preview(long_range), contact,
                 )?;
             }
             0
@@ -413,8 +458,9 @@ pub fn build(race: &Race, assets: &SceneAssets, poses: &[CarPose], grass: GrassM
     }
     #[cfg(target_arch = "wasm32")]
     app::web::log(&format!(
-        "Sideways stage: {} trees, {} grass tufts, {} terrain chunks, {} cars. {}",
+        "Sideways stage: {} trees ({forest:?}, {} shared meshes), {} grass tufts, {} terrain chunks, {} cars. {}",
         scenery.trees.len(),
+        tree_meshes.len(),
         tuft_count,
         scenery.terrain.len(),
         cars.len(),
@@ -428,6 +474,22 @@ mod grass_preview_tests {
     use super::*;
 
     #[test]
+    fn forest_preview_loads_the_assets_its_source_uses() {
+        let grass = GrassMode::Windswept { contact: true };
+        for (name, mode) in [("grown", ForestMode::Grown), ("grown-low", ForestMode::GrownLow)] {
+            assert_eq!(ForestMode::from_query(Some(name)), mode);
+            assert!(!needs_asset("assets/trees/trunk_a_normal.jpg", grass, mode));
+            assert!(!needs_asset("assets/meshes/fir_a_near.kmesh", grass, mode));
+            assert!(!needs_asset("assets/grass/tuft.png", grass, mode));
+            assert!(needs_asset("assets/meshes/rock_moss_set_01.kmesh", grass, mode));
+            assert!(needs_asset("assets/textures/forest_leaves_02_normal.jpg", grass, mode));
+        }
+        assert_eq!(ForestMode::from_query(None), ForestMode::Reference);
+        assert!(needs_asset("assets/meshes/fir_b_near.kmesh", GrassMode::Tufts, ForestMode::Reference));
+        assert!(needs_asset("assets/grass/tuft.png", GrassMode::Tufts, ForestMode::Grown));
+    }
+
+    #[test]
     fn only_explicit_windswept_selects_the_preview() {
         assert_eq!(GrassMode::from_query(None, None), GrassMode::Tufts);
         assert_eq!(GrassMode::from_query(None, Some("off")), GrassMode::Tufts);
@@ -439,22 +501,28 @@ mod grass_preview_tests {
     #[test]
     fn contact_comparison_has_identical_source_blades_and_soil() {
         let vegetation = sideways::vegetation::Vegetation::new(4242, 0.7, sideways::vegetation::Season::Summer).unwrap();
-        let build = |contact| {
+        let build = |contact, long_range| {
             let mut scene = Scene::default();
             scene.heightfield = render::scene::Heightfield {
                 origin: [0.0; 2], cell: sideways::stage::GRID as f32, w: 2, h: 2,
                 heights: vec![0.0, 0.1, 0.3, 0.4],
             };
-            let (_, metadata) = grass_field::attach(&mut scene, &[], vegetation, grass_field::Recipe::web_preview(), contact).unwrap();
+            let (_, metadata) = grass_field::attach(&mut scene, &[], vegetation, grass_field::Recipe::web_preview(long_range), contact).unwrap();
             assert_eq!(metadata["recipe"], "meadow_windswept_v1");
             assert_eq!(metadata["source_blades_per_root"], 40);
             assert_eq!(scene.meadow_contact_sun, contact);
             assert_eq!(scene.meadow_contact_ao, if contact { 0.6 } else { 0.0 });
             scene.meadow.unwrap()
         };
-        let on = build(true);
-        let off = build(false);
-        assert_eq!((on.fade_start, on.radius), (64.0, 80.0));
+        let on = build(true, false);
+        let off = build(false, false);
+        let high = build(true, true);
+        assert_eq!((on.fade_start, on.radius), (36.0, 48.0));
+        assert_eq!((high.fade_start, high.radius), (64.0, 80.0));
+        assert_eq!(on.seed, high.seed);
+        assert_eq!(on.samples, high.samples);
+        assert_eq!(on.growth, high.growth);
+        assert_eq!(on.geometry.vertices, high.geometry.vertices);
         assert_eq!(on.seed, off.seed);
         assert_eq!(on.samples, off.samples);
         assert_eq!(on.geometry.lod_ranges, off.geometry.lod_ranges);

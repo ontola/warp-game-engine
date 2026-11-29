@@ -1,6 +1,6 @@
 //! Sideways' bounded forest: one shared cluster hierarchy per species for both
 //! native road placements and the background. The renderer selects the cut.
-use super::TREE_IDS;
+use crate::plant_species::TREE_IDS;
 use glam::Vec3;
 use render::{
     Scene,

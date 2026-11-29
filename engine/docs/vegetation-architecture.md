@@ -28,6 +28,12 @@ Sideways uses this field in two ways. The GPU meadow uses this response as the p
 
 A scene with a GPU meadow can set `Scene::meadow_contact_ao` to attenuate diffuse sky on terrain around the roots. `Scene::meadow_contact_sun` adds soft grounding in daylight. Both light samples share four nearby root cells. Surface coverage comes from the rest geometry, site suitability and the live grass density. Direct sunlight samples the footprint a short distance toward the sun, so the shade falls on the opposite side. With the camera-local meadow edge shadow enabled, that pass handles the sun contribution. [Sideways comparison](log/2026-11-29-sideways-grass-contact.md)
 
+### Moving objects in windswept grass
+
+Supply up to eight swept ground contacts with `Renderer::set_meadow_bends` before drawing the views. Each `render::meadow::Bend` specifies two world positions, pressure at each end, a horizontal travel direction and a radius in metres. Send an empty slice when the field has recovered. Each windswept blade within reach turns in the direction of travel around its planted root. The edges of the swath splay outward. The renderer retains the previous displayed contacts for motion vectors and applies the same contacts to every camera.
+
+Sideways samples the grounded path of each moving car at 120 Hz and interpolates it for presentation. Two joined segments per car follow turns and reverse travel. Pressure fades over 0.4 seconds after the car passes. Ground height limits the effect under bridges and airborne cars. Patch generation flags the small area near a current or previous contact, so blades elsewhere skip the per-segment calculations. This applies to the native windswept field and the browser preview with `grass=windswept`.
+
 ## Where we are
 
 **Overall status: incomplete.** GPU incremental complete-cut selection, bounded

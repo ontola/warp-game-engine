@@ -228,14 +228,16 @@ pub struct Recipe {
 
 impl Recipe {
     /// Mobile and split views share the native blade geometry and habitat.
-    /// An 80 m pool needs about 7.5 MiB per viewport; the native 250 m pool needs 72.
-    pub fn web_preview() -> Self {
+    /// The standard range uses 221 × 221 cells (2.8 MiB) per camera.
+    /// High graphics keeps the longer view across open banks.
+    pub fn web_preview(long_range: bool) -> Self {
+        let (fade_start, radius) = if long_range { (64.0, 80.0) } else { (36.0, 48.0) };
         Self {
             profile: "windswept",
             mixed_species: false,
             budget: WINDSWEPT_BUDGET,
             shading: "flat",
-            source_range: SourceRange { radius: 80.0, fade_start: 64.0, origin: "browser_preview" },
+            source_range: SourceRange { radius, fade_start, origin: "browser_preview" },
             override_radius: None,
             override_band: None,
         }

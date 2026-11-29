@@ -51,11 +51,11 @@ export function spawnGame(folder, players) {
   const version = document.documentElement.dataset.version || '';
   const workerURL = new URL('game-worker.js', document.baseURI);
   workerURL.searchParams.set('v', version);
-  if (folder === 'sideways') {
-    const page = new URL(location.href).searchParams;
-    for (const key of ['grass', 'grassContact']) {
-      if (page.has(key)) workerURL.searchParams.set(key, page.get(key));
-    }
+  const page = new URL(location.href).searchParams;
+  const keys = ['graphics', 'quality', 'render'];
+  if (folder === 'sideways') keys.push('grass', 'grassContact', 'forest');
+  for (const key of keys) {
+    if (page.has(key)) workerURL.searchParams.set(key, page.get(key));
   }
   const worker = new Worker(workerURL, {type: 'module'});
   const t0 = performance.now();

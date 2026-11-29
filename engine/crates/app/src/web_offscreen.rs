@@ -60,6 +60,9 @@ struct Live {
     config: wgpu::SurfaceConfiguration,
     gpu: Gpu,
     out: Output,
+    mobile: bool,
+    requested_height: Option<u32>,
+    game_height: Option<u32>,
     renderer: Option<Renderer>,
     game: Box<dyn Game>,
     tick: f32,
@@ -91,7 +94,9 @@ pub async fn run(canvas: web_sys::OffscreenCanvas, cfg: crate::Config, game: Box
     });
     gpu.device.on_uncaptured_error(std::sync::Arc::new(|e: wgpu::Error| super::web::log(&format!("worker GPU error: {e}"))));
     let out = Output::new(&gpu, config.format.add_srgb_suffix())?;
-    let live = Rc::new(RefCell::new(Live { surface, config, gpu, out, renderer: None, game, tick: 1.0 / cfg.tick_hz, acc: 0.0, last: Instant::now(), started, frames: 0, named: 0, roster: None, quit: false, capture: None }));
+    let mobile = super::web::mobile();
+    let requested_height = super::web::query_param("render").and_then(|value| value.parse().ok());
+    let live = Rc::new(RefCell::new(Live { surface, config, gpu, out, mobile, requested_height, game_height: cfg.max_render_height, renderer: None, game, tick: 1.0 / cfg.tick_hz, acc: 0.0, last: Instant::now(), started, frames: 0, named: 0, roster: None, quit: false, capture: None }));
     schedule(live);
     Ok(())
 }
@@ -165,7 +170,8 @@ fn frame(live: &Rc<RefCell<Live>>) -> Result<(), String> {
     let split = l.game.split();
     let mut frame = Frame::new(&l.gpu, &mut l.renderer, size, dt, alpha);
     frame.split = split;
-    let draw = l.game.draw(&mut frame)?;
+    let mut draw = l.game.draw(&mut frame)?;
+    if l.mobile { draw.light = super::web::mobile_light(draw.light); }
     let Some(renderer) = l.renderer.as_ref() else { return Ok(()) };
     let texture = match l.surface.get_current_texture() {
         wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
@@ -175,13 +181,16 @@ fn frame(live: &Rc<RefCell<Live>>) -> Result<(), String> {
         }
     };
     let view = texture.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(l.config.format.add_srgb_suffix()), ..Default::default() });
-    l.out.draw(&l.gpu, renderer, &draw, size, split, &view, None)?;
+    let height = crate::quality::browser_render_height(size[1], l.game_height, l.requested_height, l.mobile, None);
+    l.out.draw(&l.gpu, renderer, &draw, size, split, &view, height)?;
     l.gpu.queue.present(texture);
     l.frames += 1;
     if l.frames == 1 {
         let started = l.started;
+        let scene_height = height.filter(|h| *h > 0 && *h < size[1]).unwrap_or(size[1]);
         l.gpu.queue.on_submitted_work_done(move || {
-            post(&serde_json::json!({"type": "first-frame", "ms": started.elapsed().as_secs_f32() * 1000.0}));
+            post(&serde_json::json!({"type": "first-frame", "ms": started.elapsed().as_secs_f32() * 1000.0,
+                "canvas_height": size[1], "scene_height": scene_height}));
         });
     }
     Ok(())

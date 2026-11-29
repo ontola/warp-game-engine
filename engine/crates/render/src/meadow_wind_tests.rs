@@ -250,6 +250,103 @@ struct Output { world:vec4<f32>, previous:vec4<f32>, normal:vec4<f32>, geometric
 "#].join("\n")
 }
 
+fn vehicle_contact_shader() -> String {
+    let generate = include_str!("shaders/meadow_generate.wgsl");
+    let render = include_str!("shaders/meadow_render.wgsl");
+    let near = &generate[generate.find("fn meadow_near_bend(").unwrap()
+        ..generate.find("fn meadow_generate_cell(").unwrap()];
+    let bend = &render[render.find("fn meadow_bend_wind(").unwrap()
+        ..render.find("fn meadow_windswept_source_pose(").unwrap()];
+    let original = shader();
+    let declarations = &original[original.find("struct Case {").unwrap()
+        ..original.find("@compute @workgroup_size").unwrap()];
+    [
+        include_str!("shaders/meadow_field.wgsl"), include_str!("shaders/meadow_common.wgsl"),
+        declarations, "var<private> meadow:MeadowSettings;", near, bend, r#"
+@compute @workgroup_size(64) fn verify(@builtin(global_invocation_id) id:vec3<u32>) {
+    if id.x>=arrayLength(&cases) {return;}
+    let c=cases[id.x]; meadow=c.settings;
+    let anchor=c.root.xyz+meadow_ground_shear(meadow_yaw(c.anchor.xyz,c.yaw.xy),c.yaw.zw);
+    let calm=vec4<f32>(0.0,0.0,1.0,0.0);
+    var winds=MeadowBladeWind(calm,calm);
+    let near=meadow_near_bend(c.root.xz,meadow.support.x);
+    if near {
+        winds.current=meadow_bend_wind(anchor,calm,0u);
+        winds.previous=meadow_bend_wind(anchor,calm,1u);
+    }
+    let r=meadow_deform_blade_with_wind(c.point.xyz,c.shading.xyz,c.geometric.xyz,
+        c.anchor,c.root,c.yaw,c.branch,c.settings,vec2<f32>(c.shading.w,1.0),winds);
+    results[id.x]=Output(vec4<f32>(r.world,0.0),vec4<f32>(r.previous_world,0.0),
+        vec4<f32>(r.normal,0.0),vec4<f32>(r.geometric_normal,select(0.0,1.0,near)));
+}
+"#,
+    ].join("\n")
+}
+
+#[test]
+fn windswept_vehicle_contact_oracle_shader_validates() {
+    let source = vehicle_contact_shader();
+    let module = naga::front::wgsl::parse_str(&source)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all(),
+    ).validate(&module).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+}
+
+#[test]
+#[ignore = "serial GPU fixture; requires an idle adapter"]
+fn windswept_gpu_vehicle_contact_keeps_roots_lays_tips_and_recovers() {
+    use super::{Bend, BendFrame};
+    let pressed = |strength, direction| BendFrame::pack(&[Bend {
+        start: -glam::Vec3::X, end: glam::Vec3::X, radius: 1.15,
+        pressure: [strength; 2], direction,
+    }]).unwrap();
+    let full = pressed(1.0, Vec2::X);
+    let half = pressed(0.5, Vec2::X);
+    let reverse = pressed(1.0, -Vec2::X);
+    let clear = BendFrame::default();
+    let sample = |height, root: [f32; 3], current, previous| {
+        let mut c = Case::zeroed();
+        c.point = [0.0, height, 0.0, 0.0];
+        c.root = [root[0], root[1], root[2], 1.0];
+        c.anchor[3] = 1.0;
+        c.yaw[0] = 1.0;
+        c.shading = [0.0, 0.0, 1.0, height];
+        c.geometric[0] = 1.0;
+        c.settings.previous[3] = 1.0;
+        c.settings.bends = [current, previous];
+        c
+    };
+    let cases = [
+        sample(0.0, [0.0; 3], full, clear),
+        sample(1.0, [0.0; 3], full, clear),
+        sample(1.0, [0.0; 3], half, full),
+        sample(1.0, [0.0; 3], clear, half),
+        sample(1.0, [0.0; 3], reverse, clear),
+        sample(1.0, [0.0, 4.0, 0.0], full, clear),
+        sample(1.0, [0.0, 0.0, 3.0], full, clear),
+        sample(1.0, [0.0; 3], clear, clear),
+    ];
+    let out: Vec<Output> = run_compute(&cases, vehicle_contact_shader());
+    let tip = |angle: f64| DVec3::new(angle.sin(), angle.cos(), 0.0);
+    let expected = [
+        (DVec3::ZERO, DVec3::ZERO, true),
+        (tip(1.38), DVec3::Y, true),
+        (tip(0.69), tip(1.38), true),
+        (DVec3::Y, tip(0.69), true),
+        (tip(-1.38), DVec3::Y, true),
+        (5.0 * DVec3::Y, 5.0 * DVec3::Y, true),
+        (DVec3::new(0.0, 1.0, 3.0), DVec3::new(0.0, 1.0, 3.0), false),
+        (DVec3::Y, DVec3::Y, false),
+    ];
+    for (index, (o, (current, previous, near))) in out.iter().zip(expected).enumerate() {
+        assert!(v(o.world).distance(current) < 1e-4, "current {index}: {:?}", o.world);
+        assert!(v(o.previous).distance(previous) < 1e-4, "previous {index}: {:?}", o.previous);
+        assert_eq!(o.geometric[3] == 1.0, near, "culling {index}");
+        assert!((v(o.normal).length() - 1.0).abs() < 1e-4, "normal {index}");
+    }
+}
+
 #[test]
 fn windswept_oracle_compute_shader_validates() {
     let source = shader();

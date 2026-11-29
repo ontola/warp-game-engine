@@ -183,6 +183,13 @@ async function measurePicture(page, seats, label) {
 }
 
 function checkGrass(url, logs, label, seats) {
+  const forest = url.searchParams.get('forest');
+  if (forest === 'grown' || forest === 'grown-low') {
+    const mode = forest === 'grown' ? 'Grown' : 'GrownLow';
+    const line = logs.findLast((entry) => entry.startsWith('Sideways stage:') && entry.includes(' shared meshes)'));
+    assert.ok(line && line.includes('(' + mode + ', 4 shared meshes)'), 'Unexpected forest source: ' + line);
+    report.checks.push({ name: 'forest-' + label, seats, forest });
+  }
   if (url.searchParams.get('grass') !== 'windswept') return;
   const contact = url.searchParams.get('grassContact') !== 'off';
   const line = logs.findLast((line) => line.startsWith('Sideways stage: grass='));

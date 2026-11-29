@@ -4726,6 +4726,13 @@ impl Renderer {
         self.meadow_substrate_settings.with_debug(self.debug_options()).contact_sun_enabled()
             && !self.meadow_edge_shadow_stats().is_some_and(|stats| stats.enabled)
     }
+    /// Update transient world-space contacts for windswept grass, once before
+    /// drawing all seats. An empty slice releases the previous footprint.
+    pub fn set_meadow_bends(&self, bends: &[crate::meadow::Bend]) -> Result<(), String> {
+        if let Some(meadow) = &self.meadow { meadow.set_bends(bends)?; }
+        Ok(())
+    }
+
     pub fn meadow_contact_ao_radius(&self) -> f32 {
         self.meadow_substrate_settings.with_debug(self.debug_options()).contact[1]
     }

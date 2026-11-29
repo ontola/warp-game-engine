@@ -9,6 +9,8 @@ use sideways::spec::{Cars, DEFAULT_CARS, GRID};
 
 #[path = "../../app/src/car_audio.rs"]
 mod car_audio;
+#[path = "../../app/src/plant_species.rs"]
+mod plant_species;
 #[path = "../../app/src/car_look.rs"]
 mod car_look;
 #[path = "../../app/src/chase_camera.rs"]
@@ -25,7 +27,7 @@ mod sound;
 #[path = "../../app/src/wheel_effects.rs"]
 mod wheel_effects;
 
-use scene::{CarPose, GrassMode, SceneAssets, Wheel};
+use scene::{CarPose, ForestMode, GrassMode, SceneAssets, Wheel};
 
 const HZ: f32 = 120.0;
 const COLORS: [[f32; 3]; 4] = [
@@ -237,6 +239,7 @@ struct RallyGame {
     driving: Driving,
     assets: SceneAssets,
     grass: GrassMode,
+    forest: ForestMode,
     built: Option<(u32, scene::Built)>,
     sound: Option<sound::Sound>,
     names: Vec<String>,
@@ -350,7 +353,7 @@ impl Game for RallyGame {
         };
         let stage_changed = self.built.as_ref().is_none_or(|(r, _)| *r != d.race.round);
         if stage_changed {
-            self.built = Some((d.race.round, scene::build(&d.race, &self.assets, &poses, self.grass)?));
+            self.built = Some((d.race.round, scene::build(&d.race, &self.assets, &poses, self.grass, self.forest)?));
         }
         let (_, built) = self
             .built
@@ -406,14 +409,15 @@ impl Game for RallyGame {
 #[cfg(any(target_arch = "wasm32", target_os = "android"))]
 pub async fn load(players: usize, seed: u64) -> Result<(app::Config, Box<dyn Game>), String> {
     render::clear_game_hooks();
-    let assets = SceneAssets::load().await?;
-    app::web::progress(Some(0.8), "Building the rally stage");
-    app::web::yield_to_browser().await;
     let grass = GrassMode::from_query(
         app::web::query_param("grass").as_deref(), app::web::query_param("grassContact").as_deref(),
     );
-    // Both preview links open the same stage for a contact-lighting comparison.
-    let stage_seed = match grass { GrassMode::Tufts => seed, GrassMode::Windswept { .. } => 4242 };
+    let forest = ForestMode::from_query(app::web::query_param("forest").as_deref());
+    let assets = SceneAssets::load(grass, forest).await?;
+    app::web::progress(Some(0.8), "Building the rally stage");
+    app::web::yield_to_browser().await;
+    // Pin vegetation experiments to the same route and placement for comparisons.
+    let stage_seed = if matches!(grass, GrassMode::Tufts) && forest == ForestMode::Reference { seed } else { 4242 };
     let driving = Driving::new(players.clamp(1, 4), stage_seed)?;
     let sound = match sound::Sound::new(&driving.race) {
         Ok(sound) => Some(sound),
@@ -426,6 +430,7 @@ pub async fn load(players: usize, seed: u64) -> Result<(app::Config, Box<dyn Gam
         driving,
         assets,
         grass,
+        forest,
         built: None,
         sound,
         names: Vec::new(),
@@ -434,6 +439,11 @@ pub async fn load(players: usize, seed: u64) -> Result<(app::Config, Box<dyn Gam
     };
     let config = app::Config {
         title: "Sideways".into(),
+        // Keep the HUD at the Retina canvas resolution while limiting the
+        // dense vegetation pass. The browser's explicit render height wins.
+        max_render_height: if matches!(grass, GrassMode::Windswept { .. })
+            && app::graphics::chosen() != Some(app::graphics::Level::High)
+        { Some(1080) } else { None },
         tick_hz: HZ,
         keyboard: true,
         pointer: false,

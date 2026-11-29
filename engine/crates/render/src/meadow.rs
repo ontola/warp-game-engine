@@ -35,6 +35,67 @@ mod wind_tests;
 mod pool_tests;
 pub use group_gpu::Stats as GroupCacheStats;
 
+/// A short swept contact with the ground. Endpoint pressures are in [0, 1].
+/// Position is in world metres; direction is the object's horizontal travel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bend {
+    pub start: glam::Vec3,
+    pub end: glam::Vec3,
+    pub pressure: [f32; 2],
+    pub direction: glam::Vec2,
+    pub radius: f32,
+}
+
+pub const MAX_BENDS: usize = 8;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, Pod, Zeroable)]
+struct GpuBend {
+    start: [f32; 4], // xyz, pressure
+    end: [f32; 4],   // xyz, pressure
+    shape: [f32; 4], // unit direction XZ, radius, reciprocal horizontal segment length squared
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, Pod, Zeroable)]
+struct BendFrame {
+    bounds: [f32; 4], // union of expanded footprints, min XZ then max XZ
+    count: [u32; 4],
+    segments: [GpuBend; MAX_BENDS],
+}
+impl BendFrame {
+    fn pack(bends: &[Bend]) -> Result<Self, String> {
+        if bends.len() > MAX_BENDS { return Err("too many meadow bend segments".into()); }
+        let mut frame = Self::default();
+        let mut lo = glam::Vec2::splat(f32::INFINITY);
+        let mut hi = -lo;
+        for (i, bend) in bends.iter().enumerate() {
+            if !bend.start.is_finite() || !bend.end.is_finite()
+                || !bend.radius.is_finite() || bend.radius <= 0.0
+                || !bend.direction.is_finite() || bend.direction.length_squared() < 1e-8
+                || !bend.pressure.iter().all(|p| (0.0..=1.0).contains(p)) {
+                return Err("invalid meadow bend segment".into());
+            }
+            let from = glam::Vec2::new(bend.start.x, bend.start.z);
+            let to = glam::Vec2::new(bend.end.x, bend.end.z);
+            let dir = bend.direction.normalize();
+            let radius = glam::Vec2::splat(bend.radius);
+            lo = lo.min(from.min(to) - radius);
+            hi = hi.max(from.max(to) + radius);
+            frame.segments[i] = GpuBend {
+                start: bend.start.extend(bend.pressure[0]).to_array(),
+                end: bend.end.extend(bend.pressure[1]).to_array(),
+                shape: [dir.x, dir.y, bend.radius, (to - from).length_squared().max(1e-8).recip()],
+            };
+        }
+        if !bends.is_empty() {
+            frame.bounds = [lo.x, lo.y, hi.x, hi.y];
+            frame.count[0] = bends.len() as u32;
+        }
+        Ok(frame)
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Settings {
@@ -51,6 +112,7 @@ struct Settings {
     animation: [f32; 4], // bounded gust/direction scroll, current then previous
     wind_history: [f32; 4], // prior direction/amplitude; 0 classic, 1 mixed, 2 compact windswept
     previous_camera: [f32; 4], // previous rendered camera XYZ, history valid
+    bends: [BendFrame; 2], // current and last submitted; shared across all views
 }
 impl Settings {
     fn with_live_options(mut self, options: crate::debug_settings::DebugRenderOptions) -> Self {
@@ -326,6 +388,7 @@ pub struct MeadowRenderer {
     spatial_filter_temporal_active: std::sync::atomic::AtomicBool,
     views: Mutex<Vec<Option<ViewResources>>>,
     clock: Mutex<Clock>,
+    bends: Mutex<[BendFrame; 2]>,
     cameras: Mutex<CameraHistory>,
     brick_source: Mutex<Option<BrickSourceBindings>>,
     aggregate: Option<AggregateResources>,
@@ -723,6 +786,7 @@ impl MeadowRenderer {
             animation: [0.0; 4],
             wind_history: [1.0, 0.0, 0.0, pool_profile],
             previous_camera: [0.0; 4],
+            bends: Default::default(),
         };
         let generate_layout = layout(
             gpu,
@@ -1118,6 +1182,7 @@ impl MeadowRenderer {
             spatial_filter,
             spatial_filter_temporal_active: std::sync::atomic::AtomicBool::new(false),
             views: Mutex::new(Vec::new()),
+            bends: Mutex::new(Default::default()),
             clock: Mutex::new(Clock {
                 current: WindState::default(),
                 previous: WindState::default(),
@@ -1142,6 +1207,11 @@ impl MeadowRenderer {
         // A replacement ground grid can admit roots beyond the authored field.
         self.footprints.clear();
         if let Some(groups) = &self.groups { groups.invalidate(); }
+        Ok(())
+    }
+
+    pub(crate) fn set_bends(&self, bends: &[Bend]) -> Result<(), String> {
+        self.bends.lock().unwrap()[0] = BendFrame::pack(bends)?;
         Ok(())
     }
 
@@ -1213,6 +1283,8 @@ impl MeadowRenderer {
         let mut c = self.clock.lock().unwrap();
         c.previous = c.current;
         c.valid = true;
+        let mut bends = self.bends.lock().unwrap();
+        bends[1] = bends[0];
         self.cameras.lock().unwrap().finish();
     }
     pub(crate) fn invalidate_history(&self) {
@@ -1237,7 +1309,11 @@ impl MeadowRenderer {
         }
     }
     fn frame_settings(&self, options: crate::debug_settings::DebugRenderOptions) -> Result<Settings, String> {
-        self.settings.for_frame(options, &self.clock.lock().unwrap())
+        let clock = self.clock.lock().unwrap();
+        let mut settings = self.settings.for_frame(options, &clock)?;
+        settings.bends = *self.bends.lock().unwrap();
+        if !clock.valid { settings.bends[1] = settings.bends[0]; }
+        Ok(settings)
     }
     /// Build the bounded source-derived producer against the exact layouts,
     /// terrain and recipe used by this renderer. This does not alter or suppress
@@ -2451,7 +2527,7 @@ mod tests {
             assert_eq!(bytemuck::bytes_of(&actual), bytemuck::bytes_of(&expected),
                 "LOD must not change distance, geometry bounds, density, wind or pool capacity");
         }
-        assert_eq!(std::mem::size_of::<super::Settings>(), 240);
+        assert_eq!(std::mem::size_of::<super::Settings>(), 1072);
     }
 
     fn placement_random(cell: [i32; 2], salt: u32, seed: u32) -> f64 {
@@ -2668,14 +2744,14 @@ mod tests {
     }
     #[test]
     fn settings_abi() {
-        assert_eq!(std::mem::size_of::<super::Settings>(), 240);
+        assert_eq!(std::mem::size_of::<super::Settings>(), 1072);
         assert_eq!(std::mem::offset_of!(super::Settings, edits),176);
         for source in [super::generate_source(),super::shader_source(),super::aggregate_resolve_source()] {
             let module=naga::front::wgsl::parse_str(&source).unwrap();
             let ty=module.types.iter().find(|(_,t)|t.name.as_deref()==Some("MeadowSettings")).unwrap().1;
             let naga::TypeInner::Struct{members,span}=&ty.inner else {panic!("settings must be a struct")};
-            assert_eq!(*span,240);
-            for (name,offset) in [("edits",176),("animation",192),("wind_history",208),("previous_camera",224)] {
+            assert_eq!(*span,std::mem::size_of::<super::Settings>() as u32);
+            for (name,offset) in [("edits",176),("animation",192),("wind_history",208),("previous_camera",224),("bends",240)] {
                 assert_eq!(members.iter().find(|m|m.name.as_deref()==Some(name)).unwrap().offset,offset);
             }
         }

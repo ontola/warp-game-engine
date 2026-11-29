@@ -1,5 +1,12 @@
 // Shared ABI/math for GPU meadow placement and its identical depth/colour/MV
 // geometry. No scene instances or per-frame CPU blade uploads are required.
+struct MeadowBend {
+    start:vec4<f32>, end:vec4<f32>, shape:vec4<f32>,
+};
+struct MeadowBendFrame {
+    bounds:vec4<f32>, count:vec4<u32>, segments:array<MeadowBend,8>,
+};
+const MEADOW_BENT_PATCH:u32=0x40000000u; // RGB10 occupies bits 0..29 only
 struct MeadowSettings {
     field:vec4<f32>, // terrain origin XZ, terrain spacing, world root spacing
     grid:vec4<u32>, // terrain point dimensions, stable seed, variant count
@@ -14,6 +21,7 @@ struct MeadowSettings {
     animation:vec4<f32>, // gust/direction scroll, current then previous
     wind_history:vec4<f32>, // prior direction/amplitude; 0 classic, 1 mixed, 2 compact windswept
     previous_camera:vec4<f32>, // previous camera XYZ and history validity
+    bends:array<MeadowBendFrame,2>, // current and previous drawn contacts
 };
 struct MeadowPlant {
     root_scale:vec4<f32>,

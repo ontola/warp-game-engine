@@ -20,6 +20,7 @@ canvas#warp{width:100vw;height:100vh;display:block;touch-action:none;user-select
 #warp-progress{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;padding:24px;box-sizing:border-box;
   background:radial-gradient(60% 50% at 30% 35%,rgba(255,180,84,.16),transparent 70%),radial-gradient(55% 50% at 72% 65%,rgba(167,139,250,.18),transparent 70%),var(--bg);
   transition:opacity .45s ease,visibility .45s;z-index:2}
+#warp-progress:not(.later){overflow:auto;justify-content:safe center;align-content:safe center}
 #warp-progress[hidden]{display:flex;opacity:0;visibility:hidden;pointer-events:none}
 /* The room itself from the first paint (engine/tools/room-poster.cjs): a
    soft picture of it behind the card until the live room draws, which the
@@ -69,10 +70,6 @@ html:not([data-opening]) #warp-progress.later #warp-join{display:none}
 #warp-progress.later #warp-join{gap:12px;margin-top:12px}
 #warp-progress.later #warp-qr{width:72px;height:72px;padding:4px}
 /* The installed app: every game, full speed. */
-#warp-install{color:var(--muted);font-size:14px;text-align:center;margin:0}
-#warp-install a{color:var(--lilac);font-weight:800;text-decoration:none}
-#warp-install a:hover{text-decoration:underline}
-#warp-progress.later #warp-install{display:none}
 #warp-progress.later .brand,#warp-progress.later .hints{display:none}
 #warp-progress.later .loader{width:100%}
 #warp-progress.later #warp-step{font-size:14px}
@@ -82,13 +79,12 @@ html:not([data-opening]) #warp-progress.later #warp-join{display:none}
    QR code isn't cut off. */
 @media (max-height:560px) and (min-aspect-ratio:4/3){
   #warp-progress:not(.later){display:grid;grid-template-columns:minmax(0,auto) minmax(0,auto);justify-content:center;align-content:center;column-gap:clamp(24px,5vw,56px);row-gap:14px;padding:16px 24px;
-    grid-template-areas:"brand join" "game join" "loader hints" "loader install"}
+    grid-template-areas:"brand join" "game join" "loader hints"}
   #warp-progress:not(.later) .brand{grid-area:brand;gap:10px}
   #warp-progress:not(.later) #warp-game{grid-area:game}
   #warp-progress:not(.later) .loader{grid-area:loader;width:min(360px,42vw);align-self:start}
   #warp-progress:not(.later) #warp-join{grid-area:join;align-self:center;max-width:min(380px,44vw)}
   #warp-progress:not(.later) .hints{display:none}
-  #warp-progress:not(.later) #warp-install{grid-area:install;text-align:left;max-width:min(380px,44vw);font-size:13px}
   .brand img{width:64px;height:64px;border-radius:16px}
   .wordmark{font-size:clamp(24px,4.6vw,44px)}
   .hints li{padding:6px 12px;font-size:13px}
@@ -201,7 +197,6 @@ body.debug #warp-games{display:flex!important}
 /* Keep a direct game choice within reach on a short landscape display. */
 #warp-progress.direct-games:not(.later){display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(10px,3vh,24px);padding:14px 20px;overflow:auto}
 #warp-progress.direct-games:not(.later) .loader{width:min(440px,90vw);align-self:center}
-#warp-progress.direct-games:not(.later) #warp-install{max-width:36rem;text-align:center}
 </style>
 </head><body><canvas id="warp" tabindex="0"></canvas>
 <script src="error-report.js"></script>
@@ -213,7 +208,7 @@ body.debug #warp-games{display:flex!important}
   <div id="warp-game" hidden><img id="warp-cover" alt=""><div><span>Loading</span><strong id="warp-game-title"></strong></div></div>
   <div class="loader">
     <div id="warp-track"><div id="warp-bar"></div></div>
-    <div id="warp-step">Loading</div>
+    <div id="warp-step" role="status">Loading</div>
     <nav id="web-game-links" aria-label="Play a game directly" hidden></nav>
   </div>
   <ul class="hints">
@@ -225,7 +220,6 @@ body.debug #warp-games{display:flex!important}
     <div><small>Best with a controller</small><strong>Grab a controller</strong><span id="pad-hint-text">Connect one to join. Or press <kbd>Enter</kbd> to play on the keyboard, or scan the QR code with your phone.</span></div>
   </aside>
   <div id="warp-join" hidden><div id="warp-qr"></div><div><strong>Join with your phone</strong><span>Scan the code, or open <b id="warp-host"></b> and enter <b id="warp-code"></b></span></div></div>
-  <p id="warp-install">This is the browser version, with a few games. <a id="warp-install-link" href="https://splitscreen.club/#download">Download Splitscreen Club</a> for every game at full speed.</p>
 </div>
 <div id="club-notice" class="pad-card" role="status">
   <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="4" y="12" width="40" height="22" rx="10" fill="#ffb454"/><circle cx="12" cy="30" r="9" fill="#ffb454"/><circle cx="36" cy="30" r="9" fill="#ffb454"/>
@@ -340,8 +334,6 @@ function showJoin(origin, code) {
   document.documentElement.setAttribute('data-qr', '');
   window.splitscreenSetRoom(code);
 }
-// On Windows the installer itself; elsewhere the site's download section.
-if (/Windows/.test(navigator.userAgent)) { const a = document.getElementById('warp-install-link'); a.href = 'https://splitscreen.club/download/GameNight-Setup.exe'; a.textContent = 'Download Splitscreen Club for Windows'; }
 // ?game=NAME: name the game (and show its cover) while everything loads.
 const opening = new URLSearchParams(location.search).get('game');
 if (opening) document.documentElement.setAttribute('data-opening', '');
@@ -452,6 +444,16 @@ window.warpCrash = message => {
   window.splitscreenReport?.('crash', String(message));
 };
 document.getElementById('warp-crash-reload').addEventListener('click', () => location.reload());
+// A browser API can throw through wasm before Rust's panic hook is reached.
+function startupError(reason) {
+  if (box.hidden || !reason) return;
+  const detail = String(reason.stack || reason);
+  if (reason instanceof WebAssembly.RuntimeError || /wasm-function\[|mappedAtCreation|\bGPU(?:Buffer|Device|Queue)\b/i.test(detail)) {
+    window.warpCrash(reason.message || String(reason));
+  }
+}
+addEventListener('error', event => startupError(event.error));
+addEventListener('unhandledrejection', event => startupError(event.reason));
 // Part of the picture failed to build (a GPU internal error): say so once.
 window.warpGpuProblem = message => {
   const el = document.getElementById('warp-gpu-problem');

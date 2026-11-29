@@ -13,6 +13,23 @@ use web_time::Instant;
 use render::debug_settings::DebugRenderOptions;
 use render::Lighting;
 
+/// The internal scene height for both browser hosts. The HUD keeps the canvas
+/// resolution. A desktop query fixes the height; on phones it sets the top
+/// of the ladder, still bounded by the game and canvas.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn browser_render_height(
+    canvas: u32, game: Option<u32>, requested: Option<u32>, mobile: bool, quality: Option<&AdaptiveQuality>,
+) -> Option<u32> {
+    if !mobile && let Some(fixed) = requested { return Some(fixed); }
+    let base = if mobile {
+        requested.unwrap_or(540).min(game.filter(|h| *h > 0).unwrap_or(u32::MAX)).min(canvas)
+    } else {
+        match game { Some(0) => canvas, Some(h) => h, None => canvas.min(crate::ADAPTIVE_BASE_HEIGHT) }
+    };
+    let height = quality.map_or(base, |q| q.render_height(base));
+    (height < canvas).then_some(height)
+}
+
 /// Fixed quality ladder: best/highest quality at index 0.
 /// Rungs trade:
 /// - 3D render resolution scale (0.67..1.00) while HUD remains native
@@ -403,6 +420,20 @@ mod tests {
     fn a_fast_display_is_chased_up_to_120_fps() {
         let q = AdaptiveQuality::new(None, Some(144.0), Instant::now()).unwrap();
         if std::env::var("WARP_TARGET_FPS").is_err() { assert_eq!(q.target_fps(), 120.0); }
+    }
+
+    #[test]
+    fn browser_game_and_worker_share_the_render_height_policy() {
+        let mut q = quality(Instant::now());
+        q.level = 3;
+        assert_eq!(browser_render_height(2160, None, None, false, None), Some(1440));
+        assert_eq!(browser_render_height(2160, Some(0), None, false, None), None);
+        assert_eq!(browser_render_height(2160, Some(900), None, false, None), Some(900));
+        assert_eq!(browser_render_height(2160, Some(720), Some(1080), false, Some(&q)), Some(1080));
+        assert_eq!(browser_render_height(2160, None, None, true, None), Some(540));
+        assert_eq!(browser_render_height(1080, Some(480), Some(720), true, None), Some(480));
+        assert_eq!(browser_render_height(480, None, None, true, None), None);
+        assert_eq!(browser_render_height(2160, None, Some(720), true, Some(&q)), Some(q.render_height(720)));
     }
 
     #[test]
