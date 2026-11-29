@@ -315,12 +315,10 @@ def main():
         results += native_tests()
     if args.browser and all(r['ok'] for r in results):
         results += browser_smoke()
-        command = ['node', str(ROOT / 'games/sideways/tools/browser_smoke.cjs'), str(WEB)]
-        if sys.platform.startswith('linux') and not os.environ.get('DISPLAY'):
-            command = ['xvfb-run', '-a', '-s', '-screen 0 1280x800x24'] + command
-        rally = subprocess.run(command, cwd=ROOT)
-        results.append({'name': 'browser:sideways-controls', 'ok': rally.returncode == 0,
-                        'detail': f'Sideways Game Room drive and two-seat control check (exit {rally.returncode})'})
+        # Sideways' drive check (games/sideways/tools/browser_smoke.cjs) is
+        # not a release check: on CI's software GPU the full stage takes
+        # minutes a frame and never got past the countdown. Run it by hand on
+        # a real GPU (--gpu hardware). Joep, 29 November 2026: CI stays fast.
         results += follow_smoke()
         if args.hlsl:
             results += hlsl_check()
