@@ -32,6 +32,10 @@ Sideways uses this field in two ways. The GPU meadow uses this response as the p
 
 A scene with a GPU meadow can set `Scene::meadow_contact_ao` to attenuate diffuse sky on terrain around the roots. `Scene::meadow_contact_sun` adds soft grounding in daylight. Both light samples share four nearby root cells. Surface coverage comes from the rest geometry, site suitability and the live grass density. Direct sunlight samples the footprint a short distance toward the sun, so the shade falls on the opposite side. With the camera-local meadow edge shadow enabled, that pass handles the sun contribution. [Sideways comparison](log/2026-11-29-sideways-grass-contact.md)
 
+### Grass draw distance and transition width
+
+A game can set `DebugRenderOptions::meadow_fade_width` to a fraction of the current source draw distance. The outer distance stays fixed. For example, 45% with a 24 m radius starts the transition at 13.2 m. In a windswept field that draws blades only, a stable value from each blade's rest position sets where it fades within the band. Detailed and coarse geometry use the same value as the camera moves. At reduced patch counts, blades near a patch's density cutoff drop out progressively. The classic field with a distant atlas uses its existing complementary transition between the two representations. Leaving the width unset selects the field's authored transition.
+
 ### Moving objects in windswept grass
 
 Supply up to eight swept ground contacts with `Renderer::set_meadow_bends` before drawing the views. Each `render::meadow::Bend` specifies two world positions, pressure at each end, a horizontal travel direction and a radius in metres. Send an empty slice when the field has recovered. Each windswept blade within reach turns in the direction of travel around its planted root. The edges of the swath splay outward. The renderer retains the previous displayed contacts for motion vectors and applies the same contacts to every camera.

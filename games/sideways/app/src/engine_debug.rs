@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 const GRASS:u32=1; const HEADLIGHTS:u32=2; const GLASS:u32=3; const EXHAUST:u32=4;
 const PARTICLES:u32=5; const DISTANCE:u32=6; const LOD:u32=7; const EXPOSURE:u32=8; const FOG:u32=9;
 const GRASS_SIZE:u32=10; const GRASS_COUNT:u32=11; const GRASS_RED:u32=12; const GRASS_GREEN:u32=13; const GRASS_BLUE:u32=14;
-const GRASS_LOD:u32=15;
+const GRASS_LOD:u32=15; const GRASS_FADE:u32=16;
 const TREE_SIZE:u32=20; const TREE_COUNT:u32=21; const TREE_RED:u32=22; const TREE_GREEN:u32=23; const TREE_BLUE:u32=24;
 const TREE_APPLY:u32=25; const TREE_DISCARD:u32=26;
 const BLOOM:u32=38;const BLOOM_STRENGTH:u32=39;
@@ -122,7 +122,13 @@ impl EngineDebug {
         let mut number=|id,label:&str,value,min,max,step,decimals,unit:&str,help:&str|controls.push(DebugControl {id,label:label.into(),
             value:DebugValue::Number {value,min,max,step,decimals,unit:unit.into()},enabled:true,
             menu:match id {EXPOSURE=>Some(105),LOD=>Some(ADVANCED_MENU),TREE_SIZE..=TREE_BLUE=>Some(TREES_MENU),_=>Some(GRASS_MENU)},advanced:false,help:help.into()});
-        number(DISTANCE,"Grass draw distance",f64::from(self.options.meadow_distance_scale)*100.0,10.0,100.0,5.0,0,"%","Scales both grass representations within allocated range. 100% = 80 m source / 180 m far. Density is unchanged.");
+        number(DISTANCE,"Grass draw distance",f64::from(self.options.meadow_distance_scale)*100.0,10.0,100.0,5.0,0,"%","Sets how far blades can draw. The windswept field reaches 80 m at 100% before automatic quality scaling.");
+        let width = self.options.meadow_fade_width;
+        let label = if width.is_some() { "Grass fade width" } else { "Grass fade width (field default)" };
+        let min_width = f64::from(render::debug_settings::MEADOW_FADE_WIDTH_MIN) * 100.;
+        let max_width = f64::from(render::debug_settings::MEADOW_FADE_WIDTH_MAX) * 100.;
+        number(GRASS_FADE,label,f64::from(width.unwrap_or(0.0))*100.,0.,max_width,
+            if width.is_some() { 5. } else { min_width.round() },0,"%","Higher values bring blades in more gradually within the same draw distance. Use 0% for the field default.");
         number(LOD,"Geometry LOD error",f64::from(self.lod_pixels),0.5,4.0,0.25,2,"px","Larger error permits simpler tree, rock and other cluster meshes. Grass uses its separate source LOD.");
         number(EXPOSURE,"Exposure offset",f64::from(self.exposure_offset),-3.0,3.0,0.25,2,"EV","Positive EV darkens the image; negative EV brightens it. Relative to the selected time of day.");
         number(GRASS_SIZE,"Plant size",f64::from(self.options.meadow_size_scale)*100.0,50.0,200.0,5.0,0,"%","Live size around each fixed root; near and distant grass use the same scale.");
@@ -178,6 +184,11 @@ impl EngineDebug {
                 PARTICLES=>self.options.wheel_particles_enabled=value,FOG=>self.fog=value,BLOOM=>self.options.bloom_enabled=value,_=>return},
             DebugAction::SetNumber{id,value} if value.is_finite()=>match id {
                 DISTANCE=>self.options.meadow_distance_scale=(value/100.0).clamp(f64::from(render::debug_settings::MEADOW_DISTANCE_SCALE_MIN),1.0) as f32,
+                GRASS_FADE=>{
+                    let width=(value/100.) as f32;
+                    self.options.meadow_fade_width=(width >= render::debug_settings::MEADOW_FADE_WIDTH_MIN)
+                        .then(||width.min(render::debug_settings::MEADOW_FADE_WIDTH_MAX));
+                },
                 GRASS_SIZE=>self.options.meadow_size_scale=(value/100.0).clamp(0.5,2.0) as f32,
                 GRASS_COUNT=>self.options.meadow_density=(value/100.0).clamp(0.0,1.0) as f32,
                 GRASS_RED..=GRASS_BLUE=>self.options.meadow_color_multiplier[(id-GRASS_RED) as usize]=(value/100.0).clamp(0.0,2.0) as f32,
@@ -237,7 +248,7 @@ impl EngineDebug {
             "menu":self.ui.current_menu(),
             "headlights":self.options.headlights_enabled,"transparency":self.options.transparency_enabled,
             "exhaust":self.options.exhaust_enabled,"wheel_particles":self.options.wheel_particles_enabled,
-            "grass_distance_scale":self.options.meadow_distance_scale,"lod_pixels":self.lod_pixels,
+            "grass_distance_scale":self.options.meadow_distance_scale,"grass_fade_width":self.options.meadow_fade_width,"lod_pixels":self.lod_pixels,
             "grass_lod_pixels":self.options.meadow_lod_pixels,
             "grass_size_scale":self.options.meadow_size_scale,"grass_patch_count_fraction":self.options.meadow_density,
             "grass_color_multiplier":self.options.meadow_color_multiplier,
@@ -248,7 +259,7 @@ impl EngineDebug {
                 "tree_population_fraction":self.baseline.trees.density,"tree_leaf_rgb":self.baseline.trees.color_multiplier,
                 "grass_size_scale":self.baseline.grass.meadow_size_scale,"grass_patch_count_fraction":self.baseline.grass.meadow_density,
                 "grass_rgb":self.baseline.grass.meadow_color_multiplier,"grass_lod_pixels":self.baseline.grass.meadow_lod_pixels,
-                "grass_distance_scale":self.baseline.grass.meadow_distance_scale},
+                "grass_distance_scale":self.baseline.grass.meadow_distance_scale,"grass_fade_width":self.baseline.grass.meadow_fade_width},
             "environment":self.environment.metadata(),
             "exposure_offset_ev":self.exposure_offset,"fog":self.fog,"pending_script_events":self.script.len(),
             "gpu_state":format!("{:?}",timing.gpu_state),"gpu_samples":timing.gpu_samples,
@@ -313,6 +324,25 @@ fn parse_script(value:&Value)->Result<VecDeque<(u64,ScriptEvent)>,String> {
         ui.pointer(start);ui.click(size);ui.pointer([start[0]-24.0,start[1]]);ui.release(size);
         assert!((ui.options.meadow_distance_scale-0.9).abs()<1e-6);
         ui.tick(2.0,size);assert!((ui.options.meadow_distance_scale-0.9).abs()<1e-6);
+    }
+    #[test]
+    fn f2_grass_fade_changes_live_independently_of_draw_distance() {
+        let baseline = crate::render_baseline::Preset::parse(include_str!("../../data/render-baseline.toml")).unwrap();
+        let mut ui = EngineDebug::with_baseline(true,None,baseline).unwrap();
+        let size = [1920,1080];
+        open_grass(&mut ui,size);
+        // Back, Grass, Grass draw distance, Grass fade width.
+        for _ in 0..3 { ui.key(DebugKey::Down,size); }
+        ui.key(DebugKey::Right,size);
+        assert_eq!(ui.options.meadow_fade_width, Some(0.50));
+        assert_eq!(ui.options.meadow_distance_scale, baseline.grass.meadow_distance_scale);
+        assert_eq!(ui.metadata()["grass_fade_width"], 0.50);
+        for _ in 0..10 { ui.key(DebugKey::Left,size); }
+        assert_eq!(ui.options.meadow_fade_width, None);
+        ui.key(DebugKey::Right,size);
+        assert_eq!(ui.options.meadow_fade_width, Some(0.10));
+        ui.apply(DebugAction::ResetDefaults);
+        assert_eq!(ui.options.meadow_fade_width, Some(0.45));
     }
     #[test]fn debug_changes_are_bounded_resettable_and_do_not_mutate_base_lighting() {
         let mut ui=neutral(false);let mut light=Lighting::default();light.ev100=6.0;light.fog_density=0.02;

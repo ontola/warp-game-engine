@@ -117,6 +117,9 @@ struct Settings {
 impl Settings {
     fn with_live_options(mut self, options: crate::debug_settings::DebugRenderOptions) -> Self {
         self.shape[0] *= options.meadow_size_scale;
+        if options.meadow_fade_width.is_some() && self.support[2] == 0.0 {
+            self.support[2] = -1.0; // source-only, stagger whole blades across the fade
+        }
         self.distances[2] = options.meadow_lod_pixels;
         self.edits = [options.meadow_color_multiplier[0], options.meadow_color_multiplier[1],
             options.meadow_color_multiplier[2], options.meadow_density];
@@ -124,7 +127,7 @@ impl Settings {
     }
     fn for_frame(self, options: crate::debug_settings::DebugRenderOptions, clock: &Clock) -> Result<Self, String> {
         options.validate()?;
-        let ranges = crate::debug_settings::meadow_ranges([self.shape[3], self.range[0]], options.meadow_distance_scale);
+        let ranges = crate::debug_settings::meadow_ranges([self.shape[3], self.range[0]], options.meadow_distance_scale, options.meadow_fade_width);
         let mut settings = self.with_live_options(options);
         settings.shape[3] = ranges[0];
         settings.range[0] = ranges[1];
@@ -1230,7 +1233,7 @@ impl MeadowRenderer {
     }
     pub(crate) fn in_view_range(&self, camera: glam::Vec3, distance_scale: f32) -> bool {
         let ranges = crate::debug_settings::meadow_ranges(
-            [self.settings.shape[3], self.settings.range[0]], distance_scale,
+            [self.settings.shape[3], self.settings.range[0]], distance_scale, None,
         );
         let radius = if self.aggregate.is_some() { ranges[1].max(ranges[3]) } else { ranges[1] };
         // Edge trimming can keep a patch whose inner blades enter a lawn. Allow
@@ -1513,7 +1516,7 @@ impl MeadowRenderer {
                 None
             },
             resolved: None,
-            ranges: crate::debug_settings::meadow_ranges([self.settings.shape[3], self.settings.range[0]], 1.0),
+            ranges: crate::debug_settings::meadow_ranges([self.settings.shape[3], self.settings.range[0]], 1.0, None),
             edits: [1.0; 4],
             size_scale: 1.0,
             lod_pixels: self.settings.distances[2],
@@ -1701,7 +1704,7 @@ impl MeadowRenderer {
         prepare_only: bool,
     ) -> Result<(), String> {
         options.validate()?;
-        let ranges = crate::debug_settings::meadow_ranges([self.settings.shape[3], self.settings.range[0]], options.meadow_distance_scale);
+        let ranges = crate::debug_settings::meadow_ranges([self.settings.shape[3], self.settings.range[0]], options.meadow_distance_scale, options.meadow_fade_width);
         let mut views = self.views.lock().unwrap();
         if views.len() <= index {
             views.resize_with(index + 1, || None);
@@ -2505,6 +2508,26 @@ mod tests {
         assert!(base.for_frame(crate::debug_settings::DebugRenderOptions {
             meadow_size_scale: f32::NAN, ..options
         }, &clock).is_err());
+    }
+
+    #[test]
+    fn fade_width_reaches_source_and_aggregate_without_changing_their_outer_range() {
+        use bytemuck::Zeroable;
+        let mut base = super::Settings::zeroed();
+        base.shape[3] = 15.0;
+        base.range[0] = 20.0;
+        let clock = super::Clock { current: Default::default(), previous: Default::default(), valid: false };
+        for mode in [0.0, 1.0] {
+            base.support[2] = mode;
+            let options = crate::debug_settings::DebugRenderOptions { meadow_distance_scale: 0.5, ..Default::default() };
+            let authored = base.for_frame(options, &clock).unwrap();
+            assert_eq!((authored.shape[3], authored.range[0], authored.support[2]), (7.5, 10.0, mode));
+            let tuned = base.for_frame(crate::debug_settings::DebugRenderOptions {
+                meadow_fade_width: Some(0.45), ..options
+            }, &clock).unwrap();
+            assert_eq!((tuned.shape[3], tuned.range[0]), (5.5, 10.0));
+            assert_eq!(tuned.support[2], if mode == 0.0 { -1.0 } else { mode });
+        }
     }
 
     #[test]

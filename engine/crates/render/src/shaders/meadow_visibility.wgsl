@@ -69,7 +69,7 @@ fn meadow_visibility_surface(pixel:vec4<f32>)->MeadowVisibleSurface {
     out.color=a.color*weights.x+b.color*weights.y+c.color*weights.z;
     out.blade_color=a.blade_color*weights.x+b.blade_color*weights.y+c.blade_color*weights.z;
     out.pigment=a.pigment;
-    out.opacity=a.opacity; // flat per root, same value on all triangle corners
+    out.opacity=a.opacity; // all corners of the ribbon share its rest anchor and opacity
     // Derive the actual deformed face, not screen-neighbor normals or a
     // derivative across two different blades. Geometry/wind is identical to
     // the visibility pass and shared source vertex function.

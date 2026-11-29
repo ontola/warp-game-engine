@@ -263,6 +263,14 @@ fn meadow_generate_cell(cell:vec2<i32>,page:bool)->MeadowCandidate {
     result.plant.yaw=vec4<f32>(cos(yaw),sin(yaw),ground.slope);
     // World-cell identity has already seeded placement/wind. These formerly
     // unused render words carry the edge plane in both serialized layouts.
+    // At an adaptive density boundary, retire individual established blades
+    // before the producer rejects their whole patch. The same habitat word
+    // controls every geometry cut and the near contact cache.
+    if meadow.support.z<0.0 && meadow.wind_history.w>0.5 && meadow.edits.w<1.0 {
+        let rank=meadow_random(cell,MEADOW_DENSITY_SALT,seed);
+        let band=min(0.06,1.0-meadow.edits.w);
+        chance*=smoothstep(0.0,band,meadow.edits.w-rank);
+    }
     let habitat=meadow_pack_habitat(variant,chance,cell,seed);
     var packed_pigment=meadow_pack_tint(pigment);
     if meadow.wind_history.w>0.5 && (meadow.bends[0].count.x|meadow.bends[1].count.x)!=0u && meadow_near_bend(xz,meadow.support.x) {

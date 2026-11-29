@@ -224,16 +224,20 @@ constructed settings are in capture metadata; culling requires cluster buckets.
 Sideways loads its saved vegetation baseline from
 [`data/render-baseline.toml`](data/render-baseline.toml): trees at 150% size,
 45% population and crown RGB 100/115/90%; grass at 200% size, 55% patch count,
-RGB 130/90/130%, 4 px source LOD error and 100% draw range. These are the last
-applied settings from the 26 October playtest, not Warp engine defaults.
+RGB 130/90/130%, 4 px source LOD error and 100% draw range. The native
+grass fade width is 45% of the effective source range.
 The earlier 15% grass count is retained in the file as a named reference only.
 
 Native adaptive quality scales the chosen grass reach and patch count to meet
 the display's refresh rate. Its lowest settings keep 30% of the chosen reach
 and 35% of the chosen count. With the 80 m windswept field and saved baseline,
-the grass fades from 19.2 to 24 m and retains 19.25% of candidate patches
-before habitat and visibility culling. Setting Grass off or its count to zero
-in F10 still disables the meadow.
+the grass fades from 13.2 to 24 m and retains 19.25% of candidate patches
+before habitat and visibility culling. In **F2 → Vegetation → Grass - live**,
+**Grass fade width** adjusts how gradually blades appear while driving.
+Choose 10–70% of the current draw distance, or 0% for the field's authored
+transition. **Grass draw distance** controls the endpoint separately. Automatic
+reach and patch-count changes blend over 0.6 seconds. Turning
+**Grass** off or setting **Patch count** to zero disables the meadow.
 
 The preset applies at startup before graphics resources are created. Applied
 tree edits carry to subsequent stages, including matching native trunk

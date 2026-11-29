@@ -25,6 +25,9 @@ pub struct DebugRenderOptions {
     /// Past the blades the terrain draws the field as a canopy
     /// (meadow_canopy.wgsl), so short ranges stay grassy.
     pub meadow_distance_scale: f32,
+    /// Fraction of the effective source radius used for its distance transition.
+    /// None uses the fade endpoints supplied by the meadow field.
+    pub meadow_fade_width: Option<f32>,
     /// Maximum projected source-geometry error in input pixels. Independent
     /// of draw distance and the general cluster-mesh LOD setting.
     pub meadow_lod_pixels: f32,
@@ -38,6 +41,8 @@ pub struct DebugRenderOptions {
 
 /// The shortest grass range, as a fraction of the field's own.
 pub const MEADOW_DISTANCE_SCALE_MIN: f32 = 0.1;
+pub const MEADOW_FADE_WIDTH_MIN: f32 = 0.10;
+pub const MEADOW_FADE_WIDTH_MAX: f32 = 0.70;
 
 impl Default for DebugRenderOptions {
     fn default() -> Self {
@@ -53,6 +58,7 @@ impl Default for DebugRenderOptions {
             bloom_threshold: crate::bloom::THRESHOLD,
             bloom_screen: false,
             meadow_distance_scale: 1.0,
+            meadow_fade_width: None,
             meadow_lod_pixels: 1.0,
             meadow_size_scale: 1.0,
             meadow_density: 1.0,
@@ -74,6 +80,9 @@ impl DebugRenderOptions {
         {
             return Err("meadow distance scale must be finite and in 0.1..=1.0".into());
         }
+        if self.meadow_fade_width.is_some_and(|v| !(MEADOW_FADE_WIDTH_MIN..=MEADOW_FADE_WIDTH_MAX).contains(&v)) {
+            return Err("meadow fade width must be finite and in 0.1..=0.7".into());
+        }
         if !self.meadow_lod_pixels.is_finite() || !(0.5..=4.0).contains(&self.meadow_lod_pixels) {
             return Err("meadow LOD error must be finite and in 0.5..=4.0 input pixels".into());
         }
@@ -94,6 +103,7 @@ impl DebugRenderOptions {
             || self.headlights_enabled != previous.headlights_enabled
             || self.transparency_enabled != previous.transparency_enabled
             || self.meadow_distance_scale != previous.meadow_distance_scale
+            || self.meadow_fade_width != previous.meadow_fade_width
             || self.meadow_lod_pixels != previous.meadow_lod_pixels
             || self.meadow_size_scale != previous.meadow_size_scale
             || self.meadow_density != previous.meadow_density
@@ -108,8 +118,9 @@ impl DebugRenderOptions {
 
 /// Shared source/aggregate endpoints, applied once per frame to all views.
 /// Pool dimensions and root IDs remain unchanged when these ranges shrink.
-pub(crate) fn meadow_ranges(source: [f32; 2], scale: f32) -> [f32; 4] {
-    [source[0] * scale, source[1] * scale, 160.0 * scale, 180.0 * scale]
+pub(crate) fn meadow_ranges(source: [f32; 2], scale: f32, fade_width: Option<f32>) -> [f32; 4] {
+    let start = fade_width.map_or(source[0], |fraction| source[1] * (1.0 - fraction));
+    [start * scale, source[1] * scale, 160.0 * scale, 180.0 * scale]
 }
 
 #[cfg(test)]
@@ -136,6 +147,13 @@ mod tests {
         }
         for scale in [0.1, 0.25, 0.5, 1.0] {
             assert!(DebugRenderOptions { meadow_distance_scale: scale, ..defaults }.validate().is_ok());
+        }
+        assert_eq!(defaults.meadow_fade_width, None);
+        for width in [0.10, 0.45, 0.70] {
+            assert!(DebugRenderOptions { meadow_fade_width: Some(width), ..defaults }.validate().is_ok());
+        }
+        for width in [f32::NAN, f32::INFINITY, 0.09, 0.71] {
+            assert!(DebugRenderOptions { meadow_fade_width: Some(width), ..defaults }.validate().is_err());
         }
         for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.499, 4.001] {
             assert!(DebugRenderOptions { meadow_lod_pixels: bad, ..defaults }.validate().is_err());
@@ -167,6 +185,7 @@ mod tests {
             DebugRenderOptions { headlights_enabled: false, ..defaults },
             DebugRenderOptions { transparency_enabled: false, ..defaults },
             DebugRenderOptions { meadow_distance_scale: 0.25, ..defaults },
+            DebugRenderOptions { meadow_fade_width: Some(0.45), ..defaults },
             DebugRenderOptions { meadow_lod_pixels: 2.0, ..defaults },
             DebugRenderOptions { meadow_size_scale: 2.0, ..defaults },
             DebugRenderOptions { meadow_density: 0.0, ..defaults },
@@ -185,11 +204,24 @@ mod tests {
     }
 
     #[test]
+    fn fade_width_is_a_fraction_of_the_effective_source_radius() {
+        let source = [15.0, 20.0];
+        for scale in [0.25, 0.6, 1.0] {
+            let authored = meadow_ranges(source, scale, None);
+            for fraction in [MEADOW_FADE_WIDTH_MIN, 0.45, MEADOW_FADE_WIDTH_MAX] {
+                let ranges = meadow_ranges(source, scale, Some(fraction));
+                assert!((ranges[1] - ranges[0] - authored[1] * fraction).abs() < 1e-5);
+                assert_eq!(ranges[1..], authored[1..]);
+            }
+        }
+    }
+
+    #[test]
     fn debug_distance_ranges_keep_complementary_transitions_inside_allocations() {
         for source in [[60.0, 80.0], [80.0, 100.0]] {
-            let allocated = meadow_ranges(source, 1.0);
+            let allocated = meadow_ranges(source, 1.0, None);
             for scale in [0.25, 0.5, 0.75, 1.0] {
-                let ranges = meadow_ranges(source, scale);
+                let ranges = meadow_ranges(source, scale, None);
                 assert!(ranges.windows(2).all(|p| p[0] < p[1]));
                 for (a, b) in ranges.into_iter().zip(allocated) {
                     assert!(a <= b);

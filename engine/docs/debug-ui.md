@@ -82,7 +82,8 @@ tree size/count edits do update the native trunks.
 | Transparency | Toggles the forward transparent-material pass, including car windows. |
 | Exhaust | Toggles rendered smoke, fire and heat distortion. |
 | Wheel particles | Toggles wheel dust and debris rendering. |
-| Grass draw distance | Scales the existing source/distant transitions and outer fade from 25–100%. **Density and allocation do not change.** At the current 80/180 m configuration, 50% gives 40/90 m endpoints. |
+| Grass draw distance | Scales the source and distant range to 10–100%. For an 80/180 m field, 50% gives 40/90 m endpoints. |
+| Grass fade width | In native Sideways, F2 → Vegetation → Grass - live. Sets the width of the source transition to 10–70% of its effective range. Higher values bring the blades in more gradually. Set 0% to use the field's authored transition. |
 | Geometry LOD error | Changes the cluster-mesh error threshold from 0.5–4 pixels; larger values permit simpler trees, rocks and other meshes. Meadow source LOD is separate. |
 | Exposure offset | Adjusts the current time-of-day exposure by −3 to +3 EV. Positive EV darkens, negative EV brightens. |
 | Auto exposure | Engine F2 menu: meters each view and adapts like an eye, overriding the game's choice; its help line shows the current and metered EV. The exposure offset still applies. |

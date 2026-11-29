@@ -75,6 +75,22 @@ fn meadow_windswept_source_pose(address:u32,anchor:vec4<f32>,root:vec4<f32>,yaw:
     let h=meadow_blade_coordinate(normal.w,anchor.w,meadow_rest_lean(anchor.xyz));
     return meadow_deform_blade_with_wind(point.xyz,normal.xyz,normal.xyz,anchor,root,yaw,sc,meadow,h,wind);
 }
+// A blade and its coarser cuts share a world-space rest anchor. Stagger their
+// coverage across the transition band while preserving each ribbon's width.
+// A stationary view gets the same population at every wind phase.
+fn meadow_source_opacity(root_xz:vec2<f32>,anchor_xz:vec2<f32>,windswept:bool)->f32 {
+    if meadow.support.z>0.5 {return 1.0;} // representation merge owns the crossfade
+    let horizontal=distance(root_xz,view.cam.xz);
+    if horizontal<=meadow.shape.w {return 1.0;}
+    if horizontal>=meadow.range.x {return 0.0;}
+    if meadow.support.z<0.0 && windswept {
+        let phase=(horizontal-meadow.shape.w)/(meadow.range.x-meadow.shape.w);
+        let key=vec2<i32>(floor(anchor_xz*64.0));
+        let start=0.55*meadow_random(key,389u,meadow.grid.z);
+        return 1.0-smoothstep(start,start+0.45,phase);
+    }
+    return 1.0-smoothstep(meadow.shape.w,meadow.range.x,horizontal);
+}
 // One implementation serves ordinary raster vertices and reconstruction of
 // an actually visible primitive. Recipe indices, habitat and wind stay exact.
 fn meadow_source_vertex(vertex:u32,owner:u32,lod:u32,capacity:u32)->MeadowVertex {
@@ -91,6 +107,8 @@ fn meadow_source_vertex(vertex:u32,owner:u32,lod:u32,capacity:u32)->MeadowVertex
     let anchor=meadow_recipe[address+3u];
     if !meadow_blade_established(habitat,anchor.xyz) {return out;}
     let pivot_world=meadow_yaw(anchor.xyz,yaw.xy);
+    let opacity=meadow_source_opacity(root.xz,root.xz+pivot_world.xz,anchor.w>0.0);
+    if opacity<=0.0 {return out;}
     if !meadow_road_anchor_allowed(meadow_pool[offset+8u],bitcast<f32>(meadow_pool[offset+9u]),
         pivot_world.xz,root.xz+pivot_world.xz,meadow.grid.z) {return out;}
     let normal=meadow_recipe[address+1u];let color=meadow_recipe[address+2u];
@@ -145,8 +163,7 @@ fn meadow_source_vertex(vertex:u32,owner:u32,lod:u32,capacity:u32)->MeadowVertex
         out.blade_color=vec4<f32>(meadow_windswept_tip(base,anchor.xyz),normal.w+1.0);
         out.pigment=meadow_pool[offset+11u];
     }
-    out.opacity=1.0-smoothstep(meadow.shape.w,meadow.range.x,distance(root.xz,view.cam.xz));
-    if meadow.support.z>0.5 {out.opacity=1.0;}
+    out.opacity=opacity;
     out.position=view.view_proj*vec4<f32>(out.world,1.0);return out;
 }
 @vertex

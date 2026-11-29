@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Grass transitions from the Sideways chase camera](2026-11-29-sideways-grass-fade.md)
 - [Grass and trunk lighting in the Sideways sunset capture](2026-11-29-sideways-sunset-verge.md)
 - [Roadside trees grown for the native Sideways forest](2026-11-29-sideways-roadside-tree-realism.md)
 - [Sideways rally exhaust through an upshift](2026-11-29-sideways-engine-audio.md)

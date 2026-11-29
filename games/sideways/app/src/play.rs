@@ -1423,8 +1423,14 @@ impl App {
         let layout_ms=layout_started.elapsed().as_secs_f64()*1000.0;
         frame_profile::section(trace,"hud_prepare");
         let g = self.graphics.as_mut().ok_or("GPU not initialized")?;
-        g.renderer.set_debug_options(self.quality.as_ref().map_or(self.debug.options,|q|q.apply(self.debug.options)))?;
-        if self.debug.take_history_reset(){g.renderer.reset_history();}
+        let manual_edit = self.debug.take_history_reset();
+        let options = self.quality.as_ref().map_or(self.debug.options, |q| q.apply(self.debug.options));
+        if self.quality.is_some() && !manual_edit {
+            g.renderer.set_adaptive_grass_options(options)?;
+        } else {
+            g.renderer.set_debug_options(options)?;
+        }
+        if manual_edit { g.renderer.reset_history(); }
         if draw_list.is_some() && g.hud.is_none() {g.hud=Some(render::hud::HudRenderer::new(&g.gpu,g.config.format)?);}
         let prepare_started=Instant::now();
         if let (Some(hud),Some(list))=(&mut g.hud,&draw_list){

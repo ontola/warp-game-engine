@@ -16,7 +16,7 @@ struct MeadowSettings {
     lods:array<vec4<u32>,3>,
     dispatch:vec4<i32>, // reserved origin, root grid width, root capacity
     distances:vec4<f32>, // first/second source-LOD distance, reserved
-    support:vec4<f32>, // fixed basal radius, root-relative blade radius, reserved
+    support:vec4<f32>, // basal radius, blade radius, source fade (-1 staggered / 0 authored) or aggregate (1 near / 2 far), atlas base bits
     edits:vec4<f32>, // live linear RGB multiplier, retained world-cell fraction
     animation:vec4<f32>, // gust/direction scroll, current then previous
     wind_history:vec4<f32>, // prior direction/amplitude; 0 classic, 1 mixed, 2 compact windswept

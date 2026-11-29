@@ -64,6 +64,7 @@ impl Preset {
         let grass = DebugRenderOptions { meadow_size_scale: number("grass", "size_scale")?,
             meadow_density: number("grass", "density")?, meadow_color_multiplier: rgb("grass")?,
             meadow_lod_pixels: number("grass", "lod_pixels")?, meadow_distance_scale: number("grass", "distance_scale")?,
+            meadow_fade_width: value["grass"].get("fade_width").map(|_| number("grass", "fade_width")).transpose()?,
             ..Default::default() };
         trees.validate()?; grass.validate()?;
         Ok(Self { grass, trees, origin:Origin::Saved })
@@ -84,6 +85,9 @@ mod tests {
         assert_eq!(preset.grass.meadow_color_multiplier, [1.3, 0.9, 1.3]);
         assert_eq!(preset.grass.meadow_lod_pixels, 4.0);
         assert_eq!(preset.grass.meadow_distance_scale, 1.0);
+        assert_eq!(preset.grass.meadow_fade_width, Some(0.45));
+        let older = BUILT_IN.replace("fade_width = 0.45", "");
+        assert_eq!(Preset::parse(&older).unwrap().grass.meadow_fade_width, None);
         let reference: toml::Value = toml::from_str(BUILT_IN).unwrap();
         assert_eq!(reference["references"]["grass_sparse"]["density"].as_float(), Some(0.15));
         let neutral = DebugRenderOptions::default();
@@ -96,6 +100,7 @@ mod tests {
             BUILT_IN.replacen("size_scale = 1.5", "size_scale = nan", 1),
             BUILT_IN.replacen("density = 0.45", "density = 1.1", 1),
             BUILT_IN.replacen("lod_pixels = 4.0", "lod_pixels = 5.0", 1),
+            BUILT_IN.replacen("fade_width = 0.45", "fade_width = 1.0", 1),
             BUILT_IN.replacen("color_multiplier = [1.0, 1.15, 0.9]", "color_multiplier = [1.0, 0.9]", 1)] {
             assert!(Preset::parse(&text).is_err());
         }

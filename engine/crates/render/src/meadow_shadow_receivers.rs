@@ -43,7 +43,7 @@ impl MeadowReceivers {
     }
     pub fn append(&self,camera:Vec3,vp:Mat4,focal_pixels:f32,map_mask:u32,options:DebugRenderOptions,out:&mut Vec<ReceiverBounds>) {
         if !options.draws_meadow() {return;}
-        let ranges=crate::debug_settings::meadow_ranges(self.ranges,options.meadow_distance_scale);
+        let ranges=crate::debug_settings::meadow_ranges(self.ranges,options.meadow_distance_scale,options.meadow_fade_width);
         let range=if self.aggregate {ranges[3]} else {ranges[1]};
         let growth=self.growth*options.meadow_size_scale*1.3;
         let base=self.anchor+self.blade*growth;

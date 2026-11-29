@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 /// Best first. Render scale applies to both axes of the output; the grass
 /// factors multiply the debug menu's own distance and patch-count values.
 /// Keep grass on the near banks in a chase view. In an 80 m windswept field
-/// the shortest rung still draws to 24 m, with a fade from 19.2 m. The
-/// distance and patch fractions together retain about 3% of the full field's
+/// the shortest rung still draws to 24 m. The player's fade width sets the
+/// start of its transition. The distance and patch fractions together retain about 3% of the full field's
 /// expected patches before habitat and view culling. Lower rungs then trade
 /// render resolution for frame time.
 const LADDER: [Rung; 12] = [
@@ -43,6 +43,8 @@ pub struct Rung { pub scale: f32, pub grass_distance: f32, pub grass_count: f32 
 pub struct AdaptiveQuality {
     target_ms: f64,
     level: usize,
+    previous_level: usize,
+    grass_progress: f32,
     samples: Vec<f64>,
     changed: Instant,
     calm_since: Option<Instant>,
@@ -59,15 +61,29 @@ impl AdaptiveQuality {
             Some(v) => v,
             None => refresh_hz.filter(|hz| hz.is_finite() && *hz >= 24.0).unwrap_or(60.0),
         };
-        Some(Self { target_ms: 1000.0 / fps, level: 0, samples: Vec::with_capacity(WINDOW), changed: now,
+        Some(Self { target_ms: 1000.0 / fps, level: 0, previous_level: 0, grass_progress: 1.0, samples: Vec::with_capacity(WINDOW), changed: now,
             calm_since: None, try_up: FIRST_TRY_UP, probing: None })
     }
 
-    pub fn rung(&self) -> Rung { LADDER[self.level] }
+    pub fn rung(&self) -> Rung {
+        let target = LADDER[self.level];
+        if self.grass_progress >= 1.0 { return target; }
+        let from = LADDER[self.previous_level];
+        let t = self.grass_progress;
+        let weight = t * t * (3.0 - 2.0 * t);
+        Rung {
+            scale: target.scale,
+            grass_distance: from.grass_distance + (target.grass_distance - from.grass_distance) * weight,
+            grass_count: from.grass_count + (target.grass_count - from.grass_count) * weight,
+        }
+    }
 
     /// Feed one presented frame interval. Returns true when the rung changed.
     pub fn frame(&mut self, dt_ms: f64, now: Instant) -> bool {
         if !dt_ms.is_finite() || dt_ms <= 0.0 { return false; }
+        // Resolution changes once. Move the grass boundary across subsequent
+        // presentations and finish before another quality decision is due.
+        self.grass_progress = (now.duration_since(self.changed).as_secs_f32() / SETTLE.as_secs_f32()).min(1.0);
         // A changed rung reallocates targets: skip its own hitch.
         if now.duration_since(self.changed) < SETTLE { self.samples.clear(); return false; }
         if self.samples.len() == WINDOW { self.samples.remove(0); }
@@ -103,7 +119,9 @@ impl AdaptiveQuality {
     fn step(&mut self, by: isize, now: Instant) -> bool {
         let next = (self.level as isize + by).clamp(0, LADDER.len() as isize - 1) as usize;
         if next == self.level { return false; }
+        self.previous_level = self.level;
         self.level = next;
+        self.grass_progress = 0.0;
         self.changed = now;
         self.calm_since = None;
         self.samples.clear();
@@ -130,7 +148,7 @@ impl AdaptiveQuality {
     }
 
     pub fn label(&self) -> String {
-        let r = self.rung();
+        let r = LADDER[self.level];
         format!("{:.0} fps target: render {:.0}%, grass reach {:.0}%, grass count {:.0}%",
             1000.0 / self.target_ms, r.scale * 100.0, r.grass_distance * 100.0, r.grass_count * 100.0)
     }
@@ -157,7 +175,7 @@ mod tests {
     }
 
     fn quality(now: Instant) -> AdaptiveQuality {
-        AdaptiveQuality { target_ms: 1000.0 / 120.0, level: 0, samples: vec![], changed: now - SETTLE,
+        AdaptiveQuality { target_ms: 1000.0 / 120.0, level: 0, previous_level: 0, grass_progress: 1.0, samples: vec![], changed: now - SETTLE,
             calm_since: None, try_up: FIRST_TRY_UP, probing: None }
     }
 
@@ -170,6 +188,29 @@ mod tests {
         let low = q.level;
         run(&mut q, &mut now, 8.3, 120 * 4);
         assert!(q.level < low);
+    }
+
+    #[test]
+    fn grass_transitions_between_rungs_without_a_frame_wide_jump() {
+        let now = Instant::now();
+        let mut q = quality(now);
+        assert!(q.step(4, now));
+        assert_eq!(q.rung().scale, LADDER[4].scale);
+        assert_eq!(q.rung().grass_distance, LADDER[0].grass_distance);
+        let mut previous = q.rung();
+        for frame in 1..=60 {
+            q.frame(10.0, now + Duration::from_millis(frame * 10));
+            let r = q.rung();
+            assert!((previous.grass_distance - r.grass_distance).abs() < 0.016);
+            assert!(r.grass_count <= previous.grass_count);
+            assert_eq!(q.metadata()["grass_distance"], serde_json::json!(r.grass_distance));
+            previous = r;
+        }
+        assert_eq!(q.rung(), LADDER[4]);
+        assert!(q.step(-3, now + SETTLE));
+        assert_eq!(q.rung().grass_distance, LADDER[4].grass_distance);
+        q.frame(10.0, now + SETTLE + SETTLE);
+        assert_eq!(q.rung(), LADDER[1]);
     }
 
     #[test]

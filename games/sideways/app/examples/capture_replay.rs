@@ -74,6 +74,7 @@ fn captured_controls(capture:&Value)->Result<CapturedControls,String> {
         bloom_enabled:false,bloom_strength:0.0,
         bloom_rounds:1,bloom_threshold:DebugRenderOptions::default().bloom_threshold,bloom_screen:false,
         meadow_distance_scale:scalar(field("grass_distance_scale"))?,
+        meadow_fade_width:field("grass_fade_width").filter(|v| !v.is_null()).map(number).transpose()?,
         meadow_lod_pixels:scalar(field("grass_lod_pixels"))?,
         meadow_size_scale:scalar(field("grass_size_scale"))?,
         meadow_density:scalar(field("grass_patch_count_fraction"))?,
@@ -116,7 +117,7 @@ fn captured_controls(capture:&Value)->Result<CapturedControls,String> {
 fn options_metadata(o:DebugRenderOptions)->Value {
     json!({"meadow":o.meadow_enabled,"headlights":o.headlights_enabled,"transparency":o.transparency_enabled,
         "exhaust":o.exhaust_enabled,"wheel_particles":o.wheel_particles_enabled,
-        "grass_distance_scale":o.meadow_distance_scale,"grass_lod_pixels":o.meadow_lod_pixels,
+        "grass_distance_scale":o.meadow_distance_scale,"grass_fade_width":o.meadow_fade_width,"grass_lod_pixels":o.meadow_lod_pixels,
         "grass_size_scale":o.meadow_size_scale,"grass_patch_count_fraction":o.meadow_density,
         "grass_color_multiplier":o.meadow_color_multiplier,
         "bloom":{"enabled":o.bloom_enabled,"strength":o.bloom_strength,
@@ -942,7 +943,7 @@ mod replay_tests {
     fn control_capture()->Value {
         json!({"render":{"engine_debug":{
             "meadow":true,"headlights":false,"transparency":false,"exhaust":true,"wheel_particles":false,
-            "grass_distance_scale":0.75,"grass_lod_pixels":4.0,"lod_pixels":0.5,
+            "grass_distance_scale":0.75,"grass_fade_width":0.45,"grass_lod_pixels":4.0,"lod_pixels":0.5,
             "grass_size_scale":2.0,"grass_patch_count_fraction":0.55,"grass_color_multiplier":[1.3,0.9,1.3],
             "bloom":{"enabled":true,"active":true,"strength":0.04,"threshold_exposed":2.0,"knee_exposed":1.0},
             "tree_applied":{"size_scale":1.5,"density":0.45,"color_multiplier":[1.0,1.15,0.9]},
@@ -958,7 +959,7 @@ mod replay_tests {
         assert_eq!(c.options,DebugRenderOptions{meadow_enabled:true,headlights_enabled:false,
             transparency_enabled:false,exhaust_enabled:true,wheel_particles_enabled:false,bloom_enabled:true,bloom_strength:0.04,
             bloom_rounds:1,bloom_threshold:DebugRenderOptions::default().bloom_threshold,bloom_screen:false,
-            meadow_distance_scale:0.75,meadow_lod_pixels:4.0,meadow_size_scale:2.0,meadow_density:0.55,
+            meadow_distance_scale:0.75,meadow_fade_width:Some(0.45),meadow_lod_pixels:4.0,meadow_size_scale:2.0,meadow_density:0.55,
             meadow_color_multiplier:[1.3,0.9,1.3]});
         let off=replay_options(c.options,true);
         assert_eq!(off,DebugRenderOptions{meadow_enabled:false,..c.options});
@@ -992,6 +993,8 @@ mod replay_tests {
         assert_eq!(historical.options,DebugRenderOptions{bloom_enabled:false,bloom_strength:0.0,..Default::default()});
         assert!(historical.historical_fields.contains(&"tree_applied"));
         assert!(historical.historical_fields.contains(&"grass_patch_count_fraction"));
+        assert!(historical.historical_fields.contains(&"grass_fade_width"));
+        assert_eq!(historical.options.meadow_fade_width, None);
         assert!(historical.historical_fields.contains(&"bloom"));
         assert_eq!(historical.options,captured_controls(&json!({"render":{}})).unwrap().options);
         let mut scene=render::scene::Scene::default();

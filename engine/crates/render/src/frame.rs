@@ -3807,10 +3807,26 @@ impl Renderer {
     /// previous settings and temporal history untouched. Scene resources and
     /// simulation emitters remain available for subsequent re-enabling.
     pub fn set_debug_options(&self, options: crate::debug_settings::DebugRenderOptions) -> Result<(), String> {
+        self.update_debug_options(options, false)
+    }
+
+    /// Apply smoothly changing grass range and density without treating every
+    /// presented step as a camera cut. Other option edits keep their normal
+    /// history handling, including turning grass fully off or on.
+    pub fn set_adaptive_grass_options(&self, options: crate::debug_settings::DebugRenderOptions) -> Result<(), String> {
+        self.update_debug_options(options, true)
+    }
+
+    fn update_debug_options(&self, options: crate::debug_settings::DebugRenderOptions, continuous_grass: bool) -> Result<(), String> {
         options.validate()?;
         let reset = {
             let mut previous = self.debug_options.lock().unwrap();
-            let reset = options.resets_history(*previous);
+            let mut reference = *previous;
+            if continuous_grass && options.draws_meadow() == reference.draws_meadow() {
+                reference.meadow_distance_scale = options.meadow_distance_scale;
+                reference.meadow_density = options.meadow_density;
+            }
+            let reset = options.resets_history(reference);
             *previous = options;
             reset
         };
