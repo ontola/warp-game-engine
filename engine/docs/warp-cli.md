@@ -195,7 +195,7 @@ A module returns a table of hooks. All of them are optional.
 | `init()` | Once, when the module first loads, and again after `restart`. |
 | `tick(dt, input)` | Every tick, at `tick_rate`. `input[1]` is player 1's input. |
 | `draw()` | Every displayed frame. For the HUD (and cameras). |
-| `menu(y)` | Every displayed frame while the start menu is open, instead of `draw()`: `hud` calls draw over the menu's backdrop, from `y` (pixels, under its last item) down. With this hook the menu sits higher. |
+| `menu(y)` | Every displayed frame while the start menu is open, instead of `draw()`: `hud` calls draw over the menu's backdrop, from `y` (pixels, under its last item, or under the [controls list](#the-start-menu)) down. With this hook the menu sits higher. |
 | `reload()` | After a saved edit has reloaded the module. |
 | `player_joined(p)` | A Splitscreen Club seat was added mid-game (`p` is a player table). |
 | `player_left(p)` | A player left mid-game. |
@@ -486,6 +486,48 @@ Space Racer and Growing Guns do this (Growing Guns also re-masks own
 bodies and guns per view after a move); Sideways sorts its views by couch
 itself.
 
+### Keyboard play
+
+Splitscreen Club is made for controllers, but a room does not always have one
+per person, so a game can also say it plays on the keyboard. There are three
+levels, set under `players` in `gamenight.json` and shown in the catalog:
+
+| Level | `gamenight.json` | Who plays | What the game must do |
+| --- | --- | --- | --- |
+| 1 player on keys | `"keyboard": true` | One player on the whole keyboard, the rest on controllers. | Be playable with the keys below, without the mouse: no analog-only actions, no right-stick aiming that keys cannot do. |
+| 1 player on keyboard and mouse | `"mouse": true` (implies `keyboard`) | One player, with the mouse as part of play. | Use `look_x`/`look_y` (mouse movement) and the triggers (mouse buttons) for aiming or looking around. The game is made for the mouse, not only playable with it. |
+| 2 players on one keyboard | `"shared_keyboard": 2` (implies `keyboard`) | Two players, one on each half of the keyboard. | Be fully playable with the move keys plus A, B, X, Y (and Start, Back). No shoulders, triggers, sticks clicks or mouse on a half. |
+
+A game without `keyboard` still runs for a keyboard player, who is told the
+game is made for controllers.
+
+The keys (`app::input`):
+
+| Button | Whole keyboard | Left half (player 1) | Right half (player 2) |
+| --- | --- | --- | --- |
+| Move | WASD (arrows are the d-pad) | WASD | Arrows |
+| A | Space | C | , |
+| B | Backspace | V | . |
+| X | R | B | / |
+| Y | F | F | L |
+| LB / RB | Q or Ctrl / E or Shift | | |
+| LT / RT | right / left mouse button | | |
+| Look | mouse | | |
+| Back | Tab | Tab | Backspace |
+| Start | Enter (Escape opens the menu too) | 1 | Enter |
+
+How a keyboard player joins, in the browser host: Enter joins the whole
+keyboard (also on the loading screen). In a game with `shared_keyboard`, a
+second player presses `,` (the right half's A): the keyboard splits, the
+first player keeps WASD and the second gets the arrows. Who sits left on the
+couch gets the left half; after a couch move they swap (see
+[couch order](#couch-order)). A connected controller always wins: when a
+keyboard player picks one up, their player moves to it.
+
+Never draw a key name yourself: `hud.button(p, "A", ...)` and
+`hud.key(p, "A")` give each player their own key (Space, C or `,`), and the
+start menu's [controls list](#the-start-menu) does that by itself.
+
 ### The start menu
 
 Start on a controller (Enter or Escape on the keyboard) opens the menu
@@ -495,6 +537,25 @@ game). No button hints. While it is open the game is frozen: `tick` does not
 run. New round runs `restart`. Up and down (or the stick) choose, A
 confirms, B or Start closes. Scripts and agents use the console:
 `menu`, `menu new round`, `menu resume`, `menu close`.
+
+**Controls.** Export `controls` from the entry module and the menu shows
+them under its items, one column per player in couch order, each with that
+player's own buttons: the coloured disc on a controller, the key on the
+whole keyboard or a keyboard half. Every game lists its controls this way,
+so a player who joins mid-game can look them up, and nobody needs a hint
+during play. Each row is a button and what it does; the button is one of
+`A B X Y LB RB LT RT Start Back` or `move`:
+
+```luau
+return {
+	tick = tick,
+	draw = draw,
+	controls = { { "move", "Move" }, { "A", "Rotate" }, { "B", "Drop" }, { "Y", "Hold" } },
+}
+```
+
+A game that also has a `menu(y)` hook draws below the controls list. Keep
+the list short (four to six rows): what each button does, not a manual.
 
 ### Splitscreen Club
 

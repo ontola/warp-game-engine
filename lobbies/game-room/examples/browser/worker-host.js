@@ -48,13 +48,21 @@ export function spawnGame(folder, players) {
   const size = () => [Math.max(1, Math.round(innerWidth * scale())), Math.max(1, Math.round(innerHeight * scale()))];
   [canvas.width, canvas.height] = size();
   const offscreen = canvas.transferControlToOffscreen();
-  const worker = new Worker(new URL('game-worker.js', document.baseURI), {type: 'module'});
+  const version = document.documentElement.dataset.version || '';
+  const workerURL = new URL('game-worker.js', document.baseURI);
+  workerURL.searchParams.set('v', version);
+  const worker = new Worker(workerURL, {type: 'module'});
   const t0 = performance.now();
-  const game = {worker, canvas, phase: 'loading', exit: '', error: '', sent: 0, shown: false};
+  const game = {worker, canvas, players, takesJoins: false, phase: 'loading', exit: '', error: '', sent: 0, shown: false};
   const resize = () => worker.postMessage({resize: size()});
   game.resize = resize;
   addEventListener('resize', resize);
   worker.onmessage = ({data}) => {
+    if (data.type === 'roster') {
+      game.players = data.players;
+      game.takesJoins = data.takesJoins;
+      return;
+    }
     if (data.type === 'pcm') { game.pcm?.port.postMessage(data.data, [data.data.buffer]); return; }
     console.log(`worker game ${folder}:`, JSON.stringify(data), Math.round(performance.now() - t0) + ' ms since spawn');
     if (game.phase === 'error') { if (data.type === 'exit') game.exit = data.why; return; }
@@ -65,7 +73,7 @@ export function spawnGame(folder, players) {
     else if (data.type === 'error') { game.phase = 'error'; game.error = data.error; }
   };
   worker.onerror = e => { game.phase = 'error'; game.error = e.message || 'worker failed'; };
-  worker.postMessage({module: window.warpWasmModule, canvas: offscreen, folder, players, version: document.documentElement.dataset.version || ''}, [offscreen]);
+  worker.postMessage({module: window.warpWasmModule, canvas: offscreen, folder, players, version}, [offscreen]);
   // Shown while the room hands it controls; hidden once they stop.
   game.watch = setInterval(() => {
     const on = performance.now() - game.sent < 150;
@@ -99,6 +107,13 @@ export function takeExit(id) {
   if (!g) return '';
   const e = g.exit; g.exit = '';
   return e;
+}
+
+export function gamePlayers(id) { return games.get(id)?.players ?? 0; }
+export function gameTakesJoins(id) { return games.get(id)?.takesJoins ?? false; }
+
+export function gameParty(id, message) {
+  games.get(id)?.worker.postMessage({party: message});
 }
 
 export function gameControls(id, json) {

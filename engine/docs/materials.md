@@ -144,6 +144,12 @@ RGBA8 stays when:
 
 ## Streaming
 
+A game can set `Scene::graphics.texture_mip_bias` before uploading the scene.
+Each step halves the allocated side of the albedo and normal/material arrays.
+A bias of one reduces the desktop 2048/1024 arrays to 1024/512 and takes
+one quarter of their texture memory. The default is zero. Scenes that draw
+into screen layers keep the albedo array at the size required by those screens.
+
 With `Scene::texture_streaming` (or `KERN_TEXTURE_STREAMING=1`; `=0` turns
 it off whatever the scene says), the renderer uploads only each layer's
 mips from 64 texels down when it is created, and up to four worker threads

@@ -100,6 +100,45 @@ Every run mirrored the host's world exactly (to the wire's precision), and
 the follower's pad moved its pilot in Neon Siege. Round trip over loopback:
 about 5 ms. Not yet measured between two machines.
 
+## Voice between couches
+
+The browser host talks too (`lobbies/game-room/examples/browser/voice.js`,
+2026-11-29). One microphone per couch: the page's. The host page relays:
+each following page (`?follow=CODE`) keeps one WebRTC connection with the
+host, signalled in the cloud room `voice-CODE` (the same `/v1/signal`
+socket as `club-CODE`, no cloud change), and the host adds every other
+couch's voice track to it (perfect negotiation, the follower is polite).
+TURN comes from `/v1/ice`, as for the games. Nothing is recorded.
+
+- The microphone is asked for only once another couch is connected.
+  Echo cancellation asks for `'all'` (cancel the page's own game sound
+  where the browser can), else `true`; noise suppression and AGC on.
+- Open mic. Mute: click the chip (top left), or hold Back and press X
+  (`app::back_chord::BackAction::Voice`, `app::web::toggle_voice`; the
+  room's Back panel shows the row while voice is on). Remembered per browser.
+- While someone else talks the game plays at 45 %: build-web.py's
+  AUDIO_UNLOCK routes every AudioContext's `destination` through a gain
+  (`window.warpDuck`).
+- `?voice=off` (or `?online=off`, `?cloud=off`) leaves it out.
+- Sign-in (Joep, 2026-11-29): none in rooms joined by code; public rooms
+  with strangers will need a signed-in player on the couch.
+- Test without the cloud: a tiny copy of signal.rs in node plus Chromium
+  with `--use-fake-device-for-media-stream` (three pages: every couch
+  hears the two others, a leaving couch is dropped everywhere).
+
+- The Game Room switch starts on Private. The first time somebody turns
+  it to Public the page asks once per browser (`splitscreenConfirmPublic`
+  in `strangers.js`: everybody talking is 16 or older, no young children;
+  A/Enter yes, B/Esc no); a yes calls `confirm_public` and is remembered
+  in localStorage `splitscreen-public-ok` (Lobby `host.public_confirmed`).
+- Strangers ("Play with strangers", `strangers.js`): with the Game
+  Room switch on Public the page hosts at once and each cloud poll carries
+  `open` {game, couches} (`online::open_to_strangers`). The cloud's
+  `GET /v1/rooms/strangers` (signed in only) lists Public rooms with a
+  signed-in player on a seat and fewer than 4 couches, emptiest first;
+  `/play/?strangers=1` follows one of the first three at random, with a
+  card for Next couch (`?not=` the current one) and Leave.
+
 ## Not yet
 
 - **Warp Humans, vehicles, explosions (`fx.explosion`), plants, rooms,

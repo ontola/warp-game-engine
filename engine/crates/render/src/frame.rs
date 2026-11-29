@@ -1980,7 +1980,7 @@ impl Renderer {
         *self.camera_projections.lock().unwrap() = projections.to_vec();
     }
 
-    /// The albedo texture array (sRGB, TEXTURE_SIZE square, mipmapped). Live
+    /// The mipmapped sRGB albedo array. Renderable screen layers retain TEXTURE_SIZE. Live
     /// layers are redrawn through `screen::Screen`; do not resize it.
     pub fn albedo_array(&self) -> &wgpu::Texture { &self.albedo_array }
 
@@ -2352,7 +2352,12 @@ impl Renderer {
         // Generated layers keep compact previews in the scene. Initialize only
         // their mip tails here, then generate both full maps together below.
         let tails: Vec<bool> = streamed.iter().enumerate().map(|(l, &stream)| stream || scene.generated_textures.contains_key(&(l as u32))).collect();
-        let albedo = texture_array(gpu, "albedo", &albedo_src, TEXTURE_SIZE, wgpu::TextureFormat::Rgba8UnormSrgb, albedo_encoding, [255; 4], &cutout_layers, &tails, &mut startup);
+        // Streaming defers uploads, but the allocation always contains the whole
+        // resident mip chain. Apply the scene budget before allocating or baking.
+        let bias = u32::from(scene.graphics.texture_mip_bias).min(NORMAL_SIZE.ilog2() - 2);
+        let albedo_size = if scene.screen_layers.is_empty() { TEXTURE_SIZE >> bias } else { TEXTURE_SIZE };
+        let normal_size = NORMAL_SIZE >> bias;
+        let albedo = texture_array(gpu, "albedo", &albedo_src, albedo_size, wgpu::TextureFormat::Rgba8UnormSrgb, albedo_encoding, [255; 4], &cutout_layers, &tails, &mut startup);
         let albedo_view = albedo.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         startup.mark("albedo_array");
         // Normal maps, same layers; flat where a texture has none. Material
@@ -2367,11 +2372,11 @@ impl Renderer {
                 normal_streamed.push(streamed[layer]);
             }
         }
-        let normals = texture_array(gpu, "normals", &normal_src, NORMAL_SIZE, wgpu::TextureFormat::Rgba8Unorm, encoding, [128, 128, 255, 255], &[], &normal_streamed, &mut startup);
+        let normals = texture_array(gpu, "normals", &normal_src, normal_size, wgpu::TextureFormat::Rgba8Unorm, encoding, [128, 128, 255, 255], &[], &normal_streamed, &mut startup);
         startup.mark("normal_array");
         let floor = |size: u32, streamed: bool| if streamed { (size.ilog2() - crate::texture_stream::TAIL.min(size).ilog2()) as f32 } else { 0.0 };
         let layer_maps: Vec<[u32; 4]> = (0..scene.textures.len()).map(|l| crate::material_maps::layer_word(material_maps[l],
-            floor(TEXTURE_SIZE, streamed[l]), floor(NORMAL_SIZE, streamed[l]))).collect();
+            floor(albedo_size, streamed[l]), floor(normal_size, streamed[l]))).collect();
         // A browser bakes on the page's one thread, where this pass took
     // over a second a cutout layer: it keeps the plain mips.
     let linear_cutout_rgb = !crate::switches::CUTOUT_LINEAR_RGB.off() && !cfg!(target_arch = "wasm32");
@@ -2383,7 +2388,7 @@ impl Renderer {
             let generate = scene.generated_textures.get(&layer).cloned();
             if !streamed[l] && generate.is_none() { continue; }
             let (rgba, normal) = if generate.is_some() { (None, None) } else { (Some(t.rgba.clone()), t.normal.clone()) };
-            let normal_settings = settings(NORMAL_SIZE, wgpu::TextureFormat::Rgba8Unorm, [128, 128, 255, 255], false);
+            let normal_settings = settings(normal_size, wgpu::TextureFormat::Rgba8Unorm, [128, 128, 255, 255], false);
             // Non-streamed material maps were already uploaded with the ordinary normals.
             let material = material_maps[l].filter(|_| streamed[l]).map(|at| crate::texture_stream::Job {
                 source: t.orm.clone(), array_layer: at, settings: normal_settings,
@@ -2391,7 +2396,7 @@ impl Renderer {
             let job = crate::texture_stream::LayerJobs {
                 layer, generate,
                 albedo: crate::texture_stream::Job { source: rgba, array_layer: layer,
-                    settings: settings(TEXTURE_SIZE, wgpu::TextureFormat::Rgba8UnormSrgb, [255; 4], cutout_layers[l]) },
+                    settings: settings(albedo_size, wgpu::TextureFormat::Rgba8UnormSrgb, [255; 4], cutout_layers[l]) },
                 normal: crate::texture_stream::Job { source: normal, array_layer: layer, settings: normal_settings },
                 material,
             };

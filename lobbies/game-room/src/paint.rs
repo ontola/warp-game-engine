@@ -703,10 +703,10 @@ pub fn key_cap(button: &str) -> Option<&'static str> { key_cap_on(0, button) }
 pub fn key_cap_on(half: u8, button: &str) -> Option<&'static str> {
     let b = button.to_ascii_uppercase();
     Some(match (half, b.as_str()) {
-        (1, "A") => "Space", (1, "B") => "L Shift", (1, "X") => "Q", (1, "Y") => "E", (1, "BACK") => "Tab", (1, "START") => "1",
-        (2, "A") => "R Shift", (2, "B") => "/", (2, "X") => ".", (2, "Y") => "'", (2, "BACK") => "Backspace", (2, "START") => "Enter",
+        (1, "A") => "C", (1, "B") => "V", (1, "X") => "B", (1, "Y") => "F", (1, "BACK") => "Tab", (1, "START") => "1",
+        (2, "A") => ",", (2, "B") => ".", (2, "X") => "/", (2, "Y") => "L", (2, "BACK") => "Backspace", (2, "START") => "Enter",
         (1 | 2, _) => return None,
-        (_, "A") => "Space", (_, "B") => "Backspace", (_, "X") => "R", (_, "Y") => "F", (_, "LB") => "Q", (_, "RB") => "E", (_, "BACK") => "Tab", (_, "START") => "Enter", (_, "R3") => "C", (_, "ENTER") => "Enter", (_, "G") => "G",
+        (_, "A") => "Space", (_, "B") => "Backspace", (_, "X") => "R", (_, "Y") => "F", (_, "LB") => "Q", (_, "RB") => "E", (_, "BACK") => "Tab", (_, "START") => "Enter", (_, "R3") => "C", (_, "ENTER") => "Enter", (_, "JOIN2") => ",",
         _ => return None,
     })
 }
@@ -877,9 +877,9 @@ mod key_cap_tests {
     #[test]
     fn each_keyboard_half_shows_its_own_keys() {
         assert_eq!(key_cap_on(0, "A"), Some("Space"));
-        assert_eq!(key_cap_on(1, "A"), Some("Space"));
-        assert_eq!(key_cap_on(2, "A"), Some("R Shift"));
-        assert_eq!(key_cap_on(1, "b"), Some("L Shift"));
+        assert_eq!(key_cap_on(1, "A"), Some("C"));
+        assert_eq!(key_cap_on(2, "A"), Some(","));
+        assert_eq!(key_cap_on(1, "b"), Some("V"));
         assert_eq!(key_cap_on(2, "BACK"), Some("Backspace"));
         assert_eq!(key_cap_on(2, "LB"), None, "the halves have no bumpers");
     }

@@ -106,7 +106,7 @@ struct Bot { target: f64, next: f64, jump: f64 }
 pub enum JoinWith {
     /// "A Join": a controller is (or was) connected.
     Pad,
-    /// No controller: this keyboard key joins ("ENTER" or "G").
+    /// No controller: this keyboard key joins ("ENTER", or "JOIN2": player 2's A, the comma).
     Key(&'static str),
     /// No controller and the keyboard is full: no join prompt.
     Nobody,

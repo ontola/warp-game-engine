@@ -29,6 +29,8 @@
 -- person's controls; a bot's input is neutral and the scripts drive it.
 -- Start (Enter, Escape) opens the start menu (title, Resume, New round):
 -- the game is frozen while it is open, and New round restarts it.
+-- Export `controls = { { "move", "Move" }, { "A", "Jump" } }` and the menu
+-- lists them per player, with each one's own button or key.
 --
 -- Determinism: the same seed and inputs play out the same way. Everything
 -- that changes the game (world.spawn/set/remove/move/clear, random.*,
@@ -186,7 +188,7 @@ declare hud: {
 	-- players on one keyboard). Top left at x, y; size in pixels high (default 32);
 	-- alpha 0..1. Returns its width. Call from draw (or menu).
 	button: (player: any, button: string, x: number, y: number, size: number?, alpha: number?) -> number,
-	-- The key that presses `button` for that player ("Space", "R Shift", "WASD"
+	-- The key that presses `button` for that player ("Space", ",", "WASD"
 	-- for "move"), or nil on a controller.
 	key: (player: any, button: string) -> string?,
 	-- A filled rectangle (default colour black at half alpha).

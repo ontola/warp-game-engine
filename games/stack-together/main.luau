@@ -908,37 +908,13 @@ local function draw()
 	end
 end
 
--- The start menu shows each player's controls, on their own buttons.
+-- The engine's start menu shows these per player, on their own buttons.
 local CONTROLS = { { "move", "Move" }, { "A", "Rotate" }, { "B", "Drop" }, { "Y", "Hold" } }
-local function menu(top)
-	local w, h = hud.size()
-	local k = hud.unit()
-	local people = {}
-	for _, pl in players.by_couch() do
-		if not pl.bot then table.insert(people, pl) end
-	end
-	if #people == 0 then return end
-	local y0 = top + 30 * k
-	hud.text("CONTROLS", 0, y0, { size = 16 * k, align = "center", width = w, color = { 1, 0.706, 0.329, 1 } })
-	local colw = 260 * k
-	local left = w / 2 - colw * #people / 2
-	for n, pl in people do
-		local x = left + (n - 1) * colw + 30 * k
-		local y = y0 + 34 * k
-		hud.text(pl.name, x, y, { size = 20 * k, color = { pl.color.x, pl.color.y, pl.color.z, 1 } })
-		y += 36 * k
-		for _, row in CONTROLS do
-			local bw = hud.button(pl.id, row[1], x, y, 30 * k)
-			hud.text(row[2], x + bw + 12 * k, y + 4 * k, { size = 19 * k, color = { 0.933, 0.941, 0.988, 1 } })
-			y += 40 * k
-		end
-	end
-end
 
 return {
 	init = init,
 	draw = draw,
-	menu = menu,
+	controls = CONTROLS,
 	reload = reload,
 	tick = tick,
 	player_joined = player_joined,

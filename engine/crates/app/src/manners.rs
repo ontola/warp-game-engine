@@ -31,6 +31,9 @@ pub struct Manners {
     /// The window has been shown. It opens invisible and appears with its
     /// first frame, never as an empty (white) rectangle.
     shown: bool,
+    /// Fullscreen fell short while another app was in front (macOS keeps
+    /// the menu bar then): fit it once this window has the focus again.
+    refit: bool,
 }
 
 impl Default for Manners {
@@ -38,7 +41,7 @@ impl Default for Manners {
 }
 
 impl Manners {
-    pub fn new() -> Self { Self { screen: Screen::Normal, since: Instant::now(), asked: None, settled: true, parked: false, shown: false } }
+    pub fn new() -> Self { Self { screen: Screen::Normal, since: Instant::now(), asked: None, settled: true, parked: false, shown: false, refit: false } }
 
     /// Window attributes for the first wish: the window opens invisible and
     /// shows itself with its first presented frame (`presented`). A game
@@ -96,6 +99,7 @@ impl Manners {
         if wish != Screen::Fullscreen && focused { allow_foreground(); }
         println!("{} window ({}): {:?} -> {wish:?}", stamp(), process(), self.screen);
         self.screen = wish;
+        self.refit = false;
         self.since = Instant::now();
         self.asked = None;
         self.settled = false;
@@ -106,8 +110,20 @@ impl Manners {
     pub fn step(&mut self, w: &Window, focused: bool, fullscreen: bool) {
         // A window shown by its owner (Sideways shows its own).
         if !self.shown && w.is_visible() == Some(true) { self.shown = true; }
-        if self.settled { return; }
         let now = Instant::now();
+        // The shell's flag starts true and needs a focus event to change:
+        // a window that never became key never reported losing it. On macOS
+        // the menu bar strip follows the active app, and activating the app
+        // (Dock, Cmd+Tab, `activate`) need not make this window key.
+        let focused = (focused && w.has_focus()) || app_active();
+        if self.settled && self.refit && focused {
+            println!("{} window ({}): active again; fitting fullscreen", stamp(), process());
+            self.refit = false;
+            self.settled = false;
+            self.since = now;
+            self.asked = None;
+        }
+        if self.settled { return; }
         if self.asked.is_some_and(|t| now - t < RETRY) { return; }
         match self.screen {
             Screen::Hidden => {
@@ -137,6 +153,16 @@ impl Manners {
                 // Shown and fullscreen: one more raise, then leave it be.
                 if w.is_minimized() != Some(true) && w.fullscreen().is_some() && !self.parked && fills(w) {
                     if !focused { w.focus_window(); }
+                    self.settled = true;
+                    return;
+                }
+                // Short of the screen while the player uses another app: the
+                // window server keeps its menu bar for them. Toggling would
+                // only flicker; fit it when this window gets the focus.
+                if w.fullscreen().is_some() && !fills(w) && !focused {
+                    let (s, m) = (w.inner_size(), w.current_monitor().map(|m| m.size()).unwrap_or_default());
+                    println!("{} window ({}): {}x{} on a {}x{} screen while another app is in front; fitting it on focus", stamp(), process(), s.width, s.height, m.width, m.height);
+                    self.refit = true;
                     self.settled = true;
                     return;
                 }
@@ -181,11 +207,48 @@ pub fn process() -> &'static str {
     NAME.get_or_init(|| std::env::current_exe().ok().and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or_default())
 }
 
+/// This process is the active app (macOS). Elsewhere window focus says it.
+#[cfg(target_os = "macos")]
+fn app_active() -> bool {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject};
+    unsafe {
+        let Some(class) = AnyClass::get(c"NSApplication") else { return false };
+        let app: *mut AnyObject = msg_send![class, sharedApplication];
+        if app.is_null() { return false; }
+        let active: bool = msg_send![app, isActive];
+        active
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn app_active() -> bool { false }
+
 /// The window covers its monitor (true when that cannot be told).
 fn fills(w: &Window) -> bool {
     let Some(m) = w.current_monitor() else { return true };
-    let (s, m) = (w.inner_size(), m.size());
-    m.width == 0 || (s.width >= m.width && s.height >= m.height)
+    covers(w.inner_size(), m.size())
+}
+
+/// A fullscreen window on a notched MacBook stops under the notch (the safe
+/// area): 2992x1878 on a 2992x1934 screen. Count that as covering it; a
+/// window that kept its old, windowed size is much smaller.
+fn covers(s: winit::dpi::PhysicalSize<u32>, m: winit::dpi::PhysicalSize<u32>) -> bool {
+    m.width == 0 || (s.width >= m.width && s.height as u64 * 100 >= m.height as u64 * 94)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::covers;
+    use winit::dpi::PhysicalSize as S;
+
+    #[test]
+    fn notched_fullscreen_covers_the_screen() {
+        assert!(covers(S::new(2992, 1878), S::new(2992, 1934)));
+        assert!(covers(S::new(3840, 2160), S::new(3840, 2160)));
+        assert!(!covers(S::new(1600, 1000), S::new(2992, 1934)));
+        assert!(!covers(S::new(2992, 1500), S::new(2992, 1934)));
+    }
 }
 
 /// The time of day (UTC, as the host's log) for log lines that must line up

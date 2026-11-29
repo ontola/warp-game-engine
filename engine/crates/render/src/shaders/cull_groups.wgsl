@@ -10,6 +10,7 @@ struct SpatialGroups {header:vec4<u32>,groups:array<SpatialGroup>}
 @group(0) @binding(1) var<storage,read> wind:array<vec4<f32>>;
 @group(0) @binding(2) var<storage,read> owners:array<u32>;
 @group(0) @binding(3) var<storage,read_write> spatial:SpatialGroups;
+var<workgroup> leaf_count:u32;
 var<workgroup> lower:array<vec3<f32>,64>;
 var<workgroup> upper:array<vec3<f32>,64>;
 
@@ -23,9 +24,15 @@ fn enclosing_sphere(lo:vec3<f32>,hi:vec3<f32>)->vec4<f32> {
     return vec4<f32>(center,radius+pad);
 }
 @compute @workgroup_size(64)
-fn refit_leaves(@builtin(workgroup_id) wg:vec3<u32>,@builtin(local_invocation_index) li:u32) {
+fn refit_leaves(@builtin(workgroup_id) wg:vec3<u32>, @builtin(num_workgroups) grid:vec3<u32>,
+                @builtin(local_invocation_index) li:u32) {
     let group_id=wg.x+wg.y*65535u;
-    if group_id>=spatial.header.x{return;}
+    // Only a final partial 2D dispatch row can overshoot. Broadcast its bound
+    // so all lanes return together before any reduction barriers.
+    if grid.y > 1u && wg.y + 1u == grid.y {
+        if li == 0u { leaf_count = spatial.header.x; }
+        if group_id >= workgroupUniformLoad(&leaf_count) { return; }
+    }
     let span=spatial.groups[group_id].span;
     var lo=vec3<f32>(1e30);var hi=vec3<f32>(-1e30);
     if li<span.y {

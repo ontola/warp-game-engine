@@ -1,155 +1,427 @@
-//! Thin web interface for the same fixed-tick rally race used by the native game.
-
+//! The rally race hosted by Warp's Game Room shell, sharing one renderer and input system.
+use app::{Buttons, Controls, Draw, Frame, Game};
+use glam::{Quat, Vec3};
 use kern::Timings;
-use serde_json::{Value, json};
-use sideways::{
-    builder,
-    race::{Control, Race, Settings},
-    spec::{Cars, DEFAULT_CARS, GRID},
-};
-use wasm_bindgen::prelude::*;
+use render::{Camera, Lighting, SplitLayout};
+use serde_json::json;
+use sideways::race::{Control, Race, Settings};
+use sideways::spec::{Cars, DEFAULT_CARS, GRID};
 
-#[cfg(target_arch = "wasm32")]
-#[wasm_bindgen(start)]
-pub fn start() {
-    script::web::init();
+#[path = "../../app/src/car_audio.rs"]
+mod car_audio;
+#[path = "../../app/src/car_look.rs"]
+mod car_look;
+#[path = "../../app/src/chase_camera.rs"]
+mod chase_camera;
+#[path = "../../app/src/exhaust_fx.rs"]
+mod exhaust_fx;
+#[path = "../../app/src/race_hud.rs"]
+mod hud;
+#[path = "../../app/src/driving_controls.rs"]
+mod driving_controls;
+mod controls;
+mod scene;
+mod sound;
+#[path = "../../app/src/wheel_effects.rs"]
+mod wheel_effects;
+
+use scene::{CarPose, SceneAssets, Wheel};
+
+const HZ: f32 = 120.0;
+const COLORS: [[f32; 3]; 4] = [
+    [0.35, 0.035, 0.025],
+    [0.025, 0.15, 0.45],
+    [0.45, 0.28, 0.025],
+    [0.03, 0.3, 0.08],
+];
+
+fn pose(race: &Race, index: usize) -> CarPose {
+    let car = &race.players[index].car;
+    let mut result = CarPose {
+        pos: Vec3::ZERO,
+        rot: Quat::IDENTITY,
+        model: car.spec.model.clone(),
+        color: Vec3::from_array(COLORS[index % COLORS.len()]),
+        ride: car.spec.ride as f32,
+        wheels: Vec::with_capacity(4),
+    };
+    update_pose(&mut result, race, index);
+    result
 }
 
-#[wasm_bindgen]
-pub struct Rally {
+fn update_pose(pose: &mut CarPose, race: &Race, seat: usize) {
+    let car = &race.players[seat].car;
+    let body = car.pose(&race.phys);
+    pose.pos = Vec3::from_array(body.translation.to_array());
+    pose.rot = Quat::from_array(body.rotation.to_array());
+    pose.wheels.clear();
+    pose.wheels.extend(car.wheels.iter().map(|w| Wheel {
+        anchor: Vec3::from_array(w.anchor.to_array()),
+        compression: w.compression as f32,
+        steer: w.steer as f32,
+        spin: w.spin as f32,
+    }));
+}
+
+// The simulation wraps wheel spin at 2π, including when reversing.
+fn angle_lerp(start: f32, end: f32, alpha: f32) -> f32 {
+    start
+        + ((end - start + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+            - std::f32::consts::PI)
+            * alpha
+}
+
+fn blend(previous: &CarPose, current: &CarPose, alpha: f32) -> CarPose {
+    let mut out = current.clone();
+    // A recovery teleports onto the road. Cut both the body and camera on that tick.
+    if previous.pos.distance_squared(current.pos) > 16.0 {
+        return out;
+    }
+    out.pos = previous.pos.lerp(current.pos, alpha);
+    out.rot = previous.rot.slerp(current.rot, alpha);
+    for (w, old) in out.wheels.iter_mut().zip(&previous.wheels) {
+        w.compression = old.compression + (w.compression - old.compression) * alpha;
+        w.steer = old.steer + (w.steer - old.steer) * alpha;
+        w.spin = angle_lerp(old.spin, w.spin, alpha);
+    }
+    out
+}
+
+fn driver(input: Controls, keyboard: Option<bool>) -> Control {
+    let button = |key| i8::from(input.held.has(key));
+    let left_right = button(Buttons::RIGHT) - button(Buttons::LEFT);
+    let mut throttle = input.triggers[1];
+    let mut brake = input.triggers[0];
+    let mut steer = input.mv[0];
+    if keyboard != Some(false) {
+        throttle = throttle.max(f32::from(u8::from(
+            input.mv[1] > 0.0 || input.held.has(Buttons::UP),
+        )));
+        brake = brake.max(f32::from(u8::from(
+            input.mv[1] < 0.0 || input.held.has(Buttons::DOWN),
+        )));
+        steer = if left_right != 0 {
+            f32::from(left_right)
+        } else if keyboard == Some(true) && steer != 0.0 {
+            steer.signum()
+        } else {
+            steer
+        };
+    }
+    Control {
+        throttle: f64::from(throttle),
+        brake: f64::from(brake),
+        steer: f64::from(steer),
+        handbrake: f64::from(button(Buttons::SOUTH)),
+        shift: i8::from(input.pressed.has(Buttons::RIGHT_SHOULDER))
+            - i8::from(input.pressed.has(Buttons::LEFT_SHOULDER)),
+        recover: input.pressed.has(Buttons::WEST),
+    }
+    .sanitized()
+}
+
+struct Driving {
     race: Race,
-    controls: Vec<Option<Control>>,
     timings: Timings,
+    seats: usize,
+    wheels: wheel_effects::WheelEffects,
+    exhaust: exhaust_fx::ExhaustFx,
+    previous: Vec<CarPose>,
+    current: Vec<CarPose>,
+    yaw: [f32; 4],
+    previous_yaw: [f32; 4],
+    orbit: [bool; 4],
+    far: [bool; 4],
+    rest: [chase_camera::RestAnchor; 4],
 }
 
-#[wasm_bindgen]
-impl Rally {
-    #[wasm_bindgen(constructor)]
-    pub fn new(seed: u32, seats: u32) -> Result<Rally, JsError> {
-        if !(1..=4).contains(&seats) {
-            return Err(JsError::new("Choose one to four drivers"));
-        }
-        let cars = Cars::parse(DEFAULT_CARS).map_err(|e| JsError::new(&e))?;
+impl Driving {
+    fn new(seats: usize, seed: u64) -> Result<Self, String> {
         let settings = Settings {
-            bots: seats as usize,
+            bots: seats,
             rivals: usize::from(seats == 1),
             stage_km: 1.0,
             weather: Some("clear".to_owned()),
             ..Default::default()
         };
-        Ok(Rally {
-            race: Race::with_scenery(seed as u64, settings, cars),
-            controls: vec![Some(Control::default()); seats as usize],
+        let race = Race::with_scenery(seed, settings, Cars::parse(DEFAULT_CARS)?);
+        let current: Vec<_> = (0..race.players.len()).map(|i| pose(&race, i)).collect();
+        let mut wheels = wheel_effects::WheelEffects::new(seed);
+        let mut exhaust = exhaust_fx::ExhaustFx::new(seed);
+        wheels.step(&race);
+        exhaust.step(&race);
+        Ok(Self {
+            race,
             timings: Timings::default(),
+            seats,
+            wheels,
+            exhaust,
+            previous: current.clone(),
+            current,
+            yaw: [0.0; 4],
+            previous_yaw: [0.0; 4],
+            orbit: [false; 4],
+            far: [false; 4],
+            rest: Default::default(),
         })
     }
 
-    pub fn input(
-        &mut self,
-        seat: usize,
-        throttle: f64,
-        brake: f64,
-        steer: f64,
-        handbrake: f64,
-        recover: bool,
-    ) {
-        if let Some(Some(control)) = self.controls.get_mut(seat) {
-            *control = Control {
-                throttle,
-                brake,
-                steer,
-                handbrake,
-                recover: control.recover || recover,
-                shift: 0,
+    fn tick(&mut self, controls: &[Controls]) {
+        let mut inputs = [None; 4];
+        self.previous_yaw = self.yaw;
+        for (i, slot) in inputs.iter_mut().enumerate().take(self.seats) {
+            let input = controls.get(i).copied().unwrap_or_default();
+            let keyboard = app::seat_device(i).map(|d| d.is_keys());
+            *slot = Some(driver(input, keyboard));
+            self.yaw[i] = chase_camera::orbit(self.yaw[i], input.aim, 1.0 / HZ, &mut self.orbit[i]);
+            if input.pressed.has(Buttons::NORTH | Buttons::RIGHT_STICK) {
+                self.far[i] = !self.far[i];
             }
-            .sanitized();
         }
-    }
-
-    /// Exactly one fixed 1/120 s simulation tick, independent of browser refresh rate.
-    pub fn step(&mut self) {
+        let round = self.race.round;
         self.race
-            .step_with_inputs(&mut self.timings, &self.controls);
-        for control in self.controls.iter_mut().flatten() {
-            control.recover = false;
+            .step_with_inputs(&mut self.timings, &inputs[..self.seats]);
+        self.wheels.step(&self.race);
+        self.exhaust.step(&self.race);
+        std::mem::swap(&mut self.previous, &mut self.current);
+        for (i, pose) in self.current.iter_mut().enumerate() {
+            update_pose(pose, &self.race, i);
+        }
+        if round != self.race.round {
+            self.reset_view();
         }
     }
 
-    pub fn height(&self, x: f64, z: f64) -> f64 {
-        self.race.stage.height(x, z)
+    fn reset_view(&mut self) {
+        self.previous.clone_from(&self.current);
+        self.rest = Default::default();
+        self.yaw = [0.0; 4];
+        self.previous_yaw = self.yaw;
+        self.orbit = [false; 4];
     }
 
-    /// Export scenery only once per round. All horizontal coordinates are world metres.
-    pub fn stage(&self) -> String {
-        let s = &self.race.stage;
-        let road: Vec<_> = s
-            .points
-            .iter()
-            .zip(&s.widths)
-            .map(|(p, w)| [p.x, p.y, p.z, *w])
+    fn next_stage(&mut self) {
+        self.race.new_stage(&mut self.timings);
+        self.wheels.step(&self.race);
+        self.exhaust.step(&self.race);
+        self.current = (0..self.race.players.len())
+            .map(|i| pose(&self.race, i))
             .collect();
-        let scenery = self
-            .race
-            .scenery
-            .as_ref()
-            .expect("web stage retains native placements");
-        // Height and horizontal radius of the three shipped fir meshes in metres.
-        let tree_bounds = [(18.91, 3.71), (14.06, 3.24), (14.55, 3.80)];
-        let trees: Vec<_> = scenery
-            .trees
-            .iter()
-            .map(|t| {
-                let p = t.origin();
-                let family = s
-                    .vegetation
-                    .tree(s.noise_seed as u64, p.x, p.z)
-                    .archetype
-                    .index();
-                let (height, radius) = tree_bounds[family];
-                [p.x, p.y, p.z, height * t.scale_y, radius * t.scale]
-            })
-            .collect();
-        let rocks: Vec<_> = scenery
-            .rocks
-            .iter()
-            .map(|r| {
-                let p = r.origin();
-                [p.x, p.y, p.z, r.scale, r.scale_y, r.yaw]
-            })
-            .collect();
-        let barriers: Vec<_> = builder::barriers(s).into_iter().map(|b| json!({
-            "center": [b.centre.x,b.centre.y,b.centre.z], "half": [b.half.x,b.half.y,b.half.z],
-            "along": [b.along.x,b.along.y,b.along.z],
-        })).collect();
-        let notes: Vec<_> = s.notes.iter().map(|n| json!({
-            "along": n.at, "kind": n.kind, "grade": n.grade,
-            "label": if n.grade == 0 { n.kind.to_owned() } else { format!("{} {}", n.kind, n.grade) },
-        })).collect();
-        json!({"round": self.race.round, "finish": s.finish, "road": road, "trees": trees,
-               "rocks": rocks, "notes": notes, "barriers": barriers})
-        .to_string()
+        self.reset_view();
     }
 
-    pub fn state(&self) -> String {
-        let race = &self.race;
-        let cars: Vec<Value> = race.players.iter().enumerate().map(|(seat,p)| {
-            let car = &p.car;
-            let pose = car.pose(&race.phys);
-            let wheels: Vec<_> = car.wheels.iter().map(|w| json!({
-                "center": [w.anchor.x, w.anchor.y + w.compression as f32, w.anchor.z],
-                "steer": w.steer, "spin": w.spin, "radius": w.radius,
-            })).collect();
-            json!({
-                "pos": pose.translation.to_array(), "rot": pose.rotation.to_array(),
-                "speed": car.linvel(&race.phys).length() * 3.6, "gear": car.gear, "rpm": car.rpm(),
-                "along": p.along, "time": p.time, "penalty": p.penalty, "finished": p.finished,
-                "model": GRID[seat % GRID.len()], "rival": p.rival, "ride": car.spec.ride, "wheels": wheels,
+    fn cameras(&mut self, poses: &[CarPose], order: &[usize], alpha: f32) -> Vec<Camera> {
+        order
+            .iter()
+            .map(|&i| {
+                let car = &self.race.players[i].car;
+                let (pos, heading) = self.rest[i].sample(
+                    poses[i].pos,
+                    poses[i].rot,
+                    Vec3::from_array(car.linvel(&self.race.phys).to_array()),
+                    Vec3::from_array(car.angvel(&self.race.phys).to_array()),
+                );
+                chase_camera::camera(
+                    &self.race.stage,
+                    pos,
+                    heading,
+                    angle_lerp(self.previous_yaw[i], self.yaw[i], alpha),
+                    self.far[i],
+                )
             })
-        }).collect();
-        json!({ "tick": race.frame, "round": race.round, "phase": race.phase, "clock": race.clock,
-                "finish": race.stage.finish, "cars": cars })
-        .to_string()
+            .collect()
     }
+}
+
+struct RallyGame {
+    driving: Driving,
+    assets: SceneAssets,
+    built: Option<(u32, scene::Built)>,
+    sound: Option<sound::Sound>,
+    names: Vec<String>,
+    menu: Option<(usize, app::ui::Menu)>,
+    back: bool,
+}
+
+impl Game for RallyGame {
+    fn local_players(&self) -> usize {
+        self.driving.seats
+    }
+    fn takes_joins(&self) -> bool {
+        self.driving.race.players.get(self.driving.seats).is_some_and(|p| p.rival)
+    }
+
+    fn player_joins(&mut self, name: Option<&str>, _color: Option<[f32; 3]>) -> bool {
+        if !self.takes_joins() {
+            return false;
+        }
+        // The solo rival already has a body, render pose and audio voice.
+        let driving = &mut self.driving;
+        let player = &mut driving.race.players[driving.seats];
+        player.rival = false;
+        player.name = name.unwrap_or("Player 2").to_owned();
+        driving.seats += 1;
+        driving.race.settings.bots = driving.seats;
+        driving.race.settings.rivals -= 1;
+        true
+    }
+
+    fn split(&self) -> SplitLayout {
+        SplitLayout::SideBySide
+    }
+    fn mouse_capture(&self) -> Option<bool> {
+        Some(false)
+    }
+    fn players_named(&mut self, players: &[(String, Option<[f32; 3]>)]) {
+        self.names = players.iter().map(|p| p.0.clone()).collect();
+    }
+    fn tick(&mut self, controls: &[Controls]) {
+        if let Some((seat, menu)) = &mut self.menu {
+            let input = controls.get(*seat).copied().unwrap_or_default();
+            match menu.update(
+                &input,
+                if app::host_takes_back() { 3 } else { 2 },
+                1,
+                1.0 / HZ,
+            ) {
+                app::ui::MenuEvent::Select(i) => {
+                    if i == 1 {
+                        self.driving.next_stage();
+                    }
+                    if i == 2 {
+                        self.back = true;
+                    }
+                    self.menu = None;
+                }
+                app::ui::MenuEvent::Back => self.menu = None,
+                _ => (),
+            }
+        } else if let Some(seat) = controls.iter().position(|c| c.pressed.has(Buttons::START)) {
+            self.menu = Some((seat, Default::default()));
+        } else {
+            self.driving.tick(controls);
+        }
+    }
+    fn escape(&mut self) -> bool {
+        self.menu = if self.menu.is_some() {
+            None
+        } else {
+            Some((0, Default::default()))
+        };
+        true
+    }
+    fn take_back(&mut self) -> bool {
+        std::mem::take(&mut self.back)
+    }
+    fn gpu_reset(&mut self) {
+        self.built = None;
+    }
+    fn state(&self) -> Option<String> {
+        let race = &self.driving.race;
+        let cars: Vec<_> = race.players.iter().enumerate().map(|(i,p)| json!({
+            "pos": p.car.pose(&race.phys).translation.to_array(), "speed": p.car.linvel(&race.phys).length() * 3.6,
+            "steer":p.car.steer_input, "gear":p.car.gear, "along":p.along,"model":GRID[i%GRID.len()],"rival":p.rival,
+            "finished":p.finished,"penalty":p.penalty
+        })).collect();
+        Some(json!({"game":"sideways","tick":race.frame,"phase":race.phase,"clock":race.clock,"round":race.round,
+            "seats":self.driving.seats,"finish":race.stage.finish,"paused":self.menu.is_some(),"cars":cars}).to_string())
+    }
+    fn draw(&mut self, frame: &mut Frame) -> Result<Draw, String> {
+        let d = &mut self.driving;
+        let alpha = if self.menu.is_some() {
+            1.0
+        } else {
+            frame.alpha.clamp(0.0, 1.0)
+        };
+        let poses: Vec<_> = d
+            .previous
+            .iter()
+            .zip(&d.current)
+            .map(|(a, b)| blend(a, b, alpha))
+            .collect();
+        let couch: Vec<_> = (0..d.seats).map(app::seat_couch).collect();
+        let order = app::couch_order(&couch);
+        let cameras = d.cameras(&poses, &order, alpha);
+        let light = Lighting {
+            time: (d.race.frame.saturating_sub(1) as f64 + f64::from(alpha)) as f32 / HZ,
+            taa: 1.0,
+            ..Default::default()
+        };
+        let stage_changed = self.built.as_ref().is_none_or(|(r, _)| *r != d.race.round);
+        if stage_changed {
+            self.built = Some((d.race.round, scene::build(&d.race, &self.assets, &poses)?));
+        }
+        let (_, built) = self
+            .built
+            .as_mut()
+            .expect("the current stage has been built");
+        if stage_changed || frame.renderer().is_none() {
+            frame.set_scene(&built.scene, &light);
+        }
+        let gpu = frame.gpu;
+        let renderer = frame.renderer_mut().expect("uploaded scene has a renderer");
+        built.update_cars(&poses, renderer, gpu)?;
+        renderer.set_exhaust(gpu, &d.exhaust.sprites())?;
+        d.wheels.upload(gpu, renderer, f64::from(alpha))?;
+        let rects: Vec<_> = frame
+            .rects(order.len())
+            .iter()
+            .map(|r| r.map(|v| v as u32))
+            .collect();
+        let mut hud = hud::build(&d.race, &order, &rects, &self.names, false, frame.size);
+        if let Some((seat, menu)) = &self.menu {
+            let devices: Vec<_> = (0..d.seats).map(app::seat_device).collect();
+            controls::menu(&mut hud, *seat, menu.focus, &devices, app::host_takes_back());
+        } else if d.race.phase == "countdown" {
+            for (&seat, &rect) in order.iter().zip(&rects) {
+                let device = app::seat_device(seat);
+                let can_join = controls::can_join(d.seats, device);
+                controls::grid_hint(&mut hud, rect, seat, device, can_join);
+            }
+        }
+        if let Some(sound) = &mut self.sound {
+            sound.update(&d.race, &cameras, frame.dt, self.menu.is_some());
+        }
+        Ok(Draw {
+            cameras,
+            light,
+            hud,
+        })
+    }
+}
+
+/// Load in the same shell and GPU device as the room or another built-in game.
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
+pub async fn load(players: usize, seed: u64) -> Result<(app::Config, Box<dyn Game>), String> {
+    render::clear_game_hooks();
+    let assets = SceneAssets::load().await?;
+    app::web::progress(Some(0.8), "Building the rally stage");
+    app::web::yield_to_browser().await;
+    let driving = Driving::new(players.clamp(1, 4), seed)?;
+    let sound = match sound::Sound::new(&driving.race) {
+        Ok(sound) => Some(sound),
+        Err(error) => {
+            app::web::log(&format!("Sideways audio: {error}"));
+            None
+        }
+    };
+    let game = RallyGame {
+        driving,
+        assets,
+        built: None,
+        sound,
+        names: Vec::new(),
+        menu: None,
+        back: false,
+    };
+    let config = app::Config {
+        title: "Sideways".into(),
+        tick_hz: HZ,
+        keyboard: true,
+        pointer: false,
+        ..Default::default()
+    };
+    Ok((config, Box::new(game)))
 }
 
 #[cfg(test)]
@@ -157,15 +429,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn two_browser_seats_follow_the_native_race_tick_for_tick() {
-        let seed = 73;
-        let mut browser = Rally::new(seed, 2).unwrap();
+    fn shell_input_matches_native_race_on_both_seats() {
+        let mut driving = Driving::new(2, 73).unwrap();
         let mut native = Race::new(
-            u64::from(seed),
-            browser.race.settings.clone(),
+            73,
+            driving.race.settings.clone(),
             Cars::parse(DEFAULT_CARS).unwrap(),
         );
-        let inputs = [
+        let shell = [
+            Controls {
+                triggers: [0.0, 1.0],
+                ..Default::default()
+            },
+            Controls {
+                triggers: [0.12, 0.0],
+                ..Default::default()
+            },
+        ];
+        let native_inputs = [
             Some(Control {
                 throttle: 1.0,
                 ..Control::default()
@@ -175,25 +456,42 @@ mod tests {
                 ..Control::default()
             }),
         ];
-        browser.input(0, 1.0, 0.0, 0.0, 0.0, false);
-        browser.input(1, 0.0, 0.12, 0.0, 0.0, false);
         let mut times = Timings::default();
         for tick in 1..=720 {
-            browser.step();
-            native.step_with_inputs(&mut times, &inputs);
+            driving.tick(&shell);
+            native.step_with_inputs(&mut times, &native_inputs);
             if tick % 120 == 0 {
-                assert_eq!(kern::digest_of(&browser.race), kern::digest_of(&native));
+                assert_eq!(kern::digest_of(&driving.race), kern::digest_of(&native));
             }
         }
-        let frame: Value = serde_json::from_str(&browser.state()).unwrap();
-        assert_eq!(frame["cars"][0]["model"], "asti");
-        assert_eq!(frame["cars"][1]["model"], "mv6");
-        assert!(frame["cars"][0]["speed"].as_f64().unwrap() > 15.0);
-        assert!(frame["cars"][1]["speed"].as_f64().unwrap() < 2.0);
-        assert_eq!(frame["cars"][0]["wheels"].as_array().unwrap().len(), 4);
-        let stage: Value = serde_json::from_str(&browser.stage()).unwrap();
-        assert!(!stage["trees"].as_array().unwrap().is_empty());
-        assert!(!stage["road"].as_array().unwrap().is_empty());
-        assert_eq!(stage["finish"], frame["finish"]);
+        let speed = |index: usize| {
+            driving.race.players[index]
+                .car
+                .linvel(&driving.race.phys)
+                .length()
+                * 3.6
+        };
+        assert!(speed(0) > 15.0 && speed(1) < 2.0);
+        let a = &driving.previous[0];
+        let b = &driving.current[0];
+        let between = blend(a, b, 0.5);
+        assert!(
+            a.pos.distance(b.pos) > 0.01 && between.pos.distance(a.pos.lerp(b.pos, 0.5)) < 1e-4
+        );
+        assert!((angle_lerp(6.25, 0.05, 0.5) - std::f32::consts::TAU).abs() < 0.02);
+    }
+
+    #[test]
+    fn pedals_and_steering_are_independent() {
+        let input = Controls {
+            mv: [0.4, 0.9],
+            triggers: [0.2, 0.7],
+            ..Default::default()
+        };
+        let analog = driver(input, Some(false));
+        assert!((analog.steer - 0.4).abs() < 0.01 && (analog.throttle - 0.7).abs() < 0.01);
+        assert!((analog.brake - 0.2).abs() < 0.01);
+        let keys = driver(input, Some(true));
+        assert_eq!((keys.steer, keys.throttle), (1.0, 1.0));
     }
 }

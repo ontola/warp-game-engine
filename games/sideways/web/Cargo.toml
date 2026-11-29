@@ -3,16 +3,20 @@ name = "sideways-web"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
-description = "Browser bindings for the Sideways rally simulation"
-
-[lib]
-crate-type = ["cdylib", "rlib"]
+description = "Sideways rally game inside the Warp Game Room"
 
 [dependencies]
+app = { path = "../../../engine/crates/app" }
+audio = { path = "../../../engine/crates/audio" }
+render = { path = "../../../engine/crates/render" }
+vfs = { path = "../../../engine/crates/vfs" }
+script = { path = "../../../engine/crates/script" }
+gdcompat.workspace = true
 kern.workspace = true
 sideways.workspace = true
+serde.workspace = true
 serde_json.workspace = true
-wasm-bindgen = "0.2"
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-script = { path = "../../../engine/crates/script" }
+toml.workspace = true
+glam = "0.31"
+gltf = { version = "1.4", default-features = false, features = ["utils", "names", "KHR_texture_transform", "allow_empty_texture", "extensions"] }
+image = { version = "0.25", default-features = false, features = ["webp", "png", "jpeg"] }

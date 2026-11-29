@@ -45,8 +45,7 @@ Release checks (`play-release.py`, each a line in `release.json`):
 | `version` | version.json and index.html name this commit |
 | `engine` | the wasm, its JavaScript, the baked room light, web-catalog.js and game-worker.js are there |
 | `shelf` | games/library.json has every default game (WARP_GAMES and RUST_GAMES in build-web.py) |
-| `sideways-web` | The default shelf points to the packaged Sideways page and its WASM and JavaScript are present. |
-| `browser:sideways` | Chromium drives the stand-alone rally with the keyboard, drives each of two cars through the Game Room iframe bridge and checks both pictures, pause, resume and exit. |
+| `sideways-web` | Sideways is registered as a built-in Rust game in the Game Room. |
 | `files:<game>` | each Luau game ships exactly its tracked folder at this commit, byte for byte (an overlaid or left-out file fails) |
 | `wta-apache` | Warp Theft Auto has the two-seat Apache: the eight files of `assets/apache`, each glTF's buffers, the gunner optic (`apache_hud`), the airframe and seat mounts in `vehicles`, pilot and gunner seats in `instruments` |
 | `browser:room`, `browser:<game>` | `play-smoke.cjs`: Chromium with WebGPU (SwiftShader, in a virtual X display) boots the Game Room, then plays every game on the shelf and goes back, failing on a panic, GPU error, console or page error, failed request, the crash notice, no first frame, or a blank picture. Screenshots in the run's `play-smoke` artifact |

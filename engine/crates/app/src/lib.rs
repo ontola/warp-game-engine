@@ -146,6 +146,10 @@ impl<'a> Frame<'a> {
 
 /// How often a hidden (warm) game draws a scene; see [`Game::hidden_frame_due`].
 const HIDDEN_DRAW_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+/// A shown window whose surface is occluded (another app's fullscreen window
+/// on top, a closed lid) gets no frame and no vsync to wait on: without this
+/// cap the loop spun at ~1000 fps behind the game being played.
+const OCCLUDED_FRAME: std::time::Duration = std::time::Duration::from_micros(16_667);
 
 pub trait Game {
     /// Local players whose controls the shell gathers.
@@ -889,6 +893,8 @@ struct Shell<'g> {
     zero_size: bool,
     /// When a lost device was last rebuilt or tried.
     rebuilt: Option<Instant>,
+    /// The last frame found the surface occluded; see [`OCCLUDED_FRAME`].
+    occluded: bool,
 }
 
 /// Without a game's own cap, adaptive quality scales down from at most this
@@ -911,7 +917,7 @@ pub fn run(cfg: Config, game: &mut dyn Game) -> Result<(), String> {
     println!("{}: {} local players, {} gamepads", cfg.title, game.local_players(), devices.pad_count());
     let stats=stats::Stats::from_env();
     let dev_mode=debug.open() || stats.open() || game.editor_windows_open();
-    let mut shell = Shell { stats, dev_mode, dev_bar:Default::default(), bar_press:false, devices, cfg, game, live: None, window: None, screen: Screen::Normal, manners: manners::Manners::new(), focused: true, acc: 0.0, last: Instant::now(), last_frame_end: Instant::now(), hidden_drawn: None, mouse_events: 0, mouse_delta: [0.0; 2], mouse_peak: 0.0, cursor_events: 0, windows: Default::default(), cursor_position:None, pointer_owner:None, pressed_mouse_buttons:0, hidden_layout:None, started: Instant::now(), frames: 0, screenshot: false, crop_requested: false, crop: None, picker: None, feedback_writer: None, shift_down: false, toast: None, fps: 0.0, rate: FrameRate::new(), debug, quality, screen_refresh_hz: None, last_scene: Instant::now(), probe: None, probed: None, emulator: Default::default(), scene_frames: 0, loop_frames: 0, stats_at: Instant::now(), error: None, modifiers: ModifiersState::empty(), composing: false, ime: false, zero_size: false, rebuilt: None };
+    let mut shell = Shell { stats, dev_mode, dev_bar:Default::default(), bar_press:false, devices, cfg, game, live: None, window: None, screen: Screen::Normal, manners: manners::Manners::new(), focused: true, acc: 0.0, last: Instant::now(), last_frame_end: Instant::now(), hidden_drawn: None, mouse_events: 0, mouse_delta: [0.0; 2], mouse_peak: 0.0, cursor_events: 0, windows: Default::default(), cursor_position:None, pointer_owner:None, pressed_mouse_buttons:0, hidden_layout:None, started: Instant::now(), frames: 0, screenshot: false, crop_requested: false, crop: None, picker: None, feedback_writer: None, shift_down: false, toast: None, fps: 0.0, rate: FrameRate::new(), debug, quality, screen_refresh_hz: None, last_scene: Instant::now(), probe: None, probed: None, emulator: Default::default(), scene_frames: 0, loop_frames: 0, stats_at: Instant::now(), error: None, modifiers: ModifiersState::empty(), composing: false, ime: false, zero_size: false, rebuilt: None, occluded: false };
     let events = EventLoop::new().map_err(|e| e.to_string())?;
     events.run_app(&mut shell).map_err(|e| e.to_string())?;
     shell.error.map_or(Ok(()), Err)
@@ -951,8 +957,13 @@ impl Shell<'_> {
             event_loop.exit();
             return;
         }
-        if self.picker.is_none() && let Some(w) = &self.window { w.request_redraw(); }
+        if self.picker.is_none() && !self.throttled() && let Some(w) = &self.window { w.request_redraw(); }
     }
+
+    /// Shown but occluded: frames wait for [`OCCLUDED_FRAME`] in
+    /// `about_to_wait` instead of following each other at once. Offscreen
+    /// (warming, hidden) windows keep their own pacing, so loading stays fast.
+    fn throttled(&self) -> bool { self.occluded && !self.manners.offscreen() }
 
     fn frame(&mut self) -> Result<(), String> {
         let frame_started = Instant::now();
@@ -1340,9 +1351,13 @@ impl Shell<'_> {
                 live.gpu.queue.present(tex);
                 if scene { self.emulator.scene(&live.gpu, self.debug.last_gpu_ms.take()); }
                 if let Some(w) = &self.window { self.manners.presented(w, size); }
+                self.occluded = false;
             }
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => live.surface.configure(&live.gpu.device, &live.config),
-            wgpu::CurrentSurfaceTexture::Occluded => if let Some(w) = &self.window { self.manners.occluded(w); },
+            wgpu::CurrentSurfaceTexture::Occluded => {
+                if let Some(w) = &self.window { self.manners.occluded(w); }
+                self.occluded = true;
+            }
             _ => {}
         }
         if frame_log::enabled() {
@@ -1890,6 +1905,13 @@ impl ApplicationHandler for Shell<'_> {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if self.picker.is_some() {event_loop.set_control_flow(ControlFlow::Wait);return;}
+        if self.throttled() && !event_loop.exiting() {
+            let next = self.last_frame_end + OCCLUDED_FRAME;
+            if Instant::now() < next { event_loop.set_control_flow(ControlFlow::WaitUntil(next)); return; }
+            event_loop.set_control_flow(ControlFlow::Poll);
+            if let Some(w) = &self.window { w.request_redraw(); }
+            return;
+        }
         event_loop.set_control_flow(ControlFlow::Poll);
         // Invisible and minimised windows may get no redraw events (Win32),
         // yet a warm or paused game must keep answering its host, and a new

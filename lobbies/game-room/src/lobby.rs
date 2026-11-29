@@ -104,10 +104,14 @@ impl Lobby {
         }
         let walkers: Vec<String> = self.controllers.values().cloned().collect();
         self.phones = self.host.party["phones"].as_array().map(|a| a.iter().map(s).collect()).unwrap_or_default();
+        // People on another couch in this online room (the browser host's
+        // `remote`): they stand in the room, awake, and never time out here;
+        // their own couch has their controllers.
+        let remote: Vec<String> = self.host.party["remote"].as_array().map(|a| a.iter().map(s).collect()).unwrap_or_default();
         // A character whose controller went keeps standing, asleep and marked,
         // until it comes back or the player is taken out. A phone player sits.
         self.bench = self.profiles.iter().map(|p| p.id.clone())
-            .filter(|id| !walkers.contains(id) && (self.phones.contains(id) || self.world.player(id).is_none())).collect();
+            .filter(|id| !walkers.contains(id) && !remote.contains(id) && (self.phones.contains(id) || self.world.player(id).is_none())).collect();
         let ids: Vec<String> = self.world.players.iter().map(|p| p.id.clone()).collect();
         for id in ids {
             if self.profile(&id).is_none() || self.bench.contains(&id) {
@@ -116,13 +120,13 @@ impl Lobby {
             }
         }
         for p in self.profiles.clone() {
-            if walkers.contains(&p.id) || self.phones.contains(&p.id) { self.lost_since.remove(&p.id); }
+            if walkers.contains(&p.id) || self.phones.contains(&p.id) || remote.contains(&p.id) { self.lost_since.remove(&p.id); }
             else { self.lost_since.entry(p.id.clone()).or_insert(self.time); }
         }
         let known: Vec<String> = self.profiles.iter().map(|p| p.id.clone()).collect();
         self.lost_since.retain(|id, _| known.contains(id));
         for (i, id) in known.iter().enumerate() {
-            if walkers.contains(id) { self.world.ensure_player(id, *slots.get(id).unwrap_or(&i)); }
+            if walkers.contains(id) || remote.contains(id) { self.world.ensure_player(id, *slots.get(id).unwrap_or(&i)); }
         }
         self.update_sleep();
         let shelf = self.host.shelf_games().len();
@@ -392,8 +396,15 @@ impl Lobby {
 
     /// Throw the online switch: Public lets strangers find the room, Friends
     /// only keeps it to people with the code or QR.
-    pub(crate) fn set_public(&mut self, public: bool) {
+    pub fn set_public(&mut self, public: bool) {
         if self.host.public == public { return; }
+        // Strangers only after a one-time yes (Joep, 29 November 2026): the
+        // host page asks (16+, no young children talking) and then calls
+        // this again with `public_confirmed` set.
+        if public && !self.host.public_confirmed {
+            self.command(json!({"type": "confirm_public"}));
+            return;
+        }
         self.host.public = public;
         self.screens_dirty = true;
         self.command(json!({"type": "set_public", "public": public}));
@@ -930,8 +941,8 @@ impl Lobby {
             // No controller: the keyboard's join key, as a keycap. Enter
             // until someone plays on it, then G for a second player there.
             crate::live::JoinWith::Key(key) => {
-                let join = join_hint || key == "G" || self.key_activity > 0.0;
-                let label = if key == "G" { "Join player 2" } else { "Join" };
+                let join = join_hint || key == "JOIN2" || self.key_activity > 0.0;
+                let label = if key == "JOIN2" { "Join player 2" } else { "Join" };
                 self.set_prompt("join", &[(key, label, true)], true, join);
             }
             crate::live::JoinWith::Nobody => self.set_prompt("join", &[("A", "Join", true)], true, false),

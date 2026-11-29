@@ -10,7 +10,10 @@ pub(crate) type Loaded = Result<(Config, Box<dyn Game>), String>;
 
 /// Whether `folder` is one of these (not a Luau game).
 #[allow(dead_code)]
-pub(crate) fn is_builtin(folder: &str) -> bool { matches!(folder, "spellstorm" | "spaceracer" | "growing-guns") }
+pub(crate) fn is_builtin(folder: &str) -> bool {
+    matches!(folder, "spellstorm" | "spaceracer" | "growing-guns")
+        || (cfg!(target_arch = "wasm32") && folder == "sideways")
+}
 
 /// Load built-in game `folder` for `players`, or None: not one of these
 /// (a Luau game). The render hooks (game surface, glow, mask) are global;
@@ -22,6 +25,8 @@ pub(crate) async fn load(folder: &str, players: usize) -> Option<Loaded> {
         "spellstorm" => Some(spellstorm_app::web::load(players, seed).await),
         "spaceracer" => Some(spaceracer_app::web::load(players, seed).await),
         // Only in the page (a wasm32 dependency); not in the Android host.
+        #[cfg(target_arch = "wasm32")]
+        "sideways" => Some(sideways_web::load(players, seed).await),
         #[cfg(target_arch = "wasm32")]
         "growing-guns" => Some(growing_guns_app::web::load(players, seed).await),
         _ => {

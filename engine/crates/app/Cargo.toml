@@ -35,6 +35,10 @@ gilrs = { version = "0.11", default-features = false, features = ["xinput"] }
 [target.'cfg(all(not(windows), not(target_os = "android"), not(target_arch = "wasm32")))'.dependencies]
 gilrs = "0.11"
 
+# Is this app the active one (manners.rs: fullscreen refit on activation).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { version = "0.30", features = ["android-native-activity"] }
 # The Android shell (src/android.rs): the activity, its window and input,

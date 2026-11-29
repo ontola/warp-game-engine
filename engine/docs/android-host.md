@@ -18,7 +18,15 @@ It is the browser host itself ([browser.md](browser.md),
   `resume`, `on_exit`, `on_devices`, `fetch`, `request`, `spawn`, `log`,
   `progress`, `stored`), so the host's code is shared line for line. The
   page's HTML hints (join with A, Back to the room, the empty room) are a
-  line over the picture there (`app::android::banner`).
+  line over the picture there (`app::android::banner`). The page's
+  controller card (index.html `.pad-card`) is `app::android::notice`: on the
+  loading screen it says "Grab a controller", "Press A to join" once Android
+  lists a controller (InputDevice sources gamepad/joystick, checked once a
+  second) and how many players are ready after A (they join as the room
+  opens, `take_early_pad`, as `window.splitscreenEarlyPads`); the empty room
+  says the same. A phone has no keyboard to offer, so the other way in is a
+  phone and the QR code; a tap on the screen nods the card or says the
+  screen is the TV.
 - `warp::web` (Luau games from fetched folders), the vfs (files handed over
   first, then the filesystem) and the built-in Rust games' `web::load`
   (Spellstorm, Space Racer) compile for Android too.

@@ -10,19 +10,35 @@ names are retained for script compatibility.
 
 ## Play in a browser
 
-From the repository root, run `python3 engine/tools/build-web.py --sideways --serve` and open
-<http://localhost:8790/>. A static host can serve the contents of `build/sideways-web/`.
-Sideways also ships on the default Game Room shelf built with `--warp`. The standalone
-page lets you choose one to four drivers. WASD or the arrow keys drive, Space applies
-the handbrake and R puts a stranded car back on the road. A standard gamepad uses
-the left stick, RT and LT, A for the handbrake and X for recovery. With two drivers
-and one gamepad, the keyboard controls the first car and the pad controls the second.
-Touch controls are available for the first driver. A solo stage includes an AI rival.
+Select Sideways on the Splitscreen Club Game Room shelf, or open the Game Room
+with `?game=sideways`. The room assigns the seats. Each local driver gets a chase
+camera in the shared Warp WebGPU canvas. The browser uses the Rust rally
+simulation, tyre effects, engine sounds, rally HUD and original car models.
+The browser preset uses one-kilometre stages, textured trees and a bounded
+number of grass tufts. A solo driver shares the stage with an AI rival.
 
-The web client runs the Sideways Rust simulation and a WebGL 2 renderer. The stage,
-vehicle handling, collisions and stage timing come from the same code as the Windows
-game. The renderer uses the rally car models, terrain textures and instanced forest
-impostors. Each local driver gets a chase camera. See the [browser build guide](../../engine/docs/browser.md#sideways).
+To race on one keyboard, press Enter to join the Game Room and G to add the
+second driver. On a solo game link, pressing G lets the second driver take
+over the AI car on the current stage. Each half drives its own chase view.
+
+| Action | Left view | Right view |
+| --- | --- | --- |
+| Accelerate / brake | W / S | Up / Down |
+| Steer | A / D | Left / Right |
+| Handbrake | Space | Right Shift |
+| Recover to the road | Q | Period |
+| Change camera | E | Apostrophe |
+| Start menu | 1 | Enter |
+
+The controls appear on the starting grid and in the Start menu. Solo keyboard
+drivers use WASD or arrows, Space for the handbrake and R for recovery.
+On a controller use the left stick, RT/LT, A and X. Escape also opens the
+rally menu in the main browser canvas.
+
+For a local browser playtest run `python3 engine/tools/build-web.py --sideways --serve`
+from the repository root and open <http://localhost:8790/?game=sideways>.
+The focused Game Room build is written to `build/sideways-web/`. The standard
+`--warp` build includes Sideways on the full shelf. [Browser build guide](../../engine/docs/browser.md#sideways).
 
 ## Native playtest
 
@@ -30,11 +46,15 @@ Run from the repository root:
 
 ```powershell
 cargo run --release -p cli -- play --views 1 --size 3840x2160
+cargo run --release -p cli -- play --shared-keyboard
 games/sideways/tools/play-dev-windows.ps1 -Views 4 -Size 3840x2160 -Restart
 games/sideways/tools/play-dev-windows.ps1 -Restart
 games/sideways/tools/play-dev-windows.ps1 -BuildOnly
 cargo run --release -p cli -- sim --ticks 45000 --seed 1 --km 2
 ```
+
+For standalone play, `--shared-keyboard` starts with two views. In a race
+already opened with two or more views, press G to share the keyboard.
 
 The launcher builds while an owned playtest runs, then restarts it after a
 successful build. Logs and executable manifests live in this game's

@@ -173,8 +173,8 @@ pub fn load_with_fullness(
     validate_fullness(fullness)?;
     let variant = ["a", "b", "c"][archetype.index()];
     let path = root.join(format!("assets/meshes/fir_{variant}_near.kmesh"));
-    let mut surfaces =
-        read_kmesh(&std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?)?;
+    let bytes = render::files::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut surfaces = read_kmesh(&bytes)?;
     // Freeze the existing tree-wide warp before enlarging any leaf geometry.
     // Otherwise a taller expanded frond would indirectly retaper all wood,
     // moving the trunk/branches and invalidating the fixed-anchor promise.
@@ -205,6 +205,23 @@ pub fn load_with_fullness(
         }
     }
     Ok(surfaces)
+}
+
+/// Both scene hosts use the same crown material assignment and coverage-preserving cluster hierarchy.
+pub fn cluster(surfaces: &Surfaces, trunk_a: u32, trunk_b: u32, bark: u32, crown: u32) -> render::cluster::ClusterMesh {
+    use render::cluster::{ClusterMesh, Part, SimplificationPolicy};
+    let parts: Vec<_> = surfaces.iter().map(|(name, vertices, indices)| {
+        let material = if name.contains("trunk_b") { trunk_b }
+            else if name.contains("trunk") { trunk_a }
+            else if name.contains("bark") { bark }
+            else { crown };
+        Part { vertices, indices, material }
+    }).collect();
+    ClusterMesh::build_with_policy(&parts, |part| if part.material == crown {
+        SimplificationPolicy::AlphaCards
+    } else {
+        SimplificationPolicy::TexturedGeometry
+    })
 }
 
 fn cylinder_uvs(vertices: &mut Vec<Vertex>, indices: &mut [u32]) {

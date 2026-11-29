@@ -60,6 +60,12 @@ pub(crate) mod page {
         /// whether the room has seen them.
         pub(crate) links: Value,
         pub(crate) links_dirty: bool,
+        /// People on the other couches of this online room (online.rs),
+        /// shown in the room after this page's own players.
+        pub(crate) others: Vec<Value>,
+        /// Where this page starts in the demo faces and skins: random, so two
+        /// browsers (two couches in one online room) don't share a face.
+        look_offset: usize,
         /// Each player's look before a phone profile replaced it.
         pub(crate) own_looks: Vec<Value>,
         /// The room, while a game has the screen.
@@ -108,6 +114,9 @@ pub(crate) mod page {
         /// The keyboard (or keyboard half) that last pressed a key: the one
         /// a new pad takes over when two share the keyboard.
         last_keys: Option<Device>,
+        /// G was pressed on the loading page too: once the keyboard player
+        /// is seated, a second one joins on the keyboard ([`share_keyboard`]).
+        early_share: bool,
         /// A chord to run when the room ticks.
         chord: Option<Chord>,
         /// Games started, oldest first (Back + LB plays the last again).
@@ -240,11 +249,32 @@ pub(crate) mod page {
             let _ = js_sys::Reflect::set(&window, &"splitscreenEarlyPads".into(), &rest);
             return true;
         }
+        // The Android shell's loading screen keeps its own list.
+        #[cfg(target_os = "android")]
+        return app::web::take_early_pad(index);
         #[allow(unreachable_code)]
         { let _ = index; false }
     }
 
+    /// Players who joined on the keyboard on the loading page (index.html
+    /// `window.splitscreenEarlyKeyboard`: 1 after Enter, 2 after Enter
+    /// then G); taken off once read.
+    fn early_keyboard() -> u32 {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let Some(window) = web_sys::window() else { return 0 };
+            let n = js_sys::Reflect::get(&window, &"splitscreenEarlyKeyboard".into()).ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as u32;
+            if n > 0 { let _ = js_sys::Reflect::set(&window, &"splitscreenEarlyKeyboard".into(), &0.into()); }
+            return n;
+        }
+        #[allow(unreachable_code)]
+        0
+    }
+
     fn devices(h: &mut Host, devices: &[(Device, Controls)]) -> Option<Vec<Vec<Device>>> {
+        // Enter then G on the loading page: the second keyboard player
+        // joins once the first is seated.
+        if h.early_share && h.bound.contains(&Some(Device::Keyboard)) { h.early_share = false; share_keyboard(h); }
         for (dev, c) in devices {
             // Any key on the keyboard: the keyboard on the room's table hops.
             // (WASD and the arrows move: they count as keys too.)
@@ -256,12 +286,17 @@ pub(crate) mod page {
                 // it: it takes nobody more, like a joined controller.
                 if !app::keyboard_split() { h.key = Some(c.pressed.0 | ((c.mv[0] > 0.0) as u32) << 30 | ((c.mv[1] > 0.0) as u32) << 31); }
             }
-            // G while one player has the whole keyboard: a second one joins
+            // Comma (player 2's A) while one player has the whole keyboard: a second one joins
             // on it, and the keyboard splits in two halves.
-            if *dev == Device::Keyboard && c.pressed.has(Buttons::KEYBOARD_JOIN) && h.bound.contains(&Some(Device::Keyboard)) { share_keyboard(h); continue; }
-            // A solo game link already reserved one player. Their first movement,
-            // action or captured mouse look can claim that seat in this tick.
             let solo_seat = h.on_screen.is_some() && h.bound.as_slice() == [None] && !h.phone[0];
+            if *dev == Device::Keyboard && c.pressed.has(Buttons::KEYBOARD_JOIN) {
+                // On a fresh solo link, comma can claim the reserved seat and join
+                // the other half in one press when the game supports sharing.
+                if solo_seat && h.on_screen.as_ref().is_some_and(|g| shared_keyboard(&h.party, g) >= 2) {
+                    seat_device(h, Device::Keyboard);
+                }
+                if h.bound.contains(&Some(Device::Keyboard)) { share_keyboard(h); continue; }
+            }
             if *dev == Device::Keyboard && key_action {
                 if !solo_seat && !c.pressed.has(Buttons::START) && !h.bound.contains(&Some(Device::Keyboard)) {
                     if h.on_screen.is_some() { join_hint(true, None) } else { key_hint() }
@@ -275,7 +310,9 @@ pub(crate) mod page {
             let released = *dev == Device::Keyboard && h.kb_enter && !enter;
             if *dev == Device::Keyboard { h.kb_enter = enter && !h.bound.contains(&Some(Device::Keyboard)); }
             let active = match dev {
-                Device::Keyboard => released || (solo_seat && !enter && (key_action || c.look != [0.0; 2])),
+                // Enter on the loading page joins as soon as the room is up.
+                Device::Keyboard => released || (solo_seat && !enter && (key_action || c.look != [0.0; 2]))
+                    || { let n = early_keyboard(); h.early_share |= n >= 2; n >= 1 && !h.bound.contains(&Some(Device::Keyboard)) },
                 // As at home: A joins; anything else only jiggles the pads on the table.
                 // A pad that pressed A on the loading page joins as soon as it shows up.
                 Device::Pad(i) => c.pressed.has(Buttons::SOUTH) || (!h.seen.contains(dev) && early_pad(*i)),
@@ -394,7 +431,7 @@ pub(crate) mod page {
         if app::keyboard_split() { return; }
         let Some(first) = h.bound.iter().position(|b| *b == Some(Device::Keyboard)) else { return };
         if let Some(game) = h.on_screen.clone() && shared_keyboard(&h.party, &game) < 2 {
-            return show_hint("G", &format!("{} takes one player per keyboard", title(&h.party, &game)), "A second player joins with a controller, or on the keyboard in the room");
+            return show_hint(",", &format!("{} takes one player per keyboard", title(&h.party, &game)), "A second player joins with a controller, or on the keyboard in the room");
         }
         h.bound[first] = Some(Device::KeyHalf(1));
         if !seat_device(h, Device::KeyHalf(0)) { h.bound[first] = Some(Device::Keyboard); return; }
@@ -474,7 +511,8 @@ pub(crate) mod page {
 
     /// Holding Back in the room shows, after 0.16 s, what Back plus a
     /// button does (the room draws the party's `back_menu` over the
-    /// player): RB the next game, LB the previous one, B twice leaves.
+    /// player): RB the next game, LB the previous one, X mutes voice chat
+    /// (with other couches online, voice.js), B twice leaves.
     /// Back tapped does nothing here. In a game Back goes to the room when
     /// it is let go without a chord; Back + RB / LB there go straight on to
     /// the next / previous game ([`app::back_chord`]).
@@ -492,6 +530,7 @@ pub(crate) mod page {
             if c.pressed.has(Buttons::RIGHT_SHOULDER) { h.chord = Some(Chord::Next); h.backs[k].1 = now; }
             if c.pressed.has(Buttons::LEFT_SHOULDER) && !h.played.is_empty() { h.chord = Some(Chord::Previous); h.backs[k].1 = now; }
             if c.pressed.has(Buttons::NORTH) { h.chord = Some(Chord::ReportBug); h.backs[k].1 = now; }
+            if c.pressed.has(Buttons::WEST) && app::web::voice_active() { app::web::toggle_voice(); h.backs[k].1 = now; }
             if c.pressed.has(Buttons::EAST) {
                 if h.backs[k].2 { h.backs.remove(k); leave_party(h, &id); h.party["back_menu"] = Value::Null; h.dirty = true; return; }
                 h.backs[k].2 = true;
@@ -500,6 +539,9 @@ pub(crate) mod page {
             let mut chords = vec![json!({"button": "rb", "action": "next", "label": "Play the next game"})];
             if !h.played.is_empty() { chords.push(json!({"button": "lb", "action": "previous", "label": "Play the previous game"})); }
             chords.push(json!({"button": "y", "action": "report_bug", "label": "Report a bug"}));
+            if app::web::voice_active() {
+                chords.push(json!({"button": "x", "action": "voice", "label": if app::web::voice_muted() { "Unmute voice chat" } else { "Mute voice chat" }}));
+            }
             chords.push(json!({"button": "b", "action": "leave", "label": "Leave the party"}));
             menu = json!({"player": id, "controller": format!("web:{dev}"), "confirm_leave": h.backs[k].2, "chords": chords});
         }
@@ -539,8 +581,8 @@ pub(crate) mod page {
         look["id"] = json!(id);
         look["name"] = json!(format!("Player {}", i + 1));
         look["color"] = json!(PLAYER_COLORS[i % PLAYER_COLORS.len()]);
-        look["skin_color"] = json!(SKINS[i % SKINS.len()]);
-        look["avatar"] = json!(game_room::face::demo(i));
+        look["skin_color"] = json!(SKINS[(i + h.look_offset) % SKINS.len()]);
+        look["avatar"] = json!(game_room::face::demo(i + h.look_offset));
         look["couch"] = json!(i);
         h.own_looks.push(look.clone());
         if let Some(list) = h.party["players"].as_array_mut() { list.push(look); }
@@ -589,12 +631,7 @@ pub(crate) mod page {
         thread_local! { static SHOWN: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) }; }
         if SHOWN.with(|s| s.replace(Some(empty))) == Some(empty) { return; }
         #[cfg(target_os = "android")]
-        {
-            // The browser page's notice (index.html #club-notice), without
-            // the keyboard: a phone host has none.
-            const EMPTY: &str = "Grab a controller\nConnect one to join. Or scan the QR code with your phone.";
-            if empty { app::web::banner(EMPTY, None) } else { app::web::clear_banner(Some(EMPTY)) }
-        }
+        android_card::set(Some(empty), None);
         #[cfg(target_arch = "wasm32")]
         {
             let Some(root) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.document_element()) else { return };
@@ -607,10 +644,36 @@ pub(crate) mod page {
     fn pad_present(pad: bool) {
         thread_local! { static SHOWN: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) }; }
         if SHOWN.with(|s| s.replace(Some(pad))) == Some(pad) { return; }
+        #[cfg(target_os = "android")]
+        android_card::set(None, Some(pad));
         #[cfg(target_arch = "wasm32")]
         {
             let Some(root) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.document_element()) else { return };
             let _ = if pad { root.set_attribute("data-pad", "") } else { root.remove_attribute("data-pad") };
+        }
+    }
+
+    /// The empty room's controller card on Android (index.html
+    /// #club-notice as app::android::notice): "Grab a controller", or once
+    /// one is connected "Press A to join". A phone host has no keyboard:
+    /// the other way in is a phone and the QR code.
+    #[cfg(target_os = "android")]
+    mod android_card {
+        use std::cell::Cell;
+        thread_local! { static STATE: Cell<(bool, bool, Option<&'static str>)> = const { Cell::new((false, false, None)) }; }
+        const KICKER: &str = "Best with a controller";
+        const GRAB: &str = "Grab a controller\nConnect one to join. Or scan the QR code with your phone.";
+        const PRESS: &str = "Press A to join\nOr scan the QR code with your phone.";
+        pub(super) fn set(empty: Option<bool>, pad: Option<bool>) {
+            let (mut e, mut p, shown) = STATE.with(|s| s.get());
+            if let Some(v) = empty { e = v; }
+            if let Some(v) = pad { p = v; }
+            let want = e.then_some(if p { PRESS } else { GRAB });
+            if want != shown {
+                if let Some(old) = shown { app::web::clear_banner(Some(old)); }
+                if let Some(text) = want { app::web::notice(KICKER, text); }
+            }
+            STATE.with(|s| s.set((e, p, want)));
         }
     }
 
@@ -667,7 +730,7 @@ pub(crate) mod page {
         #[cfg(target_os = "android")]
         {
             const TEXT: &str = "Grab a controller\nBest with a controller: connect one and your player moves to it.";
-            if who.is_some() { app::web::banner(TEXT, None) } else { app::web::clear_banner(Some(TEXT)) }
+            match &who { Some(who) => app::web::notice(&format!("Keyboard · {who}"), TEXT), None => app::web::clear_banner(Some(TEXT)) }
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -786,7 +849,14 @@ pub(crate) mod page {
                 // (Online couches are browser only, examples/browser/online.rs.)
                 "set_public" => {
                     #[cfg(target_arch = "wasm32")]
-                    super::online::set_public(msg["public"].as_bool().unwrap_or(true));
+                    super::online::set_public(msg["public"].as_bool().unwrap_or(false));
+                }
+                // Public the first time: the page asks (strangers.js
+                // splitscreenConfirmPublic), and a yes comes back through
+                // `confirm_public`.
+                "confirm_public" => {
+                    #[cfg(target_arch = "wasm32")]
+                    if let Some(f) = { use wasm_bindgen::JsCast; web_sys::window().and_then(|w| js_sys::Reflect::get(&w, &"splitscreenConfirmPublic".into()).ok()).and_then(|f| f.dyn_into::<js_sys::Function>().ok()) } { let _ = f.call0(&wasm_bindgen::JsValue::NULL); }
                 }
                 "room_pickup" => {
                     let seat = msg["player_id"].as_str().and_then(|p| with(|h| seat_of(h, p)));
@@ -801,11 +871,21 @@ pub(crate) mod page {
         fn local_players(&self) -> usize { self.lobby.local_players() }
         fn tick(&mut self, controls: &[Controls]) {
             follow_loading();
+            if PUBLIC_OK.with(|p| p.replace(false)) {
+                self.lobby.host.public_confirmed = true;
+                self.lobby.set_public(true);
+            }
             // Bigger overlay on a phone: the screen is small in the hand.
             if let Some(dp) = app::web::short_side_dp() { game_room::hud::set_ui_scale(game_room::hud::ui_for_dp(dp)); }
-            if let Some(party) = with(|h| std::mem::take(&mut h.dirty).then(|| h.party.clone())) {
+            if let Some(mut party) = with(|h| std::mem::take(&mut h.dirty).then(|| h.party.clone())) {
                 let ids = party["players"].as_array().map(|l| l.iter().filter_map(|p| p["id"].as_str().map(String::from)).collect()).unwrap_or_default();
                 self.lobby.set_local(ids);
+                // The other couches' people stand in the room too (`remote`).
+                let others = with(|h| h.others.clone());
+                if !others.is_empty() {
+                    party["remote"] = json!(others.iter().map(|p| p["id"].clone()).collect::<Vec<_>>());
+                    if let Some(list) = party["players"].as_array_mut() { list.extend(others); }
+                }
                 self.lobby.set_party(party);
             }
             if let Some(links) = with(|h| std::mem::take(&mut h.links_dirty).then(|| h.links.clone())) { self.lobby.set_links(links); }
@@ -821,10 +901,13 @@ pub(crate) mod page {
             // The table's join prompt: A only while a controller is there;
             // without one, Enter, then G for a second player on the keyboard.
             let pad = with(|h| h.idle_pads > 0 || h.bound.iter().any(|d| d.is_some_and(|d| d.is_pad())));
+            // Android lists a connected controller before it sends anything.
+            #[cfg(target_os = "android")]
+            let pad = pad || app::web::pads_connected() > 0;
             pad_present(pad);
             self.lobby.join_with = with(|h| {
                 if pad { game_room::live::JoinWith::Pad }
-                else if h.bound.contains(&Some(Device::Keyboard)) { game_room::live::JoinWith::Key("G") }
+                else if h.bound.contains(&Some(Device::Keyboard)) { game_room::live::JoinWith::Key("JOIN2") }
                 else if h.bound.iter().any(|d| d.is_some_and(|d| d.is_keys())) { game_room::live::JoinWith::Nobody }
                 // A phone or tablet has no keyboard until one types: nothing
                 // to join with yet, so no prompt. (A browser assumes one.)
@@ -1372,7 +1455,10 @@ pub(crate) mod page {
         let mut lobby = Lobby::new(options, players, 0)?;
         lobby.outbox = Some(vec![]);
         lobby.host.no_jukebox = true;
-        lobby.host.public = true;
+        // Private until somebody opens the room to strangers (Joep,
+        // 29 November 2026); the one-time 16+ yes is remembered here.
+        lobby.host.public = false;
+        lobby.host.public_confirmed = app::web::stored("splitscreen-public-ok").is_some();
         lobby.remember_view();
         app::web::log(&format!("Game Room built in {:.0} ms", t0.elapsed().as_secs_f32() * 1000.0));
         // The demo party, with this page's games, no phones and nothing loading.
@@ -1403,6 +1489,15 @@ pub(crate) mod page {
         if let Some(list) = party["players"].as_array_mut() {
             for (i, p) in list.iter_mut().enumerate() { p["name"] = json!(format!("Player {}", i + 1)); }
         }
+        // A face and skin of its own per page (Joep, 29 November 2026: host
+        // and joiner both had the same "random" face).
+        let look_offset = (getrandom::u64().unwrap_or(0) % 60) as usize;
+        if let Some(list) = party["players"].as_array_mut() {
+            for (i, p) in list.iter_mut().enumerate() {
+                p["avatar"] = json!(game_room::face::demo(i + look_offset));
+                p["skin_color"] = json!(SKINS[(i + look_offset) % SKINS.len()]);
+            }
+        }
         let own_looks = party["players"].as_array().cloned().unwrap_or_default();
         lobby.set_party(party.clone());
         // Nobody at the doors until the cloud room reports someone.
@@ -1410,7 +1505,7 @@ pub(crate) mod page {
         lobby.set_links(links.clone());
         with(|h| {
             h.party = party; h.players = players; h.base = players; h.bound = vec![None; players];
-            h.phone = vec![false; players]; h.next_id = players; h.links = links; h.own_looks = own_looks;
+            h.phone = vec![false; players]; h.next_id = players; h.links = links; h.own_looks = own_looks; h.look_offset = look_offset;
             // A direct game load can finish before the room's first device tick.
             warp::web::set_seats(seats(h));
             app::web::set_players(players_named(h));
@@ -1552,6 +1647,13 @@ pub(crate) mod page {
     #[cfg(target_arch = "wasm32")]
     #[wasm_bindgen]
     pub fn story_reply() -> Option<String> { warp::web::story_reply() }
+
+    thread_local! { static PUBLIC_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+    /// The page's yes to strangers (strangers.js): the room's switch goes to Public.
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    pub fn confirm_public() { PUBLIC_OK.with(|p| p.set(true)); }
 
     /// Claim waiting profile `pending` (its id) for seat `seat`, as a player
     /// at a door does (for tests, and pages with their own controls).

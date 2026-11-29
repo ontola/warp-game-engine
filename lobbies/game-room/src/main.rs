@@ -140,7 +140,7 @@ fn run() -> Result<(), String> {
         if flag("--no-pads") { lobby.join_with = game_room::live::JoinWith::Key("ENTER"); }
         // `--no-jukebox`: the room as the browser host shows it (the online
         // switch on Public, or `--private`).
-        if flag("--no-jukebox") { lobby.host.no_jukebox = true; lobby.host.public = !(flag("--private") || flag("--friends-only")); }
+        if flag("--no-jukebox") { lobby.host.no_jukebox = true; lobby.host.public = !(flag("--private") || flag("--friends-only")); lobby.host.public_confirmed = true; }
         // `--visit CODE`: the visit field over the QR code open, CODE typed
         // so far; `--visit-pad`: a pad spelling it (on the letter after).
         if let Some(code) = arg("--visit") {

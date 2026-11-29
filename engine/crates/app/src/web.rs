@@ -98,6 +98,22 @@ fn chase(target: Option<f32>) -> Option<f32> {
 /// later loading its own way (the Game Room on its TV). A stop still shows.
 pub fn quiet_progress() { QUIET.with(|q| q.set((true, q.get().1))); }
 
+/// Mute or unmute this couch's voice chat (the page's voice.js), as Back + X does.
+pub fn toggle_voice() { page_voice("toggle"); }
+
+/// Whether this page talks with other couches now (voice.js).
+pub fn voice_active() -> bool { page_voice("active") }
+
+/// Whether this couch's microphone is muted or off (voice.js).
+pub fn voice_muted() -> bool { page_voice("muted") }
+
+fn page_voice(what: &str) -> bool {
+    let Some(w) = web_sys::window() else { return false };
+    let Some(v) = js_sys::Reflect::get(&w, &"splitscreenVoice".into()).ok().filter(|v| v.is_object()) else { return false };
+    let Some(f) = js_sys::Reflect::get(&v, &what.into()).ok().and_then(|f| f.dyn_into::<js_sys::Function>().ok()) else { return false };
+    f.call0(&v).ok().and_then(|r| r.as_bool()).unwrap_or(false)
+}
+
 /// Write a line to the browser console and to the page's log element
 /// (`#warp-log`, when the page has one), which shows the pinned lines
 /// ([`log_pinned`]) and the newest others.
@@ -418,6 +434,12 @@ struct Shell {
     lock_seen: bool,
     /// When a click asked for the pointer lock, until it arrives.
     lock_asked: Option<Instant>,
+    /// The game took the cursor back for a moment (a card pick, a menu):
+    /// the lock comes back by itself when it wants the mouse again.
+    game_released: bool,
+    /// The player's last click or key press: a browser locks the pointer
+    /// only shortly after one.
+    gesture: Option<Instant>,
 }
 
 /// Say in the log when the browser refuses the pointer lock (it gives no reason).
@@ -773,6 +795,25 @@ thread_local! {
 /// a game F4 leaves it with [`Exit::ReportBug`] instead.
 pub fn take_report_key() -> bool { REPORT_KEY.with(|r| r.replace(false)) }
 
+thread_local! {
+    static WANTS_STATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static LAST_STATE: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Ask the running game for its next Game::state snapshot and take the previous
+/// reply, if any. Poll the module which owns the canvas (page or game worker).
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn poll_game_state() -> Option<String> {
+    WANTS_STATE.set(true);
+    LAST_STATE.with(|reply| reply.borrow_mut().take())
+}
+
+pub(crate) fn sample_game_state(game: &dyn Game) {
+    if WANTS_STATE.replace(false) {
+        LAST_STATE.with(|reply| *reply.borrow_mut() = game.state());
+    }
+}
+
 /// The host tells the shell whether a game (not its room) has the screen:
 /// only then is Back the host's, read on release with its RB/LB chords
 /// ([`crate::back_chord`]). In the room Back stays the room's.
@@ -807,6 +848,22 @@ pub fn set_players(players: Vec<(String, Option<[f32; 3]>)>) {
     });
 }
 
+/// Apply queued joins and profile changes before routing the next tick's input.
+pub(crate) fn sync_party(game: &mut dyn Game, named: &mut u64, title: &str) {
+    for (name, color) in JOINS.with(|j| std::mem::take(&mut *j.borrow_mut())) {
+        let joined = game.player_joins(Some(&name), color);
+        log(&format!("{title}: {name} {}", if joined { "joined the game" } else { "joins from the next game" }));
+    }
+    let profiles = NAMED.with(|n| {
+        let n = n.borrow();
+        (n.0 != *named).then(|| (n.0, n.1.clone()))
+    });
+    if let Some((version, players)) = profiles {
+        *named = version;
+        game.players_named(&players);
+    }
+}
+
 /// Whether the running game takes a player who joins now.
 pub fn game_takes_joins() -> bool { TAKES.with(|t| t.get()) }
 
@@ -828,7 +885,7 @@ pub fn run(cfg: crate::Config, game: Box<dyn Game>) {
     let mut devices = Devices::new(cfg.keyboard);
     devices.pointer_enabled = cfg.pointer;
     let shell = Shell { cfg, game, devices, window: None, live: Rc::new(RefCell::new(None)), acc: 0.0, last: Instant::now(), frames: 0, started: Instant::now(), failed: false, announced: false, hidden_editor:None, switched: Some((next_presentation(), Instant::now())), exited: false, back: Default::default(), named: 0, times: Vec::new(),
-        render_height: query_param("render").and_then(|h| h.parse().ok()), quality: None, mobile: mobile(), lock_seen: false, lock_asked: None,
+        render_height: query_param("render").and_then(|h| h.parse().ok()), quality: None, mobile: mobile(), lock_seen: false, lock_asked: None, game_released: false, gesture: None,
         bench: crate::bench::Bench::from_query(query_param("bench").as_deref()) };
     if shell.mobile { log("phone preset: lower resolution, no bloom or contact occlusion (?quality=full turns it off)"); }
     // Safari (and every iOS browser: WebKit) cannot compile the trees'
@@ -937,6 +994,7 @@ impl Shell {
             }
             self.devices.mouse_captured = false;
             self.devices.reset_mouse();
+            self.game_released = false;
         }
         // The canvas takes its size from the page's layout, which can settle
         // after the device is made: follow it every frame.
@@ -970,11 +1028,26 @@ impl Shell {
         }
         self.lock_seen = locked;
         // The game wants the cursor (a menu, a card pick): let go of the lock.
-        // Taking it again waits for a click (browsers allow no other way).
         if self.devices.mouse_captured && self.game.mouse_capture() == Some(false) {
             if let Some(w) = &self.window { let _ = w.set_cursor_grab(CursorGrabMode::None); w.set_cursor_visible(true); }
             self.devices.mouse_captured = false;
             self.devices.reset_mouse();
+            self.game_released = true;
+        }
+        // And take it again once the game wants the mouse back, while the
+        // click or key that closed the pick still counts as a gesture (the
+        // browser allows no lock without one; then the next click takes it).
+        if self.game_released && !self.devices.mouse_captured && self.lock_asked.is_none() && self.cfg.keyboard
+            && self.game.mouse_capture() == Some(true) {
+            self.game_released = false;
+            if self.gesture.is_some_and(|t| t.elapsed().as_secs_f32() < 4.0) && let Some(w) = &self.window {
+                log("pointer lock requested (the game wants the mouse back)");
+                self.devices.reset_mouse();
+                let ok = w.set_cursor_grab(CursorGrabMode::Locked).is_ok();
+                w.set_cursor_visible(!ok);
+                self.devices.mouse_captured = ok;
+                self.lock_asked = Some(Instant::now());
+            }
         }
         self.devices.poll();
         let t_tick = Instant::now();
@@ -992,6 +1065,7 @@ impl Shell {
                     Some(crate::back_chord::BackAction::Next) => Some(Exit::Next),
                     Some(crate::back_chord::BackAction::Previous) => Some(Exit::Previous),
                     Some(crate::back_chord::BackAction::ReportBug) => Some(Exit::ReportBug),
+                    Some(crate::back_chord::BackAction::Voice) => { toggle_voice(); None }
                     None => None,
                 };
                 let why = why.or_else(|| take_report_key().then_some(Exit::ReportBug));
@@ -999,15 +1073,7 @@ impl Shell {
             }
             self.game.devices(&devices);
             let page = SEATS.with(|s| s.borrow_mut().as_mut().and_then(|f| f(&devices)));
-            for (name, color) in JOINS.with(|j| std::mem::take(&mut *j.borrow_mut())) {
-                let now = self.game.player_joins(Some(&name), color);
-                log(&format!("{}: {name} {}", self.cfg.title, if now { "joined the game" } else { "joins from the next game" }));
-            }
-            let named = NAMED.with(|n| { let n = n.borrow(); (n.0 != self.named).then(|| (n.0, n.1.clone())) });
-            if let Some((version, players)) = named {
-                self.named = version;
-                self.game.players_named(&players);
-            }
+            sync_party(&mut *self.game, &mut self.named, &self.cfg.title);
             let seats = self.game.seats().or(page);
             let controls = crate::input::route(&devices, seats.as_deref(), self.game.local_players());
             self.game.tick(&controls);
@@ -1015,6 +1081,7 @@ impl Shell {
             if !self.exited && self.game.quit() { self.exited = exit(Exit::Quit); }
         }
         if steps == 6 { self.acc = 0.0; }
+        sample_game_state(&*self.game);
         TAKES.with(|t| t.set(self.game.takes_joins()));
         let tick_ms = ms(t_tick);
         let alpha = (self.acc / step).clamp(0.0, 1.0);
@@ -1195,7 +1262,7 @@ impl Shell {
             // Asked for from the click's MouseInput, still inside its gesture.
             // The browser may refuse (no gesture, Esc a moment ago): then the
             // lock never arrives and the frame loop counts it as not captured.
-            log("pointer lock requested (a click)");
+            log("pointer lock requested");
             let ok = w.set_cursor_grab(CursorGrabMode::Locked).is_ok();
             w.set_cursor_visible(!ok);
             self.devices.mouse_captured = ok;
@@ -1317,6 +1384,7 @@ impl ApplicationHandler for Shell {
                 winit::event::MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
             }),
             WindowEvent::MouseInput { state, button, .. } => {
+                if state == ElementState::Pressed { self.gesture = Some(Instant::now()); }
                 // A page locks the pointer only on a click: one click captures
                 // for a game that wants the mouse now (Some(true)) or leaves it
                 // to the player (None).
@@ -1327,6 +1395,7 @@ impl ApplicationHandler for Shell {
                 self.devices.mouse_button(button, state);
             }
             WindowEvent::KeyboardInput { event, .. } => {
+                if event.state == ElementState::Pressed && !matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape)) { self.gesture = Some(Instant::now()); }
                 let PhysicalKey::Code(code) = event.physical_key else { return };
                 use KeyCode::*;
                 if code == F1 {

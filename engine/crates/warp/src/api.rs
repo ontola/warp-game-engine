@@ -112,6 +112,37 @@ fn draw_button(c: &mut Core, i: usize, button: &str, x: f32, y: f32, size: f32, 
     w
 }
 
+/// The start menu's controls panel (a game's `controls` export): under
+/// the menu from `top`, one column per person by couch, their name, then a
+/// row per (button, what it does) with that person's own glyph or key.
+/// Returns where the free space under the list starts.
+pub fn draw_controls(c: &mut Core, rows: &[(String, String)], top: f32, size: [u32; 2]) -> f32 {
+    let people: Vec<usize> = couch_order(&c.roster).into_iter().filter(|&i| !c.roster[i].bot).collect();
+    if people.is_empty() || rows.is_empty() { return top; }
+    let k = (size[1] as f32 / 720.0).max(0.5) * crate::ui_scale();
+    let w = size[0] as f32;
+    const AMBER: [f32; 4] = [1.0, 0.706, 0.329, 1.0];
+    const TEXT: [f32; 4] = [0.933, 0.941, 0.988, 1.0];
+    let y0 = top + 30.0 * k;
+    c.hud.push(HudItem::Text { text: "CONTROLS".into(), pos: [0.0, y0], size: 16.0 * k, color: AMBER, align: TextAlign::Center, width: w });
+    let colw = (260.0 * k).min(w / people.len() as f32);
+    let left = w / 2.0 - colw * people.len() as f32 / 2.0;
+    for (n, &i) in people.iter().enumerate() {
+        let x = left + n as f32 * colw + 30.0 * k;
+        let mut y = y0 + 34.0 * k;
+        let p = &c.roster[i];
+        let (name, col) = (p.name.clone(), [p.color[0], p.color[1], p.color[2], 1.0]);
+        c.hud.push(HudItem::Text { text: name, pos: [x, y], size: 20.0 * k, color: col, align: TextAlign::Left, width: -1.0 });
+        y += 36.0 * k;
+        for (button, label) in rows {
+            let bw = draw_button(c, i, button, x, y, 30.0 * k, 1.0);
+            c.hud.push(HudItem::Text { text: label.clone(), pos: [x + bw + 12.0 * k, y + 4.0 * k], size: 19.0 * k, color: TEXT, align: TextAlign::Left, width: -1.0 });
+            y += 40.0 * k;
+        }
+    }
+    y0 + (70.0 + 40.0 * rows.len() as f32 + 10.0) * k
+}
+
 /// Colours for players without one (Splitscreen Club gives its own).
 pub const PLAYER_COLORS: [[f32; 3]; 4] = [[0.91, 0.33, 0.25], [0.25, 0.56, 0.91], [0.95, 0.76, 0.19], [0.31, 0.75, 0.35]];
 
@@ -1216,7 +1247,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             let i = player_arg(&c, &p)?;
             Ok(draw_button(&mut c, i, &button, x, y, size.unwrap_or(32.0).clamp(4.0, 400.0), alpha.unwrap_or(1.0).clamp(0.0, 1.0)))
         })),
-        // The key that presses `button` for player `p` ("Space", "R Shift",
+        // The key that presses `button` for player `p` ("Space", ",",
         // "WASD" for `move`), or nil on a pad.
         ("key", f!(core, move |_, (p, button): (Value, String)| {
             let c = lock(&core);

@@ -31,6 +31,7 @@ qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 # The browser build (examples/browser.rs): the room first, Luau games from
 # its shelf. Only for wasm32, so native builds and tests never compile warp.
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+sideways-web = { path = "../../games/sideways/web" }
 warp = { path = "../../engine/crates/warp" }
 # Rust games built into the page (examples/browser/builtin.rs).
 spellstorm-app = { path = "../../games/spellstorm/app" }

@@ -1225,7 +1225,7 @@ pub struct Mood {
 
 impl Default for Mood {
     fn default() -> Self {
-        Mood { music_playing: false, color: VIOLET, pad_hop: 99.0, pad_activity: 0.0, pad_drop: [None; crate::pads::MAX], public: true }
+        Mood { music_playing: false, color: VIOLET, pad_hop: 99.0, pad_activity: 0.0, pad_drop: [None; crate::pads::MAX], public: false }
     }
 }
 

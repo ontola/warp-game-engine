@@ -103,8 +103,11 @@ pub struct Host {
     /// No jukebox in the room (the browser can't steer the OS's music).
     pub no_jukebox: bool,
     /// The online switch (where the jukebox is not): Public, or Friends
-    /// only. The browser host starts on Public.
+    /// only. The browser host starts on Private (Joep, 29 November 2026).
     pub public: bool,
+    /// Somebody here said yes to strangers once (16+, no young children
+    /// talking): Public no longer asks first. Remembered by the page.
+    pub public_confirmed: bool,
     pub time: f32,
     pub shelf_offset: usize,
     /// The shelf's order while the catalog is open (game ids): a game that

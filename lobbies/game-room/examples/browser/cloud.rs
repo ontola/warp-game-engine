@@ -199,7 +199,37 @@ async fn register(origin: &str) -> Result<(String, String), String> {
 
 /// The loading screen's "Join with your phone": the room's QR code and code
 /// (index.html `#warp-join`).
+/// A page following another room (`?follow=CODE`): its plaque and loading
+/// screen show that room's code and QR code, so phones on this couch join
+/// the same room. The address bar and the hosted-room memory stay as they
+/// are: this page hosts nothing.
+pub(crate) fn show_followed(code: &str) {
+    let code = code.to_ascii_uppercase();
+    let origin = match warp::web::param("cloud") { Some(o) if o != "off" => o.trim_end_matches('/').to_string(), _ => app::web::origin() };
+    let url = format!("{origin}/?r={code}");
+    with(|h| {
+        h.links["room"]["room_code"] = json!(code);
+        h.links["room"]["qr_svg"] = json!(qr_svg(&url));
+        h.links["room"]["join_url"] = json!(url);
+        h.links_dirty = true;
+    });
+    show_code(&origin, &code);
+}
+
 fn show_join(origin: &str, code: &str) {
+    if code.is_empty() { return; }
+    show_code(origin, code);
+    // The address bar shows the room too (index.html splitscreenSetRoom).
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        if let Some(set) = web_sys::window().and_then(|w| js_sys::Reflect::get(&w, &"splitscreenSetRoom".into()).ok()).and_then(|f| f.dyn_into::<js_sys::Function>().ok()) {
+            let _ = set.call1(&wasm_bindgen::JsValue::NULL, &code.into());
+        }
+    }
+}
+
+fn show_code(origin: &str, code: &str) {
     if code.is_empty() { return; }
     // The Android host has no loading page: the room shows its code itself.
     #[cfg(target_arch = "wasm32")]
@@ -211,11 +241,6 @@ fn show_join(origin: &str, code: &str) {
         if let Some(e) = doc.get_element_by_id("warp-host") { e.set_text_content(Some(host)); }
         if let Some(e) = doc.get_element_by_id("warp-join") { let _ = e.remove_attribute("hidden"); }
         if let Some(root) = doc.document_element() { let _ = root.set_attribute("data-qr", ""); }
-        // The address bar shows the room too (index.html splitscreenSetRoom).
-        use wasm_bindgen::JsCast;
-        if let Some(set) = web_sys::window().and_then(|w| js_sys::Reflect::get(&w, &"splitscreenSetRoom".into()).ok()).and_then(|f| f.dyn_into::<js_sys::Function>().ok()) {
-            let _ = set.call1(&wasm_bindgen::JsValue::NULL, &code.into());
-        }
     }
     #[cfg(target_os = "android")]
     let _ = origin;
@@ -460,8 +485,16 @@ fn snapshot(h: &Host) -> Value {
     let current = if session.is_null() { h.loading.clone().map(Value::from).unwrap_or(Value::Null) } else { session.clone() };
     let next = party["playlist"]["entries"].get(0).map(|e| e["game"].clone()).unwrap_or(Value::Null);
     json!({"seats": h.cloud.seats, "discovery": {"games": games, "playlist": party["playlist"], "session": party["active_session"],
-        "current": current, "next": next, "acknowledged": h.cloud.acknowledged}, "activity": h.activity, "idle": h.cloud.idle()})
+        "current": current, "next": next, "acknowledged": h.cloud.acknowledged}, "activity": h.activity, "idle": h.cloud.idle(),
+        "open": open_to_strangers(&h.cloud.room_code)})
 }
+
+/// Online play with strangers is the browser page's (online.rs): a phone
+/// host stays a room of its own.
+#[cfg(target_arch = "wasm32")]
+fn open_to_strangers(code: &str) -> Value { super::online::open_to_strangers(code) }
+#[cfg(not(target_arch = "wasm32"))]
+fn open_to_strangers(_code: &str) -> Value { Value::Null }
 
 /// Take a poll reply: the room's links, profiles on seats, a phone's pick.
 /// Returns a game to start now.

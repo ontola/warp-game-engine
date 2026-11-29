@@ -530,6 +530,10 @@ pub struct RigidActor { pub model: usize, pub transform: glam::Affine3A, pub pal
 /// Startup graphics modifiers, independent of windowing or XR presentation.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Graphics {
+    /// Omit this many top texture mips from the GPU arrays. Each level halves
+    /// their side and quarters their resident bytes. Renderable screen layers
+    /// retain the screen API's albedo dimensions.
+    pub texture_mip_bias: u8,
     /// Compose sprites after world motion blur. Useful for single-frame arcs,
     /// tracers and screen-facing labels that must not inherit background motion.
     pub sharp_sprites: bool,
