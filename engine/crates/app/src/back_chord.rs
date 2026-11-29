@@ -3,20 +3,21 @@
 //! game) go straight on without the room showing first. Released without a
 //! chord, Back goes to the room. RB held when Back goes down skips too.
 //! Back + Y reports a bug (the host screenshots the game and asks the
-//! phones at the table what went wrong).
+//! phones at the table what went wrong). Back + X mutes or unmutes this
+//! couch's voice chat (browser host, voice.js).
 //! The desktop host (gamepad-party's daemon) does the same with its pads.
 
 use crate::{Buttons, Controls, Device};
 
 /// What Back asks the host for this step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BackAction { Room, Next, Previous, ReportBug }
+pub enum BackAction { Room, Next, Previous, ReportBug, Voice }
 
 /// Back's state across steps. Feed every step's devices to [`step`](Self::step).
 #[derive(Debug, Default)]
 pub struct BackChords { held: bool, chorded: bool }
 
-const CHORDS: u32 = Buttons::RIGHT_SHOULDER | Buttons::LEFT_SHOULDER | Buttons::NORTH;
+const CHORDS: u32 = Buttons::RIGHT_SHOULDER | Buttons::LEFT_SHOULDER | Buttons::NORTH | Buttons::WEST;
 
 impl BackChords {
     /// Read this step's devices and hide Back, and the chord buttons under a
@@ -36,6 +37,7 @@ impl BackChords {
             if pressed(Buttons::RIGHT_SHOULDER) { self.chorded = true; action = Some(BackAction::Next); }
             else if pressed(Buttons::LEFT_SHOULDER) { self.chorded = true; action = Some(BackAction::Previous); }
             else if pressed(Buttons::NORTH) { self.chorded = true; action = Some(BackAction::ReportBug); }
+            else if pressed(Buttons::WEST) { self.chorded = true; action = Some(BackAction::Voice); }
         }
         if self.held && !down {
             self.held = false;
@@ -108,5 +110,16 @@ mod tests {
         assert_eq!(b.step(&mut d), Some(BackAction::ReportBug));
         assert_eq!(d[0].1.held.0 & y, 0, "Y under Back is the host's");
         assert_eq!(b.step(&mut pad(0, s | y)), None, "no room after the chord");
+    }
+
+    #[test]
+    fn back_x_toggles_voice_and_stays_in_the_game() {
+        let mut b = BackChords::default();
+        let (s, x) = (Buttons::SELECT, Buttons::WEST);
+        b.step(&mut pad(s, 0));
+        let mut d = pad(s | x, s);
+        assert_eq!(b.step(&mut d), Some(BackAction::Voice));
+        assert_eq!(d[0].1.held.0 & x, 0, "X under Back is the host's");
+        assert_eq!(b.step(&mut pad(0, s | x)), None, "no room after the chord");
     }
 }

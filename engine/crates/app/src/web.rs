@@ -98,6 +98,22 @@ fn chase(target: Option<f32>) -> Option<f32> {
 /// later loading its own way (the Game Room on its TV). A stop still shows.
 pub fn quiet_progress() { QUIET.with(|q| q.set((true, q.get().1))); }
 
+/// Mute or unmute this couch's voice chat (the page's voice.js), as Back + X does.
+pub fn toggle_voice() { page_voice("toggle"); }
+
+/// Whether this page talks with other couches now (voice.js).
+pub fn voice_active() -> bool { page_voice("active") }
+
+/// Whether this couch's microphone is muted or off (voice.js).
+pub fn voice_muted() -> bool { page_voice("muted") }
+
+fn page_voice(what: &str) -> bool {
+    let Some(w) = web_sys::window() else { return false };
+    let Some(v) = js_sys::Reflect::get(&w, &"splitscreenVoice".into()).ok().filter(|v| v.is_object()) else { return false };
+    let Some(f) = js_sys::Reflect::get(&v, &what.into()).ok().and_then(|f| f.dyn_into::<js_sys::Function>().ok()) else { return false };
+    f.call0(&v).ok().and_then(|r| r.as_bool()).unwrap_or(false)
+}
+
 /// Write a line to the browser console and to the page's log element
 /// (`#warp-log`, when the page has one), which shows the pinned lines
 /// ([`log_pinned`]) and the newest others.
@@ -1049,6 +1065,7 @@ impl Shell {
                     Some(crate::back_chord::BackAction::Next) => Some(Exit::Next),
                     Some(crate::back_chord::BackAction::Previous) => Some(Exit::Previous),
                     Some(crate::back_chord::BackAction::ReportBug) => Some(Exit::ReportBug),
+                    Some(crate::back_chord::BackAction::Voice) => { toggle_voice(); None }
                     None => None,
                 };
                 let why = why.or_else(|| take_report_key().then_some(Exit::ReportBug));

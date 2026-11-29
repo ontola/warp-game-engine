@@ -44,7 +44,23 @@ AUDIO_UNLOCK = '''<script>
 (() => {
   const made = [], Real = window.AudioContext || window.webkitAudioContext;
   if (!Real) return;
-  window.AudioContext = class extends Real { constructor(...a) { super(...a); made.push(this); } };
+  // Game sound goes through one gain per context, so voice chat can play
+  // the game softer while another couch talks (voice.js, window.warpDuck).
+  const realDestination = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Real.prototype), 'destination') || Object.getOwnPropertyDescriptor(Real.prototype, 'destination');
+  window.AudioContext = class extends Real {
+    constructor(...a) { super(...a); made.push(this); }
+    get destination() {
+      const real = realDestination.get.call(this);
+      if (!this.warpGain) {
+        this.warpGain = this.createGain();
+        this.warpGain.connect(real);
+        for (const k of ['maxChannelCount']) Object.defineProperty(this.warpGain, k, { value: real[k] });
+      }
+      return this.warpGain;
+    }
+  };
+  window.warpAudioReal = Real;
+  window.warpDuck = level => made.forEach(c => c.warpGain && c.warpGain.gain.setTargetAtTime(level, c.currentTime, 0.12));
   const resume = () => made.forEach(c => c.state !== 'running' && c.resume());
   for (const e of ['pointerdown', 'keydown', 'touchend']) addEventListener(e, resume, { capture: true });
   window.warpAudio = made;
@@ -420,6 +436,7 @@ if not args.no_build:
         page = page.replace('src="web-catalog.js"', f'src="web-catalog.js?v={version}"')
         page = page.replace('src="error-report.js"', f'src="error-report.js?v={version}"')
         page = page.replace('src="gamedev.js"', f'src="gamedev.js?v={version}"')
+        page = page.replace('src="voice.js"', f'src="voice.js?v={version}"')
         if not args.production_shelf and custom_shelf:
             page = page.replace('<html lang="en"', '<html lang="en" data-custom-shelf', 1)
     (OUT / 'version.json').write_text(json.dumps({'version': version}))
@@ -436,6 +453,7 @@ if not args.no_build:
         shutil.copy(ROOT / 'lobbies/game-room/examples/browser/web-catalog.js', OUT)
         shutil.copy(ROOT / 'lobbies/game-room/examples/browser/error-report.js', OUT)
         shutil.copy(ROOT / 'lobbies/game-room/examples/browser/gamedev.js', OUT)
+        shutil.copy(ROOT / 'lobbies/game-room/examples/browser/voice.js', OUT)
         shutil.copy(ROOT / 'lobbies/game-room/examples/browser/game-worker.js', OUT)
         shutil.copy(ROOT / 'lobbies/game-room/examples/browser/job-worker.js', OUT)
         shutil.copytree(ROOT / 'lobbies/game-room/examples/browser/stories', OUT / 'stories', dirs_exist_ok=True)

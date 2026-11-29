@@ -505,7 +505,8 @@ pub(crate) mod page {
 
     /// Holding Back in the room shows, after 0.16 s, what Back plus a
     /// button does (the room draws the party's `back_menu` over the
-    /// player): RB the next game, LB the previous one, B twice leaves.
+    /// player): RB the next game, LB the previous one, X mutes voice chat
+    /// (with other couches online, voice.js), B twice leaves.
     /// Back tapped does nothing here. In a game Back goes to the room when
     /// it is let go without a chord; Back + RB / LB there go straight on to
     /// the next / previous game ([`app::back_chord`]).
@@ -523,6 +524,7 @@ pub(crate) mod page {
             if c.pressed.has(Buttons::RIGHT_SHOULDER) { h.chord = Some(Chord::Next); h.backs[k].1 = now; }
             if c.pressed.has(Buttons::LEFT_SHOULDER) && !h.played.is_empty() { h.chord = Some(Chord::Previous); h.backs[k].1 = now; }
             if c.pressed.has(Buttons::NORTH) { h.chord = Some(Chord::ReportBug); h.backs[k].1 = now; }
+            if c.pressed.has(Buttons::WEST) && app::web::voice_active() { app::web::toggle_voice(); h.backs[k].1 = now; }
             if c.pressed.has(Buttons::EAST) {
                 if h.backs[k].2 { h.backs.remove(k); leave_party(h, &id); h.party["back_menu"] = Value::Null; h.dirty = true; return; }
                 h.backs[k].2 = true;
@@ -531,6 +533,9 @@ pub(crate) mod page {
             let mut chords = vec![json!({"button": "rb", "action": "next", "label": "Play the next game"})];
             if !h.played.is_empty() { chords.push(json!({"button": "lb", "action": "previous", "label": "Play the previous game"})); }
             chords.push(json!({"button": "y", "action": "report_bug", "label": "Report a bug"}));
+            if app::web::voice_active() {
+                chords.push(json!({"button": "x", "action": "voice", "label": if app::web::voice_muted() { "Unmute voice chat" } else { "Mute voice chat" }}));
+            }
             chords.push(json!({"button": "b", "action": "leave", "label": "Leave the party"}));
             menu = json!({"player": id, "controller": format!("web:{dev}"), "confirm_leave": h.backs[k].2, "chords": chords});
         }

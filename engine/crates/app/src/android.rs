@@ -1248,6 +1248,7 @@ impl Shell {
                     Some(crate::back_chord::BackAction::Next) => Some(Exit::Next),
                     Some(crate::back_chord::BackAction::Previous) => Some(Exit::Previous),
                     Some(crate::back_chord::BackAction::ReportBug) => Some(Exit::ReportBug),
+                    Some(crate::back_chord::BackAction::Voice) => None,
                     None => None,
                 };
                 if let Some(why) = why && exit(why) { self.exited = true; }

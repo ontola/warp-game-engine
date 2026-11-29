@@ -372,7 +372,7 @@ fn back_panel(lobby: &Lobby, c: &mut Canvas, view_proj: Mat4, size: [u32; 2], sc
         let r = [x + pad, top, key_w, line - fs * 0.5];
         if let Some(cap) = half.and_then(|h| crate::paint::key_cap_on(h, button)) {
             crate::paint::keycap(c, r, cap, 0.0, true);
-        } else if button == "B" || button == "Y" {
+        } else if button == "B" || button == "Y" || button == "X" {
             let center = [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
             c.circle(center, r[3] / 2.0, crate::paint::pad_color(button).unwrap_or(TEXT));
             c.text(bold(), [r[0], center[1] + fs * 0.36], button, TextAlign::Center, r[2], fs, BG);
