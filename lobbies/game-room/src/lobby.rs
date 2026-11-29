@@ -396,8 +396,15 @@ impl Lobby {
 
     /// Throw the online switch: Public lets strangers find the room, Friends
     /// only keeps it to people with the code or QR.
-    pub(crate) fn set_public(&mut self, public: bool) {
+    pub fn set_public(&mut self, public: bool) {
         if self.host.public == public { return; }
+        // Strangers only after a one-time yes (Joep, 29 November 2026): the
+        // host page asks (16+, no young children talking) and then calls
+        // this again with `public_confirmed` set.
+        if public && !self.host.public_confirmed {
+            self.command(json!({"type": "confirm_public"}));
+            return;
+        }
         self.host.public = public;
         self.screens_dirty = true;
         self.command(json!({"type": "set_public", "public": public}));

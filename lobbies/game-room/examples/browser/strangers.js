@@ -5,6 +5,57 @@
 // "Next couch" button goes on to another and "Leave" back to your own room.
 // Strangers only for the signed in (so a rule breaker can be banned);
 // friends with your code never need to sign in.
+// Public the first time (Joep, 29 November 2026: strangers only after a
+// conscious switch): the room asks here, once per browser. Yes says the
+// people talking are 16 or older and no young children join in; the room's
+// switch then goes to Public (window.warp.confirm_public). A (or Enter)
+// says yes, B (or Esc) keeps it Private.
+window.splitscreenConfirmPublic = () => {
+  if (document.getElementById('public-ask')) return;
+  const box = document.createElement('div');
+  box.id = 'public-ask';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-label', 'Open this room to strangers?');
+  box.innerHTML = `<style>
+#public-ask{position:fixed;inset:0;z-index:8;display:grid;place-items:center;background:rgba(13,16,32,.55)}
+#public-ask>div{width:min(460px,calc(100vw - 32px));box-sizing:border-box;padding:22px 24px;border-radius:18px;background:var(--panel,rgba(13,16,32,.95));border:1px solid var(--line,rgba(255,255,255,.1));box-shadow:var(--shadow);color:var(--text,#eef0fc);font:600 16px/1.45 Outfit,system-ui,sans-serif}
+#public-ask small{display:block;color:var(--amber,#ffb454);font-weight:800;letter-spacing:.06em;text-transform:uppercase;font-size:12px;margin-bottom:6px}
+#public-ask p{margin:0 0 18px;color:var(--muted,#a8adc4)}
+#public-ask strong{display:block;font-size:22px;font-weight:800;margin-bottom:8px}
+#public-ask nav{display:flex;gap:10px;justify-content:flex-end}
+#public-ask button{min-height:44px;padding:0 18px;border:0;border-radius:12px;background:rgba(255,255,255,.1);color:var(--text,#eef0fc);font:800 15px Outfit,system-ui,sans-serif;cursor:pointer}
+#public-ask button.go{background:var(--violet-deep,#5143ae);color:#fff}
+#public-ask kbd{font:800 12px Outfit,system-ui;padding:1px 7px;border-radius:999px;margin-right:6px;background:rgba(255,255,255,.18)}</style>
+<div><small>Public room</small><strong>Open this room to strangers?</strong>
+<p>Signed-in players from other couches can then join your games and talk with you. Only say yes if everybody talking here is 16 or older and no young children join in. You can switch back to Private any time.</p>
+<nav><button type="button" data-no><kbd>B</kbd>Keep it private</button><button type="button" class="go" data-yes><kbd>A</kbd>Yes, open it</button></nav></div>`;
+  let timer = 0, before = null;
+  const done = yes => {
+    clearInterval(timer);
+    removeEventListener('keydown', key, true);
+    box.remove();
+    if (!yes) return;
+    try { localStorage.setItem('splitscreen-public-ok', String(Date.now())); } catch (e) {}
+    window.warp?.confirm_public?.();
+  };
+  const key = e => {
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); done(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); }
+  };
+  addEventListener('keydown', key, true);
+  // Pads: the first press after the card shows (A is button 0, B button 1).
+  timer = setInterval(() => {
+    const down = [...(navigator.getGamepads?.() || [])].filter(Boolean).map(g => [g.buttons[0]?.pressed, g.buttons[1]?.pressed]);
+    if (before) for (let i = 0; i < down.length; i++) {
+      if (down[i][0] && !before[i]?.[0]) return done(true);
+      if (down[i][1] && !before[i]?.[1]) return done(false);
+    }
+    before = down;
+  }, 50);
+  box.querySelector('[data-yes]').onclick = () => done(true);
+  box.querySelector('[data-no]').onclick = () => done(false);
+  document.body.appendChild(box);
+};
 (() => {
   const q = new URLSearchParams(location.search);
   if (!q.has('strangers') || q.get('cloud') === 'off') return;

@@ -822,7 +822,14 @@ pub(crate) mod page {
                 // (Online couches are browser only, examples/browser/online.rs.)
                 "set_public" => {
                     #[cfg(target_arch = "wasm32")]
-                    super::online::set_public(msg["public"].as_bool().unwrap_or(true));
+                    super::online::set_public(msg["public"].as_bool().unwrap_or(false));
+                }
+                // Public the first time: the page asks (strangers.js
+                // splitscreenConfirmPublic), and a yes comes back through
+                // `confirm_public`.
+                "confirm_public" => {
+                    #[cfg(target_arch = "wasm32")]
+                    if let Some(f) = { use wasm_bindgen::JsCast; web_sys::window().and_then(|w| js_sys::Reflect::get(&w, &"splitscreenConfirmPublic".into()).ok()).and_then(|f| f.dyn_into::<js_sys::Function>().ok()) } { let _ = f.call0(&wasm_bindgen::JsValue::NULL); }
                 }
                 "room_pickup" => {
                     let seat = msg["player_id"].as_str().and_then(|p| with(|h| seat_of(h, p)));
@@ -837,6 +844,10 @@ pub(crate) mod page {
         fn local_players(&self) -> usize { self.lobby.local_players() }
         fn tick(&mut self, controls: &[Controls]) {
             follow_loading();
+            if PUBLIC_OK.with(|p| p.replace(false)) {
+                self.lobby.host.public_confirmed = true;
+                self.lobby.set_public(true);
+            }
             // Bigger overlay on a phone: the screen is small in the hand.
             if let Some(dp) = app::web::short_side_dp() { game_room::hud::set_ui_scale(game_room::hud::ui_for_dp(dp)); }
             if let Some(mut party) = with(|h| std::mem::take(&mut h.dirty).then(|| h.party.clone())) {
@@ -1414,7 +1425,11 @@ pub(crate) mod page {
         let mut lobby = Lobby::new(options, players, 0)?;
         lobby.outbox = Some(vec![]);
         lobby.host.no_jukebox = true;
-        lobby.host.public = true;
+        // Private until somebody opens the room to strangers (Joep,
+        // 29 November 2026); the one-time 16+ yes is remembered here.
+        lobby.host.public = false;
+        lobby.host.public_confirmed = web_sys::window().and_then(|w| w.local_storage().ok().flatten())
+            .and_then(|s| s.get_item("splitscreen-public-ok").ok().flatten()).is_some();
         lobby.remember_view();
         app::web::log(&format!("Game Room built in {:.0} ms", t0.elapsed().as_secs_f32() * 1000.0));
         // The demo party, with this page's games, no phones and nothing loading.
@@ -1594,6 +1609,12 @@ pub(crate) mod page {
     #[cfg(target_arch = "wasm32")]
     #[wasm_bindgen]
     pub fn story_reply() -> Option<String> { warp::web::story_reply() }
+
+    thread_local! { static PUBLIC_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+    /// The page's yes to strangers (strangers.js): the room's switch goes to Public.
+    #[wasm_bindgen]
+    pub fn confirm_public() { PUBLIC_OK.with(|p| p.set(true)); }
 
     /// Claim waiting profile `pending` (its id) for seat `seat`, as a player
     /// at a door does (for tests, and pages with their own controls).

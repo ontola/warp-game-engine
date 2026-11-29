@@ -126,6 +126,11 @@ TURN comes from `/v1/ice`, as for the games. Nothing is recorded.
   with `--use-fake-device-for-media-stream` (three pages: every couch
   hears the two others, a leaving couch is dropped everywhere).
 
+- The Game Room switch starts on Private. The first time somebody turns
+  it to Public the page asks once per browser (`splitscreenConfirmPublic`
+  in `strangers.js`: everybody talking is 16 or older, no young children;
+  A/Enter yes, B/Esc no); a yes calls `confirm_public` and is remembered
+  in localStorage `splitscreen-public-ok` (Lobby `host.public_confirmed`).
 - Strangers ("Play with strangers", `strangers.js`): with the Game
   Room switch on Public the page hosts at once and each cloud poll carries
   `open` {game, couches} (`online::open_to_strangers`). The cloud's

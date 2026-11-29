@@ -50,8 +50,10 @@ fn show_others(others: Vec<Value>) {
 
 thread_local! {
     static PAGE: RefCell<Page> = const { RefCell::new(Page::Off) };
-    /// The Game Room's online switch: Public (the default) or Private.
-    static PUBLIC: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// The Game Room's online switch: Private (the default since Joep's
+    /// choice on 29 November 2026) or Public, which offers the room to
+    /// signed-in strangers.
+    static PUBLIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The online switch was thrown. Private and Public both take anyone
