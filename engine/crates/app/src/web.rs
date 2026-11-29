@@ -418,6 +418,12 @@ struct Shell {
     lock_seen: bool,
     /// When a click asked for the pointer lock, until it arrives.
     lock_asked: Option<Instant>,
+    /// The game took the cursor back for a moment (a card pick, a menu):
+    /// the lock comes back by itself when it wants the mouse again.
+    game_released: bool,
+    /// The player's last click or key press: a browser locks the pointer
+    /// only shortly after one.
+    gesture: Option<Instant>,
 }
 
 /// Say in the log when the browser refuses the pointer lock (it gives no reason).
@@ -847,7 +853,7 @@ pub fn run(cfg: crate::Config, game: Box<dyn Game>) {
     let mut devices = Devices::new(cfg.keyboard);
     devices.pointer_enabled = cfg.pointer;
     let shell = Shell { cfg, game, devices, window: None, live: Rc::new(RefCell::new(None)), acc: 0.0, last: Instant::now(), frames: 0, started: Instant::now(), failed: false, announced: false, hidden_editor:None, switched: Some((next_presentation(), Instant::now())), exited: false, back: Default::default(), named: 0, times: Vec::new(),
-        render_height: query_param("render").and_then(|h| h.parse().ok()), quality: None, mobile: mobile(), lock_seen: false, lock_asked: None,
+        render_height: query_param("render").and_then(|h| h.parse().ok()), quality: None, mobile: mobile(), lock_seen: false, lock_asked: None, game_released: false, gesture: None,
         bench: crate::bench::Bench::from_query(query_param("bench").as_deref()) };
     if shell.mobile { log("phone preset: lower resolution, no bloom or contact occlusion (?quality=full turns it off)"); }
     // Safari (and every iOS browser: WebKit) cannot compile the trees'
@@ -956,6 +962,7 @@ impl Shell {
             }
             self.devices.mouse_captured = false;
             self.devices.reset_mouse();
+            self.game_released = false;
         }
         // The canvas takes its size from the page's layout, which can settle
         // after the device is made: follow it every frame.
@@ -989,11 +996,26 @@ impl Shell {
         }
         self.lock_seen = locked;
         // The game wants the cursor (a menu, a card pick): let go of the lock.
-        // Taking it again waits for a click (browsers allow no other way).
         if self.devices.mouse_captured && self.game.mouse_capture() == Some(false) {
             if let Some(w) = &self.window { let _ = w.set_cursor_grab(CursorGrabMode::None); w.set_cursor_visible(true); }
             self.devices.mouse_captured = false;
             self.devices.reset_mouse();
+            self.game_released = true;
+        }
+        // And take it again once the game wants the mouse back, while the
+        // click or key that closed the pick still counts as a gesture (the
+        // browser allows no lock without one; then the next click takes it).
+        if self.game_released && !self.devices.mouse_captured && self.lock_asked.is_none() && self.cfg.keyboard
+            && self.game.mouse_capture() == Some(true) {
+            self.game_released = false;
+            if self.gesture.is_some_and(|t| t.elapsed().as_secs_f32() < 4.0) && let Some(w) = &self.window {
+                log("pointer lock requested (the game wants the mouse back)");
+                self.devices.reset_mouse();
+                let ok = w.set_cursor_grab(CursorGrabMode::Locked).is_ok();
+                w.set_cursor_visible(!ok);
+                self.devices.mouse_captured = ok;
+                self.lock_asked = Some(Instant::now());
+            }
         }
         self.devices.poll();
         let t_tick = Instant::now();
@@ -1215,7 +1237,7 @@ impl Shell {
             // Asked for from the click's MouseInput, still inside its gesture.
             // The browser may refuse (no gesture, Esc a moment ago): then the
             // lock never arrives and the frame loop counts it as not captured.
-            log("pointer lock requested (a click)");
+            log("pointer lock requested");
             let ok = w.set_cursor_grab(CursorGrabMode::Locked).is_ok();
             w.set_cursor_visible(!ok);
             self.devices.mouse_captured = ok;
@@ -1337,6 +1359,7 @@ impl ApplicationHandler for Shell {
                 winit::event::MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
             }),
             WindowEvent::MouseInput { state, button, .. } => {
+                if state == ElementState::Pressed { self.gesture = Some(Instant::now()); }
                 // A page locks the pointer only on a click: one click captures
                 // for a game that wants the mouse now (Some(true)) or leaves it
                 // to the player (None).
@@ -1347,6 +1370,7 @@ impl ApplicationHandler for Shell {
                 self.devices.mouse_button(button, state);
             }
             WindowEvent::KeyboardInput { event, .. } => {
+                if event.state == ElementState::Pressed && !matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape)) { self.gesture = Some(Instant::now()); }
                 let PhysicalKey::Code(code) = event.physical_key else { return };
                 use KeyCode::*;
                 if code == F1 {
