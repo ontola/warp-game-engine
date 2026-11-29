@@ -60,6 +60,9 @@ pub(crate) mod page {
         /// whether the room has seen them.
         pub(crate) links: Value,
         pub(crate) links_dirty: bool,
+        /// People on the other couches of this online room (online.rs),
+        /// shown in the room after this page's own players.
+        pub(crate) others: Vec<Value>,
         /// Each player's look before a phone profile replaced it.
         pub(crate) own_looks: Vec<Value>,
         /// The room, while a game has the screen.
@@ -831,9 +834,15 @@ pub(crate) mod page {
             follow_loading();
             // Bigger overlay on a phone: the screen is small in the hand.
             if let Some(dp) = app::web::short_side_dp() { game_room::hud::set_ui_scale(game_room::hud::ui_for_dp(dp)); }
-            if let Some(party) = with(|h| std::mem::take(&mut h.dirty).then(|| h.party.clone())) {
+            if let Some(mut party) = with(|h| std::mem::take(&mut h.dirty).then(|| h.party.clone())) {
                 let ids = party["players"].as_array().map(|l| l.iter().filter_map(|p| p["id"].as_str().map(String::from)).collect()).unwrap_or_default();
                 self.lobby.set_local(ids);
+                // The other couches' people stand in the room too (`remote`).
+                let others = with(|h| h.others.clone());
+                if !others.is_empty() {
+                    party["remote"] = json!(others.iter().map(|p| p["id"].clone()).collect::<Vec<_>>());
+                    if let Some(list) = party["players"].as_array_mut() { list.extend(others); }
+                }
                 self.lobby.set_party(party);
             }
             if let Some(links) = with(|h| std::mem::take(&mut h.links_dirty).then(|| h.links.clone())) { self.lobby.set_links(links); }

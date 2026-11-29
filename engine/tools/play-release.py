@@ -42,6 +42,9 @@ The checks, each in release.json:
   room and opens it to followers while in the lobby; a page opened with
   ?follow=CODE&r=OTHER follows that room without registering its own,
   keeps one code in the address bar and is not sent back to /app/.
+  follow:couches: over a relaying stand-in signaling socket, both rooms
+  show the other couch's player and the follower's plaque has the host's
+  code (its phones join that room).
 - firefox:<name> (--firefox): the same smoke test in Playwright's Firefox
   with WebGPU on (dom.webgpu.enabled), on Mesa's lavapipe Vulkan: the
   wgpu and naga of Firefox and Zen instead of Chrome's Dawn and Tint.

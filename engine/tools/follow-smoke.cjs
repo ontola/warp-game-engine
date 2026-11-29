@@ -46,7 +46,7 @@ const server = http.createServer((q, r) => {
     });
     return;
   }
-  if (p0 === '/v1/ice') { r.writeHead(200, { 'Content-Type': 'application/json' }); r.end('[]'); return; }
+  if (p0 === '/v1/ice') { r.writeHead(200, { 'Content-Type': 'application/json' }); r.end('{"iceServers": []}'); return; }
   // The room poll: its code, nothing else new.
   if (p0 === '/v1/lobbies/poll') { r.writeHead(200, { 'Content-Type': 'application/json' }); r.end(JSON.stringify({ room_code: CODE })); return; }
   if (p0.startsWith('/v1/')) { r.writeHead(204); r.end(); return; }
@@ -60,7 +60,35 @@ const server = http.createServer((q, r) => {
     r.end(data);
   });
 });
-// A WebSocket that stays open: the handshake and one text frame ({"you": n}).
+// WebSocket text frames: a server's (unmasked) and a client's (masked) read.
+const frame = text => {
+  const b = Buffer.from(text), n = b.length;
+  const head = n < 126 ? Buffer.from([0x81, n]) : n < 65536 ? Buffer.from([0x81, 126, n >> 8, n & 255]) : (() => { const h = Buffer.alloc(10); h[0] = 0x81; h[1] = 127; h.writeBigUInt64BE(BigInt(n), 2); return h; })();
+  return Buffer.concat([head, b]);
+};
+const reader = onText => {
+  let buf = Buffer.alloc(0);
+  return chunk => {
+    buf = Buffer.concat([buf, chunk]);
+    for (;;) {
+      if (buf.length < 2) return;
+      let n = buf[1] & 127, at = 2;
+      if (n === 126) { if (buf.length < 4) return; n = buf.readUInt16BE(2); at = 4; }
+      else if (n === 127) { if (buf.length < 10) return; n = Number(buf.readBigUInt64BE(2)); at = 10; }
+      const masked = buf[1] & 128, mask = masked ? buf.slice(at, at + 4) : null;
+      if (masked) at += 4;
+      if (buf.length < at + n) return;
+      const data = Buffer.from(buf.slice(at, at + n));
+      if (mask) for (let i = 0; i < n; i++) data[i] ^= mask[i & 3];
+      const op = buf[0] & 15;
+      buf = buf.slice(at + n);
+      if (op === 1) onText(data.toString());
+    }
+  };
+};
+const peers = new Map();           // signaling room -> Map(id -> socket)
+// The cloud's signaling (gamenight-cloud signal.rs): {"you": ID} on connect,
+// {"joined"/"left": ID} to the host, {"to", "data"} relayed as {"from", "data"}.
 server.on('upgrade', (q, socket) => {
   const u = new URL(q.url, 'http://x');
   const m = /^\/v1\/signal\/([^/]+)$/.exec(u.pathname);
@@ -71,13 +99,24 @@ server.on('upgrade', (q, socket) => {
   }
   const accept = crypto.createHash('sha1').update(q.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
   socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
-  const you = Buffer.from(JSON.stringify({ you: role === 'host' ? 0 : 1 }));
-  socket.write(Buffer.concat([Buffer.from([0x81, you.length]), you]));
+  const room = peers.get(m[1]) || new Map();
+  peers.set(m[1], room);
+  const id = role === 'host' ? 0 : Math.max(0, ...room.keys()) + 1;
+  room.set(id, socket);
+  socket.write(frame(JSON.stringify({ you: id })));
+  if (id !== 0) room.get(0)?.write(frame(JSON.stringify({ joined: id })));
   if (role === 'host') hosts.add(m[1]);
   sockets.push({ room: m[1], role, at: Date.now() });
-  socket.on('data', () => {});
+  socket.on('data', reader(text => {
+    let msg; try { msg = JSON.parse(text); } catch { return; }
+    const to = id === 0 ? msg.to : 0;
+    room.get(to)?.write(frame(JSON.stringify({ from: id, data: msg.data })));
+  }));
   socket.on('error', () => {});
-  socket.on('close', () => { if (role === 'host') hosts.delete(m[1]); });
+  socket.on('close', () => {
+    room.delete(id);
+    if (role === 'host') hosts.delete(m[1]); else room.get(0)?.write(frame(JSON.stringify({ left: id })));
+  });
 });
 
 (async () => {
@@ -133,6 +172,15 @@ server.on('upgrade', (q, socket) => {
   else if (codes.length !== 1 || codes[0] !== `follow=${CODE}`) record('follow', `address bar ${follower.page.url()} carries ${codes.join(', ') || 'no code'}, expected only follow=${CODE}`);
   else if (!joined) record('follow', `never joined room ${CODE}'s signaling`);
   else record('follow', null, `followed room ${CODE}: no room of its own, one code in the address bar, still on the page`);
+
+  // 3. One room for both couches: each shows the other's player, and the
+  //    follower's plaque has the host's code for its phones.
+  const shows = who => log.filter(l => l.startsWith(who + ': online: the room shows ')).pop();
+  const both = await until(follower.page, () => /shows [1-9]/.test(shows('host') || '') && /shows [1-9]/.test(shows('follower') || ''), 60000);
+  const plaque = await follower.page.evaluate(() => document.getElementById('warp-code')?.textContent || '');
+  if (!both) record('couches', `the couches never showed each other's people (host: ${shows('host') || 'nothing'}, follower: ${shows('follower') || 'nothing'})`);
+  else if (plaque !== CODE) record('couches', `the follower's room code reads "${plaque}", expected ${CODE}`);
+  else record('couches', null, `host: ${shows('host').split(': online: ')[1]}; follower: ${shows('follower').split(': online: ')[1]}; follower's code ${plaque}`);
 
   if (report) fs.writeFileSync(report, JSON.stringify({ origin, results, log: log.slice(-200) }, null, 1));
   await browser.close();

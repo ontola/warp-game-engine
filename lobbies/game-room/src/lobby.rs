@@ -104,10 +104,14 @@ impl Lobby {
         }
         let walkers: Vec<String> = self.controllers.values().cloned().collect();
         self.phones = self.host.party["phones"].as_array().map(|a| a.iter().map(s).collect()).unwrap_or_default();
+        // People on another couch in this online room (the browser host's
+        // `remote`): they stand in the room, awake, and never time out here;
+        // their own couch has their controllers.
+        let remote: Vec<String> = self.host.party["remote"].as_array().map(|a| a.iter().map(s).collect()).unwrap_or_default();
         // A character whose controller went keeps standing, asleep and marked,
         // until it comes back or the player is taken out. A phone player sits.
         self.bench = self.profiles.iter().map(|p| p.id.clone())
-            .filter(|id| !walkers.contains(id) && (self.phones.contains(id) || self.world.player(id).is_none())).collect();
+            .filter(|id| !walkers.contains(id) && !remote.contains(id) && (self.phones.contains(id) || self.world.player(id).is_none())).collect();
         let ids: Vec<String> = self.world.players.iter().map(|p| p.id.clone()).collect();
         for id in ids {
             if self.profile(&id).is_none() || self.bench.contains(&id) {
@@ -116,13 +120,13 @@ impl Lobby {
             }
         }
         for p in self.profiles.clone() {
-            if walkers.contains(&p.id) || self.phones.contains(&p.id) { self.lost_since.remove(&p.id); }
+            if walkers.contains(&p.id) || self.phones.contains(&p.id) || remote.contains(&p.id) { self.lost_since.remove(&p.id); }
             else { self.lost_since.entry(p.id.clone()).or_insert(self.time); }
         }
         let known: Vec<String> = self.profiles.iter().map(|p| p.id.clone()).collect();
         self.lost_since.retain(|id, _| known.contains(id));
         for (i, id) in known.iter().enumerate() {
-            if walkers.contains(id) { self.world.ensure_player(id, *slots.get(id).unwrap_or(&i)); }
+            if walkers.contains(id) || remote.contains(id) { self.world.ensure_player(id, *slots.get(id).unwrap_or(&i)); }
         }
         self.update_sleep();
         let shelf = self.host.shelf_games().len();
