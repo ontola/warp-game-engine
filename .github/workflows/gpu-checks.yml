@@ -1,5 +1,7 @@
 # Browser checks on a real GPU: the Mancave (RTX 5070 Ti, Windows), as a
-# self-hosted runner labelled `mancave-gpu`. Joep, 29 November 2026: the
+# self-hosted runner `Mancave-GPU` (group mancave-gpu, labels self-hosted,
+# Windows, mancave-gpu; headful in Joep's desktop session, Windows
+# PowerShell 5.1, so every step stays one plain command). Joep, 29 November 2026: the
 # release checks stay fast on GitHub's runners (SwiftShader, no GPU); what
 # needs a real GPU runs here, apart, in the Mancave's idle time.
 #
@@ -35,8 +37,11 @@ concurrency:
 jobs:
   gpu:
     if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')
-    runs-on: [self-hosted, mancave-gpu]
+    runs-on: [self-hosted, Windows, mancave-gpu]
     timeout-minutes: 60
+    defaults:
+      run:
+        shell: powershell
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,9 +56,10 @@ jobs:
           github-token: ${{ github.token }}
       - name: Playwright
         if: steps.bundle.outcome == 'success'
-        run: |
-          npm install --no-save --no-package-lock playwright@1.63.0
-          npx playwright install chromium
+        run: npm install --no-save --no-package-lock playwright@1.63.0
+      - name: Chromium
+        if: steps.bundle.outcome == 'success'
+        run: npx playwright install chromium
       - name: Game Room and every game
         if: steps.bundle.outcome == 'success'
         run: node engine/tools/play-smoke.cjs build/web --gpu hardware --game-timeout 180 --report build/gpu/smoke.json --shots build/gpu/shots
