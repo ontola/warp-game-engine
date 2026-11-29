@@ -5,6 +5,7 @@
 //! visible plants by a camera-dependent density hash.
 
 use glam::{Affine3A, Quat, Vec2, Vec3};
+use render::meadow_data::{grass_site_up, grass_slope_suitability};
 use render::scene::{ALPHA_TEST, GRASS, LIVE_GRASS, Material, Scene, TWO_SIDED};
 use render::vegetation_detail::DistanceProfile;
 use sideways::builder::{Chunk, N};
@@ -123,15 +124,57 @@ impl Iterator for SetBits {
         Some(index)
     }
 }
-struct GroundChunk { x0: f32, z0: f32, heights: Box<[f32]>, road: Box<[f32]> }
+struct GroundChunk {
+    x0: f32,
+    z0: f32,
+    heights: Box<[f32]>,
+    road: Box<[f32]>,
+    site_up: Box<[f32]>,
+}
 pub(crate) struct Ground(HashMap<Cell, GroundChunk>);
 #[derive(Clone, Copy)]
 struct Sample { height: f32, road: f32, up: f32 }
 
+// Adjacent chunks share a row of vertices. Consult the world grid when a
+// site's slope stencil crosses a border, including partially loaded corners.
+fn site_height(chunk: &Chunk, sources: &HashMap<Cell, &Chunk>, x: i32, z: i32) -> Option<f32> {
+    if (0..N as i32).contains(&x) && (0..N as i32).contains(&z) {
+        return Some(chunk.heights[z as usize * N + x as usize]);
+    }
+    let span = (N - 1) as i32;
+    let cx = chunk.cell.0 + x.div_euclid(span);
+    let cz = chunk.cell.1 + z.div_euclid(span);
+    let ix = x.rem_euclid(span);
+    let iz = z.rem_euclid(span);
+    for dz in 0..=i32::from(iz == 0) {
+        for dx in 0..=i32::from(ix == 0) {
+            if let Some(neighbour) = sources.get(&(cx - dx, cz - dz)) {
+                return Some(neighbour.heights[(iz + dz * span) as usize * N + (ix + dx * span) as usize]);
+            }
+        }
+    }
+    None
+}
+
 impl Ground {
     pub(crate) fn new(chunks: &[Chunk]) -> Self {
-        Self(chunks.iter().map(|c| (c.cell, GroundChunk { x0: c.x0 as f32, z0: c.z0 as f32,
-            heights: c.heights.clone().into_boxed_slice(), road: c.road_d.clone().into_boxed_slice() })).collect())
+        let sources: HashMap<_, _> = chunks.iter().map(|c| (c.cell, c)).collect();
+        Self(chunks.iter().map(|c| {
+            let mut site_up = Vec::with_capacity(N * N);
+            for z in 0..N as i32 {
+                for x in 0..N as i32 {
+                    let at = |dx, dz| site_height(c, &sources, x + dx, z + dz);
+                    site_up.push(grass_site_up(c.heights[z as usize * N + x as usize],
+                        [at(-1, 0), at(1, 0), at(0, -1), at(0, 1)], GRID as f32));
+                }
+            }
+            (c.cell, GroundChunk {
+                x0: c.x0 as f32, z0: c.z0 as f32,
+                heights: c.heights.clone().into_boxed_slice(),
+                road: c.road_d.clone().into_boxed_slice(),
+                site_up: site_up.into_boxed_slice(),
+            })
+        }).collect())
     }
     fn sample(&self, p: Vec2) -> Option<Sample> {
         let cell = ((p.x / CHUNK as f32).floor() as i32, (p.y / CHUNK as f32).floor() as i32);
@@ -144,9 +187,7 @@ impl Ground {
             let (indices, weights) = if x + z <= 1.0 { ([a, a + 1, a + N], [1.0 - x - z, x, z]) }
                 else { ([a + N + 1, a + N, a + 1], [x + z - 1.0, 1.0 - x, 1.0 - z]) };
             let interpolate = |values: &[f32]| (0..3).map(|k| values[indices[k]] * weights[k]).sum::<f32>();
-            let dx = if x + z <= 1.0 { c.heights[a + 1] - c.heights[a] } else { c.heights[a + N + 1] - c.heights[a + N] } / GRID as f32;
-            let dz = if x + z <= 1.0 { c.heights[a + N] - c.heights[a] } else { c.heights[a + N + 1] - c.heights[a + 1] } / GRID as f32;
-            return Some(Sample { height: interpolate(&c.heights), road: interpolate(&c.road), up: 1.0 / (1.0 + dx * dx + dz * dz).sqrt() });
+            return Some(Sample { height: interpolate(&c.heights), road: interpolate(&c.road), up: interpolate(&c.site_up) });
         }}
         None
     }
@@ -160,7 +201,8 @@ impl Ground {
     fn placement(&self, xz: Vec2, scale: f32) -> Option<(f32, f32)> {
         let root = self.sample(xz)?;
         let clearance = TUFT_WIDTH * 0.5 * scale;
-        if root.road < 0.9 + clearance || root.up <= 0.7 { return None; }
+        let slope_coverage = grass_slope_suitability(root.up);
+        if root.road < 0.9 + clearance || slope_coverage == 0.0 { return None; }
         if ![Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y].iter().all(|axis|
             self.sample(xz + *axis * clearance).is_some_and(|sample| sample.road >= 0.9)) { return None; }
         let verge = smooth(0.5, 1.4, root.road) * (1.0 - smooth(10.0, 22.0, root.road));
@@ -168,7 +210,7 @@ impl Ground {
         // This is a world habitat mask: camera position never changes membership.
         let wood = (0.55 + 0.45 * smooth(0.25, 0.65, noise(xz / 7.0)))
             * 0.95 * smooth(1.0, 3.0, root.road);
-        let coverage = verge.max(wood) * smooth(0.7, 0.82, root.up);
+        let coverage = verge.max(wood) * slope_coverage;
         Some((root.height, coverage))
     }
 }
@@ -273,7 +315,7 @@ impl LiveGroundCover {
             instance.flags |= LIVE_GRASS;
             instance.cluster_count = 0; instance.sphere[3] = 0.0;
         }
-        let ground_bytes = chunks.iter().map(|c| (c.heights.len() + c.road_d.len()) * std::mem::size_of::<f32>()).sum();
+        let ground_bytes = chunks.iter().map(|c| (2 * c.heights.len() + c.road_d.len()) * std::mem::size_of::<f32>()).sum();
         Self { detail_profile, growth_scale: 1.0, ground: Ground::new(chunks), excluded:None, mesh, first, capacity, anchors: None, tiles: BTreeMap::new(),
             active: HashMap::with_capacity(capacity), free: (0..capacity).collect(), stats: Stats { detail_profile, capacity, ground_bytes, ..Default::default() } }
     }
@@ -409,6 +451,48 @@ mod tests {
         let stream = LiveGroundCover::with_mesh(&mut scene, chunks, mesh, capacity, profile);
         (scene, stream)
     }
+    #[test]
+    fn slope_changes_continuously_across_chunks_without_moving_roots() {
+        let mut left = chunk((-1, 0), 5.0);
+        let mut right = chunk((0, 0), 5.0);
+        // A flat verge meets an embankment at the shared x=0 column.
+        for c in [&mut left, &mut right] {
+            for z in 0..N {
+                for x in 0..N {
+                    let wx = c.x0 as f32 + x as f32 * GRID as f32;
+                    c.heights[z*N+x] = wx.max(0.0) * 1.25;
+                }
+            }
+        }
+        let ground = Ground::new(&[left, right]);
+        let sample = |x| ground.sample(Vec2::new(x, 11.0)).unwrap();
+        assert!((sample(-0.001).up - sample(0.001).up).abs() < 0.0003);
+        assert!(sample(-1.0).up > sample(0.0).up && sample(0.0).up > sample(1.0).up);
+        assert_eq!(sample(-1.0).height, 0.0);
+        assert_eq!(sample(1.0).height, 1.25);
+        let cover = |x| ground.expected_coverage(Vec2::new(x, 11.0), 1.0);
+        assert!(cover(-0.001) > 0.05 && cover(0.001) < 0.95);
+        assert!((cover(-0.001) - cover(0.001)).abs() < 0.002);
+        // Missing chunks must never extrapolate roots across the stage edge.
+        assert!(ground.sample(Vec2::new(0.0, -0.1)).is_none());
+    }
+    #[test]
+    fn opposite_terrain_diagonals_can_share_one_grass_edge() {
+        let mut c = chunk((0, 0), 5.0);
+        // One cell has one flat and one very steep triangle. Root Y still
+        // follows the exact two-plane surface; habitat varies through it.
+        c.heights[2*N+2] = 2.4;
+        let ground = Ground::new(&[c]);
+        let low = ground.sample(Vec2::new(3.0, 2.999)).unwrap();
+        let high = ground.sample(Vec2::new(3.0, 3.001)).unwrap();
+        assert_eq!(low.height, 0.0);
+        assert!(high.height > 0.0);
+        assert!((low.up - high.up).abs() < 0.001);
+        let coverage = |y| ground.expected_coverage(Vec2::new(3.0, y), 1.0);
+        assert!((coverage(2.999) - coverage(3.001)).abs() < 0.003);
+        assert!(coverage(2.999) < 0.99 && coverage(3.001) > 0.0);
+    }
+
     #[test]
     fn exact_native_roots_and_road_exclusion() {
         let mut c = chunk((0, 0), 5.0); c.heights[1] = 2.0; c.heights[N] = 4.0; c.heights[N + 1] = 10.0;

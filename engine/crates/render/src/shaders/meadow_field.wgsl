@@ -63,6 +63,13 @@ fn meadow_material_tint(xz:vec2<f32>,cell:vec2<i32>,seed:u32)->vec3<f32> {
         +0.12*meadow_random(cell,71u,seed);
     return pigment*vigor;
 }
+// Interpolated soil up component of natural fields. Keep in sync with
+// grass_slope_suitability in meadow_data.rs.
+const MEADOW_EXPOSED_UP:f32=0.56;
+const MEADOW_FULL_UP:f32=0.82;
+fn meadow_slope_suitability(up:f32)->f32 {
+    return smoothstep(MEADOW_EXPOSED_UP,MEADOW_FULL_UP,up);
+}
 // Road/slope suitability before conservative native-terrain support rejection.
 // Suitable interiors stay fully occupied: pigment/growth variation must not
 // remove an entire shared patch and expose its footprint as a bald square.
@@ -70,5 +77,5 @@ fn meadow_material_tint(xz:vec2<f32>,cell:vec2<i32>,seed:u32)->vec3<f32> {
 fn meadow_habitat_coverage(xz:vec2<f32>,road:f32,up:f32,seed:u32)->f32 {
     let verge=smoothstep(0.5,1.4,road)*(1.0-smoothstep(10.0,22.0,road));
     let wood=smoothstep(1.0,3.0,road);
-    return max(verge,wood)*smoothstep(0.7,0.74,up);
+    return max(verge,wood)*meadow_slope_suitability(up);
 }

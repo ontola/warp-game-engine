@@ -20,6 +20,12 @@ python games/warp-theft-auto/scripts/bake_forest.py
 
 The game loads the resulting static glTF assets on desktop and phone. Each stand shares one mesh per species across its placements. This path has no in-game tree growth, articulated wind or per-camera vegetation streaming cost. The separate `plants.grow` API remains available to games that need to generate or inspect living specimens at runtime.
 
+## Grass on banks and exposed soil
+
+A grass field can describe the growing conditions around each terrain vertex independently of the triangle supporting a blade. `grass_site_up` estimates the local steepness from the four adjacent height samples. Opposite slopes on a narrow ridge both contribute. At a boundary the estimate uses the available neighbours. The GPU interpolates this value at each tuft root and applies the same smooth slope response as the Rust helper `grass_slope_suitability`. Native ground height, orientation and road clearance still use the supporting triangle.
+
+Sideways uses this field in two ways. The GPU meadow shortens the blades at their existing anchors as a tuft approaches exposed rock. The photographed grass in a normal native drive uses the same habitat response as a stable probability that a tuft will grow. The optional far cover samples that probability too. Slope is a proxy for exposed soil. Local pigment and species variation can still describe a patch within a favourable site. [Measured roadside example](log/2026-11-29-sideways-grass-habitat.md)
+
 ## Where we are
 
 **Overall status: incomplete.** GPU incremental complete-cut selection, bounded

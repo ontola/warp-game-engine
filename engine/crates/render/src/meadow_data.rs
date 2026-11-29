@@ -409,13 +409,42 @@ impl RibbonShading {
     }
 }
 
+/// Estimate how level the soil around a grass root is from the heights at a
+/// terrain vertex and its left, right, back and front neighbours. RMS slope
+/// retains the steepness of a narrow ridge whose two gradients would cancel.
+/// Missing neighbours at the edge of supported ground contribute no slope.
+pub fn grass_site_up(center_height: f32, neighbors: [Option<f32>; 4], cell: f32) -> f32 {
+    let axis_squared = |a: Option<f32>, b: Option<f32>| {
+        let squared = |height: f32| ((height - center_height) / cell).powi(2);
+        match (a, b) {
+            (Some(a), Some(b)) => (squared(a) + squared(b)) * 0.5,
+            (Some(a), None) | (None, Some(a)) => squared(a),
+            (None, None) => 0.0,
+        }
+    };
+    (1.0 + axis_squared(neighbors[0], neighbors[1])
+        + axis_squared(neighbors[2], neighbors[3])).sqrt().recip()
+}
+
+const GRASS_EXPOSED_UP: f32 = 0.56;
+const GRASS_FULL_UP: f32 = 0.82;
+
+/// Slope response for natural grass, shared with meadow_slope_suitability in WGSL.
+/// Gentle ground retains its full growth. On exposed banks blades taper to zero.
+pub fn grass_slope_suitability(up: f32) -> f32 {
+    let t = ((up - GRASS_EXPOSED_UP) / (GRASS_FULL_UP - GRASS_EXPOSED_UP)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 #[derive(Clone, Debug)]
 pub struct MeadowField {
     pub origin: [f32; 2],
     pub cell: f32,
     pub width: u32,
     pub height: u32,
-    /// Terrain grid points [height, signed road clearance, valid (0/1), certified road-plane radius].
+    /// Terrain grid points [height, signed road clearance, habitat, certified road-plane radius].
+    /// Habitat is 0 for a hole, 1 for legacy face-slope placement, or 2 +
+    /// the vertex soil up component (0..1) for continuous slope response.
     /// A positive radius certifies a lower bound for clearance across each triangle of this cell
     /// plus that radius beyond its edges. Zero uses the ordinary within-triangle test.
     /// Interpolate the native triangles split at local x+z <= 1; never
@@ -455,7 +484,7 @@ impl MeadowField {
         if self
             .samples
             .iter()
-            .any(|s| s.iter().any(|v| !v.is_finite()) || !(s[2] == 0.0 || s[2] == 1.0))
+            .any(|s| s.iter().any(|v| !v.is_finite()) || !(s[2] == 0.0 || s[2] == 1.0 || (2.0..=3.0).contains(&s[2])))
         {
             return Err("invalid meadow terrain samples".into());
         }
@@ -466,6 +495,24 @@ impl MeadowField {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grass_site_slope_matches_planes_and_retains_exposed_ridges() {
+        let module = naga::front::wgsl::parse_str(include_str!("shaders/meadow_field.wgsl")).unwrap();
+        for (name, rust) in [("MEADOW_EXPOSED_UP", GRASS_EXPOSED_UP), ("MEADOW_FULL_UP", GRASS_FULL_UP)] {
+            let (_, value) = module.constants.iter().find(|(_, c)| c.name.as_deref() == Some(name)).unwrap();
+            assert!(matches!(module.global_expressions[value.init], naga::Expression::Literal(naga::Literal::F32(f)) if f == rust));
+        }
+        let slope = grass_site_up(10.0, [Some(8.0), Some(12.0), Some(9.0), Some(11.0)], 2.0);
+        assert!((slope - (1.0_f32 + 1.0 + 0.25).sqrt().recip()).abs() < 1e-6);
+        let boundary = grass_site_up(10.0, [None, Some(12.0), Some(9.0), None], 2.0);
+        assert_eq!(slope, boundary);
+        let ridge = grass_site_up(10.0, [Some(6.0), Some(6.0), None, None], 2.0);
+        assert_eq!(grass_slope_suitability(ridge), 0.0);
+        let plain = grass_site_up(10.0, [Some(10.0); 4], 2.0);
+        assert_eq!(grass_slope_suitability(plain), 1.0);
+        assert!((0.0..1.0).contains(&grass_slope_suitability(slope)));
+    }
 
     #[test]
     fn rounded_meadow_normals_preserve_geometry_and_match_shared_lod_positions() {

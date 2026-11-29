@@ -67,6 +67,8 @@ from a recorded developer playtest. Copying only the executable is insufficient:
 legacy photographed grass is constructed. `KERN_MEADOW_AGGREGATE=1` alone does
 not select the meadow.
 
+On a natural bank, grass uses the steepness around each root. The photographed tufts in a native drive become sparser on exposed ground. The GPU meadow keeps each tuft's blade anchors and reduces growth toward the rock. The road clearance still follows the driving surface. [Grass on banks and exposed soil](../../engine/docs/vegetation-architecture.md#grass-on-banks-and-exposed-soil)
+
 The GPU meadow defaults to `SIDEWAYS_MEADOW_PROFILE=windswept`: curved blades,
 yellow-green tips and travelling noise wind. Six segments smoothly morph into
 one triangle over growth-scaled 3â€“6 m; the cooked three-segment cut is unused.

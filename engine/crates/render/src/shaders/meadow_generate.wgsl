@@ -39,7 +39,7 @@ fn meadow_growth_factor(xz:vec2<f32>,cell:vec2<i32>,seed:u32)->f32 {
     return clamp(0.7+0.6*vigor,0.7,1.3);
 }
 
-struct MeadowGround {height:f32,road:f32,up:f32,valid:bool,slope:vec2<f32>,road_gradient:vec2<f32>,road_plane_safe:bool};
+struct MeadowGround {height:f32,road:f32,up:f32,site_up:f32,valid:bool,slope:vec2<f32>,road_gradient:vec2<f32>,road_plane_safe:bool};
 fn meadow_ground_at(xz:vec2<f32>)->MeadowGround {
     var result:MeadowGround;
     if meadow.grid.x<2u || meadow.grid.y<2u || meadow.field.z<=0.0 {return result;}
@@ -69,7 +69,12 @@ fn meadow_ground_at(xz:vec2<f32>)->MeadowGround {
     // fields with a zero certificate keep their original within-triangle test.
     result.road_plane_safe=meadow_ground[a].w>=meadow.support.x
         || meadow_road_plane_safe(f,meadow.field.z,meadow.support.x);
-    result.up=inverseSqrt(1.0+dot(slope,slope));result.slope=slope;result.valid=true;return result;
+    result.up=inverseSqrt(1.0+dot(slope,slope));
+    // A negative site_up requests the legacy face test. The three native
+    // vertices already fetched above carry the natural field's soil slope.
+    let habitats=vec3<f32>(aa.z,bb.z,cc.z);
+    result.site_up=select(-1.0,dot(habitats-2.0,weights),all(habitats>=vec3<f32>(2.0)));
+    result.slope=slope;result.valid=true;return result;
 }
 fn meadow_write4(offset:u32,value:vec4<f32>) {
     let words=bitcast<vec4<u32>>(value);
@@ -152,7 +157,14 @@ fn meadow_generate_cell(cell:vec2<i32>,page:bool)->MeadowCandidate {
     let xz=(vec2<f32>(cell)+meadow_root_fraction(cell,seed))*meadow.field.w;
     let horizontal=distance(xz,view.cam.xz);
     if !page && (horizontal>=meadow.range.x || (meadow.support.z>1.5 && horizontal<meadow.shape.w)) {return result;}
-    let scale=meadow_growth_factor(xz,cell,seed)*meadow.shape.x;
+    let ground=meadow_ground_at(xz);
+    if !ground.valid {return result;}
+    var scale=meadow_growth_factor(xz,cell,seed)*meadow.shape.x;
+    if ground.site_up>=0.0 {
+        // Scale the blades around their individual anchors, not the entire
+        // patch. Edges recede smoothly without punching out a full tuft.
+        scale*=meadow_slope_suitability(ground.site_up);
+    } else if ground.up<=0.7 {return result;}
     if scale<=0.0 {return result;}
     let variant=meadow_source_variant(cell,xz,seed,meadow.grid.w,meadow_recipe[0].z);
     var max_angle=0.0;
@@ -169,8 +181,6 @@ fn meadow_generate_cell(cell:vec2<i32>,page:bool)->MeadowCandidate {
     // the windswept recipe. Its angle varies with height but preserves length.
     let wind_margin=select(meadow.support.y*scale*max_angle*1.5,0.0,meadow.wind_history.w>0.5);
     let clearance=rest_radius+wind_margin;
-    let ground=meadow_ground_at(xz);
-    if !ground.valid || ground.up<=0.7 {return result;}
     let trim_road=ground.road_plane_safe && dot(ground.road_gradient,ground.road_gradient)>1e-8
         && all(abs(ground.road_gradient)<vec2<f32>(65504.0));
     var packed_road_gradient=0u;var usable_road=0.0;
@@ -193,7 +203,8 @@ fn meadow_generate_cell(cell:vec2<i32>,page:bool)->MeadowCandidate {
         let edge=meadow_ground_at(xz+directions[k]*clearance);
         if !edge.valid || (!trim_road && edge.road<0.9) {return result;}
     }
-    let coverage=meadow_habitat_coverage(xz,ground.road,ground.up,seed);
+    let habitat_up=select(ground.up,ground.site_up,ground.site_up>=0.0);
+    let coverage=meadow_habitat_coverage(xz,ground.road,habitat_up,seed);
     // Suitable cells retain their shared source. Gradual patch-edge density
     // is authored into actual blade roots and recooked into the far atlas;
     // deleting a whole cell here would expose square holes in both paths.

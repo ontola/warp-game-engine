@@ -187,9 +187,24 @@ fn terrain_samples(heightfield: &Heightfield, chunks: &[Chunk]) -> Result<Vec<[f
                         "meadow root heights differ from the rendered native heightfield".into(),
                     );
                 }
-                samples[target] = [height, road, 1.0, 0.0];
+                if samples[target][2] > 0.0 { samples[target][1] = road; }
             }
         }
+    }
+    // Bake site slope once, after both native and distant ground are available.
+    // Root height/tilt and road clearance still use their exact terrain triangles.
+    let width = heightfield.w as usize;
+    let valid_height = |i: usize| heightfield.heights.get(i).copied()
+        .filter(|h| h.is_finite() && *h > -1e8);
+    for (i, sample) in samples.iter_mut().enumerate() {
+        if sample[2] == 0.0 { continue; }
+        let x = i % width;
+        let left = if x > 0 { valid_height(i - 1) } else { None };
+        let right = if x + 1 < width { valid_height(i + 1) } else { None };
+        let back = i.checked_sub(width).and_then(valid_height);
+        let front = valid_height(i + width);
+        let local_up = render::meadow_data::grass_site_up(sample[0], [left, right, back, front], heightfield.cell);
+        sample[2] = 2.0 + local_up;
     }
     Ok(samples)
 }
@@ -237,7 +252,7 @@ pub fn build(
     let triangles = geometry
         .lod_ranges
         .map(|levels| levels.map(|range| range[1] / 3));
-    let valid = samples.iter().filter(|s| s[2] == 1.0).count();
+    let valid = samples.iter().filter(|s| s[2] >= 0.5).count();
     let bytes = samples.len() * std::mem::size_of::<[f32; 4]>();
     let field = MeadowField {
         origin: heightfield.origin,
@@ -453,7 +468,7 @@ mod tests {
     }
     #[test]
     fn native_height_bits_and_signed_road_clearance_survive_with_invalid_holes() {
-        let chunk = chunk();
+        let mut chunk = chunk();
         let width = N + 2;
         let mut heightfield = Heightfield {
             origin: [0.0; 2],
@@ -474,18 +489,47 @@ mod tests {
                 let sample = samples[z * width + x];
                 assert_eq!(sample[0].to_bits(), chunk.heights[z * N + x].to_bits());
                 assert_eq!(sample[1], chunk.road_d[z * N + x]);
-                assert_eq!(sample[2], 1.0);
+                assert!((2.0..=3.0).contains(&sample[2]));
             }
         }
         assert!(
             samples[0][1] < 0.0,
             "road interior must remain excluded by the habitat shader"
         );
-        assert_eq!(samples[N * width + N], [55.0, 100.0, 1.0, 0.0]);
+        assert_eq!(samples[N * width + N], [55.0, 100.0, 3.0, 0.0]);
         assert_eq!(samples[(width - 1) * width + width - 1], [0.0; 4]);
+        chunk.heights[3] = -1e9;
+        heightfield.heights[3] = -1e9;
+        let hole = terrain_samples(&heightfield, std::slice::from_ref(&chunk)).unwrap();
+        assert_eq!(hole[3], [0.0; 4]);
         heightfield.heights[4] = 999.0;
         assert!(terrain_samples(&heightfield, &[chunk]).is_err());
     }
+    #[test]
+    fn grass_habitat_crosses_a_terrain_diagonal_without_a_patch_step() {
+        // The first triangle is flat. The second rises 1.7 m on both axes,
+        // giving a face up of .64 and a fully bare triangle under the old test.
+        let heightfield = Heightfield {
+            origin: [0.0; 2], cell: GRID as f32, w: 2, h: 2,
+            heights: vec![0.0, 0.0, 0.0, 1.7],
+        };
+        let samples = terrain_samples(&heightfield, &[]).unwrap();
+        let habitat = |x: f32, z: f32| {
+            let (ids, weights) = if x + z <= 1.0 {
+                ([0, 1, 2], [1.0 - x - z, x, z])
+            } else {
+                ([3, 2, 1], [x + z - 1.0, 1.0 - x, 1.0 - z])
+            };
+            let up = (0..3).map(|j| (samples[ids[j]][2]-2.0)*weights[j]).sum();
+            render::meadow_data::grass_slope_suitability(up)
+        };
+        let low_side = habitat(0.5, 0.49999);
+        let high_side = habitat(0.5, 0.50001);
+        assert!((0.0..1.0).contains(&low_side));
+        assert!((low_side - high_side).abs() < 0.0001);
+        assert!(habitat(0.0, 0.0) > low_side && habitat(1.0, 1.0) < high_side);
+    }
+
     #[test]
     fn grid_keeps_native_triangle_support_instead_of_bilinear_surface() {
         let chunk = chunk();
