@@ -62,7 +62,22 @@ thread_local! {
     static NOTICE: RefCell<Option<String>> = const { RefCell::new(None) };
     /// The passing banner's button glyph ([`banner_glyph`]), drawn before it.
     static GLYPH: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The staying notice's kicker ([`notice`]): it is the browser page's
+    /// `.pad-card` then (amber kicker, title, line, controller icon).
+    static KICKER: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The same for the passing banner (a tap's hint).
+    static PASSING_KICKER: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// A tap on the screen made the controller card nod (until when).
+    static NOD: Cell<Option<Instant>> = const { Cell::new(None) };
 }
+
+/// Game controllers Android lists now (InputDevice sources gamepad or
+/// joystick), counted by the activity's thread once a second.
+static PADS_LISTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Pads that pressed A on the loading screen: the host seats them as soon
+/// as the room is up ([`take_early_pad`]), as the browser page's
+/// `window.splitscreenEarlyPads`. The second list stays, for the card's count.
+static EARLY: Mutex<(Vec<u32>, Vec<u32>)> = Mutex::new((Vec::new(), Vec::new()));
 
 // --- The browser shell's API -------------------------------------------
 
@@ -100,10 +115,10 @@ pub fn loading() -> (Option<f32>, String) { LOADING.with(|l| l.borrow().clone())
 /// and it comes back after). "Title\nsmaller line" shows two lines with a
 /// controller icon, as the browser page's notice. The page shows these as HTML.
 pub fn banner(text: &str, seconds: Option<f32>) {
-    if seconds.is_some() { GLYPH.with(|g| *g.borrow_mut() = None); }
+    if seconds.is_some() { GLYPH.with(|g| *g.borrow_mut() = None); PASSING_KICKER.with(|k| *k.borrow_mut() = None); }
     match seconds {
         Some(s) => BANNER.with(|b| *b.borrow_mut() = Some((text.to_string(), Some(Instant::now() + Duration::from_secs_f32(s))))),
-        None => NOTICE.with(|n| *n.borrow_mut() = Some(text.to_string())),
+        None => { NOTICE.with(|n| *n.borrow_mut() = Some(text.to_string())); KICKER.with(|k| *k.borrow_mut() = None); }
     }
 }
 
@@ -117,8 +132,39 @@ pub fn banner_glyph(key: &str, text: &str, seconds: f32) {
 /// Take the line [`banner`] shows away, when it is `text` (None: any).
 pub fn clear_banner(text: Option<&str>) {
     BANNER.with(|b| { let mut b = b.borrow_mut(); if text.is_none() || b.as_ref().is_some_and(|(t, _)| Some(t.as_str()) == text) { *b = None; } });
-    NOTICE.with(|b| { let mut b = b.borrow_mut(); if text.is_none() || b.as_deref() == text { *b = None; } });
+    NOTICE.with(|b| { let mut b = b.borrow_mut(); if text.is_none() || b.as_deref() == text { *b = None; KICKER.with(|k| *k.borrow_mut() = None); } });
 }
+
+/// A notice that stays (as [`banner`] without seconds) drawn as the
+/// browser page's controller card (index.html `.pad-card`): the amber
+/// `kicker` ("Best with a controller"), then `text`'s title and line.
+/// " A " in the title is A's green disc. [`clear_banner`] with `text`
+/// takes it away.
+pub fn notice(kicker: &str, text: &str) {
+    NOTICE.with(|n| *n.borrow_mut() = Some(text.to_string()));
+    KICKER.with(|k| *k.borrow_mut() = Some(kicker.to_string()));
+}
+
+/// Controllers connected now: the game controllers Android lists, or the
+/// pads that sent something (a pad Android lists as something else).
+pub fn pads_connected() -> usize {
+    PADS_LISTED.load(std::sync::atomic::Ordering::Relaxed).max(crate::android_pads::read().len())
+}
+
+/// Pad `index` pressed A on the loading screen: true once, then it is
+/// taken off (the host seats it as the room opens).
+pub fn take_early_pad(index: u32) -> bool {
+    let mut early = EARLY.lock().unwrap_or_else(|e| e.into_inner());
+    let at = early.0.iter().position(|i| *i == index);
+    if let Some(at) = at { early.0.remove(at); }
+    at.is_some()
+}
+
+/// Voice chat between couches is the browser page's (voice.js): a phone
+/// host has none yet.
+pub fn voice_active() -> bool { false }
+pub fn voice_muted() -> bool { false }
+pub fn toggle_voice() {}
 
 /// Nothing to yield to: frames are the render thread's own.
 pub async fn yield_to_browser() {
@@ -640,9 +686,13 @@ pub fn main(app: AndroidApp, start: impl FnOnce() + Send + 'static) {
         });
         // Input can arrive without the InputAvailable wake on some phones.
         input(&app, &tx);
-        if checked.elapsed() > Duration::from_secs(2) {
+        // Once a second: the loading card says soon after a pad connects.
+        if checked.elapsed() > Duration::from_secs(1) {
             checked = Instant::now();
-            if let Some(ids) = device_ids(&app) { crate::android_pads::keep_only(&ids); }
+            if let Some(ids) = device_ids(&app) {
+                crate::android_pads::keep_only(&ids);
+                if let Some(n) = gamepads(&app, &ids) { PADS_LISTED.store(n, std::sync::atomic::Ordering::Relaxed); }
+            }
         }
         if destroyed || render.as_ref().map_or(true, |r| r.is_finished()) { break; }
     }
@@ -722,7 +772,18 @@ pub fn tap_opens(url: Option<&str>, seconds: f32) {
 /// A tap on the screen: open the page [`tap_opens`] set, in the room only.
 fn tapped() {
     if IN_GAME.with(|g| g.get()) { return; }
-    if let Some((url, until)) = TAP_OPENS.with(|t| t.borrow_mut().take()) && Instant::now() < until { open_url(&url); }
+    if let Some((url, until)) = TAP_OPENS.with(|t| t.borrow_mut().take()) && Instant::now() < until { open_url(&url); return; }
+    // The phone is the TV and a finger plays nobody: the controller card
+    // nods (the empty room's, the loading screen's), or, when none is up,
+    // says so for a moment (the browser page's #key-hint for a key).
+    NOD.with(|n| n.set(Some(Instant::now())));
+    let card = KICKER.with(|k| k.borrow().is_some()) && BANNER.with(|b| b.borrow().is_none());
+    let loading = SHELL.with(|s| s.borrow().as_ref().is_none_or(|s| s.frames == 0));
+    if !card && !loading {
+        let title = if pads_connected() > 0 { "Press A to join" } else { "Grab a controller" };
+        banner(&format!("{title}\nThe screen is the TV: connect a controller, or scan the QR code with your phone."), Some(4.0));
+        PASSING_KICKER.with(|k| *k.borrow_mut() = Some("Best with a controller".into()));
+    }
 }
 
 /// Open `url` in the phone's browser (an ACTION_VIEW intent).
@@ -774,6 +835,24 @@ fn device_ids(app: &AndroidApp) -> Option<Vec<i32>> {
     let mut out = vec![0; n];
     env.get_int_array_region(&ids, 0, &mut out).ok()?;
     Some(out)
+}
+
+/// How many of `ids` are game controllers (InputDevice sources gamepad
+/// or joystick, not virtual), for the controller card before a pad sent
+/// anything.
+fn gamepads(app: &AndroidApp, ids: &[i32]) -> Option<usize> {
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) }.ok()?;
+    let mut env = vm.attach_current_thread().ok()?;
+    let mut n = 0;
+    for id in ids {
+        let Ok(dev) = env.call_static_method("android/view/InputDevice", "getDevice", "(I)Landroid/view/InputDevice;", &[(*id).into()]).and_then(|v| v.l()) else { continue };
+        if dev.is_null() { continue; }
+        let sources = env.call_method(&dev, "getSources", "()I", &[]).and_then(|v| v.i()).unwrap_or(0) as u32;
+        let virt = env.call_method(&dev, "isVirtual", "()Z", &[]).and_then(|v| v.z()).unwrap_or(true);
+        let _ = env.delete_local_ref(dev);
+        if !virt && (sources & 0x0000_0401 == 0x0000_0401 || sources & 0x0100_0010 == 0x0100_0010) { n += 1; }
+    }
+    Some(n)
 }
 
 /// The launching intent's `query` string extra, as key=value pairs.
@@ -1082,7 +1161,8 @@ fn draw_loading() {
             }
             gfx.hud_icon = true;
         }
-        let top = size[1] * 0.26;
+        // Higher than the page's centre: the controller card goes under the bar.
+        let top = size[1] * 0.17;
         d.image([(size[0] - icon) * 0.5, top, icon, icon], render::hud::HudImage(0x1C0), [0.0, 0.0, 1.0, 1.0], [1.0; 4], clip);
         let wf = 60.0 * s;
         let (a, b) = ("Splitscreen", ".Club");
@@ -1109,6 +1189,7 @@ fn draw_loading() {
             d.circle([x + done - h * 0.5, y + h * 0.5], h * 0.5, VIOLET, clip);
         }
         text(&mut d, 2, &step, 0.0, y + 26.0 * s, 18.0 * s, [168, 173, 196, 255], size[0], body, clip);
+        loading_card(&mut d, size[0] * 0.5, y + 74.0 * s, s, size[0] - 32.0 * s, clip);
         let texture = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
             _ => { surface.configure(&gfx.gpu.device, config); return; }
@@ -1426,13 +1507,19 @@ fn draw_banner(hud: &mut HudDrawList, size: [u32; 2]) {
         if b.as_ref().is_some_and(|(_, until)| until.is_some_and(|u| Instant::now() > u)) { *b = None; }
         b.as_ref().map(|(t, _)| t.clone())
     });
-    let glyph = if passing.is_some() { GLYPH.with(|g| g.borrow().clone()) } else { None };
+    let (glyph, kicker) = if passing.is_some() { (GLYPH.with(|g| g.borrow().clone()), PASSING_KICKER.with(|k| k.borrow().clone())) } else { (None, KICKER.with(|k| k.borrow().clone())) };
     let line = passing.or_else(|| NOTICE.with(|n| n.borrow().clone()));
     let Some(line) = line else { return };
     let (_, bold, body) = brand_fonts();
     let (w, h) = (size[0] as f32, size[1] as f32);
     let s = h / 720.0;
     let clip = [0.0, 0.0, w, h];
+    if let Some(kicker) = kicker {
+        let (title, sub) = line.split_once('\n').unwrap_or((&line, ""));
+        hud.begin_overlay();
+        pad_card(hud, w * 0.5, 28.0 * s, s, w - 32.0 * s, &kicker, title, sub, nodding(RIM), clip);
+        return;
+    }
     let (title, sub) = match line.split_once('\n') { Some((t, u)) => (t.to_string(), Some(u.to_string())), None => (line.clone(), None) };
     let (tf, sf) = (22.0 * s, 16.0 * s);
     let tw = render::hud::measure(&title, bold, tf)[0];
@@ -1467,6 +1554,96 @@ fn draw_banner(hud: &mut HudDrawList, size: [u32; 2]) {
     let align = if sub.is_some() || glyph.is_some() { TextAlign::Left } else { TextAlign::Center };
     hud.text.push(TextRun { id: 0xBA77E2, text: title, position: [tx, ty], bounds: clip, font_size: tf, color: [238, 240, 252, 255], font: bold, align, width: tcw });
     if let Some(u) = sub { hud.text.push(TextRun { id: 0xBA77E3, text: u, position: [tx, ty + tf * 1.3], bounds: clip, font_size: sf, color: [168, 173, 196, 255], font: body, align, width: tcw }); }
+}
+
+/// The card's rim: as index.html `.pad-card`, `.found` and `.ready`.
+const RIM: [f32; 4] = [1.0, 1.0, 1.0, 0.1];
+const RIM_FOUND: [f32; 4] = [1.0, 0.706, 0.329, 0.6];
+const RIM_READY: [f32; 4] = [0.239, 0.863, 0.592, 0.7];
+
+/// `rim`, or amber while the card nods after a tap (index.html's `nod`, .9 s).
+fn nodding(rim: [f32; 4]) -> [f32; 4] {
+    let t = NOD.with(|n| n.get()).map_or(1.0, |t| t.elapsed().as_secs_f32() / 0.9);
+    if t >= 1.0 { return rim; }
+    let k = (t * std::f32::consts::PI).sin();
+    let to = [1.0, 0.706, 0.329, 0.95];
+    std::array::from_fn(|i| rim[i] + (to[i] - rim[i]) * k)
+}
+
+/// The browser page's controller card (index.html `.pad-card`), top
+/// centre at `cx`, `y`: the controller icon, an amber upper-case
+/// `kicker`, the bold `title` (its " A " as A's green disc) and a muted
+/// `line`, on the dark rounded panel with a thin `rim`. `s`: pixels per
+/// point at 720 lines. Returns its height.
+#[allow(clippy::too_many_arguments)]
+fn pad_card(d: &mut HudDrawList, cx: f32, y: f32, s: f32, max_w: f32, kicker: &str, title: &str, line: &str, rim: [f32; 4], clip: [f32; 4]) -> f32 {
+    let (_, bold, body) = brand_fonts();
+    let (kf, tf, lf) = (13.0 * s, 22.0 * s, 16.0 * s);
+    let kicker = kicker.to_uppercase();
+    // Title around A's disc: "Press", disc, "to join".
+    let disc = tf * 1.05;
+    let parts = title.split_once(" A ").map(|(a, b)| (format!("{a} "), format!(" {b}")));
+    let title_w = match &parts { Some((a, b)) => render::hud::measure(a, bold, tf)[0] + disc + render::hud::measure(b, bold, tf)[0], None => render::hud::measure(title, bold, tf)[0] };
+    let kw = render::hud::measure(&kicker, bold, kf)[0] + kicker.len() as f32 * 0.04 * kf;
+    let lw = if line.is_empty() { 0.0 } else { render::hud::measure(line, body, lf)[0] };
+    let icon = 56.0 * s;
+    let (gap, pl, pr, pv) = (18.0 * s, 18.0 * s, 24.0 * s, 16.0 * s);
+    let text_w = kw.max(title_w).max(lw) + 4.0;
+    let w = (pl + icon + gap + text_w + pr).min(max_w);
+    let text_h = kf * 1.25 + tf * 1.3 + if line.is_empty() { 0.0 } else { lf * 1.35 };
+    let h = text_h.max(icon * 0.7) + 2.0 * pv;
+    let x = cx - w * 0.5;
+    round_rect(d, [x - 1.0, y - 1.0, w + 2.0, h + 2.0], 18.0 * s + 1.0, rim, clip);
+    round_rect(d, [x, y, w, h], 18.0 * s, [0.051, 0.063, 0.125, 0.92], clip);
+    pad_icon(d, [x + pl, y + (h - icon) * 0.5], icon, clip);
+    let (tx, tw) = (x + pl + icon + gap, w - pl - icon - gap - pr);
+    let mut ty = y + (h - text_h) * 0.5;
+    d.text.push(TextRun { id: 0xCA4D01, text: kicker, position: [tx, ty], bounds: clip, font_size: kf, color: [255, 180, 84, 255], font: bold, align: TextAlign::Left, width: tw });
+    ty += kf * 1.25;
+    let white = [238, 240, 252, 255];
+    match parts {
+        Some((a, b)) => {
+            let aw = render::hud::measure(&a, bold, tf)[0];
+            d.text.push(TextRun { id: 0xCA4D02, text: a, position: [tx, ty], bounds: clip, font_size: tf, color: white, font: bold, align: TextAlign::Left, width: aw + 4.0 });
+            let (dx, dy) = (tx + aw + disc * 0.5, ty + tf * 0.62);
+            d.circle([dx, dy], disc * 0.5, [0.239, 0.863, 0.592, 1.0], clip);
+            let af = tf * 0.72;
+            d.text.push(TextRun { id: 0xCA4D03, text: "A".into(), position: [dx - disc * 0.5, dy - af * 0.6], bounds: clip, font_size: af, color: [13, 16, 32, 255], font: bold, align: TextAlign::Center, width: disc });
+            d.text.push(TextRun { id: 0xCA4D04, text: b, position: [tx + aw + disc, ty], bounds: clip, font_size: tf, color: white, font: bold, align: TextAlign::Left, width: tw });
+        }
+        None => d.text.push(TextRun { id: 0xCA4D02, text: title.into(), position: [tx, ty], bounds: clip, font_size: tf, color: white, font: bold, align: TextAlign::Left, width: tw }),
+    }
+    ty += tf * 1.3;
+    if !line.is_empty() { d.text.push(TextRun { id: 0xCA4D05, text: line.into(), position: [tx, ty], bounds: clip, font_size: lf, color: [168, 173, 196, 255], font: body, align: TextAlign::Left, width: tw }); }
+    h
+}
+
+/// The loading screen's controller card, as index.html `#pad-hint`:
+/// "Grab a controller"; once one is connected "Press A to join"; once
+/// pads pressed A, how many players are ready (they join as the room
+/// opens, [`take_early_pad`]). The phone has no keyboard to offer: the
+/// other way in is a phone and the room's QR code.
+fn loading_card(d: &mut HudDrawList, cx: f32, y: f32, s: f32, max_w: f32, clip: [f32; 4]) {
+    let ready = {
+        let mut early = EARLY.lock().unwrap_or_else(|e| e.into_inner());
+        for pad in crate::android_pads::read() {
+            if pad.held & crate::Buttons::SOUTH != 0 && !early.1.contains(&pad.index) {
+                log(&format!("pad{} pressed A while loading: joins as the room opens", pad.index));
+                early.0.push(pad.index);
+                early.1.push(pad.index);
+            }
+        }
+        early.1.len()
+    };
+    let pads = pads_connected();
+    let (title, line, rim) = if ready > 0 {
+        (if ready == 1 { "1 player ready".to_string() } else { format!("{ready} players ready") }, "You join when the room opens.", RIM_READY)
+    } else if pads > 0 {
+        ("Press A to join".to_string(), "Or scan the QR code in the room with your phone.", RIM_FOUND)
+    } else {
+        ("Grab a controller".to_string(), "Connect one to join. Or scan the QR code in the room with your phone.", RIM)
+    };
+    pad_card(d, cx, y, s, max_w, "Best with a controller", &title, line, nodding(rim), clip);
 }
 
 /// Every 300 frames, the frame times in logcat (returns true then).

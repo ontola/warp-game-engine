@@ -249,6 +249,9 @@ pub(crate) mod page {
             let _ = js_sys::Reflect::set(&window, &"splitscreenEarlyPads".into(), &rest);
             return true;
         }
+        // The Android shell's loading screen keeps its own list.
+        #[cfg(target_os = "android")]
+        return app::web::take_early_pad(index);
         #[allow(unreachable_code)]
         { let _ = index; false }
     }
@@ -628,12 +631,7 @@ pub(crate) mod page {
         thread_local! { static SHOWN: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) }; }
         if SHOWN.with(|s| s.replace(Some(empty))) == Some(empty) { return; }
         #[cfg(target_os = "android")]
-        {
-            // The browser page's notice (index.html #club-notice), without
-            // the keyboard: a phone host has none.
-            const EMPTY: &str = "Grab a controller\nConnect one to join. Or scan the QR code with your phone.";
-            if empty { app::web::banner(EMPTY, None) } else { app::web::clear_banner(Some(EMPTY)) }
-        }
+        android_card::set(Some(empty), None);
         #[cfg(target_arch = "wasm32")]
         {
             let Some(root) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.document_element()) else { return };
@@ -646,10 +644,36 @@ pub(crate) mod page {
     fn pad_present(pad: bool) {
         thread_local! { static SHOWN: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) }; }
         if SHOWN.with(|s| s.replace(Some(pad))) == Some(pad) { return; }
+        #[cfg(target_os = "android")]
+        android_card::set(None, Some(pad));
         #[cfg(target_arch = "wasm32")]
         {
             let Some(root) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.document_element()) else { return };
             let _ = if pad { root.set_attribute("data-pad", "") } else { root.remove_attribute("data-pad") };
+        }
+    }
+
+    /// The empty room's controller card on Android (index.html
+    /// #club-notice as app::android::notice): "Grab a controller", or once
+    /// one is connected "Press A to join". A phone host has no keyboard:
+    /// the other way in is a phone and the QR code.
+    #[cfg(target_os = "android")]
+    mod android_card {
+        use std::cell::Cell;
+        thread_local! { static STATE: Cell<(bool, bool, Option<&'static str>)> = const { Cell::new((false, false, None)) }; }
+        const KICKER: &str = "Best with a controller";
+        const GRAB: &str = "Grab a controller\nConnect one to join. Or scan the QR code with your phone.";
+        const PRESS: &str = "Press A to join\nOr scan the QR code with your phone.";
+        pub(super) fn set(empty: Option<bool>, pad: Option<bool>) {
+            let (mut e, mut p, shown) = STATE.with(|s| s.get());
+            if let Some(v) = empty { e = v; }
+            if let Some(v) = pad { p = v; }
+            let want = e.then_some(if p { PRESS } else { GRAB });
+            if want != shown {
+                if let Some(old) = shown { app::web::clear_banner(Some(old)); }
+                if let Some(text) = want { app::web::notice(KICKER, text); }
+            }
+            STATE.with(|s| s.set((e, p, want)));
         }
     }
 
@@ -706,7 +730,7 @@ pub(crate) mod page {
         #[cfg(target_os = "android")]
         {
             const TEXT: &str = "Grab a controller\nBest with a controller: connect one and your player moves to it.";
-            if who.is_some() { app::web::banner(TEXT, None) } else { app::web::clear_banner(Some(TEXT)) }
+            match &who { Some(who) => app::web::notice(&format!("Keyboard · {who}"), TEXT), None => app::web::clear_banner(Some(TEXT)) }
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -877,6 +901,9 @@ pub(crate) mod page {
             // The table's join prompt: A only while a controller is there;
             // without one, Enter, then G for a second player on the keyboard.
             let pad = with(|h| h.idle_pads > 0 || h.bound.iter().any(|d| d.is_some_and(|d| d.is_pad())));
+            // Android lists a connected controller before it sends anything.
+            #[cfg(target_os = "android")]
+            let pad = pad || app::web::pads_connected() > 0;
             pad_present(pad);
             self.lobby.join_with = with(|h| {
                 if pad { game_room::live::JoinWith::Pad }
@@ -1431,8 +1458,7 @@ pub(crate) mod page {
         // Private until somebody opens the room to strangers (Joep,
         // 29 November 2026); the one-time 16+ yes is remembered here.
         lobby.host.public = false;
-        lobby.host.public_confirmed = web_sys::window().and_then(|w| w.local_storage().ok().flatten())
-            .and_then(|s| s.get_item("splitscreen-public-ok").ok().flatten()).is_some();
+        lobby.host.public_confirmed = app::web::stored("splitscreen-public-ok").is_some();
         lobby.remember_view();
         app::web::log(&format!("Game Room built in {:.0} ms", t0.elapsed().as_secs_f32() * 1000.0));
         // The demo party, with this page's games, no phones and nothing loading.
@@ -1625,7 +1651,8 @@ pub(crate) mod page {
     thread_local! { static PUBLIC_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 
     /// The page's yes to strangers (strangers.js): the room's switch goes to Public.
-    #[wasm_bindgen]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     pub fn confirm_public() { PUBLIC_OK.with(|p| p.set(true)); }
 
     /// Claim waiting profile `pending` (its id) for seat `seat`, as a player

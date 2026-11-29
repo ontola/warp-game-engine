@@ -486,8 +486,15 @@ fn snapshot(h: &Host) -> Value {
     let next = party["playlist"]["entries"].get(0).map(|e| e["game"].clone()).unwrap_or(Value::Null);
     json!({"seats": h.cloud.seats, "discovery": {"games": games, "playlist": party["playlist"], "session": party["active_session"],
         "current": current, "next": next, "acknowledged": h.cloud.acknowledged}, "activity": h.activity, "idle": h.cloud.idle(),
-        "open": super::online::open_to_strangers(&h.cloud.room_code)})
+        "open": open_to_strangers(&h.cloud.room_code)})
 }
+
+/// Online play with strangers is the browser page's (online.rs): a phone
+/// host stays a room of its own.
+#[cfg(target_arch = "wasm32")]
+fn open_to_strangers(code: &str) -> Value { super::online::open_to_strangers(code) }
+#[cfg(not(target_arch = "wasm32"))]
+fn open_to_strangers(_code: &str) -> Value { Value::Null }
 
 /// Take a poll reply: the room's links, profiles on seats, a phone's pick.
 /// Returns a game to start now.
