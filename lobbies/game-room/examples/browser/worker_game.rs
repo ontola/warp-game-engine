@@ -273,6 +273,9 @@ fn prepare_builtin(folder: &str, players: usize) {
         app::web::mute_progress(true);
         let seed = super::builtin::new_seed();
         let mut result: Result<(), String> = match load_aside(&folder, players, seed).await {
+            // A game started meanwhile: not beside it (GPU memory: Firefox
+            // ran out with Growing Guns, release run 46320487842).
+            Some((Ok(_), _)) if !alive(&folder, players) || app::web::in_game() => Err("a game started".into()),
             Some((Ok((_, mut copy)), hooks)) => {
                 // The copy's frame with its own hooks (synchronous: the room
                 // does not draw meanwhile), then the room's back.
@@ -316,6 +319,8 @@ fn prepare_builtin(folder: &str, players: usize) {
 /// preparing to finish (a minute at most).
 pub(crate) async fn take_builtin(folder: &str, players: usize) -> Option<(app::Config, Box<dyn app::Game>)> {
     for _ in 0..1200 {
+        // Another game preparing: it stops (one game's GPU memory at a time).
+        BUILTIN.with(|b| { let mut b = b.borrow_mut(); if b.as_ref().is_some_and(|b| b.folder != folder || b.players != players) { *b = None; } });
         let wait = LOADING_ASIDE.get() || BUILTIN.with(|b| b.borrow().as_ref().is_some_and(|b| b.busy && b.folder == folder && b.players == players));
         if !wait { break; }
         app::web::sleep(50).await;
