@@ -61,6 +61,15 @@ static FORCE_COMPACT_SHADE: std::sync::atomic::AtomicBool = std::sync::atomic::A
 /// KERN_COMPACT_SHADE=1). The browser host draws its room with it first:
 /// its full shade took DXC 15 s on the release check and Firefox on Windows
 /// a minute, the compact one 1.6 s (29 November 2026).
+static PIPELINES_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// A renderer made while this is on only asks for its pipelines: its
+/// texture arrays are one blank layer each and no texture streams. A
+/// browser makes such a stand-in to compile a game's pipelines ahead
+/// (app::web prewarm) without decoding and uploading its textures on the
+/// page's only thread (the room stood still 0.2-0.3 s for them).
+pub fn set_pipelines_only(on: bool) { PIPELINES_ONLY.store(on, std::sync::atomic::Ordering::Relaxed); }
+pub(crate) fn pipelines_only() -> bool { PIPELINES_ONLY.load(std::sync::atomic::Ordering::Relaxed) }
+
 pub fn set_force_compact_shade(on: bool) { FORCE_COMPACT_SHADE.store(on, std::sync::atomic::Ordering::Relaxed); }
 
 #[derive(Default)]
@@ -2364,7 +2373,12 @@ impl Renderer {
         let bias = u32::from(scene.graphics.texture_mip_bias).min(NORMAL_SIZE.ilog2() - 2);
         let albedo_size = if scene.screen_layers.is_empty() { TEXTURE_SIZE >> bias } else { TEXTURE_SIZE };
         let normal_size = NORMAL_SIZE >> bias;
-        let albedo = texture_array(gpu, "albedo", &albedo_src, albedo_size, wgpu::TextureFormat::Rgba8UnormSrgb, albedo_encoding, [255; 4], &cutout_layers, &tails, &mut startup);
+        let pipelines_only = PIPELINES_ONLY.load(std::sync::atomic::Ordering::Relaxed);
+        let albedo = if pipelines_only {
+            texture_array(gpu, "albedo", &[None], albedo_size, wgpu::TextureFormat::Rgba8UnormSrgb, albedo_encoding, [255; 4], &[true], &[false], &mut startup)
+        } else {
+            texture_array(gpu, "albedo", &albedo_src, albedo_size, wgpu::TextureFormat::Rgba8UnormSrgb, albedo_encoding, [255; 4], &cutout_layers, &tails, &mut startup)
+        };
         let albedo_view = albedo.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         startup.mark("albedo_array");
         // Normal maps, same layers; flat where a texture has none. Material
@@ -2379,7 +2393,11 @@ impl Renderer {
                 normal_streamed.push(streamed[layer]);
             }
         }
-        let normals = texture_array(gpu, "normals", &normal_src, normal_size, wgpu::TextureFormat::Rgba8Unorm, encoding, [128, 128, 255, 255], &[], &normal_streamed, &mut startup);
+        let normals = if pipelines_only {
+            texture_array(gpu, "normals", &[None], normal_size, wgpu::TextureFormat::Rgba8Unorm, encoding, [128, 128, 255, 255], &[], &[false], &mut startup)
+        } else {
+            texture_array(gpu, "normals", &normal_src, normal_size, wgpu::TextureFormat::Rgba8Unorm, encoding, [128, 128, 255, 255], &[], &normal_streamed, &mut startup)
+        };
         startup.mark("normal_array");
         let floor = |size: u32, streamed: bool| if streamed { (size.ilog2() - crate::texture_stream::TAIL.min(size).ilog2()) as f32 } else { 0.0 };
         let layer_maps: Vec<[u32; 4]> = (0..scene.textures.len()).map(|l| crate::material_maps::layer_word(material_maps[l],
@@ -2393,7 +2411,7 @@ impl Renderer {
         for (l, t) in scene.textures.iter().enumerate() {
             let layer = l as u32;
             let generate = scene.generated_textures.get(&layer).cloned();
-            if !streamed[l] && generate.is_none() { continue; }
+            if pipelines_only || (!streamed[l] && generate.is_none()) { continue; }
             let (rgba, normal) = if generate.is_some() { (None, None) } else { (Some(t.rgba.clone()), t.normal.clone()) };
             let normal_settings = settings(normal_size, wgpu::TextureFormat::Rgba8Unorm, [128, 128, 255, 255], false);
             // Non-streamed material maps were already uploaded with the ordinary normals.

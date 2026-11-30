@@ -50,6 +50,8 @@ impl Screen {
     /// list's top-left.
     pub fn draw(&mut self, gpu: &Gpu, renderer: &Renderer, layer: i32, background: [f32; 4], list: &HudDrawList) -> Result<(), String> {
         let texture = renderer.albedo_array();
+        // A stand-in made only for its pipelines has one layer: draw there.
+        let layer = if crate::frame::pipelines_only() { 0 } else { layer };
         if layer < 0 || layer as u32 >= texture.depth_or_array_layers() { return Err(format!("screen layer {layer} is not in the albedo array")); }
         if list.size != [SIZE, SIZE] { return Err(format!("screen draw lists are {SIZE}x{SIZE}")); }
         self.hud.prepare(gpu, list)?;

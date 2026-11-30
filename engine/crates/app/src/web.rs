@@ -594,11 +594,11 @@ pub fn gpu() -> Option<render::Gpu> { GPU.with(|g| g.borrow().clone()) }
 pub async fn prewarm_with<T>(gpu: &render::Gpu, name: &str, build: impl FnOnce() -> T) -> Option<wasm_bindgen::JsValue> {
     if !prewarm() { return None; }
     let t = Instant::now();
-    wgpu::webgpu::set_prewarm(true);
+    wgpu::webgpu::set_prewarm(true); render::frame::set_pipelines_only(true);
     let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
     drop(build());
     drop(scope.pop());
-    wgpu::webgpu::set_prewarm(false);
+    wgpu::webgpu::set_prewarm(false); render::frame::set_pipelines_only(false);
     let (all, n) = wgpu::webgpu::prewarm_take();
     log(&format!("{name}: {n} pipelines compiling in parallel (stand-ins made in {:.0} ms)", t.elapsed().as_secs_f32() * 1000.0));
     let t = Instant::now();
@@ -626,7 +626,7 @@ pub fn prewarm_game(game: &mut dyn crate::Game, name: &str) -> impl std::future:
     // The frame now (the caller's render hooks in place), the wait after.
     let started = gpu().filter(|_| prewarm()).map(|gpu| {
         let (size, split, t) = (DRAW_SIZE.get(), game.split(), Instant::now());
-        wgpu::webgpu::set_prewarm(true);
+        wgpu::webgpu::set_prewarm(true); render::frame::set_pipelines_only(true);
         let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let mut stand_in = None;
         {
@@ -636,7 +636,7 @@ pub fn prewarm_game(game: &mut dyn crate::Game, name: &str) -> impl std::future:
         if let Some(r) = &stand_in { r.warm_later_pipelines(&gpu); }
         drop(stand_in);
         drop(scope.pop());
-        wgpu::webgpu::set_prewarm(false);
+        wgpu::webgpu::set_prewarm(false); render::frame::set_pipelines_only(false);
         let (all, n) = wgpu::webgpu::prewarm_take();
         log(&format!("{name}: {n} pipelines compiling in parallel (stand-in frame in {:.0} ms)", t.elapsed().as_secs_f32() * 1000.0));
         (all, n)
@@ -1216,7 +1216,7 @@ impl Shell {
             let state = WARM.with(|w| match &*w.borrow() { Warm::Idle => 0, Warm::Compiling(g) if *g == generation => 1, Warm::Ready(g, _) if *g == generation => 2, _ => 0 });
             if state == 0 {
                 let t = Instant::now();
-                wgpu::webgpu::set_prewarm(true);
+                wgpu::webgpu::set_prewarm(true); render::frame::set_pipelines_only(true);
                 render::frame::set_force_compact_shade(room_compact());
                 let scope = live.gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
                 let mut stand_in = None;
@@ -1225,7 +1225,7 @@ impl Shell {
                 render::frame::set_force_compact_shade(false);
                 drop(stand_in);
                 drop(scope.pop());
-                wgpu::webgpu::set_prewarm(false);
+                wgpu::webgpu::set_prewarm(false); render::frame::set_pipelines_only(false);
                 let (all, n) = wgpu::webgpu::prewarm_take();
                 let title = self.cfg.title.clone();
                 log(&format!("{title}: {n} pipelines compiling in parallel (stand-in scene built in {:.0} ms{})", ms(t), built.err().map(|e| format!(", {e}")).unwrap_or_default()));
@@ -1260,7 +1260,7 @@ impl Shell {
         if !IN_GAME.with(std::cell::Cell::get) && live.renderer.is_some() && ROOM_SHADE.get() == 0 && room_shade_later() && prewarm() && room_steady() {
             ROOM_SHADE.set(1);
             let t = Instant::now();
-            wgpu::webgpu::set_prewarm(true);
+            wgpu::webgpu::set_prewarm(true); render::frame::set_pipelines_only(true);
             render::frame::set_force_compact_shade(false);
             let scope = live.gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
             let mut stand_in = None;
@@ -1268,7 +1268,7 @@ impl Shell {
             let built = self.game.draw(&mut frame).map(|_| ());
             drop(stand_in);
             drop(scope.pop());
-            wgpu::webgpu::set_prewarm(false);
+            wgpu::webgpu::set_prewarm(false); render::frame::set_pipelines_only(false);
             let (all, n) = wgpu::webgpu::prewarm_take();
             let title = self.cfg.title.clone();
             log(&format!("{title}: full lighting compiling in the background, {n} pipelines (stand-in scene built in {:.0} ms{})", ms(t), built.err().map(|e| format!(", {e}")).unwrap_or_default()));
