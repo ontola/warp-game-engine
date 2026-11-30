@@ -288,6 +288,10 @@ pub(crate) fn start(players: usize) {
 /// with that link's QR code (hud.rs `bug_panel`), so a table without a
 /// linked phone is never told to use one.
 pub(crate) fn report_bug(game: Option<String>, title: Option<String>, shot: Option<&image::RgbaImage>) {
+    // The page's freeze watch sends a freeze just before this along to
+    // Sentry (freeze-watch.js splitscreenBugReported); nothing else is sent.
+    #[cfg(target_arch = "wasm32")]
+    app::web::report("bug-report", game.as_deref().unwrap_or("room"));
     let screenshot = shot.and_then(jpeg_data_uri);
     let id = uuid();
     let report = json!({

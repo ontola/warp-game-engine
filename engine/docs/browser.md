@@ -340,6 +340,33 @@ It leaves out the device id, room code, address query and cookies (ids,
 codes and queries are scrubbed from the text too), and asks Sentry not to
 keep the IP address (`sdk.settings.infer_ip: never`; checked: `user.ip` stays empty).
 
+## Freezes: Hang on, Sorry, Report
+
+`lobbies/game-room/examples/browser/freeze-watch.js` makes a freeze
+visible instead of a page that just hangs (Joep, 30 November 2026):
+
+- **During** a freeze, a "Hang on" card in the top-centre hint zone. The
+  page's thread is stuck, so no script can show it: it is an opacity
+  animation with a 2 s delay that each frame starts over, which the
+  compositor plays by itself once frames stop (checked in Chromium; Firefox
+  only when its compositor is not the thing that is stuck). After 15 s its
+  line says how to reload (F5, Cmd R on a Mac).
+- **While still stuck**, a worker (own clock) sends a `hang` report to
+  Sentry after 20 s without a frame: a page that never comes back is seen too.
+- **After** a freeze of 2 s or more (not on the first loading screen, not
+  while the tab was hidden or `window.warpHold`), a "Sorry about that
+  freeze" card: how long, "That was us, not you", **Report it** and Hide.
+  Freezes of 5 s or more are reported by themselves (`freeze`, grouped by
+  5-10 / 10-30 / 30+ s and `phase` room, game or loading); Report adds the
+  player's word as Sentry user feedback on that event. Back + Y or F4 (the
+  room's own bug report, `cloud.rs report_bug` -> `bug-report`) within two
+  minutes of a freeze reports it too.
+- A loading card whose step does not change for 45 s gets a panel "This is
+  taking too long" with Reload (A, Enter) and Keep waiting (B, Esc).
+
+`?freeze=off` turns it off; `?freeze=test` adds F9 (a 2.5 s freeze) and
+Shift+F9 (25 s) to try it.
+
 ## Preparing graphics: pipelines compile in parallel
 
 Measured in the release check (run 35, 26 November 2026, software GPU): the

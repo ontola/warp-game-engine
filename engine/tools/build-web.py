@@ -440,6 +440,7 @@ if not args.no_build:
     if room:
         page = page.replace('src="web-catalog.js"', f'src="web-catalog.js?v={version}"')
         page = page.replace('src="error-report.js"', f'src="error-report.js?v={version}"')
+        page = page.replace('src="freeze-watch.js"', f'src="freeze-watch.js?v={version}"')
         page = page.replace('src="gamedev.js"', f'src="gamedev.js?v={version}"')
         page = page.replace('src="voice.js"', f'src="voice.js?v={version}"')
         page = page.replace('src="strangers.js"', f'src="strangers.js?v={version}"')
@@ -458,6 +459,8 @@ if not args.no_build:
         shutil.copy(ROOT / 'lobbies/game-room/examples/browser/room-poster.jpg', OUT)
         shutil.copy(ROOT / 'lobbies/game-room/examples/browser/web-catalog.js', OUT)
         shutil.copy(ROOT / 'lobbies/game-room/examples/browser/error-report.js', OUT)
+        # The freeze watch: Hang on / Sorry cards and the hang report.
+        shutil.copy(ROOT / 'lobbies/game-room/examples/browser/freeze-watch.js', OUT)
         shutil.copy(ROOT / 'lobbies/game-room/examples/browser/gamedev.js', OUT)
         shutil.copy(ROOT / 'lobbies/game-room/examples/browser/voice.js', OUT)
         shutil.copy(ROOT / 'lobbies/game-room/examples/browser/strangers.js', OUT)

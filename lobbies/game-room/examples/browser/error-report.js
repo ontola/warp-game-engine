@@ -12,7 +12,9 @@
   // The project's DSN. Empty: nothing is sent.
   const DSN = 'https://d2f7ad1543dc8d42a8100168640f3f0e@o1378995.ingest.us.sentry.io/4512486860718080';
   const MAX = 5, seen = new Set();
-  let sent = 0;
+  // Reports a player asked for (the freeze card's Report): their own budget.
+  const ASKED = 3;
+  let sent = 0, asked = 0;
   const dsn = /^https:\/\/([0-9a-f]+)@([^/]+)\/(\d+)$/.exec(DSN);
   const hex = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, '0')).join('');
   // Room codes, device ids and tokens out of free text.
@@ -28,11 +30,14 @@
       log: scrub(lines.filter(Boolean).slice(-16).join('\n')),
     };
   };
-  const report = (kind, message, stack, level = 'error') => {
+  // `more`: { tags, extra } added to the event; `asked`: a player asked
+  // for it (its own budget, never deduplicated). Returns the event id, or
+  // null when nothing was sent.
+  const report = (kind, message, stack, level = 'error', more = {}) => {
     const text = scrub(message || 'unknown error').slice(0, 4000);
     const key = kind + '\n' + text;
-    if (!dsn || sent >= MAX || seen.has(key) || location.protocol === 'file:') return;
-    seen.add(key); sent++;
+    if (!dsn || location.protocol === 'file:' || (more.asked ? asked >= ASKED : sent >= MAX || seen.has(key))) return null;
+    if (more.asked) asked++; else { seen.add(key); sent++; }
     const root = document.documentElement, canvas = document.getElementById('warp');
     const version = root.dataset.version || 'dev';
     const game = root.getAttribute('data-playing') || new URLSearchParams(location.search).get('game') || 'room';
@@ -55,6 +60,7 @@
         gpu: gpu ? gpu.replace(/^GPU: /, '').replace(/, \d+x\d+.*$/, '').slice(0, 200) : 'unknown',
         renderer: !limits ? 'unknown' : /portable/.test(limits) ? 'portable' : /no trees/.test(limits) ? 'no-trees' : 'full',
         cloud: new URLSearchParams(location.search).get('cloud') === 'off' ? 'off' : 'on',
+        ...(more.tags || {}),
       },
       // Relay keeps no sender IP address for this SDK.
       sdk: { name: 'splitscreen.browser', version: '1', settings: { infer_ip: 'never' } },
@@ -69,9 +75,29 @@
         },
         gpu_limits: { type: 'default', gpu, limits },
       },
-      extra: { stack: stack ? scrub(stack).slice(0, 4000) : null, log, uptime_s: Math.round(performance.now() / 100) / 10, gamepads: [...(navigator.getGamepads?.() || [])].filter(Boolean).length },
+      extra: { stack: stack ? scrub(stack).slice(0, 4000) : null, log, uptime_s: Math.round(performance.now() / 100) / 10, gamepads: [...(navigator.getGamepads?.() || [])].filter(Boolean).length, ...(more.extra || {}) },
     };
-    const body = JSON.stringify({ event_id: id, sent_at: new Date().toISOString() }) + '\n' + JSON.stringify({ type: 'event' }) + '\n' + JSON.stringify(event);
+    envelope(id, 'event', event);
+    lastEvent = event;
+    return id;
+  };
+  let lastEvent = null, feedbacks = 0;
+  // A player's words on an event (Sentry user feedback, its own envelope):
+  // the freeze card's Report. At most three a page.
+  window.splitscreenFeedback = (message, eventId, source = 'browser-host') => {
+    if (!dsn || location.protocol === 'file:' || feedbacks >= ASKED) return null;
+    feedbacks++;
+    const fid = hex(16), e = lastEvent || {};
+    envelope(fid, 'feedback', {
+      event_id: fid, timestamp: Date.now() / 1000, platform: 'javascript', level: 'info',
+      release: e.release, dist: e.dist, environment: e.environment || (/(^|\.)splitscreen\.club$/.test(location.hostname) ? 'production' : 'local'),
+      tags: e.tags, sdk: { name: 'splitscreen.browser', version: '1', settings: { infer_ip: 'never' } },
+      contexts: { feedback: { message: scrub(message).slice(0, 2000), url: location.origin + location.pathname, source, ...(eventId ? { associated_event_id: eventId } : {}) } },
+    });
+    return fid;
+  };
+  function envelope(id, type, item) {
+    const body = JSON.stringify({ event_id: id, sent_at: new Date().toISOString() }) + '\n' + JSON.stringify({ type }) + '\n' + JSON.stringify(item);
     // text/plain: no CORS preflight. keepalive: also while the page closes.
     const post = url => fetch(url, { method: 'POST', body, keepalive: body.length < 60000, headers: { 'content-type': 'text/plain;charset=UTF-8' }, credentials: 'omit' });
     const direct = () => post(`https://${dsn[2]}/api/${dsn[3]}/envelope/?sentry_key=${dsn[1]}&sentry_version=7&sentry_client=splitscreen-browser/1`).catch(() => {});
@@ -79,6 +105,26 @@
     // requests to sentry.io (gamenight-cloud browser_errors.rs).
     if (/(^|\.)splitscreen\.club$/.test(location.hostname)) post('/v1/telemetry/browser-errors').then(r => { if (!r.ok) direct(); }, direct);
     else direct();
+  }
+  // The freeze watch (freeze-watch.js) builds a hang report in a worker,
+  // while this page is stuck: the same event, as a ready envelope body.
+  window.splitscreenReportTemplate = () => {
+    const root = document.documentElement, version = root.dataset.version || 'dev';
+    const { gpu, limits, log } = pinned();
+    return {
+      dsn: dsn ? { key: dsn[1], host: dsn[2], project: dsn[3] } : null,
+      relay: /(^|\.)splitscreen\.club$/.test(location.hostname) && location.protocol !== 'file:',
+      event: {
+        platform: 'javascript', logger: 'browser-host', level: 'warning',
+        release: 'warp-browser@' + version.split('-')[0], dist: version,
+        environment: /(^|\.)splitscreen\.club$/.test(location.hostname) ? 'production' : 'local',
+        tags: { kind: 'hang', game: root.getAttribute('data-playing') || 'room', gpu: gpu ? gpu.replace(/^GPU: /, '').replace(/, \d+x\d+.*$/, '').slice(0, 200) : 'unknown' },
+        sdk: { name: 'splitscreen.browser', version: '1', settings: { infer_ip: 'never' } },
+        request: { url: location.origin + location.pathname, headers: { 'User-Agent': navigator.userAgent } },
+        contexts: { gpu_limits: { type: 'default', gpu, limits } },
+        extra: { log },
+      },
+    };
   };
   // Uncaught errors of the page itself; not browser extensions' (another
   // origin's script shows as "Script error." without a file).
@@ -87,7 +133,13 @@
   const echo = text => crashed && /unreachable|Module terminated/i.test(String(text));
   let crashed = false;
   const reportAny = report;
-  window.splitscreenReport = (kind, ...rest) => { if (kind === 'crash') crashed = true; return reportAny(kind, ...rest); };
+  window.splitscreenReport = (kind, ...rest) => {
+    if (kind === 'crash') crashed = true;
+    // A bug report from the table (Back + Y, F4; cloud.rs report_bug): not
+    // an error, but the freeze watch adds a freeze just before it.
+    if (kind === 'bug-report') { window.splitscreenBugReported?.(); return null; }
+    return reportAny(kind, ...rest);
+  };
   addEventListener('error', e => {
     if (!e.message || e.message === 'Script error.' || (e.filename && !e.filename.startsWith(location.origin)) || echo(e.message)) return;
     report('page-error', e.message + (e.filename ? '\nat ' + e.filename.replace(location.origin, '').replace(/\?.*$/, '') + ':' + e.lineno + ':' + e.colno : ''), e.error?.stack);
@@ -99,8 +151,8 @@
   });
 
   // What throws nothing: a start that never finishes (the loading card's
-  // step unchanged for 60 s), the page frozen for 10 s or more, and the
-  // cloud room failing (no QR code, no phones). Warnings, once each.
+  // step unchanged for 60 s) and the cloud room failing (no QR code, no
+  // phones). Warnings, once each. A frozen page: freeze-watch.js.
   let step = '', since = performance.now();
   setInterval(() => {
     const card = document.getElementById('warp-progress'), text = document.getElementById('warp-step')?.textContent || '';
@@ -110,16 +162,6 @@
     // Waiting for a player is not stuck.
     if (waited > 60 && !/press a|join|could not/i.test(text)) report('stall', 'stuck at: ' + text.slice(0, 120) + '\nfor ' + Math.round(waited) + ' s', null, 'warning');
   }, 5000);
-  let last = performance.now();
-  const beat = now => {
-    const gap = now - last;
-    last = now;
-    // Hidden tabs get no frames: only a gap while the page is shown counts.
-    if (gap > 10000 && document.visibilityState === 'visible' && !document.hidden) report('freeze', 'the page drew nothing for ' + Math.round(gap / 1000) + ' s', null, 'warning');
-    requestAnimationFrame(beat);
-  };
-  requestAnimationFrame(beat);
-  document.addEventListener('visibilitychange', () => { last = performance.now(); });
   const watchLog = () => {
     const box = document.getElementById('warp-log');
     if (!box) return setTimeout(watchLog, 500);
