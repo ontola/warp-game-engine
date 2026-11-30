@@ -100,7 +100,7 @@
   let worker = null;
   try {
     const src = `let last = Date.now(), visible = true, tpl = null, sent = 0, origin = '';
-onmessage = e => { const d = e.data; last = Date.now(); if (d.tpl) tpl = d.tpl; if (d.origin) origin = d.origin; if ('visible' in d) visible = d.visible; if (d.recovered) armed = true; };
+onmessage = e => { const d = e.data; last = Date.now(); if (!d || typeof d !== 'object') return; if (d.tpl) tpl = d.tpl; if (d.origin) origin = d.origin; if ('visible' in d) visible = d.visible; if (d.recovered) armed = true; };
 let armed = true;
 const hex = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, '0')).join('');
 setInterval(() => {
