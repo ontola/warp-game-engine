@@ -10,7 +10,8 @@ use sideways::stage::{GRID, Stage};
 use std::path::PathBuf;
 #[path = "stage_mesh.rs"]
 mod stage_mesh;
-use stage_mesh::{heightfield, rail_mesh, road_mesh, wall_mesh};
+use stage_mesh::{heightfield, rail_mesh, wall_mesh};
+pub use stage_mesh::road_mesh;
 #[cfg(test)]
 use stage_mesh::native_terrain_normal;
 

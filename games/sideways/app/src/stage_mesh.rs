@@ -42,7 +42,7 @@ pub(crate) fn native_terrain_normal(s: &Stage, p: Vec3) -> Vec3 {
     }
 }
 
-pub(crate) fn road_mesh(s: &Stage, material: u32) -> ClusterMesh {
+pub fn road_mesh(s: &Stage, material: u32) -> ClusterMesh {
     let r = builder::road(s);
     let cols = r.cols;
     let rows = r.rows;
