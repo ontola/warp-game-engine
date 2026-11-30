@@ -159,6 +159,14 @@ games/sideways/tools/test-play-dev.ps1              # Windows
 games/sideways/tools/play-dev-windows.ps1 -Restart  # Windows
 ```
 
+Before pushing a change to the browser host page (`lobbies/game-room/examples/browser/*.js`
+or its `index.html`), run its page test: the page scripts in headless Chromium
+without a wasm build, failing on any page, console or worker error (about 10 s):
+
+```sh
+node --test engine/tools/test_browser_page.cjs
+```
+
 Run GPU fixtures serially without a simultaneous game. Stop only an owned
 process, verified by executable path, PID and creation time. Keep a playtest
 running during compilation where possible; a build is not proof of presentation.
