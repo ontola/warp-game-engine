@@ -231,7 +231,15 @@ async fn graphics_on_page(folder: &str, players: usize) {
 /// that copy dropped, then the game itself loaded, undrawn. Its first frame
 /// after Play makes its renderer with the compiled pipelines (wgpu's
 /// memo). Its render hooks wait aside until then; the room keeps its own.
-struct Builtin { folder: String, players: usize, game: Option<(app::Config, Box<dyn app::Game>, render::GameHooks)>, busy: bool }
+struct Builtin { folder: String, players: usize, game: Option<(app::Config, Box<dyn app::Game>, render::GameHooks, Option<render::Renderer>)>, busy: bool }
+
+thread_local! {
+    /// The renderer made ahead for the built-in game just taken ([`take_builtin`]), for the switch ([`take_renderer`]).
+    static AHEAD: std::cell::RefCell<Option<render::Renderer>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The renderer made ahead for the game being switched to, if any.
+pub(crate) fn take_renderer() -> Option<render::Renderer> { AHEAD.with(|a| a.borrow_mut().take()) }
 
 thread_local! {
     static BUILTIN: std::cell::RefCell<Option<Builtin>> = const { std::cell::RefCell::new(None) };
@@ -294,7 +302,16 @@ fn prepare_builtin(folder: &str, players: usize) {
         let mut game = None;
         if result.is_ok() && alive(&folder, players) && !app::web::in_game() {
             match load_aside(&folder, players, seed).await {
-                Some((Ok((cfg, g)), hooks)) => game = Some((cfg, g, hooks)),
+                // Its renderer made now too (scene uploaded, pipelines from
+                // the memo), with its own hooks: Play then only switches.
+                Some((Ok((cfg, mut g)), hooks)) if alive(&folder, players) && !app::web::in_game() => {
+                    let room = render::take_game_hooks();
+                    render::put_game_hooks(hooks.clone());
+                    let renderer = app::web::draw_ahead(&mut *g, &folder);
+                    render::put_game_hooks(room);
+                    game = Some((cfg, g, hooks, renderer));
+                }
+                Some((Ok((cfg, g)), hooks)) => game = Some((cfg, g, hooks, None)),
                 Some((Err(e), _)) => result = Err(e),
                 None => {}
             }
@@ -318,6 +335,7 @@ fn prepare_builtin(folder: &str, players: usize) {
 /// game loading aside (render hooks are global), and for this game's own
 /// preparing to finish (a minute at most).
 pub(crate) async fn take_builtin(folder: &str, players: usize) -> Option<(app::Config, Box<dyn app::Game>)> {
+    AHEAD.with(|a| *a.borrow_mut() = None);
     for _ in 0..1200 {
         // Another game preparing: it stops (one game's GPU memory at a time).
         BUILTIN.with(|b| { let mut b = b.borrow_mut(); if b.as_ref().is_some_and(|b| b.folder != folder || b.players != players) { *b = None; } });
@@ -329,8 +347,9 @@ pub(crate) async fn take_builtin(folder: &str, players: usize) -> Option<(app::C
         let mut b = b.borrow_mut();
         let prep = b.take()?;
         if prep.folder != folder || prep.players != players || prep.busy { return None; }
-        let (cfg, game, hooks) = prep.game?;
+        let (cfg, game, hooks, renderer) = prep.game?;
         render::put_game_hooks(hooks);
+        AHEAD.with(|a| *a.borrow_mut() = renderer);
         app::web::log(&format!("{folder}: using the game prepared on the page, graphics too"));
         Some((cfg, game))
     })

@@ -1112,7 +1112,11 @@ pub(crate) mod page {
                 h.paused = None;
                 // From the room: keep it. From another game (the page's
                 // buttons): that game goes, the room is already kept.
-                if h.on_screen.is_none() { app::web::switch_keeping(cfg, game_box, |p| with(|h| h.room = Some(p))); } else { app::web::switch(cfg, game_box); }
+                #[cfg(target_arch = "wasm32")]
+                let ahead = super::worker_game::take_renderer();
+                #[cfg(not(target_arch = "wasm32"))]
+                let ahead: Option<render::Renderer> = None;
+                if h.on_screen.is_none() { app::web::switch_keeping_ahead(cfg, game_box, ahead, |p| with(|h| h.room = Some(p))); } else { app::web::switch(cfg, game_box); }
                 h.on_screen = Some(game.clone()); app::web::set_in_game(true);
                 set_session(h, Some(&game), "running");
                 h.played.retain(|g| *g != game);

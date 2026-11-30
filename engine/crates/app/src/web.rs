@@ -828,6 +828,32 @@ pub fn switch_keeping(cfg: crate::Config, game: Box<dyn Game>, keep: impl FnOnce
     resume(Parked::new(cfg, game), Some(Box::new(keep)));
 }
 
+/// [`switch_keeping`] with `renderer` made ahead for `game` ([`draw_ahead`]):
+/// its first frame on screen only draws.
+pub fn switch_keeping_ahead(cfg: crate::Config, game: Box<dyn Game>, renderer: Option<Renderer>, keep: impl FnOnce(Parked) + 'static) {
+    resume(Parked { cfg, game, renderer }, Some(Box::new(keep)));
+}
+
+/// Draw `game` once now, off screen, and keep the renderer its frame made
+/// (scene, textures and buffers uploaded; pipelines from wgpu's memo once
+/// [`prewarm_game`] compiled them). A host prepares the next game this
+/// way while its room is on screen, then switches with
+/// [`switch_keeping_ahead`]. The game's render hooks must be in place.
+pub fn draw_ahead(game: &mut dyn Game, name: &str) -> Option<Renderer> {
+    let gpu = gpu()?;
+    let (size, split, t) = (DRAW_SIZE.get(), game.split(), Instant::now());
+    let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut renderer = None;
+    {
+        let mut frame = Frame { gpu: &gpu, size, dt: 0.0, alpha: 0.0, split, scene_fps: 0.0, scene_worst_ms: 0.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut renderer };
+        if let Err(e) = game.draw(&mut frame) { log(&format!("{name}: frame ahead: {e}")); }
+    }
+    drop(scope.pop());
+    if let Some(r) = &renderer { r.warm_later_pipelines(&gpu); }
+    log(&format!("{name}: renderer made ahead in {:.0} ms{}", t.elapsed().as_secs_f32() * 1000.0, if renderer.is_some() { "" } else { " (none: its first frame makes it)" }));
+    renderer
+}
+
 /// Bring a [`Parked`] game back on screen with its scene as it was, handing
 /// the one it replaces to `keep` (when given) the same way.
 pub fn resume(parked: Parked, keep: Option<Box<dyn FnOnce(Parked)>>) {
