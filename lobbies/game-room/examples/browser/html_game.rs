@@ -9,8 +9,12 @@ extern "C" {
     #[wasm_bindgen(catch, js_name = catalogJSON)]
     pub(super) async fn catalog_json() -> Result<JsValue, JsValue>;
     #[wasm_bindgen(catch)]
-    fn mount(entry: &str, title: &str, description: &str) -> Result<(), JsValue>;
+    fn mount(entry: &str, title: &str, description: &str) -> Result<String, JsValue>;
+    #[wasm_bindgen(catch, js_name = preload)]
+    fn preload_js(entry: &str, title: &str, description: &str) -> Result<bool, JsValue>;
     fn active(session: &str) -> bool;
+    #[wasm_bindgen(js_name = dropAhead)]
+    pub(super) fn drop_ahead();
     fn input(session: &str, frames: &str);
     pub(super) fn pause() -> bool;
     fn resume(session: &str) -> bool;
@@ -47,10 +51,14 @@ impl HtmlGame {
                 token
             }).collect();
         }
-        let description = json!({"party":party,"prepare":prepare}).to_string();
-        if let Err(e) = mount(&self.entry, &self.title, &description) {
-            app::web::log(&format!("Could not open {}: {e:?}", self.entry));
-            app::web::spawn(async { page::back_to_room(); });
+        let description = json!({"party":party,"prepare":prepare,"players":self.players}).to_string();
+        match mount(&self.entry, &self.title, &description) {
+            // The game opened ahead keeps the session it was prepared with.
+            Ok(session) => if !session.is_empty() { self.session = session; },
+            Err(e) => {
+                app::web::log(&format!("Could not open {}: {e:?}", self.entry));
+                app::web::spawn(async { page::back_to_room(); });
+            }
         }
         self.mounting = false;
     }
@@ -79,6 +87,31 @@ impl Game for HtmlGame {
 }
 
 pub(super) fn show_again(session: &str) -> bool { resume(session) }
+
+/// Open HTML game `game` (its page `entry`) hidden beside the room, for
+/// `players`, so Play shows it ready: welcome and prepare now, start on
+/// Play (html-game.js). Only where getting a game ready doesn't stall the
+/// room ([`app::web::graphics_ahead`]); again for the same game and
+/// players does nothing.
+pub(super) fn preload(game: &str, entry: &str, title: &str, players: usize) {
+    if !app::web::graphics_ahead() || !app::web::room_steady() || !app::web::room_lighting_settled() { return; }
+    let (party, prepare) = page::with(|host| {
+        let party = &host.party;
+        let mut seats = party["seats"].clone();
+        if let Some(list) = seats.as_array_mut() {
+            for (i, s) in list.iter_mut().enumerate() {
+                if s["controller"].as_str().is_none() { s["controller"] = json!(format!("web:seat:{i}")); }
+            }
+        }
+        (party.clone(), json!({"type":"prepare", "game":game, "session":format!("ahead-{game}-{players}"), "players":party["players"], "seats":seats}))
+    });
+    let description = json!({"party":party,"prepare":prepare,"players":players}).to_string();
+    match preload_js(entry, title, &description) {
+        Ok(true) => app::web::log(&format!("{game}: opening ahead, hidden beside the room")),
+        Ok(false) => {}
+        Err(e) => app::web::log(&format!("{game}: could not open ahead: {e:?}")),
+    }
+}
 impl Drop for HtmlGame {
     fn drop(&mut self) { if !self.session.is_empty() { dispose(&self.session); } }
 }

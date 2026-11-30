@@ -1037,6 +1037,8 @@ pub(crate) mod page {
             };
             #[cfg(target_arch = "wasm32")]
             let html = entry.map(|entry| super::html_game::HtmlGame::load(entry, with(|h| title(&h.party, &game)), players));
+            #[cfg(target_arch = "wasm32")]
+            if html.is_none() { super::html_game::drop_ahead(); }
             #[cfg(not(target_arch = "wasm32"))]
             let html = { let _ = entry; None };
             // Warmed in a worker (worker_game.rs, ?warm=worker): built and drawn already.
@@ -1218,6 +1220,20 @@ pub(crate) mod page {
             // A game picked before anyone joined is fetching its own files.
             if with(|h| h.waiting.is_some() || h.loading.is_some()) { return; }
             CHECKED.set(Some(web_time::Instant::now()));
+            // An HTML game up next (Bombing Bugs, a Godot export) opens
+            // hidden beside the room and gets ready there; Play shows it.
+            #[cfg(target_arch = "wasm32")]
+            {
+                let html = with(|h| {
+                    let players = h.players.max(1);
+                    if h.on_screen.is_some() || app::web::in_game() { return None; }
+                    let g = h.party["playlist"]["entries"].as_array()?.iter().filter_map(|e| e["game"].as_str())
+                        .find(|g| fits(&h.party, g, players))?;
+                    let entry = game_meta(&h.party, g)?["web_entry"].as_str()?.to_string();
+                    Some((g.to_string(), entry, title(&h.party, g), players))
+                });
+                if let Some((game, entry, name, players)) = html { super::html_game::preload(&game, &entry, &name, players); }
+            }
             let next = with(|h| {
                 let players = h.players.max(1);
                 h.party["playlist"]["entries"].as_array()?.iter().filter_map(|e| e["game"].as_str())
