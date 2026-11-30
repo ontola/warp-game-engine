@@ -61,7 +61,12 @@ AUDIO_UNLOCK = '''<script>
   };
   window.warpAudioReal = Real;
   window.warpDuck = level => made.forEach(c => c.warpGain && c.warpGain.gain.setTargetAtTime(level, c.currentTime, 0.12));
-  const resume = () => made.forEach(c => c.state !== 'running' && c.resume());
+  // A closed context (a game's sound that was dropped, such as the copy a
+  // built-in game is prepared with) leaves the list: resuming it throws.
+  const resume = () => {
+    for (let i = made.length - 1; i >= 0; i--) if (made[i].state === 'closed') made.splice(i, 1);
+    made.forEach(c => c.state !== 'running' && c.resume().catch(() => {}));
+  };
   for (const e of ['pointerdown', 'keydown', 'touchend']) addEventListener(e, resume, { capture: true });
   window.warpAudio = made;
 })();

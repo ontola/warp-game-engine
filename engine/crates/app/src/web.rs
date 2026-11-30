@@ -629,8 +629,11 @@ pub fn prewarm_game(game: &mut dyn crate::Game, name: &str) -> impl std::future:
         wgpu::webgpu::set_prewarm(true);
         let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let mut stand_in = None;
-        let mut frame = crate::Frame { gpu: &gpu, size, dt: 0.0, alpha: 0.0, split, scene_fps: 0.0, scene_worst_ms: 0.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut stand_in };
-        if let Err(e) = game.draw(&mut frame) { log(&format!("{name}: stand-in frame: {e}")); }
+        {
+            let mut frame = crate::Frame { gpu: &gpu, size, dt: 0.0, alpha: 0.0, split, scene_fps: 0.0, scene_worst_ms: 0.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut stand_in };
+            if let Err(e) = game.draw(&mut frame) { log(&format!("{name}: stand-in frame: {e}")); }
+        }
+        if let Some(r) = &stand_in { r.warm_later_pipelines(&gpu); }
         drop(stand_in);
         drop(scope.pop());
         wgpu::webgpu::set_prewarm(false);

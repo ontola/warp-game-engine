@@ -4196,6 +4196,46 @@ impl Renderer {
     /// after every active consumer validates against its retained layout.
     /// Failure leaves all live pipelines and temporal histories unchanged.
     /// Wind deformation/layout changes require a renderer rebuild.
+    /// The shade pipelines for frames without spot or local lights, made
+    /// once (on a thread natively; here in a browser).
+    fn shade_unlit_cell(&self, gpu: &Gpu) -> std::sync::Arc<std::sync::OnceLock<(wgpu::ComputePipeline, Option<wgpu::ComputePipeline>)>> {
+        self.shade_unlit.lock().unwrap().get_or_insert_with(|| {
+                let cell = std::sync::Arc::new(std::sync::OnceLock::new());
+                let unlit=[("SHADE_DIAGNOSTICS",0.0),("FEATURE_LOCAL_LIGHTS",0.0),("FEATURE_CLUSTERED_LIGHTS",0.0)];
+                let rest: Vec<(&'static str, f64)> = self.diagnostic_constants.iter().copied().filter(|c|c.0!="FEATURE_CLUSTERED_LIGHTS").chain(unlit).collect();
+                let terrain: Vec<(&'static str, f64)> = self.diagnostic_constants.iter().filter(|c|c.0!="FEATURE_CLUSTERED_LIGHTS").map(|&(k, v)| match k {
+                    "FEATURE_CARS" | "FEATURE_FOLIAGE" | "FEATURE_PROCEDURAL" | "FEATURE_GRASS" => (k, 0.0), "FEATURE_TERRAIN" => (k, 1.0),
+                    "SHADE_CLASS" => (k, 1.0), _ => (k, v) }).chain(unlit).collect();
+                let (device, layout, cache, text, with_terrain, out) = (gpu.device.clone(), self.shade_pl.clone(), gpu.pipeline_cache().cloned(),
+                    self.shade_text.clone(), self.terrain_shade.is_some(), cell.clone());
+                let build = move || {
+                    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shade without local lights"),
+                        source: wgpu::ShaderSource::Wgsl(text.as_str().into()) });
+                    let make = |label: &'static str, constants: &[(&str, f64)]| device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                        label: Some(label), layout: Some(&layout), module: &module, entry_point: Some("shade"),
+                        compilation_options: wgpu::PipelineCompilationOptions { constants, ..Default::default() }, cache: cache.as_ref() });
+                    let _ = out.set((make("shade", &rest), with_terrain.then(|| make("shade terrain", &terrain))));
+                };
+                // Without a thread the cell stays empty and frames keep the full pipelines.
+                #[cfg(not(target_arch = "wasm32"))]
+                let _ = std::thread::Builder::new().name("shade unlit".into()).spawn(build);
+                // A browser has no threads and its GPU objects aren't Send: build here.
+                #[cfg(target_arch = "wasm32")]
+                build();
+                cell
+            }).clone()
+    }
+
+    /// Browser: the pipelines a renderer otherwise makes in a later frame
+    /// (glass with motion, shade without local lights), made now. A game
+    /// prepared ahead calls this while its pipelines compile, so its first
+    /// frame after Play compiles nothing (Mac, 30 November 2026: 2.2-2.7 s
+    /// GPU in a prepared game's first frame for these).
+    pub fn warm_later_pipelines(&self, gpu: &Gpu) {
+        if let Some(t) = &self.transparency { t.warm_motion(gpu); }
+        if !self.simple_lighting && !crate::switches::SHADE_UNLIT.off() { let _ = self.shade_unlit_cell(gpu); }
+    }
+
     pub fn reload_shaders(&mut self, gpu: &Gpu) -> Result<bool, String> {
         if self.foliage_world.is_some() {
             return Err("experimental world foliage currently requires a renderer rebuild for shader changes; no lighting pipelines were reloaded".into());
@@ -6393,31 +6433,7 @@ impl Renderer {
             // No spot or local light this frame: the pipelines without them.
             let lights=!self.headlight_state.lock().unwrap().is_empty() || !self.local_light_state.lock().unwrap().is_empty()
                 || !self.clustered.lights.lock().unwrap().is_empty();
-            let unlit_cell=(!lights && !self.simple_lighting && !crate::switches::SHADE_UNLIT.off()).then(|| self.shade_unlit.lock().unwrap().get_or_insert_with(|| {
-                let cell = std::sync::Arc::new(std::sync::OnceLock::new());
-                let unlit=[("SHADE_DIAGNOSTICS",0.0),("FEATURE_LOCAL_LIGHTS",0.0),("FEATURE_CLUSTERED_LIGHTS",0.0)];
-                let rest: Vec<(&'static str, f64)> = self.diagnostic_constants.iter().copied().filter(|c|c.0!="FEATURE_CLUSTERED_LIGHTS").chain(unlit).collect();
-                let terrain: Vec<(&'static str, f64)> = self.diagnostic_constants.iter().filter(|c|c.0!="FEATURE_CLUSTERED_LIGHTS").map(|&(k, v)| match k {
-                    "FEATURE_CARS" | "FEATURE_FOLIAGE" | "FEATURE_PROCEDURAL" | "FEATURE_GRASS" => (k, 0.0), "FEATURE_TERRAIN" => (k, 1.0),
-                    "SHADE_CLASS" => (k, 1.0), _ => (k, v) }).chain(unlit).collect();
-                let (device, layout, cache, text, with_terrain, out) = (gpu.device.clone(), self.shade_pl.clone(), gpu.pipeline_cache().cloned(),
-                    self.shade_text.clone(), self.terrain_shade.is_some(), cell.clone());
-                let build = move || {
-                    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shade without local lights"),
-                        source: wgpu::ShaderSource::Wgsl(text.as_str().into()) });
-                    let make = |label: &'static str, constants: &[(&str, f64)]| device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                        label: Some(label), layout: Some(&layout), module: &module, entry_point: Some("shade"),
-                        compilation_options: wgpu::PipelineCompilationOptions { constants, ..Default::default() }, cache: cache.as_ref() });
-                    let _ = out.set((make("shade", &rest), with_terrain.then(|| make("shade terrain", &terrain))));
-                };
-                // Without a thread the cell stays empty and frames keep the full pipelines.
-                #[cfg(not(target_arch = "wasm32"))]
-                let _ = std::thread::Builder::new().name("shade unlit".into()).spawn(build);
-                // A browser has no threads and its GPU objects aren't Send: build here.
-                #[cfg(target_arch = "wasm32")]
-                build();
-                cell
-            }).clone());
+            let unlit_cell=(!lights && !self.simple_lighting && !crate::switches::SHADE_UNLIT.off()).then(|| self.shade_unlit_cell(gpu));
             let unlit = unlit_cell.as_ref().and_then(|c| c.get());
             // Terrain and voxels first: glossy surfaces in the main pass
             // reflect the already lit frame around them.

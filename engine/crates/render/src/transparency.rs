@@ -83,6 +83,12 @@ struct OrderBuffer {
     bind: wgpu::BindGroup,
 }
 
+impl Transparency {
+    /// The motion variant made now (lazy in a browser): a game prepared
+    /// ahead compiles it then, not in its first frame.
+    pub(crate) fn warm_motion(&self, gpu: &Gpu) { let _ = self.pipelines.draw(gpu, true); }
+}
+
 pub(crate) struct Transparency {
     pipelines: Pipelines,
     /// Kept to rebuild both native and DLSS pipelines when source changes.

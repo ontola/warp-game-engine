@@ -241,7 +241,7 @@ pub async fn load_graphics(name: &str, mut game: crate::LuaGame) -> Result<(app:
         app::web::yield_to_browser().await;
         game.surface_ahead();
         let (scene, light) = game.scene_for_renderer(u64::from(gpu.limits.max_storage_buffer_binding_size))?;
-        let kept = app::web::prewarm_with(&gpu, name, || render::Renderer::with_generated_streaming(&gpu, &scene, &light, true)).await;
+        let kept = app::web::prewarm_with(&gpu, name, || { let r = render::Renderer::with_generated_streaming(&gpu, &scene, &light, true); r.warm_later_pipelines(&gpu); r }).await;
         app::web::yield_to_browser().await;
         let t2 = web_time::Instant::now();
         render::startup_profile::force(true);
