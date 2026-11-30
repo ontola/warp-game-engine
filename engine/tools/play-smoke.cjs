@@ -117,7 +117,9 @@ function colours(png) {
     : await playwright.chromium.launch({
       headless: false,
       args: ['--enable-unsafe-webgpu', ...(hardware ? [] : ['--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader',
-        '--disable-vulkan-surface']), '--ignore-gpu-blocklist', '--disable-gpu-watchdog', '--disable-gpu-process-crash-limit', '--autoplay-policy=no-user-gesture-required'],
+        '--disable-vulkan-surface']), '--ignore-gpu-blocklist', '--disable-gpu-watchdog', '--disable-gpu-process-crash-limit', '--autoplay-policy=no-user-gesture-required',
+        // On someone's own computer the games stay silent (Joep, 30 November 2026).
+        ...(hardware ? ['--mute-audio'] : [])],
     });
   console.log(`${browserName} ${browser.version()}`);
   const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
