@@ -1,8 +1,10 @@
 -- Artistic policy. Native code handles bulk mesh motion, collision and GPU work.
 -- When an edit applies: at the next race (read when its visuals are built).
 local config={
-    camera={distance=16.5,height=4.6,speed_pullback=.004,boost_pullback=1,
-        fov_base=72,fov_speed=8,fov_surge=8,fov_boost=12,shake=1.5},
+    -- ship_screen .5: the ship sits three quarters down every view (Joep 2026-11-30:
+    -- closer, ship in the bottom third).
+    camera={distance=13.5,height=5.5,speed_pullback=.004,boost_pullback=1,
+        fov_base=72,fov_speed=8,fov_surge=8,fov_boost=12,shake=1.5,ship_screen=.5},
     blur_start_speed=90, blur_full_speed=320, blur_strength=1,
     boost_blur=.3, shutter_seconds=1/75, max_blur_pixels=48,
     baked_explosion_smoke=true,

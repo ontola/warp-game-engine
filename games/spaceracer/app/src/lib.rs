@@ -137,7 +137,10 @@ impl RaceSpec {
         let mut race = Race::with_rules(self.seed, DIFFICULTIES[self.difficulty], BIOMES[self.biome], self.players, self.racers, self.laps, rules)?;
         visuals::progress(150);
         for (driver, (name, bot)) in race.drivers.iter_mut().zip(self.seats) {
-            driver.name = name;
+            // AI seats keep the callsign the rules gave them (seats list humans first).
+            if !bot {
+                driver.name = name;
+            }
             driver.bot = bot;
         }
         if !self.pickups {
@@ -355,7 +358,9 @@ impl Racer {
     fn sync_profiles(&mut self) {
         if let Some(p) = &self.party {
             for (i, seat) in p.seats.iter().enumerate().take(self.race.drivers.len()) {
-                self.race.drivers[i].name = seat.name.clone();
+                if !seat.ai {
+                    self.race.drivers[i].name = seat.name.clone();
+                }
                 self.race.drivers[i].bot = seat.ai;
                 if let Some(profile) = p.host.client.state.player(&seat.player_id) {
                     self.visuals
@@ -757,11 +762,18 @@ impl Game for Racer {
             light.near_shadows = 0.;
         }
         light.time = (self.race.tick.saturating_sub(1) as f32 + alpha) / 120.;
-        if !self.visuals.uploaded {
+        let fresh = !self.visuals.uploaded;
+        if fresh {
             frame.set_scene(&self.visuals.scene, &light);
             self.visuals.uploaded = true;
         }
         let renderer = frame.renderer().ok_or("renderer unavailable")?;
+        if fresh {
+            // Explosion and smoke pipelines plus the baked smoke volume, now
+            // while the race loads, not in the frame of the first crash
+            // (Joep, 30 November 2026: the first explosion froze the game).
+            renderer.prepare_explosions(frame.gpu)?;
+        }
         self.visuals
             .slots
             .flush(frame.gpu, renderer, &self.visuals.scene)?;

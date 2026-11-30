@@ -5,10 +5,15 @@ use glam::{Mat3, Quat, Vec3};
 pub struct Tuning {
     pub distance: f64, pub height: f64, pub speed_pullback: f64, pub boost_pullback: f64,
     pub fov_base: f64, pub fov_speed: f64, pub fov_surge: f64, pub fov_boost: f64, pub shake: f64,
+    /// Where the ship sits below the screen centre, as a fraction of the
+    /// half height (0.5 = three quarters down). The camera pitches so this
+    /// holds at every field of view and split-screen aspect. 0 keeps the
+    /// original fixed look point 24 m ahead.
+    #[serde(default)] pub ship_screen: f64,
 }
 impl Default for Tuning {
     fn default()->Self {Self{distance:18.,height:7.,speed_pullback:0.008,boost_pullback:1.3,
-        fov_base:72.,fov_speed:10.,fov_surge:5.,fov_boost:9.,shake:1.}}
+        fov_base:72.,fov_speed:10.,fov_surge:5.,fov_boost:9.,shake:1.,ship_screen:0.}}
 }
 impl Tuning {
     pub fn valid(self)->bool {
@@ -17,6 +22,7 @@ impl Tuning {
             && (0.0..=0.02).contains(&self.speed_pullback) && (0.0..=3.).contains(&self.boost_pullback)
             && (60.0..=80.).contains(&self.fov_base) && [self.fov_speed,self.fov_surge,self.fov_boost].iter().all(|v|(0.0..=15.).contains(v))
             && (0.0..=2.).contains(&self.shake)
+            && (0.0..=0.8).contains(&self.ship_screen)
     }
 }
 #[derive(Clone, Debug)]
@@ -143,6 +149,16 @@ impl Chase {
         } else {
             blend(self.fov, fov, dt, 5.0)
         };
+        if tuning.ship_screen > 0.0 {
+            // Keep the heading from the look-ahead point, but pitch so the
+            // ship lands ship_screen below the centre of this view.
+            let local = self.frame.transpose() * (pose.origin - self.position);
+            let now = local.y.atan2(-local.z);
+            let wanted = -((tuning.ship_screen * (self.fov.to_radians() * 0.5).tan()).atan()) as f32;
+            if now.is_finite() {
+                self.frame = self.frame * Mat3::from_rotation_x(now - wanted);
+            }
+        }
         if effects {
             self.clock += dt.min(0.05);
         }

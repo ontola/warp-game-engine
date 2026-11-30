@@ -39,9 +39,15 @@ local function track(c)
         corner_shift={-.055,.055},loop_radius={185,225},road_width={23,6,9}}
     return p
 end
+-- AI callsigns. Slots step by 5 through 24 names, so one race never repeats one.
+local CALLSIGNS={"Comet Pickle","Mx. Turbo","Gravy Boat","Doctor Zoom","Velvet Thunder","Lady Lag",
+    "Sir Skids","Quasar Quinn","Nebula Nan","Mothball","Captain Crumb","Wobbly Bob",
+    "Stardust Sue","Rocket Rita","Hotrod Hal","Pixel Pete","Glitter Bomb","Tin Can Tom",
+    "Big Spoon","Lucky Lou","Saturn Sam","Dizzy Dee","Jetlag Jo","Orbit Ollie"}
 local function personality(c)
     local k=(c.seed+c.slot*5)%6+1
-    return {pace=({1.02,.98,1,.96,1.03,.99})[k],caution=({.94,1.07,1,1.10,.96,1.02})[k],
+    local name=CALLSIGNS[(c.seed*7+c.slot*5)%#CALLSIGNS+1]
+    return {name=name,pace=({1.02,.98,1,.96,1.03,.99})[k],caution=({.94,1.07,1,1.10,.96,1.02})[k],
         line=({-.18,.20,0,-.08,.12,-.24})[k],strafe=({.37,.23,.31,.26,.42,.34})[k],
         reserve=({30,55,38,50,28,42})[k],boost_chance=({.82,.45,.65,.52,.90,.70})[k],
         boost_cooldown=({2.2,4.4,3.1,4,2.6,3.6})[k],phase=.11+k*.23}

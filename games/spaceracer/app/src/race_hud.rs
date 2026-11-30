@@ -328,22 +328,29 @@ pub fn draw(
         dim,
     );
     if let Some(item) = d.item {
-        if d.active.is_none() {
-            v.button("X", [w * 0.5 - 88., height * 0.82], white);
+        // "(X) NAME" as one group centred under the ship; while another
+        // weapon runs the button hides and the name centres on its own.
+        let ready = d.active.is_none();
+        let label = render::hud::measure(item.name(), font(), 12.)[0];
+        // Button disc is 15.2 wide, then a 6.4 gap before the name.
+        let button = if ready { 21.6 } else { 0. };
+        let left = w * 0.5 - (button + label) * 0.5 + button;
+        if ready {
+            v.button("X", [left - 14., height * 0.82], white);
         }
         v.text(
             item.name(),
-            [w * 0.5 - 74., height * 0.82 - 8.],
+            [left, height * 0.82 - 8.],
             12.,
             TextAlign::Left,
             white,
         );
-        if d.active.is_some() {
+        if !ready {
             v.text(
                 "STORED",
-                [w * 0.5 - 74., height * 0.82 + 9.],
+                [w * 0.5, height * 0.82 + 9.],
                 7.,
-                TextAlign::Left,
+                TextAlign::Center,
                 dim,
             );
         }

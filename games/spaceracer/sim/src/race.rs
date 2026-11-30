@@ -55,6 +55,8 @@ impl Weapon {
 pub struct AiStyle {
     pub pace:f64, pub caution:f64, pub line:f64, pub strafe:f64,
     pub reserve:f64, pub boost_chance:f64, pub boost_cooldown:f64, pub phase:f64,
+    /// Callsign shown in the HUD; rules pick it (game.luau `personality`).
+    #[serde(default)] pub name:String,
 }
 impl AiStyle {
     fn valid(&self)->bool {
@@ -237,8 +239,10 @@ impl Race {
                 bump: Bump::default(),
                 name: if i < players {
                     format!("PILOT {}", i + 1)
+                } else if !style.name.trim().is_empty() {
+                    style.name.trim().chars().take(16).collect()
                 } else {
-                    format!("NOVA {}", i + 1)
+                    format!("RIVAL {}", i + 1)
                 },
                 bot: i >= players,
                 rank: i + 1,
