@@ -211,14 +211,43 @@ fn js_object(on: &JsValue, name: &str) -> JsValue {
 /// each gets an id.
 fn memo<T: JsCast>(device: &webgpu_sys::GpuDevice, kind: &str, desc: &JsValue, make: impl FnOnce() -> T) -> T {
     let Some((map, key)) = memo_slot(device, kind, desc) else { return make() };
-    let found = map.get(&key);
+    let found = memo_map_get(&map, &key);
     if found.is_object() {
         MEMO_HITS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         return found.unchecked_into();
     }
     let made = make();
-    map.set(&key, made.as_ref());
+    memo_map_set(&map, &key, made.as_ref());
     made
+}
+
+std::thread_local! {
+    static MEMO_GET: js_sys::Function = js_sys::Function::new_with_args("m, k", r#"
+        const r = m.get(k);
+        if (!r) return undefined;
+        const v = typeof WeakRef === 'function' && r instanceof WeakRef ? r.deref() : r;
+        if (!v) m.delete(k);
+        return v;"#);
+    static MEMO_SET: js_sys::Function = js_sys::Function::new_with_args("m, k, v", r#"
+        if (typeof WeakRef !== 'function') { m.set(k, v); return; }
+        m.set(k, new WeakRef(v));
+        const ring = m.__warpRecent || (m.__warpRecent = []);
+        ring.push(v);
+        if (ring.length > 384) ring.splice(0, ring.length - 384);"#);
+}
+
+/// Warp: the object kept in a [`memo`] map for `key`, if it still lives.
+/// The map holds its objects weakly (plus the 384 latest of each kind
+/// strongly, enough for a stand-in renderer's pipelines to wait for the
+/// real one): pipelines no renderer uses any more are freed. Kept for the
+/// whole session, every game's pipelines added up until Firefox ran out
+/// of GPU memory (release check, 30 November 2026).
+fn memo_map_get(map: &js_sys::Map, key: &JsValue) -> JsValue {
+    MEMO_GET.with(|f| f.call2(&JsValue::NULL, map, key).unwrap_or(JsValue::UNDEFINED))
+}
+
+fn memo_map_set(map: &js_sys::Map, key: &JsValue, value: &JsValue) {
+    MEMO_SET.with(|f| { let _ = f.call3(&JsValue::NULL, map, key, value); });
 }
 
 /// Warp: `promise` (a createXPipelineAsync for `desc`) with its pipeline
@@ -227,7 +256,7 @@ fn memo<T: JsCast>(device: &webgpu_sys::GpuDevice, kind: &str, desc: &JsValue, m
 fn memo_async(device: &webgpu_sys::GpuDevice, kind: &str, desc: &JsValue, promise: JsValue) -> JsValue {
     let Some((map, key)) = memo_slot(device, kind, desc) else { return promise };
     let keep = Closure::once(move |p: JsValue| -> JsValue {
-        if p.is_object() && !map.get(&key).is_object() { map.set(&key, &p); }
+        if p.is_object() && !memo_map_get(&map, &key).is_object() { memo_map_set(&map, &key, &p); }
         p
     }).into_js_value();
     let then = js_sys::Reflect::get(&promise, &JsValue::from_str("then")).ok().and_then(|f| f.dyn_into::<js_sys::Function>().ok());
@@ -237,7 +266,7 @@ fn memo_async(device: &webgpu_sys::GpuDevice, kind: &str, desc: &JsValue, promis
 /// Warp: the object [`memo`] made before for an equal `desc`, if any.
 fn memo_get(device: &webgpu_sys::GpuDevice, kind: &str, desc: &JsValue) -> Option<JsValue> {
     let (map, key) = memo_slot(device, kind, desc)?;
-    let found = map.get(&key);
+    let found = memo_map_get(&map, &key);
     found.is_object().then(|| { MEMO_HITS.fetch_add(1, core::sync::atomic::Ordering::Relaxed); found })
 }
 

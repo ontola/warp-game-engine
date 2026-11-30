@@ -234,7 +234,12 @@ impl Driving {
 }
 
 struct RallyGame {
-    driving: Driving,
+    /// None only while it is dropped (see [`SPARE`]).
+    driving: Option<Driving>,
+    seed: u64,
+    /// Whether the race moved (a tick or a join): an untouched game hands
+    /// its race and stage to the next load with the same seed.
+    touched: bool,
     assets: SceneAssets,
     built: Option<(u32, scene::Built)>,
     sound: Option<sound::Sound>,
@@ -243,12 +248,41 @@ struct RallyGame {
     back: bool,
 }
 
+impl RallyGame {
+    fn d(&self) -> &Driving { self.driving.as_ref().expect("the race lives until the game is dropped") }
+    fn dm(&mut self) -> &mut Driving { self.driving.as_mut().expect("the race lives until the game is dropped") }
+}
+
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
+thread_local! {
+    /// A race and first stage generated for (seats, seed) by a game that
+    /// was only drawn, never ticked: the page prepares a same-seed copy
+    /// for a stand-in frame and then the game itself, and generating the
+    /// race (about 300 ms on a Mac, all on the page's one thread) once
+    /// instead of twice keeps the room moving (Joep: never freeze).
+    static SPARE: std::cell::RefCell<Option<(usize, u64, Driving, Option<(u32, scene::Built)>)>> = const { std::cell::RefCell::new(None) };
+}
+
+impl Drop for RallyGame {
+    fn drop(&mut self) {
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        if !self.touched {
+            if let Some(mut driving) = self.driving.take() {
+                driving.reset_view();
+                let built = self.built.take();
+                SPARE.with(|s| *s.borrow_mut() = Some((driving.seats, self.seed, driving, built)));
+            }
+        }
+    }
+}
+
 impl Game for RallyGame {
     fn local_players(&self) -> usize {
-        self.driving.seats
+        self.d().seats
     }
     fn takes_joins(&self) -> bool {
-        self.driving.race.players.get(self.driving.seats).is_some_and(|p| p.rival)
+        let d = self.d();
+        d.race.players.get(d.seats).is_some_and(|p| p.rival)
     }
 
     fn player_joins(&mut self, name: Option<&str>, _color: Option<[f32; 3]>) -> bool {
@@ -256,7 +290,8 @@ impl Game for RallyGame {
             return false;
         }
         // The solo rival already has a body, render pose and audio voice.
-        let driving = &mut self.driving;
+        self.touched = true;
+        let driving = self.dm();
         let player = &mut driving.race.players[driving.seats];
         player.rival = false;
         player.name = name.unwrap_or("Player 2").to_owned();
@@ -276,6 +311,7 @@ impl Game for RallyGame {
         self.names = players.iter().map(|p| p.0.clone()).collect();
     }
     fn tick(&mut self, controls: &[Controls]) {
+        self.touched = true;
         if let Some((seat, menu)) = &mut self.menu {
             let input = controls.get(*seat).copied().unwrap_or_default();
             match menu.update(
@@ -286,7 +322,7 @@ impl Game for RallyGame {
             ) {
                 app::ui::MenuEvent::Select(i) => {
                     if i == 1 {
-                        self.driving.next_stage();
+                        self.dm().next_stage();
                     }
                     if i == 2 {
                         self.back = true;
@@ -299,7 +335,7 @@ impl Game for RallyGame {
         } else if let Some(seat) = controls.iter().position(|c| c.pressed.has(Buttons::START)) {
             self.menu = Some((seat, Default::default()));
         } else {
-            self.driving.tick(controls);
+            self.dm().tick(controls);
         }
     }
     fn escape(&mut self) -> bool {
@@ -317,17 +353,17 @@ impl Game for RallyGame {
         self.built = None;
     }
     fn state(&self) -> Option<String> {
-        let race = &self.driving.race;
+        let race = &self.d().race;
         let cars: Vec<_> = race.players.iter().enumerate().map(|(i,p)| json!({
             "pos": p.car.pose(&race.phys).translation.to_array(), "speed": p.car.linvel(&race.phys).length() * 3.6,
             "steer":p.car.steer_input, "gear":p.car.gear, "along":p.along,"model":GRID[i%GRID.len()],"rival":p.rival,
             "finished":p.finished,"penalty":p.penalty
         })).collect();
         Some(json!({"game":"sideways","tick":race.frame,"phase":race.phase,"clock":race.clock,"round":race.round,
-            "seats":self.driving.seats,"finish":race.stage.finish,"paused":self.menu.is_some(),"cars":cars}).to_string())
+            "seats":self.d().seats,"finish":race.stage.finish,"paused":self.menu.is_some(),"cars":cars}).to_string())
     }
     fn draw(&mut self, frame: &mut Frame) -> Result<Draw, String> {
-        let d = &mut self.driving;
+        let d = self.driving.as_mut().expect("the race lives until the game is dropped");
         let alpha = if self.menu.is_some() {
             1.0
         } else {
@@ -399,9 +435,14 @@ pub async fn load(players: usize, seed: u64) -> Result<(app::Config, Box<dyn Gam
     app::web::progress(Some(0.8), "Building the rally stage");
     app::web::yield_to_browser().await;
     let t_race = web_time::Instant::now();
-    let driving = Driving::new(players.clamp(1, 4), seed)?;
+    let seats = players.clamp(1, 4);
+    let spare = SPARE.with(|s| s.borrow_mut().take()).filter(|(n, s, _, _)| *n == seats && *s == seed);
+    let (driving, spare_built) = match spare {
+        Some((_, _, driving, built)) => (driving, built),
+        None => (Driving::new(seats, seed)?, None),
+    };
     // Which step of loading holds the page (Joep: the room never freezes).
-    app::web::log(&format!("Sideways: assets {:.0} ms, race {:.0} ms", (t_race - t).as_secs_f32() * 1000.0, t_race.elapsed().as_secs_f32() * 1000.0));
+    app::web::log(&format!("Sideways: assets {:.0} ms, race {:.0} ms{}", (t_race - t).as_secs_f32() * 1000.0, t_race.elapsed().as_secs_f32() * 1000.0, if spare_built.is_some() { " (race and stage from the prepared copy)" } else { "" }));
     let sound = match sound::Sound::new(&driving.race) {
         Ok(sound) => Some(sound),
         Err(error) => {
@@ -414,9 +455,14 @@ pub async fn load(players: usize, seed: u64) -> Result<(app::Config, Box<dyn Gam
     // moving (Joep: never freeze).
     app::web::yield_to_browser().await;
     let poses: Vec<_> = driving.current.clone();
-    let built = Some((driving.race.round, scene::build_async(&driving.race, &assets, &poses).await?));
+    let built = match spare_built.filter(|(round, _)| *round == driving.race.round) {
+        Some(built) => Some(built),
+        None => Some((driving.race.round, scene::build_async(&driving.race, &assets, &poses).await?)),
+    };
     let game = RallyGame {
-        driving,
+        driving: Some(driving),
+        seed,
+        touched: false,
         assets,
         built,
         sound,
