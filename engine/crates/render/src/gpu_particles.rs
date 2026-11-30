@@ -582,6 +582,11 @@ impl ParticleRenderer {
 pub(crate) struct ParticleSlot(pub Mutex<Option<ParticleRenderer>>);
 
 impl ParticleSlot {
+    /// Make the pool and its pipelines now (loading), not at the first burst.
+    pub fn prepare(&self, gpu: &Gpu, capacity: u32) {
+        let mut g = self.0.lock().unwrap();
+        if g.is_none() { *g = Some(ParticleRenderer::new(gpu, capacity.clamp(64, MAX_CAPACITY))); }
+    }
     pub fn update(&self, gpu: &Gpu, u: Update) -> Result<(), String> {
         let mut g = self.0.lock().unwrap();
         if g.is_none() && !u.active && u.commands.is_empty() { return Ok(()); }

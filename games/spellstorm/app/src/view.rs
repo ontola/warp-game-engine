@@ -488,6 +488,13 @@ impl View {
         o.bloom_threshold = 1.0;
         renderer.set_debug_options(o)?;
         renderer.set_sprite_image(gpu, crate::fx::IMAGE, &crate::fx::atlas(), render::hud::ImageFilter::Linear);
+        // Explosions (a blown-up watcher, a bomb, an eruption) and the spark
+        // pool compile now, while the level loads, not in the frame of the
+        // first one (Joep, 30 Nov: a hitch in the browser as an eye died).
+        if let Err(e) = renderer.prepare_explosions(gpu) {
+            eprintln!("spellstorm: explosions not prepared: {e}");
+        }
+        renderer.prepare_gpu_particles(gpu, self.fx.sparks.capacity());
         Ok(())
     }
 

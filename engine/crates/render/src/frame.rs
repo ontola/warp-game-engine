@@ -4855,6 +4855,11 @@ impl Renderer {
             gpu, self.supports_baked_explosion_smoke(gpu), self.minimal_forward.is_some())
     }
 
+    /// The GPU particle pool and its pipelines, made while loading rather
+    /// than in the frame of the first burst (Spellstorm, 30 November 2026:
+    /// a hitch in the browser when the first watcher blew up).
+    pub fn prepare_gpu_particles(&self, gpu: &Gpu, capacity: u32) { self.gpu_particles.prepare(gpu, capacity); }
+
     /// Emitters and clock for the GPU particle pool (`gpu_particles::GpuParticles::flush`).
     pub fn update_gpu_particles(&self, gpu: &Gpu, update: crate::gpu_particles::Update) -> Result<(), String> {
         self.gpu_particles.update(gpu, update)
