@@ -1025,6 +1025,9 @@ pub(crate) mod page {
         });
         let Some((game, folder, players, entry)) = found else { app::web::log(&format!("{game}: not on this page, or a game is loading")); return };
         app::web::progress(Some(0.05), &format!("Loading {}", with(|h| title(&h.party, &game))));
+        // Its sound waits for its first frame on screen.
+        #[cfg(target_arch = "wasm32")]
+        app::web::hold_audio();
         app::web::spawn(async move {
             let t0 = web_time::Instant::now();
             // Not a Luau game (HTML, a built-in Rust game): it stays on this couch.
@@ -1112,11 +1115,11 @@ pub(crate) mod page {
                 h.paused = None;
                 // From the room: keep it. From another game (the page's
                 // buttons): that game goes, the room is already kept.
+                // The renderer made ahead (worker_game.rs): only in a browser.
                 #[cfg(target_arch = "wasm32")]
-                let ahead = super::worker_game::take_renderer();
+                if h.on_screen.is_none() { app::web::switch_keeping_ahead(cfg, game_box, super::worker_game::take_renderer(), |p| with(|h| h.room = Some(p))); } else { app::web::switch(cfg, game_box); }
                 #[cfg(not(target_arch = "wasm32"))]
-                let ahead: Option<render::Renderer> = None;
-                if h.on_screen.is_none() { app::web::switch_keeping_ahead(cfg, game_box, ahead, |p| with(|h| h.room = Some(p))); } else { app::web::switch(cfg, game_box); }
+                if h.on_screen.is_none() { app::web::switch_keeping(cfg, game_box, |p| with(|h| h.room = Some(p))); } else { app::web::switch(cfg, game_box); }
                 h.on_screen = Some(game.clone()); app::web::set_in_game(true);
                 set_session(h, Some(&game), "running");
                 h.played.retain(|g| *g != game);

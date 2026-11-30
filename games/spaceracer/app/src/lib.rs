@@ -527,6 +527,15 @@ impl Racer {
 impl Game for Racer {
     fn notice(&mut self) -> Option<String> { self.party.as_mut()?.take_notice() }
     fn take_back(&mut self) -> bool { std::mem::take(&mut self.back) }
+    /// A new renderer: the next frame uploads the scene and everything the
+    /// game sends a renderer once (the browser page drew this game into a
+    /// stand-in first, to compile its pipelines, and keeps it).
+    fn gpu_reset(&mut self) {
+        self.visuals.uploaded = false;
+        self.visuals.jets.resend();
+        self.visuals.faces.resend();
+        self.visuals.fx.resend();
+    }
     fn target_fps(&self) -> Option<f32> { self.target_fps }
     fn scene_tuning(&self)->Option<&app::editor::SceneTuning>{Some(&self.handling)}
     fn scene_tuning_mut(&mut self)->Option<&mut app::editor::SceneTuning>{Some(&mut self.handling)}

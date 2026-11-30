@@ -842,6 +842,8 @@ impl Jets {
             }
         }
     }
+    /// Set the sprite shader and image again on the next flush (a new renderer).
+    pub fn resend(&mut self) { self.uploaded = false; }
     pub fn flush(&mut self, gpu: &Gpu, renderer: &Renderer) -> Result<(), String> {
         if !self.uploaded {
             render::sprites::set_game_sprite(gpu, include_str!("../shaders/jets.wgsl"))?;

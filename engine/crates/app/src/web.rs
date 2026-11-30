@@ -159,6 +159,33 @@ pub fn progress(fraction: Option<f32>, step: &str) {
     show_progress(fraction, step);
 }
 
+/// [`progress`] without the console line, for counters updated often.
+fn update_progress(fraction: Option<f32>, step: &str) {
+    if MUTED.with(|m| m.get()) > 0 { return; }
+    LAST_PROGRESS.with(|l| *l.borrow_mut() = (fraction, step.to_string()));
+    if fraction.is_some() && QUIET.with(|q| q.get().1) { return; }
+    show_progress(fraction, step);
+}
+
+/// While the browser compiles a batch of `n` pipelines for this
+/// presentation: "Preparing graphics: 12 of 39 shaders" on the loading
+/// card, its bar from `from` to `to` (Joep: show substeps and real
+/// progress, never a card that looks stuck).
+fn count_compiles(n: usize, from: f32, to: f32) {
+    if n == 0 { return; }
+    let generation = PRESENTATION.with(|p| p.get());
+    spawn(async move {
+        loop {
+            sleep(250).await;
+            if PRESENTATION.with(|p| p.get()) != generation { break; }
+            let left = wgpu::webgpu::prewarm_pending().len().min(n);
+            if left == 0 { break; }
+            let done = n - left;
+            update_progress(Some(from + (to - from) * done as f32 / n as f32), &format!("Preparing graphics: {done} of {n} shaders"));
+        }
+    });
+}
+
 fn next_presentation() -> u64 {
     PRESENTATION.with(|current| {
         let next = current.get().wrapping_add(1);
@@ -181,7 +208,50 @@ thread_local! {
 /// Background loading (a game prepared ahead of being picked): while muted,
 /// [`progress`] only logs and the page's loading card stays as it is.
 /// Calls nest: each `true` needs its `false`.
-pub fn mute_progress(on: bool) { MUTED.with(|m| m.set(if on { m.get() + 1 } else { m.get().saturating_sub(1) })); }
+pub fn mute_progress(on: bool) {
+    MUTED.with(|m| m.set(if on { m.get() + 1 } else { m.get().saturating_sub(1) }));
+    set_audio_aside();
+}
+
+thread_local! { static HOLD_AUDIO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+/// A game is loading for Play: the sound it makes waits for its first frame
+/// on screen. Sideways and Growing Guns played seconds of sound behind
+/// "Preparing graphics" (Joep, Zen, 30 November 2026).
+pub fn hold_audio() { HOLD_AUDIO.with(|h| h.set(true)); set_audio_aside(); }
+
+/// AudioContexts made while a game loads beside the room
+/// ([`mute_progress`]: "prepare") or for Play ([`hold_audio`]: "play") stay
+/// suspended, also when the game asks to resume (the page's AudioContext,
+/// build-web.py), until that game's first frame is on screen.
+fn set_audio_aside() {
+    let kind = if MUTED.with(|m| m.get()) > 0 { "prepare".into() } else if HOLD_AUDIO.with(|h| h.get()) { "play".into() } else { wasm_bindgen::JsValue::FALSE };
+    if let Some(w) = web_sys::window() { let _ = js_sys::Reflect::set(&w, &"warpAudioAside".into(), &kind); }
+}
+
+/// A game's first frame is on screen: the sound held for it plays (a game
+/// prepared beside the room too, unless another one is being prepared).
+fn show_held_audio() {
+    HOLD_AUDIO.with(|h| h.set(false));
+    set_audio_aside();
+    let Some(w) = web_sys::window() else { return };
+    let all = MUTED.with(|m| m.get()) == 0;
+    if let Ok(f) = js_sys::Reflect::get(&w, &"warpAudioShow".into()).and_then(|f| f.dyn_into::<js_sys::Function>()) { let _ = f.call1(&w, &all.into()); }
+}
+
+/// Whether a game up next compiles its graphics while the room is on
+/// screen. Not in Firefox (and Zen): it compiles one pipeline at a time on
+/// the thread that draws, so the room stood still for seconds while Warp
+/// Theft Auto or Space Racer got ready (Joep, Zen, 30 November 2026). There
+/// the next game only loads (files, scripts, its world) and compiles after
+/// Play, behind its loading card. `?ahead=graphics|load` overrides.
+pub fn graphics_ahead() -> bool {
+    match query_param("ahead").as_deref() {
+        Some("graphics") => true,
+        Some("load") => false,
+        _ => prewarm() && !web_sys::window().and_then(|w| w.navigator().user_agent().ok()).is_some_and(|ua| ua.contains("Firefox/")),
+    }
+}
 
 thread_local! {
     static LAST_PROGRESS: RefCell<(Option<f32>, String)> = const { RefCell::new((None, String::new())) };
@@ -601,6 +671,7 @@ pub async fn prewarm_with<T>(gpu: &render::Gpu, name: &str, build: impl FnOnce()
     wgpu::webgpu::set_prewarm(false); render::frame::set_pipelines_only(false);
     let (all, n) = wgpu::webgpu::prewarm_take();
     log(&format!("{name}: {n} pipelines compiling in parallel (stand-ins made in {:.0} ms)", t.elapsed().as_secs_f32() * 1000.0));
+    count_compiles(n as usize, 0.9, 0.98);
     let t = Instant::now();
     let start = now_ms();
     let kept = wasm_bindgen_futures::JsFuture::from(all).await.unwrap_or(wasm_bindgen::JsValue::UNDEFINED);
@@ -713,8 +784,21 @@ pub fn prewarm() -> bool {
 /// `?shade=compact` never.
 /// Renderers made now use the compact shade: the room's, until the full
 /// lighting is compiled ([`room_shade_later`]).
+///
+/// Firefox (and Zen) draws games with the compact shade too: its full one
+/// is the longest compile there by far, one at a time on the thread that
+/// draws (DXC 15 s against 1.6 s on Windows), and Sideways sat at
+/// "Preparing graphics" for it (Joep, Zen, 30 November 2026).
 fn room_compact() -> bool {
-    !IN_GAME.with(std::cell::Cell::get) && ROOM_SHADE.get() != 2 && query_param("shade").as_deref() != Some("full")
+    match query_param("shade").as_deref() {
+        Some("full") => false,
+        _ if firefox() => true,
+        _ => !IN_GAME.with(std::cell::Cell::get) && ROOM_SHADE.get() != 2,
+    }
+}
+
+fn firefox() -> bool {
+    web_sys::window().and_then(|w| w.navigator().user_agent().ok()).is_some_and(|ua| ua.contains("Firefox/"))
 }
 
 fn room_shade_later() -> bool {
@@ -1230,6 +1314,7 @@ impl Shell {
                 let title = self.cfg.title.clone();
                 log(&format!("{title}: {n} pipelines compiling in parallel (stand-in scene built in {:.0} ms{})", ms(t), built.err().map(|e| format!(", {e}")).unwrap_or_default()));
                 WARM.with(|w| *w.borrow_mut() = Warm::Compiling(generation));
+                count_compiles(n as usize, 0.9, 0.98);
                 let t = Instant::now();
                 let start = now_ms();
                 // Every 5 s until done: which pipelines the browser is still
@@ -1391,12 +1476,26 @@ impl Shell {
         if size[0] > 1 && size[1] > 1 && let Some((generation, at)) = self.switched.take() {
             let title = self.cfg.title.clone();
             let submitted = Instant::now();
+            // The first frame's GPU work (shaders compiling, in Firefox one
+            // at a time): the card counts the seconds instead of standing still.
+            let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let ticking = done.clone();
+            spawn(async move {
+                loop {
+                    sleep(500).await;
+                    if ticking.load(std::sync::atomic::Ordering::Relaxed) || PRESENTATION.with(|p| p.get()) != generation { break; }
+                    let s = submitted.elapsed().as_secs_f32();
+                    if s >= 1.5 { update_progress(Some(0.98), &format!("Preparing graphics, {s:.0} s")); }
+                }
+            });
             live.gpu.queue.on_submitted_work_done(move || {
+                done.store(true, std::sync::atomic::Ordering::Relaxed);
                 if PRESENTATION.with(|p| p.get()) == generation {
                     progress(None, "Ready");
                     QUIET.with(|q| q.set((q.get().0, q.get().0)));
                     SHOWN.with(|s| s.set(true));
                     SHOWN_AT.with(|s| if s.get().is_none() { s.set(Some(Instant::now())) });
+                    show_held_audio();
                     log(&format!("{title}: first frame completed in {:.0} ms ({:.0} ms of it the GPU, compiling and drawing, after the submit)", at.elapsed().as_secs_f32() * 1000.0, submitted.elapsed().as_secs_f32() * 1000.0));
                 }
             });

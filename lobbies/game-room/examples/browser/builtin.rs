@@ -15,6 +15,11 @@ pub(crate) fn is_builtin(folder: &str) -> bool {
         || (cfg!(target_arch = "wasm32") && folder == "sideways")
 }
 
+/// Whether built-in game `folder`, drawn once into a stand-in renderer to
+/// compile its pipelines, takes the real renderer after Game::gpu_reset:
+/// the page then keeps that game instead of loading it a second time.
+pub(crate) fn keeps_stand_in_game(folder: &str) -> bool { folder == "spaceracer" }
+
 /// Load built-in game `folder` for `players`, or None: not one of these
 /// (a Luau game). The render hooks (game surface, glow, mask) are global;
 /// a game that sets them does so while it loads, the others get them

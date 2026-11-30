@@ -48,7 +48,10 @@ AUDIO_UNLOCK = '''<script>
   // the game softer while another couch talks (voice.js, window.warpDuck).
   const realDestination = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Real.prototype), 'destination') || Object.getOwnPropertyDescriptor(Real.prototype, 'destination');
   window.AudioContext = class extends Real {
-    constructor(...a) { super(...a); made.push(this); }
+    // Made while a game is prepared beside the room (app::web::mute_progress):
+    // suspended, also when the game asks to resume, until it is on screen.
+    constructor(...a) { super(...a); made.push(this); if (window.warpAudioAside) { this.warpAside = window.warpAudioAside; Real.prototype.suspend.call(this).catch(() => {}); } }
+    resume() { return this.warpAside ? Promise.resolve() : super.resume(); }
     get destination() {
       const real = realDestination.get.call(this);
       if (!this.warpGain) {
@@ -60,12 +63,15 @@ AUDIO_UNLOCK = '''<script>
     }
   };
   window.warpAudioReal = Real;
+  // On a game's first frame: what was held for it ("play"), and with all,
+  // what was prepared beside the room ("prepare").
+  window.warpAudioShow = all => made.forEach(c => { if (c.warpAside === 'play' || (all && c.warpAside)) { c.warpAside = false; if (c.state !== 'closed') Real.prototype.resume.call(c).catch(() => {}); } });
   window.warpDuck = level => made.forEach(c => c.warpGain && c.warpGain.gain.setTargetAtTime(level, c.currentTime, 0.12));
   // A closed context (a game's sound that was dropped, such as the copy a
   // built-in game is prepared with) leaves the list: resuming it throws.
   const resume = () => {
     for (let i = made.length - 1; i >= 0; i--) if (made[i].state === 'closed') made.splice(i, 1);
-    made.forEach(c => c.state !== 'running' && c.resume().catch(() => {}));
+    made.forEach(c => c.state !== 'running' && !c.warpAside && c.resume().catch(() => {}));
   };
   for (const e of ['pointerdown', 'keydown', 'touchend']) addEventListener(e, resume, { capture: true });
   window.warpAudio = made;

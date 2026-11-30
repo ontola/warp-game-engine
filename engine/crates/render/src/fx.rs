@@ -288,6 +288,8 @@ impl Effects {
 
     pub fn len(&self) -> usize { self.puffs.len() }
     pub fn is_empty(&self) -> bool { self.puffs.is_empty() && self.budget.as_ref().is_none_or(|b|b.is_empty()) }
+    /// Send every effect again on the next flush (a new renderer).
+    pub fn resend(&mut self) { self.changed = true; }
     pub fn clear(&mut self) { if let Some(b)=self.budget.take(){self.budget=Some(budget::BudgetState::reset(b));} self.puffs.clear(); self.pops.clear(); self.changed = true; }
 
     /// Use the baked volume animation for subsequent explosions. Other smoke

@@ -215,9 +215,9 @@ function colours(png) {
         const count = re => log.filter(l => re.test(l)).length;
         const end = Date.now() + waitPrepared;
         await page.evaluate(() => { window.__warpGap = 0; window.__warpReady = 0; }).catch(() => {});
-        while (Date.now() < end && !problems.length && count(/prepared on the page in .*\(graphics too\)/) <= count(/using the game prepared on the page/)) await page.waitForTimeout(500);
-        const fresh = count(/prepared on the page in .*\(graphics too\)/) > count(/using the game prepared on the page/);
-        const last = fresh && log.filter(l => /prepared on the page in .*\(graphics too\)/.test(l)).pop();
+        while (Date.now() < end && !problems.length && count(/prepared on the page in .*\((graphics too|load only)\)/) <= count(/using the game prepared on the page/)) await page.waitForTimeout(500);
+        const fresh = count(/prepared on the page in .*\((graphics too|load only)\)/) > count(/using the game prepared on the page/);
+        const last = fresh && log.filter(l => /prepared on the page in .*\((graphics too|load only)\)/.test(l)).pop();
         if (g.folder === 'next' && last) g = library.find(x => x.folder === last.split(':')[0]) || { folder: last.split(':')[0], title: last.split(':')[0] };
       }
       if (waitPrepared) {

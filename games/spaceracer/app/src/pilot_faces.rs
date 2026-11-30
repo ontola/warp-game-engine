@@ -67,6 +67,8 @@ impl Faces {
             rect,
         );
     }
+    /// Draw the faces again on the next flush (a new renderer).
+    pub fn resend(&mut self) { self.dirty = true; }
     pub fn flush(&mut self, gpu: &Gpu, renderer: &Renderer, scene: &Scene) -> Result<(), String> {
         if !self.dirty {
             return Ok(());
