@@ -185,6 +185,25 @@ fn salt_wgsl(code: &str) -> alloc::borrow::Cow<'_, str> {
     out.into()
 }
 
+std::thread_local! {
+    static ALLOCATED: core::cell::RefCell<std::collections::HashMap<String, (u32, u64)>> = core::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+fn allocated(kind: &str, label: Option<&str>, bytes: u64) {
+    ALLOCATED.with(|a| { let mut a = a.borrow_mut(); let e = a.entry(format!("{kind} {}", label.unwrap_or("?"))).or_insert((0, 0)); e.0 += 1; e.1 += bytes; });
+}
+
+/// Warp: buffers and textures made since the last call, by label: (label,
+/// how many, bytes, the texture's base level times four bytes a texel).
+/// The browser frees one only when its JS object is collected, so steady
+/// frames that keep making them run a browser out of GPU memory (Firefox:
+/// Spellstorm after 88 s, 30 November 2026).
+pub fn allocations_take() -> Vec<(String, u32, u64)> {
+    let mut v: Vec<(String, u32, u64)> = ALLOCATED.with(|a| a.borrow_mut().drain().map(|(k, (n, b))| (k, n, b)).collect());
+    v.sort_by(|a, b| b.2.cmp(&a.2));
+    v
+}
+
 static MEMO_OFF: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 /// Warp: whether equal shader modules, bind group and pipeline layouts and
 /// pipelines are made once per device ([`memo`]); on unless turned off.
@@ -2805,6 +2824,7 @@ impl dispatch::DeviceInterface for WebDevice {
         if let Some(label) = desc.label {
             mapped_desc.set_label(label);
         }
+        allocated("buffer", desc.label, desc.size);
         let mut buffer = WebBuffer::new(self.inner.create_buffer(&mapped_desc).unwrap(), desc);
         if writable_at_creation {
             buffer.queue = Some(self.inner.queue());
@@ -2813,6 +2833,7 @@ impl dispatch::DeviceInterface for WebDevice {
     }
 
     fn create_texture(&self, desc: &crate::TextureDescriptor<'_>) -> dispatch::DispatchTexture {
+        allocated("texture", desc.label, u64::from(desc.size.width) * u64::from(desc.size.height) * u64::from(desc.size.depth_or_array_layers) * 4);
         let mapped_desc = webgpu_sys::GpuTextureDescriptor::new_with_gpu_extent_3d_dict(
             map_texture_format(desc.format),
             &map_extent_3d(desc.size),

@@ -1502,6 +1502,15 @@ impl Shell {
         }
         if self.frames <= 4 || self.frames.is_power_of_two() && self.frames >= 64 {
             log(&format!("frame {} after {:.1} s, wasm memory {} MB", self.frames, self.started.elapsed().as_secs_f32(), memory_mb()));
+            // GPU objects made since the last line: steady frames should make none.
+            if self.frames >= 128 {
+                let made = wgpu::webgpu::allocations_take();
+                if !made.is_empty() {
+                    let total: u64 = made.iter().map(|m| m.2).sum();
+                    let top: Vec<String> = made.iter().take(6).map(|(l, n, b)| format!("{l} x{n} {:.1} MB", *b as f64 / 1e6)).collect();
+                    log(&format!("GPU objects made since the last frame line: {:.1} MB, {}", total as f64 / 1e6, top.join(", ")));
+                }
+            }
         }
         Ok(())
     }
