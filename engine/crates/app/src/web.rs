@@ -844,10 +844,13 @@ pub fn draw_ahead(game: &mut dyn Game, name: &str) -> Option<Renderer> {
     let (size, split, t) = (DRAW_SIZE.get(), game.split(), Instant::now());
     let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
     let mut renderer = None;
+    render::startup_profile::force(true);
     {
         let mut frame = Frame { gpu: &gpu, size, dt: 0.0, alpha: 0.0, split, scene_fps: 0.0, scene_worst_ms: 0.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut renderer };
         if let Err(e) = game.draw(&mut frame) { log(&format!("{name}: frame ahead: {e}")); }
     }
+    render::startup_profile::force(false);
+    if let Some(p) = renderer.as_ref().and_then(|r| r.startup_profile()) { log(&format!("{name}: renderer ahead {}", p.slowest(10))); }
     drop(scope.pop());
     if let Some(r) = &renderer { r.warm_later_pipelines(&gpu); }
     log(&format!("{name}: renderer made ahead in {:.0} ms{}", t.elapsed().as_secs_f32() * 1000.0, if renderer.is_some() { "" } else { " (none: its first frame makes it)" }));

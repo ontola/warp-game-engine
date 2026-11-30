@@ -405,10 +405,16 @@ pub async fn load(players: usize, seed: u64) -> Result<(app::Config, Box<dyn Gam
             None
         }
     };
+    // The first stage now, a step at a time (the page draws between): its
+    // first frame then only uploads it. Prepared ahead, the room keeps
+    // moving (Joep: never freeze).
+    app::web::yield_to_browser().await;
+    let poses: Vec<_> = driving.current.clone();
+    let built = Some((driving.race.round, scene::build_async(&driving.race, &assets, &poses).await?));
     let game = RallyGame {
         driving,
         assets,
-        built: None,
+        built,
         sound,
         names: Vec::new(),
         menu: None,

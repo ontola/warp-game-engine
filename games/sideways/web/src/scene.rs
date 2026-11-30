@@ -1,6 +1,7 @@
 //! Builds a Warp Scene from the collision terrain and the native Sideways car,
 //! foliage, road and barrier assets. The GPU owns instancing, lighting and shadows.
 use glam::{Affine3A, Quat, Vec3};
+use std::future::Future;
 use render::cluster::{ClusterMesh, Part, Vertex};
 use render::scene::{ALPHA_TEST, GeometryCategory, Material, ROAD, TERRAIN, TRIPLANAR, TWO_SIDED};
 use render::{Gpu, Renderer, Scene};
@@ -166,7 +167,32 @@ fn ground(chunk: &Chunk, field: &render::scene::Heightfield, material: u32) -> C
     )
 }
 
+/// The stage's scene, at once (a new round: the game shows its loading
+/// display meanwhile).
 pub fn build(race: &Race, assets: &SceneAssets, poses: &[CarPose]) -> Result<Built, String> {
+    // Nothing in it waits without `pause`: one poll finishes it.
+    let mut steps = std::pin::pin!(build_steps(race, assets, poses, false));
+    match steps.as_mut().poll(&mut std::task::Context::from_waker(std::task::Waker::noop())) {
+        std::task::Poll::Ready(built) => built,
+        std::task::Poll::Pending => Err("stage build waited".into()),
+    }
+}
+
+/// [`build`], letting the page draw between its steps (textures decoded,
+/// terrain, trees, grass, sky, cars): the first stage builds while the
+/// game loads, so the room or the game before it keeps moving.
+pub async fn build_async(race: &Race, assets: &SceneAssets, poses: &[CarPose]) -> Result<Built, String> {
+    build_steps(race, assets, poses, true).await
+}
+
+async fn step(pause: bool) {
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    if pause { app::web::yield_to_browser().await; }
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    let _ = pause;
+}
+
+async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause: bool) -> Result<Built, String> {
     let stage = &race.stage;
     let scenery = race
         .scenery
@@ -191,6 +217,7 @@ pub fn build(race: &Race, assets: &SceneAssets, poses: &[CarPose]) -> Result<Bui
     ] {
         layers.push(assets.texture(&mut scene, &format!("textures/{name}_albedo.jpg"))?);
     }
+    step(pause).await;
     let terrain = surface(
         &mut scene,
         stage.vegetation.land_tint,
@@ -198,6 +225,7 @@ pub fn build(race: &Race, assets: &SceneAssets, poses: &[CarPose]) -> Result<Bui
         TERRAIN,
         4.0,
     );
+    step(pause).await;
     let gravel = scene.add_texture_with_normal_encoding(
         &assets.root.join("assets/textures/gravel_ground_01_albedo.jpg"),
         render::scene::NormalEncoding::SrgbTransferred,
@@ -206,6 +234,7 @@ pub fn build(race: &Race, assets: &SceneAssets, poses: &[CarPose]) -> Result<Bui
     assets.texture(&mut scene, "textures/forest_ground_04_albedo.jpg")?;
     let road = surface(&mut scene, [1.9, 1.85, 1.8], gravel, ROAD, 3.0);
     scene.aux = stage.road_surfaces.iter().map(|s| *s as u32).collect();
+    step(pause).await;
     scene.heightfield = stage_mesh::heightfield(&scenery.terrain);
     scene.terrain_visibility_complete = true;
     for chunk in &scenery.terrain {
@@ -218,6 +247,7 @@ pub fn build(race: &Race, assets: &SceneAssets, poses: &[CarPose]) -> Result<Bui
         GeometryCategory::Terrain,
     );
 
+    step(pause).await;
     let stone = assets.texture(&mut scene, "textures/stone_wall_04_albedo.jpg")?;
     let stone = surface(&mut scene, [0.78, 0.76, 0.72], stone, TRIPLANAR, 1.0 / 0.6);
     let steel = scene.add_material(Material {
@@ -249,6 +279,7 @@ pub fn build(race: &Race, assets: &SceneAssets, poses: &[CarPose]) -> Result<Bui
         }
     }
 
+    step(pause).await;
     let wood_a = assets.texture(&mut scene, "trees/trunk_a_albedo.jpg")?;
     let wood_b = assets.texture(&mut scene, "trees/trunk_b_albedo.jpg")?;
     let bark = assets.texture(&mut scene, "trees/bark_albedo.jpg")?;
@@ -283,6 +314,7 @@ pub fn build(race: &Race, assets: &SceneAssets, poses: &[CarPose]) -> Result<Bui
         scene.add_classified_instance(firs[family.index()], xf, GeometryCategory::Trees);
         scene.mark_foliage();
     }
+    step(pause).await;
     let rock_tex = assets.texture(&mut scene, "textures/mossy_rock_albedo.jpg")?;
     let rock_mat = surface(&mut scene, [1.0; 3], rock_tex, TRIPLANAR, 1.0);
     let rocks = render::cluster::read_kmesh(&assets.bytes("meshes/rock_moss_set_01.kmesh")?)?;
@@ -303,6 +335,7 @@ pub fn build(race: &Race, assets: &SceneAssets, poses: &[CarPose]) -> Result<Bui
         );
         scene.add_classified_instance(rock_mesh, xf, GeometryCategory::Other);
     }
+    step(pause).await;
     let tuft = assets.texture(&mut scene, "grass/tuft.png")?;
     let grass = scene.add_material(Material {
         tint: stage.vegetation.grass_tint(),
@@ -335,6 +368,7 @@ pub fn build(race: &Race, assets: &SceneAssets, poses: &[CarPose]) -> Result<Bui
     }
     // Preserve the HDR radiance while bounding the resident CPU and GPU sky
     // at 512x256. The original 2048x1024 RGBA32F panorama alone is 32 MiB.
+    step(pause).await;
     let sky_path = assets.root.join("assets/sky/sky_2k.hdr");
     let sky = render::files::open_image(&sky_path)
         .map_err(|e| format!("{}: {e}", sky_path.display()))?
@@ -346,11 +380,13 @@ pub fn build(race: &Race, assets: &SceneAssets, poses: &[CarPose]) -> Result<Bui
         sky.pixels().map(|p| p.0).collect(),
     ));
 
+    step(pause).await;
     let looks = crate::car_look::Looks::bundled()?;
     let mut textures = HashMap::new();
     let mut slots = Vec::new();
     let mut cars = Vec::new();
     for (seat, pose) in poses.iter().enumerate() {
+        step(pause).await;
         let path = pose
             .model
             .strip_prefix("res://assets/")

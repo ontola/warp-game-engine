@@ -214,10 +214,16 @@ function colours(png) {
         // A prepare not yet used by a Play: more "(graphics too)" lines than uses.
         const count = re => log.filter(l => re.test(l)).length;
         const end = Date.now() + waitPrepared;
+        await page.evaluate(() => { window.__warpGap = 0; window.__warpReady = 0; }).catch(() => {});
         while (Date.now() < end && !problems.length && count(/prepared on the page in .*\(graphics too\)/) <= count(/using the game prepared on the page/)) await page.waitForTimeout(500);
         const fresh = count(/prepared on the page in .*\(graphics too\)/) > count(/using the game prepared on the page/);
         const last = fresh && log.filter(l => /prepared on the page in .*\(graphics too\)/.test(l)).pop();
         if (g.folder === 'next' && last) g = library.find(x => x.folder === last.split(':')[0]) || { folder: last.split(':')[0], title: last.split(':')[0] };
+      }
+      if (waitPrepared) {
+        // Joep: the room never freezes, also while it prepares the next game.
+        const gap = await page.evaluate(() => Math.round(window.__warpGap)).catch(() => -1);
+        console.log(`longest pause between the room's frames while the next game was prepared: ${gap} ms`);
       }
       if (g.folder === 'next') { record('next', { error: `no game prepared within ${waitPrepared / 1000} s` }, started); break; }
       const from = log.length;
