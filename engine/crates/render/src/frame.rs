@@ -1765,7 +1765,39 @@ fn bind(gpu: &Gpu, layout: &wgpu::BindGroupLayout, entries: &[(u32, wgpu::Bindin
 /// Mips are built on all cores, then encoded (texture_stream.rs). Layers
 /// marked in `tail` get only their mips from `texture_stream::TAIL` down;
 /// the stream fills the rest later.
+/// [`texture_array_built`], reused in a browser when the same scene's
+/// renderer is made again (the room switching to its full lighting rebuilt
+/// both arrays on the page's only thread: 0.2-0.3 s still on a Mac). One
+/// array per label is kept; the key is the images (where they live, their
+/// size and a sample of their pixels) and every setting.
 fn texture_array(gpu: &Gpu, label: &'static str, images: &[Option<&image::RgbaImage>], size: u32, format: wgpu::TextureFormat, encoding: crate::texture_stream::Encoding, fill: [u8; 4], cutout_layers: &[bool], tail: &[bool], profile: &mut crate::startup_profile::Trace) -> wgpu::Texture {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (label, size, format, encoding as u8, fill, cutout_layers, tail, images.len()).hash(&mut h);
+        for image in images {
+            match image {
+                None => 0u8.hash(&mut h),
+                Some(i) => {
+                    let raw = i.as_raw();
+                    (raw.as_ptr() as usize, i.width(), i.height()).hash(&mut h);
+                    for at in [0, raw.len() / 3, raw.len() / 2, raw.len() * 2 / 3, raw.len().saturating_sub(64)] { raw[at.min(raw.len())..(at + 64).min(raw.len())].hash(&mut h); }
+                }
+            }
+        }
+        let key = h.finish();
+        thread_local! { static KEPT: std::cell::RefCell<Vec<(&'static str, u64, wgpu::Texture)>> = const { std::cell::RefCell::new(Vec::new()) }; }
+        if let Some(t) = KEPT.with(|k| k.borrow().iter().find(|(l, k, _)| *l == label && *k == key).map(|(_, _, t)| t.clone())) { return t; }
+        let t = texture_array_built(gpu, label, images, size, format, encoding, fill, cutout_layers, tail, profile);
+        KEPT.with(|k| { let mut k = k.borrow_mut(); k.retain(|(l, _, _)| *l != label); k.push((label, key, t.clone())); });
+        return t;
+    }
+    #[allow(unreachable_code)]
+    texture_array_built(gpu, label, images, size, format, encoding, fill, cutout_layers, tail, profile)
+}
+
+fn texture_array_built(gpu: &Gpu, label: &'static str, images: &[Option<&image::RgbaImage>], size: u32, format: wgpu::TextureFormat, encoding: crate::texture_stream::Encoding, fill: [u8; 4], cutout_layers: &[bool], tail: &[bool], profile: &mut crate::startup_profile::Trace) -> wgpu::Texture {
     let enabled=profile.enabled();
     let allocation_start=enabled.then(web_time::Instant::now);
     // A browser bakes on the page's one thread, where this pass took
@@ -2375,7 +2407,7 @@ impl Renderer {
         let normal_size = NORMAL_SIZE >> bias;
         let pipelines_only = PIPELINES_ONLY.load(std::sync::atomic::Ordering::Relaxed);
         let albedo = if pipelines_only {
-            texture_array(gpu, "albedo", &[None], albedo_size, wgpu::TextureFormat::Rgba8UnormSrgb, albedo_encoding, [255; 4], &[true], &[false], &mut startup)
+            texture_array_built(gpu, "albedo", &[None], albedo_size, wgpu::TextureFormat::Rgba8UnormSrgb, albedo_encoding, [255; 4], &[true], &[false], &mut startup)
         } else {
             texture_array(gpu, "albedo", &albedo_src, albedo_size, wgpu::TextureFormat::Rgba8UnormSrgb, albedo_encoding, [255; 4], &cutout_layers, &tails, &mut startup)
         };
@@ -2394,7 +2426,7 @@ impl Renderer {
             }
         }
         let normals = if pipelines_only {
-            texture_array(gpu, "normals", &[None], normal_size, wgpu::TextureFormat::Rgba8Unorm, encoding, [128, 128, 255, 255], &[], &[false], &mut startup)
+            texture_array_built(gpu, "normals", &[None], normal_size, wgpu::TextureFormat::Rgba8Unorm, encoding, [128, 128, 255, 255], &[], &[false], &mut startup)
         } else {
             texture_array(gpu, "normals", &normal_src, normal_size, wgpu::TextureFormat::Rgba8Unorm, encoding, [128, 128, 255, 255], &[], &normal_streamed, &mut startup)
         };

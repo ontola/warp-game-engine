@@ -182,12 +182,24 @@ pub fn build(race: &Race, assets: &SceneAssets, poses: &[CarPose]) -> Result<Bui
 /// terrain, trees, grass, sky, cars): the first stage builds while the
 /// game loads, so the room or the game before it keeps moving.
 pub async fn build_async(race: &Race, assets: &SceneAssets, poses: &[CarPose]) -> Result<Built, String> {
-    build_steps(race, assets, poses, true).await
+    LAST.with(|l| l.set((None, 0.0)));
+    let built = build_steps(race, assets, poses, true).await;
+    step(true).await;
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    app::web::log(&format!("Sideways: stage built, longest step {:.0} ms", LAST.with(|l| l.get().1)));
+    built
 }
+
+std::thread_local! { static LAST: std::cell::Cell<(Option<web_time::Instant>, f32)> = const { std::cell::Cell::new((None, 0.0)) }; }
 
 async fn step(pause: bool) {
     #[cfg(any(target_arch = "wasm32", target_os = "android"))]
-    if pause { app::web::yield_to_browser().await; }
+    if pause {
+        // The longest step so far, for the log line in build_async.
+        LAST.with(|l| { let (at, worst) = l.get(); let now = web_time::Instant::now(); if let Some(at) = at { l.set((Some(now), worst.max((now - at).as_secs_f32() * 1000.0))); } else { l.set((Some(now), worst)); } });
+        app::web::yield_to_browser().await;
+        LAST.with(|l| { let (_, worst) = l.get(); l.set((Some(web_time::Instant::now()), worst)); });
+    }
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     let _ = pause;
 }

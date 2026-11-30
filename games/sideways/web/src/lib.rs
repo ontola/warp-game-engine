@@ -394,10 +394,14 @@ impl Game for RallyGame {
 #[cfg(any(target_arch = "wasm32", target_os = "android"))]
 pub async fn load(players: usize, seed: u64) -> Result<(app::Config, Box<dyn Game>), String> {
     render::clear_game_hooks();
+    let t = web_time::Instant::now();
     let assets = SceneAssets::load().await?;
     app::web::progress(Some(0.8), "Building the rally stage");
     app::web::yield_to_browser().await;
+    let t_race = web_time::Instant::now();
     let driving = Driving::new(players.clamp(1, 4), seed)?;
+    // Which step of loading holds the page (Joep: the room never freezes).
+    app::web::log(&format!("Sideways: assets {:.0} ms, race {:.0} ms", (t_race - t).as_secs_f32() * 1000.0, t_race.elapsed().as_secs_f32() * 1000.0));
     let sound = match sound::Sound::new(&driving.race) {
         Ok(sound) => Some(sound),
         Err(error) => {
