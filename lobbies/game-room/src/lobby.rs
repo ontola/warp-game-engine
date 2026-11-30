@@ -35,6 +35,9 @@ impl MenuItem {
     }
 }
 
+/// How long an open beta is played before the table is asked about it.
+pub const BETA_PLAY: std::time::Duration = std::time::Duration::from_secs(60);
+
 #[derive(Clone, Debug)]
 pub struct Toast { pub text: String, pub color: Color, pub until: f32 }
 
@@ -64,6 +67,42 @@ impl Lobby {
         self.toasts.retain(|t| t.text != text);
         self.toasts.push(Toast { text, color, until: self.time + 3.5 });
         if self.toasts.len() > 3 { self.toasts.remove(0); }
+    }
+
+    /// A toast that stays `seconds`.
+    pub fn toast_for(&mut self, message: impl Into<String>, color: Color, seconds: f32) {
+        self.toast(message, color);
+        if let Some(t) = self.toasts.last_mut() { t.until = self.time + seconds; }
+    }
+
+    /// Back in the room after an open beta (gamenight.json "beta") played
+    /// a minute or more: a notice asks the table for feedback in the app,
+    /// and whoever has no phone in the room yet to scan the room's code.
+    /// The same on every host: it reads only the party (Joep, 30 November
+    /// 2026: in the lobby, no browser-only panel and no QR of its own).
+    pub(crate) fn watch_beta(&mut self) {
+        let party = &self.host.party;
+        let session = &party["active_session"];
+        let active = if session.is_object() { get(session, "game", "") } else { String::new() };
+        let running = !active.is_empty() && session["phase"] != "paused";
+        let warm = if party["warm_session"].is_object() { get(&party["warm_session"], "game", "") } else { String::new() };
+        for game in [&warm, &active] {
+            if !game.is_empty() && self.host.game_meta(game).is_some_and(|m| m["beta"] == true) {
+                self.beta_seen.entry(game.clone()).or_insert_with(web_time::Instant::now);
+            }
+        }
+        let done: Vec<String> = self.beta_seen.keys().filter(|g| **g != warm && !(running && **g == active)).cloned().collect();
+        for game in done {
+            let Some(at) = self.beta_seen.remove(&game) else { continue };
+            if at.elapsed() < BETA_PLAY || !self.beta_told.insert(game.clone()) { continue; }
+            let title = self.host.game_meta(&game).map(|m| get(m, "title", "it")).unwrap_or_else(|| "it".into());
+            let seated: Vec<String> = self.host.party["seats"].as_array().into_iter().flatten()
+                .filter_map(|seat| seat["occupant"].get("player_id").filter(|v| !v.is_null()).map(s)).collect();
+            let all_phones = !seated.is_empty() && seated.iter().all(|id| self.phones.contains(id));
+            let text = if all_phones { format!("How was {title}? It's a beta: tell its maker in the app") }
+                else { format!("How was {title}? Tell its maker in the app · no app yet? Scan the room's code") };
+            self.toast_for(text, AMBER, 15.0);
+        }
     }
 
     /// Send a host command; a refusal while reconnecting shows as a toast.
