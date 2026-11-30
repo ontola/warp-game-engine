@@ -1534,11 +1534,31 @@ pub(crate) mod page {
         let shots: Vec<(String, String)> = with(|h| h.party["library"].as_array().into_iter().flatten()
             .filter(|g| g["has_screenshot"] == true)
             .filter_map(|g| Some((g["id"].as_str()?.to_string(), format!("games/{}/screenshot.png", g["folder"].as_str()?)))).collect());
+        // Games built without a cover (no assets/gamenight/cover.png in
+        // their folder: Neon Trails, Stack Together, Bombing Bugs) take the
+        // store's, from the cloud's catalog (Joep, 30 November 2026).
+        let missing: Vec<String> = with(|h| h.party["library"].as_array().into_iter().flatten()
+            .filter(|g| g["has_cover"] != true).filter_map(|g| g["id"].as_str().map(String::from)).collect());
         app::web::spawn(async move {
             for (game, url) in covers {
                 match app::web::fetch(&url).await {
                     Ok(png) => with(|h| h.covers.push((game, png))),
                     Err(e) => app::web::log(&format!("{url}: {e}")),
+                }
+            }
+            if !missing.is_empty() && warp::web::param("cloud").as_deref() != Some("off") {
+                let catalog = app::web::fetch(&format!("{}/v1/catalog", app::web::origin())).await.ok()
+                    .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+                let list = catalog.as_ref().and_then(|c| c["games"].as_array().or_else(|| c.as_array())).cloned().unwrap_or_default();
+                for game in missing {
+                    let Some(url) = list.iter().find(|g| g["id"].as_str() == Some(game.as_str())).and_then(|g| g["cover"].as_str()) else { continue };
+                    // From this page's origin, where the catalog came from (the
+                    // cloud sends no CORS headers).
+                    let url = url.find("/v1/").map_or(url.to_string(), |i| format!("{}{}", app::web::origin(), &url[i..]));
+                    match app::web::fetch(&url).await {
+                        Ok(png) => with(|h| h.covers.push((game, png))),
+                        Err(e) => app::web::log(&format!("{url}: {e}")),
+                    }
                 }
             }
             // The screenshots (about 1 MB each) wait for the room's first
