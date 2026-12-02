@@ -1133,11 +1133,19 @@ fn fnv64(hash: u64, bytes: &[u8]) -> u64 {
     bytes.iter().fold(hash, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3))
 }
 
+fn cook_code_hash(sources: &[&str]) -> u64 {
+    sources.iter().fold(0xcbf29ce484222325, |h, s| fnv64(h, s.as_bytes()))
+}
+
 /// The cache key for a cook: `what` names everything it depends on outside
 /// the engine (recipe, build seed, configs; their Debug text will do).
 pub fn cook_key(what: &str) -> u64 {
     static CODE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    let code = *CODE.get_or_init(|| COOK_SOURCES.iter().fold(0xcbf29ce484222325, |h, s| fnv64(h, s.split("\n#[cfg(test)]").next().unwrap_or(s).as_bytes())));
+    // The whole of each file. Cutting at the first `#[cfg(test)]` (to keep
+    // test edits from re-cooking) dropped everything after a test-only item
+    // in the middle of a file: of cluster.rs only its first 126 lines counted,
+    // so changes to the cluster and needle-level builders kept loading old cooks.
+    let code = *CODE.get_or_init(|| cook_code_hash(&COOK_SOURCES));
     // Environment switches that change cooked meshes (renderer-switches.md).
     let policy = format!("{:?}", crate::cluster::thin_source_policy());
     fnv64(fnv64(fnv64(code, &COOK_FILE_VERSION.to_le_bytes()), policy.as_bytes()), what.as_bytes())
@@ -1194,6 +1202,18 @@ impl CookedPlant {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn cook_key_covers_code_after_a_test_item_in_the_middle_of_a_file() {
+        // cluster.rs has test-only items long before its builders: the key
+        // must still change when a builder below them does.
+        let cluster = include_str!("cluster.rs");
+        let marker = cluster.find("\n#[cfg(test)]").expect("cluster.rs has test-only items");
+        let builder = cluster.find("fn piece_levels(").expect("the needle level builder");
+        assert!(marker < builder, "this test needs a builder after a test item");
+        let edited = cluster.replacen("fn piece_levels(", "fn piece_levels_changed(", 1);
+        assert_ne!(cook_code_hash(&[cluster]), cook_code_hash(&[&edited]));
+    }
     use crate::{
         foliage_assembly::{self, Limits, Parameters},
         foliage_voxel::ProjectionMeasure,

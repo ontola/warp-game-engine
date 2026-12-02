@@ -1146,7 +1146,34 @@ mod thin_piece_tests {
             errors.dedup();
             for &t in &errors {
                 let (tris, a) = area(&mesh, |c| c.own_error <= t && c.parent_error > t);
-                eprintln!("    error {:.4} m: {tris} triangles, projected area {:.2} of the source", t, (a.x + a.y + a.z) / (full.1.x + full.1.y + full.1.z).max(1e-12));
+                // Pixels whose centre a triangle of the level covers, seen
+                // along 5 directions at `PIXEL` metres a pixel, over 16
+                // sub-pixel offsets: what a rasterizer shows of the level.
+                const PIXEL: f32 = 0.077;
+                let mut covered = 0usize;
+                for (di, dir) in [glam::Vec3::X, glam::Vec3::Y, glam::Vec3::Z, glam::Vec3::new(1.0, 1.0, 0.3).normalize(), glam::Vec3::new(-0.4, 0.5, 1.0).normalize()].into_iter().enumerate() {
+                    let u = dir.any_orthonormal_vector(); let v = dir.cross(u);
+                    for o in 0..16 {
+                        let offset = glam::Vec2::new(((o * 7 + di * 3) % 16) as f32 / 16.0, ((o * 11 + di * 5) % 16) as f32 / 16.0);
+                        let mut hit = std::collections::HashSet::<(i32, i32)>::new();
+                        for c in mesh.clusters.iter().filter(|c| c.own_error <= t && c.parent_error > t) {
+                            for packed in &mesh.tris[c.first_tri as usize..(c.first_tri + c.tri_count) as usize] {
+                                let p: [glam::Vec2; 3] = std::array::from_fn(|k| { let q = glam::Vec3::from(mesh.vertices[mesh.cluster_verts[(c.first_vert + ((packed >> (8 * k)) & 255)) as usize] as usize].pos); glam::Vec2::new(q.dot(u), q.dot(v)) / PIXEL + offset });
+                                let (lo, hi) = (p[0].min(p[1]).min(p[2]), p[0].max(p[1]).max(p[2]));
+                                let edge = |a: glam::Vec2, b: glam::Vec2, q: glam::Vec2| (b - a).perp_dot(q - a);
+                                let area2 = edge(p[0], p[1], p[2]);
+                                if area2 == 0.0 { continue; }
+                                for y in (lo.y - 0.5).ceil() as i32..=(hi.y - 0.5).floor() as i32 { for x in (lo.x - 0.5).ceil() as i32..=(hi.x - 0.5).floor() as i32 {
+                                    let q = glam::Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                                    let w = [edge(p[1], p[2], q) / area2, edge(p[2], p[0], q) / area2, edge(p[0], p[1], q) / area2];
+                                    if w.iter().all(|&e| e >= 0.0) { hit.insert((x, y)); }
+                                } }
+                            }
+                        }
+                        covered += hit.len();
+                    }
+                }
+                eprintln!("    error {:.4} m: {tris} triangles, projected area {:.2} of the source, {:.1} pixels covered at {PIXEL} m a pixel", t, (a.x + a.y + a.z) / (full.1.x + full.1.y + full.1.z).max(1e-12), covered as f32 / 80.0);
             }
         }
     }
