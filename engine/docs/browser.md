@@ -360,7 +360,10 @@ visible instead of a page that just hangs (Joep, 30 November 2026):
   5-10 / 10-30 / 30+ s and `phase` room, game or loading); Report adds the
   player's word as Sentry user feedback on that event. Back + Y or F4 (the
   room's own bug report, `cloud.rs report_bug` -> `bug-report`) within two
-  minutes of a freeze reports it too.
+  minutes of a freeze reports it too, and hides the card. In a game, Back +
+  Y or F4 only sends the bug report (with the game's frame) and says so in
+  the top-centre hint; the game plays on (Joep, 2 December 2026). The
+  describe link (QR) waits in the room's bug panel.
 - A loading card whose step does not change for 45 s gets a panel "This is
   taking too long" with Reload (A, Enter) and Keep waiting (B, Esc).
 
@@ -397,7 +400,20 @@ second time in its first real frame, on the page's thread: about 30 s more
 of "Preparing graphics" in Firefox on Windows (Sentry, 30 November 2026).
 A game the page shows itself (an HTML game in its own frame,
 `Game::shown_by_page`) makes no renderer: the card goes as soon as it is
-mounted instead of staying at "Preparing graphics" behind it. Other games are not: a game may keep its own "scene built" state
+mounted instead of staying at "Preparing graphics" behind it.
+
+Firefox (and Zen) compiles pipelines one at a time on the thread that draws
+the room, so whatever a game compiles while it loads stops the room. Games
+there use the compact shade, also the renderer a Luau game makes ahead
+(`app::web::game_compact`, `?shade=full` turns it off), and a compact
+renderer has no separate shade for frames without local lights (that one
+was the full shade after all). Stack Together in Playwright Firefox on
+lavapipe, 2 December 2026: 11.1 s of compiling and an 11.5 s still room
+before, 2.2 s and 2.5 s after; its first frame 33 s before, 4.2 s after.
+
+The loading bar gives the compile most of its length (from 35% at boot,
+30% for a game) and moves by each pipeline's expected cost (the shade
+pipelines count 12 times), creeping on while one compiles. Other games are not: a game may keep its own "scene built" state
 (Spellstorm then had "no renderer"). In Chrome and Edge the browser host builds such a renderer twice
 (`app::web` `prewarm`): first with every pipeline made through
 createXPipelineAsync, which the browser compiles in parallel on worker

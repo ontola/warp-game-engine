@@ -184,19 +184,46 @@ pub fn game_loading(step: Option<&str>) {
 /// presentation: "Preparing graphics: 12 of 39 shaders" on the loading
 /// card, its bar from `from` to `to` (Joep: show substeps and real
 /// progress, never a card that looks stuck).
+///
+/// The bar goes by each pipeline's expected cost, not its count: the shade
+/// pipelines take most of the time (Firefox on Windows: 14 s of 43 for one,
+/// most others well under a second), and with every pipeline counted alike
+/// the bar ran to the end and then stood still (Joep, Zen, 2 December
+/// 2026: "the last 10% takes like 70% of the time"). Between two finished
+/// pipelines it creeps on towards the next, so it never stands still.
 fn count_compiles(n: usize, from: f32, to: f32) {
     if n == 0 { return; }
     let generation = PRESENTATION.with(|p| p.get());
+    let asked = wgpu::webgpu::prewarm_pending();
+    let total: f32 = asked.iter().map(|l| compile_weight(l)).sum::<f32>().max(1.0);
     spawn(async move {
+        let (mut shown, mut last_done, mut since) = (0.0f32, f32::MAX, Instant::now());
         loop {
             sleep(250).await;
             if PRESENTATION.with(|p| p.get()) != generation { break; }
-            let left = wgpu::webgpu::prewarm_pending().len().min(n);
+            let pending = wgpu::webgpu::prewarm_pending();
+            let left = pending.len().min(n);
             if left == 0 { break; }
             let done = n - left;
-            update_progress(Some(from + (to - from) * done as f32 / n as f32), &format!("Preparing graphics: {done} of {n} shaders"));
+            let left_weight: f32 = pending.iter().filter(|l| asked.contains(l)).map(|l| compile_weight(l)).sum();
+            let finished = ((total - left_weight) / total).clamp(0.0, 1.0);
+            if finished != last_done { last_done = finished; since = Instant::now(); }
+            // The cheapest pipeline still pending, as the next step: creep a
+            // part of it, more the longer it takes (half in 8 s).
+            let next = pending.iter().map(|l| compile_weight(l)).fold(f32::MAX, f32::min).min(left_weight) / total;
+            let creep = next * 0.9 * (1.0 - 0.5f32.powf(since.elapsed().as_secs_f32() / 8.0));
+            shown = shown.max((finished + creep).min(1.0));
+            update_progress(Some(from + (to - from) * shown), &format!("Preparing graphics: {done} of {n} shaders"));
         }
     });
+}
+
+/// A pipeline's expected share of a compile, by its label (see
+/// [`count_compiles`]): the lighting (shade) pipelines are the giants.
+fn compile_weight(label: &str) -> f32 {
+    if label.contains("shade") && !label.contains("sky") { 12.0 }
+    else if label.contains("transparent") || label.contains("fog") { 3.0 }
+    else { 1.0 }
 }
 
 fn next_presentation() -> u64 {
@@ -694,7 +721,7 @@ pub async fn prewarm_with<T>(gpu: &render::Gpu, name: &str, build: impl FnOnce()
     wgpu::webgpu::set_prewarm(false); render::frame::set_pipelines_only(false);
     let (all, n) = wgpu::webgpu::prewarm_take();
     log(&format!("{name}: {n} pipelines compiling in parallel (stand-ins made in {:.0} ms)", t.elapsed().as_secs_f32() * 1000.0));
-    count_compiles(n as usize, 0.9, 0.98);
+    count_compiles(n as usize, 0.3, 0.95);
     let t = Instant::now();
     let start = now_ms();
     let kept = wasm_bindgen_futures::JsFuture::from(all).await.unwrap_or(wasm_bindgen::JsValue::UNDEFINED);
@@ -725,9 +752,11 @@ pub fn prewarm_game(game: &mut dyn crate::Game, name: &str) -> impl std::future:
         let mut stand_in = None;
         {
             let mut frame = crate::Frame { gpu: &gpu, size, dt: 0.0, alpha: 0.0, split, scene_fps: 0.0, scene_worst_ms: 0.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut stand_in };
+            render::frame::set_force_compact_shade(game_compact());
             if let Err(e) = game.draw(&mut frame) { log(&format!("{name}: stand-in frame: {e}")); }
         }
         if let Some(r) = &stand_in { r.warm_later_pipelines(&gpu); }
+        render::frame::set_force_compact_shade(false);
         drop(stand_in);
         drop(scope.pop());
         wgpu::webgpu::set_prewarm(false); render::frame::set_pipelines_only(false);
@@ -817,6 +846,18 @@ fn room_compact() -> bool {
         Some("full") => false,
         _ if firefox() => true,
         _ => !IN_GAME.with(std::cell::Cell::get) && ROOM_SHADE.get() != 2,
+    }
+}
+
+/// Renderers for games use the compact shade: in Firefox (and Zen), whose
+/// full shade is its longest compile by far and which compiles on the
+/// thread that draws the room (`?shade=full` turns it off). The shell's
+/// own frames follow [`room_compact`]; a renderer a game makes ahead
+/// (warp::web::load_graphics) asks this.
+pub fn game_compact() -> bool {
+    match query_param("shade").as_deref() {
+        Some("full") => false,
+        _ => firefox(),
     }
 }
 
@@ -954,7 +995,9 @@ pub fn draw_ahead(game: &mut dyn Game, name: &str) -> Option<Renderer> {
     render::startup_profile::force(true);
     {
         let mut frame = Frame { gpu: &gpu, size, dt: 0.0, alpha: 0.0, split, scene_fps: 0.0, scene_worst_ms: 0.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut renderer };
+        render::frame::set_force_compact_shade(game_compact());
         if let Err(e) = game.draw(&mut frame) { log(&format!("{name}: frame ahead: {e}")); }
+        render::frame::set_force_compact_shade(false);
     }
     render::startup_profile::force(false);
     if let Some(p) = renderer.as_ref().and_then(|r| r.startup_profile()) { log(&format!("{name}: renderer ahead {}", p.slowest(10))); }
@@ -983,8 +1026,9 @@ pub enum Exit {
     Next,
     /// Back + LB: the game played before this one.
     Previous,
-    /// Back + Y, or F4: report a bug. The game waits, as for Back; the host
-    /// screenshots it ([`capture_frame`]) for the report.
+    /// Back + Y, or F4: report a bug. The browser host screenshots the game
+    /// ([`capture_frame`]), sends the report and returns false: the game
+    /// plays on.
     ReportBug,
 }
 
@@ -1142,7 +1186,7 @@ impl Shell {
         }
         self.window = Some(window.clone());
         let live = self.live.clone();
-        progress(Some(0.8), "Starting the graphics");
+        progress(Some(0.33), "Starting the graphics");
         wasm_bindgen_futures::spawn_local(async move {
             match setup(window.clone()).await {
                 Ok(l) => {
@@ -1154,7 +1198,7 @@ impl Shell {
                     let need = render::portable::full_sampled_textures();
                     let line = if render::portable::needed(&limits) {
                         let short = if textures < need { format!(" (the full renderer needs {need})") } else { String::new() };
-                        progress(Some(0.85), &format!("This device's WebGPU offers {textures} textures per shader{short}, too few for the full renderer"));
+                        progress(Some(0.34), &format!("This device's WebGPU offers {textures} textures per shader{short}, too few for the full renderer"));
                         format!("{storage} storage buffers, {textures} sampled textures per shader stage{short}: portable renderer (terrain and sky only)")
                     } else if storage < 16 { format!("{storage} storage buffers, {textures} sampled textures per shader stage: full renderer, no trees (they need 16 storage buffers)") }
                     else { format!("{storage} storage buffers, {textures} sampled textures per shader stage: full renderer") };
@@ -1307,7 +1351,7 @@ impl Shell {
         let by_page = self.game.shown_by_page();
         if live.renderer.is_none() && !self.announced && !by_page {
             self.announced = true;
-            progress(Some(0.9), "Preparing graphics");
+            progress(Some(0.35), "Preparing graphics");
             return Ok(());
         }
         // The page is going fullscreen: a scene upload now would block the
@@ -1344,7 +1388,7 @@ impl Shell {
                 let title = self.cfg.title.clone();
                 log(&format!("{title}: {n} pipelines compiling in parallel (stand-in scene built in {:.0} ms{})", ms(t), built.err().map(|e| format!(", {e}")).unwrap_or_default()));
                 WARM.with(|w| *w.borrow_mut() = Warm::Compiling(generation));
-                count_compiles(n as usize, 0.9, 0.98);
+                count_compiles(n as usize, 0.35, 0.95);
                 let t = Instant::now();
                 let start = now_ms();
                 // Every 5 s until done: which pipelines the browser is still
@@ -1524,7 +1568,7 @@ impl Shell {
                     sleep(500).await;
                     if ticking.load(std::sync::atomic::Ordering::Relaxed) || PRESENTATION.with(|p| p.get()) != generation { break; }
                     let s = submitted.elapsed().as_secs_f32();
-                    if s >= 1.5 { update_progress(Some(0.98), &format!("Preparing graphics, {s:.0} s")); }
+                    if s >= 1.5 { update_progress(Some(0.95 + 0.04 * (1.0 - 0.5f32.powf(s / 10.0))), &format!("Preparing graphics, {s:.0} s")); }
                 }
             });
             live.gpu.queue.on_submitted_work_done(move || {

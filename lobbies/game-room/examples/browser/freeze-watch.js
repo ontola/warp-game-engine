@@ -170,8 +170,10 @@ setInterval(() => {
   window.splitscreenBugReported = () => {
     if (freeze && !freeze.reported && performance.now() - freeze.at < 120000) {
       reportFreeze(freeze, 'Bug report at the table (Back + Y / F4)');
-      if (sorry.classList.contains('on')) thank();
     }
+    // The room's own hint ("Bug reported in ...") says it went, in the
+    // same top-centre zone: one card at a time.
+    hideSorry();
   };
 
   let hiddenAt = -1e9;

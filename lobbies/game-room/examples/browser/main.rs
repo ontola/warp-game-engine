@@ -1356,7 +1356,28 @@ pub(crate) mod page {
     }
 
     /// Back or Quit in a game: the room comes back; Back keeps the game paused.
+    /// Back + Y or F4 in a game: report the bug with its frame and play
+    /// on, the hint saying it went (Joep, 2 December 2026: he expected the
+    /// report sent, not the room). The room's bug panel (the describe link)
+    /// waits there for when the table goes back.
+    fn report_game_bug() {
+        let Some((game, name, html)) = with(|h| {
+            let game = h.on_screen.clone()?;
+            if !bug_allowed(h) { return None; }
+            bug_noted(h, Some(&game));
+            let html = game_meta(&h.party, &game).is_some_and(|m| m["web_entry"].is_string());
+            Some((game.clone(), title(&h.party, &game), html))
+        }) else { return };
+        // An HTML game draws outside the engine's canvas: no screenshot.
+        if html || !app::web::can_capture() { super::cloud::report_bug(Some(game), Some(name), None); return; }
+        app::web::capture_frame(Box::new(move |size, rgba| {
+            let img = image::RgbaImage::from_raw(size[0], size[1], rgba);
+            super::cloud::report_bug(Some(game), Some(name), img.as_ref());
+        }));
+    }
+
     fn leave(why: app::web::Exit) -> bool {
+        if why == app::web::Exit::ReportBug { report_game_bug(); return false; }
         with(|h| {
             if h.on_screen.is_none() { return false; }
             let Some(room) = h.room.take() else { return false };
@@ -1376,30 +1397,21 @@ pub(crate) mod page {
             let keep = why != app::web::Exit::Quit;
             #[cfg(target_arch = "wasm32")]
             let keep = super::html_game::pause() && keep;
-            // Back + Y or F4 in the game: report a bug with its last frame.
-            let bug = why == app::web::Exit::ReportBug && bug_allowed(h);
-            if bug { bug_noted(h, Some(&game)); }
             // Out of an open beta played a while: ask the table how it was,
             // once per page (cloud.rs `beta_played`).
             let beta = h.beta_started.take_if(|(g, _)| *g == game).is_some_and(|(_, at)| at.elapsed() >= BETA_PLAY);
-            if beta && !bug && !h.beta_asked.contains(&game) && let Some(meta) = game_meta(&h.party, &game) {
+            if beta && !h.beta_asked.contains(&game) && let Some(meta) = game_meta(&h.party, &game) {
                 h.beta_asked.push(game.clone());
                 super::cloud::beta_played(game.clone(), title(&h.party, &game), meta["version"].as_str().unwrap_or("").to_string());
             }
             let html = game_meta(&h.party, &game).is_some_and(|m| m["web_entry"].is_string());
-            // (A phone host whose driver cannot copy its screen: no screenshot.)
-            if bug && (html || !keep || !app::web::can_capture()) {
-                super::cloud::report_bug(Some(game.clone()), Some(title(&h.party, &game)), None);
-            }
             if keep {
                 // Its last frame goes on the TV while it waits (a Warp game;
                 // an HTML game draws outside the engine's canvas).
                 if !html {
                     let id = game.clone();
-                    let name = title(&h.party, &game);
                     app::web::capture_frame(Box::new(move |size, rgba| {
                         let Some(img) = image::RgbaImage::from_raw(size[0], size[1], rgba) else { return };
-                        if bug { super::cloud::report_bug(Some(id.clone()), Some(name), Some(&img)); }
                         let small = image::imageops::thumbnail(&img, 640, (640 * size[1] / size[0].max(1)).max(1));
                         let mut png = Vec::new();
                         if small.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).is_ok() {
@@ -1444,7 +1456,7 @@ pub(crate) mod page {
         // from the cloud, first on the shelf, and started below.
         let own = match warp::web::param("project") {
             Some(token) if token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()) => {
-                app::web::progress(Some(0.1), "Getting your game");
+                app::web::progress(Some(0.3), "Getting your game");
                 let url = format!("{}/v1/game-files/{token}", own_origin());
                 match warp::web::fetch_project(&url).await {
                     Ok((id, title)) => { library.insert(0, own_entry(&id, &title, &url)); Some(id) }
@@ -1469,7 +1481,7 @@ pub(crate) mod page {
         let players = if warp::web::param("players").is_some() { players } else { players.max(super::cloud::restored_seats().len()).min(MAX_SEATS) };
         // The room's QR code on the loading screen while the room is built.
         super::cloud::register_early();
-        app::web::progress(Some(0.2), "Building the Game Room");
+        app::web::progress(Some(0.31), "Building the Game Room");
         let t0 = web_time::Instant::now();
         let mut options = game_room::stage::Options::default();
         // The room's cheap tier wherever the shell's phone preset is on: a
