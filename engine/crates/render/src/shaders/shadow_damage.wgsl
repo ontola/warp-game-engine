@@ -89,14 +89,20 @@ fn mark_bounds(low:vec3<f32>,high:vec3<f32>) {
   if state.maps[m].live.x!=0u && state.maps[m].control.x==0u {mark(m,low,high);}
  }
 }
-fn mark_snapshot(s:Snapshot,voxel:bool) {
- // A GPU forest branch slot the shadow cut does not use is hidden from every
- // sun pass (foliage_materialize: bit 11 of its shadow choice, the word
- // cull.wgsl and the sun splats read), so it casts nothing there. The camera
- // holds nearly every slot: their wind poses and reassignments (~400 slots a
- // frame in flight) marked tiles in all eight clipmap levels, and the outer
- // levels redrew 300 to 650 tiles each time their turn came.
- if (s.words[6].x&2048u)!=0u {return;}
+// `slot`: a GPU forest branch slot, whose shadow choice (words[6].x) says
+// what it casts, by the rules the sun passes read it with: its voxels only
+// as a sun caster (choice 1, sun mode 2: voxel_forest.wgsl
+// volume_sun_splats_impl), its source only while not hidden from shadows
+// (bit 11: cull.wgsl). A slot the camera alone uses, and a free slot, cast
+// nothing. The camera holds nearly every slot: the ~400 it reassigns each
+// frame in flight marked their tiles in all eight clipmap levels, and the
+// outer levels redrew 300 to 650 tiles each time their turn came.
+fn mark_snapshot(s:Snapshot,voxel:bool,slot:bool) {
+ if slot {
+  let choice=s.words[6].x;
+  if voxel {if (choice&3u)!=1u || ((choice>>8u)&3u)!=2u {return;}}
+  else if (choice&2048u)!=0u {return;}
+ }
  if voxel {
   let lo=bitcast<vec4<f32>>(s.words[3]);let hi=bitcast<vec4<f32>>(s.words[4]);
   if (lo.w==0. || lo.w==2.) && s.words[5].z!=0u {mark_bounds(lo.xyz,hi.xyz);}
@@ -118,22 +124,24 @@ override REPORT_CHANGED_CASTERS:bool=false;
 fn terrain_patch(s:Snapshot)->bool {let flags=s.words[4].w;return (flags&128u)!=0u && ((flags>>24u)&7u)==1u;}
 @compute @workgroup_size(64) fn track(@builtin(global_invocation_id) id:vec3<u32>) {
  let i=id.x;if i>=state.counts.x+state.counts.y {return;}
- let voxel=i>=state.counts.x;var now:Snapshot;
+ let voxel=i>=state.counts.x;var now:Snapshot;var slot=false;
  if voxel {
   let index=i-state.counts.x;let v=volumes[index];
   for(var k=0u;k<3u;k++){now.words[k]=bitcast<vec4<u32>>(v.inverse[k]);}
   now.words[3]=bitcast<vec4<u32>>(v.low);now.words[4]=bitcast<vec4<u32>>(v.high);now.words[5]=v.identity;
-  if index<state.counts.z {now.words[6].x=choices[index+state.counts.z];}
+  slot=index<state.counts.z;
+  if slot {now.words[6].x=choices[index+state.counts.z];}
  }else {
   let s=sources[i];for(var k=0u;k<3u;k++){now.words[k]=bitcast<vec4<u32>>(s.rows[k]);}
   now.words[3]=bitcast<vec4<u32>>(s.sphere);now.words[4]=s.tail;
-  if i>=state.counts.w && i-state.counts.w<state.counts.z {now.words[6].x=choices[i-state.counts.w+state.counts.z];}
+  slot=i>=state.counts.w && i-state.counts.w<state.counts.z;
+  if slot {now.words[6].x=choices[i-state.counts.w+state.counts.z];}
  }
  let old=history[i];var changed=false;var first=8u;
  for(var k=0u;k<8u;k++){let differs=any(old.words[k]!=now.words[k]);if REPORT_CHANGED_CASTERS && differs && first==8u {first=k;}changed=changed || differs;}
  let retessellated=!TERRAIN_LOD_DAMAGE && !voxel && terrain_patch(now) && terrain_patch(old);
  if changed && !retessellated {
-  mark_snapshot(old,voxel);mark_snapshot(now,voxel);
+  mark_snapshot(old,voxel,slot);mark_snapshot(now,voxel,slot);
   // Diagnostics (KERN_SUN_DAMAGE_REPORT): changed casters by kind and by
   // the first differing snapshot row, after the masks.
   if REPORT_CHANGED_CASTERS {atomicAdd(&damage[MAX_MAPS*128u+select(0u,8u,voxel)+first],1u);}

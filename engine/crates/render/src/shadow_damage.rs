@@ -318,6 +318,8 @@ impl Damage {
         let mut volume=crate::foliage_volume_data::GpuTree::zeroed();volume.bounds_min=[0.45,-0.04,0.45,0.];volume.bounds_max=[0.55,0.04,0.55,0.];volume.meta[2]=1;
         let sources=upload(bytemuck::bytes_of(&source));let volumes=upload(bytemuck::bytes_of(&volume));let choices=upload(&[0;8]);
         let mut damage=Damage::new(&gpu,&sources,&volumes,&choices,[1,1,1,0]).unwrap();
+        // foliage_materialize's shadow choice of a slot that casts its voxels: choice 1, no camera level, sun mode 2.
+        const SUN_VOXEL_CASTER:u32=765;
         let read=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("damage read"),size:MASK_BYTES,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
         let depth=gpu.device.create_texture(&wgpu::TextureDescriptor {label:Some("damage depth oracle"),size:wgpu::Extent3d {width:64,height:64,depth_or_array_layers:1},mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format:wgpu::TextureFormat::Depth32Float,usage:wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::COPY_SRC,view_formats:&[]});
         let depth_view=depth.create_view(&Default::default());
@@ -339,10 +341,10 @@ impl Damage {
         assert!(run(Mat4::IDENTITY,1).iter().all(|&w|w==0));
         gpu.queue.write_buffer(&choices,0,bytemuck::bytes_of(&1u32));
         assert!(run(Mat4::IDENTITY,1).iter().all(|&w|w==0),"camera choice must not damage shadow tiles");
-        gpu.queue.write_buffer(&choices,4,bytemuck::bytes_of(&1u32));
+        gpu.queue.write_buffer(&choices,4,bytemuck::bytes_of(&SUN_VOXEL_CASTER));
         let mask=run(Mat4::IDENTITY,1);assert!(dirty(&mask,16,32)&&dirty(&mask,48,32),"shadow choice uses actual one-slot stride");
         assert!(run(Mat4::IDENTITY,1).iter().all(|&w|w==0));
-        // A slot the shadow cut leaves (hidden from sun passes: bit 11)
+        // A slot the shadow cut leaves (voxels not a sun caster, source hidden from shadows: bit 11)
         // uncovers its tiles once; after that its moves cast nothing.
         gpu.queue.write_buffer(&choices,4,bytemuck::bytes_of(&(3u32|2048)));
         let mask=run(Mat4::IDENTITY,1);assert!(dirty(&mask,16,32)&&dirty(&mask,48,32),"leaving the shadow cut redraws the slot's tiles");
@@ -350,7 +352,7 @@ impl Damage {
             source.sphere[0]=x;gpu.queue.write_buffer(&sources,0,bytemuck::bytes_of(&source));
             assert!(run(Mat4::IDENTITY,1).iter().all(|&w|w==0),"a camera-only slot is no sun caster");
         }
-        gpu.queue.write_buffer(&choices,4,bytemuck::bytes_of(&1u32));
+        gpu.queue.write_buffer(&choices,4,bytemuck::bytes_of(&SUN_VOXEL_CASTER));
         let mask=run(Mat4::IDENTITY,1);assert!(dirty(&mask,16,32)&&dirty(&mask,48,32),"joining the shadow cut draws them");
         assert!(run(Mat4::IDENTITY,1).iter().all(|&w|w==0));
         source.sphere[0]=0.;gpu.queue.write_buffer(&sources,0,bytemuck::bytes_of(&source));
