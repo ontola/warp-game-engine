@@ -1,5 +1,12 @@
 # Spellstorm sound and the listening judge
 
+> **2026-12-02, later:** Joep found Gemini's taste and the Freesound pool too poor.
+> The sounds now come from the Sonniss GDC bundles (studio SFX, royalty-free in
+> games) and Joep picks them by ear: `tools/sound_picker.py pool` finds and cuts
+> takes (a text model only reads file names to drop obvious misses), the picking
+> page stores his picks and spoken or typed notes, `sound_picker.py apply` puts
+> them in the game. The Gemini judge below stays for the mix meter only.
+
 Spellstorm's sound effects are chosen and mixed by an AI that listens. The
 first version (25de53a1) built every sound from scratch as a synth patch and
 let a judge read meters and spectrograms. It sounded horrible (Joep's playtest,
