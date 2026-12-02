@@ -5215,6 +5215,14 @@ impl Renderer {
             }
             None => light,
         };
+        // KERN_TAA=0: native frames without temporal anti-aliasing, whatever
+        // the game asks (renderer-switches.md), to see what each pass looks
+        // like on its own.
+        let no_taa_light;
+        let light: &Lighting = if light.taa > 0.5 && crate::switches::TAA.off() {
+            no_taa_light = Lighting { taa: 0.0, ..light.clone() };
+            &no_taa_light
+        } else { light };
         // Serialize explicit diagnostic readbacks with writes to reused targets.
         // Errors before submission leave no stale frame advertised as current.
         let mut cpu = crate::cpu_spans::Spans::start(self.cpu_spans.as_ref());
