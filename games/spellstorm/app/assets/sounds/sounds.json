@@ -1,0 +1,752 @@
+{
+ "sounds": {
+  "ambience.chapel": [
+   {
+    "file": "ambience.chapel-1.ogg",
+    "gain_db": 0.7,
+    "looping": true,
+    "source": "fs574537"
+   }
+  ],
+  "ambience.isles": [
+   {
+    "file": "ambience.isles-1.ogg",
+    "gain_db": -3.0,
+    "looping": true,
+    "source": "fs510908"
+   },
+   {
+    "file": "ambience.isles-2.ogg",
+    "gain_db": -4.6,
+    "looping": true,
+    "source": "fs132736"
+   }
+  ],
+  "ambience.keep": [
+   {
+    "file": "ambience.keep-1.ogg",
+    "gain_db": -4.8,
+    "looping": true,
+    "source": "fs262243"
+   },
+   {
+    "file": "ambience.keep-2.ogg",
+    "gain_db": 18.0,
+    "looping": true,
+    "source": "fs620454"
+   }
+  ],
+  "ambience.pit": [
+   {
+    "file": "ambience.pit-1.ogg",
+    "gain_db": 11.5,
+    "looping": true,
+    "source": "fs510767"
+   }
+  ],
+  "banner": [
+   {
+    "file": "banner-1.ogg",
+    "gain_db": -3.4,
+    "looping": false,
+    "source": "fs177242"
+   },
+   {
+    "file": "banner-2.ogg",
+    "gain_db": -5.9,
+    "looping": false,
+    "source": "fs121800"
+   }
+  ],
+  "bolt": [
+   {
+    "file": "bolt-1.ogg",
+    "gain_db": 18.2,
+    "looping": false,
+    "source": "fs511593"
+   },
+   {
+    "file": "bolt-2.ogg",
+    "gain_db": -0.7,
+    "looping": false,
+    "source": "fs500909"
+   }
+  ],
+  "bolt.air": [
+   {
+    "file": "bolt.air-1.ogg",
+    "gain_db": 17.4,
+    "looping": false,
+    "source": "fs511593"
+   },
+   {
+    "file": "bolt.air-2.ogg",
+    "gain_db": 6.9,
+    "looping": false,
+    "source": "fs575836"
+   }
+  ],
+  "bolt.earth": [
+   {
+    "file": "bolt.earth-1.ogg",
+    "gain_db": -0.1,
+    "looping": false,
+    "source": "fs352500"
+   },
+   {
+    "file": "bolt.earth-2.ogg",
+    "gain_db": 13.0,
+    "looping": false,
+    "source": "fs489923"
+   }
+  ],
+  "bolt.fire": [
+   {
+    "file": "bolt.fire-1.ogg",
+    "gain_db": -5.7,
+    "looping": false,
+    "source": "fs244926"
+   },
+   {
+    "file": "bolt.fire-2.ogg",
+    "gain_db": -4.7,
+    "looping": false,
+    "source": "fs378638"
+   }
+  ],
+  "bolt.frost": [
+   {
+    "file": "bolt.frost-1.ogg",
+    "gain_db": -9.1,
+    "looping": false,
+    "source": "fs48657"
+   },
+   {
+    "file": "bolt.frost-2.ogg",
+    "gain_db": 29.1,
+    "looping": false,
+    "source": "fs221536"
+   }
+  ],
+  "bolt.lightning": [
+   {
+    "file": "bolt.lightning-1.ogg",
+    "gain_db": -3.7,
+    "looping": false,
+    "source": "fs341666"
+   },
+   {
+    "file": "bolt.lightning-2.ogg",
+    "gain_db": -7.7,
+    "looping": false,
+    "source": "fs143565"
+   }
+  ],
+  "bolt.poison": [
+   {
+    "file": "bolt.poison-1.ogg",
+    "gain_db": 21.5,
+    "looping": false,
+    "source": "fs530617"
+   },
+   {
+    "file": "bolt.poison-2.ogg",
+    "gain_db": 26.8,
+    "looping": false,
+    "source": "fs530616"
+   },
+   {
+    "file": "bolt.poison-3.ogg",
+    "gain_db": -6.4,
+    "looping": false,
+    "source": "fs565145"
+   }
+  ],
+  "bolt.water": [
+   {
+    "file": "bolt.water-1.ogg",
+    "gain_db": 4.2,
+    "looping": false,
+    "source": "fs609950"
+   },
+   {
+    "file": "bolt.water-2.ogg",
+    "gain_db": -0.4,
+    "looping": false,
+    "source": "fs390005"
+   },
+   {
+    "file": "bolt.water-3.ogg",
+    "gain_db": 8.2,
+    "looping": false,
+    "source": "fs440431"
+   }
+  ],
+  "boss_slam": [
+   {
+    "file": "boss_slam-1.ogg",
+    "gain_db": -6.6,
+    "looping": false,
+    "source": "fs366088"
+   },
+   {
+    "file": "boss_slam-2.ogg",
+    "gain_db": -2.6,
+    "looping": false,
+    "source": "fs273918"
+   }
+  ],
+  "boss_wind": [
+   {
+    "file": "boss_wind-1.ogg",
+    "gain_db": 15.2,
+    "looping": false,
+    "source": "fs196730"
+   },
+   {
+    "file": "boss_wind-2.ogg",
+    "gain_db": 17.4,
+    "looping": false,
+    "source": "fs196729"
+   },
+   {
+    "file": "boss_wind-3.ogg",
+    "gain_db": -9.8,
+    "looping": false,
+    "source": "fs431315"
+   }
+  ],
+  "cast": [
+   {
+    "file": "cast-1.ogg",
+    "gain_db": -4.3,
+    "looping": false,
+    "source": "fs575305"
+   }
+  ],
+  "cast_enchant": [
+   {
+    "file": "cast_enchant-1.ogg",
+    "gain_db": -1.8,
+    "looping": false,
+    "source": "fs522694"
+   },
+   {
+    "file": "cast_enchant-2.ogg",
+    "gain_db": -11.5,
+    "looping": false,
+    "source": "fs574043"
+   }
+  ],
+  "cast_nova": [
+   {
+    "file": "cast_nova-1.ogg",
+    "gain_db": 4.3,
+    "looping": false,
+    "source": "fs483883"
+   }
+  ],
+  "cast_plant": [
+   {
+    "file": "cast_plant-1.ogg",
+    "gain_db": -1.8,
+    "looping": false,
+    "source": "fs522694"
+   }
+  ],
+  "deflect": [
+   {
+    "file": "deflect-1.ogg",
+    "gain_db": -2.9,
+    "looping": false,
+    "source": "fs611767"
+   },
+   {
+    "file": "deflect-2.ogg",
+    "gain_db": -2.7,
+    "looping": false,
+    "source": "fs13944"
+   }
+  ],
+  "drink": [
+   {
+    "file": "drink-1.ogg",
+    "gain_db": -3.8,
+    "looping": false,
+    "source": "fs315931"
+   },
+   {
+    "file": "drink-2.ogg",
+    "gain_db": 7.3,
+    "looping": false,
+    "source": "fs593790"
+   }
+  ],
+  "enemy_shot": [
+   {
+    "file": "enemy_shot-1.ogg",
+    "gain_db": -9.4,
+    "looping": false,
+    "source": "fs442774"
+   },
+   {
+    "file": "enemy_shot-2.ogg",
+    "gain_db": -7.3,
+    "looping": false,
+    "source": "fs105016"
+   }
+  ],
+  "impact": [
+   {
+    "file": "impact-1.ogg",
+    "gain_db": -0.2,
+    "looping": false,
+    "source": "fs68143"
+   },
+   {
+    "file": "impact-2.ogg",
+    "gain_db": 3.4,
+    "looping": false,
+    "source": "fs569443"
+   },
+   {
+    "file": "impact-3.ogg",
+    "gain_db": -2.8,
+    "looping": false,
+    "source": "fs558238"
+   }
+  ],
+  "impact.air": [
+   {
+    "file": "impact.air-1.ogg",
+    "gain_db": 6.5,
+    "looping": false,
+    "source": "fs118934"
+   },
+   {
+    "file": "impact.air-2.ogg",
+    "gain_db": -7.0,
+    "looping": false,
+    "source": "fs434874"
+   }
+  ],
+  "impact.earth": [
+   {
+    "file": "impact.earth-1.ogg",
+    "gain_db": 3.7,
+    "looping": false,
+    "source": "fs221531"
+   },
+   {
+    "file": "impact.earth-2.ogg",
+    "gain_db": 6.9,
+    "looping": false,
+    "source": "fs41284"
+   },
+   {
+    "file": "impact.earth-3.ogg",
+    "gain_db": 2.6,
+    "looping": false,
+    "source": "fs221532"
+   }
+  ],
+  "impact.fire": [
+   {
+    "file": "impact.fire-1.ogg",
+    "gain_db": -4.1,
+    "looping": false,
+    "source": "fs109752"
+   },
+   {
+    "file": "impact.fire-2.ogg",
+    "gain_db": -7.1,
+    "looping": false,
+    "source": "fs148828"
+   },
+   {
+    "file": "impact.fire-3.ogg",
+    "gain_db": -5.5,
+    "looping": false,
+    "source": "fs328833"
+   }
+  ],
+  "impact.frost": [
+   {
+    "file": "impact.frost-1.ogg",
+    "gain_db": 6.5,
+    "looping": false,
+    "source": "fs444135"
+   },
+   {
+    "file": "impact.frost-2.ogg",
+    "gain_db": -4.9,
+    "looping": false,
+    "source": "fs422669"
+   },
+   {
+    "file": "impact.frost-3.ogg",
+    "gain_db": 12.1,
+    "looping": false,
+    "source": "fs554046"
+   }
+  ],
+  "impact.lightning": [
+   {
+    "file": "impact.lightning-1.ogg",
+    "gain_db": 8.4,
+    "looping": false,
+    "source": "fs94132"
+   },
+   {
+    "file": "impact.lightning-2.ogg",
+    "gain_db": -2.4,
+    "looping": false,
+    "source": "fs568651"
+   }
+  ],
+  "impact.poison": [
+   {
+    "file": "impact.poison-1.ogg",
+    "gain_db": 4.8,
+    "looping": false,
+    "source": "fs445109"
+   },
+   {
+    "file": "impact.poison-2.ogg",
+    "gain_db": 4.5,
+    "looping": false,
+    "source": "fs88497"
+   },
+   {
+    "file": "impact.poison-3.ogg",
+    "gain_db": 0.3,
+    "looping": false,
+    "source": "fs445117"
+   }
+  ],
+  "impact.void": [
+   {
+    "file": "impact.void-1.ogg",
+    "gain_db": -14.1,
+    "looping": false,
+    "source": "fs384563"
+   },
+   {
+    "file": "impact.void-2.ogg",
+    "gain_db": -2.3,
+    "looping": false,
+    "source": "fs150950"
+   }
+  ],
+  "impact.water": [
+   {
+    "file": "impact.water-1.ogg",
+    "gain_db": 4.4,
+    "looping": false,
+    "source": "fs521950"
+   },
+   {
+    "file": "impact.water-2.ogg",
+    "gain_db": 6.7,
+    "looping": false,
+    "source": "fs479071"
+   }
+  ],
+  "land": [
+   {
+    "file": "land-1.ogg",
+    "gain_db": 25.7,
+    "looping": false,
+    "source": "fs608787"
+   }
+  ],
+  "level_start": [
+   {
+    "file": "level_start-1.ogg",
+    "gain_db": -4.6,
+    "looping": false,
+    "source": "fs87020"
+   },
+   {
+    "file": "level_start-2.ogg",
+    "gain_db": -5.9,
+    "looping": false,
+    "source": "fs121800"
+   }
+  ],
+  "load": [
+   {
+    "file": "load-1.ogg",
+    "gain_db": 25.4,
+    "looping": false,
+    "source": "fs406716"
+   },
+   {
+    "file": "load-2.ogg",
+    "gain_db": -1.2,
+    "looping": false,
+    "source": "fs252246"
+   }
+  ],
+  "lob": [
+   {
+    "file": "lob-1.ogg",
+    "gain_db": 15.1,
+    "looping": false,
+    "source": "fs199823"
+   }
+  ],
+  "monster_dash": [
+   {
+    "file": "monster_dash-1.ogg",
+    "gain_db": -8.0,
+    "looping": false,
+    "source": "fs588659"
+   },
+   {
+    "file": "monster_dash-2.ogg",
+    "gain_db": -10.6,
+    "looping": false,
+    "source": "fs442964"
+   },
+   {
+    "file": "monster_dash-3.ogg",
+    "gain_db": -12.3,
+    "looping": false,
+    "source": "fs84557"
+   }
+  ],
+  "monster_die": [
+   {
+    "file": "monster_die-1.ogg",
+    "gain_db": 0.9,
+    "looping": false,
+    "source": "fs420253"
+   },
+   {
+    "file": "monster_die-2.ogg",
+    "gain_db": 1.8,
+    "looping": false,
+    "source": "fs420252"
+   }
+  ],
+  "monster_melee": [
+   {
+    "file": "monster_melee-1.ogg",
+    "gain_db": 30.0,
+    "looping": false,
+    "source": "fs471620"
+   }
+  ],
+  "no_mana": [
+   {
+    "file": "no_mana-1.ogg",
+    "gain_db": -6.2,
+    "looping": false,
+    "source": "fs524305"
+   },
+   {
+    "file": "no_mana-2.ogg",
+    "gain_db": 2.9,
+    "looping": false,
+    "source": "fs575779"
+   }
+  ],
+  "nova": [
+   {
+    "file": "nova-1.ogg",
+    "gain_db": -11.4,
+    "looping": false,
+    "source": "fs110819"
+   },
+   {
+    "file": "nova-2.ogg",
+    "gain_db": -3.4,
+    "looping": false,
+    "source": "fs522699"
+   }
+  ],
+  "prop_break": [
+   {
+    "file": "prop_break-1.ogg",
+    "gain_db": -13.5,
+    "looping": false,
+    "source": "fs500900"
+   },
+   {
+    "file": "prop_break-2.ogg",
+    "gain_db": -0.5,
+    "looping": false,
+    "source": "fs66780"
+   },
+   {
+    "file": "prop_break-3.ogg",
+    "gain_db": -5.9,
+    "looping": false,
+    "source": "fs422633"
+   }
+  ],
+  "prop_chip": [
+   {
+    "file": "prop_chip-1.ogg",
+    "gain_db": 5.5,
+    "looping": false,
+    "source": "fs531877"
+   },
+   {
+    "file": "prop_chip-2.ogg",
+    "gain_db": 14.4,
+    "looping": false,
+    "source": "fs231751"
+   },
+   {
+    "file": "prop_chip-3.ogg",
+    "gain_db": 4.2,
+    "looping": false,
+    "source": "fs431019"
+   }
+  ],
+  "revive": [
+   {
+    "file": "revive-1.ogg",
+    "gain_db": -5.1,
+    "looping": false,
+    "source": "fs130781"
+   }
+  ],
+  "roll": [
+   {
+    "file": "roll-1.ogg",
+    "gain_db": 0.3,
+    "looping": false,
+    "source": "fs478050"
+   },
+   {
+    "file": "roll-2.ogg",
+    "gain_db": -3.4,
+    "looping": false,
+    "source": "fs478051"
+   },
+   {
+    "file": "roll-3.ogg",
+    "gain_db": -1.9,
+    "looping": false,
+    "source": "fs572459"
+   }
+  ],
+  "shake": [
+   {
+    "file": "shake-1.ogg",
+    "gain_db": 12.4,
+    "looping": false,
+    "source": "fs471161"
+   }
+  ],
+  "splat": [
+   {
+    "file": "splat-1.ogg",
+    "gain_db": 4.5,
+    "looping": false,
+    "source": "fs88497"
+   },
+   {
+    "file": "splat-2.ogg",
+    "gain_db": 6.6,
+    "looping": false,
+    "source": "fs232135"
+   },
+   {
+    "file": "splat-3.ogg",
+    "gain_db": -1.0,
+    "looping": false,
+    "source": "fs460876"
+   }
+  ],
+  "summon": [
+   {
+    "file": "summon-1.ogg",
+    "gain_db": 12.2,
+    "looping": false,
+    "source": "fs506626"
+   }
+  ],
+  "swing": [
+   {
+    "file": "swing-2.ogg",
+    "gain_db": 23.0,
+    "looping": false,
+    "source": "fs390777"
+   }
+  ],
+  "thunder": [
+   {
+    "file": "thunder-1.ogg",
+    "gain_db": -7.3,
+    "looping": false,
+    "source": "fs74892"
+   },
+   {
+    "file": "thunder-2.ogg",
+    "gain_db": -8.5,
+    "looping": false,
+    "source": "fs195439"
+   },
+   {
+    "file": "thunder-3.ogg",
+    "gain_db": -12.6,
+    "looping": false,
+    "source": "fs242048"
+   }
+  ],
+  "toast": [
+   {
+    "file": "toast-1.ogg",
+    "gain_db": 14.9,
+    "looping": false,
+    "source": "fs487588"
+   },
+   {
+    "file": "toast-2.ogg",
+    "gain_db": 30.0,
+    "looping": false,
+    "source": "fs488534"
+   }
+  ],
+  "tome": [
+   {
+    "file": "tome-1.ogg",
+    "gain_db": 14.3,
+    "looping": false,
+    "source": "fs587053"
+   }
+  ],
+  "you_died": [
+   {
+    "file": "you_died-1.ogg",
+    "gain_db": -4.2,
+    "looping": false,
+    "source": "fs594989"
+   }
+  ],
+  "zap": [
+   {
+    "file": "zap-1.ogg",
+    "gain_db": 5.8,
+    "looping": false,
+    "source": "fs484994"
+   },
+   {
+    "file": "zap-2.ogg",
+    "gain_db": 8.4,
+    "looping": false,
+    "source": "fs94132"
+   },
+   {
+    "file": "zap-3.ogg",
+    "gain_db": 13.5,
+    "looping": false,
+    "source": "fs235282"
+   }
+  ]
+ }
+}

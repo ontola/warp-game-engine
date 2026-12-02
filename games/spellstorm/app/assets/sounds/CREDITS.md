@@ -1,0 +1,111 @@
+# Spellstorm recorded sounds
+
+From Freesound (freesound.org), chosen by the sound judge (tools/sound_judge.py). All CC0 1.0: no attribution required, listed for provenance and thanks.
+
+- `ambience.chapel-1.ogg`: "Sand and Wind Atmo." by szegvari (https://freesound.org/s/574537/), CC0 1.0
+- `ambience.isles-1.ogg`: "Sea wind Lofoten Svolvær." by Lydmakeren (https://freesound.org/s/510908/), CC0 1.0
+- `ambience.isles-2.ogg`: "Ocean Waves." by ciccarelli (https://freesound.org/s/132736/), CC0 1.0
+- `ambience.keep-1.ogg`: "Windstorm." by Bengalboss25 (https://freesound.org/s/262243/), CC0 1.0
+- `ambience.keep-2.ogg`: "Cold wind sound effect." by yodaman170 (https://freesound.org/s/620454/), CC0 1.0
+- `ambience.pit-1.ogg`: "fire crackling 3." by Keleti (https://freesound.org/s/510767/), CC0 1.0
+- `banner-1.ogg`: "Cinematic Impact." by deleted_user_3277771 (https://freesound.org/s/177242/), CC0 1.0
+- `banner-2.ogg`: "gong." by BOSS MUSIC (https://freesound.org/s/121800/), CC0 1.0
+- `bolt-1.ogg`: "whoosh." by lartti (https://freesound.org/s/511593/), CC0 1.0
+- `bolt-2.ogg`: "Spell shoot 2." by Bertsz (https://freesound.org/s/500909/), CC0 1.0
+- `bolt.air-1.ogg`: "whoosh." by lartti (https://freesound.org/s/511593/), CC0 1.0
+- `bolt.air-2.ogg`: "swoosh." by Garysguff (https://freesound.org/s/575836/), CC0 1.0
+- `bolt.earth-1.ogg`: "hammer earth." by joseph.larralde (https://freesound.org/s/352500/), CC0 1.0
+- `bolt.earth-2.ogg`: "MetalImpactAgainstRock06." by falcospizaetus (https://freesound.org/s/489923/), CC0 1.0
+- `bolt.fire-1.ogg`: "fire-whoosh." by hnhnh (https://freesound.org/s/244926/), CC0 1.0
+- `bolt.fire-2.ogg`: "fire spray-2." by 13FPanska_Kolar_Jan (https://freesound.org/s/378638/), CC0 1.0
+- `bolt.frost-1.ogg`: "freeze2." by asdftekno (https://freesound.org/s/48657/), CC0 1.0
+- `bolt.frost-2.ogg`: "Glass Shards 2." by unfa (https://freesound.org/s/221536/), CC0 1.0
+- `bolt.lightning-1.ogg`: "Electricity00." by jeremysykes (https://freesound.org/s/341666/), CC0 1.0
+- `bolt.lightning-2.ogg`: "zap." by YvesSch (https://freesound.org/s/143565/), CC0 1.0
+- `bolt.poison-1.ogg`: "Slime." by Lukeo135 (https://freesound.org/s/530617/), CC0 1.0
+- `bolt.poison-2.ogg`: "Slime 2." by Lukeo135 (https://freesound.org/s/530616/), CC0 1.0
+- `bolt.poison-3.ogg`: "Poison effect." by Mendenhall02 (https://freesound.org/s/565145/), CC0 1.0
+- `bolt.water-1.ogg`: "Rock Splash 7." by deadrobotmusic (https://freesound.org/s/609950/), CC0 1.0
+- `bolt.water-2.ogg`: "water splash- small." by morganveilleux (https://freesound.org/s/390005/), CC0 1.0
+- `bolt.water-3.ogg`: "Splash throw 2." by cribbler (https://freesound.org/s/440431/), CC0 1.0
+- `boss_slam-1.ogg`: "Huge Explosion Part 2 - Impact." by bevibeldesign (https://freesound.org/s/366088/), CC0 1.0
+- `boss_slam-2.ogg`: "Huge Impact #2." by IanStarGem (https://freesound.org/s/273918/), CC0 1.0
+- `boss_wind-1.ogg`: "Build 01." by PaulMorek (https://freesound.org/s/196730/), CC0 1.0
+- `boss_wind-2.ogg`: "Build 02." by PaulMorek (https://freesound.org/s/196729/), CC0 1.0
+- `boss_wind-3.ogg`: "RISER-1." by vykroft (https://freesound.org/s/431315/), CC0 1.0
+- `cast-1.ogg`: "WOOM." by taure (https://freesound.org/s/575305/), CC0 1.0
+- `cast_enchant-1.ogg`: "Magic Appear ." by quedicemipez (https://freesound.org/s/522694/), CC0 1.0
+- `cast_enchant-2.ogg`: "Sword." by thecrow_br (https://freesound.org/s/574043/), CC0 1.0
+- `cast_nova-1.ogg`: "Charge up." by SamsterBirdies (https://freesound.org/s/483883/), CC0 1.0
+- `cast_plant-1.ogg`: "Magic Appear ." by quedicemipez (https://freesound.org/s/522694/), CC0 1.0
+- `deflect-1.ogg`: "Parry SFX Idea." by Sam300Productions (https://freesound.org/s/611767/), CC0 1.0
+- `deflect-2.ogg`: "16." by adcbicycle (https://freesound.org/s/13944/), CC0 1.0
+- `drink-1.ogg`: "viscous liquid fall in." by bevibeldesign (https://freesound.org/s/315931/), CC0 1.0
+- `drink-2.ogg`: "Liquid Swirl." by JalynCatbtg (https://freesound.org/s/593790/), CC0 1.0
+- `enemy_shot-1.ogg`: "Magic Spell." by qubodup (https://freesound.org/s/442774/), CC0 1.0
+- `enemy_shot-2.ogg`: "JM FX Fireball 01." by Julien Matthey (https://freesound.org/s/105016/), CC0 1.0
+- `impact-1.ogg`: "hit." by jrssandoval (https://freesound.org/s/68143/), CC0 1.0
+- `impact-2.ogg`: "Wood impact Board Short." by Sheyvan (https://freesound.org/s/569443/), CC0 1.0
+- `impact-3.ogg`: "Distorted Impact Short." by Rizzard (https://freesound.org/s/558238/), CC0 1.0
+- `impact.air-1.ogg`: "whoosh+boom." by Capashen (https://freesound.org/s/118934/), CC0 1.0
+- `impact.air-2.ogg`: "Whoosh to HIT 1." by Nic3_one (https://freesound.org/s/434874/), CC0 1.0
+- `impact.earth-1.ogg`: "Glass Break 3." by unfa (https://freesound.org/s/221531/), CC0 1.0
+- `impact.earth-2.ogg`: "rock1 break 140bpm." by Bsantos (https://freesound.org/s/41284/), CC0 1.0
+- `impact.earth-3.ogg`: "Glass Break 2." by unfa (https://freesound.org/s/221532/), CC0 1.0
+- `impact.fire-1.ogg`: "tre hit 01." by SoundCollectah (https://freesound.org/s/109752/), CC0 1.0
+- `impact.fire-2.ogg`: ".22pistol targetside." by cedarstudios (https://freesound.org/s/148828/), CC0 1.0
+- `impact.fire-3.ogg`: "Small explosion." by dinodilopho (https://freesound.org/s/328833/), CC0 1.0
+- `impact.frost-1.ogg`: "Glass Shatter 2." by lurpsis (https://freesound.org/s/444135/), CC0 1.0
+- `impact.frost-2.ogg`: "Ice Break With Hand." by Lynx_5969 (https://freesound.org/s/422669/), CC0 1.0
+- `impact.frost-3.ogg`: "ICEImpt Small Ice Piece Impact On Ice Surface Jaku5." by jaku5 (https://freesound.org/s/554046/), CC0 1.0
+- `impact.lightning-1.ogg`: "Spark." by BMacZero (https://freesound.org/s/94132/), CC0 1.0
+- `impact.lightning-2.ogg`: "Electric Impact." by sefu2000 (https://freesound.org/s/568651/), CC0 1.0
+- `impact.poison-1.ogg`: "Mud Splat." by Breviceps (https://freesound.org/s/445109/), CC0 1.0
+- `impact.poison-2.ogg`: "Squish." by davidou (https://freesound.org/s/88497/), CC0 1.0
+- `impact.poison-3.ogg`: "Cartoon Splat." by Breviceps (https://freesound.org/s/445117/), CC0 1.0
+- `impact.void-1.ogg`: "explode." by samueleunimancer (https://freesound.org/s/384563/), CC0 1.0
+- `impact.void-2.ogg`: "teleport." by outroelison (https://freesound.org/s/150950/), CC0 1.0
+- `impact.water-1.ogg`: "Water Impact." by Kastenfrosch (https://freesound.org/s/521950/), CC0 1.0
+- `impact.water-2.ogg`: "Foley Impact Stone Water 01." by Nox_Sound (https://freesound.org/s/479071/), CC0 1.0
+- `land-1.ogg`: "Explosion1." by Delta12Studio (https://freesound.org/s/608787/), CC0 1.0
+- `level_start-1.ogg`: "BELL 0105." by zgump (https://freesound.org/s/87020/), CC0 1.0
+- `level_start-2.ogg`: "gong." by BOSS MUSIC (https://freesound.org/s/121800/), CC0 1.0
+- `load-1.ogg`: "Tea Cups Clinking quiet and soft." by tlcolbe (https://freesound.org/s/406716/), CC0 1.0
+- `load-2.ogg`: "click beep short." by Reitanna (https://freesound.org/s/252246/), CC0 1.0
+- `lob-1.ogg`: "Egg Shaker - 1 Throw." by Connersaw64 (https://freesound.org/s/199823/), CC0 1.0
+- `monster_dash-1.ogg`: "CHARGE." by ThePig01 (https://freesound.org/s/588659/), CC0 1.0
+- `monster_dash-2.ogg`: "Dragon Roar." by qubodup (https://freesound.org/s/442964/), CC0 1.0
+- `monster_dash-3.ogg`: "roar1." by Vegemyte (https://freesound.org/s/84557/), CC0 1.0
+- `monster_die-1.ogg`: "step skeleton 2." by RedRoxPeterPepper (https://freesound.org/s/420253/), CC0 1.0
+- `monster_die-2.ogg`: "step  skeleton." by RedRoxPeterPepper (https://freesound.org/s/420252/), CC0 1.0
+- `monster_melee-1.ogg`: "Bite." by Puerta118m (https://freesound.org/s/471620/), CC0 1.0
+- `no_mana-1.ogg`: "Wet Spell shoot." by Bertsz (https://freesound.org/s/524305/), CC0 1.0
+- `no_mana-2.ogg`: "S UI Error Stereo 13." by yake01 (https://freesound.org/s/575779/), CC0 1.0
+- `nova-1.ogg`: "Shockwave." by TristanLuigi (https://freesound.org/s/110819/), CC0 1.0
+- `nova-2.ogg`: "Magic Explosion." by quedicemipez (https://freesound.org/s/522699/), CC0 1.0
+- `prop_break-1.ogg`: "Wood Crate Destory 3." by Bertsz (https://freesound.org/s/500900/), CC0 1.0
+- `prop_break-2.ogg`: "Crate Break 4." by kevinkace (https://freesound.org/s/66780/), CC0 1.0
+- `prop_break-3.ogg`: "Break something (ice/glass/...)." by Aurelon (https://freesound.org/s/422633/), CC0 1.0
+- `prop_chip-1.ogg`: "Wood hits." by shtran (https://freesound.org/s/531877/), CC0 1.0
+- `prop_chip-2.ogg`: "stone and cup hit." by k06a (https://freesound.org/s/231751/), CC0 1.0
+- `prop_chip-3.ogg`: "Stone hit." by CamoMano (https://freesound.org/s/431019/), CC0 1.0
+- `revive-1.ogg`: "Whoosh D." by DJmastah (https://freesound.org/s/130781/), CC0 1.0
+- `roll-1.ogg`: "land2." by deleted_user_10023915 (https://freesound.org/s/478050/), CC0 1.0
+- `roll-2.ogg`: "land1." by deleted_user_10023915 (https://freesound.org/s/478051/), CC0 1.0
+- `roll-3.ogg`: "jump land." by nhill2003 (https://freesound.org/s/572459/), CC0 1.0
+- `shake-1.ogg`: "embers 1." by Worldmaxter (https://freesound.org/s/471161/), CC0 1.0
+- `splat-1.ogg`: "Squish." by davidou (https://freesound.org/s/88497/), CC0 1.0
+- `splat-2.ogg`: "splat 005." by yottasounds (https://freesound.org/s/232135/), CC0 1.0
+- `splat-3.ogg`: "splat11." by moshang (https://freesound.org/s/460876/), CC0 1.0
+- `summon-1.ogg`: "Stand Summon Effect." by Milky0519 (https://freesound.org/s/506626/), CC0 1.0
+- `swing-2.ogg`: "FX 015 sword swing 1." by d00121058 (https://freesound.org/s/390777/), CC0 1.0
+- `thunder-1.ogg`: "lightning strike." by parnellij (https://freesound.org/s/74892/), CC0 1.0
+- `thunder-2.ogg`: "strike 3 sec." by Littlebrojay (https://freesound.org/s/195439/), CC0 1.0
+- `thunder-3.ogg`: "Lightning Strike." by Turrus (https://freesound.org/s/242048/), CC0 1.0
+- `toast-1.ogg`: "UI click." by Ranner (https://freesound.org/s/487588/), CC0 1.0
+- `toast-2.ogg`: "UI click." by Ranner (https://freesound.org/s/488534/), CC0 1.0
+- `tome-1.ogg`: "Book Pages." by AntoineRomo (https://freesound.org/s/587053/), CC0 1.0
+- `you_died-1.ogg`: "Metallic Sting." by BennettFilmTeacher (https://freesound.org/s/594989/), CC0 1.0
+- `zap-1.ogg`: "Finger Snap." by greenlinker (https://freesound.org/s/484994/), CC0 1.0
+- `zap-2.ogg`: "Spark." by BMacZero (https://freesound.org/s/94132/), CC0 1.0
+- `zap-3.ogg`: "snap3." by Godowan (https://freesound.org/s/235282/), CC0 1.0
