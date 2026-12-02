@@ -32,6 +32,7 @@ Use these to compare against the old path. All of them are the normal route.
 | `KERN_SHADE_UNLIT` | Frames without spot or local lights keep the full shade pipelines instead of the ones built without the local light loop. |
 | `KERN_TERRAIN_COARSE` | Turns off the coarse terrain footprint in shading. `KERN_COARSE_FOOTPRINT_M=<m>` sets its size. |
 | `KERN_TILED_POST` | Untiled tone mapping and post (same image). |
+| `KERN_TAA` | Native frames without temporal anti-aliasing, even where the game turns it on (same as the F10 menu's Temporal AA off). Traced reflections then read a copy of last frame's lit image instead of TAA's history; no sharpening. For judging what each pass looks like on its own. |
 | `KERN_LIGHT_TILES` | The simple and compact shade passes loop every local light per pixel instead of only those reaching the pixel's 8x8 tile (same image). |
 | `KERN_SKY_VIS_CACHE` | No cached sky transmittance through the canopy. |
 | `KERN_CANOPY_CLUMPING` | Crowns as a uniform fog at the coarse canopy levels again (a forest floor far away then sees a fifth of its sky; `canopy.rs` clumping_on). |

@@ -1744,28 +1744,63 @@ fn irradiance_sample_at(o: u32, p: vec3<f32>, surface: vec3<f32>, n: vec3<f32>) 
 
 fn irradiance_volume(p: vec3<f32>,n: vec3<f32>) -> vec4<f32> { return irradiance_sample(p,n).value; }
 
-// A per-pixel, per-frame offset of the probe lookup in the surface's plane,
-// up to 0.35 of a cell (with TAA only): trilinear interpolation over 0.5 m
-// probes shows the cells as steps and creases where neighbouring probes
-// differ; TAA averages the jittered lookups into a smooth, wider filter at
-// no extra fetches. The offset stays in the plane and well under the wall
-// thickness the probe layout asks for, and the wall tests in
-// irradiance_sample run at the offset point.
-// The jittered lookup: trilinear weights at the moved point, the wall tests
+// The probe lookup filtered in the surface's plane: four lookups at fixed
+// offsets of 0.35 of a cell around the point, averaged. Trilinear
+// interpolation over 0.5 m probes shows the cells as steps and creases
+// where neighbouring probes differ; the filter widens it into a smooth one.
+// It used to be one lookup moved per pixel and frame that only TAA averaged
+// into this (without TAA the steps showed, with it the noise widened TAA's
+// clip box and so its ghosting). The offsets stay in the plane and well
+// under the wall thickness the probe layout asks for.
+// Each moved lookup: trilinear weights at the moved point, the wall tests
 // at the surface point. Near a corner the offset can cross into the
 // neighbouring wall; tested there, probes on that wall's far side (outdoors,
 // the next room) would pass and the edge showed as a bright dotted line.
 fn jittered_irradiance(p: vec3<f32>, px: vec2<i32>, visibility_n: vec3<f32>, n: vec3<f32>) -> IrradianceSample {
+    let o = irradiance_grid_at(p);
+    if o == 0u { return IrradianceSample(vec4<f32>(0.0),vec3<f32>(0.0)); }
+    let t1 = normalize(select(cross(visibility_n, vec3<f32>(0.0, 1.0, 0.0)), cross(visibility_n, vec3<f32>(1.0, 0.0, 0.0)), abs(visibility_n.y) > 0.9));
+    let t2 = cross(visibility_n, t1);
+    let radius = irradiance_filter_radius(o);
+    if radius <= 0.0 {
+        irradiance_coverage = 1.0;
+        return irradiance_sample_at(o, p, p, n);
+    }
+    // The unmoved lookup, made once when a tap needs it.
+    var plain = IrradianceSample(vec4<f32>(0.0), vec3<f32>(0.0));
+    var have_plain = false;
+    var sum = IrradianceSample(vec4<f32>(0.0), vec3<f32>(0.0));
+    for (var k = 0u; k < 4u; k++) {
+        // A rotated grid: the four taps cover both axes at four positions.
+        let xi = array<vec2<f32>, 4>(vec2(-0.25, -0.75), vec2(0.75, -0.25), vec2(0.25, 0.75), vec2(-0.75, 0.25))[k];
+        let tap = irradiance_tap(o, p, p + (t1 * xi.x + t2 * xi.y) * radius, n);
+        var s = tap.sample;
+        if tap.coverage < 1.0 {
+            if !have_plain { irradiance_coverage = 1.0; plain = irradiance_sample_at(o, p, p, n); have_plain = true; }
+            // A moved lookup that fails (weight -1) is the unmoved one; with
+            // DDGI it speaks for p only with the share of its weight whose
+            // probes see p, the unmoved lookup the rest (on an open wall the
+            // share is 1 and the blur stays symmetric).
+            s = IrradianceSample(mix(plain.value, s.value, tap.coverage), mix(plain.emission, s.emission, tap.coverage));
+        }
+        sum = IrradianceSample(sum.value + s.value * 0.25, sum.emission + s.emission * 0.25);
+    }
+    return sum;
+}
+
+struct IrradianceTap { sample: IrradianceSample, coverage: f32 }
+
+// One moved lookup of `jittered_irradiance`: its sample and how much of it
+// counts (0: use the unmoved lookup instead).
+fn irradiance_tap(o: u32, p: vec3<f32>, moved_to: vec3<f32>, n: vec3<f32>) -> IrradianceTap {
+    var q = moved_to;
     // A move into another probe cell is kept only if none of that cell's
     // probes is inside geometry; otherwise it stays in the plain point's
     // cell (the same eight probes, only their weights move). At a corner the
     // next cell holds the adjoining wall's probes and those beyond it, which
     // showed as a bright dotted line along every edge of a room; in open
     // space the move still blurs the cell steps.
-    let o = irradiance_grid_at(p);
-    if o == 0u { return IrradianceSample(vec4<f32>(0.0),vec3<f32>(0.0)); }
-    var q = p + irradiance_jitter(o, px, visibility_n);
-    if FEATURE_IRRADIANCE && o != 0u && aux_word(o + 7u) >= 4u && gi.trace.w <= 0.5 {
+    if FEATURE_IRRADIANCE && aux_word(o + 7u) >= 4u && gi.trace.w <= 0.5 {
         let origin = vec3<f32>(aux_f32(o), aux_f32(o + 1u), aux_f32(o + 2u));
         let cell = aux_f32(o + 3u);
         let dims = vec3<u32>(aux_word(o + 4u), aux_word(o + 5u), aux_word(o + 6u));
@@ -1773,7 +1808,6 @@ fn jittered_irradiance(p: vec3<f32>, px: vec2<i32>, visibility_n: vec3<f32>, n: 
         let c = min(floor(clamp((p - origin) / cell, vec3<f32>(0.0), last)), last - 1.0);
         let cq = min(floor(clamp((q - origin) / cell, vec3<f32>(0.0), last)), last - 1.0);
         if any(cq != c) {
-            // Any probe inside geometry in the next cell: stay in this one.
             var buried = false;
             for (var k = 0u; k < 8u; k++) {
                 let g = vec3<u32>(cq) + vec3<u32>(k & 1u, (k >> 1u) & 1u, (k >> 2u) & 1u);
@@ -1784,32 +1818,20 @@ fn jittered_irradiance(p: vec3<f32>, px: vec2<i32>, visibility_n: vec3<f32>, n: 
     }
     irradiance_coverage = 1.0;
     let moved = irradiance_sample_at(o, q, p, n);
-    if moved.value.w < 0.0 { return irradiance_sample_at(o, p, p, n); }
-    if gi.trace.w > 0.5 && any(q != p) {
-        // DDGI: the moved lookup speaks for p only with the share of its
-        // weight whose probes see p; renormalised, a move through a wall
-        // (a corner's next wall, the moved cell holding only the probes
-        // outdoors) would turn their faint visibility into full daylight.
-        // The rest comes from the unmoved lookup, chosen stochastically
-        // (TAA averages it). On an open wall the share is 1: the blur stays
-        // symmetric and cell boundaries leave no trace.
-        if trace_hash(px, light.fog_sampling.x * 16.0 + 29.0).x >= irradiance_coverage { return irradiance_sample_at(o, p, p, n); }
-    }
-    return moved;
+    if moved.value.w < 0.0 { return IrradianceTap(moved, 0.0); }
+    if gi.trace.w > 0.5 && any(q != p) { return IrradianceTap(moved, clamp(irradiance_coverage, 0.0, 1.0)); }
+    return IrradianceTap(moved, 1.0);
 }
 
-fn irradiance_jitter(o: u32, px: vec2<i32>, n: vec3<f32>) -> vec3<f32> {
-    if !FEATURE_IRRADIANCE || o == 0u || light.fog_sampling.y < 0.5 { return vec3<f32>(0.0); }
-    let cell = aux_f32(o + 3u);
-    let xi = trace_hash(px, light.fog_sampling.x * 16.0 + 11.0) * 2.0 - 1.0;
-    let t1 = normalize(select(cross(n, vec3<f32>(0.0, 1.0, 0.0)), cross(n, vec3<f32>(1.0, 0.0, 0.0)), abs(n.y) > 0.9));
-    let t2 = cross(n, t1);
-    // Streamed rooms can use metre-scale cells and a single coarse preview.
-    // Keep the temporal footprint near the receiving surface instead of
-    // randomly sampling across a doorway or an entire ceiling panel.
-    var radius = 0.35 * cell;
+// How far the probe filter reaches: 0.35 of a cell. Streamed rooms can use
+// metre-scale cells and a single coarse preview: there it stays near the
+// receiving surface instead of reaching across a doorway or an entire
+// ceiling panel.
+fn irradiance_filter_radius(o: u32) -> f32 {
+    if !FEATURE_IRRADIANCE || o == 0u { return 0.0; }
+    var radius = 0.35 * aux_f32(o + 3u);
     if aux_word(u32(gi.params.w) + 7u) == 8u { radius = min(radius, 0.18); }
-    return (t1 * xi.x + t2 * xi.y) * radius;
+    return radius;
 }
 
 fn sky_irradiance(n: vec3<f32>) -> vec3<f32> {

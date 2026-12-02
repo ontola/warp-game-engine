@@ -165,6 +165,7 @@ pub const SUN_SURFACE_SOURCE: Switch = Switch::new("KERN_SUN_SURFACE_SOURCE");
 pub const SUN_TERRAIN_ERROR: Switch = Switch::new("KERN_SUN_TERRAIN_ERROR");
 pub const SUN_TERRAIN_LOD_DAMAGE: Switch = Switch::new("KERN_SUN_TERRAIN_LOD_DAMAGE");
 pub const SUN_VOXEL_M: Switch = Switch::new("KERN_SUN_VOXEL_M");
+pub const TAA: Switch = Switch::new("KERN_TAA");
 pub const TERRAIN_COARSE: Switch = Switch::new("KERN_TERRAIN_COARSE");
 pub const TERRAIN_NODE_BUDGET: Switch = Switch::new("KERN_TERRAIN_NODE_BUDGET");
 pub const TEXTURE_CACHE: Switch = Switch::new("KERN_TEXTURE_CACHE");
@@ -326,6 +327,7 @@ pub const ALL: &[&Switch] = &[
     &SUN_TERRAIN_ERROR,
     &SUN_TERRAIN_LOD_DAMAGE,
     &SUN_VOXEL_M,
+    &TAA,
     &TERRAIN_COARSE,
     &TERRAIN_NODE_BUDGET,
     &TEXTURE_CACHE,

@@ -687,6 +687,24 @@ fn main() -> Result<(), String> {
         }
         return Ok(());
     }
+    // --clip DIR: a short clip for judging temporal artefacts (ghosting,
+    // smearing, shimmer): 60 frames to settle, then DIR/0000.png.. for 240
+    // frames: 60 still, 90 turning left at 0.4 rad/s, 90 turning back.
+    // --size WxH (default 1280x720). Encode with ffmpeg at 60 fps.
+    if let Some(dir) = arg("--clip") {
+        let [w, h] = arg("--size").and_then(|s| { let v: Vec<u32> = s.split('x').filter_map(|p| p.parse().ok()).collect(); (v.len() == 2).then(|| [v[0], v[1]]) }).unwrap_or([1280, 720]);
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{dir}: {e}"))?;
+        let gpu = render::Gpu::new()?;
+        let mut headless = app::Headless::new(&gpu, [w, h], TICK_HZ)?;
+        for _ in 0..60 { game.tick(&[Controls::default()]); headless.frame(&mut game)?; }
+        for i in 0..240u32 {
+            if (60..150).contains(&i) { game.yaw += 0.4 / TICK_HZ; } else if i >= 150 { game.yaw -= 0.4 / TICK_HZ; }
+            game.tick(&[Controls::default()]);
+            let rgba = headless.frame(&mut game)?;
+            render::write_png(&std::path::Path::new(&dir).join(format!("{i:04}.png")), w, h, &rgba)?;
+        }
+        return Ok(());
+    }
     if let Some(frames) = arg("--bench").and_then(|f| f.parse::<u32>().ok()) {
         // GPU time per frame at 4K, headless (`--at`/`--yaw` pick the view).
         let gpu = render::Gpu::new()?;

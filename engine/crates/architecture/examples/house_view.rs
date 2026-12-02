@@ -259,9 +259,46 @@ fn main() -> Result<(), String> {
         println!("tap walks from {:.2?} to {:.2?}", view.pos, to);
         view.pos = to;
     }
+    // --clip DIR: a short clip for judging temporal artefacts (ghosting,
+    // smearing, shimmer): 60 frames to settle, then DIR/0000.png.. for 240
+    // frames: 60 still, 90 turning left at 0.4 rad/s, 90 turning back.
+    // Encode with ffmpeg at 60 fps.
+    if let Some(dir) = arg("--clip") {
+        let (w, h) = (1280u32, 720u32);
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{dir}: {e}"))?;
+        let gpu = render::Gpu::new()?;
+        let mut headless = app::Headless::new(&gpu, [w, h], TICK_HZ)?;
+        for _ in 0..60 { view.tick(&[Controls::default()]); headless.frame(&mut view)?; }
+        for i in 0..240u32 {
+            let mut c = Controls::default();
+            if (60..150).contains(&i) { c.look[0] = -0.4 / TICK_HZ; } else if i >= 150 { c.look[0] = 0.4 / TICK_HZ; }
+            view.tick(&[c]);
+            let rgba = headless.frame(&mut view)?;
+            render::write_png(&Path::new(&dir).join(format!("{i:04}.png")), w, h, &rgba)?;
+        }
+        return Ok(());
+    }
     if let Some(out) = arg("--shot") {
         let gpu = render::Gpu::new()?;
-        let rgba = app::capture(&mut view, &gpu, [960, 540], 30, TICK_HZ)?;
+        // --frames N: render every tick, as in play, so temporal passes
+        // (TAA, reflections) settle; --turn R (rad/s) and --strafe S (m/s,
+        // to the right) move the camera during the last second, to see what
+        // the image does in motion. Without --frames: one frame after 30 ticks.
+        let Some(frames) = arg("--frames").and_then(|f| f.parse::<u32>().ok()) else {
+            let rgba = app::capture(&mut view, &gpu, [960, 540], 30, TICK_HZ)?;
+            return render::write_png(Path::new(&out), 960, 540, &rgba);
+        };
+        let turn: f32 = arg("--turn").and_then(|t| t.parse().ok()).unwrap_or(0.0);
+        let strafe: f32 = arg("--strafe").and_then(|t| t.parse().ok()).unwrap_or(0.0);
+        let mut headless = app::Headless::new(&gpu, [960, 540], TICK_HZ)?;
+        let mut rgba = Vec::new();
+        let frames = frames.max(1);
+        for i in 0..frames {
+            let mut c = Controls::default();
+            if i + TICK_HZ as u32 >= frames { c.look[0] = turn / TICK_HZ; c.mv[0] = strafe / 2.5; }
+            view.tick(&[c]);
+            rgba = headless.frame(&mut view)?;
+        }
         return render::write_png(Path::new(&out), 960, 540, &rgba);
     }
     app::run(app::Config { title: "Warp house".into(), tick_hz: TICK_HZ, ..Default::default() }, &mut view)
