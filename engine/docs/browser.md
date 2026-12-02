@@ -360,7 +360,10 @@ visible instead of a page that just hangs (Joep, 30 November 2026):
   5-10 / 10-30 / 30+ s and `phase` room, game or loading); Report adds the
   player's word as Sentry user feedback on that event. Back + Y or F4 (the
   room's own bug report, `cloud.rs report_bug` -> `bug-report`) within two
-  minutes of a freeze reports it too.
+  minutes of a freeze reports it too, and hides the card. In a game, Back +
+  Y or F4 only sends the bug report (with the game's frame) and says so in
+  the top-centre hint; the game plays on (Joep, 2 December 2026). The
+  describe link (QR) waits in the room's bug panel.
 - A loading card whose step does not change for 45 s gets a panel "This is
   taking too long" with Reload (A, Enter) and Keep waiting (B, Esc).
 

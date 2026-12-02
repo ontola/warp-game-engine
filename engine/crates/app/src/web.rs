@@ -970,8 +970,9 @@ pub enum Exit {
     Next,
     /// Back + LB: the game played before this one.
     Previous,
-    /// Back + Y, or F4: report a bug. The game waits, as for Back; the host
-    /// screenshots it ([`capture_frame`]) for the report.
+    /// Back + Y, or F4: report a bug. The browser host screenshots the game
+    /// ([`capture_frame`]), sends the report and returns false: the game
+    /// plays on.
     ReportBug,
 }
 
