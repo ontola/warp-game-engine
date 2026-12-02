@@ -1117,6 +1117,41 @@ mod thin_piece_tests {
     }
 
     #[test]
+    #[ignore = "diagnostic: prints the projected area of every source level of the recipe pine's parts"]
+    fn recipe_pine_source_levels_area() {
+        let recipe = crate::plant_species::named("pine").unwrap();
+        let assembly = crate::plant_recipe::build(&recipe, crate::plant_recipe::BuildOptions::new(1), crate::plant_recipe::recipe_limits()).unwrap();
+        let mut used = vec![(0usize, 0u32); assembly.parts.len()];
+        for i in &assembly.instances { used[i.part as usize].0 += 1; used[i.part as usize].1 = assembly.materials[i.material as usize].flags; }
+        for (k, geometry) in assembly.parts.iter().enumerate() {
+            let part = Part { vertices: &geometry.vertices, indices: &geometry.indices, material: 0 };
+            let pieces = pieces_of(&part);
+            let sweep = crate::vegetation_clod::build(&part);let is_sweep = sweep.is_some();
+            let thinned = piece_levels(&part).map(|(_, l)| l.len());
+            let thin = used[k].1 & crate::scene::THIN_FOLIAGE != 0;
+            let mesh = match sweep { Some(m) if thin => m, _ => ClusterMesh::build_with_policy(&[part], |_| if thin { thin_source_policy() } else { SimplificationPolicy::TexturedGeometry }) };
+            let extent = geometry.vertices.iter().fold(0.0f32, |m, v| m.max(glam::Vec3::from(v.pos).length()));
+            eprintln!("part {k}: {} instances, thin foliage {thin}, {} triangles, {} pieces, closed sweep {}, piece levels {thinned:?}, extent {extent:.3} m, {} levels",
+                used[k].0, geometry.indices.len() / 3, pieces.len(), is_sweep, mesh.levels);
+            if let Some((pieces, levels)) = piece_levels(&Part { vertices: &geometry.vertices, indices: &geometry.indices, material: 0 }) {
+                let mut sides: Vec<f32> = pieces.iter().map(|p| p.side).collect(); sides.sort_by(f32::total_cmp);
+                let mut lengths: Vec<f32> = pieces.iter().map(|p| p.length).collect(); lengths.sort_by(f32::total_cmp);
+                eprintln!("    pieces: {} triangles each (median), length median {:.4} m max {:.4}, side median {:.5} m max {:.5}",
+                    pieces[pieces.len() / 2].tris.len() / 3, lengths[lengths.len() / 2], lengths[lengths.len() - 1], sides[sides.len() / 2], sides[sides.len() - 1]);
+                for l in &levels { eprintln!("    level: {} pieces, widen {:.1}, widest piece side after widening {:.3} m", l.pieces.len(), l.widen, l.pieces.iter().map(|&i| pieces[i].side * if pieces[i].length <= 2.0 * lengths[lengths.len() / 2] { l.widen } else { 1.0 }).fold(0.0f32, f32::max)); }
+            }
+            let full = area(&mesh, |c| c.own_error == 0.0);
+            let mut errors: Vec<f32> = mesh.clusters.iter().map(|c| c.own_error).collect();
+            errors.sort_by(f32::total_cmp);
+            errors.dedup();
+            for &t in &errors {
+                let (tris, a) = area(&mesh, |c| c.own_error <= t && c.parent_error > t);
+                eprintln!("    error {:.4} m: {tris} triangles, projected area {:.2} of the source", t, (a.x + a.y + a.z) / (full.1.x + full.1.y + full.1.z).max(1e-12));
+            }
+        }
+    }
+
+    #[test]
     fn spruce_brushes_thin_far_nearer_than_edge_collapse() {
         // The spruce's own needle brushes: edge collapse merged needles into
         // bent slivers and charged ~8 cm at once, so a tree stayed at full
