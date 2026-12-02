@@ -210,8 +210,9 @@ Owned by the foliage work; its working checklist is
   tiles in every level. **Open:** at 516 m up the clipmap's voxel splats
   cost about 1 ms more than the old maps and hit a refinement limit
   (Mancave, [log](log/2026-11-08-sun-clipmap.md)); Sideways (stage scenes, `far_sun`) and the paged
-  foliage sun still use their own maps; the GPU forest's voxel slot churn
-  dirties about half of every cached map each frame.
+  foliage sun still use their own maps; a forest stream update dirties 1,200
+  to 1,500 tiles in a level at once (20 to 24 ms frames in a 40 m/s flight,
+  [log](log/2026-12-02-forest-flight-frame-times.md)).
 - [Skin and hair](skin-and-hair.md) (8 November): `SKIN` and `HAIR` material
   flags in the shade pass (wrapped red-shifted diffuse, light through thin
   parts from the sun shadow map, two-lobe skin specular; strand highlights

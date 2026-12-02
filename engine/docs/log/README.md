@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Forest flight frame times: sun levels kept across range and ladder changes, shadow scale swings, slots that cast nothing](2026-12-02-forest-flight-frame-times.md)
 - [Port Meridian pedestrian impacts and witnesses](2026-11-28-wta-road-witnesses.md)
 - [Port Meridian street cars and rally model reuse](2026-11-28-wta-car-fleet.md)
 - [Grounded car handling: measured tyre, surfaces, ABS](2026-11-27-grounded-car-handling.md)

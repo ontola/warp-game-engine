@@ -732,26 +732,38 @@ fn fast_splat_ratio()->f32 {let r=bitcast<f32>(atomicLoad(&counters[STATE_BASE+8
 fn fast_limits()->vec4<u32> {
  var cap=limits();cap.y=u32(min(f32(cap.y)*fast_splat_ratio(),4e9));return cap;
 }
-// 0: reserved. 1: a cap refused it. 2: only the shadow slot allowance did,
-// which is the camera's priority and no reason to coarsen the shadow cut.
+// 0: reserved. 1: a cap refused it. 2: the shadow slot allowance did, which
+// is the camera's priority and no reason to coarsen the shadow cut.
 fn fast_reserve(delta:vec4<u32>,shadow:bool)->u32 {
- let cap=fast_limits();var ok=true;var taken=vec4<u32>(0u);var refusal=1u;
+ // The shadow slot allowance comes first, and a task it refuses books
+ // nothing. A reservation adds before it tests, so a refused task holds its
+ // whole request until it returns it. With the camera using the pool the
+ // allowance is zero and ~31k shadow tasks a round are refused by it; each
+ // held ~450 shadow splats for that moment, together up to the shadow splat
+ // cap with the frame ending at 86% of it. Tasks that met the cap then
+ // counted as refused by it, and fast_adapt coarsened every shadow by 6%
+ // about every eighth frame in flight: ~6,700 tree shadow mips changed per
+ // swing and the sun clipmap redrew over a thousand tiles (Mancave, 2 December).
+ var own=false;
+ if shadow && delta.x!=0u {
+  let allowance=fast_shadow_slots();
+  if atomicLoad(&counters[STATE_BASE+81])>=allowance {return 2u;}
+  let before=atomicAdd(&counters[STATE_BASE+81],delta.x);
+  if before>allowance || delta.x>allowance-before {atomicSub(&counters[STATE_BASE+81],delta.x);return 2u;}
+  own=true;
+ }
+ let cap=fast_limits();var ok=true;var taken=vec4<u32>(0u);
  for(var k=0u;k<4u;k++) {
   if delta[k]==0u {continue;}
   let word=select(k,69u,k==3u);
   let before=atomicAdd(&counters[STATE_BASE+word],delta[k]);taken[k]=delta[k];
   if before>cap[k] || delta[k]>cap[k]-before {ok=false;break;}
  }
- var own=false;
- if ok && shadow && delta.x!=0u {
-  let before=atomicAdd(&counters[STATE_BASE+81],delta.x);own=true;
-  if before>fast_shadow_slots() || delta.x>fast_shadow_slots()-before {ok=false;refusal=2u;}
- }
  if !ok {
   for(var k=0u;k<4u;k++) {if taken[k]!=0u {atomicSub(&counters[STATE_BASE+select(k,69u,k==3u)],taken[k]);}}
   if own {atomicSub(&counters[STATE_BASE+81],delta.x);}
  }
- return select(refusal,0u,ok);
+ return select(1u,0u,ok);
 }
 fn fast_refund(amount:vec4<u32>,shadow:bool) {
  for(var k=0u;k<4u;k++) {if amount[k]!=0u {atomicSub(&counters[STATE_BASE+select(k,69u,k==3u)],amount[k]);}}

@@ -5,7 +5,7 @@
 struct Source {rows:array<vec4<f32>,3>,sphere:vec4<f32>,tail:vec4<u32>};
 struct Volume {inverse:array<vec4<f32>,3>,low:vec4<f32>,high:vec4<f32>,identity:vec4<u32>};
 // control: force, size, shift x, shift y (i32); live.x: tracked this frame,
-// live.y: keep (0), reset (1), or move deferred damage by whole tiles (2).
+// live.y: keep (0), reset (1), or move deferred damage with the depth (2).
 struct Map {vp:mat4x4<f32>,control:vec4<u32>,live:vec4<u32>};
 const MAX_MAPS:u32=33u;
 // control.x: map count, control.y: any map forced.
@@ -48,9 +48,14 @@ fn reset(@builtin(workgroup_id) group:vec3<u32>, @builtin(local_invocation_index
     if any(low<vec2<i32>(0)) || any(high>=vec2<i32>(i32(map.control.y))) {
      bits|=1u<<k;
     } else if map.live.y==2u {
-     let old=vec2<u32>(low/tile_size);
-     let source_word=old_mask[old.y*2u+old.x/32u];
-     bits|=((source_word>>(old.x%32u))&1u)<<k;
+     // The new tile's texels came from up to 2x2 old tiles (one when the
+     // move is a whole number of tiles): damaged when any of them was.
+     let a=vec2<u32>(low/tile_size);let b=vec2<u32>(high/tile_size);
+     var hit=0u;
+     for(var y=a.y;y<=b.y;y++){for(var x=a.x;x<=b.x;x++) {
+      hit|=(old_mask[y*2u+x/32u]>>(x%32u))&1u;
+     }}
+     bits|=hit<<k;
     }
    }
   }
@@ -84,7 +89,20 @@ fn mark_bounds(low:vec3<f32>,high:vec3<f32>) {
   if state.maps[m].live.x!=0u && state.maps[m].control.x==0u {mark(m,low,high);}
  }
 }
-fn mark_snapshot(s:Snapshot,voxel:bool) {
+// `slot`: a GPU forest branch slot, whose shadow choice (words[6].x) says
+// what it casts, by the rules the sun passes read it with: its voxels only
+// as a sun caster (choice 1, sun mode 2: voxel_forest.wgsl
+// volume_sun_splats_impl), its source only while not hidden from shadows
+// (bit 11: cull.wgsl). A slot the camera alone uses, and a free slot, cast
+// nothing. The camera holds nearly every slot: the ~400 it reassigns each
+// frame in flight marked their tiles in all eight clipmap levels, and the
+// outer levels redrew 300 to 650 tiles each time their turn came.
+fn mark_snapshot(s:Snapshot,voxel:bool,slot:bool) {
+ if slot {
+  let choice=s.words[6].x;
+  if voxel {if (choice&3u)!=1u || ((choice>>8u)&3u)!=2u {return;}}
+  else if (choice&2048u)!=0u {return;}
+ }
  if voxel {
   let lo=bitcast<vec4<f32>>(s.words[3]);let hi=bitcast<vec4<f32>>(s.words[4]);
   if (lo.w==0. || lo.w==2.) && s.words[5].z!=0u {mark_bounds(lo.xyz,hi.xyz);}
@@ -106,22 +124,24 @@ override REPORT_CHANGED_CASTERS:bool=false;
 fn terrain_patch(s:Snapshot)->bool {let flags=s.words[4].w;return (flags&128u)!=0u && ((flags>>24u)&7u)==1u;}
 @compute @workgroup_size(64) fn track(@builtin(global_invocation_id) id:vec3<u32>) {
  let i=id.x;if i>=state.counts.x+state.counts.y {return;}
- let voxel=i>=state.counts.x;var now:Snapshot;
+ let voxel=i>=state.counts.x;var now:Snapshot;var slot=false;
  if voxel {
   let index=i-state.counts.x;let v=volumes[index];
   for(var k=0u;k<3u;k++){now.words[k]=bitcast<vec4<u32>>(v.inverse[k]);}
   now.words[3]=bitcast<vec4<u32>>(v.low);now.words[4]=bitcast<vec4<u32>>(v.high);now.words[5]=v.identity;
-  if index<state.counts.z {now.words[6].x=choices[index+state.counts.z];}
+  slot=index<state.counts.z;
+  if slot {now.words[6].x=choices[index+state.counts.z];}
  }else {
   let s=sources[i];for(var k=0u;k<3u;k++){now.words[k]=bitcast<vec4<u32>>(s.rows[k]);}
   now.words[3]=bitcast<vec4<u32>>(s.sphere);now.words[4]=s.tail;
-  if i>=state.counts.w && i-state.counts.w<state.counts.z {now.words[6].x=choices[i-state.counts.w+state.counts.z];}
+  slot=i>=state.counts.w && i-state.counts.w<state.counts.z;
+  if slot {now.words[6].x=choices[i-state.counts.w+state.counts.z];}
  }
  let old=history[i];var changed=false;var first=8u;
  for(var k=0u;k<8u;k++){let differs=any(old.words[k]!=now.words[k]);if REPORT_CHANGED_CASTERS && differs && first==8u {first=k;}changed=changed || differs;}
  let retessellated=!TERRAIN_LOD_DAMAGE && !voxel && terrain_patch(now) && terrain_patch(old);
  if changed && !retessellated {
-  mark_snapshot(old,voxel);mark_snapshot(now,voxel);
+  mark_snapshot(old,voxel,slot);mark_snapshot(now,voxel,slot);
   // Diagnostics (KERN_SUN_DAMAGE_REPORT): changed casters by kind and by
   // the first differing snapshot row, after the masks.
   if REPORT_CHANGED_CASTERS {atomicAdd(&damage[MAX_MAPS*128u+select(0u,8u,voxel)+first],1u);}

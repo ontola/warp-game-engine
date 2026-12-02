@@ -163,7 +163,8 @@ const CLIPMAP_BASE_MAX: usize = 4;
 /// only texels far smaller than a pixel there, and the coarse end would stop
 /// short of the visible forest. Level 0 keeps a half extent of at least half
 /// the height. Keeps `prev` within a band so hovering does not flip it (a
-/// change redraws every level).
+/// change redraws the one level new to the ladder; the others keep their
+/// depth under a new index).
 fn clipmap_base(above: f32, prev: Option<usize>) -> usize {
     let target = |h: f32| ((h.max(1.0) / (2.0 * NEAR_SHADOW_EXTENT)).log2().ceil().max(0.0) as usize).min(CLIPMAP_BASE_MAX);
     match prev {
@@ -1373,6 +1374,10 @@ pub struct Renderer {
     clipmap_log:std::sync::Mutex<Vec<SunLevelLog>>,
     /// First clipmap level per view (clipmap_base), kept between frames.
     clipmap_bases:std::sync::Mutex<Vec<usize>>,
+    /// Half extents of the levels each view's retained clipmap depth was
+    /// drawn with (empty while the clipmap is off): a level whose extent
+    /// survives a change of the first level keeps its depth under a new index.
+    clipmap_extents:std::sync::Mutex<Vec<[f32;NEAR_LEVELS_MAX]>>,
     /// Coarse cached source maps must not shift steep leaf casters by metres.
     raster_far_sun_depth: Option<wgpu::RenderPipeline>,
     /// Clustered shadow tiles with their reflective shadow maps.
@@ -3306,7 +3311,7 @@ impl Renderer {
             close_caster_changes: (shade_features.skin_hair && !crate::switches::SUN_CLOSE.off()
                 && !(sun_clipmap_requested() && shadow_damage.is_some() && static_sun.is_none()))
                 .then(||std::sync::Mutex::new(CloseCasterChanges {previous:scene.instances.clone(),changed:Vec::new()})),
-            raster_cached_sun,sun_clipmap:sun_clipmap_requested() && shadow_damage.is_some() && static_sun.is_none(),clipmap_policy:std::sync::Mutex::new(None),clipmap_log:Default::default(),clipmap_bases:std::sync::Mutex::new(Vec::new()),shadow_damage:std::sync::Mutex::new(shadow_damage),legacy_shadow_wind,
+            raster_cached_sun,sun_clipmap:sun_clipmap_requested() && shadow_damage.is_some() && static_sun.is_none(),clipmap_policy:std::sync::Mutex::new(None),clipmap_log:Default::default(),clipmap_bases:std::sync::Mutex::new(Vec::new()),clipmap_extents:std::sync::Mutex::new(Vec::new()),shadow_damage:std::sync::Mutex::new(shadow_damage),legacy_shadow_wind,
             raster_far_sun_depth,
             raster_rsm,
             probes: crate::reflection_probes::Probes::new(gpu), probe_view: std::sync::OnceLock::new(),
@@ -5867,7 +5872,8 @@ impl Renderer {
                         size: wgpu::Extent3d { width: NEAR_SHADOW_SIZE, height: NEAR_SHADOW_SIZE, depth_or_array_layers: self.near_levels() as u32 },
                         mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
                         format: wgpu::TextureFormat::Depth32Float,
-                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
+                        // COPY_DST: a retained level moves to another layer when the clipmap's first level changes.
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
                         view_formats: &[] });
                 let layers = (0..self.near_levels()).map(|k| tex.create_view(&wgpu::TextureViewDescriptor { label: Some("sun clipmap level"),
                     dimension: Some(wgpu::TextureViewDimension::D2), base_array_layer: k as u32, array_layer_count: Some(1), ..Default::default() })).collect();
@@ -5912,6 +5918,33 @@ impl Renderer {
             }
             *drawn_policy=near_cached.then_some(policy);
             for &vi in &new_near_views {for k in 0..NEAR_LEVELS_MAX {damage.invalidate_slot(clipmap_slot(vi,k));}}
+            // The clipmap's first level changed (the camera climbed or came
+            // down): every level whose extent is still in the ladder keeps
+            // its retained depth and pending damage under its new index, so
+            // only the level that is new to the ladder redraws.
+            {
+                let levels=self.near_levels();
+                let mut drawn_extents=self.clipmap_extents.lock().unwrap();
+                let extents:Vec<[f32;NEAR_LEVELS_MAX]>=if near_cached {(0..views.len()).map(|vi|std::array::from_fn(|k|clipmap_extent(k,clipmap_bases[vi],clipmap_close))).collect()} else {Vec::new()};
+                for (vi,now) in extents.iter().enumerate() {
+                    let Some(old)=drawn_extents.get(vi).filter(|old|*old!=now && !new_near_views.contains(&vi)) else {continue;};
+                    let sources:Vec<Option<usize>>=now[..levels].iter().map(|e|old[..levels].iter().position(|o|o==e)).collect();
+                    damage.renumber_slots(gpu,&mut enc,clipmap_slot(vi,0),&sources)?;
+                    // Extents grow with the index in both ladders, so a move
+                    // to a lower layer never overwrites a layer still to move
+                    // when taken in ascending order, and the reverse.
+                    let mut moves:Vec<(usize,usize)>=sources.iter().enumerate().filter_map(|(k,j)|j.filter(|&j|j!=k).map(|j|(j,k))).collect();
+                    if moves.first().is_some_and(|&(j,k)|j<k) {moves.reverse();}
+                    let tex=&near_shadows[vi].tex;
+                    for (j,k) in moves {
+                        enc.copy_texture_to_texture(
+                            wgpu::TexelCopyTextureInfo {texture:tex,mip_level:0,origin:wgpu::Origin3d {x:0,y:0,z:j as u32},aspect:wgpu::TextureAspect::All},
+                            wgpu::TexelCopyTextureInfo {texture:tex,mip_level:0,origin:wgpu::Origin3d {x:0,y:0,z:k as u32},aspect:wgpu::TextureAspect::All},
+                            wgpu::Extent3d {width:NEAR_SHADOW_SIZE,height:NEAR_SHADOW_SIZE,depth_or_array_layers:1});
+                    }
+                }
+                *drawn_extents=extents;
+            }
             let time=self.query.as_ref().filter(|_|gpu.features.contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)).map(|(q,_,_)|(q,timestamp_pair(&mut ts)));
             if let Some((q,i))=time {names.push("shadow tile damage and clear");enc.write_timestamp(q,i);}
             let mut maps=Vec::new();

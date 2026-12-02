@@ -135,20 +135,27 @@ outermost reaches past the drawn trees. Every level is cached like the shared ma
 damaged tiles in every level (one pass for all maps, `shadow_damage::MAX_MAPS`
 slots), projections scroll, and only damaged tiles redraw. Level 0 redraws
 every frame; outer levels keep collecting damage between their staggered
-redraws and redraw at once when they move. On a compatible whole-tile
-translation, accumulated damage moves with the cached depth. Only exposed
-strips and dirty tiles need fresh shadows. An incompatible projection or an
-unaligned move with pending damage requires the full level. The optional
-map-texel dither also forces a full redraw on movement with pending damage.
+redraws and redraw at once when they move. On a translation by whole texels,
+accumulated damage moves with the cached depth (a new tile is damaged when
+any old tile under it was). Only exposed strips and dirty tiles need fresh
+shadows. A new depth range along the same light axis remaps the cached depth
+(orthographic depth is linear) and leaves a deferred level deferred. When
+the first level changes, every level whose extent is still in the ladder
+keeps its depth and pending damage under its new index, and only the level
+new to the ladder redraws. A changed sun direction, a fractional-texel move
+or another extent requires the full level. The optional map-texel dither
+also forces a full redraw on movement with pending damage.
 Outer level centres snap to whole tiles
-(32 texels: 3 m at level 1, 96 m at level 6), so that happens rarely. The
+(32 texels: 3 m at level 1, 96 m at level 6). The
 outermost level stands in for the shared map in shading (binding 5,
 `shadow_view_proj`); past the outermost level the coarse transmittance applies as past the
 far map. Levels span the scene's whole sun depth, so shading reads only the
-covering level (no extra shared-map tap up the sun ray). While the camera is
-still, the GPU forest still reassigns thousands of voxel slots per frame,
-which marks about half of every map's tiles (the shared map's too); that work,
-not the maps, sets the cost. `KERN_SUN_DAMAGE_REPORT=1` prints the counts.
+covering level (no extra shared-map tap up the sun ray). A GPU forest branch
+slot marks tiles only for what it casts: its voxels as a sun caster of the
+shadow cut, its source while not hidden from shadows. The slots the camera
+alone uses, and free slots, mark nothing, however often they are reassigned.
+`KERN_SUN_DAMAGE_REPORT=1` prints the dirty tiles per level and the changed
+casters ([measurements](log/2026-12-02-forest-flight-frame-times.md)).
 
 The optional static/dynamic split (`KERN_STATIC_SUN_CACHE=1`) includes both
 GPU-published source branches and voxel casters. Reserved branch slots stay

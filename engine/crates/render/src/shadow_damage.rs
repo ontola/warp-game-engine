@@ -8,9 +8,16 @@ pub(crate) fn mask_layout(gpu:&Gpu)->wgpu::BindGroupLayout {
     gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {label:Some("shadow tile raster mask"),entries:&[wgpu::BindGroupLayoutEntry {binding:0,visibility:wgpu::ShaderStages::VERTEX|wgpu::ShaderStages::FRAGMENT|wgpu::ShaderStages::COMPUTE,count:None,ty:wgpu::BindingType::Buffer {ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:None}}]})
 }
 pub(crate) const MASK_BYTES:u64=512;
-/// An exact texel permutation only: changed basis, scale or Z must redraw.
-fn scroll_offset(old:[u32;16],new:[u32;16],size:u32)->Option<[i32;2]> {
-    if size==0 || (0..16).any(|i|i!=12 && i!=13 && old[i]!=new[i]) {return None;}
+/// How retained depth follows a changed projection: a whole-texel XY
+/// translation, and `depth` = [scale, offset] when only the depth range moved
+/// (new z = scale * old z + offset; an orthographic map's depth is linear).
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub(crate) struct Reuse {pub shift:[i32;2],pub depth:Option<[f32;2]>}
+/// An exact texel permutation, with at most a new depth range along the same
+/// light axis: a changed basis or XY scale must redraw.
+fn reuse(old:[u32;16],new:[u32;16],size:u32)->Option<Reuse> {
+    const Z:[usize;4]=[2,6,10,14];
+    if size==0 || (0..16).any(|i|i!=12 && i!=13 && !Z.contains(&i) && old[i]!=new[i]) {return None;}
     let mut shift=[0;2];
     for axis in 0..2 {
         let delta=(f64::from(f32::from_bits(new[12+axis]))-f64::from(f32::from_bits(old[12+axis])))
@@ -18,7 +25,18 @@ fn scroll_offset(old:[u32;16],new:[u32;16],size:u32)->Option<[i32;2]> {
         if !delta.is_finite() || delta!=delta.round() || delta.abs()>=f64::from(size) {return None;}
         shift[axis]=delta as i32;
     }
-    Some(shift)
+    if Z.iter().all(|&i|old[i]==new[i]) {return Some(Reuse {shift,depth:None});}
+    // z = r.p + t for both: the rows must be parallel (same light axis).
+    let f=|bits:[u32;16],i:usize|f64::from(f32::from_bits(bits[i]));
+    let axis=*Z[..3].iter().max_by(|&&a,&&b|f(old,a).abs().total_cmp(&f(old,b).abs())).unwrap();
+    let scale=f(new,axis)/f(old,axis);
+    if !scale.is_finite() || scale<=0.0 {return None;}
+    // Four f32 roundings of the row: any real change of axis is far larger.
+    let tolerance=8.0*f64::from(f32::EPSILON)*f(new,axis).abs();
+    if Z[..3].iter().any(|&i|(f(new,i)-scale*f(old,i)).abs()>tolerance) {return None;}
+    let offset=f(new,14)-scale*f(old,14);
+    if !offset.is_finite() {return None;}
+    Some(Reuse {shift,depth:Some([scale as f32,offset as f32])})
 }
 /// Cached sun maps sharing one caster history: the shared map (slot 0) and
 /// up to eight clipmap levels for each of four views.
@@ -65,6 +83,8 @@ pub(crate) struct Damage {
     scroll_layout:wgpu::BindGroupLayout,
     /// Per map size: the scratch copy of the layer being scrolled.
     scroll_scratch:Vec<(u32,wgpu::Texture,wgpu::TextureView)>,
+    /// The masks of the slots being renumbered (renumber_slots).
+    slot_scratch:Option<wgpu::Buffer>,
     slots:Vec<Slot>,
     counts:[u32;4],
     /// KERN_SUN_DAMAGE_REPORT=1: last frame's masks, printed as dirty tile
@@ -133,7 +153,7 @@ impl Damage {
                 multisample:Default::default(),fragment:Some(wgpu::FragmentState {module:&scroll_module,entry_point:Some("fs"),compilation_options:Default::default(),targets:&[]}),multiview_mask:None,cache:gpu.pipeline_cache(),
             });
             let scroll_pending_tiles=!crate::switches::SUN_DITHER_TEXEL.on();
-            Self {scroll,scroll_pending_tiles,scroll_layout,scroll_scratch:Vec::new(),scroll_uniform,clear,mask,uniform,bind,reset:pipeline("reset"),track:pipeline("track"),slots,counts,report_enabled,report:None,last_force:Vec::new()}
+            Self {scroll,scroll_pending_tiles,scroll_layout,scroll_scratch:Vec::new(),slot_scratch:None,scroll_uniform,clear,mask,uniform,bind,reset:pipeline("reset"),track:pipeline("track"),slots,counts,report_enabled,report:None,last_force:Vec::new()}
         })
     }
     /// Run after source/voxel materialization. `epoch` covers asset/material,
@@ -175,15 +195,19 @@ impl Damage {
             if size<64 || size%64!=0 || !vp.is_finite() || vp.determinant().abs()<1e-20 {return Err("invalid shadow damage projection".into());}
             requested[map.slot]=true;
             let key=(vp.to_cols_array().map(f32::to_bits),epoch,size);
-            let offset=self.slots[map.slot].key.and_then(|old|if old.1==epoch && old.2==size {scroll_offset(old.0,key.0,size)}else{None});
-            let offset=offset.filter(|s|*s==[0,0] || map.depth.is_some());
-            let draw=!map.defer || offset!=Some([0,0]);
-            // A pending mask can move with the depth when each old tile maps
-            // exactly onto a new tile. Otherwise keep the full redraw fallback.
+            let kept=self.slots[map.slot].key.and_then(|old|if old.1==epoch && old.2==size {reuse(old.0,key.0,size)}else{None});
+            let still=|r:&Reuse|r.shift==[0,0] && r.depth.is_none();
+            let kept=kept.filter(|r|still(r) || map.depth.is_some());
+            // A deferred level whose depth range alone moved stays deferred:
+            // its remapped depth is as valid as before.
+            let draw=!map.defer || kept.is_none_or(|r|r.shift!=[0,0]);
+            // A pending mask moves with the depth: a new tile is damaged when
+            // any old tile under it was. The texel-anchored dither is the
+            // exception (its holes change when scrolled).
             let pending=self.slots[map.slot].pending;
-            let offset=offset.filter(|shift| !pending || *shift==[0,0] ||
-                (self.scroll_pending_tiles && shift.iter().all(|v| v.unsigned_abs() % (size/64) == 0)));
-            let force=offset.is_none();let shift=offset.unwrap_or([0,0]);
+            let kept=kept.filter(|r| !pending || r.shift==[0,0] || self.scroll_pending_tiles);
+            let force=kept.is_none();let shift=kept.map_or([0,0],|r|r.shift);
+            let remap=kept.and_then(|r|r.depth);
             any_force|=force;
             drawn.push(draw);self.last_force.push((force,shift));
             // The raster passes consume this frame's mask after tracking.
@@ -193,8 +217,9 @@ impl Damage {
             let control=[u32::from(force),size,shift[0]as u32,shift[1]as u32];
             let at=32+map.slot*96;
             write(at,&vp.to_cols_array().map(f32::to_bits));write(at+64,&control);write(at+80,&[1,mask_update,0,0]);
-            gpu.queue.write_buffer(&self.scroll_uniform,map.slot as u64*SCROLL_STRIDE,bytemuck::cast_slice(&control));
-            if shift!=[0,0] {scrolls.push((map.slot,map.depth.unwrap(),size));}
+            let [scale,offset]=remap.unwrap_or([1.0,0.0]);
+            gpu.queue.write_buffer(&self.scroll_uniform,map.slot as u64*SCROLL_STRIDE,bytemuck::cast_slice(&[control[0],control[1],control[2],control[3],scale.to_bits(),offset.to_bits(),0,0]));
+            if shift!=[0,0] || remap.is_some() {scrolls.push((map.slot,map.depth.unwrap(),size));}
             self.slots[map.slot].key=Some(key);
         }
         for (slot,done) in requested.iter().enumerate() {if !done {self.slots[slot].key=None;self.slots[slot].pending=false;}}
@@ -223,7 +248,7 @@ impl Damage {
             };
             let (_,texture,view)=&self.scroll_scratch[scratch];
             let bind=gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {label:Some("shadow scroll"),layout:&self.scroll_layout,entries:&[
-                wgpu::BindGroupEntry {binding:0,resource:wgpu::BindingResource::Buffer(wgpu::BufferBinding {buffer:&self.scroll_uniform,offset:slot as u64*SCROLL_STRIDE,size:std::num::NonZeroU64::new(16)})},
+                wgpu::BindGroupEntry {binding:0,resource:wgpu::BindingResource::Buffer(wgpu::BufferBinding {buffer:&self.scroll_uniform,offset:slot as u64*SCROLL_STRIDE,size:std::num::NonZeroU64::new(32)})},
                 wgpu::BindGroupEntry {binding:1,resource:wgpu::BindingResource::TextureView(view)},
             ]});
             enc.copy_texture_to_texture(wgpu::TexelCopyTextureInfo {texture:depth,mip_level:0,origin:wgpu::Origin3d {x:0,y:0,z:layer},aspect:wgpu::TextureAspect::All},
@@ -249,6 +274,29 @@ impl Damage {
     #[cfg(test)]
     pub fn invalidate(&mut self){for slot in &mut self.slots {slot.key=None;slot.pending=false;}}
     pub fn invalidate_slot(&mut self,slot:usize){if let Some(s)=self.slots.get_mut(slot) {s.key=None;s.pending=false;}}
+    /// Renumber retained maps before encode_maps: slot `first + k` takes
+    /// over what slot `first + sources[k]` held (its projection key and its
+    /// pending damage), or starts empty for None. The caller moves the depth
+    /// layers the same way. A clipmap whose first level changes keeps every
+    /// level whose extent survives under a new index.
+    pub fn renumber_slots(&mut self,gpu:&Gpu,enc:&mut wgpu::CommandEncoder,first:usize,sources:&[Option<usize>])->Result<(),String> {
+        let count=sources.len();
+        if first+count>MAX_MAPS || sources.iter().flatten().any(|&j|j>=count) {return Err("invalid shadow damage slot renumbering".into());}
+        let old:Vec<_>=self.slots[first..first+count].iter().map(|s|(s.key,s.pending)).collect();
+        let scratch=self.slot_scratch.get_or_insert_with(||gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("shadow damage slot scratch"),size:MASK_BYTES*MAX_MAPS as u64,usage:wgpu::BufferUsages::COPY_SRC|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false}));
+        enc.copy_buffer_to_buffer(&self.mask,first as u64*MASK_BYTES,scratch,0,count as u64*MASK_BYTES);
+        for (k,source) in sources.iter().enumerate() {
+            let slot=&mut self.slots[first+k];
+            match *source {
+                Some(j)=>{
+                    (slot.key,slot.pending)=old[j];
+                    if j!=k {enc.copy_buffer_to_buffer(scratch,j as u64*MASK_BYTES,&self.mask,(first+k) as u64*MASK_BYTES,MASK_BYTES);}
+                }
+                None=>{slot.key=None;slot.pending=false;}
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)] mod tests {
@@ -270,6 +318,8 @@ impl Damage {
         let mut volume=crate::foliage_volume_data::GpuTree::zeroed();volume.bounds_min=[0.45,-0.04,0.45,0.];volume.bounds_max=[0.55,0.04,0.55,0.];volume.meta[2]=1;
         let sources=upload(bytemuck::bytes_of(&source));let volumes=upload(bytemuck::bytes_of(&volume));let choices=upload(&[0;8]);
         let mut damage=Damage::new(&gpu,&sources,&volumes,&choices,[1,1,1,0]).unwrap();
+        // foliage_materialize's shadow choice of a slot that casts its voxels: choice 1, no camera level, sun mode 2.
+        const SUN_VOXEL_CASTER:u32=765;
         let read=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("damage read"),size:MASK_BYTES,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
         let depth=gpu.device.create_texture(&wgpu::TextureDescriptor {label:Some("damage depth oracle"),size:wgpu::Extent3d {width:64,height:64,depth_or_array_layers:1},mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format:wgpu::TextureFormat::Depth32Float,usage:wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::COPY_SRC,view_formats:&[]});
         let depth_view=depth.create_view(&Default::default());
@@ -291,8 +341,19 @@ impl Damage {
         assert!(run(Mat4::IDENTITY,1).iter().all(|&w|w==0));
         gpu.queue.write_buffer(&choices,0,bytemuck::bytes_of(&1u32));
         assert!(run(Mat4::IDENTITY,1).iter().all(|&w|w==0),"camera choice must not damage shadow tiles");
-        gpu.queue.write_buffer(&choices,4,bytemuck::bytes_of(&1u32));
+        gpu.queue.write_buffer(&choices,4,bytemuck::bytes_of(&SUN_VOXEL_CASTER));
         let mask=run(Mat4::IDENTITY,1);assert!(dirty(&mask,16,32)&&dirty(&mask,48,32),"shadow choice uses actual one-slot stride");
+        assert!(run(Mat4::IDENTITY,1).iter().all(|&w|w==0));
+        // A slot the shadow cut leaves (voxels not a sun caster, source hidden from shadows: bit 11)
+        // uncovers its tiles once; after that its moves cast nothing.
+        gpu.queue.write_buffer(&choices,4,bytemuck::bytes_of(&(3u32|2048)));
+        let mask=run(Mat4::IDENTITY,1);assert!(dirty(&mask,16,32)&&dirty(&mask,48,32),"leaving the shadow cut redraws the slot's tiles");
+        for x in [-0.25,0.25,-0.5] {
+            source.sphere[0]=x;gpu.queue.write_buffer(&sources,0,bytemuck::bytes_of(&source));
+            assert!(run(Mat4::IDENTITY,1).iter().all(|&w|w==0),"a camera-only slot is no sun caster");
+        }
+        gpu.queue.write_buffer(&choices,4,bytemuck::bytes_of(&SUN_VOXEL_CASTER));
+        let mask=run(Mat4::IDENTITY,1);assert!(dirty(&mask,16,32)&&dirty(&mask,48,32),"joining the shadow cut draws them");
         assert!(run(Mat4::IDENTITY,1).iter().all(|&w|w==0));
         source.sphere[0]=0.;gpu.queue.write_buffer(&sources,0,bytemuck::bytes_of(&source));
         let mask=run(Mat4::IDENTITY,1);assert!(dirty(&mask,16,32)&&dirty(&mask,32,32));assert!(!dirty(&mask,48,32));
@@ -506,29 +567,72 @@ impl Damage {
             }}
             assert_eq!(run(moved,false),(true,vec![0;128]),"the scroll consumed the mask");
         }
-        run(Mat4::IDENTITY,false);
-        for offset in [glam::Vec3::new(1./64.,0.,0.),glam::Vec3::new(0.,0.,0.01)] {
-            assert!(!run(Mat4::IDENTITY,true).0);
-            let (drawn,mask)=run(Mat4::from_translation(offset),true);
-            assert!(drawn && mask.iter().all(|&word|word==u32::MAX),"unaligned or changed depth projection redraws every tile");
+        // Whole texels that are not whole tiles: a new tile is damaged when
+        // any old tile under it was, or when part of it is newly exposed.
+        for (tx,ty) in [(1,0),(0,-1),(3,5),(-7,2),(-127,1)] {
+            source.sphere[0]=-0.5;gpu.queue.write_buffer(&sources,0,bytemuck::bytes_of(&source));
             run(Mat4::IDENTITY,false);
+            source.sphere[0]=0.;gpu.queue.write_buffer(&sources,0,bytemuck::bytes_of(&source));
+            assert!(!run(Mat4::IDENTITY,true).0);
+            let (_,pending)=run(Mat4::IDENTITY,true);
+            assert!(dirty(&pending,16,32)&&dirty(&pending,32,32));
+            let moved=Mat4::from_translation(glam::Vec3::new(tx as f32/64.,-ty as f32/64.,0.));
+            let (drawn,mask)=run(moved,true);
+            assert!(drawn);
+            for y in 0..64i32 {for x in 0..64i32 {
+                let (lx,ly)=(2*x-tx,2*y-ty);
+                let exposed=lx<0 || ly<0 || lx+1>=128 || ly+1>=128;
+                let expected=exposed || (ly.div_euclid(2)..=(ly+1).div_euclid(2)).any(|oy|(lx.div_euclid(2)..=(lx+1).div_euclid(2)).any(|ox|dirty(&pending,ox as u32,oy as u32)));
+                assert_eq!(dirty(&mask,x as u32,y as u32),expected,"texel shift {tx},{ty} tile {x},{y}");
+            }}
+            assert_eq!(run(moved,false),(true,vec![0;128]),"the scroll consumed the mask");
         }
+        run(Mat4::IDENTITY,false);
+        // A half-texel move is no permutation of texels: every tile redraws.
+        assert!(!run(Mat4::IDENTITY,true).0);
+        let (drawn,mask)=run(Mat4::from_translation(glam::Vec3::new(1./128.,0.,0.)),true);
+        assert!(drawn && mask.iter().all(|&word|word==u32::MAX),"a fractional texel move redraws every tile");
+        run(Mat4::IDENTITY,false);
+        // A new depth range alone remaps the retained depth: the level stays
+        // deferred and keeps collecting damage.
+        source.sphere[0]=-0.5;gpu.queue.write_buffer(&sources,0,bytemuck::bytes_of(&source));
+        let (_,before)=run(Mat4::IDENTITY,true);
+        assert!(dirty(&before,16,32));
+        let (drawn,mask)=run(Mat4::from_translation(glam::Vec3::new(0.,0.,0.01)),true);
+        assert!(!drawn,"a depth range change keeps a deferred level deferred");
+        assert_eq!(mask,before,"and its pending damage");
     }
     #[test]
-    fn scroll_requires_exact_xy_and_unchanged_depth() {
+    fn reuse_requires_exact_xy_and_the_same_light_axis() {
         let bits=|m:Mat4|m.to_cols_array().map(f32::to_bits);
         let old=bits(Mat4::IDENTITY);
-        assert_eq!(scroll_offset(old,old,4096),Some([0,0]));
-        assert_eq!(scroll_offset(old,bits(Mat4::from_translation(glam::Vec3::new(2./4096.,-4./4096.,0.))),4096),Some([1,2]));
-        for delta in [glam::Vec3::new(1./4096.,0.,0.),glam::Vec3::new(0.,0.,0.01),glam::Vec3::new(2.,0.,0.)] {
-            assert_eq!(scroll_offset(old,bits(Mat4::from_translation(delta)),4096),None);
+        let scroll=|shift|Some(Reuse {shift,depth:None});
+        assert_eq!(reuse(old,old,4096),scroll([0,0]));
+        assert_eq!(reuse(old,bits(Mat4::from_translation(glam::Vec3::new(2./4096.,-4./4096.,0.))),4096),scroll([1,2]));
+        for delta in [glam::Vec3::new(1./4096.,0.,0.),glam::Vec3::new(2.,0.,0.)] {
+            assert_eq!(reuse(old,bits(Mat4::from_translation(delta)),4096),None);
         }
-        assert_eq!(scroll_offset(old,bits(Mat4::from_rotation_y(0.01)),4096),None);
+        assert_eq!(reuse(old,bits(Mat4::from_rotation_y(0.01)),4096),None);
+        assert_eq!(reuse(old,bits(Mat4::from_translation(glam::Vec3::new(0.,0.,0.25))),4096),Some(Reuse {shift:[0,0],depth:Some([1.,0.25])}));
         let sun=glam::Vec3::new(0.3,0.7,0.2).normalize();
         let a=crate::stability::stable_shadow_depth(glam::Vec3::ZERO,sun,192.,4096,[-512.,512.]);
+        // Another depth range around the same receivers: the retained depth
+        // of any caster maps onto its depth under the new projection.
+        for range in [[-528.,512.],[-512.,640.],[-1024.,2048.],[-496.,496.]] {
+            let b=crate::stability::stable_shadow_depth(glam::Vec3::X*8.,sun,192.,4096,range);
+            let r=reuse(bits(a),bits(b),4096).expect("a new depth range reuses the depth");
+            let [scale,offset]=r.depth.expect("depth remap");
+            for p in [glam::Vec3::new(10.,300.,-40.),glam::Vec3::new(-150.,-20.,90.),glam::Vec3::new(0.,480.,0.)] {
+                let (za,zb)=(a.project_point3(p).z,b.project_point3(p).z);
+                assert!((za*scale+offset-zb).abs()<2e-6,"range {range:?}: {za} -> {} against {zb}",za*scale+offset);
+            }
+        }
+        // The sun moved: no remap.
+        let turned=crate::stability::stable_shadow_depth(glam::Vec3::ZERO,glam::Vec3::new(0.31,0.7,0.2).normalize(),192.,4096,[-512.,512.]);
+        assert_eq!(reuse(bits(a),bits(turned),4096),None);
         for x in [0.1,1.,8.,30.] {
             let b=crate::stability::stable_shadow_depth(glam::Vec3::X*x,sun,192.,4096,[-512.,512.]);
-            assert!(scroll_offset(bits(a),bits(b),4096).is_some(),"canonical moving projection");
+            assert!(reuse(bits(a),bits(b),4096).is_some(),"canonical moving projection");
         }
     }
     #[test]
