@@ -342,6 +342,17 @@ impl Damage {
         gpu.queue.write_buffer(&choices,4,bytemuck::bytes_of(&1u32));
         let mask=run(Mat4::IDENTITY,1);assert!(dirty(&mask,16,32)&&dirty(&mask,48,32),"shadow choice uses actual one-slot stride");
         assert!(run(Mat4::IDENTITY,1).iter().all(|&w|w==0));
+        // A slot the shadow cut leaves (hidden from sun passes: bit 11)
+        // uncovers its tiles once; after that its moves cast nothing.
+        gpu.queue.write_buffer(&choices,4,bytemuck::bytes_of(&(3u32|2048)));
+        let mask=run(Mat4::IDENTITY,1);assert!(dirty(&mask,16,32)&&dirty(&mask,48,32),"leaving the shadow cut redraws the slot's tiles");
+        for x in [-0.25,0.25,-0.5] {
+            source.sphere[0]=x;gpu.queue.write_buffer(&sources,0,bytemuck::bytes_of(&source));
+            assert!(run(Mat4::IDENTITY,1).iter().all(|&w|w==0),"a camera-only slot is no sun caster");
+        }
+        gpu.queue.write_buffer(&choices,4,bytemuck::bytes_of(&1u32));
+        let mask=run(Mat4::IDENTITY,1);assert!(dirty(&mask,16,32)&&dirty(&mask,48,32),"joining the shadow cut draws them");
+        assert!(run(Mat4::IDENTITY,1).iter().all(|&w|w==0));
         source.sphere[0]=0.;gpu.queue.write_buffer(&sources,0,bytemuck::bytes_of(&source));
         let mask=run(Mat4::IDENTITY,1);assert!(dirty(&mask,16,32)&&dirty(&mask,32,32));assert!(!dirty(&mask,48,32));
         volume.bounds_min[3]=1.;gpu.queue.write_buffer(&volumes,0,bytemuck::bytes_of(&volume));

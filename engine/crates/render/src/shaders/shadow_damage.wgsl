@@ -90,6 +90,13 @@ fn mark_bounds(low:vec3<f32>,high:vec3<f32>) {
  }
 }
 fn mark_snapshot(s:Snapshot,voxel:bool) {
+ // A GPU forest branch slot the shadow cut does not use is hidden from every
+ // sun pass (foliage_materialize: bit 11 of its shadow choice, the word
+ // cull.wgsl and the sun splats read), so it casts nothing there. The camera
+ // holds nearly every slot: their wind poses and reassignments (~400 slots a
+ // frame in flight) marked tiles in all eight clipmap levels, and the outer
+ // levels redrew 300 to 650 tiles each time their turn came.
+ if (s.words[6].x&2048u)!=0u {return;}
  if voxel {
   let lo=bitcast<vec4<f32>>(s.words[3]);let hi=bitcast<vec4<f32>>(s.words[4]);
   if (lo.w==0. || lo.w==2.) && s.words[5].z!=0u {mark_bounds(lo.xyz,hi.xyz);}
