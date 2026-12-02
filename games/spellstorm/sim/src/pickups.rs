@@ -122,6 +122,9 @@ impl World {
             power: 1.0,
             hot: false,
         };
+        if team != crate::world::WIZARDS {
+            self.sound(at, "enemy_shot", Some(el));
+        }
         self.spawn_fx(b);
         self.count("bullets");
     }
@@ -274,6 +277,8 @@ impl World {
                     let heal = GLOBE_HEAL * self.mods(w).heal;
                     self.am(w).healed(heal);
                     self.wiz_mut(w).used |= crate::wizard::used::DRINK;
+                    let at = self.pos(w);
+                    self.sound(at, "drink", None);
                     self.count("globes");
                     g.drinker = Some(w);
                     *self.ecs.get::<&mut Globe>(id).unwrap() = g;
@@ -324,6 +329,7 @@ impl World {
                     self.wiz_mut(w).add_mana(s.mana * souls);
                     let at = self.pos(w) + Vec3::Y * 1.2;
                     self.burst(at, SOUL_COLOR, 6, 2.0, 0.12, None);
+                    self.sound(at, "soul", None);
                     self.count("souls");
                     self.despawn(id);
                     return;

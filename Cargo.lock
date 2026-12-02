@@ -5862,6 +5862,7 @@ version = "0.1.0"
 dependencies = [
  "app",
  "assets",
+ "audio",
  "body",
  "flate2",
  "glam 0.31.1",

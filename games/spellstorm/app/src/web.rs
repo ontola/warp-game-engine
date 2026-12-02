@@ -49,6 +49,7 @@ mod page {
         let t1 = web_time::Instant::now();
         let kits = crate::kits::Kits::load(None)?;
         let mut game = crate::play::Spellstorm::with_party(kits, players.max(1), 0, seed, None);
+        game.start_sound();
         app::web::log(&format!("spellstorm: kits loaded in {:.0} ms", t1.elapsed().as_secs_f32() * 1000.0));
         app::web::progress(Some(0.78), "Spellstorm: building the arena");
         app::web::yield_to_browser().await;

@@ -751,6 +751,7 @@ impl World {
             self.burst(at + Vec3::Y * (0.1 * i as f32), fx::el_c(e), 14, 3.0, 0.16, Some(e));
         }
         self.ev(Ev::Puff { at, c: fx::rgb(0.8, 0.78, 0.74), size: 0.8 });
+        self.sound(at, "shake", None);
         self.ev(Ev::Shaken { id: id.to_bits().get(), at, els: gone });
         w.ammo = w.full_ammo();
         self.count("shakes");
@@ -783,6 +784,7 @@ impl World {
         let at = staff_tip(self.pos(id), w) + dir * 0.1;
         let c = bs.primary.map(fx::el_c).unwrap_or(fx::WHITE);
         let plain = w.queue.is_empty();
+        self.sound(at, "bolt", bs.primary);
         self.fire_bolt(Bolt::new(id, bs, dir, at, Vec::new(), 1.0, true));
         if plain {
             World::muzzle_plain(w, c);
@@ -842,6 +844,8 @@ impl World {
             self.fire_bolt(bolt);
         }
         World::muzzle(w, s.primary.map(fx::el_c).unwrap_or(fx::WHITE));
+        let at = staff_tip(self.pos(id), w);
+        self.sound(at, "bolt", s.primary);
         self.count("shots");
         w.spend_enchant(spend);
     }
@@ -855,6 +859,8 @@ impl World {
         w.swing_t = SWING_COOLDOWN;
         w.used |= used::SWING;
         w.swing_cd = SWING_COOLDOWN + crate::knobs::swing_recover() * w.mods().swing;
+        let at = self.pos(id);
+        self.sound(at, "swing", None);
         self.count("swings");
         let touch = w.bolt_spell();
         let enchanted = w.enchant_time > 0.0 && w.enchant.is_some();
@@ -944,6 +950,7 @@ impl World {
                 continue;
             }
             self.deflect(bid, id, w.aim_dir);
+            self.sound(bp, "deflect", None);
             w.add_mana(b::MANA_PER_DEFLECT);
             self.count("deflects");
             w.deflected = true;
@@ -1070,6 +1077,8 @@ impl World {
             w.ammo = w.full_ammo();
         }
         w.rolled = true;
+        let at = self.pos(id);
+        self.sound(at, "roll", None);
         self.count("rolls");
     }
 
@@ -1087,6 +1096,8 @@ impl World {
         w.mana -= price;
         w.used |= used::LOAD;
         w.used_el |= 1 << e.idx();
+        let at = self.pos(id);
+        self.sound(at, "load", Some(e));
         let front = w.queue.slots.first().copied();
         let what = w.queue.add(e);
         // A new or changed front element starts with a full charge.
@@ -1124,6 +1135,7 @@ impl World {
             c: fx::rgb(0.3, 0.4, 0.75),
             size: 0.35,
         });
+        self.sound(at, "no_mana", None);
         self.count("no_mana");
     }
 
@@ -1190,6 +1202,13 @@ impl World {
         w.cast_anim = 0.3;
         self.on_cast(&s);
         let pos = self.pos(id);
+        let key = match form {
+            Form::Nova => "cast_nova",
+            Form::Plant => "cast_plant",
+            Form::Enchant => "cast_enchant",
+            Form::Cast => "cast",
+        };
+        self.sound(pos, key, s.primary);
         let mods = self.mods(id);
         // Wind-up spells ask the Luau hooks when they are let go.
         let s = if crate::spells::winds_up(s.shape) {

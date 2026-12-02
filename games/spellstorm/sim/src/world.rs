@@ -420,6 +420,11 @@ impl World {
         self.events.push(Ev::Shake(amount));
     }
 
+    /// A sound for the app (Ev::Sound); the sim itself never hears it.
+    pub fn sound(&mut self, at: Vec3, key: &'static str, el: Option<El>) {
+        self.ev(Ev::Sound { at, key, el });
+    }
+
     pub fn count(&mut self, what: &'static str) {
         *self.stats.entry(what).or_insert(0) += 1;
     }

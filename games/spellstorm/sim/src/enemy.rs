@@ -644,6 +644,17 @@ impl World {
         } else {
             c.attack
         };
+        let key = match attack {
+            Attack::Melee => "monster_melee",
+            Attack::Slam if c.boss => "boss_slam",
+            Attack::Slam => "slam",
+            Attack::Dash => "monster_dash",
+            Attack::Lob => "lob",
+            _ => "",
+        };
+        if !key.is_empty() {
+            self.sound(pos, key, Some(el));
+        }
         match attack {
             Attack::Dash => {
                 // Off it goes, straight through where the target stood.
@@ -949,6 +960,7 @@ impl World {
             }
             e.boss_wind = wind;
             e.boss_wind_time = wind;
+            self.sound(at, "boss_wind", Some(el));
             self.later_shot(id, e, wind, Pending::Boss { pattern, el, dmg });
         }
         if e.summon_t <= 0.0 {

@@ -8,6 +8,9 @@
 //!
 //! The sim is games/spellstorm/sim (hecs, the Godot game's rules); the look
 //! comes from the Godot game's own models and materials (assets/kits).
+//!   spellstorm audio [--scenario calm,fight,boss] [--out-dir DIR] [--mix mix.json] [--seconds 20] [--check] [--sounds]
+//!                   (the mix lab: docs/audio-mix-judge.md)
+//!
 //! SPELLSTORM_EVENTS=1 makes a shot count the sim's events.
 use spellstorm_app::{kits, live, party, play};
 
@@ -36,6 +39,7 @@ fn run() -> Result<(), String> {
             let party = party::Party::connect();
             let mut game = play::Spellstorm::with_party(kits::Kits::load(None)?, humans, numf("--bots", 0.0) as usize, seed, party);
             game.live = live::start(&args, live::game_dir().as_deref())?.map(Box::new);
+            if !flag("--mute") { game.start_sound(); }
             let cfg = app::Config { title: "Spellstorm".into(), size: [1920, 1080], tick_hz: 60.0, fullscreen: !flag("--windowed"), keyboard: true, pointer: false, frames: numf("--frames", 0.0) as u64, max_render_height: None, target_fps: None };
             app::run(cfg, &mut game)
         }
@@ -246,6 +250,36 @@ fn run() -> Result<(), String> {
                 rgba = shot.frame(&mut game)?;
             }
             image::save_buffer(&out, &rgba, w, h, image::ColorType::Rgba8).map_err(|e| e.to_string())
+        }
+        "audio" => {
+            // The mix lab (mixlab.rs, docs/audio-mix-judge.md): bots play
+            // each scenario with no screen; its sound, stems, spectrograms
+            // and metrics.json go to DIR/<scenario>/.
+            let dir = std::path::PathBuf::from(arg("--out-dir").unwrap_or_else(|| "target/spellstorm-mix".into()));
+            let mix = match arg("--mix") {
+                Some(p) => spellstorm_app::sound::MixCfg::parse(&std::fs::read_to_string(&p).map_err(|e| format!("{p}: {e}"))?)?,
+                None => spellstorm_app::sound::MixCfg::shipped(),
+            };
+            // --sounds: each sound alone at fader 0 (what mix.json adds to).
+            if flag("--sounds") {
+                let levels = spellstorm_app::mixlab::sound_levels()?;
+                for (n, l, p, s) in &levels { println!("{n:14} {l:6.1} LUFS (loudest 400 ms)  peak {p:6.1} dBFS  {s:.2} s"); }
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                let j: serde_json::Value = levels.iter().map(|(n, l, p, s)| (n.clone(), serde_json::json!({ "momentary_max_lufs": l, "peak_db": p, "seconds": s }))).collect::<serde_json::Map<_, _>>().into();
+                std::fs::write(dir.join("sounds.json"), serde_json::to_string_pretty(&j).unwrap_or_default()).map_err(|e| e.to_string())?;
+                return Ok(());
+            }
+            let seconds = numf("--seconds", 20.0);
+            let list: Vec<String> = arg("--scenario").map(|s| s.split(',').map(String::from).collect()).unwrap_or_else(|| spellstorm_app::mixlab::SCENARIOS.iter().map(|s| s.to_string()).collect());
+            let mut bad = Vec::new();
+            for s in &list {
+                let t = std::time::Instant::now();
+                let m = spellstorm_app::mixlab::write(s, &mix, seconds, &dir)?;
+                eprintln!("{s}: master {} LUFS, peak {} dB, {:.1}s -> {}", m["master"]["lufs"], m["master"]["peak_db"], t.elapsed().as_secs_f32(), dir.join(s).display());
+                bad.extend(spellstorm_app::mixlab::check(&m));
+            }
+            for b in &bad { eprintln!("out of bounds: {b}"); }
+            if bad.is_empty() || !flag("--check") { Ok(()) } else { Err(format!("{} mix bounds broken", bad.len())) }
         }
         _ => Err("usage: spellstorm play [--players N] [--bots N] [--live [PORT]] | shot --out frame.png [--seed 7] [--bots 3] [--ticks 240]".into()),
     }

@@ -10,6 +10,8 @@ pub mod live;
 pub mod look;
 pub mod marks;
 pub mod menu;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod mixlab;
 pub mod net;
 pub mod party;
 pub mod play;
@@ -17,5 +19,6 @@ pub mod ragdoll;
 pub mod rig;
 pub mod shrines;
 pub mod skins;
+pub mod sound;
 pub mod view;
 pub mod web;

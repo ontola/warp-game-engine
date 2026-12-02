@@ -266,4 +266,11 @@ pub enum Ev {
         key: String,
         name: String,
     },
+    /// Something to hear that no other event carries: a bolt fired, a
+    /// swing, a deflect, an element loaded, a blood drunk (app sound.rs).
+    Sound {
+        at: Vec3,
+        key: &'static str,
+        el: Option<El>,
+    },
 }

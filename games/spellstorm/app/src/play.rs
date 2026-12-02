@@ -46,6 +46,8 @@ pub struct Spellstorm {
     pub scan_t: u64,
     /// Playing online with other couches (net.rs, rollback).
     pub online: Option<Box<crate::net::Online>>,
+    /// The speakers (sound.rs); None in shots and headless runs.
+    pub sound: Option<crate::sound::Speakers>,
 }
 
 /// The shell's buttons as pad.gd's.
@@ -105,6 +107,14 @@ impl Spellstorm {
         Self::with_party(kits, humans, bots, seed, None)
     }
 
+    /// Sound through the device's speakers (a game someone plays; not shots).
+    pub fn start_sound(&mut self) {
+        match crate::sound::Sounds::speakers() {
+            Ok(s) => self.sound = Some(s),
+            Err(e) => eprintln!("sound: {e} (playing silent)"),
+        }
+    }
+
     /// Under a party the host seats everyone (`prepare`); until then the
     /// bots play hidden.
     pub fn with_party(kits: Kits, humans: usize, bots: usize, seed: u64, party: Option<Party>) -> Spellstorm {
@@ -132,7 +142,7 @@ impl Spellstorm {
         // Straight into the first level, no title screen (Joep); Start
         // opens the menu.
         let _ = humans;
-        Spellstorm { world, view: View::new(kits), hud, menu, humans, drive: (0..humans).collect(), party, party_seats: vec![], quit: false, built: false, prebuilt: false, renderer_ahead: None, ready_after_build: false, interp: Default::default(), tuning, shader, live: None, scan_t: 0, online: None }
+        Spellstorm { world, view: View::new(kits), hud, menu, humans, drive: (0..humans).collect(), party, party_seats: vec![], quit: false, built: false, prebuilt: false, renderer_ahead: None, ready_after_build: false, interp: Default::default(), tuning, shader, live: None, scan_t: 0, online: None, sound: None }
     }
 
     /// The party's seats (main.gd _on_prepared): a wizard for each, couch
@@ -274,6 +284,7 @@ impl Spellstorm {
         if on.advance(&mut self.world, &pads) {
             self.view.fx.absorb(&self.world);
             self.hud.absorb(&self.world);
+            if let Some(s) = &mut self.sound { s.sounds.hear(&self.world); }
             self.hud.update(spellstorm::world::DT as f32);
         }
         if let Some(line) = on.check(&mut self.world) {
@@ -326,6 +337,7 @@ impl Spellstorm {
         }
         self.view.fx.absorb(&self.world);
         self.hud.absorb(&self.world);
+        if let Some(s) = &mut self.sound { s.sounds.hear(&self.world); }
         if !self.world.paused {
             self.hud.update(spellstorm::world::DT as f32);
         }

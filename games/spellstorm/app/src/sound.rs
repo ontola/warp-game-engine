@@ -1,0 +1,467 @@
+//! Spellstorm's sound: procedural Luau patches (`games/spellstorm/sounds/*.luau`)
+//! started from the sim's events, through one synth mixer per bus (player,
+//! spells, enemies, world, ui, ambience) and a small master desk: bus gains,
+//! ambience ducking, a compressor and a limiter. Every level is in
+//! `sounds/mix.json`, which the AI mix judge (tools/mix_judge.py,
+//! docs/audio-mix-judge.md) tunes from offline renders (crate::mixlab).
+//!
+//! Sounds come only from events and never touch the sim's random numbers, so
+//! rollback and replays stay exact. A tick that is simulated again after a
+//! rollback is not heard again (only the events after `advance` are).
+use audio::synth::{self, CompiledPatch, Layout, Master, Mixer, Place, Play, SoundSender};
+use glam::Vec3;
+use serde::Deserialize;
+use spellstorm::fx::{Death, Ev};
+use spellstorm::{El, World};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+
+/// The buses, in desk order (stems are written in this order too).
+pub const BUSES: [&str; 6] = ["player", "spells", "enemies", "world", "ui", "ambience"];
+const AMBIENCE: usize = 5;
+
+/// The patch files, built in (the browser has no files to read).
+pub const PATCHES: [(&str, &str); 5] = [
+    ("player.luau", include_str!("../../sounds/player.luau")),
+    ("spells.luau", include_str!("../../sounds/spells.luau")),
+    ("enemies.luau", include_str!("../../sounds/enemies.luau")),
+    ("world.luau", include_str!("../../sounds/world.luau")),
+    ("ui.luau", include_str!("../../sounds/ui.luau")),
+];
+
+/// The shipped mix.
+pub const MIX_JSON: &str = include_str!("../../sounds/mix.json");
+
+/// mix.json: what you hear, by bus and by sound.
+#[derive(Deserialize, Clone, Debug)]
+pub struct MixCfg {
+    pub master: MasterCfg,
+    /// dB per bus.
+    pub buses: BTreeMap<String, f32>,
+    pub sounds: BTreeMap<String, SoundCfg>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct MasterCfg {
+    /// Gain before the compressor (dB).
+    pub db: f32,
+    /// Compressor threshold (dBFS), ratio, attack and release (s).
+    pub threshold: f32,
+    pub ratio: f32,
+    pub attack: f32,
+    pub release: f32,
+    /// Limiter ceiling (dBFS).
+    pub ceiling: f32,
+    /// The ambience bus dips by up to this (dB) while the other buses play
+    /// above `duck_threshold` (dBFS peak).
+    pub duck_db: f32,
+    pub duck_threshold: f32,
+    /// Room reverb on the placed buses: decay (s), damping, return level.
+    pub room: [f32; 3],
+}
+
+impl Default for MasterCfg {
+    fn default() -> Self {
+        MasterCfg { db: 0.0, threshold: -12.0, ratio: 2.5, attack: 0.005, release: 0.25, ceiling: -1.0, duck_db: 6.0, duck_threshold: -24.0, room: [1.6, 0.5, 0.5] }
+    }
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct SoundCfg {
+    pub bus: String,
+    pub db: f32,
+    /// Random pitch spread (0.05: ±5 %).
+    pub jitter: f32,
+    /// Seconds before the same sound starts again; events in between are
+    /// dropped (a ring of twelve bullets is one sound, a little louder).
+    pub cooldown: f32,
+    /// Room reverb send (0..1).
+    pub reverb: f32,
+    /// Fixed playback rate (1 as written).
+    pub pitch: f32,
+}
+
+impl Default for SoundCfg {
+    fn default() -> Self { SoundCfg { bus: "world".into(), db: 0.0, jitter: 0.0, cooldown: 0.0, reverb: 0.0, pitch: 1.0 } }
+}
+
+impl MixCfg {
+    pub fn parse(json: &str) -> Result<MixCfg, String> { serde_json::from_str(json).map_err(|e| format!("mix.json: {e}")) }
+    /// The shipped mix, or the file in `SPELLSTORM_MIX` (native).
+    pub fn shipped() -> MixCfg {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Ok(p) = std::env::var("SPELLSTORM_MIX") {
+            match std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|s| MixCfg::parse(&s)) {
+                Ok(m) => return m,
+                Err(e) => eprintln!("sound: {p}: {e} (using the shipped mix)"),
+            }
+        }
+        MixCfg::parse(MIX_JSON).expect("the shipped mix.json parses")
+    }
+    fn bus_db(&self, k: usize) -> f32 { self.buses.get(BUSES[k]).copied().unwrap_or(0.0) }
+}
+
+/// Every patch, compiled (from the built-in files, or `SPELLSTORM_SOUNDS`
+/// natively while tuning).
+pub fn patches() -> Result<HashMap<String, Arc<CompiledPatch>>, String> {
+    let mut out = HashMap::new();
+    for (name, src) in PATCHES {
+        #[cfg(not(target_arch = "wasm32"))]
+        let src: String = std::env::var("SPELLSTORM_SOUNDS").ok().and_then(|d| std::fs::read_to_string(std::path::Path::new(&d).join(name)).ok()).unwrap_or_else(|| src.to_string());
+        for p in synth::lua::load(name, &src)? {
+            let c = p.compile()?;
+            out.insert(c.name.clone(), Arc::new(c));
+        }
+    }
+    Ok(out)
+}
+
+/// Element timbre for the patches: tone (Hz), bright, grit, wet, airy.
+pub fn timbre(el: Option<El>) -> [f32; 5] {
+    match el {
+        None => [700.0, 0.5, 0.1, 0.0, 0.3],
+        Some(El::Fire) => [220.0, 0.6, 0.7, 0.0, 0.5],
+        Some(El::Frost) => [1400.0, 0.9, 0.1, 0.2, 0.3],
+        Some(El::Water) => [420.0, 0.3, 0.0, 1.0, 0.2],
+        Some(El::Lightning) => [1800.0, 1.0, 0.9, 0.0, 0.1],
+        Some(El::Earth) => [110.0, 0.2, 0.5, 0.0, 0.0],
+        Some(El::Air) => [600.0, 0.7, 0.0, 0.0, 1.0],
+        Some(El::Poison) => [300.0, 0.4, 0.3, 0.7, 0.1],
+        Some(El::Void) => [90.0, 0.15, 0.2, 0.0, 0.3],
+        Some(El::Steam) => [500.0, 0.6, 0.1, 0.6, 0.8],
+        Some(El::Ice) => [1600.0, 0.95, 0.2, 0.1, 0.2],
+        Some(El::Mud) => [150.0, 0.2, 0.4, 0.8, 0.0],
+        Some(El::Magma) => [130.0, 0.4, 0.9, 0.2, 0.2],
+        Some(El::Storm) => [1200.0, 0.9, 0.8, 0.3, 0.7],
+    }
+}
+
+/// The ambience patch's params for a biome.
+fn ambience(biome: &str) -> [(&'static str, f32); 6] {
+    let [wind, drip, rumble, fire, chill, choir] = match biome {
+        "chapel" => [0.4, 0.0, 0.2, 0.0, 0.0, 0.6],
+        "catacombs" => [0.1, 0.3, 0.5, 0.0, 0.0, 0.4],
+        "isles" => [0.8, 0.2, 0.1, 0.0, 0.0, 0.0],
+        "caves" => [0.1, 1.0, 0.5, 0.0, 0.0, 0.0],
+        "keep" => [0.6, 0.0, 0.2, 0.0, 1.0, 0.0],
+        "pit" => [0.2, 0.0, 0.8, 1.0, 0.0, 0.0],
+        _ => [0.3, 0.0, 0.3, 0.0, 0.0, 0.0],
+    };
+    [("wind", wind), ("drip", drip), ("rumble", rumble), ("fire", fire), ("chill", chill), ("choir", choir)]
+}
+
+fn f32s(n: usize) -> Arc<Vec<AtomicU32>> { Arc::new((0..n).map(|_| AtomicU32::new(0f32.to_bits())).collect()) }
+fn get(a: &AtomicU32) -> f32 { f32::from_bits(a.load(Ordering::Relaxed)) }
+fn put(a: &AtomicU32, v: f32) { a.store(v.to_bits(), Ordering::Relaxed) }
+fn lin(db: f32) -> f32 { 10f32.powf(db / 20.0) }
+
+/// What the offline render records beside the output.
+#[derive(Default)]
+pub struct Taps {
+    /// Each bus after its gain (interleaved, the desk's channels).
+    pub stems: Vec<Vec<f32>>,
+    /// The highest peak before the limiter (linear).
+    pub pre_peak: f32,
+    /// Frames the limiter pulled down by more than 1 dB.
+    pub limited: usize,
+    /// The most gain the compressor took (dB).
+    pub comp_max: f32,
+    /// The most the ambience ducked (dB).
+    pub duck_max: f32,
+}
+
+/// The master desk: bus mixers, bus gains, ducking, compressor, limiter.
+/// Live it is the speaker's source; offline it also records stems.
+pub struct Desk {
+    buses: Vec<Mixer>,
+    /// Bus gains (dB) then the master's [db, threshold, ratio, attack,
+    /// release, ceiling, duck_db, duck_threshold], set from the game thread.
+    knobs: Arc<Vec<AtomicU32>>,
+    buf: Vec<f32>,
+    env: f32,
+    duck_env: f32,
+    limiter: f32,
+    sr: f32,
+    pub taps: Option<Taps>,
+}
+
+const KNOBS: usize = BUSES.len() + 8;
+
+impl Desk {
+    pub fn active(&self, bus: usize) -> usize { self.buses[bus].active() }
+}
+
+impl audio::Source for Desk {
+    fn render(&mut self, out: &mut [f32], channels: usize) {
+        let ch = channels.max(1);
+        out.fill(0.0);
+        self.buf.resize(out.len(), 0.0);
+        let k = |i: usize| get(&self.knobs[i]);
+        let m = BUSES.len();
+        let (pre, thr, ratio, attack, release, ceiling, duck_db, duck_thr) = (lin(k(m)), k(m + 1), k(m + 2).max(1.0), k(m + 3), k(m + 4), lin(k(m + 5)), k(m + 6), k(m + 7));
+        // Everything but the ambience first: its level drives the duck.
+        for b in 0..m {
+            if b == AMBIENCE { continue; }
+            self.buses[b].render(&mut self.buf, ch);
+            let g = lin(k(b));
+            for (o, v) in out.iter_mut().zip(&self.buf) { *o += v * g; }
+            if let Some(t) = &mut self.taps { t.stems[b].extend(self.buf.iter().map(|v| v * g)); }
+        }
+        let peak = out.iter().fold(0.0f32, |a, v| a.max(v.abs()));
+        let over = (20.0 * peak.max(1e-9).log10() - duck_thr).clamp(0.0, 12.0) / 12.0;
+        let block = (out.len() / ch) as f32 / self.sr;
+        // Dips in 50 ms, comes back over 600 ms.
+        let target = over * duck_db;
+        let tau = if target > self.duck_env { 0.05 } else { 0.6 };
+        self.duck_env += (target - self.duck_env) * (1.0 - (-block / tau).exp());
+        self.buses[AMBIENCE].render(&mut self.buf, ch);
+        let g = lin(k(AMBIENCE) - self.duck_env);
+        for (o, v) in out.iter_mut().zip(&self.buf) { *o += v * g; }
+        if let Some(t) = &mut self.taps {
+            t.stems[AMBIENCE].extend(self.buf.iter().map(|v| v * g));
+            t.duck_max = t.duck_max.max(self.duck_env);
+        }
+        // Master: gain, a peak compressor, a peak limiter.
+        let att = (-1.0 / (attack.max(1e-4) * self.sr)).exp();
+        let rel = (-1.0 / (release.max(1e-3) * self.sr)).exp();
+        let lim_rel = (-1.0 / (0.05 * self.sr)).exp();
+        for f in out.chunks_mut(ch) {
+            // A broken patch is silenced, never passed on to the speakers.
+            for v in f.iter_mut() { *v = if v.is_finite() { *v * pre } else { 0.0 }; }
+            let p = f.iter().fold(0.0f32, |a, v| a.max(v.abs()));
+            self.env = if p > self.env { p + (self.env - p) * att } else { p + (self.env - p) * rel };
+            let lvl = 20.0 * self.env.max(1e-9).log10();
+            let gr = if lvl > thr { (lvl - thr) * (1.0 - 1.0 / ratio) } else { 0.0 };
+            let g = lin(-gr);
+            let p = p * g;
+            let released = 1.0 + (self.limiter - 1.0) * lim_rel;
+            self.limiter = if p > 0.0 { released.min(ceiling / p) } else { released };
+            for v in f.iter_mut() { *v *= g * self.limiter; }
+            if let Some(t) = &mut self.taps {
+                t.pre_peak = t.pre_peak.max(p);
+                t.comp_max = t.comp_max.max(gr);
+                if self.limiter < 0.891 { t.limited += 1; }
+            }
+        }
+    }
+}
+
+/// Build the desk and its senders for `layout` at `sr`.
+fn desk(layout: Layout, sr: f32, mix: &MixCfg) -> (Desk, Vec<SoundSender>, Arc<Vec<AtomicU32>>) {
+    let knobs = f32s(KNOBS);
+    let mut buses = Vec::new();
+    let mut txs = Vec::new();
+    for b in 0..BUSES.len() {
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let (tx, mut m) = synth::mixer(layout.clone(), if b == AMBIENCE { 4 } else { 48 }, sr);
+        // Finished voices are freed off the audio thread (natively).
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(trash) = m.take_trash() { std::thread::Builder::new().name("sfx-trash".into()).spawn(move || for g in trash { drop(g) }).ok(); }
+        // The desk does the limiting; each bus passes through.
+        tx.master(Master { compressors: Vec::new(), ceiling: 24.0 });
+        buses.push(m);
+        txs.push(tx);
+    }
+    let d = Desk { buses, knobs: knobs.clone(), buf: Vec::new(), env: 0.0, duck_env: 0.0, limiter: 1.0, sr, taps: None };
+    let s = (d, txs, knobs);
+    set_knobs(&s.2, &s.1, mix);
+    s
+}
+
+fn set_knobs(knobs: &[AtomicU32], txs: &[SoundSender], mix: &MixCfg) {
+    let m = BUSES.len();
+    for b in 0..m { put(&knobs[b], mix.bus_db(b)); }
+    let c = &mix.master;
+    for (i, v) in [c.db, c.threshold, c.ratio, c.attack, c.release, c.ceiling, c.duck_db, c.duck_threshold].into_iter().enumerate() { put(&knobs[m + i], v); }
+    for (b, tx) in txs.iter().enumerate() {
+        if BUSES[b] == "ui" || b == AMBIENCE { tx.room(0.5, 0.5, 0.0); } else { tx.room(c.room[0], c.room[1], c.room[2]); }
+    }
+}
+
+/// One started sound, for the metrics.
+#[derive(Clone, Debug)]
+pub struct Start { pub t: f64, pub key: String, pub bus: usize, pub db: f32 }
+
+/// The game side: events in, voices out.
+pub struct Sounds {
+    txs: Vec<SoundSender>,
+    knobs: Arc<Vec<AtomicU32>>,
+    patches: HashMap<String, Arc<CompiledPatch>>,
+    pub mix: MixCfg,
+    last: HashMap<String, f64>,
+    hp: Vec<f64>,
+    amb_t: f64,
+    biome: &'static str,
+    rng: u32,
+    warned: std::collections::HashSet<String>,
+    /// Offline: every start, and every event the cooldowns dropped.
+    pub log: Option<(Vec<Start>, BTreeMap<String, u32>)>,
+}
+
+/// The live speakers: keep the speaker alive as long as the sounds.
+pub struct Speakers { pub sounds: Sounds, _speaker: app::sound::Speaker }
+
+impl Sounds {
+    fn with(txs: Vec<SoundSender>, knobs: Arc<Vec<AtomicU32>>, mix: MixCfg) -> Result<Sounds, String> {
+        Ok(Sounds { txs, knobs, patches: patches()?, mix, last: HashMap::new(), hp: Vec::new(), amb_t: -1.0, biome: "", rng: 0x9e37_79b9, warned: Default::default(), log: None })
+    }
+
+    /// Sound through the device's speakers (natively and in a browser).
+    pub fn speakers() -> Result<Speakers, String> {
+        let mix = MixCfg::shipped();
+        let mut made = None;
+        let speaker = app::sound::open(|rate, channels| {
+            let (d, txs, knobs) = desk(Layout::for_channels(channels), rate, &mix);
+            made = Some((txs, knobs));
+            let d: Box<dyn audio::Source> = Box::new(d);
+            // In a browser the game can wait paused behind the room: silent.
+            #[cfg(target_arch = "wasm32")]
+            let d: Box<dyn audio::Source> = Box::new(Hushable(d));
+            d
+        })?;
+        let (txs, knobs) = made.ok_or("no sound device")?;
+        Ok(Speakers { sounds: Sounds::with(txs, knobs, mix)?, _speaker: speaker })
+    }
+
+    /// The same offline, stereo at 48 kHz, recording stems and starts.
+    pub fn offline(mix: MixCfg) -> Result<(Sounds, Desk), String> {
+        let (mut d, txs, knobs) = desk(Layout::stereo(), audio::SAMPLE_RATE, &mix);
+        d.taps = Some(Taps { stems: vec![Vec::new(); BUSES.len()], ..Default::default() });
+        let mut s = Sounds::with(txs, knobs, mix)?;
+        s.log = Some((Vec::new(), BTreeMap::new()));
+        Ok((s, d))
+    }
+
+    /// Take a new mix (live tuning, the judge loop).
+    pub fn set_mix(&mut self, mix: MixCfg) {
+        set_knobs(&self.knobs, &self.txs, &mix);
+        self.mix = mix;
+    }
+
+    fn rand(&mut self) -> f32 {
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 17;
+        self.rng ^= self.rng << 5;
+        (self.rng >> 8) as f32 / (1u32 << 24) as f32
+    }
+
+    /// Hear this tick's events.
+    pub fn hear(&mut self, w: &World) {
+        if w.paused { return; }
+        // The party's middle: what the shared camera looks at.
+        let alive: Vec<Vec3> = w.wizards.iter().filter(|&&id| w.alive(id)).map(|&id| w.pos(id)).collect();
+        let centre = if alive.is_empty() { w.wizards.first().map(|&id| w.pos(id)).unwrap_or(Vec3::ZERO) } else { alive.iter().sum::<Vec3>() / alive.len() as f32 };
+        // Same key in one tick: one voice, a little louder, at the nearest.
+        let mut want: Vec<(&'static str, Option<Vec3>, Option<El>, Vec<(&'static str, f32)>, u32)> = Vec::new();
+        let mut add = |key: &'static str, at: Option<Vec3>, el: Option<El>, extra: Vec<(&'static str, f32)>| {
+            if let Some(x) = want.iter_mut().find(|x| x.0 == key) {
+                x.4 += 1;
+                let d = |p: Option<Vec3>| p.map_or(0.0, |p| p.distance(centre));
+                if d(at) < d(x.1) { x.1 = at; x.2 = el; x.3 = extra; }
+            } else {
+                want.push((key, at, el, extra, 1));
+            }
+        };
+        for e in &w.events {
+            match e {
+                Ev::Sound { at, key, el } => add(key, Some(*at), *el, vec![]),
+                Ev::Impact { at, el, size } => add("impact", Some(*at), *el, vec![("size", size.clamp(0.5, 2.0))]),
+                Ev::Boom { at, r, .. } => add("boom", Some(*at), Some(El::Fire), vec![("size", (r / 3.0).clamp(0.6, 1.8))]),
+                Ev::Nova { at, el, .. } => add("nova", Some(*at), *el, vec![]),
+                Ev::Thunder { at, .. } => add("thunder", Some(*at), Some(El::Lightning), vec![]),
+                Ev::Zap { a, .. } => add("zap", Some(*a), Some(El::Lightning), vec![]),
+                Ev::Chain { pts, .. } => add("zap", pts.first().copied(), Some(El::Lightning), vec![]),
+                Ev::Land { at, r, el, .. } => add("land", Some(*at), *el, vec![("size", (r / 2.5).clamp(0.6, 1.8))]),
+                Ev::Splat { at, el, .. } => add("splat", Some(*at), Some(*el), vec![]),
+                Ev::Spikes { at, el, .. } => add("spikes", Some(*at), Some(*el), vec![]),
+                Ev::Summon { at } => add("summon", Some(*at), None, vec![]),
+                Ev::PropBroke { prop, .. } => add("prop_break", w.level.props.get(*prop).map(|p| p.pos), None, vec![]),
+                Ev::PropChip { prop } => add("prop_chip", w.level.props.get(*prop).map(|p| p.pos), None, vec![]),
+                Ev::WizardDown { seat, .. } => add("wizard_down", w.wizards.get(*seat).map(|&id| w.pos(id)), None, vec![]),
+                Ev::WizardUp { seat } => add("revive", w.wizards.get(*seat).map(|&id| w.pos(id)), None, vec![]),
+                Ev::MonsterDied { id, kind, how } => {
+                    let found = w.corpses.iter().chain(&w.enemies).find(|e| e.to_bits().get() == *id).map(|&e| w.pos(e));
+                    let size = spellstorm::enemy::kinds().iter().find(|k| k.key == *kind).map_or(1.0, |k| if k.boss { 2.5 } else { k.size.clamp(0.6, 2.0) });
+                    let how = match how { Death::Freeze => 1.0, Death::Gore => 2.0, Death::Burn => 3.0, Death::Shock => 4.0, Death::Void => 5.0, _ => 0.0 };
+                    add("monster_die", found, None, vec![("size", size), ("how", how)]);
+                }
+                Ev::Banner { .. } => add("banner", None, None, vec![]),
+                Ev::Grimoire { .. } => add("tome", None, None, vec![]),
+                Ev::Toast { .. } => add("toast", None, None, vec![]),
+                Ev::Level { .. } => {
+                    add("level_start", None, None, vec![]);
+                    self.amb_t = -1.0;
+                }
+                Ev::YouDied => add("you_died", None, None, vec![]),
+                Ev::RunOver { won: true } => add("victory", None, None, vec![]),
+                _ => {}
+            }
+        }
+        // A wizard losing health (any cause) is hurt.
+        self.hp.resize(w.wizards.len(), 0.0);
+        for (s, &id) in w.wizards.iter().enumerate() {
+            let hp = w.actor(id).map_or(0.0, |a| a.hp);
+            if hp < self.hp[s] - 0.5 && w.alive(id) { add("hurt", Some(w.pos(id)), None, vec![]); }
+            self.hp[s] = hp;
+        }
+        for (key, at, el, extra, n) in want { self.start(w.time, key, at, centre, el, &extra, n); }
+        // The bed: an eight-second patch every six seconds.
+        let biome = w.level.biome().id;
+        if biome != self.biome || self.amb_t < 0.0 || w.time >= self.amb_t {
+            self.biome = biome;
+            self.amb_t = w.time + 6.0;
+            let p = ambience(biome);
+            self.start(w.time, "ambience", None, centre, None, &p, 1);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start(&mut self, t: f64, key: &str, at: Option<Vec3>, centre: Vec3, el: Option<El>, extra: &[(&str, f32)], n: u32) {
+        let Some(cfg) = self.mix.sounds.get(key).cloned() else {
+            if self.warned.insert(key.into()) { eprintln!("sound: {key} is not in mix.json"); }
+            return;
+        };
+        let Some(patch) = self.patches.get(key).cloned() else {
+            if self.warned.insert(key.into()) { eprintln!("sound: no patch {key}"); }
+            return;
+        };
+        if self.last.get(key).is_some_and(|&l| t - l < cfg.cooldown as f64) {
+            if let Some((_, dropped)) = &mut self.log { *dropped.entry(key.into()).or_insert(0) += n; }
+            return;
+        }
+        self.last.insert(key.into(), t);
+        let bus = BUSES.iter().position(|b| *b == cfg.bus).unwrap_or(3);
+        // Placed: panned across the shared screen, quieter far away.
+        let (place, dist_db) = match at {
+            Some(p) if BUSES[bus] != "ui" && bus != AMBIENCE => {
+                let d = Vec3::new(p.x - centre.x, 0.0, p.z - centre.z).length();
+                if d > 50.0 { return; }
+                (Place::Pan(((p.x - centre.x) / 14.0).clamp(-0.8, 0.8)), (-0.6 * (d - 12.0).max(0.0)).max(-24.0))
+            }
+            _ => (Place::Head, 0.0),
+        };
+        let many = 3.0 * (n as f32).log2().min(2.0);
+        let db = cfg.db + dist_db + many;
+        let tb = timbre(el);
+        let mut params: Vec<(&str, f32)> = vec![("tone", tb[0]), ("bright", tb[1]), ("grit", tb[2]), ("wet", tb[3]), ("airy", tb[4])];
+        params.extend_from_slice(extra);
+        let pitch = cfg.pitch * (1.0 + cfg.jitter * (self.rand() * 2.0 - 1.0));
+        let seed = (self.rand() * 1e6) as u32 + 1;
+        let play = Play { place, reverb: cfg.reverb, ..Default::default() }.db(db).pitch(pitch).seed(seed);
+        self.txs[bus].play(&patch, &params, play);
+        if let Some((starts, _)) = &mut self.log { starts.push(Start { t, key: key.into(), bus, db }); }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+struct Hushable(Box<dyn audio::Source>);
+
+#[cfg(target_arch = "wasm32")]
+impl audio::Source for Hushable {
+    fn render(&mut self, out: &mut [f32], channels: usize) {
+        if app::sound::hushed() { out.fill(0.0); } else { self.0.render(out, channels); }
+    }
+}
