@@ -81,6 +81,7 @@ impl Game for HtmlGame {
         input(&self.session, &json!(frames).to_string());
     }
     fn mouse_capture(&self) -> Option<bool> { Some(false) }
+    fn shown_by_page(&self) -> bool { !self.mounting }
     fn draw(&mut self, frame: &mut Frame) -> Result<Draw, String> {
         Ok(Draw { cameras: Vec::new(), light: Default::default(), hud: render::hud::HudDrawList::new(frame.size) })
     }

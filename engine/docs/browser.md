@@ -388,8 +388,16 @@ room's longest pause while Dead Miles loaded was 3 to 6 s there (SwiftShader
 compiles on the same CPU cores the room draws with). Real GPUs still to be
 measured.
 
-The page's first game (the room at boot) is prewarmed in its first frame
-instead. Other games are not: a game may keep its own "scene built" state
+The page's first game (the room at boot, or a game opened from a link) is
+prewarmed in its first frame instead. That stand-in also makes what its
+renderer would otherwise make in a later frame (`warm_later_pipelines`:
+shade without local lights, glass with motion). Without it Sideways opened
+from a link compiled shade, shade terrain and transparent car surfaces a
+second time in its first real frame, on the page's thread: about 30 s more
+of "Preparing graphics" in Firefox on Windows (Sentry, 30 November 2026).
+A game the page shows itself (an HTML game in its own frame,
+`Game::shown_by_page`) makes no renderer: the card goes as soon as it is
+mounted instead of staying at "Preparing graphics" behind it. Other games are not: a game may keep its own "scene built" state
 (Spellstorm then had "no renderer"). In Chrome and Edge the browser host builds such a renderer twice
 (`app::web` `prewarm`): first with every pipeline made through
 createXPipelineAsync, which the browser compiles in parallel on worker

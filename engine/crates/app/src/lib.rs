@@ -164,6 +164,12 @@ pub trait Game {
     /// Pose the scene and describe the frame. Called once per displayed frame,
     /// after zero or more ticks. Create the scene with `frame.set_scene`.
     fn draw(&mut self, frame: &mut Frame) -> Result<Draw, String>;
+    /// The page shows this game itself (a browser host's HTML game in its
+    /// own frame), not the canvas: it never makes a renderer, so the shell
+    /// takes it as on screen once this is true instead of waiting for a
+    /// first drawn frame ("Preparing graphics" for minutes, Sentry
+    /// SPLITSCREEN-BROWSER-HOST-Q, Bombing Bugs, 1 December 2026).
+    fn shown_by_page(&self) -> bool { false }
     /// A line for the window title, if any.
     fn title(&self) -> Option<String> { None }
     /// The game's state as JSON, for scripted playtests and agents.

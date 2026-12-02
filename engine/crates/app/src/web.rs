@@ -229,6 +229,16 @@ fn set_audio_aside() {
     if let Some(w) = web_sys::window() { let _ = js_sys::Reflect::set(&w, &"warpAudioAside".into(), &kind); }
 }
 
+/// The game switched to is on screen: the loading card goes, and the sound
+/// held for it plays.
+fn on_screen() {
+    progress(None, "Ready");
+    QUIET.with(|q| q.set((q.get().0, q.get().0)));
+    SHOWN.with(|s| s.set(true));
+    SHOWN_AT.with(|s| if s.get().is_none() { s.set(Some(Instant::now())) });
+    show_held_audio();
+}
+
 /// A game's first frame is on screen: the sound held for it plays (a game
 /// prepared beside the room too, unless another one is being prepared).
 fn show_held_audio() {
@@ -1281,7 +1291,8 @@ impl Shell {
         let alpha = (self.acc / step).clamp(0.0, 1.0);
         let split = self.game.split();
         // The first scene upload blocks for seconds: show it first.
-        if live.renderer.is_none() && !self.announced {
+        let by_page = self.game.shown_by_page();
+        if live.renderer.is_none() && !self.announced && !by_page {
             self.announced = true;
             progress(Some(0.9), "Preparing graphics");
             return Ok(());
@@ -1295,7 +1306,7 @@ impl Shell {
         // Only the page's first game (the room): a game may keep its own
         // "scene built" state and expect the renderer it made to stay
         // (Spellstorm: "no renderer" after a stand-in first frame).
-        else if live.renderer.is_none() && self.frames == 0 && prewarm() {
+        else if live.renderer.is_none() && self.frames == 0 && !by_page && prewarm() {
             let generation = PRESENTATION.with(|p| p.get());
             let state = WARM.with(|w| match &*w.borrow() { Warm::Idle => 0, Warm::Compiling(g) if *g == generation => 1, Warm::Ready(g, _) if *g == generation => 2, _ => 0 });
             if state == 0 {
@@ -1306,6 +1317,12 @@ impl Shell {
                 let mut stand_in = None;
                 let mut frame = Frame { gpu: &live.gpu, size, dt, alpha, split, scene_fps: 0.0, scene_worst_ms: 0.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut stand_in };
                 let built = self.game.draw(&mut frame).map(|_| ());
+                // And what its renderer otherwise makes in a later frame
+                // (shade without local lights, glass with motion): Sideways
+                // from a link compiled shade, shade terrain and transparent
+                // car surfaces again in its first real frame, 30 s more of
+                // "Preparing graphics" in Firefox (Sentry, 30 November 2026).
+                if let Some(r) = &stand_in { r.warm_later_pipelines(&live.gpu); }
                 render::frame::set_force_compact_shade(false);
                 drop(stand_in);
                 drop(scope.pop());
@@ -1351,6 +1368,7 @@ impl Shell {
             let mut stand_in = None;
             let mut frame = Frame { gpu: &live.gpu, size, dt, alpha, split, scene_fps: 0.0, scene_worst_ms: 0.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut stand_in };
             let built = self.game.draw(&mut frame).map(|_| ());
+            if let Some(r) = &stand_in { r.warm_later_pipelines(&live.gpu); }
             drop(stand_in);
             drop(scope.pop());
             wgpu::webgpu::set_prewarm(false); render::frame::set_pipelines_only(false);
@@ -1400,7 +1418,15 @@ impl Shell {
             draw.hud.circle(from, r, [1.0, 1.0, 1.0, 0.18], clip);
             draw.hud.circle(knob, r * 0.42, [1.0, 1.0, 1.0, 0.5], clip);
         }
-        let Some(renderer) = live.renderer.as_ref() else { return Ok(()) };
+        let Some(renderer) = live.renderer.as_ref() else {
+            // A game the page shows itself (an HTML game's frame): on
+            // screen now, no first frame of ours to wait for.
+            if self.game.shown_by_page() && let Some((generation, at)) = self.switched.take() && PRESENTATION.with(|p| p.get()) == generation {
+                on_screen();
+                log(&format!("{}: shown by the page {:.0} ms after the switch", self.cfg.title, at.elapsed().as_secs_f32() * 1000.0));
+            }
+            return Ok(());
+        };
         let draw_ms = ms(t_draw);
         let t_out = Instant::now();
         let texture = match live.surface.get_current_texture() {
@@ -1491,11 +1517,7 @@ impl Shell {
             live.gpu.queue.on_submitted_work_done(move || {
                 done.store(true, std::sync::atomic::Ordering::Relaxed);
                 if PRESENTATION.with(|p| p.get()) == generation {
-                    progress(None, "Ready");
-                    QUIET.with(|q| q.set((q.get().0, q.get().0)));
-                    SHOWN.with(|s| s.set(true));
-                    SHOWN_AT.with(|s| if s.get().is_none() { s.set(Some(Instant::now())) });
-                    show_held_audio();
+                    on_screen();
                     log(&format!("{title}: first frame completed in {:.0} ms ({:.0} ms of it the GPU, compiling and drawing, after the submit)", at.elapsed().as_secs_f32() * 1000.0, submitted.elapsed().as_secs_f32() * 1000.0));
                 }
             });
