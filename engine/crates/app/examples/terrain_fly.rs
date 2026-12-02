@@ -1459,7 +1459,32 @@ fn main() -> Result<(), String> {
                         }
                     }
                 }
-                writeln!(out, "{}", serde_json::json!({"frame": i, "camera": [cam.pos.x, cam.pos.y, cam.pos.z, game.yaw, game.pitch], "scale": cut.scale,
+                // Trees on screen within 260 m: [tree, x, y, metres, source parts,
+                // voxel parts, finest and coarsest voxel mip, whole-root mip + 1]:
+                // what one tree is drawn as while the camera closes in.
+                let kinds = forest.representation_kinds();
+                let near: Vec<_> = cut.trees.iter().enumerate().filter_map(|(tree, c)| {
+                    let c = &c[0];
+                    if c.root == 0 && c.parts.is_empty() { return None; }
+                    let p = Vec3::from(cut.positions[tree]);
+                    let d = p.distance(cam.pos);
+                    if d > 260.0 { return None; }
+                    let q = clip * p.extend(1.0);
+                    let (sx, sy) = ((q.x / q.w * 0.5 + 0.5) * w as f32, (0.5 - q.y / q.w * 0.5) * h as f32);
+                    if !(q.w > 0.0 && (0.0..w as f32).contains(&sx) && (-(h as f32)..2.0 * h as f32).contains(&sy)) { return None; }
+                    use render::foliage_runtime::RepKind;
+                    let (mut source, mut voxel, mut fine, mut coarse, mut whole) = (0u32, 0u32, u32::MAX, 0u32, 0u32);
+                    for part in &c.parts {
+                        match kinds.get(part[1] as usize) {
+                            Some(RepKind::Source | RepKind::RootSource) => source += 1,
+                            Some(RepKind::BranchVoxel(m) | RepKind::RootVoxel(m)) => { voxel += 1; fine = fine.min(*m); coarse = coarse.max(*m); }
+                            None => {}
+                        }
+                    }
+                    if c.root != 0 && c.root != u32::MAX { if let Some(RepKind::RootVoxel(m)) = kinds.get(c.root as usize - 1) { whole = m + 1; } else { whole = u32::MAX; } }
+                    Some(serde_json::json!([tree, sx.round(), sy.round(), (d * 10.0).round() / 10.0, source, voxel, if voxel > 0 { fine } else { 0 }, coarse, whole]))
+                }).collect();
+                writeln!(out, "{}", serde_json::json!({"frame": i, "camera": [cam.pos.x, cam.pos.y, cam.pos.z, game.yaw, game.pitch], "scale": cut.scale, "near": near, "fov_y": cam.fov_y,
                     // used slots, camera splats, shadow splats, source clusters; refusals (76 camera, 75 shadow, 86 source); shadow slots 81, allowance 88.
                     "used": [cut.state[0], cut.state[1], cut.state[2], cut.state[69]], "blocked": [cut.state[76], cut.state[75], cut.state[86]], "shadow_slots": [cut.state[81], cut.state[88]],
                     "fills": [f32::from_bits(cut.state[74]), f32::from_bits(cut.state[77])],
