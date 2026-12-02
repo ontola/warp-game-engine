@@ -178,7 +178,7 @@ Owned by the foliage work; its working checklist is
   (`Lighting::sky_volume`, on in `terrain_fly`): froxel aerial perspective
   from the sky bake's LUTs, one raymarched cumulus layer with cloud shadows.
   Open: sky from altitude, clouds in skylight and reflections, real-GPU cost.
-- [Traced reflections](dynamic-gi.md) (default on, needs TAA): glossy
+- [Traced reflections](dynamic-gi.md) (default on, also without TAA): glossy
   surfaces reflect what the frame shows, traced through the depth buffer
   and lit by last frame's image. Open: off-screen hits (terrain surface
   cache), dynamic diffuse bounce (world probes), trees in the trace, grain

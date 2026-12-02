@@ -5303,6 +5303,10 @@ impl Renderer {
         // defining a cutout's contour stays fixed, even on a magnified leaf.
         let frame = self.frame.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let taa_on = light.taa > 0.5 && !dlss_on;
+        // Native frames without TAA keep last frame's lit image for traced
+        // reflections instead of TAA's history (the portable upscaler and
+        // DLSS keep no such history yet: reflections stay off there).
+        let plain_history = !taa_on && !dlss_on;
         let (jx, jy) = if dlss_on { halton(frame % 32 + 1) } else if taa_on { halton(frame % 16 + 1) } else { (0.0, 0.0) };
         let cut = light.alpha_cut;
 
@@ -6074,7 +6078,10 @@ impl Renderer {
             // one of this view's size (a fresh history holds no image yet).
             // Stochastic reflections (sssr.rs) where traced reflections run; KERN_SSSR=0 keeps the single mirror ray.
             let sssr_on = !crate::switches::SSSR.off();
-            let trace_prev = (taa_on && self.traced_reflections && light.traced_reflections > 0.5 && !self.simple_lighting)
+            // Without TAA (native, no upscaler) the history is a plain copy of
+            // last frame's lit image (`plain_history` below), so reflections
+            // do not need TAA.
+            let trace_prev = ((taa_on || plain_history) && self.traced_reflections && light.traced_reflections > 0.5 && !self.simple_lighting)
                 .then(|| histories[vi].as_ref().filter(|hh| hh.size == (w, h)).map(|hh| hh.prev_view_proj)).flatten();
             // The live bounce of clustered lights (rsm.rs), while a light asks
             // for it: this view's gather targets and last frame's camera.
@@ -6314,8 +6321,9 @@ impl Renderer {
             // TAA history for this view (new, or reset when the size changes).
             let hist = &mut histories[vi];
             let fresh = !hist.as_ref().is_some_and(|hh| hh.size == (w, h));
-            if fresh && taa_on {
-                let usage = wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
+            let plain_trace = plain_history && self.traced_reflections && light.traced_reflections > 0.5 && !self.simple_lighting;
+            if fresh && (taa_on || plain_trace) {
+                let usage = wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST;
                 *hist = Some(History { size: (w, h), tex: [tex2d("taa a", w, h, wgpu::TextureFormat::Rgba16Float, usage), tex2d("taa b", w, h, wgpu::TextureFormat::Rgba16Float, usage)], cur: 0, prev_view_proj: proj * view_m });
             }
             let taa_pass = if taa_on {
@@ -6340,10 +6348,13 @@ impl Renderer {
             };
             // Traced reflections read last frame's image prefiltered into mips
             // (reflection_mips): glossy surfaces pick the mip of their cone.
-            let reflection_history = taa_pass.as_ref().filter(|_| trace_prev.is_some()).and_then(|_| hist.as_ref())
+            // With TAA: its previous output (tex[1 - cur] after the swap);
+            // without: tex[cur], last frame's copy of the lit image.
+            let reflection_history = (taa_pass.is_some() || plain_trace).then_some(()).filter(|_| trace_prev.is_some()).and_then(|_| hist.as_ref())
                 .map(|hh| {
                     let time = self.query.as_ref().map(|(qs, _, _)| { names.push("reflection mips"); (qs, timestamp_pair(&mut ts)) });
-                    self.reflection_mips.build(gpu, &mut enc, vi, &hh.tex[1 - hh.cur], &hdr_v, time)
+                    let source = if taa_pass.is_some() { &hh.tex[1 - hh.cur] } else { &hh.tex[hh.cur] };
+                    self.reflection_mips.build(gpu, &mut enc, vi, source, &hdr_v, time)
                 });
             let sssr_rays = (sssr_on && reflection_history.is_some()).then(|| self.sssr.rays(gpu, &mut enc, vi, (w, h)));
             let bloom_strength=(debug_options.bloom_strength*light.bloom_boost.clamp(0.0,32.0)).min(2.0);
@@ -6932,7 +6943,15 @@ impl Renderer {
                 result
             } else if taa_on {
                 let hh = hist.as_ref().unwrap(); hh.tex[hh.cur].clone()
-            } else { hdr.clone() };
+            } else {
+                // Keep this frame's lit image for next frame's reflections
+                // (the shade pass above has read the old copy already).
+                if plain_trace && let Some(hh) = hist.as_mut().filter(|hh| hh.size == (w, h)) {
+                    enc.copy_texture_to_texture(hdr.as_image_copy(), hh.tex[hh.cur].as_image_copy(), wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
+                    hh.prev_view_proj = proj * view_m;
+                }
+                hdr.clone()
+            };
             cpu.mark("view temporal");
             // Compose after temporal reconstruction into a separate output.
             // Never write heat/smoke back into TAA or DLSS history.

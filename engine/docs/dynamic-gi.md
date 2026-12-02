@@ -95,9 +95,10 @@ environment.
 
 Cost: only pixels below the roughness cut trace, at most 45 depth loads and
 up to eight bilinear fetches from the history mips each, plus the mip
-build. It needs TAA (the history) and is off under
-DLSS (no history in that path yet), in the simple lighting path and on the
-first frame after a resize.
+build. With TAA it reads TAA's history; without TAA (native frames) it reads
+a copy of last frame's lit image, so it does not need TAA. It is off under
+DLSS and the portable upscaler (no history in those paths yet), in the
+simple lighting path and on the first frame after a resize.
 
 Switches: `KERN_TRACED_REFLECTIONS=0` (renderer-switches.md) or
 `Lighting::traced_reflections = 0` (`--light traced_reflections=0`).
