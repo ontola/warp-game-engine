@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Warp
 
 Warp is a Rust game engine for couch games (one to four players on one
@@ -116,3 +117,16 @@ See [status](engine/docs/status.md#target).
 The engine and games are [MIT](LICENSE). Third-party assets keep their own
 licenses, listed beside them (for example `games/sideways/CREDITS.md` and
 the `LICENSE-*` files in asset folders).
+=======
+# Sideways
+
+A couch game for [GameNight](https://gamenight.ontola.io). Everyone races for
+orbs; A dashes and knocks others aside; a round lasts 60 seconds.
+
+Controls: left stick moves, A dashes. Without GameNight: WASD and Space, or
+any controller. Run it with Godot 4.5:
+
+    godot --path . -- --players 2
+
+See [AGENTS.md](AGENTS.md) for tests, screenshots and releases.
+>>>>>>> d8e506c5 (Sideways: split-screen gravel rally with a custom tyre and drivetrain sim)

@@ -109,6 +109,13 @@ impl Spellstorm {
 
     /// Sound through the device's speakers (a game someone plays; not shots).
     pub fn start_sound(&mut self) {
+        // Off until the sounds are redone (Joep, 2026-12-02: "horrible");
+        // SPELLSTORM_SOUND=1 turns them on natively for work on them.
+        #[cfg(not(target_arch = "wasm32"))]
+        let on = std::env::var_os("SPELLSTORM_SOUND").is_some();
+        #[cfg(target_arch = "wasm32")]
+        let on = false;
+        if !on { return; }
         match crate::sound::Sounds::speakers() {
             Ok(s) => self.sound = Some(s),
             Err(e) => eprintln!("sound: {e} (playing silent)"),
