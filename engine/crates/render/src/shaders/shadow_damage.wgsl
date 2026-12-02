@@ -5,7 +5,7 @@
 struct Source {rows:array<vec4<f32>,3>,sphere:vec4<f32>,tail:vec4<u32>};
 struct Volume {inverse:array<vec4<f32>,3>,low:vec4<f32>,high:vec4<f32>,identity:vec4<u32>};
 // control: force, size, shift x, shift y (i32); live.x: tracked this frame,
-// live.y: keep (0), reset (1), or move deferred damage by whole tiles (2).
+// live.y: keep (0), reset (1), or move deferred damage with the depth (2).
 struct Map {vp:mat4x4<f32>,control:vec4<u32>,live:vec4<u32>};
 const MAX_MAPS:u32=33u;
 // control.x: map count, control.y: any map forced.
@@ -48,9 +48,14 @@ fn reset(@builtin(workgroup_id) group:vec3<u32>, @builtin(local_invocation_index
     if any(low<vec2<i32>(0)) || any(high>=vec2<i32>(i32(map.control.y))) {
      bits|=1u<<k;
     } else if map.live.y==2u {
-     let old=vec2<u32>(low/tile_size);
-     let source_word=old_mask[old.y*2u+old.x/32u];
-     bits|=((source_word>>(old.x%32u))&1u)<<k;
+     // The new tile's texels came from up to 2x2 old tiles (one when the
+     // move is a whole number of tiles): damaged when any of them was.
+     let a=vec2<u32>(low/tile_size);let b=vec2<u32>(high/tile_size);
+     var hit=0u;
+     for(var y=a.y;y<=b.y;y++){for(var x=a.x;x<=b.x;x++) {
+      hit|=(old_mask[y*2u+x/32u]>>(x%32u))&1u;
+     }}
+     bits|=hit<<k;
     }
    }
   }
