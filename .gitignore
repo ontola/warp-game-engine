@@ -1,5 +1,4 @@
 .godot/
-<<<<<<< HEAD
 target/
 build/
 *.tmp
@@ -10,7 +9,3 @@ games/*/samples/
 
 # Store clips are rendered from preview.json, never committed.
 **/build/preview/
-=======
-build/
-*.tmp
->>>>>>> d8e506c5 (Sideways: split-screen gravel rally with a custom tyre and drivetrain sim)
