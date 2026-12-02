@@ -167,6 +167,19 @@ fn update_progress(fraction: Option<f32>, step: &str) {
     show_progress(fraction, step);
 }
 
+/// A running game loads inside itself (Spellstorm's next level): the
+/// page's small loading card shows `step` even after the first frame, so
+/// the freeze watch and the player read the wait as loading, not as a
+/// hang. `None` hides it again (Joep, Firefox, 2 December 2026: 4.5 s
+/// between two levels looked hung).
+pub fn game_loading(step: Option<&str>) {
+    if MUTED.with(|m| m.get()) > 0 { return; }
+    match step {
+        Some(step) => { web_sys::console::log_1(&format!("loading: {step}").into()); show_progress(Some(0.9), step) }
+        None => show_progress(None, ""),
+    }
+}
+
 /// While the browser compiles a batch of `n` pipelines for this
 /// presentation: "Preparing graphics: 12 of 39 shaders" on the loading
 /// card, its bar from `from` to `to` (Joep: show substeps and real

@@ -48,6 +48,9 @@ pub struct Spellstorm {
     pub online: Option<Box<crate::net::Online>>,
     /// The speakers (sound.rs); None in shots and headless runs.
     pub sound: Option<crate::sound::Speakers>,
+    /// Between two levels: the loading screen, then the build, then black
+    /// until the new level draws smoothly ([`Loading`]).
+    loading: Loading,
 }
 
 /// The shell's buttons as pad.gd's.
@@ -149,7 +152,7 @@ impl Spellstorm {
         // Straight into the first level, no title screen (Joep); Start
         // opens the menu.
         let _ = humans;
-        Spellstorm { world, view: View::new(kits), hud, menu, humans, drive: (0..humans).collect(), party, party_seats: vec![], quit: false, built: false, prebuilt: false, renderer_ahead: None, ready_after_build: false, interp: Default::default(), tuning, shader, live: None, scan_t: 0, online: None, sound: None }
+        Spellstorm { world, view: View::new(kits), hud, menu, humans, drive: (0..humans).collect(), party, party_seats: vec![], quit: false, built: false, prebuilt: false, renderer_ahead: None, ready_after_build: false, interp: Default::default(), tuning, shader, live: None, scan_t: 0, online: None, sound: None, loading: Loading::Idle }
     }
 
     /// The party's seats (main.gd _on_prepared): a wizard for each, couch
@@ -303,6 +306,30 @@ impl Spellstorm {
         self.online = Some(on);
     }
 
+    /// After a level's build: keep the loading screen until frames come
+    /// smoothly again (the browser's first frame of a new scene can take
+    /// seconds), then fade in and log where the time went.
+    fn settle_loading(&mut self) {
+        let Loading::Settling { at, built, last, smooth, first } = &mut self.loading else { return };
+        let now = Instant::now();
+        let gap = (now - *last).as_secs_f32() * 1000.0;
+        *last = now;
+        let first = *first.get_or_insert(gap);
+        *smooth = if gap < 200.0 { *smooth + 1 } else { 0 };
+        let waited = (now - *built).as_secs_f32();
+        if *smooth < 2 && waited < 8.0 { return; }
+        let ms = |a: Instant, b: Instant| (b - a).as_secs_f32() * 1000.0;
+        let line = format!("spellstorm: next level in {:.0} ms (build {:.0} ms, then {:.0} ms until frames came smoothly, the first after {:.0} ms)", ms(*at, now), ms(*at, *built), ms(*built, now), first);
+        self.loading = Loading::Idle;
+        self.hud.release();
+        #[cfg(target_arch = "wasm32")]
+        app::web::game_loading(None);
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        app::web::log(&line);
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        eprintln!("{line}");
+    }
+
     /// One tick with these players' controls.
     pub fn step(&mut self, controls: &[Controls]) {
         if self.online.is_some() { return self.step_online(controls); }
@@ -323,7 +350,9 @@ impl Spellstorm {
         }
         // The game stands still under the menu; the press that closed it
         // does not reach the wizards.
-        self.world.paused = self.menu.open || host_paused;
+        // Behind the loading screen nothing moves either (offline only:
+        // online every couch steps the same frames).
+        self.world.paused = self.menu.open || host_paused || !matches!(self.loading, Loading::Idle);
         let idle = self.menu.open || was_open;
         for (k, c) in controls.iter().enumerate() {
             let c = if idle { &Controls::default() } else { c };
@@ -400,6 +429,22 @@ impl app::Game for Spellstorm {
 
     fn draw(&mut self, frame: &mut Frame) -> Result<Draw, String> {
         self.live_frame(frame);
+        // Through a portal: the new level's scene takes a second to build
+        // and the browser seconds more to draw it first (Firefox, 4.5 s,
+        // Joep, 2 December 2026). Show the loading screen first, one frame
+        // over the old scene (no posing: the world is the new level's).
+        if self.built && matches!(self.loading, Loading::Idle) && self.view.new_level(&self.world) {
+            self.hud.hold();
+            let line = format!("Spellstorm: loading level {}", self.world.run.biome_index + 1);
+            #[cfg(target_arch = "wasm32")]
+            app::web::game_loading(Some(&line));
+            let _ = line;
+            self.loading = Loading::Shown(Instant::now());
+            let mut hud = HudDrawList::new(frame.size);
+            self.hud.draw(&mut hud, &self.world, &self.view.camera, frame.size);
+            self.menu.draw(&mut hud, &self.world, frame.size);
+            return Ok(Draw { cameras: vec![self.view.camera], light: self.view.light.clone(), hud });
+        }
         if !self.built || self.view.stale(&self.world) {
             let t0 = Instant::now();
             if !std::mem::take(&mut self.prebuilt) || self.view.stale(&self.world) {
@@ -421,6 +466,12 @@ impl app::Game for Spellstorm {
             app::web::log(&line);
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             eprintln!("{line}");
+            if let Loading::Shown(at) = self.loading {
+                let now = Instant::now();
+                self.loading = Loading::Settling { at, built: now, last: now, smooth: 0, first: None };
+            }
+        } else {
+            self.settle_loading();
         }
         if self.ready_after_build {
             self.ready_after_build = false;
@@ -489,4 +540,14 @@ impl app::Game for Spellstorm {
         t.deadzone = 0.0;
         t.curve = 1.0;
     }
+}
+
+/// Between two levels (see [`Spellstorm::draw`]).
+enum Loading {
+    Idle,
+    /// The loading screen is on screen; the next draw builds.
+    Shown(Instant),
+    /// Built: black until two frames in a row come within 200 ms (a slow
+    /// phone's frames are 70 ms; the stall after a new scene is seconds).
+    Settling { at: Instant, built: Instant, last: Instant, smooth: u8, first: Option<f32> },
 }

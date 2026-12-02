@@ -102,6 +102,9 @@ pub struct Hud {
     banner_t: f32,
     toasts: Vec<(String, C, f32)>,
     fade: Tween,
+    /// The next level is being built: black with its name and "Loading"
+    /// until [`Hud::release`] (a wait that shows, not a hung picture).
+    held: bool,
     card: String,
     card_t: f32,
     death: Option<(String, f32)>,
@@ -248,6 +251,7 @@ impl Default for Hud {
             banner_t: 0.0,
             toasts: vec![],
             fade: Tween::default(),
+            held: false,
             card: String::new(),
             card_t: 99.0,
             death: None,
@@ -288,6 +292,24 @@ impl Hud {
         let b = w.level.biome();
         self.card = format!("{}: {}", w.run.biome_index + 1, b.name);
         self.card_t = 0.0;
+    }
+
+    /// The next level's scene is about to be built: black, its name and
+    /// "Loading", over everything until [`Hud::release`].
+    pub fn hold(&mut self) {
+        self.held = true;
+    }
+
+    /// The new level draws smoothly: the black fades out under its name
+    /// card, which stays a moment longer.
+    pub fn release(&mut self) {
+        if !std::mem::take(&mut self.held) {
+            return;
+        }
+        self.fade = Tween { from: 1.0, to: 1.0, t: 0.0, time: 1e-3, delay: 0.0 };
+        self.fade.go(0.0, 0.6, 0.0);
+        // The name stays where the loading screen had it, then goes.
+        self.card_t = 2.1;
     }
 
     pub fn absorb(&mut self, w: &World) {
@@ -611,9 +633,15 @@ impl Hud {
         }
         // Black for portals and for the end of a run, over everything.
         p.d.begin_overlay();
-        let f = self.fade.now();
+        let f = if self.held { 1.0 } else { self.fade.now() };
         if f > 0.0 {
             p.rect([0.0, 0.0, sw, 1080.0], [0.0, 0.0, 0.0, f]);
+        }
+        if self.held {
+            // The level card's look and sizes (the glyph atlas has them).
+            let col = [0.86, 0.8, 0.68, 1.0];
+            p.shadow_text(&self.card, sw * 0.5, 520.0, title(), 96.0, col);
+            p.text("Loading...", sw * 0.5, 600.0, body(), 40.0, [0.86, 0.8, 0.68, 0.7], TextAlign::Center, 0.0);
         }
         if let Some((words, t)) = &self.death {
             let out = self.death_end.map(|e| 1.0 - e / 0.8).unwrap_or(1.0).clamp(0.0, 1.0);

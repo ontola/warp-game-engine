@@ -245,6 +245,12 @@ impl View {
         level_key(&w.level) != self.level_key || w.wizards.len() != self.built_wizards
     }
 
+    /// The world went on to another level than the one built (not a
+    /// wizard joining, not the first build).
+    pub fn new_level(&self, w: &World) -> bool {
+        self.level_key != 0 && level_key(&w.level) != self.level_key
+    }
+
     /// Build the scene for the world's level.
     pub fn build(&mut self, w: &World) -> Result<(), String> {
         self.built_wizards = w.wizards.len();
