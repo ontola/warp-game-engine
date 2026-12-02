@@ -56,6 +56,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[3]
 GAME = ROOT / "games" / "spellstorm"
 BRIEF = GAME / "sounds" / "brief.json"
 MIX = GAME / "sounds" / "mix.json"
+FEEDBACK = GAME / "sounds" / "feedback.json"  # Joep's words per key (and "_all"), from the A/B page
 PICKS = GAME / "sounds" / "picks.json"  # Joep's own choices: key -> clip id (fs<freesound id>)
 ASSETS = GAME / "app" / "assets" / "sounds"
 OUT = ROOT / "target" / "sound-judge"
@@ -266,6 +267,13 @@ def words(s):
     return re.findall(r"[a-z]+", s.lower())
 
 
+# Clips whose own words say they are synthesised: Joep found the first
+# picks "too plain synthy" (2026-12-02). Spellstorm's sounds are recorded
+# material processed into magic; these never make the pool.
+SYNTHY = re.compile(r"synth|8.?bit|chiptune|chip.?tune|retro|arcade|electronic|bleep|beep|sci.?fi|laser|lazer|analog|modular|moog|[sb]fxr|"
+                    r"digital|generated|futuristic|robot|glitch|blip|oscillat|sine|square.?wave|saw.?tooth|plugin|vst", re.I)
+
+
 def candidates(cat, spec, n=6, extra=(), exclude=()):
     """The best n CC0 clips for a brief entry: the search's own ranking over
     its queries (the judge's new words first), a fitting length, at most two
@@ -282,7 +290,7 @@ def candidates(cat, spec, n=6, extra=(), exclude=()):
     pool.sort(key=lambda x: x[0])
     out, users = [], {}
     for _, r in pool:
-        if users.get(r["user"], 0) >= 2:
+        if users.get(r["user"], 0) >= 2 or SYNTHY.search(f"{r['title']} {r['tags']} {r['description']}"):
             continue
         try:
             audio_file(r, cat)
@@ -331,7 +339,7 @@ def prepare(row, spec, loop, cat=None):
     seconds. The judge's own sense of time is too coarse for this:
     asked for trims it cut 150-200 ms into sounds that start at 50 ms."""
     lo, hi = spec["len"]
-    out = CACHE / "cut" / f"{row['id']}-{hi:g}{'-loop' if loop else ''}.wav"
+    out = CACHE / "cut" / f"{row['id']}-{hi:g}{'-loop' if loop else ''}{'-rapid' if spec.get('rapid') else ''}.wav"
     if out.exists():
         return out
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -343,14 +351,30 @@ def prepare(row, spec, loop, cat=None):
     on = next((i for i, e in enumerate(env) if e >= peak - 30), 0)
     # the end: where it has stayed 40 dB under the peak for 100 ms (so a file
     # with several takes yields only the first)
+    rapid = spec.get("rapid", False)
     last, quiet = len(env) - 1, 0
     for i in range(on, len(env)):
-        quiet = quiet + 1 if env[i] < peak - 40 else 0
-        if quiet == 20:
-            last = i - 20
+        quiet = quiet + 1 if env[i] < peak - (30 if rapid else 40) else 0
+        if quiet == (6 if rapid else 20):
+            last = i - quiet
             break
+    if rapid:
+        # one event only: stop where a second hit starts (the level fell
+        # 18 dB below the first hit's peak and comes back up 12 dB)
+        top, low = on, None
+        for i in range(on, last + 1):
+            if low is None:
+                if env[i] > env[top]:
+                    top = i
+                elif env[i] < env[top] - 18:
+                    low = i
+            elif env[i] < env[low]:
+                low = i
+            elif env[i] > env[low] + 12 and low - on >= 12:
+                last = low
+                break
     start = max(0.0, on * w - 0.005)
-    length = min(max((last + 1) * w + 0.02 - start, lo), hi * 1.25)
+    length = min(max((last + 1) * w + 0.02 - start, lo, 0.08), hi if rapid else hi * 1.25)
     fade = min(0.15, max(0.03, length * 0.25))
     af = f"atrim=start={start:.3f}:duration={length:.3f},asetpts=PTS-STARTPTS,afade=t=in:d=0.003,afade=t=out:st={max(0.0, length - fade):.3f}:d={fade:.3f}"
     ffmpeg("-i", str(src), "-ac", "1", "-ar", "48000", "-af", af, "-c:a", "pcm_s16le", str(out))
@@ -380,6 +404,20 @@ def seamless_loop(src, length, out, xfade=1.0, rate=48000):
     return out
 
 
+def rapid_fire(path, n=6, every=0.2):
+    """The clip as a player holding fire hears it: n shots, `every` s apart."""
+    out = CACHE / "listen" / f"{path.stem}-x{n}.mp3"
+    if not out.exists():
+        out.parent.mkdir(parents=True, exist_ok=True)
+        gain = norm_gain(path)
+        ins = []
+        for _ in range(n):
+            ins += ["-i", str(path)]
+        mix = ";".join(f"[{k}]adelay={int(k * every * 1000)}[d{k}]" for k in range(n)) + ";" + "".join(f"[d{k}]" for k in range(n)) + f"amix=inputs={n}:normalize=0,volume={gain}dB,alimiter=limit=0.95:level=false"
+        ffmpeg(*ins, "-filter_complex", mix, "-ac", "1", "-b:a", "128k", str(out))
+    return out.read_bytes()
+
+
 def listen_clip(path, seconds=60.0, level=True):
     """What the judge hears: mono MP3, at most `seconds`, brought to the
     level the game plays it at (loudest 400 ms at -20 LUFS), so a quiet
@@ -388,7 +426,8 @@ def listen_clip(path, seconds=60.0, level=True):
     if not out.exists():
         out.parent.mkdir(parents=True, exist_ok=True)
         gain = norm_gain(path) if level else 0.0
-        ffmpeg("-i", str(path), "-t", f"{seconds:.2f}", "-af", f"volume={gain}dB,alimiter=limit=0.95:level=false", "-ac", "1", "-b:a", "128k", str(out))
+        # padded to 0.5 s: Gemini refuses very short MP3s as "malformed"
+        ffmpeg("-i", str(path), "-t", f"{seconds:.2f}", "-af", f"volume={gain}dB,alimiter=limit=0.95:level=false,apad=whole_dur=0.5", "-ac", "1", "-b:a", "128k", str(out))
     return out.read_bytes()
 
 
@@ -493,8 +532,17 @@ the hundredth time. Be strict: a 7 means you would ship it, below 6 means
 reject. If the reference sounds (chosen by the game's director) are given,
 match their quality bar and character; they show his taste.
 
+SYNTHETIC IS A FAIL. The game's director rejected the first picks as "too
+plain synthy". Mark every candidate whose sound is made by a synthesizer or
+oscillator (pure or buzzy tones, sweeps, zaps, beeps, chirps, lasers, plain
+filtered noise, anything that sounds electronic, sci-fi or like a video game
+from the 90s) as "synthetic": true and score it 4 at most, however clean it
+is. Good magic here is recorded physical material (air, fire, water, stone,
+glass, metal, wood, cloth, creatures, real instruments like bells and bowls)
+with character and texture, processed but still organic.
+
 Answer JSON only:
-{"ranking": [{"label": "A", "score": 1-10, "why": "short, concrete: what you hear"}],
+{"ranking": [{"label": "A", "score": 1-10, "synthetic": true/false, "why": "short, concrete: what you hear"}],
  "choose": ["labels of 1-3 variants to ship, best first, only scores >= 7"],
  "none_fit": true/false,
  "search": ["if none fit: 2-4 short catalog words or families to look for instead"],
@@ -526,6 +574,11 @@ Answer JSON only:
 # --- pick ----------------------------------------------------------------
 
 
+def director_notes():
+    """Joep's written feedback from the A/B page: {key: text, "_all": text}."""
+    return json.loads(FEEDBACK.read_text()) if FEEDBACK.exists() else {}
+
+
 def references(cat, brief, picks, key, limit=3):
     """Sounds Joep chose (other keys first in the same family of use), as anchors."""
     refs = []
@@ -547,14 +600,28 @@ def pick_one(judge, cat, brief, key, picks, notes=(), extra=(), exclude=()):
         cands = [cat[picks[key]]] + cands[:7]
     parts = [PICK_RULES, f"The game: {brief['style']}",
              f"The cue '{key}': {spec['what']}. Role: {spec['role']}. Useful length {spec['len'][0]}-{spec['len'][1]} s."]
+    if spec.get("rapid"):
+        parts.append("RAPID FIRE: this plays several times a second while a player holds the button. It must be ONE short, "
+                     "single event (one drop, one puff, one crack, one small magic ball), with a fast attack and no build-up, "
+                     "no second hit, no splash cascade, no long whoosh or tail. You hear each candidate alone and then fired 6 "
+                     "times at 5 per second: if the repeats smear, stutter, machine-gun or tire the ear, score it 4 at most.")
+    fb = director_notes()
+    if fb.get(key):
+        parts.append(f"THE DIRECTOR'S OWN WORDS on '{key}' (they outrank everything else): {fb[key]}")
+    if fb.get("_all"):
+        parts.append(f"The director on all sounds: {fb['_all']}")
     parts += [f"Earlier feedback on this cue from the mix: {n}" for n in notes]
     parts += references(cat, brief, picks, key)
     for i, r in enumerate(cands):
-        parts.append((f"candidate {LABELS[i]}", listen_clip(prepare(r, spec, key.startswith("ambience."), cat))))
+        cut = prepare(r, spec, key.startswith("ambience."), cat)
+        parts.append((f"candidate {LABELS[i]}", listen_clip(cut)))
+        if spec.get("rapid"):
+            parts.append((f"candidate {LABELS[i]}, fired 6 times at 5 per second as in play", rapid_fire(cut)))
     v = judge.ask("pick", parts)
     by_label = {LABELS[i]: r for i, r in enumerate(cands)}
     v["candidates"] = {LABELS[i]: r["id"] for i, r in enumerate(cands)}
-    v["chosen"] = [by_label[l]["id"] for l in v.get("choose", []) if l in by_label]
+    synth = {r.get("label") for r in v.get("ranking", []) if r.get("synthetic")}
+    v["chosen"] = [by_label[l]["id"] for l in v.get("choose", []) if l in by_label and l not in synth]
     if key in picks and picks[key] in cat:
         # The director's own choice always ships first.
         v["chosen"] = [picks[key]] + [c for c in v["chosen"] if c != picks[key]][:2]
@@ -579,7 +646,7 @@ def pick(judge, keys, notes=None, rounds_dir=None):
             # patch it would fall back to (the judge rates those 3-4). Marked
             # as a stopgap for the A/B page.
             tries = [v] + ([v["first_try"]] if "first_try" in v else [])
-            best6 = max(((r.get("score", 0), t["candidates"].get(r["label"])) for t in tries for r in t.get("ranking", [])), default=(0, None))
+            best6 = max(((r.get("score", 0), t["candidates"].get(r["label"])) for t in tries for r in t.get("ranking", []) if not r.get("synthetic")), default=(0, None))
             if best6[0] >= 6 and best6[1]:
                 v["chosen"], v["stopgap"] = [best6[1]], True
         best = max((r.get("score", 0) for r in v.get("ranking", [])), default=0)
@@ -696,6 +763,9 @@ def mix_round(judge, args, mix, rd, history):
     (rd / "mix.json").write_text(dump_mix(mix))
     metrics, bad = render(args, rd / "mix.json", rd)
     parts = [MIX_RULES, "Current mix.json:\n" + dump_mix(mix)]
+    fb = director_notes()
+    if fb:
+        parts.append("The director's own feedback (outranks your taste; name sounds to redo when he rejects them):\n" + json.dumps(fb, indent=1))
     if history:
         parts.append("Earlier rounds (your scores and what was changed after them):\n" + json.dumps(history, indent=1))
     if bad:
