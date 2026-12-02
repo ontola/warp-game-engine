@@ -24,6 +24,20 @@ fn every_sound_has_a_patch_and_a_mix_line() {
 }
 
 #[test]
+fn every_recording_decodes_and_has_a_mix_line() {
+    let mix = sound::MixCfg::shipped();
+    let samples = sound::samples();
+    let listed = std::fs::read_to_string(sound::sounds_dir().join("sounds.json")).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    let want: usize = listed.as_ref().and_then(|v| v["sounds"].as_object()).map_or(0, |o| o.values().filter_map(|v| v.as_array()).map(Vec::len).sum());
+    let got: usize = samples.values().map(Vec::len).sum();
+    assert_eq!(got, want, "sounds.json lists {want} recordings but {got} decode");
+    for k in samples.keys() {
+        let base = k.split('.').next().unwrap();
+        assert!(mix.sounds.contains_key(base), "recording {k} has no mix.json line for {base}");
+    }
+}
+
+#[test]
 fn the_shipped_mix_keeps_its_bounds() {
     let mix = sound::MixCfg::shipped();
     let mut bad = Vec::new();

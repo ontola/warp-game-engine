@@ -1,121 +1,94 @@
-# Spellstorm sound and the AI mix judge
+# Spellstorm sound and the listening judge
 
-Spellstorm's sound is procedural: Luau synth patches in `games/spellstorm/sounds/*.luau`,
-started from the sim's events by `app/src/sound.rs`. Every level lives in one file,
-`sounds/mix.json`. An AI judge tunes that file by listening through numbers and
-pictures: it never edits code or patches, only the mix.
+Spellstorm's sound effects are chosen and mixed by an AI that listens. The
+first version (25de53a1) built every sound from scratch as a synth patch and
+let a judge read meters and spectrograms. It sounded horrible (Joep's playtest,
+2026-12-02), for two reasons this design fixes:
 
-## How the sound is built
+- **Synthesis from nothing sounds cheap.** Good game sound starts from
+  recordings. Spellstorm now plays recordings from a CC0 library and keeps the
+  synth patches only as a fallback.
+- **A judge that cannot hear has no taste.** Claude cannot take audio in, so
+  it could only read numbers and move faders: an ugly sound stayed ugly, just
+  at the right level. The judge is now Gemini, which listens to the actual
+  audio: every candidate for a sound, and the whole mix in the game. Joep's
+  own choices are its taste anchor.
 
-- **Events, not code paths.** The sim already emits events for what you see
-  (`Impact`, `Boom`, `Nova`, `MonsterDied`, ...). For what had no event, it emits
-  `Ev::Sound { at, key, el }` at the action: a bolt fired, a cast, a roll, a
-  swing, a deflect, an element loaded, an enemy shot, a slam, a boss winding up.
-  The app maps each event to a patch. Sounds never touch the sim's random
-  numbers, so rollback and replays stay exact.
-- **Element timbre.** One set of patches serves every element: each element
-  passes `tone`, `bright`, `grit`, `wet` and `airy` (`sound::timbre`), so a frost
-  bolt rings high and clean and a magma bolt crackles low.
-- **Placement.** Sounds pan across the shared screen by their distance from the
-  party's middle and get quieter beyond 12 m (silent past 50 m).
-- **Buses and desk.** One synth mixer per bus: `player`, `spells`, `enemies`,
-  `world`, `ui`, `ambience`. The desk sums them with bus faders, ducks the
-  ambience under the rest, then a compressor and a limiter. The same desk runs
-  live (speakers, native and browser) and offline (stems recorded).
-- **Too many at once.** The same sound in one tick plays once, a little louder
-  (a ring of twelve bullets is one sound). Each sound has a `cooldown`.
-
-## mix.json
-
-```json
-"master": {"db": -2, "threshold": -12, "ratio": 2.5, "attack": 0.005, "release": 0.25,
-           "ceiling": -1, "duck_db": 6, "duck_threshold": -24, "room": [1.6, 0.5, 0.5]},
-"buses":  {"player": 0, "spells": 0, ...},
-"sounds": {"bolt": {"bus": "player", "db": -12, "jitter": 0.06, "cooldown": 0.06, "reverb": 0.08}, ...}
-```
-
-`SPELLSTORM_MIX=path` plays another mix natively; `SPELLSTORM_SOUNDS=dir` loads
-patches from a folder instead of the built-in copies.
-
-## The workflow
+## The loop (`tools/sound_judge.py`)
 
 ```
- render (deterministic) ──> measure ──> judge (Claude) ──> apply (bounded) ──┐
-     ^                                                                       │
-     └───────────────────────────── next round ──────────────────────────────┘
- CI: the shipped mix.json must keep the hard bounds (tests/audio_mix.rs)
+brief.json ──> pool ──> pick (Gemini listens) ──> build ──> mix (Gemini listens to the game)
+                ^            ^                                   │ redo: "this bolt sounds like a cartoon"
+                │            └───────────────────────────────────┘ mix.json changes
+       Joep's A/B picks (sounds/picks.json) = the taste anchor
 ```
 
-1. **Render.** `spellstorm audio` plays fixed scenarios with three bots and no
-   screen (no GPU), and renders their sound offline at 48 kHz:
-   - `calm`: the first steps into the chapel,
-   - `fight`: deep in the Sunken Isles with packs of monsters,
-   - `boss`: the Gravekeeper in front of the party.
+1. **Brief** (`sounds/brief.json`): for every cue what it is, its role (how
+   often, how critical), its useful length, and where to look in the library;
+   plus the game's style. Element versions are their own keys (`bolt.fire`,
+   `impact.frost`); fusions use their base element (steam water, magma fire).
+   Each biome has its own bed (`ambience.caves`).
+2. **Pool**: candidates from SFXMint (7,335 CC0 sounds, made with Stable Audio
+   3; catalog on Hugging Face, files from sfxmint.com, cached in
+   `target/sfx-cache`), six per cue, at most two per family so there is a real
+   choice.
+3. **Pick**: per cue, Gemini hears the candidates (and up to three of Joep's
+   chosen sounds as references) and scores each 1-10 for this cue in this game:
+   does it read instantly, fit the style, sound clean, have the right attack and
+   length, would it still please the hundredth time. It ships 1-3 variants
+   scoring 7 or more, with trims, or says nothing fits and searches again with
+   its own words. Joep's own pick for a cue always ships first.
+4. **Build**: ffmpeg cuts, fades and loudness-matches the picks (each file's
+   loudest 400 ms to -20 LUFS) into `app/assets/sounds/*.ogg`, `sounds.json`
+   and `CREDITS.md`. The game plays a random variant (never the same twice in a
+   row); a biome bed loops. mix.json's level per cue starts from its role.
+5. **Mix**: `spellstorm audio` plays the calm, fight and boss scenarios with
+   bots (no screen, deterministic) and renders them with the recordings;
+   Gemini listens to each whole mix, with the measurements beside it (LUFS,
+   masking, density), scores clarity, taste, balance, density and dynamics,
+   changes mix.json numbers (bounded, at most 6 dB a round) and names cues to
+   redo with what is wrong. Those go back to pick with its note. Rounds go on
+   until it says ship; the best round that kept the hard bounds stays.
+6. **Joep decides**: `sound_judge.py ab` exports the judge's top three per cue
+   with its reasons for the A/B listening page. Joep's choices go into
+   `sounds/picks.json`, which wins over the judge and teaches it his taste.
 
-   Same seed and same mix give the same samples, bit for bit, so a change in
-   the numbers is the mix's change and nothing else. Per scenario it writes
-   `master.wav`, a WAV per bus (stems), spectrogram PNGs on one colour scale and
-   `metrics.json`.
+```
+python3 games/spellstorm/tools/sound_judge.py run [--rounds 3] [--only bolt,impact]
+python3 games/spellstorm/tools/sound_judge.py pick --only bolt.fire     # one cue again
+python3 games/spellstorm/tools/sound_judge.py mix                       # one mix verdict
+python3 games/spellstorm/tools/sound_judge.py ab                        # data for the A/B page
+```
 
-   ```
-   cargo run --release -p spellstorm-app --bin spellstorm -- audio --out-dir target/spellstorm-mix [--mix FILE] [--seconds 20] [--check]
-   cargo run --release -p spellstorm-app --bin spellstorm -- audio --sounds   # each sound alone at fader 0
-   ```
+Needs `GEMINI_API_KEY` and ffmpeg. The model is the newest Gemini "pro" the
+key can use (`--model` to choose). `--fake DIR` answers from `DIR/pick.json`
+and `DIR/mix.json`, to test the loop without a key. Renders take the CPU for
+a minute or two: never on a machine people are playing on.
 
-2. **Measure** (`app/src/mixlab.rs`), for the master and every stem:
-   - loudness after BS.1770: integrated LUFS, loudest short-term (3 s), loudness
-     range (LRA);
-   - peak, the peak before the limiter, how long the limiter worked, clipped
-     samples, the most gain the compressor and the ambience duck took;
-   - each bus's share of the energy and where it sits (band centre);
-   - masking: the share of a bus's energy in time/band cells (24 log bands,
-     60 Hz to 16 kHz) where the other buses are louder, and by whom;
-   - density: starts per second per sound and per bus, events dropped by
-     cooldowns, the most voices at once per bus.
+## The game side
 
-3. **Judge.** `tools/mix_judge.py` sends Claude (`claude-opus-5-5`, adaptive
-   thinking, structured JSON output) the rubric, the current mix.json, the
-   metrics, the spectrograms of master and stems, the broken hard bounds and the
-   earlier rounds. The rubric scores six things 1 to 10: loudness (about
-   -18 LUFS in a fight), clarity (the players' own actions and the enemies'
-   telegraphs cut through), balance (no bus dominates, ambience a bed),
-   masking, density (nothing machine-guns) and dynamics (big moments stand
-   out). The answer is scores, a verdict (`ship`, `tweak`, `rework`), the
-   problems with their evidence, and changes.
+- **Events.** The sim emits events for what you see (`Impact`, `Boom`,
+  `MonsterDied`, ...) and `Ev::Sound { at, key, el }` for actions with no other
+  event (a bolt fired, a cast, a roll, a swing, a deflect, an enemy shot, a
+  slam, a boss winding up). `app/src/sound.rs` maps each to a cue. Sounds never
+  touch the sim's random numbers, so rollback stays exact.
+- **Lookup**: `bolt.fire` recording, else `bolt` recording, else the `bolt`
+  synth patch (`sounds/*.luau`).
+- **Placement**: panned by distance from the party's middle, quieter beyond
+  12 m, silent past 50 m. The same cue in one tick plays once, a little louder.
+- **Desk**: one mixer per bus (player, spells, enemies, world, ui, ambience),
+  bus faders, the ambience ducked under the rest, compressor, limiter.
+- **mix.json**: master, bus faders, per cue `bus`, `db`, `jitter`, `cooldown`,
+  `reverb`. `SPELLSTORM_MIX=path` and `SPELLSTORM_SAMPLES=dir` override
+  natively. While the sounds are redone, sound is off unless
+  `SPELLSTORM_SOUND=1`.
 
-4. **Apply.** Only numbers in mix.json can change: master db, threshold,
-   ratio, ceiling, duck; bus faders; per sound db, cooldown, jitter and reverb.
-   Each change is clamped to a range and to a step per round (6 dB at most),
-   unknown names are skipped and noted. Then the loop renders and judges again.
+## Hard bounds in CI
 
-5. **Stop.** On `ship`, when the judge has nothing to change, when the rounds
-   run out, or when the score stops rising two rounds in a row. The best round
-   that kept every hard bound goes to `target/mix-judge/mix.best.json` (and to
-   `sounds/mix.json` with `--apply`), with `report.md` and each round's prompt
-   material, verdict and mix beside it.
-
-   ```
-   python3 games/spellstorm/tools/mix_judge.py --rounds 3 [--apply]
-   python3 games/spellstorm/tools/mix_judge.py --dry-run          # render + prompt only, no API
-   python3 games/spellstorm/tools/mix_judge.py --fake verdict.json # the loop without the API
-   ```
-
-   It needs `pip install anthropic` and a Claude API key in the environment.
-
-6. **Hold the line in CI.** `tests/audio_mix.rs` (run by the workspace tests in
-   CI) renders every scenario with the shipped mix and fails when a hard bound
-   breaks: master outside -30..-12 LUFS, any clipped sample, the limiter
-   working more than 5% of the time, a bus above 70% of the energy, a bus out
-   of voices, a sound starting more than 15 times a second. It also checks that
-   every patch has a mix line (and the reverse, and every key the sim plays),
-   and that two renders of the same run are identical.
-
-## Rules of thumb
-
-- The judge proposes, people decide: a round's mix is a commit like any other,
-  and a playtest on real speakers outranks a score. The judge hears numbers
-  and pictures, not the room.
-- New sound: write the patch, add a mix.json line, check its level alone with
-  `audio --sounds`, then let a judge round place it.
-- Never measure or tune on a machine people are playing on: renders take the
-  CPU for a minute or two.
+`app/tests/audio_mix.rs` renders every scenario with the shipped mix and fails
+when the master leaves -30..-12 LUFS, clips, limits more than 5% of the time,
+a bus takes over 70% of the energy or runs out of voices, or a cue starts more
+than 15 times a second; it checks that every cue has a mix line, that every
+recording decodes, and that two renders of the same run are identical. These
+keep the mix sane; whether it sounds good is the listening judge's and Joep's
+call.

@@ -238,7 +238,7 @@ RUST_GAMES = {
         'cover': 'games/sideways/assets/gamenight/cover.png',
         'licenses': ['assets/licenses/CREDITS.txt', 'assets/licenses/LICENSE-CC-BY-4.0.txt', 'assets/licenses/OFL-BarlowCondensed.txt'],
     },
-    'spellstorm': {'root': 'games/spellstorm/app/assets', 'files': ['kits/**/*', 'characters/**/*'],
+    'spellstorm': {'root': 'games/spellstorm/app/assets', 'files': ['kits/**/*', 'characters/**/*', 'sounds/**/*'],
                    'meta': 'games/spellstorm/store/gamenight.json'},
     'spaceracer': {'root': 'games/spaceracer', 'files': ['rules/*.luau'] + [f'assets/source/assets/{n}.png' for n in ('office-facade', 'corporate-posters', 'city-billboards', 'paint-wear')] + ['assets/trees/*.glb'],
                    'id': 'spaceracer', 'title': 'Space Racer', 'players': {'min': 1, 'max': 4, 'keyboard': True},

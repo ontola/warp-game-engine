@@ -8,7 +8,7 @@
 //! Sounds come only from events and never touch the sim's random numbers, so
 //! rollback and replays stay exact. A tick that is simulated again after a
 //! rollback is not heard again (only the events after `advance` are).
-use audio::synth::{self, CompiledPatch, Layout, Master, Mixer, Place, Play, SoundSender};
+use audio::synth::{self, CompiledPatch, Handle, Layout, Master, Mixer, Node, Patch, Place, Play, SoundSender, Unit};
 use glam::Vec3;
 use serde::Deserialize;
 use spellstorm::fx::{Death, Ev};
@@ -117,6 +117,73 @@ pub fn patches() -> Result<HashMap<String, Arc<CompiledPatch>>, String> {
         }
     }
     Ok(out)
+}
+
+/// Where the recorded sounds are: `sounds.json` and its files (the
+/// browser fetched them into the vfs under this name, web.rs).
+pub fn sounds_dir() -> std::path::PathBuf {
+    if cfg!(any(target_arch = "wasm32", target_os = "android")) { return "spellstorm/assets/sounds".into(); }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(d) = std::env::var_os("SPELLSTORM_SAMPLES") { return d.into(); }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(d) = exe.parent().map(|d| d.join("sounds")).filter(|d| d.join("sounds.json").exists()) { return d; }
+    }
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/sounds")
+}
+
+#[derive(Deserialize)]
+struct Manifest { sounds: BTreeMap<String, Vec<Variant>> }
+
+#[derive(Deserialize)]
+struct Variant {
+    file: String,
+    /// Brings the file to -20 LUFS (its loudest 400 ms); mix.json sets the level from there.
+    #[serde(default)]
+    gain_db: f32,
+    #[serde(default)]
+    looping: bool,
+}
+
+/// Recorded sounds by key (`bolt`, `bolt.fire`, `ambience.chapel`): each
+/// variant as a clip patch and its gain. Chosen by the sound judge
+/// (tools/sound_judge.py); a key without one plays its synth patch.
+pub fn samples() -> HashMap<String, Vec<(Arc<CompiledPatch>, f32)>> {
+    let dir = sounds_dir();
+    let mut out = HashMap::new();
+    let Ok(text) = vfs::read_to_string(dir.join("sounds.json")) else { return out };
+    let m: Manifest = match serde_json::from_str(&text) {
+        Ok(m) => m,
+        Err(e) => { eprintln!("sound: sounds.json: {e}"); return out; }
+    };
+    for (key, vs) in m.sounds {
+        let mut list = Vec::new();
+        for v in vs {
+            let clip = vfs::read(dir.join(&v.file)).map_err(|e| e.to_string()).and_then(|b| audio::sfx::decode_any(&b));
+            match clip {
+                Ok(c) => {
+                    let p = Patch { name: v.file.clone(), nodes: vec![Node { unit: Unit::Clip { name: v.file.clone(), samples: c.0.clone(), looping: v.looping }, inputs: vec![] }], out: 0, looping: v.looping, ..Default::default() };
+                    match p.compile() { Ok(c) => list.push((Arc::new(c), v.gain_db)), Err(e) => eprintln!("sound: {}: {e}", v.file) }
+                }
+                Err(e) => eprintln!("sound: {}: {e}", v.file),
+            }
+        }
+        if !list.is_empty() { out.insert(key, list); }
+    }
+    out
+}
+
+/// The base element a sample is chosen by (fusions sound like their base).
+pub fn el_name(el: Option<El>) -> Option<&'static str> {
+    Some(match el? {
+        El::Fire | El::Magma => "fire",
+        El::Frost | El::Ice => "frost",
+        El::Water | El::Steam => "water",
+        El::Lightning | El::Storm => "lightning",
+        El::Earth | El::Mud => "earth",
+        El::Air => "air",
+        El::Poison => "poison",
+        El::Void => "void",
+    })
 }
 
 /// Element timbre for the patches: tone (Hz), bright, grit, wet, airy.
@@ -290,6 +357,11 @@ pub struct Sounds {
     txs: Vec<SoundSender>,
     knobs: Arc<Vec<AtomicU32>>,
     patches: HashMap<String, Arc<CompiledPatch>>,
+    samples: HashMap<String, Vec<(Arc<CompiledPatch>, f32)>>,
+    /// The last variant played per key (never twice in a row).
+    last_variant: HashMap<String, usize>,
+    /// A recorded bed playing for this biome.
+    bed: Option<(&'static str, Handle)>,
     pub mix: MixCfg,
     last: HashMap<String, f64>,
     hp: Vec<f64>,
@@ -306,7 +378,7 @@ pub struct Speakers { pub sounds: Sounds, _speaker: app::sound::Speaker }
 
 impl Sounds {
     fn with(txs: Vec<SoundSender>, knobs: Arc<Vec<AtomicU32>>, mix: MixCfg) -> Result<Sounds, String> {
-        Ok(Sounds { txs, knobs, patches: patches()?, mix, last: HashMap::new(), hp: Vec::new(), amb_t: -1.0, biome: "", rng: 0x9e37_79b9, warned: Default::default(), log: None })
+        Ok(Sounds { txs, knobs, patches: patches()?, samples: samples(), last_variant: HashMap::new(), bed: None, mix, last: HashMap::new(), hp: Vec::new(), amb_t: -1.0, biome: "", rng: 0x9e37_79b9, warned: Default::default(), log: None })
     }
 
     /// Sound through the device's speakers (natively and in a browser).
@@ -408,8 +480,18 @@ impl Sounds {
             self.hp[s] = hp;
         }
         for (key, at, el, extra, n) in want { self.start(w.time, key, at, centre, el, &extra, n); }
-        // The bed: an eight-second patch every six seconds.
+        // The bed: a recorded loop for the biome, else an eight-second
+        // patch every six seconds.
         let biome = w.level.biome().id;
+        let bed_key = format!("ambience.{biome}");
+        if self.samples.contains_key(&bed_key) {
+            if self.bed.as_ref().is_some_and(|b| b.0 == biome) { return; }
+            if let Some((_, h)) = self.bed.take() { self.txs[AMBIENCE].stop(&h); }
+            self.biome = biome;
+            if let Some(h) = self.start(w.time, &bed_key, None, centre, None, &[], 1) { self.bed = Some((biome, h)); }
+            return;
+        }
+        if let Some((_, h)) = self.bed.take() { self.txs[AMBIENCE].stop(&h); }
         if biome != self.biome || self.amb_t < 0.0 || w.time >= self.amb_t {
             self.biome = biome;
             self.amb_t = w.time + 6.0;
@@ -419,40 +501,55 @@ impl Sounds {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn start(&mut self, t: f64, key: &str, at: Option<Vec3>, centre: Vec3, el: Option<El>, extra: &[(&str, f32)], n: u32) {
-        let Some(cfg) = self.mix.sounds.get(key).cloned() else {
-            if self.warned.insert(key.into()) { eprintln!("sound: {key} is not in mix.json"); }
-            return;
-        };
-        let Some(patch) = self.patches.get(key).cloned() else {
-            if self.warned.insert(key.into()) { eprintln!("sound: no patch {key}"); }
-            return;
+    fn start(&mut self, t: f64, key: &str, at: Option<Vec3>, centre: Vec3, el: Option<El>, extra: &[(&str, f32)], n: u32) -> Option<Handle> {
+        // `bolt.fire` is a `bolt` in mix.json.
+        let base = key.split('.').next().unwrap_or(key);
+        let Some(cfg) = self.mix.sounds.get(base).cloned() else {
+            if self.warned.insert(key.into()) { eprintln!("sound: {base} is not in mix.json"); }
+            return None;
         };
         if self.last.get(key).is_some_and(|&l| t - l < cfg.cooldown as f64) {
             if let Some((_, dropped)) = &mut self.log { *dropped.entry(key.into()).or_insert(0) += n; }
-            return;
+            return None;
         }
+        // A recording for the element, else for the sound, else the synth patch.
+        let by_el = el_name(el).map(|e| format!("{key}.{e}"));
+        let sample_key = by_el.filter(|k| self.samples.contains_key(k)).or_else(|| self.samples.contains_key(key).then(|| key.to_string()));
+        let (patch, gain) = if let Some(sk) = sample_key {
+            let r = self.rand();
+            let vs = &self.samples[&sk];
+            let mut k = (r * vs.len() as f32) as usize % vs.len();
+            if vs.len() > 1 && self.last_variant.get(&sk) == Some(&k) { k = (k + 1) % vs.len(); }
+            self.last_variant.insert(sk.clone(), k);
+            (vs[k].0.clone(), vs[k].1)
+        } else if let Some(p) = self.patches.get(base).cloned() {
+            (p, 0.0)
+        } else {
+            if self.warned.insert(key.into()) { eprintln!("sound: no patch or recording for {key}"); }
+            return None;
+        };
         self.last.insert(key.into(), t);
         let bus = BUSES.iter().position(|b| *b == cfg.bus).unwrap_or(3);
         // Placed: panned across the shared screen, quieter far away.
         let (place, dist_db) = match at {
             Some(p) if BUSES[bus] != "ui" && bus != AMBIENCE => {
                 let d = Vec3::new(p.x - centre.x, 0.0, p.z - centre.z).length();
-                if d > 50.0 { return; }
+                if d > 50.0 { return None; }
                 (Place::Pan(((p.x - centre.x) / 14.0).clamp(-0.8, 0.8)), (-0.6 * (d - 12.0).max(0.0)).max(-24.0))
             }
             _ => (Place::Head, 0.0),
         };
         let many = 3.0 * (n as f32).log2().min(2.0);
-        let db = cfg.db + dist_db + many;
+        let db = cfg.db + gain + dist_db + many;
         let tb = timbre(el);
         let mut params: Vec<(&str, f32)> = vec![("tone", tb[0]), ("bright", tb[1]), ("grit", tb[2]), ("wet", tb[3]), ("airy", tb[4])];
         params.extend_from_slice(extra);
         let pitch = cfg.pitch * (1.0 + cfg.jitter * (self.rand() * 2.0 - 1.0));
         let seed = (self.rand() * 1e6) as u32 + 1;
         let play = Play { place, reverb: cfg.reverb, ..Default::default() }.db(db).pitch(pitch).seed(seed);
-        self.txs[bus].play(&patch, &params, play);
+        let h = self.txs[bus].play(&patch, &params, play);
         if let Some((starts, _)) = &mut self.log { starts.push(Start { t, key: key.into(), bus, db }); }
+        Some(h)
     }
 }
 
