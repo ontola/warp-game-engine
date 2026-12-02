@@ -936,8 +936,29 @@ fn fast_round_phase(at:u32,phase_late:bool)->vec4<u32> {
  // tasks), not the whole work capacity: state[89..92] are its indirect args.
  atomicStore(&counters[STATE_BASE+89],(max(count,atomicLoad(&counters[STATE_BASE+29]))+63u)/64u);atomicStore(&counters[STATE_BASE+90],1u);atomicStore(&counters[STATE_BASE+91],1u);
 }
-// After the drain: compare the reserved totals with their caps. Coarsen fast
-// when a cap refused work or is nearly full, refine back slowly when slack.
+// The factor for an error scale whose budget ended the frame at `fill` of its
+// cap: none inside the 0.85 to 0.92 band, otherwise the step that brings the
+// fill to the band's middle if the budget falls with the cube of the scale.
+// Measured in the Swiss flight (Mancave, 2 December): 6% of camera scale is
+// 16% of the branch slots (exponent 3.0), 6% of shadow scale 5% of the shadow
+// splats (0.9). Assuming the steeper one under-corrects the other and still
+// converges; a budget steeper than the sixth power would overshoot both ways.
+// The fixed steps this replaces (x1.06 over the band, /1.02 under it) threw
+// the slot fill from 0.926 to 0.78 for 0.6 points over the band: 3,300 trees
+// changed their camera cut in that frame and thousands more while the scale
+// crept back, about once per forest stream update.
+// A refused reservation says the demand is over the cap without saying by how
+// much, so it steps at least 2%. One frame relaxes by at most a fifth.
+const FAST_FILL_TARGET:f32=0.885;
+const FAST_FILL_EXPONENT:f32=3.0;
+fn fast_step(fill:f32,blocked:bool)->f32 {
+ let step=pow(clamp(fill,0.45,2.0)/FAST_FILL_TARGET,1.0/FAST_FILL_EXPONENT);
+ if blocked {return max(step,1.02);}
+ if fill>0.92 || fill<0.85 {return step;}
+ return 1.0;
+}
+// After the drain: compare the reserved totals with their caps and move each
+// class's error scale by fast_step.
 @compute @workgroup_size(1) fn fast_adapt() {
  // Last frame's bookings over the splats its raster stored (state[82], copied
  // from the first camera view), smoothed, with 15% margin for the next frame.
@@ -955,8 +976,7 @@ fn fast_round_phase(at:u32,phase_late:bool)->vec4<u32> {
  for(var c=0u;c<2u;c++) {
   let word=79u-c;var s=fast_scale_word(word);
   let blocked=atomicLoad(&counters[STATE_BASE+76u-c])!=0u;
-  if blocked || fills[c]>0.92 {s=s*1.06;}
-  else if fills[c]<0.85 {s=max(select(1.0,CAMERA_CUT_FLOOR,c==0u),s/1.02);}
+  s=max(select(1.0,CAMERA_CUT_FLOOR,c==0u),s*fast_step(fills[c],blocked));
   atomicStore(&counters[STATE_BASE+word],bitcast<u32>(min(s,1e5)));
  }
  // Next frame's shadow slot allowance: what the pool holds below the fill at
@@ -966,9 +986,9 @@ fn fast_round_phase(at:u32,phase_late:bool)->vec4<u32> {
  atomicStore(&counters[STATE_BASE+88],room-min(room,camera_slots));
  {
   var s=fast_scale_word(85u);let floor=fast_scale(256u);
-  if atomicLoad(&counters[STATE_BASE+86])!=0u || f.w>0.92 {s=max(s,floor)*1.06;}
-  else if f.w<0.85 {s=s/1.02;}
-  atomicStore(&counters[STATE_BASE+85],bitcast<u32>(clamp(s,floor,1e5)));
+  let step=fast_step(f.w,atomicLoad(&counters[STATE_BASE+86])!=0u);
+  if step>1.0 {s=max(s,floor);}
+  atomicStore(&counters[STATE_BASE+85],bitcast<u32>(clamp(s*step,floor,1e5)));
  }
  atomicStore(&counters[STATE_BASE+74],bitcast<u32>(fills.x));atomicStore(&counters[STATE_BASE+77],bitcast<u32>(fills.y));
 }
