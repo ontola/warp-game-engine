@@ -27,6 +27,11 @@
   const q = new URLSearchParams(location.search);
   if (q.get('freeze') === 'off') return;
   const HANG_MS = 2000, STILL_MS = 15000, SORRY_MS = 2000, AUTO_MS = 5000, WORKER_MS = 20000, STUCK_MS = 45000;
+  // With the small loading card on screen (a game loading, Spellstorm
+  // between levels) the wait is already shown: the Hang on card only after
+  // 10 s and the Sorry card only after 15 s. Reports go as always (Joep,
+  // 2 December 2026: a loading screen instead of "it hangs").
+  const LOADING_HANG_MS = 10000, LOADING_SORRY_MS = 15000;
   const root = document.documentElement;
   const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   const reloadKeys = mac ? '<kbd>⌘</kbd><kbd>R</kbd>' : '<kbd>F5</kbd>';
@@ -133,7 +138,7 @@ setInterval(() => {
   };
 
   // 3. After a freeze: the sorry card.
-  let last = performance.now(), resetAt = 0, posted = 0, hideTimer = 0;
+  let hangLoading = false, last = performance.now(), resetAt = 0, posted = 0, hideTimer = 0;
   let freeze = null; // { ms, at, where, eventId, reported }
   const seconds = ms => ms < 10000 ? (ms / 1000).toFixed(1).replace(/\.0$/, '') : String(Math.round(ms / 1000));
   const bucket = ms => ms < 10000 ? '5-10 s' : ms < 30000 ? '10-30 s' : '30 s or more';
@@ -192,7 +197,8 @@ setInterval(() => {
       if (w.phase !== 'first-load' && !window.warpHold) {
         freeze = { ms: gap, at: now, where: w, eventId: null, reported: false };
         if (gap >= AUTO_MS) freeze.eventId = window.splitscreenReport?.('freeze', `page froze ${bucket(gap)} in ${w.phase}`, null, 'warning', { tags: { phase: w.phase }, extra: { freeze_ms: Math.round(gap), loading_step: w.step } }) || null;
-        showSorry(freeze);
+        // Back + Y can still report it within two minutes.
+        if (w.phase !== 'loading' || gap >= LOADING_SORRY_MS) showSorry(freeze);
       } else if (gap >= 10000) {
         window.splitscreenReport?.('freeze', `page froze ${bucket(gap)} in ${w.phase}`, null, 'warning', { tags: { phase: w.phase }, extra: { freeze_ms: Math.round(gap), loading_step: w.step } });
       }
@@ -203,6 +209,12 @@ setInterval(() => {
       resetAt = now;
       const off = firstLoad() || crashed();
       if (hang.hidden !== off) hang.hidden = off;
+      const p = progress(), loading = !!p && !p.hidden && p.classList.contains('later');
+      if (loading !== hangLoading) {
+        hangLoading = loading;
+        const extra = loading ? LOADING_HANG_MS - HANG_MS : 0;
+        anims.forEach((a, i) => a.effect.updateTiming({ delay: [HANG_MS, STILL_MS, STILL_MS + 250][i] + extra }));
+      }
       for (const a of anims) a.currentTime = 0;
     }
     if (now - posted > 1000) { posted = now; tell(now); }

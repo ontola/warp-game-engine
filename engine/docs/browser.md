@@ -364,6 +364,9 @@ visible instead of a page that just hangs (Joep, 30 November 2026):
   Y or F4 only sends the bug report (with the game's frame) and says so in
   the top-centre hint; the game plays on (Joep, 2 December 2026). The
   describe link (QR) waits in the room's bug panel.
+- With the small loading card on screen (a game loading, Spellstorm between
+  levels) the wait is already visible: the Hang on card waits 10 s and the
+  Sorry card shows only for 15 s or more. Freezes there are still reported.
 - A loading card whose step does not change for 45 s gets a panel "This is
   taking too long" with Reload (A, Enter) and Keep waiting (B, Esc).
 

@@ -99,6 +99,19 @@ test('browser page scripts: no errors, freeze cards and reports work', { timeout
     await p.waitForTimeout(500);
     assert.equal(envelopes[1]?.type, 'feedback');
     assert.equal(envelopes[1].item.contexts.feedback.associated_event_id, envelopes[0].item.event_id);
+
+    // A freeze under the small loading card (a game loading, Spellstorm
+    // between levels): reported, but no Sorry card under 15 s.
+    await p.evaluate(() => { document.getElementById('freeze-sorry').classList.remove('on'); const box = document.getElementById('warp-progress'); box.hidden = false; });
+    await p.waitForTimeout(500);
+    envelopes.length = 0;
+    await p.evaluate(() => freezeFor(5500));
+    await p.waitForTimeout(500);
+    assert.equal(await on(), false, 'no sorry card for a loading freeze under 15 s');
+    assert.equal(envelopes.length, 1, 'a 5.5 s loading freeze is still reported');
+    assert.equal(envelopes[0].item.tags.phase, 'loading');
+    // Its Hang on card waits 10 s there.
+    assert.equal(await p.evaluate(() => document.getElementById('freeze-hang').getAnimations()[0].effect.getTiming().delay), 10000);
     await p.waitForTimeout(1500);
   } finally {
     await browser.close();
