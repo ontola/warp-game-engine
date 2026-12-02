@@ -163,7 +163,8 @@ const CLIPMAP_BASE_MAX: usize = 4;
 /// only texels far smaller than a pixel there, and the coarse end would stop
 /// short of the visible forest. Level 0 keeps a half extent of at least half
 /// the height. Keeps `prev` within a band so hovering does not flip it (a
-/// change redraws every level).
+/// change redraws the one level new to the ladder; the others keep their
+/// depth under a new index).
 fn clipmap_base(above: f32, prev: Option<usize>) -> usize {
     let target = |h: f32| ((h.max(1.0) / (2.0 * NEAR_SHADOW_EXTENT)).log2().ceil().max(0.0) as usize).min(CLIPMAP_BASE_MAX);
     match prev {

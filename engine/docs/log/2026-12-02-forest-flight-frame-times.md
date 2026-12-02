@@ -14,7 +14,14 @@ Times are `covered_ms`, the interval the timed GPU passes cover.
 | Walk after | 14.3 | 15.6 | 16.4 | 20.0 | 5 of 500 |
 
 The baseline flight ran twice (medians 13.39 and 13.55, the same five frames
-between 48 and 57 ms both times). Every difference was in one pass, the sun
+between 48 and 57 ms both times). A later back-to-back repeat of both builds,
+twice: flight p99 27.6 and 28.7 ms before, 23.2 and 21.3 after; worst 58.1
+and 57.5 before, 26.0 and 23.9 after; median 13.9 before, 11.9 and 11.2
+after. Walk p99 19.2 and 18.4 before, 19.1 and 16.4 after; frames over
+16.7 ms 153 and 104 before, 50 and 2 after (the GPU fixtures ran beside the
+first pair). Two render lib tests fail on the baseline too
+(`fog_tests::opaque_transparent_and_volume_fog_share_visible_background`,
+`grass_selection_entrypoint_and_layout_fit_portable_storage_budget`). Every difference was in one pass, the sun
 clipmap's voxel splat raster: median 1.7 ms, 29 to 36 ms on the five worst
 frames and about 10 ms on most odd frames.
 
