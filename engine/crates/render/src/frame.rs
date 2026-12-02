@@ -3529,6 +3529,20 @@ impl Renderer {
     /// ordinary gameplay uses GPU-side decisions without counter readback.
     #[cfg(test)]
     pub(crate) fn debug_occlusion_enabled(&self)->bool {self.occlusion.enabled}
+    /// The cull counters of a view's foliage seed pass (cull.wgsl CullDraw:
+    /// 0 candidate clusters, 1 triangles, 2 vertices, 4..7 bucket counts).
+    /// Explicit blocking capture for diagnostics.
+    pub fn debug_seed_counters(&self,gpu:&Gpu,view:usize)->Result<Vec<u32>,String> {
+        let seed=self.foliage_seed_depth.as_ref().ok_or("scene has no foliage seed depth")?;
+        let targets=seed.targets.lock().unwrap();
+        let target=targets.get(view).ok_or("no seed target for this view")?;
+        let read=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("seed counters"),size:192,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
+        let mut enc=gpu.device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(&target.targets.counter,0,&read,0,192);
+        gpu.queue.submit([enc.finish()]);read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
+        let words=bytemuck::cast_slice::<u8,u32>(&read.slice(..).get_mapped_range().map_err(|e|e.to_string())?).to_vec();
+        read.unmap();Ok(words)
+    }
     pub fn debug_tree_occlusion(&self,gpu:&Gpu,view:usize,expected_render_sequence:Option<u64>)
         ->Result<crate::occlusion::Diagnostics,String> {
         let diagnostics=self.color_diagnostics.lock().unwrap();
@@ -5391,11 +5405,17 @@ impl Renderer {
         let camera_up_axes=self.camera_up_axes.lock().unwrap().clone();
         let camera_projections=self.camera_projections.lock().unwrap().clone();
         let mut part_animation_views=Vec::new();
+        let mut selection_projections:Vec<Mat4>=Vec::new();
         if (self.part_wind_lod && self.part_wind.is_some()) || self.gpu_forest.is_some() {
             use crate::part_wind::AnimationView;
             for (vi,view) in views.iter().enumerate() {
                 let (w,h)=up.render_size((view.w,view.h))?;
                 let mut projection=camera_projections.get(vi).copied().unwrap_or_else(|| Mat4::perspective_infinite_reverse_rh(view.cam.fov_y,view.w as f32/view.h as f32,view.cam.near));
+                // The forest cut and its seed depth see the camera without the
+                // anti-aliasing jitter: a tree's visibility and projected error
+                // must not change with the sub-pixel offset of the frame, or a
+                // still view re-deals its detail in step with the jitter.
+                selection_projections.push(projection*camera_view(view.cam,camera_up_axes.get(vi).copied()));
                 projection.z_axis.x+=jx*2.0/w as f32;projection.z_axis.y+=jy*2.0/h as f32;
                 part_animation_views.push(AnimationView {
                     view_projection:projection*camera_view(view.cam,camera_up_axes.get(vi).copied()),
@@ -5726,7 +5746,7 @@ impl Renderer {
                 }
                 let t=&seed_targets[vi];
                 let projection=camera_projections.get(vi).copied().unwrap_or_else(||Mat4::perspective_infinite_reverse_rh(v.cam.fov_y,v.w as f32/v.h as f32,v.cam.near));
-                let mut uniform=view_uniform(part_animation_views[vi].view_projection,v.cam.pos,projection.y_axis.y*0.5*v.h as f32,[light.lod_pixels,v.cam.near,0.,8192.],[size.0 as f32,size.1 as f32,1./size.0 as f32,1./size.1 as f32],cut);
+                let mut uniform=view_uniform(selection_projections[vi],v.cam.pos,projection.y_axis.y*0.5*v.h as f32,[light.lod_pixels,v.cam.near,0.,8192.],[size.0 as f32,size.1 as f32,1./size.0 as f32,1./size.1 as f32],cut);
                 // Any rigid opaque geometry may occlude upstream: everything but
                 // trees and grass, minus see-through materials and deforming or
                 // per-view hidden instances (cull.wgsl OCCLUDERS_ONLY). This is
@@ -5744,7 +5764,7 @@ impl Renderer {
                 let time=self.query.as_ref().map(|(qs,_,_)|{names.push("foliage seed pyramid");(qs,timestamp_pair(&mut ts))});
                 seed.pyramid.encode(gpu,&mut enc,&t.depth,&t.pyramid,time);
             }
-            let current=seed_targets.iter().take(views.len()).enumerate().map(|(i,t)|crate::foliage_seed_visibility::CameraDepth {projection:part_animation_views[i].view_projection,pyramid:&t.pyramid.view}).collect::<Vec<_>>();
+            let current=seed_targets.iter().take(views.len()).enumerate().map(|(i,t)|crate::foliage_seed_visibility::CameraDepth {projection:selection_projections[i],pyramid:&t.pyramid.view}).collect::<Vec<_>>();
             // Encoder-level timestamps: GPUs without them (Apple) leave these
             // untimed, so reserve no pairs that would keep stale values.
             let time=self.query.as_ref().filter(|_|gpu.features.contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS))
@@ -5757,7 +5777,7 @@ impl Renderer {
             // Cameras were appended first; all following consumers are shadow
             // maps (including perspective headlights). Do not infer roles from VP.
             let mut consumers=part_animation_views.iter().copied().enumerate().map(|(i,v)| {
-                if i<views.len(){crate::foliage_select::ConsumerView::camera(v)}
+                if i<views.len(){crate::foliage_select::ConsumerView::camera(crate::part_wind::AnimationView {view_projection:selection_projections[i],..v})}
                 else{crate::foliage_select::ConsumerView::shadow(v)}
             }).collect::<Vec<_>>();
             // The anchored far sun map is a shadow consumer every frame, not only

@@ -270,6 +270,25 @@ fn projected(t:Tree,n:Node,roles:u32)->vec2<f32> {
  }
  return vec2<f32>(all_scale,camera_scale)*t.scale.x;
 }
+// Pixels per metre of the whole tree for the step into needles: its root bound
+// judged no nearer than its own radius. A crown that surrounds the camera has
+// no nearest point to judge it at (the bound gave 1e30 for every tree within a
+// radius of the camera plane, about ten at once in a forest), so no source
+// scale could turn any of them down: at 4K they asked for more needle clusters
+// than the cap holds, a different set of branches lost the race for it each
+// frame, and the scale ran to its 1e5 limit and took the needles off every
+// tree behind them (Joep's capture, Mancave 2 December). Closer than a radius
+// each branch is judged at its own distance (fast_round_phase takes the larger
+// of the two), so the far side of that crown is what gives way first.
+fn tree_step(t:Tree,roles:u32)->f32 {
+ let s=sphere(t,node_at(t.info.x));var scale=0.0;
+ for(var i=0u;i<view.consumer_count.x;i++) {
+  let c=view.consumers[i];if (roles&select(512u,256u,c.pixels.z==0.0))!=0u && visible_in(s,c.vp) {
+   scale=max(scale,error_from(s,1.0,c.vp,c.pixels.xy,s.w));
+  }
+ }
+ return scale*t.scale.x;
+}
 // A unary chain represents the same complete support at several LODs.
 // Intermediate occupancy need not be monotonic: inspect through expensive or
 // nonresident intermediate levels, but publish only a resident affordable end.
@@ -626,9 +645,11 @@ fn visible_in(s:vec4<f32>,vp:mat4x4<f32>)->bool {
  for(var i=0u;i<6u;i++){if dot(planes[i],vec4<f32>(s.xyz,1.0)) < -s.w*length(planes[i].xyz){return false;}}
  return true;
 }
-fn error_in(s:vec4<f32>,error:f32,vp:mat4x4<f32>,pixels:vec2<f32>)->f32 {
+fn error_in(s:vec4<f32>,error:f32,vp:mat4x4<f32>,pixels:vec2<f32>)->f32 {return error_from(s,error,vp,pixels,0.0);}
+// The same bound with the sphere no nearer than `nearest` metres in depth.
+fn error_from(s:vec4<f32>,error:f32,vp:mat4x4<f32>,pixels:vec2<f32>,nearest:f32)->f32 {
  let r=transpose(vp);let p=vec4<f32>(s.xyz,1.0);
- let wlen=length(r[3].xyz);let wmin=dot(r[3],p)-s.w*wlen;
+ let wlen=length(r[3].xyz);let wmin=max(dot(r[3],p)-s.w*wlen,nearest*wlen);
  if wmin<=0.00001{return 1e30;}
  let lx=length(r[0].xyz);let ly=length(r[1].xyz);
  let dx=(lx/wmin+(abs(dot(r[0],p))+s.w*lx)*wlen/(wmin*wmin))*pixels.x*0.5;
@@ -885,7 +906,7 @@ fn fast_round_phase(at:u32,phase_late:bool)->vec4<u32> {
  // balls among needles (Joep, 13 November). KERN_SOURCE_PER_TREE=0: per branch.
  if (task.z&256u)!=0u && source_leaves && task.y!=NONE && (n.links.w&1u)==0u {
   var step=scale.x;
-  if SOURCE_PER_TREE {step=max(step,projected(t,node_at(t.info.x),task.z).x);}
+  if SOURCE_PER_TREE {step=max(step,tree_step(t,task.z));}
   let s=fast_source_scale()/select(1.0,CUT_HYSTERESIS,detailed);
   if step<1e29 && step*n.error.x<=view.pixels.z*s && step*n.error.y<=s {return task;}
  }

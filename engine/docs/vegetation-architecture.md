@@ -1920,7 +1920,10 @@ CPU shortlist are used as evidence. Visible root bits union all camera consumers
 a camera looking away contributes nothing. Offscreen-edge uncertainty and
 near-plane/wind-bound crossings fail open. Shadow roles are never removed.
 
-Each camera uses its actual current jittered projection/internal viewport.
+Each camera uses its current projection without the anti-aliasing jitter, for
+the seed depth, the root test and the cut alike: the sub-pixel offset must not
+decide what is visible or how detailed (a still view otherwise re-deals its cut
+in step with the 16-frame jitter). The viewport is the internal one.
 Root bounds include authored wind support. Missing cameras or mismatched matrices
 reject the API call. Terrain seed capacity is 8192 clusters: missing occluders
 reduce rejection rather than create holes. Normal final terrain rendering stays

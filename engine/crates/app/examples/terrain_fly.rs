@@ -1485,6 +1485,8 @@ fn main() -> Result<(), String> {
                     Some(serde_json::json!([tree, sx.round(), sy.round(), (d * 10.0).round() / 10.0, source, voxel, if voxel > 0 { fine } else { 0 }, coarse, whole]))
                 }).collect();
                 writeln!(out, "{}", serde_json::json!({"frame": i, "camera": [cam.pos.x, cam.pos.y, cam.pos.z, game.yaw, game.pitch], "scale": cut.scale, "near": near, "fov_y": cam.fov_y,
+                    "terrain": [game.stats.patches, game.stats.built, game.stats.freed, game.stats.pending],
+                    "seed": headless.renderer().and_then(|r| r.debug_seed_counters(&gpu, 0).ok()).map(|w| w[..8].to_vec()),
                     // used slots, camera splats, shadow splats, source clusters; refusals (76 camera, 75 shadow, 86 source); shadow slots 81, allowance 88.
                     "used": [cut.state[0], cut.state[1], cut.state[2], cut.state[69]], "blocked": [cut.state[76], cut.state[75], cut.state[86]], "shadow_slots": [cut.state[81], cut.state[88]],
                     "fills": [f32::from_bits(cut.state[74]), f32::from_bits(cut.state[77])],
