@@ -138,7 +138,7 @@ pub async fn fetch_game(name: &str) -> Result<PathBuf, String> {
     let t0 = web_time::Instant::now();
     let mut bytes = 0;
     for (i, rel) in files.iter().enumerate() {
-        app::web::progress(Some(0.05 + 0.7 * i as f32 / files.len().max(1) as f32), &format!("Loading {name} ({}/{})", i + 1, files.len()));
+        app::web::progress(Some(0.05 + 0.2 * i as f32 / files.len().max(1) as f32), &format!("Loading {name} ({}/{})", i + 1, files.len()));
         let data = app::web::fetch(&format!("games/{name}/{rel}")).await?;
         bytes += data.len();
         vfs::insert(dir.join(rel), data);
@@ -186,7 +186,7 @@ pub async fn load(name: &str, players: Option<usize>) -> Result<(app::Config, cr
 /// [`load_graphics`] when it starts.
 pub async fn load_scripts(name: &str, players: Option<usize>) -> Result<crate::LuaGame, String> {
     let dir = fetch_game(name).await?;
-    app::web::progress(Some(0.8), &format!("Starting {name}"));
+    app::web::progress(Some(0.27), &format!("Starting {name}"));
     app::web::yield_to_browser().await;
     let t1 = web_time::Instant::now();
     let seats = SEATS.with(|s| { let s = s.borrow(); (s.0 > 0).then(|| s.1.clone()) });
@@ -219,7 +219,7 @@ pub async fn load_graphics(name: &str, mut game: crate::LuaGame) -> Result<(app:
     // a browser has one thread and makes it in the game's first frame.
     #[cfg(target_os = "android")]
     if let Some(gpu) = app::android::gpu() {
-        app::web::progress(Some(0.88), &format!("{name}: preparing the graphics"));
+        app::web::progress(Some(0.3), &format!("{name}: preparing the graphics"));
         app::web::yield_to_browser().await;
         let t2 = web_time::Instant::now();
         let (scene, light) = game.scene_for_renderer(u64::from(gpu.limits.max_storage_buffer_binding_size))?;
@@ -237,11 +237,21 @@ pub async fn load_graphics(name: &str, mut game: crate::LuaGame) -> Result<(app:
     // the switch: the game's first frame only draws.
     #[cfg(all(target_arch = "wasm32", not(target_os = "android")))]
     if app::web::prewarm() && let Some(gpu) = app::web::gpu() {
-        app::web::progress(Some(0.88), &format!("{name}: preparing the graphics"));
+        app::web::progress(Some(0.3), &format!("{name}: preparing the graphics"));
         app::web::yield_to_browser().await;
         game.surface_ahead();
         let (scene, light) = game.scene_for_renderer(u64::from(gpu.limits.max_storage_buffer_binding_size))?;
-        let kept = app::web::prewarm_with(&gpu, name, || { let r = render::Renderer::with_generated_streaming(&gpu, &scene, &light, true); r.warm_later_pipelines(&gpu); r }).await;
+        // Firefox: the compact shade, as the room (app::web::game_compact);
+        // the stand-ins and the real renderer alike, or the real one
+        // compiles a pipeline the stand-ins never asked for.
+        let compact = app::web::game_compact();
+        let kept = app::web::prewarm_with(&gpu, name, || {
+            render::frame::set_force_compact_shade(compact);
+            let r = render::Renderer::with_generated_streaming(&gpu, &scene, &light, true);
+            r.warm_later_pipelines(&gpu);
+            render::frame::set_force_compact_shade(false);
+            r
+        }).await;
         app::web::yield_to_browser().await;
         let t2 = web_time::Instant::now();
         render::startup_profile::force(true);
@@ -250,7 +260,10 @@ pub async fn load_graphics(name: &str, mut game: crate::LuaGame) -> Result<(app:
         // answers the scope later, so its errors are dropped there too.
         // Warp Theft Auto's "meadow aggregate draw" layout wants 18 sampled
         // textures in the vertex stage, over a 16-texture device's limit.
-        let renderer = render::validated(&gpu, || render::Renderer::with_generated_streaming(&gpu, &scene, &light, true))?;
+        render::frame::set_force_compact_shade(compact);
+        let renderer = render::validated(&gpu, || render::Renderer::with_generated_streaming(&gpu, &scene, &light, true));
+        render::frame::set_force_compact_shade(false);
+        let renderer = renderer?;
         render::startup_profile::force(false);
         drop(kept);
         if let Some(p) = renderer.startup_profile() { app::web::log(&format!("{name}: renderer made ahead in {:.0} ms: {}", t2.elapsed().as_secs_f32() * 1000.0, p.slowest(6))); }

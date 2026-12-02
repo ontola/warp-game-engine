@@ -1456,7 +1456,7 @@ pub(crate) mod page {
         // from the cloud, first on the shelf, and started below.
         let own = match warp::web::param("project") {
             Some(token) if token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()) => {
-                app::web::progress(Some(0.1), "Getting your game");
+                app::web::progress(Some(0.3), "Getting your game");
                 let url = format!("{}/v1/game-files/{token}", own_origin());
                 match warp::web::fetch_project(&url).await {
                     Ok((id, title)) => { library.insert(0, own_entry(&id, &title, &url)); Some(id) }
@@ -1481,7 +1481,7 @@ pub(crate) mod page {
         let players = if warp::web::param("players").is_some() { players } else { players.max(super::cloud::restored_seats().len()).min(MAX_SEATS) };
         // The room's QR code on the loading screen while the room is built.
         super::cloud::register_early();
-        app::web::progress(Some(0.2), "Building the Game Room");
+        app::web::progress(Some(0.31), "Building the Game Room");
         let t0 = web_time::Instant::now();
         let mut options = game_room::stage::Options::default();
         // The room's cheap tier wherever the shell's phone preset is on: a

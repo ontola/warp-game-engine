@@ -4281,6 +4281,16 @@ impl Renderer {
             }).clone()
     }
 
+    /// Whether frames without local lights switch to their own shade
+    /// pipelines ([`Self::shade_unlit_cell`]). Not with the compact shade:
+    /// those are made from the full shade's entry point, so a compact
+    /// renderer (a browser's room, every game in Firefox) compiled the full
+    /// shade after all, its longest compile (Stack Together in Firefox:
+    /// 5 s more of a frozen room, 2 December 2026).
+    fn shade_unlit_wanted(&self) -> bool {
+        !self.simple_lighting && self.compact_shade_scene.is_none() && !crate::switches::SHADE_UNLIT.off()
+    }
+
     /// Browser: the pipelines a renderer otherwise makes in a later frame
     /// (glass with motion, shade without local lights), made now. A game
     /// prepared ahead calls this while its pipelines compile, so its first
@@ -4288,7 +4298,7 @@ impl Renderer {
     /// GPU in a prepared game's first frame for these).
     pub fn warm_later_pipelines(&self, gpu: &Gpu) {
         if let Some(t) = &self.transparency { t.warm_motion(gpu); }
-        if !self.simple_lighting && !crate::switches::SHADE_UNLIT.off() { let _ = self.shade_unlit_cell(gpu); }
+        if self.shade_unlit_wanted() { let _ = self.shade_unlit_cell(gpu); }
     }
 
     pub fn reload_shaders(&mut self, gpu: &Gpu) -> Result<bool, String> {
@@ -6521,7 +6531,7 @@ impl Renderer {
             // No spot or local light this frame: the pipelines without them.
             let lights=!self.headlight_state.lock().unwrap().is_empty() || !self.local_light_state.lock().unwrap().is_empty()
                 || !self.clustered.lights.lock().unwrap().is_empty();
-            let unlit_cell=(!lights && !self.simple_lighting && !crate::switches::SHADE_UNLIT.off()).then(|| self.shade_unlit_cell(gpu));
+            let unlit_cell=(!lights && self.shade_unlit_wanted()).then(|| self.shade_unlit_cell(gpu));
             let unlit = unlit_cell.as_ref().and_then(|c| c.get());
             // Terrain and voxels first: glossy surfaces in the main pass
             // reflect the already lit frame around them.
