@@ -91,6 +91,22 @@
     hang.querySelector('.busy').animate([{ opacity: 1 }, { opacity: 0 }], { duration: 250, delay: STILL_MS, fill: 'forwards', easing: 'ease-in' }),
     hang.querySelector('.still').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 350, delay: STILL_MS + 250, fill: 'forwards', easing: 'ease-out' }),
   ];
+  // The room's own notices in the same top-centre zone (the controller
+  // hint, Back hint, join hint...): faded out by the compositor as the
+  // Hang on card comes in, the same way, so the two never overlap (Joep,
+  // 3 December 2026). One keyframe: from whatever the notice shows now.
+  const NOTICES = '#club-notice,#key-hint,#back-hint,#join-hint,#kb-nudge,#pad-hint';
+  const hidden = new Map();
+  const hideNotices = () => {
+    for (const el of document.querySelectorAll(NOTICES)) {
+      if (!hidden.has(el)) hidden.set(el, el.animate([{ opacity: 0 }], { duration: 200, delay: HANG_MS, fill: 'forwards' }));
+    }
+    for (const [el, a] of hidden) {
+      if (!el.isConnected) { a.cancel(); hidden.delete(el); continue; }
+      a.effect.updateTiming({ delay: anims[0].effect.getTiming().delay });
+      a.currentTime = 0;
+    }
+  };
   const progress = () => document.getElementById('warp-progress');
   // The first loading screen has its own bar and logo: no card over it.
   const firstLoad = () => { const p = progress(); return !!p && !p.hidden && !p.classList.contains('later'); };
@@ -216,6 +232,8 @@ setInterval(() => {
         anims.forEach((a, i) => a.effect.updateTiming({ delay: [HANG_MS, STILL_MS, STILL_MS + 250][i] + extra }));
       }
       for (const a of anims) a.currentTime = 0;
+      // No Hang on card (the first loading screen): the notices stay.
+      if (off) { for (const a of hidden.values()) a.cancel(); hidden.clear(); } else hideNotices();
     }
     if (now - posted > 1000) { posted = now; tell(now); }
     requestAnimationFrame(beat);

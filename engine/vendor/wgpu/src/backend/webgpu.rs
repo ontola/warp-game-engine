@@ -75,6 +75,41 @@ pub fn prewarm_pending() -> Vec<String> {
 
 fn prewarm_on() -> bool { PREWARM.load(core::sync::atomic::Ordering::Relaxed) }
 
+static PREWARM_SERIAL: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// Warp: prewarm pipelines are asked for one at a time, each once the one
+/// before is done and the page has painted a frame, instead of all at
+/// once. For Firefox, which compiles them one after another anyway on the
+/// thread that also paints the page: asked all at once it painted nothing
+/// until the last was done (Zen on Windows: 37 s of a picture cropped to
+/// the old window size after going fullscreen, the card at "1 of 43
+/// shaders" all along, 3 December 2026).
+pub fn set_prewarm_serial(on: bool) { PREWARM_SERIAL.store(on, core::sync::atomic::Ordering::Relaxed); }
+
+/// Warp: `device.createXPipelineAsync(desc)` (`kind` "render" or
+/// "compute"), now or, with [`set_prewarm_serial`], after the ones asked
+/// before it and a painted frame.
+fn create_async(device: &webgpu_sys::GpuDevice, kind: &str, desc: &JsValue) -> JsValue {
+    std::thread_local! {
+        static ASK: js_sys::Function = js_sys::Function::new_with_args("device, kind, desc, serial", r#"
+            if (!serial) return kind === 'render' ? device.createRenderPipelineAsync(desc) : device.createComputePipelineAsync(desc);
+            // A copy as it is now: the caller turns `desc` into a stand-in
+            // (another entry point) right after this returns.
+            const d = { ...desc };
+            for (const k of ['vertex', 'fragment', 'compute']) if (desc[k]) d[k] = { ...desc[k] };
+            const make = () => kind === 'render' ? device.createRenderPipelineAsync(d) : device.createComputePipelineAsync(d);
+            const paint = () => new Promise(r => {
+                const t = setTimeout(r, 100);
+                if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(() => { clearTimeout(t); r(); }, 0));
+            });
+            const g = globalThis;
+            const p = (g.__warpPrewarmChain || Promise.resolve()).then(paint).then(make);
+            g.__warpPrewarmChain = p.then(() => {}, () => {});
+            return p;"#);
+    }
+    let serial = PREWARM_SERIAL.load(core::sync::atomic::Ordering::Relaxed);
+    ASK.with(|f| f.call4(&JsValue::NULL, device, &JsValue::from_str(kind), desc, &JsValue::from_bool(serial)).unwrap_or(JsValue::UNDEFINED))
+}
+
 const PREWARM_TIMES: &str = "__warpPrewarmTimes";
 
 /// Warp: each prewarm pipeline's label and when (performance.now, ms) the
@@ -2732,7 +2767,7 @@ impl dispatch::DeviceInterface for WebDevice {
         let known = if prewarm_on() { memo_get(&self.inner, "render", &mapped_desc) } else { None };
         if prewarm_on() && known.is_none() {
             made_label("render", desc.label);
-            prewarm_push(memo_async(&self.inner, "render", &mapped_desc, self.inner.create_render_pipeline_async(&mapped_desc).into()), desc.label);
+            prewarm_push(memo_async(&self.inner, "render", &mapped_desc, create_async(&self.inner, "render", &mapped_desc)), desc.label);
             mapped_vertex_state.set_entry_point("warp_prewarm_stand_in");
         }
         let at = now_ms();
@@ -2785,7 +2820,7 @@ impl dispatch::DeviceInterface for WebDevice {
         let known = if prewarm_on() { memo_get(&self.inner, "compute", &mapped_desc) } else { None };
         if prewarm_on() && known.is_none() {
             made_label("compute", desc.label);
-            prewarm_push(memo_async(&self.inner, "compute", &mapped_desc, self.inner.create_compute_pipeline_async(&mapped_desc).into()), desc.label);
+            prewarm_push(memo_async(&self.inner, "compute", &mapped_desc, create_async(&self.inner, "compute", &mapped_desc)), desc.label);
             mapped_compute_stage.set_entry_point("warp_prewarm_stand_in");
         }
         let at = now_ms();

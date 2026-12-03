@@ -1205,6 +1205,10 @@ impl Shell {
                     log_pinned(&line);
                     let glass = render::portable::glass_sampled_textures();
                     if !render::portable::needed(&limits) && textures < glass { log_pinned(&format!("no glass: transparent surfaces need {glass} sampled textures per stage")); }
+                    // Firefox paints the page on the thread that compiles:
+                    // its prewarm pipelines go one at a time with a painted
+                    // frame between (`?serial=on|off` to try).
+                    wgpu::webgpu::set_prewarm_serial(match query_param("serial").as_deref() { Some("on") => true, Some("off") => false, _ => firefox() });
                     GPU.with(|g| *g.borrow_mut() = Some(l.gpu.clone()));
                     *live.borrow_mut() = Some(l);
                     window.request_redraw();

@@ -23,6 +23,9 @@ Change, which only matters on wasm32 (the WebGPU backend):
   cache. The browser host's "Preparing graphics" (app::web).
   `prewarm_times()` gives each prewarm pipeline's label and when the
   browser finished it (`now_ms()` clock), for "slowest pipelines" logs.
+  `set_prewarm_serial(true)` asks for them one at a time, each after the
+  one before and a painted frame (Firefox, which paints on the thread it
+  compiles on).
 
 - `wgpu::webgpu::set_shader_salt(n)` (Warp addition): renames every WGSL
   entry point to `NAME_wsN` and asks pipelines for that name, so the

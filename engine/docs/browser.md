@@ -416,7 +416,19 @@ before, 2.2 s and 2.5 s after; its first frame 33 s before, 4.2 s after.
 
 The loading bar gives the compile most of its length (from 35% at boot,
 30% for a game) and moves by each pipeline's expected cost (the shade
-pipelines count 12 times), creeping on while one compiles. Other games are not: a game may keep its own "scene built" state
+pipelines count 12 times), creeping on while one compiles.
+
+Firefox also paints the page on the thread it compiles on. Asked for all
+pipelines at once, it painted nothing until the last one was done: Zen on
+Windows showed the first loading card at "1 of 43 shaders" for 37 s, and
+after going fullscreen a picture cropped to the old window size all that
+time (3 December 2026). There the prewarm asks for them one at a time,
+each after the one before is done and a frame is painted
+(`wgpu::webgpu::set_prewarm_serial`, `?serial=on|off`). The longest pause
+is then one pipeline's compile. Warp Theft Auto from the room in
+Playwright Firefox (lavapipe): longest still room 9.4 s -> 3.2 s, its
+first frame 25.8 s -> 5.0 s; the compile itself takes longer (9 s -> 19 s)
+as the room draws between pipelines. Other games are not: a game may keep its own "scene built" state
 (Spellstorm then had "no renderer"). In Chrome and Edge the browser host builds such a renderer twice
 (`app::web` `prewarm`): first with every pipeline made through
 createXPipelineAsync, which the browser compiles in parallel on worker
