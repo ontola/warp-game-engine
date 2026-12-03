@@ -1,0 +1,568 @@
+//! Prototype of a card tier for baked trees: the grown tree's own needle
+//! brushes, grouped along their limbs, each group drawn as two crossed
+//! quads whose texture is that group's real needles and twigs seen square on.
+//! `bake_woodland_tree --cards SPECIES SEED AGE HEIGHT STANDARD_TRIS PHONE_TRIS OUT_DIR`
+//! writes the atlases and, from one camera far and one close, the grown
+//! tree, the cards and the closed-surface tiers at both budgets. Everything
+//! is rasterized on the CPU, so it runs beside a game.
+use super::{grown, tier, wood, Mesh};
+use glam::{Mat3, Mat4, Vec3};
+use render::plant_growth_assembly::{assemble, limits, Look, Parts};
+use render::{plant_growth, scene::THIN_FOLIAGE};
+use std::{fs, path::Path};
+
+const BARK: [f32; 3] = [0.19, 0.128, 0.072];
+const TONES: [[f32; 3]; 3] = [[0.044, 0.100, 0.049], [0.062, 0.139, 0.073], [0.098, 0.184, 0.091]];
+const SUN: Vec3 = Vec3::new(0.45, 0.8, 0.35);
+
+fn lit(albedo: [f32; 3], n: Vec3) -> [f32; 3] {
+    let d = (n.dot(SUN.normalize()) * 0.5 + 0.5).powf(1.5);
+    let k = 2.2 * d + 0.45 + 0.25 * n.y;
+    albedo.map(|c| c * k)
+}
+fn hash(a: u32, b: u32) -> f32 {
+    let mut x = a.wrapping_mul(0x9e37_79b9) ^ b.wrapping_mul(0x85eb_ca6b);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x2c1b_3c6d);
+    x ^= x >> 12;
+    x = x.wrapping_mul(0x297a_2d39);
+    (x ^ (x >> 15)) as f32 / u32::MAX as f32
+}
+
+/// Depth-tested point sampling at pixel centres. `p`: x, y in pixels, z depth.
+struct Raster {
+    w: usize,
+    h: usize,
+    z: Vec<f32>,
+}
+impl Raster {
+    fn new(w: usize, h: usize) -> Self {
+        Self { w, h, z: vec![f32::INFINITY; w * h] }
+    }
+    /// `hit` returns whether the sample is covered (alpha): only then it occludes.
+    fn tri(&mut self, p: [Vec3; 3], mut hit: impl FnMut(usize, [f32; 3]) -> bool) {
+        let edge = |a: Vec3, b: Vec3, x: f32, y: f32| (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+        let area = edge(p[0], p[1], p[2].x, p[2].y);
+        if area.abs() < 1e-12 {
+            return;
+        }
+        let lo = |k: fn(Vec3) -> f32| p.iter().map(|v| k(*v)).fold(f32::MAX, f32::min);
+        let hi = |k: fn(Vec3) -> f32| p.iter().map(|v| k(*v)).fold(f32::MIN, f32::max);
+        let (x0, x1) = ((lo(|v| v.x) - 0.5).ceil().max(0.) as usize, (hi(|v| v.x) - 0.5).floor().min(self.w as f32 - 1.));
+        let (y0, y1) = ((lo(|v| v.y) - 0.5).ceil().max(0.) as usize, (hi(|v| v.y) - 0.5).floor().min(self.h as f32 - 1.));
+        if x1 < 0. || y1 < 0. {
+            return;
+        }
+        for y in y0..=y1 as usize {
+            for x in x0..=x1 as usize {
+                let (sx, sy) = (x as f32 + 0.5, y as f32 + 0.5);
+                let b0 = edge(p[1], p[2], sx, sy) / area;
+                let b1 = edge(p[2], p[0], sx, sy) / area;
+                let b2 = 1. - b0 - b1;
+                if b0 < 0. || b1 < 0. || b2 < 0. {
+                    continue;
+                }
+                let z = b0 * p[0].z + b1 * p[1].z + b2 * p[2].z;
+                let i = y * self.w + x;
+                if z < self.z[i] && hit(i, [b0, b1, b2]) {
+                    self.z[i] = z;
+                }
+            }
+        }
+    }
+}
+
+/// The grown tree as the engine assembles it: every needle and stem.
+struct High {
+    parts: Vec<(Vec<Vec3>, Vec<Vec3>, Vec<u32>)>,
+    /// Placement, normal matrix, part, needles, young twig.
+    instances: Vec<(Mat4, Mat3, u32, bool, bool)>,
+    crown_radius: f32,
+}
+impl High {
+    fn grow(kind: &str, age: u32, seed: u64, size: f32) -> Result<Self, String> {
+        let (rules, look) = if kind == "pine" {
+            (plant_growth::Species::jeffrey_pine(), Look::jeffrey_pine())
+        } else {
+            (plant_growth::Species::norway_spruce(), Look::norway_spruce())
+        };
+        let plant = plant_growth::grow(&rules, age, seed);
+        let (assembly, _) = assemble(&plant, &Parts::for_look(&look), look, seed, limits())?;
+        let bones = assembly.branch_transforms()?;
+        let parts = assembly
+            .parts
+            .iter()
+            .map(|p| {
+                (
+                    p.vertices.iter().map(|v| Vec3::from_array(v.pos)).collect(),
+                    p.vertices.iter().map(|v| Vec3::from_array(v.normal)).collect(),
+                    p.indices.clone(),
+                )
+            })
+            .collect();
+        let mut crown_radius = 0f32;
+        let instances = assembly
+            .instances
+            .iter()
+            .map(|i| {
+                let m = Mat4::from_scale(Vec3::splat(size)) * bones[i.branch as usize] * i.rest;
+                let needles = assembly.materials[i.material as usize].flags & THIN_FOLIAGE != 0;
+                if needles {
+                    let p = m.transform_point3(Vec3::ZERO);
+                    crown_radius = crown_radius.max(p.x.hypot(p.z));
+                }
+                (m, Mat3::from_mat4(m).inverse().transpose(), i.part, needles, i.material == 2)
+            })
+            .collect();
+        Ok(Self { parts, instances, crown_radius })
+    }
+    fn triangles(&self) -> usize {
+        self.instances.iter().map(|i| self.parts[i.2 as usize].2.len() / 3).sum()
+    }
+    fn each(&self, i: usize, mut f: impl FnMut([Vec3; 3], [Vec3; 3])) {
+        let (m, nm, part, ..) = &self.instances[i];
+        let (pos, nor, idx) = &self.parts[*part as usize];
+        for t in idx.chunks_exact(3) {
+            f(
+                [0, 1, 2].map(|k| m.transform_point3(pos[t[k] as usize])),
+                [0, 1, 2].map(|k| (*nm * nor[t[k] as usize]).normalize_or(Vec3::Y)),
+            );
+        }
+    }
+    /// Needles deep in the crown see less sky; both the grown tree and the
+    /// card textures take this same factor.
+    fn albedo(&self, i: usize, p: Vec3) -> [f32; 3] {
+        if !self.instances[i].3 {
+            return BARK;
+        }
+        let r = (p.x.hypot(p.z) / self.crown_radius.max(1e-3)).clamp(0., 1.);
+        let s = ((r - 0.1) / 0.65).clamp(0., 1.);
+        let open = 0.45 + 0.55 * s * s * (3. - 2. * s);
+        let t = hash(i as u32, 77);
+        std::array::from_fn(|k| (TONES[0][k] + (TONES[2][k] - TONES[0][k]) * t) * open)
+    }
+    fn centre(&self, i: usize) -> Vec3 {
+        let needles = self.instances[i].3;
+        self.instances[i].0.transform_point3(if needles { Vec3::ZERO } else { Vec3::Y * 0.5 })
+    }
+}
+
+fn mean(points: &[(Vec3, usize)]) -> Vec3 {
+    points.iter().map(|p| p.0).sum::<Vec3>() / points.len().max(1) as f32
+}
+fn spread(points: &[(Vec3, usize)]) -> f32 {
+    let c = mean(points);
+    points.iter().map(|p| p.0.distance_squared(c)).sum()
+}
+fn halve(points: Vec<(Vec3, usize)>) -> (Vec<(Vec3, usize)>, Vec<(Vec3, usize)>) {
+    let c = mean(&points);
+    let far = |o: Vec3| points.iter().map(|p| p.0).max_by(|a, b| a.distance_squared(o).total_cmp(&b.distance_squared(o))).unwrap();
+    let mut a = far(c);
+    let mut b = far(a);
+    for _ in 0..6 {
+        let (mut l, mut r, mut n, mut k) = (Vec3::ZERO, Vec3::ZERO, 0, 0);
+        for p in &points {
+            if p.0.distance_squared(a) <= p.0.distance_squared(b) {
+                l += p.0;
+                n += 1;
+            } else {
+                r += p.0;
+                k += 1;
+            }
+        }
+        if n == 0 || k == 0 {
+            break;
+        }
+        a = l / n as f32;
+        b = r / k as f32;
+    }
+    let (mut l, mut r): (Vec<_>, Vec<_>) = points.into_iter().partition(|p| p.0.distance_squared(a) <= p.0.distance_squared(b));
+    if r.is_empty() {
+        r = l.split_off(l.len() / 2);
+    }
+    (l, r)
+}
+
+/// Brushes are split where they lie furthest apart until there are `target`
+/// groups: the splits fall between limbs first, then along them.
+fn groups(high: &High, target: usize) -> Vec<Vec<usize>> {
+    let all: Vec<(Vec3, usize)> = high.instances.iter().enumerate().filter(|(_, i)| i.3).map(|(i, _)| (high.centre(i), i)).collect();
+    let mut out = vec![all];
+    while out.len() < target {
+        let Some((index, _)) = out.iter().enumerate().filter(|(_, g)| g.len() > 1).max_by(|a, b| spread(a.1).total_cmp(&spread(b.1))) else {
+            break;
+        };
+        let (l, r) = halve(out.swap_remove(index));
+        out.extend([l, r]);
+    }
+    out.into_iter().map(|g| g.into_iter().map(|p| p.1).collect()).collect()
+}
+/// Principal axes of a point set, widest first.
+fn axes(points: &[Vec3]) -> (Vec3, [Vec3; 3]) {
+    let c = points.iter().sum::<Vec3>() / points.len().max(1) as f32;
+    let power = |skip: &[Vec3]| {
+        let mut a = Vec3::new(0.61, 0.53, 0.59);
+        for _ in 0..24 {
+            let mut next = Vec3::ZERO;
+            for p in points {
+                let mut v = *p - c;
+                for s in skip {
+                    v -= *s * v.dot(*s);
+                }
+                next += v * v.dot(a);
+            }
+            a = next.normalize_or(a);
+        }
+        a
+    };
+    let a = power(&[]);
+    let b = power(&[a]);
+    let b = (b - a * b.dot(a)).normalize_or(a.any_orthonormal_vector());
+    (c, [a, b, a.cross(b)])
+}
+
+struct Card {
+    /// Corner, and the unit directions across, up and out of the card.
+    corner: Vec3,
+    u: Vec3,
+    v: Vec3,
+    n: Vec3,
+    size: [f32; 2],
+    group: usize,
+    /// Texels in the atlas: x, y, width, height.
+    rect: [usize; 4],
+}
+
+struct Atlas {
+    side: usize,
+    /// Colour times coverage, coverage.
+    rgba: Vec<[f32; 4]>,
+    /// Normal times coverage.
+    normal: Vec<Vec3>,
+    texel: f32,
+}
+impl Atlas {
+    /// Bilinear inside one card's rectangle.
+    fn sample(&self, rect: [usize; 4], x: f32, y: f32) -> ([f32; 3], f32, Vec3) {
+        let cx = (x - 0.5).clamp(0., rect[2] as f32 - 1.);
+        let cy = (y - 0.5).clamp(0., rect[3] as f32 - 1.);
+        let (x0, y0) = (cx.floor() as usize, cy.floor() as usize);
+        let (x1, y1) = ((x0 + 1).min(rect[2] - 1), (y0 + 1).min(rect[3] - 1));
+        let (fx, fy) = (cx - x0 as f32, cy - y0 as f32);
+        let mut c = [0f32; 4];
+        let mut n = Vec3::ZERO;
+        for (px, py, w) in [(x0, y0, (1. - fx) * (1. - fy)), (x1, y0, fx * (1. - fy)), (x0, y1, (1. - fx) * fy), (x1, y1, fx * fy)] {
+            let i = (rect[1] + py) * self.side + rect[0] + px;
+            for k in 0..4 {
+                c[k] += self.rgba[i][k] * w;
+            }
+            n += self.normal[i] * w;
+        }
+        let a = c[3].max(1e-6);
+        ([c[0] / a, c[1] / a, c[2] / a], c[3], n.normalize_or(Vec3::Y))
+    }
+}
+
+struct Baked {
+    cards: Vec<Card>,
+    atlas: Atlas,
+    wood: Mesh,
+    groups: usize,
+}
+
+fn bake(high: &High, wood: Mesh, foliage_triangles: usize, side: usize) -> Baked {
+    let wanted = (foliage_triangles / 4).max(1);
+    let groups = groups(high, wanted);
+    let centres: Vec<Vec3> = groups.iter().map(|g| g.iter().map(|&i| high.centre(i)).sum::<Vec3>() / g.len() as f32).collect();
+    // Young twigs are drawn into the cards of the brushes they carry.
+    let mut members: Vec<Vec<usize>> = groups.clone();
+    for (i, inst) in high.instances.iter().enumerate() {
+        if inst.3 || !inst.4 {
+            continue;
+        }
+        let p = high.centre(i);
+        let nearest = (0..centres.len()).min_by(|a, b| centres[*a].distance_squared(p).total_cmp(&centres[*b].distance_squared(p))).unwrap();
+        members[nearest].push(i);
+    }
+    let mut cards = Vec::new();
+    for (g, brushes) in groups.iter().enumerate() {
+        // Each brush spans its shoot and its needles' reach around it.
+        let mut points = Vec::new();
+        for &i in brushes {
+            high.each(i, |p, _| points.extend(p));
+        }
+        let (c, [a, b, d]) = axes(&points);
+        for (u, v, n) in [(a, b, d), (a, d, b)] {
+            let mut lo = [f32::MAX; 2];
+            let mut hi = [f32::MIN; 2];
+            for p in &points {
+                let q = [(*p - c).dot(u), (*p - c).dot(v)];
+                for k in 0..2 {
+                    lo[k] = lo[k].min(q[k]);
+                    hi[k] = hi[k].max(q[k]);
+                }
+            }
+            let size = [(hi[0] - lo[0]).max(0.02), (hi[1] - lo[1]).max(0.02)];
+            cards.push(Card { corner: c + u * lo[0] + v * lo[1], u, v, n, size, group: g, rect: [0; 4] });
+        }
+    }
+    // One texel size for the whole tree: the largest that fits the atlas.
+    let area: f32 = cards.iter().map(|c| c.size[0] * c.size[1]).sum();
+    let mut texel = (area / (0.8 * (side * side) as f32)).sqrt();
+    loop {
+        let mut order: Vec<usize> = (0..cards.len()).collect();
+        let dims: Vec<[usize; 2]> = cards.iter().map(|c| [(c.size[0] / texel).ceil() as usize + 2, (c.size[1] / texel).ceil() as usize + 2]).collect();
+        order.sort_by_key(|&i| std::cmp::Reverse(dims[i][1]));
+        let (mut x, mut y, mut shelf, mut fits) = (0, 0, 0, true);
+        for &i in &order {
+            if x + dims[i][0] > side {
+                x = 0;
+                y += shelf;
+                shelf = 0;
+            }
+            if dims[i][0] > side || y + dims[i][1] > side {
+                fits = false;
+                break;
+            }
+            cards[i].rect = [x + 1, y + 1, dims[i][0] - 2, dims[i][1] - 2];
+            x += dims[i][0];
+            shelf = shelf.max(dims[i][1]);
+        }
+        if fits {
+            break;
+        }
+        texel *= 1.05;
+    }
+    let mut atlas = Atlas { side, rgba: vec![[0.; 4]; side * side], normal: vec![Vec3::ZERO; side * side], texel };
+    const SS: usize = 4;
+    for card in &cards {
+        let (w, h) = (card.rect[2] * SS, card.rect[3] * SS);
+        let mut raster = Raster::new(w, h);
+        let mut colour = vec![[0f32; 3]; w * h];
+        let mut normal = vec![Vec3::ZERO; w * h];
+        let scale = SS as f32 / texel;
+        for &i in &members[card.group] {
+            high.each(i, |p, n| {
+                let s = p.map(|p| {
+                    let q = p - card.corner;
+                    Vec3::new(q.dot(card.u) * scale, q.dot(card.v) * scale, -q.dot(card.n))
+                });
+                let albedo = high.albedo(i, p[0]);
+                raster.tri(s, |at, b| {
+                    colour[at] = albedo;
+                    normal[at] = n[0] * b[0] + n[1] * b[1] + n[2] * b[2];
+                    true
+                });
+            });
+        }
+        for y in 0..card.rect[3] {
+            for x in 0..card.rect[2] {
+                let (mut c, mut n, mut k) = ([0f32; 3], Vec3::ZERO, 0);
+                for sy in 0..SS {
+                    for sx in 0..SS {
+                        let at = (y * SS + sy) * w + x * SS + sx;
+                        if raster.z[at].is_finite() {
+                            for j in 0..3 {
+                                c[j] += colour[at][j];
+                            }
+                            n += normal[at];
+                            k += 1;
+                        }
+                    }
+                }
+                let cover = 1. / (SS * SS) as f32;
+                let at = (card.rect[1] + y) * side + card.rect[0] + x;
+                atlas.rgba[at] = [c[0] * cover, c[1] * cover, c[2] * cover, k as f32 * cover];
+                atlas.normal[at] = n * cover;
+            }
+        }
+    }
+    Baked { cards, atlas, wood, groups: groups.len() }
+}
+
+struct Camera {
+    eye: Vec3,
+    right: Vec3,
+    up: Vec3,
+    forward: Vec3,
+    focal: f32,
+    w: usize,
+    h: usize,
+}
+impl Camera {
+    fn look(eye: Vec3, target: Vec3, fov: f32, w: usize, h: usize) -> Self {
+        let forward = (target - eye).normalize();
+        let right = forward.cross(Vec3::Y).normalize();
+        Self { eye, right, up: right.cross(forward), forward, focal: 0.5 * h as f32 / (0.5 * fov).tan(), w, h }
+    }
+    fn project(&self, p: Vec3) -> Option<Vec3> {
+        let v = p - self.eye;
+        let z = v.dot(self.forward);
+        (z > 0.05).then(|| Vec3::new(0.5 * self.w as f32 + v.dot(self.right) / z * self.focal, 0.5 * self.h as f32 - v.dot(self.up) / z * self.focal, z))
+    }
+    fn triangle(&self, p: [Vec3; 3]) -> Option<[Vec3; 3]> {
+        Some([self.project(p[0])?, self.project(p[1])?, self.project(p[2])?])
+    }
+}
+
+struct Frame {
+    raster: Raster,
+    colour: Vec<[f32; 3]>,
+}
+impl Frame {
+    fn new(camera: &Camera) -> Self {
+        Self { raster: Raster::new(camera.w, camera.h), colour: vec![[0.; 3]; camera.w * camera.h] }
+    }
+    fn mesh(&mut self, camera: &Camera, mesh: &Mesh, colours: &[[f32; 3]]) {
+        for (face, t) in mesh.indices.chunks_exact(3).enumerate() {
+            let p = [0, 1, 2].map(|k| Vec3::from_array(mesh.positions[t[k] as usize]));
+            let n = [0, 1, 2].map(|k| Vec3::from_array(mesh.normals[t[k] as usize]));
+            let albedo = colours[mesh.tones.get(face).copied().unwrap_or(0) as usize % colours.len()];
+            let Some(s) = camera.triangle(p) else { continue };
+            let colour = &mut self.colour;
+            self.raster.tri(s, |at, b| {
+                colour[at] = lit(albedo, (n[0] * b[0] + n[1] * b[1] + n[2] * b[2]).normalize_or(Vec3::Y));
+                true
+            });
+        }
+    }
+    fn high(&mut self, camera: &Camera, high: &High) {
+        for i in 0..high.instances.len() {
+            high.each(i, |p, n| {
+                let Some(s) = camera.triangle(p) else { return };
+                let albedo = high.albedo(i, p[0]);
+                let colour = &mut self.colour;
+                self.raster.tri(s, |at, b| {
+                    colour[at] = lit(albedo, (n[0] * b[0] + n[1] * b[1] + n[2] * b[2]).normalize_or(Vec3::Y));
+                    true
+                });
+            });
+        }
+    }
+    fn cards(&mut self, camera: &Camera, baked: &Baked) {
+        for (id, card) in baked.cards.iter().enumerate() {
+            let corners = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+            let world = corners.map(|c: [f32; 2]| card.corner + card.u * card.size[0] * c[0] + card.v * card.size[1] * c[1]);
+            for t in [[0, 1, 2], [0, 2, 3]] {
+                let Some(s) = camera.triangle(t.map(|k| world[k])) else { continue };
+                let colour = &mut self.colour;
+                self.raster.tri(s, |at, b| {
+                    // Perspective-correct position on the card.
+                    let w = [b[0] / s[0].z, b[1] / s[1].z, b[2] / s[2].z];
+                    let sum = w[0] + w[1] + w[2];
+                    let uv = (0..3).fold([0f32; 2], |uv, k| [uv[0] + corners[t[k]][0] * w[k] / sum, uv[1] + corners[t[k]][1] * w[k] / sum]);
+                    let (albedo, alpha, n) = baked.atlas.sample(card.rect, uv[0] * card.rect[2] as f32, uv[1] * card.rect[3] as f32);
+                    if alpha <= hash(at as u32, id as u32) {
+                        return false;
+                    }
+                    colour[at] = lit(albedo, n);
+                    true
+                });
+            }
+        }
+    }
+    /// Box-filter `ss` x `ss` samples to one sRGB pixel over a plain sky and ground.
+    fn save(&self, camera: &Camera, ss: usize, path: &Path) -> Result<(), String> {
+        let (w, h) = (camera.w / ss, camera.h / ss);
+        let mut image = image::RgbImage::new(w as u32, h as u32);
+        for y in 0..h {
+            for x in 0..w {
+                let mut c = [0f32; 3];
+                for sy in 0..ss {
+                    for sx in 0..ss {
+                        let at = (y * ss + sy) * camera.w + x * ss + sx;
+                        let sample = if self.raster.z[at].is_finite() {
+                            self.colour[at]
+                        } else {
+                            let ray = camera.forward * camera.focal + camera.right * ((x * ss + sx) as f32 - 0.5 * camera.w as f32) - camera.up * ((y * ss + sy) as f32 - 0.5 * camera.h as f32);
+                            let up = ray.normalize().y;
+                            if up < 0. { [0.16, 0.19, 0.11] } else { let t = up.sqrt(); [0.62 - 0.3 * t, 0.72 - 0.22 * t, 0.86 - 0.08 * t] }
+                        };
+                        for k in 0..3 {
+                            c[k] += sample[k];
+                        }
+                    }
+                }
+                image.put_pixel(x as u32, y as u32, image::Rgb(c.map(|v| ((v / (ss * ss) as f32).clamp(0., 1.).powf(1. / 2.2) * 255.) as u8)));
+            }
+        }
+        image.save(path).map_err(|e| e.to_string())
+    }
+}
+
+pub fn run(args: &[String]) -> Result<(), String> {
+    if args.len() != 7 {
+        return Err("bake_woodland_tree --cards SPECIES SEED AGE HEIGHT STANDARD_TRIS PHONE_TRIS OUT_DIR".into());
+    }
+    let kind = args[0].as_str();
+    if kind != "pine" && kind != "spruce" {
+        return Err("the card prototype bakes the grown species: pine or spruce".into());
+    }
+    let number = |i: usize| args[i].parse::<f32>().map_err(|e| format!("{}: {e}", args[i]));
+    let (seed, age, height) = (number(1)? as u64, number(2)? as u32, number(3)?);
+    let budgets = [number(4)? as usize, number(5)? as usize];
+    let out = Path::new(&args[6]);
+    fs::create_dir_all(out).map_err(|e| e.to_string())?;
+
+    // The same fit as the closed-surface tiers, with the trunk scaled like the rest.
+    let mut source = grown(kind, age, seed);
+    let top = source.leaves.iter().map(|p| p.pos.y + p.radius).chain(source.stems.iter().flatten().map(|n| n.pos.y)).fold(0., f32::max);
+    let size = height / top;
+    let root = source.stems[0][0].radius * size;
+    source.fit(height, root)?;
+    let high = High::grow(kind, age, seed, size)?;
+
+    let mut stats = serde_json::json!({"species": kind, "seed": seed, "age": age, "height": height, "grown_triangles": high.triangles()});
+    let mut variants: Vec<(String, Box<dyn Fn(&mut Frame, &Camera)>)> = Vec::new();
+    let high = std::rc::Rc::new(high);
+    {
+        let high = high.clone();
+        variants.push(("grown".into(), Box::new(move |f, c| f.high(c, &high))));
+    }
+    for (budget, side) in budgets.into_iter().zip([2048usize, 1024]) {
+        let trunk = wood(&source, budget);
+        let wood_triangles = trunk.indices.len() / 3;
+        let baked = std::rc::Rc::new(bake(&high, trunk, budget - wood_triangles, side));
+        let mut rgba = image::RgbaImage::new(side as u32, side as u32);
+        for (i, p) in baked.atlas.rgba.iter().enumerate() {
+            let a = p[3].max(1e-6);
+            let c = [p[0] / a, p[1] / a, p[2] / a].map(|v| (v.clamp(0., 1.).powf(1. / 2.2) * 255.) as u8);
+            rgba.put_pixel((i % side) as u32, (i / side) as u32, image::Rgba([c[0], c[1], c[2], (p[3].clamp(0., 1.) * 255.) as u8]));
+        }
+        rgba.save(out.join(format!("atlas-{budget}.png"))).map_err(|e| e.to_string())?;
+        stats[format!("cards_{budget}")] = serde_json::json!({"triangles": wood_triangles + baked.cards.len() * 2, "wood_triangles": wood_triangles,
+            "cards": baked.cards.len(), "groups": baked.groups, "atlas": side, "texel_mm": baked.atlas.texel * 1000.});
+        let closed = std::rc::Rc::new(tier(&source, budget));
+        stats[format!("closed_{budget}")] = serde_json::json!({"triangles": (closed.wood.indices.len() + closed.foliage.indices.len()) / 3});
+        variants.push((format!("cards-{budget}"), Box::new(move |f, c| {
+            f.mesh(c, &baked.wood, &[BARK]);
+            f.cards(c, &baked);
+        })));
+        variants.push((format!("closed-{budget}"), Box::new(move |f, c| {
+            f.mesh(c, &closed.wood, &[BARK]);
+            f.mesh(c, &closed.foliage, &TONES);
+        })));
+    }
+
+    const SS: usize = 3;
+    let heading = Vec3::new(0.86, 0., 0.51);
+    // Close: a brush group on the camera's side of the lower crown.
+    let low = high.instances.iter().enumerate().filter(|(_, i)| i.3).map(|(i, _)| high.centre(i))
+        .filter(|p| p.y < height * 0.55).max_by(|a, b| a.dot(heading).total_cmp(&b.dot(heading))).unwrap_or(Vec3::Y * height * 0.5);
+    let views = [
+        ("far", Camera::look(heading * height * 1.55 + Vec3::Y * height * 0.42, Vec3::Y * height * 0.5, 0.75, 560 * SS, 900 * SS)),
+        ("mid", Camera::look(heading * height * 0.62 + Vec3::Y * height * 0.5, Vec3::Y * height * 0.55 + heading * high.crown_radius * 0.3, 0.75, 560 * SS, 900 * SS)),
+        ("close", Camera::look(low + heading * 2.2 + Vec3::Y * 0.5, low - heading * 0.3, 0.75, 560 * SS, 900 * SS)),
+    ];
+    for (view, camera) in &views {
+        for (name, draw) in &variants {
+            let mut frame = Frame::new(camera);
+            draw(&mut frame, camera);
+            frame.save(camera, SS, &out.join(format!("{view}-{name}.png")))?;
+            // Share of the picture the tree covers: how much of the grown tree's mass a tier keeps.
+            let covered = frame.raster.z.iter().filter(|z| z.is_finite()).count() as f64 / frame.raster.z.len() as f64;
+            stats[format!("cover_{view}")][name.as_str()] = serde_json::json!((covered * 1e4).round() / 1e4);
+        }
+    }
+    fs::write(out.join("stats.json"), serde_json::to_vec_pretty(&stats).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
