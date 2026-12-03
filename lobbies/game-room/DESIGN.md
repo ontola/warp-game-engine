@@ -182,6 +182,13 @@ What a player must do next. Top centre, one at a time.
 - The empty-room notice ("Connect a controller") and the key/join/back
   hints are the **same component** at the same place and size. If two
   are due, the newest replaces the old (crossfade), they never stack.
+- Who draws it: in the room, the lobby (`src/card.rs`: the empty room,
+  a key or a tap with nobody on it, the keyboard nudge with a Hide
+  button), the same on every host. Over a game, the host: HTML
+  `#join-hint`/`#back-hint` in the browser (the game draws in a worker's
+  canvas, which the page's thread cannot draw over) and the shell's
+  banner on Android. The loading page's `#pad-hint` stays HTML (it shows
+  before the engine runs).
 
 ### Toast
 

@@ -44,6 +44,9 @@ impl TablePads {
         self.count = Some(n);
     }
 
+    /// Controllers on the table now (0 until the host has said).
+    pub fn count(&self) -> usize { self.count.unwrap_or(0) }
+
     /// Advances the falls; true when a pad lands this frame (the table thumps).
     pub fn update(&mut self, delta: f32) -> bool {
         let mut landed = false;

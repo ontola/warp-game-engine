@@ -18,6 +18,9 @@ pub struct Caps {
     /// It can follow another room itself (`/play/?follow=CODE`); without, a
     /// visit opens that page in the system browser.
     pub follows_rooms: bool,
+    /// No keyboard to join with (a phone or tablet): the room's controller
+    /// card offers a controller or a phone only.
+    pub no_keyboard: bool,
 }
 
 /// Something the lobby asks of the host around it.

@@ -456,11 +456,38 @@ fn a_host_in_the_program_says_what_it_can_do() {
     assert!(quit(&lobby), "the desktop host quits from the mouse's menu");
 
     // A page closes with its tab, and follows another room itself.
-    lobby.embedded = Some(Embedded::new(Caps { no_quit: true, play_needs_player: true, follows_rooms: true }));
+    lobby.embedded = Some(Embedded::new(Caps { no_quit: true, play_needs_player: true, follows_rooms: true, no_keyboard: false }));
     assert!(!quit(&lobby), "a page has no Quit");
     lobby.open_visit(None);
     lobby.visit_text(app::TextEvent::Insert("ab2cd3".into()));
     lobby.visit_text(app::TextEvent::Enter);
     let asked = lobby.embedded.as_mut().unwrap().take();
     assert_eq!(asked, vec![Request::VisitRoom("AB2CD3".into())]);
+}
+
+#[test]
+fn the_room_draws_its_own_controller_card() {
+    use game_room::embed::{Caps, Embedded};
+    let mut lobby = Lobby::new(options(), 0, 0).unwrap();
+    let card = lobby.room_card().expect("an empty room says how to join");
+    assert_eq!(card.title, "Grab a controller");
+    assert!(card.line.contains("Enter"), "a computer can join on the keyboard: {}", card.line);
+
+    // A phone host has no keyboard, and a pad there says A.
+    lobby.embedded = Some(Embedded::new(Caps { no_keyboard: true, ..Default::default() }));
+    let card = lobby.room_card().unwrap();
+    assert_eq!(card.title, "Press A to join");
+    assert!(!card.line.contains("Enter"));
+
+    // Someone on the keyboard: the nudge, until Hide.
+    let mut lobby = Lobby::new(options(), 1, 0).unwrap();
+    assert!(lobby.room_card().is_none(), "a room with a player and nobody on the keyboard is quiet");
+    lobby.set_keyboard_players(Some("Joep".into()), false);
+    let card = lobby.room_card().unwrap();
+    assert_eq!(card.kicker, "Keyboard & mouse · Joep");
+    assert!(card.hideable);
+    lobby.hide_card();
+    assert!(lobby.room_card().is_none());
+    lobby.set_keyboard_players(Some("Joep & Sanne".into()), true);
+    assert!(lobby.room_card().is_some(), "new keyboard players see it again");
 }

@@ -164,6 +164,8 @@ fn run() -> Result<(), String> {
                 let at = lobby.screen_point(Vec3::new(x, y, game_room_sim::layout::OBJECTS_Z as f32), [w, h]);
                 app::Game::pointer(&mut lobby, app::Pointer { position: at, moved: true, ..Default::default() }, [w, h]);
             }
+            // `--keyboard-players NAME`: NAME plays on the keyboard (the card's nudge).
+            if let Some(who) = arg("--keyboard-players") { lobby.set_keyboard_players(Some(who), false); }
             // `--hover plaque|visit`: the cursor over the middle of that wall screen.
             if let Some(r) = arg("--hover").and_then(|v| if v == "plaque" { lobby.plaque_rect([w, h]) } else { lobby.visit_rect([w, h]) }) {
                 let at = Some([r[0] + r[2] / 2.0, r[1] + r[3] / 2.0]);

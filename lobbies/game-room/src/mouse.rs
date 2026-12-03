@@ -112,6 +112,8 @@ impl Lobby {
         let Some(at) = p.position else { self.mouse.hover = None; return };
         // A click on a player opens what the room can do with them.
         if p.pressed {
+            // Hide on the controller card (card.rs).
+            if let Some(card) = self.room_card() && crate::card::layout(&card, size, crate::hud::ui(size[1] as f32)).1.is_some_and(|r| inside(r, at)) { self.hide_card(); return; }
             // The visit field over the QR code: a click types into it, a
             // click anywhere else lets it go.
             if self.visit_at(at, size) { if !self.visit_typing() { self.open_visit(None); } return; }

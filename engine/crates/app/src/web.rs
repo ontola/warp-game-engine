@@ -1205,6 +1205,10 @@ pub(crate) fn sample_game_state(game: &dyn Game) {
 /// The host tells the shell whether a game (not its room) has the screen:
 /// only then is Back the host's, read on release with its RB/LB chords
 /// ([`crate::back_chord`]). In the room Back stays the room's.
+/// A screen tap in the room (app::android::take_tap): a page has a mouse
+/// and touches as pointers, so never.
+pub fn take_tap() -> bool { false }
+
 pub fn set_in_game(on: bool) { IN_GAME.with(|g| g.set(on)); }
 /// Whether a game (not the room) is on screen ([`set_in_game`]).
 pub fn in_game() -> bool { IN_GAME.with(std::cell::Cell::get) }

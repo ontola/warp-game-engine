@@ -95,7 +95,7 @@
   // hint, Back hint, join hint...): faded out by the compositor as the
   // Hang on card comes in, the same way, so the two never overlap (Joep,
   // 3 December 2026). One keyframe: from whatever the notice shows now.
-  const NOTICES = '#club-notice,#key-hint,#back-hint,#join-hint,#kb-nudge,#pad-hint';
+  const NOTICES = '#back-hint,#join-hint,#pad-hint';
   const hidden = new Map();
   const hideNotices = () => {
     for (const el of document.querySelectorAll(NOTICES)) {

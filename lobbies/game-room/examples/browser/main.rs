@@ -628,28 +628,11 @@ pub(crate) mod page {
         h.dirty = true;
     }
 
-    /// Tell the page whether the room is on screen with nobody in it: it
-    /// shows "press a button on a controller, or scan the code" then
-    /// (`<html data-empty>`, see index.html).
-    fn empty_room(empty: bool) {
-        thread_local! { static SHOWN: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) }; }
-        if SHOWN.with(|s| s.replace(Some(empty))) == Some(empty) { return; }
-        #[cfg(target_os = "android")]
-        android_card::set(Some(empty), None);
-        #[cfg(target_arch = "wasm32")]
-        {
-            let Some(root) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.document_element()) else { return };
-            let _ = if empty { root.set_attribute("data-empty", "") } else { root.remove_attribute("data-empty") };
-        }
-    }
-
-    /// Whether a controller is connected: the page shows A's glyph only
-    /// then (`<html data-pad>`, see index.html `.with-pad`).
+    /// Whether a controller is connected: the loading page's card shows
+    /// A's glyph only then (`<html data-pad>`, see index.html `.with-pad`).
     fn pad_present(pad: bool) {
         thread_local! { static SHOWN: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) }; }
         if SHOWN.with(|s| s.replace(Some(pad))) == Some(pad) { return; }
-        #[cfg(target_os = "android")]
-        android_card::set(None, Some(pad));
         #[cfg(target_arch = "wasm32")]
         {
             let Some(root) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.document_element()) else { return };
@@ -657,47 +640,18 @@ pub(crate) mod page {
         }
     }
 
-    /// The empty room's controller card on Android (index.html
-    /// #club-notice as app::android::notice): "Grab a controller", or once
-    /// one is connected "Press A to join". A phone host has no keyboard:
-    /// the other way in is a phone and the QR code.
-    #[cfg(target_os = "android")]
-    mod android_card {
-        use std::cell::Cell;
-        thread_local! { static STATE: Cell<(bool, bool, Option<&'static str>)> = const { Cell::new((false, false, None)) }; }
-        const KICKER: &str = "Best with a controller";
-        const GRAB: &str = "Grab a controller\nConnect one to join. Or scan the QR code with your phone.";
-        const PRESS: &str = "Press A to join\nOr scan the QR code with your phone.";
-        pub(super) fn set(empty: Option<bool>, pad: Option<bool>) {
-            let (mut e, mut p, shown) = STATE.with(|s| s.get());
-            if let Some(v) = empty { e = v; }
-            if let Some(v) = pad { p = v; }
-            let want = e.then_some(if p { PRESS } else { GRAB });
-            if want != shown {
-                if let Some(old) = shown { app::web::clear_banner(Some(old)); }
-                if let Some(text) = want { app::web::notice(KICKER, text); }
-            }
-            STATE.with(|s| s.set((e, p, want)));
-        }
+    thread_local! {
+        /// A key with nobody on the keyboard, for the room's card (card.rs).
+        static KEY_HINT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// Who plays on the keyboard in the room, and whether two share it.
+        static KEYBOARD: RefCell<(Option<String>, bool)> = const { RefCell::new((None, false)) };
     }
 
-    /// A key pressed while nobody plays on the keyboard: the page shows
-    /// for a moment that Enter joins (`<html data-key-hint>`, see index.html).
+    /// A key pressed while nobody plays on the keyboard: the room's card
+    /// says how to join (card.rs; it nods when it already shows).
     fn key_hint() {
-        thread_local! { static LAST: std::cell::Cell<Option<web_time::Instant>> = const { std::cell::Cell::new(None) }; }
-        if LAST.with(|l| l.get().is_some_and(|t| t.elapsed().as_secs_f32() < 4.0)) { return; }
-        LAST.with(|l| l.set(Some(web_time::Instant::now())));
         app::web::log("keyboard: a key, nobody on it; Enter joins");
-        #[cfg(target_os = "android")]
-        app::web::banner("Press Enter to join", Some(4.0));
-        #[cfg(target_arch = "wasm32")]
-        {
-            let Some(root) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.document_element()) else { return };
-            // Off, a layout, on: the animation runs again.
-            let _ = root.remove_attribute("data-key-hint");
-            let _ = root.get_bounding_client_rect();
-            let _ = root.set_attribute("data-key-hint", "");
-        }
+        KEY_HINT.with(|k| k.set(true));
     }
 
     /// In a game, a controller (or the keyboard: `keyboard`) nobody plays
@@ -722,35 +676,10 @@ pub(crate) mod page {
         (!names.is_empty()).then(|| names.join(" & "))
     }
 
-    /// The room's banner while `who` plays on the keyboard (and mouse):
-    /// Splitscreen Club is made for controllers, connect one and press A;
-    /// that pad then takes `who` over ([`devices`]). `<html data-kb-nudge>`,
-    /// see index.html `#kb-nudge`. None: no banner (nobody on the keyboard,
-    /// or a game on screen).
-    fn controller_nudge(who: Option<String>, split: bool) {
-        thread_local! { static SHOWN: RefCell<Option<(Option<String>, bool)>> = const { RefCell::new(None) }; }
-        if SHOWN.with(|s| s.borrow().as_ref() == Some(&(who.clone(), split))) { return; }
-        SHOWN.with(|s| *s.borrow_mut() = Some((who.clone(), split)));
-        #[cfg(target_os = "android")]
-        {
-            const TEXT: &str = "Grab a controller\nBest with a controller: connect one and your player moves to it.";
-            match &who { Some(who) => app::web::notice(&format!("Keyboard · {who}"), TEXT), None => app::web::clear_banner(Some(TEXT)) }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let Some(doc) = web_sys::window().and_then(|w| w.document()) else { return };
-            if let (Some(e), Some(who)) = (doc.get_element_by_id("kb-nudge-who"), &who) {
-                e.set_text_content(Some(&if split { format!("Keyboard · {who}") } else { format!("Keyboard & mouse · {who}") }));
-            }
-            let Some(root) = doc.document_element() else { return };
-            let _ = if split { root.set_attribute("data-kb-split", "") } else { root.remove_attribute("data-kb-split") };
-            // Hidden with X: back for other keyboard players.
-            let _ = root.remove_attribute("data-kb-nudge-hidden");
-            // An old join hint (its 4 s long over) would hold the banner back.
-            if who.is_some() { let _ = root.remove_attribute("data-join-hint"); }
-            let _ = if who.is_some() { root.set_attribute("data-kb-nudge", "") } else { root.remove_attribute("data-kb-nudge") };
-        }
-    }
+    /// Who plays on the keyboard (and mouse) while the room is on screen;
+    /// the room's card nudges them to a controller (card.rs). None: nobody,
+    /// or a game on screen.
+    fn controller_nudge(who: Option<String>, split: bool) { KEYBOARD.with(|k| *k.borrow_mut() = (who, split)); }
 
     /// Whether `game` declares keyboard play: its catalog entry's
     /// `players.keyboard` (playable on keys) or `players.mouse` (made for
@@ -920,7 +849,10 @@ pub(crate) mod page {
                 self.lobby.set_party(party);
             }
             if let Some(links) = with(|h| std::mem::take(&mut h.links_dirty).then(|| h.links.clone())) { self.lobby.set_links(links); }
-            empty_room(with(|h| h.players == 0 && h.on_screen.is_none()));
+            if KEY_HINT.with(|k| k.replace(false)) { self.lobby.key_hint(); }
+            if app::web::take_tap() { self.lobby.screen_tapped(); }
+            let (who, split) = KEYBOARD.with(|k| k.borrow().clone());
+            self.lobby.set_keyboard_players(who, split);
             // A game picked before anyone joined starts once it can.
             if let Some(game) = with(|h| (h.players > 0 && h.on_screen.is_none() && h.loading.is_none()).then(|| h.waiting.clone()).flatten().filter(|g| fits(&h.party, g, h.players))) {
                 with(|h| h.waiting = None);
@@ -1043,7 +975,7 @@ pub(crate) mod page {
         if with(|h| h.players == 0) {
             app::web::log(&format!("{game}: starts when someone joins; fetching it now"));
             prefetch(game);
-            return empty_room(true);
+            return;
         }
         // Not a game for fewer people than it needs (Relay Keepers with one).
         // (Following another couch: its host counts everyone's people.)
@@ -1188,7 +1120,6 @@ pub(crate) mod page {
                 h.played.push(game.clone());
                 let text = format!("Started {}", title(&h.party, &game));
                 note(h, "game_started", &text, Some(&game));
-                empty_room(false);
                 back_hint(h, &game);
                 // An open beta: say so as it starts (Joep, 27 November 2026).
                 if game_meta(&h.party, &game).is_some_and(|m| m["beta"] == true) {
@@ -1398,7 +1329,6 @@ pub(crate) mod page {
             warp::web::hush(Some(false));
             h.on_screen = Some(game.clone()); app::web::set_in_game(true);
             set_session(h, Some(&game), "running");
-            empty_room(false);
         });
     }
 
@@ -1590,11 +1520,14 @@ pub(crate) mod page {
         }
         let mut lobby = Lobby::new(options, players, 0)?;
         // The page (or app) is the host: it closes with its tab, starts no
-        // game for an empty room, and a browser follows other rooms itself.
+        // game for an empty room, a browser follows other rooms itself, and
+        // a phone has no keyboard.
         lobby.embedded = Some(game_room::embed::Embedded::new(game_room::embed::Caps {
             no_quit: true,
             play_needs_player: true,
             follows_rooms: cfg!(target_arch = "wasm32"),
+            // A phone or tablet has no keyboard to join with.
+            no_keyboard: cfg!(target_os = "android"),
         }));
         lobby.host.no_jukebox = true;
         // Private until somebody opens the room to strangers (Joep,

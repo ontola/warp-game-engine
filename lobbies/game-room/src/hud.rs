@@ -162,6 +162,12 @@ pub fn draw(lobby: &Lobby, size: [u32; 2], _alpha: f32) -> HudDrawList {
     bench(lobby, &mut c, scale);
     c.over();
     bug_panel(lobby, &mut c, scale);
+    // The controller card, top centre (card.rs).
+    if let Some(card) = lobby.room_card() {
+        c.over();
+        let hover = lobby.mouse.at.is_some_and(|m| crate::card::layout(&card, size, scale).1.is_some_and(|r| crate::card::inside(r, m)));
+        crate::card::draw(&mut c, &card, size, scale, hover, lobby.card_nod());
+    }
 
     // Toasts, bottom centre; in the catalog view top centre, clear of its
     // buttons and hints.

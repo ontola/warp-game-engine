@@ -773,18 +773,22 @@ pub fn tap_opens(url: Option<&str>, seconds: f32) {
 fn tapped() {
     if IN_GAME.with(|g| g.get()) { return; }
     if let Some((url, until)) = TAP_OPENS.with(|t| t.borrow_mut().take()) && Instant::now() < until { open_url(&url); return; }
-    // The phone is the TV and a finger plays nobody: the controller card
-    // nods (the empty room's, the loading screen's), or, when none is up,
-    // says so for a moment (the browser page's #key-hint for a key).
+    // The phone is the TV and a finger plays nobody: the loading screen's
+    // controller card nods; in the room the game hears of it ([`take_tap`]:
+    // the Game Room's own card nods or says how to join).
     NOD.with(|n| n.set(Some(Instant::now())));
-    let card = KICKER.with(|k| k.borrow().is_some()) && BANNER.with(|b| b.borrow().is_none());
     let loading = SHELL.with(|s| s.borrow().as_ref().is_none_or(|s| s.frames == 0));
-    if !card && !loading {
-        let title = if pads_connected() > 0 { "Press A to join" } else { "Grab a controller" };
-        banner(&format!("{title}\nThe screen is the TV: connect a controller, or scan the QR code with your phone."), Some(4.0));
-        PASSING_KICKER.with(|k| *k.borrow_mut() = Some("Best with a controller".into()));
-    }
+    if !loading { TAPPED.with(|t| t.set(true)); }
 }
+
+thread_local! {
+    /// The screen was tapped in the room since the last [`take_tap`].
+    static TAPPED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the screen was tapped in the room since the last call (true
+/// once per tap): the phone is the TV, so a tap plays nobody.
+pub fn take_tap() -> bool { TAPPED.with(|t| t.replace(false)) }
 
 /// Open `url` in the phone's browser (an ACTION_VIEW intent).
 pub fn open_url(url: &str) {
