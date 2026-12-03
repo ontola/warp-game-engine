@@ -1669,12 +1669,13 @@ pub(crate) mod page {
         #[cfg(not(target_arch = "wasm32"))]
         let following = false;
         let direct = own.or_else(|| warp::web::param("game")).filter(|_| !following);
-        // Firefox (and Zen): the game up next gets ready behind the first
-        // loading screen, where compiling its shaders stops nothing on
-        // screen (Joep, 3 December 2026: the first Play starts at once).
-        // `?cover=off` shows the room as soon as it is drawn.
+        // `?cover=on` (Firefox, Zen): the game up next gets ready behind the
+        // first loading screen. Off by default: the loading screen never
+        // waits for a game, it goes to the room (Joep, Zen, 3 December 2026:
+        // it ended on "Getting Dead Miles ready"). Without it the first Play
+        // compiles behind the curtain (app::web::curtain).
         #[cfg(target_arch = "wasm32")]
-        if direct.is_none() && app::web::curtain_wanted() && warp::web::param("cover").as_deref() != Some("off") { app::web::hold_first_cover(); }
+        if direct.is_none() && app::web::curtain_wanted() && warp::web::param("cover").as_deref() == Some("on") { app::web::hold_first_cover(); }
         if let Some(game) = direct { start(game); }
         Ok(())
     }
