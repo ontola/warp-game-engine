@@ -97,7 +97,8 @@ html:not([data-opening]) #warp-progress.later #warp-join{display:none}
 /* The room with nobody in it yet (the engine sets html[data-empty]). */
 #club-notice{position:fixed;top:28px;left:50%;transform:translate(-50%,-12px);opacity:0;visibility:hidden;transition:opacity .35s,transform .35s,visibility .35s;z-index:1}
 html[data-empty] #club-notice{opacity:1;visibility:visible;transform:translate(-50%,0)}
-/* The first game: how to get back to the room, for a few seconds. */
+/* The first game, once its first frame is on screen: how to get back to the
+   lobby, for a few seconds, with the glyph of what the players hold (main.rs back_hint). */
 #key-hint{position:fixed;top:28px;left:50%;transform:translateX(-50%);opacity:0;visibility:hidden;z-index:1}
 #back-hint,#join-hint{position:fixed;top:28px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:16px;padding:16px 24px;border-radius:18px;
   background:var(--panel);border:1px solid var(--line);box-shadow:var(--shadow);backdrop-filter:blur(8px);
@@ -118,6 +119,7 @@ kbd{display:inline-grid;place-items:center;min-width:1.6em;height:1.6em;padding:
 kbd.pill{background:#30303f;color:var(--text);border:1.5px solid #b4b2c8;border-radius:999px;box-shadow:none;padding:0 .7em}
 #back-hint>kbd,#join-hint>kbd{font-size:.95em;height:1.7em;min-width:1.7em}
 #back-hint span,#join-hint span{color:var(--muted)}
+#back-detail:empty{display:none}
 /* Someone plays on the keyboard and mouse (the engine sets html[data-kb-nudge] while
    the room is on screen): the club is made for controllers, A on one takes that
    player over. A panel in the top-centre hint zone (DESIGN.md), kicker amber,
@@ -155,7 +157,7 @@ html:not([data-pad]) .with-pad,html[data-pad] .no-pad{display:none}
 .pad-a{margin:0 .15em}
 .pad-a,#join-hint kbd.pad-a{display:inline-grid;place-items:center;width:1.4em;height:1.4em;padding:0;border-radius:50%;background:#3ddc97;color:#0d1020;font:800 .85em/1 Outfit,system-ui;vertical-align:middle;position:relative;top:-.06em;box-shadow:none;border:0;min-width:0}
 #join-hint kbd.tick{background:none;box-shadow:none;color:var(--green);font-size:1.3em;padding:0}
-#join-detail{display:block;color:var(--muted);font-size:.85em}
+#join-detail,#back-detail{display:block;color:var(--muted);font-size:.85em}
 #join-detail:empty{display:none}
 /* Following another couch's room (online.rs): the way back to being a controller. */
 #as-controller{position:fixed;left:16px;bottom:16px;z-index:2;display:none;align-items:center;gap:10px;padding:10px 16px;border-radius:12px;
@@ -260,7 +262,7 @@ body.debug #warp-games{display:flex!important}
     <rect x="9" y="21" width="10" height="3.5" rx="1.75" fill="#0d1020"/><rect x="12.25" y="17.75" width="3.5" height="10" rx="1.75" fill="#0d1020"/><circle cx="33" cy="19.5" r="2.6" fill="#0d1020"/><circle cx="38" cy="24.5" r="2.6" fill="#0d1020"/></svg>
   <div><small>Best with a controller</small><strong><b class="no-pad">Grab a controller</b><b class="with-pad">Press <i class="pad-a">A</i> to join</b></strong><span>Connect one to join. Or press <kbd>Enter</kbd> to play on the keyboard, or scan the QR code with your phone.</span></div>
 </div>
-<div id="back-hint" role="status"><kbd class="pill">Back</kbd><div>Back to the room <span>· <kbd>Tab</kbd> on a keyboard</span></div></div>
+<div id="back-hint" role="status"><kbd id="back-key" class="pill">Back</kbd><div><div>Back to the lobby</div><span id="back-detail"></span></div></div>
 <div id="join-hint" role="status"><kbd id="join-key">A</kbd><div><div id="join-text">Press A to join this game</div><span id="join-detail"></span></div></div>
 <a id="as-controller" href="/app/">Use this computer as a controller instead</a>
 <div id="kb-nudge" class="pad-card" role="status">

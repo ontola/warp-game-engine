@@ -111,6 +111,9 @@ pub(crate) mod page {
         kb_enter: bool,
         /// The game whose keyboard hint is due, and when ([`keyboard_game_hint`]).
         kb_hint: Option<(String, web_time::Instant)>,
+        /// The first game's Back hint, waiting for that game's first frame
+        /// on screen: the game and [`app::web::on_screen_count`] at its start.
+        back_hint: Option<(String, u64)>,
         /// The keyboard (or keyboard half) that last pressed a key: the one
         /// a new pad takes over when two share the keyboard.
         last_keys: Option<Device>,
@@ -355,6 +358,7 @@ pub(crate) mod page {
             seat_device(h, *dev);
         }
         whole_keyboard(h);
+                show_back_hint(h);
                 if h.kb_hint.as_ref().is_some_and(|(_, at)| web_time::Instant::now() >= *at) {
             let (game, _) = h.kb_hint.take().unwrap();
             if h.on_screen.as_deref() == Some(game.as_str()) && let Some(who) = keyboard_player(h) { keyboard_game_hint(h, &game, &who); }
@@ -790,19 +794,61 @@ pub(crate) mod page {
         }
     }
 
-    /// The first game this page starts: the page shows for a few seconds how
-    /// to get back to the room (`<html data-back-hint>`, see index.html).
-    fn back_hint() {
+    /// The first game this page starts: once its first frame is on screen
+    /// (past the loading card, the curtain, the first frame's compile), the
+    /// page shows for a few seconds how to get back to the lobby, with the
+    /// glyph of what the players hold: Back on a controller, Tab on the
+    /// keyboard (Joep, 3 December 2026: shown at Play it played out behind
+    /// the loading card). `<html data-back-hint>`, see index.html.
+    fn back_hint(h: &mut Host, game: &str) {
         #[cfg(target_os = "android")]
         {
+            let _ = (&h, game);
             thread_local! { static SHOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
-            if !SHOWN.with(|s| s.replace(true)) { app::web::banner("Back on a controller brings you back to the room", Some(5.0)); }
+            if !SHOWN.with(|s| s.replace(true)) { app::web::banner("Back on a controller brings you back to the lobby", Some(5.0)); }
         }
         #[cfg(target_arch = "wasm32")]
         {
             let Some(root) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.document_element()) else { return };
-            if !root.has_attribute("data-back-hint") { let _ = root.set_attribute("data-back-hint", ""); }
+            if !root.has_attribute("data-back-hint") { h.back_hint = Some((game.to_string(), app::web::on_screen_count())); }
         }
+    }
+
+    /// The Back hint once its game is on screen ([`back_hint`]); dropped
+    /// when that game is no longer the one on screen (it never showed).
+    fn show_back_hint(h: &mut Host) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let Some((game, at)) = h.back_hint.clone() else { return };
+            if h.on_screen.as_deref() != Some(game.as_str()) { h.back_hint = None; return; }
+            if app::web::on_screen_count() <= at { return; }
+            h.back_hint = None;
+            let Some(doc) = web_sys::window().and_then(|w| w.document()) else { return };
+            let Some(root) = doc.document_element() else { return };
+            if root.has_attribute("data-back-hint") { return; }
+            let pads = h.bound.iter().any(|b| matches!(b, Some(Device::Pad(_))));
+            let halves = h.bound.iter().any(|b| matches!(b, Some(Device::KeyHalf(_))));
+            let keys = halves || h.bound.contains(&Some(Device::Keyboard));
+            // Glyph first, then the verb (DESIGN.md "Hint"); the muted line
+            // only for a second kind of device at the table.
+            let (glyph, class, detail) = match (pads, keys) {
+                (false, true) if halves => ("Tab", None, "<kbd>Backspace</kbd> on the right half"),
+                (false, true) => ("Tab", None, ""),
+                (true, true) => ("Back", Some("pill"), "<kbd>Tab</kbd> on the keyboard"),
+                _ => ("Back", Some("pill"), ""),
+            };
+            if let Some(e) = doc.get_element_by_id("back-key") {
+                e.set_text_content(Some(glyph));
+                let _ = match class { Some(c) => e.set_attribute("class", c), None => e.remove_attribute("class") };
+            }
+            if let Some(e) = doc.get_element_by_id("back-detail") { e.set_inner_html(detail); }
+            app::web::log(&format!("hint: {glyph}, back to the lobby"));
+            let _ = root.set_attribute("data-back-hint", "");
+            // The keyboard hint for this game comes after it (its 7 s), in the same place.
+            if let Some((g, at)) = &mut h.kb_hint && *g == game { *at = (*at).max(web_time::Instant::now() + std::time::Duration::from_secs_f32(7.5)); }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        { let _ = h; }
     }
 
     /// The room on screen: its lobby, and the page's host answering it.
@@ -1144,7 +1190,7 @@ pub(crate) mod page {
                 let text = format!("Started {}", title(&h.party, &game));
                 note(h, "game_started", &text, Some(&game));
                 empty_room(false);
-                back_hint();
+                back_hint(h, &game);
                 // An open beta: say so as it starts (Joep, 27 November 2026).
                 if game_meta(&h.party, &game).is_some_and(|m| m["beta"] == true) {
                     h.beta_started = Some((game.clone(), web_time::Instant::now()));

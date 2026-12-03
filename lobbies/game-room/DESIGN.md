@@ -178,7 +178,7 @@ What a player must do next. Top centre, one at a time.
 - A panel with: optional icon (44 px) or glyph, a panel title, and
   optionally one muted line.
 - Glyph first, then the verb: `[A] Join this game`, `[Enter] Play with
-  the keyboard`, `[Back] Back to the room`.
+  the keyboard`, `[Back] Back to the lobby` (`[Tab]` for a keyboard player).
 - The empty-room notice ("Connect a controller") and the key/join/back
   hints are the **same component** at the same place and size. If two
   are due, the newest replaces the old (crossfade), they never stack.

@@ -116,8 +116,12 @@ connected pad counts.
 
 In a game: a game's own menu (Start, Esc) offers "Back to lobby" in place
 of Quit when the page hosts it (`app::host_takes_back`, `Game::take_back`);
-the room's menus offer no Quit there. The first game shows a note for 7 s
-that Back or Select (Tab) goes back to the room (`html[data-back-hint]`).
+the room's menus offer no Quit there. The first game, once its first frame
+is on screen (`app::web::on_screen_count`, so not behind its loading card or
+curtain), shows a note for 7 s how to get back to the lobby, with the glyph
+of what the players hold: Back on a controller, Tab on the keyboard (and
+Backspace for the right half of a shared keyboard), both when both are at
+the table (`html[data-back-hint]`, `main.rs` `show_back_hint`).
 A game is not started while nobody is seated: the room shows its notice
 again. The page says what is missing when the browser has no WebGPU (with
 Android's own advice: Chrome, or the Splitscreen Club app) or no adapter for

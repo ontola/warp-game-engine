@@ -388,6 +388,7 @@ fn set_audio_aside() {
 /// The game switched to is on screen: the loading card goes, and the sound
 /// held for it plays.
 fn on_screen() {
+    ON_SCREEN.with(|n| n.set(n.get() + 1));
     // The first loading screen stays while the game up next gets ready
     // behind it ([`hold_first_cover`]).
     if first_cover() { update_progress(Some(0.97), "Getting the first game ready") } else { progress(None, "Ready") }
@@ -756,6 +757,17 @@ thread_local! {
 
 /// The page's first frame (the room's) reached the screen.
 pub fn room_shown() -> bool { SHOWN.with(std::cell::Cell::get) }
+
+thread_local! {
+    /// How many presentations (the room, each game switched to) have put
+    /// their first frame on screen.
+    static ON_SCREEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts each first frame on screen: the room's, and every game's once it
+/// is past its loading card or curtain. A page waits for it to show
+/// something over the game itself (the Back hint), not over its loading.
+pub fn on_screen_count() -> u64 { ON_SCREEN.with(std::cell::Cell::get) }
 
 /// A room frame slower than this is a hitch for [`room_steady`].
 const CALM_FRAME_MS: f64 = 50.0;
