@@ -204,8 +204,9 @@ fn groups(high: &High, target: usize) -> Vec<Vec<usize>> {
     }
     out.into_iter().map(|g| g.into_iter().map(|p| p.1).collect()).collect()
 }
-/// Principal axes of a point set, widest first.
-fn axes(points: &[Vec3]) -> (Vec3, [Vec3; 3]) {
+/// Principal axes of a point set, widest first; with `along`, that is the
+/// first axis and the others are the widest across it.
+fn axes(points: &[Vec3], along: Option<Vec3>) -> (Vec3, [Vec3; 3]) {
     let c = points.iter().sum::<Vec3>() / points.len().max(1) as f32;
     let power = |skip: &[Vec3]| {
         let mut a = Vec3::new(0.61, 0.53, 0.59);
@@ -222,13 +223,13 @@ fn axes(points: &[Vec3]) -> (Vec3, [Vec3; 3]) {
         }
         a
     };
-    let a = power(&[]);
+    let a = along.unwrap_or_else(|| power(&[]));
     let b = power(&[a]);
     let b = (b - a * b.dot(a)).normalize_or(a.any_orthonormal_vector());
     // An axis has no sign of its own: point each to the side the points
     // trail off to, so two groups of the same shape get the same frame.
     let skew = |v: Vec3| if points.iter().map(|p| (*p - c).dot(v).powi(3)).sum::<f32>() < 0. { -v } else { v };
-    let (a, b) = (skew(a), skew(b));
+    let (a, b) = (if along.is_some() { a } else { skew(a) }, skew(b));
     (c, [a, b, a.cross(b)])
 }
 
@@ -319,12 +320,10 @@ fn bake(high: &High, wood: Mesh, foliage_triangles: usize, side: usize, textures
     let wanted = (foliage_triangles / 4).max(1);
     let groups = groups(high, wanted);
     let centres: Vec<Vec3> = groups.iter().map(|g| g.iter().map(|&i| high.centre(i)).sum::<Vec3>() / g.len() as f32).collect();
-    // Young twigs are drawn into the cards of the brushes they carry, but
-    // only into a group's own textures: a twig runs where its own limb
-    // runs, and sticks out of any other group that wears it.
+    // Young twigs are drawn into the cards of the brushes they carry.
     let mut members: Vec<Vec<usize>> = groups.clone();
     for (i, inst) in high.instances.iter().enumerate() {
-        if inst.3 || !inst.4 || textures != 0 {
+        if inst.3 || !inst.4 {
             continue;
         }
         let p = high.centre(i);
@@ -333,13 +332,16 @@ fn bake(high: &High, wood: Mesh, foliage_triangles: usize, side: usize, textures
     }
     // Per group: centre, axes, and the box of its needles along them.
     let mut frames = Vec::new();
-    for brushes in &groups {
+    for (g, brushes) in groups.iter().enumerate() {
         // Each brush spans its shoot and its needles' reach around it.
         let mut points = Vec::new();
         for &i in brushes {
             high.each(i, |p, _| points.extend(p));
         }
-        let (c, axes) = axes(&points);
+        // The first axis runs along the group's twigs, tip ahead, so a twig
+        // in a shared texture lies along the limb of whichever group wears it.
+        let limb: Vec3 = members[g][brushes.len()..].iter().map(|&i| high.instances[i].0.transform_vector3(Vec3::Y)).sum();
+        let (c, axes) = axes(&points, limb.try_normalize());
         let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
         for p in &points {
             let q = Vec3::from_array(axes.map(|a| (*p - c).dot(a)));
@@ -396,6 +398,12 @@ fn bake(high: &High, wood: Mesh, foliage_triangles: usize, side: usize, textures
         let mut normal = vec![Vec3::ZERO; w * h];
         let scale = SS as f32 / texel;
         for &i in &members[card.group] {
+            // A shared texture keeps only the twigs that run along the limb:
+            // a fork's side twig points where no other group has one.
+            let (m, _, _, needles, _) = high.instances[i];
+            if textures != 0 && !needles && m.transform_vector3(Vec3::Y).normalize_or_zero().dot(card.u) < 0.9 {
+                continue;
+            }
             high.each(i, |p, n| {
                 let s = p.map(|p| {
                     let q = p - card.corner;
@@ -509,6 +517,9 @@ impl Frame {
         for (id, card) in baked.cards.iter().enumerate() {
             let corners = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
             let world = corners.map(|c: [f32; 2]| card.corner + card.u * card.size[0] * c[0] + card.v * card.size[1] * c[1]);
+            // The texture holds the side its normal looks at; from behind, the
+            // same needles are seen from their other side.
+            let facing = if (camera.eye - world[0]).dot(card.n) < 0. { -1. } else { 1. };
             for t in [[0, 1, 2], [0, 2, 3]] {
                 let Some(s) = camera.triangle(t.map(|k| world[k])) else { continue };
                 let colour = &mut self.colour;
@@ -521,7 +532,7 @@ impl Frame {
                     if alpha <= hash(at as u32, id as u32) {
                         return false;
                     }
-                    colour[at] = lit(albedo.map(|c| c * card.tint), (card.u * n.x + card.v * n.y + card.n * n.z).normalize_or(Vec3::Y));
+                    colour[at] = lit(albedo.map(|c| c * card.tint), (card.u * n.x + card.v * n.y + card.n * n.z * facing).normalize_or(Vec3::Y));
                     true
                 });
             }
