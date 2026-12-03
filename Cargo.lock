@@ -1694,8 +1694,34 @@ dependencies = [
  "base64 0.22.1",
  "game-room-sim",
  "gdcompat",
- "getrandom 0.3.4",
  "glam 0.31.1",
+ "image",
+ "qrcode",
+ "render",
+ "serde",
+ "serde_json",
+ "splitscreen-club",
+ "tungstenite",
+ "web-time",
+]
+
+[[package]]
+name = "game-room-android"
+version = "0.1.0"
+dependencies = [
+ "android-activity",
+ "app",
+ "game-room-host",
+]
+
+[[package]]
+name = "game-room-host"
+version = "0.1.0"
+dependencies = [
+ "app",
+ "base64 0.22.1",
+ "game-room",
+ "getrandom 0.3.4",
  "growing-guns-app",
  "image",
  "js-sys",
@@ -1707,32 +1733,10 @@ dependencies = [
  "sideways-web",
  "spaceracer-app",
  "spellstorm-app",
- "splitscreen-club",
- "tungstenite",
  "warp",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
- "web-time",
-]
-
-[[package]]
-name = "game-room-android"
-version = "0.1.0"
-dependencies = [
- "android-activity",
- "app",
- "base64 0.22.1",
- "game-room",
- "getrandom 0.3.4",
- "image",
- "qrcode",
- "render",
- "script",
- "serde_json",
- "spaceracer-app",
- "spellstorm-app",
- "warp",
  "web-time",
 ]
 

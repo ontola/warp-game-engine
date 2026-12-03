@@ -77,7 +77,7 @@ pub fn worker_resize(width: u32, height: u32) { app::web_offscreen::resize([widt
 
 // The page's side: the next game warmed in a worker (worker-host.js).
 
-#[wasm_bindgen(module = "/examples/browser/worker-host.js")]
+#[wasm_bindgen(module = "/web/worker-host.js")]
 extern "C" {
     #[wasm_bindgen(js_name = spawnGame)]
     fn spawn_game(folder: &str, players: u32) -> u32;

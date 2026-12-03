@@ -67,7 +67,7 @@ host serves it.
 ## Luau games: Splitscreen Club in a browser
 
 `build-web.py --warp` builds Splitscreen Club for the browser: the Game
-Room lobby first (`lobbies/game-room/examples/browser/main.rs`), then the Luau
+Room lobby first (`lobbies/game-room/host/src/lib.rs`), then the Luau
 games on its shelf, all on one engine download. Each Luau game is only its
 folder of scripts (Neon Siege 120 KB, Stack Together 46 KB). Build and
 serve it:
@@ -96,7 +96,7 @@ The room's light is baked ahead by `game-room bake-light` into
 `room-light.bin` next to the page (`Options::light_cache`): baked on the
 page's one thread it took 44 s, with the file the room is built in 2 s.
 
-Seats (`examples/browser/main.rs`, `app::web::on_devices`): a seat is free
+Seats (`host/src/lib.rs`, `app::web::on_devices`): a seat is free
 until a device presses a button or moves its stick; then that device
 drives it, in the room and in every game after (the shell routes each
 game's seats through the page unless the game binds its own). A device
@@ -127,7 +127,7 @@ again. The page says what is missing when the browser has no WebGPU (with
 Android's own advice: Chrome, or the Splitscreen Club app) or no adapter for
 the GPU.
 
-The cloud room (`examples/browser/cloud.rs`) does what the native host's
+The cloud room (`host/src/cloud.rs`) does what the native host's
 cloud bridge (gamenight `crates/gamenight-local-web/src/cloud.rs`) does:
 it registers a room with a device id the page keeps in localStorage
 (`/v1/lobbies/register`), then polls every 3 s (`/v1/lobbies/poll`) with
@@ -147,7 +147,7 @@ name it with `?cloud=`; without a cloud the room shows no code and plays on.
 To test locally, run `gamenight-cloud` and serve `build/web` and `/v1` on
 one port.
 
-The page (`examples/browser/index.html`, with the room's fonts and icon) is
+The page (`host/web/index.html`, with the room's fonts and icon) is
 Splitscreen Club's loading screen until the room's first frame; later
 loads (a game) show as a small card at the bottom. `?debug` shows the
 engine log and buttons at the top that switch games directly
@@ -328,7 +328,7 @@ each car’s speed and position after sending input through the browser.
 
 ## Error reports (Sentry)
 
-`lobbies/game-room/examples/browser/error-report.js` sends the browser
+`lobbies/game-room/host/web/error-report.js` sends the browser
 host's errors to Sentry, without the Sentry SDK: one envelope POST
 (`text/plain`, no CORS preflight) per error, each message once, at most
 five per page load. Its `DSN` constant is the key of Sentry project
@@ -346,7 +346,7 @@ keep the IP address (`sdk.settings.infer_ip: never`; checked: `user.ip` stays em
 
 ## Freezes: Hang on, Sorry, Report
 
-`lobbies/game-room/examples/browser/freeze-watch.js` makes a freeze
+`lobbies/game-room/host/web/freeze-watch.js` makes a freeze
 visible instead of a page that just hangs (Joep, 30 November 2026):
 
 - **During** a freeze, a "Hang on" card in the top-centre hint zone. The

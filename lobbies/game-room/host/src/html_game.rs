@@ -4,7 +4,7 @@ use app::{Buttons, Config, Controls, Draw, Frame, Game};
 use serde_json::{json, Value};
 use wasm_bindgen::prelude::*;
 
-#[wasm_bindgen(module = "/examples/browser/html-game.js")]
+#[wasm_bindgen(module = "/web/html-game.js")]
 extern "C" {
     #[wasm_bindgen(catch, js_name = catalogJSON)]
     pub(super) async fn catalog_json() -> Result<JsValue, JsValue>;

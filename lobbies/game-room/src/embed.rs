@@ -1,5 +1,5 @@
 //! A host in the same program as the lobby (the browser page, the Android
-//! app: examples/browser/main.rs), instead of the GameNight daemon over a
+//! app: host/src/lib.rs), instead of the GameNight daemon over a
 //! websocket. What it can do is said outright in [`Caps`], never guessed
 //! from how it is reached, and what the lobby asks of it are typed
 //! [`Request`]s it takes after each tick.

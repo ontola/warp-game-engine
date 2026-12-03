@@ -1,3 +1,9 @@
+//! The Splitscreen Club host that runs in the same program as the Game
+//! Room: in a browser page (built by `engine/tools/build-web.py --warp`,
+//! its page in `web/`) and in the Android app (lobbies/game-room/android
+//! depends on this crate). Native desktop builds compile it empty: there
+//! the GameNight daemon is the host.
+//!
 //! Splitscreen Club in a browser: the Game Room first, then the Luau games
 //! on its shelf, all on one engine download (`engine/tools/build-web.py
 //! --warp`). A small host lives in the page: the room's commands (Play,
@@ -33,7 +39,7 @@ mod cloud;
 mod worker_game;
 
 #[cfg(any(target_arch = "wasm32", target_os = "android"))]
-pub(crate) mod page {
+pub mod page {
     use app::{Buttons, Config, Controls, Device, Draw, Frame, Game};
     use game_room::live::Lobby;
     use serde_json::{json, Value};
@@ -810,7 +816,7 @@ pub(crate) mod page {
                     h.dirty = true;
                 }),
                 // The online switch (Public / Private).
-                // (Online couches are browser only, examples/browser/online.rs.)
+                // (Online couches are browser only, host/src/online.rs.)
                 "set_public" => {
                     #[cfg(target_arch = "wasm32")]
                     super::online::set_public(msg["public"].as_bool().unwrap_or(false));
@@ -1770,9 +1776,9 @@ pub(crate) mod page {
     pub fn back_to_room() { leave(app::web::Exit::Back); }
 }
 
+/// The page's start (wasm-bindgen runs it when the module loads): the
+/// room, on the page's thread. A worker loading the same module (a game
+/// warming in the background, worker_game.rs) has no window and starts nothing.
 #[cfg(target_arch = "wasm32")]
-fn main() { if web_sys::window().is_some() { page::main(); } }
-
-#[cfg(not(target_arch = "wasm32"))]
-#[allow(dead_code)]
-fn main() { eprintln!("browser is the Game Room's browser build: engine/tools/build-web.py --warp (engine/docs/browser.md)"); }
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+fn start() { if web_sys::window().is_some() { page::main(); } }

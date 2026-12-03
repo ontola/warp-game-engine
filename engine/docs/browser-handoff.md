@@ -25,7 +25,7 @@ this zero-install link to be the real public launch (around February 2027).
   `on_exit` catches Back (Select / Tab) and a game's Quit.
 - `warp::web` (`engine/crates/warp/src/web.rs`): fetch a game folder, load
   it, the shared WebAudio mixer, the query string.
-- `lobbies/game-room/examples/browser/main.rs`: the Game Room first, with a small
+- `lobbies/game-room/host/src/lib.rs`: the Game Room first, with a small
   host inside the page. The room's commands come out of `Lobby::outbox`;
   Play loads the game, Back returns to the room with the game paused, the TV
   offers Resume. The queue holds every game and never runs dry.
@@ -63,7 +63,7 @@ sees them. Never present such screenshots as evidence of quality or speed.
 - Tested on a real GPU (MacBook Pro M5 Pro, Chrome 156): the device was
   lost on every pass with timestamps; they are off on wasm32 now. Numbers
   in browser.md.
-- The cloud room (`examples/browser/cloud.rs`): room code and QR code,
+- The cloud room (`host/src/cloud.rs`): room code and QR code,
   profiles at the doors and on seats, a phone's pick starts or queues a
   game. Tested against a local `gamenight-cloud`, not yet in production.
 - Back to the room keeps both scenes on the GPU (`app::web::Parked`,
@@ -95,7 +95,7 @@ forwards neither to a browser host yet.
      `web_sys::WebSocket` and `fetch` instead.
    The browser host must do what the native host does for the room: answer
    `next`, `queue_next`, `queue_game`, `remove_playlist_entry`,
-   `close_overlay` (now in `Room::command` in `examples/browser/main.rs`) and
+   `close_overlay` (now in `Room::command` in `host/src/lib.rs`) and
    send the party snapshot to the room with `Lobby::set_party`.
 3. ~~**Players come and go.**~~ Done. Local players are fixed by `?players=`. A pad
    that wakes up should join as a player (in the room and the next game);

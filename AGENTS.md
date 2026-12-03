@@ -159,7 +159,7 @@ games/sideways/tools/test-play-dev.ps1              # Windows
 games/sideways/tools/play-dev-windows.ps1 -Restart  # Windows
 ```
 
-Before pushing a change to the browser host page (`lobbies/game-room/examples/browser/*.js`
+Before pushing a change to the browser host page (`lobbies/game-room/host/web/*.js`
 or its `index.html`), run its page test: the page scripts in headless Chromium
 without a wasm build, failing on any page, console or worker error (about 10 s):
 

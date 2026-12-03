@@ -13,7 +13,7 @@ builds the house viewer with those GLBs in assets/ (open ?house=fzk-haus).
 
     build-web.py --warp [--games neon-siege,stack-together] --serve
 builds Splitscreen Club for the browser: the Game Room lobby
-(lobbies/game-room/examples/browser/main.rs) with those Luau game folders on
+(lobbies/game-room/host) with those Luau game folders on
 its shelf (?game=neon-siege starts in that game). --bare leaves the room
 out (engine/crates/warp/examples/warp_web.rs: the games and a picker). Luau is C++ that needs a C and
 C++ standard library: wasi-libc and libc++ for wasm32 (Debian/Ubuntu:
@@ -138,7 +138,7 @@ parser.add_argument('--port', type=int, default=8790)
 parser.add_argument('--package', default='app', help='crate of the example (default app)')
 parser.add_argument('--example', default='terrain_fly', help='example to build (default terrain_fly)')
 parser.add_argument('--glb', action='append', default=[], help='a GLB to copy into assets/, with its NAME.light.bin when present (house_view)')
-parser.add_argument('--warp', action='store_true', help='build the Game Room with Luau games (lobbies/game-room/examples/browser/main.rs)')
+parser.add_argument('--warp', action='store_true', help='build the Game Room with Luau games (lobbies/game-room/host)')
 parser.add_argument('--sideways', action='store_true', help='build the Game Room with a Sideways-only shelf in build/sideways-web')
 parser.add_argument('--bare', action='store_true', help='with --warp: the games without the room (examples/warp_web.rs)')
 parser.add_argument('--games', default=','.join(WARP_GAMES), help='games/ folders to serve with --warp (comma separated)')
@@ -164,7 +164,7 @@ if args.production_shelf:
 if args.assets_only:
     OUT = Path(args.assets_only).resolve()
 if args.warp:
-    args.package, args.example = ('warp', 'warp_web') if args.bare else ('game-room', 'browser')
+    args.package, args.example = ('warp', 'warp_web') if args.bare else ('game-room-host', 'browser')
 
 
 def files_version(src, files):
@@ -218,7 +218,7 @@ def luau_env(env):
     env['RUSTFLAGS'] += f' -L {cxx}'
 
 
-# Rust games built into the page's engine (examples/browser/builtin.rs):
+# Rust games built into the page's engine (lobbies/game-room/host/src/builtin.rs):
 # `root` is what files.json is relative to (the game fetches
 # games/NAME/files.json and those files), `files` globs below it, and its
 # shelf entry: `meta` a gamenight.json (cover.png beside it) or the fields
@@ -306,7 +306,7 @@ def copy_games(names):
                          'beta': meta.get('beta') is True, 'version': str(meta.get('version') or files_version(src, files)),
                          'bots': tomllib.loads((src / 'game.toml').read_text()).get('bots', 0) if (src / 'game.toml').exists() else 0})
     for name, game in ({} if args.luau_only else RUST_GAMES).items():
-        # A Rust game built into the engine (examples/browser/builtin.rs):
+        # A Rust game built into the engine (lobbies/game-room/host/src/builtin.rs):
         # its files, files.json relative to its root, and its shelf entry.
         if (args.sideways and name != 'sideways') or (name == 'sideways' and (args.assets_only or args.bare)):
             continue
@@ -419,14 +419,18 @@ if not args.no_build:
     target_dir = ROOT / env.get('CARGO_TARGET_DIR', 'target')
     if args.warp:
         luau_env(env)
-    subprocess.run(['cargo', 'build', '--release', '--target', 'wasm32-unknown-unknown', '-p', args.package, '--example', args.example], cwd=ROOT, env=env, check=True)
+    # The Game Room's host is a library crate (lobbies/game-room/host, lib
+    # `browser`); the others are examples.
+    host = args.package == 'game-room-host'
+    what = ['--lib'] if host else ['--example', args.example]
+    subprocess.run(['cargo', 'build', '--release', '--target', 'wasm32-unknown-unknown', '-p', args.package, *what], cwd=ROOT, env=env, check=True)
     OUT.mkdir(parents=True, exist_ok=True)
-    wasm = target_dir / f'wasm32-unknown-unknown/release/examples/{args.example}.wasm'
+    wasm = target_dir / ('wasm32-unknown-unknown/release/' + ('' if host else 'examples/') + f'{args.example}.wasm')
     subprocess.run([bindgen, '--target', 'web', '--no-typescript', '--out-dir', str(OUT / 'pkg'), str(wasm)], check=True)
     # The Game Room's page is Splitscreen Club's own (branded loading screen,
     # the log and game buttons only with ?debug); the others are the engine's.
     room = args.warp and not args.bare
-    template = ROOT / ('lobbies/game-room/examples/browser/index.html' if room else 'engine/crates/app/web/index.html')
+    template = ROOT / ('lobbies/game-room/host/web/index.html' if room else 'engine/crates/app/web/index.html')
     page = template.read_text().replace('terrain_fly', args.example)
     if args.warp:
         page = page.replace('<title>Terrain fly</title>', '<title>Warp</title>')
@@ -460,19 +464,19 @@ if not args.no_build:
             shutil.copy(ROOT / 'lobbies/game-room/assets/fonts' / name, OUT / 'fonts')
         shutil.copy(ROOT / 'lobbies/game-room/assets/splitscreen-club-icon.png', OUT)
         # qrcode-generator 1.4.4 (MIT, Kazuhiko Arase): the loading screen's QR code.
-        shutil.copy(ROOT / 'lobbies/game-room/examples/browser/qrcode.js', OUT)
+        shutil.copy(ROOT / 'lobbies/game-room/host/web/qrcode.js', OUT)
         # The room's picture behind the first loading card (engine/tools/room-poster.cjs).
-        shutil.copy(ROOT / 'lobbies/game-room/examples/browser/room-poster.jpg', OUT)
-        shutil.copy(ROOT / 'lobbies/game-room/examples/browser/web-catalog.js', OUT)
-        shutil.copy(ROOT / 'lobbies/game-room/examples/browser/error-report.js', OUT)
+        shutil.copy(ROOT / 'lobbies/game-room/host/web/room-poster.jpg', OUT)
+        shutil.copy(ROOT / 'lobbies/game-room/host/web/web-catalog.js', OUT)
+        shutil.copy(ROOT / 'lobbies/game-room/host/web/error-report.js', OUT)
         # The freeze watch: Hang on / Sorry cards and the hang report.
-        shutil.copy(ROOT / 'lobbies/game-room/examples/browser/freeze-watch.js', OUT)
-        shutil.copy(ROOT / 'lobbies/game-room/examples/browser/gamedev.js', OUT)
-        shutil.copy(ROOT / 'lobbies/game-room/examples/browser/voice.js', OUT)
-        shutil.copy(ROOT / 'lobbies/game-room/examples/browser/strangers.js', OUT)
-        shutil.copy(ROOT / 'lobbies/game-room/examples/browser/game-worker.js', OUT)
-        shutil.copy(ROOT / 'lobbies/game-room/examples/browser/job-worker.js', OUT)
-        shutil.copytree(ROOT / 'lobbies/game-room/examples/browser/stories', OUT / 'stories', dirs_exist_ok=True)
+        shutil.copy(ROOT / 'lobbies/game-room/host/web/freeze-watch.js', OUT)
+        shutil.copy(ROOT / 'lobbies/game-room/host/web/gamedev.js', OUT)
+        shutil.copy(ROOT / 'lobbies/game-room/host/web/voice.js', OUT)
+        shutil.copy(ROOT / 'lobbies/game-room/host/web/strangers.js', OUT)
+        shutil.copy(ROOT / 'lobbies/game-room/host/web/game-worker.js', OUT)
+        shutil.copy(ROOT / 'lobbies/game-room/host/web/job-worker.js', OUT)
+        shutil.copytree(ROOT / 'lobbies/game-room/host/web/stories', OUT / 'stories', dirs_exist_ok=True)
     (OUT / 'assets').mkdir(exist_ok=True)
     if args.example == 'terrain_fly':
         for name in TEXTURES:

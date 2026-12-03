@@ -1,7 +1,7 @@
 //! The shell on an Android phone: a NativeActivity drawing with Vulkan,
 //! with the browser shell's API ([`crate::web`] is this module on
 //! Android), so a host written for the browser (the Game Room's
-//! `examples/browser`) runs natively: switching games without reloading,
+//! `host`) runs natively: switching games without reloading,
 //! keeping the lobby and a paused game on the GPU, Back to the lobby,
 //! players joining with a pad. See engine/docs/android-host.md.
 //!

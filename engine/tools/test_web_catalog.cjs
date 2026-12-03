@@ -3,7 +3,7 @@ const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
 const {test} = require('node:test');
 const {runInNewContext} = require('node:vm');
-const script = readFileSync(join(__dirname, '../../lobbies/game-room/examples/browser/web-catalog.js'), 'utf8');
+const script = readFileSync(join(__dirname, '../../lobbies/game-room/host/web/web-catalog.js'), 'utf8');
 const titles = ['ballkickers', 'frog-fighter'].map(id => ({
   id, folder:id, title:id, min_players:1, max_players:4, has_cover:true, web_entry:'godot/' + id + '/index.html',
 }));

@@ -28,7 +28,7 @@ screen.
 
 One palette for HTML, HUD and app. The HUD names are the Rust constants
 in `src/room.rs` / `src/lobby.rs`; the CSS names go in `:root` of
-`examples/browser/index.html` (and `gamepad-party/web/site.css`).
+`host/web/index.html` (and `gamepad-party/web/site.css`).
 
 | Token | Value | CSS | HUD | Use |
 |---|---|---|---|---|

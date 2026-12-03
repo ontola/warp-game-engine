@@ -41,7 +41,7 @@ too; a phone joins as a controller as before, and a follow page whose room
 plays nothing online goes on to `/app/?room=CODE`. One WebRTC link lasts
 the page (`online::Shared`, `Up::Lobby`/`Down::Lobby` for the page's own
 messages); `?online=off` keeps a page local. Code:
-`lobbies/game-room/examples/browser/online.rs`.
+`lobbies/game-room/host/src/online.rs`.
 
 `?signal=wss://HOST` points at another signaling server (default: the
 page's origin) and `?ice=stun:...,turn:...` sets the ICE servers (default
@@ -102,7 +102,7 @@ about 5 ms. Not yet measured between two machines.
 
 ## Voice between couches
 
-The browser host talks too (`lobbies/game-room/examples/browser/voice.js`,
+The browser host talks too (`lobbies/game-room/host/web/voice.js`,
 2026-11-29). One microphone per couch: the page's. The host page relays:
 each following page (`?follow=CODE`) keeps one WebRTC connection with the
 host, signalled in the cloud room `voice-CODE` (the same `/v1/signal`

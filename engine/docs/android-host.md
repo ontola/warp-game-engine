@@ -8,10 +8,10 @@ ran slowly) and in Chrome. Cast or mirror the phone to a TV; controllers
 paired with the phone play, phones join the cloud room with the QR code.
 
 It is the browser host itself ([browser.md](browser.md),
-`lobbies/game-room/examples/browser`), compiled for Android:
+`lobbies/game-room/host`), compiled for Android:
 
 - `lobbies/game-room/android` is a `cdylib` crate (`libsplitscreen_host.so`)
-  that includes `examples/browser/main.rs` and calls its `page::main` from
+  that depends on `game-room-host` (lib `browser`) and calls its `page::main` from
   `android_main`.
 - On Android, `app::web` is `app::android` (`engine/crates/app/src/android.rs`):
   the same API as the browser shell (`run`, `switch`, `switch_keeping`,
