@@ -111,8 +111,11 @@
   // The first loading screen has its own bar and logo: no card over it.
   const firstLoad = () => { const p = progress(); return !!p && !p.hidden && !p.classList.contains('later'); };
   const crashed = () => document.getElementById('warp-crash')?.hidden === false;
+  // A game loading for Play behind the page's curtain (Firefox: index.html #warp-curtain).
+  const curtain = () => document.getElementById('warp-curtain')?.hidden === false;
   const where = () => {
     const p = progress(), game = root.getAttribute('data-playing');
+    if (curtain()) return { phase: 'loading', game: document.getElementById('warp-curtain-title')?.textContent || game || 'room', step: document.getElementById('warp-curtain-step')?.textContent || '' };
     if (p && !p.hidden) return { phase: p.classList.contains('later') ? 'loading' : 'first-load', game: game || 'room', step: document.getElementById('warp-step')?.textContent || '' };
     return { phase: game ? 'game' : 'room', game: game || 'room', step: '' };
   };
@@ -225,7 +228,7 @@ setInterval(() => {
       resetAt = now;
       const off = firstLoad() || crashed();
       if (hang.hidden !== off) hang.hidden = off;
-      const p = progress(), loading = !!p && !p.hidden && p.classList.contains('later');
+      const p = progress(), loading = (!!p && !p.hidden && p.classList.contains('later')) || curtain();
       if (loading !== hangLoading) {
         hangLoading = loading;
         const extra = loading ? LOADING_HANG_MS - HANG_MS : 0;

@@ -202,6 +202,28 @@ body.debug #warp-games{display:flex!important}
 #warp-progress.direct-games:not(.later){display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(10px,3vh,24px);padding:14px 20px;overflow:auto}
 #warp-progress.direct-games:not(.later) .loader{width:min(440px,90vw);align-self:center}
 #warp-progress.direct-games:not(.later) #warp-install{max-width:36rem;text-align:center}
+/* A game loading for Play in Firefox (app::web::curtain): the page over
+   the room, which is not drawn meanwhile (Firefox stops WebGPU frames for
+   each shader it compiles). Only transform and opacity move, which the
+   browser's compositor animates also while the page's thread is busy. */
+#warp-curtain{position:fixed;inset:0;z-index:3;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;padding:24px;box-sizing:border-box;
+  background:radial-gradient(60% 50% at 30% 35%,rgba(255,180,84,.16),transparent 70%),radial-gradient(55% 50% at 72% 65%,rgba(167,139,250,.18),transparent 70%),var(--bg);
+  transition:opacity .25s ease,visibility .25s}
+#warp-curtain[hidden]{display:flex;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .4s ease,visibility .4s}
+#warp-curtain-game{display:flex;align-items:center;gap:20px;max-width:min(520px,86vw)}
+#warp-curtain-game img{width:120px;height:160px;object-fit:cover;border-radius:14px;flex:none;background:rgba(255,255,255,.06);box-shadow:var(--shadow);animation:bob 2.4s ease-in-out infinite}
+#warp-curtain-game img:not([src]){display:none}
+#warp-curtain-game span{display:block;color:var(--muted);font-size:15px}
+#warp-curtain-game strong{display:block;font-size:clamp(24px,4vw,40px);font-weight:800;line-height:1.15}
+#warp-curtain .curtain-track{height:10px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden}
+#warp-curtain-bar{height:100%;width:100%;border-radius:999px;background:var(--amber);transform-origin:left center;transform:scaleX(.02);transition:transform .4s ease}
+#warp-curtain-step{text-align:center;color:var(--muted);font-size:15px;min-height:1.5em}
+#warp-curtain .curtain-dots{display:flex;gap:10px;justify-content:center}
+#warp-curtain .curtain-dots i{width:10px;height:10px;border-radius:50%;background:var(--lilac);animation:curtain-dot 1.2s ease-in-out infinite}
+#warp-curtain .curtain-dots i:nth-child(2){animation-delay:.2s}
+#warp-curtain .curtain-dots i:nth-child(3){animation-delay:.4s}
+#warp-curtain[hidden] *{animation-play-state:paused}
+@keyframes curtain-dot{0%,100%{transform:scale(.6);opacity:.4}50%{transform:scale(1.15);opacity:1}}
 </style>
 </head><body><canvas id="warp" tabindex="0"></canvas>
 <script src="error-report.js"></script>
@@ -227,6 +249,11 @@ body.debug #warp-games{display:flex!important}
   </aside>
   <div id="warp-join" hidden><div id="warp-qr"></div><div><strong>Join with your phone</strong><span>Scan the code, or open <b id="warp-host"></b> and enter <b id="warp-code"></b></span></div></div>
   <p id="warp-install">This is the browser version, with a few games. <a id="warp-install-link" href="https://splitscreen.club/#download">Download Splitscreen Club</a> for every game at full speed.</p>
+</div>
+<div id="warp-curtain" role="status" hidden>
+  <div id="warp-curtain-game"><img id="warp-curtain-cover" alt=""><div><span>Loading</span><strong id="warp-curtain-title"></strong></div></div>
+  <div class="loader"><div class="curtain-track"><div id="warp-curtain-bar"></div></div><div id="warp-curtain-step">Loading</div></div>
+  <div class="curtain-dots" aria-hidden="true"><i></i><i></i><i></i></div>
 </div>
 <div id="club-notice" class="pad-card" role="status">
   <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="4" y="12" width="40" height="22" rx="10" fill="#ffb454"/><circle cx="12" cy="30" r="9" fill="#ffb454"/><circle cx="36" cy="30" r="9" fill="#ffb454"/>

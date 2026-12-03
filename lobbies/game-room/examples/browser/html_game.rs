@@ -13,6 +13,11 @@ extern "C" {
     #[wasm_bindgen(catch, js_name = preload)]
     fn preload_js(entry: &str, title: &str, description: &str) -> Result<bool, JsValue>;
     fn active(session: &str) -> bool;
+    fn shown(session: &str) -> bool;
+    #[wasm_bindgen(js_name = openedAhead)]
+    fn opened_ahead_js(entry: &str, players: usize) -> bool;
+    #[wasm_bindgen(catch, js_name = takeShot)]
+    async fn take_shot_js() -> Result<JsValue, JsValue>;
     #[wasm_bindgen(js_name = dropAhead)]
     pub(super) fn drop_ahead();
     fn input(session: &str, frames: &str);
@@ -81,13 +86,25 @@ impl Game for HtmlGame {
         input(&self.session, &json!(frames).to_string());
     }
     fn mouse_capture(&self) -> Option<bool> { Some(false) }
-    fn shown_by_page(&self) -> bool { !self.mounting }
+    // On screen once the game said ready and drew (html-game.js reveal):
+    // until then the room's loading card stays.
+    fn shown_by_page(&self) -> bool { !self.mounting && shown(&self.session) }
     fn draw(&mut self, frame: &mut Frame) -> Result<Draw, String> {
         Ok(Draw { cameras: Vec::new(), light: Default::default(), hud: render::hud::HudDrawList::new(frame.size) })
     }
 }
 
+/// Whether `entry` for `players` is open beside the room already ([`preload`]).
+pub(super) fn opened_ahead(entry: &str, players: usize) -> bool { opened_ahead_js(entry, players) }
+
 pub(super) fn show_again(session: &str) -> bool { resume(session) }
+
+/// PNG of the frame the game showed when the table left it (pause), for the
+/// room's TV.
+pub(super) async fn take_shot() -> Option<Vec<u8>> {
+    let v = take_shot_js().await.ok()?;
+    v.dyn_ref::<js_sys::Uint8Array>().map(|a| a.to_vec())
+}
 
 /// Open HTML game `game` (its page `entry`) hidden beside the room, for
 /// `players`, so Play shows it ready: welcome and prepare now, start on

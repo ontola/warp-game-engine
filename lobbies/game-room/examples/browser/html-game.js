@@ -32,6 +32,11 @@ export function preload(entry, title, description) {
     return true;
 }
 
+// Whether `entry` for `players` is open ahead (Play shows it without a load).
+export function openedAhead(entry, players) {
+    return !!current?.ahead && current.entry === entry && current.players === players;
+}
+
 // Another game starts: the one opened ahead goes (it would share the GPU).
 export function dropAhead() {
     if (current?.ahead) closeGame();
@@ -39,18 +44,50 @@ export function dropAhead() {
 
 // Show `entry` for Play: the game opened ahead when it is that one for as
 // many players (its session goes back to the engine), else a fresh one.
+// Either way it stays unseen, the room's loading card on screen, until it
+// says it is ready and has drawn after start (Joep, 3 December 2026: Ball
+// Kickers went full screen before it had loaded).
 export function mount(entry, title, description) {
     const {players} = JSON.parse(description);
     if (current?.ahead && current.entry === entry && current.players === players) {
         current.ahead = false;
-        current.layer.style.cssText = SHOWN;
-        current.back.hidden = false;
-        current.frame.focus();
-        if (current.ready) send({type:"start", session:current.prepare.session});
+        if (current.ready) start();
         return current.prepare.session;
     }
     open(entry, title, description, false);
     return current.prepare.session;
+}
+
+// Start the game Play opened and show it once it has drawn a frame or two.
+function start() {
+    const c = current;
+    send({type:"start", session:c.prepare.session});
+    afterFrames(c, 2, () => reveal(c));
+}
+
+// Run `then` after `n` of the game's own frames (or half a second).
+function afterFrames(c, n, then) {
+    let done = false;
+    const finish = () => { if (!done) { done = true; then(); } };
+    setTimeout(finish, 500);
+    try {
+        const w = c.frame.contentWindow;
+        const step = k => k <= 0 ? finish() : w.requestAnimationFrame(() => step(k - 1));
+        step(n);
+    } catch { finish(); }
+}
+
+function reveal(c) {
+    if (current !== c || c.ahead || c.shown) return;
+    c.shown = true;
+    c.layer.style.cssText = SHOWN;
+    c.back.hidden = false;
+    if (!c.layer.hidden) c.frame.focus();
+}
+
+// Whether the game Play opened is on screen (the room's card can go).
+export function shown(session) {
+    return current?.prepare.session === session && !!current.shown;
 }
 
 function open(entry, title, description, ahead) {
@@ -61,7 +98,8 @@ function open(entry, title, description, ahead) {
     const {party, prepare, players} = JSON.parse(description);
     const layer = document.createElement("div");
     layer.id = "html-game";
-    layer.style.cssText = ahead ? AHEAD : SHOWN;
+    // Unseen until ready (mount, reveal).
+    layer.style.cssText = AHEAD;
     const frame = document.createElement("iframe");
     frame.title = title;
     frame.allow = "autoplay; fullscreen; gamepad";
@@ -85,12 +123,14 @@ function open(entry, title, description, ahead) {
                 }, true);
         } catch { /* A navigation away from the lobby origin ends input forwarding. */ }
     });
-    back.hidden = ahead;
-    current = {layer, frame, back, prepare, party, entry, players, ahead, managed:false, ready:false};
+    back.hidden = true;
+    const c = current = {layer, frame, back, prepare, party, entry, players, ahead, managed:false, ready:false, shown:false};
     frame.src = url.href;
     layer.append(frame, back);
     document.body.append(layer);
-    if (!ahead) frame.focus();
+    // A page that never speaks the club's protocol shows once it has
+    // loaded and had time to draw.
+    frame.addEventListener("load", () => setTimeout(() => { if (!c.managed && !c.ahead) reveal(c); }, 3000));
 }
 
 if (typeof window !== "undefined") window.addEventListener("message", e => {
@@ -108,33 +148,70 @@ if (typeof window !== "undefined") window.addEventListener("message", e => {
             current.ready = true;
             // Opened ahead: start waits for Play (mount).
             if (current.ahead) return;
-            send({type:"start", session:msg.session});
+            start();
             if (current.layer.hidden) send({type:"pause", session:msg.session});
-        } else if (msg.type === "request_overlay" && !current.layer.hidden && !current.ahead) {
+        } else if (msg.type === "request_overlay" && current.shown && !current.layer.hidden && !current.ahead) {
             window.warp.back_to_room();
         }
-    } else if (current.managed && msg.type === "request_overlay" && msg.session == null && !current.layer.hidden && !current.ahead) {
+    } else if (current.managed && msg.type === "request_overlay" && msg.session == null && current.shown && !current.layer.hidden && !current.ahead) {
         // The v1 SDK's overlay request may omit the session on its dedicated channel.
         window.warp.back_to_room();
     }
 });
 
 export function active(session) {
-    return current?.prepare.session === session && current.ready && !current.layer.hidden && !current.ahead;
+    return current?.prepare.session === session && current.ready && current.shown && !current.pausing && !current.layer.hidden && !current.ahead;
 }
 export function input(session, frames) {
     if (active(session)) send({type:"controller_frame", session, controllers:JSON.parse(frames)});
 }
 export function pause() {
     if (!current || current.layer.hidden || current.ahead) return true;
-    if (!current.managed) { closeGame(); return false; }
-    send({type:"pause", session:current.prepare.session});
-    current.layer.hidden = true;
+    if (!current.managed || !current.shown) { closeGame(); return false; }
+    const c = current;
+    c.pausing = true;
+    // Its picture for the room's TV (takeShot), grabbed in the game's next
+    // frame right after it drew, before it pauses and hides.
+    c.shot = new Promise(ok => afterFrames(c, 1, () => { ok(grab(c)); hide(c); }));
     document.querySelector("#warp")?.focus();
     return true;
 }
+
+function hide(c) {
+    if (current !== c || !c.pausing) return;
+    c.pausing = false;
+    send({type:"pause", session:c.prepare.session});
+    c.layer.hidden = true;
+}
+
+// The game's biggest canvas, copied to at most 640 wide (null without one).
+function grab(c) {
+    try {
+        const canvases = [...c.frame.contentDocument.querySelectorAll("canvas")];
+        const src = canvases.sort((a, b) => b.width * b.height - a.width * a.height)[0];
+        if (!src || !src.width || !src.height) return null;
+        const w = Math.min(640, src.width), h = Math.max(1, Math.round(w * src.height / src.width));
+        const out = document.createElement("canvas");
+        out.width = w; out.height = h;
+        out.getContext("2d").drawImage(src, 0, 0, w, h);
+        return out;
+    } catch { return null; }
+}
+
+// PNG bytes of the frame the game showed when it was left (pause), or null.
+export async function takeShot() {
+    const p = current?.shot;
+    if (!p) return null;
+    current.shot = undefined;
+    const canvas = await p;
+    if (!canvas) return null;
+    const blob = await new Promise(ok => canvas.toBlob(ok, "image/png"));
+    return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+}
 export function resume(session) {
     if (current?.prepare.session !== session) return false;
+    current.shot = undefined;
+    current.pausing = false;
     current.layer.hidden = false;
     current.frame.focus();
     if (current.ready) send({type:"resume",session});

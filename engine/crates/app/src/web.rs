@@ -155,6 +155,7 @@ pub fn progress(fraction: Option<f32>, step: &str) {
     // Work the player didn't ask for (a game prepared ahead): logged only.
     if MUTED.with(|m| m.get()) > 0 { return; }
     LAST_PROGRESS.with(|l| *l.borrow_mut() = (fraction, step.to_string()));
+    match fraction { Some(f) => curtain_progress(f, step), None => curtain(None) }
     if fraction.is_some() && QUIET.with(|q| q.get().1) { return; }
     show_progress(fraction, step);
 }
@@ -163,6 +164,7 @@ pub fn progress(fraction: Option<f32>, step: &str) {
 fn update_progress(fraction: Option<f32>, step: &str) {
     if MUTED.with(|m| m.get()) > 0 { return; }
     LAST_PROGRESS.with(|l| *l.borrow_mut() = (fraction, step.to_string()));
+    if let Some(f) = fraction { curtain_progress(f, step); }
     if fraction.is_some() && QUIET.with(|q| q.get().1) { return; }
     show_progress(fraction, step);
 }
@@ -234,8 +236,88 @@ fn next_presentation() -> u64 {
     })
 }
 
+thread_local! {
+    /// The page's curtain ([`curtain`]): the presentation it covers and when it rose.
+    static CURTAIN: std::cell::Cell<Option<(u64, Instant)>> = const { std::cell::Cell::new(None) };
+    /// A renderer made behind the curtain, its pipelines still compiling: that presentation draws nothing yet.
+    static COMPILING: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether a game started from the room loads behind the page's curtain
+/// ([`curtain`]): in Firefox (and Zen). It compiles shaders on the thread
+/// that shows WebGPU frames, every compile, also one in a worker's own
+/// device: a room drawn meanwhile stands still for each one (measured,
+/// Firefox 155, 3 December 2026; Joep: the room must never freeze). With
+/// nothing drawn it keeps animating the page. `?curtain=on|off` overrides.
+pub fn curtain_wanted() -> bool {
+    match query_param("curtain").as_deref() {
+        Some("on") => true,
+        Some("off") => false,
+        _ => firefox(),
+    }
+}
+
+/// Raise the page's curtain (`#warp-curtain`: the game's cover, title and
+/// progress, animated by the browser's compositor) over the room for a game
+/// loading for Play, `(title, cover URL)`; `None` lowers it. Once it covers
+/// the room (its fade, 0.3 s), the room is no longer drawn, so nothing
+/// compiled meanwhile stops a picture on screen. It goes when the game's
+/// first frame is on screen ([`on_screen`]), or the load stops.
+pub fn curtain(game: Option<(&str, Option<&str>)>) {
+    let Some(document) = web_sys::window().and_then(|w| w.document()) else { return };
+    let Some(el) = document.get_element_by_id("warp-curtain") else { return };
+    match game {
+        Some((title, cover)) => {
+            if let Some(t) = document.get_element_by_id("warp-curtain-title") { t.set_text_content(Some(title)); }
+            if let Some(img) = document.get_element_by_id("warp-curtain-cover") {
+                let _ = match cover { Some(url) => img.set_attribute("src", url), None => img.remove_attribute("src") };
+            }
+            if let Some(step) = document.get_element_by_id("warp-curtain-step") { step.set_text_content(Some("Loading")); }
+            if let Some(bar) = document.get_element_by_id("warp-curtain-bar") { let _ = bar.set_attribute("style", "transform: scaleX(0.02)"); }
+            let _ = el.remove_attribute("hidden");
+            CURTAIN.set(Some((PRESENTATION.with(|p| p.get()), Instant::now())));
+            log(&format!("{title}: loading behind the curtain, the room not drawn meanwhile"));
+        }
+        None => {
+            if CURTAIN.take().is_some() || !el.has_attribute("hidden") { let _ = el.set_attribute("hidden", ""); }
+        }
+    }
+}
+
+/// The curtain's bar and line, while it is up.
+fn curtain_progress(fraction: f32, step: &str) {
+    if CURTAIN.get().is_none() { return; }
+    let Some(document) = web_sys::window().and_then(|w| w.document()) else { return };
+    if let Some(bar) = document.get_element_by_id("warp-curtain-bar") {
+        let _ = bar.set_attribute("style", &format!("transform: scaleX({:.3})", fraction.clamp(0.02, 1.0)));
+    }
+    // "Splitscreen Club: preparing the graphics": the step, not the name again.
+    let step = step.rsplit_once(": ").map_or(step, |(_, s)| s);
+    let mut chars = step.chars();
+    let step = chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default();
+    if let Some(el) = document.get_element_by_id("warp-curtain-step") { el.set_text_content(Some(&step)); }
+}
+
+/// Whether the curtain covers what is on screen now (the room it rose
+/// over, faded in): that is not drawn.
+fn curtain_covers() -> bool {
+    CURTAIN.get().is_some_and(|(generation, at)| generation == PRESENTATION.with(|p| p.get()) && at.elapsed().as_secs_f32() >= 0.3)
+}
+
+/// Wait until a rising curtain covers the room (at most a second), so no
+/// compile starts while the room still shows.
+pub async fn behind_curtain() {
+    for _ in 0..20 {
+        match CURTAIN.get() {
+            Some((generation, _)) if generation == PRESENTATION.with(|p| p.get()) && !curtain_covers() => sleep(50).await,
+            _ => return,
+        }
+    }
+}
+
 /// The game stopped with an error: shown in the box even when quiet.
 fn stopped(step: &str) {
+    curtain(None);
     next_presentation();
     web_sys::console::log_1(&step.into());
     show_progress(Some(1.0), step);
@@ -273,6 +355,7 @@ fn set_audio_aside() {
 /// held for it plays.
 fn on_screen() {
     progress(None, "Ready");
+    curtain(None);
     QUIET.with(|q| q.set((q.get().0, q.get().0)));
     SHOWN.with(|s| s.set(true));
     SHOWN_AT.with(|s| if s.get().is_none() { s.set(Some(Instant::now())) });
@@ -713,6 +796,7 @@ pub fn gpu() -> Option<render::Gpu> { GPU.with(|g| g.borrow().clone()) }
 /// this ([`prewarm`]); the game's first frame then compiles them.
 pub async fn prewarm_with<T>(gpu: &render::Gpu, name: &str, build: impl FnOnce() -> T) -> Option<wasm_bindgen::JsValue> {
     if !prewarm() { return None; }
+    behind_curtain().await;
     let t = Instant::now();
     wgpu::webgpu::set_prewarm(true); render::frame::set_pipelines_only(true);
     let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -1348,6 +1432,9 @@ impl Shell {
         if steps == 6 { self.acc = 0.0; }
         sample_game_state(&*self.game);
         TAKES.with(|t| t.set(self.game.takes_joins()));
+        // Under the curtain (a game loading for Play, Firefox): the room
+        // ticks but is not drawn (see `curtain`).
+        if curtain_covers() { return Ok(()); }
         let tick_ms = ms(t_tick);
         let alpha = (self.acc / step).clamp(0.0, 1.0);
         let split = self.game.split();
@@ -1489,6 +1576,27 @@ impl Shell {
             return Ok(());
         };
         let draw_ms = ms(t_draw);
+        // Behind the curtain, a renderer just made presents nothing until
+        // the browser has compiled its pipelines: Firefox shows the page
+        // only with every canvas frame, so a frame waiting on a compile
+        // stopped the curtain too (Sideways: 30 s, 3 December 2026).
+        if fresh && CURTAIN.get().is_some() {
+            let generation = PRESENTATION.with(|p| p.get());
+            COMPILING.set(Some(generation));
+            let t = Instant::now();
+            let title = self.cfg.title.clone();
+            // A buffer mapped after the pipelines were asked for: the
+            // browser answers it after them (Firefox handles its GPU
+            // messages in order; its queue's work-done answered early).
+            let probe = live.gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("curtain compile probe"), size: 4, usage: wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+            let kept = probe.clone();
+            probe.slice(..).map_async(wgpu::MapMode::Read, move |_| {
+                drop(kept);
+                if COMPILING.get() == Some(generation) { COMPILING.set(None); }
+                log(&format!("{title}: compiled behind the curtain in {:.0} ms", t.elapsed().as_secs_f32() * 1000.0));
+            });
+        }
+        if COMPILING.get().is_some_and(|g| g == PRESENTATION.with(|p| p.get())) { return Ok(()); }
         let t_out = Instant::now();
         let texture = match live.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,

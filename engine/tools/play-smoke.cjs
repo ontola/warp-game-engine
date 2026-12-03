@@ -35,7 +35,7 @@ try { playwright = require('playwright'); } catch { console.error('play-smoke: n
 const args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : dflt; };
 const browserName = opt('--browser', 'chromium');
-const report = opt('--report'), shots = opt('--shots'), only = opt('--games'), shaderDir = opt('--shaders'), query = opt('--query');
+const report = opt('--report'), shots = opt('--shots'), only = opt('--games'), shaderDir = opt('--shaders'), pipeFile = opt('--pipelines'), query = opt('--query');
 const roomTimeout = +opt('--room-timeout', 240) * 1000, gameTimeout = +opt('--game-timeout', 300) * 1000;
 // --gpu hardware: Chromium on the machine's own GPU (the Mancave's GPU checks,
 // gpu-checks.yml) instead of SwiftShader.
@@ -53,7 +53,13 @@ const games = only ? only.split(',').map(f => library.find(g => g.folder === f) 
 // the console once as `WARP_WGSL {label, code}`.
 const CAPTURE = `(() => { const D = self.GPUDevice && GPUDevice.prototype; if (!D || D.__warpWgsl) return; D.__warpWgsl = true;
   const seen = new Set(), real = D.createShaderModule;
-  D.createShaderModule = function (desc) { try { const c = desc && desc.code; if (c && !seen.has(c)) { seen.add(c); console.debug('WARP_WGSL ' + JSON.stringify({ label: desc.label || '', code: c })); } } catch (e) {} return real.apply(this, arguments); };
+  D.createShaderModule = function (desc) { const m = real.apply(this, arguments); try { const c = desc && desc.code; if (c) { let h = 0; for (let i = 0; i < c.length; i++) h = (h * 31 + c.charCodeAt(i)) | 0; m.__warpId = (desc.label || '') + '#' + (h >>> 0).toString(16); if (!seen.has(c)) { seen.add(c); console.debug('WARP_WGSL ' + JSON.stringify({ label: desc.label || '', code: c })); } } } catch (e) {} return m; };
+  // Every pipeline asked for (--pipelines): what the browser compiles.
+  const stage = s => s && { m: s.module && s.module.__warpId, e: s.entryPoint || '', c: s.constants || {} };
+  for (const name of ['createRenderPipeline', 'createRenderPipelineAsync', 'createComputePipeline', 'createComputePipelineAsync']) {
+    const f = D[name];
+    D[name] = function (desc) { try { console.debug('WARP_PIPE ' + JSON.stringify({ k: name, l: desc.label || '', v: stage(desc.vertex), f: stage(desc.fragment), c: stage(desc.compute) })); } catch (e) {} return f.apply(this, arguments); };
+  }
 })();\n`;
 const types = { '.html': 'text/html', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg', '.woff2': 'font/woff2', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.ttf': 'font/ttf', '.wgsl': 'text/plain' };
 const server = http.createServer((q, r) => {
@@ -73,7 +79,8 @@ const FATAL = /panicked|First GPU error|GPU error:|frame error|start failed|GPU 
 // A warmed game worker that is not used is closed; its GPU device then
 // reports this loss. Harmless: the game loads on the page instead.
 const BENIGN = /A valid external Instance reference no longer exists/;
-const READY = /^(.*): first frame completed in (\d+) ms/;
+// A Warp game's first frame, or an HTML game the page shows (html-game.js).
+const READY = /^(.*): (?:first frame completed in|shown by the page) (\d+) ms/;
 
 // Distinct colours on a grid of a PNG screenshot (RGB/RGBA, 8 bit).
 function colours(png) {
@@ -132,15 +139,32 @@ function colours(png) {
     // that its own first frame is on screen.
     const log = console.log;
     console.log = (...a) => { if (!window.__warpReady && String(a[0]).includes('ms after Play')) window.__warpReady = performance.now(); return log.apply(console, a); };
-    const tick = t => { if (last && !window.__warpReady) window.__warpGap = Math.max(window.__warpGap, t - last); last = t; requestAnimationFrame(tick); };
+    // Behind the curtain (Firefox: index.html #warp-curtain, fully faded
+    // in) the room is not on screen: a pause there is no frozen picture.
+    let lastCovered = false;
+    window.__warpCovered = 0;
+    const covered = () => { const c = document.getElementById('warp-curtain'); return !!c && !c.hidden && +getComputedStyle(c).opacity > 0.99; };
+    const tick = t => {
+      const now = covered();
+      if (last && !window.__warpReady && !lastCovered) {
+        window.__warpGap = Math.max(window.__warpGap, t - last);
+        if (t - last > 100) (window.__warpGaps = window.__warpGaps || []).push(Math.round(t - (window.__warpT0 || 0)) + '+' + Math.round(t - last));
+      }
+      if (last && lastCovered) window.__warpCovered += t - last;
+      // Every pause over a quarter second, room or game, covered or not: [end (Date.now), ms, covered].
+      if (last && t - last > 250) (window.__warpAllGaps = window.__warpAllGaps || []).push([Date.now(), Math.round(t - last), lastCovered]);
+      last = t; lastCovered = now; requestAnimationFrame(tick);
+    };
     requestAnimationFrame(tick);
   });
-  const shaders = new Map();
+  const shaders = new Map(), pipes = [];
+  let phase = 'room';
   const t0 = Date.now(), log = [], problems = [];
   const stamp = () => ((Date.now() - t0) / 1000).toFixed(1);
   // Games warmed in a Web Worker (game-worker.js) draw and log there.
   const onConsole = m => {
     const text = m.text();
+    if (text.startsWith('WARP_PIPE ')) { pipes.push({ at: phase, ...JSON.parse(text.slice(10)) }); return; }
     if (text.startsWith('WARP_WGSL ')) {
       try { const s = JSON.parse(text.slice(10)); if (!shaders.has(s.code)) shaders.set(s.code, s.label); } catch {}
       return;
@@ -227,11 +251,29 @@ function colours(png) {
       }
       if (g.folder === 'next') { record('next', { error: `no game prepared within ${waitPrepared / 1000} s` }, started); break; }
       const from = log.length;
-      await page.evaluate(() => { window.__warpGap = 0; window.__warpReady = 0; }).catch(() => {});
+      await page.evaluate(() => { window.__warpGap = 0; window.__warpReady = 0; window.__warpCovered = 0; window.__warpGaps = []; window.__warpT0 = performance.now(); }).catch(() => {});
+      phase = g.folder;
       await within(page.evaluate(name => window.warp.switch_game(name), g.folder), 120000).catch(e => problems.push('switch_game: ' + e.message));
+      // The curtain's dots keep moving while the game compiles (the
+      // compositor animates them): pictures of them a quarter second apart.
+      const motion = [];
+      for (let i = 0; i < 40 && motion.length < 6; i++) {
+        // Only once it covers the room: a picture taken holds up the page's frames.
+        const up = await page.evaluate(() => { const c = document.getElementById('warp-curtain'); return !!c && !c.hidden && +getComputedStyle(c).opacity > 0.99; }).catch(() => false);
+        if (!up) { if (motion.length) break; await page.waitForTimeout(100); continue; }
+        const t = Date.now();
+        const png = await page.screenshot({ timeout: 30000 }).catch(() => null);
+        motion.push({ ms: Date.now() - t, png });
+        await page.waitForTimeout(250);
+      }
+      if (motion.length) {
+        const changed = motion.slice(1).filter((m, i) => m.png && motion[i].png && !m.png.equals(motion[i].png)).length;
+        console.log(`${g.folder}: curtain pictures ${motion.length}, ${changed} of ${motion.length - 1} differ from the one before, each taken in ${motion.map(m => m.ms).join(', ')} ms`);
+        if (shots) motion.forEach((m, i) => { if (m.png) { fs.mkdirSync(shots, { recursive: true }); fs.writeFileSync(path.join(shots, `${g.folder}-curtain-${i}.png`), m.png); } });
+      }
       let r = await ready(from, gameTimeout, t => t !== roomTitle);
-      const gap = await page.evaluate(() => Math.round(window.__warpGap)).catch(() => -1);
-      console.log(`${g.folder}: longest pause between the room's frames while it loaded: ${gap} ms`);
+      const [gap, hid, gaps] = await page.evaluate(() => [Math.round(window.__warpGap), Math.round(window.__warpCovered), (window.__warpGaps || []).join(' ')]).catch(() => [-1, -1, '']);
+      console.log(`${g.folder}: longest pause between the room's frames while it loaded: ${gap} ms` + (hid > 0 ? ` (behind the curtain ${hid} ms)` : '') + (gaps ? `; pauses over 100 ms (ms after Play + length): ${gaps}` : ''));
       if (!r.error) {
         await settle(5000);
         const n = await look(g.folder).catch(() => -1);
@@ -243,12 +285,17 @@ function colours(png) {
       }
       const ok = record(g.folder, r, started);
       if (!ok) break;  // A broken game can leave the engine unusable for the next.
+      phase = 'back-from-' + g.folder;
       await within(page.evaluate(() => window.warp.back_to_room()), 120000).catch(e => problems.push('back_to_room: ' + e.message));
       await settle(3000);
       if (problems.length) { record(`back-from-${g.folder}`, { error: problems.join('\n') }, Date.now()); break; }
+      if (shots) await look(`back-from-${g.folder}`).catch(() => {});
     }
   }
+  const all = await page.evaluate(() => window.__warpAllGaps || []).catch(() => []);
+  if (all.length) console.log('pauses over 250 ms (s since start, ending): ' + all.map(([end, ms, c]) => `${((end - t0) / 1000).toFixed(1)}:${ms}${c ? 'c' : ''}`).join(' '));
   for (const g of games) if (g.folder !== 'next' && !results.some(r => r.name === g.folder)) results.push({ name: g.folder, ok: false, detail: 'not reached' });
+  if (pipeFile) { fs.writeFileSync(pipeFile, pipes.map(p => JSON.stringify(p)).join('\n') + '\n'); console.log(`${pipes.length} pipelines asked for, in ${pipeFile}`); }
   if (shaderDir) {
     fs.mkdirSync(shaderDir, { recursive: true });
     let i = 0;

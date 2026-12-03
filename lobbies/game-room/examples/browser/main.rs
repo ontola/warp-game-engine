@@ -1025,6 +1025,19 @@ pub(crate) mod page {
         });
         let Some((game, folder, players, entry)) = found else { app::web::log(&format!("{game}: not on this page, or a game is loading")); return };
         app::web::progress(Some(0.05), &format!("Loading {}", with(|h| title(&h.party, &game))));
+        // Firefox (and Zen): behind the page's curtain, the room not drawn
+        // while the game compiles (app::web::curtain). An HTML game not
+        // opened ahead too, in any browser: its engine starts on the
+        // page's thread.
+        #[cfg(target_arch = "wasm32")]
+        {
+            let html_cold = entry.as_deref().is_some_and(|e| !super::html_game::opened_ahead(e, players));
+            if app::web::curtain_wanted() || html_cold {
+                let (name, cover) = with(|h| (title(&h.party, &game), game_meta(&h.party, &game).filter(|m| m["has_cover"] == true || m["web_cover"].is_string())
+                    .map(|m| m["web_cover"].as_str().map(String::from).unwrap_or_else(|| format!("games/{folder}/cover.png")))));
+                app::web::curtain(Some((&name, cover.as_deref())));
+            }
+        }
         // Its sound waits for its first frame on screen.
         #[cfg(target_arch = "wasm32")]
         app::web::hold_audio();
@@ -1406,8 +1419,18 @@ pub(crate) mod page {
             }
             let html = game_meta(&h.party, &game).is_some_and(|m| m["web_entry"].is_string());
             if keep {
-                // Its last frame goes on the TV while it waits (a Warp game;
-                // an HTML game draws outside the engine's canvas).
+                // Its last frame goes on the TV while it waits (an HTML game:
+                // its own canvas, grabbed by html-game.js as it paused).
+                #[cfg(target_arch = "wasm32")]
+                if html {
+                    let id = game.clone();
+                    app::web::spawn(async move {
+                        match super::html_game::take_shot().await {
+                            Some(png) => { app::web::log(&format!("{id}: its last frame on the TV ({} KB)", png.len() / 1024)); with(|h| h.shots.push((id, png))); }
+                            None => app::web::log(&format!("{id}: no picture of its last frame for the TV")),
+                        }
+                    });
+                }
                 if !html {
                     let id = game.clone();
                     app::web::capture_frame(Box::new(move |size, rgba| {

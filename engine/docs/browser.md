@@ -428,7 +428,36 @@ each after the one before is done and a frame is painted
 is then one pipeline's compile. Warp Theft Auto from the room in
 Playwright Firefox (lavapipe): longest still room 9.4 s -> 3.2 s, its
 first frame 25.8 s -> 5.0 s; the compile itself takes longer (9 s -> 19 s)
-as the room draws between pipelines. Other games are not: a game may keep its own "scene built" state
+as the room draws between pipelines.
+
+A still room is still a freeze (Joep, 3 December 2026: the room must never
+freeze). Firefox 155 stops every WebGPU frame of the page for each
+compile, also one on a Web Worker's own device (measured with a plain
+page: 12-13 s still while a worker compiled), and almost every game brings
+its own shader code (`game_surface`, `game_mask`, `game_lighting`, scene
+counts in override constants: logged per game with `play-smoke.cjs
+--pipelines FILE`), so the room can't compile a game's shaders while it is
+on screen. With no WebGPU frame waiting, Firefox keeps animating the page.
+So there a game started from the room loads behind the page's curtain
+(`app::web::curtain`, index.html `#warp-curtain`: the game's cover, title,
+bar and dots, moved by transform and opacity only): once it has faded in
+(0.3 s) the room is no longer drawn, compiles start only then
+(`behind_curtain`), and a renderer made behind it presents its first frame
+only after a buffer mapped behind its pipelines comes back. It goes with
+the game's first frame on screen (`on_screen`) or when the load stops.
+`?curtain=on|off` overrides (`curtain_wanted`: default Firefox). An HTML
+game not opened ahead loads behind it in every browser (its engine starts
+on the page's thread), and is shown only once it said ready and drew two
+frames after start (html-game.js `reveal`; Joep: Ball Kickers went full
+screen before it had loaded). Leaving it grabs its canvas for the room's
+TV (`takeShot`). `play-smoke.cjs` counts room pauses only while the
+curtain does not cover it, and takes pictures of the curtain while the
+game compiles: Playwright Firefox (lavapipe), 3 December 2026, Stack
+Together, Warp Theft Auto, Spellstorm, Dead Miles, Neon Siege: longest room
+pause 356-475 ms (the room's own frame time there, 300-450 ms), before 1.2-17.5 s;
+every curtain picture differs from the one before. Not Sideways there: a
+software GPU takes 16 s for each of its frames, and the curtain stood
+still for its first one (a frame the page waits for). Other games are not: a game may keep its own "scene built" state
 (Spellstorm then had "no renderer"). In Chrome and Edge the browser host builds such a renderer twice
 (`app::web` `prewarm`): first with every pipeline made through
 createXPipelineAsync, which the browser compiles in parallel on worker
