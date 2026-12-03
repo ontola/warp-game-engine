@@ -111,9 +111,7 @@ def bake(forma, script):
                 triangles[mat['name']].append(tuple(tri[first:] + tri[:first]))
     # Forma's booleans emit the same triangles in a varying order from run
     # to run. Sorting them (winding kept) makes the bake reproducible. The
-    # sort key is the Morton code of the centroid so neighbours stay together:
-    # in plain lexicographic order the cluster cook lost most of the STOP
-    # legend's faces (render::cluster is sensitive to triangle order).
+    # sort key is the Morton code of the centroid so neighbours stay together.
     for name, group in groups.items():
         for tri in sorted(triangles[name], key=lambda t: (morton(t), t)):
             group.indices.extend(group.vertex(*corner) for corner in tri)
