@@ -880,11 +880,6 @@ pub(crate) mod page {
                     list[i]["couch"] = to;
                     h.dirty = true;
                 }),
-                // A click on the room's QR code (mouse.rs): the code to the clipboard.
-                "copy_room_code" => {
-                    #[cfg(target_arch = "wasm32")]
-                    if let (Some(text), Some(w)) = (msg["url"].as_str().or(msg["code"].as_str()), web_sys::window()) { let _ = w.navigator().clipboard().write_text(text); }
-                }
                 // The visit field over the QR code (visit.rs): this page
                 // follows that room's games (online.rs `?follow=CODE`).
                 "visit_room" => {

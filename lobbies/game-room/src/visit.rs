@@ -65,7 +65,7 @@ impl Lobby {
     /// The wall screen shows the field as it is now.
     pub fn sync_visit(&mut self) {
         let v = &self.visit;
-        let hover = self.mouse.at.is_some_and(|m| self.visit_at(m, self.hud_size));
+        let hover = self.mouse.over_visit;
         let show = crate::paint::VisitShow { open: v.open, code: v.code.clone(), pick: (v.open && v.owner.is_some()).then(|| CHARS[v.pick] as char), hover };
         if show != self.show.visit { self.show.visit = show; self.screens_dirty = true; }
     }

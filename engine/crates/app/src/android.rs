@@ -806,6 +806,28 @@ pub fn open_url(url: &str) {
     }));
 }
 
+/// Put `text` on Android's clipboard (ClipboardManager, on the UI
+/// thread). False before the activity is up.
+pub fn copy_text(text: &str) -> bool {
+    let Some(app) = APP.get() else { return false };
+    let (vm, activity, text) = (app.vm_as_ptr() as usize, app.activity_as_ptr() as usize, text.to_string());
+    app.run_on_java_main_thread(Box::new(move || {
+        let run = || -> jni::errors::Result<()> {
+            let vm = unsafe { jni::JavaVM::from_raw(vm as *mut _) }?;
+            let mut env = vm.attach_current_thread()?;
+            let activity = unsafe { jni::objects::JObject::from_raw(activity as jni::sys::jobject) };
+            let name = env.new_string("clipboard")?;
+            let manager = env.call_method(&activity, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[(&name).into()])?.l()?;
+            let (label, value) = (env.new_string("Splitscreen Club")?, env.new_string(&text)?);
+            let clip = env.call_static_method("android/content/ClipData", "newPlainText", "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;", &[(&label).into(), (&value).into()])?.l()?;
+            env.call_method(&manager, "setPrimaryClip", "(Landroid/content/ClipData;)V", &[(&clip).into()])?;
+            Ok(())
+        };
+        if let Err(e) = run() { log(&format!("copy: {e}")); }
+    }));
+    true
+}
+
 /// Hide the status and navigation bars (sticky immersive), on Android's UI thread.
 fn immersive(app: &AndroidApp) {
     let (vm, activity) = (app.vm_as_ptr() as usize, app.activity_as_ptr() as usize);

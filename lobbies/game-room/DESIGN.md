@@ -202,6 +202,17 @@ its slot, 54 px tall @1080p (5 % of the screen), gap 0.25 × the height.
 Disabled: glyph at 35 %, label at 40 %. A mouse over it gets a faint
 pill (white 8 %, radius full) so it reads as clickable; no border.
 
+### Hover (mouse, in the room)
+
+What a mouse click works in the room is lit where it is, drawn by the
+lobby on its own screens and prompts, so it looks the same on every host
+(browser, Android, desktop): `paint::hover_pill`, violet fill
+(`HOVER_FILL`) with an amber ring (`HOVER_RING`), radius full. Prompt
+buttons, the QR plaque ("Click to copy link" in the code's place) and the
+visit field ("Click here to enter a room code") all use it. No tooltips
+following the cursor, and no host (HTML) overlay for hover. The catalog
+(a HUD view, not the room) keeps its faint white pill.
+
 ### Button (HTML, app)
 
 Things you click or tap are buttons: radius 12, `violet-deep` fill and

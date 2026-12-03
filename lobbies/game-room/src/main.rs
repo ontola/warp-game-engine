@@ -164,6 +164,11 @@ fn run() -> Result<(), String> {
                 let at = lobby.screen_point(Vec3::new(x, y, game_room_sim::layout::OBJECTS_Z as f32), [w, h]);
                 app::Game::pointer(&mut lobby, app::Pointer { position: at, moved: true, ..Default::default() }, [w, h]);
             }
+            // `--hover plaque|visit`: the cursor over the middle of that wall screen.
+            if let Some(r) = arg("--hover").and_then(|v| if v == "plaque" { lobby.plaque_rect([w, h]) } else { lobby.visit_rect([w, h]) }) {
+                let at = Some([r[0] + r[2] / 2.0, r[1] + r[3] / 2.0]);
+                app::Game::pointer(&mut lobby, app::Pointer { position: at, moved: true, ..Default::default() }, [w, h]);
+            }
             // `--table A,B`: A controllers on the coffee table, then B
             // connected `--drop` ticks (12) before the shot: mid-fall.
             if let Some((a, b)) = arg("--table").and_then(|v| v.split_once(',').and_then(|(a, b)| Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?)))) {

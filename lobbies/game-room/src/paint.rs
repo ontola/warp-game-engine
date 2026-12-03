@@ -92,6 +92,8 @@ pub struct Show {
     pub bug: Option<BugNote>,
     /// The visit-a-room screen (visit.rs).
     pub visit: VisitShow,
+    /// The mouse is over the plaque: a click copies the room's link.
+    pub plaque_hover: bool,
 }
 
 /// What the visit-a-room screen over the QR code shows.
@@ -525,8 +527,26 @@ pub fn plaque(c: &mut Canvas, show: &Show) {
         for m in &show.qr { c.rect([qr[0] + m[0] * side, qr[1] + m[1] * side, m[2] * side, m[3] * side], Color::hex("0c0a16")); }
     }
     let code = if show.room_code.is_empty() { "· · · ·" } else { &show.room_code };
-    c.text(faces().wordmark, [0.0, h - 16.0], code, TextAlign::Center, w, 52.0, TEXT);
+    if show.plaque_hover && !show.room_code.is_empty() {
+        // The mouse over it: the code's place is the button a click works,
+        // lit as every hovered button in the room (`hover_pill`).
+        hover_pill(c, [10.0, h - 64.0, w - 20.0, 56.0], 3.0);
+        c.text(faces().bold, [0.0, h - 26.0], "Click to copy link", TextAlign::Center, w, 28.0, TEXT);
+    } else {
+        c.text(faces().wordmark, [0.0, h - 16.0], code, TextAlign::Center, w, 52.0, TEXT);
+    }
 }
+
+/// A hovered button in the room (DESIGN.md "Hover"): the one a mouse click
+/// works, lit violet with an amber ring `ring` px wide. Every mouse hover
+/// on the room's screens and prompts draws this, on every host.
+pub fn hover_pill(c: &mut Canvas, r: [f32; 4], ring: f32) {
+    c.style_box(r, [r[3] / 2.0; 4], HOVER_FILL, Some((ring, HOVER_RING)));
+}
+
+/// [`hover_pill`]'s fill and ring.
+pub const HOVER_FILL: Color = Color { r: 0.22, g: 0.16, b: 0.42, a: 0.95 };
+pub const HOVER_RING: Color = Color { r: 248.0 / 255.0, g: 205.0 / 255.0, b: 52.0 / 255.0, a: 1.0 };
 
 /// The visit-a-room screen (visit.rs): a kicker, the code's slots and
 /// what to do, lit in violet (interaction, DESIGN.md) while it takes a code.
@@ -542,7 +562,7 @@ pub fn visit(c: &mut Canvas, v: &VisitShow) {
     for i in 0..n {
         let r = [x0 + i as f32 * (side + gap), y, side, side];
         let focus = v.open && i == v.code.len();
-        let ring = if focus { (4.0, lilac) } else if v.hover { (2.0, lilac.with_alpha(0.7)) } else { (2.0, Color::hex("3a3f5c")) };
+        let ring = if focus { (4.0, lilac) } else { (2.0, Color::hex("3a3f5c")) };
         c.style_box(r, [10.0; 4], Color::hex("1a1e36"), Some(ring));
         let (ch, color) = match v.code.chars().nth(i) {
             Some(ch) => (ch.to_string(), TEXT),
@@ -554,7 +574,15 @@ pub fn visit(c: &mut Canvas, v: &VisitShow) {
     let line = if !v.open { "Click here to enter a room code" }
         else if v.pick.is_some() { "Stick picks · A types · B deletes" }
         else { "Type the code · Enter to go · Esc cancels" };
-    text(c, line, [0.0, h - 20.0], 26.0, if v.open { TEXT } else { DIM }, w, TextAlign::Center);
+    if v.hover && !v.open {
+        // The mouse over it: the line is the button a click works, lit as
+        // every hovered button in the room (`hover_pill`).
+        let tw = render::hud::measure(line, regular(), 26.0)[0];
+        hover_pill(c, [(w - tw) / 2.0 - 22.0, h - 56.0, tw + 44.0, 50.0], 3.0);
+        text(c, line, [0.0, h - 22.0], 26.0, TEXT, w, TextAlign::Center);
+    } else {
+        text(c, line, [0.0, h - 20.0], 26.0, if v.open { TEXT } else { DIM }, w, TextAlign::Center);
+    }
 }
 
 /// The online switch's sign: PUBLIC on the left, FRIENDS ONLY on the right,
@@ -739,8 +767,7 @@ pub fn prompt(c: &mut Canvas, state: &Prompt) {
         let pill = label_x - x + tw + 22.0;
         let hovered = state.mouse && state.hover.as_deref() == Some(key.as_str());
         // The hovered button is the one a click works: lit, with a ring.
-        c.style_box([x, 6.0, pill, h - 12.0], [h / 2.0 - 6.0; 4], if hovered { crate::godot::rgba(0.22, 0.16, 0.42, 0.95) } else { crate::godot::rgba(0.03, 0.03, 0.06, 0.82) },
-            hovered.then(|| (4.0, Color::hex("f8cd34"))));
+        if hovered { hover_pill(c, [x, 6.0, pill, h - 12.0], 4.0); } else { c.style_box([x, 6.0, pill, h - 12.0], [h / 2.0 - 6.0; 4], crate::godot::rgba(0.03, 0.03, 0.06, 0.82), None); }
         let on = state.enabled && *item_on;
         let color = if on { pad_color(key).unwrap_or(TEXT) } else { Color::hex("55516a") };
         let pressed = state.pressed.as_ref().filter(|p| &p.0 == key).map_or(0.0, |p| p.1);

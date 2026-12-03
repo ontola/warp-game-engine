@@ -415,3 +415,34 @@ fn a_game_that_stops_fitting_keeps_its_place_in_the_open_catalog() {
     lobby.open_catalog();
     assert_eq!(ids(&lobby).last().unwrap(), "relay-keepers", "opened again: last, dimmed");
 }
+
+#[test]
+fn the_wall_screens_light_under_the_mouse_and_the_plaque_copies() {
+    app::clipboard::memory_only();
+    let party = json!({"players": [], "seats": [], "library": [], "playlist": {"entries": [], "current": null}});
+    let (url, _to_lobby, _from_lobby) = fake_host(party);
+    let config = splitscreen_club::lobby::Config { url, lobby_id: "game-room".into(), token: "secret".into(), links_base: String::new() };
+    let mut lobby = Lobby::connect_with(options(), config).unwrap();
+    run_until(&mut lobby, |l| l.accepts_input());
+    let size = [1920, 1080];
+    let point = |lobby: &mut Lobby, at: [f32; 2], pressed: bool| {
+        lobby.show.room_code = "KJX4Z9".into();
+        app::Game::pointer(lobby, app::Pointer { position: Some(at), moved: true, pressed, held: false, ..Default::default() }, size);
+    };
+    let middle = |r: [f32; 4]| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
+    let plaque = middle(lobby.plaque_rect(size).unwrap());
+    let visit = middle(lobby.visit_rect(size).unwrap());
+
+    // Over the plaque: the plaque lights its copy button, not the visit field.
+    point(&mut lobby, plaque, false);
+    assert!(lobby.show.plaque_hover && !lobby.show.visit.hover);
+    // Over the visit field: that one lights instead.
+    point(&mut lobby, visit, false);
+    assert!(!lobby.show.plaque_hover && lobby.show.visit.hover);
+    // Away from both: neither.
+    point(&mut lobby, [10.0, 10.0], false);
+    assert!(!lobby.show.plaque_hover && !lobby.show.visit.hover);
+    // A click on the plaque copies the code (no join link here), on any host.
+    point(&mut lobby, plaque, true);
+    assert_eq!(app::clipboard::get(), "KJX4Z9");
+}
