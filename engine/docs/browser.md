@@ -443,7 +443,7 @@ counts in override constants: logged per game with `play-smoke.cjs
 --pipelines FILE`), so the room can't compile a game's shaders while it is
 on screen. With no WebGPU frame waiting, Firefox keeps animating the page.
 So there a game started from the room loads behind the page's curtain
-(`app::web::curtain`, index.html `#warp-curtain`: the game's cover, title,
+(`app::web::curtain`, `warpPage.curtain` in index.html: the game's cover, title,
 bar and dots, moved by transform and opacity only): once it has faded in
 (0.3 s) the room is no longer drawn, compiles start only then
 (`behind_curtain`), and a renderer made behind it presents its first frame
@@ -486,6 +486,25 @@ and "compiled in X ms". `?shader_salt=N` renames every shader entry point
 cold, as on the first visit after a release; a new N gives a new cold run.
 Safari's cache ignores entry-point names (Safari 27.2: still warm with a
 new salt), so there it does not give a cold run.
+
+## The page
+
+The engine (`app::web`) knows one element of the page, the canvas
+`#warp` (without it winit appends its own). Everything else it shows
+goes through hooks the page may define on `window.warpPage`; a page
+without one simply shows nothing of it:
+
+| Hook | Called with | The page shows |
+| --- | --- | --- |
+| `progress(fraction, step)` | 0..1 or `null` (done), a line | its loading box |
+| `log(text)` | the pinned lines and the last ten | its log box |
+| `curtain(title, cover)` | a title and cover URL, or `null` | a curtain over the room while a game loads (Firefox); without this hook nothing hides the room |
+| `curtainProgress(fraction, step)` | 0.02..1, a line | the curtain's bar and line |
+
+`engine/crates/app/web/index.html` (the engine's own page) defines
+`progress` and `log`; the Game Room's page all four. Other page hooks
+(`warpHold`, `warpCrash`, `splitscreenVoice`, ...) are listed where
+they are used.
 
 ## What the browser needs
 

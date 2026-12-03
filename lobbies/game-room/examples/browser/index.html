@@ -260,6 +260,26 @@ import {connectStories} from './stories/editor.js';
 if (new URLSearchParams(location.search).has('debug')) document.body.classList.add('debug');
 const box = document.getElementById('warp-progress'), log = document.getElementById('warp-log'), bar = document.getElementById('warp-bar'), step = document.getElementById('warp-step');
 const show = (f, t) => { bar.style.width = (f * 100).toFixed(1) + '%'; step.textContent = t; };
+// What the engine shows on this page (app::web `page`, engine/docs/browser.md
+// "The page"): its loading box, its log, and the curtain over the room
+// while a game loads. The engine knows these hooks, not this page's elements.
+{
+  const curtain = document.getElementById('warp-curtain'), cBar = document.getElementById('warp-curtain-bar'), cStep = document.getElementById('warp-curtain-step');
+  window.warpPage = {
+    progress(f, t) { box.hidden = f === null; if (f !== null) bar.style.width = (f * 100).toFixed(1) + '%'; step.textContent = t; },
+    log(text) { log.textContent = text; },
+    curtain(title, cover) {
+      if (title === null) { curtain.hidden = true; return; }
+      document.getElementById('warp-curtain-title').textContent = title;
+      const img = document.getElementById('warp-curtain-cover');
+      if (cover) img.src = cover; else img.removeAttribute('src');
+      cStep.textContent = 'Loading';
+      cBar.style.transform = 'scaleX(0.02)';
+      curtain.hidden = false;
+    },
+    curtainProgress(f, t) { cBar.style.transform = `scaleX(${f.toFixed(3)})`; cStep.textContent = t; },
+  };
+}
 // The cloud room, registered while the engine downloads, so the phone QR
 // code is on screen from the start; the engine takes the token over
 // (cloud.rs register_early reads window.splitscreenRoom). ?cloud=off: none.

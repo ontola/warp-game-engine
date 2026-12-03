@@ -135,21 +135,32 @@ pub fn log_pinned(line: &str) {
 }
 
 fn show_log() {
-    let Some(el) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id("warp-log")) else { return };
     let mut text = PINNED.with(|p| p.borrow().join("\n"));
     TAIL.with(|t| for line in t.borrow().iter() { text.push('\n'); text.push_str(line); });
-    el.set_text_content(Some(&(text.trim_start().to_string() + "\n")));
+    page("log", &[(text.trim_start().to_string() + "\n").into()]);
 }
 
-/// Show loading progress in the page's `#warp-progress` box (a bar
-/// `#warp-bar` and a line `#warp-step`), when it has one: `fraction` 0..1,
-/// `None` hides the box. Also logged to the console.
+/// Call the page's `window.warpPage[name](...args)`, when it has one: how
+/// the engine tells the page what it shows (its loading box, the log, the
+/// curtain), without knowing the page's elements. engine/docs/browser.md
+/// "The page" lists the hooks; a page without them shows nothing of these.
+fn page(name: &str, args: &[wasm_bindgen::JsValue]) {
+    let Some(w) = web_sys::window() else { return };
+    let Some(hooks) = js_sys::Reflect::get(&w, &"warpPage".into()).ok().filter(|v| v.is_object()) else { return };
+    let Some(f) = js_sys::Reflect::get(&hooks, &name.into()).ok().and_then(|f| f.dyn_into::<js_sys::Function>().ok()) else { return };
+    let list = js_sys::Array::new();
+    for a in args { list.push(a); }
+    if let Err(e) = f.apply(&hooks, &list) { web_sys::console::error_2(&format!("warpPage.{name}").into(), &e); }
+}
+
 /// Whether the page asks to hold blocking work (`window.warpHold`), as
 /// while it goes fullscreen.
 fn page_holds() -> bool {
     web_sys::window().and_then(|w| js_sys::Reflect::get(&w, &"warpHold".into()).ok()).is_some_and(|v| v.is_truthy())
 }
 
+/// Loading progress for the page's loading box (`warpPage.progress`):
+/// `fraction` 0..1, `None` hides the box. Also logged to the console.
 pub fn progress(fraction: Option<f32>, step: &str) {
     web_sys::console::log_1(&format!("loading: {step}").into());
     // Work the player didn't ask for (a game prepared ahead): logged only.
@@ -264,38 +275,35 @@ pub fn curtain_wanted() -> bool {
 /// compiled meanwhile stops a picture on screen. It goes when the game's
 /// first frame is on screen ([`on_screen`]), or the load stops.
 pub fn curtain(game: Option<(&str, Option<&str>)>) {
-    let Some(document) = web_sys::window().and_then(|w| w.document()) else { return };
-    let Some(el) = document.get_element_by_id("warp-curtain") else { return };
     match game {
         Some((title, cover)) => {
-            if let Some(t) = document.get_element_by_id("warp-curtain-title") { t.set_text_content(Some(title)); }
-            if let Some(img) = document.get_element_by_id("warp-curtain-cover") {
-                let _ = match cover { Some(url) => img.set_attribute("src", url), None => img.remove_attribute("src") };
-            }
-            if let Some(step) = document.get_element_by_id("warp-curtain-step") { step.set_text_content(Some("Loading")); }
-            if let Some(bar) = document.get_element_by_id("warp-curtain-bar") { let _ = bar.set_attribute("style", "transform: scaleX(0.02)"); }
-            let _ = el.remove_attribute("hidden");
+            // Only a page that has a curtain (warpPage.curtain) hides the room behind it.
+            if !page_has("curtain") { return; }
+            page("curtain", &[title.into(), cover.map_or(wasm_bindgen::JsValue::NULL, |c| c.into())]);
             CURTAIN.set(Some((PRESENTATION.with(|p| p.get()), Instant::now())));
             log(&format!("{title}: loading behind the curtain, the room not drawn meanwhile"));
         }
         None => {
-            if CURTAIN.take().is_some() || !el.has_attribute("hidden") { let _ = el.set_attribute("hidden", ""); }
+            CURTAIN.take();
+            page("curtain", &[wasm_bindgen::JsValue::NULL]);
         }
     }
+}
+
+/// Whether the page has hook `name` ([`page`]).
+fn page_has(name: &str) -> bool {
+    web_sys::window().and_then(|w| js_sys::Reflect::get(&w, &"warpPage".into()).ok()).filter(|v| v.is_object())
+        .and_then(|h| js_sys::Reflect::get(&h, &name.into()).ok()).is_some_and(|f| f.is_function())
 }
 
 /// The curtain's bar and line, while it is up.
 fn curtain_progress(fraction: f32, step: &str) {
     if CURTAIN.get().is_none() { return; }
-    let Some(document) = web_sys::window().and_then(|w| w.document()) else { return };
-    if let Some(bar) = document.get_element_by_id("warp-curtain-bar") {
-        let _ = bar.set_attribute("style", &format!("transform: scaleX({:.3})", fraction.clamp(0.02, 1.0)));
-    }
     // "Splitscreen Club: preparing the graphics": the step, not the name again.
     let step = step.rsplit_once(": ").map_or(step, |(_, s)| s);
     let mut chars = step.chars();
     let step = chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default();
-    if let Some(el) = document.get_element_by_id("warp-curtain-step") { el.set_text_content(Some(&step)); }
+    page("curtainProgress", &[fraction.clamp(0.02, 1.0).into(), step.into()]);
 }
 
 /// Whether the curtain covers what is on screen now (the room it rose
@@ -433,14 +441,7 @@ thread_local! {
 pub fn loading() -> (Option<f32>, String) { LAST_PROGRESS.with(|l| l.borrow().clone()) }
 
 fn show_progress(fraction: Option<f32>, step: &str) {
-    let Some(document) = web_sys::window().and_then(|w| w.document()) else { return };
-    if let Some(el) = document.get_element_by_id("warp-progress") {
-        let _ = if fraction.is_some() { el.remove_attribute("hidden") } else { el.set_attribute("hidden", "") };
-    }
-    if let (Some(f), Some(bar)) = (fraction, document.get_element_by_id("warp-bar")) {
-        let _ = bar.set_attribute("style", &format!("width: {:.1}%", f.clamp(0.0, 1.0) * 100.0));
-    }
-    if let Some(el) = document.get_element_by_id("warp-step") { el.set_text_content(Some(step)); }
+    page("progress", &[fraction.map_or(wasm_bindgen::JsValue::NULL, |f| f.clamp(0.0, 1.0).into()), step.into()]);
 }
 
 /// Let the browser draw (the progress bar) before a long blocking step.
