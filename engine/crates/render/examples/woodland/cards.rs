@@ -5,10 +5,10 @@
 //! writes the atlases and, from one camera far and one close, the grown
 //! tree, the cards and the closed-surface tiers at both budgets. Everything
 //! is rasterized on the CPU, so it runs beside a game.
-use super::{grown, tier, wood, Mesh};
+use super::{grown, recipe, tier, wood, Mesh};
 use glam::{Mat3, Mat4, Vec3};
 use render::plant_growth_assembly::{assemble, limits, Look, Parts};
-use render::{plant_growth, scene::THIN_FOLIAGE};
+use render::{plant_growth, plant_recipe, plant_species, scene::THIN_FOLIAGE};
 use std::{fs, path::Path};
 
 const BARK: [f32; 3] = [0.19, 0.128, 0.072];
@@ -78,16 +78,34 @@ struct High {
     /// Placement, normal matrix, part, needles, young twig.
     instances: Vec<(Mat4, Mat3, u32, bool, bool)>,
     crown_radius: f32,
+    bark: [f32; 3],
+    /// Foliage from shaded to sunlit.
+    tones: [[f32; 3]; 3],
 }
 impl High {
     fn grow(kind: &str, age: u32, seed: u64, size: f32) -> Result<Self, String> {
-        let (rules, look) = if kind == "pine" {
-            (plant_growth::Species::jeffrey_pine(), Look::jeffrey_pine())
+        // Pine and spruce are grown shoot by shoot; the other species are
+        // built from their recipe, as the closed tiers' source is.
+        let grown = kind == "pine" || kind == "spruce";
+        let assembly = if grown {
+            let (rules, look) = if kind == "pine" {
+                (plant_growth::Species::jeffrey_pine(), Look::jeffrey_pine())
+            } else {
+                (plant_growth::Species::norway_spruce(), Look::norway_spruce())
+            };
+            let plant = plant_growth::grow(&rules, age, seed);
+            assemble(&plant, &Parts::for_look(&look), look, seed, limits())?.0
         } else {
-            (plant_growth::Species::norway_spruce(), Look::norway_spruce())
+            let recipe = plant_species::named(kind).ok_or_else(|| format!("unknown species '{kind}'"))?;
+            plant_recipe::build(&recipe, plant_recipe::BuildOptions { seed, growth: (age as f32 / 20.).clamp(0.25, 1.5), season: 0. }, plant_recipe::recipe_limits())?
         };
-        let plant = plant_growth::grow(&rules, age, seed);
-        let (assembly, _) = assemble(&plant, &Parts::for_look(&look), look, seed, limits())?;
+        let foliage = |flags: u32| flags & THIN_FOLIAGE != 0;
+        let (bark, tones) = if grown {
+            (BARK, TONES)
+        } else {
+            let tint = |leaf: bool| assembly.materials.iter().find(|m| foliage(m.flags) == leaf).map_or([0.2; 3], |m| m.tint);
+            (tint(false), [0.65, 1.0, 1.45].map(|k| tint(true).map(|c| c * k)))
+        };
         let bones = assembly.branch_transforms()?;
         let parts = assembly
             .parts
@@ -106,15 +124,18 @@ impl High {
             .iter()
             .map(|i| {
                 let m = Mat4::from_scale(Vec3::splat(size)) * bones[i.branch as usize] * i.rest;
-                let needles = assembly.materials[i.material as usize].flags & THIN_FOLIAGE != 0;
+                let needles = foliage(assembly.materials[i.material as usize].flags);
                 if needles {
                     let p = m.transform_point3(Vec3::ZERO);
                     crown_radius = crown_radius.max(p.x.hypot(p.z));
                 }
-                (m, Mat3::from_mat4(m).inverse().transpose(), i.part, needles, i.material == 2)
+                // Twigs thin enough to be drawn into the cards: the grown
+                // species mark them, a recipe's are its stems under 15 mm.
+                let twig = !needles && if grown { i.material == 2 } else { m.x_axis.truncate().length() < 0.015 };
+                (m, Mat3::from_mat4(m).inverse().transpose(), i.part, needles, twig)
             })
             .collect();
-        Ok(Self { parts, instances, crown_radius })
+        Ok(Self { parts, instances, crown_radius, bark, tones })
     }
     fn triangles(&self) -> usize {
         self.instances.iter().map(|i| self.parts[i.2 as usize].2.len() / 3).sum()
@@ -139,10 +160,10 @@ impl High {
     /// A brush's own green, before the crown darkens it.
     fn tone(&self, i: usize) -> [f32; 3] {
         if !self.instances[i].3 {
-            return BARK;
+            return self.bark;
         }
         let t = hash(i as u32, 77);
-        std::array::from_fn(|k| TONES[0][k] + (TONES[2][k] - TONES[0][k]) * t)
+        std::array::from_fn(|k| self.tones[0][k] + (self.tones[2][k] - self.tones[0][k]) * t)
     }
     fn albedo(&self, i: usize, p: Vec3) -> [f32; 3] {
         let open = if self.instances[i].3 { self.open(p) } else { 1. };
@@ -572,9 +593,6 @@ pub fn run(args: &[String]) -> Result<(), String> {
         return Err("bake_woodland_tree --cards SPECIES SEED AGE HEIGHT STANDARD_TRIS PHONE_TRIS OUT_DIR [STANDARD_TEXTURES PHONE_TEXTURES]".into());
     }
     let kind = args[0].as_str();
-    if kind != "pine" && kind != "spruce" {
-        return Err("the card prototype bakes the grown species: pine or spruce".into());
-    }
     let number = |i: usize| args[i].parse::<f32>().map_err(|e| format!("{}: {e}", args[i]));
     let (seed, age, height) = (number(1)? as u64, number(2)? as u32, number(3)?);
     let budgets = [number(4)? as usize, number(5)? as usize];
@@ -584,7 +602,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     fs::create_dir_all(out).map_err(|e| e.to_string())?;
 
     // The same fit as the closed-surface tiers, with the trunk scaled like the rest.
-    let mut source = grown(kind, age, seed);
+    let mut source = if kind == "pine" || kind == "spruce" { grown(kind, age, seed) } else { recipe(kind, age, seed)? };
     let top = source.leaves.iter().map(|p| p.pos.y + p.radius).chain(source.stems.iter().flatten().map(|n| n.pos.y)).fold(0., f32::max);
     let size = height / top;
     let root = source.stems[0][0].radius * size;
@@ -613,13 +631,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
             "cards": baked.cards.len(), "groups": baked.groups, "textures": baked.textures, "atlas": side, "texel_mm": baked.atlas.texel * 1000.});
         let closed = std::rc::Rc::new(tier(&source, budget));
         stats[format!("closed_{budget}")] = serde_json::json!({"triangles": (closed.wood.indices.len() + closed.foliage.indices.len()) / 3});
+        let (bark, tones) = (high.bark, high.tones);
         variants.push((format!("cards-{budget}"), Box::new(move |f, c| {
-            f.mesh(c, &baked.wood, &[BARK]);
+            f.mesh(c, &baked.wood, &[bark]);
             f.cards(c, &baked);
         })));
         variants.push((format!("closed-{budget}"), Box::new(move |f, c| {
-            f.mesh(c, &closed.wood, &[BARK]);
-            f.mesh(c, &closed.foliage, &TONES);
+            f.mesh(c, &closed.wood, &[bark]);
+            f.mesh(c, &closed.foliage, &tones);
         })));
     }
 
