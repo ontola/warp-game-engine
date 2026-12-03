@@ -129,17 +129,24 @@ impl High {
             );
         }
     }
-    /// Needles deep in the crown see less sky; both the grown tree and the
-    /// card textures take this same factor.
-    fn albedo(&self, i: usize, p: Vec3) -> [f32; 3] {
+    /// Needles deep in the crown see less sky: the grown tree takes this
+    /// factor per needle, a card once for its whole group.
+    fn open(&self, p: Vec3) -> f32 {
+        let r = (p.x.hypot(p.z) / self.crown_radius.max(1e-3)).clamp(0., 1.);
+        let s = ((r - 0.1) / 0.65).clamp(0., 1.);
+        0.45 + 0.55 * s * s * (3. - 2. * s)
+    }
+    /// A brush's own green, before the crown darkens it.
+    fn tone(&self, i: usize) -> [f32; 3] {
         if !self.instances[i].3 {
             return BARK;
         }
-        let r = (p.x.hypot(p.z) / self.crown_radius.max(1e-3)).clamp(0., 1.);
-        let s = ((r - 0.1) / 0.65).clamp(0., 1.);
-        let open = 0.45 + 0.55 * s * s * (3. - 2. * s);
         let t = hash(i as u32, 77);
-        std::array::from_fn(|k| (TONES[0][k] + (TONES[2][k] - TONES[0][k]) * t) * open)
+        std::array::from_fn(|k| TONES[0][k] + (TONES[2][k] - TONES[0][k]) * t)
+    }
+    fn albedo(&self, i: usize, p: Vec3) -> [f32; 3] {
+        let open = if self.instances[i].3 { self.open(p) } else { 1. };
+        self.tone(i).map(|c| c * open)
     }
     fn centre(&self, i: usize) -> Vec3 {
         let needles = self.instances[i].3;
@@ -218,6 +225,10 @@ fn axes(points: &[Vec3]) -> (Vec3, [Vec3; 3]) {
     let a = power(&[]);
     let b = power(&[a]);
     let b = (b - a * b.dot(a)).normalize_or(a.any_orthonormal_vector());
+    // An axis has no sign of its own: point each to the side the points
+    // trail off to, so two groups of the same shape get the same frame.
+    let skew = |v: Vec3| if points.iter().map(|p| (*p - c).dot(v).powi(3)).sum::<f32>() < 0. { -v } else { v };
+    let (a, b) = (skew(a), skew(b));
     (c, [a, b, a.cross(b)])
 }
 
@@ -231,6 +242,8 @@ struct Card {
     group: usize,
     /// Texels in the atlas: x, y, width, height.
     rect: [usize; 4],
+    /// How open to the sky the group hangs (`High::open`).
+    tint: f32,
 }
 
 struct Atlas {
@@ -268,44 +281,85 @@ struct Baked {
     atlas: Atlas,
     wood: Mesh,
     groups: usize,
+    textures: usize,
 }
 
-fn bake(high: &High, wood: Mesh, foliage_triangles: usize, side: usize) -> Baked {
+/// `kinds` of the groups whose extents stand for the rest, and for every
+/// group the index of its kind: farthest-first seeds, then each kind moves
+/// to the member nearest its mean.
+fn kinds(extents: &[Vec3], kinds: usize) -> (Vec<usize>, Vec<usize>) {
+    let mut chosen = vec![0];
+    let near = |chosen: &[usize], e: Vec3| (0..chosen.len()).min_by(|a, b| extents[chosen[*a]].distance_squared(e).total_cmp(&extents[chosen[*b]].distance_squared(e))).unwrap();
+    while chosen.len() < kinds.min(extents.len()) {
+        let next = (0..extents.len()).max_by(|a, b| {
+            let d = |i: usize| extents[chosen[near(&chosen, extents[i])]].distance_squared(extents[i]);
+            d(*a).total_cmp(&d(*b))
+        });
+        chosen.push(next.unwrap());
+    }
+    for _ in 0..8 {
+        let of: Vec<usize> = extents.iter().map(|e| near(&chosen, *e)).collect();
+        for k in 0..chosen.len() {
+            let members: Vec<usize> = (0..extents.len()).filter(|i| of[*i] == k).collect();
+            if members.is_empty() {
+                continue;
+            }
+            let mean = members.iter().map(|i| extents[*i]).sum::<Vec3>() / members.len() as f32;
+            chosen[k] = *members.iter().min_by(|a, b| extents[**a].distance_squared(mean).total_cmp(&extents[**b].distance_squared(mean))).unwrap();
+        }
+    }
+    let of = extents.iter().map(|e| near(&chosen, *e)).collect();
+    (chosen, of)
+}
+
+/// `textures`: how many groups get their own pair of card textures; the
+/// other groups wear the pair of the group nearest in size. 0: every group
+/// its own.
+fn bake(high: &High, wood: Mesh, foliage_triangles: usize, side: usize, textures: usize) -> Baked {
     let wanted = (foliage_triangles / 4).max(1);
     let groups = groups(high, wanted);
     let centres: Vec<Vec3> = groups.iter().map(|g| g.iter().map(|&i| high.centre(i)).sum::<Vec3>() / g.len() as f32).collect();
-    // Young twigs are drawn into the cards of the brushes they carry.
+    // Young twigs are drawn into the cards of the brushes they carry, but
+    // only into a group's own textures: a twig runs where its own limb
+    // runs, and sticks out of any other group that wears it.
     let mut members: Vec<Vec<usize>> = groups.clone();
     for (i, inst) in high.instances.iter().enumerate() {
-        if inst.3 || !inst.4 {
+        if inst.3 || !inst.4 || textures != 0 {
             continue;
         }
         let p = high.centre(i);
         let nearest = (0..centres.len()).min_by(|a, b| centres[*a].distance_squared(p).total_cmp(&centres[*b].distance_squared(p))).unwrap();
         members[nearest].push(i);
     }
-    let mut cards = Vec::new();
-    for (g, brushes) in groups.iter().enumerate() {
+    // Per group: centre, axes, and the box of its needles along them.
+    let mut frames = Vec::new();
+    for brushes in &groups {
         // Each brush spans its shoot and its needles' reach around it.
         let mut points = Vec::new();
         for &i in brushes {
             high.each(i, |p, _| points.extend(p));
         }
-        let (c, [a, b, d]) = axes(&points);
-        for (u, v, n) in [(a, b, d), (a, d, b)] {
-            let mut lo = [f32::MAX; 2];
-            let mut hi = [f32::MIN; 2];
-            for p in &points {
-                let q = [(*p - c).dot(u), (*p - c).dot(v)];
-                for k in 0..2 {
-                    lo[k] = lo[k].min(q[k]);
-                    hi[k] = hi[k].max(q[k]);
-                }
-            }
-            let size = [(hi[0] - lo[0]).max(0.02), (hi[1] - lo[1]).max(0.02)];
-            cards.push(Card { corner: c + u * lo[0] + v * lo[1], u, v, n, size, group: g, rect: [0; 4] });
+        let (c, axes) = axes(&points);
+        let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
+        for p in &points {
+            let q = Vec3::from_array(axes.map(|a| (*p - c).dot(a)));
+            lo = lo.min(q);
+            hi = hi.max(q);
         }
+        frames.push((c, axes, lo, hi));
     }
+    let extents: Vec<Vec3> = frames.iter().map(|f| f.3 - f.2).collect();
+    let (chosen, of) = if textures == 0 { ((0..groups.len()).collect(), (0..groups.len()).collect()) } else { kinds(&extents, textures) };
+    // The cards that are baked: two per chosen group, in its own frame.
+    let pair = |g: usize, frame: usize| {
+        let (c, [a, b, d], ..) = frames[g];
+        let (_, _, lo, hi) = frames[frame];
+        [(a, b, d, 0, 1), (a, d, b, 0, 2)].map(|(u, v, n, i, j)| {
+            let size = [(hi[i] - lo[i]).max(0.02), (hi[j] - lo[j]).max(0.02)];
+            Card { corner: c + u * lo[i] + v * lo[j], u, v, n, size, group: g, rect: [0; 4], tint: high.open(c) }
+        })
+    };
+    let mut cards: Vec<Card> = chosen.iter().flat_map(|&g| pair(g, g)).collect();
     // One texel size for the whole tree: the largest that fits the atlas.
     let area: f32 = cards.iter().map(|c| c.size[0] * c.size[1]).sum();
     let mut texel = (area / (0.8 * (side * side) as f32)).sqrt();
@@ -347,7 +401,9 @@ fn bake(high: &High, wood: Mesh, foliage_triangles: usize, side: usize) -> Baked
                     let q = p - card.corner;
                     Vec3::new(q.dot(card.u) * scale, q.dot(card.v) * scale, -q.dot(card.n))
                 });
-                let albedo = high.albedo(i, p[0]);
+                let albedo = high.tone(i);
+                // Normals are kept in the card's frame, so another group can wear them.
+                let n = n.map(|n| Vec3::new(n.dot(card.u), n.dot(card.v), n.dot(card.n)));
                 raster.tri(s, |at, b| {
                     colour[at] = albedo;
                     normal[at] = n[0] * b[0] + n[1] * b[1] + n[2] * b[2];
@@ -377,7 +433,17 @@ fn bake(high: &High, wood: Mesh, foliage_triangles: usize, side: usize) -> Baked
             }
         }
     }
-    Baked { cards, atlas, wood, groups: groups.len() }
+    // Every group wears its kind's textures at its own place and heading.
+    let placed = (0..groups.len())
+        .flat_map(|g| {
+            let mut pair = pair(g, chosen[of[g]]);
+            for (k, card) in pair.iter_mut().enumerate() {
+                card.rect = cards[of[g] * 2 + k].rect;
+            }
+            pair
+        })
+        .collect();
+    Baked { cards: placed, atlas, wood, groups: groups.len(), textures: cards.len() }
 }
 
 struct Camera {
@@ -455,7 +521,7 @@ impl Frame {
                     if alpha <= hash(at as u32, id as u32) {
                         return false;
                     }
-                    colour[at] = lit(albedo, n);
+                    colour[at] = lit(albedo.map(|c| c * card.tint), (card.u * n.x + card.v * n.y + card.n * n.z).normalize_or(Vec3::Y));
                     true
                 });
             }
@@ -491,8 +557,8 @@ impl Frame {
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
-    if args.len() != 7 {
-        return Err("bake_woodland_tree --cards SPECIES SEED AGE HEIGHT STANDARD_TRIS PHONE_TRIS OUT_DIR".into());
+    if args.len() != 7 && args.len() != 9 {
+        return Err("bake_woodland_tree --cards SPECIES SEED AGE HEIGHT STANDARD_TRIS PHONE_TRIS OUT_DIR [STANDARD_TEXTURES PHONE_TEXTURES]".into());
     }
     let kind = args[0].as_str();
     if kind != "pine" && kind != "spruce" {
@@ -501,6 +567,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let number = |i: usize| args[i].parse::<f32>().map_err(|e| format!("{}: {e}", args[i]));
     let (seed, age, height) = (number(1)? as u64, number(2)? as u32, number(3)?);
     let budgets = [number(4)? as usize, number(5)? as usize];
+    // Groups with textures of their own; the default shares 16 and 8 pairs.
+    let textures = if args.len() == 9 { [number(7)? as usize, number(8)? as usize] } else { [16, 8] };
     let out = Path::new(&args[6]);
     fs::create_dir_all(out).map_err(|e| e.to_string())?;
 
@@ -519,10 +587,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
         let high = high.clone();
         variants.push(("grown".into(), Box::new(move |f, c| f.high(c, &high))));
     }
-    for (budget, side) in budgets.into_iter().zip([2048usize, 1024]) {
+    for ((budget, side), textures) in budgets.into_iter().zip([2048usize, 1024]).zip(textures) {
         let trunk = wood(&source, budget);
         let wood_triangles = trunk.indices.len() / 3;
-        let baked = std::rc::Rc::new(bake(&high, trunk, budget - wood_triangles, side));
+        let baked = std::rc::Rc::new(bake(&high, trunk, budget - wood_triangles, side, textures));
         let mut rgba = image::RgbaImage::new(side as u32, side as u32);
         for (i, p) in baked.atlas.rgba.iter().enumerate() {
             let a = p[3].max(1e-6);
@@ -531,7 +599,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
         rgba.save(out.join(format!("atlas-{budget}.png"))).map_err(|e| e.to_string())?;
         stats[format!("cards_{budget}")] = serde_json::json!({"triangles": wood_triangles + baked.cards.len() * 2, "wood_triangles": wood_triangles,
-            "cards": baked.cards.len(), "groups": baked.groups, "atlas": side, "texel_mm": baked.atlas.texel * 1000.});
+            "cards": baked.cards.len(), "groups": baked.groups, "textures": baked.textures, "atlas": side, "texel_mm": baked.atlas.texel * 1000.});
         let closed = std::rc::Rc::new(tier(&source, budget));
         stats[format!("closed_{budget}")] = serde_json::json!({"triangles": (closed.wood.indices.len() + closed.foliage.indices.len()) / 3});
         variants.push((format!("cards-{budget}"), Box::new(move |f, c| {
