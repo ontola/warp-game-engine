@@ -457,7 +457,18 @@ Together, Warp Theft Auto, Spellstorm, Dead Miles, Neon Siege: longest room
 pause 356-475 ms (the room's own frame time there, 300-450 ms), before 1.2-17.5 s;
 every curtain picture differs from the one before. Not Sideways there: a
 software GPU takes 16 s for each of its frames, and the curtain stood
-still for its first one (a frame the page waits for). Other games are not: a game may keep its own "scene built" state
+still for its first one (a frame the page waits for).
+
+So the first Play needs no curtain there either, the page's first loading
+screen stays up past the room's first frame (`app::web::hold_first_cover`,
+the room not drawn meanwhile) while the game up next gets ready behind it,
+shaders and renderer included ("Getting Relay Keepers ready"). It goes
+once that game is prepared (worker_game.rs `ready_ahead`; an HTML game:
+once it said ready), with nothing up next, when a game starts, or after
+60 s (game-room main.rs `first_cover_check`). `?cover=off` shows the room
+at once. Playwright Firefox, 3 December 2026: Relay Keepers ready 3.3 s
+after the room, then "ready 63 ms after Play", first frame 956 ms;
+Sideways ready 8.7 s after the room, Play 61 ms. Other games are not: a game may keep its own "scene built" state
 (Spellstorm then had "no renderer"). In Chrome and Edge the browser host builds such a renderer twice
 (`app::web` `prewarm`): first with every pipeline made through
 createXPipelineAsync, which the browser compiles in parallel on worker

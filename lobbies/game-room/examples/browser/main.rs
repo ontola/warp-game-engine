@@ -917,6 +917,8 @@ pub(crate) mod page {
             for (game, png) in with(|h| std::mem::take(&mut h.covers)) { self.lobby.set_cover(&game, &png); }
             for (game, png) in with(|h| std::mem::take(&mut h.shots)) { self.lobby.set_screenshot(&game, &png); }
             fetch_ahead();
+            #[cfg(target_arch = "wasm32")]
+            first_cover_check();
             // Warmed from the room with nothing paused (and while a game
             // plays, `while_playing`), once the room's own start is done.
             #[cfg(target_arch = "wasm32")]
@@ -1290,6 +1292,30 @@ pub(crate) mod page {
         }
     }
 
+    /// The page's first loading screen, held over the room in Firefox
+    /// (app::web::hold_first_cover), goes once the game up next is ready
+    /// with its shaders compiled behind it, there is none, or after 60 s.
+    #[cfg(target_arch = "wasm32")]
+    fn first_cover_check() {
+        if !app::web::first_cover() || !app::web::room_shown() { return; }
+        let next = with(|h| {
+            let players = h.players.max(1);
+            let g = h.party["playlist"]["entries"].as_array()?.iter().filter_map(|e| e["game"].as_str())
+                .find(|g| fits(&h.party, g, players))?;
+            let meta = game_meta(&h.party, g)?;
+            if meta["own_files"].is_string() { return None; }
+            Some((title(&h.party, g), meta["web_entry"].as_str().map(String::from), meta["folder"].as_str()?.to_string(), players))
+        });
+        let waited = app::web::shown_for();
+        let done = match &next {
+            None => true,
+            Some((_, Some(entry), _, players)) => super::html_game::ready_ahead(entry, *players),
+            Some((_, None, folder, _)) => super::worker_game::ready_ahead(folder),
+        };
+        if done || waited > 60.0 || with(|h| h.loading.is_some() || h.on_screen.is_some()) { app::web::release_first_cover(); return; }
+        if let Some((name, ..)) = next { app::web::first_cover_step(&format!("Getting {name} ready")); }
+    }
+
     /// While a game is on screen the room doesn't tick: this keeps the game
     /// after it coming (its files, and warming it in a worker where the
     /// page does that) once the current one has run 3 s (Joep, 28 November
@@ -1642,7 +1668,14 @@ pub(crate) mod page {
         let following = super::online::following();
         #[cfg(not(target_arch = "wasm32"))]
         let following = false;
-        if let Some(game) = own.or_else(|| warp::web::param("game")).filter(|_| !following) { start(game); }
+        let direct = own.or_else(|| warp::web::param("game")).filter(|_| !following);
+        // Firefox (and Zen): the game up next gets ready behind the first
+        // loading screen, where compiling its shaders stops nothing on
+        // screen (Joep, 3 December 2026: the first Play starts at once).
+        // `?cover=off` shows the room as soon as it is drawn.
+        #[cfg(target_arch = "wasm32")]
+        if direct.is_none() && app::web::curtain_wanted() && warp::web::param("cover").as_deref() != Some("off") { app::web::hold_first_cover(); }
+        if let Some(game) = direct { start(game); }
         Ok(())
     }
 

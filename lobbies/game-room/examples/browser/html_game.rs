@@ -14,6 +14,8 @@ extern "C" {
     fn preload_js(entry: &str, title: &str, description: &str) -> Result<bool, JsValue>;
     fn active(session: &str) -> bool;
     fn shown(session: &str) -> bool;
+    #[wasm_bindgen(js_name = readyAhead)]
+    fn ready_ahead_js(entry: &str, players: usize) -> bool;
     #[wasm_bindgen(js_name = openedAhead)]
     fn opened_ahead_js(entry: &str, players: usize) -> bool;
     #[wasm_bindgen(catch, js_name = takeShot)]
@@ -96,6 +98,9 @@ impl Game for HtmlGame {
 
 /// Whether `entry` for `players` is open beside the room already ([`preload`]).
 pub(super) fn opened_ahead(entry: &str, players: usize) -> bool { opened_ahead_js(entry, players) }
+
+/// Whether `entry` for `players`, opened ahead, said it is ready.
+pub(super) fn ready_ahead(entry: &str, players: usize) -> bool { ready_ahead_js(entry, players) }
 
 pub(super) fn show_again(session: &str) -> bool { resume(session) }
 

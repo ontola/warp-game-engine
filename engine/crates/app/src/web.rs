@@ -304,6 +304,40 @@ fn curtain_covers() -> bool {
     CURTAIN.get().is_some_and(|(generation, at)| generation == PRESENTATION.with(|p| p.get()) && at.elapsed().as_secs_f32() >= 0.3)
 }
 
+thread_local! {
+    /// [`hold_first_cover`]: 0 off, 1 held, 2 released.
+    static FIRST_COVER: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+/// Keep the page's first loading screen up past the room's first frame,
+/// the room not drawn, until [`release_first_cover`]: a host gets the game
+/// up next ready behind it (files, scripts, shaders, renderer), where a
+/// browser that compiles on the thread that shows frames (Firefox, Zen)
+/// can't while the room is on screen ([`curtain_wanted`]). Joep, 3
+/// December 2026: the first Play then starts at once there too.
+pub fn hold_first_cover() { if FIRST_COVER.get() == 0 { FIRST_COVER.set(1); } }
+
+/// Whether the first loading screen is held ([`hold_first_cover`]).
+pub fn first_cover() -> bool { FIRST_COVER.get() == 1 }
+
+/// Seconds since the room's first frame reached the screen (0 before).
+pub fn shown_for() -> f32 { SHOWN_AT.with(std::cell::Cell::get).map_or(0.0, |t| t.elapsed().as_secs_f32()) }
+
+/// The held first loading screen's line (not muted by a game prepared
+/// ahead: that is what it waits for).
+pub fn first_cover_step(step: &str) {
+    if !first_cover() || LAST_PROGRESS.with(|l| l.borrow().1 == step) { return; }
+    LAST_PROGRESS.with(|l| *l.borrow_mut() = (Some(0.97), step.to_string()));
+    show_progress(Some(0.97), step);
+}
+
+/// The first loading screen goes and the room is drawn again.
+pub fn release_first_cover() {
+    if FIRST_COVER.replace(2) != 1 { return; }
+    log(&format!("first loading screen released {:.1} s after the room was ready", shown_for()));
+    progress(None, "Ready");
+}
+
 /// Wait until a rising curtain covers the room (at most a second), so no
 /// compile starts while the room still shows.
 pub async fn behind_curtain() {
@@ -354,7 +388,9 @@ fn set_audio_aside() {
 /// The game switched to is on screen: the loading card goes, and the sound
 /// held for it plays.
 fn on_screen() {
-    progress(None, "Ready");
+    // The first loading screen stays while the game up next gets ready
+    // behind it ([`hold_first_cover`]).
+    if first_cover() { update_progress(Some(0.97), "Getting the first game ready") } else { progress(None, "Ready") }
     curtain(None);
     QUIET.with(|q| q.set((q.get().0, q.get().0)));
     SHOWN.with(|s| s.set(true));
@@ -382,6 +418,7 @@ pub fn graphics_ahead() -> bool {
     match query_param("ahead").as_deref() {
         Some("graphics") => true,
         Some("load") => false,
+        _ if first_cover() => prewarm(),
         _ => prewarm() && !web_sys::window().and_then(|w| w.navigator().user_agent().ok()).is_some_and(|ua| ua.contains("Firefox/")),
     }
 }
@@ -737,6 +774,7 @@ const CALM_FRAMES: u32 = 60;
 /// A device that never draws a calm second (a slow GPU) is taken as
 /// steady this long after the first frame, so files still come ahead.
 pub fn room_steady() -> bool {
+    if first_cover() { return SHOWN.with(std::cell::Cell::get); }
     SHOWN.with(std::cell::Cell::get) && (ROOM_CALM.with(std::cell::Cell::get) >= CALM_FRAMES
         || SHOWN_AT.with(std::cell::Cell::get).is_some_and(|t| t.elapsed().as_secs_f32() > 10.0))
 }
@@ -1434,7 +1472,7 @@ impl Shell {
         TAKES.with(|t| t.set(self.game.takes_joins()));
         // Under the curtain (a game loading for Play, Firefox): the room
         // ticks but is not drawn (see `curtain`).
-        if curtain_covers() { return Ok(()); }
+        if curtain_covers() || (first_cover() && SHOWN.with(std::cell::Cell::get)) { return Ok(()); }
         let tick_ms = ms(t_tick);
         let alpha = (self.acc / step).clamp(0.0, 1.0);
         let split = self.game.split();

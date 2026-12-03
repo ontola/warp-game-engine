@@ -386,6 +386,15 @@ pub(crate) fn take_prepared(folder: &str, players: usize) -> Option<(warp::LuaGa
     })
 }
 
+/// Whether `folder` is prepared on the page with its graphics (shaders
+/// compiled, renderer made).
+pub(crate) fn ready_ahead(folder: &str) -> bool {
+    if super::builtin::is_builtin(folder) {
+        return BUILTIN.with(|b| b.borrow().as_ref().filter(|b| b.folder == folder).is_some_and(|b| !b.busy && b.game.is_some()));
+    }
+    PAGE.with(|p| p.borrow().as_ref().filter(|p| p.folder == folder).is_some_and(|p| !p.busy && p.cfg.is_some()))
+}
+
 /// Build `folder` for `players` in a worker, unless it already is; any
 /// other warmed game goes. Where workers don't warm games, the game is
 /// prepared on the page instead ([`prepare_on_page`]).

@@ -37,6 +37,11 @@ export function openedAhead(entry, players) {
     return !!current?.ahead && current.entry === entry && current.players === players;
 }
 
+// Whether `entry` for `players`, opened ahead, said it is ready.
+export function readyAhead(entry, players) {
+    return openedAhead(entry, players) && current.ready;
+}
+
 // Another game starts: the one opened ahead goes (it would share the GPU).
 export function dropAhead() {
     if (current?.ahead) closeGame();
