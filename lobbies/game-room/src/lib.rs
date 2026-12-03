@@ -4,6 +4,7 @@ pub mod board;
 pub mod catalog;
 pub mod character;
 pub mod dump;
+pub mod embed;
 pub mod face;
 pub mod fixture;
 pub mod fonts;

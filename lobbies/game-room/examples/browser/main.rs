@@ -880,12 +880,6 @@ pub(crate) mod page {
                     list[i]["couch"] = to;
                     h.dirty = true;
                 }),
-                // The visit field over the QR code (visit.rs): this page
-                // follows that room's games (online.rs `?follow=CODE`).
-                "visit_room" => {
-                    #[cfg(target_arch = "wasm32")]
-                    if let (Some(code), Some(w)) = (msg["code"].as_str(), web_sys::window()) { let _ = w.location().set_search(&format!("?follow={code}")); }
-                }
                 // The online switch (Public / Private).
                 // (Online couches are browser only, examples/browser/online.rs.)
                 "set_public" => {
@@ -898,10 +892,6 @@ pub(crate) mod page {
                 "confirm_public" => {
                     #[cfg(target_arch = "wasm32")]
                     if let Some(f) = { use wasm_bindgen::JsCast; web_sys::window().and_then(|w| js_sys::Reflect::get(&w, &"splitscreenConfirmPublic".into()).ok()).and_then(|f| f.dyn_into::<js_sys::Function>().ok()) } { let _ = f.call0(&wasm_bindgen::JsValue::NULL); }
-                }
-                "room_pickup" => {
-                    let seat = msg["player_id"].as_str().and_then(|p| with(|h| seat_of(h, p)));
-                    if let (Some(pending), Some(seat)) = (msg["pending"].as_str(), seat) { super::cloud::pickup(pending.to_string(), seat); }
                 }
                 _ => {}
             }
@@ -972,11 +962,25 @@ pub(crate) mod page {
                 None => {}
             }
             self.lobby.tick(controls);
-            for msg in self.lobby.outbox.as_mut().map(std::mem::take).unwrap_or_default() {
-                // Following another couch: its host picks the games.
-                #[cfg(target_arch = "wasm32")]
-                if super::online::following() && matches!(msg["type"].as_str(), Some("next" | "previous" | "close_overlay")) { continue; }
-                self.command(&msg);
+            for request in self.lobby.embedded.as_mut().map(|e| e.take()).unwrap_or_default() {
+                match request {
+                    game_room::embed::Request::Command(msg) => {
+                        // Following another couch: its host picks the games.
+                        #[cfg(target_arch = "wasm32")]
+                        if super::online::following() && matches!(msg["type"].as_str(), Some("next" | "previous" | "close_overlay")) { continue; }
+                        self.command(&msg);
+                    }
+                    game_room::embed::Request::RoomPickup { pending, player_id, swap: _ } => {
+                        if let Some(seat) = with(|h| seat_of(h, &player_id)) { super::cloud::pickup(pending, seat); }
+                    }
+                    game_room::embed::Request::VisitRoom(code) => {
+                        // This page follows that room's games (online.rs `?follow=CODE`).
+                        #[cfg(target_arch = "wasm32")]
+                        if let Some(w) = web_sys::window() { let _ = w.location().set_search(&format!("?follow={code}")); }
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let _ = code;
+                    }
+                }
             }
         }
         fn pointer(&mut self, pointer: app::Pointer, size: [u32; 2]) { self.lobby.pointer(pointer, size); }
@@ -1585,7 +1589,13 @@ pub(crate) mod page {
             Err(e) => { app::web::log(&format!("room-light.bin: {e}; baking the light here")); options.rays = 16; }
         }
         let mut lobby = Lobby::new(options, players, 0)?;
-        lobby.outbox = Some(vec![]);
+        // The page (or app) is the host: it closes with its tab, starts no
+        // game for an empty room, and a browser follows other rooms itself.
+        lobby.embedded = Some(game_room::embed::Embedded::new(game_room::embed::Caps {
+            no_quit: true,
+            play_needs_player: true,
+            follows_rooms: cfg!(target_arch = "wasm32"),
+        }));
         lobby.host.no_jukebox = true;
         // Private until somebody opens the room to strangers (Joep,
         // 29 November 2026); the one-time 16+ yes is remembered here.

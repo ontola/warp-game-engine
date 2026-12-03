@@ -149,7 +149,7 @@ impl Lobby {
     /// What the mouse can do with nobody in the room: the browser host
     /// starts no game without a player, so Play does not light up there.
     fn mouse_can(&self, station: &Station, key: Option<&str>) -> bool {
-        if !self.world.players.is_empty() || self.outbox.is_none() { return true; }
+        if !self.world.players.is_empty() || !self.caps().play_needs_player { return true; }
         match station.kind.as_str() {
             "tv" | "queue" => key == Some("X") && station.kind == "queue",
             "shelf" => key != Some("Y"),
@@ -303,7 +303,7 @@ impl Lobby {
         if t <= 0.0 { return None; }
         let hit = near + dir * t;
         if !(-0.2..=6.4).contains(&hit.y) { return None; }
-        self.host.station_at(hit.x as f64, None).or_else(|| (self.outbox.is_none() && (hit.x as f64 - l::EXIT_DOOR).abs() <= 0.6).then(exit_station)).map(|s| (s, None))
+        self.host.station_at(hit.x as f64, None).or_else(|| (!self.caps().no_quit && (hit.x as f64 - l::EXIT_DOOR).abs() <= 0.6).then(exit_station)).map(|s| (s, None))
     }
 
     fn mouse_station_named(&self, name: &str) -> Option<Station> {
@@ -312,7 +312,7 @@ impl Lobby {
             "shelf" => (l::GAME_SHELF.0 + l::GAME_SHELF.1) / 2.0,
             "queue" => (l::UP_NEXT.0 + l::UP_NEXT.1) / 2.0,
             // A browser tab has nothing to quit.
-            "exit" => return self.outbox.is_none().then(exit_station),
+            "exit" => return (!self.caps().no_quit).then(exit_station),
             "privacy" => l::SWITCH,
             _ => l::JUKEBOX,
         };

@@ -10,7 +10,6 @@ use crate::live::Lobby;
 use crate::lobby::{DIM, GREEN};
 use app::TextEvent;
 use game_room_sim::world::{BTN_A, BTN_B, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_START, BTN_UP, BTN_X};
-use serde_json::json;
 
 /// Room codes are six letters and digits (gamenight-cloud relay.rs).
 pub const LEN: usize = 6;
@@ -124,8 +123,8 @@ impl Lobby {
             self.toast("That's this room's code.", DIM);
             return;
         }
-        if let Some(out) = &mut self.outbox {
-            out.push(json!({"type": "visit_room", "code": code}));
+        if self.caps().follows_rooms {
+            self.ask_host(crate::embed::Request::VisitRoom(code.clone()));
             self.toast(format!("Visiting room {code}…"), GREEN);
             return;
         }

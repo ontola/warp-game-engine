@@ -107,9 +107,17 @@ impl Lobby {
 
     /// Send a host command; a refusal while reconnecting shows as a toast.
     pub fn command(&mut self, message: Value) {
-        let Some(client) = &self.client else { if let Some(out) = &mut self.outbox { out.push(message); } return };
+        let Some(client) = &self.client else { self.ask_host(crate::embed::Request::Command(message)); return };
         if let Err(e) = client.command(message) { self.toast(e, PINK); }
     }
+
+    /// Ask the host in the same program (embed.rs); without one, nothing.
+    pub(crate) fn ask_host(&mut self, request: crate::embed::Request) {
+        if let Some(e) = &mut self.embedded { e.requests.push(request); }
+    }
+
+    /// What the host in the same program can do (all false for the daemon's).
+    pub(crate) fn caps(&self) -> crate::embed::Caps { self.embedded.as_ref().map(|e| e.caps.clone()).unwrap_or_default() }
 
     pub fn accepts_input(&self) -> bool { self.host.demo || self.client.as_ref().is_some_and(|c| c.connected && c.active) }
 
@@ -333,7 +341,7 @@ impl Lobby {
 
     /// Only one player is left, on a host that can quit (a browser tab
     /// cannot): the exit quits Splitscreen Club instead of leaving.
-    pub(crate) fn last_one_out(&self) -> bool { self.world.players.len() == 1 && self.outbox.is_none() }
+    pub(crate) fn last_one_out(&self) -> bool { self.world.players.len() == 1 && !self.caps().no_quit }
 
     /// LB/RB at the TV while a game runs or waits paused: start the
     /// previous game or the next one, for a player or (None) the mouse.
@@ -537,12 +545,12 @@ impl Lobby {
                 let base = self.client.as_ref().map(|c| c.config.links_base.clone()).unwrap_or_default();
                 let now = monotonic();
                 // Without a host the program around the lobby picks up (the browser build).
-                let outbox = self.client.is_none() && self.outbox.is_some();
-                if (base.is_empty() && !outbox) || now < self.pickup_cooldown { return; }
+                let embedded = self.client.is_none() && self.embedded.is_some();
+                if (base.is_empty() && !embedded) || now < self.pickup_cooldown { return; }
                 self.pickup_cooldown = now + 5.0;
                 let (pending, player, swap, tx) = (station.pending.clone(), id.to_string(), station.hold, self.web_tx.clone());
-                if outbox {
-                    if let Some(out) = &mut self.outbox { out.push(json!({"type": "room_pickup", "pending": pending, "player_id": player, "swap": swap})); }
+                if embedded {
+                    self.ask_host(crate::embed::Request::RoomPickup { pending: pending.clone(), player_id: player, swap });
                 } else { std::thread::spawn(move || {
                     let mut headers = vec!["X-GameNight-Local-Pickup: 1"];
                     if swap { headers.push("X-GameNight-Swap: 1"); }
@@ -595,8 +603,8 @@ impl Lobby {
         if self.host.is_linked(id) { items.insert(1, MenuItem::new("Unlink my phone profile", "unlink")); }
         if self.profiles.len() > 1 { items.push(MenuItem::new("Remove a player", "remove_page")); }
         if self.host.party["lobbies"].as_array().is_some_and(|l| l.len() > 1) { items.push(MenuItem::new("Switch lobby", "lobbies")); }
-        // A browser page (a host in the page, `outbox`) is closed with its tab.
-        if self.outbox.is_none() { items.push(MenuItem::new("Quit Splitscreen Club", "quit")); }
+        // A browser page or the app is closed with its tab or app (embed.rs).
+        if !self.caps().no_quit { items.push(MenuItem::new("Quit Splitscreen Club", "quit")); }
         items
     }
 
@@ -621,8 +629,8 @@ impl Lobby {
         if !self.host.update_ready().is_empty() { items.push(MenuItem::new("Update Splitscreen Club now", "update")); }
         if self.host.party["lobbies"].as_array().is_some_and(|l| l.len() > 1) { items.push(MenuItem::new("Switch lobby", "lobbies")); }
         items.push(MenuItem::new("Visit another room", "visit"));
-        // A browser page (a host in the page, `outbox`) is closed with its tab.
-        if self.outbox.is_none() { items.push(MenuItem::new("Quit Splitscreen Club", "quit")); }
+        // A browser page or the app is closed with its tab or app (embed.rs).
+        if !self.caps().no_quit { items.push(MenuItem::new("Quit Splitscreen Club", "quit")); }
         items
     }
 

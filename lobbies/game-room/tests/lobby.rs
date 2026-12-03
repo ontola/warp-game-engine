@@ -446,3 +446,21 @@ fn the_wall_screens_light_under_the_mouse_and_the_plaque_copies() {
     point(&mut lobby, plaque, true);
     assert_eq!(app::clipboard::get(), "KJX4Z9");
 }
+
+#[test]
+fn a_host_in_the_program_says_what_it_can_do() {
+    use game_room::embed::{Caps, Embedded, Request};
+    let quit = |lobby: &Lobby| { lobby.menu_items(game_room::mouse::MOUSE).iter().any(|i| i.action == "quit") };
+    let mut lobby = Lobby::new(options(), 0, 0).unwrap();
+    app::Game::escape(&mut lobby);
+    assert!(quit(&lobby), "the desktop host quits from the mouse's menu");
+
+    // A page closes with its tab, and follows another room itself.
+    lobby.embedded = Some(Embedded::new(Caps { no_quit: true, play_needs_player: true, follows_rooms: true }));
+    assert!(!quit(&lobby), "a page has no Quit");
+    lobby.open_visit(None);
+    lobby.visit_text(app::TextEvent::Insert("ab2cd3".into()));
+    lobby.visit_text(app::TextEvent::Enter);
+    let asked = lobby.embedded.as_mut().unwrap().take();
+    assert_eq!(asked, vec![Request::VisitRoom("AB2CD3".into())]);
+}
