@@ -249,6 +249,15 @@ keyboard mapping is in `app::input`.
   outline is a hollow regular polygon lying flat (3 to 64 sides, corners
   on the 1 m box's circle, the first towards +X) whose edge is the given
   share of the box wide (default 0.06): neon line art seen from above.
+- **Authored detail levels.** A `NAME.lods.json` beside `NAME.glb` lists
+  cheaper versions of that model: `{"levels": [{"model": "NAME_lod1.glb",
+  "below_px": 160}, {"model": "NAME_lod2.glb", "below_px": 48}]}`, paths
+  beside the manifest, sizes falling. Each frame every entity of that model
+  draws the coarsest level whose `below_px` its bounding sphere stays under
+  on screen (the largest it appears in any split-screen view, with a 5% band
+  against flicker); cluster LOD still smooths within each level. Collision
+  and the simulation only ever see level 0. The `lod_gate` assets example
+  measures the sizes and writes the manifest (see making-a-game.md).
 - **LOD proxy coverage.** On an opaque primitive, `coverage` from 0 to 1 controls
   the fraction of pixels that keep the proxy and its depth. The GPU uses a stable
   ordered pattern. The opaque detailed geometry behind it supplies the remaining

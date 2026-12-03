@@ -12,6 +12,8 @@
 //! contact sheet per pair (level n, level n+1, difference) to `--out`.
 //! Each row of `gate.json` is [size px, changed fraction, triangles level n
 //! draws, triangles level n+1 draws] (the cluster LOD cut at that size).
+//! `lods.json` lists the levels Warp may use, ready to copy beside level 0
+//! as `NAME.lods.json` (the `warp` runtime then switches by screen size).
 //! Exits non-zero when a level never passes (reject the asset).
 //!
 //! The metric: a pixel is "changed" when any sRGB channel moves by more than
@@ -93,6 +95,7 @@ fn main() -> Result<(), String> {
     };
 
     let mut report = Vec::new();
+    let mut switches = Vec::new();
     let mut rejected = false;
     for pair in 0..levels.len() - 1 {
         let (a, b) = (&levels[pair], &levels[pair + 1]);
@@ -144,6 +147,7 @@ fn main() -> Result<(), String> {
             if score <= max { switch = Some(px); } else { break; }
         }
         if switch.is_none() { rejected = true; }
+        switches.push(switch);
         let ratio = b.triangles as f32 / a.triangles.max(1) as f32;
         println!("pair {pair}->{}: switch at {} px, triangles x{ratio:.2}", pair + 1, switch.map_or("never".into(), |s| format!("{s}")));
         write_sheet(&out.join(format!("pair{pair}.png")), &sheet)?;
@@ -154,6 +158,19 @@ fn main() -> Result<(), String> {
     }
     std::fs::write(out.join("gate.json"), format!("{{\"tol\":{tol},\"max\":{max},\"pairs\":[{}]}}\n", report.join(","))).map_err(|e| e.to_string())?;
     println!("{}", out.join("gate.json").display());
+    // The levels Warp may use (NAME.lods.json beside level 0): each passing
+    // level from the size where it and every level before it pass. The
+    // first rejected level ends the chain.
+    let mut below = f32::INFINITY;
+    let mut entries = Vec::new();
+    for (k, switch) in switches.iter().enumerate() {
+        let Some(s) = switch else { break };
+        below = below.min(*s);
+        let name = std::path::Path::new(&levels[k + 1].path).file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+        entries.push(format!("    {{\"model\": \"{name}\", \"below_px\": {below}}}"));
+    }
+    std::fs::write(out.join("lods.json"), format!("{{\"levels\": [\n{}\n]}}\n", entries.join(",\n"))).map_err(|e| e.to_string())?;
+    println!("{} ({} of {} levels usable)", out.join("lods.json").display(), entries.len(), levels.len() - 1);
     if rejected { return Err("rejected: a level never matches its predecessor, even at the smallest size".into()); }
     Ok(())
 }

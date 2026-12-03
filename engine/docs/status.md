@@ -89,6 +89,14 @@ Games can opt into [artist lighting and per-view image effects](materials.md#art
   phones/Quest; streaming is by time, not visibility (no feedback-driven
   residency or eviction); grass, meadow and voxel trees ignore weather;
   terrain, road and rock paths ignore material maps.
+- **Authored detail levels for glTF props** (3 December): a
+  `NAME.lods.json` beside a model lets the `warp` runtime switch its
+  entities between cheaper authored levels by size on screen
+  ([guide](warp-cli.md)); the `lod_gate` assets example measures the switch
+  sizes in pixels and writes the manifest. **Opt-in** per model (Warp Theft
+  Auto's bench). **Open:** chosen on the CPU per entity each frame (fine for
+  hundreds of props, not crowds); textured glTFs keep UV seams under
+  cluster LOD only with `warpPreserveShading`, which is not the default.
 - **Portable temporal upscaler** (8 November): `temporal-quality`,
   `-balanced` and `-performance` render at 2/3, 0.58 and 1/2 resolution and
   rebuild the output on every GPU, WebGPU included; motion vectors now cover
