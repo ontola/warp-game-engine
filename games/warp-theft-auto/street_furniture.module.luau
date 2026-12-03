@@ -4,6 +4,14 @@ local furniture = {}
 local v = vector.create
 local LAMP = "assets/street/lamp.glb"
 local BIN = "assets/street/bin.glb"
+-- Modelled in Forma: scripts/source/street/*.forma, baked by
+-- scripts/bake_street_forma.py. Each model's front faces +Z.
+local HYDRANT = "assets/street/hydrant.glb"
+local BOLLARD = "assets/street/bollard.glb"
+local BENCH = "assets/street/bench.glb"
+local METER = "assets/street/meter.glb"
+local NEWSBOX = "assets/street/newsbox.glb"
+local STOP = "assets/street/stop-sign.glb"
 
 local function clearFrontage(city, pos)
     for _, building in city.buildings do
@@ -18,25 +26,43 @@ local function clearFrontage(city, pos)
     return true
 end
 
+local function taken(city, pos, gap)
+    for _,other in city.furnitureSites do
+        if vector.magnitude(other-pos) < gap then return true end
+    end
+    return false
+end
+
 local function site(city, curbStart, tangent, step, offset, avoid)
     for _,along in {offset,step-offset,13,step-13} do
         local pos = curbStart+tangent*along
-        if clearFrontage(city,pos) and (not avoid or vector.magnitude(avoid-pos)>=1.8) then
+        if clearFrontage(city,pos) and (not avoid or vector.magnitude(avoid-pos)>=1.8)
+            and not taken(city,pos,1.8) then
             return pos
         end
     end
     return nil
 end
 
+-- A small prop at one exact spot, or nothing when the spot is in use.
+local function prop(city, model, pos, direction, solid, tag, gap)
+    if not clearFrontage(city,pos) or taken(city,pos,gap or 1.2) then return false end
+    world.spawn(model,{pos=pos,rot=v(0,math.atan2(direction.x,direction.z),0),solid=solid,tag=tag})
+    table.insert(city.furnitureSites,pos)
+    return true
+end
+
 local function lamp(city, pos, direction)
     local yaw = math.atan2(direction.x,direction.z)
     world.spawn(LAMP,{pos=pos,rot=v(0,yaw,0),solid=false,tag="street-lamp"})
+    table.insert(city.furnitureSites,pos)
     table.insert(city.lamps,pos+direction*1.87+v(0,5.23,0))
 end
 
-local function bin(pos, direction)
+local function bin(city, pos, direction)
     local yaw = math.atan2(direction.x,direction.z)
     world.spawn(BIN,{pos=pos,rot=v(0,yaw,0),solid=true,tag="street-bin"})
+    table.insert(city.furnitureSites,pos)
 end
 
 function furniture.build(city, step, noise)
@@ -85,7 +111,47 @@ function furniture.build(city, step, noise)
                     else false
                 if hasBin then
                     local basket = site(city,start-towardsRoad*6.78,tangent,step,binOffset,pole)
-                    if basket then bin(basket,-towardsRoad) end
+                    if basket then bin(city,basket,-towardsRoad) end
+                end
+
+                local curb = start-towardsRoad*6.9
+                local at = function(along) return curb+tangent*along end
+                -- Right-hand traffic: the lane beside this kerb drives along
+                -- `ahead` and reaches the crossing at that end of the block.
+                local away = -towardsRoad
+                local ahead = v(away.z,0,-away.x)
+                local nearEnd = if vector.dot(ahead,tangent)>0 then step-8.3 else 8.3
+
+                -- A hydrant near one corner of every other kerb.
+                if (block+phase)%2==0 then
+                    local along = if noise(city.seed,street,block,111+axis)<.5 then 10.6 else step-10.6
+                    prop(city,HYDRANT,at(along),towardsRoad,true,"street-hydrant")
+                end
+                -- Downtown corners get bollards where people wait to cross.
+                if streetRing==0 then
+                    for _,along in {7.2,8.6,step-8.6,step-7.2} do
+                        prop(city,BOLLARD,start-towardsRoad*6.55+tangent*along,towardsRoad,true,"street-bollard",.9)
+                    end
+                end
+                -- Side streets stop at the main grid: a sign faces the
+                -- arriving lane on the outer two rings.
+                if streetRing>=2 and (block+phase)%2==1 then
+                    prop(city,STOP,at(nearEnd),-ahead,false,"street-sign")
+                end
+                -- Pay-and-display meters on the central rings, a pair per kerb.
+                if streetRing<=1 and (block+phase+axis)%2==0 then
+                    local along = 22+8*noise(city.seed,street,block,121+axis)
+                    prop(city,METER,at(along),towardsRoad,true,"street-meter")
+                    prop(city,METER,at(along+6.5),towardsRoad,true,"street-meter")
+                end
+                -- Benches face the shops on busy kerbs, with a newspaper box
+                -- beside some of them.
+                if streetRing<=2 and (block+phase)%3==1 then
+                    local along = 30+10*noise(city.seed,street,block,131+axis)
+                    local seat = start-towardsRoad*7.25+tangent*along
+                    if prop(city,BENCH,seat,away,true,"street-bench",2.2) and streetRing<=1 then
+                        prop(city,NEWSBOX,seat+tangent*1.6+towardsRoad*.1,away,true,"street-newsbox")
+                    end
                 end
             end
         end

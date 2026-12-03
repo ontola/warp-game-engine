@@ -1,0 +1,4 @@
+bollard = revolve([(0.11,0), (0.11,0.02), (0.095,0.04), (0.085,0.80), (0.09,0.82), (0.09,0.86), (0.06,0.92), (0.0,0.94)], segs=24)
+  | mat("bollard_iron", color=(0.08,0.09,0.09), metallic=0.6, roughness=0.5)
+band = pipe(0.092, 0.08, 0.06) | move(0,0,0.72)
+  | mat("bollard_band", color=(0.85,0.82,0.70), metallic=0.1, roughness=0.35)
