@@ -382,6 +382,34 @@ fn min_players_fills_with_bots() {
 }
 
 #[test]
+fn the_start_menu_picks_how_many_computer_players() {
+    let dir = folder("menu-bots");
+    std::fs::write(dir.join("game.toml"), "min_players = 2").unwrap();
+    std::fs::write(dir.join("main.luau"), "return { init = function() state.bots = 0; for _, p in players.list() do if p.bot then state.bots += 1 end end end }").unwrap();
+    let mut g = game(&dir);
+    assert_eq!(state(&g)["state"]["bots"], json!(1), "alone, one opponent");
+    assert_eq!(g.command_line("menu").unwrap(), "menu open");
+    assert_eq!(state(&g)["menu"]["items"], json!(["Resume", "New round", "Computer players: 1", "Quit"]));
+    // Left on the item: none, a new round with only the person.
+    let pad = |b: u32| Controls { pressed: Buttons(b), ..Default::default() };
+    g.tick(&[pad(Buttons::DOWN)]);
+    g.tick(&[pad(Buttons::DOWN)]);
+    g.tick(&[pad(Buttons::LEFT)]);
+    let s = state(&g);
+    assert_eq!((s["state"]["bots"].clone(), s["menu"]["items"][2].clone(), s["menu"]["selected"].clone()), (json!(0), json!("Computer players: 0"), json!(2)), "{s}");
+    assert_eq!(s["players"].as_array().unwrap().len(), 1, "{s}");
+    // A cycles up; the console sets a number; the choice outlasts New round.
+    g.tick(&[pad(Buttons::SOUTH)]);
+    assert_eq!(state(&g)["state"]["bots"], json!(1));
+    assert_eq!(g.command_line("menu computer players 3").unwrap(), "Computer players: 3");
+    assert_eq!(g.command_line("menu new round").unwrap(), "New round");
+    assert_eq!(state(&g)["state"]["bots"], json!(3));
+    // A game without bots offers none.
+    let plain = game(&repo().join("games/hello-warp"));
+    assert!(!plain.menu_items().contains(&warp::game::MenuItem::Bots));
+}
+
+#[test]
 fn the_start_menu_freezes_the_game_and_starts_a_new_round() {
     let mut g = game(&repo().join("games/hello-warp"));
     ticks(&mut g, 10, Controls::default());
@@ -1246,7 +1274,7 @@ fn templates_play_with_bots() {
         let dir = folder("template").join(t.name);
         let files = warp::starter::write_template(&dir, "Tried", t).unwrap();
         assert!(files.contains(&"KIT.md".to_string()) && files.contains(&"sounds/jump.luau".to_string()), "{files:?}");
-        let mut g = LuaGame::load(&dir, &Overrides { players: Some(1), bots: Some(2), ..Default::default() }, None).unwrap();
+        let mut g = LuaGame::load(&dir, &Overrides { players: Some(1), bots: Some(3), ..Default::default() }, None).unwrap();
         g.echo = false;
         assert_eq!(g.cfg.title, "Tried");
         ticks(&mut g, 60 * 60, Controls::default());

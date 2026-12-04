@@ -1,7 +1,8 @@
 # Frag Yard
 
 The first-person template: `warp new my-game --template fps`. A
-deathmatch for 1 to 4 players in split screen, bots in the empty seats;
+deathmatch for 1 to 4 players in split screen; one bot when you play alone
+(Computer players in the start menu picks 0 to 3);
 first to 10 frags, or the most after three minutes.
 
 About 250 lines on the game kit (`KIT.md`): `controller.first_person`

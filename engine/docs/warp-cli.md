@@ -108,7 +108,7 @@ my-game/
 | `players` | 1 | People without a party host, 1 to 4, in split screen. `--players` overrides it. |
 | `split` | true | One split-screen view per person; false gives one shared view (every `camera.set` moves that camera), as in an arena game. |
 | `bots` | 0 | Bots without a party host, 0 to 7. `--bots` overrides it. |
-| `min_players` | 1 | Bots fill up to this many players, with or without a party host (a duel needs two). 1 to 8. |
+| `min_players` | 1 | Bots fill up to this many players, with or without a party host (a duel needs two). 1 to 8. People override it with Computer players in [the start menu](#the-start-menu). |
 | `seed` | 1 | Seed of the `random` generator. `--seed` overrides it. |
 | `fresh_seed` | false | A new seed for every round played: `warp run` picks one at launch and New round in the start menu another. `--seed`, scripts and tests keep `seed`. |
 | `sky` | `gradient` | The sky at start. `--sky` overrides it; scripts call `sky.set`. |
@@ -537,6 +537,15 @@ game). No button hints. While it is open the game is frozen: `tick` does not
 run. New round runs `restart`. Up and down (or the stick) choose, A
 confirms, B or Start closes. Scripts and agents use the console:
 `menu`, `menu new round`, `menu resume`, `menu close`.
+
+**Computer players.** A game that plays bots (`bots` or `min_players` over
+1 in game.toml, or AI seats in the room) also shows "Computer players: N"
+under New round. Left and right (or A, which counts up and wraps) pick 0 to
+3; the round starts over with the people as they were and that many bots,
+whatever `min_players` and the room's AI seats say, until the game closes.
+The console: `menu computer players 2`. So a game never needs its own bot
+count screen: set `bots = 0` and `min_players = 2` for a game with opponents
+(one bot for a person alone, none for two people) and drive every `p.bot`.
 
 **Controls.** Export `controls` from the entry module and the menu shows
 them under its items, one column per player in couch order, each with that
