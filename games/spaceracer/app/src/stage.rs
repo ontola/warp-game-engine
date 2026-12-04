@@ -181,6 +181,9 @@ fn lv(v: Vec3) -> mlua::Vector {
 /// (conifers even, leafy trees odd). Card trees (tools/bake_trees.py): the
 /// grown trees' own needles and leaves on alpha-tested cards, which keep
 /// their look when scaled to 80-650 m.
+/// Metres kept free between a tree's crown and the road's (already padded)
+/// bounds, so the forest stands back from the track (Joep, 4 December).
+const TREE_ROAD_GAP: f32 = 30.;
 const TREE_MODELS: [&str; 4] = ["spruce-a", "birch-a", "pine-a", "broadleaf-a"];
 /// The grown trees (render::plant_growth, as terrain_fly's swiss forest and
 /// Luau games' plants.grow) that stand in for "tree0".."tree3": the
@@ -385,6 +388,9 @@ impl Stage {
                 models.push(model);
             }
         }
+        // Each tree model's bounds at unit height, for `tree_clear`.
+        let tree_shapes: Arc<Vec<Bounds>> = Arc::new(models.iter().zip(&tree_xf)
+            .map(|(m, &t)| Bounds { lo: m.min, hi: m.max }.transformed(t)).collect());
         let nodes = Arc::new(race.world.track.nodes.clone());
         let road: Arc<Vec<Bounds>> = Arc::new(
             (0..nodes.len())
@@ -544,20 +550,25 @@ impl Stage {
                 )?;
                 let r = road.clone();
                 let tv = venue.clone();
+                let shapes = tree_shapes.clone();
                 api.set(
                     "tree_clear",
                     lua.create_function(
                         move |_,
-                              (_variant, p, s, rot): (
+                              (model, p, s, rot): (
                             usize,
                             mlua::Vector,
                             mlua::Vector,
                             mlua::Vector,
                         )| {
                             let transform = xf(p, s, rot);
-                            let crown =
-                                Bounds::center(Vec3::new(0., 0.7, 0.), Vec3::new(0.22, 0.3, 0.22))
-                                    .transformed(transform);
+                            // The model's whole crown, widened by TREE_ROAD_GAP: no
+                            // branch reaches over the road or into the stands.
+                            let shape = shapes.get(model).copied().unwrap_or(
+                                Bounds::center(Vec3::new(0., 0.7, 0.), Vec3::new(0.22, 0.3, 0.22)));
+                            let crown = shape.transformed(transform);
+                            let crown = Bounds { lo: crown.lo - Vec3::new(TREE_ROAD_GAP, 0., TREE_ROAD_GAP),
+                                hi: crown.hi + Vec3::new(TREE_ROAD_GAP, 0., TREE_ROAD_GAP) };
                             let trunk = Bounds::center(
                                 Vec3::new(0., 0.3, 0.),
                                 Vec3::new(0.025, 0.3, 0.025),

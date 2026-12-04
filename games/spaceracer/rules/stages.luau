@@ -173,9 +173,10 @@ local function forest(ctx)
         for _,o in {V(rw,0,0),V(-rw,0,0),V(0,0,rw),V(0,0,-rw)} do p=V(p.x,math.min(p.y,ground(p.x+o.x,p.z+o.z)),p.z) end
         if p.y<ctx.water+2 then continue end
         local rotation=V(0,R(0,TAU),0);local size=V(R(.92,1.08),1,R(.92,1.08))*h
-        if not tree_clear(variant,p,size,rotation) then continue end
-        -- Alternating grid cells use the second baked model of the species (no extra random draws).
-        put("tree"..(variant+2*((x+z)%2)),"tree",p-U*.5,size,rotation,true)
+        -- Alternating grid cells use the second baked model of the kind (no extra random draws).
+        local model=variant+2*((x+z)%2)
+        if not tree_clear(model,p,size,rotation) then continue end
+        put("tree"..model,"tree",p-U*.5,size,rotation,true)
         for plant=1,integer(3,8) do
             local angle=plant*TAU/5+random();local spot=p+V(math.cos(angle),0,math.sin(angle))*h*.065
             spot=V(spot.x,ground(spot.x,spot.z)-.15,spot.z);local s=R(2,18)
