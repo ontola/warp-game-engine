@@ -2,7 +2,8 @@
 // Browser smoke test of a /play/ bundle (build/web): Chromium with WebGPU
 // (SwiftShader, no GPU needed) opens the Game Room, then plays every game on
 // its shelf in turn (switch_game, as Play at the TV does) and goes back to
-// the room after each. It fails on an engine panic, a GPU error, a page or
+// the room after each, resumes it from the room (Y at the TV) and goes back
+// again. It fails on an engine panic, a GPU error, a page or
 // console error, the crash or GPU-problem notice, a game whose first frame
 // never comes, or a picture that is all one colour.
 //
@@ -290,6 +291,29 @@ function colours(png) {
       await settle(3000);
       if (problems.length) { record(`back-from-${g.folder}`, { error: problems.join('\n') }, Date.now()); break; }
       if (shots) await look(`back-from-${g.folder}`).catch(() => {});
+      // Resume from the room (Y at the TV, its card on the shelf): the paused
+      // game comes back where it was, at once, without loading again. Joep,
+      // 4 December 2026: resume left the Mancave in the room and no test
+      // went game -> room -> resume.
+      started = Date.now();
+      phase = 'resume-' + g.folder;
+      const resumeFrom = log.length;
+      await within(page.evaluate(name => window.warp.switch_game(name), g.folder), 30000).catch(e => problems.push('resume: ' + e.message));
+      let back = { error: `${r.title} did not come back within 20 s (title "${roomTitle}" stayed)` };
+      for (const end = Date.now() + 20000; Date.now() < end && !problems.length;) {
+        const [title, playing] = await page.evaluate(() => [[...document.querySelectorAll("canvas[alt]")].map(c => c.getAttribute("alt")).join("|"), document.documentElement.getAttribute("data-playing")]).catch(() => ['', null]);
+        if (title.split("|").includes(r.title) && playing) { back = { detail: `${r.title} back after ${Date.now() - started} ms (${playing})` }; break; }
+        await page.waitForTimeout(100);
+      }
+      // A resumed game is the one paused, not a new load.
+      if (!back.error && log.slice(resumeFrom).some(l => READY.test(l))) back = { error: `${r.title} loaded again instead of resuming` };
+      if (problems.length) back = { error: problems.join('\n') };
+      if (!record(`resume-${g.folder}`, back, started)) break;
+      if (shots) await look(`resume-${g.folder}`).catch(() => {});
+      phase = 'back-again-from-' + g.folder;
+      await within(page.evaluate(() => window.warp.back_to_room()), 120000).catch(e => problems.push('back_to_room: ' + e.message));
+      await settle(2000);
+      if (problems.length) { record(`back-again-from-${g.folder}`, { error: problems.join('\n') }, Date.now()); break; }
     }
   }
   const all = await page.evaluate(() => window.__warpAllGaps || []).catch(() => []);
