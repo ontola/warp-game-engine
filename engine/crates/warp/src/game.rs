@@ -660,6 +660,8 @@ impl LuaGame {
         out.extend(self.surface.error.clone());
         out.extend(self.core().humans.error().map(String::from));
         if self.host.modules().is_empty() { out.push("no Luau modules loaded".into()); }
+        // A script error from a runtime older than its engine: say how to fix it.
+        if !out.is_empty() { out.extend(crate::stale::note()); }
         out
     }
 
