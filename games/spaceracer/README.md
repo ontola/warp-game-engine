@@ -6,6 +6,25 @@ valid equal-content performance comparison. Source provenance remains pinned
 in `port-status.json`; original assets and their attribution are retained.
 There is no Godot runtime or Godot build/export step.
 
+## Grandstands, finish portal and clouds (4 December 2026)
+
+The city, forest and desert stages build a start/finish venue first
+(`start_venue` in `rules/stages.luau`): grandstands along both sides of the
+straight from 450 m before the line until the track takes off, with up to
+24,000 seeded Warp Humans (the engine's `render::crowd`, as in Growing Guns'
+stadium) who cheer harder once someone finishes. The stands hang beside the
+raised forest road on columns, under cantilevered white roofs with neon edges;
+light masts stand behind them, a portal ring with a chequered banner spans the
+line, and thin light rings follow over the straight. Scenery keeps out of the
+venue (`venue` volumes). The people take the stage's authored ambient
+(`Crowd::set_ambient_lux`), so the night city crowd is lit like its stands.
+The minimum renderer, phones and the browser keep the empty stands.
+
+Forest and desert use Warp's volumetric clouds and aerial perspective
+(`Lighting::sky_volume`). `SPACERACER_RECIPE_TREES=1` plants the forest on the
+engine's recipe forest (voxel proxies, full trees near the cameras); the
+renderer still refuses its 80-650 m crowns (canopy per-crown work limit).
+
 ## VR on Quest (5 November 2026, not yet tried on a headset)
 
 `src/xr.rs` runs the same race in VR from the cockpit: the play space rides a

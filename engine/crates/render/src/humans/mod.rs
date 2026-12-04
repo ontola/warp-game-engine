@@ -361,6 +361,8 @@ pub struct ReviewRenderer {
     meshes: Vec<Geometry>,
     count: u32,
     far: Far,
+    /// Overrides the sky lux the people take as ambient (`for_match`).
+    pub(crate) ambient_lux: Option<f32>,
     first_pose: Option<u32>,
     seat_bounds: Vec<(Vec3, Vec3)>,
     pending: Option<std::sync::mpsc::Receiver<(geometry::Mesh, image::RgbaImage)>>,
@@ -588,6 +590,7 @@ impl ReviewRenderer {
             meshes,
             count,
             far,
+            ambient_lux: None,
             first_pose: game.map(|(_, first)| first),
             seat_bounds,
             pending: None,
@@ -678,7 +681,7 @@ impl ReviewRenderer {
         u[24..28].copy_from_slice(&[
             1.,
             self.first_pose.unwrap() as f32,
-            light.sky_lux,
+            self.ambient_lux.unwrap_or(light.sky_lux),
             light.sun_lux,
         ]);
         u[28..31].copy_from_slice(&light.sun_dir.to_array());

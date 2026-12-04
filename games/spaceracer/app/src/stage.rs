@@ -162,6 +162,10 @@ pub struct Stage {
     /// Humans posed and drawn on the GPU (render::crowd), none on the
     /// minimum renderer.
     crowd: Option<render::crowd::Crowd>,
+    /// The forest's trees on Warp's recipe forest (render::recipe_forest):
+    /// whole-plant voxel proxies, full assemblies nearest the cameras.
+    trees: Option<render::recipe_forest::Pool>,
+    pub tree_report: Option<serde_json::Value>,
     time: f32,
     /// 0..1, how hard the grandstands cheer (Visuals sets it from the race).
     pub excitement: f32,
@@ -176,7 +180,25 @@ fn lv(v: Vec3) -> mlua::Vector {
     mlua::Vector::new(v.x, v.y, v.z)
 }
 /// Forest tree models in stage order: rules/stages.luau puts "tree0".."tree3".
+/// The baked meshes remain for the minimum renderer, phones and the browser.
 const TREE_MODELS: [&str; 4] = ["spruce-a", "birch-a", "spruce-b", "birch-b"];
+/// The engine species (render::plant_species) that grow "tree0".."tree3"
+/// on the recipe forest: the conifers stay conifers, the birches birches.
+const TREE_SPECIES: [&str; 4] = ["spruce", "birch", "pine", "broadleaf"];
+/// Full tree assemblies per species that follow the cameras, and card trees
+/// per species within the card radius (Sideways' defaults, metres scaled up
+/// to SpaceRacer's 80-650 m trees).
+const TREE_POOL_SLOTS: usize = 4;
+const TREE_CARD_SLOTS: usize = 120;
+const TREE_CARD_RADIUS: f32 = 900.;
+/// Whether this build draws the forest on the recipe forest. Opt-in with
+/// SPACERACER_RECIPE_TREES=1: the stage's 80-650 m trees are 5-40 times a
+/// recipe tree, and their crowns exceed the canopy clipmap's per-crown work
+/// limit (render::canopy), so the renderer refuses the scene for now.
+fn live_trees() -> bool {
+    !super::visuals::minimum() && !crate::phone() && !cfg!(any(target_os = "android", target_arch = "wasm32"))
+        && std::env::var("SPACERACER_RECIPE_TREES").is_ok_and(|v| v == "1")
+}
 
 fn xf(p: mlua::Vector, s: mlua::Vector, r: mlua::Vector) -> Affine3A {
     let r = vec(r);
@@ -739,6 +761,8 @@ impl Stage {
         let mut counts = HashMap::new();
         let mut posters = Vec::new();
         let mut buildings = Vec::new();
+        let live = race.biome == "forest" && live_trees();
+        let mut recipe_trees = Vec::new();
         for r in requests.lock().unwrap().iter() {
             *counts.entry(r.mesh.clone()).or_insert(0) += 1;
             let (mesh, lo, hi) = if r.mesh.starts_with("tree") {
@@ -807,6 +831,18 @@ impl Stage {
                 dynamic.push((mesh, r.clone()));
                 continue;
             }
+            if live && r.mesh.starts_with("tree") {
+                // Luau scales a unit tree to its height and width; the
+                // recipe tree takes the height, foot and turn.
+                let (s, q, t) = r.xf.to_scale_rotation_translation();
+                let variant = r.mesh[4..].parse::<usize>().unwrap_or(0) % TREE_SPECIES.len();
+                recipe_trees.push(render::recipe_forest::Tree { pos: t, yaw: q.to_euler(glam::EulerRot::YXZ).0,
+                    scale: s.y, variant, up: Vec3::Y });
+                if r.solid {
+                    obstacles.push(Obstacle::oriented(lo,hi,r.xf));
+                }
+                continue;
+            }
             let transform = if r.mesh.starts_with("tree") {
                 r.xf * tree_xf[r.mesh[4..].parse::<usize>().unwrap_or(0)]
             } else {
@@ -830,6 +866,10 @@ impl Stage {
                 buildings.push((b, scene.materials[materials[&r.mat] as usize].tint));
             }
         }
+        let (trees, tree_report) = if recipe_trees.is_empty() { (None, None) } else {
+            let (pool, report) = recipe_forest(scene, race, recipe_trees)?;
+            (Some(pool), Some(report))
+        };
         if race.biome == "city" {
             reflection_data(scene, &posters, &buildings);
         } else {
@@ -920,6 +960,8 @@ impl Stage {
             counts,
             octopuses: animals,
             crowd,
+            trees,
+            tree_report,
             time: 0.,
             excitement: 0.5,
         })
@@ -961,7 +1003,11 @@ impl Stage {
             });
         }
     }
-    pub fn flush(&mut self, gpu: &render::Gpu, renderer: &render::Renderer) -> Result<(), String> {
+    /// `cameras`: where each view's camera is, for the trees drawn in full.
+    pub fn flush(&mut self, gpu: &render::Gpu, renderer: &render::Renderer, cameras: &[Vec3]) -> Result<(), String> {
+        if let Some(pool) = &mut self.trees {
+            pool.update(renderer, gpu, cameras)?;
+        }
         for animal in &self.octopuses {
             renderer.set_skinning_palette(gpu, animal.actor, &animal.palette)?;
         }
@@ -1055,6 +1101,34 @@ impl Stage {
         }
     }
 }
+/// Plant the forest on the recipe forest: each species cooked once (cached
+/// in build/cook-cache) and scaled to the stage's tree heights.
+fn recipe_forest(scene: &mut Scene, race: &Race, mut trees: Vec<render::recipe_forest::Tree>)
+    -> Result<(render::recipe_forest::Pool, serde_json::Value), String> {
+    let started = std::time::Instant::now();
+    let variants: Vec<_> = TREE_SPECIES.iter()
+        .map(|id| render::plant_species::named(id).map(|r| (r, 1)).ok_or(format!("no species {id}")))
+        .collect::<Result<_, _>>()?;
+    for t in &mut trees {
+        t.scale /= variants[t.variant].0.height;
+    }
+    // The pool builds each slot on its variant's first tree: nearest the
+    // start line first, where the race begins.
+    let start = race.world.track.sample(0.).geometry.p;
+    trees.sort_by(|a, b| a.pos.distance_squared(start).total_cmp(&b.pos.distance_squared(start)));
+    let cache = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../build/cook-cache");
+    let cooked = render::recipe_forest::cook_variants(&variants, Some(&cache))?;
+    let cards = render::recipe_forest::cook_cards(&variants, Some(&cache))?;
+    let loaded = cooked.iter().filter(|c| c.loaded).count();
+    let plants: Vec<_> = cooked.into_iter().map(|c| c.plant).collect();
+    let policy = render::aggregate_lod::Policy { proxy_pixels: 8.0, proxy_pixels_from: 200.0, ..render::recipe_forest::game_policy() };
+    let (_, mut pool) = render::recipe_forest::plant_streamed(scene, &plants, &trees, TREE_POOL_SLOTS, policy)?;
+    render::recipe_forest::add_cards(scene, &mut pool, &cards, TREE_CARD_SLOTS, TREE_CARD_RADIUS)?;
+    let mut counts = [0usize; TREE_SPECIES.len()];
+    for t in &trees { counts[t.variant] += 1; }
+    Ok((pool, serde_json::json!({"route": "render::recipe_forest::Pool", "species": TREE_SPECIES, "species_counts": counts,
+        "trees": trees.len(), "loaded_from_cache": loaded, "ms": started.elapsed().as_secs_f64() * 1e3})))
+}
 /// Seat the grandstand spectators as Warp Humans. The block body and arms
 /// are only the crowd pass's required stand-in meshes: the humans renderer
 /// draws the people. The minimum renderer (phones, Quest) and the browser
@@ -1085,6 +1159,12 @@ fn spectator_crowd(scene: &mut Scene, race: &Race, spots: &[(Vec3, f32, f32)], m
     }).collect();
     crowd.set_seats(scene, &seats, glam::Vec2::ZERO);
     crowd.set_humans(race.world.track.seed as u64, &seats);
+    // The stands are lit by the authored ambient cube (Stage::build: 0.7 of
+    // the level sideways, 1.0 up), not the sky: give the people the same
+    // light, as the sky hemisphere that matches it sideways.
+    if race.environment.ambient > 0. {
+        crowd.set_ambient_lux(Some(race.environment.ambient * 1.4));
+    }
     Some(crowd)
 }
 fn reflection_data(scene: &mut Scene, posters: &[Request], buildings: &[(Bounds, [f32; 3])]) {
