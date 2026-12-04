@@ -791,8 +791,7 @@ impl Game for Racer {
             .flush(frame.gpu, renderer, &self.visuals.scene)?;
         self.visuals.fx.flush(frame.gpu, renderer, light.time)?;
         self.visuals.jets.flush(frame.gpu, renderer)?;
-        let cameras: Vec<_> = self.cameras.iter().take(self.players.max(1)).map(|c| c.position).collect();
-        self.visuals.stage.flush(frame.gpu, renderer, &cameras)?;
+        self.visuals.stage.flush(frame.gpu, renderer)?;
         renderer.update_aux_words(frame.gpu,self.visuals.vehicle_aux,&self.visuals.scene.aux[self.visuals.vehicle_aux..self.visuals.vehicle_aux+145])?;
         let effect = &self.visuals.crash_fx.config;
         let blur: Vec<_> = self
