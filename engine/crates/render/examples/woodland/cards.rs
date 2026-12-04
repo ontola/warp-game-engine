@@ -588,6 +588,44 @@ impl Frame {
     }
 }
 
+/// The tier as a game loads it: `PATH.json` holds the wood and the card
+/// quads, `PATH.png` their atlas for an alpha test at one half.
+fn export(baked: &Baked, path: &Path) -> Result<(), String> {
+    let side = baked.atlas.side;
+    // A needle covers a fraction of a texel, and a cutoff would drop it
+    // whole. Each texel is opaque with its coverage as the chance, so a
+    // spray keeps its mean coverage at the base level and down the mips.
+    let mut image = image::RgbaImage::new(side as u32, side as u32);
+    for card in &baked.cards {
+        let [x0, y0, w, h] = card.rect;
+        let texels = || (0..h).flat_map(move |y| (0..w).map(move |x| (y0 + y) * side + x0 + x));
+        // Empty texels take the card's mean colour, so filtering never
+        // pulls a needle's edge towards black.
+        let sum = texels().fold([0f32; 4], |a, i| std::array::from_fn(|k| a[k] + baked.atlas.rgba[i][k]));
+        let mean = [0, 1, 2].map(|k| sum[k] / sum[3].max(1e-6));
+        for i in texels() {
+            let p = baked.atlas.rgba[i];
+            let c = if p[3] > 1e-3 { [p[0] / p[3], p[1] / p[3], p[2] / p[3]] } else { mean };
+            let c = c.map(|v| (v.clamp(0., 1.).powf(1. / 2.2) * 255.) as u8);
+            let opaque = p[3] > hash(i as u32, 0x51ed);
+            image.put_pixel((i % side) as u32, (i / side) as u32, image::Rgba([c[0], c[1], c[2], if opaque { 255 } else { 0 }]));
+        }
+    }
+    image.save(path.with_extension("png")).map_err(|e| e.to_string())?;
+    let (mut positions, mut uvs, mut indices, mut tints) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for card in &baked.cards {
+        let base = positions.len() as u32;
+        for c in [[0f32, 0.], [1., 0.], [1., 1.], [0., 1.]] {
+            positions.push((card.corner + card.u * card.size[0] * c[0] + card.v * card.size[1] * c[1]).to_array());
+            uvs.push([(card.rect[0] as f32 + c[0] * card.rect[2] as f32) / side as f32, (card.rect[1] as f32 + c[1] * card.rect[3] as f32) / side as f32]);
+        }
+        indices.extend([0, 1, 2, 0, 2, 3].map(|k| base + k));
+        tints.push(card.tint);
+    }
+    let json = serde_json::json!({"wood": baked.wood, "cards": {"positions": positions, "uvs": uvs, "indices": indices, "tints": tints}});
+    fs::write(path.with_extension("json"), serde_json::to_vec(&json).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+
 pub fn run(args: &[String]) -> Result<(), String> {
     if args.len() != 7 && args.len() != 9 {
         return Err("bake_woodland_tree --cards SPECIES SEED AGE HEIGHT STANDARD_TRIS PHONE_TRIS OUT_DIR [STANDARD_TEXTURES PHONE_TEXTURES]".into());
@@ -627,6 +665,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             rgba.put_pixel((i % side) as u32, (i / side) as u32, image::Rgba([c[0], c[1], c[2], (p[3].clamp(0., 1.) * 255.) as u8]));
         }
         rgba.save(out.join(format!("atlas-{budget}.png"))).map_err(|e| e.to_string())?;
+        export(&baked, &out.join(format!("cards-{budget}")))?;
         stats[format!("cards_{budget}")] = serde_json::json!({"triangles": wood_triangles + baked.cards.len() * 2, "wood_triangles": wood_triangles,
             "cards": baked.cards.len(), "groups": baked.groups, "textures": baked.textures, "atlas": side, "texel_mm": baked.atlas.texel * 1000.});
         let closed = std::rc::Rc::new(tier(&source, budget));
