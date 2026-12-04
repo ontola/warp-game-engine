@@ -21,12 +21,13 @@ venue (`venue` volumes). The people take the stage's authored ambient
 The minimum renderer, phones and the browser keep the empty stands.
 
 Forest and desert use Warp's volumetric clouds and aerial perspective
-(`Lighting::sky_volume`). The forest's trees are Warp's grown Norway spruce and
-Jeffrey pine (two ages each) on the GPU forest (`render::foliage_runtime`, as
-`terrain_fly --spruce-forest`), scaled to SpaceRacer's 80-650 m trees; the
-canopy fills such giant crowns row by row (`canopy_fill.wgsl` `large`).
-`SPACERACER_BAKED_TREES=1`, the minimum renderer, phones and the browser keep
-the baked low-poly trees.
+(`Lighting::sky_volume`). The forest's trees are card trees
+(`tools/bake_trees.py`, `render/examples/woodland/cards.rs`): spruce, birch,
+pine and broadleaf grown by Warp Vegetation, their own needles and leaves
+drawn onto alpha-tested cards, scaled to SpaceRacer's 80-650 m trees.
+`SPACERACER_GROWN_TREES=1` grows them on the GPU forest instead; its budgets
+are tuned for 10-15 m trees and fall back to coarse voxel balls at this
+scale. The canopy fills such giant crowns row by row (`canopy_fill.wgsl` `large`).
 
 ## VR on Quest (5 November 2026, not yet tried on a headset)
 

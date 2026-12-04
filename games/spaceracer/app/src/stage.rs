@@ -177,9 +177,11 @@ fn vec(v: mlua::Vector) -> Vec3 {
 fn lv(v: Vec3) -> mlua::Vector {
     mlua::Vector::new(v.x, v.y, v.z)
 }
-/// Forest tree models in stage order: rules/stages.luau puts "tree0".."tree3".
-/// The baked meshes remain for the minimum renderer, phones and the browser.
-const TREE_MODELS: [&str; 4] = ["spruce-a", "birch-a", "spruce-b", "birch-b"];
+/// Forest tree models in stage order: rules/stages.luau puts "tree0".."tree3"
+/// (conifers even, leafy trees odd). Card trees (tools/bake_trees.py): the
+/// grown trees' own needles and leaves on alpha-tested cards, which keep
+/// their look when scaled to 80-650 m.
+const TREE_MODELS: [&str; 4] = ["spruce-a", "birch-a", "pine-a", "broadleaf-a"];
 /// The grown trees (render::plant_growth, as terrain_fly's swiss forest and
 /// Luau games' plants.grow) that stand in for "tree0".."tree3": the
 /// conifers become Norway spruce, the birches Jeffrey pine, two ages each.
@@ -189,12 +191,13 @@ fn grown_variants() -> [(render::plant_growth::Species, u32, u64); 4] {
 }
 /// GPU forest branch slots (Luau games' plants use the same).
 const TREE_BRANCH_SLOTS: u32 = 32768;
-/// Whether this build grows the forest on Warp's GPU forest; the baked
-/// meshes remain for the minimum renderer, phones and the browser, and with
-/// SPACERACER_BAKED_TREES=1.
+/// SPACERACER_GROWN_TREES=1 grows the forest on Warp's GPU forest instead of
+/// the card trees. Its budgets are tuned for 10-15 m trees: scaled to 80-650 m
+/// they run out and fall back to coarse voxel balls (4 December), so the card
+/// trees are the default.
 fn live_trees() -> bool {
     !super::visuals::minimum() && !crate::phone() && !cfg!(any(target_os = "android", target_arch = "wasm32"))
-        && std::env::var("SPACERACER_BAKED_TREES").is_err()
+        && std::env::var("SPACERACER_GROWN_TREES").is_ok_and(|v| v == "1")
 }
 
 fn xf(p: mlua::Vector, s: mlua::Vector, r: mlua::Vector) -> Affine3A {
