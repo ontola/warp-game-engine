@@ -30,6 +30,14 @@ One palette for HTML, HUD and app. The HUD names are the Rust constants
 in `src/room.rs` / `src/lobby.rs`; the CSS names go in `:root` of
 `host/web/index.html` (and `gamepad-party/web/site.css`).
 
+`tokens.json` holds these values and the shared copy (wordmark, "Grab a
+controller" card) as data. `tests/tokens.rs` checks `room.rs`, the host
+page, `card.rs` and this table against it. The Windows launcher splash in
+gamenight (`crates/gamenight-daemon/src/splash.rs`) draws from a copy,
+`design-tokens.json`, that gamenight CI compares with warp main
+(`scripts/check-design-tokens.py`). Change a token: edit `tokens.json`
+here first, then run `--update` there.
+
 | Token | Value | CSS | HUD | Use |
 |---|---|---|---|---|
 | bg | `#0d1020` | `--bg` | `BG` (now `#0b0b12`, see below) | Page and full-screen backgrounds, ink on bright chips |
