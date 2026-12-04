@@ -757,8 +757,11 @@ pub mod page {
             let Some((game, at)) = h.back_hint.clone() else { return };
             if h.on_screen.as_deref() != Some(game.as_str()) { h.back_hint = None; return; }
             if app::web::on_screen_count() <= at { return; }
-            h.back_hint = None;
             let Some(doc) = web_sys::window().and_then(|w| w.document()) else { return };
+            // One card at a time in the top centre: a Sorry card for the
+            // first frame's compile (freeze-watch.js) goes first.
+            if doc.get_element_by_id("freeze-sorry").and_then(|e| e.get_attribute("class")).is_some_and(|c| c.split_whitespace().any(|c| c == "on")) { return; }
+            h.back_hint = None;
             let Some(root) = doc.document_element() else { return };
             if root.has_attribute("data-back-hint") { return; }
             let pads = h.bound.iter().any(|b| matches!(b, Some(Device::Pad(_))));
