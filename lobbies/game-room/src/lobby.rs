@@ -56,6 +56,10 @@ impl Profile {
     }
 }
 
+/// Whether a controller token is a keyboard: the browser host's
+/// `web:keyboard` (and its halves) or the Windows host's `local:keyboard`.
+pub(crate) fn is_keyboard(token: &str) -> bool { token.contains(":keyboard") }
+
 impl Lobby {
     pub fn profile(&self, id: &str) -> Option<&Profile> { self.profiles.iter().find(|p| p.id == id) }
 
@@ -231,9 +235,19 @@ impl Lobby {
                 // A controller that hasn't joined: show it's heard on the table.
                 let pushed = axes.iter().any(|a| a.abs() > 12000.0);
                 let (before, was_pushed) = self.unjoined.get(&token).copied().unwrap_or((0, false));
-                let fresh = buttons & !before & !BTN_A != 0 || (pushed && !was_pushed);
+                let keyboard = is_keyboard(&token);
+                // The keyboard joins with Enter (Start) too, as A on a pad.
+                let join = if keyboard { BTN_A | BTN_START } else { BTN_A };
+                let fresh = buttons & !before & !join != 0 || (pushed && !was_pushed);
                 self.unjoined.insert(token, (buttons, pushed));
-                if self.accepts_input() && fresh { self.mood.pad_activity = 2.0; self.mood.pad_hop = 0.0; }
+                if fresh && keyboard {
+                    // The host's keyboard (the Windows host sends it as
+                    // `local:keyboard`): the keyboard on the table hops,
+                    // never a controller there.
+                    let code = buttons & !before | u32::from(axes.first().is_some_and(|a| *a > 12000.0)) << 30 | u32::from(axes.get(1).is_some_and(|a| *a > 12000.0)) << 31;
+                    self.key_pressed(code);
+                    if self.accepts_input() { self.key_hint(); }
+                } else if self.accepts_input() && fresh { self.mood.pad_activity = 2.0; self.mood.pad_hop = 0.0; }
                 continue;
             };
             let stick = if axes.len() >= 2 { [(axes[0] / 32767.0) as f32, (axes[1] / 32767.0) as f32] } else { [0.0; 2] };
@@ -244,7 +258,8 @@ impl Lobby {
         // A frame lists every connected controller: one on the table for
         // each that hasn't joined.
         if !self.table.external {
-            let idle: HashSet<&str> = frames.iter().filter_map(|f| f["controller"].as_str()).filter(|t| !t.is_empty() && !self.controllers.contains_key(*t)).collect();
+            // The keyboard is no controller: it has its own place on the table.
+            let idle: HashSet<&str> = frames.iter().filter_map(|f| f["controller"].as_str()).filter(|t| !t.is_empty() && !is_keyboard(t) && !self.controllers.contains_key(*t)).collect();
             self.table.set(idle.len());
         }
     }

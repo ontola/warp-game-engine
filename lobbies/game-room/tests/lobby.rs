@@ -491,3 +491,24 @@ fn the_room_draws_its_own_controller_card() {
     lobby.set_keyboard_players(Some("Joep & Sanne".into()), true);
     assert!(lobby.room_card().is_some(), "new keyboard players see it again");
 }
+
+#[test]
+fn the_windows_hosts_keyboard_is_no_controller_on_the_table() {
+    // The Windows host sends its keyboard as one more controller frame
+    // (`local:keyboard`). Joep, 2026-12-04: keys jiggled a controller on the
+    // table instead of the keyboard there.
+    let frame = |token: &str, buttons: u32| serde_json::json!({"controller": token, "buttons": buttons, "axes": [0, 0, 0, 0, 0, 0]});
+    let mut lobby = Lobby::new(options(), 0, 0).unwrap();
+    lobby.controllers_changed(&[frame("local:keyboard", 0)]);
+    lobby.controllers_changed(&[frame("local:keyboard", 8)]);
+    assert_eq!(lobby.mood.pad_activity, 0.0, "a key jiggles no controller");
+    let card = lobby.room_card().unwrap();
+    assert_eq!(card.title, "Grab a controller", "the keyboard alone puts no controller on the table");
+
+    // A real pad next to it: one controller on the table, and its buttons jiggle it.
+    lobby.controllers_changed(&[frame("ordinal:0", 0), frame("local:keyboard", 0)]);
+    assert_eq!(lobby.mood.pad_activity, 0.0);
+    assert_eq!(lobby.room_card().unwrap().title, "Press A to join");
+    lobby.controllers_changed(&[frame("ordinal:0", 8), frame("local:keyboard", 0)]);
+    assert!(lobby.mood.pad_activity > 0.0, "the pad's Y jiggles the pads");
+}
