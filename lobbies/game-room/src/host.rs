@@ -164,6 +164,10 @@ impl Host {
     /// (`players.shared_keyboard`).
     fn input_fits(&self, game: &Value) -> bool {
         if !self.keyboard_only() { return true; }
+        // A host that doesn't say how a game plays (the Windows daemon's
+        // library has no keyboard flags): the game stays on the shelf.
+        // Only the browser's library.json says it for every game.
+        if game.get("keyboard").is_none() && game.get("mouse").is_none() && game.get("shared_keyboard").is_none() { return true; }
         let shared = game["shared_keyboard"].as_u64().unwrap_or(1) as usize;
         match self.keyboard_players() { 0 | 1 => game["keyboard"] == true || game["mouse"] == true || shared >= 2, n => shared >= n }
     }
@@ -579,12 +583,30 @@ mod tests {
         seats[0]["controller"] = json!("web:keyboard");
         let h = host(json!({
             "seats": seats,
-            "library": [{"id": "pads", "title": "Pads"}, {"id": "keys", "title": "Keys", "keyboard": true}, {"id": "mouse", "title": "Mouse", "mouse": true}],
+            "library": [{"id": "pads", "title": "Pads", "keyboard": false, "mouse": false}, {"id": "keys", "title": "Keys", "keyboard": true}, {"id": "mouse", "title": "Mouse", "mouse": true}],
             "playlist": {"entries": [], "current": null},
         }));
         assert!(h.keyboard_only());
         assert_eq!(h.shelf_games().iter().map(|g| get(g, "id", "")).collect::<Vec<_>>(), ["keys", "mouse"]);
         assert_eq!(h.hidden_for_keyboard(), 1);
+    }
+
+    #[test]
+    fn a_library_without_keyboard_flags_stays_on_the_shelf() {
+        // The Windows host's library says nothing about keyboards; its
+        // keyboard player (`local:keyboard`) still sees every game
+        // (Joep, 2026-12-04: no games at all on the Mancave).
+        let mut seats = seats(1);
+        seats[0]["controller"] = json!("local:keyboard");
+        let h = host(json!({
+            "seats": seats,
+            "library": [{"id": "spellstorm", "title": "Spellstorm"}, {"id": "sideways", "title": "Sideways"}],
+            "playlist": {"entries": [], "current": null},
+        }));
+        assert!(h.keyboard_only());
+        assert_eq!(h.shelf_games().len(), 2);
+        assert_eq!(h.hidden_for_keyboard(), 0);
+        assert_eq!(h.shortfall(h.game_meta("sideways").unwrap()), "");
     }
 
     #[test]
@@ -594,7 +616,7 @@ mod tests {
         seats[1]["controller"] = json!("web:keyboard-left");
         let h = host(json!({
             "seats": seats,
-            "library": [{"id": "pads", "title": "Pads"}, {"id": "keys", "title": "Keys", "keyboard": true}, {"id": "two", "title": "Two", "keyboard": true, "shared_keyboard": 2}],
+            "library": [{"id": "pads", "title": "Pads", "keyboard": false}, {"id": "keys", "title": "Keys", "keyboard": true}, {"id": "two", "title": "Two", "keyboard": true, "shared_keyboard": 2}],
             "playlist": {"entries": [], "current": null},
         }));
         assert!(h.keyboard_only());
@@ -612,7 +634,7 @@ mod tests {
             (seats(1), json!({"id": "phones", "play_with": "phone"}), "Needs a phone"),
             (seats(2), json!({"id": "phones", "play_with": "phone", "min_players": 2.0}), "Needs 2 phones"),
             (seats(2), json!({"id": "phone", "min_phones": 1.0}), "Needs a phone"),
-            (keys.clone(), json!({"id": "pads"}), "Needs controllers"),
+            (keys.clone(), json!({"id": "pads", "keyboard": false}), "Needs controllers"),
             (keys, json!({"id": "one", "keyboard": true}), "One player per keyboard"),
         ];
         for (seats, game, reason) in cases {
