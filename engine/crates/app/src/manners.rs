@@ -150,38 +150,40 @@ impl Manners {
                 if w.fullscreen().is_some() != fullscreen { w.set_fullscreen(fullscreen.then(|| Fullscreen::Borderless(self.monitor(w)))); }
             }
             Screen::Fullscreen => {
-                // Shown and fullscreen: one more raise, then leave it be.
-                if w.is_minimized() != Some(true) && w.fullscreen().is_some() && !self.parked && fills(w) {
-                    if !focused { w.focus_window(); }
-                    self.settled = true;
-                    return;
+                let minimized = w.is_minimized();
+                let state = Shown { minimized: minimized == Some(true), fullscreen: w.fullscreen().is_some(), parked: self.parked, fills: fills(w), focused, waited: now - self.since };
+                match claim(state, cfg!(target_os = "macos")) {
+                    Claim::Settled { raise } => {
+                        if raise { w.focus_window(); }
+                        self.settled = true;
+                        return;
+                    }
+                    Claim::FitOnFocus => {
+                        let (s, m) = (w.inner_size(), w.current_monitor().map(|m| m.size()).unwrap_or_default());
+                        println!("{} window ({}): {}x{} on a {}x{} screen while another app is in front; fitting it on focus", stamp(), process(), s.width, s.height, m.width, m.height);
+                        self.refit = true;
+                        self.settled = true;
+                        return;
+                    }
+                    Claim::GiveUp => {
+                        println!("{} window ({}): the window server kept the screen from us", stamp(), process());
+                        self.settled = true;
+                        return;
+                    }
+                    Claim::Ask { leave_first } => {
+                        // Made fullscreen while invisible, some window servers keep
+                        // the old size: leave fullscreen and ask again.
+                        if leave_first {
+                            let (s, m) = (w.inner_size(), w.current_monitor().map(|m| m.size()).unwrap_or_default());
+                            println!("{} window ({}): {}x{} on a {}x{} screen{}; fullscreen again", stamp(), process(), s.width, s.height, m.width, m.height, if state.minimized { " (minimised)" } else { "" });
+                            w.set_fullscreen(None);
+                        }
+                        w.set_minimized(false);
+                        w.set_fullscreen(Some(Fullscreen::Borderless(self.monitor(w))));
+                        self.parked = false;
+                        w.focus_window();
+                    }
                 }
-                // Short of the screen while the player uses another app: the
-                // window server keeps its menu bar for them. Toggling would
-                // only flicker; fit it when this window gets the focus.
-                if w.fullscreen().is_some() && !fills(w) && !focused {
-                    let (s, m) = (w.inner_size(), w.current_monitor().map(|m| m.size()).unwrap_or_default());
-                    println!("{} window ({}): {}x{} on a {}x{} screen while another app is in front; fitting it on focus", stamp(), process(), s.width, s.height, m.width, m.height);
-                    self.refit = true;
-                    self.settled = true;
-                    return;
-                }
-                // Made fullscreen while invisible, some window servers keep
-                // the old size: leave fullscreen and ask again.
-                if w.fullscreen().is_some() && !fills(w) {
-                    let (s, m) = (w.inner_size(), w.current_monitor().map(|m| m.size()).unwrap_or_default());
-                    println!("{} window ({}): {}x{} on a {}x{} screen; fullscreen again", stamp(), process(), s.width, s.height, m.width, m.height);
-                    w.set_fullscreen(None);
-                }
-                if now - self.since >= CLAIM_FOR {
-                    println!("{} window ({}): the window server kept the screen from us", stamp(), process());
-                    self.settled = true;
-                    return;
-                }
-                w.set_minimized(false);
-                w.set_fullscreen(Some(Fullscreen::Borderless(self.monitor(w))));
-                self.parked = false;
-                w.focus_window();
             }
             Screen::Normal => {
                 w.set_minimized(false);
@@ -224,6 +226,48 @@ fn app_active() -> bool {
 #[cfg(not(target_os = "macos"))]
 fn app_active() -> bool { false }
 
+/// A shown window that should have the screen, as [`claim`] sees it.
+#[derive(Clone, Copy, Debug)]
+struct Shown {
+    minimized: bool,
+    fullscreen: bool,
+    parked: bool,
+    /// Its size covers its monitor (a minimised window on Windows is 0x0).
+    fills: bool,
+    /// It, or on macOS its app, has the focus.
+    focused: bool,
+    /// Since the wish for the screen.
+    waited: Duration,
+}
+
+/// What to do about a shown window that should have the screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Claim {
+    /// It has it: leave it be (`raise`: one more raise for the focus).
+    Settled { raise: bool },
+    /// macOS only: fullscreen but short of the screen (the menu bar strip)
+    /// while another app is in front. Toggling only flickers; fit it when
+    /// this window gets the focus.
+    FitOnFocus,
+    /// The window server kept the screen from us.
+    GiveUp,
+    /// Ask for it (again): unminimise, fullscreen, focus; `leave_first`:
+    /// leave fullscreen before asking, it kept a wrong size.
+    Ask { leave_first: bool },
+}
+
+/// The decision of [`Manners::step`] for [`Screen::Fullscreen`], apart from
+/// the window so it can be tested. A minimised window always asks: it is a
+/// game resumed behind the lobby, and the lobby has the focus, so waiting
+/// for the focus would leave the room on the TV (4 December 2026, the
+/// Mancave: Spellstorm never came back from the lobby).
+fn claim(s: Shown, mac: bool) -> Claim {
+    if !s.minimized && s.fullscreen && !s.parked && s.fills { return Claim::Settled { raise: !s.focused }; }
+    if mac && !s.minimized && s.fullscreen && !s.fills && !s.focused { return Claim::FitOnFocus; }
+    if s.waited >= CLAIM_FOR { return Claim::GiveUp; }
+    Claim::Ask { leave_first: s.fullscreen && !s.fills }
+}
+
 /// The window covers its monitor (true when that cannot be told).
 fn fills(w: &Window) -> bool {
     let Some(m) = w.current_monitor() else { return true };
@@ -239,8 +283,38 @@ fn covers(s: winit::dpi::PhysicalSize<u32>, m: winit::dpi::PhysicalSize<u32>) ->
 
 #[cfg(test)]
 mod tests {
-    use super::covers;
+    use super::{claim, covers, Claim, Shown};
+    use std::time::Duration;
     use winit::dpi::PhysicalSize as S;
+
+    fn shown() -> Shown { Shown { minimized: false, fullscreen: true, parked: false, fills: true, focused: true, waited: Duration::ZERO } }
+
+    /// Resume from the lobby: the game is minimised (0x0 on Windows), still
+    /// marked fullscreen, and the lobby has the focus. It must ask for the
+    /// screen, on every platform, not wait for a focus that never comes.
+    #[test]
+    fn a_minimised_game_resumed_behind_the_lobby_takes_the_screen() {
+        let resumed = Shown { minimized: true, fills: false, focused: false, ..shown() };
+        for mac in [false, true] {
+            assert_eq!(claim(resumed, mac), Claim::Ask { leave_first: true }, "mac {mac}");
+            assert_eq!(claim(Shown { fullscreen: false, ..resumed }, mac), Claim::Ask { leave_first: false }, "mac {mac}");
+        }
+    }
+
+    #[test]
+    fn short_fullscreen_behind_another_app_waits_for_the_focus_on_mac_only() {
+        let short = Shown { fills: false, focused: false, ..shown() };
+        assert_eq!(claim(short, true), Claim::FitOnFocus);
+        assert_eq!(claim(short, false), Claim::Ask { leave_first: true });
+        assert_eq!(claim(Shown { focused: true, ..short }, true), Claim::Ask { leave_first: true });
+    }
+
+    #[test]
+    fn a_window_with_the_screen_settles_and_one_kept_from_it_gives_up() {
+        assert_eq!(claim(shown(), false), Claim::Settled { raise: false });
+        assert_eq!(claim(Shown { focused: false, ..shown() }, false), Claim::Settled { raise: true });
+        assert_eq!(claim(Shown { minimized: true, fills: false, waited: Duration::from_secs(7), ..shown() }, false), Claim::GiveUp);
+    }
 
     #[test]
     fn notched_fullscreen_covers_the_screen() {
