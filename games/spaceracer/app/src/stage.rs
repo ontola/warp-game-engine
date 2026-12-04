@@ -158,7 +158,17 @@ pub struct Stage {
     walker_meshes: [usize; 3],
     pub counts: HashMap<String, usize>,
     octopuses: Vec<super::ocean_life::Octopus>,
+    /// Spectators in the grandstands (rules/stages.luau `spectator`): Warp
+    /// Humans posed and drawn on the GPU (render::crowd), none on the
+    /// minimum renderer.
+    crowd: Option<render::crowd::Crowd>,
+    time: f32,
+    /// 0..1, how hard the grandstands cheer (Visuals sets it from the race).
+    pub excitement: f32,
 }
+/// The grandstands seat at most this many Warp Humans (Growing Guns' bowl
+/// holds 15,000).
+pub const SPECTATOR_MAX: usize = 24_000;
 fn vec(v: mlua::Vector) -> Vec3 {
     Vec3::new(v.x(), v.y(), v.z())
 }
@@ -189,6 +199,8 @@ fn node_table(lua: &mlua::Lua, n: &Node) -> mlua::Result<mlua::Table> {
     t.set("r", lv(n.geometry.basis().x_axis))?;
     t.set("up", lv(n.geometry.basis().y_axis))?;
     t.set("w", n.geometry.width)?;
+    t.set("f", lv(n.geometry.basis().z_axis))?;
+    t.set("flight", n.air_gap || n.feature == "flight" || n.feature == "jump")?;
     Ok(t)
 }
 fn palette(hex: &str) -> [f32; 3] {
@@ -238,6 +250,11 @@ fn mat(scene: &mut Scene, name: &str, cache: &mut HashMap<String, u32>) -> u32 {
         match name {
             "membrane" => surface(scene, 9, [0.1, 0.3, 0.26], 1., 1.),
             "metal" => material(scene, [0.035, 0.05, 0.075], 0.55, 0.),
+            // Grandstand composite shell, smoked glass and seat decks.
+            "shell" => material(scene, [0.78, 0.80, 0.84], 0.3, 0.),
+            "glass" => material(scene, [0.02, 0.035, 0.05], 0.08, 0.),
+            "deck" => material(scene, [0.10, 0.11, 0.13], 0.7, 0.),
+            "checker" => material(scene, [0.9, 0.95, 1.], 0.4, 60.),
             "beacon" => material(scene, [1., 0.06, 0.025], 0.5, night),
             "fern" => material(scene, [0.075, 0.20, 0.035], 0.95, 0.),
             "moss" => surface(scene, 18, [0.12, 0.15, 0.095], 0.9, 1.),
@@ -375,6 +392,11 @@ impl Stage {
             HashMap::new()
         };
         let occupied = Arc::new(Mutex::new(Vec::<Bounds>::new()));
+        // Venue structures (grandstands, gantries) placed first: every later
+        // clearance query keeps scenery out of them.
+        let venue = Arc::new(Mutex::new(Vec::<Bounds>::new()));
+        let spectators = Arc::new(Mutex::new(Vec::<(Vec3, f32, f32)>::new()));
+        let track = Arc::new(race.world.track.clone());
         let lamps = Arc::new(Mutex::new(Vec::<LocalLight>::new()));
         let walkers = Arc::new(Mutex::new(Vec::<(Vec3, f32, f32)>::new()));
         let octopuses = Arc::new(Mutex::new(Vec::<super::ocean_life::Site>::new()));
@@ -405,23 +427,54 @@ impl Stage {
                     })?,
                 )?;
                 let r = road.clone();
+                let v = venue.clone();
                 api.set(
                     "clear",
                     lua.create_function(move |_, (p, h): (mlua::Vector, mlua::Vector)| {
-                        Ok(!r
-                            .iter()
-                            .any(|b| b.intersects(Bounds::center(vec(p), vec(h)))))
+                        let b = Bounds::center(vec(p), vec(h));
+                        Ok(!r.iter().any(|x| x.intersects(b))
+                            && !v.lock().unwrap().iter().any(|x| x.intersects(b)))
                     })?,
                 )?;
                 let r = road.clone();
                 let o = occupied.clone();
+                let v = venue.clone();
                 api.set(
                     "free",
                     lua.create_function(move |_, (p, h): (mlua::Vector, mlua::Vector)| {
                         let b = Bounds::center(vec(p), vec(h));
                         Ok(!r.iter().any(|x| x.intersects(b))
-                            && !o.lock().unwrap().iter().any(|x| x.intersects(b)))
+                            && !o.lock().unwrap().iter().any(|x| x.intersects(b))
+                            && !v.lock().unwrap().iter().any(|x| x.intersects(b)))
                     })?,
+                )?;
+                let v = venue.clone();
+                api.set(
+                    "venue",
+                    lua.create_function(move |_, (p, h): (mlua::Vector, mlua::Vector)| {
+                        v.lock().unwrap().push(Bounds::center(vec(p), vec(h)));
+                        Ok(())
+                    })?,
+                )?;
+                let s = spectators.clone();
+                api.set(
+                    "spectator",
+                    lua.create_function(move |_, (p, yaw, height): (mlua::Vector, f32, f32)| {
+                        let mut list = s.lock().unwrap();
+                        if !vec(p).is_finite() || !yaw.is_finite() || !(1.2..=2.2).contains(&height) {
+                            return Err(mlua::Error::runtime("invalid spectator"));
+                        }
+                        // Over the cap the rest of the stand stays empty.
+                        if list.len() < SPECTATOR_MAX {
+                            list.push((vec(p), yaw, height));
+                        }
+                        Ok(())
+                    })?,
+                )?;
+                let t = track.clone();
+                api.set(
+                    "at",
+                    lua.create_function(move |lua, d: f64| node_table(lua, &t.sample(d)))?,
                 )?;
                 let o = occupied.clone();
                 api.set(
@@ -468,6 +521,7 @@ impl Stage {
                     lua.create_function(move |_, (x, z): (f32, f32)| Ok(t.height(x, z)))?,
                 )?;
                 let r = road.clone();
+                let tv = venue.clone();
                 api.set(
                     "tree_clear",
                     lua.create_function(
@@ -487,11 +541,13 @@ impl Stage {
                                 Vec3::new(0.025, 0.3, 0.025),
                             )
                             .transformed(transform);
-                            Ok(!r.iter().any(|b| b.intersects(crown) || b.intersects(trunk)))
+                            let v = tv.lock().unwrap();
+                            Ok(!r.iter().chain(v.iter()).any(|b| b.intersects(crown) || b.intersects(trunk)))
                         },
                     )?,
                 )?;
                 let r = road.clone();
+                let mv = venue.clone();
                 let terrain = landscape.clone();
                 api.set(
                     "mesh_clear",
@@ -518,7 +574,7 @@ impl Stage {
                                 let mut bounds = plant.bounds.transformed(transform);
                                 bounds.lo -= Vec3::splat(rules.road_margin);
                                 bounds.hi += Vec3::splat(rules.road_margin);
-                                return Ok(!r.iter().any(|b| b.intersects(bounds))
+                                return Ok(!r.iter().chain(mv.lock().unwrap().iter()).any(|b| b.intersects(bounds))
                                     && plant.clears_ground(&terrain, transform, rules));
                             }
                             let (c, h) = match name.as_str() {
@@ -537,7 +593,7 @@ impl Stage {
                             let mut b = Bounds::center(c, h).transformed(xf(p, s, rot));
                             b.lo -= Vec3::splat(8.);
                             b.hi += Vec3::splat(8.);
-                            Ok(!r.iter().any(|x| x.intersects(b)))
+                            Ok(!r.iter().chain(mv.lock().unwrap().iter()).any(|x| x.intersects(b)))
                         },
                     )?,
                 )?;
@@ -675,7 +731,7 @@ impl Stage {
             .unwrap()
             .get::<mlua::Function>("build")
             .map_err(|e| e.to_string())?;
-        host.run(0,"build",|lua|function.call::<()>(lua.to_value(&serde_json::json!({"seed":race.world.track.seed,"biome":race.biome,"nodes":nodes.len(),"water":water}))?)).ok_or_else(||host.drain_log().join("\n"))?;
+        host.run(0,"build",|lua|function.call::<()>(lua.to_value(&serde_json::json!({"seed":race.world.track.seed,"biome":race.biome,"nodes":nodes.len(),"water":water,"length":race.world.track.length}))?)).ok_or_else(||host.drain_log().join("\n"))?;
         let mut materials = HashMap::new();
         let mut meshes = HashMap::<(String, String), (usize, Vec3, Vec3)>::new();
         let mut obstacles = Vec::new();
@@ -850,6 +906,8 @@ impl Stage {
         counts.insert("octopus".into(), animals.len());
         let walker_data = walkers.lock().unwrap().clone();
         let lamps = lamps.lock().unwrap().clone();
+        let crowd = spectator_crowd(scene, race, &spectators.lock().unwrap(), &mut materials);
+        counts.insert("spectators".into(), crowd.as_ref().map_or(0, |c| c.len()));
         Ok(Self {
             landscape,
             obstacles,
@@ -861,6 +919,9 @@ impl Stage {
             walker_meshes,
             counts,
             octopuses: animals,
+            crowd,
+            time: 0.,
+            excitement: 0.5,
         })
     }
     pub fn capacity(&self) -> usize {
@@ -900,13 +961,18 @@ impl Stage {
             });
         }
     }
-    pub fn flush(&self, gpu: &render::Gpu, renderer: &render::Renderer) -> Result<(), String> {
+    pub fn flush(&mut self, gpu: &render::Gpu, renderer: &render::Renderer) -> Result<(), String> {
         for animal in &self.octopuses {
             renderer.set_skinning_palette(gpu, animal.actor, &animal.palette)?;
+        }
+        if let Some(crowd) = &mut self.crowd {
+            crowd.mood(self.excitement, 0.);
+            crowd.flush(gpu, renderer, self.time)?;
         }
         Ok(())
     }
     pub fn update(&mut self, scene: &mut Scene, slots: &mut Slots, time: f32) {
+        self.time = time;
         for animal in &mut self.octopuses {
             animal.update(time);
         }
@@ -988,6 +1054,38 @@ impl Stage {
             }
         }
     }
+}
+/// Seat the grandstand spectators as Warp Humans. The block body and arms
+/// are only the crowd pass's required stand-in meshes: the humans renderer
+/// draws the people. The minimum renderer (phones, Quest) and the browser
+/// build keep the empty stands.
+fn spectator_crowd(scene: &mut Scene, race: &Race, spots: &[(Vec3, f32, f32)], materials: &mut HashMap<String, u32>)
+    -> Option<render::crowd::Crowd> {
+    if spots.is_empty() || super::visuals::minimum() || cfg!(any(target_os = "android", target_arch = "wasm32")) {
+        return None;
+    }
+    let m = mat(scene, "deck", materials);
+    let block = |scene: &mut Scene, c: Vec3, h: Vec3| {
+        let mut p = render::primitives::cube(m);
+        for v in &mut p.vertices { v.pos = (Vec3::from(v.pos) * h + c).to_array(); }
+        scene.add_mesh(&p.mesh())
+    };
+    let body = block(scene, Vec3::new(0., 0.5, 0.), Vec3::new(0.3, 1., 0.2));
+    let arms = block(scene, Vec3::new(0., 0.45, 0.), Vec3::new(0.5, 0.3, 0.1));
+    let mut crowd = render::crowd::Crowd::reserve(scene, spots.len());
+    let hash = |p: Vec3, k: u32| {
+        let mut v = (p.x.to_bits() as u64) ^ ((p.y.to_bits() as u64) << 21) ^ ((p.z.to_bits() as u64) << 42) ^ ((k as u64) << 7);
+        v = (v ^ (v >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        v = (v ^ (v >> 27)).wrapping_mul(0x94d049bb133111eb);
+        ((v ^ (v >> 31)) >> 40) as f32 / 16_777_216.
+    };
+    let seats: Vec<_> = spots.iter().map(|&(pos, yaw, scale)| render::crowd::Seat {
+        pos, yaw, scale, width: 0.72 + 0.26 * hash(pos, 1), phase: hash(pos, 2), tempo: hash(pos, 3),
+        hop: if hash(pos, 4) < 0.35 { 0. } else { 0.12 + 0.3 * hash(pos, 5) }, body, arms,
+    }).collect();
+    crowd.set_seats(scene, &seats, glam::Vec2::ZERO);
+    crowd.set_humans(race.world.track.seed as u64, &seats);
+    Some(crowd)
 }
 fn reflection_data(scene: &mut Scene, posters: &[Request], buildings: &[(Bounds, [f32; 3])]) {
     // Packed screen planes, facade boxes and a shared balanced spatial hierarchy.

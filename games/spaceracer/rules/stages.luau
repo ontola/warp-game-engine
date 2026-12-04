@@ -307,7 +307,150 @@ local function dry(ctx,ocean)
         for i=0,5 do local n=sample((i+.3)/6);moving("manta","manta",n.p+n.r*190+U*70,V(45,45,45),Z,"swim",R(0,TAU),.08,90) end
     end
 end
+
+-- The start/finish venue: grandstands of Warp Humans along both sides of the
+-- line, longest after it, under cantilevered composite roofs, plus the
+-- finish gantry. Built before the biome scenery, which keeps out of it.
+local function start_venue(ctx)
+    seed(ctx.seed+5150)
+    local L=10 -- segment length along the track
+    local function frame(d)
+        local n=at(d)
+        local f=vector.normalize(V(n.f.x,0,n.f.z));local r=vector.normalize(V(n.r.x,0,n.r.z))
+        return n,f,r
+    end
+    for _,side in {-1,1} do
+        local d=-450
+        while d<700 do
+            local n,f,r=frame(d+L*.5)
+            local near=math.abs(d+L*.5-60)<300
+            local rows=near and 12 or 8
+            -- An aisle every 60 m, a gap for the gantry legs at the line.
+            local gap=math.abs(d+L*.5)<12
+            local o=r*side
+            local yaw=math.atan2(o.x,o.z)
+            local base=n.p.y
+            local e=n.w+4 -- front of the stand from the centreline
+            local depth=2+rows*1.0
+            local top=base+3.5+rows*.55
+            local mid=n.p+o*(e+depth*.5)
+            local g=math.min(ground(mid.x,mid.z),ground((n.p+o*e).x,(n.p+o*e).z),ground((n.p+o*(e+depth)).x,(n.p+o*(e+depth)).z))
+            -- Stands hang beside an elevated deck (the forest road runs at
+            -- canopy height) on columns to the ground; none in a cutting.
+            if gap or n.flight or g>base+3 then d+=L;continue end
+            local floor=base-1.5
+            local function at_o(x,y) local c=n.p+o*(e+x);return V(c.x,y,c.z) end
+            venue(V(mid.x,(floor+top+10)*.5,mid.z),V(L*.5+2,(top+10-floor)*.5,L*.5+2)+V(math.abs(o.x)*depth*.5,0,math.abs(o.z)*depth*.5))
+            -- Front podium: smoked glass on a white base, a cyan strip on top.
+            put("box","shell",at_o(1,(floor+base+1)*.5),V(L+.02,base+1-floor,2),V(0,yaw,0))
+            put("box","glass",at_o(1,base+2.25),V(L+.02,2.5,2),V(0,yaw,0))
+            put("box","neon3",at_o(.05,base+3.55),V(L+.02,.12,.12),V(0,yaw,0))
+            -- Tiers: dark decks with a white lip, a glowing one every fourth row.
+            for k=0,rows-1 do
+                local y=base+3.5+k*.55
+                put("box","deck",at_o(2+k+.5,(floor+y)*.5),V(L+.02,y-floor,1),V(0,yaw,0))
+                put("box",k%4==3 and "neon0" or "shell",at_o(2+k+.03,y+.02),V(L+.02,.06,.06),V(0,yaw,0))
+                local occupancy=near and .86 or .5
+                local count=math.floor(L/.7)
+                for s=0,count-1 do
+                    if random()>occupancy then continue end
+                    local along=(s+.5)/count-.5
+                    local p=at_o(2+k+.5+R(-.12,.12),y)+f*(along*L+R(-.1,.1))
+                    spectator(p,math.atan2(-o.x,-o.z)+R(-.3,.3),R(1.55,1.95))
+                end
+            end
+            -- Back wall and a roof that sweeps up toward the track.
+            local back=2+rows
+            put("box","shell",at_o(back+.3,(floor+top+7)*.5),V(L+.02,top+7-floor,.6),V(0,yaw,0))
+            -- White underside, and paired columns down to the ground.
+            put("box","shell",at_o(depth*.5,floor-.3),V(L+.02,.6,depth+.4),V(0,yaw,0))
+            if g<floor-1 and (d//L)%3==0 then
+                for _,x in {2.5,depth-1} do
+                    local c=at_o(x,floor)
+                    line("shell",V(c.x,g-2,c.z),c,1.1)
+                    line("neon3",V(c.x,g,c.z)-o*.6,c-o*.6,.12)
+                end
+            end
+            local roofy=top+7.5
+            put("box","shell",at_o(back*.5+.6,roofy+back*.09),V(L+.02,.45,back+2.4),V(.18,yaw,0))
+            put("box","neon3",at_o(-.55,roofy+back*.09+(back*.5+1.15)*.18+.05),V(L+.02,.18,.18),V(0,yaw,0))
+            put("box","neon0",at_o(back*.5,roofy+back*.09-.3),V(.25,.08,back),V(.18,yaw,0))
+            -- Raked struts from the back wall to the roof's leading third.
+            if (d//L)%2==0 then
+                line("metal",at_o(back+.3,top+1),at_o(back*.35,roofy+back*.15),.45)
+            end
+            -- Billboards above the back wall, a lamp under the roof.
+            if (d//L)%6==0 then
+                put("poster"..integer(0,9),"poster",at_o(back+.7,roofy+back*.2+6),V(L*1.6,L*.7,1),V(0,yaw+math.pi,0))
+            end
+            if (d//L)%8==0 then lamp(at_o(back*.5,roofy-2),V(.75,.9,1),9000,60) end
+            d+=L
+        end
+    end
+    -- Light pylons with hovering rings between the stands and the scenery.
+    for d=-280,680,120 do
+        for _,side in {-1,1} do
+            local n,f,r=frame(d)
+            local o=r*side
+            local c=n.p+o*(n.w+30)
+            local g=ground(c.x,c.z)
+            local h=n.p.y+48-g
+            if h<20 or h>260 then continue end
+            venue(V(c.x,g+h*.5,c.z),V(4,h*.5,4))
+            put("octagon","shell",V(c.x,g+h*.5,c.z),V(2.2,h,2.2))
+            put("box","neon3",V(c.x,g+h*.5,c.z),V(.35,h,2.3))
+            -- A glowing beacon capsule on top.
+            put("sphere","neon3",V(c.x,g+h+4,c.z),V(3,7,3))
+            put("octagon","shell",V(c.x,g+h,c.z),V(4.5,1.2,4.5))
+            lamp(V(c.x,g+h+6,c.z),V(.6,.9,1),40000,120)
+        end
+    end
+    -- The finish gantry: two leaning pylons and a lit bridge over the line.
+    local n,f,r=frame(0)
+    local yaw=math.atan2(f.x,f.z)
+    local span=n.w+5
+    -- Portal rings the track runs through: a white one over the line, thin
+    -- light rings over the straight after it.
+    local function ring(d,radius,mat,width,glow)
+        local m,mf,mr=frame(d)
+        local centre=m.p+U*(radius*.35)
+        local steps=40
+        for i=0,steps-1 do
+            local a0,a1=i/steps*TAU,(i+1)/steps*TAU
+            local p0=centre+mr*math.cos(a0)*radius+U*math.sin(a0)*radius
+            local p1=centre+mr*math.cos(a1)*radius+U*math.sin(a1)*radius
+            -- Only the arc above the deck: the rest would hang under the road.
+            if p0.y>m.p.y-1 and p1.y>m.p.y-1 then
+                line(mat,p0,p1,width)
+                if glow then line("neon3",p0-mf*(width*.55),p1-mf*(width*.55),.3);line("neon3",p0+mf*(width*.55),p1+mf*(width*.55),.3) end
+            end
+        end
+    end
+    ring(0,span+6,"shell",2.2,true)
+    for _,d in {140,280,420} do ring(d,span+8,"neon3",.45,false) end
+    local R0=span+6
+    local c=n.p+U*(R0*.35+R0*.55)
+    -- The banner hangs inside the ring, just clear of it.
+    span=R0*math.sqrt(1-.55*.55)-2.5
+    put("box","glass",c,V(span*2,4.5,2.4),V(0,yaw,0))
+    put("box","shell",c+U*2.6,V(span*2,.7,3.2),V(0,yaw,0))
+    put("box","shell",c-U*2.6,V(span*2,.7,3.2),V(0,yaw,0))
+    -- Chequered light band on both faces.
+    local tiles=math.floor(span*2/2.2)
+    for i=0,tiles-1 do
+        for row=0,1 do
+            if (i+row)%2==0 then
+                local x=(i+.5)/tiles-.5
+                for _,face in {-1,1} do
+                    put("box","checker",c+r*x*span*2+U*(row-.5)*1.9+f*face*1.22,V(2.2*span*2/tiles/2.2,1.9,.05),V(0,yaw,0))
+                end
+            end
+        end
+    end
+    for _,face in {-1,1} do put("box","neon3",c+U*3.05+f*face*1.62,V(span*2,.15,.15),V(0,yaw,0)) end
+end
 return {build=function(ctx)
+    if ctx.biome=="city" or ctx.biome=="forest" or ctx.biome=="desert" then start_venue(ctx) end
     if ctx.biome=="city" then city(ctx)
     elseif ctx.biome=="forest" then forest(ctx)
     elseif ctx.biome=="cell" then cell(ctx)
