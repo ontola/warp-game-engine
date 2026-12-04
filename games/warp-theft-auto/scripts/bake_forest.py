@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from bake_plants import Geometry, Model, TONES, between, blade, shoot, soil
+from bake_plants import Geometry, Model, TEXTURES, TONES, between, blade, shoot, soil
 
 GAME = Path(__file__).resolve().parents[1]
 REPO = GAME.parents[1]
@@ -72,6 +72,59 @@ def cook_trees(executable, radius, height):
                     raise ValueError(f"{kind}/{tier}: {count}/{budget} tris, Y range {ymin}..{ymax}")
             trees[kind] = (tree, metadata)
     return trees
+
+
+def cook_cards(executable, height, keep):
+    """The card tier: each tree's own foliage drawn onto crossed quads (cards.rs)."""
+    trees = {}
+    for kind, (species, seed, age, regular, phone) in RECIPES.items():
+        directory = keep / kind
+        directory.mkdir(parents=True, exist_ok=True)
+        subprocess.run([str(executable), "--cards", species, str(seed), str(age), str(height[kind]),
+                        str(regular), str(phone), str(directory)], check=True)
+        tiers = {}
+        for tier, budget in (("standard", regular), ("phone", phone)):
+            path = directory / f"cards-{budget}"
+            parts = json.loads(path.with_suffix(".json").read_text())
+            parts["atlas"] = path.with_suffix(".png").read_bytes()
+            count = (len(parts["wood"]["indices"]) + len(parts["cards"]["indices"])) // 3
+            if not 0 < count <= budget:
+                raise ValueError(f"{kind}/{tier}: {count}/{budget} tris")
+            tiers[tier] = parts
+        metadata = {"species": species, "source": "cards", "age": age, "seed": seed, "height": height[kind]}
+        trees[kind] = (tiers, metadata)
+    return trees
+
+
+# A card's place in the crown sets how dark its foliage hangs; three steps of it.
+SHADES = (.55, .75, 1.)
+
+
+def card_geometry(parts, kind, tier):
+    mesh = Geometry()
+    bark = SWATCHES[kind][0]
+    TONES[bark[0]] = bark[1]
+    wood = parts["wood"]
+    mesh.patch(bark[0], wood["positions"], wood["normals"],
+               [wood["indices"][i:i+3] for i in range(0, len(wood["indices"]), 3)])
+    cards = parts["cards"]
+    points, uvs = cards["positions"], cards["uvs"]
+    top = max(p[1] for p in points)
+    # A flat card catches the sun as a plane would. Its corners take the
+    # crown's outward direction instead, so the tree shades as one rounded mass.
+    def outward(p):
+        n = (p[0], (p[1] - .45 * top) * .6 + .3 * top * .15, p[2])
+        k = math.hypot(*n) or 1
+        return tuple(c / k for c in n)
+    for quad, tint in enumerate(cards["tints"]):
+        shade = min(range(len(SHADES)), key=lambda i: abs(SHADES[i] - tint))
+        tone = f"{kind} cards {tier} {shade}"
+        TONES[tone] = (SHADES[shade],) * 3
+        TEXTURES[tone] = (f"{kind} {tier}", parts["atlas"])
+        corners = range(quad * 4, quad * 4 + 4)
+        mesh.patch(tone, [points[i] for i in corners], [outward(points[i]) for i in corners],
+                   [(0, 1, 2), (0, 2, 3)], [uvs[i] for i in corners])
+    return mesh
 
 
 def geometry(parts, kind):
@@ -135,12 +188,13 @@ def trail_copse(source_name="forest-stand.glb"):
     return json.dumps(doc, separators=(",", ":")).encode()
 
 
-def write_models(trees, roots, tier):
+def write_models(trees, roots, tier, cards=False):
     low = tier == "phone"
     suffix = "-low" if low else ""
     output = GAME / "assets/plants"
     output.mkdir(parents=True, exist_ok=True)
-    models = {kind: geometry(tree[tier], kind) for kind, (tree, _) in trees.items()}
+    make = (lambda parts, kind: card_geometry(parts, kind, tier)) if cards else geometry
+    models = {kind: make(tree[tier], kind) for kind, (tree, _) in trees.items()}
     stand = Model()
     parts = {kind: stand.part(models[kind]) for kind in ("pine", "birch", "fir")}
     for x, z, size, heading, kind in roots:
@@ -169,6 +223,8 @@ def write_models(trees, roots, tier):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baker", type=Path, help="Use an existing bake_woodland_tree executable")
+    parser.add_argument("--cards", type=Path, metavar="DIR",
+                        help="Bake the card tier instead of closed foliage; previews and atlases stay in DIR")
     args = parser.parse_args()
     if args.baker:
         executable = args.baker.resolve(strict=True)
@@ -177,6 +233,6 @@ if __name__ == "__main__":
                         "bake_woodland_tree"], cwd=REPO, check=True)
         executable = REPO / "target/release/examples" / ("bake_woodland_tree" + (".exe" if os.name == "nt" else ""))
     roots, radius, height = read_planting()
-    trees = cook_trees(executable, radius, height)
+    trees = cook_cards(executable, height, args.cards) if args.cards else cook_trees(executable, radius, height)
     for tier in ("standard", "phone"):
-        write_models(trees, roots, tier)
+        write_models(trees, roots, tier, bool(args.cards))
