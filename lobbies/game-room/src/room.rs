@@ -262,7 +262,7 @@ impl RoomBuild {
             jukebox: 0..0,
             switch: 0..0,
             visit: 0..0,
-            switch_at: 0.0,
+            switch_at: 1.0,
             meshes: HashMap::new(),
             group: String::new(),
             rng: Pcg::new(1),
