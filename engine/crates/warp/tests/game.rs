@@ -103,6 +103,37 @@ end }
 }
 
 #[test]
+fn a_crowd_never_fits_a_farther_person_over_a_nearer_one() {
+    // Fitted slots are bound to bodies (slot i holds body i % variety). When
+    // a body's slots are taken, the view stops: no nearer silhouette may stand
+    // in front of a farther detailed person.
+    let dir = folder("crowd-order");
+    write(&dir.join("game.toml"), "[humans.street]\ncount = 6\nvariety = 3\ndistant = 40");
+    write(&dir.join("main.luau"), r#"
+local crowd = require("kit/crowd")
+local v = vector.create
+return { init = function()
+    local c = crowd.new("street", 100, 7)
+    local residents = {}
+    for i = 1, 30 do residents[i] = {pos = v(i, 0, 0), yaw = 0} end
+    c:select(residents, {v(0,0,0)})
+    local nearestCoarse, farthestFitted, fitted = math.huge, 0, 0
+    for i, r in residents do
+        if c.active[i] then farthestFitted = math.max(farthestFitted, r.pos.x); fitted += 1
+        else nearestCoarse = math.min(nearestCoarse, r.pos.x) end
+    end
+    assert(fitted >= 2, `only {fitted} fitted`)
+    assert(farthestFitted < nearestCoarse, `fitted to {farthestFitted} m behind a silhouette at {nearestCoarse} m`)
+    state.passed = true
+end }
+"#);
+    let g = game(&dir);
+    let result = state(&g);
+    assert_eq!(result["errors"], json!([]), "{result}");
+    assert_eq!(result["state"]["passed"], true);
+}
+
+#[test]
 fn luau_clouds_use_the_native_layer_and_validate_a_whole_weather_change() {
     let dir = folder("sky-clouds");
     write(&dir.join("main.luau"), "return {}");

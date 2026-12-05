@@ -37,18 +37,29 @@ fn downtown_draws_a_full_crowd_from_deterministic_sidewalk_schedules() {
                 assert(not c.building and distance < 75 and humans.head(actor))
                 active += 1
             end
-            assert(p.streetCount > 650 and active == 40 and close >= 4)
+            -- Nobody outside the fitted set stands nearer than the farthest
+            -- fitted person: detail never skips a nearer resident.
+            local farthest, nearestCoarse = 0, math.huge
+            for id, c in p.residents do
+                if c.building or c.active == false then continue end
+                local d = vector.magnitude(c.pos - seat.pos)
+                if p.pedestrians.active[id] then farthest = math.max(farthest, d)
+                elseif d < 72 then nearestCoarse = math.min(nearestCoarse, d) end
+            end
+            assert(farthest <= nearestCoarse*1.12, `fitted to {farthest} m with a silhouette at {nearestCoarse} m`)
+            assert(p.streetCount > 650 and active >= 16 and active <= 40 and close >= 4, `{active} fitted, {close} close`)
+            state.reach = {farthest, nearestCoarse}
             assert(state.interiors.count == 0 and next(p.rooms) == nil)
             local routes = {}
             for i = 1, 6 do routes[i] = {p.residents[i].pos, p.residents[i].yaw} end
-            return {p.streetCount, active, close, routes}
+            return {p.streetCount, active, close, routes, state.reach}
         "#)
     };
     let current = sample(1948);
     assert_eq!(current, sample(1948));
     assert_ne!(current, sample(2075));
     let stats: serde_json::Value = serde_json::from_str(&current).unwrap();
-    eprintln!("{} outdoor residents, {} live, {} within 18 m", stats[0], stats[1], stats[2]);
+    eprintln!("{} outdoor residents, {} live, {} within 18 m, fitted to {} m", stats[0], stats[1], stats[2], stats[4]);
 }
 
 #[test]
@@ -207,7 +218,9 @@ fn walking_between_views_preserves_one_body_and_appearance_per_resident() {
             for _ in looks do count += 1 end
             assert(count==72)
             for i=1,#p.street-1 do assert(p.street[i].look~=p.street[i+1].look) end
-            return {nearest, p.pedestrians.active[nearest], c.look, p.streetCount}
+            local fitted = 0
+            for _ in p.pedestrians.active do fitted += 1 end
+            return {nearest, p.pedestrians.active[nearest], c.look, p.streetCount, fitted}
         "#);
         let (id, actor, look) = (initial[0] as usize, initial[1], initial[2] as usize);
         {
@@ -215,7 +228,7 @@ fn walking_between_views_preserves_one_body_and_appearance_per_resident() {
             assert_eq!(core.humans.people[&actor].look, look);
             assert!(core.humans.distant_pose("resident", id, 1.).is_none());
             let distant = (1..=initial[3] as usize).filter(|&i| core.humans.distant_pose("resident", i, 1.).is_some()).count();
-            assert_eq!(distant, initial[3] as usize - 40);
+            assert_eq!(distant, (initial[3] - initial[4]) as usize);
         }
         eval(&mut game, r#"
             for _, seat in state.fleet.players do world.place(seat.body, vector.create(147,.85,150)) end

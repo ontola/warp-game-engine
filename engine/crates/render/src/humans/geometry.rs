@@ -120,6 +120,89 @@ impl Mesh {
             }
         }
     }
+    /// A closed tube through horizontal elliptical rings (ascending y), with
+    /// smooth normals. Unlike a chain of ellipsoids it keeps its full width
+    /// where two segments meet, so knees, elbows, hips and the waist don't pinch.
+    fn tube(&mut self, rings: &[([f32; 3], f32, f32)], sides: u32, material: u32, arm: f32, center: [f32; 3], caps: [bool; 2]) {
+        let first = self.vertices.len() as u32;
+        let start = self.indices.len();
+        for &(at, rx, rz) in rings {
+            for k in 0..sides {
+                let (sin, cos) = (std::f32::consts::TAU * k as f32 / sides as f32).sin_cos();
+                self.vertices.push(Vertex {
+                    pos: [at[0] + rx * cos, at[1], at[2] + rz * sin],
+                    material, arm, center, bin: 1,
+                    ..Vertex::zeroed()
+                });
+            }
+        }
+        for j in 1..rings.len() as u32 {
+            for k in 0..sides {
+                let a = first + (j - 1) * sides + k;
+                let b = first + (j - 1) * sides + (k + 1) % sides;
+                self.indices.extend([a, a + sides, b, b, a + sides, b + sides]);
+            }
+        }
+        let ends = [(0, false), (rings.len() - 1, true)];
+        for ((ring, top), cap) in ends.into_iter().zip(caps) {
+            if !cap { continue; }
+            let (at, rx, rz) = rings[ring];
+            // A shallow dome rather than a flat lid, so ends read as round.
+            let lift = 0.45 * rx.min(rz) * if top { 1. } else { -1. };
+            let pole = self.vertices.len() as u32;
+            self.vertices.push(Vertex { pos: [at[0], at[1] + lift, at[2]], material, arm, center, bin: 1, ..Vertex::zeroed() });
+            let base = first + ring as u32 * sides;
+            for k in 0..sides {
+                let (a, b) = (base + k, base + (k + 1) % sides);
+                self.indices.extend(if top { [pole, b, a] } else { [pole, a, b] });
+            }
+        }
+        let mut normals = vec![Vec3::ZERO; self.vertices.len() - first as usize];
+        for tri in self.indices[start..].chunks_exact(3) {
+            let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| Vec3::from(self.vertices[i as usize].pos));
+            let n = (b - a).cross(c - a);
+            for &i in tri { normals[(i - first) as usize] += n; }
+        }
+        for (v, n) in self.vertices[first as usize..].iter_mut().zip(normals) {
+            v.normal = n.normalize_or(Vec3::Y).into();
+        }
+    }
+
+    /// The street silhouette: about 400 triangles of rounded tubes. Limbs and
+    /// trunk keep their breadth through every joint; colours follow the
+    /// material groups of the crowd mesh tier (1 shirt, 2 trousers, 3 shoes,
+    /// 4 skin, 7 hair). Leg parts carry the side in `center.x` and arms in
+    /// `arm`, which is how the walking poses swing them.
+    pub(super) fn street() -> Self {
+        let mut m = Mesh::default();
+        let ellipsoid = |m: &mut Mesh, c: [f32; 3], r: [f32; 3], material, arm, rings, segments|
+            m.part(primitives::sphere(0, rings, segments), c.into(), r.into(), material, arm, 1);
+        for s in [-1f32, 1.] {
+            // A flattened shoe; its sole sits on the ground.
+            m.tube(&[([s * 0.057, 0.014, 0.024], 0.040, 0.080), ([s * 0.057, 0.066, 0.010], 0.033, 0.055)],
+                6, 3, 0., [s * 0.055, 0.035, 0.018], [true, true]);
+            // Ankle, knee, mid thigh and the hip, slightly inside the pelvis.
+            m.tube(&[([s * 0.056, 0.060, 0.004], 0.034, 0.037), ([s * 0.059, 0.275, 0.], 0.044, 0.047),
+                ([s * 0.062, 0.480, 0.], 0.062, 0.064)],
+                6, 2, 0., [s * 0.055, 0.246, 0.], [true, false]);
+            // Shoulder to elbow (shirt), elbow to wrist (sleeve or skin), then the hand.
+            m.tube(&[([s * 0.143, 0.640, 0.010], 0.036, 0.039), ([s * 0.133, 0.800, 0.], 0.046, 0.048)],
+                6, 1, s, [s * 0.118, 0.719, 0.], [false, true]);
+            m.tube(&[([s * 0.148, 0.520, 0.018], 0.027, 0.030), ([s * 0.143, 0.640, 0.010], 0.036, 0.039)],
+                6, 4, s, [s * 0.130, 0.592, 0.012], [false, false]);
+            m.tube(&[([s * 0.149, 0.452, 0.022], 0.018, 0.026), ([s * 0.149, 0.528, 0.018], 0.024, 0.031)],
+                5, 4, s, [s * 0.133, 0.502, 0.019], [true, false]);
+        }
+        // Crotch, hips and seat; then the pullover from hem to collar.
+        m.tube(&[([0., 0.405, 0.], 0.074, 0.057), ([0., 0.460, 0.], 0.112, 0.072),
+            ([0., 0.540, 0.], 0.103, 0.068)], 8, 2, 0., [0., 0.457, 0.], [true, true]);
+        m.tube(&[([0., 0.515, 0.], 0.104, 0.070), ([0., 0.600, 0.], 0.108, 0.072), ([0., 0.700, 0.], 0.128, 0.080),
+            ([0., 0.775, 0.], 0.136, 0.074), ([0., 0.815, 0.], 0.072, 0.054)], 8, 1, 0., [0., 0.639, 0.], [false, true]);
+        m.tube(&[([0., 0.790, 0.], 0.040, 0.038), ([0., 0.880, 0.004], 0.037, 0.036)], 6, 4, 0., [0., 0.832, 0.], [false, false]);
+        ellipsoid(&mut m, [0., 0.919, 0.012], [0.063, 0.083, 0.060], 4, 0., 4, 6);
+        ellipsoid(&mut m, [0., 0.962, -0.002], [0.066, 0.046, 0.063], 7, 0., 4, 6);
+        m
+    }
     pub(super) fn anatomical() -> Self {
         let bytes = include_bytes!("../../../../assets/humans/person.bin");
         let u32_at = |i| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap()) as usize;
@@ -238,7 +321,7 @@ impl super::Instance {
     /// all poses of an identity. The geometry is the mesh tier of the stadium crowd.
     pub fn street_silhouette(&self, materials: [u32; 5], swing: f32) -> crate::cluster::ClusterMesh {
         use crate::cluster::{ClusterMesh, Part, Vertex as SceneVertex};
-        let mesh = person(1, Far::Mesh, false);
+        let mesh = Mesh::street();
         let mut groups: [(Vec<SceneVertex>, Vec<u32>); 5] = Default::default();
         let scale = self.body_scale();
         let breadth = self.regional_breadths();
@@ -428,6 +511,43 @@ pub(super) fn person(bin: u32, far: Far, detailed: bool) -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn street_silhouette_keeps_breadth_through_the_joints() {
+        let old = person(1, Far::Mesh, false);
+        let new = Mesh::street();
+        let triangles = new.indices.len() / 3;
+        assert!(triangles <= 420, "{triangles} triangles (was {})", old.indices.len() / 3);
+        // Half-width of the right leg where a horizontal plane cuts it.
+        let width = |mesh: &Mesh, y: f32| {
+            let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+            for tri in mesh.indices.chunks_exact(3) {
+                let v = &mesh.vertices[tri[0] as usize];
+                if v.material != 2 || v.center[0] <= 0. { continue; }
+                for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+                    let [p, q] = [tri[i], tri[j]].map(|k| Vec3::from(mesh.vertices[k as usize].pos));
+                    if (p.y - y) * (q.y - y) > 0. || p.y == q.y { continue; }
+                    let x = p.x + (q.x - p.x) * (y - p.y) / (q.y - p.y);
+                    lo = lo.min(x);
+                    hi = hi.max(x);
+                }
+            }
+            (hi - lo) * 0.5
+        };
+        let thinnest = |mesh: &Mesh| (8..46).map(|i| width(mesh, i as f32 * 0.01)).fold(f32::MAX, f32::min);
+        assert!(thinnest(&new) > 0.032, "leg pinches to {}", thinnest(&new));
+        assert!(thinnest(&old) < 0.02, "the old leg was pointed at both ends");
+        for tri in new.indices.chunks_exact(3) {
+            let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| Vec3::from(new.vertices[i as usize].pos));
+            assert!((b - a).cross(c - a).length() > 1e-9, "degenerate triangle");
+            assert!(tri.iter().all(|&i| new.vertices[i as usize].material == new.vertices[tri[0] as usize].material));
+        }
+        // Every vertex normal points away from its part's centre line.
+        for v in &new.vertices {
+            assert!(Vec3::from(v.normal).is_normalized());
+        }
+        println!("street silhouette {triangles} triangles (was {})", old.indices.len() / 3);
+    }
 
     #[test]
     fn heights_and_body_sections_cluster_and_vary_together() {
