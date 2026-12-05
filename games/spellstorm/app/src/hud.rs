@@ -308,8 +308,10 @@ impl Hud {
         }
         self.fade = Tween { from: 1.0, to: 1.0, t: 0.0, time: 1e-3, delay: 0.0 };
         self.fade.go(0.0, 0.6, 0.0);
-        // The name stays where the loading screen had it, then goes.
-        self.card_t = 2.1;
+        // The name stays where the loading screen had it, then goes. After
+        // a death the words still fade out (0.8 s): the name comes in only
+        // once they are gone, never over them (Joep, 5 December 2026).
+        self.card_t = if self.death.is_some() { -0.2 } else { 2.1 };
     }
 
     pub fn absorb(&mut self, w: &World) {
@@ -637,7 +639,9 @@ impl Hud {
         if f > 0.0 {
             p.rect([0.0, 0.0, sw, 1080.0], [0.0, 0.0, 0.0, f]);
         }
-        if self.held {
+        // A death screen waits out the loading itself: its words, not the
+        // next level's name over them.
+        if self.held && self.death.is_none() {
             // The level card's look and sizes (the glyph atlas has them).
             let col = [0.86, 0.8, 0.68, 1.0];
             p.shadow_text(&self.card, sw * 0.5, 520.0, title(), 96.0, col);
