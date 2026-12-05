@@ -11,7 +11,7 @@ const PARTICLES:u32=5; const DISTANCE:u32=6; const LOD:u32=7; const EXPOSURE:u32
 const GRASS_SIZE:u32=10; const GRASS_COUNT:u32=11; const GRASS_RED:u32=12; const GRASS_GREEN:u32=13; const GRASS_BLUE:u32=14;
 const GRASS_LOD:u32=15;
 const TREE_SIZE:u32=20; const TREE_COUNT:u32=21; const TREE_RED:u32=22; const TREE_GREEN:u32=23; const TREE_BLUE:u32=24;
-const TREE_APPLY:u32=25; const TREE_DISCARD:u32=26;
+const TREE_APPLY:u32=25; const TREE_DISCARD:u32=26; const TREE_SOURCE:u32=27;
 const BLOOM:u32=38;const BLOOM_STRENGTH:u32=39;
 const VEGETATION_MENU:u32=100; const GRASS_MENU:u32=101; const TREES_MENU:u32=102; const ADVANCED_MENU:u32=103;
 
@@ -47,6 +47,7 @@ pub struct EngineDebug {
     pub tree_pending:crate::tree_tuning::Settings,
     tree_applied:crate::tree_tuning::Settings,
     tree_apply_requested:bool,
+    tree_source_requested:Option<crate::plant_population::Mode>,
     tree_status:String,
     pub tree_report:Value,
     environment:crate::debug_environment::EnvironmentDebug,
@@ -61,7 +62,7 @@ impl EngineDebug {
             model:Default::default(),model_at:None,cpu_start:None,cpu_execution:None,cutoff_frame:0,current_frame:0,
             lod_pixels:DEFAULT_LOD_PIXELS,exposure_offset:0.0,fog:true,
             script:if let Some(path)=script {load_script(path)?}else{VecDeque::new()},changes:0,history_dirty:false,
-            tree_pending:baseline.trees,tree_applied:baseline.trees,tree_apply_requested:false,
+            tree_pending:baseline.trees,tree_applied:baseline.trees,tree_apply_requested:false,tree_source_requested:None,
             tree_status:"Current stage. Apply rebuilds trees, shadows and collisions; car position is preserved.".into(),tree_report:Value::Null,
             environment:crate::debug_environment::EnvironmentDebug::new(Default::default())})
     }
@@ -79,6 +80,8 @@ impl EngineDebug {
     pub fn take_tree_apply(&mut self)->Option<crate::tree_tuning::Settings> {
         std::mem::take(&mut self.tree_apply_requested).then_some(self.tree_pending)
     }
+    /// A tree source change applies by loading a new stage with that forest.
+    pub fn take_tree_source(&mut self)->Option<crate::plant_population::Mode> {self.tree_source_requested.take()}
     pub fn applied_tree_settings(&self)->crate::tree_tuning::Settings {self.tree_applied}
     pub fn tree_committed(&mut self,settings:crate::tree_tuning::Settings,report:Value) {
         self.tree_applied=settings;self.tree_pending=settings;self.tree_apply_requested=false;self.tree_report=report;
@@ -136,6 +139,11 @@ impl EngineDebug {
         for (id,label,i) in [(TREE_RED,"Crown tint red",0),(TREE_GREEN,"Crown tint green",1),(TREE_BLUE,"Crown tint blue",2)] {
             number(id,label,f64::from(self.tree_pending.color_multiplier[i])*100.0,25.0,200.0,5.0,0,"%","Staged leaf/needle albedo multiplier for the shared near/far source. Bark retains its original color.");
         }
+        let source=crate::plant_population::configured().unwrap_or(crate::plant_population::Mode::Grown);
+        let choices=crate::plant_population::Mode::CHOICES;
+        controls.push(DebugControl{id:TREE_SOURCE,label:"Tree source".into(),value:DebugValue::Choice{index:choices.iter().position(|m|*m==source).unwrap_or(0),
+            labels:choices.iter().map(|m|m.label().to_string()).collect()},enabled:true,menu:Some(TREES_MENU),advanced:false,
+            help:"Changing it loads a new stage with that forest. Warp Vegetation = grown spruce/pine/birch/broadleaf, one shared hierarchy per species; Authored firs = the old textured assets.".into()});
         let dirty=self.tree_pending!=self.tree_applied;
         controls.push(DebugControl{id:TREE_APPLY,label:if dirty {"Apply tree changes *"}else{"Apply tree changes"}.into(),value:DebugValue::Button,enabled:dirty,menu:Some(TREES_MENU),advanced:false,help:self.tree_status.clone()});
         controls.push(DebugControl{id:TREE_DISCARD,label:"Discard pending changes".into(),value:DebugValue::Button,enabled:dirty,menu:Some(TREES_MENU),advanced:false,help:"Restore the fields to the currently rendered tree settings, without rebuilding.".into()});
@@ -188,6 +196,9 @@ impl EngineDebug {
                 GRASS_LOD=>self.options.meadow_lod_pixels=value.clamp(0.5,4.0) as f32,
                 BLOOM_STRENGTH=>self.options.bloom_strength=(value/100.0).clamp(0.0,0.2) as f32,
                 EXPOSURE=>self.exposure_offset=value.clamp(-3.0,3.0) as f32,_=>return},
+            DebugAction::SetChoice{id:TREE_SOURCE,index}=>{
+                let Some(mode)=crate::plant_population::Mode::CHOICES.get(index).copied() else {return};
+                crate::plant_population::set_override(mode);self.tree_source_requested=Some(mode);self.refresh(true);return;}
             DebugAction::Activate{id:TREE_APPLY}=>self.tree_apply_requested=self.tree_pending!=self.tree_applied,
             DebugAction::Activate{id:TREE_DISCARD}=>self.tree_pending=self.tree_applied,
             DebugAction::ResetDefaults=>{self.options=self.baseline.grass;self.lod_pixels=DEFAULT_LOD_PIXELS;self.exposure_offset=0.0;self.fog=true;

@@ -1258,6 +1258,9 @@ impl App {
         self.last_frame = now;
         if self.focused {self.debug.tick(dt,[self.args.size.0,self.args.size.1]);}
         self.debug_sky_requests(now);
+        if self.debug.take_tree_source().is_some() {
+            self.next_stage()?;frame_profile::phase(trace,"stage_loading");frame_profile::section(trace,"stage_loading");return self.loading_frame();
+        }
         if let Some(settings)=self.debug.take_tree_apply() {
             match self.queue_tree_edit(settings) {
                 Ok(())=>{frame_profile::phase(trace,"vegetation_loading");return self.tree_loading_frame();},

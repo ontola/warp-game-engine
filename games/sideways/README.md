@@ -81,17 +81,19 @@ See [r63 source equations, runtime choices and measurements](../../engine/docs/l
 
 ### Tree species
 
-Native Sideways reads `SIDEWAYS_TREE_SPECIES` when it builds the stage.
+Native Sideways reads `SIDEWAYS_TREE_SPECIES` when it builds the stage. In
+play, F10 > Vegetation > Trees > Tree source switches between the forests; the
+choice loads a new stage with that forest and holds for later stages.
 
-- `reference` is the default. It instances the three textured evergreen assets along the road and across the distant terrain.
-- `grown` grows a Norway spruce, a Jeffrey pine, a birch and a broadleaf at scene creation. Each species shares one cluster hierarchy across the route and the horizon. Large trees on screen show open sprays with cutout textures baked from the species. Smaller trees use cheaper opaque crowns fitted to the same growth. The stage seed and habitat control placement.
+- `grown` (Warp Vegetation) is the default since 5 December 2026. It grows a Norway spruce, a Jeffrey pine, a birch and a broadleaf at scene creation. Each species shares one cluster hierarchy across the route and the horizon. Large trees on screen show open sprays with cutout textures baked from the species. Smaller trees use cheaper opaque crowns fitted to the same growth. The stage seed and habitat control placement.
+- `reference` instances the three textured evergreen assets along the road and across the distant terrain (the forest before 5 December 2026).
 - `grown-low` uses the same specimens and placements, with opaque crowns at every distance. This saves work at the cost of visible facets close to the road.
 - `mixed` uses the recipe forest. It draws full branch assemblies near the cameras, foliage cards in the next band and voxel proxies farther out. This path plants the stage chunks and omits the distant forest extension.
 
 From the repository root in PowerShell:
 
 ```powershell
-$env:SIDEWAYS_TREE_SPECIES = "grown"
+$env:SIDEWAYS_TREE_SPECIES = "reference"
 cargo run --release --locked -p cli --bin sideways -- play --views 2
 ```
 

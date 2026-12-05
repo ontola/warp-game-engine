@@ -34,17 +34,52 @@ impl Mode {
     }
 }
 
+impl Mode {
+    /// Choices in the F10 Trees menu, in display order.
+    pub const CHOICES: [Mode; 3] = [Mode::Grown, Mode::GrownLow, Mode::Reference];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Grown => "Warp Vegetation",
+            Self::GrownLow => "Warp Vegetation, opaque crowns",
+            Self::Reference => "Authored firs (old)",
+            Self::Mixed => "Recipe forest (mixed)",
+        }
+    }
+
+    fn code(self) -> u8 {
+        match self { Self::Reference => 1, Self::Mixed => 2, Self::Grown => 3, Self::GrownLow => 4 }
+    }
+
+    fn from_code(code: u8) -> Option<Self> {
+        match code { 1 => Some(Self::Reference), 2 => Some(Self::Mixed), 3 => Some(Self::Grown), 4 => Some(Self::GrownLow), _ => None }
+    }
+}
+
+/// F10 choice for stages built after it; 0 = follow `SIDEWAYS_TREE_SPECIES`.
+static OVERRIDE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Select the tree source for every stage built from now on.
+pub fn set_override(mode: Mode) {
+    OVERRIDE.store(mode.code(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Warp Vegetation (`grown`) is the default since 2026-12-05; `reference`
+/// keeps the authored fir assets for comparison.
 pub fn mode(value: Option<&str>) -> Result<Mode, String> {
     match value {
-        None | Some("reference") => Ok(Mode::Reference),
+        None | Some("") | Some("grown") => Ok(Mode::Grown),
+        Some("reference") => Ok(Mode::Reference),
         Some("mixed") => Ok(Mode::Mixed),
-        Some("grown") => Ok(Mode::Grown),
         Some("grown-low") => Ok(Mode::GrownLow),
         _ => Err("SIDEWAYS_TREE_SPECIES must be reference, mixed, grown, or grown-low".into()),
     }
 }
 
 pub fn configured() -> Result<Mode, String> {
+    if let Some(mode) = Mode::from_code(OVERRIDE.load(std::sync::atomic::Ordering::Relaxed)) {
+        return Ok(mode);
+    }
     mode(std::env::var("SIDEWAYS_TREE_SPECIES").ok().as_deref())
 }
 
@@ -164,11 +199,14 @@ mod tests {
             counts[chosen] += 1;
         }
         assert!(counts.iter().all(|count| *count > 200));
-        assert_eq!(mode(None).unwrap(), Mode::Reference);
+        assert_eq!(mode(None).unwrap(), Mode::Grown);
         assert_eq!(mode(Some("reference")).unwrap(), Mode::Reference);
         assert_eq!(mode(Some("mixed")).unwrap(), Mode::Mixed);
         assert_eq!(mode(Some("grown")).unwrap(), Mode::Grown);
         assert_eq!(mode(Some("grown-low")).unwrap(), Mode::GrownLow);
         assert!(mode(Some("unknown")).is_err());
+        for m in [Mode::Reference, Mode::Mixed, Mode::Grown, Mode::GrownLow] {
+            assert_eq!(Mode::from_code(m.code()), Some(m));
+        }
     }
 }
