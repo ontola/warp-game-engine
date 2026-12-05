@@ -369,6 +369,11 @@ pub struct Sounds {
     biome: &'static str,
     rng: u32,
     warned: std::collections::HashSet<String>,
+    /// Play the synth patches where a cue has no recording. Off for the
+    /// speakers (Joep: the beeps must go; silence beats a synth), on offline
+    /// so the mix lab and CI still hear every cue. SPELLSTORM_SYNTH=1 turns
+    /// it on live.
+    synth: bool,
     /// Offline: every start, and every event the cooldowns dropped.
     pub log: Option<(Vec<Start>, BTreeMap<String, u32>)>,
 }
@@ -378,7 +383,7 @@ pub struct Speakers { pub sounds: Sounds, _speaker: app::sound::Speaker }
 
 impl Sounds {
     fn with(txs: Vec<SoundSender>, knobs: Arc<Vec<AtomicU32>>, mix: MixCfg) -> Result<Sounds, String> {
-        Ok(Sounds { txs, knobs, patches: patches()?, samples: samples(), last_variant: HashMap::new(), bed: None, mix, last: HashMap::new(), hp: Vec::new(), amb_t: -1.0, biome: "", rng: 0x9e37_79b9, warned: Default::default(), log: None })
+        Ok(Sounds { txs, knobs, patches: patches()?, samples: samples(), last_variant: HashMap::new(), bed: None, mix, last: HashMap::new(), hp: Vec::new(), amb_t: -1.0, biome: "", rng: 0x9e37_79b9, warned: Default::default(), synth: true, log: None })
     }
 
     /// Sound through the device's speakers (natively and in a browser).
@@ -395,7 +400,9 @@ impl Sounds {
             d
         })?;
         let (txs, knobs) = made.ok_or("no sound device")?;
-        Ok(Speakers { sounds: Sounds::with(txs, knobs, mix)?, _speaker: speaker })
+        let mut sounds = Sounds::with(txs, knobs, mix)?;
+        sounds.synth = std::env::var("SPELLSTORM_SYNTH").is_ok_and(|v| v == "1");
+        Ok(Speakers { sounds, _speaker: speaker })
     }
 
     /// The same offline, stereo at 48 kHz, recording stems and starts.
@@ -492,7 +499,7 @@ impl Sounds {
             return;
         }
         if let Some((_, h)) = self.bed.take() { self.txs[AMBIENCE].stop(&h); }
-        if biome != self.biome || self.amb_t < 0.0 || w.time >= self.amb_t {
+        if self.synth && (biome != self.biome || self.amb_t < 0.0 || w.time >= self.amb_t) {
             self.biome = biome;
             self.amb_t = w.time + 6.0;
             let p = ambience(biome);
@@ -522,8 +529,10 @@ impl Sounds {
             if vs.len() > 1 && self.last_variant.get(&sk) == Some(&k) { k = (k + 1) % vs.len(); }
             self.last_variant.insert(sk.clone(), k);
             (vs[k].0.clone(), vs[k].1)
-        } else if let Some(p) = self.patches.get(base).cloned() {
+        } else if let Some(p) = self.patches.get(base).filter(|_| self.synth).cloned() {
             (p, 0.0)
+        } else if !self.synth {
+            return None;
         } else {
             if self.warned.insert(key.into()) { eprintln!("sound: no patch or recording for {key}"); }
             return None;
