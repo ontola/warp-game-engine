@@ -276,8 +276,9 @@ fn mat(scene: &mut Scene, name: &str, cache: &mut HashMap<String, u32>) -> u32 {
             "membrane" => surface(scene, 9, [0.1, 0.3, 0.26], 1., 1.),
             "metal" => material(scene, [0.035, 0.05, 0.075], 0.55, 0.),
             // Grandstand composite shell, smoked glass and seat decks.
-            "shell" => material(scene, [0.78, 0.80, 0.84], 0.3, 0.),
-            "glass" => material(scene, [0.02, 0.035, 0.05], 0.08, 0.),
+            // Diagnostic only (A/B timing): SPACERACER_VENUE_MATTE=1 makes them rough.
+            "shell" => material(scene, [0.78, 0.80, 0.84], if venue_matte() { 0.9 } else { 0.3 }, 0.),
+            "glass" => material(scene, [0.02, 0.035, 0.05], if venue_matte() { 0.9 } else { 0.08 }, 0.),
             "deck" => material(scene, [0.10, 0.11, 0.13], 0.7, 0.),
             "checker" => material(scene, [0.9, 0.95, 1.], 0.4, 60.),
             "beacon" => material(scene, [1., 0.06, 0.025], 0.5, night),
@@ -764,7 +765,9 @@ impl Stage {
             .unwrap()
             .get::<mlua::Function>("build")
             .map_err(|e| e.to_string())?;
-        host.run(0,"build",|lua|function.call::<()>(lua.to_value(&serde_json::json!({"seed":race.world.track.seed,"biome":race.biome,"nodes":nodes.len(),"water":water,"length":race.world.track.length,"venue":venue_on()}))?)).ok_or_else(||host.drain_log().join("\n"))?;
+        host.run(0,"build",|lua|function.call::<()>(lua.to_value(&serde_json::json!({"seed":race.world.track.seed,"biome":race.biome,"nodes":nodes.len(),"water":water,"length":race.world.track.length,"venue":venue_on(),
+            // Diagnostic only (A/B timing): SPACERACER_VENUE_LAMPS=0.
+            "venue_lamps":std::env::var("SPACERACER_VENUE_LAMPS").map_or(true, |v| v != "0")}))?)).ok_or_else(||host.drain_log().join("\n"))?;
         let mut materials = HashMap::new();
         let mut meshes = HashMap::<(String, String), (usize, Vec3, Vec3)>::new();
         let mut obstacles = Vec::new();
@@ -1143,6 +1146,7 @@ fn grown_forest(scene: &mut Scene, mut trees: Vec<render::foliage_runtime::RootP
     Ok(serde_json::json!({"route": "render::foliage_runtime (GPU forest)", "variants": grown_variants().iter().enumerate().map(|(k, (_, age, _))| format!("{} age {age}", if k % 2 == 0 { "norway spruce" } else { "jeffrey pine" })).collect::<Vec<_>>(),
         "grown_heights_m": heights, "counts": counts, "trees": trees.len(), "loaded_from_cache": loaded, "ms": started.elapsed().as_secs_f64() * 1e3}))
 }
+fn venue_matte() -> bool { std::env::var("SPACERACER_VENUE_MATTE").is_ok_and(|v| v == "1") }
 /// Whether the stage gets its venue (grandstands, crowd, finish portal, light
 /// masts), like Growing Guns' stadium: only at Warp's high graphics level
 /// (`WARP_GRAPHICS` / `?graphics=`), never on the minimum renderer (Quest),
