@@ -976,6 +976,9 @@ impl Shell<'_> {
         let event_gap_ms = (frame_started - self.last_frame_end).as_secs_f64() * 1000.0;
         let wish = self.game.screen();
         if self.manners.wish(wish, self.focused) && wish == Screen::Hidden { self.capture_mouse(false); }
+        // Out of sight (paused for the lobby, or loading behind another
+        // game): no sound. Back on screen: on again, where it was.
+        audio::set_muted(self.manners.screen == Screen::Hidden);
         self.screen = self.manners.screen;
         if let Some(w) = &self.window { self.manners.step(w, self.focused, self.cfg.fullscreen); self.manners.reclaim(w, self.focused); }
         // Hidden: keep ticking (messages, warm loading) at a few frames a second.
