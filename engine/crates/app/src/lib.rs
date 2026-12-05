@@ -977,7 +977,7 @@ impl Shell<'_> {
         let wish = self.game.screen();
         if self.manners.wish(wish, self.focused) && wish == Screen::Hidden { self.capture_mouse(false); }
         self.screen = self.manners.screen;
-        if let Some(w) = &self.window { self.manners.step(w, self.focused, self.cfg.fullscreen); }
+        if let Some(w) = &self.window { self.manners.step(w, self.focused, self.cfg.fullscreen); self.manners.reclaim(w, self.focused); }
         // Hidden: keep ticking (messages, warm loading) at a few frames a second.
         if self.screen == Screen::Hidden { std::thread::sleep(std::time::Duration::from_millis(50)); }
         let now = Instant::now();
@@ -1759,6 +1759,7 @@ impl ApplicationHandler for Shell<'_> {
             }
             WindowEvent::Focused(focused) => {
                 self.focused = focused;
+                if !focused { self.manners.focus_lost(); }
                 if !focused { self.bar_press=false; self.pointer_owner=None; self.pressed_mouse_buttons=0; self.cursor_position=None; self.devices.reset_mouse(); self.debug.cancel_interaction(); if let Some(t)=self.game.scene_tuning_mut(){t.ui.cancel_interaction();} self.capture_mouse(false); self.devices.cursor(None); }
             }
             WindowEvent::CursorMoved { position, .. } => {

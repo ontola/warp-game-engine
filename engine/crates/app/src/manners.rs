@@ -18,6 +18,9 @@ const RETRY: Duration = Duration::from_millis(250);
 const OFF_SCREEN_AFTER: Duration = Duration::from_secs(8);
 /// Stop asking for the screen after this; the window server said no.
 const CLAIM_FOR: Duration = Duration::from_secs(6);
+/// How long after losing the focus to no window at all a game in front
+/// takes it back (the room behind it gets it some 50-120 ms later).
+const RECLAIM_FOR: Duration = Duration::from_millis(400);
 /// Where a parked window goes.
 const PARKED: PhysicalPosition<i32> = PhysicalPosition::new(-30000, -30000);
 
@@ -34,6 +37,10 @@ pub struct Manners {
     /// Fullscreen fell short while another app was in front (macOS keeps
     /// the menu bar then): fit it once this window has the focus again.
     refit: bool,
+    /// When the window last lost the focus while it should be in front.
+    lost_at: Option<Instant>,
+    /// Since then no window at all was active for a moment.
+    via_nobody: bool,
 }
 
 impl Default for Manners {
@@ -41,7 +48,7 @@ impl Default for Manners {
 }
 
 impl Manners {
-    pub fn new() -> Self { Self { screen: Screen::Normal, since: Instant::now(), asked: None, settled: true, parked: false, shown: false, refit: false } }
+    pub fn new() -> Self { Self { screen: Screen::Normal, since: Instant::now(), asked: None, settled: true, parked: false, shown: false, refit: false, lost_at: None, via_nobody: false } }
 
     /// Window attributes for the first wish: the window opens invisible and
     /// shows itself with its first presented frame (`presented`). A game
@@ -90,6 +97,42 @@ impl Manners {
         self.asked = None;
     }
 
+    /// The window lost the focus. In front on Windows, a key press can leave
+    /// no window active at all (Joep, 2026-12-05: F4 and other keys in every
+    /// Warp game; the foreground went to none for 50-120 ms), and Windows
+    /// then activates the window behind: the room, and the host pauses the
+    /// game as if the party had Alt+Tabbed. [`Self::reclaim`] takes it back.
+    pub fn focus_lost(&mut self) {
+        if self.screen == Screen::Fullscreen && self.shown {
+            self.lost_at = Some(Instant::now());
+            self.via_nobody = nobody_in_front();
+            #[cfg(windows)]
+            println!("{} window ({}): lost the focus; foreground now {}", stamp(), process(), foreground_info());
+        }
+    }
+
+    /// Called every frame: a game that should be in front and lost the
+    /// focus to no window at all takes it back at once, while it still may
+    /// (it got the last input). Another app in front (Alt+Tab, the Windows
+    /// key, a click elsewhere) is left alone.
+    ///
+    /// Windows hands the room the focus within a frame or two of that, so
+    /// a window that went to nobody first is taken back from whatever has it
+    /// then. A Back (the host asks the game to step back, and the game hands
+    /// the focus to the room itself) and Alt+Tab go straight to another
+    /// window, never through nobody.
+    pub fn reclaim(&mut self, w: &Window, focused: bool) {
+        let Some(at) = self.lost_at else { return };
+        if focused || self.screen != Screen::Fullscreen || at.elapsed() > RECLAIM_FOR { self.lost_at = None; self.via_nobody = false; return; }
+        self.via_nobody |= nobody_in_front();
+        if !self.via_nobody { return; }
+        #[cfg(windows)]
+        println!("{} window ({}): the focus went to no window; taking it back from {}", stamp(), process(), foreground_info());
+        w.focus_window();
+        self.lost_at = None;
+        self.via_nobody = false;
+    }
+
     /// A new wish from the game. Returns true when it changed.
     pub fn wish(&mut self, wish: Screen, focused: bool) -> bool {
         if wish == self.screen { return false; }
@@ -100,6 +143,7 @@ impl Manners {
         println!("{} window ({}): {:?} -> {wish:?}", stamp(), process(), self.screen);
         self.screen = wish;
         self.refit = false;
+        self.lost_at = None;
         self.since = Instant::now();
         self.asked = None;
         self.settled = false;
@@ -338,6 +382,32 @@ pub fn stamp() -> String {
 /// (GAMENIGHT_FOREGROUND_HELPER --allow-foreground) and wait for it: on the
 /// Mancave that took about a second, on every Back, with the game frozen on
 /// the TV in the meantime (Godot lobbies still need the helper).
+/// No window is active (Windows): the foreground was given up, not taken.
+fn nobody_in_front() -> bool {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        unsafe extern "system" { fn GetForegroundWindow() -> isize; }
+        unsafe { GetForegroundWindow() == 0 }
+    }
+    #[cfg(not(windows))]
+    { false }
+}
+
+/// The window in front and its process, for the log.
+#[cfg(windows)]
+fn foreground_info() -> String {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetForegroundWindow() -> isize;
+        fn GetWindowThreadProcessId(window: isize, process: *mut u32) -> u32;
+    }
+    let window = unsafe { GetForegroundWindow() };
+    let mut pid = 0u32;
+    if window != 0 { unsafe { GetWindowThreadProcessId(window, &mut pid); } }
+    format!("hwnd {window:#x} (pid {pid}, this pid {})", std::process::id())
+}
+
 fn allow_foreground() {
     #[cfg(windows)]
     {
