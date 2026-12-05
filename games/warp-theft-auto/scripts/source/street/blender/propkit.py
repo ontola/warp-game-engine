@@ -3,6 +3,7 @@ the detail-0 source, export one glTF per level. Blender 5.x as a module."""
 import math, os
 import bpy, bmesh
 import numpy as np
+from mathutils import Matrix, Vector
 
 def reset():
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -195,3 +196,89 @@ def set_material_extras(path, extras):
     rest = b[20 + jlen:]
     out = struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + len(rest)) + struct.pack('<I', len(js)) + b'JSON' + js + rest
     open(path, 'wb').write(out)
+
+def lathe_along(bm, profile, segs, origin, axis, cap_bottom=True, cap_top=True, spin=0.0):
+    """Lathe `profile` [(r, t)] around a line from `origin` along unit
+    `axis` (t measured along it). spin turns the polygon about its axis
+    (radians): flats of a pentagon nut, lugs."""
+    rings = lathe(bm, profile, segs, cap_top=cap_top, cap_bottom=cap_bottom)
+    vs = [v for r in rings for v in r]
+    rot = Vector((0, 0, 1)).rotation_difference(Vector(axis)).to_matrix().to_4x4()
+    transform(bm, vs, Matrix.Translation(Vector(origin)) @ rot @ Matrix.Rotation(spin, 4, 'Z'))
+    return rings
+
+def tube(name, points, radius, d, res=(4, 2, 1), ring=(10, 6, 4), cyclic=False, scale_end=None):
+    """A round bar swept through `points` (smooth: a Catmull-like NURBS
+    through them) as a mesh object. Detail d picks curve resolution and
+    ring sides. scale_end tapers the radius linearly to that factor."""
+    cu = bpy.data.curves.new(name, 'CURVE'); cu.dimensions = '3D'
+    sp = cu.splines.new('POLY' if len(points) < 3 else 'BEZIER')
+    if sp.type == 'POLY':
+        sp.points.add(len(points) - 1)
+        for p, q in zip(sp.points, points): p.co = (*q, 1)
+    else:
+        sp.bezier_points.add(len(points) - 1)
+        for p, q in zip(sp.bezier_points, points):
+            p.co = q; p.handle_left_type = p.handle_right_type = 'AUTO'
+        for i, p in enumerate(sp.bezier_points):
+            p.radius = 1.0 if scale_end is None else 1.0 + (scale_end - 1.0) * i / max(1, len(points) - 1)
+    sp.use_cyclic_u = cyclic
+    cu.resolution_u = res[d]
+    cu.bevel_mode = 'ROUND'; cu.bevel_depth = radius; cu.bevel_resolution = max(0, (ring[d] - 4) // 2)
+    cu.use_fill_caps = True
+    ob = bpy.data.objects.new(name, cu); bpy.context.scene.collection.objects.link(ob)
+    bpy.ops.object.select_all(action='DESELECT'); ob.select_set(True)
+    bpy.context.view_layer.objects.active = ob
+    bpy.ops.object.convert(target='MESH')
+    ob = bpy.context.view_layer.objects.active
+    ob.data.shade_smooth()
+    return ob
+
+def spiral(center, r0, r1, turns, start, n, plane=('y', 'z'), x=0.0):
+    """Points of a flat spiral (a cast-iron scroll) in the given plane."""
+    pts = []
+    for i in range(n + 1):
+        t = i / n
+        a = start + t * turns * 2 * math.pi
+        r = r0 + (r1 - r0) * t
+        u, v = center[0] + r * math.cos(a), center[1] + r * math.sin(a)
+        pts.append((x, u, v))
+    return pts
+
+def flat_material(name, color, rough, metal=0.0, noise=0.0):
+    """A plain material in the bake layout (a 'channels' group with base,
+    rough, metal, height outputs), optionally with faint mottling."""
+    m = bpy.data.materials.new(name); m.use_nodes = True
+    g = bpy.data.node_groups.new(name + '_channels', 'ShaderNodeTree')
+    for n, t in [('base', 'NodeSocketColor'), ('rough', 'NodeSocketFloat'), ('metal', 'NodeSocketFloat'), ('height', 'NodeSocketFloat')]:
+        g.interface.new_socket(n, in_out='OUTPUT', socket_type=t)
+    out = g.nodes.new('NodeGroupOutput')
+    if noise > 0:
+        tc = g.nodes.new('ShaderNodeTexCoord')
+        nz = g.nodes.new('ShaderNodeTexNoise'); nz.inputs['Scale'].default_value = 20.0; nz.inputs['Detail'].default_value = 6
+        g.links.new(tc.outputs['Object'], nz.inputs['Vector'])
+        mix = g.nodes.new('ShaderNodeMix'); mix.data_type = 'RGBA'; mix.inputs['Factor'].default_value = noise
+        mix.inputs[6].default_value = color; g.links.new(nz.outputs['Color'], mix.inputs[7])
+        g.links.new(mix.outputs[2], out.inputs['base'])
+        r = g.nodes.new('ShaderNodeMath'); r.operation = 'MULTIPLY_ADD'
+        g.links.new(nz.outputs['Fac'], r.inputs[0]); r.inputs[1].default_value = 0.15; r.inputs[2].default_value = rough - 0.07
+        g.links.new(r.outputs[0], out.inputs['rough'])
+    else:
+        out.inputs['base'].default_value = color
+        out.inputs['rough'].default_value = rough
+    out.inputs['metal'].default_value = metal
+    out.inputs['height'].default_value = 0.0
+    ch = m.node_tree.nodes.new('ShaderNodeGroup'); ch.node_tree = g; ch.name = 'channels'
+    bsdf = m.node_tree.nodes['Principled BSDF']
+    m.node_tree.links.new(ch.outputs['base'], bsdf.inputs['Base Color'])
+    m.node_tree.links.new(ch.outputs['rough'], bsdf.inputs['Roughness'])
+    m.node_tree.links.new(ch.outputs['metal'], bsdf.inputs['Metallic'])
+    return m
+
+def rounded_box(name, size, at, radius, d, segs=(3, 2, 0)):
+    """A box with rounded edges (bevel) as a mesh object."""
+    bm = bmesh.new(); res = bmesh.ops.create_cube(bm, size=1.0)
+    transform(bm, res['verts'], Matrix.Translation(Vector(at)) @ Matrix.Diagonal((*size, 1)))
+    ob = obj_from_bmesh(name, bm, 30)
+    if segs[d] > 0: bevel(ob, radius, segs[d], 30)
+    return ob

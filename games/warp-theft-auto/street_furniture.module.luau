@@ -141,8 +141,9 @@ function furniture.build(city, step, noise)
                 -- Pay-and-display meters on the central rings, a pair per kerb.
                 if streetRing<=1 and (block+phase+axis)%2==0 then
                     local along = 22+8*noise(city.seed,street,block,121+axis)
-                    prop(city,METER,at(along),towardsRoad,true,"street-meter")
-                    prop(city,METER,at(along+6.5),towardsRoad,true,"street-meter")
+                    -- Display and coin slot face the pavement, where people stand.
+                    prop(city,METER,at(along),-towardsRoad,true,"street-meter")
+                    prop(city,METER,at(along+6.5),-towardsRoad,true,"street-meter")
                 end
                 -- Benches face the shops on busy kerbs, with a newspaper box
                 -- beside some of them.

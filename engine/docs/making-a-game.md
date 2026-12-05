@@ -44,7 +44,8 @@ complete example with split screen, bots and online play.
 - Models: `assets::gltf::load(&mut scene, path)` reads .glb or .gltf
   (node transforms, materials, base-colour and normal textures) into one
   mesh; `cargo run -p assets --example view_model -- model.gltf --out
-  m.png` shows it from four sides without a window. Skinning and animation
+  m.png` shows it from four sides without a window (`--yaw Y --pitch P
+  --fov F` instead frames one view, to match a reference photo's angle). Skinning and animation
   are not read yet; convert FBX to glTF first. For authored detail levels,
   `cargo run --release -p assets --example lod_gate -- lod0.glb lod1.glb
   lod2.glb --out DIR` renders each pair at the same pose over a ladder of

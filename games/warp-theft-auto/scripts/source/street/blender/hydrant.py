@@ -14,84 +14,74 @@ def part(name, build, bevel_w=0.0, d=0):
     if bevel_w and d == 0: K.bevel(ob, bevel_w, 2)
     return ob
 
-def cyl_x(bm, r, length, segs, at, axis='x', profile=None):
-    prof = profile or [(r, 0), (r, length)]
-    rings = K.lathe(bm, prof, segs)
-    vs = [v for ring in rings for v in ring]
-    rot = Matrix.Rotation(math.radians(90), 4, 'Y' if axis == 'x' else 'X')
-    if axis == '-y': rot = Matrix.Rotation(math.radians(90), 4, 'X')
-    K.transform(bm, vs, Matrix.Translation(Vector(at)) @ rot)
+# Dimensions from a reference photo of a US dry-barrel hydrant
+# (Charlottesville, Commons), scaled to 0.80 m above the pavement.
+# The pumper nozzle faces -Y (the road); hose nozzles point along +-X.
+H = 0.80
+R_BARREL = 0.084
 
 def build(d):
     s = SEGS[d]
+    L = lambda prof, segs, origin=(0, 0, 0), axis=(0, 0, 1), **kw: (lambda bm: K.lathe_along(bm, prof, segs, origin, axis, **kw))
     objs = []
-    # Base flange with a lip.
-    objs.append(part('flange', lambda bm: K.lathe(bm, [(0.175, 0), (0.175, 0.035), (0.150, 0.045), (0.125, 0.06)], s), 0.004, d))
-    # Barrel, slightly tapered, with a raised band near the top.
-    objs.append(part('barrel', lambda bm: K.lathe(bm, [(0.125, 0.05), (0.118, 0.10), (0.112, 0.52), (0.112, 0.545)], s), 0, d))
-    objs.append(part('band', lambda bm: K.lathe(bm, [(0.112, 0.53), (0.138, 0.545), (0.138, 0.60), (0.118, 0.615)], s), 0.003, d))
-    # Bonnet dome.
-    dome = [(0.118, 0.61)] + [(0.118*math.cos(t), 0.61 + 0.14*math.sin(t)) for t in [math.radians(a) for a in (20, 40, 58, 72, 84)]] + [(0.03, 0.765)]
-    objs.append(part('bonnet', lambda bm: K.lathe(bm, dome, s), 0, d))
-    # Pentagon operating nut.
-    objs.append(part('nut', lambda bm: K.lathe(bm, [(0.034, 0.755), (0.034, 0.80), (0.028, 0.81)], 5), 0.003, d))
-    # Side hose nozzles with caps.
+    # Ground flange: a broad ring with a rounded lip, stepping in to the barrel.
+    objs.append(part('flange', L([(0.128, 0.0), (0.132, 0.012), (0.132, 0.050), (0.120, 0.064), (0.098, 0.070), (0.092, 0.082)], s), 0.004, d))
+    # Lower barrel up to the breakaway band, then the upper barrel (slight taper).
+    objs.append(part('barrel_lo', L([(0.092, 0.080), (0.090, 0.200)], s, cap_bottom=False, cap_top=False), 0, d))
+    objs.append(part('band', L([(0.090, 0.198), (0.097, 0.205), (0.097, 0.232), (0.088, 0.240)], s), 0.003, d))
+    objs.append(part('barrel_hi', L([(0.088, 0.238), (R_BARREL, 0.570)], s, cap_bottom=False, cap_top=False), 0, d))
+    # Bonnet flange (wider than the ground flange), then the dome.
+    objs.append(part('bonnet_flange', L([(R_BARREL, 0.566), (0.128, 0.572), (0.132, 0.585), (0.132, 0.622), (0.122, 0.632), (0.100, 0.636)], s), 0.004, d))
+    dome = [(0.100, 0.634)] + [(0.100 * math.cos(t), 0.634 + 0.105 * math.sin(t)) for t in (math.radians(a) for a in (15, 32, 48, 62, 74, 84))] + [(0.030, 0.742)]
+    objs.append(part('dome', L(dome, s), 0, d))
+    # Pentagon operating nut on a short collar.
+    objs.append(part('collar', L([(0.040, 0.738), (0.042, 0.752), (0.036, 0.758)], max(10, s // 2)), 0.002, d))
+    objs.append(part('nut', L([(0.024, 0.756), (0.024, 0.792), (0.020, 0.798)], 5), 0.002, d))
+    # Hose nozzles: a boss on the barrel, a threaded outlet, a cap with two lugs.
     for side in (-1, 1):
-        def side_nozzle(bm, side=side):
-            cyl_x(bm, 0.045, 0.06, max(8, s//2), (side*0.10, 0, 0.40))
-        objs.append(part('nozzle', side_nozzle, 0.003, d))
-        def cap(bm, side=side):
-            prof = [(0.056, 0), (0.056, 0.035), (0.048, 0.045)]
-            rings = K.lathe(bm, prof, 6 if d < 2 else 6)
-            vs = [v for r in rings for v in r]
-            K.transform(bm, vs, Matrix.Translation((side*0.16, 0, 0.40)) @ Matrix.Rotation(math.radians(90*side), 4, 'Y'))
-        objs.append(part('cap', cap, 0.004, d))
-    # Front pumper nozzle facing -Y (the road) with a big cap.
-    def pumper(bm):
-        rings = K.lathe(bm, [(0.065, 0), (0.065, 0.07)], max(8, s//2))
-        K.transform(bm, [v for r in rings for v in r], Matrix.Translation((0, -0.08, 0.36)) @ Matrix.Rotation(math.radians(90), 4, 'X'))
-    objs.append(part('pumper', pumper, 0.003, d))
-    def pcap(bm):
-        rings = K.lathe(bm, [(0.078, 0), (0.078, 0.04), (0.066, 0.05)], 8 if d < 2 else 6)
-        K.transform(bm, [v for r in rings for v in r], Matrix.Translation((0, -0.145, 0.36)) @ Matrix.Rotation(math.radians(90), 4, 'X'))
-    objs.append(part('pcap', pcap, 0.004, d))
+        ax = (side, 0, 0)
+        z = 0.48
+        objs.append(part('boss', L([(0.058, 0.0), (0.058, 0.105), (0.052, 0.112)], max(8, s // 2), (0, 0, z), ax), 0.003, d))
+        objs.append(part('outlet', L([(0.046, 0.110), (0.046, 0.128)], max(8, s // 2), (0, 0, z), ax), 0, d))
+        objs.append(part('hcap', L([(0.054, 0.126), (0.054, 0.158), (0.044, 0.165)], max(8, s // 2), (0, 0, z), ax), 0.003, d))
+        objs.append(part('hnut', L([(0.018, 0.163), (0.018, 0.188), (0.015, 0.192)], 5, (0, 0, z), ax), 0.002, d))
+    # Pumper nozzle facing the road: a big boss, a ribbed cap and its nut.
+    z = 0.37
+    ax = (0, -1, 0)
+    objs.append(part('pboss', L([(0.074, 0.0), (0.074, 0.112), (0.068, 0.118)], s, (0, 0, z), ax), 0.003, d))
+    ribs = 12 if d < 2 else 8
+    cap = [(0.088, 0.116), (0.088, 0.150), (0.080, 0.158), (0.040, 0.160)]
+    objs.append(part('pcap', L(cap, s, (0, 0, z), ax), 0.004, d))
+    if d < 2:
+        for i in range(ribs):
+            a = 2 * math.pi * i / ribs
+            def rib(bm, a=a):
+                bmesh.ops.create_cube(bm, size=1.0)
+                vs = bm.verts[:]
+                K.transform(bm, vs, Matrix.Translation((0.084 * math.cos(a), -0.137, z + 0.084 * math.sin(a))) @ Matrix.Rotation(-a, 4, 'Y') @ Matrix.Diagonal((0.012, 0.038, 0.014, 1)))
+            objs.append(part('rib', rib, 0, d))
+    objs.append(part('pnut', L([(0.026, 0.158), (0.026, 0.192), (0.021, 0.198)], 5, (0, 0, z), ax), 0.002, d))
     if d == 0:
-        # Flange bolts and the pumper cap's pentagon nut.
-        for i in range(8):
-            a = 2*math.pi*(i+0.5)/8
-            def bolt(bm, a=a):
-                rings = K.lathe(bm, [(0.014, 0.035), (0.014, 0.05), (0.010, 0.056)], 6)
-                K.transform(bm, [v for r in rings for v in r], Matrix.Translation((0.155*math.cos(a), 0.155*math.sin(a), 0)))
-            objs.append(part('bolt', bolt, 0, d))
-        def pnut(bm):
-            rings = K.lathe(bm, [(0.03, 0), (0.03, 0.035), (0.024, 0.04)], 5)
-            K.transform(bm, [v for r in rings for v in r], Matrix.Translation((0, -0.19, 0.36)) @ Matrix.Rotation(math.radians(90), 4, 'X'))
-        objs.append(part('pnut', pnut, 0.002, d))
-        for i in range(0):
-            t = i/4
-            def link(bm, i=i, t=t):
-                r = bmesh.ops.create_circle(bm, segments=8, radius=0.008)
-                ring = r['verts']
-                # a small torus: spin the circle around a local axis
-                bmesh.ops.translate(bm, verts=ring, vec=(0.012, 0, 0))
-                res = bmesh.ops.spin(bm, geom=ring + list({e for v in ring for e in v.link_edges}), cent=(0, 0, 0), axis=(0, 1, 0), angle=math.radians(360), steps=10, use_merge=True)
-                vs = list({v for f in bm.faces for v in f.verts})
-                rot = Matrix.Rotation(math.radians(90*(i % 2)), 4, 'Z')
-                pos = Vector((0.12 + 0.025*(1-t)*0, -0.02*i - 0.03, 0.37 - 0.035*math.sin(math.pi*t)))
-                K.transform(bm, vs, Matrix.Translation(pos) @ rot)
-            ob = part('link', link, 0, d)
-            objs.append(ob)
+        # Bolts: eight on the ground flange, eight on the bonnet flange.
+        for zb, rb in ((0.050, 0.112), (0.622, 0.116)):
+            for i in range(8):
+                a = 2 * math.pi * (i + 0.5) / 8
+                objs.append(part('bolt', L([(0.0095, 0.0), (0.0095, 0.012), (0.007, 0.016)], 6, (rb * math.cos(a), rb * math.sin(a), zb)), 0, d))
+                objs.append(part('bolt', L([(0.0095, 0.0), (0.0095, 0.012), (0.007, 0.016)], 6, (rb * math.cos(a), rb * math.sin(a), zb - 0.044), (0, 0, -1)), 0, d))
+        # Chain lugs under the hose caps.
+        for side in (-1, 1):
+            objs.append(part('lug', L([(0.008, 0.0), (0.008, 0.022)], 8, (side * 0.135, 0, 0.428), (0, 0, 1)), 0.0, d))
     ob = K.join(objs, f'hydrant_lod{d}')
     bpy.ops.object.select_all(action='DESELECT'); ob.select_set(True)
     bpy.context.view_layer.objects.active = ob
     return ob
 
-def material():
+def material(paint_lo=(0.40, 0.012, 0.005, 1), paint_hi=(0.50, 0.020, 0.008, 1), name='hydrant_paint'):
     """Red enamel over cast iron: chipped on edges and where people kick it,
     rust bleeding out of chips, grime near the pavement."""
-    m = bpy.data.materials.new('hydrant_paint'); m.use_nodes = True
+    m = bpy.data.materials.new(name); m.use_nodes = True
     nt = m.node_tree; N = nt.nodes; L = nt.links
-    g = bpy.data.node_groups.new('hydrant_channels', 'ShaderNodeTree')
+    g = bpy.data.node_groups.new(name + '_channels', 'ShaderNodeTree')
     for name, t in [('base', 'NodeSocketColor'), ('rough', 'NodeSocketFloat'), ('metal', 'NodeSocketFloat'), ('height', 'NodeSocketFloat')]:
         g.interface.new_socket(name, in_out='OUTPUT', socket_type=t)
     gn = g.nodes; gl = g.links
@@ -120,14 +110,20 @@ def material():
             e = el.new(p); e.color = c
         return r.outputs['Color']
     # Edge wear: pointiness picks convex edges, noise breaks it up.
-    edge = math_node('SUBTRACT', geo.outputs['Pointiness'], 0.5)
-    edge = math_node('MULTIPLY', edge, 6.0)
+    # Edges in world units: where a 3 mm rounded normal (Bevel node) leaves
+    # the true normal. Unlike Pointiness this does not depend on how finely
+    # the mesh is cut, so thin bars are not "all edge".
+    bev = gn.new('ShaderNodeBevel'); bev.inputs['Radius'].default_value = 0.003; bev.samples = 8
+    dot = gn.new('ShaderNodeVectorMath'); dot.operation = 'DOT_PRODUCT'
+    gl.new(bev.outputs['Normal'], dot.inputs[0]); gl.new(geo.outputs['Normal'], dot.inputs[1])
+    edge = math_node('SUBTRACT', 1.0, dot.outputs['Value'])
+    edge = math_node('MULTIPLY', edge, 6.0, clamp=True)
     wear_n = noise(28.0, 8, 0.65)
-    low = math_node('LESS_THAN', sep.outputs['Z'], 0.14)  # kicked near the ground
+    low = math_node('LESS_THAN', sep.outputs['Z'], 0.08)  # kicked near the ground
     wear = math_node('ADD', edge, math_node('MULTIPLY', wear_n.outputs['Fac'], 1.0))
     wear = math_node('ADD', wear, math_node('MULTIPLY', low, 0.18))
-    chip = math_node('GREATER_THAN', wear, 0.92)            # 1 = bare metal
-    chip_soft = math_node('SUBTRACT', wear, 0.80, clamp=True)
+    chip = math_node('GREATER_THAN', wear, 1.02)            # 1 = bare metal
+    chip_soft = math_node('SUBTRACT', wear, 0.92, clamp=True)
     chip_soft = math_node('MULTIPLY', chip_soft, 8.0, clamp=True)
     # Rust: in chips, plus streaks running down beneath them.
     streak_vec = gn.new('ShaderNodeMapping'); gl.new(tc.outputs['Object'], streak_vec.inputs['Vector'])
@@ -137,17 +133,17 @@ def material():
     streak_m = math_node('MULTIPLY', streak_m, 3.0, clamp=True)
     rust_n = noise(60.0, 6, 0.7)
     rust = math_node('MULTIPLY', chip_soft, math_node('ADD', rust_n.outputs['Fac'], 0.3), clamp=True)
-    rust = math_node('MAXIMUM', rust, math_node('MULTIPLY', streak_m, 0.7))
+    rust = math_node('MAXIMUM', rust, math_node('MULTIPLY', streak_m, 0.25))
     # Grime: dark, rough, near the pavement and in crevices (low pointiness).
-    grime_h = math_node('SUBTRACT', 0.30, sep.outputs['Z'], clamp=True)
-    grime_h = math_node('MULTIPLY', grime_h, 4.0, clamp=True)
+    grime_h = math_node('SUBTRACT', 0.12, sep.outputs['Z'], clamp=True)
+    grime_h = math_node('MULTIPLY', grime_h, 8.0, clamp=True)
     cavity = math_node('SUBTRACT', 0.5, geo.outputs['Pointiness'], clamp=True)
     cavity = math_node('MULTIPLY', cavity, 8.0, clamp=True)
     grime_n = noise(12.0, 5, 0.6)
     grime = math_node('MULTIPLY', math_node('MAXIMUM', grime_h, cavity), grime_n.outputs['Fac'], clamp=True)
     # Paint colour varies a little (sun-faded, repainted patches).
     paint_var = noise(3.0, 3, 0.5)
-    paint = ramp(paint_var.outputs['Fac'], [(0.3, (0.20, 0.012, 0.008, 1)), (0.7, (0.30, 0.025, 0.014, 1))])
+    paint = ramp(paint_var.outputs['Fac'], [(0.3, paint_lo), (0.7, paint_hi)])
     iron = (0.035, 0.032, 0.03, 1)
     rust_col = ramp(rust_n.outputs['Fac'], [(0.3, (0.10, 0.035, 0.012, 1)), (0.7, (0.22, 0.075, 0.02, 1))])
     mix1 = gn.new('ShaderNodeMix'); mix1.data_type = 'RGBA'
@@ -155,10 +151,10 @@ def material():
     mix2 = gn.new('ShaderNodeMix'); mix2.data_type = 'RGBA'
     gl.new(rust, mix2.inputs['Factor']); gl.new(mix1.outputs[2], mix2.inputs[6]); gl.new(rust_col, mix2.inputs[7])
     mix3 = gn.new('ShaderNodeMix'); mix3.data_type = 'RGBA'
-    gl.new(math_node('MULTIPLY', grime, 0.85), mix3.inputs['Factor']); gl.new(mix2.outputs[2], mix3.inputs[6])
+    gl.new(math_node('MULTIPLY', grime, 0.55), mix3.inputs['Factor']); gl.new(mix2.outputs[2], mix3.inputs[6])
     mix3.inputs[7].default_value = (0.03, 0.026, 0.02, 1)
     gl.new(mix3.outputs[2], out.inputs['base'])
-    rough = math_node('ADD', 0.42, math_node('MULTIPLY', rust, 0.45))
+    rough = math_node('ADD', 0.18, math_node('MULTIPLY', rust, 0.45))
     rough = math_node('ADD', rough, math_node('MULTIPLY', grime, 0.3))
     rough = math_node('ADD', rough, math_node('MULTIPLY', paint_var.outputs['Fac'], 0.12), clamp=True)
     gl.new(rough, out.inputs['rough'])

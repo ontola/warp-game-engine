@@ -14,74 +14,72 @@ def box(bm, size, at, rot_x=0.0):
     vs = r['verts']
     K.transform(bm, vs, Matrix.Translation(Vector(at)) @ Matrix.Rotation(math.radians(rot_x), 4, 'X') @ Matrix.Diagonal((*size, 1)))
 
-def leg_profile(d):
-    """Side frame outline in (y, z): front leg, seat rail, curved back post."""
-    pts = [(-0.26, 0.0), (-0.20, 0.0), (-0.17, 0.38), (0.16, 0.40), (0.20, 0.0), (0.26, 0.0)]
-    # back post curve
-    n = [8, 4, 2][d]
-    for i in range(n+1):
-        t = i/n
-        pts.append((0.22 + 0.10*t*t, 0.42 + 0.46*t))
-    pts += [(0.36, 0.90)]
-    for i in range(n, -1, -1):
-        t = i/n
-        pts.append((0.18 + 0.10*t*t - 0.0, 0.47 + 0.43*t))
-    pts += [(-0.20, 0.47), (-0.24, 0.44)]
-    return pts
+# Frames after a reference photo of a park bench in Bratislava (Commons):
+# round cast-iron bars, a front leg rising into an armrest that ends in a
+# scroll, a back leg sweeping back, a raked back post with a hooked top.
+# Coordinates (y, z): y front (-) to back (+), z up; frames at x = +-0.78.
+FRONT_LEG = [(-0.27, 0.0), (-0.262, 0.10), (-0.255, 0.30), (-0.26, 0.44), (-0.285, 0.55)]
+BACK_LEG = [(0.24, 0.0), (0.20, 0.14), (0.13, 0.30), (0.10, 0.44)]
+SEAT_RAIL = [(-0.255, 0.44), (0.0, 0.43), (0.12, 0.44)]
+BACK_POST = [(0.10, 0.44), (0.13, 0.56), (0.16, 0.66), (0.20, 0.78), (0.245, 0.90), (0.27, 0.925), (0.285, 0.91)]
+ARM = [(-0.29, 0.62), (-0.20, 0.655), (-0.05, 0.652), (0.06, 0.63), (0.13, 0.60)]
+BRACE = [(-0.255, 0.44), (-0.20, 0.33), (-0.08, 0.27), (0.08, 0.16), (0.20, 0.06)]
 
-def frame(bm, x, d):
-    prof = leg_profile(d)
-    verts_a = [bm.verts.new((x - 0.017, y, z)) for y, z in prof]
-    verts_b = [bm.verts.new((x + 0.017, y, z)) for y, z in prof]
-    fa = bm.faces.new(verts_a); fb = bm.faces.new(list(reversed(verts_b)))
-    n = len(prof)
-    for i in range(n):
-        j = (i+1) % n
-        bm.faces.new((verts_a[j], verts_a[i], verts_b[i], verts_b[j]))
-    bm.normal_update()
-    bmesh.ops.triangulate(bm, faces=[fa, fb])
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+def frame(x, d):
+    """One cast-iron end frame as a list of mesh objects."""
+    yz = lambda pts: [(x, y, z) for y, z in pts]
+    r = 0.021
+    obs = [K.tube('leg', yz(FRONT_LEG), r, d), K.tube('leg', yz(BACK_LEG), r, d),
+           K.tube('rail', yz(SEAT_RAIL), r * 0.9, d), K.tube('post', yz(BACK_POST), r * 0.85, d),
+           K.tube('arm', yz(ARM), r * 0.9, d)]
+    # The scroll under the armrest front: from the arm end curling in.
+    n = [24, 12, 6][d]
+    obs.append(K.tube('scroll', K.spiral((-0.225, 0.555), 0.068, 0.018, 1.15, math.radians(150), n, x=x), r * 0.75, d))
+    if d < 2:
+        # A smaller scroll where the brace meets the front leg.
+        obs.append(K.tube('scroll', K.spiral((-0.215, 0.19), 0.045, 0.012, 1.0, math.radians(200), n, x=x), r * 0.6, d))
+    if d < 2:
+        obs.append(K.tube('brace', yz(BRACE), r * 0.6, d))
+        # Feet: flat pads.
+        for y in (-0.27, 0.24):
+            bm = bmesh.new(); K.lathe_along(bm, [(0.026, 0.0), (0.026, 0.01), (0.017, 0.022)], [12, 8, 6][d], (x, y, 0.0), (0, 0, 1))
+            obs.append(K.obj_from_bmesh('foot', bm))
+    return obs
+
+def box(bm, size, at, rot_x=0.0):
+    r = bmesh.ops.create_cube(bm, size=1.0)
+    vs = r['verts']
+    K.transform(bm, vs, Matrix.Translation(Vector(at)) @ Matrix.Rotation(math.radians(rot_x), 4, 'X') @ Matrix.Diagonal((*size, 1)))
 
 def build_parts(d):
     iron, wood = [], []
     for x in (-0.78, 0.78):
-        bm = bmesh.new(); frame(bm, x, d)
-        ob = K.obj_from_bmesh('frame', bm, 30)
-        if d == 0: K.bevel(ob, 0.006, 2, 30)
-        iron.append(ob)
-    # Seat slats (front to back) and back slats following the back post.
-    seat_y = [-0.20, -0.105, -0.01, 0.085]
+        iron += frame(x, d)
+    # Seat slats front to back, on the rails; back slats on the raked posts.
+    seat_y = [-0.22, -0.145, -0.07, 0.005, 0.08]
     for y in seat_y:
-        bm = bmesh.new(); box(bm, (L, 0.085, 0.032), (0, y, 0.465))
+        bm = bmesh.new(); box(bm, (L, 0.062, 0.028), (0, y, 0.468))
         ob = K.obj_from_bmesh('slat', bm, 30)
-        if d < 2: K.bevel(ob, 0.008 if d == 0 else 0.006, 3 if d == 0 else 1, 30)
+        if d < 2: K.bevel(ob, 0.006 if d == 0 else 0.005, 3 if d == 0 else 1, 30)
         wood.append(ob)
-    for i, t in enumerate([0.25, 0.55, 0.85]):
-        y = 0.20 + 0.10*t*t + 0.03; z = 0.45 + 0.46*t
-        tilt = -math.degrees(math.atan2(0.2*t, 0.46))
-        bm = bmesh.new(); box(bm, (L, 0.03, 0.095), (0, y, z), tilt)
+    for t in (0.30, 0.55, 0.80):
+        # A point on the back post and its tangent tilt.
+        y = 0.10 + 0.14 * t + 0.02; z = 0.44 + 0.49 * t * 0.95
+        tilt = -math.degrees(math.atan2(0.14, 0.49))
+        bm = bmesh.new(); box(bm, (L, 0.026, 0.085), (0, y - 0.03, z), tilt)
         ob = K.obj_from_bmesh('back', bm, 30)
-        if d < 2: K.bevel(ob, 0.008 if d == 0 else 0.006, 3 if d == 0 else 1, 30)
+        if d < 2: K.bevel(ob, 0.006 if d == 0 else 0.005, 3 if d == 0 else 1, 30)
         wood.append(ob)
     if d == 0:
-        # Carriage bolt heads on the slats over each frame.
         for x in (-0.78, 0.78):
             for y in seat_y:
                 bm = bmesh.new()
-                rings = K.lathe(bm, [(0.008, 0.0), (0.008, 0.003), (0.006, 0.0055), (0.0, 0.0065)], 10, cap_bottom=True, cap_top=False)
-                K.transform(bm, [v for r in rings for v in r], Matrix.Translation((x, y, 0.481)))
+                K.lathe_along(bm, [(0.008, 0.0), (0.008, 0.003), (0.006, 0.0055), (0.0, 0.0065)], 10, (x, y, 0.482), (0, 0, 1), cap_top=False)
                 iron.append(K.obj_from_bmesh('bolt', bm))
     return iron, wood
 
 def iron_material():
-    m = H.material(); m.name = 'bench_iron'
-    g = m.node_tree.nodes['channels'].node_tree; g.name = 'bench_iron_channels'
-    # Black enamel instead of red.
-    for n in g.nodes:
-        if n.type == 'VALTORGB' and len(n.color_ramp.elements) == 2 and n.color_ramp.elements[0].color[0] > 0.15 and n.color_ramp.elements[0].color[1] < 0.05:
-            n.color_ramp.elements[0].color = (0.018, 0.02, 0.019, 1)
-            n.color_ramp.elements[1].color = (0.03, 0.033, 0.03, 1)
-    return m
+    return H.material((0.018, 0.02, 0.019, 1), (0.03, 0.033, 0.03, 1), 'bench_iron')
 
 def wood_material():
     m = bpy.data.materials.new('bench_wood'); m.use_nodes = True
