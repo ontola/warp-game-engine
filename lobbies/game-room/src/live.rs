@@ -644,7 +644,10 @@ impl Lobby {
         show.queue_first = upcoming.len() - cabinet.len();
         show.shelf = h.shelf_games().iter().map(|g| game_of(g)).collect();
         show.shelf_offset = h.shelf_offset;
-        if show.covers.len() != self.catalog.covers.values().flatten().count() {
+        // By the images, not their count: a cover that replaces another (the
+        // host's download of a store URL) is a new image.
+        let covers = self.catalog.covers.values().flatten().map(|c| c.image.0).sum::<u64>();
+        if show.covers.values().map(|c| c.image.0).sum::<u64>() != covers {
             show.covers = self.catalog.covers.iter().filter_map(|(id, c)| Some((id.clone(), c.clone()?))).collect();
             self.screens_dirty = true;
         }

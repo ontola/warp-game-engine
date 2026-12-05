@@ -272,7 +272,7 @@ fn the_catalog_shows_every_game_and_plays_the_middle_one() {
         "library": [{"id": "a", "title": "Alpha", "color": "#38d6ff", "cover": cover}, {"id": "b", "title": "Bravo", "color": "#ff3df0"}, {"id": "c", "title": "Charlie", "color": "#7cff6b"}],
         "playlist": {"entries": [], "current": null},
     });
-    let (url, _to_lobby, from_lobby) = fake_host(party);
+    let (url, to_lobby, from_lobby) = fake_host(party.clone());
     let config = splitscreen_club::lobby::Config { url, lobby_id: "game-room".into(), token: "secret".into(), links_base: String::new() };
     let mut lobby = Lobby::connect_with(options(), config).unwrap();
     run_until(&mut lobby, |l| l.accepts_input() && l.world.player("p0").is_some());
@@ -307,7 +307,17 @@ fn the_catalog_shows_every_game_and_plays_the_middle_one() {
     assert!(lobby.catalog_open(), "R3 at the shelf opens the catalog");
     for _ in 0..4 { lobby.update(1.0 / 60.0); }
     assert!(lobby.catalog.covers.get("a").is_some_and(|c| c.is_some()), "the data URI cover decodes");
-    assert!(lobby.catalog.covers.get("b").is_some_and(|c| c.is_none()), "no cover: a title card");
+    assert!(lobby.catalog.covers.get("b").and_then(|c| c.as_ref()).is_none(), "no cover: a title card");
+    // A cover the host sends later (a store cover it downloaded first) shows.
+    let mut later = party.clone();
+    later["library"][1]["cover"] = cover.clone().into();
+    to_lobby.send(json!({"type": "party_state", "party": later})).unwrap();
+    for _ in 0..30 {
+        if lobby.catalog.covers.get("b").is_some_and(|c| c.is_some()) { break; }
+        std::thread::sleep(Duration::from_millis(10));
+        lobby.update(1.0 / 60.0);
+    }
+    assert!(lobby.catalog.covers.get("b").is_some_and(|c| c.is_some()), "a cover that arrives later decodes");
     let start = lobby.host.shelf_offset;
     press(&mut lobby, BTN_RB);
     assert_eq!(lobby.host.shelf_offset, (start + 1) % 3, "RB browses");

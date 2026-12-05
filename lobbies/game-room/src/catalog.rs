@@ -41,6 +41,9 @@ pub struct Catalog {
     /// Gameplay screenshots for the TV, by game id: the store's, or the
     /// host's capture of a game left paused ([`Lobby::set_screenshot`]).
     pub shots: std::collections::HashMap<String, Option<Cover>>,
+    /// Which data URI each cover came from (a cheap hash), so one the host
+    /// sends later (a store cover it had to download first) still shows.
+    cover_src: std::collections::HashMap<String, u64>,
     /// Which data URI each screenshot came from (a cheap hash).
     shot_src: std::collections::HashMap<String, u64>,
     /// Each player's stick last frame, so a push browses once.
@@ -180,9 +183,10 @@ impl Lobby {
     fn decode_covers(&mut self) {
         let wanted: Vec<(String, String)> = self.host.shelf_games().iter()
             .map(|g| (get(g, "id", ""), [get(g, "cover", ""), get(g, "screenshot", "")].into_iter().find(|v| v.starts_with("data:")).unwrap_or_default()))
-            .filter(|(id, _)| !self.catalog.covers.contains_key(id))
+            .filter(|(id, uri)| !uri.is_empty() && self.catalog.cover_src.get(id) != Some(&quick_hash(uri)))
             .take(2).collect();
         for (id, uri) in wanted {
+            self.catalog.cover_src.insert(id.clone(), quick_hash(&uri));
             let cover = self.decode_uri(&uri);
             self.catalog.covers.insert(id, cover);
         }
