@@ -419,3 +419,113 @@ fn allow_foreground() {
         unsafe { AllowSetForegroundWindow(u32::MAX); }
     }
 }
+
+/// The room got the focus while a game owns the screen, and nobody asked
+/// for it (Joep, 2026-12-05: a key press in Sideways or Space Racer, or a
+/// notification of another app going away, and Windows hands the focus to
+/// the room behind the game; the host then pauses the game as if the party
+/// had Alt+Tabbed). Give it straight back to the game: the topmost visible
+/// window of another program the host started. Not
+/// when Alt, the Windows key or a mouse button is down: that is the party
+/// switching to the room on purpose (the caller also checks it was not
+/// down a moment ago). Returns whether a window got it.
+pub fn give_focus_back() -> bool {
+    #[cfg(windows)]
+    { give_focus_back_windows() }
+    #[cfg(not(windows))]
+    { false }
+}
+
+/// Alt, the Windows key or a mouse button is down: what switching windows
+/// on purpose takes (Alt+Tab, Win+Tab, the taskbar, a click). The room
+/// checks it every frame, since Alt is let go the moment Alt+Tab switches.
+pub fn switching_keys_down() -> bool {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        unsafe extern "system" { fn GetAsyncKeyState(key: i32) -> i16; }
+        // VK_MENU, VK_LWIN, VK_RWIN, VK_LBUTTON, VK_RBUTTON, VK_MBUTTON.
+        [0x12, 0x5B, 0x5C, 0x01, 0x02, 0x04].iter().any(|&k| unsafe { GetAsyncKeyState(k) } as u16 & 0x8000 != 0)
+    }
+    #[cfg(not(windows))]
+    { false }
+}
+
+#[cfg(windows)]
+fn give_focus_back_windows() -> bool {
+    #[repr(C)]
+    struct ProcessEntry {
+        size: u32,
+        usage: u32,
+        pid: u32,
+        heap: usize,
+        module: u32,
+        threads: u32,
+        parent: u32,
+        priority: i32,
+        flags: u32,
+        exe: [u16; 260],
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> isize;
+        fn Process32FirstW(snapshot: isize, entry: *mut ProcessEntry) -> i32;
+        fn Process32NextW(snapshot: isize, entry: *mut ProcessEntry) -> i32;
+        fn CloseHandle(handle: isize) -> i32;
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn EnumWindows(callback: extern "system" fn(isize, isize) -> i32, param: isize) -> i32;
+        fn IsWindowVisible(window: isize) -> i32;
+        fn IsIconic(window: isize) -> i32;
+        fn GetWindow(window: isize, command: u32) -> isize;
+        fn GetWindowThreadProcessId(window: isize, process: *mut u32) -> u32;
+        fn SetForegroundWindow(window: isize) -> i32;
+    }
+    if switching_keys_down() { return false; }
+    // Our parent (the host) and the other processes it started.
+    let me = std::process::id();
+    let mut entries = vec![];
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(0x2, 0);
+        if snapshot == -1 { return false; }
+        let mut e: ProcessEntry = std::mem::zeroed();
+        e.size = std::mem::size_of::<ProcessEntry>() as u32;
+        let mut ok = Process32FirstW(snapshot, &mut e);
+        while ok != 0 {
+            entries.push((e.pid, e.parent));
+            ok = Process32NextW(snapshot, &mut e);
+        }
+        CloseHandle(snapshot);
+    }
+    let Some(&(_, host)) = entries.iter().find(|(pid, _)| *pid == me) else { return false };
+    // Everything the host started, and what those started (a launcher
+    // that starts the game), except this lobby.
+    let mut siblings: Vec<u32> = vec![];
+    let mut parents = vec![host];
+    while let Some(parent) = parents.pop() {
+        for &(pid, p) in &entries {
+            if p == parent && pid != me && pid != 0 && pid != host && !siblings.contains(&pid) { siblings.push(pid); parents.push(pid); }
+        }
+    }
+    if siblings.is_empty() { return false; }
+    // EnumWindows goes from the top of the z-order down: the first visible
+    // top-level window of a sibling is the game that was in front.
+    struct Search { siblings: Vec<u32>, found: isize }
+    extern "system" fn visit(window: isize, param: isize) -> i32 {
+        let search = unsafe { &mut *(param as *mut Search) };
+        unsafe {
+            // GW_OWNER: only top-level windows that nobody owns.
+            if IsWindowVisible(window) == 0 || IsIconic(window) != 0 || GetWindow(window, 4) != 0 { return 1; }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(window, &mut pid);
+            if search.siblings.contains(&pid) { search.found = window; return 0; }
+        }
+        1
+    }
+    let mut search = Search { siblings, found: 0 };
+    unsafe { EnumWindows(visit, &mut search as *mut Search as isize); }
+    if search.found == 0 { return false; }
+    println!("{} window ({}): got the focus while a game has the screen; giving it back to hwnd {:#x}", stamp(), process(), search.found);
+    unsafe { SetForegroundWindow(search.found) != 0 }
+}

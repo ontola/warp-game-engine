@@ -176,6 +176,10 @@ pub struct Lobby {
     pub(crate) featured_visible: bool,
     pub(crate) bumpers_visible: bool,
     display_active: Option<bool>,
+    /// The room's window had the focus last frame.
+    had_focus: bool,
+    /// When Alt, the Windows key or a mouse button was last seen down.
+    switch_keys_at: f32,
     /// When the host last handed the screen over or took it back.
     display_at: web_time::Instant,
     /// Open betas loading or playing now, since when ([`Lobby::watch_beta`]).
@@ -317,7 +321,7 @@ impl Lobby {
             props: props.expect("props"), board: board.expect("board"), events: vec![], controllers: HashMap::new(), held: HashMap::new(), input_blocked: HashSet::new(), menus: HashMap::new(),
             bench: vec![], phones: vec![], lost_since: HashMap::new(), toasts: vec![], unjoined: HashMap::new(), table: Default::default(), jukebox_gone: false, visit_shown: false, holds: HashMap::new(), station_cooldown: HashMap::new(),
             pickup_cooldown: 0.0, item_presses: HashMap::new(), pressed_flash: HashMap::new(), claims: HashMap::new(), pop_box: None, featured_visible: false,
-            bumpers_visible: false, display_active: None, display_at: web_time::Instant::now(), beta_seen: HashMap::new(), beta_told: HashSet::new(), quit: false, web_tx, web_rx, links_due: 0.0, last_queue: vec![], featured, bumpers, key_dips: vec![0.0; keyboard.len()], keyboard, key_hop: 99.0, keyboard_shown: false, join_with: JoinWith::Pad, key_activity: 0.0, deeper, catalog: Default::default(), visit: Default::default(), card: Default::default(), hud_size: [1920, 1080], mouse: Default::default(), embedded: None,
+            bumpers_visible: false, display_active: None, had_focus: false, switch_keys_at: -10.0, display_at: web_time::Instant::now(), beta_seen: HashMap::new(), beta_told: HashSet::new(), quit: false, web_tx, web_rx, links_due: 0.0, last_queue: vec![], featured, bumpers, key_dips: vec![0.0; keyboard.len()], keyboard, key_hop: 99.0, keyboard_shown: false, join_with: JoinWith::Pad, key_activity: 0.0, deeper, catalog: Default::default(), visit: Default::default(), card: Default::default(), hud_size: [1920, 1080], mouse: Default::default(), embedded: None,
         };
         lobby.prompts = lobby.build.prompts.iter().map(|p| (p.name.clone(), Prompt {
             items: p.items.iter().map(|(k, t)| (k.clone(), t.clone(), true)).collect(), enabled: true, ..Default::default() })).collect();
@@ -834,6 +838,17 @@ impl Game for Lobby {
         // between "Play next" and the game showing, the room is still what
         // everyone looks at and must not stutter.
         if self.display_active == Some(false) && !frame.focused { std::thread::sleep(std::time::Duration::from_millis(100)); }
+        // The focus came to the room while a game has the screen and the host
+        // did not bring the room up: give it back to the game before the host
+        // takes it for an Alt+Tab and pauses the game (Joep, 2026-12-05: F4
+        // and other keys in a game "opened the lobby").
+        if app::manners::switching_keys_down() { self.switch_keys_at = self.time; }
+        let on_purpose = self.time - self.switch_keys_at < 0.8;
+        if frame.focused && !self.had_focus && !on_purpose && self.display_active == Some(false) && self.display_at.elapsed().as_secs_f32() > 1.0 && app::manners::give_focus_back() {
+            self.had_focus = false;
+        } else {
+            self.had_focus = frame.focused;
+        }
         let delta = frame.dt;
         self.time += delta;
         // A fresh renderer (the browser host switched to a game and back)

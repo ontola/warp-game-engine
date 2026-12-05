@@ -1890,7 +1890,7 @@ impl ApplicationHandler for App {
         }
         match event {
             WindowEvent::CloseRequested=>self.finish(event_loop,"window_closed"),
-            WindowEvent::Focused(focused)=>{self.focused=focused;self.last_frame=Instant::now();if !focused{self.debug.cancel_interaction();self.input.clear_keys();self.input_edges=[(0,false);4];self.accumulator=0.0;}else if let Some(host)=self.host.as_ref().filter(|h|!h.state.is_running()){let _=host.request_start();}}
+            WindowEvent::Focused(focused)=>{self.focused=focused;self.last_frame=Instant::now();if !focused{self.manners.focus_lost();self.debug.cancel_interaction();self.input.clear_keys();self.input_edges=[(0,false);4];self.accumulator=0.0;}else if let Some(host)=self.host.as_ref().filter(|h|!h.state.is_running()){let _=host.request_start();}}
             WindowEvent::KeyboardInput{event,..}=>if let PhysicalKey::Code(code)=event.physical_key {
                 let pressed=event.state==ElementState::Pressed;
                 let key=match code {KeyCode::Escape=>Some(DebugKey::Close),
@@ -1929,7 +1929,7 @@ impl ApplicationHandler for App {
         if self.window.is_none(){return;}
         if self.host.is_some() && self.args.smoke_frames==0 {
             let fullscreen=self.resume_fullscreen.is_some()||self.host.as_ref().is_some_and(|h|h.launched_by_daemon);
-            if let Some(window)=&self.window {self.manners.step(window,self.focused,fullscreen);}
+            if let Some(window)=&self.window {self.manners.step(window,self.focused,fullscreen);self.manners.reclaim(window,self.focused);}
         }
         if self.point_picker.is_some() {
             if self.host.is_none() {
