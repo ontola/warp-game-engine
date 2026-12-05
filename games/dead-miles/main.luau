@@ -4436,8 +4436,9 @@ local function tick(dt, input)
 		if here and (all or s.camp_wait > 15) then make_camp() end
 	end
 
-	local alone = #s.survivors == 1 and s.survivors[1].lives > 0
-	if standing_count() == 0 and #s.survivors > 0 and not alone then
+	-- The people who joined you are your lives: with nobody left standing
+	-- (no one to take over), the walk is over, alone or not.
+	if standing_count() == 0 and #s.survivors > 0 then
 		s.phase = "over"
 		s.over_t = 0
 		s.walked = math.floor(s.route)
