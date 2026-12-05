@@ -767,6 +767,37 @@ pub fn keycap(c: &mut Canvas, r: [f32; 4], cap: &str, pressed: f32, on: bool) {
     c.text(bold(), [r[0], r[1] + r[3] / 2.0 + size * 0.36], cap, TextAlign::Center, r[2], size, Color::hex("0b0b12"));
 }
 
+/// A controller button or key, centred on `center`, `r` its radius (a face
+/// button's disc; keys, bumpers and sticks as tall): THE glyph, the only
+/// code that draws one (DESIGN.md "Prompt"). `cap`: a keyboard key to show
+/// instead. `pressed` squashes it down, `hold` (0..1) rings a hold.
+#[allow(clippy::too_many_arguments)]
+pub fn glyph(c: &mut Canvas, center: [f32; 2], r: f32, key: &str, cap: Option<&str>, on: bool, pressed: f32, hold: f32) {
+    let k = r / 35.0;
+    if let Some(cap) = cap {
+        let (w, h) = (key_cap_width(cap) * k, 70.0 * k);
+        return keycap(c, [center[0] - w / 2.0, center[1] - h / 2.0, w, h], cap, pressed, on);
+    }
+    if key == "LB" || key == "RB" {
+        let (w, h) = (122.0 * k, 60.0 * k);
+        return bumper(c, [center[0] - w / 2.0, center[1] - h / 2.0, w, h], key, 0, pressed);
+    }
+    if is_stick(key) { return stick(c, [center[0], center[1] + pressed * 6.0 * k], r - k, key, on); }
+    let color = if on { pad_color(key).unwrap_or(TEXT) } else { Color::hex("55516a") };
+    c.circle(center, r, color.darkened(0.65));
+    if hold > 0.0 { c.arc(center, r + 9.0 * k, -PI / 2.0, -PI / 2.0 + TAU * hold, 7.0 * k, color.lightened(0.3)); }
+    // The disc squashes down when pressed.
+    let squash = 1.0 - pressed * 0.18;
+    let face = [center[0], center[1] + pressed * 10.0 * k];
+    let ri = r - k;
+    let points: Vec<[f32; 2]> = (0..48).map(|i| { let a = i as f32 / 48.0 * TAU; [face[0] + a.cos() * ri, face[1] + a.sin() * ri * squash] }).collect();
+    c.polygon(&points, color.darkened(pressed * 0.12));
+    if r > 12.0 {
+        let size = 48.0 * k.min(1.15);
+        c.text(bold(), [center[0] - r, center[1] + 17.0 * size / 48.0 + pressed * 10.0 * k], key, TextAlign::Center, 2.0 * r, size, Color::hex("0b0b12"));
+    }
+}
+
 pub fn prompt(c: &mut Canvas, state: &Prompt) {
     let h = 96.0;
     let mut x = 20.0;
@@ -782,12 +813,8 @@ pub fn prompt(c: &mut Canvas, state: &Prompt) {
         // The hovered button is the one a click works: lit, with a ring.
         if hovered { hover_pill(c, [x, 6.0, pill, h - 12.0], 4.0); } else { c.style_box([x, 6.0, pill, h - 12.0], [h / 2.0 - 6.0; 4], crate::room::PANEL, None); }
         let on = state.enabled && *item_on;
-        let color = if on { pad_color(key).unwrap_or(TEXT) } else { Color::hex("55516a") };
         let pressed = state.pressed.as_ref().filter(|p| &p.0 == key).map_or(0.0, |p| p.1);
-        if let Some(cap) = cap {
-            // As tall as the pill allows: the key's letter reads at a distance.
-            keycap(c, [x + 12.0, 12.0, badge - 24.0, 70.0], cap, pressed, on);
-        } else if state.mouse {
+        if state.mouse {
             // A mouse with its left button lit (the wheel for LB/RB), and an
             // arrow for the way a bumper browses.
             let cx = if bumper_key { x + 40.0 } else { x + h / 2.0 - 4.0 };
@@ -796,27 +823,12 @@ pub fn prompt(c: &mut Canvas, state: &Prompt) {
                 let (ax, s) = (x + 102.0, if key == "LB" { -1.0 } else { 1.0 });
                 c.polygon(&[[ax - 14.0 * s, h / 2.0 - 16.0], [ax - 14.0 * s, h / 2.0 + 16.0], [ax + 14.0 * s, h / 2.0]], TEXT);
             }
-        } else if bumper_key {
-            bumper(c, [x + 12.0, 18.0, 122.0, 60.0], key, 0, pressed);
-        } else if is_stick(key) && scale > 0.02 {
-            let center = [x + (h / 2.0 - 4.0) * w + 24.0 * (1.0 - w), h / 2.0 + pressed * 6.0];
-            stick(c, center, (h / 2.0 - 14.0) * scale.min(1.0), key, on);
+        } else if cap.is_some() || bumper_key {
+            glyph(c, [x + badge / 2.0, h / 2.0], 35.0, key, cap, on, pressed, 0.0);
         } else if scale > 0.02 {
             let center = [x + (h / 2.0 - 4.0) * w + 24.0 * (1.0 - w), h / 2.0];
-            c.circle(center, (h / 2.0 - 13.0) * scale, color.darkened(0.65));
-            if let Some((_, hold)) = state.hold.as_ref().filter(|p| &p.0 == key && p.1 > 0.0) {
-                c.arc(center, h / 2.0 - 4.0, -PI / 2.0, -PI / 2.0 + TAU * hold, 7.0, color.lightened(0.3));
-            }
-            // The badge squashes down when pressed; the label stays put.
-            let squash = 1.0 - pressed * 0.18;
-            let face_center = [center[0], center[1] + pressed * 10.0];
-            let r = (h / 2.0 - 14.0) * scale;
-            let points: Vec<[f32; 2]> = (0..48).map(|i| { let a = i as f32 / 48.0 * TAU; [face_center[0] + a.cos() * r, face_center[1] + a.sin() * r * squash] }).collect();
-            c.polygon(&points, color.darkened(pressed * 0.12));
-            if scale > 0.5 {
-                let size = 48.0 * scale.min(1.15);
-                c.text(bold(), [center[0] - (h - 28.0) / 2.0, h / 2.0 + 17.0 * size / 48.0 + pressed * 10.0], key, TextAlign::Center, h - 28.0, size, Color::hex("0b0b12"));
-            }
+            let hold = state.hold.as_ref().filter(|p| &p.0 == key).map_or(0.0, |p| p.1);
+            glyph(c, center, 35.0 * scale, key, None, on, pressed, hold);
         }
         c.text(bold(), [label_x, h / 2.0 + 16.0], label, TextAlign::Left, -1.0, 44.0, if on { TEXT } else { DIM });
         x += pill + 20.0;

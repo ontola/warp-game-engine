@@ -695,7 +695,9 @@ impl Lobby {
             let bob = Vec3::new(0.0, self.prompt_bob(&p.name, p.pos.x), 0.0);
             let at = Affine3A::from_scale_rotation_translation(Vec3::new(stretch * PROMPT_SCALE, PROMPT_SCALE, 1.0), Quat::IDENTITY, p.pos + bob);
             self.stage.room.dump.instances[p.instance].transform = glam::Mat4::from(at).to_cols_array();
-            changed.push((p.instance, active));
+            // Drawn in the HUD (hud.rs `room_prompts`), never as the quad.
+            let _ = active;
+            changed.push((p.instance, false));
             let glow = self.prompt_glow.entry(p.name.clone()).or_insert(0.85);
             // As painted when shown, so a prompt in the room has the same
             // colours as the same prompt in the HUD (an item's B Pick up).

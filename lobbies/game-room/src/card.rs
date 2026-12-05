@@ -8,7 +8,7 @@
 use crate::godot::Color;
 use crate::live::Lobby;
 use crate::paint::Canvas;
-use crate::room::{AMBER, PAD_A, TEXT};
+use crate::room::{AMBER, TEXT};
 use render::hud::TextAlign;
 
 /// The muted line wraps at this width (points at 720 lines, as index.html's card).
@@ -221,8 +221,7 @@ pub fn draw(c: &mut Canvas, card: &Card, size: [u32; 2], scale: f32, hover: bool
             let disc = tf * 1.05;
             c.text(bold, [tx, y + tf], &a, TextAlign::Left, aw + 4.0, tf, title_color);
             let center = [tx + aw + disc / 2.0, y + tf * 0.62];
-            c.circle(center, disc / 2.0, PAD_A);
-            c.text(bold, [center[0] - disc / 2.0, center[1] + tf * 0.26], "A", TextAlign::Center, disc, tf * 0.72, Color::hex("0d1020"));
+            crate::paint::glyph(c, center, disc / 2.0, "A", None, true, 0.0, 0.0);
             c.text(bold, [tx + aw + disc, y + tf], &format!(" {b}"), TextAlign::Left, tw, tf, title_color);
         }
         None => c.text(bold, [tx, y + tf], &card.title, TextAlign::Left, tw, tf, title_color),

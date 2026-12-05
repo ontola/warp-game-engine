@@ -229,15 +229,18 @@ doors, exit, JOIN sign) and the HUD hints over a player (an item's
 `[B] Pick up`, a carried item's `[B] Throw`). Joep, 2026-12-05: one look,
 one component.
 
-- Drawn only by `paint::prompt` (in the HUD through `Canvas::inset`, in
-  the room on a `prompt_<name>` screen). No other code draws a glyph
-  with a verb next to it.
+- Drawn only by `paint::prompt`, always in the HUD (`hud.rs`
+  `room_prompts` and `item_hints`, the catalog's buttons), never as a quad
+  in the 3D room, so the room's lights, bloom and tone mapping never change
+  it. A lone button (Back panel rows, the join card's A) is
+  `paint::glyph`, the same code `paint::prompt` draws its buttons with.
+  `tests/one_prompt.rs` fails when any other file draws a button itself.
+- One size: a prompt is 96 texture px over `0.0042 * PROMPT_SCALE` m of
+  the room where it stands, items' hints included.
 - A `PANEL` pill (radius full), the glyph (pad button, or a keycap for a
   keyboard player, never both), then the verb in Outfit 800 at 44 px on a
   96 px tall texture; several buttons sit in one pill, left to right.
-- Same colours in the room and the HUD: room prompts are unlit (glow
-  1.0 when active), so the fog and lights never tint them. A verb that
-  can't be used right now dims, the pill stays the same.
+- A verb that can't be used right now dims; the pill stays the same.
 - Placement: over the thing it works, at the same height as its
   neighbours. The JOIN sign's prompt sits above the sign, because the
   pickup doors' prompts take the row under the QR plaque.
