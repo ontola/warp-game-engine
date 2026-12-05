@@ -1445,6 +1445,12 @@ impl Game for LuaGame {
             r.update_daylight(gpu, cycle);
         }
         let r = frame.renderer().ok_or("no renderer")?;
+        // Authored detail levels follow this frame's cameras.
+        let level_views: Vec<crate::world::LevelView> = c.roster.iter()
+            .filter_map(|p| p.view.filter(|&v| v < shown).map(|v| (v, p.cam_prev.towards(&p.cam, frame.alpha))))
+            .filter_map(|(v, k)| c.views.get(v).map(|r| crate::world::LevelView { pos: k.pos, pixels: r[3] / (2.0 * (k.fov.to_radians() * 0.5).tan()) }))
+            .collect();
+        c.world.choose_levels(&level_views);
         c.world.flush_at(frame.gpu, r, frame.alpha)?;
         if c.world.scene.meadow.is_some() {
             let time = c.render_time(frame.alpha);

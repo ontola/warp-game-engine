@@ -327,14 +327,18 @@ end
 
 -- Furnish the corners where Exchange Avenue meets the tram route. The small
 -- plinths and tree grates sit behind the continuous sidewalk patrol loops.
-local function crossing(x,z,side)
-    box(x,1.72,z,.15,3.44,.15,METAL)
-    box(x,3.02,z,.60,.97,.31,"#33454a")
+local function crossing(s,x,z,side)
+    -- Pole and two-way head come from scripts/source/street/signal.forma.
+    -- The lenses are separate lit boxes in front of the hooded slots.
+    world.spawn("assets/street/signal.glb",{pos=v(x,0,z),solid=false,tag="street-signal"})
     for _,face in {-1,1} do
-        box(x,3.15,z+.17*face,.29,.30,.05,"#ffba47",nil,false,{emissive=.84})
-        box(x,2.85,z+.17*face,.27,.14,.05,"#d98c4a")
+        local lz=z+.162*face
+        box(x,3.33,lz,.17,.17,.02,"#5a1a14")
+        box(x,3.02,lz,.17,.17,.02,"#ffba47",nil,false,{emissive=.84})
+        box(x,2.71,lz,.17,.17,.02,"#1d3b2c")
     end
     sign(x+side*.50,3.80,z,1.72,.50,"#286660",1)
+    table.insert(s.furnitureSites,v(x,0,z))
 end
 
 local function avenue(s)
@@ -350,17 +354,17 @@ local function avenue(s)
         streetTree(s,x,z,i*2.4,scale,nil)
         if i%2==1 then shrubBed(x,z+5,math.pi*.5,.90,nil) end
     end
-    crossing(-7.15,-7.15,-1)
-    crossing(7.15,7.15,1)
-    crossing(7.15,-49,1)
+    crossing(s,-7.15,-7.15,-1)
+    crossing(s,7.15,7.15,1)
+    crossing(s,7.15,-49,1)
     -- Covered bus stop, lit timetable and a bench, with an open sightline
     -- down the road. Riders can walk between it and the curb on either side.
+    -- The shelter is scripts/source/street/shelter.forma: back posts and
+    -- glass on the shop side, the roof cantilevered over the kerb.
     local x,z=-10.1,-27
-    for _,endZ in {-2.15,2.15} do box(x,1.23,z+endZ,.14,2.46,.14,METAL) end
-    box(x+.40,2.54,z,1.7,.22,4.95,"#2d7670")
-    box(x+.4,.62,z,.69,.18,3.3,"#ba8b67")
-    for _,leg in {-1,1} do box(x+.4,.29,z+leg,.12,.58,.17,METAL) end
+    world.spawn("assets/street/shelter.glb",{pos=v(x+.45,0,z),rot=v(0,math.pi/2,0),solid=false,tag="bus-shelter"})
     box(x+.12,1.42,z-1.65,.22,1.47,.67,"#e4d8b9",19)
+    for _,endZ in {-2.15,0,2.15} do table.insert(s.furnitureSites,v(x+.3,0,z+endZ)) end
     -- Facade-mounted awnings and named storefronts face the avenue.
     for _,side in {-1,1} do
         local ix=if side<0 then -1 else 0
@@ -446,7 +450,7 @@ end
 function city.build(seed,data,baked)
     seed = math.floor(seed or 1)
     local lawns = {patches={}, cutouts={}, seed=seed, growth=.30, distance=16}
-    local s = { seed=seed, blocks={}, buildings={}, parks={}, walkLoops={}, plantSites={}, lamps={}, landmarks={} }
+    local s = { seed=seed, blocks={}, buildings={}, parks={}, walkLoops={}, plantSites={}, lamps={}, landmarks={}, furnitureSites={} }
     for i=1,36 do s.blocks[i]={} end
     box(0,-3.9,0,30000,.8,30000,"#467e84",WATER)
     box(0,-2,0,BOUND*2,4,BOUND*2,"#61666a",ASPHALT,true)

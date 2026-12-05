@@ -286,7 +286,33 @@ impl Filter {
     }
 }
 
-struct ModelInfo { mesh: usize, min: Vec3, max: Vec3, crush_hinge: Vec3, rest: std::ops::Range<usize>, vertex_parts: Vec<u8>, part_center: Vec3 }
+struct ModelInfo { mesh: usize, min: Vec3, max: Vec3, crush_hinge: Vec3, rest: std::ops::Range<usize>, vertex_parts: Vec<u8>, part_center: Vec3, levels: Vec<Level> }
+
+/// An authored detail level of a model (from `NAME.lods.json` beside
+/// `NAME.glb`): its mesh, drawn while the model's bounding sphere is at most
+/// `below_px` pixels across on screen. Coarser levels come later.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Level { mesh: usize, below_px: f32 }
+
+/// `NAME.lods.json`: `{"levels": [{"model": "NAME_lod1.glb", "below_px": 160}, ..]}`,
+/// model paths relative to the manifest, sizes falling (what `lod_gate` reports).
+#[derive(serde::Deserialize)]
+struct LevelsFile { levels: Vec<LevelEntry> }
+#[derive(serde::Deserialize)]
+struct LevelEntry { model: String, below_px: f32 }
+
+/// A camera for [`World::choose_levels`]: where it is, and pixels per unit of
+/// size at unit distance (view height / (2 tan(fov_y / 2))).
+#[derive(Clone, Copy, Debug)]
+pub struct LevelView { pub pos: Vec3, pub pixels: f32 }
+
+/// The level to draw at `px` on-screen pixels, staying on `current` within
+/// a 10% band around each switch size so a prop at the edge does not flicker.
+fn pick_level(levels: &[Level], current: usize, px: f32) -> usize {
+    let coarser = levels.iter().take_while(|l| px <= l.below_px * 0.95).count();
+    let finer = levels.iter().take_while(|l| px <= l.below_px * 1.05).count();
+    current.clamp(coarser, finer)
+}
 
 pub struct World {
     pub(crate) fleet: Option<physics::vehicle::fleet::Fleet>,
@@ -466,13 +492,14 @@ impl World {
                         let file = self.asset(base)?;
                         let model = assets::gltf::load(&mut self.scene, &file)?;
                         for (i, part) in model.crush_sections {
-                            self.models.insert(format!("{base}#crush{i}"), ModelInfo { mesh: part.mesh, min: part.min, max: part.max, crush_hinge: part.hinge, rest:0..0, vertex_parts:Vec::new(), part_center:Vec3::ZERO });
+                            self.models.insert(format!("{base}#crush{i}"), ModelInfo { mesh: part.mesh, min: part.min, max: part.max, crush_hinge: part.hinge, rest:0..0, vertex_parts:Vec::new(), part_center:Vec3::ZERO, levels: Vec::new() });
                         }
                         for (name, part) in model.parts {
-                            self.models.insert(format!("{base}#part-{name}"), ModelInfo { mesh: part.mesh, min: part.min, max: part.max, crush_hinge: Vec3::ZERO, rest:0..0, vertex_parts:Vec::new(),part_center:part.hinge });
+                            self.models.insert(format!("{base}#part-{name}"), ModelInfo { mesh: part.mesh, min: part.min, max: part.max, crush_hinge: Vec3::ZERO, rest:0..0, vertex_parts:Vec::new(),part_center:part.hinge, levels: Vec::new() });
                         }
                         let rest=model.vertex_start..model.vertex_start+model.vertex_count;
-                        self.models.insert(base.to_owned(), ModelInfo { mesh: model.mesh, min: model.min, max: model.max, crush_hinge: Vec3::ZERO, rest, vertex_parts:model.vertex_parts, part_center:Vec3::ZERO });
+                        let levels = self.load_levels(&file)?;
+                        self.models.insert(base.to_owned(), ModelInfo { mesh: model.mesh, min: model.min, max: model.max, crush_hinge: Vec3::ZERO, rest, vertex_parts:model.vertex_parts, part_center:Vec3::ZERO, levels });
                         self.rebuild = true;
                     }
                     if !self.models.contains_key(path) { return Err(format!("model has no section {path}")); }
@@ -506,6 +533,51 @@ impl World {
         self.meshes.insert((kind, m), mesh);
         self.rebuild = true;
         Ok((mesh, local))
+    }
+
+    /// The detail levels in `NAME.lods.json` beside a model file, if any.
+    fn load_levels(&mut self, file: &Path) -> Result<Vec<Level>, String> {
+        let manifest = file.with_extension("lods.json");
+        if !vfs::exists(&manifest) { return Ok(Vec::new()); }
+        let bytes = vfs::read(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
+        let list: LevelsFile = serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", manifest.display()))?;
+        let dir = manifest.parent().unwrap_or(Path::new(""));
+        let mut levels = Vec::new();
+        for entry in list.levels {
+            let rel = Path::new(&entry.model);
+            if rel.components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir)) {
+                return Err(format!("{}: level {}: a path beside the manifest, without '..'", manifest.display(), entry.model));
+            }
+            if !(entry.below_px > 0.0) || levels.last().is_some_and(|l: &Level| entry.below_px > l.below_px) {
+                return Err(format!("{}: below_px must be positive and fall from level to level", manifest.display()));
+            }
+            let model = assets::gltf::load(&mut self.scene, &dir.join(rel))?;
+            levels.push(Level { mesh: model.mesh, below_px: entry.below_px });
+        }
+        Ok(levels)
+    }
+
+    /// Draw each model that has detail levels at the level its size on
+    /// screen calls for: the largest it appears in any view, so a split
+    /// screen draws one level for all. Hidden, dented and re-meshed entities
+    /// are left alone. Render only: the simulation never sees levels.
+    pub fn choose_levels(&mut self, views: &[LevelView]) {
+        if views.is_empty() || self.models.values().all(|m| m.levels.is_empty()) { return; }
+        for e in self.entities.values_mut() {
+            let (Shape::Model(path), Some(slot)) = (&e.shape, e.slot) else { continue };
+            let Some(m) = self.models.get(path).filter(|m| !m.levels.is_empty()) else { continue };
+            let current = if e.mesh == m.mesh { 0 } else {
+                match m.levels.iter().position(|l| l.mesh == e.mesh) { Some(i) => i + 1, None => continue }
+            };
+            let xf = e.transform();
+            let center = xf.transform_point3(e.local.0);
+            let radius = (Vec3::from(xf.matrix3.x_axis).abs() * e.local.1.x + Vec3::from(xf.matrix3.y_axis).abs() * e.local.1.y + Vec3::from(xf.matrix3.z_axis).abs() * e.local.1.z).length();
+            let px = views.iter().map(|v| 2.0 * radius * v.pixels / v.pos.distance(center).max(1e-3)).fold(0.0, f32::max);
+            let want = pick_level(&m.levels, current, px);
+            if want == current { continue; }
+            e.mesh = if want == 0 { m.mesh } else { m.levels[want - 1].mesh };
+            self.slots.set(&mut self.scene, slot, e.mesh, xf);
+        }
     }
 
     /// A path inside the game folder: relative, no `..`.
@@ -973,6 +1045,35 @@ mod tests {
         assert!(w.spawn(Spawn { shape: Shape::Wire, ..Default::default() }).is_err(), "a wire needs points");
         w.remove(id);
         assert_eq!(w.slots.len(), 0);
+    }
+
+    #[test]
+    fn models_switch_to_authored_levels_by_size_on_screen() {
+        let dir = std::env::temp_dir().join(format!("warp-levels-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let glb = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto/assets/street/hydrant.glb");
+        for name in ["prop.glb", "prop_lod1.glb", "prop_lod2.glb"] { std::fs::copy(&glb, dir.join(name)).unwrap(); }
+        std::fs::write(dir.join("prop.lods.json"), r#"{"levels": [{"model": "prop_lod1.glb", "below_px": 160}, {"model": "prop_lod2.glb", "below_px": 40}]}"#).unwrap();
+        let mut w = World::new(&dir, 8);
+        let id = w.spawn(Spawn { shape: Shape::Model("prop.glb".into()), ..Default::default() }).unwrap();
+        let info = &w.models["prop.glb"];
+        let (l0, l1, l2) = (info.mesh, info.levels[0].mesh, info.levels[1].mesh);
+        assert!(l0 != l1 && l1 != l2);
+        // The hydrant is about 0.85 m across its bounds; 1000 px per unit at 1 m.
+        let radius = w.get(id).unwrap().local.1.length();
+        let at = |px: f32| [LevelView { pos: Vec3::new(0.0, 0.4, 2.0 * radius * 1000.0 / px), pixels: 1000.0 }];
+        let mesh = |w: &World| w.get(id).unwrap().mesh;
+        w.choose_levels(&at(400.0)); assert_eq!(mesh(&w), l0);
+        w.choose_levels(&at(100.0)); assert_eq!(mesh(&w), l1);
+        w.choose_levels(&at(163.0)); assert_eq!(mesh(&w), l1, "inside the band: stays");
+        w.choose_levels(&at(20.0)); assert_eq!(mesh(&w), l2);
+        w.choose_levels(&at(1000.0)); assert_eq!(mesh(&w), l0);
+        // Two views: the closer one decides.
+        w.choose_levels(&[at(20.0)[0], at(100.0)[0]]); assert_eq!(mesh(&w), l1);
+        std::fs::write(dir.join("prop.lods.json"), r#"{"levels": [{"model": "prop_lod1.glb", "below_px": 40}, {"model": "prop_lod2.glb", "below_px": 160}]}"#).unwrap();
+        let mut w = World::new(&dir, 8);
+        assert!(w.spawn(Spawn { shape: Shape::Model("prop.glb".into()), ..Default::default() }).unwrap_err().contains("fall"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
