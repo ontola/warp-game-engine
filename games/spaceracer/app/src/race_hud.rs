@@ -477,10 +477,20 @@ pub fn draw(
             for k in 0..64 {v.line(point(k as f32*PI/32.),point((k+1) as f32*PI/32.),1.3,color);}
         }
     }
+    // Cruise missile and sentry gun: mark who they go for before the shot (and
+    // the sentry's target while it fires), in the railgun's green lock style,
+    // so the player sees it is safe to fire.
+    let ready = d.active.is_none() && p.emp_time <= 0. && !p.crashed && !p.finished;
+    let homing = match (d.item, d.active) {
+        (_, Some(Weapon::Sentry)) => d.sentry_target,
+        (Some(Weapon::Missile), _) if ready => race.missile_target(i),
+        (Some(Weapon::Sentry), _) if ready => race.sentry_pick(i),
+        _ => None,
+    };
     let target = match d.item {
         Some(Weapon::Railgun) if race.rail_ready(i) => rail_target,
         Some(Weapon::GlideBomb) => preview.as_ref().and_then(|v| v.0),
-        _ => None,
+        _ => homing,
     };
     let mut markers = Vec::new();
     if let Some(j) = target {
@@ -509,7 +519,7 @@ pub fn draw(
                     let a = [center[0] + sx * 23., center[1] + sy * 17.];
                     let c = if incoming {
                         [1., 0.12, 0.08, 0.9]
-                    } else if d.item==Some(Weapon::Railgun) {
+                    } else if d.item==Some(Weapon::Railgun) || homing.is_some() {
                         [0.55,1.,0.73,0.85]
                     } else {
                         [1., 0.55, 0.2, 0.85]
@@ -522,9 +532,14 @@ pub fn draw(
     }
     // Railgun: a lock arrow above whoever is inside the circle, so the player
     // sees who a tap will hit. Dim grey when scenery blocks the shot.
-    if race.rail_ready(i) {
-        let lock = rail_target.map(|j| (j, true))
-            .or(d.rail_candidate.map(|j| (j, false)));
+    // The cruise missile's lock arrow too: its target is often far ahead.
+    let missile_lock = (d.item == Some(Weapon::Missile)).then_some(homing).flatten();
+    if race.rail_ready(i) || missile_lock.is_some() {
+        let lock = if race.rail_ready(i) {
+            rail_target.map(|j| (j, true)).or(d.rail_candidate.map(|j| (j, false)))
+        } else {
+            missile_lock.map(|j| (j, true))
+        };
         if let Some((j, clear)) = lock {
             let vp = Mat4::perspective_rh(cam.fov_y, r[2] / r[3], 0.15, 10000.)
                 * Mat4::look_at_rh(cam.pos, cam.target, up);

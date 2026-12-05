@@ -403,30 +403,38 @@ impl Race {
                 Quat::from_rotation_x(0.14)
             })
     }
+    /// The rival the sentry gun of `i` aims at now: the closest one ahead
+    /// within range and cone. The HUD marks it before and while it fires.
+    pub fn sentry_pick(&self, i: usize) -> Option<usize> {
+        if self.pilots[i].emp_time > 0. {
+            return None;
+        }
+        let pose = self.pose(i);
+        let mut target = None;
+        let mut ahead = self.combat.sentry_ahead;
+        for j in 0..self.pilots.len() {
+            let p = &self.pilots[j];
+            if i == j || p.crashed || p.finished || p.warp_time > 0. {
+                continue;
+            }
+            let progress = p.distance - self.pilots[i].distance;
+            let delta = self.pose(j).origin - pose.origin;
+            if progress > 0.
+                && progress < ahead
+                && delta.length() < self.combat.sentry_range
+                && delta.normalize_or_zero().dot(pose.basis.z_axis) > self.combat.sentry_cone
+            {
+                ahead = progress;
+                target = Some(j);
+            }
+        }
+        target
+    }
     pub(crate) fn step_sentry(&mut self, i: usize) {
         self.drivers[i].active_time = (self.drivers[i].active_time - DT).max(0.);
         self.drivers[i].active_age += DT;
         let pose = self.pose(i);
-        let mut target = None;
-        let mut ahead = self.combat.sentry_ahead;
-        if self.pilots[i].emp_time <= 0. {
-            for j in 0..self.pilots.len() {
-                let p = &self.pilots[j];
-                if i == j || p.crashed || p.finished || p.warp_time > 0. {
-                    continue;
-                }
-                let progress = p.distance - self.pilots[i].distance;
-                let delta = self.pose(j).origin - pose.origin;
-                if progress > 0.
-                    && progress < ahead
-                    && delta.length() < self.combat.sentry_range
-                    && delta.normalize_or_zero().dot(pose.basis.z_axis) > self.combat.sentry_cone
-                {
-                    ahead = progress;
-                    target = Some(j);
-                }
-            }
-        }
+        let target = self.sentry_pick(i);
         self.drivers[i].sentry_target = target;
         if self.clock + 1e-8 < self.drivers[i].shot_time {
             return;

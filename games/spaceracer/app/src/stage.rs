@@ -170,7 +170,7 @@ pub struct Stage {
 }
 /// The grandstands seat at most this many Warp Humans (Growing Guns' bowl
 /// holds 15,000).
-pub const SPECTATOR_MAX: usize = 24_000;
+pub const SPECTATOR_MAX: usize = 26_000;
 fn vec(v: mlua::Vector) -> Vec3 {
     Vec3::new(v.x(), v.y(), v.z())
 }
@@ -1525,6 +1525,23 @@ mod tests {
                         .unwrap();
                 }
                 _ => unreachable!(),
+            }
+            // Elite viewing spots beside the road on every stage (with the
+            // venue's graphics level), and no spectator stands on a road.
+            if venue_on() {
+                let crowd = stage.crowd.as_ref().expect("spectators");
+                eprintln!("{biome}: {} spectators", crowd.len());
+                if biome == "cell" || biome == "ocean" {
+                    assert!(crowd.len() > 150, "{biome} has {} elite spectators", crowd.len());
+                }
+                for i in 0..crowd.len() {
+                    let p = crowd.position(i);
+                    let bad = race.world.track.nodes.iter().position(|n| {
+                        let d = n.geometry.p - p;
+                        (d.x * d.x + d.z * d.z).sqrt() <= n.geometry.width as f32 + 2. && (d.y).abs() <= 40.
+                    });
+                    assert!(bad.is_none(), "{biome} spectator {i} on the road at {p}, node {bad:?} of {}", race.world.track.nodes.len());
+                }
             }
             assert!(stage.landscape.heights.iter().all(|h| h.is_finite()));
             for n in &race.world.track.nodes {

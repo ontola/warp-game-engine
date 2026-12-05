@@ -450,9 +450,155 @@ local function start_venue(ctx)
     end
     for _,face in {-1,1} do put("box","neon3",c+U*3.05+f*face*1.62,V(span*2,.15,.15),V(0,yaw,0)) end
 end
+
+-- Elite viewing spots: small seeded loges, terraces and towers at seemingly
+-- random places beside the road on every stage, full of Warp Humans who
+-- watch the race. Placed before the biome scenery, which keeps out of them
+-- (`venue`). Same graphics level as the start venue (ctx.venue).
+local function elite_spots(ctx)
+    seed(ctx.seed+7717)
+    local length=ctx.length
+    local count=math.clamp(math.floor(length/420),6,18)
+    local placed={}
+    local floating=ctx.biome=="cell"
+    local function try(d,side,kind)
+        local n=at(d)
+        if n.flight or at(d-50).flight or at(d+50).flight then return false end
+        local f=vector.normalize(V(n.f.x,0,n.f.z));local r=vector.normalize(V(n.r.x,0,n.r.z))
+        local o=r*side
+        local yaw=math.atan2(o.x,o.z)
+        local face=math.atan2(-o.x,-o.z)
+        local tower=kind==2
+        local L=tower and 0 or R(14,22)
+        local rows=kind==0 and integer(2,3) or (kind==1 and integer(4,5) or 0)
+        local radius=tower and R(7,9.5) or 0
+        local e=n.w+(tower and radius+R(6,12) or R(5,12))
+        local depth=tower and radius*2 or 2+rows
+        local base=n.p.y+(tower and R(4,14) or R(-1,5))
+        local floor=base-1.5
+        local mid=n.p+o*(e+depth*.5)
+        -- Nothing else of the track may pass by: the closest road everywhere
+        -- on the spot's footprint is this stretch, and it stays off the deck.
+        for _,x in {-1,depth*.33,depth*.67,depth+1} do for _,a in {-.55,-.28,0,.28,.55} do
+            local q=n.p+o*(e+x)+f*(a*math.max(L,depth))
+            local nn=nearest(q)
+            if vector.magnitude(nn.p-n.p)>140 then return false end
+            local h=V(q.x-nn.p.x,0,q.z-nn.p.z)
+            if vector.magnitude(h)<nn.w+4 then return false end
+            -- Road width changes along the stretch (tubes are wider).
+            for dd=-160,160,20 do
+                local m=at(d+dd);local hm=V(q.x-m.p.x,0,q.z-m.p.z)
+                if vector.magnitude(hm)<m.w+4 then return false end
+            end
+        end end
+        for _,p in placed do if vector.magnitude(p-mid)<260 then return false end end
+        local g=floating and -math.huge or math.min(ground(mid.x,mid.z),ground((n.p+o*e).x,(n.p+o*e).z))
+        if g>base-2 then return false end -- in a cutting or a hill: no view
+        if ctx.water and g<ctx.water and ctx.biome~="ocean" and ctx.biome~="forest" then g=ctx.water end
+        local hover=floating or floor-g>260
+        local neon="neon"..integer(0,5)
+        local top=base+3.5+math.max(rows,2)*.55
+        local roofy=top+(tower and 5 or 4.5)
+        local up=roofy+3
+        local low=hover and floor-6 or g
+        venue(V(mid.x,(low+up)*.5,mid.z),V(math.max(L,depth)*.5+4,(up-low)*.5+2,math.max(L,depth)*.5+4))
+        table.insert(placed,mid)
+        local function at_o(x,y) local c=n.p+o*(e+x);return V(c.x,y,c.z) end
+        if tower then
+            -- A slim column with a round balcony: people on two rings on
+            -- the road side, a floating canopy disc on three thin poles.
+            local c=V(mid.x,base,mid.z)
+            if not hover then
+                put("octagon","shell",V(c.x,(g-2+floor)*.5,c.z),V(3.2,floor-g+2,3.2))
+                put("box",neon,V(c.x,(g+floor)*.5,c.z)-o*1.65,V(.25,floor-g,.25),V(0,yaw,0))
+            end
+            put("octagon","deck",V(c.x,floor+.5,c.z),V(radius*2,3,radius*2))
+            put("octagon","shell",V(c.x,floor-.6,c.z),V(radius*2+1,.8,radius*2+1))
+            put("octagon",neon,V(c.x,floor+2.05,c.z),V(radius*2+.4,.15,radius*2+.4))
+            put("octagon","deck",V(c.x,floor+2.6,c.z),V(radius*1.1,1.2,radius*1.1))
+            local toward=math.atan2(-o.x,-o.z)
+            for ring=0,1 do
+                local rr=ring==0 and radius-.9 or radius*.55-.5
+                local y=floor+2+ring*1.2
+                local seats=math.floor(rr*math.pi/.75)
+                for s=0,seats-1 do
+                    local a=toward+(s+.5)/seats*math.pi-math.pi*.5
+                    if random()>.92 then continue end
+                    local p=V(c.x+math.sin(a)*rr,y,c.z+math.cos(a)*rr)
+                    local to=n.p-p
+                    spectator(p,math.atan2(to.x,to.z)+R(-.25,.25),R(1.55,1.95))
+                end
+            end
+            for k=0,2 do
+                local a=toward+math.pi+(k-1)*1.2
+                local p=V(c.x+math.sin(a)*(radius-.4),0,c.z+math.cos(a)*(radius-.4))
+                line("metal",V(p.x,floor+2,p.z),V(p.x,roofy,p.z),.25)
+            end
+            put("octagon","shell",V(c.x,roofy,c.z),V(radius*2+2,.5,radius*2+2))
+            put("octagon",neon,V(c.x,roofy-.35,c.z),V(radius*2+2.2,.15,radius*2+2.2))
+            if hover then put("sphere",neon,V(c.x,floor-3,c.z),V(radius,2,radius)) end
+            lamp(V(c.x,roofy-1.5,c.z),V(.85,.9,1),5000,45)
+            return true
+        end
+        -- Loge (closed box) or terrace (open, under a sail roof).
+        put("box","shell",at_o(1,(floor+base+1)*.5),V(L,base+1-floor,2),V(0,yaw,0))
+        put("box","glass",at_o(1,base+2.25),V(L,2.5,2),V(0,yaw,0))
+        put("box",neon,at_o(.05,base+3.55),V(L,.12,.12),V(0,yaw,0))
+        for k=0,rows-1 do
+            local y=base+3.5+k*.55
+            put("box","deck",at_o(2+k+.5,(floor+y)*.5),V(L,y-floor,1),V(0,yaw,0))
+            put("box",k==rows-1 and neon or "shell",at_o(2+k+.03,y+.02),V(L,.06,.06),V(0,yaw,0))
+            local seats=math.floor(L/.7)
+            for s=0,seats-1 do
+                if random()>.9 then continue end
+                local along=(s+.5)/seats-.5
+                spectator(at_o(2+k+.5+R(-.12,.12),y)+f*(along*L+R(-.1,.1)),face+R(-.3,.3),R(1.55,1.95))
+            end
+        end
+        local back=2+rows
+        put("box","shell",at_o(depth*.5,floor-.3),V(L,.6,depth+.4),V(0,yaw,0))
+        if kind==0 then
+            -- The loge: back and side walls, a flat roof with a lit edge.
+            put("box","shell",at_o(back+.3,(floor+roofy)*.5),V(L,roofy-floor,.6),V(0,yaw,0))
+            for _,s in {-.5,.5} do put("box","shell",at_o(depth*.5,(floor+roofy)*.5)+f*(s*L),V(.5,roofy-floor,depth+.6),V(0,yaw,0)) end
+            put("box","shell",at_o(depth*.5-.4,roofy),V(L+.6,.6,depth+1.4),V(0,yaw,0))
+            put("box",neon,at_o(-.35,roofy),V(L+.7,.2,.2),V(0,yaw,0))
+            if random()<.5 then put("poster"..integer(0,9),"poster",at_o(back+.7,roofy+4.2),V(L*.9,L*.4,1),V(0,yaw+math.pi,0)) end
+        else
+            -- The terrace: a tilted sail roof on two raked masts.
+            put("box","shell",at_o(back+.3,(floor+top+1.5)*.5),V(L,top+1.5-floor,.5),V(0,yaw,0))
+            put("box","shell",at_o(back*.5,roofy+back*.09),V(L+1,.35,back+3),V(.2,yaw,0))
+            put("box",neon,at_o(-1.1,roofy+back*.09+(back*.5+1.4)*.2),V(L+1,.15,.15),V(0,yaw,0))
+            for _,s in {-.42,.42} do line("metal",at_o(back+.3,floor)+f*(s*L),at_o(back*.4,roofy+back*.2)+f*(s*L),.35) end
+        end
+        if hover then
+            put("box",neon,at_o(depth*.5,floor-.75),V(L*.8,.15,depth*.7),V(0,yaw,0))
+        else
+            for _,s in {-.35,.35} do
+                local c=at_o(depth*.5,floor)+f*(s*L)
+                line("shell",V(c.x,g-2,c.z),c,1)
+            end
+        end
+        lamp(at_o(depth*.5,roofy-1.5),V(.85,.9,1),4000,40)
+        return true
+    end
+    for i=0,count-1 do
+        local d0=(i+R(.15,.85))/count*length
+        local side=random()<.5 and -1 or 1
+        local kind=integer(0,2)
+        for attempt=0,5 do
+            local d=d0+attempt*70
+            -- Keep clear of the start/finish venue.
+            local m=d%length
+            if m<760 or m>length-480 then continue end
+            if try(d,attempt%2==0 and side or -side,kind) then break end
+        end
+    end
+end
 return {build=function(ctx)
     -- The venue is high graphics only (ctx.venue), like Growing Guns' stadium.
     if ctx.venue and (ctx.biome=="city" or ctx.biome=="forest" or ctx.biome=="desert") then start_venue(ctx) end
+    if ctx.venue then elite_spots(ctx) end
     if ctx.biome=="city" then city(ctx)
     elseif ctx.biome=="forest" then forest(ctx)
     elseif ctx.biome=="cell" then cell(ctx)

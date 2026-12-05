@@ -6,6 +6,25 @@ valid equal-content performance comparison. Source provenance remains pinned
 in `port-status.json`; original assets and their attribution are retained.
 There is no Godot runtime or Godot build/export step.
 
+## Elite viewing spots and pre-fire lock marks (5 December 2026)
+
+Every stage (all five biomes) gets 6 to 18 small seeded viewing spots at
+seemingly random places beside the road (`elite_spots` in
+`rules/stages.luau`): closed loges with a lit roof edge, open terraces under a
+sail roof, and slim towers with a round balcony, full of Warp Humans facing
+the track. They stand on columns, or hover with a glowing underside where the
+ground is far below and in the cell. Placement draws from the track seed
+(`seed+7717`), so a seed always gets the same spots; a spot is only placed
+where no other stretch of track passes, outside the start venue and away from
+jumps and flight sections, and scenery keeps out of it (`venue`). Same
+graphics level as the start venue (`venue_on`): phones, Android, the minimum
+renderer and medium/low graphics race without them.
+
+The HUD marks the cruise missile's target (the leader it goes for,
+`Race::missile_target`) and the sentry gun's (`Race::sentry_pick`, then the
+live `sentry_target`) before the shot, with the railgun's green lock brackets
+and arrow.
+
 ## Grandstands, finish portal and clouds (4 December 2026)
 
 The city, forest and desert stages build a start/finish venue first
