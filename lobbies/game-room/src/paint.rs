@@ -55,6 +55,13 @@ pub fn fill_uv(size: [u32; 2], r: [f32; 4]) -> [f32; 4] {
     if ia > ra { let uw = ra / ia; [(1.0 - uw) / 2.0, 0.0, uw, 1.0] } else { let vh = ia / ra; [0.0, (1.0 - vh) / 2.0, 1.0, vh] }
 }
 
+/// Where a `size` picture sits whole inside `r` (contain, centred).
+pub fn fit_rect(size: [u32; 2], r: [f32; 4]) -> [f32; 4] {
+    let ia = size[0] as f32 / size[1].max(1) as f32;
+    let ra = r[2] / r[3].max(1.0);
+    if ia > ra { let h = r[2] / ia; [r[0], r[1] + (r[3] - h) / 2.0, r[2], h] } else { let w = r[3] * ia; [r[0] + (r[2] - w) / 2.0, r[1], w, r[3]] }
+}
+
 /// Everything the painted screens show.
 #[derive(Clone, Debug, Default)]
 pub struct Show {
@@ -394,9 +401,10 @@ pub fn tv(c: &mut Canvas, show: &Show) {
     c.rect([0.0, 0.0, w, h], Color::hex("07060d"));
     let Some((game, banner)) = &show.tv else { return idle_tv(c, show) };
     // A screenshot of the game (its current state once played), never
-    // the cover: a tall poster cropped wide looks wrong on a TV.
+    // the cover: a tall poster cropped wide looks wrong on a TV. Whole,
+    // never cropped or zoomed (Joep, 2026-12-05): bars where it doesn't fit.
     match show.shots.get(&game.id) {
-        Some(shot) => { c.provide(shot.image, &shot.picture); c.image([0.0, 0.0, w, h], shot.image, fill_uv(shot.size, [0.0, 0.0, w, h]), Color::WHITE); }
+        Some(shot) => { c.provide(shot.image, &shot.picture); c.image(fit_rect(shot.size, [0.0, 0.0, w, h]), shot.image, [0.0, 0.0, 1.0, 1.0], Color::WHITE); }
         None => title_card(c, game, [0.0, 0.0, w, h], 64.0),
     }
     c.over();
@@ -914,5 +922,14 @@ mod key_cap_tests {
         assert_eq!(key_cap_on(1, "b"), Some("V"));
         assert_eq!(key_cap_on(2, "BACK"), Some("Backspace"));
         assert_eq!(key_cap_on(2, "LB"), None, "the halves have no bumpers");
+    }
+}
+
+#[cfg(test)]
+mod fit_tests {
+    #[test]
+    fn a_screenshot_fits_the_tv_whole() {
+        assert_eq!(super::fit_rect([1920, 1080], [0.0, 0.0, 1280.0, 720.0]), [0.0, 0.0, 1280.0, 720.0]);
+        assert_eq!(super::fit_rect([1000, 1000], [0.0, 0.0, 1280.0, 720.0]), [280.0, 0.0, 720.0, 720.0]);
     }
 }
