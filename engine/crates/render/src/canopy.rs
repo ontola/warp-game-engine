@@ -34,6 +34,12 @@ pub const CANOPY_SUPPORT_GUARD_CELLS: f32 = 5.0;
 pub const CANOPY_FADE_CELLS: f32 = 8.0;
 const COUNT: u64 = 128 * 48 * 128;
 const MAX_CROWN_CELLS: u64 = 32_768;
+/// Crowns filled row by row (`canopy_fill.wgsl` `large`): their instance
+/// list follows the mass levels in the density buffer.
+const MAX_LARGE_CROWNS: usize = 65_535;
+const LARGE_WORDS: u64 = 4 + MAX_LARGE_CROWNS as u64;
+/// Pitches of the two resident fine levels; the coarse one is chosen per frame.
+const FINE_PITCHES: [f32; 2] = [1.5, 6.0];
 // Sideways supports 8 km stages: native corridor crowns are additional to
 // the 200k distant-forest budget. This limit does not size the fixed atlas.
 const MAX_FOLIAGE: usize = 1_048_575;
@@ -61,6 +67,8 @@ struct FillUniform {
     dims: [u32; 4],
     mass: [f32; 4],
     state: [u32; 4],
+    /// Fixed-point scale per level (`level_scales`).
+    scales: [f32; 4],
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -101,8 +109,10 @@ pub struct CanopyClipmap {
     atomic: wgpu::Buffer,
     uniform: wgpu::Buffer,
     bind: wgpu::BindGroup,
+    indirect: wgpu::Buffer,
     bind_layout: wgpu::BindGroupLayout,
     fill: wgpu::ComputePipeline,
+    fill_large: wgpu::ComputePipeline,
     filter: wgpu::ComputePipeline,
     cache: Mutex<Cache>,
     // Original enclosing radius and integrated source-envelope mass.
@@ -111,9 +121,13 @@ pub struct CanopyClipmap {
     /// Crowns in initial_crowns and their summed mass, kept so a streamed
     /// edit is checked against the budget without walking every instance.
     crown_count: usize,
-    crown_mass: f64,
+    crown_mass: MassBounds,
     foliage_y: [f32; 2],
-    mass_scale: f32,
+    mass_scales: [f32; 3],
+    /// Crowns whose bounding sphere could make them large under rigid motion
+    /// (an envelope's half extents never exceed the sphere radius). Zero
+    /// skips the `large` pass; past MAX_LARGE_CROWNS no crown may turn large.
+    large_bound: usize,
     source_crowns: Arc<SourceCrowns>,
     source_buffer: wgpu::Buffer,
     compact_support: bool,
@@ -129,12 +143,13 @@ struct ViewResources {
     atomic: wgpu::Buffer,
     uniform: wgpu::Buffer,
     bind: wgpu::BindGroup,
+    indirect: wgpu::Buffer,
 }
 
 fn view_resources(gpu: &Gpu, layout: &wgpu::BindGroupLayout, source_buffer: &wgpu::Buffer, compact_support: bool) -> ViewResources {
     let atomic = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("canopy clipmap mass/support"), size: COUNT * 3 * 4 * if compact_support { 3 } else { 1 },
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false,
+        label: Some("canopy clipmap mass/support"), size: (COUNT * 3 * if compact_support { 3 } else { 1 } + LARGE_WORDS) * 4,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false,
     });
     let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("canopy clipmap extinction"),
@@ -165,7 +180,12 @@ fn view_resources(gpu: &Gpu, layout: &wgpu::BindGroupLayout, source_buffer: &wgp
             wgpu::BindGroupEntry { binding: 3, resource: source_buffer.as_entire_binding() },
         ],
     });
-    ViewResources { texture, view, scratch, atomic, uniform, bind }
+    // A dispatch cannot read its arguments from a buffer it binds as storage.
+    let indirect = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("canopy giant crown dispatch"), size: 16,
+        usage: wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false,
+    });
+    ViewResources { texture, view, scratch, atomic, uniform, bind, indirect }
 }
 
 fn legacy_crown(instance: &GpuInstance) -> (Vec3, Vec3) {
@@ -245,6 +265,45 @@ fn crown_mass(r: Vec3) -> f64 {
 fn footprint_bound(r: Vec3, pitch: f32) -> u64 {
     [r.x, r.y, r.z].into_iter().map(|v| ((2.0 * v / pitch).ceil() as u64) + 2).product()
 }
+/// Whether the fill can write a crown, and whether it needs the row-by-row
+/// `large` pass. One thread fills a crown of up to MAX_CROWN_CELLS cells per
+/// level. A larger one (SpaceRacer's 80-650 m trees) is filled one row per
+/// thread without normalization, which is exact only when the pitch is at
+/// most an eighth of its smallest radius; the coarse level (24 m or more)
+/// still fits one thread. Compact support has no row path.
+fn crown_supported(r: Vec3, compact: bool) -> Option<bool> {
+    if footprint_bound(r, FINE_PITCHES[0]) <= MAX_CROWN_CELLS { return Some(false); }
+    let rows = !compact && footprint_bound(r, 24.0) <= MAX_CROWN_CELLS
+        && FINE_PITCHES.iter().all(|&p| footprint_bound(r, p) <= MAX_CROWN_CELLS || r.min_element() >= 8.0 * p);
+    rows.then_some(true)
+}
+/// Largest power-of-two fixed-point scale (at most 65536) that keeps a sum
+/// of `bound` mass, rounded once per crown, under half of u32.
+fn fixed_scale(bound: f64, count: usize) -> Option<f32> {
+    let budget = (u32::MAX as f64 * 0.5 - count as f64) / bound.max(1.0);
+    let scale = 2.0f64.powf(budget.log2().floor()).min(65_536.0) as f32;
+    (scale.is_finite() && scale > 0.0).then_some(scale)
+}
+/// Mass bounds per level: a fine cell holds at most its own volume of one
+/// crown (twice it, for the clumping factor and rounding), so giant crowns
+/// do not coarsen the fixed point of the fine levels. The coarse pitch moves
+/// with the layout, so its bound is the whole scene's mass.
+#[derive(Clone, Copy, Default)]
+struct MassBounds { fine: [f64; 2], total: f64 }
+impl MassBounds {
+    fn crown(m: f64) -> Self {
+        Self { fine: FINE_PITCHES.map(|p| m.min(2.0 * f64::from(p).powi(3))), total: m }
+    }
+    fn add(&mut self, o: Self, sign: f64) {
+        for k in 0..2 { self.fine[k] += sign * o.fine[k]; }
+        self.total += sign * o.total;
+    }
+    fn scales(&self, count: usize) -> Option<[f32; 3]> {
+        // A float sum kept across edits; the 1e-9 margin covers its rounding.
+        let m = |v: f64| (v * (1.0 + 1e-9)).max(0.0);
+        Some([fixed_scale(m(self.fine[0]), count)?, fixed_scale(m(self.fine[1]), count)?, fixed_scale(m(self.total), count)?])
+    }
+}
 
 fn choose_layout(receivers: &[Vec3], foliage_y: [f32; 2], previous_pitch: f32) -> Layout {
     let mut lo = Vec3::splat(f32::INFINITY);
@@ -281,8 +340,8 @@ fn choose_layout(receivers: &[Vec3], foliage_y: [f32; 2], previous_pitch: f32) -
 /// A checked streamed proxy edit: per edited instance its new crown and
 /// height span, and the scene's crown count, mass and mass scale after it.
 pub(crate) struct ProxyBudget {
-    edits: Vec<(usize, Option<[f64;2]>, Option<[f32;2]>)>, scale: f32,
-    count: usize, mass: f64,
+    edits: Vec<(usize, Option<[f64;2]>, Option<[f32;2]>)>, scales: [f32; 3],
+    count: usize, mass: MassBounds,
 }
 
 impl CanopyClipmap {
@@ -295,7 +354,8 @@ impl CanopyClipmap {
         let mut initial_crowns = vec![None; scene.instances.len()];
         let mut initial_heights = vec![None; scene.instances.len()];
         let mut foliage_y = [f32::INFINITY, f32::NEG_INFINITY];
-        let mut total_mass = 0.0;
+        let mut bounds = MassBounds::default();
+        let (mut large_count, mut large_bound) = (0usize, 0usize);
         let mut count = 0usize;
         for (index, instance) in scene.instances.iter().enumerate() {
             if instance.flags & FOLIAGE == 0 { continue; }
@@ -304,9 +364,12 @@ impl CanopyClipmap {
                 || centre.abs().max_element() > 1_000_000.0 {
                 return Err(format!("canopy instance {index} has invalid or unsupported world bounds"));
             }
-            if footprint_bound(radii, 1.5) > MAX_CROWN_CELLS {
-                return Err(format!("canopy instance {index} exceeds {MAX_CROWN_CELLS} finest-cell work limit"));
+            match crown_supported(radii, compact_support) {
+                None => return Err(format!("canopy instance {index} exceeds {MAX_CROWN_CELLS} finest-cell work limit")),
+                Some(true) => large_count += 1,
+                Some(false) => {}
             }
+            if footprint_bound(Vec3::splat(instance.sphere[3]), FINE_PITCHES[0]) > MAX_CROWN_CELLS { large_bound += 1; }
             initial_crowns[index] = Some([f64::from(instance.sphere[3]), crown_mass(radii)]);
             foliage_y[0] = foliage_y[0].min(centre.y - radii.y);
             foliage_y[1] = foliage_y[1].max(centre.y + radii.y);
@@ -317,19 +380,16 @@ impl CanopyClipmap {
             }
             let (c,r)=if compact_support {source_crowns.crown(index,instance)}else{(centre,radii)};
             initial_heights[index]=Some([(centre.y-radii.y).min(c.y-r.y),(centre.y+radii.y).max(c.y+r.y)]);
-            total_mass += crown_mass(radii);
+            bounds.add(MassBounds::crown(crown_mass(radii)), 1.0);
             count += 1;
         }
         if count > MAX_FOLIAGE { return Err(format!("canopy has {count} crowns; maximum is {MAX_FOLIAGE}")); }
+        if large_count > MAX_LARGE_CROWNS { return Err(format!("canopy has {large_count} giant crowns; maximum is {MAX_LARGE_CROWNS}")); }
         if count == 0 { foliage_y = [0.0, 0.0]; }
-        // Every cell receives at most the scene's total crown mass. Leave a
-        // factor-two margin for float/rounding error and one integer per tree.
+        // A cell receives at most its level's mass bound. Leave a factor-two
+        // margin for float/rounding error and one integer per tree.
         // Integrated mass quantization remains useful even in huge far cells.
-        let budget = (u32::MAX as f64 * 0.5 - count as f64) / total_mass.max(1.0);
-        let mass_scale = 2.0f64.powf(budget.log2().floor()).min(65_536.0) as f32;
-        if !mass_scale.is_finite() || mass_scale <= 0.0 {
-            return Err("canopy fixed-point mass scale is not representable".into());
-        }
+        let mass_scales = bounds.scales(count).ok_or("canopy fixed-point mass scale is not representable")?;
         let layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("canopy clipmap fill"), entries: &[
                 wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::COMPUTE,
@@ -345,23 +405,24 @@ impl CanopyClipmap {
         let pipeline_layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("canopy clipmap"), bind_group_layouts: &[Some(scene_layout), Some(&layout)], immediate_size: 0,
         });
-        let pipeline = |label, source| {
+        let pipeline = |label, source: std::borrow::Cow<'static, str>, entry| {
             let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source) });
             gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(label), layout: Some(&pipeline_layout), module: &module, entry_point: Some("main"),
+                label: Some(label), layout: Some(&pipeline_layout), module: &module, entry_point: Some(entry),
                 compilation_options: Default::default(), cache: gpu.pipeline_cache(),
             })
         };
-        let fill = pipeline("canopy mass fill", include_str!("shaders/canopy_fill.wgsl").into());
-        let filter = pipeline("canopy mass to density", include_str!("shaders/canopy_filter.wgsl").into());
+        let fill = pipeline("canopy mass fill", include_str!("shaders/canopy_fill.wgsl").into(), "main");
+        let fill_large = pipeline("canopy giant crown fill", include_str!("shaders/canopy_fill.wgsl").into(), "large");
+        let filter = pipeline("canopy mass to density", include_str!("shaders/canopy_filter.wgsl").into(), "main");
         let source_buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("shared source crown bounds"), contents: bytemuck::cast_slice(&source_crowns.packed()), usage: wgpu::BufferUsages::STORAGE,
         });
         let resources = view_resources(gpu, &layout, &source_buffer, compact_support);
         Ok(Self { texture: resources.texture, view: resources.view, scratch: resources.scratch, atomic: resources.atomic,
-            uniform: resources.uniform, bind: resources.bind, bind_layout: layout,
-            fill, filter, cache: Mutex::new(Cache::default()),
-            initial_crowns: Arc::new(initial_crowns), initial_heights: Arc::new(initial_heights), crown_count: count, crown_mass: total_mass, foliage_y, mass_scale, source_crowns, source_buffer,
+            uniform: resources.uniform, bind: resources.bind, indirect: resources.indirect, bind_layout: layout,
+            fill, fill_large, filter, cache: Mutex::new(Cache::default()),
+            initial_crowns: Arc::new(initial_crowns), initial_heights: Arc::new(initial_heights), crown_count: count, crown_mass: bounds, foliage_y, mass_scales, large_bound, source_crowns, source_buffer,
             compact_support, source_bounds })
     }
 
@@ -372,10 +433,10 @@ impl CanopyClipmap {
     pub fn fork_view(&self, gpu: &Gpu) -> Self {
         let resources = view_resources(gpu, &self.bind_layout, &self.source_buffer, self.compact_support);
         Self { texture: resources.texture, view: resources.view, scratch: resources.scratch, atomic: resources.atomic,
-            uniform: resources.uniform, bind: resources.bind, bind_layout: self.bind_layout.clone(),
-            fill: self.fill.clone(), filter: self.filter.clone(), cache: Mutex::new(Cache::default()),
+            uniform: resources.uniform, bind: resources.bind, indirect: resources.indirect, bind_layout: self.bind_layout.clone(),
+            fill: self.fill.clone(), fill_large: self.fill_large.clone(), filter: self.filter.clone(), cache: Mutex::new(Cache::default()),
             initial_crowns: Arc::clone(&self.initial_crowns), initial_heights: Arc::clone(&self.initial_heights), crown_count: self.crown_count, crown_mass: self.crown_mass,
-            foliage_y: self.foliage_y, mass_scale: self.mass_scale,
+            foliage_y: self.foliage_y, mass_scales: self.mass_scales, large_bound: self.large_bound,
             source_crowns: Arc::clone(&self.source_crowns), source_buffer: self.source_buffer.clone(),
             compact_support: self.compact_support, source_bounds: self.source_bounds }
     }
@@ -401,14 +462,14 @@ impl CanopyClipmap {
             if instance.cluster_count!=0 || self.source_crowns.ids.get(i).copied().unwrap_or(0)!=0 {return Err("canopy relocation only supports geometry-free proxies".into());}
             if last.is_some_and(|l|i<=l) {ordered=false;}
             last=Some(i);
-            if let Some(old)=self.initial_crowns[i] {count-=1;mass-=old[1];}
+            if let Some(old)=self.initial_crowns[i] {count-=1;mass.add(MassBounds::crown(old[1]),-1.0);}
             if instance.flags & FOLIAGE == 0 {out.push((i,None,None));continue;}
             let (c,r)=legacy_crown(instance);
             if !c.is_finite() || !r.is_finite() || r.min_element()<=0.0 || c.abs().max_element()>1_000_000.0 ||
                 !instance.scale.is_finite() || instance.scale<=0.0 || footprint_bound(r,1.5)>MAX_CROWN_CELLS {
                 return Err("streamed canopy exceeds finite world/work bounds".into());
             }
-            let m=crown_mass(r);count+=1;mass+=m;
+            let m=crown_mass(r);count+=1;mass.add(MassBounds::crown(m),1.0);
             out.push((i,Some([instance.sphere[3] as f64,m]),Some([c.y-r.y,c.y+r.y])));
         }
         if !ordered {
@@ -416,11 +477,8 @@ impl CanopyClipmap {
             if ids.windows(2).any(|w|w[0]==w[1]) {return Err("canopy proxy edit repeats an instance".into());}
         }
         if count<0 || count as usize>MAX_FOLIAGE {return Err("streamed canopy exceeds crown budget".into());}
-        // A float sum kept across edits; the 1e-9 margin covers its rounding.
-        let budget=(u32::MAX as f64*0.5-count as f64)/(mass*(1.0+1e-9)).max(1.0);
-        let scale=2.0f64.powf(budget.log2().floor()).min(65_536.0) as f32;
-        if !scale.is_finite() || scale<=0.0 {return Err("streamed canopy mass budget is not representable".into());}
-        Ok(ProxyBudget {edits:out,scale,count:count as usize,mass:mass.max(0.0)})
+        let scales=mass.scales(count as usize).ok_or("streamed canopy mass budget is not representable")?;
+        Ok(ProxyBudget {edits:out,scales,count:count as usize,mass})
     }
     /// Applies a checked edit to every view at once. The views share one crown
     /// table, so it is edited in place once instead of copied per view (each
@@ -440,7 +498,7 @@ impl CanopyClipmap {
         for view in views.iter_mut() {
             view.initial_crowns=Arc::clone(&crowns);view.initial_heights=Arc::clone(&heights);
             view.crown_count=budget.count;view.crown_mass=budget.mass;
-            view.foliage_y=y;view.mass_scale=budget.scale;
+            view.foliage_y=y;view.mass_scales=budget.scales;
             *view.cache.lock().unwrap()=Cache::default();
         }
     }
@@ -473,7 +531,7 @@ impl CanopyClipmap {
                 || centre.abs().max_element() > 1_000_000.0
                 || instance.rows.iter().flatten().any(|v| !v.is_finite())
                 || !instance.scale.is_finite() || instance.scale <= 0.0
-                || footprint_bound(radii, 1.5) > MAX_CROWN_CELLS
+                || crown_supported(radii, self.compact_support).is_none_or(|large| large && self.large_bound > MAX_LARGE_CROWNS)
                 || centre.y - radii.y < self.foliage_y[0] - radius_tolerance
                 || centre.y + radii.y > self.foliage_y[1] + radius_tolerance {
                 return Err(format!("foliage instance {index} left its validated world/height envelope; rebuild renderer"));
@@ -509,28 +567,41 @@ impl CanopyClipmap {
             }
         }
         if dirty != 0 {
-            let fill_uniform = FillUniform { origins: layout.origins, dims: [128, 48, 128, 0],
-                mass: [self.mass_scale, 1.0 / self.mass_scale, CROWN_EXTINCTION, clumping_on() as u32 as f32], state: [dirty, instance_count, self.source_crowns.ids.len() as u32,
-                    self.source_bounds as u32 | ((self.compact_support as u32)<<1)] };
+            let large_word = COUNT * 3 * if self.compact_support { 3 } else { 1 };
+            let [s0, s1, s2] = self.mass_scales;
+            let fill_uniform = FillUniform { origins: layout.origins, dims: [128, 48, 128, large_word as u32],
+                mass: [s2, 1.0 / s2, CROWN_EXTINCTION, clumping_on() as u32 as f32], state: [dirty, instance_count, self.source_crowns.ids.len() as u32,
+                    self.source_bounds as u32 | ((self.compact_support as u32)<<1)], scales: [s0, s1, s2, 0.0] };
             gpu.queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&fill_uniform));
+            // Indirect arguments for `large`: one thread per resident (y, z)
+            // row in groups of 64, one group row per listed crown.
+            gpu.queue.write_buffer(&self.atomic, large_word * 4, bytemuck::cast_slice(&[48u32 * 128 / 64, 0, 1, 0]));
             for level in 0..3 {
                 let bytes = COUNT * 4 * if self.compact_support { 3 } else { 1 };
                 if dirty & (1 << level) != 0 { encoder.clear_buffer(&self.atomic, level as u64 * bytes, Some(bytes)); }
             }
-            for (index, pipeline) in [&self.fill, &self.filter].into_iter().enumerate() {
+            for (index, pipeline) in [&self.fill, &self.fill_large, &self.filter].into_iter().enumerate() {
+                if index == 1 {
+                    if self.large_bound == 0 { continue; }
+                    encoder.copy_buffer_to_buffer(&self.atomic, large_word * 4, &self.indirect, 0, 16);
+                }
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some(if index == 0 { "canopy clipmap fill" } else { "canopy clipmap filter" }),
-                    timestamp_writes: timestamps[index].map(|(query_set, i)| wgpu::ComputePassTimestampWrites {
+                    label: Some(["canopy clipmap fill", "canopy giant crown fill", "canopy clipmap filter"][index]),
+                    timestamp_writes: [timestamps[0], None, timestamps[1]][index].map(|(query_set, i)| wgpu::ComputePassTimestampWrites {
                         query_set, beginning_of_pass_write_index: Some(i), end_of_pass_write_index: Some(i + 1),
                     }),
                 });
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, scene_bind, &[]);
                 pass.set_bind_group(1, &self.bind, &[]);
-                if index == 0 {
-                    let groups = instance_count.div_ceil(64).max(1);
-                    pass.dispatch_workgroups(groups.min(65535), groups.div_ceil(65535), 1);
-                } else { pass.dispatch_workgroups(16, 36, 16); }
+                match index {
+                    0 => {
+                        let groups = instance_count.div_ceil(64).max(1);
+                        pass.dispatch_workgroups(groups.min(65535), groups.div_ceil(65535), 1);
+                    }
+                    1 => pass.dispatch_workgroups_indirect(&self.indirect, 0),
+                    _ => pass.dispatch_workgroups(16, 36, 16),
+                }
             }
             cache.origins = Some(layout.origins);
             cache.revision = foliage_revision;
@@ -599,8 +670,29 @@ mod tests {
     }
 
     #[test]
+    fn giant_crowns_fill_by_rows_and_keep_fine_precision() {
+        // An ordinary spruce crown fits one thread.
+        assert_eq!(crown_supported(Vec3::new(3.0, 6.0, 3.0), false), Some(false));
+        // SpaceRacer's 400 m tree: rows at 1.5 and 6 m, one thread at 24 m.
+        let giant = Vec3::new(60.0, 100.0, 60.0);
+        assert_eq!(crown_supported(giant, false), Some(true));
+        assert_eq!(crown_supported(giant, true), None, "compact support has no row path");
+        // Too thin for the unnormalized row path at 6 m.
+        assert_eq!(crown_supported(Vec3::new(300.0, 20.0, 300.0), false), None);
+        // A crown too large for one thread even at the coarse level.
+        assert_eq!(crown_supported(Vec3::splat(500.0), false), None);
+        // Giant crowns must not quantize the fine levels away.
+        let mut bounds = MassBounds::default();
+        for _ in 0..2000 { bounds.add(MassBounds::crown(crown_mass(giant)), 1.0); }
+        for _ in 0..100_000 { bounds.add(MassBounds::crown(crown_mass(Vec3::new(3.0, 6.0, 3.0))), 1.0); }
+        let scales = bounds.scales(102_000).unwrap();
+        assert!(scales[0] >= 1024.0 && scales[1] >= 16.0, "{scales:?}");
+        assert!(scales[2] * bounds.total as f32 <= u32::MAX as f32 * 0.5);
+    }
+
+    #[test]
     fn storage_and_uniform_contract_are_bounded() {
-        assert_eq!(std::mem::size_of::<FillUniform>(), 96);
+        assert_eq!(std::mem::size_of::<FillUniform>(), 112);
         assert_eq!(COUNT * 3 * (4 + 8), 27 * 1024 * 1024);
         assert_eq!(4 * COUNT * 3 * (4 + 8), 108 * 1024 * 1024);
         assert_eq!(std::mem::offset_of!(FillUniform, state), 80);

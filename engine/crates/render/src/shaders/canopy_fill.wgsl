@@ -6,6 +6,8 @@ struct Instance {
 };
 struct Parameters {
     origins:array<vec4<f32>,3>, dims:vec4<u32>, mass:vec4<f32>, state:vec4<u32>,
+    // Fixed-point mass per level (canopy.rs level_scales).
+    scales:vec4<f32>,
 };
 @group(0) @binding(4) var<storage,read> instances:array<Instance>;
 @group(1) @binding(0) var<uniform> params:Parameters;
@@ -13,6 +15,20 @@ struct Parameters {
 // Instance IDs followed by shared 8-word local leaf bounds. ID zero keeps
 // compatibility for foliage without a supported source leaf material.
 @group(1) @binding(3) var<storage,read> source_crowns:array<u32>;
+// Crowns too large for one thread at some level live past the mass levels
+// in `density`, from word params.dims.w: indirect dispatch arguments (x,
+// y = crown count, z), a pad word, then their instance indices. Sharing the
+// buffer keeps this shader within WebGPU's eight storage buffers per stage.
+const MAX_LARGE_CROWNS:u32=65535u;
+
+// canopy.rs MAX_CROWN_CELLS and footprint_bound: past this many cells at a
+// level a crown is filled row by row (`large`), where canopy.rs guarantees
+// the pitch is at most an eighth of its smallest radius.
+const MAX_CROWN_CELLS:f32=32768.0;
+fn footprint_cells(radii:vec3<f32>,pitch:f32)->f32 {
+    let n=ceil(2.0*radii/pitch)+vec3<f32>(2.0);
+    return n.x*n.y*n.z;
+}
 
 // Bounded quadrature over cell/crown overlap. At coarse pitches a crown's
 // centre can lie anywhere inside a cell: sampling only its centre loses it.
@@ -69,11 +85,9 @@ fn ordered_float(v:f32)->u32 {
     return select(bits^0x80000000u,~bits,(bits&0x80000000u)!=0u);
 }
 
-@compute @workgroup_size(64)
-fn main(@builtin(global_invocation_id) gid:vec3<u32>) {
-    let index=gid.x+gid.y*65535u*64u;
-    if index>=params.state.y || index>=arrayLength(&instances) {return;}
-    let inst=instances[index];if (inst.flags&1u)==0u {return;}
+struct Crown { centre:vec3<f32>, radii:vec3<f32>, support:vec2<f32>, mass:f32 };
+fn crown(index:u32)->Crown {
+    let inst=instances[index];
     let r=inst.sphere.w;
     var centre=inst.sphere.xyz+vec3<f32>(0.0,r*0.25,0.0);
     var radii=vec3<f32>(r*0.38,r*0.62,r*0.38);
@@ -97,6 +111,18 @@ fn main(@builtin(global_invocation_id) gid:vec3<u32>) {
     if compact && (centre.y+radii.y<=support.x || centre.y-radii.y>=support.y) {
         centre.y=source_centre.y;radii.y=source_radii.y;
     }
+    return Crown(centre,radii,support,mass);
+}
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid:vec3<u32>) {
+    let index=gid.x+gid.y*65535u*64u;
+    if index>=params.state.y || index>=arrayLength(&instances) {return;}
+    if (instances[index].flags&1u)==0u {return;}
+    let c=crown(index);
+    let centre=c.centre;let radii=c.radii;let support=c.support;let mass=c.mass;
+    let compact=(params.state.w&2u)!=0u;
+    var large=false;
     let dims=vec3<i32>(params.dims.xyz);
     let level_count=params.dims.x*params.dims.y*params.dims.z;
     for(var level=0u;level<3u;level++) {
@@ -104,6 +130,7 @@ fn main(@builtin(global_invocation_id) gid:vec3<u32>) {
         let pitch=params.origins[level].w;
         let origin=params.origins[level].xyz;
         if any(centre+radii<origin) || any(centre-radii>origin+vec3<f32>(dims)*pitch) {continue;}
+        if footprint_cells(radii,pitch)>MAX_CROWN_CELLS {large=true;continue;}
         // Absolute grid indices, so normalization is identical across every
         // snapped resident window. Normalize before clipping resident cells.
         let lo=vec3<i32>(floor((centre-radii)/pitch));
@@ -119,7 +146,7 @@ fn main(@builtin(global_invocation_id) gid:vec3<u32>) {
         let write_lo=max(lo,resident);let write_hi=min(hi,resident+dims-vec3<i32>(1));
         for(var z=write_lo.z;z<=write_hi.z;z++) {for(var y=write_lo.y;y<=write_hi.y;y++) {for(var x=write_lo.x;x<=write_hi.x;x++) {
             let cell=vec3<i32>(x,y,z);
-            let value=u32(round(cell_mass(cell,pitch,centre,radii,fine,support,compact)*factor*params.mass.x));
+            let value=u32(round(cell_mass(cell,pitch,centre,radii,fine,support,compact)*factor*params.scales[level]));
             if value==0u {continue;}
             let q=vec3<u32>(cell-resident);
             let offset=level*level_count*select(1u,3u,compact)+(q.z*params.dims.y+q.y)*params.dims.x+q.x;
@@ -129,5 +156,41 @@ fn main(@builtin(global_invocation_id) gid:vec3<u32>) {
                 atomicMax(&density[offset+2u*level_count],ordered_float(support.y));
             }
         }}}
+    }
+    if large {
+        let k=atomicAdd(&density[params.dims.w+1u],1u);
+        if k<MAX_LARGE_CROWNS {atomicStore(&density[params.dims.w+4u+k],index);}
+    }
+}
+
+// One thread per resident (z, y) row of one large crown: the crown is smooth
+// at this pitch, so its cells' midpoint masses sum to its analytic mass and
+// need no normalization pass over its (up to millions of) cells.
+@compute @workgroup_size(64)
+fn large(@builtin(global_invocation_id) gid:vec3<u32>) {
+    if gid.x>=params.dims.y*params.dims.z {return;}
+    let index=atomicLoad(&density[params.dims.w+4u+gid.y]);
+    let c=crown(index);
+    let dims=vec3<i32>(params.dims.xyz);
+    let level_count=params.dims.x*params.dims.y*params.dims.z;
+    for(var level=0u;level<3u;level++) {
+        if (params.state.x&(1u<<level))==0u {continue;}
+        let pitch=params.origins[level].w;
+        let origin=params.origins[level].xyz;
+        if any(c.centre+c.radii<origin) || any(c.centre-c.radii>origin+vec3<f32>(dims)*pitch) {continue;}
+        if footprint_cells(c.radii,pitch)<=MAX_CROWN_CELLS {continue;}
+        let lo=vec3<i32>(floor((c.centre-c.radii)/pitch));
+        let hi=vec3<i32>(floor((c.centre+c.radii)/pitch));
+        let resident=vec3<i32>(round(origin/pitch));
+        let y=resident.y+i32(gid.x%params.dims.y);let z=resident.z+i32(gid.x/params.dims.y);
+        if y<lo.y || y>hi.y || z<lo.z || z>hi.z {continue;}
+        let factor=clump_share(c.radii,pitch)*params.scales[level];
+        for(var x=max(lo.x,resident.x);x<=min(hi.x,resident.x+dims.x-1);x++) {
+            let cell=vec3<i32>(x,y,z);
+            let value=u32(round(cell_mass(cell,pitch,c.centre,c.radii,true,c.support,false)*factor));
+            if value==0u {continue;}
+            let q=vec3<u32>(cell-resident);
+            atomicAdd(&density[level*level_count+(q.z*params.dims.y+q.y)*params.dims.x+q.x],value);
+        }
     }
 }

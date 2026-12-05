@@ -15,6 +15,9 @@ TONES = {
     "sun leaf": (.154, .252, .072), "sage": (.185, .290, .148),
     "flower": (.60, .39, .57),
 }
+# Tones drawn from a texture: tone -> (image name, PNG bytes). Their TONES
+# colour multiplies it. Such a surface is a cutout seen from both sides.
+TEXTURES = {}
 
 
 def add(a, b):
@@ -40,12 +43,15 @@ def unit(a):
 class Geometry:
     def __init__(self):
         self.groups = {}
+        self.uvs = {}
 
-    def patch(self, tone, points, normals, triangles):
+    def patch(self, tone, points, normals, triangles, uvs=None):
         p, n, ix = self.groups.setdefault(tone, ([], [], []))
         start = len(p)
         p.extend(points)
         n.extend(normals)
+        if uvs is not None:
+            self.uvs.setdefault(tone, []).extend(uvs)
         ix.extend(start + i for triangle in triangles for i in triangle)
 
 
@@ -197,6 +203,8 @@ class Model:
                     pos = [tuple(round(v*256)/256 for v in p) for p in pts]
                     normal = [tuple(round(v,6) for v in unit(tuple(round(c*16)/16 for c in n))) for n in norms]
                     attr = {"POSITION":accessor(pos,"3f",5126,"VEC3",True), "NORMAL":accessor(normal,"3f",5126,"VEC3")}
+                    if tone in geometry.uvs:
+                        attr["TEXCOORD_0"] = accessor([tuple(round(v,5) for v in uv) for uv in geometry.uvs[tone]],"2f",5126,"VEC2")
                     idx = accessor([(i,) for i in ix],"H",5123,"SCALAR")
                     attributes[key] = attr,idx
                 attr,idx = attributes[key]
@@ -205,10 +213,24 @@ class Model:
         mats = [{"name":t,"doubleSided":t in ("sun leaf","deep leaf","sage","flower"),
                  "pbrMetallicRoughness":{"baseColorFactor":[*TONES[t],1],"roughnessFactor":.91,"metallicFactor":0}}
                 for t in tones]
+        images = []
+        for t, material in zip(tones, mats):
+            if t not in TEXTURES:
+                continue
+            image, png = TEXTURES[t]
+            if image not in [i["name"] for i in images]:
+                blob.extend(bytes(-len(blob)%4))
+                views.append({"buffer":0,"byteOffset":len(blob),"byteLength":len(png)})
+                blob.extend(png)
+                images.append({"name":image,"mimeType":"image/png","bufferView":len(views)-1})
+            material["pbrMetallicRoughness"]["baseColorTexture"] = {"index":[i["name"] for i in images].index(image)}
+            material.update(doubleSided=True, alphaMode="MASK", alphaCutoff=.5, extras={"warpThinFoliage":True})
         doc = {"asset":{"version":"2.0","generator":"Warp bake_plants.py"},"scene":0,
                "scenes":[{"nodes":[len(self.nodes)]}],
                "nodes":[*self.nodes,{"children":list(range(len(self.nodes))),"scale":size}],"meshes":meshes,
                "bufferViews":views,"accessors":accessors,"materials":mats,"buffers":[{"byteLength":len(blob)}]}
+        if images:
+            doc.update(images=images, textures=[{"source":i} for i in range(len(images))])
         if vegetation:
             doc["asset"]["generator"] = "Warp Vegetation / bake_woodland_tree"
             doc["asset"]["extras"] = {"warpVegetation": vegetation}

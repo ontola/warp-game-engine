@@ -69,6 +69,7 @@ pub struct Crowd {
     seats: Vec<GpuSeat>,
     seats_dirty: bool,
     human_identities: Option<Vec<crate::humans::Instance>>,
+    ambient_lux: Option<f32>,
     positions: Vec<Vec3>,
     alive: Vec<u32>,
     dirty: Option<(usize, usize)>,
@@ -97,7 +98,7 @@ impl Crowd {
             i.flags |= NO_SHADOW;
         }
         scene.crowd = Some(CrowdSpec { first: first as u32, capacity: capacity as u32 });
-        Crowd { first, capacity, count: 0, seats: Vec::new(), seats_dirty: true, human_identities: None, positions: Vec::new(), alive: vec![0; capacity], dirty: Some((0, capacity)),
+        Crowd { first, capacity, count: 0, seats: Vec::new(), seats_dirty: true, human_identities: None, ambient_lux: None, positions: Vec::new(), alive: vec![0; capacity], dirty: Some((0, capacity)),
             excitement: 0.0, panic: 0.0, arm_pivot: 0.0, ring: Vec2::ZERO, stimuli: Vec::new(), receipts: VecDeque::new(), hits:Vec::new(), reset_reactions:true }
     }
 
@@ -131,6 +132,16 @@ impl Crowd {
     }
 
     pub fn uses_humans(&self) -> bool { self.human_identities.is_some() }
+
+    /// The ambient the Warp Humans receive, in sky lux (the hemisphere
+    /// `Lighting::sky_lux` otherwise gives them: half of it on a vertical
+    /// surface, three quarters facing up). For a scene whose surroundings are
+    /// lit by an irradiance volume rather than the sky, so the people match
+    /// the stands they stand in. `None` returns to `Lighting::sky_lux`.
+    pub fn set_ambient_lux(&mut self, lux: Option<f32>) {
+        self.ambient_lux = lux.filter(|l| l.is_finite() && *l >= 0.0);
+        self.seats_dirty = true;
+    }
 
     pub fn len(&self) -> usize { self.count }
     pub fn is_empty(&self) -> bool { self.count == 0 }
@@ -252,7 +263,7 @@ impl Crowd {
     pub fn flush(&mut self, gpu: &Gpu, renderer: &crate::Renderer, time: f32) -> Result<(), String> {
         self.collect_hits()?;
         if self.seats_dirty {
-            renderer.set_crowd_humans(gpu, self.human_identities.as_deref(), self.first as u32)?;
+            renderer.set_crowd_humans(gpu, self.human_identities.as_deref(), self.first as u32, self.ambient_lux)?;
         }
         let alive = self.dirty.take().map(|(a, b)| (a, &self.alive[a..b]));
         let seats = std::mem::take(&mut self.seats_dirty).then_some(bytemuck::cast_slice::<_, u8>(&self.seats));

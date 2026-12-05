@@ -4903,9 +4903,10 @@ impl Renderer {
         if let Some(screens) = &self.live_screens { screens.lock().unwrap().cutaway.shot = shot; }
     }
 
-    pub(crate) fn set_crowd_humans(&self, gpu: &Gpu, actors: Option<&[crate::humans::Instance]>, first: u32) -> Result<(), String> {
+    pub(crate) fn set_crowd_humans(&self, gpu: &Gpu, actors: Option<&[crate::humans::Instance]>, first: u32, ambient_lux: Option<f32>) -> Result<(), String> {
         *self.humans.lock().unwrap() = actors.filter(|a| !a.is_empty()).map(|a|
-            crate::humans::ReviewRenderer::for_match(gpu, a, &self.instance_buffer, first)).transpose()?;
+            crate::humans::ReviewRenderer::for_match(gpu, a, &self.instance_buffer, first)
+                .map(|mut r| { r.ambient_lux = ambient_lux; r })).transpose()?;
         Ok(())
     }
 

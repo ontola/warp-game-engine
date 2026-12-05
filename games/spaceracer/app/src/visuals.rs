@@ -452,6 +452,22 @@ impl Visuals {
                 Default::default(),
             )?;
             sky.apply_scene(&mut scene, &mut lighting);
+            // Warp's volumetric clouds and aerial perspective, as in the
+            // engine's outdoor games (terrain_fly, Luau games). The deck sits
+            // well above the forest's 650 m crowns; the desert keeps a
+            // thinner, higher fair-weather layer. Not on the minimum renderer.
+            if !minimum() {
+                let forest = race.biome == "forest";
+                lighting.sky_volume = Some(render::sky_volume::SkyVolume {
+                    clouds: Some(render::sky_volume::Clouds {
+                        coverage: if forest { 0.5 } else { 0.3 },
+                        base_m: if forest { 1400. } else { 2200. },
+                        thickness_m: if forest { 1400. } else { 1000. },
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                });
+            }
         }
         if race.biome == "cell" {
             scene.sky = Some(primitives::gradient_sky(
@@ -709,6 +725,8 @@ impl Visuals {
         let time = (race.tick.saturating_sub(1) as f32 + alpha) / 120.;
         self.presentation_dt = self.last_presentation.map_or(0., |t| (time - t).max(0.));
         self.last_presentation = Some(time);
+        // The grandstands roar once someone has crossed the line.
+        self.stage.excitement = if race.pilots.iter().any(|p| p.finished) { 1. } else { 0.55 };
         self.stage.update(
             &mut self.scene,
             &mut self.slots,

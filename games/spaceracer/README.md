@@ -6,6 +6,31 @@ valid equal-content performance comparison. Source provenance remains pinned
 in `port-status.json`; original assets and their attribution are retained.
 There is no Godot runtime or Godot build/export step.
 
+## Grandstands, finish portal and clouds (4 December 2026)
+
+The city, forest and desert stages build a start/finish venue first
+(`start_venue` in `rules/stages.luau`): grandstands along both sides of the
+straight from 450 m before the line until the track takes off, with up to
+24,000 seeded Warp Humans (the engine's `render::crowd`, as in Growing Guns'
+stadium) who cheer harder once someone finishes. The stands hang beside the
+raised forest road on columns, under cantilevered white roofs with neon edges;
+light masts stand behind them, a portal ring with a chequered banner spans the
+line, and thin light rings follow over the straight. Scenery keeps out of the
+venue (`venue` volumes). The people take the stage's authored ambient
+(`Crowd::set_ambient_lux`), so the night city crowd is lit like its stands.
+The venue is high graphics only, like Growing Guns' stadium (`venue_on`):
+`WARP_GRAPHICS=medium|low`, the minimum renderer, phones, Android and the
+browser (unless `?graphics=high`) race without stands and crowd.
+
+Forest and desert use Warp's volumetric clouds and aerial perspective
+(`Lighting::sky_volume`). The forest's trees are card trees
+(`tools/bake_trees.py`, `render/examples/woodland/cards.rs`): spruce, birch,
+pine and broadleaf grown by Warp Vegetation, their own needles and leaves
+drawn onto alpha-tested cards, scaled to SpaceRacer's 80-650 m trees.
+`SPACERACER_GROWN_TREES=1` grows them on the GPU forest instead; its budgets
+are tuned for 10-15 m trees and fall back to coarse voxel balls at this
+scale. The canopy fills such giant crowns row by row (`canopy_fill.wgsl` `large`).
+
 ## VR on Quest (5 November 2026, not yet tried on a headset)
 
 `src/xr.rs` runs the same race in VR from the cockpit: the play space rides a
