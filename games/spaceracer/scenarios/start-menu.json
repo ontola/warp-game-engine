@@ -1,0 +1,8 @@
+{
+  "size": [1920, 1080],
+  "note": "The start menu with the controls panel, then the race HUD (SPACERACER_UI_FONT=path.ttf to try another UI face).",
+  "steps": [
+    {"ticks": 90, "capture": "start-menu.png"},
+    {"cmd": "play", "ticks": 420, "capture": "race-hud.png"}
+  ]
+}

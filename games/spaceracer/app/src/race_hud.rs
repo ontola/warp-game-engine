@@ -10,7 +10,19 @@ use std::f32::consts::PI;
 /// the target brackets that frame the whole vehicle.
 const SHIP_HALF: Vec3 = Vec3::new(3.6, 2.4, 5.2);
 pub fn font() -> FontFace {
-    render::hud::register_font(include_bytes!("../../assets/fonts/OpenSans-SemiBold.ttf"))
+    render::hud::register_font(font_bytes())
+}
+/// The UI face. `SPACERACER_UI_FONT=path.ttf` swaps it on native builds, to
+/// compare candidate fonts in the real menus and HUD without rebuilding.
+fn font_bytes() -> &'static [u8] {
+    static BYTES: std::sync::OnceLock<&'static [u8]> = std::sync::OnceLock::new();
+    BYTES.get_or_init(|| {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(bytes) = std::env::var_os("SPACERACER_UI_FONT").and_then(|p| std::fs::read(p).ok()) {
+            return Box::leak(bytes.into_boxed_slice());
+        }
+        include_bytes!("../../assets/fonts/OpenSans-SemiBold.ttf")
+    })
 }
 struct Visor<'a> {
     h: &'a mut HudDrawList,
