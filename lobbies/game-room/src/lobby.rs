@@ -246,8 +246,8 @@ impl Lobby {
                     // never a controller there.
                     let code = buttons & !before | u32::from(axes.first().is_some_and(|a| *a > 12000.0)) << 30 | u32::from(axes.get(1).is_some_and(|a| *a > 12000.0)) << 31;
                     self.key_pressed(code);
-                    if self.accepts_input() { self.key_hint(); }
-                } else if self.accepts_input() && fresh { self.mood.pad_activity = 2.0; self.mood.pad_hop = 0.0; }
+                    if self.accepts_input() { self.key_hint(); self.unjoined_heard(); }
+                } else if self.accepts_input() && fresh { self.mood.pad_activity = 2.0; self.mood.pad_hop = 0.0; self.unjoined_heard(); }
                 continue;
             };
             let stick = if axes.len() >= 2 { [(axes[0] / 32767.0) as f32, (axes[1] / 32767.0) as f32] } else { [0.0; 2] };

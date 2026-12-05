@@ -254,7 +254,7 @@ impl Lobby {
     /// A controller that hasn't joined pressed something (not A): the
     /// pads on the table jiggle, as for a host's unjoined controller.
     pub fn pad_heard(&mut self) {
-        if self.accepts_input() { self.mood.pad_activity = 2.0; self.mood.pad_hop = 0.0; }
+        if self.accepts_input() { self.mood.pad_activity = 2.0; self.mood.pad_hop = 0.0; self.unjoined_heard(); }
     }
 
     /// A key was typed: the keyboard on the table hops and a few keys dip,

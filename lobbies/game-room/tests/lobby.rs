@@ -305,6 +305,16 @@ fn the_catalog_shows_every_game_and_plays_the_middle_one() {
     assert!(lobby.prompts["shelf"].items.iter().any(|i| i.0 == "R3"), "the shelf offers the big catalog on R3");
     press(&mut lobby, BTN_RS);
     assert!(lobby.catalog_open(), "R3 at the shelf opens the catalog");
+    // A controller nobody plays with: the table can't be seen here, so the
+    // card says it was found, and hops with each press.
+    assert!(lobby.room_card().is_none());
+    lobby.controllers_changed(&[json!({"controller": "pad-a", "buttons": 0, "axes": [0, 0, 0, 0, 0, 0]}), json!({"controller": "pad-z", "buttons": BTN_B, "axes": [0, 0, 0, 0, 0, 0]})]);
+    let card = lobby.room_card().expect("a card for the unjoined controller");
+    assert_eq!((card.kicker.as_str(), card.title.as_str()), ("Controller found", "Press A to join"));
+    assert!(card.hops, "it hops with each press");
+    lobby.controllers_changed(&[json!({"controller": "pad-a", "buttons": 0, "axes": [0, 0, 0, 0, 0, 0]})]);
+    for _ in 0..150 { lobby.update(1.0 / 60.0); }
+    assert!(lobby.room_card().is_none(), "and goes once it is left alone");
     for _ in 0..4 { lobby.update(1.0 / 60.0); }
     assert!(lobby.catalog.covers.get("a").is_some_and(|c| c.is_some()), "the data URI cover decodes");
     assert!(lobby.catalog.covers.get("b").and_then(|c| c.as_ref()).is_none(), "no cover: a title card");

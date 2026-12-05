@@ -43,6 +43,9 @@ pub struct Card {
     pub line: String,
     /// The mouse can hide it (the keyboard nudge).
     pub hideable: bool,
+    /// The whole card hops when its nod plays, as a pad on the table does
+    /// (the catalog's "Controller found": that controller was moved).
+    pub hops: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -98,9 +101,34 @@ impl Lobby {
         if let Some((who, _)) = &self.card.keyboard { self.card.hidden_for = Some(who.clone()); }
     }
 
+    /// A controller that hasn't joined did something (not A): in the
+    /// catalog view, where the table can't be seen, the card says it was
+    /// found and hops with each move (Joep, 2026-12-05).
+    pub(crate) fn unjoined_heard(&mut self) {
+        if self.catalog_open() && self.room_card().is_some() { self.card.nod_at = self.time; }
+    }
+
+    /// The catalog view's card: a controller or the keyboard that hasn't
+    /// joined was just used (the table's pads would jiggle, but the table
+    /// can't be seen), so say how to join.
+    fn catalog_card(&self) -> Option<Card> {
+        let line = "Then pick a game together.".to_string();
+        if self.mood.pad_activity > 0.0 {
+            return Some(Card { kicker: "Controller found".into(), title: "Press A to join".into(), line, hideable: false, hops: true });
+        }
+        // The keyboard, while nobody plays on it (someone typing on it in
+        // the catalog is already in).
+        let second = matches!(&self.join_with, crate::live::JoinWith::Key(k) if *k == "JOIN2");
+        if self.key_activity > 0.0 && !second && self.card.keyboard.is_none() {
+            return Some(Card { kicker: "Keyboard found".into(), title: "Press Enter to join".into(), line, hideable: false, hops: true });
+        }
+        None
+    }
+
     /// What the card shows now, if anything.
     pub fn room_card(&self) -> Option<Card> {
-        if !self.accepts_input() || self.catalog_open() || self.visit_typing() { return None; }
+        if !self.accepts_input() || self.visit_typing() { return None; }
+        if self.catalog_open() { return self.catalog_card(); }
         let caps = self.caps();
         // A host in the program says whether a controller is there
         // (join_with); the daemon's controllers are on the table.
@@ -109,7 +137,7 @@ impl Lobby {
         if self.world.players.is_empty() || self.time < self.card.hint_until {
             if !self.world.players.is_empty() && self.card.hint == Hint::Tap {
                 return Some(Card { kicker: "Best with a controller".into(), title: if pads { "Press A to join".into() } else { "Grab a controller".into() },
-                    line: format!("The screen is the TV: connect a controller, or {phone}."), hideable: false });
+                    line: format!("The screen is the TV: connect a controller, or {phone}."), hideable: false, hops: false });
             }
             let line = match (pads, caps.no_keyboard) {
                 (true, true) => format!("Or {phone}."),
@@ -117,13 +145,13 @@ impl Lobby {
                 (false, true) => format!("Connect one to join. Or {phone}."),
                 (false, false) => format!("Connect one to join. Or press Enter to play on the keyboard, or {phone}."),
             };
-            return Some(Card { kicker: "Best with a controller".into(), title: if pads { "Press A to join".into() } else { "Grab a controller".into() }, line, hideable: false });
+            return Some(Card { kicker: "Best with a controller".into(), title: if pads { "Press A to join".into() } else { "Grab a controller".into() }, line, hideable: false, hops: false });
         }
         if let Some((who, split)) = &self.card.keyboard && self.card.hidden_for.as_ref() != Some(who) {
             let mut line = "Best with a controller: connect one and your player moves to it.".to_string();
             if !split { line += "\nTwo on one keyboard? Player 2 presses , (their A)"; }
             let kicker = if *split { format!("Keyboard · {who}") } else { format!("Keyboard & mouse · {who}") };
-            return Some(Card { kicker, title: if pads { "Press A to take over".into() } else { "Grab a controller".into() }, line, hideable: true });
+            return Some(Card { kicker, title: if pads { "Press A to take over".into() } else { "Grab a controller".into() }, line, hideable: true, hops: false });
         }
         None
     }
@@ -159,7 +187,15 @@ pub fn layout(card: &Card, size: [u32; 2], scale: f32) -> ([f32; 4], Option<[f32
 /// amber kicker, bold title, muted line). `hover`: the mouse is on Hide.
 pub fn draw(c: &mut Canvas, card: &Card, size: [u32; 2], scale: f32, hover: bool, nod: Option<f32>) {
     let s = scale * 1.5;
-    let (r, hide) = layout(card, size, scale);
+    let (mut r, mut hide) = layout(card, size, scale);
+    // A card that hops: up and back with a shake that dies out, as a pad on
+    // the table hops when its controller is moved.
+    if card.hops && let Some(t) = nod {
+        let dx = (t * std::f32::consts::TAU * 2.0).sin() * (1.0 - t) * 6.0 * s;
+        let dy = -(t * std::f32::consts::PI).sin() * 8.0 * s;
+        r = [r[0] + dx, r[1] + dy, r[2], r[3]];
+        hide = hide.map(|h| [h[0] + dx, h[1] + dy, h[2], h[3]]);
+    }
     let (kf, tf, lf) = (13.0 * s, 22.0 * s, 16.0 * s);
     let (bold, body) = (crate::fonts::faces().bold, crate::fonts::faces().regular);
     let (icon, gap, pl, pr) = (56.0 * s, 18.0 * s, 18.0 * s, 24.0 * s);
