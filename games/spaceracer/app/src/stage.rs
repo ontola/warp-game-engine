@@ -1150,6 +1150,8 @@ fn grown_forest(scene: &mut Scene, mut trees: Vec<render::foliage_runtime::RootP
 pub fn venue_on() -> bool {
     use app::graphics::{chosen, Level};
     let level = chosen();
+    // Diagnostic only (A/B timing): SPACERACER_VENUE=0 races without it.
+    if std::env::var("SPACERACER_VENUE").is_ok_and(|v| v == "0") { return false; }
     if super::visuals::minimum() || level.is_some_and(|l| l < Level::High) { return false; }
     level == Some(Level::High) || !(crate::phone() || cfg!(any(target_os = "android", target_arch = "wasm32")))
 }
@@ -1159,7 +1161,8 @@ pub fn venue_on() -> bool {
 /// build keep the empty stands.
 fn spectator_crowd(scene: &mut Scene, race: &Race, spots: &[(Vec3, f32, f32)], materials: &mut HashMap<String, u32>)
     -> Option<render::crowd::Crowd> {
-    if spots.is_empty() || !venue_on() {
+    // Diagnostic only (A/B timing): SPACERACER_CROWD=0 keeps the stands empty.
+    if spots.is_empty() || !venue_on() || std::env::var("SPACERACER_CROWD").is_ok_and(|v| v == "0") {
         return None;
     }
     let m = mat(scene, "deck", materials);
