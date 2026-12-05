@@ -242,8 +242,19 @@ fn show_code(origin: &str, code: &str) {
         if let Some(e) = doc.get_element_by_id("warp-join") { let _ = e.remove_attribute("hidden"); }
         if let Some(root) = doc.document_element() { let _ = root.set_attribute("data-qr", ""); }
     }
+    // The Android host draws its loading screen itself (game_room::loading).
     #[cfg(target_os = "android")]
-    let _ = origin;
+    {
+        let host = origin.split("://").nth(1).unwrap_or(origin).to_string();
+        let join = game_room::loading::Join { host, code: code.to_string(), qr_svg: qr_svg(&format!("{origin}/?r={code}")) };
+        JOIN.with(|j| *j.borrow_mut() = Some(join));
+    }
+}
+
+#[cfg(target_os = "android")]
+thread_local! {
+    /// The room's code for the loading screen, once registered.
+    pub(crate) static JOIN: std::cell::RefCell<Option<game_room::loading::Join>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Start the room's poll loop for `players` seats.

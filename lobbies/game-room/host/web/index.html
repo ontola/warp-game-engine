@@ -165,7 +165,7 @@ html[data-windowed][data-calm] #fullscreen{opacity:.35}
 #warp-progress.later #pad-hint,#warp-progress.direct-games #pad-hint{display:none}
 @media (max-width:700px),(max-height:700px){ #pad-hint{position:static;transform:none} }
 @media (max-height:560px) and (min-aspect-ratio:4/3){
-  #warp-progress:not(.later) #pad-hint{grid-area:hints;padding:10px 16px 10px 12px}
+  #warp-progress:not(.later) #pad-hint{grid-area:hints;padding:10px 16px 10px 12px;max-width:min(380px,44vw)}
   #pad-hint>svg{width:44px}
 }
 #warp-log{display:none;position:fixed;left:8px;bottom:8px;white-space:pre-wrap;max-width:90vw;max-height:40vh;overflow:hidden;pointer-events:none;font:12px monospace;color:#ddd;text-shadow:0 0 3px #000;z-index:3}
@@ -471,7 +471,6 @@ window.splitscreenEarlyPads = [];
 window.splitscreenEarlyKeyboard = 0;
 {
   const pill = document.getElementById('pad-hint'), text = document.getElementById('pad-hint-text'), title = pill.querySelector('strong');
-  const A = '<i class="pad-a">A</i>';
   const watch = () => {
     if (box.classList.contains('later') || box.hidden) return;
     const pads = [...(navigator.getGamepads?.() || [])].filter(p => p && p.connected);
@@ -480,8 +479,9 @@ window.splitscreenEarlyKeyboard = 0;
     pill.classList.toggle('found', pads.length > 0 && !ready);
     pill.classList.toggle('ready', ready > 0);
     // Glyph only once a controller is there (nothing to press A on before).
-    const [t, line] = ready ? [(ready === 1 ? '1 player' : ready + ' players') + ' ready', 'You join when the room opens.' + (window.splitscreenEarlyKeyboard === 1 ? ' Player 2 on this keyboard presses <kbd>,</kbd>.' : '')]
-      : pads.length ? ['Press ' + A + ' to join', 'Or press <kbd>Enter</kbd> to play on the keyboard, or scan the QR code with your phone.'] : ['Grab a controller', 'Connect one to join. Or press <kbd>Enter</kbd> to play on the keyboard, or scan the QR code with your phone.'];
+    // The same words as game_room::card::loading (tests/loading.rs).
+    const [t, line] = ready ? [ready === 1 ? '1 player ready' : ready + ' players ready', 'You join when the room opens.' + (window.splitscreenEarlyKeyboard === 1 ? ' Player 2 on this keyboard presses <kbd>,</kbd>.' : '')]
+      : pads.length ? ['Press <i class="pad-a">A</i> to join', 'Or press <kbd>Enter</kbd> to play on the keyboard, or scan the QR code with your phone.'] : ['Grab a controller', 'Connect one to join. Or press <kbd>Enter</kbd> to play on the keyboard, or scan the QR code with your phone.'];
     // The title carries A's glyph once a controller is there.
     if (title.innerHTML !== t) title.innerHTML = t;
     if (text.innerHTML !== line) text.innerHTML = line;

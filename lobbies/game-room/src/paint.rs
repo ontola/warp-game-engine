@@ -286,9 +286,10 @@ fn rounded(r: [f32; 4], radii: [f32; 4]) -> Vec<[f32; 2]> {
         let sx = if corner[0] > x { -1.0 } else { 1.0 };
         let sy = if corner[1] > y { -1.0 } else { 1.0 };
         let c = [corner[0] + sx * rad, corner[1] + sy * rad];
-        let steps = if rad > 0.0 { 8 } else { 0 };
+        // Always as many points per corner, so two outlines pair up (ring).
+        let steps = 8;
         for i in 0..=steps {
-            let a = start + 0.5 * PI * i as f32 / steps.max(1) as f32;
+            let a = start + 0.5 * PI * i as f32 / steps as f32;
             points.push([c[0] + a.cos() * rad, c[1] + a.sin() * rad]);
         }
     }
@@ -621,7 +622,20 @@ pub fn panel_solid(c: &mut Canvas, r: [f32; 4], scale: f32) { panel_with(c, r, s
 pub fn panel_with(c: &mut Canvas, r: [f32; 4], scale: f32, fill: Color, edge: Color) {
     let radius = (18.0 * scale).min(r[3] / 2.0);
     c.style_box([r[0], r[1] + 8.0 * scale, r[2], r[3]], [radius; 4], Color { r: 0.0, g: 0.0, b: 0.0, a: 0.3 * fill.a }, None);
-    c.style_box(r, [radius; 4], fill, Some(((1.0 * scale).max(1.0), edge)));
+    // As CSS draws a panel: the fill under the whole box, the edge over
+    // it (an edge under a see-through fill tinted the whole panel).
+    c.style_box(r, [radius; 4], fill, None);
+    ring(c, r, radius, (1.0 * scale).max(1.0), edge);
+}
+
+/// A rounded rectangle's edge, `width` inside `r`.
+pub fn ring(c: &mut Canvas, r: [f32; 4], radius: f32, width: f32, color: Color) {
+    let inner = [r[0] + width, r[1] + width, r[2] - 2.0 * width, r[3] - 2.0 * width];
+    let (outer, inner) = (rounded(r, [radius; 4]), rounded(inner, [(radius - width).max(0.0); 4]));
+    for i in 0..outer.len() {
+        let j = (i + 1) % outer.len();
+        c.polygon(&[outer[i], outer[j], inner[j], inner[i]], color);
+    }
 }
 
 /// A face button's colour (A green, B red, X blue, Y yellow), None for others.

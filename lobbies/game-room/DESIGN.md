@@ -159,8 +159,8 @@ banners, the loading card: all of them are a panel.
   box-shadow:0 12px 36px rgba(0,0,0,.45);backdrop-filter:blur(8px);padding:16px 24px}
 ```
 
-HUD: `c.style_box(r, [18.0 * scale; 4], PANEL, Some((1.0, LINE)))`, a
-helper `panel(c, r, scale)` in `paint.rs` so nobody draws their own.
+HUD: `paint::panel(c, r, scale)` (fill, then the 1 px edge over it as
+CSS does, `paint::ring`), so nobody draws their own.
 
 - An accent goes in the **kicker**, not in the frame: no coloured borders,
   no left accent bars (toasts, bench, error banner do that now).
@@ -199,8 +199,8 @@ What a player must do next. Top centre, one at a time.
   pad would on the table. Over a game, the host: HTML
   `#join-hint`/`#back-hint` in the browser (the game draws in a worker's
   canvas, which the page's thread cannot draw over) and the shell's
-  banner on Android. The loading page's `#pad-hint` stays HTML (it shows
-  before the engine runs).
+  banner on Android. On the loading screen the card is `card::loading`
+  (see "Loading screen").
 
 ### Toast
 
@@ -307,6 +307,24 @@ smaller (Joep, 2026-11-25: "the playlist looks consistent throughout").
   under the title, never a colour.
 - Too many rows: **+N more** in `muted`, one row's height.
 - Rows of the same size in all three; the panel is the standard panel.
+
+### Loading screen
+
+Until the room's first frame: the room's poster (blurred, 62 %) over the
+two glows, the bobbing icon and the wordmark, the progress bar with its
+step, the controller card ("Grab a controller", amber rim and "Press [A]
+to join" once a controller is there, green rim and "N players ready" after
+A) and "Join with your phone" with the room's QR code, address and code.
+A phone on its side (at most 560 CSS px high) gets two columns: brand and
+bar left, QR code and card right.
+
+One design, two implementations: the browser page's HTML
+(`host/web/index.html #warp-progress`, before the engine has loaded) and
+`src/loading.rs` for native hosts (Android), built from the room's own
+components (`card`, `paint::progress`, `paint::panel`). `tests/loading.rs`
+fails when the page lacks a part of `loading::PARTS` or says other words
+than `card::loading` and the join line, or when the Android shell draws
+its own. Preview: `game-room loading-shot`.
 
 ### Progress
 

@@ -4,6 +4,7 @@
 //!   game-room shot [--dump DIR] --out room.png [--size 1280x720]
 //!   game-room play [--players 1] [--bots 3] [--fullscreen]
 //!   game-room bake-light --out room-light.bin
+//!   game-room loading-shot --out loading.png [--size 2400x1080] [--css 2.75] [--pads N] [--ready N] [--code K7MQ2X] [--fraction 0.4] [--no-poster] [--nod 0.5]
 //!   game-room live-shot --out room.png [--ticks 180] [--bots 3] [--items] [--fx] [--mouse X,Y] [--mouse-menu] [--pending NAME] [--queue TITLE] [--keys] [--catalog] [--back-menu] [--keyboard] [--shelf] [--bug]
 //!
 //! For now the room comes from the Godot lobby's export (tools/
@@ -209,6 +210,28 @@ fn run() -> Result<(), String> {
             if flag("--host") { std::thread::sleep(std::time::Duration::from_millis(16)); }
             rgba = headless.frame(&mut lobby)?;
         }
+        return image::save_buffer(&out, &rgba, w, h, image::ColorType::Rgba8).map_err(|e| e.to_string());
+    }
+    if args.get(1).map(String::as_str) == Some("loading-shot") {
+        // The native hosts' loading screen (game_room::loading), headless:
+        // the Android host draws exactly this.
+        let out = arg("--out").ok_or("--out FILE required")?;
+        let (w, h) = arg("--size").and_then(|s| s.split_once('x').map(|(a, b)| (a.parse().unwrap_or(2400), b.parse().unwrap_or(1080)))).unwrap_or((2400u32, 1080u32));
+        let join = arg("--code").map(|code| {
+            let url = format!("https://splitscreen.club/?r={code}");
+            let qr_svg = qrcode::QrCode::new(url.as_bytes()).map(|q| q.render::<qrcode::render::svg::Color>().quiet_zone(true).min_dimensions(256, 256).build()).unwrap_or_default();
+            game_room::loading::Join { host: "splitscreen.club".into(), code, qr_svg }
+        });
+        let step = arg("--step").unwrap_or_else(|| "Building the Game Room".into());
+        let screen = game_room::loading::Screen { size: [w, h], css: numf("--css", 2.75), fraction: Some(numf("--fraction", 0.4)), step: &step,
+            pads: numf("--pads", 0.0) as usize, ready: numf("--ready", 0.0) as usize, keyboard: flag("--keyboard"), join: join.as_ref(),
+            poster: !flag("--no-poster"), nod: arg("--nod").and_then(|v| v.parse().ok()), time: 0.0 };
+        let gpu = Gpu::new()?;
+        let mut canvas = render::sprites::Canvas::new(&gpu, [w, h])?;
+        let mut list = render::hud::HudDrawList::new([w, h]);
+        game_room::loading::draw(&mut list, &screen);
+        canvas.draw(&gpu, &list)?;
+        let rgba = gpu.read_rgba8(canvas.texture());
         return image::save_buffer(&out, &rgba, w, h, image::ColorType::Rgba8).map_err(|e| e.to_string());
     }
     if args.get(1).map(String::as_str) == Some("bake-light") {

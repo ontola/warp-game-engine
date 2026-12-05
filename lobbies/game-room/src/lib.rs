@@ -14,6 +14,7 @@ pub mod hud;
 pub mod host;
 pub mod kit;
 pub mod live;
+pub mod loading;
 pub mod lobby;
 pub mod mouse;
 pub mod pads;

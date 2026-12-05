@@ -46,6 +46,38 @@ pub struct Card {
     /// The whole card hops when its nod plays, as a pad on the table does
     /// (the catalog's "Controller found": that controller was moved).
     pub hops: bool,
+    /// Its rim: plain, amber once a controller is there, green once
+    /// players are ready (the loading screen, index.html `.found`/`.ready`).
+    pub rim: Rim,
+}
+
+/// The card's rim (index.html `.pad-card`, `.found`, `.ready`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Rim { #[default] Plain, Found, Ready }
+
+/// The empty room's card: how to join (`pads`: a controller is there,
+/// `keyboard`: this host takes a keyboard player).
+fn join_card(pads: bool, keyboard: bool) -> Card {
+    let phone = "scan the QR code with your phone";
+    let line = match (pads, keyboard) {
+        (true, false) => format!("Or {phone}."),
+        (true, true) => format!("Or press Enter to play on the keyboard, or {phone}."),
+        (false, false) => format!("Connect one to join. Or {phone}."),
+        (false, true) => format!("Connect one to join. Or press Enter to play on the keyboard, or {phone}."),
+    };
+    Card { kicker: "Best with a controller".into(), title: if pads { "Press A to join".into() } else { "Grab a controller".into() }, line, hideable: false, hops: false, rim: Rim::Plain }
+}
+
+/// The loading screen's card (crate::loading, and index.html `#pad-hint`,
+/// which tests/loading.rs holds to these words): the empty room's card,
+/// amber once `pads` are connected, and once `ready` players pressed A (or
+/// Enter), how many are in: they join as the room opens.
+pub fn loading(pads: usize, ready: usize, keyboard: bool) -> Card {
+    if ready > 0 {
+        let title = if ready == 1 { "1 player ready".to_string() } else { format!("{ready} players ready") };
+        return Card { kicker: "Best with a controller".into(), title, line: "You join when the room opens.".into(), hideable: false, hops: false, rim: Rim::Ready };
+    }
+    Card { rim: if pads > 0 { Rim::Found } else { Rim::Plain }, ..join_card(pads > 0, keyboard) }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -114,13 +146,13 @@ impl Lobby {
     fn catalog_card(&self) -> Option<Card> {
         let line = "Then pick a game together.".to_string();
         if self.mood.pad_activity > 0.0 {
-            return Some(Card { kicker: "Controller found".into(), title: "Press A to join".into(), line, hideable: false, hops: true });
+            return Some(Card { kicker: "Controller found".into(), title: "Press A to join".into(), line, hideable: false, hops: true, rim: Rim::Plain });
         }
         // The keyboard, while nobody plays on it (someone typing on it in
         // the catalog is already in).
         let second = matches!(&self.join_with, crate::live::JoinWith::Key(k) if *k == "JOIN2");
         if self.key_activity > 0.0 && !second && self.card.keyboard.is_none() {
-            return Some(Card { kicker: "Keyboard found".into(), title: "Press Enter to join".into(), line, hideable: false, hops: true });
+            return Some(Card { kicker: "Keyboard found".into(), title: "Press Enter to join".into(), line, hideable: false, hops: true, rim: Rim::Plain });
         }
         None
     }
@@ -133,33 +165,42 @@ impl Lobby {
         // A host in the program says whether a controller is there
         // (join_with); the daemon's controllers are on the table.
         let pads = if self.embedded.is_some() { self.join_with == crate::live::JoinWith::Pad } else { self.table.count() > 0 };
-        let phone = "scan the QR code with your phone";
         if self.world.players.is_empty() || self.time < self.card.hint_until {
+            let card = join_card(pads, !caps.no_keyboard);
             if !self.world.players.is_empty() && self.card.hint == Hint::Tap {
-                return Some(Card { kicker: "Best with a controller".into(), title: if pads { "Press A to join".into() } else { "Grab a controller".into() },
-                    line: format!("The screen is the TV: connect a controller, or {phone}."), hideable: false, hops: false });
+                return Some(Card { line: "The screen is the TV: connect a controller, or scan the QR code with your phone.".into(), ..card });
             }
-            let line = match (pads, caps.no_keyboard) {
-                (true, true) => format!("Or {phone}."),
-                (true, false) => format!("Or press Enter to play on the keyboard, or {phone}."),
-                (false, true) => format!("Connect one to join. Or {phone}."),
-                (false, false) => format!("Connect one to join. Or press Enter to play on the keyboard, or {phone}."),
-            };
-            return Some(Card { kicker: "Best with a controller".into(), title: if pads { "Press A to join".into() } else { "Grab a controller".into() }, line, hideable: false, hops: false });
+            return Some(card);
         }
         if let Some((who, split)) = &self.card.keyboard && self.card.hidden_for.as_ref() != Some(who) {
             let mut line = "Best with a controller: connect one and your player moves to it.".to_string();
             if !split { line += "\nTwo on one keyboard? Player 2 presses , (their A)"; }
             let kicker = if *split { format!("Keyboard · {who}") } else { format!("Keyboard & mouse · {who}") };
-            return Some(Card { kicker, title: if pads { "Press A to take over".into() } else { "Grab a controller".into() }, line, hideable: true, hops: false });
+            return Some(Card { kicker, title: if pads { "Press A to take over".into() } else { "Grab a controller".into() }, line, hideable: true, hops: false, rim: Rim::Plain });
         }
         None
     }
 }
 
 /// Where the card is on a `size` screen at `scale` (1 at 1080 lines), and
-/// its Hide button (a hideable card).
+/// its Hide button (a hideable card): top centre, the hint zone.
 pub fn layout(card: &Card, size: [u32; 2], scale: f32) -> ([f32; 4], Option<[f32; 4]>) {
+    let [w, h] = measure(card, scale, MAX_LINE, size[0] as f32 - 48.0 * scale);
+    let r = [(size[0] as f32 - w) / 2.0, 28.0 * scale, w, h];
+    (r, hide_button(card, r, scale))
+}
+
+/// The card's Hide button in `r` (a hideable card).
+fn hide_button(card: &Card, r: [f32; 4], scale: f32) -> Option<[f32; 4]> {
+    let s = scale * 1.5;
+    let (lf, pr) = (16.0 * s, 24.0 * s);
+    let hide_w = render::hud::measure("Hide", crate::fonts::faces().bold, lf)[0] + 36.0 * s;
+    card.hideable.then(|| [r[0] + r[2] - pr - hide_w + 12.0 * s, r[1] + (r[3] - lf * 2.0) / 2.0, hide_w - 12.0 * s, lf * 2.0])
+}
+
+/// The card's width and height at `scale`, its muted line wrapped at
+/// `max_line` points (at 720 lines), no wider than `max_w` pixels.
+pub fn measure(card: &Card, scale: f32, max_line: f32, max_w: f32) -> [f32; 2] {
     let s = scale * 1.5;
     let (kf, tf, lf) = (13.0 * s, 22.0 * s, 16.0 * s);
     let (bold, body) = (crate::fonts::faces().bold, crate::fonts::faces().regular);
@@ -170,24 +211,29 @@ pub fn layout(card: &Card, size: [u32; 2], scale: f32) -> ([f32; 4], Option<[f32
     };
     let kicker = card.kicker.to_uppercase();
     let kw = render::hud::measure(&kicker, bold, kf)[0] + kicker.len() as f32 * 0.04 * kf;
-    let lines = wrap(&card.line, lf, MAX_LINE * s);
+    let lines = wrap(&card.line, lf, max_line * s);
     let lw = lines.iter().map(|l| render::hud::measure(l, body, lf)[0]).fold(0.0, f32::max);
     let icon = 56.0 * s;
     let (gap, pl, pr, pv) = (18.0 * s, 18.0 * s, 24.0 * s, 16.0 * s);
     let hide_w = if card.hideable { render::hud::measure("Hide", bold, lf)[0] + 36.0 * s } else { 0.0 };
-    let w = (pl + icon + gap + kw.max(title_w).max(lw) + 4.0 + pr + hide_w).min(size[0] as f32 - 32.0 * s);
+    let w = (pl + icon + gap + kw.max(title_w).max(lw) + 4.0 + pr + hide_w).min(max_w);
     let text_h = kf * 1.25 + tf * 1.3 + lines.len() as f32 * lf * 1.35;
-    let h = text_h.max(icon * 0.7) + 2.0 * pv;
-    let r = [(size[0] as f32 - w) / 2.0, 28.0 * scale, w, h];
-    let hide = card.hideable.then(|| [r[0] + w - pr - hide_w + 12.0 * s, r[1] + (h - lf * 2.0) / 2.0, hide_w - 12.0 * s, lf * 2.0]);
-    (r, hide)
+    [w, text_h.max(icon * 0.7) + 2.0 * pv]
 }
 
-/// Draw `card` (DESIGN.md: the panel with a thin rim, the controller icon,
-/// amber kicker, bold title, muted line). `hover`: the mouse is on Hide.
+/// Draw `card` in the hint zone (DESIGN.md: the panel with a thin rim, the
+/// controller icon, amber kicker, bold title, muted line). `hover`: the
+/// mouse is on Hide.
 pub fn draw(c: &mut Canvas, card: &Card, size: [u32; 2], scale: f32, hover: bool, nod: Option<f32>) {
+    let (r, hide) = layout(card, size, scale);
+    paint(c, card, r, hide, scale, MAX_LINE, hover, nod);
+}
+
+/// Draw `card` over `r` (from [`measure`] with the same `scale` and
+/// `max_line`): the room's hint zone ([`draw`]) or the loading screen's column.
+#[allow(clippy::too_many_arguments)]
+pub fn paint(c: &mut Canvas, card: &Card, mut r: [f32; 4], mut hide: Option<[f32; 4]>, scale: f32, max_line: f32, hover: bool, nod: Option<f32>) {
     let s = scale * 1.5;
-    let (mut r, mut hide) = layout(card, size, scale);
     // A card that hops: up and back once, as a pad on the table hops when
     // its controller is moved.
     if card.hops && let Some(t) = nod {
@@ -200,11 +246,16 @@ pub fn draw(c: &mut Canvas, card: &Card, size: [u32; 2], scale: f32, hover: bool
     let (kf, tf, lf) = (13.0 * s, 22.0 * s, 16.0 * s);
     let (bold, body) = (crate::fonts::faces().bold, crate::fonts::faces().regular);
     let (icon, gap, pl, pr) = (56.0 * s, 18.0 * s, 18.0 * s, 24.0 * s);
-    crate::paint::panel(c, r, scale);
+    let edge = match card.rim {
+        Rim::Plain => crate::room::LINE,
+        Rim::Found => AMBER.with_alpha(0.6),
+        Rim::Ready => crate::room::GREEN.with_alpha(0.7),
+    };
+    crate::paint::panel_with(c, r, scale, crate::room::PANEL, edge);
     pad_icon(c, [r[0] + pl, r[1] + (r[3] - icon) / 2.0], icon);
     let tx = r[0] + pl + icon + gap;
     let tw = r[0] + r[2] - pr - tx - hide.map_or(0.0, |h| h[2] + 12.0 * s);
-    let lines = wrap(&card.line, lf, MAX_LINE * s);
+    let lines = wrap(&card.line, lf, max_line * s);
     let text_h = kf * 1.25 + tf * 1.3 + lines.len() as f32 * lf * 1.35;
     let mut y = r[1] + (r[3] - text_h) / 2.0;
     c.text(bold, [tx, y + kf], &card.kicker.to_uppercase(), TextAlign::Left, tw, kf, AMBER);

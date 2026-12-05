@@ -18,15 +18,10 @@ It is the browser host itself ([browser.md](browser.md),
   `resume`, `on_exit`, `on_devices`, `fetch`, `request`, `spawn`, `log`,
   `progress`, `stored`), so the host's code is shared line for line. The
   page's HTML hints (join with A, Back to the room, the empty room) are a
-  line over the picture there (`app::android::banner`). The page's
-  controller card (index.html `.pad-card`) is `app::android::notice`: on the
-  loading screen it says "Grab a controller", "Press A to join" once Android
-  lists a controller (InputDevice sources gamepad/joystick, checked once a
-  second) and how many players are ready after A (they join as the room
-  opens, `take_early_pad`, as `window.splitscreenEarlyPads`); the empty room
-  says the same. A phone has no keyboard to offer, so the other way in is a
-  phone and the QR code; a tap on the screen nods the card or says the
-  screen is the TV.
+  line over the picture there (`app::android::banner`). The empty room's
+  controller card is the lobby's own (`game_room::card`, on every host).
+- The loading screen is the browser page's, drawn by the shared
+  `game_room::loading` (see "Loading screen" below), not by the shell.
 - `warp::web` (Luau games from fetched folders), the vfs (files handed over
   first, then the filesystem) and the built-in Rust games' `web::load`
   (Spellstorm, Space Racer) compile for Android too.
@@ -42,7 +37,31 @@ frames; HTTPS (`request`, ureq with rustls) runs on helper threads.
 
 The surface follows the window: it goes when the app goes to the
 background (the GPU, the room and a paused game stay), and comes back with
-the window. Before the first frame a loading screen shows the step.
+the window. Before the first frame the loading screen shows.
+
+## Loading screen
+
+One loading screen for every host (lobbies/game-room/DESIGN.md "Loading
+screen"). The browser page draws it in HTML (index.html `#warp-progress`,
+it shows before the engine runs); the Android host draws the same screen
+with `game_room::loading` (lobbies/game-room/src/loading.rs): the room's
+poster and the brand's glows, the icon and wordmark, the progress bar and
+step, the controller card (`card::loading`: "Grab a controller", amber
+"Press A to join" once Android lists a controller, green "N players ready"
+after A; they join as the room opens, `take_early_pad`) and the room's QR
+code with its address and code once the cloud room is registered
+(`cloud.rs register_early`). Sizes are the page's CSS pixels times the
+density (`short_side_dp`), so a phone on its side gets the page's
+two-column short layout.
+
+The shell only hands state over: `app::android::loading_screen(painter)`
+gets a `LoadingScreen` (draw list, size, density, progress, pads, ready,
+the card's nod after a tap); game-room-host registers the painter in
+`page::main`. `lobbies/game-room/tests/loading.rs` keeps the two in step:
+the page must have every part in `loading::PARTS` and say the card's and the
+join line's words, and android.rs may not draw a loading screen of its own.
+Preview it headless with
+`cargo run -p game-room -- loading-shot --out loading.png --size 2400x1080 --css 2.75 --pads 1 --code K7MQ2X`.
 
 ## Input
 

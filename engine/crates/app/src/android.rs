@@ -62,13 +62,11 @@ thread_local! {
     static NOTICE: RefCell<Option<String>> = const { RefCell::new(None) };
     /// The passing banner's button glyph ([`banner_glyph`]), drawn before it.
     static GLYPH: RefCell<Option<String>> = const { RefCell::new(None) };
-    /// The staying notice's kicker ([`notice`]): it is the browser page's
-    /// `.pad-card` then (amber kicker, title, line, controller icon).
-    static KICKER: RefCell<Option<String>> = const { RefCell::new(None) };
-    /// The same for the passing banner (a tap's hint).
-    static PASSING_KICKER: RefCell<Option<String>> = const { RefCell::new(None) };
     /// A tap on the screen made the controller card nod (until when).
     static NOD: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// The host's loading screen ([`loading_screen`]) and when it came up.
+    static PAINTER: RefCell<Option<Box<dyn Fn(LoadingScreen)>>> = const { RefCell::new(None) };
+    static LOADING_SINCE: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 /// Game controllers Android lists now (InputDevice sources gamepad or
@@ -115,10 +113,10 @@ pub fn loading() -> (Option<f32>, String) { LOADING.with(|l| l.borrow().clone())
 /// and it comes back after). "Title\nsmaller line" shows two lines with a
 /// controller icon, as the browser page's notice. The page shows these as HTML.
 pub fn banner(text: &str, seconds: Option<f32>) {
-    if seconds.is_some() { GLYPH.with(|g| *g.borrow_mut() = None); PASSING_KICKER.with(|k| *k.borrow_mut() = None); }
+    if seconds.is_some() { GLYPH.with(|g| *g.borrow_mut() = None); }
     match seconds {
         Some(s) => BANNER.with(|b| *b.borrow_mut() = Some((text.to_string(), Some(Instant::now() + Duration::from_secs_f32(s))))),
-        None => { NOTICE.with(|n| *n.borrow_mut() = Some(text.to_string())); KICKER.with(|k| *k.borrow_mut() = None); }
+        None => NOTICE.with(|n| *n.borrow_mut() = Some(text.to_string())),
     }
 }
 
@@ -132,17 +130,34 @@ pub fn banner_glyph(key: &str, text: &str, seconds: f32) {
 /// Take the line [`banner`] shows away, when it is `text` (None: any).
 pub fn clear_banner(text: Option<&str>) {
     BANNER.with(|b| { let mut b = b.borrow_mut(); if text.is_none() || b.as_ref().is_some_and(|(t, _)| Some(t.as_str()) == text) { *b = None; } });
-    NOTICE.with(|b| { let mut b = b.borrow_mut(); if text.is_none() || b.as_deref() == text { *b = None; KICKER.with(|k| *k.borrow_mut() = None); } });
+    NOTICE.with(|b| { let mut b = b.borrow_mut(); if text.is_none() || b.as_deref() == text { *b = None; } });
 }
 
-/// A notice that stays (as [`banner`] without seconds) drawn as the
-/// browser page's controller card (index.html `.pad-card`): the amber
-/// `kicker` ("Best with a controller"), then `text`'s title and line.
-/// " A " in the title is A's green disc. [`clear_banner`] with `text`
-/// takes it away.
-pub fn notice(kicker: &str, text: &str) {
-    NOTICE.with(|n| *n.borrow_mut() = Some(text.to_string()));
-    KICKER.with(|k| *k.borrow_mut() = Some(kicker.to_string()));
+/// What the loading screen shows now, handed to the host's painter
+/// ([`loading_screen`]) to draw into `list`.
+pub struct LoadingScreen<'a> {
+    pub list: &'a mut HudDrawList,
+    /// The screen in pixels, and pixels per CSS pixel (the density).
+    pub size: [u32; 2],
+    pub css: f32,
+    /// The bar (None: done) and the step ([`progress`]).
+    pub fraction: Option<f32>,
+    pub step: &'a str,
+    /// Controllers connected, and pads that pressed A already ([`take_early_pad`]).
+    pub pads: usize,
+    pub ready: usize,
+    /// 0..1 through the controller card's nod after a tap, None: still.
+    pub nod: Option<f32>,
+    /// Seconds since the loading screen came up.
+    pub time: f32,
+}
+
+/// The host draws the loading screen (until its first frame) with `paint`:
+/// the Game Room's host hands game_room::loading, the same screen as the
+/// browser page's (lobbies/game-room/src/loading.rs). Without one the
+/// screen is the brand's dark blue.
+pub fn loading_screen(paint: impl Fn(LoadingScreen) + 'static) {
+    PAINTER.with(|p| *p.borrow_mut() = Some(Box::new(paint)));
 }
 
 /// Controllers connected now: the game controllers Android lists, or the
@@ -910,10 +925,6 @@ struct Gfx {
     renderer: Option<Renderer>,
     /// The loading screen's and banner's HUD.
     hud: HudRenderer,
-    /// The loading screen's icon is on the HUD.
-    hud_icon: bool,
-    /// The size the loading screen's background picture was made for.
-    hud_background: Option<[u32; 2]>,
     visible: bool,
 }
 
@@ -1013,7 +1024,7 @@ fn on_window(window: NativeWindow) -> Result<(), String> {
     gpu.device.set_device_lost_callback(|reason, message| log(&format!("GPU device lost ({reason:?}): {message}")));
     let out = Output::new(&gpu, config.format)?;
     let hud = HudRenderer::new(&gpu, config.format)?;
-    GFX.with(|g| *g.borrow_mut() = Some(Gfx { instance, gpu, out, surface: Some((surface, config, window)), renderer: None, hud, hud_icon: false, hud_background: None, visible: true }));
+    GFX.with(|g| *g.borrow_mut() = Some(Gfx { instance, gpu, out, surface: Some((surface, config, window)), renderer: None, hud, visible: true }));
     Ok(())
 }
 
@@ -1152,70 +1163,24 @@ fn finish() {
 
 const BRAND_BG: wgpu::Color = wgpu::Color { r: 0.0042, g: 0.0052, b: 0.013, a: 1.0 };
 
-fn text(d: &mut HudDrawList, id: u64, s: &str, x: f32, y: f32, size: f32, color: [u8; 4], width: f32, font: FontFace, clip: [f32; 4]) {
-    d.text.push(TextRun { id, text: s.into(), position: [x, y], bounds: clip, font_size: size, color, font, align: TextAlign::Center, width });
-}
-
-/// The loading screen as the browser page and the desktop room show it:
-/// the icon, the Bungee wordmark "Splitscreen.Club" in amber and violet,
-/// a rounded amber-to-violet bar and the step, on the brand's dark blue
-/// with its two soft glows.
+/// The loading screen, drawn by the host's painter ([`loading_screen`]).
 fn draw_loading() {
+    let ready = early_ready();
+    let pads = pads_connected();
     let _ = GFX.try_with(|g| {
         let Ok(mut g) = g.try_borrow_mut() else { return };
         let Some(gfx) = g.as_mut() else { return };
         follow_window(gfx);
         let Some((surface, config, _)) = gfx.surface.as_ref() else { return };
-        let size = [config.width as f32, config.height as f32];
+        let size = [config.width, config.height];
         let (fraction, step) = LOADING.with(|l| l.borrow().clone());
-        let mut d = HudDrawList::new([config.width, config.height]);
-        let clip = [0.0, 0.0, size[0], size[1]];
-        let s = size[1] / 720.0;
-        let (wordmark, _, body) = brand_fonts();
-        // The glows, one picture at the screen's own size: stacked
-        // translucent circles banded (Joep: "concentrische cirkels").
-        let px = [config.width, config.height];
-        if gfx.hud_background != Some(px) {
-            gfx.hud.set_image(&gfx.gpu, render::hud::HudImage(0x1C1), &loading_background(px), render::hud::ImageFilter::Nearest);
-            gfx.hud_background = Some(px);
-        }
-        d.image([0.0, 0.0, size[0], size[1]], render::hud::HudImage(0x1C1), [0.0, 0.0, 1.0, 1.0], [1.0; 4], clip);
-        let icon = 96.0 * s;
-        if !gfx.hud_icon {
-            if let Ok(pic) = render::picture::decode(include_bytes!("../../../../lobbies/game-room/assets/splitscreen-club-icon.png"), 1.0) {
-                gfx.hud.set_image(&gfx.gpu, render::hud::HudImage(0x1C0), &pic, render::hud::ImageFilter::Linear);
-            }
-            gfx.hud_icon = true;
-        }
-        // Higher than the page's centre: the controller card goes under the bar.
-        let top = size[1] * 0.17;
-        d.image([(size[0] - icon) * 0.5, top, icon, icon], render::hud::HudImage(0x1C0), [0.0, 0.0, 1.0, 1.0], [1.0; 4], clip);
-        let wf = 60.0 * s;
-        let (a, b) = ("Splitscreen", ".Club");
-        let (aw, bw) = (render::hud::measure(a, wordmark, wf)[0], render::hud::measure(b, wordmark, wf)[0]);
-        let wx = (size[0] - aw - bw) * 0.5;
-        let wy = top + icon + 22.0 * s;
-        d.text.push(TextRun { id: 1, text: a.into(), position: [wx, wy], bounds: clip, font_size: wf, color: [255, 180, 84, 255], font: wordmark, align: TextAlign::Left, width: aw + 4.0 });
-        d.text.push(TextRun { id: 3, text: b.into(), position: [wx + aw, wy], bounds: clip, font_size: wf, color: [167, 139, 250, 255], font: wordmark, align: TextAlign::Left, width: bw + 4.0 });
-        let (w, h) = ((size[0] * 0.36).min(560.0 * s), 10.0 * s);
-        let (x, y) = ((size[0] - w) * 0.5, wy + wf * 1.5);
-        round_rect(&mut d, [x, y, w, h], h * 0.5, [1.0, 1.0, 1.0, 0.08], clip);
-        let done = w * fraction.unwrap_or(1.0).clamp(0.0, 1.0);
-        // Amber into violet, in slices.
-        if done >= h {
-            let n = 24;
-            for i in 0..n {
-                let (f0, f1) = (i as f32 / n as f32, (i + 1) as f32 / n as f32);
-                let t = (f0 + f1) * 0.5;
-                let col = [AMBER[0] + (VIOLET[0] - AMBER[0]) * t, AMBER[1] + (VIOLET[1] - AMBER[1]) * t, AMBER[2] + (VIOLET[2] - AMBER[2]) * t, 1.0];
-                let (sx, ex) = (x + (done - h) * f0 + h * 0.5, x + (done - h) * f1 + h * 0.5);
-                d.rect([sx, y, ex - sx + 0.5, h], col, clip);
-            }
-            d.circle([x + h * 0.5, y + h * 0.5], h * 0.5, AMBER, clip);
-            d.circle([x + done - h * 0.5, y + h * 0.5], h * 0.5, VIOLET, clip);
-        }
-        text(&mut d, 2, &step, 0.0, y + 26.0 * s, 18.0 * s, [168, 173, 196, 255], size[0], body, clip);
-        loading_card(&mut d, size[0] * 0.5, y + 74.0 * s, s, size[0] - 32.0 * s, clip);
+        let mut d = HudDrawList::new(size);
+        let since = LOADING_SINCE.with(|t| *t.get().get_or_insert_with(Instant::now));
+        let css = short_side_dp().map_or(size[1] as f32 / 720.0, |dp| size[0].min(size[1]) as f32 / dp);
+        let nod = NOD.with(|n| n.get()).map(|t| t.elapsed().as_secs_f32() / 0.9).filter(|t| *t < 1.0);
+        PAINTER.with(|p| if let Some(paint) = p.borrow().as_ref() {
+            paint(LoadingScreen { list: &mut d, size, css, fraction, step: &step, pads, ready, nod, time: since.elapsed().as_secs_f32() });
+        });
         let texture = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
             _ => { surface.configure(&gfx.gpu.device, config); return; }
@@ -1236,35 +1201,18 @@ fn draw_loading() {
     });
 }
 
-/// The browser page's loading background (index.html #warp-loading):
-/// `radial-gradient(60% 50% at 30% 35%, rgba(255,180,84,.16), transparent 70%)`
-/// over `radial-gradient(55% 50% at 72% 65%, rgba(167,139,250,.18), transparent 70%)`
-/// over #0d1020, in sRGB like a browser, dithered by a pixel hash so the
-/// 8-bit steps of so dark a gradient don't show as rings.
-fn loading_background([w, h]: [u32; 2]) -> render::picture::Picture {
-    let (wf, hf) = (w as f32, h as f32);
-    let glows = [([0.30, 0.35], [0.60, 0.50], [255.0, 180.0, 84.0], 0.16), ([0.72, 0.65], [0.55, 0.50], [167.0, 139.0, 250.0], 0.18)];
-    let mut rgba = vec![0u8; (w * h * 4) as usize];
-    for y in 0..h {
-        for x in 0..w {
-            let mut c = [13.0f32, 16.0, 32.0];
-            // The violet first: CSS paints the first gradient on top.
-            for (at, radius, col, alpha) in glows.iter().rev() {
-                let dx = (x as f32 + 0.5 - at[0] * wf) / (radius[0] * wf);
-                let dy = (y as f32 + 0.5 - at[1] * hf) / (radius[1] * hf);
-                let a = alpha * (1.0 - (dx * dx + dy * dy).sqrt() / 0.7).max(0.0);
-                for k in 0..3 { c[k] += (col[k] - c[k]) * a; }
-            }
-            // Triangular noise of one step, from a hash of the pixel.
-            let mut n = x.wrapping_mul(0x9E37_79B1) ^ y.wrapping_mul(0x85EB_CA77);
-            n ^= n >> 15; n = n.wrapping_mul(0x2C1B_3C6D); n ^= n >> 12;
-            let dither = ((n & 0xffff) as f32 + ((n >> 16) & 0xffff) as f32) / 65535.0 - 1.0;
-            let i = ((y * w + x) * 4) as usize;
-            for k in 0..3 { rgba[i + k] = (c[k] + dither).round().clamp(0.0, 255.0) as u8; }
-            rgba[i + 3] = 255;
+/// Pads that pressed A while loading, as the browser page's
+/// `window.splitscreenEarlyPads`: they join as the room opens ([`take_early_pad`]).
+fn early_ready() -> usize {
+    let mut early = EARLY.lock().unwrap_or_else(|e| e.into_inner());
+    for pad in crate::android_pads::read() {
+        if pad.held & crate::Buttons::SOUTH != 0 && !early.1.contains(&pad.index) {
+            log(&format!("pad{} pressed A while loading: joins as the room opens", pad.index));
+            early.0.push(pad.index);
+            early.1.push(pad.index);
         }
     }
-    render::picture::Picture { width: w, height: h, rgba }
+    early.1.len()
 }
 
 struct Shell {
@@ -1476,19 +1424,16 @@ impl Shell {
     }
 }
 
-/// The brand's faces (lobbies/game-room/assets/fonts, as the browser
-/// page and the desktop room use): Bungee for the wordmark, Outfit for text.
-fn brand_fonts() -> (FontFace, FontFace, FontFace) {
-    static FACES: OnceLock<(FontFace, FontFace, FontFace)> = OnceLock::new();
+/// The banner's faces (lobbies/game-room/assets/fonts): Outfit 800 and 600.
+fn brand_fonts() -> (FontFace, FontFace) {
+    static FACES: OnceLock<(FontFace, FontFace)> = OnceLock::new();
     *FACES.get_or_init(|| (
-        render::hud::register_font(include_bytes!("../../../../lobbies/game-room/assets/fonts/bungee-regular.ttf")),
         render::hud::register_font(include_bytes!("../../../../lobbies/game-room/assets/fonts/outfit-800.ttf")),
         render::hud::register_font(include_bytes!("../../../../lobbies/game-room/assets/fonts/outfit-600.ttf")),
     ))
 }
 
 const AMBER: [f32; 4] = [1.0, 0.706, 0.329, 1.0];
-const VIOLET: [f32; 4] = [0.655, 0.545, 0.98, 1.0];
 const PANEL: [f32; 4] = [0.051, 0.063, 0.125, 0.88];
 
 /// A rectangle with round corners of radius `r`.
@@ -1533,19 +1478,13 @@ fn draw_banner(hud: &mut HudDrawList, size: [u32; 2]) {
         if b.as_ref().is_some_and(|(_, until)| until.is_some_and(|u| Instant::now() > u)) { *b = None; }
         b.as_ref().map(|(t, _)| t.clone())
     });
-    let (glyph, kicker) = if passing.is_some() { (GLYPH.with(|g| g.borrow().clone()), PASSING_KICKER.with(|k| k.borrow().clone())) } else { (None, KICKER.with(|k| k.borrow().clone())) };
+    let glyph = if passing.is_some() { GLYPH.with(|g| g.borrow().clone()) } else { None };
     let line = passing.or_else(|| NOTICE.with(|n| n.borrow().clone()));
     let Some(line) = line else { return };
-    let (_, bold, body) = brand_fonts();
+    let (bold, body) = brand_fonts();
     let (w, h) = (size[0] as f32, size[1] as f32);
     let s = h / 720.0;
     let clip = [0.0, 0.0, w, h];
-    if let Some(kicker) = kicker {
-        let (title, sub) = line.split_once('\n').unwrap_or((&line, ""));
-        hud.begin_overlay();
-        pad_card(hud, w * 0.5, 28.0 * s, s, w - 32.0 * s, &kicker, title, sub, nodding(RIM), clip);
-        return;
-    }
     let (title, sub) = match line.split_once('\n') { Some((t, u)) => (t.to_string(), Some(u.to_string())), None => (line.clone(), None) };
     let (tf, sf) = (22.0 * s, 16.0 * s);
     let tw = render::hud::measure(&title, bold, tf)[0];
@@ -1580,96 +1519,6 @@ fn draw_banner(hud: &mut HudDrawList, size: [u32; 2]) {
     let align = if sub.is_some() || glyph.is_some() { TextAlign::Left } else { TextAlign::Center };
     hud.text.push(TextRun { id: 0xBA77E2, text: title, position: [tx, ty], bounds: clip, font_size: tf, color: [238, 240, 252, 255], font: bold, align, width: tcw });
     if let Some(u) = sub { hud.text.push(TextRun { id: 0xBA77E3, text: u, position: [tx, ty + tf * 1.3], bounds: clip, font_size: sf, color: [168, 173, 196, 255], font: body, align, width: tcw }); }
-}
-
-/// The card's rim: as index.html `.pad-card`, `.found` and `.ready`.
-const RIM: [f32; 4] = [1.0, 1.0, 1.0, 0.1];
-const RIM_FOUND: [f32; 4] = [1.0, 0.706, 0.329, 0.6];
-const RIM_READY: [f32; 4] = [0.239, 0.863, 0.592, 0.7];
-
-/// `rim`, or amber while the card nods after a tap (index.html's `nod`, .9 s).
-fn nodding(rim: [f32; 4]) -> [f32; 4] {
-    let t = NOD.with(|n| n.get()).map_or(1.0, |t| t.elapsed().as_secs_f32() / 0.9);
-    if t >= 1.0 { return rim; }
-    let k = (t * std::f32::consts::PI).sin();
-    let to = [1.0, 0.706, 0.329, 0.95];
-    std::array::from_fn(|i| rim[i] + (to[i] - rim[i]) * k)
-}
-
-/// The browser page's controller card (index.html `.pad-card`), top
-/// centre at `cx`, `y`: the controller icon, an amber upper-case
-/// `kicker`, the bold `title` (its " A " as A's green disc) and a muted
-/// `line`, on the dark rounded panel with a thin `rim`. `s`: pixels per
-/// point at 720 lines. Returns its height.
-#[allow(clippy::too_many_arguments)]
-fn pad_card(d: &mut HudDrawList, cx: f32, y: f32, s: f32, max_w: f32, kicker: &str, title: &str, line: &str, rim: [f32; 4], clip: [f32; 4]) -> f32 {
-    let (_, bold, body) = brand_fonts();
-    let (kf, tf, lf) = (13.0 * s, 22.0 * s, 16.0 * s);
-    let kicker = kicker.to_uppercase();
-    // Title around A's disc: "Press", disc, "to join".
-    let disc = tf * 1.05;
-    let parts = title.split_once(" A ").map(|(a, b)| (format!("{a} "), format!(" {b}")));
-    let title_w = match &parts { Some((a, b)) => render::hud::measure(a, bold, tf)[0] + disc + render::hud::measure(b, bold, tf)[0], None => render::hud::measure(title, bold, tf)[0] };
-    let kw = render::hud::measure(&kicker, bold, kf)[0] + kicker.len() as f32 * 0.04 * kf;
-    let lw = if line.is_empty() { 0.0 } else { render::hud::measure(line, body, lf)[0] };
-    let icon = 56.0 * s;
-    let (gap, pl, pr, pv) = (18.0 * s, 18.0 * s, 24.0 * s, 16.0 * s);
-    let text_w = kw.max(title_w).max(lw) + 4.0;
-    let w = (pl + icon + gap + text_w + pr).min(max_w);
-    let text_h = kf * 1.25 + tf * 1.3 + if line.is_empty() { 0.0 } else { lf * 1.35 };
-    let h = text_h.max(icon * 0.7) + 2.0 * pv;
-    let x = cx - w * 0.5;
-    round_rect(d, [x - 1.0, y - 1.0, w + 2.0, h + 2.0], 18.0 * s + 1.0, rim, clip);
-    round_rect(d, [x, y, w, h], 18.0 * s, [0.051, 0.063, 0.125, 0.92], clip);
-    pad_icon(d, [x + pl, y + (h - icon) * 0.5], icon, clip);
-    let (tx, tw) = (x + pl + icon + gap, w - pl - icon - gap - pr);
-    let mut ty = y + (h - text_h) * 0.5;
-    d.text.push(TextRun { id: 0xCA4D01, text: kicker, position: [tx, ty], bounds: clip, font_size: kf, color: [255, 180, 84, 255], font: bold, align: TextAlign::Left, width: tw });
-    ty += kf * 1.25;
-    let white = [238, 240, 252, 255];
-    match parts {
-        Some((a, b)) => {
-            let aw = render::hud::measure(&a, bold, tf)[0];
-            d.text.push(TextRun { id: 0xCA4D02, text: a, position: [tx, ty], bounds: clip, font_size: tf, color: white, font: bold, align: TextAlign::Left, width: aw + 4.0 });
-            let (dx, dy) = (tx + aw + disc * 0.5, ty + tf * 0.62);
-            d.circle([dx, dy], disc * 0.5, [0.239, 0.863, 0.592, 1.0], clip);
-            let af = tf * 0.72;
-            d.text.push(TextRun { id: 0xCA4D03, text: "A".into(), position: [dx - disc * 0.5, dy - af * 0.6], bounds: clip, font_size: af, color: [13, 16, 32, 255], font: bold, align: TextAlign::Center, width: disc });
-            d.text.push(TextRun { id: 0xCA4D04, text: b, position: [tx + aw + disc, ty], bounds: clip, font_size: tf, color: white, font: bold, align: TextAlign::Left, width: tw });
-        }
-        None => d.text.push(TextRun { id: 0xCA4D02, text: title.into(), position: [tx, ty], bounds: clip, font_size: tf, color: white, font: bold, align: TextAlign::Left, width: tw }),
-    }
-    ty += tf * 1.3;
-    if !line.is_empty() { d.text.push(TextRun { id: 0xCA4D05, text: line.into(), position: [tx, ty], bounds: clip, font_size: lf, color: [168, 173, 196, 255], font: body, align: TextAlign::Left, width: tw }); }
-    h
-}
-
-/// The loading screen's controller card, as index.html `#pad-hint`:
-/// "Grab a controller"; once one is connected "Press A to join"; once
-/// pads pressed A, how many players are ready (they join as the room
-/// opens, [`take_early_pad`]). The phone has no keyboard to offer: the
-/// other way in is a phone and the room's QR code.
-fn loading_card(d: &mut HudDrawList, cx: f32, y: f32, s: f32, max_w: f32, clip: [f32; 4]) {
-    let ready = {
-        let mut early = EARLY.lock().unwrap_or_else(|e| e.into_inner());
-        for pad in crate::android_pads::read() {
-            if pad.held & crate::Buttons::SOUTH != 0 && !early.1.contains(&pad.index) {
-                log(&format!("pad{} pressed A while loading: joins as the room opens", pad.index));
-                early.0.push(pad.index);
-                early.1.push(pad.index);
-            }
-        }
-        early.1.len()
-    };
-    let pads = pads_connected();
-    let (title, line, rim) = if ready > 0 {
-        (if ready == 1 { "1 player ready".to_string() } else { format!("{ready} players ready") }, "You join when the room opens.", RIM_READY)
-    } else if pads > 0 {
-        ("Press A to join".to_string(), "Or scan the QR code in the room with your phone.", RIM_FOUND)
-    } else {
-        ("Grab a controller".to_string(), "Connect one to join. Or scan the QR code in the room with your phone.", RIM)
-    };
-    pad_card(d, cx, y, s, max_w, "Best with a controller", &title, line, nodding(rim), clip);
 }
 
 /// Every 300 frames, the frame times in logcat (returns true then).

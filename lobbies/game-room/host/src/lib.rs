@@ -1470,6 +1470,17 @@ pub mod page {
         #[cfg(target_arch = "wasm32")]
         script::web::init();
         app::web::install_panic_hook();
+        // The loading screen: the browser page's (index.html), drawn by
+        // the shared game_room::loading on the native phone host.
+        #[cfg(target_os = "android")]
+        {
+            let poster = warp::web::param("game").is_none() && warp::web::param("project").is_none() && warp::web::param("poster").as_deref() != Some("off");
+            app::web::loading_screen(move |s| super::cloud::JOIN.with(|j| {
+                let join = j.borrow();
+                game_room::loading::draw(s.list, &game_room::loading::Screen { size: s.size, css: s.css, fraction: s.fraction, step: s.step,
+                    pads: s.pads, ready: s.ready, keyboard: false, join: join.as_ref(), poster, nod: s.nod, time: s.time });
+            }));
+        }
         // Loading a game shows the page's small card at the bottom (and the
         // TV): a pick from the catalog covers the TV, so the TV alone was
         // no feedback (2026-11-24).
