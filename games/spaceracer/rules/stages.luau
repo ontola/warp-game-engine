@@ -384,7 +384,7 @@ local function start_venue(ctx)
             if (d//L)%6==0 then
                 put("poster"..integer(0,9),"poster",at_o(back+.7,roofy+back*.2+6),V(L*1.6,L*.7,1),V(0,yaw+math.pi,0))
             end
-            if ctx.venue_lamps and (d//L)%8==0 then lamp(at_o(back*.5,roofy-2),V(.75,.9,1),9000,60) end
+            if (d//L)%8==0 then lamp(at_o(back*.5,roofy-2),V(.75,.9,1),9000,60) end
             d+=L
         end
     end
@@ -403,7 +403,7 @@ local function start_venue(ctx)
             -- A glowing beacon capsule on top.
             put("sphere","neon3",V(c.x,g+h+4,c.z),V(3,7,3))
             put("octagon","shell",V(c.x,g+h,c.z),V(4.5,1.2,4.5))
-            if ctx.venue_lamps then lamp(V(c.x,g+h+6,c.z),V(.6,.9,1),40000,120) end
+            lamp(V(c.x,g+h+6,c.z),V(.6,.9,1),40000,120)
         end
     end
     -- The finish gantry: two leaning pylons and a lit bridge over the line.
