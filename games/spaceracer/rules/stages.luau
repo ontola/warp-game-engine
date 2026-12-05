@@ -451,7 +451,8 @@ local function start_venue(ctx)
     for _,face in {-1,1} do put("box","neon3",c+U*3.05+f*face*1.62,V(span*2,.15,.15),V(0,yaw,0)) end
 end
 return {build=function(ctx)
-    if ctx.biome=="city" or ctx.biome=="forest" or ctx.biome=="desert" then start_venue(ctx) end
+    -- The venue is high graphics only (ctx.venue), like Growing Guns' stadium.
+    if ctx.venue and (ctx.biome=="city" or ctx.biome=="forest" or ctx.biome=="desert") then start_venue(ctx) end
     if ctx.biome=="city" then city(ctx)
     elseif ctx.biome=="forest" then forest(ctx)
     elseif ctx.biome=="cell" then cell(ctx)

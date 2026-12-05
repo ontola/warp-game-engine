@@ -18,7 +18,9 @@ light masts stand behind them, a portal ring with a chequered banner spans the
 line, and thin light rings follow over the straight. Scenery keeps out of the
 venue (`venue` volumes). The people take the stage's authored ambient
 (`Crowd::set_ambient_lux`), so the night city crowd is lit like its stands.
-The minimum renderer, phones and the browser keep the empty stands.
+The venue is high graphics only, like Growing Guns' stadium (`venue_on`):
+`WARP_GRAPHICS=medium|low`, the minimum renderer, phones, Android and the
+browser (unless `?graphics=high`) race without stands and crowd.
 
 Forest and desert use Warp's volumetric clouds and aerial perspective
 (`Lighting::sky_volume`). The forest's trees are card trees

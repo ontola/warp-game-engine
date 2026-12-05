@@ -764,7 +764,7 @@ impl Stage {
             .unwrap()
             .get::<mlua::Function>("build")
             .map_err(|e| e.to_string())?;
-        host.run(0,"build",|lua|function.call::<()>(lua.to_value(&serde_json::json!({"seed":race.world.track.seed,"biome":race.biome,"nodes":nodes.len(),"water":water,"length":race.world.track.length}))?)).ok_or_else(||host.drain_log().join("\n"))?;
+        host.run(0,"build",|lua|function.call::<()>(lua.to_value(&serde_json::json!({"seed":race.world.track.seed,"biome":race.biome,"nodes":nodes.len(),"water":water,"length":race.world.track.length,"venue":venue_on()}))?)).ok_or_else(||host.drain_log().join("\n"))?;
         let mut materials = HashMap::new();
         let mut meshes = HashMap::<(String, String), (usize, Vec3, Vec3)>::new();
         let mut obstacles = Vec::new();
@@ -1143,13 +1143,23 @@ fn grown_forest(scene: &mut Scene, mut trees: Vec<render::foliage_runtime::RootP
     Ok(serde_json::json!({"route": "render::foliage_runtime (GPU forest)", "variants": grown_variants().iter().enumerate().map(|(k, (_, age, _))| format!("{} age {age}", if k % 2 == 0 { "norway spruce" } else { "jeffrey pine" })).collect::<Vec<_>>(),
         "grown_heights_m": heights, "counts": counts, "trees": trees.len(), "loaded_from_cache": loaded, "ms": started.elapsed().as_secs_f64() * 1e3}))
 }
+/// Whether the stage gets its venue (grandstands, crowd, finish portal, light
+/// masts), like Growing Guns' stadium: only at Warp's high graphics level
+/// (`WARP_GRAPHICS` / `?graphics=`), never on the minimum renderer (Quest),
+/// phones, Android or the browser unless high was chosen there.
+pub fn venue_on() -> bool {
+    use app::graphics::{chosen, Level};
+    let level = chosen();
+    if super::visuals::minimum() || level.is_some_and(|l| l < Level::High) { return false; }
+    level == Some(Level::High) || !(crate::phone() || cfg!(any(target_os = "android", target_arch = "wasm32")))
+}
 /// Seat the grandstand spectators as Warp Humans. The block body and arms
 /// are only the crowd pass's required stand-in meshes: the humans renderer
 /// draws the people. The minimum renderer (phones, Quest) and the browser
 /// build keep the empty stands.
 fn spectator_crowd(scene: &mut Scene, race: &Race, spots: &[(Vec3, f32, f32)], materials: &mut HashMap<String, u32>)
     -> Option<render::crowd::Crowd> {
-    if spots.is_empty() || super::visuals::minimum() || cfg!(any(target_os = "android", target_arch = "wasm32")) {
+    if spots.is_empty() || !venue_on() {
         return None;
     }
     let m = mat(scene, "deck", materials);
