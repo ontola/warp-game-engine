@@ -276,7 +276,10 @@ fn mat(scene: &mut Scene, name: &str, cache: &mut HashMap<String, u32>) -> u32 {
             "membrane" => surface(scene, 9, [0.1, 0.3, 0.26], 1., 1.),
             "metal" => material(scene, [0.035, 0.05, 0.075], 0.55, 0.),
             // Grandstand composite shell, smoked glass and seat decks.
-            "shell" => material(scene, [0.78, 0.80, 0.84], 0.3, 0.),
+            // The shell is a white composite membrane: matte. At 0.3 its roofs
+            // and podiums took traced reflections over much of the screen
+            // (+0.8 ms shade, +0.2 ms sssr at 1440p on Mancave, 5 December).
+            "shell" => material(scene, [0.78, 0.80, 0.84], 0.65, 0.),
             "glass" => material(scene, [0.02, 0.035, 0.05], 0.08, 0.),
             "deck" => material(scene, [0.10, 0.11, 0.13], 0.7, 0.),
             "checker" => material(scene, [0.9, 0.95, 1.], 0.4, 60.),
@@ -1150,6 +1153,8 @@ fn grown_forest(scene: &mut Scene, mut trees: Vec<render::foliage_runtime::RootP
 pub fn venue_on() -> bool {
     use app::graphics::{chosen, Level};
     let level = chosen();
+    // Diagnostic only (A/B timing): SPACERACER_VENUE=0 races without it.
+    if std::env::var("SPACERACER_VENUE").is_ok_and(|v| v == "0") { return false; }
     if super::visuals::minimum() || level.is_some_and(|l| l < Level::High) { return false; }
     level == Some(Level::High) || !(crate::phone() || cfg!(any(target_os = "android", target_arch = "wasm32")))
 }
@@ -1159,7 +1164,8 @@ pub fn venue_on() -> bool {
 /// build keep the empty stands.
 fn spectator_crowd(scene: &mut Scene, race: &Race, spots: &[(Vec3, f32, f32)], materials: &mut HashMap<String, u32>)
     -> Option<render::crowd::Crowd> {
-    if spots.is_empty() || !venue_on() {
+    // Diagnostic only (A/B timing): SPACERACER_CROWD=0 keeps the stands empty.
+    if spots.is_empty() || !venue_on() || std::env::var("SPACERACER_CROWD").is_ok_and(|v| v == "0") {
         return None;
     }
     let m = mat(scene, "deck", materials);
