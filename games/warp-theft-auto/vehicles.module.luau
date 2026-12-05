@@ -377,11 +377,32 @@ function models.damagedControls(car,controls)
 	return detachment.controls(car,damage.controls(car.damage,controls,car.speed))
 end
 
+-- Height of the outer roof above car.pos (0.33 m under the chassis origin
+-- the coachwork sections use) at chassis z, or nil without baked coachwork.
+function models.roof(car,z)
+	local shape=coachwork[car.bodyStyle]
+	if not shape then return nil end
+	local rows=shape.sections
+	for i=2,#rows do
+		local a,b=rows[i-1],rows[i]
+		if z<=b.z then return .33+a.top+(b.top-a.top)*math.clamp((z-a.z)/(b.z-a.z),0,1) end
+	end
+	return .33+rows[#rows].top
+end
+
+-- The tallest seated player's head top is 1.38 m above the floor anchor;
+-- with the roof's skin and a little air it needs 1.43 m. A low car
+-- (the Comet Sport's roof is 13 cm under the sedan's) seats its people lower.
+models.seatedHeadroom=1.43
+
 -- Warp Humans' seated pose uses a floor anchor and faces +Z; sedans face -Z.
 function models.seat(car,side)
 	local shape=coachwork[car.bodyStyle]
 	local seat=if shape then shape.seat else v(.44,.02,-.04)
-	return car.pos+util.right(car.yaw)*(seat.x*side)-util.forward(car.yaw)*seat.z+v(0,seat.y,0),car.yaw+math.pi
+	local floor=seat.y
+	local roof=models.roof(car,seat.z)
+	if roof then floor=math.min(floor,roof-models.seatedHeadroom) end
+	return car.pos+util.right(car.yaw)*(seat.x*side)-util.forward(car.yaw)*seat.z+v(0,floor,0),car.yaw+math.pi
 end
 
 function models.drive(input)

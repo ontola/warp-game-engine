@@ -136,6 +136,10 @@ impl CarSpec {
     pub fn max_steer(&self) -> f64 {
         self.max_steer_deg * (std::f64::consts::PI / 180.0)
     }
+    /// Engine speed of the torque curve's highest point.
+    pub fn peak_torque_rpm(&self) -> f64 {
+        self.torque.iter().fold([0.0, f64::MIN], |best, p| if p[1] > best[1] { *p } else { best })[0]
+    }
     pub fn track_rear(&self) -> f64 {
         self.track_rear.unwrap_or(self.track)
     }

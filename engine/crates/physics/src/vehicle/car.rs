@@ -20,6 +20,8 @@ const V_LOW: f64 = 1.2;
 const RELAX: f64 = 0.25;
 const RPM: f64 = 60.0 / TAU;
 const OVER_BUMP: f64 = 0.25;
+/// Engine rpm by which the automatic clutch has closed at part throttle.
+const CLUTCH_CLOSED_RPM: f64 = 3600.0;
 /// ABS thresholds around the reference tyre's longitudinal peak (slip 0.144).
 const ABS_RELEASE: f64 = 0.17;
 const ABS_APPLY: f64 = 0.11;
@@ -32,6 +34,12 @@ const TCS_ON: f64 = 0.2;
 const TCS_OFF: f64 = 0.1;
 const TCS_BUILD_TIME: f64 = 0.1;
 const TCS_MIN_SPEED: f64 = 3.0;
+/// Traction control's engine side: the share of torque it may take away,
+/// and how fast it takes and gives it back.
+const TCS_MAX_CUT: f64 = 0.85;
+const TCS_CUT_TIME: f64 = 0.12;
+const TCS_RESTORE_TIME: f64 = 0.35;
+const TCS_CUT_SPAN: f64 = 0.3;
 // ESC (yaw control as in Bosch ESP, van Zanten 2000, SAE 2000-01-1633): the
 // reference yaw rate of a linear car with this characteristic speed (the
 // compact's 1.2 deg/g understeer gives 34 m/s), limited by the friction.
@@ -44,6 +52,12 @@ const ESC_DEADBAND_SHARE: f64 = 0.1;
 const ESC_GAIN: f64 = 15000.0;
 /// Time for the pump to build or drop full brake pressure.
 const ESC_BUILD_TIME: f64 = 0.15;
+/// Share of the inner rear's ESC brake pressure that is also taken off the engine.
+const ESC_UNDERSTEER_CUT: f64 = 0.25;
+/// Most of the inner rear's brake that understeer control may use.
+const ESC_UNDERSTEER_BRAKE: f64 = 0.4;
+/// Speed range over which ESC fades in above `ESC_MIN_SPEED`.
+const ESC_FADE_SPEED: f64 = 5.0;
 
 /// What a car needs to know about the world beyond its colliders.
 pub trait Ground {
@@ -150,6 +164,7 @@ pub struct Car {
     teleport: Option<Pose3>,
     engine_torque: f64,
     esc_cut: f64,
+    tcs_cut: f64,
 }
 
 fn v(x: f64, y: f64, z: f64) -> Vec3 {
@@ -224,6 +239,7 @@ impl Car {
             teleport: None,
             engine_torque: 0.0,
             esc_cut: 0.0,
+            tcs_cut: 0.0,
         }
     }
 
@@ -481,6 +497,26 @@ impl Car {
             let w = &self.wheels[i];
             (w.omega * w.radius - w.vx) / w.vx.abs().max(TCS_MIN_SPEED)
         });
+        // Traction control acts the way production systems do: it takes
+        // engine torque away while the driven axles spin as a whole, and
+        // brakes only a wheel that spins well past the other wheel on its
+        // axle (one wheel on ice, or lifted behind an open differential). A
+        // locking differential in a tight turn makes the inner wheel run
+        // ahead of its own ground speed; that is not wheelspin, so it must
+        // not be braked, or a car at full lock bogs down.
+        let axle_spin = [0, 1].map(|a| if self.spec.drive[a] > 0.0 { (spin[a * 2] + spin[a * 2 + 1]) * 0.5 } else { 0.0 });
+        let worst = axle_spin[0].max(axle_spin[1]);
+        // Proportional: no cut below the switch-off slip, the full cut well past it.
+        let want = if self.spec.traction_control { ((worst - TCS_OFF) / TCS_CUT_SPAN).clamp(0.0, TCS_MAX_CUT) } else { 0.0 };
+        let rate = if want > self.tcs_cut { h / TCS_CUT_TIME } else { h / TCS_RESTORE_TIME };
+        self.tcs_cut = move_toward(self.tcs_cut, want, rate);
+        // A wheel spinning past the other on its axle (rad/s difference
+        // against the axle's ground speed), which a locked differential in
+        // a turn never does.
+        let split: [f64; 4] = std::array::from_fn(|i| {
+            let (w, o) = (&self.wheels[i], &self.wheels[i ^ 1]);
+            (w.omega - o.omega) * w.radius / ((w.vx + o.vx) * 0.5).abs().max(TCS_MIN_SPEED)
+        });
         for w in self.wheels.iter_mut() {
             w.omega += -w.fx * w.radius * h / w.inertia;
         }
@@ -496,8 +532,8 @@ impl Car {
         if cut {
             t = 0.0;
         }
-        // ESC takes engine torque away while it brakes a wheel.
-        t *= 1.0 - self.esc_cut;
+        // ESC and traction control take engine torque away.
+        t *= 1.0 - self.esc_cut.max(self.tcs_cut);
         self.engine_torque = torque_curve(&spec.torque, rpm) * t - (spec.friction[0] + spec.friction[1] * rpm) * (1.0 - t);
         self.engine_omega += self.engine_torque * h / spec.engine_inertia;
         self.engine_omega = self.engine_omega.max(300.0 / RPM);
@@ -523,7 +559,13 @@ impl Car {
             k *= g * g;
             let slip = self.engine_omega - g * w_t;
             let rpm = self.engine_omega * RPM;
-            let mut engage = smoothstep(spec.idle_rpm + 150.0, 3600.0, rpm).max(smoothstep(spec.idle_rpm + 300.0, 2600.0, (g * w_t).abs() * RPM));
+            // Pulling away, a floored rear-driven engine may climb toward its
+            // torque peak before the clutch closes (like a converter's stall
+            // speed) instead of bogging at 2000 rpm: the squat puts weight on
+            // the driven wheels. A front driver would only spin up its wheels,
+            // and gentle throttle bites early.
+            let launch = CLUTCH_CLOSED_RPM + (spec.peak_torque_rpm().min(0.8 * spec.limit_rpm) - CLUTCH_CLOSED_RPM).max(0.0) * self.throttle * spec.drive[1];
+            let mut engage = smoothstep(spec.idle_rpm + 150.0, launch, rpm).max(smoothstep(spec.idle_rpm + 300.0, 2600.0, (g * w_t).abs() * RPM));
             if slip.abs() < 30.0 && rpm > spec.idle_rpm + 600.0 {
                 engage = 1.0;
             }
@@ -559,7 +601,8 @@ impl Car {
         // EBD, part of every ABS: the rear wheels may not slip more than the
         // fronts under braking, so the rear never locks first.
         let front_slip = self.wheels[..2].iter().map(|w| -w.kappa * w.vx.signum()).fold(0.0f64, f64::max);
-        for (w, spin) in self.wheels.iter_mut().zip(spin) {
+        for (i, (w, spin)) in self.wheels.iter_mut().zip(spin).enumerate() {
+            let split = split[i];
             let release = if w.axle == 1 { ABS_RELEASE.min(front_slip.max(ABS_APPLY + 0.02)) } else { ABS_RELEASE };
             // ABS (road cars): drop pressure when the wheel's braking slip
             // passes the tyre's peak, build it again below it. A pump cycle
@@ -577,12 +620,13 @@ impl Car {
             }
             let mut t_b = pedal * w.abs;
             // Traction control (road cars, part of ESC): brake a driven wheel
-            // that spins well past the car's speed, e.g. lifted off the ground
-            // behind an open differential, so the other wheel gets the torque.
+            // that spins well past the other wheel on its axle, e.g. lifted
+            // off the ground behind an open differential, so the other wheel
+            // gets the torque.
             if spec.traction_control && spec.drive[w.axle] > 0.0 {
-                if spin > TCS_ON {
+                if spin > TCS_ON && split > TCS_ON {
                     w.tcs = (w.tcs + spec.brake[w.axle] * h / TCS_BUILD_TIME).min(spec.brake[w.axle]);
-                } else if spin < TCS_OFF {
+                } else if spin < TCS_OFF || split < TCS_OFF {
                     w.tcs = (w.tcs - spec.brake[w.axle] * h / TCS_BUILD_TIME).max(0.0);
                 }
                 t_b += w.tcs;
@@ -661,14 +705,24 @@ impl Car {
                 let k = axle * 2 + if m > 0.0 { 0 } else { 1 };
                 let track = if axle == 0 { self.spec.track } else { self.spec.track_rear() };
                 let w = &self.wheels[k];
-                target[k] = (m.abs() / (0.5 * track) * w.radius).min(self.spec.brake[axle]);
+                // Understeer braking can only add a little yaw before it just
+                // slows the car (at full lock the tyres are past their peak).
+                let limit = if oversteer { 1.0 } else { ESC_UNDERSTEER_BRAKE };
+                // Fade in above the minimum speed, so the car does not surge
+                // in and out of an intervention around it.
+                let fade = ((v - ESC_MIN_SPEED) / ESC_FADE_SPEED).clamp(0.0, 1.0);
+                target[k] = (fade * m.abs() / (0.5 * track) * w.radius).min(limit * self.spec.brake[axle]);
             }
         }
         let mut cut = 0.0f64;
         for (i, w) in self.wheels.iter_mut().enumerate() {
             let step = self.spec.brake[w.axle] * dt / ESC_BUILD_TIME;
             w.esc = move_toward(w.esc, target[i], step);
-            cut = cut.max(w.esc / self.spec.brake[w.axle]);
+            // Braking the outer front (oversteer) takes the engine's torque
+            // with it; braking the inner rear (understeer) only a little,
+            // so a car at full lock keeps driving its circle.
+            let share = if w.axle == 0 { 1.0 } else { ESC_UNDERSTEER_CUT };
+            cut = cut.max(share * w.esc / self.spec.brake[w.axle]);
         }
         self.esc_cut = cut;
     }

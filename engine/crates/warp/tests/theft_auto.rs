@@ -886,3 +886,97 @@ fn street_fleet_models_have_distinct_repeatable_handling() {
     assert_eq!(drive(), first);
     println!("six-second speeds (m/s), yaw after steering (rad), final z (m), sedan/sport/wagon: {first}");
 }
+
+/// Floored with full lock from a standstill, every street car drives a brisk
+/// circle (the driving aids must not bog it down), and a straight launch puts
+/// the Comet Sport ahead of the others to 50 and 100 km/h.
+#[test]
+fn every_street_car_floored_at_full_lock_drives_a_brisk_circle_and_launches_quickly() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto");
+    let mut game = LuaGame::load(&dir, &Overrides { seed: Some(1948), players: Some(2), ..Default::default() }, None).unwrap();
+    game.tick(&[Controls::default(); 2]);
+    assert!(game.errors().is_empty(), "{:?}", game.errors());
+    let report = game.luau(r#"
+        local f=state.fleet
+        local v=vector.create
+        -- Flat pads far from the city, one per car, so the cars never meet.
+        vehicles.set_static_region("circle-pads",{},{{pos=v(2000,-.5,0),size=v(400,1,400)}})
+        local out={}
+        for i,model in {"sedan","sport","wagon"} do
+            assert(f.vehicles[i].modelId==model and f.vehicles[i].assists)
+            for _,steer in {1,-1} do
+                -- A fresh chassis at rest, with the street car's driving aids on.
+                local car={native=vehicles.spawn(v(1900+60*i,0,steer*60),0,model)}
+                vehicles.drive(car.native,{throttle=1,steer=steer})
+                local slow,sum,n,yaw,last=math.huge,0,0,0,vehicles.get(car.native).rot.y
+                local trace={}
+                for tick=1,600 do
+                    vehicles.step(1/60)
+                    local p=vehicles.get(car.native)
+                    local d=p.rot.y-last
+                    if d>math.pi then d-=2*math.pi elseif d< -math.pi then d+=2*math.pi end
+                    yaw+=math.abs(d); last=p.rot.y
+                    if tick>180 then slow=math.min(slow,p.speed); sum+=p.speed; n+=1 end
+                    if tick%30==0 then table.insert(trace,string.format("%.1f",p.speed)) end
+                end
+                print(model,steer,table.concat(trace," "))
+                local mean=sum/n
+                -- 25 km/h never drops below 20 km/h once it is going.
+                assert(mean>7 and slow>5.5,string.format("%s steer %d circles at mean %.2f, min %.2f m/s",model,steer,mean,slow))
+                assert(yaw>2.5*math.pi,string.format("%s steer %d turned only %.1f rad in 10 s (under 1.25 laps)",model,steer,yaw))
+                table.insert(out,string.format("%s circle %d: mean %.1f min %.1f m/s, %.1f laps",model,steer,mean,slow,yaw/(2*math.pi)))
+                vehicles.remove(car.native)
+            end
+            local car={native=vehicles.spawn(v(1900+60*i,0,-150),0,model)}
+            vehicles.drive(car.native,{throttle=1})
+            local t50,t100
+            for tick=1,900 do
+                vehicles.step(1/60)
+                local s=vehicles.get(car.native).speed*3.6
+                if not t50 and s>=50 then t50=tick/60 end
+                if not t100 and s>=100 then t100=tick/60; break end
+            end
+            assert(t50 and t100,model.." never reached 100 km/h")
+            out[model]={t50,t100}
+            table.insert(out,string.format("%s 0-50 %.2f s, 0-100 %.2f s",model,t50,t100))
+        end
+        local s,a,w=out.sport,out.sedan,out.wagon
+        assert(s[1]<=2.15 and s[2]<=5.2,string.format("Comet Sport 0-50 %.2f s, 0-100 %.2f s",s[1],s[2]))
+        assert(s[1]<a[1] and s[1]<w[1] and s[2]<a[2] and s[2]<w[2],"the Comet Sport launches quickest")
+        return table.concat(out,"\n")
+    "#).unwrap();
+    println!("{report}");
+}
+
+/// Every seated driver's head fits under their car's roof, the low Comet
+/// Sport included: a ray up from the top of the head meets the roof's skin.
+#[test]
+fn seated_drivers_heads_stay_under_the_roof_of_every_car_model() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto");
+    let mut game = LuaGame::load(&dir, &Overrides { seed: Some(1948), players: Some(2), ..Default::default() }, None).unwrap();
+    for _ in 0..30 { game.tick(&[Controls::default(); 2]); }
+    assert!(game.errors().is_empty(), "{:?}", game.errors());
+    let report = game.luau(r#"
+        local f=state.fleet
+        local v=vector.create
+        local out,seen,bad={},{},{}
+        for id,person in f.drivers.people do
+            local car=f.vehicles[tonumber(id)]
+            local head=car and person.pose=="sit" and humans.head(person.actor)
+            if head then
+                -- The head joint is the middle of the skull; its top is 13 cm up.
+                local top=head+v(0,.13,0)
+                local up=vehicles.raycast(car.native,car.contactProfile,top,v(0,1,0),2)
+                local clear=up or -1
+                seen[car.modelId]=true
+                table.insert(out,string.format("%s %s head top %.2f m over the car, %.3f m under the roof",car.modelId,id,top.y-car.pos.y,clear))
+                if not up or up<.02 then table.insert(bad,out[#out]) end
+            end
+        end
+        assert(seen.sedan and seen.sport and seen.wagon,"drivers in every model")
+        return table.concat(out,"\n").."\nBAD\n"..table.concat(bad,"\n")
+    "#).unwrap();
+    println!("{report}");
+    assert!(report.ends_with("BAD\n"), "{report}");
+}
+
