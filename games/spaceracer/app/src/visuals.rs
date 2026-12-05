@@ -616,7 +616,7 @@ impl Visuals {
         }
         let pickup_mat = material(&mut scene, [0.8, 0.4, 1.], 0.3, 320.);
         let pickup_mesh = pickup_mesh(&mut scene, pickup_mat);
-        let missile_mat = material(&mut scene, [0.32, 0.36, 0.4], 0.25, 0.);
+        let missile_mat = scene.add_material(Material { tint: [0.55, 0.58, 0.62], layer: -1, roughness: 0.26, metal: 1., flags: 0, scale: 1. });
         progress(850);
         let mut weapon_art=super::weapon_art::Art::new(&mut scene,race.environment.exposure);
         let mount_meshes: Vec<_> = (0..6)

@@ -6820,6 +6820,8 @@ impl Renderer {
                             (19, crowd.pose_uniform().as_entire_binding()),
                             (20, crowd.reaction_state().as_entire_binding()),
                             (21, crowd.seat_buffer().as_entire_binding()),
+                            (22, self.far_sun.uniform.as_entire_binding()),
+                            (23, wgpu::BindingResource::TextureView(&self.far_sun.view)),
                         ];
                         let atmosphere = &[
                             (0, main.uniform.as_entire_binding()),

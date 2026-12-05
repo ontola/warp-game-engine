@@ -109,14 +109,30 @@ pub struct Art {
 }
 impl Art {
     pub fn new(scene: &mut Scene, exposure:f32) -> Self {
-        let steel = material(scene, [0.22, 0.27, 0.33], 0.34, 0.);
-        let armor = material(scene, [0.35, 0.43, 0.52], 0.43, 0.);
-        let black = material(scene, [0.014, 0.019, 0.025], 0.62, 0.);
-        let edge = material(scene, [0.29, 0.36, 0.38], 0.3, 0.);
-        let copper = material(scene, [0.28, 0.17, 0.075], 0.35, 0.);
-        let mint = material(scene, [0.44, 1., 0.83], 0.35, 20.);
-        let amber = material(scene, [0.87, 0.39, 0.06], 0.45, 0.);
-        let violet = material(scene, [0.42, 0.2, 1.], 0.3, 15.);
+        // Physically based: real metals are fully metallic with a bright
+        // base colour (their reflectance), paint and composite are not
+        // metallic at all; accents glow for the bloom (Joep, 5 December
+        // 2026: the weapons looked flat).
+        let pbr = |scene: &mut Scene, tint: [f32; 3], roughness: f32, metal: f32, emission: f32| {
+            scene.add_material(render::scene::Material {
+                tint,
+                layer: -1,
+                roughness,
+                metal,
+                flags: if emission > 0. { render::scene::EMISSIVE } else { 0 },
+                scale: emission.max(1.),
+            })
+        };
+        let steel = pbr(scene, [0.52, 0.55, 0.6], 0.3, 1., 0.);
+        let armor = pbr(scene, [0.26, 0.36, 0.5], 0.26, 0., 0.);
+        let black = pbr(scene, [0.018, 0.02, 0.025], 0.5, 0., 0.);
+        let edge = pbr(scene, [0.86, 0.88, 0.9], 0.12, 1., 0.);
+        let copper = pbr(scene, [0.95, 0.62, 0.45], 0.24, 1., 0.);
+        let mint = pbr(scene, [0.44, 1., 0.83], 0.35, 0., 20.);
+        let amber = pbr(scene, [1., 0.45, 0.08], 0.4, 0., 9.);
+        let violet = pbr(scene, [0.42, 0.2, 1.], 0.3, 0., 15.);
+        // Heat glow in the head's exhaust vents and at the barrel tips.
+        let hot = pbr(scene, [1., 0.38, 0.1], 0.4, 0., 6.);
         let mut b = Build::default();
         b.cube(steel, [0.88, 0.34, 1.1], [0., -0.22, -0.1]);
         b.cube(steel, [1.6, 0.25, 1.7], [0.; 3]);
@@ -167,7 +183,7 @@ impl Art {
         }
         b.cube(black, [0.82, 0.37, 0.09], [0., 0.035, -0.815]);
         for y in [-0.08, 0.02, 0.12] {
-            b.cube(edge, [0.4, 0.03, 0.045], [-0.1, y, -0.875]);
+            b.cube(hot, [0.4, 0.03, 0.045], [-0.1, y, -0.875]);
         }
         b.sphere(mint, 0.18, [0., 0.18, 0.7]);
         b.cyl(steel, 0.2, 0.12, [0., 0.53, -0.35], false);
@@ -179,7 +195,7 @@ impl Art {
                 b.cyl(steel, r, h, [a.cos() * 0.31, a.sin() * 0.31, z], true);
             }
             b.cyl(
-                black,
+                hot,
                 0.087,
                 0.018,
                 [a.cos() * 0.31, a.sin() * 0.31, 2.585],
