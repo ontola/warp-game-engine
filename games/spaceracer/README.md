@@ -6,6 +6,21 @@ valid equal-content performance comparison. Source provenance remains pinned
 in `port-status.json`; original assets and their attribution are retained.
 There is no Godot runtime or Godot build/export step.
 
+## Playtest fixes, 5 December 2026 (round 3)
+
+- The road is a slab, not paper: edge walls 4.5 m deep, a keel under the
+  centreline (3.5 m deeper, flat under forks), a light line along the lower
+  edge (`DECK`, `KEEL` in visuals.rs). `road-view D` + `scenarios/road-depth.json`
+  look at it from beside and below.
+- Viewing spots are bigger (loges 34-46 m, five tiers; terraces 42-58 m,
+  eight tiers; towers 13-17 m) with open sides: a railing follows the tiers
+  down each end (posts, top rail, low glass), slim columns carry the loge
+  roof, stairs climb a centre aisle.
+- One lock style for every weapon: the railgun's LOCK arrow is gone; railgun,
+  missile and sentry targets all get the same brackets (grey when scenery
+  blocks the railgun). The railgun circle and every bracket follow the drawn
+  (interpolated) ship pose, like the mesh.
+
 ## Playtest fixes, 5 December 2026 (afternoon)
 
 - The start venue's grandstands now stand in every world (the cell and the

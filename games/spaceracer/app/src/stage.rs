@@ -173,7 +173,7 @@ pub struct Stage {
 }
 /// The grandstands seat at most this many Warp Humans (Growing Guns' bowl
 /// holds 15,000).
-pub const SPECTATOR_MAX: usize = 28_000;
+pub const SPECTATOR_MAX: usize = 30_000;
 fn vec(v: mlua::Vector) -> Vec3 {
     Vec3::new(v.x(), v.y(), v.z())
 }

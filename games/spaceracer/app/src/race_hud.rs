@@ -465,7 +465,8 @@ pub fn draw(
     }
     let rail_target=d.rail_preview.and_then(|shot|shot.target);
     if race.rail_ready(i) {
-        let pose=race.pose(i);
+        // The drawn (interpolated) pose, as the ship's mesh: no tick jitter.
+        let pose=poses[i];
         let ahead=pose.origin+pose.basis*(spaceracer::railgun::MUZZLE+Vec3::Z*200.);
         let vp=Mat4::perspective_rh(cam.fov_y,r[2]/r[3],0.15,10000.)*Mat4::look_at_rh(cam.pos,cam.target,up);
         let q=vp*ahead.extend(1.);
@@ -496,8 +497,16 @@ pub fn draw(
         Some(Weapon::GlideBomb) => preview.as_ref().and_then(|v| v.0),
         _ => homing,
     };
+    // One lock style for every weapon (Joep, 5 December 2026): brackets
+    // around the target ship; the railgun keeps its aim circle, and a rival
+    // in the circle but behind scenery gets dim grey brackets.
     let mut markers = Vec::new();
     if let Some(j) = target {
+        markers.push((j, false));
+    }
+    let blocked = (d.item == Some(Weapon::Railgun) && race.rail_ready(i) && target.is_none())
+        .then_some(d.rail_candidate).flatten();
+    if let Some(j) = blocked {
         markers.push((j, false));
     }
     for projectile in &race.projectiles {
@@ -547,6 +556,8 @@ pub fn draw(
         let half = ((hi - lo) * 0.5 + Vec2::splat(pad)).max(Vec2::new(23., 17.));
         let c = if incoming {
             [1., 0.12, 0.08, 0.8 + 0.15 * (race.clock as f32 * 6.).sin()]
+        } else if Some(j) == blocked {
+            [0.6, 0.66, 0.72, 0.55]
         } else if d.item==Some(Weapon::Railgun) || homing.is_some() {
             [0.55,1.,0.73,0.85]
         } else {
@@ -559,40 +570,6 @@ pub fn draw(
                 let a = [center.x + sx * half.x, center.y + sy * half.y];
                 v.line(a, [a[0] - sx * arm.x, a[1]], width, c);
                 v.line(a, [a[0], a[1] - sy * arm.y], width, c);
-            }
-        }
-    }
-    // Railgun: a lock arrow above whoever is inside the circle, so the player
-    // sees who a tap will hit. Dim grey when scenery blocks the shot.
-    // The cruise missile's lock arrow too: its target is often far ahead.
-    let missile_lock = (d.item == Some(Weapon::Missile)).then_some(homing).flatten();
-    if race.rail_ready(i) || missile_lock.is_some() {
-        let lock = if race.rail_ready(i) {
-            rail_target.map(|j| (j, true)).or(d.rail_candidate.map(|j| (j, false)))
-        } else {
-            missile_lock.map(|j| (j, true))
-        };
-        if let Some((j, clear)) = lock {
-            let vp = Mat4::perspective_rh(cam.fov_y, r[2] / r[3], 0.15, 10000.)
-                * Mat4::look_at_rh(cam.pos, cam.target, up);
-            let pose = poses[j];
-            let q = vp * (pose.origin + pose.basis.y_axis * 3.5).extend(1.);
-            if q.w > 0. {
-                let q = q.truncate() / q.w;
-                let point = Vec2::new(q.x * 0.5, -q.y * 0.5);
-                let at = Vec2::splat(0.5) + point * (1. + curvature * point.length_squared() * 4.);
-                let tip = [at.x * w, at.y * height - 14.];
-                let c = if clear { [0.55, 1., 0.73, 0.95] } else { [0.6, 0.66, 0.72, 0.55] };
-                let bob = if clear { (race.clock as f32 * 6.).sin() * 2. } else { 0. };
-                let tip = [tip[0], tip[1] + bob];
-                let l = [tip[0] - 11., tip[1] - 13.];
-                let rr = [tip[0] + 11., tip[1] - 13.];
-                v.line(l, tip, 2.2, c);
-                v.line(rr, tip, 2.2, c);
-                v.line(l, rr, 1.2, c);
-                if clear {
-                    v.text("LOCK", [tip[0], tip[1] - 30.], 10., TextAlign::Center, [140, 255, 186, 235]);
-                }
             }
         }
     }

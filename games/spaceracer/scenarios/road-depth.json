@@ -1,0 +1,11 @@
+{
+  "size": [1600, 900],
+  "note": "The road deck's thickness: look at it from beside and a little below (run with --biome and --seed).",
+  "steps": [
+    {"cmd":"demo","ticks":720},
+    {"cmd":"road-view 1500","ticks":2,"capture":"road-0.png"},
+    {"cmd":"road-view 3200","ticks":2,"capture":"road-1.png"},
+    {"cmd":"road-view 5200","ticks":2,"capture":"road-2.png"},
+    {"expect":"/error","equals":null}
+  ]
+}

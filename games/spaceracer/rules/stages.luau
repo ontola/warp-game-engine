@@ -481,9 +481,9 @@ local function elite_spots(ctx)
         local yaw=math.atan2(o.x,o.z)
         local face=math.atan2(-o.x,-o.z)
         local tower=kind==2
-        local L=tower and 0 or (kind==0 and R(24,32) or R(30,42))
-        local rows=kind==0 and 4 or (kind==1 and 6 or 0)
-        local radius=tower and R(11,14) or 0
+        local L=tower and 0 or (kind==0 and R(34,46) or R(42,58))
+        local rows=kind==0 and 5 or (kind==1 and 8 or 0)
+        local radius=tower and R(13,17) or 0
         local e=n.w+R(6,14)
         local depth=tower and radius*2 or 2.4+rows*RD+.6
         local base=n.p.y+(tower and R(3,10) or R(0,5))
@@ -579,19 +579,33 @@ local function elite_spots(ctx)
             for s=0,seats-1 do
                 if random()>.9 then continue end
                 local along=(s+.5)/seats-.5
+                if math.abs(along*(inside-1))<.9 then continue end -- the aisle
                 spectator(at_o(2.4+k*RD+RD*.5+R(-.12,.12),y)+f*(along*(inside-1)+R(-.1,.1)),face+R(-.3,.3),R(1.55,1.95))
             end
         end
         local wall=kind==0 and roofy or top+2.6
         put("box","shell",at_o(back+.3,(floor+wall)*.5),V(L,wall-floor,.6),V(0,yaw,0))
         put("box","shell",at_o(depth*.5,floor-.3),V(L,.6,depth+.4),V(0,yaw,0))
-        -- Side walls: solid up to the top tier, a tall glass pane above,
-        -- a lit front edge.
+        -- Open sides: people see up and down the track. A railing follows
+        -- the tiers down each end (posts, a top rail, a low glass panel),
+        -- slim columns carry the roof's front corners, and stairs climb the
+        -- aisle in the middle.
         for _,sgn in {-1,1} do
-            local sc=f*(sgn*(L*.5-.25))
-            put("box","shell",at_o(depth*.5,(floor+top+1.2)*.5)+sc,V(.5,top+1.2-floor,depth),V(0,yaw,0))
-            put("box","glass",at_o(depth*.5+.6,(top+1.2+wall)*.5)+sc,V(.3,wall-top-1.2,depth-1.2),V(0,yaw,0))
-            line(neon,at_o(.05,floor)+sc,at_o(.05,kind==0 and roofy or top+1.2)+sc,.16)
+            local sc=f*(sgn*(L*.5-.2))
+            for k=0,rows-1 do
+                local y=base+3.5+k*RS
+                local x0,x1=2.4+k*RD,2.4+(k+1)*RD
+                line("metal",at_o(x0,y+1.05)+sc,at_o(x1,y+1.05+(k<rows-1 and RS or 0))+sc,.12)
+                line("glass",at_o(x0,y+.45)+sc,at_o(x1,y+.45)+sc,.05)
+                line("metal",at_o(x0,y)+sc,at_o(x0,y+1.05)+sc,.1)
+            end
+            line(neon,at_o(2.4,top+1.1)+sc,at_o(2.4+rows*RD,top+1.1)+sc,.08)
+            put("box","shell",at_o(depth*.5,floor+.6)+sc,V(.4,1.2,depth),V(0,yaw,0))
+            if kind==0 then line("shell",at_o(.6,base+3.5)+sc,at_o(.6,roofy)+sc,.45) end
+        end
+        for k=0,rows-1 do
+            local y=base+3.5+k*RS
+            put("box","shell",at_o(2.4+k*RD+RD*.5,y+.02),V(1.6,.08,RD),V(0,yaw,0))
         end
         if kind==0 then
             put("box","shell",at_o(depth*.5-.8,roofy+.3),V(L+.8,.6,depth+2),V(0,yaw,0))
