@@ -308,16 +308,20 @@ fn the_catalog_shows_every_game_and_plays_the_middle_one() {
     for _ in 0..4 { lobby.update(1.0 / 60.0); }
     assert!(lobby.catalog.covers.get("a").is_some_and(|c| c.is_some()), "the data URI cover decodes");
     assert!(lobby.catalog.covers.get("b").and_then(|c| c.as_ref()).is_none(), "no cover: a title card");
-    // A cover the host sends later (a store cover it downloaded first) shows.
+    // A cover the host sends later (a store cover it downloaded first)
+    // shows; the desktop host sends a PNG file's path, not the image.
+    let file = std::env::temp_dir().join(format!("game-room-cover-{}.png", std::process::id()));
+    std::fs::write(&file, &png).unwrap();
     let mut later = party.clone();
-    later["library"][1]["cover"] = cover.clone().into();
+    later["library"][1]["cover"] = file.to_string_lossy().into_owned().into();
     to_lobby.send(json!({"type": "party_state", "party": later})).unwrap();
     for _ in 0..30 {
         if lobby.catalog.covers.get("b").is_some_and(|c| c.is_some()) { break; }
         std::thread::sleep(Duration::from_millis(10));
         lobby.update(1.0 / 60.0);
     }
-    assert!(lobby.catalog.covers.get("b").is_some_and(|c| c.is_some()), "a cover that arrives later decodes");
+    assert!(lobby.catalog.covers.get("b").is_some_and(|c| c.is_some()), "a cover file that arrives later decodes");
+    let _ = std::fs::remove_file(&file);
     let start = lobby.host.shelf_offset;
     press(&mut lobby, BTN_RB);
     assert_eq!(lobby.host.shelf_offset, (start + 1) % 3, "RB browses");

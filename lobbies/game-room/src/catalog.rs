@@ -8,7 +8,7 @@
 //! buttons under it to play or queue.
 //!
 //! Covers come from the library entries' `cover` (or `screenshot`) as a
-//! `data:image/png;base64,…` URI, as the host sends them, or from
+//! `data:image/png;base64,…` URI or a PNG file's path (the desktop host), or from
 //! [`Lobby::set_cover`] for a host that has them as files or URLs (the
 //! browser). Games without one get a title card in their colour.
 
@@ -20,6 +20,26 @@ use render::hud::HudImage;
 use render::picture::Picture;
 use crate::paint::Canvas;
 use std::sync::Arc;
+
+/// Art the lobby can draw: a data URI, or (from the desktop host, which runs
+/// on this computer) a PNG or JPEG file it wrote, so a party update does not
+/// carry megabytes of images that input then waits behind.
+fn art_source(v: &str) -> bool {
+    v.starts_with("data:") || (std::path::Path::new(v).is_absolute() && (v.ends_with(".png") || v.ends_with(".jpg")))
+}
+
+/// The bytes of the art file at `path` (up to 16 MB).
+fn art_file(path: &str) -> Option<Vec<u8>> {
+    #[cfg(target_arch = "wasm32")]
+    { let _ = path; None }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let file = std::fs::File::open(path).ok()?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(file, 16 << 20), &mut bytes).ok()?;
+        Some(bytes)
+    }
+}
 
 /// A decoded cover: the HUD image it is drawn as, and its size.
 pub use crate::paint::Cover;
@@ -182,7 +202,7 @@ impl Lobby {
 
     fn decode_covers(&mut self) {
         let wanted: Vec<(String, String)> = self.host.shelf_games().iter()
-            .map(|g| (get(g, "id", ""), [get(g, "cover", ""), get(g, "screenshot", "")].into_iter().find(|v| v.starts_with("data:")).unwrap_or_default()))
+            .map(|g| (get(g, "id", ""), [get(g, "cover", ""), get(g, "screenshot", "")].into_iter().find(|v| art_source(v)).unwrap_or_default()))
             .filter(|(id, uri)| !uri.is_empty() && self.catalog.cover_src.get(id) != Some(&quick_hash(uri)))
             .take(2).collect();
         for (id, uri) in wanted {
@@ -194,7 +214,7 @@ impl Lobby {
         // capture of the game as it was left (`live_screenshot`, replaced
         // whenever it changes) before the store's.
         let wanted: Vec<(String, String)> = self.host.library().iter()
-            .map(|g| (get(g, "id", ""), [get(g, "live_screenshot", ""), get(g, "gameplay", ""), get(g, "screenshot", "")].into_iter().find(|v| v.starts_with("data:")).unwrap_or_default()))
+            .map(|g| (get(g, "id", ""), [get(g, "live_screenshot", ""), get(g, "gameplay", ""), get(g, "screenshot", "")].into_iter().find(|v| art_source(v)).unwrap_or_default()))
             .filter(|(id, uri)| !uri.is_empty() && self.catalog.shot_src.get(id) != Some(&quick_hash(uri)))
             .take(1).collect();
         for (id, uri) in wanted {
@@ -205,7 +225,11 @@ impl Lobby {
     }
 
     fn decode_uri(&mut self, uri: &str) -> Option<Cover> {
-        let bytes = uri.split_once(";base64,").and_then(|(_, b)| base64::engine::general_purpose::STANDARD.decode(b.trim()).ok())?;
+        let bytes = if uri.starts_with("data:") {
+            uri.split_once(";base64,").and_then(|(_, b)| base64::engine::general_purpose::STANDARD.decode(b.trim()).ok())?
+        } else {
+            art_file(uri)?
+        };
         self.decode_cover(&bytes)
     }
 
