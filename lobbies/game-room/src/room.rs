@@ -477,6 +477,7 @@ pub fn build() -> RoomBuild {
     for (i, x) in l::PROFILE_DOORS.iter().map(|&x| x as f32).enumerate() {
         r.prompt(&format!("door{i}"), &[("Y", "Pick up")], Vec3::new(x, 3.15, BACK + 0.4));
     }
+    r.prompt("visit", &[("Y", "Enter a code")], Vec3::new(l::PLAQUE_CENTER[0] as f32, 3.15, BACK + 0.4));
     plaque(&mut r);
     let first = r.dump.instances.len();
     visit_screen(&mut r);
@@ -972,14 +973,15 @@ pub const VISIT_CENTER: [f32; 3] = [l::PLAQUE_CENTER[0] as f32, 7.3, l::PLAQUE_C
 pub const VISIT_SIZE: [f32; 2] = [2.4, 1.0];
 
 /// Visit another room (Joep, 27 November 2026: part of the room, not an
-/// overlay): a dark frame like the plaque's with a screen in it, the code
+/// overlay): painted on the wall over the plaque, no frame, the code
 /// slots painted on it (paint.rs `visit`).
 fn visit_screen(r: &mut RoomBuild) {
     let c = Vec3::from(VISIT_CENTER);
-    r.box_(Vec3::new(VISIT_SIZE[0] + 0.1, VISIT_SIZE[1] + 0.12, 0.1), c + Vec3::new(0.0, 0.0, -0.02), &m(Color::hex("0e0c18"), 0.4));
-    let texture = r.screen("visit", [528, 220], false);
+    // Painted on the wall: no frame and no panel (Joep, 2026-12-05).
+    let texture = r.screen("visit", [528, 220], true);
     let mut material = RoomBuild::screen_material(texture, 1.6);
     material.filter = 0;
+    material.transparent = true;
     r.quad(Vec2::new(VISIT_SIZE[0], VISIT_SIZE[1]), c + Vec3::new(0.0, 0.0, 0.04), &material);
 }
 

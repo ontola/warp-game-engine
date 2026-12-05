@@ -551,14 +551,20 @@ pub const HOVER_RING: Color = Color { r: 248.0 / 255.0, g: 205.0 / 255.0, b: 52.
 /// The visit-a-room screen (visit.rs): a kicker, the code's slots and
 /// what to do, lit in violet (interaction, DESIGN.md) while it takes a code.
 pub fn visit(c: &mut Canvas, v: &VisitShow) {
-    let [w, h] = c.size;
-    c.rect([0.0, 0.0, w, h], Color::hex("0c0a16"));
+    // On the wall itself, no panel behind it (Joep, 2026-12-05): "JOIN" in
+    // the plaque code's letters and size under it (the plaque draws 52 px
+    // on 145 px a metre, this sign 220), amber, then the code's slots.
+    let w = c.size[0];
     let lilac = crate::room::NIGHT_LILAC;
-    c.text(faces().bold, [0.0, 40.0], "VISIT A ROOM", TextAlign::Center, w, 26.0, AMBER);
+    if v.hover && !v.open {
+        let tw = render::hud::measure("JOIN", faces().wordmark, 78.0)[0];
+        hover_pill(c, [(w - tw) / 2.0 - 26.0, 4.0, tw + 52.0, 90.0], 3.0);
+    }
+    c.text(faces().wordmark, [0.0, 80.0], "JOIN", TextAlign::Center, w, 78.0, AMBER);
     let n = crate::visit::LEN;
-    let (side, gap) = (64.0, 12.0);
+    let (side, gap) = (56.0, 12.0);
     let x0 = (w - (n as f32 * (side + gap) - gap)) / 2.0;
-    let y = 64.0;
+    let y = 102.0;
     for i in 0..n {
         let r = [x0 + i as f32 * (side + gap), y, side, side];
         let focus = v.open && i == v.code.len();
@@ -569,19 +575,12 @@ pub fn visit(c: &mut Canvas, v: &VisitShow) {
             None if focus && v.pick.is_some() => (v.pick.unwrap().to_string(), lilac),
             None => ("·".into(), DIM),
         };
-        c.text(faces().bold, [r[0], r[1] + side / 2.0 + 14.0], &ch, TextAlign::Center, side, 40.0, color);
+        c.text(faces().bold, [r[0], r[1] + side / 2.0 + 12.0], &ch, TextAlign::Center, side, 34.0, color);
     }
-    let line = if !v.open { "Click here to enter a room code" }
-        else if v.pick.is_some() { "Stick picks · A types · B deletes" }
-        else { "Type the code · Enter to go · Esc cancels" };
-    if v.hover && !v.open {
-        // The mouse over it: the line is the button a click works, lit as
-        // every hovered button in the room (`hover_pill`).
-        let tw = render::hud::measure(line, regular(), 26.0)[0];
-        hover_pill(c, [(w - tw) / 2.0 - 22.0, h - 56.0, tw + 44.0, 50.0], 3.0);
-        text(c, line, [0.0, h - 22.0], 26.0, TEXT, w, TextAlign::Center);
-    } else {
-        text(c, line, [0.0, h - 20.0], 26.0, if v.open { TEXT } else { DIM }, w, TextAlign::Center);
+    // While it takes a code: how. Closed, the sign says nothing more.
+    if v.open {
+        let line = if v.pick.is_some() { "Type it, or stick + A · B deletes" } else { "Type the code · Enter goes · Esc cancels" };
+        text(c, line, [0.0, 202.0], 22.0, TEXT, w, TextAlign::Center);
     }
 }
 

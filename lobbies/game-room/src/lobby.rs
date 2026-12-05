@@ -538,6 +538,12 @@ impl Lobby {
             }
             "music" => self.command(json!({"type": "media_control", "action": station.action})),
             "privacy" => self.set_public(!self.host.public),
+            // A pad spells the code with the stick, and a keyboard here types it.
+            "visit" => {
+                let Some(id) = id else { self.open_visit(None); return };
+                let pad = self.keyboard_half(id).is_none();
+                self.open_visit(pad.then(|| id.to_string()));
+            }
             "exit" => {
                 let Some(id) = id else { return };
                 // The last one out quits Splitscreen Club (Y twice).
@@ -968,6 +974,7 @@ impl Lobby {
         let exit = if mouse_only.as_deref() == Some("exit") { if self.mouse_quit_armed() { "Click again to quit" } else { "Quit Splitscreen Club" } }
             else if self.last_one_out() { if self.mouse_quit_armed() { "Press again to quit" } else { "Quit Splitscreen Club" } } else { "Leave" };
         self.set_prompt("exit", &[("Y", exit, true)], true, occupied.contains_key("exit"));
+        self.set_prompt("visit", &[("Y", "Enter a code", true)], true, occupied.contains_key("visit") && !self.visit.open);
         let keyed_join = matches!(self.join_with, crate::live::JoinWith::Key(_));
         for (name, p) in self.prompts.iter_mut() {
             let mouse = mouse_only.as_deref() == Some(name.as_str());

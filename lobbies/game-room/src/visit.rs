@@ -47,8 +47,10 @@ impl Visit {
 }
 
 impl Lobby {
-    /// The field takes the keyboard: typed keys go to it, not to players.
-    pub fn visit_typing(&self) -> bool { self.visit.open && self.visit.owner.is_none() }
+    /// The field takes the keyboard: typed keys go to it, not to players,
+    /// also while a pad player spells it (Joep, 2026-12-05: A pad opens it
+    /// at the sign, and the code is typed on the keyboard).
+    pub fn visit_typing(&self) -> bool { self.visit.open }
 
     /// Open the field; `owner`, a pad player spelling with the stick.
     pub fn open_visit(&mut self, owner: Option<String>) {
