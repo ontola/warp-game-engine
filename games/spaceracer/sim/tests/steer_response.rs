@@ -1,0 +1,68 @@
+//! How fast a full stick step turns into heading, sideways motion and camera
+//! turn on a straight road at cruise. Prints the numbers (`--nocapture`) and
+//! guards the player handling against creeping back to a sluggish feel.
+use glam::{Mat3, Vec3};
+use spaceracer::chase::{Chase, Tuning};
+use spaceracer::handling::{DT, HandlingGains, Input, Pilot, Surface, TOP_SPEED};
+use spaceracer::race_rules::Pose;
+
+pub struct Trace { pub heading: Vec<f64>, pub slip: Vec<f64>, pub camera: Vec<f64> }
+
+/// As rules/effects.luau ships it, with camera `follow` (0: the original 6.5/s).
+fn camera_tuning(follow: f64) -> Tuning {
+    Tuning { distance: 13.5, height: 5.5, speed_pullback: 0.004, boost_pullback: 1., fov_base: 72., fov_speed: 8.,
+        fov_surge: 8., fov_boost: 12., shake: 1.5, ship_screen: 0.5, follow }
+}
+/// Keep equal to `follow` in rules/effects.luau.
+const SHIPPED_FOLLOW: f64 = 14.;
+
+pub fn run(gains: HandlingGains, follow: f64, ticks: usize) -> Trace {
+    let mut p = Pilot { speed: TOP_SPEED, energy: 100., ..Pilot::default() };
+    let road = Surface { width: 1.0e6, rails: false, ..Surface::default() }; // never reaches a rail
+    let mut cam = Chase::default();
+    let mut t = Trace { heading: vec![], slip: vec![], camera: vec![] };
+    let pose = |p: &Pilot| Pose { origin: Vec3::new(-p.x as f32, 0., p.distance as f32), basis: Mat3::from_rotation_y(-p.heading as f32) };
+    // Settle straight first so the camera sits behind the ship.
+    for _ in 0..240 {
+        p.ground_step_tuned(Input { throttle: 1., ..Input::default() }, road, DT, gains);
+        p.distance += p.speed * p.heading.cos() * DT;
+        cam.update_tuned(pose(&p), p.speed, false, p.acceleration, DT, false, true, 16. / 9., camera_tuning(follow));
+    }
+    let (x0, cam0) = (p.x, cam.forward().x.atan2(cam.forward().z) as f64);
+    for _ in 0..ticks {
+        p.ground_step_tuned(Input { throttle: 1., steer: 1., ..Input::default() }, road, DT, gains);
+        p.distance += p.speed * p.heading.cos() * DT;
+        cam.update_tuned(pose(&p), p.speed, false, p.acceleration, DT, false, true, 16. / 9., camera_tuning(follow));
+        t.heading.push(p.heading);
+        t.slip.push(p.slip);
+        t.camera.push(-(cam.forward().x.atan2(cam.forward().z) as f64 - cam0));
+        let _ = x0;
+    }
+    t
+}
+
+/// Milliseconds until `v` first reaches `fraction` of its settled value (at 2 s).
+pub fn ms_to(v: &[f64], fraction: f64) -> f64 {
+    let goal = v[v.len() - 1] * fraction;
+    v.iter().position(|x| x.abs() >= goal.abs()).map_or(f64::INFINITY, |i| (i + 1) as f64 * DT * 1000.)
+}
+
+fn report(name: &str, g: HandlingGains, follow: f64) -> Trace {
+    let t = run(g, follow, 240);
+    println!("{name:<28} heading 50%/90%: {:>4.0}/{:>4.0} ms  sideways 50%/90%: {:>4.0}/{:>4.0} ms  camera 50%/90%: {:>4.0}/{:>4.0} ms  | settled heading {:.2} rad, sideways {:.0} m/s",
+        ms_to(&t.heading, 0.5), ms_to(&t.heading, 0.9), ms_to(&t.slip, 0.5), ms_to(&t.slip, 0.9), ms_to(&t.camera, 0.5), ms_to(&t.camera, 0.9), t.heading[239], t.slip[239]);
+    t
+}
+
+#[test]
+fn steer_step_response() {
+    println!("before (original handling, camera 6.5/s):");
+    report("  gain 1", HandlingGains::default(), 0.);
+    report("  gain 1.85", HandlingGains { steering: 1.85, ..HandlingGains::default() }, 0.);
+    println!("after (player handling, camera {SHIPPED_FOLLOW}/s):");
+    let player = HandlingGains::player();
+    let t = report("  gain 1", player, SHIPPED_FOLLOW);
+    report("  gain 1.85", HandlingGains { steering: 1.85, ..player }, SHIPPED_FOLLOW);
+    // A full stick step moves the ship sideways at half its 0.5 s speed within 100 ms (was 267 ms before 5 December 2026).
+    assert!(ms_to(&t.slip, 0.5) <= 100., "sideways response too slow: {} ms", ms_to(&t.slip, 0.5));
+}

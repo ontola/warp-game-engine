@@ -291,7 +291,7 @@ impl Race {
             }
         }
         Ok(Self {
-            player_handling: Default::default(),
+            player_handling: crate::handling::HandlingGains::player(),
             world,
             combat,
             environment,

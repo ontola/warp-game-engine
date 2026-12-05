@@ -41,11 +41,22 @@ pub struct HandlingGains {
     pub lateral_grip: f64,
     pub yaw_assist: f64,
     pub strafe: f64,
+    /// How quickly the nose and the sideways motion follow the stick: scales
+    /// the yaw rate and the auto-straighten together (same settled angle,
+    /// shorter lag) and the planted (non-drift) lateral grip.
+    pub response: f64,
 }
 impl Default for HandlingGains {
     fn default() -> Self {
-        Self { steering: 1., thrust: 1., lateral_grip: 1., yaw_assist: 1., strafe: 1. }
+        Self { steering: 1., thrust: 1., lateral_grip: 1., yaw_assist: 1., strafe: 1., response: 1. }
     }
+}
+impl HandlingGains {
+    /// What a human pilot drives with by default; bots keep `default`, the
+    /// original Godot handling. Joep, 5 December 2026: every steer felt
+    /// delayed (90% of the turn only after ~0.7 s), so players get a 4x
+    /// faster response with the same settled angles.
+    pub fn player() -> Self { Self { response: 4., ..Self::default() } }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Zone {
@@ -279,8 +290,8 @@ impl Pilot {
         self.acceleration = accel.max(0.0);
         self.speed = (self.speed + accel * dt).clamp(0.0, MAX_SPEED);
         let instability = smooth(435.0, 605.0, self.speed) * (1.0 - planted.clamp(0.0, 1.0) * 0.72);
-        let yaw = steer * gains.steering * lerp(1.65, 3.8, self.slide) * (1.0 + instability * 0.22);
-        let assistance = gains.yaw_assist * smooth(35.0, 130.0, self.speed)
+        let yaw = steer * gains.steering * gains.response * lerp(1.65, 3.8, self.slide) * (1.0 + instability * 0.22);
+        let assistance = gains.yaw_assist * gains.response * smooth(35.0, 130.0, self.speed)
             * lerp(3.5, 0.8, self.slide)
             * (1.0 - instability * 0.45);
         let facing = wrap(self.heading);
@@ -295,7 +306,7 @@ impl Pilot {
             * lerp(0.25, 1.0, self.slide)
             * (1.0 + instability * 0.5)
             * dt;
-        let grip = gains.lateral_grip * lerp(14.0, 1.8, self.slide)
+        let grip = gains.lateral_grip * lerp(14.0 * gains.response, 1.8, self.slide)
             * (1.0 + planted * 0.75 - loose * 0.48)
             * (1.0 - self.unload * 0.35)
             * (1.0 - instability * 0.58);
