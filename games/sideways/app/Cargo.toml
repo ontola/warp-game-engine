@@ -16,6 +16,7 @@ gdcompat.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 render = { path = "../../../engine/crates/render" }
+assets = { path = "../../../engine/crates/assets" }
 app = { path = "../../../engine/crates/app" }
 audio = { path = "../../../engine/crates/audio" }
 toml.workspace = true

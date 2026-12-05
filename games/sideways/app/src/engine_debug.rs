@@ -21,10 +21,11 @@ enum ScriptEvent { Key(DebugKey), Pointer([f32;2]), Down, Up }
 /// and 46 % fewer shadow triangles (6.4 M / 17.9 M -> 3.8 M / 9.7 M at
 /// 1440p) for 3-4 ms a frame on an M5 Pro, at 49.5 dB against 1 px.
 pub const DEFAULT_LOD_PIXELS: f32 = 2.0;
-/// Distant sun shadow casters may be as coarse as one camera pixel at their
-/// distance: 2 views 2.31 -> 1.66 ms shadow raster on the Mancave (4K DLSS-P),
-/// image diff limited to faint far shadow edges (2026-11-11).
-pub const SHADOW_DISTANCE_LOD: f32 = 1.0;
+/// Off (0), as in every other Warp game (Warp Theft Auto included): coarser
+/// distant casters (1.0 saved 0.65 ms shadow raster at 2 views, 2026-11-11)
+/// made tree shadows change shape where the 24 m near map hands over, which
+/// Joep saw as shadow pop-in (2026-12-05). KERN_SHADOW_DISTANCE_LOD overrides.
+pub const SHADOW_DISTANCE_LOD: f32 = 0.0;
 
 pub struct EngineDebug {
     pub ui:DebugUi,

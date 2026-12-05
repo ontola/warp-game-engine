@@ -525,6 +525,11 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
             let (metadata, pool) = crate::plant_population::plant_forest(&mut scene, stage, &chunks, cameras)?;
             (metadata, Some(pool))
         }
+        Mode::Cards => {
+            let (meshes, metadata) = crate::plant_population::grown_trees::add_card_sources(&mut scene, pine_tint, &mut mesh_names, &r.join("assets/trees/cards"))?;
+            tree_meshes = meshes;
+            (metadata, None)
+        }
         Mode::Grown | Mode::GrownLow => {
             if std::env::var("SIDEWAYS_VOXEL_TREE_PATCH").is_ok_and(|v| v != "0") {
                 return Err("SIDEWAYS_VOXEL_TREE_PATCH uses only reference-tree volumes".into());
