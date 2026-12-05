@@ -167,6 +167,12 @@ impl<'a> Canvas<'a> {
     /// Draw `dx` further right (a prompt centred in a wider screen).
     pub fn shift(&mut self, dx: f32) { self.origin[0] += dx * self.k; self.size[0] -= dx; }
 
+    /// A canvas `size` big at `at` on this one, drawn `k` times as large:
+    /// a room painter (a prompt) used in the HUD at its on-screen size.
+    pub fn inset(&mut self, at: [f32; 2], size: [f32; 2], k: f32) -> Canvas<'_> {
+        Canvas { origin: self.at(at), size, k: self.k * k, clip_to: self.clip_to, list: &mut *self.list }
+    }
+
     fn at(&self, p: [f32; 2]) -> [f32; 2] { [self.origin[0] + p[0] * self.k, self.origin[1] + p[1] * self.k] }
 
     /// Later shapes go over the text drawn so far (text otherwise draws last).
@@ -766,7 +772,7 @@ pub fn prompt(c: &mut Canvas, state: &Prompt) {
         let pill = label_x - x + tw + 22.0;
         let hovered = state.mouse && state.hover.as_deref() == Some(key.as_str());
         // The hovered button is the one a click works: lit, with a ring.
-        if hovered { hover_pill(c, [x, 6.0, pill, h - 12.0], 4.0); } else { c.style_box([x, 6.0, pill, h - 12.0], [h / 2.0 - 6.0; 4], crate::godot::rgba(0.03, 0.03, 0.06, 0.82), None); }
+        if hovered { hover_pill(c, [x, 6.0, pill, h - 12.0], 4.0); } else { c.style_box([x, 6.0, pill, h - 12.0], [h / 2.0 - 6.0; 4], crate::room::PANEL, None); }
         let on = state.enabled && *item_on;
         let color = if on { pad_color(key).unwrap_or(TEXT) } else { Color::hex("55516a") };
         let pressed = state.pressed.as_ref().filter(|p| &p.0 == key).map_or(0.0, |p| p.1);

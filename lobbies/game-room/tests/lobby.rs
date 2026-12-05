@@ -536,3 +536,28 @@ fn the_windows_hosts_keyboard_is_no_controller_on_the_table() {
     lobby.controllers_changed(&[frame("ordinal:0", 8), frame("local:keyboard", 0)]);
     assert!(lobby.mood.pad_activity > 0.0, "the pad's Y jiggles the pads");
 }
+
+#[test]
+fn under_the_qr_code_y_enters_a_room_code() {
+    let party = json!({
+        "players": [{"id": "p0", "name": "Sanne", "color": "#e36c76"}],
+        "seats": [{"index": 0, "occupant": {"kind": "local", "player_id": "p0"}, "controller": "pad-a"}],
+        "library": [], "playlist": {"entries": [], "current": null},
+    });
+    let (url, _to_lobby, _from_lobby) = fake_host(party);
+    let config = splitscreen_club::lobby::Config { url, lobby_id: "game-room".into(), token: "secret".into(), links_base: String::new() };
+    let mut lobby = Lobby::connect_with(options(), config).unwrap();
+    run_until(&mut lobby, |l| l.accepts_input() && l.world.player("p0").is_some());
+    let x = game_room_sim::layout::stand_x(game_room_sim::layout::PLAQUE_CENTER[0]);
+    for _ in 0..30 {
+        if let Some(p) = lobby.world.player_mut("p0") { p.x = x; }
+        tick(&mut lobby);
+    }
+    lobby.update(1.0 / 60.0);
+    assert_eq!(lobby.prompt_active.get("visit"), Some(&true), "the Y prompt shows");
+    // Hands off first: input held from before the room took it stays blocked.
+    lobby.input("p0", 0, [0.0; 2]);
+    lobby.input("p0", game_room_sim::world::BTN_Y, [0.0; 2]);
+    tick(&mut lobby);
+    assert!(lobby.visit.open, "Y opens the code field");
+}

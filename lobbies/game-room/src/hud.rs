@@ -218,7 +218,7 @@ fn item_hints(lobby: &Lobby, c: &mut Canvas, view_proj: Mat4, size: [u32; 2]) {
         let (Some(at), Some(above)) = (project(view_proj, size, top), project(view_proj, size, top + Vec3::new(0.0, 0.4032, 0.0))) else { continue };
         let factor = ((at[0] - above[0]).powi(2) + (at[1] - above[1]).powi(2)).sqrt() / 96.0;
         let label = if kind == game_room_sim::world::Kind::Ball { "Kick" } else { "Pick up" };
-        badge(c, at, factor, "B", half.and_then(|h| crate::paint::key_cap_on(h, "B")), label, crate::room::PAD_B, pressed, size);
+        badge(c, at, factor, "B", half, label, pressed, size);
     }
     // Someone carrying a player: B throws them, out of the party when the
     // exit door is close in the way they face.
@@ -230,38 +230,32 @@ fn item_hints(lobby: &Lobby, c: &mut Canvas, view_proj: Mat4, size: [u32; 2]) {
         let top = Vec3::new(p.x as f32, p.y as f32 + 3.3, lobby.actor_depth(&p.id));
         let (Some(at), Some(above)) = (project(view_proj, size, top), project(view_proj, size, top + Vec3::new(0.0, 0.4032, 0.0))) else { continue };
         let factor = ((at[0] - above[0]).powi(2) + (at[1] - above[1]).powi(2)).sqrt() / 96.0;
-        let cap = lobby.keyboard_half(&p.id).and_then(|h| crate::paint::key_cap_on(h, "B"));
-        badge(c, at, factor, "B", cap, label, crate::room::PAD_B, 0.0, size);
+        badge(c, at, factor, "B", lobby.keyboard_half(&p.id), label, 0.0, size);
     }
     c.over();
 }
 
-/// room.gd `draw_prompt` for one button, scaled by `k` and centred on `at`.
-/// `cap`: a keyboard player's key, drawn as its keycap instead of the disc.
+/// A hint over something in the room (an item's "B Pick up", "B Throw"):
+/// the room's own prompt (paint::prompt, DESIGN.md "Prompt"), one button,
+/// scaled by `k` and centred on `at`. `half`: the keyboard half of whoever
+/// it is for, drawn as their keycap.
 #[allow(clippy::too_many_arguments)]
-fn badge(c: &mut Canvas, at: [f32; 2], k: f32, key: &str, cap: Option<&str>, label: &str, color: Color, pressed: f32, size: [u32; 2]) {
-    let h = 96.0 * k;
-    let tw = render::hud::measure(label, bold(), 44.0 * k)[0];
-    let glyph = cap.map_or(96.0, |cap| crate::paint::key_cap_width(cap) + 24.0) * k;
-    let full = [40.0 * k + glyph + 36.0 * k + tw, h];
+fn badge(c: &mut Canvas, at: [f32; 2], k: f32, key: &str, half: Option<u8>, label: &str, pressed: f32, size: [u32; 2]) {
+    let items = vec![(key.to_string(), label.to_string())];
+    let [pw, ph] = crate::room::prompt_size(&items).map(|v| v as f32);
+    let full = [pw * k, ph * k];
     let x0 = (at[0] - full[0] / 2.0).clamp(4.0, size[0] as f32 - full[0] - 4.0);
     let y0 = (at[1] - full[1] / 2.0).clamp(4.0, size[1] as f32 - full[1] - 4.0);
-    let x = x0 + 20.0 * k;
-    c.style_box([x, y0 + 6.0 * k, glyph + tw + 16.0 * k, h - 12.0 * k], [h / 2.0 - 6.0 * k; 4], crate::room::PANEL, None);
-    if let Some(cap) = cap {
-        crate::paint::keycap(c, [x + 12.0 * k, y0 + 12.0 * k, glyph - 24.0 * k, 70.0 * k], cap, pressed, true);
-        c.text(bold(), [x + glyph - 6.0 * k, y0 + h / 2.0 + 16.0 * k], label, TextAlign::Left, -1.0, 44.0 * k, TEXT);
-        return;
-    }
-    let center = [x + h / 2.0 - 4.0 * k, y0 + h / 2.0];
-    c.circle(center, h / 2.0 - 13.0 * k, color.darkened(0.65));
-    let r = h / 2.0 - 14.0 * k;
-    let squash = 1.0 - pressed * 0.18;
-    let face = [center[0], center[1] + pressed * 10.0 * k];
-    let points: Vec<[f32; 2]> = (0..32).map(|i| { let a = i as f32 / 32.0 * std::f32::consts::TAU; [face[0] + a.cos() * r, face[1] + a.sin() * r * squash] }).collect();
-    c.polygon(&points, color.darkened(pressed * 0.12));
-    c.text(bold(), [x + 10.0 * k, y0 + h / 2.0 + (17.0 + pressed * 10.0) * k], key, TextAlign::Center, h - 28.0 * k, 48.0 * k, BG);
-    c.text(bold(), [x + 90.0 * k, y0 + h / 2.0 + 16.0 * k], label, TextAlign::Left, -1.0, 44.0 * k, TEXT);
+    let state = crate::paint::Prompt {
+        items: vec![(key.into(), label.into(), true)],
+        enabled: true,
+        pressed: (pressed > 0.0).then(|| (key.to_string(), pressed)),
+        keys: half.is_some_and(|h| crate::paint::key_cap_on(h, key).is_some()),
+        half: half.unwrap_or(0),
+        ..Default::default()
+    };
+    let mut inner = c.inset([x0, y0], [pw, ph], k);
+    crate::paint::prompt(&mut inner, &state);
 }
 
 /// A Start menu's box and its item rows (main.gd `_draw_menu` layout),

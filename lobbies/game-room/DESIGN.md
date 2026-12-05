@@ -221,6 +221,30 @@ its slot, 54 px tall @1080p (5 % of the screen), gap 0.25 × the height.
 Disabled: glyph at 35 %, label at 40 %. A mouse over it gets a faint
 pill (white 8 %, radius full) so it reads as clickable; no border.
 
+### Prompt (what a button does here)
+
+One component for every "button + verb" that floats by something a
+player can use: the room's station prompts (TV, shelf, Up next, jukebox,
+doors, exit, JOIN sign) and the HUD hints over a player (an item's
+`[B] Pick up`, a carried item's `[B] Throw`). Joep, 2026-12-05: one look,
+one component.
+
+- Drawn only by `paint::prompt` (in the HUD through `Canvas::inset`, in
+  the room on a `prompt_<name>` screen). No other code draws a glyph
+  with a verb next to it.
+- A `PANEL` pill (radius full), the glyph (pad button, or a keycap for a
+  keyboard player, never both), then the verb in Outfit 800 at 44 px on a
+  96 px tall texture; several buttons sit in one pill, left to right.
+- Same colours in the room and the HUD: room prompts are unlit (glow
+  1.0 when active), so the fog and lights never tint them. A verb that
+  can't be used right now dims, the pill stays the same.
+- Placement: over the thing it works, at the same height as its
+  neighbours. The JOIN sign's prompt sits above the sign, because the
+  pickup doors' prompts take the row under the QR plaque.
+- One button per verb, Y for "use" everywhere. The only exception: at a
+  pickup door with a waiting profile, Y picks the profile up, so the JOIN
+  sign above it takes X.
+
 ### Hover (mouse, in the room)
 
 What a mouse click works in the room is lit where it is, drawn by the

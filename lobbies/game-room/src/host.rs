@@ -531,7 +531,7 @@ impl Host {
         }
         // Under the QR code and the visit sign over it: Y types a room code
         // (Joep, 2026-12-05).
-        if (x - l::PLAQUE_CENTER[0]).abs() <= 1.1 {
+        if under_plaque(x) {
             return Some(Station { id: "visit".into(), kind: "visit".into(), label: "Enter a room code".into(), enabled: true, ..Default::default() });
         }
         None
@@ -570,6 +570,11 @@ impl Host {
         }).collect()
     }
 }
+
+/// Whether furniture at x is under the QR code and the JOIN sign over it.
+/// The pickup doors hang there too: a profile waiting at one takes Y, and
+/// X still opens the visit (Joep, 2026-12-05: no prompt at the sign).
+pub fn under_plaque(x: f64) -> bool { (x - l::PLAQUE_CENTER[0]).abs() <= 1.1 }
 
 #[cfg(test)]
 mod tests {
@@ -723,6 +728,7 @@ mod tests {
         assert_eq!(at(l::stand_x(l::JUKEBOX)).unwrap().1, "Play music");
         assert_eq!(at(l::stand_x(l::EXIT_DOOR)).unwrap().0, "exit");
         assert_eq!(at(l::stand_x(l::PROFILE_DOORS[0])), Some(("door0".into(), "Hold Y to become Sanne".into(), true)));
+        assert_eq!(at(l::stand_x(l::PLAQUE_CENTER[0])).map(|s| s.0), Some("visit".into()), "under the QR code and the JOIN sign");
         assert_eq!(at(l::stand_x(7.0)), None);
     }
 

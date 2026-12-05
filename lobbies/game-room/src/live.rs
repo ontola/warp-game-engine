@@ -697,7 +697,9 @@ impl Lobby {
             self.stage.room.dump.instances[p.instance].transform = glam::Mat4::from(at).to_cols_array();
             changed.push((p.instance, active));
             let glow = self.prompt_glow.entry(p.name.clone()).or_insert(0.85);
-            let target = if active { 1.6 } else { 0.85 };
+            // As painted when shown, so a prompt in the room has the same
+            // colours as the same prompt in the HUD (an item's B Pick up).
+            let target = if active { 1.0 } else { 0.85 };
             let next = if (*glow - target).abs() <= delta * 3.0 { target } else { *glow + (target - *glow).signum() * delta * 3.0 };
             if next != *glow {
                 *glow = next;

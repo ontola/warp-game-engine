@@ -335,6 +335,10 @@ impl Lobby {
             if pressed & BTN_Y != 0 { self.holds.insert(id.into(), (station.as_ref().unwrap().id.clone(), self.time)); }
         } else if pressed & BTN_Y != 0 { self.use_station(id, false); }
         if station_x && pressed & BTN_X != 0 { self.use_station(id, true); }
+        if kind == "door" && pressed & BTN_X != 0 && self.at_door_under_plaque(id) {
+            let visit = Station { id: "visit".into(), kind: "visit".into(), enabled: true, ..Default::default() };
+            self.use_station_as(Some(id), visit, false);
+        }
         if kind == "shelf" && pressed & (BTN_LB | BTN_RB) != 0 {
             let key = if pressed & BTN_LB != 0 { "LB" } else { "RB" };
             self.press_prompt("shelf", key);
@@ -418,6 +422,13 @@ impl Lobby {
     }
 
     pub fn station_for(&self, id: &str) -> Option<Station> { self.world.player(id).and_then(|p| self.host.station_for(p)) }
+
+    /// A player at a pickup door under the JOIN sign: X opens the visit
+    /// there, since Y picks up the profile waiting at that door.
+    pub fn at_door_under_plaque(&self, id: &str) -> bool {
+        self.station_for(id).is_some_and(|s| s.kind == "door")
+            && self.world.player(id).is_some_and(|p| crate::host::under_plaque(game_room_sim::layout::apparent_x(p.x, 0.0)))
+    }
 
     fn cooldown(&mut self, key: String) -> bool {
         let now = monotonic();
@@ -974,7 +985,11 @@ impl Lobby {
         let exit = if mouse_only.as_deref() == Some("exit") { if self.mouse_quit_armed() { "Click again to quit" } else { "Quit Splitscreen Club" } }
             else if self.last_one_out() { if self.mouse_quit_armed() { "Press again to quit" } else { "Quit Splitscreen Club" } } else { "Leave" };
         self.set_prompt("exit", &[("Y", exit, true)], true, occupied.contains_key("exit"));
-        self.set_prompt("visit", &[("Y", "Enter a code", true)], true, occupied.contains_key("visit") && !self.visit.open);
+        // Over the JOIN sign, clear of the door prompts under it: Y there,
+        // X at a door where a profile waits.
+        let at_door = ids.iter().any(|id| !self.menus.contains_key(id) && self.at_door_under_plaque(id));
+        let key = if occupied.contains_key("visit") { "Y" } else { "X" };
+        self.set_prompt("visit", &[(key, "Enter a code", true)], true, (occupied.contains_key("visit") || at_door) && !self.visit.open);
         let keyed_join = matches!(self.join_with, crate::live::JoinWith::Key(_));
         for (name, p) in self.prompts.iter_mut() {
             let mouse = mouse_only.as_deref() == Some(name.as_str());

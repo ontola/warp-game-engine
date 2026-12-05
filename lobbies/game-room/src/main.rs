@@ -76,6 +76,8 @@ fn run() -> Result<(), String> {
         if let Some(name) = arg("--pending") {
             lobby.set_links(serde_json::json!({"room": {"pending": [{"id": "shot", "profile": {"display_name": name}}]}}));
         }
+        // `--no-pending`: nobody waiting at the doors.
+        if flag("--no-pending") { lobby.set_links(serde_json::json!({"room": {"pending": []}})); }
         // `--bug`: a bug just reported at the table, its describe link's QR code.
         if flag("--bug") {
             let url = "https://splitscreen.club/b/k7mq2xz9pw";
@@ -185,6 +187,11 @@ fn run() -> Result<(), String> {
                     let id = lobby.world.players[0].id.clone();
                     if lobby.station_for(&id).is_some_and(|s| s.kind == "shelf") { break; }
                 }
+            }
+            // `--stand X`: the first player stands in front of furniture at X
+            // (the plaque: 10.1).
+            if let Some(x) = arg("--stand").and_then(|v| v.parse::<f64>().ok()) && t < 3 {
+                if let Some(p) = lobby.world.players.first_mut() { p.x = game_room_sim::layout::stand_x(x); p.y = 0.0; }
             }
             if flag("--keyboard") && t < 3 {
                 if let Some(p) = lobby.world.players.first_mut() { p.x = -9.6; p.y = 0.0; }

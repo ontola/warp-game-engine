@@ -477,7 +477,9 @@ pub fn build() -> RoomBuild {
     for (i, x) in l::PROFILE_DOORS.iter().map(|&x| x as f32).enumerate() {
         r.prompt(&format!("door{i}"), &[("Y", "Pick up")], Vec3::new(x, 3.15, BACK + 0.4));
     }
-    r.prompt("visit", &[("Y", "Enter a code")], Vec3::new(l::PLAQUE_CENTER[0] as f32, 3.15, BACK + 0.4));
+    // Over the JOIN sign, like the TV's and the shelf's over theirs: the
+    // pickup doors' prompts take the row under the plaque.
+    r.prompt("visit", &[("Y", "Enter a code")], Vec3::new(l::PLAQUE_CENTER[0] as f32, VISIT_CENTER[1] + 0.85, BACK + 0.4));
     plaque(&mut r);
     let first = r.dump.instances.len();
     visit_screen(&mut r);
