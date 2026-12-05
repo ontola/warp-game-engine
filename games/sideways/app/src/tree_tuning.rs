@@ -68,6 +68,24 @@ fn root_rank(root:[f32;3])->f64 {
     let key=(root[0].to_bits() as u64)^((root[2].to_bits() as u64)<<32)^0x7e55_1a8d_0ea4_6c39;
     (mix(key)>>11) as f64 / 9_007_199_254_740_992.0
 }
+/// Smooth value noise in 0..1 over world XZ, cell `GROVE_M` metres.
+const GROVE_M:f64=55.0;
+fn grove_noise(root:[f32;3])->f64 {
+    let (x,z)=(f64::from(root[0])/GROVE_M,f64::from(root[2])/GROVE_M);
+    let (ix,iz)=(x.floor(),z.floor());let (fx,fz)=(x-ix,z-iz);
+    let corner=|dx:f64,dz:f64|{let k=((ix+dx) as i64 as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)^((iz+dz) as i64 as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f)^0x51ed_2701;
+        (mix(k)>>11) as f64/9_007_199_254_740_992.0};
+    let s=|t:f64|t*t*(3.0-2.0*t);let (u,v)=(s(fx),s(fz));
+    let a=corner(0.0,0.0)+(corner(1.0,0.0)-corner(0.0,0.0))*u;
+    let b=corner(0.0,1.0)+(corner(1.0,1.0)-corner(0.0,1.0))*u;
+    a+(b-a)*v
+}
+/// Local keep share: clearings where the noise is low, full groves where
+/// it is high; averages close to `density` over a stage.
+fn keep_share(density:f64,root:[f32;3])->f64 {
+    let n=grove_noise(root);
+    (density*(0.15+1.7*n)).clamp(0.0,1.0)
+}
 fn scale_of(instance:&GpuInstance)->Result<[f32;2],String> {
     let x=glam::Vec3::new(instance.rows[0][0],instance.rows[1][0],instance.rows[2][0]);
     let y=glam::Vec3::new(instance.rows[0][1],instance.rows[1][1],instance.rows[2][1]);
@@ -161,8 +179,13 @@ impl Baseline {
             material_count:scene.materials.len(),cluster_count:scene.clusters.len()})
     }
 
+    /// Thinning follows a ~55 m noise field, so a lower count opens
+    /// clearings and leaves denser groves instead of thinning evenly
+    /// (Joep, 2026-12-05: "unnatural, too evenly spread"). The mean kept
+    /// share stays `density`; 100% still keeps every authored tree.
     fn selected(&self,settings:Settings)->Vec<bool> {
-        self.trees.iter().map(|tree| settings.density==1.0 || tree.rank<f64::from(settings.density)).collect()
+        self.trees.iter().map(|tree| settings.density==1.0
+            || tree.rank<keep_share(f64::from(settings.density),tree.root)).collect()
     }
 
     /// Restore original bytes first, then apply the selected absolute settings.
@@ -249,6 +272,18 @@ mod tests {
         (scene,physics)
     }
 
+    #[test]
+    fn thinning_opens_clearings_but_keeps_the_mean_count() {
+        let mut kept=0usize;let mut lowest=1.0f64;let mut highest=0.0f64;let n=200*200;
+        for i in 0..n {
+            let root=[(i%200) as f32*7.0,0.0,(i/200) as f32*7.0];
+            let share=keep_share(0.85,root);lowest=lowest.min(share);highest=highest.max(share);
+            kept+=usize::from(root_rank(root)<share);
+        }
+        let mean=kept as f64/n as f64;
+        assert!((0.7..0.95).contains(&mean),"mean kept {mean}");
+        assert!(lowest<0.3 && highest==1.0,"clearings {lowest} and full groves {highest}");
+    }
     #[test]
     fn tree_settings_are_bounded_and_default_is_exact_baseline() {
         let (mut scene,mut physics)=fixture();let baseline=Baseline::capture(&scene,&physics).unwrap();
