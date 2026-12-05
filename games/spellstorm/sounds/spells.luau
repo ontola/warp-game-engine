@@ -84,3 +84,9 @@ sound("spikes", function()
   local hit = (modal(highpass(noise(), 1000) * expdecay(0.004), expr("400 + 1200 * b", { b = bright }), 1, { { 1, 0.15, 1 }, { 2.3, 0.08, 0.5 } }) * 0.03) * 0.35
   return mix(grind, hit) * 0.75
 end)
+
+-- A spray (flamethrower) running; live it is a looped recording.
+sound("spray", function()
+  length(1.0)
+  return lowpass(noise("brown"), 900) * 0.4
+end)

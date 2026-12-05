@@ -366,6 +366,11 @@ pub struct Sounds {
     last: HashMap<String, f64>,
     hp: Vec<f64>,
     amb_t: f64,
+    /// Footsteps: per walker, where it was last tick and how far it went
+    /// since its last step.
+    walk: HashMap<u64, (Vec3, f32)>,
+    /// Running sprays (the flamethrower) and the loop each one plays.
+    streams: HashMap<u64, (Handle, usize)>,
     biome: &'static str,
     rng: u32,
     warned: std::collections::HashSet<String>,
@@ -383,7 +388,7 @@ pub struct Speakers { pub sounds: Sounds, _speaker: app::sound::Speaker }
 
 impl Sounds {
     fn with(txs: Vec<SoundSender>, knobs: Arc<Vec<AtomicU32>>, mix: MixCfg) -> Result<Sounds, String> {
-        Ok(Sounds { txs, knobs, patches: patches()?, samples: samples(), last_variant: HashMap::new(), bed: None, mix, last: HashMap::new(), hp: Vec::new(), amb_t: -1.0, biome: "", rng: 0x9e37_79b9, warned: Default::default(), synth: true, log: None })
+        Ok(Sounds { txs, knobs, patches: patches()?, samples: samples(), last_variant: HashMap::new(), bed: None, mix, last: HashMap::new(), hp: Vec::new(), amb_t: -1.0, walk: HashMap::new(), streams: HashMap::new(), biome: "", rng: 0x9e37_79b9, warned: Default::default(), synth: true, log: None })
     }
 
     /// Sound through the device's speakers (natively and in a browser).
@@ -429,7 +434,11 @@ impl Sounds {
 
     /// Hear this tick's events.
     pub fn hear(&mut self, w: &World) {
-        if w.paused { return; }
+        if w.paused {
+            // No flamethrower roaring behind the pause menu.
+            for (_, (h, bus)) in self.streams.drain() { self.txs[bus].stop(&h); }
+            return;
+        }
         // The party's middle: what the shared camera looks at.
         let alive: Vec<Vec3> = w.wizards.iter().filter(|&&id| w.alive(id)).map(|&id| w.pos(id)).collect();
         let centre = if alive.is_empty() { w.wizards.first().map(|&id| w.pos(id)).unwrap_or(Vec3::ZERO) } else { alive.iter().sum::<Vec3>() / alive.len() as f32 };
@@ -468,7 +477,8 @@ impl Sounds {
                     add("monster_die", found, None, vec![("size", size), ("how", how)]);
                 }
                 Ev::Banner { .. } => add("banner", None, None, vec![]),
-                Ev::Grimoire { .. } => add("tome", None, None, vec![]),
+                // A spell form cast for the first time: the unlock jingle.
+                Ev::Grimoire { .. } => add("unlock", None, None, vec![]),
                 Ev::Toast { .. } => add("toast", None, None, vec![]),
                 Ev::Level { .. } => {
                     add("level_start", None, None, vec![]);
@@ -486,7 +496,50 @@ impl Sounds {
             if hp < self.hp[s] - 0.5 && w.alive(id) { add("hurt", Some(w.pos(id)), None, vec![]); }
             self.hp[s] = hp;
         }
+        // Footsteps, soft: a wizard every 0.75 m, a monster every stride of
+        // its size. A jump of over 3 m in a tick (a blink, a respawn) is no step.
+        let mut seen = Vec::new();
+        let walkers = w.wizards.iter().map(|&id| (id, "step", 0.75f32)).chain(w.enemies.iter().filter_map(|&id| {
+            let e = w.ecs.get::<&spellstorm::enemy::Enemy>(id).ok()?;
+            if e.under { return None; }
+            let k = spellstorm::enemy::kinds().get(e.kind)?;
+            Some((id, "monster_step", 0.9 * k.size.clamp(0.6, 2.5)))
+        }));
+        for (id, key, stride) in walkers {
+            if !w.alive(id) { continue; }
+            let b = id.to_bits().get();
+            let p = w.pos(id);
+            seen.push(b);
+            let (last, went) = self.walk.get(&b).copied().unwrap_or((p, 0.0));
+            let d = Vec3::new(p.x - last.x, 0.0, p.z - last.z).length();
+            let mut went = if d > 3.0 { 0.0 } else { went + d };
+            if went >= stride {
+                went = 0.0;
+                add(key, Some(p), None, vec![]);
+            }
+            self.walk.insert(b, (p, went));
+        }
+        self.walk.retain(|b, _| seen.contains(b));
         for (key, at, el, extra, n) in want { self.start(w.time, key, at, centre, el, &extra, n); }
+        // Sprays (the flamethrower): a loop as long as the spray runs.
+        let mut running = Vec::new();
+        for &id in &w.fx {
+            let Ok(sp) = w.ecs.get::<&spellstorm::spells::Spray>(id) else { continue };
+            let b = id.to_bits().get();
+            running.push(b);
+            if self.streams.contains_key(&b) { continue; }
+            let el = sp.spell.primary;
+            let at = sp.at;
+            drop(sp);
+            let bus = self.mix.sounds.get("spray").and_then(|c| BUSES.iter().position(|x| *x == c.bus)).unwrap_or(1);
+            if let Some(h) = self.start(w.time, "spray", Some(at), centre, el, &[], 1) { self.streams.insert(b, (h, bus)); }
+        }
+        let txs = &self.txs;
+        self.streams.retain(|b, (h, bus)| {
+            let keep = running.contains(b);
+            if !keep { txs[*bus].stop(h); }
+            keep
+        });
         // The bed: a recorded loop for the biome, else an eight-second
         // patch every six seconds.
         let biome = w.level.biome().id;

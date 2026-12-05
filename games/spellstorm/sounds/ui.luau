@@ -49,3 +49,9 @@ sound("victory", function()
   local line = lowpass(mix(note(0, 392, 4), note(0.18, 523, 4), note(0.36, 659, 4), note(0.54, 784, 1.2)), 3500)
   return line * 0.8
 end)
+
+-- Something new unlocked (element, spell); live it is a glockenspiel jingle.
+sound("unlock", function()
+  length(0.8)
+  return sine(1568) * expdecay(0.2) * 0.3
+end)
