@@ -9,52 +9,48 @@ pub const TREE_IDS: [&str; 4] = ["spruce", "pine", "birch", "broadleaf"];
 const SHRUB_IDS: [&str; 2] = ["juniper", "shrub"];
 const MAX_SHRUBS: usize = 512;
 
-#[path = "grown_trees.rs"]
-pub mod grown_trees;
+#[path = "card_trees.rs"]
+pub mod card_trees;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Reference,
     Mixed,
-    Grown,
-    GrownLow,
     Cards,
 }
 
 impl Mode {
     pub fn is_grown(self) -> bool {
-        matches!(self, Self::Grown | Self::GrownLow | Self::Cards)
+        matches!(self, Self::Cards)
     }
 
     /// Use the same world-space grove on either side of the terrain boundary.
     pub fn mesh_index(self, stage: &Stage, x: f32, z: f32, family: usize) -> usize {
         match self {
             Self::Reference => family,
-            Self::Grown | Self::GrownLow | Self::Cards | Self::Mixed => stage_index(stage, x, z),
+            Self::Cards | Self::Mixed => stage_index(stage, x, z),
         }
     }
 }
 
 impl Mode {
     /// Choices in the F10 Trees menu, in display order.
-    pub const CHOICES: [Mode; 4] = [Mode::Cards, Mode::Grown, Mode::GrownLow, Mode::Reference];
+    pub const CHOICES: [Mode; 2] = [Mode::Cards, Mode::Reference];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Cards => "Warp Vegetation cards",
-            Self::Grown => "Grown sprays + closed crowns",
-            Self::GrownLow => "Grown, closed crowns only",
             Self::Reference => "Authored firs (old)",
             Self::Mixed => "Recipe forest (mixed)",
         }
     }
 
     fn code(self) -> u8 {
-        match self { Self::Reference => 1, Self::Mixed => 2, Self::Grown => 3, Self::GrownLow => 4, Self::Cards => 5 }
+        match self { Self::Reference => 1, Self::Mixed => 2, Self::Cards => 5 }
     }
 
     fn from_code(code: u8) -> Option<Self> {
-        match code { 1 => Some(Self::Reference), 2 => Some(Self::Mixed), 3 => Some(Self::Grown), 4 => Some(Self::GrownLow), 5 => Some(Self::Cards), _ => None }
+        match code { 1 => Some(Self::Reference), 2 => Some(Self::Mixed), 5 => Some(Self::Cards), _ => None }
     }
 }
 
@@ -66,17 +62,16 @@ pub fn set_override(mode: Mode) {
     OVERRIDE.store(mode.code(), std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Warp Vegetation card trees (`cards`) are the default; `grown` and
-/// `grown-low` keep the runtime grown hierarchies with closed crown tiers and
-/// `reference` the authored fir assets, for comparison.
+/// Warp Vegetation card trees (`cards`) are the default; `reference` keeps
+/// the authored fir assets for comparison. The grown hierarchies with closed
+/// crown tiers (`grown`, `grown-low`) were removed on Joep's request
+/// (2026-12-05): never draw closed crowns.
 pub fn mode(value: Option<&str>) -> Result<Mode, String> {
     match value {
         None | Some("") | Some("cards") => Ok(Mode::Cards),
-        Some("grown") => Ok(Mode::Grown),
         Some("reference") => Ok(Mode::Reference),
         Some("mixed") => Ok(Mode::Mixed),
-        Some("grown-low") => Ok(Mode::GrownLow),
-        _ => Err("SIDEWAYS_TREE_SPECIES must be cards, reference, mixed, grown, or grown-low".into()),
+        _ => Err("SIDEWAYS_TREE_SPECIES must be cards, reference or mixed".into()),
     }
 }
 
@@ -204,13 +199,11 @@ mod tests {
         }
         assert!(counts.iter().all(|count| *count > 200));
         assert_eq!(mode(None).unwrap(), Mode::Cards);
-        assert_eq!(mode(Some("grown")).unwrap(), Mode::Grown);
         assert_eq!(mode(Some("reference")).unwrap(), Mode::Reference);
         assert_eq!(mode(Some("mixed")).unwrap(), Mode::Mixed);
-        assert_eq!(mode(Some("grown")).unwrap(), Mode::Grown);
-        assert_eq!(mode(Some("grown-low")).unwrap(), Mode::GrownLow);
+        assert!(mode(Some("grown")).is_err() && mode(Some("grown-low")).is_err());
         assert!(mode(Some("unknown")).is_err());
-        for m in [Mode::Reference, Mode::Mixed, Mode::Grown, Mode::GrownLow, Mode::Cards] {
+        for m in [Mode::Reference, Mode::Mixed, Mode::Cards] {
             assert_eq!(Mode::from_code(m.code()), Some(m));
         }
     }

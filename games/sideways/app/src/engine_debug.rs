@@ -140,11 +140,11 @@ impl EngineDebug {
         for (id,label,i) in [(TREE_RED,"Crown tint red",0),(TREE_GREEN,"Crown tint green",1),(TREE_BLUE,"Crown tint blue",2)] {
             number(id,label,f64::from(self.tree_pending.color_multiplier[i])*100.0,25.0,200.0,5.0,0,"%","Staged leaf/needle albedo multiplier for the shared near/far source. Bark retains its original color.");
         }
-        let source=crate::plant_population::configured().unwrap_or(crate::plant_population::Mode::Grown);
+        let source=crate::plant_population::configured().unwrap_or(crate::plant_population::Mode::Cards);
         let choices=crate::plant_population::Mode::CHOICES;
         controls.push(DebugControl{id:TREE_SOURCE,label:"Tree source".into(),value:DebugValue::Choice{index:choices.iter().position(|m|*m==source).unwrap_or(0),
             labels:choices.iter().map(|m|m.label().to_string()).collect()},enabled:true,menu:Some(TREES_MENU),advanced:false,
-            help:"Changing it loads a new stage with that forest. Warp Vegetation = grown spruce/pine/birch/broadleaf, one shared hierarchy per species; Authored firs = the old textured assets.".into()});
+            help:"Changing it loads a new stage with that forest. Warp Vegetation cards = baked spruce/pine/birch/broadleaf cards, as in Space Racer; Authored firs = the old textured assets.".into()});
         let dirty=self.tree_pending!=self.tree_applied;
         controls.push(DebugControl{id:TREE_APPLY,label:if dirty {"Apply tree changes *"}else{"Apply tree changes"}.into(),value:DebugValue::Button,enabled:dirty,menu:Some(TREES_MENU),advanced:false,help:self.tree_status.clone()});
         controls.push(DebugControl{id:TREE_DISCARD,label:"Discard pending changes".into(),value:DebugValue::Button,enabled:dirty,menu:Some(TREES_MENU),advanced:false,help:"Restore the fields to the currently rendered tree settings, without rebuilding.".into()});

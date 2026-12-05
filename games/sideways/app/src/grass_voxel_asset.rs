@@ -245,9 +245,9 @@ pub(crate) struct ProceduralPatchReport {
 pub(crate) enum ProceduralMode { Source, Automatic }
 fn procedural_mode(value:Option<&str>)->Result<Option<ProceduralMode>,String> {
     match value {
-        None|Some("0")=>Ok(None),Some("source")=>Ok(Some(ProceduralMode::Source)),
+        None|Some("0")|Some("")|Some("field")|Some("legacy")=>Ok(None),Some("source")=>Ok(Some(ProceduralMode::Source)),
         Some("1")|Some("auto")=>Ok(Some(ProceduralMode::Automatic)),
-        Some(_)=>Err("SIDEWAYS_PROCEDURAL_GRASS must be 0, source, or auto (1)".into()),
+        Some(_)=>Err("SIDEWAYS_PROCEDURAL_GRASS must be field, legacy, 0, source, or auto (1)".into()),
     }
 }
 fn identity(id:[i32;2])->u64 {(id[0] as u32 as u64)<<32 | id[1] as u32 as u64}

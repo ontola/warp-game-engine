@@ -131,7 +131,6 @@ pub mod foliage_population;
 pub mod foliage_pages;
 pub mod plant_recipe;
 pub mod plant_species;
-pub mod woodland_tree;
 mod owner_ranges;
 pub mod recipe_forest;
 pub mod plant_spray;

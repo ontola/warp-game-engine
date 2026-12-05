@@ -61,11 +61,10 @@ successful build. Logs and executable manifests live in this game's
 `build/dev-runs/`. F4 or F12 opens Warp’s point overlay on a frozen frame and captures its source geometry and driving inputs. Click or tap the problem, or press Esc to resume without a point. Use `warp inspect` for pixel picking and `warp compare` to repeat a drive after a physics or rendering change. [Sideways feedback guide](../../engine/docs/warp-cli.md#sideways-feedback).
 Old `engine/build/` runs remain historical evidence.
 
-For a managed Splitscreen Club preview, register the package with the graphics profile
-from a recorded developer playtest. Copying only the executable is insufficient:
-`SIDEWAYS_PROCEDURAL_GRASS=field` selects the new GPU meadow; without it the
-legacy photographed grass is constructed. `KERN_MEADOW_AGGREGATE=1` alone does
-not select the meadow.
+Grass is Warp's GPU meadow (`render::meadow`, the same grass Warp Theft
+Auto's `grass.set` draws) by default since 5 December 2026.
+`SIDEWAYS_PROCEDURAL_GRASS=legacy` builds the old photographed ground cover
+for comparison; `field` names the default explicitly.
 
 The GPU meadow defaults to `SIDEWAYS_MEADOW_PROFILE=windswept`: curved blades,
 yellow-green tips and travelling noise wind. Six segments smoothly morph into
@@ -85,10 +84,8 @@ Native Sideways reads `SIDEWAYS_TREE_SPECIES` when it builds the stage. In
 play, F10 > Vegetation > Trees > Tree source switches between the forests; the
 choice loads a new stage with that forest and holds for later stages.
 
-- `cards` (Warp Vegetation card tier) is the default since 5 December 2026. Spruce, pine, birch and broadleaf baked offline by `bake_woodland_tree --cards` (the same files as Space Racer, in `assets/trees/cards`, re-bake with `games/spaceracer/tools/bake_trees.py` and copy): each tree's own needles and leaves on crossed alpha-tested cards, standard near and the phone tier far. Crowns and their shadows stay open at every distance; no closed crown tiers or voxel proxies. Distant shadow casters keep full detail (`shadow_distance_lod` 0, as in Warp Theft Auto).
-- `grown` grows a Norway spruce, a Jeffrey pine, a birch and a broadleaf at scene creation. Each species shares one cluster hierarchy across the route and the horizon. Large trees on screen show open sprays with cutout textures baked from the species. Smaller trees use cheaper opaque crowns fitted to the same growth. The stage seed and habitat control placement.
+- `cards` (Warp Vegetation card tier) is the default since 5 December 2026. Spruce, pine, birch and broadleaf baked offline by `bake_woodland_tree --cards` (the same files as Space Racer, in `assets/trees/cards`, re-bake with `games/spaceracer/tools/bake_trees.py` and copy): each tree's own needles and leaves on crossed alpha-tested cards, standard near and the phone tier far. Trunks use the engine's procedural bark. Crowns and their shadows stay open at every distance; closed crown tiers (the former `grown` and `grown-low`) were removed on 5 December 2026 and must not return. Distant shadow casters keep full detail (`shadow_distance_lod` 0, as in Warp Theft Auto).
 - `reference` instances the three textured evergreen assets along the road and across the distant terrain (the forest before 5 December 2026).
-- `grown-low` uses the same specimens and placements, with opaque crowns at every distance. This saves work at the cost of visible facets close to the road.
 - `mixed` uses the recipe forest. It draws full branch assemblies near the cameras, foliage cards in the next band and voxel proxies farther out. This path plants the stage chunks and omits the distant forest extension.
 
 From the repository root in PowerShell:

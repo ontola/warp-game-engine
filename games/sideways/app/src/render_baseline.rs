@@ -78,7 +78,7 @@ mod tests {
     #[test]
     fn saved_baseline_is_the_applied_playtest_state_not_the_sparse_reference() {
         let preset = Preset::parse(BUILT_IN).unwrap();
-        assert_eq!(preset.trees, tree_tuning::Settings { size_scale: 1.5, density: 0.45, color_multiplier: [1.0, 1.15, 0.9] });
+        assert_eq!(preset.trees, tree_tuning::Settings { size_scale: 1.0, density: 0.85, color_multiplier: [1.0, 1.0, 1.0] });
         assert_eq!(preset.grass.meadow_size_scale, 2.0);
         assert_eq!(preset.grass.meadow_density, 0.55);
         assert_eq!(preset.grass.meadow_color_multiplier, [1.3, 0.9, 1.3]);
@@ -93,10 +93,10 @@ mod tests {
     #[test]
     fn invalid_baseline_is_rejected_instead_of_silently_changing_the_scene() {
         for text in [BUILT_IN.replace("schema = 1", "schema = 2"),
-            BUILT_IN.replacen("size_scale = 1.5", "size_scale = nan", 1),
-            BUILT_IN.replacen("density = 0.45", "density = 1.1", 1),
+            BUILT_IN.replacen("size_scale = 1.0", "size_scale = nan", 1),
+            BUILT_IN.replacen("density = 0.85", "density = 1.1", 1),
             BUILT_IN.replacen("lod_pixels = 4.0", "lod_pixels = 5.0", 1),
-            BUILT_IN.replacen("color_multiplier = [1.0, 1.15, 0.9]", "color_multiplier = [1.0, 0.9]", 1)] {
+            BUILT_IN.replacen("color_multiplier = [1.0, 1.0, 1.0]", "color_multiplier = [1.0, 0.9]", 1)] {
             assert!(Preset::parse(&text).is_err());
         }
     }

@@ -496,10 +496,9 @@ mod tests{
     #[test]
     fn grown_background_requires_matching_roadside_meshes() {
         use crate::plant_population::Mode;
-        assert!(validate_tree_sources(Mode::Grown, 4, false).is_ok());
-        assert!(validate_tree_sources(Mode::Grown, 3, false).is_err());
-        assert!(validate_tree_sources(Mode::Grown, 4, true).is_err());
-        assert!(validate_tree_sources(Mode::GrownLow, 4, true).is_err());
+        assert!(validate_tree_sources(Mode::Cards, 4, false).is_ok());
+        assert!(validate_tree_sources(Mode::Cards, 3, false).is_err());
+        assert!(validate_tree_sources(Mode::Cards, 4, true).is_err());
         assert!(validate_tree_sources(Mode::Reference, 3, true).is_ok());
     }
 
