@@ -188,11 +188,12 @@ pub fn layout(card: &Card, size: [u32; 2], scale: f32) -> ([f32; 4], Option<[f32
 pub fn draw(c: &mut Canvas, card: &Card, size: [u32; 2], scale: f32, hover: bool, nod: Option<f32>) {
     let s = scale * 1.5;
     let (mut r, mut hide) = layout(card, size, scale);
-    // A card that hops: up and back with a shake that dies out, as a pad on
-    // the table hops when its controller is moved.
+    // A card that hops: up and back once, as a pad on the table hops when
+    // its controller is moved.
     if card.hops && let Some(t) = nod {
-        let dx = (t * std::f32::consts::TAU * 2.0).sin() * (1.0 - t) * 6.0 * s;
-        let dy = -(t * std::f32::consts::PI).sin() * 8.0 * s;
+        // One small, calm bob (Joep: the first one moved too much and shook).
+        let dx = 0.0;
+        let dy = -(t * std::f32::consts::PI).sin().powi(2) * 3.0 * s;
         r = [r[0] + dx, r[1] + dy, r[2], r[3]];
         hide = hide.map(|h| [h[0] + dx, h[1] + dy, h[2], h[3]]);
     }

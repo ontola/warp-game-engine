@@ -195,7 +195,7 @@ What a player must do next. Top centre, one at a time.
   button), the same on every host. In the catalog view, where the table
   can't be seen, a controller (or keyboard) nobody plays with gets the same
   card ("CONTROLLER FOUND", `[A] Press A to join`) for two seconds after
-  each press or stick push, and the whole card hops each time, as that
+  each press or stick push, and the whole card bobs up once (3 px) each time, as that
   pad would on the table. Over a game, the host: HTML
   `#join-hint`/`#back-hint` in the browser (the game draws in a worker's
   canvas, which the page's thread cannot draw over) and the shell's
