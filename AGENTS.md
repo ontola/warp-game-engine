@@ -50,6 +50,17 @@ candidate with `promote-play.py` after Joep's yes. Previews go to
 | `website/` | Static site generator for the engine's site. |
 | `build/` | Ignored output: screenshots (`build/screenshots`), captures, caches. |
 
+## Never freeze (hard rule, every game and the engine)
+
+No game may ever freeze the picture, not even for a second. Build the next
+level, race or round in the background (worker thread, prewarmed renderer:
+`Frame::set_renderer` with a renderer built off the frame) as soon as nobody
+is playing anymore, so the input that starts it is instant. Compile pipelines
+and upload assets before they are first needed (`prepare_explosions`,
+warmup). Only where that is truly impossible, show a loading screen with a
+progress bar. Treat any frame over ~100 ms during play or between rounds as a
+bug (Joep, 5 December 2026).
+
 Dependencies point one way: games depend on the engine, never the reverse.
 Keep engine APIs independent of Sideways; a game supplies assets and settings.
 Engine examples may read Sideways' asset files (textures, `.kmesh` trees) but

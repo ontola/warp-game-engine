@@ -167,10 +167,13 @@ pub struct Stage {
     time: f32,
     /// 0..1, how hard the grandstands cheer (Visuals sets it from the race).
     pub excitement: f32,
+    /// Elite viewing spots (rules/stages.luau `viewing_spot`): centre and the
+    /// road point beside it, for the `spot-view` review camera.
+    pub spots: Vec<(Vec3, Vec3)>,
 }
 /// The grandstands seat at most this many Warp Humans (Growing Guns' bowl
 /// holds 15,000).
-pub const SPECTATOR_MAX: usize = 26_000;
+pub const SPECTATOR_MAX: usize = 28_000;
 fn vec(v: mlua::Vector) -> Vec3 {
     Vec3::new(v.x(), v.y(), v.z())
 }
@@ -427,6 +430,7 @@ impl Stage {
         // clearance query keeps scenery out of them.
         let venue = Arc::new(Mutex::new(Vec::<Bounds>::new()));
         let spectators = Arc::new(Mutex::new(Vec::<(Vec3, f32, f32)>::new()));
+        let spots = Arc::new(Mutex::new(Vec::<(Vec3, Vec3)>::new()));
         let track = Arc::new(race.world.track.clone());
         let lamps = Arc::new(Mutex::new(Vec::<LocalLight>::new()));
         let walkers = Arc::new(Mutex::new(Vec::<(Vec3, f32, f32)>::new()));
@@ -484,6 +488,14 @@ impl Stage {
                     "venue",
                     lua.create_function(move |_, (p, h): (mlua::Vector, mlua::Vector)| {
                         v.lock().unwrap().push(Bounds::center(vec(p), vec(h)));
+                        Ok(())
+                    })?,
+                )?;
+                let sp = spots.clone();
+                api.set(
+                    "viewing_spot",
+                    lua.create_function(move |_, (c, road): (mlua::Vector, mlua::Vector)| {
+                        sp.lock().unwrap().push((vec(c), vec(road)));
                         Ok(())
                     })?,
                 )?;
@@ -959,6 +971,17 @@ impl Stage {
         let lamps = lamps.lock().unwrap().clone();
         let crowd = spectator_crowd(scene, race, &spectators.lock().unwrap(), &mut materials);
         counts.insert("spectators".into(), crowd.as_ref().map_or(0, |c| c.len()));
+        // Which graphics tier the venue saw, so a playtest log says why a
+        // stage raced without its crowd.
+        println!(
+            "stage {}: venue {} (graphics {}, phone {}, minimum {}), {} spectators",
+            race.biome,
+            if venue_on() { "on" } else { "off" },
+            app::graphics::chosen().map_or("auto", |l| l.name()),
+            crate::phone(),
+            super::visuals::minimum(),
+            crowd.as_ref().map_or(0, |c| c.len())
+        );
         Ok(Self {
             landscape,
             obstacles,
@@ -974,6 +997,7 @@ impl Stage {
             tree_report,
             time: 0.,
             excitement: 0.5,
+            spots: spots.lock().unwrap().clone(),
         })
     }
     pub fn capacity(&self) -> usize {

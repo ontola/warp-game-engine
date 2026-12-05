@@ -6,6 +6,26 @@ valid equal-content performance comparison. Source provenance remains pinned
 in `port-status.json`; original assets and their attribution are retained.
 There is no Godot runtime or Godot build/export step.
 
+## Playtest fixes, 5 December 2026 (afternoon)
+
+- The start venue's grandstands now stand in every world (the cell and the
+  ocean had none, so a cell race had no crowd). Each stage logs
+  `stage BIOME: venue on|off (graphics ..., phone ..., minimum ...), N spectators`.
+- Viewing spots are bigger and closed: loges (24-32 m, four tiers) and
+  terraces (30-42 m, six tiers) have full side walls with glass panes and a
+  glass balustrade in front; towers (11-14 m balcony) have railings round the
+  outer ring and the raised inner dais. `spot-view K` (script command, see
+  `scenarios/viewing-spots.json`) looks at spot K from across the road.
+- The red "missile on you" brackets frame the whole ship, projected from its
+  drawn (interpolated) pose: steady, thicker, no blinking.
+- No freeze after A on the results: the next race's renderer (buffers,
+  pipelines, explosion volume, crowd upload) is built on the same worker that
+  builds the race (`RaceSpec::gpu`), and its first frame only swaps it in.
+- Desert cliffs: terraces span more than one 24 m cell, and every terrain
+  cell is split along the diagonal whose ends differ least in height
+  (`Landscape::split_ad`, the same in the sim and the mesh), so cliff edges
+  follow their contour instead of casting sawtooth wedge shadows.
+
 ## Elite viewing spots and pre-fire lock marks (5 December 2026)
 
 Every stage (all five biomes) gets 6 to 18 small seeded viewing spots at

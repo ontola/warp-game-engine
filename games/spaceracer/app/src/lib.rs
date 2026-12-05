@@ -64,6 +64,8 @@ struct Racer {
     blur_enabled: bool,
     reload_ticks: u32,
     portrait: bool,
+    /// Review camera on an elite viewing spot (`spot-view K`).
+    spot_view: Option<usize>,
     weapon_view: bool,
     missile_view: bool,
     /// A pointer click on a menu row this tick: the side clicked (VR pointer).
@@ -81,6 +83,11 @@ struct Racer {
     /// The frame rate adaptive quality chases; None is the screen's refresh
     /// natively. A browser page says 120 (its shell would chase 60).
     target_fps: Option<f32>,
+    /// The device, for building the next race's renderer off the frame.
+    gpu: Option<render::Gpu>,
+    /// The next race's renderer, built on its worker, swapped in on its
+    /// first frame.
+    renderer_ahead: Option<render::Renderer>,
 }
 /// Results stay on screen this long before A starts the next race (120 Hz).
 const CONTINUE_AFTER_TICKS: u32 = 240;
@@ -99,7 +106,10 @@ struct Loading {
 use std::time::Instant;
 #[cfg(target_arch = "wasm32")]
 use web_time::Instant;
-type Built = Result<(Race, visuals::Visuals), String>;
+/// A built race: the simulation, its visuals and, where a GPU handle was
+/// given, the renderer for its scene made on the same worker (so the swap
+/// to the next race never stalls a frame: Joep, 5 December 2026).
+type Built = Result<(Race, visuals::Visuals, Option<render::Renderer>), String>;
 /// A race build: a worker thread natively; in a browser (one thread, and
 /// the GPU handles are not `Send`) built at once.
 #[cfg(not(target_arch = "wasm32"))]
@@ -128,10 +138,13 @@ struct RaceSpec {
     racers: usize,
     laps: u32,
     seats: Vec<(String, bool)>,
+    /// The device to build the race's renderer on, off the frame (native
+    /// desktop only; None builds it in the first frame as before).
+    gpu: Option<render::Gpu>,
     pickups: bool,
 }
 impl RaceSpec {
-    fn build(self) -> Result<(Race, visuals::Visuals), String> {
+    fn build(self) -> Built {
         visuals::progress(20);
         let rules = Rules::new(Some(&self.root.join("rules")))?;
         let mut race = Race::with_rules(self.seed, DIFFICULTIES[self.difficulty], BIOMES[self.biome], self.players, self.racers, self.laps, rules)?;
@@ -146,9 +159,24 @@ impl RaceSpec {
         if !self.pickups {
             race.pickups.clear();
         }
-        let visuals = visuals::Visuals::new(&race, &self.root.join("assets"))?;
+        let mut visuals = visuals::Visuals::new(&race, &self.root.join("assets"))?;
+        visuals::progress(800);
+        // The renderer (buffers, pipelines, explosion volume, the crowd's
+        // first upload) on this worker too: the frame that shows the race
+        // only swaps it in.
+        let renderer = match &self.gpu {
+            Some(gpu) => {
+                let t = Instant::now();
+                let renderer = render::Renderer::with_generated_streaming(gpu, &visuals.scene, &visuals.light(&race), true);
+                renderer.prepare_explosions(gpu)?;
+                visuals.stage.flush(gpu, &renderer)?;
+                println!("race renderer built on the worker in {} ms", t.elapsed().as_millis());
+                Some(renderer)
+            }
+            None => None,
+        };
         visuals::progress(1000);
-        Ok((race, visuals))
+        Ok((race, visuals, renderer))
     }
 }
 const BIOMES: [&str; 5] = ["city", "forest", "cell", "desert", "ocean"];
@@ -202,6 +230,9 @@ impl Racer {
             replay: vec![replay::Replay::default(); 4],
             respawn: vec![respawn::Camera::default(); 4],
             previous,
+            spot_view: None,
+            gpu: None,
+            renderer_ahead: None,
             devices: vec![],
             party,
             preferences,
@@ -253,6 +284,7 @@ impl Racer {
             laps: self.preferences.values["laps"].as_u64().unwrap_or(3) as u32,
             seats: self.party.as_ref().map_or(vec![], |p| p.seats.iter().map(|s| (s.name.clone(), s.ai)).collect()),
             pickups: self.preferences.values["weapon_pickups"] != false,
+            gpu: self.gpu.clone(),
         }
     }
     fn restart(&mut self) -> Result<(), String> {
@@ -265,15 +297,16 @@ impl Racer {
             self.loading = Some(Loading { worker: Worker::spawn(spec), started: Instant::now() });
             return Ok(());
         }
-        let (race, visuals) = spec.build()?;
-        self.finish_restart(race, visuals)
+        let (race, visuals, renderer) = spec.build()?;
+        self.finish_restart(race, visuals, renderer)
     }
     /// The loading screen's bar, 0..1, while a race builds in the background.
     fn loading_progress(&self) -> Option<f32> {
         self.loading.as_ref().map(|_| visuals::PROGRESS.load(std::sync::atomic::Ordering::Relaxed) as f32 / 1000.)
     }
-    fn finish_restart(&mut self, mut race: Race, visuals: visuals::Visuals) -> Result<(), String> {
+    fn finish_restart(&mut self, mut race: Race, visuals: visuals::Visuals, renderer: Option<render::Renderer>) -> Result<(), String> {
         self.visuals = visuals;
+        self.renderer_ahead = renderer;
         race.obstacles = self.visuals.obstacles.clone();
         race.environment.landscape = Some(self.visuals.stage.landscape.clone());
         self.previous = (0..race.pilots.len()).map(|i| race.pose(i)).collect();
@@ -319,8 +352,8 @@ impl Racer {
         if let Some(next) = self.next.take() {
             if !self.settings_dirty && next.grid == (self.players, self.racers()) {
                 if next.worker.is_finished() {
-                    let (race, visuals) = next.worker.join()?;
-                    return self.finish_restart(race, visuals);
+                    let (race, visuals, renderer) = next.worker.join()?;
+                    return self.finish_restart(race, visuals, renderer);
                 }
                 visuals::progress(500);
                 self.menu = None;
@@ -603,7 +636,7 @@ impl Game for Racer {
             }
             let built = loading.worker.join();
             let started = loading.started;
-            match built.and_then(|(race, visuals)| self.finish_restart(race, visuals)) {
+            match built.and_then(|(race, visuals, renderer)| self.finish_restart(race, visuals, renderer)) {
                 Ok(()) => println!("race built in the background in {} ms", started.elapsed().as_millis()),
                 Err(e) => { self.fatal = Some(e); return; }
             }
@@ -771,13 +804,23 @@ impl Game for Racer {
             light.near_shadows = 0.;
         }
         light.time = (self.race.tick.saturating_sub(1) as f32 + alpha) / 120.;
+        // Later races build their renderer on the worker (RaceSpec::gpu);
+        // keep the device for that. Phones and Android keep one renderer.
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        if self.gpu.is_none() && !crate::phone() {
+            self.gpu = Some(frame.gpu.clone());
+        }
         let fresh = !self.visuals.uploaded;
+        let ahead = fresh && self.renderer_ahead.is_some();
         if fresh {
-            frame.set_scene(&self.visuals.scene, &light);
+            match self.renderer_ahead.take() {
+                Some(r) => frame.set_renderer(r),
+                None => frame.set_scene(&self.visuals.scene, &light),
+            }
             self.visuals.uploaded = true;
         }
         let renderer = frame.renderer().ok_or("renderer unavailable")?;
-        if fresh {
+        if fresh && !ahead {
             // Explosion and smoke pipelines plus the baked smoke volume, now
             // while the race loads, not in the frame of the first crash
             // (Joep, 30 November 2026: the first explosion froze the game).
@@ -859,6 +902,11 @@ impl Game for Racer {
         let mut hud = HudDrawList::new(frame.size);
         let ui_scale = (frame.size[1] as f32 / 900.).max(1.);
         let next_ready = self.next_ready();
+        // Every pilot's drawn pose, for HUD marks that follow the ships.
+        let drawn: Vec<Pose> = (0..self.race.pilots.len()).map(|j| {
+            let (a, b) = (self.previous.get(j).copied().unwrap_or(self.race.pose(j)), self.race.pose(j));
+            Pose { origin: a.origin.lerp(b.origin, alpha), basis: Mat3::from_quat(Quat::from_mat3(&a.basis).slerp(Quat::from_mat3(&b.basis), alpha)) }
+        }).collect();
         for i in 0..self.players {
             let p = &self.race.pilots[i];
             let current = self.race.pose(i);
@@ -914,6 +962,12 @@ impl Game for Racer {
             let (replay_camera, replay_up) =
                 self.replay[i].update(&self.race, i, pose, &cams[i], c.up(), rect[2] / rect[3]);
             cams[i] = replay_camera;
+            // Review camera: across the road from an elite viewing spot.
+            if let Some(&(c, road)) = self.spot_view.and_then(|k| self.visuals.stage.spots.get(k)) {
+                let dir = glam::Vec3::new(c.x - road.x, 0., c.z - road.z).normalize_or_zero();
+                let side = dir.cross(glam::Vec3::Y);
+                cams[i] = Camera { pos: road - dir * 16. + side * 24. + glam::Vec3::Y * 15., target: c + glam::Vec3::Y * 3., fov_y: 50f32.to_radians(), near: 0.1 };
+            }
             ups.push(replay_up);
             if p.emp_time <= 0. && self.menu.is_none() {
                 race_hud::draw(
@@ -926,6 +980,7 @@ impl Game for Racer {
                     replay_up,
                     if self.players > 1 { 0.010 } else { 0.035 },
                     self.visuals.jets.config.speed_kmh_per_unit,
+                    &drawn,
                 );
                 if !p.finished && !self.race.over {
                     self.visuals.faces.draw_hud(&mut hud, i, rect);
@@ -993,6 +1048,7 @@ impl Game for Racer {
         ["reset",who]=>{let i:usize=who.parse().map_err(|_|"pilot index")?;if i>=self.race.pilots.len(){return Err("pilot index".into());}self.race.reset(i);self.previous[i]=self.race.pose(i);},
         ["place",who,distance]=>{let i:usize=who.parse().map_err(|_|"pilot index")?;let distance:f64=distance.parse().map_err(|_|"distance")?;if !distance.is_finite() || distance.abs()>100000. {return Err("invalid distance".into());}let p=self.race.pilots.get_mut(i).ok_or("pilot index")?;p.distance=distance;p.x=0.;self.previous[i]=self.race.pose(i);},
         ["place-recharge",who]=>{let i:usize=who.parse().map_err(|_|"pilot index")?;let at=self.race.world.recharge.first().ok_or("no recharge strip")?[0]+8.;let p=self.race.pilots.get_mut(i).ok_or("pilot index")?;p.distance=at;p.x=-4.;p.speed=60.;self.previous[i]=self.race.pose(i);},
+        ["spot-view","off"]=>self.spot_view=None,["spot-view",k]=>{let k:usize=k.parse().map_err(|_|"spot index")?;if k>=self.visuals.stage.spots.len(){return Err(format!("{} viewing spots",self.visuals.stage.spots.len()));}self.spot_view=Some(k);},
         ["portrait","on"]=>self.portrait=true,["portrait","off"]=>self.portrait=false,
         ["blur","off"]=>self.blur_enabled=false,["blur","on"]=>self.blur_enabled=true,
         ["crash",who]=>{let i:usize=who.parse().map_err(|_|"pilot index")?;if i>=self.race.pilots.len(){return Err("pilot index".into());}let pose=self.race.pose(i);self.race.drivers[i].motion.air.position=pose.origin;self.race.drivers[i].motion.air.frame=pose.basis;self.race.drivers[i].motion.crash(&mut self.race.pilots[i],glam::Vec3::Y);},
@@ -1292,6 +1348,26 @@ mod tests {
         assert!(game.fatal.is_none(),"{:?}",game.fatal);
         assert!(!game.race.over && game.loading.is_none() && game.next.is_none(),"A starts the preloaded race at once");
         assert_eq!(game.race.biome,BIOMES[biome]);
+    }
+    /// With a GPU the next race's renderer is built on its worker, so the
+    /// frame after A only swaps it in (no freeze, Joep 5 December 2026).
+    #[test]
+    fn the_next_race_brings_its_renderer_built_off_the_frame() {
+        let Ok(gpu)=render::Gpu::new() else { eprintln!("no GPU adapter: skipped"); return; };
+        let root=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut game=Racer::new(root,1,31,0,0,false).unwrap();
+        game.menu=None;game.race_started=true;game.race.over=true;
+        game.gpu=Some(gpu);
+        game.tick(&[Controls::default()]);
+        let start=std::time::Instant::now();
+        while game.next.as_ref().is_some_and(|n|!n.worker.is_finished()) || game.over_ticks<CONTINUE_AFTER_TICKS {
+            assert!(start.elapsed().as_secs()<300,"next race built");
+            game.tick(&[Controls::default()]);
+        }
+        game.tick(&[Controls{pressed:Buttons(Buttons::SOUTH),..Default::default()}]);
+        assert!(game.fatal.is_none(),"{:?}",game.fatal);
+        assert!(!game.race.over && game.loading.is_none(),"A starts the preloaded race at once");
+        assert!(game.renderer_ahead.is_some(),"its renderer was built on the worker");
     }
     #[test]
     fn the_pointer_hovers_and_clicks_menu_rows() {

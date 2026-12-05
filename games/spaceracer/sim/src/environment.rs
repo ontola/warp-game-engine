@@ -86,11 +86,26 @@ impl Landscape {
         let b = self.heights[id + 1];
         let c = self.heights[id + self.cells + 1];
         let d = self.heights[id + self.cells + 2];
-        if u + v <= 1. {
+        if Self::split_ad(a, b, c, d) {
+            // Diagonal a-d: triangles a,c,d (v >= u) and a,d,b (u > v).
+            if v >= u {
+                a + (d - c) * u + (c - a) * v
+            } else {
+                a + (b - a) * u + (d - b) * v
+            }
+        } else if u + v <= 1. {
             a + (b - a) * u + (c - a) * v
         } else {
             d + (c - d) * (1. - u) + (b - d) * (1. - v)
         }
+    }
+    /// Which diagonal a grid cell is split along (corners a = x,z, b = x+1,z,
+    /// c = x,z+1, d = x+1,z+1): the one whose ends differ least in height, so
+    /// steep terraces run along their contour instead of breaking into a
+    /// sawtooth that casts wedge shadows (desert, Joep 5 December 2026). The
+    /// stage mesh splits its quads the same way.
+    pub fn split_ad(a: f32, b: f32, c: f32, d: f32) -> bool {
+        (a - d).abs() + 0.01 < (b - c).abs()
     }
     pub fn normal(&self, x: f32, z: f32) -> Vec3 {
         Vec3::new(

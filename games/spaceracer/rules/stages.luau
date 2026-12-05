@@ -458,128 +458,164 @@ end
 local function elite_spots(ctx)
     seed(ctx.seed+7717)
     local length=ctx.length
-    local count=math.clamp(math.floor(length/420),6,18)
+    local count=math.clamp(math.floor(length/450),6,16)
     local placed={}
     local floating=ctx.biome=="cell"
+    local RD,RS=1.1,.6 -- tier depth and rise
+    -- A ring of posts and a top rail: nobody walks off a balcony.
+    local function railing(c,radius,y,steps,mat)
+        for i=0,steps-1 do
+            local a0,a1=i/steps*TAU,(i+1)/steps*TAU
+            local p0=V(c.x+math.sin(a0)*radius,y,c.z+math.cos(a0)*radius)
+            local p1=V(c.x+math.sin(a1)*radius,y,c.z+math.cos(a1)*radius)
+            line(mat,p0+U*1.05,p1+U*1.05,.14)
+            line("glass",p0+U*.5,p1+U*.5,.06)
+            if i%2==0 then line("metal",p0,p0+U*1.05,.12) end
+        end
+    end
     local function try(d,side,kind)
         local n=at(d)
-        if n.flight or at(d-50).flight or at(d+50).flight then return false end
+        if n.flight or at(d-60).flight or at(d+60).flight then return false end
         local f=vector.normalize(V(n.f.x,0,n.f.z));local r=vector.normalize(V(n.r.x,0,n.r.z))
         local o=r*side
         local yaw=math.atan2(o.x,o.z)
         local face=math.atan2(-o.x,-o.z)
         local tower=kind==2
-        local L=tower and 0 or R(14,22)
-        local rows=kind==0 and integer(2,3) or (kind==1 and integer(4,5) or 0)
-        local radius=tower and R(7,9.5) or 0
-        local e=n.w+(tower and radius+R(6,12) or R(5,12))
-        local depth=tower and radius*2 or 2+rows
-        local base=n.p.y+(tower and R(4,14) or R(-1,5))
+        local L=tower and 0 or (kind==0 and R(24,32) or R(30,42))
+        local rows=kind==0 and 4 or (kind==1 and 6 or 0)
+        local radius=tower and R(11,14) or 0
+        local e=n.w+R(6,14)
+        local depth=tower and radius*2 or 2.4+rows*RD+.6
+        local base=n.p.y+(tower and R(3,10) or R(0,5))
         local floor=base-1.5
         local mid=n.p+o*(e+depth*.5)
+        local span=math.max(L,depth)
         -- Nothing else of the track may pass by: the closest road everywhere
         -- on the spot's footprint is this stretch, and it stays off the deck.
-        for _,x in {-1,depth*.33,depth*.67,depth+1} do for _,a in {-.55,-.28,0,.28,.55} do
-            local q=n.p+o*(e+x)+f*(a*math.max(L,depth))
+        for _,x in {-1,depth*.25,depth*.5,depth*.75,depth+1} do for _,a in {-.55,-.28,0,.28,.55} do
+            local q=n.p+o*(e+x)+f*(a*span)
             local nn=nearest(q)
-            if vector.magnitude(nn.p-n.p)>140 then return false end
+            if vector.magnitude(nn.p-n.p)>160 then return false end
             local h=V(q.x-nn.p.x,0,q.z-nn.p.z)
             if vector.magnitude(h)<nn.w+4 then return false end
             -- Road width changes along the stretch (tubes are wider).
-            for dd=-160,160,20 do
+            for dd=-180,180,20 do
                 local m=at(d+dd);local hm=V(q.x-m.p.x,0,q.z-m.p.z)
                 if vector.magnitude(hm)<m.w+4 then return false end
             end
         end end
-        for _,p in placed do if vector.magnitude(p-mid)<260 then return false end end
-        local g=floating and -math.huge or math.min(ground(mid.x,mid.z),ground((n.p+o*e).x,(n.p+o*e).z))
+        for _,p in placed do if vector.magnitude(p-mid)<300 then return false end end
+        local g=floating and -math.huge or math.min(ground(mid.x,mid.z),ground((n.p+o*e).x,(n.p+o*e).z),ground((n.p+o*(e+depth)).x,(n.p+o*(e+depth)).z))
         if g>base-2 then return false end -- in a cutting or a hill: no view
         if ctx.water and g<ctx.water and ctx.biome~="ocean" and ctx.biome~="forest" then g=ctx.water end
         local hover=floating or floor-g>260
         local neon="neon"..integer(0,5)
-        local top=base+3.5+math.max(rows,2)*.55
-        local roofy=top+(tower and 5 or 4.5)
-        local up=roofy+3
-        local low=hover and floor-6 or g
-        venue(V(mid.x,(low+up)*.5,mid.z),V(math.max(L,depth)*.5+4,(up-low)*.5+2,math.max(L,depth)*.5+4))
+        local top=base+3.5+math.max(rows-1,1)*RS
+        local roofy=tower and floor+8 or top+(kind==0 and 4.2 or 3.6)
+        local up=roofy+(kind==1 and 6 or 3)
+        local low=hover and floor-8 or g
+        venue(V(mid.x,(low+up)*.5,mid.z),V(span*.5+5,(up-low)*.5+2,span*.5+5))
         table.insert(placed,mid)
+        viewing_spot(mid,n.p)
         local function at_o(x,y) local c=n.p+o*(e+x);return V(c.x,y,c.z) end
         if tower then
-            -- A slim column with a round balcony: people on two rings on
-            -- the road side, a floating canopy disc on three thin poles.
+            -- A column with a round balcony: people on an outer ring and a
+            -- raised inner dais, railings round both, a canopy disc on three
+            -- poles. The column is the building's lift core.
             local c=V(mid.x,base,mid.z)
             if not hover then
-                put("octagon","shell",V(c.x,(g-2+floor)*.5,c.z),V(3.2,floor-g+2,3.2))
-                put("box",neon,V(c.x,(g+floor)*.5,c.z)-o*1.65,V(.25,floor-g,.25),V(0,yaw,0))
+                put("octagon","shell",V(c.x,(g-2+floor)*.5,c.z),V(7,floor-g+2,7))
+                for k=0,2 do
+                    local a=k*TAU/3
+                    put("box",neon,V(c.x+math.sin(a)*3.55,(g+floor)*.5,c.z+math.cos(a)*3.55),V(.3,floor-g,.3))
+                end
+            else
+                put("sphere",neon,V(c.x,floor-2.2,c.z),V(radius*1.1,2.4,radius*1.1))
             end
-            put("octagon","deck",V(c.x,floor+.5,c.z),V(radius*2,3,radius*2))
-            put("octagon","shell",V(c.x,floor-.6,c.z),V(radius*2+1,.8,radius*2+1))
-            put("octagon",neon,V(c.x,floor+2.05,c.z),V(radius*2+.4,.15,radius*2+.4))
-            put("octagon","deck",V(c.x,floor+2.6,c.z),V(radius*1.1,1.2,radius*1.1))
+            put("octagon","shell",V(c.x,floor-.5,c.z),V(radius*2+1.2,1,radius*2+1.2))
+            put("octagon","deck",V(c.x,floor+.3,c.z),V(radius*2,.6,radius*2))
+            put("octagon",neon,V(c.x,floor-.05,c.z),V(radius*2+1.4,.18,radius*2+1.4))
+            local inner=radius*.55
+            put("octagon","shell",V(c.x,floor+1.2,c.z),V(inner*2,1.2,inner*2))
+            railing(c,radius-.3,floor+.6,28,neon)
+            railing(c,inner-.25,floor+1.8,18,"shell")
             local toward=math.atan2(-o.x,-o.z)
             for ring=0,1 do
-                local rr=ring==0 and radius-.9 or radius*.55-.5
-                local y=floor+2+ring*1.2
-                local seats=math.floor(rr*math.pi/.75)
+                local rr=ring==0 and radius-1.3 or inner-1.1
+                local y=ring==0 and floor+.6 or floor+1.8
+                local seats=math.floor(rr*TAU*.62/.75)
                 for s=0,seats-1 do
-                    local a=toward+(s+.5)/seats*math.pi-math.pi*.5
-                    if random()>.92 then continue end
+                    local a=toward+((s+.5)/seats-.5)*TAU*.62
+                    if random()>.9 then continue end
                     local p=V(c.x+math.sin(a)*rr,y,c.z+math.cos(a)*rr)
                     local to=n.p-p
                     spectator(p,math.atan2(to.x,to.z)+R(-.25,.25),R(1.55,1.95))
                 end
             end
             for k=0,2 do
-                local a=toward+math.pi+(k-1)*1.2
-                local p=V(c.x+math.sin(a)*(radius-.4),0,c.z+math.cos(a)*(radius-.4))
-                line("metal",V(p.x,floor+2,p.z),V(p.x,roofy,p.z),.25)
+                local a=toward+math.pi+(k-1)*1.1
+                local p=V(c.x+math.sin(a)*(inner-.4),0,c.z+math.cos(a)*(inner-.4))
+                line("metal",V(p.x,floor+1.8,p.z),V(p.x,roofy,p.z),.35)
             end
-            put("octagon","shell",V(c.x,roofy,c.z),V(radius*2+2,.5,radius*2+2))
-            put("octagon",neon,V(c.x,roofy-.35,c.z),V(radius*2+2.2,.15,radius*2+2.2))
-            if hover then put("sphere",neon,V(c.x,floor-3,c.z),V(radius,2,radius)) end
-            lamp(V(c.x,roofy-1.5,c.z),V(.85,.9,1),5000,45)
+            put("octagon","shell",V(c.x,roofy,c.z),V(radius*2+3,.6,radius*2+3))
+            put("octagon",neon,V(c.x,roofy-.4,c.z),V(radius*2+3.2,.18,radius*2+3.2))
+            lamp(V(c.x,roofy-1.5,c.z),V(.85,.9,1),9000,60)
             return true
         end
-        -- Loge (closed box) or terrace (open, under a sail roof).
-        put("box","shell",at_o(1,(floor+base+1)*.5),V(L,base+1-floor,2),V(0,yaw,0))
-        put("box","glass",at_o(1,base+2.25),V(L,2.5,2),V(0,yaw,0))
-        put("box",neon,at_o(.05,base+3.55),V(L,.12,.12),V(0,yaw,0))
+        -- Loge (closed box with a flat roof) or terrace (open, under a sail
+        -- roof). Both have full side walls and a glass balustrade in front,
+        -- so the people stand inside the building, not on a ledge.
+        local back=2.4+rows*RD
+        local inside=L-1
+        put("box","shell",at_o(1.1,(floor+base+3.5)*.5),V(L,base+3.5-floor,2.2),V(0,yaw,0))
+        put("box",neon,at_o(.02,base+3.55),V(L,.14,.14),V(0,yaw,0))
+        put("box","glass",at_o(1.9,base+4.05),V(inside,1.05,.12),V(0,yaw,0))
+        line("metal",at_o(1.9,base+4.6)+f*(-inside*.5),at_o(1.9,base+4.6)+f*(inside*.5),.12)
         for k=0,rows-1 do
-            local y=base+3.5+k*.55
-            put("box","deck",at_o(2+k+.5,(floor+y)*.5),V(L,y-floor,1),V(0,yaw,0))
-            put("box",k==rows-1 and neon or "shell",at_o(2+k+.03,y+.02),V(L,.06,.06),V(0,yaw,0))
-            local seats=math.floor(L/.7)
+            local y=base+3.5+k*RS
+            put("box","deck",at_o(2.4+k*RD+RD*.5,(floor+y)*.5),V(inside,y-floor,RD),V(0,yaw,0))
+            put("box",k==rows-1 and neon or "shell",at_o(2.4+k*RD+.03,y+.02),V(inside,.06,.06),V(0,yaw,0))
+            local seats=math.floor((inside-1)/.75)
             for s=0,seats-1 do
                 if random()>.9 then continue end
                 local along=(s+.5)/seats-.5
-                spectator(at_o(2+k+.5+R(-.12,.12),y)+f*(along*L+R(-.1,.1)),face+R(-.3,.3),R(1.55,1.95))
+                spectator(at_o(2.4+k*RD+RD*.5+R(-.12,.12),y)+f*(along*(inside-1)+R(-.1,.1)),face+R(-.3,.3),R(1.55,1.95))
             end
         end
-        local back=2+rows
+        local wall=kind==0 and roofy or top+2.6
+        put("box","shell",at_o(back+.3,(floor+wall)*.5),V(L,wall-floor,.6),V(0,yaw,0))
         put("box","shell",at_o(depth*.5,floor-.3),V(L,.6,depth+.4),V(0,yaw,0))
+        -- Side walls: solid up to the top tier, a tall glass pane above,
+        -- a lit front edge.
+        for _,sgn in {-1,1} do
+            local sc=f*(sgn*(L*.5-.25))
+            put("box","shell",at_o(depth*.5,(floor+top+1.2)*.5)+sc,V(.5,top+1.2-floor,depth),V(0,yaw,0))
+            put("box","glass",at_o(depth*.5+.6,(top+1.2+wall)*.5)+sc,V(.3,wall-top-1.2,depth-1.2),V(0,yaw,0))
+            line(neon,at_o(.05,floor)+sc,at_o(.05,kind==0 and roofy or top+1.2)+sc,.16)
+        end
         if kind==0 then
-            -- The loge: back and side walls, a flat roof with a lit edge.
-            put("box","shell",at_o(back+.3,(floor+roofy)*.5),V(L,roofy-floor,.6),V(0,yaw,0))
-            for _,s in {-.5,.5} do put("box","shell",at_o(depth*.5,(floor+roofy)*.5)+f*(s*L),V(.5,roofy-floor,depth+.6),V(0,yaw,0)) end
-            put("box","shell",at_o(depth*.5-.4,roofy),V(L+.6,.6,depth+1.4),V(0,yaw,0))
-            put("box",neon,at_o(-.35,roofy),V(L+.7,.2,.2),V(0,yaw,0))
-            if random()<.5 then put("poster"..integer(0,9),"poster",at_o(back+.7,roofy+4.2),V(L*.9,L*.4,1),V(0,yaw+math.pi,0)) end
+            put("box","shell",at_o(depth*.5-.8,roofy+.3),V(L+.8,.6,depth+2),V(0,yaw,0))
+            put("box",neon,at_o(-.75,roofy+.3),V(L+.9,.2,.2),V(0,yaw,0))
+            if random()<.6 then put("poster"..integer(0,9),"poster",at_o(back+.7,roofy+L*.22+.8),V(L*.8,L*.4,1),V(0,yaw+math.pi,0)) end
         else
-            -- The terrace: a tilted sail roof on two raked masts.
-            put("box","shell",at_o(back+.3,(floor+top+1.5)*.5),V(L,top+1.5-floor,.5),V(0,yaw,0))
-            put("box","shell",at_o(back*.5,roofy+back*.09),V(L+1,.35,back+3),V(.2,yaw,0))
-            put("box",neon,at_o(-1.1,roofy+back*.09+(back*.5+1.4)*.2),V(L+1,.15,.15),V(0,yaw,0))
-            for _,s in {-.42,.42} do line("metal",at_o(back+.3,floor)+f*(s*L),at_o(back*.4,roofy+back*.2)+f*(s*L),.35) end
+            -- The sail: rises toward the road, on two raked masts.
+            local sail=V(.22,yaw,0)
+            put("box","shell",at_o(back*.5,roofy+back*.11),V(L+1.5,.4,back+4),sail)
+            put("box",neon,at_o(-1.6,roofy+back*.11+(back*.5+1.6)*.22),V(L+1.5,.16,.16),V(0,yaw,0))
+            for _,sgn in {-.4,.4} do line("metal",at_o(back+.3,wall)+f*(sgn*L),at_o(back*.4,roofy+back*.2)+f*(sgn*L),.4) end
         end
         if hover then
             put("box",neon,at_o(depth*.5,floor-.75),V(L*.8,.15,depth*.7),V(0,yaw,0))
+            for _,sgn in {-.3,.3} do put("sphere",neon,at_o(depth*.5,floor-1.6)+f*(sgn*L),V(4,2,4)) end
         else
-            for _,s in {-.35,.35} do
-                local c=at_o(depth*.5,floor)+f*(s*L)
-                line("shell",V(c.x,g-2,c.z),c,1)
+            for _,sgn in {-.38,0,.38} do
+                for _,x in {depth*.25,depth*.8} do
+                    local c=at_o(x,floor)+f*(sgn*L)
+                    line("shell",V(c.x,g-2,c.z),c,1.2)
+                end
             end
         end
-        lamp(at_o(depth*.5,roofy-1.5),V(.85,.9,1),4000,40)
+        lamp(at_o(depth*.5,(kind==0 and roofy or top+2)-1.2),V(.85,.9,1),7000,55)
         return true
     end
     for i=0,count-1 do
@@ -597,7 +633,7 @@ local function elite_spots(ctx)
 end
 return {build=function(ctx)
     -- The venue is high graphics only (ctx.venue), like Growing Guns' stadium.
-    if ctx.venue and (ctx.biome=="city" or ctx.biome=="forest" or ctx.biome=="desert") then start_venue(ctx) end
+    if ctx.venue then start_venue(ctx) end
     if ctx.venue then elite_spots(ctx) end
     if ctx.biome=="city" then city(ctx)
     elseif ctx.biome=="forest" then forest(ctx)

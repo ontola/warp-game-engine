@@ -6,6 +6,9 @@ use render::{
 };
 use spaceracer::race::{Race, Weapon};
 use std::f32::consts::PI;
+/// Half size of a ship around its pose origin (x across, y up, z along), for
+/// the target brackets that frame the whole vehicle.
+const SHIP_HALF: Vec3 = Vec3::new(3.6, 2.4, 5.2);
 pub fn font() -> FontFace {
     render::hud::register_font(include_bytes!("../../assets/fonts/OpenSans-SemiBold.ttf"))
 }
@@ -80,6 +83,7 @@ pub fn draw(
     up: Vec3,
     curvature: f32,
     speed_kmh_per_unit: f32,
+    poses: &[spaceracer::race_rules::Pose],
 ) {
     let scale = (r[2] / 800.).min(r[3] / 450.);
     let w = r[2] / scale;
@@ -505,28 +509,56 @@ pub fn draw(
             }
         }
     }
+    // Brackets frame the whole ship, projected from its drawn (interpolated)
+    // pose, so they sit still on the vehicle instead of jittering a few pixels
+    // inside it. Incoming missiles frame the target in steady red, thicker.
+    let vp = Mat4::perspective_rh(cam.fov_y, r[2] / r[3], 0.15, 10000.)
+        * Mat4::look_at_rh(cam.pos, cam.target, up);
+    let screen = |point: Vec3| -> Option<Vec2> {
+        let q = vp * point.extend(1.);
+        if q.w <= 0. {
+            return None;
+        }
+        let q = q.truncate() / q.w;
+        let a = Vec2::new(q.x * 0.5, -q.y * 0.5);
+        Some((Vec2::splat(0.5) + a * (1. + curvature * a.length_squared() * 4.)) * Vec2::new(w, height))
+    };
     for (j, incoming) in markers {
-        let vp = Mat4::perspective_rh(cam.fov_y, r[2] / r[3], 0.15, 10000.)
-            * Mat4::look_at_rh(cam.pos, cam.target, up);
-        let q = vp * race.pose(j).origin.extend(1.);
-        if q.w > 0. && (!incoming || (race.clock * 5.).fract() < 0.7) {
-            let q = q.truncate() / q.w;
-            let point = Vec2::new(q.x * 0.5, -q.y * 0.5);
-            let marker = Vec2::splat(0.5) + point * (1. + curvature * point.length_squared() * 4.);
-            let center = [marker.x * w, marker.y * height];
-            for sx in [-1., 1.] {
-                for sy in [-1., 1.] {
-                    let a = [center[0] + sx * 23., center[1] + sy * 17.];
-                    let c = if incoming {
-                        [1., 0.12, 0.08, 0.9]
-                    } else if d.item==Some(Weapon::Railgun) || homing.is_some() {
-                        [0.55,1.,0.73,0.85]
-                    } else {
-                        [1., 0.55, 0.2, 0.85]
-                    };
-                    v.line(a, [a[0] - sx * 8., a[1]], 1., c);
-                    v.line(a, [a[0], a[1] - sy * 6.], 1., c);
-                }
+        let pose = poses[j];
+        let mut lo = Vec2::splat(f32::INFINITY);
+        let mut hi = Vec2::splat(f32::NEG_INFINITY);
+        let mut visible = true;
+        for k in 0..8 {
+            let corner = Vec3::new(
+                if k & 1 == 0 { -SHIP_HALF.x } else { SHIP_HALF.x },
+                if k & 2 == 0 { -0.6 } else { SHIP_HALF.y },
+                if k & 4 == 0 { -SHIP_HALF.z } else { SHIP_HALF.z },
+            );
+            match screen(pose.origin + pose.basis * corner) {
+                Some(p) => { lo = lo.min(p); hi = hi.max(p); }
+                None => visible = false,
+            }
+        }
+        if !visible {
+            continue;
+        }
+        let pad = if incoming { 8. } else { 5. };
+        let center = (lo + hi) * 0.5;
+        let half = ((hi - lo) * 0.5 + Vec2::splat(pad)).max(Vec2::new(23., 17.));
+        let c = if incoming {
+            [1., 0.12, 0.08, 0.8 + 0.15 * (race.clock as f32 * 6.).sin()]
+        } else if d.item==Some(Weapon::Railgun) || homing.is_some() {
+            [0.55,1.,0.73,0.85]
+        } else {
+            [1., 0.55, 0.2, 0.85]
+        };
+        let arm = (half * 0.35).max(Vec2::new(8., 6.));
+        let width = if incoming { 2.4 } else { 1. };
+        for sx in [-1., 1.] {
+            for sy in [-1., 1.] {
+                let a = [center.x + sx * half.x, center.y + sy * half.y];
+                v.line(a, [a[0] - sx * arm.x, a[1]], width, c);
+                v.line(a, [a[0], a[1] - sy * arm.y], width, c);
             }
         }
     }
@@ -543,7 +575,7 @@ pub fn draw(
         if let Some((j, clear)) = lock {
             let vp = Mat4::perspective_rh(cam.fov_y, r[2] / r[3], 0.15, 10000.)
                 * Mat4::look_at_rh(cam.pos, cam.target, up);
-            let pose = race.pose(j);
+            let pose = poses[j];
             let q = vp * (pose.origin + pose.basis.y_axis * 3.5).extend(1.);
             if q.w > 0. {
                 let q = q.truncate() / q.w;

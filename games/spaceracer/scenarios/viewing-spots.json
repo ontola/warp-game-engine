@@ -1,0 +1,13 @@
+{
+  "size": [1600, 900],
+  "note": "Elite viewing spots beside the road: run with --biome and --seed, then look at the first four from across the road.",
+  "steps": [
+    {"cmd":"demo","ticks":720},
+    {"cmd":"spot-view 0","ticks":2,"capture":"spot-0.png"},
+    {"cmd":"spot-view 1","ticks":2,"capture":"spot-1.png"},
+    {"cmd":"spot-view 2","ticks":2,"capture":"spot-2.png"},
+    {"cmd":"spot-view 3","ticks":2,"capture":"spot-3.png"},
+    {"expect":"/error","equals":null},
+    {"expect":"/script_error","equals":null}
+  ]
+}
