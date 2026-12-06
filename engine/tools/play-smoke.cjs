@@ -326,8 +326,11 @@ function colours(png) {
         if (title.split("|").includes(r.title) && playing) { back = { detail: `${r.title} back after ${Date.now() - started} ms (${playing})` }; break; }
         await page.waitForTimeout(100);
       }
-      // A resumed game is the one paused, not a new load.
-      if (!back.error && log.slice(resumeFrom).some(l => READY.test(l))) back = { error: `${r.title} loaded again instead of resuming` };
+      // A resumed game is the one paused, not a new load. Not the "first
+      // frame completed" line: the page logs that after every switch, a
+      // resume too (Firefox's run caught it in time and failed Stack
+      // Together, 6 December 2026). A load logs "ready N ms after Play".
+      if (!back.error && log.slice(resumeFrom).some(l => /ms after Play|scripts loaded and init ran/.test(l))) back = { error: `${r.title} loaded again instead of resuming` };
       if (problems.length) back = { error: problems.join('\n') };
       if (!record(`resume-${g.folder}`, back, started)) { if (await fresh()) continue; break; }
       if (shots) await look(`resume-${g.folder}`).catch(() => {});
