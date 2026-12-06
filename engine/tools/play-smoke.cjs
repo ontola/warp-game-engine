@@ -232,6 +232,22 @@ function colours(png) {
     else if (n < 8) room = { error: `the room's picture is nearly one colour (${n} colours)` };
     else room.detail = `first frame after ${room.ms} ms, ${n} colours`;
   }
+  // A broken game can leave the engine unusable for the next, so after a
+  // failure the page loads again and the room comes back before the next
+  // game: one failing game no longer hides the ones after it (December
+  // 2026: resume-sideways failing left Spellstorm, Space Racer and Growing
+  // Guns "not reached" for days).
+  const fresh = async () => {
+    console.log(`${stamp()} loading the page again so the next games are still checked`);
+    problems.length = 0; phase = 'room';
+    const from = log.length;
+    await within(page.goto(url), 120000).catch(e => problems.push('reload: ' + e.message));
+    const again = await ready(from, roomTimeout, () => true);
+    if (again.error) { record('room-again', again, Date.now()); return false; }
+    await settle(3000);
+    problems.length = 0;
+    return true;
+  };
   if (record('room', room, started)) {
     for (let g of games) {
       started = Date.now();
@@ -285,11 +301,11 @@ function colours(png) {
         else r.detail = `${r.title}: first frame after ${r.ms} ms, ` + (n < 0 ? 'picture not checked (software GPU too slow)' : `${n} colours`);
       }
       const ok = record(g.folder, r, started);
-      if (!ok) break;  // A broken game can leave the engine unusable for the next.
+      if (!ok) { if (await fresh()) continue; break; }
       phase = 'back-from-' + g.folder;
       await within(page.evaluate(() => window.warp.back_to_room()), 120000).catch(e => problems.push('back_to_room: ' + e.message));
       await settle(3000);
-      if (problems.length) { record(`back-from-${g.folder}`, { error: problems.join('\n') }, Date.now()); break; }
+      if (problems.length) { record(`back-from-${g.folder}`, { error: problems.join('\n') }, Date.now()); if (await fresh()) continue; break; }
       if (shots) await look(`back-from-${g.folder}`).catch(() => {});
       // Resume from the room (Y at the TV, its card on the shelf): the paused
       // game comes back where it was, at once, without loading again. Joep,
@@ -299,8 +315,13 @@ function colours(png) {
       phase = 'resume-' + g.folder;
       const resumeFrom = log.length;
       await within(page.evaluate(name => window.warp.switch_game(name), g.folder), 30000).catch(e => problems.push('resume: ' + e.message));
-      let back = { error: `${r.title} did not come back within 20 s (title "${roomTitle}" stayed)` };
-      for (const end = Date.now() + 20000; Date.now() < end && !problems.length;) {
+      // 20 s, but on the software GPU no shorter than the game's own first
+      // frame took (at most 4 minutes): SwiftShader is still drawing
+      // Sideways' last frames, a minute each, when the room asks it back
+      // (resumed after 44 s here, December 2026). A real GPU (gpu-checks.yml) keeps 20 s.
+      const resumeMs = hardware ? 20000 : Math.max(20000, Math.min(240000, r.ms || 0));
+      let back = { error: `${r.title} did not come back within ${Math.round(resumeMs / 1000)} s (title "${roomTitle}" stayed)` };
+      for (const end = Date.now() + resumeMs; Date.now() < end && !problems.length;) {
         const [title, playing] = await page.evaluate(() => [[...document.querySelectorAll("canvas[alt]")].map(c => c.getAttribute("alt")).join("|"), document.documentElement.getAttribute("data-playing")]).catch(() => ['', null]);
         if (title.split("|").includes(r.title) && playing) { back = { detail: `${r.title} back after ${Date.now() - started} ms (${playing})` }; break; }
         await page.waitForTimeout(100);
@@ -308,12 +329,12 @@ function colours(png) {
       // A resumed game is the one paused, not a new load.
       if (!back.error && log.slice(resumeFrom).some(l => READY.test(l))) back = { error: `${r.title} loaded again instead of resuming` };
       if (problems.length) back = { error: problems.join('\n') };
-      if (!record(`resume-${g.folder}`, back, started)) break;
+      if (!record(`resume-${g.folder}`, back, started)) { if (await fresh()) continue; break; }
       if (shots) await look(`resume-${g.folder}`).catch(() => {});
       phase = 'back-again-from-' + g.folder;
       await within(page.evaluate(() => window.warp.back_to_room()), 120000).catch(e => problems.push('back_to_room: ' + e.message));
       await settle(2000);
-      if (problems.length) { record(`back-again-from-${g.folder}`, { error: problems.join('\n') }, Date.now()); break; }
+      if (problems.length) { record(`back-again-from-${g.folder}`, { error: problems.join('\n') }, Date.now()); if (await fresh()) continue; break; }
     }
   }
   const all = await page.evaluate(() => window.__warpAllGaps || []).catch(() => []);

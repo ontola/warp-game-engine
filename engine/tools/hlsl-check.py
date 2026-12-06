@@ -57,8 +57,10 @@ def main():
                 # a '_': rsm_filter1 is rsm_filter1_); wgpu passes DXC the new name.
                 # Match the definition (a return type, then the name at the
                 # start of a line), not a call: 'noise' is an HLSL intrinsic,
-                # so naga defines noise_ while noise( appears elsewhere.
-                found = re.search(r'^[A-Za-z_][\w<>]*\s+(' + re.escape(name) + r'_*)\s*\(', text, re.M)
+                # so naga defines noise_ while noise( appears elsewhere. A
+                # name a local variable already took gets a number: canopy_fill's
+                # entry point large becomes large_1 (its main has a bool large).
+                found = re.search(r'^[A-Za-z_][\w<>]*\s+(' + re.escape(name) + r'(?:_+\d*)?)\s*\(', text, re.M)
                 name = found.group(1) if found else name
                 # The arguments wgpu-hal's DX12 backend gives DXC (dx12/shader_compilation.rs): HLSL 2018, strict.
                 started = time.monotonic()
