@@ -339,6 +339,10 @@ async function scenario(browser, root, label) {
       const workerShown = await page.locator('canvas.warp-worker:visible').count();
       return workerShown && (await snapshot(page))?.game === 'sideways';
     });
+    // A cold shader cache takes the first frame past the room's 45 s stuck
+    // panel, whose Enter reloads the page: let it close before any key.
+    await until('stuck-loading panel closes', () =>
+      page.evaluate(() => !document.querySelector('#freeze-stuck.on')));
     assert.equal(await page.locator('iframe').count(), 0, 'Sideways launched a separate renderer iframe');
     assert.ok(
       await page.evaluate(() => typeof window.warp.poll_game_state === 'function'),

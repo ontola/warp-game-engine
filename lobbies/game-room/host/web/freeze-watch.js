@@ -245,14 +245,24 @@ setInterval(() => {
 
   // A load that stops moving: Reload or Keep waiting.
   let step = '', since = performance.now(), waitedOut = '';
-  const stuckOn = () => stuck.classList.contains('on');
+  const loadingNow = () => {
+    const p = progress();
+    return !!p && !p.hidden && p.classList.contains('later') && !p.classList.contains('direct-games');
+  };
+  // The panel is checked once a second: a load that just finished must not
+  // leave it catching the next key or button (Enter would reload the game
+  // that just appeared, as the Mancave GPU check did on Sideways).
+  const stuckOn = () => {
+    if (stuck.classList.contains('on') && !loadingNow()) stuck.classList.remove('on');
+    return stuck.classList.contains('on');
+  };
   const closeStuck = () => { stuck.classList.remove('on'); waitedOut = step; };
   stuck.querySelector('[data-reload]').addEventListener('click', () => location.reload());
   stuck.querySelector('[data-wait]').addEventListener('click', closeStuck);
   let pads = new Set();
   setInterval(() => {
-    const p = progress(), text = document.getElementById('warp-step')?.textContent || '';
-    const loading = p && !p.hidden && p.classList.contains('later') && !p.classList.contains('direct-games');
+    const text = document.getElementById('warp-step')?.textContent || '';
+    const loading = loadingNow();
     if (!loading || text !== step) {
       step = loading ? text : ''; since = performance.now();
       if (stuckOn()) stuck.classList.remove('on');
