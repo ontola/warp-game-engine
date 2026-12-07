@@ -459,7 +459,7 @@ end
 
 -- A player's corner beside their half: the next piece and the shared slot
 -- under it, around the middle of the well's height.
-local NEXT_Y, HOLD_Y = 11.4, 6.9
+local NEXT_Y, HOLD_Y, DROP_Y = 11.4, 6.9, 3.4
 local function build_side(p)
 	local c = player_color(p)
 	local sx = side_x(p)
@@ -482,6 +482,23 @@ local function build_side(p)
 	-- The Y button itself is drawn over it (draw: hud.button), so a
 	-- keyboard player sees their key there instead.
 	v.badge_at = vector.create(sx + 2, HOLD_Y + 1.6, 0.3)
+	-- Under the slot, how to drop fast: an arrow down onto a floor, with
+	-- the drop button (B, or the key) drawn beside it in draw.
+	-- A bot needs no hint.
+	if not p.bot then
+		world.spawn("cube", { pos = vector.create(sx, DROP_Y, -0.4), size = vector.create(4, 2.4, 0.2), color = c * 0.12, emissive = 0.0015, roughness = 0.8, tag = "side" })
+		local ax = sx - 0.9
+		world.spawn("wire", {
+			points = {
+				vector.create(0, 0.75, 0), vector.create(0, -0.45, 0), -- stem
+				vector.create(-0.45, -0.05, 0), vector.create(0.45, -0.05, 0), -- head
+				vector.create(-0.6, -0.75, 0), vector.create(0.6, -0.75, 0), -- floor
+			},
+			edges = { 1, 2, 3, 2, 2, 4, 5, 6 },
+			pos = vector.create(ax, DROP_Y, -0.2), width = 0.12, color = c, emissive = 0.02, solid = false, tag = "side",
+		})
+	end
+	v.drop_at = vector.create(sx + 0.9, DROP_Y, 0.3)
 	-- The half of the well this player owns, tinted in their colour.
 	v.tint = world.spawn("cube", { pos = vector.create((p.lane - 1 + LANE / 2) - W / 2, H / 2, -0.59), size = vector.create(LANE, H, 0.01), color = c * 0.3, emissive = 0.006, roughness = 0.8, solid = false, tag = "side" })
 	-- The falling piece and where it will land.
@@ -890,20 +907,27 @@ local function players_changed()
 	build_sides()
 end
 
--- Each player's hold button on their corner: Y on a controller, the key
--- on a keyboard (E on the left half, ' on the right).
+-- A pad button over a world point, as big as `half` world units either
+-- side: the disc on a controller, the key's cap on a keyboard.
+local function badge(p, button, at, half, alpha)
+	local x, y = hud.project(at)
+	local ex = hud.project(at + vector.create(half, 0, 0))
+	if not (x and ex) then return end
+	local size = math.max(16, (ex - x) * 2)
+	local key = hud.key(p.id, button)
+	local w = if key then math.max(size, hud.measure(key, size * 0.56) + size * 0.6) else size
+	hud.button(p.id, button, x - w / 2, y - size / 2, size, alpha)
+end
+
+-- Each player's buttons on their corner: hold (Y) on the shared slot and
+-- fast drop (B) beside the arrow under it. A controller shows the pad
+-- button, a keyboard the key (its own key on a shared keyboard half).
 local function draw()
 	for _, p in state.players do
 		local v = state.vis[tostring(p.id)]
 		if v and v.badge_at and not p.bot then
-			local x, y = hud.project(v.badge_at)
-			local ex = hud.project(v.badge_at + vector.create(0.5, 0, 0))
-			if x and ex then
-				local size = math.max(16, (ex - x) * 2)
-				local key = hud.key(p.id, "Y")
-				local w = if key then math.max(size, hud.measure(key, size * 0.56) + size * 0.6) else size
-				hud.button(p.id, "Y", x - w / 2, y - size / 2, size, if v.badge_dim then 0.4 else 1)
-			end
+			badge(p, "Y", v.badge_at, 0.5, if v.badge_dim then 0.4 else 1)
+			badge(p, "B", v.drop_at, 0.6, if state.phase == "play" then 1 else 0.4)
 		end
 	end
 end
