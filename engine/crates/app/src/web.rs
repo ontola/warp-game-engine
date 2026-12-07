@@ -1001,6 +1001,26 @@ pub fn game_compact() -> bool {
     }
 }
 
+/// The room on the low tier (graphics-tiers.md: the forward renderer, as the
+/// phone hosts draw it): everywhere but a GPU the browser names as NVIDIA or
+/// AMD. It keeps the room smooth at full resolution on Apple and integrated
+/// GPUs and in Firefox, which names none (Joep, 7 December 2026: "smooth on
+/// all hardware, not too low res"; an M1 in Zen drew ~3200 lines). Games
+/// keep their own tier. `?graphics=high` (or `?tier=full`) the full one.
+fn room_forward() -> bool {
+    if IN_GAME.with(std::cell::Cell::get) { return false; }
+    match query_param("tier").as_deref() {
+        Some("full") => return false,
+        Some("low") => return true,
+        _ => {}
+    }
+    if crate::graphics::chosen() == Some(crate::graphics::Level::High) { return false; }
+    !gpu().is_some_and(|g| {
+        let name = g.info.name.to_ascii_lowercase();
+        ["nvidia", "amd", "radeon", "geforce"].iter().any(|v| name.contains(v))
+    })
+}
+
 fn firefox() -> bool {
     web_sys::window().and_then(|w| w.navigator().user_agent().ok()).is_some_and(|ua| ua.contains("Firefox/"))
 }
@@ -1521,6 +1541,7 @@ impl Shell {
                 let t = Instant::now();
                 wgpu::webgpu::set_prewarm(true); render::frame::set_pipelines_only(true);
                 render::frame::set_force_compact_shade(room_compact());
+                render::frame::set_force_forward(room_forward());
                 let scope = live.gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
                 let mut stand_in = None;
                 let mut frame = Frame { gpu: &live.gpu, size, dt, alpha, split, scene_fps: 0.0, scene_worst_ms: 0.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut stand_in };
@@ -1567,7 +1588,7 @@ impl Shell {
         }
         // The room is up with the compact lighting: compile the full one in
         // the background (a stand-in scene, as above), then swap renderers.
-        if !IN_GAME.with(std::cell::Cell::get) && live.renderer.is_some() && ROOM_SHADE.get() == 0 && room_shade_later() && prewarm() && room_steady() {
+        if !IN_GAME.with(std::cell::Cell::get) && live.renderer.is_some() && ROOM_SHADE.get() == 0 && room_shade_later() && !room_forward() && prewarm() && room_steady() {
             ROOM_SHADE.set(1);
             let t = Instant::now();
             wgpu::webgpu::set_prewarm(true); render::frame::set_pipelines_only(true);
@@ -1599,6 +1620,7 @@ impl Shell {
             log(&format!("{}: full lighting", self.cfg.title));
         }
         render::frame::set_force_compact_shade(room_compact());
+        render::frame::set_force_forward(room_forward());
         let fresh = live.renderer.is_none();
         let made = wgpu::webgpu::created();
         let memo_at = wgpu::webgpu::memo_hits();
@@ -1676,7 +1698,9 @@ impl Shell {
         // A phone starts lower (`?render=H` is its start, not a fixed cap).
         let base = |game: Option<u32>| match (self.mobile, game) {
             (true, _) => self.render_height.unwrap_or(MOBILE_BASE_HEIGHT).min(game.filter(|h| *h > 0).unwrap_or(u32::MAX)).min(size[1]),
-            (false, Some(0)) => size[1].min(self.native_cap.unwrap_or(u32::MAX)),
+            // Native, up to 4K's lines: a Retina canvas (an M1's 3212 lines)
+            // costs twice 4K and shows no more on a laptop screen.
+            (false, Some(0)) => size[1].min(NATIVE_MAX).min(self.native_cap.unwrap_or(u32::MAX)),
             (false, Some(h)) => h,
             (false, None) => size[1].min(ADAPTIVE_BASE_HEIGHT),
         };
@@ -1819,6 +1843,8 @@ const ADAPTIVE_BASE_HEIGHT: u32 = 1440;
 /// The lowest height a native-resolution game (the lobby) is lowered to
 /// when its screen is too big for the GPU.
 const NATIVE_FLOOR: u32 = 720;
+/// The most lines a native-resolution game (the lobby) renders in the browser.
+const NATIVE_MAX: u32 = 2160;
 
 async fn setup(window: Arc<Window>) -> Result<Live, String> {
     let instance = render::gpu::instance();

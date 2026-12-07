@@ -70,6 +70,11 @@ static PIPELINES_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 pub fn set_pipelines_only(on: bool) { PIPELINES_ONLY.store(on, std::sync::atomic::Ordering::Relaxed); }
 pub(crate) fn pipelines_only() -> bool { PIPELINES_ONLY.load(std::sync::atomic::Ordering::Relaxed) }
 
+/// The low tier (forward renderer) for renderers made from now on, as
+/// `KERN_FORWARD=auto` would: where the browser has no environment, its
+/// shell picks it for the room on GPUs that are not discrete.
+static FORCE_FORWARD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn set_force_forward(on: bool) { FORCE_FORWARD.store(on, std::sync::atomic::Ordering::Relaxed); }
 pub fn set_force_compact_shade(on: bool) { FORCE_COMPACT_SHADE.store(on, std::sync::atomic::Ordering::Relaxed); }
 
 #[derive(Default)]
@@ -2846,7 +2851,8 @@ impl Renderer {
         // `auto` (the phone hosts' default) only where the low tier draws the
         // scene as it is: no game surfaces or terrain, which it shows as tint.
         let procedural=scene.materials.iter().any(|m|m.flags&crate::scene::TERRAIN!=0);
-        let wanted=(crate::switches::FORWARD.on() || (crate::switches::FORWARD.is("auto") && !procedural)) && !scene.graphics.minimal_forward;
+        let auto=crate::switches::FORWARD.is("auto") || (FORCE_FORWARD.load(std::sync::atomic::Ordering::Relaxed) && !crate::switches::FORWARD.off());
+        let wanted=(crate::switches::FORWARD.on() || (auto && !procedural)) && !scene.graphics.minimal_forward;
         let forward_source=if wanted {crate::shaders::forward_lit_source().map_err(|e|eprintln!("low tier off: the game surface does not compile there: {e}")).ok()} else {None};
         let forward_lit=forward_source.is_some();
         let minimal_forward=((forward_lit || scene.graphics.minimal_forward) && plain_meshes && (forward_lit || scene.skinning.actors.is_empty())
