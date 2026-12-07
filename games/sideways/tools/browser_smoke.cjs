@@ -240,11 +240,20 @@ async function scenario(browser, root, label) {
     else await page.keyboard.up(keys[index]);
   }
 
+  // Comma (player 2's A) splits the keyboard in two halves. The Game Room
+  // draws its own card since 0fb6170c, so the split shows only in its log.
   async function shareKeyboard() {
-    await page.keyboard.press('KeyG');
-    await until('G splits one physical keyboard', () =>
-      page.evaluate(() => document.documentElement.hasAttribute('data-kb-split'))
-    );
+    const polls = await page.evaluate(() => window.qaPads.polls);
+    await page.keyboard.down('Comma');
+    await until('Comma splits one physical keyboard', () => {
+      const refused = logs.find((l) => /hint: .* takes one player per keyboard$/.test(l));
+      if (refused) throw new Error(refused);
+      return (
+        logs.some((l) => l.endsWith('hint: Two players on the keyboard')) &&
+        page.evaluate((p) => window.qaPads.polls >= p + 2, polls)
+      );
+    });
+    await page.keyboard.up('Comma');
   }
 
   try {
@@ -343,9 +352,9 @@ async function scenario(browser, root, label) {
       const solo = await stateWhen('solo race with an AI rival', (s) =>
         s.seats === 1 && s.cars[1]?.rival && s.phase === 'racing');
       await page.locator('#warp').focus();
-      // G is the first input on a game link. It claims P1's reserved seat and joins P2.
+      // Comma is the first input on a game link. It claims P1's reserved seat and joins P2.
       await shareKeyboard();
-      assert.ok(logs.some((l) => l.startsWith('keyboard plays as ')), 'G must claim the first keyboard driver');
+      assert.ok(logs.some((l) => l.startsWith('keyboard plays as ')), 'Comma must claim the first keyboard driver');
       await stateWhen('second driver takes over the rival in the running race', (s) =>
         s.seats === 2 && s.cars[1].rival === false && s.tick >= solo.tick && s.round === solo.round);
     }
