@@ -65,19 +65,21 @@ window.splitscreenConfirmPublic = () => {
 
   const style = document.createElement('style');
   style.textContent = `
-#strangers{position:fixed;top:16px;right:16px;z-index:6;display:flex;align-items:center;gap:10px;padding:10px 12px 10px 16px;border-radius:18px;max-width:min(420px,calc(100vw - 32px));box-sizing:border-box;
+#strangers{position:fixed;top:16px;right:16px;z-index:6;display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 12px 10px 16px;border-radius:18px;max-width:min(420px,calc(100vw - 32px));box-sizing:border-box;
   background:var(--panel,rgba(13,16,32,.88));border:1px solid var(--line,rgba(255,255,255,.1));box-shadow:var(--shadow);backdrop-filter:blur(8px);color:var(--text,#eef0fc);font:600 14px/1.35 Outfit,system-ui,sans-serif}
 #strangers small{display:block;color:var(--amber,#ffb454);font-weight:800;letter-spacing:.06em;text-transform:uppercase;font-size:11px}
-#strangers span{flex:1}
+#strangers span{flex:1 1 200px}
 #strangers button,#strangers a{flex:none;min-height:36px;padding:0 14px;border:0;border-radius:10px;background:rgba(255,255,255,.1);color:var(--text,#eef0fc);font:800 14px Outfit,system-ui,sans-serif;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
 #strangers .go{background:var(--violet-deep,#5143ae);color:#fff}
-#strangers button:hover,#strangers a:hover{filter:brightness(1.2)}`;
+#strangers button:hover,#strangers a:hover{filter:brightness(1.2)}
+#strangers .spin{flex:none;width:16px;height:16px;border-radius:50%;border:2px solid rgba(255,255,255,.2);border-top-color:var(--amber,#ffb454);animation:strangers-spin .8s linear infinite}
+@keyframes strangers-spin{to{transform:rotate(360deg)}}`;
   document.head.appendChild(style);
   const card = document.createElement('div');
   card.id = 'strangers';
   card.setAttribute('role', 'status');
-  const show = (title, text, buttons) => {
-    card.innerHTML = `<span><small>${title}</small>${text}</span>`;
+  const show = (title, text, buttons, busy) => {
+    card.innerHTML = (busy ? '<i class="spin" aria-hidden="true"></i>' : '') + `<span><small>${title}</small>${text}</span>`;
     for (const [label, act, main] of buttons) {
       const b = document.createElement(typeof act === 'string' ? 'a' : 'button');
       b.textContent = label;
@@ -92,15 +94,31 @@ window.splitscreenConfirmPublic = () => {
     try { localStorage.setItem('gamenight_after_login', JSON.stringify({ path: '/play/?strangers=1', until: Date.now() + 15 * 60 * 1000 })); } catch (e) {}
     location.href = origin + '/auth/login';
   };
+  // Invite friends (Joep, 7 December 2026: with no couch open, the card
+  // should get people to share their room): the share sheet where there is
+  // one, else the link copied, with the room's own link (as its QR code).
+  const invite = async e => {
+    const room = await window.splitscreenRoom;
+    const link = room ? `${room.origin}/?r=${room.room_code}` : location.origin + '/play/';
+    const button = e?.currentTarget;
+    try {
+      if (navigator.share) { await navigator.share({ title: 'Splitscreen Club', text: 'Come play on my couch', url: link }); return; }
+    } catch (err) { if (err?.name === 'AbortError') return; }
+    try { await navigator.clipboard.writeText(link); if (button) button.textContent = 'Link copied'; }
+    catch (err) { if (button) button.textContent = room ? `Code ${room.room_code}` : link; }
+  };
   const next = async () => {
-    show('Play with strangers', 'Looking for a couch…', []);
+    // Feedback at once, and long enough to see even when the club answers fast.
+    show('Play with strangers', 'Looking for a couch…', [], true);
+    const shown = new Promise(done => setTimeout(done, 700));
     let r;
     try { r = await fetch(`${origin}/v1/rooms/strangers${here ? '?not=' + encodeURIComponent(here) : ''}`, { credentials: 'include' }); } catch (e) {}
+    await shown;
     if (r?.status === 401) return show('Play with strangers', 'Sign in first, so everybody here knows who they talk to. Friends with your room code never need to.', [['Sign in', signIn, true], ['My own room', own()]]);
     const rooms = r?.ok ? (await r.json()).rooms || [] : null;
     if (!rooms) return show('Play with strangers', 'The club did not answer. Try again in a moment.', [['Try again', next, true], ['My own room', own()]]);
     if (!rooms.length && here) return show('Strangers', 'No other couch is open right now. Stay here, or look again in a bit.', [['Look again', next, true], ['Leave', own()]]);
-    if (!rooms.length) return show('Play with strangers', 'No couch is open right now. Your own room is open to strangers while its switch says Public, so stay a while.', [['Look again', next, true], ['My own room', own()]]);
+    if (!rooms.length) return show('No couch open yet', 'Share your room with friends.', [['Invite friends', invite, true], ['Look again', next], ['My own room', own()]]);
     // The emptiest few, one of them at random.
     const pick = rooms[Math.floor(Math.random() * Math.min(3, rooms.length))];
     const u = new URL(location.href);
