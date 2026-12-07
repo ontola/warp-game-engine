@@ -78,7 +78,13 @@ window.splitscreenConfirmPublic = () => {
   const card = document.createElement('div');
   card.id = 'strangers';
   card.setAttribute('role', 'status');
+  let showing = '';
   const show = (title, text, buttons, busy) => {
+    // The same card again (the search in the background): leave it be, so
+    // the spinner keeps turning and "Link copied" stays.
+    const key = JSON.stringify([title, text, buttons.map(b => b[0]), !!busy]);
+    if (key === showing && card.isConnected) return;
+    showing = key;
     card.innerHTML = (busy ? '<i class="spin" aria-hidden="true"></i>' : '') + `<span><small>${title}</small>${text}</span>`;
     for (const [label, act, main] of buttons) {
       const b = document.createElement(typeof act === 'string' ? 'a' : 'button');
@@ -107,18 +113,20 @@ window.splitscreenConfirmPublic = () => {
     try { await navigator.clipboard.writeText(link); if (button) button.textContent = 'Link copied'; }
     catch (err) { if (button) button.textContent = room ? `Code ${room.room_code}` : link; }
   };
+  let again = 0;
   const next = async () => {
-    // Feedback at once, and long enough to see even when the club answers fast.
-    show('Play with strangers', 'Looking for a couch…', [], true);
-    const shown = new Promise(done => setTimeout(done, 700));
+    // The first look: feedback at once. Later looks keep the card as it is.
+    if (!card.isConnected) show('Play with strangers', 'Looking for a couch…', [], true);
     let r;
     try { r = await fetch(`${origin}/v1/rooms/strangers${here ? '?not=' + encodeURIComponent(here) : ''}`, { credentials: 'include' }); } catch (e) {}
-    await shown;
     if (r?.status === 401) return show('Play with strangers', 'Sign in first, so everybody here knows who they talk to. Friends with your room code never need to.', [['Sign in', signIn, true], ['My own room', own()]]);
     const rooms = r?.ok ? (await r.json()).rooms || [] : null;
     if (!rooms) return show('Play with strangers', 'The club did not answer. Try again in a moment.', [['Try again', next, true], ['My own room', own()]]);
-    if (!rooms.length && here) return show('Strangers', 'No other couch is open right now. Stay here, or look again in a bit.', [['Look again', next, true], ['Leave', own()]]);
-    if (!rooms.length) return show('No couch open yet', 'Share your room with friends.', [['Invite friends', invite, true], ['Look again', next], ['My own room', own()]]);
+    // None open: keep looking by itself, a spinner showing it (Joep, 7
+    // December 2026: no Look again button, just always a spinner).
+    if (!rooms.length) { clearTimeout(again); again = setTimeout(next, 8000); }
+    if (!rooms.length && here) return show('Looking for another couch…', 'Stay here meanwhile.', [['Leave', own()]], true);
+    if (!rooms.length) return show('Looking for a couch…', 'Invite friends while you wait.', [['Invite friends', invite, true], ['My own room', own()]], true);
     // The emptiest few, one of them at random.
     const pick = rooms[Math.floor(Math.random() * Math.min(3, rooms.length))];
     const u = new URL(location.href);
