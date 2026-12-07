@@ -455,7 +455,8 @@ async function scenario(browser, root, label) {
           '--disable-vulkan-surface'
         ];
     browser = await chromium.launch({
-      headless: process.platform === 'win32' || args.includes('--headless'),
+      // Headless Chromium gets no WebGPU adapter from a real GPU on Windows.
+      headless: args.includes('--headless') || (!hardware && process.platform === 'win32'),
       executablePath: option('--browser-executable'),
       args: [
         '--enable-unsafe-webgpu',
