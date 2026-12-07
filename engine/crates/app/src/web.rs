@@ -675,6 +675,11 @@ struct Shell {
     /// `?render=H`: draw the 3D view at most H pixels high (to tell GPU-bound
     /// from CPU-bound), whatever the game asks.
     render_height: Option<u32>,
+    /// A game asking for native resolution (`max_render_height: Some(0)`,
+    /// the lobby) on a screen too big for the GPU: the height it starts
+    /// from now, lowered while even the lowest rung misses (a Retina
+    /// MacBook in Firefox, Joep 2026-12-07).
+    native_cap: Option<u32>,
     /// `bench=1`: fixed heights and one `BENCH {json}` line per game ([`crate::bench`]).
     bench: Option<crate::bench::Bench>,
     /// Lowers the 3D view's resolution while frames miss the game's target
@@ -1284,7 +1289,7 @@ pub fn run(cfg: crate::Config, game: Box<dyn Game>) {
     let mut devices = Devices::new(cfg.keyboard);
     devices.pointer_enabled = cfg.pointer;
     let shell = Shell { cfg, game, devices, window: None, live: Rc::new(RefCell::new(None)), acc: 0.0, last: Instant::now(), frames: 0, started: Instant::now(), failed: false, announced: false, hidden_editor:None, switched: Some((next_presentation(), Instant::now())), exited: false, back: Default::default(), named: 0, times: Vec::new(),
-        render_height: query_param("render").and_then(|h| h.parse().ok()), quality: None, mobile: mobile(), lock_seen: false, lock_asked: None, game_released: false, gesture: None,
+        render_height: query_param("render").and_then(|h| h.parse().ok()), native_cap: None, quality: None, mobile: mobile(), lock_seen: false, lock_asked: None, game_released: false, gesture: None,
         bench: crate::bench::Bench::from_query(query_param("bench").as_deref()) };
     if shell.mobile { log("phone preset: lower resolution, no bloom or contact occlusion (?quality=full turns it off)"); }
     // Safari (and every iOS browser: WebKit) cannot compile the trees'
@@ -1671,7 +1676,7 @@ impl Shell {
         // A phone starts lower (`?render=H` is its start, not a fixed cap).
         let base = |game: Option<u32>| match (self.mobile, game) {
             (true, _) => self.render_height.unwrap_or(MOBILE_BASE_HEIGHT).min(game.filter(|h| *h > 0).unwrap_or(u32::MAX)).min(size[1]),
-            (false, Some(0)) => size[1],
+            (false, Some(0)) => size[1].min(self.native_cap.unwrap_or(u32::MAX)),
             (false, Some(h)) => h,
             (false, None) => size[1].min(ADAPTIVE_BASE_HEIGHT),
         };
@@ -1710,7 +1715,17 @@ impl Shell {
             // so the game cuts content (Growing Guns: a cheaper profile next round).
             if quality.content_too_heavy(Instant::now()) {
                 log(&format!("{}: content too heavy at {}", self.cfg.title, quality.label()));
-                self.game.content_too_heavy();
+                // Native resolution was asked for, and it doesn't fit: start
+                // a quarter lower, down to 720 lines, before cutting content.
+                let native = self.cfg.max_render_height == Some(0) && !self.mobile;
+                let from = self.native_cap.unwrap_or(size[1]).min(size[1]);
+                if native && from > NATIVE_FLOOR {
+                    let cap = ((from as f32 * 0.75) as u32 & !1).max(NATIVE_FLOOR);
+                    self.native_cap = Some(cap);
+                    log(&format!("{}: native {} lines too heavy here; starting from {} now", self.cfg.title, from, cap));
+                } else {
+                    self.game.content_too_heavy();
+                }
             }
         }
         if self.switched.is_none() && let Some(b) = &mut self.bench {
@@ -1801,6 +1816,9 @@ fn stats(times: &mut Vec<[f32; 4]>, title: &str, sample: [f32; 4]) {
 
 /// A canvas taller than this starts its 3D view here (as natively).
 const ADAPTIVE_BASE_HEIGHT: u32 = 1440;
+/// The lowest height a native-resolution game (the lobby) is lowered to
+/// when its screen is too big for the GPU.
+const NATIVE_FLOOR: u32 = 720;
 
 async fn setup(window: Arc<Window>) -> Result<Live, String> {
     let instance = render::gpu::instance();
