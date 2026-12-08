@@ -13,9 +13,9 @@ from `mouse::CONTROLS`).
 | 1 2 3 4 | A B X Y | load an element |
 | Shift + 1-4 | LB + face | the second element of that pair |
 | middle button + flick | face | up lightning (Y), down poison (A), left water (X), right fire (B); Shift for the second set |
-| LMB | RT | cast ahead |
-| RMB | RB | sword; hold and let go: burst |
-| F (hold) | right stick pushed | staff bolts |
+| LMB (hold) | right stick pushed | staff bolts |
+| RMB | RT | cast ahead |
+| F | RB | sword; hold and let go: burst |
 | Space | LT | dodge roll |
 | Q | LS | plant a trap |
 | E | RS | enchant; hold: shake the staff empty |

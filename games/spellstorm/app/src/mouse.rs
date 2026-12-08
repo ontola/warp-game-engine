@@ -1,6 +1,6 @@
 //! Keyboard and mouse (Joep, 8 December 2026): the mouse aims at the floor
-//! under it (a reticle there, the system pointer hidden), LMB casts (RT),
-//! RMB swings (RB), Space rolls, Q plants a trap, 1-4 load an element
+//! under it (a reticle there, the system pointer hidden), LMB shoots the
+//! staff's bolts (the right stick pushed), RMB casts (RT), F swings (RB), Space rolls, Q plants a trap, 1-4 load an element
 //! (Shift: the second one, as LB), and holding the middle button then
 //! flicking loads one the pad's way round: up lightning (Y), down poison
 //! (A), left water (X), right fire (B). The mouse takes the aim only once
@@ -10,8 +10,8 @@ use glam::{Mat4, Vec2, Vec3, Vec4};
 use render::Camera;
 use spellstorm::wizard::Pad;
 
-/// F held: staff bolts (a button no pad has).
-pub const BOLTS: u32 = 1 << 20;
+/// F: the sword (RB).
+const SWORD: u32 = Buttons::RIGHT_SHOULDER;
 
 /// The keys while playing.
 pub const PLAY: &[(KeyCode, u32)] = &[
@@ -24,7 +24,7 @@ pub const PLAY: &[(KeyCode, u32)] = &[
     (KeyCode::ShiftLeft, Buttons::LEFT_SHOULDER),
     (KeyCode::ShiftRight, Buttons::LEFT_SHOULDER),
     (KeyCode::KeyE, Buttons::RIGHT_STICK),
-    (KeyCode::KeyF, BOLTS),
+    (KeyCode::KeyF, SWORD),
     (KeyCode::KeyR, Buttons::UP),
     (KeyCode::KeyZ, Buttons::LEFT),
     (KeyCode::KeyC, Buttons::RIGHT),
@@ -55,9 +55,9 @@ pub const CONTROLS: [(&str, &str); 13] = [
     ("1 2 3 4", "Load an element"),
     ("Middle + flick", "Load the element that way"),
     ("Shift", "Hold: each key's second element"),
-    ("LMB", "Cast ahead: winds up, hold to aim"),
-    ("RMB", "Sword swing; hold and let go: burst"),
-    ("F", "Hold: shoot bolts"),
+    ("LMB", "Hold: shoot bolts from the staff"),
+    ("RMB", "Cast ahead: winds up, hold to aim"),
+    ("F", "Sword swing; hold and let go: burst"),
     ("Space", "Dodge roll"),
     ("Q", "Plant a trap at your feet"),
     ("E", "Enchant; hold: shake the staff empty"),
@@ -129,11 +129,9 @@ impl Mouse {
     /// buttons, F's bolts and a flick's element.
     pub fn apply(&mut self, mut pad: Pad, c: &Controls, from: Vec3, cam: &Camera) -> Pad {
         if pad.aim.length() > 0.3 { self.active = false; }
-        // F exists only on the keyboard (a pad's buttons look the same).
-        if c.held.has(BOLTS) { self.used = true; }
-        pad.fire |= c.held.has(BOLTS);
-        if self.left { pad.set(Pad::RT, true); }
-        if self.right { pad.set(Pad::RB, true); }
+        if self.left || self.right { self.used = true; }
+        pad.fire |= self.left;
+        if self.right { pad.set(Pad::RT, true); }
         if let Some(b) = self.load.take() { pad.set(b, true); }
         self.target = None;
         if !self.active { return pad; }
@@ -184,7 +182,7 @@ mod tests {
         m.pointer(Pointer { position: Some([1500.0, 540.0]), moved: true, ..Default::default() }, [1920, 1080]);
         let p = m.apply(Pad::default(), &Controls::default(), Vec3::ZERO, &cam());
         assert!(p.aim.x > 0.99 && p.aim.y.abs() < 0.05, "{}", p.aim);
-        assert!(!p.fire, "bolts only with F");
+        assert!(!p.fire, "bolts only while LMB is held");
     }
 
     #[test]
