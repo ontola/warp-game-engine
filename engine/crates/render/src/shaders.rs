@@ -209,6 +209,21 @@ pub fn stamp() -> Option<std::time::SystemTime> {
 
 #[cfg(test)]
 mod forward_surfaces {
+    /// Browsers (Tint) reject implicit-LOD sampling and derivatives outside
+    /// uniform control flow, which naga let through: the low tier's fragment
+    /// does them before its first branch (the browser room drew nothing,
+    /// 7 December 2026).
+    #[test]
+    fn forward_lit_samples_before_branching() {
+        let src = include_str!("shaders/forward_lit.wgsl");
+        let shade = &src[src.find("fn shade(").unwrap()..];
+        let body = &shade[..shade.find("\n}\n").unwrap()];
+        let first_if = body.find(" if ").unwrap();
+        for call in ["textureSample(", "dpdx(", "dpdy("] {
+            for (at, _) in body.match_indices(call) { assert!(at < first_if, "{call} after a branch in forward_lit.wgsl shade()"); }
+        }
+    }
+
     /// The game surfaces that ship today compile on the low tier. Warp Theft
     /// Auto's reads the sky's radiance and GI, which the low tier does not
     /// have; its city has skinned crowds and stays on the medium tier anyway.

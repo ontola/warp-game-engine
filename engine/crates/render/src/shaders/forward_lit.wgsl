@@ -232,8 +232,14 @@ fn display(rad:vec3<f32>)->vec3<f32> {
 
 fn shade(in:Out)->vec4<f32> {
  let m=materials[in.material];
+ // Sampled and differentiated before any branch on the material: WGSL
+ // (Tint in Chrome and Firefox) allows implicit-LOD sampling and dpdx only
+ // in uniform control flow, and the material varies per pixel. naga let
+ // the branch through; the browser's room then drew nothing (7 Dec 2026).
+ let t=textureSample(albedo,samp,in.uv,max(m.layer,0));
+ let p_dx=dpdx(in.world);let p_dy=dpdy(in.world);
  var base=m.tint;var alpha=1.0;
- if m.layer>=0 {let t=textureSample(albedo,samp,in.uv,m.layer);base*=t.rgb;alpha=t.a;}
+ if m.layer>=0 {base*=t.rgb;alpha=t.a;}
  if (m.flags&1u)!=0u && alpha<0.5 {discard;}
  // Blended (BLEND): the material's alpha, premultiplied; additive keeps
  // what is behind whole. Emissive blends glow unlit (transparency.wgsl).
@@ -256,7 +262,7 @@ fn shade(in:Out)->vec4<f32> {
  if (m.flags&32768u)!=0u {
   var si:SurfaceIn;
   si.kind=u32(-2-m.layer);si.instance=in.owner;si.p=p;si.local=in.local;si.n=n;si.dir=normalize(p-u.camera.xyz);
-  si.bary=vec3<f32>(1.0,0.0,0.0);si.uv0=in.uv;si.uv1=in.uv;si.uv2=in.uv;si.dx=dpdx(p);si.dy=dpdy(p);
+  si.bary=vec3<f32>(1.0,0.0,0.0);si.uv0=in.uv;si.uv1=in.uv;si.uv2=in.uv;si.dx=p_dx;si.dy=p_dy;
   si.tint=m.tint;si.rough=m.roughness;si.metal=m.metal;si.scale=m.scale;si.time=light.anim.x;
   let so=game_surface(si);
   base=so.albedo;n=so.normal;emit=so.emission;rough=so.rough;metal=so.metal;
