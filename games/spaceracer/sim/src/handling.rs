@@ -54,9 +54,10 @@ impl Default for HandlingGains {
 impl HandlingGains {
     /// What a human pilot drives with by default; bots keep `default`, the
     /// original Godot handling. Joep, 5 December 2026: every steer felt
-    /// delayed (90% of the turn only after ~0.7 s), so players get a 4x
-    /// faster response with the same settled angles.
-    pub fn player() -> Self { Self { response: 4., ..Self::default() } }
+    /// delayed (90% of the turn only after ~0.7 s), so players get a faster
+    /// response with the same settled angles. 4 at first; Joep tried it on
+    /// the Mancave and set 1.4 (8 December 2026).
+    pub fn player() -> Self { Self { response: 1.4, ..Self::default() } }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Zone {

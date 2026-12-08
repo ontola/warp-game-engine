@@ -247,7 +247,7 @@ impl Racer {
                 app::editor::SceneControl{label:"Auto-straighten",default:1.,min:0.,max:3.,step:0.05},
                 app::editor::SceneControl{label:"Ground strafe speed",default:1.,min:0.25,max:3.,step:0.05},
                 // HandlingGains::player().response; 1 is the original (bot) handling.
-                app::editor::SceneControl{label:"Steering response",default:4.,min:0.5,max:8.,step:0.1},
+                app::editor::SceneControl{label:"Steering response",default:1.4,min:0.5,max:8.,step:0.1},
             ]),
             live_settings,
             fatal: None,

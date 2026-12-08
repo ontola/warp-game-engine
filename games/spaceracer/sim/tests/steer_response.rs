@@ -63,6 +63,6 @@ fn steer_step_response() {
     let player = HandlingGains::player();
     let t = report("  gain 1", player, SHIPPED_FOLLOW);
     report("  gain 1.85", HandlingGains { steering: 1.85, ..player }, SHIPPED_FOLLOW);
-    // A full stick step moves the ship sideways at half its 0.5 s speed within 100 ms (was 267 ms before 5 December 2026).
-    assert!(ms_to(&t.slip, 0.5) <= 100., "sideways response too slow: {} ms", ms_to(&t.slip, 0.5));
+    // Player handling (response 1.4, Joep's pick) must stay quicker than the original 267 ms.
+    assert!(ms_to(&t.slip, 0.5) <= 220., "sideways response too slow: {} ms", ms_to(&t.slip, 0.5));
 }
