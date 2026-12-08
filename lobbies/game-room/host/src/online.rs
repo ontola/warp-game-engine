@@ -294,7 +294,11 @@ pub(crate) fn on_screen(on: bool) {
     PAGE.with(|p| match &*p.borrow() {
         Page::Host { link, game: Some(_), .. } => {
             link.set_in_game(on);
-            for c in link.state().clients.clone() { link.send(c, Down::Lobby(screen.clone())); }
+            // The clients first: state() holds the link borrowed for as long
+            // as its guard lives, and send() borrows it again (a for loop's
+            // head keeps it alive: Back on a host with a follower panicked).
+            let clients = link.state().clients.clone();
+            for c in clients { link.send(c, Down::Lobby(screen.clone())); }
         }
         Page::Follow { link, game: Some(_), gone: false, .. } => {
             link.set_in_game(on);

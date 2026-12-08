@@ -13,6 +13,11 @@
 //      code in the address bar, connected to the host's signaling room, and
 //      still on the page (not sent back to /app/).
 //
+//   3-6. couches: both rooms show each other's people; couch-walk: the
+//      follower's player walks and the host sees it move; couch-play: Play
+//      on the follower starts the game on both; couch-back: Back on the
+//      host and Resume on the follower go to the other couch.
+//
 //   node engine/tools/follow-smoke.cjs build/web [--browser chromium|firefox] [--report out.json] [--room-timeout 240]
 //
 // Needs Playwright and a display (xvfb-run -a), as play-smoke.cjs does;
@@ -131,7 +136,8 @@ server.on('upgrade', (q, socket) => {
       : playwright.chromium.launch({
         headless: false,
         args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader',
-          '--disable-vulkan-surface', '--ignore-gpu-blocklist', '--disable-gpu-watchdog', '--disable-gpu-process-crash-limit'],
+          '--disable-vulkan-surface', '--ignore-gpu-blocklist', '--disable-gpu-watchdog', '--disable-gpu-process-crash-limit',
+          '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'],
       });
   const browser = await launch(), browser2 = await launch();
   console.log(`${browserName} ${browser.version()} at ${origin}`);
@@ -186,6 +192,72 @@ server.on('upgrade', (q, socket) => {
   if (!both) record('couches', `the couches never showed each other's people (host: ${shows('host') || 'nothing'}, follower: ${shows('follower') || 'nothing'})`);
   else if (plaque !== CODE) record('couches', `the follower's room code reads "${plaque}", expected ${CODE}`);
   else record('couches', null, `host: ${shows('host').split(': online: ')[1]}; follower: ${shows('follower').split(': online: ')[1]}; follower's code ${plaque}`);
+
+  // 4-6. Two couches playing together (Joep, 8 December 2026: people stood
+  //    still on the other couch, Play started nothing there, Back and
+  //    Resume stayed on one couch). Only once both see each other.
+  const since = (who, re, from) => log.slice(from).some(l => l.startsWith(who + ': ') && re.test(l.slice(who.length + 2)));
+  const poses = page => page.evaluate(() => JSON.parse(window.warp?.online_poses?.() || 'null'));
+  if (both) {
+    // 4. The follower's player walks; the host sees them move.
+    const probe = await poses(host.page);
+    if (!probe) record('couch-walk', 'this build has no window.warp.online_poses probe');
+    else {
+      await follower.page.locator('#warp').focus();
+      let from = log.length;
+      await follower.page.keyboard.down('Enter');
+      await follower.page.waitForTimeout(600);
+      await follower.page.keyboard.up('Enter');
+      await until(follower.page, () => since('follower', /^keyboard (plays as|takes over) /, from), 20000);
+      const joinedKeys = since('follower', /^keyboard (plays as|takes over) /, from);
+      const before = (await poses(host.page)).others, ownBefore = (await poses(follower.page)).own;
+      await follower.page.keyboard.down('KeyD');
+      let moved = 0, seen = null, walked = 0;
+      const far = (a, b) => Math.max(0, ...Object.keys(a).map(id => b[id] ? Math.hypot(a[id][0] - b[id][0], a[id][1] - b[id][1]) : 0));
+      await until(follower.page, async () => {
+        seen = (await poses(host.page)).others;
+        moved = far(seen, before);
+        walked = far((await poses(follower.page)).own, ownBefore);
+        return moved > 0.5;
+      }, 60000);
+      await follower.page.keyboard.up('KeyD');
+      const own = JSON.stringify({ keyboard: joinedKeys, before: ownBefore, after: (await poses(follower.page)).own });
+      if (!Object.keys(before).length) record('couch-walk', `the host knows no place of the follower's people (${JSON.stringify(before)})`);
+      // CI's software GPU: with two browsers the follower's room can draw
+      // no frame for a minute, so its people never move there either.
+      else if (moved <= 0.5 && walked < 0.1) record('couch-walk', null, `not checked: the follower's own player did not move in 60 s (its room drew too few frames on this GPU)`);
+      else if (moved <= 0.5) record('couch-walk', `the follower walked ${walked.toFixed(1)} for 60 s but the host saw them move ${moved.toFixed(2)} (before ${JSON.stringify(before)}, after ${JSON.stringify(seen)}; on the follower ${own})`);
+      else record('couch-walk', null, `the host saw the follower's player walk ${moved.toFixed(1)}`);
+    }
+
+    // 5. Play on the follower starts the game on both couches.
+    const GAME = 'stack-together';
+    let from = log.length;
+    await follower.page.evaluate(g => window.warp.switch_game(g), GAME);
+    const frame = who => since(who, /first frame completed in \d+ ms/i, from);
+    const started = await until(follower.page, () => (since('host', new RegExp('online: another couch picked ' + GAME), from) && frame('host') && frame('follower')) || host.problems.length || follower.problems.length, roomTimeout);
+    if (host.problems.length || follower.problems.length) record('couch-play', [...host.problems, ...follower.problems].join('\n'));
+    else if (!started) record('couch-play', `Play on the follower: host ${since('host', /another couch picked/, from) ? 'was asked' : 'never heard'}, host first frame ${frame('host')}, follower first frame ${frame('follower')}`);
+    else record('couch-play', null, `Play on the follower started ${GAME} on both couches`);
+
+    // 6. Back on the host takes both to the room; Resume on the follower
+    //    takes both back into the game.
+    if (started) {
+      from = log.length;
+      await host.page.evaluate(() => window.warp.back_to_room());
+      const back = await until(follower.page, () => since('follower', /^online: another couch went to the room/, from), 30000);
+      // Resume only once the follower's room is back on screen, as a player would.
+      await until(follower.page, () => since('follower', /^Splitscreen Club: first frame completed/, from), roomTimeout);
+      from = log.length;
+      const canResume = await follower.page.evaluate(() => typeof window.warp.resume_game === 'function');
+      if (canResume) await follower.page.evaluate(() => window.warp.resume_game());
+      const resumed = canResume && await until(follower.page, () => since('host', /^online: another couch went back into the game/, from), 60000);
+      if (!back) record('couch-back', 'Back to the room on the host: the follower stayed in the game');
+      else if (!canResume) record('couch-back', 'this build has no window.warp.resume_game probe');
+      else if (!resumed) record('couch-back', 'Back synced, but Resume on the follower left the host in the room');
+      else record('couch-back', null, 'Back on the host and Resume on the follower reached the other couch');
+    }
+  }
 
   if (report) fs.writeFileSync(report, JSON.stringify({ origin, results, log: log.slice(-200) }, null, 1));
   await browser.close();

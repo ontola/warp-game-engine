@@ -1820,6 +1820,20 @@ pub mod page {
     #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
     #[cfg_attr(target_os = "android", allow(dead_code))]
     pub fn back_to_room() { leave(app::web::Exit::Back); }
+
+    /// TV Resume from the page, as the room's Resume does (for tests).
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    pub fn resume_game() { resume(); }
+
+    /// Where the room's people stand, as JSON: this couch's own (`own`) and
+    /// the other couches' (`others`), [x, y, vx, vy, facing] by id. For
+    /// engine/tools/follow-smoke.cjs: two couches see each other walk.
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    pub fn online_poses() -> String {
+        with(|h| serde_json::json!({"own": h.poses, "others": h.remote_poses}).to_string())
+    }
 }
 
 /// The page's start (wasm-bindgen runs it when the module loads): the
