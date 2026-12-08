@@ -66,3 +66,26 @@ fn steer_step_response() {
     // Player handling (response 1.4, Joep's pick) must stay quicker than the original 267 ms.
     assert!(ms_to(&t.slip, 0.5) <= 220., "sideways response too slow: {} ms", ms_to(&t.slip, 0.5));
 }
+
+#[test]
+fn infinite_boost_holds_without_spending_energy() {
+    use spaceracer::race::{Controls, Race};
+    let mut race = Race::new(32, "normal", "city", 1, 3);
+    race.infinite_boost = true;
+    let held = Controls { drive: Input { throttle: 1., boost: true, ..Input::default() }, ..Controls::default() };
+    for _ in 0..(race.balance.countdown * 120.) as usize + 2 { race.step(&[held]); }
+    race.pilots[0].lap = 2; // where a normal boost would spend energy
+    // Lap 1, holding boost: always boosting, and no tick spends a boost's
+    // energy (22). Unsteered it still hits walls (25 per hit), which is fine.
+    let tap = Controls { drive: Input { throttle: 1., ..Input::default() }, ..Controls::default() };
+    for k in 0..240 {
+        // Every 30th tick the button is let go, so the next tick is a fresh press.
+        if k % 30 == 0 { race.step(&[tap]); }
+        let before = race.pilots[0].energy;
+        race.step(&[held]);
+        let p = &race.pilots[0];
+        if p.crashed || p.airborne || p.recovery > 0. { continue; }
+        assert!(p.boost > 0., "not boosting");
+        assert!((before - p.energy - p.boost_cost).abs() > 0.5, "boost spent energy: {before} -> {}", p.energy);
+    }
+}

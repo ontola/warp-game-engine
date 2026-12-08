@@ -151,6 +151,8 @@ pub struct Beam {
 }
 pub struct Race {
     pub player_handling: crate::handling::HandlingGains,
+    /// Handling menu "Infinite boost" (or balance.infinite_boost in game.luau).
+    pub infinite_boost: bool,
     pub rules: crate::rules::Rules,
     pub balance: crate::rules::Balance,
     pub combat: crate::combat::Config,
@@ -292,6 +294,7 @@ impl Race {
         }
         Ok(Self {
             player_handling: crate::handling::HandlingGains::player(),
+            infinite_boost: false,
             world,
             combat,
             environment,
@@ -625,6 +628,14 @@ impl Race {
             d.bump.begin(p, input[i].left, input[i].right, DT, 0.);
             p.bump_velocity = d.bump.velocity();
             let gains = if d.bot || p.finished { Default::default() } else { self.player_handling };
+            if (self.balance.infinite_boost || self.infinite_boost) && !d.bot && !p.finished
+                && input[i].drive.boost && input[i].drive.brake < 0.05 && !p.airborne && p.emp_time <= 0.
+            {
+                // Held boost keeps the boost timer topped up, also on lap 1.
+                // boost_held: no press edge, so ground_step spends no energy.
+                p.boost = p.boost.max(p.boost_duration * 0.5);
+                p.boost_held = true;
+            }
             if warping {
                 // Dedicated ribbon autopilot has already integrated this tick.
             } else if p.airborne {

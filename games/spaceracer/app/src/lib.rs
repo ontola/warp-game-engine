@@ -248,6 +248,8 @@ impl Racer {
                 app::editor::SceneControl{label:"Ground strafe speed",default:1.,min:0.25,max:3.,step:0.05},
                 // HandlingGains::player().response; 1 is the original (bot) handling.
                 app::editor::SceneControl{label:"Steering response",default:1.4,min:0.5,max:8.,step:0.1},
+                // 1 = players boost as long as they hold boost (playtest).
+                app::editor::SceneControl{label:"Infinite boost",default:0.,min:0.,max:1.,step:1.},
             ]),
             live_settings,
             fatal: None,
@@ -778,6 +780,7 @@ impl Game for Racer {
             strafe: self.handling.value(5),
             response: self.handling.value(6),
         };
+        self.race.infinite_boost = self.handling.value(7) >= 0.5;
         for (i,input) in inputs.iter_mut().enumerate() {
             input.drive.brake=(input.drive.brake*self.handling.value(1)).clamp(0.,1.);
             if let Some(c)=self.cameras.get(i) {

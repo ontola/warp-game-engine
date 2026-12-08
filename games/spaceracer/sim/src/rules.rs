@@ -24,6 +24,9 @@ pub struct Balance {
     pub bomb_damage: f64,
     pub bomb_radius: f32,
     pub projectile_timeout: f64,
+    /// Playtest switch: human pilots boost for as long as they hold boost, from lap 1, at no energy cost.
+    #[serde(default)]
+    pub infinite_boost: bool,
 }
 #[derive(serde::Deserialize)]
 struct TrackRecipe {
