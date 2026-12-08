@@ -1744,6 +1744,9 @@ impl Shell {
             let labels = wgpu::webgpu::made_labels();
             if !labels.is_empty() && labels.len() <= 12 { log(&format!("{}: made in its first frame: {}", self.cfg.title, labels.join(", "))); }
             if let Some(p) = live.renderer.as_ref().and_then(|r| r.startup_profile()) { log(&format!("{}: renderer {}", self.cfg.title, p.slowest(8))); }
+            // render's own line is an eprintln!, which a page never shows.
+            let tier = render::graphics_tier();
+            if !tier.is_empty() { log(&format!("{}: graphics tier {tier}", self.cfg.title)); }
         }
         if fresh { render::startup_profile::force(false); }
         // The real pipelines are made: the compiled ones can go.
@@ -1752,7 +1755,13 @@ impl Shell {
         if self.switched.is_none() && benching.is_none() && (self.render_height.is_none() || self.mobile) {
             quality.resolution_only = self.game.adaptive_resolution_only();
             if !IN_GAME.with(std::cell::Cell::get) && !fresh { room_frame(f64::from(dt) * 1000.0, quality.level()); }
-            if quality.frame(f64::from(dt) * 1000.0, Instant::now()) {
+            // The room kept the refresh at full resolution (room_headroom):
+            // a later slow spell there is the browser (a vsync missed, a tab,
+            // a load), not the GPU, and a smaller picture would not help. On
+            // an M1 Pro in Zen it drew every 8 ms with 3 ms of CPU, yet fell
+            // from 1432 to 1054 lines chasing 120 Hz (8 December).
+            let hold = !IN_GAME.with(std::cell::Cell::get) && room_headroom() == Some(true) && quality.level() == 0;
+            if !hold && quality.frame(f64::from(dt) * 1000.0, Instant::now()) {
                 let next = quality.render_height(base(self.cfg.max_render_height));
                 log(&format!("{}: 3D view now {} lines high (chasing {:.0} fps)", self.cfg.title, next.min(size[1]), quality.target_fps()));
             }
