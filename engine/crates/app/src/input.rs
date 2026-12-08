@@ -262,6 +262,9 @@ pub fn touch_stick_radius(short: f32) -> f32 { (short * 0.09).max(40.0) }
 
 pub struct Devices {
     pub tuning: Tuning,
+    /// The game's own keys for the whole keyboard ([`crate::Game::key_layout`]),
+    /// in place of the default ones (Space South, Q LB...). Mouse buttons stay.
+    pub layout: Option<&'static [(KeyCode, u32)]>,
     pub keyboard_enabled: bool,
     /// The free cursor reaches the game even without a keyboard player
     /// (a party lobby: the mouse points and clicks but is nobody).
@@ -293,7 +296,7 @@ impl Devices {
         let gilrs = Gilrs::new().map_err(|e| eprintln!("gamepads unavailable: {e}")).ok();
         #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
         let pads = gilrs.as_ref().map_or(Vec::new(), |g| g.gamepads().map(|(id, _)| (id, 0)).collect());
-        Self { tuning: Tuning::default(), keyboard_enabled, pointer_enabled: false, mouse_captured: false, pointer: Pointer::default(), kb: Keyboard::default(), touches: Touches::default(),
+        Self { tuning: Tuning::default(), layout: None, keyboard_enabled, pointer_enabled: false, mouse_captured: false, pointer: Pointer::default(), kb: Keyboard::default(), touches: Touches::default(),
             #[cfg(not(any(target_os = "android", target_arch = "wasm32")))] gilrs,
             #[cfg(not(any(target_os = "android", target_arch = "wasm32")))] pads,
             #[cfg(not(any(target_os = "android", target_arch = "wasm32")))] rumble: Default::default(),
@@ -338,8 +341,16 @@ impl Devices {
     #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     pub fn pad_count(&self) -> usize { self.web_pads.len() }
 
+    /// The pad buttons key `code` presses on the whole keyboard.
+    fn button(&self, code: KeyCode) -> u32 {
+        match self.layout {
+            Some(l) => l.iter().filter(|(k, _)| *k == code).fold(0, |a, (_, b)| a | b),
+            None => key_button(code),
+        }
+    }
+
     pub fn key(&mut self, code: KeyCode, state: ElementState, repeat: bool) {
-        let b = key_button(code);
+        let b = self.button(code);
         if state == ElementState::Pressed {
             if !repeat {
                 self.kb.pressed |= b;
@@ -520,9 +531,9 @@ impl Devices {
             }
         } else if self.keyboard_enabled {
             self.kb.half_pressed = [0; 2];
+            let held = self.kb.keys.iter().fold(self.kb.mouse, |a, &c| a | self.button(c));
             let k = &mut self.kb;
             let key = |c| k.keys.contains(&c) as i32 as f32;
-            let held = k.keys.iter().fold(k.mouse, |a, &c| a | key_button(c));
             let mut mv = [key(KeyCode::KeyD) - key(KeyCode::KeyA), key(KeyCode::KeyW) - key(KeyCode::KeyS)];
             let len = (mv[0] * mv[0] + mv[1] * mv[1]).sqrt();
             if len > 1.0 { mv = [mv[0] / len, mv[1] / len]; }

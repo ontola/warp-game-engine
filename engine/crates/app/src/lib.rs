@@ -71,6 +71,7 @@ pub use frame_rate::FrameRate;
 pub mod couch;
 pub mod net;
 pub use couch::{couch_order, couch_views, in_view_order, seat_couch, set_seat_couch};
+pub use winit::keyboard::KeyCode;
 pub use input::{Buttons, Controls, Device, Devices, Pointer, Tuning, key_label, keyboard_split, seat_device, set_seat_devices, split_keyboard};
 pub use text::{FieldEvent, TextEvent, TextField};
 use render::hud::{HudDrawList, HudRenderer};
@@ -82,7 +83,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{DeviceEvent, DeviceId, ElementState, Ime, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+use winit::keyboard::{ModifiersState, PhysicalKey};
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 /// What a game draws this frame.
@@ -256,6 +257,14 @@ pub trait Game {
     /// routed to seats: a spare pad's buttons (press X to join), which
     /// device was used last. Called just before each tick.
     fn devices(&mut self, _devices: &[(Device, Controls)]) {}
+    /// The game's own keyboard layout, read every tick: each key and the
+    /// pad buttons it presses for the player on the whole keyboard (a key
+    /// may appear more than once). None keeps the default ([`Buttons`]).
+    /// WASD still walks; the mouse buttons and a split keyboard keep theirs.
+    fn key_layout(&self) -> Option<&'static [(KeyCode, u32)]> { None }
+    /// The game draws its own cursor (a crosshair on the floor): the
+    /// system's hides over the window while the mouse is free. Read every frame.
+    fn cursor_hidden(&self) -> bool { false }
     /// Whether someone picking up a controller now can join this game
     /// ([`Game::player_joins`]); the host then shows "Press A to join"
     /// instead of "you join from the next game".
@@ -931,6 +940,12 @@ pub fn run(cfg: Config, game: &mut dyn Game) -> Result<(), String> {
 
 impl Shell<'_> {
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
+        // The game's own cursor in place of the system's (Game::cursor_hidden).
+        if let Some(w) = &self.window && !self.devices.mouse_captured && self.picker.is_none() {
+            thread_local! { static HIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+            let hide = self.game.cursor_hidden();
+            if HIDDEN.with(|h| h.replace(hide)) != hide { w.set_cursor_visible(!hide); }
+        }
         if let Some(picker) = &mut self.picker {
             if let (Some(l), Some(w)) = (&mut self.live, &self.window) {
                 if l.is_lost() {
@@ -1045,6 +1060,7 @@ impl Shell<'_> {
             };
             self.game.pointer(if owned { Pointer::default() } else { pointer }, size);
             if self.pressed_mouse_buttons==0 { self.pointer_owner=None; }
+            self.devices.layout = self.game.key_layout();
             let devices = self.devices.device_controls(step);
             let controls = seat_controls(self.game, &devices);
             if frame_log::enabled() { input_look.push(controls.iter().map(|c| c.look).collect::<Vec<_>>()); }
@@ -1905,6 +1921,7 @@ impl ApplicationHandler for Shell<'_> {
                         _ => {}
                     }
                 }
+                self.devices.layout = self.game.key_layout();
                 self.devices.key(code, event.state, event.repeat);
             }
             // Off screen, `about_to_wait` drives the frames.

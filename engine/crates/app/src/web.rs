@@ -1471,6 +1471,12 @@ impl Shell {
             self.lock_asked = None;
         }
         self.lock_seen = locked;
+        // The game's own cursor in place of the page's (Game::cursor_hidden).
+        if let Some(w) = &self.window && !self.devices.mouse_captured {
+            thread_local! { static HIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+            let hide = self.game.cursor_hidden();
+            if HIDDEN.with(|h| h.replace(hide)) != hide { show_cursor(w, !hide); }
+        }
         // The game wants the cursor (a menu, a card pick): let go of the lock.
         if self.devices.mouse_captured && self.game.mouse_capture() == Some(false) {
             if let Some(w) = &self.window { let _ = w.set_cursor_grab(CursorGrabMode::None); show_cursor(w, true); }
@@ -1499,6 +1505,7 @@ impl Shell {
             self.acc -= step;
             steps += 1;
             self.game.pointer(self.devices.pointer(), size);
+            self.devices.layout = self.game.key_layout();
             let mut devices = self.devices.device_controls(step);
             // Back is the host's: the game never sees it, nor RB/LB under it.
             // The room comes on Back's release, so Back + RB/LB go straight
@@ -2025,6 +2032,7 @@ impl ApplicationHandler for Shell {
                     };
                     if let Some(ev) = ev { self.game.text(ev); return; }
                 }
+                self.devices.layout = self.game.key_layout();
                 self.devices.key(code, event.state, event.repeat);
             }
             WindowEvent::RedrawRequested => {

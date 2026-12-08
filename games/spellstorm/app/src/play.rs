@@ -51,6 +51,8 @@ pub struct Spellstorm {
     /// Between two levels: the loading screen, then the build, then black
     /// until the new level draws smoothly ([`Loading`]).
     loading: Loading,
+    /// The keyboard player's mouse (mouse.rs).
+    pub mouse: crate::mouse::Mouse,
 }
 
 /// The shell's buttons as pad.gd's.
@@ -152,7 +154,7 @@ impl Spellstorm {
         // Straight into the first level, no title screen (Joep); Start
         // opens the menu.
         let _ = humans;
-        Spellstorm { world, view: View::new(kits), hud, menu, humans, drive: (0..humans).collect(), party, party_seats: vec![], quit: false, built: false, prebuilt: false, renderer_ahead: None, ready_after_build: false, interp: Default::default(), tuning, shader, live: None, scan_t: 0, online: None, sound: None, loading: Loading::Idle }
+        Spellstorm { world, view: View::new(kits), hud, menu, humans, drive: (0..humans).collect(), party, party_seats: vec![], quit: false, built: false, prebuilt: false, renderer_ahead: None, ready_after_build: false, interp: Default::default(), tuning, shader, live: None, scan_t: 0, online: None, sound: None, loading: Loading::Idle, mouse: Default::default() }
     }
 
     /// The party's seats (main.gd _on_prepared): a wizard for each, couch
@@ -289,7 +291,21 @@ impl Spellstorm {
         // A setting changed on one couch only would split the runs.
         if self.world.settings != settings { self.world.load_frame(&before); }
         let idle = self.menu.open || was_open;
-        let pads: Vec<NetPad> = (0..self.drive.len()).map(|k| match controls.get(k) { Some(c) if !idle => NetPad::from_pad(&pad(c)), _ => NetPad::default() }).collect();
+        let kb = crate::mouse::Mouse::slot(controls.len());
+        let mut pads: Vec<NetPad> = Vec::with_capacity(self.drive.len());
+        for k in 0..self.drive.len() {
+            pads.push(match controls.get(k) {
+                Some(c) if !idle => {
+                    let mut p = pad(c);
+                    if kb == Some(k) && let Some(&id) = self.drive.get(k).and_then(|&i| self.world.wizards.get(i)) {
+                        p = self.mouse.apply(p, c, self.world.pos(id), &self.view.camera);
+                        self.mouse.who = Some(id);
+                    }
+                    NetPad::from_pad(&p)
+                }
+                _ => NetPad::default(),
+            });
+        }
         self.interp.keep(&mut self.world);
         if on.advance(&mut self.world, &pads) {
             self.view.fx.absorb(&self.world);
@@ -354,10 +370,16 @@ impl Spellstorm {
         // online every couch steps the same frames).
         self.world.paused = self.menu.open || host_paused || !matches!(self.loading, Loading::Idle);
         let idle = self.menu.open || was_open;
+        let kb = crate::mouse::Mouse::slot(controls.len());
         for (k, c) in controls.iter().enumerate() {
             let c = if idle { &Controls::default() } else { c };
             if let Some(&id) = self.drive.get(k).and_then(|&i| self.world.wizards.get(i)) {
-                self.world.wiz_mut(id).input = pad(c);
+                let mut p = pad(c);
+                if kb == Some(k) && !idle {
+                    p = self.mouse.apply(p, c, self.world.pos(id), &self.view.camera);
+                    self.mouse.who = Some(id);
+                }
+                self.world.wiz_mut(id).input = p;
             }
         }
         self.interp.keep(&mut self.world);
@@ -498,8 +520,13 @@ impl app::Game for Spellstorm {
         if std::env::var_os("SPELLSTORM_NO_HUD").is_none() {
             self.hud.draw(&mut hud, &self.world, &self.view.camera, frame.size);
         }
+        if let (Some(id), Some(at)) = (self.mouse.who, self.mouse.target) && self.mouse.active && !self.menu.open && self.world.wizards.contains(&id) {
+            let robe = self.world.wiz(id).robe;
+            crate::hud::reticle(&mut hud, &self.view.camera, frame.size, self.world.pos(id), at, robe, self.mouse.flick.zip(self.mouse.at));
+        }
         self.interp.restore(&mut self.world);
         posed?;
+        self.menu.keyboard = self.mouse.used || (0..self.drive.len()).any(|i| app::seat_device(i) == Some(app::Device::Keyboard));
         self.menu.draw(&mut hud, &self.world, frame.size);
         Ok(Draw { cameras: vec![self.view.camera], light: self.view.light.clone(), hud })
     }
@@ -541,6 +568,21 @@ impl app::Game for Spellstorm {
     /// Pads and keys only: the mouse is never captured, nor asked for.
     fn mouse_capture(&self) -> Option<bool> {
         Some(false)
+    }
+
+    /// The mouse aims at the floor (mouse.rs): the cursor and its buttons.
+    fn pointer(&mut self, pointer: app::Pointer, size: [u32; 2]) {
+        self.mouse.pointer(pointer, size);
+    }
+
+    /// Spellstorm's keys (mouse.rs): playing, or in a menu.
+    fn key_layout(&self) -> Option<&'static [(app::KeyCode, u32)]> {
+        Some(if self.menu.open { crate::mouse::MENU } else { crate::mouse::PLAY })
+    }
+
+    /// The reticle on the floor takes the pointer's place while it aims.
+    fn cursor_hidden(&self) -> bool {
+        self.mouse.active && !self.menu.open && self.mouse.target.is_some()
     }
 
     fn tuning(&self, t: &mut app::Tuning) {
