@@ -545,6 +545,11 @@ pub struct Graphics {
     /// Coarsest mesh LOD, indexed instancing and vertex-lit colour. Requires
     /// plain CPU-owned meshes; no skinning, GPU debris or procedural animation.
     pub minimal_forward: bool,
+    /// The low tier (the forward renderer with per-pixel light, as
+    /// `KERN_FORWARD=1`), with every mesh at its finest detail: a game that
+    /// knows its scene suits it asks for it where the full tier is too dear
+    /// (Spellstorm on a Mac in the browser). `KERN_FORWARD=0` overrides.
+    pub forward_lit: bool,
     /// In that renderer: one world-mapped stone detail read on ROCK materials.
     pub stone_detail: bool,
     /// Textured diffuse sun/sky lighting, without procedural relief, GI or shadows.

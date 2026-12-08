@@ -265,6 +265,7 @@ impl View {
         scene.graphics.clustered_lights = !crate::live::lite();
         // Smoke hides the spells behind it (Joep: lights showed through clouds).
         scene.graphics.fx_over_sprites = true;
+        scene.graphics.forward_lit = crate::live::forward();
         scene.sky = Some((4, 2, vec![[0.0, 0.0, 0.0, 1.0]; 8]));
         let mut look = Look::new(&self.kits, &mut scene)?;
         let l = &w.level;
@@ -1060,8 +1061,9 @@ fn lighting(w: &World, ambient: Vec3) -> Lighting {
     let basis = Mat3::from_euler(glam::EulerRot::YXZ, 28f32.to_radians(), -62f32.to_radians(), 0.0);
     let sun_dir = basis * Vec3::Z;
     // The lite scene (no bloom or lamp shadows) looked too dark on a phone
-    // (Joep, Tab S9+): one stop brighter.
-    let ev = (1.0 / (1.2 * 1.5f32)).log2() + 0.43 - if crate::live::lite() { 1.0 } else { 0.0 };
+    // (Joep, Tab S9+): one stop brighter. The low tier (live::forward) is
+    // brighter by itself: it washed out with that stop.
+    let ev = (1.0 / (1.2 * 1.5f32)).log2() + 0.43 - if crate::live::lite() && !crate::live::forward() { 1.0 } else { 0.0 };
     // The global fog (density 0.004) and the biome's ground mist (a fog
     // volume of density `mist`, thick at the ankles, gone by the waist, in
     // patches) as one even medium: about the mist's optical depth along a

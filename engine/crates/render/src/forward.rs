@@ -65,10 +65,14 @@ pub(crate) struct Forward {
 impl Forward {
     pub fn new(gpu:&Gpu,scene:&Scene,materials:&wgpu::Buffer,lit:Option<LitInputs>)->Self {
         let mut indices=Vec::new();let mut meshes=Vec::new();let mut ranges=HashMap::new();
+        // The coarsest clusters (the minimum renderer, phones), or the
+        // finest where a game asked for the low tier at full detail: the
+        // coarsest drop thin detail (Spellstorm's fence bars, a broken arch).
+        let finest=scene.graphics.forward_lit;
         for mesh in &scene.meshes {
             let mut by_material:BTreeMap<u32,Vec<u32>>=BTreeMap::new();
             for c in &scene.clusters[mesh.first_cluster as usize..(mesh.first_cluster+mesh.cluster_count)as usize] {
-                if c.parent_error<=1e30 {continue;}
+                if if finest {!(c.own_error<=0.0 && c.parent_error>0.0)} else {c.parent_error<=1e30} {continue;}
                 let out=by_material.entry(c.material).or_default();
                 for &tri in &scene.tris[c.first_tri as usize..(c.first_tri+c.tri_count)as usize] {
                     for k in 0..3 {out.push(scene.cluster_verts[c.first_vert as usize+((tri>>(k*8))&255)as usize]);}

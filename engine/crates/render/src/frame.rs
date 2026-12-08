@@ -2852,7 +2852,7 @@ impl Renderer {
         // scene as it is: no game surfaces or terrain, which it shows as tint.
         let procedural=scene.materials.iter().any(|m|m.flags&crate::scene::TERRAIN!=0);
         let auto=crate::switches::FORWARD.is("auto") || (FORCE_FORWARD.load(std::sync::atomic::Ordering::Relaxed) && !crate::switches::FORWARD.off());
-        let wanted=(crate::switches::FORWARD.on() || (auto && !procedural)) && !scene.graphics.minimal_forward;
+        let wanted=(crate::switches::FORWARD.on() || (auto && !procedural) || (scene.graphics.forward_lit && !crate::switches::FORWARD.off())) && !scene.graphics.minimal_forward;
         let forward_source=if wanted {crate::shaders::forward_lit_source().map_err(|e|eprintln!("low tier off: the game surface does not compile there: {e}")).ok()} else {None};
         let forward_lit=forward_source.is_some();
         let minimal_forward=((forward_lit || scene.graphics.minimal_forward) && plain_meshes && (forward_lit || scene.skinning.actors.is_empty())

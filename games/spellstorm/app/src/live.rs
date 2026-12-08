@@ -22,6 +22,26 @@ pub fn surface(source: &str) -> String {
     format!("{source}\n{MAKING}\n{}", include_str!("making_glow.wgsl"))
 }
 
+/// The low tier (render's forward renderer at full mesh detail, no
+/// shadows): in a browser on a computer without an NVIDIA or AMD GPU. The
+/// lite scene still cost an M1 Pro in Zen 25 ms a frame at 964 lines, 18 of
+/// them in the deferred shade (Joep, 8 December 2026: "simpler shading").
+/// Phones keep the medium tier at their lower resolution; SPELLSTORM_FORWARD=1
+/// asks for it anywhere, `?graphics=high` turns it off.
+pub fn forward() -> bool {
+    if let Some(v) = std::env::var_os("SPELLSTORM_FORWARD") {
+        return v != "0";
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        !app::web::mobile() && app::web::device_level() < app::graphics::Level::High
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        false
+    }
+}
+
 /// The cheap surfaces (surface.wgsl SS_LITE): on a phone (the host's
 /// mobile preset, `?quality=full` turns it off), or SPELLSTORM_LITE=1.
 pub fn lite() -> bool {
