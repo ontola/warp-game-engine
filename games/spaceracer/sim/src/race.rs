@@ -151,7 +151,8 @@ pub struct Beam {
 }
 pub struct Race {
     pub player_handling: crate::handling::HandlingGains,
-    /// Handling menu "Infinite boost" (or balance.infinite_boost in game.luau).
+    /// Party setting "Infinite boost": human pilots boost as long as they
+    /// hold boost, from lap 1, at no energy cost.
     pub infinite_boost: bool,
     pub rules: crate::rules::Rules,
     pub balance: crate::rules::Balance,
@@ -628,7 +629,7 @@ impl Race {
             d.bump.begin(p, input[i].left, input[i].right, DT, 0.);
             p.bump_velocity = d.bump.velocity();
             let gains = if d.bot || p.finished { Default::default() } else { self.player_handling };
-            if (self.balance.infinite_boost || self.infinite_boost) && !d.bot && !p.finished
+            if self.infinite_boost && !d.bot && !p.finished
                 && input[i].drive.boost && input[i].drive.brake < 0.05 && !p.airborne && p.emp_time <= 0.
             {
                 // Held boost keeps the boost timer topped up, also on lap 1.

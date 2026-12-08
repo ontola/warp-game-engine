@@ -41,30 +41,33 @@ pub fn run(gains: HandlingGains, follow: f64, ticks: usize) -> Trace {
     t
 }
 
-/// Milliseconds until `v` first reaches `fraction` of its settled value (at 2 s).
-pub fn ms_to(v: &[f64], fraction: f64) -> f64 {
-    let goal = v[v.len() - 1] * fraction;
-    v.iter().position(|x| x.abs() >= goal.abs()).map_or(f64::INFINITY, |i| (i + 1) as f64 * DT * 1000.)
+/// Milliseconds until `v` first reaches `goal` (absolute).
+pub fn ms_to(v: &[f64], goal: f64) -> f64 {
+    v.iter().position(|x| x.abs() >= goal).map_or(f64::INFINITY, |i| (i + 1) as f64 * DT * 1000.)
 }
 
 fn report(name: &str, g: HandlingGains, follow: f64) -> Trace {
     let t = run(g, follow, 240);
-    println!("{name:<28} heading 50%/90%: {:>4.0}/{:>4.0} ms  sideways 50%/90%: {:>4.0}/{:>4.0} ms  camera 50%/90%: {:>4.0}/{:>4.0} ms  | settled heading {:.2} rad, sideways {:.0} m/s",
-        ms_to(&t.heading, 0.5), ms_to(&t.heading, 0.9), ms_to(&t.slip, 0.5), ms_to(&t.slip, 0.9), ms_to(&t.camera, 0.5), ms_to(&t.camera, 0.9), t.heading[239], t.slip[239]);
+    println!("{name:<34} nose 0.1/0.3 rad: {:>5.0}/{:>5.0} ms  sideways 30/80 m/s: {:>5.0}/{:>5.0} ms  camera 0.1/0.3 rad: {:>5.0}/{:>5.0} ms  | after 2 s: heading {:.2} rad",
+        ms_to(&t.heading, 0.1), ms_to(&t.heading, 0.3), ms_to(&t.slip, 30.), ms_to(&t.slip, 80.), ms_to(&t.camera, 0.1), ms_to(&t.camera, 0.3), t.heading[239]);
     t
 }
 
 #[test]
 fn steer_step_response() {
-    println!("before (original handling, camera 6.5/s):");
-    report("  gain 1", HandlingGains::default(), 0.);
+    println!("original handling (bots), camera 6.5/s:");
+    let original = report("  gain 1", HandlingGains::default(), 0.);
     report("  gain 1.85", HandlingGains { steering: 1.85, ..HandlingGains::default() }, 0.);
-    println!("after (player handling, camera {SHIPPED_FOLLOW}/s):");
+    println!("player handling, camera {SHIPPED_FOLLOW}/s:");
     let player = HandlingGains::player();
     let t = report("  gain 1", player, SHIPPED_FOLLOW);
     report("  gain 1.85", HandlingGains { steering: 1.85, ..player }, SHIPPED_FOLLOW);
-    // Player handling (response 1.4, Joep's pick) must stay quicker than the original 267 ms.
-    assert!(ms_to(&t.slip, 0.5) <= 220., "sideways response too slow: {} ms", ms_to(&t.slip, 0.5));
+    report("  gain 1, with auto-straighten 1", HandlingGains { yaw_assist: 1., ..player }, SHIPPED_FOLLOW);
+    // Players turn and slide at least as quickly as the original handling.
+    assert!(ms_to(&t.heading, 0.3) < ms_to(&original.heading, 0.3));
+    assert!(ms_to(&t.slip, 80.) < ms_to(&original.slip, 80.));
+    // No auto-straighten for players: a held stick keeps turning the nose.
+    assert!(t.heading[239].abs() > 1.5, "nose stopped turning: {}", t.heading[239]);
 }
 
 #[test]

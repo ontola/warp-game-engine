@@ -13,6 +13,7 @@ local specs={
  {key="energy_refill",label="Energy regeneration % (live)",kind="number",default=100,min=0,max=300},
  {key="respawn_seconds",label="Crash recovery seconds (live)",kind="number",default=2,min=1,max=5},
  {key="weapon_pickups",label="Weapon pickups (next race)",kind="toggle",default=true},
+ {key="infinite_boost",label="Infinite boost: hold to boost, free (live)",kind="toggle",default=false},
 }
 local function validate(c)
  for _,s in ipairs(specs) do if s.key==c.key then
@@ -25,6 +26,7 @@ end
 local function live(c)
  return {cost=c.boost_cost,duration=1.25*c.boost_duration/100,refill=c.energy_refill/100,recovery=c.respawn_seconds,
   lod=c.quality=="performance" and 2.5 or (c.quality=="balanced" and 1.5 or 1),
-  blur=c.quality~="performance",near_shadows=c.quality~="performance"}
+  blur=c.quality~="performance",near_shadows=c.quality~="performance",
+  infinite_boost=c.infinite_boost}
 end
 return {specs=specs,validate=validate,live=live}

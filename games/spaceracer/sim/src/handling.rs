@@ -56,8 +56,10 @@ impl HandlingGains {
     /// original Godot handling. Joep, 5 December 2026: every steer felt
     /// delayed (90% of the turn only after ~0.7 s), so players get a faster
     /// response with the same settled angles. 4 at first; Joep tried it on
-    /// the Mancave and set 1.4 (8 December 2026).
-    pub fn player() -> Self { Self { response: 1.4, ..Self::default() } }
+    /// the Mancave and set 1.4 (8 December 2026). Same day: "I don't want
+    /// auto steer in this game", so no auto-straighten (yaw_assist 0): the
+    /// nose no longer turns itself toward the road in corners.
+    pub fn player() -> Self { Self { response: 1.4, yaw_assist: 0., ..Self::default() } }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Zone {

@@ -244,12 +244,10 @@ impl Racer {
                 app::editor::SceneControl{label:"Airbrake gain",default:1.,min:0.25,max:2.,step:0.05},
                 app::editor::SceneControl{label:"Ground thrust",default:1.,min:0.25,max:3.,step:0.05},
                 app::editor::SceneControl{label:"Lateral grip",default:1.,min:0.1,max:3.,step:0.05},
-                app::editor::SceneControl{label:"Auto-straighten",default:1.,min:0.,max:3.,step:0.05},
+                app::editor::SceneControl{label:"Auto-straighten",default:0.,min:0.,max:3.,step:0.05},
                 app::editor::SceneControl{label:"Ground strafe speed",default:1.,min:0.25,max:3.,step:0.05},
                 // HandlingGains::player().response; 1 is the original (bot) handling.
                 app::editor::SceneControl{label:"Steering response",default:1.4,min:0.5,max:8.,step:0.1},
-                // 1 = players boost as long as they hold boost (playtest).
-                app::editor::SceneControl{label:"Infinite boost",default:0.,min:0.,max:1.,step:1.},
             ]),
             live_settings,
             fatal: None,
@@ -385,6 +383,7 @@ impl Racer {
         }
         self.race.balance.refill_rate = self.live_settings.refill;
         self.race.balance.respawn_seconds = self.live_settings.recovery;
+        self.race.infinite_boost = self.live_settings.infinite_boost;
     }
     /// Where each local player sits on the couch (0 leftmost): from the
     /// party's seats, or from the browser host's seats; None: unknown.
@@ -780,7 +779,6 @@ impl Game for Racer {
             strafe: self.handling.value(5),
             response: self.handling.value(6),
         };
-        self.race.infinite_boost = self.handling.value(7) >= 0.5;
         for (i,input) in inputs.iter_mut().enumerate() {
             input.drive.brake=(input.drive.brake*self.handling.value(1)).clamp(0.,1.);
             if let Some(c)=self.cameras.get(i) {
