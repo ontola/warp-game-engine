@@ -326,6 +326,14 @@ fails when the page lacks a part of `loading::PARTS` or says other words
 than `card::loading` and the join line, or when the Android shell draws
 its own. Preview: `game-room loading-shot`.
 
+A game loading behind the browser's curtain (`#warp-curtain`: Firefox,
+Zen, a cold HTML game) shows its cover, title and bar in the middle and two
+quiet hints along the bottom: the way back (`[Tab]` or `[Back]`, the
+table's glyph, host `back_glyph`, the same as the first game's Back hint)
+"Back to the lobby", and the room's QR code with "Join with your phone"
+and the code (only once the room has one). Hidden on a screen under
+420 px high, where they would crowd the card.
+
 ### Progress
 
 One bar everywhere (HTML loader, cards, TV): 10 px track (HUD: about a

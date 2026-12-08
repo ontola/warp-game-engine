@@ -751,6 +751,31 @@ pub mod page {
 
     /// The Back hint once its game is on screen ([`back_hint`]); dropped
     /// when that game is no longer the one on screen (it never showed).
+    /// The way back to the lobby for who sits at the table: the glyph, its
+    /// class (index.html `kbd`, `kbd.pill`) and a muted line for a second
+    /// kind of device (DESIGN.md "Hint": glyph first, then the verb).
+    #[cfg(target_arch = "wasm32")]
+    fn back_glyph(h: &Host) -> (&'static str, Option<&'static str>, &'static str) {
+        let pads = h.bound.iter().any(|b| matches!(b, Some(Device::Pad(_))));
+        let halves = h.bound.iter().any(|b| matches!(b, Some(Device::KeyHalf(_))));
+        let keys = halves || h.bound.contains(&Some(Device::Keyboard));
+        match (pads, keys) {
+            (false, true) if halves => ("Tab", None, "<kbd>Backspace</kbd> on the right half"),
+            (false, true) => ("Tab", None, ""),
+            (true, true) => ("Back", Some("pill"), "<kbd>Tab</kbd> on the keyboard"),
+            _ => ("Back", Some("pill"), ""),
+        }
+    }
+
+    /// Put `glyph` (with `class`) in the page's `kbd` `id`.
+    #[cfg(target_arch = "wasm32")]
+    fn set_glyph(doc: &web_sys::Document, id: &str, glyph: &str, class: Option<&str>) {
+        if let Some(e) = doc.get_element_by_id(id) {
+            e.set_text_content(Some(glyph));
+            let _ = match class { Some(c) => e.set_attribute("class", c), None => e.remove_attribute("class") };
+        }
+    }
+
     fn show_back_hint(h: &mut Host) {
         #[cfg(target_arch = "wasm32")]
         {
@@ -764,21 +789,8 @@ pub mod page {
             h.back_hint = None;
             let Some(root) = doc.document_element() else { return };
             if root.has_attribute("data-back-hint") { return; }
-            let pads = h.bound.iter().any(|b| matches!(b, Some(Device::Pad(_))));
-            let halves = h.bound.iter().any(|b| matches!(b, Some(Device::KeyHalf(_))));
-            let keys = halves || h.bound.contains(&Some(Device::Keyboard));
-            // Glyph first, then the verb (DESIGN.md "Hint"); the muted line
-            // only for a second kind of device at the table.
-            let (glyph, class, detail) = match (pads, keys) {
-                (false, true) if halves => ("Tab", None, "<kbd>Backspace</kbd> on the right half"),
-                (false, true) => ("Tab", None, ""),
-                (true, true) => ("Back", Some("pill"), "<kbd>Tab</kbd> on the keyboard"),
-                _ => ("Back", Some("pill"), ""),
-            };
-            if let Some(e) = doc.get_element_by_id("back-key") {
-                e.set_text_content(Some(glyph));
-                let _ = match class { Some(c) => e.set_attribute("class", c), None => e.remove_attribute("class") };
-            }
+            let (glyph, class, detail) = back_glyph(h);
+            set_glyph(&doc, "back-key", glyph, class);
             if let Some(e) = doc.get_element_by_id("back-detail") { e.set_inner_html(detail); }
             app::web::log(&format!("hint: {glyph}, back to the lobby"));
             let _ = root.set_attribute("data-back-hint", "");
@@ -1023,6 +1035,11 @@ pub mod page {
             if app::web::curtain_wanted() || html_cold {
                 let (name, cover) = with(|h| (title(&h.party, &game), game_meta(&h.party, &game).filter(|m| m["has_cover"] == true || m["web_cover"].is_string())
                     .map(|m| m["web_cover"].as_str().map(String::from).unwrap_or_else(|| format!("games/{folder}/cover.png")))));
+                // The curtain's hints: the way back, with this table's glyph.
+                if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+                    let (glyph, class, _) = with(|h| back_glyph(h));
+                    set_glyph(&doc, "curtain-back-key", glyph, class);
+                }
                 app::web::curtain(Some((&name, cover.as_deref())));
             }
         }

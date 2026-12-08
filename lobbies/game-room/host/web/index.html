@@ -198,6 +198,16 @@ body.debug #warp-games{display:flex!important}
 #warp-curtain .curtain-dots i:nth-child(2){animation-delay:.2s}
 #warp-curtain .curtain-dots i:nth-child(3){animation-delay:.4s}
 #warp-curtain[hidden] *{animation-play-state:paused}
+/* Its hints along the bottom, quiet: the way back to the lobby (the
+   table's glyph, host lib.rs back_glyph) and the room's code to join with a phone. */
+#warp-curtain .curtain-hints{position:absolute;left:0;right:0;bottom:clamp(20px,6vh,56px);display:flex;justify-content:center;align-items:center;gap:clamp(28px,6vw,72px);color:var(--muted);font-size:15px}
+#curtain-back,#curtain-join{display:flex;align-items:center;gap:12px}
+#curtain-back kbd{font-size:.95em;height:1.7em;min-width:1.7em}
+#curtain-qr{flex:none;width:72px;height:72px;padding:4px;border-radius:10px;background:#fff;box-sizing:border-box}
+#curtain-qr svg{display:block;width:100%;height:100%}
+#curtain-join b{display:block;color:var(--amber);font-weight:800}
+html:not([data-qr]) #curtain-join{display:none}
+@media (max-height:420px){#warp-curtain .curtain-hints{display:none}}
 @keyframes curtain-dot{0%,100%{transform:scale(.6);opacity:.4}50%{transform:scale(1.15);opacity:1}}
 </style>
 </head><body><canvas id="warp" tabindex="0"></canvas>
@@ -229,6 +239,10 @@ body.debug #warp-games{display:flex!important}
   <div id="warp-curtain-game"><img id="warp-curtain-cover" alt=""><div><span>Loading</span><strong id="warp-curtain-title"></strong></div></div>
   <div class="loader"><div class="curtain-track"><div id="warp-curtain-bar"></div></div><div id="warp-curtain-step">Loading</div></div>
   <div class="curtain-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+  <div class="curtain-hints">
+    <div id="curtain-back"><kbd id="curtain-back-key" class="pill">Back</kbd><span>Back to the lobby</span></div>
+    <div id="curtain-join"><div id="curtain-qr"></div><span>Join with your phone<b id="curtain-code"></b></span></div>
+  </div>
 </div>
 <div id="back-hint" role="status"><kbd id="back-key" class="pill">Back</kbd><div><div>Back to the lobby</div><span id="back-detail"></span></div></div>
 <div id="join-hint" role="status"><kbd id="join-key">A</kbd><div><div id="join-text">Press A to join this game</div><span id="join-detail"></span></div></div>
@@ -274,6 +288,9 @@ const show = (f, t) => { bar.style.width = (f * 100).toFixed(1) + '%'; step.text
       const img = document.getElementById('warp-curtain-cover');
       if (cover) img.src = cover; else img.removeAttribute('src');
       cStep.textContent = 'Loading';
+      // The room's code, as on the loading screen (#warp-join), for phones.
+      document.getElementById('curtain-qr').innerHTML = document.getElementById('warp-qr').innerHTML;
+      document.getElementById('curtain-code').textContent = document.getElementById('warp-code').textContent;
       cBar.style.transform = 'scaleX(0.02)';
       curtain.hidden = false;
     },
