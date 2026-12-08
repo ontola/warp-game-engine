@@ -66,10 +66,16 @@ fn probe_refresh() {
         if t.len() > 120 {
             let mut gaps: Vec<f64> = t.windows(2).map(|w| w[1] - w[0]).filter(|g| *g > 1.0).collect();
             gaps.sort_by(f64::total_cmp);
-            if let Some(&gap) = gaps.get(gaps.len() / 4) {
-                let hz = (1000.0 / gap) as f32;
-                REFRESH.with(|r| r.set((Some(hz), false)));
-                log(&format!("screen refresh about {hz:.0} Hz"));
+            // The fastest tenth, snapped to a screen's rate: frames never
+            // come faster than the refresh, but a page busy loading makes
+            // most of them slower (a 120 Hz XDR read as 60 and 99 Hz,
+            // 8 December). A later probe only ever raises it.
+            if let Some(&gap) = gaps.get(gaps.len() / 10) {
+                let hz = snap_refresh((1000.0 / gap) as f32);
+                if REFRESH.with(|r| r.get().0.is_none_or(|old| hz > old + 1.0)) {
+                    REFRESH.with(|r| r.set((Some(hz), false)));
+                    log(&format!("screen refresh about {hz:.0} Hz"));
+                }
             }
             again.borrow_mut().take();
             return;
@@ -77,6 +83,13 @@ fn probe_refresh() {
         if let (Some(w), Some(f)) = (web_sys::window(), again.borrow().as_ref()) { let _ = w.request_animation_frame(f.as_ref().unchecked_ref()); }
     }));
     if let (Some(w), Some(f)) = (web_sys::window(), tick.borrow().as_ref()) { let _ = w.request_animation_frame(f.as_ref().unchecked_ref()); }
+}
+
+/// The common screen rate nearest `hz` (within 8 %), else `hz`.
+fn snap_refresh(hz: f32) -> f32 {
+    [50.0, 60.0, 75.0, 90.0, 100.0, 120.0, 144.0, 165.0, 240.0].into_iter()
+        .min_by(|a: &f32, b: &f32| (a - hz).abs().total_cmp(&(b - hz).abs()))
+        .filter(|r| (r - hz).abs() <= r * 0.08).unwrap_or(hz)
 }
 
 /// The frame rate adaptive quality chases for a game: its own target, but
@@ -1327,6 +1340,13 @@ pub fn on_devices(f: impl FnMut(&[(crate::Device, crate::Controls)]) -> Option<V
 pub fn run(cfg: crate::Config, game: Box<dyn Game>) {
     install_panic_hook();
     probe_refresh();
+    // Again once the page has settled (the first probe ran beside the
+    // room's loading): it can only raise the rate.
+    {
+        use wasm_bindgen::closure::Closure;
+        let again = Closure::once_into_js(probe_refresh);
+        if let Some(w) = web_sys::window() { let _ = w.set_timeout_with_callback_and_timeout_and_arguments_0(again.unchecked_ref(), 12_000); }
+    }
     // `?split_shade=0|1|2`: the full shade pass as one kernel or split
     // (render's KERN_SPLIT_FULL_SHADE), to measure the cold compile.
     if let Some(mode) = query_param("split_shade").and_then(|m| m.parse::<u32>().ok()).filter(|m| *m <= 2) {
