@@ -585,6 +585,17 @@ impl app::Game for Spellstorm {
         self.mouse.active && !self.menu.open && self.mouse.target.is_some()
     }
 
+    /// A browser on the medium level (Apple, integrated GPUs) chases a
+    /// steady 60 at full resolution rather than 120 at a blur: an M1 Pro
+    /// in Zen fell to 964 lines chasing 120 and still stuttered.
+    fn target_fps(&self) -> Option<f32> {
+        #[cfg(target_arch = "wasm32")]
+        if crate::live::lite() && !app::web::mobile() {
+            return Some(60.0);
+        }
+        None
+    }
+
     fn tuning(&self, t: &mut app::Tuning) {
         t.deadzone = 0.0;
         t.curve = 1.0;

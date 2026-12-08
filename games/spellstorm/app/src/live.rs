@@ -28,6 +28,28 @@ pub fn lite() -> bool {
     if let Some(v) = std::env::var_os("SPELLSTORM_LITE") {
         return v != "0";
     }
+    // In a browser also a computer without an NVIDIA or AMD GPU (Apple,
+    // integrated: the medium level), at its own full resolution: an M1 Pro
+    // in Zen drew the full scene every 47 ms (Joep, 8 December 2026).
+    #[cfg(target_arch = "wasm32")]
+    {
+        app::web::mobile() || app::web::device_level() < app::graphics::Level::High
+    }
+    #[cfg(target_os = "android")]
+    {
+        app::web::mobile()
+    }
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    {
+        false
+    }
+}
+
+/// The host's phone preset (no GI, bloom or contact occlusion).
+pub fn phone() -> bool {
+    if std::env::var_os("SPELLSTORM_LITE").is_some() {
+        return lite();
+    }
     #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     {
         app::web::mobile()

@@ -742,8 +742,10 @@ pub fn device_level() -> crate::graphics::Level {
         let name = g.info.name.to_ascii_lowercase();
         ["nvidia", "amd", "radeon", "geforce"].iter().any(|v| name.contains(v))
     });
-    // Firefox names no GPU at all: the room keeping up is the evidence then.
-    if (discrete || room_headroom() == Some(true)) && !mobile() { crate::graphics::Level::High } else { crate::graphics::Level::Medium }
+    // Firefox names no GPU at all: the room keeping up is the evidence then,
+    // on the full tier only (on the forward one an M1 Pro kept up, then drew
+    // Spellstorm's full scene every 47 ms in Zen, 8 December 2026).
+    if (discrete || (room_headroom() == Some(true) && !ROOM_WAS_FORWARD.get())) && !mobile() { crate::graphics::Level::High } else { crate::graphics::Level::Medium }
 }
 
 thread_local! {
@@ -816,7 +818,14 @@ const HEADROOM_FRAMES: usize = 90;
 pub fn room_headroom() -> Option<bool> { HEADROOM.with(std::cell::Cell::get) }
 
 /// One frame of the room: `level` is its adaptive rung (0 the top).
+thread_local! {
+    /// The room drew on the forward (low) tier, so its headroom says
+    /// nothing about the full renderer ([`device_level`]).
+    static ROOM_WAS_FORWARD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn room_frame(dt_ms: f64, level: usize) {
+    if room_forward() { ROOM_WAS_FORWARD.set(true); }
     let Some(hz) = REFRESH.with(|r| r.get().0) else { return };
     // A game loading beside the room slows it for another reason; and once
     // it kept up, this GPU can (a later slow spell is a load, not the GPU).
