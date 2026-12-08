@@ -32,19 +32,39 @@ const PEOPLE_AGAIN: std::time::Duration = std::time::Duration::from_secs(3);
 /// This page's own players as other couches see them in their room: the
 /// look only (no seat, no couch place), ids starting with `prefix`.
 fn own_people(prefix: &str) -> Vec<Value> {
-    super::page::with(|h| h.party["players"].as_array().cloned().unwrap_or_default()).iter().map(|p| json!({
-        "id": format!("{prefix}{}", p["id"].as_str().unwrap_or_default()),
-        "name": p["name"], "color": p["color"], "skin_color": p["skin_color"], "avatar": p["avatar"],
-    })).collect()
+    let (players, poses) = super::page::with(|h| (h.party["players"].as_array().cloned().unwrap_or_default(), h.poses.clone()));
+    players.iter().map(|p| {
+        let id = p["id"].as_str().unwrap_or_default();
+        let mut v = json!({
+            "id": format!("{prefix}{id}"),
+            "name": p["name"], "color": p["color"], "skin_color": p["skin_color"], "avatar": p["avatar"],
+        });
+        // Where they stand, rounded (a message only goes out when it changed).
+        if let Some(pose) = poses.get(id) { v["pose"] = json!(pose.map(|x| (x * 100.0).round() / 100.0)); }
+        v
+    }).collect()
 }
 
-/// The room shows `others` after its own players.
-fn show_others(others: Vec<Value>) {
-    super::page::with(|h| if h.others != others {
-        // (engine/tools/follow-smoke.cjs waits for this line.)
-        app::web::log(&format!("online: the room shows {} people from other couches", others.len()));
-        h.others = others;
-        h.dirty = true;
+/// The room shows `others` after its own players, standing where their
+/// couch says (`pose`, which alone doesn't rebuild the party).
+fn show_others(mut others: Vec<Value>) {
+    let mut poses = std::collections::HashMap::new();
+    for p in &mut others {
+        let Some(pose) = p.as_object_mut().and_then(|o| o.remove("pose")) else { continue };
+        let Some(a) = pose.as_array().filter(|a| a.len() == 5) else { continue };
+        let mut q = [0.0; 5];
+        for (i, x) in a.iter().enumerate() { q[i] = x.as_f64().unwrap_or(0.0); }
+        if let Some(id) = p["id"].as_str() { poses.insert(id.to_string(), q); }
+    }
+    super::page::with(|h| {
+        h.remote_poses.retain(|id, _| poses.contains_key(id));
+        for (id, q) in poses { h.remote_poses.insert(id, q); }
+        if h.others != others {
+            // (engine/tools/follow-smoke.cjs waits for this line.)
+            app::web::log(&format!("online: the room shows {} people from other couches", others.len()));
+            h.others = others;
+            h.dirty = true;
+        }
     });
 }
 
@@ -104,11 +124,11 @@ pub(crate) fn start() {
             Err(e) => app::web::log(&format!("online: could not follow {code}: {e}")),
         }
     }
-    // Four times a second, also while a game has the screen (the room's
-    // tick is parked then).
+    // Ten times a second, also while a game has the screen (the room's
+    // tick is parked then): people walking in the room go out with it.
     let tick = Closure::<dyn FnMut()>::new(tick);
     if let Some(w) = web_sys::window() {
-        let _ = w.set_interval_with_callback_and_timeout_and_arguments_0(tick.as_ref().unchecked_ref(), 250);
+        let _ = w.set_interval_with_callback_and_timeout_and_arguments_0(tick.as_ref().unchecked_ref(), 100);
     }
     tick.forget();
 }
@@ -232,17 +252,72 @@ pub(crate) fn couches() -> bool {
     })
 }
 
-pub(crate) fn local_game() {
-    PAGE.with(|p| if let Page::Host { link, game, told, .. } = &mut *p.borrow_mut() { link.set_in_game(false); *game = None; told.clear(); });
+/// The other couches start it too, each on its own (Joep, 8 December:
+/// starting a game on one couch started nothing on the other).
+pub(crate) fn local_game(folder: &str) {
+    PAGE.with(|p| if let Page::Host { link, game, told, .. } = &mut *p.borrow_mut() {
+        link.set_in_game(false);
+        if game.as_deref() != Some(folder) { *game = Some(folder.to_string()); told.clear(); }
+    });
 }
 
-/// The game went off screen (Back: paused) or came back (Resume).
+thread_local! {
+    /// The game being started was picked on another couch (online `play`).
+    static OTHER_PICK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The game being started was picked on another couch: it counts that
+/// couch's people too, so this one's own count doesn't stop it.
+pub(crate) fn picked_by_other_couch() -> bool { OTHER_PICK.with(|o| o.get()) }
+
+/// Play on a couch that follows another: the host starts the game for
+/// every couch (true: asked, don't start here). The host's own pick, sent
+/// here, starts as usual.
+pub(crate) fn ask_host(game: &str, folder: &str) -> bool {
+    PAGE.with(|p| match &mut *p.borrow_mut() {
+        Page::Follow { link, game: told, gone: false, .. } if told.as_deref() != Some(folder) => {
+            link.send(warp::online::Up::Lobby(json!({"play": game}).to_string()));
+            app::web::log(&format!("online: asked the host to play {game}"));
+            true
+        }
+        _ => false,
+    })
+}
+
+/// The game went off screen (Back: paused) or came back (Resume). Every
+/// couch goes along (Joep, 8 December: going to the lobby and back should
+/// sync between players): the host tells the others, a follower tells the
+/// host, which tells everyone.
 pub(crate) fn on_screen(on: bool) {
+    let screen = json!({"screen": if on { "game" } else { "room" }}).to_string();
+    let echo = APPLYING.with(std::cell::Cell::get);
     PAGE.with(|p| match &*p.borrow() {
-        Page::Host { link, game: Some(_), .. } => link.set_in_game(on),
-        Page::Follow { link, game: Some(_), .. } => link.set_in_game(on),
+        Page::Host { link, game: Some(_), .. } => {
+            link.set_in_game(on);
+            for c in link.state().clients.clone() { link.send(c, Down::Lobby(screen.clone())); }
+        }
+        Page::Follow { link, game: Some(_), gone: false, .. } => {
+            link.set_in_game(on);
+            if !echo { link.send(warp::online::Up::Lobby(screen.clone())); }
+        }
         _ => {}
     });
+}
+
+thread_local! {
+    /// A screen change another couch made is being applied here.
+    static APPLYING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Another couch went to the room or back into the game: this one too.
+fn apply_screen(screen: &str) {
+    APPLYING.with(|a| a.set(true));
+    match screen {
+        "room" => { app::web::log("online: another couch went to the room"); super::page::back_to_room(); }
+        "game" => { app::web::log("online: another couch went back into the game"); super::page::resume(); }
+        _ => {}
+    }
+    APPLYING.with(|a| a.set(false));
 }
 
 fn tick() {
@@ -255,6 +330,8 @@ fn tick() {
     }
     let mut start = None;
     let mut own = None;
+    let mut play = None;
+    let mut screen = None;
     PAGE.with(|p| match &mut *p.borrow_mut() {
         Page::Off => {}
         Page::Host { link, game, told, people, sent } => {
@@ -263,6 +340,8 @@ fn tick() {
             // every couch sees everyone else's.
             for (c, text) in link.poll_lobby() {
                 let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
+                if let Some(g) = v["play"].as_str() { play = Some(g.to_string()); continue; }
+                if let Some(sc) = v["screen"].as_str() { screen = Some(sc.to_string()); continue; }
                 let Some(list) = v["people"].as_array() else { continue };
                 let mine: Vec<Value> = list.iter().map(|p| { let mut p = p.clone(); p["id"] = json!(format!("c{c}-{}", p["id"].as_str().unwrap_or_default())); p }).collect();
                 match people.iter_mut().find(|(k, _)| *k == c) { Some(e) => e.1 = mine, None => people.push((c, mine)) }
@@ -300,6 +379,7 @@ fn tick() {
             }
             for (_, text) in link.poll_lobby() {
                 let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
+                if let Some(sc) = v["screen"].as_str() { screen = Some(sc.to_string()); }
                 if let Some(list) = v["others"].as_array() { show_others(list.clone()); }
                 if let Some(g) = v["game"].as_str() {
                     // A player's own game comes again when the host
@@ -325,6 +405,13 @@ fn tick() {
             }
         }
     });
+    if let Some(sc) = screen { apply_screen(&sc); }
+    if let Some(g) = play {
+        app::web::log(&format!("online: another couch picked {g}"));
+        OTHER_PICK.with(|o| o.set(true));
+        super::page::start(g);
+        OTHER_PICK.with(|o| o.set(false));
+    }
     if let Some(g) = start {
         app::web::log(&format!("online: the host plays {g}"));
         super::page::start(g);

@@ -15,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 # games from its shelf, Rust games built in (src/builtin.rs).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 game-room = { path = ".." }
+game-room-sim = { path = "../sim" }
 app = { path = "../../../engine/crates/app" }
 render = { path = "../../../engine/crates/render" }
 warp = { path = "../../../engine/crates/warp" }
@@ -39,6 +40,7 @@ web-sys = { version = "0.3", features = ["Window", "Document", "Element", "DomRe
 # The Android app (lobbies/game-room/android): app::web is the Android shell.
 [target.'cfg(target_os = "android")'.dependencies]
 game-room = { path = ".." }
+game-room-sim = { path = "../sim" }
 app = { path = "../../../engine/crates/app" }
 render = { path = "../../../engine/crates/render", features = ["phone"] }
 warp = { path = "../../../engine/crates/warp" }

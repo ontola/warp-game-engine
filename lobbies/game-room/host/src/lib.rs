@@ -69,6 +69,12 @@ pub mod page {
         /// People on the other couches of this online room (online.rs),
         /// shown in the room after this page's own players.
         pub(crate) others: Vec<Value>,
+        /// Where this page's own players stand in the room ([x, y, vx, vy,
+        /// facing] by party id), sent to the other couches with their look.
+        pub(crate) poses: std::collections::HashMap<String, [f64; 5]>,
+        /// Where the other couches' people stand, as last told (moved on by
+        /// their speed between messages): the room walks them there.
+        pub(crate) remote_poses: std::collections::HashMap<String, [f64; 5]>,
         /// Where this page starts in the demo faces and skins: random, so two
         /// browsers (two couches in one online room) don't share a face.
         look_offset: usize,
@@ -915,6 +921,7 @@ pub mod page {
                 None => {}
             }
             self.lobby.tick(controls);
+            super::sync_poses(&mut self.lobby.world);
             for request in self.lobby.embedded.as_mut().map(|e| e.take()).unwrap_or_default() {
                 match request {
                     game_room::embed::Request::Command(msg) => {
@@ -984,6 +991,14 @@ pub mod page {
             (h.on_screen.is_none() && h.paused.as_ref().is_some_and(|(p, _)| *p == id)).then_some(())
         });
         if paused.is_some() { return resume(); }
+        // Following another couch: its host starts the game, for every couch
+        // (online.rs). Joep, 8 December: Play on one couch started nothing
+        // on the other.
+        #[cfg(target_arch = "wasm32")]
+        {
+            let folder = with(|h| game_meta(&h.party, &game).and_then(|m| m["folder"].as_str()).map(String::from)).unwrap_or_else(|| game.clone());
+            if super::online::ask_host(&game, &folder) { return; }
+        }
         // A game needs a player: nobody here yet, so the room asks for one.
         // Started with nobody playing (the mouse on Play): whoever started it
         // plays. One seat waits for them, claimed by the first key or mouse
@@ -1001,7 +1016,7 @@ pub mod page {
         // Not a game for fewer people than it needs (Relay Keepers with one).
         // (Following another couch: its host counts everyone's people.)
         #[cfg(target_arch = "wasm32")]
-        let following = super::online::following();
+        let following = super::online::following() || super::online::picked_by_other_couch();
         #[cfg(not(target_arch = "wasm32"))]
         let following = false;
         if let Some(need) = with(|h| (!following && !fits(&h.party, &game, h.players)).then(|| min_players(&h.party, &game))) {
@@ -1051,7 +1066,7 @@ pub mod page {
             // Not a Luau game (HTML, a built-in Rust game): it stays on this couch.
             let local = || {
                 #[cfg(target_arch = "wasm32")]
-                super::online::local_game();
+                super::online::local_game(&folder);
             };
             #[cfg(target_arch = "wasm32")]
             let html = entry.map(|entry| super::html_game::HtmlGame::load(entry, with(|h| title(&h.party, &game)), players));
@@ -1342,7 +1357,7 @@ pub mod page {
     }
 
     /// TV Resume: the paused game comes back where it was.
-    fn resume() {
+    pub(crate) fn resume() {
         with(|h| {
             let Some((game, paused)) = h.paused.take() else { return };
             #[cfg(target_arch = "wasm32")]
@@ -1813,3 +1828,30 @@ pub mod page {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 fn start() { if web_sys::window().is_some() { page::main(); } }
+
+/// The room's people and the other couches': this page's own players'
+/// places go out (online.rs sends them with their look), and the other
+/// couches' people walk to where their couch says they are. Joep, 8
+/// December: two couches saw each other's players but never saw them move.
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
+fn sync_poses(world: &mut game_room_sim::world::World) {
+    page::with(|h| {
+        let own: Vec<String> = h.party["players"].as_array().map(|l| l.iter().filter_map(|p| p["id"].as_str().map(String::from)).collect()).unwrap_or_default();
+        h.poses = world.players.iter().filter(|p| own.contains(&p.id)).map(|p| (p.id.clone(), [p.x, p.y, p.vx, p.vy, p.facing])).collect();
+        let now = world.time;
+        for (id, target) in h.remote_poses.iter_mut() {
+            let Some(p) = world.player_mut(id) else { continue };
+            // On by its speed until the next message, then eased there.
+            target[0] += target[2] * game_room_sim::world::DT;
+            target[1] += target[3] * game_room_sim::world::DT;
+            let far = (target[0] - p.x).abs() + (target[1] - p.y).abs() > 3.0;
+            let k = if far { 1.0 } else { 0.35 };
+            p.x += (target[0] - p.x) * k;
+            p.y += (target[1] - p.y) * k;
+            p.vx = target[2];
+            p.vy = target[3];
+            p.facing = target[4];
+            p.last_input = now;
+        }
+    });
+}

@@ -1722,6 +1722,7 @@ dependencies = [
  "app",
  "base64 0.22.1",
  "game-room",
+ "game-room-sim",
  "getrandom 0.3.4",
  "growing-guns-app",
  "image",
