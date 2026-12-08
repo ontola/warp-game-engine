@@ -1452,9 +1452,9 @@ impl Shell {
         // after the device is made: follow it every frame.
         if let Some(w) = &self.window {
             let s = w.inner_size();
-            if s.width > 0 && s.height > 0 && [s.width, s.height] != [live.config.width, live.config.height] {
-                live.config.width = s.width;
-                live.config.height = s.height;
+            let b = backing([s.width, s.height]);
+            if s.width > 0 && s.height > 0 && b != [live.config.width, live.config.height] {
+                [live.config.width, live.config.height] = b;
                 live.surface.configure(&live.gpu.device, &live.config);
                 log(&format!("canvas {}x{}", s.width, s.height));
             }
@@ -1850,6 +1850,17 @@ impl Shell {
         Ok(())
     }
 
+    /// A pointer position in the window's device pixels, in the canvas's
+    /// backing pixels (smaller when [`backing`] capped it).
+    fn to_backing(&self, p: [f32; 2]) -> [f32; 2] {
+        let Some(w) = &self.window else { return p };
+        let s = w.inner_size();
+        let Some(l) = self.live.try_borrow().ok() else { return p };
+        let Some(l) = l.as_ref() else { return p };
+        if s.width == 0 || s.height == 0 { return p; }
+        [p[0] * l.config.width as f32 / s.width as f32, p[1] * l.config.height as f32 / s.height as f32]
+    }
+
     fn capture_mouse(&mut self, on: bool) {
         let Some(w) = &self.window else { return };
         self.devices.reset_mouse();
@@ -1896,6 +1907,21 @@ const NATIVE_FLOOR: u32 = 720;
 /// The most lines a native-resolution game (the lobby) renders in the browser.
 const NATIVE_MAX: u32 = 2160;
 
+/// The most pixels the page's canvas holds: 4K's. A Retina 6K screen in
+/// fullscreen gives a 6016x3384 canvas (20 Mpx); the upscale, HUD and
+/// present ran at that size every frame however small the 3D view (Spellstorm
+/// 28 ms a frame on an M1 Pro, 8 December). The page's CSS stretches the
+/// canvas; it looks the same from a sofa.
+const CANVAS_MAX_PIXELS: f64 = 3840.0 * 2160.0;
+
+/// The canvas's backing size for a layout of `size` device pixels.
+fn backing(size: [u32; 2]) -> [u32; 2] {
+    let [w, h] = size.map(f64::from);
+    if w * h <= CANVAS_MAX_PIXELS { return size; }
+    let k = (CANVAS_MAX_PIXELS / (w * h)).sqrt();
+    [((w * k) as u32).max(1), ((h * k) as u32).max(1)]
+}
+
 async fn setup(window: Arc<Window>) -> Result<Live, String> {
     let instance = render::gpu::instance();
     let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
@@ -1908,7 +1934,8 @@ async fn setup(window: Arc<Window>) -> Result<Live, String> {
         wgpu::webgpu::set_shader_salt(n);
         log(&format!("shader_salt={n} applied: entry points renamed (shade -> shade_ws{n})"));
     }
-    let (gpu, mut config, _adapter) = Gpu::for_surface_async(&instance, &surface, size.width.max(1), size.height.max(1)).await?;
+    let [bw, bh] = backing([size.width.max(1), size.height.max(1)]);
+    let (gpu, mut config, _adapter) = Gpu::for_surface_async(&instance, &surface, bw, bh).await?;
     // The canvas can be copied from ([`capture_frame`]).
     config.usage |= wgpu::TextureUsages::COPY_SRC;
     surface.configure(&gpu.device, &config);
@@ -1967,17 +1994,17 @@ impl ApplicationHandler for Shell {
         match event {
             WindowEvent::Resized(size) => {
                 if let Some(l) = self.live.borrow_mut().as_mut() {
-                    l.config.width = size.width.max(1);
-                    l.config.height = size.height.max(1);
+                    [l.config.width, l.config.height] = backing([size.width.max(1), size.height.max(1)]);
                     l.surface.configure(&l.gpu.device, &l.config);
                 }
             }
             WindowEvent::Focused(false) => { self.capture_mouse(false); self.devices.cursor(None); }
-            WindowEvent::CursorMoved { position, .. } => self.devices.cursor(Some([position.x as f32, position.y as f32])),
+            WindowEvent::CursorMoved { position, .. } => { let p = self.to_backing([position.x as f32, position.y as f32]); self.devices.cursor(Some(p)) }
             WindowEvent::CursorLeft { .. } => self.devices.cursor(None),
             WindowEvent::Touch(t) => {
                 let size = self.live.borrow().as_ref().map_or([1, 1], |l| [l.config.width, l.config.height]);
-                self.devices.touch(t.id, t.phase, [t.location.x as f32, t.location.y as f32], size);
+                let p = self.to_backing([t.location.x as f32, t.location.y as f32]);
+                self.devices.touch(t.id, t.phase, p, size);
             }
             WindowEvent::MouseWheel { delta, .. } => self.devices.wheel(match delta {
                 winit::event::MouseScrollDelta::LineDelta(_, y) => y,
