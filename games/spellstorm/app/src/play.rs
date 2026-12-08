@@ -610,10 +610,12 @@ impl app::Game for Spellstorm {
 
     /// A browser on the medium level (Apple, integrated GPUs) chases a
     /// steady 60 at full resolution rather than 120 at a blur: an M1 Pro
-    /// in Zen fell to 964 lines chasing 120 and still stuttered.
+    /// in Zen fell to 964 lines chasing 120 and still stuttered. On the low
+    /// tier (live::forward) it held 60 at 17 ms with room to spare, so it
+    /// chases the screen's rate again (Joep, 8 December: "ok draai").
     fn target_fps(&self) -> Option<f32> {
         #[cfg(target_arch = "wasm32")]
-        if crate::live::lite() && !app::web::mobile() {
+        if crate::live::lite() && !app::web::mobile() && !crate::live::forward() {
             return Some(60.0);
         }
         None
