@@ -1433,7 +1433,7 @@ impl Shell {
                 // The next game (or the room) starts with a free, visible
                 // mouse: a pointer the old game locked stays hidden otherwise.
                 let _ = w.set_cursor_grab(CursorGrabMode::None);
-                w.set_cursor_visible(true);
+                show_cursor(w, true);
             }
             self.devices.mouse_captured = false;
             self.devices.reset_mouse();
@@ -1457,7 +1457,7 @@ impl Shell {
         // (The lock arrives a little after the request: only once seen.)
         let locked = self.devices.mouse_captured && web_sys::window().and_then(|w| w.document()).is_some_and(|d| d.pointer_lock_element().is_some());
         if self.devices.mouse_captured && self.lock_seen && !locked {
-            if let Some(w) = &self.window { let _ = w.set_cursor_grab(CursorGrabMode::None); w.set_cursor_visible(true); }
+            if let Some(w) = &self.window { let _ = w.set_cursor_grab(CursorGrabMode::None); show_cursor(w, true); }
             self.devices.mouse_captured = false;
             self.devices.reset_mouse();
         }
@@ -1465,7 +1465,7 @@ impl Shell {
         // Asked for and never granted (refused, or the click was not the
         // canvas's): not captured, so the next click asks again.
         if self.devices.mouse_captured && !locked && self.lock_asked.is_some_and(|t| t.elapsed().as_secs_f32() > 1.0) {
-            if let Some(w) = &self.window { w.set_cursor_visible(true); }
+            if let Some(w) = &self.window { show_cursor(w, true); }
             self.devices.mouse_captured = false;
             self.devices.reset_mouse();
             self.lock_asked = None;
@@ -1473,7 +1473,7 @@ impl Shell {
         self.lock_seen = locked;
         // The game wants the cursor (a menu, a card pick): let go of the lock.
         if self.devices.mouse_captured && self.game.mouse_capture() == Some(false) {
-            if let Some(w) = &self.window { let _ = w.set_cursor_grab(CursorGrabMode::None); w.set_cursor_visible(true); }
+            if let Some(w) = &self.window { let _ = w.set_cursor_grab(CursorGrabMode::None); show_cursor(w, true); }
             self.devices.mouse_captured = false;
             self.devices.reset_mouse();
             self.game_released = true;
@@ -1488,7 +1488,7 @@ impl Shell {
                 log("pointer lock requested (the game wants the mouse back)");
                 self.devices.reset_mouse();
                 let ok = w.set_cursor_grab(CursorGrabMode::Locked).is_ok();
-                w.set_cursor_visible(!ok);
+                show_cursor(w, !ok);
                 self.devices.mouse_captured = ok;
                 self.lock_asked = Some(Instant::now());
             }
@@ -1830,12 +1830,12 @@ impl Shell {
             // lock never arrives and the frame loop counts it as not captured.
             log("pointer lock requested");
             let ok = w.set_cursor_grab(CursorGrabMode::Locked).is_ok();
-            w.set_cursor_visible(!ok);
+            show_cursor(w, !ok);
             self.devices.mouse_captured = ok;
             self.lock_asked = Some(Instant::now());
         } else {
             let _ = w.set_cursor_grab(CursorGrabMode::None);
-            w.set_cursor_visible(true);
+            show_cursor(w, true);
             self.devices.mouse_captured = false;
         }
     }
@@ -2028,4 +2028,16 @@ impl ApplicationHandler for Shell {
             _ => {}
         }
     }
+}
+
+/// Show or hide the pointer over the canvas by its CSS, not through winit:
+/// winit's `set_cursor_visible` borrows the canvas mutably, and its resize
+/// observer holds that canvas borrowed while it hands us events (a
+/// fullscreen toggle, then a key or a blur in the same run), which panicked
+/// with "RefCell already borrowed".
+fn show_cursor(w: &winit::window::Window, visible: bool) {
+    use winit::platform::web::WindowExtWebSys;
+    let Some(c) = w.canvas() else { return };
+    let Ok(style) = js_sys::Reflect::get(&c, &"style".into()) else { return };
+    let _ = js_sys::Reflect::set(&style, &"cursor".into(), &(if visible { "" } else { "none" }).into());
 }
