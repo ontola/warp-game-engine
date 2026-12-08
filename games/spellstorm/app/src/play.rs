@@ -543,9 +543,9 @@ impl app::Game for Spellstorm {
         if std::env::var_os("SPELLSTORM_NO_HUD").is_none() {
             self.hud.draw(&mut hud, &self.world, &self.view.camera, frame.size);
         }
-        if let (Some(id), Some(at)) = (self.mouse.who, self.mouse.target) && self.mouse.active && !self.menu.open && self.world.wizards.contains(&id) {
-            let robe = self.world.wiz(id).robe;
-            crate::hud::reticle(&mut hud, &self.view.camera, frame.size, self.world.pos(id), at, robe, self.mouse.flick.zip(self.mouse.at));
+        // While the middle button is held: the cross of elements round it.
+        if let Some(flick) = self.mouse.flick.zip(self.mouse.at) && !self.menu.open {
+            crate::hud::flick_cross(&mut hud, frame.size, flick);
         }
         self.interp.restore(&mut self.world);
         posed?;
@@ -603,9 +603,9 @@ impl app::Game for Spellstorm {
         Some(if self.menu.open { crate::mouse::MENU } else { crate::mouse::PLAY })
     }
 
-    /// The reticle on the floor takes the pointer's place while it aims.
-    fn cursor_hidden(&self) -> bool {
-        self.mouse.active && !self.menu.open && self.mouse.target.is_some()
+    /// The pointer is a crosshair while the mouse aims.
+    fn crosshair(&self) -> bool {
+        self.mouse.active && !self.menu.open
     }
 
     /// A browser on the medium level (Apple, integrated GPUs) chases a

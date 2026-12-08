@@ -24,13 +24,15 @@ from `mouse::CONTROLS`).
 | Tab | Back | the host's (lobby) |
 
 The mouse aims absolutely: the ray under the cursor meets the floor at the
-wizard's height, a ring in the robe's colour marks it with a faint line from
-the wizard, and the system pointer hides (`Game::cursor_hidden`). The mouse
-takes the aim once it moves; a pushed stick takes it back. While the middle
-button is held the aim stays put and a cross of the four elements shows.
+wizard's height and the wizard aims there. The pointer itself is the
+system's crosshair (`Game::crosshair`): drawn by the browser or the OS at
+the screen's rate, it never lags behind a slow frame, which a reticle drawn
+in the game did (Joep). The mouse takes the aim once it moves; a pushed
+stick takes it back. While the middle button is held the aim stays put and
+a cross of the four elements shows round the pointer.
 The keyboard player is the host seat bound to the keyboard
 (`app::seat_device`), or the first seat when no host says.
 
 The engine side: `Game::key_layout` gives a game its own keys for the whole
 keyboard (Spellstorm switches between its play and menu layouts), and
-`Game::cursor_hidden` hides the system pointer while the mouse is free.
+`Game::crosshair` turns the system pointer into a crosshair while the mouse is free.

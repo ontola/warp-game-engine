@@ -262,9 +262,11 @@ pub trait Game {
     /// may appear more than once). None keeps the default ([`Buttons`]).
     /// WASD still walks; the mouse buttons and a split keyboard keep theirs.
     fn key_layout(&self) -> Option<&'static [(KeyCode, u32)]> { None }
-    /// The game draws its own cursor (a crosshair on the floor): the
-    /// system's hides over the window while the mouse is free. Read every frame.
-    fn cursor_hidden(&self) -> bool { false }
+    /// The mouse aims (a twin-stick game): the system pointer becomes a
+    /// crosshair while the mouse is free. The system draws it at the
+    /// screen's rate, so it never lags behind a slow frame the way a
+    /// cursor drawn by the game does (Joep, Spellstorm). Read every frame.
+    fn crosshair(&self) -> bool { false }
     /// Whether someone picking up a controller now can join this game
     /// ([`Game::player_joins`]); the host then shows "Press A to join"
     /// instead of "you join from the next game".
@@ -940,11 +942,11 @@ pub fn run(cfg: Config, game: &mut dyn Game) -> Result<(), String> {
 
 impl Shell<'_> {
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
-        // The game's own cursor in place of the system's (Game::cursor_hidden).
+        // A crosshair for a game that aims with the mouse (Game::crosshair).
         if let Some(w) = &self.window && !self.devices.mouse_captured && self.picker.is_none() {
-            thread_local! { static HIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
-            let hide = self.game.cursor_hidden();
-            if HIDDEN.with(|h| h.replace(hide)) != hide { w.set_cursor_visible(!hide); }
+            thread_local! { static CROSS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+            let on = self.game.crosshair();
+            if CROSS.with(|h| h.replace(on)) != on { w.set_cursor(if on { winit::window::CursorIcon::Crosshair } else { winit::window::CursorIcon::Default }); }
         }
         if let Some(picker) = &mut self.picker {
             if let (Some(l), Some(w)) = (&mut self.live, &self.window) {

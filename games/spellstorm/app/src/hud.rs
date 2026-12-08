@@ -1280,38 +1280,14 @@ fn buttons(p: &mut Painter, wz: &spellstorm::wizard::Wizard, c: Vec2) {
     }
 }
 
-/// The keyboard player's aim (mouse.rs): a ring on the floor at `at` in the
-/// robe's colour, a faint line to it from the wizard at `from`, and while
-/// the middle button is held (`flick`: where it went down, where it is now)
-/// the cross of elements the pad's way round.
-pub fn reticle(d: &mut HudDrawList, cam: &Camera, size: [u32; 2], from: Vec3, at: Vec3, robe: C, flick: Option<(Vec2, Vec2)>) {
+/// The middle button's cross (mouse.rs, `flick`: where it went down, where
+/// it is now): the elements the pad's way round, Y up, A down, X left, B
+/// right, the one the flick points at larger.
+pub fn flick_cross(d: &mut HudDrawList, size: [u32; 2], flick: (Vec2, Vec2)) {
     let s = size[1] as f32 / 1080.0;
-    let vp = view_proj(cam, size);
     let mut p = Painter { d, s };
-    let col = lighten(robe, 0.35);
-    let ground = |q: Vec3| on_screen(&vp, Vec3::new(q.x, 0.05, q.z), size, s);
-    // The line, fading out before the ring.
-    if let (Some(a), Some(b)) = (ground(from), ground(at)) {
-        let n = 14;
-        for i in 1..n - 2 {
-            let (t0, t1) = (i as f32 / n as f32, (i as f32 + 0.5) / n as f32);
-            p.line(a.lerp(b, t0), a.lerp(b, t1), 2.0, [col[0], col[1], col[2], 0.28]);
-        }
-    }
-    // The ring, lying on the floor.
-    let ring: Vec<Vec2> = (0..=32).filter_map(|i| {
-        let a = i as f32 / 32.0 * TAU;
-        ground(at + Vec3::new(a.cos(), 0.0, a.sin()) * 0.45)
-    }).collect();
-    for w in ring.windows(2) {
-        p.line(w[0], w[1], 4.0, [0.0, 0.0, 0.0, 0.45]);
-        p.line(w[0], w[1], 2.0, [col[0], col[1], col[2], 0.95]);
-    }
-    if let Some(c) = ground(at) {
-        p.circle(c, 3.0, [col[0], col[1], col[2], 0.95]);
-    }
-    // The flick's cross: Y up, A down, X left, B right, as on the pad.
-    if let Some((start, now)) = flick {
+    let (start, now) = flick;
+    {
         let (c, now) = (start / s, now / s);
         let dv = now - c;
         let pick = (dv.length() >= 18.0 / s).then(|| if dv.x.abs() > dv.y.abs() { if dv.x > 0.0 { 1 } else { 2 } } else if dv.y < 0.0 { 3 } else { 0 });

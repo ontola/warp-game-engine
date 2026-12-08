@@ -1480,11 +1480,12 @@ impl Shell {
             self.lock_asked = None;
         }
         self.lock_seen = locked;
-        // The game's own cursor in place of the page's (Game::cursor_hidden).
+        // A crosshair for a game that aims with the mouse (Game::crosshair):
+        // the browser draws it, never behind a slow frame.
         if let Some(w) = &self.window && !self.devices.mouse_captured {
-            thread_local! { static HIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
-            let hide = self.game.cursor_hidden();
-            if HIDDEN.with(|h| h.replace(hide)) != hide { show_cursor(w, !hide); }
+            thread_local! { static CROSS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+            let on = self.game.crosshair();
+            if CROSS.with(|h| h.replace(on)) != on { canvas_cursor(w, if on { "crosshair" } else { "" }); }
         }
         // The game wants the cursor (a menu, a card pick): let go of the lock.
         if self.devices.mouse_captured && self.game.mouse_capture() == Some(false) {
@@ -2093,8 +2094,13 @@ impl ApplicationHandler for Shell {
 /// fullscreen toggle, then a key or a blur in the same run), which panicked
 /// with "RefCell already borrowed".
 fn show_cursor(w: &winit::window::Window, visible: bool) {
+    canvas_cursor(w, if visible { "" } else { "none" });
+}
+
+/// The canvas's CSS cursor ("" the page's own).
+fn canvas_cursor(w: &winit::window::Window, cursor: &str) {
     use winit::platform::web::WindowExtWebSys;
     let Some(c) = w.canvas() else { return };
     let Ok(style) = js_sys::Reflect::get(&c, &"style".into()) else { return };
-    let _ = js_sys::Reflect::set(&style, &"cursor".into(), &(if visible { "" } else { "none" }).into());
+    let _ = js_sys::Reflect::set(&style, &"cursor".into(), &cursor.into());
 }
