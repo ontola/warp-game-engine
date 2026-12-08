@@ -78,11 +78,38 @@ impl Visor<'_> {
     }
     /// A controller button: a smooth anti-aliased rim on a dark disc, the
     /// letter centred optically (Open Sans caps sit high in the line box).
-    fn button(&mut self, key: &str, p: [f32; 2], color: [u8; 4]) {
-        let c = color.map(|v| v as f32 / 255.);
-        self.h.circle(self.point(p), 7.6 * self.s, [0.01, 0.04, 0.07, 0.55], self.r);
-        self.h.ring(self.point(p), 7. * self.s, 1.1 * self.s, c, self.r);
-        self.text(key, [p[0], p[1] - 6.3], 9.5, TextAlign::Center, color);
+    /// A pad button as the house glyph (lobbies/game-room/DESIGN.md
+    /// "Controller and key glyphs"): a filled disc in the Xbox face colour
+    /// with dark ink, as tall as 1.4 x the text `size` it sits beside.
+    fn button(&mut self, key: &str, p: [f32; 2], size: f32) {
+        let r = 0.7 * size;
+        let fill = match key {
+            "A" => [0x3d, 0xdc, 0x97],
+            "B" => [0xe2, 0x57, 0x4c],
+            "X" => [0x4a, 0x8f, 0xe7],
+            "Y" => [0xf2, 0xc1, 0x4e],
+            _ => [0x30, 0x30, 0x3f],
+        }
+        .map(|v: u8| v as f32 / 255.);
+        self.h.circle(self.point(p), (r + 1.2) * self.s, [0.01, 0.03, 0.06, 0.6], self.r);
+        self.h.circle(self.point(p), r * self.s, [fill[0], fill[1], fill[2], 1.], self.r);
+        let id = self.id;
+        self.id += 1;
+        let at = self.point([p[0] - r, p[1] - 0.62 * size]);
+        self.h.text.push(TextRun {
+            id, text: key.into(), position: at, bounds: self.r, font_size: size * self.s,
+            color: [11, 11, 18, 255], font: font(), align: TextAlign::Center, width: 2. * r * self.s,
+        });
+    }
+    /// Glyph then verb, as one group: `p` is its left edge, or its centre
+    /// with `center`, at the line's vertical middle.
+    fn prompt(&mut self, key: &str, label: &str, p: [f32; 2], size: f32, center: bool, color: [u8; 4]) {
+        let r = 0.7 * size;
+        let glyph = 2. * r + 0.45 * size;
+        let width = glyph + render::hud::measure(label, font(), size)[0];
+        let left = if center { p[0] - width * 0.5 } else { p[0] };
+        self.button(key, [left + r, p[1]], size);
+        self.text(label, [left + glyph, p[1] - 0.66 * size], size, TextAlign::Left, color);
     }
 }
 pub fn draw(
@@ -142,13 +169,12 @@ pub fn draw(
         }
         match next_ready {
             Some(true) => {
-                v.button("A", [31., 290.], white);
-                v.text("Next race", [44., 282.], 13., TextAlign::Left, white);
+                v.prompt("A", "Next race", [24., 292.], 18., false, white);
             }
             Some(false) => v.text("Preparing the next race…", [24., 282.], 12., TextAlign::Left, dim),
             None => {}
         }
-        v.text("Start · race menu", [24., 306.], 10., TextAlign::Left, dim);
+        v.text("Start · race menu", [24., 312.], 10., TextAlign::Left, dim);
         return;
     }
     if p.finished {
@@ -347,20 +373,11 @@ pub fn draw(
         // "(X) NAME" as one group centred under the ship; while another
         // weapon runs the button hides and the name centres on its own.
         let ready = d.active.is_none();
-        let label = render::hud::measure(item.name(), font(), 12.)[0];
-        // Button disc is 15.2 wide, then a 6.4 gap before the name.
-        let button = if ready { 21.6 } else { 0. };
-        let left = w * 0.5 - (button + label) * 0.5 + button;
         if ready {
-            v.button("X", [left - 14., height * 0.82], white);
+            v.prompt("X", item.name(), [w * 0.5, height * 0.82], 13., true, white);
+        } else {
+            v.text(item.name(), [w * 0.5, height * 0.82 - 8.], 12., TextAlign::Center, white);
         }
-        v.text(
-            item.name(),
-            [left, height * 0.82 - 8.],
-            12.,
-            TextAlign::Left,
-            white,
-        );
         if !ready {
             v.text(
                 "STORED",
@@ -388,23 +405,9 @@ pub fn draw(
             TextAlign::Center,
             [255, 150, 100, 245],
         );
-        v.button("Y", [w * 0.5 - 25., height * 0.28 + 43.], white);
-        v.text(
-            "RESET",
-            [w * 0.5 - 12., height * 0.28 + 35.],
-            10.,
-            TextAlign::Left,
-            white,
-        );
+        v.prompt("Y", "RESET", [w * 0.5, height * 0.28 + 45.], 15., true, white);
     } else if p.airborne {
-        v.button("Y", [w * 0.5 - 26., height * 0.9], white);
-        v.text(
-            "RESET",
-            [w * 0.5 - 12., height * 0.9 - 8.],
-            10.,
-            TextAlign::Left,
-            dim,
-        );
+        v.prompt("Y", "RESET", [w * 0.5, height * 0.9], 13., true, white);
     }
     if race.countdown > 0. {
         v.text(
