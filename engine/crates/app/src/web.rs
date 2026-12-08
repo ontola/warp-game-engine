@@ -672,6 +672,9 @@ struct Shell {
     /// Per frame: time since the last frame, ticks, the game's draw, and the
     /// engine's encode and submit, in ms ([`Shell::stats`]).
     times: Vec<[f32; 4]>,
+    profiling: bool,
+    gpu_passes: Vec<(&'static str, f64)>,
+    gpu_total: f64,
     /// `?render=H`: draw the 3D view at most H pixels high (to tell GPU-bound
     /// from CPU-bound), whatever the game asks.
     render_height: Option<u32>,
@@ -1332,7 +1335,7 @@ pub fn run(cfg: crate::Config, game: Box<dyn Game>) {
     }
     let mut devices = Devices::new(cfg.keyboard);
     devices.pointer_enabled = cfg.pointer;
-    let shell = Shell { cfg, game, devices, window: None, live: Rc::new(RefCell::new(None)), acc: 0.0, last: Instant::now(), frames: 0, started: Instant::now(), failed: false, announced: false, hidden_editor:None, switched: Some((next_presentation(), Instant::now())), exited: false, back: Default::default(), named: 0, times: Vec::new(),
+    let shell = Shell { cfg, game, devices, window: None, live: Rc::new(RefCell::new(None)), acc: 0.0, last: Instant::now(), frames: 0, started: Instant::now(), failed: false, announced: false, hidden_editor:None, switched: Some((next_presentation(), Instant::now())), exited: false, back: Default::default(), named: 0, times: Vec::new(), profiling: false, gpu_passes: Vec::new(), gpu_total: 0.0,
         render_height: query_param("render").and_then(|h| h.parse().ok()), native_cap: None, quality: None, mobile: mobile(), lock_seen: false, lock_asked: None, game_released: false, gesture: None,
         bench: crate::bench::Bench::from_query(query_param("bench").as_deref()) };
     if shell.mobile { log("phone preset: lower resolution, no bloom or contact occlusion (?quality=full turns it off)"); }
@@ -1429,6 +1432,7 @@ impl Shell {
             self.devices.keyboard_enabled = self.cfg.keyboard;
             self.devices.pointer_enabled = self.cfg.pointer;
             self.exited = false;
+            self.profiling = false;
             self.back = Default::default();
             self.named = 0;
             self.acc = 0.0;
@@ -1809,7 +1813,17 @@ impl Shell {
             let about = crate::bench::About { game: self.cfg.title.clone(), gpu: live.gpu.info.name.clone(), platform: "browser", tier: query_param("tier").unwrap_or_else(|| if self.mobile { "medium" } else { "high" }.into()), players: self.game.local_players(), memory_mb: memory_mb() };
             if let Some(line) = b.frame(sample, size, &about) { log(&line); }
         }
-        if self.switched.is_none() { stats(&mut self.times, &self.cfg.title, [dt * 1000.0, tick_ms, draw_ms, ms(t_out)]); }
+        // `?gputime=on`: GPU pass times (where the browser gives timestamps).
+        if live.gpu.features.contains(wgpu::Features::TIMESTAMP_QUERY) && let Some(renderer) = live.renderer.as_ref() {
+            if !self.profiling { self.profiling = renderer.set_async_gpu_profiling(&live.gpu, true).is_ok(); }
+            if let Some(sample) = renderer.drain_gpu_profiles(&live.gpu).samples.pop() { self.gpu_passes = sample.gpu_ms; self.gpu_total = sample.covered_union_ms; }
+        }
+        if self.switched.is_none() && stats(&mut self.times, &self.cfg.title, [dt * 1000.0, tick_ms, draw_ms, ms(t_out)]) && self.profiling {
+            let mut passes = self.gpu_passes.clone();
+            passes.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let top: Vec<String> = passes.iter().take(10).map(|(n, ms)| format!("{n} {ms:.1}")).collect();
+            log(&format!("{}: GPU {:.1} ms at {}x{} out, 3D {} lines [tier {}]: {}", self.cfg.title, self.gpu_total, size[0], size[1], height.unwrap_or(size[1]), render::graphics_tier(), top.join(", ")));
+        }
         // A 1x1 canvas can precede the first layout. Ready means the actual
         // scene reached the GPU, including cold driver compilation and the
         // final color submission. Later frames never wait for this callback.
@@ -1886,9 +1900,9 @@ impl Shell {
 /// (what players see), and the page thread's ticks, the game's draw and
 /// the engine's encode and submit. An interval well above their sum is
 /// the GPU (or vsync); `?render=720` shows which.
-fn stats(times: &mut Vec<[f32; 4]>, title: &str, sample: [f32; 4]) {
+fn stats(times: &mut Vec<[f32; 4]>, title: &str, sample: [f32; 4]) -> bool {
     times.push(sample);
-    if times.len() < 300 { return; }
+    if times.len() < 300 { return false; }
     let pick = |k: usize, q: f32| {
         let mut v: Vec<f32> = times.iter().map(|t| t[k]).collect();
         v.sort_by(f32::total_cmp);
@@ -1897,6 +1911,7 @@ fn stats(times: &mut Vec<[f32; 4]>, title: &str, sample: [f32; 4]) {
     log(&format!("{}: frame every {:.1} ms (p95 {:.1}); page thread ticks {:.1}, draw {:.1}, encode {:.1} ms (medians)",
         title, pick(0, 0.5), pick(0, 0.95), pick(1, 0.5), pick(2, 0.5), pick(3, 0.5)));
     times.clear();
+    true
 }
 
 
@@ -1936,6 +1951,7 @@ async fn setup(window: Arc<Window>) -> Result<Live, String> {
         log(&format!("shader_salt={n} applied: entry points renamed (shade -> shade_ws{n})"));
     }
     let [bw, bh] = backing([size.width.max(1), size.height.max(1)]);
+    if query_param("gputime").as_deref() == Some("on") { render::gpu::set_web_timestamps(true); }
     let (gpu, mut config, _adapter) = Gpu::for_surface_async(&instance, &surface, bw, bh).await?;
     // The canvas can be copied from ([`capture_frame`]).
     config.usage |= wgpu::TextureUsages::COPY_SRC;
