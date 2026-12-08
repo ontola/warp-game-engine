@@ -49,6 +49,18 @@ fn the_page_joins_with_the_same_words() {
 }
 
 #[test]
+fn the_way_back_says_the_same_everywhere() {
+    // The room's card while a game loads (every host), the browser's
+    // first-game hint (#back-hint) and its loading curtain.
+    let page = page();
+    for id in ["back-hint", "curtain-back"] {
+        let at = page.find(&format!("id=\"{id}\"")).unwrap_or_else(|| panic!("index.html lacks #{id}"));
+        let end = page[at..].find("</div></div>").or_else(|| page[at..].find("</div>")).unwrap() + at;
+        assert!(words(&page[at..end + 12]).contains(card::BACK_HINT), "index.html #{id} lacks {:?}", card::BACK_HINT);
+    }
+}
+
+#[test]
 fn the_android_shell_has_no_loading_screen_of_its_own() {
     // It draws what the host hands it (app::android::loading_screen).
     let shell = include_str!("../../../engine/crates/app/src/android.rs");

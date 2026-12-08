@@ -49,7 +49,16 @@ pub struct Card {
     /// Its rim: plain, amber once a controller is there, green once
     /// players are ready (the loading screen, index.html `.found`/`.ready`).
     pub rim: Rim,
+    /// A button's glyph instead of the controller icon, and its key on the
+    /// keyboard when everyone plays there (DESIGN.md "Hint": glyph first,
+    /// then the verb).
+    pub glyph: Option<(String, Option<String>)>,
 }
+
+/// The way back to the lobby, the same words on every host: this card in
+/// the room while a game loads, and the browser page's `#back-hint` and
+/// curtain (tests/loading.rs).
+pub const BACK_HINT: &str = "Back to the lobby";
 
 /// The card's rim (index.html `.pad-card`, `.found`, `.ready`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -65,7 +74,7 @@ fn join_card(pads: bool, keyboard: bool) -> Card {
         (false, false) => format!("Connect one to join. Or {phone}."),
         (false, true) => format!("Connect one to join. Or press Enter to play on the keyboard, or {phone}."),
     };
-    Card { kicker: "Best with a controller".into(), title: if pads { "Press A to join".into() } else { "Grab a controller".into() }, line, hideable: false, hops: false, rim: Rim::Plain }
+    Card { kicker: "Best with a controller".into(), title: if pads { "Press A to join".into() } else { "Grab a controller".into() }, line, hideable: false, hops: false, rim: Rim::Plain, glyph: None }
 }
 
 /// The loading screen's card (crate::loading, and index.html `#pad-hint`,
@@ -75,7 +84,7 @@ fn join_card(pads: bool, keyboard: bool) -> Card {
 pub fn loading(pads: usize, ready: usize, keyboard: bool) -> Card {
     if ready > 0 {
         let title = if ready == 1 { "1 player ready".to_string() } else { format!("{ready} players ready") };
-        return Card { kicker: "Best with a controller".into(), title, line: "You join when the room opens.".into(), hideable: false, hops: false, rim: Rim::Ready };
+        return Card { kicker: "Best with a controller".into(), title, line: "You join when the room opens.".into(), hideable: false, hops: false, rim: Rim::Ready, glyph: None };
     }
     Card { rim: if pads > 0 { Rim::Found } else { Rim::Plain }, ..join_card(pads > 0, keyboard) }
 }
@@ -146,15 +155,32 @@ impl Lobby {
     fn catalog_card(&self) -> Option<Card> {
         let line = "Then pick a game together.".to_string();
         if self.mood.pad_activity > 0.0 {
-            return Some(Card { kicker: "Controller found".into(), title: "Press A to join".into(), line, hideable: false, hops: true, rim: Rim::Plain });
+            return Some(Card { kicker: "Controller found".into(), title: "Press A to join".into(), line, hideable: false, hops: true, rim: Rim::Plain, glyph: None });
         }
         // The keyboard, while nobody plays on it (someone typing on it in
         // the catalog is already in).
         let second = matches!(&self.join_with, crate::live::JoinWith::Key(k) if *k == "JOIN2");
         if self.key_activity > 0.0 && !second && self.card.keyboard.is_none() {
-            return Some(Card { kicker: "Keyboard found".into(), title: "Press Enter to join".into(), line, hideable: false, hops: true, rim: Rim::Plain });
+            return Some(Card { kicker: "Keyboard found".into(), title: "Press Enter to join".into(), line, hideable: false, hops: true, rim: Rim::Plain, glyph: None });
         }
         None
+    }
+
+    /// While a game loads for the table: how to come back from it, with
+    /// the glyph of what they hold (Back, or Tab / Backspace when everyone
+    /// plays on those keys). The browser's curtain and its first-game hint
+    /// say the same (host lib.rs back_glyph).
+    fn back_card(&self) -> Option<Card> {
+        let game = self.host.current_game()?;
+        let id = game["id"].as_str()?;
+        self.host.loading_session(id)?;
+        let title = game["title"].as_str().unwrap_or("the game");
+        let key = self.room_button("BACK");
+        let cap = (key != "BACK").then_some(key);
+        // Pads and the keyboard at one table: the key for the keyboard too.
+        let some_keys = self.world.players.iter().any(|p| self.keyboard_half(&p.id).is_some());
+        let line = if cap.is_none() && some_keys { "Tab on the keyboard".to_string() } else { String::new() };
+        Some(Card { kicker: format!("Loading {title}"), title: BACK_HINT.into(), line, hideable: false, hops: false, rim: Rim::Plain, glyph: Some(("BACK".into(), cap)) })
     }
 
     /// What the card shows now, if anything.
@@ -172,11 +198,12 @@ impl Lobby {
             }
             return Some(card);
         }
+        if let Some(card) = self.back_card() { return Some(card); }
         if let Some((who, split)) = &self.card.keyboard && self.card.hidden_for.as_ref() != Some(who) {
             let mut line = "Best with a controller: connect one and your player moves to it.".to_string();
             if !split { line += "\nTwo on one keyboard? Player 2 presses , (their A)"; }
             let kicker = if *split { format!("Keyboard · {who}") } else { format!("Keyboard & mouse · {who}") };
-            return Some(Card { kicker, title: if pads { "Press A to take over".into() } else { "Grab a controller".into() }, line, hideable: true, hops: false, rim: Rim::Plain });
+            return Some(Card { kicker, title: if pads { "Press A to take over".into() } else { "Grab a controller".into() }, line, hideable: true, hops: false, rim: Rim::Plain, glyph: None });
         }
         None
     }
@@ -213,12 +240,23 @@ pub fn measure(card: &Card, scale: f32, max_line: f32, max_w: f32) -> [f32; 2] {
     let kw = render::hud::measure(&kicker, bold, kf)[0] + kicker.len() as f32 * 0.04 * kf;
     let lines = wrap(&card.line, lf, max_line * s);
     let lw = lines.iter().map(|l| render::hud::measure(l, body, lf)[0]).fold(0.0, f32::max);
-    let icon = 56.0 * s;
+    let icon = icon_width(card, s);
     let (gap, pl, pr, pv) = (18.0 * s, 18.0 * s, 24.0 * s, 16.0 * s);
     let hide_w = if card.hideable { render::hud::measure("Hide", bold, lf)[0] + 36.0 * s } else { 0.0 };
     let w = (pl + icon + gap + kw.max(title_w).max(lw) + 4.0 + pr + hide_w).min(max_w);
     let text_h = kf * 1.25 + tf * 1.3 + lines.len() as f32 * lf * 1.35;
-    [w, text_h.max(icon * 0.7) + 2.0 * pv]
+    [w, text_h.max(56.0 * s * 0.7) + 2.0 * pv]
+}
+
+/// The glyph's radius on a card: as tall as the title's line (1.4 x).
+fn glyph_radius(s: f32) -> f32 { 22.0 * s * 0.7 }
+
+/// The controller icon's width, or the glyph's.
+fn icon_width(card: &Card, s: f32) -> f32 {
+    match &card.glyph {
+        Some((key, cap)) => crate::paint::glyph_width(key, cap.as_deref(), glyph_radius(s)),
+        None => 56.0 * s,
+    }
 }
 
 /// Draw `card` in the hint zone (DESIGN.md: the panel with a thin rim, the
@@ -245,14 +283,17 @@ pub fn paint(c: &mut Canvas, card: &Card, mut r: [f32; 4], mut hide: Option<[f32
     }
     let (kf, tf, lf) = (13.0 * s, 22.0 * s, 16.0 * s);
     let (bold, body) = (crate::fonts::faces().bold, crate::fonts::faces().regular);
-    let (icon, gap, pl, pr) = (56.0 * s, 18.0 * s, 18.0 * s, 24.0 * s);
+    let (icon, gap, pl, pr) = (icon_width(card, s), 18.0 * s, 18.0 * s, 24.0 * s);
     let edge = match card.rim {
         Rim::Plain => crate::room::LINE,
         Rim::Found => AMBER.with_alpha(0.6),
         Rim::Ready => crate::room::GREEN.with_alpha(0.7),
     };
     crate::paint::panel_with(c, r, scale, crate::room::PANEL, edge);
-    pad_icon(c, [r[0] + pl, r[1] + (r[3] - icon) / 2.0], icon);
+    match &card.glyph {
+        Some((key, cap)) => crate::paint::glyph(c, [r[0] + pl + icon / 2.0, r[1] + r[3] / 2.0], glyph_radius(s), key, cap.as_deref(), true, 0.0, 0.0),
+        None => pad_icon(c, [r[0] + pl, r[1] + (r[3] - icon) / 2.0], icon),
+    }
     let tx = r[0] + pl + icon + gap;
     let tw = r[0] + r[2] - pr - tx - hide.map_or(0.0, |h| h[2] + 12.0 * s);
     let lines = wrap(&card.line, lf, max_line * s);

@@ -797,6 +797,15 @@ pub fn glyph(c: &mut Canvas, center: [f32; 2], r: f32, key: &str, cap: Option<&s
         return bumper(c, [center[0] - w / 2.0, center[1] - h / 2.0, w, h], key, 0, pressed);
     }
     if is_stick(key) { return stick(c, [center[0], center[1] + pressed * 6.0 * k], r - k, key, on); }
+    if is_pill(key) {
+        // Start and Back: a grey pill with the word (DESIGN.md glyphs).
+        let w = glyph_width(key, None, r);
+        let rect = [center[0] - w / 2.0, center[1] - r + pressed * 6.0 * k, w, 2.0 * r];
+        c.style_box(rect, [r; 4], Color::hex("30303f").darkened(pressed * 0.3), Some(((1.5 * k).max(1.0), Color::hex("b4b2c8"))));
+        let size = pill_text(r);
+        c.text(bold(), [rect[0], rect[1] + r + size * 0.36], &pill_word(key), TextAlign::Center, w, size, if on { TEXT } else { DIM });
+        return;
+    }
     let color = if on { pad_color(key).unwrap_or(TEXT) } else { Color::hex("55516a") };
     c.circle(center, r, color.darkened(0.65));
     if hold > 0.0 { c.arc(center, r + 9.0 * k, -PI / 2.0, -PI / 2.0 + TAU * hold, 7.0 * k, color.lightened(0.3)); }
@@ -810,6 +819,20 @@ pub fn glyph(c: &mut Canvas, center: [f32; 2], r: f32, key: &str, cap: Option<&s
         let size = 48.0 * k.min(1.15);
         c.text(bold(), [center[0] - r, center[1] + 17.0 * size / 48.0 + pressed * 10.0 * k], key, TextAlign::Center, 2.0 * r, size, Color::hex("0b0b12"));
     }
+}
+
+/// Start and Back: drawn as a pill with their word.
+fn is_pill(key: &str) -> bool { matches!(key.to_ascii_uppercase().as_str(), "BACK" | "START" | "SELECT") }
+fn pill_word(key: &str) -> String { if key.eq_ignore_ascii_case("SELECT") { "Back".into() } else { let k = key.to_ascii_lowercase(); k[..1].to_uppercase() + &k[1..] } }
+fn pill_text(r: f32) -> f32 { r * 0.78 }
+
+/// How wide [`glyph`] draws `key` (with keyboard `cap`) at radius `r`.
+pub fn glyph_width(key: &str, cap: Option<&str>, r: f32) -> f32 {
+    let k = r / 35.0;
+    if let Some(cap) = cap { return key_cap_width(cap) * k; }
+    if key == "LB" || key == "RB" { return 122.0 * k; }
+    if is_pill(key) { return render::hud::measure(&pill_word(key), bold(), pill_text(r))[0] + 1.3 * r; }
+    2.0 * r
 }
 
 pub fn prompt(c: &mut Canvas, state: &Prompt) {

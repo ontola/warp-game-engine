@@ -77,7 +77,7 @@ HUD badge, catalog button, Back panel.
 | X | disc | blue `#4a8fe7` | bg |
 | Y | disc | yellow `#f2c14e` | bg |
 | LB / RB / LT / RT | rounded bumper (`paint::bumper`) | `#30303f`, 1.5 px `#b4b2c8` edge | text |
-| Start / Back | pill | `#30303f`, 1.5 px `#b4b2c8` edge | text |
+| Start / Back | pill with the word (`paint::glyph`) | `#30303f`, 1.5 px `#b4b2c8` edge | text |
 | Keyboard key | keycap (`paint::keycap`) | `#f2f1f8` key on a `bg` shadow | bg |
 | Left / right stick | stick (see below) | `#30303f`, 1.5 px `#b4b2c8` edge, inner cap ring | text |
 | D-pad | plus shape, the used arm lit in `text` | `#30303f` | |
@@ -201,6 +201,12 @@ What a player must do next. Top centre, one at a time.
   canvas, which the page's thread cannot draw over) and the shell's
   banner on Android. On the loading screen the card is `card::loading`
   (see "Loading screen").
+- While a game loads for the table, the room's card says the way back:
+  `[Back] Back to the lobby` with the game's name as kicker (`[Tab]` or
+  `[Backspace]` when everyone plays on those keys, "Tab on the keyboard"
+  under it at a mixed table). Drawn by the lobby, so the same in the
+  browser, on Android and on the desktop; the browser's curtain and its
+  first-game hint say the same words (`card::BACK_HINT`, tests/loading.rs).
 
 ### Toast
 

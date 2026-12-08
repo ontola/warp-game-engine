@@ -5,7 +5,7 @@
 //!   game-room play [--players 1] [--bots 3] [--fullscreen]
 //!   game-room bake-light --out room-light.bin
 //!   game-room loading-shot --out loading.png [--size 2400x1080] [--css 2.75] [--pads N] [--ready N] [--code K7MQ2X] [--fraction 0.4] [--no-poster] [--nod 0.5]
-//!   game-room live-shot --out room.png [--ticks 180] [--bots 3] [--items] [--fx] [--mouse X,Y] [--mouse-menu] [--pending NAME] [--queue TITLE] [--keys] [--catalog] [--back-menu] [--keyboard] [--shelf] [--bug]
+//!   game-room live-shot --out room.png [--ticks 180] [--bots 3] [--items] [--fx] [--mouse X,Y] [--mouse-menu] [--pending NAME] [--queue TITLE] [--loading TITLE] [--keys] [--catalog] [--back-menu] [--keyboard] [--shelf] [--bug]
 //!
 //! For now the room comes from the Godot lobby's export (tools/
 //! warp_export.gd in gamenight/lobbies/game-room), so both engines draw the
@@ -84,6 +84,14 @@ fn run() -> Result<(), String> {
             let url = "https://splitscreen.club/b/k7mq2xz9pw";
             let svg = qrcode::QrCode::new(url.as_bytes()).map(|q| q.render::<qrcode::render::svg::Color>().quiet_zone(true).min_dimensions(256, 256).build()).unwrap_or_default();
             lobby.set_links(serde_json::json!({"room": {"pending": []}, "bug": {"id": "shot", "title": "What went wrong in Dead Miles?", "line": "Scan the code with any phone, or tap the screen to type it here · no account needed", "link": "splitscreen.club/b/k7mq2xz9pw", "qr_svg": svg}}));
+        }
+        // `--loading TITLE`: that game loading for the table (the room's
+        // card says how to come back from it).
+        if let Some(title) = arg("--loading") {
+            let mut party = lobby.host.party.clone();
+            party["library"] = serde_json::json!([{"id": "loading", "title": title}]);
+            party["active_session"] = serde_json::json!({"game": "loading", "phase": "preparing", "progress": 0.4, "progress_label": "41 of 50 shaders"});
+            lobby.set_party(party);
         }
         // `--queue TITLE`: a game waiting in the queue, so the TV offers Play.
         if let Some(title) = arg("--queue") {
