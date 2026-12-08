@@ -112,6 +112,26 @@ impl Visor<'_> {
         self.text(label, [left + glyph, p[1] - 0.66 * size], size, TextAlign::Left, color);
     }
 }
+/// The big result word for finishing `rank` of `racers` (Joep, 8 December
+/// 2026: no "YOU WIN"; 1st place, and in a 1v1 the other one is the loser).
+fn placement(rank: usize, racers: usize) -> String {
+    if rank == 1 {
+        return "1ST PLACE".into();
+    }
+    if racers == 2 {
+        return "LOSER".into();
+    }
+    let suffix = match (rank % 10, rank % 100) {
+        (1, n) if n != 11 => "ST",
+        (2, n) if n != 12 => "ND",
+        (3, n) if n != 13 => "RD",
+        _ => "TH",
+    };
+    format!("{rank}{suffix} PLACE")
+}
+fn placement_color(rank: usize) -> [u8; 4] {
+    if rank == 1 { [255, 237, 168, 240] } else { [224, 246, 255, 232] }
+}
 pub fn draw(
     h: &mut HudDrawList,
     race: &Race,
@@ -138,21 +158,15 @@ pub fn draw(
     let white = [224, 246, 255, 232];
     let dim = [157, 206, 226, 200];
     let cyan = [0.25, 0.85, 1., 0.75];
+    let racers = race.pilots.len();
     if race.over {
-        if p.finished && d.rank == 1 {
-            v.text(
-                "YOU WIN",
-                [w * 0.5, 8.],
-                38.,
-                TextAlign::Center,
-                [255, 237, 168, 240],
-            );
+        if p.finished {
+            v.text(&placement(d.rank, racers), [w * 0.5, 8.], 38., TextAlign::Center, placement_color(d.rank));
         }
-        v.text("Race complete", [24., 57.], 22., TextAlign::Left, white);
         let mut order: Vec<_> = (0..race.pilots.len()).collect();
         order.sort_by_key(|&j| race.drivers[j].rank);
         for (row, j) in order.into_iter().enumerate() {
-            let y = 96. + row as f32 * 28.;
+            let y = 70. + row as f32 * 28.;
             let other = &race.drivers[j];
             v.text(&other.rank.to_string(), [24., y], 13., TextAlign::Left, dim);
             v.text(&other.name, [52., y], 13., TextAlign::Left, white);
@@ -178,28 +192,14 @@ pub fn draw(
         return;
     }
     if p.finished {
+        let label = placement(d.rank, racers);
+        v.text(&label, [w * 0.5, height * 0.34 - 58.], 58., TextAlign::Center, placement_color(d.rank));
         if d.rank == 1 {
-            v.text(
-                "YOU WIN",
-                [w * 0.5, height * 0.34 - 58.],
-                58.,
-                TextAlign::Center,
-                [255, 237, 168, 240],
-            );
+            let half = render::hud::measure(&label, font(), 58.)[0] * 0.5 + 16.;
             for side in [-1., 1.] {
-                let x = w * 0.5 + side * 161.;
-                v.line(
-                    [x - side * 12., height * 0.34 - 50.],
-                    [x, height * 0.34 - 50.],
-                    1.5,
-                    [0.6, 0.91, 1., 0.5],
-                );
-                v.line(
-                    [x, height * 0.34 - 50.],
-                    [x, height * 0.34 + 9.],
-                    1.5,
-                    [0.6, 0.91, 1., 0.5],
-                );
+                let x = w * 0.5 + side * half;
+                v.line([x - side * 12., height * 0.34 - 50.], [x, height * 0.34 - 50.], 1.5, [0.6, 0.91, 1., 0.5]);
+                v.line([x, height * 0.34 - 50.], [x, height * 0.34 + 9.], 1.5, [0.6, 0.91, 1., 0.5]);
             }
         }
         v.line(
@@ -209,7 +209,7 @@ pub fn draw(
             [0.25, 0.8, 0.9, 0.3],
         );
         v.text(
-            if d.rank == 1 { "WINNER" } else { "FINISHED" },
+            &label,
             [24., height - 62.],
             20.,
             TextAlign::Left,
@@ -587,5 +587,17 @@ pub fn draw(
                 v.line(a, [a[0], a[1] - sy * arm.y], width, c);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod placement_tests {
+    #[test]
+    fn placements() {
+        assert_eq!(super::placement(1, 2), "1ST PLACE");
+        assert_eq!(super::placement(2, 2), "LOSER");
+        assert_eq!(super::placement(2, 4), "2ND PLACE");
+        assert_eq!(super::placement(3, 6), "3RD PLACE");
+        assert_eq!(super::placement(4, 6), "4TH PLACE");
     }
 }
