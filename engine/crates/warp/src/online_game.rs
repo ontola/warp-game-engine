@@ -50,6 +50,8 @@ impl LuaGame {
         {
             let mut c = self.core();
             c.world.clear();
+            // The host's people arrive in its frames; drop the ones `init` made here.
+            c.humans.clear();
             c.sounds.stop_all();
             c.roster.retain(|p| !p.bot);
             c.hud.clear();
@@ -287,7 +289,10 @@ impl LuaGame {
                     {
                         f.frames += 1;
                         f.host_tick = fr.tick;
+                        c.humans.tick_start();
                         for e in online::apply(c, &fr).into_iter().take(3) { lines.push(format!("online: {e}")); }
+                        // The legs step with how far each person moved since the last frame.
+                        c.humans.tick(online::send_every(self.cfg.tick_rate) as f32 / self.cfg.tick_rate);
                         let viewers: Vec<usize> = c.roster.iter().enumerate().filter(|(_, p)| !p.bot).map(|(i, _)| i).collect();
                         for (k, cam) in fr.cams.iter().enumerate() { if let Some(&i) = viewers.get(k) { c.roster[i].cam = online::cam_in(cam); } }
                         if let Some(patch) = &fr.hud { patch.apply(&mut f.wire_hud); f.hud = f.wire_hud.iter().map(online::hud_in).collect(); }
@@ -311,6 +316,9 @@ impl LuaGame {
         let hud = f.hud.clone();
         self.core().hud = hud;
     }
+
+    /// A follower's HUD: what the host drew for this couch's screen.
+    pub fn online_hud(&self) -> Vec<api::HudItem> { if let Online::Follow(f) = &self.online { f.hud.clone() } else { Vec::new() } }
 
     /// Bytes this host sent to all couches so far.
     pub fn online_parts(&self) -> [u64; 4] { if let Online::Host(h) = &self.online { h.remotes.values().fold([0; 4], |mut t, r| { for i in 0..4 { t[i] += r.parts[i]; } t }) } else { [0; 4] } }

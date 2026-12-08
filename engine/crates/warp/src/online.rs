@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// The network protocol name. Bump it when the wire format changes.
-pub const ALPN: &[u8] = b"warp-couch/1";
+pub const ALPN: &[u8] = b"warp-couch/2";
 
 /// Frames a second the host sends; a follower ticks at this rate and
 /// interpolates between them.
@@ -97,7 +97,44 @@ pub struct Frame {
     pub sounds: Vec<SoundEvent>,
     /// The sky's name when it changed.
     pub sky: Option<String>,
+    /// Warp Humans that are new or changed, and those that went.
+    pub humans: Vec<(u32, WHuman)>,
+    pub humans_gone: Vec<u32>,
+    /// Street crowds (`humans.distant`) whose batch changed, by pool.
+    pub crowds: Vec<(String, WDistant)>,
 }
+
+/// A Warp Human as a follower shows it: which pool slot (body) and look,
+/// where, and its pose. Millimetres and 1/10000 radian, like [`Pose`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WHuman {
+    pub pool: String, pub slot: u16, pub look: u16, pub size: [i32; 3], pub resident: Option<u32>,
+    pub pos: [i32; 3], pub yaw: i32, pub visible: bool, pub pose: String,
+    /// Progress through the pose (/65535), out of breath (/255), wound up (/10000).
+    pub t: u16, pub tired: u8, pub coil: i16,
+    /// A held prop's grip and support (mm) and pitch.
+    pub hold: [[i32; 3]; 2], pub pitch: i32,
+    /// Limp: the host's posed joints.
+    pub doll: Option<WDoll>,
+}
+
+/// A ragdoll as posed on the host: its centre under the hips (mm) and each
+/// joint's model-space transform (3x4, columns).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WDoll { pub centre: [i32; 3], pub joints: Vec<[f32; 12]> }
+
+/// One batch of a street crowd's low-detail residents (`humans.distant`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WDistant { pub seconds: f32, pub residents: Vec<WResident> }
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WResident { pub pos: [i32; 3], pub next: [i32; 3], pub yaw: i32, pub next_yaw: i32, pub look: u16, /// 1 active, 2 fitted
+    pub flags: u8 }
+
+pub fn mm(v: Vec3) -> [i32; 3] { q(v, MM) }
+pub fn unmm(v: [i32; 3]) -> Vec3 { dq(v, MM) }
+pub fn angle(a: f32) -> i32 { (a * ANGLE).round() as i32 }
+pub fn unangle(a: i32) -> f32 { a as f32 / ANGLE }
 
 /// Where an entity is (millimetres), how it is turned (1/10000 radian) and
 /// its size (millimetres): whole numbers, small on the wire (varints).
@@ -240,7 +277,7 @@ pub const OFFSCREEN: [f32; 4] = [-1.0e6, -1.0e6, 1280.0, 720.0];
 
 /// What one follower already has: the entities it was sent and the sky.
 #[derive(Default)]
-pub struct Baseline { ents: BTreeMap<u32, (Head, Pose)>, sky: Option<String>, hud: Option<Vec<WHud>> }
+pub struct Baseline { ents: BTreeMap<u32, (Head, Pose)>, sky: Option<String>, hud: Option<Vec<WHud>>, humans: BTreeMap<u32, WHuman>, crowds: BTreeMap<String, u64> }
 
 impl Baseline {
     /// The changes from what this follower has to the host's world now. A new
@@ -282,6 +319,15 @@ impl Baseline {
     }
 
     fn finish(&mut self, mut f: Frame, c: &Core) -> Frame {
+        let (people, crowds) = c.humans.mirror_out();
+        for (id, h) in &people {
+            if self.humans.get(id) != Some(h) { f.humans.push((*id, h.clone())); }
+        }
+        f.humans_gone = self.humans.keys().copied().filter(|id| !people.contains_key(id)).collect();
+        self.humans = people;
+        for (pool, generation, batch) in crowds {
+            if self.crowds.get(&pool) != Some(&generation) { self.crowds.insert(pool.clone(), generation); f.crowds.push((pool, batch)); }
+        }
         let sky = c.sky.name();
         if self.sky.as_deref() != Some(sky.as_str()) { f.sky = Some(sky.clone()); self.sky = Some(sky); }
         f
@@ -324,6 +370,7 @@ pub fn apply(c: &mut Core, f: &Frame) -> Vec<String> {
         if let Err(e) = c.world.set_pose(*id, p.pos(), p.rot(), p.size()) { errors.push(e); }
     }
     if let Some(s) = &f.sky && let Ok(choice) = crate::sky::SkyChoice::parse(s) { c.sky = choice; }
+    c.humans.mirror_in(&f.humans, &f.humans_gone, &f.crowds);
     errors
 }
 

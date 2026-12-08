@@ -76,6 +76,16 @@ QUIC) on native builds; the format does not depend on it.
   - the sounds played that tick (`sound.play`), played again on the
     follower at the same positions;
   - the sky's name when it changes.
+  - Warp Humans (2026-12-08, ALPN `warp-couch/2`): every person who
+    changed (pool slot, look, size, resident, pose name and time, gait,
+    held hands, aim pitch, position in millimetres) and removed ids. A
+    limp person carries its ragdoll's joints, so a body knocked down on
+    the host falls the same way on the follower. The street crowd
+    (`humans.distant`) travels as one batch whenever the game replaces it
+    (every 0.4 s in Warp Theft Auto), with which residents are fitted.
+    The follower clears the people its own `init` made and ticks its
+    copies between frames. `Humans::mirror_out` and `mirror_in` in `humans.rs`,
+    `tests/theft_auto_online.rs`.
 - The follower ticks at the frame rate and shows one frame per tick, so the
   engine's usual between-tick interpolation smooths the motion and a late
   packet does not stall the picture (more than three waiting: it catches up).
@@ -91,7 +101,7 @@ leaves frees its seats (`player_left`, `players_changed`).
 | Game | Entities | kbit/s to one follower | Notes |
 | --- | --- | --- | --- |
 | Neon Siege | 50 to 130 | 350 to 600 | Wires and glow change every tick; HUD small |
-| Dead Miles | 1600 | 140 | Mostly still scenery; humans not replicated yet |
+| Dead Miles | 1600 | 140 | Mostly still scenery; measured before humans were replicated |
 | Stack Together | 520 | 165 | Poses only |
 | Neon Trails | 330 | 90 | |
 | Relay Keepers | 0 | 420 | Drawn in the HUD |
@@ -141,7 +151,7 @@ TURN comes from `/v1/ice`, as for the games. Nothing is recorded.
 
 ## Not yet
 
-- **Warp Humans, vehicles, explosions (`fx.explosion`), plants, rooms,
+- **Vehicles, explosions (`fx.explosion`), plants, rooms,
   generated meshes** are not replicated: a game using them shows them on
   the host only. Generated meshes arrive as hidden entities.
 - `light.set`, `post.set`, `lamps` and `sky.set_time` changes after

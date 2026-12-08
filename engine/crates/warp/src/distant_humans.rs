@@ -27,6 +27,8 @@ pub(crate) struct Distant {
     age: f32,
     dt: f32,
     fresh: bool,
+    /// Batches set so far: an online host sends a follower each new one.
+    generation: u64,
 }
 
 impl Distant {
@@ -72,7 +74,32 @@ impl Distant {
         self.age = 0.;
     }
 
+    pub fn generation(&self) -> u64 { self.generation }
+
+    /// The batch as an online follower gets it.
+    pub fn mirror_out(&self) -> crate::online::WDistant {
+        use crate::online::{angle, mm};
+        crate::online::WDistant {
+            seconds: self.duration,
+            residents: self.residents.iter().map(|r| crate::online::WResident {
+                pos: mm(r.pos), next: mm(r.next), yaw: angle(r.yaw), next_yaw: angle(r.next_yaw), look: r.look as u16,
+                flags: r.active as u8 | (r.fitted as u8) << 1,
+            }).collect(),
+        }
+    }
+
+    /// An online follower: the host's newest batch.
+    pub fn mirror_in(&mut self, d: &crate::online::WDistant) {
+        use crate::online::{unangle, unmm};
+        let residents = d.residents.iter().map(|r| Sample {
+            pos: unmm(r.pos), next: unmm(r.next), yaw: unangle(r.yaw), next_yaw: unangle(r.next_yaw), look: r.look as usize,
+            active: r.flags & 1 != 0, fitted: r.flags & 2 != 0,
+        }).collect();
+        self.replace(residents, d.seconds);
+    }
+
     pub fn replace(&mut self, residents: Vec<Sample>, duration: f32) {
+        self.generation += 1;
         let fraction = self.fraction(1.);
         self.phases.resize_with(residents.len(), Default::default);
         for (i, phase) in self.phases.iter_mut().enumerate() {
