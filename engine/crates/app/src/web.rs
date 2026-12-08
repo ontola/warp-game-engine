@@ -1021,6 +1021,21 @@ fn room_forward() -> bool {
     })
 }
 
+/// The room in Firefox (and Zen) makes its pipelines only when it first
+/// draws with them (wgpu::webgpu::set_lazy): it compiles one at a time on
+/// the thread that paints, and the room's light tier uses a handful of the
+/// ~50 a renderer can draw with (Joep's M1 in Zen: 56 s of 67 compiling,
+/// every visit, 8 December 2026). A pipeline first used later (an item's
+/// effect) compiles then, once. `?lazy=off|on`.
+fn room_lazy() -> bool {
+    if IN_GAME.with(std::cell::Cell::get) { return false; }
+    match query_param("lazy").as_deref() {
+        Some("off") => false,
+        Some("on") => true,
+        _ => firefox(),
+    }
+}
+
 fn firefox() -> bool {
     web_sys::window().and_then(|w| w.navigator().user_agent().ok()).is_some_and(|ua| ua.contains("Firefox/"))
 }
@@ -1542,10 +1557,13 @@ impl Shell {
                 wgpu::webgpu::set_prewarm(true); render::frame::set_pipelines_only(true);
                 render::frame::set_force_compact_shade(room_compact());
                 render::frame::set_force_forward(room_forward());
+        wgpu::webgpu::set_lazy(room_lazy());
                 let scope = live.gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
                 let mut stand_in = None;
                 let mut frame = Frame { gpu: &live.gpu, size, dt, alpha, split, scene_fps: 0.0, scene_worst_ms: 0.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut stand_in };
                 let built = self.game.draw(&mut frame).map(|_| ());
+                // Lazy only for the room's own renderer, made in that draw.
+                wgpu::webgpu::set_lazy(false);
                 // And what its renderer otherwise makes in a later frame
                 // (shade without local lights, glass with motion): Sideways
                 // from a link compiled shade, shade terrain and transparent
@@ -1621,6 +1639,7 @@ impl Shell {
         }
         render::frame::set_force_compact_shade(room_compact());
         render::frame::set_force_forward(room_forward());
+        wgpu::webgpu::set_lazy(room_lazy());
         let fresh = live.renderer.is_none();
         let made = wgpu::webgpu::created();
         let memo_at = wgpu::webgpu::memo_hits();
@@ -1631,6 +1650,8 @@ impl Shell {
         let t_draw = Instant::now();
         let mut frame = Frame { gpu: &live.gpu, size, dt, alpha, split, scene_fps: if dt > 0.0 { 1.0 / dt } else { 0.0 }, scene_worst_ms: dt * 1000.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut live.renderer };
         let drawn = self.game.draw(&mut frame);
+        // Lazy only for the room's own renderer, made in that draw.
+        wgpu::webgpu::set_lazy(false);
         // Only the room's own renderer: a game's made ahead between frames
         // (warp::web::load_graphics) gets the full shade.
         render::frame::set_force_compact_shade(false);

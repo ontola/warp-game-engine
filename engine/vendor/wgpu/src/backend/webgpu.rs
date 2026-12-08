@@ -374,6 +374,97 @@ fn count(at: f64, what: &core::sync::atomic::AtomicU32) {
 // `Sync` for a type is harmless. However, nightly Rust supports compiling wasm with experimental
 // threading support via `--target-features`. If `wgpu` is being compiled with those features, we do
 // not implement `Send` and `Sync` on the webgpu handle types.
+
+static LAZY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// Warp: pipelines made from now on are only made (compiled) when first
+/// used: set in a pass, or asked for a bind group layout. For a renderer
+/// that makes every pipeline it might draw with in a browser that compiles
+/// them one at a time (Firefox, Zen: the room's light tier uses a handful
+/// of ~50, and compiling all took 56 s on an M1, 8 December 2026). Under
+/// [`set_prewarm`] the first use asks the async compile and gets the
+/// stand-in, so a prewarm frame compiles only what it draws with.
+/// [`finish_lazy`] makes the rest in the background later.
+pub fn set_lazy(on: bool) { LAZY.store(on, core::sync::atomic::Ordering::Relaxed); }
+
+/// A pipeline made when first used (see [`set_lazy`]).
+pub(crate) struct LazyPipeline {
+    made: core::cell::OnceCell<JsValue>,
+    device: webgpu_sys::GpuDevice,
+    kind: &'static str,
+    desc: JsValue,
+    label: Option<String>,
+}
+
+impl core::fmt::Debug for LazyPipeline {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { write!(f, "LazyPipeline({:?}, made: {})", self.label, self.made.get().is_some()) }
+}
+
+std::thread_local! {
+    /// Lazy pipelines not made yet, for [`finish_lazy`].
+    static LAZY_PENDING: core::cell::RefCell<alloc::vec::Vec<alloc::rc::Weak<LazyPipeline>>> = const { core::cell::RefCell::new(alloc::vec::Vec::new()) };
+}
+
+impl LazyPipeline {
+    fn new(device: &webgpu_sys::GpuDevice, kind: &'static str, desc: JsValue, label: Option<&str>) -> alloc::rc::Rc<Self> {
+        let me = alloc::rc::Rc::new(Self { made: core::cell::OnceCell::new(), device: device.clone(), kind, desc, label: label.map(alloc::string::ToString::to_string) });
+        if LAZY.load(core::sync::atomic::Ordering::Relaxed) { LAZY_PENDING.with(|l| l.borrow_mut().push(alloc::rc::Rc::downgrade(&me))); }
+        else { let _ = me.get(); }
+        me
+    }
+    fn get(&self) -> &JsValue { self.made.get_or_init(|| make_pipeline(&self.device, self.kind, &self.desc, self.label.as_deref())) }
+    pub(crate) fn render(&self) -> webgpu_sys::GpuRenderPipeline { self.get().clone().unchecked_into() }
+    pub(crate) fn compute(&self) -> webgpu_sys::GpuComputePipeline { self.get().clone().unchecked_into() }
+}
+
+/// Warp: make the lazy pipelines no frame used yet (see [`set_lazy`]) in
+/// the background, one at a time with [`set_prewarm_serial`], each kept
+/// for its first use. Returns how many were asked.
+pub fn finish_lazy() -> u32 {
+    let pending: alloc::vec::Vec<_> = LAZY_PENDING.with(|l| core::mem::take(&mut *l.borrow_mut()));
+    let mut asked = 0;
+    for weak in pending {
+        let Some(lazy) = weak.upgrade() else { continue };
+        if lazy.made.get().is_some() { continue; }
+        asked += 1;
+        let promise = memo_async(&lazy.device, lazy.kind, &lazy.desc, create_async(&lazy.device, lazy.kind, &lazy.desc));
+        let weak = alloc::rc::Rc::downgrade(&lazy);
+        let keep = Closure::once(move |p: JsValue| -> JsValue {
+            if let Some(lazy) = weak.upgrade() { if p.is_object() { let _ = lazy.made.set(p.clone()); } }
+            p
+        }).into_js_value();
+        if let Some(then) = js_sys::Reflect::get(&promise, &JsValue::from_str("then")).ok().and_then(|f| f.dyn_into::<js_sys::Function>().ok()) {
+            let _ = then.call1(&promise, &keep);
+        }
+    }
+    asked
+}
+
+/// Warp: a render or compute pipeline for `desc`, as the browser makes it:
+/// one made before (memo), or under prewarm the async compile and a
+/// stand-in, or a plain create.
+fn make_pipeline(device: &webgpu_sys::GpuDevice, kind: &str, desc: &JsValue, label: Option<&str>) -> JsValue {
+    let known = if prewarm_on() { memo_get(device, kind, desc) } else { None };
+    if prewarm_on() && known.is_none() {
+        made_label(kind, label);
+        prewarm_push(memo_async(device, kind, desc, create_async(device, kind, desc)), label);
+        // The stand-in: an entry point that does not exist (no compile).
+        let stage = js_sys::Reflect::get(desc, &JsValue::from_str(if kind == "render" { "vertex" } else { "compute" })).unwrap_or(JsValue::UNDEFINED);
+        let _ = js_sys::Reflect::set(&stage, &JsValue::from_str("entryPoint"), &JsValue::from_str("warp_prewarm_stand_in"));
+    }
+    let at = now_ms();
+    let made: JsValue = if let Some(p) = known { p } else if kind == "render" {
+        let desc: &webgpu_sys::GpuRenderPipelineDescriptor = desc.unchecked_ref();
+        if prewarm_on() { device.create_render_pipeline(desc).unwrap().into() }
+        else { memo(device, "render", desc, || { made_label("render", label); device.create_render_pipeline(desc).unwrap() }).into() }
+    } else {
+        let desc: &webgpu_sys::GpuComputePipelineDescriptor = desc.unchecked_ref();
+        if prewarm_on() { device.create_compute_pipeline(desc).into() }
+        else { memo(device, "compute", desc, || { made_label("compute", label); device.create_compute_pipeline(desc) }).into() }
+    };
+    count(at, if kind == "render" { &CREATED_RENDER } else { &CREATED_COMPUTE });
+    made
+}
+
 macro_rules! impl_send_sync {
     ($name:ty) => {
         #[cfg(send_sync)]
@@ -1794,14 +1885,14 @@ pub struct WebPipelineLayout {
 
 #[derive(Debug, Clone)]
 pub struct WebRenderPipeline {
-    pub(crate) inner: webgpu_sys::GpuRenderPipeline,
+    pub(crate) inner: alloc::rc::Rc<LazyPipeline>,
     /// Unique identifier for this RenderPipeline.
     ident: crate::cmp::Identifier,
 }
 
 #[derive(Debug, Clone)]
 pub struct WebComputePipeline {
-    pub(crate) inner: webgpu_sys::GpuComputePipeline,
+    pub(crate) inner: alloc::rc::Rc<LazyPipeline>,
     /// Unique identifier for this ComputePipeline.
     ident: crate::cmp::Identifier,
 }
@@ -2762,22 +2853,11 @@ impl dispatch::DeviceInterface for WebDevice {
         let mapped_primitive = map_primitive_state(&desc.primitive);
         mapped_desc.set_primitive(&mapped_primitive);
 
-        // One made before (compiled): that one, not a stand-in. A stand-in
-        // kept by a cache that outlives the prewarm would be drawn with.
-        let known = if prewarm_on() { memo_get(&self.inner, "render", &mapped_desc) } else { None };
-        if prewarm_on() && known.is_none() {
-            made_label("render", desc.label);
-            prewarm_push(memo_async(&self.inner, "render", &mapped_desc, create_async(&self.inner, "render", &mapped_desc)), desc.label);
-            mapped_vertex_state.set_entry_point("warp_prewarm_stand_in");
-        }
-        let at = now_ms();
-        let render_pipeline = if let Some(p) = known { p.unchecked_into() } else if prewarm_on() { self.inner.create_render_pipeline(&mapped_desc).unwrap() } else {
-            memo(&self.inner, "render", &mapped_desc, || { made_label("render", desc.label); self.inner.create_render_pipeline(&mapped_desc).unwrap() })
-        };
-        count(at, &CREATED_RENDER);
-
+        // Made now, or at first use with set_lazy (make_pipeline: one made
+        // before, or under prewarm the async compile and a stand-in).
+        let _ = &mapped_vertex_state;
         WebRenderPipeline {
-            inner: render_pipeline,
+            inner: LazyPipeline::new(&self.inner, "render", mapped_desc.into(), desc.label),
             ident: crate::cmp::Identifier::create(),
         }
         .into()
@@ -2815,22 +2895,9 @@ impl dispatch::DeviceInterface for WebDevice {
             mapped_desc.set_label(label);
         }
 
-        // One made before (compiled): that one, not a stand-in. A stand-in
-        // kept by a cache that outlives the prewarm would be drawn with.
-        let known = if prewarm_on() { memo_get(&self.inner, "compute", &mapped_desc) } else { None };
-        if prewarm_on() && known.is_none() {
-            made_label("compute", desc.label);
-            prewarm_push(memo_async(&self.inner, "compute", &mapped_desc, create_async(&self.inner, "compute", &mapped_desc)), desc.label);
-            mapped_compute_stage.set_entry_point("warp_prewarm_stand_in");
-        }
-        let at = now_ms();
-        let compute_pipeline = if let Some(p) = known { p.unchecked_into() } else if prewarm_on() { self.inner.create_compute_pipeline(&mapped_desc) } else {
-            memo(&self.inner, "compute", &mapped_desc, || { made_label("compute", desc.label); self.inner.create_compute_pipeline(&mapped_desc) })
-        };
-        count(at, &CREATED_COMPUTE);
-
+        let _ = &mapped_compute_stage;
         WebComputePipeline {
-            inner: compute_pipeline,
+            inner: LazyPipeline::new(&self.inner, "compute", mapped_desc.into(), desc.label),
             ident: crate::cmp::Identifier::create(),
         }
         .into()
@@ -3495,7 +3562,7 @@ impl Drop for WebPipelineLayout {
 
 impl dispatch::RenderPipelineInterface for WebRenderPipeline {
     fn get_bind_group_layout(&self, index: u32) -> dispatch::DispatchBindGroupLayout {
-        let bind_group_layout = self.inner.get_bind_group_layout(index);
+        let bind_group_layout = self.inner.render().get_bind_group_layout(index);
 
         WebBindGroupLayout {
             inner: bind_group_layout,
@@ -3512,7 +3579,7 @@ impl Drop for WebRenderPipeline {
 
 impl dispatch::ComputePipelineInterface for WebComputePipeline {
     fn get_bind_group_layout(&self, index: u32) -> dispatch::DispatchBindGroupLayout {
-        let bind_group_layout = self.inner.get_bind_group_layout(index);
+        let bind_group_layout = self.inner.compute().get_bind_group_layout(index);
 
         WebBindGroupLayout {
             inner: bind_group_layout,
@@ -3884,7 +3951,7 @@ impl Drop for WebPipelineCache {
 
 impl dispatch::ComputePassInterface for WebComputePassEncoder {
     fn set_pipeline(&mut self, pipeline: &dispatch::DispatchComputePipeline) {
-        let pipeline = &pipeline.as_webgpu().inner;
+        let pipeline = &pipeline.as_webgpu().inner.compute();
         self.inner.set_pipeline(pipeline);
     }
 
@@ -3979,7 +4046,7 @@ impl Drop for WebComputePassEncoder {
 
 impl dispatch::RenderPassInterface for WebRenderPassEncoder {
     fn set_pipeline(&mut self, pipeline: &dispatch::DispatchRenderPipeline) {
-        let pipeline = &pipeline.as_webgpu().inner;
+        let pipeline = &pipeline.as_webgpu().inner.render();
 
         self.inner.set_pipeline(pipeline);
     }
@@ -4271,7 +4338,7 @@ impl Drop for WebCommandBuffer {
 
 impl dispatch::RenderBundleEncoderInterface for WebRenderBundleEncoder {
     fn set_pipeline(&mut self, pipeline: &dispatch::DispatchRenderPipeline) {
-        let pipeline = &pipeline.as_webgpu().inner;
+        let pipeline = &pipeline.as_webgpu().inner.render();
         self.inner.set_pipeline(pipeline);
     }
 
