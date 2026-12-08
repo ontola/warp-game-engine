@@ -1059,9 +1059,9 @@ fn lighting(w: &World, ambient: Vec3) -> Lighting {
     // The moon: rotation_degrees (-62, 28, 0), shining down its -z.
     let basis = Mat3::from_euler(glam::EulerRot::YXZ, 28f32.to_radians(), -62f32.to_radians(), 0.0);
     let sun_dir = basis * Vec3::Z;
-    // A phone (no GI, bloom or lamp shadows there) looked too dark (Joep,
-    // Tab S9+): one stop brighter.
-    let ev = (1.0 / (1.2 * 1.5f32)).log2() + 0.43 - if crate::live::phone() { 1.0 } else { 0.0 };
+    // The lite scene (no bloom or lamp shadows) looked too dark on a phone
+    // (Joep, Tab S9+): one stop brighter.
+    let ev = (1.0 / (1.2 * 1.5f32)).log2() + 0.43 - if crate::live::lite() { 1.0 } else { 0.0 };
     // The global fog (density 0.004) and the biome's ground mist (a fog
     // volume of density `mist`, thick at the ankles, gone by the waist, in
     // patches) as one even medium: about the mist's optical depth along a

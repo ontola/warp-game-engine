@@ -45,21 +45,6 @@ pub fn lite() -> bool {
     }
 }
 
-/// The host's phone preset (no GI, bloom or contact occlusion).
-pub fn phone() -> bool {
-    if std::env::var_os("SPELLSTORM_LITE").is_some() {
-        return lite();
-    }
-    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
-    {
-        app::web::mobile()
-    }
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-    {
-        false
-    }
-}
-
 /// The game mask: a monster being made is cut off above its edge.
 pub fn install_mask() {
     render::set_game_mask(&format!("{MAKING}\n{}", include_str!("making_mask.wgsl")));

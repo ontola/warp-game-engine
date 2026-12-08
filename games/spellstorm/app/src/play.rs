@@ -53,6 +53,8 @@ pub struct Spellstorm {
     loading: Loading,
     /// The keyboard player's mouse (mouse.rs).
     pub mouse: crate::mouse::Mouse,
+    /// How often the shell found the content too heavy ([`Spellstorm::light`]).
+    heavy: u8,
 }
 
 /// The shell's buttons as pad.gd's.
@@ -154,7 +156,7 @@ impl Spellstorm {
         // Straight into the first level, no title screen (Joep); Start
         // opens the menu.
         let _ = humans;
-        Spellstorm { world, view: View::new(kits), hud, menu, humans, drive: (0..humans).collect(), party, party_seats: vec![], quit: false, built: false, prebuilt: false, renderer_ahead: None, ready_after_build: false, interp: Default::default(), tuning, shader, live: None, scan_t: 0, online: None, sound: None, loading: Loading::Idle, mouse: Default::default() }
+        Spellstorm { world, view: View::new(kits), hud, menu, humans, drive: (0..humans).collect(), party, party_seats: vec![], quit: false, built: false, prebuilt: false, renderer_ahead: None, ready_after_build: false, interp: Default::default(), tuning, shader, live: None, scan_t: 0, online: None, sound: None, loading: Loading::Idle, mouse: Default::default(), heavy: 0 }
     }
 
     /// The party's seats (main.gd _on_prepared): a wizard for each, couch
@@ -346,6 +348,27 @@ impl Spellstorm {
         eprintln!("{line}");
     }
 
+    /// The level's lighting as drawn. The lite scene (live::lite: a phone,
+    /// or a browser on an Apple or integrated GPU) leaves out what the
+    /// host's phone preset leaves out, at any resolution: contact and
+    /// reflection occlusion, traced reflections, bloom and lens flare (an
+    /// M1 Pro in Zen still took 28 ms at 964 lines without it). Each time
+    /// the shell finds the content too heavy, one more thing goes: the
+    /// lamps' haze, then GI.
+    fn light(&self) -> render::Lighting {
+        let mut l = self.view.light.clone();
+        if crate::live::lite() {
+            l.contact_occlusion = 0.0;
+            l.reflection_occlusion = 0.0;
+            l.traced_reflections = 0.0;
+            l.bloom_boost = 0.0;
+            l.lens_flare = 0.0;
+        }
+        if self.heavy >= 1 { l.volumetric = None; }
+        if self.heavy >= 2 { l.gi = 0.0; }
+        l
+    }
+
     /// One tick with these players' controls.
     pub fn step(&mut self, controls: &[Controls]) {
         if self.online.is_some() { return self.step_online(controls); }
@@ -465,7 +488,7 @@ impl app::Game for Spellstorm {
             let mut hud = HudDrawList::new(frame.size);
             self.hud.draw(&mut hud, &self.world, &self.view.camera, frame.size);
             self.menu.draw(&mut hud, &self.world, frame.size);
-            return Ok(Draw { cameras: vec![self.view.camera], light: self.view.light.clone(), hud });
+            return Ok(Draw { cameras: vec![self.view.camera], light: self.light(), hud });
         }
         // Built, yet no renderer: the host drew a stand-in frame and dropped
         // what it made (the page's first game prewarms that way: Spellstorm
@@ -528,7 +551,7 @@ impl app::Game for Spellstorm {
         posed?;
         self.menu.keyboard = self.mouse.used || (0..self.drive.len()).any(|i| app::seat_device(i) == Some(app::Device::Keyboard));
         self.menu.draw(&mut hud, &self.world, frame.size);
-        Ok(Draw { cameras: vec![self.view.camera], light: self.view.light.clone(), hud })
+        Ok(Draw { cameras: vec![self.view.camera], light: self.light(), hud })
     }
 
     /// Esc: the host's overlay in a party, else the menu.
@@ -594,6 +617,16 @@ impl app::Game for Spellstorm {
             return Some(60.0);
         }
         None
+    }
+
+    fn content_too_heavy(&mut self) {
+        if self.heavy >= 2 { return; }
+        self.heavy += 1;
+        let line = format!("spellstorm: content too heavy, now without {}", if self.heavy == 1 { "the lamps' haze" } else { "GI" });
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        app::web::log(&line);
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        eprintln!("{line}");
     }
 
     fn tuning(&self, t: &mut app::Tuning) {
