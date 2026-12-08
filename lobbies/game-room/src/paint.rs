@@ -573,29 +573,32 @@ pub fn visit(c: &mut Canvas, v: &VisitShow) {
     let lilac = crate::room::NIGHT_LILAC;
     if v.hover && !v.open {
         let tw = render::hud::measure("JOIN", faces().wordmark, 78.0)[0];
-        hover_pill(c, [(w - tw) / 2.0 - 26.0, 4.0, tw + 52.0, 90.0], 3.0);
+        hover_pill(c, [(w - tw) / 2.0 - 26.0, 0.0, tw + 52.0, 80.0], 3.0);
     }
-    c.text(faces().wordmark, [0.0, 80.0], "JOIN", TextAlign::Center, w, 78.0, AMBER);
+    c.text(faces().wordmark, [0.0, 68.0], "JOIN", TextAlign::Center, w, 78.0, AMBER);
     let n = crate::visit::LEN;
-    let (side, gap) = (56.0, 12.0);
+    // Big slots, the code in the plaque's (and the app's) Bungee: what you
+    // type reads from the couch and looks like the code you copy (Joep,
+    // 8 December: too small, couldn't see what was typed).
+    let (side, gap) = (80.0, 8.0);
     let x0 = (w - (n as f32 * (side + gap) - gap)) / 2.0;
-    let y = 102.0;
+    let y = 82.0;
     for i in 0..n {
         let r = [x0 + i as f32 * (side + gap), y, side, side];
         let focus = v.open && i == v.code.len();
         let ring = if focus { (4.0, lilac) } else { (2.0, Color::hex("3a3f5c")) };
-        c.style_box(r, [10.0; 4], Color::hex("1a1e36"), Some(ring));
+        c.style_box(r, [12.0; 4], Color::hex("1a1e36"), Some(ring));
         let (ch, color) = match v.code.chars().nth(i) {
             Some(ch) => (ch.to_string(), TEXT),
             None if focus && v.pick.is_some() => (v.pick.unwrap().to_string(), lilac),
             None => ("·".into(), DIM),
         };
-        c.text(faces().bold, [r[0], r[1] + side / 2.0 + 12.0], &ch, TextAlign::Center, side, 34.0, color);
+        c.text(faces().wordmark, [r[0], r[1] + side / 2.0 + 20.0], &ch, TextAlign::Center, side, 56.0, color);
     }
     // While it takes a code: how. Closed, the sign says nothing more.
     if v.open {
         let line = if v.pick.is_some() { "Type it, or stick + A · B deletes" } else { "Type the code · Enter goes · Esc cancels" };
-        text(c, line, [0.0, 202.0], 22.0, TEXT, w, TextAlign::Center);
+        text(c, line, [0.0, 204.0], 22.0, TEXT, w, TextAlign::Center);
     }
 }
 

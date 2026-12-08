@@ -529,8 +529,8 @@ impl Host {
                     label: if linked { format!("Hold Y to become {name}") } else { format!("Pick up {name}") }, enabled: true, hold: linked, ..Default::default() });
             }
         }
-        // Under the QR code and the visit sign over it: Y types a room code
-        // (Joep, 2026-12-05).
+        // Under the QR code and the visit sign over it: X types a room code
+        // (Joep, 2026-12-05; X only since 8 December, Y is the doors').
         if under_plaque(x) {
             return Some(Station { id: "visit".into(), kind: "visit".into(), label: "Enter a room code".into(), enabled: true, ..Default::default() });
         }

@@ -538,7 +538,7 @@ fn the_windows_hosts_keyboard_is_no_controller_on_the_table() {
 }
 
 #[test]
-fn under_the_qr_code_y_enters_a_room_code() {
+fn under_the_qr_code_x_enters_a_room_code_and_y_never_does() {
     let party = json!({
         "players": [{"id": "p0", "name": "Sanne", "color": "#e36c76"}],
         "seats": [{"index": 0, "occupant": {"kind": "local", "player_id": "p0"}, "controller": "pad-a"}],
@@ -554,10 +554,15 @@ fn under_the_qr_code_y_enters_a_room_code() {
         tick(&mut lobby);
     }
     lobby.update(1.0 / 60.0);
-    assert_eq!(lobby.prompt_active.get("visit"), Some(&true), "the Y prompt shows");
+    assert_eq!(lobby.prompt_active.get("visit"), Some(&true), "the X prompt shows");
+    assert_eq!(lobby.prompts["visit"].items[0].0, "X", "the prompt asks for X, never Y");
     // Hands off first: input held from before the room took it stays blocked.
     lobby.input("p0", 0, [0.0; 2]);
     lobby.input("p0", game_room_sim::world::BTN_Y, [0.0; 2]);
     tick(&mut lobby);
-    assert!(lobby.visit.open, "Y opens the code field");
+    assert!(!lobby.visit.open, "Y never opens the code field (it is the doors' pickup)");
+    lobby.input("p0", 0, [0.0; 2]);
+    lobby.input("p0", game_room_sim::world::BTN_X, [0.0; 2]);
+    tick(&mut lobby);
+    assert!(lobby.visit.open, "X opens the code field");
 }

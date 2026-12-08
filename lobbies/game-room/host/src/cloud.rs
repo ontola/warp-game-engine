@@ -12,8 +12,10 @@
 use super::page::{game_meta, queue, with, Host};
 use serde_json::{json, Value};
 
-/// Polls this often, and at once after a pickup or a change of game.
-const POLL_MS: u32 = 3000;
+/// Polls this often, and at once after a pickup or a change of game. A
+/// phone's profile shows at its door only with a poll: 3 s made a pickup
+/// feel slow (Joep, 8 December).
+const POLL_MS: u32 = 1500;
 
 #[derive(Default)]
 pub(crate) struct Cloud {
@@ -407,8 +409,16 @@ pub(crate) fn pickup(pending: String, index: usize) {
     app::web::spawn(async move {
         let Some((origin, token, seat)) = with(|h| Some((h.cloud.origin.clone(), h.cloud.token.clone()?, h.cloud.seats.get(index)?.clone()))) else { return };
         let body = json!({"pending": pending, "seat": seat}).to_string();
+        let t0 = web_time::Instant::now();
         match app::web::request("POST", &format!("{origin}/v1/lobbies/pickup"), &[("authorization", &format!("Bearer {token}"))], Some(&body)).await {
-            Ok((status, _)) if (200..300).contains(&status) => {}
+            Ok((status, _)) if (200..300).contains(&status) => {
+                // The profile comes with the next poll: that poll now, not
+                // after the one in flight (Joep, 8 December: a pickup took
+                // long). The times say where any wait still is.
+                let asked = t0.elapsed().as_millis();
+                let polled = poll().await;
+                app::web::log(&format!("cloud room: picked up in {} ms (pickup {asked} ms, then the poll){}", t0.elapsed().as_millis(), polled.err().map(|e| format!(": {e}")).unwrap_or_default()));
+            }
             Ok((status, _)) => app::web::log(&format!("cloud room: pickup refused (HTTP {status})")),
             Err(e) => app::web::log(&format!("cloud room: pickup: {e}")),
         }
