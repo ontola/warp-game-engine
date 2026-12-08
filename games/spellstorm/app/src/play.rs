@@ -433,7 +433,7 @@ impl app::Game for Spellstorm {
         // and the browser seconds more to draw it first (Firefox, 4.5 s,
         // Joep, 2 December 2026). Show the loading screen first, one frame
         // over the old scene (no posing: the world is the new level's).
-        if self.built && matches!(self.loading, Loading::Idle) && self.view.new_level(&self.world) {
+        if self.built && frame.renderer().is_some() && matches!(self.loading, Loading::Idle) && self.view.new_level(&self.world) {
             self.hud.hold();
             let line = format!("Spellstorm: loading level {}", self.world.run.biome_index + 1);
             #[cfg(target_arch = "wasm32")]
@@ -445,9 +445,16 @@ impl app::Game for Spellstorm {
             self.menu.draw(&mut hud, &self.world, frame.size);
             return Ok(Draw { cameras: vec![self.view.camera], light: self.view.light.clone(), hud });
         }
-        if !self.built || self.view.stale(&self.world) {
+        // Built, yet no renderer: the host drew a stand-in frame and dropped
+        // what it made (the page's first game prewarms that way: Spellstorm
+        // from a ?game= link stopped at "no renderer", Zen, 8 December
+        // 2026). The scene is still here: only the renderer is made again.
+        let lost = self.built && frame.renderer().is_none() && !self.view.stale(&self.world);
+        if !self.built || lost || self.view.stale(&self.world) {
             let t0 = Instant::now();
-            if !std::mem::take(&mut self.prebuilt) || self.view.stale(&self.world) {
+            if lost {
+                self.prebuilt = false;
+            } else if !std::mem::take(&mut self.prebuilt) || self.view.stale(&self.world) {
                 self.renderer_ahead = None;
                 self.view.build(&self.world)?;
             }
