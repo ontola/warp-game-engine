@@ -1760,7 +1760,11 @@ impl Shell {
             // a load), not the GPU, and a smaller picture would not help. On
             // an M1 Pro in Zen it drew every 8 ms with 3 ms of CPU, yet fell
             // from 1432 to 1054 lines chasing 120 Hz (8 December).
-            let hold = !IN_GAME.with(std::cell::Cell::get) && room_headroom() == Some(true) && quality.level() == 0;
+            // Until it has answered (its first seconds), the room also stays
+            // on top: its first frames make pipelines and settle, and it
+            // dipped to 1206 lines before climbing back.
+            let measuring = room_headroom().is_none() && !self.mobile && self.started.elapsed().as_secs_f32() < 8.0;
+            let hold = !IN_GAME.with(std::cell::Cell::get) && (room_headroom() == Some(true) || measuring) && quality.level() == 0;
             if !hold && quality.frame(f64::from(dt) * 1000.0, Instant::now()) {
                 let next = quality.render_height(base(self.cfg.max_render_height));
                 log(&format!("{}: 3D view now {} lines high (chasing {:.0} fps)", self.cfg.title, next.min(size[1]), quality.target_fps()));
