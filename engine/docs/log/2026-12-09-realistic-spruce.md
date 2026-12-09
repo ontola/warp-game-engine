@@ -146,6 +146,23 @@ trunk and cracked only at the foot; it is cracked all the way up. Twigs do
 not hang as long as on a real silver birch. The 55-year crown is wider
 than the photos. A broadleaf with a forking crown (oak, beech) still
 needs a growth rule for a leader that gives way.
+## A grown oak
+
+`Species::english_oak()` with `Look::english_oak()`, shown by
+`terrain_fly --oak-forest`.
+
+- First try (whorls of two or three limbs at 0.75 to 1.2 rad, `rise`
+  0.08): a broom, every year's limbs racing up beside the leader.
+- Whorls of none to two limbs that leave wide (`angle` [0.95, 1.4]) with
+  over half the trunk's wood (`order_wood` 0.55) give the short thick
+  trunk, a few heavy limbs and a dome as wide as the tree is tall.
+- `Species::crook`: how far a side shoot turns each year, any way. 0 for
+  the conifers, 0.15 for the birch, 0.45 for the oak.
+
+Open: bare limb ends stick out of the oak's crown, and up close its limbs
+still read straighter than an oak's. The leader never gives way, so the
+trunk runs to the top; an old oak's trunk ends in a fork. Leaves are
+plain ovals, not lobed.
 ## Wind
 
 Joep asked whether trunk and branches bend at several points and small

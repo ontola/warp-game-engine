@@ -852,13 +852,15 @@ fn forest_ages() -> [u32; 8] { if spruce_forest() { SPRUCE_AGES } else { FOREST_
 /// the spruce's own rules.
 fn pine_forest() -> Option<PathBuf> {
     let args: Vec<String> = std::env::args().collect();
-    let at = args.iter().position(|a| a == "--pine-forest" || a == "--spruce-forest" || a == "--birch-forest")?;
+    let at = args.iter().position(|a| a == "--pine-forest" || a == "--spruce-forest" || a == "--birch-forest" || a == "--oak-forest")?;
     Some(args.get(at + 1).filter(|a| !a.starts_with("--")).map(PathBuf::from)
-        .unwrap_or_else(|| if spruce_forest() || birch_forest() { PathBuf::new() } else { PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../games/pine-lab/tuning.json") }))
+        .unwrap_or_else(|| if spruce_forest() || birch_forest() || oak_forest() { PathBuf::new() } else { PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../games/pine-lab/tuning.json") }))
 }
 fn spruce_forest() -> bool { std::env::args().any(|a| a == "--spruce-forest") }
 /// --birch-forest [TUNING.json]: the same with grown silver birch.
 fn birch_forest() -> bool { std::env::args().any(|a| a == "--birch-forest") }
+/// --oak-forest [TUNING.json]: the same with grown English oak.
+fn oak_forest() -> bool { std::env::args().any(|a| a == "--oak-forest") }
 
 /// How many tree and shrub variants the forest uses (grass follows them).
 fn flora_count(lands: &render::biome::Lands) -> usize {
@@ -874,6 +876,8 @@ fn cooked_flora(lands: &render::biome::Lands) -> Result<&'static Vec<CookedPlant
                 (render::plant_growth::Species::norway_spruce(), render::plant_growth_assembly::Look::norway_spruce())
             } else if birch_forest() {
                 (render::plant_growth::Species::silver_birch(), render::plant_growth_assembly::Look::silver_birch())
+            } else if oak_forest() {
+                (render::plant_growth::Species::english_oak(), render::plant_growth_assembly::Look::english_oak())
             } else {
                 (render::plant_growth::Species::jeffrey_pine(), render::plant_growth_assembly::Look::jeffrey_pine())
             };

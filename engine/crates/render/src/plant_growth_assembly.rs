@@ -324,6 +324,10 @@ impl Look {
     pub fn silver_birch() -> Self {
         Self { wood: [0.62, 0.62, 0.58], needles: [0.16, 0.3, 0.06], brush_needles: 55, needle_length: 0.07, brush_spread: 1.6, brush_reach: 0.4, needle_width: 0.002, brush_round: 0.5, tip_spread: 1.2, twigs: 0, ball: 1.0, flat: 0.0, limb_bark: 0.03, leaf: 0.75 }
     }
+    /// The English oak: grey-brown furrowed bark, larger dark leaves.
+    pub fn english_oak() -> Self {
+        Self { wood: [0.10, 0.085, 0.07], needles: [0.10, 0.2, 0.04], brush_needles: 45, needle_length: 0.11, brush_spread: 1.6, brush_reach: 0.4, needle_width: 0.002, brush_round: 0.6, tip_spread: 1.2, twigs: 0, ball: 1.0, flat: 0.0, limb_bark: 0.05, leaf: 0.6 }
+    }
 }
 
 /// What an assembled plant came to.
@@ -832,13 +836,16 @@ mod tests {
     }
 
     #[test]
-    fn a_birch_assembles_at_every_age_with_closed_leaves() {
-        let (species, look) = (Species::silver_birch(), Look::silver_birch());
+    fn broadleaves_assemble_at_every_age_with_closed_leaves() {
+        let look = Look::silver_birch();
         let parts = Parts::for_look(&look);
-        for age in [1, 5, 14, 28, 55, 90] {
-            let plant = grow(&species, age, 1);
-            let (assembly, counts) = assemble(&plant, &parts, look, 1, limits()).unwrap_or_else(|e| panic!("age {age}: {e}"));
-            assert_eq!(assembly.instances.len(), counts.stems + counts.tufts);
+        for (species, look) in [(Species::silver_birch(), look), (Species::english_oak(), Look::english_oak())] {
+            let parts = Parts::for_look(&look);
+            for age in [1, 5, 14, 28, 55, 90, 200] {
+                let plant = grow(&species, age, 1);
+                let (assembly, counts) = assemble(&plant, &parts, look, 1, limits()).unwrap_or_else(|e| panic!("age {age}: {e}"));
+                assert_eq!(assembly.instances.len(), counts.stems + counts.tufts);
+            }
         }
         // Every edge of a leaf spray is shared by two faces.
         for part in &parts.tufts {

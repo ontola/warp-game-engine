@@ -71,6 +71,9 @@ pub struct Species {
     /// The limb sweeps down from the trunk and turns up again over its outer
     /// third, ending half as low (a spruce's hanging boughs). 0: straight.
     pub sag: f32,
+    /// How far a side shoot turns each year, any way: 0 grows straight
+    /// limbs (conifers), 0.5 the crooked limbs of an oak.
+    pub crook: f32,
 }
 
 impl Default for Species {
@@ -88,7 +91,7 @@ impl Species {
             // Limbs a third of the trunk's wood: at the old 0.62 a whorl of
             // limbs was as thick as the trunk it sat on.
             order_wood: [0.38, 0.2, 0.1, 0.05],
-            plumes: 2.0, live_crown: 0.6, lift_years: 60.0, brush_every: 0.5, sag: 0.15,
+            plumes: 2.0, live_crown: 0.6, lift_years: 60.0, brush_every: 0.5, sag: 0.15, crook: 0.0,
         }
     }
 
@@ -105,7 +108,7 @@ impl Species {
             // At 40 years: trunk 0.4 m at the base as in the photos, limbs 7 cm,
             // branches 3 cm.
             order_wood: [0.165, 0.09, 0.00525, 0.0],
-            plumes: 1.0, live_crown: 0.92, lift_years: 90.0, brush_every: 0.35, sag: 0.3,
+            plumes: 1.0, live_crown: 0.92, lift_years: 90.0, brush_every: 0.35, sag: 0.3, crook: 0.0,
         }
     }
 
@@ -118,7 +121,20 @@ impl Species {
             limb_step: 0.42, side_length: 0.7, limb_life: [40, 90], crowding: 40, angle: [0.7, 1.15], rise: 0.06, droop: 0.05,
             needle_years: 1, shade: 0.02, min_light: 0.15, tip_radius: 0.002, wood: 0.0045, limb_wood: 0.5, dead_years: 4,
             order_wood: [0.3, 0.12, 0.04, 0.0],
-            plumes: 2.0, live_crown: 0.7, lift_years: 40.0, brush_every: 0.15, sag: 0.2,
+            plumes: 2.0, live_crown: 0.7, lift_years: 40.0, brush_every: 0.15, sag: 0.2, crook: 0.15,
+        }
+    }
+
+    /// Quercus robur, the English oak grown in the open: a short thick
+    /// trunk, a few heavy crooked limbs that leave it wide and carry a
+    /// broad dome as wide as the tree is tall.
+    pub fn english_oak() -> Self {
+        Self {
+            height: 22.0, pace: 35.0, shape: 0.8, first_whorl: 4, whorl: [0, 2], laterals: 2.2, max_order: 3,
+            limb_step: 0.6, side_length: 0.8, limb_life: [120, 300], crowding: 40, angle: [0.95, 1.4], rise: 0.035, droop: 0.01,
+            needle_years: 1, shade: 0.02, min_light: 0.12, tip_radius: 0.003, wood: 0.009, limb_wood: 0.6, dead_years: 2,
+            order_wood: [0.55, 0.25, 0.08, 0.0],
+            plumes: 2.0, live_crown: 0.75, lift_years: 60.0, brush_every: 0.2, sag: 0.1, crook: 0.45,
         }
     }
 }
@@ -295,7 +311,8 @@ pub fn grow(species: &Species, age: u32, seed: u64) -> Plant {
                 (apex.axis + wander * 0.05 + Vec3::Y * 0.3).normalize()
             } else {
                 let lean = s.rise * (1.0 - maturity) + Vec3::Y.dot(apex.axis).max(0.0) * -s.droop * 2.0;
-                (apex.axis + Vec3::Y * lean + wander * 0.22).normalize()
+                let turn = Vec3::new(hash(seed, id, 91) - 0.5, hash(seed, id, 92) - 0.5, hash(seed, id, 93) - 0.5);
+                (apex.axis + Vec3::Y * lean + wander * 0.22 + turn * s.crook).normalize()
             };
             let to = apex.at + axis * length;
             let segment = segments.len() as u32;
