@@ -185,6 +185,46 @@ twigs at the limb's full turn kinked like bent wire.
 vigour and the longest limb life. They carry the crown on, so the trunk
 ends about 6.6 m up in a fork and the crown is several stems wide. One
 try. Open: the crown is lopsided on some seeds, the leaves are plain ovals.
+## What the grown trees cost
+
+Mancave (RTX 5070 Ti), `terrain_fly --seed 1 --style lowland
+--SPECIES-forest --no-hud --at -21,-116,6,0.4,0 --size 2560x1440 --fly 300
+--stationary --fly-times F --fly-stats S`: median GPU time of the last 150
+frames and camera triangles of the settled view. "Biome" is the same view
+without a forest flag (recipe trees).
+
+| Forest | GPU ms | Triangles | After this entry: GPU ms | Triangles |
+| --- | --- | --- | --- | --- |
+| biome | 9.82 | 3.2M | | |
+| spruce | 12.25 | 12.1M | 12.12 | 9.9M |
+| pine | 13.48 | 18.9M | 13.40 | 18.1M |
+| birch | 14.82 | 35.9M | 13.73 | 23.5M |
+| oak | 12.99 | 26.2M | 12.91 | 20.5M |
+
+Two cuts, both without a visible change in the close-up:
+
+- A leaf was a lens of 12 triangles. It is now a flat tetrahedron with a
+  fold along the midrib: 4 triangles. Birch 35.9M to 28.2M, oak 26.2M to
+  22.2M.
+- A stem under 8 mm is a three-sided piece of 8 triangles instead of a
+  six-sided one of 24 (`Parts::stems` 8 to 11, `max_parts` 18). Birch to
+  23.5M, oak to 20.5M, spruce 12.1M to 9.9M.
+
+Full-detail triangles of one 55-year tree (ignored test
+`triangle_budget`): spruce 9.7M (5,400 sprays of 1,744), pine 3.6M, birch
+2.3M, oak 2.1M. Wood is under a tenth of each.
+
+Open:
+
+- The forest view still draws 10M to 23M triangles on 3.7M pixels, three
+  to seven times the recipe trees, for trees 30 to 100 m away. The detail
+  selection is the place to look next, not the parts.
+- A 55-year birch drops 14,293 of about 24,000 leaf sprays and the oak
+  16,774 to stay inside 24,576 placements.
+- `--profile low` draws brown ground and trees cut off at the horizon,
+  also in the biome view. With `KERN_SIMPLE_LIGHTING=0` the same run is
+  right, so the simple lighting path does it. Not checked on main. Low
+  profile GPU times were 5.1 to 6.3 ms for all five views.
 ## Wind
 
 Joep asked whether trunk and branches bend at several points and small

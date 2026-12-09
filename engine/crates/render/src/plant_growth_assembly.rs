@@ -18,8 +18,10 @@ use std::f32::consts::TAU;
 pub struct Parts {
     /// Stems that narrow to 1.0, 0.94, 0.86 and 0.72 of their base radius,
     /// six-sided then ten-sided: a run picks the taper nearest its own,
-    /// so consecutive runs meet at nearly the same ring.
-    pub stems: [PartGeometry; 8],
+    /// so consecutive runs meet at nearly the same ring. Then the same four
+    /// three-sided, for twigs: 8 triangles a piece instead of 24, and most
+    /// pieces of a broadleaf are twigs.
+    pub stems: [PartGeometry; 12],
     /// A unit ball for joints and branch collars.
     pub collar: PartGeometry,
     pub tufts: Vec<PartGeometry>,
@@ -50,6 +52,17 @@ fn stem(id: u64, sides: u32, taper: f32) -> PartGeometry {
         indices.extend_from_slice(&[b, b + 1, b + 2, b + 2, b + 1, b + 3]);
     }
     for (y, normal) in [(0.0f32, -1.0f32), (1.0, 1.0)] {
+        if sides == 3 {
+            // A triangle closes a three-sided stem by itself.
+            let first = vertices.len() as u32;
+            for i in 0..3 {
+                let (c, s) = ring(i);
+                let r = 1.0 + (taper - 1.0) * y;
+                vertices.push(Vertex { pos: [c * r, y, s * r], normal: [0.0, normal, 0.0], uv: [0.5 + 0.5 * c, 0.5 + 0.5 * s] });
+            }
+            indices.extend_from_slice(&if normal < 0.0 { [first, first + 1, first + 2] } else { [first, first + 2, first + 1] });
+            continue;
+        }
         let centre = vertices.len() as u32;
         vertices.push(Vertex { pos: [0.0, y, 0.0], normal: [0.0, normal, 0.0], uv: [0.5, y] });
         let first = vertices.len() as u32;
@@ -190,22 +203,22 @@ fn tuft(id: u64, variant: u64, b: &Look) -> PartGeometry {
         let bend = |n: Vec3| (n * (1.0 - round) + ball * round).normalize_or(ball);
         let b = vertices.len() as u32;
         if b_leaf > 0.0 {
-            // A broad leaf: a flat ovate blade, widest a third of the way
-            // out, closed as a thin lens (a rim of six with a centre above
-            // and below), on the last stretch of its stalk.
+            // A broad leaf: a kite-shaped blade, widest two fifths of the
+            // way out, folded a little along its midrib. Four corners, four
+            // triangles: a very flat tetrahedron, so it is closed and costs
+            // what a needle costs. (A lens with a rim of six was 12
+            // triangles a leaf and a birch forest 36M in view.)
             let reach = tip - root;
             let face = side.cross(reach).normalize_or(up);
             let half = long * b_leaf * 0.5;
-            let rim = [(0.12, 0.0), (0.4, 1.0), (0.72, 0.72), (1.0, 0.0), (0.72, -0.72), (0.4, -1.0)];
-            for (along, across) in rim {
-                vertices.push(Vertex { pos: (root + reach * along + side * half * across).to_array(), normal: bend(face).to_array(), uv: [0.5 + 0.5 * across, along] });
+            let fold = face * half * 0.08;
+            let corners = [root + reach * 0.1 - fold, root + reach * 0.42 + side * half + fold, tip - fold, root + reach * 0.42 - side * half + fold];
+            for (corner, uv) in corners.iter().zip([[0.5, 0.1], [1.0, 0.42], [0.5, 1.0], [0.0, 0.42]]) {
+                vertices.push(Vertex { pos: corner.to_array(), normal: bend(face).to_array(), uv });
             }
-            for sign in [1.0f32, -1.0] {
-                vertices.push(Vertex { pos: (root + reach * 0.5 + face * sign * half * 0.04).to_array(), normal: bend(face * sign).to_array(), uv: [0.5, 0.5] });
-            }
-            for k in 0..6u32 {
-                let (p, q) = (b + k, b + (k + 1) % 6);
-                indices.extend_from_slice(&[b + 6, p, q, b + 7, q, p]);
+            let inward = (corners[1] - corners[0]).cross(corners[2] - corners[0]).dot(corners[3] - corners[0]) > 0.0;
+            for [p, q, r] in [[0u32, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]] {
+                indices.extend_from_slice(&if inward { [b + p, b + r, b + q] } else { [b + p, b + q, b + r] });
             }
             continue;
         }
@@ -239,7 +252,7 @@ impl Parts {
         }
         let tuft_id = (h & !0xff) | (TUFT & 0xff);
         Self {
-            stems: std::array::from_fn(|k| stem(STEM + 1 + k as u64, if k < 4 { 6 } else { 10 }, TAPERS[k % 4])),
+            stems: std::array::from_fn(|k| stem(STEM + 1 + k as u64, [6, 10, 3][k / 4], TAPERS[k % 4])),
             collar: collar(STEM + 16),
             tufts: (0..3).map(|v| tuft(tuft_id + v, v, look)).collect(),
         }
@@ -253,7 +266,7 @@ const MAX_BRANCH_MEMBERS: usize = 4000;
 /// Limits for a grown plant: the recipe limits with room for an old pine's
 /// ~5k stems and ~10k needle brushes.
 pub fn limits() -> Limits {
-    Limits { max_instances: 24576, ..crate::plant_recipe::recipe_limits() }
+    Limits { max_instances: 24576, max_parts: 18, ..crate::plant_recipe::recipe_limits() }
 }
 
 /// Colours of the wood and the needles, and the needle brushes
@@ -507,6 +520,9 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
     // From 12 mm a side shoot gets a collar, from 15 mm a stem is ten-sided.
     const COLLAR_RADIUS: f32 = 0.012;
     const ROUND_RADIUS: f32 = 0.015;
+    // Under 8 mm a stem is a three-sided twig: round sides only show from
+    // within a metre or two, and twigs are most of a crown's pieces.
+    const THIN_RADIUS: f32 = 0.008;
     let wood_room = limits.max_instances * 3 / 5;
     let pieces = |runs: &[(u32, Vec3, Vec3, f32, f32, bool)]| {
         runs.len() + 2 * usize::from(runs[0].3 > COLLAR_RADIUS) + runs[1..].iter().filter(|r| r.3 > JOINT_RADIUS).count()
@@ -689,7 +705,7 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
         // Overlap the next run a little so the rings meet without a seam.
         let length = from.distance(to) + radius.min(0.05);
         let world = Mat4::from_scale_rotation_translation(Vec3::new(radius, length, radius), along(from, to), from);
-        let round = if radius > ROUND_RADIUS { 4 } else { 0 };
+        let round = if radius > ROUND_RADIUS { 4 } else if radius < THIN_RADIUS { 8 } else { 0 };
         let part = taper as u32 + round;
         let bark = wood(radius, plant.segments[segment as usize].order);
         instances.push(PartInstance { id: seed ^ (0x5354 << 40) ^ i as u64, part, branch: b, rest: affine(inverse[b as usize] * world), material: bark });
@@ -727,11 +743,11 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
         } else if radius > JOINT_RADIUS && !first {
             // A knuckle as wide as the two meeting rings hides the crack
             // where the axis bends.
-            piece(0x4b4e, 8, Vec3::splat(radius * 1.03), from);
+            piece(0x4b4e, 12, Vec3::splat(radius * 1.03), from);
         }
         if !continues(i) && end > JOINT_RADIUS {
             // A rounded end instead of a flat cap.
-            piece(0x454e, 8, Vec3::splat(radius * TAPERS[taper]), from + axis * length);
+            piece(0x454e, 12, Vec3::splat(radius * TAPERS[taper]), from + axis * length);
         }
     }
     // A branch draws its members as virtual instances with 12-bit member ids
@@ -767,7 +783,7 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
         } else { along(Vec3::ZERO, t.axis) * twist };
         let turn = if look.flat > 0.0 { (along(Vec3::ZERO, t.axis) * twist).slerp(level, look.flat.clamp(0.0, 1.0)) } else { along(Vec3::ZERO, t.axis) * twist };
         let world = Mat4::from_scale_rotation_translation(Vec3::splat(size), turn, t.at);
-        let part = 9 + (unit(seed, i as u64, 11) * parts.tufts.len() as f32) as u32 % parts.tufts.len().max(1) as u32;
+        let part = 13 + (unit(seed, i as u64, 11) * parts.tufts.len() as f32) as u32 % parts.tufts.len().max(1) as u32;
         instances.push(PartInstance { id: seed ^ (0x5446 << 40) ^ i as u64, part, branch: b, rest: affine(inverse[b as usize] * world), material: 1 });
         placed += 1;
     }
@@ -860,6 +876,30 @@ mod tests {
                 }
             }
             assert!(edges.values().all(|&n| n == 2));
+        }
+    }
+
+    /// Triangles a grown tree is made of at full detail, by kind of part:
+    /// `cargo test -p render --lib triangle_budget -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn triangle_budget() {
+        for (name, species, look) in [("spruce", Species::norway_spruce(), Look::norway_spruce()), ("pine", Species::jeffrey_pine(), Look::jeffrey_pine()), ("birch", Species::silver_birch(), Look::silver_birch()), ("oak", Species::english_oak(), Look::english_oak())] {
+            let parts = Parts::for_look(&look);
+            for age in [14, 28, 55] {
+                let plant = grow(&species, age, 1);
+                let (assembly, counts) = assemble(&plant, &parts, look, 1, limits()).unwrap();
+                // [instances, triangles] for six-sided stems, ten-sided stems, three-sided twigs, collar balls, foliage.
+                let mut kinds = [[0usize; 2]; 5];
+                for instance in &assembly.instances {
+                    let p = instance.part as usize;
+                    let (kind, triangles) = if p < 12 { (p / 4, parts.stems[p].indices.len() / 3) } else if p == 12 { (3, parts.collar.indices.len() / 3) } else { (4, parts.tufts[p - 13].indices.len() / 3) };
+                    kinds[kind][0] += 1;
+                    kinds[kind][1] += triangles;
+                }
+                let total: usize = kinds.iter().map(|k| k[1]).sum();
+                println!("{name} {age}: {total} triangles; stems6 {:?} stems10 {:?} twigs3 {:?} collars {:?} foliage {:?}; tufts dropped {}", kinds[0], kinds[1], kinds[2], kinds[3], kinds[4], counts.tufts_dropped);
+            }
         }
     }
 
