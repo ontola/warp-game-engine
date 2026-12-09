@@ -149,11 +149,16 @@ mod online_game;
 /// The start menu's items: Joep's convention for every Splitscreen Club game
 /// (the title on top, Resume, then New round; no button hints).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MenuItem { Resume, NewRound, Bots, BackToLobby, Quit }
+pub enum MenuItem { Resume, NewRound, Bots, Option(usize), BackToLobby, Quit }
 
 impl MenuItem {
-    pub fn label(self) -> &'static str { match self { MenuItem::Resume => "Resume", MenuItem::NewRound => "New round", MenuItem::Bots => "Computer players", MenuItem::BackToLobby => "Back to lobby", MenuItem::Quit => "Quit" } }
+    pub fn label(self) -> &'static str { match self { MenuItem::Resume => "Resume", MenuItem::NewRound => "New round", MenuItem::Bots => "Computer players", MenuItem::Option(_) => "Option", MenuItem::BackToLobby => "Back to lobby", MenuItem::Quit => "Quit" } }
 }
+
+/// One of a game's own start-menu options (its `options` export): a label
+/// and the values to pick from. `game.option(id)` reads the choice.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GameOption { pub id: String, pub label: String, pub values: Vec<String>, pub default: String }
 
 /// The most computer players the start menu offers.
 pub const MAX_MENU_BOTS: usize = 3;
@@ -223,6 +228,7 @@ impl LuaGame {
             title: cfg.title.clone(),
             requests: Requests::default(),
             shared_view: !cfg.split,
+            options: Vec::new(),
             phase: Phase::Sim,
         }));
         let shared = core.clone();
@@ -558,6 +564,7 @@ impl LuaGame {
     pub fn menu_items(&self) -> Vec<MenuItem> {
         let mut items = vec![MenuItem::Resume, MenuItem::NewRound];
         if self.offers_bots() { items.push(MenuItem::Bots); }
+        items.extend((0..self.game_options().len()).map(MenuItem::Option));
         // A page with a lobby (the browser host) or a Splitscreen Club host
         // goes back to it, the game paused. Alone the game quits.
         if app::host_takes_back() || self.party.is_some() { items.push(MenuItem::BackToLobby); }
@@ -579,7 +586,50 @@ impl LuaGame {
 
     /// A menu item as shown: the computer players with their number.
     pub fn menu_label(&self, item: MenuItem) -> String {
-        match item { MenuItem::Bots => format!("Computer players: {}", self.bot_count()), i => i.label().into() }
+        match item {
+            MenuItem::Bots => format!("Computer players: {}", self.bot_count()),
+            MenuItem::Option(k) => self.game_options().get(k).map(|o| format!("{}: {}", o.label, self.option_value(o))).unwrap_or_default(),
+            i => i.label().into(),
+        }
+    }
+
+    /// The game's own options for the start menu: the entry module's
+    /// `options` export, a list of `{ id, label, values, default }`. At
+    /// most eight, each with two to twelve values.
+    pub fn game_options(&self) -> Vec<GameOption> {
+        self.host.modules().iter().filter_map(|m| m.exports.as_ref())
+            .filter_map(|e| e.raw_get::<Option<Table>>("options").ok().flatten())
+            .next()
+            .map(|t| t.sequence_values::<Table>().filter_map(|r| r.ok()).filter_map(|r| {
+                let values: Vec<String> = r.raw_get::<Table>("values").ok()?.sequence_values::<Value>().filter_map(|v| v.ok()).filter_map(|v| v.to_string().ok()).take(12).collect();
+                if values.len() < 2 { return None; }
+                let id = r.raw_get::<String>("id").ok()?;
+                let default = r.raw_get::<Value>("default").ok().filter(|v| !v.is_nil()).and_then(|v| v.to_string().ok()).filter(|d| values.contains(d)).unwrap_or_else(|| values[0].clone());
+                Some(GameOption { label: r.raw_get::<String>("label").unwrap_or_else(|_| id.clone()), id, values, default })
+            }).take(8).collect())
+            .unwrap_or_default()
+    }
+
+    /// What is chosen for an option now: the people's pick, else its default.
+    pub fn option_value(&self, o: &GameOption) -> String {
+        self.core().options.iter().find(|(k, v)| *k == o.id && o.values.contains(v)).map(|(_, v)| v.clone()).unwrap_or_else(|| o.default.clone())
+    }
+
+    /// Pick the next (`step` 1) or previous (-1) value of option `k`. The
+    /// game reads it with `game.option(id)` when it suits it (its next
+    /// round, say); nothing restarts.
+    pub fn step_option(&mut self, k: usize, step: i32) {
+        let Some(o) = self.game_options().into_iter().nth(k) else { return };
+        let at = o.values.iter().position(|v| *v == self.option_value(&o)).unwrap_or(0) as i32;
+        let value = o.values[(at + step).rem_euclid(o.values.len() as i32) as usize].clone();
+        self.set_option(&o.id, value);
+    }
+
+    fn set_option(&mut self, id: &str, value: String) {
+        self.say(format!("{} menu: {id} = {value}", app::manners::stamp()));
+        let mut c = self.core();
+        c.options.retain(|(k, _)| k != id);
+        c.options.push((id.to_string(), value));
     }
 
     /// Play with `n` computer players (0 to 3) from a new round on, the
@@ -601,11 +651,17 @@ impl LuaGame {
     fn menu_layout(&self, size: [u32; 2]) -> (f32, f32) {
         let s = (size[1] as f32 / 720.0).max(0.5) * crate::ui_scale();
         let n = self.menu_items().len() as f32;
+        let pitch = Self::menu_pitch(n as usize).0;
         let under = self.host.has("menu") || !self.controls().is_empty();
         let centre = if under { size[1] as f32 * 0.26 } else { size[1] as f32 * 0.5 };
-        let top = centre - (64.0 + 56.0 * n) * s * 0.5;
-        (top, top + (96.0 + 56.0 * n) * s)
+        // A long menu (a game with its own options) starts at the top edge.
+        let top = (centre - (64.0 + pitch * n) * s * 0.5).max(20.0 * s);
+        (top, top + (96.0 + pitch * n) * s)
     }
+
+    /// Row height and font size of the menu's items at 720p: smaller when a
+    /// game's own options make the list long.
+    fn menu_pitch(items: usize) -> (f32, f32) { if items > 6 { (42.0, 24.0) } else { (56.0, 30.0) } }
 
     /// The game's controls for the start menu: its `controls` export, a
     /// list of `{ button, what it does }` ("move", "A", "RT"...). The engine
@@ -625,10 +681,11 @@ impl LuaGame {
 
     fn choose(&mut self, item: MenuItem) {
         if item == MenuItem::Bots { return self.set_bots((self.bot_count() + 1) % (MAX_MENU_BOTS + 1)); }
+        if let MenuItem::Option(k) = item { return self.step_option(k, 1); }
         self.close_menu();
         match item {
             MenuItem::Resume => {}
-            MenuItem::Bots => {}
+            MenuItem::Bots | MenuItem::Option(_) => {}
             MenuItem::NewRound => {
                 if self.fresh { self.seed = fresh_seed(self.seed); }
                 self.restart()
@@ -670,6 +727,8 @@ impl LuaGame {
         if item == MenuItem::Bots && (left || right) {
             let n = self.bot_count().min(MAX_MENU_BOTS);
             self.set_bots(if right { (n + 1).min(MAX_MENU_BOTS) } else { n.saturating_sub(1) });
+        } else if let (MenuItem::Option(k), true) = (item, left || right) {
+            self.step_option(k, if right { 1 } else { -1 });
         } else if pressed(Buttons::SOUTH) { self.choose(item); }
         else if pressed(Buttons::EAST) || pressed(Buttons::START) { self.close_menu(); }
         true
@@ -685,6 +744,14 @@ impl LuaGame {
                 if !self.offers_bots() { return Err("menu: this game plays no computer players".into()); }
                 self.set_bots(n);
                 Ok(self.menu_label(MenuItem::Bots))
+            }
+            w if self.game_options().iter().any(|o| w.to_lowercase().starts_with(&format!("{} ", o.id.to_lowercase()))) => {
+                // `menu difficulty hard`: set one of the game's options.
+                let o = self.game_options().into_iter().find(|o| w.to_lowercase().starts_with(&format!("{} ", o.id.to_lowercase()))).expect("checked above");
+                let value = w[o.id.len()..].trim();
+                let value = o.values.iter().find(|v| v.eq_ignore_ascii_case(value)).ok_or_else(|| format!("menu {}: one of {}", o.id, o.values.join(", ")))?.clone();
+                self.set_option(&o.id, value.clone());
+                Ok(format!("{}: {value}", o.label))
             }
             w => {
                 let item = self.menu_items().into_iter().find(|i| i.label().eq_ignore_ascii_case(w)).ok_or_else(|| format!("menu {w}: one of open, close, {}", self.menu_items().iter().map(|i| i.label().to_lowercase()).collect::<Vec<_>>().join(", ")))?;
@@ -1096,11 +1163,12 @@ impl LuaGame {
             let top = self.menu_layout(size).0;
             list.text.push(TextRun { id: 20_000, text: self.cfg.title.clone(), position: [0.0, top], bounds: full, font_size: 56.0 * s, color: [255, 255, 255, 255],
                 font: FontFace::Title, align: render::hud::TextAlign::Center, width: w });
+            let (pitch, font) = Self::menu_pitch(items.len());
             for (i, item) in items.iter().enumerate() {
-                let y = top + (96.0 + 56.0 * i as f32) * s;
+                let y = top + (96.0 + pitch * i as f32) * s;
                 let on = i == sel;
-                if on { list.rect([w * 0.5 - 170.0 * s, y - 8.0 * s, 340.0 * s, 48.0 * s], [1.0, 1.0, 1.0, 0.16], full); }
-                list.text.push(TextRun { id: 20_001 + i as u64, text: self.menu_label(*item), position: [0.0, y], bounds: full, font_size: 30.0 * s,
+                if on { list.rect([w * 0.5 - 210.0 * s, y - (pitch - font * 1.25) * 0.5 * s, 420.0 * s, pitch * s], [1.0, 1.0, 1.0, 0.16], full); }
+                list.text.push(TextRun { id: 20_001 + i as u64, text: self.menu_label(*item), position: [0.0, y], bounds: full, font_size: font * s,
                     color: if on { [255, 214, 90, 255] } else { [230, 230, 240, 255] }, font: FontFace::Body, align: render::hud::TextAlign::Center, width: w });
             }
         }

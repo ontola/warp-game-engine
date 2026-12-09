@@ -298,6 +298,9 @@ pub struct Core {
     /// One shared view (game.toml `split = false`): every camera call is the viewer's.
     pub shared_view: bool,
     pub phase: Phase,
+    /// The game's start-menu options as chosen: (id, value). They outlive a
+    /// restart, like the computer players.
+    pub options: Vec<(String, String)>,
 }
 
 impl Core {
@@ -1329,9 +1332,20 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             let i = player_arg(&c, &p)?;
             Ok(player_device(&c, i).and_then(|d| app::key_label(d, &button)).map(String::from))
         })),
-        ("box", f!(core, move |_, (x, y, w, h, col): (f32, f32, f32, f32, Option<Value>)| {
+        // A box, with rounded corners when `radius` (pixels) is given.
+        ("box", f!(core, move |_, (x, y, w, h, col, radius): (f32, f32, f32, f32, Option<Value>, Option<f32>)| {
             let col = match col { Some(v) => color(&v, "hud.box colour")?, None => [0.0, 0.0, 0.0, 0.5] };
-            lock(&core).hud.push(HudItem::Box { rect: [x, y, w, h], color: col });
+            let mut c = lock(&core);
+            match radius {
+                Some(r) if r > 0.5 && w > 0.0 && h > 0.0 => rounded(&mut c.hud, [x, y, w, h], r, col),
+                _ => c.hud.push(HudItem::Box { rect: [x, y, w, h], color: col }),
+            }
+            Ok(())
+        })),
+        // A filled disc around (x, y).
+        ("circle", f!(core, move |_, (x, y, radius, col): (f32, f32, f32, Option<Value>)| {
+            let col = match col { Some(v) => color(&v, "hud.circle colour")?, None => [0.0, 0.0, 0.0, 0.5] };
+            if radius > 0.0 { lock(&core).hud.push(HudItem::Circle { center: [x, y], radius, color: col }); }
             Ok(())
         })),
         ("face", f!(core, move |_, (id, x, y, size): (u32, f32, f32, f32)| {
@@ -1754,6 +1768,9 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         ("players", f!(core, move |_, ()| Ok(lock(&core).roster.len()))),
         ("title", f!(core, move |_, ()| Ok(lock(&core).title.clone()))),
         ("phone", lua.create_function(|_, ()| Ok(crate::phone()))?),
+        // What the people chose for one of the game's `options` in the
+        // start menu; nil until someone changes it (the game's default).
+        ("option", f!(core, move |_, id: String| Ok(lock(&core).options.iter().find(|(k, _)| *k == id).map(|(_, v)| v.clone())))),
         ("finish", f!(core, move |_, ()| { let mut c = lock(&core); sim(&c, "game.finish")?; c.requests.finish = true; Ok(()) })),
         ("log", f!(core, move |_, text: Value| {
             let text = match &text { Value::String(s) => s.to_string_lossy(), other => other.to_string()? };

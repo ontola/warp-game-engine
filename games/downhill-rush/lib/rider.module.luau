@@ -374,6 +374,7 @@ local function new(index: number)
 	-- Body over bike. The bike follows every bump and slope; the rider's
 	-- mass doesn't. Knees and elbows make up the difference.
 	local function ride_body(b: any, y: number, dt: number, sx: vector, sy: vector, sz: vector)
+		dt = max(dt, 1 / 240)
 		local vy = if last_y == huge then 0.0 else (y - last_y) / dt
 		local ay = if last_y == huge then 0.0 else clamp((vy - last_vy) / dt, -60.0, 60.0)
 		local along = clamp((b.v - last_v) / dt, -30.0, 30.0)
