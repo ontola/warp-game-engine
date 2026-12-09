@@ -314,6 +314,10 @@ pub struct Look {
     /// 0: needles. Above: each is a broad leaf, a flat ovate blade this wide
     /// as a share of its length (needle_length).
     pub leaf: f32,
+    /// Share of the placement limit the wood may take before the finest
+    /// twigs are left out (their sprays stay, on their own stalks). Twig
+    /// pieces cannot thin with distance, sprays can.
+    pub wood_share: f32,
 }
 
 impl Default for Look {
@@ -322,7 +326,7 @@ impl Default for Look {
 
 impl Look {
     pub fn jeffrey_pine() -> Self {
-        Self { wood: [0.11, 0.065, 0.045], needles: [0.11, 0.21, 0.09], brush_needles: 90, needle_length: 0.2, brush_spread: 1.7, brush_reach: 0.3, needle_width: 0.0025, brush_round: 0.7, tip_spread: 0.5, twigs: 0, ball: 1.4, flat: 0.0, limb_bark: 1.0, leaf: 0.0 }
+        Self { wood: [0.11, 0.065, 0.045], needles: [0.11, 0.21, 0.09], brush_needles: 90, needle_length: 0.2, brush_spread: 1.7, brush_reach: 0.3, needle_width: 0.0025, brush_round: 0.7, tip_spread: 0.5, twigs: 0, ball: 1.4, flat: 0.0, limb_bark: 1.0, leaf: 0.0, wood_share: 0.6 }
     }
     /// The swiss conifer: each brush a flat frond, a shoot with eight short
     /// twigs in pairs left and right that hang a little, every one ending in
@@ -330,16 +334,16 @@ impl Look {
     /// references show branch ends (9 November). Needles are drawn long:
     /// true spruce length left the limbs and trunk showing.
     pub fn norway_spruce() -> Self {
-        Self { wood: [0.09, 0.06, 0.045], needles: [0.07, 0.125, 0.04], brush_needles: 420, needle_length: 0.15, brush_spread: 1.9, brush_reach: 0.55, needle_width: 0.0012, brush_round: 0.8, tip_spread: 0.45, twigs: 8, ball: 3.5, flat: 1.0, limb_bark: 1.0, leaf: 0.0 }
+        Self { wood: [0.09, 0.06, 0.045], needles: [0.07, 0.125, 0.04], brush_needles: 420, needle_length: 0.15, brush_spread: 1.9, brush_reach: 0.55, needle_width: 0.0012, brush_round: 0.8, tip_spread: 0.45, twigs: 8, ball: 3.5, flat: 1.0, limb_bark: 1.0, leaf: 0.0, wood_share: 0.6 }
     }
     /// The silver birch: white bark between black cracks, and on every
     /// shoot a spray of small ovate leaves instead of needles.
     pub fn silver_birch() -> Self {
-        Self { wood: [0.62, 0.62, 0.58], needles: [0.16, 0.3, 0.06], brush_needles: 55, needle_length: 0.07, brush_spread: 1.6, brush_reach: 0.4, needle_width: 0.002, brush_round: 0.5, tip_spread: 1.2, twigs: 0, ball: 1.0, flat: 0.0, limb_bark: 0.03, leaf: 0.75 }
+        Self { wood: [0.62, 0.62, 0.58], needles: [0.16, 0.3, 0.06], brush_needles: 55, needle_length: 0.07, brush_spread: 1.6, brush_reach: 0.4, needle_width: 0.002, brush_round: 0.5, tip_spread: 1.2, twigs: 0, ball: 1.0, flat: 0.0, limb_bark: 0.03, leaf: 0.75, wood_share: 0.25 }
     }
     /// The English oak: grey-brown furrowed bark, larger dark leaves.
     pub fn english_oak() -> Self {
-        Self { wood: [0.10, 0.085, 0.07], needles: [0.10, 0.2, 0.04], brush_needles: 45, needle_length: 0.11, brush_spread: 1.6, brush_reach: 0.4, needle_width: 0.002, brush_round: 0.6, tip_spread: 1.2, twigs: 0, ball: 1.0, flat: 0.0, limb_bark: 0.05, leaf: 0.6 }
+        Self { wood: [0.10, 0.085, 0.07], needles: [0.10, 0.2, 0.04], brush_needles: 45, needle_length: 0.11, brush_spread: 1.6, brush_reach: 0.4, needle_width: 0.002, brush_round: 0.6, tip_spread: 1.2, twigs: 0, ball: 1.0, flat: 0.0, limb_bark: 0.05, leaf: 0.6, wood_share: 0.25 }
     }
 }
 
@@ -513,8 +517,8 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
     for i in 0..n { leader_joints[i] |= carrier[i]; }
     let mut stems = cut(&leader_joints);
     // A big old crown has more twigs than the placement limit holds. Wood
-    // (runs with their collars, knuckles and caps) may take three fifths of
-    // it, needles need the rest: past that the finest axes are left out
+    // (runs with their collars, knuckles and caps) may take `Look::wood_share`
+    // of it, foliage needs the rest: past that the finest axes are left out
     // whole, thinnest first. Their brushes stay.
     const JOINT_RADIUS: f32 = 0.025;
     // From 12 mm a side shoot gets a collar, from 15 mm a stem is ten-sided.
@@ -523,7 +527,7 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
     // Under 8 mm a stem is a three-sided twig: round sides only show from
     // within a metre or two, and twigs are most of a crown's pieces.
     const THIN_RADIUS: f32 = 0.008;
-    let wood_room = limits.max_instances * 3 / 5;
+    let wood_room = (limits.max_instances as f32 * look.wood_share.clamp(0.05, 0.9)) as usize;
     let pieces = |runs: &[(u32, Vec3, Vec3, f32, f32, bool)]| {
         runs.len() + 2 * usize::from(runs[0].3 > COLLAR_RADIUS) + runs[1..].iter().filter(|r| r.3 > JOINT_RADIUS).count()
             + usize::from(runs[runs.len() - 1].4 > JOINT_RADIUS)

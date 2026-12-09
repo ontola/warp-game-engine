@@ -225,6 +225,27 @@ Open:
   also in the biome view. With `KERN_SIMPLE_LIGHTING=0` the same run is
   right, so the simple lighting path does it. Not checked on main. Low
   profile GPU times were 5.1 to 6.3 ms for all five views.
+## Placements for leaves, not twigs
+
+`Look::wood_share` (conifers 0.6 as before, birch and oak 0.25): the share
+of the 24,576 placements the wood may take before the finest twigs are
+left out. Their sprays stay, on the spray's own stalk.
+
+| 55 years | Sprays placed | Sprays dropped | Twig pieces | Forest view |
+| --- | --- | --- | --- | --- |
+| birch before | 9,804 | 14,293 | 12,461 | 13.73 ms, 23.5M |
+| birch now | 18,412 | 5,685 | 3,859 | 13.70 ms, 23.1M |
+| oak before | 9,820 | 16,774 | 4,221 | 12.91 ms, 20.5M |
+| oak now | 17,941 | 8,653 | 1,355 | 13.13 ms, 19.7M |
+
+The crowns are visibly fuller and the cost is the same. That also corrects
+the entry above: I took the twig pieces for what keeps the view at 20M+
+triangles, because they cannot thin with distance. Halving them and
+doubling the foliage left the count where it was. The count follows the
+detail budget (`error_cut_fill` 0.91 in all grown forests), which the
+grown trees fill and the recipe trees do not. So the cost of a grown
+forest is set by that budget per profile, and the tree decides how much
+picture the budget buys.
 ## Wind
 
 Joep asked whether trunk and branches bend at several points and small
