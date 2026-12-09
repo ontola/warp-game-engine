@@ -79,6 +79,10 @@ pub struct Species {
     /// the shoots that leave its end (2 keeps the cross-section, Leonardo's
     /// rule). A limb that grows slowly then still ends thin.
     pub pipe: f32,
+    /// Share of height at which the leader gives way to three steep
+    /// limbs that carry the crown on (an oak's fork). 0: the leader runs
+    /// to the top.
+    pub fork: f32,
 }
 
 impl Default for Species {
@@ -96,7 +100,7 @@ impl Species {
             // Limbs a third of the trunk's wood: at the old 0.62 a whorl of
             // limbs was as thick as the trunk it sat on.
             order_wood: [0.38, 0.2, 0.1, 0.05],
-            plumes: 2.0, live_crown: 0.6, lift_years: 60.0, brush_every: 0.5, sag: 0.15, crook: 0.0, pipe: 0.0,
+            plumes: 2.0, live_crown: 0.6, lift_years: 60.0, brush_every: 0.5, sag: 0.15, crook: 0.0, pipe: 0.0, fork: 0.0,
         }
     }
 
@@ -113,7 +117,7 @@ impl Species {
             // At 40 years: trunk 0.4 m at the base as in the photos, limbs 7 cm,
             // branches 3 cm.
             order_wood: [0.165, 0.09, 0.00525, 0.0],
-            plumes: 1.0, live_crown: 0.92, lift_years: 90.0, brush_every: 0.35, sag: 0.3, crook: 0.0, pipe: 0.0,
+            plumes: 1.0, live_crown: 0.92, lift_years: 90.0, brush_every: 0.35, sag: 0.3, crook: 0.0, pipe: 0.0, fork: 0.0,
         }
     }
 
@@ -126,7 +130,7 @@ impl Species {
             limb_step: 0.42, side_length: 0.7, limb_life: [40, 90], crowding: 40, angle: [0.7, 1.15], rise: 0.06, droop: 0.05,
             needle_years: 1, shade: 0.02, min_light: 0.15, tip_radius: 0.002, wood: 0.0045, limb_wood: 0.5, dead_years: 4,
             order_wood: [0.3, 0.12, 0.04, 0.0],
-            plumes: 2.0, live_crown: 0.7, lift_years: 40.0, brush_every: 0.15, sag: 0.2, crook: 0.15, pipe: 0.0,
+            plumes: 2.0, live_crown: 0.7, lift_years: 40.0, brush_every: 0.15, sag: 0.2, crook: 0.15, pipe: 0.0, fork: 0.0,
         }
     }
 
@@ -139,7 +143,7 @@ impl Species {
             limb_step: 0.6, side_length: 0.8, limb_life: [120, 300], crowding: 40, angle: [0.95, 1.4], rise: 0.035, droop: 0.01,
             needle_years: 1, shade: 0.02, min_light: 0.12, tip_radius: 0.003, wood: 0.009, limb_wood: 0.6, dead_years: 2,
             order_wood: [0.55, 0.25, 0.08, 0.0],
-            plumes: 2.0, live_crown: 0.75, lift_years: 60.0, brush_every: 0.2, sag: 0.1, crook: 0.45, pipe: 2.5,
+            plumes: 2.0, live_crown: 0.75, lift_years: 60.0, brush_every: 0.2, sag: 0.1, crook: 0.45, pipe: 2.5, fork: 0.3,
         }
     }
 }
@@ -322,18 +326,21 @@ pub fn grow(species: &Species, age: u32, seed: u64) -> Plant {
             let to = apex.at + axis * length;
             let segment = segments.len() as u32;
             segments.push(Segment { from: apex.at, to, radius: [0.0; 2], order: apex.order, born: year, parent: apex.segment, alive: true });
-            next.push(Apex { at: to, axis, order: apex.order, segment: Some(segment), vigour: apex.vigour * if apex.order == 0 { 1.0 } else { 0.985 }, limb: apex.limb });
+            let forks = apex.order == 0 && s.fork > 0.0 && to.y >= s.fork * s.height;
+            if !forks {
+                next.push(Apex { at: to, axis, order: apex.order, segment: Some(segment), vigour: apex.vigour * if apex.order == 0 { 1.0 } else { 0.985 }, limb: apex.limb });
+            }
             let (u, v) = frame(axis);
-            let spread = s.angle[0] + (s.angle[1] - s.angle[0]) * maturity;
+            let spread = if forks { 0.5 } else { s.angle[0] + (s.angle[1] - s.angle[0]) * maturity };
             if apex.order == 0 {
-                if year >= s.first_whorl {
-                    let count = s.whorl[0] + (hash(seed, id, 4) * (s.whorl[1] - s.whorl[0] + 1) as f32) as u32;
+                if year >= s.first_whorl || forks {
+                    let count = if forks { 3 } else { s.whorl[0] + (hash(seed, id, 4) * (s.whorl[1] - s.whorl[0] + 1) as f32) as u32 };
                     let turn = hash(seed, id, 5) * std::f32::consts::TAU;
                     for i in 0..count {
                         let a = turn + i as f32 / count as f32 * std::f32::consts::TAU + (hash(seed, id, 6 + i as u64) - 0.5) * 0.5;
                         let out = (u * a.cos() + v * a.sin()) * spread.sin() + axis * spread.cos();
-                        let life = s.limb_life[0] + (hash(seed, id, 60 + i as u64) * (s.limb_life[1] - s.limb_life[0]) as f32) as u32;
-                        next.push(Apex { at: to, axis: out.normalize(), order: 1, segment: Some(segment), vigour: 0.75 + 0.5 * hash(seed, id, 20 + i as u64), limb: [year, life] });
+                        let life = if forks { s.limb_life[1] } else { s.limb_life[0] + (hash(seed, id, 60 + i as u64) * (s.limb_life[1] - s.limb_life[0]) as f32) as u32 };
+                        next.push(Apex { at: to, axis: out.normalize(), order: 1, segment: Some(segment), vigour: if forks { 1.25 } else { 0.75 } + 0.5 * hash(seed, id, 20 + i as u64), limb: [year, life] });
                     }
                 }
             } else if apex.order < s.max_order {

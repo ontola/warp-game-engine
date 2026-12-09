@@ -178,6 +178,13 @@ the shoots it carries, from `tip_radius` at the tips. The oak's trunk is
 about 0.45 m thick at 55 years and every fork narrows by what leaves it.
 At 2.0 the trunk was 1.3 m. `crook` now divides by the shoot's order:
 twigs at the limb's full turn kinked like bent wire.
+## The oak's fork
+
+`Species::fork` (oak 0.3, others 0): once the leader passes that share of
+`height` it stops and three limbs leave its end at 0.5 rad with more
+vigour and the longest limb life. They carry the crown on, so the trunk
+ends about 6.6 m up in a fork and the crown is several stems wide. One
+try. Open: the crown is lopsided on some seeds, the leaves are plain ovals.
 ## Wind
 
 Joep asked whether trunk and branches bend at several points and small
