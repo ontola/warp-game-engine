@@ -34,6 +34,12 @@ photos of Swiss spruce forest (Lauterbrunnen valley, forest edges).
   (`side_length` 0.7, `crowding` 30, `shade` 0.02, `min_light` 0.15),
   needles kept six years, limbs kept down to the ground (`live_crown` 0.92),
   needles a little lighter and yellower (`[0.07, 0.125, 0.04]`).
+- Trunk foot: the root flare was a ball 1.7 trunk radii wide and read as a
+  bulb (Joep). It is now two tapered rings that meet flush, start 1.5 radii
+  below the surface and end at the trunk's width.
+- Trunk thickness: `wood` 0.01625 to 0.0065, about 0.5 m at 55 years instead
+  of 1.3 m, as in the photos. `order_wood` is scaled up so limbs, branches
+  and twigs keep their sizes.
 - `plant_growth_preview` takes `spruce` and a tuning file.
 
 ## Rejected
@@ -54,6 +60,10 @@ Headless flight frame wall time, 195 frames, p50 (not a GPU pass time):
 | Forest edge from 45 m | about 22 ms | 21.7 ms |
 | Slope from 80 m | not measured | 18.5 ms |
 
+With the slim trunk and new foot the walk view read 29.6 ms and the thick
+trunk 29.4 ms in back-to-back runs while the CPU was fully loaded by other
+work, so the trunk change costs nothing measurable.
+
 `cargo test -p render --lib`: 965 pass, `forward_lit_samples_before_branching`
 fails in
 `shaders.rs` (a shader source check); this change touches no shader.
@@ -62,7 +72,5 @@ fails in
 
 - Trees of 120 years and older exceed the instance limit and thin their
   brushes. The forest plants ages 12 to 55.
-- The trunk is 1.3 m thick at 55 years (from the 9 November sizes) and reads
-  heavy beside the photos.
 - Inner branchlets older than six years are bare wood, which shows as thin
   lines when standing under a tree.

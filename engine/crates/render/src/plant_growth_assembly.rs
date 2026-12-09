@@ -463,7 +463,7 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
     let collars_for = |i: usize| {
         let r = stems[i];
         usize::from(r.3 > JOINT_RADIUS && (r.5 && plant.segments[r.0 as usize].order > 0 || !r.5)) + usize::from(!continues(i) && r.4 > JOINT_RADIUS)
-            + usize::from(r.5 && plant.segments[r.0 as usize].parent.is_none() && r.3 > JOINT_RADIUS)
+            + 2 * usize::from(r.5 && plant.segments[r.0 as usize].parent.is_none() && r.3 > JOINT_RADIUS)
     };
     let collars: usize = (0..stems.len()).map(collars_for).sum();
     let mut forks: Vec<_> = (0..n).filter(|&i| {
@@ -595,31 +595,36 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
         let part = taper as u32 + if radius > 0.03 { 4 } else { 0 };
         let bark = wood(radius);
         instances.push(PartInstance { id: seed ^ (0x5354 << 40) ^ i as u64, part, branch: b, rest: affine(inverse[b as usize] * world), material: bark });
-        let mut joint = |tag: u64, scale: Vec3, centre: Vec3| {
+        let mut piece = |tag: u64, part: u32, scale: Vec3, centre: Vec3| {
             let world = Mat4::from_scale_rotation_translation(scale, along(from, to), centre);
-            instances.push(PartInstance { id: seed ^ (tag << 40) ^ i as u64, part: 8, branch: b, rest: affine(inverse[b as usize] * world), material: bark });
+            instances.push(PartInstance { id: seed ^ (tag << 40) ^ i as u64, part, branch: b, rest: affine(inverse[b as usize] * world), material: bark });
         };
         let axis = (to - from).normalize_or(Vec3::Y);
         if first && plant.segments[segment as usize].parent.is_none() && radius > JOINT_RADIUS {
-            // Root flare: the trunk swells into the ground.
-            joint(0x5246, Vec3::new(radius * 1.7, radius * 2.2, radius * 1.7), from);
+            // Root flare: the trunk widens into the ground along a hollow
+            // curve: two rings of taper 0.72 that start 1.5 radii below the
+            // surface, so a slope shows no gap. The upper one ends at the
+            // trunk's width, the lower one ends flush on the upper one.
+            for (k, (wide, tall)) in [(1.0 / 0.72, 2.4), (1.71, 0.9)].into_iter().enumerate() {
+                piece(0x5246 + k as u64, 7, Vec3::new(radius * wide, radius * (tall + 1.5), radius * wide), from - axis * radius * 1.5);
+            }
         }
         if radius <= JOINT_RADIUS {
             // A twig: no joints.
         } else if first && plant.segments[segment as usize].order > 0 {
             // A branch collar: a swelling around the base, embedded in the
             // parent and easing into the branch over a few of its radii.
-            joint(0x434c, Vec3::new(radius * 1.45, radius * 2.6, radius * 1.45), from + axis * radius * 0.8);
+            piece(0x434c, 8, Vec3::new(radius * 1.45, radius * 2.6, radius * 1.45), from + axis * radius * 0.8);
         } else if !first {
             // A knuckle as wide as the wider of the two meeting rings hides
             // the step and the crack where the axis bends.
             let before = stems[i - 1];
             let ring = (before.3 * TAPERS[taper_of(before.3, before.4)]).max(radius) * 1.03;
-            joint(0x4b4e, Vec3::splat(ring), from);
+            piece(0x4b4e, 8, Vec3::splat(ring), from);
         }
         if !continues(i) && end > JOINT_RADIUS {
             // A rounded end instead of a flat cap.
-            joint(0x454e, Vec3::splat(radius * TAPERS[taper]), from + axis * length);
+            piece(0x454e, 8, Vec3::splat(radius * TAPERS[taper]), from + axis * length);
         }
     }
     // A branch draws its members as virtual instances with 12-bit member ids
