@@ -82,10 +82,13 @@ impl Species {
     /// tufts at the shoot ends; a cone young, a clear trunk and an open crown old.
     pub fn jeffrey_pine() -> Self {
         Self {
-            height: 46.0, pace: 45.0, shape: 1.75, first_whorl: 3, whorl: [3, 5], laterals: 1.0, max_order: 4,
-            limb_step: 0.22, side_length: 0.6, limb_life: [60, 150], crowding: 8, angle: [1.05, 1.4], rise: 0.05, droop: 0.012,
-            needle_years: 5, shade: 0.025, min_light: 0.3, tip_radius: 0.005, wood: 0.006, limb_wood: 0.62, dead_years: 18, order_wood: [0.0; 4],
-            plumes: 2.0, live_crown: 0.55, lift_years: 60.0, brush_every: 0.0, sag: 0.0,
+            height: 46.0, pace: 45.0, shape: 1.35, first_whorl: 3, whorl: [3, 5], laterals: 1.7, max_order: 2,
+            limb_step: 0.32, side_length: 0.6, limb_life: [60, 150], crowding: 28, angle: [1.15, 1.5], rise: 0.05, droop: 0.012,
+            needle_years: 5, shade: 0.025, min_light: 0.2, tip_radius: 0.005, wood: 0.006, limb_wood: 0.62, dead_years: 10,
+            // Limbs a third of the trunk's wood: at the old 0.62 a whorl of
+            // limbs was as thick as the trunk it sat on.
+            order_wood: [0.38, 0.2, 0.1, 0.05],
+            plumes: 2.0, live_crown: 0.6, lift_years: 60.0, brush_every: 0.5, sag: 0.15,
         }
     }
 

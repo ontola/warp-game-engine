@@ -68,6 +68,43 @@ pulled over a pole.
 Open: the bark texture runs 0 to 1 along every trunk piece whatever its
 length, so short pieces show as bands. Limbs are straight between the
 kinks where runs meet.
+## The other species
+
+Only the spruce and the Jeffrey pine are grown trees (`plant_growth`).
+Birch, broadleaf and the spruce and pine of the biomes are the older recipe
+trees (`plant_recipe`), which none of this reaches. The swiss biome does
+not use the grown spruce yet; it shows with `--spruce-forest`.
+
+The pine had never been tuned: at 55 years a thin candelabra, limbs as
+thick as the trunk they sat on, striped trunk bark on the limbs, a brush
+only at each tip. Nine tunings through `--pine-forest TUNING.json`, judged
+on a whole tree and a view inside the crown at 11 m:
+
+- Wider crown: `limb_step` 0.22 to 0.32, `shape` 1.75 to 1.35, flatter
+  limbs (`angle` [1.15, 1.5]).
+- Fuller: `laterals` 1.0 to 1.7, `crowding` 8 to 28, `min_light` 0.3 to
+  0.2, a brush every 0.5 m of shoot, 90 needles a brush.
+- Two branch orders instead of four. With four the inside of the crown
+  was a pile of bare straight twigs.
+- Limbs 0.38 of the trunk's wood (`order_wood`), branchlets 0.2.
+- Smooth limb bark (`limb_bark` 1.0), as for the spruce.
+
+Rejected: `rise` 0.12 (limbs turned up steeply and the crown went narrow
+again); `order_wood` [0.2, ...] (limbs like wire); `limb_wood` 0.55 alone
+(limbs as thick as the trunk).
+
+The fuller pine outgrew the placement limit from 80 years: 9,830 stem runs
+with 19,667 collars, knuckles and caps at 120 years against 24,576
+instances. `assemble` thinned needle brushes at the limit but never wood.
+Wood now gets three fifths of the limit; past that the finest axes are
+left out whole, thinnest first. A 55-year pine is under it (7,996 runs,
+5,262 collars). At 120 years about half the twig runs and two thirds of
+the brushes go, so an old pine is thinner than it should be. The forest
+uses ages up to 55.
+
+Open: a grown birch and broadleaf need leaves and forking crowns, which
+the growth rules do not have. Collars cost more pieces than the stems of an
+old tree; one collar piece instead of two would halve that.
 ## Wind
 
 Joep asked whether trunk and branches bend at several points and small

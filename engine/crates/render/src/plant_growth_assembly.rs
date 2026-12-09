@@ -284,7 +284,7 @@ impl Default for Look {
 
 impl Look {
     pub fn jeffrey_pine() -> Self {
-        Self { wood: [0.11, 0.065, 0.045], needles: [0.11, 0.21, 0.09], brush_needles: 50, needle_length: 0.22, brush_spread: 1.7, brush_reach: 0.2, needle_width: 0.0025, brush_round: 0.7, tip_spread: 0.3, twigs: 0, ball: 1.4, flat: 0.0, limb_bark: 0.03 }
+        Self { wood: [0.11, 0.065, 0.045], needles: [0.11, 0.21, 0.09], brush_needles: 90, needle_length: 0.2, brush_spread: 1.7, brush_reach: 0.3, needle_width: 0.0025, brush_round: 0.7, tip_spread: 0.5, twigs: 0, ball: 1.4, flat: 0.0, limb_bark: 1.0 }
     }
     /// The swiss conifer: each brush a flat frond, a shoot with eight short
     /// twigs in pairs left and right that hang a little, every one ending in
@@ -461,7 +461,41 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
         }
     }
     for i in 0..n { leader_joints[i] |= carrier[i]; }
-    let stems = cut(&leader_joints);
+    let mut stems = cut(&leader_joints);
+    // A big old crown has more twigs than the placement limit holds. Wood
+    // (runs with their collars, knuckles and caps) may take three fifths of
+    // it, needles need the rest: past that the finest axes are left out
+    // whole, thinnest first. Their brushes stay.
+    const JOINT_RADIUS: f32 = 0.025;
+    // From 12 mm a side shoot gets a collar, from 15 mm a stem is ten-sided.
+    const COLLAR_RADIUS: f32 = 0.012;
+    const ROUND_RADIUS: f32 = 0.015;
+    let wood_room = limits.max_instances * 3 / 5;
+    let pieces = |runs: &[(u32, Vec3, Vec3, f32, f32, bool)]| {
+        runs.len() + 2 * usize::from(runs[0].3 > COLLAR_RADIUS) + runs[1..].iter().filter(|r| r.3 > JOINT_RADIUS).count()
+            + usize::from(runs[runs.len() - 1].4 > JOINT_RADIUS)
+    };
+    {
+        let order = |r: &(u32, Vec3, Vec3, f32, f32, bool)| plant.segments[r.0 as usize].order;
+        let finest = stems.iter().map(order).max().unwrap_or(0);
+        // Axes: a first run and the runs that continue it.
+        let mut axes: Vec<(usize, usize)> = Vec::new();
+        for (i, r) in stems.iter().enumerate() {
+            match axes.last_mut() { Some(a) if !r.5 => a.1 = i + 1, _ => axes.push((i, i + 1)) }
+        }
+        let mut twigs: Vec<_> = axes.iter().copied().filter(|a| finest > 0 && order(&stems[a.0]) == finest).collect();
+        twigs.sort_by(|a, c| stems[a.0].3.total_cmp(&stems[c.0].3).then(a.0.cmp(&c.0)));
+        let mut gone = vec![false; stems.len()];
+        let mut left: usize = axes.iter().map(|a| pieces(&stems[a.0..a.1])).sum();
+        for (from, to) in twigs {
+            if left <= wood_room { break; }
+            gone[from..to].fill(true);
+            left -= pieces(&stems[from..to]);
+        }
+        let mut i = 0;
+        stems.retain(|_| { i += 1; !gone[i - 1] });
+    }
+    let stems = stems;
     let taper_of = |radius: f32, end: f32| {
         let wanted = (end / radius.max(1e-6)).clamp(0.6, 1.0);
         (0..4).min_by(|&a, &c| (TAPERS[a] - wanted).abs().total_cmp(&(TAPERS[c] - wanted).abs())).unwrap_or(0)
@@ -484,10 +518,6 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
         let aim = starts.get(&(bits(s.2), order)).filter(|&&n| n > i && (!stems[n].5 || order == 0)).map_or(s.4, |&n| stems[n].3);
         drawn.push((start, taper_of(start, aim)));
     }
-    const JOINT_RADIUS: f32 = 0.025;
-    // From 8 mm a side shoot gets a collar, from 15 mm a stem is ten-sided.
-    const COLLAR_RADIUS: f32 = 0.008;
-    const ROUND_RADIUS: f32 = 0.015;
     let continues = |i: usize| stems.get(i + 1).is_some_and(|r| !r.5);
     let collars_for = |i: usize| {
         let r = stems[i];
@@ -763,7 +793,7 @@ mod tests {
         let (species, parts) = (Species::jeffrey_pine(), Parts::long_needle_pine());
         for age in [1, 3, 6, 12, 25, 50, 80, 120, 200, 300] {
             let plant = grow(&species, age, 1);
-            let (assembly, counts) = assemble(&plant, &parts, Look::jeffrey_pine(), 1, limits()).unwrap();
+            let (assembly, counts) = assemble(&plant, &parts, Look::jeffrey_pine(), 1, limits()).unwrap_or_else(|e| panic!("age {age}: {e} ({} segments, {} tufts)", plant.segments.len(), plant.tufts.len()));
             assert_eq!(assembly.instances.len(), counts.stems + counts.tufts);
             assert!(counts.bones <= 64);
         }
