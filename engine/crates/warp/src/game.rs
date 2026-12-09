@@ -1555,7 +1555,7 @@ impl Game for LuaGame {
             r.set_meadow_wind(&render::wind::WindState { time_seconds: time, strength: 0.35, ..Default::default() })?;
         }
         if rebuild {
-            c.world.set_baked_explosion_smoke(r.supports_baked_explosion_smoke(frame.gpu));
+            c.world.set_explosion_profile(r, frame.gpu);
         }
         if c.world.explosions_prepared.is_some_and(|prepared| rebuild || !prepared) {
             if loading && let Some(p) = self.party.as_mut() { p.loading(96, "preparing explosions"); }
@@ -1572,6 +1572,7 @@ impl Game for LuaGame {
         } else {
             Vec::new()
         };
+        if let Some(sparks) = &mut c.world.sparks { sparks.flush(frame.gpu, r, blast_time)?; }
         post(r, &c.post, &c.lamps, c.render_spots(frame.alpha), blast_lights)?;
         if c.rooms.enabled {
             let c = &mut *c;

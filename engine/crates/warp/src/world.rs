@@ -7,6 +7,7 @@
 //! emissive, roughness, metal) seen for the first time adds a material and a
 //! mesh, which needs a new renderer on the next frame (`rebuild`): free
 //! during `init`, a short stall later.
+mod blast;
 mod debris;
 mod dents;
 pub(crate) mod geometry;
@@ -310,6 +311,11 @@ pub struct World {
     /// Renderer-owned particle drawing, shared by every seat, outside entity slots.
     pub explosions: Option<render::fx::Effects>,
     pub(crate) baked_explosion_smoke: bool,
+    /// The renderer profile's explosion budget (low until a renderer exists).
+    explosion_budget: render::fx::ExplosionBudget,
+    /// Blast sparks, embers, burning chunks and grit (`KERN_GPU_PARTICLES=1`).
+    pub sparks: Option<render::gpu_particles::GpuParticles>,
+    draws_gpu_particles: bool,
     /// None uses lazy loading; Some records whether the requested warmup ran on this renderer.
     pub(crate) explosions_prepared: Option<bool>,
     /// The renderer holds wheel debris from a fleet (reset it when the fleet goes).
@@ -365,25 +371,43 @@ impl World {
         let m = scene.add_material(material(&Look::default()));
         let cube = scene.add_mesh(&primitives::cube(m).mesh());
         let slots = Slots::reserve(&mut scene, max_entities);
-        let mut w = World { fleet: None, entities: BTreeMap::new(), next: 1, scene, slots, materials: HashMap::new(), meshes: HashMap::new(), models: HashMap::new(), geometry: Default::default(), dents: Default::default(), warmed: BTreeMap::new(), rebuild: true, added: Vec::new(), dir: dir.to_path_buf(), fx: Fx::default(), explosions: None, baked_explosion_smoke: false, explosions_prepared: None, debris_live: false };
+        let mut w = World { fleet: None, entities: BTreeMap::new(), next: 1, scene, slots, materials: HashMap::new(), meshes: HashMap::new(), models: HashMap::new(), geometry: Default::default(), dents: Default::default(), warmed: BTreeMap::new(), rebuild: true, added: Vec::new(), dir: dir.to_path_buf(), fx: Fx::default(), explosions: None, baked_explosion_smoke: false, explosion_budget: render::fx::ExplosionBudget::LOW, sparks: None, draws_gpu_particles: true, explosions_prepared: None, debris_live: false };
         w.materials.insert(Look::default().key(), m);
         w.meshes.insert((0, m), cube);
         w
     }
 
-    /// New effects follow the renderer profile. Headless games use procedural billows.
-    pub(crate) fn set_baked_explosion_smoke(&mut self, enabled: bool) {
-        self.baked_explosion_smoke = enabled;
-        if let Some(effects) = &mut self.explosions { effects.set_baked_smoke(enabled); }
+    /// Effects follow the renderer profile, as in Growing Guns: baked smoke
+    /// and the full budget on desktop lighting, low on simple lighting,
+    /// minimum (no GPU particles) on the minimal forward path. Headless
+    /// games use procedural billows within the low budget.
+    pub(crate) fn set_explosion_profile(&mut self, r: &render::Renderer, gpu: &render::Gpu) {
+        self.baked_explosion_smoke = r.supports_baked_explosion_smoke(gpu);
+        self.explosion_budget = r.explosion_budget();
+        self.draws_gpu_particles = r.draws_gpu_particles();
+        if let Some(effects) = &mut self.explosions {
+            effects.set_baked_smoke(self.baked_explosion_smoke);
+            effects.set_explosion_budget(self.explosion_budget);
+        }
+        // GPU particles live in the renderer: a new one starts empty.
+        self.sparks = None;
     }
 
     pub(crate) fn render_effects(&mut self) -> &mut render::fx::Effects {
-        let baked = self.baked_explosion_smoke;
+        let (baked, budget) = (self.baked_explosion_smoke, self.explosion_budget);
         self.explosions.get_or_insert_with(|| {
-            let mut effects = render::fx::Effects::with_explosion_budget(render::fx::ExplosionBudget::LOW);
+            let mut effects = render::fx::Effects::with_explosion_budget(budget);
             effects.set_baked_smoke(baked);
             effects
         })
+    }
+
+    /// The blast particle pool, when this profile draws GPU particles and
+    /// `KERN_GPU_PARTICLES=1` turns them on.
+    pub(crate) fn blast_sparks(&mut self) -> Option<&mut render::gpu_particles::GpuParticles> {
+        if !self.draws_gpu_particles || !render::gpu_particles::GpuParticles::switched_on() { return None; }
+        let capacity = if self.explosion_budget.compact || self.explosion_budget.dust < 1.0 { 16_384 } else { 65_536 };
+        Some(self.sparks.get_or_insert_with(|| render::gpu_particles::GpuParticles::new(capacity)))
     }
 
     pub fn capacity(&self) -> usize { self.slots.capacity() }
@@ -688,6 +712,7 @@ impl World {
         for id in ids { self.remove(id); }
         self.fx = Fx::default();
         if let Some(explosions) = &mut self.explosions { explosions.clear(); }
+        if let Some(sparks) = &mut self.sparks { sparks.clear(); }
     }
 
     /// Add a shape and look's mesh now (in `init`), so spawning it later
