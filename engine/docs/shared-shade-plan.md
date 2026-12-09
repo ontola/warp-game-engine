@@ -1,0 +1,78 @@
+# Shared shaders across games (plan)
+
+Status: plan, 9 December 2026. Goal (Joep): a game opened from the
+Splitscreen Club room should compile almost nothing, because the big shade
+kernels are the same for every game and already compiled by the room.
+
+## Where we are
+
+- One shading path for every game: visibility buffer, then the `shade`
+  compute kernels (`shade.wgsl`, 4,500 lines; the chain of 26 files that
+  `shaders.rs` joins is about 9,400 lines). Games add hooks only:
+  `game_surface`, `game_glow`, `game_lighting`, a mask and a sprite hook.
+- The game's `surface.wgsl` is pasted into that chain, and the `FEATURE_*`
+  override constants are derived per scene (`shade_features.rs`). So every
+  game has its own shade module text and its own constants, and every
+  pipeline made from it (shade, rsm, fog_inject, classify, terrain, voxels)
+  is a cache miss in the browser: 4 to 6 s cold per game per browser
+  (`browser.md`), and the shade pipelines are most of the loading bar.
+- The split into surface, terms and light kernels exists
+  (`KERN_SPLIT_FULL_SHADE`, `shade-split-plan.md`) but is off in the
+  browser and off for scenes with cars, terrain, grass, tracks or meadow.
+  Firefox uses the compact shade, whose split (`KERN_SPLIT_SHADE`) is opt-in.
+- Game surfaces repeat each other: 6 files, about 2,900 lines, own hash and
+  noise in each (`pm_`, `dm_`, `ss_`, `sr_`, `dr_` prefixes).
+
+## Target
+
+| Kernel | Source | Compiled |
+| --- | --- | --- |
+| light, terms, rsm, fog, classify | engine only, no game text | once per browser, by the room |
+| engine surfaces (plain, terrain, cars, foliage) | engine only, a few fixed feature profiles | once per profile |
+| game surface | the game's `game_surface` plus the shared library | per game, small |
+
+A game that defines `game_glow` or `game_lighting` changes the light stage,
+so it keeps a light kernel of its own. That is the price of those hooks and
+the loading report must show it.
+
+## Steps
+
+1. **Measure.** A pipeline log (label, entry point, hash of module text,
+   hash of constants, compile ms) and a report over all games: which
+   pipelines two games share, and what a game costs after the room. This is
+   the number every later step is judged by.
+2. **Game-free module.** Build a second shade module from the chain with the
+   built-in (empty) game surface and use it for every pipeline whose entry
+   point cannot reach `game_surface`, `game_glow` or a custom
+   `game_lighting`. A test proves reachability from the WGSL call graph.
+   Pictures must not change.
+3. **Split everywhere.** The surface/terms/light split as the default in
+   the browser (full and compact), then for scenes with cars, terrain,
+   grass, tracks and meadow (their extra surface values need room in the
+   surface target). After this the light kernel is game-free for every game
+   without glow or styled light.
+4. **Feature profiles.** Replace the exact per-scene `FEATURE_*` sets on the
+   shared kernels with a few fixed profiles (plain, outdoor, vehicles, all),
+   so two games with slightly different scenes still share pipelines. The
+   room warms the profiles the shelf's games need.
+5. **Small game surface kernel.** The game's surface kernel is made from a
+   short module (surface inputs, the library, the game's file), not the
+   whole chain.
+6. **Shared WGSL library.** Noise, fbm, cells and common materials (brick,
+   asphalt, concrete, wood, plaster) in one engine file every game surface
+   can call, on all three tiers. Games move to it only where the picture
+   stays the same.
+7. **Contract and CI.** A surface returns material only (no light of its
+   own); CI compiles every game's surface on all three tiers and prints the
+   sharing report, failing when a game stops sharing the light kernel.
+
+Steps 1, 2 and 6 do not depend on each other and go first. 3 to 5 follow in
+order, each judged by the report from 1.
+
+## Rules for every step
+
+- No picture changes unless the step says so: compare headless frames
+  before and after (lavapipe is fine for equality, not for timing).
+- WebGPU limits hold: 8 storage buffers and 4 storage textures per stage.
+- Timings that decide a default are measured on a real GPU (M5 Pro,
+  Mancave) or in a real browser, not on lavapipe or SwiftShader.
