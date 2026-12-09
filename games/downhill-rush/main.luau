@@ -782,6 +782,7 @@ local function tick(dt: number, input: any)
 	state.mountain = hud_.mountain
 	state.riders = #G.riders
 	state.lead = floor(focus_s)
+	state.side = if G.course then floor(math.deg(G.course.screen_side(focus_s)) + 0.5) else 45
 	for _, r in G.riders do
 		if r.human then
 			state.me = { s = floor(r.bike.s), lives = r.lives, out = r.out, crashes = r.bike.crashes }

@@ -136,3 +136,31 @@ is lost, and slides in from the side. The mountain's name, the toasts and
 the big text in the middle are tilted too, and their bounce now scales the
 picture instead of changing the text size. Checked headless on lavapipe
 (pictures and a clip of the cards); not timed on a GPU.
+
+## Later still: runs that head other ways, ledges that differ
+
+Every run went to the bottom right of the screen and every cliff band lay
+square across the slope. Both are decided in `lib/course.module.luau`.
+
+- **Direction on screen.** The camera's yaw comes from `view_heading(s)`,
+  the valley's heading averaged over 220 m. A planned angle is now added to
+  it (`screen_side(s)`: radians from straight down the screen, positive to
+  the right). Three in four mountains have the old bottom right as home,
+  the rest bottom left or straight down. At a `turn` section the camera may
+  hold instead of following (more often when that brings the run back
+  home): the riders then swing across the screen and ride on in the new
+  direction. After 260 m away from home with no turn to bring it back, the
+  camera turns back by itself. `state.side` reports the angle in degrees.
+- **Ledges.** `band_edge_s` gives each band its own slant (up to about 37
+  degrees, turning about the marked chute so the trail still meets the ledge
+  at `b.s`), a bow (a bay or a nose), and two waves of its own; the edge
+  stays within `BAND_REACH` (16 m) of `b.s`, and the section is that much
+  longer. `band_lift` varies the height along the edge: some bands run out
+  into the slope on one side, some have high and low stretches, and some
+  drop in two steps with a tread between. Gorges slant as well
+  (`CHASM_REACH`). Bots judge a band by where it crosses their own line.
+
+Checked: height maps of ten bands, headless pictures of a bottom-left and a
+straight-down mountain, four 100 s races with seven bots (rounds finish, no
+script errors), the game test. Not played by a person; straight down shows
+less of the slope ahead than the diagonal does.

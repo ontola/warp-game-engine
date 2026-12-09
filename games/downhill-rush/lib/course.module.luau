@@ -40,6 +40,10 @@ local CRASH_TOLERANCE = 1.15
 local TRAIL_HALF = { 4.8, 4.2, 3.8, 3.5 } -- Half width of the trail kept clear of trees.
 local PACE = { { 1.5, 0.07, 5.5 }, { 2.0, 0.1, 7.0 }, { 2.5, 0.12, 8.0 }, { 3.0, 0.15, 9.0 } } -- Camera: start, ramp, top speed.
 local ROUGH_HALF = 24
+local BAND_REACH = 16.0 -- A ledge's edge strays at most this far up or down the slope from its `s`.
+local CHASM_REACH = 8.0 -- And a gorge's centre line this far.
+local SCREEN_HOME = pi / 4 -- The usual way down the screen: an eighth turn to the right of straight down.
+local SCREEN_TURN = 1.0 -- Which way the camera turns to move the run to the right on screen.
 
 local function clamp(x: number, lo: number, hi: number): number
 	return if x < lo then lo elseif x > hi then hi else x
@@ -91,6 +95,7 @@ local function new(p_seed: number, p_length: number?, p_difficulty: number?, p_b
 	local n = floor(total / DS) + 2
 	local smax = n - 1.001
 	local theta, cx, cz, base, curv, view = table.create(n, 0), table.create(n, 0), table.create(n, 0), table.create(n, 0), table.create(n, 0), table.create(n, 0)
+	local screen = table.create(n, 0)
 	local trail, trail_widths = table.create(n, 0), table.create(n, 0)
 	local sections: { any } = {}
 	local bands: { any } = {}
@@ -181,15 +186,38 @@ local function new(p_seed: number, p_length: number?, p_difficulty: number?, p_b
 				-- The shelf above a ledge rises out of the slope; keep it gentle
 				-- enough that a rider who stalls there can still roll on.
 				local approach = max(rng.range(14.0, 20.0), h * 4.2)
-				local b = { s = s + approach + 4.0, h = h, approach = approach, chutes = {} :: { any } }
+				-- No two ledges alike. Each lies at its own slant across the
+				-- slope, bends into a bay or round a nose, and wanders along
+				-- its edge; some peter out to one side, some are broken into
+				-- high and low stretches, some drop in two steps.
+				local slant = if rng.chance(0.25) then rng.range(-0.12, 0.12) else rng.range(0.25, 0.75) * (if rng.chance(0.5) then 1.0 else -1.0)
+				local bow = if rng.chance(0.3) then rng.range(4.0, 8.0) * (if rng.chance(0.5) then 1.0 else -1.0) else rng.range(-2.5, 2.5)
+				local reach = BAND_REACH
+				local b = {
+					s = s + reach + approach + 4.0, h = h, approach = approach, chutes = {} :: { any }, reach = reach,
+					slant = slant, bow = bow,
+					w1 = rng.range(1.2, 3.2), f1 = rng.range(0.09, 0.2), p1 = rng.float() * TAU,
+					w2 = rng.range(0.5, 1.4), f2 = rng.range(0.3, 0.55), p2 = rng.float() * TAU,
+					-- Height along the edge: `fade` is the side (-1 left, 1 right)
+					-- on which it runs out into the slope, `broken` how far the
+					-- low stretches sink, `steps` one drop or two.
+					fade = if rng.chance(0.3) then (if rng.chance(0.5) then 1.0 else -1.0) else 0.0,
+					fade_at = rng.range(3.0, 12.0),
+					broken = if rng.chance(0.35) then rng.range(0.35, 0.55) else 0.2,
+					steps = if h > 2.4 and rng.chance(0.3) then 2 else 1,
+					tread = rng.range(4.0, 6.5),
+				}
 				local el, er = edges(b.s)
 				for _ = 1, (if big then rng.int(1, 2) else rng.int(2, 3)) do
 					table.insert(b.chutes, { d = rng.range(el + 4.0, er - 4.0), w = rng.range(2.5, 4.5) })
 				end
 				-- The marked route has a generous chute; other lines remain technical.
 				b.chutes[1].w = max(b.chutes[1].w, TRAIL_HALF[dk] * 2.0 + 1.2)
+				-- The slant turns about the marked chute, so `b.s` is where the
+				-- trail meets the ledge.
+				b.d0 = b.chutes[1].d
 				table.insert(bands, b)
-				sec.len = approach + 16.0
+				sec.len = reach * 2.0 + approach + 16.0
 				sec.grade = 0.42
 				sec.band = b
 			elseif kind == "turn" then
@@ -235,9 +263,10 @@ local function new(p_seed: number, p_length: number?, p_difficulty: number?, p_b
 			elseif kind == "chasm" then
 				-- A gorge right across the slope: cross on a rock bridge, or
 				-- hit the ramp and fly it.
-				sec.len = 34.0
+				sec.len = 34.0 + CHASM_REACH * 2.0
 				sec.grade = 0.3
-				sec.cs = s + 22.0
+				sec.cs = s + 22.0 + CHASM_REACH
+				sec.slant = if rng.chance(0.3) then 0.0 else rng.range(0.15, 0.45) * (if rng.chance(0.5) then 1.0 else -1.0)
 				sec.w = rng.range(5.5, 7.5) + GORGE[dk]
 				sec.depth = rng.range(9.0, 14.0)
 				local el, er = edges(sec.cs)
@@ -250,6 +279,8 @@ local function new(p_seed: number, p_length: number?, p_difficulty: number?, p_b
 					if abs(rd - br.d) < 6.0 then rd = clamp(br.d + (if br.d < 0.0 then 7.0 else -7.0), el + 4.0, er - 4.0) end
 				end
 				sec.ramp = { d = rd, w = 2.6, h = 1.5, run = 6.0 }
+				-- The gorge slants about its first crossing.
+				sec.d0 = sec.bridges[1].d
 			end
 			table.insert(sections, sec)
 			s += sec.len + rng.range(8.0, 18.0)
@@ -373,6 +404,56 @@ local function new(p_seed: number, p_length: number?, p_difficulty: number?, p_b
 			local a, b = max(1, j - half), min(n, j + half)
 			view[j] = (sum[b + 1] - sum[a]) / (b - a + 1)
 		end
+		-- Which way the run heads on screen: `side` is the angle from straight
+		-- down the screen, positive towards the right. Most mountains run to
+		-- the bottom right, a few to the bottom left or straight down. And
+		-- the camera does not follow every hard turn: where it holds, the
+		-- riders swing across the screen and ride on in a new direction,
+		-- until a later turn (or, failing that, the camera) brings them back.
+		local roll = rng.float()
+		local home = if roll < 0.74 then SCREEN_HOME elseif roll < 0.87 then -SCREEN_HOME else rng.range(-0.2, 0.2)
+		local side = home
+		local step = table.create(n, home)
+		local from, left_at = 1, -1.0
+		local function fill(to: number)
+			for j = from, min(n, to) do
+				step[j] = side
+			end
+			from = max(from, to + 1)
+		end
+		for _, sec in sections do
+			if sec.kind == "turn" then
+				local a, b = floor(sec.s) + 1, min(n, floor(sec.s + sec.len) + 1)
+				local mid = floor((a + b) / 2)
+				-- Too long away from home with no turn to bring it back.
+				if side ~= home and left_at >= 0.0 and sec.s - left_at > 320.0 then
+					fill(floor(left_at + 260.0))
+					side = home
+				end
+				local held = side + (theta[b] - theta[a]) * SCREEN_TURN
+				local back = abs(held - home) < abs(side - home) - 0.2
+				if abs(held) <= 1.35 and rng.chance(if back then 0.9 elseif side == home then 0.6 else 0.25) then
+					fill(mid)
+					-- Close to home is home, so it settles instead of drifting.
+					side = if abs(held - home) < 0.3 then home else held
+					left_at = if side == home then -1.0 else sec.s
+				end
+			end
+		end
+		if side ~= home and left_at >= 0.0 and total - left_at > 320.0 then
+			fill(floor(left_at + 260.0))
+			side = home
+		end
+		fill(n)
+		sum[1] = 0.0
+		for j = 1, n do
+			sum[j + 1] = sum[j] + step[j]
+		end
+		for j = 1, n do
+			local a, b = max(1, j - half), min(n, j + half)
+			screen[j] = (sum[b + 1] - sum[a]) / (b - a + 1)
+			view[j] += (SCREEN_HOME - screen[j]) * SCREEN_TURN
+		end
 	end
 
 	local function heading(s: number): number
@@ -397,11 +478,27 @@ local function new(p_seed: number, p_length: number?, p_difficulty: number?, p_b
 
 	-- Smooth coves and spurs across each ledge, shared by drawing and contact.
 	local function band_edge_s(b: any, d: number): number
-		return b.s + 2.1 * sin(d * 0.17 + b.s * 0.13) + 0.9 * sin(d * 0.43 + seed * 0.7)
+		local x = d - b.d0
+		local q = x / 18.0
+		local off = b.slant * x + b.bow * q * q + b.w1 * (sin(d * b.f1 + b.p1) - sin(b.d0 * b.f1 + b.p1)) + b.w2 * sin(d * b.f2 + b.p2)
+		-- Eases off towards the limit instead of stopping dead, so a long
+		-- slant curls round at the valley sides.
+		local lim = b.reach - 1.0
+		return b.s + lim * off / sqrt(lim * lim + off * off)
+	end
+
+	-- How much of its height a ledge has at d: 0..1.
+	local function band_lift(b: any, d: number): number
+		local k = 1.0 - b.broken * (0.5 + 0.5 * sin(d * 0.21 + b.p1 * 2.0)) * (0.6 + 0.4 * sin(d * 0.47 + b.p2))
+		k *= 0.85 + 0.15 * n2(d * 3.0 + b.s, 0.0)
+		if b.fade ~= 0.0 then k *= 1.0 - smoothstep(b.fade_at, b.fade_at + 14.0, (d - b.d0) * b.fade) end
+		return k
 	end
 
 	local function chasm_center_s(sec: any, d: number): number
-		return sec.cs + 1.6 * sin(d * 0.19 + sec.cs * 0.07) + 0.65 * sin(d * 0.41 + seed)
+		local off = sec.slant * (d - sec.d0) + 1.6 * sin(d * 0.19 + sec.cs * 0.07) + 0.65 * sin(d * 0.41 + seed)
+		local lim = CHASM_REACH - 0.5
+		return sec.cs + lim * off / sqrt(lim * lim + off * off)
 	end
 
 	local function chasm_half(sec: any, d: number): number
@@ -466,7 +563,7 @@ local function new(p_seed: number, p_length: number?, p_difficulty: number?, p_b
 			if sec.kind == "lake" then mark(sec.cs - sec.rs * 1.6, sec.cs + sec.rs * 1.6, "lake", sec, true) end
 		end
 		for _, b in bands do
-			mark(b.s - b.approach - 4.0, b.s + max(9.0, b.h * 2.8) * 0.5 + 4.0, "bands", b, false)
+			mark(b.s - b.reach - b.approach - 4.0, b.s + b.reach + max(9.0, b.h * 2.8) * 0.5 + b.tread + 4.0, "bands", b, false)
 		end
 		for _, st in streams do
 			mark(st.s - 8.0, st.s + 8.0, "streams", st, false)
@@ -545,13 +642,21 @@ local function new(p_seed: number, p_length: number?, p_difficulty: number?, p_b
 			for _, b in bs do
 				local u = s - band_edge_s(b, d)
 				-- Chutes continue below the ledge: do not cut their ramp short.
-				if u >= -b.approach and u <= max(9.0, b.h * 2.8) * 0.5 then
-					local lift = b.h * (0.75 + 0.25 * n2(d * 3.0 + b.s, 0.0))
+				if u >= -b.approach and u <= max(9.0, b.h * 2.8) * 0.5 + b.tread then
+					local lift = b.h * band_lift(b, d)
 					-- The shelf builds up over the approach, so the ground eases
 					-- off before the ledge, then the full height drops away.
 					local shelf = smoothstep(-b.approach, -b.approach * 0.35, u)
 					local w = ledge_width(b, d)
-					h += lift * shelf * (1.0 - smoothstep(-w * 0.5, w * 0.5, u))
+					local drop = 1.0 - smoothstep(-w * 0.5, w * 0.5, u)
+					if b.steps == 2 then
+						-- Two drops with a tread between; a chute's ramp runs
+						-- through both.
+						local wide = smoothstep(0.6, 3.0, w)
+						local two = 0.5 * (drop + 1.0 - smoothstep(-w * 0.5, w * 0.5, u - b.tread))
+						drop = lerp(two, 1.0 - smoothstep(-w * 0.5, w * 0.5 + b.tread, u), wide)
+					end
+					h += lift * shelf * drop
 				end
 			end
 		end
@@ -884,7 +989,7 @@ local function new(p_seed: number, p_length: number?, p_difficulty: number?, p_b
 
 	local function band_ahead(s: number, within: number): any
 		for _, b in bands do
-			if b.s >= s and b.s <= s + within then return b end
+			if b.s + b.reach >= s and b.s - b.reach <= s + within then return b end
 		end
 		return nil
 	end
@@ -937,7 +1042,7 @@ local function new(p_seed: number, p_length: number?, p_difficulty: number?, p_b
 		if s > START_LINE - 15.0 and s < START_LINE + 7.0 and abs(d) < 6.5 + r then return end
 		if s > length - 12.0 and s < length + 6.0 and abs(d) < TRACK_HALF + 3.0 then return end
 		for _, b in bands do
-			if abs(s - b.s) < r + 5.0 and abs(s - band_edge_s(b, d)) < r + 1.5 then return end
+			if abs(s - b.s) < r + 5.0 + b.reach and abs(s - band_edge_s(b, d)) < r + 1.5 then return end
 		end
 		if stream_depth(s, d) > 0.2 then return end
 		local look = kind
@@ -1166,6 +1271,8 @@ local function new(p_seed: number, p_length: number?, p_difficulty: number?, p_b
 		heading = heading, base_height = base_height,
 		curvature = function(s: number) return sample(curv, s) end,
 		view_heading = function(s: number) return sample(view, s) end,
+		-- The way the run heads on screen at s: radians from straight down, positive to the right.
+		screen_side = function(s: number) return sample(screen, s) end,
 		centre = function(s: number): (number, number) return sample(cx, s), sample(cz, s) end,
 		trail_d = trail_d, trail_half = trail_half, on_trail = on_trail, on_path = on_path,
 		section_at = section_at, road_at = road_at, road_line = road_line, on_road = on_road,

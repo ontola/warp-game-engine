@@ -109,14 +109,16 @@ local function new(seed: number, skill: number)
 		caution = if sc.best_ledge then 1.0 else 0.0
 		-- A big cliff coming up: head for the nearest chute in good time.
 		local band = c.band_ahead(b.s, reach + 25.0)
-		if band and band.h > 3.0 then
+		-- Ledges lie slanted: what counts is where this one crosses the bot's line.
+		local edge = if band then c.band_edge_s(band, b.d) else 0.0
+		if band and band.h > 3.0 and edge > b.s - 1.0 then
 			local pick = huge
 			for _, chute in band.chutes do
 				if abs(chute.d - b.d) < abs(pick - b.d) then pick = chute.d end
 			end
 			if pick < huge then
 				target_d = pick
-				if band.s - b.s < 30.0 then caution = 1.0 end
+				if edge - b.s < 30.0 then caution = 1.0 end
 			end
 		end
 		-- A gorge: line up with a rock bridge well before it.
