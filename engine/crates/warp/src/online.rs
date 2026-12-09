@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// The network protocol name. Bump it when the wire format changes.
-pub const ALPN: &[u8] = b"warp-couch/3";
+pub const ALPN: &[u8] = b"warp-couch/4";
 
 /// Frames a second the host sends; a follower ticks at this rate and
 /// interpolates between them.
@@ -186,8 +186,9 @@ pub struct WCam { pub pos: [f32; 3], pub target: [f32; 3], pub fov: f32 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum WHud {
     Text { text: String, pos: [f32; 2], size: f32, color: [f32; 4], align: u8, width: f32, outline: f32, ink: [f32; 4] },
-    Box { rect: [f32; 4], color: [f32; 4] },
+    Box { rect: [f32; 4], color: [f32; 4], radius: f32 },
     Circle { center: [f32; 2], radius: f32, color: [f32; 4] },
+    Tilt { pivot: [f32; 2], angle: f32, scale: f32 },
 }
 
 /// The HUD as changes: its new length and the items that differ by position.
@@ -245,8 +246,9 @@ pub fn hud_out(h: &HudItem) -> WHud {
     use render::hud::TextAlign;
     match h {
         HudItem::Text { text, pos, size, color, align, width, outline, ink } => WHud::Text { outline: *outline, ink: *ink, text: text.clone(), pos: *pos, size: *size, color: *color, align: match align { TextAlign::Left => 0, TextAlign::Center => 1, TextAlign::Right => 2 }, width: *width },
-        HudItem::Box { rect, color } => WHud::Box { rect: *rect, color: *color },
+        HudItem::Box { rect, color, radius } => WHud::Box { rect: *rect, color: *color, radius: *radius },
         HudItem::Circle { center, radius, color } => WHud::Circle { center: *center, radius: *radius, color: *color },
+        HudItem::Tilt { pivot, angle, scale } => WHud::Tilt { pivot: *pivot, angle: *angle, scale: *scale },
     }
 }
 
@@ -254,21 +256,60 @@ pub fn hud_in(h: &WHud) -> HudItem {
     use render::hud::TextAlign;
     match h {
         WHud::Text { text, pos, size, color, align, width, outline, ink } => HudItem::Text { outline: *outline, ink: *ink, text: text.clone(), pos: *pos, size: *size, color: *color, align: match align { 1 => TextAlign::Center, 2 => TextAlign::Right, _ => TextAlign::Left }, width: *width },
-        WHud::Box { rect, color } => HudItem::Box { rect: *rect, color: *color },
+        WHud::Box { rect, color, radius } => HudItem::Box { rect: *rect, color: *color, radius: *radius },
         WHud::Circle { center, radius, color } => HudItem::Circle { center: *center, radius: *radius, color: *color },
+        WHud::Tilt { pivot, angle, scale } => HudItem::Tilt { pivot: *pivot, angle: *angle, scale: *scale },
     }
 }
 
-/// Whether a HUD item lies anywhere on a screen of this size (items drawn for
-/// people on another couch land far outside it and are dropped).
+/// The HUD items that lie anywhere on a screen of this size (items drawn for
+/// people on another couch land far outside it and are dropped). Turned
+/// items are kept where they land.
+pub fn on_screen_items(items: Vec<HudItem>, screen: [u32; 2]) -> Vec<HudItem> {
+    let mut turn: Option<render::hud::Turn> = None;
+    let mut out: Vec<HudItem> = Vec::with_capacity(items.len());
+    for h in items {
+        if let HudItem::Tilt { pivot, angle, scale } = h {
+            turn = (angle != 0.0 || scale != 1.0).then_some(render::hud::Turn { pivot, angle, scale });
+            // Two in a row: only the last one matters.
+            if matches!(out.last(), Some(HudItem::Tilt { .. })) { out.pop(); }
+            out.push(h);
+            continue;
+        }
+        let keep = match turn {
+            None => on_screen(&h, screen),
+            Some(t) => {
+                // The item's box, turned: its corners' bounds on the screen.
+                let [x, y, w, hh] = extent(&h);
+                let c = [[x, y], [x + w, y], [x + w, y + hh], [x, y + hh]].map(|p| t.apply(p));
+                let (x0, y0) = (c.iter().map(|p| p[0]).fold(f32::MAX, f32::min), c.iter().map(|p| p[1]).fold(f32::MAX, f32::min));
+                let (x1, y1) = (c.iter().map(|p| p[0]).fold(f32::MIN, f32::max), c.iter().map(|p| p[1]).fold(f32::MIN, f32::max));
+                x1 >= 0.0 && y1 >= 0.0 && x0 <= screen[0] as f32 && y0 <= screen[1] as f32
+            }
+        };
+        if keep { out.push(h); }
+    }
+    // A tilt nothing follows, and a "straight again" at the very start, say nothing.
+    if matches!(out.last(), Some(HudItem::Tilt { .. })) { out.pop(); }
+    out
+}
+
+/// The rectangle a HUD item may cover, before any turn.
+fn extent(h: &HudItem) -> [f32; 4] {
+    match h {
+        HudItem::Text { pos, size, width, .. } => [pos[0] - width.max(*size * 8.0), pos[1], width.max(*size * 8.0) * 2.0, *size * 2.0],
+        HudItem::Box { rect, .. } => *rect,
+        HudItem::Circle { center, radius, .. } => [center[0] - radius, center[1] - radius, radius * 2.0, radius * 2.0],
+        HudItem::Tilt { pivot, .. } => [pivot[0], pivot[1], 0.0, 0.0],
+    }
+}
+
+/// Whether a straight HUD item lies anywhere on a screen of this size.
 pub fn on_screen(h: &HudItem, screen: [u32; 2]) -> bool {
     let (w, hgt) = (screen[0] as f32, screen[1] as f32);
     let inside = |x: f32, y: f32, ww: f32, hh: f32| x + ww >= 0.0 && y + hh >= 0.0 && x <= w && y <= hgt;
-    match h {
-        HudItem::Text { pos, size, width, .. } => inside(pos[0] - width.max(*size * 8.0), pos[1], width.max(*size * 8.0) * 2.0, *size * 2.0),
-        HudItem::Box { rect, .. } => inside(rect[0], rect[1], rect[2], rect[3]),
-        HudItem::Circle { center, radius, .. } => inside(center[0] - radius, center[1] - radius, radius * 2.0, radius * 2.0),
-    }
+    let [x, y, ww, hh] = extent(h);
+    inside(x, y, ww, hh)
 }
 
 /// A view rectangle far off any screen: the HUD a game draws for a person on

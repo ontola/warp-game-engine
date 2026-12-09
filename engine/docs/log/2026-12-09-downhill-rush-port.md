@@ -58,7 +58,7 @@ policy, so the pool and the picking page have to be made elsewhere.
 ## Not done
 
 - Not yet played by a person. The 0.8 s first frame is open.
-- Snowfall; animal heads; the Godot HUD's tilted stickers.
+- Snowfall; animal heads.
 
 ## Later the same day: Mancave, tick times, shadows, text
 
@@ -110,3 +110,29 @@ for the 35 cues); Joep picks by ear from the page it made. The picker threw
 away every file named beep or blip even for the countdown (fixed in
 1ab48f39), and a query needs each of its words in a file name, so the brief
 got one-word queries for the thin cues.
+
+## Later still: tilted stickers
+
+The HUD hung straight; the Godot original's stickers are askew. The Luau HUD
+could not turn anything, so the engine got `hud.tilt(x, y, degrees, scale)`:
+what is drawn after it is turned and scaled around a point, until `hud.tilt()`.
+
+- Boxes become one antialiased outline (`HudDrawList::smooth_polygon`, a one
+  pixel feather). A rounded box is now a single shape as well, instead of two
+  rectangles and four discs that blended twice where they overlapped when the
+  colour was translucent.
+- The glyph renderer only draws upright text. A turned run
+  (`HudDrawList::turn`) is rasterised once, letters over their stroke, into a
+  picture and drawn as a turned quad (`hud_turned_text.rs`). Angle, scale,
+  position and fading reuse the picture; a new wording, size or colour makes
+  a new one (at most 384 pictures, 16 MB). The quad sits in the painting
+  order where the text was drawn, so a card that slides over another covers
+  its words; upright text still lies over every shape of its layer.
+- Online: the wire HUD carries the tilt and the box radius (`warp-couch/4`).
+
+Downhill Rush: every card has its own tilt and sways a little; a card jumps
+when its rider gains a place, wins a round or goes out, shakes when a life
+is lost, and slides in from the side. The mountain's name, the toasts and
+the big text in the middle are tilted too, and their bounce now scales the
+picture instead of changing the text size. Checked headless on lavapipe
+(pictures and a clip of the cards); not timed on a GPU.

@@ -242,6 +242,10 @@ declare hud: {
 	-- A filled rectangle (default colour black at half alpha).
 	box: (x: number, y: number, w: number, h: number, color: Color?, radius: number?) -> (), -- radius: rounded corners, pixels
 	circle: (x: number, y: number, radius: number, color: Color?) -> (), -- a filled disc
+	-- Turn (degrees, clockwise) and scale everything drawn after this around
+	-- (x, y): tilted stickers, a card that pops. No arguments: straight again.
+	-- Each draw starts straight.
+	tilt: (x: number?, y: number?, degrees: number?, scale: number?) -> (),
 	-- A person's Splitscreen Club face (their profile art on a head in their skin
 	-- colour; a plain face outside Splitscreen Club), size pixels square at x, y
 	-- (top left). false for a bot or an unknown id.

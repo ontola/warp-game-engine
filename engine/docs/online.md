@@ -76,8 +76,8 @@ QUIC) on native builds; the format does not depend on it.
   - the sounds played that tick (`sound.play`), played again on the
     follower at the same positions;
   - the sky's name when it changes.
-  - Warp Humans (the protocol name is ALPN `warp-couch/3`; it changes
-    whenever the wire format does, last for HUD text outlines): every person who
+  - Warp Humans (the protocol name is ALPN `warp-couch/4`; it changes
+    whenever the wire format does, last for `hud.tilt` and rounded HUD boxes): every person who
     changed (pool slot, look, size, resident, pose name and time, gait,
     held hands, aim pitch, position in millimetres) and removed ids. A
     limp person carries its ragdoll's joints, so a body knocked down on

@@ -42,8 +42,14 @@ impl Default for Cam {
 pub enum HudItem {
     /// `outline`: a stroke of that many pixels around the letters in `ink` (0: none).
     Text { text: String, pos: [f32; 2], size: f32, color: [f32; 4], align: TextAlign, width: f32, outline: f32, ink: [f32; 4] },
-    Box { rect: [f32; 4], color: [f32; 4] },
+    /// `radius`: rounded corners of that many pixels (0: square). Below 0:
+    /// one tile of a mosaic (a face), drawn without soft edges when turned
+    /// so neighbours leave no seams.
+    Box { rect: [f32; 4], color: [f32; 4], radius: f32 },
     Circle { center: [f32; 2], radius: f32, color: [f32; 4] },
+    /// Everything after this is turned `angle` radians (clockwise) and
+    /// scaled around `pivot`, until the next one (`hud.tilt`).
+    Tilt { pivot: [f32; 2], angle: f32, scale: f32 },
 }
 
 /// The device player `i` plays on, when a host seated them on one
@@ -77,14 +83,9 @@ fn pad_letter(button: &str) -> String {
     }
 }
 
-/// A rounded box from rects and corner circles.
+/// A rounded box.
 fn rounded(hud: &mut Vec<HudItem>, r: [f32; 4], radius: f32, color: [f32; 4]) {
-    let rad = radius.min(r[2] / 2.0).min(r[3] / 2.0);
-    hud.push(HudItem::Box { rect: [r[0] + rad, r[1], r[2] - 2.0 * rad, r[3]], color });
-    hud.push(HudItem::Box { rect: [r[0], r[1] + rad, r[2], r[3] - 2.0 * rad], color });
-    for (x, y) in [(r[0] + rad, r[1] + rad), (r[0] + r[2] - rad, r[1] + rad), (r[0] + rad, r[1] + r[3] - rad), (r[0] + r[2] - rad, r[1] + r[3] - rad)] {
-        hud.push(HudItem::Circle { center: [x, y], radius: rad, color });
-    }
+    hud.push(HudItem::Box { rect: r, color, radius: radius.min(r[2] / 2.0).min(r[3] / 2.0).max(0.0) });
 }
 
 /// Pad button `button` as player `i` presses it, `size` pixels high with
@@ -1342,8 +1343,18 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             let mut c = lock(&core);
             match radius {
                 Some(r) if r > 0.5 && w > 0.0 && h > 0.0 => rounded(&mut c.hud, [x, y, w, h], r, col),
-                _ => c.hud.push(HudItem::Box { rect: [x, y, w, h], color: col }),
+                _ => c.hud.push(HudItem::Box { rect: [x, y, w, h], color: col, radius: 0.0 }),
             }
+            Ok(())
+        })),
+        // Turn and scale everything drawn after this around (x, y):
+        // `degrees` clockwise, `scale` times as large. No arguments: straight
+        // again. Each draw starts straight.
+        ("tilt", f!(core, move |_, (x, y, degrees, scale): (Option<f32>, Option<f32>, Option<f32>, Option<f32>)| {
+            let (angle, scale) = (degrees.unwrap_or(0.0).to_radians(), scale.unwrap_or(1.0).clamp(0.0, 100.0));
+            let pivot = [x.unwrap_or(0.0), y.unwrap_or(0.0)];
+            if !(pivot[0].is_finite() && pivot[1].is_finite() && angle.is_finite() && scale.is_finite()) { return Err(rt("hud.tilt: x, y, degrees and scale must be numbers")); }
+            lock(&core).hud.push(HudItem::Tilt { pivot, angle, scale });
             Ok(())
         })),
         // A filled disc around (x, y).
@@ -1364,7 +1375,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
                 if r[0] + r[2] <= bx as f32 || r[0] >= (bx + bs) as f32 || r[1] < by as f32 || r[1] >= (by + bs) as f32 { continue; }
                 let x0 = r[0].max(bx as f32);
                 let x1 = (r[0] + r[2]).min((bx + bs) as f32);
-                c.hud.push(HudItem::Box { rect: [x + (x0 - bx as f32) * k, y + (r[1] - by as f32) * k, (x1 - x0) * k + 0.5, k + 0.5], color: col });
+                c.hud.push(HudItem::Box { rect: [x + (x0 - bx as f32) * k, y + (r[1] - by as f32) * k, (x1 - x0) * k + 0.5, k + 0.5], color: col, radius: -1.0 });
             }
             Ok(true)
         })),

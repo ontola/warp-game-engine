@@ -1149,14 +1149,45 @@ impl LuaGame {
         // `menu` hook drew goes over the menu's backdrop.
         if self.menu.is_some() { list.rect(full, [0.02, 0.02, 0.05, 0.72], full); }
         let items = self.core().hud.clone();
+        // `hud.tilt`: what follows is turned and scaled around a point.
+        let mut turn: Option<render::hud::Turn> = None;
         for (k, item) in items.iter().enumerate() {
             match item {
-                HudItem::Box { rect, color } => list.rect(*rect, *color, full),
-                HudItem::Circle { center, radius, color } => list.circle(*center, *radius, *color, full),
-                HudItem::Text { text, pos, size: fs, color, align, width, outline, ink } => { if *outline > 0.0 { list.outline(k as u64 + 1, *outline, rgba(*ink)); } list.text.push(TextRun {
-                    id: k as u64 + 1, text: text.clone(), position: *pos, bounds: full, font_size: *fs, color: rgba(*color), font: FontFace::Body, align: *align,
-                    width: if *width > 0.0 { *width } else { (size[0] as f32 - pos[0]).max(fs * 4.0) },
-                }); }
+                HudItem::Tilt { pivot, angle, scale } => turn = (*angle != 0.0 || *scale != 1.0).then_some(render::hud::Turn { pivot: *pivot, angle: *angle, scale: *scale }),
+                HudItem::Box { rect, color, radius } => {
+                    let [x, y, w, h] = *rect;
+                    if w <= 0.0 || h <= 0.0 { continue; }
+                    let scale = turn.map_or(1.0, |t| t.scale);
+                    let at = |p: [f32; 2]| turn.map_or(p, |t| t.apply(p));
+                    let corners = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+                    if *radius > 0.25 {
+                        // One outline: four quarter circles, finer when larger.
+                        let r = radius.min(w / 2.0).min(h / 2.0);
+                        let steps = ((r * scale).sqrt() * 1.5).ceil().clamp(2.0, 16.0) as usize;
+                        let mut points = Vec::with_capacity(4 * (steps + 1));
+                        for (q, c) in [[x + w - r, y + r], [x + w - r, y + h - r], [x + r, y + h - r], [x + r, y + r]].into_iter().enumerate() {
+                            for s in 0..=steps {
+                                let a = (q as f32 - 1.0 + s as f32 / steps as f32) * std::f32::consts::FRAC_PI_2;
+                                points.push(at([c[0] + a.cos() * r, c[1] + a.sin() * r]));
+                            }
+                        }
+                        list.smooth_polygon(&points, *color, full);
+                    } else if turn.is_none() { list.rect(*rect, *color, full); }
+                    else if *radius < 0.0 { list.polygon(&corners.map(at), *color, full); }
+                    else { list.smooth_polygon(&corners.map(at), *color, full); }
+                }
+                HudItem::Circle { center, radius, color } => match turn {
+                    Some(t) => list.circle(t.apply(*center), *radius * t.scale, *color, full),
+                    None => list.circle(*center, *radius, *color, full),
+                },
+                HudItem::Text { text, pos, size: fs, color, align, width, outline, ink } => {
+                    if *outline > 0.0 { list.outline(k as u64 + 1, *outline, rgba(*ink)); }
+                    if let Some(t) = turn { list.turn(k as u64 + 1, t.pivot, t.angle, t.scale); }
+                    list.text.push(TextRun {
+                        id: k as u64 + 1, text: text.clone(), position: *pos, bounds: full, font_size: *fs, color: rgba(*color), font: FontFace::Body, align: *align,
+                        width: if *width > 0.0 { *width } else { (size[0] as f32 - pos[0]).max(fs * 4.0) },
+                    });
+                }
             }
         }
         // The start menu over the whole screen: the title, then the items.
