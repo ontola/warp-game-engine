@@ -246,6 +246,15 @@ detail budget (`error_cut_fill` 0.91 in all grown forests), which the
 grown trees fill and the recipe trees do not. So the cost of a grown
 forest is set by that budget per profile, and the tree decides how much
 picture the budget buys.
+## Low profile with full lighting
+
+`--profile low` with `KERN_SIMPLE_LIGHTING=0` (720 render lines, 512
+branch slots), same view at 2560x1440 output: biome 6.88 ms and 0.18M
+triangles, spruce 6.98 ms / 0.22M, birch 6.96 ms / 0.38M, oak 7.91 ms /
+1.5M. Nearly everything is voxels. The spruces hold up; birch and oak
+crowns read as clumps of round balls. In `frame.rs` the simple lighting
+path turns off the terrain shade classes and the voxel surface, which fits
+the brown ground and cut-off trees it draws in this demo.
 ## Wind
 
 Joep asked whether trunk and branches bend at several points and small
