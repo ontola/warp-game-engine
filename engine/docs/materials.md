@@ -76,6 +76,19 @@ game's surfaces apart. SpaceRacer and Spellstorm use it, and the `warp`
 runtime hot reloads it from a game's `surface.wgsl`. Its result then takes
 the weathering layers like any other material.
 
+Kernels that cannot reach a hook the game changed are made from a
+game-free shade module: the engine's chain with its own `game_surface.wgsl`
+and `game_lighting.wgsl`, the same text for every game, so a browser (and
+the native pipeline cache) reuses what the room or another game compiled
+(`shaders::GameFree`, decided from the WGSL call graph). Always shared:
+classify, the sky transmittance bake, fog injection, the RSM gather and
+filters, terrain coarse, the compact split's ambient kernel, far grass,
+voxel trees and the grass selection. A game that defines its own
+`game_glow` or a `lighting.wgsl` keeps its own compact light and lamp
+kernels (and, with `lighting.wgsl`, its own voxel shade); the kernels
+that run `game_surface` (`shade`, the surface halves, and for now the
+full split's light and terms halves) always use the game's module.
+
 ## Shading on simplified glTF meshes
 
 Set `"extras": {"warpPreserveShading": true}` on a glTF material when broad

@@ -79,7 +79,7 @@ fn shader_source_with(lighting: Option<&str>) -> String {
     )
 }
 pub(crate) fn compact_source() -> String {
-    format!("{}\n{}\n{}\n{}",crate::wind::shade_source(),
+    format!("{}\n{}\n{}\n{}",crate::shaders::game_free_shade_source(),
         include_str!("shaders/grass_common.wgsl"),crate::foliage_compact::selection_source(),
         include_str!("shaders/grass_compact.wgsl"))
 }
