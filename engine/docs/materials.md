@@ -76,6 +76,74 @@ game's surfaces apart. SpaceRacer and Spellstorm use it, and the `warp`
 runtime hot reloads it from a game's `surface.wgsl`. Its result then takes
 the weathering layers like any other material.
 
+### The warp_ library
+
+Every game surface, on all three tiers, gets `shaders/surface_lib.wgsl` put in
+front of its source (also when the game has no surface.wgsl). Its functions
+are pure (no bindings or textures), all start with `warp_`, and a game never
+includes or declares it. `uv` and `p` are world metres; `fw` is the pixel
+footprint in metres, `max(length(s.dx), length(s.dy))`, so detail fades out
+with distance instead of shimmering. The only engine name it reads is
+`SURFACE_LOW_DETAIL` (fewer octaves on phones). Do not define your own
+`warp_` names or `WarpMat`.
+
+Hashes, `warp_hIO` takes I numbers and returns O numbers, all in 0..1:
+
+- `warp_h11(f32) -> f32`, `warp_h21(vec2) -> f32`, `warp_h31(vec3) -> f32`
+- `warp_h12(f32) -> vec2`, `warp_h22(vec2) -> vec2`, `warp_h32(vec3) -> vec2`
+- `warp_h13(f32) -> vec3`, `warp_h23(vec2) -> vec3`, `warp_h33(vec3) -> vec3`
+
+Noise and patterns:
+
+- `warp_noise(vec2) -> f32`, `warp_noise3(vec3) -> f32`: smooth value noise, 0..1, one cell per unit.
+- `warp_fade(size, fw) -> f32`: 1 while detail of `size` metres is resolved, 0 once a pixel covers it; multiply fine detail by it.
+- `warp_fbm(p, fw) -> f32`: four octaves of noise (two on phones), 0..1, octaves dropped as they get finer than a pixel.
+- `warp_cells(p) -> vec3`: cellular noise, x distance to the nearest centre, y gap to the second nearest (0 on an edge), z a number per cell.
+- `warp_cracks(uv, size, width, fw, amount) -> f32`: thin broken crack lines over cells of `size` metres, 0..1.
+
+Colour and bumps:
+
+- `warp_srgb_to_linear(vec3)`, `warp_linear_to_srgb(vec3)`: the sRGB curves.
+- `warp_luma(c) -> f32`, `warp_shade(c, k, desat) -> vec3`: brightness, and brightness times `k` with `desat` of the colour taken out.
+- `warp_tilt(n, t1, t2, gx, gy, strength) -> vec3`: the normal tilted by a height's slope per metre along tangents t1, t2.
+- `warp_bump(n, dx, dy, dhx, dhy) -> vec3`: Godot-style bump from the height's change across the pixel.
+
+Materials return `WarpMat { albedo, rough, metal, h }` (h: height in metres,
+feed it to `warp_tilt` by sampling again a step along each tangent). `tint`
+is the entity colour, `ly` 0 at the foot of a wall and 1 at its top:
+
+- `warp_asphalt(uv, tint, fw)`: worn tar, patches, oil, cracks, puddles that mirror lamps.
+- `warp_pavement(uv, tint, fw)`: slabs with grout, some cracked or sunk.
+- `warp_brick(uv, ly, tint, fw)`: running bond with grime; `warp_brick_bare(uv, tint, fw)` is the bricks alone and `warp_weather(c, uv, ly, fw)` the grime (damp, rain streaks, soot) for any wall colour.
+- `warp_plaster(uv, ly, tint, fw)`: render with stains, cracks and bare brick showing.
+- `warp_concrete(uv, ly, side, tint, fw)`: pits, cracks, and with `side` form lines and grime.
+- `warp_wood(uv, tint, fw)`: planks with grain, knots and gaps.
+- `warp_bark(uv, tint, fw)`: ridges and furrows along y, lichen.
+- `warp_rust(c0, uv, amount, fw)`: painted metal with rust coming through (`amount` 0..1), flaking rims, scratches.
+- `warp_tiles(uv, tint, fw)`: roof tiles in courses, some slipped, moss in the laps.
+
+Constants `WARP_MORTAR`, `WARP_SOOT`, `WARP_EARTH`, `WARP_RUST`,
+`WARP_RUST_DARK` and `WARP_BRICK` are colours (vec3) the materials use.
+
+A complete surface with two kinds (`surface = 0` brick, `1` rusty metal):
+
+```wgsl
+fn game_surface(s: SurfaceIn) -> SurfaceOut {
+    let fw = max(max(length(s.dx), length(s.dy)), 0.0005);
+    let side = abs(s.n.y) < 0.7;                       // walls: uv runs along x or z, then up
+    let uv = select(s.p.xz, vec2<f32>(s.p.x + s.p.z, s.p.y), side);
+    var m = WarpMat(s.tint, s.rough, s.metal, 0.0);
+    if s.kind == 0u { m = warp_brick(uv, clamp(s.local.y + 0.5, 0.0, 1.0), s.tint, fw); }
+    if s.kind == 1u { m = warp_rust(s.tint, uv, 0.3, fw); }
+    return SurfaceOut(m.albedo, s.n, m.rough, m.metal, vec3<f32>(0.0));
+}
+```
+
+Dead Miles (`games/dead-miles/surface.wgsl`) is the longest example: its
+ground, walls, roofs and wrecks are the library materials plus a few of its
+own (`dm_`). The shared text is in the plan's step 6
+(`shared-shade-plan.md`).
+
 ## Shading on simplified glTF meshes
 
 Set `"extras": {"warpPreserveShading": true}` on a glTF material when broad

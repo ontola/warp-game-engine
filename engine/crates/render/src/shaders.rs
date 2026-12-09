@@ -151,8 +151,15 @@ fn forward_lit_with(surface: String) -> Result<String, String> {
     Ok(source)
 }
 
-/// A game surface without its own `game_glow` gets the one that adds none.
+/// The shared `warp_` library (surface_lib.wgsl): pure functions every game
+/// surface may call, on every tier. Put in front of the surface source.
+pub(crate) const SURFACE_LIB: &str = include_str!("shaders/surface_lib.wgsl");
+
+/// A game surface without its own `game_glow` gets the one that adds none,
+/// and every surface gets the `warp_` library in front of it.
 fn with_glow(mut source: String) -> String {
+    source.insert_str(0, "\n");
+    source.insert_str(0, SURFACE_LIB);
     if !source.contains("fn game_glow(") {
         source.push_str("\nfn game_glow(p: vec3<f32>, instance: u32, material: u32) -> vec4<f32> { return vec4<f32>(0.0); }\n");
     }
@@ -269,6 +276,57 @@ mod tests {
         let full = module.entry_points.iter().position(|point| point.name == "shade").unwrap();
         assert!(!info.get_entry_point(compact)[room].is_empty());
         assert!(!info.get_entry_point(full)[room].is_empty());
+    }
+
+    fn validate(name: &str, source: &str) {
+        let module = naga::front::wgsl::parse_str(source).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+            .validate(&module).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));
+    }
+
+    /// The warp_ library is pure: no bindings or globals, only the engine's
+    /// SURFACE_LOW_DETAIL switch, and small (it is parsed for every game).
+    #[test]
+    fn surface_library_is_pure_and_small() {
+        assert!(SURFACE_LIB.lines().count() <= 450, "surface_lib.wgsl grew to {} lines", SURFACE_LIB.lines().count());
+        for banned in ["@group", "var<uniform", "var<storage", "textureSample", "override "] {
+            assert!(!SURFACE_LIB.contains(banned), "surface_lib.wgsl uses {banned}");
+        }
+        validate("surface_lib", &format!("const SURFACE_LOW_DETAIL: bool = false;\n{SURFACE_LIB}"));
+        validate("surface_lib (low detail)", &format!("const SURFACE_LOW_DETAIL: bool = true;\n{SURFACE_LIB}"));
+        let module = naga::front::wgsl::parse_str(&format!("const SURFACE_LOW_DETAIL: bool = false;\n{SURFACE_LIB}")).unwrap();
+        assert!(module.global_variables.is_empty());
+        for (_, f) in module.functions.iter() { assert!(f.name.as_deref().unwrap().starts_with("warp_")); }
+    }
+
+    /// The whole 26-file shading chain with the library in front of the
+    /// built-in surface and of each game's surface.wgsl in the repo parses
+    /// and validates (no name clashes with the chain), and so does the low
+    /// tier's source for the surfaces that tier can run.
+    #[test]
+    fn shade_chain_validates_with_the_library_for_every_game_surface() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../games/");
+        let read = |p: &str| std::fs::read_to_string(format!("{root}{p}")).unwrap_or_else(|e| panic!("{p}: {e}"));
+        let cases = [
+            ("built-in", built_in("game_surface.wgsl").to_owned(), true),
+            ("dead-miles", read("dead-miles/surface.wgsl"), true),
+            ("neon-siege", read("neon-siege/surface.wgsl"), true),
+            ("downhill-rush", read("downhill-rush/surface.wgsl"), true),
+            ("warp-theft-auto", read("warp-theft-auto/surface.wgsl"), false),
+            ("spaceracer", format!("{}\n{}", read("spaceracer/app/shaders/vehicle_data.wgsl"), read("spaceracer/app/shaders/surfaces.wgsl")), true),
+            ("spellstorm", format!("{}\n{}\n{}", read("spellstorm/app/src/surface.wgsl"), read("spellstorm/app/src/making.wgsl"), read("spellstorm/app/src/making_glow.wgsl")), true),
+        ];
+        let slot = BUILT_IN.iter().position(|(name, _)| *name == "game_surface.wgsl").unwrap();
+        for (name, game, low_tier) in cases {
+            let mut snapshot = Snapshot::read(None).unwrap();
+            snapshot.files[slot] = with_glow(game.clone());
+            assert!(snapshot.files[slot].contains("fn warp_h21("), "{name}: library missing");
+            validate(&format!("{name} (full chain)"), &snapshot.shade());
+            if low_tier {
+                let source = forward_lit_with(with_glow(game)).unwrap_or_else(|e| panic!("{name} (low tier): {e}"));
+                assert!(source.contains("fn warp_fbm("), "{name}: library missing on the low tier");
+            }
+        }
     }
 
     #[test]
