@@ -530,8 +530,29 @@ fn apply_wire(opts: &[(String, Value)], wire: &mut Option<Wire>) -> mlua::Result
     Ok(())
 }
 
+/// Vertices packed in a Luau buffer: 32 bytes each, eight little-endian
+/// f32 (position, normal, UV). Normals are normalised here; a zero normal
+/// points up.
+fn packed_vertices(data: &mlua::Buffer, what: &str) -> mlua::Result<Vec<render::cluster::Vertex>> {
+    let bytes = data.to_vec();
+    if bytes.is_empty() || bytes.len() % 32 != 0 { return Err(rt(format!("{what}: the buffer holds 32 bytes per vertex (x y z, nx ny nz, u v as f32)"))); }
+    let mut out = Vec::with_capacity(bytes.len() / 32);
+    for v in bytes.chunks_exact(32) {
+        let f = |i: usize| f32::from_le_bytes([v[i * 4], v[i * 4 + 1], v[i * 4 + 2], v[i * 4 + 3]]);
+        let pos = Vec3::new(f(0), f(1), f(2));
+        let normal = Vec3::new(f(3), f(4), f(5)).try_normalize().unwrap_or(Vec3::Y);
+        let uv = [f(6), f(7)];
+        if !pos.is_finite() || pos.abs().max_element() > 1_000_000. || !uv.iter().all(|u| u.is_finite()) {
+            return Err(rt(format!("{what}: invalid position or UV")));
+        }
+        out.push(render::cluster::Vertex { pos: pos.to_array(), normal: normal.to_array(), uv });
+    }
+    Ok(out)
+}
+
 /// Read and validate the entire geometry before touching scene storage.
-fn mesh_parts(parts: Table) -> mlua::Result<Vec<crate::world::geometry::MeshPart>> {
+/// `reshape`: triangles may be degenerate (spare room for later shapes).
+fn mesh_parts(parts: Table, reshape: bool) -> mlua::Result<Vec<crate::world::geometry::MeshPart>> {
     use crate::world::geometry::{MeshPart, MAX_VERTICES, MAX_INDICES};
     use render::cluster::Vertex;
     if !(1..=32).contains(&parts.raw_len()) { return Err(rt("world.mesh expects 1..32 parts")); }
@@ -540,11 +561,48 @@ fn mesh_parts(parts: Table) -> mlua::Result<Vec<crate::world::geometry::MeshPart
     for n in 1..=parts.raw_len() {
         let part:Table=parts.raw_get(n)?;
         let mut look=Look::default();
-        for (k,v) in options(&part, &["positions","normals","uvs","indices","color","roughness","metal","surface"], "mesh part")? {
+        for (k,v) in options(&part, &["positions","normals","uvs","indices","data","color","roughness","metal","surface"], "mesh part")? {
             look_key(&mut look,&k,&v)?;
         }
         if !look.color.iter().all(|v|v.is_finite()) || !look.roughness.is_finite() || !look.metal.is_finite() {
             return Err(rt("mesh material must be finite"));
+        }
+        // Packed vertices; without indices every three vertices are a triangle.
+        if let Some(data) = part.raw_get::<Option<mlua::Buffer>>("data")? {
+            if part.contains_key("positions")? || part.contains_key("normals")? || part.contains_key("uvs")? {
+                return Err(rt("mesh part: give data, or positions and normals, not both"));
+            }
+            let vertices = packed_vertices(&data, "mesh part data")?;
+            let count = vertices.len();
+            let triangles: Vec<u32> = match part.raw_get::<Option<Table>>("indices")? {
+                None => {
+                    if count % 3 != 0 { return Err(rt("mesh part data without indices needs three vertices per triangle")); }
+                    (0..count as u32).collect()
+                }
+                Some(indices) => {
+                    let faces = indices.raw_len();
+                    if faces < 3 || faces % 3 != 0 { return Err(rt("mesh indices come in triples")); }
+                    let mut triangles = Vec::with_capacity(faces);
+                    for i in 1..=faces {
+                        let v: f64 = indices.raw_get(i)?;
+                        if !(1.0..=count as f64).contains(&v) || v.fract() != 0. { return Err(rt("mesh indices must reference 1-based vertices")); }
+                        triangles.push(v as u32 - 1);
+                    }
+                    triangles
+                }
+            };
+            nv += count; ni += triangles.len();
+            if count < 3 || nv > MAX_VERTICES || ni > MAX_INDICES { return Err(rt("world.mesh geometry budget exceeded")); }
+            if !reshape {
+                for face in triangles.chunks_exact(3) {
+                    let point = |i: u32| Vec3::from(vertices[i as usize].pos);
+                    if (point(face[1]) - point(face[0])).cross(point(face[2]) - point(face[0])).length_squared() == 0. {
+                        return Err(rt("degenerate mesh triangle"));
+                    }
+                }
+            }
+            result.push(MeshPart { vertices, indices: triangles, look });
+            continue;
         }
         let positions:Table=part.raw_get("positions")?;
         let normals:Table=part.raw_get("normals")?;
@@ -580,7 +638,7 @@ fn mesh_parts(parts: Table) -> mlua::Result<Vec<crate::world::geometry::MeshPart
         }
         for face in triangles.chunks_exact(3) {
             let point=|i:u32| Vec3::from(vertices[i as usize].pos);
-            if (point(face[1])-point(face[0])).cross(point(face[2])-point(face[0])).length_squared()==0. {
+            if !reshape && (point(face[1])-point(face[0])).cross(point(face[2])-point(face[0])).length_squared()==0. {
                 return Err(rt("degenerate mesh triangle"));
             }
         }
@@ -901,14 +959,24 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
                 sim(&c,"world.mesh")?;
                 let Value::Table(parts)=parts else {return Err(rt("world.mesh expects a list of parts"));};
                 let mut s=Spawn { solid:false,..Default::default() };
+                let mut reshape=None;
                 if let Value::Table(t)=opts {
-                    let opts=options(&t,&["pos","rot","size","solid","visible","tag"],"world.mesh")?;
+                    let mut opts=options(&t,&["pos","rot","size","solid","visible","tag","reshape"],"world.mesh")?;
+                    if let Some(i)=opts.iter().position(|(k,_)|k=="reshape") {
+                        let radius=number(&opts.remove(i).1,"reshape")?;
+                        if !(radius>0. && radius<=1000.) { return Err(rt("world.mesh: reshape is a radius in metres, up to 1000")); }
+                        reshape=Some(radius);
+                    }
                     apply(&opts,&mut s.shape,&mut s.look,&mut s.pos,&mut s.rot,&mut s.size,&mut s.solid,&mut s.visible,&mut s.shadow_only,&mut s.tag)?;
                     if !s.pos.is_finite() || !s.rot.is_finite() || !s.size.is_finite() { return Err(rt("mesh transform must be finite")); }
                 } else if !opts.is_nil() {
                     return Err(rt("world.mesh expects an options table"));
                 }
-                c.world.add_geometry(mesh_parts(parts)?,s).map_err(rt)
+                let parts=mesh_parts(parts,reshape.is_some())?;
+                if let Some(radius)=reshape && parts.iter().flat_map(|p|&p.vertices).any(|v|Vec3::from(v.pos).length()>radius) {
+                    return Err(rt("world.mesh: a vertex lies outside the reshape radius"));
+                }
+                c.world.add_geometry_with(parts,s,reshape).map_err(rt)
             };
             Ok(match spawn() {
                 Ok(id) => (Some(id),None),
@@ -943,6 +1011,13 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             let mut c = lock(&core);
             sim(&c, "world.set_parent")?;
             c.world.set_parent(id, parent).map_err(rt)
+        })),
+        ("reshape", f!(core, move |_, (id, part, data, first): (u32, u32, mlua::Buffer, Option<u32>)| {
+            let vertices = packed_vertices(&data, "world.reshape")?;
+            let (Some(part), Some(first)) = (part.checked_sub(1), first.unwrap_or(1).checked_sub(1)) else { return Err(rt("world.reshape: part and first count from 1")) };
+            let mut c = lock(&core);
+            sim(&c, "world.reshape")?;
+            c.world.reshape_geometry(id, part as usize, first as usize, &vertices).map_err(rt)
         })),
         ("place", f!(core, move |_, (id, pos, yaw): (u32, Value, Option<f32>)| {
             let p = vec3(&pos, "world.place position")?;

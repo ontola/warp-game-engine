@@ -6,7 +6,7 @@ use render::cluster::{ClusterMesh, Part, Vertex};
 use render::scene::{MeshRef, Scene};
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct MeshPart {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
@@ -57,6 +57,10 @@ impl Spans {
 
 struct Geometry {
     source: Arc<[MeshPart]>,
+    /// A reshapeable mesh: the radius around its origin every shape stays in.
+    reshape: Option<f32>,
+    /// Scene vertices rewritten since the last upload.
+    dirty: Range<usize>,
     bounds: (Vec3, Vec3),
     mesh: usize,
     materials: Range<usize>,
@@ -118,10 +122,23 @@ impl Pool {
 }
 
 impl World {
+    #[cfg(test)]
     pub(crate) fn add_geometry(
         &mut self,
         source: Vec<MeshPart>,
+        spawn: Spawn,
+    ) -> Result<u32, String> {
+        self.add_geometry_with(source, spawn, None)
+    }
+
+    /// `reshape`: keep every vertex and triangle as authored (no levels of
+    /// detail), so `reshape_geometry` can rewrite the vertices in place. The
+    /// radius bounds every later shape around the mesh's own origin.
+    pub(crate) fn add_geometry_with(
+        &mut self,
+        source: Vec<MeshPart>,
         mut spawn: Spawn,
+        reshape: Option<f32>,
     ) -> Result<u32, String> {
         if self.entities.len() >= self.capacity() {
             return Err("world.mesh: entity budget exceeded".into());
@@ -134,16 +151,63 @@ impl World {
             return Err("world.mesh: live generated geometry budget exceeded".into());
         }
         let key = self.next;
-        self.install_geometry(key, source.into());
+        self.install_geometry(key, source.into(), reshape);
         spawn.shape = Shape::Generated(key);
         self.spawn(spawn)
     }
 
     pub(super) fn copy_geometry(&self, key: u32, target: &mut World) {
-        target.install_geometry(key, self.geometry.entries[&key].source.clone());
+        let g = &self.geometry.entries[&key];
+        target.install_geometry(key, g.source.clone(), g.reshape);
     }
 
-    fn install_geometry(&mut self, key: u32, source: Arc<[MeshPart]>) {
+    /// Rewrite vertices of one part of a reshapeable mesh, from `first`
+    /// (0-based). Nothing is rebuilt: the bytes go to the GPU on the next
+    /// flush. Triangles and materials stay as authored.
+    pub(crate) fn reshape_geometry(
+        &mut self,
+        id: u32,
+        part: usize,
+        first: usize,
+        vertices: &[Vertex],
+    ) -> Result<(), String> {
+        let key = match self.entities.get(&id).map(|e| &e.shape) {
+            Some(Shape::Generated(key)) => *key,
+            Some(_) => return Err("world.reshape: not a world.mesh entity".into()),
+            None => return Err(format!("no entity {id} (removed, or never spawned)")),
+        };
+        let g = self.geometry.entries.get_mut(&key).ok_or("unknown generated mesh")?;
+        let radius = g.reshape.ok_or("world.reshape: make the mesh with world.mesh(parts, {reshape = radius})")?;
+        let count = g.source.get(part).ok_or("world.reshape: no such part")?.vertices.len();
+        if first.checked_add(vertices.len()).is_none_or(|end| end > count) {
+            return Err(format!("world.reshape: vertices {}..{} outside the part's {count}", first + 1, first + vertices.len()));
+        }
+        if vertices.iter().any(|v| !(Vec3::from(v.pos).length_squared() <= radius * radius) || !v.uv.iter().all(|u| u.is_finite())) {
+            return Err(format!("world.reshape: a vertex is not finite or lies outside the mesh's reshape radius ({radius} m)"));
+        }
+        let before: usize = g.source[..part].iter().map(|p| p.vertices.len()).sum();
+        let at = g.vertices.start + before + first;
+        self.scene.vertices[at..at + vertices.len()].copy_from_slice(vertices);
+        // The source rebuilds this mesh in a fresh scene: keep it current.
+        if Arc::get_mut(&mut g.source).is_none() {
+            g.source = g.source.iter().cloned().collect();
+        }
+        Arc::get_mut(&mut g.source).unwrap()[part].vertices[first..first + vertices.len()].copy_from_slice(vertices);
+        g.dirty = if g.dirty.is_empty() { at..at + vertices.len() } else { g.dirty.start.min(at)..g.dirty.end.max(at + vertices.len()) };
+        Ok(())
+    }
+
+    pub(super) fn upload_geometry(&mut self, gpu: &render::Gpu, r: &render::Renderer) -> Result<(), String> {
+        for g in self.geometry.entries.values_mut() {
+            if !g.dirty.is_empty() {
+                r.update_vertices(gpu, g.dirty.start, &self.scene.vertices[g.dirty.clone()])?;
+                g.dirty = 0..0;
+            }
+        }
+        Ok(())
+    }
+
+    fn install_geometry(&mut self, key: u32, source: Arc<[MeshPart]>, reshape: Option<f32>) {
         let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
         let palette: Vec<_> = source.iter().map(|p| super::material(&p.look)).collect();
         let materials = self
@@ -163,7 +227,14 @@ impl World {
                 material: (materials.start + slot) as u32,
             });
         }
-        let mut cooked = ClusterMesh::build(&parts);
+        let mut cooked = match reshape {
+            // Source vertices and triangles in order, one bound for all clusters.
+            Some(radius) => {
+                (lo, hi) = (Vec3::splat(-radius), Vec3::splat(radius));
+                ClusterMesh::build_fixed(&parts, [0.0, 0.0, 0.0, radius])
+            }
+            None => ClusterMesh::build(&parts),
+        };
         let pool = &mut self.geometry;
         let sc = &mut self.scene;
         let vertices = pool.vertices.put(&mut sc.vertices, &cooked.vertices);
@@ -200,6 +271,8 @@ impl World {
             key,
             Geometry {
                 source,
+                reshape,
+                dirty: 0..0,
                 bounds,
                 mesh,
                 materials,
@@ -274,5 +347,34 @@ mod tests {
         assert!(w.remove(second));
         assert_eq!(w.geometry.live_vertices, 0);
         assert_eq!(w.geometry.live_indices, 0);
+    }
+
+    #[test]
+    fn a_reshapeable_mesh_rewrites_vertices_in_place_without_a_rebuild() {
+        let mut w = World::new(Path::new("."), 16);
+        let plain = w.add_geometry(triangle(3.), Spawn::default()).unwrap();
+        let id = w.add_geometry_with(triangle(0.), Spawn::default(), Some(10.)).unwrap();
+        assert!(w.reshape_geometry(plain, 0, 0, &[]).is_err(), "an ordinary mesh keeps its shape");
+        w.rebuild = false;
+        let moved = [[2., 1., 0.], [2., 1., 1.]].map(|pos| Vertex { pos, normal: [0., 1., 0.], uv: [7., 0.] });
+        w.reshape_geometry(id, 0, 1, &moved).unwrap();
+        assert!(!w.rebuild, "reshaping must not rebuild the renderer");
+        let Shape::Generated(key) = w.get(id).unwrap().shape else { panic!() };
+        let g = &w.geometry.entries[&key];
+        assert_eq!(g.dirty.len(), 2);
+        assert_eq!(w.scene.vertices[g.vertices.start + 1].pos, [2., 1., 0.]);
+        assert_eq!(w.scene.vertices[g.vertices.start].pos, [0., 0., 0.], "vertices before `first` stay");
+        assert_eq!(g.source[0].vertices[2].uv, [7., 0.]);
+        // Outside the radius, past the end, or a part that does not exist.
+        let far = [Vertex { pos: [11., 0., 0.], normal: [0., 1., 0.], uv: [0., 0.] }];
+        assert!(w.reshape_geometry(id, 0, 0, &far).is_err());
+        assert!(w.reshape_geometry(id, 0, 2, &moved).is_err());
+        assert!(w.reshape_geometry(id, 1, 0, &moved).is_err());
+        // A fresh scene keeps the new shape.
+        w.fresh_scene().unwrap();
+        let Shape::Generated(key) = w.get(id).unwrap().shape else { panic!() };
+        let g = &w.geometry.entries[&key];
+        assert_eq!(w.scene.vertices[g.vertices.start + 2].pos, [2., 1., 1.]);
+        assert_eq!(g.reshape, Some(10.));
     }
 }

@@ -1,0 +1,13 @@
+title = "Downhill Rush"
+id = "downhill-rush"
+tick_rate = 60
+split = false
+players = 1
+bots = 3
+min_players = 1
+seed = 1
+fresh_seed = true
+sky = "afternoon:clear"
+max_entities = 6000
+steps = 60000000
+memory_mb = 192
