@@ -1959,6 +1959,7 @@ mod tests {
     /// ready, so the host dropped its loading screen onto nothing. Ready now
     /// waits for the first frame with the match's scene.
     #[test]
+    #[ignore = "GPU: draws the match's first frame (over a minute on a software GPU, hangs on CI's Windows runner)"]
     fn ready_waits_for_the_first_frame_with_the_scene() {
         use std::net::TcpListener;
         use tungstenite::Message;

@@ -25,7 +25,7 @@ jobs:
         run: node --test engine/tools/test_browser_page.cjs engine/tools/test_web_catalog.cjs
   native:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
