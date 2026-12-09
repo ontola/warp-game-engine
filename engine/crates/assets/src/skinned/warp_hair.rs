@@ -417,7 +417,7 @@ fn grow(root: Vec3, normal: Vec3, cut: Cut, skull: &Skull, id: u32) -> [Vec3; PO
     let gather = {
         let centre = (cell - astray * 1.5 + Vec3::splat(0.5) + (Vec3::new(of_tuft(1), of_tuft(2), of_tuft(3)) - 0.5) * 0.4) * TUFT;
         let to = centre - root;
-        (to - normal * to.dot(normal)) * 0.6 * cut.coil
+        (to - normal * to.dot(normal)) * 0.45 * cut.coil
     };
     let uneven = (0.78 + 0.2 * lock(11) + 0.12 * roll(1)) * (1. - cut.coil) + (0.92 + 0.10 * of_tuft(7)) * cut.coil;
     let length = cut.length(root, skull.centre.y + skull.radii.y) * uneven;
@@ -478,12 +478,14 @@ fn grow(root: Vec3, normal: Vec3, cut: Cut, skull: &Skull, id: u32) -> [Vec3; PO
     // The strand is laid in steps much shorter than its segments.
     let pace = (length / 18.).clamp(0.0008, 0.005 - 0.004 * cut.coil);
     // A coil: the strand winds round its own line.
-    // Grown long, the coils are larger and looser.
+    // Grown long, the coils are larger and looser. The hairs of one tuft
+    // wind at their own width and turn, so a short crop covers the scalp
+    // instead of stacking on one coil.
     let loose = (length / 0.03).clamp(1., 1.6);
     let spiral = (
-        (0.0020 + 0.0012 * of_tuft(4)) * (0.75 + 0.25 * roll(13)) * loose,
+        (0.0020 + 0.0012 * of_tuft(4)) * (0.8 + 0.35 * roll(13)) * loose,
         std::f32::consts::TAU / ((0.0065 + 0.004 * of_tuft(5)) * loose) * if tuft & 1 == 0 { 1. } else { -1. },
-        std::f32::consts::TAU * of_tuft(6) + 0.8 * (roll(17) - 0.5),
+        std::f32::consts::TAU * of_tuft(6) + 1.6 * (roll(17) - 0.5),
     );
     // Every coiled hair also kinks its own way as it grows, so a mass of
     // it is hairs in all directions and not a brush of spokes.
