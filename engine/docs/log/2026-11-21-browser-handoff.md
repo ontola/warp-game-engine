@@ -1,7 +1,7 @@
 # Handoff: Splitscreen Club in a browser
 
 Written 21 November 2026 to hand the browser host to the next agent. How
-the build works now is in [browser.md](browser.md) ("Luau games:
+the build works now is in [browser.md](../browser.md) ("Luau games:
 Splitscreen Club in a browser"); this file lists what is done, how to test
 it, and what is left, in order.
 

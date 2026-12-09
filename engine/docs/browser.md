@@ -175,8 +175,7 @@ every frame drops contact and reflection occlusion, traced reflections,
 bloom and lens flare. GI stays on: without it a character in a dark corner
 of the room has no light at all and turns black. The page logs "phone preset" when
 it is on. `--bare` builds `examples/warp_web.rs`
-(crate `warp`) instead: the games and those buttons, no room. What is
-left to do is in [browser-handoff.md](browser-handoff.md).
+(crate `warp`) instead: the games and those buttons, no room.
 
 `--games a,b` picks which `games/` folders are served (default: the six
 Luau games); `games/library.json` is the shelf (titles and player counts
@@ -252,17 +251,18 @@ own repository. From the Warp repository run the production profile:
 python3 engine/tools/build-web.py --production-shelf ../ballkickers ../frog-fighter
 ```
 
-The profile stages both exports, their covers and one shared Godot runtime.
-It registers `godot/ballkickers/index.html` and `godot/frog-fighter/index.html`
-on the default six Luau and two built-in Rust games. It also works offline
-with the game exports, engine build dependencies and toolchain installed.
-For a custom selection with already staged HTML files, use
+The profile stages both exports, their covers and one shared Godot runtime
+alongside the default Warp shelf. It also works offline with the game
+exports, engine build dependencies and toolchain installed. For a custom
+selection with already staged HTML files, use
 `--warp --games ... --web-game MANIFEST ENTRY COVER`. A plain `--warp`
-builds the engine's own default shelf. Check `build/web/games/library.json` for all ten
-entries. Publish the complete staging directory together under `/play/` so
-the lobby, game entry points, runtime, covers and story assets keep their
-relative URLs. Each HTML entry is relative to the site's root, for example
-`godot/ballkickers/index.html` opens at `/play/godot/ballkickers/index.html`.
+builds the engine's default shelf. Inspect `build/web/games/library.json`
+for the staged game IDs and the
+[live catalog](https://splitscreen.club/play/games/library.json) for the
+production shelf. Serve the complete staging directory locally to exercise
+relative URLs. Each HTML entry is relative to the build directory, for example
+`godot/ballkickers/index.html`. Follow the [release runbook](play-release.md)
+for previews and production changes.
 
 Production also serves the profile's `godot/` directory persistently under
 `https://splitscreen.club/play/godot/`, outside replaceable lobby releases.

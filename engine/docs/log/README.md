@@ -52,6 +52,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
 - [Port Meridian interiors, residents and four-player frame times](2026-11-22-warp-theft-auto-interiors.md)
 - [Warp Theft Auto in four views at 1080p and 4K](2026-11-22-warp-theft-auto.md)
 - [Warp Human face texture memory](2026-11-22-warp-human-skin-memory.md)
+- [Browser host handoff, 21 November](2026-11-21-browser-handoff.md)
 - [Terrain Fly patch selection, forest streaming and sun shadows](2026-11-21-terrain-fly-performance.md)
 - [Voxel rasterization and brick culling](2026-11-21-voxel-render-cull.md)
 - [Swiss forest shadow replay and depth-culling measurements, 18 November](2026-11-18-forest-shadow-replay.md)
