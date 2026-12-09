@@ -426,9 +426,10 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
     };
     // Limbs without a bone of their own ride the trunk. One bone holds
     // MAX_BRANCH_MEMBERS members, and a grown crown has several times that on
-    // limbs too many to each get a bone, so the trunk is cut into rigid
-    // lengths that each carry the whorls springing from them. They do not
-    // bend (stiffness 1): the trunk sways at the leader joints as before.
+    // limbs too many to each get a bone, so the trunk is cut into lengths
+    // that each carry the whorls springing from them, the first right above
+    // the foot. The trunk bends a little at every cut, so it sways along its
+    // whole length and takes every limb with it.
     let mut carrier = vec![false; n];
     {
         let mut members = vec![0usize; n];
@@ -447,7 +448,7 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
             let own = members[i] - above[i].map_or(0, |next| members[next]);
             if leader_joints[i] {
                 load = 0;
-            } else if load > 0 && load + own > MAX_BRANCH_MEMBERS / 2 && carriers < budget / 3 && plant.segments[i].parent.is_some() {
+            } else if load > 0 && (carriers == 0 || load + own > MAX_BRANCH_MEMBERS / 2) && carriers < budget / 3 && plant.segments[i].parent.is_some() {
                 carrier[i] = true;
                 carriers += 1;
                 load = 0;
@@ -548,8 +549,10 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
     let mut limb = vec![0; n];
     let mut branches = vec![BranchGroup { id: seed ^ 0x4252_414e_4348, parent: None, rest: Mat4::IDENTITY, stiffness: 1.0 }];
     let mut inverse = vec![Mat4::IDENTITY];
-    // The stiffest a bone's children may be: its own, or for a rigid trunk
-    // length what it inherited.
+    // The stiffest a bone's children may be: its own, or for a trunk length
+    // what it inherited. The trunk lengths share one joint's bend between
+    // them, so many cuts do not add up to a whip.
+    let trunk_cuts = carrier.iter().filter(|&&yes| yes).count().max(1) as f32;
     let mut cap = vec![1.0f32];
     for (i, s) in plant.segments.iter().enumerate() {
         let parent = s.parent.map_or(0, |p| limb[p as usize]);
@@ -561,7 +564,7 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
         let support_radius = if s.order == 0 { plant.trunk_radius().max(1e-5) } else { max_radius };
         let relative_radius = (s.radius[0] / support_radius).clamp(0., 1.);
         let bends = (0.16 + 0.76 * relative_radius.sqrt()).min(cap[parent as usize]);
-        let stiffness = if carrier[i] { 1.0 } else { bends };
+        let stiffness = if carrier[i] { 1.0 - (1.0 - bends) / trunk_cuts } else { bends };
         cap.push(if carrier[i] { cap[parent as usize] } else { bends });
         limb[i] = branches.len() as u32;
         branches.push(BranchGroup {
@@ -753,6 +756,36 @@ mod tests {
         }
     }
 
+    #[test]
+    #[ignore = "prints which joints a spruce has and how its brushes move; run with --ignored --nocapture"]
+    fn spruce_wind_joints() {
+        for age in [24, 55] {
+            let (seed, look) = (7u64, Look::norway_spruce());
+            let plant = grow(&Species::norway_spruce(), age, seed);
+            let (assembly, counts) = assemble(&plant, &Parts::for_look(&look), look, seed, limits()).unwrap();
+            let by_id: std::collections::HashMap<_, _> = assembly.branches.iter().enumerate().map(|(i, b)| (b.id, i)).collect();
+            let mut owners = vec![0usize; plant.segments.len()];
+            let mut kind = vec![9u32; assembly.branches.len()];
+            for (i, s) in plant.segments.iter().enumerate() {
+                let id = seed ^ 0x4252_414e_4348 ^ ((i as u64 + 1) << 20);
+                owners[i] = by_id.get(&id).copied().unwrap_or_else(|| s.parent.map_or(0, |p| owners[p as usize]));
+                if by_id.contains_key(&id) { kind[owners[i]] = s.order; }
+            }
+            // Sum of the bend angles from a brush's joint down to the root: 0 is a brush that never moves.
+            let reach = |mut b: usize| { let mut a = 0.0; loop { a += crate::part_wind::growth_angle(assembly.branches[b].parent, assembly.branches[b].stiffness); match assembly.branches[b].parent { Some(p) => b = p as usize, None => break a } } };
+            let hz = |stiffness: f32| { let a = 0.6 * (1.0 - stiffness); 0.30 + 3.10 * a / (a + 0.26) };
+            let (mut still, mut own_limb) = (0, 0);
+            for t in &plant.tufts { let b = owners[t.segment as usize]; if reach(b) == 0.0 { still += 1; } if kind[b] >= 1 && kind[b] != 9 { own_limb += 1; } }
+            let limbs = plant.segments.iter().filter(|s| s.order == 1 && s.parent.is_some_and(|p| plant.segments[p as usize].order == 0)).count();
+            eprintln!("age {age}: {} joints, {limbs} limbs, {} brushes: {still} never move, {own_limb} on a limb or branchlet joint", counts.bones, plant.tufts.len());
+            for order in 0..3 {
+                let of: Vec<_> = assembly.branches.iter().enumerate().skip(1).filter(|(i, _)| kind[*i] == order).map(|(_, b)| b.stiffness).collect();
+                if of.is_empty() { continue; }
+                let (lo, hi) = (of.iter().copied().fold(1.0f32, f32::min), of.iter().copied().fold(0.0f32, f32::max));
+                eprintln!("  order {order}: {} joints, stiffness {lo:.2} to {hi:.2}, bend {:.3} to {:.3} rad, {:.2} to {:.2} Hz", of.len(), 0.6 * (1.0 - hi), 0.6 * (1.0 - lo), hz(hi), hz(lo));
+            }
+        }
+    }
     #[test]
     fn smaller_forks_bend_from_their_grown_parent() {
         let plant = grow(&Species::jeffrey_pine(), 42, 23);

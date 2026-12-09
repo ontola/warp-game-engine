@@ -11,6 +11,7 @@
 //!   cargo run --release -p app --example terrain_fly -- --town --at 40,120,1.7,0.6,0   (start at x,z, metres above ground, yaw, pitch)
 //!   cargo run --release -p app --example terrain_fly -- --shot fly.png
 //!   cargo run --release -p app --example terrain_fly -- --light cloud_coverage=0.8   (more cloud; --no-clouds for none)
+//!   cargo run --release -p app --example terrain_fly -- --wind 0.8   (wind strength 0..1 on trees and grass; 0.4 unless given, 0 is still air)
 //!   cargo run --release -p app --example terrain_fly -- --fullscreen --frames 600   # fps benchmark
 //!   ... --validate-world --grass   (normal CPU scene build, no GPU/window)
 //!   ... --grass --branch-slots 4096   (bounded GPU vegetation residency)
@@ -184,6 +185,8 @@ struct Fly {
     worst_ms: f32,
     /// Ticks since start: the clock clouds drift on (Lighting::time).
     ticks: u64,
+    /// --wind S: wind strength 0..1 on trees and grass (0.4 unless given, 0 is still air).
+    wind: f32,
     /// --track: a winding gravel road the land is bent to (render::world_constraints),
     /// baked for the seed and style it was made for.
     track: bool,
@@ -201,7 +204,7 @@ struct Fly {
 impl Fly {
     fn new(seed: u32, style: usize, world: World) -> Result<Self, String> {
         let mut fly = Fly { seed, style, pos: Vec3::ZERO, prev: Vec3::ZERO, yaw: 0.6, pitch: -0.15, turn: (0.0, 0.0), speed: 40.0, last_action: "Ready".into(), hug: None, wheel: 0.0,
-            building: None, building_for: (seed, style), building_started: web_time::Instant::now(), shown: (seed, style), lift_on_swap: false, gpu: None, stale: false, world, built_world: world, world_at: None, sun_building:None, forest_at:None, grass_cells:GrassCells::default(), forest_building:None, forest_material:None, terrain_settings: Settings::default(), terrain: None, light: Lighting::default(), stats: Stats::default(), last_updates: [0.0;2], jumps: 0, fps: 0.0, worst_ms: 0.0, ticks: 0,
+            building: None, building_for: (seed, style), building_started: web_time::Instant::now(), shown: (seed, style), lift_on_swap: false, gpu: None, stale: false, world, built_world: world, world_at: None, sun_building:None, forest_at:None, grass_cells:GrassCells::default(), forest_building:None, forest_material:None, terrain_settings: Settings::default(), terrain: None, light: Lighting::default(), stats: Stats::default(), last_updates: [0.0;2], jumps: 0, fps: 0.0, worst_ms: 0.0, ticks: 0, wind: std::env::args().collect::<Vec<_>>().windows(2).find(|w| w[0] == "--wind").and_then(|w| w[1].parse::<f32>().ok()).unwrap_or(0.4).clamp(0.0, 1.0),
             track: std::env::args().any(|a| a == "--track"), regions: None, town: std::env::args().any(|a| a == "--town"), constraints: None,
             upscale: Default::default() };
         if let Some(name) = std::env::args().collect::<Vec<_>>().windows(2).find(|w| w[0] == "--regions").map(|w| w[1].clone()) {
@@ -534,6 +537,8 @@ impl Game for Fly {
             // near map missed the ground below and the closest shadows blurred.
             let foot=Vec3::new(pos.x,pos.y-above,pos.z);
             let _=renderer.set_lighting_focus(&[foot]);
+            // One wind field for trees and grass, on simulation time so a replay sways the same.
+            renderer.set_wind(frame.gpu,&render::wind::WindState{time_seconds:f64::from((self.ticks as f32-1.0+frame.alpha).max(0.0)/TICK_HZ),strength:self.wind,..Default::default()})?;
         }
         if let (Some(terrain), Some(renderer)) = (self.terrain.as_mut(), frame.renderer()) {
             let started=web_time::Instant::now();

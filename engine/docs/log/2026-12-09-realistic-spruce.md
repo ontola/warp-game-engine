@@ -19,8 +19,8 @@ photos of Swiss spruce forest (Lauterbrunnen valley, forest edges).
 
 - `plant_growth_assembly::assemble` adds rigid carrier joints up the trunk
   wherever the load between two joints passes half the member limit. A
-  carrier has stiffness 1 (no bend of its own) and passes its parent's
-  stiffness cap on, so the joints above it bend as before, and nothing is dropped through
+  carrier passes its parent's stiffness cap on (see Wind for how it bends),
+  and nothing is dropped through
   age 55 (6,936 brushes, 7,371 stems at 55).
 - `Species::brush_every`: one brush per so many metres of shoot (and one at
   each tip) instead of one per yearly shoot. The spruce uses 0.35 m.
@@ -41,6 +41,30 @@ photos of Swiss spruce forest (Lauterbrunnen valley, forest edges).
   of 1.3 m, as in the photos. `order_wood` is scaled up so limbs, branches
   and twigs keep their sizes.
 - `plant_growth_preview` takes `spruce` and a tuning file.
+
+## Wind
+
+Joep asked whether trunk and branches bend at several points and small
+branches swing faster than big ones. The joint springs in `part_wind` do
+that (a thinner joint bends further and rings faster, 0.8 to 2.2 Hz), but
+two things kept it from showing:
+
+- `terrain_fly` never called `Renderer::set_wind`, so the forest stood
+  still. It now blows at strength 0.4 (`--wind S`, 0 for still air).
+- On a 55-year spruce 3,639 of 5,739 brushes hung on the root or on the
+  rigid carrier lengths and never moved; the trunk bent at two joints near
+  the top. The carriers now bend, the first sits right above the foot, and
+  together they share one joint's bend: 18 trunk joints, 0.34 Hz at the
+  foot to 2 Hz at the tip, and no brush is still.
+
+Measured on one 34 m spruce at strength 0.4 (960x1080, 40 captures 0.1 s
+apart): the top moves about 0.5 m to each side of rest over 4 s. Walk and
+edge views with `--wind 0` and `--wind 0.4`: 33.3 and 33.9 ms, 33.7 and
+34.1 ms p50 (the CPU was fully loaded by other work, so only the difference
+counts). `spruce_wind_joints` (ignored test) prints the joints.
+
+Not done: 23 of 247 limbs have a joint of their own (64 joints per tree),
+so most limbs only ride the trunk's sway.
 
 ## Rejected
 
