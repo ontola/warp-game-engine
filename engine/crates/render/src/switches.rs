@@ -106,6 +106,8 @@ pub const OWNER_RANGE_INDEX: Switch = Switch::new("KERN_OWNER_RANGE_INDEX");
 pub const PAGED_FOLIAGE_SUN: Switch = Switch::new("KERN_PAGED_FOLIAGE_SUN");
 pub const PIPELINE_CACHE: Switch = Switch::new("KERN_PIPELINE_CACHE");
 pub const PIPELINE_CACHE_DIR: Switch = Switch::new("KERN_PIPELINE_CACHE_DIR");
+/// Append one JSON line per shader module and pipeline made to this file (pipeline_log.rs).
+pub const PIPELINE_LOG: Switch = Switch::new("KERN_PIPELINE_LOG");
 pub const PORTABLE: Switch = Switch::new("KERN_PORTABLE");
 pub const PROBE_AGE: Switch = Switch::new("KERN_PROBE_AGE");
 pub const PROBE_GRADIENTS: Switch = Switch::new("KERN_PROBE_GRADIENTS");
@@ -274,6 +276,7 @@ pub const ALL: &[&Switch] = &[
     &PAGED_FOLIAGE_SUN,
     &PIPELINE_CACHE,
     &PIPELINE_CACHE_DIR,
+    &PIPELINE_LOG,
     &PORTABLE,
     &PROBE_GRADIENTS,
     &RASTER_FLOOR,

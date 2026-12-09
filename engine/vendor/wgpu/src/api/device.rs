@@ -8,6 +8,35 @@ use crate::api::tlas::{CreateTlasDescriptor, Tlas};
 use crate::util::Mutex;
 use crate::*;
 
+/// Warp: told about every shader module and pipeline a [`Device`] makes, with
+/// the time the create call took on the calling thread (a pipeline log: which
+/// pipelines two games share). Install one with [`set_create_hook`].
+pub trait CreateHook: Send + Sync {
+    /// A clock in milliseconds (the hook's own: `std::time` panics in a browser).
+    fn now_ms(&self) -> f64;
+    /// `module` was made from `desc` in `ms`.
+    fn shader_module(&self, desc: &ShaderModuleDescriptor<'_>, module: &ShaderModule, ms: f64);
+    /// A compute pipeline was made from `desc` in `ms`.
+    fn compute_pipeline(&self, desc: &ComputePipelineDescriptor<'_>, ms: f64);
+    /// A render pipeline was made from `desc` in `ms`.
+    fn render_pipeline(&self, desc: &RenderPipelineDescriptor<'_>, ms: f64);
+}
+
+static CREATE_HOOK: core::sync::atomic::AtomicPtr<&'static dyn CreateHook> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+
+/// Warp: install `hook` for every device from now on (see [`CreateHook`]).
+/// It stays for the life of the process; without one a create call costs one
+/// atomic load more.
+pub fn set_create_hook(hook: &'static dyn CreateHook) {
+    CREATE_HOOK.store(Box::leak(Box::new(hook)), core::sync::atomic::Ordering::Release);
+}
+
+fn create_hook() -> Option<&'static dyn CreateHook> {
+    let hook = CREATE_HOOK.load(core::sync::atomic::Ordering::Acquire);
+    // SAFETY: only set_create_hook stores, a leaked (never freed) box.
+    (!hook.is_null()).then(|| unsafe { *hook })
+}
+
 /// Open connection to a graphics and/or compute device.
 ///
 /// Responsible for the creation of most rendering and compute resources.
@@ -137,10 +166,16 @@ impl Device {
     /// </div>
     #[must_use]
     pub fn create_shader_module(&self, desc: ShaderModuleDescriptor<'_>) -> ShaderModule {
-        let module = self
-            .inner
-            .create_shader_module(desc, wgt::ShaderRuntimeChecks::checked());
-        ShaderModule { inner: module }
+        let Some(hook) = create_hook() else {
+            let module = self
+                .inner
+                .create_shader_module(desc, wgt::ShaderRuntimeChecks::checked());
+            return ShaderModule { inner: module };
+        };
+        let at = hook.now_ms();
+        let module = ShaderModule { inner: self.inner.create_shader_module(desc.clone(), wgt::ShaderRuntimeChecks::checked()) };
+        hook.shader_module(&desc, &module, hook.now_ms() - at);
+        module
     }
 
     /// Deprecated: Use [`create_shader_module_trusted`][csmt] instead.
@@ -183,8 +218,14 @@ impl Device {
         desc: ShaderModuleDescriptor<'_>,
         runtime_checks: crate::ShaderRuntimeChecks,
     ) -> ShaderModule {
-        let module = self.inner.create_shader_module(desc, runtime_checks);
-        ShaderModule { inner: module }
+        let Some(hook) = create_hook() else {
+            let module = self.inner.create_shader_module(desc, runtime_checks);
+            return ShaderModule { inner: module };
+        };
+        let at = hook.now_ms();
+        let module = ShaderModule { inner: self.inner.create_shader_module(desc.clone(), runtime_checks) };
+        hook.shader_module(&desc, &module, hook.now_ms() - at);
+        module
     }
 
     /// Creates a shader module which will bypass wgpu's shader tooling and validation and be used directly by the backend.
@@ -254,7 +295,10 @@ impl Device {
     /// Creates a [`RenderPipeline`].
     #[must_use]
     pub fn create_render_pipeline(&self, desc: &RenderPipelineDescriptor<'_>) -> RenderPipeline {
+        let hook = create_hook();
+        let at = hook.map(|h| h.now_ms());
         let pipeline = self.inner.create_render_pipeline(desc);
+        if let (Some(hook), Some(at)) = (hook, at) { hook.render_pipeline(desc, hook.now_ms() - at); }
         RenderPipeline { inner: pipeline }
     }
 
@@ -268,7 +312,10 @@ impl Device {
     /// Creates a [`ComputePipeline`].
     #[must_use]
     pub fn create_compute_pipeline(&self, desc: &ComputePipelineDescriptor<'_>) -> ComputePipeline {
+        let hook = create_hook();
+        let at = hook.map(|h| h.now_ms());
         let pipeline = self.inner.create_compute_pipeline(desc);
+        if let (Some(hook), Some(at)) = (hook, at) { hook.compute_pipeline(desc, hook.now_ms() - at); }
         ComputePipeline { inner: pipeline }
     }
 

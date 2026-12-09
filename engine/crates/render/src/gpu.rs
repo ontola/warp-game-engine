@@ -122,6 +122,7 @@ impl Gpu {
     }
 
     async fn request_async(instance: &wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Result<(Gpu, wgpu::Adapter), String> {
+        crate::pipeline_log::install_from_env();
         let wanted = crate::switches::ADAPTER.get();
         let adapter = (async {
             if let Some(w) = wanted.as_deref().filter(|w| *w != "software") {
