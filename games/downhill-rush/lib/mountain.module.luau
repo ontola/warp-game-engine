@@ -620,7 +620,13 @@ local function new()
 					local c1 = c.stream_line(st, d1)
 					local y0 = c.height(c0, d) + 0.42
 					local y1 = c.height(c1, d1) + 0.42
-					water.quad(L(c0 - 1.1, d, y0), L(c0 + 1.1, d, y0), L(c1 + 1.1, d1, y1), L(c1 - 1.1, d1, y1), WHITE)
+					-- The ditch runs across the fall line, so its lower bank is
+					-- below the water in the middle: each edge dips just under
+					-- its own bank instead of hanging over it.
+					local a0, b0 = min(y0, c.height(c0 - 1.1, d) - 0.04), min(y0, c.height(c0 + 1.1, d) - 0.04)
+					local a1, b1 = min(y1, c.height(c1 - 1.1, d1) - 0.04), min(y1, c.height(c1 + 1.1, d1) - 0.04)
+					water.quad(L(c0 - 1.1, d, a0), L(c0, d, y0), L(c1, d1, y1), L(c1 - 1.1, d1, a1), WHITE)
+					water.quad(L(c0, d, y0), L(c0 + 1.1, d, b0), L(c1 + 1.1, d1, b1), L(c1, d1, y1), WHITE)
 					d = d1
 				end
 			end
