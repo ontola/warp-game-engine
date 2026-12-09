@@ -159,10 +159,25 @@ needs a growth rule for a leader that gives way.
 - `Species::crook`: how far a side shoot turns each year, any way. 0 for
   the conifers, 0.15 for the birch, 0.45 for the oak.
 
-Open: bare limb ends stick out of the oak's crown, and up close its limbs
-still read straighter than an oak's. The leader never gives way, so the
+Open: up close its limbs still read straighter than an oak's. The leader never gives way, so the
 trunk runs to the top; an old oak's trunk ends in a fork. Leaves are
 plain ovals, not lobed.
+## Bare poles in the oak's crown
+
+Thick bare poles stuck out of the oak's crown and top. Two tries that did
+not explain it: dead limb ends kept as stubs (the stub is now only a
+limb's first shoot on the trunk, which was the intent), and wood laid on by
+age. The cause was in the assembly: a run of shoots is drawn as one piece
+that narrows to 0.72 of its start at most, and each run starts at the
+width the one before was drawn to. A limb that thins faster than that over
+a run's length never caught up and ended thick. `runs` now also ends a
+run where the stem has narrowed to 0.72 of the run's start.
+
+`Species::pipe` (oak 2.5, others 0): radius^pipe of a stem is the sum over
+the shoots it carries, from `tip_radius` at the tips. The oak's trunk is
+about 0.45 m thick at 55 years and every fork narrows by what leaves it.
+At 2.0 the trunk was 1.3 m. `crook` now divides by the shoot's order:
+twigs at the limb's full turn kinked like bent wire.
 ## Wind
 
 Joep asked whether trunk and branches bend at several points and small

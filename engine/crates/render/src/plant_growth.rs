@@ -71,9 +71,14 @@ pub struct Species {
     /// The limb sweeps down from the trunk and turns up again over its outer
     /// third, ending half as low (a spruce's hanging boughs). 0: straight.
     pub sag: f32,
-    /// How far a side shoot turns each year, any way: 0 grows straight
+    /// How far a limb turns each year, any way (a finer shoot its share by order): 0 grows straight
     /// limbs (conifers), 0.5 the crooked limbs of an oak.
     pub crook: f32,
+    /// 0: wood by age (wood, order_wood). Above 0, the pipe model: a
+    /// stem is as thick as what it carries, radius^pipe being the sum over
+    /// the shoots that leave its end (2 keeps the cross-section, Leonardo's
+    /// rule). A limb that grows slowly then still ends thin.
+    pub pipe: f32,
 }
 
 impl Default for Species {
@@ -91,7 +96,7 @@ impl Species {
             // Limbs a third of the trunk's wood: at the old 0.62 a whorl of
             // limbs was as thick as the trunk it sat on.
             order_wood: [0.38, 0.2, 0.1, 0.05],
-            plumes: 2.0, live_crown: 0.6, lift_years: 60.0, brush_every: 0.5, sag: 0.15, crook: 0.0,
+            plumes: 2.0, live_crown: 0.6, lift_years: 60.0, brush_every: 0.5, sag: 0.15, crook: 0.0, pipe: 0.0,
         }
     }
 
@@ -108,7 +113,7 @@ impl Species {
             // At 40 years: trunk 0.4 m at the base as in the photos, limbs 7 cm,
             // branches 3 cm.
             order_wood: [0.165, 0.09, 0.00525, 0.0],
-            plumes: 1.0, live_crown: 0.92, lift_years: 90.0, brush_every: 0.35, sag: 0.3, crook: 0.0,
+            plumes: 1.0, live_crown: 0.92, lift_years: 90.0, brush_every: 0.35, sag: 0.3, crook: 0.0, pipe: 0.0,
         }
     }
 
@@ -121,7 +126,7 @@ impl Species {
             limb_step: 0.42, side_length: 0.7, limb_life: [40, 90], crowding: 40, angle: [0.7, 1.15], rise: 0.06, droop: 0.05,
             needle_years: 1, shade: 0.02, min_light: 0.15, tip_radius: 0.002, wood: 0.0045, limb_wood: 0.5, dead_years: 4,
             order_wood: [0.3, 0.12, 0.04, 0.0],
-            plumes: 2.0, live_crown: 0.7, lift_years: 40.0, brush_every: 0.15, sag: 0.2, crook: 0.15,
+            plumes: 2.0, live_crown: 0.7, lift_years: 40.0, brush_every: 0.15, sag: 0.2, crook: 0.15, pipe: 0.0,
         }
     }
 
@@ -134,7 +139,7 @@ impl Species {
             limb_step: 0.6, side_length: 0.8, limb_life: [120, 300], crowding: 40, angle: [0.95, 1.4], rise: 0.035, droop: 0.01,
             needle_years: 1, shade: 0.02, min_light: 0.12, tip_radius: 0.003, wood: 0.009, limb_wood: 0.6, dead_years: 2,
             order_wood: [0.55, 0.25, 0.08, 0.0],
-            plumes: 2.0, live_crown: 0.75, lift_years: 60.0, brush_every: 0.2, sag: 0.1, crook: 0.45,
+            plumes: 2.0, live_crown: 0.75, lift_years: 60.0, brush_every: 0.2, sag: 0.1, crook: 0.45, pipe: 2.5,
         }
     }
 }
@@ -312,7 +317,7 @@ pub fn grow(species: &Species, age: u32, seed: u64) -> Plant {
             } else {
                 let lean = s.rise * (1.0 - maturity) + Vec3::Y.dot(apex.axis).max(0.0) * -s.droop * 2.0;
                 let turn = Vec3::new(hash(seed, id, 91) - 0.5, hash(seed, id, 92) - 0.5, hash(seed, id, 93) - 0.5);
-                (apex.axis + Vec3::Y * lean + wander * 0.22 + turn * s.crook).normalize()
+                (apex.axis + Vec3::Y * lean + wander * 0.22 + turn * s.crook / apex.order as f32).normalize()
             };
             let to = apex.at + axis * length;
             let segment = segments.len() as u32;
@@ -371,7 +376,11 @@ fn finish(s: &Species, age: u32, seed: u64, mut segments: Vec<Segment>) -> Plant
             // each finer order stands half as long (twigs go in a few years).
             let stands = s.dead_years >> segments[i].order.min(31);
             let parent_alive = segments[i].parent.is_some_and(|p| age.saturating_sub(newest[p as usize]) <= s.needle_years);
-            keep[i] = dead_for < stands || (parent_alive && segments[i].order == 1 && hash(seed, i as u64, 90) < 0.55);
+            // The stub is the limb's first shoot, on the trunk. (Any dead
+            // shoot on a living one used to count, so a limb dead at the end
+            // kept bare poles of several shoots.)
+            let on_trunk = segments[i].parent.is_some_and(|p| segments[p as usize].order == 0);
+            keep[i] = dead_for < stands || (parent_alive && on_trunk && segments[i].order == 1 && hash(seed, i as u64, 90) < 0.55);
         }
         if let Some(p) = segments[i].parent {
             keep[i] = keep[i] && keep[p as usize];
@@ -387,6 +396,16 @@ fn finish(s: &Species, age: u32, seed: u64, mut segments: Vec<Segment>) -> Plant
             to_tip[p as usize] = to_tip[i] + segments[i].from.distance(segments[i].to);
         }
     }
+    // Pipe model: what each segment carries, summed from the tips in.
+    let mut carried = vec![0.0f32; n];
+    if s.pipe > 0.0 {
+        for i in (0..n).rev() {
+            carried[i] += s.tip_radius.powf(s.pipe);
+            if let Some(p) = segments[i].parent.filter(|_| keep[i]) {
+                carried[p as usize] += carried[i];
+            }
+        }
+    }
     let mut tufts = Vec::new();
     for i in 0..n {
         let seg = segments[i];
@@ -399,7 +418,7 @@ fn finish(s: &Species, age: u32, seed: u64, mut segments: Vec<Segment>) -> Plant
         let grew = newest[i].saturating_sub(seg.born) as f32;
         let share = s.order_wood.get(seg.order.wrapping_sub(1) as usize).copied().filter(|&w| w > 0.0);
         let wood = s.wood * if seg.order == 0 { 1.0 } else { share.unwrap_or_else(|| s.limb_wood.powi(seg.order as i32)) };
-        let r = s.tip_radius + wood * grew.powf(0.93);
+        let r = if s.pipe > 0.0 { carried[i].powf(1.0 / s.pipe) } else { s.tip_radius + wood * grew.powf(0.93) };
         segments[i].radius = [r, r * 0.97];
         let length = seg.from.distance(seg.to);
         let brush = s.brush_every <= 0.0 || to_tip[i] == 0.0 || (to_tip[i] / s.brush_every).floor() != ((to_tip[i] + length) / s.brush_every).floor();

@@ -398,7 +398,10 @@ fn runs(plant: &Plant, reach: f32, leader_joints: &[bool]) -> Vec<(u32, Vec3, Ve
         let (mut start, mut radius, mut last, mut at) = (s.from, s.radius[0], i, i);
         while let Some(n) = next[at] {
             at = n;
-            if plant.segments[at].to.distance(start) >= reach {
+            // A run also ends where the stem has narrowed as far as the
+            // steepest stem part does: a longer one was drawn too thick, and
+            // a limb that thins fast ended as a pole.
+            if plant.segments[at].to.distance(start) >= reach || plant.segments[at].radius[1] < radius * TAPERS[3] {
                 out.push((last as u32, start, plant.segments[at].to, radius, plant.segments[at].radius[1], last == i));
                 start = plant.segments[at].to;
                 radius = plant.segments[at].radius[0];
