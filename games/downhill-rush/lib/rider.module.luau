@@ -1,0 +1,612 @@
+--!strict
+-- A low-poly BMX rider, posed from a Bike state every tick.
+--
+-- Each rider is sixteen rigid pieces (frame, fork and bars, two wheels,
+-- torso, head, arms, legs, shoes). The pieces are reshapeable meshes made
+-- once in `init`, so dressing a rider in new colours never stalls; every tick
+-- only their positions and rotations change, and the engine draws them
+-- between ticks. Riding, the body has its own inertia over the bike and the
+-- limbs follow by two-bone IK; in a crash the pieces follow the ragdoll.
+
+local Bike = require("lib/bike")
+local LowPoly = require("lib/lowpoly")
+local Rng = require("lib/rng")
+
+local abs, sin, cos, sqrt, exp, max, min, pi = math.abs, math.sin, math.cos, math.sqrt, math.exp, math.max, math.min, math.pi
+local atan2, asin, floor, huge = math.atan2, math.asin, math.floor, math.huge
+local vec = vector.create
+local cross, dot, normalize, magnitude = vector.cross, vector.dot, vector.normalize, vector.magnitude
+local TAU = pi * 2
+local lightened, darkened = LowPoly.lightened, LowPoly.darkened
+
+local SCALE = Bike.SCALE
+local WHEEL = 0.27
+local WHEELBASE = 0.98
+local DARK = vec(0.13, 0.13, 0.15)
+local RIM = vec(0.78, 0.8, 0.84)
+local SKINS = { vec(0.93, 0.76, 0.62), vec(0.62, 0.43, 0.3), vec(0.8, 0.6, 0.45), vec(0.42, 0.29, 0.21) }
+local TROUSERS = { vec(0.35, 0.45, 0.65), vec(0.18, 0.18, 0.2), vec(0.72, 0.62, 0.45), vec(0.45, 0.5, 0.42) }
+local ACCENTS = { vec(0.98, 0.9, 0.3), vec(0.98, 0.96, 0.9), vec(0.25, 0.9, 0.85), vec(0.98, 0.45, 0.6), vec(0.6, 0.95, 0.4), vec(1.0, 0.65, 0.2), vec(0.7, 0.55, 1.0), vec(0.95, 0.3, 0.25) }
+local HAIRS = { vec(0.2, 0.13, 0.08), vec(0.08, 0.07, 0.06), vec(0.75, 0.55, 0.3), vec(0.45, 0.22, 0.1) }
+
+local HIP = vec(0, 0.92, -0.2)
+local CRANK_AT = vec(0, WHEEL + 0.06, -0.03)
+local CRANK_R = 0.16
+local THIGH, SHIN = 0.4, 0.42
+local HEAD = vec(0, 0.66, 0.36) -- Top of the head tube.
+local FRONT_AXLE = vec(0, WHEEL, WHEELBASE * 0.5)
+local REAR_AXLE = vec(0, WHEEL, -WHEELBASE * 0.5)
+local GRIP = vec(0.32, 0.3, -0.06) -- Left grip, relative to the head tube top.
+local HEAD_AT = vec(0, 1.5, 0.12)
+local BELLY = vec(0, 1.02, 0.12) -- Front of the tummy.
+local DRIVE_RATIO = 2.2
+local FORK_AXIS = normalize(FRONT_AXLE - HEAD)
+
+local POSE = Bike.POSE
+local PELVIS, CHEST, HEAD_J = Bike.PELVIS, Bike.CHEST, Bike.HEAD
+local SHOULDER_L, SHOULDER_R, ELBOW_L, ELBOW_R, HAND_L, HAND_R = Bike.SHOULDER_L, Bike.SHOULDER_R, Bike.ELBOW_L, Bike.ELBOW_R, Bike.HAND_L, Bike.HAND_R
+local HIP_L, HIP_R, KNEE_L, KNEE_R, FOOT_L, FOOT_R = Bike.HIP_L, Bike.HIP_R, Bike.KNEE_L, Bike.KNEE_R, Bike.FOOT_L, Bike.FOOT_R
+
+local X, Y, Z = vec(1, 0, 0), vec(0, 1, 0), vec(0, 0, 1)
+local ZERO = vec(0, 0, 0)
+
+local function clamp(x: number, lo: number, hi: number): number
+	return if x < lo then lo elseif x > hi then hi else x
+end
+local function move_toward(a: number, b: number, step: number): number
+	if abs(b - a) <= step then return b end
+	return a + (if b > a then step else -step)
+end
+
+-- ── Rotations as three columns ──────────────────────────────────────────────
+
+local function rot(x: vector, y: vector, z: vector, v: vector): vector
+	return x * v.x + y * v.y + z * v.z
+end
+
+local function mul(ax: vector, ay: vector, az: vector, bx: vector, by: vector, bz: vector): (vector, vector, vector)
+	return rot(ax, ay, az, bx), rot(ax, ay, az, by), rot(ax, ay, az, bz)
+end
+
+-- Rotation by yaw `b`, then pitch `a`, then roll `c` (the engine's order).
+local function euler(a: number, b: number, c: number): (vector, vector, vector)
+	local sx, cx, sy, cy, sz, cz = sin(a), cos(a), sin(b), cos(b), sin(c), cos(c)
+	return vec(cy * cz + sy * sx * sz, cx * sz, -sy * cz + cy * sx * sz),
+		vec(-cy * sz + sy * sx * cz, cx * cz, sy * sz + cy * sx * cz),
+		vec(sy * cx, -sx, cy * cx)
+end
+
+local function to_euler(x: vector, y: vector, z: vector): vector
+	return vec(asin(clamp(-z.y, -1, 1)), atan2(z.x, z.z), atan2(x.y, y.y))
+end
+
+local function turn_about(k: vector, v: vector, c: number, s: number): vector
+	return v * c + cross(k, v) * s + k * (dot(k, v) * (1 - c))
+end
+
+local function about(axis: vector, angle: number): (vector, vector, vector)
+	local c, s = cos(angle), sin(angle)
+	return turn_about(axis, X, c, s), turn_about(axis, Y, c, s), turn_about(axis, Z, c, s)
+end
+
+local function orthonormal(x: vector, y: vector, z: vector): (vector, vector, vector)
+	x = normalize(x)
+	y = normalize(y - x * dot(x, y))
+	return x, y, cross(x, y)
+end
+
+-- A frame at `a`, y pointing at `b`, x as close to `side` as it can be.
+local function joint_frame(a: vector, b: vector, side: vector): (vector, vector, vector)
+	local y = normalize(b - a)
+	local x = side - y * dot(side, y)
+	x = if magnitude(x) > 0.001 then normalize(x) else normalize(cross(y, vec(0, 0, -1)))
+	return x, y, cross(x, y)
+end
+
+-- -Z along `dir`.
+local function looking(dir: vector, up: vector): (vector, vector, vector)
+	local z = -normalize(dir)
+	local x = normalize(cross(up, z))
+	return x, cross(z, x), z
+end
+
+-- ── Meshes ──────────────────────────────────────────────────────────────────
+
+local PARTS = { "frame", "steering", "front", "rear", "torso", "head", "upper_l", "upper_r", "fore_l", "fore_r", "thigh_l", "thigh_r", "shin_l", "shin_r", "shoe_l", "shoe_r" }
+local ROOM = { frame = 110, steering = 110, front = 360, rear = 360, torso = 130, head = 330, upper_l = 26, upper_r = 26, fore_l = 26, fore_r = 26, thigh_l = 12, thigh_r = 12, shin_l = 12, shin_r = 12, shoe_l = 24, shoe_r = 24 }
+local SURFACE_PROPS = 3
+local builder = LowPoly.new(400)
+
+local function wheel(lp: any)
+	-- 20-inch BMX wheel: knobbly tyre, silver rim, hub and laced spokes.
+	local tyre = WHEEL - 0.035
+	lp.ring(ZERO, tyre, 0.035, DARK, 14, X, Y, Z)
+	lp.ring(ZERO, tyre - 0.045, 0.012, RIM, 14, X, Y, Z)
+	lp.beam(vec(-0.035, 0, 0), vec(0.035, 0, 0), 0.035, darkened(RIM, 0.3))
+	for k = 0, 7 do
+		local a = TAU * k / 8.0
+		local side = if k % 2 == 0 then 0.025 else -0.025
+		lp.beam(vec(side, 0, 0), vec(0, cos(a + 0.2), sin(a + 0.2)) * (tyre - 0.05), 0.012, darkened(RIM, 0.15))
+	end
+end
+
+-- Elliptical rings from waist to neck: (height 0..1, half width, half depth).
+local TORSO_RINGS = { vec(0.0, 0.15, 0.1), vec(0.45, 0.16, 0.105), vec(0.8, 0.185, 0.11), vec(0.93, 0.15, 0.095), vec(1.0, 0.07, 0.06) }
+local function torso(lp: any, from: vector, to: vector, col: vector)
+	local axis = to - from
+	local up = normalize(axis)
+	local front = -normalize(cross(X, up))
+	if front.z < 0.0 then front = -front end
+	local n = 10
+	local rings = {}
+	for _, r in TORSO_RINGS do
+		local ring = table.create(n)
+		for i = 0, n - 1 do
+			local a = TAU * i / n
+			ring[i + 1] = from + axis * r.x + X * (cos(a) * r.y) + front * (sin(a) * r.z)
+		end
+		table.insert(rings, ring)
+	end
+	local centre = from + axis * 0.5
+	for k = 1, #rings - 1 do
+		for i = 1, n do
+			local j = i % n + 1
+			lp.quad(rings[k][i], rings[k][j], rings[k + 1][j], rings[k + 1][i], col, centre)
+		end
+	end
+	local top = rings[#rings]
+	for i = 2, n - 1 do
+		lp.tri(rings[1][1], rings[1][i], rings[1][i + 1], col, centre)
+		lp.tri(top[1], top[i], top[i + 1], col, centre)
+	end
+end
+
+local function new(index: number)
+	local self: any = { index = index, shown = false, color = vec(1, 1, 1), style = -1 }
+	local ids: { [string]: number } = {}
+	for _, name in PARTS do
+		local id, err = world.mesh({ { data = buffer.create(ROOM[name] * 96), surface = SURFACE_PROPS, roughness = 0.8 } },
+			{ reshape = 2.5, solid = false, visible = false, size = SCALE, pos = vec(index * 3, -1500, 0) })
+		if not id then error(`rider: {err}`) end
+		ids[name] = id
+	end
+	self.ids = ids
+	local rng = Rng.new(index * 977 + 3)
+
+	local function commit(name: string)
+		local lp = builder
+		if lp.dropped > 0 or lp.count() > ROOM[name] * 3 then error(`rider: {name} has {lp.count() / 3} triangles, room for {ROOM[name]}`) end
+		local data = buffer.create(ROOM[name] * 96)
+		buffer.copy(data, 0, lp.buf, 0, lp.count() * 32)
+		world.reshape(ids[name], 1, data)
+		lp.clear()
+	end
+
+	-- Rest frames of the pieces the ragdoll moves: the inverse of the frame
+	-- at their first joint, pointing at their second.
+	local side_rest = POSE[SHOULDER_L] - POSE[SHOULDER_R]
+	local rest: { [string]: any } = {}
+	local function add_rest(name: string, a: number, b: number)
+		local x, y, z = joint_frame(POSE[a], POSE[b], side_rest)
+		local ix, iy, iz = vec(x.x, y.x, z.x), vec(x.y, y.y, z.y), vec(x.z, y.z, z.z)
+		rest[name] = { a = a, b = b, x = ix, y = iy, z = iz, o = -rot(ix, iy, iz, POSE[a]) }
+	end
+	add_rest("torso", PELVIS, CHEST)
+	add_rest("head", CHEST, HEAD_J)
+	add_rest("upper_l", SHOULDER_L, ELBOW_L)
+	add_rest("upper_r", SHOULDER_R, ELBOW_R)
+	add_rest("fore_l", ELBOW_L, HAND_L)
+	add_rest("fore_r", ELBOW_R, HAND_R)
+	local shoe_rest: any
+	do
+		local rest_up = POSE[KNEE_L] - POSE[FOOT_L]
+		local x, y, z = joint_frame(vec(0, 0.08, 0), vec(0, 0.08, 0) + rest_up, X)
+		local ix, iy, iz = vec(x.x, y.x, z.x), vec(x.y, y.y, z.y), vec(x.z, y.z, z.z)
+		shoe_rest = { x = ix, y = iy, z = iz, o = -rot(ix, iy, iz, vec(0, 0.08, 0)) }
+	end
+
+	-- Paint the bike and dress the rider. `color` is sRGB 0..1.
+	function self.dress(color: vector, style: number)
+		if self.style == style and magnitude(self.color - color) < 0.004 then return end
+		self.color, self.style = color, style
+		local lp = builder
+		lp.clear()
+		local accent = ACCENTS[(style * 3 + 1) % #ACCENTS + 1]
+		if magnitude(accent - color) < 0.35 then accent = vec(0.98, 0.97, 0.92) end
+		local tone = SKINS[style % #SKINS + 1]
+		local seat = vec(0, 0.62, -0.18)
+		local bb = vec(0, WHEEL + 0.03, -0.05)
+		-- Frame.
+		lp.beam(bb, seat, 0.07, color) -- short seat tube
+		lp.beam(seat, HEAD, 0.075, color) -- top tube
+		lp.beam(bb, HEAD - vec(0, 0.08, 0), 0.085, color) -- down tube
+		lp.beam(bb, REAR_AXLE, 0.055, color) -- chain stay
+		lp.beam(seat, REAR_AXLE, 0.05, color) -- seat stay
+		lp.box(seat + vec(0, 0.03, -0.02), vec(0.12, 0.05, 0.24), DARK)
+		lp.beam(REAR_AXLE + vec(-0.2, 0, 0), REAR_AXLE + vec(0.2, 0, 0), 0.06, vec(0.75, 0.75, 0.78)) -- pegs
+		lp.beam(CRANK_AT + vec(-0.13, 0, 0), CRANK_AT + vec(0.13, 0, 0), 0.05, DARK) -- bottom bracket
+		commit("frame")
+		-- Fork, stem, bars, number plate: about the top of the head tube.
+		local axle = FRONT_AXLE - HEAD
+		lp.beam(ZERO, axle, 0.06, DARK)
+		lp.beam(ZERO, vec(0, 0.3, -0.06), 0.05, DARK)
+		lp.beam(vec(-0.34, 0.3, -0.06), vec(0.34, 0.3, -0.06), 0.045, DARK)
+		for side = -1, 1, 2 do
+			lp.beam(vec(side * 0.26, 0.3, -0.06), vec(side * 0.37, 0.3, -0.06), 0.06, vec(0.2, 0.2, 0.22))
+		end
+		lp.beam(axle + vec(-0.2, 0, 0), axle + vec(0.2, 0, 0), 0.06, vec(0.75, 0.75, 0.78))
+		do
+			local px, py, pz = euler(-0.25, 0, 0)
+			lp.box(vec(0, 0.16, 0.04), vec(0.26, 0.16, 0.03), vec(0.98, 0.97, 0.92), px, py, pz)
+		end
+		commit("steering")
+		wheel(lp)
+		commit("front")
+		wheel(lp)
+		commit("rear")
+		-- Tee: one smooth torso from the waist up through sloping shoulders.
+		local shoulder = vec(0, 1.3, 0.06)
+		torso(lp, HIP + vec(0, -0.04, 0), shoulder + vec(0, 0.02, 0), color)
+		lp.beam(shoulder, shoulder + vec(0, 0.1, 0.04), 0.08, tone)
+		commit("torso")
+		-- Head: a face under the lid, hair at the back and sides.
+		lp.blob(HEAD_AT, vec(0.105, 0.125, 0.115), tone, nil, 4, 8, 0.0)
+		for side = -1, 1, 2 do
+			lp.box(HEAD_AT + vec(side * 0.042, 0.01, 0.108), vec(0.022, 0.03, 0.012), vec(0.08, 0.07, 0.07))
+		end
+		lp.dome(HEAD_AT + vec(0, -0.02, -0.015), vec(0.112, 0.12, 0.118), HAIRS[(style + 1) % 4 + 1], 2, 8)
+		if style % 2 == 0 then
+			-- Open-face lid with a short peak, the 90s BMX staple.
+			lp.dome(HEAD_AT + vec(0, 0.01, -0.01), vec(0.135, 0.15, 0.145), darkened(color, 0.25), 3, 10)
+			local px, py, pz = euler(0.3, 0, 0)
+			lp.box(HEAD_AT + vec(0, 0.07, 0.13), vec(0.16, 0.018, 0.07), darkened(color, 0.45), px, py, pz)
+			lp.box(HEAD_AT + vec(0, 0.158, -0.02), vec(0.04, 0.012, 0.12), accent)
+		else
+			-- Cap on backwards.
+			lp.dome(HEAD_AT + vec(0, 0.03, 0), vec(0.12, 0.1, 0.125), accent, 3, 10)
+			local px, py, pz = euler(-0.15, 0, 0)
+			lp.box(HEAD_AT + vec(0, 0.04, -0.16), vec(0.14, 0.015, 0.1), darkened(accent, 0.3), px, py, pz)
+		end
+		commit("head")
+		-- Shoulder, short sleeve, then bare arm out to the grips.
+		for _, left in { true, false } do
+			local top = POSE[if left then SHOULDER_L else SHOULDER_R]
+			local elbow = POSE[if left then ELBOW_L else ELBOW_R]
+			local hand = POSE[if left then HAND_L else HAND_R]
+			local mid = top + (elbow - top) * 0.4
+			lp.beam(top, mid, 0.105, color)
+			lp.beam(mid, elbow, 0.08, tone)
+			commit(if left then "upper_l" else "upper_r")
+			lp.beam(elbow, hand, 0.07, tone)
+			lp.box(hand, vec(0.09, 0.08, 0.09), DARK)
+			commit(if left then "fore_l" else "fore_r")
+		end
+		-- Legs are unit-length beams stretched in place; shoes ride the pedals.
+		local trousers = TROUSERS[floor(style / 2) % #TROUSERS + 1]
+		for _, side in { "l", "r" } do
+			lp.beam(ZERO, vec(0, 0, -1), 0.15, trousers)
+			commit("thigh_" .. side)
+			lp.beam(ZERO, vec(0, 0, -1), 0.13, trousers)
+			commit("shin_" .. side)
+			lp.box(vec(0, -0.01, 0.04), vec(0.12, 0.09, 0.25), accent)
+			lp.box(vec(0, -0.05, 0.04), vec(0.13, 0.03, 0.26), vec(0.92, 0.9, 0.85))
+			commit("shoe_" .. side)
+		end
+	end
+
+	-- ── Pose ────────────────────────────────────────────────────────────────
+
+	-- The rider's body moves on its own over the bike: pitch and roll have
+	-- their own inertia, and the legs are a spring that soaks up the bumps.
+	local pitch, pitch_v, roll, roll_v = 0.0, 0.0, 0.0, 0.0
+	local squat, squat_v = 0.0, 0.0 -- Hips below the ready stance (negative = lower).
+	local shift, shift_v = 0.0, 0.0 -- Weight fore (+) or aft (-) over the bike.
+	local reach = 0.0 -- Extra forward lean to keep the hands on the bars, radians.
+	local last_y, last_vy, last_v = huge, 0.0, 0.0
+	local crank = 0.0
+	local front_rate, rear_rate, front_angle, rear_angle = 0.0, 0.0, 0.0, 0.0
+	local wheels_ready = false
+	local was_crashed = false
+	local crash_yaw = 0.0
+	local kx, ky, kz = X, Y, Z -- The tumbling bike's own rotation.
+	local splats_seen = 0
+	local visible = false
+	-- The rider's frame over the bike (in the bike's space): rotation and origin.
+	local rx, ry, rz, ro = X, Y, Z, ZERO
+	self.splat = nil -- Set by the game: function(s, y, d, size).
+	self.head_at = ZERO -- World position above the head, for the name tag.
+
+	local function show(on: boolean)
+		if on == visible then return end
+		visible = on
+		for _, id in ids do
+			world.set(id, { visible = on })
+		end
+	end
+
+	function self.hide()
+		show(false)
+		self.shown = false
+	end
+
+	-- Forget the last ride: after a respawn or on a new mountain.
+	function self.reset()
+		pitch, pitch_v, roll, roll_v, squat, squat_v, shift, shift_v, reach = 0, 0, 0, 0, 0, 0, 0, 0, 0
+		last_y, last_vy, last_v = huge, 0, 0
+		wheels_ready = false
+		was_crashed = false
+		rx, ry, rz, ro = X, Y, Z, ZERO
+	end
+
+	-- Wheel rotation is only for show: pedalling in the air spins the rear
+	-- wheel and nothing else. Free wheels keep their take-off spin.
+	local function drivetrain(b: any, dt: number)
+		local rolling = b.v / (WHEEL * SCALE)
+		if b.grounded or not wheels_ready then
+			front_rate, rear_rate = rolling, rolling
+			wheels_ready = true
+		else
+			front_rate *= exp(-0.18 * dt)
+			rear_rate *= exp(-0.18 * dt)
+		end
+		if b.brake_locked then
+			front_rate, rear_rate = 0.0, 0.0
+		end
+		if b.pedaling > 0.1 and not b.crashed and not b.brake_locked then
+			local cadence = max(rear_rate / DRIVE_RATIO, 7.0)
+			if not b.grounded then rear_rate = move_toward(rear_rate, cadence * DRIVE_RATIO, 60.0 * dt) end
+			crank += cadence * dt
+		else
+			local level = floor((crank - pi * 0.5) / pi + 0.5) * pi + pi * 0.5
+			crank = move_toward(crank, level, 4.0 * dt)
+		end
+		front_angle = (front_angle + front_rate * dt) % TAU
+		rear_angle = (rear_angle + rear_rate * dt) % TAU
+		crank %= TAU * 100.0
+	end
+
+	-- Where a grip is, in the rider's own frame.
+	local function grip_at(side: number, sx: vector, sy: vector, sz: vector): vector
+		local g = HEAD + rot(sx, sy, sz, vec(GRIP.x * side, GRIP.y, GRIP.z)) - ro
+		return vec(dot(rx, g), dot(ry, g), dot(rz, g))
+	end
+
+	-- Body over bike. The bike follows every bump and slope; the rider's
+	-- mass doesn't. Knees and elbows make up the difference.
+	local function ride_body(b: any, y: number, dt: number, sx: vector, sy: vector, sz: vector)
+		dt = max(dt, 1 / 240)
+		local vy = if last_y == huge then 0.0 else (y - last_y) / dt
+		local ay = if last_y == huge then 0.0 else clamp((vy - last_vy) / dt, -60.0, 60.0)
+		local along = clamp((b.v - last_v) / dt, -30.0, 30.0)
+		last_y, last_vy, last_v = y, vy, b.v
+		-- Pitch: mostly level, leaning a little with the slope.
+		local want_pitch = if b.grounded then b.pitch * 0.45 else b.pitch * 0.6
+		pitch_v += (70.0 * (want_pitch - pitch) - 13.0 * pitch_v) * dt
+		pitch += pitch_v * dt
+		-- Roll: the bike leans more than the body in a turn.
+		roll_v += (70.0 * (b.lean * 0.5 - roll) - 13.0 * roll_v) * dt
+		roll += roll_v * dt
+		-- Legs: the bike's vertical acceleration pushes the body down into them.
+		local stance = -0.04 - 0.08 * clamp(abs(b.pitch), 0.0, 1.0)
+		local jolt = if b.grounded then -ay / SCALE * 0.012 else 0.0
+		if b.landed then squat_v -= clamp(0.5 + b.severity * 1.2, 0.0, 1.8) end
+		squat_v += (150.0 * (stance - squat) - 14.0 * squat_v + jolt * 60.0) * dt
+		squat = clamp(squat + squat_v * dt, -0.24, 0.06)
+		-- Weight back down steep pitches, forward when the bike slows.
+		local want_shift = clamp(b.pitch * 0.22 - along * 0.006, -0.16, 0.1)
+		shift_v += (90.0 * (want_shift - shift) - 15.0 * shift_v) * dt
+		shift += shift_v * dt
+		-- The body turns about the pedals, where it stands on the bike.
+		rx, ry, rz = euler(b.pitch - pitch + reach, 0.0, roll - b.lean)
+		ro = CRANK_AT + vec(0.0, squat, shift) - rot(rx, ry, rz, CRANK_AT)
+		-- Bars out of reach (bike pitched far forward): lean a little further
+		-- over them, easing in and out. Never so far the belly meets the bars.
+		local worst = 0.0
+		for side = -1, 1, 2 do
+			local sh, el, ha = POSE[if side > 0 then SHOULDER_L else SHOULDER_R], POSE[if side > 0 then ELBOW_L else ELBOW_R], POSE[if side > 0 then HAND_L else HAND_R]
+			local arm = (magnitude(el - sh) + magnitude(ha - el)) * 0.94
+			worst = max(worst, magnitude(grip_at(side, sx, sy, sz) - sh) - arm)
+		end
+		reach = move_toward(reach, if worst > 0.0 then 0.35 else 0.0, 1.0 * dt)
+		local belly = rot(rx, ry, rz, BELLY) + ro
+		local crowding = belly.z - (HEAD.z + GRIP.z - 0.12)
+		if crowding > 0.0 then
+			reach = max(0.0, reach - crowding * 3.0)
+			shift -= crowding
+		end
+	end
+
+	-- Turn a body so its up axis lies flat, along whichever way it is falling.
+	local function lie_down(rate: number)
+		local u = normalize(ky)
+		local flat = vec(u.x, 0.0, u.z)
+		if magnitude(flat) < 0.05 then flat = vec(kz.x, 0, kz.z) end
+		if magnitude(flat) < 0.001 then return end
+		flat = normalize(flat)
+		local axis = cross(u, flat)
+		local len = magnitude(axis)
+		if len < 1e-5 then return end
+		local angle = atan2(len, dot(u, flat)) * min(1.0, rate)
+		local ax, ay, az = about(axis / len, angle)
+		kx, ky, kz = orthonormal(mul(ax, ay, az, kx, ky, kz))
+	end
+
+	-- The tumbling bike is one ball to the physics, but its wheels and bars
+	-- reach well beyond it: these points must stay above the ground.
+	local EXTENTS = {
+		vec(0, 0, WHEELBASE * 0.5), vec(0, 0, -WHEELBASE * 0.5),
+		vec(0, WHEEL * 2.0, WHEELBASE * 0.5), vec(0, WHEEL * 2.0, -WHEELBASE * 0.5),
+		vec(0, WHEEL, WHEELBASE * 0.5 + WHEEL), vec(0, WHEEL, -WHEELBASE * 0.5 - WHEEL),
+		vec(0.34, 0.96, 0.3), vec(-0.34, 0.96, 0.3), vec(0, 0.66, -0.2),
+		vec(0.2, WHEEL, WHEELBASE * 0.5), vec(-0.2, WHEEL, -WHEELBASE * 0.5),
+	}
+
+	local SIZE = vec(SCALE, SCALE, SCALE)
+
+	function self.pose(b: any, c: any, dt: number)
+		self.shown = true
+		local px, py, pz = c.world(b.s, b.d, b.y)
+		-- Our track frame has +d on the right, so heading turns the other way.
+		local yaw = c.heading(b.s) - b.psi - b.yaw
+		local crashing = b.crashed and b.rider_body ~= nil
+		-- Bars turn about the head tube, which leans back like a real one.
+		local sx, sy, sz = about(FORK_AXIS, b.steer_angle)
+		drivetrain(b, dt)
+		if not b.crashed then ride_body(b, py, dt, sx, sy, sz) end
+
+		-- The bike's rotation in the world, and where its ground point is.
+		local bx, by, bz
+		if crashing then
+			local rag, bb = b.rider_body, b.bike_body
+			if not was_crashed then
+				crash_yaw = yaw
+				kx, ky, kz = euler(-b.pitch, 0, b.lean)
+				splats_seen = 0
+			end
+			local spin = bb.spin * dt
+			local ex, ey, ez = euler(spin.x, spin.y, spin.z)
+			kx, ky, kz = orthonormal(mul(kx, ky, kz, ex, ey, ez))
+			if bb.grounded then lie_down(dt * 6.0) end
+			local yx, yy, yz = euler(0, crash_yaw, 0)
+			bx, by, bz = mul(yx, yy, yz, kx, ky, kz)
+			-- Lift the bike so no part of it ends up under the ground.
+			local fx, fz = c.forward(b.s)
+			local gx, gz = c.right(b.s)
+			local lift = 0.0
+			for _, q in EXTENTS do
+				local off = rot(bx, by, bz, q) * SCALE
+				local ground = c.height(b.s + off.x * fx + off.z * fz, b.d + off.x * gx + off.z * gz)
+				lift = max(lift, ground + 0.03 - (py + off.y))
+			end
+			py += lift
+		else
+			local yx, yy, yz = euler(0, yaw, 0)
+			local ex, ey, ez = euler(-b.pitch, 0, b.lean)
+			bx, by, bz = mul(yx, yy, yz, ex, ey, ez)
+		end
+		local origin = vec(px, py, pz)
+		local function W(q: vector): vector
+			return origin + rot(bx, by, bz, q) * SCALE
+		end
+
+		-- Bike.
+		world.set(ids.frame, { pos = origin, rot = to_euler(bx, by, bz) })
+		local wx, wy, wz = mul(bx, by, bz, sx, sy, sz)
+		world.set(ids.steering, { pos = W(HEAD), rot = to_euler(wx, wy, wz) })
+		local tx, ty, tz = euler(front_angle, 0, 0)
+		local ax, ay, az = mul(wx, wy, wz, tx, ty, tz)
+		world.set(ids.front, { pos = W(HEAD + rot(sx, sy, sz, FRONT_AXLE - HEAD)), rot = to_euler(ax, ay, az) })
+		tx, ty, tz = euler(rear_angle, 0, 0)
+		ax, ay, az = mul(bx, by, bz, tx, ty, tz)
+		world.set(ids.rear, { pos = W(REAR_AXLE), rot = to_euler(ax, ay, az) })
+
+		if crashing then
+			-- The rider is a ragdoll: every piece follows its two joints.
+			local rag = b.rider_body
+			local w = table.create(Bike.NPTS)
+			for i, q in rag.pts do
+				local x, y, z = c.world(rag.os + q.x, rag.od + q.z, rag.oy + q.y)
+				w[i] = vec(x, y, z)
+			end
+			local side = w[SHOULDER_L] - w[SHOULDER_R]
+			for name, r in rest do
+				local jx, jy, jz = joint_frame(w[r.a], w[r.b], side)
+				local ox, oy, oz = mul(jx, jy, jz, r.x, r.y, r.z)
+				world.set(ids[name], { pos = w[r.a] + rot(jx, jy, jz, r.o) * SCALE, rot = to_euler(ox, oy, oz) })
+			end
+			for _, left in { true, false } do
+				local hip, knee, ankle = w[if left then HIP_L else HIP_R], w[if left then KNEE_L else KNEE_R], w[if left then FOOT_L else FOOT_R]
+				local n = if left then "l" else "r"
+				for _, seg in { { "thigh_", hip, knee }, { "shin_", knee, ankle } } do
+					local dir = seg[3] - seg[2]
+					local len = max(magnitude(dir), 0.01)
+					local lx, ly, lz = looking(dir, if abs(dir.y / len) < 0.9 then Y else X)
+					world.set(ids[seg[1] .. n], { pos = seg[2], rot = to_euler(lx, ly, lz), size = vec(SCALE, SCALE, len) })
+				end
+				local jx, jy, jz = joint_frame(ankle, knee, side)
+				local ox, oy, oz = mul(jx, jy, jz, shoe_rest.x, shoe_rest.y, shoe_rest.z)
+				world.set(ids["shoe_" .. n], { pos = ankle + rot(jx, jy, jz, shoe_rest.o) * SCALE, rot = to_euler(ox, oy, oz) })
+			end
+			self.head_at = w[HEAD_J] + vec(0, 0.8, 0)
+			-- A little blood where you hit the ground hard.
+			while splats_seen < #rag.splats do
+				splats_seen += 1
+				local sp = rag.splats[splats_seen]
+				if self.splat then self.splat(sp.s, sp.y, sp.d, sp.size) end
+			end
+		else
+			if was_crashed then
+				pitch, pitch_v, squat, squat_v = b.pitch, 0.0, -0.2, 0.0
+				rx, ry, rz = euler(b.pitch - pitch + reach, 0.0, roll - b.lean)
+				ro = CRANK_AT + vec(0.0, squat, shift) - rot(rx, ry, rz, CRANK_AT)
+			end
+			-- The rider's rotation in the world.
+			local qx, qy, qz = mul(bx, by, bz, rx, ry, rz)
+			local qrot = to_euler(qx, qy, qz)
+			local function R(q: vector): vector
+				return W(ro + rot(rx, ry, rz, q))
+			end
+			local at = R(ZERO)
+			world.set(ids.torso, { pos = at, rot = qrot })
+			world.set(ids.head, { pos = at, rot = qrot })
+			self.head_at = R(HEAD_AT) + vec(0, 0.9, 0)
+			-- Hands on the grips: two-bone IK from each shoulder, elbows out
+			-- and back.
+			for side = -1, 1, 2 do
+				local left = side > 0
+				local sh, el, ha = POSE[if left then SHOULDER_L else SHOULDER_R], POSE[if left then ELBOW_L else ELBOW_R], POSE[if left then HAND_L else HAND_R]
+				local l1, l2 = magnitude(el - sh), magnitude(ha - el)
+				local to = grip_at(side, sx, sy, sz) - sh
+				local dist = clamp(magnitude(to), 0.05, l1 + l2 - 0.005)
+				local dir = normalize(to)
+				local along = (l1 * l1 - l2 * l2 + dist * dist) / (2.0 * dist)
+				local rise = sqrt(max(0.0, l1 * l1 - along * along))
+				local pole = normalize(vec(side, 0.35, -0.5))
+				local bend = normalize(pole - dir * dot(pole, dir))
+				local elbow = sh + dir * along + bend * rise
+				local hand = sh + dir * dist
+				for _, seg in { { if left then "upper_l" else "upper_r", sh, elbow }, { if left then "fore_l" else "fore_r", elbow, hand } } do
+					local r = rest[seg[1]]
+					local jx, jy, jz = joint_frame(seg[2], seg[3], side_rest)
+					-- joint frame * rest, in the rider's frame.
+					local ox, oy, oz = mul(jx, jy, jz, r.x, r.y, r.z)
+					local o = seg[2] + rot(jx, jy, jz, r.o)
+					local gx, gy, gz = mul(qx, qy, qz, ox, oy, oz)
+					world.set(ids[seg[1]], { pos = R(o), rot = to_euler(gx, gy, gz) })
+				end
+			end
+			-- Feet on the pedals, knees found by two-bone IK, bent forward
+			-- and a little out.
+			for side = -1, 1, 2 do
+				local n = if side > 0 then "l" else "r"
+				local a = crank + (if side > 0 then 0.0 else pi)
+				-- The pedal sits on the bike; the hips ride on the body.
+				local pedal = CRANK_AT + vec(side * 0.13, cos(a) * CRANK_R, sin(a) * CRANK_R) - ro
+				local foot = vec(dot(rx, pedal), dot(ry, pedal), dot(rz, pedal))
+				local hip = HIP + vec(side * 0.1, 0, 0)
+				local to_foot = foot - hip
+				local dist = clamp(magnitude(to_foot), 0.1, THIGH + SHIN - 0.01)
+				local dir = normalize(to_foot)
+				local along = (THIGH * THIGH - SHIN * SHIN + dist * dist) / (2.0 * dist)
+				local rise = sqrt(max(0.0, THIGH * THIGH - along * along))
+				local bend = normalize(vec(0, -dir.z, dir.y))
+				if bend.z < 0.0 then bend = -bend end
+				local knee = hip + dir * along + bend * rise + vec(side * 0.06, 0, 0)
+				for _, seg in { { "thigh_", hip, knee }, { "shin_", knee, foot + vec(0, 0.08, 0) } } do
+					local d = seg[3] - seg[2]
+					local len = max(magnitude(d), 0.01)
+					local lx, ly, lz = looking(d, if abs(d.x / len) < 0.9 then X else Y)
+					local gx, gy, gz = mul(qx, qy, qz, lx, ly, lz)
+					world.set(ids[seg[1] .. n], { pos = R(seg[2]), rot = to_euler(gx, gy, gz), size = vec(SCALE, SCALE, SCALE * len) })
+				end
+				world.set(ids["shoe_" .. n], { pos = R(foot), rot = qrot })
+			end
+		end
+		was_crashed = crashing
+		show(b.invulnerable <= 0.0 or b.crashed or floor(b.invulnerable * 10.0) % 2 == 0)
+	end
+
+	return self
+end
+
+return { new = new, SCALE = SCALE, WHEEL = WHEEL }

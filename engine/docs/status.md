@@ -236,8 +236,10 @@ Luau entities can follow a parent, and native games can resolve named model sock
 - **SpaceRacer:** playable native development port with Luau rules; visual
   and content parity in progress.
 - **Spellstorm** and Splitscreen Club's **Game Room** lobby: being ported.
+- **Downhill Rush:** the Godot game ported to Luau (`games/downhill-rush`):
+  playable with bots, all five landscapes; synth sound, recordings open.
 - Luau-only games (`hello-warp`, `neon-siege`, `neon-trails`,
-  `stack-together`) run with the
+  `stack-together`, `downhill-rush`) run with the
   [`warp` executable](warp-cli.md).
 
 ## Platforms

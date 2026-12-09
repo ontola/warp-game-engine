@@ -1,0 +1,43 @@
+{
+ "size": [
+  640,
+  360
+ ],
+ "steps": [
+  {
+   "ticks": 240,
+   "note": "the first mountain is put together behind its card, then the countdown"
+  },
+  {
+   "expect": "/errors",
+   "equals": []
+  },
+  {
+   "expect": "/state/phase",
+   "equals": "race"
+  },
+  {
+   "expect": "/state/riders",
+   "equals": 4
+  },
+  {
+   "ticks": 600,
+   "press": [],
+   "note": "ten seconds of racing: the bots ride, player one coasts"
+  },
+  {
+   "expect": "/state/lead",
+   "min": 70
+  },
+  {
+   "expect": "/errors",
+   "equals": []
+  },
+  {
+   "audio": "race.wav"
+  },
+  {
+   "capture": "race.png"
+  }
+ ]
+}

@@ -441,6 +441,61 @@ fn the_start_menu_picks_how_many_computer_players() {
 }
 
 #[test]
+fn a_game_lists_its_own_options_in_the_start_menu() {
+    let dir = folder("menu-options");
+    std::fs::write(dir.join("main.luau"), r#"
+        local function read() state.speed = game.option("speed") or "unset"; state.laps = game.option("laps") or "unset" end
+        return {
+            init = read, tick = read,
+            options = {
+                { id = "speed", label = "Speed", values = { "slow", "fast", "silly" }, default = "fast" },
+                { id = "laps", label = "Laps", values = { 1, 3, 5 } },
+                { id = "broken", label = "One value is no choice", values = { "only" } },
+            },
+        }"#).unwrap();
+    let mut g = game(&dir);
+    assert_eq!(g.command_line("menu").unwrap(), "menu open");
+    assert_eq!(state(&g)["menu"]["items"], json!(["Resume", "New round", "Speed: fast", "Laps: 1", "Quit"]));
+    // Right steps on, left wraps back, A steps on too. Nothing restarts.
+    let pad = |b: u32| Controls { pressed: Buttons(b), ..Default::default() };
+    g.tick(&[pad(Buttons::DOWN)]);
+    g.tick(&[pad(Buttons::DOWN)]);
+    g.tick(&[pad(Buttons::RIGHT)]);
+    assert_eq!(state(&g)["menu"]["items"][2], json!("Speed: silly"));
+    g.tick(&[pad(Buttons::RIGHT)]);
+    assert_eq!(state(&g)["menu"]["items"][2], json!("Speed: slow"));
+    g.tick(&[pad(Buttons::LEFT)]);
+    g.tick(&[pad(Buttons::SOUTH)]);
+    assert_eq!(state(&g)["menu"]["items"][2], json!("Speed: slow"));
+    assert_eq!(state(&g)["menu"]["selected"], json!(2), "the menu stays open on the option");
+    // The console sets one by id; a value that is not offered is refused.
+    assert_eq!(g.command_line("menu laps 5").unwrap(), "Laps: 5");
+    assert!(g.command_line("menu laps 4").unwrap_err().contains("one of 1, 3, 5"));
+    // The game reads the choices, and they outlast New round.
+    assert_eq!(g.command_line("menu new round").unwrap(), "New round");
+    ticks(&mut g, 2, Controls::default());
+    let s = state(&g);
+    assert_eq!((s["state"]["speed"].clone(), s["state"]["laps"].clone()), (json!("slow"), json!("5")), "{s}");
+}
+
+#[test]
+fn downhill_rush_builds_its_mountain_and_races() {
+    let mut g = game(&repo().join("games/downhill-rush"));
+    ticks(&mut g, 420, Controls::default());
+    let s = state(&g);
+    assert_eq!(s["errors"], json!([]), "{s}");
+    assert_eq!((s["state"]["phase"].clone(), s["state"]["riders"].clone(), s["state"]["round"].clone()), (json!("race"), json!(4), json!(1)), "{s}");
+    assert!(s["state"]["lead"].as_f64().unwrap() > 60.0, "the bots are riding: {s}");
+    // The start menu offers the game's own choices.
+    assert_eq!(g.command_line("menu landscape snow").unwrap(), "Landscape: snow");
+    assert_eq!(g.command_line("menu new round").unwrap(), "New round");
+    ticks(&mut g, 300, Controls::default());
+    let s = state(&g);
+    assert_eq!(s["errors"], json!([]), "{s}");
+    assert!(["Frosty", "Glacier", "Polar", "Icicle", "Blizzard", "Yeti", "Avalanche", "Powder"].iter().any(|n| s["state"]["mountain"].as_str().unwrap().starts_with(n)), "a snow mountain: {s}");
+}
+
+#[test]
 fn the_start_menu_freezes_the_game_and_starts_a_new_round() {
     let mut g = game(&repo().join("games/hello-warp"));
     ticks(&mut g, 10, Controls::default());

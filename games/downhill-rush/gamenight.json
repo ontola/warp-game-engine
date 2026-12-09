@@ -1,0 +1,27 @@
+{
+  "$schema": "https://raw.githubusercontent.com/ontola/gamepad-party/main/catalog/schema.json",
+  "id": "downhill-rush-warp",
+  "title": "Downhill Rush",
+  "tagline": "Last one on screen wins.",
+  "developer": "Joep Meindertsma",
+  "players": {
+    "min": 1,
+    "max": 4,
+    "best": 4,
+    "keyboard": true,
+    "shared_keyboard": 2
+  },
+  "match_minutes": 6,
+  "price": "free",
+  "tags": [
+    "versus",
+    "racing",
+    "warp",
+    "luau"
+  ],
+  "integration": {
+    "level": "integrated",
+    "protocol": 1
+  },
+  "links": {}
+}
