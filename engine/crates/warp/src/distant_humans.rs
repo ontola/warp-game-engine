@@ -1,8 +1,10 @@
 //! Unskinned pedestrians share a handful of meshes per fitted appearance. A
 //! low-frequency snapshot carries both ends of the next walking interval.
+use crate::online::{CrowdUpdate, ResidentVisibility, WResident, angle, mm, unangle, unmm};
 use glam::{Affine3A, Quat, Vec3};
 use render::{humans::Instance, scene::Material, Scene};
 use std::f32::consts::{PI, TAU};
+use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Sample {
@@ -13,6 +15,23 @@ pub(crate) struct Sample {
     pub look: usize,
     pub active: bool,
     pub fitted: bool,
+}
+
+impl Sample {
+    fn visibility(&self) -> ResidentVisibility {
+        ResidentVisibility::new(self.active, self.fitted)
+    }
+
+    fn set_visibility(&mut self, visibility: ResidentVisibility) {
+        self.active = visibility.active();
+        self.fitted = visibility.fitted();
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct CrowdRevision {
+    paths: u64,
+    visibility: u64,
 }
 
 #[derive(Default)]
@@ -27,8 +46,10 @@ pub(crate) struct Distant {
     age: f32,
     dt: f32,
     fresh: bool,
-    /// Batches set so far: an online host sends a follower each new one.
-    generation: u64,
+    revision: CrowdRevision,
+    // Built on demand and shared by followers. Offline games only keep samples.
+    network_paths: OnceLock<Arc<[WResident]>>,
+    network_visibility: OnceLock<Arc<[ResidentVisibility]>>,
 }
 
 impl Distant {
@@ -69,37 +90,69 @@ impl Distant {
     }
 
     pub fn clear(&mut self) {
+        if !self.residents.is_empty() {
+            self.paths_changed();
+        }
         self.residents.clear();
         self.phases.clear();
         self.age = 0.;
     }
 
-    pub fn generation(&self) -> u64 { self.generation }
+    pub fn revision(&self) -> CrowdRevision { self.revision }
 
-    /// The batch as an online follower gets it.
-    pub fn mirror_out(&self) -> crate::online::WDistant {
-        use crate::online::{angle, mm};
-        crate::online::WDistant {
-            seconds: self.duration,
-            residents: self.residents.iter().map(|r| crate::online::WResident {
-                pos: mm(r.pos), next: mm(r.next), yaw: angle(r.yaw), next_yaw: angle(r.next_yaw), look: r.look as u16,
-                flags: r.active as u8 | (r.fitted as u8) << 1,
-            }).collect(),
+    fn paths_changed(&mut self) {
+        self.revision.paths += 1;
+        self.network_paths.take();
+        self.network_visibility.take();
+    }
+
+    fn visibility_changed(&mut self) {
+        self.revision.visibility += 1;
+        self.network_paths.take();
+        self.network_visibility.take();
+    }
+
+    pub fn update_since(&self, previous: Option<CrowdRevision>) -> Option<CrowdUpdate> {
+        if previous == Some(self.revision) { return None; }
+        if self.residents.is_empty() { return Some(CrowdUpdate::Clear); }
+        if previous.is_some_and(|seen| seen.paths == self.revision.paths) {
+            let flags = self.network_visibility.get_or_init(|| {
+                self.residents.iter().map(Sample::visibility).collect()
+            });
+            return Some(CrowdUpdate::Visibility(Arc::clone(flags)));
+        }
+        let residents = self.network_paths.get_or_init(|| self.residents.iter().map(|r| WResident {
+            pos: mm(r.pos), next: mm(r.next), yaw: angle(r.yaw), next_yaw: angle(r.next_yaw),
+            look: r.look as u16, visibility: r.visibility(),
+        }).collect());
+        Some(CrowdUpdate::Paths {
+            seconds: self.duration, elapsed: self.age.min(self.duration), residents: Arc::clone(residents),
+        })
+    }
+
+    pub fn apply_update(&mut self, update: &CrowdUpdate) {
+        match update {
+            CrowdUpdate::Clear => self.clear(),
+            CrowdUpdate::Visibility(flags) => {
+                for (resident, flag) in self.residents.iter_mut().zip(flags.iter()) {
+                    resident.set_visibility(*flag);
+                }
+                self.visibility_changed();
+            }
+            CrowdUpdate::Paths { seconds, elapsed, residents } => {
+                let samples = residents.iter().map(|r| Sample {
+                    pos: unmm(r.pos), next: unmm(r.next), yaw: unangle(r.yaw),
+                    next_yaw: unangle(r.next_yaw), look: r.look as usize,
+                    active: r.visibility.active(), fitted: r.visibility.fitted(),
+                }).collect();
+                self.replace(samples, *seconds);
+                self.age = *elapsed;
+            }
         }
     }
 
-    /// An online follower: the host's newest batch.
-    pub fn mirror_in(&mut self, d: &crate::online::WDistant) {
-        use crate::online::{unangle, unmm};
-        let residents = d.residents.iter().map(|r| Sample {
-            pos: unmm(r.pos), next: unmm(r.next), yaw: unangle(r.yaw), next_yaw: unangle(r.next_yaw), look: r.look as usize,
-            active: r.flags & 1 != 0, fitted: r.flags & 2 != 0,
-        }).collect();
-        self.replace(residents, d.seconds);
-    }
-
     pub fn replace(&mut self, residents: Vec<Sample>, duration: f32) {
-        self.generation += 1;
+        self.paths_changed();
         let fraction = self.fraction(1.);
         self.phases.resize_with(residents.len(), Default::default);
         for (i, phase) in self.phases.iter_mut().enumerate() {
@@ -130,12 +183,20 @@ impl Distant {
     }
 
     pub fn set_fitted(&mut self, resident: usize, fitted: bool) {
-        if let Some(sample) = resident.checked_sub(1).and_then(|i| self.residents.get_mut(i)) { sample.fitted = fitted; }
+        if let Some(sample) = resident.checked_sub(1).and_then(|i| self.residents.get_mut(i))
+            && sample.fitted != fitted
+        {
+            sample.fitted = fitted;
+            self.visibility_changed();
+        }
     }
 
     pub fn hide(&mut self, resident: usize) -> bool {
         let Some(sample) = resident.checked_sub(1).and_then(|i| self.residents.get_mut(i)) else { return false };
-        sample.active = false;
+        if sample.active {
+            sample.active = false;
+            self.visibility_changed();
+        }
         true
     }
 

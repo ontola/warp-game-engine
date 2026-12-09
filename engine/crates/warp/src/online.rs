@@ -15,9 +15,11 @@ use crate::world::{Entity, Look, Shape, Spawn, Wire};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-/// The network protocol name. Bump it when the wire format changes.
-pub const ALPN: &[u8] = b"warp-couch/2";
+/// Native ALPN and browser signaling protocol. Bump it when the wire format changes.
+pub const PROTOCOL: &str = "warp-couch/3";
+pub const ALPN: &[u8] = PROTOCOL.as_bytes();
 
 /// Frames a second the host sends; a follower ticks at this rate and
 /// interpolates between them.
@@ -100,8 +102,8 @@ pub struct Frame {
     /// Warp Humans that are new or changed, and those that went.
     pub humans: Vec<(u32, WHuman)>,
     pub humans_gone: Vec<u32>,
-    /// Street crowds (`humans.distant`) whose batch changed, by pool.
-    pub crowds: Vec<(String, WDistant)>,
+    /// Changes to street walking paths or visibility, by pool.
+    pub crowds: Vec<(String, CrowdUpdate)>,
 }
 
 /// A Warp Human as a follower shows it: which pool slot (body) and look,
@@ -123,13 +125,36 @@ pub struct WHuman {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WDoll { pub centre: [i32; 3], pub joints: Vec<[f32; 12]> }
 
-/// One batch of a street crowd's low-detail residents (`humans.distant`).
+/// Updates for the ordered couch connection. A visibility change keeps the
+/// receiver's current walking interval and animation phase.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct WDistant { pub seconds: f32, pub residents: Vec<WResident> }
+pub enum CrowdUpdate {
+    Paths { seconds: f32, elapsed: f32, residents: Arc<[WResident]> },
+    Visibility(Arc<[ResidentVisibility]>),
+    Clear,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct WResident { pub pos: [i32; 3], pub next: [i32; 3], pub yaw: i32, pub next_yaw: i32, pub look: u16, /// 1 active, 2 fitted
-    pub flags: u8 }
+pub struct ResidentVisibility(u8);
+
+impl ResidentVisibility {
+    pub(crate) fn new(active: bool, fitted: bool) -> Self {
+        Self(u8::from(active) | (u8::from(fitted) << 1))
+    }
+
+    pub(crate) fn active(self) -> bool { self.0 & 1 != 0 }
+    pub(crate) fn fitted(self) -> bool { self.0 & 2 != 0 }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WResident {
+    pub pos: [i32; 3],
+    pub next: [i32; 3],
+    pub yaw: i32,
+    pub next_yaw: i32,
+    pub look: u16,
+    pub visibility: ResidentVisibility,
+}
 
 pub fn mm(v: Vec3) -> [i32; 3] { q(v, MM) }
 pub fn unmm(v: [i32; 3]) -> Vec3 { dq(v, MM) }
@@ -277,7 +302,7 @@ pub const OFFSCREEN: [f32; 4] = [-1.0e6, -1.0e6, 1280.0, 720.0];
 
 /// What one follower already has: the entities it was sent and the sky.
 #[derive(Default)]
-pub struct Baseline { ents: BTreeMap<u32, (Head, Pose)>, sky: Option<String>, hud: Option<Vec<WHud>>, humans: BTreeMap<u32, WHuman>, crowds: BTreeMap<String, u64> }
+pub struct Baseline { ents: BTreeMap<u32, (Head, Pose)>, sky: Option<String>, hud: Option<Vec<WHud>>, humans: BTreeMap<u32, WHuman>, crowds: BTreeMap<String, crate::distant_humans::CrowdRevision> }
 
 impl Baseline {
     /// The changes from what this follower has to the host's world now. A new
@@ -319,14 +344,17 @@ impl Baseline {
     }
 
     fn finish(&mut self, mut f: Frame, c: &Core) -> Frame {
-        let (people, crowds) = c.humans.mirror_out();
+        let people = c.humans.mirror_people();
         for (id, h) in &people {
             if self.humans.get(id) != Some(h) { f.humans.push((*id, h.clone())); }
         }
         f.humans_gone = self.humans.keys().copied().filter(|id| !people.contains_key(id)).collect();
         self.humans = people;
-        for (pool, generation, batch) in crowds {
-            if self.crowds.get(&pool) != Some(&generation) { self.crowds.insert(pool.clone(), generation); f.crowds.push((pool, batch)); }
+        for (name, crowd) in c.humans.distant_crowds() {
+            if let Some(update) = crowd.update_since(self.crowds.get(name).copied()) {
+                f.crowds.push((name.to_owned(), update));
+                self.crowds.insert(name.to_owned(), crowd.revision());
+            }
         }
         let sky = c.sky.name();
         if self.sky.as_deref() != Some(sky.as_str()) { f.sky = Some(sky.clone()); self.sky = Some(sky); }

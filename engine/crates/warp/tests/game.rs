@@ -1315,3 +1315,81 @@ fn templates_play_with_bots() {
         assert!(scores >= 3.0, "{}: bots scored {scores} in a minute", t.name);
     }
 }
+
+#[test]
+fn street_crowd_updates_two_couches_without_restarting_a_walk() {
+    use std::sync::Arc;
+    use warp::online::{apply, Baseline, CrowdUpdate, Frame};
+
+    fn send(frame: &Frame, follower: &LuaGame) {
+        let bytes = postcard::to_allocvec(frame).unwrap();
+        let received = postcard::from_bytes(&bytes).unwrap();
+        assert!(apply(&mut follower.core(), &received).is_empty());
+    }
+    fn x(game: &LuaGame, resident: usize) -> Option<f32> {
+        game.core().humans.distant_pose("street", resident, 1.0).map(|(pos, _)| pos.x)
+    }
+    fn paths(frame: &Frame) -> &Arc<[warp::online::WResident]> {
+        let CrowdUpdate::Paths { residents, .. } = &frame.crowds[0].1 else { panic!("expected paths") };
+        residents
+    }
+
+    let dir = folder("online-street");
+    write(&dir.join("game.toml"), "[humans.street]\ndistant = 2");
+    write(&dir.join("main.luau"), "return {}");
+    let (mut host, first, late) = (game(&dir), game(&dir), game(&dir));
+    let (mut first_seen, mut late_seen) = (Baseline::default(), Baseline::default());
+    host.luau(r#"
+        humans.distant("street", {
+            {pos=vector.create(0,0,0), nextPos=vector.create(8,0,0)},
+            {pos=vector.create(2,0,0)}
+        }, {}, 1)
+    "#).unwrap();
+    let initial = first_seen.diff(&host.core(), 0);
+    send(&initial, &first);
+    for game in [&host, &first] {
+        for _ in 0..3 { game.core().humans.tick(0.25); }
+    }
+    let joined = late_seen.diff(&host.core(), 1);
+    assert!(Arc::ptr_eq(paths(&initial), paths(&joined)));
+    send(&joined, &late);
+    assert_eq!((x(&host, 1), x(&first, 1), x(&late, 1)), (Some(4.), Some(4.), Some(4.)));
+    assert!(first_seen.diff(&host.core(), 1).crowds.is_empty());
+
+    host.luau("assert(humans.hide_distant('street', 2))").unwrap();
+    let first_update = first_seen.diff(&host.core(), 2);
+    let late_update = late_seen.diff(&host.core(), 2);
+    let (CrowdUpdate::Visibility(a), CrowdUpdate::Visibility(b)) =
+        (&first_update.crowds[0].1, &late_update.crowds[0].1) else { panic!("expected visibility") };
+    assert!(Arc::ptr_eq(a, b));
+    send(&first_update, &first);
+    send(&late_update, &late);
+    for game in [&first, &late] {
+        assert_eq!(x(game, 1), Some(4.));
+        assert_eq!(x(game, 2), None);
+    }
+    let rejoined = Baseline::default().diff(&host.core(), 2);
+    send(&rejoined, &late);
+    assert_eq!(x(&late, 2), None, "fresh snapshot includes the visibility change");
+    host.luau("assert(humans.hide_distant('street', 2))").unwrap();
+    assert!(first_seen.diff(&host.core(), 3).crowds.is_empty());
+    let fitted = host.core().humans.spawn_with_look("street", glam::Vec3::ZERO, 0., None, Some(1))
+        .unwrap().unwrap();
+    for (seen, client) in [(&mut first_seen, &first), (&mut late_seen, &late)] {
+        send(&seen.diff(&host.core(), 4), client);
+        assert_eq!(x(client, 1), None);
+    }
+    assert!(host.core().humans.remove(fitted));
+    for (seen, client) in [(&mut first_seen, &first), (&mut late_seen, &late)] {
+        send(&seen.diff(&host.core(), 5), client);
+        assert_eq!(x(client, 1), Some(4.));
+    }
+    host.core().humans.clear();
+    for (seen, client) in [(&mut first_seen, &first), (&mut late_seen, &late)] {
+        let cleared = seen.diff(&host.core(), 6);
+        assert!(matches!(cleared.crowds[0].1, CrowdUpdate::Clear));
+        send(&cleared, client);
+        assert_eq!(x(client, 1), None);
+        assert!(seen.diff(&host.core(), 7).crowds.is_empty());
+    }
+}

@@ -76,16 +76,17 @@ QUIC) on native builds; the format does not depend on it.
   - the sounds played that tick (`sound.play`), played again on the
     follower at the same positions;
   - the sky's name when it changes.
-  - Warp Humans (2026-12-08, ALPN `warp-couch/2`): every person who
+  - Warp Humans (couch protocol `warp-couch/3`): every person who
     changed (pool slot, look, size, resident, pose name and time, gait,
     held hands, aim pitch, position in millimetres) and removed ids. A
     limp person carries its ragdoll's joints, so a body knocked down on
-    the host falls the same way on the follower. The street crowd
-    (`humans.distant`) travels as one batch whenever the game replaces it
-    (every 0.4 s in Warp Theft Auto), with which residents are fitted.
-    The follower clears the people its own `init` made and ticks its
-    copies between frames. `Humans::mirror_out` and `mirror_in` in `humans.rs`,
-    `tests/theft_auto_online.rs`.
+    the host falls the same way on the follower. Street crowd pools send a shared snapshot of their
+    walking paths when replaced (every 0.4 s in Warp Theft Auto). A couch
+    joining mid-walk starts at the elapsed time in that snapshot. Hiding or
+    fitting residents sends their visibility flags and keeps the current
+    walking interval. Emptying a pool clears it on every couch.
+    Native hosts negotiate the protocol through ALPN. Browser offers and
+    answers carry the same version. Both couches need matching versions.
 - The follower ticks at the frame rate and shows one frame per tick, so the
   engine's usual between-tick interpolation smooths the motion and a late
   packet does not stall the picture (more than three waiting: it catches up).
