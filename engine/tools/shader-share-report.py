@@ -10,7 +10,7 @@ the room never matches, and why: the module text differs, only the constants
 differ, or the room never makes that pipeline.
 
   python3 engine/tools/shader-share-report.py [--out DIR] [--games a,b] [--ticks N]
-      [--profile browser|native] [--rust] [--json FILE]
+      [--profile browser|compact|native] [--rust] [--json FILE]
   python3 engine/tools/shader-share-report.py --logs DIR   # report on logs already written
 
 Build first: cargo build --release -p warp -p game-room (and -p cli,
@@ -39,6 +39,8 @@ RUST_GAMES = [
     ("spaceracer", "spaceracer", ["--shot", "{out}"]),
 ]
 ROOM = "room"
+# Modules made from the same text under another label (frame.rs shade_unlit_cell).
+MODULE_FAMILY = {"shade without local lights": "shade"}
 
 
 def read_log(path):
@@ -94,7 +96,9 @@ def constants_diff(room, game):
 def why(p, room_by_label, room_by_entry):
     """Why a game's pipeline is not in the room: (reason, constants that differ from the room's)."""
     entry = (p["kind"], p.get("module_label"), p.get("entry"), p.get("fragment_entry"))
-    candidates = room_by_label.get(p.get("label")) or room_by_entry.get(entry)
+    family = lambda x: MODULE_FAMILY.get(x.get("module_label"), x.get("module_label"))
+    candidates = [r for r in room_by_label.get(p.get("label"), [])
+                  if family(r) == family(p) or r.get("module") == p.get("module")] or room_by_entry.get(entry)
     if not candidates:
         return "room never makes it", []
     best = min(candidates, key=lambda r: len(constants_diff(r, p)))
@@ -189,9 +193,10 @@ def main():
     ap.add_argument("--logs", help="only report on the NAME.jsonl logs in this folder (room.jsonl is the room)")
     ap.add_argument("--games", help="comma-separated Luau (and with --rust, Rust) games; default all")
     ap.add_argument("--ticks", type=int, default=120, help="ticks before the frame is taken")
-    ap.add_argument("--profile", choices=["browser", "native"], default="browser",
-                    help="browser (default): KERN_WEBGPU_LIMITS=browser and KERN_SPLIT_FULL_SHADE=0, as a browser "
-                         "makes its renderers; native: the native defaults")
+    ap.add_argument("--profile", choices=["browser", "compact", "native"], default="browser",
+                    help="browser (default): KERN_WEBGPU_LIMITS=browser and KERN_SPLIT_FULL_SHADE=0, as Chrome "
+                         "makes its renderers once the room's full lighting is in; compact: browser plus "
+                         "KERN_COMPACT_SHADE=1 (Firefox, and the room's first renderer); native: the native defaults")
     ap.add_argument("--rust", action="store_true", help="also the Rust games that have a headless shot")
     ap.add_argument("--target", default=str(ROOT / "target" / "release"), help="where the binaries are")
     ap.add_argument("--json", help="also write the report as JSON here")
@@ -207,10 +212,12 @@ def main():
         env.setdefault("KERN_ADAPTER", "software")
         # Cold compiles: no Warp pipeline cache, no Mesa shader cache (lavapipe).
         env.update(KERN_PIPELINE_CACHE="0", MESA_SHADER_CACHE_DISABLE="true")
-        for name in ("KERN_WEBGPU_LIMITS", "KERN_SPLIT_FULL_SHADE"):
+        for name in ("KERN_WEBGPU_LIMITS", "KERN_SPLIT_FULL_SHADE", "KERN_COMPACT_SHADE"):
             env.pop(name, None)
-        if args.profile == "browser":
+        if args.profile in ("browser", "compact"):
             env.update(KERN_WEBGPU_LIMITS="browser", KERN_SPLIT_FULL_SHADE="0")
+        if args.profile == "compact":
+            env["KERN_COMPACT_SHADE"] = "1"
         target = Path(args.target)
         exe = ".exe" if os.name == "nt" else ""
         wanted = set(args.games.split(",")) if args.games else None
