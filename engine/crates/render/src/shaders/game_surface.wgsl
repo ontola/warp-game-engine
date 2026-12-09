@@ -7,6 +7,10 @@
 // -2 - kind: `kind` tells the game's surfaces apart, and the negative layer
 // keeps the texture array and alpha test away from these materials.
 //
+// The engine puts a library of pure warp_ functions in front of this file
+// (surface_lib.wgsl: hashes, noise, fbm, cells, cracks, brick, asphalt,
+// concrete, wood, rust...; engine/docs/materials.md): call them, do not copy.
+//
 // The built-in copy keeps the material as it is.
 
 struct SurfaceIn {
