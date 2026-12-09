@@ -99,9 +99,9 @@ impl Species {
             height: 42.0, pace: 40.0, shape: 1.5, first_whorl: 2, whorl: [4, 6], laterals: 1.6, max_order: 2,
             limb_step: 0.19, side_length: 0.7, limb_life: [80, 200], crowding: 30, angle: [1.2, 1.6], rise: 0.04, droop: 0.025,
             needle_years: 6, shade: 0.02, min_light: 0.15, tip_radius: 0.002, wood: 0.0065, limb_wood: 0.5, dead_years: 25,
-            // At 40 years: trunk 0.4 m at the base as in the photos, limbs 5 cm,
-            // branches 2 cm, twigs with plumes 0.5 cm (Joep, 9 November).
-            order_wood: [0.1375, 0.0725, 0.00525, 0.0],
+            // At 40 years: trunk 0.4 m at the base as in the photos, limbs 7 cm,
+            // branches 3 cm.
+            order_wood: [0.165, 0.09, 0.00525, 0.0],
             plumes: 1.0, live_crown: 0.92, lift_years: 90.0, brush_every: 0.35, sag: 0.3,
         }
     }

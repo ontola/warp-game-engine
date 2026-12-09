@@ -273,6 +273,9 @@ pub struct Look {
     /// roll. 1: they leave left and right along the whole shoot and hang a
     /// little, and the brush lies level: a flat spruce frond.
     pub flat: f32,
+    /// Radius from which a limb wears the trunk's furrowed bark, metres. A
+    /// spruce limb keeps its smooth scaly bark however thick it grows.
+    pub limb_bark: f32,
 }
 
 impl Default for Look {
@@ -281,7 +284,7 @@ impl Default for Look {
 
 impl Look {
     pub fn jeffrey_pine() -> Self {
-        Self { wood: [0.11, 0.065, 0.045], needles: [0.11, 0.21, 0.09], brush_needles: 50, needle_length: 0.22, brush_spread: 1.7, brush_reach: 0.2, needle_width: 0.0025, brush_round: 0.7, tip_spread: 0.3, twigs: 0, ball: 1.4, flat: 0.0 }
+        Self { wood: [0.11, 0.065, 0.045], needles: [0.11, 0.21, 0.09], brush_needles: 50, needle_length: 0.22, brush_spread: 1.7, brush_reach: 0.2, needle_width: 0.0025, brush_round: 0.7, tip_spread: 0.3, twigs: 0, ball: 1.4, flat: 0.0, limb_bark: 0.03 }
     }
     /// The swiss conifer: each brush a flat frond, a shoot with eight short
     /// twigs in pairs left and right that hang a little, every one ending in
@@ -289,7 +292,7 @@ impl Look {
     /// references show branch ends (9 November). Needles are drawn long:
     /// true spruce length left the limbs and trunk showing.
     pub fn norway_spruce() -> Self {
-        Self { wood: [0.09, 0.06, 0.045], needles: [0.07, 0.125, 0.04], brush_needles: 420, needle_length: 0.15, brush_spread: 1.9, brush_reach: 0.55, needle_width: 0.0012, brush_round: 0.8, tip_spread: 0.45, twigs: 8, ball: 3.5, flat: 1.0 }
+        Self { wood: [0.09, 0.06, 0.045], needles: [0.07, 0.125, 0.04], brush_needles: 420, needle_length: 0.15, brush_spread: 1.9, brush_reach: 0.55, needle_width: 0.0012, brush_round: 0.8, tip_spread: 0.45, twigs: 8, ball: 3.5, flat: 1.0, limb_bark: 1.0 }
     }
 }
 
@@ -459,11 +462,37 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
     }
     for i in 0..n { leader_joints[i] |= carrier[i]; }
     let stems = cut(&leader_joints);
+    let taper_of = |radius: f32, end: f32| {
+        let wanted = (end / radius.max(1e-6)).clamp(0.6, 1.0);
+        (0..4).min_by(|&a, &c| (TAPERS[a] - wanted).abs().total_cmp(&(TAPERS[c] - wanted).abs())).unwrap_or(0)
+    };
+    // What each run is drawn with: its start radius and taper class. A run
+    // that continues an axis starts at the width the run before it was drawn
+    // to and aims at where the next one really starts, so the pieces of a
+    // trunk or limb meet without a ledge. (The four taper classes and the
+    // 3 % a year's shoot narrows left a step at every joint.)
+    let bits = |p: Vec3| p.to_array().map(f32::to_bits);
+    let ends: std::collections::HashMap<_, _> = stems.iter().enumerate().map(|(i, s)| ((bits(s.2), plant.segments[s.0 as usize].order), i)).collect();
+    let starts: std::collections::HashMap<_, _> = stems.iter().enumerate().map(|(i, s)| ((bits(s.1), plant.segments[s.0 as usize].order), i)).collect();
+    let mut drawn: Vec<(f32, usize)> = Vec::with_capacity(stems.len());
+    for (i, s) in stems.iter().enumerate() {
+        let order = plant.segments[s.0 as usize].order;
+        // Only an earlier run of the same axis: side shoots of one order can
+        // spring from the same point.
+        let before = ends.get(&(bits(s.1), order)).copied().filter(|&p| p < i && (!s.5 || order == 0));
+        let start = before.map_or(s.3, |p: usize| drawn[p].0 * TAPERS[drawn[p].1]);
+        let aim = starts.get(&(bits(s.2), order)).filter(|&&n| n > i && (!stems[n].5 || order == 0)).map_or(s.4, |&n| stems[n].3);
+        drawn.push((start, taper_of(start, aim)));
+    }
     const JOINT_RADIUS: f32 = 0.025;
+    // From 8 mm a side shoot gets a collar, from 15 mm a stem is ten-sided.
+    const COLLAR_RADIUS: f32 = 0.008;
+    const ROUND_RADIUS: f32 = 0.015;
     let continues = |i: usize| stems.get(i + 1).is_some_and(|r| !r.5);
     let collars_for = |i: usize| {
         let r = stems[i];
-        usize::from(r.3 > JOINT_RADIUS && (r.5 && plant.segments[r.0 as usize].order > 0 || !r.5)) + usize::from(!continues(i) && r.4 > JOINT_RADIUS)
+        let side = r.5 && plant.segments[r.0 as usize].order > 0;
+        2 * usize::from(side && drawn[i].0 > COLLAR_RADIUS) + usize::from(!side && !r.5 && drawn[i].0 > JOINT_RADIUS) + usize::from(!continues(i) && r.4 > JOINT_RADIUS)
             + 2 * usize::from(r.5 && plant.segments[r.0 as usize].parent.is_none() && r.3 > JOINT_RADIUS)
     };
     let collars: usize = (0..stems.len()).map(collars_for).sum();
@@ -580,23 +609,20 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
     // One bark for every stem from 3 cm up (bands where a trunk crossed a
     // size class showed as seams), smooth young twigs below (materials 0 and
     // 2; 1 is the needles).
-    let wood = |radius: f32| if radius >= 0.03 { 0 } else { 2 };
+    let wood = |radius: f32, order: u32| if radius >= if order == 0 { 0.03 } else { look.limb_bark.max(0.03) } { 0 } else { 2 };
 
-    let taper_of = |radius: f32, end: f32| {
-        let wanted = (end / radius.max(1e-6)).clamp(0.6, 1.0);
-        (0..4).min_by(|&a, &c| (TAPERS[a] - wanted).abs().total_cmp(&(TAPERS[c] - wanted).abs())).unwrap_or(0)
-    };
     let room = limits.max_instances.saturating_sub(stems.len() + collars);
     let keep = (room as f32 / plant.tufts.len().max(1) as f32).min(1.0);
     let mut instances = Vec::with_capacity(limits.max_instances);
-    for (i, &(segment, from, to, radius, end, first)) in stems.iter().enumerate() {
+    for (i, &(segment, from, to, _, end, first)) in stems.iter().enumerate() {
         let b = bone_of(segment);
+        let (radius, taper) = drawn[i];
         // Overlap the next run a little so the rings meet without a seam.
         let length = from.distance(to) + radius.min(0.05);
         let world = Mat4::from_scale_rotation_translation(Vec3::new(radius, length, radius), along(from, to), from);
-        let taper = taper_of(radius, end);
-        let part = taper as u32 + if radius > 0.03 { 4 } else { 0 };
-        let bark = wood(radius);
+        let round = if radius > ROUND_RADIUS { 4 } else { 0 };
+        let part = taper as u32 + round;
+        let bark = wood(radius, plant.segments[segment as usize].order);
         instances.push(PartInstance { id: seed ^ (0x5354 << 40) ^ i as u64, part, branch: b, rest: affine(inverse[b as usize] * world), material: bark });
         let mut piece = |tag: u64, part: u32, scale: Vec3, centre: Vec3| {
             let world = Mat4::from_scale_rotation_translation(scale, along(from, to), centre);
@@ -612,18 +638,27 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
                 piece(0x5246 + k as u64, 7, Vec3::new(radius * wide, radius * (tall + 1.5), radius * wide), from - axis * radius * 1.5);
             }
         }
-        if radius <= JOINT_RADIUS {
-            // A twig: no joints.
-        } else if first && plant.segments[segment as usize].order > 0 {
-            // A branch collar: a swelling around the base, embedded in the
-            // parent and easing into the branch over a few of its radii.
-            piece(0x434c, 8, Vec3::new(radius * 1.45, radius * 2.6, radius * 1.45), from + axis * radius * 0.8);
-        } else if !first {
-            // A knuckle as wide as the wider of the two meeting rings hides
-            // the step and the crack where the axis bends.
-            let before = stems[i - 1];
-            let ring = (before.3 * TAPERS[taper_of(before.3, before.4)]).max(radius) * 1.03;
-            piece(0x4b4e, 8, Vec3::splat(ring), from);
+        if first && plant.segments[segment as usize].order > 0 {
+            if radius > COLLAR_RADIUS {
+                // A branch collar: the limb leaves its parent through a
+                // swelling that is widest at the parent's bark and eases
+                // into the limb over three to four of its radii. Two rings of taper
+                // 0.72 that start inside the parent: the long one ends at
+                // the limb's width, the short one ends flush on the long one.
+                let parent = plant.segments[segment as usize].parent.map_or(radius, |p| plant.segments[p as usize].radius[1]);
+                let inside = parent * 0.5;
+                let (long, short) = (inside + radius * 3.5, inside + radius * 1.4);
+                // The limb's own width where the long ring ends, a hair proud.
+                let limb = |d: f32| radius * (1.0 - (1.0 - TAPERS[taper]) * (d / length).min(1.0)) * 1.02;
+                let base = limb(long) / 0.72;
+                let wide = base * (1.0 - 0.28 * short / long) / 0.72;
+                piece(0x434c, 3 + round, Vec3::new(base, long, base), from + axis * inside);
+                piece(0x434d, 3 + round, Vec3::new(wide, short, wide), from + axis * inside);
+            }
+        } else if radius > JOINT_RADIUS && !first {
+            // A knuckle as wide as the two meeting rings hides the crack
+            // where the axis bends.
+            piece(0x4b4e, 8, Vec3::splat(radius * 1.03), from);
         }
         if !continues(i) && end > JOINT_RADIUS {
             // A rounded end instead of a flat cap.

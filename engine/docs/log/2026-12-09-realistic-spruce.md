@@ -42,6 +42,32 @@ photos of Swiss spruce forest (Lauterbrunnen valley, forest edges).
   and twigs keep their sizes.
 - `plant_growth_preview` takes `spruce` and a tuning file.
 
+## Where a limb leaves the trunk
+
+Close-ups at 3 m and 8 m showed limbs poking into the bark as six-sided
+poles, and a ledge wherever two trunk pieces met.
+
+- The branch collar was a ball at the limb's start, which is the trunk's
+  centre line, so it sat hidden inside the trunk. It is now two tapered
+  rings that start half a trunk radius inside the parent, are widest at
+  the bark and end flush on the limb 3.5 limb radii out. Side shoots from
+  8 mm radius get one.
+- Ledges: a run was drawn from its own start radius with the nearest of
+  four taper classes, while a year's shoot narrows 3 % and the next starts
+  wider again. Each run of an axis now starts at the width the one before
+  was drawn to and aims at where the next really starts.
+- Stems are ten-sided from 15 mm radius (was 30 mm).
+- `Look::limb_bark`: the radius from which a limb wears the trunk's
+  furrowed bark. Pine 3 cm as before, spruce never: stretched along a long
+  limb it showed as dark stripes.
+- Limbs 7 cm and branchlets 3 cm at 40 years (were 5 and 2).
+
+Rejected: a collar six radii long with limbs at 8 cm read as a sleeve
+pulled over a pole.
+
+Open: the bark texture runs 0 to 1 along every trunk piece whatever its
+length, so short pieces show as bands. Limbs are straight between the
+kinks where runs meet.
 ## Wind
 
 Joep asked whether trunk and branches bend at several points and small
