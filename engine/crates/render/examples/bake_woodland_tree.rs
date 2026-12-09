@@ -682,8 +682,11 @@ mod tests {
                         .iter()
                         .map(|p| Vec3::from_array(*p).dot(axis))
                         .fold(f32::MIN, f32::max);
+                    // The coarse tier fits four-sided lobes, which fall short
+                    // between their corners by a share of the crown's width:
+                    // a 3 m wide spruce skirt misses 0.8 m on a diagonal.
                     assert!(
-                        (source_max - mesh_max).abs() < 0.55 + 0.08 * source_max.abs(),
+                        (source_max - mesh_max).abs() < 0.55 + 0.1 * source_max.abs(),
                         "{kind} {axis} {source_max} {mesh_max}"
                     );
                 }
