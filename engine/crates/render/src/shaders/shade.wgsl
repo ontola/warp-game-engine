@@ -2732,7 +2732,7 @@ fn bark_height(q: vec3<f32>) -> vec4<f32> {
 
 /// Cinnamon to salmon plates, grey-pink where weathered, between near-black
 /// furrows full of orange-brown fibres; relief from the height field.
-fn bark_surface(p: vec3<f32>, n: vec3<f32>, plate: f32) -> Bark {
+fn bark_surface(p: vec3<f32>, n: vec3<f32>, plate: f32, tint: vec3<f32>) -> Bark {
     let q = p / max(plate, 0.01);
     let h = bark_height(q);
     let t1 = normalize(cross(n, vec3<f32>(0.0, 1.0, 0.0)) + vec3<f32>(1e-4, 0.0, 0.0));
@@ -2749,6 +2749,10 @@ fn bark_surface(p: vec3<f32>, n: vec3<f32>, plate: f32) -> Bark {
     let cinnamon = mix(vec3<f32>(0.16, 0.07, 0.04), vec3<f32>(0.20, 0.09, 0.05), h.y);
     var plates = mix(vec3<f32>(0.12, 0.085, 0.07), cinnamon, fresh) * (0.92 + 0.16 * bark_noise(q * 4.0));
     plates = mix(plates, vec3<f32>(0.20, 0.16, 0.14), h.w * 0.5);
+    // The plates take the material's colour, measured against the pine's
+    // (the colours above); furrows stay dark. A birch is white plates
+    // between black cracks.
+    plates = min(plates * tint / vec3<f32>(0.11, 0.065, 0.045), vec3<f32>(0.85));
     let fibre = smoothstep(0.35, 0.8, bark_noise(q * vec3<f32>(14.0, 2.0, 14.0)));
     let furrow = mix(vec3<f32>(0.02, 0.015, 0.012), vec3<f32>(0.12, 0.06, 0.03), fibre);
     let albedo = mix(plates, furrow, smoothstep(0.2, 0.7, h.z));
@@ -2758,7 +2762,7 @@ fn bark_surface(p: vec3<f32>, n: vec3<f32>, plate: f32) -> Bark {
 // Rest vertices are shared by the static mesh and all posed branches. Both
 // visibility paths interpolate them on the actual deformed triangle.
 fn posed_bark(local: vec3<f32>, authored: vec3<f32>, inst: Instance, gust: vec3<f32>,
-              facing: vec3<f32>, plate: f32) -> Bark {
+              facing: vec3<f32>, plate: f32, tint: vec3<f32>) -> Bark {
     // Each model axis has its own length in metres (the columns of the
     // instance matrix): a limb is a unit cylinder stretched a hundred times
     // longer than wide, and one mean scale drew its bark as long stripes.
@@ -2771,7 +2775,7 @@ fn posed_bark(local: vec3<f32>, authored: vec3<f32>, inst: Instance, gust: vec3<
         length(vec3<f32>(inst.r0.x, inst.r1.x, inst.r2.x)),
         length(vec3<f32>(inst.r0.y, inst.r1.y, inst.r2.y)),
         length(vec3<f32>(inst.r0.z, inst.r1.z, inst.r2.z))), vec3<f32>(1e-6));
-    var bark = bark_surface(local * metres, safe_normalize(authored / metres), plate);
+    var bark = bark_surface(local * metres, safe_normalize(authored / metres), plate, tint);
     // Relief is a normal in that metre frame; times the axis lengths it is
     // one in the rest frame. The cofactor rows give the full inverse
     // transpose (up to magnitude), including CPU branch shear.
@@ -3651,7 +3655,7 @@ fn shade_full(wid: vec3<u32>, lid: vec3<u32>, local: u32) {
     var bark_ao = 1.0;
     if mat_layer == -3 && (mat_flags & (4608u | 32768u)) == 0u {
         let rest = pos_of(vi[0]) * b0 + pos_of(vi[1]) * b1 + pos_of(vi[2]) * b2;
-        let b = posed_bark(rest, authored_normal, inst, gust, n, m.scale);
+        let b = posed_bark(rest, authored_normal, inst, gust, n, m.scale, m.tint);
         base = b.albedo;
         rough_m = b.rough;
         n = b.normal;
@@ -4350,7 +4354,7 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
             surface_emit = surface.emission;
         } else if m.layer == -3 && (m.flags & (4608u | 32768u)) == 0u {
             let rest = local_points[0]*b0 + local_points[1]*b1 + local_points[2]*b2;
-            let bark = posed_bark(rest, authored, inst, gust, n, m.scale);
+            let bark = posed_bark(rest, authored, inst, gust, n, m.scale, m.tint);
             base = bark.albedo;
             n = bark.normal;
         }

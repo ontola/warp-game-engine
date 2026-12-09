@@ -116,6 +116,7 @@ fn tuft(id: u64, variant: u64, b: &Look) -> PartGeometry {
     let (needles, length, reach) = (b.brush_needles.clamp(1, 2000), b.needle_length.clamp(0.01, 1.0), b.brush_reach.clamp(0.01, 1.0));
     let spread = b.brush_spread.clamp(0.2, 3.0);
     let (width, round) = (b.needle_width.clamp(0.0005, 0.02), b.brush_round.clamp(0.0, 1.0));
+    let b_leaf = b.leaf.clamp(0.0, 2.0);
     // The shoot (+Y, ending at the origin) and `twigs` side twigs leaving it
     // forward and outward: the needles on a spruce spray then fan away from
     // one another instead of meeting at the shoot's tip (Joep, 9 November:
@@ -188,6 +189,26 @@ fn tuft(id: u64, variant: u64, b: &Look) -> PartGeometry {
         let ball = (tip - Vec3::Y * 0.5 * reach).normalize();
         let bend = |n: Vec3| (n * (1.0 - round) + ball * round).normalize_or(ball);
         let b = vertices.len() as u32;
+        if b_leaf > 0.0 {
+            // A broad leaf: a flat ovate blade, widest a third of the way
+            // out, closed as a thin lens (a rim of six with a centre above
+            // and below), on the last stretch of its stalk.
+            let reach = tip - root;
+            let face = side.cross(reach).normalize_or(up);
+            let half = long * b_leaf * 0.5;
+            let rim = [(0.12, 0.0), (0.4, 1.0), (0.72, 0.72), (1.0, 0.0), (0.72, -0.72), (0.4, -1.0)];
+            for (along, across) in rim {
+                vertices.push(Vertex { pos: (root + reach * along + side * half * across).to_array(), normal: bend(face).to_array(), uv: [0.5 + 0.5 * across, along] });
+            }
+            for sign in [1.0f32, -1.0] {
+                vertices.push(Vertex { pos: (root + reach * 0.5 + face * sign * half * 0.04).to_array(), normal: bend(face * sign).to_array(), uv: [0.5, 0.5] });
+            }
+            for k in 0..6u32 {
+                let (p, q) = (b + k, b + (k + 1) % 6);
+                indices.extend_from_slice(&[b + 6, p, q, b + 7, q, p]);
+            }
+            continue;
+        }
         for k in 0..3 {
             let a = k as f32 / 3.0 * TAU;
             let out = side * a.cos() + up * a.sin();
@@ -213,7 +234,7 @@ impl Parts {
         // The brush's shape is part of its identity (and so of every cook key).
         // 2: needle base uvs carry the widening direction.
         let mut h = TUFT ^ 2;
-        for x in [u64::from(look.brush_needles), u64::from(look.needle_length.to_bits()), u64::from(look.brush_spread.to_bits()), u64::from(look.brush_reach.to_bits()), u64::from(look.needle_width.to_bits()), u64::from(look.brush_round.to_bits()), u64::from(look.tip_spread.to_bits()), u64::from(look.twigs), u64::from(look.ball.to_bits()), u64::from(look.flat.to_bits())] {
+        for x in [u64::from(look.brush_needles), u64::from(look.needle_length.to_bits()), u64::from(look.brush_spread.to_bits()), u64::from(look.brush_reach.to_bits()), u64::from(look.needle_width.to_bits()), u64::from(look.brush_round.to_bits()), u64::from(look.tip_spread.to_bits()), u64::from(look.twigs), u64::from(look.ball.to_bits()), u64::from(look.flat.to_bits()), u64::from(look.leaf.to_bits())] {
             h = (h ^ x).wrapping_mul(0x100_0000_01b3).rotate_left(17);
         }
         let tuft_id = (h & !0xff) | (TUFT & 0xff);
@@ -277,6 +298,9 @@ pub struct Look {
     /// metres; thinner limbs wear fine plates. A spruce limb keeps the fine
     /// ones however thick it grows.
     pub limb_bark: f32,
+    /// 0: needles. Above: each is a broad leaf, a flat ovate blade this wide
+    /// as a share of its length (needle_length).
+    pub leaf: f32,
 }
 
 impl Default for Look {
@@ -285,7 +309,7 @@ impl Default for Look {
 
 impl Look {
     pub fn jeffrey_pine() -> Self {
-        Self { wood: [0.11, 0.065, 0.045], needles: [0.11, 0.21, 0.09], brush_needles: 90, needle_length: 0.2, brush_spread: 1.7, brush_reach: 0.3, needle_width: 0.0025, brush_round: 0.7, tip_spread: 0.5, twigs: 0, ball: 1.4, flat: 0.0, limb_bark: 1.0 }
+        Self { wood: [0.11, 0.065, 0.045], needles: [0.11, 0.21, 0.09], brush_needles: 90, needle_length: 0.2, brush_spread: 1.7, brush_reach: 0.3, needle_width: 0.0025, brush_round: 0.7, tip_spread: 0.5, twigs: 0, ball: 1.4, flat: 0.0, limb_bark: 1.0, leaf: 0.0 }
     }
     /// The swiss conifer: each brush a flat frond, a shoot with eight short
     /// twigs in pairs left and right that hang a little, every one ending in
@@ -293,7 +317,12 @@ impl Look {
     /// references show branch ends (9 November). Needles are drawn long:
     /// true spruce length left the limbs and trunk showing.
     pub fn norway_spruce() -> Self {
-        Self { wood: [0.09, 0.06, 0.045], needles: [0.07, 0.125, 0.04], brush_needles: 420, needle_length: 0.15, brush_spread: 1.9, brush_reach: 0.55, needle_width: 0.0012, brush_round: 0.8, tip_spread: 0.45, twigs: 8, ball: 3.5, flat: 1.0, limb_bark: 1.0 }
+        Self { wood: [0.09, 0.06, 0.045], needles: [0.07, 0.125, 0.04], brush_needles: 420, needle_length: 0.15, brush_spread: 1.9, brush_reach: 0.55, needle_width: 0.0012, brush_round: 0.8, tip_spread: 0.45, twigs: 8, ball: 3.5, flat: 1.0, limb_bark: 1.0, leaf: 0.0 }
+    }
+    /// The silver birch: white bark between black cracks, and on every
+    /// shoot a spray of small ovate leaves instead of needles.
+    pub fn silver_birch() -> Self {
+        Self { wood: [0.62, 0.62, 0.58], needles: [0.16, 0.3, 0.06], brush_needles: 55, needle_length: 0.07, brush_spread: 1.6, brush_reach: 0.4, needle_width: 0.002, brush_round: 0.5, tip_spread: 1.2, twigs: 0, ball: 1.0, flat: 0.0, limb_bark: 0.03, leaf: 0.75 }
     }
 }
 
@@ -799,6 +828,28 @@ mod tests {
             let (assembly, counts) = assemble(&plant, &parts, Look::jeffrey_pine(), 1, limits()).unwrap_or_else(|e| panic!("age {age}: {e} ({} segments, {} tufts)", plant.segments.len(), plant.tufts.len()));
             assert_eq!(assembly.instances.len(), counts.stems + counts.tufts);
             assert!(counts.bones <= 64);
+        }
+    }
+
+    #[test]
+    fn a_birch_assembles_at_every_age_with_closed_leaves() {
+        let (species, look) = (Species::silver_birch(), Look::silver_birch());
+        let parts = Parts::for_look(&look);
+        for age in [1, 5, 14, 28, 55, 90] {
+            let plant = grow(&species, age, 1);
+            let (assembly, counts) = assemble(&plant, &parts, look, 1, limits()).unwrap_or_else(|e| panic!("age {age}: {e}"));
+            assert_eq!(assembly.instances.len(), counts.stems + counts.tufts);
+        }
+        // Every edge of a leaf spray is shared by two faces.
+        for part in &parts.tufts {
+            let mut edges = std::collections::BTreeMap::new();
+            for t in part.indices.chunks(3) {
+                for k in 0..3 {
+                    let (a, b) = (part.vertices[t[k] as usize].pos.map(f32::to_bits), part.vertices[t[(k + 1) % 3] as usize].pos.map(f32::to_bits));
+                    *edges.entry(if a < b { (a, b) } else { (b, a) }).or_insert(0) += 1;
+                }
+            }
+            assert!(edges.values().all(|&n| n == 2));
         }
     }
 

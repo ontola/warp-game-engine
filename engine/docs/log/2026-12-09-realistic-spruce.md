@@ -122,6 +122,30 @@ switched spruce limbs to plain wood to avoid the stripes.
 
 Open: the bark pattern still starts again at each piece of a trunk or
 limb, which shows as a seam where two pieces meet.
+## A grown birch
+
+`Species::silver_birch()` with `Look::silver_birch()`, shown by
+`terrain_fly --birch-forest`. The growth rules needed no change: a birch
+keeps a leader, so whorls of two or three steep limbs (`angle` [0.7,
+1.15]) that arch and hang (`droop` 0.05, `sag` 0.2), three orders, and
+one season of foliage on every shoot (`needle_years` 1, a spray every
+0.15 m) give the open oval crown. Three tunings.
+
+What was missing:
+
+- Leaves. `Look::leaf` above 0 makes each needle of a brush a flat ovate
+  blade (a closed thin lens, a rim of six) that wide as a share of its
+  length. Widened needles were spiky triangles.
+- Bark colour. The bark shader drew every tree in the pine's colours and
+  ignored the material's tint. The plates now take the tint measured
+  against the pine's; furrows stay dark. Pine is unchanged, the spruce a
+  little greyer, the birch white between black cracks.
+
+Open: birch bark should be smooth with fine horizontal marks high on the
+trunk and cracked only at the foot; it is cracked all the way up. Twigs do
+not hang as long as on a real silver birch. The 55-year crown is wider
+than the photos. A broadleaf with a forking crown (oak, beech) still
+needs a growth rule for a leader that gives way.
 ## Wind
 
 Joep asked whether trunk and branches bend at several points and small

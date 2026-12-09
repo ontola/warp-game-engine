@@ -108,6 +108,19 @@ impl Species {
             plumes: 1.0, live_crown: 0.92, lift_years: 90.0, brush_every: 0.35, sag: 0.3,
         }
     }
+
+    /// Betula pendula, the silver birch: a slender white leader with two or
+    /// three steep limbs a year that arch out and hang at the ends, an open
+    /// oval crown on a clear trunk, leaves for one season on every shoot.
+    pub fn silver_birch() -> Self {
+        Self {
+            height: 24.0, pace: 22.0, shape: 1.2, first_whorl: 3, whorl: [2, 3], laterals: 2.6, max_order: 3,
+            limb_step: 0.42, side_length: 0.7, limb_life: [40, 90], crowding: 40, angle: [0.7, 1.15], rise: 0.06, droop: 0.05,
+            needle_years: 1, shade: 0.02, min_light: 0.15, tip_radius: 0.002, wood: 0.0045, limb_wood: 0.5, dead_years: 4,
+            order_wood: [0.3, 0.12, 0.04, 0.0],
+            plumes: 2.0, live_crown: 0.7, lift_years: 40.0, brush_every: 0.15, sag: 0.2,
+        }
+    }
 }
 
 /// One year's length of shoot.
