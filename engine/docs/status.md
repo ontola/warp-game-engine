@@ -241,6 +241,10 @@ Luau entities can follow a parent, and native games can resolve named model sock
   (5.1 ms GPU at 4K with eight riders); synth sound, recordings being picked.
   Its HUD stickers are tilted and animated with `hud.tilt` (any Luau game
   can turn and scale boxes, circles and text).
+  Mountains mix seventeen kinds of section (forks, a ridge, one huge ramp,
+  traverses, wooden features, a village, falling rock, herds) and have
+  weather (clear, fog, rain, dusk); the new parts are checked headless and
+  with bots only, not yet played by a person or timed on a GPU.
 - Luau-only games (`hello-warp`, `neon-siege`, `neon-trails`,
   `stack-together`, `downhill-rush`) run with the
   [`warp` executable](warp-cli.md).

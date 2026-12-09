@@ -53,6 +53,7 @@ local SKILL = { easy = { 0.45, 0.75 }, normal = { 0.62, 0.95 }, hard = { 0.75, 1
 local OPTIONS = {
 	{ id = "difficulty", label = "Difficulty", values = { "easy", "normal", "hard", "extreme" }, default = "normal" },
 	{ id = "landscape", label = "Landscape", values = { "random", "alpine", "forest", "autumn", "desert", "snow" }, default = "random" },
+	{ id = "weather", label = "Weather", values = { "random", "clear", "fog", "rain", "dusk" }, default = "random" },
 	{ id = "mountain", label = "Mountain", values = { "short", "medium", "long" }, default = "medium" },
 	{ id = "rounds", label = "Rounds to win", values = { "1", "2", "3", "4", "5", "7", "9" }, default = "3" },
 	{ id = "lives", label = "Lives per rider", values = { "1", "2", "3", "4", "5" }, default = "3" },
@@ -83,6 +84,10 @@ local focus_s, focus_d, cam_yaw, ahead = 0.0, 0.0, 0.0, 0.0
 local cam_pos, cam_target = vec(0, 30, 0), vec(0, 0, 0)
 local aspect = 16 / 9
 local dust_look: any = nil
+local weather = "clear"
+local SKIES = { clear = "afternoon:clear", fog = "morning:mist", rain = "afternoon:mist", dusk = "sunset:clear" }
+local RAIN_GRIP = 0.82 -- What is left of every surface's grip in the rain (asphalt aside).
+local LAMP_LUX = 9000.0
 local tick_n = 0
 
 local function lerp(a: number, b: number, t: number): number
@@ -95,7 +100,7 @@ end
 -- ── Mountains ───────────────────────────────────────────────────────────────
 
 local function course_key(): string
-	return opt("mountain") .. "|" .. opt("difficulty") .. "|" .. opt("landscape")
+	return opt("mountain") .. "|" .. opt("difficulty") .. "|" .. opt("landscape") .. "|" .. opt("weather")
 end
 
 local function mountain_name(c: any): string
@@ -121,6 +126,17 @@ local function start_job()
 	local level = (table.find(Course.DIFFICULTIES, opt("difficulty")) or 2) - 1
 	local landscape = opt("landscape")
 	local c = Course.new(seed, LENGTHS[opt("mountain")] or 800.0, level, if landscape == "random" then nil else landscape)
+	-- The weather of the run: mostly a clear afternoon. It never rains on
+	-- the snow or in the desert.
+	local weather = opt("weather")
+	if weather == "random" then
+		local roll = random.float()
+		weather = if roll < 0.46 then "clear" elseif roll < 0.64 then "fog" elseif roll < 0.82 then "rain" else "dusk"
+		if weather == "rain" and (c.biome == "snow" or c.biome == "desert") then weather = if c.biome == "snow" then "fog" else "dusk" end
+	end
+	c.weather = weather
+	if weather == "rain" then c.set_slick(RAIN_GRIP) end
+	sky.warm(SKIES[weather]) -- Baked beside the game, so the switch costs no frame.
 	job = { key = course_key(), course = c, name = mountain_name(c) }
 end
 
@@ -136,19 +152,61 @@ end
 
 local function set_weather(c: any)
 	local snow = c.biome == "snow"
-	local yaw = c.view_heading(Course.START_LINE) + math.rad(140.0)
-	local pitch = math.rad(58.0)
-	-- Towards the sun: high, over the camera's shoulder.
-	light.set({
+	local w = c.weather or "clear"
+	weather = w
+	-- Towards the sun: high over the camera's shoulder by day; at dusk low
+	-- and from the side, so everything throws a long shadow across the slope.
+	local yaw = c.view_heading(Course.START_LINE) + math.rad(if w == "dusk" then 235.0 else 140.0)
+	local pitch = math.rad(if w == "dusk" then 24.0 else 58.0)
+	sky.set(SKIES[w])
+	light.reset()
+	lights.clear()
+	local look: any = {
 		sun = vec(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)),
-		fog_density = if snow then 0.0036 else 0.0022,
-	})
-	post.set({ saturation = 1.2, contrast = 1.08, bloom = 0.15 })
+		fog_density = if w == "fog" then 0.015 elseif w == "rain" then 0.007 elseif snow then 0.0036 else 0.0022,
+	}
+	if w == "fog" then look.fog_start = 6.0 end
+	if w == "rain" then look.sun_lux = 22000 end
+	-- Late enough that a lamp on a bike shows on the ground.
+	if w == "dusk" then look.sun_lux, look.sky_lux = 5000, 2000 end
+	light.set(look)
+	if w == "rain" then
+		post.set({ saturation = 0.95, contrast = 1.02, bloom = 0.1 })
+	elseif w == "fog" then
+		post.set({ saturation = 1.05, contrast = 1.0, bloom = 0.2 })
+	elseif w == "dusk" then
+		post.set({ saturation = 1.25, contrast = 1.08, bloom = 0.35 })
+	else
+		post.set({ saturation = 1.2, contrast = 1.08, bloom = 0.15 })
+	end
+	hud_.rain = w == "rain"
 	dust_look = { color = if snow then "#e8eef2" elseif c.biome == "desert" then "#c9a36e" else "#a58a66", roughness = 1.0 }
-	audio.set_biome(c.biome)
+	if w == "rain" then dust_look.color = "#8a8478" end
+	audio.set_biome(c.biome, w)
 end
 
--- ── Riders ──────────────────────────────────────────────────────────────────
+-- What the weather does every tick: drops that land around the pack in the
+-- rain, a lamp on every bike at dusk.
+local lamps: { any } = {}
+local function weather_tick()
+	if weather == "rain" then
+		for _ = 1, 2 do
+			local a, r = random.float() * 6.283, sqrt(random.float()) * 26.0
+			local s, d = focus_s + 4.0 + cos(a) * r, focus_d + sin(a) * r
+			local c = G.course
+			local x, _, z = c.world(s, d)
+			fx.burst(vec(x, c.height(s, d) + 0.05, z), { color = "#cfe0ea", roughness = 0.3, emissive = 0, count = 3, speed = 1.3, life = 0.28, size = 0.07, flat = true })
+		end
+	elseif weather == "dusk" then
+		table.clear(lamps)
+		for _, r in G.riders do
+			if not r.out and r.respawn_left <= 0.0 then
+				table.insert(lamps, { pos = r.at + vec(0, 1.1, 0), color = "#ffd9a0", intensity = LAMP_LUX, range = 9.0 })
+			end
+		end
+		lights.set(lamps)
+	end
+end
 
 local function color_of(p: any, index: number): vector
 	local function taken(c: vector): boolean
@@ -690,6 +748,10 @@ local function init()
 			audio.play(kind or "sheep", at)
 		elseif event == "animal_hit" then
 			audio.play(kind or "sheep", at, 1.4)
+		elseif event == "boulder" then
+			audio.play("thud", at, 1.3)
+		elseif event == "boulder_hit" then
+			audio.play("car_hit", at)
 		elseif event ~= "car" then
 			audio.play(event, at)
 		end
@@ -768,6 +830,13 @@ local function tick(dt: number, input: any)
 	end
 	traffic.pose(focus_s, dt)
 	ride_feel()
+	weather_tick()
+	-- Rolling boulders kick up dust each time they land.
+	if dust_look and tick_n % 5 == 0 then
+		for _, bo in traffic.boulders do
+			fx.burst(bo.pos - vec(0, 0.9, 0), { color = dust_look.color, roughness = 1.0, emissive = 0, count = 3, speed = 2.2, life = 0.6, size = 0.3, flat = true })
+		end
+	end
 	update_camera(dt)
 	camera.set(1, { pos = cam_pos, target = cam_target, fov = CAMERA_FOV })
 	mountain.update(focus_s, BUILD_BUDGET)
@@ -782,6 +851,7 @@ local function tick(dt: number, input: any)
 	state.mountain = hud_.mountain
 	state.riders = #G.riders
 	state.lead = floor(focus_s)
+	state.weather = weather
 	state.side = if G.course then floor(math.deg(G.course.screen_side(focus_s)) + 0.5) else 45
 	for _, r in G.riders do
 		if r.human then

@@ -29,6 +29,7 @@ local function new(seed: number, skill: number)
 	local caution = 0.0 -- > 0 while the chosen line has a ledge coming up.
 	local stuck = 0.0
 	local progress_s = 0.0
+	local bold = rng.float() < 0.15 + skill * 0.3 -- Takes the risky lines.
 
 	function self.start_at(d: number)
 		target_d = d
@@ -186,6 +187,26 @@ local function new(seed: number, skill: number)
 		if gully and c.gully_fade(gully, b.s + look) > 0.2 then
 			target_d = c.gully_line(gully, b.s + look)
 			target_v = min(target_v, 6.0 + skill * 1.5)
+		end
+		-- Set pieces with one sure way through: keep to the trail. A bold
+		-- bot takes a fork's quick side and the big ramp.
+		local guide = c.guide_at(b.s + look)
+		if guide then
+			local kind = guide.kind
+			target_d = c.trail_d(b.s + look)
+			if kind == "ridge" then
+				target_v = min(target_v, 5.5 + skill * 1.5)
+			elseif kind == "fork" and bold then
+				target_d = guide.rd
+				-- The gap wants speed.
+				if guide.gs > b.s then target_v = max(target_v, 11.0) end
+			elseif kind == "mega" and bold then
+				local lip = guide.lips[1]
+				if lip.s > b.s - 2.0 then
+					target_d = lip.d
+					target_v = max(target_v, 11.0)
+				end
+			end
 		end
 		local desired = atan2(target_d - b.d, look)
 		local across = c.height_rough(b.s, b.d + 0.5) - c.height_rough(b.s, b.d - 0.5)

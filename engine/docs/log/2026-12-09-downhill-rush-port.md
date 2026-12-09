@@ -164,3 +164,48 @@ Checked: height maps of ten bands, headless pictures of a bottom-left and a
 straight-down mountain, four 100 s races with seven bots (rounds finish, no
 script errors), the game test. Not played by a person; straight down shows
 less of the slope ahead than the diagonal does.
+
+## Later still: eight kinds of new ground, and weather
+
+Joep picked all eight ideas from the list ("build em all"). All Luau, no
+engine change.
+
+- **Sections** (`plan_sections` in `lib/course.module.luau`; the bag now
+  holds seventeen kinds, `village` once per mountain and `mega` forced once
+  between 30 and 60 % of the length). All of it is shape in `height(s, d)`,
+  so what is drawn is what is ridden:
+  `fork` (a rib down the middle; the quick side has a gap, `fork_line`),
+  `ridge` (`ridge_line`: a winding crest, the ground falls away both sides),
+  `mega` (its own grades: a steep run-in, one lip 3 m high, a long landing;
+  a bypass beside it), `traverse` (the line turns across the slope for about
+  110 m and the camera holds, `traverse_tilt` banks the bench), `wood` (a log
+  ride, a wall ride and a plank kicker through `wood_lift`; `built_surface`
+  gives planks and roofs their own grip and paint), `village` (houses as
+  obstacles, two barn roofs as lips), `rockfall` and `herd` (plain ground;
+  the traffic module does the rest). `guide_at(s)` tells bots where the way
+  is in sections a fan of straight lines reads badly; bold bots take the
+  quick side of a fork and the big lip.
+- **Moving things** (`lib/traffic.module.luau`): a pool of seven boulders
+  that bound across the way in a `rockfall` section (singly, or as a slide:
+  a pause, then five close together) and knock a rider off; herds of seven
+  animals that set off across the trail when the leader is 50 m away.
+- **Props** (`lib/mountain.module.luau`, `set_pieces`): the arch and flags of
+  the big ramp, flags on the ridge and the fork, a fence along the traverse,
+  legs under the wood, barn fronts, rails on plank bridges.
+- **Weather** (`set_weather`, `weather_tick` in `main.luau`; a start menu
+  option, random by default: 46 % clear, 18 % each fog, rain and dusk; no
+  rain on snow or in the desert). Fog: `morning:mist` and fog density 0.015.
+  Rain: every grip except asphalt times 0.82 (`set_slick`), streaks on the
+  HUD, drops on the ground, a `rain` synth bed, birds hushed. Dusk:
+  `sunset:clear`, the sun at 24 degrees from the side, sun 5000 and sky
+  2000 lux so that a 9000 lux lamp on each bike shows on the ground. The
+  sky is baked ahead with `sky.warm` when the next course is started.
+
+Checked in the cloud container (lavapipe, no GPU): a headless picture of
+every section kind and of each weather; twelve bot races with seven bots
+(seeds 1 to 12, 200 to 333 s each, three to five rounds): no script errors,
+every kind of section came up, mean tick 1.6 to 1.9 ms and worst tick 23 ms
+outside loading (4 CPUs, three races at once, timed with a temporary wall
+clock that is not committed); the game test. Not played by a person, not
+timed on a GPU, and the rolling boulders reuse the `thud` and `car_hit`
+cues.
