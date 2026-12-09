@@ -101,6 +101,7 @@ jobs:
             build/play-release/smoke-firefox.json
             build/play-release/hlsl.json
             build/play-release/wgsl
+            build/play-release/wgsl-firefox
           if-no-files-found: ignore
       - name: Check report
         if: always() && steps.exists.outputs.found == 'false'

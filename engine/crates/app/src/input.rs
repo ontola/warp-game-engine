@@ -699,7 +699,7 @@ mod tests {
     #[test]
     fn pointer_edges_are_consumed_once_and_menu_clicks_do_not_fire() {
         let mut d = Devices { tuning: Tuning::default(), keyboard_enabled: true, pointer_enabled: false, mouse_captured: false,
-            pointer: Pointer::default(), kb: Keyboard::default(), touches: Touches::default(), gilrs: None, pads: vec![], rumble: Default::default() };
+            pointer: Pointer::default(), kb: Keyboard::default(), touches: Touches::default(), gilrs: None, pads: vec![], rumble: Default::default(), layout: None };
         d.cursor(Some([30.0, 40.0]));
         d.mouse_button(MouseButton::Left, ElementState::Pressed);
         d.mouse_button(MouseButton::Left, ElementState::Released);

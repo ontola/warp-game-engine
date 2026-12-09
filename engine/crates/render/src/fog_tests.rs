@@ -188,7 +188,7 @@ fn calls(body: &naga::Block, target: Handle<Function>) -> bool {
 #[test]
 fn opaque_transparent_and_volume_fog_share_visible_background() {
     let sources = [
-        (crate::wind::shade_source(), "shade"),
+        (crate::wind::shade_source(), "shade_full"),
         (crate::transparency::with_refraction(&crate::transparency::shader_source(), true, true), "transparent_color"),
         (crate::grass::shader_source(), "grass_color"),
         (crate::far_grass::shader_source(), "fg_lighting"),
@@ -216,7 +216,9 @@ fn opaque_transparent_and_volume_fog_share_visible_background() {
         assert!(calls(&apply.body, background));
         assert!(!calls(&apply.body, visible_background));
         assert!(!calls(&apply.body, stars));
-        let opaque = &module.entry_points.iter().find(|entry| entry.name == "shade").unwrap().function;
+        // The `shade` entry point is a thin wrapper round shade_full (split
+        // into passes behind KERN_SPLIT_FULL_SHADE): the branch lives there.
+        let opaque = &module.functions.iter().find(|(_, f)| f.name.as_deref() == Some("shade_full")).unwrap().1;
         let background_branches: Vec<_> = opaque.body.iter().filter_map(|statement| match statement {
             Statement::If {condition,accept,reject} if calls(accept,visible_background) => Some((*condition,accept,reject)),
             _=>None,

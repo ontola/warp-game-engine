@@ -35,7 +35,7 @@ jobs:
         run: rustup toolchain install stable --profile minimal
       - name: CPU and shader checks
         run: |
-          cargo +stable test --locked --workspace --all-targets
+          cargo +stable test --locked --workspace --all-targets --no-fail-fast
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s engine/tools -p "test_*.py"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

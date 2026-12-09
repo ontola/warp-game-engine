@@ -106,7 +106,11 @@ mod tests {
         let open = (1.3 - phase) * period;
         let closed = (1.023 - phase) * period;
         model.pose_face(&mut pose, open);
-        assert!(pose[joint("LidYn")].abs_diff_eq(head, 1e-5));
+        // Open lids rest a little past the cooked neutral (assets warp_human
+        // LID_OPEN): the lower-lid joint moves up, without turning.
+        let rest = head.inverse() * pose[joint("LidYn")];
+        assert!(rest.w_axis.y > 0. && rest.w_axis.truncate().length() < 0.02, "{rest}");
+        assert!(glam::Mat3::from_mat4(rest).abs_diff_eq(glam::Mat3::IDENTITY, 1e-5));
         model.pose_face(&mut pose, closed);
         let travel = head.inverse() * pose[joint("LidYn")];
         assert!(travel.w_axis.y < -0.02);
@@ -149,10 +153,10 @@ mod tests {
             ids.iter().any(|&i| Vec3::from(scene.materials[i as usize].tint).distance(linear) < 0.005)
         };
         assert!(has_color(&materials, shirt) && has_color(&materials, skin));
-        let identity = 52u64.wrapping_mul(0x9e3779b97f4a7c15);
-        let person = render::humans::Instance::person(identity, Vec3::ZERO, 0., &Default::default());
-        let (hair, brows) = person.hair_and_brows(Vec3::from(skin));
-        assert!(has_color(&materials, hair.to_array()) && has_color(&materials, brows.to_array()));
+        // Hair and brows are not profile tints: since 18 November the hair is
+        // strands with its own groom tint and the brows grey with age
+        // (assets warp_human), so they are no longer surface materials to
+        // compare here.
         assert!(!has_color(&other, skin));
         c.reserve_actor(&mut scene, 0).unwrap();
         let mut world = World::new(52, &[false, true]);

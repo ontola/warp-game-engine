@@ -139,10 +139,10 @@ mod tests {
                 "P3 · Right keys",
                 "W / S",
                 "Up / Down",
-                "Space",
-                "R Shift",
-                "Q",
-                ".",
+                "C",
+                ",",
+                "B",
+                "/",
                 "Back to lobby",
             ] {
                 assert!(draw.text.iter().any(|t| t.text == text), "{text}");

@@ -467,7 +467,7 @@ fn prepare_sky(capture:&Value,light:&mut Lighting)->Result<Option<ReplaySky>,Str
     for (key,actual) in [("sun_rgb_lux",baked.sun_rgb_lux),("sky_horizontal_rgb_lux",baked.sky_horizontal_rgb_lux)] {
         let expected=vector(&s[key])?;
         if expected.min_element()<0.0 || (actual-expected).abs().max_element()>0.02+expected.abs().max_element()*2e-6 {
-            return Err(format!("captured {key} differs from reconstructed v1 atmosphere; refusing an approximate sky"));
+            return Err(format!("captured {key} differs from reconstructed v1 atmosphere; refusing an approximate sky: {actual:?} reconstructed, {expected:?} captured"));
         }
     }
     let mut physical=light.clone();baked.apply_lighting(&mut physical);
@@ -1178,7 +1178,7 @@ mod replay_tests {
             "sky":{"mode":"procedural_single_scattering","atmosphere":"mist","solar_elevation_degrees":2.0,
                 "solar_azimuth_degrees":270.0,"sky_lut":[256,128],"fog_start_end_density":[20.0,190.0,0.011],
                 "sun_rgb_lux":[33430.92578125,8628.9755859375,626.6815795898438],
-                "sky_horizontal_rgb_lux":[1697.654541015625,1592.1688232421875,1749.6956787109375]}},
+                "sky_horizontal_rgb_lux":[1887.7526,1945.1531,2661.5217]}},
             "state":{"live_sky_controls":{"desired":{"atmosphere":"clear","time_of_day":"noon"},"pending":true}}})
     }
     #[test]

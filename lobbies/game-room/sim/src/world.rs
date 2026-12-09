@@ -289,9 +289,6 @@ fn length32(x: f64, y: f64) -> f32 {
 }
 
 pub struct World {
-    /// Move free items as the Godot lobby did (no rolling or tumbling), for
-    /// the line-for-line parity test against the original.
-    pub classic_items: bool,
     /// In join order, like the Godot dictionary.
     pub players: Vec<Player>,
     pub items: Vec<Item>,
@@ -316,7 +313,6 @@ impl Default for World {
 impl World {
     pub fn new(seed: u64) -> World {
         World {
-            classic_items: false,
             players: Vec::new(),
             items: Vec::new(),
             shots: Vec::new(),
@@ -979,43 +975,6 @@ impl World {
         self.events.push(e);
     }
 
-    /// A free item as the Godot lobby moved it (the parity test).
-    fn classic_item(&mut self, it: usize) {
-        let item = &mut self.items[it];
-        let ball = item.kind == Kind::Ball;
-        item.vy = (item.vy - GRAVITY * if ball { 0.55 } else { 1.0 } * DT).max(-TERMINAL);
-        let old_y = item.y;
-        item.x += item.vx * DT;
-        item.y += item.vy * DT;
-        item.spin += item.vx * DT * 2.0;
-        let half = if ball { 0.45 } else { 0.25 };
-        if item.x - half < layout::LEFT {
-            item.x = layout::LEFT + half;
-            item.vx = item.vx.abs() * 0.7;
-        }
-        if item.x + half > layout::RIGHT {
-            item.x = layout::RIGHT - half;
-            item.vx = -item.vx.abs() * 0.7;
-        }
-        if item.y + half * 2.0 > layout::CEILING {
-            item.y = layout::CEILING - half * 2.0;
-            item.vy = -item.vy.abs() * 0.5;
-        }
-        let top = landing(item.x, half, old_y, item.y, false);
-        if item.vy <= 0.0 && top > f64::NEG_INFINITY {
-            item.y = top;
-            if item.vy.abs() > 3.0 {
-                item.vy = -item.vy * if ball { 0.72 } else { 0.3 };
-                let mut e = ev(Ev::Bounce, item.x, item.y, None);
-                e.kind = Some(item.kind);
-                self.events.push(e);
-            } else {
-                item.vy = 0.0;
-            }
-            item.vx *= if ball { 0.97 } else { 0.8 };
-        }
-    }
-
     /// A free item: thrown, kicked or dropped, under gravity, rolling or
     /// sliding (see [`Body`]).
     fn free_item(&mut self, it: usize) {
@@ -1085,8 +1044,8 @@ impl World {
                 }
             } else {
                 let ball = self.items[it].kind == Kind::Ball;
-                let half = if self.classic_items { 0.45 } else { Body::of(Kind::Ball).radius };
-                if self.classic_items { self.classic_item(it); } else { self.free_item(it); }
+                let half = Body::of(Kind::Ball).radius;
+                self.free_item(it);
                 if ball {
                     for p in &self.players {
                         let item = &mut self.items[it];

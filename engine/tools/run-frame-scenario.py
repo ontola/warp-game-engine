@@ -19,10 +19,12 @@ import tomllib
 # The exact disk-override registry in render/src/shaders.rs. Never scan an
 # arbitrary directory, hash source-tree fallbacks, or read unrelated files.
 SHADER_OVERRIDE_NAMES = (
-    "foliage_volume.wgsl",
-    "foliage_sun_pages.wgsl", "terrain_trace.wgsl", "world_visibility.wgsl",
-    "wind_common.wgsl", "meadow_field.wgsl", "shade.wgsl", "car_material.wgsl", "car_lamps.wgsl",
-    "grass_lighting.wgsl", "incident_lights.wgsl", "headlights.wgsl", "transparency.wgsl",
+    "lod_coverage.wgsl", "game_lighting_types.wgsl", "game_lighting.wgsl", "surface_fog.wgsl",
+    "cloud_weather.wgsl", "game_surface.wgsl", "terrain_surface.wgsl", "procedural_surface.wgsl",
+    "foliage_volume.wgsl", "meadow_field.wgsl", "meadow_canopy.wgsl", "foliage_sun_pages.wgsl",
+    "terrain_trace.wgsl", "world_visibility.wgsl", "wind_common.wgsl", "shade.wgsl",
+    "car_material.wgsl", "car_lamps.wgsl", "grass_lighting.wgsl", "incident_lights.wgsl",
+    "headlights.wgsl", "clustered_lights.wgsl", "rsm.wgsl", "froxel_fog.wgsl", "transparency.wgsl",
     "grass_transition.wgsl", "far_grass.wgsl", "voxel_forest.wgsl",
 )
 SHADER_FILE_LIMIT = 2 * 1024 * 1024

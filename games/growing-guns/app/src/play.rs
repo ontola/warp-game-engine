@@ -1967,7 +1967,9 @@ mod tests {
         let (got_tx, got) = std::sync::mpsc::channel::<String>();
         std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
-            stream.set_read_timeout(Some(std::time::Duration::from_secs(30))).unwrap();
+            // The first frame with the match's scene takes over a minute on a
+            // software GPU in a debug build: hold the socket open meanwhile.
+            stream.set_read_timeout(Some(std::time::Duration::from_secs(600))).unwrap();
             let mut ws = tungstenite::accept(stream).unwrap();
             let send = |ws: &mut tungstenite::WebSocket<std::net::TcpStream>, v: serde_json::Value| ws.send(Message::Text(v.to_string().into())).unwrap();
             send(&mut ws, serde_json::json!({"type":"welcome","protocol_version":1,"godot_sdk":6,"party":{}}));

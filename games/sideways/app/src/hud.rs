@@ -80,7 +80,7 @@ mod tests {
                 assert!(draw.text.iter().any(|t|t.text==label),"{label}");
             }
             let shared=live_pause_menu(size,1,"Sunset","Mist","",false,true);
-            for label in ["P1 · Left keys","P2 · Right keys","R Shift","Up / Down","Z / X","[ / ]"] {
+            for label in ["P1 · Left keys","P2 · Right keys",",","Up / Down","Z / X","[ / ]"] {
                 assert!(shared.text.iter().any(|t|t.text==label),"{label}");
             }
             assert!(draw.text.iter().any(|t|t.text=="Updating sky..."));
