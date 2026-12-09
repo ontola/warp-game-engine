@@ -44,7 +44,9 @@ jobs:
       - name: Rust tests
         run: cargo test --locked --workspace --all-targets --no-fail-fast
       - name: Tool tests
-        run: python3 -m unittest discover -s engine/tools -p "test_*.py"
+        run: |
+          python3 -m pip install --quiet --break-system-packages pillow
+          python3 -m unittest discover -s engine/tools -p "test_*.py"
   native:
     runs-on: windows-latest
     timeout-minutes: 45
