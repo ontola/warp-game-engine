@@ -23,9 +23,31 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Page test
         run: node --test engine/tools/test_browser_page.cjs engine/tools/test_web_catalog.cjs
+  # Every Rust test, on Linux: Mesa's lavapipe gives the GPU tests a real
+  # (software) Vulkan device, where the Windows runner's WARP adapter takes
+  # hours over them. --no-fail-fast: one failing crate hides no others.
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain, sound and pad headers, lavapipe
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev libudev-dev mesa-vulkan-drivers
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: native-tests
+          save-if: ${{ github.event_name == 'push' }}
+      - name: Rust tests
+        run: cargo test --locked --workspace --all-targets --no-fail-fast
+      - name: Tool tests
+        run: python3 -m unittest discover -s engine/tools -p "test_*.py"
   native:
     runs-on: windows-latest
-    timeout-minutes: 75
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -33,13 +55,8 @@ jobs:
           python-version: '3.12'
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal
-      - name: CPU and shader checks
-        run: |
-          cargo +stable test --locked --workspace --all-targets --no-fail-fast
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m unittest discover -s engine/tools -p "test_*.py"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./games/sideways/tools/test-play-dev.ps1
+      - name: Sideways dev launcher
+        run: ./games/sideways/tools/test-play-dev.ps1
       - name: Build native Windows game
         run: cargo +stable build --locked --release -p cli --bin sideways
       - name: Package game and licensed assets
