@@ -54,6 +54,9 @@ const BUILT_IN: [(&str, &str); 30] = [
 pub(crate) struct Snapshot {
     directory: Option<PathBuf>,
     files: Vec<String>,
+    /// game_surface.wgsl without the game's own (from disk or built in),
+    /// for the game-free module.
+    base_surface: String,
 }
 pub(crate) struct LightingSources {
     pub shade: String,
@@ -75,12 +78,13 @@ impl Snapshot {
             }
         }).collect::<Result<Vec<_>, String>>()?;
         let mut files = files;
-        if let Some(game) = GAME_SURFACE.lock().unwrap().clone() {
-            files[BUILT_IN.iter().position(|(n, _)| *n == "game_surface.wgsl").unwrap()] = game;
-        }
         let at = BUILT_IN.iter().position(|(n, _)| *n == "game_surface.wgsl").unwrap();
+        let base_surface = with_glow(files[at].clone());
+        if let Some(game) = GAME_SURFACE.lock().unwrap().clone() {
+            files[at] = game;
+        }
         files[at] = with_glow(std::mem::take(&mut files[at]));
-        Ok(Self { directory, files })
+        Ok(Self { directory, files, base_surface })
     }
     pub(crate) fn source(&self, name: &str) -> &str {
         &self.files[BUILT_IN.iter().position(|(n, _)| *n == name).expect("registered shader")]
@@ -95,15 +99,29 @@ impl Snapshot {
         });
         format!("{}\n{}", include_str!("shaders/virtual_member.wgsl"), files.join("\n"))
     }
+    /// The chain with the engine's own game_surface.wgsl and
+    /// game_lighting.wgsl: the same text for every game (see [`GameFree`]).
+    pub(crate) fn shade_game_free(&self) -> String {
+        let files = SHARED_NAMES.map(|name| if name == "game_surface.wgsl" { self.base_surface.as_str() } else { self.source(name) });
+        format!("{}\n{}", include_str!("shaders/virtual_member.wgsl"), files.join("\n"))
+    }
+    /// The hooks the game in this snapshot changed, with `lighting` as its
+    /// style lighting.
+    pub(crate) fn customised(&self, lighting: Option<&str>) -> Hooks {
+        customised(self.source("game_surface.wgsl"), &self.base_surface, lighting, self.source("game_lighting.wgsl"))
+    }
     pub(crate) fn lighting(&self, lighting: Option<&str>) -> LightingSources {
         let shade = self.shade_with(lighting);
+        // No entry point of these reaches a game hook (test game_free::
+        // derived_modules_reach_no_hook): the game-free chain, as at startup.
+        let free = self.shade_game_free();
         let grass_common = include_str!("shaders/grass_common.wgsl");
         LightingSources {
             transparency: format!("{shade}\n{}", self.source("transparency.wgsl")),
             grass: format!("{shade}\n{grass_common}\n{}", self.source("grass_transition.wgsl")),
-            grass_selection: format!("{shade}\n{grass_common}\n{}\n{}", crate::foliage_compact::selection_source(), include_str!("shaders/grass_compact.wgsl")),
-            far_grass: format!("{shade}\n{}", self.source("far_grass.wgsl")),
-            voxel: format!("{shade}\n{}\n{}", self.source("voxel_forest.wgsl"),include_str!("shaders/shadow_damage_query.wgsl")),
+            grass_selection: format!("{free}\n{grass_common}\n{}\n{}", crate::foliage_compact::selection_source(), include_str!("shaders/grass_compact.wgsl")),
+            far_grass: format!("{free}\n{}", self.source("far_grass.wgsl")),
+            voxel: format!("{free}\n{}\n{}", self.source("voxel_forest.wgsl"),include_str!("shaders/shadow_damage_query.wgsl")),
             shade,
         }
     }
@@ -157,6 +175,139 @@ fn with_glow(mut source: String) -> String {
         source.push_str("\nfn game_glow(p: vec3<f32>, instance: u32, material: u32) -> vec4<f32> { return vec4<f32>(0.0); }\n");
     }
     source
+}
+
+/// Which of a game's hooks: its surface (`game_surface`, from
+/// [`set_game_surface`]), its `game_glow` (same file) and its style
+/// lighting (`game_lighting` and `WRITE_STYLE_TAGS`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Hooks { pub surface: bool, pub glow: bool, pub lighting: bool }
+
+/// The game-free shade module: the chain with the engine's own game surface
+/// and lighting, byte-identical for every game, so a browser (and the native
+/// pipeline cache) reuses what another game or the room compiled. A kernel
+/// may be made from it when it cannot reach a hook the game changed: an
+/// entry point's reach comes from the WGSL call graph ([`hooks_reached`]),
+/// and override constants do not prune it, so `shade` reaches
+/// `game_surface` even when the material flag is compiled out.
+pub(crate) struct GameFree {
+    /// The game-free text, when it differs from the game's own.
+    pub text: Option<String>,
+    customised: Hooks,
+    reach: std::sync::Arc<std::collections::HashMap<String, Hooks>>,
+}
+impl GameFree {
+    /// `game` is the game's shade text, `free` the game-free one.
+    pub(crate) fn new(game: &str, free: String, customised: Hooks) -> Self {
+        if game == free { return Self { text: None, customised, reach: Default::default() }; }
+        let reach = hooks_reached(&free);
+        Self { text: Some(free), customised, reach }
+    }
+    /// Whether `entry` may be made from the game-free module: it reaches no
+    /// hook the game changed, and the texts differ.
+    pub(crate) fn wants(&self, entry: &str) -> bool {
+        self.text.is_some() && self.reach.get(entry).is_some_and(|r| !(r.surface && self.customised.surface)
+            && !(r.glow && self.customised.glow) && !(r.lighting && self.customised.lighting))
+    }
+}
+
+/// The chain as [`crate::wind::shade_source_with`] reads it, but with the
+/// engine's own game surface and lighting (no game hook).
+pub(crate) fn game_free_shade_source() -> String {
+    let files = SHARED_NAMES.map(source_without_game);
+    format!("{}\n{}", include_str!("shaders/virtual_member.wgsl"), files.join("\n"))
+}
+
+/// The hooks the current game ([`set_game_surface`]) and `lighting` (its
+/// style lighting module) change against the engine's own files.
+pub(crate) fn customised_hooks(lighting: Option<&str>) -> Hooks {
+    let game = source("game_surface.wgsl");
+    customised(&game, &source_without_game("game_surface.wgsl"), lighting, &source_without_game("game_lighting.wgsl"))
+}
+
+/// `surface` and `base` with their `game_glow`s ([`with_glow`]).
+fn customised(surface: &str, base: &str, lighting: Option<&str>, base_lighting: &str) -> Hooks {
+    let (rest, glow) = split_glow(surface);
+    let (base_rest, base_glow) = split_glow(base);
+    Hooks { surface: rest != base_rest, glow: glow != base_glow, lighting: lighting.is_some_and(|l| l != base_lighting) }
+}
+
+/// A surface file without its `fn game_glow` (whitespace collapsed), and
+/// that function, so a file that only spells out the default glow (as
+/// downhill-rush does) keeps the shared glow.
+fn split_glow(source: &str) -> (String, String) {
+    let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let Some(start) = source.find("fn game_glow(") else { return (squash(source), String::new()) };
+    let mut depth = 0;
+    let mut end = source.len();
+    for (i, c) in source[start..].char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => { depth -= 1; if depth == 0 { end = start + i + 1; break; } }
+            _ => {}
+        }
+    }
+    (squash(&format!("{}{}", &source[..start], &source[end..])), squash(&source[start..end]))
+}
+
+/// `name` from `KERN_SHADER_DIR` or built in, never the game's surface.
+fn source_without_game(name: &str) -> String {
+    let text = dir().and_then(|d| std::fs::read_to_string(d.join(name)).ok()).unwrap_or_else(|| built_in(name).to_owned());
+    if name == "game_surface.wgsl" { with_glow(text) } else { text }
+}
+
+/// For every entry point of the WGSL module `source`: which game hooks its
+/// static call graph reaches. `game_lighting` counts with the constant
+/// `WRITE_STYLE_TAGS`, which a style lighting module defines too. Parsed
+/// once per text (the game-free text is the same for every game); a module
+/// that does not parse gives an empty table, so nothing is made from it.
+pub(crate) fn hooks_reached(source: &str) -> std::sync::Arc<std::collections::HashMap<String, Hooks>> {
+    type Table = std::sync::Arc<std::collections::HashMap<String, Hooks>>;
+    static LAST: std::sync::Mutex<Option<(String, Table)>> = std::sync::Mutex::new(None);
+    if let Some((text, table)) = LAST.lock().unwrap().as_ref() {
+        if text == source { return table.clone(); }
+    }
+    let table: Table = std::sync::Arc::new(naga::front::wgsl::parse_str(source).map(|m| reach_table(&m)).unwrap_or_default());
+    *LAST.lock().unwrap() = Some((source.to_owned(), table.clone()));
+    table
+}
+
+fn reach_table(module: &naga::Module) -> std::collections::HashMap<String, Hooks> {
+    use naga::{Block, Statement};
+    fn calls(block: &Block, out: &mut Vec<naga::Handle<naga::Function>>) {
+        for statement in block.iter() {
+            match statement {
+                Statement::Call { function, .. } => out.push(*function),
+                Statement::Block(b) => calls(b, out),
+                Statement::If { accept, reject, .. } => { calls(accept, out); calls(reject, out); }
+                Statement::Switch { cases, .. } => for case in cases { calls(&case.body, out); },
+                Statement::Loop { body, continuing, .. } => { calls(body, out); calls(continuing, out); }
+                _ => {}
+            }
+        }
+    }
+    // What a function uses itself: a hook's name, or the style constant.
+    let direct = |f: &naga::Function| {
+        let named = |n: &str| f.name.as_deref() == Some(n);
+        let tags = f.expressions.iter().any(|(_, e)| matches!(e, naga::Expression::Constant(c)
+            if module.constants[*c].name.as_deref() == Some("WRITE_STYLE_TAGS")));
+        Hooks { surface: named("game_surface"), glow: named("game_glow"), lighting: named("game_lighting") || tags }
+    };
+    let reach = |root: &naga::Function| {
+        let mut hooks = direct(root);
+        let mut stack = Vec::new();
+        calls(&root.body, &mut stack);
+        let mut seen = std::collections::HashSet::new();
+        while let Some(h) = stack.pop() {
+            if !seen.insert(h) { continue; }
+            let f = &module.functions[h];
+            let d = direct(f);
+            hooks = Hooks { surface: hooks.surface || d.surface, glow: hooks.glow || d.glow, lighting: hooks.lighting || d.lighting };
+            calls(&f.body, &mut stack);
+        }
+        hooks
+    };
+    module.entry_points.iter().map(|e| (e.name.clone(), reach(&e.function))).collect()
 }
 
 /// The override directory, if `KERN_SHADER_DIR` names one.
@@ -459,6 +610,132 @@ fn no_arrays_of_two_row_matrices() {
         let flat: String = source.chars().filter(|c| !c.is_whitespace()).collect();
         for m in ["mat2x2", "mat3x2", "mat4x2"] {
             assert!(!flat.contains(&format!("array<{m}")), "{name}: array<{m}...> breaks DXC (Firefox on Windows)");
+        }
+    }
+}
+
+/// Which entry points of the shade chain can reach which game hook: the
+/// table that decides what the game-free module serves (shared-shade-plan.md
+/// step 2). An edit that makes a shared kernel call a hook fails here.
+#[cfg(test)]
+mod game_free {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn table(source: &str) -> HashMap<String, Hooks> {
+        let module = naga::front::wgsl::parse_str(source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+        reach_table(&module)
+    }
+    const NONE: Hooks = Hooks { surface: false, glow: false, lighting: false };
+    const LIGHT: Hooks = Hooks { surface: false, glow: false, lighting: true };
+    const GLOW_LIGHT: Hooks = Hooks { surface: false, glow: true, lighting: true };
+    const ALL: Hooks = Hooks { surface: true, glow: true, lighting: true };
+
+    #[test]
+    fn shade_kernels_reach_these_hooks() {
+        let t = table(&Snapshot::read(None).unwrap().shade_game_free());
+        for (entry, hooks) in [
+            ("classify", NONE), ("bake_sky_visibility", NONE), ("fog_inject", NONE), ("terrain_coarse", NONE),
+            ("rsm_gather", NONE), ("rsm_filter1", NONE), ("rsm_filter2", NONE), ("rsm_filter4", NONE),
+            ("shade_compact_ambient", NONE),
+            ("shade_compact_light", GLOW_LIGHT), ("shade_compact_lamps", GLOW_LIGHT),
+            ("shade_voxels", LIGHT),
+            // One body (shade_full) behind SHADE_SPLIT: the light and terms
+            // halves still reach the surface in the call graph.
+            ("shade", ALL), ("shade_simple", ALL), ("shade_compact", ALL), ("shade_compact_surface", ALL),
+            ("shade_full_surface", ALL), ("shade_full_terms", ALL), ("shade_full_light", ALL), ("shade_full_light_terms", ALL),
+        ] {
+            assert_eq!(t.get(entry), Some(&hooks), "{entry}");
+        }
+    }
+
+    #[test]
+    fn derived_modules_reach_no_hook() {
+        let s = Snapshot::read(None).unwrap().lighting(None);
+        let shade = table(&s.shade);
+        for (what, source) in [("grass selection", &s.grass_selection), ("far grass", &s.far_grass), ("voxel", &s.voxel)] {
+            let own: Vec<_> = table(source).into_iter().filter(|(entry, _)| !shade.contains_key(entry)).collect();
+            assert!(!own.is_empty(), "{what}");
+            for (entry, hooks) in own { assert_eq!(hooks, NONE, "{what} {entry} reaches a game hook: build it from the game's chain"); }
+        }
+    }
+
+    #[test]
+    fn style_tag_constant_counts_as_lighting() {
+        let t = table("const WRITE_STYLE_TAGS = false;\nfn tag(x: f32) -> f32 { return select(1.0, x, WRITE_STYLE_TAGS); }\n\
+            @compute @workgroup_size(1) fn uses(@builtin(local_invocation_index) i: u32) { let a = tag(f32(i)); }\n\
+            @compute @workgroup_size(1) fn plain() {}");
+        assert_eq!(t["uses"], LIGHT);
+        assert_eq!(t["plain"], NONE);
+    }
+
+    fn with_surface(surface: &str) -> Snapshot {
+        let mut s = Snapshot::read(None).unwrap();
+        let at = BUILT_IN.iter().position(|(n, _)| *n == "game_surface.wgsl").unwrap();
+        s.files[at] = with_glow(surface.to_owned());
+        s
+    }
+    fn game(name: &str) -> String {
+        std::fs::read_to_string(format!("{}/../../../games/{name}/surface.wgsl", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
+    #[test]
+    fn game_free_text_is_the_same_for_every_game() {
+        let built_in = Snapshot::read(None).unwrap();
+        let free = built_in.shade_game_free();
+        assert_eq!(free, built_in.shade(), "without a game the game-free text is the game's");
+        assert_eq!(free, crate::wind::shade_source_with(None).replace(&source("game_surface.wgsl"), &source_without_game("game_surface.wgsl")));
+        let a = with_surface(&built_in_surface_with("vec3<f32>(1.0, 0.0, 0.0)"));
+        let b = with_surface(&game("neon-siege"));
+        assert_ne!(a.shade(), b.shade());
+        assert_eq!(a.shade_game_free(), free);
+        assert_eq!(b.shade_game_free(), free);
+        // The texts are equal: no second module.
+        assert!(GameFree::new(&built_in.shade(), free.clone(), built_in.customised(None)).text.is_none());
+        let g = GameFree::new(&b.shade(), free.clone(), b.customised(None));
+        assert!(g.text.is_some() && g.wants("classify") && g.wants("shade_compact_light") && !g.wants("shade") && !g.wants("shade_full_light"));
+    }
+
+    fn built_in_surface_with(albedo: &str) -> String {
+        built_in("game_surface.wgsl").replace("SurfaceOut(s.tint,", &format!("SurfaceOut({albedo},"))
+    }
+
+    #[test]
+    fn customised_hooks_of_the_games() {
+        let base = with_surface(built_in("game_surface.wgsl"));
+        assert_eq!(base.customised(None), NONE);
+        assert_eq!(base.customised(Some(built_in("game_lighting.wgsl"))), NONE);
+        assert_eq!(base.customised(Some("const WRITE_STYLE_TAGS = true;\nfn game_lighting(s: LightingSample) -> StyledLight { return StyledLight(s.radiance, 1u); }")), LIGHT);
+        // Spelling out the default glow (downhill-rush) keeps the shared one.
+        for name in ["dead-miles", "downhill-rush", "neon-siege", "warp-theft-auto"] {
+            let s = with_surface(&game(name));
+            assert_eq!(s.customised(None), Hooks { surface: true, glow: false, lighting: false }, "{name}");
+            assert_eq!(s.shade_game_free(), base.shade());
+        }
+        let glow = built_in("game_surface.wgsl").replace("{ return vec4<f32>(0.0); }", "{\n    return vec4<f32>(1.0, 0.0, 0.0, 0.0);\n}");
+        assert_eq!(with_surface(&glow).customised(None), Hooks { surface: false, glow: true, lighting: false });
+        let g = GameFree::new(&with_surface(&glow).shade(), base.shade(), with_surface(&glow).customised(None));
+        assert!(g.wants("classify") && g.wants("shade_compact_ambient") && !g.wants("shade_compact_light") && g.wants("shade_voxels"));
+    }
+
+    /// The game-free module validates on its own, and every kernel made
+    /// from it specializes with the constants of the full and the compact
+    /// (portable, Firefox) paths.
+    #[test]
+    fn game_free_module_validates() {
+        let source = Snapshot::read(None).unwrap().shade_game_free();
+        let module = naga::front::wgsl::parse_str(&source).unwrap();
+        let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+            .validate(&module).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+        for entry in ["classify", "bake_sky_visibility", "fog_inject", "terrain_coarse", "rsm_gather", "rsm_filter1", "rsm_filter2", "rsm_filter4",
+            "shade_compact_ambient", "shade_compact_light", "shade_compact_lamps", "shade_voxels"] {
+            for light_tiles in [0.0, 1.0] {
+                let mut constants = naga::back::PipelineConstants::default();
+                constants.insert("LIGHT_TILES".into(), light_tiles);
+                constants.insert("SHADE_DIAGNOSTICS".into(), 0.0);
+                naga::back::pipeline_constants::process_overrides(&module, &info, Some((naga::ShaderStage::Compute, entry)), &constants)
+                    .unwrap_or_else(|e| panic!("{entry}: {e}"));
+            }
         }
     }
 }

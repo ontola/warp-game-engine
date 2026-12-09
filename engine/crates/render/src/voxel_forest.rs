@@ -640,7 +640,7 @@ fn pipelines(gpu: &Gpu, layout: &PassSet<wgpu::PipelineLayout>, source: &str, ac
 pub(crate) fn shader_source() -> String {
     format!(
         "{}\n{}\n{}",
-        crate::wind::shade_source(),
+        crate::shaders::game_free_shade_source(),
         crate::shaders::source("voxel_forest.wgsl"),
         include_str!("shaders/shadow_damage_query.wgsl")
     )

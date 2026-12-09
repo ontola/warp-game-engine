@@ -46,6 +46,24 @@ the loading report must show it.
    point cannot reach `game_surface`, `game_glow` or a custom
    `game_lighting`. A test proves reachability from the WGSL call graph.
    Pictures must not change.
+   *Done 9 December 2026* (`shaders::GameFree`, tests in
+   `shaders.rs` `game_free`). Game-free for every game: classify,
+   `bake_sky_visibility`, `fog_inject`, `rsm_gather`/`rsm_filter*`,
+   `terrain_coarse`, `shade_compact_ambient`, and the far grass, voxel
+   forest and grass selection modules. Only without a custom `game_glow`
+   and styled light: `shade_compact_light`, `shade_compact_lamps`. Only
+   without styled light: `shade_voxels`. Not game-free: `shade`,
+   `shade_simple`, `shade_compact`, `shade_compact_surface` and all four
+   `shade_full_*` split kernels, because the split ones are one body
+   (`shade_full`) behind the `SHADE_SPLIT` override and the call graph
+   still reaches `game_surface`; step 3 has to give the light and terms
+   halves a body of their own. Glass, near grass and meadow still build
+   from the game's chain. Headless lavapipe frames (`warp script`, 640x360,
+   ticks 60 and 120) of hello-warp, neon-siege, downhill-rush, dead-miles
+   and painted-meadow, and of neon-siege/downhill-rush on the single
+   kernel and the compact paths (split 0, 1, 2), are identical before and
+   after (max difference 0). A game with a custom surface parses the
+   game-free text once per process for the call graph (about 60 ms native).
 3. **Split everywhere.** The surface/terms/light split as the default in
    the browser (full and compact), then for scenes with cars, terrain,
    grass, tracks and meadow (their extra surface values need room in the
