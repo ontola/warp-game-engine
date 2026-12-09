@@ -94,3 +94,28 @@ order, each judged by the report from 1.
 - WebGPU limits hold: 8 storage buffers and 4 storage textures per stage.
 - Timings that decide a default are measured on a real GPU (M5 Pro,
   Mancave) or in a real browser, not on lavapipe or SwiftShader.
+
+## Targets (Joep, 9 December 2026)
+
+- **It must work in Splitscreen Club.** A step is done when the browser
+  build shows it: `play-smoke.cjs` green for the room and every game on the
+  shelf, and the sharing report taken in the browser
+  (`window.warp.pipeline_log`), not only native.
+- **Both ends of the hardware range.** High-end GPUs run the full shade
+  (smaller kernels there also fix the register spill of
+  `shade-split-plan.md`). Quest 2 runs the low tier (`forward.rs`) at high
+  frame rate: one small fragment shader per game, so there the rule is that
+  nothing in this plan adds work per pixel or per frame to the low tier, the
+  library and every game surface compile on it, and its per-game compile is
+  measured in the report (`--profile forward`) like the others.
+
+## Baseline (9 December 2026)
+
+`engine/docs/log/2026-12-09-shader-sharing-baseline.md`: no game shares a
+shade-module pipeline with the room, and that module is 90 to 97 % of a
+Luau game's own create time. Module text is half the cause; the per-scene
+constants keep even games with the room's exact text apart (the room has
+`FEATURE_FOLIAGE` and `FEATURE_IRRADIANCE`, no game does). Also found:
+every game without local lights compiles a second full shade ("shade
+without local lights"), and `INSTANCE_COUNT` as an override constant makes
+cull and four more pipelines unique per game.
