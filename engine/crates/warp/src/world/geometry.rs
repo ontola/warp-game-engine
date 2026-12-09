@@ -145,8 +145,8 @@ impl World {
         }
         let vertices: usize = source.iter().map(|p| p.vertices.len()).sum();
         let indices: usize = source.iter().map(|p| p.indices.len()).sum();
-        if self.geometry.live_vertices + vertices > 4 * MAX_VERTICES
-            || self.geometry.live_indices + indices > 4 * MAX_INDICES
+        if self.geometry.live_vertices + vertices > 8 * MAX_VERTICES
+            || self.geometry.live_indices + indices > 8 * MAX_INDICES
         {
             return Err("world.mesh: live generated geometry budget exceeded".into());
         }

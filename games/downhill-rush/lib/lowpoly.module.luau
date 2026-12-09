@@ -213,7 +213,31 @@ local function new(max_tris: number)
 		end
 	end
 
-	self.tri, self.tri3, self.quad, self.cone, self.box, self.beam, self.blob, self.ring = tri, tri3, quad, cone, box, beam, blob, ring
+	-- The top half of an ellipsoid, open at the bottom: helmets and caps.
+	local function dome(centre: vector, radius: vector, col: vector, rings: number, segments: number)
+		local pts = table.create(rings + 1)
+		for r = 0, rings do
+			local row = table.create(segments)
+			local phi = pi * 0.5 * r / rings
+			for i = 0, segments - 1 do
+				local a = TAU * i / segments
+				row[i + 1] = centre + vec(sin(phi) * cos(a), cos(phi), sin(phi) * sin(a)) * radius
+			end
+			pts[r + 1] = row
+		end
+		for r = 1, rings do
+			for i = 1, segments do
+				local k = i % segments + 1
+				if r == 1 then
+					tri(pts[1][i], pts[2][k], pts[2][i], col, centre)
+				else
+					quad(pts[r][i], pts[r][k], pts[r + 1][k], pts[r + 1][i], col, centre)
+				end
+			end
+		end
+	end
+
+	self.tri, self.tri3, self.quad, self.cone, self.box, self.beam, self.blob, self.ring, self.dome = tri, tri3, quad, cone, box, beam, blob, ring, dome
 	function self.finish(f: number)
 		finish = f
 	end
