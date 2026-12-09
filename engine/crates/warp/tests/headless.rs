@@ -139,7 +139,13 @@ fn serve_under_live_control() {
     let r = text(&call("render_sound", json!({ "name": "pickup" })));
     assert!(r.contains("peak") && r.contains("centroid"), "{r}");
     // A screenshot (rendered on demand), the restart, a command.
-    let shot = call("screenshot", json!({ "max_width": 480 }));
+    // The first frame on a software GPU (lavapipe on CI, next to other GPU
+    // tests) can take longer than the tool's 30 s: ask again before failing.
+    let mut shot = call("screenshot", json!({ "max_width": 480 }));
+    for _ in 0..3 {
+        if shot["isError"] != true { break; }
+        shot = call("screenshot", json!({ "max_width": 480 }));
+    }
     let png = shot["content"].as_array().unwrap().iter().find(|c| c["type"] == "image").unwrap_or_else(|| panic!("an image: {shot}"));
     assert_eq!(png["mimeType"], "image/png");
     assert!(png["data"].as_str().unwrap().len() > 2000);

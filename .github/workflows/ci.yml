@@ -54,7 +54,7 @@ jobs:
       WARP_SAMPLES_CACHE: ${{ github.workspace }}/.samples-cache
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: .samples-cache
           key: warp-samples-${{ hashFiles('games/*/samples.lock') }}
@@ -88,11 +88,21 @@ jobs:
           ./build/hello-warp/warp.exe check build/hello-warp/game --ticks 600 | Out-Host
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path build/hello-warp/* -DestinationPath build/hello-warp-windows.zip
+      - name: Fetch the CC0 recordings once
+        run: |
+          foreach ($game in 'dead-miles','warp-theft-auto') {
+            & ./target/release/warp.exe samples games/$game | Out-Host
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - uses: actions/cache/save@v4
+        with:
+          path: .samples-cache
+          key: warp-samples-${{ hashFiles('games/*/samples.lock') }}
       - name: Package Dead Miles and Relay Keepers
         run: |
           foreach ($game in 'dead-miles','relay-keepers') {
             ./engine/crates/warp/tools/package-windows.ps1 -Game games/$game -Executable target/release/warp.exe -OutDirectory build/$game
-            ./build/$game/warp.exe check build/$game/game --ticks 600 | Out-Host
+            & "./build/$game/warp.exe" check "build/$game/game" --ticks 600 | Out-Host
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             Compress-Archive -Path build/$game/* -DestinationPath build/$game-windows.zip
           }
