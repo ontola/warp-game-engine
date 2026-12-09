@@ -62,6 +62,15 @@ pub struct Species {
     /// limbs and stands on a clear trunk. The crown lifts gradually from year 10.
     pub live_crown: f32,
     pub lift_years: f32,
+    /// Metres of shoot one needle brush covers: a brush at each axis tip and
+    /// one every `brush_every` metres behind it. 0: one on every year's
+    /// shoot, however short (a pine's tufts).
+    pub brush_every: f32,
+    /// How far a limb of 40 years or more hangs under its own weight, as a
+    /// share of its length at its lowest point; younger limbs in proportion.
+    /// The limb sweeps down from the trunk and turns up again over its outer
+    /// third, ending half as low (a spruce's hanging boughs). 0: straight.
+    pub sag: f32,
 }
 
 impl Default for Species {
@@ -76,23 +85,24 @@ impl Species {
             height: 46.0, pace: 45.0, shape: 1.75, first_whorl: 3, whorl: [3, 5], laterals: 1.0, max_order: 4,
             limb_step: 0.22, side_length: 0.6, limb_life: [60, 150], crowding: 8, angle: [1.05, 1.4], rise: 0.05, droop: 0.012,
             needle_years: 5, shade: 0.025, min_light: 0.3, tip_radius: 0.005, wood: 0.006, limb_wood: 0.62, dead_years: 18, order_wood: [0.0; 4],
-            plumes: 2.0, live_crown: 0.55, lift_years: 60.0,
+            plumes: 2.0, live_crown: 0.55, lift_years: 60.0, brush_every: 0.0, sag: 0.0,
         }
     }
 
     /// Picea abies, the Norway spruce of Swiss valleys: a slim dark cone with
-    /// limbs down most of the trunk, level to drooping with the tips turned
-    /// up, many short side shoots between the whorls, and short needles all
-    /// round the shoots for seven years, so the crown reads dense and dark.
+    /// limbs down to the ground, hanging under their own weight with the tips
+    /// turned up, and each limb carrying side branchlets along its length
+    /// with a flat frond of needles every 35 cm, so the crown reads as
+    /// layered dark sprays instead of bare spokes with one clump at the end.
     pub fn norway_spruce() -> Self {
         Self {
-            height: 42.0, pace: 40.0, shape: 1.5, first_whorl: 2, whorl: [4, 6], laterals: 1.5, max_order: 3,
-            limb_step: 0.2, side_length: 0.5, limb_life: [80, 200], crowding: 10, angle: [1.2, 1.6], rise: 0.04, droop: 0.025,
-            needle_years: 9, shade: 0.035, min_light: 0.25, tip_radius: 0.002, wood: 0.01625, limb_wood: 0.5, dead_years: 25,
+            height: 42.0, pace: 40.0, shape: 1.5, first_whorl: 2, whorl: [4, 6], laterals: 1.6, max_order: 2,
+            limb_step: 0.19, side_length: 0.7, limb_life: [80, 200], crowding: 30, angle: [1.2, 1.6], rise: 0.04, droop: 0.025,
+            needle_years: 6, shade: 0.02, min_light: 0.15, tip_radius: 0.002, wood: 0.01625, limb_wood: 0.5, dead_years: 25,
             // Joep's 40-year tree (9 November): trunk 1 m at the base, limbs
             // 5 cm, branches 2 cm, twigs with plumes 0.5 cm.
             order_wood: [0.055, 0.029, 0.0021, 0.0],
-            plumes: 1.5, live_crown: 0.75, lift_years: 90.0,
+            plumes: 1.0, live_crown: 0.92, lift_years: 90.0, brush_every: 0.35, sag: 0.3,
         }
     }
 }
@@ -334,6 +344,16 @@ fn finish(s: &Species, age: u32, seed: u64, mut segments: Vec<Segment>) -> Plant
             keep[i] = keep[i] && keep[p as usize];
         }
     }
+    if s.sag > 0.0 {
+        sag(s, age, &mut segments);
+    }
+    // Shoot from each segment's far end to the tip of its axis.
+    let mut to_tip = vec![0.0f32; n];
+    for i in (0..n).rev() {
+        if let Some(p) = segments[i].parent.filter(|&p| keep[i] && segments[p as usize].order == segments[i].order) {
+            to_tip[p as usize] = to_tip[i] + segments[i].from.distance(segments[i].to);
+        }
+    }
     let mut tufts = Vec::new();
     for i in 0..n {
         let seg = segments[i];
@@ -348,7 +368,9 @@ fn finish(s: &Species, age: u32, seed: u64, mut segments: Vec<Segment>) -> Plant
         let wood = s.wood * if seg.order == 0 { 1.0 } else { share.unwrap_or_else(|| s.limb_wood.powi(seg.order as i32)) };
         let r = s.tip_radius + wood * grew.powf(0.93);
         segments[i].radius = [r, r * 0.97];
-        if years < s.needle_years {
+        let length = seg.from.distance(seg.to);
+        let brush = s.brush_every <= 0.0 || to_tip[i] == 0.0 || (to_tip[i] / s.brush_every).floor() != ((to_tip[i] + length) / s.brush_every).floor();
+        if years < s.needle_years && brush {
             let axis = (seg.to - seg.from).normalize_or_zero();
             let fullness = 1.0 - years as f32 / s.needle_years as f32 * 0.65;
             tufts.push(Tuft { at: seg.to, axis, fullness, segment: i as u32 });
@@ -381,6 +403,39 @@ fn finish(s: &Species, age: u32, seed: u64, mut segments: Vec<Segment>) -> Plant
     Plant { age, segments: kept, tufts }
 }
 
+/// Limbs hang: every point of a limb drops by sag * L * (1.5 t - t^3) at the
+/// share t of the limb's length L, and side shoots ride with the point they
+/// spring from.
+fn sag(s: &Species, age: u32, segments: &mut [Segment]) {
+    let n = segments.len();
+    // Each limb (order-1 axis) by its first segment; metres along it to each
+    // segment's ends, side shoots taking their attachment's.
+    let (mut limb, mut along) = (vec![usize::MAX; n], vec![[0.0f32; 2]; n]);
+    let mut length = vec![0.0f32; n];
+    for i in 0..n {
+        let seg = segments[i];
+        let Some(p) = seg.parent.map(|p| p as usize) else { continue };
+        if seg.order == 1 {
+            let first = segments[p].order == 0;
+            limb[i] = if first { i } else { limb[p] };
+            let from = if first { 0.0 } else { along[p][1] };
+            along[i] = [from, from + seg.from.distance(seg.to)];
+            length[limb[i]] = along[i][1];
+        } else if seg.order > 1 {
+            limb[i] = limb[p];
+            along[i] = [along[p][1]; 2];
+        }
+    }
+    for i in 0..n {
+        let root = limb[i];
+        if root == usize::MAX || length[root] <= 0.0 { continue; }
+        let hang = s.sag * (age.saturating_sub(segments[root].born) as f32 / 40.0).min(1.0) * length[root];
+        let drop = |d: f32| { let t = (d / length[root]).min(1.0); hang * (1.5 * t - t * t * t) };
+        segments[i].from.y -= drop(along[i][0]);
+        segments[i].to.y -= drop(along[i][1]);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -407,7 +462,8 @@ mod tests {
             pine.tufts.len(), spruce.height(), spruce.crown_radius(), spruce.crown_base(), spruce.tufts.len());
         assert!(slim(&spruce) < 0.22, "a spruce crown stays a cone");
         assert!(low(&spruce) < low(&pine), "a spruce keeps limbs lower down");
-        assert!(spruce.tufts.len() > pine.tufts.len(), "a spruce carries more foliage");
+        // A spruce brush is a frond of eight needle balls, a pine brush one tuft.
+        assert!(spruce.tufts.len() * 8 > pine.tufts.len() * 4, "a spruce carries more foliage");
     }
 
     #[test]

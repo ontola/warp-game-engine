@@ -120,13 +120,21 @@ fn tuft(id: u64, variant: u64, b: &Look) -> PartGeometry {
     // forward and outward: the needles on a spruce spray then fan away from
     // one another instead of meeting at the shoot's tip (Joep, 9 November:
     // the plumes read convergent). Without twigs: the shoot alone (pine).
-    let twigs = b.twigs.min(8) as usize;
+    let twigs = b.twigs.min(12) as usize;
+    let flat = b.flat.clamp(0.0, 1.0);
     let mut shoots = vec![(Vec3::Y * -reach, Vec3::Y, reach)];
     for k in 0..twigs {
-        let from = -reach * (0.2 + 0.45 * (k as f32 + 0.5) / twigs as f32);
+        // Round the shoot near its tip; or, flat, down its whole length in
+        // pairs left and right (x) that hang a little (-z): a spruce frond,
+        // widest at the back. assemble() lays x level and z up.
+        let share = (k as f32 + 0.5) / twigs as f32;
+        let from = -reach * ((0.2 + 0.45 * share) * (1.0 - flat) + (0.12 + 0.8 * share) * flat);
         let around = (k as f32 / twigs as f32 + 0.15 * unit(variant, k as u64, 6)) * TAU;
         let lean = 0.55 + 0.3 * unit(variant, k as u64, 7);
-        let dir = Vec3::new(lean.sin() * around.cos(), lean.cos(), lean.sin() * around.sin());
+        let radial = Vec3::new(around.cos(), 0.0, around.sin());
+        let level = Vec3::new(if k % 2 == 0 { 1.0 } else { -1.0 }, 0.0, -0.35 + 0.3 * (unit(variant, k as u64, 12) - 0.5)).normalize();
+        let out = (radial * (1.0 - flat) + level * flat).normalize_or(level);
+        let dir = out * lean.sin() + Vec3::Y * lean.cos();
         shoots.push((Vec3::Y * from, dir, -from * 0.75));
     }
     // Side twigs carry their balls on a thin stalk (Joep, 9 November: the
@@ -205,7 +213,7 @@ impl Parts {
         // The brush's shape is part of its identity (and so of every cook key).
         // 2: needle base uvs carry the widening direction.
         let mut h = TUFT ^ 2;
-        for x in [u64::from(look.brush_needles), u64::from(look.needle_length.to_bits()), u64::from(look.brush_spread.to_bits()), u64::from(look.brush_reach.to_bits()), u64::from(look.needle_width.to_bits()), u64::from(look.brush_round.to_bits()), u64::from(look.tip_spread.to_bits()), u64::from(look.twigs), u64::from(look.ball.to_bits())] {
+        for x in [u64::from(look.brush_needles), u64::from(look.needle_length.to_bits()), u64::from(look.brush_spread.to_bits()), u64::from(look.brush_reach.to_bits()), u64::from(look.needle_width.to_bits()), u64::from(look.brush_round.to_bits()), u64::from(look.tip_spread.to_bits()), u64::from(look.twigs), u64::from(look.ball.to_bits()), u64::from(look.flat.to_bits())] {
             h = (h ^ x).wrapping_mul(0x100_0000_01b3).rotate_left(17);
         }
         let tuft_id = (h & !0xff) | (TUFT & 0xff);
@@ -261,6 +269,10 @@ pub struct Look {
     /// gathers them into a ball at the tip, a pompom per twig (Joep, 9
     /// November: 'deze bomen zijn vooral bolletjes-gebaseerd').
     pub ball: f32,
+    /// 0: side twigs leave the shoot all round it, and a brush sits at any
+    /// roll. 1: they leave left and right along the whole shoot and hang a
+    /// little, and the brush lies level: a flat spruce frond.
+    pub flat: f32,
 }
 
 impl Default for Look {
@@ -269,14 +281,15 @@ impl Default for Look {
 
 impl Look {
     pub fn jeffrey_pine() -> Self {
-        Self { wood: [0.11, 0.065, 0.045], needles: [0.11, 0.21, 0.09], brush_needles: 50, needle_length: 0.22, brush_spread: 1.7, brush_reach: 0.2, needle_width: 0.0025, brush_round: 0.7, tip_spread: 0.3, twigs: 0, ball: 1.4 }
+        Self { wood: [0.11, 0.065, 0.045], needles: [0.11, 0.21, 0.09], brush_needles: 50, needle_length: 0.22, brush_spread: 1.7, brush_reach: 0.2, needle_width: 0.0025, brush_round: 0.7, tip_spread: 0.3, twigs: 0, ball: 1.4, flat: 0.0 }
     }
-    /// The swiss conifer: each brush a shoot forking into two short twigs, all
-    /// three ending in a dense ball of needles radiating from the tip, the
-    /// way Joep's references show pine branch ends (9 November). Needles are
-    /// drawn long: true spruce length left the limbs and trunk showing.
+    /// The swiss conifer: each brush a flat frond, a shoot with eight short
+    /// twigs in pairs left and right that hang a little, every one ending in
+    /// a dense ball of needles radiating from the tip, the way Joep's
+    /// references show branch ends (9 November). Needles are drawn long:
+    /// true spruce length left the limbs and trunk showing.
     pub fn norway_spruce() -> Self {
-        Self { wood: [0.09, 0.06, 0.045], needles: [0.05, 0.1, 0.045], brush_needles: 220, needle_length: 0.15, brush_spread: 1.9, brush_reach: 0.3, needle_width: 0.0012, brush_round: 0.8, tip_spread: 0.45, twigs: 2, ball: 3.5 }
+        Self { wood: [0.09, 0.06, 0.045], needles: [0.07, 0.125, 0.04], brush_needles: 420, needle_length: 0.15, brush_spread: 1.9, brush_reach: 0.55, needle_width: 0.0012, brush_round: 0.8, tip_spread: 0.45, twigs: 8, ball: 3.5, flat: 1.0 }
     }
 }
 
@@ -401,14 +414,50 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
             leader_joints[i] = true;
         }
     }
-    let mut reach = 0.6;
-    let stems = loop {
-        let r = runs(plant, reach, &leader_joints);
-        if r.len() * 3 <= limits.max_instances || reach > 64.0 {
-            break r;
+    let cut = |joints: &[bool]| {
+        let mut reach = 0.6;
+        loop {
+            let r = runs(plant, reach, joints);
+            if r.len() * 3 <= limits.max_instances || reach > 64.0 {
+                break r;
+            }
+            reach *= 1.5;
         }
-        reach *= 1.5;
     };
+    // Limbs without a bone of their own ride the trunk. One bone holds
+    // MAX_BRANCH_MEMBERS members, and a grown crown has several times that on
+    // limbs too many to each get a bone, so the trunk is cut into rigid
+    // lengths that each carry the whorls springing from them. They do not
+    // bend (stiffness 1): the trunk sways at the leader joints as before.
+    let mut carrier = vec![false; n];
+    {
+        let mut members = vec![0usize; n];
+        for stem in cut(&leader_joints) { members[stem.0 as usize] += 3; }
+        for tuft in &plant.tufts { members[tuft.segment as usize] += 1; }
+        for (i, segment) in plant.segments.iter().enumerate().rev() {
+            if let Some(p) = segment.parent { members[p as usize] += members[i]; }
+        }
+        let mut above = vec![None; n];
+        for (i, s) in plant.segments.iter().enumerate() {
+            if let (0, Some(p)) = (s.order, s.parent) { above[p as usize] = Some(i); }
+        }
+        let (mut load, mut carriers) = (0, 0);
+        let mut at = plant.segments.iter().position(|s| s.order == 0 && s.parent.is_none());
+        while let Some(i) = at {
+            let own = members[i] - above[i].map_or(0, |next| members[next]);
+            if leader_joints[i] {
+                load = 0;
+            } else if load > 0 && load + own > MAX_BRANCH_MEMBERS / 2 && carriers < budget / 3 && plant.segments[i].parent.is_some() {
+                carrier[i] = true;
+                carriers += 1;
+                load = 0;
+            }
+            load += own;
+            at = above[i];
+        }
+    }
+    for i in 0..n { leader_joints[i] |= carrier[i]; }
+    let stems = cut(&leader_joints);
     const JOINT_RADIUS: f32 = 0.025;
     let continues = |i: usize| stems.get(i + 1).is_some_and(|r| !r.5);
     let collars_for = |i: usize| {
@@ -499,6 +548,9 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
     let mut limb = vec![0; n];
     let mut branches = vec![BranchGroup { id: seed ^ 0x4252_414e_4348, parent: None, rest: Mat4::IDENTITY, stiffness: 1.0 }];
     let mut inverse = vec![Mat4::IDENTITY];
+    // The stiffest a bone's children may be: its own, or for a rigid trunk
+    // length what it inherited.
+    let mut cap = vec![1.0f32];
     for (i, s) in plant.segments.iter().enumerate() {
         let parent = s.parent.map_or(0, |p| limb[p as usize]);
         limb[i] = parent;
@@ -508,7 +560,9 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
         // bough would clamp even its slender upper intervals to full stiffness.
         let support_radius = if s.order == 0 { plant.trunk_radius().max(1e-5) } else { max_radius };
         let relative_radius = (s.radius[0] / support_radius).clamp(0., 1.);
-        let stiffness = (0.16 + 0.76 * relative_radius.sqrt()).min(branches[parent as usize].stiffness);
+        let bends = (0.16 + 0.76 * relative_radius.sqrt()).min(cap[parent as usize]);
+        let stiffness = if carrier[i] { 1.0 } else { bends };
+        cap.push(if carrier[i] { cap[parent as usize] } else { bends });
         limb[i] = branches.len() as u32;
         branches.push(BranchGroup {
             id: seed ^ 0x4252_414e_4348 ^ ((i as u64 + 1) << 20),
@@ -593,7 +647,14 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
         // Grow a little for the left-out ones, not into balls.
         let size = (0.75 + 0.45 * t.fullness) * (1.0 / kept.sqrt()).min(1.15);
         let twist = Quat::from_axis_angle(Vec3::Y, unit(seed, i as u64, 10) * TAU);
-        let world = Mat4::from_scale_rotation_translation(Vec3::splat(size), along(Vec3::ZERO, t.axis) * twist, t.at);
+        // A flat brush lies level: its x sideways, its z on the upper side.
+        let side = t.axis.cross(Vec3::Y);
+        let level = if side.length_squared() > 1e-4 {
+            let x = side.normalize();
+            Quat::from_mat3(&glam::Mat3::from_cols(x, t.axis.normalize(), x.cross(t.axis).normalize()))
+        } else { along(Vec3::ZERO, t.axis) * twist };
+        let turn = if look.flat > 0.0 { (along(Vec3::ZERO, t.axis) * twist).slerp(level, look.flat.clamp(0.0, 1.0)) } else { along(Vec3::ZERO, t.axis) * twist };
+        let world = Mat4::from_scale_rotation_translation(Vec3::splat(size), turn, t.at);
         let part = 9 + (unit(seed, i as u64, 11) * parts.tufts.len() as f32) as u32 % parts.tufts.len().max(1) as u32;
         instances.push(PartInstance { id: seed ^ (0x5446 << 40) ^ i as u64, part, branch: b, rest: affine(inverse[b as usize] * world), material: 1 });
         placed += 1;

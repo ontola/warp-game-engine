@@ -1,9 +1,9 @@
 //! Life stages of a grown plant as a side-view sheet, without a GPU:
-//! cargo run --release -p render --example plant_growth_preview -- out.png
+//! cargo run --release -p render --example plant_growth_preview -- out.png [spruce]
 use render::plant_growth::{grow, Plant, Species};
 use render::plant_growth_assembly::{assemble, Look, Parts};
 
-const AGES: [u32; 10] = [1, 3, 6, 12, 25, 50, 80, 120, 200, 300];
+const AGES: [u32; 10] = [1, 3, 6, 12, 25, 40, 55, 80, 120, 200];
 const CELL: [usize; 2] = [300, 620];
 
 fn line(px: &mut [u8], w: usize, h: usize, a: [f32; 2], b: [f32; 2], r: f32, c: [u8; 3]) {
@@ -39,15 +39,23 @@ fn draw(px: &mut [u8], w: usize, h: usize, cell: usize, plant: &Plant, scale: f3
 
 fn main() -> Result<(), String> {
     let out = std::env::args().nth(1).unwrap_or_else(|| "growth.png".into());
-    let species = Species::jeffrey_pine();
-    let parts = Parts::long_needle_pine();
+    let spruce = std::env::args().nth(2).as_deref() == Some("spruce");
+    let (mut species, mut look) = if spruce { (Species::norway_spruce(), Look::norway_spruce()) } else { (Species::jeffrey_pine(), Look::jeffrey_pine()) };
+    // A third argument: a tuning file as terrain_fly --spruce-forest reads it
+    // ({"species": {...}, "look": {...}}, every field given).
+    if let Some(path) = std::env::args().nth(3) {
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?).map_err(|e| format!("{path}: {e}"))?;
+        if let Some(s) = v.get("species") { species = serde_json::from_value(s.clone()).map_err(|e| e.to_string())?; }
+        if let Some(l) = v.get("look") { look = serde_json::from_value(l.clone()).map_err(|e| e.to_string())?; }
+    }
+    let parts = Parts::for_look(&look);
     let (w, h) = (CELL[0] * AGES.len(), CELL[1]);
     let mut true_scale = vec![235u8; w * h * 4];
     let mut fitted = vec![235u8; w * h * 4];
     let plants: Vec<Plant> = AGES.iter().map(|&a| grow(&species, a, 1)).collect();
     let tallest = plants.iter().map(Plant::height).fold(0.0, f32::max);
     for (i, p) in plants.iter().enumerate() {
-        let c = match assemble(p, &parts, Look::jeffrey_pine(), 1, render::plant_growth_assembly::limits()) {
+        let c = match assemble(p, &parts, look, 1, render::plant_growth_assembly::limits()) {
             Ok((_, c)) => c,
             Err(e) => { println!("age {:3}: height {:5.1} m  radius {:4.1} m  segments {:6}  tufts {:5}  assembly failed: {e}", p.age, p.height(), p.crown_radius(), p.segments.len(), p.tufts.len()); continue; }
         };

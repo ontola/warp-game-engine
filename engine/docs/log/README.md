@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Realistic spruce: full crowns, branchlets with flat fronds, hanging limbs, 9 December](2026-12-09-realistic-spruce.md)
 - [Downhill Rush ported to Luau, 9 December](2026-12-09-downhill-rush-port.md)
 - [Card tier for baked trees, 3 to 4 December](2026-12-03-card-trees.md)
 - [Forest flight frame times: sun levels kept across range and ladder changes, shadow scale swings, slots that cast nothing](2026-12-02-forest-flight-frame-times.md)
