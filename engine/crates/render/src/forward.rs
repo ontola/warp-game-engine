@@ -1,7 +1,8 @@
 //! Minimal forward renderer for plain mesh scenes. CPU owner/frustum selection,
 //! coarsest authored mesh LOD, indexed instancing, vertex lighting, no postprocess.
 use crate::{Gpu,Scene,Lighting,ViewRect,FrameStats,scene::GpuInstance};
-use glam::{Mat4,Vec3,Vec4};
+use glam::{Vec3,Vec4};
+use crate::frame::ViewMatrices;
 use bytemuck::{Pod,Zeroable};
 use wgpu::util::DeviceExt;
 use std::{collections::{HashMap,BTreeMap},ops::Range};
@@ -164,7 +165,7 @@ impl Forward {
         let instances=gpu.device.create_buffer(&wgpu::BufferDescriptor{label:None,size:64,usage:wgpu::BufferUsages::VERTEX|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
         Target{size,color,depth,instances,capacity:1,uniform,bind}
     }
-    pub fn render(&mut self,gpu:&Gpu,views:&[ViewRect],matrices:&[Mat4],camera_views:&[Mat4],sprites:&crate::sprites::SpriteSlot,fx:&crate::fx::FxSlot,light:&Lighting,spots:&[crate::headlights::SpotLight],beams:&[crate::volumetric::GpuLight],output:Option<&wgpu::Texture>,external:Option<&[&wgpu::Texture]>)->Result<FrameStats,String> {
+    pub fn render(&mut self,gpu:&Gpu,views:&[ViewRect],matrices:&[ViewMatrices],sprites:&crate::sprites::SpriteSlot,fx:&crate::fx::FxSlot,light:&Lighting,spots:&[crate::headlights::SpotLight],beams:&[crate::volumetric::GpuLight],output:Option<&wgpu::Texture>,external:Option<&[&wgpu::Texture]>)->Result<FrameStats,String> {
         let ticket=if self.profiling {
         let names:Vec<_>=(0..views.len()).flat_map(|_|["minimum_geometry","minimum_fx","minimum_sprites"]).collect();
         let ranges:Vec<_>=(0..views.len()).map(|i|(i as u32,i*3..i*3+3)).collect();
@@ -176,7 +177,7 @@ impl Forward {
         let query=ticket.as_ref().and(self.query.as_ref()).map(|q|&q.0);
         let mut stats=FrameStats::default();let mut enc=gpu.device.create_command_encoder(&Default::default());
         for (vi,view) in views.iter().enumerate(){
-            let vp=matrices[vi];let rows:[Vec4;4]=std::array::from_fn(|i|vp.row(i));
+            let vp=matrices[vi].view_projection;let rows:[Vec4;4]=std::array::from_fn(|i|vp.row(i));
             let planes=[rows[3]+rows[0],rows[3]-rows[0],rows[3]+rows[1],rows[3]-rows[1],rows[3]-rows[2]];
             let mut groups:Vec<Vec<usize>>=vec![Vec::new();self.meshes.len()];
             for (owner,i) in self.owners.iter().enumerate(){
@@ -251,11 +252,11 @@ impl Forward {
             if let Some(fx)=fx.0.lock().unwrap().as_mut() {
                 let white=((light.sun_lux*light.sun_dir.y.max(0.0)+light.sky_lux)/std::f32::consts::PI)
                     .max(light.fx_white_floor.max(0.0)/exposure);
-                fx.render_output(gpu,&mut enc,vi,target,&depth,view.cam,camera_views[vi],vp,vp,white,exposure,light,Vec3::splat(light.sky_lux/std::f32::consts::PI),Vec3::splat(light.sky_lux/std::f32::consts::PI),1.0,None,None)?;
+                fx.render_output(gpu,&mut enc,vi,target,&depth,view.cam,matrices[vi].view,vp,vp,white,exposure,light,Vec3::splat(light.sky_lux/std::f32::consts::PI),Vec3::splat(light.sky_lux/std::f32::consts::PI),1.0,None,None)?;
             }
             if let Some(q)=query {enc.write_timestamp(q,vi as u32*6+3);enc.write_timestamp(q,vi as u32*6+4);}
             if let Some(sprites)=sprites.0.lock().unwrap().as_mut() {
-                sprites.render_output(gpu,&mut enc,vi,target,&depth,view.cam,camera_views[vi],vp,vp,exposure)?;
+                sprites.render_output(gpu,&mut enc,vi,target,&depth,view.cam,matrices[vi].view,vp,vp,exposure)?;
             }
             if let Some(q)=query {enc.write_timestamp(q,vi as u32*6+5);}
             if external.is_none() && let Some(l)=&mut self.lit && l.glow.0>0.0 {let (strength,threshold)=l.glow;l.bloom.apply(gpu,&mut enc,vi,&t.color,strength,threshold);}
