@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// The network protocol name. Bump it when the wire format changes.
-pub const ALPN: &[u8] = b"warp-couch/2";
+pub const ALPN: &[u8] = b"warp-couch/3";
 
 /// Frames a second the host sends; a follower ticks at this rate and
 /// interpolates between them.
@@ -185,7 +185,7 @@ pub struct WCam { pub pos: [f32; 3], pub target: [f32; 3], pub fov: f32 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum WHud {
-    Text { text: String, pos: [f32; 2], size: f32, color: [f32; 4], align: u8, width: f32 },
+    Text { text: String, pos: [f32; 2], size: f32, color: [f32; 4], align: u8, width: f32, outline: f32, ink: [f32; 4] },
     Box { rect: [f32; 4], color: [f32; 4] },
     Circle { center: [f32; 2], radius: f32, color: [f32; 4] },
 }
@@ -244,7 +244,7 @@ pub fn cam_in(c: &WCam) -> Cam { Cam { pos: Vec3::from_array(c.pos), target: Vec
 pub fn hud_out(h: &HudItem) -> WHud {
     use render::hud::TextAlign;
     match h {
-        HudItem::Text { text, pos, size, color, align, width } => WHud::Text { text: text.clone(), pos: *pos, size: *size, color: *color, align: match align { TextAlign::Left => 0, TextAlign::Center => 1, TextAlign::Right => 2 }, width: *width },
+        HudItem::Text { text, pos, size, color, align, width, outline, ink } => WHud::Text { outline: *outline, ink: *ink, text: text.clone(), pos: *pos, size: *size, color: *color, align: match align { TextAlign::Left => 0, TextAlign::Center => 1, TextAlign::Right => 2 }, width: *width },
         HudItem::Box { rect, color } => WHud::Box { rect: *rect, color: *color },
         HudItem::Circle { center, radius, color } => WHud::Circle { center: *center, radius: *radius, color: *color },
     }
@@ -253,7 +253,7 @@ pub fn hud_out(h: &HudItem) -> WHud {
 pub fn hud_in(h: &WHud) -> HudItem {
     use render::hud::TextAlign;
     match h {
-        WHud::Text { text, pos, size, color, align, width } => HudItem::Text { text: text.clone(), pos: *pos, size: *size, color: *color, align: match align { 1 => TextAlign::Center, 2 => TextAlign::Right, _ => TextAlign::Left }, width: *width },
+        WHud::Text { text, pos, size, color, align, width, outline, ink } => HudItem::Text { outline: *outline, ink: *ink, text: text.clone(), pos: *pos, size: *size, color: *color, align: match align { 1 => TextAlign::Center, 2 => TextAlign::Right, _ => TextAlign::Left }, width: *width },
         WHud::Box { rect, color } => HudItem::Box { rect: *rect, color: *color },
         WHud::Circle { center, radius, color } => HudItem::Circle { center: *center, radius: *radius, color: *color },
     }

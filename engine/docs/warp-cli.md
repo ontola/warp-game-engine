@@ -223,7 +223,7 @@ keyboard mapping is in `app::input`.
 | `players` | `list() -> players`, `get(id) -> player or nil`, `count()`, `rumble(id, strength, seconds?)` |
 | `camera` | `set(player, {pos, target, fov})`, `get(player)`, `views({[player] = view})` (who shares which part of a split screen; views from 1, so a game can split when players walk apart) |
 | `sound` | `play(name, {at, db, pitch, <param> = value}) -> handle`, `set_param(handle, param, value)`, `stop(handle)`, `list()` |
-| `hud` | `text(text, x, y, {size, color, align, width})`, `box(x, y, w, h, color, radius?)` (rounded corners with `radius` pixels), `circle(x, y, radius, color)`, `size() -> w, h`, `measure(text, size?) -> w, h` (one line of `text` in the HUD font, in pixels), `view(player) -> x, y, w, h`, `project(pos, player?) -> x, y or nil` |
+| `hud` | `text(text, x, y, {size, color, align, width, outline, outline_color})` (`outline`: a real stroke of that many pixels round the letters, black unless `outline_color` says otherwise: use it for text over the scene instead of drawing shifted copies), `box(x, y, w, h, color, radius?)` (rounded corners with `radius` pixels), `circle(x, y, radius, color)`, `size() -> w, h`, `measure(text, size?) -> w, h` (one line of `text` in the HUD font, in pixels), `view(player) -> x, y, w, h`, `project(pos, player?) -> x, y or nil` |
 | `post` | `set({bloom, bloom_radius, bloom_threshold, bloom_wide, contrast, saturation, vignette, grain, aberration})`, `reset()` |
 | `grass` | `set({patches, cutouts, seed, growth, distance})` places native meadow blades on horizontal plots. `set(nil)` clears the field. |
 | `plants` | `grow({age, seed, pos, yaw, scale, species, look, full})` → id, `remove(id)`, `clear()`, `defaults()`, `status()` |

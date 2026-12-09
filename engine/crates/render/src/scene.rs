@@ -530,6 +530,12 @@ pub struct RigidActor { pub model: usize, pub transform: glam::Affine3A, pub pal
 /// Startup graphics modifiers, independent of windowing or XR presentation.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Graphics {
+    /// Redraw a staggered sun shadow level on any frame a caster moved in
+    /// it, so the shadow of a moving thing never trails behind it (the
+    /// outer levels otherwise refresh every second to eighth frame). For
+    /// scenes without the GPU forest, whose clipmap redraws changed tiles
+    /// only. The `warp` runtime turns it on for every Luau game.
+    pub shadows_follow_movers: bool,
     /// Omit this many top texture mips from the GPU arrays. Each level halves
     /// their side and quarters their resident bytes. Renderable screen layers
     /// retain the screen API's albedo dimensions.

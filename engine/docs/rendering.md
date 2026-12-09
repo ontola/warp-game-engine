@@ -116,7 +116,12 @@ geometry, voxel splats, proxies) casts into:
   2048-texel maps in one depth array, level k covering 24 m times 2^k, so a
   texel spans about the same share of the screen at every distance. Shading
   takes the finest level that covers a point and blends finer partial levels
-  over it. Outer levels redraw on a stagger (`KERN_SUN_STAGGER`).
+  over it. Outer levels redraw on a stagger (`KERN_SUN_STAGGER`): every
+  second, fourth or eighth frame. With `Graphics::shadows_follow_movers`
+  (on in every Luau game) a level also redraws on any frame in which a
+  shadow caster moved inside it, so the shadow of a rider or a car far from
+  the camera stays under it instead of trailing up to eight frames behind.
+  Rust games leave it off until its cost in their scenes is measured.
 - **The shared map** (4096 texels, about 180 m around the focus), behind the
   levels. In streamed GPU-forest worlds it is cached: its projection snaps to
   whole texels, so camera movement scrolls the retained depth, and

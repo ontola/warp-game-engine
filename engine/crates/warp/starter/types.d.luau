@@ -229,7 +229,7 @@ declare sound: {
 
 declare hud: {
 	-- Text in pixels from the top left, drawn this frame (call from draw).
-	text: (text: any, x: number, y: number, opts: { size: number?, color: Color?, align: ("left" | "center" | "right")?, width: number? }?) -> (),
+	text: (text: any, x: number, y: number, opts: { size: number?, color: Color?, align: ("left" | "center" | "right")?, width: number?, outline: number?, outline_color: Color? }?) -> (), -- outline: a stroke of that many pixels round the letters (default colour black)
 	-- Pad button `button` ("A", "B", "X", "Y", "LB", "RB", "Start", "Back", or "move")
 	-- as player `player` (id, table or nil for the first) presses it: a coloured
 	-- disc on a controller, the key's cap on a keyboard or keyboard half (two

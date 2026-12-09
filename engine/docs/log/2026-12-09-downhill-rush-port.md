@@ -57,5 +57,56 @@ policy, so the pool and the picking page have to be made elsewhere.
 
 ## Not done
 
-- Not yet seen on a real GPU or played by a person.
+- Not yet played by a person. The 0.8 s first frame is open.
 - Snowfall; animal heads; the Godot HUD's tilted stickers.
+
+## Later the same day: Mancave, tick times, shadows, text
+
+Mancave (RTX 5070 Ti, Ryzen 9 5900X, main b368251, headless, eight riders,
+one race and the change to the next mountain, 7000 frames): GPU 1.50 ms a
+frame at 1080p and 5.12 ms at 4K (shade 3.34 ms); no frame over 29 ms in
+play or between mountains. The Luau tick averaged 3.1 ms but reached 14 to
+21 ms in races, and the first frame the game draws took about 0.8 s.
+
+The slow ticks, measured in the cloud container (4 CPUs, 7000 ticks, seven
+bots; a clock passed into Luau for the measurement only):
+
+| | before | after |
+| --- | --- | --- |
+| mean tick | 3.05 ms | 2.2 ms |
+| 99th percentile | 10.3 ms | 7.0 ms |
+| worst race tick | 25 ms | 13 ms |
+
+- A bot scored its twenty candidate lines in one tick: about 460 ground
+  samples of seven Luau calls each, 4 to 8 ms, and several bots often chose
+  the same tick. A scan now takes four lines a tick, reads the slope's own
+  fall once per scan instead of once per line, and carries a height sample
+  over where the next one would read the same spot.
+- The bots' rough height rows for the first 70 m are made during the
+  countdown, and the next mountain's `Course.new` waits until 1.5 s into
+  the race.
+- Garbage: the engine built the players' input tables under the memory cap,
+  where mlua guards every field it sets with a closure of its own: 85 KB a
+  tick for eight players, now 20 KB (`Host::unguarded`, tables sized up
+  front). This holds for every Luau game. The riders' sixteen `world.set`
+  calls each made a table: one shared table now.
+- Not garbage collection itself: with the collector sampled in slow ticks
+  it was 4 of 360 samples.
+
+Shadows: a rider's or car's shadow trailed behind it, and in a scripted
+capture sat where the last drawn frame left it. The riders are about 37 m
+from the camera, in sun shadow levels that redraw every fourth or eighth
+frame. `Graphics::shadows_follow_movers` (on for Luau games) redraws a level
+on any frame a caster moved in it (`CloseCasterChanges`, the tracker the
+12 m close map already used). Checked on lavapipe against
+`KERN_SUN_STAGGER=0`: the same picture. Its GPU cost is not measured yet.
+
+Text: `hud.text` takes `outline` and `outline_color`, the renderer's real
+stroke; the game's labels drew eight shifted copies before, which left
+notches at the corners (Joep).
+
+Recordings: the pool ran on Mancave (308 MB of Sonniss bundles, 248 takes
+for the 35 cues); Joep picks by ear from the page it made. The picker threw
+away every file named beep or blip even for the countdown (fixed in
+1ab48f39), and a query needs each of its words in a file name, so the brief
+got one-word queries for the thin cues.

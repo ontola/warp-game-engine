@@ -978,21 +978,23 @@ impl LuaGame {
             ("up", Buttons::UP), ("down", Buttons::DOWN), ("left", Buttons::LEFT), ("right", Buttons::RIGHT),
             ("jump", Buttons::SOUTH), ("fire", Buttons::RIGHT_TRIGGER), ("aim", Buttons::LEFT_TRIGGER),
         ];
-        let all = lua.create_table()?;
         let none = Controls::default();
         let roster: Vec<(u32, bool)> = self.core().roster.iter().map(|p| (p.id, p.bot)).collect();
+        let all = lua.create_table_with_capacity(roster.len(), 0)?;
         let mut person = 0;
         for (id, bot) in roster {
             // People's controls in roster order; bots get a neutral input.
             let c = if bot { &none } else { person += 1; controls.get(person - 1).unwrap_or(&none) };
-            let p = lua.create_table()?;
+            // Sized up front: a table that grows key by key throws away five
+            // smaller copies of itself, which was most of a game's garbage per tick.
+            let p = lua.create_table_with_capacity(0, 8)?;
             p.raw_set("move_x", c.mv[0])?;
             p.raw_set("move_y", c.mv[1])?;
             p.raw_set("look_x", c.look[0])?;
             p.raw_set("look_y", c.look[1])?;
             p.raw_set("aim_x", c.aim[0])?;
             p.raw_set("aim_y", c.aim[1])?;
-            let (held, pressed) = (lua.create_table()?, lua.create_table()?);
+            let (held, pressed) = (lua.create_table_with_capacity(0, NAMES.len())?, lua.create_table_with_capacity(0, NAMES.len())?);
             for &(n, b) in NAMES { held.raw_set(n, c.held.has(b))?; pressed.raw_set(n, c.pressed.has(b))?; }
             p.raw_set("held", held)?;
             p.raw_set("pressed", pressed)?;
@@ -1151,10 +1153,10 @@ impl LuaGame {
             match item {
                 HudItem::Box { rect, color } => list.rect(*rect, *color, full),
                 HudItem::Circle { center, radius, color } => list.circle(*center, *radius, *color, full),
-                HudItem::Text { text, pos, size: fs, color, align, width } => list.text.push(TextRun {
+                HudItem::Text { text, pos, size: fs, color, align, width, outline, ink } => { if *outline > 0.0 { list.outline(k as u64 + 1, *outline, rgba(*ink)); } list.text.push(TextRun {
                     id: k as u64 + 1, text: text.clone(), position: *pos, bounds: full, font_size: *fs, color: rgba(*color), font: FontFace::Body, align: *align,
                     width: if *width > 0.0 { *width } else { (size[0] as f32 - pos[0]).max(fs * 4.0) },
-                }),
+                }); }
             }
         }
         // The start menu over the whole screen: the title, then the items.
@@ -1382,7 +1384,9 @@ impl Game for LuaGame {
         };
         let controls = self.online_controls(controls);
         if self.menu_tick(&controls) { return; }
-        let input = match self.input(self.host.lua(), &controls) { Ok(t) => t, Err(e) => { self.say(format!("input: {e}")); return; } };
+        // Built with the memory cap lifted: under it mlua guards every field it
+        // sets with a closure of its own, some 80 KB of garbage a tick for eight players.
+        let input = match self.host.unguarded(|lua| self.input(lua, &controls)) { Ok(t) => t, Err(e) => { self.say(format!("input: {e}")); return; } };
         self.core().humans.tick_start();
         self.hook("tick", || Ok(mlua::MultiValue::from_vec(vec![Value::Number(dt as f64), Value::Table(input.clone())])));
         {

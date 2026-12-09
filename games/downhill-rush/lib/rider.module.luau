@@ -112,6 +112,23 @@ end
 
 -- ── Meshes ──────────────────────────────────────────────────────────────────
 
+-- world.set reads its options at once, so one table serves every part of
+-- every rider: a fresh one each would be most of the game's garbage.
+local PLACE = { pos = vec(0, 0, 0), rot = vec(0, 0, 0) }
+local PLACE_SIZED = { pos = vec(0, 0, 0), rot = vec(0, 0, 0), size = vec(1, 1, 1) }
+local function put(id: number, pos: vector, rot: vector, size: vector?)
+	if size then
+		PLACE_SIZED.pos, PLACE_SIZED.rot, PLACE_SIZED.size = pos, rot, size
+		world.set(id, PLACE_SIZED)
+	else
+		PLACE.pos, PLACE.rot = pos, rot
+		world.set(id, PLACE)
+	end
+end
+local THIGH_ID = { l = "thigh_l", r = "thigh_r" }
+local SHIN_ID = { l = "shin_l", r = "shin_r" }
+local SHOE_ID = { l = "shoe_l", r = "shoe_r" }
+
 local PARTS = { "frame", "steering", "front", "rear", "torso", "head", "upper_l", "upper_r", "fore_l", "fore_r", "thigh_l", "thigh_r", "shin_l", "shin_r", "shoe_l", "shoe_r" }
 local ROOM = { frame = 110, steering = 110, front = 360, rear = 360, torso = 130, head = 330, upper_l = 26, upper_r = 26, fore_l = 26, fore_r = 26, thigh_l = 12, thigh_r = 12, shin_l = 12, shin_r = 12, shoe_l = 24, shoe_r = 24 }
 local SURFACE_PROPS = 3
@@ -490,15 +507,15 @@ local function new(index: number)
 		end
 
 		-- Bike.
-		world.set(ids.frame, { pos = origin, rot = to_euler(bx, by, bz) })
+		put(ids.frame, origin, to_euler(bx, by, bz))
 		local wx, wy, wz = mul(bx, by, bz, sx, sy, sz)
-		world.set(ids.steering, { pos = W(HEAD), rot = to_euler(wx, wy, wz) })
+		put(ids.steering, W(HEAD), to_euler(wx, wy, wz))
 		local tx, ty, tz = euler(front_angle, 0, 0)
 		local ax, ay, az = mul(wx, wy, wz, tx, ty, tz)
-		world.set(ids.front, { pos = W(HEAD + rot(sx, sy, sz, FRONT_AXLE - HEAD)), rot = to_euler(ax, ay, az) })
+		put(ids.front, W(HEAD + rot(sx, sy, sz, FRONT_AXLE - HEAD)), to_euler(ax, ay, az))
 		tx, ty, tz = euler(rear_angle, 0, 0)
 		ax, ay, az = mul(bx, by, bz, tx, ty, tz)
-		world.set(ids.rear, { pos = W(REAR_AXLE), rot = to_euler(ax, ay, az) })
+		put(ids.rear, W(REAR_AXLE), to_euler(ax, ay, az))
 
 		if crashing then
 			-- The rider is a ragdoll: every piece follows its two joints.
@@ -512,20 +529,22 @@ local function new(index: number)
 			for name, r in rest do
 				local jx, jy, jz = joint_frame(w[r.a], w[r.b], side)
 				local ox, oy, oz = mul(jx, jy, jz, r.x, r.y, r.z)
-				world.set(ids[name], { pos = w[r.a] + rot(jx, jy, jz, r.o) * SCALE, rot = to_euler(ox, oy, oz) })
+				put(ids[name], w[r.a] + rot(jx, jy, jz, r.o) * SCALE, to_euler(ox, oy, oz))
 			end
-			for _, left in { true, false } do
+			for leg = 1, 2 do
+				local left = leg == 1
 				local hip, knee, ankle = w[if left then HIP_L else HIP_R], w[if left then KNEE_L else KNEE_R], w[if left then FOOT_L else FOOT_R]
 				local n = if left then "l" else "r"
-				for _, seg in { { "thigh_", hip, knee }, { "shin_", knee, ankle } } do
-					local dir = seg[3] - seg[2]
+				for k = 1, 2 do
+					local from, to = if k == 1 then hip else knee, if k == 1 then knee else ankle
+					local dir = to - from
 					local len = max(magnitude(dir), 0.01)
 					local lx, ly, lz = looking(dir, if abs(dir.y / len) < 0.9 then Y else X)
-					world.set(ids[seg[1] .. n], { pos = seg[2], rot = to_euler(lx, ly, lz), size = vec(SCALE, SCALE, len) })
+					put(ids[if k == 1 then THIGH_ID[n] else SHIN_ID[n]], from, to_euler(lx, ly, lz), vec(SCALE, SCALE, len))
 				end
 				local jx, jy, jz = joint_frame(ankle, knee, side)
 				local ox, oy, oz = mul(jx, jy, jz, shoe_rest.x, shoe_rest.y, shoe_rest.z)
-				world.set(ids["shoe_" .. n], { pos = ankle + rot(jx, jy, jz, shoe_rest.o) * SCALE, rot = to_euler(ox, oy, oz) })
+				put(ids[SHOE_ID[n]], ankle + rot(jx, jy, jz, shoe_rest.o) * SCALE, to_euler(ox, oy, oz))
 			end
 			self.head_at = w[HEAD_J] + vec(0, 0.8, 0)
 			-- A little blood where you hit the ground hard.
@@ -547,8 +566,8 @@ local function new(index: number)
 				return W(ro + rot(rx, ry, rz, q))
 			end
 			local at = R(ZERO)
-			world.set(ids.torso, { pos = at, rot = qrot })
-			world.set(ids.head, { pos = at, rot = qrot })
+			put(ids.torso, at, qrot)
+			put(ids.head, at, qrot)
 			self.head_at = R(HEAD_AT) + vec(0, 0.9, 0)
 			-- Hands on the grips: two-bone IK from each shoulder, elbows out
 			-- and back.
@@ -565,14 +584,16 @@ local function new(index: number)
 				local bend = normalize(pole - dir * dot(pole, dir))
 				local elbow = sh + dir * along + bend * rise
 				local hand = sh + dir * dist
-				for _, seg in { { if left then "upper_l" else "upper_r", sh, elbow }, { if left then "fore_l" else "fore_r", elbow, hand } } do
-					local r = rest[seg[1]]
-					local jx, jy, jz = joint_frame(seg[2], seg[3], side_rest)
+				for k = 1, 2 do
+					local name = if k == 1 then (if left then "upper_l" else "upper_r") else (if left then "fore_l" else "fore_r")
+					local from, to2 = if k == 1 then sh else elbow, if k == 1 then elbow else hand
+					local r = rest[name]
+					local jx, jy, jz = joint_frame(from, to2, side_rest)
 					-- joint frame * rest, in the rider's frame.
 					local ox, oy, oz = mul(jx, jy, jz, r.x, r.y, r.z)
-					local o = seg[2] + rot(jx, jy, jz, r.o)
+					local o = from + rot(jx, jy, jz, r.o)
 					local gx, gy, gz = mul(qx, qy, qz, ox, oy, oz)
-					world.set(ids[seg[1]], { pos = R(o), rot = to_euler(gx, gy, gz) })
+					put(ids[name], R(o), to_euler(gx, gy, gz))
 				end
 			end
 			-- Feet on the pedals, knees found by two-bone IK, bent forward
@@ -592,14 +613,15 @@ local function new(index: number)
 				local bend = normalize(vec(0, -dir.z, dir.y))
 				if bend.z < 0.0 then bend = -bend end
 				local knee = hip + dir * along + bend * rise + vec(side * 0.06, 0, 0)
-				for _, seg in { { "thigh_", hip, knee }, { "shin_", knee, foot + vec(0, 0.08, 0) } } do
-					local d = seg[3] - seg[2]
+				for k = 1, 2 do
+					local from, to2 = if k == 1 then hip else knee, if k == 1 then knee else foot + vec(0, 0.08, 0)
+					local d = to2 - from
 					local len = max(magnitude(d), 0.01)
 					local lx, ly, lz = looking(d, if abs(d.x / len) < 0.9 then X else Y)
 					local gx, gy, gz = mul(qx, qy, qz, lx, ly, lz)
-					world.set(ids[seg[1] .. n], { pos = R(seg[2]), rot = to_euler(gx, gy, gz), size = vec(SCALE, SCALE, SCALE * len) })
+					put(ids[if k == 1 then THIGH_ID[n] else SHIN_ID[n]], R(from), to_euler(gx, gy, gz), vec(SCALE, SCALE, SCALE * len))
 				end
-				world.set(ids["shoe_" .. n], { pos = R(foot), rot = qrot })
+				put(ids[SHOE_ID[n]], R(foot), qrot)
 			end
 		end
 		was_crashed = crashing

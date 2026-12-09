@@ -40,7 +40,8 @@ impl Default for Cam {
 
 #[derive(Clone, Debug)]
 pub enum HudItem {
-    Text { text: String, pos: [f32; 2], size: f32, color: [f32; 4], align: TextAlign, width: f32 },
+    /// `outline`: a stroke of that many pixels around the letters in `ink` (0: none).
+    Text { text: String, pos: [f32; 2], size: f32, color: [f32; 4], align: TextAlign, width: f32, outline: f32, ink: [f32; 4] },
     Box { rect: [f32; 4], color: [f32; 4] },
     Circle { center: [f32; 2], radius: f32, color: [f32; 4] },
 }
@@ -108,7 +109,7 @@ fn draw_button(c: &mut Core, i: usize, button: &str, x: f32, y: f32, size: f32, 
     if key.is_some() { rounded(&mut c.hud, [x, y + size * 0.1, w, size], round, a([0.0, 0.0, 0.0, 0.55])); }
     if w <= size + 0.5 && round >= size / 2.0 - 0.01 { c.hud.push(HudItem::Circle { center: [x + w / 2.0, y + size / 2.0], radius: size / 2.0, color: fill }); }
     else { rounded(&mut c.hud, [x, y, w, size], round, fill); }
-    c.hud.push(HudItem::Text { text: label, pos: [x, y + (size - fs * 1.25) / 2.0], size: fs, color: ink, align: TextAlign::Center, width: w });
+    c.hud.push(HudItem::Text { text: label, pos: [x, y + (size - fs * 1.25) / 2.0], size: fs, color: ink, align: TextAlign::Center, width: w, outline: 0.0, ink: [0.0; 4] });
     w
 }
 
@@ -124,7 +125,7 @@ pub fn draw_controls(c: &mut Core, rows: &[(String, String)], top: f32, size: [u
     const AMBER: [f32; 4] = [1.0, 0.706, 0.329, 1.0];
     const TEXT: [f32; 4] = [0.933, 0.941, 0.988, 1.0];
     let y0 = top + 30.0 * k;
-    c.hud.push(HudItem::Text { text: "CONTROLS".into(), pos: [0.0, y0], size: 16.0 * k, color: AMBER, align: TextAlign::Center, width: w });
+    c.hud.push(HudItem::Text { text: "CONTROLS".into(), pos: [0.0, y0], size: 16.0 * k, color: AMBER, align: TextAlign::Center, width: w, outline: 0.0, ink: [0.0; 4] });
     let colw = (260.0 * k).min(w / people.len() as f32);
     let left = w / 2.0 - colw * people.len() as f32 / 2.0;
     for (n, &i) in people.iter().enumerate() {
@@ -132,11 +133,11 @@ pub fn draw_controls(c: &mut Core, rows: &[(String, String)], top: f32, size: [u
         let mut y = y0 + 34.0 * k;
         let p = &c.roster[i];
         let (name, col) = (p.name.clone(), [p.color[0], p.color[1], p.color[2], 1.0]);
-        c.hud.push(HudItem::Text { text: name, pos: [x, y], size: 20.0 * k, color: col, align: TextAlign::Left, width: -1.0 });
+        c.hud.push(HudItem::Text { text: name, pos: [x, y], size: 20.0 * k, color: col, align: TextAlign::Left, width: -1.0, outline: 0.0, ink: [0.0; 4] });
         y += 36.0 * k;
         for (button, label) in rows {
             let bw = draw_button(c, i, button, x, y, 30.0 * k, 1.0);
-            c.hud.push(HudItem::Text { text: label.clone(), pos: [x + bw + 12.0 * k, y + 4.0 * k], size: 19.0 * k, color: TEXT, align: TextAlign::Left, width: -1.0 });
+            c.hud.push(HudItem::Text { text: label.clone(), pos: [x + bw + 12.0 * k, y + 4.0 * k], size: 19.0 * k, color: TEXT, align: TextAlign::Left, width: -1.0, outline: 0.0, ink: [0.0; 4] });
             y += 40.0 * k;
         }
     }
@@ -1300,12 +1301,15 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         ("text", f!(core, move |_, (text, x, y, opts): (Value, f32, f32, Option<Table>)| {
             let text = match &text { Value::String(s) => s.to_string_lossy(), other => other.to_string()? };
             let (mut size, mut col, mut align, mut width) = (24.0, [1.0; 4], TextAlign::Left, 0.0);
+            let (mut outline, mut ink) = (0.0, [0.0, 0.0, 0.0, 1.0]);
             if let Some(t) = opts {
-                for (k, v) in options(&t, &["size", "color", "align", "width"], "hud.text")? {
+                for (k, v) in options(&t, &["size", "color", "align", "width", "outline", "outline_color"], "hud.text")? {
                     match k.as_str() {
                         "size" => size = number(&v, "size")?.clamp(4.0, 400.0),
                         "color" => col = color(&v, "color")?,
                         "width" => width = number(&v, "width")?,
+                        "outline" => outline = number(&v, "outline")?.clamp(0.0, 64.0),
+                        "outline_color" => ink = color(&v, "outline_color")?,
                         "align" => align = match v.to_string()?.as_str() {
                             "left" => TextAlign::Left, "center" => TextAlign::Center, "right" => TextAlign::Right,
                             a => return Err(rt(format!("align {a:?}: left, center or right"))),
@@ -1314,7 +1318,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
                     }
                 }
             }
-            lock(&core).hud.push(HudItem::Text { text, pos: [x, y], size, color: col, align, width });
+            lock(&core).hud.push(HudItem::Text { text, pos: [x, y], size, color: col, align, width, outline, ink });
             Ok(())
         })),
         // Pad button `button` as player `p` presses it (`p` nil: the first

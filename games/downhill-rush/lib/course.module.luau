@@ -1104,6 +1104,21 @@ local function new(p_seed: number, p_length: number?, p_difficulty: number?, p_b
 		return row
 	end
 
+	-- Fill in up to `rows` missing rows between two distances, nearest first,
+	-- so the first riders to plan a line there don't pay for all of them at
+	-- once. Returns how many it made.
+	local function warm_rough(from_s: number, to_s: number, rows: number): number
+		local made = 0
+		for i = floor(from_s), floor(to_s) + 1 do
+			if made >= rows then break end
+			if not rough_rows[i] then
+				rough_row(i)
+				made += 1
+			end
+		end
+		return made
+	end
+
 	local function height_rough(s: number, d: number): number
 		local i = floor(s)
 		local fs = s - i
@@ -1158,7 +1173,7 @@ local function new(p_seed: number, p_length: number?, p_difficulty: number?, p_b
 		lake_calm = lake_calm, lake_q = lake_q, stream_line = stream_line,
 		band_ahead = band_ahead, band_edge_s = band_edge_s, chasm_center_s = chasm_center_s, chasm_half = chasm_half,
 		gully_line = gully_line, gully_fade = gully_fade,
-		obstacles_near = obstacles_near, low_rocks_near = low_rocks_near, height_rough = height_rough, noise = n2, detail = detail, wild = wild_at,
+		obstacles_near = obstacles_near, low_rocks_near = low_rocks_near, height_rough = height_rough, warm_rough = warm_rough, noise = n2, detail = detail, wild = wild_at,
 	}
 
 	-- The obstacles, a slice per call. Returns true once the mountain is ready.

@@ -725,6 +725,8 @@ local function tick(dt: number, input: any)
 			if i then r.hop_held = i.held.south end
 			r.at = rider_pos(r)
 		end
+		-- The ground the bots will read as soon as they set off.
+		c.warm_rough(Course.START_LINE, Course.START_LINE + 70.0, 2)
 		if G.phase_time >= COUNTDOWN then
 			enter("race")
 			audio.play("go")
@@ -744,7 +746,8 @@ local function tick(dt: number, input: any)
 			return
 		end
 	end
-	if G.phase ~= "countdown" then prepare_next() end
+	-- Not in the first moments of a race, when every bot is choosing its line.
+	if G.phase ~= "countdown" and not (G.phase == "race" and G.phase_time < 1.5) then prepare_next() end
 	-- Show everything where the physics left it.
 	local names = G.phase ~= "race" or G.phase_time < 4.0
 	for _, r in G.riders do

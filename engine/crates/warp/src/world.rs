@@ -360,6 +360,8 @@ impl World {
     /// `dir` is the game folder (models load from inside it).
     pub fn new(dir: &Path, max_entities: usize) -> Self {
         let mut scene = Scene::default();
+        // A rider's or a car's shadow stays under it at any distance from the camera.
+        scene.graphics.shadows_follow_movers = true;
         let m = scene.add_material(material(&Look::default()));
         let cube = scene.add_mesh(&primitives::cube(m).mesh());
         let slots = Slots::reserve(&mut scene, max_entities);

@@ -216,25 +216,29 @@ fn extent_level(extent: f32) -> usize { (extent / NEAR_SHADOW_EXTENT).log2().rou
 struct CloseCasterChanges {
     previous: Vec<crate::scene::GpuInstance>,
     changed: Vec<[f32; 4]>,
+    overflow: bool,
 }
 impl CloseCasterChanges {
+    const CAP: usize = 4096;
     fn update(&mut self, first: usize, instances: &[crate::scene::GpuInstance]) -> bool {
         let before = self.changed.len();
         for (old,new) in self.previous[first..first+instances.len()].iter_mut().zip(instances) {
             if bytemuck::bytes_of(old)==bytemuck::bytes_of(new) { continue; }
             for source in [&*old,new] {
                 if source.cluster_count>0 && source.flags & crate::scene::NO_SHADOW==0 {
-                    self.changed.push(source.sphere);
+                    // With no frame drawn for a while (headless ticks) the list
+                    // only grows: past the cap every level counts as touched.
+                    if self.changed.len()<Self::CAP {self.changed.push(source.sphere);} else {self.overflow=true;}
                 }
             }
             *old=*new;
         }
-        self.changed.len() != before
+        self.changed.len() != before || self.overflow
     }
     // An orthographic sunlight map sees a sphere's full silhouette along the
     // sun axis. Check the old and new bounds, including a disappearing caster.
     fn touches(&self, projection: Mat4, extent: f32) -> bool {
-        self.changed.iter().any(|&[x,y,z,r]| {
+        self.overflow || self.changed.iter().any(|&[x,y,z,r]| {
             let p=projection*Vec4::new(x,y,z,1.0);
             p.x.abs().max(p.y.abs()) <= 1.0+r/extent
         })
@@ -1370,6 +1374,8 @@ pub struct Renderer {
     shadow_damage:std::sync::Mutex<Option<crate::shadow_damage::Damage>>,
     legacy_shadow_wind:bool,
     close_caster_changes: Option<std::sync::Mutex<CloseCasterChanges>>,
+    /// Graphics::shadows_follow_movers.
+    shadows_follow_movers: bool,
     /// KERN_SUN_CLIPMAP in a scene that supports it (sun_clipmap_requested).
     sun_clipmap:bool,
     /// Alpha cut and LOD the cached clipmap levels were drawn with.
@@ -3314,9 +3320,10 @@ impl Renderer {
             raster_depth, broadcast_raster, broadcast_view: std::sync::OnceLock::new(),
             raster_opaque,
             raster_sun_depth,
-            close_caster_changes: (shade_features.skin_hair && !crate::switches::SUN_CLOSE.off()
+            shadows_follow_movers: scene.graphics.shadows_follow_movers,
+            close_caster_changes: ((scene.graphics.shadows_follow_movers || shade_features.skin_hair && !crate::switches::SUN_CLOSE.off())
                 && !(sun_clipmap_requested() && shadow_damage.is_some() && static_sun.is_none()))
-                .then(||std::sync::Mutex::new(CloseCasterChanges {previous:scene.instances.clone(),changed:Vec::new()})),
+                .then(||std::sync::Mutex::new(CloseCasterChanges {previous:scene.instances.clone(),changed:Vec::new(),overflow:false})),
             raster_cached_sun,sun_clipmap:sun_clipmap_requested() && shadow_damage.is_some() && static_sun.is_none(),clipmap_policy:std::sync::Mutex::new(None),clipmap_log:Default::default(),clipmap_bases:std::sync::Mutex::new(Vec::new()),clipmap_extents:std::sync::Mutex::new(Vec::new()),shadow_damage:std::sync::Mutex::new(shadow_damage),legacy_shadow_wind,
             raster_far_sun_depth,
             raster_rsm,
@@ -5943,13 +5950,18 @@ impl Renderer {
         }).collect();
         // Refresh only views whose close map contains a changed caster. The
         // forest clipmap already tracks individual dirty tiles on the GPU.
-        let mut close_dirty=vec![false; views.len()];
+        // With Graphics::shadows_follow_movers that holds for every level.
+        let mut level_dirty=vec![[false; NEAR_LEVELS_MAX]; views.len()];
         if let Some(changes)=&self.close_caster_changes {
             let mut changes=changes.lock().unwrap();
             for (vi,vps) in near_vps.iter().enumerate() {
-                close_dirty[vi]=changes.touches(vps[1],CLOSE_LADDER[1]);
+                if clipmap_close {level_dirty[vi][1]=changes.touches(vps[1],CLOSE_LADDER[1]);}
+                if self.shadows_follow_movers {
+                    for k in 1..self.near_levels() {level_dirty[vi][k]=changes.touches(vps[k],clipmap_extent(k,clipmap_bases[vi],clipmap_close));}
+                }
             }
             changes.changed.clear();
+            changes.overflow=false;
         }
         let near_cached = clipmap_frame;
         // Clipmap levels that redraw their damaged tiles this frame.
@@ -6216,7 +6228,7 @@ impl Renderer {
                         view_light.near_levels_view_proj[k - 1] = near_vps[vi][k].to_cols_array_2d();
                         continue;
                     }
-                    if let Some(vp) = near.drawn[k].get().filter(|_| !near_cached && !(k==1 && close_dirty[vi]) && !near_level_due(k, render_sequence)) {
+                    if let Some(vp) = near.drawn[k].get().filter(|_| !near_cached && !level_dirty[vi][k] && !near_level_due(k, render_sequence)) {
                         view_light.near_levels_view_proj[k - 1] = vp.to_cols_array_2d();
                         continue;
                     }
@@ -8014,7 +8026,7 @@ mod layout_tests {
         car.sphere = [2.0, 0.0, 0.0, 0.5];
         let near = Mat4::from_scale(Vec3::splat(1.0 / 12.0));
         let far = near * Mat4::from_translation(Vec3::new(-100.0, 0.0, 0.0));
-        let mut changes = CloseCasterChanges { previous: vec![car, car], changed: vec![] };
+        let mut changes = CloseCasterChanges { previous: vec![car, car], changed: vec![], overflow: false };
         changes.update(0, &[car, car]);
         assert!(changes.changed.is_empty());
 

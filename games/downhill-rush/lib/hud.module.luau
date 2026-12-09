@@ -51,14 +51,16 @@ local function new()
 			end
 			return
 		end
-		if outline ~= false then
-			local o = max(2, size / 14)
-			local ink = rgba(INK, if type(color) == "table" then color.a else 1)
-			for _, off in { { -o, 0 }, { o, 0 }, { 0, -o }, { 0, o }, { -o * 0.7, -o * 0.7 }, { o * 0.7, -o * 0.7 }, { -o * 0.7, o * 0.7 }, { o * 0.7, o * 1.6 } } do
-				hud.text(text, x0 + off[1], y + off[2], { size = size, color = ink })
-			end
+		if outline == false then
+			hud.text(text, x0, y, { size = size, color = color })
+			return
 		end
-		hud.text(text, x0, y, { size = size, color = color })
+		-- A real stroke round the letters, and the same again in ink a little
+		-- lower: the sticker's drop shadow.
+		local o = max(2, size / 14)
+		local ink = rgba(INK, if type(color) == "table" then color.a else 1)
+		hud.text(text, x0, y + o * 0.9, { size = size, color = ink, outline = o, outline_color = ink })
+		hud.text(text, x0, y, { size = size, color = color, outline = o, outline_color = ink })
 	end
 
 	-- A rounded, ink-bordered card with a drop shadow. Returns nothing; the
@@ -235,7 +237,7 @@ local function new()
 	local function draw_loading(g: any, w: number, h: number, s: number)
 		local l = self.loading
 		hud.box(0, 0, w, h, vec(0.16, 0.2, 0.3))
-		hud.box(0, h * 0.62, w, h * 0.38, vec(0.13, 0.16, 0.25))
+		hud.box(0, h * 0.74, w, h * 0.26, vec(0.13, 0.16, 0.25))
 		label(l.kicker, w / 2, h * 0.26, 34 * s, PAPER, 0.5)
 		label(string.upper(l.title), w / 2, h * 0.33, 110 * s, SUN, 0.5)
 		if l.sub ~= "" then label(l.sub, w / 2, h * 0.5, 30 * s, vec(0.98, 0.55, 0.45), 0.5) end
