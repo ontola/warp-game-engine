@@ -188,7 +188,8 @@ pub fn fetch(game: &Path, into: Option<&Path>, say: &mut dyn FnMut(String)) -> R
         if into.is_some() {
             if let Some(have) = f.find(game) {
                 std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-                std::fs::copy(&have, &target).map_err(|e| format!("{}: {e}", target.display()))?;
+                std::fs::copy(&have, &target).map_err(|e| format!("{} -> {}: {e}", have.display(), target.display()))?;
+                say(format!("samples: copied {id} from {}", have.display()));
                 got += 1;
                 continue;
             }

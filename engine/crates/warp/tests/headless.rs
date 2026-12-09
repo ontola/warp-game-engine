@@ -140,7 +140,7 @@ fn serve_under_live_control() {
     assert!(r.contains("peak") && r.contains("centroid"), "{r}");
     // A screenshot (rendered on demand), the restart, a command.
     let shot = call("screenshot", json!({ "max_width": 480 }));
-    let png = shot["content"].as_array().unwrap().iter().find(|c| c["type"] == "image").expect("an image");
+    let png = shot["content"].as_array().unwrap().iter().find(|c| c["type"] == "image").unwrap_or_else(|| panic!("an image: {shot}"));
     assert_eq!(png["mimeType"], "image/png");
     assert!(png["data"].as_str().unwrap().len() > 2000);
     assert!(text(&call("restart", json!({}))).contains("restarted"));

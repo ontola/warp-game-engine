@@ -995,7 +995,7 @@ fn a_settled_corpse_accepts_a_second_seats_shot_and_only_fragments_once() {
         local c=state.combat
         assert(c.crates[state.cargo].respawnAt and c.cast.people.rook.gibbed)
         assert(not state.population.corpses[state.fallen] and not humans.joint(state.fallen,"hips"))
-        assert(#c.effects.live.shard>=7 and #c.effects.live.splat>0)
+        assert(#c.effects.live.shard>=7 and #c.effects.live.splat>0, `{#c.effects.live.shard} shards, {#c.effects.live.splat} splats`)
         for _,p in c.players do assert(p.hits==0 and p.defeats==0) end
         state.fragmentSerial=c.effects.serial
         for id,crate in c.crates do
