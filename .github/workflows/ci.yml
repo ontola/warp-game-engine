@@ -48,8 +48,17 @@ jobs:
   native:
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      # CC0 recordings the packages bundle; kept between runs so CI does not
+      # hit the sources' rate limits (429) on every push.
+      WARP_SAMPLES_CACHE: ${{ github.workspace }}/.samples-cache
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: .samples-cache
+          key: warp-samples-${{ hashFiles('games/*/samples.lock') }}
+          restore-keys: warp-samples-
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
