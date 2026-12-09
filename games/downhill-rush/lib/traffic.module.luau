@@ -32,7 +32,9 @@ local HIKER_RADIUS = 0.55
 local HIKER_WALK = 1.1
 local RIDER_SCALE = Bike.SCALE
 
-local CARS, BEARS, HIKERS, ANIMALS = 6, 2, 8, 12
+local CARS, BEARS, HIKERS, ANIMALS, BOULDERS = 6, 2, 8, 20, 7
+local BOULDER_ROOM = 160
+local BOULDER_RADIUS = 1.05
 local CAR_ROOM, BEAR_ROOM, HIKER_ROOM, ANIMAL_ROOM = 560, 380, 260, 340
 local HIDDEN = vec(0, -1500, 0)
 
@@ -50,7 +52,7 @@ local function to_euler(x: vector, y: vector, z: vector): vector
 end
 
 local function new()
-	local self: any = { cars = {}, bears = {}, hikers = {}, animals = {}, on = nil }
+	local self: any = { cars = {}, bears = {}, hikers = {}, animals = {}, boulders = {}, on = nil }
 	local course: any = nil
 	local rng = Rng.new(1)
 	local lp = LowPoly.new(600)
@@ -70,6 +72,7 @@ local function new()
 	local bear_pool = pool(BEARS, BEAR_ROOM, 2.6, 1)
 	local hiker_pool = pool(HIKERS, HIKER_ROOM, 2.4, RIDER_SCALE * 0.9)
 	local animal_pool = pool(ANIMALS, ANIMAL_ROOM, 2.4, 1)
+	local boulder_pool = pool(BOULDERS, BOULDER_ROOM, 2.4, 1)
 
 	local function commit(slot: any, what: string)
 		if lp.dropped > 0 or lp.count() > slot.room * 3 then error(`traffic: {what} has {lp.count() / 3} triangles, room for {slot.room}`) end
@@ -193,10 +196,16 @@ local function new()
 		commit(slot, kind)
 	end
 
+	local function boulder_mesh(slot: any, col: vector)
+		lp.blob(vec(0, 0, 0), vec(BOULDER_RADIUS, BOULDER_RADIUS * 0.92, BOULDER_RADIUS), col, rng, 3, 7, 0.22)
+		commit(slot, "boulder")
+	end
+
 	for k, slot in car_pool do car_mesh(slot, k) end
 	for k, slot in hiker_pool do hiker_mesh(slot, k) end
 	local bears_snow: boolean? = nil
 	local animal_kind = ""
+	local boulder_look = ""
 
 	-- ── A new mountain ──────────────────────────────────────────────────────
 
@@ -267,11 +276,28 @@ local function new()
 		end
 	end
 
+	-- A herd that sets off across the way when the riders come near: a
+	-- moving fence with gaps in it.
+	local function place_herds(kind: string)
+		for _, sec in course.sections do
+			if sec.kind == "herd" then
+				local dir = -sec.from
+				for i = 0, 6 do
+					local s = sec.s + sec.len * 0.5 + ((i * 3) % 5 - 2) * 1.5 + rng.range(-0.5, 0.5)
+					local d = sec.from * (Course.CORRIDOR * 0.55 + i * 2.6 + rng.range(-0.4, 0.4))
+					table.insert(self.animals, { s = s, d = d, kind = kind, yaw = 0.0, phase = rng.float() * 6.283,
+						run = nil, slot = nil, radius = if kind == "hare" then 0.35 else 0.6,
+						herd = { dir = dir, speed = if kind == "hare" then 3.4 else rng.range(2.0, 2.6), sec = sec, going = false, done = false } })
+				end
+			end
+		end
+	end
+
 	function self.set_course(c: any)
 		course = c
 		rng = Rng.new(c.seed * 13 + 7)
 		time = 0.0
-		for _, list in { car_pool, bear_pool, hiker_pool, animal_pool } do
+		for _, list in { car_pool, bear_pool, hiker_pool, animal_pool, boulder_pool } do
 			for _, slot in list do
 				show(slot, false)
 				slot.user = nil
@@ -281,6 +307,12 @@ local function new()
 		table.clear(self.bears)
 		table.clear(self.hikers)
 		table.clear(self.animals)
+		table.clear(self.boulders)
+		local stone = if c.biome == "desert" then hex("c98f6c") elseif c.biome == "snow" then hex("8a8f9c") else hex("8d8a86")
+		if boulder_look ~= c.biome then
+			boulder_look = c.biome
+			for k, slot in boulder_pool do boulder_mesh(slot, stone * (0.66 + (k % 3) * 0.05)) end
+		end
 		table.clear(next_car)
 		for i = 1, #c.roads do next_car[i] = rng.range(0.0, 2.5) end
 		local snow = c.biome == "snow"
@@ -297,6 +329,13 @@ local function new()
 		place_bears()
 		place_hikers()
 		place_animals(kind)
+		place_herds(kind)
+		for _, sec in c.sections do
+			if sec.kind == "rockfall" then
+				sec.wait = 0.0
+				sec.burst = 0
+			end
+		end
 	end
 
 	-- ── Cars ────────────────────────────────────────────────────────────────
@@ -378,7 +417,23 @@ local function new()
 			end
 			if not near then continue end
 			local kind = a.kind
-			if not a.run and best < (if kind == "sheep" then 7.0 else 10.0) then
+			local herd = a.herd
+			if herd and not herd.done then
+				-- Off they go, one behind the other, and nothing hurries them.
+				if not herd.going and lead > herd.sec.s - 50.0 then
+					herd.going = true
+					emit("spook", a.s, a.d, kind)
+				end
+				if herd.going and not a.run then
+					a.d += herd.dir * herd.speed * dt
+					a.yaw = facing(a.s, a.d, 0.0, herd.dir)
+					a.walk = true
+					if a.d * herd.dir > Course.CORRIDOR + 6.0 then
+						herd.done = true
+						a.walk = false
+					end
+				end
+			elseif not a.run and best < (if kind == "sheep" then 7.0 else 10.0) then
 				-- Bolt sideways, to whichever side it picks in its panic.
 				local side = if rng.float() < 0.5 then 1.0 else -1.0
 				local rs = rng.range(-0.2, 0.5)
@@ -411,6 +466,67 @@ local function new()
 				local as, ad = a.s - near.s, a.d - near.d
 				local len = max(sqrt(as * as + ad * ad), 0.001)
 				a.run = { s = as / len, d = ad / len, speed = 9.0, left = 2.5 }
+			end
+		end
+	end
+
+	-- ── Falling rock ────────────────────────────────────────────────────────
+	-- On a `rockfall` section boulders come bounding down off one valley side
+	-- and across the way. Either one every couple of seconds, or a slide: a
+	-- pause, then a whole clutch at once.
+
+	local function step_boulders(bikes: { any }, lead: number, dt: number)
+		for _, sec in course.sections do
+			if sec.kind == "rockfall" and lead > sec.s - 40.0 and lead < sec.s + sec.len then
+				sec.wait -= dt
+				if sec.wait <= 0.0 then
+					local slot = nil
+					for _, sl in boulder_pool do
+						if not sl.user then
+							slot = sl
+							break
+						end
+					end
+					if sec.slide then
+						sec.burst += 1
+						sec.wait = if sec.burst % 5 == 0 then rng.range(3.5, 5.0) else rng.range(0.25, 0.5)
+					else
+						sec.wait = rng.range(1.3, 2.4)
+					end
+					if slot then
+						local from = if rng.float() < 0.8 then sec.from else -sec.from
+						local s = clamp(lead + rng.range(16.0, 42.0), sec.s + 2.0, sec.s + sec.len - 8.0)
+						local bo = { s = s, d = from * (Course.CORRIDOR + 5.0), vs = rng.range(2.5, 6.0), vd = -from * rng.range(5.5, 8.5),
+							slot = slot, roll = 0.0, phase = rng.float() * 6.283, hop = rng.range(0.35, 0.8), pos = vec(0, 0, 0) }
+						slot.user = bo
+						table.insert(self.boulders, bo)
+						emit("boulder", bo.s, bo.d)
+					end
+				end
+			end
+		end
+		for i = #self.boulders, 1, -1 do
+			local bo = self.boulders[i]
+			bo.s += bo.vs * dt
+			bo.d += bo.vd * dt
+			local speed = sqrt(bo.vs * bo.vs + bo.vd * bo.vd)
+			bo.roll += speed / BOULDER_RADIUS * dt
+			bo.phase += dt * 5.5
+			if abs(bo.d) > Course.CORRIDOR + 7.0 and bo.d * bo.vd > 0.0 or bo.s > course.total - 5.0 then
+				show(bo.slot, false)
+				bo.slot.user = nil
+				table.remove(self.boulders, i)
+				continue
+			end
+			local ground = course.height(bo.s, bo.d)
+			local lift = abs(sin(bo.phase)) * bo.hop
+			for _, b in bikes do
+				if b.crashed or b.invulnerable > 0.0 then continue end
+				local ds, dd = b.s - bo.s, b.d - bo.d
+				if ds * ds + dd * dd < (BOULDER_RADIUS + Bike.RADIUS) ^ 2 and b.y < ground + lift + BOULDER_RADIUS * 2.0 + 0.3 then
+					Bike.struck(b, vec(bo.vs * 0.9, 3.0, bo.vd * 0.9), "boulder")
+					emit("boulder_hit", b.s, b.d)
+				end
 			end
 		end
 	end
@@ -538,6 +654,7 @@ local function new()
 		time += dt
 		step_cars(bikes, lead, dt)
 		step_animals(bikes, lead, dt)
+		step_boulders(bikes, lead, dt)
 		step_bears(bikes, dt)
 		step_hikers(bikes, lead, dt)
 	end
@@ -589,6 +706,14 @@ local function new()
 				show(slot, false)
 			end
 		end
+		for _, bo in self.boulders do
+			-- Rolls about the axis across its way, and bounds.
+			local x, y, z = course.world(bo.s, bo.d)
+			local ax, ay, az = course.world(bo.s + bo.vs * 0.1, bo.d + bo.vd * 0.1)
+			bo.pos = vec(x, y + BOULDER_RADIUS * 0.9 + abs(sin(bo.phase)) * bo.hop, z)
+			world.set(bo.slot.id, { pos = bo.pos, rot = vec(bo.roll, atan2(ax - x, az - z), 0) })
+			show(bo.slot, true)
+		end
 		for _, a in self.animals do
 			local near = a.s > focus_s - 60.0 and a.s < focus_s + 100.0
 			if near and not a.slot then
@@ -607,7 +732,7 @@ local function new()
 			if a.slot then
 				local phase = a.phase + time
 				-- Hares hop on the spot; anything running bounds along.
-				local hop = if a.run then abs(sin(time * 14.0)) * 0.18 elseif a.kind == "hare" then max(0.0, sin(phase * 1.5)) ^ 6 * 0.22 else 0.0
+				local hop = if a.run then abs(sin(time * 14.0)) * 0.18 elseif a.walk then abs(sin(time * 7.0 + a.phase)) * 0.07 elseif a.kind == "hare" then max(0.0, sin(phase * 1.5)) ^ 6 * 0.22 else 0.0
 				world.set(a.slot.id, { pos = W(a.s, a.d) + vec(0, hop, 0), rot = vec(if a.run then 0.0 else sin(phase * 0.9) * 0.05, a.yaw, 0) })
 				show(a.slot, true)
 			end

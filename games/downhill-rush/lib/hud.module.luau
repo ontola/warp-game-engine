@@ -288,6 +288,20 @@ local function new()
 			return
 		end
 		if not g.course then return end
+		-- Rain: slanted streaks falling across the picture, under everything.
+		if self.rain then
+			local now = game.time()
+			for i = 1, 70 do
+				local fall = 0.9 + (i % 7) * 0.09
+				local u = (i * 0.618034 + now * 0.16 * fall) % 1.0
+				local v = (i * 0.754877 + now * 1.5 * fall) % 1.0
+				local x, y = (u * 1.2 - 0.1) * w, (v * 1.2 - 0.1) * h
+				local len = (26 + (i % 5) * 9) * s
+				hud.tilt(x, y, 12)
+				hud.box(x - 1 * s, y - len * 0.5, 2 * s, len, "#e6f1f755", 1 * s)
+			end
+			hud.tilt()
+		end
 		-- Name tags over the riders.
 		for _, r in g.riders do
 			if r.tag and not r.out and r.respawn_left <= 0 then

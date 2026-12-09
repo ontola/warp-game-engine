@@ -143,7 +143,7 @@
     {
       "path": "src/hud.gd",
       "sha256": "5d695b0664429a72730b7d6be31864121f0e65fda02f84822447f2ae71c8c539",
-      "status": "retained Open Sans SemiBold, source-scaled per-view layout, profile faces, segmented energy arc, minimap, X/Y glyphs, queued items, winner and results; exact flight reference and unguided bomb impact projection and some transient notices pending"
+      "status": "Titillium Web SemiBold, source-scaled per-view layout, profile faces, segmented energy arc, minimap, X/Y glyphs, queued items, winner and results; exact flight reference and unguided bomb impact projection and some transient notices pending"
     },
     {
       "path": "src/impact_vfx.gd",
