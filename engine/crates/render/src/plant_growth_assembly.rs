@@ -273,8 +273,9 @@ pub struct Look {
     /// roll. 1: they leave left and right along the whole shoot and hang a
     /// little, and the brush lies level: a flat spruce frond.
     pub flat: f32,
-    /// Radius from which a limb wears the trunk's furrowed bark, metres. A
-    /// spruce limb keeps its smooth scaly bark however thick it grows.
+    /// Radius from which a limb wears the trunk's wide furrowed plates,
+    /// metres; thinner limbs wear fine plates. A spruce limb keeps the fine
+    /// ones however thick it grows.
     pub limb_bark: f32,
 }
 
@@ -639,7 +640,9 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
     // One bark for every stem from 3 cm up (bands where a trunk crossed a
     // size class showed as seams), smooth young twigs below (materials 0 and
     // 2; 1 is the needles).
-    let wood = |radius: f32, order: u32| if radius >= if order == 0 { 0.03 } else { look.limb_bark.max(0.03) } { 0 } else { 2 };
+    // Thinner wood from 12 mm wears the same bark with plates a third the
+    // size (material 3).
+    let wood = |radius: f32, order: u32| if radius >= if order == 0 { 0.03 } else { look.limb_bark.max(0.03) } { 0 } else if radius >= 0.012 { 3 } else { 2 };
 
     let room = limits.max_instances.saturating_sub(stems.len() + collars);
     let keep = (room as f32 / plant.tufts.len().max(1) as f32).min(1.0);
@@ -747,7 +750,7 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
     let needles = Material { tint: look.needles, layer: -1, roughness: 0.8, flags: THIN_FOLIAGE | TWO_SIDED, scale: 1.0, metal: 0.0 };
     let geometry = parts.stems.iter().chain(std::iter::once(&parts.collar)).chain(&parts.tufts).cloned().collect();
     let parameters = Parameters { seed, archetype: Archetype::ConiferTwig, growth: 1.0, season: 0.5, density: placed.max(1) as u32 };
-    let assembly = Assembly::from_parts(parameters, geometry, branches, instances, vec![bark(0.10), needles, bark(0.0)], limits)?;
+    let assembly = Assembly::from_parts(parameters, geometry, branches, instances, vec![bark(0.10), needles, bark(0.0), bark(0.035)], limits)?;
     Ok((assembly, counts))
 }
 

@@ -2759,16 +2759,23 @@ fn bark_surface(p: vec3<f32>, n: vec3<f32>, plate: f32) -> Bark {
 // visibility paths interpolate them on the actual deformed triangle.
 fn posed_bark(local: vec3<f32>, authored: vec3<f32>, inst: Instance, gust: vec3<f32>,
               facing: vec3<f32>, plate: f32) -> Bark {
-    // The geometric mean scale converts model units to metres. Root shear,
-    // rotations and translations leave it invariant even on articulated parts.
+    // Each model axis has its own length in metres (the columns of the
+    // instance matrix): a limb is a unit cylinder stretched a hundred times
+    // longer than wide, and one mean scale drew its bark as long stripes.
+    // Rotations and translations leave the lengths unchanged, also on
+    // articulated parts.
     let c0 = cross(inst.r1.xyz, inst.r2.xyz);
     let c1 = cross(inst.r2.xyz, inst.r0.xyz);
     let c2 = cross(inst.r0.xyz, inst.r1.xyz);
-    let det = dot(inst.r0.xyz, c0);
-    let metres = pow(abs(det), 1.0 / 3.0);
-    var bark = bark_surface(local * metres, safe_normalize(authored), plate);
-    // Relief is a normal in that same rest frame. The cofactor rows give the
-    // full inverse transpose (up to magnitude), including CPU branch shear.
+    let metres = max(vec3<f32>(
+        length(vec3<f32>(inst.r0.x, inst.r1.x, inst.r2.x)),
+        length(vec3<f32>(inst.r0.y, inst.r1.y, inst.r2.y)),
+        length(vec3<f32>(inst.r0.z, inst.r1.z, inst.r2.z))), vec3<f32>(1e-6));
+    var bark = bark_surface(local * metres, safe_normalize(authored / metres), plate);
+    // Relief is a normal in that metre frame; times the axis lengths it is
+    // one in the rest frame. The cofactor rows give the full inverse
+    // transpose (up to magnitude), including CPU branch shear.
+    bark.normal = bark.normal * metres;
     let relief = vec3<f32>(dot(c0, bark.normal), dot(c1, bark.normal), dot(c2, bark.normal));
     let outward = vec3<f32>(dot(c0, authored), dot(c1, authored), dot(c2, authored));
     let world = safe_normalize(triangle_wind_normal(gust, relief));

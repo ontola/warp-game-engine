@@ -65,9 +65,7 @@ poles, and a ledge wherever two trunk pieces met.
 Rejected: a collar six radii long with limbs at 8 cm read as a sleeve
 pulled over a pole.
 
-Open: the bark texture runs 0 to 1 along every trunk piece whatever its
-length, so short pieces show as bands. Limbs are straight between the
-kinks where runs meet.
+Open: limbs are straight between the kinks where runs meet.
 ## The other species
 
 Only the spruce and the Jeffrey pine are grown trees (`plant_growth`).
@@ -105,6 +103,25 @@ uses ages up to 55.
 Open: a grown birch and broadleaf need leaves and forking crowns, which
 the growth rules do not have. Collars cost more pieces than the stems of an
 old tree; one collar piece instead of two would halve that.
+## Bark on limbs
+
+Joep: the material on the branches looks too plain or very thinly
+stretched. Both were one cause. `posed_bark` (shade.wgsl) turned model
+units into metres with the geometric mean of the instance scale. A stem
+is a unit cylinder scaled to (radius, length, radius): for a 3 m limb of
+3 cm radius the mean is 0.14, so the bark ran 20 times too long along the
+limb and 5 times too coarse around it, as dark stripes. `limb_bark` had
+switched spruce limbs to plain wood to avoid the stripes.
+
+- `posed_bark` scales each model axis by its own length (the columns of
+  the instance matrix) and carries the relief normal through the same
+  scale. Uniformly scaled parts are unchanged.
+- Wood from 12 mm radius that does not take the trunk's 10 cm plates
+  takes the same bark with 3.5 cm plates (a fourth material). Thinner
+  twigs stay plain.
+
+Open: the bark pattern still starts again at each piece of a trunk or
+limb, which shows as a seam where two pieces meet.
 ## Wind
 
 Joep asked whether trunk and branches bend at several points and small
