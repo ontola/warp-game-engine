@@ -23,6 +23,17 @@ file by file on archive.org), the machine does the legwork and Joep decides.
   python3 games/spellstorm/tools/sound_picker.py pool [--only bolt,impact] [--per 8]
   python3 games/spellstorm/tools/sound_picker.py apply
 
+Other games use it with `--game games/NAME` (Downhill Rush does): the game
+needs a sounds/brief.json like Spellstorm's, with the words to search for
+under each cue's "q", "loop": true on its beds, and optionally its own
+"never" (a regular expression of file names to leave out; the default
+keeps people, cars and city life out, which suits a wizard game only).
+For a Luau game (one with a main.luau) `apply` writes the cuts to
+assets/audio/*.ogg and the game's samples.lock, so `sound.play("cue")`
+plays them (engine/docs/audio.md, "Recorded samples").
+
+  python3 games/spellstorm/tools/sound_picker.py --game games/downhill-rush pool
+
 License: Sonniss allows the sounds in games and other productions, with no
 attribution; it does not allow passing the library itself around. So the
 picked cuts ship inside the game; keep large numbers of raw files out of
@@ -53,6 +64,21 @@ PICKS = sj.PICKS
 ASSETS = sj.ASSETS
 DIR = ROOT / "target" / "sonniss"
 OUT = ROOT / "target" / "sound-picker"
+
+
+def use_game(path):
+    """Work on another game's brief, picks and assets."""
+    global GAME, BRIEF, PICKS, ASSETS, OUT
+    GAME = (ROOT / path).resolve() if not pathlib.Path(path).is_absolute() else pathlib.Path(path)
+    BRIEF = GAME / "sounds" / "brief.json"
+    PICKS = GAME / "sounds" / "picks.json"
+    luau = (GAME / "main.luau").exists()
+    ASSETS = GAME / "assets" / "audio" if luau else GAME / "app" / "assets" / "sounds"
+    OUT = ROOT / "target" / f"sound-picker-{GAME.name}"
+
+
+def is_loop(key, spec=None):
+    return key.startswith("ambience.") or bool((spec or {}).get("loop"))
 INDEX = DIR / "index.json"
 ITEMS = [f"sonniss-gdc-{y}-game-audio-bundle-normalized" for y in (2015, 2016, 2017, 2018, 2019, 2020, 2023, 2024, 2026)] + [
     "game-audio-monthly", "game-audio-gdcpart-6", "game-audio-gdcpart-3"]
@@ -343,7 +369,7 @@ def shortlist(key, spec, rows):
         _JUDGE = sj.Judge(TEXT_MODEL)
     brief = json.loads(BRIEF.read_text())
     listing = "\n".join(f"{i}: {r['name']}" for i, r in enumerate(rows))
-    ask = (f"A game sound designer needs a sound for this cue in a dark-fantasy wizard game: '{key}': {spec['what']} "
+    ask = (f"A game sound designer needs a sound for this cue in a game: '{key}': {spec['what']} "
            f"({spec['role']}; {spec['len'][0]}-{spec['len'][1]} s). Game style: {brief['style']}\n"
            "Below are file names from professional sound libraries (pack/file). Using the names only, pick the files "
            "that could plausibly BE this sound or be its core layer (a real recording of the right thing, or a designed "
@@ -362,14 +388,16 @@ def shortlist(key, spec, rows):
 
 
 def pool_one(lib, key, spec, per):
-    loop = key.startswith("ambience.")
+    loop = is_loop(key, spec)
+    spellstorm = GAME.name == "spellstorm"
+    never = re.compile(_BRIEF["never"], re.I) if _BRIEF.get("never") else NEVER
     rows, seen = [], set()
-    for q in QUERIES.get(key, []) + spec.get("q", []):
+    for q in (QUERIES.get(key, []) if spellstorm else []) + spec.get("q", []):
         for r in lib.search(q, 20):
             nm = r["name"].replace("_", " ")
             title = nm.rsplit("/", 1)[-1].lower()
-            if (NEVER.search(nm) and not (key in MONSTER and not re.search(r"male|female|man|woman|child|walla|funky|cartoon", nm, re.I)))\
-                    or (not loop and AMBIENT.search(nm)) or (key in EXCLUDE and EXCLUDE[key].search(nm)) or title in seen:
+            if (never.search(nm) and not (spellstorm and key in MONSTER and not re.search(r"male|female|man|woman|child|walla|funky|cartoon", nm, re.I)))\
+                    or (not loop and AMBIENT.search(nm)) or (spellstorm and key in EXCLUDE and EXCLUDE[key].search(nm)) or title in seen:
                 continue
             if r["name"] not in seen and (loop or r["size"] < 400_000_000):
                 seen.add(title)
@@ -433,8 +461,13 @@ def pool_one(lib, key, spec, per):
     return key, opts
 
 
+_BRIEF = {}
+
+
 def pool(keys, per):
+    global _BRIEF
     lib, brief = Library(), json.loads(BRIEF.read_text())
+    _BRIEF = brief
     OUT.mkdir(parents=True, exist_ok=True)
     p = OUT / "pool.json"
     state = json.loads(p.read_text()) if p.exists() else {}
@@ -443,7 +476,7 @@ def pool(keys, per):
     def one(k):
         key, opts = pool_one(lib, k, brief["sounds"][k], per)
         with lock:
-            state[key] = {"what": brief["sounds"][k]["what"], "rapid": bool(brief["sounds"][k].get("rapid")), "options": opts}
+            state[key] = {"what": brief["sounds"][k]["what"], "rapid": bool(brief["sounds"][k].get("rapid")), "loop": is_loop(k, brief["sounds"][k]), "options": opts}
             p.write_text(json.dumps(state, indent=1))
 
     with ThreadPoolExecutor(3) as ex:  # archive.org resets busier clients
@@ -465,7 +498,7 @@ def apply():
     for key in sorted(picks):
         ids = picks[key] if isinstance(picks[key], list) else [picks[key]]
         opts = {o["id"]: o for o in state.get(key, {}).get("options", [])}
-        loop = key.startswith("ambience.")
+        loop = is_loop(key, state.get(key))
         for n, tid in enumerate(i for i in ids if i in opts):
             o = opts[tid]
             row = {"item": o["item"], "flac": o.get("flac"), "mp3": o["mp3"]}
@@ -482,17 +515,47 @@ def apply():
             sj.ffmpeg("-i", str(wav), "-c:a", "libvorbis", "-q:a", "6", str(ASSETS / name))
             manifest.setdefault(key, []).append({"file": name, "gain_db": sj.norm_gain(wav), "looping": loop, "source": f"sonniss:{o['name']}"})
             credits.append(f"- `{name}`: \"{o['title']}\" from {o['pack']} (Sonniss GDC Game Audio Bundle)")
+    if (GAME / "main.luau").exists():
+        write_lock(manifest, credits)
+        return
     (ASSETS / "sounds.json").write_text(json.dumps({"sounds": manifest}, indent=1) + "\n")
     (ASSETS / "CREDITS.md").write_text("# Spellstorm recorded sounds\n\nFrom the Sonniss GDC Game Audio Bundles (royalty-free, no attribution required; listed for provenance and thanks), chosen by ear on the picking page (tools/sound_picker.py).\n\n" + "\n".join(credits) + "\n")
     print(f"apply: {sum(len(v) for v in manifest.values())} files for {len(manifest)} sounds")
 
 
+def write_lock(manifest, credits):
+    """A Luau game's samples.lock: every cut as a file in assets/audio with
+    its hash, and one sample per cut ("crash.1", "crash.2": variants of
+    `crash`), levelled to one loudness."""
+    import hashlib
+    out = ["# Recorded sounds, generated by games/spellstorm/tools/sound_picker.py from",
+           "# sounds/picks.json (chosen by ear). Sonniss GDC Game Audio Bundles: royalty-free",
+           "# in games, no attribution required; the titles are for provenance.", ""]
+    for key in sorted(manifest):
+        for n, m in enumerate(manifest[key]):
+            ident = re.sub(r"[^a-z0-9]+", "_", f"{key}_{n + 1}".lower())
+            sha = hashlib.sha256((ASSETS / m["file"]).read_bytes()).hexdigest()
+            title = m["source"].split(":", 1)[1].rsplit("/", 1)[-1].rsplit(".", 1)[0].replace('"', "'")
+            out += [f"[file.{ident}]", f'path = "assets/audio/{m["file"]}"', f'sha256 = "{sha}"', f'title = "{title}"',
+                    'author = "Sonniss GDC Game Audio Bundle"', 'license = "Sonniss-GDC"', "",
+                    "[[sample]]", f'name = "{key}.{n + 1}"', f'file = "{ident}"', f'db = {m["gain_db"]}']
+            if m["looping"]:
+                out.append("loop = true")
+            out.append("")
+    (GAME / "samples.lock").write_text("\n".join(out))
+    (ASSETS / "CREDITS.md").write_text(f"# {GAME.name} recorded sounds\n\nFrom the Sonniss GDC Game Audio Bundles (royalty-free, no attribution required; listed for provenance and thanks), chosen by ear on the picking page (games/spellstorm/tools/sound_picker.py).\n\n" + "\n".join(credits) + "\n")
+    print(f"apply: {sum(len(v) for v in manifest.values())} files for {len(manifest)} sounds in {GAME / 'samples.lock'}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=["index", "pool", "apply"])
+    ap.add_argument("--game", help="another game's folder (default: Spellstorm)")
     ap.add_argument("--only")
     ap.add_argument("--per", type=int, default=8)
     a = ap.parse_args()
+    if a.game:
+        use_game(a.game)
     brief = json.loads(BRIEF.read_text())
     keys = a.only.split(",") if a.only else list(brief["sounds"])
     if a.command == "index":

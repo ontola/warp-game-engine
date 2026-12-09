@@ -22,37 +22,43 @@ local vec = vector.create
 -- same cue plays again; flat: not placed in the world.
 local MIX: { [string]: { db: number, jitter: number?, cooldown: number?, flat: boolean? } } = {
 	-- Bikes and riders.
-	hop = { db = -9, jitter = 0.08, cooldown = 0.08 },
-	land = { db = -8, jitter = 0.1, cooldown = 0.06 },
-	crash = { db = -4, jitter = 0.08, cooldown = 0.1 },
-	thud = { db = -10, jitter = 0.15, cooldown = 0.07 },
-	ouch = { db = -7, jitter = 0.18, cooldown = 0.25 },
-	knock = { db = -9, jitter = 0.12, cooldown = 0.12 },
-	scrape = { db = -11, jitter = 0.15, cooldown = 0.2 },
-	splash = { db = -8, jitter = 0.1, cooldown = 0.3 },
-	respawn = { db = -14, jitter = 0.03, cooldown = 0.1 },
+	hop = { db = -8, jitter = 0.08, cooldown = 0.08 },
+	land = { db = -5, jitter = 0.1, cooldown = 0.06 },
+	crash = { db = -1, jitter = 0.08, cooldown = 0.1 },
+	thud = { db = -8, jitter = 0.15, cooldown = 0.07 },
+	ouch = { db = -4, jitter = 0.18, cooldown = 0.25 },
+	knock = { db = -6, jitter = 0.12, cooldown = 0.12 },
+	scrape = { db = -9, jitter = 0.15, cooldown = 0.2 },
+	splash = { db = -5, jitter = 0.1, cooldown = 0.3 },
+	respawn = { db = -9, jitter = 0.03, cooldown = 0.1 },
 	-- The mountain.
-	horn = { db = -10, jitter = 0.04, cooldown = 0.8 },
-	car_hit = { db = -3, jitter = 0.06, cooldown = 0.2 },
-	bear = { db = -6, jitter = 0.08, cooldown = 1.5 },
-	bear_hit = { db = -3, jitter = 0.06, cooldown = 0.5 },
-	sheep = { db = -13, jitter = 0.15, cooldown = 0.5 },
-	deer = { db = -12, jitter = 0.12, cooldown = 0.5 },
-	hare = { db = -14, jitter = 0.12, cooldown = 0.5 },
-	hiker = { db = -11, jitter = 0.2, cooldown = 0.6 },
-	hiker_hit = { db = -6, jitter = 0.15, cooldown = 0.3 },
-	gate = { db = -6, flat = true },
-	cowbell = { db = -10, jitter = 0.03, cooldown = 1.0, flat = true },
+	horn = { db = -6, jitter = 0.04, cooldown = 0.8 },
+	car_hit = { db = 0, jitter = 0.06, cooldown = 0.2 },
+	bear = { db = -3, jitter = 0.08, cooldown = 1.5 },
+	bear_hit = { db = 0, jitter = 0.06, cooldown = 0.5 },
+	sheep = { db = -10, jitter = 0.15, cooldown = 0.5 },
+	deer = { db = -10, jitter = 0.12, cooldown = 0.5 },
+	hare = { db = -10, jitter = 0.12, cooldown = 0.5 },
+	hiker = { db = -8, jitter = 0.2, cooldown = 0.6 },
+	hiker_hit = { db = -3, jitter = 0.15, cooldown = 0.3 },
+	gate = { db = -4, flat = true },
+	cowbell = { db = -6, jitter = 0.03, cooldown = 1.0, flat = true },
 	-- The screen.
-	count = { db = -12, flat = true },
-	go = { db = -10, flat = true },
-	life = { db = -11, flat = true, cooldown = 0.15 },
-	out = { db = -9, flat = true, cooldown = 0.3 },
-	poof = { db = -12, flat = true, cooldown = 0.1 },
-	join = { db = -12, flat = true },
-	win = { db = -8, flat = true },
-	match = { db = -7, flat = true },
+	count = { db = -6, flat = true },
+	go = { db = -4, flat = true },
+	life = { db = -6, flat = true, cooldown = 0.15 },
+	out = { db = -4, flat = true, cooldown = 0.3 },
+	poof = { db = -8, flat = true, cooldown = 0.1 },
+	join = { db = -7, flat = true },
+	win = { db = -2, flat = true },
+	match = { db = -1, flat = true },
 }
+
+-- The synth patches are not all equally loud; recordings are (the picker
+-- levels each to one loudness). These trims bring every patch to that same
+-- loudness (its loudest 0.4 s at -12 dB, from `warp audio render --json`),
+-- so a MIX line means the same whichever plays.
+local PATCH_TRIM: { [string]: number } = { hop = -0.3, land = -7.3, crash = -7.6, thud = -7.2, ouch = 0.9, knock = -3.1, scrape = -1.5, splash = 4.9, respawn = 1.3, horn = 0.3, car_hit = -6.4, bear = -2.7, bear_hit = -6.7, sheep = 0.0, deer = 8.8, hare = 4.8, hiker = -1.5, hiker_hit = -7.4, gate = -5.3, cowbell = 5.4, count = 2.0, go = 3.3, life = 0.9, out = 3.0, poof = 11.8, join = 0.3, win = 9.2, match = 9.1 }
 
 -- The bed per landscape: wind, whistle, birds, cicadas.
 local BEDS: { [string]: { number } } = {
@@ -62,7 +68,10 @@ local BEDS: { [string]: { number } } = {
 	desert = { 0.45, 0.1, 0.05, 1 },
 	snow = { 0.9, 0.7, 0, 0 },
 }
-local BED_DB, ROLL_DB, CAR_DB = -15, -9, -12
+-- Beds, for a source at -20 dB RMS; the synth beds are trimmed to that.
+local MASTER_DB = -3 -- Everything, cues and beds.
+local BED_DB, ROLL_DB, CAR_DB = -10 + MASTER_DB, -8 + MASTER_DB, -4 + MASTER_DB
+local BED_TRIM, ROLL_TRIM, CAR_TRIM = 18.4, 21.0, -9.5
 
 local function gain_of(db: number): number
 	return 10 ^ (db / 20)
@@ -80,6 +89,9 @@ local function new()
 	local car: number? = nil
 	local car_gain = 0.0
 	local biome = "alpine"
+	local function bed_trim(name: string, trim: number): number
+		return if sound.recorded(name) then 1 else gain_of(trim)
+	end
 
 	-- Where a sound at `pos` in the world is heard from.
 	local function place(pos: vector): vector
@@ -101,13 +113,14 @@ local function new()
 		if params and not sound.recorded(name) then
 			for k, v in params do opts[k] = v end
 		end
-		local db = m.db
+		local db = m.db + MASTER_DB
+		if not sound.recorded(name) then db += PATCH_TRIM[name] or 0 end
 		if level then db += 20 * math.log10(clamp(level, 0.05, 2.0)) end
 		opts.db = db
 		if m.jitter then opts.pitch = 1 + random.range(-m.jitter, m.jitter) end
 		if pos and not m.flat then opts.at = place(pos) end
 		sound.play(name, opts)
-		duck = max(duck, clamp((db + 14) / 10, 0, 1))
+		duck = max(duck, clamp((m.db + 10) / 10, 0, 1))
 		return true
 	end
 
@@ -129,7 +142,7 @@ local function new()
 		listener = cam + vector.normalize(to) * 2.0
 		-- The bed, ducked under whatever just happened.
 		duck = max(0.0, duck - dt * 0.8)
-		local want = gain_of(BED_DB - duck * 7)
+		local want = gain_of(BED_DB - duck * 7) * bed_trim("ambience." .. biome, BED_TRIM)
 		bed_gain += (want - bed_gain) * min(1, dt * 3)
 		if not bed then
 			if sound.recorded("ambience." .. biome) then
@@ -151,7 +164,7 @@ local function new()
 		rs.soft += (tyres.soft - rs.soft) * k
 		rs.wet += (tyres.wet - rs.wet) * k
 		rs.coast += (tyres.coast - rs.coast) * k
-		rs.gain += ((if riding then gain_of(ROLL_DB) * min(1, 0.5 + tyres.count * 0.25) else 0) - rs.gain) * k
+		rs.gain += ((if riding then gain_of(ROLL_DB) * bed_trim("roll", ROLL_TRIM) * min(1, 0.5 + tyres.count * 0.25) else 0) - rs.gain) * k
 		if not roll then
 			if sound.recorded("roll") then
 				roll = sound.play("roll", { gain = 0 })
@@ -171,7 +184,7 @@ local function new()
 		local target = 0.0
 		if car_pos then
 			local dist = vector.magnitude(car_pos - focus)
-			target = gain_of(CAR_DB) * clamp(1.4 - dist / 45, 0, 1)
+			target = gain_of(CAR_DB) * bed_trim("car", CAR_TRIM) * clamp(1.4 - dist / 45, 0, 1)
 		end
 		car_gain += (target - car_gain) * min(1, dt * 5)
 		if car_gain > 0.002 then

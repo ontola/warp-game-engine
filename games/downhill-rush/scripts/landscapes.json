@@ -1,0 +1,125 @@
+{
+ "size": [
+  1280,
+  720
+ ],
+ "steps": [
+  {
+   "cmd": "menu landscape alpine"
+  },
+  {
+   "cmd": "menu new round",
+   "note": "a alpine mountain"
+  },
+  {
+   "ticks": 520
+  },
+  {
+   "expect": "/errors",
+   "equals": []
+  },
+  {
+   "expect": "/state/phase",
+   "equals": "race"
+  },
+  {
+   "capture": "alpine.png"
+  },
+  {
+   "cmd": "menu landscape forest"
+  },
+  {
+   "cmd": "menu new round",
+   "note": "a forest mountain"
+  },
+  {
+   "ticks": 520
+  },
+  {
+   "expect": "/errors",
+   "equals": []
+  },
+  {
+   "expect": "/state/phase",
+   "equals": "race"
+  },
+  {
+   "capture": "forest.png"
+  },
+  {
+   "cmd": "menu landscape autumn"
+  },
+  {
+   "cmd": "menu new round",
+   "note": "a autumn mountain"
+  },
+  {
+   "ticks": 520
+  },
+  {
+   "expect": "/errors",
+   "equals": []
+  },
+  {
+   "expect": "/state/phase",
+   "equals": "race"
+  },
+  {
+   "capture": "autumn.png"
+  },
+  {
+   "cmd": "menu landscape desert"
+  },
+  {
+   "cmd": "menu new round",
+   "note": "a desert mountain"
+  },
+  {
+   "ticks": 520
+  },
+  {
+   "expect": "/errors",
+   "equals": []
+  },
+  {
+   "expect": "/state/phase",
+   "equals": "race"
+  },
+  {
+   "capture": "desert.png"
+  },
+  {
+   "cmd": "menu landscape snow"
+  },
+  {
+   "cmd": "menu new round",
+   "note": "a snow mountain"
+  },
+  {
+   "ticks": 520
+  },
+  {
+   "expect": "/errors",
+   "equals": []
+  },
+  {
+   "expect": "/state/phase",
+   "equals": "race"
+  },
+  {
+   "capture": "snow.png"
+  },
+  {
+   "cmd": "menu open"
+  },
+  {
+   "ticks": 2
+  },
+  {
+   "capture": "menu.png"
+  },
+  {
+   "cmd": "menu close"
+  }
+ ]
+}

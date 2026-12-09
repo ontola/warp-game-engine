@@ -55,8 +55,11 @@ sound("deer", function()
 end)
 
 sound("hare", function()
-  length(0.3)
-  return lowpass(dust(22, 1), 420) * decay(0.3, 1.2) * 1.4
+  length(0.34)
+  local function thump(at)
+    return after(at, sine(sweep(170, 80, 40)) * expr("exp(-max(t - a, 0) * 60)", { a = at }))
+  end
+  return (thump(0) + thump(0.11) * 0.8 + thump(0.21) * 0.6) * 0.5 + bandpass(noise(), 2600, 2) * hump(0.3) * 0.08
 end)
 
 -- A hiker hears you coming.

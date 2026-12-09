@@ -651,17 +651,18 @@ impl LuaGame {
     fn menu_layout(&self, size: [u32; 2]) -> (f32, f32) {
         let s = (size[1] as f32 / 720.0).max(0.5) * crate::ui_scale();
         let n = self.menu_items().len() as f32;
-        let pitch = Self::menu_pitch(n as usize).0;
+        let (pitch, _, head) = Self::menu_pitch(n as usize);
         let under = self.host.has("menu") || !self.controls().is_empty();
         let centre = if under { size[1] as f32 * 0.26 } else { size[1] as f32 * 0.5 };
         // A long menu (a game with its own options) starts at the top edge.
-        let top = (centre - (64.0 + pitch * n) * s * 0.5).max(20.0 * s);
-        (top, top + (96.0 + pitch * n) * s)
+        let top = (centre - (head - 32.0 + pitch * n) * s * 0.5).max(16.0 * s);
+        (top, top + (head + pitch * n) * s)
     }
 
-    /// Row height and font size of the menu's items at 720p: smaller when a
-    /// game's own options make the list long.
-    fn menu_pitch(items: usize) -> (f32, f32) { if items > 6 { (42.0, 24.0) } else { (56.0, 30.0) } }
+    /// Row height and font size of the menu's items and the title's height
+    /// at 720p: smaller when a game's own options make the list long, so the
+    /// controls list still fits under it.
+    fn menu_pitch(items: usize) -> (f32, f32, f32) { if items > 6 { (38.0, 23.0, 84.0) } else { (56.0, 30.0, 96.0) } }
 
     /// The game's controls for the start menu: its `controls` export, a
     /// list of `{ button, what it does }` ("move", "A", "RT"...). The engine
@@ -1163,9 +1164,9 @@ impl LuaGame {
             let top = self.menu_layout(size).0;
             list.text.push(TextRun { id: 20_000, text: self.cfg.title.clone(), position: [0.0, top], bounds: full, font_size: 56.0 * s, color: [255, 255, 255, 255],
                 font: FontFace::Title, align: render::hud::TextAlign::Center, width: w });
-            let (pitch, font) = Self::menu_pitch(items.len());
+            let (pitch, font, head) = Self::menu_pitch(items.len());
             for (i, item) in items.iter().enumerate() {
-                let y = top + (96.0 + pitch * i as f32) * s;
+                let y = top + (head + pitch * i as f32) * s;
                 let on = i == sel;
                 if on { list.rect([w * 0.5 - 210.0 * s, y - (pitch - font * 1.25) * 0.5 * s, 420.0 * s, pitch * s], [1.0, 1.0, 1.0, 0.16], full); }
                 list.text.push(TextRun { id: 20_001 + i as u64, text: self.menu_label(*item), position: [0.0, y], bounds: full, font_size: font * s,

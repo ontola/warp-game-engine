@@ -714,6 +714,7 @@ local function tick(dt: number, input: any)
 			camera.set(1, { pos = cam_pos, target = cam_target, fov = CAMERA_FOV })
 		end
 		hud_.tick(dt, G)
+		state.phase = G.phase
 		return
 	end
 	local c = G.course
@@ -778,6 +779,12 @@ local function tick(dt: number, input: any)
 	state.mountain = hud_.mountain
 	state.riders = #G.riders
 	state.lead = floor(focus_s)
+	for _, r in G.riders do
+		if r.human then
+			state.me = { s = floor(r.bike.s), lives = r.lives, out = r.out, crashes = r.bike.crashes }
+			break
+		end
+	end
 end
 
 local function draw()

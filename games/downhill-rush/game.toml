@@ -9,5 +9,5 @@ seed = 1
 fresh_seed = true
 sky = "afternoon:clear"
 max_entities = 6000
-steps = 60000000
+steps = 6000000
 memory_mb = 192

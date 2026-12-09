@@ -1,0 +1,76 @@
+{
+ "size": [
+  1280,
+  720
+ ],
+ "steps": [
+  {
+   "until": "/state/phase",
+   "equals": "race",
+   "max_ticks": 600
+  },
+  {
+   "ticks": 240,
+   "mv": [
+    0.7,
+    -0.7
+   ],
+   "hold": [
+    "RIGHT_TRIGGER"
+   ],
+   "note": "point the stick down the slope (bottom right) and pedal"
+  },
+  {
+   "state": "drive.json"
+  },
+  {
+   "capture": "drive.png"
+  },
+  {
+   "expect": "/state/me/s",
+   "min": 62,
+   "note": "player one rode off the grid"
+  },
+  {
+   "until": "/state/phase",
+   "equals": "round_over",
+   "max_ticks": 9000
+  },
+  {
+   "ticks": 40
+  },
+  {
+   "capture": "round-over.png"
+  },
+  {
+   "until": "/state/phase",
+   "equals": "loading",
+   "max_ticks": 400
+  },
+  {
+   "ticks": 20
+  },
+  {
+   "capture": "next-card.png"
+  },
+  {
+   "until": "/state/phase",
+   "equals": "race",
+   "max_ticks": 900
+  },
+  {
+   "ticks": 30
+  },
+  {
+   "capture": "round-two.png"
+  },
+  {
+   "expect": "/state/round",
+   "equals": 2
+  },
+  {
+   "expect": "/errors",
+   "equals": []
+  }
+ ]
+}

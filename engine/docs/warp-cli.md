@@ -223,7 +223,7 @@ keyboard mapping is in `app::input`.
 | `players` | `list() -> players`, `get(id) -> player or nil`, `count()`, `rumble(id, strength, seconds?)` |
 | `camera` | `set(player, {pos, target, fov})`, `get(player)`, `views({[player] = view})` (who shares which part of a split screen; views from 1, so a game can split when players walk apart) |
 | `sound` | `play(name, {at, db, pitch, <param> = value}) -> handle`, `set_param(handle, param, value)`, `stop(handle)`, `list()` |
-| `hud` | `text(text, x, y, {size, color, align, width})`, `box(x, y, w, h, color)`, `size() -> w, h`, `measure(text, size?) -> w, h` (one line of `text` in the HUD font, in pixels), `view(player) -> x, y, w, h`, `project(pos, player?) -> x, y or nil` |
+| `hud` | `text(text, x, y, {size, color, align, width})`, `box(x, y, w, h, color, radius?)` (rounded corners with `radius` pixels), `circle(x, y, radius, color)`, `size() -> w, h`, `measure(text, size?) -> w, h` (one line of `text` in the HUD font, in pixels), `view(player) -> x, y, w, h`, `project(pos, player?) -> x, y or nil` |
 | `post` | `set({bloom, bloom_radius, bloom_threshold, bloom_wide, contrast, saturation, vignette, grain, aberration})`, `reset()` |
 | `grass` | `set({patches, cutouts, seed, growth, distance})` places native meadow blades on horizontal plots. `set(nil)` clears the field. |
 | `plants` | `grow({age, seed, pos, yaw, scale, species, look, full})` → id, `remove(id)`, `clear()`, `defaults()`, `status()` |
@@ -232,7 +232,7 @@ keyboard mapping is in `app::input`.
 | `sky` | `set(name)`, `get()`, `warm(name)` (bake a sky you will switch to later in the background, so the switch does not stall a frame) |
 | `light` | `set({sun, sun_lux, sky_lux, exposure, exposure_min, exposure_max, exposure_bias, adapt_speed, fog_start, fog_end, fog_density})`, `reset()` |
 | `random` | `float()`, `range(lo, hi)`, `int(lo, hi)`, `chance(p)`, `seed(n)` |
-| `game` | `tick()`, `time()`, `dt()`, `players()`, `title()`, `finish()`, `log(text)` |
+| `game` | `tick()`, `time()`, `dt()`, `players()`, `title()`, `option(id)` (a choice from [the start menu](#the-start-menu)), `finish()`, `log(text)` |
 
 - **Parenting**: pass a parent ID as the third argument of `world.spawn`. Move a subtree with `world.place`, change its parent with `world.set_parent` and read `world.get(id).world_pos`. See [parenting](parenting.md) for coordinates, collisions and lifetime.
 - **Entities**: `world.spawn` takes a shape (`"cube"`, `"pane"`, `"sphere"`,
@@ -264,7 +264,8 @@ keyboard mapping is in `app::input`.
   scattering window glass, or use any scattering opacity from 0 to 1.
   `color` sets the tint and `roughness` controls reflection sharpness.
   `world.warm("pane", look)` prepares the material before streaming windows.
-- **Generated meshes.** Call `local id, err = world.mesh(parts, opts)` from simulation code to draw a procedural mesh as one clustered entity. Each material part supplies `positions` and `normals` (equal-length lists of local vectors), and `indices` (flat, 1-based triangle triples). Optional `uvs` use `vector.create(u,v,0)` per vertex. Set `color`, `surface`, `roughness` and `metal` on each part. The entity options are `pos`, `rot`, `size`, `visible`, `tag` and `solid`. A mesh defaults to visual only. Setting `solid=true` gives it box collision; `world.heightfield` supplies ground contacts for a triangulated terrain. One mesh accepts up to 32 parts, 65,536 vertices and 196,608 indices. The aggregate live vertex and index limits are four times those per-mesh limits. Invalid geometry returns `nil, err` and preserves the scene. Move the entity with `world.place` or `world.set`. To replace its geometry, create the new mesh, check its returned ID, then remove the old entity. Removal releases its storage for reuse.
+- **Generated meshes.** Call `local id, err = world.mesh(parts, opts)` from simulation code to draw a procedural mesh as one clustered entity. Each material part supplies `positions` and `normals` (equal-length lists of local vectors), and `indices` (flat, 1-based triangle triples). Optional `uvs` use `vector.create(u,v,0)` per vertex. Set `color`, `surface`, `roughness` and `metal` on each part. The entity options are `pos`, `rot`, `size`, `visible`, `tag` and `solid`. A mesh defaults to visual only. Setting `solid=true` gives it box collision; `world.heightfield` supplies ground contacts for a triangulated terrain. One mesh accepts up to 32 parts, 65,536 vertices and 196,608 indices. The aggregate live vertex and index limits are eight times those per-mesh limits. A part may give its vertices packed in a buffer instead (`data`: 32 bytes a vertex, eight little-endian f32 for position, normal and uv; without `indices` every three vertices are a triangle), which is much faster to fill from Luau than lists of vectors. Invalid geometry returns `nil, err` and preserves the scene. Move the entity with `world.place` or `world.set`. To replace its geometry, create the new mesh, check its returned ID, then remove the old entity. Removal releases its storage for reuse.
+- **Meshes that change shape.** Creating a mesh rebuilds the renderer (free in `init`, a stall later), so geometry that changes during play is made once and rewritten: `world.mesh(parts, { reshape = radius })` keeps the vertices and triangles in the order given, draws the mesh whole (no levels of detail) and culls it by a sphere of `radius` metres (at size 1) around its origin. `world.reshape(id, part, data, first?)` then overwrites vertices of part `part` (from 1) from vertex `first` (from 1) with a packed buffer, as often as every tick; the new vertices are uploaded with the next frame and nothing is rebuilt. Every vertex must stay inside the radius. The triangle list is fixed: make the mesh with as many triangles as it will ever need and collapse the spare ones to a point (three equal vertices; a zeroed buffer does that). Downhill Rush builds its whole mountain this way: a pool of six chunk meshes made in `init`, refilled a few rows a tick as the riders descend, and one small mesh per body part of each rider.
 - **Wires**: `world.spawn("wire", { points = {...}, edges = {...}, width = 0.05 })`
   is a 3D wire frame: glowing edges between points, one entity with one
   transform. `points` are vectors in the entity's own space (scaled by
@@ -546,6 +547,25 @@ whatever `min_players` and the room's AI seats say, until the game closes.
 The console: `menu computer players 2`. So a game never needs its own bot
 count screen: set `bots = 0` and `min_players = 2` for a game with opponents
 (one bot for a person alone, none for two people) and drive every `p.bot`.
+
+**The game's own options.** Export `options` from the entry module and
+the menu lists them under New round (and Computer players), each as
+"Label: value". Left and right step through the values (A steps on and
+wraps); nothing restarts. The game reads the choice with
+`game.option(id)`, which is nil until someone changes it, whenever it
+suits it: its next round, its next level. Choices outlast New round. At
+most eight options with two to twelve values each (numbers are shown and
+returned as text); a menu with more than six items is drawn more compactly
+so the controls list still fits. The console: `menu difficulty hard`.
+
+```luau
+local OPTIONS = {
+	{ id = "difficulty", label = "Difficulty", values = { "easy", "normal", "hard" }, default = "normal" },
+	{ id = "rounds", label = "Rounds to win", values = { 1, 3, 5 }, default = 3 },
+}
+local rounds = tonumber(game.option("rounds") or 3)
+return { tick = tick, options = OPTIONS }
+```
 
 **Controls.** Export `controls` from the entry module and the menu shows
 them under its items, one column per player in couch order, each with that
