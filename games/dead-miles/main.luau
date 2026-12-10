@@ -258,8 +258,9 @@ local function collide(p, r)
 		for _, cand in { idx, idx + 1 } do
 			local sx0 = (cand - 1) * land.CHUNK
 			local l2, h2 = land.zrange(s.zcs, sx0 + 0.5)
+			if s.zcs[cand] == s.zcs[cand - 1] then l2, h2 = lo, hi end
 			if z >= l2 - 1 and z <= h2 + 1 then
-				x = math.clamp(x, sx0 + 0.01, sx0 + land.TURN + 0.95)
+				x = math.clamp(x, sx0 - land.TURN_PAD + 0.01, sx0 + land.TURN + land.TURN_PAD - 0.01)
 				lo, hi = l2, h2
 				break
 			end
@@ -1283,9 +1284,20 @@ local function drop_chunk(c)
 	end)
 end
 
+-- How far west anyone can walk: to where the land still lies (the chunks
+-- behind are dropped), never against nothing. At the start: the barricade.
+local function west_edge()
+	local c = s.chunks[1]
+	if not c then return s.min_x end
+	if c.index == 1 then return -0.9 end
+	return c.x0 + 0.4
+end
+
 local function stream_land()
 	while (s.next_chunk - 1) * CHUNK < s.front + 60 do add_chunk() end
-	while #s.chunks > 0 and s.chunks[1].x1 < s.min_x - 18 do
+	-- The land behind goes once everyone is well past it (and stays while
+	-- somebody walks back into it).
+	while #s.chunks > 0 and s.chunks[1].x1 < math.min(s.min_x, s.rear or s.min_x) - 18 do
 		drop_chunk(s.chunks[1])
 		table.remove(s.chunks, 1)
 	end
@@ -2471,7 +2483,7 @@ local function act(u, it, dt)
 		u.cd_moan = math.max(0, (u.cd_moan or 0) - dt)
 		u.pos = u.pos + v(it.mx, 0, it.mz) * 5 * dt
 		local lo, hi = land.zrange(s.zcs, u.pos.x)
-		u.pos = v(math.max(u.pos.x, s.min_x), 0, math.clamp(u.pos.z, lo, hi))
+		u.pos = v(math.max(u.pos.x, west_edge()), 0, math.clamp(u.pos.z, lo, hi))
 		world.place(u.ghost_ent, v(u.pos.x, 1.4 + math.sin(game.time() * 3) * 0.15, u.pos.z))
 		if it.use_pressed and u.cd_moan <= 0 then
 			u.cd_moan = 3
@@ -2491,7 +2503,7 @@ local function act(u, it, dt)
 	if u.state == "down" then
 		u.t -= dt
 		u.pos = collide(u.pos + mv * 0.6 * dt, RADIUS)
-		u.pos = v(math.max(u.pos.x, s.min_x), 0, u.pos.z)
+		u.pos = v(math.max(u.pos.x, west_edge()), 0, u.pos.z)
 		body.place(u.fig, u.pos, u.yaw)
 		body.fall(u.fig, dt)
 		if u.t <= 0 then die(u) end
@@ -2747,8 +2759,8 @@ local function act(u, it, dt)
 			np = anchor + away / d * math.max(LEASH, dist(u.pos, anchor))
 		end
 	end
-	-- No way back west: the land behind is gone.
-	np = v(math.max(np.x, s.min_x), 0, np.z)
+	-- West only as far as the land still lies.
+	np = v(math.max(np.x, west_edge()), 0, np.z)
 	local before = u.pos
 	u.pos = collide(np, RADIUS)
 	if u.bot and m > 0.5 and dist(before, u.pos) < speed * dt * 0.2 then
@@ -3435,6 +3447,7 @@ local function camera_step(dt)
 	end
 	s.route = math.max(s.route, r)
 	s.min_x = math.max(s.min_x, west - BEHIND)
+	s.rear = west - BEHIND
 	-- One camera per part of the screen; a new part starts where the
 	-- shared camera was, so it slides over to its people.
 	s.cams = s.cams or {}
@@ -4873,6 +4886,26 @@ local function draw()
 	local W, H = hud.size()
 	local k = hud.unit()
 	torches()
+	-- debug.walls(): where you cannot walk, over the picture: red inside a
+	-- solid thing, yellow where only the edge of the walkable land stops you.
+	if state.walls and s.center then
+		local c = s.center
+		local step = state.walls
+		for x = c.x - 40, c.x + 40, step do
+			for z = c.z - 26, c.z + 26, step do
+				local p = v(x, 0, z)
+				local q = collide(p, 0.01)
+				if (q.x - p.x) ^ 2 + (q.z - p.z) ^ 2 > 0.0025 then
+					local inside = false
+					for _, r in s.rects do
+						if x >= r.x0 and x <= r.x1 and z >= r.z0 and z <= r.z1 then inside = true break end
+					end
+					local sx, sy = hud.project(v(x, 0.1, z))
+					if sx then hud.box(sx - 2, sy - 2, 4, 4, if inside then { 1, 0.1, 0.1, 0.8 } else { 1, 0.9, 0, 0.9 }) end
+				end
+			end
+		end
+	end
 	if state.no_hud then return end
 	-- Overrun: only the end of the story, nothing else over it.
 	if s.phase == "over" then
@@ -5233,6 +5266,11 @@ local debug = {
 		return "apart"
 	end,
 	-- debug.hud(false): no HUD, for store art and clean shots.
+	-- debug.walls(1): mark where nobody can walk every 1 m (nil: off).
+	walls = function(step)
+		state.walls = step
+		return if step then "walls every " .. step .. " m" else "walls off"
+	end,
 	hud = function(on)
 		state.no_hud = on == false
 		return if state.no_hud then "hud off" else "hud on"
