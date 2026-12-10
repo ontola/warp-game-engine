@@ -40,7 +40,7 @@ whether power-ups drop.
 | --- | --- |
 | `main.luau` | Roster, rounds, camera, sound cues, fire on fallen bugs, HUD |
 | `lib/match.module.luau` | The rules, line for line from `match.gd`: grid, bombs, blasts, power-ups, curses, bots |
-| `lib/garden.module.luau` | The garden: sand pit, bank, meadow, grass, flowers, snail, rocks, mounds, bombs, pickups, fire puffs, scorch marks |
+| `lib/garden.module.luau` | The garden: sand pit, bank, meadow, grass, flowers, snail, rocks, mounds, bombs, pickups, blasts, scorch marks |
 | `lib/bug.module.luau` | The four bugs (from `bug.gd`): walk, lay, eleven gloats, burn and fall apart |
 | `lib/rig.module.luau` | A small scene graph over sphere and capsule entities (the engine's parenting carries no scale) |
 | `lib/clay.module.luau` | Builds clay shapes into reshapeable meshes: balls, rods, rings, stones |
@@ -53,10 +53,10 @@ garden built a few rows per tick in the background), and pools of rocks,
 mounds, pickups and bombs that a round only places. Nothing new is created
 during play, so the renderer never rebuilds mid-round.
 
-Blasts are clay fire puffs along each burning cell plus one shared
-`fx.explosion` at the bomb. One explosion per cell would merge into a single
-huge smoke cloud, because the engine clusters blasts that go off close
-together.
+Every burning cell is its own engine explosion (`fx.explosion` with
+`merge = false`, so neighbours don't merge into one big cloud), spreading out
+from the bomb a cell at a time. The winner's close-up clips everything nearer
+than 2.2 m (`camera.set` `near`), so grass and rocks in front never hide it.
 
 ## Checks
 
@@ -65,5 +65,6 @@ warp check games/bombing-bugs --ticks 6000          # rounds of bots, no errors
 warp script games/bombing-bugs games/bombing-bugs/scripts/smoke.json --out OUT
 ```
 
-The script captures the countdown, a moment with bombs going off and play
-after seven seconds.
+The smoke script captures the countdown, a moment with bombs going off and
+play after seven seconds. `scripts/closeups.json` films every bug in every
+gloat (`lua closeup(who, style)` holds the countdown and cuts to it).

@@ -57,20 +57,6 @@ local BOMBS = 26
 local SCORCHES = 40
 local FUSE_LENGTH = 0.242
 local SCENERY_RADIUS = 60.0
-local PUFFS = 320
-local FIRE_LIFE = 0.72
--- A fire puff's colour as it ages: white-hot, yellow, orange, red, then soot.
-local FIRE_LOOKS = {
-	{ at = 0.1, color = "#ffb43a", emissive = 2.2 },
-	{ at = 0.3, color = "#ff7f1c", emissive = 1.8 },
-	{ at = 0.55, color = "#e8461a", emissive = 1.3 },
-	{ at = 0.8, color = "#a8260c", emissive = 0.6 },
-	{ at = 2.0, color = "#3e3029", emissive = 0 },
-}
-function M.warm()
-	for _, l in FIRE_LOOKS do world.warm("sphere", { color = l.color, emissive = l.emissive, roughness = 1.0 }) end
-end
-
 -- How the sun stands (towards the sun), from Godot's light rotation.
 function M.sun_dir(): vector
 	local a, b = rad(M.SUN_ANGLES.x), rad(M.SUN_ANGLES.y)
@@ -182,13 +168,6 @@ function M.new()
 	self.scorch_mesh = Clay.mesh(SCORCHES * 26, SCENERY_RADIUS)
 	self.bomb_pool = {}
 	for i = 1, BOMBS do self.bomb_pool[i] = new_bomb() end
-	-- Lumpy fire clouds along every burning cell (the Godot game's billows).
-	self.puffs = {}
-	for i = 1, PUFFS do
-		local l = FIRE_LOOKS[1]
-		self.puffs[i] = { id = world.spawn("sphere", { pos = vec(0, -50, 0), size = 0.1, color = l.color, emissive = l.emissive, roughness = 1.0, solid = false, visible = false }), live = false, look = 1 }
-	end
-	self.next_puff = 1
 
 	-- The snail spectator: its shell, body and stalked eyes.
 	do
@@ -397,7 +376,10 @@ function M.new()
 			buffer.writef32(grass_buf, o + 28, 0.06)
 		end
 		local to_cam = vec(0, sin(rad(CAM_PITCH)), cos(rad(CAM_PITCH)))
-		local reach_x, reach_z = hx + 9, hz + 7.5
+		-- Out to every screen edge (a wide window sees further to the sides;
+		-- the far edge is further back than the near one), skipping clumps
+		-- the camera cannot see.
+		local reach_x, reach_z = max(hx + 9, view.half_w * 1.35 + 2), hz + 12
 		local clumps = floor(660 * (reach_x * reach_z) / (11.5 * 9.0))
 		for c0 = 1, clumps, 40 do q(function() for c = c0, min(c0 + 39, clumps) do
 			local center = vec(rng.range(-reach_x, reach_x), 0.47, rng.range(-reach_z, reach_z - 1.2))
@@ -405,6 +387,7 @@ function M.new()
 			local lush = rng.range(0.65, 1.2)
 			local n_blades = rng.int(7, 18)
 			if abs(center.x) < hx + 0.75 and abs(center.z) < hz + 0.75 then continue end
+			if not on_screen(center, 1.6, view) then continue end
 			for _ = 1, n_blades do
 				local ang = rng.float() * TAU
 				local rr = sqrt(rng.float()) * radius
@@ -459,6 +442,7 @@ function M.new()
 		end end) end
 		q(function()
 		-- The rest collapse to a point.
+		if blades >= BLADES then print("garden: grass reached its " .. BLADES .. " blades") end
 		if blades < BLADES then buffer.fill(grass_buf, blades * 9 * 32, 0, (BLADES - blades) * 9 * 32) end
 		world.reshape(set.grass, 1, grass_buf)
 		set.blades = blades
@@ -678,10 +662,6 @@ function M.new()
 		table.clear(self.scorches)
 		self.scorch_dirty = true
 		table.clear(self.timers)
-		for _, p in self.puffs do
-			if p.live then world.set(p.id, { visible = false }) end
-			p.live = false
-		end
 		self.shake = 0.0
 	end
 
@@ -748,40 +728,22 @@ function M.new()
 		table.insert(self.timers, { t = delay, fn = fn })
 	end
 
-	-- One bomb's blast: the shared engine explosion at the bomb, flames
-	-- licking out along every burning cell, a scorch mark on each.
-	local function puff(at: vector, size: number, delay: number, life: number, rise: number)
-		local p = self.puffs[self.next_puff]
-		self.next_puff = self.next_puff % PUFFS + 1
-		p.live = true
-		p.at = at
-		p.size = size
-		p.age = -delay
-		p.life = life
-		p.rise = rise
-		p.look = 0
-	end
-
-	-- One bomb's blast, as the Godot game drew it: lumpy fire clouds along
-	-- every burning cell, staggered out from the bomb, flame tongues at the
-	-- ray tips and a scorch mark on each cell. The shared engine explosion
-	-- at the bomb adds its flash, light, embers and sparks.
+	-- One bomb's blast, as the Godot game drew it: fire along every burning
+	-- cell, spreading out from the bomb, and a scorch mark on each. Every
+	-- cell is its own small engine explosion; `merge = false` keeps the
+	-- neighbours from merging into one big cloud.
 	local function blast(e: any, rng: any)
 		local center = e.cell
-		local origin = self.world(center)
 		local n = #e.cells
-		-- Bigger blasts burn a touch longer, the way GG scales life with radius.
-		local big = clamp((n - 5.0) / 30.0, 0.0, 1.0)
-		fx.explosion(origin + vec(0, 0.3, 0), 0.5, 3.0)
 		for _, c in e.cells do
 			local at = self.world(c)
 			local is_center = c == center
 			local steps = abs(c.x - center.x) + abs(c.y - center.y)
-			local stagger = steps * 0.035
-			for i = 0, (if is_center then 8 else 3) do
-				local off = vec(rng.range(-0.3, 0.3), rng.range(0.15, 0.6) + (if is_center then i * 0.09 else 0.0), rng.range(-0.3, 0.3))
-				puff(at + off, rng.range(0.75, 1.2) * (if is_center then 1.3 else 1.0) * 0.62, stagger + rng.range(0, 0.12), FIRE_LIFE + big * 0.25, 0.25)
+			local radius = if is_center then 1.4 else 1.1
+			local function go()
+				fx.explosion(at + vec(0, 0.3, 0), radius, if is_center then 4.0 else 2.0, { merge = false })
 			end
+			if steps == 0 then go() else later(steps * 0.035, go) end
 			table.insert(self.scorches, { pos = at, age = 0.0, seed = c.x * 71 + c.y * 13 + rng.int(0, 999), size = if is_center then 0.55 else 0.4 })
 		end
 		while #self.scorches > SCORCHES do table.remove(self.scorches, 1) end
@@ -789,37 +751,6 @@ function M.new()
 		self.shake = min(self.shake + 0.05 + n * 0.012, 0.5)
 	end
 
-	local function burn(dt: number)
-		for _, p in self.puffs do
-			if not p.live then continue end
-			p.age += dt
-			if p.age < 0 then continue end
-			local k = p.age / p.life
-			if k >= 1 then
-				p.live = false
-				world.set(p.id, { visible = false })
-				continue
-			end
-			local look = #FIRE_LOOKS
-			for i, l in FIRE_LOOKS do
-				if k < l.at then
-					look = i
-					break
-				end
-			end
-			-- Grows fast, then the last of it shrinks away as soot.
-			local grow = 0.35 + 0.65 * min(k / 0.25, 1)
-			local fade = if k > 0.7 then 1 - (k - 0.7) / 0.3 else 1
-			local s = p.size * grow * fade
-			local opts: any = { pos = p.at + vec(0, p.rise * k * k, 0), size = vec(s, s * 0.9, s), visible = true }
-			if look ~= p.look then
-				p.look = look
-				opts.color = FIRE_LOOKS[look].color
-				opts.emissive = FIRE_LOOKS[look].emissive
-			end
-			world.set(p.id, opts)
-		end
-	end
 
 	local scorch_b = Clay.new(SCORCHES * 26)
 	local scorch_clock = 0.0
@@ -939,7 +870,6 @@ function M.new()
 			end
 		end
 		draw_scorches(dt)
-		burn(dt)
 	end
 
 	-- Flowers and mushrooms lean with the breeze; the snail inches along.

@@ -252,7 +252,6 @@ local function init()
 		if p.color then world.warm("outline24:0.081", { color = p.color, roughness = 0.8 }) end
 	end
 	fx.warm_explosions()
-	Garden.warm()
 	world.warm("cube", { color = "#ffb050", emissive = 4 })
 	-- A sprinkle of clay crumbs for cracking mounds and blasted bugs.
 	for _, c in { "#b99561", "#3a302a" } do world.warm("sphere", { color = c, roughness = 0.9, emissive = 0 }) end
@@ -368,8 +367,8 @@ local function tick(dt: number, input: any)
 			new_round()
 		end
 	elseif G.phase == "countdown" then
-		G.countdown -= dt
-		G.banner = if G.countdown > 0.4 then `{sim.layout}  ·  {math.ceil(G.countdown)}` else "SCUTTLE!"
+		if not G.posing then G.countdown -= dt end
+		G.banner = if G.posing then "" elseif G.countdown > 0.4 then `{sim.layout}  ·  {math.ceil(G.countdown)}` else "SCUTTLE!"
 		if G.countdown <= 0 then
 			G.phase = "play"
 			G.intro = false
@@ -422,8 +421,10 @@ local function tick(dt: number, input: any)
 	for k, t in G.flash do G.flash[k] = if t - dt > 0 then t - dt else nil end
 	-- The camera: the garden, or the winner's face.
 	garden.shake = max(garden.shake - dt * 1.4, 0.0)
-	local pos, target, fov = cam.pos, cam.target, cam.fov
+	local pos, target, fov, near = cam.pos, cam.target, cam.fov, 0.5
 	if G.closeup > 0 then
+		-- Everything nearer than the bug's own cell is clipped, so grass never blocks the shot.
+		near = 2.2
 		local head = views[G.closeup].root.pos + vec(0, 0.5, 0.3)
 		pos = head + vec(0, 1.25, 2.9)
 		target = head + vec(0, 0.05, 0)
@@ -435,7 +436,7 @@ local function tick(dt: number, input: any)
 		pos += off
 		target += off
 	end
-	camera.set(1, { pos = pos, target = target, fov = fov })
+	camera.set(1, { pos = pos, target = target, fov = fov, near = near })
 	state.phase = G.phase
 	local alive = 0
 	for _, p in sim.bugs do
@@ -596,7 +597,20 @@ local function players_changed()
 	end
 end
 
--- For tests and agents: `cmd gloat N` forces the close-up routine.
+-- For agents and scripts: `lua closeup(who, style)` during the countdown
+-- holds the round and cuts to bug `who` gloating with `Bug.GLOATS[style]`
+-- (scripts/closeups.json films every bug in every gloat).
+function closeup(who: number, style: number)
+	G.posing = true
+	G.intro = false
+	G.closeup = who
+	local v = views[who]
+	v.reset(sim.bugs[who].color)
+	v.gloat_style = style
+	v.gloating = true
+	v.gloat_time = 0
+	state.gloat = Bug.GLOATS[style]
+end
 local function reload() end
 
 return {

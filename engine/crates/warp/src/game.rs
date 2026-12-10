@@ -1588,7 +1588,7 @@ impl Game for LuaGame {
         seen.dedup_by_key(|(v, _)| *v);
         if seen.is_empty() { seen.push((0, Cam::default())); }
         seen.truncate(shown);
-        let cameras = seen.into_iter().map(|(_, k)| k).map(|k| Camera { pos: k.pos, target: k.target, fov_y: k.fov.to_radians(), near: 0.05 }).collect();
+        let cameras = seen.into_iter().map(|(_, k)| k).map(|k| Camera { pos: k.pos, target: k.target, fov_y: k.fov.to_radians(), near: k.near }).collect();
         drop(c);
         if let Some(line) = surface_line { self.say(line); }
         if let Some(line) = late { self.say(line); }

@@ -22,11 +22,16 @@ into `lib/garden.module.luau` and `lib/clay.module.luau`.
   meshes, 24 pickups, bombs, scorch marks and a snail come close to the live
   budget of 8 x 65,536 vertices; rocks and mounds are sized exactly to their
   shape for that reason.
-- **Blasts.** One `fx.explosion` per burning cell merges into one huge
-  grey cloud: the engine clusters blasts that go off close together. The
-  Godot game drew lumpy fire billows per cell; here each cell gets a few
-  emissive clay puffs (a pool of 320 spheres, five warmed fire looks), and
-  only the bomb itself gets the shared explosion.
+- **Blasts.** One `fx.explosion` per burning cell merged into one huge
+  grey cloud: the engine clusters blasts within 3 m in the same instant.
+  A first try drew emissive clay puffs instead; Joep asked for Warp
+  explosions, so `fx.explosion` got `{ merge = false }` (render::blast
+  `Blast::cluster`, `Effects::explosion_clustered`) and every burning cell
+  is its own blast (radius 1.1 m, 1.4 at the bomb), spreading out 35 ms a
+  cell. A 0.55 m blast was over in a fifth of a second.
+- **Close-up.** The winner's close-up looks from low in front, so grass
+  and rocks in the front rows hid it. Godot clipped everything nearer than
+  2.2 m; `camera.set` now takes `near` for the same.
 - **Exposure.** The afternoon sky's EV 13 washed the clay colours out
   against the Godot look (linear tonemap, ambient 0.26, sun 0.74). The game
   fixes EV 13.8, with saturation 1.15, contrast 1.05 and bloom over 3.0.
@@ -38,5 +43,12 @@ into `lib/garden.module.luau` and `lib/clay.module.luau`.
 pickup or ground triangles dropped. `scripts/smoke.json` on lavapipe:
 countdown, blasts and play captures, passes in about 15 s.
 
+Playtest on Mancave (RTX 5070 Ti, 4K window rendering 2560x1440): the
+first launch showed no frame for about 50 s ("scene built in 46070 ms"),
+all of it compiling the shade kernel with the game's surface. Lavapipe
+spends about 10 s there too, the same as Downhill Rush with the driver's
+shader cache off, so it is the cold compile any game with a surface pays
+once. Scene fps swung between 26 and 85 in the first 20 s.
+
 Open: GPU timing on Mancave and Quest, play by a person, sound recordings,
-puffs are smooth spheres where Godot's billows were lumpy.
+the cold shade compile freezing the first launch.
