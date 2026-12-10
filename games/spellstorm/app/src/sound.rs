@@ -574,6 +574,43 @@ impl Sounds {
                 if let Some(h) = self.start(w.time, &key, Some(at), centre, None, &[], 1) { self.streams.insert(k, (h, bus)); }
             }
         }
+        // Something burning (Joep: a soft wood crackle, so a monster or the
+        // ground set alight sounds different from the flamethrower), and
+        // the ground's other fields (poison, ice, water...) each a quiet
+        // loop: one per element, at its nearest field, while any lies.
+        let mut near: Vec<(&'static str, Vec3)> = Vec::new();
+        let mut note = |key: &'static str, at: Vec3| match near.iter_mut().find(|n| n.0 == key) {
+            Some(n) => if at.distance(centre) < n.1.distance(centre) { n.1 = at },
+            None => near.push((key, at)),
+        };
+        for &id in &w.enemies {
+            if w.alive(id) && w.actor(id).is_some_and(|a| a.burn > 0.0) { note("burning", w.pos(id)); }
+        }
+        for &id in &w.fields {
+            let Ok(f) = w.ecs.get::<&spellstorm::ground::Field>(id) else { continue };
+            if f.fading { continue; }
+            let key = match el_name(Some(f.kind)) {
+                Some("fire") => "burning",
+                Some("frost") => "ground.frost",
+                Some("water") => "ground.water",
+                Some("poison") => "ground.poison",
+                Some("lightning") => "ground.lightning",
+                Some("earth") => "ground.earth",
+                Some("void") => "ground.void",
+                _ => continue,
+            };
+            note(key, f.pos);
+        }
+        for (key, at) in near {
+            if !self.samples.contains_key(key) { continue; }
+            // Fixed stream ids far above any entity's.
+            let k = u64::MAX - key.bytes().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b))) % 1024;
+            running.push(k);
+            if self.streams.contains_key(&k) { continue; }
+            let base = key.split('.').next().unwrap_or(key);
+            let bus = self.mix.sounds.get(base).and_then(|c| BUSES.iter().position(|x| *x == c.bus)).unwrap_or(3);
+            if let Some(h) = self.start(w.time, key, Some(at), centre, None, &[], 1) { self.streams.insert(k, (h, bus)); }
+        }
         let txs = &self.txs;
         self.streams.retain(|b, (h, bus)| {
             let keep = running.contains(b);

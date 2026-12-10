@@ -24,7 +24,6 @@ From Freesound (freesound.org), chosen by the sound judge (tools/sound_judge.py)
 - `bolt.lightning-2.ogg`: "zap." by YvesSch (https://freesound.org/s/143565/), CC0 1.0
 - `bolt.poison-1.ogg`: "Slime." by Lukeo135 (https://freesound.org/s/530617/), CC0 1.0
 - `bolt.poison-2.ogg`: "Slime 2." by Lukeo135 (https://freesound.org/s/530616/), CC0 1.0
-- `bolt.poison-3.ogg`: "Poison effect." by Mendenhall02 (https://freesound.org/s/565145/), CC0 1.0
 - `bolt.water-1.ogg`: "Rock Splash 7." by deadrobotmusic (https://freesound.org/s/609950/), CC0 1.0
 - `bolt.water-2.ogg`: "water splash- small." by morganveilleux (https://freesound.org/s/390005/), CC0 1.0
 - `bolt.water-3.ogg`: "Splash throw 2." by cribbler (https://freesound.org/s/440431/), CC0 1.0
@@ -38,8 +37,7 @@ From Freesound (freesound.org), chosen by the sound judge (tools/sound_judge.py)
 - `cast_enchant-2.ogg`: "Sword." by thecrow_br (https://freesound.org/s/574043/), CC0 1.0
 - `cast_nova-1.ogg`: "Charge up." by SamsterBirdies (https://freesound.org/s/483883/), CC0 1.0
 - `cast_plant-1.ogg`: "Magic Appear ." by quedicemipez (https://freesound.org/s/522694/), CC0 1.0
-- `deflect-1.ogg`: "Parry SFX Idea." by Sam300Productions (https://freesound.org/s/611767/), CC0 1.0
-- `deflect-2.ogg`: "16." by adcbicycle (https://freesound.org/s/13944/), CC0 1.0
+- `deflect-1.ogg`: "16." by adcbicycle (https://freesound.org/s/13944/), CC0 1.0
 - `drink-1.ogg`: "viscous liquid fall in." by bevibeldesign (https://freesound.org/s/315931/), CC0 1.0
 - `drink-2.ogg`: "Liquid Swirl." by JalynCatbtg (https://freesound.org/s/593790/), CC0 1.0
 - `enemy_shot-1.ogg`: "Magic Spell." by qubodup (https://freesound.org/s/442774/), CC0 1.0
@@ -150,3 +148,27 @@ From Freesound (freesound.org), chosen by the sound judge (tools/sound_judge.py)
 - `detail.caves-1.ogg`: "cave amb." by Zixem (https://freesound.org/s/69391/), CC0 1.0
 - `detail.keep-1.ogg`: "gust of wind." by Tony B kksm (https://freesound.org/s/80937/), CC0 1.0
 - `detail.pit-1.ogg`: "Low Monster Roar." by Robson220pl (https://freesound.org/s/497056/), CC0 1.0
+- `sword_hit-1.ogg`: "Sword hits the body." by vdovitsky (https://freesound.org/s/411122/), CC0 1.0
+- `sword_hit-2.ogg`: "Hit Swing Sword Small 2." by Eponn (https://freesound.org/s/547040/), CC0 1.0
+- `sword_hit-3.ogg`: "Sword stab 2." by ihitokage (https://freesound.org/s/395373/), CC0 1.0
+- `unlock-1.ogg`: "Mystical Wind Chimes Transition FX." by djlprojects (https://freesound.org/s/419594/), CC0 1.0
+- `unlock-1.ogg` (layer): "Choir of Voices - Single Chord." by bone666138 (https://freesound.org/s/274121/), CC0 1.0
+- `relic-1.ogg`: "F# sus4 add 11 piano chord." by C00lDude (https://freesound.org/s/629661/), CC0 1.0
+- `relic-1.ogg` (layer): "Short Choir." by Breviceps (https://freesound.org/s/444491/), CC0 1.0
+- `burning-1.ogg`: "2018 07 campfire." by arseniiv (https://freesound.org/s/459703/), CC0 1.0
+- `burning-2.ogg`: "Burning wood 2." by Zbylut (https://freesound.org/s/150862/), CC0 1.0
+- `ground.water-1.ogg`: "Dangar Island - Shoreline lapping water." by ChrisHancock (https://freesound.org/s/484489/), CC0 1.0
+- `ground.water-2.ogg`: "Water Trickle." by FractalStudios (https://freesound.org/s/363120/), CC0 1.0
+- `ground.void-1.ogg`: "41." by secondbody (https://freesound.org/s/614505/), CC0 1.0
+- `ground.void-2.ogg`: "dark movement2." by fons (https://freesound.org/s/101368/), CC0 1.0
+- `ground.poison-1.ogg`: "ambient bubbling liquid." by plamdi1 (https://freesound.org/s/95052/), CC0 1.0
+- `ground.frost-1.ogg`: "ice grinding cracking freezing designed." by kyles (https://freesound.org/s/452645/), CC0 1.0
+- `ground.lightning-1.ogg`: "Sparkler." by Ned Bouhalassa (https://freesound.org/s/8320/), CC0 1.0
+- `ground.lightning-2.ogg`: "Match Sizzle 03." by squareal (https://freesound.org/s/237406/), CC0 1.0
+- `step-1.ogg`: "footsteps on stone patio 1." by soundmary (https://freesound.org/s/117628/), CC0 1.0
+- `step-3.ogg`: "Footsteps Stone (6)." by Wdomino (https://freesound.org/s/517137/), CC0 1.0
+- `monster_step-1.ogg`: "Monster Footsteps 01." by juansua990 (https://freesound.org/s/339439/), CC0 1.0
+- `monster_step-2.ogg`: "DinoSteps1." by andysm (https://freesound.org/s/77027/), CC0 1.0
+- `boss_slain-1.ogg`: "son doong gong 1." by strangehorizon (https://freesound.org/s/612784/), CC0 1.0
+- `boss_slain-1.ogg` (layer): "Big Bell with Verb." by dr_knoise (https://freesound.org/s/181292/), CC0 1.0
+- `boss_slain-1.ogg` (layer): "Choir of Voices - Single Chord." by bone666138 (https://freesound.org/s/274121/), CC0 1.0

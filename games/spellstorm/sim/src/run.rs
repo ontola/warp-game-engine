@@ -915,6 +915,10 @@ impl World {
     /// for each wizard and one spare, and the fallen get back up.
     fn raise_shrine(&mut self, k: usize) {
         let c = self.level.clearings[k];
+        if k >= 2 {
+            // The boss is slain: a bell tolls (Joep, 10 December).
+            self.sound(c, "boss_slain", None);
+        }
         let title = if k < 2 {
             "A shrine rises".to_string()
         } else {

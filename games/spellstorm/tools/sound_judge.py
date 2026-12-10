@@ -126,7 +126,7 @@ def ds(endpoint, **q):
 def is_loop(key):
     """Beds and held sounds loop: level beds, cataclysm beds and their
     element layers, beams."""
-    return key.startswith(("ambience.", "cataclysm.", "layer.", "beam"))
+    return key.startswith(("ambience.", "cataclysm.", "layer.", "beam", "burning", "ground."))
 
 
 def build_index():

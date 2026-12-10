@@ -126,12 +126,6 @@
     "gain_db": 26.9,
     "looping": false,
     "source": "fs530616"
-   },
-   {
-    "file": "bolt.poison-3.ogg",
-    "gain_db": -3.0,
-    "looping": false,
-    "source": "fs565145"
    }
   ],
   "bolt.water": [
@@ -146,6 +140,14 @@
     "gain_db": 8.4,
     "looping": false,
     "source": "fs440431"
+   }
+  ],
+  "boss_slain": [
+   {
+    "file": "boss_slain-1.ogg",
+    "gain_db": -3.0,
+    "looping": false,
+    "source": "fs181292+fs612784+fs274121"
    }
   ],
   "boss_slam": [
@@ -208,6 +210,20 @@
     "gain_db": -5.4,
     "looping": false,
     "source": "fs522098"
+   }
+  ],
+  "burning": [
+   {
+    "file": "burning-1.ogg",
+    "gain_db": 6.1,
+    "looping": true,
+    "source": "fs459703"
+   },
+   {
+    "file": "burning-2.ogg",
+    "gain_db": 8.3,
+    "looping": true,
+    "source": "fs150862"
    }
   ],
   "cast": [
@@ -317,12 +333,6 @@
   "deflect": [
    {
     "file": "deflect-1.ogg",
-    "gain_db": -2.9,
-    "looping": false,
-    "source": "fs611767"
-   },
-   {
-    "file": "deflect-2.ogg",
     "gain_db": -2.7,
     "looping": false,
     "source": "fs13944"
@@ -420,6 +430,64 @@
     "gain_db": -7.3,
     "looping": false,
     "source": "fs105016"
+   }
+  ],
+  "ground.frost": [
+   {
+    "file": "ground.frost-1.ogg",
+    "gain_db": 0.6,
+    "looping": true,
+    "source": "fs452645"
+   }
+  ],
+  "ground.lightning": [
+   {
+    "file": "ground.lightning-1.ogg",
+    "gain_db": 14.9,
+    "looping": true,
+    "source": "fs8320"
+   },
+   {
+    "file": "ground.lightning-2.ogg",
+    "gain_db": 10.5,
+    "looping": true,
+    "source": "fs237406"
+   }
+  ],
+  "ground.poison": [
+   {
+    "file": "ground.poison-1.ogg",
+    "gain_db": 2.0,
+    "looping": true,
+    "source": "fs95052"
+   }
+  ],
+  "ground.void": [
+   {
+    "file": "ground.void-1.ogg",
+    "gain_db": 7.4,
+    "looping": true,
+    "source": "fs614505"
+   },
+   {
+    "file": "ground.void-2.ogg",
+    "gain_db": -2.5,
+    "looping": true,
+    "source": "fs101368"
+   }
+  ],
+  "ground.water": [
+   {
+    "file": "ground.water-1.ogg",
+    "gain_db": 7.8,
+    "looping": true,
+    "source": "fs484489"
+   },
+   {
+    "file": "ground.water-2.ogg",
+    "gain_db": 18.9,
+    "looping": true,
+    "source": "fs363120"
    }
   ],
   "impact": [
@@ -683,27 +751,15 @@
   "monster_step": [
    {
     "file": "monster_step-1.ogg",
-    "gain_db": 19.4,
+    "gain_db": -2.7,
     "looping": false,
-    "source": "fs488073"
+    "source": "fs339439"
    },
    {
     "file": "monster_step-2.ogg",
-    "gain_db": 17.3,
+    "gain_db": -3.1,
     "looping": false,
-    "source": "fs488070"
-   },
-   {
-    "file": "monster_step-3.ogg",
-    "gain_db": 11.8,
-    "looping": false,
-    "source": "fs487863"
-   },
-   {
-    "file": "monster_step-4.ogg",
-    "gain_db": 11.2,
-    "looping": false,
-    "source": "fs487864"
+    "source": "fs77027"
    }
   ],
   "no_mana": [
@@ -777,9 +833,9 @@
   "relic": [
    {
     "file": "relic-1.ogg",
-    "gain_db": -10.1,
+    "gain_db": 0.7,
     "looping": false,
-    "source": "fs436128+fs348884+fs348911+fs348918+fs424248"
+    "source": "fs629661+fs444491"
    }
   ],
   "revive": [
@@ -869,27 +925,15 @@
   "step": [
    {
     "file": "step-1.ogg",
-    "gain_db": 21.7,
+    "gain_db": 30.0,
     "looping": false,
-    "source": "fs487866"
-   },
-   {
-    "file": "step-2.ogg",
-    "gain_db": 22.4,
-    "looping": false,
-    "source": "fs487867"
+    "source": "fs117628"
    },
    {
     "file": "step-3.ogg",
-    "gain_db": 22.1,
+    "gain_db": 30.0,
     "looping": false,
-    "source": "fs487868"
-   },
-   {
-    "file": "step-4.ogg",
-    "gain_db": 14.9,
-    "looping": false,
-    "source": "fs487869"
+    "source": "fs517137"
    }
   ],
   "summon": [
@@ -906,6 +950,26 @@
     "gain_db": 23.0,
     "looping": false,
     "source": "fs390777"
+   }
+  ],
+  "sword_hit": [
+   {
+    "file": "sword_hit-1.ogg",
+    "gain_db": 9.8,
+    "looping": false,
+    "source": "fs411122"
+   },
+   {
+    "file": "sword_hit-2.ogg",
+    "gain_db": 12.5,
+    "looping": false,
+    "source": "fs547040"
+   },
+   {
+    "file": "sword_hit-3.ogg",
+    "gain_db": -1.5,
+    "looping": false,
+    "source": "fs395373"
    }
   ],
   "thunder": [
@@ -953,15 +1017,9 @@
   "unlock": [
    {
     "file": "unlock-1.ogg",
-    "gain_db": -7.3,
+    "gain_db": -5.0,
     "looping": false,
-    "source": "fs348884+fs348911+fs348918+fs373580"
-   },
-   {
-    "file": "unlock-2.ogg",
-    "gain_db": -7.0,
-    "looping": false,
-    "source": "fs348884+fs348911+fs348918+fs373580"
+    "source": "fs419594+fs274121"
    }
   ],
   "you_died": [

@@ -869,6 +869,7 @@ impl World {
         }
         let pos = self.pos(id);
         let whet = self.mods(id).sword;
+        let mut first_hit = None;
         for a in self.living_enemies() {
             let (ap, ar) = {
                 let ac = self.a(a);
@@ -880,6 +881,7 @@ impl World {
             {
                 continue;
             }
+            first_hit.get_or_insert(ap);
             self.hit(
                 a,
                 &[(El::Earth, 1.0)],
@@ -892,6 +894,10 @@ impl World {
                 self.strike(a, &touch, 2.5 * whet, id, to.normalize_or_zero());
             }
             w.add_mana(b::MANA_PER_SWING);
+        }
+        // One meaty hit per swing that connects, however many it cuts.
+        if let Some(hp) = first_hit {
+            self.sound(hp, "sword_hit", None);
         }
         // The sword smashes what stands in the arc too.
         let cut = if enchanted {
