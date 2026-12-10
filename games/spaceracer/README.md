@@ -139,8 +139,11 @@ for remaining startup-animation, signage, menu and environment gaps and tests.
 
 ## Growing Guns smoke (1 November 2026)
 
-Crashes and weapon explosions now use Growing Guns' shared animated volume
-smoke, with gradual dissipation and adaptive rendering for overlapping plumes.
+Crashes and weapon explosions are the engine's shared blast
+(`render::blast`, as in Growing Guns and Warp Theft Auto): animated volume
+smoke whose core burns for its first 0.6 s, a flash that falls off
+inverse-square to 2.4 blast radii, and dust on the scenery under a blast
+near the ground. The blast budget follows the lighting profile.
 `baked_explosion_smoke` in `rules/effects.luau` selects it for a new race.
 See [the shared smoke implementation](../../engine/docs/baked-explosion-smoke.md)
 and the parity review for checks and limits.
