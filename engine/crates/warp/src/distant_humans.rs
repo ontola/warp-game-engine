@@ -38,7 +38,10 @@ pub(crate) struct CrowdRevision {
 pub(crate) struct Distant {
     residents: Vec<Sample>,
     phases: Vec<f32>,
-    poses: Vec<[usize; 5]>,
+    /// Per look: the walking frames, then the standing frame.
+    poses: Vec<Vec<usize>>,
+    /// Metres per walking cycle, as the fitted people walk.
+    cycle: f32,
     sizes: Vec<Vec3>,
     first: usize,
     capacity: usize,
@@ -53,8 +56,9 @@ pub(crate) struct Distant {
 }
 
 impl Distant {
-    pub fn attach(&mut self, scene: &mut Scene, capacity: usize, looks: &[Instance], sizes: Vec<Vec3>, bodies: usize, skin: Option<[f32; 3]>) {
+    pub fn attach(&mut self, scene: &mut Scene, capacity: usize, looks: &[Instance], sizes: Vec<Vec3>, bodies: usize, skin: Option<[f32; 3]>, frames: &[render::humans::StreetPose], cycle: f32) {
         self.capacity = capacity;
+        self.cycle = cycle.max(0.1);
         self.first = scene.instances.len();
         self.poses.clear();
         self.sizes = sizes;
@@ -74,11 +78,11 @@ impl Distant {
             });
             let meshes = if k < bodies {
                 base_materials.push(materials);
-                [-1., -0.5, 0., 0.5, 1.].map(|s| scene.add_mesh(&person.street_silhouette(materials, s)))
+                frames.iter().map(|pose| scene.add_mesh(&person.street_silhouette(materials, pose))).collect()
             } else {
                 let base = k % bodies;
                 let dyes: [(u32,u32); 5] = std::array::from_fn(|i| (base_materials[base][i], materials[i]));
-                self.poses[base].map(|mesh| scene.mesh_with_materials(mesh, &dyes))
+                self.poses[base].iter().map(|&mesh| scene.mesh_with_materials(mesh, &dyes)).collect()
             };
             self.poses.push(meshes);
         }
@@ -157,7 +161,7 @@ impl Distant {
         self.phases.resize_with(residents.len(), Default::default);
         for (i, phase) in self.phases.iter_mut().enumerate() {
             if let Some(last) = self.residents.get(i) {
-                *phase = (*phase + last.pos.distance(last.next) * fraction / 1.4).fract();
+                *phase = (*phase + last.pos.distance(last.next) * fraction / self.cycle).fract();
             } else {
                 *phase = ((i * 37) % 101) as f32 / 101.;
             }
@@ -172,7 +176,7 @@ impl Distant {
         let i = resident.checked_sub(1)?;
         let sample = self.residents.get(i)?;
         let distance = sample.pos.distance(sample.next);
-        Some(((self.phases[i] + distance * self.fraction(1.) / 1.4).fract(), distance / self.duration.max(0.001)))
+        Some(((self.phases[i] + distance * self.fraction(1.) / self.cycle).fract(), distance / self.duration.max(0.001)))
     }
 
     pub fn resume_gait(&mut self, resident: usize, phase: f32) {
@@ -218,9 +222,11 @@ impl Distant {
         let s = self.residents.get(index)?;
         if !s.active || s.fitted { return None; }
         let travel = s.pos.distance(s.next);
-        let phase = self.phases[index] + travel * fraction / 1.4;
-        let swing = if travel > 0.005 { (phase * TAU).sin() } else { 0. };
-        let pose = (2. + 2. * swing).round() as usize;
+        // The frames are the fitted people's own walking capture at the same
+        // phase, so a resident keeps its step when it changes detail.
+        let frames = self.poses.get(s.look).map_or(1, |p| p.len().saturating_sub(1).max(1));
+        let phase = (self.phases[index] + travel * fraction / self.cycle).rem_euclid(1.);
+        let pose = if travel > 0.005 { (phase * frames as f32).round() as usize % frames } else { frames };
         let turn = (s.next_yaw - s.yaw + PI).rem_euclid(TAU) - PI;
         Some((s.pos.lerp(s.next, fraction), s.yaw + turn * fraction, s.look, pose))
     }
@@ -241,5 +247,29 @@ impl Distant {
                 scene.instances[self.first + i].cluster_count = 0;
             }
         }
+    }
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn street_frames_walk_the_fitted_capture_on_the_ground() {
+        let rig = crate::humans::Rig::shared().unwrap();
+        let poses = rig.street_poses();
+        assert_eq!(poses.len(), crate::humans::STREET_FRAMES + 1);
+        let rest = render::humans::StreetPose::REST;
+        for pose in &poses {
+            let sole = pose.toe.iter().chain(&pose.ankle).map(|p| p.y).fold(f32::MAX, f32::min);
+            assert!((sole - 0.02).abs() < 1e-4, "a frame floats or sinks: {sole}");
+            assert!((pose.pelvis.y - rest.pelvis.y).abs() < 0.06 && pose.head.y > 0.82);
+            // Bones keep the silhouette's own lengths.
+            for i in 0..2 {
+                assert!(((pose.knee[i] - pose.ankle[i]).length() - (rest.knee[i] - rest.ankle[i]).length()).abs() < 1e-4);
+            }
+        }
+        // Over a cycle each foot passes the other: the legs really walk.
+        let reach: Vec<f32> = poses[..crate::humans::STREET_FRAMES].iter().map(|p| p.ankle[0].z - p.ankle[1].z).collect();
+        let (lo, hi) = reach.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &r| (lo.min(r), hi.max(r)));
+        assert!(lo < -0.12 && hi > 0.12, "stride {lo}..{hi}");
+        assert!(rig.walk_metres() > 0.5);
     }
 }

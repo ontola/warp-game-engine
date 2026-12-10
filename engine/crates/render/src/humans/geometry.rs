@@ -174,33 +174,46 @@ impl Mesh {
     /// 4 skin, 7 hair). Leg parts carry the side in `center.x` and arms in
     /// `arm`, which is how the walking poses swing them.
     pub(super) fn street() -> Self {
+        use StreetPart::*;
         let mut m = Mesh::default();
+        // Tag every vertex added by `add` with the rigid part that carries it.
+        let tag = |m: &mut Mesh, part: StreetPart, add: &dyn Fn(&mut Mesh)| {
+            let from = m.vertices.len();
+            add(m);
+            for v in &mut m.vertices[from..] { v.bones[0] = part as u8; }
+        };
         let ellipsoid = |m: &mut Mesh, c: [f32; 3], r: [f32; 3], material, arm, rings, segments|
             m.part(primitives::sphere(0, rings, segments), c.into(), r.into(), material, arm, 1);
-        for s in [-1f32, 1.] {
+        for (side, s) in [(0, -1f32), (1, 1.)] {
+            let pick = |left: StreetPart, right: StreetPart| if side == 0 { right } else { left };
             // A flattened shoe; its sole sits on the ground.
-            m.tube(&[([s * 0.057, 0.014, 0.024], 0.040, 0.080), ([s * 0.057, 0.066, 0.010], 0.033, 0.055)],
-                6, 3, 0., [s * 0.055, 0.035, 0.018], [true, true]);
-            // Ankle, knee, mid thigh and the hip, slightly inside the pelvis.
-            m.tube(&[([s * 0.056, 0.060, 0.004], 0.034, 0.037), ([s * 0.059, 0.275, 0.], 0.044, 0.047),
-                ([s * 0.062, 0.480, 0.], 0.062, 0.064)],
-                6, 2, 0., [s * 0.055, 0.246, 0.], [true, false]);
+            tag(&mut m, pick(FootL, FootR), &|m| m.tube(&[([s * 0.057, 0.014, 0.024], 0.040, 0.080), ([s * 0.057, 0.066, 0.010], 0.033, 0.055)],
+                6, 3, 0., [s * 0.055, 0.035, 0.018], [true, true]));
+            // Ankle to knee, then knee to the hip, slightly inside the pelvis.
+            tag(&mut m, pick(ShinL, ShinR), &|m| m.tube(&[([s * 0.056, 0.060, 0.004], 0.034, 0.037), ([s * 0.059, 0.275, 0.], 0.044, 0.047)],
+                6, 2, 0., [s * 0.055, 0.17, 0.], [true, true]));
+            tag(&mut m, pick(ThighL, ThighR), &|m| m.tube(&[([s * 0.059, 0.275, 0.], 0.044, 0.047), ([s * 0.062, 0.480, 0.], 0.062, 0.064)],
+                6, 2, 0., [s * 0.055, 0.38, 0.], [true, false]));
             // Shoulder to elbow (shirt), elbow to wrist (sleeve or skin), then the hand.
-            m.tube(&[([s * 0.143, 0.640, 0.010], 0.036, 0.039), ([s * 0.133, 0.800, 0.], 0.046, 0.048)],
-                6, 1, s, [s * 0.118, 0.719, 0.], [false, true]);
-            m.tube(&[([s * 0.148, 0.520, 0.018], 0.027, 0.030), ([s * 0.143, 0.640, 0.010], 0.036, 0.039)],
-                6, 4, s, [s * 0.130, 0.592, 0.012], [false, false]);
-            m.tube(&[([s * 0.149, 0.452, 0.022], 0.018, 0.026), ([s * 0.149, 0.528, 0.018], 0.024, 0.031)],
-                5, 4, s, [s * 0.133, 0.502, 0.019], [true, false]);
+            tag(&mut m, pick(UpperArmL, UpperArmR), &|m| m.tube(&[([s * 0.143, 0.640, 0.010], 0.036, 0.039), ([s * 0.133, 0.800, 0.], 0.046, 0.048)],
+                6, 1, s, [s * 0.118, 0.719, 0.], [true, false]));
+            tag(&mut m, pick(ForearmL, ForearmR), &|m| {
+                m.tube(&[([s * 0.148, 0.520, 0.018], 0.027, 0.030), ([s * 0.143, 0.640, 0.010], 0.036, 0.039)],
+                    6, 4, s, [s * 0.130, 0.592, 0.012], [false, true]);
+                m.tube(&[([s * 0.149, 0.452, 0.022], 0.018, 0.026), ([s * 0.149, 0.528, 0.018], 0.024, 0.031)],
+                    5, 4, s, [s * 0.133, 0.502, 0.019], [true, false]);
+            });
         }
         // Crotch, hips and seat; then the pullover from hem to collar.
-        m.tube(&[([0., 0.405, 0.], 0.074, 0.057), ([0., 0.460, 0.], 0.112, 0.072),
-            ([0., 0.540, 0.], 0.103, 0.068)], 8, 2, 0., [0., 0.457, 0.], [true, true]);
-        m.tube(&[([0., 0.515, 0.], 0.104, 0.070), ([0., 0.600, 0.], 0.108, 0.072), ([0., 0.700, 0.], 0.128, 0.080),
-            ([0., 0.775, 0.], 0.136, 0.074), ([0., 0.815, 0.], 0.072, 0.054)], 8, 1, 0., [0., 0.639, 0.], [false, true]);
-        m.tube(&[([0., 0.790, 0.], 0.040, 0.038), ([0., 0.880, 0.004], 0.037, 0.036)], 6, 4, 0., [0., 0.832, 0.], [false, false]);
-        ellipsoid(&mut m, [0., 0.919, 0.012], [0.063, 0.083, 0.060], 4, 0., 4, 6);
-        ellipsoid(&mut m, [0., 0.962, -0.002], [0.066, 0.046, 0.063], 7, 0., 4, 6);
+        tag(&mut m, Hips, &|m| m.tube(&[([0., 0.405, 0.], 0.074, 0.057), ([0., 0.460, 0.], 0.112, 0.072),
+            ([0., 0.540, 0.], 0.103, 0.068)], 8, 2, 0., [0., 0.457, 0.], [true, false]));
+        tag(&mut m, Chest, &|m| m.tube(&[([0., 0.515, 0.], 0.104, 0.070), ([0., 0.700, 0.], 0.128, 0.080),
+            ([0., 0.775, 0.], 0.136, 0.074), ([0., 0.815, 0.], 0.072, 0.054)], 8, 1, 0., [0., 0.639, 0.], [false, true]));
+        tag(&mut m, Head, &|m| {
+            m.tube(&[([0., 0.790, 0.], 0.040, 0.038), ([0., 0.880, 0.004], 0.037, 0.036)], 6, 4, 0., [0., 0.832, 0.], [false, false]);
+            ellipsoid(m, [0., 0.919, 0.012], [0.063, 0.083, 0.060], 4, 0., 4, 6);
+            ellipsoid(m, [0., 0.962, -0.002], [0.066, 0.046, 0.063], 7, 0., 4, 6);
+        });
         m
     }
     pub(super) fn anatomical() -> Self {
@@ -293,6 +306,81 @@ fn curled_hand(p: Vec3, n: Vec3, frame: glam::Quat) -> (Vec3, Vec3) {
     (knuckle + frame * bent, frame * glam::Quat::from_rotation_z(-angle) * frame.inverse() * n)
 }
 
+/// The rigid parts of the street silhouette, each carried by one bone.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StreetPart { Hips, Chest, Head, ThighL, ShinL, FootL, ThighR, ShinR, FootR, UpperArmL, ForearmL, UpperArmR, ForearmR }
+
+/// Joint positions of one street silhouette pose, in the body-height units
+/// of the crowd meshes (feet at 0, crown near 1, facing +Z, the person's
+/// left at +X). Each rigid part turns from its rest direction to the posed
+/// one about its upper joint, so a walking capture sampled for the fitted
+/// Warp Humans poses the silhouette too.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StreetPose {
+    pub pelvis: Vec3,
+    pub chest: Vec3,
+    pub neck: Vec3,
+    pub head: Vec3,
+    /// Left then right.
+    pub hip: [Vec3; 2],
+    pub knee: [Vec3; 2],
+    pub ankle: [Vec3; 2],
+    pub toe: [Vec3; 2],
+    pub shoulder: [Vec3; 2],
+    pub elbow: [Vec3; 2],
+    pub wrist: [Vec3; 2],
+}
+
+impl StreetPose {
+    /// The joints the silhouette mesh was modelled around.
+    pub const REST: StreetPose = StreetPose {
+        pelvis: Vec3::new(0., 0.50, 0.),
+        chest: Vec3::new(0., 0.70, 0.),
+        neck: Vec3::new(0., 0.80, 0.),
+        head: Vec3::new(0., 0.90, 0.005),
+        hip: [Vec3::new(0.062, 0.48, 0.), Vec3::new(-0.062, 0.48, 0.)],
+        knee: [Vec3::new(0.059, 0.275, 0.), Vec3::new(-0.059, 0.275, 0.)],
+        ankle: [Vec3::new(0.056, 0.06, 0.004), Vec3::new(-0.056, 0.06, 0.004)],
+        toe: [Vec3::new(0.057, 0.02, 0.10), Vec3::new(-0.057, 0.02, 0.10)],
+        shoulder: [Vec3::new(0.133, 0.80, 0.), Vec3::new(-0.133, 0.80, 0.)],
+        elbow: [Vec3::new(0.143, 0.64, 0.01), Vec3::new(-0.143, 0.64, 0.01)],
+        wrist: [Vec3::new(0.148, 0.52, 0.018), Vec3::new(-0.148, 0.52, 0.018)],
+    };
+
+    /// The bone (upper joint, lower joint) that carries a part.
+    fn bone(&self, part: StreetPart) -> (Vec3, Vec3) {
+        use StreetPart::*;
+        match part {
+            Hips => (self.pelvis, self.chest),
+            Chest => (self.pelvis, self.neck),
+            Head => (self.neck, self.head),
+            ThighL => (self.hip[0], self.knee[0]),
+            ShinL => (self.knee[0], self.ankle[0]),
+            FootL => (self.ankle[0], self.toe[0]),
+            ThighR => (self.hip[1], self.knee[1]),
+            ShinR => (self.knee[1], self.ankle[1]),
+            FootR => (self.ankle[1], self.toe[1]),
+            UpperArmL => (self.shoulder[0], self.elbow[0]),
+            ForearmL => (self.elbow[0], self.wrist[0]),
+            UpperArmR => (self.shoulder[1], self.elbow[1]),
+            ForearmR => (self.elbow[1], self.wrist[1]),
+        }
+    }
+
+    /// Where this pose carries a rest-pose point and normal of `part`.
+    pub(super) fn carry(&self, part: StreetPart, p: Vec3, n: Vec3) -> (Vec3, Vec3) {
+        let (a0, b0) = Self::REST.bone(part);
+        let (a1, b1) = self.bone(part);
+        let turn = glam::Quat::from_rotation_arc((b0 - a0).normalize(), (b1 - a1).normalize_or(b0 - a0));
+        (a1 + turn * (p - a0), turn * n)
+    }
+}
+
+const STREET_PARTS: [StreetPart; 13] = {
+    use StreetPart::*;
+    [Hips, Chest, Head, ThighL, ShinL, FootL, ThighR, ShinR, FootR, UpperArmL, ForearmL, UpperArmR, ForearmR]
+};
+
 impl super::Instance {
     // Nonnegative weights keep every landmark inside the four registered
     // reference heads. Squaring twice still allows distinctive individuals.
@@ -317,16 +405,17 @@ impl super::Instance {
         1. + regions[0] * zone(0.78, 0.12) + regions[1] * zone(0.57, 0.13)
             + regions[2] * zone(0.48, 0.11)
     }
-    /// One fixed walking silhouette in the opaque scene. Materials are shared by
-    /// all poses of an identity. The geometry is the mesh tier of the stadium crowd.
-    pub fn street_silhouette(&self, materials: [u32; 5], swing: f32) -> crate::cluster::ClusterMesh {
+    /// One fixed pose of the street silhouette in the opaque scene. Materials
+    /// are shared by all poses of an identity.
+    pub fn street_silhouette(&self, materials: [u32; 5], pose: &StreetPose) -> crate::cluster::ClusterMesh {
         use crate::cluster::{ClusterMesh, Part, Vertex as SceneVertex};
-        let mesh = Mesh::street();
+        static MESH: std::sync::OnceLock<Mesh> = std::sync::OnceLock::new();
+        let mesh = MESH.get_or_init(Mesh::street);
         let mut groups: [(Vec<SceneVertex>, Vec<u32>); 5] = Default::default();
         let scale = self.body_scale();
         let breadth = self.regional_breadths();
         let mut remap = Vec::with_capacity(mesh.vertices.len());
-        for v in mesh.vertices {
+        for v in &mesh.vertices {
             let sleeve = v.arm != 0. && self.outfit() != 1 && v.material == 4 && v.center[1] > 0.53;
             let group = if sleeve { 0 } else { match v.material { 1 => 0, 2 => 1, 3 => 2, 4 => 3, 7 => 4, _ => unreachable!() } };
             let mut pos = Vec3::from(v.pos);
@@ -340,17 +429,11 @@ impl super::Instance {
                 pos.z *= 1.12;
             }
             pos.x *= Self::width_at(breadth, pos.y);
-            let (pivot, rotation) = if v.arm != 0. {
-                (0.77, 0.42 * v.arm * swing)
-            } else if v.center[0] != 0. && matches!(v.material, 2 | 3) {
-                (0.463, -0.55 * v.center[0].signum() * swing)
-            } else { (0., 0.) };
-            let at = Vec3::Y * pivot;
-            let q = glam::Quat::from_rotation_x(rotation);
+            let (pos, normal) = pose.carry(STREET_PARTS[v.bones[0] as usize], pos, Vec3::from(v.normal));
             remap.push((group, groups[group].0.len() as u32));
             groups[group].0.push(SceneVertex {
-                pos: ((at + q * (pos - at)) * scale).into(),
-                normal: ((q * Vec3::from(v.normal)) / scale).normalize().into(),
+                pos: (pos * scale).into(),
+                normal: (normal / scale).normalize().into(),
                 uv: [0.; 2],
             });
         }
@@ -360,7 +443,7 @@ impl super::Instance {
         }
         let parts: Vec<_> = groups.iter().zip(materials).map(|((vertices, indices), material)|
             Part { vertices, indices, material }).collect();
-        ClusterMesh::build_fixed(&parts, [0., 0.50 * scale.y, 0., 0.59 * scale.max_element()])
+        ClusterMesh::build_fixed(&parts, [0., 0.50 * scale.y, 0., 0.62 * scale.max_element()])
     }
 
     pub fn body_mesh(&self) -> (Vec<BodyVertex>, Vec<u32>) {
