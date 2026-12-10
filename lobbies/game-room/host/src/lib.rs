@@ -1076,6 +1076,11 @@ pub mod page {
             Some((id, folder, h.players, entry))
         });
         let Some((game, folder, players, entry)) = found else { app::web::log(&format!("{game}: not on this page, or a game is loading")); return };
+        // Timed step by step (app::load_report): the bar follows what this
+        // device took before, and the load goes to Sentry once its first
+        // frame is on screen (app::web's on_screen, Android's first frame
+        // after the switch).
+        app::load_report::begin(&game);
         app::web::progress(Some(0.05), &format!("Loading {}", with(|h| title(&h.party, &game))));
         // Firefox (and Zen): behind the page's curtain, the room not drawn
         // while the game compiles (app::web::curtain). An HTML game not
@@ -1183,6 +1188,7 @@ pub mod page {
                     Ok(l) => l,
                     Err(e) => {
                         app::web::log(&format!("{folder}: {e}"));
+                        app::load_report::cancel();
                         app::web::progress(None, "Could not load");
                         // Said in the room, on every host: the game and why
                         // (Joep, 10 December 2026: a game that didn't load

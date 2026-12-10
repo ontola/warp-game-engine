@@ -67,10 +67,35 @@ Useful queries (Explore, Traces): `transaction:"load spaceracer"` grouped by
 `load` and `gpu`; spans with `span.op:load.renderer` sorted by duration for
 the slowest renderer sections.
 
+## Browser and Android hosts
+
+The browser page and the Android app load a game in their own process; the
+room's loading card follows `app::web::progress` (`app::android::progress`
+on Android). The same clock times those loads without a party:
+
+- Play (`lobbies/game-room/host/src/lib.rs`) calls `app::load_report::begin(game)`.
+- Every progress line while it runs is a step (`load::local_step`); numbers
+  in the text ("3 of 43 shaders", "12 s") do not make a new step. Once this
+  device has loaded the game before, the fraction shown is the measured one;
+  until then the host's own guess (in the browser weighted by shader cost).
+- The room asks `app::web::loading()` every tick; between progress calls the
+  measured bar moves on through a long step, and a renderer section reads as
+  "compiling shaders" and the like.
+- The load ends at the game's first frame on screen (the page's `on_screen`,
+  Android's first frame after the switch); a game that fails is dropped
+  (`load_report::cancel`).
+- History: the browser's localStorage, the Android app's data
+  (`load-times-<game>.json`). Cold means a new page build (`data-version`) or
+  a new native library on Android.
+- Reports: the page sends through `error-report.js`
+  (`window.splitscreenLoadReport`, at most 30 a page, through splitscreen.club's
+  relay like the error reports), tagged `host:browser` and `browser`; the
+  Android app sends directly, `host:android`.
+
+A game warmed in a Web Worker builds in the worker's own wasm instance: its
+renderer sections are not timed, only the steps the page shows.
+
 ## Not yet
 
-- The browser host and the Android host load games in their own process and
-  have their own progress (`app::web::progress`, `app::android::progress`);
-  they do not use this clock or send load reports yet.
 - A single pipeline compile cannot be split: a cold `shade_pipeline` still
   takes as long as it takes, the bar only says so honestly.

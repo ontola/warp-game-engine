@@ -15,13 +15,21 @@
 //! means half the expected time, and a thread moves the bar through a long
 //! step while the main thread is blocked in it.
 //!
+//! A host that loads games in its own process (the browser page, the
+//! Android app) uses the same clock without a party: [`begin`] when Play is
+//! pressed, [`local_step`] for each step it shows, [`live`] for the bar now,
+//! [`finish`] when the game is on screen. It keeps its history in the
+//! host's own storage ([`set_store`]: localStorage, the app's files).
+//!
 //! What is measured also goes to a report sink ([`set_report`]): the app
 //! shell sends it to Sentry as a transaction with one span per step, so load
 //! times per game, step, device and cold/warm can be compared.
 use serde_json::{json, Value};
 use std::sync::mpsc::Sender;
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+#[cfg(any(test, not(target_arch = "wasm32")))]
+use std::time::Duration;
+use web_time::Instant;
 
 /// Prefix of the renderer's own sections.
 pub const SCENE: &str = "scene/";
@@ -83,6 +91,7 @@ struct Clock {
 struct Global {
     clock: Option<Clock>,
     out: Option<Sender<Value>>,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     ticker: bool,
 }
 
@@ -92,6 +101,17 @@ fn global() -> &'static Mutex<Global> {
 }
 type Sink = Box<dyn Fn(Report) + Send + Sync>;
 fn sink() -> &'static Mutex<Option<Sink>> { static S: OnceLock<Mutex<Option<Sink>>> = OnceLock::new(); S.get_or_init(|| Mutex::new(None)) }
+
+type Read = fn(&str) -> Option<String>;
+type Write = fn(&str, &str);
+static STORE: OnceLock<(Read, Write)> = OnceLock::new();
+static BUILD: OnceLock<String> = OnceLock::new();
+/// Keep history in the host's storage instead of files (the browser's
+/// localStorage, the Android app's data). Once per process.
+pub fn set_store(read: Read, write: Write) { let _ = STORE.set((read, write)); }
+/// What identifies this build when the executable does not (the page's
+/// `data-version`): a new one is a cold load. Once per process.
+pub fn set_build(stamp: &str) { let _ = BUILD.set(stamp.to_string()); }
 
 /// Measured progress is on unless WARP_LOAD_CLOCK=off.
 pub fn enabled() -> bool { std::env::var("WARP_LOAD_CLOCK").map_or(true, |v| v != "off" && v != "0") }
@@ -158,11 +178,66 @@ pub fn finish() -> Option<Report> {
     Some(report)
 }
 
+/// A host in this process starts loading `game` (Play): a new clock, an
+/// unfinished one before it dropped.
+pub fn begin(game: &str) {
+    let mut g = global().lock().unwrap_or_else(|e| e.into_inner());
+    g.clock = Some(Clock::new(game, false, Instant::now()));
+}
+
+/// A step the host shows while a [`begin`] load runs. Numbers in `text`
+/// ("3 of 43 shaders", "12 s") do not make a new step. Returns where the
+/// bar should be, 0..1, once this machine has loaded the game before;
+/// None: keep the host's own guess.
+pub fn local_step(text: &str) -> Option<f32> {
+    let name = normalize(text);
+    let mut g = global().lock().unwrap_or_else(|e| e.into_inner());
+    let c = g.clock.as_mut().filter(|c| !c.finished && c.session.is_none())?;
+    let now = Instant::now();
+    if c.current.as_ref().is_none_or(|(k, _)| base(k) != name) {
+        let at = c.ms(now);
+        c.end_current(at);
+        let key = c.key(&name);
+        c.current = Some((key, at));
+        c.boundary = at;
+    }
+    let (p, _) = c.report_due(now).unwrap_or_else(|| c.sent.clone());
+    c.learned.then_some(p as f32 / 100.0)
+}
+
+/// The bar now while a [`begin`] load runs and this machine knows the game:
+/// 0..1 and what it is doing (a renderer section's words when in one).
+pub fn live() -> Option<(f32, Option<&'static str>)> {
+    let mut g = global().lock().unwrap_or_else(|e| e.into_inner());
+    let c = g.clock.as_mut().filter(|c| !c.finished && c.session.is_none() && c.learned)?;
+    let section = c.running().and_then(|r| label(&r.0));
+    let (p, _) = c.report_due(Instant::now()).unwrap_or_else(|| c.sent.clone());
+    Some((p as f32 / 100.0, section))
+}
+
+/// A [`begin`] load that will not finish (the game did not load): dropped,
+/// not learned.
+pub fn cancel() {
+    let mut g = global().lock().unwrap_or_else(|e| e.into_inner());
+    if g.clock.as_ref().is_some_and(|c| !c.finished && c.session.is_none()) { g.clock = None; }
+}
+
+/// "Loading Spellstorm (3/12)" and "(4/12)" are one step.
+fn normalize(text: &str) -> String {
+    let mut out = String::new();
+    let mut digits = false;
+    for ch in text.chars() {
+        if ch.is_ascii_digit() || (digits && ch == '.') { if !digits { out.push('#'); } digits = true; } else { digits = false; out.push(ch); }
+    }
+    out
+}
+
 fn send(g: &Global, percent: &u32, label: &str) {
     let (Some(out), Some(session)) = (&g.out, g.clock.as_ref().and_then(|c| c.session.as_ref())) else { return };
     let _ = out.send(json!({"type":"progress", "session":session, "percent":percent, "text":label}));
 }
 
+#[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
 fn start_ticker(g: &mut Global) {
     #[cfg(not(target_arch = "wasm32"))]
     if !g.ticker {
@@ -194,7 +269,7 @@ impl Clock {
         let stamp = build_stamp();
         let kind = if again { Kind::Again } else if history.as_ref().is_some_and(|h| h["build"].as_str() == Some(stamp.as_str())) { Kind::Warm } else { Kind::Cold };
         let learned = history.as_ref().and_then(|h| steps_of(&h[kind.name()]).or_else(|| steps_of(&h["warm"])).or_else(|| steps_of(&h["cold"])));
-        let began_unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+        let began_unix = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
         Clock { game: game.into(), kind, began: now, began_unix, done: vec![], shown_at_done: vec![], current: None, boundary: 0.0,
             learned: learned.is_some(), expected: learned.unwrap_or_else(defaults), finished: false, sent: (0, String::new()), session: None }
     }
@@ -282,9 +357,27 @@ fn defaults() -> Vec<(String, f64)> {
 /// What identifies this build: a new executable is a cold load (its shaders
 /// are not in the pipeline cache yet).
 fn build_stamp() -> String {
+    if let Some(b) = BUILD.get() { return b.clone(); }
+    #[cfg(target_os = "android")]
+    if let Some(s) = module_stamp() { return s; }
     std::env::current_exe().ok().and_then(|p| std::fs::metadata(p).ok())
         .map(|m| format!("{}-{}", m.len(), m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs())))
         .unwrap_or_default()
+}
+
+/// Android runs inside app_process: the library this code is in says the build.
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+fn module_stamp() -> Option<String> {
+    let here = build_stamp as fn() -> String as usize;
+    let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
+    let path = maps.lines().find_map(|l| {
+        let (range, rest) = l.split_once(' ')?;
+        let (a, b) = range.split_once('-')?;
+        let (a, b) = (usize::from_str_radix(a, 16).ok()?, usize::from_str_radix(b, 16).ok()?);
+        (a <= here && here < b).then(|| rest.split_whitespace().nth(4).map(str::to_string)).flatten()
+    })?;
+    let m = std::fs::metadata(path).ok()?;
+    Some(format!("{}-{}", m.len(), m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs()))
 }
 
 struct History;
@@ -301,11 +394,14 @@ impl History {
         let safe: String = game.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
         Some(Self::dir()?.join(format!("{safe}.json")))
     }
-    fn read(game: &str) -> Option<Value> { serde_json::from_slice(&std::fs::read(Self::path(game)?).ok()?).ok() }
+    fn key(game: &str) -> String { format!("load-times-{}.json", game.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect::<String>()) }
+    fn read(game: &str) -> Option<Value> {
+        if let Some((read, _)) = STORE.get() { return serde_json::from_str(&read(&Self::key(game))?).ok(); }
+        serde_json::from_slice(&std::fs::read(Self::path(game)?).ok()?).ok()
+    }
     /// Keep this load's steps for the next one of its kind, blended with the
     /// last so one odd load does not throw the bar off.
     fn learn(r: &Report) {
-        let Some(path) = Self::path(&r.game) else { return };
         let mut h = Self::read(&r.game).unwrap_or_else(|| json!({}));
         let old = steps_of(&h[r.kind.name()]).unwrap_or_default();
         let blended: Vec<Value> = r.steps.iter().map(|(k, _, ms)| {
@@ -314,6 +410,8 @@ impl History {
         }).collect();
         h[r.kind.name()] = Value::Array(blended);
         if r.kind != Kind::Again { h["build"] = json!(build_stamp()); }
+        if let Some((_, write)) = STORE.get() { return write(&Self::key(&r.game), &h.to_string()); }
+        let Some(path) = Self::path(&r.game) else { return };
         if let Some(d) = path.parent() { let _ = std::fs::create_dir_all(d); }
         let tmp = path.with_extension("json.tmp");
         if std::fs::write(&tmp, h.to_string()).is_ok() { let _ = std::fs::rename(&tmp, &path); }
@@ -366,6 +464,16 @@ mod tests {
         c.end_current(10.0);
         assert_eq!(c.key("building the scene"), "building the scene#2");
         assert_eq!(base("scene/x#3"), "scene/x");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_library_this_code_is_in_has_a_stamp() { assert!(module_stamp().is_some_and(|s| s.contains('-'))); }
+
+    #[test]
+    fn numbers_do_not_make_new_steps() {
+        assert_eq!(normalize("Preparing graphics: 3 of 43 shaders"), normalize("Preparing graphics: 40 of 43 shaders"));
+        assert_eq!(normalize("Preparing graphics, 12.5 s"), "Preparing graphics, # s");
     }
 
     #[test]
