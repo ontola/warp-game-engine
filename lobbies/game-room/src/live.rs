@@ -872,6 +872,7 @@ impl Game for Lobby {
             frame.set_scene(&self.stage.scene, &self.stage.light);
             let mut screen = Screen::new(frame.gpu)?;
             self.stage.upload(frame.gpu, frame.renderer().unwrap(), &mut screen)?;
+            self.props.renderer_ready(frame.gpu, frame.renderer().unwrap())?;
             self.screen = Some(screen);
             self.uploaded = true;
             self.since_paint = 1.0;
