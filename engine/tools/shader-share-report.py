@@ -401,7 +401,8 @@ def browser_run(web, folder, query, games, timeout, offline=False):
     """play-smoke.cjs over WEB with both pipeline logs into FOLDER."""
     folder.mkdir(parents=True, exist_ok=True)
     command = ["node", str(ROOT / "engine/tools/play-smoke.cjs"), str(web), "--pipelines", str(folder / "pipes.jsonl"),
-               "--pipeline-log", str(folder / "engine.jsonl"), "--report", str(folder / "smoke.json"), "--shots", str(folder / "shots")] + (["--offline"] if offline else [])
+               "--pipeline-log", str(folder / "engine.jsonl"), "--report", str(folder / "smoke.json"), "--shots", str(folder / "shots"),
+               "--shaders", str(folder / "wgsl")] + (["--offline"] if offline else [])
     if query:
         command += ["--query", query]
     if games:
