@@ -39,6 +39,8 @@ pub mod profile;
 pub mod frame_rate;
 pub mod back_chord;
 pub mod bench;
+#[cfg(any(target_arch = "wasm32", test))]
+mod room_lighting;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 /// A game in a Web Worker with its own canvas (the browser's warm game).

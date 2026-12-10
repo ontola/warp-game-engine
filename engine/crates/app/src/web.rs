@@ -4,6 +4,7 @@
 //! fixed ticks, keyboard, mouse and gamepads (Gamepad API), the game's
 //! frame and HUD. No debug menu, screenshots, HDR or adaptive quality yet.
 
+use crate::room_lighting::RoomLighting;
 use crate::{Draw, Frame, Game, Output, Screen, input::Devices};
 use render::{Gpu, Renderer};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
@@ -1010,7 +1011,7 @@ fn room_compact() -> bool {
     match query_param("shade").as_deref() {
         Some("full") => false,
         _ if firefox() => true,
-        _ => !IN_GAME.with(std::cell::Cell::get) && ROOM_SHADE.get() != 2,
+        _ => !IN_GAME.with(std::cell::Cell::get) && ROOM_LIGHTING.get() != RoomLighting::FullActive,
     }
 }
 
@@ -1238,9 +1239,7 @@ pub enum Exit {
 /// a quit game keeps running.
 thread_local! {
     static IN_GAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// The room's lighting: 0 compact (its first frames), 1 the full one
-    /// compiling in the background, 3 compiled, 2 full ([`room_shade_later`]).
-    static ROOM_SHADE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    static ROOM_LIGHTING: std::cell::Cell<RoomLighting> = const { std::cell::Cell::new(RoomLighting::Compact) };
     /// F4 went down: a game leaves to report a bug on its next tick, the room reads it with [`take_report_key`].
     static REPORT_KEY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -1293,7 +1292,7 @@ pub fn in_game() -> bool { IN_GAME.with(std::cell::Cell::get) }
 /// The room's renderer is made for good: its full lighting is in (or it
 /// keeps the compact one). Until then a renderer made for another game
 /// could set the global render hooks the room's next renderer reads.
-pub fn room_lighting_settled() -> bool { ROOM_SHADE.get() == 2 || !room_shade_later() }
+pub fn room_lighting_settled() -> bool { ROOM_LIGHTING.get() == RoomLighting::FullActive || !room_shade_later() }
 
 pub fn on_exit(f: impl FnMut(Exit) -> bool + 'static) { EXIT.with(|e| *e.borrow_mut() = Some(Box::new(f))); }
 
@@ -1659,8 +1658,11 @@ impl Shell {
         }
         // The room is up with the compact lighting: compile the full one in
         // the background (a stand-in scene, as above), then swap renderers.
-        if !IN_GAME.with(std::cell::Cell::get) && live.renderer.is_some() && ROOM_SHADE.get() == 0 && room_shade_later() && !room_forward() && prewarm() && room_steady() {
-            ROOM_SHADE.set(1);
+        let lobby_has_renderer = !IN_GAME.get() && live.renderer.is_some();
+        if lobby_has_renderer && ROOM_LIGHTING.get() == RoomLighting::Compact
+            && room_shade_later() && !room_forward() && prewarm() && room_steady()
+        {
+            ROOM_LIGHTING.set(RoomLighting::CompilingFull);
             let t = Instant::now();
             wgpu::webgpu::set_prewarm(true); render::frame::set_pipelines_only(true);
             render::frame::set_force_compact_shade(false);
@@ -1680,13 +1682,13 @@ impl Shell {
                 let _kept = wasm_bindgen_futures::JsFuture::from(all).await;
                 log(&format!("{title}: full lighting compiled in {:.0} ms", t.elapsed().as_secs_f32() * 1000.0));
                 log_slowest_pipelines(&title, start);
-                if ROOM_SHADE.get() == 1 { ROOM_SHADE.set(3); }
+                ROOM_LIGHTING.set(ROOM_LIGHTING.get().compile_finished());
             });
         }
         // Compiled: the room makes its renderer again with it (the pipelines
         // come from wgpu's memo, no compile).
-        if !IN_GAME.with(std::cell::Cell::get) && live.renderer.is_some() && ROOM_SHADE.get() == 3 {
-            ROOM_SHADE.set(2);
+        if ROOM_LIGHTING.get().can_activate(lobby_has_renderer) {
+            ROOM_LIGHTING.set(RoomLighting::FullActive);
             live.renderer = None;
             log(&format!("{}: full lighting", self.cfg.title));
         }

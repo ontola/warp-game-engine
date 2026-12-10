@@ -26,6 +26,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
 - [Shader sharing baseline: what each game compiles on top of the room, 9 December](2026-12-09-shader-sharing-baseline.md)
 - [One explosion for WTA and Growing Guns, 9 December](2026-12-09-shared-explosion.md)
 - [Downhill Rush ported to Luau, 9 December](2026-12-09-downhill-rush-port.md)
+- [Host tick cost for 768 replicated street residents](2026-12-09-street-crowd-replication.md)
 - [Card tier for baked trees, 3 to 4 December](2026-12-03-card-trees.md)
 - [Forest flight frame times: sun levels kept across range and ladder changes, shadow scale swings, slots that cast nothing](2026-12-02-forest-flight-frame-times.md)
 - [Tree detail flickering up close at 4K, 2 December](2026-12-02-close-tree-flicker.md)

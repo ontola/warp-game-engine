@@ -28,7 +28,7 @@ pub const PHONE_SHARE: usize = 250;
 const BROWSER_VARIETY: usize = 2;
 
 use crate::config::HumanPool;
-use crate::online::{self, WDistant, WDoll, WHuman};
+use crate::online::{self, CrowdUpdate, WDoll, WHuman};
 
 const RIG_JSON: &[u8] = include_bytes!("../../../assets/humans/rig/player-rig.json");
 const RIG_ANIM: &[u8] = include_bytes!("../../../assets/humans/rig/player.anim.bin");
@@ -800,11 +800,15 @@ impl Humans {
         true
     }
 
-    /// Everyone as an online follower needs them (`online.rs`): the people,
-    /// and each street-crowd pool's latest batch with its number.
-    pub(crate) fn mirror_out(&self) -> (BTreeMap<u32, WHuman>, Vec<(String, u64, WDistant)>) {
+    pub(crate) fn distant_crowds(&self) -> impl Iterator<Item = (&str, &crate::distant_humans::Distant)> {
+        self.pools.iter().filter(|(_, pool)| pool.cfg.distant > 0)
+            .map(|(name, pool)| (name.as_str(), &pool.distant))
+    }
+
+    /// The fitted people as an online follower sees them.
+    pub(crate) fn mirror_people(&self) -> BTreeMap<u32, WHuman> {
         let rig = Rig::shared().ok();
-        let people = self.people.iter().map(|(&id, p)| {
+        self.people.iter().map(|(&id, p)| {
             let doll = rig.and_then(|rig| {
                 let mut palette = vec![Mat4::IDENTITY; rig.character.joint_count];
                 let centre = doll_pose(rig, &self.dolls, &self.mirrored_dolls, id, 1.0, &mut palette)?;
@@ -818,19 +822,13 @@ impl Humans {
                 coil: (p.coil.clamp(-1.0, 1.0) * 10000.0).round() as i16,
                 hold: [online::mm(p.hold.grip), online::mm(p.hold.support)], pitch: online::angle(p.hold.pitch), doll,
             })
-        }).collect();
-        let crowds = self.pools.iter().filter(|(_, pool)| pool.cfg.distant > 0)
-            .map(|(name, pool)| (name.clone(), pool.distant.generation(), pool.distant.mirror_out())).collect();
-        (people, crowds)
+        }).collect()
     }
 
     /// An online follower: show these people as the host has them (and
     /// forget `gone`), and the street crowds' new batches.
-    pub(crate) fn mirror_in(&mut self, people: &[(u32, WHuman)], gone: &[u32], crowds: &[(String, WDistant)]) {
+    pub(crate) fn mirror_in(&mut self, people: &[(u32, WHuman)], gone: &[u32], crowds: &[(String, CrowdUpdate)]) {
         for id in gone { self.remove(*id); }
-        for (pool, d) in crowds {
-            if let Some(p) = self.pools.get_mut(pool) { p.distant.mirror_in(d); }
-        }
         for (id, w) in people {
             let Some(pool) = self.pools.get_mut(&w.pool) else { continue };
             let slot = w.slot as usize;
@@ -847,7 +845,6 @@ impl Humans {
                 self.people.insert(*id, Person { pool: w.pool.clone(), slot, look: 0, size: Vec3::ONE, resident: None, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, from: Gait::default(), to: Gait::default(), pose: String::new(), hold: Hold::default(), prev_hold: Hold::default(), t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, age: (hash(*id as u64, 7) % 1000) as f32 * 0.01, fresh: true });
                 self.next = self.next.max(id + 1);
             }
-            if let Some(key) = w.resident && let Some(pool) = self.pools.get_mut(&w.pool) { pool.distant.set_fitted(key as usize, true); }
             let p = self.people.get_mut(id).unwrap();
             p.look = w.look as usize;
             p.size = online::unmm(w.size);
@@ -867,6 +864,11 @@ impl Humans {
                 }
                 None => { self.mirrored_dolls.remove(id); }
             }
+        }
+        // Removal can return a fitted resident to its street slot. The host's
+        // final visibility for that slot takes precedence.
+        for (pool, update) in crowds {
+            if let Some(pool) = self.pools.get_mut(pool) { pool.distant.apply_update(update); }
         }
     }
 

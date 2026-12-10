@@ -6,7 +6,8 @@
 //! such a device, or with `KERN_PORTABLE=1` (renderer-switches.md).
 use crate::{Gpu, Lighting, ViewRect, FrameStats};
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec3};
+use glam::Vec3;
+use crate::frame::ViewMatrices;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -130,14 +131,14 @@ impl Portable {
     /// Draw each view into `output` at its rectangle. `enc` already holds
     /// this frame's procedural terrain build.
     #[allow(clippy::too_many_arguments)]
-    pub fn render(&mut self, gpu: &Gpu, mut enc: wgpu::CommandEncoder, views: &[ViewRect], matrices: &[Mat4], light: &Lighting, horizon: Vec3, output: &wgpu::Texture) -> FrameStats {
+    pub fn render(&mut self, gpu: &Gpu, mut enc: wgpu::CommandEncoder, views: &[ViewRect], matrices: &[ViewMatrices], light: &Lighting, horizon: Vec3, output: &wgpu::Texture) -> FrameStats {
         let mut stats = FrameStats::default();
         let exposure = 1.0 / (1.2 * 2f32.powf(light.ev100));
         for (vi, view) in views.iter().enumerate() {
             let size = [view.w, view.h];
             if self.targets.len() <= vi { self.targets.push(self.target(gpu, size)); }
             if self.targets[vi].size != size { self.targets[vi] = self.target(gpu, size); }
-            let vp = matrices[vi];
+            let vp = matrices[vi].view_projection;
             // The slots in view (frustum test on each patch's sphere).
             let rows: [glam::Vec4; 4] = std::array::from_fn(|i| vp.row(i));
             let planes = [rows[3] + rows[0], rows[3] - rows[0], rows[3] + rows[1], rows[3] - rows[1], rows[3] - rows[2]];
