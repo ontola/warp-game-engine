@@ -7,10 +7,12 @@
 //! members and replacement words once, sun owners when they change, groups
 //! after each refit, materials when they are edited. Vec4 0 holds where the
 //! first four start, in words (groups in vec4s); vec4 1 the member word
-//! count and where materials and replacement words start, in vec4s.
-//! Read in cull.wgsl through cluster_tree_at(i), spatial_member(i),
-//! sun_owner(i), spatial_header(), spatial_group(i), cull_material(i) and
-//! cull_voxel_replacement_at(i).
+//! count, where materials and replacement words start, in vec4s, and the
+//! scene's instance count (fixed for a renderer's life: an override constant
+//! would make every cull pipeline differ per scene, a shader cache miss per
+//! game). Read in cull.wgsl through cluster_tree_at(i), spatial_member(i),
+//! sun_owner(i), spatial_header(), spatial_group(i), cull_material(i),
+//! cull_voxel_replacement_at(i) and instance_count().
 use crate::Gpu;
 
 pub(crate) const TREE: usize = 0;
@@ -26,7 +28,7 @@ pub(crate) struct CullTables {
 }
 
 impl CullTables {
-    pub fn new(gpu: &Gpu, sources: [&wgpu::Buffer; 6]) -> Self {
+    pub fn new(gpu: &Gpu, sources: [&wgpu::Buffer; 6], instances: u32) -> Self {
         let mut regions = [0u64; 6];
         let mut end = 256u64;
         for (region, source) in regions.iter_mut().zip(sources) {
@@ -36,7 +38,7 @@ impl CullTables {
         let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("cull tables"), size: end,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let header = [(regions[0] / 4) as u32, (regions[1] / 4) as u32, (regions[2] / 4) as u32, (regions[3] / 16) as u32,
-            (sources[MEMBERS].size() / 4) as u32, (regions[4] / 16) as u32, (regions[5] / 16) as u32, 0];
+            (sources[MEMBERS].size() / 4) as u32, (regions[4] / 16) as u32, (regions[5] / 16) as u32, instances];
         gpu.queue.write_buffer(&buffer, 0, bytemuck::cast_slice(&header));
         let tables = CullTables { buffer, regions };
         let mut enc = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("cull table copies") });

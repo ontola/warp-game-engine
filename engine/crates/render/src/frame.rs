@@ -2899,7 +2899,7 @@ impl Renderer {
         // a game mask, which may cut any material, and for bounded draws.
         let raster_split=cluster_buckets && !bounded_draws && !crate::shaders::has_game_mask()
             && !crate::switches::RASTER_SPLIT.off();
-        let cull_constants = [("SMALL_CLUSTER_TRIANGLES",small_cluster_triangles as f64),("INSTANCE_COUNT",scene.instances.len() as f64),("CLUSTER_BUCKETS", u8::from(cluster_buckets) as f64),
+        let cull_constants = [("SMALL_CLUSTER_TRIANGLES",small_cluster_triangles as f64),("CLUSTER_BUCKETS", u8::from(cluster_buckets) as f64),
                               ("EARLY_GRASS_CULL", u8::from(early_grass_cull) as f64), ("VOXEL_FAR_M", far_trees), ("RASTER_SPLIT", u8::from(raster_split) as f64),
                               ("VIRTUAL_PARALLEL", u8::from(!crate::switches::VIRTUAL_SERIAL_CULL.on()) as f64)];
         let raster_constants = [("CLUSTER_BUCKETS", u8::from(cluster_buckets) as f64), ("VOXEL_FAR_M", far_trees), ("DIRECT_BOUNDED",u8::from(bounded_draws)as f64)];
@@ -2925,7 +2925,7 @@ impl Renderer {
         let split_sun_cull = static_sun.as_ref().map(|_| (cull_compute("cull_sun_static"), cull_compute("cull_sun_dynamic")));
         let sun_owner_buffer = static_sun.as_ref().map(|s| s.owner_buffer().clone()).unwrap_or_else(||
             buffer(gpu, "disabled static sun owners", bytemuck::cast_slice(&[0u32,0,4,4]), wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC));
-        let cull_tables = crate::cull_tables::CullTables::new(gpu, [&cluster_traversal.buffer, &instance_groups.owners, &sun_owner_buffer, &instance_groups.groups, &materials, &voxel_replacement]);
+        let cull_tables = crate::cull_tables::CullTables::new(gpu, [&cluster_traversal.buffer, &instance_groups.owners, &sun_owner_buffer, &instance_groups.groups, &materials, &voxel_replacement], scene.instances.len() as u32);
         let compact_cull = (crate::switches::INSTANCE_BROADPHASE.on())
             .then(|| (cull_compute("instance_broadphase"), cull_compute("instance_dispatch"), cull_compute("cull_compacted")));
         let spatial_cull=instance_groups.enabled.then(||(cull_compute("spatial_select"),cull_compute("spatial_dispatch"),cull_compute("cull_spatial")));
@@ -7860,6 +7860,20 @@ mod layout_tests {
         }
         assert!((super::MAX_VISIBLE as u64) * 384 <= u32::MAX as u64);
         assert!((super::MAX_VISIBLE as u64) * 384 * 4 > u32::MAX as u64);
+    }
+
+    // The cull pipelines' override constants are code switches only, the
+    // same for every scene on a device; per-scene numbers (the instance
+    // count, cull_tables.rs vec4 1.w) are run-time words, so two games share
+    // the cull pipelines (shader-sharing log, 9 December 2026).
+    #[test]
+    fn cull_overrides_are_code_switches_not_scene_data() {
+        let source = super::cull_source();
+        let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+        let mut names: Vec<_> = module.overrides.iter().filter_map(|(_, o)| o.name.clone()).collect();
+        names.sort();
+        assert_eq!(names, ["CLUSTER_BUCKETS", "EARLY_GRASS_CULL", "RASTER_SPLIT", "SMALL_CLUSTER_TRIANGLES", "VIRTUAL_PARALLEL", "VOXEL_FAR_M"]);
+        assert!(source.contains("fn instance_count() -> u32 { return cull_tables[1].w; }"));
     }
 
     #[test]
