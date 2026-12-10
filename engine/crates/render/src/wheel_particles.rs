@@ -99,12 +99,14 @@ pub struct Shadows<'a> {
 }
 struct Target { size:(u32,u32), output:Option<wgpu::Texture>, uniform:wgpu::Buffer, order:wgpu::Buffer }
 pub struct WheelParticles {
-    pipeline:wgpu::RenderPipeline,layout:wgpu::BindGroupLayout,buffer:wgpu::Buffer,
+    /// None on the low tier, which draws no wheel particles (the pool still runs).
+    pipeline:crate::frame::VbOnly<wgpu::RenderPipeline>,layout:wgpu::BindGroupLayout,buffer:wgpu::Buffer,
     pool:Mutex<Pool>,targets:Mutex<Vec<Option<Target>>>,
 }
 pub fn shader_source()->&'static str {include_str!("shaders/wheel_particles.wgsl")}
 impl WheelParticles {
-    pub fn new(gpu:&Gpu)->Self {
+    /// `used` false (the low tier): no pipeline.
+    pub fn new(gpu:&Gpu,used:bool)->Self {
         let entries=(0..7).map(|binding|wgpu::BindGroupLayoutEntry {binding,visibility:wgpu::ShaderStages::VERTEX_FRAGMENT,count:None,
             ty:match binding {
                 0=>wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:None},
@@ -114,11 +116,13 @@ impl WheelParticles {
             }}).collect::<Vec<_>>();
         let layout=gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{label:Some("wheel particles"),entries:&entries});
         let pipeline_layout=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:Some("wheel particles"),bind_group_layouts:&[Some(&layout)],immediate_size:0});
-        let shader=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("wheel particles"),source:wgpu::ShaderSource::Wgsl(shader_source().into())});
-        let pipeline=gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("wheel dust and debris"),layout:Some(&pipeline_layout),
-            vertex:wgpu::VertexState{module:&shader,entry_point:Some("particle_vs"),compilation_options:Default::default(),buffers:&[]},
-            primitive:wgpu::PrimitiveState{cull_mode:None,..Default::default()},depth_stencil:None,multisample:Default::default(),
-            fragment:Some(wgpu::FragmentState{module:&shader,entry_point:Some("particle_fs"),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState{format:wgpu::TextureFormat::Rgba16Float,blend:Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),write_mask:wgpu::ColorWrites::ALL})]}),multiview_mask:None,cache: gpu.pipeline_cache()});
+        let pipeline=crate::frame::VbOnly(used.then(||{
+            let shader=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("wheel particles"),source:wgpu::ShaderSource::Wgsl(shader_source().into())});
+            gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("wheel dust and debris"),layout:Some(&pipeline_layout),
+                vertex:wgpu::VertexState{module:&shader,entry_point:Some("particle_vs"),compilation_options:Default::default(),buffers:&[]},
+                primitive:wgpu::PrimitiveState{cull_mode:None,..Default::default()},depth_stencil:None,multisample:Default::default(),
+                fragment:Some(wgpu::FragmentState{module:&shader,entry_point:Some("particle_fs"),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState{format:wgpu::TextureFormat::Rgba16Float,blend:Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),write_mask:wgpu::ColorWrites::ALL})]}),multiview_mask:None,cache: gpu.pipeline_cache()})
+        }));
         let buffer=gpu.device.create_buffer(&wgpu::BufferDescriptor{label:Some("shared wheel particle births"),size:(MAX_PARTICLES*std::mem::size_of::<Particle>())as u64,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
         Self{pipeline,layout,buffer,pool:Mutex::new(Pool::default()),targets:Mutex::new(Vec::new())}
     }
