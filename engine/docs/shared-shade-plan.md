@@ -114,9 +114,12 @@ the loading report must show it.
    (naga's compaction to that entry, `shaders::GameFree::constants`), so
    classify, the sky transmittance bake and the RSM filters take no feature
    constant at all, and fog injection only the irradiance and clustered
-   light ones. Two profiles, from the room's and the games' logs: `base`
+   light ones. One profile, from the room's and the games' logs: `base`
    (foliage, irradiance volume, skin and hair: the room and all eight Luau
-   games) and `vehicles` (also cars, tyre tracks, terrain, grass). Only
+   games). A scene with cars, tyre tracks, terrain or grass keeps its exact
+   features: a `vehicles` profile holding everything had only Sideways in
+   it, shared nothing, and cost Sideways about 40 s of first frame in
+   Chromium on the Mancave (10 December 2026). Only
    features the shader reaches through a material flag (or the irradiance
    volume) are rounded; resource-bound ones (grass shade, world terrain,
    foliage pages, meadow, field regions and roads), `procedural` (it also
