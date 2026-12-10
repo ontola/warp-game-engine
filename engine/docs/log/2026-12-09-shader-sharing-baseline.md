@@ -239,3 +239,70 @@ shade region); make the low tier's sky and depth pipelines from a module
 without the game text (forward_lit.wgsl split, like the shade game-free
 module); make the `fs`/`fs_srgb` pipeline for the other format only when
 it is first drawn with.
+
+## The instance count out of the cull key
+
+Added 10 December 2026. dab7b37 reads the scene's instance count from the
+cull tables' header (`cull_tables[1].w`, written once when the renderer is
+made) instead of the `INSTANCE_COUNT` override constant. Reports rerun on
+ec5182f (before) and dab7b37 (after), same session, same machine (lavapipe,
+two other agents building), Luau games, browser and compact profiles. The
+cull family is `cull`, `recover_tree_clusters`, `finalize`, `scatter` and
+`prepare_tree_phase`: their own pipelines and create ms per game.
+
+| Game | browser before: shared / own | after | cull family own ms before | after | compact before: shared / own | after | cull family own ms before | after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| hello-warp | 31 / 11 | 36 / 6 | 626 | 0 | 31 / 9 | 36 / 4 | 399 | 0 |
+| neon-siege | 31 / 11 | 36 / 6 | 511 | 0 | 31 / 9 | 36 / 4 | 499 | 0 |
+| neon-trails | 31 / 10 | 36 / 5 | 385 | 0 | 31 / 9 | 36 / 4 | 471 | 0 |
+| stack-together | 31 / 10 | 36 / 5 | 415 | 0 | 31 / 9 | 36 / 4 | 331 | 0 |
+| downhill-rush | 31 / 11 | 36 / 6 | 645 | 0 | 31 / 9 | 36 / 4 | 527 | 0 |
+| dead-miles | 31 / 13 | 36 / 8 | 333 | 0 | 31 / 12 | 36 / 7 | 317 | 0 |
+| warp-theft-auto | 31 / 43 | 36 / 38 | 528 | 0 | 31 / 34 | 36 / 29 | 301 | 0 |
+| relay-keepers | 31 / 11 | 36 / 6 | 610 | 0 | 31 / 9 | 36 / 4 | 475 | 0 |
+
+Every Luau game now shares the five cull pipelines with the room (0.3 to
+0.65 s of lavapipe create time per game, mostly `cull` and
+`recover_tree_clusters`). The games' other own create ms moved by more than
+that between the two runs (the shade module, under other builds' load), so
+only the cull family's numbers are comparable. In the forward run above
+(dab7b37, with the Rust games) sideways and growing-guns share the cull
+family too; spaceracer and spellstorm still miss on all five by
+`RASTER_SPLIT=0`.
+
+The other constants of the cull and raster pipelines, all left as they are:
+
+- `RASTER_SPLIT` (cull): off with a game mask (spaceracer, spellstorm) or
+  bounded draws. A code switch: it decides whether masked clusters get their
+  own buckets and draws, read per cluster in `count_cluster` and `scatter`
+  (hot), and those games' raster module text differs anyway (the mask is in
+  it), so making it a run-time word would put a branch on every cluster in
+  every game to share five cull pipelines with two games.
+- `CLUSTER_BUCKETS`, `EARLY_GRASS_CULL`, `VIRTUAL_PARALLEL` (cull),
+  `DIRECT_BOUNDED` (raster): renderer switches and device paths, equal for
+  every game on a device. Code switches.
+- `SMALL_CLUSTER_TRIANGLES` (cull): 8, or 12 with the simple cull
+  (`simple_mesh_culling` or `KERN_SIMPLE_CULL`), which also selects another
+  entry point (`cull_simple`). Follows a code path, not scene data; equal in
+  every game measured.
+- `VOXEL_FAR_M` (cull and raster): `Scene::voxel_far_distance_m`, per-scene
+  data, but 0 doubles as "no far trees" and removes the far-tree replacement
+  test from `instance_policy` and from the raster vertex shader (per
+  vertex). A run-time value would keep that test in every scene. 0 in every
+  game measured, so it splits nothing today; if two forest games with
+  different distances appear, split it into a bool override (the code
+  switch) and a run-time distance.
+- The raster pipelines' constants are equal in every game. The baseline's
+  "constants differ for growing-guns" on `raster` was the report's mistake:
+  that pipeline is the broadcast raster (`fs_broadcast`, live screen feeds),
+  which the room never makes; the report now says so (0721a2f).
+
+Frames: headless lavapipe frames (`warp script`, 640x360, ticks 60 and 120)
+of hello-warp, dead-miles and warp-theft-auto (many instances, trees), and
+`game-room shot` (640x360), on the default path and with
+`KERN_COMPACT_SHADE=1`, are identical before and after (max difference 0)
+when both runs are past the session's first run. A session's first run
+differed at tick 120 from every later run of the same binary
+(warp-theft-auto up to 15 levels, hello-warp 1), as known. `game-room
+live-shot` is not repeatable even with one binary (its people move
+differently each run), so it was not used for the comparison.

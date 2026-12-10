@@ -117,5 +117,9 @@ Luau game's own create time. Module text is half the cause; the per-scene
 constants keep even games with the room's exact text apart (the room has
 `FEATURE_FOLIAGE` and `FEATURE_IRRADIANCE`, no game does). Also found:
 every game without local lights compiles a second full shade ("shade
-without local lights"), and `INSTANCE_COUNT` as an override constant makes
-cull and four more pipelines unique per game.
+without local lights"). `INSTANCE_COUNT` as an override constant made
+cull and four more pipelines unique per game; it is a run-time word now
+and every game without a game mask shares them. On the low tier
+(`--profile forward`) most of a game's own compile is the visibility
+buffer's shade pipelines, which the forward frame never runs (log, "Low
+tier").
