@@ -40,6 +40,13 @@ pub struct Shot {
     pub offset: [f32; 3],
     pub fov: f32,
     pub hop_height: f64,
+    /// Replay camera kind: "chase" (rides along at `offset`), "trackside"
+    /// (stands beside the road and pans) or "drone" (flies along, slower).
+    #[serde(default)]
+    pub camera: String,
+    /// Shot number; a new number is a cut.
+    #[serde(default)]
+    pub cut: u32,
 }
 impl Race {
     pub fn begin_victory(&mut self, i: usize) {
@@ -67,6 +74,8 @@ impl Race {
                 offset: [-13., 6., -21.],
                 fov: 58.,
                 hop_height: 18.,
+                camera: "chase".into(),
+                cut: 0,
             },
         });
         let p = &mut self.pilots[i];

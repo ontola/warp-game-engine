@@ -68,6 +68,8 @@ struct Racer {
     spot_view: Option<usize>,
     /// Review camera beside the road at this track distance (`road-view D`).
     road_view: Option<f64>,
+    /// Review camera at a fixed world position (`camera x y z tx ty tz [fov]`).
+    free_view: Option<render::Camera>,
     weapon_view: bool,
     missile_view: bool,
     /// A pointer click on a menu row this tick: the side clicked (VR pointer).
@@ -239,6 +241,7 @@ impl Racer {
             previous,
             spot_view: None,
             road_view: None,
+            free_view: None,
             gpu: None,
             renderer_ahead: None,
             devices: vec![],
@@ -908,6 +911,14 @@ impl Game for Racer {
         if !self.live_settings.near_shadows {
             light.near_shadows = 0.;
         }
+        // A local player's warp drive floods the picture with light.
+        let warp = self.race.drivers.iter().filter(|d| !d.bot).map(|d| d.warp_fx).fold(0f32, f32::max);
+        if warp > 0.01 {
+            let c = &self.visuals.jets.config;
+            light.bloom_boost *= 1. + c.warp_bloom * warp;
+            light.bloom_threshold /= 1. + c.warp_bloom * warp;
+            light.ev100 -= c.warp_exposure_ev * warp;
+        }
         light.time = (self.race.tick.saturating_sub(1) as f32 + alpha) / 120.;
         // Later races build their renderer on the worker (RaceSpec::gpu);
         // keep the device for that. Phones and Android keep one renderer.
@@ -1067,8 +1078,9 @@ impl Game for Racer {
                     };
                 }
             }
+            let crowds: Vec<glam::Vec3> = self.visuals.stage.spots.iter().map(|s| s.0).collect();
             let (replay_camera, replay_up) =
-                self.replay[i].update(&self.race, i, pose, &cams[k], c.up(), rect[2] / rect[3]);
+                self.replay[i].update(&self.race, i, pose, &cams[k], c.up(), rect[2] / rect[3], &crowds);
             cams[k] = replay_camera;
             // Review camera: beside the road, a little below the deck.
             if let Some(d) = self.road_view {
@@ -1077,6 +1089,7 @@ impl Game for Racer {
                 let p = n.geometry.p;
                 cams[k] = Camera { pos: p + b.x_axis * (n.geometry.width as f32 + 45.) - b.y_axis * 6. + b.z_axis * 40., target: p - b.z_axis * 30. - b.y_axis * 3., fov_y: 55f32.to_radians(), near: 0.1 };
             }
+            if let Some(c) = &self.free_view { cams[k] = c.clone(); }
             // Review camera: across the road from an elite viewing spot.
             if let Some(&(c, road)) = self.spot_view.and_then(|k| self.visuals.stage.spots.get(k)) {
                 let dir = glam::Vec3::new(c.x - road.x, 0., c.z - road.z).normalize_or_zero();
@@ -1163,7 +1176,8 @@ impl Game for Racer {
         ["reset",who]=>{let i:usize=who.parse().map_err(|_|"pilot index")?;if i>=self.race.pilots.len(){return Err("pilot index".into());}self.race.reset(i);self.previous[i]=self.race.pose(i);},
         ["place",who,distance]=>{let i:usize=who.parse().map_err(|_|"pilot index")?;let distance:f64=distance.parse().map_err(|_|"distance")?;if !distance.is_finite() || distance.abs()>100000. {return Err("invalid distance".into());}let p=self.race.pilots.get_mut(i).ok_or("pilot index")?;p.distance=distance;p.x=0.;self.previous[i]=self.race.pose(i);},
         ["place-recharge",who]=>{let i:usize=who.parse().map_err(|_|"pilot index")?;let at=self.race.world.recharge.first().ok_or("no recharge strip")?[0]+8.;let p=self.race.pilots.get_mut(i).ok_or("pilot index")?;p.distance=at;p.x=-4.;p.speed=60.;self.previous[i]=self.race.pose(i);},
-        ["spot-view","off"]=>self.spot_view=None,["road-view","off"]=>self.road_view=None,["road-view",d]=>{let d:f64=d.parse().map_err(|_|"distance")?;if !d.is_finite(){return Err("distance".into());}self.road_view=Some(d);},["spot-view",k]=>{let k:usize=k.parse().map_err(|_|"spot index")?;if k>=self.visuals.stage.spots.len(){return Err(format!("{} viewing spots",self.visuals.stage.spots.len()));}self.spot_view=Some(k);},
+        ["spot-view","off"]=>self.spot_view=None,["road-view","off"]=>self.road_view=None,["camera","off"]=>self.free_view=None,
+        ["camera",rest @ ..] if rest.len()==6 || rest.len()==7 =>{let v:Vec<f32>=rest.iter().map(|s|s.parse::<f32>()).collect::<Result<_,_>>().map_err(|_|"camera numbers")?;if v.iter().any(|x|!x.is_finite()){return Err("camera numbers".into());}self.free_view=Some(render::Camera{pos:glam::Vec3::new(v[0],v[1],v[2]),target:glam::Vec3::new(v[3],v[4],v[5]),fov_y:v.get(6).copied().unwrap_or(76.).to_radians(),near:0.15});},["road-view",d]=>{let d:f64=d.parse().map_err(|_|"distance")?;if !d.is_finite(){return Err("distance".into());}self.road_view=Some(d);},["spot-view",k]=>{let k:usize=k.parse().map_err(|_|"spot index")?;if k>=self.visuals.stage.spots.len(){return Err(format!("{} viewing spots",self.visuals.stage.spots.len()));}self.spot_view=Some(k);},
         ["portrait","on"]=>self.portrait=true,["portrait","off"]=>self.portrait=false,
         ["blur","off"]=>self.blur_enabled=false,["blur","on"]=>self.blur_enabled=true,
         ["crash",who]=>{let i:usize=who.parse().map_err(|_|"pilot index")?;if i>=self.race.pilots.len(){return Err("pilot index".into());}let pose=self.race.pose(i);self.race.drivers[i].motion.air.position=pose.origin;self.race.drivers[i].motion.air.frame=pose.basis;self.race.drivers[i].motion.crash(&mut self.race.pilots[i],glam::Vec3::Y);},

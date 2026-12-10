@@ -11,6 +11,9 @@ return {
     boost_arc_spread = 12, boost_arc_height = 7,
     boost_width = 1.25, boost_radiance = 1.8, boost_release = .55, engine_glare_pixels = 14,
     warp_world_pixels = 48, warp_view_pixels = 64,
+    -- Warp drive (X): blinding. Wake streaks (x radiance), road light (cd),
+    -- bloom multiple and exposure push (EV, brighter) at full warp.
+    warp_wake = 2, warp_light_power = 60000, warp_bloom = 12, warp_exposure_ev = 2.5,
     emp_spark_fade = .7, sentry_spark_life = .11,
     damage_smoke_energy = 22, hit_fire_damage = 15, hit_fire_seconds = 1.2,
     respawn_light_power = 2100,

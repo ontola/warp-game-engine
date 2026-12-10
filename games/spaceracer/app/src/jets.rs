@@ -56,8 +56,16 @@ pub struct Config {
     #[serde(default = "one")] boost_extra: f32,
     /// How much a boosting plume swells toward its tail (0: plain taper).
     #[serde(default)] boost_flare: f32,
+    /// Warp drive (X) light: wake brightness (radiance multiple), a light on
+    /// the road (cd) and extra bloom and exposure while warping (Joep, 10
+    /// December 2026: "overexposed, bloomy, fel").
+    #[serde(default = "warp_wake")] warp_wake: f32,
+    #[serde(default)] warp_light_power: f32,
+    #[serde(default)] pub warp_bloom: f32,
+    #[serde(default)] pub warp_exposure_ev: f32,
 }
 fn one() -> f32 { 1. }
+fn warp_wake() -> f32 { 0.3 }
 impl Config {
     fn load(root: &Path) -> Result<Self, String> {
         let mut host = Host::new(Limits::default(), |_, _| Ok(()))?;
@@ -705,12 +713,17 @@ impl Jets {
                         start,
                         end,
                         0.32,
-                        Vec3::new(0.45, 0.8, 1.) * radiance * power * 0.3,
+                        Vec3::new(0.45, 0.8, 1.) * radiance * power * c.warp_wake,
                         8,
                         [time, k as f32, 0., 0.],
                     );
                     wake.opacity = power;
                     self.sprites.push(wake);
+                }
+                if c.warp_light_power > 0. {
+                    self.lights.push(LocalLight { position: pose.origin + pose.basis.y_axis * 2.5, direction: pose.basis.y_axis,
+                        intensity_cd: Vec3::new(0.6, 0.85, 1.) * c.warp_light_power * power, range_m: 60., inner_cos: 1., outer_cos: -1.,
+                        source_radius_m: 1., falloff: 2. });
                 }
             }
         }
