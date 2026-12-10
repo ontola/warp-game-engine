@@ -933,6 +933,10 @@ impl Game for Racer {
         self.visuals.update(&self.race, &self.previous, alpha)?;
         let mut light = self.visuals.light(&self.race);
         light.lod_pixels *= self.live_settings.lod;
+        // Sun shadow casters at least as fine as the camera sees them: a
+        // coarser copy of a slope shaded the road in triangles (Joep, F4
+        // seed 40498; same fix as Sideways, warp ce91f1b).
+        light.sun_camera_lod = 1.0;
         if !self.live_settings.near_shadows {
             light.near_shadows = 0.;
         }
