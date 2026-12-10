@@ -359,6 +359,13 @@ fn the_catalog_shows_every_game_and_plays_the_middle_one() {
         assert!(Instant::now() < deadline, "no queue_next sent");
         if let Ok(m) = from_lobby.recv_timeout(Duration::from_millis(50)) && m["type"] == "queue_next" { assert_eq!(m["game"], game.as_str()); break; }
     }
+    // And starts that game by name, never just the next one that fits
+    // (Joep, 10 December: Spellstorm on the tablet started Space Racer).
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(Instant::now() < deadline, "no next sent");
+        if let Ok(m) = from_lobby.recv_timeout(Duration::from_millis(50)) && m["type"] == "next" { assert_eq!(m["game"], game.as_str(), "Play now names its game"); break; }
+    }
     press(&mut lobby, BTN_B);
     assert!(!lobby.catalog_open(), "B goes back to the room view");
 }
