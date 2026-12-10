@@ -79,7 +79,12 @@ impl LiveScreens {
         });
         let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor { label: Some("live screen"), mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
         let mip_params = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("live screen mip params"), contents: bytemuck::bytes_of(&Params { crop: [0., 0., 1., 1.], fit: [1., 1., 0., 0.] }), usage: wgpu::BufferUsages::UNIFORM });
-        let layers = feeds.iter().map(|&feed| {
+        // A stand-in renderer made only for its pipelines (a browser compiling
+        // a game ahead, frame::pipelines_only) has one blank albedo layer:
+        // it gets no screens, only their pipeline (Growing Guns' arena
+        // screens panicked here, Mancave GPU check 10 December 2026).
+        let stand_in = crate::frame::pipelines_only();
+        let layers = feeds.iter().filter(|feed| !stand_in || feed.layer < albedo.depth_or_array_layers()).map(|&feed| {
             assert!(feed.layer < albedo.depth_or_array_layers() && feed.aspect.is_finite() && feed.aspect > 0.);
             let targets: Vec<_> = (BASE_MIP..albedo.mip_level_count()).map(|mip| albedo.create_view(&wgpu::TextureViewDescriptor {
                 label: Some("live screen layer"), dimension: Some(wgpu::TextureViewDimension::D2), base_mip_level: mip, mip_level_count: Some(1), base_array_layer: feed.layer, array_layer_count: Some(1), ..Default::default()
