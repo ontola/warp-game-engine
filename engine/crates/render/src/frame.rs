@@ -163,6 +163,8 @@ pub(crate) fn pipelines_only() -> bool { PIPELINES_ONLY.load(std::sync::atomic::
 /// shell picks it for the room on GPUs that are not discrete.
 static FORCE_FORWARD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub fn set_force_forward(on: bool) { FORCE_FORWARD.store(on, std::sync::atomic::Ordering::Relaxed); }
+/// What [`set_force_forward`] last set.
+pub fn force_forward() -> bool { FORCE_FORWARD.load(std::sync::atomic::Ordering::Relaxed) }
 
 /// Whether renderers made from now on draw into direct Rgba8UnormSrgb eye
 /// targets (`Renderer::try_render_eye_targets`; the OpenXR swapchains). The
@@ -5218,6 +5220,8 @@ impl Renderer {
 
     /// Whether this profile draws GPU particles (the minimal forward path does not).
     pub fn draws_gpu_particles(&self) -> bool { self.minimal_forward.is_none() }
+    /// Whether this renderer draws on the low tier (the forward renderer).
+    pub fn low_tier(&self) -> bool { self.minimal_forward.is_some() }
 
     /// Compile effect pipelines during loading instead of the first explosion.
     pub fn prepare_effects(&self, gpu: &Gpu) { self.fx.prepare(gpu); }
