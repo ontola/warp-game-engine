@@ -640,9 +640,18 @@ impl App {
                 seat.controller.clear();seat.ai=true;
             }
         }
-        self.view_order=(0..self.seats.len()).collect();
+        // Whoever left loses their view now; the AI drives their car on.
+        let left=|s:&Seat|s.ai&&!s.player_id.is_empty();
+        self.view_order=(0..self.seats.len()).filter(|i|!left(&self.seats[*i])).collect();
+        if self.view_order.is_empty(){self.view_order=(0..self.seats.len().min(1)).collect();}
         self.view_order.sort_by_key(|i|(self.seats[*i].couch.unwrap_or(1000),self.seats[*i].index));
         if self.view_order!=old_order {if let Some(g)=&self.graphics {g.renderer.reset_history();}}
+    }
+
+    /// Split-screen views on screen: one per seat, minus whoever left the
+    /// party this stage (`profiles`). Input still goes by seat.
+    fn shown_views(&self) -> usize {
+        if self.host.is_some() && !self.view_order.is_empty() { self.view_order.len().min(self.args.views).max(1) } else { self.args.views }
     }
 
     fn apply_settings(&mut self) {
@@ -1395,8 +1404,9 @@ impl App {
         let render_light=self.debug.effective_light(&self.light);
         self.ambient_clock.advance(dt, self.race.frame, !invisible, running, self.paused);
         let ordered:Vec<_>=self.view_order.iter().filter_map(|i|cams.get(*i).copied()).collect();
+        let shown_views=self.shown_views();
         let (render_w,render_h)=self.quality.as_ref().map_or((size.width,size.height),|q|q.render_size(size.width,size.height));
-        let views = crate::shot::view_rects(if ordered.is_empty(){&cams}else{&ordered}, self.args.views, render_w, render_h);
+        let views = crate::shot::view_rects(if ordered.is_empty(){&cams}else{&ordered}, shown_views, render_w, render_h);
         // The fixed pool sits before the cars. World-cell changes upload only
         // its dirty range; unchanged camera anchors require no grass upload.
         let view_positions:Vec<_>=views.iter().map(|v|v.cam.pos).collect();
@@ -1409,7 +1419,7 @@ impl App {
             Some(crate::hud::live_pause_menu([size.width,size.height],self.pause_menu.selected,
                 settings.time_label(),settings.atmosphere.label(),self.sky_controls.status(),self.host.is_some(),self.input.shared_keyboard))
         } else if self.args.hud {
-            Some(crate::hud::build(&self.race,&self.view_order,&render::split_rects(self.args.views,size.width,size.height).into_iter().map(|(x,y,w,h)|[x,y,w,h]).collect::<Vec<_>>(),
+            Some(crate::hud::build(&self.race,&self.view_order,&render::split_rects(shown_views,size.width,size.height).into_iter().map(|(x,y,w,h)|[x,y,w,h]).collect::<Vec<_>>(),
                 &self.race.players.iter().map(|p|p.name.clone()).collect::<Vec<_>>(),self.paused,[size.width,size.height]))
         } else {None};
         if let (Some(list),Some((message,_)))=(&mut draw_list,&self.screenshot_toast){crate::hud::screenshot_toast(list,message);}
@@ -1508,7 +1518,7 @@ impl App {
         let (image,capture_stats)=if measure_capture {
             // Interactive feedback freezes the regular gameplay resolution and composites the HUD at window size.
             // The headless profile and scenario paths use the full native scene resolution.
-            let full=crate::shot::view_rects(if ordered.is_empty(){&cams}else{&ordered}, self.args.views, size.width, size.height);
+            let full=crate::shot::view_rects(if ordered.is_empty(){&cams}else{&ordered}, shown_views, size.width, size.height);
             let (image,stats)=if interactive_capture {
                 let window=self.window.as_ref().unwrap();
                 let (image,stats,pending)=g.renderer.capture_visibility_submitted(&g.gpu,&views,&render_light,render_w,render_h,&mut |image| {

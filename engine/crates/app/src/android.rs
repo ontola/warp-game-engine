@@ -100,6 +100,8 @@ pub fn quiet_progress() { QUIET.with(|q| q.set((true, q.get().1))); }
 /// The loading screen's progress (`None`: done), drawn at once.
 pub fn progress(fraction: Option<f32>, step: &str) {
     log(&format!("loading: {step}"));
+    // Measured once this device has loaded the game (load_report.rs).
+    let fraction = crate::load_report::shown(fraction, step);
     LOADING.with(|l| *l.borrow_mut() = (fraction, step.to_string()));
     if fraction.is_some() && QUIET.with(|q| q.get().1) { return; }
     let shown = SHELL.try_with(|s| s.try_borrow().map(|s| s.as_ref().is_some_and(|s| s.frames > 0)).unwrap_or(true)).unwrap_or(true);
@@ -108,7 +110,11 @@ pub fn progress(fraction: Option<f32>, step: &str) {
 
 /// The last [`progress`] reported, also after the first frame (the Game
 /// Room shows it on its loading card).
-pub fn loading() -> (Option<f32>, String) { LOADING.with(|l| l.borrow().clone()) }
+pub fn loading() -> (Option<f32>, String) {
+    let (f, step) = LOADING.with(|l| l.borrow().clone());
+    // Between calls, the measured bar moves on through a long step.
+    match f.and_then(|_| crate::load_report::live(&step)) { Some((m, words)) => (Some(m.max(f.unwrap_or(0.0))), words), None => (f, step) }
+}
 
 /// A short line over the picture, at the top: for `seconds`, or, without,
 /// until [`clear_banner`] (a notice that stays; passing lines show over it
@@ -1030,6 +1036,7 @@ fn on_window(window: NativeWindow) -> Result<(), String> {
     }
     surface.configure(&gpu.device, &config);
     log(&format!("GPU: {} ({:?}), {}x{}, {:?}", gpu.info.name, gpu.info.backend, config.width, config.height, config.format));
+    crate::load_report::set_device(&gpu.info.name, &format!("{:?}", gpu.info.backend));
     direct_draws(&gpu.info.name);
     let limits = gpu.device.limits();
     log(&format!("{} storage buffers, {} sampled textures per shader stage", limits.max_storage_buffers_per_shader_stage, limits.max_sampled_textures_per_shader_stage));
@@ -1437,6 +1444,7 @@ impl Shell {
             log(&format!("{}: GPU {:.1} ms at {}x{} out, 3D {lines} lines{upscale}{tier}: {}", self.cfg.title, self.gpu_total, size[0], size[1], top.join(", ")));
         }
         if self.frames == 1 { log(&format!("first frame {:.1} s after start", self.started.elapsed().as_secs_f32())); QUIET.with(|q| q.set((q.get().0, q.get().0))); }
+        if self.switched.is_some() { crate::load_report::finish(); }
         if let Some(at) = self.switched.take() { log(&format!("{}: first frame {:.0} ms after the switch (game draw {draw_ms:.0} ms, renderer draw {:.0} ms)", self.cfg.title, at.elapsed().as_secs_f32() * 1000.0, ms(t_out))); }
         Ok(())
     }

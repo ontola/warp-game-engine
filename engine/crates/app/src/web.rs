@@ -181,6 +181,8 @@ pub fn progress(fraction: Option<f32>, step: &str) {
     web_sys::console::log_1(&format!("loading: {step}").into());
     // Work the player didn't ask for (a game prepared ahead): logged only.
     if MUTED.with(|m| m.get()) > 0 { return; }
+    // Measured once this device has loaded the game (load_report.rs).
+    let fraction = crate::load_report::shown(fraction, step);
     LAST_PROGRESS.with(|l| *l.borrow_mut() = (fraction, step.to_string()));
     match fraction { Some(f) => curtain_progress(f, step), None => curtain(None) }
     if fraction.is_some() && QUIET.with(|q| q.get().1) { return; }
@@ -190,6 +192,7 @@ pub fn progress(fraction: Option<f32>, step: &str) {
 /// [`progress`] without the console line, for counters updated often.
 fn update_progress(fraction: Option<f32>, step: &str) {
     if MUTED.with(|m| m.get()) > 0 { return; }
+    let fraction = crate::load_report::shown(fraction, step);
     LAST_PROGRESS.with(|l| *l.borrow_mut() = (fraction, step.to_string()));
     if let Some(f) = fraction { curtain_progress(f, step); }
     if fraction.is_some() && QUIET.with(|q| q.get().1) { return; }
@@ -413,6 +416,8 @@ fn set_audio_aside() {
 /// held for it plays.
 fn on_screen() {
     ON_SCREEN.with(|n| n.set(n.get() + 1));
+    // A timed load (load_report::begin) ends here: learned and reported.
+    crate::load_report::finish();
     // The first loading screen stays while the game up next gets ready
     // behind it ([`hold_first_cover`]).
     if first_cover() { update_progress(Some(0.97), "Getting the first game ready") } else { progress(None, "Ready") }
@@ -454,7 +459,11 @@ thread_local! {
 
 /// The last [`progress`] reported (also after the first frame, when the
 /// page may show it its own way, as the Game Room's loading card).
-pub fn loading() -> (Option<f32>, String) { LAST_PROGRESS.with(|l| l.borrow().clone()) }
+pub fn loading() -> (Option<f32>, String) {
+    let (f, step) = LAST_PROGRESS.with(|l| l.borrow().clone());
+    // Between calls, the measured bar moves on through a long step.
+    match f.and_then(|_| crate::load_report::live(&step)) { Some((m, words)) => (Some(m.max(f.unwrap_or(0.0))), words), None => (f, step) }
+}
 
 fn show_progress(fraction: Option<f32>, step: &str) {
     page("progress", &[fraction.map_or(wasm_bindgen::JsValue::NULL, |f| f.clamp(0.0, 1.0).into()), step.into()]);
