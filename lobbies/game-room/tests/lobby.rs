@@ -545,7 +545,7 @@ fn the_windows_hosts_keyboard_is_no_controller_on_the_table() {
 }
 
 #[test]
-fn under_the_qr_code_x_enters_a_room_code_and_y_never_does() {
+fn on_the_ledge_under_the_join_sign_y_enters_a_room_code() {
     let party = json!({
         "players": [{"id": "p0", "name": "Sanne", "color": "#e36c76"}],
         "seats": [{"index": 0, "occupant": {"kind": "local", "player_id": "p0"}, "controller": "pad-a"}],
@@ -555,23 +555,32 @@ fn under_the_qr_code_x_enters_a_room_code_and_y_never_does() {
     let config = splitscreen_club::lobby::Config { url, lobby_id: "game-room".into(), token: "secret".into(), links_base: String::new() };
     let mut lobby = Lobby::connect_with(options(), config).unwrap();
     run_until(&mut lobby, |l| l.accepts_input() && l.world.player("p0").is_some());
+    // From the floor under it: nothing (Y there is the doors' pickup).
     let x = game_room_sim::layout::stand_x(game_room_sim::layout::PLAQUE_CENTER[0]);
     for _ in 0..30 {
         if let Some(p) = lobby.world.player_mut("p0") { p.x = x; }
         tick(&mut lobby);
     }
     lobby.update(1.0 / 60.0);
-    assert_eq!(lobby.prompt_active.get("visit"), Some(&true), "the X prompt shows");
-    assert_eq!(lobby.prompts["visit"].items[0].0, "X", "the prompt asks for X, never Y");
-    // Hands off first: input held from before the room took it stays blocked.
-    lobby.input("p0", 0, [0.0; 2]);
-    lobby.input("p0", game_room_sim::world::BTN_Y, [0.0; 2]);
-    tick(&mut lobby);
-    assert!(!lobby.visit.open, "Y never opens the code field (it is the doors' pickup)");
+    assert_ne!(lobby.prompt_active.get("visit"), Some(&true), "no code prompt from the floor");
     lobby.input("p0", 0, [0.0; 2]);
     lobby.input("p0", game_room_sim::world::BTN_X, [0.0; 2]);
     tick(&mut lobby);
-    assert!(lobby.visit.open, "X opens the code field");
+    assert!(!lobby.visit.open, "X from the floor no longer opens it");
+    lobby.input("p0", 0, [0.0; 2]);
+    // On the ledge right under the JOIN sign.
+    let ledge = game_room_sim::layout::JOIN_LEDGE;
+    for _ in 0..30 {
+        if let Some(p) = lobby.world.player_mut("p0") { p.x = game_room_sim::layout::PLAQUE_CENTER[0]; p.y = ledge.top; p.vy = 0.0; }
+        tick(&mut lobby);
+    }
+    lobby.update(1.0 / 60.0);
+    assert_eq!(lobby.prompt_active.get("visit"), Some(&true), "the code prompt shows");
+    assert_eq!(lobby.prompts["visit"].items[0].0, "Y", "Y, as at every station");
+    lobby.input("p0", 0, [0.0; 2]);
+    lobby.input("p0", game_room_sim::world::BTN_Y, [0.0; 2]);
+    tick(&mut lobby);
+    assert!(lobby.visit.open, "Y opens the code field");
 }
 
 #[test]
@@ -596,4 +605,30 @@ fn a_game_that_would_not_start_is_said_in_the_room() {
     party["load_error"] = serde_json::Value::Null;
     lobby.set_party(party);
     assert!(lobby.load_error.is_none(), "it goes when the host clears it");
+}
+
+#[test]
+fn the_pages_notice_is_a_card_under_the_controller_card_with_buttons() {
+    use game_room::card::{Card, CardButton, Rim};
+    let mut lobby = Lobby::new(options(), 0, 0).unwrap();
+    for _ in 0..30 { lobby.update(1.0 / 60.0); }
+    let size = [1920, 1080];
+    let scale = game_room::hud::ui(size[1] as f32);
+    let notice = Card { kicker: "Play with strangers".into(), title: "Sign in first".into(), line: "So everybody here knows who they talk to.".into(),
+        hideable: false, hops: false, rim: Rim::Plain, glyph: None, busy: false,
+        buttons: vec![CardButton { id: "b0".into(), label: "Sign in".into(), main: true }, CardButton { id: "b1".into(), label: "Not now".into(), main: false }] };
+    lobby.notice = Some(notice.clone());
+    let card = lobby.room_card().expect("the empty room's card");
+    let above = game_room::card::layout(&card, size, scale).0;
+    let r = game_room::card::notice_rect(&lobby, &notice, size, scale);
+    assert!(r[1] >= above[1] + above[3], "under the controller card, never over it: {above:?} {r:?}");
+    let buttons = game_room::card::button_rects(&notice, r, scale);
+    assert_eq!(buttons.len(), 2);
+    assert_eq!(buttons[0].1[1], buttons[1].1[1], "side by side");
+    assert!(buttons[0].1[1] + buttons[0].1[3] <= r[1] + r[3], "along the bottom, inside the card");
+    let _ = game_room::hud::draw(&lobby, size, 1.0);
+    let b = buttons[1].1;
+    app::Game::pointer(&mut lobby, app::Pointer { position: Some([b[0] + b[2] / 2.0, b[1] + b[3] / 2.0]), moved: true, pressed: true, ..Default::default() }, size);
+    lobby.update(1.0 / 60.0);
+    assert_eq!(lobby.notice_pressed, vec!["b1".to_string()], "a click goes back to the page");
 }

@@ -165,6 +165,7 @@ pub const SUN_DITHER_TEXEL: Switch = Switch::new("KERN_SUN_DITHER_TEXEL");
 pub const SUN_INSTANCE_GROUPS: Switch = Switch::new("KERN_SUN_INSTANCE_GROUPS");
 pub const SUN_LEVELS: Switch = Switch::new("KERN_SUN_LEVELS");
 pub const SUN_SKINNED_M: Switch = Switch::new("KERN_SUN_SKINNED_M");
+pub const SHARED_SUN_EVERY: Switch = Switch::new("KERN_SHARED_SUN_EVERY");
 pub const SUN_RECEIVER_PLANE: Switch = Switch::new("KERN_SUN_RECEIVER_PLANE");
 pub const SUN_SCENE_DEPTH: Switch = Switch::new("KERN_SUN_SCENE_DEPTH");
 pub const SUN_STAGGER: Switch = Switch::new("KERN_SUN_STAGGER");
@@ -323,6 +324,7 @@ pub const ALL: &[&Switch] = &[
     &STARTUP_PROFILE,
     &STATIC_SUN_CACHE,
     &SUN_SKINNED_M,
+    &SHARED_SUN_EVERY,
     &SUN_CACHE_GUARD_METRES,
     &SUN_CLIPMAP,
     &SUN_DAMAGE_REPORT,

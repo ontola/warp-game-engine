@@ -1,5 +1,5 @@
 //! The props the live lobby moves around (view.gd's `_make_item`, shot
-//! cores, particle quads and the laser beam), built
+//! cores, particle quads, room.gd's fireballs and the laser beam), built
 //! once into the room as hidden instances. The live view copies their
 //! meshes into instance slots each frame, so the room renderer never has
 //! to be rebuilt for a new item.
@@ -13,6 +13,8 @@ use std::f32::consts::{PI, TAU};
 
 /// Blaster glows and shot cores come in this many hues.
 pub const HUES: usize = 12;
+/// Fireballs of each kind that can burn at once.
+pub const FIREBALLS: usize = 4;
 /// Samples taken from each particle colour ramp.
 const RAMP: usize = 5;
 
@@ -36,6 +38,8 @@ pub const PALETTES: [(&str, &[&str]); 8] = [
 /// main.gd `_celebrate`'s confetti: amber, violet, green, pink.
 pub const CONFETTI: [&str; 4] = ["ffb454", "7c5cff", "3ddc97", "ff4f8b"];
 
+/// room.gd's two fireballs per explosion: colour and radius.
+pub const FIREBALL_KINDS: [(&str, f32); 2] = [("ff6a2a", 1.4), ("ffd27a", 0.7)];
 
 #[derive(Clone)]
 pub struct Kit {
@@ -47,6 +51,8 @@ pub struct Kit {
     pub shots: HashMap<String, usize>,
     /// Unit particle quads by palette name: one per ramp sample.
     pub sparks: HashMap<&'static str, Vec<usize>>,
+    /// Per fireball kind: (instance, material) per pool member.
+    pub fireballs: Vec<Vec<(usize, usize)>>,
     /// The laser beam, a unit-long box.
     pub beam: usize,
     /// Profile doors: the gold frame and picture light bar, and per door a
@@ -135,7 +141,7 @@ impl Item<'_> {
 
 /// Add every prop to `r`, hidden.
 pub fn add(r: &mut RoomBuild) -> Kit {
-    let mut kit = Kit { items: HashMap::new(), pivots: HashMap::new(), shots: HashMap::new(), sparks: HashMap::new(), beam: 0,
+    let mut kit = Kit { items: HashMap::new(), pivots: HashMap::new(), shots: HashMap::new(), sparks: HashMap::new(), fireballs: vec![], beam: 0,
         door_frame: 0, door_bar: 0, door_canvas: vec![], spines: vec![], spine_band: 0 };
     let mut items = HashMap::new();
     let mut item = |r: &mut RoomBuild, key: String, make: &dyn Fn(&mut Item)| {
@@ -259,6 +265,20 @@ pub fn add(r: &mut RoomBuild) -> Kit {
         i
     }).collect();
     kit.sparks.insert("confetti", quads);
+
+    // Fireballs: each its own material, so each fades on its own.
+    r.group = "kit/fireballs".into();
+    for (c, radius) in FIREBALL_KINDS {
+        let c = Color::hex(c);
+        kit.fireballs.push((0..FIREBALLS).map(|_| {
+            let mut m = mat(rgba(c.r * 1.8, c.g * 1.8, c.b * 1.8, 0.75), 0.7, 0.0, Color::BLACK, 0.0);
+            m.unshaded = true;
+            m.transparent = true;
+            let i = r.sphere(radius, Vec3::ZERO, &m);
+            r.hidden.push(i);
+            (i, r.material_of(i))
+        }).collect());
+    }
 
     r.group = "kit/beam".into();
     let cyan = Color::hex("38d6ff");

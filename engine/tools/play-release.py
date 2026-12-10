@@ -48,9 +48,9 @@ The checks, each in release.json:
 - firefox:<name> (--firefox): the same smoke test in Playwright's Firefox
   with WebGPU on (dom.webgpu.enabled), on Mesa's lavapipe Vulkan: the
   wgpu and naga of Firefox and Zen instead of Chrome's Dawn and Tint.
-  With --firefox, Chromium leaves SLOW_ON_SWIFTSHADER (Sideways, Space
-  Racer) to Firefox, which draws and checks their picture in a fraction of
-  SwiftShader's time.
+  Chromium boots every game too (promote-play.py requires both browsers
+  for each game); on SwiftShader Sideways and Space Racer take minutes and
+  only their first frame is checked, not the picture.
 - hlsl (--hlsl, needs --browser): every WGSL module Chromium and Firefox
   compiled goes through naga's HLSL output and DXC, on every core
   (engine/tools/hlsl-check.py, the Firefox-on-Windows path); NAGA and DXC
@@ -89,13 +89,6 @@ APACHE_CODE = [
     ('instruments.module.luau', 'Apache pilot seat', 'boarding the pilot seat'),
     ('instruments.module.luau', 'require("apache_hud")', 'the optic in the HUD'),
 ]
-# Games the Chromium smoke test leaves to Firefox when both run: on
-# SwiftShader their first frame takes minutes (Sideways 3.5, Space Racer
-# 1) and the picture is too slow to check, while Firefox on lavapipe draws
-# and checks both in under a minute each. Firefox's run then covers them
-# (and its WGSL goes to the HLSL check too); the Mancave's GPU run covers
-# Chromium itself (gpu-checks.yml).
-SLOW_ON_SWIFTSHADER = {'sideways', 'spaceracer'}
 NATIVE_TESTS = [
     ('theft_auto_flight', 'two_local_pads_board_the_apache_and_its_light_reaches_ahead_at_altitude'),
     ('theft_auto_flight', 'gunner_holds_world_direction_when_pilot_turns_and_zooms_until_a_stop_binds'),
@@ -331,7 +324,7 @@ def main():
         results += native_tests()
     browsed = args.browser and all(r['ok'] for r in results)
     if browsed:
-        results += browser_smoke(skip=SLOW_ON_SWIFTSHADER if args.firefox else ())
+        results += browser_smoke()
         # Sideways' drive check (games/sideways/tools/browser_smoke.cjs) is
         # not a release check: on CI's software GPU the full stage takes
         # minutes a frame and never got past the countdown. Run it by hand on

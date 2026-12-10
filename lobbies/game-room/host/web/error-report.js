@@ -96,6 +96,28 @@
     });
     return fid;
   };
+  // A finished game load (Rust app::load_report: the transaction with a
+  // span per step): this page's build, browser and GPU added. At most 30 a page.
+  let loads = 0;
+  window.splitscreenLoadReport = json => {
+    if (!dsn || location.protocol === 'file:' || loads >= 30) return null;
+    let event;
+    try { event = JSON.parse(json); } catch { return null; }
+    loads++;
+    const version = document.documentElement.dataset.version || 'dev';
+    const { gpu } = pinned();
+    const gpuName = gpu ? gpu.replace(/^GPU: /, '').replace(/, \d+x\d+.*$/, '').slice(0, 200) : 'unknown';
+    event.platform = 'javascript';
+    event.release = 'warp-browser@' + version.split('-')[0];
+    event.dist = version;
+    event.environment = /(^|\.)splitscreen\.club$/.test(location.hostname) ? 'production' : 'local';
+    event.tags = { ...(event.tags || {}), gpu: gpuName, os: navigator.userAgentData?.platform || navigator.platform || 'unknown',
+      browser: /Firefox\//.test(navigator.userAgent) ? 'firefox' : /Edg\//.test(navigator.userAgent) ? 'edge' : /Chrome\//.test(navigator.userAgent) ? 'chrome' : /Safari\//.test(navigator.userAgent) ? 'safari' : 'other' };
+    if (event.contexts) event.contexts.gpu = { name: gpuName };
+    event.request = { url: location.origin + location.pathname, headers: { 'User-Agent': navigator.userAgent } };
+    envelope(event.event_id, 'transaction', event);
+    return event.event_id;
+  };
   function envelope(id, type, item) {
     const body = JSON.stringify({ event_id: id, sent_at: new Date().toISOString() }) + '\n' + JSON.stringify({ type }) + '\n' + JSON.stringify(item);
     // text/plain: no CORS preflight. keepalive: also while the page closes.

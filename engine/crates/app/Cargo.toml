@@ -17,8 +17,12 @@ audio = { path = "../audio", features = ["device"] }
 serde.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde_json.workspace = true
+# Load timing (splitscreen_club::load), wired up in load_report.rs.
+splitscreen-club = { path = "../splitscreen-club" }
 # Text copy and paste, and F12 screenshots onto the clipboard.
 [target.'cfg(not(any(target_os = "android", target_arch = "wasm32")))'.dependencies]
+# Load reports to Sentry (load_report.rs); Android has it below.
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
 arboard = { version = "3.6", default-features = false, features = ["image-data"] }
 
 # Windows controllers are exposed through XInput; WGI can miss them.

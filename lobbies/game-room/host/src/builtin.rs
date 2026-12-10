@@ -49,6 +49,10 @@ pub(crate) fn new_seed() -> u64 { getrandom::u64().unwrap_or(0x5eed) % 1_000_000
 /// [`load`] with world seed `seed`: a copy made with the same one builds
 /// the same scene and asks for the same pipelines (worker_game.rs).
 pub(crate) async fn load_seeded(folder: &str, players: usize, seed: u64) -> Option<Loaded> {
+    // A game that sets no hooks (Growing Guns) must not inherit the last
+    // game's surface: one that reads shade-only names (sky_radiance) turns
+    // the low tier off.
+    render::clear_game_hooks();
     match folder {
         "spellstorm" => Some(spellstorm_app::web::load(players, seed).await),
         "spaceracer" => Some(spaceracer_app::web::load(players, seed).await),
@@ -56,10 +60,7 @@ pub(crate) async fn load_seeded(folder: &str, players: usize, seed: u64) -> Opti
         #[cfg(target_arch = "wasm32")]
         "sideways" => Some(sideways_web::load(players, seed).await),
         "growing-guns" => Some(growing_guns_app::web::load(players, seed).await),
-        _ => {
-            render::clear_game_hooks();
-            None
-        }
+        _ => None,
     }
 }
 

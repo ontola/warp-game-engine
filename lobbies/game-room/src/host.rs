@@ -395,10 +395,13 @@ impl Host {
                 report = (reported, self.time, session.stage.clone());
                 self.load_report.insert(session.game.clone(), report.clone());
             }
-            // A download reports real bytes, so follow it. Anything else creeps
-            // halfway toward 95% over this phase, never reaching it.
+            // Follow what is reported: downloads report bytes, Warp games
+            // their measured steps (splitscreen_club::load), several times a
+            // second through a long step. Between two reports creep at most
+            // 3 points: it used to creep halfway to 95%, so a game that said
+            // 75% sat at ~93% through a 30 s shader compile (Joep, 10 December 2026).
             let mut ceiling = reported;
-            if session.stage != "download" && reported < 95.0 { ceiling = reported + (95.0 - reported) * 0.5; }
+            if session.stage != "download" && reported < 95.0 { ceiling = reported + ((95.0 - reported) * 0.5).min(3.0); }
             let estimate = reported + (ceiling - reported) * (1.0 - (-((self.time - report.1) as f64) / 6.0).exp());
             let now = *self.load_shown.get(&session.game).unwrap_or(&0.0) as f64;
             let shown = 99.0f64.min(now.max(now + (estimate - now) * (delta as f64 * 2.5).min(1.0)));
@@ -446,13 +449,25 @@ impl Host {
         let Some(first) = queue.first() else {
             return Station { label: "No queued games for this party".into(), short: "Play".into(), action: "next".into(), enabled: false, ..Default::default() };
         };
-        // Y while the first game loads is remembered: the host starts it once
-        // it is ready (pending transition); the TV shows how far it is.
+        // While the first game loads, Y switches between "starts by itself
+        // once loaded" and "only loads" (Joep, 10 December: Y Play on a game
+        // that was already going to start read wrong). The host says which
+        // (party `start_pending`); one that can't hold a start says
+        // `start_hold: false`, and then Y does nothing there.
         if self.loading_session(&first.game).is_some() {
-            return Station { label: format!("Loading {}", first.title), short: "Play".into(), action: "next".into(), enabled: true, loading: true, title: first.title.clone(), ..Default::default() };
+            if self.start_pending() {
+                let hold = self.party["start_hold"] != false;
+                return Station { label: format!("{} starts once loaded", first.title), short: if hold { "Just load".into() } else { "Starting".into() },
+                    action: "hold".into(), enabled: hold, loading: true, title: first.title.clone(), ..Default::default() };
+            }
+            return Station { label: format!("Loading {}", first.title), short: "Play when ready".into(), action: "next".into(), enabled: true, loading: true, title: first.title.clone(), ..Default::default() };
         }
         Station { label: format!("Play {}", first.title), short: "Play".into(), action: "next".into(), enabled: true, ..Default::default() }
     }
+
+    /// The game loading for the TV starts by itself once it has loaded
+    /// (autoplay, or Play pressed while it loads), rather than waiting.
+    pub fn start_pending(&self) -> bool { self.party["start_pending"] == true }
 
     /// The queue cabinet always starts the next game, even while another is paused.
     pub fn queue_station(&self) -> Station {
@@ -483,6 +498,7 @@ impl Host {
         let console = l::TV_CONSOLE;
         let on_tv_console = (p.y - console.top).abs() <= 0.1 && p.x >= console.x0 && p.x <= console.x1;
         if at_tv_floor || on_tv_console { return Some(Station { id: "tv".into(), kind: "tv".into(), ..self.tv_station() }); }
+        if on_join_ledge(p.x, p.y) { return Some(Station { id: "visit".into(), kind: "visit".into(), label: "Enter a room code".into(), enabled: true, ..Default::default() }); }
         if !on_floor { return None; }
         self.station_at(x, Some(&p.id))
     }
@@ -529,11 +545,6 @@ impl Host {
                     label: if linked { format!("Hold Y to become {name}") } else { format!("Pick up {name}") }, enabled: true, hold: linked, ..Default::default() });
             }
         }
-        // Under the QR code and the visit sign over it: X types a room code
-        // (Joep, 2026-12-05; X only since 8 December, Y is the doors').
-        if under_plaque(x) {
-            return Some(Station { id: "visit".into(), kind: "visit".into(), label: "Enter a room code".into(), enabled: true, ..Default::default() });
-        }
         None
     }
 
@@ -574,7 +585,13 @@ impl Host {
 /// Whether furniture at x is under the QR code and the JOIN sign over it.
 /// The pickup doors hang there too: a profile waiting at one takes Y, and
 /// X still opens the visit (Joep, 2026-12-05: no prompt at the sign).
-pub fn under_plaque(x: f64) -> bool { (x - l::PLAQUE_CENTER[0]).abs() <= 1.1 }
+/// Standing on the ledge right under the JOIN sign: Y there enters a room
+/// code, like every station's Y. Not from the floor: Y at the doors under
+/// it picks up a profile (Joep, 10 December 2026).
+pub fn on_join_ledge(x: f64, y: f64) -> bool {
+    let ledge = l::JOIN_LEDGE;
+    (y - ledge.top).abs() <= 0.1 && x >= ledge.x0 && x <= ledge.x1
+}
 
 #[cfg(test)]
 mod tests {
@@ -707,10 +724,10 @@ mod tests {
     }
 
     #[test]
-    fn loading_creeps_towards_95_percent_and_downloads_follow_the_bytes() {
+    fn loading_creeps_only_a_little_past_the_report_and_downloads_follow_the_bytes() {
         let mut h = host(json!({"warm_session": {"game": "a", "phase": "preparing"}, "installs": [{"game": "b", "state": "downloading", "percent": 40.0}]}));
         for _ in 0..600 { h.time += 1.0 / 60.0; h.update_loading(1.0 / 60.0); }
-        assert!(h.loading_percent("a") > 20 && h.loading_percent("a") < 48, "{}", h.loading_percent("a"));
+        assert!(h.loading_percent("a") >= 1 && h.loading_percent("a") <= 3, "{}", h.loading_percent("a"));
         assert_eq!(h.loading_percent("b"), 39);
         assert_eq!(h.loading_kicker("b"), "DOWNLOADING 39%");
         assert_eq!(h.queue_status("a"), format!("{}% · Preparing game", h.loading_percent("a")));
@@ -722,14 +739,31 @@ mod tests {
         h.links = json!({"room": {"pending": [{"id": "x", "profile": {"display_name": "Sanne"}}]}, "linked": ["p0"]});
         let mut w = game_room_sim::world::World::new(1);
         w.ensure_player("p0", 0);
-        let mut at = |x: f64| { let p = w.players.iter_mut().next().unwrap(); p.x = x; p.y = 0.0; p.grounded = true; h.station_for(p).map(|s| (s.id, s.label, s.hold)) };
+        let mut at_height = |x: f64, y: f64| { let p = w.players.iter_mut().next().unwrap(); p.x = x; p.y = y; p.grounded = true; h.station_for(p).map(|s| (s.id, s.label, s.hold)) };
+        let mut at = |x: f64| at_height(x, 0.0);
         assert_eq!(at(0.0).unwrap().0, "tv");
         assert_eq!(at(l::stand_x(-9.6)).unwrap().1, "Play Alpha now");
         assert_eq!(at(l::stand_x(l::JUKEBOX)).unwrap().1, "Play music");
         assert_eq!(at(l::stand_x(l::EXIT_DOOR)).unwrap().0, "exit");
         assert_eq!(at(l::stand_x(l::PROFILE_DOORS[0])), Some(("door0".into(), "Hold Y to become Sanne".into(), true)));
-        assert_eq!(at(l::stand_x(l::PLAQUE_CENTER[0])).map(|s| s.0), Some("visit".into()), "under the QR code and the JOIN sign");
+        assert_ne!(at(l::stand_x(l::PLAQUE_CENTER[0])).map(|s| s.0), Some("visit".into()), "not from the floor under the JOIN sign");
         assert_eq!(at(l::stand_x(7.0)), None);
+        assert_eq!(at_height(l::PLAQUE_CENTER[0], l::JOIN_LEDGE.top).map(|s| s.0), Some("visit".into()), "on the ledge under the JOIN sign");
+    }
+
+    #[test]
+    fn y_at_the_tv_switches_a_loading_game_between_starting_and_only_loading() {
+        let library = json!([{"id": "a", "title": "Alpha"}]);
+        let party = |pending: Value| json!({"seats": seats(1), "library": library, "playlist": {"entries": [{"game": "a", "title": "Alpha"}], "current": null},
+            "warm_session": {"game": "a", "phase": "preparing", "progress": 40}, "start_pending": pending});
+        let tv = host(party(json!(false))).tv_station();
+        assert_eq!((tv.short.as_str(), tv.action.as_str(), tv.enabled), ("Play when ready", "next", true), "only loading: Y starts it once loaded");
+        let tv = host(party(json!(true))).tv_station();
+        assert_eq!((tv.short.as_str(), tv.action.as_str(), tv.enabled), ("Just load", "hold", true), "starting by itself: never Play, Y only loads");
+        let mut h = host(party(json!(true)));
+        h.party["start_hold"] = json!(false);
+        let tv = h.tv_station();
+        assert_eq!((tv.short.as_str(), tv.enabled), ("Starting", false), "a host that can't hold a start");
     }
 
     #[test]

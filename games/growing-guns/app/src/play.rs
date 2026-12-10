@@ -332,6 +332,11 @@ impl Gg {
                         self.refresh_visuals();
                     }
                 }
+                crate::party::Ev::Left(k) => {
+                    if k < self.names.len() { self.names.remove(k); }
+                    if k < self.party_colors.len() { self.party_colors.remove(k); }
+                    self.drop_seat(k);
+                }
                 crate::party::Ev::NextModifier(m) => self.world.next_modifier = m,
                 crate::party::Ev::Sticks(sticks) => {
                     for (k, v) in sticks { if let Some(n) = self.names.get(k).cloned() { self.ui.set_aim(&n, v); } }
@@ -719,7 +724,14 @@ impl Gg {
 
     /// Godot `_leave_player`: local seat `k` (not the first) goes back to a bot.
     fn leave_local(&mut self, k: usize) {
-        if k == 0 || k >= self.slots.len() { return; }
+        if k == 0 { return; }
+        self.drop_seat(k);
+    }
+
+    /// Local seat `k` goes back to a bot and its view closes; the match
+    /// goes on. Any seat but the last one left.
+    fn drop_seat(&mut self, k: usize) {
+        if self.slots.len() <= 1 || k >= self.slots.len() { return; }
         let s = self.slots.remove(k);
         if k < self.binding.len() { self.binding.remove(k); }
         if k < self.menus.len() { self.menus.remove(k); }
@@ -1000,6 +1012,14 @@ impl Gg {
 }
 
 impl app::Game for Gg {
+    /// A page host's player left mid-match: their soldier goes back to a
+    /// bot and their view closes; the match goes on.
+    fn player_leaves(&mut self, seat: usize) -> bool {
+        if self.party.is_some() || seat >= self.slots.len() || self.slots.len() <= 1 { return false; }
+        if seat < self.names.len() { self.names.remove(seat); }
+        self.drop_seat(seat);
+        true
+    }
     fn notice(&mut self) -> Option<String> { self.party.as_mut()?.take_notice() }
     fn adaptive_resolution_only(&self) -> bool { true }
     fn fixed_quality(&self) -> bool { self.replay.as_ref().is_some_and(|r| app::Game::fixed_quality(&**r)) || self.recorder.disabled }

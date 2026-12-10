@@ -62,7 +62,10 @@ impl Party {
 
     /// The host asked for a session: tell it the match is being set up.
     /// Call before [`Party::prepare`].
-    pub fn setting_up(&self, session: &str) { let _ = self.client.notify_progress(session, 85, "setting up the match"); }
+    pub fn setting_up(&self, session: &str) {
+        if crate::load::enabled() { self.client.setting_up(session); return; }
+        let _ = self.client.notify_progress(session, 85, "setting up the match");
+    }
 
     /// A new session is prepared: warm, not finished.
     pub fn prepare(&mut self, session: String) {
@@ -144,6 +147,7 @@ impl Party {
     /// The match is built: tell the host, then wait frozen for `start`.
     pub fn ready(&mut self) {
         let session = self.session.clone();
+        crate::load::finish();
         let _ = self.client.notify_progress(&session, 100, "ready");
         if let Err(e) = self.client.notify_ready(&session) { eprintln!("splitscreen-club: {e}"); }
     }
@@ -183,7 +187,7 @@ mod tests {
         for bad in ["", "1a80fe", "#1a80f", "#1a80fe0", " #1a80fe", "#+a80fe", "#gg0000"] { assert_eq!(hex_strict(bad), None, "{bad:?}"); }
     }
 
-    /// A host on loopback: prepare, expect progress 85 (the game's), then
+    /// A host on loopback: prepare, expect progress (the game's, measured), then
     /// progress 100 and ready; walk start, pause, resume, dispose; a command
     /// for another session changes nothing; `finished` goes out once, and only with a session.
     #[test]
@@ -203,7 +207,7 @@ mod tests {
             let sent: Vec<Value> = (0..3).map(|_| read(&mut ws)).collect();
             let kinds: Vec<_> = sent.iter().map(|m| m["type"].as_str().unwrap()).collect();
             assert_eq!(kinds, ["progress", "progress", "ready"]);
-            assert_eq!((sent[0]["percent"].as_i64(), sent[1]["percent"].as_i64()), (Some(85), Some(100)));
+            assert!(sent[0]["percent"].as_i64().unwrap() < 100 && sent[1]["percent"].as_i64() == Some(100), "{sent:?}");
             for (kind, session) in [("start", "s1"), ("pause", "s1"), ("resume", "s1"), ("pause", "s1"), ("dispose", "s1")] {
                 send(&mut ws, json!({"type":kind,"session":session}));
                 go_rx.recv_timeout(Duration::from_secs(5)).unwrap();

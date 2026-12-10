@@ -652,11 +652,21 @@ impl LuaGame {
         let s = (size[1] as f32 / 720.0).max(0.5) * crate::ui_scale();
         let n = self.menu_items().len() as f32;
         let (pitch, _, head) = Self::menu_pitch(n as usize);
-        let under = self.host.has("menu") || !self.controls().is_empty();
+        let under = (self.host.has("menu") && !self.menu_beside(size)) || !self.controls().is_empty();
         let centre = if under { size[1] as f32 * 0.26 } else { size[1] as f32 * 0.5 };
         // A long menu (a game with its own options) starts at the top edge.
         let top = (centre - (head - 32.0 + pitch * n) * s * 0.5).max(16.0 * s);
         (top, top + (head + pitch * n) * s)
+    }
+
+    /// Whether the game draws beside the start menu instead of under it:
+    /// its `menu_beside` export is the narrowest aspect (width / height)
+    /// for that, so a 16:9 screen uses its sides and a tall one stacks.
+    fn menu_beside(&self, size: [u32; 2]) -> bool {
+        let min = self.host.modules().iter().filter_map(|m| m.exports.as_ref())
+            .filter_map(|e| e.raw_get::<Option<f32>>("menu_beside").ok().flatten())
+            .next();
+        min.is_some_and(|a| size[0] as f32 >= a * size[1].max(1) as f32)
     }
 
     /// Row height and font size of the menu's items and the title's height
@@ -1474,7 +1484,16 @@ impl Game for LuaGame {
             let mut below = self.menu_layout(frame.size).1;
             let controls = self.controls();
             if !controls.is_empty() { below = api::draw_controls(&mut self.core(), &controls, below, frame.size); }
-            self.hook("menu", || Ok(mlua::MultiValue::from_vec(vec![Value::Number(below as f64)])));
+            // Beside (a wide screen and the game's `menu_beside`): also
+            // where the menu's column starts and ends, to draw left and right of it.
+            let mut args = vec![Value::Number(below as f64)];
+            if controls.is_empty() && self.menu_beside(frame.size) {
+                let s = (frame.size[1] as f32 / 720.0).max(0.5) * crate::ui_scale();
+                let half = frame.size[0] as f32 * 0.5;
+                args.push(Value::Number((half - 230.0 * s) as f64));
+                args.push(Value::Number((half + 230.0 * s) as f64));
+            }
+            self.hook("menu", || Ok(mlua::MultiValue::from_vec(args.clone())));
         } else {
             self.hook("draw", || Ok(mlua::MultiValue::new()));
         }

@@ -521,16 +521,20 @@ impl Sounds {
         }
         self.walk.retain(|b, _| seen.contains(b));
         for (key, at, el, extra, n) in want { self.start(w.time, key, at, centre, el, &extra, n); }
-        // Sprays (the flamethrower): a loop as long as the spray runs.
+        // Sprays and beams (flamethrower, water jet): a loop as long as they run.
         let mut running = Vec::new();
         for &id in &w.fx {
-            let Ok(sp) = w.ecs.get::<&spellstorm::spells::Spray>(id) else { continue };
+            // Beams too (the water jet).
+            let (el, at) = if let Ok(sp) = w.ecs.get::<&spellstorm::spells::Spray>(id) {
+                (sp.spell.primary, sp.at)
+            } else if let Ok(bm) = w.ecs.get::<&spellstorm::spells::Beam>(id) {
+                (bm.spell.primary, bm.from)
+            } else {
+                continue;
+            };
             let b = id.to_bits().get();
             running.push(b);
             if self.streams.contains_key(&b) { continue; }
-            let el = sp.spell.primary;
-            let at = sp.at;
-            drop(sp);
             let bus = self.mix.sounds.get("spray").and_then(|c| BUSES.iter().position(|x| *x == c.bus)).unwrap_or(1);
             if let Some(h) = self.start(w.time, "spray", Some(at), centre, el, &[], 1) { self.streams.insert(b, (h, bus)); }
         }

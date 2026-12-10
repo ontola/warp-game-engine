@@ -20,6 +20,9 @@ M.CHUNK = 24 -- metres of land per chunk
 M.HALF_Z = 18 -- the strip runs 18 m either side of the path
 M.UNSEEN = 128 -- added to a room floor's surface kind while nobody has seen in (surface.wgsl)
 M.TURN = 7 -- metres at the west end of a chunk for a street that turns north or south
+-- The walkable strip of a turning street reaches this far past its asphalt
+-- on both sides (over the pavements, up to the edge it is walled at).
+M.TURN_PAD = 1.3
 
 -- Each chunk's path runs at its own z (its centre): when it differs from
 -- the chunk before, a street at the west end climbs or drops to it. The
@@ -1036,6 +1039,48 @@ local function pavement(c, sd, z0, z1, color, ...)
 	end
 end
 
+-- The edge of the walkable land (M.zrange), walled so you can see it: a
+-- hedge, a broken wall, a thicket or a fence along it, solid where it
+-- stands. Straight on: both sides of the chunk. Where the street turns: the
+-- turning strip's ends, and where it sticks out past this chunk's and the
+-- last chunk's strips.
+local EDGE = { city = { color = "#9a968e", h = 1.4 }, suburb = { color = PROP.hedge, h = 1.2 }, forest = { color = "#26401f", h = 1.6 }, farm = { color = "#8b6b4a", h = 0.9 } }
+local function edges(c, biome, zc, prev)
+	local keep = ZC
+	ZC = 0
+	local look = EDGE[biome] or EDGE.suburb
+	local HZ, T = M.HALF_Z, 0.4
+	local x0, x1 = c.x0, c.x1
+	local function along(a, b, z, sd)
+		-- sd: 1 the north edge (wall just inside, below z), -1 the south.
+		if b - a < 0.2 then return end
+		local za, zb = z - sd * 0.5, z - sd * (0.5 + T)
+		box(c, a, math.min(za, zb), b, math.max(za, zb), look.h, look, "edge")
+	end
+	local function across(x, za, zb, sd)
+		-- sd: 1 the wall stands just west of x, -1 just east.
+		if math.abs(zb - za) < 0.2 then return end
+		local xa, xb = x - sd * 0.05, x - sd * (0.05 + T)
+		box(c, math.min(xa, xb), math.min(za, zb), math.max(xa, xb), math.max(za, zb), look.h, look, "edge")
+	end
+	if zc == prev then
+		along(x0, x1, zc + HZ, 1)
+		along(x0, x1, zc - HZ, -1)
+	else
+		local lo, hi = math.min(zc, prev), math.max(zc, prev)
+		local a, b = x0 - M.TURN_PAD, x0 + M.TURN + M.TURN_PAD
+		along(a, b, hi + HZ, 1)
+		along(a, b, lo - HZ, -1)
+		along(b, x1, zc + HZ, 1)
+		along(b, x1, zc - HZ, -1)
+		-- East of the strip, where the new road's strip does not reach.
+		if zc > prev then across(b, prev - HZ + 0.5, zc - HZ + 0.5, -1) else across(b, zc + HZ - 0.5, prev + HZ - 0.5, -1) end
+		-- West of it, where the last chunk's strip does not reach.
+		if zc > prev then across(a, prev + HZ - 0.5, zc + HZ - 0.5, 1) else across(a, zc - HZ + 0.5, prev - HZ + 0.5, 1) end
+	end
+	ZC = keep
+end
+
 -- The way back, west of the start (x < 0): the same street running on
 -- into the dark, closed off by a barricade, so the view at the start never
 -- looks past the edge of the land. Adds to chunk c (the first one) and
@@ -1240,6 +1285,7 @@ function M.chunk(index, day, in_day, zc, zc_prev)
 	end
 	if in_day == 0 then
 		camp(c, x0)
+		edges(c, biome, zc, zc_prev)
 		plant_trees(c)
 		shift(c, zc)
 		ZC = 0
@@ -1328,6 +1374,7 @@ function M.chunk(index, day, in_day, zc, zc_prev)
 	elseif day == 1 then
 		table.insert(c.weapons, { kind = "pipe", pos = v(x0 + 14, 0, 1.2) })
 	end
+	edges(c, biome, zc, zc_prev)
 	plant_trees(c)
 	shift(c, zc)
 	ZC = 0
@@ -1347,8 +1394,14 @@ function M.zrange(zcs, x)
 	local index = math.floor(x / M.CHUNK) + 1
 	local zc = zcs[index] or zcs[index - 1] or 0
 	local prev = zcs[index - 1] or zc
-	if x - (index - 1) * M.CHUNK < M.TURN + 1 then
+	local into = x - (index - 1) * M.CHUNK
+	if into < M.TURN + M.TURN_PAD then
 		return math.min(zc, prev) - M.HALF_Z, math.max(zc, prev) + M.HALF_Z
+	end
+	-- The last metre or so before a chunk whose street turns: its pavement.
+	local nxt = zcs[index + 1]
+	if nxt and nxt ~= zc and M.CHUNK - into < M.TURN_PAD then
+		return math.min(zc, nxt) - M.HALF_Z, math.max(zc, nxt) + M.HALF_Z
 	end
 	return zc - M.HALF_Z, zc + M.HALF_Z
 end

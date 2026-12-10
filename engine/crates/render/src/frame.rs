@@ -454,11 +454,14 @@ struct ShadowContent {
     alpha_cut: f32,
     lod_pixels: f32,
     valid: bool,
+    /// Depth for `view_proj` was submitted, even if casters moved since
+    /// (`shared_sun_every`: phones show it one more frame).
+    drawn: bool,
 }
 
 impl ShadowContent {
     fn pending(view_proj: Mat4, alpha_cut: f32, lod_pixels: f32) -> Self {
-        Self { view_proj, alpha_cut, lod_pixels, valid: false }
+        Self { view_proj, alpha_cut, lod_pixels, valid: false, drawn: false }
     }
     fn reusable(&self, view_proj: Mat4, alpha_cut: f32, lod_pixels: f32) -> bool {
         self.valid && self.view_proj.abs_diff_eq(view_proj, 1e-6)
@@ -466,7 +469,7 @@ impl ShadowContent {
             && self.lod_pixels.to_bits() == lod_pixels.to_bits()
     }
     fn invalidate(&mut self) { self.valid = false; }
-    fn submitted(&mut self) { self.valid = true; }
+    fn submitted(&mut self) { self.valid = true; self.drawn = true; }
 }
 
 /// Keep diagnostic shadow views operational even when direct sunlight is zero.
@@ -551,11 +554,20 @@ fn cull_profile(scene:&crate::scene::Scene) {
 }
 
 /// Metres from a camera within which skinned bodies cast into the shared
-/// sun map (`KERN_SUN_SKINNED_M`; 0 = everywhere). Android: 24, the near map.
+/// sun map (`KERN_SUN_SKINNED_M`; 0 = everywhere). Android: 0.5, i.e. only
+/// the near map (24 m, full detail to ~11 m) draws them. At 24 they were
+/// ~370k of Warp Theft Auto's 495k shared-map triangles by day (12: 284k).
 fn sun_skinned_metres() -> Option<f32> {
     static M: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
     *M.get_or_init(|| crate::switches::SUN_SKINNED_M.parse::<f32>()
-        .or(cfg!(target_os = "android").then_some(24.0)).filter(|m| *m > 0.0))
+        .or(cfg!(target_os = "android").then_some(0.5)).filter(|m| *m > 0.0))
+}
+
+/// Frames per shared sun map redraw (`KERN_SHARED_SUN_EVERY`; Android 2).
+fn shared_sun_every() -> u32 {
+    static N: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *N.get_or_init(|| crate::switches::SHARED_SUN_EVERY.parse::<u32>()
+        .unwrap_or(if cfg!(target_os = "android") { 2 } else { 1 }).max(1))
 }
 
 fn split_cull_timing() -> bool {
@@ -2558,6 +2570,10 @@ impl Renderer {
             // A browser bakes on the page's only thread: every layer streams,
             // one a frame, so a scene never stalls the page for seconds.
             _ if cfg!(target_arch = "wasm32") => (stream_generated, stream_generated),
+            // Phones and tablets: baking WTA's 40 layers took 18 s of a Tab
+            // S9+ start (10 December 2026). A worker bakes them after the
+            // first frame instead; samples clamp to what is resident.
+            _ if cfg!(feature = "phone") => (true, true),
             _ => (scene.texture_streaming, stream_generated),
         };
         let can_stream = (stream_scene || stream_generated)
@@ -2572,7 +2588,10 @@ impl Renderer {
         let tails: Vec<bool> = streamed.iter().enumerate().map(|(l, &stream)| stream || scene.generated_textures.contains_key(&(l as u32))).collect();
         // Streaming defers uploads, but the allocation always contains the whole
         // resident mip chain. Apply the scene budget before allocating or baking.
-        let bias = u32::from(scene.graphics.texture_mip_bias).min(NORMAL_SIZE.ilog2() - 2);
+        // Phones and tablets draw at most ~1200 lines: half-size layers
+        // (a quarter of the memory and of the baking).
+        let phone_bias = if cfg!(feature = "phone") { 1 } else { 0 };
+        let bias = u32::from(scene.graphics.texture_mip_bias).max(phone_bias).min(NORMAL_SIZE.ilog2() - 2);
         let albedo_size = if scene.screen_layers.is_empty() { TEXTURE_SIZE >> bias } else { TEXTURE_SIZE };
         let normal_size = NORMAL_SIZE >> bias;
         let pipelines_only = PIPELINES_ONLY.load(std::sync::atomic::Ordering::Relaxed);
@@ -3130,7 +3149,12 @@ impl Renderer {
         let raster_opaque=(vb && raster_split).then(||[Some(raster_pipe_with(true,false,false,true,false)),Some(raster_pipe_with(false,false,false,true,false)),
             raster_sun_depth.as_ref().map(|_|raster_pipe_with(false,true,false,true,false)),raster_far_sun_depth.as_ref().map(|_|raster_pipe_with(false,true,false,true,false))]);
         startup.mark("raster_shadow_pipelines");
-        let sun_scene_bounds = (scene.gpu_forest.is_some() || crate::switches::SUN_SCENE_DEPTH.on())
+        // A stage scene (stage_sun) has tall static casters far up the sun
+        // ray: the fixed 400 m reach toward the sun clipped a Space Racer
+        // looping, so its shadow on a canyon wall vanished as the camera came
+        // near (Joep, 10 December 2026). Its caster bounds give the depth.
+        let sun_scene_bounds = (scene.gpu_forest.is_some() || (scene.stage_sun && !crate::switches::SUN_SCENE_DEPTH.off())
+            || crate::switches::SUN_SCENE_DEPTH.on())
             .then(|| std::sync::Mutex::new(crate::stability::SunSceneBounds::from_scene(scene)));
         let sun_cache_guard_m=crate::static_sun::configured_guard(crate::switches::SUN_CACHE_GUARD_METRES.get().as_deref());
         let sun_guard_bounds=(sun_cache_guard_m>0.0)
@@ -5702,6 +5726,19 @@ impl Renderer {
         let svp=if let Some(range)=guard_depth {
             crate::stability::stable_shadow_depth(shared_centre,light.sun_dir,extent,SHADOW_SIZE,range)
         } else {sun_projection(centre,extent,SHADOW_SIZE)};
+        // Phones and tablets redraw the shared map every other frame
+        // (KERN_SHARED_SUN_EVERY=N): between redraws the last map and its
+        // projection stay, so they still agree. Moving people are not in it
+        // (sun_skinned_metres); a car's far shadow lags a frame. Warp Theft
+        // Auto by day on a Tab S9+: shared raster 15-29 ms (10 Dec 2026).
+        let held_sun = match shared_sun_every() {
+            n if n > 1 && frame % n != 0 => self.shadow_cache.lock().unwrap().as_ref()
+                .filter(|c| c.content.drawn && c.content.alpha_cut.to_bits() == light.alpha_cut.to_bits()
+                    && c.content.lod_pixels.to_bits() == (light.lod_pixels * 2.0).to_bits())
+                .map(|c| c.content.view_proj),
+            _ => None,
+        };
+        let svp = held_sun.unwrap_or(svp);
         let shared_eye=guard_depth.map_or_else(||sun_eye(centre),|range|crate::stability::shadow_eye(shared_centre,light.sun_dir,range));
         *self.terrain_shadow_sun.lock().unwrap() = light.terrain_shadow_sun();
         let sun_needed = (!self.simple_lighting || self.compact_shade_scene.is_some()) && sun_visibility_required(self.zero_sun_fast_path, light.sun_lux, light.debug);
@@ -5869,7 +5906,7 @@ impl Renderer {
         let tile_cache_enabled=self.gpu_forest.is_some() && static_sun.is_none();
         let damage_force=cache.as_ref().is_none_or(|c|!c.content.valid || c.content.alpha_cut.to_bits()!=light.alpha_cut.to_bits() || c.content.lod_pixels.to_bits()!=shadow_lod.to_bits()) || !self.reuse_sun_texture
             || self.receiver_demand.enabled() || self.skinning.is_some() || self.crowd.is_some();
-        let draw_main_sun = sun_needed && !clipmap_frame && (tile_cache_enabled || !reuse || static_plan.is_some_and(|p|p.redraw_static));
+        let draw_main_sun = sun_needed && !clipmap_frame && held_sun.is_none() && (tile_cache_enabled || !reuse || static_plan.is_some_and(|p|p.redraw_static));
         let draw_static_sun = draw_main_sun && static_plan.is_some_and(|p|p.redraw_static);
         let static_counts = static_sun.as_ref().map_or(Default::default(),|s|s.counts());
         let mut split_stats = FrameStats {
@@ -5917,7 +5954,7 @@ impl Renderer {
             shadow_uniform.lod = [views.len().min(4) as f32, factor * SHADOW_SIZE as f32 / (2.0 * extent), 0.0, 0.0];
         }
         // Skinned bodies cast into the shared map only near a camera
-        // (KERN_SUN_SKINNED_M, default 24 m on Android, off elsewhere; the
+        // (KERN_SUN_SKINNED_M, default 0.5 m on Android, off elsewhere; the
         // static sun cache needs camera-independent depth, so not with it).
         if let Some(metres) = sun_skinned_metres().filter(|_| static_sun.is_none()) {
             for (k, v) in views.iter().take(4).enumerate() {

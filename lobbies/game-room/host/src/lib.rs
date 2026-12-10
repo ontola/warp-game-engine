@@ -651,6 +651,10 @@ pub mod page {
             h.cloud.free_seat(i);
             if let Some(own) = h.own_looks.get(i) { h.party["players"][i] = own.clone(); }
         } else {
+            // The game in play, or paused behind the room (someone kicked at
+            // the room mid-race), goes on without them: never a reload.
+            if h.on_screen.is_some() { app::web::player_leaves(i); }
+            else if let Some((_, parked)) = &mut h.paused { parked.game.player_leaves(i); }
             h.bound.remove(i);
             h.phone.remove(i);
             h.own_looks.remove(i);
@@ -891,6 +895,14 @@ pub mod page {
                 self.lobby.host.public_confirmed = true;
                 self.lobby.set_public(true);
             }
+            // The page's notice (strangers.js), drawn by the room as a card.
+            if let Some(notice) = NOTICE.with(|n| n.borrow_mut().take()) { self.lobby.notice = notice; }
+            #[cfg(target_arch = "wasm32")]
+            for id in std::mem::take(&mut self.lobby.notice_pressed) {
+                use wasm_bindgen::JsCast;
+                let Some(window) = web_sys::window() else { continue };
+                if let Ok(f) = js_sys::Reflect::get(&window, &"splitscreenNotice".into()).and_then(|f| f.dyn_into::<js_sys::Function>()) { let _ = f.call1(&window, &id.into()); }
+            }
             // Bigger overlay on a phone: the screen is small in the hand.
             if let Some(dp) = app::web::short_side_dp() { game_room::hud::set_ui_scale(game_room::hud::ui_for_dp(dp)); }
             with(|h| if h.load_error_at.is_some_and(|t| t.elapsed().as_secs_f32() > 15.0) {
@@ -1072,6 +1084,11 @@ pub mod page {
             Some((id, folder, h.players, entry))
         });
         let Some((game, folder, players, entry)) = found else { app::web::log(&format!("{game}: not on this page, or a game is loading")); return };
+        // Timed step by step (app::load_report): the bar follows what this
+        // device took before, and the load goes to Sentry once its first
+        // frame is on screen (app::web's on_screen, Android's first frame
+        // after the switch).
+        app::load_report::begin(&game);
         app::web::progress(Some(0.05), &format!("Loading {}", with(|h| title(&h.party, &game))));
         // Firefox (and Zen): behind the page's curtain, the room not drawn
         // while the game compiles (app::web::curtain). An HTML game not
@@ -1179,6 +1196,7 @@ pub mod page {
                     Ok(l) => l,
                     Err(e) => {
                         app::web::log(&format!("{folder}: {e}"));
+                        app::load_report::cancel();
                         app::web::progress(None, "Could not load");
                         // Said in the room, on every host: the game and why
                         // (Joep, 10 December 2026: a game that didn't load
@@ -1635,6 +1653,10 @@ pub mod page {
         app::web::log(&format!("Game Room built in {:.0} ms", t0.elapsed().as_secs_f32() * 1000.0));
         // The demo party, with this page's games, no phones and nothing loading.
         let mut party = lobby.host.party.clone();
+        // A game this host loads for the TV always starts once loaded (or
+        // once someone joins); it can't only load (host.rs tv_station).
+        party["start_pending"] = json!(true);
+        party["start_hold"] = json!(false);
         let library: Vec<Value> = library.into_iter().enumerate().map(|(i, mut g)| { if g["color"].is_null() { g["color"] = json!(COLORS[i % COLORS.len()]); } g }).collect();
         // The queue starts in a fresh random order each time (Joep: not the
         // same first game every evening).
@@ -1848,7 +1870,30 @@ pub mod page {
     #[wasm_bindgen]
     pub fn story_reply() -> Option<String> { warp::web::story_reply() }
 
-    thread_local! { static PUBLIC_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+    thread_local! {
+        static PUBLIC_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// The page's newest notice, until the room's next tick takes it:
+        /// Some(None) takes the notice away.
+        static NOTICE: std::cell::RefCell<Option<Option<game_room::card::Card>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// A notice from the page (strangers.js), as JSON {kicker, title, line,
+    /// busy, buttons: [{id, label, main}]}, or "" for none. The room draws
+    /// it under its controller card; a clicked button calls the page's
+    /// `window.splitscreenNotice(id)`.
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    pub fn room_notice(json: String) {
+        let v: Value = serde_json::from_str(&json).unwrap_or(Value::Null);
+        let card = v.is_object().then(|| {
+            let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+            let buttons = v["buttons"].as_array().into_iter().flatten().map(|b| game_room::card::CardButton {
+                id: b["id"].as_str().unwrap_or_default().into(), label: b["label"].as_str().unwrap_or_default().into(), main: b["main"] == true,
+            }).collect();
+            game_room::card::Card { kicker: s("kicker"), title: s("title"), line: s("line"), hideable: false, hops: false, rim: game_room::card::Rim::Plain, glyph: None, buttons, busy: v["busy"] == true }
+        });
+        NOTICE.with(|n| *n.borrow_mut() = Some(card));
+    }
 
     /// The page's yes to strangers (strangers.js): the room's switch goes to Public.
     #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]

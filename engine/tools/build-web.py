@@ -227,12 +227,11 @@ RUST_GAMES = {
     'sideways': {
         'root': 'games/sideways',
         'files': [f'assets/cars/{name}.glb' for name in ('asti_stradale', 'mv6', 'toyama_xr')]
-                 + [f'assets/meshes/{name}.kmesh' for name in ('fir_a_near', 'fir_b_near', 'fir_c_near', 'rock_moss_set_01')]
+                 + ['assets/meshes/rock_moss_set_01.kmesh', 'assets/trees/cards/*.glb']
                  + [f'assets/textures/{name}_albedo.jpg' for name in ('forest_leaves_02', 'forrest_ground_03', 'grass_ground',
                                                                       'forest_ground_04', 'rock_face_03', 'gravel_ground_01',
                                                                       'stone_wall_04', 'mossy_rock')]
-                 + ['assets/trees/trunk_a_albedo.jpg', 'assets/trees/trunk_b_albedo.jpg', 'assets/trees/bark_albedo.jpg',
-                    'assets/trees/authored_pine_albedo.png', 'assets/sky/sky_2k.hdr'],
+                 + ['assets/sky/sky_2k.hdr'],
         'texture_limit': 1024,
         'meta': 'games/sideways/gamenight.json',
         'cover': 'games/sideways/assets/gamenight/cover.png',

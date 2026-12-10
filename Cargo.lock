@@ -187,6 +187,7 @@ dependencies = [
  "render",
  "serde",
  "serde_json",
+ "splitscreen-club",
  "ureq",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -5604,6 +5605,7 @@ name = "sideways-web"
 version = "0.1.0"
 dependencies = [
  "app",
+ "assets",
  "audio",
  "gdcompat",
  "glam 0.31.1",
@@ -5618,6 +5620,7 @@ dependencies = [
  "toml",
  "vfs",
  "web-time",
+ "wgpu",
 ]
 
 [[package]]
@@ -5940,6 +5943,7 @@ dependencies = [
  "getrandom 0.3.4",
  "serde_json",
  "tungstenite",
+ "web-time",
 ]
 
 [[package]]

@@ -24,6 +24,8 @@ thread_local! {
     static EXIT: RefCell<Option<Box<dyn FnMut(Exit) -> bool>>> = const { RefCell::new(None) };
     /// Players who joined since the last tick ([`player_joins`]).
     static JOINS: RefCell<Vec<(String, Option<[f32; 3]>)>> = const { RefCell::new(Vec::new()) };
+    /// Seats (controls order) whose players left since the last tick ([`player_leaves`]).
+    static LEAVES: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
     /// The host's players' names and colours, with a version ([`set_players`]).
     static NAMED: RefCell<(u64, Vec<(String, Option<[f32; 3]>)>)> = const { RefCell::new((0, Vec::new())) };
     /// The running game's [`crate::Game::takes_joins`], each frame.
@@ -179,6 +181,8 @@ pub fn progress(fraction: Option<f32>, step: &str) {
     web_sys::console::log_1(&format!("loading: {step}").into());
     // Work the player didn't ask for (a game prepared ahead): logged only.
     if MUTED.with(|m| m.get()) > 0 { return; }
+    // Measured once this device has loaded the game (load_report.rs).
+    let fraction = crate::load_report::shown(fraction, step);
     LAST_PROGRESS.with(|l| *l.borrow_mut() = (fraction, step.to_string()));
     match fraction { Some(f) => curtain_progress(f, step), None => curtain(None) }
     if fraction.is_some() && QUIET.with(|q| q.get().1) { return; }
@@ -188,6 +192,7 @@ pub fn progress(fraction: Option<f32>, step: &str) {
 /// [`progress`] without the console line, for counters updated often.
 fn update_progress(fraction: Option<f32>, step: &str) {
     if MUTED.with(|m| m.get()) > 0 { return; }
+    let fraction = crate::load_report::shown(fraction, step);
     LAST_PROGRESS.with(|l| *l.borrow_mut() = (fraction, step.to_string()));
     if let Some(f) = fraction { curtain_progress(f, step); }
     if fraction.is_some() && QUIET.with(|q| q.get().1) { return; }
@@ -411,6 +416,8 @@ fn set_audio_aside() {
 /// held for it plays.
 fn on_screen() {
     ON_SCREEN.with(|n| n.set(n.get() + 1));
+    // A timed load (load_report::begin) ends here: learned and reported.
+    crate::load_report::finish();
     // The first loading screen stays while the game up next gets ready
     // behind it ([`hold_first_cover`]).
     if first_cover() { update_progress(Some(0.97), "Getting the first game ready") } else { progress(None, "Ready") }
@@ -452,7 +459,11 @@ thread_local! {
 
 /// The last [`progress`] reported (also after the first frame, when the
 /// page may show it its own way, as the Game Room's loading card).
-pub fn loading() -> (Option<f32>, String) { LAST_PROGRESS.with(|l| l.borrow().clone()) }
+pub fn loading() -> (Option<f32>, String) {
+    let (f, step) = LAST_PROGRESS.with(|l| l.borrow().clone());
+    // Between calls, the measured bar moves on through a long step.
+    match f.and_then(|_| crate::load_report::live(&step)) { Some((m, words)) => (Some(m.max(f.unwrap_or(0.0))), words), None => (f, step) }
+}
 
 fn show_progress(fraction: Option<f32>, step: &str) {
     page("progress", &[fraction.map_or(wasm_bindgen::JsValue::NULL, |f| f.clamp(0.0, 1.0).into()), step.into()]);
@@ -1324,6 +1335,11 @@ fn exit(why: Exit) -> bool {
 /// must then drive the game's next player in controls order.
 pub fn player_joins(name: &str, color: Option<[f32; 3]>) { JOINS.with(|j| j.borrow_mut().push((name.to_string(), color))); }
 
+/// The player in controls order `seat` left the party while the game on
+/// screen runs: it gets [`crate::Game::player_leaves`] before its next tick.
+/// (A game parked behind the room: call it on the [`Parked`] game itself.)
+pub fn player_leaves(seat: usize) { LEAVES.with(|l| l.borrow_mut().push(seat)); }
+
 /// The host's players in controls order, with names and colours: the
 /// running game gets [`crate::Game::players_named`] when they change, and
 /// a game that comes on (loaded or resumed) gets them before its first tick.
@@ -1336,6 +1352,10 @@ pub fn set_players(players: Vec<(String, Option<[f32; 3]>)>) {
 
 /// Apply queued joins and profile changes before routing the next tick's input.
 pub(crate) fn sync_party(game: &mut dyn Game, named: &mut u64, title: &str) {
+    for seat in LEAVES.with(|l| std::mem::take(&mut *l.borrow_mut())) {
+        let gone = game.player_leaves(seat);
+        log(&format!("{title}: seat {seat} left{}", if gone { "; the game goes on without them" } else { "; kept until the next round" }));
+    }
     for (name, color) in JOINS.with(|j| std::mem::take(&mut *j.borrow_mut())) {
         let joined = game.player_joins(Some(&name), color);
         log(&format!("{title}: {name} {}", if joined { "joined the game" } else { "joins from the next game" }));

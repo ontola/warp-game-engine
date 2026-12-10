@@ -294,6 +294,10 @@ pub struct StadiumVisuals {
     /// (body, arms) per look: colour x shade.
     looks: Vec<(usize, usize)>,
     pub crowd: Crowd,
+    /// The lite stadium's spectators: one still block figure per seat as a
+    /// plain instance. No GPU crowd, so the forward low tier stays usable.
+    lite: bool,
+    still: Slots,
     participant_seats: Vec<(Seat, render::humans::Instance)>,
     pub sound: CrowdSound,
     marks: Slots,
@@ -414,7 +418,7 @@ impl StadiumVisuals {
                 sky_boxes:Vec::new(),sky_planes:Vec::new(),sky_probes:Vec::new(),sky_emission:Vec::new(),sky_dirty:false,sky_reflectance:0.0,sky_sun:None,
                 stands:Slots::reserve(scene,0),roof:Slots::reserve(scene,0),tv:Slots::reserve(scene,0),tv_mesh:[0;2],broadcast:broadcast::Broadcast::new(0),
                 stone:[0;6],masonry:None,roof_stone:[0;6],wall_stone:[0;6],lamp:0,shaft:0,bank:0,looks:Vec::new(),
-                crowd,sound:CrowdSound::new(None),marks:Slots::reserve(scene,0),mark_ring:Vec::new(),mark_next:0,
+                crowd,lite:false,still:Slots::reserve(scene,0),sound:CrowdSound::new(None),marks:Slots::reserve(scene,0),mark_ring:Vec::new(),mark_next:0,
                 scorch:0,blood,blood_grid:Default::default(),gore:Default::default(),geo:Stadium::new(80.0,true,12.0),mark_surfaces:Vec::new(),lights:Vec::new(),beams:Vec::new(),rng:Rng(1) };
         }
         let cube = |scene: &mut Scene, m: u32| scene.add_mesh(&primitives::cube(m).mesh());
@@ -431,7 +435,8 @@ impl StadiumVisuals {
         let stone: [usize; 6] = std::array::from_fn(|i| { let m = quarry_mat(scene, quarry[i]); cube(scene, m) });
         // One shared clustered panel per material/type. No per-brick instances,
         // physics bodies, updates, or extra shadow casters.
-        let masonry = (std::env::var("GG_STADIUM_BRICKS").as_deref() != Ok("0")).then(||
+        let lite = crate::graphics::get().stadium_lite;
+        let masonry = (!lite && std::env::var("GG_STADIUM_BRICKS").as_deref() != Ok("0")).then(||
             std::array::from_fn(|i| {
                 let m = quarry_mat(scene, quarry[i]);
                 [(4, 8), (6, 1)].map(|(cols, rows)| {
@@ -455,7 +460,7 @@ impl StadiumVisuals {
         // Spectators: torso + head and the two arms, one look per tunic
         // colour and shade (Godot tints per instance; Warp per material).
         let mut looks = Vec::new();
-        let detailed = std::env::var("GG_CROWD_MODE").as_deref() != Ok("blocks");
+        let detailed = !lite && std::env::var("GG_CROWD_MODE").as_deref() != Ok("blocks");
         for c in CROWD_COLORS.iter().chain(CROWD_ACCENTS.iter()) {
             for (variant, &sh) in SHADES.iter().enumerate() {
                 let tunic = mat(scene, c.map(|v| v * sh), 1.0);
@@ -472,6 +477,12 @@ impl StadiumVisuals {
                 let body = scene.add_mesh(&ClusterMesh::build(&[torso.part(), head.part()]));
                 let la = block(tunic, Vec3::new(-0.21, 0.44, 0.0), Vec3::new(0.09, 0.34, 0.10));
                 let ra = block(tunic, Vec3::new(0.21, 0.44, 0.0), Vec3::new(0.09, 0.34, 0.10));
+                if lite {
+                    // One mesh per figure: it never moves its arms.
+                    let whole = scene.add_mesh(&ClusterMesh::build(&[torso.part(), head.part(), la.part(), ra.part()]));
+                    looks.push((whole, whole));
+                    continue;
+                }
                 let arms = scene.add_mesh(&ClusterMesh::build(&[la.part(), ra.part()]));
                 looks.push((body, arms));
             }
@@ -490,9 +501,12 @@ impl StadiumVisuals {
         for i in 0..tv.capacity() { scene.instances[tv.first + i].flags |= NO_SHADOW; }
         let marks = Slots::reserve(scene, MARKS);
         for i in 0..MARKS { scene.instances[marks.first + i].flags |= NO_SHADOW; }
-        let mut crowd = Crowd::reserve(scene, CROWD_MAX);
+        let mut crowd = Crowd::reserve(scene, if lite { 0 } else { CROWD_MAX });
+        if lite { scene.crowd = None; } // plain meshes keep the forward renderer
         if detailed { crowd.arm_pivot(0.655); }
-        StadiumVisuals { participant_seats: Vec::new(), enabled:true, bake_in_background: false, needs_initial_lighting:true, sky_job: None, sun_job: None, sky_planes: Vec::new(), sky_boxes: Vec::new(), sky_probes: Vec::new(), sky_emission: Vec::new(), sky_dirty: false, sky_reflectance: -1.0, sky_sun: None, stands, roof, tv, tv_mesh: [tv_picture, tv_housing], broadcast:broadcast::Broadcast::new(tv_layer as u32), stone, masonry, roof_stone, wall_stone, lamp, shaft, bank, looks, crowd, sound: CrowdSound::new(None), marks, mark_ring: Vec::new(), mark_next: 0,
+        let still = Slots::reserve(scene, if lite { CROWD_MAX / 3 } else { 0 });
+        for i in 0..still.capacity() { scene.instances[still.first + i].flags |= NO_SHADOW; }
+        StadiumVisuals { participant_seats: Vec::new(), enabled:true, bake_in_background: false, needs_initial_lighting:true, sky_job: None, sun_job: None, sky_planes: Vec::new(), sky_boxes: Vec::new(), sky_probes: Vec::new(), sky_emission: Vec::new(), sky_dirty: false, sky_reflectance: -1.0, sky_sun: None, stands, roof, tv, tv_mesh: [tv_picture, tv_housing], broadcast:broadcast::Broadcast::new(tv_layer as u32), stone, masonry, roof_stone, wall_stone, lamp, shaft, bank, looks, crowd, lite, still, sound: CrowdSound::new(None), marks, mark_ring: Vec::new(), mark_next: 0,
 
             scorch, blood, blood_grid:Default::default(), gore, geo: Stadium::new(80.0, true, 12.0), mark_surfaces: Vec::new(), lights: Vec::new(), beams: Vec::new(), rng: Rng(1) }
     }
@@ -611,7 +625,7 @@ impl StadiumVisuals {
         // The original boards are raised enough to see over the canopy.
         // The housing follows the tilted face; the vertical mounts stop below
         // its bottom edge rather than crossing the picture.
-        for i in 0..TV_COUNT {
+        for i in 0..if crate::graphics::get().stadium_lite { 0 } else { TV_COUNT } {
             let (at, rot) = tv_pose(self.geo, i);
             self.tv.add(scene, self.tv_mesh[0], Affine3A::from_scale_rotation_translation(
                 Vec3::new(TV_WIDTH, TV_HEIGHT, 1.0) * scale, rot, at));
@@ -631,6 +645,8 @@ impl StadiumVisuals {
             }
         }
         let mut seats = seat_layout(&mut self.rng, self.geo, &self.looks);
+        // The cheapest stadium: a third of the crowd, spread over every stand.
+        if crate::graphics::get().stadium_lite { let mut k = 0; seats.retain(|_| { k += 1; k % 3 == 0 }); }
         // The participant occupies this place in the crowd and leaves it empty at takeoff.
         let reserved: Vec<_> = (0..world.players.len()).map(|i| a.audience_seat(i) - Vec3::Y * growing_guns::HALF_HEIGHT).collect();
         // Retain the motion of the seat nearest each participant before removing
@@ -642,6 +658,15 @@ impl StadiumVisuals {
             Some((*seat, render::humans::Instance::spectator(a.seed, index, seat)))
         }).collect();
         seats.retain(|seat| reserved.iter().all(|feet| seat.pos.distance_squared(*feet) > 0.65 * 0.65));
+        if self.lite {
+            self.still.clear(scene);
+            for seat in &seats {
+                let size = Vec3::new(seat.scale * seat.width, seat.scale, seat.scale * seat.width);
+                self.still.add(scene, seat.body, Affine3A::from_scale_rotation_translation(size, Quat::from_rotation_y(seat.yaw), seat.pos));
+            }
+            self.sound.kickoff();
+            return;
+        }
         self.crowd.set_seats(scene, &seats, Vec2::ZERO);
         #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
         if crate::warp_humans_enabled() {
@@ -712,11 +737,11 @@ impl StadiumVisuals {
         {
             return;
         }
-        self.crowd.bullet_path(from, to, id, now);
+        if !self.lite { self.crowd.bullet_path(from, to, id, now); }
     }
 
     fn blast(&mut self, scene: &mut Scene, pos: Vec3, radius: f32, now: f32) {
-        self.crowd.explosion(pos, radius, now);
+        if !self.lite { self.crowd.explosion(pos, radius, now); }
         let outward = Vec3::new(pos.x, 0.0, pos.z).normalize_or(Vec3::X);
         let tangent = Vec3::Y.cross(outward);
         let slope = (outward * ROW_DEPTH + Vec3::Y * ROW_RISE).normalize();
@@ -933,6 +958,7 @@ impl StadiumVisuals {
         self.roof.flush(gpu, renderer, scene)?;
         self.tv.flush(gpu, renderer, scene)?;
         self.marks.flush(gpu, renderer, scene)?;
+        if self.lite { return self.still.flush(gpu, renderer, scene); }
         self.crowd.flush(gpu, renderer, now)
     }
 

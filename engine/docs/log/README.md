@@ -20,6 +20,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
 - [Shared explosion in SpaceRacer and the lobby, 10 December](2026-12-10-explosions-everywhere.md)
+- [Loading bar stalled near 93%, 10 December](2026-12-10-loading-progress.md)
 - [Low tier: only the pipelines its frame draws with, 10 December](2026-12-10-low-tier-pipelines.md)
 - [The split shade without local lights: what games share with the room, 10 December](2026-12-10-split-shade-sharing.md)
 - [Shader sharing in the browser: Splitscreen Club in Chromium, every game on the shelf, 10 December](2026-12-10-shader-sharing-in-the-browser.md)
@@ -31,6 +32,13 @@ current defaults, in [renderer switches](../renderer-switches.md).
 - [Card tier for baked trees, 3 to 4 December](2026-12-03-card-trees.md)
 - [Forest flight frame times: sun levels kept across range and ladder changes, shadow scale swings, slots that cast nothing](2026-12-02-forest-flight-frame-times.md)
 - [Tree detail flickering up close at 4K, 2 December](2026-12-02-close-tree-flicker.md)
+- [Sideways rally exhaust through an upshift](2026-11-29-sideways-engine-audio.md)
+- [Sideways vegetation during a moving drive](2026-11-29-sideways-drive-vegetation.md)
+- [GPU cost of grass contact in Sideways](2026-11-29-sideways-grass-contact-timing.md)
+- [Soft ground contact around Sideways grass roots](2026-11-29-sideways-grass-contact.md)
+- [Gravel and litter on the Sideways rally bank](2026-11-29-sideways-bank-soil.md)
+- [Grass density from individual blade establishment](2026-11-29-sideways-grass-establishment.md)
+- [Grass growth across the Sideways roadside bank](2026-11-29-sideways-grass-habitat.md)
 - [Shared grown trees in the Sideways forest chase](2026-11-29-sideways-vegetation-performance.md)
 - [Port Meridian pedestrian impacts and witnesses](2026-11-28-wta-road-witnesses.md)
 - [Port Meridian street cars and rally model reuse](2026-11-28-wta-car-fleet.md)

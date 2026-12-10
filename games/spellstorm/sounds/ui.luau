@@ -55,3 +55,12 @@ sound("unlock", function()
   length(0.8)
   return sine(1568) * expdecay(0.2) * 0.3
 end)
+
+-- A tome taken (offline/CI stand-in; live it is a harp and glockenspiel flourish).
+sound("relic", function()
+  length(1.2)
+  local a = sine(1568) * expdecay(0.3) * 0.25
+  local b = after(0.12, sine(2093) * expr("exp(-(t - 0.12) * 3)") * 0.25)
+  local c = after(0.24, sine(2637) * expr("exp(-(t - 0.24) * 3)") * 0.25)
+  return mix(a, b, c)
+end)

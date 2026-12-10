@@ -239,6 +239,7 @@ Luau entities can follow a parent, and native games can resolve named model sock
 - **SpaceRacer:** playable native development port with Luau rules; visual
   and content parity in progress.
 - **Spellstorm** and Splitscreen Club's **Game Room** lobby: being ported.
+- **Loading bar** (every host): measured per step and per renderer section, weighted by this machine's last cold or warm load, and reported to Sentry per game, step and GPU ([loading progress](loading-progress.md)); the same on the browser and Android hosts.
 - **Downhill Rush:** the Godot game ported to Luau (`games/downhill-rush`):
   playable with bots, all five landscapes; checked on the RTX 5070 Ti
   (5.1 ms GPU at 4K with eight riders); synth sound, recordings being picked.
