@@ -74,6 +74,23 @@ class Sharing(unittest.TestCase):
         self.assertIn("| game | 1 | 1 | 0 | 0 | 1 | 0 | 0 | 1 | 0 | low (forward_lit) |", text)
         self.assertIn("| room | 1 | 1 | 0 | 0 | 1 | 0 | 0 | 1 | 0 | - |", text)
 
+    def test_forward_groups_split_own_pipelines(self):
+        room = [compute("tonemap", "tt", "main", "c0", module_label="tonemap")]
+        game = [compute("tonemap", "tt", "main", "c0", module_label="tonemap"),
+                compute("forward lit", "fl", "fs", "c0", ms=20, module_label="forward lit"),
+                compute("shade", "aa", "shade", "c1", ms=100),
+                compute("sprites", "ss", "main", "c0", ms=3, module_label="sprites"),
+                compute("HUD geometry", "hh", "vs", "c0", ms=1, module_label="HUD geometry")]
+        out = report.analyse({"room": room, "game": game})
+        row = next(r for r in out["rows"] if r["game"] == "game")
+        self.assertEqual(row["groups"], {"low tier": [1, 20.0], "shade module": [1, 100.0], "other": [2, 4.0]})
+        self.assertEqual((row["made"], row["renderer_made"]), (5, 4))
+        out["groups"] = True
+        self.assertIn("| game | 5 (4) | 5 | 1 | 4 / 124 | 1 / 20 | 1 / 100 | 2 / 4 | - |", report.markdown(out))
+        after = report.analyse({"room": room, "game": game[:2]})
+        self.assertIn("| game | 5 (4) > 2 (2) | 5 > 2 | 1 > 1 | 4 / 124 > 1 / 20 | 1 / 20 > 1 / 20 | 1 / 100 > 0 | 2 / 4 > 0 |",
+                      report.compare(out, after, groups=True))
+
     def test_reads_logs_skipping_broken_lines(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "room.jsonl"

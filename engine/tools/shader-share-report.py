@@ -8,7 +8,9 @@ per game: how many distinct pipelines it makes, how many the room already made
 own and what those cost to create. Then every pipeline label a game makes that
 the room never matches, and why: the module text differs, only the constants
 differ, or the room never makes that pipeline. With --profile forward also
-the graphics tier each renderer chose (the low tier, or why not).
+the graphics tier each renderer chose (the low tier, or why not), every
+pipeline create call of the run, and a game's own pipelines split into the
+low tier's own, the shade module's and the rest (--compare too).
 
   python3 engine/tools/shader-share-report.py [--out DIR] [--games a,b] [--ticks N]
       [--profile browser|compact|native|forward] [--shade-profiles on|off] [--rust] [--json FILE]
@@ -64,6 +66,22 @@ PROFILES = {
 }
 # Modules made from the same text under another label (frame.rs shade_unlit_cell).
 MODULE_FAMILY = {"shade without local lights": "shade"}
+# Groups of a game's own pipelines (by module label) the forward profile
+# reports apart: the low tier's own modules (forward.rs) and the visibility
+# buffer's shade module, which a low-tier renderer should not make at all.
+GROUPS = {
+    "low tier": {"forward lit", "forward lit game-free", "minimal forward", "forward bloom"},
+    "shade module": {"shade", "shade game-free", "shade without local lights"},
+}
+# Pipelines the app shell makes around any renderer (window/HUD/text), not
+# the renderer: left out of "renderer made".
+SHELL = {"live presentation", "HUD geometry", "glyphon shader"}
+
+
+def group(p):
+    """GROUPS name of a pipeline's module, or "other"."""
+    label = p.get("module_label")
+    return next((g for g, labels in GROUPS.items() if label in labels), "other")
 
 
 def read_log(path):
@@ -169,10 +187,13 @@ def analyse(logs):
         own = [p for k, p in mine.items() if k not in room]
         own_earlier = [p for k, p in mine.items() if k not in earlier]
         earlier |= set(mine)
+        groups = {g: [p for p in own if group(p) == g] for g in list(GROUPS) + ["other"]}
         rows.append({
             "game": name,
             "pipelines": len(mine),
             "made": sum(p["made"] for p in mine.values()),
+            "renderer_made": sum(p["made"] for p in mine.values() if p.get("module_label") not in SHELL),
+            "groups": {g: [len(ps), round(sum(p.get("ms", 0.0) for p in ps), 1)] for g, ps in groups.items()},
             "shared": len(shared),
             "own": len(own),
             "own_ms": round(sum(p.get("ms", 0.0) for p in own), 1),
@@ -199,6 +220,21 @@ def analyse(logs):
     return {"rows": rows, "unshared": labels, "never_shared": sorted(never)}
 
 
+def groups_table(report):
+    """The forward profile's table: what a game creates, what it shares with the
+    room, and its own pipelines split into the low tier's, the shade module's
+    and the rest (count / create ms)."""
+    tier = report.get("tiers") or {}
+    out = ["| Game | Created (renderer) | Pipelines | Shared with room | Own / ms | Low tier own / ms | Shade module own / ms | Other own / ms | Tier |",
+           "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |"]
+    cell = lambda c: f"{c[0]} / {c[1]:,.0f}" if c[0] else "0"
+    for r in report["rows"]:
+        g = r["groups"]
+        out.append(f"| {r['game']} | {r['made']} ({r['renderer_made']}) | {r['pipelines']} | {r['shared']} | {cell([r['own'], r['own_ms']])} | "
+                   f"{cell(g['low tier'])} | {cell(g['shade module'])} | {cell(g['other'])} | {tier.get(r['game']) or '-'} |")
+    return "\n".join(out)
+
+
 def markdown(report):
     tier = report.get("tiers")
     out = ["| Game | Pipelines | Shared with room | Own | Own create ms | Shared with earlier | Own after earlier | Its ms | All create ms | Modules |" + (" Tier |" if tier else ""),
@@ -207,6 +243,9 @@ def markdown(report):
         out.append(f"| {r['game']} | {r['pipelines']} | {r['shared']} | {r['own']} | {r['own_ms']:.0f} | {r['shared_earlier']} | "
                    f"{r['own_earlier']} | {r['own_earlier_ms']:.0f} | {r['all_ms']:.0f} | {r['modules']} |"
                    + (f" {tier.get(r['game']) or '-'} |" if tier else ""))
+    if report.get("groups"):
+        out += ["", "Created: every pipeline create call of the run (in brackets without the app shell's window, HUD and text "
+                "pipelines); pipelines, shared and own count distinct pipelines.", "", groups_table(report)]
     out += ["", "Pipelines a game makes that the room does not (label: module, entry; reason per game):", ""]
     for label, v in sorted(report["unshared"].items(), key=lambda kv: -kv[1]["ms"]):
         reasons = {}
@@ -224,16 +263,27 @@ def markdown(report):
     return "\n".join(out)
 
 
-def compare(before, after):
-    """Two reports side by side per game: before -> after."""
+def compare(before, after, groups=False):
+    """Two reports side by side per game: before -> after. With groups (the
+    forward profile) also the create calls and the own pipelines per group."""
     rows_b = {r["game"]: r for r in before["rows"]}
-    out = ["| Game | Shared with room | Own | Own create ms | Shared with earlier | Own after earlier | Its ms |",
-           "| --- | --- | --- | --- | --- | --- | --- |"]
+    if groups:
+        out = ["| Game | Created (renderer) | Pipelines | Shared with room | Own / ms | Low tier own / ms | Shade module own / ms | Other own / ms |",
+               "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+    else:
+        out = ["| Game | Shared with room | Own | Own create ms | Shared with earlier | Own after earlier | Its ms |",
+               "| --- | --- | --- | --- | --- | --- | --- |"]
     for r in after["rows"]:
         b = rows_b.get(r["game"])
         if b is None:
             continue
         cell = lambda k, f="{}": f"{f.format(b[k])} > {f.format(r[k])}"
+        if groups:
+            pair = lambda c: f"{c[0]} / {c[1]:,.0f}" if c[0] else "0"
+            g = lambda name: f"{pair(b['groups'][name])} > {pair(r['groups'][name])}"
+            out.append(f"| {r['game']} | {b['made']} ({b['renderer_made']}) > {r['made']} ({r['renderer_made']}) | {cell('pipelines')} | {cell('shared')} | "
+                       f"{pair([b['own'], b['own_ms']])} > {pair([r['own'], r['own_ms']])} | {g('low tier')} | {g('shade module')} | {g('other')} |")
+            continue
         out.append(f"| {r['game']} | {cell('shared')} of {b['pipelines']} > {r['pipelines']} | {cell('own')} | {cell('own_ms', '{:.0f}')} | "
                    f"{cell('shared_earlier')} | {cell('own_earlier')} | {cell('own_earlier_ms', '{:.0f}')} |")
     return "\n".join(out)
@@ -289,7 +339,7 @@ def main():
         before, after = (ordered_logs(d) for d in args.compare)
         if ROOM not in before or ROOM not in after:
             sys.exit("no room log in one of the folders")
-        print(compare(analyse(before), analyse(after)))
+        print(compare(analyse(before), analyse(after), groups=args.profile == "forward"))
         return
     if args.logs:
         logs = ordered_logs(args.logs)
@@ -337,6 +387,7 @@ def main():
         sys.exit("no room log: every game would count as unshared")
     ordered = {ROOM: logs.pop(ROOM), **logs}
     report = analyse(ordered)
+    report["groups"] = args.profile == "forward"
     folder = Path(args.logs) if args.logs else Path(args.out)
     chosen = {name: tiers((folder / f"{name}.out").read_text(encoding="utf-8", errors="replace"))
               for name in ordered if (folder / f"{name}.out").exists()}
