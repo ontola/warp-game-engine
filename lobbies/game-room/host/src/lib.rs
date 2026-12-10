@@ -856,6 +856,10 @@ pub mod page {
 
     impl Game for Room {
         fn local_players(&self) -> usize { self.lobby.local_players() }
+        // The lobby's own choice (60 fps at full sharpness on phones and
+        // tablets). Without it the host chased 120 fps and the room fell to
+        // ~60% of the panel's lines (Joep's Tab S9+, 10 December).
+        fn target_fps(&self) -> Option<f32> { self.lobby.target_fps() }
         fn tick(&mut self, controls: &[Controls]) {
             follow_loading();
             if PUBLIC_OK.with(|p| p.replace(false)) {

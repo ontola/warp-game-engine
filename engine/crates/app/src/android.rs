@@ -502,6 +502,12 @@ pub fn short_side_dp() -> Option<f32> {
 
 pub fn mobile() -> bool { crate::graphics::chosen().is_none_or(|l| l < crate::graphics::Level::High) }
 
+/// The graphics level this device gets when nobody chose one (as
+/// `app::web::device_level` in a browser): phones and tablets medium.
+pub fn device_level() -> crate::graphics::Level {
+    crate::graphics::chosen().unwrap_or(if mobile() { crate::graphics::Level::Medium } else { crate::graphics::Level::High })
+}
+
 const MOBILE_BASE_HEIGHT: u32 = 1080;
 
 /// The display rate to ask for (`fps=120` in the query); None leaves the
