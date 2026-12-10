@@ -1132,7 +1132,7 @@ pub mod page {
             let loaded = if let Some(w) = warmed { local(); Ok(w) } else if let Some(html) = html { local(); Ok(html) } else {
                 // Prepared on the page while the room ran (worker_game.rs).
                 #[cfg(target_arch = "wasm32")]
-                let built = match super::worker_game::take_builtin(&folder, players).await { Some(g) => Some(Ok(g)), None => super::builtin::load(&folder, players).await };
+                let built = match super::worker_game::take_builtin(&folder, players).await { Some(g) => Some(Ok(g)), None => super::worker_game::load_builtin_warm(&folder, players).await };
                 #[cfg(not(target_arch = "wasm32"))]
                 let built = super::builtin::load(&folder, players).await;
                 match built {

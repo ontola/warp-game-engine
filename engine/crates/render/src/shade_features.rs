@@ -74,11 +74,15 @@ pub const ROUNDABLE: usize = 7;
 /// - `base`: foliage, the irradiance volume, skin and hair. The room's own
 ///   scene (foliage, irradiance) and every Luau game without vehicles or
 ///   terrain land here.
-/// - `vehicles`: plus cars, tyre tracks, terrain and grass (driving games:
-///   Sideways and terrain scenes).
-pub const PROFILES: [(&str, [bool; ROUNDABLE]); 2] = [
+///
+/// A scene with a feature no profile has (cars, tyre tracks, terrain,
+/// grass: Sideways) keeps its exact features. A `vehicles` profile with
+/// everything on had one game in it, so it shared nothing, and its bigger
+/// kernels made Sideways' first frame in Chromium on an RTX 5070 Ti about
+/// 40 s slower (100 to 108 s before, 138 to 151 s with it, 10 December
+/// 2026).
+pub const PROFILES: [(&str, [bool; ROUNDABLE]); 1] = [
     ("base", [true, true, true, false, false, false, false]),
-    ("vehicles", [true; ROUNDABLE]),
 ];
 
 /// Whether the shade constants use [`ShadeFeatures::profile`] instead of
@@ -174,9 +178,11 @@ impl ShadeFeatures {
     /// non-feature constant differs.
     pub fn profile(&self) -> (&'static str, Self) {
         let need = self.roundable();
-        let (name, has) = PROFILES.iter().find(|(_, has)| need.iter().zip(has).all(|(n, h)| !n || *h))
-            .expect("the last profile holds every roundable feature");
-        (name, self.with_roundable(*has))
+        match PROFILES.iter().find(|(_, has)| need.iter().zip(has).all(|(n, h)| !n || *h)) {
+            Some((name, has)) => (name, self.with_roundable(*has)),
+            // No profile holds it: the scene's own features.
+            None => ("exact", *self),
+        }
     }
 
     /// Pipeline constants for the shade module, with the two existing ones.
@@ -256,7 +262,6 @@ mod tests {
     #[test]
     fn profiles_are_ordered_and_the_last_holds_everything() {
         for pair in PROFILES.windows(2) { assert!(subset(&pair[0].1, &pair[1].1) && pair[0].1 != pair[1].1, "{} then {}", pair[0].0, pair[1].0); }
-        assert_eq!(PROFILES.last().unwrap().1, [true; ROUNDABLE]);
         assert_eq!(ShadeFeatures::ALL.roundable(), [true; ROUNDABLE]);
     }
 
@@ -270,10 +275,19 @@ mod tests {
                 let mut f = from_roundable(r);
                 f.procedural = extra; f.meadow = extra; f.low_surface_detail = extra; f.field_roads = extra;
                 let (name, p) = f.profile();
-                let at = PROFILES.iter().position(|(n, _)| *n == name).unwrap();
-                assert_eq!(p.roundable(), PROFILES[at].1);
+                match PROFILES.iter().position(|(n, _)| *n == name) {
+                    Some(at) => {
+                        assert_eq!(p.roundable(), PROFILES[at].1);
+                        assert!(PROFILES[..at].iter().all(|(_, has)| !subset(&r, has)), "{bits:b}: an earlier profile holds it");
+                    }
+                    // No profile holds it: exactly the scene's features.
+                    None => {
+                        assert_eq!(name, "exact");
+                        assert_eq!(p.roundable(), r);
+                        assert!(PROFILES.iter().all(|(_, has)| !subset(&r, has)), "{bits:b}: a profile holds it");
+                    }
+                }
                 assert!(subset(&r, &p.roundable()));
-                assert!(PROFILES[..at].iter().all(|(_, has)| !subset(&r, has)), "{bits:b}: an earlier profile holds it");
                 assert_eq!((p.procedural, p.meadow, p.low_surface_detail, p.field_roads, p.grass_shade, p.world_terrain), (extra, extra, extra, extra, false, false));
             }
         }

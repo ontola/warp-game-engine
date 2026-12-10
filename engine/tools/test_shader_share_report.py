@@ -96,6 +96,10 @@ class Sharing(unittest.TestCase):
         self.assertEqual(split["KERN_WEBGPU_LIMITS"], "browser")
         self.assertEqual((split["KERN_SPLIT_FULL_SHADE"], split["KERN_SPLIT_UNLIT"], split["KERN_SHADE_PROFILES"]), ("2", "1", "1"))
 
+    def test_browser_profile_splits_the_full_shade_as_chrome_does(self):
+        self.assertEqual(report.PROFILES["browser"]["KERN_SPLIT_FULL_SHADE"], "2")
+        self.assertEqual(report.PROFILES["browser-one"]["KERN_SPLIT_FULL_SHADE"], "0")
+
     def test_script_draws_frames_only_when_asked(self):
         self.assertEqual(report.script_steps(120, 0)["steps"], [{"ticks": 120}, {"capture": "frame.png"}])
         self.assertEqual(report.script_steps(120, 80)["steps"], [{"ticks": 120}, {"bench": 80}, {"capture": "frame.png"}])

@@ -90,8 +90,8 @@ fn unlit_constants(constants: &[(&'static str, f64)]) -> Vec<(&'static str, f64)
 /// KERN_SPLIT_UNLIT: where the full shade is split, frames without local
 /// lights run the split too, with terms and light kernels without local
 /// lights, and the unsplit `shade` is made only when asked for. Default on
-/// in a browser, where load time is the point (the split is opt-in there,
-/// `?split_shade=2`); off natively until a GPU A/B (shade-split-plan.md).
+/// in a browser, where load time is the point (`?split_shade=0` turns the
+/// split off there); off natively until a GPU A/B (shade-split-plan.md).
 fn split_unlit() -> bool {
     let sw = &crate::switches::SPLIT_UNLIT;
     if sw.on() { true } else if sw.off() { false } else { cfg!(target_arch = "wasm32") }
@@ -127,11 +127,14 @@ enum UnlitShade {
 /// KERN_SPLIT_FULL_SHADE: 0 one kernel, 1 surface + light, 2 (native
 /// default) surface + terms + light: on an M5 Pro at 1440p FULL 2 was
 /// 2.1 ms faster GPU median and 7.7 ms at p95 (27 November 2026). The
-/// browser keeps one kernel until it is measured on WebGPU.
+/// browser splits too: smaller kernels compile in parallel, Warp Theft
+/// Auto ready 29-43 s after Play instead of 52-76 s in Chromium on an
+/// RTX 5070 Ti, every shelf game's picture unchanged (10 December 2026,
+/// engine/docs/log/2026-12-10-split-shade-in-chrome.md).
 fn split_full_shade_mode() -> u32 {
     let sw = &crate::switches::SPLIT_FULL_SHADE;
     let web = WEB_SPLIT_FULL_SHADE.load(std::sync::atomic::Ordering::Relaxed);
-    if sw.off() { 0 } else if sw.on() { 1 } else if sw.is("2") { 2 } else if web <= 2 { web } else if cfg!(target_arch = "wasm32") { 0 } else { 2 }
+    if sw.off() { 0 } else if sw.on() { 1 } else if sw.is("2") { 2 } else if web <= 2 { web } else { 2 }
 }
 
 /// The browser has no environment: `?split_shade=0|1|2` there sets

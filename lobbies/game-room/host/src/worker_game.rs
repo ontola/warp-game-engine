@@ -370,6 +370,34 @@ pub(crate) async fn take_builtin(folder: &str, players: usize) -> Option<(app::C
     })
 }
 
+/// A built-in game started before the room prepared it ([`prepare_builtin`]
+/// had not run, or was stopped): its pipelines compiled in parallel first,
+/// the same way (a copy drawn once with stand-in pipelines, then dropped),
+/// while the room keeps drawing behind the loading card. Without this its
+/// first frame made them with the synchronous calls and the browser
+/// compiled them one by one: Sideways' first frame took 117-151 s in
+/// Chromium on an RTX 5070 Ti, the GPU idle and the room frozen
+/// (10 December 2026).
+pub(crate) async fn load_builtin_warm(folder: &str, players: usize) -> Option<super::builtin::Loaded> {
+    let seed = super::builtin::new_seed();
+    if app::web::prewarm() && app::web::graphics_ahead() {
+        match super::builtin::load_seeded(folder, players, seed).await {
+            Some(Ok((cfg, mut copy))) => {
+                let compiling = app::web::prewarm_game(&mut *copy, folder);
+                if super::builtin::keeps_stand_in_game(folder) {
+                    copy.gpu_reset();
+                    compiling.await;
+                    return Some(Ok((cfg, copy)));
+                }
+                drop(copy);
+                compiling.await;
+            }
+            other => return other,
+        }
+    }
+    super::builtin::load_seeded(folder, players, seed).await
+}
+
 /// The game prepared on the page, if it is `folder` for `players`, with
 /// its config once its graphics are made too (start() then switches at
 /// once; without it, it finishes with warp::web::load_graphics).

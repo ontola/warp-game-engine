@@ -100,9 +100,9 @@ the loading report must show it.
    something asks. A game with its own surface and no lights now owns
    `shade_full_surface` and nothing else from the shade module; see
    `log/2026-12-10-split-shade-sharing.md`. `reload_shaders` rebuilds the
-   split kernels now (with the switch on or off). Still open: the split
-   is opt-in in the browser (`?split_shade=2`) and off for cars, terrain,
-   grass, tracks and meadow.
+   split kernels now (with the switch on or off). The browser splits by
+   default since 10 December 2026 (`log/2026-12-10-split-shade-in-chrome.md`).
+   Still open: the split is off for cars, terrain, grass, tracks and meadow.
 4. **Feature profiles.** Replace the exact per-scene `FEATURE_*` sets on the
    shared kernels with a few fixed profiles (plain, outdoor, vehicles, all),
    so two games with slightly different scenes still share pipelines. The
@@ -114,9 +114,12 @@ the loading report must show it.
    (naga's compaction to that entry, `shaders::GameFree::constants`), so
    classify, the sky transmittance bake and the RSM filters take no feature
    constant at all, and fog injection only the irradiance and clustered
-   light ones. Two profiles, from the room's and the games' logs: `base`
+   light ones. One profile, from the room's and the games' logs: `base`
    (foliage, irradiance volume, skin and hair: the room and all eight Luau
-   games) and `vehicles` (also cars, tyre tracks, terrain, grass). Only
+   games). A scene with cars, tyre tracks, terrain or grass keeps its exact
+   features: a `vehicles` profile holding everything had only Sideways in
+   it, shared nothing, and cost Sideways about 40 s of first frame in
+   Chromium on the Mancave (10 December 2026). Only
    features the shader reaches through a material flag (or the irradiance
    volume) are rounded; resource-bound ones (grass shade, world terrain,
    foliage pages, meadow, field regions and roads), `procedural` (it also
