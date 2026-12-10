@@ -23,7 +23,7 @@ Follow Exchange Avenue west through Lido Gardens to reach the 1.68 km paved loop
 
 Shoot the red crate with the yellow hazard stripe across the junction from the starting cars on Exchange Avenue. There are two more crates at the eastern docks. A shot ignites the crate, damaging exposed people and cars within 14 metres. The crate returns after 15 seconds once the site is clear. For a scripted blast, add a story step such as `{op="explosion",pos=vector.create(10.7,.625,-10.8),radius=5,text="Signal from the docks"}`. It plays once when the story reaches that step.
 
-A new round generates a new city seed. Pass `--seed 1948` to replay a layout. The city starts at 16:00. A full day takes eight minutes. The sun moves between simulation ticks, the sky changes continuously and the street lighting fades through twilight.
+A new round generates a new city seed. Pass `--seed 1948` to replay a layout. The city starts at 16:00. A full day takes forty minutes, so the sun moves slowly enough not to distract. The sun moves between simulation ticks, the sky changes continuously and the street lighting fades through twilight.
 
 | Action | Keyboard and mouse | Controller |
 | --- | --- | --- |

@@ -160,7 +160,7 @@ fn city_weather_follows_the_seed_and_survives_the_day_cycle() {
         assert!(state["sun_direction"][1].as_f64().unwrap().is_finite());
         assert_eq!(state["clouds"], clouds);
     }
-    // In an eight-minute day each 60 Hz step advances the sun by 2π / 28,800.
+    // In a forty-minute day each 60 Hz step advances the sun by 2π / 144,000.
     // Cross a former preset change and midnight during ordinary simulation ticks.
     for hour in [17.99, 23.99] {
         game.luau(&format!("state.clock.hour = {hour}")).unwrap();
@@ -171,7 +171,7 @@ fn city_weather_follows_the_seed_and_survives_the_day_cycle() {
             let dir = render::daylight::sun_at(hour).direction();
             if let Some(previous) = last {
                 let distance = dir.distance(previous);
-                assert!((0.00019..0.00025).contains(&distance), "solar step {distance} at {hour}");
+                assert!((0.000038..0.00005).contains(&distance), "solar step {distance} at {hour}");
             }
             last = Some(dir);
         }
