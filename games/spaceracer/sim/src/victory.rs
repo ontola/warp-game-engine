@@ -92,6 +92,19 @@ impl Race {
     }
     pub(crate) fn step_victory(&mut self, i: usize) {
         self.begin_victory(i);
+        // Blown up on the victory lap (Race::damage): unseen for the respawn
+        // time while the lap goes on underneath, then back with full energy.
+        if self.pilots[i].crashed {
+            self.drivers[i].crash_time += DT;
+            if self.drivers[i].crash_time >= self.balance.respawn_seconds {
+                let p = &mut self.pilots[i];
+                p.crashed = false;
+                p.energy = 100.;
+                p.recovery = 0.65;
+            }
+        } else if self.pilots[i].recovery > 0. {
+            self.pilots[i].recovery = (self.pilots[i].recovery - DT).max(0.);
+        }
         let p=&self.pilots[i];
         let n = self.world.track.sample(p.distance);
         let next = self.world.track.sample(p.distance+110.);
