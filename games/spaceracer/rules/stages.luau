@@ -559,7 +559,7 @@ local function elite_spots(ctx)
             end
             put("octagon","shell",V(c.x,roofy,c.z),V(radius*2+3,.6,radius*2+3))
             put("octagon",neon,V(c.x,roofy-.4,c.z),V(radius*2+3.2,.18,radius*2+3.2))
-            lamp(V(c.x,roofy-1.5,c.z),V(.85,.9,1),9000,60)
+            -- No lamp: local lights popped in close up (Joep, 10 December 2026).
             return true
         end
         -- Loge (closed box with a flat roof) or terrace (open, under a sail
@@ -629,7 +629,7 @@ local function elite_spots(ctx)
                 end
             end
         end
-        lamp(at_o(depth*.5,(kind==0 and roofy or top+2)-1.2),V(.85,.9,1),7000,55)
+        -- No lamp: local lights popped in close up (Joep, 10 December 2026).
         return true
     end
     for i=0,count-1 do
