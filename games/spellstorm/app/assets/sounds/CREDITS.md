@@ -38,7 +38,6 @@ From Freesound (freesound.org), chosen by the sound judge (tools/sound_judge.py)
 - `cast_enchant-2.ogg`: "Sword." by thecrow_br (https://freesound.org/s/574043/), CC0 1.0
 - `cast_nova-1.ogg`: "Charge up." by SamsterBirdies (https://freesound.org/s/483883/), CC0 1.0
 - `cast_plant-1.ogg`: "Magic Appear ." by quedicemipez (https://freesound.org/s/522694/), CC0 1.0
-- `deflect-1.ogg`: "Parry SFX Idea." by Sam300Productions (https://freesound.org/s/611767/), CC0 1.0
 - `deflect-2.ogg`: "16." by adcbicycle (https://freesound.org/s/13944/), CC0 1.0
 - `drink-1.ogg`: "viscous liquid fall in." by bevibeldesign (https://freesound.org/s/315931/), CC0 1.0
 - `drink-2.ogg`: "Liquid Swirl." by JalynCatbtg (https://freesound.org/s/593790/), CC0 1.0

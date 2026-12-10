@@ -631,6 +631,9 @@ def pick_one(judge, cat, brief, key, picks, notes=(), extra=(), exclude=()):
     if key in picks and picks[key] in cat:
         # The director's own choice always ships first.
         v["chosen"] = [picks[key]] + [c for c in v["chosen"] if c != picks[key]][:2]
+    # A cue may ask for fewer variants than three ("variants" in the brief):
+    # Joep wanted one deflect ting, varied by pitch, not different sounds.
+    v["chosen"] = v["chosen"][: spec.get("variants", 3)]
     return v
 
 

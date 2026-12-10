@@ -13,7 +13,7 @@
     "step": {"bus": "player", "db": -20, "jitter": 0.08, "cooldown": 0.07, "reverb": 0.05},
     "roll": {"bus": "player", "db": -10, "jitter": 0.08, "cooldown": 0.1},
     "swing": {"bus": "player", "db": -8, "jitter": 0.08, "cooldown": 0.08},
-    "deflect": {"bus": "player", "db": -3, "jitter": 0.05, "cooldown": 0.05, "reverb": 0.2},
+    "deflect": {"bus": "player", "db": -3, "jitter": 0.12, "cooldown": 0.05, "reverb": 0.2},
     "drink": {"bus": "player", "db": -8, "cooldown": 0.2},
     "soul": {"bus": "player", "db": -17.0, "jitter": 0.03, "cooldown": 0.08, "reverb": 0.2},
     "hurt": {"bus": "player", "db": 2, "jitter": 0.06, "cooldown": 0.15},

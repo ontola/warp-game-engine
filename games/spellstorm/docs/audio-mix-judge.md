@@ -34,7 +34,9 @@ brief.json ──> pool ──> pick (Gemini listens) ──> build ──> mix 
    often, how critical), its useful length, and where to look in the library;
    plus the game's style. Element versions are their own keys (`bolt.fire`,
    `impact.frost`); fusions use their base element (steam water, magma fire).
-   Each biome has its own bed (`ambience.caves`).
+   Each biome has its own bed (`ambience.caves`). A cue ships up to three
+   variants; `"variants": 1` keeps one (the deflect: one ting, varied by
+   its pitch jitter in mix.json).
 2. **Pool**: candidates from Freesound's CC0 recordings (the LAION 640k set
    on Hugging Face: 228k CC0 clips of 455k). `sound_judge.py index` reads the
    set's text (title, tags, description) once from its parquet files without

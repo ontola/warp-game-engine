@@ -316,12 +316,6 @@
   ],
   "deflect": [
    {
-    "file": "deflect-1.ogg",
-    "gain_db": -2.9,
-    "looping": false,
-    "source": "fs611767"
-   },
-   {
     "file": "deflect-2.ogg",
     "gain_db": -2.7,
     "looping": false,
