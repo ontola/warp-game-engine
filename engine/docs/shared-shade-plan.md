@@ -73,6 +73,25 @@ the loading report must show it.
    shared kernels with a few fixed profiles (plain, outdoor, vehicles, all),
    so two games with slightly different scenes still share pipelines. The
    room warms the profiles the shelf's games need.
+   *Done 10 December 2026* (`KERN_SHADE_PROFILES`, `shade_features.rs`
+   `PROFILES`; measurements in
+   `log/2026-12-10-shader-feature-profiles.md`). Every shade-module
+   pipeline now gets only the override constants its entry point can read
+   (naga's compaction to that entry, `shaders::GameFree::constants`), so
+   classify, the sky transmittance bake and the RSM filters take no feature
+   constant at all, and fog injection only the irradiance and clustered
+   light ones. Two profiles, from the room's and the games' logs: `base`
+   (foliage, irradiance volume, skin and hair: the room and all eight Luau
+   games) and `vehicles` (also cars, tyre tracks, terrain, grass). Only
+   features the shader reaches through a material flag (or the irradiance
+   volume) are rounded; resource-bound ones (grass shade, world terrain,
+   foliage pages, meadow, field regions and roads), `procedural` (it also
+   lights molten debris by an instance flag) and `FEATURE_CLUSTERED_LIGHTS`
+   stay exact. On by default in a browser and with the compact shade, off
+   for the native full shade. The room's own shade text was not the
+   game-free text (the built-in surface without the `warp_` library); it is
+   now, so the room's `shade` is the one built-in-surface games make.
+   Pictures unchanged (lavapipe, max difference 0).
 5. **Small game surface kernel.** The game's surface kernel is made from a
    short module (surface inputs, the library, the game's file), not the
    whole chain.

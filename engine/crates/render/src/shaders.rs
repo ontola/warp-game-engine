@@ -194,28 +194,97 @@ pub(crate) struct Hooks { pub surface: bool, pub glow: bool, pub lighting: bool 
 /// and lighting, byte-identical for every game, so a browser (and the native
 /// pipeline cache) reuses what another game or the room compiled. A kernel
 /// may be made from it when it cannot reach a hook the game changed: an
-/// entry point's reach comes from the WGSL call graph ([`hooks_reached`]),
+/// entry point's reach comes from the WGSL call graph ([`reach_table`]),
 /// and override constants do not prune it, so `shade` reaches
 /// `game_surface` even when the material flag is compiled out.
+#[derive(Clone)]
 pub(crate) struct GameFree {
     /// The game-free text, when it differs from the game's own.
     pub text: Option<String>,
     customised: Hooks,
-    reach: std::sync::Arc<std::collections::HashMap<String, Hooks>>,
+    tables: std::sync::Arc<Tables>,
 }
 impl GameFree {
-    /// `game` is the game's shade text, `free` the game-free one.
+    /// `game` is the game's shade text, `free` the game-free one. The
+    /// game-free text is parsed once per process (it is the same for every
+    /// game) for its call graph and the override constants of each entry.
     pub(crate) fn new(game: &str, free: String, customised: Hooks) -> Self {
-        if game == free { return Self { text: None, customised, reach: Default::default() }; }
-        let reach = hooks_reached(&free);
-        Self { text: Some(free), customised, reach }
+        let tables = tables(&free);
+        Self { text: (game != free).then_some(free), customised, tables }
     }
     /// Whether `entry` may be made from the game-free module: it reaches no
     /// hook the game changed, and the texts differ.
     pub(crate) fn wants(&self, entry: &str) -> bool {
-        self.text.is_some() && self.reach.get(entry).is_some_and(|r| !(r.surface && self.customised.surface)
+        self.text.is_some() && self.tables.hooks.get(entry).is_some_and(|r| !(r.surface && self.customised.surface)
             && !(r.glow && self.customised.glow) && !(r.lighting && self.customised.lighting))
     }
+    /// `constants` cut to the override constants `entry` can read, for a
+    /// pipeline made from the module [`Self::wants`] picks, so a kernel that
+    /// reads no scene feature has the same key in every game. Only where
+    /// that module is the game-free text (its table is the one parsed);
+    /// the game's own different text gets the whole list, as before.
+    /// WebGPU: an override left out takes its default, which is only
+    /// correct because the entry cannot read it.
+    pub(crate) fn constants<'a>(&self, entry: &str, constants: &[(&'a str, f64)]) -> Vec<(&'a str, f64)> {
+        if self.text.is_some() && !self.wants(entry) { return constants.to_vec(); }
+        only_reached(&self.tables.overrides, entry, constants)
+    }
+}
+
+/// `constants` cut to those `entry` reads per `table` (all of them when the
+/// table does not know the entry: a module that did not parse).
+pub(crate) fn only_reached<'a>(table: &std::collections::HashMap<String, std::collections::BTreeSet<String>>, entry: &str,
+    constants: &[(&'a str, f64)]) -> Vec<(&'a str, f64)> {
+    match table.get(entry) {
+        Some(reached) => constants.iter().copied().filter(|(name, _)| reached.contains(*name)).collect(),
+        None => constants.to_vec(),
+    }
+}
+
+/// What one WGSL text's entry points reach: game hooks ([`reach_table`])
+/// and override constants ([`override_table`]).
+#[derive(Default)]
+pub(crate) struct Tables {
+    pub hooks: std::collections::HashMap<String, Hooks>,
+    pub overrides: std::collections::HashMap<String, std::collections::BTreeSet<String>>,
+}
+
+/// Both tables of `source`, parsed once per text (a few texts are kept: the
+/// game-free one, which every game shares, and a game's). A module that
+/// does not parse or validate gives empty tables: nothing is made from the
+/// game-free module and no constant is left out.
+pub(crate) fn tables(source: &str) -> std::sync::Arc<Tables> {
+    static CACHE: std::sync::Mutex<Vec<(u64, String, std::sync::Arc<Tables>)>> = std::sync::Mutex::new(Vec::new());
+    let hash = { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); source.hash(&mut h); h.finish() };
+    if let Some((_, _, t)) = CACHE.lock().unwrap().iter().find(|(h, text, _)| *h == hash && text == source) { return t.clone(); }
+    let table = std::sync::Arc::new(naga::front::wgsl::parse_str(source).ok().filter(|module| {
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(module).is_ok()
+    }).map(|m| Tables { hooks: reach_table(&m), overrides: override_table(&m) }).unwrap_or_default());
+    let mut cache = CACHE.lock().unwrap();
+    if cache.len() >= 4 { cache.remove(0); }
+    cache.push((hash, source.to_owned(), table.clone()));
+    table
+}
+
+/// For every entry point of a valid WGSL module: the names of the
+/// override constants its pipeline can read. That is exactly what naga
+/// keeps when it compacts the module to that entry point (as
+/// `process_overrides` does before a backend writes it): overrides read in
+/// the entry's call graph, in other overrides' initialisers, in global
+/// array sizes and types and in workgroup sizes. Any other override cannot
+/// change the pipeline, so leaving it out (its default) is exact.
+/// `module` must be valid (compaction may panic otherwise).
+fn override_table(module: &naga::Module) -> std::collections::HashMap<String, std::collections::BTreeSet<String>> {
+    let mut out: std::collections::HashMap<String, std::collections::BTreeSet<String>> = Default::default();
+    let mut bare = module.clone();
+    bare.entry_points.clear();
+    for entry in &module.entry_points {
+        let mut one = bare.clone();
+        one.entry_points.push(entry.clone());
+        naga::compact::compact(&mut one, naga::compact::KeepUnused::No);
+        out.entry(entry.name.clone()).or_default().extend(one.overrides.iter().filter_map(|(_, o)| o.name.clone()));
+    }
+    out
 }
 
 /// The chain as [`crate::wind::shade_source_with`] reads it, but with the
@@ -263,22 +332,10 @@ fn source_without_game(name: &str) -> String {
     if name == "game_surface.wgsl" { with_glow(text) } else { text }
 }
 
-/// For every entry point of the WGSL module `source`: which game hooks its
-/// static call graph reaches. `game_lighting` counts with the constant
+/// For every entry point of a WGSL module: which game hooks its static
+/// call graph reaches. `game_lighting` counts with the constant
 /// `WRITE_STYLE_TAGS`, which a style lighting module defines too. Parsed
-/// once per text (the game-free text is the same for every game); a module
-/// that does not parse gives an empty table, so nothing is made from it.
-pub(crate) fn hooks_reached(source: &str) -> std::sync::Arc<std::collections::HashMap<String, Hooks>> {
-    type Table = std::sync::Arc<std::collections::HashMap<String, Hooks>>;
-    static LAST: std::sync::Mutex<Option<(String, Table)>> = std::sync::Mutex::new(None);
-    if let Some((text, table)) = LAST.lock().unwrap().as_ref() {
-        if text == source { return table.clone(); }
-    }
-    let table: Table = std::sync::Arc::new(naga::front::wgsl::parse_str(source).map(|m| reach_table(&m)).unwrap_or_default());
-    *LAST.lock().unwrap() = Some((source.to_owned(), table.clone()));
-    table
-}
-
+/// once per text through [`tables`].
 fn reach_table(module: &naga::Module) -> std::collections::HashMap<String, Hooks> {
     use naga::{Block, Statement};
     fn calls(block: &Block, out: &mut Vec<naga::Handle<naga::Function>>) {
@@ -339,6 +396,10 @@ pub(crate) fn source(name: &str) -> String {
             return if name == "game_surface.wgsl" { with_glow(text) } else { text };
         }
     }
+    // Without a game surface the built-in one, with the library in front as
+    // every game gets it: the room's shade text is then the game-free text
+    // that games with the built-in surface have too.
+    if name == "game_surface.wgsl" { return with_glow(built_in(name).to_owned()); }
     built_in(name).to_owned()
 }
 
@@ -743,6 +804,9 @@ mod game_free {
         let free = built_in.shade_game_free();
         assert_eq!(free, built_in.shade(), "without a game the game-free text is the game's");
         assert_eq!(free, crate::wind::shade_source_with(None).replace(&source("game_surface.wgsl"), &source_without_game("game_surface.wgsl")));
+        // Without a game surface (the room) the shade text is the game-free
+        // one: the library in front, as for a game with the built-in surface.
+        if GAME_SURFACE.lock().unwrap().is_none() { assert_eq!(source("game_surface.wgsl"), source_without_game("game_surface.wgsl")); }
         let a = with_surface(&built_in_surface_with("vec3<f32>(1.0, 0.0, 0.0)"));
         let b = with_surface(&game("neon-siege"));
         assert_ne!(a.shade(), b.shade());
@@ -774,6 +838,59 @@ mod game_free {
         assert_eq!(with_surface(&glow).customised(None), Hooks { surface: false, glow: true, lighting: false });
         let g = GameFree::new(&with_surface(&glow).shade(), base.shade(), with_surface(&glow).customised(None));
         assert!(g.wants("classify") && g.wants("shade_compact_ambient") && !g.wants("shade_compact_light") && g.wants("shade_voxels"));
+    }
+
+    /// Every override each entry point of the game-free module can read
+    /// survives [`GameFree::constants`]: for every entry, the module naga
+    /// specializes from the cut list equals the one from the whole list,
+    /// with every override set to 0 and then to 1 (so each differs from its
+    /// default in one of them, and a lost constant would show).
+    #[test]
+    fn per_entry_constants_lose_nothing_an_entry_reads() {
+        let source = Snapshot::read(None).unwrap().shade_game_free();
+        let module = naga::front::wgsl::parse_str(&source).unwrap();
+        let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+            .validate(&module).unwrap();
+        let free = GameFree::new("", source.clone(), Hooks::default());
+        let names: Vec<&str> = module.overrides.iter().filter_map(|(_, o)| o.name.as_deref()).collect();
+        assert!(names.len() > 40, "{}", names.len());
+        let specialize = |entry: &naga::EntryPoint, list: &[(&str, f64)]| {
+            let constants: naga::back::PipelineConstants = list.iter().map(|(k, v)| (k.to_string(), *v)).collect();
+            naga::back::pipeline_constants::process_overrides(&module, &info, Some((entry.stage, &entry.name)), &constants)
+                .map(|(m, _)| format!("{:?}", m)).map_err(|e| e.to_string())
+        };
+        let mut cut_any = 0;
+        for entry in &module.entry_points {
+            for value in [0.0, 1.0] {
+                let all: Vec<(&str, f64)> = names.iter().map(|n| (*n, value)).collect();
+                let cut = free.constants(&entry.name, &all);
+                cut_any += all.len() - cut.len();
+                assert_eq!(specialize(entry, &cut), specialize(entry, &all), "{} lost a constant it reads (value {value})", entry.name);
+            }
+        }
+        assert!(cut_any > 0);
+    }
+
+    /// The kernels that read no scene feature take none, so their key is the
+    /// same in every game, with or without profiles.
+    #[test]
+    fn feature_free_kernels_take_no_feature_constants() {
+        let free = GameFree::new("", Snapshot::read(None).unwrap().shade_game_free(), Hooks::default());
+        let t = &free.tables.overrides;
+        let features = |entry: &str| t[entry].iter().filter(|n| n.starts_with("FEATURE_")).cloned().collect::<Vec<_>>();
+        for entry in ["classify", "bake_sky_visibility", "rsm_filter1", "rsm_filter2", "rsm_filter4", "shade_compact_lamps"] {
+            assert_eq!(features(entry), Vec::<String>::new(), "{entry}: {:?}", t[entry]);
+        }
+        assert_eq!(features("rsm_gather"), ["FEATURE_CLUSTERED_LIGHTS"]);
+        // The full kernels read every feature; the compact and simple ones
+        // only the irradiance volume of the profile features (and the
+        // resource-bound ones, which stay exact).
+        for entry in ["shade", "shade_full_surface", "shade_full_terms", "shade_full_light", "shade_full_light_terms"] {
+            assert!(features(entry).len() >= 16, "{entry}: {:?}", features(entry));
+        }
+        for entry in ["shade_compact", "shade_compact_surface", "shade_simple"] {
+            assert_eq!(features(entry), ["FEATURE_FIELD_REGIONS", "FEATURE_FIELD_ROADS", "FEATURE_FOLIAGE_PAGES", "FEATURE_IRRADIANCE"], "{entry}");
+        }
     }
 
     /// The game-free module validates on its own, and every kernel made

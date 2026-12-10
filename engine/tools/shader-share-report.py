@@ -10,8 +10,15 @@ the room never matches, and why: the module text differs, only the constants
 differ, or the room never makes that pipeline.
 
   python3 engine/tools/shader-share-report.py [--out DIR] [--games a,b] [--ticks N]
-      [--profile browser|compact|native] [--rust] [--json FILE]
+      [--profile browser|compact|native] [--shade-profiles on|off] [--rust] [--json FILE]
   python3 engine/tools/shader-share-report.py --logs DIR   # report on logs already written
+  python3 engine/tools/shader-share-report.py --compare BEFORE_DIR AFTER_DIR   # two runs side by side
+
+"Shared with earlier" counts a pipeline as shared when the room or any game
+before it in the list made the same key: the browser's shader cache persists,
+so the second game a player opens matters too. --shade-profiles sets
+KERN_SHADE_PROFILES (feature profiles for the shade constants,
+shared-shade-plan.md step 4); left out, each binary's default holds.
 
 Build first: cargo build --release -p warp -p game-room (and -p cli,
 -p growing-guns-app, -p spellstorm-app, -p spaceracer-app for --rust).
@@ -117,10 +124,13 @@ def analyse(logs):
         room_by_label.setdefault(r.get("label"), []).append(r)
         room_by_entry.setdefault((r["kind"], r.get("module_label"), r.get("entry"), r.get("fragment_entry")), []).append(r)
     rows, labels = [], {}
+    earlier = set(room)
     for name, lines in logs.items():
         mine = pipelines(lines)
         shared = [p for k, p in mine.items() if k in room]
         own = [p for k, p in mine.items() if k not in room]
+        own_earlier = [p for k, p in mine.items() if k not in earlier]
+        earlier |= set(mine)
         rows.append({
             "game": name,
             "pipelines": len(mine),
@@ -128,6 +138,9 @@ def analyse(logs):
             "shared": len(shared),
             "own": len(own),
             "own_ms": round(sum(p.get("ms", 0.0) for p in own), 1),
+            "shared_earlier": len(mine) - len(own_earlier),
+            "own_earlier": len(own_earlier),
+            "own_earlier_ms": round(sum(p.get("ms", 0.0) for p in own_earlier), 1),
             "all_ms": round(sum(p.get("ms", 0.0) for p in mine.values()), 1),
             "modules": len({l.get("module") for l in lines if l.get("kind") == "module"}),
         })
@@ -149,10 +162,11 @@ def analyse(logs):
 
 
 def markdown(report):
-    out = ["| Game | Pipelines | Shared with room | Own | Own create ms | All create ms | Modules |",
-           "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    out = ["| Game | Pipelines | Shared with room | Own | Own create ms | Shared with earlier | Own after earlier | Its ms | All create ms | Modules |",
+           "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for r in report["rows"]:
-        out.append(f"| {r['game']} | {r['pipelines']} | {r['shared']} | {r['own']} | {r['own_ms']:.0f} | {r['all_ms']:.0f} | {r['modules']} |")
+        out.append(f"| {r['game']} | {r['pipelines']} | {r['shared']} | {r['own']} | {r['own_ms']:.0f} | {r['shared_earlier']} | "
+                   f"{r['own_earlier']} | {r['own_earlier_ms']:.0f} | {r['all_ms']:.0f} | {r['modules']} |")
     out += ["", "Pipelines a game makes that the room does not (label: module, entry; reason per game):", ""]
     for label, v in sorted(report["unshared"].items(), key=lambda kv: -kv[1]["ms"]):
         reasons = {}
@@ -168,6 +182,28 @@ def markdown(report):
         for diff, games in sorted(diffs.items()):
             out.append(f"  - constants (room>game) {diff}: {', '.join(sorted(games))}")
     return "\n".join(out)
+
+
+def compare(before, after):
+    """Two reports side by side per game: before -> after."""
+    rows_b = {r["game"]: r for r in before["rows"]}
+    out = ["| Game | Shared with room | Own | Own create ms | Shared with earlier | Own after earlier | Its ms |",
+           "| --- | --- | --- | --- | --- | --- | --- |"]
+    for r in after["rows"]:
+        b = rows_b.get(r["game"])
+        if b is None:
+            continue
+        cell = lambda k, f="{}": f"{f.format(b[k])} > {f.format(r[k])}"
+        out.append(f"| {r['game']} | {cell('shared')} of {b['pipelines']} > {r['pipelines']} | {cell('own')} | {cell('own_ms', '{:.0f}')} | "
+                   f"{cell('shared_earlier')} | {cell('own_earlier')} | {cell('own_earlier_ms', '{:.0f}')} |")
+    return "\n".join(out)
+
+
+def ordered_logs(folder):
+    """The NAME.jsonl logs in a folder, the room first, then the games in report order."""
+    logs = {p.stem: read_log(p) for p in sorted(Path(folder).glob("*.jsonl"))}
+    order = [ROOM] + LUAU_GAMES + [g for g, _, _ in RUST_GAMES]
+    return {n: logs[n] for n in order if n in logs} | {n: v for n, v in logs.items() if n not in order}
 
 
 def run(name, command, log, env, cwd):
@@ -200,11 +236,18 @@ def main():
     ap.add_argument("--rust", action="store_true", help="also the Rust games that have a headless shot")
     ap.add_argument("--target", default=str(ROOT / "target" / "release"), help="where the binaries are")
     ap.add_argument("--json", help="also write the report as JSON here")
+    ap.add_argument("--shade-profiles", choices=["on", "off"], help="KERN_SHADE_PROFILES=1 or 0 (default: the binary's own default)")
+    ap.add_argument("--compare", nargs=2, metavar=("BEFORE", "AFTER"), help="compare the logs of two runs (folders)")
     args = ap.parse_args()
 
+    if args.compare:
+        before, after = (ordered_logs(d) for d in args.compare)
+        if ROOM not in before or ROOM not in after:
+            sys.exit("no room log in one of the folders")
+        print(compare(analyse(before), analyse(after)))
+        return
     if args.logs:
-        folder = Path(args.logs)
-        logs = {p.stem: read_log(p) for p in sorted(folder.glob("*.jsonl"))}
+        logs = ordered_logs(args.logs)
     else:
         out = Path(args.out)
         out.mkdir(parents=True, exist_ok=True)
@@ -212,8 +255,10 @@ def main():
         env.setdefault("KERN_ADAPTER", "software")
         # Cold compiles: no Warp pipeline cache, no Mesa shader cache (lavapipe).
         env.update(KERN_PIPELINE_CACHE="0", MESA_SHADER_CACHE_DISABLE="true")
-        for name in ("KERN_WEBGPU_LIMITS", "KERN_SPLIT_FULL_SHADE", "KERN_COMPACT_SHADE"):
+        for name in ("KERN_WEBGPU_LIMITS", "KERN_SPLIT_FULL_SHADE", "KERN_COMPACT_SHADE", "KERN_SHADE_PROFILES"):
             env.pop(name, None)
+        if args.shade_profiles:
+            env["KERN_SHADE_PROFILES"] = "1" if args.shade_profiles == "on" else "0"
         if args.profile in ("browser", "compact"):
             env.update(KERN_WEBGPU_LIMITS="browser", KERN_SPLIT_FULL_SHADE="0")
         if args.profile == "compact":
