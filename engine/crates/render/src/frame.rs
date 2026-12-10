@@ -3148,7 +3148,12 @@ impl Renderer {
         let raster_opaque=(vb && raster_split).then(||[Some(raster_pipe_with(true,false,false,true,false)),Some(raster_pipe_with(false,false,false,true,false)),
             raster_sun_depth.as_ref().map(|_|raster_pipe_with(false,true,false,true,false)),raster_far_sun_depth.as_ref().map(|_|raster_pipe_with(false,true,false,true,false))]);
         startup.mark("raster_shadow_pipelines");
-        let sun_scene_bounds = (scene.gpu_forest.is_some() || crate::switches::SUN_SCENE_DEPTH.on())
+        // A stage scene (stage_sun) has tall static casters far up the sun
+        // ray: the fixed 400 m reach toward the sun clipped a Space Racer
+        // looping, so its shadow on a canyon wall vanished as the camera came
+        // near (Joep, 10 December 2026). Its caster bounds give the depth.
+        let sun_scene_bounds = (scene.gpu_forest.is_some() || (scene.stage_sun && !crate::switches::SUN_SCENE_DEPTH.off())
+            || crate::switches::SUN_SCENE_DEPTH.on())
             .then(|| std::sync::Mutex::new(crate::stability::SunSceneBounds::from_scene(scene)));
         let sun_cache_guard_m=crate::static_sun::configured_guard(crate::switches::SUN_CACHE_GUARD_METRES.get().as_deref());
         let sun_guard_bounds=(sun_cache_guard_m>0.0)
