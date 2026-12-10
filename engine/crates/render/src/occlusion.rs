@@ -154,7 +154,7 @@ mod tests {
     #[ignore="exclusive GPU visibility history readback"]
     fn gpu_cluster_history_matches_pixel_oracle_and_clears() {
         use wgpu::util::DeviceExt;
-        let gpu=crate::Gpu::new().unwrap();let r=super::Resources::new(&gpu,true,true);
+        let gpu=crate::Gpu::new().unwrap();let r=super::Resources::new(&gpu,true,true,true);
         let history=r.history_buffer(&gpu,0,100);
         let records=(0..64u32).map(|i|[0x80000000|(i<<12)|(i%7),i*97]).collect::<Vec<_>>();
         let input=gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {label:Some("history oracle records"),contents:bytemuck::cast_slice(&records),usage:wgpu::BufferUsages::STORAGE});
