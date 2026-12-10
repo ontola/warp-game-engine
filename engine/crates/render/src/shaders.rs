@@ -186,7 +186,8 @@ fn forward_lit_text(surface: &str) -> String {
 /// every game (and the room's own when it has no surface). The low tier's
 /// pipelines that reach no game hook are made from it, so they are shared
 /// across games: the sky (`vs_sky`, `fs_sky`, `fs_sky_srgb`) and the depth
-/// prepass (`vs`, `fs_depth`); test
+/// prepass (`vs`, `fs_depth`), and the vertex stage (`vs`) of the shading
+/// pipelines, so the prepass and the shading run the same vertex code; test
 /// `game_free::low_tier_sky_and_depth_reach_no_hook`. Not checked
 /// at run time: it is the built-in surface (a test validates it).
 pub(crate) fn forward_lit_game_free() -> &'static str {
@@ -831,9 +832,6 @@ mod game_free {
         assert_eq!(t["plain"], NONE);
     }
 
-    /// The near grass (grass_transition.wgsl) reaches styled light, never
-    /// a game's surface or glow, so it is made from the game-free chain
-    /// with the game's lighting (grass.rs `shader_source_with`).
     #[test]
     fn low_tier_sky_and_depth_reach_no_hook() {
         // The game-free text is the one a game without a surface makes, and valid.
@@ -853,6 +851,9 @@ mod game_free {
         }
     }
 
+    /// The near grass (grass_transition.wgsl) reaches styled light, never
+    /// a game's surface or glow, so it is made from the game-free chain
+    /// with the game's lighting (grass.rs `shader_source_with`).
     #[test]
     fn near_grass_reaches_only_lighting() {
         let s = with_surface(&game("neon-siege"));

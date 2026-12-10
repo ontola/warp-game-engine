@@ -369,8 +369,12 @@ impl LitShaders {
     fn make(&self,gpu:&Gpu,format:wgpu::TextureFormat)->LitPipelines {
         let (module,free,pl)=(&self.module,&self.free,&self.pl);
         let srgb=format.is_srgb();
+        // Every stage that reaches no game hook comes from `free`, the vertex
+        // stage too: the depth prepass and the shading then run the same
+        // vertex code, so their depths match exactly (the shading tests
+        // GreaterEqual against the prepass's depth).
         let pipeline=|format,entry,blend:bool|gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("forward lit"),layout:Some(pl),
-            vertex:wgpu::VertexState{module,entry_point:Some("vs"),compilation_options:Default::default(),buffers:&[
+            vertex:wgpu::VertexState{module:free,entry_point:Some("vs"),compilation_options:Default::default(),buffers:&[
                 Some(wgpu::VertexBufferLayout{array_stride:32,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2]}),
                 Some(wgpu::VertexBufferLayout{array_stride:64,step_mode:wgpu::VertexStepMode::Instance,attributes:&wgpu::vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Uint32,7=>Uint32,8=>Uint32,9=>Uint32]})]},
             primitive:wgpu::PrimitiveState{cull_mode:None,..Default::default()},
