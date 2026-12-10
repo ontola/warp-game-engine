@@ -44,6 +44,44 @@
     "source": "fs121800"
    }
   ],
+  "beam": [
+   {
+    "file": "beam-1.ogg",
+    "gain_db": 0.3,
+    "looping": true,
+    "source": "fs231451"
+   }
+  ],
+  "beam.fire": [
+   {
+    "file": "beam.fire-1.ogg",
+    "gain_db": -3.0,
+    "looping": true,
+    "source": "fs196619"
+   },
+   {
+    "file": "beam.fire-2.ogg",
+    "gain_db": -13.6,
+    "looping": true,
+    "source": "fs534856"
+   }
+  ],
+  "beam.lightning": [
+   {
+    "file": "beam.lightning-1.ogg",
+    "gain_db": 22.0,
+    "looping": true,
+    "source": "fs623368"
+   }
+  ],
+  "beam.void": [
+   {
+    "file": "beam.void-1.ogg",
+    "gain_db": -5.3,
+    "looping": true,
+    "source": "fs437396"
+   }
+  ],
   "bolt": [
    {
     "file": "bolt-2.ogg",
@@ -138,6 +176,40 @@
     "source": "fs196729"
    }
   ],
+  "boulder": [
+   {
+    "file": "boulder-1.ogg",
+    "gain_db": 0.5,
+    "looping": false,
+    "source": "fs570004"
+   },
+   {
+    "file": "boulder-2.ogg",
+    "gain_db": 2.3,
+    "looping": false,
+    "source": "fs570002"
+   },
+   {
+    "file": "boulder-3.ogg",
+    "gain_db": -7.0,
+    "looping": false,
+    "source": "fs406197"
+   }
+  ],
+  "boulder_break": [
+   {
+    "file": "boulder_break-1.ogg",
+    "gain_db": -3.1,
+    "looping": false,
+    "source": "fs522099"
+   },
+   {
+    "file": "boulder_break-2.ogg",
+    "gain_db": -5.4,
+    "looping": false,
+    "source": "fs522098"
+   }
+  ],
   "cast": [
    {
     "file": "cast-1.ogg",
@@ -168,6 +240,80 @@
     "source": "fs522694"
    }
   ],
+  "cataclysm.air": [
+   {
+    "file": "cataclysm.air-1.ogg",
+    "gain_db": 3.8,
+    "looping": true,
+    "source": "fs472191"
+   }
+  ],
+  "cataclysm.earth": [
+   {
+    "file": "cataclysm.earth-1.ogg",
+    "gain_db": 14.5,
+    "looping": true,
+    "source": "fs578491"
+   }
+  ],
+  "cataclysm.frost": [
+   {
+    "file": "cataclysm.frost-1.ogg",
+    "gain_db": 1.3,
+    "looping": true,
+    "source": "fs558749"
+   }
+  ],
+  "cataclysm.lightning": [
+   {
+    "file": "cataclysm.lightning-1.ogg",
+    "gain_db": 8.6,
+    "looping": true,
+    "source": "fs378052"
+   },
+   {
+    "file": "cataclysm.lightning-2.ogg",
+    "gain_db": -2.3,
+    "looping": true,
+    "source": "fs157486"
+   }
+  ],
+  "cataclysm.poison": [
+   {
+    "file": "cataclysm.poison-1.ogg",
+    "gain_db": -1.6,
+    "looping": true,
+    "source": "fs568864"
+   }
+  ],
+  "cataclysm.void": [
+   {
+    "file": "cataclysm.void-1.ogg",
+    "gain_db": 25.2,
+    "looping": true,
+    "source": "fs568574"
+   }
+  ],
+  "cataclysm.water": [
+   {
+    "file": "cataclysm.water-1.ogg",
+    "gain_db": -0.7,
+    "looping": true,
+    "source": "fs401160"
+   },
+   {
+    "file": "cataclysm.water-2.ogg",
+    "gain_db": 1.4,
+    "looping": true,
+    "source": "fs414116"
+   },
+   {
+    "file": "cataclysm.water-3.ogg",
+    "gain_db": -0.8,
+    "looping": true,
+    "source": "fs384359"
+   }
+  ],
   "deflect": [
    {
     "file": "deflect-1.ogg",
@@ -180,6 +326,72 @@
     "gain_db": -2.7,
     "looping": false,
     "source": "fs13944"
+   }
+  ],
+  "detail.catacombs": [
+   {
+    "file": "detail.catacombs-1.ogg",
+    "gain_db": -0.5,
+    "looping": false,
+    "source": "fs512475"
+   }
+  ],
+  "detail.caves": [
+   {
+    "file": "detail.caves-1.ogg",
+    "gain_db": 6.0,
+    "looping": false,
+    "source": "fs69391"
+   }
+  ],
+  "detail.chapel": [
+   {
+    "file": "detail.chapel-1.ogg",
+    "gain_db": 10.4,
+    "looping": false,
+    "source": "fs149057"
+   },
+   {
+    "file": "detail.chapel-2.ogg",
+    "gain_db": 30.0,
+    "looping": false,
+    "source": "fs346140"
+   },
+   {
+    "file": "detail.chapel-3.ogg",
+    "gain_db": -5.8,
+    "looping": false,
+    "source": "fs536732"
+   }
+  ],
+  "detail.isles": [
+   {
+    "file": "detail.isles-1.ogg",
+    "gain_db": 14.0,
+    "looping": false,
+    "source": "fs363114"
+   },
+   {
+    "file": "detail.isles-2.ogg",
+    "gain_db": 11.9,
+    "looping": false,
+    "source": "fs586831"
+   }
+  ],
+  "detail.keep": [
+   {
+    "file": "detail.keep-1.ogg",
+    "gain_db": -7.9,
+    "looping": false,
+    "source": "fs80937"
+   }
+  ],
+  "detail.pit": [
+   {
+    "file": "detail.pit-1.ogg",
+    "gain_db": -8.8,
+    "looping": false,
+    "source": "fs497056"
    }
   ],
   "drink": [
@@ -308,6 +520,80 @@
     "source": "fs608787"
    }
   ],
+  "layer.air": [
+   {
+    "file": "layer.air-1.ogg",
+    "gain_db": -2.1,
+    "looping": true,
+    "source": "fs117611"
+   }
+  ],
+  "layer.earth": [
+   {
+    "file": "layer.earth-1.ogg",
+    "gain_db": -6.9,
+    "looping": true,
+    "source": "fs222521"
+   }
+  ],
+  "layer.fire": [
+   {
+    "file": "layer.fire-1.ogg",
+    "gain_db": 5.3,
+    "looping": true,
+    "source": "fs483321"
+   },
+   {
+    "file": "layer.fire-2.ogg",
+    "gain_db": 15.2,
+    "looping": true,
+    "source": "fs181563"
+   },
+   {
+    "file": "layer.fire-3.ogg",
+    "gain_db": 6.1,
+    "looping": true,
+    "source": "fs624425"
+   }
+  ],
+  "layer.lightning": [
+   {
+    "file": "layer.lightning-1.ogg",
+    "gain_db": 30.0,
+    "looping": true,
+    "source": "fs461085"
+   }
+  ],
+  "layer.poison": [
+   {
+    "file": "layer.poison-1.ogg",
+    "gain_db": 2.0,
+    "looping": true,
+    "source": "fs95052"
+   }
+  ],
+  "layer.void": [
+   {
+    "file": "layer.void-1.ogg",
+    "gain_db": 0.6,
+    "looping": true,
+    "source": "fs172672"
+   }
+  ],
+  "layer.water": [
+   {
+    "file": "layer.water-1.ogg",
+    "gain_db": 26.3,
+    "looping": true,
+    "source": "fs437037"
+   },
+   {
+    "file": "layer.water-2.ogg",
+    "gain_db": 10.2,
+    "looping": true,
+    "source": "fs510909"
+   }
+  ],
   "level_start": [
    {
     "file": "level_start-1.ogg",
@@ -336,6 +622,20 @@
     "gain_db": 15.1,
     "looping": false,
     "source": "fs199823"
+   }
+  ],
+  "meteor_fall": [
+   {
+    "file": "meteor_fall-1.ogg",
+    "gain_db": -8.0,
+    "looping": false,
+    "source": "fs105016"
+   },
+   {
+    "file": "meteor_fall-2.ogg",
+    "gain_db": -12.3,
+    "looping": false,
+    "source": "fs241840"
    }
   ],
   "monster_dash": [

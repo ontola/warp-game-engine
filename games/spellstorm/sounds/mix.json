@@ -48,6 +48,13 @@
     "level_start": {"bus": "ui", "db": 0, "cooldown": 2.0},
     "you_died": {"bus": "ui", "db": 3, "cooldown": 2.0},
     "victory": {"bus": "ui", "db": 3, "cooldown": 2.0},
-    "ambience": {"bus": "ambience", "db": -14}
+    "ambience": {"bus": "ambience", "db": -14},
+    "boulder": {"bus": "spells", "db": 4, "jitter": 0.04, "cooldown": 0.3, "reverb": 0.3},
+    "boulder_break": {"bus": "spells", "db": 4, "jitter": 0.05, "cooldown": 0.3, "reverb": 0.3},
+    "meteor_fall": {"bus": "spells", "db": 0, "jitter": 0.04, "cooldown": 0.15, "reverb": 0.2},
+    "cataclysm": {"bus": "spells", "db": -4, "jitter": 0.03, "cooldown": 0.1, "reverb": 0.2},
+    "layer": {"bus": "spells", "db": -10, "jitter": 0.03, "cooldown": 0.1, "reverb": 0.2},
+    "beam": {"bus": "spells", "db": -8, "jitter": 0.03, "cooldown": 0.1, "reverb": 0.15},
+    "detail": {"bus": "ambience", "db": -14, "jitter": 0.08, "cooldown": 2.0, "reverb": 0.3}
   }
 }

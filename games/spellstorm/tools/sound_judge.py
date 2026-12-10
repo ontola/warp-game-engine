@@ -123,6 +123,12 @@ def ds(endpoint, **q):
             time.sleep(2 ** attempt)
 
 
+def is_loop(key):
+    """Beds and held sounds loop: level beds, cataclysm beds and their
+    element layers, beams."""
+    return key.startswith(("ambience.", "cataclysm.", "layer.", "beam"))
+
+
 def build_index():
     """The text of every CC0 clip in the set, read from the dataset's parquet
     files without their audio (DuckDB reads only the text columns over HTTP;
@@ -257,7 +263,7 @@ def audio_file(row, cat=None):
     if not p.exists():
         fetch_url((cat or catalog()).src(row["id"]), p)
     if "duration_s" not in row:
-        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(p)], capture_output=True, text=True)
+        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(p)], capture_output=True, text=True, errors="replace")
         row["duration_s"] = float(r.stdout.strip() or 0)
         (cat or catalog()).save()
     return p
@@ -311,7 +317,7 @@ def candidates(cat, spec, n=6, extra=(), exclude=()):
 
 
 def ffmpeg(*args, capture=False):
-    r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error" if not capture else "info", "-y", *args], capture_output=True, text=True)
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error" if not capture else "info", "-y", *args], capture_output=True, text=True, errors="replace")
     if r.returncode != 0:
         raise RuntimeError(f"ffmpeg {' '.join(args)}: {r.stderr[-800:]}")
     return r.stderr
@@ -586,7 +592,7 @@ def references(cat, brief, picks, key, limit=3):
         if k == key or sid not in cat:
             continue
         spec = brief["sounds"].get(k, {"len": [0.1, 2]})
-        refs.append((f"reference (director's choice for '{k}': {spec.get('what', k)})", listen_clip(prepare(cat[sid], spec, k.startswith("ambience."), cat), 10)))
+        refs.append((f"reference (director's choice for '{k}': {spec.get('what', k)})", listen_clip(prepare(cat[sid], spec, is_loop(k), cat), 10)))
         if len(refs) == limit:
             break
     return refs
@@ -594,7 +600,7 @@ def references(cat, brief, picks, key, limit=3):
 
 def pick_one(judge, cat, brief, key, picks, notes=(), extra=(), exclude=()):
     spec = brief["sounds"][key]
-    spec = dict(spec, loop=key.startswith("ambience."))
+    spec = dict(spec, loop=is_loop(key))
     cands = candidates(cat, spec, 8, extra, exclude)
     if key in picks and picks[key] in cat and picks[key] not in [c["id"] for c in cands]:
         cands = [cat[picks[key]]] + cands[:7]
@@ -613,7 +619,7 @@ def pick_one(judge, cat, brief, key, picks, notes=(), extra=(), exclude=()):
     parts += [f"Earlier feedback on this cue from the mix: {n}" for n in notes]
     parts += references(cat, brief, picks, key)
     for i, r in enumerate(cands):
-        cut = prepare(r, spec, key.startswith("ambience."), cat)
+        cut = prepare(r, spec, is_loop(key), cat)
         parts.append((f"candidate {LABELS[i]}", listen_clip(cut)))
         if spec.get("rapid"):
             parts.append((f"candidate {LABELS[i]}, fired 6 times at 5 per second as in play", rapid_fire(cut)))
@@ -681,7 +687,7 @@ def build():
         old.unlink()
     manifest, credits = {}, []
     for key, v in sorted(state.items()):
-        loop = key.startswith("ambience.")
+        loop = is_loop(key)
         for n, sid in enumerate(v.get("chosen", [])[:3]):
             row = cat[sid]
             name = f"{key}-{n + 1}.ogg"
@@ -750,7 +756,7 @@ def apply_changes(mix, changes):
 def render(args, mix_path, out_dir):
     cmd = [args.bin] if args.bin else ["cargo", "run", "-q", "--release", "-p", "spellstorm-app", "--bin", "spellstorm", "--"]
     cmd += ["audio", "--out-dir", str(out_dir), "--mix", str(mix_path), "--seconds", str(args.seconds)]
-    r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, errors="replace")
     if r.returncode != 0:
         sys.exit(f"render failed:\n{r.stderr[-3000:]}")
     metrics = {s: json.loads((out_dir / s / "metrics.json").read_text()) for s in SCENARIOS}
@@ -837,7 +843,7 @@ def ab(n=3):
             sid = v["candidates"].get(r["label"])
             if not sid:
                 continue
-            (d / f"{sid}.mp3").write_bytes(listen_clip(prepare(cat[sid], brief["sounds"][key], key.startswith("ambience."), cat)))
+            (d / f"{sid}.mp3").write_bytes(listen_clip(prepare(cat[sid], brief["sounds"][key], is_loop(key), cat)))
             opts.append({"id": sid, "file": f"{sid}.mp3", "score": r.get("score"), "why": r.get("why", ""), "chosen": sid in v.get("chosen", [])})
         rows.append({"key": key, "what": brief["sounds"][key]["what"], "options": opts})
     (d / "ab.json").write_text(json.dumps(rows, indent=1))
