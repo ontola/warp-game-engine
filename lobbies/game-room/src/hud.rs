@@ -105,6 +105,21 @@ pub fn draw(lobby: &Lobby, size: [u32; 2], _alpha: f32) -> HudDrawList {
         c.over();
     }
 
+    // A game that could not start (the host's `load_error`): which, and
+    // why, on every host instead of a silent skip (Joep, 10 December 2026).
+    let failed = &lobby.host.party["load_error"];
+    if failed.is_object() {
+        let title = failed["title"].as_str().unwrap_or("the game").to_uppercase();
+        let why = failed["error"].as_str().unwrap_or_default();
+        let bw = (w * 0.9).min(1080.0 * scale);
+        let top = if !error.is_empty() && error != "<null>" { 148.0 } else { 24.0 };
+        let r = [(w - bw) / 2.0, top * scale, bw, 112.0 * scale];
+        crate::paint::panel_with(&mut c, r, scale, crate::room::PANEL_SOLID, crate::room::RED.with_alpha(0.6));
+        text(&mut c, &short(&format!("COULD NOT START {title}"), 60), [r[0] + 24.0 * scale, r[1] + 34.0 * scale], (16.0 * scale).floor(), AMBER);
+        text(&mut c, &short(why, 120), [r[0] + 24.0 * scale, r[1] + 66.0 * scale], (21.0 * scale).floor(), TEXT);
+        c.over();
+    }
+
     crate::catalog::shelf_sides(lobby, &mut c, view_proj, size);
     room_prompts(lobby, &mut c, view_proj, size);
     item_hints(lobby, &mut c, view_proj, size);

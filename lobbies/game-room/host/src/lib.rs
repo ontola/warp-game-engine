@@ -69,6 +69,9 @@ pub mod page {
         /// People on the other couches of this online room (online.rs),
         /// shown in the room after this page's own players.
         pub(crate) others: Vec<Value>,
+        /// Since when the room shows a game that could not start
+        /// (party `load_error`): it goes after a while, or with the next game.
+        load_error_at: Option<web_time::Instant>,
         /// Where this page's own players stand in the room ([x, y, vx, vy,
         /// facing] by party id), sent to the other couches with their look.
         pub(crate) poses: std::collections::HashMap<String, [f64; 5]>,
@@ -868,6 +871,11 @@ pub mod page {
             }
             // Bigger overlay on a phone: the screen is small in the hand.
             if let Some(dp) = app::web::short_side_dp() { game_room::hud::set_ui_scale(game_room::hud::ui_for_dp(dp)); }
+            with(|h| if h.load_error_at.is_some_and(|t| t.elapsed().as_secs_f32() > 15.0) {
+                h.load_error_at = None;
+                h.party["load_error"] = Value::Null;
+                h.dirty = true;
+            });
             if let Some(mut party) = with(|h| std::mem::take(&mut h.dirty).then(|| h.party.clone())) {
                 let ids = party["players"].as_array().map(|l| l.iter().filter_map(|p| p["id"].as_str().map(String::from)).collect()).unwrap_or_default();
                 self.lobby.set_local(ids);
@@ -1148,8 +1156,19 @@ pub mod page {
                 h.dirty = true;
                 let (cfg, game_box) = match loaded {
                     Ok(l) => l,
-                    Err(e) => { app::web::log(&format!("{folder}: {e}")); app::web::progress(None, "Could not load"); return; }
+                    Err(e) => {
+                        app::web::log(&format!("{folder}: {e}"));
+                        app::web::progress(None, "Could not load");
+                        // Said in the room, on every host: the game and why
+                        // (Joep, 10 December 2026: a game that didn't load
+                        // was skipped without a word).
+                        h.party["load_error"] = json!({"title": title(&h.party, &game), "error": e});
+                        h.load_error_at = Some(web_time::Instant::now());
+                        h.dirty = true;
+                        return;
+                    }
                 };
+                if h.load_error_at.take().is_some() { h.party["load_error"] = Value::Null; }
                 app::web::log(&format!("{folder}: ready {:.0} ms after Play", t0.elapsed().as_secs_f32() * 1000.0));
                 h.paused = None;
                 // From the room: keep it. From another game (the page's
@@ -1545,11 +1564,14 @@ pub mod page {
             }
             _ => None,
         };
-        // The native phone host runs Warp games only: a web export (Godot's,
-        // `web_entry`) needs a browser page, so it stays off the shelf there
-        // instead of silently dropping out of the queue when picked.
-        #[cfg(target_os = "android")]
-        let library: Vec<Value> = library.into_iter().filter(|g| !g["web_entry"].is_string()).collect();
+        // Only what this host can start: a web export (Godot's, `web_entry`)
+        // needs a browser page, and each host builds in only some Rust games
+        // (builtin.rs). The rest stays off the shelf instead of being picked
+        // and silently skipped.
+        let (library, left_out): (Vec<Value>, Vec<Value>) = library.into_iter().partition(super::builtin::runs_here);
+        if !left_out.is_empty() {
+            app::web::log(&format!("Not on this host: {}", left_out.iter().filter_map(|g| g["title"].as_str()).collect::<Vec<_>>().join(", ")));
+        }
         // A game link (`?game=`) seats one player unless `?players=` says
         // otherwise: the first key, mouse look or A on a pad claims it.
         let players = warp::web::param("players").and_then(|p| p.parse().ok())

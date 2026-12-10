@@ -8,11 +8,26 @@ use app::{Config, Game};
 
 pub(crate) type Loaded = Result<(Config, Box<dyn Game>), String>;
 
-/// Whether `folder` is one of these (not a Luau game).
+/// Whether `folder` is one of these (not a Luau game), built into this
+/// host. Sideways and Growing Guns are the page's only (wasm32 dependencies).
 #[allow(dead_code)]
 pub(crate) fn is_builtin(folder: &str) -> bool {
-    matches!(folder, "spellstorm" | "spaceracer" | "growing-guns")
-        || (cfg!(target_arch = "wasm32") && folder == "sideways")
+    matches!(folder, "spellstorm" | "spaceracer")
+        || (cfg!(target_arch = "wasm32") && matches!(folder, "sideways" | "growing-guns"))
+}
+
+/// Every Rust game some host builds in; each host has only some of them.
+const RUST_GAMES: [&str; 4] = ["spellstorm", "spaceracer", "sideways", "growing-guns"];
+
+/// Whether this host can start the library entry `game` at all: a Rust
+/// game it doesn't build in, or a web export (`web_entry`) outside a
+/// browser, can't. Those stay off the shelf and the queue, instead of
+/// being picked and silently skipped (Joep, 10 December 2026: Growing
+/// Guns on the Android tablet).
+pub(crate) fn runs_here(game: &serde_json::Value) -> bool {
+    let folder = game["folder"].as_str().unwrap_or_default();
+    if game["web_entry"].is_string() && !cfg!(target_arch = "wasm32") { return false; }
+    !RUST_GAMES.contains(&folder) || is_builtin(folder)
 }
 
 /// Whether built-in game `folder`, drawn once into a stand-in renderer to
