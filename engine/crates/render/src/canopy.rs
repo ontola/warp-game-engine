@@ -111,9 +111,9 @@ pub struct CanopyClipmap {
     bind: wgpu::BindGroup,
     indirect: wgpu::Buffer,
     bind_layout: wgpu::BindGroupLayout,
-    fill: wgpu::ComputePipeline,
-    fill_large: wgpu::ComputePipeline,
-    filter: wgpu::ComputePipeline,
+    /// Fill, giant crown fill and filter; none on the low tier, which
+    /// encodes no canopy (its frame has no shade to read it).
+    pipelines: crate::frame::VbOnly<[wgpu::ComputePipeline; 3]>,
     cache: Mutex<Cache>,
     // Original enclosing radius and integrated source-envelope mass.
     initial_crowns: Arc<Vec<Option<[f64; 2]>>>,
@@ -345,7 +345,7 @@ pub(crate) struct ProxyBudget {
 }
 
 impl CanopyClipmap {
-    pub fn new(gpu: &Gpu, scene: &Scene, scene_layout: &wgpu::BindGroupLayout) -> Result<Self, String> {
+    pub fn new(gpu: &Gpu, scene: &Scene, scene_layout: &wgpu::BindGroupLayout, used: bool) -> Result<Self, String> {
         let source_bounds = crate::switches::SOURCE_CROWN_BOUNDS.on();
         let compact_support = crate::switches::CANOPY_COMPACT_SUPPORT.on();
         let source_crowns = Arc::new(if source_bounds || compact_support {
@@ -412,16 +412,17 @@ impl CanopyClipmap {
                 compilation_options: Default::default(), cache: gpu.pipeline_cache(),
             })
         };
-        let fill = pipeline("canopy mass fill", include_str!("shaders/canopy_fill.wgsl").into(), "main");
-        let fill_large = pipeline("canopy giant crown fill", include_str!("shaders/canopy_fill.wgsl").into(), "large");
-        let filter = pipeline("canopy mass to density", include_str!("shaders/canopy_filter.wgsl").into(), "main");
+        let pipelines = crate::frame::VbOnly(used.then(|| [
+            pipeline("canopy mass fill", include_str!("shaders/canopy_fill.wgsl").into(), "main"),
+            pipeline("canopy giant crown fill", include_str!("shaders/canopy_fill.wgsl").into(), "large"),
+            pipeline("canopy mass to density", include_str!("shaders/canopy_filter.wgsl").into(), "main")]));
         let source_buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("shared source crown bounds"), contents: bytemuck::cast_slice(&source_crowns.packed()), usage: wgpu::BufferUsages::STORAGE,
         });
         let resources = view_resources(gpu, &layout, &source_buffer, compact_support);
         Ok(Self { texture: resources.texture, view: resources.view, scratch: resources.scratch, atomic: resources.atomic,
             uniform: resources.uniform, bind: resources.bind, indirect: resources.indirect, bind_layout: layout,
-            fill, fill_large, filter, cache: Mutex::new(Cache::default()),
+            pipelines, cache: Mutex::new(Cache::default()),
             initial_crowns: Arc::new(initial_crowns), initial_heights: Arc::new(initial_heights), crown_count: count, crown_mass: bounds, foliage_y, mass_scales, large_bound, source_crowns, source_buffer,
             compact_support, source_bounds })
     }
@@ -434,7 +435,7 @@ impl CanopyClipmap {
         let resources = view_resources(gpu, &self.bind_layout, &self.source_buffer, self.compact_support);
         Self { texture: resources.texture, view: resources.view, scratch: resources.scratch, atomic: resources.atomic,
             uniform: resources.uniform, bind: resources.bind, indirect: resources.indirect, bind_layout: self.bind_layout.clone(),
-            fill: self.fill.clone(), fill_large: self.fill_large.clone(), filter: self.filter.clone(), cache: Mutex::new(Cache::default()),
+            pipelines: crate::frame::VbOnly(self.pipelines.0.clone()), cache: Mutex::new(Cache::default()),
             initial_crowns: Arc::clone(&self.initial_crowns), initial_heights: Arc::clone(&self.initial_heights), crown_count: self.crown_count, crown_mass: self.crown_mass,
             foliage_y: self.foliage_y, mass_scales: self.mass_scales, large_bound: self.large_bound,
             source_crowns: Arc::clone(&self.source_crowns), source_buffer: self.source_buffer.clone(),
@@ -580,7 +581,7 @@ impl CanopyClipmap {
                 let bytes = COUNT * 4 * if self.compact_support { 3 } else { 1 };
                 if dirty & (1 << level) != 0 { encoder.clear_buffer(&self.atomic, level as u64 * bytes, Some(bytes)); }
             }
-            for (index, pipeline) in [&self.fill, &self.fill_large, &self.filter].into_iter().enumerate() {
+            for (index, pipeline) in self.pipelines.iter().enumerate() {
                 if index == 1 {
                     if self.large_bound == 0 { continue; }
                     encoder.copy_buffer_to_buffer(&self.atomic, large_word * 4, &self.indirect, 0, 16);

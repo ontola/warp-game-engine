@@ -46,7 +46,8 @@ pub(crate) struct Resources {
     pub deferred_capacity:u32,
     pub history:Mutex<Vec<wgpu::Buffer>>,
     pub empty_history:wgpu::Buffer,
-    history_pipeline:wgpu::ComputePipeline,
+    /// Only with `history_first` (never on the low tier).
+    history_pipeline:Option<wgpu::ComputePipeline>,
     pub enabled: bool,
     pub rejection_enabled: bool,
     pub disabled_reason: Option<&'static str>,
@@ -62,20 +63,22 @@ pub(crate) struct Resources {
 const DEFERRED_CLUSTERS:u32=1<<20;
 
 impl Resources {
-    pub fn new(gpu: &Gpu, bucketed: bool, gpu_forest:bool) -> Self {Self::with_history_capacity(gpu,bucketed,gpu_forest,DEFERRED_CLUSTERS)}
-    pub(crate) fn with_history_capacity(gpu:&Gpu,bucketed:bool,gpu_forest:bool,deferred_capacity:u32)->Self {
+    /// `used` false: a renderer of the low tier, which culls nothing on the
+    /// GPU: occlusion off, no depth pyramid or history pipeline.
+    pub fn new(gpu: &Gpu, bucketed: bool, gpu_forest:bool, used:bool) -> Self {Self::with_history_capacity(gpu,bucketed,gpu_forest,DEFERRED_CLUSTERS,used)}
+    pub(crate) fn with_history_capacity(gpu:&Gpu,bucketed:bool,gpu_forest:bool,deferred_capacity:u32,used:bool)->Self {
         assert!((1..=DEFERRED_CLUSTERS).contains(&deferred_capacity));
         // On by default for every scene: hidden geometry of any category is
         // tested against the Hi-Z of what was visible last frame.
         // KERN_OCCLUSION=0 (or the older KERN_TREE_OCCLUSION=0) turns it off.
         let _=gpu_forest;
         let off=|s:&crate::switches::Switch|s.off();
-        let requested = !off(&crate::switches::OCCLUSION) && !off(&crate::switches::TREE_OCCLUSION);
+        let requested = used && !off(&crate::switches::OCCLUSION) && !off(&crate::switches::TREE_OCCLUSION);
         let history_first=requested && bucketed;
         let enabled = requested && bucketed;
         let rejection_enabled = enabled
             && !off(&crate::switches::OCCLUSION_REJECT) && !off(&crate::switches::TREE_OCCLUSION_REJECT);
-        let disabled_reason = if requested && !bucketed { Some("cluster_buckets_required") }
+        let disabled_reason = if !used { Some("low_tier") } else if requested && !bucketed { Some("cluster_buckets_required") }
             else if !requested { Some("not_requested") } else { None };
         let control = |phase: f32| gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("immutable occlusion phase"),
@@ -88,8 +91,10 @@ impl Resources {
             format: wgpu::TextureFormat::R32Float, usage: wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
         }).create_view(&Default::default());
         if requested { eprintln!("Tree occlusion: enabled={enabled}, rejection_enabled={rejection_enabled}, history_first={history_first}, split={SPLIT_METRES}m (legacy only), disabled_reason={disabled_reason:?}; current-frame real alpha depth, camera only"); }
-        let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("tree pixel visibility history"),source:wgpu::ShaderSource::Wgsl(concat!(include_str!("shaders/tree_history_key.wgsl"),"\n",include_str!("shaders/tree_history.wgsl")).into())});
-        let history_pipeline=gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {label:Some("tree pixel visibility history"),layout:None,module:&module,entry_point:Some("gather"),compilation_options:Default::default(),cache:gpu.pipeline_cache()});
+        let history_pipeline=history_first.then(||{
+            let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("tree pixel visibility history"),source:wgpu::ShaderSource::Wgsl(concat!(include_str!("shaders/tree_history_key.wgsl"),"\n",include_str!("shaders/tree_history.wgsl")).into())});
+            gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {label:Some("tree pixel visibility history"),layout:None,module:&module,entry_point:Some("gather"),compilation_options:Default::default(),cache:gpu.pipeline_cache()})
+        });
         let empty_history=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("disabled tree history"),size:65536,usage:wgpu::BufferUsages::UNIFORM,mapped_at_creation:false});
         Self { history_first,deferred_capacity,history:Mutex::new(Vec::new()),empty_history,history_pipeline,enabled, rejection_enabled, disabled_reason, reference: control(0.0), phases: [control(1.0), control(2.0)],
             empty, pyramid: enabled.then(||DepthPyramid::new(gpu)), targets: Mutex::new(Vec::new()) }
@@ -105,14 +110,15 @@ impl Resources {
     }
     pub fn capture_history(&self,gpu:&Gpu,enc:&mut wgpu::CommandEncoder,history:&wgpu::Buffer,visibility:&wgpu::TextureView,visible:&wgpu::Buffer,size:(u32,u32),time:Option<(&wgpu::QuerySet,u32)>) {
         if !self.history_first {return;}
+        let pipeline=self.history_pipeline.as_ref().expect("history pipeline with history_first");
         enc.clear_buffer(history,0,Some(32768));
-        let layout=self.history_pipeline.get_bind_group_layout(0);
+        let layout=pipeline.get_bind_group_layout(0);
         let bind=gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {label:Some("tree pixel history"),layout:&layout,entries:&[
             wgpu::BindGroupEntry {binding:0,resource:wgpu::BindingResource::TextureView(visibility)},
             wgpu::BindGroupEntry {binding:1,resource:visible.as_entire_binding()},
             wgpu::BindGroupEntry {binding:2,resource:history.as_entire_binding()}]});
         let mut pass=enc.begin_compute_pass(&wgpu::ComputePassDescriptor {label:Some("visibility history"),timestamp_writes:time.map(|(query_set,i)|wgpu::ComputePassTimestampWrites {query_set,beginning_of_pass_write_index:Some(i),end_of_pass_write_index:Some(i+1)})});
-        pass.set_pipeline(&self.history_pipeline);pass.set_bind_group(0,&bind,&[]);pass.dispatch_workgroups(size.0.div_ceil(8),size.1.div_ceil(8),1);
+        pass.set_pipeline(pipeline);pass.set_bind_group(0,&bind,&[]);pass.dispatch_workgroups(size.0.div_ceil(8),size.1.div_ceil(8),1);
     }
     pub fn decode(&self, words: &[u32], frame_id:u64, render_sequence:u64, view_index:usize) -> Result<Diagnostics,String> {
         if words.len() != COUNTER_WORDS { return Err("invalid occlusion counter size".into()); }

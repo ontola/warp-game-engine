@@ -35,10 +35,11 @@ const MAX_BEAMS:usize=16;
 /// The low tier: per-pixel light (forward_lit.wgsl) instead of the vertex
 /// light of the minimum profile. Opaque and blended pipelines per format.
 struct Lit {
-    /// For Rgba8Unorm, the renderer's own targets (every frame but direct
-    /// XR eyes), made with the renderer; for Rgba8UnormSrgb (direct XR
-    /// eyes) only when first needed ([`Forward::prepare_srgb`]).
-    unorm:LitPipelines,srgb:Option<LitPipelines>,shaders:LitShaders,
+    /// Per output format: Rgba8Unorm (the renderer's own targets, every
+    /// frame but direct XR eyes) and Rgba8UnormSrgb (direct XR eyes). The
+    /// format the renderer draws into is made with it, the other only when
+    /// first needed ([`Forward::prepare`]).
+    unorm:Option<LitPipelines>,srgb:Option<LitPipelines>,shaders:LitShaders,
     layout:wgpu::BindGroupLayout,uniform:wgpu::Buffer,bind:wgpu::BindGroup,albedo:wgpu::TextureView,samp:wgpu::Sampler,headlights:wgpu::Buffer,
     probe_samp:wgpu::Sampler,probes:wgpu::TextureView,blends:wgpu::Buffer,grid:Option<crate::irradiance_volume::Grid>,
     bloom:Bloom,
@@ -49,12 +50,11 @@ struct Lit {
     /// The sky's irradiance as nine SH coefficients (the renderer's sky_sh).
     sky_sh:[[f32;4];9],
 }
-/// The minimum profile's shader and its pipeline per output format:
-/// Rgba8Unorm (the renderer's own targets) made with the renderer,
-/// Rgba8UnormSrgb (direct XR eyes) once prepared.
+/// The minimum profile's shader and its pipeline per output format
+/// (Rgba8Unorm, Rgba8UnormSrgb), each once prepared ([`Forward::prepare`]).
 struct Minimal {module:wgpu::ShaderModule,pl:wgpu::PipelineLayout,
     /// LOD proxy layers in the scene (forward.wgsl `fs_proxy`).
-    proxies:bool,unorm:wgpu::RenderPipeline,srgb:Option<wgpu::RenderPipeline>}
+    proxies:bool,unorm:Option<wgpu::RenderPipeline>,srgb:Option<wgpu::RenderPipeline>}
 impl Minimal {
     fn pipeline(gpu:&Gpu,module:&wgpu::ShaderModule,pl:&wgpu::PipelineLayout,proxies:bool,format:wgpu::TextureFormat)->wgpu::RenderPipeline {
         let entry=match (proxies,format.is_srgb()) {(true,true)=>"fs_proxy_srgb",(true,false)=>"fs_proxy",(false,true)=>"fs_srgb",(false,false)=>"fs"};
@@ -127,23 +127,28 @@ impl Forward {
             let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("minimal forward"),source:wgpu::ShaderSource::Wgsl(concat!(include_str!("shaders/lod_coverage.wgsl"), "\n", include_str!("shaders/forward.wgsl")).into())});
             let pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:None,bind_group_layouts:&[Some(&layout)],immediate_size:0});
             let proxies=scene.materials.iter().any(|m|m.layer<crate::scene::LOD_PROXY_LAYER_BIAS);
-            let unorm=Minimal::pipeline(gpu,&module,&pl,proxies,wgpu::TextureFormat::Rgba8Unorm);
-            Minimal{module,pl,proxies,unorm,srgb:None}
+            Minimal{module,pl,proxies,unorm:None,srgb:None}
         });
         let (lava_view,lava_sampler)=crate::minimum_lava::texture(gpu);
         let stone_view=crate::minimum_stone::texture(gpu);
         let supported=gpu.features.contains(wgpu::Features::TIMESTAMP_QUERY|wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS);
         let query=supported.then(||(gpu.device.create_query_set(&wgpu::QuerySetDescriptor{label:Some("minimum timestamps"),ty:wgpu::QueryType::Timestamp,count:48}),gpu.device.create_buffer(&wgpu::BufferDescriptor{label:Some("minimum timestamps resolve"),size:48*8,usage:wgpu::BufferUsages::QUERY_RESOLVE|wgpu::BufferUsages::COPY_SRC,mapped_at_creation:false})));
         let mut forward=Self{lit,profiler:crate::gpu_profile::Profiler::new(supported,48),profiling:false,query,sequence:0,profile_frame_id:None,minimal,layout,lava_view,lava_sampler,stone_view,stone_detail:scene.graphics.stone_detail,draw_distance:scene.graphics.minimal_draw_distance,min_angle:scene.graphics.minimal_min_angle,rigid_models,rigid_actors:Vec::new(),palette,vertices,indices,materials:materials.clone(),meshes,ranges,owners:scene.instances.clone(),targets:Vec::new()};
-        if crate::frame::direct_eyes_srgb() {forward.prepare_srgb(gpu);}
+        // The format it will draw into: direct sRGB eyes after
+        // `set_direct_eyes_srgb` (the OpenXR runner), else its own targets.
+        forward.prepare(gpu,crate::frame::direct_eyes_srgb());
         forward
     }
-    /// Make the pipelines for direct Rgba8UnormSrgb eyes (OpenXR) now, off
-    /// the frame. A renderer made after [`crate::frame::set_direct_eyes_srgb`]
-    /// makes them with itself; otherwise the first sRGB eye frame does.
-    pub fn prepare_srgb(&mut self,gpu:&Gpu) {
-        if let Some(m)=&mut self.minimal && m.srgb.is_none() {m.srgb=Some(Minimal::pipeline(gpu,&m.module,&m.pl,m.proxies,wgpu::TextureFormat::Rgba8UnormSrgb));}
-        if let Some(l)=&mut self.lit && l.srgb.is_none() {l.srgb=Some(l.shaders.make(gpu,wgpu::TextureFormat::Rgba8UnormSrgb));}
+    /// Make the pipelines for one output format (Rgba8UnormSrgb with
+    /// `srgb`, else Rgba8Unorm) unless made. The renderer makes those of the
+    /// format it draws into with itself (sRGB after
+    /// [`crate::frame::set_direct_eyes_srgb`]); a frame into the other
+    /// format (an sRGB eye nobody announced, an offscreen diagnostic on XR)
+    /// makes its own when it comes, a compile in that frame.
+    pub fn prepare(&mut self,gpu:&Gpu,srgb:bool) {
+        let format=if srgb {wgpu::TextureFormat::Rgba8UnormSrgb} else {wgpu::TextureFormat::Rgba8Unorm};
+        if let Some(m)=&mut self.minimal {let slot=if srgb {&mut m.srgb} else {&mut m.unorm};if slot.is_none() {*slot=Some(Minimal::pipeline(gpu,&m.module,&m.pl,m.proxies,format));}}
+        if let Some(l)=&mut self.lit {let slot=if srgb {&mut l.srgb} else {&mut l.unorm};if slot.is_none() {*slot=Some(l.shaders.make(gpu,format));}}
     }
     /// The low tier's baked room light (`Renderer::set_irradiance_volume`).
     pub fn set_probes(&mut self,gpu:&Gpu,grid:crate::irradiance_volume::Grid,probes:&[crate::irradiance_volume::Probe]) {
@@ -195,9 +200,10 @@ impl Forward {
         self.profiler.reserve(context,&specs,(views.len()*6) as u32,gpu.queue.get_timestamp_period() as f64)
         }else{None};
         self.sequence+=1;
-        // Direct sRGB eyes nobody prepared for: their pipelines now (a
-        // compile in this frame; OpenXR prepares them with the renderer).
-        if external.is_some_and(|targets|targets.iter().any(|t|t.format().is_srgb())) {self.prepare_srgb(gpu);}
+        // A format nobody prepared for: its pipelines now (a compile in this
+        // frame; the renderer made those of the format it draws into).
+        if external.is_some_and(|targets|targets.iter().any(|t|t.format().is_srgb())) {self.prepare(gpu,true);}
+        if external.is_none_or(|targets|targets.iter().any(|t|!t.format().is_srgb())) {self.prepare(gpu,false);}
         let query=ticket.as_ref().and(self.query.as_ref()).map(|q|&q.0);
         let mut stats=FrameStats::default();let mut enc=gpu.device.create_command_encoder(&Default::default());
         for (vi,view) in views.iter().enumerate(){
@@ -252,9 +258,9 @@ impl Forward {
             if let Some(q)=query {enc.write_timestamp(q,vi as u32*6);}
             {let mut pass=enc.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("minimal forward eye"),color_attachments:&[Some(wgpu::RenderPassColorAttachment{view:&color,depth_slice:None,resolve_target:None,ops:wgpu::Operations{load:wgpu::LoadOp::Clear(wgpu::Color{r:clear(sky*0.75),g:clear(sky*0.85),b:clear(sky),a:1.}),store:wgpu::StoreOp::Store}})],depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment{view:&depth,depth_ops:Some(wgpu::Operations{load:wgpu::LoadOp::Clear(0.0),store:wgpu::StoreOp::Store}),stencil_ops:None}),timestamp_writes:None,occlusion_query_set:None,multiview_mask:None});
                 let srgb=target.format().is_srgb();
-                // This format's pipelines (sRGB ones prepared above).
-                let lit=self.lit.as_ref().map(|l|if srgb {l.srgb.as_ref().expect("sRGB pipelines prepared")} else {&l.unorm});
-                pass.set_pipeline(match (lit,&self.minimal) {(Some(l),_)=>&l.opaque,(None,Some(m))=>if srgb {m.srgb.as_ref().expect("sRGB pipeline prepared")} else {&m.unorm},(None,None)=>unreachable!("the minimum pipeline exists without lit")});
+                // This format's pipelines (prepared above).
+                let lit=self.lit.as_ref().map(|l|(if srgb {&l.srgb} else {&l.unorm}).as_ref().expect("low tier pipelines prepared for this format"));
+                pass.set_pipeline(match (lit,&self.minimal) {(Some(l),_)=>&l.opaque,(None,Some(m))=>(if srgb {&m.srgb} else {&m.unorm}).as_ref().expect("minimum pipeline prepared for this format"),(None,None)=>unreachable!("the minimum pipeline exists without lit")});
                 pass.set_bind_group(0,&t.bind,&[]);pass.set_vertex_buffer(0,self.vertices.slice(..));pass.set_vertex_buffer(1,t.instances.slice(..));pass.set_index_buffer(self.indices.slice(..),wgpu::IndexFormat::Uint32);
                 if let Some(l)=&self.lit {pass.set_bind_group(1,&l.bind,&[]);pass.set_bind_group(2,&l.surface_bind,&[]);}
                 let mut blending=false;
@@ -349,7 +355,7 @@ impl Bloom {
 }
 
 /// What the low tier's pipelines are made from, kept to make those of
-/// another output format later ([`Forward::prepare_srgb`]).
+/// another output format later ([`Forward::prepare`]).
 struct LitShaders {
     /// forward_lit.wgsl with the game's surface, and with the engine's own
     /// (the same module when the game has none).
@@ -434,7 +440,7 @@ impl Lit {
             wgpu::BindGroupEntry{binding:0,resource:wgpu::BindingResource::Buffer(wgpu::BufferBinding{buffer:&surface,offset:0,size:wgpu::BufferSize::new(16)})},
             wgpu::BindGroupEntry{binding:1,resource:wgpu::BindingResource::Buffer(wgpu::BufferBinding{buffer:&surface,offset:0,size:wgpu::BufferSize::new(64)})},
             wgpu::BindGroupEntry{binding:2,resource:inputs.scene_tables.as_entire_binding()},wgpu::BindGroupEntry{binding:3,resource:inputs.instances.as_entire_binding()}]});
-        Self{unorm:shaders.make(gpu,wgpu::TextureFormat::Rgba8Unorm),srgb:None,shaders,
+        Self{unorm:None,srgb:None,shaders,
             layout,uniform,bind,albedo:inputs.albedo.clone(),samp,headlights:inputs.headlights.clone(),probe_samp,probes,blends,grid:None,bloom:Bloom::new(gpu),glow:(0.0,0.75),sky_sh:[[0.0;4];9],surface,surface_bind}
     }
     #[allow(clippy::too_many_arguments)]
@@ -533,6 +539,12 @@ impl Lit {
         // encoding (fs vs fs_srgb): a few levels apart, not a picture apart.
         assert!(worst<=8,"direct sRGB eye differs from the offscreen output by {worst}");
         assert!(offscreen.chunks_exact(4).any(|p|p[0]>p[2]+40),"the lit quad is missing");
+        // The other order (an OpenXR renderer's offscreen diagnostic): eye
+        // first, then the Rgba8Unorm pipelines at the first offscreen frame.
+        let renderer=crate::Renderer::new(&gpu,&scene,&light);
+        renderer.try_render_eye_targets(&gpu,&views,&light,&[&eye]).unwrap();
+        assert_eq!(gpu.read_rgba8(&eye),direct,"an sRGB eye first draws the same eye");
+        assert_eq!(renderer.try_render_views(&gpu,&views,&light,64,64,&[]).unwrap().0,offscreen,"offscreen after an eye draws the same picture");
     }
     #[test] fn minimum_skips_owners_beyond_the_draw_distance_or_too_small_to_see() {
         let gpu=Gpu::new().unwrap();

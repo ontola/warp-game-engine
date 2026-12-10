@@ -90,7 +90,7 @@ pub fn set_force_compact_shade(on: bool) { FORCE_COMPACT_SHADE.store(on, std::sy
 /// on a renderer of the low tier (`Renderer::minimal_forward`), whose frames
 /// return before cull, raster, shade and post are encoded, so nothing there
 /// reads it; reading it anyway is a bug and panics instead of drawing.
-pub(crate) struct VbOnly<T>(Option<T>);
+pub(crate) struct VbOnly<T>(pub(crate) Option<T>);
 impl<T> std::ops::Deref for VbOnly<T> {
     type Target = T;
     fn deref(&self) -> &T { self.0.as_ref().expect("a visibility-buffer pipeline used on the low tier") }
@@ -2631,7 +2631,8 @@ impl Renderer {
             Some(crate::skinning::SkinningRenderer::new(gpu, &scene.skinning, &scene.vertices, &scene.instances, &topology, &instances)
                 .expect("invalid weighted skinning scene"))
         };
-        let hair = skinning.as_ref().filter(|_| !scene.hair_grooms.is_empty()).map(|s| {
+        // Strand hair draws in the visibility buffer's frame only.
+        let hair = skinning.as_ref().filter(|_| vb && !scene.hair_grooms.is_empty()).map(|s| {
             std::sync::Mutex::new(crate::humans::PlayerStrands::new(gpu, &scene.hair_grooms, &scene.hair_strands,
                 &scene.skinning.actors, &instances, s.palette_buffer()))
         });
@@ -2805,7 +2806,7 @@ impl Renderer {
         for entry in &mut view_raster_entries { if entry.binding != 0 { entry.visibility = wgpu::ShaderStages::VERTEX; } }
         let view_raster_layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("view raster"), entries: &view_raster_entries });
         let shade_layout = layout(gpu, "shade", &shade_subset(&shade_layout_bindings(), compact_shade, COMPACT_SHADE_VIEW));
-        let canopy = crate::canopy::CanopyClipmap::new(gpu, scene, &scene_layout)
+        let canopy = crate::canopy::CanopyClipmap::new(gpu, scene, &scene_layout, vb)
             .expect("scene exceeds the bounded canopy representation");
         startup.mark("scene_bindings_canopy_resources");
         let tone_layout = layout(
@@ -2862,7 +2863,7 @@ impl Renderer {
         let bloom=VbOnly(vb.then(|| crate::bloom::Bloom::new(gpu)));
         let reflection_mips=VbOnly(vb.then(|| crate::reflection_mips::ReflectionMips::new(gpu)));
         let sssr=VbOnly(vb.then(|| crate::sssr::Sssr::new(gpu)));
-        let auto_exposure=crate::auto_exposure::AutoExposureGpu::new(gpu);
+        let auto_exposure=crate::auto_exposure::AutoExposureGpu::new(gpu, vb);
         startup.mark("tone_shader_module");
         let pl = |layouts: &[&wgpu::BindGroupLayout]| {
             let l: Vec<Option<&wgpu::BindGroupLayout>> = layouts.iter().map(|x| Some(*x)).collect();
@@ -2895,7 +2896,7 @@ impl Renderer {
         // identical assets, LOD thresholds, lighting and camera inputs.
         let cluster_buckets = !crate::switches::CLUSTER_BUCKETS.off();
         let simple_lighting=compact_shade || crate::switches::SIMPLE_LIGHTING.var().map_or(scene.graphics.simple_lighting,|v|v=="1");
-        let occlusion = crate::occlusion::Resources::new(gpu,cluster_buckets,scene.gpu_forest.is_some());
+        let occlusion = crate::occlusion::Resources::new(gpu,cluster_buckets,scene.gpu_forest.is_some(),vb);
         let simple_cull=crate::switches::SIMPLE_CULL.var().map_or(scene.graphics.simple_mesh_culling,|v|v=="1")
             && plain_meshes && !instance_groups.allocated() && !cluster_traversal.enabled && !occlusion.enabled
             && !crate::switches::STATIC_SUN_CACHE.on()
@@ -3227,9 +3228,9 @@ impl Renderer {
         };
         let async_gpu_profile = std::sync::Mutex::new(crate::gpu_profile::Profiler::new(query.is_some(), TIMESTAMP_CAPACITY));
         startup.mark("timestamp_resources");
-        let exhaust=crate::exhaust::ExhaustRenderer::new(gpu);
+        let exhaust=crate::exhaust::ExhaustRenderer::new(gpu, vb);
         startup.mark("exhaust_resources_pipelines");
-        let wheel_particles=crate::wheel_particles::WheelParticles::new(gpu);
+        let wheel_particles=crate::wheel_particles::WheelParticles::new(gpu, vb);
         startup.mark("wheel_particle_resources_pipelines");
         let mut renderer=Renderer {
             resource_device: gpu.device.clone(),
@@ -3377,7 +3378,7 @@ impl Renderer {
             raster_cached_sun,sun_clipmap:sun_clipmap_requested() && shadow_damage.is_some() && static_sun.is_none(),clipmap_policy:std::sync::Mutex::new(None),clipmap_log:Default::default(),clipmap_bases:std::sync::Mutex::new(Vec::new()),clipmap_extents:std::sync::Mutex::new(Vec::new()),shadow_damage:std::sync::Mutex::new(shadow_damage),legacy_shadow_wind,
             raster_far_sun_depth,
             raster_rsm,
-            probes: crate::reflection_probes::Probes::new(gpu), probe_view: std::sync::OnceLock::new(),
+            probes: crate::reflection_probes::Probes::new(gpu, vb), probe_view: std::sync::OnceLock::new(),
             fog_inject, split_shade, split_full_shade, froxels: VbOnly(vb.then(|| std::sync::Mutex::new(crate::froxel_fog::FroxelVolumes::new(gpu)))),
             rsm_gather, rsm: std::sync::Mutex::new(crate::rsm::Targets::new(gpu)), bounce_voxels: scene.bounce_voxels, scene_voxels: Default::default(), voxels_uploaded: Default::default(),
             sun_scene_bounds,
@@ -3991,8 +3992,12 @@ impl Renderer {
             return Err("runtime effects can only transfer between renderers on the supplied GPU device".into());
         }
         self.tracks.take_from(gpu,&mut previous.tracks);
-        std::mem::swap(&mut self.exhaust,&mut previous.exhaust);
-        std::mem::swap(&mut self.wheel_particles,&mut previous.wheel_particles);
+        // Not across tiers: the low tier's exhaust and wheel particles have
+        // no pipelines (`ExhaustRenderer::new`), which the other tiers draw with.
+        if self.minimal_forward.is_some() == previous.minimal_forward.is_some() {
+            std::mem::swap(&mut self.exhaust,&mut previous.exhaust);
+            std::mem::swap(&mut self.wheel_particles,&mut previous.wheel_particles);
+        }
         Ok(())
     }
 
@@ -4225,7 +4230,7 @@ impl Renderer {
     #[cfg(test)]
     pub(crate) fn test_tree_deferred_capacity(&mut self,gpu:&Gpu,capacity:u32) {
         assert!(self.cluster_views.lock().unwrap().is_empty());
-        self.occlusion=crate::occlusion::Resources::with_history_capacity(gpu,self.cluster_buckets,self.gpu_forest.is_some(),capacity);
+        self.occlusion=crate::occlusion::Resources::with_history_capacity(gpu,self.cluster_buckets,self.gpu_forest.is_some(),capacity,self.minimal_forward.is_none());
     }
     /// The GPU forest's runtime, for offline diagnostics (cut snapshots).
     /// Last frame's sun clipmap levels (view 0); empty when no level was requested.
@@ -4507,7 +4512,10 @@ impl Renderer {
     }
 
     /// Opt-in, one shutter policy per view. Empty disables the post effect.
+    /// Ignored on the low tier, which has no motion blur: its pipelines
+    /// would otherwise compile in the frame that asks, for nothing.
     pub fn set_motion_blur(&self, gpu: &Gpu, settings: &[crate::motion_blur::Settings]) {
+        if self.minimal_forward.is_some() { return; }
         let mut blur=self.motion_blur.lock().unwrap();
         if blur.is_none() && settings.iter().any(|s|s.strength>0.) {
             *blur=Some(crate::motion_blur::Resources::new(gpu));
@@ -4517,7 +4525,9 @@ impl Renderer {
 
     /// Opt-in thin-lens depth of field, one lens per view in view order.
     /// Empty or `f_stop <= 0` skips it; resources exist only once opted in.
+    /// Ignored on the low tier, which has no depth of field.
     pub fn set_depth_of_field(&self, gpu: &Gpu, settings: &[crate::depth_of_field::Settings]) {
+        if self.minimal_forward.is_some() { return; }
         let mut dof=self.depth_of_field.lock().unwrap();
         if dof.is_none() && settings.iter().any(|s|s.active()) {
             *dof=Some(crate::depth_of_field::Resources::new(gpu));
@@ -4527,7 +4537,12 @@ impl Renderer {
 
     /// Select an explicit reconstruction mode. Failure keeps the prior mode.
     /// Native allocates no DLSS feature; motion history is optional for blur.
+    /// The low tier draws at its output size and refuses any mode but
+    /// Native (no upscaler or motion pipelines made for it).
     pub fn set_upscale(&self, gpu: &Gpu, mode: crate::upscale::UpscaleMode) -> Result<(), String> {
+        if self.minimal_forward.is_some() {
+            return if mode == crate::upscale::UpscaleMode::Native { Ok(()) } else { Err("the low tier draws at its output size: no upscaling".into()) };
+        }
         if mode != crate::upscale::UpscaleMode::Native
             && self.meadow.as_ref().is_some_and(|m|m.group_cache_enabled()) {
             return Err("experimental meadow group cache is native-only until page/reference motion history is validated; disable KERN_MEADOW_GROUP_CACHE for DLSS".into());
@@ -4949,10 +4964,16 @@ impl Renderer {
     /// The GPU particle pool and its pipelines, made while loading rather
     /// than in the frame of the first burst (Spellstorm, 30 November 2026:
     /// a hitch in the browser when the first watcher blew up).
-    pub fn prepare_gpu_particles(&self, gpu: &Gpu, capacity: u32) { self.gpu_particles.prepare(gpu, capacity); }
+    /// The low tier neither runs nor draws the pool: no pool, no pipelines
+    /// (here or at the first burst, which would compile in a frame).
+    pub fn prepare_gpu_particles(&self, gpu: &Gpu, capacity: u32) {
+        if self.minimal_forward.is_none() { self.gpu_particles.prepare(gpu, capacity); }
+    }
 
     /// Emitters and clock for the GPU particle pool (`gpu_particles::GpuParticles::flush`).
+    /// Ignored on the low tier (see [`Renderer::prepare_gpu_particles`]).
     pub fn update_gpu_particles(&self, gpu: &Gpu, update: crate::gpu_particles::Update) -> Result<(), String> {
+        if self.minimal_forward.is_some() { return Ok(()); }
         self.gpu_particles.update(gpu, update)
     }
 
