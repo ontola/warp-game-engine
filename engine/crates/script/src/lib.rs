@@ -69,14 +69,28 @@ pub struct Module {
 /// Successful calls after which a version counts as working.
 const PROVEN_AFTER: u32 = 30;
 
+/// Set by the Splitscreen Club host: the folder with the players' mods that
+/// are switched on for this game, one subfolder per mod ([`Host::mods`]).
+pub const MODS_ENV: &str = "WARP_MODS";
+/// Names of modules from a player's mod start with this (`+<id>/x.luau`).
+pub const MOD_PREFIX: &str = "+";
+
 impl Module {
     /// The module's `state` table, which survives reloads.
     pub fn state(&self) -> &Table { &self.state }
+
+    /// The module comes from a player's mod ([`Host::mods`]).
+    pub fn is_mod(&self) -> bool { self.name.starts_with(MOD_PREFIX) }
+
+    /// The id of the player's mod it comes from.
+    pub fn mod_id(&self) -> Option<&str> { self.name.strip_prefix(MOD_PREFIX)?.split('/').next() }
 }
 
 pub struct Host {
     lua: Lua,
     root: Option<PathBuf>,
+    /// Players' mods switched on: one folder per mod (see [`Host::mods`]).
+    mods: Option<PathBuf>,
     /// Read-only names every module sees: safe libraries plus the game's API.
     base: Table,
     console: Table,
@@ -141,7 +155,7 @@ impl Host {
             Ok(base)
         })().map_err(err)?;
         let console = env(&lua, &base, &lua.create_table().map_err(err)?).map_err(err)?;
-        Ok(Host { lua, root: None, base, console, modules: Vec::new(), steps, limits, log, generation: 0, hooks: Vec::new(), ignored: Vec::new(), only: None, libraries: None })
+        Ok(Host { lua, root: None, mods: None, base, console, modules: Vec::new(), steps, limits, log, generation: 0, hooks: Vec::new(), ignored: Vec::new(), only: None, libraries: None })
     }
 
     /// Load every `*.luau` under `root` and watch it from now on ([`Host::poll`]).
@@ -149,6 +163,30 @@ impl Host {
         self.root = Some(root.into());
         self.poll()
     }
+
+    /// Also load the players' mods under `dir`, switched on while the game
+    /// runs: each subfolder is one mod (`dir/<id>/*.luau`), its modules are
+    /// named `+<id>/<path>` and run after the game's own (so a mod's data
+    /// overrides the base, and its hooks run last). A mod folder that
+    /// appears loads on the next [`Host::poll`]; one that goes away is
+    /// switched off: its modules' `unload()` runs, then they drop. The
+    /// Splitscreen Club host fills `dir` (docs/mods.md).
+    pub fn mods(&mut self, dir: impl Into<PathBuf>) -> Vec<String> {
+        self.mods = Some(dir.into());
+        self.poll()
+    }
+
+    /// [`Host::mods`] from `WARP_MODS`, when the host set it. Returns
+    /// whether it did.
+    pub fn mods_from_env(&mut self) -> bool {
+        match std::env::var_os(MODS_ENV) {
+            Some(d) if !d.is_empty() => { self.mods(PathBuf::from(d)); true }
+            _ => false,
+        }
+    }
+
+    /// The players' mods folder, if any.
+    pub fn mods_dir(&self) -> Option<&Path> { self.mods.as_deref() }
 
     /// Enable local *.module.luau libraries for a folder game before watching it.
     pub fn enable_libraries(&mut self) { self.libraries.get_or_insert_with(Default::default); }
@@ -196,17 +234,33 @@ impl Host {
     }
 
     pub fn poll(&mut self) -> Vec<String> {
-        let Some(root) = self.root.clone() else { return Vec::new() };
+        if self.root.is_none() && self.mods.is_none() { return Vec::new(); }
         let mut found = Vec::new();
-        scan(&root, &root, &mut found);
+        if let Some(root) = &self.root { scan(root, root, &mut found); }
         found.retain(|(name, _)| !self.ignored.iter().any(|f| name.strip_prefix(f.as_str()).is_some_and(|r| r.starts_with('/'))));
         if let Some(only) = &self.only { found.retain(|(name, _)| name == only); }
         found.sort();
-        let edited = self.libraries.as_mut().map(|libs| libs.refresh(&root, &mut found)).unwrap_or_default();
+        let edited = match (&mut self.libraries, &self.root) { (Some(libs), Some(root)) => libs.refresh(root, &mut found), _ => Default::default() };
+        if let Some(dir) = &self.mods {
+            let mut mods = Vec::new();
+            scan(dir, dir, &mut mods);
+            // Only files inside a mod's folder; `+` keeps them apart from the game's names.
+            mods.retain(|(name, _)| name.contains('/'));
+            mods.sort();
+            found.extend(mods.into_iter().map(|(name, path)| (format!("{MOD_PREFIX}{name}"), path)));
+        }
         let mut changed = Vec::new();
         let before = self.modules.len();
+        let gone: Vec<usize> = (0..self.modules.len()).filter(|&i| self.modules[i].path.is_some() && !found.iter().any(|(n, _)| *n == self.modules[i].name)).collect();
+        for i in gone {
+            let unload = self.modules[i].exports.as_ref().and_then(|x| x.raw_get::<Option<Function>>("unload").ok().flatten());
+            if let Some(f) = unload { self.run(i, "unload", |_| f.call::<()>(())); }
+            let name = self.modules[i].name.clone();
+            self.say(format!("removed {name}"));
+            changed.push(name);
+        }
         self.modules.retain(|m| m.path.is_none() || found.iter().any(|(n, _)| *n == m.name));
-        if self.modules.len() != before { self.generation += 1; changed.push("(removed)".into()); }
+        if self.modules.len() != before { self.generation += 1; self.rehook(); }
         for (name, path) in found {
             let stamp = vfs::stamp(&path);
             let i = match self.modules.iter().position(|m| m.name == name) {
@@ -225,8 +279,9 @@ impl Host {
             }
             changed.push(name);
         }
-        // Keep path order (the order hooks run in) after additions.
-        self.modules.sort_by(|a, b| (a.path.is_some(), &a.name).cmp(&(b.path.is_some(), &b.name)));
+        // Keep path order (the order hooks run in) after additions: built-in
+        // sources, the game's files, then the players' mods.
+        self.modules.sort_by(|a, b| (a.path.is_some(), a.is_mod(), &a.name).cmp(&(b.path.is_some(), b.is_mod(), &b.name)));
         changed
     }
 
@@ -504,6 +559,39 @@ mod tests {
         h.poll();
         assert!(h.modules().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn players_mods_switch_on_and_off_while_running_and_come_after_the_game() {
+        let base = std::env::temp_dir().join(format!("warp-script-mods-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (game, mods) = (base.join("game"), base.join("on"));
+        std::fs::create_dir_all(game.join("base")).unwrap();
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::write(game.join("base/rules.luau"), "return { speed = 1 }").unwrap();
+        let mut h = host();
+        h.watch(&game);
+        h.mods(&mods);
+        let speed = |h: &Host| h.modules().iter().filter_map(|m| m.exports.as_ref()?.raw_get::<Option<f64>>("speed").ok().flatten()).last();
+        assert_eq!(speed(&h), Some(1.0));
+        // Switch a mod on: its folder appears; it loads after the game, even
+        // with a name that sorts before `base`.
+        std::fs::create_dir_all(mods.join("aaa-fast")).unwrap();
+        std::fs::write(mods.join("aaa-fast/fast.luau"), "state.on = true\nreturn { speed = 2, unload = function() print(\"bye\") end }").unwrap();
+        std::fs::write(mods.join("stray.luau"), "return { speed = 9 }").unwrap();
+        let g = h.generation();
+        assert_eq!(h.poll(), vec!["+aaa-fast/fast.luau".to_string()], "files outside a mod folder are not modules");
+        assert!(h.generation() > g);
+        assert_eq!(h.modules().last().unwrap().mod_id(), Some("aaa-fast"));
+        assert_eq!(speed(&h), Some(2.0));
+        assert!(h.has("unload"));
+        // Switch it off: unload runs, the module drops, the base answers again.
+        std::fs::remove_dir_all(mods.join("aaa-fast")).unwrap();
+        assert_eq!(h.poll(), vec!["+aaa-fast/fast.luau".to_string()]);
+        assert_eq!(speed(&h), Some(1.0));
+        assert!(!h.has("unload"));
+        assert!(h.drain_log().iter().any(|l| l == "bye"), "unload ran");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

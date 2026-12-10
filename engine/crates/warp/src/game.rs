@@ -251,6 +251,8 @@ impl LuaGame {
         for l in lines { g.say(l); }
         if let Some(name) = &single { g.host.only(name); }
         g.host.watch(dir.to_path_buf());
+        // Players' mods the host switched on (engine/docs/mods.md).
+        g.host.mods_from_env();
         g.flush_log();
         g.inline_sounds();
         g.start_new();
