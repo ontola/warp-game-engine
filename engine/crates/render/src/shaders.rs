@@ -933,8 +933,12 @@ mod game_free {
         // The full kernels read every feature; the compact and simple ones
         // only the irradiance volume of the profile features (and the
         // resource-bound ones, which stay exact).
-        for entry in ["shade", "shade_full_surface", "shade_full_terms", "shade_full_light", "shade_full_light_terms"] {
-            assert!(features(entry).len() >= 16, "{entry}: {:?}", features(entry));
+        assert!(features("shade").len() >= 16, "shade: {:?}", features("shade"));
+        // The split kernels read only their own stage's features, a subset
+        // of the unsplit kernel's.
+        for entry in ["shade_full_surface", "shade_full_terms", "shade_full_light", "shade_full_light_terms"] {
+            assert!(features(entry).iter().all(|f| features("shade").contains(f)), "{entry}: {:?}", features(entry));
+            assert!(features(entry).len() < features("shade").len(), "{entry}: {:?}", features(entry));
         }
         for entry in ["shade_compact", "shade_compact_surface", "shade_simple"] {
             assert_eq!(features(entry), ["FEATURE_FIELD_REGIONS", "FEATURE_FIELD_ROADS", "FEATURE_FOLIAGE_PAGES", "FEATURE_IRRADIANCE"], "{entry}");
