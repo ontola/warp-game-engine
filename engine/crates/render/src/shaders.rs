@@ -172,10 +172,26 @@ pub(crate) fn forward_lit_source() -> Result<String, String> {
 }
 
 fn forward_lit_with(surface: String) -> Result<String, String> {
-    let source = format!("{}\n{}\n{}", include_str!("shaders/forward_surface.wgsl"), surface, include_str!("shaders/forward_lit.wgsl"));
+    let source = forward_lit_text(&surface);
     let module = naga::front::wgsl::parse_str(&source).map_err(|e| e.emit_to_string(&source))?;
     naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).map_err(|e| format!("{e:?}"))?;
     Ok(source)
+}
+
+fn forward_lit_text(surface: &str) -> String {
+    format!("{}\n{}\n{}", include_str!("shaders/forward_surface.wgsl"), surface, include_str!("shaders/forward_lit.wgsl"))
+}
+
+/// The low tier's shader with the engine's own surface: the same text in
+/// every game (and the room's own when it has no surface). The low tier's
+/// pipelines that reach no game hook are made from it, so they are shared
+/// across games: the sky (`vs_sky`, `fs_sky`, `fs_sky_srgb`) and the depth
+/// prepass (`vs`, `fs_depth`); test
+/// `game_free::low_tier_sky_and_depth_reach_no_hook`. Not checked
+/// at run time: it is the built-in surface (a test validates it).
+pub(crate) fn forward_lit_game_free() -> &'static str {
+    static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    TEXT.get_or_init(|| forward_lit_text(&with_glow(include_str!("shaders/game_surface.wgsl").to_owned())))
 }
 
 /// The shared `warp_` library (surface_lib.wgsl): pure functions every game
@@ -818,6 +834,25 @@ mod game_free {
     /// The near grass (grass_transition.wgsl) reaches styled light, never
     /// a game's surface or glow, so it is made from the game-free chain
     /// with the game's lighting (grass.rs `shader_source_with`).
+    #[test]
+    fn low_tier_sky_and_depth_reach_no_hook() {
+        // The game-free text is the one a game without a surface makes, and valid.
+        assert_eq!(super::forward_lit_with(super::with_glow(built_in("game_surface.wgsl").to_owned())).unwrap(), super::forward_lit_game_free());
+        // With a game's own surface: the game-free entries reach no hook,
+        // the shading entries reach its surface and glow.
+        for name in ["neon-siege", "dead-miles", "downhill-rush"] {
+            let surface = super::with_glow(game(name));
+            let text = super::forward_lit_with(surface).unwrap();
+            let t = table(&text);
+            for entry in ["vs", "fs_depth", "vs_sky", "fs_sky", "fs_sky_srgb"] {
+                assert_eq!(t[entry], Hooks::default(), "{name}: {entry} reaches a game hook");
+            }
+            for entry in ["fs", "fs_srgb"] {
+                assert!(t[entry].surface && t[entry].glow, "{name}: {entry} should reach the surface");
+            }
+        }
+    }
+
     #[test]
     fn near_grass_reaches_only_lighting() {
         let s = with_surface(&game("neon-siege"));

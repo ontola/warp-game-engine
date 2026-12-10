@@ -336,6 +336,11 @@ impl Lit {
         let blends=wgpu::util::DeviceExt::create_buffer_init(&gpu.device,&wgpu::util::BufferInitDescriptor{label:Some("forward lit blends"),contents:bytemuck::cast_slice(blend_table),usage:wgpu::BufferUsages::STORAGE});
         let surface_layout=gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{label:Some("forward lit surfaces"),entries:&[entry(0,uniform_ty),entry(1,uniform_ty),storage(2),storage(3)]});
         let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("forward lit"),source:wgpu::ShaderSource::Wgsl(inputs.source.as_str().into())});
+        // The sky and the depth prepass reach no game hook: made from the
+        // text with the engine's own surface, the same in every game.
+        let free_text=crate::shaders::forward_lit_game_free();
+        let free=(inputs.source!=free_text).then(||gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("forward lit game-free"),source:wgpu::ShaderSource::Wgsl(free_text.into())}));
+        let free=free.as_ref().unwrap_or(&module);
         let pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:None,bind_group_layouts:&[Some(layout0),Some(&layout),Some(&surface_layout)],immediate_size:0});
         let pipeline=|format,entry,blend:bool|gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("forward lit"),layout:Some(&pl),
             vertex:wgpu::VertexState{module:&module,entry_point:Some("vs"),compilation_options:Default::default(),buffers:&[
@@ -346,18 +351,18 @@ impl Lit {
             multisample:Default::default(),fragment:Some(wgpu::FragmentState{module:&module,entry_point:Some(entry),compilation_options:Default::default(),
                 targets:&[Some(wgpu::ColorTargetState{format,blend:blend.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),write_mask:wgpu::ColorWrites::ALL})]}),multiview_mask:None,cache:gpu.pipeline_cache()});
         let depth_only=|format|gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("forward lit depth"),layout:Some(&pl),
-            vertex:wgpu::VertexState{module:&module,entry_point:Some("vs"),compilation_options:Default::default(),buffers:&[
+            vertex:wgpu::VertexState{module:free,entry_point:Some("vs"),compilation_options:Default::default(),buffers:&[
                 Some(wgpu::VertexBufferLayout{array_stride:32,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2]}),
                 Some(wgpu::VertexBufferLayout{array_stride:64,step_mode:wgpu::VertexStepMode::Instance,attributes:&wgpu::vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Uint32,7=>Uint32,8=>Uint32,9=>Uint32]})]},
             primitive:wgpu::PrimitiveState{cull_mode:None,..Default::default()},
             depth_stencil:Some(wgpu::DepthStencilState{format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(true),depth_compare:Some(wgpu::CompareFunction::Greater),stencil:Default::default(),bias:Default::default()}),
-            multisample:Default::default(),fragment:Some(wgpu::FragmentState{module:&module,entry_point:Some("fs_depth"),compilation_options:Default::default(),
+            multisample:Default::default(),fragment:Some(wgpu::FragmentState{module:free,entry_point:Some("fs_depth"),compilation_options:Default::default(),
                 targets:&[Some(wgpu::ColorTargetState{format,blend:None,write_mask:wgpu::ColorWrites::empty()})]}),multiview_mask:None,cache:gpu.pipeline_cache()});
         let sky_pipeline=|format,entry|gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("forward lit sky"),layout:Some(&pl),
-            vertex:wgpu::VertexState{module:&module,entry_point:Some("vs_sky"),compilation_options:Default::default(),buffers:&[]},
+            vertex:wgpu::VertexState{module:free,entry_point:Some("vs_sky"),compilation_options:Default::default(),buffers:&[]},
             primitive:Default::default(),
             depth_stencil:Some(wgpu::DepthStencilState{format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(false),depth_compare:Some(wgpu::CompareFunction::GreaterEqual),stencil:Default::default(),bias:Default::default()}),
-            multisample:Default::default(),fragment:Some(wgpu::FragmentState{module:&module,entry_point:Some(entry),compilation_options:Default::default(),
+            multisample:Default::default(),fragment:Some(wgpu::FragmentState{module:free,entry_point:Some(entry),compilation_options:Default::default(),
                 targets:&[Some(wgpu::ColorTargetState{format,blend:None,write_mask:wgpu::ColorWrites::ALL})]}),multiview_mask:None,cache:gpu.pipeline_cache()});
         let (unorm,srgb)=(wgpu::TextureFormat::Rgba8Unorm,wgpu::TextureFormat::Rgba8UnormSrgb);
         let prepass=inputs.prepass.then(||(depth_only(unorm),depth_only(srgb)));
