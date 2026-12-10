@@ -827,6 +827,11 @@ impl Game for Racer {
             self.visuals.uploaded = true;
         }
         let renderer = frame.renderer().ok_or("renderer unavailable")?;
+        if fresh {
+            // Blast budget and dust follow the lighting profile, as in
+            // every game using render::blast.
+            self.visuals.fx.set_explosion_budget(renderer.explosion_budget());
+        }
         if fresh && !ahead {
             // Explosion and smoke pipelines plus the baked smoke volume, now
             // while the race loads, not in the frame of the first crash
