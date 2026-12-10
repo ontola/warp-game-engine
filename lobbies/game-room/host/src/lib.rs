@@ -1653,6 +1653,10 @@ pub mod page {
         app::web::log(&format!("Game Room built in {:.0} ms", t0.elapsed().as_secs_f32() * 1000.0));
         // The demo party, with this page's games, no phones and nothing loading.
         let mut party = lobby.host.party.clone();
+        // A game this host loads for the TV always starts once loaded (or
+        // once someone joins); it can't only load (host.rs tv_station).
+        party["start_pending"] = json!(true);
+        party["start_hold"] = json!(false);
         let library: Vec<Value> = library.into_iter().enumerate().map(|(i, mut g)| { if g["color"].is_null() { g["color"] = json!(COLORS[i % COLORS.len()]); } g }).collect();
         // The queue starts in a fresh random order each time (Joep: not the
         // same first game every evening).

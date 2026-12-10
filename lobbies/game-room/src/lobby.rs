@@ -501,6 +501,14 @@ impl Lobby {
     /// it never leaves the party or picks up a profile.
     pub(crate) fn use_station_as(&mut self, id: Option<&str>, station: Station, queue: bool) {
         if !station.enabled { return; }
+        // Y on the TV's game that starts once loaded: it only loads now. The
+        // host's queue_game puts it first again, which ends a pending start.
+        if !queue && station.loading && station.kind == "tv" && station.action == "hold" {
+            if !self.cooldown(format!("{}:wait", station.id)) { return; }
+            self.press_prompt(&station.id, "Y");
+            if let Some(first) = self.host.upcoming().first() { self.command(json!({"type": "queue_game", "game": first.game, "first": true})); }
+            return;
+        }
         // Y on a game still loading starts it once it has loaded.
         if !queue && station.loading && matches!(station.kind.as_str(), "tv" | "queue") && station.action == "next" {
             if !self.cooldown(format!("{}:wait", station.id)) { return; }
@@ -976,13 +984,14 @@ impl Lobby {
         // Also while the TV's game loads or waits to start.
         let on = self.host.current_game().is_some() || tv.loading;
         // (RB is what X Quit was: the next game, this one closes.)
-        let mut tv_items: Vec<(&str, &str, bool)> = vec![("Y", &tv.short, true)];
+        // Y greyed where it does nothing (a start the host can't hold).
+        let mut tv_items: Vec<(&str, &str, bool)> = vec![("Y", &tv.short, tv.enabled)];
         if on { tv_items.insert(0, ("LB", "Previous", true)); }
         let more = self.host.upcoming().len() > if self.host.current_game().is_some() { 0 } else { 1 };
         if on && more { tv_items.push(("RB", "Next", true)); }
         // No hop from afar (Joep, 2026-11-27: "F Play" over the TV read as
         // a key that works from anywhere; it works only standing there).
-        self.set_prompt("tv", &tv_items, tv.enabled, occupied.contains_key("tv"));
+        self.set_prompt("tv", &tv_items, tv.enabled || on, occupied.contains_key("tv"));
         let q = self.host.queue_station();
         self.set_prompt("queue", &[("Y", &q.short, !q.loading), ("X", "Skip", true)], q.enabled, occupied.contains_key("queue"));
         let shelf_live = !self.host.shelf_games().is_empty();

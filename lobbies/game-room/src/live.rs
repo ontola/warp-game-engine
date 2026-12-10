@@ -629,7 +629,8 @@ impl Lobby {
             } else if let Some(loading) = h.loading_session(&id) {
                 banner.kicker = h.loading_kicker(&id);
                 banner.color = crate::lobby::AMBER;
-                banner.detail = loading.label;
+                // Whether it starts by itself (host.rs tv_station).
+                banner.detail = if h.start_pending() { format!("{} · starts once loaded", loading.label) } else { format!("{} · Y at TV: play when ready", loading.label) };
                 banner.loading = h.loading_shown(&id);
             } else if warm.is_object() && get(warm, "game", "") == id && warm["phase"] == "ready" {
                 banner.kicker = "UP NEXT · READY".into();
