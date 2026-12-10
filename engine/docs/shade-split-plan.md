@@ -70,3 +70,20 @@ M5 Pro A/B at 0ce3c3c4 (same setup): `=2` shade 5.89 + surface 1.09 +
 terms 2.46 ms, GPU median/p95 18.10/24.75 against 20.18/32.41 for one
 kernel; spill 1728 + 1296 + 208 B. Screenshot RMSE 0.039 %. `2` is now the
 native default; the browser stays on one kernel until measured there.
+
+## Status 9 December 2026
+
+The kernels no longer share one body behind `SHADE_SPLIT`: `shade.wgsl`
+has three stage functions, `full_pixel` (visibility, triangle, point),
+`full_material` (everything up to what the surface kernel stores) and
+`full_light` (everything after, including the terms kernel's early
+return). `shade` runs all three, `shade_full_surface` the first two and
+stores, the light and terms kernels load the stored surface
+(`load_full_surface`) and run `full_light`. The stores and loads are the
+ones before (`split_target`, bindings 37/38 and 39/40); the light and
+terms kernels no longer run a trimmed material. Purpose: the light and
+terms kernels cannot reach `game_surface`, so they are made from the
+game-free module (`shared-shade-plan.md` step 3). Headless lavapipe
+frames unchanged on every path (split 0, 1, 2 and compact). The function
+boundaries can change register allocation: the M5 Pro A/B above (shade,
+surface and terms ms, spill bytes) has to be repeated on this commit.

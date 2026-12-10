@@ -84,10 +84,12 @@ the native pipeline cache) reuses what the room or another game compiled
 classify, the sky transmittance bake, fog injection, the RSM gather and
 filters, terrain coarse, the compact split's ambient kernel, far grass,
 voxel trees and the grass selection. A game that defines its own
-`game_glow` or a `lighting.wgsl` keeps its own compact light and lamp
-kernels (and, with `lighting.wgsl`, its own voxel shade); the kernels
-that run `game_surface` (`shade`, the surface halves, and for now the
-full split's light and terms halves) always use the game's module.
+`game_glow` or a `lighting.wgsl` keeps its own light kernels: the compact
+light and lamps, and the full split's light and terms (and, with
+`lighting.wgsl`, its own voxel shade, near grass and full surface kernel).
+The kernels that run `game_surface` (`shade`, `shade_simple`,
+`shade_compact` and the surface kernels) use the game's module when the
+game has its own surface.
 
 ### The warp_ library
 
