@@ -1,0 +1,4 @@
+{"levels": [
+    {"model": "bench_lod1.glb", "below_px": 400},
+    {"model": "bench_lod2.glb", "below_px": 400}
+]}
