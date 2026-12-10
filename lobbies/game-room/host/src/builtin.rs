@@ -55,7 +55,6 @@ pub(crate) async fn load_seeded(folder: &str, players: usize, seed: u64) -> Opti
         // Only in the page (a wasm32 dependency); not in the Android host.
         #[cfg(target_arch = "wasm32")]
         "sideways" => Some(sideways_web::load(players, seed).await),
-        #[cfg(target_arch = "wasm32")]
         "growing-guns" => Some(growing_guns_app::web::load(players, seed).await),
         _ => {
             render::clear_game_hooks();

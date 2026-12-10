@@ -141,7 +141,7 @@ pub fn cache_probe(size:[u32;2],profile:Graphics,gpu_ms:f64) {
 /// probe numbers and every adaptive decision, for players to send. Kept
 /// under 256 KiB with one older file.
 pub fn log(line:&str) {
-    if cfg!(target_arch="wasm32") {return;}
+    if cfg!(any(target_arch = "wasm32", target_os = "android")) {return;}
     let dir=std::env::var_os("HOME").filter(|_|cfg!(target_os="macos")).map(|h|std::path::PathBuf::from(h).join("Library/Application Support/Growing Guns"))
         .or_else(||crate::play::settings_path()?.parent().map(std::path::Path::to_path_buf));
     let Some(dir)=dir else {return};

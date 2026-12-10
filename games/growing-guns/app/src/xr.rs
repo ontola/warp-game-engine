@@ -205,7 +205,7 @@ pub fn shot(args:&crate::Args)->Result<(),String> {
     Ok(())
 }
 
-#[cfg(target_os="android")]
+#[cfg(all(target_os="android", feature="quest"))]
 #[unsafe(no_mangle)]
 fn android_main(app:android_activity::AndroidApp) {
     android_logger::init_once(android_logger::Config::default().with_tag("WarpXR").with_max_level(log::LevelFilter::Info));

@@ -500,6 +500,10 @@ pub fn short_side_dp() -> Option<f32> {
     Some(w.min(h) as f32)
 }
 
+/// The level a game starts on when nobody chose one: Medium on a phone or
+/// tablet (the browser's [`crate::web`] has the same function).
+pub fn device_level() -> crate::graphics::Level { crate::graphics::chosen().unwrap_or(crate::graphics::Level::Medium) }
+
 pub fn mobile() -> bool { crate::graphics::chosen().is_none_or(|l| l < crate::graphics::Level::High) }
 
 /// The graphics level this device gets when nobody chose one (as
