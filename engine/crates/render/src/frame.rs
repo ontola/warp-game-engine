@@ -5666,7 +5666,10 @@ impl Renderer {
         // dark crown-sphere blobs read as a seam against sharp tree shadows:
         // at 90 m that seam ran through the view from 140 m up (terrain_fly
         // playtest); 180 m costs no measurable time at 1440p.
-        let set_reach=*self.shadow_reach.lock().unwrap();
+        // Phones and tablets: 64 m of shared sun map unless the game sets
+        // its own reach (the near map covers the closest 24 m sharply). At
+        // 180 m Warp Theft Auto's sun map was 1.5-2.5 M triangles by day.
+        let set_reach={let r=*self.shadow_reach.lock().unwrap(); if r>0.0 {r} else if cfg!(target_os="android") {64.0} else {0.0}};
         let reach = crate::switches::SHADOW_REACH.parse::<f32>().unwrap_or(if set_reach>0.0 {set_reach} else {180.0});
         let required_extent = if self.sun_cache_guard_m>0.0 {
             (reach+spread+self.sun_cache_guard_m)/crate::static_sun::FULL_COVERAGE_NDC

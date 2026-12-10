@@ -8,6 +8,7 @@
 //! Because vsync masks headroom, the controller steps down when frame time
 //! exceeds the budget (with hysteresis and median filtering across a window),
 //! and cautiously probes steps back up after extended calm periods.
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 use web_time::Instant;
 use render::debug_settings::DebugRenderOptions;
@@ -54,6 +55,91 @@ const MAX_TRY_UP: Duration = Duration::from_secs(40);
 pub const CONTENT_TARGET_FPS: f64 = 45.0;
 pub const TOO_HEAVY_AFTER: Duration = Duration::from_secs(5);
 
+/// The quality slider: where the player or a tester puts the ladder.
+///
+/// Every rung only moves knobs that cost no shader or asset rebuild
+/// (render resolution through the upscaler, grass reach and count, contact
+/// occlusion, bloom), so moving it mid-game cannot hitch. What does need a
+/// rebuild (the graphics level, [`crate::graphics`]) is chosen once at start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Slider {
+    /// The best rung allowed, an index into [`LADDER`] (0 is the top).
+    pub best: usize,
+    /// Adapt below `best` on frame time; false pins the ladder at `best`.
+    pub dynamic: bool,
+}
+
+impl Default for Slider {
+    fn default() -> Self { Slider { best: 0, dynamic: true } }
+}
+
+impl Slider {
+    /// Levels the slider offers, the top one first counted as the highest.
+    pub const LEVELS: usize = LADDER.len();
+
+    /// `auto` (the default), a render percentage such as `85` (pinned at
+    /// the nearest rung) or `auto:85` (adapting, never above that rung).
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim().to_ascii_lowercase();
+        let (dynamic, pct) = match text.strip_prefix("auto") {
+            Some("") => return Some(Self::default()),
+            Some(rest) => (true, rest.trim_start_matches([':', '-', '='])),
+            None => (false, text.as_str()),
+        };
+        let pct: f32 = pct.trim_end_matches('%').parse().ok().filter(|p: &f32| p.is_finite())?;
+        Some(Slider { best: Self::rung_for_percent(pct), dynamic })
+    }
+
+    /// The rung whose render scale is nearest `pct` percent.
+    pub fn rung_for_percent(pct: f32) -> usize {
+        let scale = pct / 100.0;
+        (0..LADDER.len()).min_by(|&a, &b| (LADDER[a].scale - scale).abs().total_cmp(&(LADDER[b].scale - scale).abs())).unwrap_or(0)
+    }
+
+    /// The slider as a level from 1 (lowest) to [`Self::LEVELS`] (highest).
+    pub fn level(self) -> usize { LADDER.len() - self.best.min(LADDER.len() - 1) }
+    pub fn from_level(level: usize, dynamic: bool) -> Self {
+        Slider { best: LADDER.len() - level.clamp(1, LADDER.len()), dynamic }
+    }
+
+    /// The choice this run starts with: `WARP_QUALITY_SLIDER` natively,
+    /// `?quality_slider=` in the browser and the Android host.
+    pub fn initial() -> Self {
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        if let Some(s) = crate::web::query_param("quality_slider").and_then(|v| Slider::parse(&v)) { return s; }
+        std::env::var("WARP_QUALITY_SLIDER").ok().and_then(|v| Slider::parse(&v)).unwrap_or_default()
+    }
+
+    fn pack(self) -> u8 { self.best.min(LADDER.len() - 1) as u8 | if self.dynamic { 0x10 } else { 0 } }
+    fn unpack(v: u8) -> Self { Slider { best: usize::from(v & 0x0f).min(LADDER.len() - 1), dynamic: v & 0x10 != 0 } }
+}
+
+/// What [`Slider::parse`] reads back: `auto`, `auto:85` or `85`.
+impl std::fmt::Display for Slider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let pct = (LADDER[self.best.min(LADDER.len() - 1)].scale * 100.0).round();
+        match (self.dynamic, self.best) {
+            (true, 0) => write!(f, "auto"),
+            (true, _) => write!(f, "auto:{pct}"),
+            (false, _) => write!(f, "{pct}"),
+        }
+    }
+}
+
+const UNSET: u8 = u8::MAX;
+static SLIDER: AtomicU8 = AtomicU8::new(UNSET);
+
+/// The slider in use (process-wide; every host reads it each frame).
+pub fn slider() -> Slider {
+    let v = SLIDER.load(Ordering::Relaxed);
+    if v != UNSET { return Slider::unpack(v); }
+    let s = Slider::initial();
+    match SLIDER.compare_exchange(UNSET, s.pack(), Ordering::Relaxed, Ordering::Relaxed) { Ok(_) => s, Err(other) => Slider::unpack(other) }
+}
+
+/// Move the slider; the next frame follows.
+pub fn set_slider(s: Slider) { SLIDER.store(s.pack(), Ordering::Relaxed); }
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rung {
     pub scale: f32,
@@ -78,6 +164,7 @@ pub struct AdaptiveQuality {
     pub(crate) resolution_only: bool,
     /// Since when frames have been slow on the lowest rung.
     starved_since: Option<Instant>,
+    slider: Slider,
 }
 
 impl AdaptiveQuality {
@@ -100,14 +187,32 @@ impl AdaptiveQuality {
             enabled: true,
             resolution_only: false,
             starved_since: None,
+            slider: Slider::default(),
         })
     }
 
     pub fn enabled(&self) -> bool { self.enabled }
+
+    /// Follow the quality slider (see [`slider`]). Returns true when the
+    /// rung in use changed.
+    pub fn set_slider(&mut self, slider: Slider) -> bool {
+        let slider = Slider { best: slider.best.min(LADDER.len() - 1), ..slider };
+        if slider == self.slider { return false; }
+        let before = self.rung();
+        self.slider = slider;
+        if self.level < slider.best { self.level = slider.best; }
+        self.samples.clear();
+        self.calm_since = None;
+        self.starved_since = None;
+        self.try_up = FIRST_TRY_UP;
+        self.rung() != before
+    }
+
+    pub fn slider(&self) -> Slider { self.slider }
     pub fn set_enabled(&mut self, enabled: bool) {
         if self.enabled != enabled {
             self.enabled = enabled;
-            if !enabled { self.level = 0; self.starved_since = None; }
+            if !enabled { self.level = self.slider.best; self.starved_since = None; }
         }
     }
 
@@ -129,11 +234,15 @@ impl AdaptiveQuality {
     pub fn target_fps(&self) -> f32 { (1000.0 / self.target_ms) as f32 }
 
     pub fn rung(&self) -> Rung {
-        let rung = if self.enabled { LADDER[self.level] } else { LADDER[0] };
+        let rung = LADDER[self.level()];
         if self.resolution_only { Rung { scale: rung.scale, ..LADDER[0] } } else { rung }
     }
 
-    pub fn level(&self) -> usize { self.level }
+    /// The rung in use: the controller's, never above the slider's best,
+    /// and the slider's own when adapting is off.
+    pub fn level(&self) -> usize {
+        if self.enabled && self.slider.dynamic { self.level.max(self.slider.best) } else { self.slider.best }
+    }
 
     /// The lowest rung has run below [`CONTENT_TARGET_FPS`] for [`TOO_HEAVY_AFTER`]: true
     /// once, then the wait starts over (the game lowers its content, and the
@@ -162,7 +271,7 @@ impl AdaptiveQuality {
     /// Game Room on a Tab S9+ fell to a blurry ~60% while Warp Theft Auto
     /// loaded behind it (Joep, 26 November).
     pub fn frame_gpu(&mut self, dt_ms: f64, gpu_ms: Option<f64>, now: Instant) -> bool {
-        if !self.enabled || !dt_ms.is_finite() || dt_ms <= 0.0 { return false; }
+        if !self.enabled || !self.slider.dynamic || !dt_ms.is_finite() || dt_ms <= 0.0 { return false; }
         let dt_ms = match gpu_ms.filter(|g| g.is_finite() && *g > 0.0) {
             Some(g) if dt_ms > self.target_ms * SLOW && g < self.target_ms * 0.9 => self.target_ms,
             _ => dt_ms,
@@ -192,7 +301,7 @@ impl AdaptiveQuality {
         }
         if median <= self.target_ms * CALM {
             let since = *self.calm_since.get_or_insert(now);
-            if self.level > 0 && now.duration_since(since) >= self.try_up {
+            if self.level > self.slider.best && now.duration_since(since) >= self.try_up {
                 self.probing = Some(now);
                 return self.step(-1, now);
             }
@@ -203,7 +312,7 @@ impl AdaptiveQuality {
     }
 
     fn step(&mut self, by: isize, now: Instant) -> bool {
-        let next = (self.level as isize + by).clamp(0, LADDER.len() as isize - 1) as usize;
+        let next = (self.level as isize + by).clamp(self.slider.best as isize, LADDER.len() as isize - 1) as usize;
         if next == self.level { return false; }
         self.level = next;
         self.starved_since = None;
@@ -245,8 +354,10 @@ impl AdaptiveQuality {
         let r = self.rung();
         serde_json::json!({
             "target_fps": 1000.0 / self.target_ms,
-            "level": self.level,
+            "level": self.level(),
             "levels": LADDER.len(),
+            "slider_level": self.slider.level(),
+            "slider_dynamic": self.slider.dynamic,
             "render_scale": r.scale,
             "lod_scale": r.lod_scale,
             "grass_distance": r.grass_distance,
@@ -259,8 +370,10 @@ impl AdaptiveQuality {
 
     pub fn label(&self) -> String {
         let r = self.rung();
+        let slider = if self.slider.dynamic && self.enabled { format!("auto up to {}/{}", self.slider.level(), Slider::LEVELS) }
+            else { format!("fixed {}/{}", self.slider.level(), Slider::LEVELS) };
         format!(
-            "{:.0} fps target: render {:.0}%, LOD x{:.2}, grass {:.0}%, shadows {}",
+            "{slider}, {:.0} fps target: render {:.0}%, LOD x{:.2}, grass {:.0}%, shadows {}",
             1000.0 / self.target_ms,
             r.scale * 100.0,
             r.lod_scale,
@@ -293,6 +406,7 @@ mod tests {
             enabled: true,
             resolution_only: false,
             starved_since: None,
+            slider: Slider::default(),
         }
     }
 
@@ -403,6 +517,50 @@ mod tests {
     fn a_fast_display_is_chased_up_to_120_fps() {
         let q = AdaptiveQuality::new(None, Some(144.0), Instant::now()).unwrap();
         if std::env::var("WARP_TARGET_FPS").is_err() { assert_eq!(q.target_fps(), 120.0); }
+    }
+
+    #[test]
+    fn the_slider_parses_auto_percentages_and_caps() {
+        assert_eq!(Slider::parse("auto"), Some(Slider::default()));
+        assert_eq!(Slider::parse("85"), Some(Slider { best: 3, dynamic: false }));
+        assert_eq!(Slider::parse("auto:90%"), Some(Slider { best: 2, dynamic: true }));
+        assert_eq!(Slider::parse("50"), Some(Slider { best: LADDER.len() - 1, dynamic: false }), "below the ladder: its bottom");
+        assert_eq!(Slider::parse("fast"), None);
+        for level in 1..=Slider::LEVELS { assert_eq!(Slider::from_level(level, true).level(), level); }
+        for s in [Slider::default(), Slider { best: 7, dynamic: false }, Slider { best: 3, dynamic: true }] {
+            assert_eq!(Slider::unpack(s.pack()), s);
+            assert_eq!(Slider::parse(&s.to_string()), Some(s));
+        }
+    }
+
+    #[test]
+    fn a_fixed_slider_pins_the_rung_and_ignores_frame_times() {
+        let mut now = Instant::now();
+        let mut q = quality(now);
+        assert!(q.set_slider(Slider { best: 4, dynamic: false }));
+        assert_eq!(q.rung(), LADDER[4]);
+        run(&mut q, &mut now, 40.0, 200);
+        assert_eq!(q.level(), 4, "slow frames do not move a fixed slider");
+        run(&mut q, &mut now, 30.0, 30 * 12);
+        assert!(!q.content_too_heavy(now), "the player chose this rung");
+        q.set_enabled(false);
+        assert_eq!(q.rung(), LADDER[4], "a game pausing adaptation keeps the slider's rung");
+    }
+
+    #[test]
+    fn a_dynamic_slider_never_climbs_above_its_best_rung() {
+        let mut now = Instant::now();
+        let mut q = quality(now);
+        q.set_slider(Slider { best: 2, dynamic: true });
+        assert_eq!(q.level(), 2);
+        run(&mut q, &mut now, 25.0, 100);
+        assert!(q.level() > 2);
+        run(&mut q, &mut now, 15.0, 60 * 60);
+        assert_eq!(q.level(), 2, "calm frames climb back, to the cap and no further");
+        // Raising the cap lets it climb on.
+        q.set_slider(Slider::default());
+        run(&mut q, &mut now, 15.0, 60 * 60);
+        assert_eq!(q.level(), 0);
     }
 
     #[test]
