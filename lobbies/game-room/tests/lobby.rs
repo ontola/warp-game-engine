@@ -566,3 +566,27 @@ fn under_the_qr_code_x_enters_a_room_code_and_y_never_does() {
     tick(&mut lobby);
     assert!(lobby.visit.open, "X opens the code field");
 }
+
+#[test]
+fn a_game_that_would_not_start_is_said_in_the_room() {
+    let mut lobby = Lobby::new(options(), 0, 0).unwrap();
+    let mut party = lobby.host.party.clone();
+    party["library"] = json!([{"id": "growing-guns", "title": "Growing Guns"}]);
+    lobby.set_party(party.clone());
+    assert!(lobby.load_error.is_none());
+    // The desktop daemon's report.
+    party["game_issues"] = json!([{"game": "growing-guns", "kind": "failed_to_start"}]);
+    lobby.set_party(party.clone());
+    assert_eq!(lobby.load_error.as_ref().map(|e| e.0.as_str()), Some("Growing Guns"));
+    // The same report again says nothing new.
+    lobby.load_error = None;
+    lobby.set_party(party.clone());
+    assert!(lobby.load_error.is_none());
+    // A browser or Android host's report, with its reason.
+    party["load_error"] = json!({"title": "Sideways", "error": "sideways: no WebGPU"});
+    lobby.set_party(party.clone());
+    assert_eq!(lobby.load_error.as_ref().map(|e| e.1.as_str()), Some("sideways: no WebGPU"));
+    party["load_error"] = serde_json::Value::Null;
+    lobby.set_party(party);
+    assert!(lobby.load_error.is_none(), "it goes when the host clears it");
+}

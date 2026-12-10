@@ -141,6 +141,10 @@ pub struct Lobby {
     /// Dump instances and materials RoomBuild::pose changes.
     animated: (Vec<usize>, Vec<usize>),
     pub(crate) time: f32,
+    /// A game that could not start: its title, why, and since when (room
+    /// time). The HUD's red panel shows it a while, on every host
+    /// ([`Lobby::set_party`]: the daemon's `game_issues`, a page's `load_error`).
+    pub load_error: Option<(String, String, f32)>,
     since_paint: f32,
     pub(crate) screens_dirty: bool,
     /// Keyboard and pad players of a demo (`play`).
@@ -317,7 +321,7 @@ impl Lobby {
         let mut lobby = Self {
             build, stage, actors_view: actors_view.expect("actor meshes"), world: World::new(7), host: Host::new(&lobby_id), client, profiles: vec![], actors: HashMap::new(),
             next_order: 0, sheets_dirty: true, screen: None, show: Show::default(), prompts: HashMap::new(), prompt_active: HashMap::new(), nudges: Default::default(), started_once: false, prompt_glow: HashMap::new(),
-            mood: Mood::default(), animated, time: 0.0, since_paint: 0.0, screens_dirty: true, local: vec![], bots: HashMap::new(), rng: Pcg::new(42), uploaded: false,
+            mood: Mood::default(), animated, time: 0.0, load_error: None, since_paint: 0.0, screens_dirty: true, local: vec![], bots: HashMap::new(), rng: Pcg::new(42), uploaded: false,
             props: props.expect("props"), board: board.expect("board"), events: vec![], controllers: HashMap::new(), held: HashMap::new(), input_blocked: HashSet::new(), menus: HashMap::new(),
             bench: vec![], phones: vec![], lost_since: HashMap::new(), toasts: vec![], unjoined: HashMap::new(), table: Default::default(), jukebox_gone: false, visit_shown: false, holds: HashMap::new(), station_cooldown: HashMap::new(),
             pickup_cooldown: 0.0, item_presses: HashMap::new(), pressed_flash: HashMap::new(), claims: HashMap::new(), pop_box: None, featured_visible: false,

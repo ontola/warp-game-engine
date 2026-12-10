@@ -88,6 +88,9 @@ pub fn mouse_menu_rows(lobby: &Lobby, size: [u32; 2]) -> Option<([f32; 4], Vec<[
     menu_layout(lobby, crate::mouse::MOUSE, at, fs, size)
 }
 
+/// How long the room says a game could not start.
+const LOAD_ERROR_SECONDS: f32 = 15.0;
+
 pub fn draw(lobby: &Lobby, size: [u32; 2], _alpha: f32) -> HudDrawList {
     let mut list = HudDrawList::new(size);
     let (w, h) = (size[0] as f32, size[1] as f32);
@@ -107,10 +110,8 @@ pub fn draw(lobby: &Lobby, size: [u32; 2], _alpha: f32) -> HudDrawList {
 
     // A game that could not start (the host's `load_error`): which, and
     // why, on every host instead of a silent skip (Joep, 10 December 2026).
-    let failed = &lobby.host.party["load_error"];
-    if failed.is_object() {
-        let title = failed["title"].as_str().unwrap_or("the game").to_uppercase();
-        let why = failed["error"].as_str().unwrap_or_default();
+    if let Some((title, why, _)) = lobby.load_error.as_ref().filter(|e| lobby.time - e.2 < LOAD_ERROR_SECONDS) {
+        let title = title.to_uppercase();
         let bw = (w * 0.9).min(1080.0 * scale);
         let top = if !error.is_empty() && error != "<null>" { 148.0 } else { 24.0 };
         let r = [(w - bw) / 2.0, top * scale, bw, 112.0 * scale];

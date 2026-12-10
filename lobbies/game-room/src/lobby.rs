@@ -136,7 +136,28 @@ impl Lobby {
 
     pub fn set_party(&mut self, snapshot: Value) {
         let was_ready = self.host.update_ready();
+        let issues = |p: &Value| -> Vec<(String, String)> { p["game_issues"].as_array().into_iter().flatten()
+            .map(|i| (get(i, "game", ""), get(i, "kind", ""))).collect() };
+        let (old_issues, old_failed) = (issues(&self.host.party), self.host.party["load_error"].clone());
         self.host.party = snapshot;
+        // A game that would not start, said in the room on every host
+        // (Joep, 10 December 2026: it was skipped without a word).
+        for (game, kind) in issues(&self.host.party) {
+            if old_issues.contains(&(game.clone(), kind.clone())) { continue; }
+            let why = match kind.as_str() {
+                "failed_to_start" => "The game would not start on this computer.",
+                "startup_timeout" => "The game did not answer in time.",
+                "exited_unexpectedly" => "The game closed unexpectedly.",
+                _ => continue,
+            };
+            let title = self.host.game_meta(&game).map(|m| get(m, "title", &game)).unwrap_or(game);
+            self.load_error = Some((title, why.into(), self.time));
+        }
+        let failed = &self.host.party["load_error"];
+        if failed.is_object() && *failed != old_failed {
+            self.load_error = Some((get(failed, "title", "the game"), get(failed, "error", ""), self.time));
+        }
+        if failed.is_null() && old_failed.is_object() { self.load_error = None; }
         if let Some((game, _)) = &self.host.quitting {
             let active = &self.host.party["active_session"];
             if !(active.is_object() && get(active, "game", "") == *game) { self.host.quitting = None; }
