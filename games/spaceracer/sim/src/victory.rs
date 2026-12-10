@@ -7,6 +7,12 @@ use crate::{
 use glam::{Mat3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+/// Lateral distance (m) at which two ships no longer touch, with margin.
+const LANE: f64 = 9.;
+/// Ship length (m) along the track, with margin.
+const SHIP: f64 = 14.;
+/// How far ahead (m) a finished ship starts to yield.
+const LOOK: f64 = 45.;
 #[derive(Clone, Debug)]
 pub struct Victory {
     pub age: f64,
@@ -117,7 +123,32 @@ impl Race {
             self.script_error = Some("invalid victory choreography".into());
             return;
         }
+        // Finished ships fly a scripted lap, so nothing else keeps them apart:
+        // yield to any ship just ahead in the same lane (match its speed and
+        // move over), and never sit inside one (Joep, 10 December 2026: they
+        // clipped through each other after the finish).
+        let length = self.world.track.length;
+        let others: Vec<(f64, f64, f64)> = (0..self.pilots.len())
+            .filter(|&j| j != i && !self.pilots[j].crashed && !self.pilots[j].airborne)
+            .map(|j| {
+                let o = &self.pilots[j];
+                let ahead = (o.distance - self.pilots[i].distance + length * 0.5).rem_euclid(length) - length * 0.5;
+                (ahead, o.x - self.pilots[i].x, o.speed)
+            })
+            .collect();
         let p = &mut self.pilots[i];
+        let mut shot = shot;
+        let mut dodge: Option<f64> = None;
+        for &(ahead, dx, speed) in &others {
+            if dx.abs() < LANE && ahead > -SHIP && ahead < LOOK {
+                if ahead > 0. {
+                    shot.speed = shot.speed.min((speed - 4.).max(1.));
+                }
+                // Pass on the side with more room from the other ship.
+                let side = if dx.abs() > 0.5 { -dx.signum() } else if i % 2 == 0 { -1. } else { 1. };
+                dodge = Some(p.x + dx + side * LANE);
+            }
+        }
         let old_speed = p.speed;
         p.boost=remaining;
         if shot.boost && remaining<=0. {
@@ -128,7 +159,9 @@ impl Race {
         p.acceleration = (p.speed - old_speed) / DT;
         p.distance += p.speed * DT;
         let n = self.world.track.sample(p.distance);
-        let goal = if n.split_gap > 0.01 {
+        let goal = if let Some(x) = dodge.filter(|_| n.split_gap <= 0.01) {
+            x
+        } else if n.split_gap > 0.01 {
             (if n.preferred_route < 0. { -1. } else { 1. }) * (n.split_gap + 8.)
         } else if n.dead_side.abs()>0.01 {
             -n.dead_side.signum()*n.geometry.width*0.45
@@ -140,6 +173,14 @@ impl Race {
         p.x = p.x.clamp(-n.geometry.width * 0.8, n.geometry.width * 0.8);
         if n.split_gap > 0.01 && p.x.abs() < n.split_gap + 5. {
             p.x = goal;
+        }
+        // Last resort: never overlap a ship alongside, whatever the line.
+        for &(ahead, dx, _) in &others {
+            let gap = p.x - (old_x + dx);
+            if ahead.abs() < SHIP && gap.abs() < LANE * 0.8 {
+                let side = if gap.abs() > 0.01 { gap.signum() } else if i % 2 == 0 { -1. } else { 1. };
+                p.x = (old_x + dx + side * LANE * 0.8).clamp(-n.geometry.width * 0.8, n.geometry.width * 0.8);
+            }
         }
         p.heading=toward(p.heading,shot.heading,1.4*DT);
         p.trim=shot.trim;
@@ -255,5 +296,27 @@ mod tests {
         assert_eq!(r.drivers[0].item, Some(crate::race::Weapon::Missile));
         assert!(!r.pilots[0].crashed);
         assert_eq!(r.drivers[0].finish_time, Some(0.));
+    }
+    #[test]
+    fn finished_racers_never_fly_through_each_other() {
+        for seed in [35, 4305, 77] {
+            let mut r = Race::new(seed, "hard", "city", 1, 1);
+            r.countdown = 0.;
+            for i in 0..6 { r.pilots[i].speed = 300.; r.begin_victory(i); }
+            r.over = true;
+            let length = r.world.track.length;
+            let mut overlaps = 0;
+            for _ in 0..3600 {
+                r.step(&[]);
+                for i in 0..6 { for j in i + 1..6 {
+                    let (a, b) = (&r.pilots[i], &r.pilots[j]);
+                    if a.crashed || b.crashed || a.airborne || b.airborne { continue; }
+                    let ahead = (b.distance - a.distance + length * 0.5).rem_euclid(length) - length * 0.5;
+                    if ahead.abs() < 8. && (b.x - a.x).abs() < 5. { overlaps += 1; }
+                }}
+            }
+            eprintln!("seed {seed}: {overlaps} overlapping pair-ticks");
+            assert_eq!(overlaps, 0, "seed {seed}");
+        }
     }
 }
