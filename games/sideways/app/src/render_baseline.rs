@@ -79,6 +79,7 @@ mod tests {
     fn saved_baseline_is_the_applied_playtest_state_not_the_sparse_reference() {
         let preset = Preset::parse(BUILT_IN).unwrap();
         assert_eq!(preset.trees, tree_tuning::Settings { size_scale: 1.0, density: 0.85, color_multiplier: [1.0, 1.0, 1.0] });
+        assert_eq!(preset.trees.density, crate::plant_population::card_trees::DEFAULT_DENSITY, "the browser build thins with the same count");
         assert_eq!(preset.grass.meadow_size_scale, 2.0);
         assert_eq!(preset.grass.meadow_density, 0.55);
         assert_eq!(preset.grass.meadow_color_multiplier, [1.3, 0.9, 1.3]);

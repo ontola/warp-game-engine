@@ -1,6 +1,6 @@
 //! Sideways' forest: the Warp Vegetation card tier, one shared cluster
 //! hierarchy per species for both native road placements and the background.
-use super::TREE_IDS;
+use sideways::stage::Stage;
 use glam::Vec3;
 use render::{
     Scene,
@@ -8,6 +8,70 @@ use render::{
     scene::{ALPHA_TEST, BARK_LAYER, THIN_FOLIAGE, TWO_SIDED},
 };
 use serde_json::{Value, json};
+
+/// The four card species, in mesh order.
+pub const TREE_IDS: [&str; 4] = ["spruce", "pine", "birch", "broadleaf"];
+
+pub(crate) fn mix(mut v:u64)->u64 {
+    v=(v^(v>>30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    v=(v^(v>>27)).wrapping_mul(0x94d049bb133111eb);
+    v^(v>>31)
+}
+pub fn root_rank(root:[f32;3])->f64 {
+    let key=(root[0].to_bits() as u64)^((root[2].to_bits() as u64)<<32)^0x7e55_1a8d_0ea4_6c39;
+    (mix(key)>>11) as f64 / 9_007_199_254_740_992.0
+}
+/// Smooth value noise in 0..1 over world XZ, cell `GROVE_M` metres.
+const GROVE_M:f64=55.0;
+pub fn grove_noise(root:[f32;3])->f64 {
+    let (x,z)=(f64::from(root[0])/GROVE_M,f64::from(root[2])/GROVE_M);
+    let (ix,iz)=(x.floor(),z.floor());let (fx,fz)=(x-ix,z-iz);
+    let corner=|dx:f64,dz:f64|{let k=((ix+dx) as i64 as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)^((iz+dz) as i64 as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f)^0x51ed_2701;
+        (mix(k)>>11) as f64/9_007_199_254_740_992.0};
+    let s=|t:f64|t*t*(3.0-2.0*t);let (u,v)=(s(fx),s(fz));
+    let a=corner(0.0,0.0)+(corner(1.0,0.0)-corner(0.0,0.0))*u;
+    let b=corner(0.0,1.0)+(corner(1.0,1.0)-corner(0.0,1.0))*u;
+    a+(b-a)*v
+}
+/// Local keep share: clearings where the noise is low, full groves where
+/// it is high; averages close to `density` over a stage.
+pub fn keep_share(density:f64,root:[f32;3])->f64 {
+    let n=grove_noise(root);
+    (density*(0.15+1.7*n)).clamp(0.0,1.0)
+}
+
+/// The tree count Sideways ships with (data/render-baseline.toml [trees]
+/// density, Joep's F10 value); the browser build uses it directly.
+pub const DEFAULT_DENSITY: f32 = 0.85;
+
+/// Whether a tree at `root` stays at this tree count (native F10 and the
+/// browser build share it): clearings and groves, not even thinning.
+pub fn kept(density: f32, root: [f32; 3]) -> bool {
+    density >= 1.0 || root_rank(root) < keep_share(f64::from(density), root)
+}
+
+pub(crate) fn root_key(seed: u64, x: f32, z: f32) -> u64 {
+    mix(seed ^ u64::from(x.to_bits()).rotate_left(17) ^ u64::from(z.to_bits()).rotate_left(41))
+}
+
+/// A dominant species per 40 m grove, with a stable minority of companions.
+/// This consumes no simulation RNG and has no camera/season/growth input.
+pub fn tree_index(seed: u64, x: f32, z: f32) -> usize {
+    let gx = (x / 40.0).floor() as i32;
+    let gz = (z / 40.0).floor() as i32;
+    let grove = mix(seed ^ u64::from(gx as u32) ^ (u64::from(gz as u32) << 32));
+    let local = root_key(seed ^ 0xa034_b2ad_71a6_f951, x, z);
+    let identity = if local % 5 == 0 { local >> 8 } else { grove };
+    identity as usize % TREE_IDS.len()
+}
+
+pub fn stage_index(stage: &Stage, x: f32, z: f32) -> usize {
+    tree_index(
+        stage.noise_seed as u64 ^ stage.vegetation.seed.rotate_left(23),
+        x,
+        z,
+    )
+}
 
 /// Baked card trees (the Warp Vegetation card tier, as Space Racer and Warp
 /// Theft Auto use): each species' own needles and leaves on crossed

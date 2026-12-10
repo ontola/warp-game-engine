@@ -19,6 +19,10 @@ mod exhaust_fx;
 mod hud;
 #[path = "../../app/src/driving_controls.rs"]
 mod driving_controls;
+#[path = "../../app/src/card_trees.rs"]
+mod card_trees;
+#[path = "../../app/src/plant_species.rs"]
+mod plant_species;
 mod controls;
 mod scene;
 mod sound;
@@ -120,6 +124,20 @@ fn driver(input: Controls, keyboard: Option<bool>) -> Control {
     .sanitized()
 }
 
+/// The trees the scene leaves out (card_trees::kept, as native's tree count)
+/// lose their trunk colliders too: no crashing into a tree that isn't drawn.
+fn thin_trees(race: &mut Race) {
+    let Some(scenery) = race.scenery.as_ref() else { return };
+    let sources: Vec<_> = scenery.trees.iter().map(|t| sideways::physics::TreeColliderSource {
+        root: [t.pos.0, t.pos.1, t.pos.2], scale: [t.scale, t.scale_y] }).collect();
+    let enabled: Vec<_> = sources.iter().map(|s| card_trees::kept(card_trees::DEFAULT_DENSITY, s.root)).collect();
+    let result = sideways::physics::TreeColliderBaseline::capture(&race.phys, &sources)
+        .and_then(|baseline| baseline.apply(&mut race.phys, 1.0, &enabled));
+    if let Err(error) = result {
+        eprintln!("Sideways: tree colliders kept as built: {error}");
+    }
+}
+
 struct Driving {
     race: Race,
     timings: Timings,
@@ -144,7 +162,8 @@ impl Driving {
             weather: Some("clear".to_owned()),
             ..Default::default()
         };
-        let race = Race::with_scenery(seed, settings, Cars::parse(DEFAULT_CARS)?);
+        let mut race = Race::with_scenery(seed, settings, Cars::parse(DEFAULT_CARS)?);
+        thin_trees(&mut race);
         let current: Vec<_> = (0..race.players.len()).map(|i| pose(&race, i)).collect();
         let mut wheels = wheel_effects::WheelEffects::new(seed);
         let mut exhaust = exhaust_fx::ExhaustFx::new(seed);
@@ -188,6 +207,7 @@ impl Driving {
             update_pose(pose, &self.race, i);
         }
         if round != self.race.round {
+            thin_trees(&mut self.race);
             self.reset_view();
         }
     }
@@ -202,6 +222,7 @@ impl Driving {
 
     fn next_stage(&mut self) {
         self.race.new_stage(&mut self.timings);
+        thin_trees(&mut self.race);
         self.wheels.step(&self.race);
         self.exhaust.step(&self.race);
         self.current = (0..self.race.players.len())

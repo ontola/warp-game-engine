@@ -5604,6 +5604,7 @@ name = "sideways-web"
 version = "0.1.0"
 dependencies = [
  "app",
+ "assets",
  "audio",
  "gdcompat",
  "glam 0.31.1",

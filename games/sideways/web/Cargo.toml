@@ -9,6 +9,7 @@ description = "Sideways rally game inside the Warp Game Room"
 app = { path = "../../../engine/crates/app" }
 audio = { path = "../../../engine/crates/audio" }
 render = { path = "../../../engine/crates/render" }
+assets = { path = "../../../engine/crates/assets" }
 vfs = { path = "../../../engine/crates/vfs" }
 script = { path = "../../../engine/crates/script" }
 gdcompat.workspace = true
