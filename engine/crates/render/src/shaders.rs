@@ -221,6 +221,11 @@ impl GameFree {
         let tables = tables(&free);
         Self { text: (game != free).then_some(free), customised, tables }
     }
+    /// For a renderer that makes no shade pipeline (the low tier): no
+    /// game-free text, nothing parsed.
+    pub(crate) fn unused() -> Self {
+        Self { text: None, customised: Hooks::default(), tables: Default::default() }
+    }
     /// Whether `entry` may be made from the game-free module: it reaches no
     /// hook the game changed, and the texts differ.
     pub(crate) fn wants(&self, entry: &str) -> bool {
