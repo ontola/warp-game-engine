@@ -822,13 +822,25 @@ impl Jets {
                 }
                 continue;
             }
-            let power = smooth(0.18, 0.6, p.time as f32);
+            // The launch (Joep, 10 December 2026): the engine sputters alight
+            // in the rack, idles while the missile climbs off the car, then
+            // flares to full burn with a flash as it leaves.
+            let t = p.time as f32;
+            let burn = p.burn_at as f32;
+            let power = if burn > 0. {
+                let idle = smooth(0., 0.15, t) * (0.3 + 0.08 * (t * 83.).sin() + 0.05 * (t * 211.).sin());
+                let full = smooth(burn - 0.05, burn + 0.2, t);
+                let flash = if t > burn { 1.6 * (-(t - burn) * 5.).exp() } else { 0. };
+                idle.max(full) + flash
+            } else {
+                smooth(0.18, 0.6, t)
+            };
             let axis = -p.velocity.try_normalize().unwrap_or(Vec3::Z);
             let at = p.previous.lerp(p.position, alpha) + axis * 1.75;
             let light = Vec3::new(0.5, 0.75, 1.) * radiance * power * 2.;
             self.sprites.push(shaft(
                 at,
-                at + axis * (3. + power * 5.),
+                at + axis * (3. + power.min(1.6) * 5.),
                 0.65,
                 light,
                 1,

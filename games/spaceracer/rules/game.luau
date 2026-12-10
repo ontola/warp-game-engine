@@ -207,12 +207,19 @@ local function victory(c)
         hop_height=24,offset=offsets[shot+1],fov=({58,52,56,62})[shot+1],
         camera=CAMERAS[cut%#CAMERAS+1],cut=cut}
 end
+-- Launch (Joep, 10 December 2026: make it dramatic): the engine lights in
+-- the rack for `hold`, the missile climbs `rise` m off the car and drifts
+-- `drift` m back over `release`, riding along, then burns away.
+local MISSILE={hold=.45,release=.6,rise=4.5,drift=3}
 local function missile(c)
-    local speed=math.min(500,math.max(80,c.launch_speed)+math.max(0,c.age-.18)*620)
-    return {speed=speed,launch_blend=clamp((c.age-.18)/.87,0,1),
-        lock=c.target and c.age>.38 and c.range/speed<.75,
-        terminal=c.target and c.age>.38 and c.range<180 and math.abs(c.along)<100,
-        fuse=3.4,laser_seconds=.75}
+    local burn=MISSILE.hold+MISSILE.release
+    local t=math.max(0,c.age-burn)
+    local start=math.max(80,c.launch_speed)
+    local speed=math.min(math.max(500,start+40),start+t*700)
+    return {speed=speed,launch_blend=clamp(t/.7,0,1),
+        lock=c.target and t>.2 and c.range/speed<.75,
+        terminal=c.target and t>.2 and c.range<180 and math.abs(c.along)<100,
+        fuse=3.4+burn,laser_seconds=.75,hold=MISSILE.hold,release=MISSILE.release,rise=MISSILE.rise,drift=MISSILE.drift}
 end
 -- Non-critical weapon policy remains editable without rebuilding the native game.
 local function combat(_)

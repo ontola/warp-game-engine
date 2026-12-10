@@ -13,6 +13,17 @@ struct Guidance {
     terminal: bool,
     fuse: f64,
     laser_seconds: f32,
+    /// Seconds the missile stays in its rack while its engine lights.
+    #[serde(default)]
+    hold: f64,
+    /// Seconds it then takes to climb clear of the car before full thrust.
+    #[serde(default)]
+    release: f64,
+    /// How high above the rack it climbs, and how far back it drifts (m).
+    #[serde(default)]
+    rise: f32,
+    #[serde(default)]
+    drift: f32,
 }
 impl Race {
     /// Who a cruise missile fired by `owner` goes for now: the leading rival
@@ -46,11 +57,30 @@ impl Race {
             || !(0.0..=1.0).contains(&g.launch_blend)
             || !(0.1..=20.).contains(&g.fuse)
             || !(0.0..=2.).contains(&g.laser_seconds)
+            || !(0.0..=2.).contains(&g.hold)
+            || !(0.0..=2.).contains(&g.release)
+            || !(0.0..=20.).contains(&g.rise)
+            || !(0.0..=20.).contains(&g.drift)
         {
             return Err("invalid missile guidance policy".into());
         }
         p.locked |= g.lock || g.terminal;
         p.terminal |= g.terminal;
+        p.burn_at = g.hold + g.release;
+        // A dramatic launch (Joep, 10 December 2026): the engine lights in
+        // the rack, the missile slowly climbs off the car, riding along with
+        // it, and only then burns away to its target.
+        if p.time < p.burn_at {
+            let o = self.pose(p.owner);
+            let r = smooth(g.hold, p.burn_at, p.time) as f32;
+            p.position = o.origin + o.basis * glam::Vec3::new(0., 1.15 + g.rise * r, -1.8 - g.drift * r);
+            p.distance = self.pilots[p.owner].distance - 1.8 - (g.drift * r) as f64;
+            p.x = self.pilots[p.owner].x;
+            p.launch = o;
+            p.travel = -1.8 - g.drift * r;
+            p.velocity = if p.time <= DT { o.basis.z_axis * p.launch_speed } else { (p.position - p.previous) / DT as f32 };
+            return Ok(false);
+        }
         p.distance += g.speed as f64 * DT;
         p.travel += g.speed * DT as f32;
         if p.terminal && !p.evaded {
@@ -84,12 +114,14 @@ impl Race {
                 p.x = if p.x < 0. { -1. } else { 1. } * (n.split_gap + 6.);
             }
             let route = n.point(p.x, 10.);
+            // After the release it starts from where it climbed to.
+            let climbed = g.rise.max(if p.burn_at > 0. { 0. } else { 7. * smooth(0., 0.38, p.time) as f32 });
             let loft = p.launch.origin
                 + p.launch.basis
                     * glam::Vec3::new(
                         0.,
-                        1.15 + 7. * smooth(0., 0.38, p.time) as f32,
-                        p.travel - 1.8,
+                        1.15 + climbed,
+                        p.travel - if p.burn_at > 0. { 0. } else { 1.8 },
                     );
             let t = g.launch_blend;
             p.position = loft.lerp(route, t * t * (3. - 2. * t));

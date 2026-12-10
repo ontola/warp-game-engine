@@ -131,6 +131,10 @@ pub struct Projectile {
     pub time: f64,
     /// Set when a glide bomb was lobbed from the ground (no lock, no motor).
     pub lob: Option<crate::combat::Lob>,
+    /// Cruise missile: when it leaves the rack and its engine goes to full
+    /// thrust (Luau `missile` hold + release). Before it, it rides with its
+    /// shooter and cannot hit anyone.
+    pub burn_at: f64,
 }
 #[derive(Clone, Debug)]
 pub struct Blast {
@@ -1024,6 +1028,7 @@ impl Race {
                                     distance: self.pilots[i].distance - 1.8,
                                     time: 0.,
                                     lob,
+                                    burn_at: 0.,
                                 })},
                                 _ => {
                                     self.script_error =
@@ -1078,7 +1083,7 @@ impl Race {
                 p.trail.push_back(p.position);
             }
             let before = p.previous;
-            let hit = p.time > 0.38
+            let hit = p.time > 0.38_f64.max(p.burn_at)
                 && (0..self.pilots.len()).any(|j| {
                     // The cruise missile is after the leader of the race.
                     if j == p.owner || self.pilots[j].crashed || self.pilots[j].finished {
@@ -1176,7 +1181,8 @@ mod tests {
                 saw_lock = p.locked;
                 break;
             }
-            if p.time > 1.05 {
+            // Hold + release (1.05 s) and the blend onto the route (0.7 s).
+            if p.time > 1.8 {
                 assert!(
                     p.position
                         .distance(r.world.track.sample(p.distance).point(p.x, 10.))
@@ -1189,13 +1195,42 @@ mod tests {
             "must catch the moving leader rather than orbit/cut through corners"
         );
     }
+    /// Joep, 10 December 2026: the launch is a moment. The missile stays in
+    /// its rack while the engine lights, climbs slowly off the moving car,
+    /// riding along with it, and only then burns away ahead of it.
+    #[test]
+    fn missile_launch_holds_climbs_then_burns_away() {
+        let mut r = missile_race();
+        let mut p = r.projectiles.remove(0);
+        let mut ticks = 0;
+        let rack = |r: &Race| { let o = r.pose(0); o.origin + o.basis * Vec3::new(0., 1.15, -1.8) };
+        while p.time < 0.4 {
+            p.time += DT; p.previous = p.position; ticks += 1;
+            r.pilots[0].distance += 200. * DT;
+            r.guide_missile(&mut p).unwrap();
+            assert!(p.position.distance(rack(&r)) < 0.01, "in the rack, tick {ticks}");
+        }
+        while p.time < 1.0 {
+            p.time += DT; p.previous = p.position;
+            r.pilots[0].distance += 200. * DT;
+            r.guide_missile(&mut p).unwrap();
+        }
+        let above = (p.position - rack(&r)).dot(r.pose(0).basis.y_axis);
+        assert!(above > 3.5 && p.position.distance(rack(&r)) < 8., "climbed clear but still with the car: {above}");
+        while p.time < 2.0 {
+            p.time += DT; p.previous = p.position;
+            r.pilots[0].distance += 200. * DT;
+            r.guide_missile(&mut p).unwrap();
+        }
+        assert!(p.distance > r.pilots[0].distance + 100., "burned away ahead");
+    }
     #[test]
     fn missile_retargets_leader_until_laser_lock_then_keeps_target() {
         let mut r = missile_race();
         let mut p = r.projectiles.remove(0);
         r.drivers[2].rank = 1;
         r.drivers[1].rank = 4;
-        p.time = 1.2;
+        p.time = 1.4;
         r.guide_missile(&mut p).unwrap();
         assert_eq!(p.target, Some(2));
         r.pilots[2].distance = p.distance + 60.;
@@ -1284,7 +1319,7 @@ mod tests {
         for p in r.pilots.iter_mut().skip(1) {
             p.finished = true;
         }
-        for _ in 0..480 {
+        for _ in 0..600 {
             r.clock += DT;
             r.weapons(&[]);
         }
