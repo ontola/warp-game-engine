@@ -1626,8 +1626,11 @@ impl VoxelRenderer {
             let data:&[[u32;4]]=bytemuck::cast_slice(&bytes);
             let vp=glam::Mat4::from_cols_array_2d(&[data[0].map(f32::from_bits),data[1].map(f32::from_bits),data[2].map(f32::from_bits),data[3].map(f32::from_bits)]);
             let right=vp.row(0).truncate().normalize();let up=vp.row(1).truncate().normalize();
-            let mut bins=[[0u64;10];2];let mut largest:Vec<(f32,serde_json::Value)>=Vec::new();let mut behind=0u64;let mut unique=std::collections::HashSet::new();
+            let mut bins=[[0u64;10];2];let mut largest:Vec<(f32,serde_json::Value)>=Vec::new();let mut behind=0u64;let mut unique=std::collections::HashSet::new();let mut unique_splats=0u32;
             let first=12+4*self.count as usize;
+            // Which splat is nearest on each pixel its disc covers, among the
+            // splats alone (triangles and terrain in front are not counted).
+            let (w,h)=(target.size.0 as usize,target.size.1 as usize);let mut nearest=vec![(f32::INFINITY,u32::MAX);w*h];
             for record in &data[first..first+count as usize] {
                 let index=record[0]as usize;if index>=self.count as usize{return Err("splat profile invalid tree index".into());}
                 unique.insert(index);let start=12+index*4;
@@ -1642,6 +1645,15 @@ impl VoxelRenderer {
                 let a=vp*(centre-right*half-up*half).extend(1.);let b=vp*(centre+right*half+up*half).extend(1.);
                 let diameter=if a.w<=0. || b.w<=0. {behind+=1;f32::INFINITY}else{let delta=(a.truncate()/a.w-b.truncate()/b.w).abs();(delta.x*target.size.0 as f32*0.5).max(delta.y*target.size.1 as f32*0.5)};
                 let bin=[0.5,1.,2.,4.,8.,16.,32.,64.,128.].iter().position(|&edge|diameter<=edge).unwrap_or(9);
+                let c=vp*centre.extend(1.);
+                if c.w>0. && diameter.is_finite() {
+                    let x=(c.x/c.w*0.5+0.5)*w as f32;let y=(c.y/c.w*0.5+0.5)*h as f32;let r=(diameter*0.5).max(0.5);let id=unique_splats;
+                    for py in (y-r).floor().max(0.)as usize..((y+r).ceil().max(0.)as usize).min(h) {for px in (x-r).floor().max(0.)as usize..((x+r).ceil().max(0.)as usize).min(w) {
+                        let (dx,dy)=(px as f32+0.5-x,py as f32+0.5-y);
+                        if dx*dx+dy*dy<=r*r+0.5 && c.w<nearest[py*w+px].0 {nearest[py*w+px]=(c.w,id);}
+                    }}
+                }
+                unique_splats+=1;
                 // Offline diagnosis only: retain a bounded list, not every cell.
                 // These are submitted quads, not necessarily visible/depth-winning pixels.
                 if diameter.is_finite() && (largest.len()<16 || diameter>largest.last().unwrap().0) {
@@ -1650,7 +1662,9 @@ impl VoxelRenderer {
                 }
                 let kind=usize::from(index>=self.count.saturating_sub(self.proxies)as usize);bins[kind][bin]+=1;
             }
-            output.push(serde_json::json!({"viewport":target.size,"requested_splats":d.raster_splats,"stored_splats":count,"capacity":d.raster_capacity,"missing_records":u64::from(d.raster_splats).saturating_sub(count),"unique_stored_volumes":unique.len(),"diameter_bin_upper_px":[0.5,1.,2.,4.,8.,16.,32.,64.,128.,null],"largest_submitted_cells":largest.into_iter().map(|(_,v)|v).collect::<Vec<_>>(),"articulated_group_bins":bins[0],"whole_root_bins":bins[1],"near_plane_crossings":behind,"scope":"stored records only; screen-aligned diameter excludes sub-cell jitter; explicit offline readback"}));
+            let covered=nearest.iter().filter(|n|n.1!=u32::MAX).count();
+            let winners=nearest.iter().filter(|n|n.1!=u32::MAX).map(|n|n.1).collect::<std::collections::HashSet<_>>().len();
+            output.push(serde_json::json!({"nearest_on_a_pixel":winners,"pixels_with_a_splat":covered,"viewport":target.size,"requested_splats":d.raster_splats,"stored_splats":count,"capacity":d.raster_capacity,"missing_records":u64::from(d.raster_splats).saturating_sub(count),"unique_stored_volumes":unique.len(),"diameter_bin_upper_px":[0.5,1.,2.,4.,8.,16.,32.,64.,128.,null],"largest_submitted_cells":largest.into_iter().map(|(_,v)|v).collect::<Vec<_>>(),"articulated_group_bins":bins[0],"whole_root_bins":bins[1],"near_plane_crossings":behind,"scope":"stored records only; screen-aligned diameter excludes sub-cell jitter; explicit offline readback"}));
         }
         Ok(output)
     }

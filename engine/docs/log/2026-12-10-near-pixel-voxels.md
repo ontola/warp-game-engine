@@ -66,3 +66,22 @@ The picture: no balls in either profile; mid and far trees are fine voxels.
   (`--voxel-cache-mib 768` measured 0 misses, same frame time); at 256 MiB
   about 450 page requests a frame are refused and those limbs stay coarser.
 - `forward_lit_samples_before_branching` still fails, unrelated.
+
+## How many splats reach a pixel
+
+`terrain_fly --voxel-raster-profile` now also reports `nearest_on_a_pixel`
+(splats that are the nearest splat on at least one pixel of their disc) and
+`pixels_with_a_splat`. Computed on the CPU from the stored records: splats
+only, no triangles or terrain in front, and alpha is ignored, so a porous
+cell counts as covering. Same view, high profile, 2560x1440 (3.69M pixels):
+
+| forest | stored splats | nearest on a pixel | pixels with a splat |
+| --- | --- | --- | --- |
+| oak | 6.15M | 201k (3.3%) | 455k |
+| birch | 6.47M | 173k (2.7%) | 323k |
+| spruce | 4.05M | 186k (4.6%) | 374k |
+| biome | 2.22M | 174k (7.8%) | 330k |
+
+Nearly every stored splat is 1 to 2 px wide. 12 to 20 splats are stored per
+voxel pixel. With `KERN_SPLAT_BRICK_HZB=0` the oak forest stores the same
+6.0M splats at level scale 28 instead of 21.
