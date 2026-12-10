@@ -221,7 +221,7 @@ keyboard mapping is in `app::input`.
 | `world` | `spawn(shape, opts, parent?) -> id`, `set_parent(id, parent?)`, `set(id, opts)`, `place(id, pos, yaw?)`, `warm(shape, look)`, `get(id) -> entity or nil`, `exists(id)`, `remove(id)`, `clear()`, `find(tag) -> ids`, `count()`, `raycast(origin, dir, max?, query?) -> hit or nil`, `overlap(center, radius, query?) -> ids`, `move(id, vel, dt, query?) -> vel, grounded` |
 | `fx` | `warm_explosions()`, `explosion(pos, radius, lightRange?)`, `gib_mist(pos, intensity)`, `flame(pos, width, height, life)`, `exhaust_smoke(pos, radius)`, `burst(pos, {color, emissive, shape, count, speed, life, size, stretch, gravity, flat})`, `ring(pos, {color, emissive, radius, life, width, segments})`, `count() -> particles, rings` |
 | `players` | `list() -> players`, `get(id) -> player or nil`, `count()`, `rumble(id, strength, seconds?)` |
-| `camera` | `set(player, {pos, target, fov})`, `get(player)`, `views({[player] = view})` (who shares which part of a split screen; views from 1, so a game can split when players walk apart) |
+| `camera` | `set(player, {pos, target, fov, near})` (near: clip plane in metres, default 0.05), `get(player)`, `views({[player] = view})` (who shares which part of a split screen; views from 1, so a game can split when players walk apart) |
 | `sound` | `play(name, {at, db, pitch, <param> = value}) -> handle`, `set_param(handle, param, value)`, `stop(handle)`, `list()` |
 | `hud` | `text(text, x, y, {size, color, align, width, outline, outline_color})` (`outline`: a real stroke of that many pixels round the letters, black unless `outline_color` says otherwise: use it for text over the scene instead of drawing shifted copies), `box(x, y, w, h, color, radius?)` (rounded corners with `radius` pixels), `circle(x, y, radius, color)`, `tilt(x, y, degrees, scale?)` (everything drawn after it, text and its outline included, is turned `degrees` clockwise and scaled around (x, y), until `tilt()` with no arguments; each draw starts straight. For tilted stickers and cards that pop: animate the angle and the scale, not the text size, because tilted text is a picture made once per wording, size and colour. Tilted text is painted in order with the boxes, so overlapping stickers cover each other's words), `size() -> w, h`, `measure(text, size?) -> w, h` (one line of `text` in the HUD font, in pixels), `view(player) -> x, y, w, h`, `project(pos, player?) -> x, y or nil` |
 | `post` | `set({bloom, bloom_radius, bloom_threshold, bloom_wide, contrast, saturation, vignette, grain, aberration})`, `reset()` |
@@ -296,7 +296,10 @@ keyboard mapping is in `app::input`.
   exists use the low budget. The flash falls off inverse-square to 2.4 blast
   radii; a third argument in metres (1–500) sets another reach, for example
   `fx.explosion(pos, 5, 30)` for a flash that carries across a square. It is
-  as bright at the fireball's radius either way.
+  as bright at the fireball's radius either way. Blasts that go off within
+  3 m of each other in the same instant merge into one bigger blast (a
+  cluster of grenades); `fx.explosion(pos, 0.6, nil, { merge = false })`
+  keeps each its own, for a row of small blasts along a line (Bombing Bugs).
   `fx.gib_mist(pos, intensity)` emits the Growing Guns impact mist, with intensity from 0.35 to 2.8.
   A moving fire can emit short `fx.flame(pos, width, height, life)` tongues and rising
   `fx.exhaust_smoke(pos, radius)` puffs. Their dimensions are in metres and lifetime

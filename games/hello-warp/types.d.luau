@@ -172,7 +172,7 @@ declare fx: {
     -- Growing Guns fire, smoke, embers, heat distortion and local lights in all views.
     -- Radius is in metres (0 < radius <= 200). This visual effect uses no entity slots.
     warm_explosions: () -> (),
-    explosion: (pos: Vec, radius: number, lightRange: number?) -> (),
+    explosion: (pos: Vec, radius: number, lightRange: number?, opts: { merge: boolean? }?) -> (),
     gib_mist: (pos: Vec, intensity: number) -> (),
     -- One upright flame rooted at pos, in metres and seconds, or one rising smoke puff.
     flame: (pos: Vec, width: number, height: number, life: number) -> (),
@@ -202,9 +202,10 @@ declare players: {
 
 declare camera: {
 	-- A player's camera (each person has a view). fov is vertical, in degrees (default 60).
+	-- near clips everything closer, in metres (default 0.05): a close-up can clip grass in front.
 	-- Bots' cameras are kept but not shown.
-	set: (player: number, opts: { pos: Vec?, target: Vec?, fov: number? }) -> (),
-	get: (player: number?) -> { pos: Vec, target: Vec, fov: number },
+	set: (player: number, opts: { pos: Vec?, target: Vec?, fov: number?, near: number? }) -> (),
+	get: (player: number?) -> { pos: Vec, target: Vec, fov: number, near: number },
 }
 
 declare sound: {

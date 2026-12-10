@@ -35,10 +35,14 @@ pub struct Blast {
     pub light_range: Option<f32>,
     /// Radius the ground dust is thrown for (usually `radius`).
     pub dust_radius: f32,
+    /// Merge with blasts that go off within the budget's cluster distance in
+    /// the same instant (the default). False keeps it its own blast: a row
+    /// of small blasts along a line stays a row instead of one big cloud.
+    pub cluster: bool,
 }
 
 impl Blast {
-    pub fn new(pos: Vec3, radius: f32, tint: Vec3) -> Self { Blast { pos, radius, tint, light_range: Some(default_reach(radius)), dust_radius: radius } }
+    pub fn new(pos: Vec3, radius: f32, tint: Vec3) -> Self { Blast { pos, radius, tint, light_range: Some(default_reach(radius)), dust_radius: radius, cluster: true } }
 }
 
 /// The flash's default reach: 2.4 blast radii (1 to 500 m).
@@ -47,7 +51,7 @@ pub fn default_reach(radius: f32) -> f32 { (radius * 2.4).clamp(1.0, 500.0) }
 /// The whole blast. Dust follows the effects' quality profile; GPU
 /// particles come only with a pool that is enabled.
 pub fn explode(fx: &mut Effects, sparks: Option<&mut GpuParticles>, time: f32, b: &Blast, site: &dyn Site) {
-    fx.explosion_with_light_range(time, b.pos, b.radius, b.tint, b.light_range);
+    fx.explosion_clustered(time, b.pos, b.radius, b.tint, b.light_range, b.cluster);
     if let Some(sparks) = sparks { particles(sparks, time, b.pos, b.radius, b.tint); }
     ground_dust(fx, time, b.pos, b.dust_radius, site);
 }

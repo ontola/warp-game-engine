@@ -49,7 +49,7 @@ impl World {
 
     /// One blast: fire, smoke, embers, heat shell, flash, ground dust and,
     /// with GPU particles on, sparks, embers, burning chunks and grit.
-    pub(crate) fn explode(&mut self, time: f32, pos: Vec3, radius: f32, tint: Vec3, light_range: Option<f32>) {
+    pub(crate) fn explode(&mut self, time: f32, pos: Vec3, radius: f32, tint: Vec3, light_range: Option<f32>, cluster: bool) {
         // Dust starts up to 1.2 reach out and travels 1.9 reach further.
         let site = self.blast_site(pos, radius.min(12.0) * 3.2 + 2.0);
         // Take the pool out to borrow it beside the effects.
@@ -58,7 +58,7 @@ impl World {
             // The pool has one floor: the ground under the latest blast.
             sparks.set_floor(y);
         }
-        let b = render::blast::Blast { light_range: light_range.or(Some(render::blast::default_reach(radius))), ..render::blast::Blast::new(pos, radius, tint) };
+        let b = render::blast::Blast { light_range: light_range.or(Some(render::blast::default_reach(radius))), cluster, ..render::blast::Blast::new(pos, radius, tint) };
         render::blast::explode(self.render_effects(), sparks.as_mut(), time, &b, &site);
         if sparks.is_some() { self.sparks = sparks; }
     }

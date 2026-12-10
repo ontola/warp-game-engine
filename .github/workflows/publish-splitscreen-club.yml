@@ -33,24 +33,29 @@ jobs:
     with:
       game: hello-warp
       entrypoint: warp.exe
-  # Dead Miles and Relay Keepers (Luau games: warp.exe with the game folder)
-  # go straight to stable, so they are in the store: every green main build
-  # first refreshes the store page from games/GAME/gamenight.json and
-  # games/GAME/assets/gamenight, then uploads the package. Each needs its own
-  # publish key, in GAMENIGHT_API_TOKEN_DEAD_MILES and
-  # GAMENIGHT_API_TOKEN_RELAY_KEEPERS; a game without its key is skipped.
+  # Dead Miles, Relay Keepers and Bombing Bugs (Luau games: warp.exe with
+  # the game folder) go straight to stable, so they are in the store: every
+  # green main build first refreshes the store page from
+  # games/GAME/gamenight.json and games/GAME/assets/gamenight, then uploads
+  # the package. Each needs its own publish key, in
+  # GAMENIGHT_API_TOKEN_DEAD_MILES, GAMENIGHT_API_TOKEN_RELAY_KEEPERS and
+  # GAMENIGHT_API_TOKEN_BOMBING_BUGS (the store's bombing-bugs, which the
+  # Warp port replaces); a game without its key is skipped.
   luau-store:
     if: github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        game: [dead-miles, relay-keepers]
+        include:
+          - { game: dead-miles, key: GAMENIGHT_API_TOKEN_DEAD_MILES }
+          - { game: relay-keepers, key: GAMENIGHT_API_TOKEN_RELAY_KEEPERS }
+          - { game: bombing-bugs, key: GAMENIGHT_API_TOKEN_BOMBING_BUGS }
     concurrency:
       group: splitscreen-club-store-${{ matrix.game }}
       cancel-in-progress: false
     env:
-      GAMENIGHT_API_TOKEN: ${{ matrix.game == 'dead-miles' && secrets.GAMENIGHT_API_TOKEN_DEAD_MILES || secrets.GAMENIGHT_API_TOKEN_RELAY_KEEPERS }}
+      GAMENIGHT_API_TOKEN: ${{ secrets[matrix.key] }}
     steps:
       - name: Skip without a publish key
         id: key

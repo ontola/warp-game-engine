@@ -1,0 +1,46 @@
+{
+ "size": [
+  1280,
+  720
+ ],
+ "steps": [
+  {
+   "ticks": 100,
+   "note": "the first garden was built while loading; the countdown with the title"
+  },
+  {
+   "capture": "countdown.png"
+  },
+  {
+   "expect": "/errors",
+   "equals": []
+  },
+  {
+   "until": "/state/phase",
+   "equals": "play",
+   "max_ticks": 400
+  },
+  {
+   "ticks": 200,
+   "note": "bombs are going off"
+  },
+  {
+   "capture": "blasts.png"
+  },
+  {
+   "ticks": 220,
+   "note": "seven seconds of play: the bots plant bombs, player one stands still"
+  },
+  {
+   "capture": "play.png"
+  },
+  {
+   "expect": "/state/bugs",
+   "equals": 4
+  },
+  {
+   "expect": "/errors",
+   "equals": []
+  }
+ ]
+}
