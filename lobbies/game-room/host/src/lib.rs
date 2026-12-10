@@ -35,6 +35,8 @@ mod html_game;
 mod online;
 #[cfg(any(target_arch = "wasm32", target_os = "android"))]
 mod cloud;
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
+mod mods;
 #[cfg(target_arch = "wasm32")]
 mod worker_game;
 

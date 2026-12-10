@@ -7,6 +7,8 @@
 // comes back as PCM blocks and plays here.
 const games = new Map();
 let next = 1;
+// The players' mods on at the table (mods.rs), for games here and to come.
+let lastMods = '';
 
 // The workers' sound (audio device_worker.rs): stereo f32 blocks at 48 kHz,
 // played through one AudioWorklet node per game with a small buffer. The
@@ -74,6 +76,7 @@ export function spawnGame(folder, players) {
   };
   worker.onerror = e => { game.phase = 'error'; game.error = e.message || 'worker failed'; };
   worker.postMessage({module: window.warpWasmModule, canvas: offscreen, folder, players, version}, [offscreen]);
+  if (lastMods) worker.postMessage({mods: lastMods});
   // Shown while the room hands it controls; hidden once they stop.
   game.watch = setInterval(() => {
     const on = performance.now() - game.sent < 150;
@@ -133,4 +136,11 @@ export function disposeGame(id) {
   g.worker.terminate();
   g.pcm?.disconnect();
   g.canvas.remove();
+}
+
+/// The players' mods on at the table (JSON, mods.rs): every game worker
+/// gets them now, and the ones spawned later at their start.
+export function gameMods(json) {
+  lastMods = json;
+  for (const g of games.values()) g.worker.postMessage({mods: json});
 }

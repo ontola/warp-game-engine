@@ -457,6 +457,7 @@ async fn poll() -> Result<(), String> {
     }
     if !(200..300).contains(&status) { return Err(format!("poll: HTTP {status}")); }
     let reply: Value = serde_json::from_slice(&reply).map_err(|e| format!("poll: {e}"))?;
+    super::mods::from_poll(&origin, &reply);
     if let Some((game, now)) = with(|h| apply(h, &reply)) {
         if now { super::page::start(game); }
     }

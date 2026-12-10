@@ -29,6 +29,16 @@ https://claude.ai/artifact/3JsWpJxd2aiEKSvsYxQGe3
   The same sandbox rules as every module (no os/io, `math.random`, clock;
   step budget; memory cap).
 
+## In a browser (and the Android host)
+
+There is no environment there. The page (lobbies/game-room/host
+`mods.rs`) fetches the mods that are on from the cloud's poll reply, keeps
+them in the vfs under `warp-mods/<game>/<id>/`, and calls
+`script::set_mods_dir` before a game loads, so `mods_from_env` finds them.
+A game in a Web Worker gets the same files sent over (`gameMods` in
+worker-host.js, `worker_mods`). `script::sync_mods` writes only what
+changed (the vfs keeps a file's stamp when its bytes stay the same).
+
 ## What a game says about how fast a change lands
 
 Each game's mods README lists what applies at once and what waits for the

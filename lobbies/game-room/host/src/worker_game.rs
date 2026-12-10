@@ -23,6 +23,7 @@ pub async fn game_in_worker(canvas: web_sys::OffscreenCanvas, folder: String, pl
     app::web::set_version(&version);
     let started = web_time::Instant::now();
     let players = players.max(1) as usize;
+    super::mods::before_load(&folder);
     let loaded = match super::builtin::load(&folder, players).await {
         Some(l) => l,
         None => warp::web::load(&folder, Some(players)).await.map(|(c, g)| (c, Box::new(g) as Box<dyn Game>)),
@@ -73,6 +74,10 @@ pub fn worker_party(message: &str) {
     }
 }
 
+/// The players' mods switched on at the table (mods.rs), from the page.
+#[wasm_bindgen]
+pub fn worker_mods(json: &str) { super::mods::apply(json); }
+
 /// The page resized the worker's canvas.
 #[wasm_bindgen]
 pub fn worker_resize(width: u32, height: u32) { app::web_offscreen::resize([width, height]); }
@@ -99,7 +104,12 @@ extern "C" {
     fn game_controls(id: u32, json: &str);
     #[wasm_bindgen(js_name = disposeGame)]
     fn dispose_game(id: u32);
+    #[wasm_bindgen(js_name = gameMods)]
+    fn game_mods(json: &str);
 }
+
+/// The mods on at the table, to every game worker now and later (mods.rs).
+pub(crate) fn send_mods(json: &str) { game_mods(json); }
 
 struct Warm { folder: String, players: usize, id: u32 }
 

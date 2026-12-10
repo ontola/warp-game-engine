@@ -75,6 +75,54 @@ pub const MODS_ENV: &str = "WARP_MODS";
 /// Names of modules from a player's mod start with this (`+<id>/x.luau`).
 pub const MOD_PREFIX: &str = "+";
 
+static MODS_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Where [`Host::mods_from_env`] looks when `WARP_MODS` is not set: a
+/// browser host keeps the mods that are on in the vfs ([`sync_mods`]).
+pub fn set_mods_dir(dir: Option<PathBuf>) { *MODS_DIR.lock().unwrap() = dir; }
+
+/// Make `root` (through the vfs: in a browser, the copy in memory) hold
+/// exactly `mods`: id -> (path -> text). Unchanged files are left alone, so
+/// their modules keep running; files and mods that are gone are removed.
+/// Returns what changed.
+pub fn sync_mods(root: &Path, mods: &std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>) -> Vec<String> {
+    let ok_id = |id: &str| !id.is_empty() && id.len() <= 120 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    let ok_path = |p: &str| !p.is_empty() && !p.starts_with('/') && !p.contains('\\') && p.split('/').all(|x| !x.is_empty() && x != "." && x != ".." && !x.starts_with('.'));
+    let mut lines = Vec::new();
+    let mut have = Vec::new();
+    if vfs::is_dir(root) { all_files(root, root, &mut have); }
+    for (rel, path) in &have {
+        let mut parts = rel.splitn(2, '/');
+        let (id, file) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+        if !mods.get(id).is_some_and(|m| m.contains_key(file)) {
+            let _ = vfs::remove(path);
+            if !mods.contains_key(id) && !lines.iter().any(|l: &String| l == &format!("mod {id} off")) { lines.push(format!("mod {id} off")); }
+        }
+    }
+    for (id, files) in mods.iter().filter(|(id, _)| ok_id(id)) {
+        let fresh = !have.iter().any(|(rel, _)| rel.starts_with(&format!("{id}/")));
+        let mut changed = 0;
+        for (path, text) in files.iter().filter(|(p, _)| ok_path(p)) {
+            let target = root.join(id).join(path);
+            if vfs::read_to_string(&target).ok().as_deref() == Some(text.as_str()) { continue; }
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(dir) = target.parent() { let _ = std::fs::create_dir_all(dir); }
+            if vfs::write(&target, text.as_bytes()).is_ok() { changed += 1; }
+        }
+        if fresh { lines.push(format!("mod {id} on")); } else if changed > 0 { lines.push(format!("mod {id}: {changed} files changed")); }
+    }
+    lines
+}
+
+fn all_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
+    let Ok(rd) = vfs::list(dir) else { return };
+    for p in rd {
+        if vfs::is_dir(&p) { all_files(root, &p, out); continue; }
+        let rel = p.strip_prefix(root).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+        out.push((rel, p));
+    }
+}
+
 impl Module {
     /// The module's `state` table, which survives reloads.
     pub fn state(&self) -> &Table { &self.state }
@@ -176,12 +224,15 @@ impl Host {
         self.poll()
     }
 
-    /// [`Host::mods`] from `WARP_MODS`, when the host set it. Returns
-    /// whether it did.
+    /// [`Host::mods`] from `WARP_MODS`, when the host set it, else from
+    /// [`set_mods_dir`] (a browser page, which has no environment). Returns
+    /// whether there was one.
     pub fn mods_from_env(&mut self) -> bool {
-        match std::env::var_os(MODS_ENV) {
-            Some(d) if !d.is_empty() => { self.mods(PathBuf::from(d)); true }
-            _ => false,
+        let dir = std::env::var_os(MODS_ENV).filter(|d| !d.is_empty()).map(PathBuf::from)
+            .or_else(|| MODS_DIR.lock().unwrap().clone());
+        match dir {
+            Some(d) => { self.mods(d); true }
+            None => false,
         }
     }
 
@@ -592,6 +643,27 @@ mod tests {
         assert!(!h.has("unload"));
         assert!(h.drain_log().iter().any(|l| l == "bye"), "unload ran");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn sync_mods_writes_changes_only_and_removes_what_went_off() {
+        let root = std::env::temp_dir().join(format!("warp-script-sync-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mods = |list: &[(&str, &[(&str, &str)])]| list.iter().map(|(id, files)| (id.to_string(), files.iter().map(|(p, t)| (p.to_string(), t.to_string())).collect())).collect::<std::collections::BTreeMap<_, _>>();
+        let mut h = host();
+        set_mods_dir(Some(root.clone()));
+        assert!(h.mods_from_env() || std::env::var_os(MODS_ENV).is_some());
+        set_mods_dir(None);
+        assert_eq!(sync_mods(&root, &mods(&[("fast", &[("a.luau", "return { speed = 2 }")])])), vec!["mod fast on"]);
+        h.poll();
+        assert_eq!(h.modules().last().map(|m| m.name.as_str()), Some("+fast/a.luau"));
+        assert!(sync_mods(&root, &mods(&[("fast", &[("a.luau", "return { speed = 2 }")])])).is_empty());
+        assert!(h.poll().is_empty(), "nothing rewritten, nothing reloads");
+        assert_eq!(sync_mods(&root, &mods(&[("fast", &[("a.luau", "return { speed = 3 }"), ("../x.luau", "return {}")])])), vec!["mod fast: 1 files changed"]);
+        assert_eq!(sync_mods(&root, &mods(&[])), vec!["mod fast off"]);
+        h.poll();
+        assert!(h.modules().is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -53,6 +53,8 @@ pub(crate) async fn load_seeded(folder: &str, players: usize, seed: u64) -> Opti
     // game's surface: one that reads shade-only names (sky_radiance) turns
     // the low tier off.
     render::clear_game_hooks();
+    // Players' mods switched on at this table (mods.rs).
+    super::mods::before_load(folder);
     match folder {
         "spellstorm" => Some(spellstorm_app::web::load(players, seed).await),
         "spaceracer" => Some(spaceracer_app::web::load(players, seed).await),

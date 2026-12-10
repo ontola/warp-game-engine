@@ -1,7 +1,7 @@
 // A game in its own worker and canvas (worker_game.rs, app/src/web_offscreen.rs):
 // it loads and draws its first frame while the page keeps the room running.
 // First message: {module, canvas, folder, players, version} (canvas transferred).
-// Later: {controls: [...]} per frame, {resize: [w, h]}.
+// Later: {controls: [...]} per frame, {resize: [w, h]}, {mods: json}.
 let api = null;
 const early = [];
 self.onmessage = async ({data}) => {
@@ -27,6 +27,9 @@ self.onmessage = async ({data}) => {
     api.worker_party(data.party);
   } else if (data.controls) {
     api.worker_controls(JSON.stringify(data.controls));
+  } else if (data.mods) {
+    // Players' mods on at the table (mods.rs).
+    api.worker_mods(data.mods);
   } else if (data.resize) {
     api.worker_resize(data.resize[0], data.resize[1]);
   }

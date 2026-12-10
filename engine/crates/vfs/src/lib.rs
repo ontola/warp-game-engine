@@ -21,6 +21,7 @@ mod fs {
     pub fn read(p: &Path) -> io::Result<Vec<u8>> { std::fs::read(p) }
     pub fn write(p: &Path, bytes: &[u8]) -> io::Result<()> { std::fs::write(p, bytes) }
     pub fn stamp(p: &Path) -> Option<Stamp> { std::fs::metadata(p).ok().map(|m| (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len())) }
+    pub fn remove(p: &Path) -> io::Result<()> { std::fs::remove_file(p) }
     pub fn is_file(p: &Path) -> bool { p.is_file() }
     pub fn is_dir(p: &Path) -> bool { p.is_dir() }
     pub fn list(dir: &Path) -> io::Result<Vec<PathBuf>> { std::fs::read_dir(dir)?.map(|e| e.map(|e| e.path())).collect() }
@@ -32,7 +33,10 @@ mod mem {
     use std::collections::BTreeMap;
     use std::sync::Mutex;
 
-    static FILES: Mutex<BTreeMap<String, Vec<u8>>> = Mutex::new(BTreeMap::new());
+    /// Each file with the insert that last changed it, for its stamp: a
+    /// changed file gets a new stamp even when its length stays the same.
+    static FILES: Mutex<BTreeMap<String, (Vec<u8>, u64)>> = Mutex::new(BTreeMap::new());
+    static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
     /// `a/./b/../c` as `a/c`, with `/` between parts and no leading `./`.
     pub fn key(p: &Path) -> String {
@@ -49,10 +53,19 @@ mod mem {
 
     fn missing(p: &Path) -> io::Error { io::Error::new(io::ErrorKind::NotFound, format!("{} is not among the fetched game files", p.display())) }
 
-    pub fn insert(p: &Path, bytes: Vec<u8>) { FILES.lock().unwrap().insert(key(p), bytes); }
-    pub fn read(p: &Path) -> io::Result<Vec<u8>> { FILES.lock().unwrap().get(&key(p)).cloned().ok_or_else(|| missing(p)) }
+    /// The same bytes again keep the file's stamp (nothing reloads).
+    pub fn insert(p: &Path, bytes: Vec<u8>) {
+        let mut files = FILES.lock().unwrap();
+        let k = key(p);
+        if files.get(&k).is_some_and(|(b, _)| *b == bytes) { return; }
+        files.insert(k, (bytes, CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    }
+    pub fn read(p: &Path) -> io::Result<Vec<u8>> { FILES.lock().unwrap().get(&key(p)).map(|(b, _)| b.clone()).ok_or_else(|| missing(p)) }
     pub fn write(p: &Path, bytes: &[u8]) -> io::Result<()> { insert(p, bytes.to_vec()); Ok(()) }
-    pub fn stamp(p: &Path) -> Option<Stamp> { FILES.lock().unwrap().get(&key(p)).map(|b| (SystemTime::UNIX_EPOCH, b.len() as u64)) }
+    pub fn remove(p: &Path) -> io::Result<()> { FILES.lock().unwrap().remove(&key(p)).map(|_| ()).ok_or_else(|| missing(p)) }
+    pub fn stamp(p: &Path) -> Option<Stamp> {
+        FILES.lock().unwrap().get(&key(p)).map(|(b, n)| (SystemTime::UNIX_EPOCH + std::time::Duration::from_nanos(*n), b.len() as u64))
+    }
     pub fn is_file(p: &Path) -> bool { FILES.lock().unwrap().contains_key(&key(p)) }
     pub fn is_dir(p: &Path) -> bool {
         let k = key(p);
@@ -88,6 +101,7 @@ mod imp {
     pub fn read(p: &Path) -> io::Result<Vec<u8>> { mem::read(p).or_else(|_| fs::read(p)) }
     pub fn write(p: &Path, bytes: &[u8]) -> io::Result<()> { if mem::is_file(p) { mem::write(p, bytes) } else { fs::write(p, bytes) } }
     pub fn stamp(p: &Path) -> Option<Stamp> { mem::stamp(p).or_else(|| fs::stamp(p)) }
+    pub fn remove(p: &Path) -> io::Result<()> { mem::remove(p).or_else(|_| fs::remove(p)) }
     pub fn is_file(p: &Path) -> bool { mem::is_file(p) || fs::is_file(p) }
     pub fn is_dir(p: &Path) -> bool { (!mem::key(p).is_empty() && mem::is_dir(p)) || fs::is_dir(p) }
     pub fn list(dir: &Path) -> io::Result<Vec<PathBuf>> { mem::list(dir).or_else(|_| fs::list(dir)) }
@@ -103,6 +117,8 @@ pub fn read_to_string(path: impl AsRef<Path>) -> io::Result<String> {
 }
 pub fn write(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> { imp::write(path.as_ref(), bytes.as_ref()) }
 pub fn stamp(path: impl AsRef<Path>) -> Option<Stamp> { imp::stamp(path.as_ref()) }
+/// Remove a file (in a browser: from the copy in memory).
+pub fn remove(path: impl AsRef<Path>) -> io::Result<()> { imp::remove(path.as_ref()) }
 pub fn is_file(path: impl AsRef<Path>) -> bool { imp::is_file(path.as_ref()) }
 pub fn is_dir(path: impl AsRef<Path>) -> bool { imp::is_dir(path.as_ref()) }
 pub fn exists(path: impl AsRef<Path>) -> bool { is_file(&path) || is_dir(&path) }
