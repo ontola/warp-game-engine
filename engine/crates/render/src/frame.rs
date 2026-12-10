@@ -75,6 +75,15 @@ pub(crate) fn pipelines_only() -> bool { PIPELINES_ONLY.load(std::sync::atomic::
 /// shell picks it for the room on GPUs that are not discrete.
 static FORCE_FORWARD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub fn set_force_forward(on: bool) { FORCE_FORWARD.store(on, std::sync::atomic::Ordering::Relaxed); }
+
+/// Whether renderers made from now on draw into direct Rgba8UnormSrgb eye
+/// targets (`Renderer::try_render_eye_targets`; the OpenXR swapchains). The
+/// low tier then makes its sRGB pipelines with the renderer; otherwise only
+/// those for Rgba8Unorm, which every other output (window, browser canvas,
+/// headless capture) copies from, and sRGB ones at the first sRGB eye frame.
+static DIRECT_EYES_SRGB: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn set_direct_eyes_srgb(on: bool) { DIRECT_EYES_SRGB.store(on, std::sync::atomic::Ordering::Relaxed); }
+pub(crate) fn direct_eyes_srgb() -> bool { DIRECT_EYES_SRGB.load(std::sync::atomic::Ordering::Relaxed) }
 pub fn set_force_compact_shade(on: bool) { FORCE_COMPACT_SHADE.store(on, std::sync::atomic::Ordering::Relaxed); }
 
 /// A pipeline (or GPU object) only the visibility-buffer path uses. `None`

@@ -35,11 +35,10 @@ const MAX_BEAMS:usize=16;
 /// The low tier: per-pixel light (forward_lit.wgsl) instead of the vertex
 /// light of the minimum profile. Opaque and blended pipelines per format.
 struct Lit {
-    opaque:wgpu::RenderPipeline,opaque_srgb:wgpu::RenderPipeline,blend:wgpu::RenderPipeline,blend_srgb:wgpu::RenderPipeline,
-    /// The sky where nothing was drawn (forward_lit.wgsl `fs_sky`).
-    sky:wgpu::RenderPipeline,sky_srgb:wgpu::RenderPipeline,
-    /// Depth only, for scenes with game surfaces (forward_lit.wgsl `vs`, no fragment).
-    prepass:Option<(wgpu::RenderPipeline,wgpu::RenderPipeline)>,
+    /// For Rgba8Unorm, the renderer's own targets (every frame but direct
+    /// XR eyes), made with the renderer; for Rgba8UnormSrgb (direct XR
+    /// eyes) only when first needed ([`Forward::prepare_srgb`]).
+    unorm:LitPipelines,srgb:Option<LitPipelines>,shaders:LitShaders,
     layout:wgpu::BindGroupLayout,uniform:wgpu::Buffer,bind:wgpu::BindGroup,albedo:wgpu::TextureView,samp:wgpu::Sampler,headlights:wgpu::Buffer,
     probe_samp:wgpu::Sampler,probes:wgpu::TextureView,blends:wgpu::Buffer,grid:Option<crate::irradiance_volume::Grid>,
     bloom:Bloom,
@@ -50,9 +49,28 @@ struct Lit {
     /// The sky's irradiance as nine SH coefficients (the renderer's sky_sh).
     sky_sh:[[f32;4];9],
 }
+/// The minimum profile's shader and its pipeline per output format:
+/// Rgba8Unorm (the renderer's own targets) made with the renderer,
+/// Rgba8UnormSrgb (direct XR eyes) once prepared.
+struct Minimal {module:wgpu::ShaderModule,pl:wgpu::PipelineLayout,
+    /// LOD proxy layers in the scene (forward.wgsl `fs_proxy`).
+    proxies:bool,unorm:wgpu::RenderPipeline,srgb:Option<wgpu::RenderPipeline>}
+impl Minimal {
+    fn pipeline(gpu:&Gpu,module:&wgpu::ShaderModule,pl:&wgpu::PipelineLayout,proxies:bool,format:wgpu::TextureFormat)->wgpu::RenderPipeline {
+        let entry=match (proxies,format.is_srgb()) {(true,true)=>"fs_proxy_srgb",(true,false)=>"fs_proxy",(false,true)=>"fs_srgb",(false,false)=>"fs"};
+        gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("minimal forward"),layout:Some(pl),
+            vertex:wgpu::VertexState{module,entry_point:Some("vs"),compilation_options:Default::default(),buffers:&[
+                Some(wgpu::VertexBufferLayout{array_stride:32,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2]}),
+                Some(wgpu::VertexBufferLayout{array_stride:64,step_mode:wgpu::VertexStepMode::Instance,attributes:&wgpu::vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Uint32,7=>Uint32,8=>Uint32]})]},
+            primitive:wgpu::PrimitiveState{cull_mode:None,..Default::default()},
+            depth_stencil:Some(wgpu::DepthStencilState{format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(true),depth_compare:Some(wgpu::CompareFunction::GreaterEqual),stencil:Default::default(),bias:Default::default()}),
+            multisample:Default::default(),fragment:Some(wgpu::FragmentState{module,entry_point:Some(entry),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState{format,blend:None,write_mask:wgpu::ColorWrites::ALL})]}),multiview_mask:None,cache:gpu.pipeline_cache()})
+    }
+}
 pub(crate) struct Forward {
     lit:Option<Lit>,
-    pipeline:wgpu::RenderPipeline,pipeline_srgb:wgpu::RenderPipeline,layout:wgpu::BindGroupLayout,vertices:wgpu::Buffer,indices:wgpu::Buffer,materials:wgpu::Buffer,
+    /// The minimum profile's vertex light (forward.wgsl): only without `lit`.
+    minimal:Option<Minimal>,layout:wgpu::BindGroupLayout,vertices:wgpu::Buffer,indices:wgpu::Buffer,materials:wgpu::Buffer,
     lava_view:wgpu::TextureView,lava_sampler:wgpu::Sampler,stone_view:wgpu::TextureView,stone_detail:bool,
     /// `Graphics::minimal_draw_distance` and `minimal_min_angle`.
     draw_distance:f32,min_angle:f32,
@@ -101,27 +119,31 @@ impl Forward {
             wgpu::BindGroupLayoutEntry{binding:3,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),count:None},
             wgpu::BindGroupLayoutEntry{binding:4,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Float{filterable:true},view_dimension:wgpu::TextureViewDimension::D2,multisampled:false},count:None},
             wgpu::BindGroupLayoutEntry{binding:5,visibility:wgpu::ShaderStages::VERTEX,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Storage{read_only:true},has_dynamic_offset:false,min_binding_size:None},count:None}]});
-        let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("minimal forward"),source:wgpu::ShaderSource::Wgsl(concat!(include_str!("shaders/lod_coverage.wgsl"), "\n", include_str!("shaders/forward.wgsl")).into())});
-        let pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:None,bind_group_layouts:&[Some(&layout)],immediate_size:0});
         // Blended materials' alpha and mode (Scene::set_material_blend), per material.
         let mut blend_table=vec![[1.0f32,0.0,0.0,0.0];scene.materials.len().max(1)];
         for (&m,b) in &scene.blended_materials {if let Some(row)=blend_table.get_mut(m as usize) {*row=[b.alpha,if b.additive {1.0} else {0.0},0.0,0.0];}}
         let lit=lit.map(|inputs|Lit::new(gpu,&layout,inputs,&blend_table));
-        let pipeline_for=|format,entry|gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("minimal forward"),layout:Some(&pl),
-            vertex:wgpu::VertexState{module:&module,entry_point:Some("vs"),compilation_options:Default::default(),buffers:&[
-                Some(wgpu::VertexBufferLayout{array_stride:32,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2]}),
-                Some(wgpu::VertexBufferLayout{array_stride:64,step_mode:wgpu::VertexStepMode::Instance,attributes:&wgpu::vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Uint32,7=>Uint32,8=>Uint32]})]},
-            primitive:wgpu::PrimitiveState{cull_mode:None,..Default::default()},
-            depth_stencil:Some(wgpu::DepthStencilState{format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(true),depth_compare:Some(wgpu::CompareFunction::GreaterEqual),stencil:Default::default(),bias:Default::default()}),
-            multisample:Default::default(),fragment:Some(wgpu::FragmentState{module:&module,entry_point:Some(entry),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState{format,blend:None,write_mask:wgpu::ColorWrites::ALL})]}),multiview_mask:None,cache:gpu.pipeline_cache()});
-        let proxies=scene.materials.iter().any(|m|m.layer<crate::scene::LOD_PROXY_LAYER_BIAS);
-        let pipeline=pipeline_for(wgpu::TextureFormat::Rgba8Unorm,if proxies {"fs_proxy"} else {"fs"});
-        let pipeline_srgb=pipeline_for(wgpu::TextureFormat::Rgba8UnormSrgb,if proxies {"fs_proxy_srgb"} else {"fs_srgb"});
+        let minimal=lit.is_none().then(||{
+            let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("minimal forward"),source:wgpu::ShaderSource::Wgsl(concat!(include_str!("shaders/lod_coverage.wgsl"), "\n", include_str!("shaders/forward.wgsl")).into())});
+            let pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:None,bind_group_layouts:&[Some(&layout)],immediate_size:0});
+            let proxies=scene.materials.iter().any(|m|m.layer<crate::scene::LOD_PROXY_LAYER_BIAS);
+            let unorm=Minimal::pipeline(gpu,&module,&pl,proxies,wgpu::TextureFormat::Rgba8Unorm);
+            Minimal{module,pl,proxies,unorm,srgb:None}
+        });
         let (lava_view,lava_sampler)=crate::minimum_lava::texture(gpu);
         let stone_view=crate::minimum_stone::texture(gpu);
         let supported=gpu.features.contains(wgpu::Features::TIMESTAMP_QUERY|wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS);
         let query=supported.then(||(gpu.device.create_query_set(&wgpu::QuerySetDescriptor{label:Some("minimum timestamps"),ty:wgpu::QueryType::Timestamp,count:48}),gpu.device.create_buffer(&wgpu::BufferDescriptor{label:Some("minimum timestamps resolve"),size:48*8,usage:wgpu::BufferUsages::QUERY_RESOLVE|wgpu::BufferUsages::COPY_SRC,mapped_at_creation:false})));
-        Self{lit,profiler:crate::gpu_profile::Profiler::new(supported,48),profiling:false,query,sequence:0,profile_frame_id:None,pipeline,pipeline_srgb,layout,lava_view,lava_sampler,stone_view,stone_detail:scene.graphics.stone_detail,draw_distance:scene.graphics.minimal_draw_distance,min_angle:scene.graphics.minimal_min_angle,rigid_models,rigid_actors:Vec::new(),palette,vertices,indices,materials:materials.clone(),meshes,ranges,owners:scene.instances.clone(),targets:Vec::new()}
+        let mut forward=Self{lit,profiler:crate::gpu_profile::Profiler::new(supported,48),profiling:false,query,sequence:0,profile_frame_id:None,minimal,layout,lava_view,lava_sampler,stone_view,stone_detail:scene.graphics.stone_detail,draw_distance:scene.graphics.minimal_draw_distance,min_angle:scene.graphics.minimal_min_angle,rigid_models,rigid_actors:Vec::new(),palette,vertices,indices,materials:materials.clone(),meshes,ranges,owners:scene.instances.clone(),targets:Vec::new()};
+        if crate::frame::direct_eyes_srgb() {forward.prepare_srgb(gpu);}
+        forward
+    }
+    /// Make the pipelines for direct Rgba8UnormSrgb eyes (OpenXR) now, off
+    /// the frame. A renderer made after [`crate::frame::set_direct_eyes_srgb`]
+    /// makes them with itself; otherwise the first sRGB eye frame does.
+    pub fn prepare_srgb(&mut self,gpu:&Gpu) {
+        if let Some(m)=&mut self.minimal && m.srgb.is_none() {m.srgb=Some(Minimal::pipeline(gpu,&m.module,&m.pl,m.proxies,wgpu::TextureFormat::Rgba8UnormSrgb));}
+        if let Some(l)=&mut self.lit && l.srgb.is_none() {l.srgb=Some(l.shaders.make(gpu,wgpu::TextureFormat::Rgba8UnormSrgb));}
     }
     /// The low tier's baked room light (`Renderer::set_irradiance_volume`).
     pub fn set_probes(&mut self,gpu:&Gpu,grid:crate::irradiance_volume::Grid,probes:&[crate::irradiance_volume::Probe]) {
@@ -173,6 +195,9 @@ impl Forward {
         self.profiler.reserve(context,&specs,(views.len()*6) as u32,gpu.queue.get_timestamp_period() as f64)
         }else{None};
         self.sequence+=1;
+        // Direct sRGB eyes nobody prepared for: their pipelines now (a
+        // compile in this frame; OpenXR prepares them with the renderer).
+        if external.is_some_and(|targets|targets.iter().any(|t|t.format().is_srgb())) {self.prepare_srgb(gpu);}
         let query=ticket.as_ref().and(self.query.as_ref()).map(|q|&q.0);
         let mut stats=FrameStats::default();let mut enc=gpu.device.create_command_encoder(&Default::default());
         for (vi,view) in views.iter().enumerate(){
@@ -227,25 +252,27 @@ impl Forward {
             if let Some(q)=query {enc.write_timestamp(q,vi as u32*6);}
             {let mut pass=enc.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("minimal forward eye"),color_attachments:&[Some(wgpu::RenderPassColorAttachment{view:&color,depth_slice:None,resolve_target:None,ops:wgpu::Operations{load:wgpu::LoadOp::Clear(wgpu::Color{r:clear(sky*0.75),g:clear(sky*0.85),b:clear(sky),a:1.}),store:wgpu::StoreOp::Store}})],depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment{view:&depth,depth_ops:Some(wgpu::Operations{load:wgpu::LoadOp::Clear(0.0),store:wgpu::StoreOp::Store}),stencil_ops:None}),timestamp_writes:None,occlusion_query_set:None,multiview_mask:None});
                 let srgb=target.format().is_srgb();
-                pass.set_pipeline(match &self.lit {Some(l)=>if srgb {&l.opaque_srgb} else {&l.opaque},None=>if srgb {&self.pipeline_srgb} else {&self.pipeline}});
+                // This format's pipelines (sRGB ones prepared above).
+                let lit=self.lit.as_ref().map(|l|if srgb {l.srgb.as_ref().expect("sRGB pipelines prepared")} else {&l.unorm});
+                pass.set_pipeline(match (lit,&self.minimal) {(Some(l),_)=>&l.opaque,(None,Some(m))=>if srgb {m.srgb.as_ref().expect("sRGB pipeline prepared")} else {&m.unorm},(None,None)=>unreachable!("the minimum pipeline exists without lit")});
                 pass.set_bind_group(0,&t.bind,&[]);pass.set_vertex_buffer(0,self.vertices.slice(..));pass.set_vertex_buffer(1,t.instances.slice(..));pass.set_index_buffer(self.indices.slice(..),wgpu::IndexFormat::Uint32);
                 if let Some(l)=&self.lit {pass.set_bind_group(1,&l.bind,&[]);pass.set_bind_group(2,&l.surface_bind,&[]);}
                 let mut blending=false;
                 // The sky goes after the opaque meshes (only where they left the
                 // far depth) and before the blended ones.
-                let sky=|pass:&mut wgpu::RenderPass,l:&Lit|{pass.set_pipeline(if srgb {&l.sky_srgb} else {&l.sky});pass.draw(0..3,0..1);};
+                let sky=|pass:&mut wgpu::RenderPass,l:&LitPipelines|{pass.set_pipeline(&l.sky);pass.draw(0..3,0..1);};
                 // Depth first where shading is dear (game surfaces): each pixel
                 // then runs its surface once, not once per layer drawn over it.
-                if let Some(l)=self.lit.as_ref().filter(|l|l.prepass.is_some()) {
-                    let (unorm,srgb_depth)=l.prepass.as_ref().unwrap();pass.set_pipeline(if srgb {srgb_depth} else {unorm});
+                if let Some(l)=lit && let Some(depth)=&l.prepass {
+                    pass.set_pipeline(depth);
                     for (_,_,indices,instances,solid) in &draws {if *solid {pass.draw_indexed(indices.clone(),0,instances.clone());}}
-                    pass.set_pipeline(if srgb {&l.opaque_srgb} else {&l.opaque});
+                    pass.set_pipeline(&l.opaque);
                 }
                 for (_,blend,indices,instances,_) in draws {
-                    if blend && !blending && let Some(l)=&self.lit {blending=true;sky(&mut pass,l);pass.set_pipeline(if srgb {&l.blend_srgb} else {&l.blend});}
+                    if blend && !blending && let Some(l)=lit {blending=true;sky(&mut pass,l);pass.set_pipeline(&l.blend);}
                     pass.draw_indexed(indices,0,instances);
                 }
-                if !blending && let Some(l)=&self.lit {sky(&mut pass,l);}
+                if !blending && let Some(l)=lit {sky(&mut pass,l);}
             }
             if let Some(q)=query {enc.write_timestamp(q,vi as u32*6+1);enc.write_timestamp(q,vi as u32*6+2);}
             if let Some(fx)=fx.0.lock().unwrap().as_mut() {
@@ -321,6 +348,54 @@ impl Bloom {
     }
 }
 
+/// What the low tier's pipelines are made from, kept to make those of
+/// another output format later ([`Forward::prepare_srgb`]).
+struct LitShaders {
+    /// forward_lit.wgsl with the game's surface, and with the engine's own
+    /// (the same module when the game has none).
+    module:wgpu::ShaderModule,free:wgpu::ShaderModule,pl:wgpu::PipelineLayout,
+    /// A depth prepass before shading (scenes with game surfaces).
+    prepass:bool,
+}
+/// The low tier's pipelines for one output format.
+struct LitPipelines {
+    opaque:wgpu::RenderPipeline,blend:wgpu::RenderPipeline,
+    /// The sky where nothing was drawn (forward_lit.wgsl `fs_sky`).
+    sky:wgpu::RenderPipeline,
+    /// Depth only, for scenes with game surfaces (forward_lit.wgsl `vs`, `fs_depth`).
+    prepass:Option<wgpu::RenderPipeline>,
+}
+impl LitShaders {
+    fn make(&self,gpu:&Gpu,format:wgpu::TextureFormat)->LitPipelines {
+        let (module,free,pl)=(&self.module,&self.free,&self.pl);
+        let srgb=format.is_srgb();
+        let pipeline=|format,entry,blend:bool|gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("forward lit"),layout:Some(pl),
+            vertex:wgpu::VertexState{module,entry_point:Some("vs"),compilation_options:Default::default(),buffers:&[
+                Some(wgpu::VertexBufferLayout{array_stride:32,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2]}),
+                Some(wgpu::VertexBufferLayout{array_stride:64,step_mode:wgpu::VertexStepMode::Instance,attributes:&wgpu::vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Uint32,7=>Uint32,8=>Uint32,9=>Uint32]})]},
+            primitive:wgpu::PrimitiveState{cull_mode:None,..Default::default()},
+            depth_stencil:Some(wgpu::DepthStencilState{format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(!blend),depth_compare:Some(wgpu::CompareFunction::GreaterEqual),stencil:Default::default(),bias:Default::default()}),
+            multisample:Default::default(),fragment:Some(wgpu::FragmentState{module,entry_point:Some(entry),compilation_options:Default::default(),
+                targets:&[Some(wgpu::ColorTargetState{format,blend:blend.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),write_mask:wgpu::ColorWrites::ALL})]}),multiview_mask:None,cache:gpu.pipeline_cache()});
+        let depth_only=|format|gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("forward lit depth"),layout:Some(pl),
+            vertex:wgpu::VertexState{module:free,entry_point:Some("vs"),compilation_options:Default::default(),buffers:&[
+                Some(wgpu::VertexBufferLayout{array_stride:32,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2]}),
+                Some(wgpu::VertexBufferLayout{array_stride:64,step_mode:wgpu::VertexStepMode::Instance,attributes:&wgpu::vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Uint32,7=>Uint32,8=>Uint32,9=>Uint32]})]},
+            primitive:wgpu::PrimitiveState{cull_mode:None,..Default::default()},
+            depth_stencil:Some(wgpu::DepthStencilState{format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(true),depth_compare:Some(wgpu::CompareFunction::Greater),stencil:Default::default(),bias:Default::default()}),
+            multisample:Default::default(),fragment:Some(wgpu::FragmentState{module:free,entry_point:Some("fs_depth"),compilation_options:Default::default(),
+                targets:&[Some(wgpu::ColorTargetState{format,blend:None,write_mask:wgpu::ColorWrites::empty()})]}),multiview_mask:None,cache:gpu.pipeline_cache()});
+        let sky_pipeline=|format,entry|gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("forward lit sky"),layout:Some(pl),
+            vertex:wgpu::VertexState{module:free,entry_point:Some("vs_sky"),compilation_options:Default::default(),buffers:&[]},
+            primitive:Default::default(),
+            depth_stencil:Some(wgpu::DepthStencilState{format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(false),depth_compare:Some(wgpu::CompareFunction::GreaterEqual),stencil:Default::default(),bias:Default::default()}),
+            multisample:Default::default(),fragment:Some(wgpu::FragmentState{module:free,entry_point:Some(entry),compilation_options:Default::default(),
+                targets:&[Some(wgpu::ColorTargetState{format,blend:None,write_mask:wgpu::ColorWrites::ALL})]}),multiview_mask:None,cache:gpu.pipeline_cache()});
+        let (fs,fs_sky)=if srgb {("fs_srgb","fs_sky_srgb")} else {("fs","fs_sky")};
+        LitPipelines{opaque:pipeline(format,fs,false),blend:pipeline(format,fs,true),sky:sky_pipeline(format,fs_sky),prepass:self.prepass.then(||depth_only(format))}
+    }
+}
+
 impl Lit {
     fn new(gpu:&Gpu,layout0:&wgpu::BindGroupLayout,inputs:LitInputs,blend_table:&[[f32;4]])->Self {
         let entry=|binding,ty|wgpu::BindGroupLayoutEntry{binding,visibility:wgpu::ShaderStages::FRAGMENT,ty,count:None};
@@ -340,32 +415,8 @@ impl Lit {
         // text with the engine's own surface, the same in every game.
         let free_text=crate::shaders::forward_lit_game_free();
         let free=(inputs.source!=free_text).then(||gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("forward lit game-free"),source:wgpu::ShaderSource::Wgsl(free_text.into())}));
-        let free=free.as_ref().unwrap_or(&module);
         let pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:None,bind_group_layouts:&[Some(layout0),Some(&layout),Some(&surface_layout)],immediate_size:0});
-        let pipeline=|format,entry,blend:bool|gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("forward lit"),layout:Some(&pl),
-            vertex:wgpu::VertexState{module:&module,entry_point:Some("vs"),compilation_options:Default::default(),buffers:&[
-                Some(wgpu::VertexBufferLayout{array_stride:32,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2]}),
-                Some(wgpu::VertexBufferLayout{array_stride:64,step_mode:wgpu::VertexStepMode::Instance,attributes:&wgpu::vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Uint32,7=>Uint32,8=>Uint32,9=>Uint32]})]},
-            primitive:wgpu::PrimitiveState{cull_mode:None,..Default::default()},
-            depth_stencil:Some(wgpu::DepthStencilState{format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(!blend),depth_compare:Some(wgpu::CompareFunction::GreaterEqual),stencil:Default::default(),bias:Default::default()}),
-            multisample:Default::default(),fragment:Some(wgpu::FragmentState{module:&module,entry_point:Some(entry),compilation_options:Default::default(),
-                targets:&[Some(wgpu::ColorTargetState{format,blend:blend.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),write_mask:wgpu::ColorWrites::ALL})]}),multiview_mask:None,cache:gpu.pipeline_cache()});
-        let depth_only=|format|gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("forward lit depth"),layout:Some(&pl),
-            vertex:wgpu::VertexState{module:free,entry_point:Some("vs"),compilation_options:Default::default(),buffers:&[
-                Some(wgpu::VertexBufferLayout{array_stride:32,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2]}),
-                Some(wgpu::VertexBufferLayout{array_stride:64,step_mode:wgpu::VertexStepMode::Instance,attributes:&wgpu::vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Uint32,7=>Uint32,8=>Uint32,9=>Uint32]})]},
-            primitive:wgpu::PrimitiveState{cull_mode:None,..Default::default()},
-            depth_stencil:Some(wgpu::DepthStencilState{format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(true),depth_compare:Some(wgpu::CompareFunction::Greater),stencil:Default::default(),bias:Default::default()}),
-            multisample:Default::default(),fragment:Some(wgpu::FragmentState{module:free,entry_point:Some("fs_depth"),compilation_options:Default::default(),
-                targets:&[Some(wgpu::ColorTargetState{format,blend:None,write_mask:wgpu::ColorWrites::empty()})]}),multiview_mask:None,cache:gpu.pipeline_cache()});
-        let sky_pipeline=|format,entry|gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("forward lit sky"),layout:Some(&pl),
-            vertex:wgpu::VertexState{module:free,entry_point:Some("vs_sky"),compilation_options:Default::default(),buffers:&[]},
-            primitive:Default::default(),
-            depth_stencil:Some(wgpu::DepthStencilState{format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(false),depth_compare:Some(wgpu::CompareFunction::GreaterEqual),stencil:Default::default(),bias:Default::default()}),
-            multisample:Default::default(),fragment:Some(wgpu::FragmentState{module:free,entry_point:Some(entry),compilation_options:Default::default(),
-                targets:&[Some(wgpu::ColorTargetState{format,blend:None,write_mask:wgpu::ColorWrites::ALL})]}),multiview_mask:None,cache:gpu.pipeline_cache()});
-        let (unorm,srgb)=(wgpu::TextureFormat::Rgba8Unorm,wgpu::TextureFormat::Rgba8UnormSrgb);
-        let prepass=inputs.prepass.then(||(depth_only(unorm),depth_only(srgb)));
+        let shaders=LitShaders{free:free.unwrap_or_else(||module.clone()),module,pl,prepass:inputs.prepass};
         // No anisotropy: on an Adreno 740 anisotropic taps cost the shade
         // pass 3.4x (2026-11-25).
         let samp=gpu.device.create_sampler(&wgpu::SamplerDescriptor{label:Some("forward lit albedo"),address_mode_u:wgpu::AddressMode::Repeat,address_mode_v:wgpu::AddressMode::Repeat,
@@ -379,7 +430,7 @@ impl Lit {
             wgpu::BindGroupEntry{binding:0,resource:wgpu::BindingResource::Buffer(wgpu::BufferBinding{buffer:&surface,offset:0,size:wgpu::BufferSize::new(16)})},
             wgpu::BindGroupEntry{binding:1,resource:wgpu::BindingResource::Buffer(wgpu::BufferBinding{buffer:&surface,offset:0,size:wgpu::BufferSize::new(64)})},
             wgpu::BindGroupEntry{binding:2,resource:inputs.scene_tables.as_entire_binding()},wgpu::BindGroupEntry{binding:3,resource:inputs.instances.as_entire_binding()}]});
-        Self{opaque:pipeline(unorm,"fs",false),opaque_srgb:pipeline(srgb,"fs_srgb",false),blend:pipeline(unorm,"fs",true),blend_srgb:pipeline(srgb,"fs_srgb",true),prepass,sky:sky_pipeline(unorm,"fs_sky"),sky_srgb:sky_pipeline(srgb,"fs_sky_srgb"),
+        Self{unorm:shaders.make(gpu,wgpu::TextureFormat::Rgba8Unorm),srgb:None,shaders,
             layout,uniform,bind,albedo:inputs.albedo.clone(),samp,headlights:inputs.headlights.clone(),probe_samp,probes,blends,grid:None,bloom:Bloom::new(gpu),glow:(0.0,0.75),sky_sh:[[0.0;4];9],surface,surface_bind}
     }
     #[allow(clippy::too_many_arguments)]
@@ -458,6 +509,26 @@ impl Lit {
         let hidden=draw();assert_eq!(pixel(&hidden,32),0);assert_eq!(pixel(&hidden,96),0);
         scene.update_instance(0,mesh,glam::Affine3A::IDENTITY);scene.instances[0].hide_in_views(0);
         renderer.update_instances(&gpu,0,&scene.instances).unwrap();let shown=draw();assert!(pixel(&shown,32)>100&&pixel(&shown,96)>100);
+    }
+    #[test] fn low_tier_direct_srgb_eyes_match_its_own_output() {
+        // The low tier makes its sRGB pipelines at the first sRGB eye frame
+        // (no OpenXR runner here): the same picture as its Rgba8Unorm output.
+        let gpu=Gpu::new().unwrap();let mut scene=Scene::default();scene.graphics.forward_lit=true;
+        let m=scene.add_material(crate::scene::Material{tint:[0.8,0.3,0.1],layer:-1,roughness:0.5,flags:0,scale:1.,metal:0.});
+        let mesh=scene.add_mesh(&crate::primitives::quad(m).mesh());scene.add_instance(mesh,glam::Affine3A::IDENTITY);
+        let light=Lighting{sun_lux:20000.,sky_lux:5000.,ev100:12.,..Default::default()};
+        let renderer=crate::Renderer::new(&gpu,&scene,&light);
+        let camera=crate::Camera{pos:Vec3::new(0.3,0.2,3.),target:Vec3::ZERO,fov_y:1.,near:0.05};
+        let views=[ViewRect{cam:camera,x:0,y:0,w:64,h:64}];
+        let offscreen=renderer.try_render_views(&gpu,&views,&light,64,64,&[]).unwrap().0;
+        let eye=gpu.device.create_texture(&wgpu::TextureDescriptor{label:Some("direct sRGB low tier eye"),size:wgpu::Extent3d{width:64,height:64,depth_or_array_layers:1},mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format:wgpu::TextureFormat::Rgba8UnormSrgb,usage:wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::COPY_SRC,view_formats:&[]});
+        renderer.try_render_eye_targets(&gpu,&views,&light,&[&eye]).unwrap();
+        let direct=gpu.read_rgba8(&eye);
+        let worst=direct.iter().zip(&offscreen).map(|(a,b)|a.abs_diff(*b)).max().unwrap();
+        // Hardware sRGB encoding of the eye against the shader's own
+        // encoding (fs vs fs_srgb): a few levels apart, not a picture apart.
+        assert!(worst<=8,"direct sRGB eye differs from the offscreen output by {worst}");
+        assert!(offscreen.chunks_exact(4).any(|p|p[0]>p[2]+40),"the lit quad is missing");
     }
     #[test] fn minimum_skips_owners_beyond_the_draw_distance_or_too_small_to_see() {
         let gpu=Gpu::new().unwrap();
