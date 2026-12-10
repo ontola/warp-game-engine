@@ -42,6 +42,9 @@ pub const MAX_BRICKS_PER_LEVEL: usize = 128;
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
     pub reference_cell_size: f32,
+    /// The whole plant's own volume (the root group) starts at this many
+    /// reference cells.
+    pub root_cell_scale: f32,
     /// Measure three finer triangle cuts before the first voxel candidate.
     pub triangle_refinements: bool,
     /// Candidate zero retains the reference grid when it fits the brick cap.
@@ -74,7 +77,7 @@ pub struct Config {
 }
 impl Default for Config {
     fn default() -> Self {
-        Self { reference_cell_size: 0.075, triangle_refinements: false, levels: 3, samples_per_cell: 1,
+        Self { reference_cell_size: 0.075, root_cell_scale: 4.0, triangle_refinements: false, levels: 3, samples_per_cell: 1,
             diagnostic_resolution: 16, estimated_errors: false, max_bricks_per_level: 128,
             max_total_bricks: 384, max_reference_voxels: 65_536,
             max_output_voxels: 24_576, max_axis_cells: 1024,

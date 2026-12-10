@@ -120,21 +120,33 @@ impl CookedPlant {
             result.sort_by(|a,b|b.spatial_error.total_cmp(&a.spatial_error).then(b.level.cmp(&a.level)));
             result
         };
-        let push_chain=|recipe:&mut SharedSelectionRecipe,branch:usize,bound:[f32;4]|->Result<(),String> {
-            for c in candidates(branch) {
+        // A level's spatial error is its cell plus how far wind may move what
+        // it holds still. A finer level of the same group moves no better, so
+        // only the group's finest level carries the motion: that is where
+        // the cut decides to split. With the motion on every level a grown
+        // tree (over a metre of sway) stepped to its finest level wherever
+        // that sway was more than the target, 150 m out with cells under a
+        // pixel, and the splats ran out before the near trees got theirs.
+        let level_error=|c:&crate::aggregate_lod::Candidate,volume:&VoxelAsset,finest:bool| {
+            if finest {c.spatial_error} else {c.spatial_error.min(1.5*3.0f32.sqrt()*volume.levels[c.level as usize].cell_size)}
+        };        let push_chain=|recipe:&mut SharedSelectionRecipe,branch:usize,bound:[f32;4]|->Result<(),String> {
+            let chain=candidates(branch);let last=chain.len().saturating_sub(1);
+            for (k,c) in chain.into_iter().enumerate() {
                 if !c.spatial_error.is_finite() || c.spatial_error<0. || self.branches[branch].volume.as_ref().is_none_or(|a|c.level as usize>=a.levels.len()) {
                     return Err("invalid cooked aggregate candidate".into());
                 }
                 let rep=recipe.representations.len()as u32;
                 recipe.representations.push(SelectedRepresentation::Voxel {branch:branch as u32,branch_id:self.branches[branch].id,level:c.level});
                 let next=recipe.nodes.len()as u32+1;
-                recipe.nodes.push(Node {sphere:bound,error:[c.spatial_error,admission_footprint(&c,policy).unwrap(),0.,0.],links:[next,0,rep,0]});
+                let error=level_error(&c,self.branches[branch].volume.as_ref().unwrap(),k==last);
+                recipe.nodes.push(Node {sphere:bound,error:[error,admission_footprint(&c,policy).unwrap(),0.,0.],links:[next,0,rep,0]});
             }
             Ok(())
         };
         push_chain(&mut recipe,0,sphere)?;
         let root_chain=recipe.nodes.len();
-        fn emit_group(plant:&CookedPlant,group:usize,recipe:&mut SharedSelectionRecipe,bounds:&[Option<[f32;4]>],policy:crate::aggregate_lod::Policy,
+        // `above`: the finest cell of the nearest group above that has levels.
+        fn emit_group(plant:&CookedPlant,group:usize,above:f32,recipe:&mut SharedSelectionRecipe,bounds:&[Option<[f32;4]>],policy:crate::aggregate_lod::Policy,
             push_chain:&impl Fn(&mut SharedSelectionRecipe,usize,[f32;4])->Result<(),String>)->Result<(),String> {
             let g=&plant.geometry[group];
             if let Some(branch)=g.source_branch {
@@ -150,8 +162,14 @@ impl CookedPlant {
             recipe.nodes.push(Node {sphere:bound,error:[0.;4],links:[NONE,end,rep,0]});
             for node in &mut recipe.nodes[start..] {node.links[1]=end;}
             }else {
-                let start=recipe.nodes.len();
-                if let Some(volume)=&g.volume {
+                let start=recipe.nodes.len();let mut above=above;
+                // A group between the whole plant and its branches is a step of
+                // the cut only if it shows finer cells than what it replaces.
+                // A grown oak's half crown fits 60 cm cells where the whole
+                // tree has 30: stopping there drew balls.
+                let finer=|volume:&VoxelAsset|g.aggregate.iter().filter(|c|!c.source_only && admitted(c,policy)).map(|c|volume.levels[c.level as usize].cell_size).fold(f32::INFINITY,f32::min);
+                if let Some(volume)=g.volume.as_ref().filter(|v|finer(v)<above) {
+                    above=finer(volume);
                     let mut components=g.members.iter().map(|&m|bounds[plant.placements[m as usize].branch].unwrap()).collect::<Vec<_>>();
                     let (lo,hi)=support(volume);let frame=&plant.branches[g.frame_branch as usize];
                     let center=frame.assembly_rest.transform_point3((lo+hi)*0.5);
@@ -159,15 +177,17 @@ impl CookedPlant {
                     let bound=enclosing(&components);
                     let mut candidates=g.aggregate.iter().filter(|c|admitted(c,policy)).collect::<Vec<_>>();
                     candidates.sort_by(|a,b|b.spatial_error.total_cmp(&a.spatial_error).then(b.level.cmp(&a.level)));
-                    for c in candidates {
+                    let last=candidates.len().saturating_sub(1);
+                    for (k,c) in candidates.into_iter().enumerate() {
                         let rep=recipe.representations.len()as u32;let next=recipe.nodes.len()as u32+1;
                         recipe.representations.push(SelectedRepresentation::GroupVoxel {group:group as u32,frame_branch:g.frame_branch,level:c.level});
-                        recipe.nodes.push(Node {sphere:bound,error:[c.spatial_error,admission_footprint(c,policy).unwrap(),0.,0.],links:[next,0,rep,0]});
+                        let error=if k==last {c.spatial_error} else {c.spatial_error.min(1.5*3.0f32.sqrt()*volume.levels[c.level as usize].cell_size)};
+                        recipe.nodes.push(Node {sphere:bound,error:[error,admission_footprint(c,policy).unwrap(),0.,0.],links:[next,0,rep,0]});
                     }
                 }
                 let chain_end=recipe.nodes.len();
                 for child in g.children.ok_or("geometry group has neither children nor source")? {
-                    emit_group(plant,child as usize,recipe,bounds,policy,push_chain)?;
+                    emit_group(plant,child as usize,above,recipe,bounds,policy,push_chain)?;
                 }
                 let end=recipe.nodes.len()as u32;
                 if start<chain_end {
@@ -179,7 +199,8 @@ impl CookedPlant {
             Ok(())
         }
         if self.geometry.is_empty(){return Err("shared selection requires cooked geometry groups".into());}
-        emit_group(self,0,&mut recipe,&bounds,policy,&push_chain)?;
+        let whole=candidates(0).iter().map(|c|volume.levels[c.level as usize].cell_size).fold(f32::INFINITY,f32::min);
+        emit_group(self,0,whole,&mut recipe,&bounds,policy,&push_chain)?;
         let end=recipe.nodes.len()as u32;
         if end as usize==root_chain {return Err("shared plant has no source leaves".into());}
         let mut sphere=sphere;let center=Vec3::from_slice(&sphere);

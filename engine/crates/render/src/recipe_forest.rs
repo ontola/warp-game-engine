@@ -40,7 +40,8 @@ pub fn aggregate_config() -> Config {
     // cells; the rest started at 7.5 cm (recipe_forest fine_cell_probe).
     let bricks = crate::switches::BRANCH_BRICKS.parse::<usize>()
         .filter(|b| (1..=crate::foliage_volume_data::MAX_PACKED_BRICKS_PER_LEVEL).contains(b)).unwrap_or(base.max_bricks_per_level);
-    let base = Config { max_bricks_per_level: bricks, max_total_bricks: base.max_total_bricks * bricks.div_ceil(base.max_bricks_per_level), ..base };
+    let more = bricks.div_ceil(base.max_bricks_per_level);
+    let base = Config { max_bricks_per_level: bricks, max_total_bricks: base.max_total_bricks * more, max_output_voxels: base.max_output_voxels * more, ..base };
     let cell = crate::switches::BRANCH_CELL_M.parse::<f32>()
         .filter(|c| (0.01..base.reference_cell_size).contains(c));
     let Some(cell) = cell else { return base };
@@ -100,23 +101,41 @@ const GROWN_ASSEMBLY_VERSION: u32 = 14;
 
 /// A grown limb holds many more parts than a recipe branch: sixteen times
 /// the reference cells, scratch and samples, and 4 GiB of build memory per group.
+/// Bricks a level of a grown tree's group may hold (the most a level packs).
+const GROWN_BRICKS: usize = crate::foliage_volume_data::MAX_PACKED_BRICKS_PER_LEVEL;
 fn grown_config(base: Config) -> Config {
     // The root's whole-subtree cook takes every placement: room for all a
     // grown plant may have. Errors are estimated (KERN_MEASURED_ERRORS=1
     // measures them with rays, minutes for an old tree).
+    let bricks = base.max_bricks_per_level.max(GROWN_BRICKS);
     Config { max_placements: base.max_placements.max(crate::plant_growth_assembly::limits().max_instances),
         max_reference_voxels: base.max_reference_voxels * 16, max_scratch_bytes: base.max_scratch_bytes * 16,
         max_samples: base.max_samples * 16, max_source_triangles: base.max_source_triangles * 4,
         max_diagnostic_steps: base.max_diagnostic_steps * 16, max_build_bytes: base.max_build_bytes.max(4 << 30),
-        estimated_errors: crate::switches::MEASURED_ERRORS.var().map_or(true, |v| v == "0"), ..base }
+        estimated_errors: crate::switches::MEASURED_ERRORS.var().map_or(true, |v| v == "0"),
+        // A grown tree's groups are 5 to 20 m long. At a recipe branch's 128
+        // bricks their finest level had 30 to 120 cm cells (the whole oak:
+        // 1.2 m), which the camera showed as balls wherever it drew voxels.
+        // Room for the cells the config asks for, and three more levels so
+        // the coarse ones stay for far trees and shadows.
+        max_bricks_per_level: bricks, levels: base.levels + if bricks > base.max_bricks_per_level { 3 } else { 0 },
+        max_total_bricks: base.max_total_bricks.max(2 * bricks), max_output_voxels: base.max_output_voxels.max(96 * bricks), ..base }
 }
 
+/// The aggregate cook of a grown plant: limbs down to 15 cm cells and the
+/// whole plant down to 30 cm. A voxel takes about 56 bytes on the GPU: at
+/// 7.5 cm a 55 year oak is over a million of them, eight ages did not fit
+/// the voxel page cache and the trees fell back to their coarsest level.
+fn grown_aggregate_config() -> Config {
+    let base = grown_config(aggregate_config());
+    Config { reference_cell_size: base.reference_cell_size * 2.0, root_cell_scale: 2.0, ..base }
+}
 /// One grown plant without the cache, and the milliseconds of each stage:
 /// grow, assemble, cook_aggregate (source + voxel levels per branch and
 /// geometry group) and cook_proxy (the whole-plant voxel pyramid).
 pub fn cook_grown_stages(species: crate::plant_growth::Species, age: u32, seed: u64, parts: &crate::plant_growth_assembly::Parts,
     look: crate::plant_growth_assembly::Look) -> Result<(CookedPlant, [f64; 4]), String> {
-    let (config, proxy) = (grown_config(aggregate_config()), grown_config(proxy_config()));
+    let (config, proxy) = (grown_aggregate_config(), grown_config(proxy_config()));
     let mut at = web_time::Instant::now();
     let mut lap = || { let ms = at.elapsed().as_secs_f64() * 1000.0; at = web_time::Instant::now(); ms };
     let plant = crate::plant_growth::grow(&species, age, seed);
@@ -136,7 +155,7 @@ pub fn cook_grown(variants: &[(crate::plant_growth::Species, u32, u64)], parts: 
     look: crate::plant_growth_assembly::Look, cache: Option<&Path>) -> Result<Vec<Cooked>, String> {
     // A grown limb carries far more parts than a recipe branch: give each
     // group the proxy's working memory.
-    let (config, proxy) = (grown_config(aggregate_config()), grown_config(proxy_config()));
+    let (config, proxy) = (grown_aggregate_config(), grown_config(proxy_config()));
     let limits = crate::plant_growth_assembly::limits();
     crate::par::scope(|scope| {
         let _ = scope;
@@ -689,6 +708,36 @@ mod fine_cell_probe {
         for (_, (cell, n, area, luma, sigma, leaf, assets)) in rows {
             println!("cell {cell:.4} m: assets {assets:4} voxels {n:8} area {area:9.2} m2 albedo luma {:.4} mean max-sigma {:.1}/m leaf {:.3}",
                 luma / area.max(1e-12), sigma / n.max(1) as f64, leaf / n.max(1) as f64);
+        }
+    }
+}
+
+#[cfg(test)]
+mod voxel_cells {
+    /// What cells each grown species' voxels have: the proxy, the root and
+    /// the branch groups. `cargo test --release -p render --lib voxel_cells -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn print() {
+        use crate::{plant_growth::Species, plant_growth_assembly::{Look, Parts}};
+        for (name, species, look) in [("spruce", Species::norway_spruce(), Look::norway_spruce()), ("pine", Species::jeffrey_pine(), Look::jeffrey_pine()),
+            ("birch", Species::silver_birch(), Look::silver_birch()), ("oak", Species::english_oak(), Look::english_oak())] {
+            let (plant, _) = super::cook_grown_stages(species, 55, 1, &Parts::for_look(&look), look).unwrap();
+            let levels = |a: &crate::foliage_voxel::VoxelAsset| a.levels.iter().map(|l| format!("{:.3}m:{}", l.cell_size, l.voxels.len())).collect::<Vec<_>>().join(" ");
+            println!("{name} proxy  {}", plant.proxy().map(levels).unwrap_or_default());
+            let assets: Vec<_> = plant.voxel_assets().collect();
+            println!("{name} root   {}", levels(assets[0]));
+            let policy = crate::aggregate_lod::Policy { max_error_pixels: 1., allow_sampled_optics: true, measured_source_cuts: false, proxy_pixels: 1., proxy_pixels_from: 0., ..Default::default() };
+            println!("{name} evidence {:?}", plant.selection_evidence(policy));
+            let recipe = plant.shared_selection_recipe(policy).unwrap();
+            println!("{name} recipe nodes {} of which root direct {}", recipe.nodes.len(), recipe.representations.iter().filter(|r| matches!(r, crate::vegetation_asset::SelectedRepresentation::Voxel { branch: 0, .. })).count());
+            let mut by_cell = std::collections::BTreeMap::<u32, (usize, usize, f32)>::new();
+            for a in &assets[1..] {
+                let (l, b) = (&a.levels[0], a.source_bounds);
+                let e = by_cell.entry((l.cell_size * 10000.0) as u32).or_default();
+                e.0 += 1; e.1 += l.voxels.len(); e.2 += (0..3).map(|k| b[1][k] - b[0][k]).fold(0.0, f32::max);
+            }
+            for (cell, (n, voxels, extent)) in by_cell { println!("{name} groups finest {:.4} m: {n} groups, {} voxels each, {:.1} m longest side", cell as f32 / 10000.0, voxels / n, extent / n as f32); }
         }
     }
 }

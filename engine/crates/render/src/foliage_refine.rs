@@ -101,7 +101,7 @@ impl Refiner {
         Self {capacity,budget_layout,budget_scratch:Default::default(),budget,
             queue:storage("foliage complete cut queues and prefixes",(blocks as u64+(capacity.div_ceil(256)as u64+1)*32)*16),
             halves:[[0u32,capacity,capacity,blocks,selected[0],selected[1],selected[2],selected[3]],[capacity,0,capacity,blocks,selected[0],selected[1],selected[2],selected[3]]].map(|h|{use wgpu::util::DeviceExt;gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {label:Some("foliage queue halves"),contents:bytemuck::cast_slice(&h),usage:wgpu::BufferUsages::UNIFORM})}),
-            state:storage("foliage selection counters and refinement allocation",STATE_OFFSET+384),
+            state:storage("foliage selection counters and refinement allocation",STATE_OFFSET+400),
             args:gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("foliage refinement indirect"),size:36,usage:wgpu::BufferUsages::INDIRECT|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false}),
             pipelines,layout,binds:Default::default(),fast:std::sync::atomic::AtomicBool::new(Self::default_fast() || !budgeted),budgeted,
             worked:gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("foliage refinement rounds used"),size:4,usage:wgpu::BufferUsages::COPY_SRC|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false}),
@@ -255,8 +255,9 @@ impl Refiner {
     pub fn encode(&self,gpu:&Gpu,enc:&mut wgpu::CommandEncoder,s:&Selector) {
         // state[88] persists too: the shadow slot allowance from the last fast_adapt.
         // state[78..80] persists across encodes (error-cut scales: 79 camera, 78 shadow; 85 camera source),
-        // and 82..85 (splat feedback: stored camera splats, booking ratio, reserved).
-        let binds=[self.bind(gpu,s,0),self.bind(gpu,s,1)];enc.clear_buffer(&self.state,STATE_OFFSET+0,Some(78*4));enc.clear_buffer(&self.state,STATE_OFFSET+80*4,Some(2*4));enc.clear_buffer(&self.state,STATE_OFFSET+86*4,Some(2*4));enc.clear_buffer(&self.state,STATE_OFFSET+89*4,None);
+        // and 82..85 (splat feedback: stored camera splats, booking ratio, reserved)
+        // and 96 (the camera's level scale).
+        let binds=[self.bind(gpu,s,0),self.bind(gpu,s,1)];enc.clear_buffer(&self.state,STATE_OFFSET+0,Some(78*4));enc.clear_buffer(&self.state,STATE_OFFSET+80*4,Some(2*4));enc.clear_buffer(&self.state,STATE_OFFSET+86*4,Some(2*4));enc.clear_buffer(&self.state,STATE_OFFSET+89*4,Some(7*4));
         // state[80]: error cut active, so work() books visible splats (set before seed).
         if self.error_cut() {self.dispatch(enc,&binds[0],21,Some(1),0);}
         self.dispatch(enc,&binds[0],0,Some(s.count.div_ceil(256)),0);
