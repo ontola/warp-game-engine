@@ -1,0 +1,30 @@
+{
+  "$schema": "https://raw.githubusercontent.com/ontola/gamepad-party/main/catalog/schema.json",
+  "id": "bombing-bugs-warp",
+  "title": "Bombing Bugs",
+  "tagline": "Tiny bugs. Big trouble. Plant bombs, blow open the sand and be the last bug standing in a clay garden.",
+  "developer": "Joep Meindertsma",
+  "players": {
+    "min": 1,
+    "max": 4,
+    "best": 4,
+    "keyboard": true,
+    "shared_keyboard": 2
+  },
+  "match_minutes": 3,
+  "price": "free",
+  "tags": [
+    "party",
+    "arena",
+    "versus",
+    "teams",
+    "bombs",
+    "warp",
+    "luau"
+  ],
+  "integration": {
+    "level": "integrated",
+    "protocol": 1
+  },
+  "links": {}
+}

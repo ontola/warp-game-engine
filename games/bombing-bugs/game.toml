@@ -1,0 +1,13 @@
+title = "Bombing Bugs"
+id = "bombing-bugs"
+tick_rate = 60
+split = false
+players = 1
+bots = 3
+min_players = 2
+seed = 1
+fresh_seed = true
+sky = "afternoon:clear"
+max_entities = 2400
+steps = 8000000
+memory_mb = 256
