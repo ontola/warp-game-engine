@@ -9,11 +9,11 @@ use app::{Config, Game};
 pub(crate) type Loaded = Result<(Config, Box<dyn Game>), String>;
 
 /// Whether `folder` is one of these (not a Luau game), built into this
-/// host. Sideways and Growing Guns are the page's only (wasm32 dependencies).
+/// host. Sideways is the page's only (a wasm32 dependency).
 #[allow(dead_code)]
 pub(crate) fn is_builtin(folder: &str) -> bool {
-    matches!(folder, "spellstorm" | "spaceracer")
-        || (cfg!(target_arch = "wasm32") && matches!(folder, "sideways" | "growing-guns"))
+    matches!(folder, "spellstorm" | "spaceracer" | "growing-guns")
+        || (cfg!(target_arch = "wasm32") && folder == "sideways")
 }
 
 /// Every Rust game some host builds in; each host has only some of them.
