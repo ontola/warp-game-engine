@@ -316,6 +316,8 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
         scene.mark_foliage();
         planted += 1;
     }
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    app::web::log(&format!("Sideways: {planted} card trees, {} scene", if light() { "light" } else { "full" }));
     let _ = planted;
     step(pause).await;
     let rock_tex = assets.texture(&mut scene, "textures/mossy_rock_albedo.jpg")?;
@@ -352,7 +354,7 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
     // Native tuft footprints are sampled in course order. Bound the total GPU
     // instance list regardless of stage size, with the same distribution for every seat.
     let count: usize = scenery.terrain.iter().map(|chunk| chunk.grass.len()).sum();
-    let stride = count.div_ceil(12_000).max(1);
+    let stride = count.div_ceil(if light() { 5_000 } else { 12_000 }).max(1);
     for spot in scenery
         .terrain
         .iter()
@@ -422,4 +424,23 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
         scene.stats()
     ));
     Ok(Built { scene, cars })
+}
+
+/// The lighter browser scene (fewer grass tufts): on a phone and on a
+/// computer without an NVIDIA or AMD GPU (Apple, integrated, and Firefox,
+/// which names none), as Spellstorm's lite scene (Joep, 10 December 2026:
+/// Sideways ran badly in Zen on an M1). `?graphics=high` draws the full one.
+pub fn light() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        app::web::mobile() || app::web::device_level() < app::graphics::Level::High
+    }
+    #[cfg(target_os = "android")]
+    {
+        app::web::mobile()
+    }
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    {
+        false
+    }
 }
