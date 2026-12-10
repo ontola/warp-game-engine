@@ -49,7 +49,15 @@ pub struct Config {
     trail_interval: f32,
     heat_pixels: f32,
     boost_heat_pixels: f32,
+    /// How much of the boost look a jet shows at full normal throttle
+    /// (0: the old small jet, 1: the old boost jet, without its lightning).
+    #[serde(default)] cruise_look: f32,
+    /// What a boost adds on top of that, in the same units (1: one old boost).
+    #[serde(default = "one")] boost_extra: f32,
+    /// How much a boosting plume swells toward its tail (0: plain taper).
+    #[serde(default)] boost_flare: f32,
 }
+fn one() -> f32 { 1. }
 impl Config {
     fn load(root: &Path) -> Result<Self, String> {
         let mut host = Host::new(Limits::default(), |_, _| Ok(()))?;
@@ -225,14 +233,18 @@ fn glow(at: Vec3, size: [f32; 2], color: Vec3, effect: u32) -> Sprite {
 }
 
 /// One bounded ray-integrated gas volume per engine, with octahedral axis packing.
-fn plume(at: Vec3, axis: Vec3, length: f32, radius: f32, color: Vec3, time: f32) -> Sprite {
+/// `flare` 0..1: the plume swells toward its tail (encoded with the length;
+/// jets.wgsl effect 15 decodes it).
+fn plume(at: Vec3, axis: Vec3, length: f32, radius: f32, color: Vec3, time: f32, flare: f32) -> Sprite {
+    let flare = flare.clamp(0., 1.);
+    let radius = radius * (1. + 0.35 * flare);
     let n=axis/axis.abs().element_sum();
     let mut oct=n.truncate();
     if n.z<0. {oct=glam::Vec2::new((1.-n.y.abs())*if n.x>=0. {1.}else{-1.},(1.-n.x.abs())*if n.y>=0. {1.}else{-1.});}
     let bound=((length*0.5).powi(2)+radius*radius).sqrt()*1.12;
     let mut s=glow(at+axis*length*0.5,[bound*2.;2],color,15);
     s.facing=render::sprites::Facing::Screen;s.depth_test=render::sprites::DepthTest::Shader;
-    s.params=[oct.x,oct.y,length,time];s
+    s.params=[oct.x,oct.y,length.min(999.)+(flare*100.).round()*1000.,time];s
 }
 impl Jets {
     pub fn new(root: &Path) -> Result<Self, String> {
@@ -430,7 +442,10 @@ impl Jets {
             };
             // Integrate rather than multiply absolute time by the changing speed.
             // The exhaust overtakes the camera, travelling faster than the racer.
-            e.travel = (e.travel + dt * (p.speed as f32 + 220. + e.power * 160. + boost * 220.))
+            // The jet's look: the boost look at cruise (cruise_look), and a
+            // boost on top (boost_extra). `boost` alone drives the lightning.
+            let look = c.cruise_look * e.power.clamp(0., 1.) * if thrust { 1. } else { 0. } + boost * c.boost_extra;
+            e.travel = (e.travel + dt * (p.speed as f32 + 220. + e.power * 160. + look * 220.))
                 .rem_euclid(18.);
             for side in 0..2 {
                 let sign = if side == 0 { -1. } else { 1. };
@@ -443,19 +458,19 @@ impl Jets {
                 let length = (c.idle_length
                     + e.power * c.throttle_length
                     + drive * e.power * c.acceleration_length
-                    + boost * c.boost_length)
-                    * (1. + boost * (surge - 0.3) * 0.35);
+                    + look * c.boost_length)
+                    * (1. + look * (surge - 0.3) * 0.35);
                 let axis = -pose.basis.z_axis;
                 if e.power > 0.015 || (race.countdown>0. && alive) {
                     let engine_color=Vec3::from_array(c.exhaust_color);
                     let lamp_power=if race.countdown>0. {0.04+e.power*0.12}else{e.power};
                     let light = engine_color * radiance * lamp_power;
-                    let plasma = light * (1. + boost * (c.boost_radiance - 1.));
+                    let plasma = light * (1. + look * (c.boost_radiance - 1.));
                     if thrust && self.volume_plumes {self.sprites.push(plume(at,axis,length,
-                        c.width*0.5*(1.+boost*(c.boost_width-1.+surge*0.15)),plasma,phase));}
+                        c.width*0.5*(1.+look*(c.boost_width-1.+surge*0.15)),plasma,phase,boost*c.boost_flare));}
                     let core = at + axis * 0.08;
-                    let nozzle_size=1.1+boost*0.2;
-                    let mut nozzle=glow(core,[nozzle_size;2],plasma*(2.+boost),2);
+                    let nozzle_size=1.1+look*0.2;
+                    let mut nozzle=glow(core,[nozzle_size;2],plasma*(2.+look),2);
                     nozzle.facing=render::sprites::Facing::Screen;
                     nozzle.depth_test=render::sprites::DepthTest::Source;
                     self.sprites.push(nozzle);
@@ -463,17 +478,17 @@ impl Jets {
                     // Screen-facing sizing is per viewport; source-depth gating
                     // in effect 13 prevents enlarged halos leaking through walls.
                     if thrust {
-                    let glare_size=1.4+boost*0.35;
+                    let glare_size=1.4+look.min(1.)*0.35;
                     let mut glare=glow(core,[glare_size;2],plasma*1.8,13);
                     glare.facing=render::sprites::Facing::Screen;
                     glare.depth_test=render::sprites::DepthTest::Source;
-                    glare.min_pixels=c.engine_glare_pixels*(1.+boost*0.45);
-                    glare.params=[core.x,core.y,core.z,boost];
+                    glare.min_pixels=c.engine_glare_pixels*(1.+look.min(1.)*0.45); // glare stays bounded
+                    glare.params=[core.x,core.y,core.z,look.min(1.)];
                     self.sprites.push(glare);
                     let mut flare = glow(
                         core,
-                        [9. + boost * 3., 2.7 + boost * 0.9],
-                        light * (0.6 + boost * 0.7),
+                        [9. + look * 3., 2.7 + look * 0.9],
+                        light * (0.6 + look * 0.7),
                         3,
                     );
                     flare.params = [core.x, core.y, core.z, 0.];
@@ -485,8 +500,8 @@ impl Jets {
                         direction: axis,
                         intensity_cd: engine_color
                             * lamp_power
-                            * (c.light_power + boost * c.boost_light_power * (0.7 + surge * 0.3)),
-                        range_m: 19. + boost * 9.,
+                            * (c.light_power + look * c.boost_light_power * (0.7 + surge * 0.3)),
+                        range_m: 19. + look * 9.,
                         inner_cos: 1.,
                         outer_cos: -1.,
                         source_radius_m: 0.7,
@@ -501,7 +516,7 @@ impl Jets {
                             1.,
                             i as f32 + side as f32 * 0.3,
                             time,
-                            c.heat_pixels + boost * c.boost_heat_pixels,
+                            (c.heat_pixels + look * c.boost_heat_pixels).min(6.),
                         ],
                     });
                     for k in 0..6 {
@@ -512,7 +527,7 @@ impl Jets {
                         let pos = at + axis * distance + jitter * age * 0.45;
                         let mut w = shaft(
                             pos,
-                            pos + axis * (1.2 + boost * 0.8),
+                            pos + axis * (1.2 + look * 0.8),
                             0.24 + age * 0.24,
                             light * 0.12,
                             4,

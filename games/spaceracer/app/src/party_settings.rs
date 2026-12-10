@@ -15,7 +15,10 @@ pub struct Live {
     pub near_shadows: bool,
     #[serde(default)]
     pub infinite_boost: bool,
+    #[serde(default = "one")]
+    pub speed_scale: f64,
 }
+fn one() -> f64 { 1. }
 pub struct Settings {
     host: Host,
     pub values: Value,
@@ -82,7 +85,7 @@ mod tests {
     #[test]
     fn settings_validate_and_restore_without_changing_other_values() {
         let mut s = Settings::new(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()).unwrap();
-        assert_eq!(s.specs.as_array().unwrap().len(), 12);
+        assert_eq!(s.specs.as_array().unwrap().len(), 13);
         for (k, v) in [
             ("boost_cost", json!(35)),
             ("boost_duration", json!(150)),

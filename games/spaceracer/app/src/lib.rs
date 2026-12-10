@@ -380,6 +380,7 @@ impl Racer {
         for p in &mut self.race.pilots {
             p.boost_cost = self.live_settings.cost;
             p.boost_duration = self.live_settings.duration;
+            p.speed_scale = self.live_settings.speed_scale;
         }
         self.race.balance.refill_rate = self.live_settings.refill;
         self.race.balance.respawn_seconds = self.live_settings.recovery;

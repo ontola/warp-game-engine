@@ -21,6 +21,7 @@ pub fn toward(a: f64, b: f64, d: f64) -> f64 {
         a + (b - a).signum() * d
     }
 }
+fn unit() -> f64 { 1.0 }
 fn wrap(a: f64) -> f64 {
     (a + PI).rem_euclid(2.0 * PI) - PI
 }
@@ -132,6 +133,10 @@ pub struct Pilot {
     pub finished: bool,
     pub boost_cost: f64,
     pub boost_duration: f64,
+    /// Scales top, boost and maximum speed and thrust (party setting
+    /// "Base speed"; 1 is the original 850 km/h cruise).
+    #[serde(default = "unit")]
+    pub speed_scale: f64,
 }
 impl Default for Pilot {
     fn default() -> Self {
@@ -171,6 +176,7 @@ impl Default for Pilot {
             finished: false,
             boost_cost: 22.0,
             boost_duration: 1.25,
+            speed_scale: 1.0,
         }
     }
 }
@@ -270,7 +276,8 @@ impl Pilot {
             && self.emp_time <= 0.0;
         let fast = (self.boost > 0.0 || self.on_pad) && brake < 0.05;
         let stacked = fast && self.boost > 0.0 && self.on_pad;
-        let target = if stacked {
+        let scale = self.speed_scale.clamp(0.5, 2.0);
+        let target = scale * if stacked {
             STACK_BOOST_SPEED
         } else if fast {
             BOOST_SPEED
@@ -280,7 +287,7 @@ impl Pilot {
         let target = target + loose * 60.0 - planted * 35.0;
         let drag = 1.0 - self.slipstream * if fast { 0.12 } else { 0.26 };
         let mut accel =
-            throttle * (1.0 - brake * 0.9) * 160.0 * gains.thrust * (1.0 - (self.speed / target).powi(2) * drag);
+            throttle * (1.0 - brake * 0.9) * 160.0 * scale * gains.thrust * (1.0 - (self.speed / target).powi(2) * drag);
         if fast {
             accel += (target - self.speed).max(0.0) * if stacked { 4.2 } else { 3.0 };
         }
@@ -291,8 +298,8 @@ impl Pilot {
         accel -= steer.abs() * self.speed * lerp(0.045, 0.08, self.slide)
             + n.slope * 28.0 * self.heading.cos();
         self.acceleration = accel.max(0.0);
-        self.speed = (self.speed + accel * dt).clamp(0.0, MAX_SPEED);
-        let instability = smooth(435.0, 605.0, self.speed) * (1.0 - planted.clamp(0.0, 1.0) * 0.72);
+        self.speed = (self.speed + accel * dt).clamp(0.0, MAX_SPEED * scale);
+        let instability = smooth(435.0 * scale, 605.0 * scale, self.speed) * (1.0 - planted.clamp(0.0, 1.0) * 0.72);
         let yaw = steer * gains.steering * gains.response * lerp(1.65, 3.8, self.slide) * (1.0 + instability * 0.22);
         let assistance = gains.yaw_assist * gains.response * smooth(35.0, 130.0, self.speed)
             * lerp(3.5, 0.8, self.slide)

@@ -22,4 +22,7 @@ return {
     radiance = 2.6, exhaust_color = {.12, .4, 1}, trail_radiance = .065, light_power = 650, boost_light_power = 3400,
     trail_life = .24, trail_interval = .016,
     heat_pixels = .7, boost_heat_pixels = 2.3,
+    -- Joep 2026-12-10: the boost look becomes the normal jet (no lightning);
+    -- a boost adds a bigger jet that swells toward its tail, plus lightning.
+    cruise_look = 1, boost_extra = 1.3, boost_flare = 1,
 }
