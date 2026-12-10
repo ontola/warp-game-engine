@@ -332,8 +332,13 @@ impl Forward {
                     for (_,_,indices,instances,solid) in &draws {if *solid {pass.draw_indexed(indices.clone(),0,instances.clone());}}
                     pass.set_pipeline(&l.opaque);
                 }
-                for (_,blend,indices,instances,_) in draws {
+                // Solid draws after the prepass take `shaded` (no depth write).
+                let mut current_solid=false;
+                for (_,blend,indices,instances,solid) in draws {
                     if blend && !blending && let Some(l)=lit {blending=true;sky(&mut pass,l);pass.set_pipeline(&l.blend);}
+                    if !blending && let Some(l)=lit && let Some(shaded)=&l.shaded && solid!=current_solid {
+                        current_solid=solid;pass.set_pipeline(if solid {shaded} else {&l.opaque});
+                    }
                     pass.draw_indexed(indices,0,instances);
                 }
                 if !blending && let Some(l)=lit {sky(&mut pass,l);}
@@ -424,6 +429,12 @@ struct LitShaders {
 /// The low tier's pipelines for one output format.
 struct LitPipelines {
     opaque:wgpu::RenderPipeline,blend:wgpu::RenderPipeline,
+    /// Solid meshes after the depth prepass: depth already written, so no
+    /// write here. The shader can `discard` (cutouts), and a GPU runs depth
+    /// tests after shading for a pipeline that may discard AND writes depth:
+    /// every hidden layer was shaded anyway (Dead Miles on a Tab S9+, 48-52
+    /// ms whatever the triangle count, 10 December 2026).
+    shaded:Option<wgpu::RenderPipeline>,
     /// The sky where nothing was drawn (forward_lit.wgsl `fs_sky`).
     sky:wgpu::RenderPipeline,
     /// Depth only, for scenes with game surfaces (forward_lit.wgsl `vs`, `fs_depth`).
@@ -437,12 +448,12 @@ impl LitShaders {
         // stage too: the depth prepass and the shading then run the same
         // vertex code, so their depths match exactly (the shading tests
         // GreaterEqual against the prepass's depth).
-        let pipeline=|format,entry,blend:bool|gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("forward lit"),layout:Some(pl),
+        let pipeline=|format,entry,blend:bool,write:bool|gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("forward lit"),layout:Some(pl),
             vertex:wgpu::VertexState{module:free,entry_point:Some("vs"),compilation_options:Default::default(),buffers:&[
                 Some(wgpu::VertexBufferLayout{array_stride:32,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2]}),
                 Some(wgpu::VertexBufferLayout{array_stride:64,step_mode:wgpu::VertexStepMode::Instance,attributes:&wgpu::vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Uint32,7=>Uint32,8=>Uint32,9=>Uint32]})]},
             primitive:wgpu::PrimitiveState{cull_mode:None,..Default::default()},
-            depth_stencil:Some(wgpu::DepthStencilState{format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(!blend),depth_compare:Some(wgpu::CompareFunction::GreaterEqual),stencil:Default::default(),bias:Default::default()}),
+            depth_stencil:Some(wgpu::DepthStencilState{format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(write),depth_compare:Some(wgpu::CompareFunction::GreaterEqual),stencil:Default::default(),bias:Default::default()}),
             multisample:Default::default(),fragment:Some(wgpu::FragmentState{module,entry_point:Some(entry),compilation_options:Default::default(),
                 targets:&[Some(wgpu::ColorTargetState{format,blend:blend.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),write_mask:wgpu::ColorWrites::ALL})]}),multiview_mask:None,cache:gpu.pipeline_cache()});
         let depth_only=|format|gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("forward lit depth"),layout:Some(pl),
@@ -460,7 +471,7 @@ impl LitShaders {
             multisample:Default::default(),fragment:Some(wgpu::FragmentState{module:free,entry_point:Some(entry),compilation_options:Default::default(),
                 targets:&[Some(wgpu::ColorTargetState{format,blend:None,write_mask:wgpu::ColorWrites::ALL})]}),multiview_mask:None,cache:gpu.pipeline_cache()});
         let (fs,fs_sky)=if srgb {("fs_srgb","fs_sky_srgb")} else {("fs","fs_sky")};
-        LitPipelines{opaque:pipeline(format,fs,false),blend:pipeline(format,fs,true),sky:sky_pipeline(format,fs_sky),prepass:self.prepass.then(||depth_only(format))}
+        LitPipelines{opaque:pipeline(format,fs,false,true),blend:pipeline(format,fs,true,false),shaded:self.prepass.then(||pipeline(format,fs,false,false)),sky:sky_pipeline(format,fs_sky),prepass:self.prepass.then(||depth_only(format))}
     }
 }
 
