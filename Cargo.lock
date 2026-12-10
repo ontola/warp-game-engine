@@ -187,6 +187,7 @@ dependencies = [
  "render",
  "serde",
  "serde_json",
+ "splitscreen-club",
  "ureq",
  "wasm-bindgen",
  "wasm-bindgen-futures",

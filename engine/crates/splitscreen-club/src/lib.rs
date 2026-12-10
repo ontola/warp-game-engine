@@ -15,6 +15,7 @@ use tungstenite::{Message, stream::MaybeTlsStream};
 pub mod lobby;
 pub mod artwork;
 pub mod party;
+pub mod load;
 
 const STALE: Duration = Duration::from_millis(250);
 const BUTTON_MASK: u16 = 0x3fff;
@@ -401,8 +402,14 @@ impl Client {
             self.held.push_back(item);
         }
         let session = if self.state.phase == "preparing" { Some(self.state.session.clone()) } else { self.loading_session.clone() };
+        // Measured (load.rs): the clock weights the step by what it took
+        // before and sends it, and keeps the bar moving through long steps.
+        if load::enabled() { load::step(&self.state.game_id, text, session.as_deref(), &self.outgoing); return; }
         if let Some(session) = session { let _ = self.notify_progress(&session, percent, text); }
     }
+
+    /// The match is being set up for `session` (a measured loading step).
+    pub fn setting_up(&self, session: &str) { load::step(&self.state.game_id, "setting up the match", Some(session), &self.outgoing); }
 
     pub fn send_json(&self, value: Value) -> Result<(), String> { self.outgoing.send(value).map_err(|_| "Splitscreen Club is disconnected".into()) }
     pub fn declare_settings(&self, settings: Value) -> Result<(), String> { self.send_json(json!({"type":"declare_settings", "settings":settings})) }
@@ -424,6 +431,7 @@ impl Client {
     pub fn notify_participation(&self, session: &str, instant_join: bool) -> Result<(), String> { self.send_json(json!({"type":"participation", "session":session, "instant_join":instant_join})) }
     pub fn notify_ready(&mut self, session: &str) -> Result<(), String> {
         if !self.state.ready(session) { return Err("Ready does not match a preparing Splitscreen Club session".into()); }
+        load::finish();
         self.send_json(json!({"type":"ready", "session":session}))
     }
     /// Loading progress shown in the lobby while a session prepares.
@@ -831,7 +839,9 @@ mod tests {
         receive.send(Incoming::Json(json!({"type":"welcome","protocol_version":1}), Instant::now())).unwrap();
         receive.send(Incoming::Json(prepare(), Instant::now())).unwrap();
         client.loading(35, "starting the graphics card");
-        assert_eq!(sent.try_recv().unwrap(), json!({"type":"progress","session":"s1","percent":35,"text":"starting the graphics card"}));
+        let progress = sent.try_recv().unwrap();
+        assert_eq!((progress["type"].as_str(), progress["session"].as_str(), progress["text"].as_str()), (Some("progress"), Some("s1"), Some("starting the graphics card")));
+        assert!(progress["percent"].as_u64().unwrap() < 100, "measured, below done");
         assert_eq!(client.state.phase, "idle", "read ahead, not handled");
         let mut prepared = false;
         for _ in 0..4 { prepared |= client.poll().iter().any(|c| matches!(c, Command::Prepare { .. })); }

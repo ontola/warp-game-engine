@@ -395,10 +395,13 @@ impl Host {
                 report = (reported, self.time, session.stage.clone());
                 self.load_report.insert(session.game.clone(), report.clone());
             }
-            // A download reports real bytes, so follow it. Anything else creeps
-            // halfway toward 95% over this phase, never reaching it.
+            // Follow what is reported: downloads report bytes, Warp games
+            // their measured steps (splitscreen_club::load), several times a
+            // second through a long step. Between two reports creep at most
+            // 3 points: it used to creep halfway to 95%, so a game that said
+            // 75% sat at ~93% through a 30 s shader compile (Joep, 10 December 2026).
             let mut ceiling = reported;
-            if session.stage != "download" && reported < 95.0 { ceiling = reported + (95.0 - reported) * 0.5; }
+            if session.stage != "download" && reported < 95.0 { ceiling = reported + ((95.0 - reported) * 0.5).min(3.0); }
             let estimate = reported + (ceiling - reported) * (1.0 - (-((self.time - report.1) as f64) / 6.0).exp());
             let now = *self.load_shown.get(&session.game).unwrap_or(&0.0) as f64;
             let shown = 99.0f64.min(now.max(now + (estimate - now) * (delta as f64 * 2.5).min(1.0)));
@@ -709,10 +712,10 @@ mod tests {
     }
 
     #[test]
-    fn loading_creeps_towards_95_percent_and_downloads_follow_the_bytes() {
+    fn loading_creeps_only_a_little_past_the_report_and_downloads_follow_the_bytes() {
         let mut h = host(json!({"warm_session": {"game": "a", "phase": "preparing"}, "installs": [{"game": "b", "state": "downloading", "percent": 40.0}]}));
         for _ in 0..600 { h.time += 1.0 / 60.0; h.update_loading(1.0 / 60.0); }
-        assert!(h.loading_percent("a") > 20 && h.loading_percent("a") < 48, "{}", h.loading_percent("a"));
+        assert!(h.loading_percent("a") >= 1 && h.loading_percent("a") <= 3, "{}", h.loading_percent("a"));
         assert_eq!(h.loading_percent("b"), 39);
         assert_eq!(h.loading_kicker("b"), "DOWNLOADING 39%");
         assert_eq!(h.queue_status("a"), format!("{}% · Preparing game", h.loading_percent("a")));

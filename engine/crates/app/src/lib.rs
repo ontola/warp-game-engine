@@ -72,6 +72,7 @@ pub use frame_rate::FrameRate;
 
 pub mod couch;
 pub mod net;
+pub mod load_report;
 pub use couch::{couch_order, couch_views, in_view_order, seat_couch, set_seat_couch};
 pub use winit::keyboard::KeyCode;
 pub use input::{Buttons, Controls, Device, Devices, Pointer, Tuning, key_label, keyboard_split, seat_device, set_seat_devices, split_keyboard};
@@ -929,6 +930,7 @@ const ADAPTIVE_BASE_HEIGHT: u32 = 1440;
 
 /// Open a window and run the game until it closes.
 pub fn run(cfg: Config, game: &mut dyn Game) -> Result<(), String> {
+    load_report::install();
     let mut devices = Devices::new(cfg.keyboard);
     devices.pointer_enabled = cfg.pointer;
     let target_fps = game.target_fps().or(cfg.target_fps);
@@ -1672,6 +1674,7 @@ impl ApplicationHandler for Shell<'_> {
             self.game.loading(55, "preparing the screen");
             println!("{} startup: window {made} ms, instance and surface {} ms, adapter and device {} ms, swapchain and presenter {} ms", manners::stamp(), surfaced - made, devised - surfaced, t.elapsed().as_millis() - devised);
             println!("{} GPU {} ({}), {}x{}", manners::stamp(), live.gpu.info.name, live.gpu.info.backend, size.width, size.height);
+            load_report::set_device(&live.gpu.info.name, &format!("{:?}", live.gpu.info.backend));
             let refresh = window.current_monitor().and_then(|m| m.refresh_rate_millihertz()).map(|mhz| f64::from(mhz) / 1000.0);
             self.screen_refresh_hz = refresh;
             let target = match self.debug.target_fps() {

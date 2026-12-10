@@ -106,6 +106,12 @@ impl StartupProfile {
     }
 }
 
+/// Called as each section of a renderer build ends, on the thread that
+/// builds it, whether or not profiling is on: a host's loading bar follows
+/// the build (splitscreen_club::load). Set once per process.
+static SECTION_HOOK: std::sync::OnceLock<fn(&'static str)> = std::sync::OnceLock::new();
+pub fn set_section_hook(hook: fn(&'static str)) { let _ = SECTION_HOOK.set(hook); }
+
 pub(crate) struct Trace {
     start: Option<Instant>,
     last: Option<Instant>,
@@ -118,6 +124,7 @@ impl Trace {
     }
     pub fn enabled(&self)->bool {self.start.is_some()}
     pub fn mark(&mut self,name:&'static str) {
+        if let Some(hook)=SECTION_HOOK.get() {hook(name);}
         if let Some(previous)=self.last {
             let now=Instant::now();
             self.profile.sections.push(StartupSection{name,cpu_ms:now.duration_since(previous).as_secs_f64()*1000.});
