@@ -103,6 +103,12 @@ fn saved_choice()->Option<String> {
 pub fn auto()->Graphics {
     if let Some(p)=*PROBED.lock().unwrap() {return p;}
     if let Some(p)=cached_probe(None) {return p;}
+    // The page and the Android app: the device's level (LOW on phones and
+    // tablets), never the desktop chip guess (FULL for anything not a base
+    // Apple chip), or AUTO jumps to FULL between rounds.
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    return Graphics::for_level(app::web::device_level());
+    #[allow(unreachable_code)]
     by_chip()
 }
 static PROBED:Mutex<Option<Graphics>>=Mutex::new(None);
