@@ -345,3 +345,21 @@ fn a_player_joining_mid_run_gets_as_many_tomes() {
     }
     assert!(w.alive(guest));
 }
+
+#[test]
+fn a_player_who_leaves_hands_their_wizard_to_the_ai() {
+    let mut w = World::new(&[Seat::player(0, "Ann"), Seat::player(1, "Bob")], 7, Settings::default());
+    for _ in 0..60 {
+        w.step();
+    }
+    let bob = w.wizards[1];
+    assert!(w.wiz(bob).bot.is_none());
+    w.hand_to_bot(1);
+    assert_eq!(w.wizards.len(), 2, "the wizard stays in the run");
+    assert!(w.wiz(bob).bot.is_some());
+    let at = w.pos(bob);
+    for _ in 0..600 {
+        w.step();
+    }
+    assert!(w.pos(bob).distance(at) > 0.5, "the AI walks Bob's wizard on");
+}

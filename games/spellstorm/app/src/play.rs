@@ -222,6 +222,21 @@ impl Spellstorm {
         Some(i)
     }
 
+    /// The player driving `drive[k]` left: the AI takes their wizard over
+    /// and the players after them move one place up in controls order.
+    fn leave(&mut self, k: usize) -> bool {
+        if k >= self.drive.len() {
+            return false;
+        }
+        let i = self.drive.remove(k);
+        if k < self.party_seats.len() {
+            self.party_seats.remove(k);
+        }
+        self.world.hand_to_bot(i);
+        self.humans = self.drive.len();
+        true
+    }
+
     /// The party's news, then its controllers for this tick.
     fn party_tick(&mut self) -> Option<Vec<Controls>> {
         let evs = self.party.as_mut()?.poll();
@@ -242,6 +257,13 @@ impl Spellstorm {
                 // Someone picked up a spare controller and pressed A (a
                 // desktop host): their wizard joins the run in progress.
                 PartyEv::Seats(list) => {
+                    // Someone left (kicked, phone gone): the AI takes their
+                    // wizard, the run goes on.
+                    let gone: Vec<usize> = (0..self.party_seats.len()).rev()
+                        .filter(|&k| !list.iter().any(|s| !s.bot && s.seat == self.party_seats[k])).collect();
+                    for k in gone {
+                        self.leave(k);
+                    }
                     for s in list.iter().filter(|s| !s.bot) {
                         if self.party_seats.contains(&s.seat) {
                             continue;
@@ -428,6 +450,15 @@ impl Spellstorm {
 impl app::Game for Spellstorm {
     fn takes_joins(&self) -> bool { self.party.is_none() && self.drive.len() < 4 }
     fn notice(&mut self) -> Option<String> { self.party.as_mut()?.take_notice() }
+    /// The page host's player `seat` (controls order) left: the AI takes
+    /// their wizard, the run goes on.
+    fn player_leaves(&mut self, seat: usize) -> bool {
+        if self.online.is_some() {
+            return false;
+        }
+        self.leave(seat)
+    }
+
     fn player_joins(&mut self, name: Option<&str>, color: Option<[f32; 3]>) -> bool {
         self.join_player(name, color)
     }
