@@ -132,7 +132,18 @@ impl<'a> Frame<'a> {
     /// Upload a scene: creates the renderer, or replaces it.
     pub fn set_scene(&mut self, scene: &Scene, light: &Lighting) {
         let t = web_time::Instant::now();
+        // A renderer remade mid-game keeps the tier the game started on
+        // where it still can: a browser makes a game's first renderer
+        // while the room is on screen, with the room's low-tier choice
+        // (render::frame::set_force_forward), and switches that off in a
+        // game. Neon Trails' first new look then rebuilt it on the full
+        // tier and Chrome compiled its full shade on the spot: no frames
+        // for 32-55 s on an RTX 5070 Ti (10 December 2026).
+        let keep = self.renderer.as_ref().map(Renderer::low_tier);
+        let before = render::frame::force_forward();
+        if let Some(low) = keep { render::frame::set_force_forward(low); }
         *self.renderer = Some(Renderer::with_generated_streaming(self.gpu, scene, light, self.stream_generated_textures));
+        render::frame::set_force_forward(before);
         let ms = t.elapsed().as_millis();
         if ms >= 100 { println!("{} renderer: scene built in {ms} ms", manners::stamp()); }
     }
