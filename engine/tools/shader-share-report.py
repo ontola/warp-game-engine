@@ -14,6 +14,7 @@ the graphics tier each renderer chose (the low tier, or why not).
       [--profile browser|browser-split|compact|native|forward] [--shade-profiles on|off] [--rust] [--json FILE]
   python3 engine/tools/shader-share-report.py --logs DIR   # report on logs already written
   python3 engine/tools/shader-share-report.py --compare BEFORE_DIR AFTER_DIR   # two runs side by side
+      (with each game's own shade-module kernels after the room and earlier games)
 
 "Shared with earlier" counts a pipeline as shared when the room or any game
 before it in the list made the same key: the browser's shader cache persists,
@@ -68,6 +69,17 @@ PROFILES = {
 }
 # Modules made from the same text under another label (frame.rs shade_unlit_cell).
 MODULE_FAMILY = {"shade without local lights": "shade", "shade game-free without local lights": "shade game-free"}
+# The shade module's two texts: the game's own and the game-free one.
+SHADE_MODULES = ("shade", "shade game-free")
+
+
+def shade_kernel(p):
+    """A pipeline's entry point if it is made from the shade module (either
+    text), marked /unlit when made without local lights; else None."""
+    label = p.get("module_label")
+    if MODULE_FAMILY.get(label, label) not in SHADE_MODULES:
+        return None
+    return p.get("entry", "?") + ("/unlit" if label in MODULE_FAMILY else "")
 
 
 def read_log(path):
@@ -172,6 +184,7 @@ def analyse(logs):
         shared = [p for k, p in mine.items() if k in room]
         own = [p for k, p in mine.items() if k not in room]
         own_earlier = [p for k, p in mine.items() if k not in earlier]
+        own_shade = [p for p in own_earlier if shade_kernel(p)]
         earlier |= set(mine)
         rows.append({
             "game": name,
@@ -184,6 +197,9 @@ def analyse(logs):
             "own_earlier": len(own_earlier),
             "own_earlier_ms": round(sum(p.get("ms", 0.0) for p in own_earlier), 1),
             "all_ms": round(sum(p.get("ms", 0.0) for p in mine.values()), 1),
+            # Its own shade-module kernels after the room and earlier games.
+            "own_shade": sorted(shade_kernel(p) for p in own_shade),
+            "own_shade_ms": round(sum(p.get("ms", 0.0) for p in own_shade), 1),
             "modules": len({l.get("module") for l in lines if l.get("kind") == "module"}),
         })
         if name == ROOM:
@@ -231,16 +247,22 @@ def markdown(report):
 def compare(before, after):
     """Two reports side by side per game: before -> after."""
     rows_b = {r["game"]: r for r in before["rows"]}
-    out = ["| Game | Shared with room | Own | Own create ms | Shared with earlier | Own after earlier | Its ms |",
-           "| --- | --- | --- | --- | --- | --- | --- |"]
+    out = ["| Game | Shared with room | Own | Own create ms | Shared with earlier | Own after earlier | Its ms | Own shade kernels | Their ms |",
+           "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for r in after["rows"]:
         b = rows_b.get(r["game"])
         if b is None:
             continue
         cell = lambda k, f="{}": f"{f.format(b[k])} > {f.format(r[k])}"
         out.append(f"| {r['game']} | {cell('shared')} of {b['pipelines']} > {r['pipelines']} | {cell('own')} | {cell('own_ms', '{:.0f}')} | "
-                   f"{cell('shared_earlier')} | {cell('own_earlier')} | {cell('own_earlier_ms', '{:.0f}')} |")
+                   f"{cell('shared_earlier')} | {cell('own_earlier')} | {cell('own_earlier_ms', '{:.0f}')} | "
+                   f"{kernels(b)} > {kernels(r)} | {cell('own_shade_ms', '{:.0f}')} |")
     return "\n".join(out)
+
+
+def kernels(row):
+    """A row's own shade-module kernels after earlier, for a table cell."""
+    return ", ".join(row.get("own_shade", [])) or "none"
 
 
 def ordered_logs(folder):
