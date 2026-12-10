@@ -195,7 +195,7 @@ A module returns a table of hooks. All of them are optional.
 | `init()` | Once, when the module first loads, and again after `restart`. |
 | `tick(dt, input)` | Every tick, at `tick_rate`. `input[1]` is player 1's input. |
 | `draw()` | Every displayed frame. For the HUD (and cameras). |
-| `menu(y)` | Every displayed frame while the start menu is open, instead of `draw()`: `hud` calls draw over the menu's backdrop, from `y` (pixels, under its last item, or under the [controls list](#the-start-menu)) down. With this hook the menu sits higher. |
+| `menu(y)` | Every displayed frame while the start menu is open, instead of `draw()`: `hud` calls draw over the menu's backdrop, from `y` (pixels, under its last item, or under the [controls list](#the-start-menu)) down. With this hook the menu sits higher. A game that exports `menu_beside = 1.5` (a minimum width/height) and no `controls` gets the menu centred on screens at least that wide, and the hook as `menu(y, left, right)`: draw left of `left` and right of `right`, the menu's column. |
 | `reload()` | After a saved edit has reloaded the module. |
 | `player_joined(p)` | A Splitscreen Club seat was added mid-game (`p` is a player table). |
 | `player_left(p)` | A player left mid-game. |
