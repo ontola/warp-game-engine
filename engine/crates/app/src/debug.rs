@@ -44,6 +44,7 @@ const CLOUDS: u32 = 37;
 const WATER: u32 = 38;
 const WETNESS: u32 = 39;
 const SNOW: u32 = 40;
+const QUALITY: u32 = 41;
 
 /// Render heights offered, tallest first; 0 is native.
 const HEIGHTS: [u32; 6] = [0, 2160, 1800, 1440, 1080, 720];
@@ -58,7 +59,6 @@ struct Settings {
     clouds: bool,
     /// Temporal AA as the game set it (false switches it off).
     taa: bool,
-    adaptive_quality: bool,
     fps_target: Option<u32>,
     lod_pixels: Option<f32>,
     exposure: f32,
@@ -85,7 +85,7 @@ struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { options: DebugRenderOptions::default(), fog: true, clouds: true, taa: true, adaptive_quality: true, fps_target: None, lod_pixels: None, exposure: 0.0, render_height: None,
+        Settings { options: DebugRenderOptions::default(), fog: true, clouds: true, taa: true, fps_target: None, lod_pixels: None, exposure: 0.0, render_height: None,
             sun: 1.0, shadows: 1.0, near_shadows: true, contact: true, gi: true, reflection: true, auto_exposure: None, water: None, hdr: None, hdr_headroom: None, wetness: None, snow: None }
     }
 }
@@ -128,7 +128,8 @@ impl EngineDebug {
         let (s, base_lod) = (&self.s, self.base_lod);
         let mut controls = Vec::new();
         let mut toggle = |id, menu, label: &str, value, help: &str| controls.push(DebugControl { id, label: label.into(), value: DebugValue::Toggle(value), enabled: true, menu: Some(menu), advanced: false, help: help.into() });
-        toggle(ADAPTIVE_QUALITY, RENDER_MENU, "Dynamic quality", s.adaptive_quality, "Dynamically adjust graphics settings and resolution to hit target framerate.");
+        let slider = crate::quality::slider();
+        toggle(ADAPTIVE_QUALITY, RENDER_MENU, "Dynamic quality", slider.dynamic, "Lowers the quality level on its own while frames miss the target, and climbs back when calm. Off: the level stays where the slider puts it.");
         toggle(GRASS, GRASS_MENU, "Grass", s.options.meadow_enabled, "Skips grass rendering (when the scene has grass).");
         toggle(GLASS, RENDER_MENU, "Transparency", s.options.transparency_enabled, "Skips the transparent-material pass.");
         toggle(BLOOM, RENDER_MENU, "Highlight bloom", s.options.bloom_enabled, "Screen-space halo around bright highlights.");
@@ -151,6 +152,11 @@ impl EngineDebug {
                 else { "This screen and driver offer no HDR surface (on Windows: turn on HDR in the display settings).".into() } });
         let mut number = |id, menu, label: &str, value: f64, (min, max, step, decimals): (f64, f64, f64, u8), unit: &str, help: &str| controls.push(DebugControl {
             id, label: label.into(), value: DebugValue::Number { value, min, max, step, decimals, unit: unit.into() }, enabled: true, menu: Some(menu), advanced: false, help: help.into() });
+        let rung = crate::quality::LADDER[slider.best];
+        number(QUALITY, RENDER_MENU, if slider.dynamic { "Quality (highest)" } else { "Quality" }, slider.level() as f64, (1.0, crate::quality::Slider::LEVELS as f64, 1.0, 0), "",
+            &format!("{} Level {}: render {:.0}%, grass reach {:.0}%, contact occlusion {}, bloom {}. Nothing here rebuilds shaders, so it changes without a hitch; the graphics level (WARP_GRAPHICS) stays as chosen at start.",
+                if slider.dynamic { "Dynamic quality never goes above this level." } else { "Fixed at this level." },
+                slider.level(), rung.scale * 100.0, rung.grass_distance * 100.0, if rung.contact { "on" } else { "off" }, if rung.bloom { "on" } else { "off" }));
         number(BLOOM_STRENGTH, RENDER_MENU, "Bloom strength", f64::from(s.options.bloom_strength) * 100.0, (0.0, 20.0, 1.0, 0), "%", "0% skips the bloom passes.");
         number(LOD, RENDER_MENU, "Geometry LOD error", f64::from(s.lod_pixels.unwrap_or(base_lod)), (0.25, 8.0, 0.25, 2), "px", "Larger error picks simpler cluster meshes (trees, rocks, props) sooner.");
         number(EXPOSURE, RENDER_MENU, "Exposure offset", f64::from(s.exposure), (-3.0, 3.0, 0.25, 2), "EV", "Positive darkens, negative brightens (also with auto exposure).");
@@ -181,7 +187,7 @@ impl EngineDebug {
         controls.push(DebugControl {
             id: FPS_TARGET,
             label: "Target FPS".into(),
-            enabled: s.adaptive_quality,
+            enabled: slider.dynamic,
             menu: Some(RENDER_MENU),
             advanced: false,
             value: DebugValue::Choice {
@@ -233,7 +239,7 @@ impl EngineDebug {
         let s = &mut self.s;
         let pct = |v: f64, lo: f64, hi: f64| (v / 100.0).clamp(lo, hi) as f32;
         match action {
-            DebugAction::ResetDefaults => { *s = Settings::default(); return Some(action); }
+            DebugAction::ResetDefaults => { *s = Settings::default(); crate::quality::set_slider(crate::quality::Slider::initial()); return Some(action); }
             DebugAction::SetToggle { id, value } if id < GAME_IDS => match id {
                 GRASS => s.options.meadow_enabled = value,
                 GLASS => s.options.transparency_enabled = value,
@@ -241,7 +247,7 @@ impl EngineDebug {
                 FOG => s.fog = value,
                 CLOUDS => s.clouds = value,
                 TAA => s.taa = value,
-                ADAPTIVE_QUALITY => s.adaptive_quality = value,
+                ADAPTIVE_QUALITY => crate::quality::set_slider(crate::quality::Slider { dynamic: value, ..crate::quality::slider() }),
                 NEAR_SHADOWS => s.near_shadows = value,
                 CONTACT => s.contact = value,
                 GI => s.gi = value,
@@ -252,6 +258,7 @@ impl EngineDebug {
                 _ => {}
             },
             DebugAction::SetNumber { id, value } if id < GAME_IDS && value.is_finite() => match id {
+                QUALITY => crate::quality::set_slider(crate::quality::Slider::from_level(value.round() as usize, crate::quality::slider().dynamic)),
                 BLOOM_STRENGTH => s.options.bloom_strength = pct(value, 0.0, 0.2),
                 LOD => s.lod_pixels = Some(value.clamp(0.25, 8.0) as f32),
                 EXPOSURE => s.exposure = value.clamp(-3.0, 3.0) as f32,
@@ -311,7 +318,7 @@ impl EngineDebug {
         l
     }
 
-    pub fn adaptive_quality(&self) -> bool { self.s.adaptive_quality }
+    pub fn adaptive_quality(&self) -> bool { crate::quality::slider().dynamic }
 
     /// HDR output as set here (None: not touched).
     pub fn hdr(&self) -> Option<bool> { self.s.hdr }
@@ -397,7 +404,8 @@ impl EngineDebug {
         let s = &self.s;
         let o = &s.options;
         serde_json::json!({
-            "dynamic_quality": s.adaptive_quality,
+            "dynamic_quality": crate::quality::slider().dynamic,
+            "quality_level": crate::quality::slider().level(),
             "fps_target": s.fps_target,
             "grass": o.meadow_enabled, "transparency": o.transparency_enabled, "bloom": o.bloom_enabled, "bloom_strength": o.bloom_strength,
             "fog": s.fog, "clouds": s.clouds, "taa": s.taa, "lod_pixels": s.lod_pixels, "exposure_offset_ev": s.exposure, "render_height": s.render_height,
@@ -440,6 +448,18 @@ mod tests {
         assert_eq!((d.hdr(), d.hdr_headroom()), (Some(true), Some(16.0)));
         d.apply(DebugAction::ResetDefaults);
         assert_eq!(d.hdr(), None);
+    }
+
+    #[test]
+    fn the_quality_slider_and_dynamic_toggle_move_the_shared_slider() {
+        let mut d = EngineDebug::default();
+        d.apply(DebugAction::SetNumber { id: QUALITY, value: 5.0 });
+        d.apply(DebugAction::SetToggle { id: ADAPTIVE_QUALITY, value: false });
+        assert_eq!(crate::quality::slider(), crate::quality::Slider::from_level(5, false));
+        d.refresh((Vec::new(), Vec::new()), None, 60.0, None);
+        assert!(d.model.controls.iter().any(|c| c.id == QUALITY && c.label == "Quality"));
+        d.apply(DebugAction::ResetDefaults);
+        assert_eq!(crate::quality::slider(), crate::quality::Slider::initial());
     }
 
     #[test]

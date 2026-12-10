@@ -1370,6 +1370,7 @@ impl Shell {
         let wait_ms = ms(t_out);
         let view = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let quality = self.quality.get_or_insert_with(|| crate::quality::AdaptiveQuality::new(self.game.target_fps(), requested_hz().map(f64::from), Instant::now()).unwrap_or_else(|| unreachable!()));
+        if quality.set_slider(crate::quality::slider()) { log(&format!("{}: quality slider moved, {}", self.cfg.title, quality.label())); }
         // A game that settles for 60 fps or less (the Game Room) asks for
         // sharpness: start at the panel's own height and let adaptive quality
         // find the most it can hold, not the 1080-line phone start.

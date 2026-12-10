@@ -925,7 +925,8 @@ pub fn run(cfg: Config, game: &mut dyn Game) -> Result<(), String> {
     let mut devices = Devices::new(cfg.keyboard);
     devices.pointer_enabled = cfg.pointer;
     let target_fps = game.target_fps().or(cfg.target_fps);
-    let quality = quality::AdaptiveQuality::new(target_fps, None, Instant::now());
+    let mut quality = quality::AdaptiveQuality::new(target_fps, None, Instant::now());
+    if let Some(q) = &mut quality { q.set_slider(quality::slider()); }
     let mut debug = debug::EngineDebug::default();
     if let Some(target) = target_fps {
         debug.set_fps_target(Some(target.round() as u32));
@@ -1010,6 +1011,11 @@ impl Shell<'_> {
         if let Some(q) = &mut self.quality {
             // A probe measures the top rung; adaptation resumes after it.
             q.resolution_only = self.game.adaptive_resolution_only();
+            if q.set_slider(quality::slider()) {
+                let line = format!("adaptive quality: slider moved, {}", q.label());
+                println!("{} {} {line}", manners::stamp(), manners::process());
+                self.game.quality_event(&line);
+            }
             q.set_enabled(self.debug.adaptive_quality() && !self.game.fixed_quality() && self.probe.is_none());
             let target = match self.debug.target_fps() {
                 Some(user) => user,
