@@ -923,7 +923,8 @@ pub fn run(cfg: Config, game: &mut dyn Game) -> Result<(), String> {
     let mut devices = Devices::new(cfg.keyboard);
     devices.pointer_enabled = cfg.pointer;
     let target_fps = game.target_fps().or(cfg.target_fps);
-    let quality = quality::AdaptiveQuality::new(target_fps, None, Instant::now());
+    let mut quality = quality::AdaptiveQuality::new(target_fps, None, Instant::now());
+    if let Some(q) = &mut quality { q.set_slider(quality::slider()); }
     let mut debug = debug::EngineDebug::default();
     if let Some(target) = target_fps {
         debug.set_fps_target(Some(target.round() as u32));
