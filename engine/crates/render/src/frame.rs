@@ -1480,13 +1480,16 @@ pub struct Renderer {
     fog_out_layout: wgpu::BindGroupLayout,
     shade_text: String,
     /// The game-free text the classify, rsm and fog kernels may use, when
-    /// it differs from `shade_text` (reload compares both).
-    shade_free_text: Option<String>,
+    /// it differs from `shade_text` (reload compares both), and which
+    /// override constants each shade-module entry reads.
+    shade_game_free: crate::shaders::GameFree,
+    /// The override constants of the shade module's pipelines, before each
+    /// is cut to what its entry reads ([`crate::shaders::GameFree::constants`]).
+    shade_constants: Vec<(&'static str, f64)>,
     style_lighting: Option<String>,
     style_finish: Option<(wgpu::ComputePipeline, wgpu::BindGroupLayout)>,
     shader_wind_text: String,
     shader_generation: u64,
-    rock_variation: bool,
     shade_features: crate::shade_features::ShadeFeatures,
     cpu_spans: Option<crate::cpu_spans::Collector>,
     /// No foliage instance, forest field or heightfield: GI rays cannot be
@@ -3004,7 +3007,12 @@ impl Renderer {
         let meadow_edge_enabled=meadow.as_ref().is_some_and(|m|m.edge_shadow_stats().is_some_and(|s|s.enabled));
         let shade_features=crate::shade_features::ShadeFeatures::for_scene(scene,world_visibility.enabled,foliage_sun_pages.enabled,meadow_substrate_settings.control[0]!=0 || meadow_edge_enabled);
         let sky_tiles=!simple_lighting && crate::switches::SKY_TILES.on();
-        let mut shade_constants=shade_features.constants(rock_variation,skip_hidden_meadow);
+        // KERN_SHADE_PROFILES: the constants are those of the smallest fixed
+        // profile holding the scene's features (shade_features.rs), so games
+        // with slightly different scenes compile the same kernels. Frame
+        // logic below keeps the scene's exact features.
+        let constant_features = (if crate::shade_features::profiles_on(compact_shade) { shade_features.profile().1 } else { shade_features }).with_forced();
+        let mut shade_constants=constant_features.constants(rock_variation,skip_hidden_meadow);
         shade_constants.push(("FEATURE_CLUSTERED_LIGHTS", if clustered.enabled {1.0} else {0.0}));
         shade_constants.push(("SKY_TILES", if sky_tiles {1.0} else {0.0}));
         shade_constants.push(("WORLD_TERRAIN_BAKED", if world_visibility.baked {1.0} else {0.0}));
@@ -3052,7 +3060,7 @@ impl Renderer {
         let shade_entry = if compact_shade {"shade_compact"} else if simple_lighting {"shade_simple"} else {"shade"};
         let shade = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label:Some("shade"),layout:Some(&shade_pl),module:shade_mod_for(shade_entry),entry_point:Some(shade_entry),
-            compilation_options:wgpu::PipelineCompilationOptions {constants:&shade_constants,..Default::default()},cache: gpu.pipeline_cache(),
+            compilation_options:wgpu::PipelineCompilationOptions {constants:&game_free.constants(shade_entry, &shade_constants),..Default::default()},cache: gpu.pipeline_cache(),
         });
         let split_shade = (compact_shade && (crate::switches::SPLIT_SHADE.on() || crate::switches::SPLIT_SHADE.is("2"))).then(|| {
             let write_layout = layout(gpu, "shade surface out", &[(33, wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format: wgpu::TextureFormat::Rgba32Uint, view_dimension: wgpu::TextureViewDimension::D2 })]);
@@ -3061,7 +3069,7 @@ impl Renderer {
             let surface_constants: Vec<(&str, f64)> = shade_constants.iter().copied().filter(|c| c.0 != "LIGHT_TILES").chain([("LIGHT_TILES", 0.0)]).collect();
             let make = |label: &str, entry: &str, group3: &wgpu::BindGroupLayout, constants: &[(&str, f64)]| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(label), layout: Some(&pl(&[lighting_scene_layout, &shade_layout, &clustered.layout, group3])), module: shade_mod_for(entry), entry_point: Some(entry),
-                compilation_options: wgpu::PipelineCompilationOptions { constants, ..Default::default() }, cache: gpu.pipeline_cache(),
+                compilation_options: wgpu::PipelineCompilationOptions { constants: &game_free.constants(entry, constants), ..Default::default() }, cache: gpu.pipeline_cache(),
             });
             let surface_in = (34, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Uint, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false });
             let ambient = crate::switches::SPLIT_SHADE.is("2").then(|| {
@@ -3090,7 +3098,7 @@ impl Renderer {
                 let constants: Vec<(&str, f64)> = shade_constants.iter().copied().chain([("SHADE_SPLIT", split)]).collect();
                 gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                     label: Some(label), layout: Some(&pl(&[lighting_scene_layout, &shade_layout, &clustered.layout, group3])), module: shade_mod_for(entry), entry_point: Some(entry),
-                    compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() }, cache: gpu.pipeline_cache(),
+                    compilation_options: wgpu::PipelineCompilationOptions { constants: &game_free.constants(entry, &constants), ..Default::default() }, cache: gpu.pipeline_cache(),
                 })
             };
             let terms = with_terms.then(|| {
@@ -3103,14 +3111,14 @@ impl Renderer {
         // The live bounce of clustered lights (rsm.wgsl), before shade.
         let rsm_pipe = |entry: &str| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label:Some(entry),layout:Some(&shade_pl),module:shade_mod_for(entry),entry_point:Some(entry),
-            compilation_options:wgpu::PipelineCompilationOptions {constants:&shade_constants,..Default::default()},cache: gpu.pipeline_cache(),
+            compilation_options:wgpu::PipelineCompilationOptions {constants:&game_free.constants(entry, &shade_constants),..Default::default()},cache: gpu.pipeline_cache(),
         });
         // Froxel fog injection: shade's groups and its own group 3 (the cells).
         let fog_out_layout = layout(gpu, "fog inject out", &fog_out_bindings());
         let fog_inject_pl = pl(&[lighting_scene_layout, &shade_layout, &clustered.layout, &fog_out_layout]);
         let fog_inject = (!simple_lighting).then(|| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label:Some("fog_inject"),layout:Some(&fog_inject_pl),module:shade_mod_for("fog_inject"),entry_point:Some("fog_inject"),
-            compilation_options:wgpu::PipelineCompilationOptions {constants:&shade_constants,..Default::default()},cache: gpu.pipeline_cache(),
+            compilation_options:wgpu::PipelineCompilationOptions {constants:&game_free.constants("fog_inject", &shade_constants),..Default::default()},cache: gpu.pipeline_cache(),
         }));
         let rsm_gather = (clustered.rsm.is_some() && !simple_lighting).then(|| crate::rsm::Pipelines {
             gather: rsm_pipe("rsm_gather"), filters: [rsm_pipe("rsm_filter1"), rsm_pipe("rsm_filter2"), rsm_pipe("rsm_filter4")] });
@@ -3123,7 +3131,7 @@ impl Renderer {
         let terrain_coarse_layout = layout(gpu, "terrain coarse out", &terrain_coarse_out_bindings());
         let terrain_coarse = terrain_coarse_on.then(|| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label:Some("terrain coarse"),layout:Some(&pl(&[&scene_layout, &shade_layout, &empty_layout, &terrain_coarse_layout])),module:shade_mod_for("terrain_coarse"),entry_point:Some("terrain_coarse"),
-            compilation_options:wgpu::PipelineCompilationOptions {constants:&shade_constants,..Default::default()},cache: gpu.pipeline_cache(),
+            compilation_options:wgpu::PipelineCompilationOptions {constants:&game_free.constants("terrain_coarse", &shade_constants),..Default::default()},cache: gpu.pipeline_cache(),
         }));
         let terrain_coarse_fallback = gpu.device.create_texture(&wgpu::TextureDescriptor { label: Some("no coarse terrain"),
             size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
@@ -3134,16 +3142,16 @@ impl Renderer {
             constants.push(("SHADE_DIAGNOSTICS", 0.0));
             gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label:Some("shade terrain"),layout:Some(&shade_pl),module:shade_mod_for("shade"),entry_point:Some("shade"),
-                compilation_options:wgpu::PipelineCompilationOptions {constants:&constants,..Default::default()},cache: gpu.pipeline_cache(),
+                compilation_options:wgpu::PipelineCompilationOptions {constants:&game_free.constants("shade", &constants),..Default::default()},cache: gpu.pipeline_cache(),
             })
         });
         let voxel_pass = voxel_pass_on.then(|| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label:Some("shade voxels"),layout:Some(&shade_pl),module:shade_mod_for("shade_voxels"),entry_point:Some("shade_voxels"),
-            compilation_options:wgpu::PipelineCompilationOptions {constants:&shade_constants,..Default::default()},cache: gpu.pipeline_cache(),
+            compilation_options:wgpu::PipelineCompilationOptions {constants:&game_free.constants("shade_voxels", &shade_constants),..Default::default()},cache: gpu.pipeline_cache(),
         }));
         let shade_classify = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label:Some("shade sky tiles"),layout:Some(&shade_pl),module:shade_mod_for("classify"),entry_point:Some("classify"),
-            compilation_options:wgpu::PipelineCompilationOptions {constants:&shade_constants,..Default::default()},cache: gpu.pipeline_cache(),
+            compilation_options:wgpu::PipelineCompilationOptions {constants:&game_free.constants("classify", &shade_constants),..Default::default()},cache: gpu.pipeline_cache(),
         });
         let sky_vis_bake = (!crate::switches::SKY_VIS_CACHE.off()).then(|| {
             let [sky_in, sky_out] = sky_vis_bindings();
@@ -3153,7 +3161,7 @@ impl Renderer {
             let pipeline = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some("bake sky transmittance"), layout: Some(&pl(&[&empty, &inputs, &empty, &output])), module: shade_mod_for("bake_sky_visibility"),
                 entry_point: Some("bake_sky_visibility"),
-                compilation_options: wgpu::PipelineCompilationOptions { constants: &shade_constants, ..Default::default() }, cache: gpu.pipeline_cache(),
+                compilation_options: wgpu::PipelineCompilationOptions { constants: &game_free.constants("bake_sky_visibility", &shade_constants), ..Default::default() }, cache: gpu.pipeline_cache(),
             });
             let levels = [0u32, 1, 2].map(|l| buffer(gpu, "sky transmittance level", bytemuck::cast_slice(&[l, 0, 0, 0]), wgpu::BufferUsages::UNIFORM));
             SkyVisBake { pipeline, inputs, output, levels }
@@ -3379,10 +3387,9 @@ impl Renderer {
             empty_bind,
             sky_vis_bake,
             shade_tiles: std::sync::Mutex::new(Vec::new()),
-            shade_free_text: game_free.text.clone(), shade_text, style_lighting, style_finish,
+            shade_game_free: game_free.clone(), shade_constants: shade_constants.clone(), shade_text, style_lighting, style_finish,
             shader_wind_text: crate::wind::common_source(),
             shader_generation: 0,
-            rock_variation,
             shade_features,
             cpu_spans: crate::cpu_spans::Collector::from_env(),
             empty_gi_volume: scene.heightfield.heights.iter().all(|&h| h <= -1e8) && scene.voxel_forest.is_none() && scene.foliage_world.is_none()
@@ -4299,6 +4306,9 @@ impl Renderer {
                 let terrain: Vec<(&'static str, f64)> = self.diagnostic_constants.iter().filter(|c|c.0!="FEATURE_CLUSTERED_LIGHTS").map(|&(k, v)| match k {
                     "FEATURE_CARS" | "FEATURE_FOLIAGE" | "FEATURE_PROCEDURAL" | "FEATURE_GRASS" => (k, 0.0), "FEATURE_TERRAIN" => (k, 1.0),
                     "SHADE_CLASS" => (k, 1.0), _ => (k, v) }).chain(unlit).collect();
+                // Cut to what `shade` reads like the full pipelines: with
+                // profiles, the same key in every game of a profile.
+                let (rest, terrain) = (self.shade_game_free.constants("shade", &rest), self.shade_game_free.constants("shade", &terrain));
                 let (device, layout, cache, text, with_terrain, out) = (gpu.device.clone(), self.shade_pl.clone(), gpu.pipeline_cache().cloned(),
                     self.shade_text.clone(), self.terrain_shade.is_some(), cell.clone());
                 let build = move || {
@@ -4352,33 +4362,25 @@ impl Renderer {
         }
         let sources = snapshot.lighting(self.style_lighting.as_deref());
         let game_free = crate::shaders::GameFree::new(&sources.shade, snapshot.shade_game_free(), snapshot.customised(self.style_lighting.as_deref()));
-        let shade = if sources.shade != self.shade_text || game_free.text != self.shade_free_text {
+        let shade = if sources.shade != self.shade_text || game_free.text != self.shade_game_free.text {
             Some(crate::shaders::checked(gpu, || {
                 let game_module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shade"), source: wgpu::ShaderSource::Wgsl(sources.shade.as_str().into()) });
                 let free_module = game_free.text.as_deref().map(|text| gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shade game-free"), source: wgpu::ShaderSource::Wgsl(text.into()) }));
                 let module_for = |entry: &str| match &free_module { Some(free) if game_free.wants(entry) => free, _ => &game_module };
-                let mut constants = self.shade_features.constants(self.rock_variation,self.meadow.as_ref().is_some_and(|m|m.skip_hidden_shade_enabled()));
-                constants.push(("SKY_TILES", if self.sky_tiles {1.0} else {0.0}));
-                constants.push(("WORLD_TERRAIN_BAKED", if self.world_visibility.baked {1.0} else {0.0}));
-                constants.push(("VOXEL_OCCLUSION", if self.style_finish.is_none() && self.voxel_forest.as_ref().is_some_and(|f| f.casts_sun()) && !self.voxel_surface {1.0} else {0.0}));
-                constants.push(("VOXEL_SURFACE", if self.voxel_surface {1.0} else {0.0}));
-                constants.push(("VOXEL_PASS", if self.voxel_pass.is_some() {1.0} else {0.0}));
-                constants.push(("SHADE_CLASS", if self.terrain_shade.is_some() {2.0} else {0.0}));
-                constants.push(("SHADE_DIAGNOSTICS", 0.0));
-                constants.push(("TERRAIN_COARSE", if self.terrain_coarse.is_some() {1.0} else {0.0}));
-                if let Some(m) = crate::switches::COARSE_FOOTPRINT_M.parse::<f64>() { constants.push(("COARSE_FOOTPRINT_M", m)); }
-                constants.extend(far_crown_constants());
+                // The constants the renderer was made with (scene features or
+                // their profile, lights, sky tiles, voxels, switches).
+                let constants = &self.shade_constants;
                 let make = |entry: &str| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                     label: Some(entry),
                     layout: Some(&self.shade_pl),
                     module: module_for(entry),
                     entry_point: Some(entry),
-                    compilation_options: wgpu::PipelineCompilationOptions {constants:&constants,..Default::default()},
+                    compilation_options: wgpu::PipelineCompilationOptions {constants:&game_free.constants(entry, constants),..Default::default()},
                     cache: gpu.pipeline_cache(),
                 });
                 (make(if self.compact_shade_scene.is_some() {"shade_compact"}else if self.simple_lighting {"shade_simple"}else{"shade"}), make("classify"), self.rsm_gather.as_ref().map(|_| crate::rsm::Pipelines { gather: make("rsm_gather"), filters: [make("rsm_filter1"), make("rsm_filter2"), make("rsm_filter4")] }), self.fog_inject.as_ref().map(|_| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                     label: Some("fog_inject"), layout: Some(&self.fog_inject_pl), module: module_for("fog_inject"), entry_point: Some("fog_inject"),
-                    compilation_options: wgpu::PipelineCompilationOptions {constants:&constants,..Default::default()}, cache: gpu.pipeline_cache() })))
+                    compilation_options: wgpu::PipelineCompilationOptions {constants:&game_free.constants("fog_inject", constants),..Default::default()}, cache: gpu.pipeline_cache() })))
             }).map_err(|e| format!("opaque reload: {e}"))?)
         } else { None };
         // No live assignment above or below until all prepares have succeeded.
@@ -4393,7 +4395,7 @@ impl Renderer {
         let rebuilt = shade.is_some() || transparency.is_some() || grass.is_some() || far_grass.is_some() || voxel.is_some();
         snapshot.ensure_current()?;
         if !rebuilt { return Ok(false); }
-        if let Some((pipeline, classify, gather, fog)) = shade { self.shade = pipeline; self.shade_classify = classify; self.rsm_gather = gather; self.fog_inject = fog; self.shade_text = sources.shade; self.shade_free_text = game_free.text; *self.shade_unlit.lock().unwrap() = None; }
+        if let Some((pipeline, classify, gather, fog)) = shade { self.shade = pipeline; self.shade_classify = classify; self.rsm_gather = gather; self.fog_inject = fog; self.shade_text = sources.shade; self.shade_game_free = game_free; *self.shade_unlit.lock().unwrap() = None; }
         if let Some(reload) = transparency { self.transparency.as_mut().unwrap().commit_reload(reload); }
         if let Some(reload) = grass { self.grass.as_mut().unwrap().commit_reload(reload); }
         if let Some(reload) = far_grass { self.far_grass.as_mut().unwrap().commit_reload(reload); }

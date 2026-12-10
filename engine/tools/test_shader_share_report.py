@@ -71,7 +71,7 @@ class Sharing(unittest.TestCase):
         self.assertNotIn("Tier", report.markdown(out))
         out["tiers"] = {"game": "low (forward_lit)"}
         text = report.markdown(out)
-        self.assertIn("| game | 1 | 1 | 0 | 0 | 1 | 0 | low (forward_lit) |", text)
+        self.assertIn("| game | 1 | 1 | 0 | 0 | 1 | 0 | 0 | 1 | 0 | low (forward_lit) |", text)
         self.assertIn("| room | 1 | 1 | 0 | 0 | 1 | 0 | - |", text)
 
     def test_reads_logs_skipping_broken_lines(self):

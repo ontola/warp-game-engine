@@ -125,6 +125,7 @@ pub const RSM: Switch = Switch::new("KERN_RSM");
 pub const SHADER_DIR: Switch = Switch::new("KERN_SHADER_DIR");
 pub const SHADE_CLASSES: Switch = Switch::new("KERN_SHADE_CLASSES");
 pub const SHADE_FEATURES: Switch = Switch::new("KERN_SHADE_FEATURES");
+pub const SHADE_PROFILES: Switch = Switch::new("KERN_SHADE_PROFILES");
 pub const SHADE_UNLIT: Switch = Switch::new("KERN_SHADE_UNLIT");
 pub const SHADE_PROBE: Switch = Switch::new("KERN_SHADE_PROBE");
 pub const PHONE_GI: Switch = Switch::new("KERN_PHONE_GI");
@@ -291,6 +292,7 @@ pub const ALL: &[&Switch] = &[
     &SHADER_DIR,
     &SHADE_CLASSES,
     &SHADE_FEATURES,
+    &SHADE_PROFILES,
     &SHADE_UNLIT,
     &SHADE_PROBE,
     &PHONE_GI,
