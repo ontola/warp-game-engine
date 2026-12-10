@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Sun shadow casters follow the camera's LOD (Sideways pop-in and triangle shadows), 10 December](2026-12-10-sun-camera-lod.md)
 - [Shared explosion in SpaceRacer and the lobby, 10 December](2026-12-10-explosions-everywhere.md)
 - [Bombing Bugs ported to Luau, 10 December](2026-12-10-bombing-bugs-port.md)
 - [Loading bar stalled near 93%, 10 December](2026-12-10-loading-progress.md)

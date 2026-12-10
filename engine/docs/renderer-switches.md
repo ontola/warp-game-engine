@@ -146,6 +146,7 @@ note linked says why. They are candidates for removal from the code.
 | `KERN_INSTANCE_BROADPHASE` | Compact colour-view instance selection | [broadphase](log/instance-broadphase.md) |
 | `KERN_STATIC_SUN_CACHE` | Static/dynamic split sun cache | [r45](log/static-sun-cache-r45.md) |
 | `KERN_SHADOW_DISTANCE_LOD` | `=F`: shared sun map casters may be F x coarser than one screen pixel of the nearest camera spans at their distance (2 is the candidate). Not with `KERN_STATIC_SUN_CACHE` | [Sideways GPU cost](log/2026-11-11-sideways-gpu-cost.md) |
+| `KERN_SUN_CAMERA_LOD` | `=F`: the near sun map and its outer levels pick casters at least as fine as the view's camera sees them (F times its pixels); terrain and road take exactly the camera's cut. `=0` off. Default: `Lighting::sun_camera_lod` (Sideways 1, other games 0) | [Sideways shadow LOD](log/2026-12-10-sun-camera-lod.md) |
 | `KERN_RECEIVER_SHADOW_DEMAND` | Receiver-driven shadow tiles | [r49](log/lod-shadow-demand-r49.md) |
 | `KERN_PAGED_FOLIAGE_SUN` | Paged foliage sun map (excludes the far sun map) | [world lighting](log/world-lighting.md), [distant tree light](log/distant-tree-lighting.md) |
 | `KERN_ASYNC_SHADOW_VALIDATION` | Asynchronous shadow cache validation, far-sun redraws included; on by default since 10 November, `=0` restores the explicit wait | [r61](log/frame-hitches-r61.md) |

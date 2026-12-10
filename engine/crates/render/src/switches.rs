@@ -143,6 +143,7 @@ pub const FORWARD: Switch = Switch::new("KERN_FORWARD");
 /// stays within this many metres (default `forward::COARSE_ERROR_M`).
 pub const FORWARD_ERROR_M: Switch = Switch::new("KERN_FORWARD_ERROR_M");
 pub const SHADOW_DISTANCE_LOD: Switch = Switch::new("KERN_SHADOW_DISTANCE_LOD");
+pub const SUN_CAMERA_LOD: Switch = Switch::new("KERN_SUN_CAMERA_LOD");
 pub const SHADOW_REACH: Switch = Switch::new("KERN_SHADOW_REACH");
 pub const SIMPLE_CULL: Switch = Switch::new("KERN_SIMPLE_CULL");
 pub const SIMPLE_LIGHTING: Switch = Switch::new("KERN_SIMPLE_LIGHTING");
@@ -310,6 +311,7 @@ pub const ALL: &[&Switch] = &[
     &SPLIT_UNLIT,
     &FORWARD,
     &SHADOW_DISTANCE_LOD,
+    &SUN_CAMERA_LOD,
     &SHADOW_REACH,
     &SIMPLE_CULL,
     &SIMPLE_LIGHTING,

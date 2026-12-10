@@ -13,6 +13,7 @@ const GRASS_LOD:u32=15;
 const TREE_SIZE:u32=20; const TREE_COUNT:u32=21; const TREE_RED:u32=22; const TREE_GREEN:u32=23; const TREE_BLUE:u32=24;
 const TREE_APPLY:u32=25; const TREE_DISCARD:u32=26; const TREE_SOURCE:u32=27;
 const BLOOM:u32=38;const BLOOM_STRENGTH:u32=39;
+const SUN_LOD_ID:u32=40; const AUTO_QUALITY:u32=41; const GRASS_FLOOR_ID:u32=42;
 const VEGETATION_MENU:u32=100; const GRASS_MENU:u32=101; const TREES_MENU:u32=102; const ADVANCED_MENU:u32=103;
 
 enum ScriptEvent { Key(DebugKey), Pointer([f32;2]), Down, Up }
@@ -26,6 +27,15 @@ pub const DEFAULT_LOD_PIXELS: f32 = 2.0;
 /// made tree shadows change shape where the 24 m near map hands over, which
 /// Joep saw as shadow pop-in (2026-12-05). KERN_SHADOW_DISTANCE_LOD overrides.
 pub const SHADOW_DISTANCE_LOD: f32 = 0.0;
+/// Sun shadow casters at least as fine as the camera sees them (render
+/// Lighting::sun_camera_lod): the near map's outer levels picked coarser
+/// leaf cards past ~10 m, so distant shadows let more light through and
+/// darkened as you came closer, and a coarser copy of a slope shaded it in
+/// triangles (Joep, 10 December 2026). F2 Lighting can turn it off.
+pub const SUN_CAMERA_LOD: f32 = 1.0;
+/// Share of the grass that adaptive quality keeps under load (count and
+/// reach): it lowers resolution instead of leaving bare ground.
+pub const GRASS_FLOOR: f32 = 0.5;
 
 pub struct EngineDebug {
     pub ui:DebugUi,
@@ -52,6 +62,13 @@ pub struct EngineDebug {
     tree_status:String,
     pub tree_report:Value,
     environment:crate::debug_environment::EnvironmentDebug,
+    sun_camera_lod:bool,
+    /// F2 Grass: adaptive quality on (holds the frame rate) or off (fixed).
+    pub auto_quality:bool,
+    /// F2 Grass: share of the grass adaptive quality keeps under load.
+    pub grass_floor:f32,
+    /// What adaptive quality does now, for the F2 menu.
+    pub quality_status:String,
 }
 impl EngineDebug {
     pub fn new(open:bool,script:Option<&str>)->Result<Self,String> {
@@ -65,10 +82,12 @@ impl EngineDebug {
             script:if let Some(path)=script {load_script(path)?}else{VecDeque::new()},changes:0,history_dirty:false,
             tree_pending:baseline.trees,tree_applied:baseline.trees,tree_apply_requested:false,tree_source_requested:None,
             tree_status:"Current stage. Apply rebuilds trees, shadows and collisions; car position is preserved.".into(),tree_report:Value::Null,
-            environment:crate::debug_environment::EnvironmentDebug::new(Default::default())})
+            environment:crate::debug_environment::EnvironmentDebug::new(Default::default()),
+            sun_camera_lod:true,auto_quality:true,grass_floor:GRASS_FLOOR,quality_status:String::new()})
     }
     pub fn effective_light(&self,base:&Lighting)->Lighting {
         let mut light=self.environment.effective_light(base);light.lod_pixels=self.lod_pixels;light.shadow_distance_lod=SHADOW_DISTANCE_LOD;
+        light.sun_camera_lod=if self.sun_camera_lod {SUN_CAMERA_LOD} else {0.0};
         light.ev100=(light.ev100+self.exposure_offset).clamp(-4.0,24.0);
         if !self.fog {light.fog_density=0.0;light.fog_height_m=base.fog_height_m.max(1.0);light.fog_culling=false;}
         light
@@ -155,6 +174,13 @@ impl EngineDebug {
         controls.push(DebugControl {id:BLOOM_STRENGTH,label:"Bloom strength".into(),value:DebugValue::Number {value:f64::from(self.options.bloom_strength)*100.0,
             min:0.0,max:20.0,step:1.0,decimals:0,unit:"%".into()},enabled:true,menu:Some(105),advanced:false,
             help:"4% default. Quarter-resolution filtering is measured separately as bloom; 0% skips its GPU passes.".into()});
+        controls.push(DebugControl {id:SUN_LOD_ID,label:"Shadow detail follows camera".into(),value:DebugValue::Toggle(self.sun_camera_lod),enabled:true,
+            menu:Some(crate::debug_environment::LIGHTING_MENU),advanced:false,help:"Sun shadows use at least the detail the camera sees: tree shadows stay as dense far away as close by, and slopes no longer shade themselves in triangles. Off = the old coarser shadow casters.".into()});
+        controls.push(DebugControl {id:AUTO_QUALITY,label:"Auto quality (fps)".into(),value:DebugValue::Toggle(self.auto_quality),enabled:true,
+            menu:Some(GRASS_MENU),advanced:false,help:if self.quality_status.is_empty() {"Holds the frame rate by lowering resolution, then grass down to the floor below. Off = full quality, whatever the frame rate.".into()} else {format!("Now: {}. Off = full quality, whatever the frame rate.",self.quality_status)}});
+        controls.push(DebugControl {id:GRASS_FLOOR_ID,label:"Grass kept under load".into(),value:DebugValue::Number {value:f64::from(self.grass_floor)*100.0,
+            min:0.0,max:100.0,step:5.0,decimals:0,unit:"%".into()},enabled:true,menu:Some(GRASS_MENU),advanced:false,
+            help:"Auto quality never thins grass count or reach below this share; it lowers resolution instead. 0% = the old behaviour (bare ground under load).".into()});
         let mut menus=vec![
             DebugMenu{id:VEGETATION_MENU,parent:None,label:"Vegetation".into(),help:"Separate grass and tree controls. Grass edits are live; tree edits require Apply.".into()},
             DebugMenu{id:GRASS_MENU,parent:Some(VEGETATION_MENU),label:"Grass - live".into(),help:"Size, patch count and color update live across near and distant grass.".into()},
@@ -184,7 +210,8 @@ impl EngineDebug {
         match action {
             DebugAction::SetToggle{id,value}=>match id {GRASS=>self.options.meadow_enabled=value,HEADLIGHTS=>self.options.headlights_enabled=value,
                 GLASS=>self.options.transparency_enabled=value,EXHAUST=>self.options.exhaust_enabled=value,
-                PARTICLES=>self.options.wheel_particles_enabled=value,FOG=>self.fog=value,BLOOM=>self.options.bloom_enabled=value,_=>return},
+                PARTICLES=>self.options.wheel_particles_enabled=value,FOG=>self.fog=value,BLOOM=>self.options.bloom_enabled=value,
+                SUN_LOD_ID=>self.sun_camera_lod=value,AUTO_QUALITY=>self.auto_quality=value,_=>return},
             DebugAction::SetNumber{id,value} if value.is_finite()=>match id {
                 DISTANCE=>self.options.meadow_distance_scale=(value/100.0).clamp(f64::from(render::debug_settings::MEADOW_DISTANCE_SCALE_MIN),1.0) as f32,
                 GRASS_SIZE=>self.options.meadow_size_scale=(value/100.0).clamp(0.5,2.0) as f32,
@@ -196,6 +223,7 @@ impl EngineDebug {
                 LOD=>self.lod_pixels=value.clamp(0.5,4.0) as f32,
                 GRASS_LOD=>self.options.meadow_lod_pixels=value.clamp(0.5,4.0) as f32,
                 BLOOM_STRENGTH=>self.options.bloom_strength=(value/100.0).clamp(0.0,0.2) as f32,
+                GRASS_FLOOR_ID=>self.grass_floor=(value/100.0).clamp(0.0,1.0) as f32,
                 EXPOSURE=>self.exposure_offset=value.clamp(-3.0,3.0) as f32,_=>return},
             DebugAction::SetChoice{id:TREE_SOURCE,index}=>{
                 let Some(mode)=crate::plant_population::Mode::CHOICES.get(index).copied() else {return};
@@ -203,6 +231,7 @@ impl EngineDebug {
             DebugAction::Activate{id:TREE_APPLY}=>self.tree_apply_requested=self.tree_pending!=self.tree_applied,
             DebugAction::Activate{id:TREE_DISCARD}=>self.tree_pending=self.tree_applied,
             DebugAction::ResetDefaults=>{self.options=self.baseline.grass;self.lod_pixels=DEFAULT_LOD_PIXELS;self.exposure_offset=0.0;self.fog=true;
+                self.sun_camera_lod=true;self.auto_quality=true;self.grass_floor=GRASS_FLOOR;
                 self.tree_pending=self.baseline.trees;self.tree_apply_requested=self.tree_applied!=self.tree_pending;},
             _=>return,
         }
@@ -262,7 +291,8 @@ impl EngineDebug {
                 "grass_rgb":self.baseline.grass.meadow_color_multiplier,"grass_lod_pixels":self.baseline.grass.meadow_lod_pixels,
                 "grass_distance_scale":self.baseline.grass.meadow_distance_scale},
             "environment":self.environment.metadata(),
-            "exposure_offset_ev":self.exposure_offset,"fog":self.fog,"pending_script_events":self.script.len(),
+            "exposure_offset_ev":self.exposure_offset,"sun_camera_lod":self.sun_camera_lod,
+            "auto_quality":self.auto_quality,"grass_floor":self.grass_floor,"fog":self.fog,"pending_script_events":self.script.len(),
             "gpu_state":format!("{:?}",timing.gpu_state),"gpu_samples":timing.gpu_samples,
             "gpu_interval_ms":timing.gpu_interval_ms,"gpu_union_ms":timing.gpu_union_ms,
             "gpu_age_frames":timing.gpu_age_frames,"cpu_frame_ms":timing.cpu_frame_ms,

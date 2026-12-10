@@ -29,7 +29,7 @@ struct View {
     grass: vec4<f32>,        // source-grass fade start/end, shared with residency
     fog_cull: vec4<f32>,     // camera: fog distance, cull enable, sun visibility, category exclusion; sun views: z/w caster LOD diagnostics
     lod_cams: array<vec4<f32>, 4>, // shared sun map: cameras (xyz, radians a pixel spans)
-    lod: vec4<f32>,          // x: camera count (0 = off), y: factor / texel metres
+    lod: vec4<f32>,          // x: camera count (0 = off), y: factor / texel metres (negative: camera LOD, sun_camera_lod)
 };
 
 struct Cluster {
@@ -251,7 +251,32 @@ fn to_world(inst: Instance, p: vec3<f32>) -> vec3<f32> {
 
 // Screen-space size in pixels of `err` metres at the sphere's nearest point.
 fn projected(err: f32, c: vec3<f32>, r: f32) -> f32 {
+    return projected_for(err, c, r, false);
+}
+// What the cameras in lod_cams see of `err` metres there, in their pixels
+// (the perspective case below, with each camera's own pixel angle).
+fn camera_projected(err: f32, c: vec3<f32>, r: f32) -> f32 {
+    var px = 0.0;
+    for (var k = 0u; k < u32(view.lod.x); k++) {
+        let cam = view.lod_cams[k];
+        px = max(px, err / (max(distance(c, cam.xyz) - r, 0.1) * cam.w));
+    }
+    return px;
+}
+// `surface`: a TERRAIN or ROAD cluster, the sun maps' own receivers.
+fn projected_for(err: f32, c: vec3<f32>, r: f32, surface: bool) -> f32 {
     if view.params.z > 0.5 {
+        // Sun level with camera LOD (lod.y < 0, Lighting::sun_camera_lod):
+        // casters are never coarser than the view's camera picks them there
+        // (texels of an outer level are wider than its pixels, so leaf cards
+        // thinned and shadows let light through past the first level), and
+        // terrain and road take exactly the camera's cut: a coarser sun copy
+        // of the slope shades the finer visible one in triangles.
+        if view.lod.x > 0.5 && view.lod.y < 0.0 {
+            let seen = camera_projected(err, c, r);
+            if surface { return seen; }
+            return max(err * view.cam.w, seen * -view.lod.y);
+        }
         // Shared sun map with distance LOD: a texel finer than what the
         // nearest camera's pixel spans there cannot be seen. Evaluated per
         // sphere like the perspective case, so parent/child cuts agree.
@@ -450,7 +475,21 @@ fn coarse_stop(id:u32,inst:Instance,base_thr:f32,wind_pad:f32)->f32 {
     if error_scale<=0.0 {return -1.0;}
     let aggregate_error=aggregate_triangle_error(id);
     if aggregate_error>=0.0 {return aggregate_error/error_scale;}
-    if view.params.z>0.5 {return thr/(error_scale*view.cam.w);}
+    if view.params.z>0.5 {
+        // Camera LOD (projected_for): the finest scale any of its clusters
+        // can project at, from the member's nearest point (the sun copy of a
+        // surface takes the camera's scale, never more than this).
+        if view.lod.x>0.5 && view.lod.y<0.0 {
+            var scale=view.cam.w;
+            for (var k=0u;k<u32(view.lod.x);k++) {
+                let cam=view.lod_cams[k];
+                let near=max(distance(inst.sphere.xyz,cam.xyz)-3.0*inst.sphere.w-wind_pad,0.1);
+                scale=max(scale,max(-view.lod.y,1.0)/(near*cam.w));
+            }
+            return thr/(error_scale*scale);
+        }
+        return thr/(error_scale*view.cam.w);
+    }
     let d=max(distance(inst.sphere.xyz,view.cam.xyz)-3.0*inst.sphere.w-wind_pad,view.params.y);
     return thr*d/(error_scale*view.cam.w);
 }
@@ -558,7 +597,8 @@ fn cull_cluster(id:u32,inst:Instance,ci:u32,base_thr:f32,wind_pad:f32) {
     let error_scale = s * (1.0 + length(cull_wind[member_slot(id)].xy));
     let pc = to_world(inst, cl.parent.xyz);
     let aggregate_error=aggregate_triangle_error(id);
-    var parent_px = select(projected(cl.parent_error * error_scale, pc, cl.parent.w * s + wind_pad), 1e30, cl.parent_error > 1e30);
+    let surface = (cull_material(cl.material).flags & 6u) != 0u;
+    var parent_px = select(projected_for(cl.parent_error * error_scale, pc, cl.parent.w * s + wind_pad, surface), 1e30, cl.parent_error > 1e30);
     if aggregate_error>=0.0 {
         thr=aggregate_error;
         parent_px=select(cl.parent_error*error_scale,1e30,cl.parent_error>1e30);
@@ -569,7 +609,7 @@ fn cull_cluster(id:u32,inst:Instance,ci:u32,base_thr:f32,wind_pad:f32) {
     // Every cluster, the DAG's roots included, must itself be fine
     // enough; where it is not, its finer clusters are drawn instead.
     let oc = to_world(inst, cl.own.xyz);
-    var own_px=projected(cl.own_error * error_scale, oc, cl.own.w * s + wind_pad);
+    var own_px=projected_for(cl.own_error * error_scale, oc, cl.own.w * s + wind_pad, surface);
     if aggregate_error>=0.0 {own_px=cl.own_error*error_scale;}
     if own_px > thr {
         return;
@@ -943,9 +983,10 @@ fn cull_simple(@builtin(global_invocation_id) gid:vec3<u32>) {
         let ci=inst.first_cluster+offset;let cl=clusters[ci];
         if (cull_material(cl.material).flags&256u)!=0u {continue;}
         let parent=to_world(inst,cl.parent.xyz);
-        if cl.parent_error<=1e30 && projected(cl.parent_error*inst.scale,parent,cl.parent.w*inst.scale)<=threshold {continue;}
+        let surface=(cull_material(cl.material).flags&6u)!=0u;
+        if cl.parent_error<=1e30 && projected_for(cl.parent_error*inst.scale,parent,cl.parent.w*inst.scale,surface)<=threshold {continue;}
         let own=to_world(inst,cl.own.xyz);
-        if projected(cl.own_error*inst.scale,own,cl.own.w*inst.scale)>threshold {continue;}
+        if projected_for(cl.own_error*inst.scale,own,cl.own.w*inst.scale,surface)>threshold {continue;}
         if !in_frustum(to_world(inst,cl.cull.xyz),cl.cull.w*inst.scale) {continue;}
         let slot=atomicAdd(&cull_draw.counter[0],1u);
         if slot<u32(view.params.w) {

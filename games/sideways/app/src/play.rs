@@ -1386,7 +1386,9 @@ impl App {
         if !running && self.ready_due.is_none() && self.warm_frames==0 {if let Some(s)=&self.sound{s.pause(true);}self.trace(false);return Ok(());}
         let graphics_started=Instant::now();
         if let Some(q)=&mut self.quality {
+            q.set_enabled(self.debug.auto_quality,now);
             if !self.paused && self.focused && !rebuilt && q.frame(dt*1000.0,now) {println!("play: adaptive quality, {}",q.label());}
+            self.debug.quality_status=q.label();
         }
         if self.rendered==0 { println!("play: first frame entered (invisible={})", self.invisible()); }
         let poses = poses(&self.race);
@@ -1440,7 +1442,7 @@ impl App {
         let layout_ms=layout_started.elapsed().as_secs_f64()*1000.0;
         frame_profile::section(trace,"hud_prepare");
         let g = self.graphics.as_mut().ok_or("GPU not initialized")?;
-        g.renderer.set_debug_options(self.quality.as_ref().map_or(self.debug.options,|q|q.apply(self.debug.options)))?;
+        g.renderer.set_debug_options(self.quality.as_ref().map_or(self.debug.options,|q|q.apply(self.debug.options,self.debug.grass_floor)))?;
         if self.debug.take_history_reset(){g.renderer.reset_history();}
         if draw_list.is_some() && g.hud.is_none() {g.hud=Some(render::hud::HudRenderer::new(&g.gpu,g.config.format)?);}
         let prepare_started=Instant::now();
@@ -1748,6 +1750,9 @@ impl App {
             metadata["drive"]=self.recorder.capture(&self.race,self.args.biome.as_deref());
             metadata["render"]["engine_debug"]=self.debug.metadata();
             metadata["render"]["adaptive_quality"]=self.quality.as_ref().map_or(serde_json::Value::Null,|q|q.metadata());
+            // Engine sound: blocks a car's voice was late for the device
+            // (heard as crackle before 10 December 2026, now a short fade).
+            metadata["audio"]=self.sound.as_ref().map_or(serde_json::Value::Null,|s|{let (blocks,late)=s.stats();serde_json::json!({"blocks":blocks,"late_blocks":late})});
             metadata["render"]["local_lights"]=local_lights_metadata(&local_lights,vehicle_local_light_count);
             metadata["render"]["render_lighting"]=lighting_metadata(&render_light);
             metadata["render"]["tree_source"]=self.built.tree_source.clone();

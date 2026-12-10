@@ -78,6 +78,11 @@ pub struct EngineSound {
     pub whine: f32,
     pub turbo_level: f32,
     pub gain: f32,
+    /// Level at idle (closed throttle, low revs) relative to driving, 1 when
+    /// absent. The pulses alone leave idle only ~4 dB under full throttle;
+    /// Sideways found that standing still sounded too loud.
+    #[serde(default = "one")]
+    pub idle_gain: f32,
     /// Geometry for the gas-dynamics exhaust (`fluid`); defaults if absent.
     #[serde(default)]
     pub fluid: Geometry,
@@ -373,7 +378,10 @@ impl EngineVoice {
                     self.bov *= (-dt / 0.28).exp();
                 }
             }
-            *o += (y * self.spec.gain).tanh() * gain;
+            // Idle level: full once the throttle opens or the revs rise.
+            let driving = smoothstep(0.0, 0.6, self.throttle).max(smoothstep(1500.0, 4000.0, rpm));
+            let level = self.spec.idle_gain + (1.0 - self.spec.idle_gain) * driving;
+            *o += (y * self.spec.gain * level).tanh() * gain;
         }
     }
 }

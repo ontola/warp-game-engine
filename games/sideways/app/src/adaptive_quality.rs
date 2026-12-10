@@ -1,5 +1,8 @@
-//! Adaptive quality: hold the display's frame rate by trading render
-//! resolution and grass (down to none), one rung of a fixed ladder at a time.
+//! Adaptive quality: hold the frame rate (the display's, at most 120) by
+//! trading render resolution and grass, one rung of a fixed ladder at a time.
+//! Grass never thins below the F2 floor (engine_debug GRASS_FLOOR): Joep
+//! found bare ground under load worse than a softer picture (10 December
+//! 2026), so past the floor only resolution drops.
 //!
 //! The only signal is the presented frame interval. With vsync a frame that
 //! fits shows up at the refresh period, so there is no measure of headroom:
@@ -39,8 +42,14 @@ const MAX_TRY_UP: Duration = Duration::from_secs(40);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rung { pub scale: f32, pub grass_distance: f32, pub grass_count: f32 }
 
+/// Joep's target on the Mancave: 120 fps. A faster display (144 Hz) is not a
+/// reason to drop to the bottom rung chasing frames nobody asked for.
+const MAX_TARGET_FPS: f64 = 120.0;
+
 pub struct AdaptiveQuality {
     target_ms: f64,
+    /// Off (F2 Grass): the top rung, whatever the frame rate.
+    enabled: bool,
     level: usize,
     samples: Vec<f64>,
     changed: Instant,
@@ -56,17 +65,29 @@ impl AdaptiveQuality {
         let fps = match std::env::var("SIDEWAYS_FPS_TARGET").ok().and_then(|v| v.parse::<f64>().ok()) {
             Some(v) if v <= 0.0 => return None,
             Some(v) => v,
-            None => refresh_hz.filter(|hz| hz.is_finite() && *hz >= 24.0).unwrap_or(60.0),
+            None => refresh_hz.filter(|hz| hz.is_finite() && *hz >= 24.0).unwrap_or(60.0).min(MAX_TARGET_FPS),
         };
-        Some(Self { target_ms: 1000.0 / fps, level: 0, samples: Vec::with_capacity(WINDOW), changed: now,
+        Some(Self { target_ms: 1000.0 / fps, enabled: true, level: 0, samples: Vec::with_capacity(WINDOW), changed: now,
             calm_since: None, try_up: FIRST_TRY_UP, probing: None })
     }
 
-    pub fn rung(&self) -> Rung { LADDER[self.level] }
+    pub fn rung(&self) -> Rung { LADDER[if self.enabled { self.level } else { 0 }] }
+
+    /// F2's switch. Turning it back on starts again from the top rung.
+    pub fn set_enabled(&mut self, enabled: bool, now: Instant) {
+        if enabled == self.enabled { return; }
+        self.enabled = enabled;
+        self.level = 0;
+        self.changed = now;
+        self.calm_since = None;
+        self.probing = None;
+        self.try_up = FIRST_TRY_UP;
+        self.samples.clear();
+    }
 
     /// Feed one presented frame interval. Returns true when the rung changed.
     pub fn frame(&mut self, dt_ms: f64, now: Instant) -> bool {
-        if !dt_ms.is_finite() || dt_ms <= 0.0 { return false; }
+        if !self.enabled || !dt_ms.is_finite() || dt_ms <= 0.0 { return false; }
         // A changed rung reallocates targets: skip its own hitch.
         if now.duration_since(self.changed) < SETTLE { self.samples.clear(); return false; }
         if self.samples.len() == WINDOW { self.samples.remove(0); }
@@ -116,22 +137,25 @@ impl AdaptiveQuality {
         if s >= 1.0 { (width, height) } else { (even(width), even(height)) }
     }
 
-    /// The debug menu's grass settings scaled down by the current rung.
-    pub fn apply(&self, mut options: render::debug_settings::DebugRenderOptions) -> render::debug_settings::DebugRenderOptions {
+    /// The debug menu's grass settings scaled down by the current rung, never
+    /// below `floor` (0..1) of them.
+    pub fn apply(&self, mut options: render::debug_settings::DebugRenderOptions, floor: f32) -> render::debug_settings::DebugRenderOptions {
         let r = self.rung();
-        options.meadow_distance_scale = (options.meadow_distance_scale * r.grass_distance).clamp(render::debug_settings::MEADOW_DISTANCE_SCALE_MIN, 1.0);
-        options.meadow_density = (options.meadow_density * r.grass_count).clamp(0.0, 1.0);
+        let floor = floor.clamp(0.0, 1.0);
+        options.meadow_distance_scale = (options.meadow_distance_scale * r.grass_distance.max(floor)).clamp(render::debug_settings::MEADOW_DISTANCE_SCALE_MIN, 1.0);
+        options.meadow_density = (options.meadow_density * r.grass_count.max(floor)).clamp(0.0, 1.0);
         options
     }
 
     pub fn metadata(&self) -> serde_json::Value {
         let r = self.rung();
-        serde_json::json!({"target_fps": 1000.0 / self.target_ms, "level": self.level, "levels": LADDER.len(),
+        serde_json::json!({"target_fps": 1000.0 / self.target_ms, "enabled": self.enabled, "level": self.level, "levels": LADDER.len(),
             "render_scale": r.scale, "grass_distance": r.grass_distance, "grass_count": r.grass_count})
     }
 
     pub fn label(&self) -> String {
         let r = self.rung();
+        if !self.enabled { return format!("off ({:.0} fps target): full quality", 1000.0 / self.target_ms); }
         format!("{:.0} fps target: render {:.0}%, grass reach {:.0}%, grass count {:.0}%",
             1000.0 / self.target_ms, r.scale * 100.0, r.grass_distance * 100.0, r.grass_count * 100.0)
     }
@@ -146,7 +170,7 @@ mod tests {
     }
 
     fn quality(now: Instant) -> AdaptiveQuality {
-        AdaptiveQuality { target_ms: 1000.0 / 120.0, level: 0, samples: vec![], changed: now - SETTLE,
+        AdaptiveQuality { target_ms: 1000.0 / 120.0, enabled: true, level: 0, samples: vec![], changed: now - SETTLE,
             calm_since: None, try_up: FIRST_TRY_UP, probing: None }
     }
 
@@ -179,6 +203,33 @@ mod tests {
         run(&mut q, &mut now, 12.0, 40);
         assert_eq!(q.level, 3);
         assert_eq!(q.try_up, FIRST_TRY_UP * 2);
+    }
+
+    #[test]
+    fn grass_never_thins_below_the_floor_and_off_means_full_quality() {
+        let now = Instant::now();
+        let mut q = quality(now);
+        q.level = LADDER.len() - 1;
+        let full = render::debug_settings::DebugRenderOptions::default();
+        let kept = q.apply(full, 0.5);
+        assert!(kept.meadow_density >= full.meadow_density * 0.5 - 1e-6);
+        assert!(kept.meadow_distance_scale >= (full.meadow_distance_scale * 0.5).max(render::debug_settings::MEADOW_DISTANCE_SCALE_MIN) - 1e-6);
+        assert_eq!(q.apply(full, 0.0).meadow_density, 0.0);
+        q.set_enabled(false, now);
+        assert_eq!(q.rung(), LADDER[0]);
+        assert_eq!(q.render_size(3840, 2160), (3840, 2160));
+        let mut t = now + SETTLE;
+        run(&mut q, &mut t, 30.0, 200);
+        assert_eq!(q.rung(), LADDER[0], "off never steps down");
+    }
+
+    #[test]
+    fn a_144_hz_display_still_aims_at_120_fps() {
+        if std::env::var("SIDEWAYS_FPS_TARGET").is_ok() { return; }
+        let q = AdaptiveQuality::new(Some(144.0), Instant::now()).unwrap();
+        assert!((q.target_ms - 1000.0 / 120.0).abs() < 1e-9);
+        let q = AdaptiveQuality::new(Some(60.0), Instant::now()).unwrap();
+        assert!((q.target_ms - 1000.0 / 60.0).abs() < 1e-9);
     }
 
     #[test]

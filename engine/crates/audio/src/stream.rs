@@ -19,8 +19,15 @@ use std::sync::{Arc, Mutex};
 
 /// Samples per worker block (5 ms at 48 kHz).
 pub const BLOCK: usize = 240;
-/// Blocks a worker may run ahead: latency and slack against hiccups.
-pub const AHEAD: usize = 3;
+/// Blocks a worker may run ahead: latency and slack against hiccups. 3
+/// (15 ms) ran dry under a busy 120 fps frame on Windows, and every dry
+/// callback cut the voice to zero: Joep heard it as clicks and crackle
+/// (Sideways, 10 December 2026). 6 is 30 ms.
+pub const AHEAD: usize = 6;
+/// Per-sample step of a lane's level towards silence when its voice runs
+/// late, and back when blocks arrive again: about 1.5 ms either way, so a
+/// late block is a short dip, never a step to zero.
+const LATE_FADE: f32 = 0.015;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CarInput {
@@ -69,6 +76,10 @@ struct Lane {
     gain: f32,
     pan: f32,
     air: [OnePole; 2],
+    /// The last sample played, held while the voice is late.
+    last: f32,
+    /// 0..1: fades the lane out while its voice is late, in when it is back.
+    level: f32,
 }
 
 /// The callback side.
@@ -102,7 +113,7 @@ impl LiveMix {
                     .spawn(move || worker(i, sound, model, sr, sh, tx))
                     .expect("audio worker thread"),
             );
-            lanes.push(Lane { rx, pending: VecDeque::new(), gain: 0.0, pan: 0.0, air: [OnePole::new(18_000.0, sr), OnePole::new(18_000.0, sr)] });
+            lanes.push(Lane { rx, pending: VecDeque::new(), gain: 0.0, pan: 0.0, last: 0.0, level: 0.0, air: [OnePole::new(18_000.0, sr), OnePole::new(18_000.0, sr)] });
         }
         let n = lanes.len();
         let feeder = Feeder { shared: shared.clone() };
@@ -140,7 +151,19 @@ impl LiveMix {
             }
             let (g0, p0, g1, p1) = (lane.gain, lane.pan, place.gain, place.pan);
             for f in 0..frames {
-                let s = lane.pending.pop_front().unwrap_or(0.0);
+                // Late: hold the last sample and fade the lane out (and in
+                // again once blocks arrive), instead of stepping to zero.
+                let s = match lane.pending.pop_front() {
+                    Some(x) => {
+                        lane.last = x;
+                        lane.level = (lane.level + LATE_FADE).min(1.0);
+                        x
+                    }
+                    None => {
+                        lane.level = (lane.level - LATE_FADE).max(0.0);
+                        lane.last
+                    }
+                } * lane.level;
                 let t = (f + 1) as f32 / frames as f32;
                 let g = g0 + (g1 - g0) * t;
                 let a = (p0 + (p1 - p0) * t + 1.0) * std::f32::consts::FRAC_PI_4;

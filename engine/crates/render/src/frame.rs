@@ -405,6 +405,11 @@ fn shadow_distance_lod(light: f32) -> Option<f32> {
     let f = FACTOR.get_or_init(|| crate::switches::SHADOW_DISTANCE_LOD.parse::<f32>()).unwrap_or(light);
     (f.is_finite() && f > 0.0).then_some(f)
 }
+fn sun_camera_lod(light: f32) -> Option<f32> {
+    static FACTOR: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+    let f = FACTOR.get_or_init(|| crate::switches::SUN_CAMERA_LOD.parse::<f32>()).unwrap_or(light);
+    (f.is_finite() && f > 0.0).then_some(f)
+}
 fn near_shadow_lod() -> f32 {
     static SCALE: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
     *SCALE.get_or_init(|| crate::switches::NEAR_SHADOW_LOD.parse().unwrap_or(1.0))
@@ -805,6 +810,13 @@ pub struct Lighting {
     /// one screen pixel of the nearest camera spans at their distance. 0 is
     /// off; `KERN_SHADOW_DISTANCE_LOD=F` overrides (0 turns it off).
     pub shadow_distance_lod: f32,
+    /// Sun levels (near map and its outer levels) select casters at least as
+    /// fine as each view's camera sees them there, times this; terrain and
+    /// road take exactly the camera's cut. Outer levels' wider texels
+    /// otherwise pick coarser leaf cards (lighter tree shadows past ~10 m,
+    /// darkening as you approach) and a coarser slope that shades the visible
+    /// one in triangles. 0 is off; `KERN_SUN_CAMERA_LOD=F` overrides.
+    pub sun_camera_lod: f32,
     /// 1: sky visibility, canopy sun and bounce from the GI volume; 0: off.
     pub gi: f32,
     /// Low-cost diffuse room return in lux, attenuated by material/contact AO.
@@ -981,6 +993,7 @@ impl Default for Lighting {
             saturation: 1.0,
             lod_pixels: 1.0,
             shadow_distance_lod: 0.0,
+            sun_camera_lod: 0.0,
             gi: 1.0,
             indirect_fill_lux: 0.0,
             contact_occlusion: 1.0,
@@ -1471,7 +1484,7 @@ pub struct Renderer {
     /// KERN_SUN_CLIPMAP in a scene that supports it (sun_clipmap_requested).
     sun_clipmap:bool,
     /// Alpha cut and LOD the cached clipmap levels were drawn with.
-    clipmap_policy:std::sync::Mutex<Option<(u32,u32)>>,
+    clipmap_policy:std::sync::Mutex<Option<(u32,u32,u32)>>,
     /// Last frame's sun clipmap levels of view 0: requested, drawn and their
     /// projection (diagnostic; terrain_fly --dump-cut).
     clipmap_log:std::sync::Mutex<Vec<SunLevelLog>>,
@@ -6306,7 +6319,7 @@ impl Renderer {
             if damage_force {damage.invalidate_slot(0);}
             // The levels' own policy: the shared map's validity says nothing
             // about them while it is not drawn.
-            let policy=(light.alpha_cut.to_bits(),(light.lod_pixels*near_shadow_lod()).to_bits());
+            let policy=(light.alpha_cut.to_bits(),(light.lod_pixels*near_shadow_lod()).to_bits(),sun_camera_lod(light.sun_camera_lod).unwrap_or(0.0).to_bits());
             let mut drawn_policy=self.clipmap_policy.lock().unwrap();
             if *drawn_policy!=Some(policy) || !self.reuse_sun_texture || self.receiver_demand.enabled() || self.skinning.is_some() || self.crowd.is_some() {
                 for slot in 1..crate::shadow_damage::MAX_MAPS {damage.invalidate_slot(slot);}
@@ -6573,6 +6586,13 @@ impl Renderer {
                         [light.lod_pixels * near_shadow_lod(), 1.0, 1.0, self.shadow_capacity as f32], [NEAR_SHADOW_SIZE as f32; 4], light.alpha_cut);
                     configure_sun_terrain_error(&mut near_uniform,self.sun_terrain_error);
                     near_uniform.fog_cull[3]=if self.sun_surface_source{1.0}else{0.0};
+                    // Lighting::sun_camera_lod: this view's camera sets the
+                    // casters' finest LOD (cull.wgsl projected_for).
+                    if let Some(factor)=sun_camera_lod(light.sun_camera_lod) {
+                        let angle=2.0*(cam.fov_y*0.5).tan()/view.h.max(1) as f32;
+                        near_uniform.lod_cams[0]=[cam.pos.x,cam.pos.y,cam.pos.z,angle];
+                        near_uniform.lod=[1.0,-factor,0.0,0.0];
+                    }
                     if self.receiver_demand.enabled() && k == 0 {near_uniform.extra[2]=-((vi+2)as f32);}
                     gpu.queue.write_buffer(&targets.uniform, 0, bytemuck::bytes_of(&near_uniform));
                     let texture_view = near.layers[k].clone();

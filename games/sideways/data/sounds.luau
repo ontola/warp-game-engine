@@ -38,6 +38,11 @@ return {
 			whine = 0.0,
 			turbo_level = 0.0,
 			gain = 1.0,
+			-- Level standing still (closed throttle, low revs) against driving:
+			-- 1 left idle only about 4 dB under full throttle, too loud (Joep,
+			-- 10 December 2026). 0.5 is 6 dB quieter; full again from about
+			-- 60 % throttle or 4000 rpm.
+			idle_gain = 0.5,
 			-- Runner low-pass (Hz), standing in for engine-sim's 0D runner volume. In
 			-- the fluid model it also keeps the headers' standing waves (about 1 kHz in
 			-- a 0.55 m header) from ringing at idle. Fitted on the ej3 reference.
