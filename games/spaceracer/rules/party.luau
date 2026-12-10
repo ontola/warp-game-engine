@@ -16,6 +16,7 @@ local specs={
  {key="base_speed",label="Cruise speed km/h (live)",kind="number",default=1000,min=600,max=1400},
  {key="wall_penalty",label="Wall hit penalty % (live)",kind="number",default=35,min=0,max=100},
  {key="wall_bounce",label="Wall bounce % (live)",kind="number",default=20,min=0,max=100},
+ {key="centering",label="Nose centering when you let go % (live)",kind="number",default=0,min=0,max=100},
  {key="infinite_boost",label="Infinite boost: hold to boost, free (live)",kind="toggle",default=false},
 }
 local function validate(c)
@@ -35,6 +36,8 @@ local function live(c)
   speed_scale=c.base_speed/850.5,
   rail_penalty=c.wall_penalty/100,
   -- 100 is the original bounce; low values slide along the rail.
-  rail_bounce=(c.wall_bounce or 100)/100}
+  rail_bounce=(c.wall_bounce or 100)/100,
+  -- 0: the nose keeps its angle after you let go (no auto steer).
+  centering=(c.centering or 0)/100}
 end
 return {specs=specs,validate=validate,live=live}

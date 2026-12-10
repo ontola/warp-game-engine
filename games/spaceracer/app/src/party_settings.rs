@@ -21,6 +21,8 @@ pub struct Live {
     pub rail_penalty: f64,
     #[serde(default = "one")]
     pub rail_bounce: f64,
+    #[serde(default)]
+    pub centering: f64,
 }
 fn one() -> f64 { 1. }
 pub struct Settings {
@@ -89,7 +91,7 @@ mod tests {
     #[test]
     fn settings_validate_and_restore_without_changing_other_values() {
         let mut s = Settings::new(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()).unwrap();
-        assert_eq!(s.specs.as_array().unwrap().len(), 15);
+        assert_eq!(s.specs.as_array().unwrap().len(), 16);
         for (k, v) in [
             ("boost_cost", json!(35)),
             ("boost_duration", json!(150)),

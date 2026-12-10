@@ -52,10 +52,16 @@ pub struct HandlingGains {
     /// How hard a rail throws the ship back (1: the original bounce; 0:
     /// slide along the rail, keeping heading along the road).
     pub rail_bounce: f64,
+    /// Turns the nose back along the road once the stick is let go, and only
+    /// then: held steering is never fought. 0 (players' default): the nose
+    /// keeps whatever angle it has until you counter-steer. Joep, 10 December
+    /// 2026: steering felt springy, not direct; every lane change needs an
+    /// exact counter-steer, harder at a high steering gain.
+    pub centering: f64,
 }
 impl Default for HandlingGains {
     fn default() -> Self {
-        Self { steering: 1., thrust: 1., lateral_grip: 1., yaw_assist: 1., strafe: 1., response: 1., rail_penalty: 1., rail_bounce: 1. }
+        Self { steering: 1., thrust: 1., lateral_grip: 1., yaw_assist: 1., strafe: 1., response: 1., rail_penalty: 1., rail_bounce: 1., centering: 0. }
     }
 }
 impl HandlingGains {
@@ -311,7 +317,9 @@ impl Pilot {
         let yaw = steer * gains.steering * gains.response * lerp(1.65, 3.8, self.slide) * (1.0 + instability * 0.22);
         let assistance = gains.yaw_assist * gains.response * smooth(35.0, 130.0, self.speed)
             * lerp(3.5, 0.8, self.slide)
-            * (1.0 - instability * 0.45);
+            * (1.0 - instability * 0.45)
+            + gains.centering * gains.response * smooth(35.0, 130.0, self.speed) * 3.5
+                * (1.0 - steer.abs()).powi(2) * (1.0 - self.slide);
         let facing = wrap(self.heading);
         let side = strafe * 46.0 * gains.strafe + self.bump_velocity;
         let advance = self.speed * facing.cos() - side * facing.sin();

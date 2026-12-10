@@ -2076,8 +2076,13 @@ fn stage_sun_visibility(p:vec3<f32>,plane_n:vec3<f32>)->f32 {
         lit+=weight*select(0.,1.,reference<=textureLoad(far_sun_tex,pixel,0,0));total+=weight;
     }}
     if total>1e-8 {return lit/total;}
+    // Receiver triangle smaller than a texel: no tap centre inside it. The
+    // nearest texel still sits up to half a texel off, so carry the receiver
+    // plane there too; without it steep walls went dark one whole triangle
+    // at a time (Joep's "triangle shadows", 10 December 2026).
     let nearest=clamp(vec2<i32>(floor(q+.5)),vec2<i32>(0),size-1);
-    return select(0.,1.,c.z-epsilon<=textureLoad(far_sun_tex,nearest,0,0));
+    let reference=c.z+dot(gradient,vec2<f32>(nearest)-q)-epsilon;
+    return select(0.,1.,reference<=textureLoad(far_sun_tex,nearest,0,0));
 }
 
 // Distant ground: the sun march of `distant_sun_visibility`, interpolated

@@ -879,6 +879,7 @@ impl Game for Racer {
             response: self.handling.value(6),
             rail_penalty: self.live_settings.rail_penalty,
             rail_bounce: self.live_settings.rail_bounce,
+            centering: self.live_settings.centering,
         };
         for (i,input) in inputs.iter_mut().enumerate() {
             input.drive.brake=(input.drive.brake*self.handling.value(1)).clamp(0.,1.);
