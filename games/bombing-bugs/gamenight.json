@@ -1,6 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/ontola/gamepad-party/main/catalog/schema.json",
-  "id": "bombing-bugs-warp",
+  "id": "bombing-bugs",
   "title": "Bombing Bugs",
   "tagline": "Tiny bugs. Big trouble. Plant bombs, blow open the sand and be the last bug standing in a clay garden.",
   "developer": "Joep Meindertsma",
@@ -26,5 +26,7 @@
     "level": "integrated",
     "protocol": 1
   },
-  "links": {}
+  "links": {},
+  "emoji": "🐞",
+  "color": "#ef7056"
 }

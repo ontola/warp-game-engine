@@ -529,6 +529,7 @@ local function draw()
 			if sim.w > 0 then frame_camera(sim.w, sim.h) end
 		end
 	end
+	if G.no_hud then return end
 	local u = hud.unit() * 0.8
 	if G.phase == "building" then
 		outlined("Planting the garden…", w * 0.5, h * 0.5, floor(36 * u), "#fff0bb", "#4b4328", floor(6 * u), "center")
@@ -610,6 +611,10 @@ function closeup(who: number, style: number)
 	v.gloating = true
 	v.gloat_time = 0
 	state.gloat = Bug.GLOATS[style]
+end
+-- For store captures: `lua hide_hud()` draws the garden only.
+function hide_hud()
+	G.no_hud = true
 end
 local function reload() end
 
