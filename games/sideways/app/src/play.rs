@@ -633,7 +633,12 @@ impl App {
             if let Some(updated)=current.iter().find(|s|if seat.player_id.is_empty(){s.player_id.is_empty()&&s.index==seat.index}else{s.player_id==seat.player_id}) {
                 seat.name=updated.name.clone();seat.controller=updated.controller.clone();seat.couch=updated.couch;seat.index=updated.index;
                 if let Some(p)=self.race.players.get_mut(i){p.name=updated.name.clone();}
-            } else { seat.controller.clear(); }
+            } else if !seat.ai {
+                // Left the party mid-stage (kicked in the lobby, phone gone):
+                // the AI drives their car to the finish, the stage goes on.
+                // Never a reload (Joep, 10 December 2026).
+                seat.controller.clear();seat.ai=true;
+            }
         }
         self.view_order=(0..self.seats.len()).collect();
         self.view_order.sort_by_key(|i|(self.seats[*i].couch.unwrap_or(1000),self.seats[*i].index));
