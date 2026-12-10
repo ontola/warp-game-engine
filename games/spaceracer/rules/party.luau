@@ -14,6 +14,7 @@ local specs={
  {key="respawn_seconds",label="Crash recovery seconds (live)",kind="number",default=2,min=1,max=5},
  {key="weapon_pickups",label="Weapon pickups (next race)",kind="toggle",default=true},
  {key="base_speed",label="Cruise speed km/h (live)",kind="number",default=1000,min=600,max=1400},
+ {key="wall_penalty",label="Wall hit penalty % (live)",kind="number",default=35,min=0,max=100},
  {key="infinite_boost",label="Infinite boost: hold to boost, free (live)",kind="toggle",default=false},
 }
 local function validate(c)
@@ -30,6 +31,7 @@ local function live(c)
   blur=c.quality~="performance",near_shadows=c.quality~="performance",
   infinite_boost=c.infinite_boost,
   -- 850 km/h is the sim's own cruise (TOP_SPEED 315 x 2.7 km/h per unit).
-  speed_scale=c.base_speed/850.5}
+  speed_scale=c.base_speed/850.5,
+  rail_penalty=c.wall_penalty/100}
 end
 return {specs=specs,validate=validate,live=live}

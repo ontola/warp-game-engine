@@ -46,10 +46,13 @@ pub struct HandlingGains {
     /// the yaw rate and the auto-straighten together (same settled angle,
     /// shorter lag) and the planted (non-drift) lateral grip.
     pub response: f64,
+    /// Scales what a rail hit costs: energy, speed, the bounce and the kick
+    /// of the nose (1: the original).
+    pub rail_penalty: f64,
 }
 impl Default for HandlingGains {
     fn default() -> Self {
-        Self { steering: 1., thrust: 1., lateral_grip: 1., yaw_assist: 1., strafe: 1., response: 1. }
+        Self { steering: 1., thrust: 1., lateral_grip: 1., yaw_assist: 1., strafe: 1., response: 1., rail_penalty: 1. }
     }
 }
 impl HandlingGains {
@@ -60,7 +63,9 @@ impl HandlingGains {
     /// the Mancave and set 1.4 (8 December 2026). Same day: "I don't want
     /// auto steer in this game", so no auto-straighten (yaw_assist 0): the
     /// nose no longer turns itself toward the road in corners.
-    pub fn player() -> Self { Self { response: 1.4, yaw_assist: 0., ..Self::default() } }
+    /// 10 December 2026, Joep: hitting walls should punish less, so a
+    /// player's rail hit costs 35 % of the original.
+    pub fn player() -> Self { Self { response: 1.4, yaw_assist: 0., rail_penalty: 0.35, ..Self::default() } }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Zone {
@@ -346,10 +351,11 @@ impl Pilot {
             self.x = side * edge;
             if self.slip * side > 0.0 {
                 let hit = self.slip.abs();
-                self.energy = (self.energy - hit * 0.1 - 8.0 * dt).max(0.0);
-                self.speed *= 1.0 - 0.22_f64.min(hit * 0.002);
-                self.slip = -side * (hit * 0.4).min(40.0);
-                self.heading = -side * 0.1;
+                let k = gains.rail_penalty;
+                self.energy = (self.energy - (hit * 0.1 + 8.0 * dt) * k).max(0.0);
+                self.speed *= 1.0 - (0.22 * k).min(hit * 0.002 * k);
+                self.slip = -side * (hit * 0.4 * k.sqrt()).min(40.0 * k.sqrt());
+                self.heading = -side * 0.1 * k;
                 self.flash = 0.18;
             }
         }
