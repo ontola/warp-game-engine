@@ -1163,16 +1163,19 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             if light_range.is_some_and(|reach| !(1.0..=500.0).contains(&reach)) {
                 return Err(rt("fx.explosion light range must be 1 to 500 metres"));
             }
-            let mut merge = true;
+            let (mut merge, mut smoke) = (true, 1.0);
             if let Some(opts) = opts {
-                for (k, v) in options(&opts, &["merge"], "fx.explosion")? {
+                for (k, v) in options(&opts, &["merge", "smoke"], "fx.explosion")? {
                     if k == "merge" { merge = v.as_boolean().ok_or_else(|| rt("fx.explosion merge must be true or false"))?; }
+                    if k == "smoke" {
+                        smoke = num(&v).filter(|s| (0.0..=1.0).contains(s)).ok_or_else(|| rt("fx.explosion smoke must be a number from 0 to 1"))?;
+                    }
                 }
             }
             let mut c = lock(&core);
             sim(&c, "fx.explosion")?;
             let time = c.tick as f32 / c.tick_rate;
-            c.world.explode(time, pos, radius, Vec3::new(1.0, 0.70, 0.20), light_range, merge);
+            c.world.explode(time, pos, radius, Vec3::new(1.0, 0.70, 0.20), light_range, merge, smoke);
             Ok(())
         })),
         ("flame", f!(core, move |_, (pos, width, height, life): (Value, f32, f32, f32)| {

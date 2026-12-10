@@ -385,29 +385,33 @@ impl Effects {
 
     /// A full blast at `time` (seconds on the clock passed to `flush`):
     /// smoke, fireball, flame tongues, embers, heat shell and lights.
-    /// `color` tints embers (Godot passes the bullet colour).
-    fn full_explosion(&mut self, time: f32, pos: Vec3, radius: f32, color: Vec3, light_range: Option<f32>) {
+    /// `color` tints embers (Godot passes the bullet colour). `smoke` is the
+    /// share of the normal smoke (0 to 1).
+    fn full_explosion(&mut self, time: f32, pos: Vec3, radius: f32, color: Vec3, light_range: Option<f32>, smoke: f32) {
         let r = radius.max(0.5);
         // Consume the same recipe RNG in either mode: enabling volume smoke
         // must not change the subsequent fire, embers or their trajectories.
         let smoke_start = self.puffs.len();
         let n = ((r * 1.1) as i32).clamp(8, 24) as usize;
         self.billows(time, pos, r, n, false, 0.5 + r * 0.13, 0.5, 1.3, r * 0.7, 1.0, 0.0, Vec3::ONE, 1.0, 1.0);
+        // Less smoke: fewer billows (the RNG still ran for all of them).
+        self.puffs.truncate(smoke_start + (n as f32 * smoke).round() as usize);
         if self.baked_smoke {
             self.puffs.truncate(smoke_start);
             self.make_smoke_room(time);
             let yaw = (self.rng >> 40) as f32 / (1u64 << 24) as f32 * std::f32::consts::TAU;
             let (sin, cos) = yaw.sin_cos();
-            let side = r * 2.4;
-            self.puffs.push(Puff {
+            // Less smoke: a smaller plume that clears sooner.
+            let side = r * 2.4 * smoke.sqrt();
+            if smoke > 0.0 { self.puffs.push(Puff {
                 center_kind: (pos - Vec3::Y * r * 0.12).extend(BAKED_SMOKE).to_array(),
                 ax: [cos * side, 0.0, -sin * side, 0.0],
                 ay: [0.0, side, 0.0, 0.0],
                 az: [sin * side, 0.0, cos * side, 0.0],
                 body: [1.0, 0.97, 0.92, 14.0],
-                timing: [time, SMOKE_LIFETIME, 0.0, 0.0],
+                timing: [time, SMOKE_LIFETIME * (0.4 + 0.6 * smoke), 0.0, 0.0],
                 ..Default::default()
-            });
+            }); }
         }
         // Fireball (spawn_blast_fire_clouds).
         let n = ((r * 0.8) as i32).clamp(6, 18) as usize;
@@ -1020,7 +1024,7 @@ impl FxRenderer {
         let light = crate::Lighting::default();
         let mut sample = Effects::default();
         sample.set_baked_smoke(baked);
-        sample.full_explosion(0., Vec3::new(0., -1., -12.), 6., Vec3::ONE, None);
+        sample.full_explosion(0., Vec3::new(0., -1., -12.), 6., Vec3::ONE, None, 1.);
         let saved_source = std::mem::take(&mut self.source);
         let saved_time = self.time;
         self.set(gpu, 0.12, Some(&sample.puffs));

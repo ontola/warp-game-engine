@@ -133,7 +133,8 @@ function M.new(max_tris: number)
 			for j = 1, steps do
 				local k = j % count + 1
 				local a, b, c, d = rings[r][j], rings[r][k], rings[r + 1][j], rings[r + 1][k]
-				local f = cross(c - a, b - a) + cross(d - b, c - b)
+				-- Both triangles of the quad (a, b, c) and (b, d, c), wound the same way.
+				local f = cross(b - a, c - a) + cross(d - b, c - b)
 				normals[r][j] += f
 				normals[r][k] += f
 				normals[r + 1][j] += f

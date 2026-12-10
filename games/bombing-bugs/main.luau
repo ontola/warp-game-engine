@@ -102,7 +102,7 @@ end
 -- fit on screen with the same breathing room for every garden size. The
 -- Godot game used an orthographic camera; a narrow lens from far away is
 -- the same picture.
-local function frame_camera(cols: number, rows: number)
+local function framing(cols: number, rows: number): any
 	local hx, hz = (cols - 2) * 0.5 + 1.2, (rows - 2) * 0.5 + 1.2
 	local pitch = rad(Garden.CAM_PITCH)
 	local back = vec(0, sin(pitch), cos(pitch))
@@ -117,17 +117,22 @@ local function frame_camera(cols: number, rows: number)
 		h = max(h, abs(dot(c - target, up)))
 	end
 	local size = max(w * 2.0, h * 2.0 * aspect) * 1.12
-	cam.half_w = size * 0.5
-	cam.half_h = size * 0.5 / aspect
-	cam.tz = target.z
-	cam.target = target
-	cam.pos = target + back * CAMERA_DISTANCE
-	cam.fov = deg(2 * atan(cam.half_h / CAMERA_DISTANCE))
-	cam.right, cam.up = right, up
+	return { half_w = size * 0.5, half_h = size * 0.5 / aspect, tz = target.z, target = target,
+		pos = target + back * CAMERA_DISTANCE, right = right, up = up }
 end
 
-local function view(): any
-	return { half_w = cam.half_w, half_h = cam.half_h, tz = cam.tz }
+local function frame_camera(cols: number, rows: number)
+	local f = framing(cols, rows)
+	cam.half_w, cam.half_h, cam.tz, cam.target, cam.pos = f.half_w, f.half_h, f.tz, f.target, f.pos
+	cam.fov = deg(2 * atan(cam.half_h / CAMERA_DISTANCE))
+	cam.right, cam.up = f.right, f.up
+end
+
+-- What the camera will frame for a garden of this size (the garden plants
+-- its grass out to those edges, built before the round's camera moves).
+local function view(cols: number, rows: number): any
+	local f = framing(cols, rows)
+	return { half_w = f.half_w, half_h = f.half_h, tz = f.tz }
 end
 
 -- ── Rounds ──────────────────────────────────────────────────────────────────
@@ -142,7 +147,7 @@ local function prepare_next()
 	if #r == 0 then return end
 	local seed = next_seed()
 	probe.start(r, settings(), seed)
-	garden.prepare(probe.w, probe.h, probe.seed_value, view())
+	garden.prepare(probe.w, probe.h, probe.seed_value, view(probe.w, probe.h))
 	G.next_key = { w = probe.w, h = probe.h, seed = seed }
 end
 
@@ -156,7 +161,7 @@ local function new_round()
 	sim.start(r, settings(), G.seed_base + G.round_index * 71)
 	frame_camera(sim.w, sim.h)
 	if not garden.ready_for(sim.w, sim.h, sim.seed_value) then
-		garden.prepare(sim.w, sim.h, sim.seed_value, view())
+		garden.prepare(sim.w, sim.h, sim.seed_value, view(sim.w, sim.h))
 		G.phase = "building"
 		return
 	end

@@ -53,6 +53,9 @@ local MOUNDS = 90
 local ROCKS = 56
 local PICKUPS = 24
 local PICKUP_TRIS = 1200
+-- Share of a full explosion's smoke for the centre of a bomb's cross (the arms get
+-- none): these are tiny arcade blasts, the full plume covered whole rows.
+local SMOKE = 0.3
 local BOMBS = 26
 local SCORCHES = 40
 local FUSE_LENGTH = 0.242
@@ -243,6 +246,10 @@ function M.new()
 	end
 
 	local function build(set: any, w: number, h: number, seed: number, view: any, q: (() -> ()) -> ())
+		-- The window may go fullscreen on a wider screen after the garden is
+		-- built: plant out to 21:9 (a wider screen frames no more height), so
+		-- grass always reaches the screen's sides.
+		view = { half_w = max(view.half_w, view.half_h * 64 / 27), half_h = view.half_h, tz = view.tz }
 		local hx, hz = (w - 2) * 0.5, (h - 2) * 0.5
 		local rng = Rng.new(seed * 7919 + w * 31 + h)
 		local base = MOODS[rng.int(1, #MOODS)]
@@ -379,22 +386,29 @@ function M.new()
 		-- Out to every screen edge (a wide window sees further to the sides;
 		-- the far edge is further back than the near one), skipping clumps
 		-- the camera cannot see.
-		local reach_x, reach_z = max(hx + 9, view.half_w * 1.35 + 2), hz + 12
-		local clumps = floor(660 * (reach_x * reach_z) / (11.5 * 9.0))
+		local reach_x, reach_z = view.half_w * 1.35 + 2, hz + 12
+		-- Denser than the Godot game (660): its lower camera saw the blades
+		-- side on, which hid the soil between the tufts; ours looks down. The
+		-- camera backs off for a bigger garden, so keep the tufts per screen
+		-- (not per metre) the same: about 6,000 blades for every size, within
+		-- the mesh's BLADES. 5.48 m is the half height a 15 x 13 garden frames.
+		local per_screen = (5.48 / view.half_h) ^ 2
+		local clumps = floor(650 * per_screen * (reach_x * reach_z) / (11.5 * 9.0))
 		for c0 = 1, clumps, 40 do q(function() for c = c0, min(c0 + 39, clumps) do
 			local center = vec(rng.range(-reach_x, reach_x), 0.47, rng.range(-reach_z, reach_z - 1.2))
 			local radius = rng.range(0.25, 0.7)
 			local lush = rng.range(0.65, 1.2)
 			local n_blades = rng.int(7, 18)
-			if abs(center.x) < hx + 0.75 and abs(center.z) < hz + 0.75 then continue end
+			if abs(center.x) < hx + 0.45 and abs(center.z) < hz + 0.45 then continue end
 			if not on_screen(center, 1.6, view) then continue end
 			for _ = 1, n_blades do
 				local ang = rng.float() * TAU
 				local rr = sqrt(rng.float()) * radius
 				local off = vec(cos(ang) * rr, 0, sin(ang) * rr)
 				local p0 = center + off
-				-- Blades start past the bank's crest, where the meadow is level.
-				if abs(p0.x) < hx + 1.1 and abs(p0.z) < hz + 1.1 then continue end
+				-- Blades start right at the bank's crest (0.68 out), so the meadow
+				-- meets the sand with no bare band.
+				if abs(p0.x) < hx + 0.74 and abs(p0.z) < hz + 0.74 then continue end
 				-- Grass towers over a bug: blades stand three to four bugs tall.
 				local height = rng.range(1.4, 3.6) * lush
 				local width = rng.range(0.07, 0.15) * (0.7 + height * 0.2)
@@ -741,7 +755,7 @@ function M.new()
 			local steps = abs(c.x - center.x) + abs(c.y - center.y)
 			local radius = if is_center then 1.4 else 1.1
 			local function go()
-				fx.explosion(at + vec(0, 0.3, 0), radius, if is_center then 4.0 else 2.0, { merge = false })
+				fx.explosion(at + vec(0, 0.3, 0), radius, if is_center then 4.0 else 2.0, { merge = false, smoke = if is_center then SMOKE else 0 })
 			end
 			if steps == 0 then go() else later(steps * 0.035, go) end
 			table.insert(self.scorches, { pos = at, age = 0.0, seed = c.x * 71 + c.y * 13 + rng.int(0, 999), size = if is_center then 0.55 else 0.4 })
