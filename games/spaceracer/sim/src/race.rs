@@ -662,7 +662,9 @@ impl Race {
                 let rot = Quat::from_mat3(&(before[i].basis.inverse() * pose.basis)).normalize();
                 let (axis, angle) = rot.to_axis_angle();
                 d.motion.air.rates = (axis * angle / DT as f32).clamp_length_max(3.);
-                if !p.finished && (launch || !n.supported(p.x, 0.)) {
+                // Fall only once the whole ship, jets and wings, is past the
+                // edge, not as soon as its centre is (Joep, 10 December 2026).
+                if !p.finished && (launch || !n.supported(p.x, -p.half_span())) {
                     d.motion.launch(p, pose);
                 } else if n.rails && !n.air_gap {
                     d.safe_distance = p.distance;
@@ -1221,6 +1223,23 @@ mod tests {
         assert!(r.projectiles.is_empty());
         assert!(r.pilots[2].energy < 100.);
         assert_eq!(r.pilots[1].energy, 100.);
+    }
+    /// Off an open edge the ship falls only once its whole hull is past it.
+    #[test]
+    fn falls_only_when_the_whole_ship_is_off_the_road() {
+        let probe = |over: f64| {
+            let mut r = Race::new(35, "easy", "city", 1, 1);
+            r.countdown = 0.;
+            for n in &mut r.world.track.nodes { n.rails = false; n.air_gap = false; n.dead_gap = false; n.split_gap = 0.; }
+            r.drivers[0].bot = false;
+            let width = r.world.track.sample(r.pilots[0].distance).geometry.width;
+            r.pilots[0].x = width + over;
+            r.pilots[0].heading = 0.;
+            r.step(&[Controls::default()]);
+            r.pilots[0].airborne
+        };
+        assert!(!probe(2.), "centre past the edge, jets still over the road");
+        assert!(probe(6.), "whole hull past the edge");
     }
     /// Joep, 10 December 2026: a finished ship can still be shot. It blows
     /// up, keeps its result and comes back on its victory lap.

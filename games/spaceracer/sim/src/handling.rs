@@ -196,7 +196,11 @@ impl Default for Pilot {
 }
 impl Pilot {
     pub fn lateral_limit(&self, width: f64) -> f64 {
-        width - 4.7 * self.heading.cos().abs() - 5.1 * self.heading.sin().abs() - 0.2
+        width - self.half_span() - 0.2
+    }
+    /// How far the hull reaches sideways from its centre at this heading.
+    pub fn half_span(&self) -> f64 {
+        4.7 * self.heading.cos().abs() + 5.1 * self.heading.sin().abs()
     }
     pub fn constrain(&mut self, n: Surface) {
         if n.shape_angle > PI - 0.001 {
