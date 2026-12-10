@@ -449,13 +449,25 @@ impl Host {
         let Some(first) = queue.first() else {
             return Station { label: "No queued games for this party".into(), short: "Play".into(), action: "next".into(), enabled: false, ..Default::default() };
         };
-        // Y while the first game loads is remembered: the host starts it once
-        // it is ready (pending transition); the TV shows how far it is.
+        // While the first game loads, Y switches between "starts by itself
+        // once loaded" and "only loads" (Joep, 10 December: Y Play on a game
+        // that was already going to start read wrong). The host says which
+        // (party `start_pending`); one that can't hold a start says
+        // `start_hold: false`, and then Y does nothing there.
         if self.loading_session(&first.game).is_some() {
-            return Station { label: format!("Loading {}", first.title), short: "Play".into(), action: "next".into(), enabled: true, loading: true, title: first.title.clone(), ..Default::default() };
+            if self.start_pending() {
+                let hold = self.party["start_hold"] != false;
+                return Station { label: format!("{} starts once loaded", first.title), short: if hold { "Just load".into() } else { "Starting".into() },
+                    action: "hold".into(), enabled: hold, loading: true, title: first.title.clone(), ..Default::default() };
+            }
+            return Station { label: format!("Loading {}", first.title), short: "Play when ready".into(), action: "next".into(), enabled: true, loading: true, title: first.title.clone(), ..Default::default() };
         }
         Station { label: format!("Play {}", first.title), short: "Play".into(), action: "next".into(), enabled: true, ..Default::default() }
     }
+
+    /// The game loading for the TV starts by itself once it has loaded
+    /// (autoplay, or Play pressed while it loads), rather than waiting.
+    pub fn start_pending(&self) -> bool { self.party["start_pending"] == true }
 
     /// The queue cabinet always starts the next game, even while another is paused.
     pub fn queue_station(&self) -> Station {
@@ -737,6 +749,21 @@ mod tests {
         assert_ne!(at(l::stand_x(l::PLAQUE_CENTER[0])).map(|s| s.0), Some("visit".into()), "not from the floor under the JOIN sign");
         assert_eq!(at(l::stand_x(7.0)), None);
         assert_eq!(at_height(l::PLAQUE_CENTER[0], l::JOIN_LEDGE.top).map(|s| s.0), Some("visit".into()), "on the ledge under the JOIN sign");
+    }
+
+    #[test]
+    fn y_at_the_tv_switches_a_loading_game_between_starting_and_only_loading() {
+        let library = json!([{"id": "a", "title": "Alpha"}]);
+        let party = |pending: Value| json!({"seats": seats(1), "library": library, "playlist": {"entries": [{"game": "a", "title": "Alpha"}], "current": null},
+            "warm_session": {"game": "a", "phase": "preparing", "progress": 40}, "start_pending": pending});
+        let tv = host(party(json!(false))).tv_station();
+        assert_eq!((tv.short.as_str(), tv.action.as_str(), tv.enabled), ("Play when ready", "next", true), "only loading: Y starts it once loaded");
+        let tv = host(party(json!(true))).tv_station();
+        assert_eq!((tv.short.as_str(), tv.action.as_str(), tv.enabled), ("Just load", "hold", true), "starting by itself: never Play, Y only loads");
+        let mut h = host(party(json!(true)));
+        h.party["start_hold"] = json!(false);
+        let tv = h.tv_station();
+        assert_eq!((tv.short.as_str(), tv.enabled), ("Starting", false), "a host that can't hold a start");
     }
 
     #[test]
