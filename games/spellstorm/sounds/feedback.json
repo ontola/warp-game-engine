@@ -1,4 +1,7 @@
 {
  "boulder": "Joep: the boulder sound is not impactful enough. It must feel HEAVY: a big low thump of a huge rock hitting the ground, weighty and satisfying, not a small crack or a magic whoosh.",
- "boulder_break": "Joep wants the boulder to feel impactful: a big, crunching, weighty rock crash, not a thin crack."
+ "boulder_break": "Joep wants the boulder to feel impactful: a big, crunching, weighty rock crash, not a thin crack.",
+ "deflect": "Joep: one sound only, the shortest bright ting, varied by pitch; no different sounds for a deflect (they were too different from each other).",
+ "unlock": "Joep: the bleep-bloop unlock jingles are cheerful but do not fit the game. Make it more of a chord, something mythical that radiates magic, not a nursery rhyme.",
+ "relic": "Joep: the bleep-bloop unlock jingles are cheerful but do not fit the game. Make it more of a chord, something mythical that radiates magic, not a nursery rhyme."
 }
