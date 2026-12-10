@@ -101,7 +101,7 @@ impl Board {
         let tag_size = [TAG[0] as f32 / TAG_SS * 0.01, TAG[1] as f32 / TAG_SS * 0.01];
         // Blended geometry must exist when the renderer is built (its
         // triangles are gathered then), so the labels are fixed instances
-        // shrunk away while unused, like the kit's fireballs.
+        // shrunk away while unused, like the kit's props.
         let tags = (0..DOORS).map(|i| { let q = quad(scene, tag, tag_size, tag_cell(i), TAG); hidden(scene, q) }).collect();
         let title = label_material(scene, layer, [1.4, 1.4, 1.5]);
         let title_size = [TITLE[0] as f32 / TITLE_SS * 0.01, TITLE[1] as f32 / TITLE_SS * 0.01];

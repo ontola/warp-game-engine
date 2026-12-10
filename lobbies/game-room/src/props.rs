@@ -1,11 +1,12 @@
 //! Items, shots and effects in the live lobby (view.gd's `_update_items`,
 //! `_update_shots`, `_event`, `burst` and `_beam`, room.gd's `flash`,
-//! `fireball` and camera shake). The props come from `kit`; each frame
+//! camera shake). Explosions are the engine's shared blast (`render::blast`,
+//! as in Growing Guns and Warp Theft Auto). The props come from `kit`; each frame
 //! they are laid out again into two blocks of instance slots.
 
 use crate::dump::{billboard, linear, Room};
 use crate::godot::Color;
-use crate::kit::{self, Kit, FIREBALLS, SABER_BLADES};
+use crate::kit::{self, Kit, SABER_BLADES};
 use crate::room::{CAMERA_BASE, CAMERA_TARGET};
 use game_room_sim::world::{self, Ev, Event, Kind, World, ITEM_LIFE};
 use gdcompat::Pcg;
@@ -18,10 +19,11 @@ use std::f32::consts::PI;
 
 const ITEM_SLOTS: usize = 320;
 const FX_SLOTS: usize = 640;
+/// A bazooka blast (room.gd's larger fireball was 1.4 m).
+const BLAST_RADIUS: f32 = 1.5;
 
 struct Spark { quad: usize, pos: Vec3, vel: Vec3, damping: f32, gravity: f32, size: f32, age: f32, life: f32, spin: f32, angle: f32 }
 struct Flash { pos: Vec3, color: Color, energy: f32, start: f32, range: f32 }
-struct Fireball { pos: Vec3, age: f32 }
 struct Beam { x0: f32, x1: f32, y: f32, age: f32 }
 
 pub struct Props {
@@ -30,8 +32,12 @@ pub struct Props {
     fx: Slots,
     sparks: Vec<Spark>,
     flashes: Vec<Flash>,
-    /// Per fireball kind, per pool member.
-    fireballs: Vec<Vec<Option<Fireball>>>,
+    /// Explosions: fire, smoke, embers, heat shell and flash lights.
+    blasts: render::fx::Effects,
+    /// The effects clock at the last `update`.
+    clock: f32,
+    /// The renderer whose profile set the blast budget.
+    budget_set: bool,
     beam: Option<Beam>,
     /// Item positions at the last tick, for interpolation.
     pub prev: HashMap<u32, [f64; 2]>,
@@ -42,7 +48,7 @@ pub struct Props {
     depths: HashMap<u32, f32>,
     shake: f32,
     rng: Pcg,
-    /// Kit instances moved this frame (fireballs, beam).
+    /// Kit instances moved this frame (the beam).
     moved: Vec<usize>,
     faded: Vec<usize>,
 }
@@ -65,15 +71,11 @@ impl Props {
         let items = Slots::reserve(scene, ITEM_SLOTS);
         let fx = Slots::reserve(scene, FX_SLOTS);
         for i in &mut scene.instances[fx.first..fx.first + FX_SLOTS] { i.flags |= NO_SHADOW; }
-        for pool in &kit.fireballs {
-            for &(instance, material) in pool {
-                if let Some(&id) = room.material_ids.get(&material) { scene.set_material_additive(id, 1.0, false); }
-                if let Some(i) = room.scene_index[instance] { scene.instances[i].flags |= NO_SHADOW; }
-            }
-        }
         if let Some(i) = room.scene_index[kit.beam] { scene.instances[i].flags |= NO_SHADOW; }
-        let fireballs = kit.fireballs.iter().map(|p| p.iter().map(|_| None).collect()).collect();
-        Self { kit, items, fx, sparks: vec![], flashes: vec![], fireballs, beam: None, prev: HashMap::new(), blades: HashMap::new(), depths: HashMap::new(),
+        // Procedural smoke: the lobby loads first in Splitscreen Club and
+        // skips the baked smoke volume download.
+        let blasts = render::fx::Effects::with_explosion_budget(render::fx::ExplosionBudget::LOW);
+        Self { kit, items, fx, sparks: vec![], flashes: vec![], blasts, clock: 0.0, budget_set: false, beam: None, prev: HashMap::new(), blades: HashMap::new(), depths: HashMap::new(),
             shake: 0.0, rng: Pcg::new(9), moved: vec![], faded: vec![] }
     }
 
@@ -116,15 +118,6 @@ impl Props {
         self.flashes.push(Flash { pos, color, energy, start: energy, range });
     }
 
-    fn fireball(&mut self, kind: usize, pos: Vec3) {
-        let pool = &mut self.fireballs[kind];
-        // A free member, or the oldest.
-        let k = pool.iter().position(Option::is_none).unwrap_or_else(|| {
-            (0..FIREBALLS).max_by(|&a, &b| pool[a].as_ref().unwrap().age.total_cmp(&pool[b].as_ref().unwrap().age)).unwrap()
-        });
-        pool[k] = Some(Fireball { pos, age: 0.0 });
-    }
-
     fn shake(&mut self, amount: f32) { self.shake = self.shake.max(amount); }
 
     /// view.gd `_event`.
@@ -132,12 +125,10 @@ impl Props {
         let pos = Vec3::new(e.x as f32, e.y as f32, 0.2);
         match e.ev {
             Ev::Explode => {
-                self.flash(pos, "ffb454", 16.0, 9.0);
-                self.fireball(0, pos);
-                self.fireball(1, pos);
+                // No ground dust on the room's narrow platforms.
+                let blast = render::blast::Blast::new(pos, BLAST_RADIUS, Vec3::new(1.0, 0.70, 0.20));
+                render::blast::explode(&mut self.blasts, None, self.clock, &blast, &|_: Vec3, _: f32| None::<f32>);
                 self.shake(0.9);
-                self.burst(pos, 60, "fire", 9.0, 0.7, 0.09);
-                self.burst(pos, 26, "smoke", 3.0, 1.4, 0.22);
             }
             Ev::Hit => { self.burst(pos, 14, "hit", 5.0, 0.35, 0.06); self.shake(0.25); }
             Ev::Fire => match e.kind {
@@ -192,6 +183,10 @@ impl Props {
         for f in &mut self.flashes { f.energy = (f.energy - f.start * delta * 3.5).max(0.0); }
         self.flashes.retain(|f| f.energy > 0.01);
         for f in &self.flashes { lights.push((omni(f.pos, f.color, f.energy, f.range, light), 2.0)); }
+        self.clock = time;
+        self.blasts.light_scale = light;
+        self.blasts.advance(time);
+        lights.extend(self.blasts.lights(time).into_iter().map(|l| (l, 2.0)));
 
         // Items.
         let mut item_lights = vec![];
@@ -307,25 +302,6 @@ impl Props {
             if self.fx.add(scene, mesh(room, s.quad), at).is_none() { break; }
         }
 
-        // Fireballs grow fast (cubic ease out over 0.22 s) and fade from 0.08 s.
-        for (kind, pool) in self.fireballs.iter_mut().enumerate() {
-            for (k, slot) in pool.iter_mut().enumerate() {
-                let (instance, material) = self.kit.fireballs[kind][k];
-                let Some(f) = slot else { continue };
-                f.age += delta;
-                let t = (f.age / 0.22).min(1.0);
-                let grow = 0.2 + 0.8 * (1.0 - (1.0 - t).powi(3));
-                let fade = 1.0 - ((f.age - 0.08) / 0.35).clamp(0.0, 1.0);
-                let done = f.age >= 0.43;
-                let s = if done { 0.0 } else { grow };
-                set_transform(room, instance, Affine3A::from_scale_rotation_translation(Vec3::splat(s.max(1e-4)), Quat::IDENTITY, f.pos));
-                room.dump.materials[material]["albedo"][3] = serde_json::json!(0.75 * fade);
-                self.moved.push(instance);
-                self.faded.push(material);
-                if done { *slot = None; }
-            }
-        }
-
         // The laser beam thins out over 0.22 s.
         if let Some(b) = &mut self.beam {
             b.age += delta;
@@ -342,6 +318,8 @@ impl Props {
 
     /// Send this frame's changes to the renderer.
     pub fn flush(&mut self, gpu: &render::Gpu, renderer: &render::Renderer, room: &Room, scene: &mut Scene) -> Result<(), String> {
+        if !self.budget_set { self.blasts.set_explosion_budget(renderer.explosion_budget()); self.budget_set = true; }
+        self.blasts.flush(gpu, renderer, self.clock)?;
         self.items.flush(gpu, renderer, scene)?;
         self.fx.flush(gpu, renderer, scene)?;
         for &k in &self.moved {

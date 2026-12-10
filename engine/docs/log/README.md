@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Shared explosion in SpaceRacer and the lobby, 10 December](2026-12-10-explosions-everywhere.md)
 - [Low tier: only the pipelines its frame draws with, 10 December](2026-12-10-low-tier-pipelines.md)
 - [The split shade without local lights: what games share with the room, 10 December](2026-12-10-split-shade-sharing.md)
 - [Shader sharing in the browser: Splitscreen Club in Chromium, every game on the shelf, 10 December](2026-12-10-shader-sharing-in-the-browser.md)

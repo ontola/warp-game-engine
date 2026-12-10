@@ -766,8 +766,9 @@ pub struct Lighting {
     pub emissive_ev100: f32,
     /// Blast fire and smoke (`fx`) are unlit and drawn as white under the
     /// sun and sky. They are drawn at least as bright as this fraction of
-    /// the exposure's white (1.2 * 2^ev100), so a night lit by lamps does
-    /// not turn them black. 0 (default): sun and sky only.
+    /// the exposure's white (1.2 * 2^ev100), so a night or a room lit by
+    /// lamps does not turn them black. 1 (default) is Growing Guns'; 0 ties
+    /// them to sun and sky only (fire turns black without them).
     pub fx_white_floor: f32,
     pub fog_start: f32,
     pub fog_end: f32,
@@ -953,7 +954,7 @@ impl Default for Lighting {
             auto_exposure: None,
             emissive_compensation: 0.0,
             emissive_ev100: 14.0,
-            fx_white_floor: 0.0,
+            fx_white_floor: 1.0,
             fog_start: 140.0,
             fog_end: 750.0,
             fog_density: 0.0,

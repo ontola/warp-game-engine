@@ -392,7 +392,7 @@ impl Effects {
         // must not change the subsequent fire, embers or their trajectories.
         let smoke_start = self.puffs.len();
         let n = ((r * 1.1) as i32).clamp(8, 24) as usize;
-        self.billows(time, pos, r, n, false, 0.5 + r * 0.13, 0.5, 1.3, r * 0.7, 1.0, 0.0, Vec3::ONE, 1.0);
+        self.billows(time, pos, r, n, false, 0.5 + r * 0.13, 0.5, 1.3, r * 0.7, 1.0, 0.0, Vec3::ONE, 1.0, 1.0);
         if self.baked_smoke {
             self.puffs.truncate(smoke_start);
             self.make_smoke_room(time);
@@ -411,10 +411,10 @@ impl Effects {
         }
         // Fireball (spawn_blast_fire_clouds).
         let n = ((r * 0.8) as i32).clamp(6, 18) as usize;
-        self.billows(time, pos, r, n, true, 0.35 + r * 0.055, 0.3, 0.7, r * 0.3, 1.0, 0.0, Vec3::ONE, 1.0);
+        self.billows(time, pos, r, n, true, 0.35 + r * 0.055, 0.3, 0.7, r * 0.3, 1.0, 0.0, Vec3::ONE, 1.0, 0.0);
         // Flame tongues: stretched fire puffs, a beat later (spawn_blast_flame_shards).
         let n = ((r * 0.7) as i32).clamp(5, 12) as usize;
-        self.billows(time, pos, r, n, true, 0.34 + r * 0.05, 0.28, 0.6, r * 0.28, 2.6, 0.14, Vec3::ONE, 1.0);
+        self.billows(time, pos, r, n, true, 0.34 + r * 0.05, 0.28, 0.6, r * 0.28, 2.6, 0.14, Vec3::ONE, 1.0, 0.0);
         self.embers(time, pos, r, color);
         if r >= DISTORTION_MIN_RADIUS {
             let duration = (0.42 + r * 0.018).clamp(0.42, 0.95);
@@ -431,8 +431,8 @@ impl Effects {
     /// emission interval. Uses the same soft fire/smoke volumes as explosions.
     pub fn burning_fragment(&mut self, time:f32, pos:Vec3, radius:f32) {
         let r=radius.clamp(0.1,3.0);
-        self.billows(time,pos,r,1,false,0.8,0.55,1.4,r*0.3,1.1,0.0,Vec3::ONE,0.7);
-        self.billows(time,pos,r,1,true,0.28,0.45,0.9,r*0.15,1.7,0.0,Vec3::ONE,1.0);
+        self.billows(time,pos,r,1,false,0.8,0.55,1.4,r*0.3,1.1,0.0,Vec3::ONE,0.7,0.0);
+        self.billows(time,pos,r,1,true,0.28,0.45,0.9,r*0.15,1.7,0.0,Vec3::ONE,1.0,0.0);
         self.changed=true;
     }
 
@@ -497,7 +497,7 @@ impl Effects {
         } else {
             let n = ((r * 2.5) as usize).clamp(4, 14);
             // The billows' own greys average about 0.17.
-            self.billows(time, pos, r * 0.8, n, false, 1.0 + r * 0.15, 0.45, 1.05, r * 0.5, 1.0, 0.0, tint / 0.17, (0.55 * density).min(1.0));
+            self.billows(time, pos, r * 0.8, n, false, 1.0 + r * 0.15, 0.45, 1.05, r * 0.5, 1.0, 0.0, tint / 0.17, (0.55 * density).min(1.0), 0.0);
         }
         self.changed = true;
     }
@@ -507,7 +507,7 @@ impl Effects {
     pub fn blood_mist(&mut self, time: f32, pos: Vec3, radius: f32, kills: usize) {
         let r = (radius * 2.0).max(2.0);
         let n = ((4.0 + kills as f32 * 0.7).round() as usize).clamp(4, 10);
-        self.billows(time, pos, r, n, false, (0.5 + 0.13 * r) * 1.6, 0.45, 1.05, r * 0.3, 1.0, 0.0, Vec3::new(2.2, 0.22, 0.18), 0.6);
+        self.billows(time, pos, r, n, false, (0.5 + 0.13 * r) * 1.6, 0.45, 1.05, r * 0.3, 1.0, 0.0, Vec3::new(2.2, 0.22, 0.18), 0.6, 0.0);
         self.changed = true;
     }
 
@@ -517,12 +517,15 @@ impl Effects {
     pub fn gib_mist(&mut self, time: f32, pos: Vec3, intensity: f32) {
         let r = 0.35 + intensity.clamp(0.35, 2.8) * 0.12;
         let n = ((8.0 + intensity * 2.5).round() as usize).clamp(8, 14);
-        self.billows(time, pos, r, n, false, 0.55, 0.45, 0.9, r * 0.25, 1.0, 0.0, Vec3::new(1.15, 0.07, 0.05), 0.55);
+        self.billows(time, pos, r, n, false, 0.55, 0.45, 0.9, r * 0.25, 1.0, 0.0, Vec3::new(1.15, 0.07, 0.05), 0.55, 0.0);
         self.changed = true;
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn billows(&mut self, time: f32, pos: Vec3, r: f32, count: usize, fire: bool, life: f32, scale_lo: f32, scale_hi: f32, rise: f32, stretch: f32, delay_bias: f32, tint: Vec3, opacity: f32) {
+    /// `burn` (smoke only, 0 to 1): how much the smoke's core still glows
+    /// with the blast's fire in its first moments (0: cold smoke, mist).
+    #[allow(clippy::too_many_arguments)]
+    fn billows(&mut self, time: f32, pos: Vec3, r: f32, count: usize, fire: bool, life: f32, scale_lo: f32, scale_hi: f32, rise: f32, stretch: f32, delay_bias: f32, tint: Vec3, opacity: f32, burn: f32) {
         let spread = r * if fire { 0.45 } else { 0.65 };
         let base = pos + Vec3::Y * r * 0.1;
         for _ in 0..count {
@@ -547,9 +550,11 @@ impl Effects {
             let (heat, body, opk) = if fire {
                 ((1.0 - (rad / spread.max(0.001)).clamp(0.0, 1.0)).powf(1.4), Vec3::ONE, self.range(0.75, 0.95))
             } else {
+                // Smoke keeps its random heat for the same random sequence;
+                // the shader reads it as how hot the puff's core burns.
                 let h = self.range(0.2, 0.55);
                 let g = self.range(0.07, 0.26);
-                (h, Vec3::new(g * 1.08, g, g * 0.9), self.range(0.6, 0.85))
+                (h * burn.clamp(0.0, 1.0), Vec3::new(g * 1.08, g, g * 0.9), self.range(0.6, 0.85))
             };
             let speed = self.range(0.0, 0.8);
             let tail = if fire { 2.2 } else { 0.38 };

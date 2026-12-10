@@ -866,6 +866,8 @@ impl Game for Lobby {
             frame.set_scene(&self.stage.scene, &self.stage.light);
             let mut screen = Screen::new(frame.gpu)?;
             self.stage.upload(frame.gpu, frame.renderer().unwrap(), &mut screen)?;
+            // Blast pipelines now, not in the frame of the first bazooka hit.
+            frame.renderer().unwrap().prepare_effects(frame.gpu);
             self.screen = Some(screen);
             self.uploaded = true;
             self.since_paint = 1.0;

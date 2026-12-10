@@ -54,8 +54,8 @@ impl Effects {
             if full {b.tick_full+=1;b.window_full+=1;b.stats.full+=1;}else{b.stats.cheap+=1;}
             if full&&!b.settings.compact {self.full_explosion(blast.time,blast.pos,blast.radius,blast.color,blast.light_range);}
             else {
-                if full {self.billows(blast.time,blast.pos,blast.radius,1,false,0.65,0.6,1.0,blast.radius*0.3,1.,0.,Vec3::ONE,0.55);}
-                self.billows(blast.time,blast.pos,blast.radius,if full{2}else{1},true,0.55,0.6,1.2,blast.radius*0.12,1.,0.,Vec3::ONE,0.9);
+                if full {self.billows(blast.time,blast.pos,blast.radius,1,false,0.65,0.6,1.0,blast.radius*0.3,1.,0.,Vec3::ONE,0.55,1.);}
+                self.billows(blast.time,blast.pos,blast.radius,if full{2}else{1},true,0.55,0.6,1.2,blast.radius*0.12,1.,0.,Vec3::ONE,0.9,0.);
                 self.pops.push(LightPop{pos:blast.pos,birth:blast.time,kind:0,radius:blast.radius,color:blast.color,light_range:blast.light_range});self.changed=true;
             }
         }
