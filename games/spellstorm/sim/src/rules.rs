@@ -113,6 +113,10 @@ pub fn install(dir: Option<&Path>) -> Result<Vec<String>, String> {
             }
         }
     }
+    // Players' mods (engine/docs/mods.md): WARP_MODS from the host, one
+    // folder per mod, run after the base; a folder gone unloads it and
+    // refresh() falls back to what the base exports.
+    host.mods_from_env();
     let mut r = Rules { host, seen: u64::MAX, compose: None, cache: HashMap::new(), recent: vec![], seen_lists: false, base: false };
     let lines = r.refresh();
     *RULES.lock().unwrap() = Some(r);

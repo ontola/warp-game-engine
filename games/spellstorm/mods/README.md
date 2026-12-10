@@ -108,3 +108,7 @@ return {
 
 Frost spells hit twice as hard on burning monsters is a `hit` hook; a new
 spell name is a change in `base/spells.luau`'s noun tables.
+
+## Spelersmods
+
+Players can switch mods on and off while playing. The host sets `WARP_MODS` to a folder with one subfolder per mod; `rules::install` calls `Host::mods_from_env()`, so those modules (named `+<id>/<path>`) run after `base/` and can export the same tables (`tomes`, `monsters`, `biomes`, `effects`, `compose`). Removing a mod's folder unloads it, and the game falls back to what `base/` exports. See [engine/docs/mods.md](../../../engine/docs/mods.md).
