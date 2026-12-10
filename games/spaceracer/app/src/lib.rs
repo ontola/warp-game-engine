@@ -875,6 +875,7 @@ impl Game for Racer {
             strafe: self.handling.value(5),
             response: self.handling.value(6),
             rail_penalty: self.live_settings.rail_penalty,
+            rail_bounce: self.live_settings.rail_bounce,
         };
         for (i,input) in inputs.iter_mut().enumerate() {
             input.drive.brake=(input.drive.brake*self.handling.value(1)).clamp(0.,1.);

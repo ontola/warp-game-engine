@@ -49,10 +49,13 @@ pub struct HandlingGains {
     /// Scales what a rail hit costs: energy, speed, the bounce and the kick
     /// of the nose (1: the original).
     pub rail_penalty: f64,
+    /// How hard a rail throws the ship back (1: the original bounce; 0:
+    /// slide along the rail, keeping heading along the road).
+    pub rail_bounce: f64,
 }
 impl Default for HandlingGains {
     fn default() -> Self {
-        Self { steering: 1., thrust: 1., lateral_grip: 1., yaw_assist: 1., strafe: 1., response: 1., rail_penalty: 1. }
+        Self { steering: 1., thrust: 1., lateral_grip: 1., yaw_assist: 1., strafe: 1., response: 1., rail_penalty: 1., rail_bounce: 1. }
     }
 }
 impl HandlingGains {
@@ -65,7 +68,7 @@ impl HandlingGains {
     /// nose no longer turns itself toward the road in corners.
     /// 10 December 2026, Joep: hitting walls should punish less, so a
     /// player's rail hit costs 35 % of the original.
-    pub fn player() -> Self { Self { response: 1.4, yaw_assist: 0., rail_penalty: 0.35, ..Self::default() } }
+    pub fn player() -> Self { Self { response: 1.4, yaw_assist: 0., rail_penalty: 0.35, rail_bounce: 0.2, ..Self::default() } }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Zone {
@@ -354,8 +357,13 @@ impl Pilot {
                 let k = gains.rail_penalty;
                 self.energy = (self.energy - (hit * 0.1 + 8.0 * dt) * k).max(0.0);
                 self.speed *= 1.0 - (0.22 * k).min(hit * 0.002 * k);
-                self.slip = -side * (hit * 0.4 * k.sqrt()).min(40.0 * k.sqrt());
-                self.heading = -side * 0.1 * k;
+                // Joep (10 December 2026): on narrow roads the bounce knocked
+                // players rail to rail. With a low bounce a hit keeps the ship
+                // sliding along the rail instead.
+                let b = gains.rail_bounce;
+                self.slip = -side * (hit * 0.4 * k.sqrt()).min(40.0 * k.sqrt()) * b;
+                let along = if self.heading * side > 0.0 { 0.0 } else { self.heading };
+                self.heading = lerp(along, -side * 0.1 * k, b);
                 self.flash = 0.18;
             }
         }

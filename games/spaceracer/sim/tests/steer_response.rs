@@ -92,3 +92,33 @@ fn infinite_boost_holds_without_spending_energy() {
         assert!((before - p.energy - p.boost_cost).abs() > 0.5, "boost spent energy: {before} -> {}", p.energy);
     }
 }
+
+/// A glancing rail hit on a narrow road (Joep, 10 December 2026: the bounce
+/// knocked players rail to rail, "tak, tak, tak"). Counts rail contacts on
+/// alternating sides with the stick let go at the hit.
+fn narrow_road_hits(gains: HandlingGains) -> (usize, f64) {
+    let road = Surface { width: 18., rails: true, ..Surface::default() };
+    let mut p = Pilot { speed: TOP_SPEED, energy: 100., x: 8., ..Pilot::default() };
+    let (mut sides, mut last, mut away, mut flash) = (0, 0., 0f64, 0.);
+    let mut hit_at = None;
+    for tick in 0..480 {
+        // Aim into the rail, let go at the hit.
+        let steer = if hit_at.is_none() { 1. } else { 0. };
+        p.ground_step_tuned(Input { throttle: 1., steer, ..Input::default() }, road, DT, gains);
+        if p.flash > flash && p.x.signum() != last { sides += 1; last = p.x.signum(); hit_at.get_or_insert(tick); }
+        flash = p.flash;
+        if hit_at == Some(tick) { away = -p.slip * p.x.signum(); }
+    }
+    (sides, away)
+}
+
+#[test]
+fn rail_hits_slide_along_instead_of_bouncing_across() {
+    let original = narrow_road_hits(HandlingGains { rail_bounce: 1., ..HandlingGains::player() });
+    let player = narrow_road_hits(HandlingGains::player());
+    println!("narrow road, stick let go at a glancing hit: full bounce {} rail sides, bounce {:.0} m/s off the rail; player {} sides, bounce {:.0} m/s",
+        original.0, original.1, player.0, player.1);
+    assert!(player.0 <= 1, "player crossed to the other rail: {player:?}");
+    assert!(original.0 >= 2, "the full bounce should still reach the far rail: {original:?}");
+    assert!(player.1 < original.1 * 0.5);
+}
