@@ -206,7 +206,7 @@ impl WWire {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct WCam { pub pos: [f32; 3], pub target: [f32; 3], pub fov: f32 }
+pub struct WCam { pub pos: [f32; 3], pub target: [f32; 3], pub fov: f32, pub near: f32 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum WHud {
@@ -264,8 +264,8 @@ fn pose(e: &Entity) -> Pose { Pose { pos: q(e.pos, MM), rot: q(e.rot, ANGLE), si
 /// Whether a follower's entity shows what the host's does, to the wire's precision.
 pub fn same(a: &Entity, b: &Entity) -> bool { pose(a) == pose(b) && head(a) == head(b) }
 
-pub fn cam_out(c: &Cam) -> WCam { WCam { pos: c.pos.to_array(), target: c.target.to_array(), fov: c.fov } }
-pub fn cam_in(c: &WCam) -> Cam { Cam { pos: Vec3::from_array(c.pos), target: Vec3::from_array(c.target), fov: c.fov } }
+pub fn cam_out(c: &Cam) -> WCam { WCam { pos: c.pos.to_array(), target: c.target.to_array(), fov: c.fov, near: c.near } }
+pub fn cam_in(c: &WCam) -> Cam { Cam { pos: Vec3::from_array(c.pos), target: Vec3::from_array(c.target), fov: c.fov, near: c.near } }
 
 pub fn hud_out(h: &HudItem) -> WHud {
     use render::hud::TextAlign;

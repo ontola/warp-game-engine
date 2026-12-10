@@ -249,8 +249,12 @@ Luau entities can follow a parent, and native games can resolve named model sock
   traverses, wooden features, a village, falling rock, herds) and have
   weather (clear, fog, rain, dusk); the new parts are checked headless and
   with bots only, not yet played by a person or timed on a GPU.
+- **Bombing Bugs:** the Godot game ported to Luau (`games/bombing-bugs`):
+  playable with bots, all five gardens, the power-ups, curses, gloats and
+  the winner's close-up; synth sound. Checked headless and on lavapipe only,
+  not yet played by a person or timed on a GPU.
 - Luau-only games (`hello-warp`, `neon-siege`, `neon-trails`,
-  `stack-together`, `downhill-rush`) run with the
+  `stack-together`, `downhill-rush`, `bombing-bugs`) run with the
   [`warp` executable](warp-cli.md).
 
 ## Platforms

@@ -1,0 +1,326 @@
+{
+ "size": [
+  640,
+  360
+ ],
+ "steps": [
+  {
+   "until": "/state/phase",
+   "equals": "countdown",
+   "max_ticks": 600,
+   "note": "every bug in every gloat, the round held in its countdown"
+  },
+  {
+   "cmd": "lua closeup(1, 1)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-1-cackle.png"
+  },
+  {
+   "cmd": "lua closeup(1, 2)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-1-smug.png"
+  },
+  {
+   "cmd": "lua closeup(1, 3)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-1-tilt.png"
+  },
+  {
+   "cmd": "lua closeup(1, 4)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-1-gangsta.png"
+  },
+  {
+   "cmd": "lua closeup(1, 5)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-1-spin.png"
+  },
+  {
+   "cmd": "lua closeup(1, 6)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-1-finger-guns.png"
+  },
+  {
+   "cmd": "lua closeup(1, 7)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-1-disco.png"
+  },
+  {
+   "cmd": "lua closeup(1, 8)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-1-flex.png"
+  },
+  {
+   "cmd": "lua closeup(1, 9)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-1-bow.png"
+  },
+  {
+   "cmd": "lua closeup(1, 10)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-1-headbang.png"
+  },
+  {
+   "cmd": "lua closeup(1, 11)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-1-yawn.png"
+  },
+  {
+   "cmd": "lua closeup(2, 1)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-2-cackle.png"
+  },
+  {
+   "cmd": "lua closeup(2, 2)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-2-smug.png"
+  },
+  {
+   "cmd": "lua closeup(2, 3)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-2-tilt.png"
+  },
+  {
+   "cmd": "lua closeup(2, 4)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-2-gangsta.png"
+  },
+  {
+   "cmd": "lua closeup(2, 5)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-2-spin.png"
+  },
+  {
+   "cmd": "lua closeup(2, 6)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-2-finger-guns.png"
+  },
+  {
+   "cmd": "lua closeup(2, 7)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-2-disco.png"
+  },
+  {
+   "cmd": "lua closeup(2, 8)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-2-flex.png"
+  },
+  {
+   "cmd": "lua closeup(2, 9)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-2-bow.png"
+  },
+  {
+   "cmd": "lua closeup(2, 10)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-2-headbang.png"
+  },
+  {
+   "cmd": "lua closeup(2, 11)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-2-yawn.png"
+  },
+  {
+   "cmd": "lua closeup(3, 1)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-3-cackle.png"
+  },
+  {
+   "cmd": "lua closeup(3, 2)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-3-smug.png"
+  },
+  {
+   "cmd": "lua closeup(3, 3)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-3-tilt.png"
+  },
+  {
+   "cmd": "lua closeup(3, 4)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-3-gangsta.png"
+  },
+  {
+   "cmd": "lua closeup(3, 5)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-3-spin.png"
+  },
+  {
+   "cmd": "lua closeup(3, 6)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-3-finger-guns.png"
+  },
+  {
+   "cmd": "lua closeup(3, 7)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-3-disco.png"
+  },
+  {
+   "cmd": "lua closeup(3, 8)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-3-flex.png"
+  },
+  {
+   "cmd": "lua closeup(3, 9)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-3-bow.png"
+  },
+  {
+   "cmd": "lua closeup(3, 10)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-3-headbang.png"
+  },
+  {
+   "cmd": "lua closeup(3, 11)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-3-yawn.png"
+  },
+  {
+   "cmd": "lua closeup(4, 1)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-4-cackle.png"
+  },
+  {
+   "cmd": "lua closeup(4, 2)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-4-smug.png"
+  },
+  {
+   "cmd": "lua closeup(4, 3)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-4-tilt.png"
+  },
+  {
+   "cmd": "lua closeup(4, 4)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-4-gangsta.png"
+  },
+  {
+   "cmd": "lua closeup(4, 5)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-4-spin.png"
+  },
+  {
+   "cmd": "lua closeup(4, 6)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-4-finger-guns.png"
+  },
+  {
+   "cmd": "lua closeup(4, 7)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-4-disco.png"
+  },
+  {
+   "cmd": "lua closeup(4, 8)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-4-flex.png"
+  },
+  {
+   "cmd": "lua closeup(4, 9)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-4-bow.png"
+  },
+  {
+   "cmd": "lua closeup(4, 10)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-4-headbang.png"
+  },
+  {
+   "cmd": "lua closeup(4, 11)",
+   "ticks": 50
+  },
+  {
+   "capture": "closeup-4-yawn.png"
+  },
+  {
+   "expect": "/errors",
+   "equals": []
+  }
+ ]
+}

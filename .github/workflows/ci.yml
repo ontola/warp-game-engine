@@ -100,9 +100,9 @@ jobs:
         with:
           path: .samples-cache
           key: warp-samples-${{ hashFiles('games/*/samples.lock') }}
-      - name: Package Dead Miles and Relay Keepers
+      - name: Package Dead Miles, Relay Keepers and Bombing Bugs
         run: |
-          foreach ($game in 'dead-miles','relay-keepers') {
+          foreach ($game in 'dead-miles','relay-keepers','bombing-bugs') {
             ./engine/crates/warp/tools/package-windows.ps1 -Game games/$game -Executable target/release/warp.exe -OutDirectory build/$game
             & "./build/$game/warp.exe" check "build/$game/game" --ticks 600 | Out-Host
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -117,6 +117,11 @@ jobs:
         with:
           name: relay-keepers-windows
           path: build/relay-keepers-windows.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bombing-bugs-windows
+          path: build/bombing-bugs-windows.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:

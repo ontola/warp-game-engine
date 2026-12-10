@@ -31,11 +31,16 @@ impl Effects {
     }
     /// Set the local light reach independently of the diameter of the smoke and flames.
     pub fn explosion_with_light_range(&mut self,time:f32,pos:Vec3,radius:f32,color:Vec3,light_range:Option<f32>) {
+        self.explosion_clustered(time,pos,radius,color,light_range,true);
+    }
+    /// `cluster`: false never merges this blast into a neighbour's (it still
+    /// counts against the full-blast budget).
+    pub fn explosion_clustered(&mut self,time:f32,pos:Vec3,radius:f32,color:Vec3,light_range:Option<f32>,cluster:bool) {
         if !time.is_finite()||!pos.is_finite()||!radius.is_finite()||!color.is_finite(){return;}
         if light_range.is_some_and(|reach| !(1.0..=500.0).contains(&reach)) {return;}
         let Some(b)=self.budget.as_mut() else {self.full_explosion(time,pos,radius,color,light_range);return};
         b.stats.requested+=1;
-        if let Some(old)=b.pending.iter_mut().find(|p|(p.time-time).abs()<0.02&&p.pos.distance_squared(pos)<=b.settings.cluster_metres*b.settings.cluster_metres) {
+        if let Some(old)=b.pending.iter_mut().filter(|_|cluster).find(|p|(p.time-time).abs()<0.02&&p.pos.distance_squared(pos)<=b.settings.cluster_metres*b.settings.cluster_metres) {
             // Keep the first centre but encompass a larger neighbouring blast.
             old.radius=old.radius.max(old.pos.distance(pos)+radius);old.color=old.color.max(color);
             old.light_range = old.light_range.zip(light_range).map(|(first, next)| first.max(next));
