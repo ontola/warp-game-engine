@@ -6,7 +6,7 @@ pub use standing::StandingPose;
 mod player_strands;
 pub use player_strands::Groom;
 pub(crate) use player_strands::PlayerStrands;
-pub use geometry::{BodyVertex, hand_frame, StreetPart, StreetPose};
+pub use geometry::{BodyVertex, hand_frame};
 
 pub const APPEARANCE_ATLAS: &[u8] = include_bytes!("../../../../assets/humans/appearance.png");
 

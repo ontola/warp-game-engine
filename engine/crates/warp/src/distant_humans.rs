@@ -3,6 +3,7 @@
 use crate::online::{CrowdUpdate, ResidentVisibility, WResident, angle, mm, unangle, unmm};
 use glam::{Affine3A, Quat, Vec3};
 use render::{humans::Instance, scene::Material, Scene};
+use render::cluster::{ClusterMesh, Part, Vertex};
 use std::f32::consts::{PI, TAU};
 use std::sync::{Arc, OnceLock};
 
@@ -56,11 +57,7 @@ pub(crate) struct Distant {
 }
 
 impl Distant {
-    /// Metres per walking cycle. Before `attach` (no street silhouettes, as
-    /// in headless runs) the old 1.4 m stride, so a phase never divides by 0.
-    fn cycle(&self) -> f32 { if self.cycle > 0.0 { self.cycle } else { 1.4 } }
-
-    pub fn attach(&mut self, scene: &mut Scene, capacity: usize, looks: &[Instance], sizes: Vec<Vec3>, bodies: usize, skin: Option<[f32; 3]>, frames: &[render::humans::StreetPose], cycle: f32) {
+    pub fn attach(&mut self, scene: &mut Scene, capacity: usize, looks: &[Instance], sizes: Vec<Vec3>, bodies: usize, skin: Option<[f32; 3]>, frames: &[(assets::skinned::FarMesh, Vec<(Vec<Vec3>, Vec<Vec3>)>)], cycle: f32) {
         self.capacity = capacity;
         self.cycle = cycle.max(0.1);
         self.first = scene.instances.len();
@@ -82,7 +79,8 @@ impl Distant {
             });
             let meshes = if k < bodies {
                 base_materials.push(materials);
-                frames.iter().map(|pose| scene.add_mesh(&person.street_silhouette(materials, pose))).collect()
+                let (far, posed) = &frames[k];
+                posed.iter().map(|(positions, normals)| scene.add_mesh(&far_frame(far, positions, normals, materials))).collect()
             } else {
                 let base = k % bodies;
                 let dyes: [(u32,u32); 5] = std::array::from_fn(|i| (base_materials[base][i], materials[i]));
@@ -107,6 +105,10 @@ impl Distant {
     }
 
     pub fn revision(&self) -> CrowdRevision { self.revision }
+
+    /// Metres per walking cycle. Residents walk before the scene is built
+    /// (headless runs, loading): until then the rig's walk is not attached.
+    fn cycle(&self) -> f32 { if self.cycle > 0. { self.cycle } else { 1.4 } }
 
     fn paths_changed(&mut self) {
         self.revision.paths += 1;
@@ -162,8 +164,8 @@ impl Distant {
     pub fn replace(&mut self, residents: Vec<Sample>, duration: f32) {
         self.paths_changed();
         let fraction = self.fraction(1.);
-        self.phases.resize_with(residents.len(), Default::default);
         let cycle = self.cycle();
+        self.phases.resize_with(residents.len(), Default::default);
         for (i, phase) in self.phases.iter_mut().enumerate() {
             if let Some(last) = self.residents.get(i) {
                 *phase = (*phase + last.pos.distance(last.next) * fraction / cycle).fract();
@@ -254,27 +256,70 @@ impl Distant {
         }
     }
 }
+/// One baked pose of a distant resident as a fixed mesh, one part per colour channel.
+fn far_frame(far: &assets::skinned::FarMesh, positions: &[Vec3], normals: &[Vec3], materials: [u32; 5]) -> ClusterMesh {
+    let mut groups: [(Vec<Vertex>, Vec<u32>, Vec<u32>); 5] = Default::default();
+    for v in &mut groups { v.2 = vec![u32::MAX; positions.len()]; }
+    for (tri, &g) in far.indices.chunks_exact(3).zip(&far.groups) {
+        let (vertices, indices, remap) = &mut groups[g as usize];
+        for &i in tri {
+            let i = i as usize;
+            if remap[i] == u32::MAX {
+                remap[i] = vertices.len() as u32;
+                vertices.push(Vertex { pos: positions[i].into(), normal: normals[i].into(), uv: [0.; 2] });
+            }
+            indices.push(remap[i]);
+        }
+    }
+    let (lo, hi) = positions.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), &p| (lo.min(p), hi.max(p)));
+    let centre = (lo + hi) * 0.5;
+    let radius = positions.iter().map(|p| p.distance(centre)).fold(0., f32::max);
+    let parts: Vec<_> = groups.iter().zip(materials).filter(|((_, i, _), _)| !i.is_empty())
+        .map(|((vertices, indices, _), material)| Part { vertices, indices, material }).collect();
+    ClusterMesh::build_fixed(&parts, [centre.x, centre.y, centre.z, radius])
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
-    fn street_frames_walk_the_fitted_capture_on_the_ground() {
-        let rig = crate::humans::Rig::shared().unwrap();
-        let poses = rig.street_poses();
-        assert_eq!(poses.len(), crate::humans::STREET_FRAMES + 1);
-        let rest = render::humans::StreetPose::REST;
-        for pose in &poses {
-            let sole = pose.toe.iter().chain(&pose.ankle).map(|p| p.y).fold(f32::MAX, f32::min);
-            assert!((sole - 0.02).abs() < 1e-4, "a frame floats or sinks: {sole}");
-            assert!((pose.pelvis.y - rest.pelvis.y).abs() < 0.06 && pose.head.y > 0.82);
-            // Bones keep the silhouette's own lengths.
-            for i in 0..2 {
-                assert!(((pose.knee[i] - pose.ankle[i]).length() - (rest.knee[i] - rest.ankle[i]).length()).abs() < 1e-4);
-            }
+    fn residents_walk_with_finite_phases_before_the_scene_exists() {
+        // Headless runs and loading move the crowd before `attach`: a gait
+        // handed to a fitted person must never be NaN (its palette fails).
+        let mut d = super::Distant::default();
+        let walk = |x: f32| super::Sample { pos: glam::Vec3::ZERO, next: glam::Vec3::new(x, 0., 0.), active: true, ..Default::default() };
+        d.replace(vec![walk(1.)], 0.4);
+        d.tick(0.1);
+        d.replace(vec![walk(2.)], 0.4);
+        d.tick(0.1);
+        let (phase, speed) = d.gait(1).unwrap();
+        assert!(phase.is_finite() && speed.is_finite(), "{phase} {speed}");
+    }
+
+    #[test]
+    fn distant_residents_are_their_fitted_body_walking_on_the_ground() {
+        use crate::config::HumanPool;
+        let mut cfg = std::collections::BTreeMap::new();
+        cfg.insert("street".to_string(), HumanPool { count: 2, variety: 2, distant: 4, seed: 51, ..Default::default() });
+        let mut humans = crate::humans::Humans::new(&cfg);
+        let mut scene = render::Scene::default();
+        humans.attach(&mut scene, u64::MAX).unwrap();
+        let started = std::time::Instant::now();
+        let (far, frames) = humans.street_frames_for_test("street", 1);
+        let baked = started.elapsed();
+        assert_eq!(frames.len(), crate::humans::STREET_FRAMES + 1);
+        assert!((300..=crate::humans::STREET_TRIANGLES + 50).contains(&far.triangles()), "{} triangles", far.triangles());
+        assert!((0..5).all(|g| far.groups.contains(&g)), "every colour channel keeps triangles");
+        let mut stride = (f32::MAX, f32::MIN);
+        for (positions, _) in &frames {
+            let low = positions.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+            let high = positions.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+            assert!(low.abs() < 0.08 && (1.4..2.1).contains(&high), "frame from {low} to {high}");
+            let z = positions.iter().filter(|p| p.y < 0.12).map(|p| p.z);
+            let (lo, hi) = z.fold((f32::MAX, f32::MIN), |(a, b), z| (a.min(z), b.max(z)));
+            stride = (stride.0.min(hi - lo), stride.1.max(hi - lo));
         }
-        // Over a cycle each foot passes the other: the legs really walk.
-        let reach: Vec<f32> = poses[..crate::humans::STREET_FRAMES].iter().map(|p| p.ankle[0].z - p.ankle[1].z).collect();
-        let (lo, hi) = reach.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &r| (lo.min(r), hi.max(r)));
-        assert!(lo < -0.12 && hi > 0.12, "stride {lo}..{hi}");
-        assert!(rig.walk_metres() > 0.5);
+        // Feet together when standing or passing, far apart mid-stride.
+        assert!(stride.1 > stride.0 + 0.3, "{stride:?}");
+        eprintln!("distant resident: {} triangles, feet span {:.2}..{:.2} m, baked in {baked:?}", far.triangles(), stride.0, stride.1);
     }
 }
