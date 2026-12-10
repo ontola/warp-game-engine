@@ -1410,7 +1410,7 @@ pub struct Renderer {
     fog_inject: Option<wgpu::ComputePipeline>,
     split_shade: Option<SplitShade>,
     split_full_shade: Option<SplitFullShade>,
-    froxels: std::sync::Mutex<crate::froxel_fog::FroxelVolumes>,
+    froxels: VbOnly<std::sync::Mutex<crate::froxel_fog::FroxelVolumes>>,
     /// Live reflection probes (reflection_probes.rs): their cube arrays, and
     /// the capture view's cull and raster targets.
     probes: crate::reflection_probes::Probes,
@@ -1514,7 +1514,7 @@ pub struct Renderer {
     tone: VbOnly<wgpu::ComputePipeline>,
     bloom: VbOnly<crate::bloom::Bloom>,
     reflection_mips: VbOnly<crate::reflection_mips::ReflectionMips>,
-    sssr: crate::sssr::Sssr,
+    sssr: VbOnly<crate::sssr::Sssr>,
     light_shapes: crate::light_shapes::LightShapes,
     auto_exposure: crate::auto_exposure::AutoExposureGpu,
     hdr_target: std::sync::Mutex<crate::hdr::HdrTarget>,
@@ -2852,7 +2852,7 @@ impl Renderer {
         let tone_mod = vb.then(|| module("tonemap", include_str!("shaders/tonemap.wgsl")));
         let bloom=VbOnly(vb.then(|| crate::bloom::Bloom::new(gpu)));
         let reflection_mips=VbOnly(vb.then(|| crate::reflection_mips::ReflectionMips::new(gpu)));
-        let sssr=crate::sssr::Sssr::new(gpu);
+        let sssr=VbOnly(vb.then(|| crate::sssr::Sssr::new(gpu)));
         let auto_exposure=crate::auto_exposure::AutoExposureGpu::new(gpu);
         startup.mark("tone_shader_module");
         let pl = |layouts: &[&wgpu::BindGroupLayout]| {
@@ -3369,7 +3369,7 @@ impl Renderer {
             raster_far_sun_depth,
             raster_rsm,
             probes: crate::reflection_probes::Probes::new(gpu), probe_view: std::sync::OnceLock::new(),
-            fog_inject, split_shade, split_full_shade, froxels: std::sync::Mutex::new(crate::froxel_fog::FroxelVolumes::new(gpu)),
+            fog_inject, split_shade, split_full_shade, froxels: VbOnly(vb.then(|| std::sync::Mutex::new(crate::froxel_fog::FroxelVolumes::new(gpu)))),
             rsm_gather, rsm: std::sync::Mutex::new(crate::rsm::Targets::new(gpu)), bounce_voxels: scene.bounce_voxels, scene_voxels: Default::default(), voxels_uploaded: Default::default(),
             sun_scene_bounds,
             sun_guard_bounds,
@@ -4479,9 +4479,9 @@ impl Renderer {
     pub fn reset_history(&self) {
         self.history.lock().unwrap().clear();
         self.auto_exposure.reset();
-        self.sssr.reset();
+        if let Some(sssr) = &self.sssr.0 { sssr.reset(); }
         self.rsm.lock().unwrap().reset();
-        self.froxels.lock().unwrap().reset();
+        if let Some(froxels) = &self.froxels.0 { froxels.lock().unwrap().reset(); }
         self.foliage_planners.lock().unwrap().clear();
         let mut up = self.upscaling.lock().unwrap();
         if let Some(motion) = &up.motion { motion.reset(); }
