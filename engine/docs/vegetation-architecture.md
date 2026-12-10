@@ -6,7 +6,7 @@ plans. Architecture first; no interactive playtest until requested.
 
 ## Baking species for a fixed forest
 
-Rust games can grow one specimen with `render::woodland_tree::Source::grow` and call `Source::tier` for each triangle budget. Each tier draws its wood and crown from the same branch and foliage samples. Jeffrey pine and Norway spruce use `plant_growth`. Birch and broadleaf use `plant_species` recipes. The input seed, age, height and trunk radius belong to the game. Detailed tiers group foliage into tapered sprays along the limbs. Coarse tiers fit closed surfaces to clusters of growth samples. Both retain the bends in the largest stems.
+Rust games can grow one specimen with `render::woodland_tree::Source::grow` and call `Source::tier` for each triangle budget. Each tier draws its wood and crown from the same branch and foliage samples. Jeffrey pine and Norway spruce use `plant_growth`. The spruce grows two branch orders: limbs that hang under their weight (`Species::sag`) and branchlets along them, with a flat frond of eight needle balls every 35 cm of shoot (`Species::brush_every`, `Look::flat`). Where the limbs between two wind joints of the trunk would pass half of a joint's 4,000 members, the assembly cuts the trunk there, the first cut right above the foot, so no brush is left out. The trunk bends a little at every cut (the cuts share one joint's bend), which makes it sway slowly along its whole length and carry every limb along; limbs and branchlets with a joint of their own swing faster on top, the thinner the faster (about 0.8 to 2.2 Hz). `terrain_fly` blows at strength 0.4 unless `--wind` says otherwise. A silver birch and an English oak grow by the same rules (`Species::silver_birch`, `Species::english_oak`; `terrain_fly --birch-forest`, `--oak-forest`), the oak with few wide heavy limbs that turn a little every year (`crook`) and stems as thick as what they carry (`pipe`, the pipe model, instead of wood by age); its leader gives way to three steep limbs at a share of the final height (`fork`). For both the look sets `leaf`, which makes each needle of a brush a flat ovate leaf, and a white `wood` colour, which the bark shader gives to the plates between its dark cracks. Bark is drawn at its real size on every stem piece, with finer plates on limbs. A crown with more wood than its look's `wood_share` of the placement limit (conifers 0.6, broadleaves 0.25) leaves out its finest twigs; their sprays stay. A leaf is a folded four-triangle blade and a stem under 8 mm a three-sided piece. The biomes still place `plant_species` recipe trees for every species. The input seed, age, height and trunk radius belong to the game. Detailed tiers group foliage into tapered sprays along the limbs. Coarse tiers fit closed surfaces to clusters of growth samples. Both retain the bends in the largest stems.
 
 For an open crown near the viewer, bake a `woodland_tree::SprayAtlas` from the species' needle or leaf template geometry and call `Source::sprays`. This tier fits folded cutouts to the specimen's actual foliage samples. The budget covers both the supporting wood and the sprays. Reuse the texture across placements with the same spray template. `ClusterMesh::with_coarse_hierarchy` can attach the lower-cost cuts to the open tier so camera and shadow selection use the renderer's projected-error test. These meshes depict a tree in its rest pose.
 
@@ -40,7 +40,13 @@ The camera splat pass holds one compact list of visible tree indices per view.
 Its count bounds all reads each frame. Only the ray marcher reserves tile
 candidate and interval storage. Brick occlusion tests the eight corners of the padded bound
 against the depth pyramid and keeps the brick as soon as a depth sample leaves
-it visible. Camera and sun splats use four-vertex strips.
+it visible. Inside the bricks it keeps, each cell is tested the same way
+(four depth reads at the mip where its disc spans two texels), but only in
+batches where the brick test hid at least one brick; hidden cells are
+skipped, not queued, and the second pass tests the cells of the bricks it
+redraws against this frame's depth. The refiner books splats on stored plus
+skipped cells, so a working cull saves time instead of buying finer levels
+(`KERN_SPLAT_CELL_HZB=0` turns the cell test off). Camera and sun splats use four-vertex strips.
 [Raster and culling measurements](log/2026-11-21-voxel-render-cull.md)
 
 The default forest selector preserves the order of the initial root queue.

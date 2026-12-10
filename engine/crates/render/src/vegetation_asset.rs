@@ -296,7 +296,7 @@ impl CookedPlant {
         let root_config = crate::vegetation_aggregate::Config {
             // Coarse subtree uses the same explicit work/memory caps. Callers
             // must budget for their full root; never silently enlarge a cap.
-            reference_cell_size: config.reference_cell_size * 4.0,
+            reference_cell_size: config.reference_cell_size * config.root_cell_scale,
             triangle_refinements: false,
             ..config
         };
@@ -1953,7 +1953,9 @@ pub(crate) mod tests {
             for node in recipe.nodes.iter().skip(1) {
                 if let SelectedRepresentation::Voxel {branch,branch_id,level}=recipe.representations[node.links[2]as usize] {
                     let b=&cooked.branches[branch as usize];assert_eq!(b.id,branch_id);
-                    assert!(b.aggregate.iter().any(|c|!c.source_only&&c.level==level&&c.spatial_error==node.error[0]
+                    // A level above the group's finest carries its cell error alone
+                    // (the wind bound stays on the finest), so at most the cooked one.
+                    assert!(b.aggregate.iter().any(|c|!c.source_only&&c.level==level&&node.error[0]>0.&&node.error[0]<=c.spatial_error
                         && selection::admission_footprint(c,Policy {allow_sampled_optics:true,max_coverage_error:maximum,max_color_error:maximum,..Policy::default()})==Some(node.error[1])));
                 }
             }

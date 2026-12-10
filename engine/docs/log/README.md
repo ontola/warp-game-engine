@@ -28,6 +28,8 @@ current defaults, in [renderer switches](../renderer-switches.md).
 - [Shade feature profiles and per-entry constants: what games share with the room, 10 December](2026-12-10-shader-feature-profiles.md)
 - [Shader sharing baseline: what each game compiles on top of the room, 9 December](2026-12-09-shader-sharing-baseline.md)
 - [One explosion for WTA and Growing Guns, 9 December](2026-12-09-shared-explosion.md)
+- [Near-pixel voxels for grown trees, 10 December](2026-12-10-near-pixel-voxels.md)
+- [Realistic spruce: full crowns, branchlets with flat fronds, hanging limbs, 9 December](2026-12-09-realistic-spruce.md)
 - [Downhill Rush ported to Luau, 9 December](2026-12-09-downhill-rush-port.md)
 - [Host tick cost for 768 replicated street residents](2026-12-09-street-crowd-replication.md)
 - [Card tier for baked trees, 3 to 4 December](2026-12-03-card-trees.md)

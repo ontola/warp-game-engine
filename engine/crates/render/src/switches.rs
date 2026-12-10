@@ -152,6 +152,7 @@ pub const SOURCE_CLUSTERS: Switch = Switch::new("KERN_SOURCE_CLUSTERS");
 pub const SOURCE_CROWN_BOUNDS: Switch = Switch::new("KERN_SOURCE_CROWN_BOUNDS");
 pub const SOURCE_PER_TREE: Switch = Switch::new("KERN_SOURCE_PER_TREE");
 pub const SPLAT_BRICK_HZB: Switch = Switch::new("KERN_SPLAT_BRICK_HZB");
+pub const SPLAT_CELL_HZB: Switch = Switch::new("KERN_SPLAT_CELL_HZB");
 pub const SPLIT_CULL_TIMING: Switch = Switch::new("KERN_SPLIT_CULL_TIMING");
 pub const SPLIT_SELECTION_TIMING: Switch = Switch::new("KERN_SPLIT_SELECTION_TIMING");
 pub const SSSR: Switch = Switch::new("KERN_SSSR");
@@ -318,6 +319,7 @@ pub const ALL: &[&Switch] = &[
     &SOURCE_CROWN_BOUNDS,
     &SOURCE_PER_TREE,
     &SPLAT_BRICK_HZB,
+    &SPLAT_CELL_HZB,
     &SPLIT_CULL_TIMING,
     &SPLIT_SELECTION_TIMING,
     &SSSR,

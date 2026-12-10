@@ -1113,6 +1113,11 @@ var<workgroup> volume_brick_ranges: array<vec2<u32>,64>;
 var<workgroup> volume_brick_starts: array<u32,64>;
 var<workgroup> volume_brick_count_shared: u32;
 var<workgroup> volume_brick_cells_shared: u32;
+// Cells of this tree the per-cell test skipped, added to the stats once.
+var<workgroup> volume_cell_skipped: atomic<u32>;
+// Whether the brick test hid any brick of this batch: where it hid none,
+// nothing stands in front of the tree there and its cells are not tested.
+var<workgroup> volume_batch_occluded: atomic<u32>;
 
 // Far trees (config march.y > 0): owners past this distance from the
 // camera, measured at the instance root exactly like cull.wgsl.
@@ -1235,7 +1240,27 @@ fn volume_cell_sigma(address:u32,d:VolumeDirection)->f32 {
     for(var k=0u;k<3u;k++) {let i=d.indices[k];value+=unpack2x16float(volume_cells[address].words[i/2u])[i%2u]*d.weights[k];}
     return max(value,0.0);
 }
+// The first thinning test of volume_splat_append, which needs no cell fetch.
+fn volume_splat_thinned(pose:VolumeSplatPose,cell_ref:vec2<u32>,cell:VolumeSplatCell,texel:f32)->bool {
+    if texel<=0.0 {return false;}
+    let side=cell.size*pose.scale/texel;
+    let area_one=1.48711*side*side;
+    let area_draw=f32(volume_splat_hash((pose.appearance*0x85ebca6bu)^(cell_ref.y*0xc2b2ae35u)^0x27d4eb2fu)>>8u)/16777216.0;
+    return area_one<VOLUME_SPLAT_AREA_TARGET && area_draw>=max(area_one/VOLUME_SPLAT_AREA_TARGET,1.0/VOLUME_SPLAT_ALPHA_RANGE);
+}
+struct VolumeSplatRecord { keep:bool,record:vec4<u32> };
 fn volume_splat_append(index:u32,pose:VolumeSplatPose,cell_ref:vec2<u32>,cell:VolumeSplatCell,toward:vec3<f32>,texel:f32) {
+    let made=volume_splat_record(index,pose,cell_ref,cell,toward,texel);
+    if made.keep {volume_splat_store(made.record);}
+}
+fn volume_splat_store(record:vec4<u32>) {
+    let slot=volume_splat_first()+atomicAdd(&volume_stats[VOLUME_DRAW_WORD+1],1u);
+    if slot>=volume_splat_limit() {return;}
+    volume_splats[slot]=record;
+}
+// The record of a cell that survives thinning.
+fn volume_splat_record(index:u32,pose:VolumeSplatPose,cell_ref:vec2<u32>,cell:VolumeSplatCell,toward:vec3<f32>,texel:f32)->VolumeSplatRecord {
+    let none=VolumeSplatRecord(false,vec4<u32>(0u));
     let appearance=pose.appearance;
     // Area thinning below keeps a cell with probability at most
     // max(area at alpha 1, 1/64): test that first and skip the cell fetch
@@ -1245,7 +1270,7 @@ fn volume_splat_append(index:u32,pose:VolumeSplatPose,cell_ref:vec2<u32>,cell:Vo
         let side=cell.size*pose.scale/texel;
         area_one=1.48711*side*side;
         area_draw=f32(volume_splat_hash((appearance*0x85ebca6bu)^(cell_ref.y*0xc2b2ae35u)^0x27d4eb2fu)>>8u)/16777216.0;
-        if area_one<VOLUME_SPLAT_AREA_TARGET && area_draw>=max(area_one/VOLUME_SPLAT_AREA_TARGET,1.0/VOLUME_SPLAT_ALPHA_RANGE) {return;}
+        if volume_splat_thinned(pose,cell_ref,cell,texel) {return none;}
     }
     // Optical depth of the mean chord through this cell along the view.
     let sigma=volume_cell_sigma(cell_ref.x,volume_direction(toward));
@@ -1255,28 +1280,26 @@ fn volume_splat_append(index:u32,pose:VolumeSplatPose,cell_ref:vec2<u32>,cell:Vo
     // overstates coverage 1.18x (axis views) to 1.49x (diagonal) on the disc.
     let chord=select(cell.size/max(dot(abs(toward),vec3<f32>(1.0)),1.0),cell.size/1.48711,VOLUME_DISC_DEPTH);
     let alpha=1.0-exp(-sigma*chord);
-    if alpha<1.0/255.0 {return;}
+    if alpha<1.0/255.0 {return none;}
     // Faint cells are thinned to VOLUME_SPLAT_MIN_ALPHA: kept with
     // probability alpha/min by a hash stable per tree and cell (no flicker),
     // so expected coverage holds while the raster draws far fewer quads.
     var kept_alpha=alpha;
     if alpha<VOLUME_SPLAT_MIN_ALPHA {
         let h=volume_splat_hash((appearance*0x9e3779b9u)^cell_ref.y);
-        if f32(h>>8u)/16777216.0>=alpha/VOLUME_SPLAT_MIN_ALPHA {return;}
+        if f32(h>>8u)/16777216.0>=alpha/VOLUME_SPLAT_MIN_ALPHA {return none;}
         kept_alpha=VOLUME_SPLAT_MIN_ALPHA;
     }
     if texel>0.0 {
         let area=area_one*kept_alpha;
         if area<VOLUME_SPLAT_AREA_TARGET {
             let keep=max(area/VOLUME_SPLAT_AREA_TARGET,kept_alpha/VOLUME_SPLAT_ALPHA_RANGE);
-            if area_draw>=keep {return;}
+            if area_draw>=keep {return none;}
             kept_alpha/=keep;
         }
     }
     let faces=select(0u,1u,toward.x>0.0)|select(0u,2u,toward.y>0.0)|select(0u,4u,toward.z>0.0);
-    let slot=volume_splat_first()+atomicAdd(&volume_stats[VOLUME_DRAW_WORD+1],1u);
-    if slot>=volume_splat_limit() {return;}
-    volume_splats[slot]=vec4<u32>(index,cell_ref.x,cell_ref.y,u32(min(kept_alpha/VOLUME_SPLAT_ALPHA_RANGE,1.0)*65535.0+0.5)|(faces<<16u)|((volume_splat_hash(appearance)&8191u)<<19u));
+    return VolumeSplatRecord(true,vec4<u32>(index,cell_ref.x,cell_ref.y,u32(min(kept_alpha/VOLUME_SPLAT_ALPHA_RANGE,1.0)*65535.0+0.5)|(faces<<16u)|((volume_splat_hash(appearance)&8191u)<<19u)));
 }
 
 // Brick occlusion culling (KERN_SPLAT_BRICK_HZB=1), two passes as in Nanite.
@@ -1291,13 +1314,16 @@ fn volume_splat_append(index:u32,pose:VolumeSplatPose,cell_ref:vec2<u32>,cell:Vo
 // The camera target's header records 4-7 keep that view-projection and
 // record 8.x is 1 once a pyramid exists (only sun targets put planes there).
 override VOXEL_BRICK_CULL: bool = false;
+// KERN_SPLAT_CELL_HZB=0 turns the per-cell test off (the brick test stays).
+override VOXEL_CELL_CULL: bool = false;
 override VOXEL_COMPACT: bool = false;
 // Paged assets (foliage_page_cache.rs) keep the same brick table after the
 // level headers, but it points at four-word descriptors in volume_indices.
 override VOXEL_PAGED_BRICKS: bool = false;
 @group(2) @binding(20) var volume_brick_hzb: texture_2d<f32>;
 // volume_stats words: 26-29 pass 2 draw arguments, 30 queued bricks,
-// 31 pass 1 splat count, 32-34 pass 2 dispatch.
+// 31 pass 1 splat count, 32-34 pass 2 dispatch, 35 splats stored plus cells
+// the per-cell test skipped.
 const VOLUME_CULL_WORD: u32 = 26u;
 const VOLUME_HZB_VIEW: u32 = 4u;
 // An eighth of the record space holds the queue (one record per brick).
@@ -1366,11 +1392,17 @@ fn volume_brick_hidden(index:u32, level:u32, packed:u32, view_proj:mat4x4<f32>)-
     let high_ndc=max(max(a.max_xyz,b.max_xyz),max(c.max_xyz,d.max_xyz));
     let ndc_max=high_ndc.xy;let nearest=max(high_ndc.z,0.0);
     if any(ndc_min>vec2<f32>(1.0)) || any(ndc_max<vec2<f32>(-1.0)) {return true;}
+    return volume_box_hidden(ndc_min,ndc_max,nearest,1.0);
+}
+// Whether the pyramid hides a screen box (NDC, plus 2 texels) whose nearest
+// reversed depth is `nearest`. `coarser` 1 reads at most 3x3 texels of the
+// mip that fits the box, 2 at most 5x5 of the next finer one.
+fn volume_box_hidden(ndc_min:vec2<f32>,ndc_max:vec2<f32>,nearest:f32,coarser:f32)->bool {
     let size=textureDimensions(volume_brick_hzb,0);
     let low=clamp(vec2<f32>(ndc_min.x*0.5+0.5,0.5-ndc_max.y*0.5)*vec2<f32>(size)-2.0,vec2<f32>(0.0),vec2<f32>(size-1u));
     let high=clamp(vec2<f32>(ndc_max.x*0.5+0.5,0.5-ndc_min.y*0.5)*vec2<f32>(size)+2.0,vec2<f32>(0.0),vec2<f32>(size-1u));
     let extent=max(high.x-low.x+1.0,high.y-low.y+1.0);
-    let mip=min(u32(max(ceil(log2(max(extent,1.0)))-1.0,0.0)),textureNumLevels(volume_brick_hzb)-1u);
+    let mip=min(u32(max(ceil(log2(max(extent,1.0)))-coarser,0.0)),textureNumLevels(volume_brick_hzb)-1u);
     let dims=textureDimensions(volume_brick_hzb,mip);
     // Shift-and-clamp matches odd-size mip folding, unlike proportional UV.
     let first=min(vec2<u32>(floor(low))>>vec2<u32>(mip),dims-1u);
@@ -1381,6 +1413,37 @@ fn volume_brick_hidden(index:u32, level:u32, packed:u32, view_proj:mat4x4<f32>)-
         if textureLoad(volume_brick_hzb,vec2<i32>(i32(x),i32(y)),i32(mip)).x<=bound {return false;}
     }}
     return true;
+}
+// One cell against the pyramid. A crown has holes at the size of a brick's
+// screen box, so the brick test let nearly every tree behind another tree
+// through: 3 to 5% of the stored splats were the nearest on any pixel
+// (Mancave, 10 December). The box is the drawn disc (half-width at most
+// 1.04 cells with jitter, sqrt(2) for the diagonal) around the centre; the
+// nearest depth is the cell's bounding sphere towards the eye.
+fn volume_cell_hidden(cell:VolumeSplatCell,scale:f32,view_proj:mat4x4<f32>)->bool {
+    let a=view_proj*vec4<f32>(cell.centre,1.0);
+    let b=view_proj*vec4<f32>(cell.centre+normalize(view.cam.xyz-cell.centre)*2.0*cell.radius,1.0);
+    if min(a.w,b.w)<=0.0001 || a.z>=a.w || b.z>=b.w {return false;}
+    let centre=a.xy/a.w;
+    // Half-width in NDC from the projection's x and y scale at this depth.
+    let half=1.5*cell.size*scale*vec2<f32>(length(vec3<f32>(view_proj[0].x,view_proj[1].x,view_proj[2].x)),length(vec3<f32>(view_proj[0].y,view_proj[1].y,view_proj[2].y)))/a.w;
+    if any(centre-half>vec2<f32>(1.0)) || any(centre+half<vec2<f32>(-1.0)) {return false;}
+    // One pixel more for thinned sub-pixel splats, which grow to a pixel.
+    let size=vec2<f32>(textureDimensions(volume_brick_hzb,0));
+    let low=clamp(vec2<f32>(centre.x-half.x,-centre.y-half.y)*0.5*size+0.5*size-1.0,vec2<f32>(0.0),size-1.0);
+    let high=clamp(vec2<f32>(centre.x+half.x,-centre.y+half.y)*0.5*size+0.5*size+1.0,vec2<f32>(0.0),size-1.0);
+    // The mip where the box spans at most two texels each way: four loads.
+    // A 5x5 read one mip finer culled 6% more and made splat generation
+    // 1.3 ms slower in the spruce forest than the raster saved.
+    let mip=min(u32(ceil(log2(max(max(high.x-low.x,high.y-low.y),1.0)))),textureNumLevels(volume_brick_hzb)-1u);
+    let dims=textureDimensions(volume_brick_hzb,mip);
+    let first=min(vec2<u32>(floor(low))>>vec2<u32>(mip),dims-1u);
+    let last=min(vec2<u32>(ceil(high))>>vec2<u32>(mip),dims-1u);
+    let bound=max(max(a.z/a.w,b.z/b.w),0.0)+0.00001;
+    let m=i32(mip);
+    let depth=min(min(textureLoad(volume_brick_hzb,vec2<i32>(first),m).x,textureLoad(volume_brick_hzb,vec2<i32>(i32(last.x),i32(first.y)),m).x),
+        min(textureLoad(volume_brick_hzb,vec2<i32>(i32(first.x),i32(last.y)),m).x,textureLoad(volume_brick_hzb,vec2<i32>(last),m).x));
+    return depth>bound;
 }
 
 fn volume_splat_wanted(index:u32)->bool {
@@ -1458,14 +1521,16 @@ fn voxel_splats(@builtin(workgroup_id) group:vec3<u32>,@builtin(local_invocation
         let bricks=workgroupUniformLoad(&volume_brick_table_shared);
         let history=volume_splats[VOLUME_HZB_VIEW+4u].x==1u;
         let previous=volume_hzb_view();
+        if lane==0u {atomicStore(&volume_cell_skipped,0u);}
         for(var batch=0u;batch<bricks.y;batch+=64u) {
-            if lane==0u {atomicStore(&volume_brick_visible,0u);}
+            if lane==0u {atomicStore(&volume_brick_visible,0u);atomicStore(&volume_batch_occluded,0u);}
             workgroupBarrier();
             let b=batch+lane;
             if b<bricks.y {
                 let brick=volume_splat_brick(bricks,b);
                 var draw=true;
                 if history && volume_brick_hidden(index,level,brick.z,previous) {
+                    atomicStore(&volume_batch_occluded,1u);
                     let queued=atomicAdd(&volume_stats[VOLUME_CULL_WORD+4u],1u);
                     if queued<volume_cull_queue_capacity() {volume_splats[volume_splat_limit()+queued]=vec4<u32>(index,level,b,0u);draw=false;}
                 }
@@ -1479,15 +1544,32 @@ fn voxel_splats(@builtin(workgroup_id) group:vec3<u32>,@builtin(local_invocation
             }
             let total=workgroupUniformLoad(&volume_brick_cells_shared);
             let n=volume_brick_count_shared;
+            let occluded=atomicLoad(&volume_batch_occluded)!=0u;
             for(var j=lane;j<total;j+=64u) {
                 // Last brick starting at or before j.
                 var low=0u;var high=n;
                 while high-low>1u {let mid=(low+high)/2u;if volume_brick_starts[mid]<=j {low=mid;} else {high=mid;}}
-                let range=volume_brick_ranges[low];
-                volume_splat_range(index,pose,vec2<u32>(range.x+j-volume_brick_starts[low],1u),eye_local,0u,1u);
+                let range=volume_brick_ranges[low];let o=j-volume_brick_starts[low];
+                let cell_ref=volume_splat_cells[range.x+o];
+                let cell=volume_splat_cell(pose,cell_ref.y);
+                var inside=true;
+                for(var p=0u;p<6u;p++) {inside=inside&&!volume_splat_outside(cell,view.planes[p]);}
+                if !inside {continue;}
+                let texel=volume_camera_texel(cell.centre);
+                let made=volume_splat_record(index,pose,cell_ref,cell,normalize(eye_local-cell.local),texel);
+                if !made.keep {continue;}
+                // A cell the previous frame's depth hides is skipped, last of
+                // all the tests so the count of skipped cells is of splats
+                // that would be stored. It has no place in the retest queue:
+                // 5.7M asked for one in an oak forest, as many as the splats.
+                // A cell that comes into view is drawn from the next frame on.
+                if VOXEL_CELL_CULL && history && occluded && volume_cell_hidden(cell,pose.scale,previous) {atomicAdd(&volume_cell_skipped,1u);continue;}
+                volume_splat_store(made.record);
             }
             workgroupBarrier();
         }
+        workgroupBarrier();
+        if lane==0u {let n=atomicLoad(&volume_cell_skipped);if n!=0u {atomicAdd(&volume_stats[VOLUME_CULL_WORD+9u],n);}}
         return;
     }
     volume_splat_range(index,pose,volume_splat_cells[tree.identity.y+level],eye_local,lane,64u);
@@ -1504,16 +1586,50 @@ fn voxel_splat_cull_base() {
     atomicStore(&volume_stats[VOLUME_CULL_WORD+7u],(groups+65534u)/65535u);
     atomicStore(&volume_stats[VOLUME_CULL_WORD+8u],1u);
 }
-// Pass 2: one thread per queued brick, against this frame's pyramid.
+// Pass 2: a workgroup per 64 queued bricks, against this frame's pyramid.
+// The lanes test one brick each, then share the cells of the visible ones,
+// as in pass 1: a thread per brick ran its up to 64 cells alone (spruce
+// forest: 0.5 to 1.0 ms once the per-cell test sent more bricks here).
+var<workgroup> volume_retest_trees: array<vec2<u32>,64>;
 @compute @workgroup_size(64)
 fn voxel_splat_retest(@builtin(workgroup_id) group:vec3<u32>,@builtin(local_invocation_index) lane:u32) {
     let i=(group.x+group.y*65535u)*64u+lane;
-    if i>=min(atomicLoad(&volume_stats[VOLUME_CULL_WORD+4u]),volume_cull_queue_capacity()) {return;}
-    let queued=volume_splats[volume_splat_limit()+i];
-    let index=queued.x;let level=queued.y;
-    let brick=volume_splat_brick(volume_splat_brick_table(index,level),queued.z);
-    if volume_brick_hidden(index,level,brick.z,view.view_proj) {return;}
-    volume_splat_range(index,volume_splat_pose(index,level),brick.xy,volume_splat_eye(index),0u,1u);
+    if lane==0u {atomicStore(&volume_brick_visible,0u);atomicStore(&volume_cell_skipped,0u);}
+    workgroupBarrier();
+    if i<min(atomicLoad(&volume_stats[VOLUME_CULL_WORD+4u]),volume_cull_queue_capacity()) {
+        let queued=volume_splats[volume_splat_limit()+i];
+        let index=queued.x;let level=queued.y;
+        let brick=volume_splat_brick(volume_splat_brick_table(index,level),queued.z);
+        if !volume_brick_hidden(index,level,brick.z,view.view_proj) {
+            let k=atomicAdd(&volume_brick_visible,1u);volume_brick_ranges[k]=brick.xy;volume_retest_trees[k]=vec2<u32>(index,level);
+        }
+    }
+    workgroupBarrier();
+    if lane==0u {
+        let n=atomicLoad(&volume_brick_visible);var total=0u;
+        for(var k=0u;k<n;k++) {volume_brick_starts[k]=total;total+=volume_brick_ranges[k].y;}
+        volume_brick_count_shared=n;volume_brick_cells_shared=total;
+    }
+    let total=workgroupUniformLoad(&volume_brick_cells_shared);
+    let n=volume_brick_count_shared;
+    for(var j=lane;j<total;j+=64u) {
+        var low=0u;var high=n;
+        while high-low>1u {let mid=(low+high)/2u;if volume_brick_starts[mid]<=j {low=mid;} else {high=mid;}}
+        let range=volume_brick_ranges[low];let tree=volume_retest_trees[low];
+        let pose=volume_splat_pose(tree.x,tree.y);
+        let cell_ref=volume_splat_cells[range.x+j-volume_brick_starts[low]];
+        let cell=volume_splat_cell(pose,cell_ref.y);
+        var inside=true;
+        for(var p=0u;p<6u;p++) {inside=inside&&!volume_splat_outside(cell,view.planes[p]);}
+        if !inside {continue;}
+        let made=volume_splat_record(tree.x,pose,cell_ref,cell,normalize(volume_splat_eye(tree.x)-cell.local),volume_camera_texel(cell.centre));
+        if !made.keep {continue;}
+        // Cells this frame's first-pass depth hides are skipped too.
+        if VOXEL_CELL_CULL && volume_cell_hidden(cell,pose.scale,view.view_proj) {atomicAdd(&volume_cell_skipped,1u);continue;}
+        volume_splat_store(made.record);
+    }
+    workgroupBarrier();
+    if lane==0u {let k=atomicLoad(&volume_cell_skipped);if k!=0u {atomicAdd(&volume_stats[VOLUME_CULL_WORD+9u],k);}}
 }
 // After pass 2, one thread: its draw arguments, and this frame's
 // view-projection for the pyramid next frame tests against.
@@ -1525,6 +1641,11 @@ fn voxel_splat_cull_rest() {
     atomicStore(&volume_stats[VOLUME_CULL_WORD+1u],total-base);
     atomicStore(&volume_stats[VOLUME_CULL_WORD+2u],0u);
     atomicStore(&volume_stats[VOLUME_CULL_WORD+3u],0u);
+    // Word 9: stored splats plus the cells the per-cell test skipped. The
+    // refiner calibrates its bookings on this, not on the stored count:
+    // on the stored count it booked four times the cells once the test hid
+    // most of them, and testing those cost more than the raster saved.
+    atomicStore(&volume_stats[VOLUME_CULL_WORD+9u],total+atomicLoad(&volume_stats[VOLUME_CULL_WORD+9u]));
     for(var c=0u;c<4u;c++) {volume_splats[VOLUME_HZB_VIEW+c]=volume_splats[c];}
     volume_splats[VOLUME_HZB_VIEW+4u]=vec4<u32>(1u,0u,0u,0u);
 }

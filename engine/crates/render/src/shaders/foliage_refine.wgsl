@@ -70,6 +70,10 @@ const NONE:u32=0xffffffffu;
 // Error-driven cut (fast_*): multiplier on the pixel targets, 1 = exact target.
 // The budgeted admission kernels never change it.
 var<private> cut_scale:f32=1.0;
+// The scale for a step to the next level of the same group (fast_round_phase).
+var<private> level_scale:f32=1.0;
+// candidate() may pick a level that costs more than the first of its group.
+var<private> free_levels:bool=false;
 // Urgency ready() requests pages with (the page cache uploads the highest
 // first): set by fast_round from the waiting cut's projected error.
 var<private> request_urgency:u32=1u;
@@ -294,14 +298,22 @@ fn tree_step(t:Tree,roles:u32)->f32 {
 // nonresident intermediate levels, but publish only a resident affordable end.
 fn candidate(tree:u32,start:u32,request_pages:bool,roles:u32)->u32 {
  let t=tree_at(tree);var at=start;var best=start;
- let budget=work(tree,start,mask(sphere(t,node_at(start)),roles));
+ var budget=vec4<u32>(0u);if !free_levels {budget=work(tree,start,mask(sphere(t,node_at(start)),roles));}
  loop {
   let n=node_at(at);if n.links.x==NONE {break;}
   let scale=projected(t,n,roles);
-  if at==best && (n.links.w&1u)==0u && scale.x<1e29 && scale.x*n.error.x<=view.pixels.z*cut_scale && (n.error.y==0.0 || scale.x*n.error.y<=cut_scale) {break;}
+  // Past the level the scale asks for, a level whose page is still loading
+  // leaves the last resident one above it: a finer one would cost more
+  // than the cut meant to spend.
+  if (at==best || free_levels) && (n.links.w&1u)==0u && scale.x<1e29 && scale.x*n.error.x<=view.pixels.z*level_scale && (n.error.y==0.0 || scale.x*n.error.y<=level_scale) {break;}
   let child=n.links.x;let c=node_at(child);if c.links.y!=n.links.y {break;}
-  let cost=work(tree,child,mask(sphere(t,c),roles));
-  if all(cost<=budget) {
+  var affordable=free_levels;if !affordable {affordable=all(work(tree,child,mask(sphere(t,c),roles))<=budget);}
+  // The error cut reserves what the chosen level costs (fast_round_phase),
+  // so it goes straight to the level its scale asks for: one round, not one
+  // per level. A tree's first step stays within what its seed booked: every
+  // seed still holds its booking in that round, and a tree refused there is
+  // left on its emergency proxy.
+  if affordable {
    var resident=pages[c.links.z].resident!=0u;
    if request_pages {resident=ready(c.links.z);}
    if resident {best=child;}
@@ -739,7 +751,15 @@ fn fast_scale(roles:u32)->f32 {
 // at the voxel cut (one shared scale gave the whole forest ~13 px voxels
 // to keep about 25 trees in source, Joep 7 November).
 fn fast_source_scale()->f32 {return max(fast_scale_word(85u),fast_scale(256u));}
-// Shadow consumers may hold at most a quarter of the branch slots (state[81]
+// The camera's step to a finer level of the same group has its own scale
+// (state[96], kept across encodes), never coarser than the cut: it follows
+// the camera's splats alone. A finer level takes splats and no slot, so when
+// the slots bind only the split into more groups coarsens. With one scale a
+// full slot pool also picked coarser levels for every tree, which freed no
+// slot: at 512 slots (terrain_fly --profile low) the whole forest was drawn
+// with 1.2 m cells, at 65,536 an oak forest with 13 px ones (Mancave, 10
+// December).
+fn fast_level_scale()->f32 {return max(fast_scale_word(96u),CAMERA_CUT_FLOOR);}// Shadow consumers may hold at most a quarter of the branch slots (state[81]
 // counts theirs): grass shadows otherwise took 78% of slots from the camera.
 // Within that quarter the camera comes first: state[88] is what the pool
 // had left beyond the camera's slots last frame (fast_adapt). A whole-root
@@ -874,11 +894,16 @@ fn fast_round_phase(at:u32,phase_late:bool)->vec4<u32> {
  // turn or a cut-scale step no longer flips trees between voxels, levels
  // and mesh (Joep's playtest, 9 November: ~1k flips on a 20 degree turn).
  let detailed=(task.z&256u)!=0u && atomicLoad(&demand[task.x].failed)>1u;
- if detailed {cut_scale=cut_scale/CUT_HYSTERESIS;}
+ level_scale=cut_scale;free_levels=task.y!=NONE;
+ if (task.z&256u)!=0u {level_scale=fast_level_scale();}
+ if detailed {cut_scale=cut_scale/CUT_HYSTERESIS;level_scale=level_scale/CUT_HYSTERESIS;}
  let t=tree_at(task.x);let node_id=select(task.y,t.info.x,task.y==NONE);let n=node_at(node_id);
  if WAVE_PUBLISH {atomicAdd(&wave_counts[2],1u);} else {atomicAdd(&counters[4],1u);}
  let scale=projected(t,n,task.z);
- let wanted=task.y==NONE || (n.links.x!=NONE && ((n.links.w&1u)!=0u || scale.x>=1e29 || scale.x*n.error.x>view.pixels.z*cut_scale || scale.x*n.error.y>cut_scale));
+ // A node with one child steps to a finer level of the same group: no slot.
+ var step_scale=cut_scale;
+ if n.links.x!=NONE && node_links(n.links.x).y==n.links.y {step_scale=level_scale;}
+ let wanted=task.y==NONE || (n.links.x!=NONE && ((n.links.w&1u)!=0u || scale.x>=1e29 || scale.x*n.error.x>view.pixels.z*step_scale || scale.x*n.error.y>step_scale));
  if !wanted {return task;}
  var first=node_id;var end=node_id+1u;
  if task.y!=NONE {first=n.links.x;end=n.links.y;}
@@ -993,13 +1018,15 @@ fn fast_step(fill:f32,blocked:bool)->f32 {
  // scale follows its splats alone: source clusters (f.w) are a budget shadows
  // never book and froze it inside the dead band, and its slots are an
  // allowance (below), not a reason to coarsen the proxies' sun mips too.
- let fills=vec2<f32>(max(f.x,f.y),f.z);
+ // The camera's cut follows the slots and its level scale the splats (below).
+ let fills=vec2<f32>(f.x,f.z);
  for(var c=0u;c<2u;c++) {
   let word=79u-c;var s=fast_scale_word(word);
-  let blocked=atomicLoad(&counters[STATE_BASE+76u-c])!=0u;
+  let blocked=atomicLoad(&counters[STATE_BASE+76u-c])!=0u && (c==1u || f.x>=0.85);
   s=max(select(1.0,CAMERA_CUT_FLOOR,c==0u),s*fast_step(fills[c],blocked));
   atomicStore(&counters[STATE_BASE+word],bitcast<u32>(min(s,1e5)));
  }
+ atomicStore(&counters[STATE_BASE+96u],bitcast<u32>(clamp(fast_scale_word(96u)*fast_step(f.y,atomicLoad(&counters[STATE_BASE+76u])!=0u && f.y>=0.85),CAMERA_CUT_FLOOR,1e5)));
  // Next frame's shadow slot allowance: what the pool holds below the fill at
  // which the camera starts refining again (0.85), after the camera's slots.
  let camera_slots=used.x-min(used.x,atomicLoad(&counters[STATE_BASE+81]));
