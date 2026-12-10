@@ -91,6 +91,34 @@ class Sharing(unittest.TestCase):
         self.assertIn("| game | 5 (4) > 2 (2) | 5 > 2 | 1 > 1 | 4 / 124 > 1 / 20 | 1 / 20 > 1 / 20 | 1 / 100 > 0 | 2 / 4 > 0 |",
                       report.compare(out, after, groups=True))
 
+    def test_browser_split_profile_is_the_browser_with_the_split(self):
+        split = report.PROFILES["browser-split"]
+        self.assertEqual(split["KERN_WEBGPU_LIMITS"], "browser")
+        self.assertEqual((split["KERN_SPLIT_FULL_SHADE"], split["KERN_SPLIT_UNLIT"], split["KERN_SHADE_PROFILES"]), ("2", "1", "1"))
+
+    def test_script_draws_frames_only_when_asked(self):
+        self.assertEqual(report.script_steps(120, 0)["steps"], [{"ticks": 120}, {"capture": "frame.png"}])
+        self.assertEqual(report.script_steps(120, 80)["steps"], [{"ticks": 120}, {"bench": 80}, {"capture": "frame.png"}])
+
+    def test_own_shade_kernels_after_earlier(self):
+        room = [compute("shade terms", "free", "shade_full_terms", "t", module_label="shade game-free"),
+                compute("shade", "free", "shade_full_light_terms", "l", module_label="shade game-free")]
+        game = [compute("shade surface", "own", "shade_full_surface", "s", ms=40),
+                compute("shade terms", "free", "shade_full_terms", "t", module_label="shade game-free"),
+                compute("shade", "free", "shade_full_light_terms", "l0", ms=30, module_label="shade game-free without local lights"),
+                compute("tonemap", "tt", "main", "c0", ms=5, module_label="tonemap")]
+        # A second game with the same game-free kernels owns none of them.
+        other = [compute("shade surface", "own2", "shade_full_surface", "s", ms=50),
+                 compute("shade", "free", "shade_full_light_terms", "l0", ms=30, module_label="shade game-free without local lights")]
+        out = report.analyse({"room": room, "game": game, "other": other})
+        rows = {r["game"]: r for r in out["rows"]}
+        self.assertEqual(rows["game"]["own_shade"], ["shade_full_light_terms/unlit", "shade_full_surface"])
+        self.assertEqual(rows["game"]["own_shade_ms"], 70.0)
+        self.assertEqual((rows["other"]["own_shade"], rows["other"]["own_shade_ms"]), (["shade_full_surface"], 50.0))
+        before = report.analyse({"room": room, "game": game[:1] + [compute("shade", "own", "shade", "u", ms=90)]})
+        text = report.compare(before, out)
+        self.assertIn("| shade, shade_full_surface > shade_full_light_terms/unlit, shade_full_surface | 130 > 70 |", text)
+
     def test_reads_logs_skipping_broken_lines(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "room.jsonl"

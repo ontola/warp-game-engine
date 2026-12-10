@@ -12,10 +12,11 @@ the graphics tier each renderer chose (the low tier, or why not), every
 pipeline create call of the run, and a game's own pipelines split into the
 low tier's own, the shade module's and the rest (--compare too).
 
-  python3 engine/tools/shader-share-report.py [--out DIR] [--games a,b] [--ticks N]
-      [--profile browser|compact|native|forward] [--shade-profiles on|off] [--rust] [--json FILE]
+  python3 engine/tools/shader-share-report.py [--out DIR] [--games a,b] [--ticks N] [--frames N]
+      [--profile browser|browser-split|compact|native|forward] [--shade-profiles on|off] [--rust] [--json FILE]
   python3 engine/tools/shader-share-report.py --logs DIR   # report on logs already written
   python3 engine/tools/shader-share-report.py --compare BEFORE_DIR AFTER_DIR   # two runs side by side
+      (with each game's own shade-module kernels after the room and earlier games)
 
 "Shared with earlier" counts a pipeline as shared when the room or any game
 before it in the list made the same key: the browser's shader cache persists,
@@ -59,19 +60,23 @@ LOW_TIER_OFF = "low tier off: "
 # defaults make; plus the browser's limits like the other profiles.
 PROFILES = {
     "browser": {"KERN_WEBGPU_LIMITS": "browser", "KERN_SPLIT_FULL_SHADE": "0"},
+    # The browser with the full shade split (?split_shade=2), feature
+    # profiles (a browser's default) and KERN_SPLIT_UNLIT (a browser's
+    # default): frames without local lights run the split too.
+    "browser-split": {"KERN_WEBGPU_LIMITS": "browser", "KERN_SPLIT_FULL_SHADE": "2", "KERN_SHADE_PROFILES": "1", "KERN_SPLIT_UNLIT": "1"},
     "compact": {"KERN_WEBGPU_LIMITS": "browser", "KERN_SPLIT_FULL_SHADE": "0", "KERN_COMPACT_SHADE": "1"},
     "native": {},
     "forward": {"KERN_WEBGPU_LIMITS": "browser", "KERN_SPLIT_FULL_SHADE": "0", "KERN_COMPACT_SHADE": "1",
                 "KERN_SPLIT_SHADE": "1", "KERN_RSM": "0", "KERN_PHONE_GI": "1", "KERN_FORWARD": "1"},
 }
 # Modules made from the same text under another label (frame.rs shade_unlit_cell).
-MODULE_FAMILY = {"shade without local lights": "shade"}
+MODULE_FAMILY = {"shade without local lights": "shade", "shade game-free without local lights": "shade game-free"}
 # Groups of a game's own pipelines (by module label) the forward profile
 # reports apart: the low tier's own modules (forward.rs) and the visibility
 # buffer's shade module, which a low-tier renderer should not make at all.
 GROUPS = {
     "low tier": {"forward lit", "forward lit game-free", "minimal forward", "forward bloom"},
-    "shade module": {"shade", "shade game-free", "shade without local lights"},
+    "shade module": {"shade", "shade game-free", "shade without local lights", "shade game-free without local lights"},
 }
 # Pipelines the app shell makes around any renderer (window/HUD/text), not
 # the renderer: left out of "renderer made".
@@ -82,6 +87,19 @@ def group(p):
     """GROUPS name of a pipeline's module, or "other"."""
     label = p.get("module_label")
     return next((g for g, labels in GROUPS.items() if label in labels), "other")
+
+
+# The shade module's two texts: the game's own and the game-free one.
+SHADE_MODULES = ("shade", "shade game-free")
+
+
+def shade_kernel(p):
+    """A pipeline's entry point if it is made from the shade module (either
+    text), marked /unlit when made without local lights; else None."""
+    label = p.get("module_label")
+    if MODULE_FAMILY.get(label, label) not in SHADE_MODULES:
+        return None
+    return p.get("entry", "?") + ("/unlit" if label in MODULE_FAMILY else "")
 
 
 def read_log(path):
@@ -186,6 +204,7 @@ def analyse(logs):
         shared = [p for k, p in mine.items() if k in room]
         own = [p for k, p in mine.items() if k not in room]
         own_earlier = [p for k, p in mine.items() if k not in earlier]
+        own_shade = [p for p in own_earlier if shade_kernel(p)]
         earlier |= set(mine)
         groups = {g: [p for p in own if group(p) == g] for g in list(GROUPS) + ["other"]}
         rows.append({
@@ -201,6 +220,9 @@ def analyse(logs):
             "own_earlier": len(own_earlier),
             "own_earlier_ms": round(sum(p.get("ms", 0.0) for p in own_earlier), 1),
             "all_ms": round(sum(p.get("ms", 0.0) for p in mine.values()), 1),
+            # Its own shade-module kernels after the room and earlier games.
+            "own_shade": sorted(shade_kernel(p) for p in own_shade),
+            "own_shade_ms": round(sum(p.get("ms", 0.0) for p in own_shade), 1),
             "modules": len({l.get("module") for l in lines if l.get("kind") == "module"}),
         })
         if name == ROOM:
@@ -271,8 +293,8 @@ def compare(before, after, groups=False):
         out = ["| Game | Created (renderer) | Pipelines | Shared with room | Own / ms | Low tier own / ms | Shade module own / ms | Other own / ms |",
                "| --- | --- | --- | --- | --- | --- | --- | --- |"]
     else:
-        out = ["| Game | Shared with room | Own | Own create ms | Shared with earlier | Own after earlier | Its ms |",
-               "| --- | --- | --- | --- | --- | --- | --- |"]
+        out = ["| Game | Shared with room | Own | Own create ms | Shared with earlier | Own after earlier | Its ms | Own shade kernels | Their ms |",
+               "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for r in after["rows"]:
         b = rows_b.get(r["game"])
         if b is None:
@@ -285,8 +307,20 @@ def compare(before, after, groups=False):
                        f"{pair([b['own'], b['own_ms']])} > {pair([r['own'], r['own_ms']])} | {g('low tier')} | {g('shade module')} | {g('other')} |")
             continue
         out.append(f"| {r['game']} | {cell('shared')} of {b['pipelines']} > {r['pipelines']} | {cell('own')} | {cell('own_ms', '{:.0f}')} | "
-                   f"{cell('shared_earlier')} | {cell('own_earlier')} | {cell('own_earlier_ms', '{:.0f}')} |")
+                   f"{cell('shared_earlier')} | {cell('own_earlier')} | {cell('own_earlier_ms', '{:.0f}')} | "
+                   f"{kernels(b)} > {kernels(r)} | {cell('own_shade_ms', '{:.0f}')} |")
     return "\n".join(out)
+
+
+def kernels(row):
+    """A row's own shade-module kernels after earlier, for a table cell."""
+    return ", ".join(row.get("own_shade", [])) or "none"
+
+
+def script_steps(ticks, frames):
+    """The Luau games' headless script: TICKS ticks, FRAMES frames drawn, then the frame."""
+    steps = [{"ticks": ticks}] + ([{"bench": frames}] if frames > 0 else []) + [{"capture": "frame.png"}]
+    return {"size": [640, 360], "steps": steps}
 
 
 def ordered_logs(folder):
@@ -322,9 +356,15 @@ def main():
     ap.add_argument("--logs", help="only report on the NAME.jsonl logs in this folder (room.jsonl is the room)")
     ap.add_argument("--games", help="comma-separated Luau (and with --rust, Rust) games; default all")
     ap.add_argument("--ticks", type=int, default=120, help="ticks before the frame is taken")
+    ap.add_argument("--frames", type=int, default=0,
+                    help="frames drawn (a script bench) before the Luau games' frame is taken, so pipelines a renderer "
+                         "makes on a thread after its first frame (the shade without local lights) are in the log; "
+                         "a browser makes those in place (Renderer::warm_later_pipelines)")
     ap.add_argument("--profile", choices=sorted(PROFILES), default="browser",
                     help="browser (default): KERN_WEBGPU_LIMITS=browser and KERN_SPLIT_FULL_SHADE=0, as Chrome "
-                         "makes its renderers once the room's full lighting is in; compact: browser plus "
+                         "makes its renderers once the room's full lighting is in; browser-split: browser with the full "
+                         "shade split (KERN_SPLIT_FULL_SHADE=2, ?split_shade=2 there), feature profiles and KERN_SPLIT_UNLIT=1; "
+                         "compact: browser plus "
                          "KERN_COMPACT_SHADE=1 (Firefox, and the room's first renderer); native: the native defaults; "
                          "forward: the low tier (KERN_FORWARD=1) with the Android host's phone defaults "
                          "(compact and split shade, no RSM, phone GI) for scenes it cannot draw")
@@ -365,7 +405,7 @@ def main():
                out / "room.jsonl", env, ROOT):
             logs[ROOM] = read_log(out / "room.jsonl")
         script = out / "script.json"
-        script.write_text(json.dumps({"size": [640, 360], "steps": [{"ticks": args.ticks}, {"capture": "frame.png"}]}))
+        script.write_text(json.dumps(script_steps(args.ticks, args.frames)))
         for game in LUAU_GAMES:
             if wanted and game not in wanted:
                 continue
