@@ -40,7 +40,13 @@ The camera splat pass holds one compact list of visible tree indices per view.
 Its count bounds all reads each frame. Only the ray marcher reserves tile
 candidate and interval storage. Brick occlusion tests the eight corners of the padded bound
 against the depth pyramid and keeps the brick as soon as a depth sample leaves
-it visible. Camera and sun splats use four-vertex strips.
+it visible. Inside the bricks it keeps, each cell is tested the same way
+(four depth reads at the mip where its disc spans two texels), but only in
+batches where the brick test hid at least one brick; hidden cells are
+skipped, not queued, and the second pass tests the cells of the bricks it
+redraws against this frame's depth. The refiner books splats on stored plus
+skipped cells, so a working cull saves time instead of buying finer levels
+(`KERN_SPLAT_CELL_HZB=0` turns the cell test off). Camera and sun splats use four-vertex strips.
 [Raster and culling measurements](log/2026-11-21-voxel-render-cull.md)
 
 The default forest selector preserves the order of the initial root queue.

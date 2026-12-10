@@ -85,3 +85,48 @@ cell counts as covering. Same view, high profile, 2560x1440 (3.69M pixels):
 Nearly every stored splat is 1 to 2 px wide. 12 to 20 splats are stored per
 voxel pixel. With `KERN_SPLAT_BRICK_HZB=0` the oak forest stores the same
 6.0M splats at level scale 28 instead of 21.
+
+## Where the hidden splats are, and a per-cell cull
+
+The profile now splits splats by distance and by what hides them. Oak forest,
+high: 5.6M of 6.2M stored splats are behind another tree's splats; beyond
+400 m 2.4M are stored for about 6,000 that show. A test per cell against the
+splat-only depth with a 3 px box would cull 84% (oak), 75% (spruce), 65%
+(biome).
+
+The brick test missed them for two reasons: a crown has holes at a brick's
+8 to 16 px box, and its retest queue (an eighth of the records, 1.05M) was
+full: 2.7M bricks asked for a place and the rest were drawn at once.
+
+Tried and rejected:
+
+- A retest queue for hidden cells: with half the records as queue, 5.7M still
+  asked. As many as the splats.
+- Skipping hidden cells with the refiner calibrated on stored splats only: the
+  booking ratio fell, the level scale went from 21 to 8.5 and four times the
+  cells were tested (splat generation 0.5 to 5.5 ms, frame 25.3 ms).
+- Counting skipped cells before the alpha thinning: overcounts, level scale
+  21 to 32, coarser picture.
+- A 5x5 read one mip finer: 6% more culled, 1.3 ms more splat generation in
+  the spruce forest than the raster saved.
+
+Kept (`KERN_SPLAT_CELL_HZB`, on): cells hidden by last frame's pyramid are
+skipped after the alpha test, four reads per cell, only in batches where the
+brick test hid a brick; the refiner books on stored plus skipped; the second
+pass spreads its bricks' cells over 64 lanes and tests them against this
+frame's pyramid.
+
+GPU ms (covered median), same build, cell test off / on:
+
+| forest | high | low, full lighting |
+| --- | --- | --- |
+| oak | 20.5 to 20.7 / 18.8 to 21.2 | 12.60 / 10.86 |
+| birch | 18.62 / 17.11 | 11.87 / 10.65 |
+| spruce | 17.59 / 17.19 | 10.48 / 9.65 |
+| biome | 10.18 / 10.16 | 6.49 / 6.21 |
+
+Stored splats fall to 31% (oak), 47% (birch), 59% (spruce), 86% (biome) at
+about the same level scale. Oak high varied from 18.8 to 28.0 ms over four
+runs of one build while the sum of pass medians stayed 15.3 to 16.8 ms:
+another program shared the GPU. A camera flying at 8 m/s shows no missing
+leaves on the near trees (cell test off and on compared in one frame).

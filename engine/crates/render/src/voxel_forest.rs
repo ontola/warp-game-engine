@@ -251,6 +251,9 @@ pub struct VoxelViewDiagnostics {
     pub interval_stream_records:u32,
     /// Actual indirect splat draw arguments, including rejected/overlapping cells.
     pub raster_splats:u32,
+    /// Brick culling: records queued for the second pass (whole bricks and
+    /// bricks with hidden cells) and the splats the first pass stored.
+    pub cull_queued:u32,pub first_pass_splats:u32,
     pub raster_vertices:u64,
     pub raster_capacity:u64,
 
@@ -508,7 +511,7 @@ fn pass_layouts(gpu: &Gpu, owners: &wgpu::BindGroupLayout, lighting: &wgpu::Bind
 /// passes and the one after (voxel_forest.wgsl VOXEL_BRICK_CULL).
 /// `cull`: brick culling is on, Some(true) for paged assets.
 fn brick_cull_constants(cull: Option<bool>) -> Vec<(&'static str, f64)> {
-    cull.map_or_else(Vec::new, |paged| vec![("VOXEL_BRICK_CULL", 1.0), ("VOXEL_PAGED_BRICKS", f64::from(u8::from(paged)))])
+    cull.map_or_else(Vec::new, |paged| vec![("VOXEL_BRICK_CULL", 1.0), ("VOXEL_CELL_CULL", f64::from(u8::from(!crate::switches::SPLAT_CELL_HZB.off()))), ("VOXEL_PAGED_BRICKS", f64::from(u8::from(paged)))])
 }
 fn splat_selection_pipelines(gpu: &Gpu, layout: &wgpu::PipelineLayout, source: &str, cull: Option<bool>) -> Option<[wgpu::ComputePipeline;3]> {
     cull?;
@@ -1327,7 +1330,8 @@ impl VoxelRenderer {
     /// its splat booking against it (foliage_refine.wgsl fast_adapt).
     pub(crate) fn copy_camera_splat_count(&self, encoder:&mut wgpu::CommandEncoder, index:usize, dst:&wgpu::Buffer, offset:u64) {
         if let Some(Some(target))=self.targets.lock().unwrap().get(index) {
-            if target.splat.is_some() {encoder.copy_buffer_to_buffer(&target.counters,23*4,dst,offset,4);}
+            // With brick culling: stored splats plus the cells the per-cell test skipped.
+            if target.splat.is_some() {encoder.copy_buffer_to_buffer(&target.counters,if self.brick_hzb.is_some() {CULL_OFFSET+36} else {23*4},dst,offset,4);}
         }
     }
     pub(crate) fn splat_depth(&self, index: usize) -> Option<wgpu::TextureView> {
@@ -1630,7 +1634,7 @@ impl VoxelRenderer {
             let first=12+4*self.count as usize;
             // Which splat is nearest on each pixel its disc covers, among the
             // splats alone (triangles and terrain in front are not counted).
-            let (w,h)=(target.size.0 as usize,target.size.1 as usize);let mut nearest=vec![(f32::INFINITY,u32::MAX);w*h];
+            let (w,h)=(target.size.0 as usize,target.size.1 as usize);let mut nearest=vec![(f32::INFINITY,u32::MAX);w*h];let mut splats:Vec<(u32,f32,u32)>=Vec::new();
             for record in &data[first..first+count as usize] {
                 let index=record[0]as usize;if index>=self.count as usize{return Err("splat profile invalid tree index".into());}
                 unique.insert(index);let start=12+index*4;
@@ -1653,6 +1657,7 @@ impl VoxelRenderer {
                         if dx*dx+dy*dy<=r*r+0.5 && c.w<nearest[py*w+px].0 {nearest[py*w+px]=(c.w,id);}
                     }}
                 }
+                splats.push((index as u32,c.w,if c.w>0. && diameter.is_finite() {let (x,y)=(((c.x/c.w*0.5+0.5)*w as f32)as isize,((c.y/c.w*0.5+0.5)*h as f32)as isize);if x>=0 && y>=0 && (x as usize)<w && (y as usize)<h {(y as usize*w+x as usize)as u32}else{u32::MAX}}else{u32::MAX}));
                 unique_splats+=1;
                 // Offline diagnosis only: retain a bounded list, not every cell.
                 // These are submitted quads, not necessarily visible/depth-winning pixels.
@@ -1663,8 +1668,29 @@ impl VoxelRenderer {
                 let kind=usize::from(index>=self.count.saturating_sub(self.proxies)as usize);bins[kind][bin]+=1;
             }
             let covered=nearest.iter().filter(|n|n.1!=u32::MAX).count();
-            let winners=nearest.iter().filter(|n|n.1!=u32::MAX).map(|n|n.1).collect::<std::collections::HashSet<_>>().len();
-            output.push(serde_json::json!({"nearest_on_a_pixel":winners,"pixels_with_a_splat":covered,"viewport":target.size,"requested_splats":d.raster_splats,"stored_splats":count,"capacity":d.raster_capacity,"missing_records":u64::from(d.raster_splats).saturating_sub(count),"unique_stored_volumes":unique.len(),"diameter_bin_upper_px":[0.5,1.,2.,4.,8.,16.,32.,64.,128.,null],"largest_submitted_cells":largest.into_iter().map(|(_,v)|v).collect::<Vec<_>>(),"articulated_group_bins":bins[0],"whole_root_bins":bins[1],"near_plane_crossings":behind,"scope":"stored records only; screen-aligned diameter excludes sub-cell jitter; explicit offline readback"}));
+            let winning=nearest.iter().filter(|n|n.1!=u32::MAX).map(|n|n.1).collect::<std::collections::HashSet<_>>();let winners=winning.len();
+            // Per distance: stored, nearest on a pixel, hidden behind a splat of
+            // the same tree, behind another tree's, centre off screen.
+            let edges=[25.,50.,100.,200.,400.,800.,1600.];let mut by_distance=[[0u64;8];8];
+            for (id,&(tree,distance,pixel)) in splats.iter().enumerate() {
+                let row=&mut by_distance[edges.iter().position(|&e|distance<=e).unwrap_or(7)];row[0]+=1;
+                if winning.contains(&(id as u32)) {row[1]+=1;}
+                else if pixel==u32::MAX {row[4]+=1;}
+                else {let owner=nearest[pixel as usize].1;if owner!=u32::MAX && splats[owner as usize].0==tree {row[2]+=1;}else{row[3]+=1;}}
+                // What a per-cell test could cull: every pixel within 1, 2 and
+                // 3 px of the centre holds a splat at least 2% nearer.
+                if pixel!=u32::MAX {let (x,y)=((pixel as usize%w)as isize,(pixel as usize/w)as isize);
+                    for (k,r) in [1isize,2,3].into_iter().enumerate() {
+                        let mut hidden=true;
+                        'scan:for py in y-r..=y+r {for px in x-r..=x+r {
+                            if px<0 || py<0 || px>=w as isize || py>=h as isize {continue;}
+                            if nearest[py as usize*w+px as usize].0>=distance*0.98 {hidden=false;break 'scan;}
+                        }}
+                        if hidden {row[5+k]+=1;}
+                    }
+                }
+            }
+            output.push(serde_json::json!({"by_distance_upper_m":edges,"by_distance_stored_nearest_behind_own_behind_other_offscreen_box1_box2_box3":by_distance,"nearest_on_a_pixel":winners,"pixels_with_a_splat":covered,"viewport":target.size,"requested_splats":d.raster_splats,"stored_splats":count,"capacity":d.raster_capacity,"missing_records":u64::from(d.raster_splats).saturating_sub(count),"unique_stored_volumes":unique.len(),"diameter_bin_upper_px":[0.5,1.,2.,4.,8.,16.,32.,64.,128.,null],"largest_submitted_cells":largest.into_iter().map(|(_,v)|v).collect::<Vec<_>>(),"articulated_group_bins":bins[0],"whole_root_bins":bins[1],"near_plane_crossings":behind,"scope":"stored records only; screen-aligned diameter excludes sub-cell jitter; explicit offline readback"}));
         }
         Ok(output)
     }
@@ -1747,7 +1773,7 @@ impl VoxelRenderer {
                         aabb_interval_tests: diagnostic_u64(bytes, 20),
                         interval_stream_overflow_rays:value(22),
                         interval_stream_records:value(23),
-                        raster_splats:value((COUNTER_BYTES/4+3)as usize),
+                        raster_splats:value((COUNTER_BYTES/4+3)as usize),cull_queued:value((CULL_OFFSET/4+4)as usize),first_pass_splats:value((CULL_OFFSET/4+5)as usize),
                         raster_vertices:u64::from(value((COUNTER_BYTES/4+2)as usize))*u64::from(value((COUNTER_BYTES/4+3)as usize)),
                         raster_capacity:targets[target_index].splat.as_ref().map_or(0,|s|s.records.size()/16-12-4*u64::from(self.count)),
                     }

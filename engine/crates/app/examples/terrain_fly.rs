@@ -1351,7 +1351,7 @@ fn main() -> Result<(), String> {
         if let Some(path) = arg("--fly-stats") {
             let stats=headless.measure(&mut game)?;
             let renderer=headless.renderer().ok_or("no renderer to measure")?;
-            let voxels=renderer.voxel_diagnostics(&gpu)?.unwrap_or_default().iter().map(|s|serde_json::json!({"splats":s.raster_splats,"vertices":s.raster_vertices,"capacity":s.raster_capacity})).collect::<Vec<_>>();
+            let voxels=renderer.voxel_diagnostics(&gpu)?.unwrap_or_default().iter().map(|s|serde_json::json!({"splats":s.raster_splats,"vertices":s.raster_vertices,"capacity":s.raster_capacity,"cull_queued":s.cull_queued,"first_pass_splats":s.first_pass_splats})).collect::<Vec<_>>();
             let cache=renderer.resource_cache_stats();
             let memory=gpu.device.generate_allocator_report().map(|report| {
                 let mut named=std::collections::BTreeMap::<String,(u64,u32)>::new();
