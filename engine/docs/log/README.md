@@ -21,6 +21,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   in the same commit. The log is not a substitute for that.
 - [Low tier: only the pipelines its frame draws with, 10 December](2026-12-10-low-tier-pipelines.md)
 - [The split shade without local lights: what games share with the room, 10 December](2026-12-10-split-shade-sharing.md)
+- [Shader sharing in the browser: Splitscreen Club in Chromium, every game on the shelf, 10 December](2026-12-10-shader-sharing-in-the-browser.md)
 - [Shade feature profiles and per-entry constants: what games share with the room, 10 December](2026-12-10-shader-feature-profiles.md)
 - [Shader sharing baseline: what each game compiles on top of the room, 9 December](2026-12-09-shader-sharing-baseline.md)
 - [Downhill Rush ported to Luau, 9 December](2026-12-09-downhill-rush-port.md)
