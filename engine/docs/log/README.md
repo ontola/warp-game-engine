@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [The split shade without local lights: what games share with the room, 10 December](2026-12-10-split-shade-sharing.md)
 - [Shade feature profiles and per-entry constants: what games share with the room, 10 December](2026-12-10-shader-feature-profiles.md)
 - [Shader sharing baseline: what each game compiles on top of the room, 9 December](2026-12-09-shader-sharing-baseline.md)
 - [Downhill Rush ported to Luau, 9 December](2026-12-09-downhill-rush-port.md)
