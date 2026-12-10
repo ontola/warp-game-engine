@@ -56,6 +56,10 @@ pub(crate) struct Distant {
 }
 
 impl Distant {
+    /// Metres per walking cycle. Before `attach` (no street silhouettes, as
+    /// in headless runs) the old 1.4 m stride, so a phase never divides by 0.
+    fn cycle(&self) -> f32 { if self.cycle > 0.0 { self.cycle } else { 1.4 } }
+
     pub fn attach(&mut self, scene: &mut Scene, capacity: usize, looks: &[Instance], sizes: Vec<Vec3>, bodies: usize, skin: Option<[f32; 3]>, frames: &[render::humans::StreetPose], cycle: f32) {
         self.capacity = capacity;
         self.cycle = cycle.max(0.1);
@@ -159,9 +163,10 @@ impl Distant {
         self.paths_changed();
         let fraction = self.fraction(1.);
         self.phases.resize_with(residents.len(), Default::default);
+        let cycle = self.cycle();
         for (i, phase) in self.phases.iter_mut().enumerate() {
             if let Some(last) = self.residents.get(i) {
-                *phase = (*phase + last.pos.distance(last.next) * fraction / self.cycle).fract();
+                *phase = (*phase + last.pos.distance(last.next) * fraction / cycle).fract();
             } else {
                 *phase = ((i * 37) % 101) as f32 / 101.;
             }
@@ -176,7 +181,7 @@ impl Distant {
         let i = resident.checked_sub(1)?;
         let sample = self.residents.get(i)?;
         let distance = sample.pos.distance(sample.next);
-        Some(((self.phases[i] + distance * self.fraction(1.) / self.cycle).fract(), distance / self.duration.max(0.001)))
+        Some(((self.phases[i] + distance * self.fraction(1.) / self.cycle()).fract(), distance / self.duration.max(0.001)))
     }
 
     pub fn resume_gait(&mut self, resident: usize, phase: f32) {
@@ -225,7 +230,7 @@ impl Distant {
         // The frames are the fitted people's own walking capture at the same
         // phase, so a resident keeps its step when it changes detail.
         let frames = self.poses.get(s.look).map_or(1, |p| p.len().saturating_sub(1).max(1));
-        let phase = (self.phases[index] + travel * fraction / self.cycle).rem_euclid(1.);
+        let phase = (self.phases[index] + travel * fraction / self.cycle()).rem_euclid(1.);
         let pose = if travel > 0.005 { (phase * frames as f32).round() as usize % frames } else { frames };
         let turn = (s.next_yaw - s.yaw + PI).rem_euclid(TAU) - PI;
         Some((s.pos.lerp(s.next, fraction), s.yaw + turn * fraction, s.look, pose))
