@@ -928,6 +928,11 @@ impl Visuals {
     pub fn light(&self, race: &Race) -> Lighting {
         let mut light = self.lighting.clone();
         light.time = race.tick as f32 / 120.;
+        // Review/tuning: SPACERACER_LIGHT="lod_pixels=0.3,fog_culling=0".
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Ok(list) = std::env::var("SPACERACER_LIGHT") {
+            for kv in list.split(',').filter(|s| !s.is_empty()) { if let Err(e) = light.set(kv) { eprintln!("SPACERACER_LIGHT: {e}"); } }
+        }
         light
     }
 }
