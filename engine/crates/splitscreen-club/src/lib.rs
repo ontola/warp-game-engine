@@ -64,7 +64,7 @@ pub fn exit_with_host() {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Seat {
     pub index: usize,
     pub player_id: String,

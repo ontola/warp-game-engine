@@ -651,6 +651,10 @@ pub mod page {
             h.cloud.free_seat(i);
             if let Some(own) = h.own_looks.get(i) { h.party["players"][i] = own.clone(); }
         } else {
+            // The game in play, or paused behind the room (someone kicked at
+            // the room mid-race), goes on without them: never a reload.
+            if h.on_screen.is_some() { app::web::player_leaves(i); }
+            else if let Some((_, parked)) = &mut h.paused { parked.game.player_leaves(i); }
             h.bound.remove(i);
             h.phone.remove(i);
             h.own_looks.remove(i);

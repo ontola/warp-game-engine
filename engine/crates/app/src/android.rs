@@ -41,6 +41,8 @@ thread_local! {
     static NEXT: RefCell<Option<(Parked, Option<Keep>)>> = const { RefCell::new(None) };
     static EXIT: RefCell<Option<Box<dyn FnMut(Exit) -> bool>>> = const { RefCell::new(None) };
     static JOINS: RefCell<Vec<(String, Option<[f32; 3]>)>> = const { RefCell::new(Vec::new()) };
+    /// Seats (controls order) whose players left since the last tick ([`player_leaves`]).
+    static LEAVES: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
     /// The host's players' names and colours, with a version ([`set_players`]).
     static NAMED: RefCell<(u64, Vec<(String, Option<[f32; 3]>)>)> = const { RefCell::new((0, Vec::new())) };
     static TAKES: Cell<bool> = const { Cell::new(false) };
@@ -597,6 +599,11 @@ pub fn takes_back() -> bool { EXIT.try_with(|e| e.borrow().is_some()).unwrap_or(
 fn exit(why: Exit) -> bool { EXIT.with(|e| match e.borrow_mut().as_mut() { Some(f) => f(why), None => false }) }
 
 pub fn player_joins(name: &str, color: Option<[f32; 3]>) { JOINS.with(|j| j.borrow_mut().push((name.to_string(), color))); }
+
+/// The player in controls order `seat` left the party while the game on
+/// screen runs: it gets [`crate::Game::player_leaves`] before its next tick.
+/// (A game parked behind the room: call it on the [`Parked`] game itself.)
+pub fn player_leaves(seat: usize) { LEAVES.with(|l| l.borrow_mut().push(seat)); }
 
 /// The host's players in controls order, with names and colours: the
 /// running game gets [`crate::Game::players_named`] when they change, and
@@ -1316,6 +1323,10 @@ impl Shell {
             }
             self.game.devices(&devices);
             let page = SEATS.with(|s| s.borrow_mut().as_mut().and_then(|f| f(&devices)));
+            for seat in LEAVES.with(|l| std::mem::take(&mut *l.borrow_mut())) {
+                let gone = self.game.player_leaves(seat);
+                log(&format!("{}: seat {seat} left{}", self.cfg.title, if gone { "; the game goes on without them" } else { "; kept until the next round" }));
+            }
             for (name, color) in JOINS.with(|j| std::mem::take(&mut *j.borrow_mut())) {
                 let now = self.game.player_joins(Some(&name), color);
                 log(&format!("{}: {name} {}", self.cfg.title, if now { "joined the game" } else { "joins from the next game" }));

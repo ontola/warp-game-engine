@@ -241,6 +241,13 @@ pub trait Game {
     /// their look, when the host knows it. False: this game cannot take
     /// players mid-game (the host keeps them for the next one).
     fn player_joins(&mut self, name: Option<&str>, color: Option<[f32; 3]>) -> bool { let _ = (name, color); false }
+    /// The player in controls order `seat` left the party while this game
+    /// runs or waits paused behind the room (kicked at the room, their phone
+    /// gone): take them out of the match without restarting it (the AI takes
+    /// over, or their character goes) and close their view. From the next
+    /// tick on, the players after them come one place earlier in controls
+    /// order. False: this game keeps them in until its next round.
+    fn player_leaves(&mut self, seat: usize) -> bool { let _ = seat; false }
     /// The page host's players, in controls order, with their names and
     /// colours (sRGB): after the game loads or resumes, and whenever a
     /// profile is picked up or changed (players_updated in the protocol).

@@ -62,10 +62,12 @@ pub fn worker_party(message: &str) {
     #[serde(rename_all = "snake_case")]
     enum Change {
         Join(String, Option<[f32; 3]>),
+        Leave(usize),
         Names(Vec<(String, Option<[f32; 3]>)>),
     }
     match serde_json::from_str(message) {
         Ok(Change::Join(name, color)) => app::web::player_joins(&name, color),
+        Ok(Change::Leave(seat)) => app::web::player_leaves(seat),
         Ok(Change::Names(players)) => app::web::set_players(players),
         Err(e) => app::web::log(&format!("worker party: {e}")),
     }
@@ -435,6 +437,11 @@ impl Game for WorkerGame {
     fn player_joins(&mut self, name: Option<&str>, color: Option<[f32; 3]>) -> bool {
         if !self.takes_joins() { return false; }
         game_party(self.id, &json!({"join": [name.unwrap_or_default(), color]}).to_string());
+        true
+    }
+    fn player_leaves(&mut self, seat: usize) -> bool {
+        // The worker's game answers in its own log; a leave never restarts it.
+        game_party(self.id, &json!({"leave": seat}).to_string());
         true
     }
     fn players_named(&mut self, players: &[(String, Option<[f32; 3]>)]) {
