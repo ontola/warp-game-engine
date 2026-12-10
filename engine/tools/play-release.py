@@ -48,9 +48,13 @@ The checks, each in release.json:
 - firefox:<name> (--firefox): the same smoke test in Playwright's Firefox
   with WebGPU on (dom.webgpu.enabled), on Mesa's lavapipe Vulkan: the
   wgpu and naga of Firefox and Zen instead of Chrome's Dawn and Tint.
-- hlsl (--hlsl, needs --browser): every WGSL module the browser compiled
-  goes through naga's HLSL output and DXC (engine/tools/hlsl-check.py, the
-  Firefox-on-Windows path); NAGA and DXC name the tools.
+  Chromium boots every game too (promote-play.py requires both browsers
+  for each game); on SwiftShader Sideways and Space Racer take minutes and
+  only their first frame is checked, not the picture.
+- hlsl (--hlsl, needs --browser): every WGSL module Chromium and Firefox
+  compiled goes through naga's HLSL output and DXC, on every core
+  (engine/tools/hlsl-check.py, the Firefox-on-Windows path); NAGA and DXC
+  name the tools.
 - native:<test> (--native-tests): the Warp Theft Auto crew tests:
   two local pads board one Apache as pilot and gunner, both stations
   fire, and the car-then-helicopter crew handover.
@@ -209,7 +213,7 @@ def check(web, sha=None):
     return results, version
 
 
-def browser_smoke(browser='chromium'):
+def browser_smoke(browser='chromium', skip=()):
     prefix = 'browser' if browser == 'chromium' else browser
     smoke = OUT / ('smoke.json' if browser == 'chromium' else f'smoke-{browser}.json')
     OUT.mkdir(parents=True, exist_ok=True)
@@ -218,7 +222,11 @@ def browser_smoke(browser='chromium'):
     # runner (the match itself builds in 48 s): wait up to 10 minutes a game.
     command = ['node', str(ROOT / 'engine/tools/play-smoke.cjs'), str(WEB), '--browser', browser, '--report', str(smoke),
                '--game-timeout', '600']
-    command += ['--shots', str(OUT / 'shots'), '--shaders', str(OUT / 'wgsl')] if browser == 'chromium' else ['--shots', str(OUT / f'shots-{browser}')]
+    command += ['--shots', str(OUT / 'shots'), '--shaders', str(OUT / 'wgsl')] if browser == 'chromium' else \
+        ['--shots', str(OUT / f'shots-{browser}'), '--shaders', str(OUT / f'wgsl-{browser}')]
+    if skip:
+        library = json.loads((WEB / 'games/library.json').read_text())
+        command += ['--games', ','.join(g['folder'] for g in library if not g.get('web_entry') and g['folder'] not in skip)]
     if not os.environ.get('DISPLAY'):
         command = ['xvfb-run', '-a', '-s', '-screen 0 1280x800x24'] + command
     run = subprocess.run(command, cwd=ROOT)
@@ -248,7 +256,8 @@ def hlsl_check():
         return [{'name': 'hlsl', 'ok': False, 'detail': 'naga + DXC did not reject engine/tools/hlsl-fixtures (the 26 Nov Zen shader):\n'
                  + (known_bad.stdout + known_bad.stderr)[-1500:]}]
     report = OUT / 'hlsl.json'
-    run = subprocess.run([sys.executable, str(ROOT / 'engine/tools/hlsl-check.py'), str(OUT / 'wgsl'), '--report', str(report),
+    dirs = [str(d) for d in (OUT / 'wgsl', OUT / 'wgsl-firefox') if d.is_dir()]
+    run = subprocess.run([sys.executable, str(ROOT / 'engine/tools/hlsl-check.py'), *dirs, '--report', str(report),
                           '--naga', os.environ.get('NAGA', 'naga'), '--dxc', os.environ.get('DXC', 'dxc')], cwd=ROOT, capture_output=True, text=True)
     print(run.stdout + run.stderr, flush=True)
     lines = (run.stdout + run.stderr).strip().splitlines()
@@ -313,17 +322,18 @@ def main():
     results, version = check(WEB, sha)
     if args.native_tests:
         results += native_tests()
-    if args.browser and all(r['ok'] for r in results):
+    browsed = args.browser and all(r['ok'] for r in results)
+    if browsed:
         results += browser_smoke()
         # Sideways' drive check (games/sideways/tools/browser_smoke.cjs) is
         # not a release check: on CI's software GPU the full stage takes
         # minutes a frame and never got past the countdown. Run it by hand on
         # a real GPU (--gpu hardware). Joep, 29 November 2026: CI stays fast.
         results += follow_smoke()
-        if args.hlsl:
-            results += hlsl_check()
     if args.firefox and all(r['ok'] for r in results):
         results += browser_smoke('firefox')
+    if browsed and args.hlsl:
+        results += hlsl_check()
     release = {'repository': 'ontola/warp-game-engine', 'commit': sha, 'version': version,
                'subject': git('log', '-1', '--format=%s', sha),
                'built_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),

@@ -13,9 +13,10 @@ fn game_sprite(s: GameSprite) -> vec4<f32> {
         var axis=vec3<f32>(s.params.xy,1.-abs(s.params.x)-abs(s.params.y));
         if axis.z<0. {axis=vec3<f32>((1.-abs(axis.yx))*select(vec2<f32>(-1.),vec2<f32>(1.),axis.xy>=vec2<f32>(0.)),axis.z);}
         axis=normalize(axis);
-        let full_length=s.params.z;let time=s.params.w;
+        let packed=floor(s.params.z/1000.);let flare=packed/100.;
+        let full_length=s.params.z-packed*1000.;let time=s.params.w;
         let bound=s.size.x*.5/1.12;
-        let radius=sqrt(max(.01,bound*bound-full_length*full_length*.25));
+        let radius=sqrt(max(.01,bound*bound-full_length*full_length*.25))/(1.+.35*flare);
         let root=s.center-axis*full_length*.5;
         // Independent rapid changes, smoothly joined at 42 Hz. The root stays
         // fixed; downstream gas bends and pulses instead of being a rigid cone.
@@ -43,7 +44,7 @@ fn game_sprite(s: GameSprite) -> vec4<f32> {
             if z<0. || z>1. {continue;}
             let bend=(side*(jitter.x+sin(z*17.-time*65.)*.5)+up*(jitter.y+cos(z*13.-time*79.)*.5))*radius*z*(1.-z)*1.2;
             let radial=local-axis*along-bend;
-            let width=radius*(1.-z)*(.88+.12*sin(z*28.-time*90.+jitter.x*3.));
+            let width=radius*(1.-z)*(1.+flare*3.*z)*(.88+.12*sin(z*28.-time*90.+jitter.x*3.));
             let r=length(radial)/max(.01,width);
             let flow=.85+.15*sin(along*8.-time*80.+dot(radial,vec3<f32>(3.,5.,7.)));
             let density=exp(-r*r*2.)*(1.-smoothstep(.65,1.,r))*smoothstep(0.,.035,z)*flow;

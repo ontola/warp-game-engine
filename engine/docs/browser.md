@@ -67,7 +67,7 @@ host serves it.
 ## Luau games: Splitscreen Club in a browser
 
 `build-web.py --warp` builds Splitscreen Club for the browser: the Game
-Room lobby first (`lobbies/game-room/examples/browser/main.rs`), then the Luau
+Room lobby first (`lobbies/game-room/host/src/lib.rs`), then the Luau
 games on its shelf, all on one engine download. Each Luau game is only its
 folder of scripts (Neon Siege 120 KB, Stack Together 46 KB). Build and
 serve it:
@@ -96,7 +96,7 @@ The room's light is baked ahead by `game-room bake-light` into
 `room-light.bin` next to the page (`Options::light_cache`): baked on the
 page's one thread it took 44 s, with the file the room is built in 2 s.
 
-Seats (`examples/browser/main.rs`, `app::web::on_devices`): a seat is free
+Seats (`host/src/lib.rs`, `app::web::on_devices`): a seat is free
 until a device presses a button or moves its stick; then that device
 drives it, in the room and in every game after (the shell routes each
 game's seats through the page unless the game binds its own). A device
@@ -116,14 +116,18 @@ connected pad counts.
 
 In a game: a game's own menu (Start, Esc) offers "Back to lobby" in place
 of Quit when the page hosts it (`app::host_takes_back`, `Game::take_back`);
-the room's menus offer no Quit there. The first game shows a note for 7 s
-that Back or Select (Tab) goes back to the room (`html[data-back-hint]`).
+the room's menus offer no Quit there. The first game, once its first frame
+is on screen (`app::web::on_screen_count`, so not behind its loading card or
+curtain), shows a note for 7 s how to get back to the lobby, with the glyph
+of what the players hold: Back on a controller, Tab on the keyboard (and
+Backspace for the right half of a shared keyboard), both when both are at
+the table (`html[data-back-hint]`, `main.rs` `show_back_hint`).
 A game is not started while nobody is seated: the room shows its notice
 again. The page says what is missing when the browser has no WebGPU (with
 Android's own advice: Chrome, or the Splitscreen Club app) or no adapter for
 the GPU.
 
-The cloud room (`examples/browser/cloud.rs`) does what the native host's
+The cloud room (`host/src/cloud.rs`) does what the native host's
 cloud bridge (gamenight `crates/gamenight-local-web/src/cloud.rs`) does:
 it registers a room with a device id the page keeps in localStorage
 (`/v1/lobbies/register`), then polls every 3 s (`/v1/lobbies/poll`) with
@@ -143,7 +147,7 @@ name it with `?cloud=`; without a cloud the room shows no code and plays on.
 To test locally, run `gamenight-cloud` and serve `build/web` and `/v1` on
 one port.
 
-The page (`examples/browser/index.html`, with the room's fonts and icon) is
+The page (`host/web/index.html`, with the room's fonts and icon) is
 Splitscreen Club's loading screen until the room's first frame; later
 loads (a game) show as a small card at the bottom. `?debug` shows the
 engine log and buttons at the top that switch games directly
@@ -171,8 +175,7 @@ every frame drops contact and reflection occlusion, traced reflections,
 bloom and lens flare. GI stays on: without it a character in a dark corner
 of the room has no light at all and turns black. The page logs "phone preset" when
 it is on. `--bare` builds `examples/warp_web.rs`
-(crate `warp`) instead: the games and those buttons, no room. What is
-left to do is in [browser-handoff.md](browser-handoff.md).
+(crate `warp`) instead: the games and those buttons, no room.
 
 `--games a,b` picks which `games/` folders are served (default: the six
 Luau games); `games/library.json` is the shelf (titles and player counts
@@ -248,24 +251,27 @@ own repository. From the Warp repository run the production profile:
 python3 engine/tools/build-web.py --production-shelf ../ballkickers ../frog-fighter
 ```
 
-The profile stages both exports, their covers and one shared Godot runtime.
-It registers `godot/ballkickers/index.html` and `godot/frog-fighter/index.html`
-on the default six Luau and two built-in Rust games. It also works offline
-with the game exports, engine build dependencies and toolchain installed.
-For a custom selection with already staged HTML files, use
+The profile stages both exports, their covers and one shared Godot runtime
+alongside the default Warp shelf. It also works offline with the game
+exports, engine build dependencies and toolchain installed. For a custom
+selection with already staged HTML files, use
 `--warp --games ... --web-game MANIFEST ENTRY COVER`. A plain `--warp`
-builds the engine's own default shelf. Check `build/web/games/library.json` for all ten
-entries. Publish the complete staging directory together under `/play/` so
-the lobby, game entry points, runtime, covers and story assets keep their
-relative URLs. Each HTML entry is relative to the site's root, for example
-`godot/ballkickers/index.html` opens at `/play/godot/ballkickers/index.html`.
+builds the engine's default shelf. Inspect `build/web/games/library.json`
+for the staged game IDs and the
+[live catalog](https://splitscreen.club/play/games/library.json) for the
+production shelf. Serve the complete staging directory locally to exercise
+relative URLs. Each HTML entry is relative to the build directory, for example
+`godot/ballkickers/index.html`. Follow the [release runbook](play-release.md)
+for previews and production changes.
 
 Production also serves the profile's `godot/` directory persistently under
 `https://splitscreen.club/play/godot/`, outside replaceable lobby releases.
-The standard `--warp` page at that origin merges the two entries from
-`godot/library.json` into its bundled shelf when missing. The external
-covers live at `godot/<id>/cover.png`. Offline hosts, other origins, explicit
-custom shelves and the native Android host use their own catalog. A missing,
+The standard `--warp` page at that origin adds entries from `godot/library.json`
+when their ID and folder are both new to the shelf. Use the same lowercase
+alphanumeric slug with optional hyphens for the ID and folder, with the game
+at `godot/<id>/index.html` and cover at `godot/<id>/cover.png`. Offline hosts,
+other origins, explicit custom shelves and the native Android host use their
+own catalog. A missing,
 invalid or slow production manifest leaves the bundled games available.
 
 The browser host opens each HTML game on demand in a same-origin iframe. The
@@ -324,7 +330,7 @@ each car’s speed and position after sending input through the browser.
 
 ## Error reports (Sentry)
 
-`lobbies/game-room/examples/browser/error-report.js` sends the browser
+`lobbies/game-room/host/web/error-report.js` sends the browser
 host's errors to Sentry, without the Sentry SDK: one envelope POST
 (`text/plain`, no CORS preflight) per error, each message once, at most
 five per page load. Its `DSN` constant is the key of Sentry project
@@ -342,7 +348,7 @@ keep the IP address (`sdk.settings.infer_ip: never`; checked: `user.ip` stays em
 
 ## Freezes: Hang on, Sorry, Report
 
-`lobbies/game-room/examples/browser/freeze-watch.js` makes a freeze
+`lobbies/game-room/host/web/freeze-watch.js` makes a freeze
 visible instead of a page that just hangs (Joep, 30 November 2026):
 
 - **During** a freeze, a "Hang on" card in the top-centre hint zone. The
@@ -439,7 +445,7 @@ counts in override constants: logged per game with `play-smoke.cjs
 --pipelines FILE`), so the room can't compile a game's shaders while it is
 on screen. With no WebGPU frame waiting, Firefox keeps animating the page.
 So there a game started from the room loads behind the page's curtain
-(`app::web::curtain`, index.html `#warp-curtain`: the game's cover, title,
+(`app::web::curtain`, `warpPage.curtain` in index.html: the game's cover, title,
 bar and dots, moved by transform and opacity only): once it has faded in
 (0.3 s) the room is no longer drawn, compiles start only then
 (`behind_curtain`), and a renderer made behind it presents its first frame
@@ -459,14 +465,15 @@ every curtain picture differs from the one before. Not Sideways there: a
 software GPU takes 16 s for each of its frames, and the curtain stood
 still for its first one (a frame the page waits for).
 
-So the first Play needs no curtain there either, the page's first loading
+Off by default since Joep tried it in Zen the same day: the loading screen
+must never wait for a game, it goes to the room ("Getting Dead Miles
+ready"). `?cover=on` turns it on: so the first Play needs no curtain there either, the page's first loading
 screen stays up past the room's first frame (`app::web::hold_first_cover`,
 the room not drawn meanwhile) while the game up next gets ready behind it,
 shaders and renderer included ("Getting Relay Keepers ready"). It goes
 once that game is prepared (worker_game.rs `ready_ahead`; an HTML game:
 once it said ready), with nothing up next, when a game starts, or after
-60 s (game-room main.rs `first_cover_check`). `?cover=off` shows the room
-at once. Playwright Firefox, 3 December 2026: Relay Keepers ready 3.3 s
+60 s (game-room main.rs `first_cover_check`). Playwright Firefox, 3 December 2026: Relay Keepers ready 3.3 s
 after the room, then "ready 63 ms after Play", first frame 956 ms;
 Sideways ready 8.7 s after the room, Play 61 ms. Other games are not: a game may keep its own "scene built" state
 (Spellstorm then had "no renderer"). In Chrome and Edge the browser host builds such a renderer twice
@@ -481,6 +488,25 @@ and "compiled in X ms". `?shader_salt=N` renames every shader entry point
 cold, as on the first visit after a release; a new N gives a new cold run.
 Safari's cache ignores entry-point names (Safari 27.2: still warm with a
 new salt), so there it does not give a cold run.
+
+## The page
+
+The engine (`app::web`) knows one element of the page, the canvas
+`#warp` (without it winit appends its own). Everything else it shows
+goes through hooks the page may define on `window.warpPage`; a page
+without one simply shows nothing of it:
+
+| Hook | Called with | The page shows |
+| --- | --- | --- |
+| `progress(fraction, step)` | 0..1 or `null` (done), a line | its loading box |
+| `log(text)` | the pinned lines and the last ten | its log box |
+| `curtain(title, cover)` | a title and cover URL, or `null` | a curtain over the room while a game loads (Firefox); without this hook nothing hides the room |
+| `curtainProgress(fraction, step)` | 0.02..1, a line | the curtain's bar and line |
+
+`engine/crates/app/web/index.html` (the engine's own page) defines
+`progress` and `log`; the Game Room's page all four. Other page hooks
+(`warpHold`, `warpCrash`, `splitscreenVoice`, ...) are listed where
+they are used.
 
 ## What the browser needs
 

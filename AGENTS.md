@@ -45,10 +45,21 @@ candidate with `promote-play.py` after Joep's yes. Previews go to
 | `engine/tools/` | Python diagnostics: frame budgets, hitches, scenario replay. |
 | `games/sideways/` | The rally game: `sim` (simulation), `app` (renderer integration, the `cli` package builds the `sideways` executable), `determinism` (`gdcompat`: deterministic math/RNG, not Godot), assets, scenarios, tools. |
 | `games/growing-guns/`, `games/spellstorm/` | Rust games with `sim` and `app` crates. Growing Guns is a port of the Godot game (github.com/ontola/growing-guns); its README's status tables say how far the port is: update them in the same commit as any change a player would notice (a test checks modifiers, settings, knobs and the card count). |
-| `games/hello-warp/`, `neon-siege/`, `neon-trails/`, `stack-together/` | Luau games run by `warp run games/NAME` (no Rust). |
+| `games/hello-warp/`, `neon-siege/`, `neon-trails/`, `stack-together/`, `downhill-rush/` | Luau games run by `warp run games/NAME` (no Rust). |
 | `lobbies/game-room/` | Splitscreen Club's lobby game. Its [DESIGN.md](lobbies/game-room/DESIGN.md) is the UI design guide for all club chrome (browser host, lobby HUD, catalog, overlays, engine start menu): read it before drawing any UI. |
 | `website/` | Static site generator for the engine's site. |
 | `build/` | Ignored output: screenshots (`build/screenshots`), captures, caches. |
+
+## Never freeze (hard rule, every game and the engine)
+
+No game may ever freeze the picture, not even for a second. Build the next
+level, race or round in the background (worker thread, prewarmed renderer:
+`Frame::set_renderer` with a renderer built off the frame) as soon as nobody
+is playing anymore, so the input that starts it is instant. Compile pipelines
+and upload assets before they are first needed (`prepare_explosions`,
+warmup). Only where that is truly impossible, show a loading screen with a
+progress bar. Treat any frame over ~100 ms during play or between rounds as a
+bug (Joep, 5 December 2026).
 
 Dependencies point one way: games depend on the engine, never the reverse.
 Keep engine APIs independent of Sideways; a game supplies assets and settings.
@@ -159,7 +170,7 @@ games/sideways/tools/test-play-dev.ps1              # Windows
 games/sideways/tools/play-dev-windows.ps1 -Restart  # Windows
 ```
 
-Before pushing a change to the browser host page (`lobbies/game-room/examples/browser/*.js`
+Before pushing a change to the browser host page (`lobbies/game-room/host/web/*.js`
 or its `index.html`), run its page test: the page scripts in headless Chromium
 without a wasm build, failing on any page, console or worker error (about 10 s):
 

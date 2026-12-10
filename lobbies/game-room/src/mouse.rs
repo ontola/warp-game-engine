@@ -33,6 +33,8 @@ pub struct Mouse {
     pub hover: Option<(Station, Option<String>)>,
     /// Until when a second click on the exit's Quit quits.
     pub quit_until: f32,
+    /// It is over the visit field (visit.rs), which shows it.
+    pub over_visit: bool,
 }
 
 impl Lobby {
@@ -72,6 +74,23 @@ impl Lobby {
 
     /// One tick of free cursor input.
     pub fn mouse_input(&mut self, p: Pointer, size: [u32; 2]) {
+        self.mouse_tick(p, size);
+        self.sync_screen_hover(size);
+    }
+
+    /// The wall screens a click works (the plaque's copy link, the visit
+    /// field) show the mouse over them themselves, lit as the prompts'
+    /// buttons are (paint.rs `hover_pill`): the same on every host.
+    fn sync_screen_hover(&mut self, size: [u32; 2]) {
+        let live = self.time - self.mouse.moved_at <= IDLE && self.accepts_input() && !self.menus.contains_key(MOUSE) && !self.catalog_open();
+        let at = self.mouse.at.filter(|_| live);
+        self.mouse.over_visit = at.is_some_and(|m| self.visit_at(m, size));
+        let plaque = !self.mouse.over_visit && !self.show.room_code.is_empty() && at.is_some_and(|m| self.plaque_at(m, size));
+        if self.show.plaque_hover != plaque { self.show.plaque_hover = plaque; self.screens_dirty = true; }
+        self.sync_visit();
+    }
+
+    fn mouse_tick(&mut self, p: Pointer, size: [u32; 2]) {
         self.mouse.size = size;
         if p.moved { self.mouse.moved_at = self.time; }
         self.mouse.at = p.position;
@@ -91,20 +110,28 @@ impl Lobby {
             return;
         }
         let Some(at) = p.position else { self.mouse.hover = None; return };
-        self.sync_visit();
         // A click on a player opens what the room can do with them.
         if p.pressed {
+            // Hide on the controller card (card.rs).
+            if let Some(card) = self.room_card() && crate::card::layout(&card, size, crate::hud::ui(size[1] as f32)).1.is_some_and(|r| inside(r, at)) { self.hide_card(); return; }
+            // The page's notice: a button goes back to the page; the card eats the click.
+            if let Some(notice) = self.notice.clone() {
+                let scale = crate::hud::ui(size[1] as f32);
+                let r = crate::card::notice_rect(self, &notice, size, scale);
+                if let Some((id, _)) = crate::card::button_rects(&notice, r, scale).into_iter().find(|(_, b)| inside(*b, at)) { self.notice_pressed.push(id); return; }
+                if inside(r, at) { return; }
+            }
             // The visit field over the QR code: a click types into it, a
             // click anywhere else lets it go.
             if self.visit_at(at, size) { if !self.visit_typing() { self.open_visit(None); } return; }
             if self.visit_typing() { self.close_visit(); }
             if let Some(id) = self.player_at(at, size) { self.open_player_menu(&id); return; }
-            // A click on the QR code copies the room's link (a browser host).
-            if self.outbox.is_some() && !self.show.room_code.is_empty() && self.plaque_at(at, size) {
+            // A click on the QR code copies the room's link, on every host.
+            if !self.show.room_code.is_empty() && self.plaque_at(at, size) {
                 let code = self.show.room_code.clone();
                 let url = crate::host::get(&self.host.links["room"], "join_url", "");
                 let url = if url.is_empty() || url == "<null>" { None } else { Some(url) };
-                if let Some(out) = &mut self.outbox { out.push(serde_json::json!({"type": "copy_room_code", "code": code, "url": url})); }
+                app::clipboard::set(url.as_deref().unwrap_or(&code));
                 self.toast(if url.is_some() { "Room link copied".to_string() } else { format!("Room code {code} copied") }, crate::room::GREEN);
                 return;
             }
@@ -131,7 +158,7 @@ impl Lobby {
     /// What the mouse can do with nobody in the room: the browser host
     /// starts no game without a player, so Play does not light up there.
     fn mouse_can(&self, station: &Station, key: Option<&str>) -> bool {
-        if !self.world.players.is_empty() || self.outbox.is_none() { return true; }
+        if !self.world.players.is_empty() || !self.caps().play_needs_player { return true; }
         match station.kind.as_str() {
             "tv" | "queue" => key == Some("X") && station.kind == "queue",
             "shelf" => key != Some("Y"),
@@ -285,7 +312,7 @@ impl Lobby {
         if t <= 0.0 { return None; }
         let hit = near + dir * t;
         if !(-0.2..=6.4).contains(&hit.y) { return None; }
-        self.host.station_at(hit.x as f64, None).or_else(|| (self.outbox.is_none() && (hit.x as f64 - l::EXIT_DOOR).abs() <= 0.6).then(exit_station)).map(|s| (s, None))
+        self.host.station_at(hit.x as f64, None).or_else(|| (!self.caps().no_quit && (hit.x as f64 - l::EXIT_DOOR).abs() <= 0.6).then(exit_station)).map(|s| (s, None))
     }
 
     fn mouse_station_named(&self, name: &str) -> Option<Station> {
@@ -294,7 +321,7 @@ impl Lobby {
             "shelf" => (l::GAME_SHELF.0 + l::GAME_SHELF.1) / 2.0,
             "queue" => (l::UP_NEXT.0 + l::UP_NEXT.1) / 2.0,
             // A browser tab has nothing to quit.
-            "exit" => return self.outbox.is_none().then(exit_station),
+            "exit" => return (!self.caps().no_quit).then(exit_station),
             "privacy" => l::SWITCH,
             _ => l::JUKEBOX,
         };

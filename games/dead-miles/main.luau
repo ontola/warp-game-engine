@@ -258,8 +258,9 @@ local function collide(p, r)
 		for _, cand in { idx, idx + 1 } do
 			local sx0 = (cand - 1) * land.CHUNK
 			local l2, h2 = land.zrange(s.zcs, sx0 + 0.5)
+			if s.zcs[cand] == s.zcs[cand - 1] then l2, h2 = lo, hi end
 			if z >= l2 - 1 and z <= h2 + 1 then
-				x = math.clamp(x, sx0 + 0.01, sx0 + land.TURN + 0.95)
+				x = math.clamp(x, sx0 - land.TURN_PAD + 0.01, sx0 + land.TURN + land.TURN_PAD - 0.01)
 				lo, hi = l2, h2
 				break
 			end
@@ -1283,9 +1284,20 @@ local function drop_chunk(c)
 	end)
 end
 
+-- How far west anyone can walk: to where the land still lies (the chunks
+-- behind are dropped), never against nothing. At the start: the barricade.
+local function west_edge()
+	local c = s.chunks[1]
+	if not c then return s.min_x end
+	if c.index == 1 then return -0.9 end
+	return c.x0 + 0.4
+end
+
 local function stream_land()
 	while (s.next_chunk - 1) * CHUNK < s.front + 60 do add_chunk() end
-	while #s.chunks > 0 and s.chunks[1].x1 < s.min_x - 18 do
+	-- The land behind goes once everyone is well past it (and stays while
+	-- somebody walks back into it).
+	while #s.chunks > 0 and s.chunks[1].x1 < math.min(s.min_x, s.rear or s.min_x) - 18 do
 		drop_chunk(s.chunks[1])
 		table.remove(s.chunks, 1)
 	end
@@ -2471,7 +2483,7 @@ local function act(u, it, dt)
 		u.cd_moan = math.max(0, (u.cd_moan or 0) - dt)
 		u.pos = u.pos + v(it.mx, 0, it.mz) * 5 * dt
 		local lo, hi = land.zrange(s.zcs, u.pos.x)
-		u.pos = v(math.max(u.pos.x, s.min_x), 0, math.clamp(u.pos.z, lo, hi))
+		u.pos = v(math.max(u.pos.x, west_edge()), 0, math.clamp(u.pos.z, lo, hi))
 		world.place(u.ghost_ent, v(u.pos.x, 1.4 + math.sin(game.time() * 3) * 0.15, u.pos.z))
 		if it.use_pressed and u.cd_moan <= 0 then
 			u.cd_moan = 3
@@ -2491,7 +2503,7 @@ local function act(u, it, dt)
 	if u.state == "down" then
 		u.t -= dt
 		u.pos = collide(u.pos + mv * 0.6 * dt, RADIUS)
-		u.pos = v(math.max(u.pos.x, s.min_x), 0, u.pos.z)
+		u.pos = v(math.max(u.pos.x, west_edge()), 0, u.pos.z)
 		body.place(u.fig, u.pos, u.yaw)
 		body.fall(u.fig, dt)
 		if u.t <= 0 then die(u) end
@@ -2747,8 +2759,8 @@ local function act(u, it, dt)
 			np = anchor + away / d * math.max(LEASH, dist(u.pos, anchor))
 		end
 	end
-	-- No way back west: the land behind is gone.
-	np = v(math.max(np.x, s.min_x), 0, np.z)
+	-- West only as far as the land still lies.
+	np = v(math.max(np.x, west_edge()), 0, np.z)
 	local before = u.pos
 	u.pos = collide(np, RADIUS)
 	if u.bot and m > 0.5 and dist(before, u.pos) < speed * dt * 0.2 then
@@ -3435,6 +3447,7 @@ local function camera_step(dt)
 	end
 	s.route = math.max(s.route, r)
 	s.min_x = math.max(s.min_x, west - BEHIND)
+	s.rear = west - BEHIND
 	-- One camera per part of the screen; a new part starts where the
 	-- shared camera was, so it slides over to its people.
 	s.cams = s.cams or {}
@@ -4436,8 +4449,9 @@ local function tick(dt, input)
 		if here and (all or s.camp_wait > 15) then make_camp() end
 	end
 
-	local alone = #s.survivors == 1 and s.survivors[1].lives > 0
-	if standing_count() == 0 and #s.survivors > 0 and not alone then
+	-- The people who joined you are your lives: with nobody left standing
+	-- (no one to take over), the walk is over, alone or not.
+	if standing_count() == 0 and #s.survivors > 0 then
 		s.phase = "over"
 		s.over_t = 0
 		s.walked = math.floor(s.route)
@@ -4456,29 +4470,35 @@ local function icon(x, y, k, kind, n)
 	hud.text(tostring(n), x + 22 * k, y, { size = 22 * k, color = if n == 0 then "#ff6a4a" else "#f4efe6" })
 end
 
--- Gamepad buttons as plain, high-contrast chips: { { "A", "search" }, ... }
--- centred on x.
-local BUTTON_COLORS = { A = "#3fae4a", B = "#d8433a", X = "#3a7bd8", Y = "#e0b330" }
-local function button_row(cx, y, row, k, alpha)
+-- Buttons as the engine draws them everywhere (start menu too): round
+-- A B X Y discs, pills for the rest, key caps on a keyboard.
+-- { { "A", "search" }, ... } centred on x, for player `pid` (nil: the first).
+-- How wide hud.button draws `b` for player pid at this height.
+function tell.button_width(pid, b, size)
+	local key = hud.key(pid, b)
+	if not key and string.match(b, "^[ABXY]$") then return size end
+	local label = key or (if b == "move" then "Stick" else b)
+	local fs = size * (if #label > 2 then 0.42 else 0.56)
+	return math.max(size, hud.measure(label, fs) + size * 0.6)
+end
+local function button_row(cx, y, row, k, alpha, pid)
 	alpha = alpha or 1
 	local size = 18 * k
+	local glyph = 26 * k
 	local widths, total = {}, 0
 	for i, e in row do
-		local chip = if e[1] ~= "" then (if #e[1] == 1 then 24 elseif #e[1] == 2 then 34 else 12 + 11 * #e[1]) * k else 0
-		local w = chip + (if chip > 0 then 6 * k else 0) + #e[2] * size * 0.52
+		local chip = if e[1] ~= "" then tell.button_width(pid, e[1], glyph) else 0
+		local w = chip + (if chip > 0 then 7 * k else 0) + hud.measure(e[2], size)
 		widths[i] = { chip, w }
-		total += w + (if i > 1 then 16 * k else 0)
+		total += w + (if i > 1 then 18 * k else 0)
 	end
 	local x = cx - total / 2
-	hud.box(x - 8 * k, y - 5 * k, total + 16 * k, 34 * k, { 0, 0, 0, 0.62 * alpha })
+	hud.box(x - 9 * k, y - 6 * k, total + 18 * k, 38 * k, { 0, 0, 0, 0.62 * alpha }, 19 * k)
 	for i, e in row do
 		local chip, w = widths[i][1], widths[i][2]
-		if chip > 0 then
-			hud.box(x, y, chip, 24 * k, BUTTON_COLORS[e[1]] or "#e8e0d0")
-			hud.text(e[1], x, y + 1 * k, { size = 17 * k, width = chip, align = "center", color = if BUTTON_COLORS[e[1]] then "#ffffff" else "#111111" })
-		end
-		hud.text(e[2], x + chip + (if chip > 0 then 6 * k else 0), y + 1 * k, { size = size, width = w + 20 * k, color = { 1, 1, 1, alpha } })
-		x += w + 16 * k
+		if chip > 0 then hud.button(pid, e[1], x, y, glyph, alpha) end
+		hud.text(e[2], x + chip + (if chip > 0 then 7 * k else 0), y + 3 * k, { size = size, width = w + 20 * k, color = { 1, 1, 1, alpha } })
+		x += w + 18 * k
 	end
 end
 
@@ -4667,7 +4687,7 @@ end
 -- The start menu shows each player's controls on their own buttons (a
 -- disc on a controller, the key on a keyboard or keyboard half).
 local MENU_CONTROLS = { { "move", "Move" }, { "X", "Attack" }, { "A", "Search, pick up, revive (hold)" }, { "Y", "First aid kit" }, { "LB", "Torch on or off" } }
-local function menu_controls(top)
+local function menu_controls(top, rx, rw)
 	local w, h = hud.size()
 	local k = hud.unit()
 	-- One column per layout in use: players on the same kind of controller
@@ -4685,18 +4705,20 @@ local function menu_controls(top)
 		end
 	end
 	if #groups == 0 then return end
-	local y0 = top + 30 * k
-	hud.text("CONTROLS", 0, y0, { size = 16 * k, align = "center", width = w, color = { 0.85, 0.3, 0.25, 1 } })
-	local colw = 320 * k
-	local left = w / 2 - colw * #groups / 2
+	-- Beside the menu (rx, rw: a side of a wide screen), centred up and down.
+	rx, rw = rx or 0, rw or w
 	local head = if #groups > 1 then 30 * k else 0
+	if rx > 0 then top = math.max(top, (h - (64 * k + head + 40 * k * #MENU_CONTROLS)) / 2 - 30 * k) end
+	local y0 = top + 30 * k
+	hud.text("CONTROLS", rx, y0, { size = 16 * k, align = "center", width = rw, color = { 0.85, 0.3, 0.25, 1 } })
+	local colw = math.min(320 * k, rw / #groups)
+	local left = rx + rw / 2 - colw * #groups / 2
 	local step = math.clamp((h - 12 * k - (y0 + 34 * k + head)) / #MENU_CONTROLS, 22 * k, 40 * k)
 	for n, g in groups do
 		-- The column centred in its share of the width.
 		local size, bmax, tmax = step * 0.75, 0, 0
 		for _, row in MENU_CONTROLS do
-			local key = hud.key(g.first.id, row[1])
-			bmax = math.max(bmax, if key then math.max(size, hud.measure(key, size * 0.56) + size * 0.6) else size)
+			bmax = math.max(bmax, tell.button_width(g.first.id, row[1], size))
 			tmax = math.max(tmax, hud.measure(row[2], step * 0.47))
 		end
 		local cw = bmax + 12 * k + tmax
@@ -4709,8 +4731,7 @@ local function menu_controls(top)
 		end
 		for _, row in MENU_CONTROLS do
 			-- Buttons centred on one line, the labels lined up after them.
-			local bw = hud.measure(hud.key(g.first.id, row[1]) or "", size * 0.56)
-			bw = if hud.key(g.first.id, row[1]) then math.max(size, bw + size * 0.6) else size
+			local bw = tell.button_width(g.first.id, row[1], size)
 			hud.button(g.first.id, row[1], x + (bmax - bw) / 2, y, size)
 			hud.text(row[2], x + bmax + 12 * k, y + step * 0.1, { size = step * 0.47, width = colw - bmax - 50 * k, color = { 0.88, 0.85, 0.8, 1 } })
 			y += step
@@ -4718,7 +4739,9 @@ local function menu_controls(top)
 	end
 end
 
-local function menu(top)
+-- On a wide screen the engine centres the menu and passes its column
+-- (left, right): the cards go left of it, the controls right.
+local function menu(top, left, right)
 	s = state.s
 	if not s then return end
 	local W, H = hud.size()
@@ -4726,6 +4749,30 @@ local function menu(top)
 	local list = {}
 	for _, u in s.survivors do
 		if not u.recruit and (u.person or u.state == "ghost") then table.insert(list, u) end
+	end
+	if left and right then
+		local side = 24 * k
+		if #list > 0 then
+			-- One column of cards, smaller when there are many.
+			local room = left - 2 * side
+			local kk = math.min(k, room / CARD_W, (H - 2 * side + 14 * k) / (#list * (CARD_H + 14)))
+			local cw, ch, gap = CARD_W * kk, CARD_H * kk, 14 * kk
+			local cy = (H - (#list * ch + (#list - 1) * gap)) / 2
+			for _, u in list do
+				local cx = side + (room - cw) / 2
+				if u.person and u.state ~= "ghost" then
+					profile_card(u, cx, cy, 1, kk)
+				else
+					hud.box(cx, cy, cw, ch, { 0.05, 0.05, 0.06, 0.6 })
+					hud.box(cx, cy, 4 * kk, ch, { u.color.x, u.color.y, u.color.z, 0.5 })
+					hud.text(u.name, cx + 16 * kk, cy + 8 * kk, { size = 22 * kk, width = cw - 24 * kk, color = { 0.7, 0.68, 0.64, 1 } })
+					hud.text("waiting for someone to join", cx + 16 * kk, cy + 40 * kk, { size = 14 * kk, width = cw - 28 * kk, color = { 0.55, 0.53, 0.5, 1 } })
+				end
+				cy += ch + gap
+			end
+		end
+		menu_controls(side, right + side, W - right - 2 * side)
+		return
 	end
 	if #list == 0 then menu_controls(top) return end
 	local cw, ch, gap = CARD_W * k, CARD_H * k, 14 * k
@@ -4768,7 +4815,7 @@ local function draw_over(W, H, k)
 		end
 		local c = ramp(OVER.prompt - 1, OVER.prompt) * (0.65 + 0.35 * math.cos((t - OVER.prompt) * 2.6))
 		if c > 0 then
-			hud.text("Press A to retry", 0, y + 240 * k, { size = 26 * k, align = "center", width = W, color = { 0.95, 0.9, 0.69, c } })
+			button_row(W / 2, y + 240 * k, { { "A", "retry" } }, k, c)
 		end
 	end
 end
@@ -4872,6 +4919,26 @@ local function draw()
 	local W, H = hud.size()
 	local k = hud.unit()
 	torches()
+	-- debug.walls(): where you cannot walk, over the picture: red inside a
+	-- solid thing, yellow where only the edge of the walkable land stops you.
+	if state.walls and s.center then
+		local c = s.center
+		local step = state.walls
+		for x = c.x - 40, c.x + 40, step do
+			for z = c.z - 26, c.z + 26, step do
+				local p = v(x, 0, z)
+				local q = collide(p, 0.01)
+				if (q.x - p.x) ^ 2 + (q.z - p.z) ^ 2 > 0.0025 then
+					local inside = false
+					for _, r in s.rects do
+						if x >= r.x0 and x <= r.x1 and z >= r.z0 and z <= r.z1 then inside = true break end
+					end
+					local sx, sy = hud.project(v(x, 0.1, z))
+					if sx then hud.box(sx - 2, sy - 2, 4, 4, if inside then { 1, 0.1, 0.1, 0.8 } else { 1, 0.9, 0, 0.9 }) end
+				end
+			end
+		end
+	end
 	if state.no_hud then return end
 	-- Overrun: only the end of the story, nothing else over it.
 	if s.phase == "over" then
@@ -5000,7 +5067,7 @@ local function draw()
 				end
 				if not u.bot and u.state == "ok" and not u.talk then
 					if u.tip then
-						button_row(px, free_y(px, py - 112 * k), u.tip.row, k, math.min(1, u.tip.t * 2))
+						button_row(px, free_y(px, py - 112 * k), u.tip.row, k, math.min(1, u.tip.t * 2), u.id)
 					else
 						local row, at = prompt_of(u)
 						if row then
@@ -5009,7 +5076,7 @@ local function draw()
 								local ax, ay = proj(v(at.x, 1.6, at.z), u)
 								if ax then qx, qy = ax, ay - 30 * k end
 							end
-							button_row(qx, free_y(qx, qy), row, k)
+							button_row(qx, free_y(qx, qy), row, k, 1, u.id)
 						end
 					end
 				end
@@ -5232,6 +5299,17 @@ local debug = {
 		return "apart"
 	end,
 	-- debug.hud(false): no HUD, for store art and clean shots.
+	-- debug.walls(1): mark where nobody can walk every 1 m (nil: off).
+	-- Show a hint row over every person (to look at the button glyphs).
+	tip = function()
+		for _, u in state.s.survivors do
+			if not u.bot then u.tip = { row = { { "A", "pick it up" }, { "RT", "fire" }, { "LB", "torch" }, { "DOWN", "new battery" } }, t = 30 } end
+		end
+	end,
+	walls = function(step)
+		state.walls = step
+		return if step then "walls every " .. step .. " m" else "walls off"
+	end,
 	hud = function(on)
 		state.no_hud = on == false
 		return if state.no_hud then "hud off" else "hud on"
@@ -5316,4 +5394,4 @@ local debug = {
 	end,
 }
 
-return { init = init, tick = tick, draw = draw, menu = menu, reload = reload, debug = debug, player_joined = player_joined, player_left = player_left, players_changed = players_changed }
+return { init = init, tick = tick, draw = draw, menu = menu, menu_beside = 1.5, reload = reload, debug = debug, player_joined = player_joined, player_left = player_left, players_changed = players_changed }

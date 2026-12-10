@@ -15,6 +15,11 @@ static MAX_STORAGE_BUFFERS: std::sync::atomic::AtomicU32 = std::sync::atomic::At
 /// so the browser host asks WebKit for 10, as Chrome on a Mac gives.
 pub fn cap_storage_buffers(n: u32) { MAX_STORAGE_BUFFERS.store(n, std::sync::atomic::Ordering::Relaxed); }
 
+/// Keep GPU timestamps in a browser build (off by default: Chrome on Apple
+/// lost the device with them). The browser shell sets it from `?gputime=on`.
+static WEB_TIMESTAMPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn set_web_timestamps(on: bool) { WEB_TIMESTAMPS.store(on, std::sync::atomic::Ordering::Relaxed); }
+
 #[derive(Clone)]
 pub struct Gpu {
     pub device: wgpu::Device,
@@ -117,6 +122,7 @@ impl Gpu {
     }
 
     async fn request_async(instance: &wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Result<(Gpu, wgpu::Adapter), String> {
+        crate::pipeline_log::install_from_env();
         let wanted = crate::switches::ADAPTER.get();
         let adapter = (async {
             if let Some(w) = wanted.as_deref().filter(|w| *w != "software") {
@@ -154,8 +160,10 @@ impl Gpu {
         // with "Metal command buffer failed: Insufficient Memory" on the first
         // frame when passes carry timestamp writes (the bloom passes'); without
         // them it renders. A browser build has no GPU pass times.
+        // `?gputime=on` (set_web_timestamps) keeps them, to see where a
+        // browser frame goes (Firefox on a Mac).
         #[cfg(target_arch = "wasm32")]
-        let features = features - wgpu::Features::TIMESTAMP_QUERY - wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+        let features = if WEB_TIMESTAMPS.load(std::sync::atomic::Ordering::Relaxed) { features } else { features - wgpu::Features::TIMESTAMP_QUERY - wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS };
         let mut limits = wgpu::Limits::default().using_resolution(adapter.limits());
         let al = adapter.limits();
         limits.max_storage_buffer_binding_size = al.max_storage_buffer_binding_size;

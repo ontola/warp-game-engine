@@ -62,7 +62,21 @@ mod android {
     use super::*;
     static TEXT: Mutex<String> = Mutex::new(String::new());
     pub fn memory_only() {}
-    pub fn set(text: &str) -> bool { *TEXT.lock().unwrap() = text.into(); false }
+    /// The page's clipboard (a browser) or Android's: true once it is
+    /// asked to (both answer later).
+    pub fn set(text: &str) -> bool {
+        *TEXT.lock().unwrap() = text.into();
+        system_set(text)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn system_set(text: &str) -> bool {
+        // A user's click allows it (the lobby copies on a click).
+        web_sys::window().map(|w| { let _ = w.navigator().clipboard().write_text(text); }).is_some()
+    }
+
+    #[cfg(target_os = "android")]
+    fn system_set(text: &str) -> bool { crate::android::copy_text(text) }
     pub fn get() -> String { TEXT.lock().unwrap().clone() }
     pub fn set_image(_: u32, _: u32, _: &[u8]) -> bool { false }
 }

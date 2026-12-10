@@ -4,6 +4,7 @@
 //! fixed ticks, keyboard, mouse and gamepads (Gamepad API), the game's
 //! frame and HUD. No debug menu, screenshots, HDR or adaptive quality yet.
 
+use crate::room_lighting::RoomLighting;
 use crate::{Draw, Frame, Game, Output, Screen, input::Devices};
 use render::{Gpu, Renderer};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
@@ -23,6 +24,8 @@ thread_local! {
     static EXIT: RefCell<Option<Box<dyn FnMut(Exit) -> bool>>> = const { RefCell::new(None) };
     /// Players who joined since the last tick ([`player_joins`]).
     static JOINS: RefCell<Vec<(String, Option<[f32; 3]>)>> = const { RefCell::new(Vec::new()) };
+    /// Seats (controls order) whose players left since the last tick ([`player_leaves`]).
+    static LEAVES: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
     /// The host's players' names and colours, with a version ([`set_players`]).
     static NAMED: RefCell<(u64, Vec<(String, Option<[f32; 3]>)>)> = const { RefCell::new((0, Vec::new())) };
     /// The running game's [`crate::Game::takes_joins`], each frame.
@@ -66,10 +69,16 @@ fn probe_refresh() {
         if t.len() > 120 {
             let mut gaps: Vec<f64> = t.windows(2).map(|w| w[1] - w[0]).filter(|g| *g > 1.0).collect();
             gaps.sort_by(f64::total_cmp);
-            if let Some(&gap) = gaps.get(gaps.len() / 4) {
-                let hz = (1000.0 / gap) as f32;
-                REFRESH.with(|r| r.set((Some(hz), false)));
-                log(&format!("screen refresh about {hz:.0} Hz"));
+            // The fastest tenth, snapped to a screen's rate: frames never
+            // come faster than the refresh, but a page busy loading makes
+            // most of them slower (a 120 Hz XDR read as 60 and 99 Hz,
+            // 8 December). A later probe only ever raises it.
+            if let Some(&gap) = gaps.get(gaps.len() / 10) {
+                let hz = snap_refresh((1000.0 / gap) as f32);
+                if REFRESH.with(|r| r.get().0.is_none_or(|old| hz > old + 1.0)) {
+                    REFRESH.with(|r| r.set((Some(hz), false)));
+                    log(&format!("screen refresh about {hz:.0} Hz"));
+                }
             }
             again.borrow_mut().take();
             return;
@@ -77,6 +86,13 @@ fn probe_refresh() {
         if let (Some(w), Some(f)) = (web_sys::window(), again.borrow().as_ref()) { let _ = w.request_animation_frame(f.as_ref().unchecked_ref()); }
     }));
     if let (Some(w), Some(f)) = (web_sys::window(), tick.borrow().as_ref()) { let _ = w.request_animation_frame(f.as_ref().unchecked_ref()); }
+}
+
+/// The common screen rate nearest `hz` (within 8 %), else `hz`.
+fn snap_refresh(hz: f32) -> f32 {
+    [50.0, 60.0, 75.0, 90.0, 100.0, 120.0, 144.0, 165.0, 240.0].into_iter()
+        .min_by(|a: &f32, b: &f32| (a - hz).abs().total_cmp(&(b - hz).abs()))
+        .filter(|r| (r - hz).abs() <= r * 0.08).unwrap_or(hz)
 }
 
 /// The frame rate adaptive quality chases for a game: its own target, but
@@ -135,25 +151,38 @@ pub fn log_pinned(line: &str) {
 }
 
 fn show_log() {
-    let Some(el) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id("warp-log")) else { return };
     let mut text = PINNED.with(|p| p.borrow().join("\n"));
     TAIL.with(|t| for line in t.borrow().iter() { text.push('\n'); text.push_str(line); });
-    el.set_text_content(Some(&(text.trim_start().to_string() + "\n")));
+    page("log", &[(text.trim_start().to_string() + "\n").into()]);
 }
 
-/// Show loading progress in the page's `#warp-progress` box (a bar
-/// `#warp-bar` and a line `#warp-step`), when it has one: `fraction` 0..1,
-/// `None` hides the box. Also logged to the console.
+/// Call the page's `window.warpPage[name](...args)`, when it has one: how
+/// the engine tells the page what it shows (its loading box, the log, the
+/// curtain), without knowing the page's elements. engine/docs/browser.md
+/// "The page" lists the hooks; a page without them shows nothing of these.
+fn page(name: &str, args: &[wasm_bindgen::JsValue]) {
+    let Some(w) = web_sys::window() else { return };
+    let Some(hooks) = js_sys::Reflect::get(&w, &"warpPage".into()).ok().filter(|v| v.is_object()) else { return };
+    let Some(f) = js_sys::Reflect::get(&hooks, &name.into()).ok().and_then(|f| f.dyn_into::<js_sys::Function>().ok()) else { return };
+    let list = js_sys::Array::new();
+    for a in args { list.push(a); }
+    if let Err(e) = f.apply(&hooks, &list) { web_sys::console::error_2(&format!("warpPage.{name}").into(), &e); }
+}
+
 /// Whether the page asks to hold blocking work (`window.warpHold`), as
 /// while it goes fullscreen.
 fn page_holds() -> bool {
     web_sys::window().and_then(|w| js_sys::Reflect::get(&w, &"warpHold".into()).ok()).is_some_and(|v| v.is_truthy())
 }
 
+/// Loading progress for the page's loading box (`warpPage.progress`):
+/// `fraction` 0..1, `None` hides the box. Also logged to the console.
 pub fn progress(fraction: Option<f32>, step: &str) {
     web_sys::console::log_1(&format!("loading: {step}").into());
     // Work the player didn't ask for (a game prepared ahead): logged only.
     if MUTED.with(|m| m.get()) > 0 { return; }
+    // Measured once this device has loaded the game (load_report.rs).
+    let fraction = crate::load_report::shown(fraction, step);
     LAST_PROGRESS.with(|l| *l.borrow_mut() = (fraction, step.to_string()));
     match fraction { Some(f) => curtain_progress(f, step), None => curtain(None) }
     if fraction.is_some() && QUIET.with(|q| q.get().1) { return; }
@@ -163,6 +192,7 @@ pub fn progress(fraction: Option<f32>, step: &str) {
 /// [`progress`] without the console line, for counters updated often.
 fn update_progress(fraction: Option<f32>, step: &str) {
     if MUTED.with(|m| m.get()) > 0 { return; }
+    let fraction = crate::load_report::shown(fraction, step);
     LAST_PROGRESS.with(|l| *l.borrow_mut() = (fraction, step.to_string()));
     if let Some(f) = fraction { curtain_progress(f, step); }
     if fraction.is_some() && QUIET.with(|q| q.get().1) { return; }
@@ -264,38 +294,35 @@ pub fn curtain_wanted() -> bool {
 /// compiled meanwhile stops a picture on screen. It goes when the game's
 /// first frame is on screen ([`on_screen`]), or the load stops.
 pub fn curtain(game: Option<(&str, Option<&str>)>) {
-    let Some(document) = web_sys::window().and_then(|w| w.document()) else { return };
-    let Some(el) = document.get_element_by_id("warp-curtain") else { return };
     match game {
         Some((title, cover)) => {
-            if let Some(t) = document.get_element_by_id("warp-curtain-title") { t.set_text_content(Some(title)); }
-            if let Some(img) = document.get_element_by_id("warp-curtain-cover") {
-                let _ = match cover { Some(url) => img.set_attribute("src", url), None => img.remove_attribute("src") };
-            }
-            if let Some(step) = document.get_element_by_id("warp-curtain-step") { step.set_text_content(Some("Loading")); }
-            if let Some(bar) = document.get_element_by_id("warp-curtain-bar") { let _ = bar.set_attribute("style", "transform: scaleX(0.02)"); }
-            let _ = el.remove_attribute("hidden");
+            // Only a page that has a curtain (warpPage.curtain) hides the room behind it.
+            if !page_has("curtain") { return; }
+            page("curtain", &[title.into(), cover.map_or(wasm_bindgen::JsValue::NULL, |c| c.into())]);
             CURTAIN.set(Some((PRESENTATION.with(|p| p.get()), Instant::now())));
             log(&format!("{title}: loading behind the curtain, the room not drawn meanwhile"));
         }
         None => {
-            if CURTAIN.take().is_some() || !el.has_attribute("hidden") { let _ = el.set_attribute("hidden", ""); }
+            CURTAIN.take();
+            page("curtain", &[wasm_bindgen::JsValue::NULL]);
         }
     }
+}
+
+/// Whether the page has hook `name` ([`page`]).
+fn page_has(name: &str) -> bool {
+    web_sys::window().and_then(|w| js_sys::Reflect::get(&w, &"warpPage".into()).ok()).filter(|v| v.is_object())
+        .and_then(|h| js_sys::Reflect::get(&h, &name.into()).ok()).is_some_and(|f| f.is_function())
 }
 
 /// The curtain's bar and line, while it is up.
 fn curtain_progress(fraction: f32, step: &str) {
     if CURTAIN.get().is_none() { return; }
-    let Some(document) = web_sys::window().and_then(|w| w.document()) else { return };
-    if let Some(bar) = document.get_element_by_id("warp-curtain-bar") {
-        let _ = bar.set_attribute("style", &format!("transform: scaleX({:.3})", fraction.clamp(0.02, 1.0)));
-    }
     // "Splitscreen Club: preparing the graphics": the step, not the name again.
     let step = step.rsplit_once(": ").map_or(step, |(_, s)| s);
     let mut chars = step.chars();
     let step = chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default();
-    if let Some(el) = document.get_element_by_id("warp-curtain-step") { el.set_text_content(Some(&step)); }
+    page("curtainProgress", &[fraction.clamp(0.02, 1.0).into(), step.into()]);
 }
 
 /// Whether the curtain covers what is on screen now (the room it rose
@@ -388,6 +415,9 @@ fn set_audio_aside() {
 /// The game switched to is on screen: the loading card goes, and the sound
 /// held for it plays.
 fn on_screen() {
+    ON_SCREEN.with(|n| n.set(n.get() + 1));
+    // A timed load (load_report::begin) ends here: learned and reported.
+    crate::load_report::finish();
     // The first loading screen stays while the game up next gets ready
     // behind it ([`hold_first_cover`]).
     if first_cover() { update_progress(Some(0.97), "Getting the first game ready") } else { progress(None, "Ready") }
@@ -429,17 +459,14 @@ thread_local! {
 
 /// The last [`progress`] reported (also after the first frame, when the
 /// page may show it its own way, as the Game Room's loading card).
-pub fn loading() -> (Option<f32>, String) { LAST_PROGRESS.with(|l| l.borrow().clone()) }
+pub fn loading() -> (Option<f32>, String) {
+    let (f, step) = LAST_PROGRESS.with(|l| l.borrow().clone());
+    // Between calls, the measured bar moves on through a long step.
+    match f.and_then(|_| crate::load_report::live(&step)) { Some((m, words)) => (Some(m.max(f.unwrap_or(0.0))), words), None => (f, step) }
+}
 
 fn show_progress(fraction: Option<f32>, step: &str) {
-    let Some(document) = web_sys::window().and_then(|w| w.document()) else { return };
-    if let Some(el) = document.get_element_by_id("warp-progress") {
-        let _ = if fraction.is_some() { el.remove_attribute("hidden") } else { el.set_attribute("hidden", "") };
-    }
-    if let (Some(f), Some(bar)) = (fraction, document.get_element_by_id("warp-bar")) {
-        let _ = bar.set_attribute("style", &format!("width: {:.1}%", f.clamp(0.0, 1.0) * 100.0));
-    }
-    if let Some(el) = document.get_element_by_id("warp-step") { el.set_text_content(Some(step)); }
+    page("progress", &[fraction.map_or(wasm_bindgen::JsValue::NULL, |f| f.clamp(0.0, 1.0).into()), step.into()]);
 }
 
 /// Let the browser draw (the progress bar) before a long blocking step.
@@ -670,9 +697,17 @@ struct Shell {
     /// Per frame: time since the last frame, ticks, the game's draw, and the
     /// engine's encode and submit, in ms ([`Shell::stats`]).
     times: Vec<[f32; 4]>,
+    profiling: bool,
+    gpu_passes: Vec<(&'static str, f64)>,
+    gpu_total: f64,
     /// `?render=H`: draw the 3D view at most H pixels high (to tell GPU-bound
     /// from CPU-bound), whatever the game asks.
     render_height: Option<u32>,
+    /// A game asking for native resolution (`max_render_height: Some(0)`,
+    /// the lobby) on a screen too big for the GPU: the height it starts
+    /// from now, lowered while even the lowest rung misses (a Retina
+    /// MacBook in Firefox, Joep 2026-12-07).
+    native_cap: Option<u32>,
     /// `bench=1`: fixed heights and one `BENCH {json}` line per game ([`crate::bench`]).
     bench: Option<crate::bench::Bench>,
     /// Lowers the 3D view's resolution while frames miss the game's target
@@ -735,8 +770,10 @@ pub fn device_level() -> crate::graphics::Level {
         let name = g.info.name.to_ascii_lowercase();
         ["nvidia", "amd", "radeon", "geforce"].iter().any(|v| name.contains(v))
     });
-    // Firefox names no GPU at all: the room keeping up is the evidence then.
-    if (discrete || room_headroom() == Some(true)) && !mobile() { crate::graphics::Level::High } else { crate::graphics::Level::Medium }
+    // Firefox names no GPU at all: the room keeping up is the evidence then,
+    // on the full tier only (on the forward one an M1 Pro kept up, then drew
+    // Spellstorm's full scene every 47 ms in Zen, 8 December 2026).
+    if (discrete || (room_headroom() == Some(true) && !ROOM_WAS_FORWARD.get())) && !mobile() { crate::graphics::Level::High } else { crate::graphics::Level::Medium }
 }
 
 thread_local! {
@@ -756,6 +793,17 @@ thread_local! {
 
 /// The page's first frame (the room's) reached the screen.
 pub fn room_shown() -> bool { SHOWN.with(std::cell::Cell::get) }
+
+thread_local! {
+    /// How many presentations (the room, each game switched to) have put
+    /// their first frame on screen.
+    static ON_SCREEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts each first frame on screen: the room's, and every game's once it
+/// is past its loading card or curtain. A page waits for it to show
+/// something over the game itself (the Back hint), not over its loading.
+pub fn on_screen_count() -> u64 { ON_SCREEN.with(std::cell::Cell::get) }
 
 /// A room frame slower than this is a hitch for [`room_steady`].
 const CALM_FRAME_MS: f64 = 50.0;
@@ -798,7 +846,14 @@ const HEADROOM_FRAMES: usize = 90;
 pub fn room_headroom() -> Option<bool> { HEADROOM.with(std::cell::Cell::get) }
 
 /// One frame of the room: `level` is its adaptive rung (0 the top).
+thread_local! {
+    /// The room drew on the forward (low) tier, so its headroom says
+    /// nothing about the full renderer ([`device_level`]).
+    static ROOM_WAS_FORWARD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn room_frame(dt_ms: f64, level: usize) {
+    if room_forward() { ROOM_WAS_FORWARD.set(true); }
     let Some(hz) = REFRESH.with(|r| r.get().0) else { return };
     // A game loading beside the room slows it for another reason; and once
     // it kept up, this GPU can (a later slow spell is a load, not the GPU).
@@ -967,7 +1022,7 @@ fn room_compact() -> bool {
     match query_param("shade").as_deref() {
         Some("full") => false,
         _ if firefox() => true,
-        _ => !IN_GAME.with(std::cell::Cell::get) && ROOM_SHADE.get() != 2,
+        _ => !IN_GAME.with(std::cell::Cell::get) && ROOM_LIGHTING.get() != RoomLighting::FullActive,
     }
 }
 
@@ -979,6 +1034,41 @@ fn room_compact() -> bool {
 pub fn game_compact() -> bool {
     match query_param("shade").as_deref() {
         Some("full") => false,
+        _ => firefox(),
+    }
+}
+
+/// The room on the low tier (graphics-tiers.md: the forward renderer, as the
+/// phone hosts draw it): everywhere but a GPU the browser names as NVIDIA or
+/// AMD. It keeps the room smooth at full resolution on Apple and integrated
+/// GPUs and in Firefox, which names none (Joep, 7 December 2026: "smooth on
+/// all hardware, not too low res"; an M1 in Zen drew ~3200 lines). Games
+/// keep their own tier. `?graphics=high` (or `?tier=full`) the full one.
+fn room_forward() -> bool {
+    if IN_GAME.with(std::cell::Cell::get) { return false; }
+    match query_param("tier").as_deref() {
+        Some("full") => return false,
+        Some("low") => return true,
+        _ => {}
+    }
+    if crate::graphics::chosen() == Some(crate::graphics::Level::High) { return false; }
+    !gpu().is_some_and(|g| {
+        let name = g.info.name.to_ascii_lowercase();
+        ["nvidia", "amd", "radeon", "geforce"].iter().any(|v| name.contains(v))
+    })
+}
+
+/// The room in Firefox (and Zen) makes its pipelines only when it first
+/// draws with them (wgpu::webgpu::set_lazy): it compiles one at a time on
+/// the thread that paints, and the room's light tier uses a handful of the
+/// ~50 a renderer can draw with (Joep's M1 in Zen: 56 s of 67 compiling,
+/// every visit, 8 December 2026). A pipeline first used later (an item's
+/// effect) compiles then, once. `?lazy=off|on`.
+fn room_lazy() -> bool {
+    if IN_GAME.with(std::cell::Cell::get) { return false; }
+    match query_param("lazy").as_deref() {
+        Some("off") => false,
+        Some("on") => true,
         _ => firefox(),
     }
 }
@@ -1160,9 +1250,7 @@ pub enum Exit {
 /// a quit game keeps running.
 thread_local! {
     static IN_GAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// The room's lighting: 0 compact (its first frames), 1 the full one
-    /// compiling in the background, 3 compiled, 2 full ([`room_shade_later`]).
-    static ROOM_SHADE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    static ROOM_LIGHTING: std::cell::Cell<RoomLighting> = const { std::cell::Cell::new(RoomLighting::Compact) };
     /// F4 went down: a game leaves to report a bug on its next tick, the room reads it with [`take_report_key`].
     static REPORT_KEY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -1175,6 +1263,29 @@ thread_local! {
     static WANTS_STATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static LAST_STATE: RefCell<Option<String>> = const { RefCell::new(None) };
 }
+
+/// The pipeline log (render::pipeline_log, KERN_PIPELINE_LOG natively):
+/// `window.warp.pipeline_log(true)` before the room or a game makes its
+/// renderer records one JSON line per shader module and pipeline made on this
+/// module (page or game worker); `pipeline_log_take()` returns them, one per
+/// line, and empties the list; `pipeline_log_mark("game")` separates phases.
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn pipeline_log(on: bool) { render::pipeline_log::collect(on); }
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn pipeline_log_take() -> String { render::pipeline_log::take().join("\n") }
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn pipeline_log_mark(name: &str) { render::pipeline_log::mark(name); }
+
+/// The quality slider (app::quality::Slider) from the page, for testing
+/// and a settings screen: `window.warp.set_quality_slider("auto:85")`,
+/// `"70"` (pinned) or `"auto"`. Returns false for text it does not read.
+/// Like the pipeline log it is per module: call it on the one that renders.
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn set_quality_slider(value: &str) -> bool {
+    crate::quality::Slider::parse(value).map(crate::quality::set_slider).is_some()
+}
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn quality_slider() -> String { crate::quality::slider().to_string() }
 
 /// Ask the running game for its next Game::state snapshot and take the previous
 /// reply, if any. Poll the module which owns the canvas (page or game worker).
@@ -1193,13 +1304,17 @@ pub(crate) fn sample_game_state(game: &dyn Game) {
 /// The host tells the shell whether a game (not its room) has the screen:
 /// only then is Back the host's, read on release with its RB/LB chords
 /// ([`crate::back_chord`]). In the room Back stays the room's.
+/// A screen tap in the room (app::android::take_tap): a page has a mouse
+/// and touches as pointers, so never.
+pub fn take_tap() -> bool { false }
+
 pub fn set_in_game(on: bool) { IN_GAME.with(|g| g.set(on)); }
 /// Whether a game (not the room) is on screen ([`set_in_game`]).
 pub fn in_game() -> bool { IN_GAME.with(std::cell::Cell::get) }
 /// The room's renderer is made for good: its full lighting is in (or it
 /// keeps the compact one). Until then a renderer made for another game
 /// could set the global render hooks the room's next renderer reads.
-pub fn room_lighting_settled() -> bool { ROOM_SHADE.get() == 2 || !room_shade_later() }
+pub fn room_lighting_settled() -> bool { ROOM_LIGHTING.get() == RoomLighting::FullActive || !room_shade_later() }
 
 pub fn on_exit(f: impl FnMut(Exit) -> bool + 'static) { EXIT.with(|e| *e.borrow_mut() = Some(Box::new(f))); }
 
@@ -1220,6 +1335,11 @@ fn exit(why: Exit) -> bool {
 /// must then drive the game's next player in controls order.
 pub fn player_joins(name: &str, color: Option<[f32; 3]>) { JOINS.with(|j| j.borrow_mut().push((name.to_string(), color))); }
 
+/// The player in controls order `seat` left the party while the game on
+/// screen runs: it gets [`crate::Game::player_leaves`] before its next tick.
+/// (A game parked behind the room: call it on the [`Parked`] game itself.)
+pub fn player_leaves(seat: usize) { LEAVES.with(|l| l.borrow_mut().push(seat)); }
+
 /// The host's players in controls order, with names and colours: the
 /// running game gets [`crate::Game::players_named`] when they change, and
 /// a game that comes on (loaded or resumed) gets them before its first tick.
@@ -1232,6 +1352,10 @@ pub fn set_players(players: Vec<(String, Option<[f32; 3]>)>) {
 
 /// Apply queued joins and profile changes before routing the next tick's input.
 pub(crate) fn sync_party(game: &mut dyn Game, named: &mut u64, title: &str) {
+    for seat in LEAVES.with(|l| std::mem::take(&mut *l.borrow_mut())) {
+        let gone = game.player_leaves(seat);
+        log(&format!("{title}: seat {seat} left{}", if gone { "; the game goes on without them" } else { "; kept until the next round" }));
+    }
     for (name, color) in JOINS.with(|j| std::mem::take(&mut *j.borrow_mut())) {
         let joined = game.player_joins(Some(&name), color);
         log(&format!("{title}: {name} {}", if joined { "joined the game" } else { "joins from the next game" }));
@@ -1258,6 +1382,13 @@ pub fn on_devices(f: impl FnMut(&[(crate::Device, crate::Controls)]) -> Option<V
 pub fn run(cfg: crate::Config, game: Box<dyn Game>) {
     install_panic_hook();
     probe_refresh();
+    // Again once the page has settled (the first probe ran beside the
+    // room's loading): it can only raise the rate.
+    {
+        use wasm_bindgen::closure::Closure;
+        let again = Closure::once_into_js(probe_refresh);
+        if let Some(w) = web_sys::window() { let _ = w.set_timeout_with_callback_and_timeout_and_arguments_0(again.unchecked_ref(), 12_000); }
+    }
     // `?split_shade=0|1|2`: the full shade pass as one kernel or split
     // (render's KERN_SPLIT_FULL_SHADE), to measure the cold compile.
     if let Some(mode) = query_param("split_shade").and_then(|m| m.parse::<u32>().ok()).filter(|m| *m <= 2) {
@@ -1266,8 +1397,8 @@ pub fn run(cfg: crate::Config, game: Box<dyn Game>) {
     }
     let mut devices = Devices::new(cfg.keyboard);
     devices.pointer_enabled = cfg.pointer;
-    let shell = Shell { cfg, game, devices, window: None, live: Rc::new(RefCell::new(None)), acc: 0.0, last: Instant::now(), frames: 0, started: Instant::now(), failed: false, announced: false, hidden_editor:None, switched: Some((next_presentation(), Instant::now())), exited: false, back: Default::default(), named: 0, times: Vec::new(),
-        render_height: query_param("render").and_then(|h| h.parse().ok()), quality: None, mobile: mobile(), lock_seen: false, lock_asked: None, game_released: false, gesture: None,
+    let shell = Shell { cfg, game, devices, window: None, live: Rc::new(RefCell::new(None)), acc: 0.0, last: Instant::now(), frames: 0, started: Instant::now(), failed: false, announced: false, hidden_editor:None, switched: Some((next_presentation(), Instant::now())), exited: false, back: Default::default(), named: 0, times: Vec::new(), profiling: false, gpu_passes: Vec::new(), gpu_total: 0.0,
+        render_height: query_param("render").and_then(|h| h.parse().ok()), native_cap: None, quality: None, mobile: mobile(), lock_seen: false, lock_asked: None, game_released: false, gesture: None,
         bench: crate::bench::Bench::from_query(query_param("bench").as_deref()) };
     if shell.mobile { log("phone preset: lower resolution, no bloom or contact occlusion (?quality=full turns it off)"); }
     // Safari (and every iOS browser: WebKit) cannot compile the trees'
@@ -1363,6 +1494,7 @@ impl Shell {
             self.devices.keyboard_enabled = self.cfg.keyboard;
             self.devices.pointer_enabled = self.cfg.pointer;
             self.exited = false;
+            self.profiling = false;
             self.back = Default::default();
             self.named = 0;
             self.acc = 0.0;
@@ -1376,7 +1508,7 @@ impl Shell {
                 // The next game (or the room) starts with a free, visible
                 // mouse: a pointer the old game locked stays hidden otherwise.
                 let _ = w.set_cursor_grab(CursorGrabMode::None);
-                w.set_cursor_visible(true);
+                show_cursor(w, true);
             }
             self.devices.mouse_captured = false;
             self.devices.reset_mouse();
@@ -1386,9 +1518,9 @@ impl Shell {
         // after the device is made: follow it every frame.
         if let Some(w) = &self.window {
             let s = w.inner_size();
-            if s.width > 0 && s.height > 0 && [s.width, s.height] != [live.config.width, live.config.height] {
-                live.config.width = s.width;
-                live.config.height = s.height;
+            let b = backing([s.width, s.height]);
+            if s.width > 0 && s.height > 0 && b != [live.config.width, live.config.height] {
+                [live.config.width, live.config.height] = b;
                 live.surface.configure(&live.gpu.device, &live.config);
                 log(&format!("canvas {}x{}", s.width, s.height));
             }
@@ -1400,7 +1532,7 @@ impl Shell {
         // (The lock arrives a little after the request: only once seen.)
         let locked = self.devices.mouse_captured && web_sys::window().and_then(|w| w.document()).is_some_and(|d| d.pointer_lock_element().is_some());
         if self.devices.mouse_captured && self.lock_seen && !locked {
-            if let Some(w) = &self.window { let _ = w.set_cursor_grab(CursorGrabMode::None); w.set_cursor_visible(true); }
+            if let Some(w) = &self.window { let _ = w.set_cursor_grab(CursorGrabMode::None); show_cursor(w, true); }
             self.devices.mouse_captured = false;
             self.devices.reset_mouse();
         }
@@ -1408,15 +1540,22 @@ impl Shell {
         // Asked for and never granted (refused, or the click was not the
         // canvas's): not captured, so the next click asks again.
         if self.devices.mouse_captured && !locked && self.lock_asked.is_some_and(|t| t.elapsed().as_secs_f32() > 1.0) {
-            if let Some(w) = &self.window { w.set_cursor_visible(true); }
+            if let Some(w) = &self.window { show_cursor(w, true); }
             self.devices.mouse_captured = false;
             self.devices.reset_mouse();
             self.lock_asked = None;
         }
         self.lock_seen = locked;
+        // A crosshair for a game that aims with the mouse (Game::crosshair):
+        // the browser draws it, never behind a slow frame.
+        if let Some(w) = &self.window && !self.devices.mouse_captured {
+            thread_local! { static CROSS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+            let on = self.game.crosshair();
+            if CROSS.with(|h| h.replace(on)) != on { canvas_cursor(w, if on { "crosshair" } else { "" }); }
+        }
         // The game wants the cursor (a menu, a card pick): let go of the lock.
         if self.devices.mouse_captured && self.game.mouse_capture() == Some(false) {
-            if let Some(w) = &self.window { let _ = w.set_cursor_grab(CursorGrabMode::None); w.set_cursor_visible(true); }
+            if let Some(w) = &self.window { let _ = w.set_cursor_grab(CursorGrabMode::None); show_cursor(w, true); }
             self.devices.mouse_captured = false;
             self.devices.reset_mouse();
             self.game_released = true;
@@ -1431,7 +1570,7 @@ impl Shell {
                 log("pointer lock requested (the game wants the mouse back)");
                 self.devices.reset_mouse();
                 let ok = w.set_cursor_grab(CursorGrabMode::Locked).is_ok();
-                w.set_cursor_visible(!ok);
+                show_cursor(w, !ok);
                 self.devices.mouse_captured = ok;
                 self.lock_asked = Some(Instant::now());
             }
@@ -1442,6 +1581,7 @@ impl Shell {
             self.acc -= step;
             steps += 1;
             self.game.pointer(self.devices.pointer(), size);
+            self.devices.layout = self.game.key_layout();
             let mut devices = self.devices.device_controls(step);
             // Back is the host's: the game never sees it, nor RB/LB under it.
             // The room comes on Back's release, so Back + RB/LB go straight
@@ -1499,10 +1639,14 @@ impl Shell {
                 let t = Instant::now();
                 wgpu::webgpu::set_prewarm(true); render::frame::set_pipelines_only(true);
                 render::frame::set_force_compact_shade(room_compact());
+                render::frame::set_force_forward(room_forward());
+        wgpu::webgpu::set_lazy(room_lazy());
                 let scope = live.gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
                 let mut stand_in = None;
                 let mut frame = Frame { gpu: &live.gpu, size, dt, alpha, split, scene_fps: 0.0, scene_worst_ms: 0.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut stand_in };
                 let built = self.game.draw(&mut frame).map(|_| ());
+                // Lazy only for the room's own renderer, made in that draw.
+                wgpu::webgpu::set_lazy(false);
                 // And what its renderer otherwise makes in a later frame
                 // (shade without local lights, glass with motion): Sideways
                 // from a link compiled shade, shade terrain and transparent
@@ -1545,8 +1689,11 @@ impl Shell {
         }
         // The room is up with the compact lighting: compile the full one in
         // the background (a stand-in scene, as above), then swap renderers.
-        if !IN_GAME.with(std::cell::Cell::get) && live.renderer.is_some() && ROOM_SHADE.get() == 0 && room_shade_later() && prewarm() && room_steady() {
-            ROOM_SHADE.set(1);
+        let lobby_has_renderer = !IN_GAME.get() && live.renderer.is_some();
+        if lobby_has_renderer && ROOM_LIGHTING.get() == RoomLighting::Compact
+            && room_shade_later() && !room_forward() && prewarm() && room_steady()
+        {
+            ROOM_LIGHTING.set(RoomLighting::CompilingFull);
             let t = Instant::now();
             wgpu::webgpu::set_prewarm(true); render::frame::set_pipelines_only(true);
             render::frame::set_force_compact_shade(false);
@@ -1566,17 +1713,19 @@ impl Shell {
                 let _kept = wasm_bindgen_futures::JsFuture::from(all).await;
                 log(&format!("{title}: full lighting compiled in {:.0} ms", t.elapsed().as_secs_f32() * 1000.0));
                 log_slowest_pipelines(&title, start);
-                if ROOM_SHADE.get() == 1 { ROOM_SHADE.set(3); }
+                ROOM_LIGHTING.set(ROOM_LIGHTING.get().compile_finished());
             });
         }
         // Compiled: the room makes its renderer again with it (the pipelines
         // come from wgpu's memo, no compile).
-        if !IN_GAME.with(std::cell::Cell::get) && live.renderer.is_some() && ROOM_SHADE.get() == 3 {
-            ROOM_SHADE.set(2);
+        if ROOM_LIGHTING.get().can_activate(lobby_has_renderer) {
+            ROOM_LIGHTING.set(RoomLighting::FullActive);
             live.renderer = None;
             log(&format!("{}: full lighting", self.cfg.title));
         }
         render::frame::set_force_compact_shade(room_compact());
+        render::frame::set_force_forward(room_forward());
+        wgpu::webgpu::set_lazy(room_lazy());
         let fresh = live.renderer.is_none();
         let made = wgpu::webgpu::created();
         let memo_at = wgpu::webgpu::memo_hits();
@@ -1587,6 +1736,8 @@ impl Shell {
         let t_draw = Instant::now();
         let mut frame = Frame { gpu: &live.gpu, size, dt, alpha, split, scene_fps: if dt > 0.0 { 1.0 / dt } else { 0.0 }, scene_worst_ms: dt * 1000.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut live.renderer };
         let drawn = self.game.draw(&mut frame);
+        // Lazy only for the room's own renderer, made in that draw.
+        wgpu::webgpu::set_lazy(false);
         // Only the room's own renderer: a game's made ahead between frames
         // (warp::web::load_graphics) gets the full shade.
         render::frame::set_force_compact_shade(false);
@@ -1647,6 +1798,7 @@ impl Shell {
         let wait_ms = ms(t_out);
         let view = texture.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(live.config.format.add_srgb_suffix()), ..Default::default() });
         let quality = self.quality.get_or_insert_with(|| crate::quality::AdaptiveQuality::new(chase(self.game.target_fps()), screen_hz(self.mobile), Instant::now()).unwrap_or_else(|| unreachable!()));
+        if quality.set_slider(crate::quality::slider()) { log(&format!("{}: quality slider moved, {}", self.cfg.title, quality.label())); }
         // The refresh rate just became known: chase what the screen can show.
         if REFRESH.with(|r| { let (hz, used) = r.get(); r.set((hz, true)); hz.is_some() && !used }) { quality.set_target_fps(chase(self.game.target_fps()), screen_hz(self.mobile)); }
         // As natively: a large canvas starts from 1440 lines, 0 is native,
@@ -1654,7 +1806,9 @@ impl Shell {
         // A phone starts lower (`?render=H` is its start, not a fixed cap).
         let base = |game: Option<u32>| match (self.mobile, game) {
             (true, _) => self.render_height.unwrap_or(MOBILE_BASE_HEIGHT).min(game.filter(|h| *h > 0).unwrap_or(u32::MAX)).min(size[1]),
-            (false, Some(0)) => size[1],
+            // Native, up to 4K's lines: a Retina canvas (an M1's 3212 lines)
+            // costs twice 4K and shows no more on a laptop screen.
+            (false, Some(0)) => size[1].min(NATIVE_MAX).min(self.native_cap.unwrap_or(u32::MAX)),
             (false, Some(h)) => h,
             (false, None) => size[1].min(ADAPTIVE_BASE_HEIGHT),
         };
@@ -1677,6 +1831,9 @@ impl Shell {
             let labels = wgpu::webgpu::made_labels();
             if !labels.is_empty() && labels.len() <= 12 { log(&format!("{}: made in its first frame: {}", self.cfg.title, labels.join(", "))); }
             if let Some(p) = live.renderer.as_ref().and_then(|r| r.startup_profile()) { log(&format!("{}: renderer {}", self.cfg.title, p.slowest(8))); }
+            // render's own line is an eprintln!, which a page never shows.
+            let tier = render::graphics_tier();
+            if !tier.is_empty() { log(&format!("{}: graphics tier {tier}", self.cfg.title)); }
         }
         if fresh { render::startup_profile::force(false); }
         // The real pipelines are made: the compiled ones can go.
@@ -1685,7 +1842,17 @@ impl Shell {
         if self.switched.is_none() && benching.is_none() && (self.render_height.is_none() || self.mobile) {
             quality.resolution_only = self.game.adaptive_resolution_only();
             if !IN_GAME.with(std::cell::Cell::get) && !fresh { room_frame(f64::from(dt) * 1000.0, quality.level()); }
-            if quality.frame(f64::from(dt) * 1000.0, Instant::now()) {
+            // The room kept the refresh at full resolution (room_headroom):
+            // a later slow spell there is the browser (a vsync missed, a tab,
+            // a load), not the GPU, and a smaller picture would not help. On
+            // an M1 Pro in Zen it drew every 8 ms with 3 ms of CPU, yet fell
+            // from 1432 to 1054 lines chasing 120 Hz (8 December).
+            // Until it has answered (its first seconds), the room also stays
+            // on top: its first frames make pipelines and settle, and it
+            // dipped to 1206 lines before climbing back.
+            let measuring = room_headroom().is_none() && !self.mobile && self.started.elapsed().as_secs_f32() < 8.0;
+            let hold = !IN_GAME.with(std::cell::Cell::get) && (room_headroom() == Some(true) || measuring) && quality.level() == 0;
+            if !hold && quality.frame(f64::from(dt) * 1000.0, Instant::now()) {
                 let next = quality.render_height(base(self.cfg.max_render_height));
                 log(&format!("{}: 3D view now {} lines high (chasing {:.0} fps)", self.cfg.title, next.min(size[1]), quality.target_fps()));
             }
@@ -1693,7 +1860,17 @@ impl Shell {
             // so the game cuts content (Growing Guns: a cheaper profile next round).
             if quality.content_too_heavy(Instant::now()) {
                 log(&format!("{}: content too heavy at {}", self.cfg.title, quality.label()));
-                self.game.content_too_heavy();
+                // Native resolution was asked for, and it doesn't fit: start
+                // a quarter lower, down to 720 lines, before cutting content.
+                let native = self.cfg.max_render_height == Some(0) && !self.mobile;
+                let from = self.native_cap.unwrap_or(size[1]).min(size[1]);
+                if native && from > NATIVE_FLOOR {
+                    let cap = ((from as f32 * 0.75) as u32 & !1).max(NATIVE_FLOOR);
+                    self.native_cap = Some(cap);
+                    log(&format!("{}: native {} lines too heavy here; starting from {} now", self.cfg.title, from, cap));
+                } else {
+                    self.game.content_too_heavy();
+                }
             }
         }
         if self.switched.is_none() && let Some(b) = &mut self.bench {
@@ -1702,7 +1879,17 @@ impl Shell {
             let about = crate::bench::About { game: self.cfg.title.clone(), gpu: live.gpu.info.name.clone(), platform: "browser", tier: query_param("tier").unwrap_or_else(|| if self.mobile { "medium" } else { "high" }.into()), players: self.game.local_players(), memory_mb: memory_mb() };
             if let Some(line) = b.frame(sample, size, &about) { log(&line); }
         }
-        if self.switched.is_none() { stats(&mut self.times, &self.cfg.title, [dt * 1000.0, tick_ms, draw_ms, ms(t_out)]); }
+        // `?gputime=on`: GPU pass times (where the browser gives timestamps).
+        if live.gpu.features.contains(wgpu::Features::TIMESTAMP_QUERY) && let Some(renderer) = live.renderer.as_ref() {
+            if !self.profiling { self.profiling = renderer.set_async_gpu_profiling(&live.gpu, true).is_ok(); }
+            if let Some(sample) = renderer.drain_gpu_profiles(&live.gpu).samples.pop() { self.gpu_passes = sample.gpu_ms; self.gpu_total = sample.covered_union_ms; }
+        }
+        if self.switched.is_none() && stats(&mut self.times, &self.cfg.title, [dt * 1000.0, tick_ms, draw_ms, ms(t_out)]) && self.profiling {
+            let mut passes = self.gpu_passes.clone();
+            passes.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let top: Vec<String> = passes.iter().take(10).map(|(n, ms)| format!("{n} {ms:.1}")).collect();
+            log(&format!("{}: GPU {:.1} ms at {}x{} out, 3D {} lines [tier {}]: {}", self.cfg.title, self.gpu_total, size[0], size[1], height.unwrap_or(size[1]), render::graphics_tier(), top.join(", ")));
+        }
         // A 1x1 canvas can precede the first layout. Ready means the actual
         // scene reached the GPU, including cold driver compilation and the
         // final color submission. Later frames never wait for this callback.
@@ -1744,6 +1931,17 @@ impl Shell {
         Ok(())
     }
 
+    /// A pointer position in the window's device pixels, in the canvas's
+    /// backing pixels (smaller when [`backing`] capped it).
+    fn to_backing(&self, p: [f32; 2]) -> [f32; 2] {
+        let Some(w) = &self.window else { return p };
+        let s = w.inner_size();
+        let Some(l) = self.live.try_borrow().ok() else { return p };
+        let Some(l) = l.as_ref() else { return p };
+        if s.width == 0 || s.height == 0 { return p; }
+        [p[0] * l.config.width as f32 / s.width as f32, p[1] * l.config.height as f32 / s.height as f32]
+    }
+
     fn capture_mouse(&mut self, on: bool) {
         let Some(w) = &self.window else { return };
         self.devices.reset_mouse();
@@ -1753,12 +1951,12 @@ impl Shell {
             // lock never arrives and the frame loop counts it as not captured.
             log("pointer lock requested");
             let ok = w.set_cursor_grab(CursorGrabMode::Locked).is_ok();
-            w.set_cursor_visible(!ok);
+            show_cursor(w, !ok);
             self.devices.mouse_captured = ok;
             self.lock_asked = Some(Instant::now());
         } else {
             let _ = w.set_cursor_grab(CursorGrabMode::None);
-            w.set_cursor_visible(true);
+            show_cursor(w, true);
             self.devices.mouse_captured = false;
         }
     }
@@ -1768,9 +1966,9 @@ impl Shell {
 /// (what players see), and the page thread's ticks, the game's draw and
 /// the engine's encode and submit. An interval well above their sum is
 /// the GPU (or vsync); `?render=720` shows which.
-fn stats(times: &mut Vec<[f32; 4]>, title: &str, sample: [f32; 4]) {
+fn stats(times: &mut Vec<[f32; 4]>, title: &str, sample: [f32; 4]) -> bool {
     times.push(sample);
-    if times.len() < 300 { return; }
+    if times.len() < 300 { return false; }
     let pick = |k: usize, q: f32| {
         let mut v: Vec<f32> = times.iter().map(|t| t[k]).collect();
         v.sort_by(f32::total_cmp);
@@ -1779,11 +1977,32 @@ fn stats(times: &mut Vec<[f32; 4]>, title: &str, sample: [f32; 4]) {
     log(&format!("{}: frame every {:.1} ms (p95 {:.1}); page thread ticks {:.1}, draw {:.1}, encode {:.1} ms (medians)",
         title, pick(0, 0.5), pick(0, 0.95), pick(1, 0.5), pick(2, 0.5), pick(3, 0.5)));
     times.clear();
+    true
 }
 
 
 /// A canvas taller than this starts its 3D view here (as natively).
 const ADAPTIVE_BASE_HEIGHT: u32 = 1440;
+/// The lowest height a native-resolution game (the lobby) is lowered to
+/// when its screen is too big for the GPU.
+const NATIVE_FLOOR: u32 = 720;
+/// The most lines a native-resolution game (the lobby) renders in the browser.
+const NATIVE_MAX: u32 = 2160;
+
+/// The most pixels the page's canvas holds: 4K's. A Retina 6K screen in
+/// fullscreen gives a 6016x3384 canvas (20 Mpx); the upscale, HUD and
+/// present ran at that size every frame however small the 3D view (Spellstorm
+/// 28 ms a frame on an M1 Pro, 8 December). The page's CSS stretches the
+/// canvas; it looks the same from a sofa.
+const CANVAS_MAX_PIXELS: f64 = 3840.0 * 2160.0;
+
+/// The canvas's backing size for a layout of `size` device pixels.
+fn backing(size: [u32; 2]) -> [u32; 2] {
+    let [w, h] = size.map(f64::from);
+    if w * h <= CANVAS_MAX_PIXELS { return size; }
+    let k = (CANVAS_MAX_PIXELS / (w * h)).sqrt();
+    [((w * k) as u32).max(1), ((h * k) as u32).max(1)]
+}
 
 async fn setup(window: Arc<Window>) -> Result<Live, String> {
     let instance = render::gpu::instance();
@@ -1797,7 +2016,9 @@ async fn setup(window: Arc<Window>) -> Result<Live, String> {
         wgpu::webgpu::set_shader_salt(n);
         log(&format!("shader_salt={n} applied: entry points renamed (shade -> shade_ws{n})"));
     }
-    let (gpu, mut config, _adapter) = Gpu::for_surface_async(&instance, &surface, size.width.max(1), size.height.max(1)).await?;
+    let [bw, bh] = backing([size.width.max(1), size.height.max(1)]);
+    if query_param("gputime").as_deref() == Some("on") { render::gpu::set_web_timestamps(true); }
+    let (gpu, mut config, _adapter) = Gpu::for_surface_async(&instance, &surface, bw, bh).await?;
     // The canvas can be copied from ([`capture_frame`]).
     config.usage |= wgpu::TextureUsages::COPY_SRC;
     surface.configure(&gpu.device, &config);
@@ -1856,17 +2077,17 @@ impl ApplicationHandler for Shell {
         match event {
             WindowEvent::Resized(size) => {
                 if let Some(l) = self.live.borrow_mut().as_mut() {
-                    l.config.width = size.width.max(1);
-                    l.config.height = size.height.max(1);
+                    [l.config.width, l.config.height] = backing([size.width.max(1), size.height.max(1)]);
                     l.surface.configure(&l.gpu.device, &l.config);
                 }
             }
             WindowEvent::Focused(false) => { self.capture_mouse(false); self.devices.cursor(None); }
-            WindowEvent::CursorMoved { position, .. } => self.devices.cursor(Some([position.x as f32, position.y as f32])),
+            WindowEvent::CursorMoved { position, .. } => { let p = self.to_backing([position.x as f32, position.y as f32]); self.devices.cursor(Some(p)) }
             WindowEvent::CursorLeft { .. } => self.devices.cursor(None),
             WindowEvent::Touch(t) => {
                 let size = self.live.borrow().as_ref().map_or([1, 1], |l| [l.config.width, l.config.height]);
-                self.devices.touch(t.id, t.phase, [t.location.x as f32, t.location.y as f32], size);
+                let p = self.to_backing([t.location.x as f32, t.location.y as f32]);
+                self.devices.touch(t.id, t.phase, p, size);
             }
             WindowEvent::MouseWheel { delta, .. } => self.devices.wheel(match delta {
                 winit::event::MouseScrollDelta::LineDelta(_, y) => y,
@@ -1930,6 +2151,7 @@ impl ApplicationHandler for Shell {
                     };
                     if let Some(ev) = ev { self.game.text(ev); return; }
                 }
+                self.devices.layout = self.game.key_layout();
                 self.devices.key(code, event.state, event.repeat);
             }
             WindowEvent::RedrawRequested => {
@@ -1946,4 +2168,21 @@ impl ApplicationHandler for Shell {
             _ => {}
         }
     }
+}
+
+/// Show or hide the pointer over the canvas by its CSS, not through winit:
+/// winit's `set_cursor_visible` borrows the canvas mutably, and its resize
+/// observer holds that canvas borrowed while it hands us events (a
+/// fullscreen toggle, then a key or a blur in the same run), which panicked
+/// with "RefCell already borrowed".
+fn show_cursor(w: &winit::window::Window, visible: bool) {
+    canvas_cursor(w, if visible { "" } else { "none" });
+}
+
+/// The canvas's CSS cursor ("" the page's own).
+fn canvas_cursor(w: &winit::window::Window, cursor: &str) {
+    use winit::platform::web::WindowExtWebSys;
+    let Some(c) = w.canvas() else { return };
+    let Ok(style) = js_sys::Reflect::get(&c, &"style".into()) else { return };
+    let _ = js_sys::Reflect::set(&style, &"cursor".into(), &cursor.into());
 }

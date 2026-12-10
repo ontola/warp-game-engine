@@ -86,6 +86,7 @@ mod page {
             game.set_renderer_ahead(renderer);
         }
         let cfg = app::Config { title: "Spellstorm".into(), size: [1920, 1080], tick_hz: 60.0, keyboard: true, pointer: false, ..Default::default() };
+        app::web::log(&format!("spellstorm: {} scene{} ({:?} level)", if crate::live::lite() { "lite" } else { "full" }, if crate::live::forward() { ", low tier (forward)" } else { "" }, app::web::device_level()));
         Ok((cfg, Box::new(game)))
     }
 }

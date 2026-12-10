@@ -59,6 +59,8 @@ pub struct Menu {
     nav_t: f32,
     logo: Option<Arc<Picture>>,
     standalone: bool,
+    /// Someone plays on the keyboard: its keys on the controls panel.
+    pub keyboard: bool,
 }
 
 const CONTROLS: [(&str, &str); 14] = [
@@ -109,7 +111,7 @@ impl Menu {
     /// `standalone`: not in a Splitscreen Club session, so it offers Quit.
     pub fn new(standalone: bool) -> Menu {
         let logo = render::picture::decode(LOGO_PNG, 1.0).ok().map(Arc::new);
-        Menu { open: false, title_mode: false, rows: vec![], sel: 0, biome: 0, nav_t: 0.0, logo, standalone }
+        Menu { open: false, title_mode: false, rows: vec![], sel: 0, biome: 0, nav_t: 0.0, logo, standalone, keyboard: false }
     }
 
     /// `title`: the start menu (Start instead of Resume, no restart).
@@ -324,6 +326,21 @@ impl Menu {
         }
         if !w.wizards.is_empty() {
             self.tomes(&mut p, w, tomes_at);
+        }
+        if self.keyboard {
+            // The keyboard's keys: one column, each key on a cap.
+            let keys = crate::mouse::CONTROLS;
+            let row_h = 40.0;
+            p.frame([kx, ky, side, keys.len() as f32 * row_h + 30.0]);
+            for (i, (key, what)) in keys.iter().enumerate() {
+                let y = ky + 34.0 + i as f32 * row_h;
+                let w = render::hud::measure(key, title(), 18.0 * p.s)[0] / p.s + 20.0;
+                p.rect([kx + 24.0, y - 14.0, w, 28.0], PAD_EDGE);
+                p.rect([kx + 25.0, y - 13.0, w - 2.0, 26.0], [0.9, 0.86, 0.78, 1.0]);
+                p.text(key, kx + 24.0 + w * 0.5, y + 1.0, title(), 18.0, INK, TextAlign::Center);
+                p.wrapped(what, kx + 190.0, y, side - 210.0, 19.0, [0.85, 0.79, 0.68, 1.0]);
+            }
+            return;
         }
         // The controls, two columns, each by a drawing of its part of the pad.
         let row_h = 56.0;

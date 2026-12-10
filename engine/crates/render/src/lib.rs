@@ -34,6 +34,7 @@ pub mod gpu;
 pub mod gpu_profile;
 pub mod geometry_diagnostics;
 pub mod startup_profile;
+pub mod pipeline_log;
 mod texture_cache;
 mod texture_stream;
 #[cfg(target_arch = "wasm32")]
@@ -156,6 +157,7 @@ pub mod skinning;
 pub mod debris;
 mod direct_draw;
 pub mod fx;
+pub mod blast;
 pub mod gpu_particles;
 pub mod crowd;
 pub mod humans;

@@ -272,7 +272,7 @@ fn the_catalog_shows_every_game_and_plays_the_middle_one() {
         "library": [{"id": "a", "title": "Alpha", "color": "#38d6ff", "cover": cover}, {"id": "b", "title": "Bravo", "color": "#ff3df0"}, {"id": "c", "title": "Charlie", "color": "#7cff6b"}],
         "playlist": {"entries": [], "current": null},
     });
-    let (url, _to_lobby, from_lobby) = fake_host(party);
+    let (url, to_lobby, from_lobby) = fake_host(party.clone());
     let config = splitscreen_club::lobby::Config { url, lobby_id: "game-room".into(), token: "secret".into(), links_base: String::new() };
     let mut lobby = Lobby::connect_with(options(), config).unwrap();
     run_until(&mut lobby, |l| l.accepts_input() && l.world.player("p0").is_some());
@@ -305,9 +305,33 @@ fn the_catalog_shows_every_game_and_plays_the_middle_one() {
     assert!(lobby.prompts["shelf"].items.iter().any(|i| i.0 == "R3"), "the shelf offers the big catalog on R3");
     press(&mut lobby, BTN_RS);
     assert!(lobby.catalog_open(), "R3 at the shelf opens the catalog");
+    // A controller nobody plays with: the table can't be seen here, so the
+    // card says it was found, and hops with each press.
+    assert!(lobby.room_card().is_none());
+    lobby.controllers_changed(&[json!({"controller": "pad-a", "buttons": 0, "axes": [0, 0, 0, 0, 0, 0]}), json!({"controller": "pad-z", "buttons": BTN_B, "axes": [0, 0, 0, 0, 0, 0]})]);
+    let card = lobby.room_card().expect("a card for the unjoined controller");
+    assert_eq!((card.kicker.as_str(), card.title.as_str()), ("Controller found", "Press A to join"));
+    assert!(card.hops, "it hops with each press");
+    lobby.controllers_changed(&[json!({"controller": "pad-a", "buttons": 0, "axes": [0, 0, 0, 0, 0, 0]})]);
+    for _ in 0..150 { lobby.update(1.0 / 60.0); }
+    assert!(lobby.room_card().is_none(), "and goes once it is left alone");
     for _ in 0..4 { lobby.update(1.0 / 60.0); }
     assert!(lobby.catalog.covers.get("a").is_some_and(|c| c.is_some()), "the data URI cover decodes");
-    assert!(lobby.catalog.covers.get("b").is_some_and(|c| c.is_none()), "no cover: a title card");
+    assert!(lobby.catalog.covers.get("b").and_then(|c| c.as_ref()).is_none(), "no cover: a title card");
+    // A cover the host sends later (a store cover it downloaded first)
+    // shows; the desktop host sends a PNG file's path, not the image.
+    let file = std::env::temp_dir().join(format!("game-room-cover-{}.png", std::process::id()));
+    std::fs::write(&file, &png).unwrap();
+    let mut later = party.clone();
+    later["library"][1]["cover"] = file.to_string_lossy().into_owned().into();
+    to_lobby.send(json!({"type": "party_state", "party": later})).unwrap();
+    for _ in 0..30 {
+        if lobby.catalog.covers.get("b").is_some_and(|c| c.is_some()) { break; }
+        std::thread::sleep(Duration::from_millis(10));
+        lobby.update(1.0 / 60.0);
+    }
+    assert!(lobby.catalog.covers.get("b").is_some_and(|c| c.is_some()), "a cover file that arrives later decodes");
+    let _ = std::fs::remove_file(&file);
     let start = lobby.host.shelf_offset;
     press(&mut lobby, BTN_RB);
     assert_eq!(lobby.host.shelf_offset, (start + 1) % 3, "RB browses");
@@ -334,6 +358,13 @@ fn the_catalog_shows_every_game_and_plays_the_middle_one() {
     loop {
         assert!(Instant::now() < deadline, "no queue_next sent");
         if let Ok(m) = from_lobby.recv_timeout(Duration::from_millis(50)) && m["type"] == "queue_next" { assert_eq!(m["game"], game.as_str()); break; }
+    }
+    // And starts that game by name, never just the next one that fits
+    // (Joep, 10 December: Spellstorm on the tablet started Space Racer).
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(Instant::now() < deadline, "no next sent");
+        if let Ok(m) = from_lobby.recv_timeout(Duration::from_millis(50)) && m["type"] == "next" { assert_eq!(m["game"], game.as_str(), "Play now names its game"); break; }
     }
     press(&mut lobby, BTN_B);
     assert!(!lobby.catalog_open(), "B goes back to the room view");
@@ -414,4 +445,190 @@ fn a_game_that_stops_fitting_keeps_its_place_in_the_open_catalog() {
     lobby.close_catalog();
     lobby.open_catalog();
     assert_eq!(ids(&lobby).last().unwrap(), "relay-keepers", "opened again: last, dimmed");
+}
+
+#[test]
+fn the_wall_screens_light_under_the_mouse_and_the_plaque_copies() {
+    app::clipboard::memory_only();
+    let party = json!({"players": [], "seats": [], "library": [], "playlist": {"entries": [], "current": null}});
+    let (url, _to_lobby, _from_lobby) = fake_host(party);
+    let config = splitscreen_club::lobby::Config { url, lobby_id: "game-room".into(), token: "secret".into(), links_base: String::new() };
+    let mut lobby = Lobby::connect_with(options(), config).unwrap();
+    run_until(&mut lobby, |l| l.accepts_input());
+    let size = [1920, 1080];
+    let point = |lobby: &mut Lobby, at: [f32; 2], pressed: bool| {
+        lobby.show.room_code = "KJX4Z9".into();
+        app::Game::pointer(lobby, app::Pointer { position: Some(at), moved: true, pressed, held: false, ..Default::default() }, size);
+    };
+    let middle = |r: [f32; 4]| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
+    let plaque = middle(lobby.plaque_rect(size).unwrap());
+    let visit = middle(lobby.visit_rect(size).unwrap());
+
+    // Over the plaque: the plaque lights its copy button, not the visit field.
+    point(&mut lobby, plaque, false);
+    assert!(lobby.show.plaque_hover && !lobby.show.visit.hover);
+    // Over the visit field: that one lights instead.
+    point(&mut lobby, visit, false);
+    assert!(!lobby.show.plaque_hover && lobby.show.visit.hover);
+    // Away from both: neither.
+    point(&mut lobby, [10.0, 10.0], false);
+    assert!(!lobby.show.plaque_hover && !lobby.show.visit.hover);
+    // A click on the plaque copies the code (no join link here), on any host.
+    point(&mut lobby, plaque, true);
+    assert_eq!(app::clipboard::get(), "KJX4Z9");
+}
+
+#[test]
+fn a_host_in_the_program_says_what_it_can_do() {
+    use game_room::embed::{Caps, Embedded, Request};
+    let quit = |lobby: &Lobby| { lobby.menu_items(game_room::mouse::MOUSE).iter().any(|i| i.action == "quit") };
+    let mut lobby = Lobby::new(options(), 0, 0).unwrap();
+    app::Game::escape(&mut lobby);
+    assert!(quit(&lobby), "the desktop host quits from the mouse's menu");
+
+    // A page closes with its tab, and follows another room itself.
+    lobby.embedded = Some(Embedded::new(Caps { no_quit: true, play_needs_player: true, follows_rooms: true, no_keyboard: false }));
+    assert!(!quit(&lobby), "a page has no Quit");
+    lobby.open_visit(None);
+    lobby.visit_text(app::TextEvent::Insert("ab2cd3".into()));
+    lobby.visit_text(app::TextEvent::Enter);
+    let asked = lobby.embedded.as_mut().unwrap().take();
+    assert_eq!(asked, vec![Request::VisitRoom("AB2CD3".into())]);
+}
+
+#[test]
+fn the_room_draws_its_own_controller_card() {
+    use game_room::embed::{Caps, Embedded};
+    let mut lobby = Lobby::new(options(), 0, 0).unwrap();
+    let card = lobby.room_card().expect("an empty room says how to join");
+    assert_eq!(card.title, "Grab a controller");
+    assert!(card.line.contains("Enter"), "a computer can join on the keyboard: {}", card.line);
+
+    // A phone host has no keyboard, and a pad there says A.
+    lobby.embedded = Some(Embedded::new(Caps { no_keyboard: true, ..Default::default() }));
+    let card = lobby.room_card().unwrap();
+    assert_eq!(card.title, "Press A to join");
+    assert!(!card.line.contains("Enter"));
+
+    // Someone on the keyboard: the nudge, until Hide.
+    let mut lobby = Lobby::new(options(), 1, 0).unwrap();
+    assert!(lobby.room_card().is_none(), "a room with a player and nobody on the keyboard is quiet");
+    lobby.set_keyboard_players(Some("Joep".into()), false);
+    let card = lobby.room_card().unwrap();
+    assert_eq!(card.kicker, "Keyboard & mouse · Joep");
+    assert!(card.hideable);
+    lobby.hide_card();
+    assert!(lobby.room_card().is_none());
+    lobby.set_keyboard_players(Some("Joep & Sanne".into()), true);
+    assert!(lobby.room_card().is_some(), "new keyboard players see it again");
+}
+
+#[test]
+fn the_windows_hosts_keyboard_is_no_controller_on_the_table() {
+    // The Windows host sends its keyboard as one more controller frame
+    // (`local:keyboard`). Joep, 2026-12-04: keys jiggled a controller on the
+    // table instead of the keyboard there.
+    let frame = |token: &str, buttons: u32| serde_json::json!({"controller": token, "buttons": buttons, "axes": [0, 0, 0, 0, 0, 0]});
+    let mut lobby = Lobby::new(options(), 0, 0).unwrap();
+    lobby.controllers_changed(&[frame("local:keyboard", 0)]);
+    lobby.controllers_changed(&[frame("local:keyboard", 8)]);
+    assert_eq!(lobby.mood.pad_activity, 0.0, "a key jiggles no controller");
+    let card = lobby.room_card().unwrap();
+    assert_eq!(card.title, "Grab a controller", "the keyboard alone puts no controller on the table");
+
+    // A real pad next to it: one controller on the table, and its buttons jiggle it.
+    lobby.controllers_changed(&[frame("ordinal:0", 0), frame("local:keyboard", 0)]);
+    assert_eq!(lobby.mood.pad_activity, 0.0);
+    assert_eq!(lobby.room_card().unwrap().title, "Press A to join");
+    lobby.controllers_changed(&[frame("ordinal:0", 8), frame("local:keyboard", 0)]);
+    assert!(lobby.mood.pad_activity > 0.0, "the pad's Y jiggles the pads");
+}
+
+#[test]
+fn on_the_ledge_under_the_join_sign_y_enters_a_room_code() {
+    let party = json!({
+        "players": [{"id": "p0", "name": "Sanne", "color": "#e36c76"}],
+        "seats": [{"index": 0, "occupant": {"kind": "local", "player_id": "p0"}, "controller": "pad-a"}],
+        "library": [], "playlist": {"entries": [], "current": null},
+    });
+    let (url, _to_lobby, _from_lobby) = fake_host(party);
+    let config = splitscreen_club::lobby::Config { url, lobby_id: "game-room".into(), token: "secret".into(), links_base: String::new() };
+    let mut lobby = Lobby::connect_with(options(), config).unwrap();
+    run_until(&mut lobby, |l| l.accepts_input() && l.world.player("p0").is_some());
+    // From the floor under it: nothing (Y there is the doors' pickup).
+    let x = game_room_sim::layout::stand_x(game_room_sim::layout::PLAQUE_CENTER[0]);
+    for _ in 0..30 {
+        if let Some(p) = lobby.world.player_mut("p0") { p.x = x; }
+        tick(&mut lobby);
+    }
+    lobby.update(1.0 / 60.0);
+    assert_ne!(lobby.prompt_active.get("visit"), Some(&true), "no code prompt from the floor");
+    lobby.input("p0", 0, [0.0; 2]);
+    lobby.input("p0", game_room_sim::world::BTN_X, [0.0; 2]);
+    tick(&mut lobby);
+    assert!(!lobby.visit.open, "X from the floor no longer opens it");
+    lobby.input("p0", 0, [0.0; 2]);
+    // On the ledge right under the JOIN sign.
+    let ledge = game_room_sim::layout::JOIN_LEDGE;
+    for _ in 0..30 {
+        if let Some(p) = lobby.world.player_mut("p0") { p.x = game_room_sim::layout::PLAQUE_CENTER[0]; p.y = ledge.top; p.vy = 0.0; }
+        tick(&mut lobby);
+    }
+    lobby.update(1.0 / 60.0);
+    assert_eq!(lobby.prompt_active.get("visit"), Some(&true), "the code prompt shows");
+    assert_eq!(lobby.prompts["visit"].items[0].0, "Y", "Y, as at every station");
+    lobby.input("p0", 0, [0.0; 2]);
+    lobby.input("p0", game_room_sim::world::BTN_Y, [0.0; 2]);
+    tick(&mut lobby);
+    assert!(lobby.visit.open, "Y opens the code field");
+}
+
+#[test]
+fn a_game_that_would_not_start_is_said_in_the_room() {
+    let mut lobby = Lobby::new(options(), 0, 0).unwrap();
+    let mut party = lobby.host.party.clone();
+    party["library"] = json!([{"id": "growing-guns", "title": "Growing Guns"}]);
+    lobby.set_party(party.clone());
+    assert!(lobby.load_error.is_none());
+    // The desktop daemon's report.
+    party["game_issues"] = json!([{"game": "growing-guns", "kind": "failed_to_start"}]);
+    lobby.set_party(party.clone());
+    assert_eq!(lobby.load_error.as_ref().map(|e| e.0.as_str()), Some("Growing Guns"));
+    // The same report again says nothing new.
+    lobby.load_error = None;
+    lobby.set_party(party.clone());
+    assert!(lobby.load_error.is_none());
+    // A browser or Android host's report, with its reason.
+    party["load_error"] = json!({"title": "Sideways", "error": "sideways: no WebGPU"});
+    lobby.set_party(party.clone());
+    assert_eq!(lobby.load_error.as_ref().map(|e| e.1.as_str()), Some("sideways: no WebGPU"));
+    party["load_error"] = serde_json::Value::Null;
+    lobby.set_party(party);
+    assert!(lobby.load_error.is_none(), "it goes when the host clears it");
+}
+
+#[test]
+fn the_pages_notice_is_a_card_under_the_controller_card_with_buttons() {
+    use game_room::card::{Card, CardButton, Rim};
+    let mut lobby = Lobby::new(options(), 0, 0).unwrap();
+    for _ in 0..30 { lobby.update(1.0 / 60.0); }
+    let size = [1920, 1080];
+    let scale = game_room::hud::ui(size[1] as f32);
+    let notice = Card { kicker: "Play with strangers".into(), title: "Sign in first".into(), line: "So everybody here knows who they talk to.".into(),
+        hideable: false, hops: false, rim: Rim::Plain, glyph: None, busy: false,
+        buttons: vec![CardButton { id: "b0".into(), label: "Sign in".into(), main: true }, CardButton { id: "b1".into(), label: "Not now".into(), main: false }] };
+    lobby.notice = Some(notice.clone());
+    let card = lobby.room_card().expect("the empty room's card");
+    let above = game_room::card::layout(&card, size, scale).0;
+    let r = game_room::card::notice_rect(&lobby, &notice, size, scale);
+    assert!(r[1] >= above[1] + above[3], "under the controller card, never over it: {above:?} {r:?}");
+    let buttons = game_room::card::button_rects(&notice, r, scale);
+    assert_eq!(buttons.len(), 2);
+    assert_eq!(buttons[0].1[1], buttons[1].1[1], "side by side");
+    assert!(buttons[0].1[1] + buttons[0].1[3] <= r[1] + r[3], "along the bottom, inside the card");
+    let _ = game_room::hud::draw(&lobby, size, 1.0);
+    let b = buttons[1].1;
+    app::Game::pointer(&mut lobby, app::Pointer { position: Some([b[0] + b[2] / 2.0, b[1] + b[3] / 2.0]), moved: true, pressed: true, ..Default::default() }, size);
+    lobby.update(1.0 / 60.0);
+    assert_eq!(lobby.notice_pressed, vec!["b1".to_string()], "a click goes back to the page");
 }

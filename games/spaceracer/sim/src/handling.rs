@@ -21,6 +21,7 @@ pub fn toward(a: f64, b: f64, d: f64) -> f64 {
         a + (b - a).signum() * d
     }
 }
+fn unit() -> f64 { 1.0 }
 fn wrap(a: f64) -> f64 {
     (a + PI).rem_euclid(2.0 * PI) - PI
 }
@@ -41,11 +42,33 @@ pub struct HandlingGains {
     pub lateral_grip: f64,
     pub yaw_assist: f64,
     pub strafe: f64,
+    /// How quickly the nose and the sideways motion follow the stick: scales
+    /// the yaw rate and the auto-straighten together (same settled angle,
+    /// shorter lag) and the planted (non-drift) lateral grip.
+    pub response: f64,
+    /// Scales what a rail hit costs: energy, speed, the bounce and the kick
+    /// of the nose (1: the original).
+    pub rail_penalty: f64,
+    /// How hard a rail throws the ship back (1: the original bounce; 0:
+    /// slide along the rail, keeping heading along the road).
+    pub rail_bounce: f64,
 }
 impl Default for HandlingGains {
     fn default() -> Self {
-        Self { steering: 1., thrust: 1., lateral_grip: 1., yaw_assist: 1., strafe: 1. }
+        Self { steering: 1., thrust: 1., lateral_grip: 1., yaw_assist: 1., strafe: 1., response: 1., rail_penalty: 1., rail_bounce: 1. }
     }
+}
+impl HandlingGains {
+    /// What a human pilot drives with by default; bots keep `default`, the
+    /// original Godot handling. Joep, 5 December 2026: every steer felt
+    /// delayed (90% of the turn only after ~0.7 s), so players get a faster
+    /// response with the same settled angles. 4 at first; Joep tried it on
+    /// the Mancave and set 1.4 (8 December 2026). Same day: "I don't want
+    /// auto steer in this game", so no auto-straighten (yaw_assist 0): the
+    /// nose no longer turns itself toward the road in corners.
+    /// 10 December 2026, Joep: hitting walls should punish less, so a
+    /// player's rail hit costs 35 % of the original.
+    pub fn player() -> Self { Self { response: 1.4, yaw_assist: 0., rail_penalty: 0.35, rail_bounce: 0.2, ..Self::default() } }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Zone {
@@ -118,6 +141,10 @@ pub struct Pilot {
     pub finished: bool,
     pub boost_cost: f64,
     pub boost_duration: f64,
+    /// Scales top, boost and maximum speed and thrust (party setting
+    /// "Base speed"; 1 is the original 850 km/h cruise).
+    #[serde(default = "unit")]
+    pub speed_scale: f64,
 }
 impl Default for Pilot {
     fn default() -> Self {
@@ -157,6 +184,7 @@ impl Default for Pilot {
             finished: false,
             boost_cost: 22.0,
             boost_duration: 1.25,
+            speed_scale: 1.0,
         }
     }
 }
@@ -256,7 +284,8 @@ impl Pilot {
             && self.emp_time <= 0.0;
         let fast = (self.boost > 0.0 || self.on_pad) && brake < 0.05;
         let stacked = fast && self.boost > 0.0 && self.on_pad;
-        let target = if stacked {
+        let scale = self.speed_scale.clamp(0.5, 2.0);
+        let target = scale * if stacked {
             STACK_BOOST_SPEED
         } else if fast {
             BOOST_SPEED
@@ -266,7 +295,7 @@ impl Pilot {
         let target = target + loose * 60.0 - planted * 35.0;
         let drag = 1.0 - self.slipstream * if fast { 0.12 } else { 0.26 };
         let mut accel =
-            throttle * (1.0 - brake * 0.9) * 160.0 * gains.thrust * (1.0 - (self.speed / target).powi(2) * drag);
+            throttle * (1.0 - brake * 0.9) * 160.0 * scale * gains.thrust * (1.0 - (self.speed / target).powi(2) * drag);
         if fast {
             accel += (target - self.speed).max(0.0) * if stacked { 4.2 } else { 3.0 };
         }
@@ -277,10 +306,10 @@ impl Pilot {
         accel -= steer.abs() * self.speed * lerp(0.045, 0.08, self.slide)
             + n.slope * 28.0 * self.heading.cos();
         self.acceleration = accel.max(0.0);
-        self.speed = (self.speed + accel * dt).clamp(0.0, MAX_SPEED);
-        let instability = smooth(435.0, 605.0, self.speed) * (1.0 - planted.clamp(0.0, 1.0) * 0.72);
-        let yaw = steer * gains.steering * lerp(1.65, 3.8, self.slide) * (1.0 + instability * 0.22);
-        let assistance = gains.yaw_assist * smooth(35.0, 130.0, self.speed)
+        self.speed = (self.speed + accel * dt).clamp(0.0, MAX_SPEED * scale);
+        let instability = smooth(435.0 * scale, 605.0 * scale, self.speed) * (1.0 - planted.clamp(0.0, 1.0) * 0.72);
+        let yaw = steer * gains.steering * gains.response * lerp(1.65, 3.8, self.slide) * (1.0 + instability * 0.22);
+        let assistance = gains.yaw_assist * gains.response * smooth(35.0, 130.0, self.speed)
             * lerp(3.5, 0.8, self.slide)
             * (1.0 - instability * 0.45);
         let facing = wrap(self.heading);
@@ -295,7 +324,7 @@ impl Pilot {
             * lerp(0.25, 1.0, self.slide)
             * (1.0 + instability * 0.5)
             * dt;
-        let grip = gains.lateral_grip * lerp(14.0, 1.8, self.slide)
+        let grip = gains.lateral_grip * lerp(14.0 * gains.response, 1.8, self.slide)
             * (1.0 + planted * 0.75 - loose * 0.48)
             * (1.0 - self.unload * 0.35)
             * (1.0 - instability * 0.58);
@@ -325,10 +354,16 @@ impl Pilot {
             self.x = side * edge;
             if self.slip * side > 0.0 {
                 let hit = self.slip.abs();
-                self.energy = (self.energy - hit * 0.1 - 8.0 * dt).max(0.0);
-                self.speed *= 1.0 - 0.22_f64.min(hit * 0.002);
-                self.slip = -side * (hit * 0.4).min(40.0);
-                self.heading = -side * 0.1;
+                let k = gains.rail_penalty;
+                self.energy = (self.energy - (hit * 0.1 + 8.0 * dt) * k).max(0.0);
+                self.speed *= 1.0 - (0.22 * k).min(hit * 0.002 * k);
+                // Joep (10 December 2026): on narrow roads the bounce knocked
+                // players rail to rail. With a low bounce a hit keeps the ship
+                // sliding along the rail instead.
+                let b = gains.rail_bounce;
+                self.slip = -side * (hit * 0.4 * k.sqrt()).min(40.0 * k.sqrt()) * b;
+                let along = if self.heading * side > 0.0 { 0.0 } else { self.heading };
+                self.heading = lerp(along, -side * 0.1 * k, b);
                 self.flash = 0.18;
             }
         }

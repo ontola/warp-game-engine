@@ -59,15 +59,9 @@ pub struct Report {
     pub settings: Settings,
 }
 
-fn mix(mut v:u64)->u64 {
-    v=(v^(v>>30)).wrapping_mul(0xbf58476d1ce4e5b9);
-    v=(v^(v>>27)).wrapping_mul(0x94d049bb133111eb);
-    v^(v>>31)
-}
-fn root_rank(root:[f32;3])->f64 {
-    let key=(root[0].to_bits() as u64)^((root[2].to_bits() as u64)<<32)^0x7e55_1a8d_0ea4_6c39;
-    (mix(key)>>11) as f64 / 9_007_199_254_740_992.0
-}
+use crate::plant_population::card_trees::{keep_share, root_rank};
+#[cfg(test)]
+use crate::plant_population::card_trees::grove_noise;
 fn scale_of(instance:&GpuInstance)->Result<[f32;2],String> {
     let x=glam::Vec3::new(instance.rows[0][0],instance.rows[1][0],instance.rows[2][0]);
     let y=glam::Vec3::new(instance.rows[0][1],instance.rows[1][1],instance.rows[2][1]);
@@ -161,8 +155,13 @@ impl Baseline {
             material_count:scene.materials.len(),cluster_count:scene.clusters.len()})
     }
 
+    /// Thinning follows a ~55 m noise field, so a lower count opens
+    /// clearings and leaves denser groves instead of thinning evenly
+    /// (Joep, 2026-12-05: "unnatural, too evenly spread"). The mean kept
+    /// share stays `density`; 100% still keeps every authored tree.
     fn selected(&self,settings:Settings)->Vec<bool> {
-        self.trees.iter().map(|tree| settings.density==1.0 || tree.rank<f64::from(settings.density)).collect()
+        self.trees.iter().map(|tree| settings.density==1.0
+            || tree.rank<keep_share(f64::from(settings.density),tree.root)).collect()
     }
 
     /// Restore original bytes first, then apply the selected absolute settings.
@@ -249,6 +248,18 @@ mod tests {
         (scene,physics)
     }
 
+    #[test]
+    fn thinning_opens_clearings_but_keeps_the_mean_count() {
+        let mut kept=0usize;let mut lowest=1.0f64;let mut highest=0.0f64;let n=200*200;
+        for i in 0..n {
+            let root=[(i%200) as f32*7.0,0.0,(i/200) as f32*7.0];
+            let share=keep_share(0.85,root);lowest=lowest.min(share);highest=highest.max(share);
+            kept+=usize::from(root_rank(root)<share);
+        }
+        let mean=kept as f64/n as f64;
+        assert!((0.7..0.95).contains(&mean),"mean kept {mean}");
+        assert!(lowest<0.3 && highest==1.0,"clearings {lowest} and full groves {highest}");
+    }
     #[test]
     fn tree_settings_are_bounded_and_default_is_exact_baseline() {
         let (mut scene,mut physics)=fixture();let baseline=Baseline::capture(&scene,&physics).unwrap();

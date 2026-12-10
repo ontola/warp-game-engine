@@ -1,7 +1,7 @@
 //! Background jobs in a browser: CPU work that natively runs on its own
 //! thread (a lighting bake) runs in one shared Web Worker instead of
 //! stalling the page's only thread. The worker (`job-worker.js` beside the
-//! page, lobbies/game-room/examples/browser) instantiates the page's own
+//! page, lobbies/game-room/host) instantiates the page's own
 //! wasm module and calls its `worker_job(name, input)` export, which picks
 //! the game's job by name. Input and output are bytes: the game encodes
 //! what the job needs.

@@ -55,9 +55,11 @@ pub fn generate(race: &Race) -> Arc<Landscape> {
                 let m =
                     ranges.get_noise_2d(p.x, p.y) * smooth(-0.15, 0.3, mask.get_noise_2d(p.x, p.y));
                 h += if desert {
-                    smooth(0.10, 0.16, m) * 110.
-                        + smooth(0.27, 0.32, m) * 95.
-                        + smooth(0.42, 0.46, m) * 80.
+                    // Terraces wide enough to span two or more 24 m cells,
+                    // so cliffs are not single faceted triangles.
+                    smooth(0.085, 0.175, m) * 110.
+                        + smooth(0.26, 0.335, m) * 95.
+                        + smooth(0.41, 0.475, m) * 80.
                 } else {
                     smooth(0.04, 0.3, m) * 150. + smooth(0.28, 0.5, m) * 110.
                 };
@@ -207,7 +209,12 @@ pub fn mesh(scene: &mut Scene, t: &Landscape, material: u32) {
                     let b = a + 1;
                     let c = a + 17;
                     let d = c + 1;
-                    p.indices.extend([a, c, b, b, c, d]);
+                    let h = |k: u32| p.vertices[k as usize].pos[1];
+                    if Landscape::split_ad(h(a), h(b), h(c), h(d)) {
+                        p.indices.extend([a, c, d, a, d, b]);
+                    } else {
+                        p.indices.extend([a, c, b, b, c, d]);
+                    }
                 }
             }
             let m = scene.add_mesh(&p.mesh());

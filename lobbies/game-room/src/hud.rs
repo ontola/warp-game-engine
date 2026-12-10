@@ -88,6 +88,9 @@ pub fn mouse_menu_rows(lobby: &Lobby, size: [u32; 2]) -> Option<([f32; 4], Vec<[
     menu_layout(lobby, crate::mouse::MOUSE, at, fs, size)
 }
 
+/// How long the room says a game could not start.
+const LOAD_ERROR_SECONDS: f32 = 15.0;
+
 pub fn draw(lobby: &Lobby, size: [u32; 2], _alpha: f32) -> HudDrawList {
     let mut list = HudDrawList::new(size);
     let (w, h) = (size[0] as f32, size[1] as f32);
@@ -105,7 +108,21 @@ pub fn draw(lobby: &Lobby, size: [u32; 2], _alpha: f32) -> HudDrawList {
         c.over();
     }
 
+    // A game that could not start (the host's `load_error`): which, and
+    // why, on every host instead of a silent skip (Joep, 10 December 2026).
+    if let Some((title, why, _)) = lobby.load_error.as_ref().filter(|e| lobby.time - e.2 < LOAD_ERROR_SECONDS) {
+        let title = title.to_uppercase();
+        let bw = (w * 0.9).min(1080.0 * scale);
+        let top = if !error.is_empty() && error != "<null>" { 148.0 } else { 24.0 };
+        let r = [(w - bw) / 2.0, top * scale, bw, 112.0 * scale];
+        crate::paint::panel_with(&mut c, r, scale, crate::room::PANEL_SOLID, crate::room::RED.with_alpha(0.6));
+        text(&mut c, &short(&format!("COULD NOT START {title}"), 60), [r[0] + 24.0 * scale, r[1] + 34.0 * scale], (16.0 * scale).floor(), AMBER);
+        text(&mut c, &short(why, 120), [r[0] + 24.0 * scale, r[1] + 66.0 * scale], (21.0 * scale).floor(), TEXT);
+        c.over();
+    }
+
     crate::catalog::shelf_sides(lobby, &mut c, view_proj, size);
+    room_prompts(lobby, &mut c, view_proj, size);
     item_hints(lobby, &mut c, view_proj, size);
 
     // Only names and open menus follow players; action buttons stay at their objects.
@@ -156,23 +173,26 @@ pub fn draw(lobby: &Lobby, size: [u32; 2], _alpha: f32) -> HudDrawList {
         let (at, fs) = mouse_menu_at(size);
         menu(lobby, &mut c, crate::mouse::MOUSE, at, fs);
     }
-    // The mouse over the room's QR code (a browser host): a click copies
-    // the room's link.
-    if let Some(m) = lobby.mouse.at.filter(|m| lobby.outbox.is_some() && !lobby.show.room_code.is_empty() && !lobby.catalog_open() && lobby.plaque_at(*m, size)) {
-        c.over();
-        let fs = (20.0 * scale).floor();
-        let label = "Click to copy link";
-        let bw = width(label, fs) + 40.0 * scale;
-        let r = [(m[0] - bw / 2.0).clamp(8.0, w - bw - 8.0), m[1] + 28.0 * scale, bw, fs + 24.0 * scale];
-        crate::paint::panel_solid(&mut c, r, scale);
-        text(&mut c, label, [r[0] + 20.0 * scale, r[1] + r[3] / 2.0 + fs * 0.36], fs, TEXT);
-    }
     c.over();
     back_panel(lobby, &mut c, view_proj, size, scale);
     c.over();
     bench(lobby, &mut c, scale);
     c.over();
     bug_panel(lobby, &mut c, scale);
+    // The controller card, top centre (card.rs).
+    if let Some(card) = lobby.room_card() {
+        c.over();
+        let hover = lobby.mouse.at.is_some_and(|m| crate::card::layout(&card, size, scale).1.is_some_and(|r| crate::card::inside(r, m)));
+        crate::card::draw(&mut c, &card, size, scale, hover, lobby.card_nod());
+    }
+    // The host page's notice, under it (card.rs notice_rect).
+    if let Some(notice) = &lobby.notice && lobby.accepts_input() && !lobby.visit_typing() {
+        c.over();
+        let r = crate::card::notice_rect(lobby, notice, size, scale);
+        crate::card::paint(&mut c, notice, r, None, scale, crate::card::MAX_LINE, false, None);
+        let hover = lobby.mouse.at.and_then(|m| crate::card::button_rects(notice, r, scale).into_iter().find(|(_, b)| crate::card::inside(*b, m)).map(|(id, _)| id));
+        crate::card::paint_buttons(&mut c, notice, r, scale, hover.as_deref());
+    }
 
     // Toasts, bottom centre; in the catalog view top centre, clear of its
     // buttons and hints.
@@ -207,6 +227,29 @@ pub fn draw(lobby: &Lobby, size: [u32; 2], _alpha: f32) -> HudDrawList {
     list
 }
 
+/// The room's prompts (TV, shelf, doors...): drawn here over the picture
+/// like an item's hint, not as quads in the room, so the scene's light,
+/// bloom and tone never change how they look (Joep, 2026-12-05: one
+/// component, one look). Where and how big the room puts them (room.rs
+/// `prompt`, live.rs PROMPT_SCALE), which the mouse hits too.
+fn room_prompts(lobby: &Lobby, c: &mut Canvas, view_proj: Mat4, size: [u32; 2]) {
+    let px = 0.0042 * crate::live::PROMPT_SCALE;
+    let width = crate::live::PROMPT_WIDTH as f32;
+    for def in lobby.build_prompts() {
+        if !lobby.prompt_active.get(&def.name).copied().unwrap_or(false) { continue; }
+        let Some(p) = lobby.prompts.get(&def.name) else { continue };
+        let center = def.pos + Vec3::new(0.0, lobby.prompt_bob(&def.name, def.pos.x), 0.0);
+        let (Some(at), Some(above)) = (project(view_proj, size, center), project(view_proj, size, center + Vec3::new(0.0, 96.0 * px, 0.0))) else { continue };
+        let k = ((at[0] - above[0]).powi(2) + (at[1] - above[1]).powi(2)).sqrt() / 96.0;
+        let items: Vec<(String, String)> = p.items.iter().map(|(key, t, _)| (key.clone(), t.clone())).collect();
+        let need = crate::room::prompt_size(&items)[0] as f32 - p.concealed_width();
+        let mut inner = c.inset([at[0] - width * k / 2.0, at[1] - 48.0 * k], [width, 96.0], k);
+        inner.shift(crate::paint::prompt_left(&def.name, width, need));
+        crate::paint::prompt(&mut inner, p);
+    }
+    c.over();
+}
+
 /// One B badge per reachable item, sized to the item on screen.
 fn item_hints(lobby: &Lobby, c: &mut Canvas, view_proj: Mat4, size: [u32; 2]) {
     let mut targets: Vec<(u32, game_room_sim::world::Kind, Option<Vec3>, f32, Option<u8>)> = lobby.pickup_hint_items().into_iter().map(|(id, kind, half)| (id, kind, None, 0.0, half)).collect();
@@ -220,10 +263,10 @@ fn item_hints(lobby: &Lobby, c: &mut Canvas, view_proj: Mat4, size: [u32; 2]) {
     for (id, kind, pressed_at, pressed, half) in targets {
         let top = match pressed_at.or_else(|| lobby.world.items.iter().find(|i| i.id == id).map(|i| Vec3::new(i.x as f32, i.y as f32, 0.05))) { Some(p) => p, None => continue };
         let top = top + Vec3::new(0.0, 0.95, 0.0);
-        let (Some(at), Some(above)) = (project(view_proj, size, top), project(view_proj, size, top + Vec3::new(0.0, 0.4032, 0.0))) else { continue };
+        let (Some(at), Some(above)) = (project(view_proj, size, top), project(view_proj, size, top + Vec3::new(0.0, 96.0 * 0.0042 * crate::live::PROMPT_SCALE, 0.0))) else { continue };
         let factor = ((at[0] - above[0]).powi(2) + (at[1] - above[1]).powi(2)).sqrt() / 96.0;
         let label = if kind == game_room_sim::world::Kind::Ball { "Kick" } else { "Pick up" };
-        badge(c, at, factor, "B", half.and_then(|h| crate::paint::key_cap_on(h, "B")), label, crate::room::PAD_B, pressed, size);
+        badge(c, at, factor, "B", half, label, pressed, size);
     }
     // Someone carrying a player: B throws them, out of the party when the
     // exit door is close in the way they face.
@@ -233,40 +276,34 @@ fn item_hints(lobby: &Lobby, c: &mut Canvas, view_proj: Mat4, size: [u32; 2]) {
         let towards = (door - p.x) * p.facing > 0.0 && (p.x - door).abs() < 6.0;
         let label = if towards { "Throw out of party" } else { "Throw" };
         let top = Vec3::new(p.x as f32, p.y as f32 + 3.3, lobby.actor_depth(&p.id));
-        let (Some(at), Some(above)) = (project(view_proj, size, top), project(view_proj, size, top + Vec3::new(0.0, 0.4032, 0.0))) else { continue };
+        let (Some(at), Some(above)) = (project(view_proj, size, top), project(view_proj, size, top + Vec3::new(0.0, 96.0 * 0.0042 * crate::live::PROMPT_SCALE, 0.0))) else { continue };
         let factor = ((at[0] - above[0]).powi(2) + (at[1] - above[1]).powi(2)).sqrt() / 96.0;
-        let cap = lobby.keyboard_half(&p.id).and_then(|h| crate::paint::key_cap_on(h, "B"));
-        badge(c, at, factor, "B", cap, label, crate::room::PAD_B, 0.0, size);
+        badge(c, at, factor, "B", lobby.keyboard_half(&p.id), label, 0.0, size);
     }
     c.over();
 }
 
-/// room.gd `draw_prompt` for one button, scaled by `k` and centred on `at`.
-/// `cap`: a keyboard player's key, drawn as its keycap instead of the disc.
+/// A hint over something in the room (an item's "B Pick up", "B Throw"):
+/// the room's own prompt (paint::prompt, DESIGN.md "Prompt"), one button,
+/// scaled by `k` and centred on `at`. `half`: the keyboard half of whoever
+/// it is for, drawn as their keycap.
 #[allow(clippy::too_many_arguments)]
-fn badge(c: &mut Canvas, at: [f32; 2], k: f32, key: &str, cap: Option<&str>, label: &str, color: Color, pressed: f32, size: [u32; 2]) {
-    let h = 96.0 * k;
-    let tw = render::hud::measure(label, bold(), 44.0 * k)[0];
-    let glyph = cap.map_or(96.0, |cap| crate::paint::key_cap_width(cap) + 24.0) * k;
-    let full = [40.0 * k + glyph + 36.0 * k + tw, h];
+fn badge(c: &mut Canvas, at: [f32; 2], k: f32, key: &str, half: Option<u8>, label: &str, pressed: f32, size: [u32; 2]) {
+    let items = vec![(key.to_string(), label.to_string())];
+    let [pw, ph] = crate::room::prompt_size(&items).map(|v| v as f32);
+    let full = [pw * k, ph * k];
     let x0 = (at[0] - full[0] / 2.0).clamp(4.0, size[0] as f32 - full[0] - 4.0);
     let y0 = (at[1] - full[1] / 2.0).clamp(4.0, size[1] as f32 - full[1] - 4.0);
-    let x = x0 + 20.0 * k;
-    c.style_box([x, y0 + 6.0 * k, glyph + tw + 16.0 * k, h - 12.0 * k], [h / 2.0 - 6.0 * k; 4], crate::room::PANEL, None);
-    if let Some(cap) = cap {
-        crate::paint::keycap(c, [x + 12.0 * k, y0 + 12.0 * k, glyph - 24.0 * k, 70.0 * k], cap, pressed, true);
-        c.text(bold(), [x + glyph - 6.0 * k, y0 + h / 2.0 + 16.0 * k], label, TextAlign::Left, -1.0, 44.0 * k, TEXT);
-        return;
-    }
-    let center = [x + h / 2.0 - 4.0 * k, y0 + h / 2.0];
-    c.circle(center, h / 2.0 - 13.0 * k, color.darkened(0.65));
-    let r = h / 2.0 - 14.0 * k;
-    let squash = 1.0 - pressed * 0.18;
-    let face = [center[0], center[1] + pressed * 10.0 * k];
-    let points: Vec<[f32; 2]> = (0..32).map(|i| { let a = i as f32 / 32.0 * std::f32::consts::TAU; [face[0] + a.cos() * r, face[1] + a.sin() * r * squash] }).collect();
-    c.polygon(&points, color.darkened(pressed * 0.12));
-    c.text(bold(), [x + 10.0 * k, y0 + h / 2.0 + (17.0 + pressed * 10.0) * k], key, TextAlign::Center, h - 28.0 * k, 48.0 * k, BG);
-    c.text(bold(), [x + 90.0 * k, y0 + h / 2.0 + 16.0 * k], label, TextAlign::Left, -1.0, 44.0 * k, TEXT);
+    let state = crate::paint::Prompt {
+        items: vec![(key.into(), label.into(), true)],
+        enabled: true,
+        pressed: (pressed > 0.0).then(|| (key.to_string(), pressed)),
+        keys: half.is_some_and(|h| crate::paint::key_cap_on(h, key).is_some()),
+        half: half.unwrap_or(0),
+        ..Default::default()
+    };
+    let mut inner = c.inset([x0, y0], [pw, ph], k);
+    crate::paint::prompt(&mut inner, &state);
 }
 
 /// A Start menu's box and its item rows (main.gd `_draw_menu` layout),
@@ -370,15 +407,8 @@ fn back_panel(lobby: &Lobby, c: &mut Canvas, view_proj: Mat4, size: [u32; 2], sc
     for (i, (button, label, waiting)) in rows.iter().enumerate() {
         let top = y + pad + head + line * i as f32 + fs * 0.25;
         let r = [x + pad, top, key_w, line - fs * 0.5];
-        if let Some(cap) = half.and_then(|h| crate::paint::key_cap_on(h, button)) {
-            crate::paint::keycap(c, r, cap, 0.0, true);
-        } else if button == "B" || button == "Y" || button == "X" {
-            let center = [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
-            c.circle(center, r[3] / 2.0, crate::paint::pad_color(button).unwrap_or(TEXT));
-            c.text(bold(), [r[0], center[1] + fs * 0.36], button, TextAlign::Center, r[2], fs, BG);
-        } else {
-            crate::paint::bumper(c, r, button, 0, 0.0);
-        }
+        let cap = half.and_then(|h| crate::paint::key_cap_on(h, button));
+        crate::paint::glyph(c, [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0], r[3] / 2.0, button, cap, true, 0.0, 0.0);
         let color = if *waiting { AMBER } else { TEXT };
         c.text(regular(), [r[0] + key_w + fs * 0.7, r[1] + r[3] / 2.0 + fs * 0.36], label, TextAlign::Left, -1.0, fs, color);
     }

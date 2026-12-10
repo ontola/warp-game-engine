@@ -308,8 +308,10 @@ impl Hud {
         }
         self.fade = Tween { from: 1.0, to: 1.0, t: 0.0, time: 1e-3, delay: 0.0 };
         self.fade.go(0.0, 0.6, 0.0);
-        // The name stays where the loading screen had it, then goes.
-        self.card_t = 2.1;
+        // The name stays where the loading screen had it, then goes. After
+        // a death the words still fade out (0.8 s): the name comes in only
+        // once they are gone, never over them (Joep, 5 December 2026).
+        self.card_t = if self.death.is_some() { -0.2 } else { 2.1 };
     }
 
     pub fn absorb(&mut self, w: &World) {
@@ -637,7 +639,9 @@ impl Hud {
         if f > 0.0 {
             p.rect([0.0, 0.0, sw, 1080.0], [0.0, 0.0, 0.0, f]);
         }
-        if self.held {
+        // A death screen waits out the loading itself: its words, not the
+        // next level's name over them.
+        if self.held && self.death.is_none() {
             // The level card's look and sizes (the glyph atlas has them).
             let col = [0.86, 0.8, 0.68, 1.0];
             p.shadow_text(&self.card, sw * 0.5, 520.0, title(), 96.0, col);
@@ -1272,6 +1276,29 @@ fn buttons(p: &mut Painter, wz: &spellstorm::wizard::Wizard, c: Vec2) {
         }
         if wz.bolt_el == Some(e) {
             p.arc(q, r + 2.5, 0.0, TAU, 1.3, [1.0, 0.85, 0.4, 1.0]);
+        }
+    }
+}
+
+/// The middle button's cross (mouse.rs, `flick`: where it went down, where
+/// it is now): the elements the pad's way round, Y up, A down, X left, B
+/// right, the one the flick points at larger.
+pub fn flick_cross(d: &mut HudDrawList, size: [u32; 2], flick: (Vec2, Vec2)) {
+    let s = size[1] as f32 / 1080.0;
+    let mut p = Painter { d, s };
+    let (start, now) = flick;
+    {
+        let (c, now) = (start / s, now / s);
+        let dv = now - c;
+        let pick = (dv.length() >= 18.0 / s).then(|| if dv.x.abs() > dv.y.abs() { if dv.x > 0.0 { 1 } else { 2 } } else if dv.y < 0.0 { 3 } else { 0 });
+        for (k, (pair, off)) in [(el::PAIR_A, Vec2::new(0.0, 1.0)), (el::PAIR_B, Vec2::new(1.0, 0.0)), (el::PAIR_X, Vec2::new(-1.0, 0.0)), (el::PAIR_Y, Vec2::new(0.0, -1.0))].into_iter().enumerate() {
+            let q = c + off * 46.0;
+            let e: El = pair[0];
+            let ec = e.color();
+            let on = pick == Some(k);
+            p.circle(q, if on { 22.0 } else { 18.0 }, [0.05, 0.04, 0.04, 0.85]);
+            p.circle(q, if on { 20.0 } else { 16.0 }, [ec[0], ec[1], ec[2], if on { 1.0 } else { 0.75 }]);
+            icon(&mut p, e, q, if on { 12.0 } else { 10.0 }, [0.06, 0.04, 0.04, 1.0]);
         }
     }
 }

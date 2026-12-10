@@ -56,20 +56,21 @@ impl Sound {
             .enumerate()
             .map(|(i, p)| {
                 let model = if mode == Mode::Fluid && i < listeners { Model::Fluid } else { Model::Pulse };
-                sounds.for_car(crate::sound::sound_id(&p.car)).map(|s| (s, model))
+                sounds.for_car(p.car_id).map(|s| (s, model))
             })
             .collect::<Result<Vec<_>, _>>()?;
         let (mut mix, feeder) = LiveMix::start(cars, sr);
         let err = |e| eprintln!("audio: {e}");
         let stream = match supported.sample_format() {
-            cpal::SampleFormat::F32 => device.build_output_stream(config, move |out: &mut [f32], _: &_| mix.fill(out, channels), err, None),
+            cpal::SampleFormat::F32 => device.build_output_stream(config, move |out: &mut [f32], _: &_| if audio::muted() { out.fill(0.0) } else { mix.fill(out, channels) }, err, None),
             cpal::SampleFormat::I16 => {
                 let mut buf = Vec::new();
                 device.build_output_stream(
                     config,
                     move |out: &mut [i16], _: &_| {
+                        buf.clear();
                         buf.resize(out.len(), 0.0);
-                        mix.fill(&mut buf, channels);
+                        if !audio::muted() { mix.fill(&mut buf, channels); }
                         for (o, s) in out.iter_mut().zip(&buf) {
                             *o = (s * 32767.0) as i16;
                         }

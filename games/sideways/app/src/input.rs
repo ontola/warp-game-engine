@@ -219,7 +219,7 @@ mod tests {
         assert_eq!(input.seat(0, true).control.throttle, 1.0);
         assert_eq!(input.seat(1, true).control.throttle, 0.0);
         input.shared_keyboard = true;
-        for key in [KeyS, KeyD, KeyQ, ShiftRight, Quote, KeyZ, BracketRight] { input.key(key, true); }
+        for key in [KeyS, KeyD, KeyB, Comma, KeyL, KeyZ, BracketRight] { input.key(key, true); }
         let left = input.seat(0, true);
         let right = input.seat(1, true);
         assert_eq!((left.control.brake, left.control.steer, left.control.throttle), (1.0, 1.0, 0.0));

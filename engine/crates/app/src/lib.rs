@@ -39,6 +39,8 @@ pub mod profile;
 pub mod frame_rate;
 pub mod back_chord;
 pub mod bench;
+#[cfg(any(target_arch = "wasm32", test))]
+mod room_lighting;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 /// A game in a Web Worker with its own canvas (the browser's warm game).
@@ -70,7 +72,9 @@ pub use frame_rate::FrameRate;
 
 pub mod couch;
 pub mod net;
+pub mod load_report;
 pub use couch::{couch_order, couch_views, in_view_order, seat_couch, set_seat_couch};
+pub use winit::keyboard::KeyCode;
 pub use input::{Buttons, Controls, Device, Devices, Pointer, Tuning, key_label, keyboard_split, seat_device, set_seat_devices, split_keyboard};
 pub use text::{FieldEvent, TextEvent, TextField};
 use render::hud::{HudDrawList, HudRenderer};
@@ -82,7 +86,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{DeviceEvent, DeviceId, ElementState, Ime, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+use winit::keyboard::{ModifiersState, PhysicalKey};
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 /// What a game draws this frame.
@@ -238,6 +242,13 @@ pub trait Game {
     /// their look, when the host knows it. False: this game cannot take
     /// players mid-game (the host keeps them for the next one).
     fn player_joins(&mut self, name: Option<&str>, color: Option<[f32; 3]>) -> bool { let _ = (name, color); false }
+    /// The player in controls order `seat` left the party while this game
+    /// runs or waits paused behind the room (kicked at the room, their phone
+    /// gone): take them out of the match without restarting it (the AI takes
+    /// over, or their character goes) and close their view. From the next
+    /// tick on, the players after them come one place earlier in controls
+    /// order. False: this game keeps them in until its next round.
+    fn player_leaves(&mut self, seat: usize) -> bool { let _ = seat; false }
     /// The page host's players, in controls order, with their names and
     /// colours (sRGB): after the game loads or resumes, and whenever a
     /// profile is picked up or changed (players_updated in the protocol).
@@ -256,6 +267,16 @@ pub trait Game {
     /// routed to seats: a spare pad's buttons (press X to join), which
     /// device was used last. Called just before each tick.
     fn devices(&mut self, _devices: &[(Device, Controls)]) {}
+    /// The game's own keyboard layout, read every tick: each key and the
+    /// pad buttons it presses for the player on the whole keyboard (a key
+    /// may appear more than once). None keeps the default ([`Buttons`]).
+    /// WASD still walks; the mouse buttons and a split keyboard keep theirs.
+    fn key_layout(&self) -> Option<&'static [(KeyCode, u32)]> { None }
+    /// The mouse aims (a twin-stick game): the system pointer becomes a
+    /// crosshair while the mouse is free. The system draws it at the
+    /// screen's rate, so it never lags behind a slow frame the way a
+    /// cursor drawn by the game does (Joep, Spellstorm). Read every frame.
+    fn crosshair(&self) -> bool { false }
     /// Whether someone picking up a controller now can join this game
     /// ([`Game::player_joins`]); the host then shows "Press A to join"
     /// instead of "you join from the next game".
@@ -909,10 +930,12 @@ const ADAPTIVE_BASE_HEIGHT: u32 = 1440;
 
 /// Open a window and run the game until it closes.
 pub fn run(cfg: Config, game: &mut dyn Game) -> Result<(), String> {
+    load_report::install();
     let mut devices = Devices::new(cfg.keyboard);
     devices.pointer_enabled = cfg.pointer;
     let target_fps = game.target_fps().or(cfg.target_fps);
-    let quality = quality::AdaptiveQuality::new(target_fps, None, Instant::now());
+    let mut quality = quality::AdaptiveQuality::new(target_fps, None, Instant::now());
+    if let Some(q) = &mut quality { q.set_slider(quality::slider()); }
     let mut debug = debug::EngineDebug::default();
     if let Some(target) = target_fps {
         debug.set_fps_target(Some(target.round() as u32));
@@ -931,6 +954,12 @@ pub fn run(cfg: Config, game: &mut dyn Game) -> Result<(), String> {
 
 impl Shell<'_> {
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
+        // A crosshair for a game that aims with the mouse (Game::crosshair).
+        if let Some(w) = &self.window && !self.devices.mouse_captured && self.picker.is_none() {
+            thread_local! { static CROSS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+            let on = self.game.crosshair();
+            if CROSS.with(|h| h.replace(on)) != on { w.set_cursor(if on { winit::window::CursorIcon::Crosshair } else { winit::window::CursorIcon::Default }); }
+        }
         if let Some(picker) = &mut self.picker {
             if let (Some(l), Some(w)) = (&mut self.live, &self.window) {
                 if l.is_lost() {
@@ -976,8 +1005,11 @@ impl Shell<'_> {
         let event_gap_ms = (frame_started - self.last_frame_end).as_secs_f64() * 1000.0;
         let wish = self.game.screen();
         if self.manners.wish(wish, self.focused) && wish == Screen::Hidden { self.capture_mouse(false); }
+        // Out of sight (paused for the lobby, or loading behind another
+        // game): no sound. Back on screen: on again, where it was.
+        audio::set_muted(self.manners.screen == Screen::Hidden);
         self.screen = self.manners.screen;
-        if let Some(w) = &self.window { self.manners.step(w, self.focused, self.cfg.fullscreen); }
+        if let Some(w) = &self.window { self.manners.step(w, self.focused, self.cfg.fullscreen); self.manners.reclaim(w, self.focused); }
         // Hidden: keep ticking (messages, warm loading) at a few frames a second.
         if self.screen == Screen::Hidden { std::thread::sleep(std::time::Duration::from_millis(50)); }
         let now = Instant::now();
@@ -988,6 +1020,11 @@ impl Shell<'_> {
         if let Some(q) = &mut self.quality {
             // A probe measures the top rung; adaptation resumes after it.
             q.resolution_only = self.game.adaptive_resolution_only();
+            if q.set_slider(quality::slider()) {
+                let line = format!("adaptive quality: slider moved, {}", q.label());
+                println!("{} {} {line}", manners::stamp(), manners::process());
+                self.game.quality_event(&line);
+            }
             q.set_enabled(self.debug.adaptive_quality() && !self.game.fixed_quality() && self.probe.is_none());
             let target = match self.debug.target_fps() {
                 Some(user) => user,
@@ -1042,6 +1079,7 @@ impl Shell<'_> {
             };
             self.game.pointer(if owned { Pointer::default() } else { pointer }, size);
             if self.pressed_mouse_buttons==0 { self.pointer_owner=None; }
+            self.devices.layout = self.game.key_layout();
             let devices = self.devices.device_controls(step);
             let controls = seat_controls(self.game, &devices);
             if frame_log::enabled() { input_look.push(controls.iter().map(|c| c.look).collect::<Vec<_>>()); }
@@ -1636,6 +1674,7 @@ impl ApplicationHandler for Shell<'_> {
             self.game.loading(55, "preparing the screen");
             println!("{} startup: window {made} ms, instance and surface {} ms, adapter and device {} ms, swapchain and presenter {} ms", manners::stamp(), surfaced - made, devised - surfaced, t.elapsed().as_millis() - devised);
             println!("{} GPU {} ({}), {}x{}", manners::stamp(), live.gpu.info.name, live.gpu.info.backend, size.width, size.height);
+            load_report::set_device(&live.gpu.info.name, &format!("{:?}", live.gpu.info.backend));
             let refresh = window.current_monitor().and_then(|m| m.refresh_rate_millihertz()).map(|mhz| f64::from(mhz) / 1000.0);
             self.screen_refresh_hz = refresh;
             let target = match self.debug.target_fps() {
@@ -1759,6 +1798,7 @@ impl ApplicationHandler for Shell<'_> {
             }
             WindowEvent::Focused(focused) => {
                 self.focused = focused;
+                if !focused { self.manners.focus_lost(); }
                 if !focused { self.bar_press=false; self.pointer_owner=None; self.pressed_mouse_buttons=0; self.cursor_position=None; self.devices.reset_mouse(); self.debug.cancel_interaction(); if let Some(t)=self.game.scene_tuning_mut(){t.ui.cancel_interaction();} self.capture_mouse(false); self.devices.cursor(None); }
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -1901,6 +1941,7 @@ impl ApplicationHandler for Shell<'_> {
                         _ => {}
                     }
                 }
+                self.devices.layout = self.game.key_layout();
                 self.devices.key(code, event.state, event.repeat);
             }
             // Off screen, `about_to_wait` drives the frames.

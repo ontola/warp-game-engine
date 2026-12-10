@@ -10,14 +10,19 @@ pub enum Event {
 pub struct Party {
     pub host: splitscreen_club::party::Party,
     pub seats: Vec<Seat>,
+    /// People who joined mid-race: they race from the next race on.
+    pub waiting: Vec<Seat>,
     pub declarations: Value,
+    notice: Option<String>,
 }
 impl Party {
     pub fn connect(declarations: Value) -> Result<Option<Self>, String> {
         Ok(Client::connect_from_env("spaceracer")?.map(|client| Self {
             host: splitscreen_club::party::Party::new(client),
             seats: vec![],
+            waiting: vec![],
             declarations,
+            notice: None,
         }))
     }
     /// Back to the room: the host pauses the race and shows its overlay.
@@ -52,7 +57,11 @@ impl Party {
                         seats.sort_by_key(|s| (s.ai, s.index));
                         self.host.prepare(session);
                         self.seats = seats;
-                        let _ = self.host.client.notify_participation(&self.host.session, false);
+                        self.waiting.clear();
+                        // Joins and leaves arrive live (party_updated); a
+                        // newcomer races from the next race, someone who
+                        // leaves hands their ship to the AI. Never a reload.
+                        let _ = self.host.client.notify_participation(&self.host.session, true);
                         events.push(Event::Prepare);
                     }
                     Command::Start { session } => {
@@ -72,8 +81,9 @@ impl Party {
                     Command::Setting { key, value } => events.push(Event::Setting(key, value)),
                     Command::PlayersUpdated { mut seats } | Command::Roster { mut seats } => {
                         seats.sort_by_key(|s| (s.ai, s.index));
-                        // Race slots stay stable through disconnect/reorder. Mid-race
-                        // joining is declined through participation(false).
+                        // Race slots stay stable through disconnect/reorder.
+                        // Someone who left keeps their slot as an AI seat
+                        // (with their id) until the next race drops it.
                         for old in &mut self.seats {
                             if let Some(new) = seats
                                 .iter()
@@ -94,6 +104,20 @@ impl Party {
                                 old.controller.clear();
                             }
                         }
+                        let people = |s: &Seat| !s.ai && !s.player_id.is_empty();
+                        let mut waiting: Vec<Seat> = seats
+                            .iter()
+                            .filter(|s| people(s) && !self.seats.iter().any(|o| o.player_id == s.player_id))
+                            .cloned()
+                            .collect();
+                        let racing = self.seats.iter().filter(|s| people(s)).count();
+                        waiting.truncate(4usize.saturating_sub(racing));
+                        for s in &waiting {
+                            if !self.waiting.iter().any(|w| w.player_id == s.player_id) && self.host.running() {
+                                self.notice = Some(format!("{} races from the next race", s.name));
+                            }
+                        }
+                        self.waiting = waiting;
                         events.push(Event::Roster);
                     }
                     _ => {}
@@ -120,15 +144,15 @@ impl Party {
         }
     }
     /// "Press A to join; you play from the next game", once ([`app::Game::notice`]).
-    pub fn take_notice(&mut self) -> Option<String> { self.host.take_notice() }
+    pub fn take_notice(&mut self) -> Option<String> { self.notice.take().or_else(|| self.host.take_notice()) }
 
     /// Driving input per seat, plus every human seat's pad merged into one
     /// menu pad. Start opens the in-game race menu; Back never reaches the
     /// game (the host keeps it for the lobby).
     pub fn controls(&mut self) -> (Vec<Controls>, app::Controls) {
         let _ = self.host.client.report_activity();
-        // A spare controller touched: A joins the party for the next game.
-        self.host.watch_joins(false);
+        // A spare controller touched: A joins, for the next race.
+        self.host.watch_joins(true);
         let now = std::time::Instant::now();
         let mut menu = app::Controls::default();
         let drive = self
@@ -266,7 +290,9 @@ mod tests {
         let mut p = Party {
             host: splitscreen_club::party::Party::new(client),
             seats: vec![],
+            waiting: vec![],
             declarations: json!([]),
+            notice: None,
         };
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut stage = 0;

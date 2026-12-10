@@ -70,16 +70,20 @@ pub(crate) fn raster_source() -> String {
 }
 #[cfg(test)]
 pub(crate) fn shader_source() -> String { shader_source_with(None) }
+/// The near grass reaches no game surface or glow (test
+/// shaders::game_free::near_grass_reaches_only_lighting): built from the
+/// game-free chain, with the game's style lighting if it has one, so a game
+/// without styled lighting shares it.
 fn shader_source_with(lighting: Option<&str>) -> String {
     format!(
         "{}\n{}\n{}",
-        crate::wind::shade_source_with(lighting),
+        crate::shaders::game_free_shade_source_with(lighting),
         include_str!("shaders/grass_common.wgsl"),
         crate::shaders::source("grass_transition.wgsl")
     )
 }
 pub(crate) fn compact_source() -> String {
-    format!("{}\n{}\n{}\n{}",crate::wind::shade_source(),
+    format!("{}\n{}\n{}\n{}",crate::shaders::game_free_shade_source(),
         include_str!("shaders/grass_common.wgsl"),crate::foliage_compact::selection_source(),
         include_str!("shaders/grass_compact.wgsl"))
 }
@@ -727,20 +731,24 @@ mod tests {
     #[test]
     fn grass_selection_entrypoint_and_layout_fit_portable_storage_budget() {
         let sources=[compact_source(),crate::shaders::Snapshot::load().unwrap().lighting(None).grass_selection];
+        // Finalization shares the compactor layout: its storage bindings all
+        // count against the selector pipeline limit, even though selection
+        // itself writes just ranks and blocks. Count them in the compactor's
+        // own source: the lit selection source also carries shade.wgsl's
+        // group-3 declarations for other passes, which are not in this layout.
+        let compactor=naga::front::wgsl::parse_str(&crate::foliage_compact::selection_source()).unwrap();
+        let compact_layout_storage=compactor.global_variables.iter().filter(|(_,g)|
+            g.binding.as_ref().is_some_and(|b|b.group==3)&&matches!(g.space,naga::AddressSpace::Storage {..})).count();
         for source in sources {
             let module=naga::front::wgsl::parse_str(&source).unwrap_or_else(|e|panic!("{}",e.emit_to_string(&source)));
             let info=naga::valid::Validator::new(naga::valid::ValidationFlags::all(),naga::valid::Capabilities::all())
                 .validate(&module).unwrap_or_else(|e|panic!("{}",e.emit_to_string(&source)));
             let entry=module.entry_points.iter().position(|e|e.name=="grass_compact").unwrap();
             let uses=info.get_entry_point(entry);
-            let mut used_bindings=Vec::new();let mut used_storage=0;let mut compact_layout_storage=0;
+            let mut used_bindings=Vec::new();let mut used_storage=0;
             for (handle,global) in module.global_variables.iter() {
                 let Some(binding)=global.binding.as_ref() else {continue;};
                 let storage=matches!(global.space,naga::AddressSpace::Storage {..});
-                // Finalization shares the compactor layout: its four storage
-                // bindings all count against the selector pipeline limit,
-                // even though selection itself writes just ranks and blocks.
-                if binding.group==3 && storage {compact_layout_storage+=1;}
                 if uses[handle].is_empty(){continue;}
                 used_bindings.push((binding.group,binding.binding));
                 used_storage+=usize::from(storage);

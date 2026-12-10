@@ -44,7 +44,7 @@ pub struct Toast { pub text: String, pub color: Color, pub until: f32 }
 /// What came back from the host's web port on a worker thread.
 pub enum Web { Links(Value), PickupRefused(String) }
 
-fn monotonic() -> f64 {
+pub(crate) fn monotonic() -> f64 {
     static START: std::sync::OnceLock<web_time::Instant> = std::sync::OnceLock::new();
     START.get_or_init(web_time::Instant::now).elapsed().as_secs_f64()
 }
@@ -55,6 +55,10 @@ impl Profile {
             avatar: get(p, "avatar", ""), couch: p.get("couch").and_then(Value::as_f64).map(|c| c as i64) }
     }
 }
+
+/// Whether a controller token is a keyboard: the browser host's
+/// `web:keyboard` (and its halves) or the Windows host's `local:keyboard`.
+pub(crate) fn is_keyboard(token: &str) -> bool { token.contains(":keyboard") }
 
 impl Lobby {
     pub fn profile(&self, id: &str) -> Option<&Profile> { self.profiles.iter().find(|p| p.id == id) }
@@ -107,9 +111,17 @@ impl Lobby {
 
     /// Send a host command; a refusal while reconnecting shows as a toast.
     pub fn command(&mut self, message: Value) {
-        let Some(client) = &self.client else { if let Some(out) = &mut self.outbox { out.push(message); } return };
+        let Some(client) = &self.client else { self.ask_host(crate::embed::Request::Command(message)); return };
         if let Err(e) = client.command(message) { self.toast(e, PINK); }
     }
+
+    /// Ask the host in the same program (embed.rs); without one, nothing.
+    pub(crate) fn ask_host(&mut self, request: crate::embed::Request) {
+        if let Some(e) = &mut self.embedded { e.requests.push(request); }
+    }
+
+    /// What the host in the same program can do (all false for the daemon's).
+    pub(crate) fn caps(&self) -> crate::embed::Caps { self.embedded.as_ref().map(|e| e.caps.clone()).unwrap_or_default() }
 
     pub fn accepts_input(&self) -> bool { self.host.demo || self.client.as_ref().is_some_and(|c| c.connected && c.active) }
 
@@ -124,7 +136,28 @@ impl Lobby {
 
     pub fn set_party(&mut self, snapshot: Value) {
         let was_ready = self.host.update_ready();
+        let issues = |p: &Value| -> Vec<(String, String)> { p["game_issues"].as_array().into_iter().flatten()
+            .map(|i| (get(i, "game", ""), get(i, "kind", ""))).collect() };
+        let (old_issues, old_failed) = (issues(&self.host.party), self.host.party["load_error"].clone());
         self.host.party = snapshot;
+        // A game that would not start, said in the room on every host
+        // (Joep, 10 December 2026: it was skipped without a word).
+        for (game, kind) in issues(&self.host.party) {
+            if old_issues.contains(&(game.clone(), kind.clone())) { continue; }
+            let why = match kind.as_str() {
+                "failed_to_start" => "The game would not start on this computer.",
+                "startup_timeout" => "The game did not answer in time.",
+                "exited_unexpectedly" => "The game closed unexpectedly.",
+                _ => continue,
+            };
+            let title = self.host.game_meta(&game).map(|m| get(m, "title", &game)).unwrap_or(game);
+            self.load_error = Some((title, why.into(), self.time));
+        }
+        let failed = &self.host.party["load_error"];
+        if failed.is_object() && *failed != old_failed {
+            self.load_error = Some((get(failed, "title", "the game"), get(failed, "error", ""), self.time));
+        }
+        if failed.is_null() && old_failed.is_object() { self.load_error = None; }
         if let Some((game, _)) = &self.host.quitting {
             let active = &self.host.party["active_session"];
             if !(active.is_object() && get(active, "game", "") == *game) { self.host.quitting = None; }
@@ -223,9 +256,19 @@ impl Lobby {
                 // A controller that hasn't joined: show it's heard on the table.
                 let pushed = axes.iter().any(|a| a.abs() > 12000.0);
                 let (before, was_pushed) = self.unjoined.get(&token).copied().unwrap_or((0, false));
-                let fresh = buttons & !before & !BTN_A != 0 || (pushed && !was_pushed);
+                let keyboard = is_keyboard(&token);
+                // The keyboard joins with Enter (Start) too, as A on a pad.
+                let join = if keyboard { BTN_A | BTN_START } else { BTN_A };
+                let fresh = buttons & !before & !join != 0 || (pushed && !was_pushed);
                 self.unjoined.insert(token, (buttons, pushed));
-                if self.accepts_input() && fresh { self.mood.pad_activity = 2.0; self.mood.pad_hop = 0.0; }
+                if fresh && keyboard {
+                    // The host's keyboard (the Windows host sends it as
+                    // `local:keyboard`): the keyboard on the table hops,
+                    // never a controller there.
+                    let code = buttons & !before | u32::from(axes.first().is_some_and(|a| *a > 12000.0)) << 30 | u32::from(axes.get(1).is_some_and(|a| *a > 12000.0)) << 31;
+                    self.key_pressed(code);
+                    if self.accepts_input() { self.key_hint(); self.unjoined_heard(); }
+                } else if self.accepts_input() && fresh { self.mood.pad_activity = 2.0; self.mood.pad_hop = 0.0; self.unjoined_heard(); }
                 continue;
             };
             let stick = if axes.len() >= 2 { [(axes[0] / 32767.0) as f32, (axes[1] / 32767.0) as f32] } else { [0.0; 2] };
@@ -236,7 +279,8 @@ impl Lobby {
         // A frame lists every connected controller: one on the table for
         // each that hasn't joined.
         if !self.table.external {
-            let idle: HashSet<&str> = frames.iter().filter_map(|f| f["controller"].as_str()).filter(|t| !t.is_empty() && !self.controllers.contains_key(*t)).collect();
+            // The keyboard is no controller: it has its own place on the table.
+            let idle: HashSet<&str> = frames.iter().filter_map(|f| f["controller"].as_str()).filter(|t| !t.is_empty() && !is_keyboard(t) && !self.controllers.contains_key(*t)).collect();
             self.table.set(idle.len());
         }
     }
@@ -305,6 +349,8 @@ impl Lobby {
         }
         let station = self.station_for(id);
         let kind = station.as_ref().map_or("", |s| s.kind.as_str()).to_string();
+        // The room-code field: Y on the ledge under the JOIN sign, as every
+        // station (Joep, 10 December; X from the floor was odd).
         let station_x = matches!(kind.as_str(), "shelf" | "queue");
         // X only works the room's buttons; the world never sees it.
         self.world.set_input(id, buttons & !BTN_X, stick);
@@ -333,7 +379,7 @@ impl Lobby {
 
     /// Only one player is left, on a host that can quit (a browser tab
     /// cannot): the exit quits Splitscreen Club instead of leaving.
-    pub(crate) fn last_one_out(&self) -> bool { self.world.players.len() == 1 && self.outbox.is_none() }
+    pub(crate) fn last_one_out(&self) -> bool { self.world.players.len() == 1 && !self.caps().no_quit }
 
     /// LB/RB at the TV while a game runs or waits paused: start the
     /// previous game or the next one, for a player or (None) the mouse.
@@ -455,6 +501,14 @@ impl Lobby {
     /// it never leaves the party or picks up a profile.
     pub(crate) fn use_station_as(&mut self, id: Option<&str>, station: Station, queue: bool) {
         if !station.enabled { return; }
+        // Y on the TV's game that starts once loaded: it only loads now. The
+        // host's queue_game puts it first again, which ends a pending start.
+        if !queue && station.loading && station.kind == "tv" && station.action == "hold" {
+            if !self.cooldown(format!("{}:wait", station.id)) { return; }
+            self.press_prompt(&station.id, "Y");
+            if let Some(first) = self.host.upcoming().first() { self.command(json!({"type": "queue_game", "game": first.game, "first": true})); }
+            return;
+        }
         // Y on a game still loading starts it once it has loaded.
         if !queue && station.loading && matches!(station.kind.as_str(), "tv" | "queue") && station.action == "next" {
             if !self.cooldown(format!("{}:wait", station.id)) { return; }
@@ -475,8 +529,11 @@ impl Lobby {
                     self.command(json!({"type": "close_overlay"}));
                 } else {
                     // Play now: on top of the queue, then switch once it has loaded.
+                    // The game named: the host starts that one, or says why it
+                    // can't, never the next one that fits (Joep, 10 December:
+                    // Spellstorm on the tablet started Space Racer).
                     self.command(json!({"type": "queue_next", "game": station.game}));
-                    self.command(json!({"type": "next"}));
+                    self.command(json!({"type": "next", "game": station.game}));
                 }
             }
             "queue" => {
@@ -489,7 +546,7 @@ impl Lobby {
                 } else if self.host.upcoming().first() != Some(first) {
                     // The cabinet's game is not the TV's: put it first, then start it.
                     self.command(json!({"type": "queue_next", "game": first.game}));
-                    self.command(json!({"type": "next"}));
+                    self.command(json!({"type": "next", "game": first.game}));
                     self.close_current();
                 } else {
                     self.command(json!({"type": "next"}));
@@ -515,6 +572,12 @@ impl Lobby {
             }
             "music" => self.command(json!({"type": "media_control", "action": station.action})),
             "privacy" => self.set_public(!self.host.public),
+            // A pad spells the code with the stick, and a keyboard here types it.
+            "visit" => {
+                let Some(id) = id else { self.open_visit(None); return };
+                let pad = self.keyboard_half(id).is_none();
+                self.open_visit(pad.then(|| id.to_string()));
+            }
             "exit" => {
                 let Some(id) = id else { return };
                 // The last one out quits Splitscreen Club (Y twice).
@@ -537,12 +600,12 @@ impl Lobby {
                 let base = self.client.as_ref().map(|c| c.config.links_base.clone()).unwrap_or_default();
                 let now = monotonic();
                 // Without a host the program around the lobby picks up (the browser build).
-                let outbox = self.client.is_none() && self.outbox.is_some();
-                if (base.is_empty() && !outbox) || now < self.pickup_cooldown { return; }
+                let embedded = self.client.is_none() && self.embedded.is_some();
+                if (base.is_empty() && !embedded) || now < self.pickup_cooldown { return; }
                 self.pickup_cooldown = now + 5.0;
                 let (pending, player, swap, tx) = (station.pending.clone(), id.to_string(), station.hold, self.web_tx.clone());
-                if outbox {
-                    if let Some(out) = &mut self.outbox { out.push(json!({"type": "room_pickup", "pending": pending, "player_id": player, "swap": swap})); }
+                if embedded {
+                    self.ask_host(crate::embed::Request::RoomPickup { pending: pending.clone(), player_id: player, swap });
                 } else { std::thread::spawn(move || {
                     let mut headers = vec!["X-GameNight-Local-Pickup: 1"];
                     if swap { headers.push("X-GameNight-Swap: 1"); }
@@ -595,8 +658,8 @@ impl Lobby {
         if self.host.is_linked(id) { items.insert(1, MenuItem::new("Unlink my phone profile", "unlink")); }
         if self.profiles.len() > 1 { items.push(MenuItem::new("Remove a player", "remove_page")); }
         if self.host.party["lobbies"].as_array().is_some_and(|l| l.len() > 1) { items.push(MenuItem::new("Switch lobby", "lobbies")); }
-        // A browser page (a host in the page, `outbox`) is closed with its tab.
-        if self.outbox.is_none() { items.push(MenuItem::new("Quit Splitscreen Club", "quit")); }
+        // A browser page or the app is closed with its tab or app (embed.rs).
+        if !self.caps().no_quit { items.push(MenuItem::new("Quit Splitscreen Club", "quit")); }
         items
     }
 
@@ -621,8 +684,8 @@ impl Lobby {
         if !self.host.update_ready().is_empty() { items.push(MenuItem::new("Update Splitscreen Club now", "update")); }
         if self.host.party["lobbies"].as_array().is_some_and(|l| l.len() > 1) { items.push(MenuItem::new("Switch lobby", "lobbies")); }
         items.push(MenuItem::new("Visit another room", "visit"));
-        // A browser page (a host in the page, `outbox`) is closed with its tab.
-        if self.outbox.is_none() { items.push(MenuItem::new("Quit Splitscreen Club", "quit")); }
+        // A browser page or the app is closed with its tab or app (embed.rs).
+        if !self.caps().no_quit { items.push(MenuItem::new("Quit Splitscreen Club", "quit")); }
         items
     }
 
@@ -921,13 +984,14 @@ impl Lobby {
         // Also while the TV's game loads or waits to start.
         let on = self.host.current_game().is_some() || tv.loading;
         // (RB is what X Quit was: the next game, this one closes.)
-        let mut tv_items: Vec<(&str, &str, bool)> = vec![("Y", &tv.short, true)];
+        // Y greyed where it does nothing (a start the host can't hold).
+        let mut tv_items: Vec<(&str, &str, bool)> = vec![("Y", &tv.short, tv.enabled)];
         if on { tv_items.insert(0, ("LB", "Previous", true)); }
         let more = self.host.upcoming().len() > if self.host.current_game().is_some() { 0 } else { 1 };
         if on && more { tv_items.push(("RB", "Next", true)); }
         // No hop from afar (Joep, 2026-11-27: "F Play" over the TV read as
         // a key that works from anywhere; it works only standing there).
-        self.set_prompt("tv", &tv_items, tv.enabled, occupied.contains_key("tv"));
+        self.set_prompt("tv", &tv_items, tv.enabled || on, occupied.contains_key("tv"));
         let q = self.host.queue_station();
         self.set_prompt("queue", &[("Y", &q.short, !q.loading), ("X", "Skip", true)], q.enabled, occupied.contains_key("queue"));
         let shelf_live = !self.host.shelf_games().is_empty();
@@ -945,6 +1009,8 @@ impl Lobby {
         let exit = if mouse_only.as_deref() == Some("exit") { if self.mouse_quit_armed() { "Click again to quit" } else { "Quit Splitscreen Club" } }
             else if self.last_one_out() { if self.mouse_quit_armed() { "Press again to quit" } else { "Quit Splitscreen Club" } } else { "Leave" };
         self.set_prompt("exit", &[("Y", exit, true)], true, occupied.contains_key("exit"));
+        // Over the JOIN sign, for whoever stands on the ledge under it.
+        self.set_prompt("visit", &[("Y", "Enter a code", true)], true, occupied.contains_key("visit") && !self.visit.open);
         let keyed_join = matches!(self.join_with, crate::live::JoinWith::Key(_));
         for (name, p) in self.prompts.iter_mut() {
             let mouse = mouse_only.as_deref() == Some(name.as_str());

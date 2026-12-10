@@ -49,8 +49,12 @@ pub const PLATFORMS: [Platform; 16] = [
     p(-11.6, -9.6, 7.3, -2.0),
     p(-6.4, -4.4, 8.2, -2.0),
     p(4.4, 6.4, 8.2, -2.0),
-    p(9.0, 11.6, 6.6, -2.0),
+    JOIN_LEDGE,
 ];
+
+/// The high ledge right under the JOIN sign: standing on it, Y enters a
+/// room code (Joep, 10 December 2026: stand in front of it, then Y).
+pub const JOIN_LEDGE: Platform = p(9.0, 11.6, 6.6, -2.0);
 
 /// Depth of the surface under a player at (x, y): the highest platform at or
 /// below their feet, or the floor at z = 0.

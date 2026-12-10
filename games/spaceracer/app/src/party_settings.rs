@@ -13,7 +13,16 @@ pub struct Live {
     pub lod: f32,
     pub blur: bool,
     pub near_shadows: bool,
+    #[serde(default)]
+    pub infinite_boost: bool,
+    #[serde(default = "one")]
+    pub speed_scale: f64,
+    #[serde(default = "one")]
+    pub rail_penalty: f64,
+    #[serde(default = "one")]
+    pub rail_bounce: f64,
 }
+fn one() -> f64 { 1. }
 pub struct Settings {
     host: Host,
     pub values: Value,
@@ -80,17 +89,19 @@ mod tests {
     #[test]
     fn settings_validate_and_restore_without_changing_other_values() {
         let mut s = Settings::new(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()).unwrap();
-        assert_eq!(s.specs.as_array().unwrap().len(), 11);
+        assert_eq!(s.specs.as_array().unwrap().len(), 15);
         for (k, v) in [
             ("boost_cost", json!(35)),
             ("boost_duration", json!(150)),
             ("energy_refill", json!(200)),
             ("respawn_seconds", json!(4)),
             ("weapon_pickups", json!(false)),
+            ("infinite_boost", json!(true)),
         ] {
             assert!(s.set(k, v).unwrap());
         }
         let live = s.live().unwrap();
+        assert!(live.infinite_boost);
         assert_eq!(
             (live.cost, live.duration, live.refill, live.recovery),
             (35., 1.875, 2., 4.)

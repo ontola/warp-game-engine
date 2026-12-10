@@ -55,6 +55,13 @@ pub fn fill_uv(size: [u32; 2], r: [f32; 4]) -> [f32; 4] {
     if ia > ra { let uw = ra / ia; [(1.0 - uw) / 2.0, 0.0, uw, 1.0] } else { let vh = ia / ra; [0.0, (1.0 - vh) / 2.0, 1.0, vh] }
 }
 
+/// Where a `size` picture sits whole inside `r` (contain, centred).
+pub fn fit_rect(size: [u32; 2], r: [f32; 4]) -> [f32; 4] {
+    let ia = size[0] as f32 / size[1].max(1) as f32;
+    let ra = r[2] / r[3].max(1.0);
+    if ia > ra { let h = r[2] / ia; [r[0], r[1] + (r[3] - h) / 2.0, r[2], h] } else { let w = r[3] * ia; [r[0] + (r[2] - w) / 2.0, r[1], w, r[3]] }
+}
+
 /// Everything the painted screens show.
 #[derive(Clone, Debug, Default)]
 pub struct Show {
@@ -92,6 +99,8 @@ pub struct Show {
     pub bug: Option<BugNote>,
     /// The visit-a-room screen (visit.rs).
     pub visit: VisitShow,
+    /// The mouse is over the plaque: a click copies the room's link.
+    pub plaque_hover: bool,
 }
 
 /// What the visit-a-room screen over the QR code shows.
@@ -164,6 +173,12 @@ impl<'a> Canvas<'a> {
     pub fn clip_to(&mut self, r: Option<[f32; 4]>) { self.clip_to = r; }
     /// Draw `dx` further right (a prompt centred in a wider screen).
     pub fn shift(&mut self, dx: f32) { self.origin[0] += dx * self.k; self.size[0] -= dx; }
+
+    /// A canvas `size` big at `at` on this one, drawn `k` times as large:
+    /// a room painter (a prompt) used in the HUD at its on-screen size.
+    pub fn inset(&mut self, at: [f32; 2], size: [f32; 2], k: f32) -> Canvas<'_> {
+        Canvas { origin: self.at(at), size, k: self.k * k, clip_to: self.clip_to, list: &mut *self.list }
+    }
 
     fn at(&self, p: [f32; 2]) -> [f32; 2] { [self.origin[0] + p[0] * self.k, self.origin[1] + p[1] * self.k] }
 
@@ -271,9 +286,10 @@ fn rounded(r: [f32; 4], radii: [f32; 4]) -> Vec<[f32; 2]> {
         let sx = if corner[0] > x { -1.0 } else { 1.0 };
         let sy = if corner[1] > y { -1.0 } else { 1.0 };
         let c = [corner[0] + sx * rad, corner[1] + sy * rad];
-        let steps = if rad > 0.0 { 8 } else { 0 };
+        // Always as many points per corner, so two outlines pair up (ring).
+        let steps = 8;
         for i in 0..=steps {
-            let a = start + 0.5 * PI * i as f32 / steps.max(1) as f32;
+            let a = start + 0.5 * PI * i as f32 / steps as f32;
             points.push([c[0] + a.cos() * rad, c[1] + a.sin() * rad]);
         }
     }
@@ -386,9 +402,10 @@ pub fn tv(c: &mut Canvas, show: &Show) {
     c.rect([0.0, 0.0, w, h], Color::hex("07060d"));
     let Some((game, banner)) = &show.tv else { return idle_tv(c, show) };
     // A screenshot of the game (its current state once played), never
-    // the cover: a tall poster cropped wide looks wrong on a TV.
+    // the cover: a tall poster cropped wide looks wrong on a TV. Whole,
+    // never cropped or zoomed (Joep, 2026-12-05): bars where it doesn't fit.
     match show.shots.get(&game.id) {
-        Some(shot) => { c.provide(shot.image, &shot.picture); c.image([0.0, 0.0, w, h], shot.image, fill_uv(shot.size, [0.0, 0.0, w, h]), Color::WHITE); }
+        Some(shot) => { c.provide(shot.image, &shot.picture); c.image(fit_rect(shot.size, [0.0, 0.0, w, h]), shot.image, [0.0, 0.0, 1.0, 1.0], Color::WHITE); }
         None => title_card(c, game, [0.0, 0.0, w, h], 64.0),
     }
     c.over();
@@ -525,36 +542,64 @@ pub fn plaque(c: &mut Canvas, show: &Show) {
         for m in &show.qr { c.rect([qr[0] + m[0] * side, qr[1] + m[1] * side, m[2] * side, m[3] * side], Color::hex("0c0a16")); }
     }
     let code = if show.room_code.is_empty() { "· · · ·" } else { &show.room_code };
-    c.text(faces().wordmark, [0.0, h - 16.0], code, TextAlign::Center, w, 52.0, TEXT);
+    if show.plaque_hover && !show.room_code.is_empty() {
+        // The mouse over it: the code's place is the button a click works,
+        // lit as every hovered button in the room (`hover_pill`).
+        hover_pill(c, [10.0, h - 64.0, w - 20.0, 56.0], 3.0);
+        c.text(faces().bold, [0.0, h - 26.0], "Click to copy link", TextAlign::Center, w, 28.0, TEXT);
+    } else {
+        c.text(faces().wordmark, [0.0, h - 16.0], code, TextAlign::Center, w, 52.0, TEXT);
+    }
 }
+
+/// A hovered button in the room (DESIGN.md "Hover"): the one a mouse click
+/// works, lit violet with an amber ring `ring` px wide. Every mouse hover
+/// on the room's screens and prompts draws this, on every host.
+pub fn hover_pill(c: &mut Canvas, r: [f32; 4], ring: f32) {
+    c.style_box(r, [r[3] / 2.0; 4], HOVER_FILL, Some((ring, HOVER_RING)));
+}
+
+/// [`hover_pill`]'s fill and ring.
+pub const HOVER_FILL: Color = Color { r: 0.22, g: 0.16, b: 0.42, a: 0.95 };
+pub const HOVER_RING: Color = Color { r: 248.0 / 255.0, g: 205.0 / 255.0, b: 52.0 / 255.0, a: 1.0 };
 
 /// The visit-a-room screen (visit.rs): a kicker, the code's slots and
 /// what to do, lit in violet (interaction, DESIGN.md) while it takes a code.
 pub fn visit(c: &mut Canvas, v: &VisitShow) {
-    let [w, h] = c.size;
-    c.rect([0.0, 0.0, w, h], Color::hex("0c0a16"));
+    // On the wall itself, no panel behind it (Joep, 2026-12-05): "JOIN" in
+    // the plaque code's letters and size under it (the plaque draws 52 px
+    // on 145 px a metre, this sign 220), amber, then the code's slots.
+    let w = c.size[0];
     let lilac = crate::room::NIGHT_LILAC;
-    c.text(faces().bold, [0.0, 40.0], "VISIT A ROOM", TextAlign::Center, w, 26.0, AMBER);
+    if v.hover && !v.open {
+        let tw = render::hud::measure("JOIN", faces().wordmark, 78.0)[0];
+        hover_pill(c, [(w - tw) / 2.0 - 26.0, 0.0, tw + 52.0, 80.0], 3.0);
+    }
+    c.text(faces().wordmark, [0.0, 68.0], "JOIN", TextAlign::Center, w, 78.0, AMBER);
     let n = crate::visit::LEN;
-    let (side, gap) = (64.0, 12.0);
+    // Big slots, the code in the plaque's (and the app's) Bungee: what you
+    // type reads from the couch and looks like the code you copy (Joep,
+    // 8 December: too small, couldn't see what was typed).
+    let (side, gap) = (80.0, 8.0);
     let x0 = (w - (n as f32 * (side + gap) - gap)) / 2.0;
-    let y = 64.0;
+    let y = 82.0;
     for i in 0..n {
         let r = [x0 + i as f32 * (side + gap), y, side, side];
         let focus = v.open && i == v.code.len();
-        let ring = if focus { (4.0, lilac) } else if v.hover { (2.0, lilac.with_alpha(0.7)) } else { (2.0, Color::hex("3a3f5c")) };
-        c.style_box(r, [10.0; 4], Color::hex("1a1e36"), Some(ring));
+        let ring = if focus { (4.0, lilac) } else { (2.0, Color::hex("3a3f5c")) };
+        c.style_box(r, [12.0; 4], Color::hex("1a1e36"), Some(ring));
         let (ch, color) = match v.code.chars().nth(i) {
             Some(ch) => (ch.to_string(), TEXT),
             None if focus && v.pick.is_some() => (v.pick.unwrap().to_string(), lilac),
             None => ("·".into(), DIM),
         };
-        c.text(faces().bold, [r[0], r[1] + side / 2.0 + 14.0], &ch, TextAlign::Center, side, 40.0, color);
+        c.text(faces().wordmark, [r[0], r[1] + side / 2.0 + 20.0], &ch, TextAlign::Center, side, 56.0, color);
     }
-    let line = if !v.open { "Click here to enter a room code" }
-        else if v.pick.is_some() { "Stick picks · A types · B deletes" }
-        else { "Type the code · Enter to go · Esc cancels" };
-    text(c, line, [0.0, h - 20.0], 26.0, if v.open { TEXT } else { DIM }, w, TextAlign::Center);
+    // While it takes a code: how. Closed, the sign says nothing more.
+    if v.open {
+        let line = if v.pick.is_some() { "Type it, or stick + A · B deletes" } else { "Type the code · Enter goes · Esc cancels" };
+        text(c, line, [0.0, 204.0], 22.0, TEXT, w, TextAlign::Center);
+    }
 }
 
 /// The online switch's sign: PUBLIC on the left, FRIENDS ONLY on the right,
@@ -580,7 +625,20 @@ pub fn panel_solid(c: &mut Canvas, r: [f32; 4], scale: f32) { panel_with(c, r, s
 pub fn panel_with(c: &mut Canvas, r: [f32; 4], scale: f32, fill: Color, edge: Color) {
     let radius = (18.0 * scale).min(r[3] / 2.0);
     c.style_box([r[0], r[1] + 8.0 * scale, r[2], r[3]], [radius; 4], Color { r: 0.0, g: 0.0, b: 0.0, a: 0.3 * fill.a }, None);
-    c.style_box(r, [radius; 4], fill, Some(((1.0 * scale).max(1.0), edge)));
+    // As CSS draws a panel: the fill under the whole box, the edge over
+    // it (an edge under a see-through fill tinted the whole panel).
+    c.style_box(r, [radius; 4], fill, None);
+    ring(c, r, radius, (1.0 * scale).max(1.0), edge);
+}
+
+/// A rounded rectangle's edge, `width` inside `r`.
+pub fn ring(c: &mut Canvas, r: [f32; 4], radius: f32, width: f32, color: Color) {
+    let inner = [r[0] + width, r[1] + width, r[2] - 2.0 * width, r[3] - 2.0 * width];
+    let (outer, inner) = (rounded(r, [radius; 4]), rounded(inner, [(radius - width).max(0.0); 4]));
+    for i in 0..outer.len() {
+        let j = (i + 1) % outer.len();
+        c.polygon(&[outer[i], outer[j], inner[j], inner[i]], color);
+    }
 }
 
 /// A face button's colour (A green, B red, X blue, Y yellow), None for others.
@@ -726,6 +784,60 @@ pub fn keycap(c: &mut Canvas, r: [f32; 4], cap: &str, pressed: f32, on: bool) {
     c.text(bold(), [r[0], r[1] + r[3] / 2.0 + size * 0.36], cap, TextAlign::Center, r[2], size, Color::hex("0b0b12"));
 }
 
+/// A controller button or key, centred on `center`, `r` its radius (a face
+/// button's disc; keys, bumpers and sticks as tall): THE glyph, the only
+/// code that draws one (DESIGN.md "Prompt"). `cap`: a keyboard key to show
+/// instead. `pressed` squashes it down, `hold` (0..1) rings a hold.
+#[allow(clippy::too_many_arguments)]
+pub fn glyph(c: &mut Canvas, center: [f32; 2], r: f32, key: &str, cap: Option<&str>, on: bool, pressed: f32, hold: f32) {
+    let k = r / 35.0;
+    if let Some(cap) = cap {
+        let (w, h) = (key_cap_width(cap) * k, 70.0 * k);
+        return keycap(c, [center[0] - w / 2.0, center[1] - h / 2.0, w, h], cap, pressed, on);
+    }
+    if key == "LB" || key == "RB" {
+        let (w, h) = (122.0 * k, 60.0 * k);
+        return bumper(c, [center[0] - w / 2.0, center[1] - h / 2.0, w, h], key, 0, pressed);
+    }
+    if is_stick(key) { return stick(c, [center[0], center[1] + pressed * 6.0 * k], r - k, key, on); }
+    if is_pill(key) {
+        // Start and Back: a grey pill with the word (DESIGN.md glyphs).
+        let w = glyph_width(key, None, r);
+        let rect = [center[0] - w / 2.0, center[1] - r + pressed * 6.0 * k, w, 2.0 * r];
+        c.style_box(rect, [r; 4], Color::hex("30303f").darkened(pressed * 0.3), Some(((1.5 * k).max(1.0), Color::hex("b4b2c8"))));
+        let size = pill_text(r);
+        c.text(bold(), [rect[0], rect[1] + r + size * 0.36], &pill_word(key), TextAlign::Center, w, size, if on { TEXT } else { DIM });
+        return;
+    }
+    let color = if on { pad_color(key).unwrap_or(TEXT) } else { Color::hex("55516a") };
+    c.circle(center, r, color.darkened(0.65));
+    if hold > 0.0 { c.arc(center, r + 9.0 * k, -PI / 2.0, -PI / 2.0 + TAU * hold, 7.0 * k, color.lightened(0.3)); }
+    // The disc squashes down when pressed.
+    let squash = 1.0 - pressed * 0.18;
+    let face = [center[0], center[1] + pressed * 10.0 * k];
+    let ri = r - k;
+    let points: Vec<[f32; 2]> = (0..48).map(|i| { let a = i as f32 / 48.0 * TAU; [face[0] + a.cos() * ri, face[1] + a.sin() * ri * squash] }).collect();
+    c.polygon(&points, color.darkened(pressed * 0.12));
+    if r > 12.0 {
+        let size = 48.0 * k.min(1.15);
+        c.text(bold(), [center[0] - r, center[1] + 17.0 * size / 48.0 + pressed * 10.0 * k], key, TextAlign::Center, 2.0 * r, size, Color::hex("0b0b12"));
+    }
+}
+
+/// Start and Back: drawn as a pill with their word.
+fn is_pill(key: &str) -> bool { matches!(key.to_ascii_uppercase().as_str(), "BACK" | "START" | "SELECT") }
+fn pill_word(key: &str) -> String { if key.eq_ignore_ascii_case("SELECT") { "Back".into() } else { let k = key.to_ascii_lowercase(); k[..1].to_uppercase() + &k[1..] } }
+fn pill_text(r: f32) -> f32 { r * 0.78 }
+
+/// How wide [`glyph`] draws `key` (with keyboard `cap`) at radius `r`.
+pub fn glyph_width(key: &str, cap: Option<&str>, r: f32) -> f32 {
+    let k = r / 35.0;
+    if let Some(cap) = cap { return key_cap_width(cap) * k; }
+    if key == "LB" || key == "RB" { return 122.0 * k; }
+    if is_pill(key) { return render::hud::measure(&pill_word(key), bold(), pill_text(r))[0] + 1.3 * r; }
+    2.0 * r
+}
+
 pub fn prompt(c: &mut Canvas, state: &Prompt) {
     let h = 96.0;
     let mut x = 20.0;
@@ -739,15 +851,10 @@ pub fn prompt(c: &mut Canvas, state: &Prompt) {
         let pill = label_x - x + tw + 22.0;
         let hovered = state.mouse && state.hover.as_deref() == Some(key.as_str());
         // The hovered button is the one a click works: lit, with a ring.
-        c.style_box([x, 6.0, pill, h - 12.0], [h / 2.0 - 6.0; 4], if hovered { crate::godot::rgba(0.22, 0.16, 0.42, 0.95) } else { crate::godot::rgba(0.03, 0.03, 0.06, 0.82) },
-            hovered.then(|| (4.0, Color::hex("f8cd34"))));
+        if hovered { hover_pill(c, [x, 6.0, pill, h - 12.0], 4.0); } else { c.style_box([x, 6.0, pill, h - 12.0], [h / 2.0 - 6.0; 4], crate::room::PANEL, None); }
         let on = state.enabled && *item_on;
-        let color = if on { pad_color(key).unwrap_or(TEXT) } else { Color::hex("55516a") };
         let pressed = state.pressed.as_ref().filter(|p| &p.0 == key).map_or(0.0, |p| p.1);
-        if let Some(cap) = cap {
-            // As tall as the pill allows: the key's letter reads at a distance.
-            keycap(c, [x + 12.0, 12.0, badge - 24.0, 70.0], cap, pressed, on);
-        } else if state.mouse {
+        if state.mouse {
             // A mouse with its left button lit (the wheel for LB/RB), and an
             // arrow for the way a bumper browses.
             let cx = if bumper_key { x + 40.0 } else { x + h / 2.0 - 4.0 };
@@ -756,27 +863,12 @@ pub fn prompt(c: &mut Canvas, state: &Prompt) {
                 let (ax, s) = (x + 102.0, if key == "LB" { -1.0 } else { 1.0 });
                 c.polygon(&[[ax - 14.0 * s, h / 2.0 - 16.0], [ax - 14.0 * s, h / 2.0 + 16.0], [ax + 14.0 * s, h / 2.0]], TEXT);
             }
-        } else if bumper_key {
-            bumper(c, [x + 12.0, 18.0, 122.0, 60.0], key, 0, pressed);
-        } else if is_stick(key) && scale > 0.02 {
-            let center = [x + (h / 2.0 - 4.0) * w + 24.0 * (1.0 - w), h / 2.0 + pressed * 6.0];
-            stick(c, center, (h / 2.0 - 14.0) * scale.min(1.0), key, on);
+        } else if cap.is_some() || bumper_key {
+            glyph(c, [x + badge / 2.0, h / 2.0], 35.0, key, cap, on, pressed, 0.0);
         } else if scale > 0.02 {
             let center = [x + (h / 2.0 - 4.0) * w + 24.0 * (1.0 - w), h / 2.0];
-            c.circle(center, (h / 2.0 - 13.0) * scale, color.darkened(0.65));
-            if let Some((_, hold)) = state.hold.as_ref().filter(|p| &p.0 == key && p.1 > 0.0) {
-                c.arc(center, h / 2.0 - 4.0, -PI / 2.0, -PI / 2.0 + TAU * hold, 7.0, color.lightened(0.3));
-            }
-            // The badge squashes down when pressed; the label stays put.
-            let squash = 1.0 - pressed * 0.18;
-            let face_center = [center[0], center[1] + pressed * 10.0];
-            let r = (h / 2.0 - 14.0) * scale;
-            let points: Vec<[f32; 2]> = (0..48).map(|i| { let a = i as f32 / 48.0 * TAU; [face_center[0] + a.cos() * r, face_center[1] + a.sin() * r * squash] }).collect();
-            c.polygon(&points, color.darkened(pressed * 0.12));
-            if scale > 0.5 {
-                let size = 48.0 * scale.min(1.15);
-                c.text(bold(), [center[0] - (h - 28.0) / 2.0, h / 2.0 + 17.0 * size / 48.0 + pressed * 10.0], key, TextAlign::Center, h - 28.0, size, Color::hex("0b0b12"));
-            }
+            let hold = state.hold.as_ref().filter(|p| &p.0 == key).map_or(0.0, |p| p.1);
+            glyph(c, center, 35.0 * scale, key, None, on, pressed, hold);
         }
         c.text(bold(), [label_x, h / 2.0 + 16.0], label, TextAlign::Left, -1.0, 44.0, if on { TEXT } else { DIM });
         x += pill + 20.0;
@@ -882,5 +974,14 @@ mod key_cap_tests {
         assert_eq!(key_cap_on(1, "b"), Some("V"));
         assert_eq!(key_cap_on(2, "BACK"), Some("Backspace"));
         assert_eq!(key_cap_on(2, "LB"), None, "the halves have no bumpers");
+    }
+}
+
+#[cfg(test)]
+mod fit_tests {
+    #[test]
+    fn a_screenshot_fits_the_tv_whole() {
+        assert_eq!(super::fit_rect([1920, 1080], [0.0, 0.0, 1280.0, 720.0]), [0.0, 0.0, 1280.0, 720.0]);
+        assert_eq!(super::fit_rect([1000, 1000], [0.0, 0.0, 1280.0, 720.0]), [280.0, 0.0, 720.0, 720.0]);
     }
 }

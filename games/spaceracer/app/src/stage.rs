@@ -158,15 +158,53 @@ pub struct Stage {
     walker_meshes: [usize; 3],
     pub counts: HashMap<String, usize>,
     octopuses: Vec<super::ocean_life::Octopus>,
+    /// Spectators in the grandstands (rules/stages.luau `spectator`): Warp
+    /// Humans posed and drawn on the GPU (render::crowd), none on the
+    /// minimum renderer.
+    crowd: Option<render::crowd::Crowd>,
+    /// What the forest's grown trees are (`grown_forest`), for state dumps.
+    pub tree_report: Option<serde_json::Value>,
+    time: f32,
+    /// 0..1, how hard the grandstands cheer (Visuals sets it from the race).
+    pub excitement: f32,
+    /// Elite viewing spots (rules/stages.luau `viewing_spot`): centre and the
+    /// road point beside it, for the `spot-view` review camera.
+    pub spots: Vec<(Vec3, Vec3)>,
 }
+/// The grandstands seat at most this many Warp Humans (Growing Guns' bowl
+/// holds 15,000).
+pub const SPECTATOR_MAX: usize = 30_000;
 fn vec(v: mlua::Vector) -> Vec3 {
     Vec3::new(v.x(), v.y(), v.z())
 }
 fn lv(v: Vec3) -> mlua::Vector {
     mlua::Vector::new(v.x, v.y, v.z)
 }
-/// Forest tree models in stage order: rules/stages.luau puts "tree0".."tree3".
-const TREE_MODELS: [&str; 4] = ["spruce-a", "birch-a", "spruce-b", "birch-b"];
+/// Forest tree models in stage order: rules/stages.luau puts "tree0".."tree3"
+/// (conifers even, leafy trees odd). Card trees (tools/bake_trees.py): the
+/// grown trees' own needles and leaves on alpha-tested cards, which keep
+/// their look when scaled to 80-650 m.
+/// Metres kept free between a tree's crown and the road's (already padded)
+/// bounds, so the forest stands back from the track (Joep, 4 December).
+const TREE_ROAD_GAP: f32 = 30.;
+const TREE_MODELS: [&str; 4] = ["spruce-a", "birch-a", "pine-a", "broadleaf-a"];
+/// The grown trees (render::plant_growth, as terrain_fly's swiss forest and
+/// Luau games' plants.grow) that stand in for "tree0".."tree3": the
+/// conifers become Norway spruce, the birches Jeffrey pine, two ages each.
+fn grown_variants() -> [(render::plant_growth::Species, u32, u64); 4] {
+    use render::plant_growth::Species;
+    [(Species::norway_spruce(), 55, 1), (Species::jeffrey_pine(), 48, 1), (Species::norway_spruce(), 36, 2), (Species::jeffrey_pine(), 28, 2)]
+}
+/// GPU forest branch slots (Luau games' plants use the same).
+const TREE_BRANCH_SLOTS: u32 = 32768;
+/// SPACERACER_GROWN_TREES=1 grows the forest on Warp's GPU forest instead of
+/// the card trees. Its budgets are tuned for 10-15 m trees: scaled to 80-650 m
+/// they run out and fall back to coarse voxel balls (4 December), so the card
+/// trees are the default.
+fn live_trees() -> bool {
+    !super::visuals::minimum() && !crate::phone() && !cfg!(any(target_os = "android", target_arch = "wasm32"))
+        && std::env::var("SPACERACER_GROWN_TREES").is_ok_and(|v| v == "1")
+}
 
 fn xf(p: mlua::Vector, s: mlua::Vector, r: mlua::Vector) -> Affine3A {
     let r = vec(r);
@@ -189,6 +227,8 @@ fn node_table(lua: &mlua::Lua, n: &Node) -> mlua::Result<mlua::Table> {
     t.set("r", lv(n.geometry.basis().x_axis))?;
     t.set("up", lv(n.geometry.basis().y_axis))?;
     t.set("w", n.geometry.width)?;
+    t.set("f", lv(n.geometry.basis().z_axis))?;
+    t.set("flight", n.air_gap || n.feature == "flight" || n.feature == "jump")?;
     Ok(t)
 }
 fn palette(hex: &str) -> [f32; 3] {
@@ -238,6 +278,14 @@ fn mat(scene: &mut Scene, name: &str, cache: &mut HashMap<String, u32>) -> u32 {
         match name {
             "membrane" => surface(scene, 9, [0.1, 0.3, 0.26], 1., 1.),
             "metal" => material(scene, [0.035, 0.05, 0.075], 0.55, 0.),
+            // Grandstand composite shell, smoked glass and seat decks.
+            // The shell is a white composite membrane: matte. At 0.3 its roofs
+            // and podiums took traced reflections over much of the screen
+            // (+0.8 ms shade, +0.2 ms sssr at 1440p on Mancave, 5 December).
+            "shell" => material(scene, [0.78, 0.80, 0.84], 0.65, 0.),
+            "glass" => material(scene, [0.02, 0.035, 0.05], 0.08, 0.),
+            "deck" => material(scene, [0.10, 0.11, 0.13], 0.7, 0.),
+            "checker" => material(scene, [0.9, 0.95, 1.], 0.4, 60.),
             "beacon" => material(scene, [1., 0.06, 0.025], 0.5, night),
             "fern" => material(scene, [0.075, 0.20, 0.035], 0.95, 0.),
             "moss" => surface(scene, 18, [0.12, 0.15, 0.095], 0.9, 1.),
@@ -346,6 +394,9 @@ impl Stage {
                 models.push(model);
             }
         }
+        // Each tree model's bounds at unit height, for `tree_clear`.
+        let tree_shapes: Arc<Vec<Bounds>> = Arc::new(models.iter().zip(&tree_xf)
+            .map(|(m, &t)| Bounds { lo: m.min, hi: m.max }.transformed(t)).collect());
         let nodes = Arc::new(race.world.track.nodes.clone());
         let road: Arc<Vec<Bounds>> = Arc::new(
             (0..nodes.len())
@@ -375,6 +426,12 @@ impl Stage {
             HashMap::new()
         };
         let occupied = Arc::new(Mutex::new(Vec::<Bounds>::new()));
+        // Venue structures (grandstands, gantries) placed first: every later
+        // clearance query keeps scenery out of them.
+        let venue = Arc::new(Mutex::new(Vec::<Bounds>::new()));
+        let spectators = Arc::new(Mutex::new(Vec::<(Vec3, f32, f32)>::new()));
+        let spots = Arc::new(Mutex::new(Vec::<(Vec3, Vec3)>::new()));
+        let track = Arc::new(race.world.track.clone());
         let lamps = Arc::new(Mutex::new(Vec::<LocalLight>::new()));
         let walkers = Arc::new(Mutex::new(Vec::<(Vec3, f32, f32)>::new()));
         let octopuses = Arc::new(Mutex::new(Vec::<super::ocean_life::Site>::new()));
@@ -405,23 +462,62 @@ impl Stage {
                     })?,
                 )?;
                 let r = road.clone();
+                let v = venue.clone();
                 api.set(
                     "clear",
                     lua.create_function(move |_, (p, h): (mlua::Vector, mlua::Vector)| {
-                        Ok(!r
-                            .iter()
-                            .any(|b| b.intersects(Bounds::center(vec(p), vec(h)))))
+                        let b = Bounds::center(vec(p), vec(h));
+                        Ok(!r.iter().any(|x| x.intersects(b))
+                            && !v.lock().unwrap().iter().any(|x| x.intersects(b)))
                     })?,
                 )?;
                 let r = road.clone();
                 let o = occupied.clone();
+                let v = venue.clone();
                 api.set(
                     "free",
                     lua.create_function(move |_, (p, h): (mlua::Vector, mlua::Vector)| {
                         let b = Bounds::center(vec(p), vec(h));
                         Ok(!r.iter().any(|x| x.intersects(b))
-                            && !o.lock().unwrap().iter().any(|x| x.intersects(b)))
+                            && !o.lock().unwrap().iter().any(|x| x.intersects(b))
+                            && !v.lock().unwrap().iter().any(|x| x.intersects(b)))
                     })?,
+                )?;
+                let v = venue.clone();
+                api.set(
+                    "venue",
+                    lua.create_function(move |_, (p, h): (mlua::Vector, mlua::Vector)| {
+                        v.lock().unwrap().push(Bounds::center(vec(p), vec(h)));
+                        Ok(())
+                    })?,
+                )?;
+                let sp = spots.clone();
+                api.set(
+                    "viewing_spot",
+                    lua.create_function(move |_, (c, road): (mlua::Vector, mlua::Vector)| {
+                        sp.lock().unwrap().push((vec(c), vec(road)));
+                        Ok(())
+                    })?,
+                )?;
+                let s = spectators.clone();
+                api.set(
+                    "spectator",
+                    lua.create_function(move |_, (p, yaw, height): (mlua::Vector, f32, f32)| {
+                        let mut list = s.lock().unwrap();
+                        if !vec(p).is_finite() || !yaw.is_finite() || !(1.2..=2.2).contains(&height) {
+                            return Err(mlua::Error::runtime("invalid spectator"));
+                        }
+                        // Over the cap the rest of the stand stays empty.
+                        if list.len() < SPECTATOR_MAX {
+                            list.push((vec(p), yaw, height));
+                        }
+                        Ok(())
+                    })?,
+                )?;
+                let t = track.clone();
+                api.set(
+                    "at",
+                    lua.create_function(move |lua, d: f64| node_table(lua, &t.sample(d)))?,
                 )?;
                 let o = occupied.clone();
                 api.set(
@@ -468,30 +564,38 @@ impl Stage {
                     lua.create_function(move |_, (x, z): (f32, f32)| Ok(t.height(x, z)))?,
                 )?;
                 let r = road.clone();
+                let tv = venue.clone();
+                let shapes = tree_shapes.clone();
                 api.set(
                     "tree_clear",
                     lua.create_function(
                         move |_,
-                              (_variant, p, s, rot): (
+                              (model, p, s, rot): (
                             usize,
                             mlua::Vector,
                             mlua::Vector,
                             mlua::Vector,
                         )| {
                             let transform = xf(p, s, rot);
-                            let crown =
-                                Bounds::center(Vec3::new(0., 0.7, 0.), Vec3::new(0.22, 0.3, 0.22))
-                                    .transformed(transform);
+                            // The model's whole crown, widened by TREE_ROAD_GAP: no
+                            // branch reaches over the road or into the stands.
+                            let shape = shapes.get(model).copied().unwrap_or(
+                                Bounds::center(Vec3::new(0., 0.7, 0.), Vec3::new(0.22, 0.3, 0.22)));
+                            let crown = shape.transformed(transform);
+                            let crown = Bounds { lo: crown.lo - Vec3::new(TREE_ROAD_GAP, 0., TREE_ROAD_GAP),
+                                hi: crown.hi + Vec3::new(TREE_ROAD_GAP, 0., TREE_ROAD_GAP) };
                             let trunk = Bounds::center(
                                 Vec3::new(0., 0.3, 0.),
                                 Vec3::new(0.025, 0.3, 0.025),
                             )
                             .transformed(transform);
-                            Ok(!r.iter().any(|b| b.intersects(crown) || b.intersects(trunk)))
+                            let v = tv.lock().unwrap();
+                            Ok(!r.iter().chain(v.iter()).any(|b| b.intersects(crown) || b.intersects(trunk)))
                         },
                     )?,
                 )?;
                 let r = road.clone();
+                let mv = venue.clone();
                 let terrain = landscape.clone();
                 api.set(
                     "mesh_clear",
@@ -518,7 +622,7 @@ impl Stage {
                                 let mut bounds = plant.bounds.transformed(transform);
                                 bounds.lo -= Vec3::splat(rules.road_margin);
                                 bounds.hi += Vec3::splat(rules.road_margin);
-                                return Ok(!r.iter().any(|b| b.intersects(bounds))
+                                return Ok(!r.iter().chain(mv.lock().unwrap().iter()).any(|b| b.intersects(bounds))
                                     && plant.clears_ground(&terrain, transform, rules));
                             }
                             let (c, h) = match name.as_str() {
@@ -537,7 +641,7 @@ impl Stage {
                             let mut b = Bounds::center(c, h).transformed(xf(p, s, rot));
                             b.lo -= Vec3::splat(8.);
                             b.hi += Vec3::splat(8.);
-                            Ok(!r.iter().any(|x| x.intersects(b)))
+                            Ok(!r.iter().chain(mv.lock().unwrap().iter()).any(|x| x.intersects(b)))
                         },
                     )?,
                 )?;
@@ -675,7 +779,7 @@ impl Stage {
             .unwrap()
             .get::<mlua::Function>("build")
             .map_err(|e| e.to_string())?;
-        host.run(0,"build",|lua|function.call::<()>(lua.to_value(&serde_json::json!({"seed":race.world.track.seed,"biome":race.biome,"nodes":nodes.len(),"water":water}))?)).ok_or_else(||host.drain_log().join("\n"))?;
+        host.run(0,"build",|lua|function.call::<()>(lua.to_value(&serde_json::json!({"seed":race.world.track.seed,"biome":race.biome,"nodes":nodes.len(),"water":water,"length":race.world.track.length,"venue":venue_on()}))?)).ok_or_else(||host.drain_log().join("\n"))?;
         let mut materials = HashMap::new();
         let mut meshes = HashMap::<(String, String), (usize, Vec3, Vec3)>::new();
         let mut obstacles = Vec::new();
@@ -683,6 +787,8 @@ impl Stage {
         let mut counts = HashMap::new();
         let mut posters = Vec::new();
         let mut buildings = Vec::new();
+        let live = race.biome == "forest" && live_trees();
+        let mut recipe_trees = Vec::new();
         for r in requests.lock().unwrap().iter() {
             *counts.entry(r.mesh.clone()).or_insert(0) += 1;
             let (mesh, lo, hi) = if r.mesh.starts_with("tree") {
@@ -751,6 +857,18 @@ impl Stage {
                 dynamic.push((mesh, r.clone()));
                 continue;
             }
+            if live && r.mesh.starts_with("tree") {
+                // Luau scales a unit tree to its height and width; the
+                // recipe tree takes the height, foot and turn.
+                let (s, q, t) = r.xf.to_scale_rotation_translation();
+                let variant = r.mesh[4..].parse::<usize>().unwrap_or(0) % 4;
+                recipe_trees.push(render::foliage_runtime::RootPlacement { pos: t, yaw: q.to_euler(glam::EulerRot::YXZ).0,
+                    scale: s.y, variant, up: Vec3::Y });
+                if r.solid {
+                    obstacles.push(Obstacle::oriented(lo,hi,r.xf));
+                }
+                continue;
+            }
             let transform = if r.mesh.starts_with("tree") {
                 r.xf * tree_xf[r.mesh[4..].parse::<usize>().unwrap_or(0)]
             } else {
@@ -774,6 +892,7 @@ impl Stage {
                 buildings.push((b, scene.materials[materials[&r.mat] as usize].tint));
             }
         }
+        let tree_report = if recipe_trees.is_empty() { None } else { Some(grown_forest(scene, recipe_trees)?) };
         if race.biome == "city" {
             reflection_data(scene, &posters, &buildings);
         } else {
@@ -850,6 +969,19 @@ impl Stage {
         counts.insert("octopus".into(), animals.len());
         let walker_data = walkers.lock().unwrap().clone();
         let lamps = lamps.lock().unwrap().clone();
+        let crowd = spectator_crowd(scene, race, &spectators.lock().unwrap(), &mut materials);
+        counts.insert("spectators".into(), crowd.as_ref().map_or(0, |c| c.len()));
+        // Which graphics tier the venue saw, so a playtest log says why a
+        // stage raced without its crowd.
+        println!(
+            "stage {}: venue {} (graphics {}, phone {}, minimum {}), {} spectators",
+            race.biome,
+            if venue_on() { "on" } else { "off" },
+            app::graphics::chosen().map_or("auto", |l| l.name()),
+            crate::phone(),
+            super::visuals::minimum(),
+            crowd.as_ref().map_or(0, |c| c.len())
+        );
         Ok(Self {
             landscape,
             obstacles,
@@ -861,6 +993,11 @@ impl Stage {
             walker_meshes,
             counts,
             octopuses: animals,
+            crowd,
+            tree_report,
+            time: 0.,
+            excitement: 0.5,
+            spots: spots.lock().unwrap().clone(),
         })
     }
     pub fn capacity(&self) -> usize {
@@ -900,13 +1037,18 @@ impl Stage {
             });
         }
     }
-    pub fn flush(&self, gpu: &render::Gpu, renderer: &render::Renderer) -> Result<(), String> {
+    pub fn flush(&mut self, gpu: &render::Gpu, renderer: &render::Renderer) -> Result<(), String> {
         for animal in &self.octopuses {
             renderer.set_skinning_palette(gpu, animal.actor, &animal.palette)?;
+        }
+        if let Some(crowd) = &mut self.crowd {
+            crowd.mood(self.excitement, 0.);
+            crowd.flush(gpu, renderer, self.time)?;
         }
         Ok(())
     }
     pub fn update(&mut self, scene: &mut Scene, slots: &mut Slots, time: f32) {
+        self.time = time;
         for animal in &mut self.octopuses {
             animal.update(time);
         }
@@ -988,6 +1130,96 @@ impl Stage {
             }
         }
     }
+}
+/// Grow the forest on Warp's GPU forest (render::foliage_runtime), the
+/// path terrain_fly and Luau games' plants take: each variant cooked once
+/// (cached in build/cook-cache), every tree scaled from its grown height to
+/// the stage's 80-650 m.
+fn grown_forest(scene: &mut Scene, mut trees: Vec<render::foliage_runtime::RootPlacement>) -> Result<serde_json::Value, String> {
+    let started = std::time::Instant::now();
+    let cache = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../build/cook-cache");
+    let mut plants = Vec::new();
+    let mut heights = Vec::new();
+    let mut loaded = 0;
+    for (k, (species, age, seed)) in grown_variants().into_iter().enumerate() {
+        let look = if k % 2 == 0 {
+            render::plant_growth_assembly::Look::norway_spruce()
+        } else {
+            render::plant_growth_assembly::Look::jeffrey_pine()
+        };
+        let cooked = render::recipe_forest::cook_grown(&[(species, age, seed)], &render::plant_growth_assembly::Parts::for_look(&look), look, Some(&cache))?
+            .pop().ok_or("nothing cooked")?;
+        loaded += usize::from(cooked.loaded);
+        let bounds = cooked.plant.proxy().ok_or("grown tree has no proxy")?.source_bounds;
+        heights.push((bounds[1][1] - bounds[0][1]).max(1.));
+        plants.push(cooked.plant);
+    }
+    for t in &mut trees {
+        t.scale /= heights[t.variant];
+    }
+    let roots: Vec<_> = trees.iter().enumerate().map(|(i, &placement)| render::foliage_population::WorldRoot { id: i as u64 + 1, placement }).collect();
+    let species: Vec<_> = plants.iter().map(|plant| render::foliage_runtime::Species {
+        plant, category: render::scene::GeometryCategory::Trees, deformation: render::foliage_runtime::Deformation::Rigid,
+    }).collect();
+    // terrain_fly's quality policy: the pixel error never relaxes with distance.
+    let policy = render::aggregate_lod::Policy { max_error_pixels: 1.0, allow_sampled_optics: true, measured_source_cuts: false,
+        proxy_pixels: 1.0, proxy_pixels_from: 0.0, ..Default::default() };
+    render::foliage_runtime::plant_species_population(scene, &species, &roots, (roots.len() * 2).max(64), TREE_BRANCH_SLOTS, policy)?;
+    let mut counts = [0usize; 4];
+    for t in &trees { counts[t.variant] += 1; }
+    Ok(serde_json::json!({"route": "render::foliage_runtime (GPU forest)", "variants": grown_variants().iter().enumerate().map(|(k, (_, age, _))| format!("{} age {age}", if k % 2 == 0 { "norway spruce" } else { "jeffrey pine" })).collect::<Vec<_>>(),
+        "grown_heights_m": heights, "counts": counts, "trees": trees.len(), "loaded_from_cache": loaded, "ms": started.elapsed().as_secs_f64() * 1e3}))
+}
+/// Whether the stage gets its venue (grandstands, crowd, finish portal, light
+/// masts), like Growing Guns' stadium: only at Warp's high graphics level
+/// (`WARP_GRAPHICS` / `?graphics=`), never on the minimum renderer (Quest),
+/// phones, Android or the browser unless high was chosen there.
+pub fn venue_on() -> bool {
+    use app::graphics::{chosen, Level};
+    let level = chosen();
+    // Diagnostic only (A/B timing): SPACERACER_VENUE=0 races without it.
+    if std::env::var("SPACERACER_VENUE").is_ok_and(|v| v == "0") { return false; }
+    if super::visuals::minimum() || level.is_some_and(|l| l < Level::High) { return false; }
+    level == Some(Level::High) || !(crate::phone() || cfg!(any(target_os = "android", target_arch = "wasm32")))
+}
+/// Seat the grandstand spectators as Warp Humans. The block body and arms
+/// are only the crowd pass's required stand-in meshes: the humans renderer
+/// draws the people. The minimum renderer (phones, Quest) and the browser
+/// build keep the empty stands.
+fn spectator_crowd(scene: &mut Scene, race: &Race, spots: &[(Vec3, f32, f32)], materials: &mut HashMap<String, u32>)
+    -> Option<render::crowd::Crowd> {
+    // Diagnostic only (A/B timing): SPACERACER_CROWD=0 keeps the stands empty.
+    if spots.is_empty() || !venue_on() || std::env::var("SPACERACER_CROWD").is_ok_and(|v| v == "0") {
+        return None;
+    }
+    let m = mat(scene, "deck", materials);
+    let block = |scene: &mut Scene, c: Vec3, h: Vec3| {
+        let mut p = render::primitives::cube(m);
+        for v in &mut p.vertices { v.pos = (Vec3::from(v.pos) * h + c).to_array(); }
+        scene.add_mesh(&p.mesh())
+    };
+    let body = block(scene, Vec3::new(0., 0.5, 0.), Vec3::new(0.3, 1., 0.2));
+    let arms = block(scene, Vec3::new(0., 0.45, 0.), Vec3::new(0.5, 0.3, 0.1));
+    let mut crowd = render::crowd::Crowd::reserve(scene, spots.len());
+    let hash = |p: Vec3, k: u32| {
+        let mut v = (p.x.to_bits() as u64) ^ ((p.y.to_bits() as u64) << 21) ^ ((p.z.to_bits() as u64) << 42) ^ ((k as u64) << 7);
+        v = (v ^ (v >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        v = (v ^ (v >> 27)).wrapping_mul(0x94d049bb133111eb);
+        ((v ^ (v >> 31)) >> 40) as f32 / 16_777_216.
+    };
+    let seats: Vec<_> = spots.iter().map(|&(pos, yaw, scale)| render::crowd::Seat {
+        pos, yaw, scale, width: 0.72 + 0.26 * hash(pos, 1), phase: hash(pos, 2), tempo: hash(pos, 3),
+        hop: if hash(pos, 4) < 0.35 { 0. } else { 0.12 + 0.3 * hash(pos, 5) }, body, arms,
+    }).collect();
+    crowd.set_seats(scene, &seats, glam::Vec2::ZERO);
+    crowd.set_humans(race.world.track.seed as u64, &seats);
+    // The stands are lit by the authored ambient cube (Stage::build: 0.7 of
+    // the level sideways, 1.0 up), not the sky: give the people the same
+    // light, as the sky hemisphere that matches it sideways.
+    if race.environment.ambient > 0. {
+        crowd.set_ambient_lux(Some(race.environment.ambient * 1.4));
+    }
+    Some(crowd)
 }
 fn reflection_data(scene: &mut Scene, posters: &[Request], buildings: &[(Bounds, [f32; 3])]) {
     // Packed screen planes, facade boxes and a shared balanced spatial hierarchy.
@@ -1317,6 +1549,23 @@ mod tests {
                         .unwrap();
                 }
                 _ => unreachable!(),
+            }
+            // Elite viewing spots beside the road on every stage (with the
+            // venue's graphics level), and no spectator stands on a road.
+            if venue_on() {
+                let crowd = stage.crowd.as_ref().expect("spectators");
+                eprintln!("{biome}: {} spectators", crowd.len());
+                if biome == "cell" || biome == "ocean" {
+                    assert!(crowd.len() > 150, "{biome} has {} elite spectators", crowd.len());
+                }
+                for i in 0..crowd.len() {
+                    let p = crowd.position(i);
+                    let bad = race.world.track.nodes.iter().position(|n| {
+                        let d = n.geometry.p - p;
+                        (d.x * d.x + d.z * d.z).sqrt() <= n.geometry.width as f32 + 2. && (d.y).abs() <= 40.
+                    });
+                    assert!(bad.is_none(), "{biome} spectator {i} on the road at {p}, node {bad:?} of {}", race.world.track.nodes.len());
+                }
             }
             assert!(stage.landscape.heights.iter().all(|h| h.is_finite()));
             for n in &race.world.track.nodes {

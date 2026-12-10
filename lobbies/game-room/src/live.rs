@@ -141,6 +141,10 @@ pub struct Lobby {
     /// Dump instances and materials RoomBuild::pose changes.
     animated: (Vec<usize>, Vec<usize>),
     pub(crate) time: f32,
+    /// A game that could not start: its title, why, and since when (room
+    /// time). The HUD's red panel shows it a while, on every host
+    /// ([`Lobby::set_party`]: the daemon's `game_issues`, a page's `load_error`).
+    pub load_error: Option<(String, String, f32)>,
     since_paint: f32,
     pub(crate) screens_dirty: bool,
     /// Keyboard and pad players of a demo (`play`).
@@ -176,6 +180,10 @@ pub struct Lobby {
     pub(crate) featured_visible: bool,
     pub(crate) bumpers_visible: bool,
     display_active: Option<bool>,
+    /// The room's window had the focus last frame.
+    had_focus: bool,
+    /// When Alt, the Windows key or a mouse button was last seen down.
+    switch_keys_at: f32,
     /// When the host last handed the screen over or took it back.
     display_at: web_time::Instant,
     /// Open betas loading or playing now, since when ([`Lobby::watch_beta`]).
@@ -207,11 +215,18 @@ pub struct Lobby {
     pub catalog: crate::catalog::Catalog,
     /// The visit-a-room code field over the QR code (visit.rs).
     pub visit: crate::visit::Visit,
+    /// The controller card's state (card.rs).
+    pub(crate) card: crate::card::CardState,
+    /// The host page's notice ("Play with strangers"), drawn as a card
+    /// under the controller card, and its buttons clicked since the host
+    /// last took them (Joep, 10 December: same components as the room's).
+    pub notice: Option<crate::card::Card>,
+    pub notice_pressed: Vec<String>,
     pub(crate) hud_size: [u32; 2],
     pub(crate) mouse: crate::mouse::Mouse,
-    /// Without a host: the commands the lobby would have sent it, for a host
-    /// in the same program to take (the browser build, examples/browser/main.rs).
-    pub outbox: Option<Vec<serde_json::Value>>,
+    /// Without a daemon: the host in the same program (embed.rs), what it
+    /// can do and what the lobby asked of it (the browser and Android hosts).
+    pub embedded: Option<crate::embed::Embedded>,
 }
 
 /// Width of every prompt screen in the live lobby.
@@ -252,7 +267,7 @@ impl Lobby {
     /// A controller that hasn't joined pressed something (not A): the
     /// pads on the table jiggle, as for a host's unjoined controller.
     pub fn pad_heard(&mut self) {
-        if self.accepts_input() { self.mood.pad_activity = 2.0; self.mood.pad_hop = 0.0; }
+        if self.accepts_input() { self.mood.pad_activity = 2.0; self.mood.pad_hop = 0.0; self.unjoined_heard(); }
     }
 
     /// A key was typed: the keyboard on the table hops and a few keys dip,
@@ -311,11 +326,11 @@ impl Lobby {
         let mut lobby = Self {
             build, stage, actors_view: actors_view.expect("actor meshes"), world: World::new(7), host: Host::new(&lobby_id), client, profiles: vec![], actors: HashMap::new(),
             next_order: 0, sheets_dirty: true, screen: None, show: Show::default(), prompts: HashMap::new(), prompt_active: HashMap::new(), nudges: Default::default(), started_once: false, prompt_glow: HashMap::new(),
-            mood: Mood::default(), animated, time: 0.0, since_paint: 0.0, screens_dirty: true, local: vec![], bots: HashMap::new(), rng: Pcg::new(42), uploaded: false,
+            mood: Mood::default(), animated, time: 0.0, load_error: None, since_paint: 0.0, screens_dirty: true, local: vec![], bots: HashMap::new(), rng: Pcg::new(42), uploaded: false,
             props: props.expect("props"), board: board.expect("board"), events: vec![], controllers: HashMap::new(), held: HashMap::new(), input_blocked: HashSet::new(), menus: HashMap::new(),
             bench: vec![], phones: vec![], lost_since: HashMap::new(), toasts: vec![], unjoined: HashMap::new(), table: Default::default(), jukebox_gone: false, visit_shown: false, holds: HashMap::new(), station_cooldown: HashMap::new(),
             pickup_cooldown: 0.0, item_presses: HashMap::new(), pressed_flash: HashMap::new(), claims: HashMap::new(), pop_box: None, featured_visible: false,
-            bumpers_visible: false, display_active: None, display_at: web_time::Instant::now(), beta_seen: HashMap::new(), beta_told: HashSet::new(), quit: false, web_tx, web_rx, links_due: 0.0, last_queue: vec![], featured, bumpers, key_dips: vec![0.0; keyboard.len()], keyboard, key_hop: 99.0, keyboard_shown: false, join_with: JoinWith::Pad, key_activity: 0.0, deeper, catalog: Default::default(), visit: Default::default(), hud_size: [1920, 1080], mouse: Default::default(), outbox: None,
+            bumpers_visible: false, display_active: None, had_focus: false, switch_keys_at: -10.0, display_at: web_time::Instant::now(), beta_seen: HashMap::new(), beta_told: HashSet::new(), quit: false, web_tx, web_rx, links_due: 0.0, last_queue: vec![], featured, bumpers, key_dips: vec![0.0; keyboard.len()], keyboard, key_hop: 99.0, keyboard_shown: false, join_with: JoinWith::Pad, key_activity: 0.0, deeper, catalog: Default::default(), visit: Default::default(), card: Default::default(), notice: None, notice_pressed: vec![], hud_size: [1920, 1080], mouse: Default::default(), embedded: None,
         };
         lobby.prompts = lobby.build.prompts.iter().map(|p| (p.name.clone(), Prompt {
             items: p.items.iter().map(|(k, t)| (k.clone(), t.clone(), true)).collect(), enabled: true, ..Default::default() })).collect();
@@ -614,7 +629,8 @@ impl Lobby {
             } else if let Some(loading) = h.loading_session(&id) {
                 banner.kicker = h.loading_kicker(&id);
                 banner.color = crate::lobby::AMBER;
-                banner.detail = loading.label;
+                // Whether it starts by itself (host.rs tv_station).
+                banner.detail = if h.start_pending() { format!("{} · starts once loaded", loading.label) } else { format!("{} · Y at TV: play when ready", loading.label) };
                 banner.loading = h.loading_shown(&id);
             } else if warm.is_object() && get(warm, "game", "") == id && warm["phase"] == "ready" {
                 banner.kicker = "UP NEXT · READY".into();
@@ -642,7 +658,10 @@ impl Lobby {
         show.queue_first = upcoming.len() - cabinet.len();
         show.shelf = h.shelf_games().iter().map(|g| game_of(g)).collect();
         show.shelf_offset = h.shelf_offset;
-        if show.covers.len() != self.catalog.covers.values().flatten().count() {
+        // By the images, not their count: a cover that replaces another (the
+        // host's download of a store URL) is a new image.
+        let covers = self.catalog.covers.values().flatten().map(|c| c.image.0).sum::<u64>();
+        if show.covers.values().map(|c| c.image.0).sum::<u64>() != covers {
             show.covers = self.catalog.covers.iter().filter_map(|(id, c)| Some((id.clone(), c.clone()?))).collect();
             self.screens_dirty = true;
         }
@@ -686,9 +705,13 @@ impl Lobby {
             let bob = Vec3::new(0.0, self.prompt_bob(&p.name, p.pos.x), 0.0);
             let at = Affine3A::from_scale_rotation_translation(Vec3::new(stretch * PROMPT_SCALE, PROMPT_SCALE, 1.0), Quat::IDENTITY, p.pos + bob);
             self.stage.room.dump.instances[p.instance].transform = glam::Mat4::from(at).to_cols_array();
-            changed.push((p.instance, active));
+            // Drawn in the HUD (hud.rs `room_prompts`), never as the quad.
+            let _ = active;
+            changed.push((p.instance, false));
             let glow = self.prompt_glow.entry(p.name.clone()).or_insert(0.85);
-            let target = if active { 1.6 } else { 0.85 };
+            // As painted when shown, so a prompt in the room has the same
+            // colours as the same prompt in the HUD (an item's B Pick up).
+            let target = if active { 1.0 } else { 0.85 };
             let next = if (*glow - target).abs() <= delta * 3.0 { target } else { *glow + (target - *glow).signum() * delta * 3.0 };
             if next != *glow {
                 *glow = next;
@@ -829,6 +852,17 @@ impl Game for Lobby {
         // between "Play next" and the game showing, the room is still what
         // everyone looks at and must not stutter.
         if self.display_active == Some(false) && !frame.focused { std::thread::sleep(std::time::Duration::from_millis(100)); }
+        // The focus came to the room while a game has the screen and the host
+        // did not bring the room up: give it back to the game before the host
+        // takes it for an Alt+Tab and pauses the game (Joep, 2026-12-05: F4
+        // and other keys in a game "opened the lobby").
+        if app::manners::switching_keys_down() { self.switch_keys_at = self.time; }
+        let on_purpose = self.time - self.switch_keys_at < 0.8;
+        if frame.focused && !self.had_focus && !on_purpose && self.display_active == Some(false) && self.display_at.elapsed().as_secs_f32() > 1.0 && app::manners::give_focus_back() {
+            self.had_focus = false;
+        } else {
+            self.had_focus = frame.focused;
+        }
         let delta = frame.dt;
         self.time += delta;
         // A fresh renderer (the browser host switched to a game and back)
@@ -838,6 +872,7 @@ impl Game for Lobby {
             frame.set_scene(&self.stage.scene, &self.stage.light);
             let mut screen = Screen::new(frame.gpu)?;
             self.stage.upload(frame.gpu, frame.renderer().unwrap(), &mut screen)?;
+            self.props.renderer_ready(frame.gpu, frame.renderer().unwrap())?;
             self.screen = Some(screen);
             self.uploaded = true;
             self.since_paint = 1.0;

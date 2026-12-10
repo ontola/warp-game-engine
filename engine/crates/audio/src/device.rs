@@ -175,15 +175,15 @@ fn play(device: &cpal::Device, supported: &cpal::SupportedStreamConfig, src: &Sh
     let s = src.clone();
     let stream = match supported.sample_format() {
         cpal::SampleFormat::F32 => device.build_output_stream(config, move |out: &mut [f32], _: &_| match s.try_lock() {
-            Ok(mut src) => src.render(out, channels),
-            Err(_) => out.fill(0.0),
+            Ok(mut src) if !crate::muted() => src.render(out, channels),
+            _ => out.fill(0.0),
         }, err, None),
         cpal::SampleFormat::I16 => {
             let mut buf = Vec::new();
             device.build_output_stream(config, move |out: &mut [i16], _: &_| {
                 buf.clear();
                 buf.resize(out.len(), 0.0);
-                if let Ok(mut src) = s.try_lock() { src.render(&mut buf, channels); }
+                if !crate::muted() && let Ok(mut src) = s.try_lock() { src.render(&mut buf, channels); }
                 for (o, s) in out.iter_mut().zip(&buf) { *o = (s.clamp(-1.0, 1.0) * 32767.0) as i16; }
             }, err, None)
         }

@@ -5,7 +5,7 @@
 // Fails on any page error, console error or worker error, and drives the
 // freeze watch (a short freeze, a long one, Report, Back + Y).
 //
-// Run before pushing a change to lobbies/game-room/examples/browser/*.js or
+// Run before pushing a change to lobbies/game-room/host/web/*.js or
 // index.html (a worker heartbeat that threw broke every Play release check,
 // 30 November 2026):
 //   node --test engine/tools/test_browser_page.cjs
@@ -15,7 +15,7 @@ const { readFileSync, existsSync } = require('node:fs');
 const { join, extname } = require('node:path');
 const { test } = require('node:test');
 
-const DIR = join(__dirname, '../../lobbies/game-room/examples/browser');
+const DIR = join(__dirname, '../../lobbies/game-room/host/web');
 const ORIGIN = 'http://page.test';
 const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.jpg': 'image/jpeg', '.png': 'image/png', '.json': 'application/json' };
 

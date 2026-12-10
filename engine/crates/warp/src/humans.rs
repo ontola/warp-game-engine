@@ -28,12 +28,24 @@ pub const PHONE_SHARE: usize = 250;
 const BROWSER_VARIETY: usize = 2;
 
 use crate::config::HumanPool;
+use crate::online::{self, CrowdUpdate, WDoll, WHuman};
 
 const RIG_JSON: &[u8] = include_bytes!("../../../assets/humans/rig/player-rig.json");
 const RIG_ANIM: &[u8] = include_bytes!("../../../assets/humans/rig/player.anim.bin");
 
 /// Where unused actors wait.
 const HIDDEN: Vec3 = Vec3::new(0.0, -500.0, 0.0);
+/// Walking frames of the distant residents per cycle (a standing frame follows).
+pub(crate) const STREET_FRAMES: usize = 12;
+/// Triangles of a distant resident: its own fitted body, simplified.
+pub(crate) const STREET_TRIANGLES: usize = 900;
+
+/// The distant residents' colour channels (shirt, trousers, shoes, skin,
+/// hair) of each fitted surface tag (`StreetMaterials::dress`).
+fn street_channel(tag: u32) -> Option<u8> {
+    Some(match tag { 12 | 15 | 16 => 0, 14 => 1, 3 | 17 => 2, 20..=22 => 4, _ => 3 })
+}
+
 
 /// The capture skeleton's bones and the rig's joint names.
 const JOINTS: [(Bone, &str); BONES] = [
@@ -189,6 +201,9 @@ impl Rig {
         }
         Ok(Rig { character, lib, joint, skeleton, palms, capture, walk, jog, sprint, idle, crouch, crouch_idle, clips })
     }
+
+    /// Metres one walking cycle covers at the rig's size.
+    pub(crate) fn walk_metres(&self) -> f32 { self.walk.metres }
 
     /// A person's skeleton: the rig's with the spine, head and arms where
     /// that person's body has them (`Character::warp_human_joints`).
@@ -360,6 +375,9 @@ pub struct Humans {
     error: Option<String>,
     /// The limp (`humans.ragdoll`), by person.
     dolls: crate::ragdoll::Dolls,
+    /// An online follower's limp people: the host's posed joints (model
+    /// space, `JOINTS` order) and the centre under the hips.
+    mirrored_dolls: BTreeMap<u32, (Vec<Mat4>, Vec3)>,
 }
 
 /// The facing of a human with `yaw`: 0 faces +z, a quarter turn faces +x.
@@ -393,10 +411,36 @@ impl Pool {
         self.person(name, k + 733).body_scale() / source
     }
 
+    /// The distant resident of `body`: that body's own fitted model cut to
+    /// about `STREET_TRIANGLES`, posed on its own skeleton by the same walk
+    /// the fitted people use, `STREET_FRAMES` phases of one cycle and then
+    /// standing. Each frame is (positions, normals, triangles, channel per triangle).
+    fn street_frames(&self, rig: &Rig, name: &str, body: usize) -> (assets::skinned::FarMesh, Vec<(Vec<Vec3>, Vec<Vec3>)>) {
+        let model = &self.models[body % self.models.len()];
+        let far = model.far_mesh(STREET_TRIANGLES, street_channel, Some((3, &[0, 1, 2])));
+        let skeleton = self.skeleton(rig, name, body);
+        let mut palette = vec![Mat4::IDENTITY; model.joint_count];
+        let frames = (0..=STREET_FRAMES).map(|k| {
+            let standing = k == STREET_FRAMES;
+            let gait = Gait { phase: k as f32 / STREET_FRAMES as f32, speed: if standing { 0.0 } else { 1.3 } };
+            let p = Person::posed(name, body, gait);
+            pose(rig, skeleton, &p, self.zombie, 1.0, &mut palette);
+            far.pose(&palette)
+        }).collect();
+        (far, frames)
+    }
+
     /// The skeleton of the person in `slot`.
     fn skeleton<'a>(&'a self, rig: &'a Rig, name: &str, slot: usize) -> &'a Skeleton {
         let all = self.skeletons.get_or_init(|| (0..self.cfg.variety.max(1)).filter_map(|k| rig.skeleton_of(&self.person(name, k)).ok()).collect());
         all.get(slot % self.cfg.variety.max(1)).unwrap_or(&rig.skeleton)
+    }
+}
+
+impl Person {
+    /// A person standing at the origin in `gait`, for baking poses.
+    fn posed(pool: &str, slot: usize, gait: Gait) -> Self {
+        Person { pool: pool.to_string(), slot, look: slot, size: Vec3::ONE, resident: None, pos: Vec3::ZERO, yaw: 0.0, visible: true, prev_pos: Vec3::ZERO, prev_yaw: 0.0, legs: 0.0, prev_legs: 0.0, from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, age: 0.0, fresh: false }
     }
 }
 
@@ -443,6 +487,7 @@ impl Humans {
 
     pub fn remove(&mut self, id: u32) -> bool {
         self.dolls.remove(id);
+        self.mirrored_dolls.remove(&id);
         let Some(p) = self.people.remove(&id) else { return false };
         if let Some(pool) = self.pools.get_mut(&p.pool) {
             pool.used[p.slot] = false;
@@ -455,6 +500,7 @@ impl Humans {
         for p in self.pools.values_mut() { p.used.fill(false); p.distant.clear(); }
         self.people.clear();
         self.dolls.clear();
+        self.mirrored_dolls.clear();
     }
 
     /// Free and total slots of a pool.
@@ -708,11 +754,17 @@ impl Humans {
             if pool.cfg.distant == 0 { continue; }
             pool.looks = (0..pool.look_count()).map(|i| pool.street_look(name, i)).collect();
             let sizes = (0..pool.look_count()).map(|i| pool.street_size(name, i)).collect();
-            pool.distant.attach(scene, pool.cfg.distant, &pool.looks, sizes, pool.cfg.variety.max(1), pool.cfg.skin.as_deref().and_then(parse_rgb));
+            let bodies: Vec<_> = (0..pool.cfg.variety.max(1)).map(|b| pool.street_frames(rig, name, b)).collect();
+            pool.distant.attach(scene, pool.cfg.distant, &pool.looks, sizes, pool.cfg.variety.max(1), pool.cfg.skin.as_deref().and_then(parse_rgb), &bodies, rig.walk_metres());
         }
         self.palettes = palettes;
         self.attached = true;
         Ok(note)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn street_frames_for_test(&self, pool: &str, body: usize) -> (assets::skinned::FarMesh, Vec<(Vec<Vec3>, Vec<Vec3>)>) {
+        self.pools[pool].street_frames(Rig::shared().unwrap(), pool, body)
     }
 
     pub fn attached(&self) -> bool { self.attached }
@@ -753,7 +805,7 @@ impl Humans {
             let pos = p.prev_pos.lerp(p.pos, alpha);
             let turn = (p.yaw - p.prev_yaw + PI).rem_euclid(TAU) - PI;
             let yaw = p.prev_yaw + turn * alpha;
-            let limp = doll_pose(rig, &self.dolls, *id, alpha, &mut self.palettes[k]);
+            let limp = doll_pose(rig, &self.dolls, &self.mirrored_dolls, *id, alpha, &mut self.palettes[k]);
             if limp.is_none() { pose(rig, pool.skeleton(rig, &p.pool, p.slot), p, pool.zombie, alpha, &mut self.palettes[k]); }
             model.pose_face(&mut self.palettes[k], p.age);
             let h = pool.actors[p.slot];
@@ -794,18 +846,90 @@ impl Humans {
         true
     }
 
+    pub(crate) fn distant_crowds(&self) -> impl Iterator<Item = (&str, &crate::distant_humans::Distant)> {
+        self.pools.iter().filter(|(_, pool)| pool.cfg.distant > 0)
+            .map(|(name, pool)| (name.as_str(), &pool.distant))
+    }
+
+    /// The fitted people as an online follower sees them.
+    pub(crate) fn mirror_people(&self) -> BTreeMap<u32, WHuman> {
+        let rig = Rig::shared().ok();
+        self.people.iter().map(|(&id, p)| {
+            let doll = rig.and_then(|rig| {
+                let mut palette = vec![Mat4::IDENTITY; rig.character.joint_count];
+                let centre = doll_pose(rig, &self.dolls, &self.mirrored_dolls, id, 1.0, &mut palette)?;
+                let joints = JOINTS.iter().map(|(b, _)| { let c = palette[rig.joint[*b as usize]].to_cols_array(); [c[0], c[1], c[2], c[4], c[5], c[6], c[8], c[9], c[10], c[12], c[13], c[14]] }).collect();
+                Some(WDoll { centre: online::mm(centre), joints })
+            });
+            (id, WHuman {
+                pool: p.pool.clone(), slot: p.slot as u16, look: p.look as u16, size: online::mm(p.size), resident: p.resident.map(|r| r as u32),
+                pos: online::mm(p.pos), yaw: online::angle(p.yaw), visible: p.visible, pose: p.pose.clone(),
+                t: (p.t.clamp(0.0, 1.0) * 65535.0).round() as u16, tired: (p.tired.clamp(0.0, 1.0) * 255.0).round() as u8,
+                coil: (p.coil.clamp(-1.0, 1.0) * 10000.0).round() as i16,
+                hold: [online::mm(p.hold.grip), online::mm(p.hold.support)], pitch: online::angle(p.hold.pitch), doll,
+            })
+        }).collect()
+    }
+
+    /// An online follower: show these people as the host has them (and
+    /// forget `gone`), and the street crowds' new batches.
+    pub(crate) fn mirror_in(&mut self, people: &[(u32, WHuman)], gone: &[u32], crowds: &[(String, CrowdUpdate)]) {
+        for id in gone { self.remove(*id); }
+        for (id, w) in people {
+            let Some(pool) = self.pools.get_mut(&w.pool) else { continue };
+            let slot = w.slot as usize;
+            if slot >= pool.used.len() { continue; }
+            let same = self.people.get(id).is_some_and(|p| p.pool == w.pool && p.slot == slot);
+            if !same {
+                if let Some(old) = self.people.remove(id) && let Some(op) = self.pools.get_mut(&old.pool) { op.used[old.slot] = false; }
+                let pool = self.pools.get_mut(&w.pool).unwrap();
+                // Whoever the follower still had in that slot gives it up.
+                if pool.used[slot] && let Some(other) = self.people.iter().find(|(_, p)| p.pool == w.pool && p.slot == slot).map(|(k, _)| *k) { self.people.remove(&other); self.mirrored_dolls.remove(&other); }
+                pool.used[slot] = true;
+                let pos = online::unmm(w.pos);
+                let yaw = online::unangle(w.yaw);
+                self.people.insert(*id, Person { pool: w.pool.clone(), slot, look: 0, size: Vec3::ONE, resident: None, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, from: Gait::default(), to: Gait::default(), pose: String::new(), hold: Hold::default(), prev_hold: Hold::default(), t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, age: (hash(*id as u64, 7) % 1000) as f32 * 0.01, fresh: true });
+                self.next = self.next.max(id + 1);
+            }
+            let p = self.people.get_mut(id).unwrap();
+            p.look = w.look as usize;
+            p.size = online::unmm(w.size);
+            p.resident = w.resident.map(|r| r as usize);
+            p.pos = online::unmm(w.pos);
+            p.yaw = online::unangle(w.yaw);
+            p.set_visible(w.visible);
+            p.pose.clone_from(&w.pose);
+            p.t = w.t as f32 / 65535.0;
+            p.tired = w.tired as f32 / 255.0;
+            p.coil = w.coil as f32 / 10000.0;
+            p.hold = Hold { grip: online::unmm(w.hold[0]), support: online::unmm(w.hold[1]), pitch: online::unangle(w.pitch) };
+            match &w.doll {
+                Some(d) => {
+                    let joints = d.joints.iter().map(|c| Mat4::from_cols_array(&[c[0], c[1], c[2], 0.0, c[3], c[4], c[5], 0.0, c[6], c[7], c[8], 0.0, c[9], c[10], c[11], 1.0])).collect();
+                    self.mirrored_dolls.insert(*id, (joints, online::unmm(d.centre)));
+                }
+                None => { self.mirrored_dolls.remove(id); }
+            }
+        }
+        // Removal can return a fitted resident to its street slot. The host's
+        // final visibility for that slot takes precedence.
+        for (pool, update) in crowds {
+            if let Some(pool) = self.pools.get_mut(pool) { pool.distant.apply_update(update); }
+        }
+    }
+
     /// Where a person's head is now, from the rig alone (no renderer needed).
     pub fn head(&self, id: u32) -> Option<Vec3> { self.joint(id, "head") }
 
     /// Where one of a person's joints is now (`JOINT_NAMES`), in the world.
     pub fn joint(&self, id: u32, name: &str) -> Option<Vec3> {
         let bone = JOINT_NAMES.iter().find(|(n, _)| *n == name)?.1;
-        if bone == Bone::Pelvis && let Some(hips) = self.dolls.hips(id) { return Some(hips); }
+        if bone == Bone::Pelvis && !self.mirrored_dolls.contains_key(&id) && let Some(hips) = self.dolls.hips(id) { return Some(hips); }
         let p = self.people.get(&id)?;
         let rig = Rig::shared().ok()?;
         let zombie = self.pools.get(&p.pool).is_some_and(|pool| pool.zombie);
         let mut palette = vec![Mat4::IDENTITY; rig.character.joint_count];
-        let limp = doll_pose(rig, &self.dolls, id, 1.0, &mut palette);
+        let limp = doll_pose(rig, &self.dolls, &self.mirrored_dolls, id, 1.0, &mut palette);
         let skeleton = self.skeleton(rig, p);
         if limp.is_none() { pose(rig, skeleton, p, zombie, 1.0, &mut palette); }
         let j = rig.joint[bone as usize];
@@ -817,7 +941,11 @@ impl Humans {
 
 /// A ragdoll's palette, centred under its hips (for the culling bounds):
 /// the answer is that centre, in model space. None when standing.
-fn doll_pose(rig: &Rig, dolls: &crate::ragdoll::Dolls, id: u32, alpha: f32, palette: &mut [Mat4]) -> Option<Vec3> {
+fn doll_pose(rig: &Rig, dolls: &crate::ragdoll::Dolls, mirrored: &BTreeMap<u32, (Vec<Mat4>, Vec3)>, id: u32, alpha: f32, palette: &mut [Mat4]) -> Option<Vec3> {
+    if let Some((joints, centre)) = mirrored.get(&id) {
+        for ((bone, _), m) in JOINTS.iter().zip(joints) { palette[rig.joint[*bone as usize]] = *m; }
+        return Some(*centre);
+    }
     let deltas = dolls.deltas(id, alpha)?;
     let doll = dolls.dolls.get(&id)?;
     let hips = rig.joint[Bone::Pelvis as usize];

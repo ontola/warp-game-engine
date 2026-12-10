@@ -9,9 +9,6 @@ const DEFORMING:u32=1u|8u|16u|32u|64u;
 const SEE_THROUGH:u32=1u|64u|256u|512u;
 // A cluster is drawn when its own error projects to at most the threshold
 // and its group's simplified replacement would project above it.
-// Adreno 650 misreports OpArrayLength for struct arrays (four 80-byte
-// instances report two). The renderer already fixes this count at construction.
-override INSTANCE_COUNT: u32 = 0u;
 override CLUSTER_BUCKETS: bool = true;
 // Opaque clusters draw first through a pipeline without `discard` (early
 // depth); alpha-tested ones after it. Needs CLUSTER_BUCKETS.
@@ -125,12 +122,18 @@ struct SpatialGroups {header:vec4<u32>,groups:array<SpatialGroup>}
 // The BVH, spatial groups, their members, the sun owner lists, materials
 // and crown replacement words, copied into one buffer (cull_tables.rs);
 // vec4 0 says where the first four start, vec4 1.x how many member words
-// there are.
+// there are, vec4 1.w how many instances the scene has.
 @group(1) @binding(8) var<storage,read> cull_tables: array<vec4<u32>>;
 fn cull_table_word(at: u32) -> u32 { let v = cull_tables[at >> 2u]; return v[at & 3u]; }
 fn cluster_tree_at(i: u32) -> u32 { return cull_table_word(cull_tables[0].x + i); }
 fn spatial_member(i: u32) -> u32 { return cull_table_word(cull_tables[0].y + i); }
 fn spatial_members_len() -> u32 { return cull_tables[1].x; }
+// The scene's instance count, fixed for the renderer's life. A run-time word,
+// not an override constant, so the cull pipelines are the same for every
+// scene (one shader cache entry across games). Not arrayLength(&instances):
+// Adreno 650 misreports OpArrayLength for struct arrays (four 80-byte
+// instances report two).
+fn instance_count() -> u32 { return cull_tables[1].w; }
 fn sun_owner(i: u32) -> u32 { return cull_table_word(cull_tables[0].z + i); }
 fn spatial_header() -> vec4<u32> { return cull_tables[cull_tables[0].w]; }
 fn spatial_group(i: u32) -> SpatialGroup {
@@ -271,8 +274,11 @@ fn projected(err: f32, c: vec3<f32>, r: f32) -> f32 {
 // only within lod.z metres of a camera (lod_cams, lod.w of them). A Warp
 // Human is ~40k triangles with no coarser level; further away the near map
 // still has it (phones: 58 pedestrians were 2.3 M sun triangles, 78 ms).
+// Phones also leave out SMALL casters there (bounding radius under 1.25 m:
+// street silhouettes, props, hands), whatever their kind: their shadows are
+// a few texels of a 2048 map and Warp Theft Auto had 768 silhouettes casting.
 fn far_skinned_caster(inst: Instance) -> bool {
-    if view.lod.z <= 0.0 || (inst.flags & 64u) == 0u { return false; }
+    if view.lod.z <= 0.0 || ((inst.flags & 64u) == 0u && inst.sphere.w >= 1.25) { return false; }
     for (var k = 0u; k < u32(view.lod.w); k++) {
         if distance(inst.sphere.xyz, view.lod_cams[k].xyz) < view.lod.z + inst.sphere.w { return false; }
     }
@@ -395,7 +401,7 @@ var<workgroup> member_plan: u32;
 // storage reads. Lane 0 decides whatever guards a barrier and shares it with a
 // uniform load, which is a barrier as well.
 fn cull_instance(id: u32, li: u32) {
-    if id >= INSTANCE_COUNT { return; }
+    if id >= instance_count() { return; }
     let inst = instances[id];
     if !virtual_owner(inst) { cull_member(id, inst, li); return; }
     // A virtual branch: its own policy (a branch on voxels is skipped
@@ -640,7 +646,7 @@ fn cull_sun_dynamic(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocat
 @compute @workgroup_size(64)
 fn instance_broadphase(@builtin(global_invocation_id) gid: vec3<u32>) {
     let id = gid.x + gid.y * 65535u * 64u;
-    if id >= INSTANCE_COUNT { return; }
+    if id >= instance_count() { return; }
     let inst = instances[id];
     let policy = instance_policy(id, inst);
     if policy == 2u { atomicAdd(&cull_draw.counter[3], 1u); }
@@ -655,7 +661,7 @@ fn instance_broadphase(@builtin(global_invocation_id) gid: vec3<u32>) {
 fn instance_dispatch() {
     let count = atomicLoad(&cull_draw.counter[11]);
     let overflow = count > arrayLength(&cull_draw.draw_map);
-    let dispatch_count = select(count, INSTANCE_COUNT, overflow);
+    let dispatch_count = select(count, instance_count(), overflow);
     cull_draw.args[0] = min(dispatch_count, 65535u);
     cull_draw.args[1] = (dispatch_count + 65534u) / 65535u;
     cull_draw.args[2] = 1u;
@@ -671,7 +677,7 @@ fn cull_compacted(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocatio
         let count = atomicLoad(&cull_draw.counter[11]);
         let overflow = count > arrayLength(&cull_draw.draw_map);
         cull_owner = NO_OWNER;
-        if slot < select(count, INSTANCE_COUNT, overflow) {
+        if slot < select(count, instance_count(), overflow) {
             cull_owner = slot;
             if !overflow { cull_owner = cull_draw.draw_map[slot]; }
         }
@@ -764,7 +770,7 @@ fn spatial_dispatch() {
     let count=atomicLoad(&cull_draw.counter[11]);let overflow=count>spatial_header().z;
     let mismatch=atomicLoad(&cull_draw.counter[29])!=atomicLoad(&cull_draw.counter[30]);
     let fallback=overflow || mismatch;
-    let n=select(count,INSTANCE_COUNT,fallback);
+    let n=select(count,instance_count(),fallback);
     cull_draw.args[0]=min(n,65535u);cull_draw.args[1]=(n+65534u)/65535u;cull_draw.args[2]=1u;
     if fallback {
         // The consumer already recognizes an over-capacity count as the exact
@@ -781,7 +787,7 @@ fn spatial_owner(slot:u32,li:u32)->u32 {
     if li==0u {
         let count=atomicLoad(&cull_draw.counter[11]);let overflow=count>spatial_header().z;
         cull_owner=NO_OWNER;
-        if slot<select(count,INSTANCE_COUNT,overflow) {
+        if slot<select(count,instance_count(),overflow) {
             cull_owner=slot;
             if !overflow {cull_owner=spatial_owners[slot];}
         }
@@ -846,7 +852,7 @@ fn prepare_tree_phase() {
     for(var i=4u;i<12u;i++){atomicStore(&cull_draw.counter[i],0u);atomicStore(&cull_draw.counter[i+36u],0u);}
     if tree_phase.w>0.5 {
         let pending=atomicLoad(&cull_draw.counter[19]);
-        let groups=select((pending+63u)/64u,INSTANCE_COUNT,pending>u32(tree_phase.y));
+        let groups=select((pending+63u)/64u,instance_count(),pending>u32(tree_phase.y));
         cull_draw.args[0]=min(groups,65535u);cull_draw.args[1]=(groups+65534u)/65535u;cull_draw.args[2]=1u;
     }
 }
@@ -920,7 +926,7 @@ fn scatter(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroup
 @compute @workgroup_size(64)
 fn cull_simple(@builtin(global_invocation_id) gid:vec3<u32>) {
     let id=gid.x+gid.y*65535u*64u;
-    if id>=INSTANCE_COUNT {return;}
+    if id>=instance_count() {return;}
     if view.extra.y>1.5 && view.grass.w>0.0 {
         let first=u32(view.grass.z); let count=u32(view.grass.w);
         if id>=first && id-first<count {return;}
@@ -954,7 +960,7 @@ fn cull_simple(@builtin(global_invocation_id) gid:vec3<u32>) {
 @group(2) @binding(0) var<uniform> shadow_damage_words:array<vec4<u32>,32>;
 var<workgroup> damaged_owner:bool;
 fn cull_damaged_instance(id:u32,li:u32) {
-    if id>=INSTANCE_COUNT {return;}
+    if id>=instance_count() {return;}
     if li==0u {
         let inst=instances[id];
         let radius=max(inst.sphere.w,0.)+max(cull_wind[id].z,0.);

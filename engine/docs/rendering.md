@@ -36,7 +36,16 @@ and the measurements and dead ends are in the [development log](log/README.md).
 - **Shader specialisation.** The shade pipeline compiles only the paths the
   scene's materials and resources can reach (`shade_features.rs`); images
   are pixel-identical to compiling everything. A pipeline cache shortens
-  later starts.
+  later starts. Each pipeline of the shade module gets only the override
+  constants its entry point can read (naga's compaction to that entry,
+  `shaders::GameFree::constants`), so kernels such as classify, the sky
+  transmittance bake and the RSM filters have the same key in every game.
+  In a browser and with the compact shade (`KERN_SHADE_PROFILES`), the
+  feature constants are rounded up to one of two fixed profiles, `base`
+  (foliage, irradiance volume, skin and hair: the room and every Luau game)
+  and `vehicles` (all material features), so games with slightly different
+  scenes share the room's shade kernels at the price of a bigger kernel;
+  the native full shade keeps the exact, leanest set.
 - **Reconstruction and output.** Temporal anti-aliasing, or upscaling from a
   lower render resolution: Warp's portable temporal upscaler on every GPU
   (`temporal-*` modes) or DLSS (the `dlss` cargo feature), both fed by
@@ -116,7 +125,12 @@ geometry, voxel splats, proxies) casts into:
   2048-texel maps in one depth array, level k covering 24 m times 2^k, so a
   texel spans about the same share of the screen at every distance. Shading
   takes the finest level that covers a point and blends finer partial levels
-  over it. Outer levels redraw on a stagger (`KERN_SUN_STAGGER`).
+  over it. Outer levels redraw on a stagger (`KERN_SUN_STAGGER`): every
+  second, fourth or eighth frame. With `Graphics::shadows_follow_movers`
+  (on in every Luau game) a level also redraws on any frame in which a
+  shadow caster moved inside it, so the shadow of a rider or a car far from
+  the camera stays under it instead of trailing up to eight frames behind.
+  Rust games leave it off until its cost in their scenes is measured.
 - **The shared map** (4096 texels, about 180 m around the focus), behind the
   levels. In streamed GPU-forest worlds it is cached: its projection snaps to
   whole texels, so camera movement scrolls the retained depth, and

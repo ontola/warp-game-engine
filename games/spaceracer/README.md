@@ -6,6 +6,85 @@ valid equal-content performance comparison. Source provenance remains pinned
 in `port-status.json`; original assets and their attribution are retained.
 There is no Godot runtime or Godot build/export step.
 
+## Playtest fixes, 5 December 2026 (round 3)
+
+- The road is a slab, not paper: edge walls 4.5 m deep, a keel under the
+  centreline (3.5 m deeper, flat under forks), a light line along the lower
+  edge (`DECK`, `KEEL` in visuals.rs). `road-view D` + `scenarios/road-depth.json`
+  look at it from beside and below.
+- Viewing spots are bigger (loges 34-46 m, five tiers; terraces 42-58 m,
+  eight tiers; towers 13-17 m) with open sides: a railing follows the tiers
+  down each end (posts, top rail, low glass), slim columns carry the loge
+  roof, stairs climb a centre aisle.
+- One lock style for every weapon: the railgun's LOCK arrow is gone; railgun,
+  missile and sentry targets all get the same brackets (grey when scenery
+  blocks the railgun). The railgun circle and every bracket follow the drawn
+  (interpolated) ship pose, like the mesh.
+
+## Playtest fixes, 5 December 2026 (afternoon)
+
+- The start venue's grandstands now stand in every world (the cell and the
+  ocean had none, so a cell race had no crowd). Each stage logs
+  `stage BIOME: venue on|off (graphics ..., phone ..., minimum ...), N spectators`.
+- Viewing spots are bigger and closed: loges (24-32 m, four tiers) and
+  terraces (30-42 m, six tiers) have full side walls with glass panes and a
+  glass balustrade in front; towers (11-14 m balcony) have railings round the
+  outer ring and the raised inner dais. `spot-view K` (script command, see
+  `scenarios/viewing-spots.json`) looks at spot K from across the road.
+- The red "missile on you" brackets frame the whole ship, projected from its
+  drawn (interpolated) pose: steady, thicker, no blinking.
+- No freeze after A on the results: the next race's renderer (buffers,
+  pipelines, explosion volume, crowd upload) is built on the same worker that
+  builds the race (`RaceSpec::gpu`), and its first frame only swaps it in.
+- Desert cliffs: terraces span more than one 24 m cell, and every terrain
+  cell is split along the diagonal whose ends differ least in height
+  (`Landscape::split_ad`, the same in the sim and the mesh), so cliff edges
+  follow their contour instead of casting sawtooth wedge shadows.
+
+## Elite viewing spots and pre-fire lock marks (5 December 2026)
+
+Every stage (all five biomes) gets 6 to 18 small seeded viewing spots at
+seemingly random places beside the road (`elite_spots` in
+`rules/stages.luau`): closed loges with a lit roof edge, open terraces under a
+sail roof, and slim towers with a round balcony, full of Warp Humans facing
+the track. They stand on columns, or hover with a glowing underside where the
+ground is far below and in the cell. Placement draws from the track seed
+(`seed+7717`), so a seed always gets the same spots; a spot is only placed
+where no other stretch of track passes, outside the start venue and away from
+jumps and flight sections, and scenery keeps out of it (`venue`). Same
+graphics level as the start venue (`venue_on`): phones, Android, the minimum
+renderer and medium/low graphics race without them.
+
+The HUD marks the cruise missile's target (the leader it goes for,
+`Race::missile_target`) and the sentry gun's (`Race::sentry_pick`, then the
+live `sentry_target`) before the shot, with the railgun's green lock brackets
+and arrow.
+
+## Grandstands, finish portal and clouds (4 December 2026)
+
+The city, forest and desert stages build a start/finish venue first
+(`start_venue` in `rules/stages.luau`): grandstands along both sides of the
+straight from 450 m before the line until the track takes off, with up to
+24,000 seeded Warp Humans (the engine's `render::crowd`, as in Growing Guns'
+stadium) who cheer harder once someone finishes. The stands hang beside the
+raised forest road on columns, under cantilevered white roofs with neon edges;
+light masts stand behind them, a portal ring with a chequered banner spans the
+line, and thin light rings follow over the straight. Scenery keeps out of the
+venue (`venue` volumes). The people take the stage's authored ambient
+(`Crowd::set_ambient_lux`), so the night city crowd is lit like its stands.
+The venue is high graphics only, like Growing Guns' stadium (`venue_on`):
+`WARP_GRAPHICS=medium|low`, the minimum renderer, phones, Android and the
+browser (unless `?graphics=high`) race without stands and crowd.
+
+Forest and desert use Warp's volumetric clouds and aerial perspective
+(`Lighting::sky_volume`). The forest's trees are card trees
+(`tools/bake_trees.py`, `render/examples/woodland/cards.rs`): spruce, birch,
+pine and broadleaf grown by Warp Vegetation, their own needles and leaves
+drawn onto alpha-tested cards, scaled to SpaceRacer's 80-650 m trees.
+`SPACERACER_GROWN_TREES=1` grows them on the GPU forest instead; its budgets
+are tuned for 10-15 m trees and fall back to coarse voxel balls at this
+scale. The canopy fills such giant crowns row by row (`canopy_fill.wgsl` `large`).
+
 ## VR on Quest (5 November 2026, not yet tried on a headset)
 
 `src/xr.rs` runs the same race in VR from the cockpit: the play space rides a

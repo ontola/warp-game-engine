@@ -188,7 +188,7 @@ fn calls(body: &naga::Block, target: Handle<Function>) -> bool {
 #[test]
 fn opaque_transparent_and_volume_fog_share_visible_background() {
     let sources = [
-        (crate::wind::shade_source(), "shade"),
+        (crate::wind::shade_source(), "full_light"),
         (crate::transparency::with_refraction(&crate::transparency::shader_source(), true, true), "transparent_color"),
         (crate::grass::shader_source(), "grass_color"),
         (crate::far_grass::shader_source(), "fg_lighting"),
@@ -216,7 +216,9 @@ fn opaque_transparent_and_volume_fog_share_visible_background() {
         assert!(calls(&apply.body, background));
         assert!(!calls(&apply.body, visible_background));
         assert!(!calls(&apply.body, stars));
-        let opaque = &module.entry_points.iter().find(|entry| entry.name == "shade").unwrap().function;
+        // The full shade's kernels all start with full_pixel (the stages
+        // behind KERN_SPLIT_FULL_SHADE): the branch lives there.
+        let opaque = &module.functions.iter().find(|(_, f)| f.name.as_deref() == Some("full_pixel")).unwrap().1;
         let background_branches: Vec<_> = opaque.body.iter().filter_map(|statement| match statement {
             Statement::If {condition,accept,reject} if calls(accept,visible_background) => Some((*condition,accept,reject)),
             _=>None,
@@ -234,10 +236,13 @@ fn opaque_transparent_and_volume_fog_share_visible_background() {
             panic!("visible sky depth must be a bound texture");
         };
         assert_eq!(module.global_variables[depth].name.as_deref(),Some("depth_tex"));
-        assert!(accept.iter().any(|s|matches!(s,Statement::Return {value:None})),
+        assert!(accept.iter().any(|s|matches!(s,Statement::Return {..})),
             "empty-depth sky must return before material shading");
         assert!(!calls(reject,visible_background));
-        assert!(!calls(&opaque.body,stars),"no direct stellar term in opaque material shading");
+        for stage in ["full_pixel", "full_material", "full_light"] {
+            let f = &module.functions.iter().find(|(_, f)| f.name.as_deref() == Some(stage)).unwrap().1;
+            assert!(!calls(&f.body,stars),"no direct stellar term in opaque material shading ({stage})");
+        }
         let selected = module.entry_points.iter().find(|entry| entry.name == consumer).map(|entry| &entry.function)
             .or_else(|| module.functions.iter().find(|(_, f)| f.name.as_deref() == Some(consumer)).map(|(_, f)| f))
             .unwrap_or_else(|| panic!("missing fog consumer {consumer}"));

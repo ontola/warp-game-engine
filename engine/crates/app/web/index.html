@@ -17,6 +17,11 @@ canvas#warp{width:100vw;height:100vh;display:block;touch-action:none;user-select
 import init from './pkg/terrain_fly.js';
 const log = document.getElementById('warp-log'), bar = document.getElementById('warp-bar'), step = document.getElementById('warp-step');
 const show = (f, t) => { bar.style.width = (f * 100).toFixed(1) + '%'; step.textContent = t; };
+// What the engine shows on the page (app::web `page`, docs/browser.md "The page").
+window.warpPage = {
+  progress(f, t) { document.getElementById('warp-progress').hidden = f === null; if (f !== null) show(f, t); else step.textContent = t; },
+  log(text) { log.textContent = text; },
+};
 // Download the wasm with byte progress (the first 30 % of the bar); the
 // engine reports the later steps itself.
 async function wasm() {

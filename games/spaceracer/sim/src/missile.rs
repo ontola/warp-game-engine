@@ -15,11 +15,17 @@ struct Guidance {
     laser_seconds: f32,
 }
 impl Race {
+    /// Who a cruise missile fired by `owner` goes for now: the leading rival
+    /// (it keeps retargeting the leader until it locks). The HUD shows it
+    /// before the shot.
+    pub fn missile_target(&self, owner: usize) -> Option<usize> {
+        (0..self.pilots.len())
+            .filter(|&j| j != owner && !self.pilots[j].finished && !self.pilots[j].crashed && self.pilots[j].warp_time<=0.)
+            .min_by_key(|&j| self.drivers[j].rank)
+    }
     pub(crate) fn guide_missile(&mut self, p: &mut Projectile) -> Result<bool, String> {
         if !p.locked && !p.terminal {
-            p.target = (0..self.pilots.len())
-                .filter(|&j| j != p.owner && !self.pilots[j].finished && !self.pilots[j].crashed && self.pilots[j].warp_time<=0.)
-                .min_by_key(|&j| self.drivers[j].rank);
+            p.target = self.missile_target(p.owner);
         }
         if p.target
             .is_some_and(|j| self.pilots[j].finished || self.pilots[j].crashed || self.pilots[j].warp_time>0.)

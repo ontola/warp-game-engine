@@ -28,7 +28,15 @@ screen.
 
 One palette for HTML, HUD and app. The HUD names are the Rust constants
 in `src/room.rs` / `src/lobby.rs`; the CSS names go in `:root` of
-`examples/browser/index.html` (and `gamepad-party/web/site.css`).
+`host/web/index.html` (and `gamepad-party/web/site.css`).
+
+`tokens.json` holds these values and the shared copy (wordmark, "Grab a
+controller" card) as data. `tests/tokens.rs` checks `room.rs`, the host
+page, `card.rs` and this table against it. The Windows launcher splash in
+gamenight (`crates/gamenight-daemon/src/splash.rs`) draws from a copy,
+`design-tokens.json`, that gamenight CI compares with warp main
+(`scripts/check-design-tokens.py`). Change a token: edit `tokens.json`
+here first, then run `--update` there.
 
 | Token | Value | CSS | HUD | Use |
 |---|---|---|---|---|
@@ -69,7 +77,7 @@ HUD badge, catalog button, Back panel.
 | X | disc | blue `#4a8fe7` | bg |
 | Y | disc | yellow `#f2c14e` | bg |
 | LB / RB / LT / RT | rounded bumper (`paint::bumper`) | `#30303f`, 1.5 px `#b4b2c8` edge | text |
-| Start / Back | pill | `#30303f`, 1.5 px `#b4b2c8` edge | text |
+| Start / Back | pill with the word (`paint::glyph`) | `#30303f`, 1.5 px `#b4b2c8` edge | text |
 | Keyboard key | keycap (`paint::keycap`) | `#f2f1f8` key on a `bg` shadow | bg |
 | Left / right stick | stick (see below) | `#30303f`, 1.5 px `#b4b2c8` edge, inner cap ring | text |
 | D-pad | plus shape, the used arm lit in `text` | `#30303f` | |
@@ -151,8 +159,8 @@ banners, the loading card: all of them are a panel.
   box-shadow:0 12px 36px rgba(0,0,0,.45);backdrop-filter:blur(8px);padding:16px 24px}
 ```
 
-HUD: `c.style_box(r, [18.0 * scale; 4], PANEL, Some((1.0, LINE)))`, a
-helper `panel(c, r, scale)` in `paint.rs` so nobody draws their own.
+HUD: `paint::panel(c, r, scale)` (fill, then the 1 px edge over it as
+CSS does, `paint::ring`), so nobody draws their own.
 
 - An accent goes in the **kicker**, not in the frame: no coloured borders,
   no left accent bars (toasts, bench, error banner do that now).
@@ -178,10 +186,27 @@ What a player must do next. Top centre, one at a time.
 - A panel with: optional icon (44 px) or glyph, a panel title, and
   optionally one muted line.
 - Glyph first, then the verb: `[A] Join this game`, `[Enter] Play with
-  the keyboard`, `[Back] Back to the room`.
+  the keyboard`, `[Back] Back to the lobby` (`[Tab]` for a keyboard player).
 - The empty-room notice ("Connect a controller") and the key/join/back
   hints are the **same component** at the same place and size. If two
   are due, the newest replaces the old (crossfade), they never stack.
+- Who draws it: in the room, the lobby (`src/card.rs`: the empty room,
+  a key or a tap with nobody on it, the keyboard nudge with a Hide
+  button), the same on every host. In the catalog view, where the table
+  can't be seen, a controller (or keyboard) nobody plays with gets the same
+  card ("CONTROLLER FOUND", `[A] Press A to join`) for two seconds after
+  each press or stick push, and the whole card bobs up once (3 px) each time, as that
+  pad would on the table. Over a game, the host: HTML
+  `#join-hint`/`#back-hint` in the browser (the game draws in a worker's
+  canvas, which the page's thread cannot draw over) and the shell's
+  banner on Android. On the loading screen the card is `card::loading`
+  (see "Loading screen").
+- While a game loads for the table, the room's card says the way back:
+  `[Back] Back to the lobby` with the game's name as kicker (`[Tab]` or
+  `[Backspace]` when everyone plays on those keys, "Tab on the keyboard"
+  under it at a mixed table). Drawn by the lobby, so the same in the
+  browser, on Android and on the desktop; the browser's curtain and its
+  first-game hint say the same words (`card::BACK_HINT`, tests/loading.rs).
 
 ### Toast
 
@@ -201,6 +226,44 @@ glyph is coloured; the label is Outfit 800 in `text`, the pair centred in
 its slot, 54 px tall @1080p (5 % of the screen), gap 0.25 × the height.
 Disabled: glyph at 35 %, label at 40 %. A mouse over it gets a faint
 pill (white 8 %, radius full) so it reads as clickable; no border.
+
+### Prompt (what a button does here)
+
+One component for every "button + verb" that floats by something a
+player can use: the room's station prompts (TV, shelf, Up next, jukebox,
+doors, exit, JOIN sign) and the HUD hints over a player (an item's
+`[B] Pick up`, a carried item's `[B] Throw`). Joep, 2026-12-05: one look,
+one component.
+
+- Drawn only by `paint::prompt`, always in the HUD (`hud.rs`
+  `room_prompts` and `item_hints`, the catalog's buttons), never as a quad
+  in the 3D room, so the room's lights, bloom and tone mapping never change
+  it. A lone button (Back panel rows, the join card's A) is
+  `paint::glyph`, the same code `paint::prompt` draws its buttons with.
+  `tests/one_prompt.rs` fails when any other file draws a button itself.
+- One size: a prompt is 96 texture px over `0.0042 * PROMPT_SCALE` m of
+  the room where it stands, items' hints included.
+- A `PANEL` pill (radius full), the glyph (pad button, or a keycap for a
+  keyboard player, never both), then the verb in Outfit 800 at 44 px on a
+  96 px tall texture; several buttons sit in one pill, left to right.
+- A verb that can't be used right now dims; the pill stays the same.
+- Placement: over the thing it works, at the same height as its
+  neighbours. The JOIN sign's prompt sits above the sign, because the
+  pickup doors' prompts take the row under the QR plaque.
+- One button per verb, Y for "use" everywhere. The only exception: at a
+  pickup door with a waiting profile, Y picks the profile up, so the JOIN
+  sign above it takes X.
+
+### Hover (mouse, in the room)
+
+What a mouse click works in the room is lit where it is, drawn by the
+lobby on its own screens and prompts, so it looks the same on every host
+(browser, Android, desktop): `paint::hover_pill`, violet fill
+(`HOVER_FILL`) with an amber ring (`HOVER_RING`), radius full. Prompt
+buttons, the QR plaque ("Click to copy link" in the code's place) and the
+visit field ("Click here to enter a room code") all use it. No tooltips
+following the cursor, and no host (HTML) overlay for hover. The catalog
+(a HUD view, not the room) keeps its faint white pill.
 
 ### Button (HTML, app)
 
@@ -250,6 +313,32 @@ smaller (Joep, 2026-11-25: "the playlist looks consistent throughout").
   under the title, never a colour.
 - Too many rows: **+N more** in `muted`, one row's height.
 - Rows of the same size in all three; the panel is the standard panel.
+
+### Loading screen
+
+Until the room's first frame: the room's poster (blurred, 62 %) over the
+two glows, the bobbing icon and the wordmark, the progress bar with its
+step, the controller card ("Grab a controller", amber rim and "Press [A]
+to join" once a controller is there, green rim and "N players ready" after
+A) and "Join with your phone" with the room's QR code, address and code.
+A phone on its side (at most 560 CSS px high) gets two columns: brand and
+bar left, QR code and card right.
+
+One design, two implementations: the browser page's HTML
+(`host/web/index.html #warp-progress`, before the engine has loaded) and
+`src/loading.rs` for native hosts (Android), built from the room's own
+components (`card`, `paint::progress`, `paint::panel`). `tests/loading.rs`
+fails when the page lacks a part of `loading::PARTS` or says other words
+than `card::loading` and the join line, or when the Android shell draws
+its own. Preview: `game-room loading-shot`.
+
+A game loading behind the browser's curtain (`#warp-curtain`: Firefox,
+Zen, a cold HTML game) shows its cover, title and bar in the middle and two
+quiet hints along the bottom: the way back (`[Tab]` or `[Back]`, the
+table's glyph, host `back_glyph`, the same as the first game's Back hint)
+"Back to the lobby", and the room's QR code with "Join with your phone"
+and the code (only once the room has one). Hidden on a screen under
+420 px high, where they would crowd the card.
 
 ### Progress
 

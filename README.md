@@ -57,6 +57,7 @@ WebGPU minimum of 8 storage buffers per shader stage so it can get there.
 | [Warp Theft Auto](games/warp-theft-auto/README.md) | Open-world driving, flying and vehicle recovery in a procedural port city for one to four players | Luau + Rust vehicle physics |
 | [Dead Miles](games/dead-miles/README.md) | Co-op zombie walk east, by night | Luau |
 | [Neon Siege](games/neon-siege/README.md), [Neon Trails](games/neon-trails/README.md), [Stack Together](games/stack-together/README.md) | Party games ported from LÖVE | Luau |
+| [Downhill Rush](games/downhill-rush/README.md) | Everyone races bikes down the same procedural mountain on one screen; last one on screen wins (ported from Godot) | Luau |
 | [Painted Meadow](games/painted-meadow/README.md) | Stylised walk with its own lighting and finish shaders | Luau |
 | [Pine Lab](games/pine-lab/README.md) | Jeffrey pines regrown live as growth rules change | Luau |
 | [Human Lab](games/human-lab/README.md) | Warp Humans up close: a row of people and fixed portrait cameras | Luau |

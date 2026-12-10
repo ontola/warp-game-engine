@@ -47,6 +47,8 @@ pub enum Bone {
 
 use Bone::*;
 
+/// Every bone, in `Bone` order.
+pub const ALL_BONES: [Bone; BONES] = ALL;
 const ALL: [Bone; BONES] =
     [Pelvis, Spine1, Spine2, Spine3, Neck, Head, ClavicleL, UpperArmL, LowerArmL, HandL, ClavicleR, UpperArmR, LowerArmR, HandR, ThighL, CalfL, FootL, BallL, ThighR, CalfR, FootR, BallR];
 

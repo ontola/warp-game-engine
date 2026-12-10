@@ -97,3 +97,9 @@ sound("summon", function()
   local air = bandpass(noise("pink"), sweep(300, 1500, 3), 1) * hump(0.9) * 0.25
   return mix(a, b, air) * 0.6
 end)
+
+-- A monster's footstep (offline/CI stand-in for the recordings).
+sound("monster_step", function()
+  length(0.2)
+  return lowpass(noise("brown"), 400) * expdecay(0.04) * 0.7
+end)

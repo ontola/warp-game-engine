@@ -92,7 +92,7 @@ and two in the vertex stage, within the WebGPU minimum of eight
 
 ## Where it is used
 
-- Growing Guns: every blast (`EffectsView::blast_particles`) throws sparks that
+- Growing Guns: every blast (`render::blast::particles`, shared with Luau `fx.explosion`) throws sparks that
   bounce over the arena's blocks (ground from the debris occupancy grid),
   burning chunks with trails, floating embers and lit grit. 64k particles on full, 16k on low, none on minimum.
 - Spellstorm: eruptions (magma novas) and bombs (`Fx::gpu_burst`): sparks,

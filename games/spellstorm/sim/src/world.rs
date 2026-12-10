@@ -289,6 +289,18 @@ impl World {
         self.unlocks_changed();
     }
 
+    /// A player left the party mid-run: the AI takes their wizard over, the
+    /// run goes on (nothing restarts, enemy scaling stays as it was).
+    pub fn hand_to_bot(&mut self, i: usize) {
+        let Some(&id) = self.wizards.get(i) else { return };
+        let recipe = self.settings.recipe;
+        let mut w = self.wiz_mut(id);
+        if w.bot.is_none() {
+            w.bot = Some(crate::bot::Bot::new(recipe));
+            w.player_id.clear();
+        }
+    }
+
     /// A player joins the run in progress (Joep): a wizard beside a living
     /// one, with as many tomes as the most any human here carries, picked at
     /// random among those their elements can use. Returns its index.

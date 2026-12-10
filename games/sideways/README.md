@@ -61,11 +61,10 @@ successful build. Logs and executable manifests live in this game's
 `build/dev-runs/`. F4 or F12 opens Warp’s point overlay on a frozen frame and captures its source geometry and driving inputs. Click or tap the problem, or press Esc to resume without a point. Use `warp inspect` for pixel picking and `warp compare` to repeat a drive after a physics or rendering change. [Sideways feedback guide](../../engine/docs/warp-cli.md#sideways-feedback).
 Old `engine/build/` runs remain historical evidence.
 
-For a managed Splitscreen Club preview, register the package with the graphics profile
-from a recorded developer playtest. Copying only the executable is insufficient:
-`SIDEWAYS_PROCEDURAL_GRASS=field` selects the new GPU meadow; without it the
-legacy photographed grass is constructed. `KERN_MEADOW_AGGREGATE=1` alone does
-not select the meadow.
+Grass is Warp's GPU meadow (`render::meadow`, the same grass Warp Theft
+Auto's `grass.set` draws) by default since 5 December 2026.
+`SIDEWAYS_PROCEDURAL_GRASS=legacy` builds the old photographed ground cover
+for comparison; `field` names the default explicitly.
 
 The GPU meadow defaults to `SIDEWAYS_MEADOW_PROFILE=windswept`: curved blades,
 yellow-green tips and travelling noise wind. Six segments smoothly morph into
@@ -79,15 +78,24 @@ Windswept forces the aggregate off and rejects group cache. Use
 experiments below and r62 rounded shading.
 See [r63 source equations, runtime choices and measurements](../../engine/docs/log/meadow-windswept-r63.md).
 
-Detailed woody species are now built from reusable twig/foliage assemblies.
-`tree_species_compare` renders each candidate beside the retained textured tree
-at the same metre scale; `plant_spray_gallery` exposes all six component variants.
-The source path shares meshes and evaluates branch/tip poses on the GPU.
-`SIDEWAYS_TREE_SPECIES=mixed` currently fails explicitly: the rejected v1
-whole-tree flattening path has been removed, and forest-scale assembly LOD/pose
-selection is not ready. The default live forest retains its reference assets.
-`SIDEWAYS_MEADOW_SPECIES=mixed` still selects three windswept grass forms in
-coherent world patches. See [species architecture and evidence](../../engine/docs/log/vegetation-species.md).
+### Tree species
+
+Native Sideways reads `SIDEWAYS_TREE_SPECIES` when it builds the stage. In
+play, F10 > Vegetation > Trees > Tree source switches between the forests; the
+choice loads a new stage with that forest and holds for later stages.
+
+- `cards` (Warp Vegetation card tier) is the default since 5 December 2026. Spruce, pine, birch and broadleaf baked offline by `bake_woodland_tree --cards` (the same files as Space Racer, in `assets/trees/cards`, re-bake with `games/spaceracer/tools/bake_trees.py` and copy): each tree's own needles and leaves on crossed alpha-tested cards, standard near and the phone tier far. Trunks use the engine's procedural bark. Crowns and their shadows stay open at every distance; closed crown tiers (the former `grown` and `grown-low`) were removed on 5 December 2026 and must not return. Distant shadow casters keep full detail (`shadow_distance_lod` 0, as in Warp Theft Auto).
+- `reference` instances the three textured evergreen assets along the road and across the distant terrain (the forest before 5 December 2026).
+- `mixed` uses the recipe forest. It draws full branch assemblies near the cameras, foliage cards in the next band and voxel proxies farther out. This path plants the stage chunks and omits the distant forest extension.
+
+From the repository root in PowerShell:
+
+```powershell
+$env:SIDEWAYS_TREE_SPECIES = "reference"
+cargo run --release --locked -p cli --bin sideways -- play --views 2
+```
+
+The browser build has its own forest scene. The switch above selects the native renderer's tree source. `tree_species_compare` and `plant_spray_gallery` inspect the detailed source assemblies. `SIDEWAYS_MEADOW_SPECIES=mixed` selects three windswept grass forms in coherent world patches. See the [vegetation guide](../../engine/docs/vegetation-architecture.md) and [four-player GPU measurements](../../engine/docs/log/2026-11-29-sideways-vegetation-performance.md).
 
 The current [r64 grass experiment](../../engine/docs/log/meadow-edge-grain-r64.md)
 adds two opt-in flags: `KERN_MEADOW_SPATIAL_FILTER=1` filters distant rendered

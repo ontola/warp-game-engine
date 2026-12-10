@@ -148,8 +148,9 @@ fn sha256(b: &[u8]) -> String {
 /// follows the system's proxy and certificates), a few tries.
 fn get(url: &str) -> Result<Vec<u8>, String> {
     let mut last = String::new();
-    for k in 0..5 {
-        if k > 0 { std::thread::sleep(std::time::Duration::from_secs(2 * k)); }
+    for k in 0..5u64 {
+        // A rate limit (429) needs a real pause; other errors a short one.
+        if k > 0 { std::thread::sleep(std::time::Duration::from_secs(if last.contains("429") { 15 * k } else { 2 * k })); }
         match std::process::Command::new("curl").args(["-sSfL", "--max-time", "180", url]).output() {
             Ok(o) if o.status.success() => return Ok(o.stdout),
             Ok(o) => last = String::from_utf8_lossy(&o.stderr).trim().to_string(),
@@ -188,7 +189,8 @@ pub fn fetch(game: &Path, into: Option<&Path>, say: &mut dyn FnMut(String)) -> R
         if into.is_some() {
             if let Some(have) = f.find(game) {
                 std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-                std::fs::copy(&have, &target).map_err(|e| format!("{}: {e}", target.display()))?;
+                std::fs::copy(&have, &target).map_err(|e| format!("{} -> {}: {e}", have.display(), target.display()))?;
+                say(format!("samples: copied {id} from {}", have.display()));
                 got += 1;
                 continue;
             }

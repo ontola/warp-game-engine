@@ -366,9 +366,19 @@ pub struct Sounds {
     last: HashMap<String, f64>,
     hp: Vec<f64>,
     amb_t: f64,
+    /// Footsteps: per walker, where it was last tick and how far it went
+    /// since its last step.
+    walk: HashMap<u64, (Vec3, f32)>,
+    /// Running sprays (the flamethrower) and the loop each one plays.
+    streams: HashMap<u64, (Handle, usize)>,
     biome: &'static str,
     rng: u32,
     warned: std::collections::HashSet<String>,
+    /// Play the synth patches where a cue has no recording. Off for the
+    /// speakers (Joep: the beeps must go; silence beats a synth), on offline
+    /// so the mix lab and CI still hear every cue. SPELLSTORM_SYNTH=1 turns
+    /// it on live.
+    synth: bool,
     /// Offline: every start, and every event the cooldowns dropped.
     pub log: Option<(Vec<Start>, BTreeMap<String, u32>)>,
 }
@@ -378,7 +388,7 @@ pub struct Speakers { pub sounds: Sounds, _speaker: app::sound::Speaker }
 
 impl Sounds {
     fn with(txs: Vec<SoundSender>, knobs: Arc<Vec<AtomicU32>>, mix: MixCfg) -> Result<Sounds, String> {
-        Ok(Sounds { txs, knobs, patches: patches()?, samples: samples(), last_variant: HashMap::new(), bed: None, mix, last: HashMap::new(), hp: Vec::new(), amb_t: -1.0, biome: "", rng: 0x9e37_79b9, warned: Default::default(), log: None })
+        Ok(Sounds { txs, knobs, patches: patches()?, samples: samples(), last_variant: HashMap::new(), bed: None, mix, last: HashMap::new(), hp: Vec::new(), amb_t: -1.0, walk: HashMap::new(), streams: HashMap::new(), biome: "", rng: 0x9e37_79b9, warned: Default::default(), synth: true, log: None })
     }
 
     /// Sound through the device's speakers (natively and in a browser).
@@ -395,7 +405,9 @@ impl Sounds {
             d
         })?;
         let (txs, knobs) = made.ok_or("no sound device")?;
-        Ok(Speakers { sounds: Sounds::with(txs, knobs, mix)?, _speaker: speaker })
+        let mut sounds = Sounds::with(txs, knobs, mix)?;
+        sounds.synth = std::env::var("SPELLSTORM_SYNTH").is_ok_and(|v| v == "1");
+        Ok(Speakers { sounds, _speaker: speaker })
     }
 
     /// The same offline, stereo at 48 kHz, recording stems and starts.
@@ -422,7 +434,11 @@ impl Sounds {
 
     /// Hear this tick's events.
     pub fn hear(&mut self, w: &World) {
-        if w.paused { return; }
+        if w.paused {
+            // No flamethrower roaring behind the pause menu.
+            for (_, (h, bus)) in self.streams.drain() { self.txs[bus].stop(&h); }
+            return;
+        }
         // The party's middle: what the shared camera looks at.
         let alive: Vec<Vec3> = w.wizards.iter().filter(|&&id| w.alive(id)).map(|&id| w.pos(id)).collect();
         let centre = if alive.is_empty() { w.wizards.first().map(|&id| w.pos(id)).unwrap_or(Vec3::ZERO) } else { alive.iter().sum::<Vec3>() / alive.len() as f32 };
@@ -461,7 +477,8 @@ impl Sounds {
                     add("monster_die", found, None, vec![("size", size), ("how", how)]);
                 }
                 Ev::Banner { .. } => add("banner", None, None, vec![]),
-                Ev::Grimoire { .. } => add("tome", None, None, vec![]),
+                // A spell form cast for the first time: the unlock jingle.
+                Ev::Grimoire { .. } => add("unlock", None, None, vec![]),
                 Ev::Toast { .. } => add("toast", None, None, vec![]),
                 Ev::Level { .. } => {
                     add("level_start", None, None, vec![]);
@@ -479,7 +496,54 @@ impl Sounds {
             if hp < self.hp[s] - 0.5 && w.alive(id) { add("hurt", Some(w.pos(id)), None, vec![]); }
             self.hp[s] = hp;
         }
+        // Footsteps, soft: a wizard every 0.75 m, a monster every stride of
+        // its size. A jump of over 3 m in a tick (a blink, a respawn) is no step.
+        let mut seen = Vec::new();
+        let walkers = w.wizards.iter().map(|&id| (id, "step", 0.75f32)).chain(w.enemies.iter().filter_map(|&id| {
+            let e = w.ecs.get::<&spellstorm::enemy::Enemy>(id).ok()?;
+            if e.under { return None; }
+            let k = spellstorm::enemy::kinds().get(e.kind)?;
+            Some((id, "monster_step", 0.9 * k.size.clamp(0.6, 2.5)))
+        }));
+        for (id, key, stride) in walkers {
+            if !w.alive(id) { continue; }
+            let b = id.to_bits().get();
+            let p = w.pos(id);
+            seen.push(b);
+            let (last, went) = self.walk.get(&b).copied().unwrap_or((p, 0.0));
+            let d = Vec3::new(p.x - last.x, 0.0, p.z - last.z).length();
+            let mut went = if d > 3.0 { 0.0 } else { went + d };
+            if went >= stride {
+                went = 0.0;
+                add(key, Some(p), None, vec![]);
+            }
+            self.walk.insert(b, (p, went));
+        }
+        self.walk.retain(|b, _| seen.contains(b));
         for (key, at, el, extra, n) in want { self.start(w.time, key, at, centre, el, &extra, n); }
+        // Sprays and beams (flamethrower, water jet): a loop as long as they run.
+        let mut running = Vec::new();
+        for &id in &w.fx {
+            // Beams too (the water jet).
+            let (el, at) = if let Ok(sp) = w.ecs.get::<&spellstorm::spells::Spray>(id) {
+                (sp.spell.primary, sp.at)
+            } else if let Ok(bm) = w.ecs.get::<&spellstorm::spells::Beam>(id) {
+                (bm.spell.primary, bm.from)
+            } else {
+                continue;
+            };
+            let b = id.to_bits().get();
+            running.push(b);
+            if self.streams.contains_key(&b) { continue; }
+            let bus = self.mix.sounds.get("spray").and_then(|c| BUSES.iter().position(|x| *x == c.bus)).unwrap_or(1);
+            if let Some(h) = self.start(w.time, "spray", Some(at), centre, el, &[], 1) { self.streams.insert(b, (h, bus)); }
+        }
+        let txs = &self.txs;
+        self.streams.retain(|b, (h, bus)| {
+            let keep = running.contains(b);
+            if !keep { txs[*bus].stop(h); }
+            keep
+        });
         // The bed: a recorded loop for the biome, else an eight-second
         // patch every six seconds.
         let biome = w.level.biome().id;
@@ -492,7 +556,7 @@ impl Sounds {
             return;
         }
         if let Some((_, h)) = self.bed.take() { self.txs[AMBIENCE].stop(&h); }
-        if biome != self.biome || self.amb_t < 0.0 || w.time >= self.amb_t {
+        if self.synth && (biome != self.biome || self.amb_t < 0.0 || w.time >= self.amb_t) {
             self.biome = biome;
             self.amb_t = w.time + 6.0;
             let p = ambience(biome);
@@ -522,8 +586,10 @@ impl Sounds {
             if vs.len() > 1 && self.last_variant.get(&sk) == Some(&k) { k = (k + 1) % vs.len(); }
             self.last_variant.insert(sk.clone(), k);
             (vs[k].0.clone(), vs[k].1)
-        } else if let Some(p) = self.patches.get(base).cloned() {
+        } else if let Some(p) = self.patches.get(base).filter(|_| self.synth).cloned() {
             (p, 0.0)
+        } else if !self.synth {
+            return None;
         } else {
             if self.warned.insert(key.into()) { eprintln!("sound: no patch or recording for {key}"); }
             return None;

@@ -1,0 +1,57 @@
+[package]
+name = "game-room-host"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "The Splitscreen Club host in the same program as the Game Room: the browser page (wasm32) and the Android app"
+
+# `browser`: the page loads pkg/browser.js and pkg/browser_bg.wasm.
+[lib]
+name = "browser"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+# The browser page (engine/tools/build-web.py --warp): the room first, Luau
+# games from its shelf, Rust games built in (src/builtin.rs).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+game-room = { path = ".." }
+game-room-sim = { path = "../sim" }
+app = { path = "../../../engine/crates/app" }
+render = { path = "../../../engine/crates/render" }
+warp = { path = "../../../engine/crates/warp" }
+script = { path = "../../../engine/crates/script" }
+sideways-web = { path = "../../../games/sideways/web" }
+spellstorm-app = { path = "../../../games/spellstorm/app" }
+spaceracer-app = { path = "../../../games/spaceracer/app" }
+growing-guns-app = { path = "../../../games/growing-guns/app" }
+serde = { workspace = true }
+serde_json.workspace = true
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-time = "1.1"
+# The cloud room: a device id and the room's QR code.
+getrandom = { version = "0.3", features = ["wasm_js"] }
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Window", "Document", "Element", "DomRect", "Navigator", "Clipboard", "Location"] }
+
+# The Android app (lobbies/game-room/android): app::web is the Android shell.
+[target.'cfg(target_os = "android")'.dependencies]
+game-room = { path = ".." }
+game-room-sim = { path = "../sim" }
+app = { path = "../../../engine/crates/app" }
+render = { path = "../../../engine/crates/render", features = ["phone"] }
+warp = { path = "../../../engine/crates/warp" }
+script = { path = "../../../engine/crates/script" }
+spellstorm-app = { path = "../../../games/spellstorm/app" }
+spaceracer-app = { path = "../../../games/spaceracer/app", default-features = false }
+growing-guns-app = { path = "../../../games/growing-guns/app", default-features = false }
+serde = { workspace = true }
+serde_json.workspace = true
+web-time = "1.1"
+base64 = "0.22"
+getrandom = "0.3"
+image = { version = "0.25", default-features = false, features = ["png"] }
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }

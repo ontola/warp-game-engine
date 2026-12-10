@@ -6,8 +6,23 @@ use render::{
 };
 use spaceracer::race::{Race, Weapon};
 use std::f32::consts::PI;
+/// Half size of a ship around its pose origin (x across, y up, z along), for
+/// the target brackets that frame the whole vehicle.
+const SHIP_HALF: Vec3 = Vec3::new(3.6, 2.4, 5.2);
 pub fn font() -> FontFace {
-    render::hud::register_font(include_bytes!("../../assets/fonts/OpenSans-SemiBold.ttf"))
+    render::hud::register_font(font_bytes())
+}
+/// The UI face. `SPACERACER_UI_FONT=path.ttf` swaps it on native builds, to
+/// compare candidate fonts in the real menus and HUD without rebuilding.
+fn font_bytes() -> &'static [u8] {
+    static BYTES: std::sync::OnceLock<&'static [u8]> = std::sync::OnceLock::new();
+    BYTES.get_or_init(|| {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(bytes) = std::env::var_os("SPACERACER_UI_FONT").and_then(|p| std::fs::read(p).ok()) {
+            return Box::leak(bytes.into_boxed_slice());
+        }
+        include_bytes!("../../assets/fonts/TitilliumWeb-SemiBold.ttf")
+    })
 }
 struct Visor<'a> {
     h: &'a mut HudDrawList,
@@ -62,13 +77,60 @@ impl Visor<'_> {
         self.h.circle(self.point(p), r * self.s, c, self.r);
     }
     /// A controller button: a smooth anti-aliased rim on a dark disc, the
-    /// letter centred optically (Open Sans caps sit high in the line box).
-    fn button(&mut self, key: &str, p: [f32; 2], color: [u8; 4]) {
-        let c = color.map(|v| v as f32 / 255.);
-        self.h.circle(self.point(p), 7.6 * self.s, [0.01, 0.04, 0.07, 0.55], self.r);
-        self.h.ring(self.point(p), 7. * self.s, 1.1 * self.s, c, self.r);
-        self.text(key, [p[0], p[1] - 6.3], 9.5, TextAlign::Center, color);
+    /// letter centred optically (caps sit high in the line box).
+    /// A pad button as the house glyph (lobbies/game-room/DESIGN.md
+    /// "Controller and key glyphs"): a filled disc in the Xbox face colour
+    /// with dark ink, as tall as 1.4 x the text `size` it sits beside.
+    fn button(&mut self, key: &str, p: [f32; 2], size: f32) {
+        let r = 0.7 * size;
+        let fill = match key {
+            "A" => [0x3d, 0xdc, 0x97],
+            "B" => [0xe2, 0x57, 0x4c],
+            "X" => [0x4a, 0x8f, 0xe7],
+            "Y" => [0xf2, 0xc1, 0x4e],
+            _ => [0x30, 0x30, 0x3f],
+        }
+        .map(|v: u8| v as f32 / 255.);
+        self.h.circle(self.point(p), (r + 1.2) * self.s, [0.01, 0.03, 0.06, 0.6], self.r);
+        self.h.circle(self.point(p), r * self.s, [fill[0], fill[1], fill[2], 1.], self.r);
+        let id = self.id;
+        self.id += 1;
+        let at = self.point([p[0] - r, p[1] - 0.62 * size]);
+        self.h.text.push(TextRun {
+            id, text: key.into(), position: at, bounds: self.r, font_size: size * self.s,
+            color: [11, 11, 18, 255], font: font(), align: TextAlign::Center, width: 2. * r * self.s,
+        });
     }
+    /// Glyph then verb, as one group: `p` is its left edge, or its centre
+    /// with `center`, at the line's vertical middle.
+    fn prompt(&mut self, key: &str, label: &str, p: [f32; 2], size: f32, center: bool, color: [u8; 4]) {
+        let r = 0.7 * size;
+        let glyph = 2. * r + 0.45 * size;
+        let width = glyph + render::hud::measure(label, font(), size)[0];
+        let left = if center { p[0] - width * 0.5 } else { p[0] };
+        self.button(key, [left + r, p[1]], size);
+        self.text(label, [left + glyph, p[1] - 0.66 * size], size, TextAlign::Left, color);
+    }
+}
+/// The big result word for finishing `rank` of `racers` (Joep, 8 December
+/// 2026: no "YOU WIN"; 1st place, and in a 1v1 the other one is the loser).
+fn placement(rank: usize, racers: usize) -> String {
+    if rank == 1 {
+        return "1ST PLACE".into();
+    }
+    if racers == 2 {
+        return "LOSER".into();
+    }
+    let suffix = match (rank % 10, rank % 100) {
+        (1, n) if n != 11 => "ST",
+        (2, n) if n != 12 => "ND",
+        (3, n) if n != 13 => "RD",
+        _ => "TH",
+    };
+    format!("{rank}{suffix} PLACE")
+}
+fn placement_color(rank: usize) -> [u8; 4] {
+    if rank == 1 { [255, 237, 168, 240] } else { [224, 246, 255, 232] }
 }
 pub fn draw(
     h: &mut HudDrawList,
@@ -80,6 +142,7 @@ pub fn draw(
     up: Vec3,
     curvature: f32,
     speed_kmh_per_unit: f32,
+    poses: &[spaceracer::race_rules::Pose],
 ) {
     let scale = (r[2] / 800.).min(r[3] / 450.);
     let w = r[2] / scale;
@@ -95,21 +158,15 @@ pub fn draw(
     let white = [224, 246, 255, 232];
     let dim = [157, 206, 226, 200];
     let cyan = [0.25, 0.85, 1., 0.75];
+    let racers = race.pilots.len();
     if race.over {
-        if p.finished && d.rank == 1 {
-            v.text(
-                "YOU WIN",
-                [w * 0.5, 8.],
-                38.,
-                TextAlign::Center,
-                [255, 237, 168, 240],
-            );
+        if p.finished {
+            v.text(&placement(d.rank, racers), [w * 0.5, 8.], 38., TextAlign::Center, placement_color(d.rank));
         }
-        v.text("Race complete", [24., 57.], 22., TextAlign::Left, white);
         let mut order: Vec<_> = (0..race.pilots.len()).collect();
         order.sort_by_key(|&j| race.drivers[j].rank);
         for (row, j) in order.into_iter().enumerate() {
-            let y = 96. + row as f32 * 28.;
+            let y = 70. + row as f32 * 28.;
             let other = &race.drivers[j];
             v.text(&other.rank.to_string(), [24., y], 13., TextAlign::Left, dim);
             v.text(&other.name, [52., y], 13., TextAlign::Left, white);
@@ -126,38 +183,23 @@ pub fn draw(
         }
         match next_ready {
             Some(true) => {
-                v.button("A", [31., 290.], white);
-                v.text("Next race", [44., 282.], 13., TextAlign::Left, white);
+                v.prompt("A", "Next race", [24., 292.], 18., false, white);
             }
             Some(false) => v.text("Preparing the next race…", [24., 282.], 12., TextAlign::Left, dim),
             None => {}
         }
-        v.text("Start · race menu", [24., 306.], 10., TextAlign::Left, dim);
+        v.text("Start · race menu", [24., 312.], 10., TextAlign::Left, dim);
         return;
     }
     if p.finished {
+        let label = placement(d.rank, racers);
+        v.text(&label, [w * 0.5, height * 0.34 - 58.], 58., TextAlign::Center, placement_color(d.rank));
         if d.rank == 1 {
-            v.text(
-                "YOU WIN",
-                [w * 0.5, height * 0.34 - 58.],
-                58.,
-                TextAlign::Center,
-                [255, 237, 168, 240],
-            );
+            let half = render::hud::measure(&label, font(), 58.)[0] * 0.5 + 16.;
             for side in [-1., 1.] {
-                let x = w * 0.5 + side * 161.;
-                v.line(
-                    [x - side * 12., height * 0.34 - 50.],
-                    [x, height * 0.34 - 50.],
-                    1.5,
-                    [0.6, 0.91, 1., 0.5],
-                );
-                v.line(
-                    [x, height * 0.34 - 50.],
-                    [x, height * 0.34 + 9.],
-                    1.5,
-                    [0.6, 0.91, 1., 0.5],
-                );
+                let x = w * 0.5 + side * half;
+                v.line([x - side * 12., height * 0.34 - 50.], [x, height * 0.34 - 50.], 1.5, [0.6, 0.91, 1., 0.5]);
+                v.line([x, height * 0.34 - 50.], [x, height * 0.34 + 9.], 1.5, [0.6, 0.91, 1., 0.5]);
             }
         }
         v.line(
@@ -167,7 +209,7 @@ pub fn draw(
             [0.25, 0.8, 0.9, 0.3],
         );
         v.text(
-            if d.rank == 1 { "WINNER" } else { "FINISHED" },
+            &label,
             [24., height - 62.],
             20.,
             TextAlign::Left,
@@ -331,20 +373,11 @@ pub fn draw(
         // "(X) NAME" as one group centred under the ship; while another
         // weapon runs the button hides and the name centres on its own.
         let ready = d.active.is_none();
-        let label = render::hud::measure(item.name(), font(), 12.)[0];
-        // Button disc is 15.2 wide, then a 6.4 gap before the name.
-        let button = if ready { 21.6 } else { 0. };
-        let left = w * 0.5 - (button + label) * 0.5 + button;
         if ready {
-            v.button("X", [left - 14., height * 0.82], white);
+            v.prompt("X", item.name(), [w * 0.5, height * 0.82], 13., true, white);
+        } else {
+            v.text(item.name(), [w * 0.5, height * 0.82 - 8.], 12., TextAlign::Center, white);
         }
-        v.text(
-            item.name(),
-            [left, height * 0.82 - 8.],
-            12.,
-            TextAlign::Left,
-            white,
-        );
         if !ready {
             v.text(
                 "STORED",
@@ -372,23 +405,9 @@ pub fn draw(
             TextAlign::Center,
             [255, 150, 100, 245],
         );
-        v.button("Y", [w * 0.5 - 25., height * 0.28 + 43.], white);
-        v.text(
-            "RESET",
-            [w * 0.5 - 12., height * 0.28 + 35.],
-            10.,
-            TextAlign::Left,
-            white,
-        );
+        v.prompt("Y", "RESET", [w * 0.5, height * 0.28 + 45.], 15., true, white);
     } else if p.airborne {
-        v.button("Y", [w * 0.5 - 26., height * 0.9], white);
-        v.text(
-            "RESET",
-            [w * 0.5 - 12., height * 0.9 - 8.],
-            10.,
-            TextAlign::Left,
-            dim,
-        );
+        v.prompt("Y", "RESET", [w * 0.5, height * 0.9], 13., true, white);
     }
     if race.countdown > 0. {
         v.text(
@@ -461,7 +480,8 @@ pub fn draw(
     }
     let rail_target=d.rail_preview.and_then(|shot|shot.target);
     if race.rail_ready(i) {
-        let pose=race.pose(i);
+        // The drawn (interpolated) pose, as the ship's mesh: no tick jitter.
+        let pose=poses[i];
         let ahead=pose.origin+pose.basis*(spaceracer::railgun::MUZZLE+Vec3::Z*200.);
         let vp=Mat4::perspective_rh(cam.fov_y,r[2]/r[3],0.15,10000.)*Mat4::look_at_rh(cam.pos,cam.target,up);
         let q=vp*ahead.extend(1.);
@@ -477,13 +497,31 @@ pub fn draw(
             for k in 0..64 {v.line(point(k as f32*PI/32.),point((k+1) as f32*PI/32.),1.3,color);}
         }
     }
+    // Cruise missile and sentry gun: mark who they go for before the shot (and
+    // the sentry's target while it fires), in the railgun's green lock style,
+    // so the player sees it is safe to fire.
+    let ready = d.active.is_none() && p.emp_time <= 0. && !p.crashed && !p.finished;
+    let homing = match (d.item, d.active) {
+        (_, Some(Weapon::Sentry)) => d.sentry_target,
+        (Some(Weapon::Missile), _) if ready => race.missile_target(i),
+        (Some(Weapon::Sentry), _) if ready => race.sentry_pick(i),
+        _ => None,
+    };
     let target = match d.item {
         Some(Weapon::Railgun) if race.rail_ready(i) => rail_target,
         Some(Weapon::GlideBomb) => preview.as_ref().and_then(|v| v.0),
-        _ => None,
+        _ => homing,
     };
+    // One lock style for every weapon (Joep, 5 December 2026): brackets
+    // around the target ship; the railgun keeps its aim circle, and a rival
+    // in the circle but behind scenery gets dim grey brackets.
     let mut markers = Vec::new();
     if let Some(j) = target {
+        markers.push((j, false));
+    }
+    let blocked = (d.item == Some(Weapon::Railgun) && race.rail_ready(i) && target.is_none())
+        .then_some(d.rail_candidate).flatten();
+    if let Some(j) = blocked {
         markers.push((j, false));
     }
     for projectile in &race.projectiles {
@@ -495,58 +533,71 @@ pub fn draw(
             }
         }
     }
+    // Brackets frame the whole ship, projected from its drawn (interpolated)
+    // pose, so they sit still on the vehicle instead of jittering a few pixels
+    // inside it. Incoming missiles frame the target in steady red, thicker.
+    let vp = Mat4::perspective_rh(cam.fov_y, r[2] / r[3], 0.15, 10000.)
+        * Mat4::look_at_rh(cam.pos, cam.target, up);
+    let screen = |point: Vec3| -> Option<Vec2> {
+        let q = vp * point.extend(1.);
+        if q.w <= 0. {
+            return None;
+        }
+        let q = q.truncate() / q.w;
+        let a = Vec2::new(q.x * 0.5, -q.y * 0.5);
+        Some((Vec2::splat(0.5) + a * (1. + curvature * a.length_squared() * 4.)) * Vec2::new(w, height))
+    };
     for (j, incoming) in markers {
-        let vp = Mat4::perspective_rh(cam.fov_y, r[2] / r[3], 0.15, 10000.)
-            * Mat4::look_at_rh(cam.pos, cam.target, up);
-        let q = vp * race.pose(j).origin.extend(1.);
-        if q.w > 0. && (!incoming || (race.clock * 5.).fract() < 0.7) {
-            let q = q.truncate() / q.w;
-            let point = Vec2::new(q.x * 0.5, -q.y * 0.5);
-            let marker = Vec2::splat(0.5) + point * (1. + curvature * point.length_squared() * 4.);
-            let center = [marker.x * w, marker.y * height];
-            for sx in [-1., 1.] {
-                for sy in [-1., 1.] {
-                    let a = [center[0] + sx * 23., center[1] + sy * 17.];
-                    let c = if incoming {
-                        [1., 0.12, 0.08, 0.9]
-                    } else if d.item==Some(Weapon::Railgun) {
-                        [0.55,1.,0.73,0.85]
-                    } else {
-                        [1., 0.55, 0.2, 0.85]
-                    };
-                    v.line(a, [a[0] - sx * 8., a[1]], 1., c);
-                    v.line(a, [a[0], a[1] - sy * 6.], 1., c);
-                }
+        let pose = poses[j];
+        let mut lo = Vec2::splat(f32::INFINITY);
+        let mut hi = Vec2::splat(f32::NEG_INFINITY);
+        let mut visible = true;
+        for k in 0..8 {
+            let corner = Vec3::new(
+                if k & 1 == 0 { -SHIP_HALF.x } else { SHIP_HALF.x },
+                if k & 2 == 0 { -0.6 } else { SHIP_HALF.y },
+                if k & 4 == 0 { -SHIP_HALF.z } else { SHIP_HALF.z },
+            );
+            match screen(pose.origin + pose.basis * corner) {
+                Some(p) => { lo = lo.min(p); hi = hi.max(p); }
+                None => visible = false,
+            }
+        }
+        if !visible {
+            continue;
+        }
+        let pad = if incoming { 8. } else { 5. };
+        let center = (lo + hi) * 0.5;
+        let half = ((hi - lo) * 0.5 + Vec2::splat(pad)).max(Vec2::new(23., 17.));
+        let c = if incoming {
+            [1., 0.12, 0.08, 0.8 + 0.15 * (race.clock as f32 * 6.).sin()]
+        } else if Some(j) == blocked {
+            [0.6, 0.66, 0.72, 0.55]
+        } else if d.item==Some(Weapon::Railgun) || homing.is_some() {
+            [0.55,1.,0.73,0.85]
+        } else {
+            [1., 0.55, 0.2, 0.85]
+        };
+        let arm = (half * 0.35).max(Vec2::new(8., 6.));
+        let width = if incoming { 2.4 } else { 1. };
+        for sx in [-1., 1.] {
+            for sy in [-1., 1.] {
+                let a = [center.x + sx * half.x, center.y + sy * half.y];
+                v.line(a, [a[0] - sx * arm.x, a[1]], width, c);
+                v.line(a, [a[0], a[1] - sy * arm.y], width, c);
             }
         }
     }
-    // Railgun: a lock arrow above whoever is inside the circle, so the player
-    // sees who a tap will hit. Dim grey when scenery blocks the shot.
-    if race.rail_ready(i) {
-        let lock = rail_target.map(|j| (j, true))
-            .or(d.rail_candidate.map(|j| (j, false)));
-        if let Some((j, clear)) = lock {
-            let vp = Mat4::perspective_rh(cam.fov_y, r[2] / r[3], 0.15, 10000.)
-                * Mat4::look_at_rh(cam.pos, cam.target, up);
-            let pose = race.pose(j);
-            let q = vp * (pose.origin + pose.basis.y_axis * 3.5).extend(1.);
-            if q.w > 0. {
-                let q = q.truncate() / q.w;
-                let point = Vec2::new(q.x * 0.5, -q.y * 0.5);
-                let at = Vec2::splat(0.5) + point * (1. + curvature * point.length_squared() * 4.);
-                let tip = [at.x * w, at.y * height - 14.];
-                let c = if clear { [0.55, 1., 0.73, 0.95] } else { [0.6, 0.66, 0.72, 0.55] };
-                let bob = if clear { (race.clock as f32 * 6.).sin() * 2. } else { 0. };
-                let tip = [tip[0], tip[1] + bob];
-                let l = [tip[0] - 11., tip[1] - 13.];
-                let rr = [tip[0] + 11., tip[1] - 13.];
-                v.line(l, tip, 2.2, c);
-                v.line(rr, tip, 2.2, c);
-                v.line(l, rr, 1.2, c);
-                if clear {
-                    v.text("LOCK", [tip[0], tip[1] - 30.], 10., TextAlign::Center, [140, 255, 186, 235]);
-                }
-            }
-        }
+}
+
+#[cfg(test)]
+mod placement_tests {
+    #[test]
+    fn placements() {
+        assert_eq!(super::placement(1, 2), "1ST PLACE");
+        assert_eq!(super::placement(2, 2), "LOSER");
+        assert_eq!(super::placement(2, 4), "2ND PLACE");
+        assert_eq!(super::placement(3, 6), "3RD PLACE");
+        assert_eq!(super::placement(4, 6), "4TH PLACE");
     }
 }

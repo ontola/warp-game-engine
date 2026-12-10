@@ -103,6 +103,37 @@ end }
 }
 
 #[test]
+fn a_crowd_never_fits_a_farther_person_over_a_nearer_one() {
+    // Fitted slots are bound to bodies (slot i holds body i % variety). When
+    // a body's slots are taken, the view stops: no nearer silhouette may stand
+    // in front of a farther detailed person.
+    let dir = folder("crowd-order");
+    write(&dir.join("game.toml"), "[humans.street]\ncount = 6\nvariety = 3\ndistant = 40");
+    write(&dir.join("main.luau"), r#"
+local crowd = require("kit/crowd")
+local v = vector.create
+return { init = function()
+    local c = crowd.new("street", 100, 7)
+    local residents = {}
+    for i = 1, 30 do residents[i] = {pos = v(i, 0, 0), yaw = 0} end
+    c:select(residents, {v(0,0,0)})
+    local nearestCoarse, farthestFitted, fitted = math.huge, 0, 0
+    for i, r in residents do
+        if c.active[i] then farthestFitted = math.max(farthestFitted, r.pos.x); fitted += 1
+        else nearestCoarse = math.min(nearestCoarse, r.pos.x) end
+    end
+    assert(fitted >= 2, `only {fitted} fitted`)
+    assert(farthestFitted < nearestCoarse, `fitted to {farthestFitted} m behind a silhouette at {nearestCoarse} m`)
+    state.passed = true
+end }
+"#);
+    let g = game(&dir);
+    let result = state(&g);
+    assert_eq!(result["errors"], json!([]), "{result}");
+    assert_eq!(result["state"]["passed"], true);
+}
+
+#[test]
 fn luau_clouds_use_the_native_layer_and_validate_a_whole_weather_change() {
     let dir = folder("sky-clouds");
     write(&dir.join("main.luau"), "return {}");
@@ -379,6 +410,89 @@ fn min_players_fills_with_bots() {
     assert_eq!(s["state"]["names"], json!(["Player 1", "Bot 1", "Bot 2"]), "{s}");
     assert!(s["state"]["bad"].as_str().unwrap().contains("player 9: no such player"), "{s}");
     assert_eq!(g.game_id(), "duel");
+}
+
+#[test]
+fn the_start_menu_picks_how_many_computer_players() {
+    let dir = folder("menu-bots");
+    std::fs::write(dir.join("game.toml"), "min_players = 2").unwrap();
+    std::fs::write(dir.join("main.luau"), "return { init = function() state.bots = 0; for _, p in players.list() do if p.bot then state.bots += 1 end end end }").unwrap();
+    let mut g = game(&dir);
+    assert_eq!(state(&g)["state"]["bots"], json!(1), "alone, one opponent");
+    assert_eq!(g.command_line("menu").unwrap(), "menu open");
+    assert_eq!(state(&g)["menu"]["items"], json!(["Resume", "New round", "Computer players: 1", "Quit"]));
+    // Left on the item: none, a new round with only the person.
+    let pad = |b: u32| Controls { pressed: Buttons(b), ..Default::default() };
+    g.tick(&[pad(Buttons::DOWN)]);
+    g.tick(&[pad(Buttons::DOWN)]);
+    g.tick(&[pad(Buttons::LEFT)]);
+    let s = state(&g);
+    assert_eq!((s["state"]["bots"].clone(), s["menu"]["items"][2].clone(), s["menu"]["selected"].clone()), (json!(0), json!("Computer players: 0"), json!(2)), "{s}");
+    assert_eq!(s["players"].as_array().unwrap().len(), 1, "{s}");
+    // A cycles up; the console sets a number; the choice outlasts New round.
+    g.tick(&[pad(Buttons::SOUTH)]);
+    assert_eq!(state(&g)["state"]["bots"], json!(1));
+    assert_eq!(g.command_line("menu computer players 3").unwrap(), "Computer players: 3");
+    assert_eq!(g.command_line("menu new round").unwrap(), "New round");
+    assert_eq!(state(&g)["state"]["bots"], json!(3));
+    // A game without bots offers none.
+    let plain = game(&repo().join("games/hello-warp"));
+    assert!(!plain.menu_items().contains(&warp::game::MenuItem::Bots));
+}
+
+#[test]
+fn a_game_lists_its_own_options_in_the_start_menu() {
+    let dir = folder("menu-options");
+    std::fs::write(dir.join("main.luau"), r#"
+        local function read() state.speed = game.option("speed") or "unset"; state.laps = game.option("laps") or "unset" end
+        return {
+            init = read, tick = read,
+            options = {
+                { id = "speed", label = "Speed", values = { "slow", "fast", "silly" }, default = "fast" },
+                { id = "laps", label = "Laps", values = { 1, 3, 5 } },
+                { id = "broken", label = "One value is no choice", values = { "only" } },
+            },
+        }"#).unwrap();
+    let mut g = game(&dir);
+    assert_eq!(g.command_line("menu").unwrap(), "menu open");
+    assert_eq!(state(&g)["menu"]["items"], json!(["Resume", "New round", "Speed: fast", "Laps: 1", "Quit"]));
+    // Right steps on, left wraps back, A steps on too. Nothing restarts.
+    let pad = |b: u32| Controls { pressed: Buttons(b), ..Default::default() };
+    g.tick(&[pad(Buttons::DOWN)]);
+    g.tick(&[pad(Buttons::DOWN)]);
+    g.tick(&[pad(Buttons::RIGHT)]);
+    assert_eq!(state(&g)["menu"]["items"][2], json!("Speed: silly"));
+    g.tick(&[pad(Buttons::RIGHT)]);
+    assert_eq!(state(&g)["menu"]["items"][2], json!("Speed: slow"));
+    g.tick(&[pad(Buttons::LEFT)]);
+    g.tick(&[pad(Buttons::SOUTH)]);
+    assert_eq!(state(&g)["menu"]["items"][2], json!("Speed: slow"));
+    assert_eq!(state(&g)["menu"]["selected"], json!(2), "the menu stays open on the option");
+    // The console sets one by id; a value that is not offered is refused.
+    assert_eq!(g.command_line("menu laps 5").unwrap(), "Laps: 5");
+    assert!(g.command_line("menu laps 4").unwrap_err().contains("one of 1, 3, 5"));
+    // The game reads the choices, and they outlast New round.
+    assert_eq!(g.command_line("menu new round").unwrap(), "New round");
+    ticks(&mut g, 2, Controls::default());
+    let s = state(&g);
+    assert_eq!((s["state"]["speed"].clone(), s["state"]["laps"].clone()), (json!("slow"), json!("5")), "{s}");
+}
+
+#[test]
+fn downhill_rush_builds_its_mountain_and_races() {
+    let mut g = game(&repo().join("games/downhill-rush"));
+    ticks(&mut g, 420, Controls::default());
+    let s = state(&g);
+    assert_eq!(s["errors"], json!([]), "{s}");
+    assert_eq!((s["state"]["phase"].clone(), s["state"]["riders"].clone(), s["state"]["round"].clone()), (json!("race"), json!(4), json!(1)), "{s}");
+    assert!(s["state"]["lead"].as_f64().unwrap() > 60.0, "the bots are riding: {s}");
+    // The start menu offers the game's own choices.
+    assert_eq!(g.command_line("menu landscape snow").unwrap(), "Landscape: snow");
+    assert_eq!(g.command_line("menu new round").unwrap(), "New round");
+    ticks(&mut g, 300, Controls::default());
+    let s = state(&g);
+    assert_eq!(s["errors"], json!([]), "{s}");
+    assert!(["Frosty", "Glacier", "Polar", "Icicle", "Blizzard", "Yeti", "Avalanche", "Powder"].iter().any(|n| s["state"]["mountain"].as_str().unwrap().starts_with(n)), "a snow mountain: {s}");
 }
 
 #[test]
@@ -1246,7 +1360,7 @@ fn templates_play_with_bots() {
         let dir = folder("template").join(t.name);
         let files = warp::starter::write_template(&dir, "Tried", t).unwrap();
         assert!(files.contains(&"KIT.md".to_string()) && files.contains(&"sounds/jump.luau".to_string()), "{files:?}");
-        let mut g = LuaGame::load(&dir, &Overrides { players: Some(1), bots: Some(2), ..Default::default() }, None).unwrap();
+        let mut g = LuaGame::load(&dir, &Overrides { players: Some(1), bots: Some(3), ..Default::default() }, None).unwrap();
         g.echo = false;
         assert_eq!(g.cfg.title, "Tried");
         ticks(&mut g, 60 * 60, Controls::default());
@@ -1254,5 +1368,83 @@ fn templates_play_with_bots() {
         assert_eq!(s["errors"], json!([]), "{}: {s}", t.name);
         let scores: f64 = s["state"]["round"]["scores"].as_object().unwrap().values().map(|v| v.as_f64().unwrap()).sum();
         assert!(scores >= 3.0, "{}: bots scored {scores} in a minute", t.name);
+    }
+}
+
+#[test]
+fn street_crowd_updates_two_couches_without_restarting_a_walk() {
+    use std::sync::Arc;
+    use warp::online::{apply, Baseline, CrowdUpdate, Frame};
+
+    fn send(frame: &Frame, follower: &LuaGame) {
+        let bytes = postcard::to_allocvec(frame).unwrap();
+        let received = postcard::from_bytes(&bytes).unwrap();
+        assert!(apply(&mut follower.core(), &received).is_empty());
+    }
+    fn x(game: &LuaGame, resident: usize) -> Option<f32> {
+        game.core().humans.distant_pose("street", resident, 1.0).map(|(pos, _)| pos.x)
+    }
+    fn paths(frame: &Frame) -> &Arc<[warp::online::WResident]> {
+        let CrowdUpdate::Paths { residents, .. } = &frame.crowds[0].1 else { panic!("expected paths") };
+        residents
+    }
+
+    let dir = folder("online-street");
+    write(&dir.join("game.toml"), "[humans.street]\ndistant = 2");
+    write(&dir.join("main.luau"), "return {}");
+    let (mut host, first, late) = (game(&dir), game(&dir), game(&dir));
+    let (mut first_seen, mut late_seen) = (Baseline::default(), Baseline::default());
+    host.luau(r#"
+        humans.distant("street", {
+            {pos=vector.create(0,0,0), nextPos=vector.create(8,0,0)},
+            {pos=vector.create(2,0,0)}
+        }, {}, 1)
+    "#).unwrap();
+    let initial = first_seen.diff(&host.core(), 0);
+    send(&initial, &first);
+    for game in [&host, &first] {
+        for _ in 0..3 { game.core().humans.tick(0.25); }
+    }
+    let joined = late_seen.diff(&host.core(), 1);
+    assert!(Arc::ptr_eq(paths(&initial), paths(&joined)));
+    send(&joined, &late);
+    assert_eq!((x(&host, 1), x(&first, 1), x(&late, 1)), (Some(4.), Some(4.), Some(4.)));
+    assert!(first_seen.diff(&host.core(), 1).crowds.is_empty());
+
+    host.luau("assert(humans.hide_distant('street', 2))").unwrap();
+    let first_update = first_seen.diff(&host.core(), 2);
+    let late_update = late_seen.diff(&host.core(), 2);
+    let (CrowdUpdate::Visibility(a), CrowdUpdate::Visibility(b)) =
+        (&first_update.crowds[0].1, &late_update.crowds[0].1) else { panic!("expected visibility") };
+    assert!(Arc::ptr_eq(a, b));
+    send(&first_update, &first);
+    send(&late_update, &late);
+    for game in [&first, &late] {
+        assert_eq!(x(game, 1), Some(4.));
+        assert_eq!(x(game, 2), None);
+    }
+    let rejoined = Baseline::default().diff(&host.core(), 2);
+    send(&rejoined, &late);
+    assert_eq!(x(&late, 2), None, "fresh snapshot includes the visibility change");
+    host.luau("assert(humans.hide_distant('street', 2))").unwrap();
+    assert!(first_seen.diff(&host.core(), 3).crowds.is_empty());
+    let fitted = host.core().humans.spawn_with_look("street", glam::Vec3::ZERO, 0., None, Some(1))
+        .unwrap().unwrap();
+    for (seen, client) in [(&mut first_seen, &first), (&mut late_seen, &late)] {
+        send(&seen.diff(&host.core(), 4), client);
+        assert_eq!(x(client, 1), None);
+    }
+    assert!(host.core().humans.remove(fitted));
+    for (seen, client) in [(&mut first_seen, &first), (&mut late_seen, &late)] {
+        send(&seen.diff(&host.core(), 5), client);
+        assert_eq!(x(client, 1), Some(4.));
+    }
+    host.core().humans.clear();
+    for (seen, client) in [(&mut first_seen, &first), (&mut late_seen, &late)] {
+        let cleared = seen.diff(&host.core(), 6);
+        assert!(matches!(cleared.crowds[0].1, CrowdUpdate::Clear));
+        send(&cleared, client);
+        assert_eq!(x(client, 1), None);
+        assert!(seen.diff(&host.core(), 7).crowds.is_empty());
     }
 }

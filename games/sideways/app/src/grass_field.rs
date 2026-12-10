@@ -12,8 +12,16 @@ use sideways::{
     vegetation::{Season, Vegetation},
 };
 
+/// Warp's engine meadow (render::meadow, the grass Warp Theft Auto's
+/// grass.set draws) is the default since 2026-12-05. SIDEWAYS_PROCEDURAL_GRASS
+/// =legacy keeps the old photographed ground cover; source/auto select the
+/// experimental procedural patch.
 pub fn enabled() -> bool {
-    std::env::var("SIDEWAYS_PROCEDURAL_GRASS").as_deref() == Ok("field")
+    field_selected(std::env::var("SIDEWAYS_PROCEDURAL_GRASS").ok().as_deref())
+}
+
+fn field_selected(value: Option<&str>) -> bool {
+    matches!(value, None | Some("") | Some("field"))
 }
 
 fn blade_budget(value: Option<&str>) -> Result<MeadowBladeBudget, String> {
@@ -354,6 +362,11 @@ mod tests {
         assert_eq!(source.variant_patch_metres, 12.0);
         assert!(source.vertices.iter().all(|v| v.anchor[3] > 0.0), "preserve compact windswept pool");
         for ranges in source.lod_ranges { assert_eq!(ranges.map(|range|range[1]), [40*33,40*15,40*3]); }
+    }
+    #[test]
+    fn engine_meadow_is_the_default_grass() {
+        assert!(field_selected(None) && field_selected(Some("field")));
+        for value in ["legacy", "0", "source", "auto"] { assert!(!field_selected(Some(value))); }
     }
     #[test]
     fn grass_profile_default_and_legacy_are_explicit() {

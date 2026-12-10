@@ -29,6 +29,7 @@ mod room_scene;
 pub mod samples;
 pub mod sky;
 pub mod sounds;
+pub mod stale;
 pub mod starter;
 pub mod story;
 pub mod surface;

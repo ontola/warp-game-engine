@@ -1,0 +1,23 @@
+schema = 1
+name = "forest-chase"
+ticks_per_frame = 1
+capture_frames = [1, 180]
+[capture]
+format = "jpg"
+max_width = 1600
+quality = 85
+[scene]
+seed = 4242
+km = 2.0
+weather = "clear"
+views = 4
+size = "3840x2160"
+upscale = "native"
+hud = true
+[[sections]]
+name = "forest-chase"
+start_tick = 3600
+frames = 180
+warmup = 45
+sun = "noon"
+atmosphere = "clear"

@@ -7,6 +7,8 @@ description = "Splitscreen Club client for Warp games and lobbies: party session
 
 [dependencies]
 serde_json.workspace = true
+# load.rs times loads in a browser too, where std's Instant panics.
+web-time = "1.1"
 tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 
 # tungstenite draws random bytes; in a browser they come from crypto.getRandomValues.

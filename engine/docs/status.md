@@ -137,6 +137,7 @@ Games can opt into [artist lighting and per-view image effects](materials.md#art
 Owned by the foliage work; its working checklist is
 [vegetation-architecture.md](vegetation-architecture.md).
 
+- **Native Sideways experiment.** Four shared, growth-derived tree meshes cover the route chunks and the distant terrain. `SIDEWAYS_TREE_SPECIES=grown` adds open foliage to large projected crowns. `grown-low` uses closed opaque foliage throughout. The default is `reference`. The [four-player forest chase](log/2026-11-29-sideways-vegetation-performance.md) reports the native and reconstructed GPU intervals for each mode.
 - **Default in `terrain_fly`:** one GPU route for trees and terrain grass:
   shared assemblies, a Nanite-style error-driven GPU cut (each root refines
   until its error is under the pixel target; when slots or splats run out the
@@ -199,8 +200,11 @@ Owned by the foliage work; its working checklist is
   material, sun shadow with contact/SSAO, then light as three kernels
   (`KERN_SPLIT_FULL_SHADE`). Growing Guns FULL 1440p on an M5 Pro: GPU
   median 20.2 to 18.1 ms, p95 32.4 to 24.8 ms. Open: the browser keeps
-  one kernel until measured on WebGPU; scenes with cars, terrain, grass,
-  tracks or meadow still use one kernel.
+  one kernel until measured on WebGPU (`?split_shade=2` opts in); scenes
+  with cars, terrain, grass, tracks or meadow still use one kernel. With
+  `KERN_SPLIT_UNLIT` (browser default, off natively until a GPU A/B)
+  frames without local lights run the split too and the unsplit `shade`
+  is made only on demand.
 - **Opt-in static/dynamic sun split:** retains GPU source and voxel tree
   casters; exact split/full depth oracle covers still, wind, removal and
   restoration. Does not yet skip forest cull/splat work on unchanged pages.
@@ -243,8 +247,18 @@ Luau entities can follow a parent, and native games can resolve named model sock
 - **SpaceRacer:** playable native development port with Luau rules; visual
   and content parity in progress.
 - **Spellstorm** and Splitscreen Club's **Game Room** lobby: being ported.
+- **Loading bar** (every host): measured per step and per renderer section, weighted by this machine's last cold or warm load, and reported to Sentry per game, step and GPU ([loading progress](loading-progress.md)); the same on the browser and Android hosts.
+- **Downhill Rush:** the Godot game ported to Luau (`games/downhill-rush`):
+  playable with bots, all five landscapes; checked on the RTX 5070 Ti
+  (5.1 ms GPU at 4K with eight riders); synth sound, recordings being picked.
+  Its HUD stickers are tilted and animated with `hud.tilt` (any Luau game
+  can turn and scale boxes, circles and text).
+  Mountains mix seventeen kinds of section (forks, a ridge, one huge ramp,
+  traverses, wooden features, a village, falling rock, herds) and have
+  weather (clear, fog, rain, dusk); the new parts are checked headless and
+  with bots only, not yet played by a person or timed on a GPU.
 - Luau-only games (`hello-warp`, `neon-siege`, `neon-trails`,
-  `stack-together`) run with the
+  `stack-together`, `downhill-rush`) run with the
   [`warp` executable](warp-cli.md).
 
 ## Platforms
@@ -268,7 +282,10 @@ Luau entities can follow a parent, and native games can resolve named model sock
   The Android host defaults to `KERN_FORWARD=auto`: the low tier (one forward
   pass, no shadows) for the Game Room, Spellstorm, Dead Miles and Space Racer's
   city and desert; scenes with crowds, foliage or terrain (Warp Theft Auto,
-  Space Racer's forest) stay on the medium tier. Tab S9+: Game
+  Space Racer's forest) stay on the medium tier. A low-tier renderer makes
+  only the pipelines its forward frame draws with, for its one output format
+  (about 10 instead of 50 to 60); motion blur, depth of field, upscaling and
+  GPU particles are off there ([log](log/2026-12-10-low-tier-pipelines.md)). Tab S9+: Game
   Room 60 to ~116 fps
   ([log](log/2026-11-25-low-tier-tablet.md)).
 - The cloud container has no GPU: Mesa lavapipe runs GPU tests in software.

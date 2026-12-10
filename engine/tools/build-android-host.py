@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build the native Splitscreen Club host for Android phones: the Game Room
-and its games (the browser host, lobbies/game-room/examples/browser) in a
+and its games (the browser host, lobbies/game-room/host) in a
 NativeActivity with Vulkan, as build/android-host/splitscreen-host.apk.
 No Gradle: aapt2 packs the manifest and the games, the native library goes
 in beside them, zipalign and apksigner finish it.

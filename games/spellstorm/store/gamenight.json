@@ -8,6 +8,8 @@
   "players": {
     "min": 1,
     "max": 4,
-    "best": 3
+    "best": 3,
+    "keyboard": true,
+    "mouse": true
   }
 }

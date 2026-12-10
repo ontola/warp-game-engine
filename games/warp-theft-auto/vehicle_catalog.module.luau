@@ -5,7 +5,7 @@ catalog.models = {
     sedan = {name="Toyama Sedan", wheelFinish="silver", motorSound="motor", handling={}},
     sport = {
         name="Comet Sport", wheelFinish="silver", motorSound="motor_sport", handling={
-            mass=1160, inertia={1660,1780,455}, cg={0,.13,-.035},
+            mass=1160, inertia={1660,1780,455}, cg={0,.13,-.035}, tyre_grip_scale=1.15,
             drive={0,1}, diff_preload={0,48}, diff_ramp={0,.36},
             spring={38500,36400}, bump={3550,3220}, rebound={5150,4770},
             arb={9800,8500}, brake={1850,1210}, max_steer_deg=33,

@@ -61,34 +61,35 @@ pub(crate) fn loft(material: u32, rings: &[[f32; 3]]) -> Primitive {
 }
 pub fn mesh(scene: &mut Scene) -> usize {
     let hull = scene.add_material(Material {
-        tint: [0.485, 0.533, 0.462],
+        // Painted hull: not metallic, satin. Steel parts fully metallic.
+        tint: [0.42, 0.47, 0.4],
         layer: -1,
-        roughness: 0.47,
-        metal: 0.24,
+        roughness: 0.36,
+        metal: 0.,
         flags: 0,
         scale: 1.,
     });
     let radome = scene.add_material(Material {
-        tint: [0.138, 0.171, 0.144],
+        tint: [0.12, 0.15, 0.13],
         layer: -1,
-        roughness: 0.5,
-        metal: 0.18,
+        roughness: 0.3,
+        metal: 0.,
         flags: 0,
         scale: 1.,
     });
     let steel = scene.add_material(Material {
-        tint: [0.22, 0.25, 0.28],
+        tint: [0.55, 0.57, 0.6],
         layer: -1,
-        roughness: 0.28,
-        metal: 0.75,
+        roughness: 0.26,
+        metal: 1.,
         flags: 0,
         scale: 1.,
     });
     let black = scene.add_material(Material {
-        tint: [0.003, 0.005, 0.009],
+        tint: [0.012, 0.014, 0.018],
         layer: -1,
-        roughness: 0.6,
-        metal: 0.2,
+        roughness: 0.5,
+        metal: 0.,
         flags: 0,
         scale: 1.,
     });

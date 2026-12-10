@@ -5,49 +5,82 @@ use glam::{Affine3A, Quat, Vec3};
 use render::{Scene, scene::GeometryCategory};
 use sideways::{builder::Chunk, stage::Stage};
 
-pub const TREE_IDS: [&str; 4] = ["spruce", "pine", "birch", "broadleaf"];
 const SHRUB_IDS: [&str; 2] = ["juniper", "shrub"];
 const MAX_SHRUBS: usize = 512;
 
-pub fn mode(value: Option<&str>) -> Result<bool, String> {
-    match value {
-        None | Some("reference") => Ok(false),
-        Some("mixed") => Ok(true),
-        _ => Err("SIDEWAYS_TREE_SPECIES must be reference or mixed".into()),
+#[path = "card_trees.rs"]
+pub mod card_trees;
+pub use card_trees::{TREE_IDS, stage_index, tree_index};
+use card_trees::root_key;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Reference,
+    Mixed,
+    Cards,
+}
+
+impl Mode {
+    pub fn is_grown(self) -> bool {
+        matches!(self, Self::Cards)
+    }
+
+    /// Use the same world-space grove on either side of the terrain boundary.
+    pub fn mesh_index(self, stage: &Stage, x: f32, z: f32, family: usize) -> usize {
+        match self {
+            Self::Reference => family,
+            Self::Cards | Self::Mixed => stage_index(stage, x, z),
+        }
     }
 }
 
-pub fn configured() -> Result<bool, String> {
+impl Mode {
+    /// Choices in the F10 Trees menu, in display order.
+    pub const CHOICES: [Mode; 2] = [Mode::Cards, Mode::Reference];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Cards => "Warp Vegetation cards",
+            Self::Reference => "Authored firs (old)",
+            Self::Mixed => "Recipe forest (mixed)",
+        }
+    }
+
+    fn code(self) -> u8 {
+        match self { Self::Reference => 1, Self::Mixed => 2, Self::Cards => 5 }
+    }
+
+    fn from_code(code: u8) -> Option<Self> {
+        match code { 1 => Some(Self::Reference), 2 => Some(Self::Mixed), 5 => Some(Self::Cards), _ => None }
+    }
+}
+
+/// F10 choice for stages built after it; 0 = follow `SIDEWAYS_TREE_SPECIES`.
+static OVERRIDE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Select the tree source for every stage built from now on.
+pub fn set_override(mode: Mode) {
+    OVERRIDE.store(mode.code(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Warp Vegetation card trees (`cards`) are the default; `reference` keeps
+/// the authored fir assets for comparison. The grown hierarchies with closed
+/// crown tiers (`grown`, `grown-low`) were removed on Joep's request
+/// (2026-12-05): never draw closed crowns.
+pub fn mode(value: Option<&str>) -> Result<Mode, String> {
+    match value {
+        None | Some("") | Some("cards") => Ok(Mode::Cards),
+        Some("reference") => Ok(Mode::Reference),
+        Some("mixed") => Ok(Mode::Mixed),
+        _ => Err("SIDEWAYS_TREE_SPECIES must be cards, reference or mixed".into()),
+    }
+}
+
+pub fn configured() -> Result<Mode, String> {
+    if let Some(mode) = Mode::from_code(OVERRIDE.load(std::sync::atomic::Ordering::Relaxed)) {
+        return Ok(mode);
+    }
     mode(std::env::var("SIDEWAYS_TREE_SPECIES").ok().as_deref())
-}
-
-fn mix(mut v: u64) -> u64 {
-    v = (v ^ (v >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-    v = (v ^ (v >> 27)).wrapping_mul(0x94d049bb133111eb);
-    v ^ (v >> 31)
-}
-
-fn root_key(seed: u64, x: f32, z: f32) -> u64 {
-    mix(seed ^ u64::from(x.to_bits()).rotate_left(17) ^ u64::from(z.to_bits()).rotate_left(41))
-}
-
-/// A dominant species per 40 m grove, with a stable minority of companions.
-/// This consumes no simulation RNG and has no camera/season/growth input.
-pub fn tree_index(seed: u64, x: f32, z: f32) -> usize {
-    let gx = (x / 40.0).floor() as i32;
-    let gz = (z / 40.0).floor() as i32;
-    let grove = mix(seed ^ u64::from(gx as u32) ^ (u64::from(gz as u32) << 32));
-    let local = root_key(seed ^ 0xa034_b2ad_71a6_f951, x, z);
-    let identity = if local % 5 == 0 { local >> 8 } else { grove };
-    identity as usize % TREE_IDS.len()
-}
-
-pub fn stage_index(stage: &Stage, x: f32, z: f32) -> usize {
-    tree_index(
-        stage.noise_seed as u64 ^ stage.vegetation.seed.rotate_left(23),
-        x,
-        z,
-    )
 }
 
 /// The live mixed forest on the engine's recipe forest
@@ -137,8 +170,13 @@ mod tests {
             counts[chosen] += 1;
         }
         assert!(counts.iter().all(|count| *count > 200));
-        assert!(!mode(None).unwrap());
-        assert!(mode(Some("mixed")).unwrap());
+        assert_eq!(mode(None).unwrap(), Mode::Cards);
+        assert_eq!(mode(Some("reference")).unwrap(), Mode::Reference);
+        assert_eq!(mode(Some("mixed")).unwrap(), Mode::Mixed);
+        assert!(mode(Some("grown")).is_err() && mode(Some("grown-low")).is_err());
         assert!(mode(Some("unknown")).is_err());
+        for m in [Mode::Reference, Mode::Mixed, Mode::Cards] {
+            assert_eq!(Mode::from_code(m.code()), Some(m));
+        }
     }
 }

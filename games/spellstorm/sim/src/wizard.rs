@@ -1541,11 +1541,17 @@ impl World {
 
     /// Earn unlocks up to `n`; a newly learned element flares on the staff.
     pub fn unlock_to(&mut self, id: Id, n: i32) {
+        let had = self.wiz(id).unlocks;
         let before = self.wiz_mut(id).learn(n);
         if self.wiz(id).unlocks != n {
             return;
         }
         self.unlocks_changed();
+        // Something new: a short happy jingle (Joep: "do-ding").
+        if n > had {
+            let at = self.pos(id);
+            self.sound(at, "unlock", None);
+        }
         let new: Vec<El> = self
             .wiz(id)
             .open_elements()

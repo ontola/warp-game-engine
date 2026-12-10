@@ -168,6 +168,7 @@ fn samples(args: &[String]) -> Result<(), String> {
 fn play(args: &[String]) -> Result<(), String> {
     println!("{} warp: starting", app::manners::stamp());
     let dir = dir(args)?;
+    warp::stale::check_later();
     warp::samples::fetch_later(if dir.is_file() { dir.parent().unwrap_or(Path::new(".")) } else { &dir });
     // The speakers, with the synth mixer for the device's channel layout.
     let mut sender = None;

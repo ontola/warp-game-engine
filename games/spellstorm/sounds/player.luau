@@ -140,3 +140,9 @@ sound("revive", function()
   local n3 = after(0.3, sine(784) * expr("exp(-(t - 0.3) * 4) * step(0.3, t)") * 0.4)
   return mix(n1, n2, n3) * 0.6
 end)
+
+-- A footstep (live it is a recording; this is the offline/CI stand-in).
+sound("step", function()
+  length(0.15)
+  return lowpass(noise("brown"), 700) * expdecay(0.025) * 0.6
+end)

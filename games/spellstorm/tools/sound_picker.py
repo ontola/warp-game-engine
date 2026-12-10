@@ -16,12 +16,27 @@ file by file on archive.org), the machine does the legwork and Joep decides.
           short hit), level each to how the game plays it (loudest 400 ms at
           -20 LUFS) and write target/sound-picker/pool.json + MP3s for the
           picking page. Beds: a seamless 20 s loop.
+  page    (re)write the picking page, target/sound-picker*/index.html, from
+          pool.json (pool writes it too). Open it in a browser beside its
+          clips/; picks are kept in the browser and copied or downloaded as
+          sounds/picks.json, with per-cue notes under "_notes".
   apply   Joep's picks (sounds/picks.json: key -> [take ids], or "none")
           become app/assets/sounds/*.ogg + sounds.json + CREDITS.md, cut from
           the lossless file.
 
   python3 games/spellstorm/tools/sound_picker.py pool [--only bolt,impact] [--per 8]
   python3 games/spellstorm/tools/sound_picker.py apply
+
+Other games use it with `--game games/NAME` (Downhill Rush does): the game
+needs a sounds/brief.json like Spellstorm's, with the words to search for
+under each cue's "q", "loop": true on its beds, and optionally its own
+"never" (a regular expression of file names to leave out; the default
+keeps people, cars and city life out, which suits a wizard game only).
+For a Luau game (one with a main.luau) `apply` writes the cuts to
+assets/audio/*.ogg and the game's samples.lock, so `sound.play("cue")`
+plays them (engine/docs/audio.md, "Recorded samples").
+
+  python3 games/spellstorm/tools/sound_picker.py --game games/downhill-rush pool
 
 License: Sonniss allows the sounds in games and other productions, with no
 attribution; it does not allow passing the library itself around. So the
@@ -53,6 +68,21 @@ PICKS = sj.PICKS
 ASSETS = sj.ASSETS
 DIR = ROOT / "target" / "sonniss"
 OUT = ROOT / "target" / "sound-picker"
+
+
+def use_game(path):
+    """Work on another game's brief, picks and assets."""
+    global GAME, BRIEF, PICKS, ASSETS, OUT
+    GAME = (ROOT / path).resolve() if not pathlib.Path(path).is_absolute() else pathlib.Path(path)
+    BRIEF = GAME / "sounds" / "brief.json"
+    PICKS = GAME / "sounds" / "picks.json"
+    luau = (GAME / "main.luau").exists()
+    ASSETS = GAME / "assets" / "audio" if luau else GAME / "app" / "assets" / "sounds"
+    OUT = ROOT / "target" / f"sound-picker-{GAME.name}"
+
+
+def is_loop(key, spec=None):
+    return key.startswith("ambience.") or bool((spec or {}).get("loop"))
 INDEX = DIR / "index.json"
 ITEMS = [f"sonniss-gdc-{y}-game-audio-bundle-normalized" for y in (2015, 2016, 2017, 2018, 2019, 2020, 2023, 2024, 2026)] + [
     "game-audio-monthly", "game-audio-gdcpart-6", "game-audio-gdcpart-3"]
@@ -190,6 +220,9 @@ class Library:
         forms = [{w, w + "s", w + "es", w[:-1] if w.endswith("s") else w} for w in qs]
         n = len(self.docs)
         need = len(forms) if len(forms) < 3 else len(forms) - 1
+        # Leave out synthetic sounds, unless the query asks for one (a
+        # countdown beep).
+        synthy = not sj.SYNTHY.search(query)
         hits = []
         for i, tf in enumerate(self.docs):
             got, score = 0, 0.0
@@ -198,7 +231,7 @@ class Library:
                     got += 1
                     score += math.log(n / (1 + max(self.df.get(w, 0) for w in fs)))
             if got >= need and got:
-                if sj.SYNTHY.search(self.rows[i]["name"]):
+                if synthy and sj.SYNTHY.search(self.rows[i]["name"]):
                     continue
                 hits.append((got == len(forms), score, i))
         hits.sort(reverse=True)
@@ -343,7 +376,7 @@ def shortlist(key, spec, rows):
         _JUDGE = sj.Judge(TEXT_MODEL)
     brief = json.loads(BRIEF.read_text())
     listing = "\n".join(f"{i}: {r['name']}" for i, r in enumerate(rows))
-    ask = (f"A game sound designer needs a sound for this cue in a dark-fantasy wizard game: '{key}': {spec['what']} "
+    ask = (f"A game sound designer needs a sound for this cue in a game: '{key}': {spec['what']} "
            f"({spec['role']}; {spec['len'][0]}-{spec['len'][1]} s). Game style: {brief['style']}\n"
            "Below are file names from professional sound libraries (pack/file). Using the names only, pick the files "
            "that could plausibly BE this sound or be its core layer (a real recording of the right thing, or a designed "
@@ -362,14 +395,16 @@ def shortlist(key, spec, rows):
 
 
 def pool_one(lib, key, spec, per):
-    loop = key.startswith("ambience.")
+    loop = is_loop(key, spec)
+    spellstorm = GAME.name == "spellstorm"
+    never = re.compile(_BRIEF["never"], re.I) if _BRIEF.get("never") else NEVER
     rows, seen = [], set()
-    for q in QUERIES.get(key, []) + spec.get("q", []):
+    for q in (QUERIES.get(key, []) if spellstorm else []) + spec.get("q", []):
         for r in lib.search(q, 20):
             nm = r["name"].replace("_", " ")
             title = nm.rsplit("/", 1)[-1].lower()
-            if (NEVER.search(nm) and not (key in MONSTER and not re.search(r"male|female|man|woman|child|walla|funky|cartoon", nm, re.I)))\
-                    or (not loop and AMBIENT.search(nm)) or (key in EXCLUDE and EXCLUDE[key].search(nm)) or title in seen:
+            if (never.search(nm) and not (spellstorm and key in MONSTER and not re.search(r"male|female|man|woman|child|walla|funky|cartoon", nm, re.I)))\
+                    or (not loop and AMBIENT.search(nm)) or (spellstorm and key in EXCLUDE and EXCLUDE[key].search(nm)) or title in seen:
                 continue
             if r["name"] not in seen and (loop or r["size"] < 400_000_000):
                 seen.add(title)
@@ -433,8 +468,13 @@ def pool_one(lib, key, spec, per):
     return key, opts
 
 
+_BRIEF = {}
+
+
 def pool(keys, per):
+    global _BRIEF
     lib, brief = Library(), json.loads(BRIEF.read_text())
+    _BRIEF = brief
     OUT.mkdir(parents=True, exist_ok=True)
     p = OUT / "pool.json"
     state = json.loads(p.read_text()) if p.exists() else {}
@@ -443,12 +483,77 @@ def pool(keys, per):
     def one(k):
         key, opts = pool_one(lib, k, brief["sounds"][k], per)
         with lock:
-            state[key] = {"what": brief["sounds"][k]["what"], "rapid": bool(brief["sounds"][k].get("rapid")), "options": opts}
+            state[key] = {"what": brief["sounds"][k]["what"], "rapid": bool(brief["sounds"][k].get("rapid")), "loop": is_loop(k, brief["sounds"][k]), "options": opts}
             p.write_text(json.dumps(state, indent=1))
 
     with ThreadPoolExecutor(3) as ex:  # archive.org resets busier clients
         list(ex.map(one, keys))
     print(f"pool: {sum(len(v['options']) for v in state.values())} takes for {len(state)} sounds in {OUT}")
+    page()
+
+
+# --- picking page ----------------------------------------------------------
+
+PAGE = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Sound picks: __GAME__</title>
+<style>
+body{font:15px/1.45 system-ui,sans-serif;margin:0;background:#16181d;color:#e8e8ea}
+header{position:sticky;top:0;background:#1f2229;padding:10px 20px;display:flex;gap:12px;align-items:center;border-bottom:1px solid #333;z-index:1}
+header b{flex:1}button{font:inherit;padding:5px 12px;border-radius:6px;border:1px solid #555;background:#2b2f38;color:inherit;cursor:pointer}
+main{max-width:980px;margin:0 auto;padding:10px 20px 80px}section{border-bottom:1px solid #2c2f36;padding:14px 0}
+h2{font-size:17px;margin:0 0 2px}.what{color:#a9adb7;margin:0 0 8px}.none{color:#d88}.take{display:flex;gap:10px;align-items:center;padding:3px 0}
+.take label{display:flex;gap:6px;align-items:center;min-width:110px}.take small{color:#8b8f99;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:430px}
+audio{height:30px;width:260px}textarea{width:100%;box-sizing:border-box;background:#1f2229;color:inherit;border:1px solid #3a3d45;border-radius:6px;font:inherit;padding:4px 8px}
+.picked h2::after{content:" \\2713";color:#7c7}
+</style></head><body>
+<header><b>__GAME__: pick the takes that fit (several per cue are variants), or "none". Saved in this browser.</b>
+<span id="count"></span><button id="copy">Copy picks.json</button><button id="save">Download picks.json</button></header>
+<main id="list"></main>
+<script>
+const POOL=__POOL__, KEY="picks:__GAME__";
+const st=JSON.parse(localStorage.getItem(KEY)||'{"picks":{},"notes":{}}');
+const save=()=>{localStorage.setItem(KEY,JSON.stringify(st));count()};
+const list=document.getElementById("list");
+for(const [key,cue] of Object.entries(POOL)){
+  const s=document.createElement("section");s.id=key;
+  s.innerHTML=`<h2>${key}${cue.loop?" (loop)":""}${cue.rapid?" (rapid)":""}</h2><p class="what">${cue.what}</p>`;
+  if(!cue.options.length)s.innerHTML+=`<p class="none">No candidates found: the synth patch stays.</p>`;
+  for(const o of cue.options){
+    const d=document.createElement("div");d.className="take";
+    d.innerHTML=`<label><input type="checkbox"> ${o.id}</label><audio controls preload="none" ${cue.loop?"loop":""} src="${o.file}"></audio><small title="${o.name}">${o.pack}: ${o.title}</small>`;
+    const cb=d.querySelector("input");cb.checked=(st.picks[key]||[]).includes?.(o.id);
+    cb.onchange=()=>{let p=Array.isArray(st.picks[key])?st.picks[key]:[];p=p.filter(x=>x!==o.id);if(cb.checked)p.push(o.id);
+      if(p.length)st.picks[key]=p;else delete st.picks[key];nb.checked=false;mark();save()};
+    s.appendChild(d);
+  }
+  const n=document.createElement("div");n.className="take";n.innerHTML=`<label><input type="checkbox"> none</label>`;s.appendChild(n);
+  const nb=n.querySelector("input");nb.checked=st.picks[key]==="none";
+  nb.onchange=()=>{if(nb.checked){st.picks[key]="none";s.querySelectorAll(".take input").forEach(c=>{if(c!==nb)c.checked=false})}else delete st.picks[key];mark();save()};
+  const t=document.createElement("textarea");t.rows=1;t.placeholder="notes on this cue";t.value=st.notes[key]||"";
+  t.oninput=()=>{if(t.value)st.notes[key]=t.value;else delete st.notes[key];save()};s.appendChild(t);
+  const mark=()=>s.classList.toggle("picked",key in st.picks);mark();
+  list.appendChild(s);
+}
+document.addEventListener("play",e=>document.querySelectorAll("audio").forEach(a=>{if(a!==e.target)a.pause()}),true);
+const out=()=>JSON.stringify(Object.assign({},st.picks,Object.keys(st.notes).length?{_notes:st.notes}:{}),null,1);
+function count(){document.getElementById("count").textContent=`${Object.keys(st.picks).length} / ${Object.keys(POOL).length} cues`}
+document.getElementById("copy").onclick=()=>navigator.clipboard.writeText(out());
+document.getElementById("save").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([out()],{type:"application/json"}));a.download="picks.json";a.click()};
+count();
+</script></body></html>
+"""
+
+
+def page():
+    """index.html beside pool.json: every take with a player, checkboxes for
+    the picks ("none" keeps the synth patch), a note per cue; picks.json to
+    copy or download (key -> [take ids] or "none"; notes under "_notes")."""
+    state = json.loads((OUT / "pool.json").read_text())
+    order = list(json.loads(BRIEF.read_text())["sounds"])  # the brief's order, not the order pool finished in
+    state = {k: state[k] for k in sorted(state, key=lambda k: order.index(k) if k in order else len(order))}
+    html =PAGE.replace("__GAME__", GAME.name).replace("__POOL__", json.dumps(state).replace("</", "<\\/"))
+    (OUT / "index.html").write_text(html, encoding="utf-8")
+    print(f"page: {OUT / 'index.html'}")
 
 
 # --- apply ---------------------------------------------------------------
@@ -456,7 +561,7 @@ def pool(keys, per):
 
 def apply():
     """sounds/picks.json (key -> list of take ids, or "none") into the game."""
-    picks = json.loads(PICKS.read_text())
+    picks = {k: v for k, v in json.loads(PICKS.read_text()).items() if not k.startswith("_")}
     state = json.loads((OUT / "pool.json").read_text())
     ASSETS.mkdir(parents=True, exist_ok=True)
     for old in ASSETS.glob("*.ogg"):
@@ -465,7 +570,7 @@ def apply():
     for key in sorted(picks):
         ids = picks[key] if isinstance(picks[key], list) else [picks[key]]
         opts = {o["id"]: o for o in state.get(key, {}).get("options", [])}
-        loop = key.startswith("ambience.")
+        loop = is_loop(key, state.get(key))
         for n, tid in enumerate(i for i in ids if i in opts):
             o = opts[tid]
             row = {"item": o["item"], "flac": o.get("flac"), "mp3": o["mp3"]}
@@ -482,23 +587,55 @@ def apply():
             sj.ffmpeg("-i", str(wav), "-c:a", "libvorbis", "-q:a", "6", str(ASSETS / name))
             manifest.setdefault(key, []).append({"file": name, "gain_db": sj.norm_gain(wav), "looping": loop, "source": f"sonniss:{o['name']}"})
             credits.append(f"- `{name}`: \"{o['title']}\" from {o['pack']} (Sonniss GDC Game Audio Bundle)")
+    if (GAME / "main.luau").exists():
+        write_lock(manifest, credits)
+        return
     (ASSETS / "sounds.json").write_text(json.dumps({"sounds": manifest}, indent=1) + "\n")
     (ASSETS / "CREDITS.md").write_text("# Spellstorm recorded sounds\n\nFrom the Sonniss GDC Game Audio Bundles (royalty-free, no attribution required; listed for provenance and thanks), chosen by ear on the picking page (tools/sound_picker.py).\n\n" + "\n".join(credits) + "\n")
     print(f"apply: {sum(len(v) for v in manifest.values())} files for {len(manifest)} sounds")
 
 
+def write_lock(manifest, credits):
+    """A Luau game's samples.lock: every cut as a file in assets/audio with
+    its hash, and one sample per cut ("crash.1", "crash.2": variants of
+    `crash`), levelled to one loudness."""
+    import hashlib
+    out = ["# Recorded sounds, generated by games/spellstorm/tools/sound_picker.py from",
+           "# sounds/picks.json (chosen by ear). Sonniss GDC Game Audio Bundles: royalty-free",
+           "# in games, no attribution required; the titles are for provenance.", ""]
+    for key in sorted(manifest):
+        for n, m in enumerate(manifest[key]):
+            ident = re.sub(r"[^a-z0-9]+", "_", f"{key}_{n + 1}".lower())
+            sha = hashlib.sha256((ASSETS / m["file"]).read_bytes()).hexdigest()
+            title = m["source"].split(":", 1)[1].rsplit("/", 1)[-1].rsplit(".", 1)[0].replace('"', "'")
+            out += [f"[file.{ident}]", f'path = "assets/audio/{m["file"]}"', f'sha256 = "{sha}"', f'title = "{title}"',
+                    'author = "Sonniss GDC Game Audio Bundle"', 'license = "Sonniss-GDC"', "",
+                    "[[sample]]", f'name = "{key}.{n + 1}"', f'file = "{ident}"', f'db = {m["gain_db"]}']
+            if m["looping"]:
+                out.append("loop = true")
+            out.append("")
+    (GAME / "samples.lock").write_text("\n".join(out))
+    (ASSETS / "CREDITS.md").write_text(f"# {GAME.name} recorded sounds\n\nFrom the Sonniss GDC Game Audio Bundles (royalty-free, no attribution required; listed for provenance and thanks), chosen by ear on the picking page (games/spellstorm/tools/sound_picker.py).\n\n" + "\n".join(credits) + "\n")
+    print(f"apply: {sum(len(v) for v in manifest.values())} files for {len(manifest)} sounds in {GAME / 'samples.lock'}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["index", "pool", "apply"])
+    ap.add_argument("command", choices=["index", "pool", "page", "apply"])
+    ap.add_argument("--game", help="another game's folder (default: Spellstorm)")
     ap.add_argument("--only")
     ap.add_argument("--per", type=int, default=8)
     a = ap.parse_args()
+    if a.game:
+        use_game(a.game)
     brief = json.loads(BRIEF.read_text())
     keys = a.only.split(",") if a.only else list(brief["sounds"])
     if a.command == "index":
         build_index()
     elif a.command == "pool":
         pool(keys, a.per)
+    elif a.command == "page":
+        page()
     else:
         apply()
 

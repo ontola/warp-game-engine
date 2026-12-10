@@ -225,6 +225,14 @@ fn bake_card(vertices: &[Vertex], indices: &[u32], atlas: &mut image::RgbaImage,
     Card { source_normals: needle_spray.then(|| normals.map(|n| n.normalize_or(plane.normal()))), plane, lo, hi, depth, uv0: Vec2::new(cx as f32, cy as f32) / at, uv1: Vec2::new((cx + w) as f32, (cy + h) as f32) / at }
 }
 
+/// Fit a +Y growing spray into an atlas cell with a transparent gutter.
+pub(crate) fn bake_upright_spray(part: &crate::foliage_assembly::PartGeometry, atlas: &mut image::RgbaImage,
+    x: u32, y: u32, side: u32) -> [Vec2; 2] {
+    let card = bake_card(&part.vertices, &part.indices, atlas, (x + 2, y + 2, side - 4),
+        Plane { x: Vec3::X, y: Vec3::Y });
+    [card.uv0, card.uv1]
+}
+
 fn part_mesh(vertices: &[Vertex], indices: &[u32]) -> ClusterMesh {
     ClusterMesh::build_with_policy(&[Part { vertices, indices, material: 0 }], |_| SimplificationPolicy::TexturedGeometry)
 }

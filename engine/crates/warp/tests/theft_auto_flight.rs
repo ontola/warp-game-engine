@@ -223,6 +223,7 @@ fn apache_optics_show_the_camera_bearing_and_live_readouts_inside_each_viewport(
             let mut altitude=false;
             for item in &core.hud {
                 match item {
+                    HudItem::Tilt { .. } => {}
                     HudItem::Box { rect:[left,top,width,height], .. } => {
                         assert!(*left>=x && *top>=0. && left+width<=2.*x && top+height<=y);
                         assert!(!(*left<=cx && left+width>cx && *top<=y*0.5 && top+height>y*0.5),

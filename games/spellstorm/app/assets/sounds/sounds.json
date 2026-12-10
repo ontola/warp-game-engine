@@ -1,13 +1,5 @@
 {
  "sounds": {
-  "ambience.chapel": [
-   {
-    "file": "ambience.chapel-1.ogg",
-    "gain_db": 0.7,
-    "looping": true,
-    "source": "fs574537"
-   }
-  ],
   "ambience.isles": [
    {
     "file": "ambience.isles-1.ogg",
@@ -23,12 +15,6 @@
    }
   ],
   "ambience.keep": [
-   {
-    "file": "ambience.keep-1.ogg",
-    "gain_db": -4.8,
-    "looping": true,
-    "source": "fs262243"
-   },
    {
     "file": "ambience.keep-2.ogg",
     "gain_db": 18.0,
@@ -60,25 +46,13 @@
   ],
   "bolt": [
    {
-    "file": "bolt-1.ogg",
-    "gain_db": 18.2,
-    "looping": false,
-    "source": "fs511593"
-   },
-   {
     "file": "bolt-2.ogg",
-    "gain_db": -0.7,
+    "gain_db": -0.2,
     "looping": false,
     "source": "fs500909"
    }
   ],
   "bolt.air": [
-   {
-    "file": "bolt.air-1.ogg",
-    "gain_db": 17.4,
-    "looping": false,
-    "source": "fs511593"
-   },
    {
     "file": "bolt.air-2.ogg",
     "gain_db": 6.9,
@@ -89,75 +63,35 @@
   "bolt.earth": [
    {
     "file": "bolt.earth-1.ogg",
-    "gain_db": -0.1,
+    "gain_db": 1.9,
     "looping": false,
     "source": "fs352500"
-   },
-   {
-    "file": "bolt.earth-2.ogg",
-    "gain_db": 13.0,
-    "looping": false,
-    "source": "fs489923"
    }
   ],
   "bolt.fire": [
    {
-    "file": "bolt.fire-1.ogg",
-    "gain_db": -5.7,
-    "looping": false,
-    "source": "fs244926"
-   },
-   {
     "file": "bolt.fire-2.ogg",
-    "gain_db": -4.7,
+    "gain_db": 0.9,
     "looping": false,
     "source": "fs378638"
-   }
-  ],
-  "bolt.frost": [
-   {
-    "file": "bolt.frost-1.ogg",
-    "gain_db": -9.1,
-    "looping": false,
-    "source": "fs48657"
-   },
-   {
-    "file": "bolt.frost-2.ogg",
-    "gain_db": 29.1,
-    "looping": false,
-    "source": "fs221536"
-   }
-  ],
-  "bolt.lightning": [
-   {
-    "file": "bolt.lightning-1.ogg",
-    "gain_db": -3.7,
-    "looping": false,
-    "source": "fs341666"
-   },
-   {
-    "file": "bolt.lightning-2.ogg",
-    "gain_db": -7.7,
-    "looping": false,
-    "source": "fs143565"
    }
   ],
   "bolt.poison": [
    {
     "file": "bolt.poison-1.ogg",
-    "gain_db": 21.5,
+    "gain_db": 21.8,
     "looping": false,
     "source": "fs530617"
    },
    {
     "file": "bolt.poison-2.ogg",
-    "gain_db": 26.8,
+    "gain_db": 26.9,
     "looping": false,
     "source": "fs530616"
    },
    {
     "file": "bolt.poison-3.ogg",
-    "gain_db": -6.4,
+    "gain_db": -3.0,
     "looping": false,
     "source": "fs565145"
    }
@@ -165,19 +99,13 @@
   "bolt.water": [
    {
     "file": "bolt.water-1.ogg",
-    "gain_db": 4.2,
+    "gain_db": 4.9,
     "looping": false,
     "source": "fs609950"
    },
    {
-    "file": "bolt.water-2.ogg",
-    "gain_db": -0.4,
-    "looping": false,
-    "source": "fs390005"
-   },
-   {
     "file": "bolt.water-3.ogg",
-    "gain_db": 8.2,
+    "gain_db": 8.4,
     "looping": false,
     "source": "fs440431"
    }
@@ -208,12 +136,6 @@
     "gain_db": 17.4,
     "looping": false,
     "source": "fs196729"
-   },
-   {
-    "file": "boss_wind-3.ogg",
-    "gain_db": -9.8,
-    "looping": false,
-    "source": "fs431315"
    }
   ],
   "cast": [
@@ -236,14 +158,6 @@
     "gain_db": -11.5,
     "looping": false,
     "source": "fs574043"
-   }
-  ],
-  "cast_nova": [
-   {
-    "file": "cast_nova-1.ogg",
-    "gain_db": 4.3,
-    "looping": false,
-    "source": "fs483883"
    }
   ],
   "cast_plant": [
@@ -299,93 +213,67 @@
   "impact": [
    {
     "file": "impact-1.ogg",
-    "gain_db": -0.2,
+    "gain_db": 2.0,
     "looping": false,
     "source": "fs68143"
    },
    {
     "file": "impact-2.ogg",
-    "gain_db": 3.4,
+    "gain_db": 3.8,
     "looping": false,
     "source": "fs569443"
    },
    {
     "file": "impact-3.ogg",
-    "gain_db": -2.8,
+    "gain_db": -2.0,
     "looping": false,
     "source": "fs558238"
-   }
-  ],
-  "impact.air": [
-   {
-    "file": "impact.air-1.ogg",
-    "gain_db": 6.5,
-    "looping": false,
-    "source": "fs118934"
-   },
-   {
-    "file": "impact.air-2.ogg",
-    "gain_db": -7.0,
-    "looping": false,
-    "source": "fs434874"
    }
   ],
   "impact.earth": [
    {
     "file": "impact.earth-1.ogg",
-    "gain_db": 3.7,
+    "gain_db": 4.1,
     "looping": false,
     "source": "fs221531"
    },
    {
     "file": "impact.earth-2.ogg",
-    "gain_db": 6.9,
+    "gain_db": 7.9,
     "looping": false,
     "source": "fs41284"
    },
    {
     "file": "impact.earth-3.ogg",
-    "gain_db": 2.6,
+    "gain_db": 3.0,
     "looping": false,
     "source": "fs221532"
    }
   ],
   "impact.fire": [
    {
-    "file": "impact.fire-1.ogg",
-    "gain_db": -4.1,
-    "looping": false,
-    "source": "fs109752"
-   },
-   {
     "file": "impact.fire-2.ogg",
-    "gain_db": -7.1,
+    "gain_db": -6.8,
     "looping": false,
     "source": "fs148828"
-   },
-   {
-    "file": "impact.fire-3.ogg",
-    "gain_db": -5.5,
-    "looping": false,
-    "source": "fs328833"
    }
   ],
   "impact.frost": [
    {
     "file": "impact.frost-1.ogg",
-    "gain_db": 6.5,
+    "gain_db": 6.8,
     "looping": false,
     "source": "fs444135"
    },
    {
     "file": "impact.frost-2.ogg",
-    "gain_db": -4.9,
+    "gain_db": -4.6,
     "looping": false,
     "source": "fs422669"
    },
    {
     "file": "impact.frost-3.ogg",
-    "gain_db": 12.1,
+    "gain_db": 12.5,
     "looping": false,
     "source": "fs554046"
    }
@@ -393,63 +281,23 @@
   "impact.lightning": [
    {
     "file": "impact.lightning-1.ogg",
-    "gain_db": 8.4,
+    "gain_db": 8.9,
     "looping": false,
     "source": "fs94132"
-   },
-   {
-    "file": "impact.lightning-2.ogg",
-    "gain_db": -2.4,
-    "looping": false,
-    "source": "fs568651"
    }
   ],
   "impact.poison": [
    {
     "file": "impact.poison-1.ogg",
-    "gain_db": 4.8,
+    "gain_db": 5.3,
     "looping": false,
     "source": "fs445109"
    },
    {
-    "file": "impact.poison-2.ogg",
-    "gain_db": 4.5,
-    "looping": false,
-    "source": "fs88497"
-   },
-   {
     "file": "impact.poison-3.ogg",
-    "gain_db": 0.3,
+    "gain_db": 0.7,
     "looping": false,
     "source": "fs445117"
-   }
-  ],
-  "impact.void": [
-   {
-    "file": "impact.void-1.ogg",
-    "gain_db": -14.1,
-    "looping": false,
-    "source": "fs384563"
-   },
-   {
-    "file": "impact.void-2.ogg",
-    "gain_db": -2.3,
-    "looping": false,
-    "source": "fs150950"
-   }
-  ],
-  "impact.water": [
-   {
-    "file": "impact.water-1.ogg",
-    "gain_db": 4.4,
-    "looping": false,
-    "source": "fs521950"
-   },
-   {
-    "file": "impact.water-2.ogg",
-    "gain_db": 6.7,
-    "looping": false,
-    "source": "fs479071"
    }
   ],
   "land": [
@@ -480,12 +328,6 @@
     "gain_db": 25.4,
     "looping": false,
     "source": "fs406716"
-   },
-   {
-    "file": "load-2.ogg",
-    "gain_db": -1.2,
-    "looping": false,
-    "source": "fs252246"
    }
   ],
   "lob": [
@@ -536,6 +378,32 @@
     "gain_db": 30.0,
     "looping": false,
     "source": "fs471620"
+   }
+  ],
+  "monster_step": [
+   {
+    "file": "monster_step-1.ogg",
+    "gain_db": 19.4,
+    "looping": false,
+    "source": "fs488073"
+   },
+   {
+    "file": "monster_step-2.ogg",
+    "gain_db": 17.3,
+    "looping": false,
+    "source": "fs488070"
+   },
+   {
+    "file": "monster_step-3.ogg",
+    "gain_db": 11.8,
+    "looping": false,
+    "source": "fs487863"
+   },
+   {
+    "file": "monster_step-4.ogg",
+    "gain_db": 11.2,
+    "looping": false,
+    "source": "fs487864"
    }
   ],
   "no_mana": [
@@ -606,6 +474,14 @@
     "source": "fs431019"
    }
   ],
+  "relic": [
+   {
+    "file": "relic-1.ogg",
+    "gain_db": -10.1,
+    "looping": false,
+    "source": "fs436128+fs348884+fs348911+fs348918+fs424248"
+   }
+  ],
   "revive": [
    {
     "file": "revive-1.ogg",
@@ -662,6 +538,60 @@
     "source": "fs460876"
    }
   ],
+  "spray.fire": [
+   {
+    "file": "spray.fire-1.ogg",
+    "gain_db": 7.8,
+    "looping": true,
+    "source": "fs563138"
+   },
+   {
+    "file": "spray.fire-2.ogg",
+    "gain_db": 1.0,
+    "looping": true,
+    "source": "fs572395"
+   }
+  ],
+  "spray.water": [
+   {
+    "file": "spray.water-1.ogg",
+    "gain_db": 2.2,
+    "looping": true,
+    "source": "fs383713"
+   },
+   {
+    "file": "spray.water-2.ogg",
+    "gain_db": 12.9,
+    "looping": true,
+    "source": "fs580534"
+   }
+  ],
+  "step": [
+   {
+    "file": "step-1.ogg",
+    "gain_db": 21.7,
+    "looping": false,
+    "source": "fs487866"
+   },
+   {
+    "file": "step-2.ogg",
+    "gain_db": 22.4,
+    "looping": false,
+    "source": "fs487867"
+   },
+   {
+    "file": "step-3.ogg",
+    "gain_db": 22.1,
+    "looping": false,
+    "source": "fs487868"
+   },
+   {
+    "file": "step-4.ogg",
+    "gain_db": 14.9,
+    "looping": false,
+    "source": "fs487869"
+   }
+  ],
   "summon": [
    {
     "file": "summon-1.ogg",
@@ -681,19 +611,19 @@
   "thunder": [
    {
     "file": "thunder-1.ogg",
-    "gain_db": -7.3,
+    "gain_db": -6.6,
     "looping": false,
     "source": "fs74892"
    },
    {
     "file": "thunder-2.ogg",
-    "gain_db": -8.5,
+    "gain_db": -8.4,
     "looping": false,
     "source": "fs195439"
    },
    {
     "file": "thunder-3.ogg",
-    "gain_db": -12.6,
+    "gain_db": -11.5,
     "looping": false,
     "source": "fs242048"
    }
@@ -718,6 +648,20 @@
     "gain_db": 14.3,
     "looping": false,
     "source": "fs587053"
+   }
+  ],
+  "unlock": [
+   {
+    "file": "unlock-1.ogg",
+    "gain_db": -7.3,
+    "looping": false,
+    "source": "fs348884+fs348911+fs348918+fs373580"
+   },
+   {
+    "file": "unlock-2.ogg",
+    "gain_db": -7.0,
+    "looping": false,
+    "source": "fs348884+fs348911+fs348918+fs373580"
    }
   ],
   "you_died": [

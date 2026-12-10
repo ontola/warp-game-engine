@@ -10,10 +10,12 @@ pub struct Tuning {
     /// holds at every field of view and split-screen aspect. 0 keeps the
     /// original fixed look point 24 m ahead.
     #[serde(default)] pub ship_screen: f64,
+    /// How fast (1/s) the camera turns after the ship; 0 is the original 6.5.
+    #[serde(default)] pub follow: f64,
 }
 impl Default for Tuning {
     fn default()->Self {Self{distance:18.,height:7.,speed_pullback:0.008,boost_pullback:1.3,
-        fov_base:72.,fov_speed:10.,fov_surge:5.,fov_boost:9.,shake:1.,ship_screen:0.}}
+        fov_base:72.,fov_speed:10.,fov_surge:5.,fov_boost:9.,shake:1.,ship_screen:0.,follow:0.}}
 }
 impl Tuning {
     pub fn valid(self)->bool {
@@ -23,6 +25,7 @@ impl Tuning {
             && (60.0..=80.).contains(&self.fov_base) && [self.fov_speed,self.fov_surge,self.fov_boost].iter().all(|v|(0.0..=15.).contains(v))
             && (0.0..=2.).contains(&self.shake)
             && (0.0..=0.8).contains(&self.ship_screen)
+            && (0.0..=30.).contains(&self.follow)
     }
 }
 #[derive(Clone, Debug)]
@@ -118,7 +121,7 @@ impl Chase {
         } else {
             self.rotation = self
                 .rotation
-                .slerp(wanted, (1.0 - (-dt * 6.5).exp()) as f32)
+                .slerp(wanted, (1.0 - (-dt * if tuning.follow > 0.0 { tuning.follow } else { 6.5 }).exp()) as f32)
                 .normalize();
         }
         let frame = Mat3::from_quat(self.rotation);

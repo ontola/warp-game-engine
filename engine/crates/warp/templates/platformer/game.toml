@@ -3,7 +3,9 @@
 title = "Coin Climb"
 tick_rate = 60
 players = 1
-bots = 1
+# No computer players unless someone plays alone: then one opponent.
+# People change it in the start menu (Computer players, 0 to 3).
+bots = 0
 min_players = 2
 seed = 3
 fresh_seed = true

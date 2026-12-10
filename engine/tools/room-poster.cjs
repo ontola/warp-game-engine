@@ -6,7 +6,7 @@
 // the room's first frame and its texture layers, hides the page's cards and
 // saves the canvas as a JPEG.
 //
-//   xvfb-run -a node engine/tools/room-poster.cjs build/web lobbies/game-room/examples/browser/room-poster.jpg
+//   xvfb-run -a node engine/tools/room-poster.cjs build/web lobbies/game-room/host/web/room-poster.jpg
 //
 // SwiftShader is a conformant renderer, so the picture is the room as a GPU
 // draws it (not a measure of speed or of quality settings). Run it again
@@ -17,7 +17,7 @@ const playwright = require('playwright');
 
 const [dirArg, outArg] = process.argv.slice(2);
 const dir = path.resolve(dirArg || 'build/web');
-const out = path.resolve(outArg || 'lobbies/game-room/examples/browser/room-poster.jpg');
+const out = path.resolve(outArg || 'lobbies/game-room/host/web/room-poster.jpg');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.css': 'text/css' };
 const server = http.createServer((q, r) => {
   let p = decodeURIComponent(q.url.split('?')[0]);

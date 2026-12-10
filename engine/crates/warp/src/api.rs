@@ -40,9 +40,16 @@ impl Default for Cam {
 
 #[derive(Clone, Debug)]
 pub enum HudItem {
-    Text { text: String, pos: [f32; 2], size: f32, color: [f32; 4], align: TextAlign, width: f32 },
-    Box { rect: [f32; 4], color: [f32; 4] },
+    /// `outline`: a stroke of that many pixels around the letters in `ink` (0: none).
+    Text { text: String, pos: [f32; 2], size: f32, color: [f32; 4], align: TextAlign, width: f32, outline: f32, ink: [f32; 4] },
+    /// `radius`: rounded corners of that many pixels (0: square). Below 0:
+    /// one tile of a mosaic (a face), drawn without soft edges when turned
+    /// so neighbours leave no seams.
+    Box { rect: [f32; 4], color: [f32; 4], radius: f32 },
     Circle { center: [f32; 2], radius: f32, color: [f32; 4] },
+    /// Everything after this is turned `angle` radians (clockwise) and
+    /// scaled around `pivot`, until the next one (`hud.tilt`).
+    Tilt { pivot: [f32; 2], angle: f32, scale: f32 },
 }
 
 /// The device player `i` plays on, when a host seated them on one
@@ -76,14 +83,9 @@ fn pad_letter(button: &str) -> String {
     }
 }
 
-/// A rounded box from rects and corner circles.
+/// A rounded box.
 fn rounded(hud: &mut Vec<HudItem>, r: [f32; 4], radius: f32, color: [f32; 4]) {
-    let rad = radius.min(r[2] / 2.0).min(r[3] / 2.0);
-    hud.push(HudItem::Box { rect: [r[0] + rad, r[1], r[2] - 2.0 * rad, r[3]], color });
-    hud.push(HudItem::Box { rect: [r[0], r[1] + rad, r[2], r[3] - 2.0 * rad], color });
-    for (x, y) in [(r[0] + rad, r[1] + rad), (r[0] + r[2] - rad, r[1] + rad), (r[0] + rad, r[1] + r[3] - rad), (r[0] + r[2] - rad, r[1] + r[3] - rad)] {
-        hud.push(HudItem::Circle { center: [x, y], radius: rad, color });
-    }
+    hud.push(HudItem::Box { rect: r, color, radius: radius.min(r[2] / 2.0).min(r[3] / 2.0).max(0.0) });
 }
 
 /// Pad button `button` as player `i` presses it, `size` pixels high with
@@ -108,7 +110,7 @@ fn draw_button(c: &mut Core, i: usize, button: &str, x: f32, y: f32, size: f32, 
     if key.is_some() { rounded(&mut c.hud, [x, y + size * 0.1, w, size], round, a([0.0, 0.0, 0.0, 0.55])); }
     if w <= size + 0.5 && round >= size / 2.0 - 0.01 { c.hud.push(HudItem::Circle { center: [x + w / 2.0, y + size / 2.0], radius: size / 2.0, color: fill }); }
     else { rounded(&mut c.hud, [x, y, w, size], round, fill); }
-    c.hud.push(HudItem::Text { text: label, pos: [x, y + (size - fs * 1.25) / 2.0], size: fs, color: ink, align: TextAlign::Center, width: w });
+    c.hud.push(HudItem::Text { text: label, pos: [x, y + (size - fs * 1.25) / 2.0], size: fs, color: ink, align: TextAlign::Center, width: w, outline: 0.0, ink: [0.0; 4] });
     w
 }
 
@@ -124,7 +126,7 @@ pub fn draw_controls(c: &mut Core, rows: &[(String, String)], top: f32, size: [u
     const AMBER: [f32; 4] = [1.0, 0.706, 0.329, 1.0];
     const TEXT: [f32; 4] = [0.933, 0.941, 0.988, 1.0];
     let y0 = top + 30.0 * k;
-    c.hud.push(HudItem::Text { text: "CONTROLS".into(), pos: [0.0, y0], size: 16.0 * k, color: AMBER, align: TextAlign::Center, width: w });
+    c.hud.push(HudItem::Text { text: "CONTROLS".into(), pos: [0.0, y0], size: 16.0 * k, color: AMBER, align: TextAlign::Center, width: w, outline: 0.0, ink: [0.0; 4] });
     let colw = (260.0 * k).min(w / people.len() as f32);
     let left = w / 2.0 - colw * people.len() as f32 / 2.0;
     for (n, &i) in people.iter().enumerate() {
@@ -132,11 +134,11 @@ pub fn draw_controls(c: &mut Core, rows: &[(String, String)], top: f32, size: [u
         let mut y = y0 + 34.0 * k;
         let p = &c.roster[i];
         let (name, col) = (p.name.clone(), [p.color[0], p.color[1], p.color[2], 1.0]);
-        c.hud.push(HudItem::Text { text: name, pos: [x, y], size: 20.0 * k, color: col, align: TextAlign::Left, width: -1.0 });
+        c.hud.push(HudItem::Text { text: name, pos: [x, y], size: 20.0 * k, color: col, align: TextAlign::Left, width: -1.0, outline: 0.0, ink: [0.0; 4] });
         y += 36.0 * k;
         for (button, label) in rows {
             let bw = draw_button(c, i, button, x, y, 30.0 * k, 1.0);
-            c.hud.push(HudItem::Text { text: label.clone(), pos: [x + bw + 12.0 * k, y + 4.0 * k], size: 19.0 * k, color: TEXT, align: TextAlign::Left, width: -1.0 });
+            c.hud.push(HudItem::Text { text: label.clone(), pos: [x + bw + 12.0 * k, y + 4.0 * k], size: 19.0 * k, color: TEXT, align: TextAlign::Left, width: -1.0, outline: 0.0, ink: [0.0; 4] });
             y += 40.0 * k;
         }
     }
@@ -298,6 +300,9 @@ pub struct Core {
     /// One shared view (game.toml `split = false`): every camera call is the viewer's.
     pub shared_view: bool,
     pub phase: Phase,
+    /// The game's start-menu options as chosen: (id, value). They outlive a
+    /// restart, like the computer players.
+    pub options: Vec<(String, String)>,
 }
 
 impl Core {
@@ -530,8 +535,29 @@ fn apply_wire(opts: &[(String, Value)], wire: &mut Option<Wire>) -> mlua::Result
     Ok(())
 }
 
+/// Vertices packed in a Luau buffer: 32 bytes each, eight little-endian
+/// f32 (position, normal, UV). Normals are normalised here; a zero normal
+/// points up.
+fn packed_vertices(data: &mlua::Buffer, what: &str) -> mlua::Result<Vec<render::cluster::Vertex>> {
+    let bytes = data.to_vec();
+    if bytes.is_empty() || bytes.len() % 32 != 0 { return Err(rt(format!("{what}: the buffer holds 32 bytes per vertex (x y z, nx ny nz, u v as f32)"))); }
+    let mut out = Vec::with_capacity(bytes.len() / 32);
+    for v in bytes.chunks_exact(32) {
+        let f = |i: usize| f32::from_le_bytes([v[i * 4], v[i * 4 + 1], v[i * 4 + 2], v[i * 4 + 3]]);
+        let pos = Vec3::new(f(0), f(1), f(2));
+        let normal = Vec3::new(f(3), f(4), f(5)).try_normalize().unwrap_or(Vec3::Y);
+        let uv = [f(6), f(7)];
+        if !pos.is_finite() || pos.abs().max_element() > 1_000_000. || !uv.iter().all(|u| u.is_finite()) {
+            return Err(rt(format!("{what}: invalid position or UV")));
+        }
+        out.push(render::cluster::Vertex { pos: pos.to_array(), normal: normal.to_array(), uv });
+    }
+    Ok(out)
+}
+
 /// Read and validate the entire geometry before touching scene storage.
-fn mesh_parts(parts: Table) -> mlua::Result<Vec<crate::world::geometry::MeshPart>> {
+/// `reshape`: triangles may be degenerate (spare room for later shapes).
+fn mesh_parts(parts: Table, reshape: bool) -> mlua::Result<Vec<crate::world::geometry::MeshPart>> {
     use crate::world::geometry::{MeshPart, MAX_VERTICES, MAX_INDICES};
     use render::cluster::Vertex;
     if !(1..=32).contains(&parts.raw_len()) { return Err(rt("world.mesh expects 1..32 parts")); }
@@ -540,11 +566,48 @@ fn mesh_parts(parts: Table) -> mlua::Result<Vec<crate::world::geometry::MeshPart
     for n in 1..=parts.raw_len() {
         let part:Table=parts.raw_get(n)?;
         let mut look=Look::default();
-        for (k,v) in options(&part, &["positions","normals","uvs","indices","color","roughness","metal","surface"], "mesh part")? {
+        for (k,v) in options(&part, &["positions","normals","uvs","indices","data","color","roughness","metal","surface"], "mesh part")? {
             look_key(&mut look,&k,&v)?;
         }
         if !look.color.iter().all(|v|v.is_finite()) || !look.roughness.is_finite() || !look.metal.is_finite() {
             return Err(rt("mesh material must be finite"));
+        }
+        // Packed vertices; without indices every three vertices are a triangle.
+        if let Some(data) = part.raw_get::<Option<mlua::Buffer>>("data")? {
+            if part.contains_key("positions")? || part.contains_key("normals")? || part.contains_key("uvs")? {
+                return Err(rt("mesh part: give data, or positions and normals, not both"));
+            }
+            let vertices = packed_vertices(&data, "mesh part data")?;
+            let count = vertices.len();
+            let triangles: Vec<u32> = match part.raw_get::<Option<Table>>("indices")? {
+                None => {
+                    if count % 3 != 0 { return Err(rt("mesh part data without indices needs three vertices per triangle")); }
+                    (0..count as u32).collect()
+                }
+                Some(indices) => {
+                    let faces = indices.raw_len();
+                    if faces < 3 || faces % 3 != 0 { return Err(rt("mesh indices come in triples")); }
+                    let mut triangles = Vec::with_capacity(faces);
+                    for i in 1..=faces {
+                        let v: f64 = indices.raw_get(i)?;
+                        if !(1.0..=count as f64).contains(&v) || v.fract() != 0. { return Err(rt("mesh indices must reference 1-based vertices")); }
+                        triangles.push(v as u32 - 1);
+                    }
+                    triangles
+                }
+            };
+            nv += count; ni += triangles.len();
+            if count < 3 || nv > MAX_VERTICES || ni > MAX_INDICES { return Err(rt("world.mesh geometry budget exceeded")); }
+            if !reshape {
+                for face in triangles.chunks_exact(3) {
+                    let point = |i: u32| Vec3::from(vertices[i as usize].pos);
+                    if (point(face[1]) - point(face[0])).cross(point(face[2]) - point(face[0])).length_squared() == 0. {
+                        return Err(rt("degenerate mesh triangle"));
+                    }
+                }
+            }
+            result.push(MeshPart { vertices, indices: triangles, look });
+            continue;
         }
         let positions:Table=part.raw_get("positions")?;
         let normals:Table=part.raw_get("normals")?;
@@ -580,7 +643,7 @@ fn mesh_parts(parts: Table) -> mlua::Result<Vec<crate::world::geometry::MeshPart
         }
         for face in triangles.chunks_exact(3) {
             let point=|i:u32| Vec3::from(vertices[i as usize].pos);
-            if (point(face[1])-point(face[0])).cross(point(face[2])-point(face[0])).length_squared()==0. {
+            if !reshape && (point(face[1])-point(face[0])).cross(point(face[2])-point(face[0])).length_squared()==0. {
                 return Err(rt("degenerate mesh triangle"));
             }
         }
@@ -901,14 +964,24 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
                 sim(&c,"world.mesh")?;
                 let Value::Table(parts)=parts else {return Err(rt("world.mesh expects a list of parts"));};
                 let mut s=Spawn { solid:false,..Default::default() };
+                let mut reshape=None;
                 if let Value::Table(t)=opts {
-                    let opts=options(&t,&["pos","rot","size","solid","visible","tag"],"world.mesh")?;
+                    let mut opts=options(&t,&["pos","rot","size","solid","visible","tag","reshape"],"world.mesh")?;
+                    if let Some(i)=opts.iter().position(|(k,_)|k=="reshape") {
+                        let radius=number(&opts.remove(i).1,"reshape")?;
+                        if !(radius>0. && radius<=1000.) { return Err(rt("world.mesh: reshape is a radius in metres, up to 1000")); }
+                        reshape=Some(radius);
+                    }
                     apply(&opts,&mut s.shape,&mut s.look,&mut s.pos,&mut s.rot,&mut s.size,&mut s.solid,&mut s.visible,&mut s.shadow_only,&mut s.tag)?;
                     if !s.pos.is_finite() || !s.rot.is_finite() || !s.size.is_finite() { return Err(rt("mesh transform must be finite")); }
                 } else if !opts.is_nil() {
                     return Err(rt("world.mesh expects an options table"));
                 }
-                c.world.add_geometry(mesh_parts(parts)?,s).map_err(rt)
+                let parts=mesh_parts(parts,reshape.is_some())?;
+                if let Some(radius)=reshape && parts.iter().flat_map(|p|&p.vertices).any(|v|Vec3::from(v.pos).length()>radius) {
+                    return Err(rt("world.mesh: a vertex lies outside the reshape radius"));
+                }
+                c.world.add_geometry_with(parts,s,reshape).map_err(rt)
             };
             Ok(match spawn() {
                 Ok(id) => (Some(id),None),
@@ -943,6 +1016,13 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             let mut c = lock(&core);
             sim(&c, "world.set_parent")?;
             c.world.set_parent(id, parent).map_err(rt)
+        })),
+        ("reshape", f!(core, move |_, (id, part, data, first): (u32, u32, mlua::Buffer, Option<u32>)| {
+            let vertices = packed_vertices(&data, "world.reshape")?;
+            let (Some(part), Some(first)) = (part.checked_sub(1), first.unwrap_or(1).checked_sub(1)) else { return Err(rt("world.reshape: part and first count from 1")) };
+            let mut c = lock(&core);
+            sim(&c, "world.reshape")?;
+            c.world.reshape_geometry(id, part as usize, first as usize, &vertices).map_err(rt)
         })),
         ("place", f!(core, move |_, (id, pos, yaw): (u32, Value, Option<f32>)| {
             let p = vec3(&pos, "world.place position")?;
@@ -1085,7 +1165,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             let mut c = lock(&core);
             sim(&c, "fx.explosion")?;
             let time = c.tick as f32 / c.tick_rate;
-            c.world.render_effects().explosion_with_light_range(time, pos, radius, Vec3::new(1.0, 0.70, 0.20), light_range);
+            c.world.explode(time, pos, radius, Vec3::new(1.0, 0.70, 0.20), light_range);
             Ok(())
         })),
         ("flame", f!(core, move |_, (pos, width, height, life): (Value, f32, f32, f32)| {
@@ -1222,12 +1302,15 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         ("text", f!(core, move |_, (text, x, y, opts): (Value, f32, f32, Option<Table>)| {
             let text = match &text { Value::String(s) => s.to_string_lossy(), other => other.to_string()? };
             let (mut size, mut col, mut align, mut width) = (24.0, [1.0; 4], TextAlign::Left, 0.0);
+            let (mut outline, mut ink) = (0.0, [0.0, 0.0, 0.0, 1.0]);
             if let Some(t) = opts {
-                for (k, v) in options(&t, &["size", "color", "align", "width"], "hud.text")? {
+                for (k, v) in options(&t, &["size", "color", "align", "width", "outline", "outline_color"], "hud.text")? {
                     match k.as_str() {
                         "size" => size = number(&v, "size")?.clamp(4.0, 400.0),
                         "color" => col = color(&v, "color")?,
                         "width" => width = number(&v, "width")?,
+                        "outline" => outline = number(&v, "outline")?.clamp(0.0, 64.0),
+                        "outline_color" => ink = color(&v, "outline_color")?,
                         "align" => align = match v.to_string()?.as_str() {
                             "left" => TextAlign::Left, "center" => TextAlign::Center, "right" => TextAlign::Right,
                             a => return Err(rt(format!("align {a:?}: left, center or right"))),
@@ -1236,7 +1319,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
                     }
                 }
             }
-            lock(&core).hud.push(HudItem::Text { text, pos: [x, y], size, color: col, align, width });
+            lock(&core).hud.push(HudItem::Text { text, pos: [x, y], size, color: col, align, width, outline, ink });
             Ok(())
         })),
         // Pad button `button` as player `p` presses it (`p` nil: the first
@@ -1254,9 +1337,30 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             let i = player_arg(&c, &p)?;
             Ok(player_device(&c, i).and_then(|d| app::key_label(d, &button)).map(String::from))
         })),
-        ("box", f!(core, move |_, (x, y, w, h, col): (f32, f32, f32, f32, Option<Value>)| {
+        // A box, with rounded corners when `radius` (pixels) is given.
+        ("box", f!(core, move |_, (x, y, w, h, col, radius): (f32, f32, f32, f32, Option<Value>, Option<f32>)| {
             let col = match col { Some(v) => color(&v, "hud.box colour")?, None => [0.0, 0.0, 0.0, 0.5] };
-            lock(&core).hud.push(HudItem::Box { rect: [x, y, w, h], color: col });
+            let mut c = lock(&core);
+            match radius {
+                Some(r) if r > 0.5 && w > 0.0 && h > 0.0 => rounded(&mut c.hud, [x, y, w, h], r, col),
+                _ => c.hud.push(HudItem::Box { rect: [x, y, w, h], color: col, radius: 0.0 }),
+            }
+            Ok(())
+        })),
+        // Turn and scale everything drawn after this around (x, y):
+        // `degrees` clockwise, `scale` times as large. No arguments: straight
+        // again. Each draw starts straight.
+        ("tilt", f!(core, move |_, (x, y, degrees, scale): (Option<f32>, Option<f32>, Option<f32>, Option<f32>)| {
+            let (angle, scale) = (degrees.unwrap_or(0.0).to_radians(), scale.unwrap_or(1.0).clamp(0.0, 100.0));
+            let pivot = [x.unwrap_or(0.0), y.unwrap_or(0.0)];
+            if !(pivot[0].is_finite() && pivot[1].is_finite() && angle.is_finite() && scale.is_finite()) { return Err(rt("hud.tilt: x, y, degrees and scale must be numbers")); }
+            lock(&core).hud.push(HudItem::Tilt { pivot, angle, scale });
+            Ok(())
+        })),
+        // A filled disc around (x, y).
+        ("circle", f!(core, move |_, (x, y, radius, col): (f32, f32, f32, Option<Value>)| {
+            let col = match col { Some(v) => color(&v, "hud.circle colour")?, None => [0.0, 0.0, 0.0, 0.5] };
+            if radius > 0.0 { lock(&core).hud.push(HudItem::Circle { center: [x, y], radius, color: col }); }
             Ok(())
         })),
         ("face", f!(core, move |_, (id, x, y, size): (u32, f32, f32, f32)| {
@@ -1271,7 +1375,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
                 if r[0] + r[2] <= bx as f32 || r[0] >= (bx + bs) as f32 || r[1] < by as f32 || r[1] >= (by + bs) as f32 { continue; }
                 let x0 = r[0].max(bx as f32);
                 let x1 = (r[0] + r[2]).min((bx + bs) as f32);
-                c.hud.push(HudItem::Box { rect: [x + (x0 - bx as f32) * k, y + (r[1] - by as f32) * k, (x1 - x0) * k + 0.5, k + 0.5], color: col });
+                c.hud.push(HudItem::Box { rect: [x + (x0 - bx as f32) * k, y + (r[1] - by as f32) * k, (x1 - x0) * k + 0.5, k + 0.5], color: col, radius: -1.0 });
             }
             Ok(true)
         })),
@@ -1679,6 +1783,9 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         ("players", f!(core, move |_, ()| Ok(lock(&core).roster.len()))),
         ("title", f!(core, move |_, ()| Ok(lock(&core).title.clone()))),
         ("phone", lua.create_function(|_, ()| Ok(crate::phone()))?),
+        // What the people chose for one of the game's `options` in the
+        // start menu; nil until someone changes it (the game's default).
+        ("option", f!(core, move |_, id: String| Ok(lock(&core).options.iter().find(|(k, _)| *k == id).map(|(_, v)| v.clone())))),
         ("finish", f!(core, move |_, ()| { let mut c = lock(&core); sim(&c, "game.finish")?; c.requests.finish = true; Ok(()) })),
         ("log", f!(core, move |_, text: Value| {
             let text = match &text { Value::String(s) => s.to_string_lossy(), other => other.to_string()? };

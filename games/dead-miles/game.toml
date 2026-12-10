@@ -6,10 +6,11 @@ tick_rate = 60
 split = false
 # When people walk apart the screen splits left and right.
 split_layout = "side"
-# Co-op: on your own, a bot survives with you.
+# On your own you start alone: people you meet can join the party later
+# (and take over from you when you die). No bot fills an empty seat.
 players = 1
-bots = 1
-min_players = 2
+bots = 0
+min_players = 1
 seed = 11
 fresh_seed = true # a new world and new people every round played
 sky = "night:clear"

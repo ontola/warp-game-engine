@@ -4,7 +4,8 @@
 //!   game-room shot [--dump DIR] --out room.png [--size 1280x720]
 //!   game-room play [--players 1] [--bots 3] [--fullscreen]
 //!   game-room bake-light --out room-light.bin
-//!   game-room live-shot --out room.png [--ticks 180] [--bots 3] [--items] [--fx] [--mouse X,Y] [--mouse-menu] [--pending NAME] [--queue TITLE] [--keys] [--catalog] [--back-menu] [--keyboard] [--shelf] [--bug]
+//!   game-room loading-shot --out loading.png [--size 2400x1080] [--css 2.75] [--pads N] [--ready N] [--code K7MQ2X] [--fraction 0.4] [--no-poster] [--nod 0.5]
+//!   game-room live-shot --out room.png [--ticks 180] [--bots 3] [--items] [--fx] [--mouse X,Y] [--mouse-menu] [--pending NAME] [--queue TITLE] [--loading TITLE] [--keys] [--catalog] [--back-menu] [--keyboard] [--shelf] [--bug]
 //!
 //! For now the room comes from the Godot lobby's export (tools/
 //! warp_export.gd in gamenight/lobbies/game-room), so both engines draw the
@@ -76,11 +77,21 @@ fn run() -> Result<(), String> {
         if let Some(name) = arg("--pending") {
             lobby.set_links(serde_json::json!({"room": {"pending": [{"id": "shot", "profile": {"display_name": name}}]}}));
         }
+        // `--no-pending`: nobody waiting at the doors.
+        if flag("--no-pending") { lobby.set_links(serde_json::json!({"room": {"pending": []}})); }
         // `--bug`: a bug just reported at the table, its describe link's QR code.
         if flag("--bug") {
             let url = "https://splitscreen.club/b/k7mq2xz9pw";
             let svg = qrcode::QrCode::new(url.as_bytes()).map(|q| q.render::<qrcode::render::svg::Color>().quiet_zone(true).min_dimensions(256, 256).build()).unwrap_or_default();
             lobby.set_links(serde_json::json!({"room": {"pending": []}, "bug": {"id": "shot", "title": "What went wrong in Dead Miles?", "line": "Scan the code with any phone, or tap the screen to type it here · no account needed", "link": "splitscreen.club/b/k7mq2xz9pw", "qr_svg": svg}}));
+        }
+        // `--loading TITLE`: that game loading for the table (the room's
+        // card says how to come back from it).
+        if let Some(title) = arg("--loading") {
+            let mut party = lobby.host.party.clone();
+            party["library"] = serde_json::json!([{"id": "loading", "title": title}]);
+            party["active_session"] = serde_json::json!({"game": "loading", "phase": "preparing", "progress": 0.4, "progress_label": "41 of 50 shaders"});
+            lobby.set_party(party);
         }
         // `--queue TITLE`: a game waiting in the queue, so the TV offers Play.
         if let Some(title) = arg("--queue") {
@@ -164,6 +175,13 @@ fn run() -> Result<(), String> {
                 let at = lobby.screen_point(Vec3::new(x, y, game_room_sim::layout::OBJECTS_Z as f32), [w, h]);
                 app::Game::pointer(&mut lobby, app::Pointer { position: at, moved: true, ..Default::default() }, [w, h]);
             }
+            // `--keyboard-players NAME`: NAME plays on the keyboard (the card's nudge).
+            if let Some(who) = arg("--keyboard-players") { lobby.set_keyboard_players(Some(who), false); }
+            // `--hover plaque|visit`: the cursor over the middle of that wall screen.
+            if let Some(r) = arg("--hover").and_then(|v| if v == "plaque" { lobby.plaque_rect([w, h]) } else { lobby.visit_rect([w, h]) }) {
+                let at = Some([r[0] + r[2] / 2.0, r[1] + r[3] / 2.0]);
+                app::Game::pointer(&mut lobby, app::Pointer { position: at, moved: true, ..Default::default() }, [w, h]);
+            }
             // `--table A,B`: A controllers on the coffee table, then B
             // connected `--drop` ticks (12) before the shot: mid-fall.
             if let Some((a, b)) = arg("--table").and_then(|v| v.split_once(',').and_then(|(a, b)| Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?)))) {
@@ -178,6 +196,11 @@ fn run() -> Result<(), String> {
                     let id = lobby.world.players[0].id.clone();
                     if lobby.station_for(&id).is_some_and(|s| s.kind == "shelf") { break; }
                 }
+            }
+            // `--stand X`: the first player stands in front of furniture at X
+            // (the plaque: 10.1).
+            if let Some(x) = arg("--stand").and_then(|v| v.parse::<f64>().ok()) && t < 3 {
+                if let Some(p) = lobby.world.players.first_mut() { p.x = game_room_sim::layout::stand_x(x); p.y = 0.0; }
             }
             if flag("--keyboard") && t < 3 {
                 if let Some(p) = lobby.world.players.first_mut() { p.x = -9.6; p.y = 0.0; }
@@ -195,6 +218,28 @@ fn run() -> Result<(), String> {
             if flag("--host") { std::thread::sleep(std::time::Duration::from_millis(16)); }
             rgba = headless.frame(&mut lobby)?;
         }
+        return image::save_buffer(&out, &rgba, w, h, image::ColorType::Rgba8).map_err(|e| e.to_string());
+    }
+    if args.get(1).map(String::as_str) == Some("loading-shot") {
+        // The native hosts' loading screen (game_room::loading), headless:
+        // the Android host draws exactly this.
+        let out = arg("--out").ok_or("--out FILE required")?;
+        let (w, h) = arg("--size").and_then(|s| s.split_once('x').map(|(a, b)| (a.parse().unwrap_or(2400), b.parse().unwrap_or(1080)))).unwrap_or((2400u32, 1080u32));
+        let join = arg("--code").map(|code| {
+            let url = format!("https://splitscreen.club/?r={code}");
+            let qr_svg = qrcode::QrCode::new(url.as_bytes()).map(|q| q.render::<qrcode::render::svg::Color>().quiet_zone(true).min_dimensions(256, 256).build()).unwrap_or_default();
+            game_room::loading::Join { host: "splitscreen.club".into(), code, qr_svg }
+        });
+        let step = arg("--step").unwrap_or_else(|| "Building the Game Room".into());
+        let screen = game_room::loading::Screen { size: [w, h], css: numf("--css", 2.75), fraction: Some(numf("--fraction", 0.4)), step: &step,
+            pads: numf("--pads", 0.0) as usize, ready: numf("--ready", 0.0) as usize, keyboard: flag("--keyboard"), join: join.as_ref(),
+            poster: !flag("--no-poster"), nod: arg("--nod").and_then(|v| v.parse().ok()), time: 0.0 };
+        let gpu = Gpu::new()?;
+        let mut canvas = render::sprites::Canvas::new(&gpu, [w, h])?;
+        let mut list = render::hud::HudDrawList::new([w, h]);
+        game_room::loading::draw(&mut list, &screen);
+        canvas.draw(&gpu, &list)?;
+        let rgba = gpu.read_rgba8(canvas.texture());
         return image::save_buffer(&out, &rgba, w, h, image::ColorType::Rgba8).map_err(|e| e.to_string());
     }
     if args.get(1).map(String::as_str) == Some("bake-light") {

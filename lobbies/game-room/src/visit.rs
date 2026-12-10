@@ -10,7 +10,6 @@ use crate::live::Lobby;
 use crate::lobby::{DIM, GREEN};
 use app::TextEvent;
 use game_room_sim::world::{BTN_A, BTN_B, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_START, BTN_UP, BTN_X};
-use serde_json::json;
 
 /// Room codes are six letters and digits (gamenight-cloud relay.rs).
 pub const LEN: usize = 6;
@@ -48,8 +47,10 @@ impl Visit {
 }
 
 impl Lobby {
-    /// The field takes the keyboard: typed keys go to it, not to players.
-    pub fn visit_typing(&self) -> bool { self.visit.open && self.visit.owner.is_none() }
+    /// The field takes the keyboard: typed keys go to it, not to players,
+    /// also while a pad player spells it (Joep, 2026-12-05: A pad opens it
+    /// at the sign, and the code is typed on the keyboard).
+    pub fn visit_typing(&self) -> bool { self.visit.open }
 
     /// Open the field; `owner`, a pad player spelling with the stick.
     pub fn open_visit(&mut self, owner: Option<String>) {
@@ -65,7 +66,7 @@ impl Lobby {
     /// The wall screen shows the field as it is now.
     pub fn sync_visit(&mut self) {
         let v = &self.visit;
-        let hover = self.mouse.at.is_some_and(|m| self.visit_at(m, self.hud_size));
+        let hover = self.mouse.over_visit;
         let show = crate::paint::VisitShow { open: v.open, code: v.code.clone(), pick: (v.open && v.owner.is_some()).then(|| CHARS[v.pick] as char), hover };
         if show != self.show.visit { self.show.visit = show; self.screens_dirty = true; }
     }
@@ -124,8 +125,8 @@ impl Lobby {
             self.toast("That's this room's code.", DIM);
             return;
         }
-        if let Some(out) = &mut self.outbox {
-            out.push(json!({"type": "visit_room", "code": code}));
+        if self.caps().follows_rooms {
+            self.ask_host(crate::embed::Request::VisitRoom(code.clone()));
             self.toast(format!("Visiting room {code}…"), GREEN);
             return;
         }

@@ -66,15 +66,24 @@ function methods:select(candidates, observers, rankCandidate)
 		end)
 		lists[j] = {list = list, next = 1}
 	end
+	-- Each fitted slot is bound to one body, so a busy body can run out of
+	-- slots before a farther person of another body is reached. Fitting that
+	-- farther person would show a nearer coarse figure in front of a detailed
+	-- one. A view therefore stops claiming at its first person that cannot be
+	-- fitted: everyone nearer is detailed, everyone beyond is a silhouette.
 	local chosen, count = {}, 0
 	while count < limit do
 		local before = count
 		for _, row in lists do
 			local list = row.list
-			local entry = list[row.next]
-			while entry and (chosen[entry.id] or (self.stableLooks and remaining[candidates[entry.id].look % variety] == 0)) do
+			local entry = if row.full then nil else list[row.next]
+			while entry and chosen[entry.id] do
 				row.next += 1
 				entry = list[row.next]
+			end
+			if entry and self.stableLooks and remaining[candidates[entry.id].look % variety] == 0 then
+				row.full = true
+				entry = nil
 			end
 			if entry then
 				chosen[entry.id] = true

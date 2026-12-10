@@ -176,6 +176,12 @@ fn select_lod(@builtin(global_invocation_id) gid:vec3<u32>) {
 @group(1) @binding(21) var<storage,read> crowd_seats:array<Seat>;
 @group(1) @binding(20) var<storage,read> escapes:array<Reaction>;
 @group(1) @binding(18) var headlight_depth:texture_depth_2d_array;
+// The level's baked static sun map (far_sun.rs): past the live shadow map's
+// reach the people still sit in their stands' shade, so it does not pop in
+// at ~100 m (Space Racer grandstands, Joep 5 December 2026).
+struct CrowdFarSun { view_proj:mat4x4<f32>, params:vec4<f32> };
+@group(1) @binding(22) var<uniform> crowd_far_sun:CrowdFarSun;
+@group(1) @binding(23) var crowd_far_sun_depth:texture_depth_2d_array;
 
 fn spot_visibility(index:u32,uv:vec2<f32>,z:f32,lamp:Headlight,slope:vec2<f32>,world_p:vec3<f32>)->f32 {
     return textureSampleCompareLevel(headlight_depth,seat_shadow_sampler,uv,i32(index),z);
@@ -196,9 +202,17 @@ fn select_match(@builtin(global_invocation_id) gid:vec3<u32>) {
     if camera.game.w>0. && camera.sun.w>0. {
         let clip=camera.shadow_vp*vec4<f32>(p+camera.sun.xyz*0.025,1.);
         let ndc=clip.xyz/clip.w;
-        if all(abs(ndc.xy)<=vec2<f32>(1.)) && ndc.z>=0. && ndc.z<=1. {
+        if all(abs(ndc.xy)<=vec2<f32>(0.95)) && ndc.z>=0. && ndc.z<=1. {
             let uv=ndc.xy*vec2<f32>(0.5,-0.5)+0.5;
             sun=mix(1.,textureSampleCompareLevel(sun_depth,seat_shadow_sampler,uv,ndc.z),camera.sun.w);
+        } else if crowd_far_sun.params.z>0.5 {
+            // One tap, lifted past a texel or two toward the sun (shade.wgsl
+            // does the same for crowns past the shared map).
+            let lift=max(3.,crowd_far_sun.params.x*1.5);
+            let c=crowd_far_sun.view_proj*vec4<f32>(p+camera.sun.xyz*lift,1.);
+            if all(abs(c.xy)<=vec2<f32>(1.)) && c.z>=0. && c.z<=1. {
+                sun=mix(1.,textureSampleCompareLevel(crowd_far_sun_depth,seat_shadow_sampler,c.xy*vec2<f32>(0.5,-0.5)+0.5,0,c.z),camera.sun.w);
+            }
         }
     }
     var energy=vec3<f32>(0.);

@@ -5,6 +5,9 @@ use render::{plant_growth, plant_recipe, plant_species};
 use serde::Serialize;
 use std::{collections::BTreeMap, env, fs, path::Path};
 
+#[path = "woodland/cards.rs"]
+mod cards;
+
 #[derive(Clone, Copy)]
 struct Joint {
     pos: Vec3,
@@ -577,6 +580,9 @@ fn tier(s: &Source, budget: usize) -> Tier {
 }
 
 fn run(args: &[String]) -> Result<(), String> {
+    if args.get(1).is_some_and(|a| a == "--cards") {
+        return cards::run(&args[2..]);
+    }
     if args.len() != 9 {
         return Err("bake_woodland_tree SPECIES SEED AGE HEIGHT TRUNK_RADIUS STANDARD_TRIS PHONE_TRIS OUTPUT.json".into());
     }

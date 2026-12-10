@@ -240,11 +240,20 @@ async function scenario(browser, root, label) {
     else await page.keyboard.up(keys[index]);
   }
 
+  // Comma (player 2's A) splits the keyboard in two halves. The Game Room
+  // draws its own card since 0fb6170c, so the split shows only in its log.
   async function shareKeyboard() {
-    await page.keyboard.press('KeyG');
-    await until('G splits one physical keyboard', () =>
-      page.evaluate(() => document.documentElement.hasAttribute('data-kb-split'))
-    );
+    const polls = await page.evaluate(() => window.qaPads.polls);
+    await page.keyboard.down('Comma');
+    await until('Comma splits one physical keyboard', () => {
+      const refused = logs.find((l) => /hint: .* takes one player per keyboard$/.test(l));
+      if (refused) throw new Error(refused);
+      return (
+        logs.some((l) => l.endsWith('hint: Two players on the keyboard')) &&
+        page.evaluate((p) => window.qaPads.polls >= p + 2, polls)
+      );
+    });
+    await page.keyboard.up('Comma');
   }
 
   try {
@@ -330,6 +339,10 @@ async function scenario(browser, root, label) {
       const workerShown = await page.locator('canvas.warp-worker:visible').count();
       return workerShown && (await snapshot(page))?.game === 'sideways';
     });
+    // A cold shader cache takes the first frame past the room's 45 s stuck
+    // panel, whose Enter reloads the page: let it close before any key.
+    await until('stuck-loading panel closes', () =>
+      page.evaluate(() => !document.querySelector('#freeze-stuck.on')));
     assert.equal(await page.locator('iframe').count(), 0, 'Sideways launched a separate renderer iframe');
     assert.ok(
       await page.evaluate(() => typeof window.warp.poll_game_state === 'function'),
@@ -343,9 +356,9 @@ async function scenario(browser, root, label) {
       const solo = await stateWhen('solo race with an AI rival', (s) =>
         s.seats === 1 && s.cars[1]?.rival && s.phase === 'racing');
       await page.locator('#warp').focus();
-      // G is the first input on a game link. It claims P1's reserved seat and joins P2.
+      // Comma is the first input on a game link. It claims P1's reserved seat and joins P2.
       await shareKeyboard();
-      assert.ok(logs.some((l) => l.startsWith('keyboard plays as ')), 'G must claim the first keyboard driver');
+      assert.ok(logs.some((l) => l.startsWith('keyboard plays as ')), 'Comma must claim the first keyboard driver');
       await stateWhen('second driver takes over the rival in the running race', (s) =>
         s.seats === 2 && s.cars[1].rival === false && s.tick >= solo.tick && s.round === solo.round);
     }
@@ -455,7 +468,8 @@ async function scenario(browser, root, label) {
           '--disable-vulkan-surface'
         ];
     browser = await chromium.launch({
-      headless: process.platform === 'win32' || args.includes('--headless'),
+      // Headless Chromium gets no WebGPU adapter from a real GPU on Windows.
+      headless: args.includes('--headless') || (!hardware && process.platform === 'win32'),
       executablePath: option('--browser-executable'),
       args: [
         '--enable-unsafe-webgpu',

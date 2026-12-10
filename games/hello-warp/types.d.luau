@@ -71,7 +71,7 @@ export type EntityOptions = {
 	emissive: number?, -- glow: 0 off, 1 bright in daylight
 	roughness: number?, -- 0 mirror .. 1 matte (default 0.7)
 	metal: number?, -- 0 .. 1
-	surface: number?, -- a kind (0 .. 255) of the game's own shader, surface.wgsl; false for none
+	surface: number?, -- a kind (0 .. 255) of the game's own shader, surface.wgsl (it can call the engine's warp_ library: see kit.md); false for none
 	coverage: (number | false)?, -- opaque primitive proxy coverage from 0 to 1; false restores the ordinary material
 	points: { Vec }?, -- "wire" only: points in the entity's own space (set them each tick to animate)
 	edges: { { number } }?, -- "wire" only: pairs of 1-based point numbers, or a flat list
@@ -109,8 +109,12 @@ export type Hit = { id: number, distance: number, point: Vec, normal: Vec }
 
 -- Triangle indices are 1-based. Supply a unit normal per vertex and UVs
 -- as vector.create(u,v,0). The part's material applies to all its triangles.
+-- Or pack the vertices in a buffer (`data`): 32 bytes each, eight
+-- little-endian f32 (position, normal, u, v). Without `indices` every three
+-- vertices are a triangle.
 export type MeshPart = {
-    positions: {Vec}, normals: {Vec}, uvs: {Vec}?, indices: {number},
+    positions: {Vec}?, normals: {Vec}?, uvs: {Vec}?, indices: {number}?,
+    data: buffer?,
     color: Color?, surface: number?, metal: number?, roughness: number?,
 }
 
@@ -120,7 +124,16 @@ declare world: {
     -- heightfield for a physical terrain. Each mesh can have up to 32 parts,
     -- 65536 vertices and 196608 indices.
     -- Returns (id,nil) or (nil,error) without modifying the world on an invalid request.
-    mesh: (parts: {MeshPart}, opts: {pos:Vec?, rot:Vec?, size:(Vec | number)?, tag:string?, solid:boolean?, visible:boolean?}?) -> (number?, string?),
+    -- `reshape = radius` makes a mesh whose vertices can be rewritten later:
+    -- it keeps its vertices and triangles in the order given, is drawn whole
+    -- (no levels of detail) and is culled by a sphere of that radius (metres
+    -- at size 1) around its origin, which every vertex must stay inside.
+    mesh: (parts: {MeshPart}, opts: {pos:Vec?, rot:Vec?, size:(Vec | number)?, tag:string?, solid:boolean?, visible:boolean?, reshape:number?}?) -> (number?, string?),
+    -- Rewrite vertices of a `reshape` mesh in place: `data` as in MeshPart,
+    -- written into part `part` (from 1) starting at vertex `first` (from 1,
+    -- default 1). Cheap enough for every tick; nothing is rebuilt. Triangles
+    -- stay as they were (collapse the ones you do not need to a point).
+    reshape: (id: number, part: number, data: buffer, first: number?) -> (),
 	-- A new entity; returns its id. Shapes: "cube", "sphere", "capsule",
 	-- "outline<sides>[:<width>]" (a flat hollow polygon, "outline6"), or a
 	-- glTF model in the game folder ("assets/crate.glb"). A new shape and look
@@ -216,7 +229,7 @@ declare sound: {
 
 declare hud: {
 	-- Text in pixels from the top left, drawn this frame (call from draw).
-	text: (text: any, x: number, y: number, opts: { size: number?, color: Color?, align: ("left" | "center" | "right")?, width: number? }?) -> (),
+	text: (text: any, x: number, y: number, opts: { size: number?, color: Color?, align: ("left" | "center" | "right")?, width: number?, outline: number?, outline_color: Color? }?) -> (), -- outline: a stroke of that many pixels round the letters (default colour black)
 	-- Pad button `button` ("A", "B", "X", "Y", "LB", "RB", "Start", "Back", or "move")
 	-- as player `player` (id, table or nil for the first) presses it: a coloured
 	-- disc on a controller, the key's cap on a keyboard or keyboard half (two
@@ -227,7 +240,12 @@ declare hud: {
 	-- for "move"), or nil on a controller.
 	key: (player: any, button: string) -> string?,
 	-- A filled rectangle (default colour black at half alpha).
-	box: (x: number, y: number, w: number, h: number, color: Color?) -> (),
+	box: (x: number, y: number, w: number, h: number, color: Color?, radius: number?) -> (), -- radius: rounded corners, pixels
+	circle: (x: number, y: number, radius: number, color: Color?) -> (), -- a filled disc
+	-- Turn (degrees, clockwise) and scale everything drawn after this around
+	-- (x, y): tilted stickers, a card that pops. No arguments: straight again.
+	-- Each draw starts straight.
+	tilt: (x: number?, y: number?, degrees: number?, scale: number?) -> (),
 	-- A person's Splitscreen Club face (their profile art on a head in their skin
 	-- colour; a plain face outside Splitscreen Club), size pixels square at x, y
 	-- (top left). false for a bot or an unknown id.
@@ -403,6 +421,7 @@ declare game: {
 	-- A phone or tablet host (its cheaper preset): spend less (fewer shadowed lights, people). WARP_PHONE=1 on a desktop.
 	phone: () -> boolean,
 	-- The match is over: under Splitscreen Club the party moves on to the next game.
+	option: (id: string) -> string?, -- what the people chose for one of the game's `options` in the start menu; nil until changed
 	finish: () -> (),
 	-- A line for the room log in the Splitscreen Club app ("Joep won"), at most 120 characters.
 	log: (text: any) -> (),

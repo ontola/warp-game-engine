@@ -28,6 +28,8 @@ pub struct Spellstorm {
     /// Under a party: its seat for each entry of `drive`.
     pub party: Option<Party>,
     party_seats: Vec<usize>,
+    /// Under a party: the host seats its keyboard plays.
+    keyboard_seats: Vec<usize>,
     quit: bool,
     built: bool,
     /// The scene was built ahead ([`Spellstorm::prepare`]): the first draw
@@ -51,6 +53,10 @@ pub struct Spellstorm {
     /// Between two levels: the loading screen, then the build, then black
     /// until the new level draws smoothly ([`Loading`]).
     loading: Loading,
+    /// The keyboard player's mouse (mouse.rs).
+    pub mouse: crate::mouse::Mouse,
+    /// How often the shell found the content too heavy ([`Spellstorm::light`]).
+    heavy: u8,
 }
 
 /// The shell's buttons as pad.gd's.
@@ -152,7 +158,7 @@ impl Spellstorm {
         // Straight into the first level, no title screen (Joep); Start
         // opens the menu.
         let _ = humans;
-        Spellstorm { world, view: View::new(kits), hud, menu, humans, drive: (0..humans).collect(), party, party_seats: vec![], quit: false, built: false, prebuilt: false, renderer_ahead: None, ready_after_build: false, interp: Default::default(), tuning, shader, live: None, scan_t: 0, online: None, sound: None, loading: Loading::Idle }
+        Spellstorm { world, view: View::new(kits), hud, menu, humans, drive: (0..humans).collect(), party, party_seats: vec![], keyboard_seats: vec![], quit: false, built: false, prebuilt: false, renderer_ahead: None, ready_after_build: false, interp: Default::default(), tuning, shader, live: None, scan_t: 0, online: None, sound: None, loading: Loading::Idle, mouse: Default::default(), heavy: 0 }
     }
 
     /// The party's seats (main.gd _on_prepared): a wizard for each, couch
@@ -161,6 +167,7 @@ impl Spellstorm {
         let mut seats = vec![];
         self.drive.clear();
         self.party_seats.clear();
+        self.keyboard_seats = list.iter().filter(|s| s.keyboard).map(|s| s.seat).collect();
         for s in &list {
             let i = seats.len();
             if s.bot {
@@ -218,6 +225,21 @@ impl Spellstorm {
         Some(i)
     }
 
+    /// The player driving `drive[k]` left: the AI takes their wizard over
+    /// and the players after them move one place up in controls order.
+    fn leave(&mut self, k: usize) -> bool {
+        if k >= self.drive.len() {
+            return false;
+        }
+        let i = self.drive.remove(k);
+        if k < self.party_seats.len() {
+            self.party_seats.remove(k);
+        }
+        self.world.hand_to_bot(i);
+        self.humans = self.drive.len();
+        true
+    }
+
     /// The party's news, then its controllers for this tick.
     fn party_tick(&mut self) -> Option<Vec<Controls>> {
         let evs = self.party.as_mut()?.poll();
@@ -238,6 +260,14 @@ impl Spellstorm {
                 // Someone picked up a spare controller and pressed A (a
                 // desktop host): their wizard joins the run in progress.
                 PartyEv::Seats(list) => {
+                    // Someone left (kicked, phone gone): the AI takes their
+                    // wizard, the run goes on.
+                    let gone: Vec<usize> = (0..self.party_seats.len()).rev()
+                        .filter(|&k| !list.iter().any(|s| !s.bot && s.seat == self.party_seats[k])).collect();
+                    for k in gone {
+                        self.leave(k);
+                    }
+                    self.keyboard_seats = list.iter().filter(|s| s.keyboard).map(|s| s.seat).collect();
                     for s in list.iter().filter(|s| !s.bot) {
                         if self.party_seats.contains(&s.seat) {
                             continue;
@@ -252,6 +282,11 @@ impl Spellstorm {
                 PartyEv::Dispose => self.menu.open = false,
             }
         }
+        // Each player's device, from the host (a pad unless its keyboard
+        // plays the seat): the mouse, cursor and key glyphs follow it, not
+        // a cursor that happens to move over the window (Joep, 10 December:
+        // a lone controller player got the crosshair and keyboard menu).
+        app::set_seat_devices(self.party_seats.iter().map(|s| Some(if self.keyboard_seats.contains(s) { app::Device::Keyboard } else { app::Device::Pad(0) })).collect());
         let takes = self.drive.len() < 4;
         let p = self.party.as_mut()?;
         p.watch_joins(takes);
@@ -289,7 +324,21 @@ impl Spellstorm {
         // A setting changed on one couch only would split the runs.
         if self.world.settings != settings { self.world.load_frame(&before); }
         let idle = self.menu.open || was_open;
-        let pads: Vec<NetPad> = (0..self.drive.len()).map(|k| match controls.get(k) { Some(c) if !idle => NetPad::from_pad(&pad(c)), _ => NetPad::default() }).collect();
+        let kb = crate::mouse::Mouse::slot(controls.len());
+        let mut pads: Vec<NetPad> = Vec::with_capacity(self.drive.len());
+        for k in 0..self.drive.len() {
+            pads.push(match controls.get(k) {
+                Some(c) if !idle => {
+                    let mut p = pad(c);
+                    if kb == Some(k) && let Some(&id) = self.drive.get(k).and_then(|&i| self.world.wizards.get(i)) {
+                        p = self.mouse.apply(p, c, self.world.pos(id), &self.view.camera);
+                        self.mouse.who = Some(id);
+                    }
+                    NetPad::from_pad(&p)
+                }
+                _ => NetPad::default(),
+            });
+        }
         self.interp.keep(&mut self.world);
         if on.advance(&mut self.world, &pads) {
             self.view.fx.absorb(&self.world);
@@ -330,6 +379,27 @@ impl Spellstorm {
         eprintln!("{line}");
     }
 
+    /// The level's lighting as drawn. The lite scene (live::lite: a phone,
+    /// or a browser on an Apple or integrated GPU) leaves out what the
+    /// host's phone preset leaves out, at any resolution: contact and
+    /// reflection occlusion, traced reflections, bloom and lens flare (an
+    /// M1 Pro in Zen still took 28 ms at 964 lines without it). Each time
+    /// the shell finds the content too heavy, one more thing goes: the
+    /// lamps' haze, then GI.
+    fn light(&self) -> render::Lighting {
+        let mut l = self.view.light.clone();
+        if crate::live::lite() {
+            l.contact_occlusion = 0.0;
+            l.reflection_occlusion = 0.0;
+            l.traced_reflections = 0.0;
+            l.bloom_boost = 0.0;
+            l.lens_flare = 0.0;
+        }
+        if self.heavy >= 1 { l.volumetric = None; }
+        if self.heavy >= 2 { l.gi = 0.0; }
+        l
+    }
+
     /// One tick with these players' controls.
     pub fn step(&mut self, controls: &[Controls]) {
         if self.online.is_some() { return self.step_online(controls); }
@@ -354,10 +424,16 @@ impl Spellstorm {
         // online every couch steps the same frames).
         self.world.paused = self.menu.open || host_paused || !matches!(self.loading, Loading::Idle);
         let idle = self.menu.open || was_open;
+        let kb = crate::mouse::Mouse::slot(controls.len());
         for (k, c) in controls.iter().enumerate() {
             let c = if idle { &Controls::default() } else { c };
             if let Some(&id) = self.drive.get(k).and_then(|&i| self.world.wizards.get(i)) {
-                self.world.wiz_mut(id).input = pad(c);
+                let mut p = pad(c);
+                if kb == Some(k) && !idle {
+                    p = self.mouse.apply(p, c, self.world.pos(id), &self.view.camera);
+                    self.mouse.who = Some(id);
+                }
+                self.world.wiz_mut(id).input = p;
             }
         }
         self.interp.keep(&mut self.world);
@@ -383,6 +459,15 @@ impl Spellstorm {
 impl app::Game for Spellstorm {
     fn takes_joins(&self) -> bool { self.party.is_none() && self.drive.len() < 4 }
     fn notice(&mut self) -> Option<String> { self.party.as_mut()?.take_notice() }
+    /// The page host's player `seat` (controls order) left: the AI takes
+    /// their wizard, the run goes on.
+    fn player_leaves(&mut self, seat: usize) -> bool {
+        if self.online.is_some() {
+            return false;
+        }
+        self.leave(seat)
+    }
+
     fn player_joins(&mut self, name: Option<&str>, color: Option<[f32; 3]>) -> bool {
         self.join_player(name, color)
     }
@@ -433,7 +518,7 @@ impl app::Game for Spellstorm {
         // and the browser seconds more to draw it first (Firefox, 4.5 s,
         // Joep, 2 December 2026). Show the loading screen first, one frame
         // over the old scene (no posing: the world is the new level's).
-        if self.built && matches!(self.loading, Loading::Idle) && self.view.new_level(&self.world) {
+        if self.built && frame.renderer().is_some() && matches!(self.loading, Loading::Idle) && self.view.new_level(&self.world) {
             self.hud.hold();
             let line = format!("Spellstorm: loading level {}", self.world.run.biome_index + 1);
             #[cfg(target_arch = "wasm32")]
@@ -443,11 +528,18 @@ impl app::Game for Spellstorm {
             let mut hud = HudDrawList::new(frame.size);
             self.hud.draw(&mut hud, &self.world, &self.view.camera, frame.size);
             self.menu.draw(&mut hud, &self.world, frame.size);
-            return Ok(Draw { cameras: vec![self.view.camera], light: self.view.light.clone(), hud });
+            return Ok(Draw { cameras: vec![self.view.camera], light: self.light(), hud });
         }
-        if !self.built || self.view.stale(&self.world) {
+        // Built, yet no renderer: the host drew a stand-in frame and dropped
+        // what it made (the page's first game prewarms that way: Spellstorm
+        // from a ?game= link stopped at "no renderer", Zen, 8 December
+        // 2026). The scene is still here: only the renderer is made again.
+        let lost = self.built && frame.renderer().is_none() && !self.view.stale(&self.world);
+        if !self.built || lost || self.view.stale(&self.world) {
             let t0 = Instant::now();
-            if !std::mem::take(&mut self.prebuilt) || self.view.stale(&self.world) {
+            if lost {
+                self.prebuilt = false;
+            } else if !std::mem::take(&mut self.prebuilt) || self.view.stale(&self.world) {
                 self.renderer_ahead = None;
                 self.view.build(&self.world)?;
             }
@@ -491,10 +583,15 @@ impl app::Game for Spellstorm {
         if std::env::var_os("SPELLSTORM_NO_HUD").is_none() {
             self.hud.draw(&mut hud, &self.world, &self.view.camera, frame.size);
         }
+        // While the middle button is held: the cross of elements round it.
+        if let Some(flick) = self.mouse.flick.zip(self.mouse.at) && !self.menu.open {
+            crate::hud::flick_cross(&mut hud, frame.size, flick);
+        }
         self.interp.restore(&mut self.world);
         posed?;
+        self.menu.keyboard = self.mouse.used || (0..self.drive.len()).any(|i| app::seat_device(i) == Some(app::Device::Keyboard));
         self.menu.draw(&mut hud, &self.world, frame.size);
-        Ok(Draw { cameras: vec![self.view.camera], light: self.view.light.clone(), hud })
+        Ok(Draw { cameras: vec![self.view.camera], light: self.light(), hud })
     }
 
     /// Esc: the host's overlay in a party, else the menu.
@@ -534,6 +631,51 @@ impl app::Game for Spellstorm {
     /// Pads and keys only: the mouse is never captured, nor asked for.
     fn mouse_capture(&self) -> Option<bool> {
         Some(false)
+    }
+
+    /// The mouse aims at the floor (mouse.rs): the cursor and its buttons.
+    /// Only for a keyboard player (mouse::Mouse::slot): with pads alone the
+    /// cursor stays an ordinary one and never aims.
+    fn pointer(&mut self, pointer: app::Pointer, size: [u32; 2]) {
+        if crate::mouse::Mouse::slot(self.drive.len()).is_none() {
+            self.mouse.active = false;
+            self.mouse.used = false;
+            return;
+        }
+        self.mouse.pointer(pointer, size);
+    }
+
+    /// Spellstorm's keys (mouse.rs): playing, or in a menu.
+    fn key_layout(&self) -> Option<&'static [(app::KeyCode, u32)]> {
+        Some(if self.menu.open { crate::mouse::MENU } else { crate::mouse::PLAY })
+    }
+
+    /// The pointer is a crosshair while the mouse aims.
+    fn crosshair(&self) -> bool {
+        self.mouse.active && !self.menu.open
+    }
+
+    /// A browser on the medium level (Apple, integrated GPUs) chases a
+    /// steady 60 at full resolution rather than 120 at a blur: an M1 Pro
+    /// in Zen fell to 964 lines chasing 120 and still stuttered. On the low
+    /// tier (live::forward) too: chasing 120 it fell to 964 lines and drew
+    /// ~80 fps alternating 8 and 16 ms; at 60 a steady 17 ms at 1152 lines.
+    fn target_fps(&self) -> Option<f32> {
+        #[cfg(target_arch = "wasm32")]
+        if crate::live::lite() && !app::web::mobile() {
+            return Some(60.0);
+        }
+        None
+    }
+
+    fn content_too_heavy(&mut self) {
+        if self.heavy >= 2 { return; }
+        self.heavy += 1;
+        let line = format!("spellstorm: content too heavy, now without {}", if self.heavy == 1 { "the lamps' haze" } else { "GI" });
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        app::web::log(&line);
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        eprintln!("{line}");
     }
 
     fn tuning(&self, t: &mut app::Tuning) {

@@ -135,6 +135,12 @@ pub struct LuaGame {
     editor_pages: (Vec<render::debug_ui::DebugMenu>, Vec<render::debug_ui::DebugControl>),
     /// Online couches: hosting other couches, or following a host.
     pub(crate) online: online_game::Online,
+    /// Computer players picked in the start menu (0 to 3), over game.toml's
+    /// `bots`, `min_players` and the room's AI seats; None until picked.
+    bots_chosen: Option<usize>,
+    /// The seats the roster was last built from, to build it again when the
+    /// computer players change.
+    seats_given: (Vec<SeatInfo>, bool),
 }
 
 #[path = "online_game.rs"]
@@ -143,11 +149,19 @@ mod online_game;
 /// The start menu's items: Joep's convention for every Splitscreen Club game
 /// (the title on top, Resume, then New round; no button hints).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MenuItem { Resume, NewRound, BackToLobby, Quit }
+pub enum MenuItem { Resume, NewRound, Bots, Option(usize), BackToLobby, Quit }
 
 impl MenuItem {
-    pub fn label(self) -> &'static str { match self { MenuItem::Resume => "Resume", MenuItem::NewRound => "New round", MenuItem::BackToLobby => "Back to lobby", MenuItem::Quit => "Quit" } }
+    pub fn label(self) -> &'static str { match self { MenuItem::Resume => "Resume", MenuItem::NewRound => "New round", MenuItem::Bots => "Computer players", MenuItem::Option(_) => "Option", MenuItem::BackToLobby => "Back to lobby", MenuItem::Quit => "Quit" } }
 }
+
+/// One of a game's own start-menu options (its `options` export): a label
+/// and the values to pick from. `game.option(id)` reads the choice.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GameOption { pub id: String, pub label: String, pub values: Vec<String>, pub default: String }
+
+/// The most computer players the start menu offers.
+pub const MAX_MENU_BOTS: usize = 3;
 
 const LOG_KEEP: usize = 200;
 
@@ -214,6 +228,7 @@ impl LuaGame {
             title: cfg.title.clone(),
             requests: Requests::default(),
             shared_view: !cfg.split,
+            options: Vec::new(),
             phase: Phase::Sim,
         }));
         let shared = core.clone();
@@ -223,7 +238,7 @@ impl LuaGame {
         crate::kit::install(&mut host);
         let mut g = LuaGame { dir: dir.to_path_buf(), single: single.clone(), seed: cfg.seed, fresh, cfg, host, core, inited: BTreeSet::new(), light: Lighting::default(), applied_sky: None, sky_upload: None, renderer_ahead: None, daylight: None,
             log: VecDeque::new(), live: None, live_logs: None, default_sky, echo: true, party: None, pad_seats: Vec::new(), menu: None, menu_stick: 0.0, running_for: 0, ready_due: false, windowed: false, polls: 0, next_id: 1, quit: false, back: false, page_seats: 0, surface: GameSurface::new(dir), trial: None, editor_pages: Default::default(),
-            online: Default::default() };
+            online: Default::default(), bots_chosen: None, seats_given: (Vec::new(), false) };
         g.surface.install();
         match &over.seats {
             Some(seats) => { let seats = g.with_bots(seats); g.seat_all(&seats, true); }
@@ -360,7 +375,7 @@ impl LuaGame {
     /// `people` and the game's own bots (`bots` in game.toml), on seats 100 and up.
     fn with_bots(&self, people: &[SeatInfo]) -> Vec<SeatInfo> {
         people.iter().filter(|s| !s.bot).cloned()
-            .chain((0..self.cfg.bots).map(|i| SeatInfo { seat: 100 + i, name: format!("Bot {}", i + 1), color: None, bot: true, couch: None, skin: String::new(), avatar: String::new() })).collect()
+            .chain((0..self.bots_chosen.unwrap_or(self.cfg.bots)).map(|i| SeatInfo { seat: 100 + i, name: format!("Bot {}", i + 1), color: None, bot: true, couch: None, skin: String::new(), avatar: String::new() })).collect()
     }
 
     /// The page host's seats changed ([`crate::web::set_seats`]): follow
@@ -379,6 +394,13 @@ impl LuaGame {
     /// Players for these seats (people first, then bots), filled up with
     /// bots to `min_players`. `seated` keeps the Splitscreen Club seat numbers.
     fn seat_all(&mut self, seats: &[SeatInfo], seated: bool) {
+        self.seats_given = (seats.to_vec(), seated);
+        // Computer players picked in the menu: that many bots, whatever the
+        // room's AI seats or `min_players` say.
+        let chosen = self.bots_chosen;
+        let mut kept = 0;
+        let seats: Vec<SeatInfo> = seats.iter().filter(|s| !s.bot || chosen.is_none_or(|n| { kept += 1; kept <= n })).cloned().collect();
+        let seats = &seats[..];
         // A new session numbers its players from 1 again.
         self.next_id = 1;
         let mut roster = Vec::new();
@@ -396,10 +418,12 @@ impl LuaGame {
             roster.push(p);
         }
         let mut n = roster.iter().filter(|p| p.bot).count();
-        while roster.len() < self.cfg.min_players {
+        let fill = |len: usize, bots: usize| match chosen { Some(want) => bots < want, None => len < self.cfg.min_players };
+        while fill(roster.len(), n) {
             n += 1;
             roster.push(Player::new(self.next_id, format!("Bot {n}"), None, true));
             self.next_id += 1;
+            if roster.len() >= 8 { break; }
         }
         roster.truncate(8);
         self.core().roster = roster;
@@ -455,8 +479,11 @@ impl LuaGame {
             let gone: Vec<usize> = c.roster.iter().enumerate().filter(|(_, p)| p.seat.is_some_and(|seat| !seats.iter().any(|s| s.seat == seat))).map(|(i, _)| i).collect();
             for i in gone.into_iter().rev() { left.push(c.roster.remove(i)); }
             let people = c.roster.iter().filter(|p| !p.bot).count();
+            let mut bots = c.roster.iter().filter(|p| p.bot).count();
             for s in seats.iter().filter(|s| !c.roster.iter().any(|p| p.seat == Some(s.seat))) {
                 if !s.bot && people + joined.iter().filter(|p: &&Player| !p.bot).count() >= 4 { continue; }
+                if s.bot && self.bots_chosen.is_some_and(|n| bots >= n) { continue; }
+                if s.bot { bots += 1; }
                 let mut p = Player::new(self.next_id, s.name.clone(), s.color, s.bot);
                 self.next_id += 1;
                 p.seat = Some(s.seat);
@@ -536,6 +563,8 @@ impl LuaGame {
 
     pub fn menu_items(&self) -> Vec<MenuItem> {
         let mut items = vec![MenuItem::Resume, MenuItem::NewRound];
+        if self.offers_bots() { items.push(MenuItem::Bots); }
+        items.extend((0..self.game_options().len()).map(MenuItem::Option));
         // A page with a lobby (the browser host) or a Splitscreen Club host
         // goes back to it, the game paused. Alone the game quits.
         if app::host_takes_back() || self.party.is_some() { items.push(MenuItem::BackToLobby); }
@@ -545,16 +574,105 @@ impl LuaGame {
 
     pub fn menu_open(&self) -> bool { self.menu.is_some() }
 
+    /// A game that plays computer players (game.toml's `bots` or
+    /// `min_players`, or bots in the room) lets people pick how many,
+    /// none included, in the start menu.
+    fn offers_bots(&self) -> bool {
+        self.cfg.bots > 0 || self.cfg.min_players > 1 || self.bots_chosen.is_some() || self.core().roster.iter().any(|p| p.bot)
+    }
+
+    /// How many computer players play now.
+    pub fn bot_count(&self) -> usize { self.core().roster.iter().filter(|p| p.bot).count() }
+
+    /// A menu item as shown: the computer players with their number.
+    pub fn menu_label(&self, item: MenuItem) -> String {
+        match item {
+            MenuItem::Bots => format!("Computer players: {}", self.bot_count()),
+            MenuItem::Option(k) => self.game_options().get(k).map(|o| format!("{}: {}", o.label, self.option_value(o))).unwrap_or_default(),
+            i => i.label().into(),
+        }
+    }
+
+    /// The game's own options for the start menu: the entry module's
+    /// `options` export, a list of `{ id, label, values, default }`. At
+    /// most eight, each with two to twelve values.
+    pub fn game_options(&self) -> Vec<GameOption> {
+        self.host.modules().iter().filter_map(|m| m.exports.as_ref())
+            .filter_map(|e| e.raw_get::<Option<Table>>("options").ok().flatten())
+            .next()
+            .map(|t| t.sequence_values::<Table>().filter_map(|r| r.ok()).filter_map(|r| {
+                let values: Vec<String> = r.raw_get::<Table>("values").ok()?.sequence_values::<Value>().filter_map(|v| v.ok()).filter_map(|v| v.to_string().ok()).take(12).collect();
+                if values.len() < 2 { return None; }
+                let id = r.raw_get::<String>("id").ok()?;
+                let default = r.raw_get::<Value>("default").ok().filter(|v| !v.is_nil()).and_then(|v| v.to_string().ok()).filter(|d| values.contains(d)).unwrap_or_else(|| values[0].clone());
+                Some(GameOption { label: r.raw_get::<String>("label").unwrap_or_else(|_| id.clone()), id, values, default })
+            }).take(8).collect())
+            .unwrap_or_default()
+    }
+
+    /// What is chosen for an option now: the people's pick, else its default.
+    pub fn option_value(&self, o: &GameOption) -> String {
+        self.core().options.iter().find(|(k, v)| *k == o.id && o.values.contains(v)).map(|(_, v)| v.clone()).unwrap_or_else(|| o.default.clone())
+    }
+
+    /// Pick the next (`step` 1) or previous (-1) value of option `k`. The
+    /// game reads it with `game.option(id)` when it suits it (its next
+    /// round, say); nothing restarts.
+    pub fn step_option(&mut self, k: usize, step: i32) {
+        let Some(o) = self.game_options().into_iter().nth(k) else { return };
+        let at = o.values.iter().position(|v| *v == self.option_value(&o)).unwrap_or(0) as i32;
+        let value = o.values[(at + step).rem_euclid(o.values.len() as i32) as usize].clone();
+        self.set_option(&o.id, value);
+    }
+
+    fn set_option(&mut self, id: &str, value: String) {
+        self.say(format!("{} menu: {id} = {value}", app::manners::stamp()));
+        let mut c = self.core();
+        c.options.retain(|(k, _)| k != id);
+        c.options.push((id.to_string(), value));
+    }
+
+    /// Play with `n` computer players (0 to 3) from a new round on, the
+    /// people staying as they are. The menu stays open on the same item.
+    pub fn set_bots(&mut self, n: usize) {
+        let n = n.min(MAX_MENU_BOTS);
+        let menu = self.menu;
+        self.bots_chosen = Some(n);
+        let (seats, seated) = self.seats_given.clone();
+        self.seat_all(&seats, seated);
+        if self.fresh { self.seed = fresh_seed(self.seed); }
+        self.restart();
+        self.menu = menu;
+        self.say(format!("{} menu: {n} computer players", app::manners::stamp()));
+    }
+
     /// Where the start menu's title starts and its last item ends, in
     /// pixels: centred, or high up when the game draws under it (`menu`).
     fn menu_layout(&self, size: [u32; 2]) -> (f32, f32) {
         let s = (size[1] as f32 / 720.0).max(0.5) * crate::ui_scale();
         let n = self.menu_items().len() as f32;
-        let under = self.host.has("menu") || !self.controls().is_empty();
+        let (pitch, _, head) = Self::menu_pitch(n as usize);
+        let under = (self.host.has("menu") && !self.menu_beside(size)) || !self.controls().is_empty();
         let centre = if under { size[1] as f32 * 0.26 } else { size[1] as f32 * 0.5 };
-        let top = centre - (64.0 + 56.0 * n) * s * 0.5;
-        (top, top + (96.0 + 56.0 * n) * s)
+        // A long menu (a game with its own options) starts at the top edge.
+        let top = (centre - (head - 32.0 + pitch * n) * s * 0.5).max(16.0 * s);
+        (top, top + (head + pitch * n) * s)
     }
+
+    /// Whether the game draws beside the start menu instead of under it:
+    /// its `menu_beside` export is the narrowest aspect (width / height)
+    /// for that, so a 16:9 screen uses its sides and a tall one stacks.
+    fn menu_beside(&self, size: [u32; 2]) -> bool {
+        let min = self.host.modules().iter().filter_map(|m| m.exports.as_ref())
+            .filter_map(|e| e.raw_get::<Option<f32>>("menu_beside").ok().flatten())
+            .next();
+        min.is_some_and(|a| size[0] as f32 >= a * size[1].max(1) as f32)
+    }
+
+    /// Row height and font size of the menu's items and the title's height
+    /// at 720p: smaller when a game's own options make the list long, so the
+    /// controls list still fits under it.
+    fn menu_pitch(items: usize) -> (f32, f32, f32) { if items > 6 { (38.0, 23.0, 84.0) } else { (56.0, 30.0, 96.0) } }
 
     /// The game's controls for the start menu: its `controls` export, a
     /// list of `{ button, what it does }` ("move", "A", "RT"...). The engine
@@ -573,9 +691,12 @@ impl LuaGame {
     fn close_menu(&mut self) { self.menu = None; }
 
     fn choose(&mut self, item: MenuItem) {
+        if item == MenuItem::Bots { return self.set_bots((self.bot_count() + 1) % (MAX_MENU_BOTS + 1)); }
+        if let MenuItem::Option(k) = item { return self.step_option(k, 1); }
         self.close_menu();
         match item {
             MenuItem::Resume => {}
+            MenuItem::Bots | MenuItem::Option(_) => {}
             MenuItem::NewRound => {
                 if self.fresh { self.seed = fresh_seed(self.seed); }
                 self.restart()
@@ -612,7 +733,14 @@ impl LuaGame {
         let n = items.len();
         if up { self.menu = Some((sel + n - 1) % n); }
         if down { self.menu = Some((sel + 1) % n); }
-        if pressed(Buttons::SOUTH) { self.choose(items[self.menu.unwrap_or(0)]); }
+        let item = items[self.menu.unwrap_or(0)];
+        let (left, right) = (pressed(Buttons::LEFT), pressed(Buttons::RIGHT));
+        if item == MenuItem::Bots && (left || right) {
+            let n = self.bot_count().min(MAX_MENU_BOTS);
+            self.set_bots(if right { (n + 1).min(MAX_MENU_BOTS) } else { n.saturating_sub(1) });
+        } else if let (MenuItem::Option(k), true) = (item, left || right) {
+            self.step_option(k, if right { 1 } else { -1 });
+        } else if pressed(Buttons::SOUTH) { self.choose(item); }
         else if pressed(Buttons::EAST) || pressed(Buttons::START) { self.close_menu(); }
         true
     }
@@ -622,6 +750,20 @@ impl LuaGame {
         match what.trim() {
             "" | "open" => { self.say(format!("{} menu: opened by a command", app::manners::stamp())); self.open_menu(); Ok("menu open".into()) }
             "close" => { self.close_menu(); Ok("menu closed".into()) }
+            w if w.to_lowercase().starts_with("computer players ") || w.to_lowercase().starts_with("bots ") => {
+                let n: usize = w.rsplit(' ').next().unwrap_or("").parse().map_err(|_| format!("menu {w}: computer players 0 to {MAX_MENU_BOTS}"))?;
+                if !self.offers_bots() { return Err("menu: this game plays no computer players".into()); }
+                self.set_bots(n);
+                Ok(self.menu_label(MenuItem::Bots))
+            }
+            w if self.game_options().iter().any(|o| w.to_lowercase().starts_with(&format!("{} ", o.id.to_lowercase()))) => {
+                // `menu difficulty hard`: set one of the game's options.
+                let o = self.game_options().into_iter().find(|o| w.to_lowercase().starts_with(&format!("{} ", o.id.to_lowercase()))).expect("checked above");
+                let value = w[o.id.len()..].trim();
+                let value = o.values.iter().find(|v| v.eq_ignore_ascii_case(value)).ok_or_else(|| format!("menu {}: one of {}", o.id, o.values.join(", ")))?.clone();
+                self.set_option(&o.id, value.clone());
+                Ok(format!("{}: {value}", o.label))
+            }
             w => {
                 let item = self.menu_items().into_iter().find(|i| i.label().eq_ignore_ascii_case(w)).ok_or_else(|| format!("menu {w}: one of open, close, {}", self.menu_items().iter().map(|i| i.label().to_lowercase()).collect::<Vec<_>>().join(", ")))?;
                 self.choose(item);
@@ -660,12 +802,15 @@ impl LuaGame {
         out.extend(self.surface.error.clone());
         out.extend(self.core().humans.error().map(String::from));
         if self.host.modules().is_empty() { out.push("no Luau modules loaded".into()); }
+        // A script error from a runtime older than its engine: say how to fix it.
+        if !out.is_empty() { out.extend(crate::stale::note()); }
         out
     }
 
     pub fn state_json(&self) -> Json {
         let errors = self.errors();
         let game = self.main_state().map(|t| luajson::to_json(&Value::Table(t))).unwrap_or(Json::Null);
+        let menu = self.menu.map(|i| json!({ "items": self.menu_items().iter().map(|m| self.menu_label(*m)).collect::<Vec<_>>(), "selected": i }));
         let modules: Vec<Json> = self.host.modules().iter().map(|m| json!({ "name": m.name, "error": m.error, "broken": m.broken })).collect();
         let c = self.core();
         let mut tags = std::collections::BTreeMap::<&str, u32>::new();
@@ -679,7 +824,6 @@ impl LuaGame {
         let phase = match self.party.as_ref().map(|p| p.phase()) {
             None => "standalone", Some(party::Phase::Idle) => "waiting", Some(party::Phase::Warm) => "ready", Some(party::Phase::Running) => "running", Some(party::Phase::Paused) => "paused",
         };
-        let menu = self.menu.map(|i| json!({ "items": self.menu_items().iter().map(|m| m.label()).collect::<Vec<_>>(), "selected": i }));
         let sounds = json!({ "loaded": c.sounds.bank.patches.keys().collect::<Vec<_>>(), "played": c.sounds.played,
             "recent": c.sounds.recent.iter().map(|(n, t)| json!({ "sound": n, "tick": t })).collect::<Vec<_>>() });
         json!({
@@ -844,21 +988,23 @@ impl LuaGame {
             ("up", Buttons::UP), ("down", Buttons::DOWN), ("left", Buttons::LEFT), ("right", Buttons::RIGHT),
             ("jump", Buttons::SOUTH), ("fire", Buttons::RIGHT_TRIGGER), ("aim", Buttons::LEFT_TRIGGER),
         ];
-        let all = lua.create_table()?;
         let none = Controls::default();
         let roster: Vec<(u32, bool)> = self.core().roster.iter().map(|p| (p.id, p.bot)).collect();
+        let all = lua.create_table_with_capacity(roster.len(), 0)?;
         let mut person = 0;
         for (id, bot) in roster {
             // People's controls in roster order; bots get a neutral input.
             let c = if bot { &none } else { person += 1; controls.get(person - 1).unwrap_or(&none) };
-            let p = lua.create_table()?;
+            // Sized up front: a table that grows key by key throws away five
+            // smaller copies of itself, which was most of a game's garbage per tick.
+            let p = lua.create_table_with_capacity(0, 8)?;
             p.raw_set("move_x", c.mv[0])?;
             p.raw_set("move_y", c.mv[1])?;
             p.raw_set("look_x", c.look[0])?;
             p.raw_set("look_y", c.look[1])?;
             p.raw_set("aim_x", c.aim[0])?;
             p.raw_set("aim_y", c.aim[1])?;
-            let (held, pressed) = (lua.create_table()?, lua.create_table()?);
+            let (held, pressed) = (lua.create_table_with_capacity(0, NAMES.len())?, lua.create_table_with_capacity(0, NAMES.len())?);
             for &(n, b) in NAMES { held.raw_set(n, c.held.has(b))?; pressed.raw_set(n, c.pressed.has(b))?; }
             p.raw_set("held", held)?;
             p.raw_set("pressed", pressed)?;
@@ -1013,14 +1159,45 @@ impl LuaGame {
         // `menu` hook drew goes over the menu's backdrop.
         if self.menu.is_some() { list.rect(full, [0.02, 0.02, 0.05, 0.72], full); }
         let items = self.core().hud.clone();
+        // `hud.tilt`: what follows is turned and scaled around a point.
+        let mut turn: Option<render::hud::Turn> = None;
         for (k, item) in items.iter().enumerate() {
             match item {
-                HudItem::Box { rect, color } => list.rect(*rect, *color, full),
-                HudItem::Circle { center, radius, color } => list.circle(*center, *radius, *color, full),
-                HudItem::Text { text, pos, size: fs, color, align, width } => list.text.push(TextRun {
-                    id: k as u64 + 1, text: text.clone(), position: *pos, bounds: full, font_size: *fs, color: rgba(*color), font: FontFace::Body, align: *align,
-                    width: if *width > 0.0 { *width } else { (size[0] as f32 - pos[0]).max(fs * 4.0) },
-                }),
+                HudItem::Tilt { pivot, angle, scale } => turn = (*angle != 0.0 || *scale != 1.0).then_some(render::hud::Turn { pivot: *pivot, angle: *angle, scale: *scale }),
+                HudItem::Box { rect, color, radius } => {
+                    let [x, y, w, h] = *rect;
+                    if w <= 0.0 || h <= 0.0 { continue; }
+                    let scale = turn.map_or(1.0, |t| t.scale);
+                    let at = |p: [f32; 2]| turn.map_or(p, |t| t.apply(p));
+                    let corners = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+                    if *radius > 0.25 {
+                        // One outline: four quarter circles, finer when larger.
+                        let r = radius.min(w / 2.0).min(h / 2.0);
+                        let steps = ((r * scale).sqrt() * 1.5).ceil().clamp(2.0, 16.0) as usize;
+                        let mut points = Vec::with_capacity(4 * (steps + 1));
+                        for (q, c) in [[x + w - r, y + r], [x + w - r, y + h - r], [x + r, y + h - r], [x + r, y + r]].into_iter().enumerate() {
+                            for s in 0..=steps {
+                                let a = (q as f32 - 1.0 + s as f32 / steps as f32) * std::f32::consts::FRAC_PI_2;
+                                points.push(at([c[0] + a.cos() * r, c[1] + a.sin() * r]));
+                            }
+                        }
+                        list.smooth_polygon(&points, *color, full);
+                    } else if turn.is_none() { list.rect(*rect, *color, full); }
+                    else if *radius < 0.0 { list.polygon(&corners.map(at), *color, full); }
+                    else { list.smooth_polygon(&corners.map(at), *color, full); }
+                }
+                HudItem::Circle { center, radius, color } => match turn {
+                    Some(t) => list.circle(t.apply(*center), *radius * t.scale, *color, full),
+                    None => list.circle(*center, *radius, *color, full),
+                },
+                HudItem::Text { text, pos, size: fs, color, align, width, outline, ink } => {
+                    if *outline > 0.0 { list.outline(k as u64 + 1, *outline, rgba(*ink)); }
+                    if let Some(t) = turn { list.turn(k as u64 + 1, t.pivot, t.angle, t.scale); }
+                    list.text.push(TextRun {
+                        id: k as u64 + 1, text: text.clone(), position: *pos, bounds: full, font_size: *fs, color: rgba(*color), font: FontFace::Body, align: *align,
+                        width: if *width > 0.0 { *width } else { (size[0] as f32 - pos[0]).max(fs * 4.0) },
+                    });
+                }
             }
         }
         // The start menu over the whole screen: the title, then the items.
@@ -1030,11 +1207,12 @@ impl LuaGame {
             let top = self.menu_layout(size).0;
             list.text.push(TextRun { id: 20_000, text: self.cfg.title.clone(), position: [0.0, top], bounds: full, font_size: 56.0 * s, color: [255, 255, 255, 255],
                 font: FontFace::Title, align: render::hud::TextAlign::Center, width: w });
+            let (pitch, font, head) = Self::menu_pitch(items.len());
             for (i, item) in items.iter().enumerate() {
-                let y = top + (96.0 + 56.0 * i as f32) * s;
+                let y = top + (head + pitch * i as f32) * s;
                 let on = i == sel;
-                if on { list.rect([w * 0.5 - 170.0 * s, y - 8.0 * s, 340.0 * s, 48.0 * s], [1.0, 1.0, 1.0, 0.16], full); }
-                list.text.push(TextRun { id: 20_001 + i as u64, text: item.label().into(), position: [0.0, y], bounds: full, font_size: 30.0 * s,
+                if on { list.rect([w * 0.5 - 210.0 * s, y - (pitch - font * 1.25) * 0.5 * s, 420.0 * s, pitch * s], [1.0, 1.0, 1.0, 0.16], full); }
+                list.text.push(TextRun { id: 20_001 + i as u64, text: self.menu_label(*item), position: [0.0, y], bounds: full, font_size: font * s,
                     color: if on { [255, 214, 90, 255] } else { [230, 230, 240, 255] }, font: FontFace::Body, align: render::hud::TextAlign::Center, width: w });
             }
         }
@@ -1247,7 +1425,9 @@ impl Game for LuaGame {
         };
         let controls = self.online_controls(controls);
         if self.menu_tick(&controls) { return; }
-        let input = match self.input(self.host.lua(), &controls) { Ok(t) => t, Err(e) => { self.say(format!("input: {e}")); return; } };
+        // Built with the memory cap lifted: under it mlua guards every field it
+        // sets with a closure of its own, some 80 KB of garbage a tick for eight players.
+        let input = match self.host.unguarded(|lua| self.input(lua, &controls)) { Ok(t) => t, Err(e) => { self.say(format!("input: {e}")); return; } };
         self.core().humans.tick_start();
         self.hook("tick", || Ok(mlua::MultiValue::from_vec(vec![Value::Number(dt as f64), Value::Table(input.clone())])));
         {
@@ -1304,7 +1484,16 @@ impl Game for LuaGame {
             let mut below = self.menu_layout(frame.size).1;
             let controls = self.controls();
             if !controls.is_empty() { below = api::draw_controls(&mut self.core(), &controls, below, frame.size); }
-            self.hook("menu", || Ok(mlua::MultiValue::from_vec(vec![Value::Number(below as f64)])));
+            // Beside (a wide screen and the game's `menu_beside`): also
+            // where the menu's column starts and ends, to draw left and right of it.
+            let mut args = vec![Value::Number(below as f64)];
+            if controls.is_empty() && self.menu_beside(frame.size) {
+                let s = (frame.size[1] as f32 / 720.0).max(0.5) * crate::ui_scale();
+                let half = frame.size[0] as f32 * 0.5;
+                args.push(Value::Number((half - 230.0 * s) as f64));
+                args.push(Value::Number((half + 230.0 * s) as f64));
+            }
+            self.hook("menu", || Ok(mlua::MultiValue::from_vec(args.clone())));
         } else {
             self.hook("draw", || Ok(mlua::MultiValue::new()));
         }
@@ -1391,7 +1580,7 @@ impl Game for LuaGame {
             r.set_meadow_wind(&render::wind::WindState { time_seconds: time, strength: 0.35, ..Default::default() })?;
         }
         if rebuild {
-            c.world.set_baked_explosion_smoke(r.supports_baked_explosion_smoke(frame.gpu));
+            c.world.set_explosion_profile(r, frame.gpu);
         }
         if c.world.explosions_prepared.is_some_and(|prepared| rebuild || !prepared) {
             if loading && let Some(p) = self.party.as_mut() { p.loading(96, "preparing explosions"); }
@@ -1408,6 +1597,7 @@ impl Game for LuaGame {
         } else {
             Vec::new()
         };
+        if let Some(sparks) = &mut c.world.sparks { sparks.flush(frame.gpu, r, blast_time)?; }
         post(r, &c.post, &c.lamps, c.render_spots(frame.alpha), blast_lights)?;
         if c.rooms.enabled {
             let c = &mut *c;

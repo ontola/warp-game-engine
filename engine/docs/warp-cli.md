@@ -108,7 +108,7 @@ my-game/
 | `players` | 1 | People without a party host, 1 to 4, in split screen. `--players` overrides it. |
 | `split` | true | One split-screen view per person; false gives one shared view (every `camera.set` moves that camera), as in an arena game. |
 | `bots` | 0 | Bots without a party host, 0 to 7. `--bots` overrides it. |
-| `min_players` | 1 | Bots fill up to this many players, with or without a party host (a duel needs two). 1 to 8. |
+| `min_players` | 1 | Bots fill up to this many players, with or without a party host (a duel needs two). 1 to 8. People override it with Computer players in [the start menu](#the-start-menu). |
 | `seed` | 1 | Seed of the `random` generator. `--seed` overrides it. |
 | `fresh_seed` | false | A new seed for every round played: `warp run` picks one at launch and New round in the start menu another. `--seed`, scripts and tests keep `seed`. |
 | `sky` | `gradient` | The sky at start. `--sky` overrides it; scripts call `sky.set`. |
@@ -195,7 +195,7 @@ A module returns a table of hooks. All of them are optional.
 | `init()` | Once, when the module first loads, and again after `restart`. |
 | `tick(dt, input)` | Every tick, at `tick_rate`. `input[1]` is player 1's input. |
 | `draw()` | Every displayed frame. For the HUD (and cameras). |
-| `menu(y)` | Every displayed frame while the start menu is open, instead of `draw()`: `hud` calls draw over the menu's backdrop, from `y` (pixels, under its last item, or under the [controls list](#the-start-menu)) down. With this hook the menu sits higher. |
+| `menu(y)` | Every displayed frame while the start menu is open, instead of `draw()`: `hud` calls draw over the menu's backdrop, from `y` (pixels, under its last item, or under the [controls list](#the-start-menu)) down. With this hook the menu sits higher. A game that exports `menu_beside = 1.5` (a minimum width/height) and no `controls` gets the menu centred on screens at least that wide, and the hook as `menu(y, left, right)`: draw left of `left` and right of `right`, the menu's column. |
 | `reload()` | After a saved edit has reloaded the module. |
 | `player_joined(p)` | A Splitscreen Club seat was added mid-game (`p` is a player table). |
 | `player_left(p)` | A player left mid-game. |
@@ -223,7 +223,7 @@ keyboard mapping is in `app::input`.
 | `players` | `list() -> players`, `get(id) -> player or nil`, `count()`, `rumble(id, strength, seconds?)` |
 | `camera` | `set(player, {pos, target, fov})`, `get(player)`, `views({[player] = view})` (who shares which part of a split screen; views from 1, so a game can split when players walk apart) |
 | `sound` | `play(name, {at, db, pitch, <param> = value}) -> handle`, `set_param(handle, param, value)`, `stop(handle)`, `list()` |
-| `hud` | `text(text, x, y, {size, color, align, width})`, `box(x, y, w, h, color)`, `size() -> w, h`, `measure(text, size?) -> w, h` (one line of `text` in the HUD font, in pixels), `view(player) -> x, y, w, h`, `project(pos, player?) -> x, y or nil` |
+| `hud` | `text(text, x, y, {size, color, align, width, outline, outline_color})` (`outline`: a real stroke of that many pixels round the letters, black unless `outline_color` says otherwise: use it for text over the scene instead of drawing shifted copies), `box(x, y, w, h, color, radius?)` (rounded corners with `radius` pixels), `circle(x, y, radius, color)`, `tilt(x, y, degrees, scale?)` (everything drawn after it, text and its outline included, is turned `degrees` clockwise and scaled around (x, y), until `tilt()` with no arguments; each draw starts straight. For tilted stickers and cards that pop: animate the angle and the scale, not the text size, because tilted text is a picture made once per wording, size and colour. Tilted text is painted in order with the boxes, so overlapping stickers cover each other's words), `size() -> w, h`, `measure(text, size?) -> w, h` (one line of `text` in the HUD font, in pixels), `view(player) -> x, y, w, h`, `project(pos, player?) -> x, y or nil` |
 | `post` | `set({bloom, bloom_radius, bloom_threshold, bloom_wide, contrast, saturation, vignette, grain, aberration})`, `reset()` |
 | `grass` | `set({patches, cutouts, seed, growth, distance})` places native meadow blades on horizontal plots. `set(nil)` clears the field. |
 | `plants` | `grow({age, seed, pos, yaw, scale, species, look, full})` → id, `remove(id)`, `clear()`, `defaults()`, `status()` |
@@ -232,7 +232,7 @@ keyboard mapping is in `app::input`.
 | `sky` | `set(name)`, `get()`, `warm(name)` (bake a sky you will switch to later in the background, so the switch does not stall a frame) |
 | `light` | `set({sun, sun_lux, sky_lux, exposure, exposure_min, exposure_max, exposure_bias, adapt_speed, fog_start, fog_end, fog_density})`, `reset()` |
 | `random` | `float()`, `range(lo, hi)`, `int(lo, hi)`, `chance(p)`, `seed(n)` |
-| `game` | `tick()`, `time()`, `dt()`, `players()`, `title()`, `finish()`, `log(text)` |
+| `game` | `tick()`, `time()`, `dt()`, `players()`, `title()`, `option(id)` (a choice from [the start menu](#the-start-menu)), `finish()`, `log(text)` |
 
 - **Parenting**: pass a parent ID as the third argument of `world.spawn`. Move a subtree with `world.place`, change its parent with `world.set_parent` and read `world.get(id).world_pos`. See [parenting](parenting.md) for coordinates, collisions and lifetime.
 - **Entities**: `world.spawn` takes a shape (`"cube"`, `"pane"`, `"sphere"`,
@@ -273,7 +273,8 @@ keyboard mapping is in `app::input`.
   scattering window glass, or use any scattering opacity from 0 to 1.
   `color` sets the tint and `roughness` controls reflection sharpness.
   `world.warm("pane", look)` prepares the material before streaming windows.
-- **Generated meshes.** Call `local id, err = world.mesh(parts, opts)` from simulation code to draw a procedural mesh as one clustered entity. Each material part supplies `positions` and `normals` (equal-length lists of local vectors), and `indices` (flat, 1-based triangle triples). Optional `uvs` use `vector.create(u,v,0)` per vertex. Set `color`, `surface`, `roughness` and `metal` on each part. The entity options are `pos`, `rot`, `size`, `visible`, `tag` and `solid`. A mesh defaults to visual only. Setting `solid=true` gives it box collision; `world.heightfield` supplies ground contacts for a triangulated terrain. One mesh accepts up to 32 parts, 65,536 vertices and 196,608 indices. The aggregate live vertex and index limits are four times those per-mesh limits. Invalid geometry returns `nil, err` and preserves the scene. Move the entity with `world.place` or `world.set`. To replace its geometry, create the new mesh, check its returned ID, then remove the old entity. Removal releases its storage for reuse.
+- **Generated meshes.** Call `local id, err = world.mesh(parts, opts)` from simulation code to draw a procedural mesh as one clustered entity. Each material part supplies `positions` and `normals` (equal-length lists of local vectors), and `indices` (flat, 1-based triangle triples). Optional `uvs` use `vector.create(u,v,0)` per vertex. Set `color`, `surface`, `roughness` and `metal` on each part. The entity options are `pos`, `rot`, `size`, `visible`, `tag` and `solid`. A mesh defaults to visual only. Setting `solid=true` gives it box collision; `world.heightfield` supplies ground contacts for a triangulated terrain. One mesh accepts up to 32 parts, 65,536 vertices and 196,608 indices. The aggregate live vertex and index limits are eight times those per-mesh limits. A part may give its vertices packed in a buffer instead (`data`: 32 bytes a vertex, eight little-endian f32 for position, normal and uv; without `indices` every three vertices are a triangle), which is much faster to fill from Luau than lists of vectors. Invalid geometry returns `nil, err` and preserves the scene. Move the entity with `world.place` or `world.set`. To replace its geometry, create the new mesh, check its returned ID, then remove the old entity. Removal releases its storage for reuse.
+- **Meshes that change shape.** Creating a mesh rebuilds the renderer (free in `init`, a stall later), so geometry that changes during play is made once and rewritten: `world.mesh(parts, { reshape = radius })` keeps the vertices and triangles in the order given, draws the mesh whole (no levels of detail) and culls it by a sphere of `radius` metres (at size 1) around its origin. `world.reshape(id, part, data, first?)` then overwrites vertices of part `part` (from 1) from vertex `first` (from 1) with a packed buffer, as often as every tick; the new vertices are uploaded with the next frame and nothing is rebuilt. Every vertex must stay inside the radius. The triangle list is fixed: make the mesh with as many triangles as it will ever need and collapse the spare ones to a point (three equal vertices; a zeroed buffer does that). Downhill Rush builds its whole mountain this way: a pool of six chunk meshes made in `init`, refilled a few rows a tick as the riders descend, and one small mesh per body part of each rider.
 - **Wires**: `world.spawn("wire", { points = {...}, edges = {...}, width = 0.05 })`
   is a 3D wire frame: glowing edges between points, one entity with one
   transform. `points` are vectors in the entity's own space (scaled by
@@ -290,16 +291,21 @@ keyboard mapping is in `app::input`.
   move every tick. `world.warm(shape, {color, emissive, roughness, metal})`
   prepares a look in `init` without spawning anything (see
   [Costs](#costs)).
-- **Effects**. `fx.explosion(pos, radius)` plays the Growing Guns fireball, smoke,
-  embers, heat distortion and flash lighting in every view. Call it once in
-  init or tick with a radius in metres (0 < radius ≤ 200). The
-  effect pool admits bursts within Growing Guns' low-cost budget. Full-lighting
-  devices that support the 48 × 48 × 1,536 smoke texture use the shared baked
-  smoke animation. Simple-lighting profiles, smaller devices and blasts admitted
-  before a renderer exists use Growing Guns' procedural smoke billows.
-  To bound the flash near an impact, pass a third argument in metres (1–500).
-  For example, `fx.explosion(pos, 5, 12)` lights surfaces within 12 metres
-  using inverse-square falloff while retaining the five-metre blast recipe.
+- **Effects**. `fx.explosion(pos, radius)` plays the same blast as Growing
+  Guns (`render::blast`): fireball, smoke, flame tongues, embers, heat
+  distortion, flash lighting and dust thrown along solid ground, in every view.
+  With `KERN_GPU_PARTICLES=1` it also throws sparks, rising embers, burning
+  chunks and grit. Call it in init or tick with a radius in metres
+  (0 < radius ≤ 200). The budget and smoke follow the renderer profile as in
+  Growing Guns: full desktop lighting admits up to three full blasts a tick
+  and uses the shared baked smoke animation (when the device supports its
+  48 × 48 × 1,536 texture), simple lighting uses the low budget, a quarter of
+  the dust and procedural billows, and the minimal forward path the minimum
+  budget without dust or GPU particles. Blasts admitted before a renderer
+  exists use the low budget. The flash falls off inverse-square to 2.4 blast
+  radii; a third argument in metres (1–500) sets another reach, for example
+  `fx.explosion(pos, 5, 30)` for a flash that carries across a square. It is
+  as bright at the fireball's radius either way.
   `fx.gib_mist(pos, intensity)` emits the Growing Guns impact mist, with intensity from 0.35 to 2.8.
   A moving fire can emit short `fx.flame(pos, width, height, life)` tongues and rising
   `fx.exhaust_smoke(pos, radius)` puffs. Their dimensions are in metres and lifetime
@@ -546,6 +552,34 @@ game). No button hints. While it is open the game is frozen: `tick` does not
 run. New round runs `restart`. Up and down (or the stick) choose, A
 confirms, B or Start closes. Scripts and agents use the console:
 `menu`, `menu new round`, `menu resume`, `menu close`.
+
+**Computer players.** A game that plays bots (`bots` or `min_players` over
+1 in game.toml, or AI seats in the room) also shows "Computer players: N"
+under New round. Left and right (or A, which counts up and wraps) pick 0 to
+3; the round starts over with the people as they were and that many bots,
+whatever `min_players` and the room's AI seats say, until the game closes.
+The console: `menu computer players 2`. So a game never needs its own bot
+count screen: set `bots = 0` and `min_players = 2` for a game with opponents
+(one bot for a person alone, none for two people) and drive every `p.bot`.
+
+**The game's own options.** Export `options` from the entry module and
+the menu lists them under New round (and Computer players), each as
+"Label: value". Left and right step through the values (A steps on and
+wraps); nothing restarts. The game reads the choice with
+`game.option(id)`, which is nil until someone changes it, whenever it
+suits it: its next round, its next level. Choices outlast New round. At
+most eight options with two to twelve values each (numbers are shown and
+returned as text); a menu with more than six items is drawn more compactly
+so the controls list still fits. The console: `menu difficulty hard`.
+
+```luau
+local OPTIONS = {
+	{ id = "difficulty", label = "Difficulty", values = { "easy", "normal", "hard" }, default = "normal" },
+	{ id = "rounds", label = "Rounds to win", values = { 1, 3, 5 }, default = 3 },
+}
+local rounds = tonumber(game.option("rounds") or 3)
+return { tick = tick, options = OPTIONS }
+```
 
 **Controls.** Export `controls` from the entry module and the menu shows
 them under its items, one column per player in couch order, each with that

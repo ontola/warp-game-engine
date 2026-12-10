@@ -530,6 +530,12 @@ pub struct RigidActor { pub model: usize, pub transform: glam::Affine3A, pub pal
 /// Startup graphics modifiers, independent of windowing or XR presentation.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Graphics {
+    /// Redraw a staggered sun shadow level on any frame a caster moved in
+    /// it, so the shadow of a moving thing never trails behind it (the
+    /// outer levels otherwise refresh every second to eighth frame). For
+    /// scenes without the GPU forest, whose clipmap redraws changed tiles
+    /// only. The `warp` runtime turns it on for every Luau game.
+    pub shadows_follow_movers: bool,
     /// Omit this many top texture mips from the GPU arrays. Each level halves
     /// their side and quarters their resident bytes. Renderable screen layers
     /// retain the screen API's albedo dimensions.
@@ -545,6 +551,11 @@ pub struct Graphics {
     /// Coarsest mesh LOD, indexed instancing and vertex-lit colour. Requires
     /// plain CPU-owned meshes; no skinning, GPU debris or procedural animation.
     pub minimal_forward: bool,
+    /// The low tier (the forward renderer with per-pixel light, as
+    /// `KERN_FORWARD=1`), with every mesh at its finest detail: a game that
+    /// knows its scene suits it asks for it where the full tier is too dear
+    /// (Spellstorm on a Mac in the browser). `KERN_FORWARD=0` overrides.
+    pub forward_lit: bool,
     /// In that renderer: one world-mapped stone detail read on ROCK materials.
     pub stone_detail: bool,
     /// Textured diffuse sun/sky lighting, without procedural relief, GI or shadows.

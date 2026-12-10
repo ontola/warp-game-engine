@@ -64,6 +64,12 @@ struct Racer {
     blur_enabled: bool,
     reload_ticks: u32,
     portrait: bool,
+    /// Review camera on an elite viewing spot (`spot-view K`).
+    spot_view: Option<usize>,
+    /// Review camera beside the road at this track distance (`road-view D`).
+    road_view: Option<f64>,
+    /// Review camera at a fixed world position (`camera x y z tx ty tz [fov]`).
+    free_view: Option<render::Camera>,
     weapon_view: bool,
     missile_view: bool,
     /// A pointer click on a menu row this tick: the side clicked (VR pointer).
@@ -81,6 +87,16 @@ struct Racer {
     /// The frame rate adaptive quality chases; None is the screen's refresh
     /// natively. A browser page says 120 (its shell would chase 60).
     target_fps: Option<f32>,
+    /// Under a page host (browser, Android): pilots whose player left the
+    /// party this race (the AI flies them), and how many joined since; both
+    /// settle at the next race. Under Splitscreen Club the party's seats say it.
+    gone: Vec<usize>,
+    joining: usize,
+    /// The device, for building the next race's renderer off the frame.
+    gpu: Option<render::Gpu>,
+    /// The next race's renderer, built on its worker, swapped in on its
+    /// first frame.
+    renderer_ahead: Option<render::Renderer>,
 }
 /// Results stay on screen this long before A starts the next race (120 Hz).
 const CONTINUE_AFTER_TICKS: u32 = 240;
@@ -99,7 +115,10 @@ struct Loading {
 use std::time::Instant;
 #[cfg(target_arch = "wasm32")]
 use web_time::Instant;
-type Built = Result<(Race, visuals::Visuals), String>;
+/// A built race: the simulation, its visuals and, where a GPU handle was
+/// given, the renderer for its scene made on the same worker (so the swap
+/// to the next race never stalls a frame: Joep, 5 December 2026).
+type Built = Result<(Race, visuals::Visuals, Option<render::Renderer>), String>;
 /// A race build: a worker thread natively; in a browser (one thread, and
 /// the GPU handles are not `Send`) built at once.
 #[cfg(not(target_arch = "wasm32"))]
@@ -128,10 +147,13 @@ struct RaceSpec {
     racers: usize,
     laps: u32,
     seats: Vec<(String, bool)>,
+    /// The device to build the race's renderer on, off the frame (native
+    /// desktop only; None builds it in the first frame as before).
+    gpu: Option<render::Gpu>,
     pickups: bool,
 }
 impl RaceSpec {
-    fn build(self) -> Result<(Race, visuals::Visuals), String> {
+    fn build(self) -> Built {
         visuals::progress(20);
         let rules = Rules::new(Some(&self.root.join("rules")))?;
         let mut race = Race::with_rules(self.seed, DIFFICULTIES[self.difficulty], BIOMES[self.biome], self.players, self.racers, self.laps, rules)?;
@@ -146,9 +168,24 @@ impl RaceSpec {
         if !self.pickups {
             race.pickups.clear();
         }
-        let visuals = visuals::Visuals::new(&race, &self.root.join("assets"))?;
+        let mut visuals = visuals::Visuals::new(&race, &self.root.join("assets"))?;
+        visuals::progress(800);
+        // The renderer (buffers, pipelines, explosion volume, the crowd's
+        // first upload) on this worker too: the frame that shows the race
+        // only swaps it in.
+        let renderer = match &self.gpu {
+            Some(gpu) => {
+                let t = Instant::now();
+                let renderer = render::Renderer::with_generated_streaming(gpu, &visuals.scene, &visuals.light(&race), true);
+                renderer.prepare_explosions(gpu)?;
+                visuals.stage.flush(gpu, &renderer)?;
+                println!("race renderer built on the worker in {} ms", t.elapsed().as_millis());
+                Some(renderer)
+            }
+            None => None,
+        };
         visuals::progress(1000);
-        Ok((race, visuals))
+        Ok((race, visuals, renderer))
     }
 }
 const BIOMES: [&str; 5] = ["city", "forest", "cell", "desert", "ocean"];
@@ -202,6 +239,11 @@ impl Racer {
             replay: vec![replay::Replay::default(); 4],
             respawn: vec![respawn::Camera::default(); 4],
             previous,
+            spot_view: None,
+            road_view: None,
+            free_view: None,
+            gpu: None,
+            renderer_ahead: None,
             devices: vec![],
             party,
             preferences,
@@ -210,8 +252,10 @@ impl Racer {
                 app::editor::SceneControl{label:"Airbrake gain",default:1.,min:0.25,max:2.,step:0.05},
                 app::editor::SceneControl{label:"Ground thrust",default:1.,min:0.25,max:3.,step:0.05},
                 app::editor::SceneControl{label:"Lateral grip",default:1.,min:0.1,max:3.,step:0.05},
-                app::editor::SceneControl{label:"Auto-straighten",default:1.,min:0.,max:3.,step:0.05},
+                app::editor::SceneControl{label:"Auto-straighten",default:0.,min:0.,max:3.,step:0.05},
                 app::editor::SceneControl{label:"Ground strafe speed",default:1.,min:0.25,max:3.,step:0.05},
+                // HandlingGains::player().response; 1 is the original (bot) handling.
+                app::editor::SceneControl{label:"Steering response",default:1.4,min:0.5,max:8.,step:0.1},
             ]),
             live_settings,
             fatal: None,
@@ -229,16 +273,19 @@ impl Racer {
             over_ticks: 0,
             back: false,
             target_fps: None,
+            gone: vec![],
+            joining: 0,
         })
     }
     /// The grid: the people here plus the AI racers. Auto is a full grid for
     /// someone alone and no AI with several players.
     fn racers(&self) -> usize {
-        let seated = self.party.as_ref().map_or(self.players, |p| p.seats.len()).max(self.players);
+        let players = self.next_players();
+        let seated = self.party.as_ref().map_or(players, |_| self.next_seats().len()).max(players);
         let ai = self.preferences.values["ai_players"].as_str().and_then(|s| s.parse::<usize>().ok());
         match ai {
             Some(n) => seated + n,
-            None if self.players > 1 => seated,
+            None if players > 1 => seated,
             None => spaceracer::race::MAX_RACERS,
         }
     }
@@ -248,11 +295,12 @@ impl Racer {
             seed: self.seed,
             difficulty: self.difficulty,
             biome: self.biome,
-            players: self.players,
+            players: self.next_players(),
             racers: self.racers(),
             laps: self.preferences.values["laps"].as_u64().unwrap_or(3) as u32,
-            seats: self.party.as_ref().map_or(vec![], |p| p.seats.iter().map(|s| (s.name.clone(), s.ai)).collect()),
+            seats: self.next_seats().iter().map(|s| (s.name.clone(), s.ai)).collect(),
             pickups: self.preferences.values["weapon_pickups"] != false,
+            gpu: self.gpu.clone(),
         }
     }
     fn restart(&mut self) -> Result<(), String> {
@@ -265,19 +313,32 @@ impl Racer {
             self.loading = Some(Loading { worker: Worker::spawn(spec), started: Instant::now() });
             return Ok(());
         }
-        let (race, visuals) = spec.build()?;
-        self.finish_restart(race, visuals)
+        let (race, visuals, renderer) = spec.build()?;
+        self.finish_restart(race, visuals, renderer)
     }
     /// The loading screen's bar, 0..1, while a race builds in the background.
     fn loading_progress(&self) -> Option<f32> {
         self.loading.as_ref().map(|_| visuals::PROGRESS.load(std::sync::atomic::Ordering::Relaxed) as f32 / 1000.)
     }
-    fn finish_restart(&mut self, mut race: Race, visuals: visuals::Visuals) -> Result<(), String> {
+    fn finish_restart(&mut self, mut race: Race, visuals: visuals::Visuals, renderer: Option<render::Renderer>) -> Result<(), String> {
         self.visuals = visuals;
+        self.renderer_ahead = renderer;
         race.obstacles = self.visuals.obstacles.clone();
         race.environment.landscape = Some(self.visuals.stage.landscape.clone());
         self.previous = (0..race.pilots.len()).map(|i| race.pose(i)).collect();
         self.race = race;
+        // The new grid: whoever left before it was built is gone from it.
+        if self.party.is_some() {
+            self.players = self.next_players();
+            let seats = self.next_seats();
+            let p = self.party.as_mut().unwrap();
+            p.seats = seats;
+            p.waiting.clear();
+        } else {
+            self.players = self.next_players();
+            self.gone.clear();
+            self.joining = 0;
+        }
         self.apply_live_settings();
         self.sync_profiles();
         if let Some(p) = &mut self.party {
@@ -317,10 +378,10 @@ impl Racer {
         // The preloaded race already has its Random choices rolled; it shows
         // a loading screen only if it is still building.
         if let Some(next) = self.next.take() {
-            if !self.settings_dirty && next.grid == (self.players, self.racers()) {
+            if !self.settings_dirty && next.grid == (self.next_players(), self.racers()) {
                 if next.worker.is_finished() {
-                    let (race, visuals) = next.worker.join()?;
-                    return self.finish_restart(race, visuals);
+                    let (race, visuals, renderer) = next.worker.join()?;
+                    return self.finish_restart(race, visuals, renderer);
                 }
                 visuals::progress(500);
                 self.menu = None;
@@ -342,18 +403,43 @@ impl Racer {
         for p in &mut self.race.pilots {
             p.boost_cost = self.live_settings.cost;
             p.boost_duration = self.live_settings.duration;
+            p.speed_scale = self.live_settings.speed_scale;
         }
         self.race.balance.refill_rate = self.live_settings.refill;
         self.race.balance.respawn_seconds = self.live_settings.recovery;
+        self.race.infinite_boost = self.live_settings.infinite_boost;
     }
     /// Where each local player sits on the couch (0 leftmost): from the
     /// party's seats, or from the browser host's seats; None: unknown.
     /// The split-screen views follow it, also when someone moves mid-race.
     fn couch(&self) -> Vec<Option<i64>> {
         match &self.party {
-            Some(p) => (0..self.players).map(|i| p.seats.iter().filter(|s| !s.ai).nth(i).and_then(|s| s.couch)).collect(),
-            None => (0..self.players).map(app::seat_couch).collect(),
+            Some(p) => self.viewed().into_iter().map(|i| p.seats.get(i).and_then(|s| s.couch)).collect(),
+            // The page host's seats are the people still here, in order.
+            None => (0..self.viewed().len()).map(app::seat_couch).collect(),
         }
+    }
+    /// The pilots with a view on screen: the people still racing. Someone
+    /// who left mid-race (kicked in the lobby, their phone gone) hands their
+    /// ship to the AI and their view closes; the race goes on.
+    fn viewed(&self) -> Vec<usize> {
+        let left: Vec<bool> = (0..self.players.min(self.race.pilots.len())).map(|i| match &self.party {
+            Some(p) => p.seats.get(i).is_some_and(|s| s.ai),
+            None => self.gone.contains(&i),
+        }).collect();
+        viewed(&left)
+    }
+    /// The people for the next race: everyone still here, in seat order.
+    fn next_players(&self) -> usize {
+        match &self.party {
+            Some(_) => self.next_seats().iter().filter(|s| !s.ai).count().clamp(1, 4),
+            None => (self.players - self.gone.len() + self.joining).clamp(1, 4),
+        }
+    }
+    /// The seats for the next race: people first, then the AI, without
+    /// those who left.
+    fn next_seats(&self) -> Vec<splitscreen_club::Seat> {
+        self.party.as_ref().map_or(vec![], |p| next_seats(&[p.seats.as_slice(), p.waiting.as_slice()].concat()))
     }
     fn sync_profiles(&mut self) {
         if let Some(p) = &self.party {
@@ -524,6 +610,19 @@ impl Racer {
     /// A host takes Back to lobby: Splitscreen Club natively, the page in a browser.
     fn lobby(&self) -> bool { self.party.is_some() || app::host_takes_back() }
 }
+/// The first `players` pilots that still have a person (party seats in
+/// pilot order); at least one view.
+fn viewed(left: &[bool]) -> Vec<usize> {
+    let people: Vec<usize> = (0..left.len()).filter(|&i| !left[i]).collect();
+    if people.is_empty() { vec![0] } else { people }
+}
+/// Seats for the next race: people first, then the AI, without those who
+/// left (party.rs turns a leaver's seat into an AI seat that keeps their id).
+fn next_seats(seats: &[splitscreen_club::Seat]) -> Vec<splitscreen_club::Seat> {
+    let mut seats: Vec<_> = seats.iter().filter(|s| !(s.ai && !s.player_id.is_empty())).cloned().collect();
+    seats.sort_by_key(|s| (s.ai, s.index));
+    seats
+}
 impl Game for Racer {
     fn notice(&mut self) -> Option<String> { self.party.as_mut()?.take_notice() }
     fn take_back(&mut self) -> bool { std::mem::take(&mut self.back) }
@@ -540,7 +639,32 @@ impl Game for Racer {
     fn scene_tuning(&self)->Option<&app::editor::SceneTuning>{Some(&self.handling)}
     fn scene_tuning_mut(&mut self)->Option<&mut app::editor::SceneTuning>{Some(&mut self.handling)}
     fn local_players(&self) -> usize {
-        self.players
+        if self.party.is_some() { self.players } else { self.players - self.gone.len() }
+    }
+    /// A page host's player left mid-race (kicked, phone gone): the AI flies
+    /// their ship and their view closes; the next race is without them.
+    fn player_leaves(&mut self, seat: usize) -> bool {
+        if self.party.is_some() { return false; }
+        let Some(pilot) = (0..self.players).filter(|i| !self.gone.contains(i)).nth(seat) else { return false };
+        self.gone.push(pilot);
+        if let Some(d) = self.race.drivers.get_mut(pilot) { d.bot = true; }
+        if self.next.is_some() { if let Err(e) = self.preload_next() { self.fatal = Some(e); } }
+        true
+    }
+    /// Someone picked up a controller mid-race: they race from the next race.
+    fn player_joins(&mut self, _name: Option<&str>, _color: Option<[f32; 3]>) -> bool {
+        if self.party.is_some() || self.players - self.gone.len() + self.joining >= 4 { return false; }
+        self.joining += 1;
+        if self.next.is_some() { if let Err(e) = self.preload_next() { self.fatal = Some(e); } }
+        false
+    }
+    /// Names from the page host, in controls order: the people still racing.
+    fn players_named(&mut self, players: &[(String, Option<[f32; 3]>)]) {
+        if self.party.is_some() { return; }
+        for (k, (name, _)) in players.iter().enumerate() {
+            let Some(pilot) = (0..self.players).filter(|i| !self.gone.contains(i)).nth(k) else { break };
+            if let Some(d) = self.race.drivers.get_mut(pilot) { if !name.is_empty() { d.name = name.clone(); } }
+        }
     }
     fn devices(&mut self, d: &[(Device, Controls)]) {
         self.devices = d
@@ -554,6 +678,9 @@ impl Game for Racer {
         self.devices.sort_by_key(|d| match d { Device::KeyHalf(h) => (0, *h as u32), Device::Pad(n) => (1, *n), Device::Keyboard => (2, 0) });
     }
     fn seats(&self) -> Option<Vec<Vec<Device>>> {
+        // A page host binds each player's device to their seat; follow it,
+        // so the right people keep their ships when someone leaves.
+        if app::host_takes_back() { return None; }
         Some(
             (0..self.players)
                 .map(|i| {
@@ -603,7 +730,7 @@ impl Game for Racer {
             }
             let built = loading.worker.join();
             let started = loading.started;
-            match built.and_then(|(race, visuals)| self.finish_restart(race, visuals)) {
+            match built.and_then(|(race, visuals, renderer)| self.finish_restart(race, visuals, renderer)) {
                 Ok(()) => println!("race built in the background in {} ms", started.elapsed().as_millis()),
                 Err(e) => { self.fatal = Some(e); return; }
             }
@@ -643,6 +770,10 @@ impl Game for Racer {
                     }
                     party::Event::Roster => {
                         self.sync_profiles();
+                        // The next race was built for who was here then.
+                        if self.next.as_ref().is_some_and(|n| n.grid != (self.next_players(), self.racers())) {
+                            if let Err(e) = self.preload_next() { self.fatal = Some(e); }
+                        }
                     }
                     party::Event::NewRace => {
                         if let Err(e) = self.start_new_race() {
@@ -721,10 +852,17 @@ impl Game for Racer {
         let mut inputs = if let Some(drive) = party_inputs {
             drive
         } else {
-            controls
-                .iter()
-                .enumerate()
-                .map(|(i, c)| Self::controls(*c, self.devices.get(i).is_some_and(|d| d.is_pad())))
+            // Controls come in seat order for the people still racing; a
+            // pilot whose player left gets none (the AI flies it).
+            let mut seat = controls.iter().enumerate();
+            (0..self.players.max(controls.len()))
+                .map(|i| {
+                    if self.gone.contains(&i) { return Drive::default(); }
+                    seat.next().map_or_else(Drive::default, |(k, c)| {
+                        let pad = app::seat_device(k).or(self.devices.get(k).copied()).is_some_and(|d| d.is_pad());
+                        Self::controls(*c, pad)
+                    })
+                })
                 .collect()
         };
         if self.demo {
@@ -738,6 +876,9 @@ impl Game for Racer {
             lateral_grip: self.handling.value(3),
             yaw_assist: self.handling.value(4),
             strafe: self.handling.value(5),
+            response: self.handling.value(6),
+            rail_penalty: self.live_settings.rail_penalty,
+            rail_bounce: self.live_settings.rail_bounce,
         };
         for (i,input) in inputs.iter_mut().enumerate() {
             input.drive.brake=(input.drive.brake*self.handling.value(1)).clamp(0.,1.);
@@ -770,14 +911,32 @@ impl Game for Racer {
         if !self.live_settings.near_shadows {
             light.near_shadows = 0.;
         }
+        // A local player's warp drive floods the picture with light.
+        let warp = self.race.drivers.iter().filter(|d| !d.bot).map(|d| d.warp_fx).fold(0f32, f32::max);
+        if warp > 0.01 {
+            let c = &self.visuals.jets.config;
+            light.bloom_boost *= 1. + c.warp_bloom * warp;
+            light.bloom_threshold /= 1. + c.warp_bloom * warp;
+            light.ev100 -= c.warp_exposure_ev * warp;
+        }
         light.time = (self.race.tick.saturating_sub(1) as f32 + alpha) / 120.;
+        // Later races build their renderer on the worker (RaceSpec::gpu);
+        // keep the device for that. Phones and Android keep one renderer.
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        if self.gpu.is_none() && !crate::phone() {
+            self.gpu = Some(frame.gpu.clone());
+        }
         let fresh = !self.visuals.uploaded;
+        let ahead = fresh && self.renderer_ahead.is_some();
         if fresh {
-            frame.set_scene(&self.visuals.scene, &light);
+            match self.renderer_ahead.take() {
+                Some(r) => frame.set_renderer(r),
+                None => frame.set_scene(&self.visuals.scene, &light),
+            }
             self.visuals.uploaded = true;
         }
         let renderer = frame.renderer().ok_or("renderer unavailable")?;
-        if fresh {
+        if fresh && !ahead {
             // Explosion and smoke pipelines plus the baked smoke volume, now
             // while the race loads, not in the frame of the first crash
             // (Joep, 30 November 2026: the first explosion froze the game).
@@ -794,12 +953,15 @@ impl Game for Racer {
         self.visuals.stage.flush(frame.gpu, renderer)?;
         renderer.update_aux_words(frame.gpu,self.visuals.vehicle_aux,&self.visuals.scene.aux[self.visuals.vehicle_aux..self.visuals.vehicle_aux+145])?;
         let effect = &self.visuals.crash_fx.config;
+        let viewed = self.viewed();
+        let split = viewed.len() > 1;
         let blur: Vec<_> = self
             .race
             .pilots
             .iter()
-            .take(self.players)
-            .map(|p| {
+            .enumerate()
+            .filter(|(i, _)| viewed.contains(i))
+            .map(|(_, p)| {
                 let speed = ((p.speed as f32 - effect.blur_start_speed)
                     / (effect.blur_full_speed - effect.blur_start_speed))
                     .clamp(0., 1.);
@@ -829,7 +991,7 @@ impl Game for Racer {
         let mut lights = self.visuals.fx.lights(light.time);
         lights.extend_from_slice(&self.visuals.jets.lights);
         let mut selected = std::collections::HashSet::new();
-        for i in 0..self.players {
+        for &i in &viewed {
             let at = self.race.pose(i).origin;
             let mut near: Vec<_> = self
                 .visuals
@@ -853,13 +1015,18 @@ impl Game for Racer {
         renderer
             .set_local_lights(&lights)
             .map_err(|e| format!("{e}: {:?}", lights.iter().find(|l| l.validated().is_err())))?;
-        let rects = frame.rects(self.players);
+        let rects = frame.rects(viewed.len());
         let mut cams = vec![];
         let mut ups = vec![];
         let mut hud = HudDrawList::new(frame.size);
         let ui_scale = (frame.size[1] as f32 / 900.).max(1.);
         let next_ready = self.next_ready();
-        for i in 0..self.players {
+        // Every pilot's drawn pose, for HUD marks that follow the ships.
+        let drawn: Vec<Pose> = (0..self.race.pilots.len()).map(|j| {
+            let (a, b) = (self.previous.get(j).copied().unwrap_or(self.race.pose(j)), self.race.pose(j));
+            Pose { origin: a.origin.lerp(b.origin, alpha), basis: Mat3::from_quat(Quat::from_mat3(&a.basis).slerp(Quat::from_mat3(&b.basis), alpha)) }
+        }).collect();
+        for (k, &i) in viewed.iter().enumerate() {
             let p = &self.race.pilots[i];
             let current = self.race.pose(i);
             let prev = &self.previous[i];
@@ -869,7 +1036,7 @@ impl Game for Racer {
                     Quat::from_mat3(&prev.basis).slerp(Quat::from_mat3(&current.basis), alpha),
                 ),
             };
-            let rect = rects[views[i]].map(|v| v / ui_scale);
+            let rect = rects[views[k]].map(|v| v / ui_scale);
             let dt = if frozen { 0. } else { frame.dt as f64 };
             let aspect=rect[2] as f64/rect[3] as f64;
             if !self.respawn[i].update(&self.race,i,alpha,&mut self.cameras[i],aspect,effect.camera) {
@@ -884,7 +1051,7 @@ impl Game for Racer {
             });
             if self.portrait {
                 let pose = self.race.pose(i);
-                cams[i] = Camera {
+                cams[k] = Camera {
                     pos: pose.origin + pose.basis * glam::Vec3::new(11., 3., 2.),
                     target: pose.origin + pose.basis * glam::Vec3::new(0., 0.2, 0.),
                     fov_y: 45f32.to_radians(),
@@ -892,7 +1059,7 @@ impl Game for Racer {
                 };
             }
             if self.weapon_view {
-                cams[i]=Camera {pos:pose.origin+pose.basis*glam::Vec3::new(4.2,3.6,-6.2),target:pose.origin+pose.basis*glam::Vec3::new(0.,1.9,-0.8),fov_y:50f32.to_radians(),near:0.1};
+                cams[k]=Camera {pos:pose.origin+pose.basis*glam::Vec3::new(4.2,3.6,-6.2),target:pose.origin+pose.basis*glam::Vec3::new(0.,1.9,-0.8),fov_y:50f32.to_radians(),near:0.1};
             }
             if self.missile_view {
                 if let Some(missile) = self.race.projectiles.first() {
@@ -903,7 +1070,7 @@ impl Game for Racer {
                         .unwrap_or(node.frame(missile.x).z_axis);
                     let right = node.frame(missile.x).y_axis.cross(forward).normalize();
                     let at = missile.previous.lerp(missile.position, alpha);
-                    cams[i] = Camera {
+                    cams[k] = Camera {
                         pos: at + right * 9. + node.frame(missile.x).y_axis * 3. - forward * 7.,
                         target: at,
                         fov_y: 45f32.to_radians(),
@@ -911,9 +1078,24 @@ impl Game for Racer {
                     };
                 }
             }
+            let crowds: Vec<glam::Vec3> = self.visuals.stage.spots.iter().map(|s| s.0).collect();
             let (replay_camera, replay_up) =
-                self.replay[i].update(&self.race, i, pose, &cams[i], c.up(), rect[2] / rect[3]);
-            cams[i] = replay_camera;
+                self.replay[i].update(&self.race, i, pose, &cams[k], c.up(), rect[2] / rect[3], &crowds);
+            cams[k] = replay_camera;
+            // Review camera: beside the road, a little below the deck.
+            if let Some(d) = self.road_view {
+                let n = self.race.world.track.sample(d);
+                let b = n.geometry.basis();
+                let p = n.geometry.p;
+                cams[k] = Camera { pos: p + b.x_axis * (n.geometry.width as f32 + 45.) - b.y_axis * 6. + b.z_axis * 40., target: p - b.z_axis * 30. - b.y_axis * 3., fov_y: 55f32.to_radians(), near: 0.1 };
+            }
+            if let Some(c) = &self.free_view { cams[k] = c.clone(); }
+            // Review camera: across the road from an elite viewing spot.
+            if let Some(&(c, road)) = self.spot_view.and_then(|k| self.visuals.stage.spots.get(k)) {
+                let dir = glam::Vec3::new(c.x - road.x, 0., c.z - road.z).normalize_or_zero();
+                let side = dir.cross(glam::Vec3::Y);
+                cams[k] = Camera { pos: road - dir * 16. + side * 24. + glam::Vec3::Y * 15., target: c + glam::Vec3::Y * 3., fov_y: 50f32.to_radians(), near: 0.1 };
+            }
             ups.push(replay_up);
             if p.emp_time <= 0. && self.menu.is_none() {
                 race_hud::draw(
@@ -922,10 +1104,11 @@ impl Game for Racer {
                     next_ready,
                     i,
                     rect,
-                    &cams[i],
+                    &cams[k],
                     replay_up,
-                    if self.players > 1 { 0.010 } else { 0.035 },
+                    if split { 0.010 } else { 0.035 },
                     self.visuals.jets.config.speed_kmh_per_unit,
+                    &drawn,
                 );
                 if !p.finished && !self.race.over {
                     self.visuals.faces.draw_hud(&mut hud, i, rect);
@@ -952,11 +1135,11 @@ impl Game for Racer {
         }
         scale_hud(&mut hud, ui_scale);
         if self.menu.is_none() && self.fatal.is_none() && self.race.script_error.is_none() {
-            for i in 0..self.players {
+            for (k, &i) in viewed.iter().enumerate() {
                 if self.race.pilots[i].emp_time <= 0. {
                     hud.optics.push(render::hud::Optics {
-                        rect: rects[views[i]],
-                        curvature: if self.players > 1 { 0.010 } else { 0.035 },
+                        rect: rects[views[k]],
+                        curvature: if split { 0.010 } else { 0.035 },
                         glow: 1.,
                         quiet: self.race.pilots[i].finished,
                     });
@@ -970,7 +1153,7 @@ impl Game for Racer {
         })
     }
     fn state(&self) -> Option<String> {
-        Some(json!({"menu_random":{"world":self.random_biome,"difficulty":self.random_difficulty,"seed":self.random_seed},"track_type":spaceracer::generation::Recipe::name_for_seed(self.seed),"active_track_type":self.race.world.centreline.recipe.name,"stage_shadow_cache":self.visuals.scene.stage_sun,"flight_state":self.race.drivers.iter().map(|d|json!({"position":d.motion.air.position,"velocity":d.motion.air.velocity,"frame":d.motion.air.frame.to_cols_array(),"time":d.motion.air.time})).collect::<Vec<_>>(),"weapon_state":self.race.drivers.iter().map(|d|json!({"item":d.item,"active":d.active,"remaining":d.active_time,"shots":d.shot_count,"target":d.sentry_target,"warp_fx":d.warp_fx})).collect::<Vec<_>>(),"projectiles":self.race.projectiles.iter().map(|p|json!({"target":p.target,"locked":p.locked,"terminal":p.terminal,"position":p.position,"age":p.time})).collect::<Vec<_>>(),"victory_age":self.race.drivers.iter().map(|d|d.victory.as_ref().map(|v|v.age)).collect::<Vec<_>>(),"seed":self.seed,"biome":BIOMES[self.biome],"difficulty":DIFFICULTIES[self.difficulty],"players":self.players,"clock":self.race.clock,"countdown":self.race.countdown,"paused":self.menu.is_some(),"pilots":self.race.pilots,"inputs":self.race.drivers.iter().map(|d|d.input).collect::<Vec<_>>(),"stage":self.visuals.stage.counts,"debris":self.visuals.crash_fx.active_pieces(),"face_revisions":self.visuals.faces.revisions,"settings":self.preferences.values,"active_laps":self.race.laps,"pickup_count":self.race.pickups.len(),"pilot_names":self.race.drivers.iter().map(|d|&d.name).collect::<Vec<_>>(),"host_seats":self.party.as_ref().map(|p|p.seats.iter().map(|s|s.index).collect::<Vec<_>>()),"bots":self.race.drivers.iter().map(|d|d.bot).collect::<Vec<_>>(),"live_settings":{"refill":self.race.balance.refill_rate,"recovery":self.race.balance.respawn_seconds},"host_phase":self.party.as_ref().map(|p|p.host.client.state.phase.as_str()),"script_error":self.race.script_error,"error":self.fatal}).to_string())
+        Some(json!({"menu_random":{"world":self.random_biome,"difficulty":self.random_difficulty,"seed":self.random_seed},"track_type":spaceracer::generation::Recipe::name_for_seed(self.seed),"active_track_type":self.race.world.centreline.recipe.name,"stage_shadow_cache":self.visuals.scene.stage_sun,"flight_state":self.race.drivers.iter().map(|d|json!({"position":d.motion.air.position,"velocity":d.motion.air.velocity,"frame":d.motion.air.frame.to_cols_array(),"time":d.motion.air.time})).collect::<Vec<_>>(),"weapon_state":self.race.drivers.iter().map(|d|json!({"item":d.item,"active":d.active,"remaining":d.active_time,"shots":d.shot_count,"target":d.sentry_target,"warp_fx":d.warp_fx})).collect::<Vec<_>>(),"projectiles":self.race.projectiles.iter().map(|p|json!({"target":p.target,"locked":p.locked,"terminal":p.terminal,"position":p.position,"age":p.time})).collect::<Vec<_>>(),"victory_age":self.race.drivers.iter().map(|d|d.victory.as_ref().map(|v|v.age)).collect::<Vec<_>>(),"seed":self.seed,"biome":BIOMES[self.biome],"difficulty":DIFFICULTIES[self.difficulty],"players":self.players,"clock":self.race.clock,"countdown":self.race.countdown,"paused":self.menu.is_some(),"pilots":self.race.pilots,"inputs":self.race.drivers.iter().map(|d|d.input).collect::<Vec<_>>(),"stage":self.visuals.stage.counts,"trees":self.visuals.stage.tree_report,"debris":self.visuals.crash_fx.active_pieces(),"face_revisions":self.visuals.faces.revisions,"settings":self.preferences.values,"active_laps":self.race.laps,"pickup_count":self.race.pickups.len(),"pilot_names":self.race.drivers.iter().map(|d|&d.name).collect::<Vec<_>>(),"host_seats":self.party.as_ref().map(|p|p.seats.iter().map(|s|s.index).collect::<Vec<_>>()),"bots":self.race.drivers.iter().map(|d|d.bot).collect::<Vec<_>>(),"live_settings":{"refill":self.race.balance.refill_rate,"recovery":self.race.balance.respawn_seconds},"host_phase":self.party.as_ref().map(|p|p.host.client.state.phase.as_str()),"script_error":self.race.script_error,"error":self.fatal}).to_string())
     }
     fn command(&mut self, cmd: &str) -> Result<String, String> {
         let args: Vec<_> = cmd.split_whitespace().collect();
@@ -993,6 +1176,8 @@ impl Game for Racer {
         ["reset",who]=>{let i:usize=who.parse().map_err(|_|"pilot index")?;if i>=self.race.pilots.len(){return Err("pilot index".into());}self.race.reset(i);self.previous[i]=self.race.pose(i);},
         ["place",who,distance]=>{let i:usize=who.parse().map_err(|_|"pilot index")?;let distance:f64=distance.parse().map_err(|_|"distance")?;if !distance.is_finite() || distance.abs()>100000. {return Err("invalid distance".into());}let p=self.race.pilots.get_mut(i).ok_or("pilot index")?;p.distance=distance;p.x=0.;self.previous[i]=self.race.pose(i);},
         ["place-recharge",who]=>{let i:usize=who.parse().map_err(|_|"pilot index")?;let at=self.race.world.recharge.first().ok_or("no recharge strip")?[0]+8.;let p=self.race.pilots.get_mut(i).ok_or("pilot index")?;p.distance=at;p.x=-4.;p.speed=60.;self.previous[i]=self.race.pose(i);},
+        ["spot-view","off"]=>self.spot_view=None,["road-view","off"]=>self.road_view=None,["camera","off"]=>self.free_view=None,
+        ["camera",rest @ ..] if rest.len()==6 || rest.len()==7 =>{let v:Vec<f32>=rest.iter().map(|s|s.parse::<f32>()).collect::<Result<_,_>>().map_err(|_|"camera numbers")?;if v.iter().any(|x|!x.is_finite()){return Err("camera numbers".into());}self.free_view=Some(render::Camera{pos:glam::Vec3::new(v[0],v[1],v[2]),target:glam::Vec3::new(v[3],v[4],v[5]),fov_y:v.get(6).copied().unwrap_or(76.).to_radians(),near:0.15});},["road-view",d]=>{let d:f64=d.parse().map_err(|_|"distance")?;if !d.is_finite(){return Err("distance".into());}self.road_view=Some(d);},["spot-view",k]=>{let k:usize=k.parse().map_err(|_|"spot index")?;if k>=self.visuals.stage.spots.len(){return Err(format!("{} viewing spots",self.visuals.stage.spots.len()));}self.spot_view=Some(k);},
         ["portrait","on"]=>self.portrait=true,["portrait","off"]=>self.portrait=false,
         ["blur","off"]=>self.blur_enabled=false,["blur","on"]=>self.blur_enabled=true,
         ["crash",who]=>{let i:usize=who.parse().map_err(|_|"pilot index")?;if i>=self.race.pilots.len(){return Err("pilot index".into());}let pose=self.race.pose(i);self.race.drivers[i].motion.air.position=pose.origin;self.race.drivers[i].motion.air.frame=pose.basis;self.race.drivers[i].motion.crash(&mut self.race.pilots[i],glam::Vec3::Y);},
@@ -1214,6 +1399,23 @@ mod tests {
     /// In the browser host the host tells each seat's couch place
     /// (app::set_seat_couch, every tick): the views follow it, so whoever
     /// sits left races in the left view, also after a move mid-race.
+    /// Joep, 10 December 2026: kicked a player mid-race; the race must go
+    /// on with their ship flown by the AI and their view gone, and the next
+    /// race has a grid without them.
+    #[test]
+    fn a_player_who_leaves_loses_their_view_and_next_race_seat() {
+        let seat = |index, id: &str, ai| splitscreen_club::Seat { index, player_id: id.into(), ai, ..Default::default() };
+        let mut seats = vec![seat(0, "a", false), seat(1, "b", false), seat(2, "c", false), seat(3, "", true)];
+        let left = |seats: &[splitscreen_club::Seat]| -> Vec<bool> { seats[..3].iter().map(|s| s.ai).collect() };
+        assert_eq!(viewed(&left(&seats)), [0, 1, 2]);
+        seats[1].ai = true; // b left: party.rs keeps the slot for the AI
+        assert_eq!(viewed(&left(&seats)), [0, 2]);
+        let next: Vec<_> = next_seats(&seats).iter().map(|s| (s.player_id.clone(), s.ai)).collect();
+        assert_eq!(next, [("a".into(), false), ("c".into(), false), ("".into(), true)]);
+        seats[0].ai = true;
+        seats[2].ai = true;
+        assert_eq!(viewed(&left(&seats)), [0], "always one view");
+    }
     #[test]
     fn views_follow_the_browser_hosts_couch() {
         let root=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -1292,6 +1494,26 @@ mod tests {
         assert!(game.fatal.is_none(),"{:?}",game.fatal);
         assert!(!game.race.over && game.loading.is_none() && game.next.is_none(),"A starts the preloaded race at once");
         assert_eq!(game.race.biome,BIOMES[biome]);
+    }
+    /// With a GPU the next race's renderer is built on its worker, so the
+    /// frame after A only swaps it in (no freeze, Joep 5 December 2026).
+    #[test]
+    fn the_next_race_brings_its_renderer_built_off_the_frame() {
+        let Ok(gpu)=render::Gpu::new() else { eprintln!("no GPU adapter: skipped"); return; };
+        let root=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut game=Racer::new(root,1,31,0,0,false).unwrap();
+        game.menu=None;game.race_started=true;game.race.over=true;
+        game.gpu=Some(gpu);
+        game.tick(&[Controls::default()]);
+        let start=std::time::Instant::now();
+        while game.next.as_ref().is_some_and(|n|!n.worker.is_finished()) || game.over_ticks<CONTINUE_AFTER_TICKS {
+            assert!(start.elapsed().as_secs()<300,"next race built");
+            game.tick(&[Controls::default()]);
+        }
+        game.tick(&[Controls{pressed:Buttons(Buttons::SOUTH),..Default::default()}]);
+        assert!(game.fatal.is_none(),"{:?}",game.fatal);
+        assert!(!game.race.over && game.loading.is_none(),"A starts the preloaded race at once");
+        assert!(game.renderer_ahead.is_some(),"its renderer was built on the worker");
     }
     #[test]
     fn the_pointer_hovers_and_clicks_menu_rows() {

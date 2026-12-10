@@ -20,7 +20,9 @@ if(Test-Path -LiteralPath $scripts){Remove-Item -LiteralPath $scripts -Recurse}
 # hash-checked here), so players never download them.
 $packaged=Join-Path $destination 'game'
 if(Test-Path -LiteralPath (Join-Path $packaged 'samples.lock')){
-  & (Join-Path $destination 'warp.exe') samples $packaged --bundle
-  if($LASTEXITCODE -ne 0){throw 'warp samples --bundle failed'}
+  # warp.exe is a GUI-subsystem program: PowerShell only waits for it (and
+  # sets $LASTEXITCODE) when its output is piped.
+  & (Join-Path $destination 'warp.exe') samples $packaged --bundle | Out-Host
+  if($LASTEXITCODE -ne 0){throw "warp samples --bundle failed (exit $LASTEXITCODE)"}
 }
 Write-Output $destination

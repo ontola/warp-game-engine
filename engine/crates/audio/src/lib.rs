@@ -22,6 +22,18 @@ pub mod stream;
 pub mod synth;
 pub mod tyres;
 
+/// This process's sound is off: a game the host paused for the lobby, or one
+/// loading out of sight. Every speaker plays silence and its sources wait,
+/// so music and loops go on where they were (Joep, 2026-12-05: Warp Theft
+/// Auto kept playing in the lobby).
+static MUTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Turn this process's sound off or back on ([`muted`]).
+pub fn set_muted(muted: bool) { MUTED.store(muted, std::sync::atomic::Ordering::Relaxed); }
+
+/// Whether this process's sound is off ([`set_muted`]).
+pub fn muted() -> bool { MUTED.load(std::sync::atomic::Ordering::Relaxed) }
+
 pub use engine::{Controls, EngineSound, EngineVoice, Model};
 pub use mix::{Mixer, Placement};
 pub use muffler::MufflerGeometry;

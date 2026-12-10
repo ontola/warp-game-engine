@@ -103,14 +103,22 @@ from `vehicles.grip_areas` (see the Warp CLI guide). Check the look with
 `cargo run --release -p render --example wheel_spray_probe -- --out DIR`.
 
 `CarSpec::abs` gives a car anti-lock brakes with EBD (the rear wheels never
-slip more than the fronts) and `CarSpec::traction_control` brakes a driven
-wheel that spins past the car's speed; the stock compact has both and is
+slip more than the fronts) and `CarSpec::traction_control` takes engine
+torque away, in proportion, while a driven axle spins, and brakes only a
+driven wheel that spins well past the other wheel on its axle (a lifted
+wheel behind an open differential). It never brakes the inner wheel that a
+locking differential drags ahead of its ground speed in a tight turn: that
+bogged a rear-drive car down at full lock. The stock compact has both and is
 front-wheel drive with open differentials, like nearly every road car of its
 class. Rally cars
 have no ABS. `CarSpec::esc` adds yaw control as in Bosch ESP (van Zanten,
 SAE 2000-01-1633): when the yaw rate leaves that of a linear car with the
-driver's steering, it brakes the outer front wheel (oversteer) or the inner
-rear (understeer) and cuts engine torque. The compact has it and passes the
+driver's steering, it brakes the outer front wheel (oversteer, cutting engine
+torque) or the inner rear (understeer, with at most 40% of that brake and a
+quarter of the matching torque cut, so a car floored at full lock keeps
+driving its circle). It fades in between 5 and 10 m/s. Floored from a
+standstill, the automatic clutch of a rear-driven car lets the engine climb
+toward its torque peak before it closes, rather than bogging at 2000 rpm. The compact has it and passes the
 FMVSS 126 sine with dwell. The steering assist lets the front wheels go no
 further than the tyre's peak slip angle past the direction the front axle
 moves.

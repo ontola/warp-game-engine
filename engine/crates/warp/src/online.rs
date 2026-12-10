@@ -15,9 +15,11 @@ use crate::world::{Entity, Look, Shape, Spawn, Wire};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-/// The network protocol name. Bump it when the wire format changes.
-pub const ALPN: &[u8] = b"warp-couch/1";
+/// Native ALPN and browser signaling protocol. Bump it when the wire format changes.
+pub const PROTOCOL: &str = "warp-couch/5";
+pub const ALPN: &[u8] = PROTOCOL.as_bytes();
 
 /// Frames a second the host sends; a follower ticks at this rate and
 /// interpolates between them.
@@ -97,7 +99,67 @@ pub struct Frame {
     pub sounds: Vec<SoundEvent>,
     /// The sky's name when it changed.
     pub sky: Option<String>,
+    /// Warp Humans that are new or changed, and those that went.
+    pub humans: Vec<(u32, WHuman)>,
+    pub humans_gone: Vec<u32>,
+    /// Changes to street walking paths or visibility, by pool.
+    pub crowds: Vec<(String, CrowdUpdate)>,
 }
+
+/// A Warp Human as a follower shows it: which pool slot (body) and look,
+/// where, and its pose. Millimetres and 1/10000 radian, like [`Pose`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WHuman {
+    pub pool: String, pub slot: u16, pub look: u16, pub size: [i32; 3], pub resident: Option<u32>,
+    pub pos: [i32; 3], pub yaw: i32, pub visible: bool, pub pose: String,
+    /// Progress through the pose (/65535), out of breath (/255), wound up (/10000).
+    pub t: u16, pub tired: u8, pub coil: i16,
+    /// A held prop's grip and support (mm) and pitch.
+    pub hold: [[i32; 3]; 2], pub pitch: i32,
+    /// Limp: the host's posed joints.
+    pub doll: Option<WDoll>,
+}
+
+/// A ragdoll as posed on the host: its centre under the hips (mm) and each
+/// joint's model-space transform (3x4, columns).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WDoll { pub centre: [i32; 3], pub joints: Vec<[f32; 12]> }
+
+/// Updates for the ordered couch connection. A visibility change keeps the
+/// receiver's current walking interval and animation phase.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum CrowdUpdate {
+    Paths { seconds: f32, elapsed: f32, residents: Arc<[WResident]> },
+    Visibility(Arc<[ResidentVisibility]>),
+    Clear,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ResidentVisibility(u8);
+
+impl ResidentVisibility {
+    pub(crate) fn new(active: bool, fitted: bool) -> Self {
+        Self(u8::from(active) | (u8::from(fitted) << 1))
+    }
+
+    pub(crate) fn active(self) -> bool { self.0 & 1 != 0 }
+    pub(crate) fn fitted(self) -> bool { self.0 & 2 != 0 }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WResident {
+    pub pos: [i32; 3],
+    pub next: [i32; 3],
+    pub yaw: i32,
+    pub next_yaw: i32,
+    pub look: u16,
+    pub visibility: ResidentVisibility,
+}
+
+pub fn mm(v: Vec3) -> [i32; 3] { q(v, MM) }
+pub fn unmm(v: [i32; 3]) -> Vec3 { dq(v, MM) }
+pub fn angle(a: f32) -> i32 { (a * ANGLE).round() as i32 }
+pub fn unangle(a: i32) -> f32 { a as f32 / ANGLE }
 
 /// Where an entity is (millimetres), how it is turned (1/10000 radian) and
 /// its size (millimetres): whole numbers, small on the wire (varints).
@@ -148,9 +210,10 @@ pub struct WCam { pub pos: [f32; 3], pub target: [f32; 3], pub fov: f32 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum WHud {
-    Text { text: String, pos: [f32; 2], size: f32, color: [f32; 4], align: u8, width: f32 },
-    Box { rect: [f32; 4], color: [f32; 4] },
+    Text { text: String, pos: [f32; 2], size: f32, color: [f32; 4], align: u8, width: f32, outline: f32, ink: [f32; 4] },
+    Box { rect: [f32; 4], color: [f32; 4], radius: f32 },
     Circle { center: [f32; 2], radius: f32, color: [f32; 4] },
+    Tilt { pivot: [f32; 2], angle: f32, scale: f32 },
 }
 
 /// The HUD as changes: its new length and the items that differ by position.
@@ -207,31 +270,71 @@ pub fn cam_in(c: &WCam) -> Cam { Cam { pos: Vec3::from_array(c.pos), target: Vec
 pub fn hud_out(h: &HudItem) -> WHud {
     use render::hud::TextAlign;
     match h {
-        HudItem::Text { text, pos, size, color, align, width } => WHud::Text { text: text.clone(), pos: *pos, size: *size, color: *color, align: match align { TextAlign::Left => 0, TextAlign::Center => 1, TextAlign::Right => 2 }, width: *width },
-        HudItem::Box { rect, color } => WHud::Box { rect: *rect, color: *color },
+        HudItem::Text { text, pos, size, color, align, width, outline, ink } => WHud::Text { outline: *outline, ink: *ink, text: text.clone(), pos: *pos, size: *size, color: *color, align: match align { TextAlign::Left => 0, TextAlign::Center => 1, TextAlign::Right => 2 }, width: *width },
+        HudItem::Box { rect, color, radius } => WHud::Box { rect: *rect, color: *color, radius: *radius },
         HudItem::Circle { center, radius, color } => WHud::Circle { center: *center, radius: *radius, color: *color },
+        HudItem::Tilt { pivot, angle, scale } => WHud::Tilt { pivot: *pivot, angle: *angle, scale: *scale },
     }
 }
 
 pub fn hud_in(h: &WHud) -> HudItem {
     use render::hud::TextAlign;
     match h {
-        WHud::Text { text, pos, size, color, align, width } => HudItem::Text { text: text.clone(), pos: *pos, size: *size, color: *color, align: match align { 1 => TextAlign::Center, 2 => TextAlign::Right, _ => TextAlign::Left }, width: *width },
-        WHud::Box { rect, color } => HudItem::Box { rect: *rect, color: *color },
+        WHud::Text { text, pos, size, color, align, width, outline, ink } => HudItem::Text { outline: *outline, ink: *ink, text: text.clone(), pos: *pos, size: *size, color: *color, align: match align { 1 => TextAlign::Center, 2 => TextAlign::Right, _ => TextAlign::Left }, width: *width },
+        WHud::Box { rect, color, radius } => HudItem::Box { rect: *rect, color: *color, radius: *radius },
         WHud::Circle { center, radius, color } => HudItem::Circle { center: *center, radius: *radius, color: *color },
+        WHud::Tilt { pivot, angle, scale } => HudItem::Tilt { pivot: *pivot, angle: *angle, scale: *scale },
     }
 }
 
-/// Whether a HUD item lies anywhere on a screen of this size (items drawn for
-/// people on another couch land far outside it and are dropped).
+/// The HUD items that lie anywhere on a screen of this size (items drawn for
+/// people on another couch land far outside it and are dropped). Turned
+/// items are kept where they land.
+pub fn on_screen_items(items: Vec<HudItem>, screen: [u32; 2]) -> Vec<HudItem> {
+    let mut turn: Option<render::hud::Turn> = None;
+    let mut out: Vec<HudItem> = Vec::with_capacity(items.len());
+    for h in items {
+        if let HudItem::Tilt { pivot, angle, scale } = h {
+            turn = (angle != 0.0 || scale != 1.0).then_some(render::hud::Turn { pivot, angle, scale });
+            // Two in a row: only the last one matters.
+            if matches!(out.last(), Some(HudItem::Tilt { .. })) { out.pop(); }
+            out.push(h);
+            continue;
+        }
+        let keep = match turn {
+            None => on_screen(&h, screen),
+            Some(t) => {
+                // The item's box, turned: its corners' bounds on the screen.
+                let [x, y, w, hh] = extent(&h);
+                let c = [[x, y], [x + w, y], [x + w, y + hh], [x, y + hh]].map(|p| t.apply(p));
+                let (x0, y0) = (c.iter().map(|p| p[0]).fold(f32::MAX, f32::min), c.iter().map(|p| p[1]).fold(f32::MAX, f32::min));
+                let (x1, y1) = (c.iter().map(|p| p[0]).fold(f32::MIN, f32::max), c.iter().map(|p| p[1]).fold(f32::MIN, f32::max));
+                x1 >= 0.0 && y1 >= 0.0 && x0 <= screen[0] as f32 && y0 <= screen[1] as f32
+            }
+        };
+        if keep { out.push(h); }
+    }
+    // A tilt nothing follows, and a "straight again" at the very start, say nothing.
+    if matches!(out.last(), Some(HudItem::Tilt { .. })) { out.pop(); }
+    out
+}
+
+/// The rectangle a HUD item may cover, before any turn.
+fn extent(h: &HudItem) -> [f32; 4] {
+    match h {
+        HudItem::Text { pos, size, width, .. } => [pos[0] - width.max(*size * 8.0), pos[1], width.max(*size * 8.0) * 2.0, *size * 2.0],
+        HudItem::Box { rect, .. } => *rect,
+        HudItem::Circle { center, radius, .. } => [center[0] - radius, center[1] - radius, radius * 2.0, radius * 2.0],
+        HudItem::Tilt { pivot, .. } => [pivot[0], pivot[1], 0.0, 0.0],
+    }
+}
+
+/// Whether a straight HUD item lies anywhere on a screen of this size.
 pub fn on_screen(h: &HudItem, screen: [u32; 2]) -> bool {
     let (w, hgt) = (screen[0] as f32, screen[1] as f32);
     let inside = |x: f32, y: f32, ww: f32, hh: f32| x + ww >= 0.0 && y + hh >= 0.0 && x <= w && y <= hgt;
-    match h {
-        HudItem::Text { pos, size, width, .. } => inside(pos[0] - width.max(*size * 8.0), pos[1], width.max(*size * 8.0) * 2.0, *size * 2.0),
-        HudItem::Box { rect, .. } => inside(rect[0], rect[1], rect[2], rect[3]),
-        HudItem::Circle { center, radius, .. } => inside(center[0] - radius, center[1] - radius, radius * 2.0, radius * 2.0),
-    }
+    let [x, y, ww, hh] = extent(h);
+    inside(x, y, ww, hh)
 }
 
 /// A view rectangle far off any screen: the HUD a game draws for a person on
@@ -240,7 +343,7 @@ pub const OFFSCREEN: [f32; 4] = [-1.0e6, -1.0e6, 1280.0, 720.0];
 
 /// What one follower already has: the entities it was sent and the sky.
 #[derive(Default)]
-pub struct Baseline { ents: BTreeMap<u32, (Head, Pose)>, sky: Option<String>, hud: Option<Vec<WHud>> }
+pub struct Baseline { ents: BTreeMap<u32, (Head, Pose)>, sky: Option<String>, hud: Option<Vec<WHud>>, humans: BTreeMap<u32, WHuman>, crowds: BTreeMap<String, crate::distant_humans::CrowdRevision> }
 
 impl Baseline {
     /// The changes from what this follower has to the host's world now. A new
@@ -282,6 +385,18 @@ impl Baseline {
     }
 
     fn finish(&mut self, mut f: Frame, c: &Core) -> Frame {
+        let people = c.humans.mirror_people();
+        for (id, h) in &people {
+            if self.humans.get(id) != Some(h) { f.humans.push((*id, h.clone())); }
+        }
+        f.humans_gone = self.humans.keys().copied().filter(|id| !people.contains_key(id)).collect();
+        self.humans = people;
+        for (name, crowd) in c.humans.distant_crowds() {
+            if let Some(update) = crowd.update_since(self.crowds.get(name).copied()) {
+                f.crowds.push((name.to_owned(), update));
+                self.crowds.insert(name.to_owned(), crowd.revision());
+            }
+        }
         let sky = c.sky.name();
         if self.sky.as_deref() != Some(sky.as_str()) { f.sky = Some(sky.clone()); self.sky = Some(sky); }
         f
@@ -324,6 +439,7 @@ pub fn apply(c: &mut Core, f: &Frame) -> Vec<String> {
         if let Err(e) = c.world.set_pose(*id, p.pos(), p.rot(), p.size()) { errors.push(e); }
     }
     if let Some(s) = &f.sky && let Ok(choice) = crate::sky::SkyChoice::parse(s) { c.sky = choice; }
+    c.humans.mirror_in(&f.humans, &f.humans_gone, &f.crowds);
     errors
 }
 

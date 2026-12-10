@@ -1,4 +1,4 @@
-Open Sans SemiBold: Godot 4.5-stable thirdparty/fonts/OpenSans_SemiBold.woff2
-https://github.com/godotengine/godot/tree/4.5-stable/thirdparty/fonts
-scene/theme/SCsub uses this face for ThemeDB fallback, which SpaceRacer HUD uses.
-Losslessly decompressed to OpenType with fontTools. Apache 2.0: LICENSE-OpenSans.txt.
+Titillium Web SemiBold (UI font, Joep's pick 2026-12-09 from the candidates page).
+https://github.com/google/fonts/tree/main/ofl/titilliumweb
+SIL Open Font License 1.1: LICENSE-TitilliumWeb.txt.
+Before that the HUD used Open Sans SemiBold from Godot's fallback theme.

@@ -2,6 +2,7 @@
 // Each level is a separate Y slab; shading must clamp filtering inside it.
 struct Parameters {
     origins:array<vec4<f32>,3>, dims:vec4<u32>, mass:vec4<f32>, state:vec4<u32>,
+    scales:vec4<f32>,
 };
 @group(1) @binding(0) var<uniform> params:Parameters;
 @group(1) @binding(1) var<storage,read_write> density:array<atomic<u32>>;
@@ -45,7 +46,7 @@ fn main(@builtin(global_invocation_id) gid:vec3<u32>) {
     let compact=(params.state.w&2u)!=0u;
     let index=level*count*select(1u,3u,compact)+(q.z*params.dims.y+q.y)*params.dims.x+q.x;
     let pitch=params.origins[level].w;
-    let value=f32(atomicLoad(&density[index]))*params.mass.y/(pitch*pitch*pitch);
+    let value=f32(atomicLoad(&density[index]))/(params.scales[level]*pitch*pitch*pitch);
     // A pathological number of overlapping crowns can exceed half float;
     // saturation here is already optically opaque, never integer wrapping.
     if !compact {

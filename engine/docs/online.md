@@ -41,7 +41,7 @@ too; a phone joins as a controller as before, and a follow page whose room
 plays nothing online goes on to `/app/?room=CODE`. One WebRTC link lasts
 the page (`online::Shared`, `Up::Lobby`/`Down::Lobby` for the page's own
 messages); `?online=off` keeps a page local. Code:
-`lobbies/game-room/examples/browser/online.rs`.
+`lobbies/game-room/host/src/online.rs`.
 
 `?signal=wss://HOST` points at another signaling server (default: the
 page's origin) and `?ice=stun:...,turn:...` sets the ICE servers (default
@@ -76,6 +76,17 @@ QUIC) on native builds; the format does not depend on it.
   - the sounds played that tick (`sound.play`), played again on the
     follower at the same positions;
   - the sky's name when it changes.
+  - Warp Humans (couch protocol `warp-couch/5`): every person who
+    changed (pool slot, look, size, resident, pose name and time, gait,
+    held hands, aim pitch, position in millimetres) and removed ids. A
+    limp person carries its ragdoll's joints, so a body knocked down on
+    the host falls the same way on the follower. Street crowd pools send a shared snapshot of their
+    walking paths when replaced (every 0.4 s in Warp Theft Auto). A couch
+    joining mid-walk starts at the elapsed time in that snapshot. Hiding or
+    fitting residents sends their visibility flags and keeps the current
+    walking interval. Emptying a pool clears it on every couch.
+    Native hosts negotiate the protocol through ALPN. Browser offers and
+    answers carry the same version. Both couches need matching versions.
 - The follower ticks at the frame rate and shows one frame per tick, so the
   engine's usual between-tick interpolation smooths the motion and a late
   packet does not stall the picture (more than three waiting: it catches up).
@@ -91,7 +102,7 @@ leaves frees its seats (`player_left`, `players_changed`).
 | Game | Entities | kbit/s to one follower | Notes |
 | --- | --- | --- | --- |
 | Neon Siege | 50 to 130 | 350 to 600 | Wires and glow change every tick; HUD small |
-| Dead Miles | 1600 | 140 | Mostly still scenery; humans not replicated yet |
+| Dead Miles | 1600 | 140 | Mostly still scenery; measured before humans were replicated |
 | Stack Together | 520 | 165 | Poses only |
 | Neon Trails | 330 | 90 | |
 | Relay Keepers | 0 | 420 | Drawn in the HUD |
@@ -102,7 +113,7 @@ about 5 ms. Not yet measured between two machines.
 
 ## Voice between couches
 
-The browser host talks too (`lobbies/game-room/examples/browser/voice.js`,
+The browser host talks too (`lobbies/game-room/host/web/voice.js`,
 2026-11-29). One microphone per couch: the page's. The host page relays:
 each following page (`?follow=CODE`) keeps one WebRTC connection with the
 host, signalled in the cloud room `voice-CODE` (the same `/v1/signal`
@@ -141,7 +152,7 @@ TURN comes from `/v1/ice`, as for the games. Nothing is recorded.
 
 ## Not yet
 
-- **Warp Humans, vehicles, explosions (`fx.explosion`), plants, rooms,
+- **Vehicles, explosions (`fx.explosion`), plants, rooms,
   generated meshes** are not replicated: a game using them shows them on
   the host only. Generated meshes arrive as hidden entities.
 - `light.set`, `post.set`, `lamps` and `sky.set_time` changes after

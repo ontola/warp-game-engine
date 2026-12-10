@@ -142,11 +142,26 @@ fn track_lights(scene: &mut Scene, race: &Race) -> Vec<render::headlights::Local
 // Two continuous ribbons, not cells discarded by their midpoint. This preserves
 // the exact collision boundary even when the split expands between samples.
 use spaceracer::track_collision::road_span;
+/// The road deck's thickness at its edges, and how much deeper its keel
+/// runs under the centreline: the track reads as a solid slab with a hull
+/// below, not paper (Joep, 5 December 2026).
+const DECK: f64 = 4.5;
+const KEEL: f64 = 3.5;
+/// Depth of the deck's underside at lateral offset `x` on node `n`.
+fn underside(n: &spaceracer::track::Node, x: f64) -> f64 {
+    // A forked road keeps a flat underside: both halves end in an edge wall.
+    if n.split_gap > 0.0001 || n.dead_gap { return -DECK; }
+    -(DECK + KEEL * (1. - (x.abs() / n.geometry.width.max(1.)).min(1.)).powf(0.7))
+}
 fn road_edge(parts:&mut [Primitive],a:&spaceracer::track::Node,b:&spaceracer::track::Node,x:f64,y:f64,inward:f64,ha:f64,hb:f64) {
     let na=a.frame(x);let nb=b.frame(y);
     let top=[na.y_axis,na.y_axis,nb.y_axis,nb.y_axis];
     let normal=[-na.x_axis*inward as f32,-na.x_axis*inward as f32,-nb.x_axis*inward as f32,-nb.x_axis*inward as f32];
-    quad(&mut parts[2],[a.point(x,-2.5),a.point(x,ha),b.point(y,hb),b.point(y,-2.5)],normal,[[0.;2];4]);
+    quad(&mut parts[2],[a.point(x,-DECK),a.point(x,ha),b.point(y,hb),b.point(y,-DECK)],normal,[[0.;2];4]);
+    // A thin light line along the slab's lower edge, just outside the face,
+    // so its depth reads from far away and at night.
+    let out=|n:&spaceracer::track::Node,x:f64,h:f64| n.point(x,h)+n.frame(x).x_axis*(-inward as f32*0.06);
+    quad(&mut parts[1],[out(a,x,-DECK+0.35),out(a,x,-DECK+0.6),out(b,y,-DECK+0.6),out(b,y,-DECK+0.35)],normal,[[0.;2];4]);
     // One continuous neon strip along each actual edge, including unguarded edges.
     quad(&mut parts[1],[a.point(x,ha+0.05),a.point(x+inward*0.3,ha+0.05),b.point(y+inward*0.3,hb+0.05),b.point(y,hb+0.05)],top,[[0.;2];4]);
 }
@@ -188,6 +203,16 @@ fn road(scene: &mut Scene, race: &Race) {
                     b.frame(cx).y_axis,
                     b.frame(dx).y_axis,
                 ];
+                // The deck's underside, a shallow keel under the same lane.
+                if !a.tunnel {
+                    let below = [
+                        a.point(ax, underside(a, ax)),
+                        a.point(bx, underside(a, bx)),
+                        b.point(cx, underside(b, cx)),
+                        b.point(dx, underside(b, dx)),
+                    ];
+                    quad(&mut parts[2], below, norms.map(|n| -n), [[0.; 2]; 4]);
+                }
                 quad(
                     &mut parts[0],
                     top,
@@ -452,6 +477,22 @@ impl Visuals {
                 Default::default(),
             )?;
             sky.apply_scene(&mut scene, &mut lighting);
+            // Warp's volumetric clouds and aerial perspective, as in the
+            // engine's outdoor games (terrain_fly, Luau games). The deck sits
+            // well above the forest's 650 m crowns; the desert keeps a
+            // thinner, higher fair-weather layer. Not on the minimum renderer.
+            if !minimum() {
+                let forest = race.biome == "forest";
+                lighting.sky_volume = Some(render::sky_volume::SkyVolume {
+                    clouds: Some(render::sky_volume::Clouds {
+                        coverage: if forest { 0.5 } else { 0.3 },
+                        base_m: if forest { 1400. } else { 2200. },
+                        thickness_m: if forest { 1400. } else { 1000. },
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                });
+            }
         }
         if race.biome == "cell" {
             scene.sky = Some(primitives::gradient_sky(
@@ -575,7 +616,7 @@ impl Visuals {
         }
         let pickup_mat = material(&mut scene, [0.8, 0.4, 1.], 0.3, 320.);
         let pickup_mesh = pickup_mesh(&mut scene, pickup_mat);
-        let missile_mat = material(&mut scene, [0.32, 0.36, 0.4], 0.25, 0.);
+        let missile_mat = scene.add_material(Material { tint: [0.55, 0.58, 0.62], layer: -1, roughness: 0.26, metal: 1., flags: 0, scale: 1. });
         progress(850);
         let mut weapon_art=super::weapon_art::Art::new(&mut scene,race.environment.exposure);
         let mount_meshes: Vec<_> = (0..6)
@@ -709,6 +750,8 @@ impl Visuals {
         let time = (race.tick.saturating_sub(1) as f32 + alpha) / 120.;
         self.presentation_dt = self.last_presentation.map_or(0., |t| (time - t).max(0.));
         self.last_presentation = Some(time);
+        // The grandstands roar once someone has crossed the line.
+        self.stage.excitement = if race.pilots.iter().any(|p| p.finished) { 1. } else { 0.55 };
         self.stage.update(
             &mut self.scene,
             &mut self.slots,
@@ -1058,6 +1101,6 @@ mod road_tests {
             let p=Vec3::from(parts[2].vertices[j].pos);
             assert!((node.lateral(p)-node.split_gap).abs()<0.001);
         }
-        assert_eq!(parts[1].indices.len(),6,"one unbroken neon strip per edge");
+        assert_eq!(parts[1].indices.len(),12,"one unbroken neon strip along the top and one along the deck's lower edge");
     }
 }

@@ -2,11 +2,13 @@
 // Browser smoke test of a /play/ bundle (build/web): Chromium with WebGPU
 // (SwiftShader, no GPU needed) opens the Game Room, then plays every game on
 // its shelf in turn (switch_game, as Play at the TV does) and goes back to
-// the room after each. It fails on an engine panic, a GPU error, a page or
+// the room after each, resumes it from the room (Y at the TV) and goes back
+// again. It fails on an engine panic, a GPU error, a page or
 // console error, the crash or GPU-problem notice, a game whose first frame
 // never comes, or a picture that is all one colour.
 //
 //   node engine/tools/play-smoke.cjs build/web [--browser chromium|firefox|webkit] [--games a,b] [--report out.json] [--shots DIR] [--shaders DIR] [--query a=b&c=d]
+//       [--pipelines FILE] [--pipeline-log FILE] [--offline]
 //
 // --browser firefox runs Playwright's Firefox with WebGPU switched on
 // (dom.webgpu.enabled): the wgpu and naga that Firefox and Zen use, here on
@@ -22,6 +24,17 @@
 // does. The 3D view renders 180 lines high (?render=180) on a 640x360 page:
 // SwiftShader draws on the CPU.
 //
+// --pipelines FILE writes every pipeline the page and its workers asked the
+// browser for (one JSON line each: the phase of the run, the create call,
+// label, and per stage the module, entry point and override constants),
+// with, for createXPipelineAsync, the ms until the browser had compiled it
+// ("ms"; stand-ins of the prewarm are left out). --pipeline-log FILE turns
+// on the engine's own pipeline log on the page (window.warp.pipeline_log,
+// render/src/pipeline_log.rs; not in game workers) and writes its lines,
+// each with the phase it was taken in. engine/tools/shader-share-report.py
+// --browser runs this and reports which pipelines each game shares with the
+// room and the games before it.
+//
 // Needs Playwright (npm i playwright, its Chromium) and a display: run it
 // under `xvfb-run -a` on a server. Headless Chromium loses the SwiftShader
 // device after a few frames ("Device was destroyed"); a real (virtual)
@@ -36,6 +49,11 @@ const args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : dflt; };
 const browserName = opt('--browser', 'chromium');
 const report = opt('--report'), shots = opt('--shots'), only = opt('--games'), shaderDir = opt('--shaders'), pipeFile = opt('--pipelines'), query = opt('--query');
+const engineLog = opt('--pipeline-log');
+// --offline: requests to other hosts (the error reports to Sentry, fonts)
+// get an empty answer from here instead of going out: for a machine whose
+// network refuses them, where each refusal would count as a failure.
+const offline = args.includes('--offline') && !!args.splice(args.indexOf('--offline'), 1);
 const roomTimeout = +opt('--room-timeout', 240) * 1000, gameTimeout = +opt('--game-timeout', 300) * 1000;
 // --gpu hardware: Chromium on the machine's own GPU (the Mancave's GPU checks,
 // gpu-checks.yml) instead of SwiftShader.
@@ -54,11 +72,25 @@ const games = only ? only.split(',').map(f => library.find(g => g.folder === f) 
 const CAPTURE = `(() => { const D = self.GPUDevice && GPUDevice.prototype; if (!D || D.__warpWgsl) return; D.__warpWgsl = true;
   const seen = new Set(), real = D.createShaderModule;
   D.createShaderModule = function (desc) { const m = real.apply(this, arguments); try { const c = desc && desc.code; if (c) { let h = 0; for (let i = 0; i < c.length; i++) h = (h * 31 + c.charCodeAt(i)) | 0; m.__warpId = (desc.label || '') + '#' + (h >>> 0).toString(16); if (!seen.has(c)) { seen.add(c); console.debug('WARP_WGSL ' + JSON.stringify({ label: desc.label || '', code: c })); } } } catch (e) {} return m; };
-  // Every pipeline asked for (--pipelines): what the browser compiles.
+  // Every pipeline asked for (--pipelines): what the browser compiles. An
+  // async one is logged once the browser has it, with the ms it took
+  // (from the ask); the prewarm's stand-ins (no compile) are left out.
   const stage = s => s && { m: s.module && s.module.__warpId, e: s.entryPoint || '', c: s.constants || {} };
   for (const name of ['createRenderPipeline', 'createRenderPipelineAsync', 'createComputePipeline', 'createComputePipelineAsync']) {
     const f = D[name];
-    D[name] = function (desc) { try { console.debug('WARP_PIPE ' + JSON.stringify({ k: name, l: desc.label || '', v: stage(desc.vertex), f: stage(desc.fragment), c: stage(desc.compute) })); } catch (e) {} return f.apply(this, arguments); };
+    D[name] = function (desc) {
+      let line = null;
+      try {
+        const st = desc.compute || desc.vertex;
+        if (!(st && st.entryPoint === 'warp_prewarm_stand_in')) line = { k: name, l: desc.label || '', v: stage(desc.vertex), f: stage(desc.fragment), c: stage(desc.compute) };
+      } catch (e) {}
+      const t = performance.now(), made = f.apply(this, arguments);
+      if (line && name.endsWith('Async') && made && made.then) {
+        made.then(() => { line.ms = Math.round(performance.now() - t); console.debug('WARP_PIPE ' + JSON.stringify(line)); },
+          e => { line.ms = Math.round(performance.now() - t); line.error = String(e && e.message || e).slice(0, 300); console.debug('WARP_PIPE ' + JSON.stringify(line)); });
+      } else if (line) console.debug('WARP_PIPE ' + JSON.stringify(line));
+      return made;
+    };
   }
 })();\n`;
 const types = { '.html': 'text/html', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg', '.woff2': 'font/woff2', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.ttf': 'font/ttf', '.wgsl': 'text/plain' };
@@ -130,7 +162,20 @@ function colours(png) {
     });
   console.log(`${browserName} ${browser.version()}`);
   const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
+  if (offline) await page.context().route(r => !/^https?:\/\/127\.0\.0\.1[:/]/.test(r.href) && /^https?:/.test(r.href), r => r.fulfill({ status: 204, body: '' }));
   await page.addInitScript(CAPTURE);
+  // --pipeline-log: the engine's pipeline log on as soon as the page's
+  // engine asks for its GPU device (before its first shader module).
+  if (engineLog) await page.addInitScript(() => {
+    const A = self.GPUAdapter && GPUAdapter.prototype;
+    if (!A || A.__warpLog) return; A.__warpLog = true;
+    const real = A.requestDevice;
+    A.requestDevice = function () {
+      const p = real.apply(this, arguments);
+      p.then(() => { try { if (window.warp && window.warp.pipeline_log) window.warp.pipeline_log(true); } catch (e) {} }, () => {});
+      return p;
+    };
+  });
   // The page's longest pause between animation frames since the last reset:
   // the room must keep moving while a game loads (Joep, 27 November 2026).
   await page.addInitScript(() => {
@@ -157,8 +202,15 @@ function colours(png) {
     };
     requestAnimationFrame(tick);
   });
-  const shaders = new Map(), pipes = [];
+  const shaders = new Map(), pipes = [], engineLines = [];
   let phase = 'room';
+  // A new phase: the engine's pipeline log so far belongs to the one before.
+  const takeLog = async () => {
+    if (!engineLog) return;
+    const text = await within(page.evaluate(() => window.warp && window.warp.pipeline_log_take ? window.warp.pipeline_log_take() : ''), 30000).catch(() => '');
+    for (const line of String(text || '').split('\n')) if (line.trim()) engineLines.push(JSON.stringify({ phase, ...JSON.parse(line) }));
+  };
+  const setPhase = async name => { await takeLog(); phase = name; };
   const t0 = Date.now(), log = [], problems = [];
   const stamp = () => ((Date.now() - t0) / 1000).toFixed(1);
   // Games warmed in a Web Worker (game-worker.js) draw and log there.
@@ -231,6 +283,22 @@ function colours(png) {
     else if (n < 8) room = { error: `the room's picture is nearly one colour (${n} colours)` };
     else room.detail = `first frame after ${room.ms} ms, ${n} colours`;
   }
+  // A broken game can leave the engine unusable for the next, so after a
+  // failure the page loads again and the room comes back before the next
+  // game: one failing game no longer hides the ones after it (December
+  // 2026: resume-sideways failing left Spellstorm, Space Racer and Growing
+  // Guns "not reached" for days).
+  const fresh = async () => {
+    console.log(`${stamp()} loading the page again so the next games are still checked`);
+    problems.length = 0; await takeLog(); phase = 'room-again';
+    const from = log.length;
+    await within(page.goto(url), 120000).catch(e => problems.push('reload: ' + e.message));
+    const again = await ready(from, roomTimeout, () => true);
+    if (again.error) { record('room-again', again, Date.now()); return false; }
+    await settle(3000);
+    problems.length = 0;
+    return true;
+  };
   if (record('room', room, started)) {
     for (let g of games) {
       started = Date.now();
@@ -252,7 +320,7 @@ function colours(png) {
       if (g.folder === 'next') { record('next', { error: `no game prepared within ${waitPrepared / 1000} s` }, started); break; }
       const from = log.length;
       await page.evaluate(() => { window.__warpGap = 0; window.__warpReady = 0; window.__warpCovered = 0; window.__warpGaps = []; window.__warpT0 = performance.now(); }).catch(() => {});
-      phase = g.folder;
+      await setPhase(g.folder);
       await within(page.evaluate(name => window.warp.switch_game(name), g.folder), 120000).catch(e => problems.push('switch_game: ' + e.message));
       // The curtain's dots keep moving while the game compiles (the
       // compositor animates them): pictures of them a quarter second apart.
@@ -284,17 +352,50 @@ function colours(png) {
         else r.detail = `${r.title}: first frame after ${r.ms} ms, ` + (n < 0 ? 'picture not checked (software GPU too slow)' : `${n} colours`);
       }
       const ok = record(g.folder, r, started);
-      if (!ok) break;  // A broken game can leave the engine unusable for the next.
-      phase = 'back-from-' + g.folder;
+      if (!ok) { if (await fresh()) continue; break; }
+      await setPhase('back-from-' + g.folder);
       await within(page.evaluate(() => window.warp.back_to_room()), 120000).catch(e => problems.push('back_to_room: ' + e.message));
       await settle(3000);
-      if (problems.length) { record(`back-from-${g.folder}`, { error: problems.join('\n') }, Date.now()); break; }
+      if (problems.length) { record(`back-from-${g.folder}`, { error: problems.join('\n') }, Date.now()); if (await fresh()) continue; break; }
       if (shots) await look(`back-from-${g.folder}`).catch(() => {});
+      // Resume from the room (Y at the TV, its card on the shelf): the paused
+      // game comes back where it was, at once, without loading again. Joep,
+      // 4 December 2026: resume left the Mancave in the room and no test
+      // went game -> room -> resume.
+      started = Date.now();
+      await setPhase('resume-' + g.folder);
+      const resumeFrom = log.length;
+      await within(page.evaluate(name => window.warp.switch_game(name), g.folder), 30000).catch(e => problems.push('resume: ' + e.message));
+      // 20 s, but on the software GPU no shorter than the game's own first
+      // frame took (at most 4 minutes): SwiftShader is still drawing
+      // Sideways' last frames, a minute each, when the room asks it back
+      // (resumed after 44 s here, December 2026). A real GPU (gpu-checks.yml) keeps 20 s.
+      const resumeMs = hardware ? 20000 : Math.max(20000, Math.min(240000, r.ms || 0));
+      let back = { error: `${r.title} did not come back within ${Math.round(resumeMs / 1000)} s (title "${roomTitle}" stayed)` };
+      for (const end = Date.now() + resumeMs; Date.now() < end && !problems.length;) {
+        const [title, playing] = await page.evaluate(() => [[...document.querySelectorAll("canvas[alt]")].map(c => c.getAttribute("alt")).join("|"), document.documentElement.getAttribute("data-playing")]).catch(() => ['', null]);
+        if (title.split("|").includes(r.title) && playing) { back = { detail: `${r.title} back after ${Date.now() - started} ms (${playing})` }; break; }
+        await page.waitForTimeout(100);
+      }
+      // A resumed game is the one paused, not a new load. Not the "first
+      // frame completed" line: the page logs that after every switch, a
+      // resume too (Firefox's run caught it in time and failed Stack
+      // Together, 6 December 2026). A load logs "ready N ms after Play".
+      if (!back.error && log.slice(resumeFrom).some(l => /ms after Play|scripts loaded and init ran/.test(l))) back = { error: `${r.title} loaded again instead of resuming` };
+      if (problems.length) back = { error: problems.join('\n') };
+      if (!record(`resume-${g.folder}`, back, started)) { if (await fresh()) continue; break; }
+      if (shots) await look(`resume-${g.folder}`).catch(() => {});
+      await setPhase('back-again-from-' + g.folder);
+      await within(page.evaluate(() => window.warp.back_to_room()), 120000).catch(e => problems.push('back_to_room: ' + e.message));
+      await settle(2000);
+      if (problems.length) { record(`back-again-from-${g.folder}`, { error: problems.join('\n') }, Date.now()); if (await fresh()) continue; break; }
     }
   }
   const all = await page.evaluate(() => window.__warpAllGaps || []).catch(() => []);
   if (all.length) console.log('pauses over 250 ms (s since start, ending): ' + all.map(([end, ms, c]) => `${((end - t0) / 1000).toFixed(1)}:${ms}${c ? 'c' : ''}`).join(' '));
   for (const g of games) if (g.folder !== 'next' && !results.some(r => r.name === g.folder)) results.push({ name: g.folder, ok: false, detail: 'not reached' });
+  await takeLog();
+  if (engineLog) { fs.writeFileSync(engineLog, engineLines.join('\n') + '\n'); console.log(`${engineLines.length} engine pipeline log lines, in ${engineLog}`); }
   if (pipeFile) { fs.writeFileSync(pipeFile, pipes.map(p => JSON.stringify(p)).join('\n') + '\n'); console.log(`${pipes.length} pipelines asked for, in ${pipeFile}`); }
   if (shaderDir) {
     fs.mkdirSync(shaderDir, { recursive: true });
