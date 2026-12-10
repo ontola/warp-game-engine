@@ -35,10 +35,17 @@ const RIG_ANIM: &[u8] = include_bytes!("../../../assets/humans/rig/player.anim.b
 
 /// Where unused actors wait.
 const HIDDEN: Vec3 = Vec3::new(0.0, -500.0, 0.0);
-/// Walking frames of the street silhouette per cycle (a standing frame follows).
+/// Walking frames of the distant residents per cycle (a standing frame follows).
 pub(crate) const STREET_FRAMES: usize = 12;
+/// Triangles of a distant resident: its own fitted body, simplified.
+pub(crate) const STREET_TRIANGLES: usize = 900;
 
-fn body_bone(b: usize) -> Bone { body::ALL_BONES[b] }
+/// The distant residents' colour channels (shirt, trousers, shoes, skin,
+/// hair) of each fitted surface tag (`StreetMaterials::dress`).
+fn street_channel(tag: u32) -> Option<u8> {
+    Some(match tag { 12 | 15 | 16 => 0, 14 => 1, 3 | 17 => 2, 20..=22 => 4, _ => 3 })
+}
+
 
 /// The capture skeleton's bones and the rig's joint names.
 const JOINTS: [(Bone, &str); BONES] = [
@@ -193,62 +200,6 @@ impl Rig {
             clips.insert(pose, find(clip)?);
         }
         Ok(Rig { character, lib, joint, skeleton, palms, capture, walk, jog, sprint, idle, crouch, crouch_idle, clips })
-    }
-
-    /// The street silhouette's poses: `STREET_FRAMES` frames of the same
-    /// walking capture the fitted people walk with, at the same phases
-    /// (frame k is phase k / STREET_FRAMES), then one standing frame from
-    /// the idle capture. Limbs take the capture's directions at the
-    /// silhouette's own lengths; hips and shoulders turn with the trunk.
-    pub(crate) fn street_poses(&self) -> Vec<render::humans::StreetPose> {
-        use render::humans::StreetPose;
-        let bound = &self.skeleton.bound;
-        let rest_of = |b: Bone| bound.rest[b as usize].unwrap_or(self.capture[b as usize]);
-        // The person's left is +X in the silhouette; mirror a capture that differs.
-        let flip = if rest_of(Bone::ThighL).x < rest_of(Bone::ThighR).x { Vec3::new(-1., 1., 1.) } else { Vec3::ONE };
-        let rest: [Vec3; BONES] = std::array::from_fn(|b| bound.rest[b].unwrap_or(self.capture[b]) * flip);
-        let at = |pose: &[Mat4; BONES], b: Bone| pose[b as usize].transform_point3(rest_of(b)) * flip;
-        let r = StreetPose::REST;
-        let scale = (r.hip[0].y - r.ankle[0].y) / (rest[Bone::ThighL as usize].y - rest[Bone::FootL as usize].y).max(1e-3);
-        let frame = |layers: &[Layer]| {
-            let pose = bound.pose(&self.lib, layers);
-            let j: [Vec3; BONES] = std::array::from_fn(|b| at(&pose, body_bone(b)));
-            let dir = |a: Bone, b: Bone| (j[b as usize] - j[a as usize]).normalize_or(Vec3::NEG_Y);
-            // A rest offset turned by how far the capture's segment turned.
-            let turned = |a: Bone, b: Bone, offset: Vec3| {
-                let from = (rest[b as usize] - rest[a as usize]).normalize_or(Vec3::Y);
-                Quat::from_rotation_arc(from, dir(a, b)) * offset
-            };
-            let bob = (j[Bone::Pelvis as usize].y - rest[Bone::Pelvis as usize].y) * scale;
-            let pelvis = r.pelvis + Vec3::Y * bob;
-            let chest = pelvis + turned(Bone::Pelvis, Bone::Spine3, r.chest - r.pelvis);
-            let neck = chest + turned(Bone::Spine3, Bone::Neck, r.neck - r.chest);
-            let head = neck + turned(Bone::Neck, Bone::Head, r.head - r.neck);
-            let mut out = StreetPose { pelvis, chest, neck, head, ..r };
-            for (i, [thigh, calf, foot, ball, upper, lower, hand]) in [
-                [Bone::ThighL, Bone::CalfL, Bone::FootL, Bone::BallL, Bone::UpperArmL, Bone::LowerArmL, Bone::HandL],
-                [Bone::ThighR, Bone::CalfR, Bone::FootR, Bone::BallR, Bone::UpperArmR, Bone::LowerArmR, Bone::HandR],
-            ].into_iter().enumerate() {
-                out.hip[i] = pelvis + turned(Bone::Pelvis, thigh, r.hip[i] - r.pelvis);
-                out.knee[i] = out.hip[i] + dir(thigh, calf) * (r.knee[i] - r.hip[i]).length();
-                out.ankle[i] = out.knee[i] + dir(calf, foot) * (r.ankle[i] - r.knee[i]).length();
-                out.toe[i] = out.ankle[i] + dir(foot, ball) * (r.toe[i] - r.ankle[i]).length();
-                out.shoulder[i] = chest + turned(Bone::Spine3, upper, r.shoulder[i] - r.chest);
-                out.elbow[i] = out.shoulder[i] + dir(upper, lower) * (r.elbow[i] - r.shoulder[i]).length();
-                out.wrist[i] = out.elbow[i] + dir(lower, hand) * (r.wrist[i] - r.elbow[i]).length();
-            }
-            // Keep the lower sole on the ground: a walk never floats or sinks.
-            let ground = out.toe.iter().chain(&out.ankle).map(|p| p.y).fold(f32::MAX, f32::min);
-            let lift = Vec3::Y * (r.toe[0].y.min(r.ankle[0].y) - ground);
-            for p in [&mut out.pelvis, &mut out.chest, &mut out.neck, &mut out.head] { *p += lift; }
-            for side in [&mut out.hip, &mut out.knee, &mut out.ankle, &mut out.toe, &mut out.shoulder, &mut out.elbow, &mut out.wrist] {
-                for p in side.iter_mut() { *p += lift; }
-            }
-            out
-        };
-        let mut poses: Vec<_> = (0..STREET_FRAMES).map(|k| frame(&[self.walk.layer(k as f32 / STREET_FRAMES as f32, 1.0)])).collect();
-        poses.push(frame(&[Layer { clip: self.idle, t: 0.0, looped: true, w: 1.0 }]));
-        poses
     }
 
     /// Metres one walking cycle covers at the rig's size.
@@ -460,10 +411,36 @@ impl Pool {
         self.person(name, k + 733).body_scale() / source
     }
 
+    /// The distant resident of `body`: that body's own fitted model cut to
+    /// about `STREET_TRIANGLES`, posed on its own skeleton by the same walk
+    /// the fitted people use, `STREET_FRAMES` phases of one cycle and then
+    /// standing. Each frame is (positions, normals, triangles, channel per triangle).
+    fn street_frames(&self, rig: &Rig, name: &str, body: usize) -> (assets::skinned::FarMesh, Vec<(Vec<Vec3>, Vec<Vec3>)>) {
+        let model = &self.models[body % self.models.len()];
+        let far = model.far_mesh(STREET_TRIANGLES, street_channel, Some((3, &[0, 1, 2])));
+        let skeleton = self.skeleton(rig, name, body);
+        let mut palette = vec![Mat4::IDENTITY; model.joint_count];
+        let frames = (0..=STREET_FRAMES).map(|k| {
+            let standing = k == STREET_FRAMES;
+            let gait = Gait { phase: k as f32 / STREET_FRAMES as f32, speed: if standing { 0.0 } else { 1.3 } };
+            let p = Person::posed(name, body, gait);
+            pose(rig, skeleton, &p, self.zombie, 1.0, &mut palette);
+            far.pose(&palette)
+        }).collect();
+        (far, frames)
+    }
+
     /// The skeleton of the person in `slot`.
     fn skeleton<'a>(&'a self, rig: &'a Rig, name: &str, slot: usize) -> &'a Skeleton {
         let all = self.skeletons.get_or_init(|| (0..self.cfg.variety.max(1)).filter_map(|k| rig.skeleton_of(&self.person(name, k)).ok()).collect());
         all.get(slot % self.cfg.variety.max(1)).unwrap_or(&rig.skeleton)
+    }
+}
+
+impl Person {
+    /// A person standing at the origin in `gait`, for baking poses.
+    fn posed(pool: &str, slot: usize, gait: Gait) -> Self {
+        Person { pool: pool.to_string(), slot, look: slot, size: Vec3::ONE, resident: None, pos: Vec3::ZERO, yaw: 0.0, visible: true, prev_pos: Vec3::ZERO, prev_yaw: 0.0, legs: 0.0, prev_legs: 0.0, from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, age: 0.0, fresh: false }
     }
 }
 
@@ -777,11 +754,17 @@ impl Humans {
             if pool.cfg.distant == 0 { continue; }
             pool.looks = (0..pool.look_count()).map(|i| pool.street_look(name, i)).collect();
             let sizes = (0..pool.look_count()).map(|i| pool.street_size(name, i)).collect();
-            pool.distant.attach(scene, pool.cfg.distant, &pool.looks, sizes, pool.cfg.variety.max(1), pool.cfg.skin.as_deref().and_then(parse_rgb), &rig.street_poses(), rig.walk_metres());
+            let bodies: Vec<_> = (0..pool.cfg.variety.max(1)).map(|b| pool.street_frames(rig, name, b)).collect();
+            pool.distant.attach(scene, pool.cfg.distant, &pool.looks, sizes, pool.cfg.variety.max(1), pool.cfg.skin.as_deref().and_then(parse_rgb), &bodies, rig.walk_metres());
         }
         self.palettes = palettes;
         self.attached = true;
         Ok(note)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn street_frames_for_test(&self, pool: &str, body: usize) -> (assets::skinned::FarMesh, Vec<(Vec<Vec3>, Vec<Vec3>)>) {
+        self.pools[pool].street_frames(Rig::shared().unwrap(), pool, body)
     }
 
     pub fn attached(&self) -> bool { self.attached }

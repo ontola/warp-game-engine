@@ -173,6 +173,32 @@ pub struct RigidPart {
     pub indices: Vec<u32>,
 }
 
+/// A distant level of detail cut from a character (`Character::far_mesh`):
+/// welded bind-pose vertices with their skin weights, and per triangle a
+/// colour group. `pose` skins it with the character's own palette.
+#[derive(Clone, Debug, Default)]
+pub struct FarMesh {
+    pub positions: Vec<Vec3>,
+    pub normals: Vec<Vec3>,
+    pub influences: Vec<Influence>,
+    pub indices: Vec<u32>,
+    pub groups: Vec<u8>,
+}
+
+impl FarMesh {
+    /// Positions and normals under `palette` (final skin matrices).
+    pub fn pose(&self, palette: &[Mat4]) -> (Vec<Vec3>, Vec<Vec3>) {
+        let positions = self.positions.iter().zip(&self.influences)
+            .map(|(&p, i)| skinning::skin_position(p, i, palette)).collect();
+        let normals = self.normals.iter().zip(&self.influences).map(|(&n, i)| {
+            (0..8).map(|k| palette[i.joints[k] as usize].transform_vector3(n) * i.weights[k]).sum::<Vec3>().normalize_or(n)
+        }).collect();
+        (positions, normals)
+    }
+
+    pub fn triangles(&self) -> usize { self.indices.len() / 3 }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ActorHandle {
     pub actor: usize,
@@ -660,6 +686,101 @@ impl Character {
         }
         self.triangles = self.surfaces.iter().map(|s| s.indices.len() / 3).sum();
         self.triangles
+    }
+
+    /// One welded, skinned mesh of the whole character at about `target`
+    /// triangles, for a distant level of detail that keeps this character's
+    /// own shape and moves on its own joints. Surfaces are grouped by
+    /// `group(tag)` (the number in a `warp-human-NN` material name; `None`
+    /// drops the surface). Seams between groups stay where they are, so
+    /// colours keep their borders; seams inside a group are welded away.
+    /// With `covered = Some((hidden, covers))`, triangles of group `hidden`
+    /// that lie just under a surface of the `covers` groups (skin under a
+    /// shirt) are dropped first: simplified clothing would let them poke through.
+    pub fn far_mesh(&self, target: usize, group: impl Fn(u32) -> Option<u8>, covered: Option<(u8, &[u8])>) -> FarMesh {
+        let mut key: HashMap<[i32; 3], u32> = HashMap::new();
+        let mut far = FarMesh::default();
+        let mut indices = Vec::new();
+        let mut triangle_group = Vec::new();
+        let mut vertex_group: Vec<Option<u8>> = Vec::new();
+        let mut locked: Vec<bool> = Vec::new();
+        for surface in &self.surfaces {
+            let tag = surface.material.name.strip_prefix("warp-human-").and_then(|t| t.parse().ok()).unwrap_or(0);
+            let Some(g) = group(tag) else { continue };
+            let mut ids = vec![u32::MAX; surface.vertices.len()];
+            for tri in surface.indices.chunks_exact(3) {
+                for &v in tri {
+                    let v = v as usize;
+                    if ids[v] != u32::MAX { continue; }
+                    let pos = Vec3::from(surface.vertices[v].pos);
+                    let next = far.positions.len() as u32;
+                    let id = *key.entry((pos * 2000.0).round().as_ivec3().to_array()).or_insert(next);
+                    if id == next {
+                        far.positions.push(pos);
+                        far.normals.push(Vec3::from(surface.vertices[v].normal));
+                        far.influences.push(surface.influences[v]);
+                        vertex_group.push(Some(g));
+                        locked.push(false);
+                    } else if vertex_group[id as usize] != Some(g) {
+                        locked[id as usize] = true;
+                    }
+                    ids[v] = id;
+                }
+                let t = [tri[0], tri[1], tri[2]].map(|v| ids[v as usize]);
+                if t[0] != t[1] && t[1] != t[2] && t[0] != t[2] {
+                    indices.extend(t);
+                    triangle_group.push(g);
+                }
+            }
+        }
+        if indices.is_empty() { return far; }
+        if let Some((hidden, covers)) = covered {
+            const CELL: f32 = 0.03;
+            let cell = |p: Vec3| (p / CELL).floor().as_ivec3();
+            let mut grid: HashMap<[i32; 3], Vec<u32>> = HashMap::new();
+            for (v, g) in vertex_group.iter().enumerate() {
+                if g.is_some_and(|g| covers.contains(&g)) { grid.entry(cell(far.positions[v]).to_array()).or_default().push(v as u32); }
+            }
+            let under = |v: usize| -> bool {
+                let (p, n) = (far.positions[v], far.normals[v].normalize_or(Vec3::Y));
+                let c = cell(p);
+                (-1..=1).flat_map(|x| (-1..=1).flat_map(move |y| (-1..=1).map(move |z| c + glam::IVec3::new(x, y, z))))
+                    .filter_map(|k| grid.get(&k.to_array())).flatten()
+                    .any(|&o| { let d = far.positions[o as usize] - p; let out = d.dot(n); out > 0.002 && out < CELL && (d - n * out).length() < 0.012 })
+            };
+            let covered_vertex: Vec<bool> = (0..far.positions.len()).map(|v| vertex_group[v] == Some(hidden) && !locked[v] && under(v)).collect();
+            let mut kept = Vec::with_capacity(indices.len());
+            let mut kept_groups = Vec::with_capacity(triangle_group.len());
+            for (tri, &g) in indices.chunks_exact(3).zip(&triangle_group) {
+                if g == hidden && tri.iter().all(|&v| covered_vertex[v as usize]) { continue; }
+                kept.extend_from_slice(tri);
+                kept_groups.push(g);
+            }
+            indices = kept;
+            triangle_group = kept_groups;
+        }
+        // Each vertex remembers the group of a triangle it belongs to; after
+        // simplifying, a triangle takes the group its unlocked corners share.
+        let mut corner_group = vec![0u8; far.positions.len()];
+        for (tri, &g) in indices.chunks_exact(3).zip(&triangle_group) {
+            for &v in tri { if !locked[v as usize] { corner_group[v as usize] = g; } }
+        }
+        let Ok(adapter) = meshopt::VertexDataAdapter::new(bytemuck::cast_slice(&far.positions), std::mem::size_of::<Vec3>(), 0) else { return far };
+        let simplified = meshopt::simplify_with_locks(&indices, &adapter, &locked, target * 3, 1.0,
+            meshopt::SimplifyOptions::Prune, None);
+        let mut by_corner: HashMap<[u32; 3], u8> = HashMap::new();
+        for (tri, &g) in indices.chunks_exact(3).zip(&triangle_group) {
+            by_corner.insert([tri[0], tri[1], tri[2]], g);
+        }
+        for tri in simplified.chunks_exact(3) {
+            let t = [tri[0], tri[1], tri[2]];
+            let g = by_corner.get(&t).copied()
+                .or_else(|| t.iter().find(|&&v| !locked[v as usize]).map(|&v| corner_group[v as usize]))
+                .unwrap_or_else(|| vertex_group[t[0] as usize].unwrap_or(0));
+            far.indices.extend(t);
+            far.groups.push(g);
+        }
+        far
     }
 
     /// The model cut into one piece per joint: each triangle goes to the joint

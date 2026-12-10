@@ -10,6 +10,9 @@ use std::sync::{Mutex, OnceLock};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Graphics {
     pub stadium: bool,
+    /// The stadium at its cheapest: plain stone (no masonry panels), block
+    /// spectators (a body and two arms, a third of the seats), no TV boards.
+    pub stadium_lite: bool,
     pub minimal_forward: bool,
     pub characters: bool,
     pub sky_occlusion: bool,
@@ -35,8 +38,8 @@ pub struct Graphics {
     pub lod_pixels: f32,
 }
 impl Graphics {
-    pub const FULL: Self=Self {minimal_forward:false,characters:true,stadium:true,sky_occlusion:false,simple_blocks:false,simple_guns:false,simple_lighting:false,compact_shade:false,stone_detail:false,rigid_characters:false,character_keep:0.5,character_error:0.004,debris_capacity:4096,debris_divisor:1,debris_size:1.0,particles:768,lod_pixels:1.0};
-    pub const LOW: Self=Self {minimal_forward:false,characters:true,stadium:false,sky_occlusion:false,simple_blocks:true,simple_guns:true,simple_lighting:true,compact_shade:false,stone_detail:false,rigid_characters:false,character_keep:0.2,character_error:0.008,debris_capacity:128,debris_divisor:16,debris_size:1.6,particles:128,lod_pixels:4.0};
+    pub const FULL: Self=Self {minimal_forward:false,characters:true,stadium:true,stadium_lite:false,sky_occlusion:false,simple_blocks:false,simple_guns:false,simple_lighting:false,compact_shade:false,stone_detail:false,rigid_characters:false,character_keep:0.5,character_error:0.004,debris_capacity:4096,debris_divisor:1,debris_size:1.0,particles:768,lod_pixels:1.0};
+    pub const LOW: Self=Self {minimal_forward:false,characters:true,stadium:true,stadium_lite:true,sky_occlusion:false,simple_blocks:true,simple_guns:true,simple_lighting:true,compact_shade:false,stone_detail:false,rigid_characters:false,character_keep:0.2,character_error:0.008,debris_capacity:128,debris_divisor:16,debris_size:1.6,particles:128,lod_pixels:4.0};
     pub const MINIMUM:Self=Self {minimal_forward:true,characters:false,stone_detail:true,rigid_characters:true,debris_capacity:0,particles:32,lod_pixels:16.0,..Self::LOW};
     /// A profile name, optionally with switches for measuring one part at a
     /// time: `full:sky_occlusion=0,stadium=1`.
@@ -46,7 +49,7 @@ impl Graphics {
         for kv in switches.split(',').filter(|kv|!kv.is_empty()) {
             let (k,v)=kv.split_once('=').ok_or(format!("graphics switch {kv}: use NAME=0|1"))?;
             let on=v=="1";
-            match k {"stadium"=>g.stadium=on,"characters"=>g.characters=on,"sky_occlusion"=>g.sky_occlusion=on,"simple_blocks"=>g.simple_blocks=on,
+            match k {"stadium"=>g.stadium=on,"stadium_lite"=>g.stadium_lite=on,"characters"=>g.characters=on,"sky_occlusion"=>g.sky_occlusion=on,"simple_blocks"=>g.simple_blocks=on,
                 "simple_guns"=>g.simple_guns=on,"stone_detail"=>g.stone_detail=on,"rigid_characters"=>g.rigid_characters=on,"simple_lighting"=>g.simple_lighting=on,"compact_shade"=>g.compact_shade=on,"minimal_forward"=>g.minimal_forward=on,
                 _=>return Err(format!("unknown graphics switch {k}"))}
         }
@@ -177,7 +180,7 @@ fn base_apple_chip(name:&str)->bool {
 #[cfg(test)] mod tests {
     use super::*;
     #[test] fn low_changes_only_visual_budgets() {
-        assert!(!Graphics::LOW.stadium && !Graphics::LOW.sky_occlusion);
+        assert!(Graphics::LOW.stadium && Graphics::LOW.stadium_lite && !Graphics::FULL.stadium_lite && !Graphics::LOW.sky_occlusion);
         assert_eq!(Graphics::LOW.debris_count(900),57);
         assert_eq!(Graphics::FULL.debris_count(900),900);
         assert!(Graphics::LOW.simple_blocks && Graphics::LOW.debris_size>1.0);
