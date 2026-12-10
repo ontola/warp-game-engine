@@ -18,7 +18,7 @@ use render::scene::{Material, EMISSIVE, LIVE_SCREEN, NO_SHADOW};
 use render::slots::{SlotId, Slots};
 use render::Scene;
 use std::f32::consts::{PI, TAU};
-pub(crate) mod gibs;
+pub(crate) use render::crowd_gibs as gibs;
 mod broadcast;
 
 pub const CROWD_MAX: usize = 15_000;

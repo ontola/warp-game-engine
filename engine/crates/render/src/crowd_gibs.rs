@@ -1,6 +1,9 @@
-use super::Rng;
+//! Spectators bursting into pieces where a crowd hit (bullet, blast, a ship
+//! crashing into the stands) killed them: Growing Guns' stadium gore, shared
+//! with Space Racer (Joep, 10 December 2026). `emit` takes the hits from
+//! `Crowd::take_hits` and spawns `Debris` pieces in the victims' skin tones.
 use glam::Vec3;
-use render::{
+use crate::{
     Scene,
     cluster::{ClusterMesh, Part},
     crowd::{Crowd, CrowdHits},
@@ -8,6 +11,19 @@ use render::{
     primitives::{Primitive, hewn_block},
     scene::Material,
 };
+
+struct Rng(u64);
+impl Rng {
+    fn f(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 40) as f32 / (1u64 << 24) as f32
+    }
+    fn range(&mut self, a: f32, b: f32) -> f32 { a + (b - a) * self.f() }
+    fn below(&mut self, n: usize) -> usize { (self.f() * n as f32) as usize % n.max(1) }
+}
+fn lin(c: [f32; 3]) -> [f32; 3] { c.map(|v| v.powf(2.2)) }
 
 const PIECES: usize = 12;
 const MAX_BURST: usize = 192;
@@ -25,13 +41,13 @@ const SKIN: [[f32; 3]; 8] = [
 ];
 
 #[derive(Default)]
-pub(super) struct GibMeshes {
-    pub(super) cut: [usize; 3],
+pub struct GibMeshes {
+    pub cut: [usize; 3],
     skin: [[usize; 3]; SKIN.len()],
 }
 
 impl GibMeshes {
-    pub(super) fn new(scene: &mut Scene) -> Self {
+    pub fn new(scene: &mut Scene) -> Self {
         // Bake both finishes into mesh UVs once so the markings turn with the piece.
         let mut noise = fastnoise_lite::FastNoiseLite::with_seed(9041);
         noise.set_frequency(Some(0.035));
@@ -59,7 +75,7 @@ impl GibMeshes {
         let layer = scene.add_image("stadium gib cut and skin", picture);
         let mut material = |tint: [f32; 3]| {
             scene.add_material(Material {
-                tint: super::lin(tint),
+                tint: lin(tint),
                 layer,
                 roughness: 0.90,
                 flags: 0,
@@ -121,7 +137,7 @@ fn volume(mesh: &Primitive) -> f32 {
         .abs()
 }
 
-pub(crate) fn unit_shard(material: u32, variant: usize) -> Primitive {
+pub fn unit_shard(material: u32, variant: usize) -> Primitive {
     let mut mesh = hewn_block(material, 2, 0.30, 0.17, 9 + variant as u32 * 37);
     let shear = [-0.24, 0.16, 0.36][variant];
     for v in &mut mesh.vertices {
@@ -164,7 +180,7 @@ fn sizes(rng: &mut Rng, body_scale: Vec3, count: usize) -> [Vec3; PIECES] {
     sizes
 }
 
-pub(super) fn emit(
+pub fn emit(
     scene: &Scene,
     debris: &mut Debris,
     meshes: &GibMeshes,

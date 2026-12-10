@@ -14,6 +14,7 @@ phone = []
 [dependencies]
 kern.workspace = true
 vfs = { path = "../vfs" }
+fastnoise-lite.workspace = true
 naga = { version = "30", features = ["wgsl-in"] }
 # std::time::Instant panics in a browser (wasm32); this is std's on native.
 web-time = "1.1"

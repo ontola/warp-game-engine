@@ -821,6 +821,7 @@ impl Visuals {
                 self.crashes[i] = race.drivers[i].motion.crash_id;
                 let blast = render::blast::Blast::new(pose.origin, self.crash_fx.config.crash_radius, Vec3::new(1., 0.3, 0.05));
                 render::blast::explode(&mut self.fx, None, time, &blast, &Landscape(race));
+                self.stage.crowd_blast(pose.origin, self.crash_fx.config.crash_radius.max(14.));
                 self.crash_fx.spawn(
                     race,
                     i,
@@ -909,6 +910,7 @@ impl Visuals {
             if birth > self.blast_stamp && b.kind != Weapon::Emp {
                 let blast = render::blast::Blast::new(b.position, b.radius * 0.3, Vec3::new(1., 0.3, 0.05));
                 render::blast::explode(&mut self.fx, None, time - b.age as f32, &blast, &Landscape(race));
+                self.stage.crowd_blast(b.position, b.radius * 0.5);
             }
         }
         self.blast_stamp = race.clock;

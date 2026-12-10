@@ -5050,6 +5050,7 @@ dependencies = [
  "block_compression",
  "bytemuck",
  "cc",
+ "fastnoise-lite",
  "glam 0.31.1",
  "glyphon",
  "image",

@@ -160,6 +160,7 @@ pub mod fx;
 pub mod blast;
 pub mod gpu_particles;
 pub mod crowd;
+pub mod crowd_gibs;
 pub mod humans;
 pub mod motion;
 pub mod motion_blur;

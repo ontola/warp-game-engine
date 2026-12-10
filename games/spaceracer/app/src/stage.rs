@@ -162,6 +162,10 @@ pub struct Stage {
     /// Humans posed and drawn on the GPU (render::crowd), none on the
     /// minimum renderer.
     crowd: Option<render::crowd::Crowd>,
+    /// Spectators a crash or blast killed burst into pieces: Growing Guns'
+    /// stadium gore (render::crowd_gibs) on a GPU debris pool. Only with a
+    /// crowd (high graphics).
+    gore: Option<(render::crowd_gibs::GibMeshes, render::debris::Debris)>,
     /// What the forest's grown trees are (`grown_forest`), for state dumps.
     pub tree_report: Option<serde_json::Value>,
     time: f32,
@@ -971,6 +975,14 @@ impl Stage {
         let walker_data = walkers.lock().unwrap().clone();
         let lamps = lamps.lock().unwrap().clone();
         let crowd = spectator_crowd(scene, race, &spectators.lock().unwrap(), &mut materials);
+        let gore = crowd.as_ref().map(|_| {
+            let meshes = render::crowd_gibs::GibMeshes::new(scene);
+            // No voxel ground over a whole track: pieces fly free and expire.
+            let ground = render::debris::Occupancy::new(Vec3::splat(-1.), Vec3::splat(1.), 1.);
+            let mut debris = render::debris::Debris::reserve(scene, 3072, ground, false);
+            debris.set_gradual_recycling();
+            (meshes, debris)
+        });
         counts.insert("spectators".into(), crowd.as_ref().map_or(0, |c| c.len()));
         // Which graphics tier the venue saw, so a playtest log says why a
         // stage raced without its crowd.
@@ -995,6 +1007,7 @@ impl Stage {
             counts,
             octopuses: animals,
             crowd,
+            gore,
             tree_report,
             time: 0.,
             excitement: 0.5,
@@ -1046,10 +1059,29 @@ impl Stage {
             crowd.mood(self.excitement, 0.);
             crowd.flush(gpu, renderer, self.time)?;
         }
+        if let Some((_, debris)) = &mut self.gore {
+            debris.flush(gpu, renderer)?;
+        }
         Ok(())
     }
+    /// A crash or blast at `at`: spectators within `radius` die (on the GPU)
+    /// and burst into pieces a frame later (Joep, 10 December 2026: a jet
+    /// hitting the crowd kills them, as in Growing Guns).
+    pub fn crowd_blast(&mut self, at: Vec3, radius: f32) {
+        if let Some(crowd) = &mut self.crowd {
+            crowd.explosion(at, radius, self.time);
+        }
+    }
     pub fn update(&mut self, scene: &mut Scene, slots: &mut Slots, time: f32) {
+        let dt = (time - self.time).clamp(0., 0.25);
         self.time = time;
+        if let (Some(crowd), Some((meshes, debris))) = (&mut self.crowd, &mut self.gore) {
+            debris.advance(dt);
+            match crowd.take_hits() {
+                Ok(hits) => for hit in &hits { render::crowd_gibs::emit(scene, debris, meshes, crowd, hit); },
+                Err(e) => eprintln!("crowd hits: {e}"),
+            }
+        }
         for animal in &mut self.octopuses {
             animal.update(time);
         }
