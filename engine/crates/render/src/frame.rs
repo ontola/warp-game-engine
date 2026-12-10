@@ -2557,6 +2557,10 @@ impl Renderer {
             // A browser bakes on the page's only thread: every layer streams,
             // one a frame, so a scene never stalls the page for seconds.
             _ if cfg!(target_arch = "wasm32") => (stream_generated, stream_generated),
+            // Phones and tablets: baking WTA's 40 layers took 18 s of a Tab
+            // S9+ start (10 December 2026). A worker bakes them after the
+            // first frame instead; samples clamp to what is resident.
+            _ if cfg!(feature = "phone") => (true, true),
             _ => (scene.texture_streaming, stream_generated),
         };
         let can_stream = (stream_scene || stream_generated)
@@ -2571,7 +2575,10 @@ impl Renderer {
         let tails: Vec<bool> = streamed.iter().enumerate().map(|(l, &stream)| stream || scene.generated_textures.contains_key(&(l as u32))).collect();
         // Streaming defers uploads, but the allocation always contains the whole
         // resident mip chain. Apply the scene budget before allocating or baking.
-        let bias = u32::from(scene.graphics.texture_mip_bias).min(NORMAL_SIZE.ilog2() - 2);
+        // Phones and tablets draw at most ~1200 lines: half-size layers
+        // (a quarter of the memory and of the baking).
+        let phone_bias = if cfg!(feature = "phone") { 1 } else { 0 };
+        let bias = u32::from(scene.graphics.texture_mip_bias).max(phone_bias).min(NORMAL_SIZE.ilog2() - 2);
         let albedo_size = if scene.screen_layers.is_empty() { TEXTURE_SIZE >> bias } else { TEXTURE_SIZE };
         let normal_size = NORMAL_SIZE >> bias;
         let pipelines_only = PIPELINES_ONLY.load(std::sync::atomic::Ordering::Relaxed);
