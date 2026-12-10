@@ -79,6 +79,13 @@ pub struct Seat {
     pub couch: Option<i64>,
 }
 
+impl Seat {
+    /// The host's keyboard (and mouse) plays this seat: its controller token
+    /// holds ":keyboard" (`local:keyboard` on a desktop host, the browser's
+    /// own). Every other seat is a pad: draw pad glyphs, no cursor.
+    pub fn keyboard(&self) -> bool { self.controller.contains(":keyboard") }
+}
+
 #[derive(Clone, Debug)]
 pub enum Command {
     Connected,

@@ -34,6 +34,8 @@ pub struct Seated {
     pub color: Option<[f32; 3]>,
     pub player_id: String,
     pub bot: bool,
+    /// The host's keyboard and mouse play it (splitscreen_club::Seat::keyboard).
+    pub keyboard: bool,
 }
 
 pub struct Party {
@@ -42,7 +44,7 @@ pub struct Party {
 }
 
 fn seated(seats: &[Seat]) -> Vec<Seated> {
-    seats.iter().map(|s| Seated { seat: s.index, name: s.name.clone(), color: hex(&s.color), player_id: s.player_id.clone(), bot: s.ai }).collect()
+    seats.iter().map(|s| Seated { seat: s.index, name: s.name.clone(), color: hex(&s.color), player_id: s.player_id.clone(), bot: s.ai, keyboard: s.keyboard() }).collect()
 }
 
 impl Party {
