@@ -5192,6 +5192,17 @@ impl Renderer {
             && crate::fx::baked_smoke_fits(gpu.device.limits().max_texture_dimension_3d)
     }
 
+    /// The explosion budget of this lighting profile: full on desktop
+    /// lighting, low on simple lighting, minimum on the minimal forward path.
+    pub fn explosion_budget(&self) -> crate::fx::ExplosionBudget {
+        if self.minimal_forward.is_some() { crate::fx::ExplosionBudget::MINIMUM }
+        else if self.simple_lighting { crate::fx::ExplosionBudget::LOW }
+        else { crate::fx::ExplosionBudget::FULL }
+    }
+
+    /// Whether this profile draws GPU particles (the minimal forward path does not).
+    pub fn draws_gpu_particles(&self) -> bool { self.minimal_forward.is_none() }
+
     /// Compile effect pipelines during loading instead of the first explosion.
     pub fn prepare_effects(&self, gpu: &Gpu) { self.fx.prepare(gpu); }
 

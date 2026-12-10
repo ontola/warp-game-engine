@@ -1,11 +1,13 @@
 //! Visual-only explosion admission. Simulation damage never enters this module.
 use super::*;
 #[derive(Clone,Copy,Debug)]
-pub struct ExplosionBudget {pub cluster_metres:f32,pub pending:usize,pub full_per_tick:usize,pub full_per_window:usize,pub window_seconds:f32,pub live_puffs:usize,pub compact:bool}
+pub struct ExplosionBudget {pub cluster_metres:f32,pub pending:usize,pub full_per_tick:usize,pub full_per_window:usize,pub window_seconds:f32,pub live_puffs:usize,pub compact:bool,
+    /// Share of the full ground dust a blast raises (render::blast).
+    pub dust:f32}
 impl ExplosionBudget {
-    pub const FULL:Self=Self{cluster_metres:3.,pending:13,full_per_tick:3,full_per_window:25,window_seconds:0.5,live_puffs:512,compact:false};
-    pub const LOW:Self=Self{pending:8,full_per_tick:2,full_per_window:12,live_puffs:96,..Self::FULL};
-    pub const MINIMUM:Self=Self{pending:8,full_per_tick:1,full_per_window:4,live_puffs:12,compact:true,..Self::FULL};
+    pub const FULL:Self=Self{cluster_metres:3.,pending:13,full_per_tick:3,full_per_window:25,window_seconds:0.5,live_puffs:512,compact:false,dust:1.};
+    pub const LOW:Self=Self{pending:8,full_per_tick:2,full_per_window:12,live_puffs:96,dust:0.25,..Self::FULL};
+    pub const MINIMUM:Self=Self{pending:8,full_per_tick:1,full_per_window:4,live_puffs:12,compact:true,dust:0.,..Self::FULL};
 }
 #[derive(Clone,Copy,Debug,Default)]
 pub struct ExplosionStats {pub requested:u64,pub clustered:u64,pub full:u64,pub cheap:u64,pub omitted:u64}
@@ -19,6 +21,10 @@ impl BudgetState {
 }
 impl Effects {
     pub fn with_explosion_budget(budget:ExplosionBudget)->Self{Self{budget:Some(BudgetState::new(budget)),..Default::default()}}
+    /// Follow a new quality profile; queued and live effects stay.
+    pub fn set_explosion_budget(&mut self,budget:ExplosionBudget){match self.budget.as_mut(){Some(b)=>b.settings=budget,None=>self.budget=Some(BudgetState::new(budget))}}
+    /// Ground dust share of the quality profile (no budget: full).
+    pub fn dust_share(&self)->f32{self.budget.as_ref().map_or(1.,|b|b.settings.dust)}
     pub fn explosion_stats(&self)->ExplosionStats{self.budget.as_ref().map_or(Default::default(),|b|b.stats)}
     pub fn explosion(&mut self,time:f32,pos:Vec3,radius:f32,color:Vec3) {
         self.explosion_with_light_range(time,pos,radius,color,None);

@@ -36,6 +36,13 @@ bake's fade envelope instead of cutting off sparse wisps at a fixed threshold.
 The asset bytes and memory cost are unchanged; longer-lived smoke can increase
 overlap between successive explosions.
 
+For its first 0.6 seconds the plume's core burns: the raymarch adds fire
+emission (the fire billows' heat ramp) weighted by density and by distance
+from the base of the plume, cooling from white-yellow through orange and red
+to soot. Without it the full-size plume hides the fireball from the first
+frame. [`render::blast`](../crates/render/src/blast.rs) is the one entry
+point games use (Growing Guns and Luau `fx.explosion`).
+
 The WGSL pass blends adjacent baked frames and raymarches density in the
 volume's local coordinates. It samples each frame within its half-texel bounds,
 so texture filtering cannot bleed into the next frame. Projected bounds limit

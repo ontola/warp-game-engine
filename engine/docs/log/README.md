@@ -24,6 +24,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
 - [Shader sharing in the browser: Splitscreen Club in Chromium, every game on the shelf, 10 December](2026-12-10-shader-sharing-in-the-browser.md)
 - [Shade feature profiles and per-entry constants: what games share with the room, 10 December](2026-12-10-shader-feature-profiles.md)
 - [Shader sharing baseline: what each game compiles on top of the room, 9 December](2026-12-09-shader-sharing-baseline.md)
+- [One explosion for WTA and Growing Guns, 9 December](2026-12-09-shared-explosion.md)
 - [Downhill Rush ported to Luau, 9 December](2026-12-09-downhill-rush-port.md)
 - [Card tier for baked trees, 3 to 4 December](2026-12-03-card-trees.md)
 - [Forest flight frame times: sun levels kept across range and ladder changes, shadow scale swings, slots that cast nothing](2026-12-02-forest-flight-frame-times.md)

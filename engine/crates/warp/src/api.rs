@@ -1165,7 +1165,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             let mut c = lock(&core);
             sim(&c, "fx.explosion")?;
             let time = c.tick as f32 / c.tick_rate;
-            c.world.render_effects().explosion_with_light_range(time, pos, radius, Vec3::new(1.0, 0.70, 0.20), light_range);
+            c.world.explode(time, pos, radius, Vec3::new(1.0, 0.70, 0.20), light_range);
             Ok(())
         })),
         ("flame", f!(core, move |_, (pos, width, height, life): (Value, f32, f32, f32)| {

@@ -590,15 +590,7 @@ fn fx_billow(in: V) -> @location(0) vec4<f32> {
         let heat = clamp(p.az.w - select(0.0, 2.0, continuous) + band * 0.06, 0.0, 1.0);
         let cool = 1.0 - smoothstep(0.0, 0.75, age);
         let fire = clamp(heat * 0.6 + facing * 0.25 + cool * 0.15, 0.0, 1.0);
-        var c = vec3<f32>(0.03, 0.025, 0.02);
-        c = mix(c, vec3<f32>(0.30, 0.09, 0.025), smoothstep(0.05, 0.34, fire));
-        c = mix(c, vec3<f32>(1.00, 0.24, 0.04), smoothstep(0.30, 0.54, fire));
-        c = mix(c, vec3<f32>(1.00, 0.62, 0.12), smoothstep(0.52, 0.74, fire));
-        c = mix(c, vec3<f32>(1.00, 0.95, 0.72), smoothstep(0.74, 0.94, fire));
-        color = c * mix(0.45, 16.0, fire);
-        // Godot's tonemapper turns a 16x-white orange into cream; AgX keeps
-        // more hue, so the hot end is pulled toward cream here.
-        color = mix(color, vec3<f32>(1.0, 0.93, 0.78) * mix(0.45, 16.0, fire), smoothstep(0.45, 0.95, fire) * 0.7);
+        color = fire_glow(fire);
     } else {
         // Smoke: patchy darkness from the lump noise, darker rims, 16 levels.
         var shade = 0.45 + 0.85 * (in.shade * 0.5 + 0.5);
@@ -738,6 +730,30 @@ fn smoke_sample(uvw: vec3<f32>, frame: f32) -> vec2<f32> {
 // Preserve the first 1.2 seconds of the blast. The later motion eases down
 // continuously, playing the 2.6-second bake over a 4.6-second lifetime.
 // This monotone Hermite curve has speed 1 at the join and 0 at the endpoint.
+// Fire colour by heat (0 cold soot to 1 white hot), relative emission.
+fn fire_glow(fire: f32) -> vec3<f32> {
+    var c = vec3<f32>(0.03, 0.025, 0.02);
+    c = mix(c, vec3<f32>(0.30, 0.09, 0.025), smoothstep(0.05, 0.34, fire));
+    c = mix(c, vec3<f32>(1.00, 0.24, 0.04), smoothstep(0.30, 0.54, fire));
+    c = mix(c, vec3<f32>(1.00, 0.62, 0.12), smoothstep(0.52, 0.74, fire));
+    c = mix(c, vec3<f32>(1.00, 0.95, 0.72), smoothstep(0.74, 0.94, fire));
+    let color = c * mix(0.45, 16.0, fire);
+    // Godot's tonemapper turns a 16x-white orange into cream; AgX keeps
+    // more hue, so the hot end is pulled toward cream here.
+    return mix(color, vec3<f32>(1.0, 0.93, 0.78) * mix(0.45, 16.0, fire), smoothstep(0.45, 0.95, fire) * 0.7);
+}
+
+// The baked plume is the blast's own gas: for its first moments its core
+// still burns, so the fireball glows through the smoke instead of hiding
+// behind it, then cools through orange and red to soot. `point` is in the
+// volume's unit cube (y up from the base), `bake_time` in seconds.
+fn smoke_incandescence(point: vec3<f32>, bake_time: f32, density: f32) -> f32 {
+    let burning = 1.0 - smoothstep(0.05, 0.65, bake_time);
+    if burning <= 0.0 { return 0.0; }
+    let core = 1.0 - smoothstep(0.04, 0.36, length((point - vec3<f32>(0.5, 0.26, 0.5)) * vec3<f32>(1.0, 0.85, 1.0)));
+    return burning * core * core * smoothstep(0.0, 0.6, density) * 0.85;
+}
+
 fn smoke_bake_time(age: f32) -> f32 {
     let elapsed = age * 4.6;
     if elapsed <= 1.2 { return elapsed; }
@@ -809,7 +825,9 @@ fn fx_smoke(in: V) -> @location(0) vec4<f32> {
         let alpha = 1.0 - exp(-density * optical_step);
         // The G channel is baked light transmittance through this same frame.
         // It provides self-shadowed form; it does not sample world shadows.
-        let radiance = ambient_light + direct_light * pow(field.g, 1.3 * retirement);
+        var radiance = ambient_light + direct_light * pow(field.g, 1.3 * retirement);
+        let glow = smoke_incandescence(point, bake_time, density);
+        if glow > 0.0 { radiance += fire_glow(glow) * u.clock.y; }
         weighted_dist += transmission * alpha * (full_entry + (f32(k) + 0.5) * step);
         color += transmission * alpha * radiance;
         transmission *= 1.0 - alpha;

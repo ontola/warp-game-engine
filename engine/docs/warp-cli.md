@@ -282,16 +282,21 @@ keyboard mapping is in `app::input`.
   move every tick. `world.warm(shape, {color, emissive, roughness, metal})`
   prepares a look in `init` without spawning anything (see
   [Costs](#costs)).
-- **Effects**. `fx.explosion(pos, radius)` plays the Growing Guns fireball, smoke,
-  embers, heat distortion and flash lighting in every view. Call it once in
-  init or tick with a radius in metres (0 < radius ≤ 200). The
-  effect pool admits bursts within Growing Guns' low-cost budget. Full-lighting
-  devices that support the 48 × 48 × 1,536 smoke texture use the shared baked
-  smoke animation. Simple-lighting profiles, smaller devices and blasts admitted
-  before a renderer exists use Growing Guns' procedural smoke billows.
-  To bound the flash near an impact, pass a third argument in metres (1–500).
-  For example, `fx.explosion(pos, 5, 12)` lights surfaces within 12 metres
-  using inverse-square falloff while retaining the five-metre blast recipe.
+- **Effects**. `fx.explosion(pos, radius)` plays the same blast as Growing
+  Guns (`render::blast`): fireball, smoke, flame tongues, embers, heat
+  distortion, flash lighting and dust thrown along solid ground, in every view.
+  With `KERN_GPU_PARTICLES=1` it also throws sparks, rising embers, burning
+  chunks and grit. Call it in init or tick with a radius in metres
+  (0 < radius ≤ 200). The budget and smoke follow the renderer profile as in
+  Growing Guns: full desktop lighting admits up to three full blasts a tick
+  and uses the shared baked smoke animation (when the device supports its
+  48 × 48 × 1,536 texture), simple lighting uses the low budget, a quarter of
+  the dust and procedural billows, and the minimal forward path the minimum
+  budget without dust or GPU particles. Blasts admitted before a renderer
+  exists use the low budget. The flash falls off inverse-square to 2.4 blast
+  radii; a third argument in metres (1–500) sets another reach, for example
+  `fx.explosion(pos, 5, 30)` for a flash that carries across a square. It is
+  as bright at the fireball's radius either way.
   `fx.gib_mist(pos, intensity)` emits the Growing Guns impact mist, with intensity from 0.35 to 2.8.
   A moving fire can emit short `fx.flame(pos, width, height, life)` tongues and rising
   `fx.exhaust_smoke(pos, radius)` puffs. Their dimensions are in metres and lifetime

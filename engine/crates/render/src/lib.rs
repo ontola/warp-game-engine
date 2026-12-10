@@ -157,6 +157,7 @@ pub mod skinning;
 pub mod debris;
 mod direct_draw;
 pub mod fx;
+pub mod blast;
 pub mod gpu_particles;
 pub mod crowd;
 pub mod humans;

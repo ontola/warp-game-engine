@@ -623,12 +623,15 @@ impl Effects {
                 (e, c, range)
             };
             if energy <= 0.0 { continue; }
-            // With a specified light radius, concentrate the flash on nearby
-            // surfaces. Both sources keep the same fixed reach throughout their decay.
+            // With a specified light radius the flash falls off physically
+            // (inverse square) and ends at that reach, but is as bright as the
+            // unbounded flash at the fireball's own radius: the blast lights
+            // what it touches just as much, only less of the street beyond.
+            // Both sources keep the same fixed reach throughout their decay.
             let (power, reach, falloff) = match p.light_range {
                 Some(reach) => {
                     let relative_reach = if p.kind == 0 { 1.0 } else { 0.7 };
-                    (energy * 0.22, reach * relative_reach, 2.0)
+                    (energy * r.max(1.0).powf(2.0 - falloff), reach * relative_reach, 2.0)
                 }
                 None => (energy, range.min(200.0), falloff),
             };
@@ -1282,7 +1285,10 @@ mod tests {
                 assert!(new.validated().is_ok());
                 assert_eq!(new.falloff, 2.0);
                 assert!(new.range_m <= 12.0 && new.range_m < old.range_m);
-                assert!(new.intensity_cd.x > 0.0 && new.intensity_cd.x < old.intensity_cd.x);
+                // As bright at the fireball's radius, darker beyond it.
+                let at = |l: &LocalLight, d: f32| l.intensity_cd.x / d.powf(l.falloff);
+                assert!((at(&new, 5.0) / at(&old, 5.0) - 1.0).abs() < 1e-4);
+                assert!(at(&new, 10.0) < at(&old, 10.0));
             }
         }
     }

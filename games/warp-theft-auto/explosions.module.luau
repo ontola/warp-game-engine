@@ -8,7 +8,7 @@ local respawnTime = 15
 function explosions.play(pos, radius)
     local scale=math.min(1,radius/2)
     local db=24*math.log10(scale)
-    fx.explosion(pos,radius,math.max(1,radius*2.4))
+    fx.explosion(pos,radius)
     local size = math.round(math.clamp(radius,2,24))
     sound.play("explosion_bang", {at=pos, radius=size, db=db})
     local rumbleDb = -10 + db*2 + 3*math.clamp((size-6)/18,0,1)
