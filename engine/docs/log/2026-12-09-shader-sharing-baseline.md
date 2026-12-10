@@ -158,3 +158,84 @@ constants. Step 2's game-free module sidesteps all of this.
   exercised.
 - Layout equality is not part of the key; equal constants and text with a
   different layout would still be a second pipeline.
+
+## Low tier
+
+Added 10 December 2026: what Quest 2 and phones compile per game.
+`shader-share-report.py --profile forward --rust` runs every game (and the
+room) with `KERN_FORWARD=1` plus the Android host's phone defaults
+(`KERN_COMPACT_SHADE=1`, `KERN_SPLIT_SHADE=1`, `KERN_RSM=0`,
+`KERN_PHONE_GI=1`, `app/src/android.rs`) and the browser's limits, so a
+scene the low tier cannot draw falls back to the medium tier those defaults
+make. The report reads each run's `graphics tier:` line (and `low tier off:`
+when the game surface does not compile there). Build: dab7b37 (instance
+count already out of the cull key), same machine and caveats as above
+(lavapipe, other builds on the cores).
+
+Pipelines and create ms (lavapipe) of each game's own pipelines, split into
+the low tier's own modules (`forward lit`, `minimal forward`, `forward
+bloom`), the visibility buffer's shade module (shade, shade surface, shade
+light, sky tiles, bake sky transmittance; game-free or not) and the rest:
+
+| Game | Pipelines | Shared with room | Own / ms | Low tier own / ms | Shade module own / ms | Other own / ms | Tier |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| room | 53 | 53 | 0 | 0 | 0 | 0 | low |
+| hello-warp | 50 | 45 | 5 / 3,380 | 0 | 5 / 3,380 | 0 | low |
+| neon-siege | 51 | 41 | 10 / 3,857 | 5 / 128 | 5 / 3,728 | 0 | low |
+| neon-trails | 50 | 45 | 5 / 2,812 | 0 | 5 / 2,812 | 0 | low |
+| stack-together | 50 | 45 | 5 / 2,736 | 0 | 5 / 2,736 | 0 | low |
+| downhill-rush | 51 | 41 | 10 / 3,111 | 5 / 77 | 5 / 3,034 | 0 | low |
+| dead-miles | 54 | 41 | 13 / 10,949 | 5 / 2,372 | 5 / 8,517 | 3 / 59 | low |
+| relay-keepers | 50 | 45 | 5 / 3,058 | 0 | 5 / 3,058 | 0 | low |
+| spellstorm | 65 | 32 | 33 / 11,675 | 5 / 2,557 | 5 / 5,926 | 23 / 3,191 | low |
+| warp-theft-auto | 67 | 36 | 31 / 12,704 | - | 5 / 4,854 | 26 / 7,851 | medium: its surface reads `sky_radiance` (not in the low tier), and foliage/grass/terrain/crowd/wind, skinned meshes |
+| sideways | 53 | 35 | 18 / 4,460 | - | 5 / 2,248 | 13 / 2,212 | medium: foliage/grass/terrain/crowd/wind |
+| growing-guns | 65 | 38 | 27 / 2,574 | - | 5 / 2,229 | 22 / 346 | medium: foliage/grass/terrain/crowd/wind, debris |
+| spaceracer | 56 | 28 | 28 / 5,516 | - | 5 / 4,343 | 23 / 1,173 | medium: foliage/grass/terrain/crowd/wind |
+
+The low tier's own pipelines: `forward lit` (fragment `fs` and `fs_srgb`),
+`forward lit sky` (`fs_sky`, `fs_sky_srgb`), `forward lit depth` (only with
+a game surface: the prepass), `minimal forward` (2) and `forward bloom`
+(3). The four games with the built-in surface share all of them with the
+room. A game with its own `surface.wgsl` makes the five `forward lit*`
+pipelines itself: 77 ms (downhill-rush) and 128 ms (neon-siege), but
+2,372 ms (dead-miles) and 2,557 ms (spellstorm), almost all in `fs` and
+`fs_srgb` (about 1.1 to 1.5 s each), because their surfaces are large. The
+low tier has no override constants: module text alone decides.
+
+What it means for Quest 2. The low tier's own per-game compile is small or
+nothing for most games; only games with a big surface (dead-miles,
+spellstorm) pay seconds, and that is their surface, compiled twice. The
+larger per-game cost on the low tier is not the low tier at all: the
+renderer still builds the visibility buffer's pipelines when it draws
+forward, and the five shade-module pipelines (`shade_compact`,
+`shade_compact_surface`, `shade_compact_light`, `classify`,
+`bake_sky_visibility`) are half (spellstorm) to all of a low-tier game's own
+create time here (2.7 to 8.5 s on lavapipe), none shared with the room, for the
+same reason as in the baseline (per-scene `FEATURE_*` constants; the
+surface kernel also by text). The frame's forward branch
+(`Renderer::frame_output_into`, `if let Some(forward)=&self.minimal_forward`)
+returns before cull, raster and shade are encoded, so at least the shade,
+surface, light and sky-tile kernels are never run on the low tier; the sky
+transmittance bake was not traced. The same holds for the shared cull,
+raster, TAA, SSSR and bloom pipelines: shared, so cheap after the room, but
+compiled for nothing on the low tier. Whether that is a problem on the
+Quest itself was not measured (no device here): on lavapipe a low-tier
+game's own compile would drop from about 3 s to near 0 (built-in surface)
+or to its surface's two fragment pipelines, if the renderer skipped the
+visibility-buffer pipelines on the low tier. Needlessly game-specific on
+the low tier, by the same text-or-constants analysis as for shade: (1)
+`forward lit sky` and `forward lit depth` cannot reach `game_surface`
+(`vs_sky`/`fs_sky*` read only the sky; `fs_depth` returns zero) but are
+made from the module with the game's text, so every game with a surface
+misses on them (about 3 to 8 ms each on lavapipe: cheap, but cache misses);
+(2) `fs` and `fs_srgb` are the same shading for two output formats, and a
+run draws into one of them (Rgba8Unorm headless and in the browser, the
+sRGB eye targets on the direct XR path), so half of a big surface's compile
+is for a format the run never uses. What I would change (not done here,
+forward.rs and its shaders are out of this task's scope): make no
+visibility-buffer pipelines when the low tier is chosen (frame.rs, its
+shade region); make the low tier's sky and depth pipelines from a module
+without the game text (forward_lit.wgsl split, like the shade game-free
+module); make the `fs`/`fs_srgb` pipeline for the other format only when
+it is first drawn with.

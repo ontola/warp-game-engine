@@ -7,10 +7,11 @@ per game: how many distinct pipelines it makes, how many the room already made
 (same module text hash, entry point and override constants), how many are its
 own and what those cost to create. Then every pipeline label a game makes that
 the room never matches, and why: the module text differs, only the constants
-differ, or the room never makes that pipeline.
+differ, or the room never makes that pipeline. With --profile forward also
+the graphics tier each renderer chose (the low tier, or why not).
 
   python3 engine/tools/shader-share-report.py [--out DIR] [--games a,b] [--ticks N]
-      [--profile browser|compact|native] [--rust] [--json FILE]
+      [--profile browser|compact|native|forward] [--rust] [--json FILE]
   python3 engine/tools/shader-share-report.py --logs DIR   # report on logs already written
 
 Build first: cargo build --release -p warp -p game-room (and -p cli,
@@ -39,6 +40,21 @@ RUST_GAMES = [
     ("spaceracer", "spaceracer", ["--shot", "{out}"]),
 ]
 ROOM = "room"
+# The renderer's tier line (frame.rs) and why the low tier's shader failed.
+TIER_PREFIX = "graphics tier: "
+LOW_TIER_OFF = "low tier off: "
+# Each profile's renderer switches (renderer-switches.md). forward is the
+# low tier (graphics-tiers.md) the way the Android host (Quest, phones)
+# runs it: its phone defaults (app/src/android.rs) with KERN_FORWARD=1, so
+# a scene the low tier cannot draw falls back to the medium tier those
+# defaults make; plus the browser's limits like the other profiles.
+PROFILES = {
+    "browser": {"KERN_WEBGPU_LIMITS": "browser", "KERN_SPLIT_FULL_SHADE": "0"},
+    "compact": {"KERN_WEBGPU_LIMITS": "browser", "KERN_SPLIT_FULL_SHADE": "0", "KERN_COMPACT_SHADE": "1"},
+    "native": {},
+    "forward": {"KERN_WEBGPU_LIMITS": "browser", "KERN_SPLIT_FULL_SHADE": "0", "KERN_COMPACT_SHADE": "1",
+                "KERN_SPLIT_SHADE": "1", "KERN_RSM": "0", "KERN_PHONE_GI": "1", "KERN_FORWARD": "1"},
+}
 # Modules made from the same text under another label (frame.rs shade_unlit_cell).
 MODULE_FAMILY = {"shade without local lights": "shade"}
 
@@ -55,6 +71,24 @@ def read_log(path):
         except json.JSONDecodeError:
             pass
     return out
+
+
+def tiers(output):
+    """The graphics tiers a run's renderers chose, in order, without repeats; the
+    low tier's compile error (first line) appended when there was one."""
+    out = []
+    for line in output.splitlines():
+        line = line.strip()
+        at = line.find(TIER_PREFIX)
+        if at >= 0:
+            tier = line[at + len(TIER_PREFIX):]
+        elif line.startswith(LOW_TIER_OFF):
+            tier = "low tier off: " + line[len(LOW_TIER_OFF):].split(":")[0]
+        else:
+            continue
+        if tier not in out:
+            out.append(tier)
+    return " / ".join(out)
 
 
 def key(p):
@@ -97,8 +131,12 @@ def why(p, room_by_label, room_by_entry):
     """Why a game's pipeline is not in the room: (reason, constants that differ from the room's)."""
     entry = (p["kind"], p.get("module_label"), p.get("entry"), p.get("fragment_entry"))
     family = lambda x: MODULE_FAMILY.get(x.get("module_label"), x.get("module_label"))
+    # Same label and module family, and the same entry points: one label can
+    # name pipelines of other entries (the broadcast raster is "raster" with
+    # fs_broadcast), which the room may never make.
     candidates = [r for r in room_by_label.get(p.get("label"), [])
-                  if family(r) == family(p) or r.get("module") == p.get("module")] or room_by_entry.get(entry)
+                  if (family(r) == family(p) or r.get("module") == p.get("module"))
+                  and (r.get("entry"), r.get("fragment_entry")) == (p.get("entry"), p.get("fragment_entry"))] or room_by_entry.get(entry)
     if not candidates:
         return "room never makes it", []
     best = min(candidates, key=lambda r: len(constants_diff(r, p)))
@@ -149,10 +187,12 @@ def analyse(logs):
 
 
 def markdown(report):
-    out = ["| Game | Pipelines | Shared with room | Own | Own create ms | All create ms | Modules |",
-           "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    tier = report.get("tiers")
+    out = ["| Game | Pipelines | Shared with room | Own | Own create ms | All create ms | Modules |" + (" Tier |" if tier else ""),
+           "| --- | ---: | ---: | ---: | ---: | ---: | ---: |" + (" --- |" if tier else "")]
     for r in report["rows"]:
-        out.append(f"| {r['game']} | {r['pipelines']} | {r['shared']} | {r['own']} | {r['own_ms']:.0f} | {r['all_ms']:.0f} | {r['modules']} |")
+        out.append(f"| {r['game']} | {r['pipelines']} | {r['shared']} | {r['own']} | {r['own_ms']:.0f} | {r['all_ms']:.0f} | {r['modules']} |"
+                   + (f" {tier.get(r['game']) or '-'} |" if tier else ""))
     out += ["", "Pipelines a game makes that the room does not (label: module, entry; reason per game):", ""]
     for label, v in sorted(report["unshared"].items(), key=lambda kv: -kv[1]["ms"]):
         reasons = {}
@@ -171,6 +211,8 @@ def markdown(report):
 
 
 def run(name, command, log, env, cwd):
+    """Run one game with the pipeline log on: True when it wrote a log. Its
+    output goes to LOG with .out for the suffix (the tier lines)."""
     log.unlink(missing_ok=True)
     started = time.time()
     try:
@@ -180,6 +222,7 @@ def run(name, command, log, env, cwd):
         print(f"{name}: no {command[0]} (build it first), skipped", file=sys.stderr)
         return False
     seconds = time.time() - started
+    log.with_suffix(".out").write_text(result.stdout, encoding="utf-8")
     ok = result.returncode == 0 and log.exists()
     print(f"{name}: {'ok' if ok else 'FAILED (exit %d)' % result.returncode} in {seconds:.0f} s", file=sys.stderr)
     if not ok:
@@ -193,10 +236,12 @@ def main():
     ap.add_argument("--logs", help="only report on the NAME.jsonl logs in this folder (room.jsonl is the room)")
     ap.add_argument("--games", help="comma-separated Luau (and with --rust, Rust) games; default all")
     ap.add_argument("--ticks", type=int, default=120, help="ticks before the frame is taken")
-    ap.add_argument("--profile", choices=["browser", "compact", "native"], default="browser",
+    ap.add_argument("--profile", choices=sorted(PROFILES), default="browser",
                     help="browser (default): KERN_WEBGPU_LIMITS=browser and KERN_SPLIT_FULL_SHADE=0, as Chrome "
                          "makes its renderers once the room's full lighting is in; compact: browser plus "
-                         "KERN_COMPACT_SHADE=1 (Firefox, and the room's first renderer); native: the native defaults")
+                         "KERN_COMPACT_SHADE=1 (Firefox, and the room's first renderer); native: the native defaults; "
+                         "forward: the low tier (KERN_FORWARD=1) with the Android host's phone defaults "
+                         "(compact and split shade, no RSM, phone GI) for scenes it cannot draw")
     ap.add_argument("--rust", action="store_true", help="also the Rust games that have a headless shot")
     ap.add_argument("--target", default=str(ROOT / "target" / "release"), help="where the binaries are")
     ap.add_argument("--json", help="also write the report as JSON here")
@@ -212,12 +257,10 @@ def main():
         env.setdefault("KERN_ADAPTER", "software")
         # Cold compiles: no Warp pipeline cache, no Mesa shader cache (lavapipe).
         env.update(KERN_PIPELINE_CACHE="0", MESA_SHADER_CACHE_DISABLE="true")
-        for name in ("KERN_WEBGPU_LIMITS", "KERN_SPLIT_FULL_SHADE", "KERN_COMPACT_SHADE"):
-            env.pop(name, None)
-        if args.profile in ("browser", "compact"):
-            env.update(KERN_WEBGPU_LIMITS="browser", KERN_SPLIT_FULL_SHADE="0")
-        if args.profile == "compact":
-            env["KERN_COMPACT_SHADE"] = "1"
+        for switches in PROFILES.values():
+            for name in switches:
+                env.pop(name, None)
+        env.update(PROFILES[args.profile])
         target = Path(args.target)
         exe = ".exe" if os.name == "nt" else ""
         wanted = set(args.games.split(",")) if args.games else None
@@ -248,6 +291,11 @@ def main():
         sys.exit("no room log: every game would count as unshared")
     ordered = {ROOM: logs.pop(ROOM), **logs}
     report = analyse(ordered)
+    folder = Path(args.logs) if args.logs else Path(args.out)
+    chosen = {name: tiers((folder / f"{name}.out").read_text(encoding="utf-8", errors="replace"))
+              for name in ordered if (folder / f"{name}.out").exists()}
+    if any(chosen.values()):
+        report["tiers"] = chosen
     print(markdown(report))
     if args.json:
         Path(args.json).write_text(json.dumps(report, indent=1))

@@ -34,6 +34,13 @@ class Sharing(unittest.TestCase):
         self.assertEqual(out["never_shared"], ["classify", "shade", "sprites"])
         self.assertIn("| game | 4 | 1 | 3 | 113 |", report.markdown(out))
 
+    def test_same_label_other_entry_is_not_a_constants_difference(self):
+        raster = {"kind": "render", "label": "raster", "module": "r", "module_label": "raster", "entry": "vs",
+                  "constants_hash": "c", "fragment_module": "r", "fragment_entry": "fs", "fragment_constants_hash": "e", "ms": 1.0}
+        broadcast = dict(raster, fragment_entry="fs_broadcast")
+        out = report.analyse({"room": [raster], "game": [raster, broadcast]})
+        self.assertEqual(out["unshared"]["raster"]["games"]["game"], "room never makes it")
+
     def test_constants_diff_names_what_differs(self):
         room = {"constants": "A=1,B=0,C=2"}
         game = {"constants": "A=1,B=1,D=3"}
@@ -44,6 +51,28 @@ class Sharing(unittest.TestCase):
              "fragment_module": "m", "fragment_entry": "fs", "fragment_constants_hash": "c"}
         b = dict(a, fragment_constants_hash="d")
         self.assertNotEqual(report.key(a), report.key(b))
+
+    def test_tiers_in_order_without_repeats(self):
+        output = ("graphics tier: low (forward_lit)\nsomething else\n[warp] graphics tier: low (forward_lit)\n"
+                  "low tier off: the game surface does not compile there: error: no definition\n"
+                  "graphics tier: medium; low tier wanted but game surface, skinned meshes\n")
+        self.assertEqual(report.tiers(output), "low (forward_lit) / low tier off: the game surface does not compile there"
+                         " / medium; low tier wanted but game surface, skinned meshes")
+        self.assertEqual(report.tiers("no tier here"), "")
+
+    def test_forward_profile_is_the_low_tier_with_phone_fallbacks(self):
+        forward = report.PROFILES["forward"]
+        self.assertEqual(forward["KERN_FORWARD"], "1")
+        self.assertEqual(forward["KERN_COMPACT_SHADE"], "1")
+        self.assertNotIn("KERN_FORWARD", report.PROFILES["browser"])
+
+    def test_markdown_has_a_tier_column_only_with_tiers(self):
+        out = report.analyse({"room": [compute("a", "m", "e", "c")], "game": [compute("a", "m", "e", "c")]})
+        self.assertNotIn("Tier", report.markdown(out))
+        out["tiers"] = {"game": "low (forward_lit)"}
+        text = report.markdown(out)
+        self.assertIn("| game | 1 | 1 | 0 | 0 | 1 | 0 | low (forward_lit) |", text)
+        self.assertIn("| room | 1 | 1 | 0 | 0 | 1 | 0 | - |", text)
 
     def test_reads_logs_skipping_broken_lines(self):
         with tempfile.TemporaryDirectory() as tmp:
