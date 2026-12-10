@@ -478,19 +478,7 @@ pub mod page {
         h.last_keys = None;
     }
 
-    /// Whether `game` runs smoothly on this device (its measured `bench`
-    /// in library.json; game_room::host::Host::hardware_note).
-    fn smooth_here(party: &Value, game: &str) -> bool {
-        let Some(meta) = game_meta(party, game) else { return true };
-        let Some(device) = DEVICE.with(|d| d.borrow().clone()) else { return true };
-        let mut h = game_room::host::Host::default();
-        h.device = Some(device);
-        h.runs_smoothly(meta)
-    }
-
     thread_local! {
-        /// What the room last drew on, for [`smooth_here`].
-        static DEVICE: std::cell::RefCell<Option<game_room::host::HostDevice>> = const { std::cell::RefCell::new(None) };
         /// The shelf size the hardware notes were last logged for.
         static NOTED: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
     }
@@ -533,14 +521,17 @@ pub mod page {
             // Nobody here yet: pick as for one, so start() fetches it ahead.
             let players = h.players.max(1);
             let fits: Vec<bool> = h.party["playlist"]["entries"].as_array()?.iter().map(|e| e["game"].as_str().is_some_and(|g| fits(&h.party, g, players))).collect();
-            // A game measured too heavy for this device only when nothing else fits.
-            let smooth: Vec<bool> = h.party["playlist"]["entries"].as_array()?.iter().map(|e| e["game"].as_str().is_none_or(|g| smooth_here(&h.party, g))).collect();
-            let at = fits.iter().zip(&smooth).position(|(f, s)| *f && *s).or_else(|| fits.iter().position(|f| *f));
+            // The first that fits: the one the TV shows up next. Never one
+            // further on because this device measured it heavy (Joep, 10
+            // December: Spellstorm up next on the tablet started Neon Siege).
+            let at = fits.iter().position(|f| *f);
             let entries = h.party["playlist"]["entries"].as_array_mut()?;
+            let queue: Vec<&str> = entries.iter().filter_map(|e| e["game"].as_str()).collect();
             let Some(at) = at else {
-                app::web::log(&format!("nothing in the queue for {players} player(s)"));
+                app::web::log(&format!("nothing in the queue for {players} player(s) (queue: {})", queue.join(", ")));
                 return None;
             };
+            app::web::log(&format!("start next {} (queue: {})", entries[at]["game"].as_str().unwrap_or("?"), queue.join(", ")));
             let e = entries.remove(at);
             entries.push(e.clone());
             h.dirty = true;
@@ -1004,7 +995,6 @@ pub mod page {
             let total = self.lobby.host.library().len();
             if self.lobby.host.device.as_ref() != Some(&device) || NOTED.with(|n| n.replace(total)) != total {
                 let measured = self.lobby.host.library().iter().filter(|g| g["bench"][device.gpu.as_str()].is_object()).count();
-                DEVICE.with(|d| *d.borrow_mut() = Some(device.clone()));
                 self.lobby.host.device = Some(device.clone());
                 let stutter: Vec<String> = self.lobby.host.library().iter().filter(|g| !self.lobby.host.runs_smoothly(g)).map(|g| g["id"].as_str().unwrap_or("?").to_string()).collect();
                 app::web::log(&format!("hardware notes: GPU '{}' {}x{}, {measured} of {total} games measured on it, may stutter: {}", device.gpu, device.size[0], device.size[1], if stutter.is_empty() { "none".into() } else { stutter.join(", ") }));
