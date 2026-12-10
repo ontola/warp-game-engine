@@ -102,7 +102,16 @@ impl Snapshot {
     /// The chain with the engine's own game_surface.wgsl and
     /// game_lighting.wgsl: the same text for every game (see [`GameFree`]).
     pub(crate) fn shade_game_free(&self) -> String {
-        let files = SHARED_NAMES.map(|name| if name == "game_surface.wgsl" { self.base_surface.as_str() } else { self.source(name) });
+        self.shade_game_free_with(None)
+    }
+    /// [`Self::shade_game_free`] with `lighting` as its style lighting: the
+    /// near grass's chain (it reaches styled light, no surface or glow).
+    pub(crate) fn shade_game_free_with(&self, lighting: Option<&str>) -> String {
+        let files = SHARED_NAMES.map(|name| match lighting {
+            _ if name == "game_surface.wgsl" => self.base_surface.as_str(),
+            Some(source) if name == "game_lighting.wgsl" => source,
+            _ => self.source(name),
+        });
         format!("{}\n{}", include_str!("shaders/virtual_member.wgsl"), files.join("\n"))
     }
     /// The hooks the game in this snapshot changed, with `lighting` as its
@@ -118,7 +127,7 @@ impl Snapshot {
         let grass_common = include_str!("shaders/grass_common.wgsl");
         LightingSources {
             transparency: format!("{shade}\n{}", self.source("transparency.wgsl")),
-            grass: format!("{shade}\n{grass_common}\n{}", self.source("grass_transition.wgsl")),
+            grass: format!("{}\n{grass_common}\n{}", self.shade_game_free_with(lighting), self.source("grass_transition.wgsl")),
             grass_selection: format!("{free}\n{grass_common}\n{}\n{}", crate::foliage_compact::selection_source(), include_str!("shaders/grass_compact.wgsl")),
             far_grass: format!("{free}\n{}", self.source("far_grass.wgsl")),
             voxel: format!("{free}\n{}\n{}", self.source("voxel_forest.wgsl"),include_str!("shaders/shadow_damage_query.wgsl")),
@@ -221,7 +230,14 @@ impl GameFree {
 /// The chain as [`crate::wind::shade_source_with`] reads it, but with the
 /// engine's own game surface and lighting (no game hook).
 pub(crate) fn game_free_shade_source() -> String {
-    let files = SHARED_NAMES.map(source_without_game);
+    game_free_shade_source_with(None)
+}
+/// [`game_free_shade_source`] with `lighting` as its style lighting.
+pub(crate) fn game_free_shade_source_with(lighting: Option<&str>) -> String {
+    let files = SHARED_NAMES.map(|name| match lighting {
+        Some(source) if name == "game_lighting.wgsl" => source.to_owned(),
+        _ => source_without_game(name),
+    });
     format!("{}\n{}", include_str!("shaders/virtual_member.wgsl"), files.join("\n"))
 }
 
@@ -688,6 +704,7 @@ mod game_free {
     const LIGHT: Hooks = Hooks { surface: false, glow: false, lighting: true };
     const GLOW_LIGHT: Hooks = Hooks { surface: false, glow: true, lighting: true };
     const ALL: Hooks = Hooks { surface: true, glow: true, lighting: true };
+    const SURFACE_LIGHT: Hooks = Hooks { surface: true, glow: false, lighting: true };
 
     #[test]
     fn shade_kernels_reach_these_hooks() {
@@ -698,10 +715,15 @@ mod game_free {
             ("shade_compact_ambient", NONE),
             ("shade_compact_light", GLOW_LIGHT), ("shade_compact_lamps", GLOW_LIGHT),
             ("shade_voxels", LIGHT),
-            // One body (shade_full) behind SHADE_SPLIT: the light and terms
-            // halves still reach the surface in the call graph.
+            // The full split in stages: only the surface kernel runs the
+            // material (full_material, game_surface), only the light stage
+            // (full_light) the glow; the terms kernel shares the light
+            // stage's body, so it reaches the glow and styled light too.
+            // Styled light is reached by every kernel of full_pixel (its
+            // voxel pixels, shade_voxel).
+            ("shade_full_surface", SURFACE_LIGHT),
+            ("shade_full_terms", GLOW_LIGHT), ("shade_full_light", GLOW_LIGHT), ("shade_full_light_terms", GLOW_LIGHT),
             ("shade", ALL), ("shade_simple", ALL), ("shade_compact", ALL), ("shade_compact_surface", ALL),
-            ("shade_full_surface", ALL), ("shade_full_terms", ALL), ("shade_full_light", ALL), ("shade_full_light_terms", ALL),
         ] {
             assert_eq!(t.get(entry), Some(&hooks), "{entry}");
         }
@@ -725,6 +747,28 @@ mod game_free {
             @compute @workgroup_size(1) fn plain() {}");
         assert_eq!(t["uses"], LIGHT);
         assert_eq!(t["plain"], NONE);
+    }
+
+    /// The near grass (grass_transition.wgsl) reaches styled light, never
+    /// a game's surface or glow, so it is made from the game-free chain
+    /// with the game's lighting (grass.rs `shader_source_with`).
+    #[test]
+    fn near_grass_reaches_only_lighting() {
+        let s = with_surface(&game("neon-siege"));
+        let grass_common = include_str!("shaders/grass_common.wgsl");
+        // The game's whole chain, so a call into its surface would show.
+        let t = table(&format!("{}\n{grass_common}\n{}", s.shade(), s.source("grass_transition.wgsl")));
+        for entry in ["grass_vs", "grass_fs", "grass_motion_fs", "grass_depth_fs"] {
+            let hooks = t.get(entry).unwrap_or_else(|| panic!("{entry}"));
+            assert!(!hooks.surface && !hooks.glow, "{entry} reaches {hooks:?}");
+        }
+        assert!(t["grass_fs"].lighting && t["grass_motion_fs"].lighting);
+        // The same text for every game without styled lighting.
+        let base = Snapshot::read(None).unwrap();
+        assert_eq!(s.lighting(None).grass, base.lighting(None).grass);
+        let lit = "const WRITE_STYLE_TAGS = true;\nfn game_lighting(s: LightingSample) -> StyledLight { return StyledLight(s.radiance, 1u); }";
+        assert_eq!(s.lighting(Some(lit)).grass, base.lighting(Some(lit)).grass);
+        assert_ne!(s.lighting(Some(lit)).grass, base.lighting(None).grass);
     }
 
     fn with_surface(surface: &str) -> Snapshot {
@@ -751,7 +795,10 @@ mod game_free {
         // The texts are equal: no second module.
         assert!(GameFree::new(&built_in.shade(), free.clone(), built_in.customised(None)).text.is_none());
         let g = GameFree::new(&b.shade(), free.clone(), b.customised(None));
-        assert!(g.text.is_some() && g.wants("classify") && g.wants("shade_compact_light") && !g.wants("shade") && !g.wants("shade_full_light"));
+        assert!(g.text.is_some() && g.wants("classify") && g.wants("shade_compact_light") && !g.wants("shade") && !g.wants("shade_full_surface"));
+        // A custom surface with the default glow and lighting: the full
+        // split's light and terms kernels are shared.
+        assert!(["shade_full_terms", "shade_full_light", "shade_full_light_terms"].iter().all(|e| g.wants(e)));
     }
 
     fn built_in_surface_with(albedo: &str) -> String {
@@ -774,6 +821,7 @@ mod game_free {
         assert_eq!(with_surface(&glow).customised(None), Hooks { surface: false, glow: true, lighting: false });
         let g = GameFree::new(&with_surface(&glow).shade(), base.shade(), with_surface(&glow).customised(None));
         assert!(g.wants("classify") && g.wants("shade_compact_ambient") && !g.wants("shade_compact_light") && g.wants("shade_voxels"));
+        assert!(!g.wants("shade_full_light") && !g.wants("shade_full_terms") && g.wants("shade_full_surface"));
     }
 
     /// The game-free module validates on its own, and every kernel made
@@ -786,10 +834,13 @@ mod game_free {
         let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
             .validate(&module).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
         for entry in ["classify", "bake_sky_visibility", "fog_inject", "terrain_coarse", "rsm_gather", "rsm_filter1", "rsm_filter2", "rsm_filter4",
-            "shade_compact_ambient", "shade_compact_light", "shade_compact_lamps", "shade_voxels"] {
+            "shade_compact_ambient", "shade_compact_light", "shade_compact_lamps", "shade_voxels",
+            "shade_full_terms", "shade_full_light", "shade_full_light_terms"] {
             for light_tiles in [0.0, 1.0] {
                 let mut constants = naga::back::PipelineConstants::default();
                 constants.insert("LIGHT_TILES".into(), light_tiles);
+                let split = match entry { "shade_full_terms" => 3.0, "shade_full_light" | "shade_full_light_terms" => 2.0, _ => 0.0 };
+                constants.insert("SHADE_SPLIT".into(), split);
                 constants.insert("SHADE_DIAGNOSTICS".into(), 0.0);
                 naga::back::pipeline_constants::process_overrides(&module, &info, Some((naga::ShaderStage::Compute, entry)), &constants)
                     .unwrap_or_else(|e| panic!("{entry}: {e}"));

@@ -70,10 +70,14 @@ pub(crate) fn raster_source() -> String {
 }
 #[cfg(test)]
 pub(crate) fn shader_source() -> String { shader_source_with(None) }
+/// The near grass reaches no game surface or glow (test
+/// shaders::game_free::near_grass_reaches_only_lighting): built from the
+/// game-free chain, with the game's style lighting if it has one, so a game
+/// without styled lighting shares it.
 fn shader_source_with(lighting: Option<&str>) -> String {
     format!(
         "{}\n{}\n{}",
-        crate::wind::shade_source_with(lighting),
+        crate::shaders::game_free_shade_source_with(lighting),
         include_str!("shaders/grass_common.wgsl"),
         crate::shaders::source("grass_transition.wgsl")
     )
