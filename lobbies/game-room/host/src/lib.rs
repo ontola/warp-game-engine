@@ -895,6 +895,14 @@ pub mod page {
                 self.lobby.host.public_confirmed = true;
                 self.lobby.set_public(true);
             }
+            // The page's notice (strangers.js), drawn by the room as a card.
+            if let Some(notice) = NOTICE.with(|n| n.borrow_mut().take()) { self.lobby.notice = notice; }
+            #[cfg(target_arch = "wasm32")]
+            for id in std::mem::take(&mut self.lobby.notice_pressed) {
+                use wasm_bindgen::JsCast;
+                let Some(window) = web_sys::window() else { continue };
+                if let Ok(f) = js_sys::Reflect::get(&window, &"splitscreenNotice".into()).and_then(|f| f.dyn_into::<js_sys::Function>()) { let _ = f.call1(&window, &id.into()); }
+            }
             // Bigger overlay on a phone: the screen is small in the hand.
             if let Some(dp) = app::web::short_side_dp() { game_room::hud::set_ui_scale(game_room::hud::ui_for_dp(dp)); }
             with(|h| if h.load_error_at.is_some_and(|t| t.elapsed().as_secs_f32() > 15.0) {
@@ -1858,7 +1866,30 @@ pub mod page {
     #[wasm_bindgen]
     pub fn story_reply() -> Option<String> { warp::web::story_reply() }
 
-    thread_local! { static PUBLIC_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+    thread_local! {
+        static PUBLIC_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// The page's newest notice, until the room's next tick takes it:
+        /// Some(None) takes the notice away.
+        static NOTICE: std::cell::RefCell<Option<Option<game_room::card::Card>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// A notice from the page (strangers.js), as JSON {kicker, title, line,
+    /// busy, buttons: [{id, label, main}]}, or "" for none. The room draws
+    /// it under its controller card; a clicked button calls the page's
+    /// `window.splitscreenNotice(id)`.
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    pub fn room_notice(json: String) {
+        let v: Value = serde_json::from_str(&json).unwrap_or(Value::Null);
+        let card = v.is_object().then(|| {
+            let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+            let buttons = v["buttons"].as_array().into_iter().flatten().map(|b| game_room::card::CardButton {
+                id: b["id"].as_str().unwrap_or_default().into(), label: b["label"].as_str().unwrap_or_default().into(), main: b["main"] == true,
+            }).collect();
+            game_room::card::Card { kicker: s("kicker"), title: s("title"), line: s("line"), hideable: false, hops: false, rim: game_room::card::Rim::Plain, glyph: None, buttons, busy: v["busy"] == true }
+        });
+        NOTICE.with(|n| *n.borrow_mut() = Some(card));
+    }
 
     /// The page's yes to strangers (strangers.js): the room's switch goes to Public.
     #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]

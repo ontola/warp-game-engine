@@ -44,7 +44,7 @@ pub struct Toast { pub text: String, pub color: Color, pub until: f32 }
 /// What came back from the host's web port on a worker thread.
 pub enum Web { Links(Value), PickupRefused(String) }
 
-fn monotonic() -> f64 {
+pub(crate) fn monotonic() -> f64 {
     static START: std::sync::OnceLock<web_time::Instant> = std::sync::OnceLock::new();
     START.get_or_init(web_time::Instant::now).elapsed().as_secs_f64()
 }

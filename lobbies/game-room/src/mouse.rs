@@ -114,6 +114,13 @@ impl Lobby {
         if p.pressed {
             // Hide on the controller card (card.rs).
             if let Some(card) = self.room_card() && crate::card::layout(&card, size, crate::hud::ui(size[1] as f32)).1.is_some_and(|r| inside(r, at)) { self.hide_card(); return; }
+            // The page's notice: a button goes back to the page; the card eats the click.
+            if let Some(notice) = self.notice.clone() {
+                let scale = crate::hud::ui(size[1] as f32);
+                let r = crate::card::notice_rect(self, &notice, size, scale);
+                if let Some((id, _)) = crate::card::button_rects(&notice, r, scale).into_iter().find(|(_, b)| inside(*b, at)) { self.notice_pressed.push(id); return; }
+                if inside(r, at) { return; }
+            }
             // The visit field over the QR code: a click types into it, a
             // click anywhere else lets it go.
             if self.visit_at(at, size) { if !self.visit_typing() { self.open_visit(None); } return; }

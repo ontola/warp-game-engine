@@ -185,6 +185,14 @@ pub fn draw(lobby: &Lobby, size: [u32; 2], _alpha: f32) -> HudDrawList {
         let hover = lobby.mouse.at.is_some_and(|m| crate::card::layout(&card, size, scale).1.is_some_and(|r| crate::card::inside(r, m)));
         crate::card::draw(&mut c, &card, size, scale, hover, lobby.card_nod());
     }
+    // The host page's notice, under it (card.rs notice_rect).
+    if let Some(notice) = &lobby.notice && lobby.accepts_input() && !lobby.visit_typing() {
+        c.over();
+        let r = crate::card::notice_rect(lobby, notice, size, scale);
+        crate::card::paint(&mut c, notice, r, None, scale, crate::card::MAX_LINE, false, None);
+        let hover = lobby.mouse.at.and_then(|m| crate::card::button_rects(notice, r, scale).into_iter().find(|(_, b)| crate::card::inside(*b, m)).map(|(id, _)| id));
+        crate::card::paint_buttons(&mut c, notice, r, scale, hover.as_deref());
+    }
 
     // Toasts, bottom centre; in the catalog view top centre, clear of its
     // buttons and hints.
