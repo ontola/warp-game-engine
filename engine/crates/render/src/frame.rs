@@ -551,11 +551,13 @@ fn cull_profile(scene:&crate::scene::Scene) {
 }
 
 /// Metres from a camera within which skinned bodies cast into the shared
-/// sun map (`KERN_SUN_SKINNED_M`; 0 = everywhere). Android: 24, the near map.
+/// sun map (`KERN_SUN_SKINNED_M`; 0 = everywhere). Android: 12, where the
+/// near map (24 m, full detail to ~11 m) draws them too. At 24 they were
+/// ~370k of Warp Theft Auto's 495k shared-map triangles by day (12: 284k).
 fn sun_skinned_metres() -> Option<f32> {
     static M: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
     *M.get_or_init(|| crate::switches::SUN_SKINNED_M.parse::<f32>()
-        .or(cfg!(target_os = "android").then_some(24.0)).filter(|m| *m > 0.0))
+        .or(cfg!(target_os = "android").then_some(12.0)).filter(|m| *m > 0.0))
 }
 
 fn split_cull_timing() -> bool {
@@ -5923,7 +5925,7 @@ impl Renderer {
             shadow_uniform.lod = [views.len().min(4) as f32, factor * SHADOW_SIZE as f32 / (2.0 * extent), 0.0, 0.0];
         }
         // Skinned bodies cast into the shared map only near a camera
-        // (KERN_SUN_SKINNED_M, default 24 m on Android, off elsewhere; the
+        // (KERN_SUN_SKINNED_M, default 12 m on Android, off elsewhere; the
         // static sun cache needs camera-independent depth, so not with it).
         if let Some(metres) = sun_skinned_metres().filter(|_| static_sun.is_none()) {
             for (k, v) in views.iter().take(4).enumerate() {
