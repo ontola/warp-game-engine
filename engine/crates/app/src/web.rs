@@ -1266,6 +1266,17 @@ pub fn pipeline_log_take() -> String { render::pipeline_log::take().join("\n") }
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn pipeline_log_mark(name: &str) { render::pipeline_log::mark(name); }
 
+/// The quality slider (app::quality::Slider) from the page, for testing
+/// and a settings screen: `window.warp.set_quality_slider("auto:85")`,
+/// `"70"` (pinned) or `"auto"`. Returns false for text it does not read.
+/// Like the pipeline log it is per module: call it on the one that renders.
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn set_quality_slider(value: &str) -> bool {
+    crate::quality::Slider::parse(value).map(crate::quality::set_slider).is_some()
+}
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn quality_slider() -> String { crate::quality::slider().to_string() }
+
 /// Ask the running game for its next Game::state snapshot and take the previous
 /// reply, if any. Poll the module which owns the canvas (page or game worker).
 #[wasm_bindgen::prelude::wasm_bindgen]
@@ -1765,6 +1776,7 @@ impl Shell {
         let wait_ms = ms(t_out);
         let view = texture.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(live.config.format.add_srgb_suffix()), ..Default::default() });
         let quality = self.quality.get_or_insert_with(|| crate::quality::AdaptiveQuality::new(chase(self.game.target_fps()), screen_hz(self.mobile), Instant::now()).unwrap_or_else(|| unreachable!()));
+        if quality.set_slider(crate::quality::slider()) { log(&format!("{}: quality slider moved, {}", self.cfg.title, quality.label())); }
         // The refresh rate just became known: chase what the screen can show.
         if REFRESH.with(|r| { let (hz, used) = r.get(); r.set((hz, true)); hz.is_some() && !used }) { quality.set_target_fps(chase(self.game.target_fps()), screen_hz(self.mobile)); }
         // As natively: a large canvas starts from 1440 lines, 0 is native,
