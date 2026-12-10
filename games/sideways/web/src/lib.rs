@@ -11,19 +11,19 @@ use sideways::spec::{Cars, DEFAULT_CARS, GRID};
 mod car_audio;
 #[path = "../../app/src/car_look.rs"]
 mod car_look;
+#[path = "../../app/src/card_trees.rs"]
+mod card_trees;
 #[path = "../../app/src/chase_camera.rs"]
 mod chase_camera;
+mod controls;
+#[path = "../../app/src/driving_controls.rs"]
+mod driving_controls;
 #[path = "../../app/src/exhaust_fx.rs"]
 mod exhaust_fx;
 #[path = "../../app/src/race_hud.rs"]
 mod hud;
-#[path = "../../app/src/driving_controls.rs"]
-mod driving_controls;
-#[path = "../../app/src/card_trees.rs"]
-mod card_trees;
 #[path = "../../app/src/plant_species.rs"]
 mod plant_species;
-mod controls;
 mod scene;
 mod sound;
 #[path = "../../app/src/wheel_effects.rs"]
@@ -127,10 +127,21 @@ fn driver(input: Controls, keyboard: Option<bool>) -> Control {
 /// The trees the scene leaves out (card_trees::kept, as native's tree count)
 /// lose their trunk colliders too: no crashing into a tree that isn't drawn.
 fn thin_trees(race: &mut Race) {
-    let Some(scenery) = race.scenery.as_ref() else { return };
-    let sources: Vec<_> = scenery.trees.iter().map(|t| sideways::physics::TreeColliderSource {
-        root: [t.pos.0, t.pos.1, t.pos.2], scale: [t.scale, t.scale_y] }).collect();
-    let enabled: Vec<_> = sources.iter().map(|s| card_trees::kept(card_trees::DEFAULT_DENSITY, s.root)).collect();
+    let Some(scenery) = race.scenery.as_ref() else {
+        return;
+    };
+    let sources: Vec<_> = scenery
+        .trees
+        .iter()
+        .map(|t| sideways::physics::TreeColliderSource {
+            root: [t.pos.0, t.pos.1, t.pos.2],
+            scale: [t.scale, t.scale_y],
+        })
+        .collect();
+    let enabled: Vec<_> = sources
+        .iter()
+        .map(|s| card_trees::kept(card_trees::DEFAULT_DENSITY, s.root))
+        .collect();
     let result = sideways::physics::TreeColliderBaseline::capture(&race.phys, &sources)
         .and_then(|baseline| baseline.apply(&mut race.phys, 1.0, &enabled));
     if let Err(error) = result {
@@ -267,11 +278,29 @@ struct RallyGame {
     names: Vec<String>,
     menu: Option<(usize, app::ui::Menu)>,
     back: bool,
+    /// Drawn frames in a row that came quickly, for [`COUNTDOWN_SMOOTH`];
+    /// None until the first draw (headless runs never hold the start).
+    smooth: Option<u32>,
 }
 
+/// The start lights only count down once the stage has drawn this many
+/// quick frames: in the browser the first frames of a stage compile
+/// shaders for seconds, and the countdown ran out behind them so the
+/// bots seemed to have a head start (Joep, Zen on an M1).
+const COUNTDOWN_SMOOTH: u32 = 20;
+const SMOOTH_DT: f32 = 0.1;
+
 impl RallyGame {
-    fn d(&self) -> &Driving { self.driving.as_ref().expect("the race lives until the game is dropped") }
-    fn dm(&mut self) -> &mut Driving { self.driving.as_mut().expect("the race lives until the game is dropped") }
+    fn d(&self) -> &Driving {
+        self.driving
+            .as_ref()
+            .expect("the race lives until the game is dropped")
+    }
+    fn dm(&mut self) -> &mut Driving {
+        self.driving
+            .as_mut()
+            .expect("the race lives until the game is dropped")
+    }
 }
 
 #[cfg(any(target_arch = "wasm32", target_os = "android"))]
@@ -344,6 +373,7 @@ impl Game for RallyGame {
                 app::ui::MenuEvent::Select(i) => {
                     if i == 1 {
                         self.dm().next_stage();
+                        self.smooth = self.smooth.map(|_| 0);
                     }
                     if i == 2 {
                         self.back = true;
@@ -355,8 +385,16 @@ impl Game for RallyGame {
             }
         } else if let Some(seat) = controls.iter().position(|c| c.pressed.has(Buttons::START)) {
             self.menu = Some((seat, Default::default()));
+        } else if self.d().race.phase == "countdown"
+            && self.smooth.is_some_and(|n| n < COUNTDOWN_SMOOTH)
+        {
+            // Hold the lights until the stage draws smoothly.
         } else {
+            let round = self.d().race.round;
             self.dm().tick(controls);
+            if round != self.d().race.round && self.smooth.is_some() {
+                self.smooth = Some(0);
+            }
         }
     }
     fn escape(&mut self) -> bool {
@@ -384,7 +422,10 @@ impl Game for RallyGame {
             "seats":self.d().seats,"finish":race.stage.finish,"paused":self.menu.is_some(),"cars":cars}).to_string())
     }
     fn draw(&mut self, frame: &mut Frame) -> Result<Draw, String> {
-        let d = self.driving.as_mut().expect("the race lives until the game is dropped");
+        let d = self
+            .driving
+            .as_mut()
+            .expect("the race lives until the game is dropped");
         let alpha = if self.menu.is_some() {
             1.0
         } else {
@@ -405,6 +446,11 @@ impl Game for RallyGame {
             ..Default::default()
         };
         let stage_changed = self.built.as_ref().is_none_or(|(r, _)| *r != d.race.round);
+        self.smooth = Some(if stage_changed || frame.dt > SMOOTH_DT {
+            0
+        } else {
+            self.smooth.unwrap_or(0).saturating_add(1)
+        });
         if stage_changed {
             self.built = Some((d.race.round, scene::build(&d.race, &self.assets, &poses)?));
         }
@@ -428,7 +474,13 @@ impl Game for RallyGame {
         let mut hud = hud::build(&d.race, &order, &rects, &self.names, false, frame.size);
         if let Some((seat, menu)) = &self.menu {
             let devices: Vec<_> = (0..d.seats).map(app::seat_device).collect();
-            controls::menu(&mut hud, *seat, menu.focus, &devices, app::host_takes_back());
+            controls::menu(
+                &mut hud,
+                *seat,
+                menu.focus,
+                &devices,
+                app::host_takes_back(),
+            );
         } else if d.race.phase == "countdown" {
             for (&seat, &rect) in order.iter().zip(&rects) {
                 let device = app::seat_device(seat);
@@ -457,13 +509,24 @@ pub async fn load(players: usize, seed: u64) -> Result<(app::Config, Box<dyn Gam
     app::web::yield_to_browser().await;
     let t_race = web_time::Instant::now();
     let seats = players.clamp(1, 4);
-    let spare = SPARE.with(|s| s.borrow_mut().take()).filter(|(n, s, _, _)| *n == seats && *s == seed);
+    let spare = SPARE
+        .with(|s| s.borrow_mut().take())
+        .filter(|(n, s, _, _)| *n == seats && *s == seed);
     let (driving, spare_built) = match spare {
         Some((_, _, driving, built)) => (driving, built),
         None => (Driving::new(seats, seed)?, None),
     };
     // Which step of loading holds the page (Joep: the room never freezes).
-    app::web::log(&format!("Sideways: assets {:.0} ms, race {:.0} ms{}", (t_race - t).as_secs_f32() * 1000.0, t_race.elapsed().as_secs_f32() * 1000.0, if spare_built.is_some() { " (race and stage from the prepared copy)" } else { "" }));
+    app::web::log(&format!(
+        "Sideways: assets {:.0} ms, race {:.0} ms{}",
+        (t_race - t).as_secs_f32() * 1000.0,
+        t_race.elapsed().as_secs_f32() * 1000.0,
+        if spare_built.is_some() {
+            " (race and stage from the prepared copy)"
+        } else {
+            ""
+        }
+    ));
     let sound = match sound::Sound::new(&driving.race) {
         Ok(sound) => Some(sound),
         Err(error) => {
@@ -478,7 +541,10 @@ pub async fn load(players: usize, seed: u64) -> Result<(app::Config, Box<dyn Gam
     let poses: Vec<_> = driving.current.clone();
     let built = match spare_built.filter(|(round, _)| *round == driving.race.round) {
         Some(built) => Some(built),
-        None => Some((driving.race.round, scene::build_async(&driving.race, &assets, &poses).await?)),
+        None => Some((
+            driving.race.round,
+            scene::build_async(&driving.race, &assets, &poses).await?,
+        )),
     };
     let game = RallyGame {
         driving: Some(driving),
@@ -490,6 +556,7 @@ pub async fn load(players: usize, seed: u64) -> Result<(app::Config, Box<dyn Gam
         names: Vec::new(),
         menu: None,
         back: false,
+        smooth: None,
     };
     let config = app::Config {
         title: "Sideways".into(),

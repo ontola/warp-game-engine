@@ -5619,6 +5619,7 @@ dependencies = [
  "toml",
  "vfs",
  "web-time",
+ "wgpu",
 ]
 
 [[package]]
