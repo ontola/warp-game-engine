@@ -37,6 +37,25 @@ fn animate(@builtin(global_invocation_id) id: vec3<u32>) {
     // Body: crouch squashes Y, shear leans X with height.
     let by = (ey + ex * pose.shear) * pose.crouch;
     write(body_index, ex, by, ez, origin, s.meshes.x, s.meshes.y, scale * 0.9, scale);
+    // Rigged humans draw themselves (at the body instance's translation);
+    // the arms instance can carry a helmet modelled for a 1 m person about
+    // the head centre (Crowd::set_helmet).
+    let helmet=bitcast<u32>(u.ring.w);
+    if u.counts.z != 0u && helmet > 0u {
+        let h=s.params.x;
+        let hc=cos(s.pos_yaw.w);let hs=sin(s.pos_yaw.w);
+        let head=pose.origin+vec3<f32>(0.0,h*0.93*pose.crouch,0.0);
+        var a=instances[body_index + 1u];
+        a.r0=vec4<f32>(hc*h,0.0,hs*h,head.x);
+        a.r1=vec4<f32>(0.0,h,0.0,head.y);
+        a.r2=vec4<f32>(-hs*h,0.0,hc*h,head.z);
+        a.sphere=vec4<f32>(head,h*0.15);
+        a.first_cluster=bitcast<u32>(u.ring.z);
+        a.cluster_count=helmet;
+        a.scale=h;
+        instances[body_index + 1u]=a;
+        return;
+    }
     // Arms: raised with the cheer, spread outward (they sit at x = +-0.21).
     let arm = 1.0 - panic;
     if u.mood.w > 0.0 {

@@ -81,6 +81,7 @@ pub struct Crowd {
     receipts: VecDeque<Receipt>,
     hits:Vec<CrowdHits>,
     reset_reactions: bool,
+    helmet: [u32; 2],
 }
 
 impl Crowd {
@@ -99,7 +100,7 @@ impl Crowd {
         }
         scene.crowd = Some(CrowdSpec { first: first as u32, capacity: capacity as u32 });
         Crowd { first, capacity, count: 0, seats: Vec::new(), seats_dirty: true, human_identities: None, ambient_lux: None, positions: Vec::new(), alive: vec![0; capacity], dirty: Some((0, capacity)),
-            excitement: 0.0, panic: 0.0, arm_pivot: 0.0, ring: Vec2::ZERO, stimuli: Vec::new(), receipts: VecDeque::new(), hits:Vec::new(), reset_reactions:true }
+            excitement: 0.0, panic: 0.0, arm_pivot: 0.0, ring: Vec2::ZERO, stimuli: Vec::new(), receipts: VecDeque::new(), hits:Vec::new(), reset_reactions:true, helmet: [0; 2] }
     }
 
     /// Seat a new crowd (a new level); everyone alive, nobody fleeing.
@@ -132,6 +133,16 @@ impl Crowd {
     }
 
     pub fn uses_humans(&self) -> bool { self.human_identities.is_some() }
+
+    /// Rigged spectators wear `mesh` on their heads (Space Racer's spherical
+    /// space helmets, Joep 10 December 2026). Model it for a person 1 m tall,
+    /// around the head centre, +Z towards the arena; it scales with each
+    /// seat's height and follows the cheer jump. It takes the seat's spare
+    /// instance (the blocky arms), so it costs no extra instances or passes.
+    pub fn set_helmet(&mut self, scene: &Scene, mesh: usize) {
+        let m = &scene.meshes[mesh];
+        self.helmet = [m.first_cluster, m.cluster_count];
+    }
 
     /// The ambient the Warp Humans receive, in sky lux (the hemisphere
     /// `Lighting::sky_lux` otherwise gives them: half of it on a vertical
@@ -269,7 +280,8 @@ impl Crowd {
         let seats = std::mem::take(&mut self.seats_dirty).then_some(bytemuck::cast_slice::<_, u8>(&self.seats));
         let u = Uniform {
             mood: [time, self.excitement, self.panic, self.arm_pivot],
-            ring: [self.ring.x, self.ring.y, 0.0, 0.0],
+            // z/w: the helmet mesh (first cluster, cluster count) as f32 bits.
+            ring: [self.ring.x, self.ring.y, f32::from_bits(self.helmet[0]), f32::from_bits(self.helmet[1])],
             // All reserved seats run: unseated ones are dead and empty out.
             counts: [self.capacity as u32, self.first as u32, u32::from(self.human_identities.is_some()), self.count as u32],
 

@@ -1219,6 +1219,20 @@ pub fn venue_on() -> bool {
 /// are only the crowd pass's required stand-in meshes: the humans renderer
 /// draws the people. The minimum renderer (phones, Quest) and the browser
 /// build keep the empty stands.
+/// A round glass space helmet with a metal neck ring, for a person 1 m tall
+/// about the head centre (Crowd::set_helmet). Joep, 10 December 2026: the
+/// crowd in spherical space helmets, cheap and on the GPU: one small mesh in
+/// each spectator's spare instance.
+fn space_helmet(scene: &mut Scene) -> usize {
+    use render::scene::{CLEARCOAT, Material};
+    let glass = scene.add_material(Material { tint: [0.035, 0.05, 0.065], layer: -1, roughness: 0.04, metal: 0., flags: CLEARCOAT, scale: 1. });
+    let metal = scene.add_material(Material { tint: [0.62, 0.64, 0.68], layer: -1, roughness: 0.3, metal: 1., flags: 0, scale: 1. });
+    let mut dome = render::primitives::sphere(glass, 12, 18);
+    for v in &mut dome.vertices { v.pos = (Vec3::from(v.pos) * 0.1 + Vec3::new(0., 0., 0.01)).to_array(); }
+    let mut ring = render::primitives::torus(metal, 0.18, 18, 6);
+    for v in &mut ring.vertices { v.pos = (Vec3::from(v.pos) * Vec3::new(0.08, 0.06, 0.08) + Vec3::new(0., -0.085, 0.01)).to_array(); }
+    scene.add_mesh(&render::cluster::ClusterMesh::build(&[dome.part(), ring.part()]))
+}
 fn spectator_crowd(scene: &mut Scene, race: &Race, spots: &[(Vec3, f32, f32)], materials: &mut HashMap<String, u32>)
     -> Option<render::crowd::Crowd> {
     // Diagnostic only (A/B timing): SPACERACER_CROWD=0 keeps the stands empty.
@@ -1246,6 +1260,8 @@ fn spectator_crowd(scene: &mut Scene, race: &Race, spots: &[(Vec3, f32, f32)], m
     }).collect();
     crowd.set_seats(scene, &seats, glam::Vec2::ZERO);
     crowd.set_humans(race.world.track.seed as u64, &seats);
+    let helmet = space_helmet(scene);
+    crowd.set_helmet(scene, helmet);
     // The stands are lit by the authored ambient cube (Stage::build: 0.7 of
     // the level sideways, 1.0 up), not the sky: give the people the same
     // light, as the sky hemisphere that matches it sideways.
