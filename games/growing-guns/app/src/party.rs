@@ -116,6 +116,10 @@ pub enum Ev {
     /// Build this match: `humans` seated players (names), `bots` more.
     Prepare { humans: Vec<Seat>, bots: usize },
     Profiles(Vec<Seat>),
+    /// The seated human in slot `k` left the party mid-match (kicked in the
+    /// lobby, phone gone): their soldier goes back to a bot, their view
+    /// closes, and the match goes on. Never a reload (Joep, 10 December 2026).
+    Left(usize),
     /// Seated players' own stick sensitivity (seat order, multiplier).
     Sticks(Vec<(usize, f32)>),
     /// The app picked the next round's modifier (None: back to random).
@@ -201,6 +205,9 @@ impl Party {
                         out.push(Ev::Prepare { humans: self.seats.clone(), bots });
                         out.push(self.sticks_ev());
                         self.host.prepare(session);
+                        // Leaves arrive live as party_updated; newcomers play
+                        // from the next match.
+                        let _ = self.host.client.notify_participation(&self.host.session, false);
                     }
                     Command::Start { session } => if self.host.start(&session) { println!("[splitscreen-club] start {session}"); },
                     Command::Pause { session } => { self.host.pause(&session); }
@@ -212,6 +219,15 @@ impl Party {
                     Command::Roster { seats } | Command::PlayersUpdated { seats } => {
                         // Names and colours follow the lobby; the seats driving the match stay.
                         let named = Self::humans(&seats);
+                        if !self.host.session.is_empty() && self.seats.len() > 1 {
+                            for k in (0..self.seats.len()).rev() {
+                                let id = &self.seats[k].player_id;
+                                if !id.is_empty() && !named.iter().any(|s| &s.player_id == id) && self.seats.len() > 1 {
+                                    self.seats.remove(k);
+                                    out.push(Ev::Left(k));
+                                }
+                            }
+                        }
                         for seat in &mut self.seats {
                             if let Some(profile) = named.iter().find(|s| s.player_id == seat.player_id) {
                                 seat.name.clone_from(&profile.name);

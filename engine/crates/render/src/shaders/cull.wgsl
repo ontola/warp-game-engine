@@ -274,8 +274,11 @@ fn projected(err: f32, c: vec3<f32>, r: f32) -> f32 {
 // only within lod.z metres of a camera (lod_cams, lod.w of them). A Warp
 // Human is ~40k triangles with no coarser level; further away the near map
 // still has it (phones: 58 pedestrians were 2.3 M sun triangles, 78 ms).
+// Phones also leave out SMALL casters there (bounding radius under 1.25 m:
+// street silhouettes, props, hands), whatever their kind: their shadows are
+// a few texels of a 2048 map and Warp Theft Auto had 768 silhouettes casting.
 fn far_skinned_caster(inst: Instance) -> bool {
-    if view.lod.z <= 0.0 || (inst.flags & 64u) == 0u { return false; }
+    if view.lod.z <= 0.0 || ((inst.flags & 64u) == 0u && inst.sphere.w >= 1.25) { return false; }
     for (var k = 0u; k < u32(view.lod.w); k++) {
         if distance(inst.sphere.xyz, view.lod_cams[k].xyz) < view.lod.z + inst.sphere.w { return false; }
     }

@@ -63,38 +63,34 @@ window.splitscreenConfirmPublic = () => {
   const here = (q.get('follow') || '').toUpperCase();
   const own = () => { const u = new URL(location.href); for (const k of ['follow', 'strangers', 'r']) u.searchParams.delete(k); return u.pathname + u.search; };
 
-  const style = document.createElement('style');
-  style.textContent = `
-#strangers{position:fixed;top:16px;right:16px;z-index:6;display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 12px 10px 16px;border-radius:18px;max-width:min(420px,calc(100vw - 32px));box-sizing:border-box;
-  background:var(--panel,rgba(13,16,32,.88));border:1px solid var(--line,rgba(255,255,255,.1));box-shadow:var(--shadow);backdrop-filter:blur(8px);color:var(--text,#eef0fc);font:600 14px/1.35 Outfit,system-ui,sans-serif}
-#strangers small{display:block;color:var(--amber,#ffb454);font-weight:800;letter-spacing:.06em;text-transform:uppercase;font-size:11px}
-#strangers span{flex:1 1 200px}
-#strangers button,#strangers a{flex:none;min-height:36px;padding:0 14px;border:0;border-radius:10px;background:rgba(255,255,255,.1);color:var(--text,#eef0fc);font:800 14px Outfit,system-ui,sans-serif;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
-#strangers .go{background:var(--violet-deep,#5143ae);color:#fff}
-#strangers button:hover,#strangers a:hover{filter:brightness(1.2)}
-#strangers .spin{flex:none;width:16px;height:16px;border-radius:50%;border:2px solid rgba(255,255,255,.2);border-top-color:var(--amber,#ffb454);animation:strangers-spin .8s linear infinite}
-@keyframes strangers-spin{to{transform:rotate(360deg)}}`;
-  document.head.appendChild(style);
-  const card = document.createElement('div');
-  card.id = 'strangers';
-  card.setAttribute('role', 'status');
+  // Drawn by the room, as a card under its controller card: the same
+  // component, type and buttons on every host (Joep, 10 December 2026: this
+  // was an HTML card over the room's, in other type). window.warp.room_notice
+  // takes it; a clicked button comes back as window.splitscreenNotice(id).
   let showing = '';
-  const show = (title, text, buttons, busy) => {
-    // The same card again (the search in the background): leave it be, so
-    // the spinner keeps turning and "Link copied" stays.
-    const key = JSON.stringify([title, text, buttons.map(b => b[0]), !!busy]);
-    if (key === showing && card.isConnected) return;
-    showing = key;
-    card.innerHTML = (busy ? '<i class="spin" aria-hidden="true"></i>' : '') + `<span><small>${title}</small>${text}</span>`;
-    for (const [label, act, main] of buttons) {
-      const b = document.createElement(typeof act === 'string' ? 'a' : 'button');
-      b.textContent = label;
-      if (typeof act === 'string') b.href = act; else { b.type = 'button'; b.onclick = act; }
-      if (main) b.className = 'go';
-      card.appendChild(b);
-    }
-    if (!card.isConnected) (document.body ? document.body.appendChild(card) : addEventListener('DOMContentLoaded', () => document.body.appendChild(card)));
+  let actions = {};
+  let pending = null;
+  const send = () => {
+    if (pending === null) return;
+    if (!window.warp?.room_notice) { setTimeout(send, 250); return; }
+    window.warp.room_notice(pending);
+    pending = null;
   };
+  window.splitscreenNotice = id => {
+    const act = actions[id];
+    if (typeof act === 'string') location.href = act; else act?.(id);
+  };
+  const show = (kicker, title, line, buttons, busy) => {
+    // The same card again (the search in the background): leave it be.
+    const key = JSON.stringify([kicker, title, line, buttons.map(b => b[0]), !!busy]);
+    if (key === showing) return;
+    showing = key;
+    actions = {};
+    const list = buttons.map(([label, act, main], i) => { actions['b' + i] = act; return { id: 'b' + i, label, main: !!main }; });
+    pending = JSON.stringify({ kicker, title, line, busy: !!busy, buttons: list });
+    send();
+  };
+  const shown = () => showing !== '';
 
   const signIn = () => {
     try { localStorage.setItem('gamenight_after_login', JSON.stringify({ path: '/play/?strangers=1', until: Date.now() + 15 * 60 * 1000 })); } catch (e) {}
@@ -103,30 +99,32 @@ window.splitscreenConfirmPublic = () => {
   // Invite friends (Joep, 7 December 2026: with no couch open, the card
   // should get people to share their room): the share sheet where there is
   // one, else the link copied, with the room's own link (as its QR code).
-  const invite = async e => {
+  let invited = 'Invite friends';
+  const looking = () => show('Play with strangers', 'Looking for a couch', 'Invite friends while you wait.', [[invited, invite, true], ['Stop looking', own()]], true);
+  const invite = async () => {
     const room = await window.splitscreenRoom;
     const link = room ? `${room.origin}/?r=${room.room_code}` : location.origin + '/play/';
-    const button = e?.currentTarget;
     try {
       if (navigator.share) { await navigator.share({ title: 'Splitscreen Club', text: 'Come play on my couch', url: link }); return; }
     } catch (err) { if (err?.name === 'AbortError') return; }
-    try { await navigator.clipboard.writeText(link); if (button) button.textContent = 'Link copied'; }
-    catch (err) { if (button) button.textContent = room ? `Code ${room.room_code}` : link; }
+    try { await navigator.clipboard.writeText(link); invited = 'Link copied'; }
+    catch (err) { invited = room ? `Code ${room.room_code}` : 'Invite friends'; }
+    looking();
   };
   let again = 0;
   const next = async () => {
     // The first look: feedback at once. Later looks keep the card as it is.
-    if (!card.isConnected) show('Play with strangers', 'Looking for a couch…', [], true);
+    if (!shown()) show('Play with strangers', 'Looking for a couch', '', [], true);
     let r;
     try { r = await fetch(`${origin}/v1/rooms/strangers${here ? '?not=' + encodeURIComponent(here) : ''}`, { credentials: 'include' }); } catch (e) {}
-    if (r?.status === 401) return show('Play with strangers', 'Sign in first, so everybody here knows who they talk to. Friends with your room code never need to.', [['Sign in', signIn, true], ['My own room', own()]]);
+    if (r?.status === 401) return show('Play with strangers', 'Sign in first', 'So everybody here knows who they talk to. Friends with your room code never need to.', [['Sign in', signIn, true], ['Not now', own()]]);
     const rooms = r?.ok ? (await r.json()).rooms || [] : null;
-    if (!rooms) return show('Play with strangers', 'The club did not answer. Try again in a moment.', [['Try again', next, true], ['My own room', own()]]);
+    if (!rooms) return show('Play with strangers', 'The club did not answer', 'Try again in a moment.', [['Try again', next, true], ['Stop looking', own()]]);
     // None open: keep looking by itself, a spinner showing it (Joep, 7
     // December 2026: no Look again button, just always a spinner).
     if (!rooms.length) { clearTimeout(again); again = setTimeout(next, 8000); }
-    if (!rooms.length && here) return show('Looking for another couch…', 'Stay here meanwhile.', [['Leave', own()]], true);
-    if (!rooms.length) return show('Looking for a couch…', 'Invite friends while you wait.', [['Invite friends', invite, true], ['My own room', own()]], true);
+    if (!rooms.length && here) return show('Play with strangers', 'Looking for another couch', 'Stay here meanwhile.', [['Leave', own()]], true);
+    if (!rooms.length) return looking();
     // The emptiest few, one of them at random.
     const pick = rooms[Math.floor(Math.random() * Math.min(3, rooms.length))];
     const u = new URL(location.href);
@@ -137,7 +135,5 @@ window.splitscreenConfirmPublic = () => {
   };
   window.splitscreenStrangers = { next };
   if (!here) { next(); return; }
-  show('Strangers', 'You joined another couch. Say hi!', [['Next couch', next, true], ['Leave', own()]]);
-  // Out of the way once the game is on; still there on a hover.
-  setTimeout(() => { card.style.opacity = '.55'; card.onmouseenter = () => { card.style.opacity = ''; }; card.onmouseleave = () => { card.style.opacity = '.55'; }; }, 12000);
+  show('Play with strangers', 'You joined another couch', 'Say hi!', [['Next couch', next, true], ['Leave', own()]]);
 })();

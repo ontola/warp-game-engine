@@ -44,9 +44,9 @@ pub mod web;
 
 /// A line for the log: stderr, or the page's console in a browser.
 pub(crate) fn say(line: &str) {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     app::web::log(line);
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     eprintln!("{line}");
 }
 

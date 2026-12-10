@@ -69,6 +69,9 @@ pub mod page {
         /// People on the other couches of this online room (online.rs),
         /// shown in the room after this page's own players.
         pub(crate) others: Vec<Value>,
+        /// Since when the room shows a game that could not start
+        /// (party `load_error`): it goes after a while, or with the next game.
+        load_error_at: Option<web_time::Instant>,
         /// Where this page's own players stand in the room ([x, y, vx, vy,
         /// facing] by party id), sent to the other couches with their look.
         pub(crate) poses: std::collections::HashMap<String, [f64; 5]>,
@@ -475,38 +478,60 @@ pub mod page {
         h.last_keys = None;
     }
 
-    /// Whether `game` runs smoothly on this device (its measured `bench`
-    /// in library.json; game_room::host::Host::hardware_note).
-    fn smooth_here(party: &Value, game: &str) -> bool {
-        let Some(meta) = game_meta(party, game) else { return true };
-        let Some(device) = DEVICE.with(|d| d.borrow().clone()) else { return true };
-        let mut h = game_room::host::Host::default();
-        h.device = Some(device);
-        h.runs_smoothly(meta)
-    }
-
     thread_local! {
-        /// What the room last drew on, for [`smooth_here`].
-        static DEVICE: std::cell::RefCell<Option<game_room::host::HostDevice>> = const { std::cell::RefCell::new(None) };
         /// The shelf size the hardware notes were last logged for.
         static NOTED: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
     }
 
     /// The first game in the queue these players can play; the ones before
     /// it wait at the back.
-    fn next_game() {
+    /// The room's red "could not start" panel (party `load_error`).
+    pub(crate) fn show_load_error(h: &mut Host, game: &str, error: &str) {
+        h.party["load_error"] = json!({"title": title(&h.party, game), "error": error});
+        h.load_error_at = Some(web_time::Instant::now());
+        h.dirty = true;
+    }
+
+    /// `chosen` (Play now on that game): that one, if these players can
+    /// play it; if not the room says why and nothing else starts.
+    fn next_game(chosen: Option<&str>) {
+        if let Some(game) = chosen.filter(|g| !g.is_empty()) {
+            app::web::log(&format!("start requested {game}"));
+            // Following another couch: its host counts everyone's people.
+            #[cfg(target_arch = "wasm32")]
+            let following = super::online::following();
+            #[cfg(not(target_arch = "wasm32"))]
+            let following = false;
+            let unfit = if following { None } else { with(|h| unfit_reason(&h.party, game, h.players.max(1))) };
+            if let Some(why) = unfit {
+                app::web::log(&format!("{game}: not started: {why}"));
+                with(|h| show_load_error(h, game, &why));
+                return;
+            }
+            with(|h| if let Some(entries) = h.party["playlist"]["entries"].as_array_mut() {
+                if let Some(at) = entries.iter().position(|e| e["game"] == game) {
+                    let e = entries.remove(at);
+                    entries.push(e);
+                    h.dirty = true;
+                }
+            });
+            return start(game.to_string());
+        }
         let first = with(|h| {
             // Nobody here yet: pick as for one, so start() fetches it ahead.
             let players = h.players.max(1);
             let fits: Vec<bool> = h.party["playlist"]["entries"].as_array()?.iter().map(|e| e["game"].as_str().is_some_and(|g| fits(&h.party, g, players))).collect();
-            // A game measured too heavy for this device only when nothing else fits.
-            let smooth: Vec<bool> = h.party["playlist"]["entries"].as_array()?.iter().map(|e| e["game"].as_str().is_none_or(|g| smooth_here(&h.party, g))).collect();
-            let at = fits.iter().zip(&smooth).position(|(f, s)| *f && *s).or_else(|| fits.iter().position(|f| *f));
+            // The first that fits: the one the TV shows up next. Never one
+            // further on because this device measured it heavy (Joep, 10
+            // December: Spellstorm up next on the tablet started Neon Siege).
+            let at = fits.iter().position(|f| *f);
             let entries = h.party["playlist"]["entries"].as_array_mut()?;
+            let queue: Vec<&str> = entries.iter().filter_map(|e| e["game"].as_str()).collect();
             let Some(at) = at else {
-                app::web::log(&format!("nothing in the queue for {players} player(s)"));
+                app::web::log(&format!("nothing in the queue for {players} player(s) (queue: {})", queue.join(", ")));
                 return None;
             };
+            app::web::log(&format!("start next {} (queue: {})", entries[at]["game"].as_str().unwrap_or("?"), queue.join(", ")));
             let e = entries.remove(at);
             entries.push(e.clone());
             h.dirty = true;
@@ -626,6 +651,10 @@ pub mod page {
             h.cloud.free_seat(i);
             if let Some(own) = h.own_looks.get(i) { h.party["players"][i] = own.clone(); }
         } else {
+            // The game in play, or paused behind the room (someone kicked at
+            // the room mid-race), goes on without them: never a reload.
+            if h.on_screen.is_some() { app::web::player_leaves(i); }
+            else if let Some((_, parked)) = &mut h.paused { parked.game.player_leaves(i); }
             h.bound.remove(i);
             h.phone.remove(i);
             h.own_looks.remove(i);
@@ -823,7 +852,7 @@ pub mod page {
                     if i < entries.len() { let e = entries.remove(i); entries.push(e); }
                     h.dirty = true;
                 }),
-                "next" => next_game(),
+                "next" => next_game(msg["game"].as_str()),
                 "previous" => previous_game(),
                 "close_overlay" => resume(),
                 "leave_party" => with(|h| leave_party(h, msg["player_id"].as_str().unwrap_or_default())),
@@ -866,8 +895,21 @@ pub mod page {
                 self.lobby.host.public_confirmed = true;
                 self.lobby.set_public(true);
             }
+            // The page's notice (strangers.js), drawn by the room as a card.
+            if let Some(notice) = NOTICE.with(|n| n.borrow_mut().take()) { self.lobby.notice = notice; }
+            #[cfg(target_arch = "wasm32")]
+            for id in std::mem::take(&mut self.lobby.notice_pressed) {
+                use wasm_bindgen::JsCast;
+                let Some(window) = web_sys::window() else { continue };
+                if let Ok(f) = js_sys::Reflect::get(&window, &"splitscreenNotice".into()).and_then(|f| f.dyn_into::<js_sys::Function>()) { let _ = f.call1(&window, &id.into()); }
+            }
             // Bigger overlay on a phone: the screen is small in the hand.
             if let Some(dp) = app::web::short_side_dp() { game_room::hud::set_ui_scale(game_room::hud::ui_for_dp(dp)); }
+            with(|h| if h.load_error_at.is_some_and(|t| t.elapsed().as_secs_f32() > 15.0) {
+                h.load_error_at = None;
+                h.party["load_error"] = Value::Null;
+                h.dirty = true;
+            });
             if let Some(mut party) = with(|h| std::mem::take(&mut h.dirty).then(|| h.party.clone())) {
                 let ids = party["players"].as_array().map(|l| l.iter().filter_map(|p| p["id"].as_str().map(String::from)).collect()).unwrap_or_default();
                 self.lobby.set_local(ids);
@@ -919,7 +961,7 @@ pub mod page {
             super::worker_game::poll(with(|h| (h.paused.is_none() && h.on_screen.is_none() && h.loading.is_none()).then_some(h.players.max(1))));
             if app::web::take_report_key() { with(|h| h.chord = Some(Chord::ReportBug)); }
             match with(|h| h.chord.take()) {
-                Some(Chord::Next) => next_game(),
+                Some(Chord::Next) => next_game(None),
                 Some(Chord::Previous) => previous_game(),
                 Some(Chord::ReportBug) => report_room_bug(),
                 None => {}
@@ -965,7 +1007,6 @@ pub mod page {
             let total = self.lobby.host.library().len();
             if self.lobby.host.device.as_ref() != Some(&device) || NOTED.with(|n| n.replace(total)) != total {
                 let measured = self.lobby.host.library().iter().filter(|g| g["bench"][device.gpu.as_str()].is_object()).count();
-                DEVICE.with(|d| *d.borrow_mut() = Some(device.clone()));
                 self.lobby.host.device = Some(device.clone());
                 let stutter: Vec<String> = self.lobby.host.library().iter().filter(|g| !self.lobby.host.runs_smoothly(g)).map(|g| g["id"].as_str().unwrap_or("?").to_string()).collect();
                 app::web::log(&format!("hardware notes: GPU '{}' {}x{}, {measured} of {total} games measured on it, may stutter: {}", device.gpu, device.size[0], device.size[1], if stutter.is_empty() { "none".into() } else { stutter.join(", ") }));
@@ -1043,6 +1084,11 @@ pub mod page {
             Some((id, folder, h.players, entry))
         });
         let Some((game, folder, players, entry)) = found else { app::web::log(&format!("{game}: not on this page, or a game is loading")); return };
+        // Timed step by step (app::load_report): the bar follows what this
+        // device took before, and the load goes to Sentry once its first
+        // frame is on screen (app::web's on_screen, Android's first frame
+        // after the switch).
+        app::load_report::begin(&game);
         app::web::progress(Some(0.05), &format!("Loading {}", with(|h| title(&h.party, &game))));
         // Firefox (and Zen): behind the page's curtain, the room not drawn
         // while the game compiles (app::web::curtain). An HTML game not
@@ -1148,8 +1194,18 @@ pub mod page {
                 h.dirty = true;
                 let (cfg, game_box) = match loaded {
                     Ok(l) => l,
-                    Err(e) => { app::web::log(&format!("{folder}: {e}")); app::web::progress(None, "Could not load"); return; }
+                    Err(e) => {
+                        app::web::log(&format!("{folder}: {e}"));
+                        app::load_report::cancel();
+                        app::web::progress(None, "Could not load");
+                        // Said in the room, on every host: the game and why
+                        // (Joep, 10 December 2026: a game that didn't load
+                        // was skipped without a word).
+                        show_load_error(h, &game, &e.to_string());
+                        return;
+                    }
                 };
+                if h.load_error_at.take().is_some() { h.party["load_error"] = Value::Null; }
                 app::web::log(&format!("{folder}: ready {:.0} ms after Play", t0.elapsed().as_secs_f32() * 1000.0));
                 h.paused = None;
                 // From the room: keep it. From another game (the page's
@@ -1545,11 +1601,14 @@ pub mod page {
             }
             _ => None,
         };
-        // The native phone host runs Warp games only: a web export (Godot's,
-        // `web_entry`) needs a browser page, so it stays off the shelf there
-        // instead of silently dropping out of the queue when picked.
-        #[cfg(target_os = "android")]
-        let library: Vec<Value> = library.into_iter().filter(|g| !g["web_entry"].is_string()).collect();
+        // Only what this host can start: a web export (Godot's, `web_entry`)
+        // needs a browser page, and each host builds in only some Rust games
+        // (builtin.rs). The rest stays off the shelf instead of being picked
+        // and silently skipped.
+        let (library, left_out): (Vec<Value>, Vec<Value>) = library.into_iter().partition(super::builtin::runs_here);
+        if !left_out.is_empty() {
+            app::web::log(&format!("Not on this host: {}", left_out.iter().filter_map(|g| g["title"].as_str()).collect::<Vec<_>>().join(", ")));
+        }
         // A game link (`?game=`) seats one player unless `?players=` says
         // otherwise: the first key, mouse look or A on a pad claims it.
         let players = warp::web::param("players").and_then(|p| p.parse().ok())
@@ -1594,6 +1653,10 @@ pub mod page {
         app::web::log(&format!("Game Room built in {:.0} ms", t0.elapsed().as_secs_f32() * 1000.0));
         // The demo party, with this page's games, no phones and nothing loading.
         let mut party = lobby.host.party.clone();
+        // A game this host loads for the TV always starts once loaded (or
+        // once someone joins); it can't only load (host.rs tv_station).
+        party["start_pending"] = json!(true);
+        party["start_hold"] = json!(false);
         let library: Vec<Value> = library.into_iter().enumerate().map(|(i, mut g)| { if g["color"].is_null() { g["color"] = json!(COLORS[i % COLORS.len()]); } g }).collect();
         // The queue starts in a fresh random order each time (Joep: not the
         // same first game every evening).
@@ -1807,7 +1870,30 @@ pub mod page {
     #[wasm_bindgen]
     pub fn story_reply() -> Option<String> { warp::web::story_reply() }
 
-    thread_local! { static PUBLIC_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+    thread_local! {
+        static PUBLIC_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// The page's newest notice, until the room's next tick takes it:
+        /// Some(None) takes the notice away.
+        static NOTICE: std::cell::RefCell<Option<Option<game_room::card::Card>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// A notice from the page (strangers.js), as JSON {kicker, title, line,
+    /// busy, buttons: [{id, label, main}]}, or "" for none. The room draws
+    /// it under its controller card; a clicked button calls the page's
+    /// `window.splitscreenNotice(id)`.
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    pub fn room_notice(json: String) {
+        let v: Value = serde_json::from_str(&json).unwrap_or(Value::Null);
+        let card = v.is_object().then(|| {
+            let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+            let buttons = v["buttons"].as_array().into_iter().flatten().map(|b| game_room::card::CardButton {
+                id: b["id"].as_str().unwrap_or_default().into(), label: b["label"].as_str().unwrap_or_default().into(), main: b["main"] == true,
+            }).collect();
+            game_room::card::Card { kicker: s("kicker"), title: s("title"), line: s("line"), hideable: false, hops: false, rim: game_room::card::Rim::Plain, glyph: None, buttons, busy: v["busy"] == true }
+        });
+        NOTICE.with(|n| *n.borrow_mut() = Some(card));
+    }
 
     /// The page's yes to strangers (strangers.js): the room's switch goes to Public.
     #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]

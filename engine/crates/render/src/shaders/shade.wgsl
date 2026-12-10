@@ -2063,11 +2063,15 @@ fn stage_sun_visibility(p:vec3<f32>,plane_n:vec3<f32>)->f32 {
         }
         orientation=sign(shadow_cross2(triangle[1]-triangle[0],triangle[2]-triangle[0]));
     }
+    // A 4x4 tent (two texels each way) instead of a 2x2 bilinear footprint:
+    // with metre-wide texels the bilinear edge stair-stepped into sharp,
+    // jagged teeth on far canyon walls (Joep, 10 December 2026).
     var lit=0.;var total=0.;
-    for(var y=0;y<2;y++){for(var x=0;x<2;x++){
+    for(var y=-1;y<3;y++){for(var x=-1;x<3;x++){
         let pixel=clamp(base+vec2<i32>(x,y),vec2<i32>(0),size-1);
         if clipped && (orientation==0. || !shadow_triangle_contains(vec2<f32>(pixel),triangle[0],triangle[1],triangle[2],orientation)){continue;}
-        let weight=select(1.-f.x,f.x,x==1)*select(1.-f.y,f.y,y==1);
+        let away=abs(vec2<f32>(base+vec2<i32>(x,y))-q);
+        let weight=max(0.,2.-away.x)*max(0.,2.-away.y);
         let reference=c.z+dot(gradient,vec2<f32>(pixel)-q)-epsilon;
         lit+=weight*select(0.,1.,reference<=textureLoad(far_sun_tex,pixel,0,0));total+=weight;
     }}

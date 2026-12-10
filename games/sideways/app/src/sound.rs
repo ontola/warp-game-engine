@@ -17,12 +17,65 @@ use sideways::physics::Physics;
 
 #[path = "car_audio.rs"]
 mod car_audio;
-pub use car_audio::{controls, load_sounds, sound_id};
+pub use car_audio::{controls, load_sounds};
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use sideways::{spec::CarSpec, surfaces::Surface};
+
+    #[test]
+    fn shipped_rally_cars_use_their_own_firing_layout_and_muffler() {
+        let sounds = audio::Sounds::from_table(
+            car_audio::parse_sounds(include_str!("../../data/sounds.luau")).unwrap(),
+        );
+        let mut mufflers = Vec::new();
+        for (id, cylinders) in [("asti", 4), ("mv6", 5), ("toyama", 4)] {
+            let sound = sounds.for_car(id).unwrap();
+            assert_eq!(sound.name, sounds.get(id).unwrap().name);
+            assert_eq!(sound.cylinders, cylinders);
+            let muffler = sound.muffler.unwrap();
+            assert!(muffler.validate().is_ok() && muffler.packing > 0.0);
+            assert!(!mufflers.contains(&muffler));
+            mufflers.push(muffler);
+            if id == "toyama" { assert!(sound.headers[2] > sound.headers[0] * 1.5); }
+        }
+        assert!(sounds.get("ej3").unwrap().muffler.is_none());
+    }
+
+    #[test]
+    fn shifting_at_full_revs_does_not_emit_a_broadband_bang() {
+        let sounds = audio::Sounds::from_table(
+            car_audio::parse_sounds(include_str!("../../data/sounds.luau")).unwrap(),
+        );
+        const N: usize = 1024;
+        const SR: f32 = 48_000.0;
+        for id in sideways::spec::GRID {
+            let mut voice = audio::EngineVoice::new(sounds.for_car(id).unwrap(), SR, 1);
+            let mut controls = Controls {
+                rpm: 6800.0, throttle: 1.0, load: 0.95, gear: 3, speed: 30.0, cut: false,
+            };
+            voice.set(controls);
+            let mut pull = vec![0.0; 24_000];
+            voice.render_add(&mut pull, 1.0);
+            assert!(rms(&pull[12_000..]) > 0.025, "{id}: engine under load");
+
+            controls.throttle = 0.0;
+            controls.load = 0.0;
+            controls.cut = true;
+            voice.set(controls);
+            let mut shift = vec![0.0; 9_600]; // 200 ms including the throttle lift
+            voice.render_add(&mut shift, 1.0);
+            // Hann-window band RMS above 3 kHz in overlapping 21 ms windows;
+            // average whole-shift power misses the short anti-lag noise burst.
+            for window in shift.windows(N).step_by(N / 4) {
+                let spectrum = audio::analysis::spectrum(window, N);
+                let power: f32 = spectrum[64..].iter().map(|v| v * v).sum();
+                let treble_rms = (2.0 * power / (0.375 * (N * N) as f32)).sqrt();
+                assert!(treble_rms < 0.07, "{id}: shift treble {treble_rms:.4}");
+            }
+        }
+    }
 
     #[test]
     fn sound_controls_preserve_reversing_speed_and_mixed_ground() {
@@ -98,7 +151,7 @@ fn run_inner(args: &[String]) -> Result<(), String> {
         for p in &race.players {
             // The listener's own car gets `--model`; the others the pulse model.
             let m = if mixer.cars.len() == listen { model } else { audio::Model::Pulse };
-            mixer.add_car_model(sounds.for_car(sound_id(&p.car))?, mixer.cars.len() as u32 + 1, m);
+            mixer.add_car_model(sounds.for_car(p.car_id)?, mixer.cars.len() as u32 + 1, m);
         }
         firing = mixer.cars[listen].engine.firing_hz(1.0);
         let mut buf = vec![0.0; block * 2];

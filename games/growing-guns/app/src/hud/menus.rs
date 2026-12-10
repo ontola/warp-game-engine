@@ -167,7 +167,7 @@ fn items(screen: Screen, ctx: &Ctx) -> Vec<Item> {
         ],
         // Under Splitscreen Club, and in its browser host (the room is the
         // lobby there, and there are no iroh match IDs).
-        Screen::Pause if ctx.party.is_some() || cfg!(target_arch = "wasm32") => {
+        Screen::Pause if ctx.party.is_some() || cfg!(any(target_arch = "wasm32", target_os = "android")) => {
             let mut v = vec![
                 Item::Button("RESUME", Action::Resume, true), Item::Button("RESTART MATCH", Action::Rematch, !ctx.client),
                 Item::Button("BACK TO LOBBY", Action::Lobby, true),

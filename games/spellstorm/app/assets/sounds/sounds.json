@@ -474,6 +474,14 @@
     "source": "fs431019"
    }
   ],
+  "relic": [
+   {
+    "file": "relic-1.ogg",
+    "gain_db": -10.1,
+    "looping": false,
+    "source": "fs436128+fs348884+fs348911+fs348918+fs424248"
+   }
+  ],
   "revive": [
    {
     "file": "revive-1.ogg",
@@ -542,6 +550,20 @@
     "gain_db": 1.0,
     "looping": true,
     "source": "fs572395"
+   }
+  ],
+  "spray.water": [
+   {
+    "file": "spray.water-1.ogg",
+    "gain_db": 2.2,
+    "looping": true,
+    "source": "fs383713"
+   },
+   {
+    "file": "spray.water-2.ogg",
+    "gain_db": 12.9,
+    "looping": true,
+    "source": "fs580534"
    }
   ],
   "step": [

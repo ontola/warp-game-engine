@@ -100,7 +100,10 @@ impl Stage {
         let mut light = Lighting { sun_lux: 0.0, sky_lux: 0.0, fog_density: 0.0, fog_start: 1000.0, fog_end: 2000.0, ev100: ev,
             contrast: num(&env, "adjustment_contrast", 1.0), saturation: num(&env, "adjustment_saturation", 1.0),
             // The lobby uses 2x MSAA, no TAA: crisp pixel art.
-            taa: options.taa, sharpen: options.sharpen, ..Default::default() };
+            taa: options.taa, sharpen: options.sharpen,
+            // No sun or sky here: a bomb's fire and smoke (render::blast) are
+            // drawn against the exposure's white, as in Growing Guns' night.
+            fx_white_floor: 1.0, ..Default::default() };
         room.add_sprites(&mut scene, &room.camera);
         if !options.low { room.add_particles(&mut scene, &room.camera)?; }
         let labels = add_labels(&mut scene, &room);

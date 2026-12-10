@@ -202,6 +202,11 @@ impl Host {
             }
             let (Some(from), d) = (v["from"].as_u64(), &v["data"]) else { return };
             if d["type"] == "offer" {
+                if d["protocol"].as_str() != Some(crate::online::PROTOCOL) {
+                    log("online: follower has a different couch protocol");
+                    send_json(&wsc, serde_json::json!({ "to": from, "data": { "type": "incompatible" } }));
+                    return;
+                }
                 let Ok(pc) = rtc() else { return };
                 trickle(&pc, &wsc, from);
                 // The follower made the channel; take it when it arrives.
@@ -235,7 +240,7 @@ impl Host {
                         let init = RtcSessionDescriptionInit::new(RtcSdpType::Answer);
                         init.set_sdp(&sdp_of(&answer));
                         wait(pc.set_local_description(&init)).await?;
-                        send_json(&ws, serde_json::json!({ "to": from, "data": { "type": "answer", "sdp": sdp_of(&answer) } }));
+                        send_json(&ws, serde_json::json!({ "to": from, "data": { "type": "answer", "protocol": crate::online::PROTOCOL, "sdp": sdp_of(&answer) } }));
                         Ok(())
                     }.await;
                     if let Err(e) = r { log(&format!("online: answering couch {from}: {e}")); }
@@ -296,7 +301,7 @@ impl Client {
         ch.set_onmessage(Some(msg.as_ref().unchecked_ref()));
         ch.set_onclose(Some(close.as_ref().unchecked_ref()));
         open.forget(); msg.forget(); close.forget();
-        let (pcc, wsc) = (pc.clone(), ws.clone());
+        let (pcc, wsc, connection) = (pc.clone(), ws.clone(), state.clone());
         on_message(&ws, move |v| {
             if v["you"].is_u64() {
                 trickle(&pcc, &wsc, 0);
@@ -309,7 +314,7 @@ impl Client {
                         let init = RtcSessionDescriptionInit::new(RtcSdpType::Offer);
                         init.set_sdp(&sdp_of(&offer));
                         wait(pc.set_local_description(&init)).await?;
-                        send_json(&ws, serde_json::json!({ "to": 0, "data": { "type": "offer", "sdp": sdp_of(&offer) } }));
+                        send_json(&ws, serde_json::json!({ "to": 0, "data": { "type": "offer", "protocol": crate::online::PROTOCOL, "sdp": sdp_of(&offer) } }));
                         Ok(())
                     }.await;
                     if let Err(e) = r { log(&format!("online: offer: {e}")); }
@@ -317,6 +322,14 @@ impl Client {
                 return;
             }
             let d = &v["data"];
+            if d["type"] == "incompatible"
+                || (d["type"] == "answer" && d["protocol"].as_str() != Some(crate::online::PROTOCOL))
+            {
+                log("online: host and follower need the same engine version");
+                connection.borrow_mut().closed = true;
+                pcc.close();
+                return;
+            }
             if d["type"] == "answer" {
                 let (pc, sdp) = (pcc.clone(), d["sdp"].as_str().unwrap_or_default().to_string());
                 wasm_bindgen_futures::spawn_local(async move {

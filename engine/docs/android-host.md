@@ -24,7 +24,9 @@ It is the browser host itself ([browser.md](browser.md),
   `game_room::loading` (see "Loading screen" below), not by the shell.
 - `warp::web` (Luau games from fetched folders), the vfs (files handed over
   first, then the filesystem) and the built-in Rust games' `web::load`
-  (Spellstorm, Space Racer) compile for Android too.
+  (Spellstorm, Space Racer, Growing Guns) compile for Android too. Each
+  game crate's own Quest `android_main` sits behind its default feature
+  `quest`, which the host turns off; Sideways is still browser-only.
 
 ## Threads and lifecycle
 

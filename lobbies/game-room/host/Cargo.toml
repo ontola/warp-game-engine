@@ -47,6 +47,7 @@ warp = { path = "../../../engine/crates/warp" }
 script = { path = "../../../engine/crates/script" }
 spellstorm-app = { path = "../../../games/spellstorm/app" }
 spaceracer-app = { path = "../../../games/spaceracer/app", default-features = false }
+growing-guns-app = { path = "../../../games/growing-guns/app", default-features = false }
 serde = { workspace = true }
 serde_json.workspace = true
 web-time = "1.1"

@@ -1,7 +1,8 @@
 //! Minimal forward renderer for plain mesh scenes. CPU owner/frustum selection,
 //! coarsest authored mesh LOD, indexed instancing, vertex lighting, no postprocess.
 use crate::{Gpu,Scene,Lighting,ViewRect,FrameStats,scene::GpuInstance};
-use glam::{Mat4,Vec3,Vec4};
+use glam::{Vec3,Vec4};
+use crate::frame::ViewMatrices;
 use bytemuck::{Pod,Zeroable};
 use wgpu::util::DeviceExt;
 use std::{collections::{HashMap,BTreeMap},ops::Range};
@@ -19,7 +20,11 @@ struct Part {indices:Range<u32>,material:u32,lava:bool,blend:bool,
 struct RigidDraw {model:usize,rows:[[f32;4];3],base:u32,hidden_views:u8,centre:Vec3}
 /// Joint rows the palette buffer holds: 16 characters of 64 joints.
 const PALETTE_ROWS:usize=16*64*3;
-struct Mesh {parts:Vec<Part>}
+/// A mesh's levels, finest first: (LOD error in metres, its parts). Each
+/// owner draws the coarsest level whose error spans at most a pixel.
+struct Mesh {lods:Vec<(f32,Vec<Part>)>}
+/// Coarser cuts each mesh gets beside its finest one (metres of error).
+const LOD_ERRORS:[f32;4]=[0.01,0.03,0.1,0.3];
 struct Target {size:[u32;2],color:wgpu::Texture,depth:wgpu::Texture,instances:wgpu::Buffer,capacity:usize,uniform:wgpu::Buffer,bind:wgpu::BindGroup}
 /// What the low tier (`Lit`) reads from the main renderer.
 pub(crate) struct LitInputs<'a> {pub albedo:&'a wgpu::TextureView,pub headlights:&'a wgpu::Buffer,pub scene_tables:&'a wgpu::Buffer,pub instances:&'a wgpu::Buffer,pub source:String,
@@ -80,26 +85,70 @@ pub(crate) struct Forward {
     pub(crate) profiler:crate::gpu_profile::Profiler, pub(crate) profiling:bool, query:Option<(wgpu::QuerySet,wgpu::Buffer)>, sequence:u64, pub(crate) profile_frame_id:Option<u64>,
     meshes:Vec<Mesh>,ranges:HashMap<(u32,u32),usize>,owners:Vec<GpuInstance>,targets:Vec<Target>,
 }
+/// The low tier's default LOD error, metres (`KERN_FORWARD_ERROR_M`).
+pub const COARSE_ERROR_M: f32 = 0.1;
+/// `list` (triangles into `vertices`) simplified to at most `error` metres,
+/// borders kept so parts of one mesh stay closed. Indices stay global.
+fn simplify_fixed(vertices:&[crate::cluster::Vertex],list:&[u32],error:f32)->Vec<u32> {
+    let mut local=HashMap::new();let mut global=Vec::new();
+    let remapped:Vec<u32>=list.iter().map(|&g|*local.entry(g).or_insert_with(||{global.push(g);global.len()as u32-1})).collect();
+    let positions:Vec<[f32;3]>=global.iter().map(|&g|vertices[g as usize].pos).collect();
+    let Ok(adapter)=meshopt::VertexDataAdapter::new(bytemuck::cast_slice(&positions),12,0) else {return list.to_vec()};
+    meshopt::simplify(&remapped,&adapter,0,error,meshopt::SimplifyOptions::LockBorder|meshopt::SimplifyOptions::ErrorAbsolute,None)
+        .into_iter().map(|i|global[i as usize]).collect()
+}
 impl Forward {
     pub fn new(gpu:&Gpu,scene:&Scene,materials:&wgpu::Buffer,lit:Option<LitInputs>)->Self {
         let mut indices=Vec::new();let mut meshes=Vec::new();let mut ranges=HashMap::new();
-        // The coarsest clusters (the minimum renderer, phones), or the
-        // finest where a game asked for the low tier at full detail: the
-        // coarsest drop thin detail (Spellstorm's fence bars, a broken arch).
-        let finest=scene.graphics.forward_lit;
+        // One LOD cut for the whole scene: the coarsest clusters whose error
+        // stays within `error` metres (the minimum renderer, phones), or the
+        // finest where a game asked for the low tier at full detail. Not the
+        // DAG's roots: those drop thin detail (Spellstorm's fence bars) and
+        // tore holes in Space Racer's road (Tab S9+, 10 December 2026).
+        // Any error threshold is a crack-free cut (cluster.rs tests).
+        let error=if scene.graphics.forward_lit {0.0} else {crate::switches::FORWARD_ERROR_M.parse::<f32>().filter(|e|*e>=0.0).unwrap_or(COARSE_ERROR_M)};
+        let mut triangles=0usize;let mut per_mesh=Vec::new();
+        // Phones (Dead Miles on a Tab S9+, 10 December 2026): one finest cut
+        // for every owner drew 36k-triangle bodies at any distance. Coarser
+        // cuts per mesh, picked per owner by distance (`render`).
+        let levels:Vec<f32>=std::iter::once(error).chain(LOD_ERRORS.into_iter().filter(|e|*e>error)).collect();
         for mesh in &scene.meshes {
-            let mut by_material:BTreeMap<u32,Vec<u32>>=BTreeMap::new();
-            for c in &scene.clusters[mesh.first_cluster as usize..(mesh.first_cluster+mesh.cluster_count)as usize] {
-                if if finest {!(c.own_error<=0.0 && c.parent_error>0.0)} else {c.parent_error<=1e30} {continue;}
-                let out=by_material.entry(c.material).or_default();
-                for &tri in &scene.tris[c.first_tri as usize..(c.first_tri+c.tri_count)as usize] {
-                    for k in 0..3 {out.push(scene.cluster_verts[c.first_vert as usize+((tri>>(k*8))&255)as usize]);}
+            let before=triangles;
+            let clusters=&scene.clusters[mesh.first_cluster as usize..(mesh.first_cluster+mesh.cluster_count)as usize];
+            // Fixed meshes (skinned characters, build_fixed) have no LOD DAG:
+            // their coarser levels are simplified here, indices only, so the
+            // same vertices still skin. Dead Miles drew nineteen 30k-triangle
+            // Warp Humans at full detail on a Tab S9+ (10 December 2026).
+            let fixed=clusters.iter().all(|c|c.parent_error==f32::MAX);
+            let mut lods:Vec<(f32,Vec<Part>)>=Vec::new();let mut last=usize::MAX;
+            let mut finest:BTreeMap<u32,Vec<u32>>=BTreeMap::new();
+            for (k,&level) in levels.iter().enumerate() {
+                let mut by_material:BTreeMap<u32,Vec<u32>>=BTreeMap::new();let mut count=0usize;
+                if fixed && k>0 {
+                    for (&material,list) in &finest {let out=simplify_fixed(&scene.vertices,list,level);count+=out.len()/3;by_material.insert(material,out);}
+                } else {
+                    for c in clusters {
+                        if !(c.own_error<=level && c.parent_error>level) {continue;}
+                        count+=c.tri_count as usize;
+                        let out=by_material.entry(c.material).or_default();
+                        for &tri in &scene.tris[c.first_tri as usize..(c.first_tri+c.tri_count)as usize] {
+                            for t in 0..3 {out.push(scene.cluster_verts[c.first_vert as usize+((tri>>(t*8))&255)as usize]);}
+                        }
+                    }
                 }
+                if k==0 {triangles+=count;if fixed {finest=by_material.clone();}}
+                // A level no coarser than the one before adds nothing.
+                if k>0 && count*10>=last*9 {continue;}
+                last=count;
+                let mut parts=Vec::new();
+                for (material,list) in by_material {if list.is_empty(){continue;}let start=indices.len()as u32;indices.extend(list);let flags=scene.materials[material as usize].flags;parts.push(Part{indices:start..indices.len()as u32,material,lava:flags&crate::scene::LAVA!=0,blend:flags&crate::scene::BLEND!=0,solid:flags&(crate::scene::BLEND|crate::scene::ALPHA_TEST)==0});}
+                lods.push((level,parts));
             }
-            let mut parts=Vec::new();
-            for (material,list) in by_material {let start=indices.len()as u32;indices.extend(list);let flags=scene.materials[material as usize].flags;parts.push(Part{indices:start..indices.len()as u32,material,lava:flags&crate::scene::LAVA!=0,blend:flags&crate::scene::BLEND!=0,solid:flags&(crate::scene::BLEND|crate::scene::ALPHA_TEST)==0});}
-            ranges.insert((mesh.first_cluster,mesh.cluster_count),meshes.len());meshes.push(Mesh{parts});
+            per_mesh.push((triangles-before,meshes.len()));
+            ranges.insert((mesh.first_cluster,mesh.cluster_count),meshes.len());meshes.push(Mesh{lods});
         }
+        eprintln!("low tier: {triangles} mesh triangles at a {error} m LOD cut");
+        if crate::switches::FORWARD_ERROR_M.get().is_some() {per_mesh.sort();per_mesh.reverse();eprintln!("  largest meshes (triangles, mesh): {:?}",&per_mesh[..per_mesh.len().min(8)]);}
         // Characters go after the scene's vertices, outside the cluster data.
         let mut all_vertices=scene.vertices.clone();let mut rigid_models=Vec::new();
         for model in &scene.rigid_models {
@@ -191,7 +240,7 @@ impl Forward {
         let instances=gpu.device.create_buffer(&wgpu::BufferDescriptor{label:None,size:64,usage:wgpu::BufferUsages::VERTEX|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
         Target{size,color,depth,instances,capacity:1,uniform,bind}
     }
-    pub fn render(&mut self,gpu:&Gpu,views:&[ViewRect],matrices:&[Mat4],camera_views:&[Mat4],sprites:&crate::sprites::SpriteSlot,fx:&crate::fx::FxSlot,light:&Lighting,spots:&[crate::headlights::SpotLight],beams:&[crate::volumetric::GpuLight],output:Option<&wgpu::Texture>,external:Option<&[&wgpu::Texture]>)->Result<FrameStats,String> {
+    pub fn render(&mut self,gpu:&Gpu,views:&[ViewRect],matrices:&[ViewMatrices],sprites:&crate::sprites::SpriteSlot,fx:&crate::fx::FxSlot,light:&Lighting,spots:&[crate::headlights::SpotLight],beams:&[crate::volumetric::GpuLight],output:Option<&wgpu::Texture>,external:Option<&[&wgpu::Texture]>)->Result<FrameStats,String> {
         let ticket=if self.profiling {
         let names:Vec<_>=(0..views.len()).flat_map(|_|["minimum_geometry","minimum_fx","minimum_sprites"]).collect();
         let ranges:Vec<_>=(0..views.len()).map(|i|(i as u32,i*3..i*3+3)).collect();
@@ -207,9 +256,11 @@ impl Forward {
         let query=ticket.as_ref().and(self.query.as_ref()).map(|q|&q.0);
         let mut stats=FrameStats::default();let mut enc=gpu.device.create_command_encoder(&Default::default());
         for (vi,view) in views.iter().enumerate(){
-            let vp=matrices[vi];let rows:[Vec4;4]=std::array::from_fn(|i|vp.row(i));
+            let vp=matrices[vi].view_projection;let rows:[Vec4;4]=std::array::from_fn(|i|vp.row(i));
             let planes=[rows[3]+rows[0],rows[3]-rows[0],rows[3]+rows[1],rows[3]-rows[1],rows[3]-rows[2]];
-            let mut groups:Vec<Vec<usize>>=vec![Vec::new();self.meshes.len()];
+            let mut groups:Vec<Vec<(usize,usize)>>=vec![Vec::new();self.meshes.len()];
+            // Pixels one metre spans at distance 1 m in this view.
+            let px_m=view.h as f32/(2.0*(view.cam.fov_y*0.5).tan()).max(1e-4);
             for (owner,i) in self.owners.iter().enumerate(){
                 if i.cluster_count==0 || (i.flags>>(8+vi))&1!=0 {continue;}
                 let c=Vec3::from_slice(&i.sphere[..3]);let r=i.sphere[3];
@@ -219,14 +270,21 @@ impl Forward {
                     if self.draw_distance>0.0 && d-r>self.draw_distance {continue;}
                     if r<d*self.min_angle {continue;}
                 }
-                if let Some(&mesh)=self.ranges.get(&(i.first_cluster,i.cluster_count)){groups[mesh].push(owner);}
+                if let Some(&mesh)=self.ranges.get(&(i.first_cluster,i.cluster_count)){
+                    let d=(c.distance(view.cam.pos)-r).max(0.1);let scale=i.scale.max(1e-3);
+                    let lod=self.meshes[mesh].lods.iter().rposition(|(e,_)|e*scale*px_m/d<=1.0).unwrap_or(0);
+                    groups[mesh].push((owner,lod));
+                }
             }
             let mut packed=Vec::new();let mut draws=Vec::new();
             for (mesh,owners) in self.meshes.iter().zip(groups){if owners.is_empty(){continue;}
-                for part in &mesh.parts {let start=packed.len()as u32;
-                    for &owner in &owners {let i=self.owners[owner];packed.push(Instance{rows:i.rows,material:part.material,flags:i.flags,pad:[0,owner as u32]});}
+                for (lod,(_,parts)) in mesh.lods.iter().enumerate() {
+                if !owners.iter().any(|o|o.1==lod) {continue;}
+                for part in parts {let start=packed.len()as u32;
+                    for &(owner,_) in owners.iter().filter(|o|o.1==lod) {let i=self.owners[owner];packed.push(Instance{rows:i.rows,material:part.material,flags:i.flags,pad:[0,owner as u32]});}
                     let end=packed.len()as u32;stats.triangles+=(part.indices.len()/3)as u32*(end-start);stats.submitted_vertices+=part.indices.len()as u64*(end-start)as u64;
                     draws.push((part.lava,part.blend,part.indices.clone(),start..end,part.solid));
+                }
                 }
             }
             for actor in &self.rigid_actors {
@@ -274,8 +332,13 @@ impl Forward {
                     for (_,_,indices,instances,solid) in &draws {if *solid {pass.draw_indexed(indices.clone(),0,instances.clone());}}
                     pass.set_pipeline(&l.opaque);
                 }
-                for (_,blend,indices,instances,_) in draws {
+                // Solid draws after the prepass take `shaded` (no depth write).
+                let mut current_solid=false;
+                for (_,blend,indices,instances,solid) in draws {
                     if blend && !blending && let Some(l)=lit {blending=true;sky(&mut pass,l);pass.set_pipeline(&l.blend);}
+                    if !blending && let Some(l)=lit && let Some(shaded)=&l.shaded && solid!=current_solid {
+                        current_solid=solid;pass.set_pipeline(if solid {shaded} else {&l.opaque});
+                    }
                     pass.draw_indexed(indices,0,instances);
                 }
                 if !blending && let Some(l)=lit {sky(&mut pass,l);}
@@ -284,11 +347,11 @@ impl Forward {
             if let Some(fx)=fx.0.lock().unwrap().as_mut() {
                 let white=((light.sun_lux*light.sun_dir.y.max(0.0)+light.sky_lux)/std::f32::consts::PI)
                     .max(light.fx_white_floor.max(0.0)/exposure);
-                fx.render_output(gpu,&mut enc,vi,target,&depth,view.cam,camera_views[vi],vp,vp,white,exposure,light,Vec3::splat(light.sky_lux/std::f32::consts::PI),Vec3::splat(light.sky_lux/std::f32::consts::PI),1.0,None,None)?;
+                fx.render_output(gpu,&mut enc,vi,target,&depth,view.cam,matrices[vi].view,vp,vp,white,exposure,light,Vec3::splat(light.sky_lux/std::f32::consts::PI),Vec3::splat(light.sky_lux/std::f32::consts::PI),1.0,None,None)?;
             }
             if let Some(q)=query {enc.write_timestamp(q,vi as u32*6+3);enc.write_timestamp(q,vi as u32*6+4);}
             if let Some(sprites)=sprites.0.lock().unwrap().as_mut() {
-                sprites.render_output(gpu,&mut enc,vi,target,&depth,view.cam,camera_views[vi],vp,vp,exposure)?;
+                sprites.render_output(gpu,&mut enc,vi,target,&depth,view.cam,matrices[vi].view,vp,vp,exposure)?;
             }
             if let Some(q)=query {enc.write_timestamp(q,vi as u32*6+5);}
             if external.is_none() && let Some(l)=&mut self.lit && l.glow.0>0.0 {let (strength,threshold)=l.glow;l.bloom.apply(gpu,&mut enc,vi,&t.color,strength,threshold);}
@@ -366,6 +429,12 @@ struct LitShaders {
 /// The low tier's pipelines for one output format.
 struct LitPipelines {
     opaque:wgpu::RenderPipeline,blend:wgpu::RenderPipeline,
+    /// Solid meshes after the depth prepass: depth already written, so no
+    /// write here. The shader can `discard` (cutouts), and a GPU runs depth
+    /// tests after shading for a pipeline that may discard AND writes depth:
+    /// every hidden layer was shaded anyway (Dead Miles on a Tab S9+, 48-52
+    /// ms whatever the triangle count, 10 December 2026).
+    shaded:Option<wgpu::RenderPipeline>,
     /// The sky where nothing was drawn (forward_lit.wgsl `fs_sky`).
     sky:wgpu::RenderPipeline,
     /// Depth only, for scenes with game surfaces (forward_lit.wgsl `vs`, `fs_depth`).
@@ -379,12 +448,12 @@ impl LitShaders {
         // stage too: the depth prepass and the shading then run the same
         // vertex code, so their depths match exactly (the shading tests
         // GreaterEqual against the prepass's depth).
-        let pipeline=|format,entry,blend:bool|gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("forward lit"),layout:Some(pl),
+        let pipeline=|format,entry,blend:bool,write:bool|gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("forward lit"),layout:Some(pl),
             vertex:wgpu::VertexState{module:free,entry_point:Some("vs"),compilation_options:Default::default(),buffers:&[
                 Some(wgpu::VertexBufferLayout{array_stride:32,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2]}),
                 Some(wgpu::VertexBufferLayout{array_stride:64,step_mode:wgpu::VertexStepMode::Instance,attributes:&wgpu::vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Uint32,7=>Uint32,8=>Uint32,9=>Uint32]})]},
             primitive:wgpu::PrimitiveState{cull_mode:None,..Default::default()},
-            depth_stencil:Some(wgpu::DepthStencilState{format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(!blend),depth_compare:Some(wgpu::CompareFunction::GreaterEqual),stencil:Default::default(),bias:Default::default()}),
+            depth_stencil:Some(wgpu::DepthStencilState{format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(write),depth_compare:Some(wgpu::CompareFunction::GreaterEqual),stencil:Default::default(),bias:Default::default()}),
             multisample:Default::default(),fragment:Some(wgpu::FragmentState{module,entry_point:Some(entry),compilation_options:Default::default(),
                 targets:&[Some(wgpu::ColorTargetState{format,blend:blend.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),write_mask:wgpu::ColorWrites::ALL})]}),multiview_mask:None,cache:gpu.pipeline_cache()});
         let depth_only=|format|gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("forward lit depth"),layout:Some(pl),
@@ -402,7 +471,7 @@ impl LitShaders {
             multisample:Default::default(),fragment:Some(wgpu::FragmentState{module:free,entry_point:Some(entry),compilation_options:Default::default(),
                 targets:&[Some(wgpu::ColorTargetState{format,blend:None,write_mask:wgpu::ColorWrites::ALL})]}),multiview_mask:None,cache:gpu.pipeline_cache()});
         let (fs,fs_sky)=if srgb {("fs_srgb","fs_sky_srgb")} else {("fs","fs_sky")};
-        LitPipelines{opaque:pipeline(format,fs,false),blend:pipeline(format,fs,true),sky:sky_pipeline(format,fs_sky),prepass:self.prepass.then(||depth_only(format))}
+        LitPipelines{opaque:pipeline(format,fs,false,true),blend:pipeline(format,fs,true,false),shaded:self.prepass.then(||pipeline(format,fs,false,false)),sky:sky_pipeline(format,fs_sky),prepass:self.prepass.then(||depth_only(format))}
     }
 }
 

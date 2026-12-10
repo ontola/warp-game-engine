@@ -4,7 +4,7 @@ use assets::skinned::{ActorHandle, Character};
 use glam::{Affine3A, Mat4, Quat, Vec3};
 use growing_guns::{Event, World, DT};
 use render::{Gpu, Renderer, Scene};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 use std::path::PathBuf;
 mod locomotion;
 use locomotion::{Locomotion, Stride};
@@ -252,9 +252,9 @@ pub(crate) fn grip_rotation(pitch: f32) -> Quat {
 
 fn load_rig() -> Result<Character, String> {
     let file = "player-rig.json";
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     return Character::load_animation_rig(&std::path::Path::new(crate::web::ROOT).join("assets/characters").join(file));
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     {
     let dir = if let Some(dir) = std::env::var_os("GG_CHARACTERS") {
         if dir == "off" { return Err("primitive roster selected".into()); }

@@ -230,14 +230,31 @@ fn display(rad:vec3<f32>)->vec3<f32> {
  return clamp(agx_eotf(v),vec3<f32>(0.0),vec3<f32>(1.0));
 }
 
+// shade.wgsl `albedo_lod_floor`: the finest resident mip of a layer.
+fn albedo_floor(layer:i32)->f32 {
+ let h=scene_tables[scene_tables[2].w];
+ if layer<0 || u32(layer)>=h.z {return 0.0;}
+ return bitcast<f32>(scene_tables[h.x+u32(layer)].y);
+}
+
 fn shade(in:Out)->vec4<f32> {
  let m=materials[in.material];
  // Sampled and differentiated before any branch on the material: WGSL
  // (Tint in Chrome and Firefox) allows implicit-LOD sampling and dpdx only
  // in uniform control flow, and the material varies per pixel. naga let
  // the branch through; the browser's room then drew nothing (7 Dec 2026).
- let t=textureSample(albedo,samp,in.uv,max(m.layer,0));
+ // Streamed layers (phones, texture_stream.rs) hold only their small
+ // mips at first: the level never goes finer than what is resident.
+ // Resident layers keep the hardware's (anisotropic) choice.
+ let uv_dx=dpdx(in.uv);let uv_dy=dpdy(in.uv);
  let p_dx=dpdx(in.world);let p_dy=dpdy(in.world);
+ let floor_lod=albedo_floor(m.layer);
+ var t:vec4<f32>;
+ if floor_lod>0.0 {
+  let texels=vec2<f32>(textureDimensions(albedo));
+  let footprint=max(length(uv_dx*texels),length(uv_dy*texels));
+  t=textureSampleLevel(albedo,samp,in.uv,max(m.layer,0),max(log2(max(footprint,1e-6)),floor_lod));
+ } else {t=textureSampleGrad(albedo,samp,in.uv,max(m.layer,0),uv_dx,uv_dy);}
  var base=m.tint;var alpha=1.0;
  if m.layer>=0 {base*=t.rgb;alpha=t.a;}
  if (m.flags&1u)!=0u && alpha<0.5 {discard;}

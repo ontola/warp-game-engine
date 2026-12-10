@@ -169,11 +169,15 @@ local function environment(c)
     end
     return e
 end
+local CAMERAS={"chase","trackside","drone","chase","trackside","drone","chase","trackside"}
 -- Source victory choreography and cruise guidance policy. Geometry/sweeps stay native.
 local function victory(c)
     local curve=c.curve
     local t=(c.age%4.8)/4.8
-    local shot=math.floor(c.age/4.8)%4
+    local cut=math.floor(c.age/4.8)
+    -- Chase shots ride along at offsets[shot]; trackside and drone shots are
+    -- free cameras (Joep: not only cameras bolted to the ship).
+    local shot=({0,0,0,1,0,0,3,0})[cut%#CAMERAS+1]
     local offsets={{-13+4*t,6,-21},{11,4.5,21-5*t},{20-4*t,9,-5},{-7,25-6*t,-23}}
     -- Keep racing after the classification is fixed. Look ahead for braking,
     -- and stagger boost decisions per driver rather than a synchronized parade.
@@ -198,7 +202,8 @@ local function victory(c)
         trim=clamp(c.crest*c.speed*.25,-.3,.3),
         line=clamp(-c.next_curve*35,-.24,.24)+.035*math.sin(c.age*.6+c.slot),
         heading=clamp(curve*c.speed*(.1+brake*.18),-.22,.22),bank=-steer*.19,
-        hop_height=24,offset=offsets[shot+1],fov=({58,52,56,62})[shot+1]}
+        hop_height=24,offset=offsets[shot+1],fov=({58,52,56,62})[shot+1],
+        camera=CAMERAS[cut%#CAMERAS+1],cut=cut}
 end
 local function missile(c)
     local speed=math.min(500,math.max(80,c.launch_speed)+math.max(0,c.age-.18)*620)

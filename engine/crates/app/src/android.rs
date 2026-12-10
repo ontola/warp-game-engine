@@ -41,6 +41,8 @@ thread_local! {
     static NEXT: RefCell<Option<(Parked, Option<Keep>)>> = const { RefCell::new(None) };
     static EXIT: RefCell<Option<Box<dyn FnMut(Exit) -> bool>>> = const { RefCell::new(None) };
     static JOINS: RefCell<Vec<(String, Option<[f32; 3]>)>> = const { RefCell::new(Vec::new()) };
+    /// Seats (controls order) whose players left since the last tick ([`player_leaves`]).
+    static LEAVES: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
     /// The host's players' names and colours, with a version ([`set_players`]).
     static NAMED: RefCell<(u64, Vec<(String, Option<[f32; 3]>)>)> = const { RefCell::new((0, Vec::new())) };
     static TAKES: Cell<bool> = const { Cell::new(false) };
@@ -98,6 +100,8 @@ pub fn quiet_progress() { QUIET.with(|q| q.set((true, q.get().1))); }
 /// The loading screen's progress (`None`: done), drawn at once.
 pub fn progress(fraction: Option<f32>, step: &str) {
     log(&format!("loading: {step}"));
+    // Measured once this device has loaded the game (load_report.rs).
+    let fraction = crate::load_report::shown(fraction, step);
     LOADING.with(|l| *l.borrow_mut() = (fraction, step.to_string()));
     if fraction.is_some() && QUIET.with(|q| q.get().1) { return; }
     let shown = SHELL.try_with(|s| s.try_borrow().map(|s| s.as_ref().is_some_and(|s| s.frames > 0)).unwrap_or(true)).unwrap_or(true);
@@ -106,7 +110,11 @@ pub fn progress(fraction: Option<f32>, step: &str) {
 
 /// The last [`progress`] reported, also after the first frame (the Game
 /// Room shows it on its loading card).
-pub fn loading() -> (Option<f32>, String) { LOADING.with(|l| l.borrow().clone()) }
+pub fn loading() -> (Option<f32>, String) {
+    let (f, step) = LOADING.with(|l| l.borrow().clone());
+    // Between calls, the measured bar moves on through a long step.
+    match f.and_then(|_| crate::load_report::live(&step)) { Some((m, words)) => (Some(m.max(f.unwrap_or(0.0))), words), None => (f, step) }
+}
 
 /// A short line over the picture, at the top: for `seconds`, or, without,
 /// until [`clear_banner`] (a notice that stays; passing lines show over it
@@ -598,6 +606,11 @@ fn exit(why: Exit) -> bool { EXIT.with(|e| match e.borrow_mut().as_mut() { Some(
 
 pub fn player_joins(name: &str, color: Option<[f32; 3]>) { JOINS.with(|j| j.borrow_mut().push((name.to_string(), color))); }
 
+/// The player in controls order `seat` left the party while the game on
+/// screen runs: it gets [`crate::Game::player_leaves`] before its next tick.
+/// (A game parked behind the room: call it on the [`Parked`] game itself.)
+pub fn player_leaves(seat: usize) { LEAVES.with(|l| l.borrow_mut().push(seat)); }
+
 /// The host's players in controls order, with names and colours: the
 /// running game gets [`crate::Game::players_named`] when they change, and
 /// a game that comes on (loaded or resumed) gets them before its first tick.
@@ -1023,6 +1036,7 @@ fn on_window(window: NativeWindow) -> Result<(), String> {
     }
     surface.configure(&gpu.device, &config);
     log(&format!("GPU: {} ({:?}), {}x{}, {:?}", gpu.info.name, gpu.info.backend, config.width, config.height, config.format));
+    crate::load_report::set_device(&gpu.info.name, &format!("{:?}", gpu.info.backend));
     direct_draws(&gpu.info.name);
     let limits = gpu.device.limits();
     log(&format!("{} storage buffers, {} sampled textures per shader stage", limits.max_storage_buffers_per_shader_stage, limits.max_sampled_textures_per_shader_stage));
@@ -1316,6 +1330,10 @@ impl Shell {
             }
             self.game.devices(&devices);
             let page = SEATS.with(|s| s.borrow_mut().as_mut().and_then(|f| f(&devices)));
+            for seat in LEAVES.with(|l| std::mem::take(&mut *l.borrow_mut())) {
+                let gone = self.game.player_leaves(seat);
+                log(&format!("{}: seat {seat} left{}", self.cfg.title, if gone { "; the game goes on without them" } else { "; kept until the next round" }));
+            }
             for (name, color) in JOINS.with(|j| std::mem::take(&mut *j.borrow_mut())) {
                 let now = self.game.player_joins(Some(&name), color);
                 log(&format!("{}: {name} {}", self.cfg.title, if now { "joined the game" } else { "joins from the next game" }));
@@ -1370,6 +1388,7 @@ impl Shell {
         let wait_ms = ms(t_out);
         let view = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let quality = self.quality.get_or_insert_with(|| crate::quality::AdaptiveQuality::new(self.game.target_fps(), requested_hz().map(f64::from), Instant::now()).unwrap_or_else(|| unreachable!()));
+        if quality.set_slider(crate::quality::slider()) { log(&format!("{}: quality slider moved, {}", self.cfg.title, quality.label())); }
         // A game that settles for 60 fps or less (the Game Room) asks for
         // sharpness: start at the panel's own height and let adaptive quality
         // find the most it can hold, not the 1080-line phone start.
@@ -1425,6 +1444,7 @@ impl Shell {
             log(&format!("{}: GPU {:.1} ms at {}x{} out, 3D {lines} lines{upscale}{tier}: {}", self.cfg.title, self.gpu_total, size[0], size[1], top.join(", ")));
         }
         if self.frames == 1 { log(&format!("first frame {:.1} s after start", self.started.elapsed().as_secs_f32())); QUIET.with(|q| q.set((q.get().0, q.get().0))); }
+        if self.switched.is_some() { crate::load_report::finish(); }
         if let Some(at) = self.switched.take() { log(&format!("{}: first frame {:.0} ms after the switch (game draw {draw_ms:.0} ms, renderer draw {:.0} ms)", self.cfg.title, at.elapsed().as_secs_f32() * 1000.0, ms(t_out))); }
         Ok(())
     }

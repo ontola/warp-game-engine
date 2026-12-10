@@ -2,6 +2,10 @@
 //! into a visibility buffer, shade every pixel once in HDR, tonemap. The
 //! sun's shadow map is a view of its own through the same cluster path.
 
+mod camera;
+pub(crate) use camera::ViewMatrices;
+#[cfg(test)]
+use camera::camera_view;
 use crate::Gpu;
 use crate::scene::Scene;
 use bytemuck::{Pod, Zeroable};
@@ -450,11 +454,14 @@ struct ShadowContent {
     alpha_cut: f32,
     lod_pixels: f32,
     valid: bool,
+    /// Depth for `view_proj` was submitted, even if casters moved since
+    /// (`shared_sun_every`: phones show it one more frame).
+    drawn: bool,
 }
 
 impl ShadowContent {
     fn pending(view_proj: Mat4, alpha_cut: f32, lod_pixels: f32) -> Self {
-        Self { view_proj, alpha_cut, lod_pixels, valid: false }
+        Self { view_proj, alpha_cut, lod_pixels, valid: false, drawn: false }
     }
     fn reusable(&self, view_proj: Mat4, alpha_cut: f32, lod_pixels: f32) -> bool {
         self.valid && self.view_proj.abs_diff_eq(view_proj, 1e-6)
@@ -462,7 +469,7 @@ impl ShadowContent {
             && self.lod_pixels.to_bits() == lod_pixels.to_bits()
     }
     fn invalidate(&mut self) { self.valid = false; }
-    fn submitted(&mut self) { self.valid = true; }
+    fn submitted(&mut self) { self.valid = true; self.drawn = true; }
 }
 
 /// Keep diagnostic shadow views operational even when direct sunlight is zero.
@@ -547,11 +554,20 @@ fn cull_profile(scene:&crate::scene::Scene) {
 }
 
 /// Metres from a camera within which skinned bodies cast into the shared
-/// sun map (`KERN_SUN_SKINNED_M`; 0 = everywhere). Android: 24, the near map.
+/// sun map (`KERN_SUN_SKINNED_M`; 0 = everywhere). Android: 0.5, i.e. only
+/// the near map (24 m, full detail to ~11 m) draws them. At 24 they were
+/// ~370k of Warp Theft Auto's 495k shared-map triangles by day (12: 284k).
 fn sun_skinned_metres() -> Option<f32> {
     static M: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
     *M.get_or_init(|| crate::switches::SUN_SKINNED_M.parse::<f32>()
-        .or(cfg!(target_os = "android").then_some(24.0)).filter(|m| *m > 0.0))
+        .or(cfg!(target_os = "android").then_some(0.5)).filter(|m| *m > 0.0))
+}
+
+/// Frames per shared sun map redraw (`KERN_SHARED_SUN_EVERY`; Android 2).
+fn shared_sun_every() -> u32 {
+    static N: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *N.get_or_init(|| crate::switches::SHARED_SUN_EVERY.parse::<u32>()
+        .unwrap_or(if cfg!(target_os = "android") { 2 } else { 1 }).max(1))
 }
 
 fn split_cull_timing() -> bool {
@@ -716,35 +732,6 @@ pub struct Camera {
 }
 
 /// A finite orthonormal view even when the craft points straight up/down.
-fn camera_view(cam: Camera, requested_up: Option<Vec3>) -> Mat4 {
-    let direction=(cam.target-cam.pos).try_normalize().unwrap_or(-Vec3::Z);
-    let mut up=requested_up.filter(|u|u.is_finite()).and_then(Vec3::try_normalize).unwrap_or(Vec3::Y);
-    if direction.cross(up).length_squared()<1e-8 {
-        up=if direction.y.abs()<0.9 {Vec3::Y}else{Vec3::Z};
-    }
-    let target=if (cam.target-cam.pos).length_squared()>1e-12 {cam.target}else{cam.pos+direction};
-    Mat4::look_at_rh(cam.pos,target,up)
-}
-
-#[cfg(test)]
-mod flight_camera_tests {
-    use super::*;
-    #[test]
-    fn view_roll_preserves_position_and_forward_and_handles_poles() {
-        let cam=Camera{pos:Vec3::new(1.0,2.0,3.0),target:Vec3::new(1.0,2.0,4.0),fov_y:1.0,near:0.1};
-        for up in [Vec3::Y,-Vec3::Y,Vec3::X,-Vec3::X] {
-            let view=camera_view(cam,Some(up));
-            assert!(view.transform_point3(cam.pos).length()<1e-5);
-            assert!((view.transform_point3(cam.target)+Vec3::Z).length()<1e-5);
-            assert!((view.transform_vector3(up)-Vec3::Y).length()<1e-5);
-        }
-        for direction in [Vec3::Y,-Vec3::Y,Vec3::ZERO] {
-            let view=camera_view(Camera{target:cam.pos+direction,..cam},Some(Vec3::Y));
-            assert!(view.is_finite());assert!((view.determinant()-1.0).abs()<1e-5);
-        }
-    }
-}
-
 /// Light and look for a frame, in physical units.
 #[derive(Clone, Debug)]
 pub struct Lighting {
@@ -2582,6 +2569,10 @@ impl Renderer {
             // A browser bakes on the page's only thread: every layer streams,
             // one a frame, so a scene never stalls the page for seconds.
             _ if cfg!(target_arch = "wasm32") => (stream_generated, stream_generated),
+            // Phones and tablets: baking WTA's 40 layers took 18 s of a Tab
+            // S9+ start (10 December 2026). A worker bakes them after the
+            // first frame instead; samples clamp to what is resident.
+            _ if cfg!(feature = "phone") => (true, true),
             _ => (scene.texture_streaming, stream_generated),
         };
         let can_stream = (stream_scene || stream_generated)
@@ -2596,7 +2587,10 @@ impl Renderer {
         let tails: Vec<bool> = streamed.iter().enumerate().map(|(l, &stream)| stream || scene.generated_textures.contains_key(&(l as u32))).collect();
         // Streaming defers uploads, but the allocation always contains the whole
         // resident mip chain. Apply the scene budget before allocating or baking.
-        let bias = u32::from(scene.graphics.texture_mip_bias).min(NORMAL_SIZE.ilog2() - 2);
+        // Phones and tablets draw at most ~1200 lines: half-size layers
+        // (a quarter of the memory and of the baking).
+        let phone_bias = if cfg!(feature = "phone") { 1 } else { 0 };
+        let bias = u32::from(scene.graphics.texture_mip_bias).max(phone_bias).min(NORMAL_SIZE.ilog2() - 2);
         let albedo_size = if scene.screen_layers.is_empty() { TEXTURE_SIZE >> bias } else { TEXTURE_SIZE };
         let normal_size = NORMAL_SIZE >> bias;
         let pipelines_only = PIPELINES_ONLY.load(std::sync::atomic::Ordering::Relaxed);
@@ -3154,7 +3148,12 @@ impl Renderer {
         let raster_opaque=(vb && raster_split).then(||[Some(raster_pipe_with(true,false,false,true,false)),Some(raster_pipe_with(false,false,false,true,false)),
             raster_sun_depth.as_ref().map(|_|raster_pipe_with(false,true,false,true,false)),raster_far_sun_depth.as_ref().map(|_|raster_pipe_with(false,true,false,true,false))]);
         startup.mark("raster_shadow_pipelines");
-        let sun_scene_bounds = (scene.gpu_forest.is_some() || crate::switches::SUN_SCENE_DEPTH.on())
+        // A stage scene (stage_sun) has tall static casters far up the sun
+        // ray: the fixed 400 m reach toward the sun clipped a Space Racer
+        // looping, so its shadow on a canyon wall vanished as the camera came
+        // near (Joep, 10 December 2026). Its caster bounds give the depth.
+        let sun_scene_bounds = (scene.gpu_forest.is_some() || (scene.stage_sun && !crate::switches::SUN_SCENE_DEPTH.off())
+            || crate::switches::SUN_SCENE_DEPTH.on())
             .then(|| std::sync::Mutex::new(crate::stability::SunSceneBounds::from_scene(scene)));
         let sun_cache_guard_m=crate::static_sun::configured_guard(crate::switches::SUN_CACHE_GUARD_METRES.get().as_deref());
         let sun_guard_bounds=(sun_cache_guard_m>0.0)
@@ -5464,6 +5463,14 @@ impl Renderer {
         Ok(())
     }
 
+    fn view_matrices(&self, views: &[ViewRect]) -> Vec<ViewMatrices> {
+        let up_axes = self.camera_up_axes.lock().unwrap();
+        let projections = self.camera_projections.lock().unwrap();
+        views.iter().enumerate().map(|(index, view)| {
+            ViewMatrices::for_view(view, up_axes.get(index).copied(), projections.get(index).copied())
+        }).collect()
+    }
+
     /// Render a plain minimum-profile scene directly into one full-size colour
     /// attachment per view. External owners (e.g. OpenXR) retain the textures.
     pub fn try_render_eye_targets(&self,gpu:&Gpu,views:&[ViewRect],light:&Lighting,targets:&[&wgpu::Texture])->Result<FrameStats,String> {
@@ -5473,11 +5480,8 @@ impl Renderer {
             !matches!(t.format(),wgpu::TextureFormat::Rgba8Unorm|wgpu::TextureFormat::Rgba8UnormSrgb)||!t.usage().contains(wgpu::TextureUsages::RENDER_ATTACHMENT)) {
             return Err("direct eyes require matching single-layer full-size RGBA8 colour attachments".into());
         }
-        let axes=self.camera_up_axes.lock().unwrap();let projections=self.camera_projections.lock().unwrap();
-        let camera_views:Vec<_>=views.iter().enumerate().map(|(vi,v)|camera_view(v.cam,axes.get(vi).copied())).collect();
-        let matrices:Vec<_>=views.iter().enumerate().map(|(vi,v)|projections.get(vi).copied().unwrap_or_else(||
-            Mat4::perspective_infinite_reverse_rh(v.cam.fov_y,v.w as f32/v.h as f32,v.cam.near))*camera_views[vi]).collect();
-        forward.lock().unwrap().render(gpu,views,&matrices,&camera_views,&self.sprites,&self.fx,light,&self.headlight_state.lock().unwrap(),&[],None,Some(targets))
+        let matrices = self.view_matrices(views);
+        forward.lock().unwrap().render(gpu,views,&matrices,&self.sprites,&self.fx,light,&self.headlight_state.lock().unwrap(),&[],None,Some(targets))
     }
 
     pub fn foliage_page_stats(&self)->Option<crate::foliage_pages::cache::Stats>{self.voxel_forest.as_ref().and_then(|v|v.page_stats())}
@@ -5490,9 +5494,7 @@ impl Renderer {
         if let Some(stream)=&self.texture_stream { stream.pump(gpu, &self.albedo_array, &self.normal_array, &self.scene_tables, false); }
         if let Some(portable)=&self.portable {
             let output=target.cloned().unwrap_or_else(||Self::output_texture(gpu,out_w,out_h));
-            let axes=self.camera_up_axes.lock().unwrap();let projections=self.camera_projections.lock().unwrap();
-            let matrices:Vec<_>=views.iter().enumerate().map(|(vi,v)|projections.get(vi).copied().unwrap_or_else(||
-                Mat4::perspective_infinite_reverse_rh(v.cam.fov_y,v.w as f32/v.h as f32,v.cam.near))*camera_view(v.cam,axes.get(vi).copied())).collect();
+            let matrices = self.view_matrices(views);
             let mut enc=gpu.device.create_command_encoder(&Default::default());
             if let Some(terrain)=&self.procedural_terrain {terrain.encode(gpu,&mut enc,None);}
             let stats=portable.lock().unwrap().render(gpu,enc,views,&matrices,light,self.sky_horizon,&output);
@@ -5509,10 +5511,7 @@ impl Renderer {
             }
             if !picks.is_empty() {return Err("pixel picking is unavailable in the minimum graphics profile".into());}
             let output=target.cloned().unwrap_or_else(||Self::output_texture(gpu,out_w,out_h));
-            let axes=self.camera_up_axes.lock().unwrap();let projections=self.camera_projections.lock().unwrap();
-            let camera_views:Vec<_>=views.iter().enumerate().map(|(vi,v)|camera_view(v.cam,axes.get(vi).copied())).collect();
-            let matrices:Vec<_>=views.iter().enumerate().map(|(vi,v)|projections.get(vi).copied().unwrap_or_else(||
-                Mat4::perspective_infinite_reverse_rh(v.cam.fov_y,v.w as f32/v.h as f32,v.cam.near))*camera_view(v.cam,axes.get(vi).copied())).collect();
+            let matrices = self.view_matrices(views);
             let mut forward=forward.lock().unwrap();
             // Weighted characters: the same skinning pass, then their posed
             // vertices into the forward renderer's copy of the scene's.
@@ -5545,7 +5544,7 @@ impl Renderer {
                 self.headlights.upload(gpu,&spots,&locals,&spot_falloff,*self.spot_softness.lock().unwrap());
             }
             let beams=if forward.lit() {self.volumetric.scattering()} else {Vec::new()};
-            let stats=forward.render(gpu,views,&matrices,&camera_views,&self.sprites,&self.fx,light,&self.headlight_state.lock().unwrap(),&beams,Some(&output),None)?;
+            let stats=forward.render(gpu,views,&matrices,&self.sprites,&self.fx,light,&self.headlight_state.lock().unwrap(),&beams,Some(&output),None)?;
             if let Some(submission)=submitted {(submission.show)(&output)?;}
             let pixels=if readback==Readback::ImageAndMetrics {gpu.read_rgba8(&output)}else{Vec::new()};
             return Ok((output,pixels,stats));
@@ -5691,7 +5690,10 @@ impl Renderer {
         // dark crown-sphere blobs read as a seam against sharp tree shadows:
         // at 90 m that seam ran through the view from 140 m up (terrain_fly
         // playtest); 180 m costs no measurable time at 1440p.
-        let set_reach=*self.shadow_reach.lock().unwrap();
+        // Phones and tablets: 64 m of shared sun map unless the game sets
+        // its own reach (the near map covers the closest 24 m sharply). At
+        // 180 m Warp Theft Auto's sun map was 1.5-2.5 M triangles by day.
+        let set_reach={let r=*self.shadow_reach.lock().unwrap(); if r>0.0 {r} else if cfg!(target_os="android") {64.0} else {0.0}};
         let reach = crate::switches::SHADOW_REACH.parse::<f32>().unwrap_or(if set_reach>0.0 {set_reach} else {180.0});
         let required_extent = if self.sun_cache_guard_m>0.0 {
             (reach+spread+self.sun_cache_guard_m)/crate::static_sun::FULL_COVERAGE_NDC
@@ -5723,6 +5725,19 @@ impl Renderer {
         let svp=if let Some(range)=guard_depth {
             crate::stability::stable_shadow_depth(shared_centre,light.sun_dir,extent,SHADOW_SIZE,range)
         } else {sun_projection(centre,extent,SHADOW_SIZE)};
+        // Phones and tablets redraw the shared map every other frame
+        // (KERN_SHARED_SUN_EVERY=N): between redraws the last map and its
+        // projection stay, so they still agree. Moving people are not in it
+        // (sun_skinned_metres); a car's far shadow lags a frame. Warp Theft
+        // Auto by day on a Tab S9+: shared raster 15-29 ms (10 Dec 2026).
+        let held_sun = match shared_sun_every() {
+            n if n > 1 && frame % n != 0 => self.shadow_cache.lock().unwrap().as_ref()
+                .filter(|c| c.content.drawn && c.content.alpha_cut.to_bits() == light.alpha_cut.to_bits()
+                    && c.content.lod_pixels.to_bits() == (light.lod_pixels * 2.0).to_bits())
+                .map(|c| c.content.view_proj),
+            _ => None,
+        };
+        let svp = held_sun.unwrap_or(svp);
         let shared_eye=guard_depth.map_or_else(||sun_eye(centre),|range|crate::stability::shadow_eye(shared_centre,light.sun_dir,range));
         *self.terrain_shadow_sun.lock().unwrap() = light.terrain_shadow_sun();
         let sun_needed = (!self.simple_lighting || self.compact_shade_scene.is_some()) && sun_visibility_required(self.zero_sun_fast_path, light.sun_lux, light.debug);
@@ -5750,23 +5765,15 @@ impl Renderer {
         let headlights = if debug_options.headlights_enabled {
             self.headlight_state.lock().unwrap().clone()
         } else { Vec::new() };
-        let camera_up_axes=self.camera_up_axes.lock().unwrap().clone();
-        let camera_projections=self.camera_projections.lock().unwrap().clone();
+        let matrices = self.view_matrices(views);
         let mut part_animation_views=Vec::new();
-        let mut selection_projections:Vec<Mat4>=Vec::new();
         if (self.part_wind_lod && self.part_wind.is_some()) || self.gpu_forest.is_some() {
             use crate::part_wind::AnimationView;
             for (vi,view) in views.iter().enumerate() {
                 let (w,h)=up.render_size((view.w,view.h))?;
-                let mut projection=camera_projections.get(vi).copied().unwrap_or_else(|| Mat4::perspective_infinite_reverse_rh(view.cam.fov_y,view.w as f32/view.h as f32,view.cam.near));
-                // The forest cut and its seed depth see the camera without the
-                // anti-aliasing jitter: a tree's visibility and projected error
-                // must not change with the sub-pixel offset of the frame, or a
-                // still view re-deals its detail in step with the jitter.
-                selection_projections.push(projection*camera_view(view.cam,camera_up_axes.get(vi).copied()));
-                projection.z_axis.x+=jx*2.0/w as f32;projection.z_axis.y+=jy*2.0/h as f32;
+                let camera = &matrices[vi];
                 part_animation_views.push(AnimationView {
-                    view_projection:projection*camera_view(view.cam,camera_up_axes.get(vi).copied()),
+                    view_projection: camera.jittered_projection(jx, jy, w, h) * camera.view,
                     // Preserve the error budget in final output pixels when
                     // the color pass shades at a lower internal resolution.
                     viewport:[view.w,view.h],
@@ -5898,7 +5905,7 @@ impl Renderer {
         let tile_cache_enabled=self.gpu_forest.is_some() && static_sun.is_none();
         let damage_force=cache.as_ref().is_none_or(|c|!c.content.valid || c.content.alpha_cut.to_bits()!=light.alpha_cut.to_bits() || c.content.lod_pixels.to_bits()!=shadow_lod.to_bits()) || !self.reuse_sun_texture
             || self.receiver_demand.enabled() || self.skinning.is_some() || self.crowd.is_some();
-        let draw_main_sun = sun_needed && !clipmap_frame && (tile_cache_enabled || !reuse || static_plan.is_some_and(|p|p.redraw_static));
+        let draw_main_sun = sun_needed && !clipmap_frame && held_sun.is_none() && (tile_cache_enabled || !reuse || static_plan.is_some_and(|p|p.redraw_static));
         let draw_static_sun = draw_main_sun && static_plan.is_some_and(|p|p.redraw_static);
         let static_counts = static_sun.as_ref().map_or(Default::default(),|s|s.counts());
         let mut split_stats = FrameStats {
@@ -5946,7 +5953,7 @@ impl Renderer {
             shadow_uniform.lod = [views.len().min(4) as f32, factor * SHADOW_SIZE as f32 / (2.0 * extent), 0.0, 0.0];
         }
         // Skinned bodies cast into the shared map only near a camera
-        // (KERN_SUN_SKINNED_M, default 24 m on Android, off elsewhere; the
+        // (KERN_SUN_SKINNED_M, default 0.5 m on Android, off elsewhere; the
         // static sun cache needs camera-independent depth, so not with it).
         if let Some(metres) = sun_skinned_metres().filter(|_| static_sun.is_none()) {
             for (k, v) in views.iter().take(4).enumerate() {
@@ -6093,8 +6100,10 @@ impl Renderer {
                     if seed_targets.len()==vi {seed_targets.push(t);}else{seed_targets[vi]=t;}
                 }
                 let t=&seed_targets[vi];
-                let projection=camera_projections.get(vi).copied().unwrap_or_else(||Mat4::perspective_infinite_reverse_rh(v.cam.fov_y,v.w as f32/v.h as f32,v.cam.near));
-                let mut uniform=view_uniform(selection_projections[vi],v.cam.pos,projection.y_axis.y*0.5*v.h as f32,[light.lod_pixels,v.cam.near,0.,8192.],[size.0 as f32,size.1 as f32,1./size.0 as f32,1./size.1 as f32],cut);
+                // The forest cut and its seed depth use the unjittered camera
+                // so a still view keeps the same visibility and detail.
+                let projection = matrices[vi].projection;
+                let mut uniform=view_uniform(matrices[vi].view_projection,v.cam.pos,projection.y_axis.y*0.5*v.h as f32,[light.lod_pixels,v.cam.near,0.,8192.],[size.0 as f32,size.1 as f32,1./size.0 as f32,1./size.1 as f32],cut);
                 // Any rigid opaque geometry may occlude upstream: everything but
                 // trees and grass, minus see-through materials and deforming or
                 // per-view hidden instances (cull.wgsl OCCLUDERS_ONLY). This is
@@ -6112,7 +6121,7 @@ impl Renderer {
                 let time=self.query.as_ref().map(|(qs,_,_)|{names.push("foliage seed pyramid");(qs,timestamp_pair(&mut ts))});
                 seed.pyramid.encode(gpu,&mut enc,&t.depth,&t.pyramid,time);
             }
-            let current=seed_targets.iter().take(views.len()).enumerate().map(|(i,t)|crate::foliage_seed_visibility::CameraDepth {projection:selection_projections[i],pyramid:&t.pyramid.view}).collect::<Vec<_>>();
+            let current=seed_targets.iter().take(views.len()).enumerate().map(|(i,t)|crate::foliage_seed_visibility::CameraDepth {projection:matrices[i].view_projection,pyramid:&t.pyramid.view}).collect::<Vec<_>>();
             // Encoder-level timestamps: GPUs without them (Apple) leave these
             // untimed, so reserve no pairs that would keep stale values.
             let time=self.query.as_ref().filter(|_|gpu.features.contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS))
@@ -6125,7 +6134,7 @@ impl Renderer {
             // Cameras were appended first; all following consumers are shadow
             // maps (including perspective headlights). Do not infer roles from VP.
             let mut consumers=part_animation_views.iter().copied().enumerate().map(|(i,v)| {
-                if i<views.len(){crate::foliage_select::ConsumerView::camera(crate::part_wind::AnimationView {view_projection:selection_projections[i],..v})}
+                if i<views.len(){crate::foliage_select::ConsumerView::camera(crate::part_wind::AnimationView {view_projection:matrices[i].view_projection,..v})}
                 else{crate::foliage_select::ConsumerView::shadow(v)}
             }).collect::<Vec<_>>();
             // The anchored far sun map is a shadow consumer every frame, not only
@@ -6161,9 +6170,8 @@ impl Renderer {
             let mut cameras=Vec::new();let mut extra=Vec::new();
             for (vi,v) in views.iter().enumerate() {
                 let (w,h)=up.render_size((v.w,v.h))?;
-                let mut proj=camera_projections.get(vi).copied().unwrap_or_else(|| Mat4::perspective_infinite_reverse_rh(v.cam.fov_y,v.w as f32/v.h as f32,v.cam.near));
-                proj.z_axis.x+=jx*2.0/w as f32;proj.z_axis.y+=jy*2.0/h as f32;
-                let vp=proj*camera_view(v.cam,camera_up_axes.get(vi).copied());
+                let camera = &matrices[vi];
+                let vp = camera.jittered_projection(jx, jy, w, h) * camera.view;
                 let mask=1|if near_enabled {1<<(vi+1)}else{0};
                 cameras.push(ReceiverCamera {view_projection:vp,map_mask:mask});
                 if let Some(meadow) = self.meadow_receivers.as_ref().filter(|_| self.meadow.as_ref()
@@ -6457,19 +6465,18 @@ impl Renderer {
             // The live bounce of clustered lights (rsm.rs), while a light asks
             // for it: this view's gather targets and last frame's camera.
             // KERN_RSM=0 turns it off, KERN_RSM=open drops its visibility test (renderer-switches.md).
+            let camera = &matrices[vi];
             let rsm_frame = (self.rsm_gather.is_some() && light.gi > 0.0 && !crate::switches::RSM.off()
                 && self.clustered.lights.lock().unwrap().iter().any(|l| l.bounce && l.shadow.is_some())).then(|| {
-                let vm = camera_view(*cam, camera_up_axes.get(vi).copied());
-                let pm = camera_projections.get(vi).copied().unwrap_or_else(|| Mat4::perspective_infinite_reverse_rh(cam.fov_y, view.w as f32 / view.h as f32, cam.near));
-                self.rsm.lock().unwrap().begin(gpu, vi, (w, h), pm * vm)
+                self.rsm.lock().unwrap().begin(gpu, vi, (w, h), camera.view_projection)
             });
             // Froxel fog (froxel_fog.rs): this view's cell volumes and last
             // frame's camera, while the lighting has a medium.
             let fog_frame = light.froxel_fog.filter(|f| f.density > 0.0 && !self.simple_lighting && !crate::switches::FROXEL_FOG.off())
                 .and_then(|f| f.validated().ok()).map(|f| {
-                let vm = camera_view(*cam, camera_up_axes.get(vi).copied());
-                let pm = camera_projections.get(vi).copied().unwrap_or_else(|| Mat4::perspective_infinite_reverse_rh(cam.fov_y, view.w as f32 / view.h as f32, cam.near));
-                (f, self.froxels.lock().unwrap().begin(gpu, vi, pm * vm, (1.0 / pm.x_axis.x, 1.0 / pm.y_axis.y), f.far_m))
+                let projection = camera.projection;
+                (f, self.froxels.lock().unwrap().begin(gpu, vi, camera.view_projection,
+                    (1.0 / projection.x_axis.x, 1.0 / projection.y_axis.y), f.far_m))
             });
             let gi_u = GiUniform {
                 vol_origins: canopy.origins,
@@ -6637,23 +6644,21 @@ impl Renderer {
             });
             cpu.mark("view lights and targets");
             // Reversed-Z infinite perspective.
-            let view_m = camera_view(*cam,camera_up_axes.get(vi).copied());
-            let proj = camera_projections.get(vi).copied().unwrap_or_else(|| Mat4::perspective_infinite_reverse_rh(cam.fov_y, view.w as f32 / view.h as f32, cam.near));
-            let mut jittered = proj;
-            jittered.z_axis.x += jx * 2.0 / w as f32;
-            jittered.z_axis.y += jy * 2.0 / h as f32;
+            let view_m = camera.view;
+            let proj = camera.projection;
+            let jittered = camera.jittered_projection(jx, jy, w, h);
             let main = self.view_targets(gpu, "view", vi + 1);
             if let Some((forest,_))=&self.gpu_forest {enc.copy_buffer_to_buffer(&forest.choices,0,&main.foliage_selection,0,forest.choice_table_bytes());}
             if let Some(selector)=&self.aggregate_lod {
                 let time=self.query.as_ref().map(|(q,_,_)|(q,timestamp_pair(&mut ts)));
                 if time.is_some(){names.push("aggregate error selection");}
-                selector.encode(gpu,&mut enc,&main.foliage_selection,proj*view_m,[view.w,view.h],
+                selector.encode(gpu,&mut enc,&main.foliage_selection,camera.view_projection,[view.w,view.h],
                     self.aggregate_lod_enabled.load(std::sync::atomic::Ordering::Relaxed),time)?;
             } else if !self.foliage_representations.is_empty() {
                 // Output-pixel, unjittered selection; every split view owns its
                 // own history and the same 4 KiB source/volume decision buffer.
                 let decisions = foliage_planners[vi].plan(&self.foliage_representations,
-                    crate::foliage_representation::View { view_projection: proj * view_m,
+                    crate::foliage_representation::View { view_projection: camera.view_projection,
                         width: view.w, height: view.h }, self.foliage_representation_policy)?;
                 let mut selection = crate::voxel_forest::default_selection();
                 for decision in decisions {
@@ -6695,7 +6700,7 @@ impl Renderer {
             let plain_trace = plain_history && self.traced_reflections && light.traced_reflections > 0.5 && !self.simple_lighting;
             if fresh && (taa_on || plain_trace) {
                 let usage = wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST;
-                *hist = Some(History { size: (w, h), tex: [tex2d("taa a", w, h, wgpu::TextureFormat::Rgba16Float, usage), tex2d("taa b", w, h, wgpu::TextureFormat::Rgba16Float, usage)], cur: 0, prev_view_proj: proj * view_m });
+                *hist = Some(History { size: (w, h), tex: [tex2d("taa a", w, h, wgpu::TextureFormat::Rgba16Float, usage), tex2d("taa b", w, h, wgpu::TextureFormat::Rgba16Float, usage)], cur: 0, prev_view_proj: camera.view_projection });
             }
             let taa_pass = if taa_on {
                 let hh = hist.as_mut().unwrap();
@@ -6706,7 +6711,7 @@ impl Renderer {
                     size: [w as f32, h as f32, 1.0 / w as f32, 1.0 / h as f32],
                     params: [exposure, light.taa_blend, fresh as u32 as f32, light.taa_gamma],
                 };
-                hh.prev_view_proj = proj * view_m;
+                hh.prev_view_proj = camera.view_projection;
                 hh.cur = 1 - hh.cur;
                 let taa_buf = self.view_uniform(gpu, vi, 2, "taa", bytemuck::bytes_of(&u));
                 // TAA runs before this frame's meter: last frame's exposure.
@@ -6737,7 +6742,7 @@ impl Renderer {
                 if let Some(selector)=&self.source_replacement {
                     let time=self.query.as_ref().map(|(qs,_,_)| {names.push("world foliage select");(qs,timestamp_pair(&mut ts))});
                     selector.encode(gpu,&mut enc,&self.instance_groups.owners,&main.spatial_owners,self.source_readiness.as_ref().unwrap(),
-                        crate::source_replacement::View {view_projection:proj*view_m,output_size:[view.w,view.h],max_error_pixels:self.foliage_world_error_pixels,
+                        crate::source_replacement::View {view_projection:camera.view_projection,output_size:[view.w,view.h],max_error_pixels:self.foliage_world_error_pixels,
                             generation:(render_sequence as u32).wrapping_add(1).max(1),enabled:self.foliage_world_enabled.load(std::sync::atomic::Ordering::Relaxed),
                             native_supported:!dlss_on&&!taa_on&&self.foliage_world_valid.load(std::sync::atomic::Ordering::Relaxed),optical_opt_in:true},time)?;
                 }
@@ -6746,7 +6751,7 @@ impl Renderer {
                 if let Some(selector)=&self.source_replacement {
                     let time=self.query.as_ref().map(|(qs,_,_)| {names.push("world foliage select");(qs,timestamp_pair(&mut ts))});
                     selector.encode(gpu,&mut enc,&self.instance_groups.owners,&main.spatial_owners,self.source_readiness.as_ref().unwrap(),
-                        crate::source_replacement::View {view_projection:proj*view_m,output_size:[view.w,view.h],max_error_pixels:self.foliage_world_error_pixels,
+                        crate::source_replacement::View {view_projection:camera.view_projection,output_size:[view.w,view.h],max_error_pixels:self.foliage_world_error_pixels,
                             generation:(render_sequence as u32).wrapping_add(1).max(1),enabled:self.foliage_world_enabled.load(std::sync::atomic::Ordering::Relaxed),
                             native_supported:!dlss_on&&!taa_on&&self.foliage_world_valid.load(std::sync::atomic::Ordering::Relaxed),optical_opt_in:true},time)?;
                 }
@@ -7264,7 +7269,7 @@ impl Renderer {
                 });
                 let motion = up.motion.as_ref().unwrap().render(gpu, &mut enc, vi,
                     crate::motion::MotionView { key: vi as u64, size: (w, h),
-                        inverse_jittered_view_proj: vp.inverse(), view_proj: proj * view_m,
+                        inverse_jittered_view_proj: vp.inverse(), view_proj: camera.view_projection,
                         camera: cam.pos, reset: layout_changed, split: views.len() > 1,
                         grass_detail: self.grass_detail },
                     crate::motion::MotionInputs { opaque_depth: &depth_v, visibility: &vis_v,
@@ -7327,7 +7332,7 @@ impl Renderer {
                 // (the shade pass above has read the old copy already).
                 if plain_trace && let Some(hh) = hist.as_mut().filter(|hh| hh.size == (w, h)) {
                     enc.copy_texture_to_texture(hdr.as_image_copy(), hh.tex[hh.cur].as_image_copy(), wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
-                    hh.prev_view_proj = proj * view_m;
+                    hh.prev_view_proj = camera.view_projection;
                 }
                 hdr.clone()
             };
@@ -7344,7 +7349,7 @@ impl Renderer {
                             .max(light.fx_white_floor.max(0.0) * 1.2 * 2f32.powf(light.ev100));
                         let time = self.query.as_ref().filter(|_|gpu.features.contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)).map(|(qs, _, _)| { names.push("fx"); (qs, timestamp_pair(&mut ts)) });
                         if let Some((qs, i)) = time { enc.write_timestamp(qs, i); }
-                        let out = fx.render(gpu, &mut enc, vi, &resolved, &depth_v, *cam, view_m, proj * view_m, vp, white, light, Vec3::from_slice(&self.sky_sh[0][..3]) * 0.282095, self.sky_horizon, camera_sun_visibility[vi], Some((&shadow_v, svp)), $sky)?;
+                        let out = fx.render(gpu, &mut enc, vi, &resolved, &depth_v, *cam, view_m, camera.view_projection, vp, white, light, Vec3::from_slice(&self.sky_sh[0][..3]) * 0.282095, self.sky_horizon, camera_sun_visibility[vi], Some((&shadow_v, svp)), $sky)?;
                         if let Some((qs, i)) = time { enc.write_timestamp(qs, i + 1); }
                         out
                     }
@@ -7358,7 +7363,7 @@ impl Renderer {
                     let time = self.query.as_ref().filter(|_|gpu.features.contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)).map(|(qs, _, _)| { names.push("sky volume"); (qs, timestamp_pair(&mut ts)) });
                     if let Some((qs, i)) = time { enc.write_timestamp(qs, i); }
                     let out = self.sky_volume.render(gpu, &mut enc, settings, crate::sky_volume::ViewInput { index: vi, input: &resolved,
-                        depth: &depth_v, depth_size: (w, h), camera: cam.pos, depth_vp: vp, view_proj: proj * view_m, light, reset: layout_changed })?;
+                        depth: &depth_v, depth_size: (w, h), camera: cam.pos, depth_vp: vp, view_proj: camera.view_projection, light, reset: layout_changed })?;
                     if let Some((qs, i)) = time { enc.write_timestamp(qs, i + 1); }
                     (out.0, Some(out.1))
                 }
@@ -7400,7 +7405,7 @@ impl Renderer {
                     Some(sprites) => {
                         let time = self.query.as_ref().filter(|_|gpu.features.contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)).map(|(qs, _, _)| { names.push("sprites"); (qs, timestamp_pair(&mut ts)) });
                         if let Some((qs, i)) = time { enc.write_timestamp(qs, i); }
-                        let out = sprites.render(gpu, &mut enc, vi, &resolved, &depth_v, *cam, view_m, proj * view_m, vp)?;
+                        let out = sprites.render(gpu, &mut enc, vi, &resolved, &depth_v, *cam, view_m, camera.view_projection, vp)?;
                         if let Some((qs, i)) = time { enc.write_timestamp(qs, i + 1); }
                         out
                     }
@@ -7417,7 +7422,7 @@ impl Renderer {
                     Some(particles) => {
                         let time = self.query.as_ref().filter(|_|gpu.features.contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)).map(|(qs, _, _)| { names.push("gpu particles"); (qs, timestamp_pair(&mut ts)) });
                         if let Some((qs, i)) = time { enc.write_timestamp(qs, i); }
-                        let out = particles.render(gpu, &mut enc, vi, &resolved, reusable, &depth_v, *cam, proj * view_m, vp, light)?;
+                        let out = particles.render(gpu, &mut enc, vi, &resolved, reusable, &depth_v, *cam, camera.view_projection, vp, light)?;
                         if let Some((qs, i)) = time { enc.write_timestamp(qs, i + 1); }
                         out
                     }
@@ -7432,7 +7437,7 @@ impl Renderer {
                 });
                 if let Some((qs, i)) = exhaust_time { enc.write_timestamp(qs, i); }
                 let output = self.exhaust.render(gpu, &mut enc, vi, &resolved, &depth_v,
-                    *cam, proj * view_m, vp, light, None)?;
+                    *cam, camera.view_projection, vp, light, None)?;
                 if let Some((qs, i)) = exhaust_time { enc.write_timestamp(qs, i + 1); }
                 output
             } else { None };
@@ -7445,7 +7450,7 @@ impl Renderer {
                 if let Some((qs, i)) = particles_time { enc.write_timestamp(qs, i); }
                 let output = self.wheel_particles.render(gpu, &mut enc, vi,
                     exhaust_output.as_ref().unwrap_or(&resolved), exhaust_output.is_some(),
-                    &depth_v, *cam, proj * view_m, vp, light, crate::wheel_particles::Shadows {
+                    &depth_v, *cam, camera.view_projection, vp, light, crate::wheel_particles::Shadows {
                         far: &shadow_v, near: &near_layer0, sampler: &self.shadow_samp,
                         far_vp: Mat4::from_cols_array_2d(&view_light.shadow_view_proj),
                         near_vp: Mat4::from_cols_array_2d(&view_light.near_shadow_view_proj),

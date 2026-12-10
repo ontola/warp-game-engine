@@ -33,7 +33,7 @@ local function init()
 	state.population = population.new(state.city, state.seed)
 	drivers.bind(state.fleet,state.population)
 	state.combat = combat.new(state.fleet, state.population)
-	state.clock = daycycle.new(16, 480, "clear")
+	state.clock = daycycle.new(16, 2400, "clear")
 	daycycle.tick(state.clock, 0)
 	-- A maritime cumulus layer shared by the streets, parks and flight views.
 	-- Seed the fair-weather cover and breeze without advancing the city RNG.

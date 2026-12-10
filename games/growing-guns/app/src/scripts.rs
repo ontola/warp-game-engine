@@ -82,9 +82,9 @@ struct Inner {
 /// The mods folder: GG_MODS, else `games/growing-guns/mods` above the
 /// working directory or the executable.
 pub fn find_dir() -> Option<PathBuf> {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     return crate::web::served("mods");
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     {
     if let Some(d) = std::env::var_os("GG_MODS") { return Some(d.into()); }
     // A packaged game: `mods` beside the executable.

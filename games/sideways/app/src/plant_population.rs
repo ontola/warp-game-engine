@@ -5,12 +5,13 @@ use glam::{Affine3A, Quat, Vec3};
 use render::{Scene, scene::GeometryCategory};
 use sideways::{builder::Chunk, stage::Stage};
 
-pub const TREE_IDS: [&str; 4] = ["spruce", "pine", "birch", "broadleaf"];
 const SHRUB_IDS: [&str; 2] = ["juniper", "shrub"];
 const MAX_SHRUBS: usize = 512;
 
 #[path = "card_trees.rs"]
 pub mod card_trees;
+pub use card_trees::{TREE_IDS, stage_index, tree_index};
+use card_trees::root_key;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -80,35 +81,6 @@ pub fn configured() -> Result<Mode, String> {
         return Ok(mode);
     }
     mode(std::env::var("SIDEWAYS_TREE_SPECIES").ok().as_deref())
-}
-
-fn mix(mut v: u64) -> u64 {
-    v = (v ^ (v >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-    v = (v ^ (v >> 27)).wrapping_mul(0x94d049bb133111eb);
-    v ^ (v >> 31)
-}
-
-fn root_key(seed: u64, x: f32, z: f32) -> u64 {
-    mix(seed ^ u64::from(x.to_bits()).rotate_left(17) ^ u64::from(z.to_bits()).rotate_left(41))
-}
-
-/// A dominant species per 40 m grove, with a stable minority of companions.
-/// This consumes no simulation RNG and has no camera/season/growth input.
-pub fn tree_index(seed: u64, x: f32, z: f32) -> usize {
-    let gx = (x / 40.0).floor() as i32;
-    let gz = (z / 40.0).floor() as i32;
-    let grove = mix(seed ^ u64::from(gx as u32) ^ (u64::from(gz as u32) << 32));
-    let local = root_key(seed ^ 0xa034_b2ad_71a6_f951, x, z);
-    let identity = if local % 5 == 0 { local >> 8 } else { grove };
-    identity as usize % TREE_IDS.len()
-}
-
-pub fn stage_index(stage: &Stage, x: f32, z: f32) -> usize {
-    tree_index(
-        stage.noise_seed as u64 ^ stage.vegetation.seed.rotate_left(23),
-        x,
-        z,
-    )
 }
 
 /// The live mixed forest on the engine's recipe forest
