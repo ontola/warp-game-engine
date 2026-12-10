@@ -72,10 +72,12 @@ LOW_TIER_OFF = "low tier off: "
 # a scene the low tier cannot draw falls back to the medium tier those
 # defaults make; plus the browser's limits like the other profiles.
 PROFILES = {
-    "browser": {"KERN_WEBGPU_LIMITS": "browser", "KERN_SPLIT_FULL_SHADE": "0"},
-    # The browser with the full shade split (?split_shade=2), feature
-    # profiles (a browser's default) and KERN_SPLIT_UNLIT (a browser's
-    # default): frames without local lights run the split too.
+    # Chrome: the full shade split (a browser's default since 10 December
+    # 2026) and KERN_SPLIT_UNLIT (a browser's default).
+    "browser": {"KERN_WEBGPU_LIMITS": "browser", "KERN_SPLIT_FULL_SHADE": "2", "KERN_SPLIT_UNLIT": "1"},
+    # Chrome with the full shade as one kernel (?split_shade=0).
+    "browser-one": {"KERN_WEBGPU_LIMITS": "browser", "KERN_SPLIT_FULL_SHADE": "0"},
+    # The browser with feature profiles on the full shade as well.
     "browser-split": {"KERN_WEBGPU_LIMITS": "browser", "KERN_SPLIT_FULL_SHADE": "2", "KERN_SHADE_PROFILES": "1", "KERN_SPLIT_UNLIT": "1"},
     "compact": {"KERN_WEBGPU_LIMITS": "browser", "KERN_SPLIT_FULL_SHADE": "0", "KERN_COMPACT_SHADE": "1"},
     "native": {},
@@ -526,9 +528,9 @@ def main():
                          "makes on a thread after its first frame (the shade without local lights) are in the log; "
                          "a browser makes those in place (Renderer::warm_later_pipelines)")
     ap.add_argument("--profile", choices=sorted(PROFILES), default="browser",
-                    help="browser (default): KERN_WEBGPU_LIMITS=browser and KERN_SPLIT_FULL_SHADE=0, as Chrome "
-                         "makes its renderers once the room's full lighting is in; browser-split: browser with the full "
-                         "shade split (KERN_SPLIT_FULL_SHADE=2, ?split_shade=2 there), feature profiles and KERN_SPLIT_UNLIT=1; "
+                    help="browser (default): KERN_WEBGPU_LIMITS=browser, KERN_SPLIT_FULL_SHADE=2 and KERN_SPLIT_UNLIT=1, as Chrome "
+                         "makes its renderers once the room's full lighting is in; browser-one: the full shade as one kernel "
+                         "(?split_shade=0 there); browser-split: browser plus feature profiles (KERN_SHADE_PROFILES=1); "
                          "compact: browser plus "
                          "KERN_COMPACT_SHADE=1 (Firefox, and the room's first renderer); native: the native defaults; "
                          "forward: the low tier (KERN_FORWARD=1) with the Android host's phone defaults "
