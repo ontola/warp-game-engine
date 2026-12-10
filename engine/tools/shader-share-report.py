@@ -10,7 +10,7 @@ the room never matches, and why: the module text differs, only the constants
 differ, or the room never makes that pipeline. With --profile forward also
 the graphics tier each renderer chose (the low tier, or why not).
 
-  python3 engine/tools/shader-share-report.py [--out DIR] [--games a,b] [--ticks N]
+  python3 engine/tools/shader-share-report.py [--out DIR] [--games a,b] [--ticks N] [--frames N]
       [--profile browser|browser-split|compact|native|forward] [--shade-profiles on|off] [--rust] [--json FILE]
   python3 engine/tools/shader-share-report.py --logs DIR   # report on logs already written
   python3 engine/tools/shader-share-report.py --compare BEFORE_DIR AFTER_DIR   # two runs side by side
@@ -265,6 +265,12 @@ def kernels(row):
     return ", ".join(row.get("own_shade", [])) or "none"
 
 
+def script_steps(ticks, frames):
+    """The Luau games' headless script: TICKS ticks, FRAMES frames drawn, then the frame."""
+    steps = [{"ticks": ticks}] + ([{"bench": frames}] if frames > 0 else []) + [{"capture": "frame.png"}]
+    return {"size": [640, 360], "steps": steps}
+
+
 def ordered_logs(folder):
     """The NAME.jsonl logs in a folder, the room first, then the games in report order."""
     logs = {p.stem: read_log(p) for p in sorted(Path(folder).glob("*.jsonl"))}
@@ -298,6 +304,10 @@ def main():
     ap.add_argument("--logs", help="only report on the NAME.jsonl logs in this folder (room.jsonl is the room)")
     ap.add_argument("--games", help="comma-separated Luau (and with --rust, Rust) games; default all")
     ap.add_argument("--ticks", type=int, default=120, help="ticks before the frame is taken")
+    ap.add_argument("--frames", type=int, default=0,
+                    help="frames drawn (a script bench) before the Luau games' frame is taken, so pipelines a renderer "
+                         "makes on a thread after its first frame (the shade without local lights) are in the log; "
+                         "a browser makes those in place (Renderer::warm_later_pipelines)")
     ap.add_argument("--profile", choices=sorted(PROFILES), default="browser",
                     help="browser (default): KERN_WEBGPU_LIMITS=browser and KERN_SPLIT_FULL_SHADE=0, as Chrome "
                          "makes its renderers once the room's full lighting is in; browser-split: browser with the full "
@@ -343,7 +353,7 @@ def main():
                out / "room.jsonl", env, ROOT):
             logs[ROOM] = read_log(out / "room.jsonl")
         script = out / "script.json"
-        script.write_text(json.dumps({"size": [640, 360], "steps": [{"ticks": args.ticks}, {"capture": "frame.png"}]}))
+        script.write_text(json.dumps(script_steps(args.ticks, args.frames)))
         for game in LUAU_GAMES:
             if wanted and game not in wanted:
                 continue
