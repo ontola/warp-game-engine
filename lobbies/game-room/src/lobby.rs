@@ -349,20 +349,15 @@ impl Lobby {
         }
         let station = self.station_for(id);
         let kind = station.as_ref().map_or("", |s| s.kind.as_str()).to_string();
-        // The room-code field under the JOIN sign takes X only, never Y:
-        // Y there picks up a profile at the doors, and a Y meant for that
-        // started typing a code (Joep, 8 December).
-        let station_x = matches!(kind.as_str(), "shelf" | "queue" | "visit");
+        // The room-code field: Y on the ledge under the JOIN sign, as every
+        // station (Joep, 10 December; X from the floor was odd).
+        let station_x = matches!(kind.as_str(), "shelf" | "queue");
         // X only works the room's buttons; the world never sees it.
         self.world.set_input(id, buttons & !BTN_X, stick);
         if station.as_ref().is_some_and(|s| s.hold) {
             if pressed & BTN_Y != 0 { self.holds.insert(id.into(), (station.as_ref().unwrap().id.clone(), self.time)); }
-        } else if pressed & BTN_Y != 0 && kind != "visit" { self.use_station(id, false); }
+        } else if pressed & BTN_Y != 0 { self.use_station(id, false); }
         if station_x && pressed & BTN_X != 0 { self.use_station(id, true); }
-        if kind == "door" && pressed & BTN_X != 0 && self.at_door_under_plaque(id) {
-            let visit = Station { id: "visit".into(), kind: "visit".into(), enabled: true, ..Default::default() };
-            self.use_station_as(Some(id), visit, false);
-        }
         if kind == "shelf" && pressed & (BTN_LB | BTN_RB) != 0 {
             let key = if pressed & BTN_LB != 0 { "LB" } else { "RB" };
             self.press_prompt("shelf", key);
@@ -446,13 +441,6 @@ impl Lobby {
     }
 
     pub fn station_for(&self, id: &str) -> Option<Station> { self.world.player(id).and_then(|p| self.host.station_for(p)) }
-
-    /// A player at a pickup door under the JOIN sign: X opens the visit
-    /// there, since Y picks up the profile waiting at that door.
-    pub fn at_door_under_plaque(&self, id: &str) -> bool {
-        self.station_for(id).is_some_and(|s| s.kind == "door")
-            && self.world.player(id).is_some_and(|p| crate::host::under_plaque(game_room_sim::layout::apparent_x(p.x, 0.0)))
-    }
 
     fn cooldown(&mut self, key: String) -> bool {
         let now = monotonic();
@@ -1012,10 +1000,8 @@ impl Lobby {
         let exit = if mouse_only.as_deref() == Some("exit") { if self.mouse_quit_armed() { "Click again to quit" } else { "Quit Splitscreen Club" } }
             else if self.last_one_out() { if self.mouse_quit_armed() { "Press again to quit" } else { "Quit Splitscreen Club" } } else { "Leave" };
         self.set_prompt("exit", &[("Y", exit, true)], true, occupied.contains_key("exit"));
-        // Over the JOIN sign, clear of the door prompts under it: always X
-        // (Y is the doors' pickup, Joep, 8 December).
-        let at_door = ids.iter().any(|id| !self.menus.contains_key(id) && self.at_door_under_plaque(id));
-        self.set_prompt("visit", &[("X", "Enter a code", true)], true, (occupied.contains_key("visit") || at_door) && !self.visit.open);
+        // Over the JOIN sign, for whoever stands on the ledge under it.
+        self.set_prompt("visit", &[("Y", "Enter a code", true)], true, occupied.contains_key("visit") && !self.visit.open);
         let keyed_join = matches!(self.join_with, crate::live::JoinWith::Key(_));
         for (name, p) in self.prompts.iter_mut() {
             let mouse = mouse_only.as_deref() == Some(name.as_str());

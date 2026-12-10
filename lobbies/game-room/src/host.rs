@@ -483,6 +483,7 @@ impl Host {
         let console = l::TV_CONSOLE;
         let on_tv_console = (p.y - console.top).abs() <= 0.1 && p.x >= console.x0 && p.x <= console.x1;
         if at_tv_floor || on_tv_console { return Some(Station { id: "tv".into(), kind: "tv".into(), ..self.tv_station() }); }
+        if on_join_ledge(p.x, p.y) { return Some(Station { id: "visit".into(), kind: "visit".into(), label: "Enter a room code".into(), enabled: true, ..Default::default() }); }
         if !on_floor { return None; }
         self.station_at(x, Some(&p.id))
     }
@@ -529,11 +530,6 @@ impl Host {
                     label: if linked { format!("Hold Y to become {name}") } else { format!("Pick up {name}") }, enabled: true, hold: linked, ..Default::default() });
             }
         }
-        // Under the QR code and the visit sign over it: X types a room code
-        // (Joep, 2026-12-05; X only since 8 December, Y is the doors').
-        if under_plaque(x) {
-            return Some(Station { id: "visit".into(), kind: "visit".into(), label: "Enter a room code".into(), enabled: true, ..Default::default() });
-        }
         None
     }
 
@@ -574,7 +570,13 @@ impl Host {
 /// Whether furniture at x is under the QR code and the JOIN sign over it.
 /// The pickup doors hang there too: a profile waiting at one takes Y, and
 /// X still opens the visit (Joep, 2026-12-05: no prompt at the sign).
-pub fn under_plaque(x: f64) -> bool { (x - l::PLAQUE_CENTER[0]).abs() <= 1.1 }
+/// Standing on the ledge right under the JOIN sign: Y there enters a room
+/// code, like every station's Y. Not from the floor: Y at the doors under
+/// it picks up a profile (Joep, 10 December 2026).
+pub fn on_join_ledge(x: f64, y: f64) -> bool {
+    let ledge = l::JOIN_LEDGE;
+    (y - ledge.top).abs() <= 0.1 && x >= ledge.x0 && x <= ledge.x1
+}
 
 #[cfg(test)]
 mod tests {
@@ -722,14 +724,16 @@ mod tests {
         h.links = json!({"room": {"pending": [{"id": "x", "profile": {"display_name": "Sanne"}}]}, "linked": ["p0"]});
         let mut w = game_room_sim::world::World::new(1);
         w.ensure_player("p0", 0);
-        let mut at = |x: f64| { let p = w.players.iter_mut().next().unwrap(); p.x = x; p.y = 0.0; p.grounded = true; h.station_for(p).map(|s| (s.id, s.label, s.hold)) };
+        let mut at_height = |x: f64, y: f64| { let p = w.players.iter_mut().next().unwrap(); p.x = x; p.y = y; p.grounded = true; h.station_for(p).map(|s| (s.id, s.label, s.hold)) };
+        let mut at = |x: f64| at_height(x, 0.0);
         assert_eq!(at(0.0).unwrap().0, "tv");
         assert_eq!(at(l::stand_x(-9.6)).unwrap().1, "Play Alpha now");
         assert_eq!(at(l::stand_x(l::JUKEBOX)).unwrap().1, "Play music");
         assert_eq!(at(l::stand_x(l::EXIT_DOOR)).unwrap().0, "exit");
         assert_eq!(at(l::stand_x(l::PROFILE_DOORS[0])), Some(("door0".into(), "Hold Y to become Sanne".into(), true)));
-        assert_eq!(at(l::stand_x(l::PLAQUE_CENTER[0])).map(|s| s.0), Some("visit".into()), "under the QR code and the JOIN sign");
+        assert_ne!(at(l::stand_x(l::PLAQUE_CENTER[0])).map(|s| s.0), Some("visit".into()), "not from the floor under the JOIN sign");
         assert_eq!(at(l::stand_x(7.0)), None);
+        assert_eq!(at_height(l::PLAQUE_CENTER[0], l::JOIN_LEDGE.top).map(|s| s.0), Some("visit".into()), "on the ledge under the JOIN sign");
     }
 
     #[test]

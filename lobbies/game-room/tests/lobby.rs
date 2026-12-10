@@ -545,7 +545,7 @@ fn the_windows_hosts_keyboard_is_no_controller_on_the_table() {
 }
 
 #[test]
-fn under_the_qr_code_x_enters_a_room_code_and_y_never_does() {
+fn on_the_ledge_under_the_join_sign_y_enters_a_room_code() {
     let party = json!({
         "players": [{"id": "p0", "name": "Sanne", "color": "#e36c76"}],
         "seats": [{"index": 0, "occupant": {"kind": "local", "player_id": "p0"}, "controller": "pad-a"}],
@@ -555,23 +555,32 @@ fn under_the_qr_code_x_enters_a_room_code_and_y_never_does() {
     let config = splitscreen_club::lobby::Config { url, lobby_id: "game-room".into(), token: "secret".into(), links_base: String::new() };
     let mut lobby = Lobby::connect_with(options(), config).unwrap();
     run_until(&mut lobby, |l| l.accepts_input() && l.world.player("p0").is_some());
+    // From the floor under it: nothing (Y there is the doors' pickup).
     let x = game_room_sim::layout::stand_x(game_room_sim::layout::PLAQUE_CENTER[0]);
     for _ in 0..30 {
         if let Some(p) = lobby.world.player_mut("p0") { p.x = x; }
         tick(&mut lobby);
     }
     lobby.update(1.0 / 60.0);
-    assert_eq!(lobby.prompt_active.get("visit"), Some(&true), "the X prompt shows");
-    assert_eq!(lobby.prompts["visit"].items[0].0, "X", "the prompt asks for X, never Y");
-    // Hands off first: input held from before the room took it stays blocked.
-    lobby.input("p0", 0, [0.0; 2]);
-    lobby.input("p0", game_room_sim::world::BTN_Y, [0.0; 2]);
-    tick(&mut lobby);
-    assert!(!lobby.visit.open, "Y never opens the code field (it is the doors' pickup)");
+    assert_ne!(lobby.prompt_active.get("visit"), Some(&true), "no code prompt from the floor");
     lobby.input("p0", 0, [0.0; 2]);
     lobby.input("p0", game_room_sim::world::BTN_X, [0.0; 2]);
     tick(&mut lobby);
-    assert!(lobby.visit.open, "X opens the code field");
+    assert!(!lobby.visit.open, "X from the floor no longer opens it");
+    lobby.input("p0", 0, [0.0; 2]);
+    // On the ledge right under the JOIN sign.
+    let ledge = game_room_sim::layout::JOIN_LEDGE;
+    for _ in 0..30 {
+        if let Some(p) = lobby.world.player_mut("p0") { p.x = game_room_sim::layout::PLAQUE_CENTER[0]; p.y = ledge.top; p.vy = 0.0; }
+        tick(&mut lobby);
+    }
+    lobby.update(1.0 / 60.0);
+    assert_eq!(lobby.prompt_active.get("visit"), Some(&true), "the code prompt shows");
+    assert_eq!(lobby.prompts["visit"].items[0].0, "Y", "Y, as at every station");
+    lobby.input("p0", 0, [0.0; 2]);
+    lobby.input("p0", game_room_sim::world::BTN_Y, [0.0; 2]);
+    tick(&mut lobby);
+    assert!(lobby.visit.open, "Y opens the code field");
 }
 
 #[test]
