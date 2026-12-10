@@ -137,3 +137,24 @@ tier until the low tier supports it.
 
 Compare with the same shot without the switch. What carries gameplay (an
 attack's telegraph, a pickup's glow) must stay visible on every tier.
+
+## The quality slider
+
+The graphics level above is chosen once, at start: it decides which
+pipelines and content a game builds, and changing it would rebuild them
+(a hitch). On top of it sits the quality slider (`app::quality::Slider`),
+which only moves knobs that rebuild nothing: the 3D render resolution
+(through the upscaler, the HUD stays sharp), grass reach and count,
+contact occlusion and bloom. These are the rungs of `app::quality::LADDER`,
+8 levels from 100% down to 67% render scale; it can move mid-game.
+
+- Dynamic on (the default): the controller adapts on frame time, but never
+  above the slider's level. `auto` is no cap.
+- Dynamic off: the ladder stays at the slider's level, whatever the frame time.
+
+Set it with `WARP_QUALITY_SLIDER=auto|85|auto:85` natively,
+`?quality_slider=` in the browser and on the Android host,
+`window.warp.set_quality_slider("auto:85")` from a page (per module, like
+the pipeline log), or live in the F2 menu under Rendering ("Dynamic
+quality" and "Quality"). A game that pauses adaptation
+(`Game::fixed_quality`) keeps the slider's level.
