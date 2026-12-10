@@ -309,6 +309,10 @@ keyboard mapping is in `app::input`.
   3 m of each other in the same instant merge into one bigger blast (a
   cluster of grenades); `fx.explosion(pos, 0.6, nil, { merge = false })`
   keeps each its own, for a row of small blasts along a line (Bombing Bugs).
+  `smoke` (0 to 1, default 1) is the share of the normal smoke: fewer smoke
+  billows, or a smaller baked plume that clears sooner; 0 leaves only fire,
+  embers and flash. Small arcade blasts look better with little
+  (`{ smoke = 0.3 }`).
   `fx.gib_mist(pos, intensity)` emits the Growing Guns impact mist, with intensity from 0.35 to 2.8.
   A moving fire can emit short `fx.flame(pos, width, height, life)` tongues and rising
   `fx.exhaust_smoke(pos, radius)` puffs. Their dimensions are in metres and lifetime

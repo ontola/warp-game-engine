@@ -172,7 +172,7 @@ declare fx: {
     -- Growing Guns fire, smoke, embers, heat distortion and local lights in all views.
     -- Radius is in metres (0 < radius <= 200). This visual effect uses no entity slots.
     warm_explosions: () -> (),
-    explosion: (pos: Vec, radius: number, lightRange: number?, opts: { merge: boolean? }?) -> (),
+    explosion: (pos: Vec, radius: number, lightRange: number?, opts: { merge: boolean?, smoke: number? }?) -> (),
     gib_mist: (pos: Vec, intensity: number) -> (),
     -- One upright flame rooted at pos, in metres and seconds, or one rising smoke puff.
     flame: (pos: Vec, width: number, height: number, life: number) -> (),
