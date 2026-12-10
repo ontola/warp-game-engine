@@ -366,6 +366,21 @@ impl Racer {
         if !self.race.over || self.demo { return None; }
         Some(self.over_ticks >= CONTINUE_AFTER_TICKS && self.next.as_ref().is_some_and(|n| n.worker.is_finished()))
     }
+    /// Results: X races the same track again with the same people
+    /// (Joep, 10 December 2026), after the same short beat as A.
+    fn replay_ready(&self) -> bool {
+        self.race.over && !self.demo && self.over_ticks >= CONTINUE_AFTER_TICKS
+    }
+    /// Rebuild the race being played (seed, world, difficulty) for the same
+    /// people. Random settings stay Random: the race after it rolls anew.
+    fn restart_same(&mut self) -> Result<(), String> {
+        let track = &self.race.world.track;
+        self.seed = track.seed;
+        if let Some(d) = DIFFICULTIES.iter().position(|d| *d == track.difficulty) { self.difficulty = d; }
+        if let Some(b) = BIOMES.iter().position(|b| *b == self.race.biome) { self.biome = b; }
+        self.settings_dirty = false;
+        self.restart()
+    }
     /// Pick anew whatever is set to Random; the rest stays as chosen.
     fn roll_random(&mut self) -> Result<(), String> {
         let defaults: serde_json::Value = self.race.rules.call("menu_defaults", json!({"entropy":menu_entropy()}))?;
@@ -555,7 +570,7 @@ impl Racer {
                 0
             };
         self.menu_axis = axis;
-        let out=self.race.rules.call::<serde_json::Value>("menu",json!({"players":self.players,"biome":if self.random_biome {-1}else{self.biome as i64},"difficulty":if self.random_difficulty {-1}else{self.difficulty as i64},"seed":if self.random_seed {0}else{self.seed},"can_resume":self.race_started,"row":row,"vertical":vertical,"horizontal":horizontal,"accept":c.pressed.has(Buttons::SOUTH) || ((row < 2 || row == menu_view::LOBBY) && click.is_some()),"start":c.pressed.has(Buttons::START),"lobby":self.lobby()}));
+        let out=self.race.rules.call::<serde_json::Value>("menu",json!({"players":self.players,"biome":if self.random_biome {-1}else{self.biome as i64},"difficulty":if self.random_difficulty {-1}else{self.difficulty as i64},"seed":if self.random_seed {0}else{self.seed},"can_resume":self.race_started,"row":row,"vertical":vertical,"horizontal":horizontal,"accept":c.pressed.has(Buttons::SOUTH) || ((row < 2 || row == menu_view::LOBBY || row == menu_view::RESTART) && click.is_some()),"start":c.pressed.has(Buttons::START),"lobby":self.lobby()}));
         let result = (|| -> Result<(), String> {
             let out = out?;
             let row = out["row"].as_u64().ok_or("menu row")? as usize;
@@ -575,6 +590,7 @@ impl Racer {
             }
             match out["action"].as_str().unwrap_or("none") {
                 "new" => self.start_new_race()?,
+                "restart" => self.restart_same()?,
                 "play" => {
                     if self.race.over || self.settings_dirty {self.start_new_race()?;}
                     else {self.menu=None; self.race_started=true;}
@@ -830,6 +846,10 @@ impl Game for Racer {
                 if let Err(e) = self.start_new_race() { self.fatal = Some(e); }
                 return;
             }
+            if self.replay_ready() && menu.pressed.has(Buttons::WEST) {
+                if let Err(e) = self.restart_same() { self.fatal = Some(e); }
+                return;
+            }
             party_inputs = Some(drive);
         } else {
             let c = controls.first().copied().unwrap_or_default();
@@ -843,6 +863,10 @@ impl Game for Racer {
             }
             if self.next_ready() == Some(true) && controls.iter().any(|c| c.pressed.has(Buttons::SOUTH)) {
                 if let Err(e) = self.start_new_race() { self.fatal = Some(e); }
+                return;
+            }
+            if self.replay_ready() && controls.iter().any(|c| c.pressed.has(Buttons::WEST)) {
+                if let Err(e) = self.restart_same() { self.fatal = Some(e); }
                 return;
             }
         }
@@ -1022,6 +1046,7 @@ impl Game for Racer {
         let mut hud = HudDrawList::new(frame.size);
         let ui_scale = (frame.size[1] as f32 / 900.).max(1.);
         let next_ready = self.next_ready();
+        let replay_ready = self.replay_ready();
         // Every pilot's drawn pose, for HUD marks that follow the ships.
         let drawn: Vec<Pose> = (0..self.race.pilots.len()).map(|j| {
             let (a, b) = (self.previous.get(j).copied().unwrap_or(self.race.pose(j)), self.race.pose(j));
@@ -1103,6 +1128,7 @@ impl Game for Racer {
                     &mut hud,
                     &self.race,
                     next_ready,
+                    replay_ready,
                     i,
                     rect,
                     &cams[k],
@@ -1495,6 +1521,38 @@ mod tests {
         assert!(game.fatal.is_none(),"{:?}",game.fatal);
         assert!(!game.race.over && game.loading.is_none() && game.next.is_none(),"A starts the preloaded race at once");
         assert_eq!(game.race.biome,BIOMES[biome]);
+    }
+    /// X on the results races the same track again, also when everything
+    /// is Random and the preloaded next race already rolled another one.
+    #[test]
+    fn x_on_the_results_replays_the_same_track() {
+        let root=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut game=Racer::new(root,1,31,2,1,false).unwrap();
+        game.menu=None;game.race_started=true;
+        game.random_biome=true;game.random_seed=true;game.random_difficulty=true;
+        let (seed,biome,difficulty)=(game.race.world.track.seed,game.race.biome.clone(),game.race.world.track.difficulty.clone());
+        game.race.over=true;
+        let start=std::time::Instant::now();
+        while !game.replay_ready() {
+            assert!(start.elapsed().as_secs()<120,"results beat");
+            game.tick(&[Controls::default()]);
+        }
+        game.tick(&[Controls{pressed:Buttons(Buttons::WEST),..Default::default()}]);
+        while game.loading.is_some() {
+            assert!(start.elapsed().as_secs()<240,"race rebuilt");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            game.tick(&[Controls::default()]);
+        }
+        assert!(game.fatal.is_none(),"{:?}",game.fatal);
+        assert!(!game.race.over);
+        assert_eq!((game.race.world.track.seed,game.race.biome.clone(),game.race.world.track.difficulty.clone()),(seed,biome,difficulty));
+        assert!(game.random_seed,"the race after it rolls anew");
+    }
+    /// The menu's Restart race sits right under Resume once a race runs.
+    #[test]
+    fn restart_race_sits_under_resume() {
+        assert_eq!(&menu_view::order(true,false)[..3],&[0,menu_view::RESTART,1]);
+        assert!(!menu_view::order(false,true).contains(&menu_view::RESTART));
     }
     /// With a GPU the next race's renderer is built on its worker, so the
     /// frame after A only swaps it in (no freeze, Joep 5 December 2026).
