@@ -227,6 +227,8 @@ impl GameFree {
         self.text.is_some() && self.tables.hooks.get(entry).is_some_and(|r| !(r.surface && self.customised.surface)
             && !(r.glow && self.customised.glow) && !(r.lighting && self.customised.lighting))
     }
+    /// The override constants each entry point of the game-free text reads.
+    pub(crate) fn overrides(&self) -> &std::collections::HashMap<String, std::collections::BTreeSet<String>> { &self.tables.overrides }
     /// `constants` cut to the override constants `entry` can read, for a
     /// pipeline made from the module [`Self::wants`] picks, so a kernel that
     /// reads no scene feature has the same key in every game. Only where
@@ -943,6 +945,40 @@ mod game_free {
         for entry in ["shade_compact", "shade_compact_surface", "shade_simple"] {
             assert_eq!(features(entry), ["FEATURE_FIELD_REGIONS", "FEATURE_FIELD_ROADS", "FEATURE_FOLIAGE_PAGES", "FEATURE_IRRADIANCE"], "{entry}");
         }
+    }
+
+    /// Frames without local lights (frame.rs `UnlitShade::Split`) run the
+    /// full split's surface kernel made with the local lights on, and the
+    /// terms kernel too when the game-free table says it reads neither
+    /// `FEATURE_LOCAL_LIGHTS` nor `FEATURE_CLUSTERED_LIGHTS`. That holds
+    /// only if no game's own hook adds such a read: checked here on every
+    /// game's surface (and styled lighting) text.
+    #[test]
+    fn split_kernels_read_no_light_feature_beyond_the_table() {
+        const LIGHTS: [&str; 2] = ["FEATURE_LOCAL_LIGHTS", "FEATURE_CLUSTERED_LIGHTS"];
+        let free = Snapshot::read(None).unwrap().shade_game_free();
+        let base = override_table(&naga::front::wgsl::parse_str(&free).unwrap());
+        let reads = |t: &std::collections::HashMap<String, std::collections::BTreeSet<String>>, entry: &str|
+            LIGHTS.iter().filter(|c| t[entry].contains(**c)).map(|c| c.to_string()).collect::<Vec<_>>();
+        assert_eq!(reads(&base, "shade_full_surface"), Vec::<String>::new(), "the surface kernel serves frames with and without lights");
+        assert_eq!(reads(&base, "shade_full_light_terms"), LIGHTS, "the light kernel has its own variant without lights");
+        let games = std::fs::read_dir(format!("{}/../../../games", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let mut texts = 0;
+        for game in games.map(|e| e.unwrap().path()) {
+            let surface = std::fs::read_to_string(game.join("surface.wgsl")).ok();
+            // As `GameStyle::lighting_module` gives it (with a finish pass: styled).
+            let lighting = std::fs::read_to_string(game.join("lighting.wgsl")).ok().map(|l| format!("const WRITE_STYLE_TAGS = true;\n{l}"));
+            if surface.is_none() && lighting.is_none() { continue; }
+            let s = surface.map_or_else(|| Snapshot::read(None).unwrap(), |surface| with_surface(&surface));
+            let text = s.lighting(lighting.as_deref()).shade;
+            let module = naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}: {}", game.display(), e.emit_to_string(&text)));
+            let own = override_table(&module);
+            for entry in ["shade_full_surface", "shade_full_terms", "shade_full_light", "shade_full_light_terms"] {
+                assert_eq!(reads(&own, entry), reads(&base, entry), "{} {entry}", game.display());
+            }
+            texts += 1;
+        }
+        assert!(texts >= 4, "{texts}");
     }
 
     /// The game-free module validates on its own, and every kernel made

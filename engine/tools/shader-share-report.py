@@ -11,7 +11,7 @@ differ, or the room never makes that pipeline. With --profile forward also
 the graphics tier each renderer chose (the low tier, or why not).
 
   python3 engine/tools/shader-share-report.py [--out DIR] [--games a,b] [--ticks N]
-      [--profile browser|compact|native|forward] [--shade-profiles on|off] [--rust] [--json FILE]
+      [--profile browser|browser-split|compact|native|forward] [--shade-profiles on|off] [--rust] [--json FILE]
   python3 engine/tools/shader-share-report.py --logs DIR   # report on logs already written
   python3 engine/tools/shader-share-report.py --compare BEFORE_DIR AFTER_DIR   # two runs side by side
 
@@ -57,13 +57,17 @@ LOW_TIER_OFF = "low tier off: "
 # defaults make; plus the browser's limits like the other profiles.
 PROFILES = {
     "browser": {"KERN_WEBGPU_LIMITS": "browser", "KERN_SPLIT_FULL_SHADE": "0"},
+    # The browser with the full shade split (?split_shade=2), feature
+    # profiles (a browser's default) and KERN_SPLIT_UNLIT (a browser's
+    # default): frames without local lights run the split too.
+    "browser-split": {"KERN_WEBGPU_LIMITS": "browser", "KERN_SPLIT_FULL_SHADE": "2", "KERN_SHADE_PROFILES": "1", "KERN_SPLIT_UNLIT": "1"},
     "compact": {"KERN_WEBGPU_LIMITS": "browser", "KERN_SPLIT_FULL_SHADE": "0", "KERN_COMPACT_SHADE": "1"},
     "native": {},
     "forward": {"KERN_WEBGPU_LIMITS": "browser", "KERN_SPLIT_FULL_SHADE": "0", "KERN_COMPACT_SHADE": "1",
                 "KERN_SPLIT_SHADE": "1", "KERN_RSM": "0", "KERN_PHONE_GI": "1", "KERN_FORWARD": "1"},
 }
 # Modules made from the same text under another label (frame.rs shade_unlit_cell).
-MODULE_FAMILY = {"shade without local lights": "shade"}
+MODULE_FAMILY = {"shade without local lights": "shade", "shade game-free without local lights": "shade game-free"}
 
 
 def read_log(path):
@@ -274,7 +278,9 @@ def main():
     ap.add_argument("--ticks", type=int, default=120, help="ticks before the frame is taken")
     ap.add_argument("--profile", choices=sorted(PROFILES), default="browser",
                     help="browser (default): KERN_WEBGPU_LIMITS=browser and KERN_SPLIT_FULL_SHADE=0, as Chrome "
-                         "makes its renderers once the room's full lighting is in; compact: browser plus "
+                         "makes its renderers once the room's full lighting is in; browser-split: browser with the full "
+                         "shade split (KERN_SPLIT_FULL_SHADE=2, ?split_shade=2 there), feature profiles and KERN_SPLIT_UNLIT=1; "
+                         "compact: browser plus "
                          "KERN_COMPACT_SHADE=1 (Firefox, and the room's first renderer); native: the native defaults; "
                          "forward: the low tier (KERN_FORWARD=1) with the Android host's phone defaults "
                          "(compact and split shade, no RSM, phone GI) for scenes it cannot draw")
