@@ -497,7 +497,38 @@ pub mod page {
 
     /// The first game in the queue these players can play; the ones before
     /// it wait at the back.
-    fn next_game() {
+    /// The room's red "could not start" panel (party `load_error`).
+    pub(crate) fn show_load_error(h: &mut Host, game: &str, error: &str) {
+        h.party["load_error"] = json!({"title": title(&h.party, game), "error": error});
+        h.load_error_at = Some(web_time::Instant::now());
+        h.dirty = true;
+    }
+
+    /// `chosen` (Play now on that game): that one, if these players can
+    /// play it; if not the room says why and nothing else starts.
+    fn next_game(chosen: Option<&str>) {
+        if let Some(game) = chosen.filter(|g| !g.is_empty()) {
+            app::web::log(&format!("start requested {game}"));
+            // Following another couch: its host counts everyone's people.
+            #[cfg(target_arch = "wasm32")]
+            let following = super::online::following();
+            #[cfg(not(target_arch = "wasm32"))]
+            let following = false;
+            let unfit = if following { None } else { with(|h| unfit_reason(&h.party, game, h.players.max(1))) };
+            if let Some(why) = unfit {
+                app::web::log(&format!("{game}: not started: {why}"));
+                with(|h| show_load_error(h, game, &why));
+                return;
+            }
+            with(|h| if let Some(entries) = h.party["playlist"]["entries"].as_array_mut() {
+                if let Some(at) = entries.iter().position(|e| e["game"] == game) {
+                    let e = entries.remove(at);
+                    entries.push(e);
+                    h.dirty = true;
+                }
+            });
+            return start(game.to_string());
+        }
         let first = with(|h| {
             // Nobody here yet: pick as for one, so start() fetches it ahead.
             let players = h.players.max(1);
@@ -826,7 +857,7 @@ pub mod page {
                     if i < entries.len() { let e = entries.remove(i); entries.push(e); }
                     h.dirty = true;
                 }),
-                "next" => next_game(),
+                "next" => next_game(msg["game"].as_str()),
                 "previous" => previous_game(),
                 "close_overlay" => resume(),
                 "leave_party" => with(|h| leave_party(h, msg["player_id"].as_str().unwrap_or_default())),
@@ -927,7 +958,7 @@ pub mod page {
             super::worker_game::poll(with(|h| (h.paused.is_none() && h.on_screen.is_none() && h.loading.is_none()).then_some(h.players.max(1))));
             if app::web::take_report_key() { with(|h| h.chord = Some(Chord::ReportBug)); }
             match with(|h| h.chord.take()) {
-                Some(Chord::Next) => next_game(),
+                Some(Chord::Next) => next_game(None),
                 Some(Chord::Previous) => previous_game(),
                 Some(Chord::ReportBug) => report_room_bug(),
                 None => {}
@@ -1162,9 +1193,7 @@ pub mod page {
                         // Said in the room, on every host: the game and why
                         // (Joep, 10 December 2026: a game that didn't load
                         // was skipped without a word).
-                        h.party["load_error"] = json!({"title": title(&h.party, &game), "error": e});
-                        h.load_error_at = Some(web_time::Instant::now());
-                        h.dirty = true;
+                        show_load_error(h, &game, &e.to_string());
                         return;
                     }
                 };

@@ -533,8 +533,11 @@ impl Lobby {
                     self.command(json!({"type": "close_overlay"}));
                 } else {
                     // Play now: on top of the queue, then switch once it has loaded.
+                    // The game named: the host starts that one, or says why it
+                    // can't, never the next one that fits (Joep, 10 December:
+                    // Spellstorm on the tablet started Space Racer).
                     self.command(json!({"type": "queue_next", "game": station.game}));
-                    self.command(json!({"type": "next"}));
+                    self.command(json!({"type": "next", "game": station.game}));
                 }
             }
             "queue" => {
@@ -547,7 +550,7 @@ impl Lobby {
                 } else if self.host.upcoming().first() != Some(first) {
                     // The cabinet's game is not the TV's: put it first, then start it.
                     self.command(json!({"type": "queue_next", "game": first.game}));
-                    self.command(json!({"type": "next"}));
+                    self.command(json!({"type": "next", "game": first.game}));
                     self.close_current();
                 } else {
                     self.command(json!({"type": "next"}));
