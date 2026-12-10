@@ -153,6 +153,10 @@ struct Driving {
     race: Race,
     timings: Timings,
     seats: usize,
+    /// The players' cars (Race.players indices) in controls order: the
+    /// first `seats` until someone leaves, whose car the rally AI then
+    /// drives to the finish (Joep: a player leaving never restarts).
+    humans: Vec<usize>,
     wheels: wheel_effects::WheelEffects,
     exhaust: exhaust_fx::ExhaustFx,
     previous: Vec<CarPose>,
@@ -184,6 +188,7 @@ impl Driving {
             race,
             timings: Timings::default(),
             seats,
+            humans: (0..seats).collect(),
             wheels,
             exhaust,
             previous: current.clone(),
@@ -199,10 +204,10 @@ impl Driving {
     fn tick(&mut self, controls: &[Controls]) {
         let mut inputs = [None; 4];
         self.previous_yaw = self.yaw;
-        for (i, slot) in inputs.iter_mut().enumerate().take(self.seats) {
-            let input = controls.get(i).copied().unwrap_or_default();
-            let keyboard = app::seat_device(i).map(|d| d.is_keys());
-            *slot = Some(driver(input, keyboard));
+        for (seat, &i) in self.humans.iter().enumerate() {
+            let input = controls.get(seat).copied().unwrap_or_default();
+            let keyboard = app::seat_device(seat).map(|d| d.is_keys());
+            inputs[i] = Some(driver(input, keyboard));
             self.yaw[i] = chase_camera::orbit(self.yaw[i], input.aim, 1.0 / HZ, &mut self.orbit[i]);
             if input.pressed.has(Buttons::NORTH | Buttons::RIGHT_STICK) {
                 self.far[i] = !self.far[i];
@@ -221,6 +226,23 @@ impl Driving {
             thin_trees(&mut self.race);
             self.reset_view();
         }
+    }
+
+    /// The player in controls slot `seat` left: their car drives on under
+    /// the rally AI (no input is Race::drive's bot) with their name, their
+    /// view closes and the stage goes on. The last player stays (the host
+    /// ends the game then). `names` by car, as the HUD had them.
+    fn leave(&mut self, seat: usize, names: &[String]) -> bool {
+        if seat >= self.humans.len() || self.humans.len() == 1 {
+            return false;
+        }
+        for (i, name) in names.iter().enumerate() {
+            if let Some(p) = self.race.players.get_mut(i) {
+                p.name.clone_from(name);
+            }
+        }
+        self.humans.remove(seat);
+        true
     }
 
     fn reset_view(&mut self) {
@@ -328,11 +350,25 @@ impl Drop for RallyGame {
 
 impl Game for RallyGame {
     fn local_players(&self) -> usize {
-        self.d().seats
+        self.d().humans.len()
     }
     fn takes_joins(&self) -> bool {
         let d = self.d();
-        d.race.players.get(d.seats).is_some_and(|p| p.rival)
+        d.humans.len() == d.seats && d.race.players.get(d.seats).is_some_and(|p| p.rival)
+    }
+
+    fn player_leaves(&mut self, seat: usize) -> bool {
+        let names = std::mem::take(&mut self.names);
+        let left = self.dm().leave(seat, &names);
+        self.names = names;
+        if !left {
+            return false;
+        }
+        if self.menu.as_ref().is_some_and(|(s, _)| *s >= seat) {
+            self.menu = None;
+        }
+        self.touched = true;
+        true
     }
 
     fn player_joins(&mut self, name: Option<&str>, _color: Option<[f32; 3]>) -> bool {
@@ -345,6 +381,7 @@ impl Game for RallyGame {
         let player = &mut driving.race.players[driving.seats];
         player.rival = false;
         player.name = name.unwrap_or("Player 2").to_owned();
+        driving.humans.push(driving.seats);
         driving.seats += 1;
         driving.race.settings.bots = driving.seats;
         driving.race.settings.rivals -= 1;
@@ -358,7 +395,15 @@ impl Game for RallyGame {
         Some(false)
     }
     fn players_named(&mut self, players: &[(String, Option<[f32; 3]>)]) {
-        self.names = players.iter().map(|p| p.0.clone()).collect();
+        // By car (Race.players index), as race_hud reads them.
+        let humans = &self.d().humans;
+        let mut names: Vec<String> = self.d().race.players.iter().map(|p| p.name.clone()).collect();
+        for (seat, (name, _)) in players.iter().enumerate() {
+            if let Some(slot) = humans.get(seat).and_then(|&i| names.get_mut(i)) {
+                slot.clone_from(name);
+            }
+        }
+        self.names = names;
     }
     fn tick(&mut self, controls: &[Controls]) {
         self.touched = true;
@@ -419,7 +464,7 @@ impl Game for RallyGame {
             "finished":p.finished,"penalty":p.penalty
         })).collect();
         Some(json!({"game":"sideways","tick":race.frame,"phase":race.phase,"clock":race.clock,"round":race.round,
-            "seats":self.d().seats,"finish":race.stage.finish,"paused":self.menu.is_some(),"cars":cars}).to_string())
+            "seats":self.d().humans.len(),"finish":race.stage.finish,"paused":self.menu.is_some(),"cars":cars}).to_string())
     }
     fn draw(&mut self, frame: &mut Frame) -> Result<Draw, String> {
         let d = self
@@ -437,8 +482,9 @@ impl Game for RallyGame {
             .zip(&d.current)
             .map(|(a, b)| blend(a, b, alpha))
             .collect();
-        let couch: Vec<_> = (0..d.seats).map(app::seat_couch).collect();
-        let order = app::couch_order(&couch);
+        let couch: Vec<_> = (0..d.humans.len()).map(app::seat_couch).collect();
+        let seats_order = app::couch_order(&couch);
+        let order: Vec<usize> = seats_order.iter().map(|&s| d.humans[s]).collect();
         let cameras = d.cameras(&poses, &order, alpha);
         let light = Lighting {
             time: (d.race.frame.saturating_sub(1) as f64 + f64::from(alpha)) as f32 / HZ,
@@ -473,7 +519,7 @@ impl Game for RallyGame {
             .collect();
         let mut hud = hud::build(&d.race, &order, &rects, &self.names, false, frame.size);
         if let Some((seat, menu)) = &self.menu {
-            let devices: Vec<_> = (0..d.seats).map(app::seat_device).collect();
+            let devices: Vec<_> = (0..d.humans.len()).map(app::seat_device).collect();
             controls::menu(
                 &mut hud,
                 *seat,
@@ -482,9 +528,9 @@ impl Game for RallyGame {
                 app::host_takes_back(),
             );
         } else if d.race.phase == "countdown" {
-            for (&seat, &rect) in order.iter().zip(&rects) {
+            for (&seat, &rect) in seats_order.iter().zip(&rects) {
                 let device = app::seat_device(seat);
-                let can_join = controls::can_join(d.seats, device);
+                let can_join = controls::can_join(d.humans.len(), device) && d.humans.len() == d.seats;
                 controls::grid_hint(&mut hud, rect, seat, device, can_join);
             }
         }
@@ -623,6 +669,24 @@ mod tests {
             a.pos.distance(b.pos) > 0.01 && between.pos.distance(a.pos.lerp(b.pos, 0.5)) < 1e-4
         );
         assert!((angle_lerp(6.25, 0.05, 0.5) - std::f32::consts::TAU).abs() < 0.02);
+    }
+
+    #[test]
+    fn a_player_leaving_hands_their_car_to_the_ai_and_the_next_seat_moves_up() {
+        let mut driving = Driving::new(2, 7).unwrap();
+        let names = vec!["Ada".to_owned(), "Bo".to_owned()];
+        assert!(!driving.leave(2, &names));
+        assert!(driving.leave(0, &names));
+        assert_eq!(driving.humans, [1]);
+        assert_eq!(driving.race.players[0].name, "Ada");
+        assert!(!driving.leave(0, &names), "the last player stays");
+        // Seat 0's input now drives car 1; car 0 is the AI's.
+        let full = Controls { triggers: [0.0, 1.0], ..Default::default() };
+        for _ in 0..(sideways::race::COUNTDOWN as f32 * HZ) as usize + 240 {
+            driving.tick(&[full]);
+        }
+        let speed = |i: usize| driving.race.players[i].car.linvel(&driving.race.phys).length();
+        assert!(speed(1) > 4.0 && speed(0) > 1.0, "{} {}", speed(0), speed(1));
     }
 
     #[test]
