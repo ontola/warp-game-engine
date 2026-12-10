@@ -192,8 +192,11 @@ Owned by the foliage work; its working checklist is
   material, sun shadow with contact/SSAO, then light as three kernels
   (`KERN_SPLIT_FULL_SHADE`). Growing Guns FULL 1440p on an M5 Pro: GPU
   median 20.2 to 18.1 ms, p95 32.4 to 24.8 ms. Open: the browser keeps
-  one kernel until measured on WebGPU; scenes with cars, terrain, grass,
-  tracks or meadow still use one kernel.
+  one kernel until measured on WebGPU (`?split_shade=2` opts in); scenes
+  with cars, terrain, grass, tracks or meadow still use one kernel. With
+  `KERN_SPLIT_UNLIT` (browser default, off natively until a GPU A/B)
+  frames without local lights run the split too and the unsplit `shade`
+  is made only on demand.
 - **Opt-in static/dynamic sun split:** retains GPU source and voxel tree
   casters; exact split/full depth oracle covers still, wind, removal and
   restoration. Does not yet skip forest cull/splat work on unchanged pages.
@@ -270,7 +273,10 @@ Luau entities can follow a parent, and native games can resolve named model sock
   The Android host defaults to `KERN_FORWARD=auto`: the low tier (one forward
   pass, no shadows) for the Game Room, Spellstorm, Dead Miles and Space Racer's
   city and desert; scenes with crowds, foliage or terrain (Warp Theft Auto,
-  Space Racer's forest) stay on the medium tier. Tab S9+: Game
+  Space Racer's forest) stay on the medium tier. A low-tier renderer makes
+  only the pipelines its forward frame draws with, for its one output format
+  (about 10 instead of 50 to 60); motion blur, depth of field, upscaling and
+  GPU particles are off there ([log](log/2026-12-10-low-tier-pipelines.md)). Tab S9+: Game
   Room 60 to ~116 fps
   ([log](log/2026-11-25-low-tier-tablet.md)).
 - The cloud container has no GPU: Mesa lavapipe runs GPU tests in software.

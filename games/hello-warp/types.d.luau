@@ -71,7 +71,7 @@ export type EntityOptions = {
 	emissive: number?, -- glow: 0 off, 1 bright in daylight
 	roughness: number?, -- 0 mirror .. 1 matte (default 0.7)
 	metal: number?, -- 0 .. 1
-	surface: number?, -- a kind (0 .. 255) of the game's own shader, surface.wgsl; false for none
+	surface: number?, -- a kind (0 .. 255) of the game's own shader, surface.wgsl (it can call the engine's warp_ library: see kit.md); false for none
 	coverage: (number | false)?, -- opaque primitive proxy coverage from 0 to 1; false restores the ordinary material
 	points: { Vec }?, -- "wire" only: points in the entity's own space (set them each tick to animate)
 	edges: { { number } }?, -- "wire" only: pairs of 1-based point numbers, or a flat list

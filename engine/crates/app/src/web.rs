@@ -1254,6 +1254,18 @@ thread_local! {
     static LAST_STATE: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
+/// The pipeline log (render::pipeline_log, KERN_PIPELINE_LOG natively):
+/// `window.warp.pipeline_log(true)` before the room or a game makes its
+/// renderer records one JSON line per shader module and pipeline made on this
+/// module (page or game worker); `pipeline_log_take()` returns them, one per
+/// line, and empties the list; `pipeline_log_mark("game")` separates phases.
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn pipeline_log(on: bool) { render::pipeline_log::collect(on); }
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn pipeline_log_take() -> String { render::pipeline_log::take().join("\n") }
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn pipeline_log_mark(name: &str) { render::pipeline_log::mark(name); }
+
 /// Ask the running game for its next Game::state snapshot and take the previous
 /// reply, if any. Poll the module which owns the canvas (page or game worker).
 #[wasm_bindgen::prelude::wasm_bindgen]

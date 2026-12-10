@@ -206,8 +206,9 @@ pub(crate) struct Probes {
     pub view: wgpu::TextureView,
     raw_view: wgpu::TextureView,
     layout: wgpu::BindGroupLayout,
-    down: wgpu::ComputePipeline,
-    prefilter: wgpu::ComputePipeline,
+    /// The mip and prefilter pipelines (`down`, `prefilter`); none on the
+    /// low tier, which captures no probe.
+    pipelines: crate::frame::VbOnly<(wgpu::ComputePipeline, wgpu::ComputePipeline)>,
     sampler: wgpu::Sampler,
     /// Per face: which face and layer the mips and prefilter write.
     params: [wgpu::Buffer; 6],
@@ -218,7 +219,8 @@ pub(crate) struct Probes {
 pub(crate) struct Job { pub probe: usize, pub bounds: ProbeBox }
 
 impl Probes {
-    pub fn new(gpu: &Gpu) -> Self {
+    /// `used` false (the low tier): no capture pipelines.
+    pub fn new(gpu: &Gpu, used: bool) -> Self {
         let cube = |label: &str| gpu.device.create_texture(&wgpu::TextureDescriptor { label: Some(label),
             size: wgpu::Extent3d { width: FACE, height: FACE, depth_or_array_layers: 6 * MAX_PROBES as u32 }, mip_level_count: LEVELS, sample_count: 1,
             dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba16Float,
@@ -235,15 +237,18 @@ impl Probes {
             entry(4, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
         ] });
         let pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("reflection probes"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("reflection probes"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
-        let pipe = |entry: &str| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(&pl), module: &module,
-            entry_point: Some(entry), compilation_options: Default::default(), cache: gpu.pipeline_cache() });
+        let pipelines = used.then(|| {
+            let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("reflection probes"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+            let pipe = |entry: &str| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(&pl), module: &module,
+                entry_point: Some(entry), compilation_options: Default::default(), cache: gpu.pipeline_cache() });
+            (pipe("down"), pipe("prefilter"))
+        });
         let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor { label: Some("reflection probes"),
             mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, mipmap_filter: wgpu::MipmapFilterMode::Linear, ..Default::default() });
         let params = std::array::from_fn(|_| gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("reflection probe face"), size: 16,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }));
         Self { schedule: Default::default(), view: cube_view(&filtered), raw_view: cube_view(&raw), raw, filtered,
-            down: pipe("down"), prefilter: pipe("prefilter"), layout, sampler, params, capture: std::sync::OnceLock::new() }
+            pipelines: crate::frame::VbOnly(pipelines), layout, sampler, params, capture: std::sync::OnceLock::new() }
     }
 
     pub fn set(&self, boxes: &[ProbeBox]) -> Result<(), String> {
@@ -330,7 +335,7 @@ impl Probes {
         {
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("reflection probe mips"),
                 timestamp_writes: timestamps.map(|(query_set, i)| wgpu::ComputePassTimestampWrites { query_set, beginning_of_pass_write_index: Some(i), end_of_pass_write_index: None }) });
-            pass.set_pipeline(&self.down);
+            pass.set_pipeline(&(*self.pipelines).0);
             for face in 0..6 {
                 let layer = (probe * 6 + face) as u32;
                 for mip in 1..LEVELS {
@@ -344,7 +349,7 @@ impl Probes {
         {
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("reflection probe prefilter"),
                 timestamp_writes: timestamps.map(|(query_set, i)| wgpu::ComputePassTimestampWrites { query_set, beginning_of_pass_write_index: None, end_of_pass_write_index: Some(i + 1) }) });
-            pass.set_pipeline(&self.prefilter);
+            pass.set_pipeline(&(*self.pipelines).1);
             for face in 0..6 {
                 let layer = (probe * 6 + face) as u32;
                 for mip in 0..LEVELS {

@@ -106,6 +106,8 @@ pub const OWNER_RANGE_INDEX: Switch = Switch::new("KERN_OWNER_RANGE_INDEX");
 pub const PAGED_FOLIAGE_SUN: Switch = Switch::new("KERN_PAGED_FOLIAGE_SUN");
 pub const PIPELINE_CACHE: Switch = Switch::new("KERN_PIPELINE_CACHE");
 pub const PIPELINE_CACHE_DIR: Switch = Switch::new("KERN_PIPELINE_CACHE_DIR");
+/// Append one JSON line per shader module and pipeline made to this file (pipeline_log.rs).
+pub const PIPELINE_LOG: Switch = Switch::new("KERN_PIPELINE_LOG");
 pub const PORTABLE: Switch = Switch::new("KERN_PORTABLE");
 pub const PROBE_AGE: Switch = Switch::new("KERN_PROBE_AGE");
 pub const PROBE_GRADIENTS: Switch = Switch::new("KERN_PROBE_GRADIENTS");
@@ -123,6 +125,7 @@ pub const RSM: Switch = Switch::new("KERN_RSM");
 pub const SHADER_DIR: Switch = Switch::new("KERN_SHADER_DIR");
 pub const SHADE_CLASSES: Switch = Switch::new("KERN_SHADE_CLASSES");
 pub const SHADE_FEATURES: Switch = Switch::new("KERN_SHADE_FEATURES");
+pub const SHADE_PROFILES: Switch = Switch::new("KERN_SHADE_PROFILES");
 pub const SHADE_UNLIT: Switch = Switch::new("KERN_SHADE_UNLIT");
 pub const SHADE_PROBE: Switch = Switch::new("KERN_SHADE_PROBE");
 pub const PHONE_GI: Switch = Switch::new("KERN_PHONE_GI");
@@ -131,6 +134,7 @@ pub const FOOTPRINT_LOD: Switch = Switch::new("KERN_FOOTPRINT_LOD");
 pub const ALBEDO_LOD_BIAS: Switch = Switch::new("KERN_ALBEDO_LOD_BIAS");
 pub const SPLIT_SHADE: Switch = Switch::new("KERN_SPLIT_SHADE");
 pub const SPLIT_FULL_SHADE: Switch = Switch::new("KERN_SPLIT_FULL_SHADE");
+pub const SPLIT_UNLIT: Switch = Switch::new("KERN_SPLIT_UNLIT");
 /// The low tier: the forward renderer (forward.rs) for plain mesh scenes,
 /// whatever the game asked for (1 on, 0 off; `auto`, the Android host's
 /// default: on when the scene has no terrain and its game surface compiles there).
@@ -274,6 +278,7 @@ pub const ALL: &[&Switch] = &[
     &PAGED_FOLIAGE_SUN,
     &PIPELINE_CACHE,
     &PIPELINE_CACHE_DIR,
+    &PIPELINE_LOG,
     &PORTABLE,
     &PROBE_GRADIENTS,
     &RASTER_FLOOR,
@@ -288,6 +293,7 @@ pub const ALL: &[&Switch] = &[
     &SHADER_DIR,
     &SHADE_CLASSES,
     &SHADE_FEATURES,
+    &SHADE_PROFILES,
     &SHADE_UNLIT,
     &SHADE_PROBE,
     &PHONE_GI,
@@ -296,6 +302,7 @@ pub const ALL: &[&Switch] = &[
     &ALBEDO_LOD_BIAS,
     &SPLIT_SHADE,
     &SPLIT_FULL_SHADE,
+    &SPLIT_UNLIT,
     &FORWARD,
     &SHADOW_DISTANCE_LOD,
     &SHADOW_REACH,
