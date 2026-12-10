@@ -4,6 +4,7 @@
   "sounds": {
     "bolt": {"bus": "player", "db": -13.0, "jitter": 0.06, "cooldown": 0.03, "reverb": 0.08},
     "cast": {"bus": "player", "db": -4, "jitter": 0.04, "cooldown": 0.1, "reverb": 0.15},
+    "charge": {"bus": "player", "db": -8, "reverb": 0.15},
     "cast_plant": {"bus": "player", "db": -4, "jitter": 0.04, "cooldown": 0.1, "reverb": 0.15},
     "cast_enchant": {"bus": "player", "db": -4, "jitter": 0.04, "cooldown": 0.1, "reverb": 0.15},
     "cast_nova": {"bus": "player", "db": -3, "jitter": 0.03, "cooldown": 0.2, "reverb": 0.2},

@@ -172,3 +172,8 @@ From Freesound (freesound.org), chosen by the sound judge (tools/sound_judge.py)
 - `boss_slain-1.ogg`: "son doong gong 1." by strangehorizon (https://freesound.org/s/612784/), CC0 1.0
 - `boss_slain-1.ogg` (layer): "Big Bell with Verb." by dr_knoise (https://freesound.org/s/181292/), CC0 1.0
 - `boss_slain-1.ogg` (layer): "Choir of Voices - Single Chord." by bone666138 (https://freesound.org/s/274121/), CC0 1.0
+- `charge-1.ogg`: "drone6 bowed cymbal1." by decembered (https://freesound.org/s/372202/), CC0 1.0
+- `charge-1.ogg` (layer): "singing bowl 1." by bejd (https://freesound.org/s/231451/), CC0 1.0
+- `charge.big-1.ogg`: "drone6 bowed cymbal1." by decembered (https://freesound.org/s/372202/), CC0 1.0
+- `charge.big-1.ogg` (layer): "Distant Thunder 3." by Fission9 (https://freesound.org/s/581124/), CC0 1.0
+- `charge.big-1.ogg` (layer): "singing bowl 1." by bejd (https://freesound.org/s/231451/), CC0 1.0

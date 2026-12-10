@@ -574,6 +574,20 @@ impl Sounds {
                 if let Some(h) = self.start(w.time, &key, Some(at), centre, None, &[], 1) { self.streams.insert(k, (h, bus)); }
             }
         }
+        // A wizard winding up a spell (holding RT): a swell that grows until
+        // it is let go; an overload (a level 3 spell) its own, bigger one.
+        for &id in &w.wizards {
+            let Ok(wz) = w.ecs.get::<&spellstorm::wizard::Wizard>(id) else { continue };
+            let Some(sp) = wz.charging.as_ref() else { continue };
+            let key = if sp.shape == spellstorm::grammar::Shape::Overload && self.samples.contains_key("charge.big") { "charge.big" } else { "charge" };
+            drop(wz);
+            if !self.samples.contains_key(key) { continue; }
+            let k = id.to_bits().get() ^ 0xC4A2_0000_0000_0000;
+            running.push(k);
+            if self.streams.contains_key(&k) { continue; }
+            let bus = self.mix.sounds.get("charge").and_then(|c| BUSES.iter().position(|x| *x == c.bus)).unwrap_or(0);
+            if let Some(h) = self.start(w.time, key, Some(w.pos(id)), centre, None, &[], 1) { self.streams.insert(k, (h, bus)); }
+        }
         // Something burning (Joep: a soft wood crackle, so a monster or the
         // ground set alight sounds different from the flamethrower), and
         // the ground's other fields (poison, ice, water...) each a quiet

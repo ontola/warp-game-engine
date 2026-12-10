@@ -330,6 +330,22 @@
     "source": "fs384359"
    }
   ],
+  "charge": [
+   {
+    "file": "charge-1.ogg",
+    "gain_db": 16.4,
+    "looping": false,
+    "source": "fs372202+fs231451"
+   }
+  ],
+  "charge.big": [
+   {
+    "file": "charge.big-1.ogg",
+    "gain_db": 13.9,
+    "looping": false,
+    "source": "fs372202+fs581124+fs231451"
+   }
+  ],
   "deflect": [
    {
     "file": "deflect-2.ogg",
