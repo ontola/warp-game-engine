@@ -80,17 +80,25 @@ pub(crate) struct Forward {
     pub(crate) profiler:crate::gpu_profile::Profiler, pub(crate) profiling:bool, query:Option<(wgpu::QuerySet,wgpu::Buffer)>, sequence:u64, pub(crate) profile_frame_id:Option<u64>,
     meshes:Vec<Mesh>,ranges:HashMap<(u32,u32),usize>,owners:Vec<GpuInstance>,targets:Vec<Target>,
 }
+/// The low tier's default LOD error, metres (`KERN_FORWARD_ERROR_M`).
+pub const COARSE_ERROR_M: f32 = 0.1;
 impl Forward {
     pub fn new(gpu:&Gpu,scene:&Scene,materials:&wgpu::Buffer,lit:Option<LitInputs>)->Self {
         let mut indices=Vec::new();let mut meshes=Vec::new();let mut ranges=HashMap::new();
-        // The coarsest clusters (the minimum renderer, phones), or the
-        // finest where a game asked for the low tier at full detail: the
-        // coarsest drop thin detail (Spellstorm's fence bars, a broken arch).
-        let finest=scene.graphics.forward_lit;
+        // One LOD cut for the whole scene: the coarsest clusters whose error
+        // stays within `error` metres (the minimum renderer, phones), or the
+        // finest where a game asked for the low tier at full detail. Not the
+        // DAG's roots: those drop thin detail (Spellstorm's fence bars) and
+        // tore holes in Space Racer's road (Tab S9+, 10 December 2026).
+        // Any error threshold is a crack-free cut (cluster.rs tests).
+        let error=if scene.graphics.forward_lit {0.0} else {crate::switches::FORWARD_ERROR_M.parse::<f32>().filter(|e|*e>=0.0).unwrap_or(COARSE_ERROR_M)};
+        let mut triangles=0usize;let mut per_mesh=Vec::new();
         for mesh in &scene.meshes {
+            let before=triangles;
             let mut by_material:BTreeMap<u32,Vec<u32>>=BTreeMap::new();
             for c in &scene.clusters[mesh.first_cluster as usize..(mesh.first_cluster+mesh.cluster_count)as usize] {
-                if if finest {!(c.own_error<=0.0 && c.parent_error>0.0)} else {c.parent_error<=1e30} {continue;}
+                if !(c.own_error<=error && c.parent_error>error) {continue;}
+                triangles+=c.tri_count as usize;
                 let out=by_material.entry(c.material).or_default();
                 for &tri in &scene.tris[c.first_tri as usize..(c.first_tri+c.tri_count)as usize] {
                     for k in 0..3 {out.push(scene.cluster_verts[c.first_vert as usize+((tri>>(k*8))&255)as usize]);}
@@ -98,8 +106,11 @@ impl Forward {
             }
             let mut parts=Vec::new();
             for (material,list) in by_material {let start=indices.len()as u32;indices.extend(list);let flags=scene.materials[material as usize].flags;parts.push(Part{indices:start..indices.len()as u32,material,lava:flags&crate::scene::LAVA!=0,blend:flags&crate::scene::BLEND!=0,solid:flags&(crate::scene::BLEND|crate::scene::ALPHA_TEST)==0});}
+            per_mesh.push((triangles-before,meshes.len()));
             ranges.insert((mesh.first_cluster,mesh.cluster_count),meshes.len());meshes.push(Mesh{parts});
         }
+        eprintln!("low tier: {triangles} mesh triangles at a {error} m LOD cut");
+        if crate::switches::FORWARD_ERROR_M.get().is_some() {per_mesh.sort();per_mesh.reverse();eprintln!("  largest meshes (triangles, mesh): {:?}",&per_mesh[..per_mesh.len().min(8)]);}
         // Characters go after the scene's vertices, outside the cluster data.
         let mut all_vertices=scene.vertices.clone();let mut rigid_models=Vec::new();
         for model in &scene.rigid_models {

@@ -139,6 +139,9 @@ pub const SPLIT_UNLIT: Switch = Switch::new("KERN_SPLIT_UNLIT");
 /// whatever the game asked for (1 on, 0 off; `auto`, the Android host's
 /// default: on when the scene has no terrain and its game surface compiles there).
 pub const FORWARD: Switch = Switch::new("KERN_FORWARD");
+/// The low tier's mesh detail: the coarsest LOD cut whose geometric error
+/// stays within this many metres (default `forward::COARSE_ERROR_M`).
+pub const FORWARD_ERROR_M: Switch = Switch::new("KERN_FORWARD_ERROR_M");
 pub const SHADOW_DISTANCE_LOD: Switch = Switch::new("KERN_SHADOW_DISTANCE_LOD");
 pub const SHADOW_REACH: Switch = Switch::new("KERN_SHADOW_REACH");
 pub const SIMPLE_CULL: Switch = Switch::new("KERN_SIMPLE_CULL");
