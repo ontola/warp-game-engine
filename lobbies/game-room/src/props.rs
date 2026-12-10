@@ -364,7 +364,9 @@ impl Props {
     /// loading, not in the frame of the first bomb.
     pub fn renderer_ready(&mut self, gpu: &render::Gpu, renderer: &render::Renderer) -> Result<(), String> {
         self.blasts.set_explosion_budget(renderer.explosion_budget());
-        self.blasts.set_baked_smoke(renderer.supports_baked_explosion_smoke(gpu));
+        // Procedural smoke (Joep chose it, 10 December): the room loads first
+        // in splitscreen.club, so it skips the baked smoke volume download.
+        self.blasts.set_baked_smoke(false);
         self.blasts.renderer_replaced();
         renderer.prepare_explosions(gpu)
     }

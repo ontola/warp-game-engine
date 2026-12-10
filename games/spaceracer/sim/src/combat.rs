@@ -195,7 +195,7 @@ impl Race {
         let mut score = f32::INFINITY;
         for j in 0..self.pilots.len() {
             let p = &self.pilots[j];
-            if i == j || p.crashed || p.finished || p.warp_time > 0. {
+            if i == j || p.crashed || p.warp_time > 0. {
                 continue;
             }
             let current = self.pose(j).origin;
@@ -261,7 +261,6 @@ impl Race {
             let target = &self.pilots[j];
             let offset = self.pose(j).origin - p.position;
             if target.crashed
-                || target.finished
                 || target.warp_time > 0.
                 || p.velocity
                     .normalize_or_zero()
@@ -322,7 +321,6 @@ impl Race {
         for j in 0..self.pilots.len() {
             if (j == p.owner && !p.owner_clear)
                 || self.pilots[j].crashed
-                || self.pilots[j].finished
                 || self.pilots[j].warp_time > 0.
             {
                 continue;
@@ -414,7 +412,7 @@ impl Race {
         let mut ahead = self.combat.sentry_ahead;
         for j in 0..self.pilots.len() {
             let p = &self.pilots[j];
-            if i == j || p.crashed || p.finished || p.warp_time > 0. {
+            if i == j || p.crashed || p.warp_time > 0. {
                 continue;
             }
             let progress = p.distance - self.pilots[i].distance;

@@ -446,6 +446,16 @@ pub static MINIMUM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 /// draw distance it cut a city view from 177k to about 107k triangles with
 /// no visible change but a few distant lamps.
 pub const MINIMUM_ANGLE: f32 = 0.005;
+/// Blast dust lies on the scenery under a crash or weapon hit, never on a
+/// track high above it (the dust's short downward search finds nothing).
+struct Landscape<'a>(&'a Race);
+impl render::blast::Site for Landscape<'_> {
+    fn ground(&self, at: Vec3, reach: f32) -> Option<f32> {
+        let h = self.0.environment.height(at.x, at.z);
+        (at.y >= h && at.y - h <= reach).then_some(h)
+    }
+}
+
 pub fn minimum() -> bool { MINIMUM.load(std::sync::atomic::Ordering::Relaxed) }
 /// How far a race build has got, per mille, for the loading screen.
 pub static PROGRESS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -820,12 +830,8 @@ impl Visuals {
             );
             if new_crash {
                 self.crashes[i] = race.drivers[i].motion.crash_id;
-                self.fx.explosion(
-                    time,
-                    pose.origin,
-                    self.crash_fx.config.crash_radius,
-                    Vec3::new(1., 0.3, 0.05),
-                );
+                let blast = render::blast::Blast::new(pose.origin, self.crash_fx.config.crash_radius, Vec3::new(1., 0.3, 0.05));
+                render::blast::explode(&mut self.fx, None, time, &blast, &Landscape(race));
                 self.crash_fx.spawn(
                     race,
                     i,
@@ -912,12 +918,8 @@ impl Visuals {
         for b in &race.blasts {
             let birth = race.clock - b.age;
             if birth > self.blast_stamp && b.kind != Weapon::Emp {
-                self.fx.explosion(
-                    time - b.age as f32,
-                    b.position,
-                    b.radius * 0.3,
-                    Vec3::new(1., 0.3, 0.05),
-                );
+                let blast = render::blast::Blast::new(b.position, b.radius * 0.3, Vec3::new(1., 0.3, 0.05));
+                render::blast::explode(&mut self.fx, None, time - b.age as f32, &blast, &Landscape(race));
             }
         }
         self.blast_stamp = race.clock;

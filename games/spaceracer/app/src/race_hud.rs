@@ -136,6 +136,7 @@ pub fn draw(
     h: &mut HudDrawList,
     race: &Race,
     next_ready: Option<bool>,
+    replay_ready: bool,
     i: usize,
     r: [f32; 4],
     cam: &Camera,
@@ -188,7 +189,10 @@ pub fn draw(
             Some(false) => v.text("Preparing the next race…", [24., 282.], 12., TextAlign::Left, dim),
             None => {}
         }
-        v.text("Start · race menu", [24., 312.], 10., TextAlign::Left, dim);
+        if replay_ready {
+            v.prompt("X", "Same track again", [24., 322.], 18., false, white);
+        }
+        v.text("Start · race menu", [24., if replay_ready { 344. } else { 312. }], 10., TextAlign::Left, dim);
         return;
     }
     if p.finished {

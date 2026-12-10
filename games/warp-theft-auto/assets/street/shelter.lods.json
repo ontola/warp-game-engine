@@ -1,0 +1,4 @@
+{"levels": [
+    {"model": "shelter_lod1.glb", "below_px": 400},
+    {"model": "shelter_lod2.glb", "below_px": 400}
+]}

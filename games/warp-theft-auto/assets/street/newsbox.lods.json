@@ -1,0 +1,4 @@
+{"levels": [
+    {"model": "newsbox_lod1.glb", "below_px": 400},
+    {"model": "newsbox_lod2.glb", "below_px": 220}
+]}

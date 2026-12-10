@@ -271,6 +271,7 @@ mod tests {
                     crush_hinge: Vec3::ZERO,
                     part_center: Vec3::ZERO,
                     vertex_parts: Vec::new(),
+                    levels: Vec::new(),
                 },
             );
             paths.push(path);

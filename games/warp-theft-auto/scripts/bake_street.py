@@ -1,4 +1,5 @@
-"""Bake streetlights and litter bins in metres. Neither prop uses any textures."""
+"""Bake streetlights in metres, without textures. (The litter bin is a
+Blender recipe now: source/street/blender/bin.py.)"""
 import argparse
 import gzip
 import math
@@ -96,38 +97,13 @@ def lamp():
     return materials, [base,steel,lens]
 
 
-def bin_model():
-    materials = [material('Cast foot and liner', (.018,.027,.027), .83, .12),
-                 material('Port green enamel', (.048,.16,.149), .52, .24),
-                 material('Brushed alloy rim', (.35,.39,.36), .51, .54)]
-    dark, enamel, alloy = (Group() for _ in materials)
-    bands(dark, [(0,.200,.200),(.055,.232,.232),(.10,.232,.232),(.14,.215,.215),(.73,.215,.215)], 12)
-    # The liner is visible through the gaps between the pressed ribs and inside the lid.
-    dark.face(ring(.73,.215,.215,12)[::-1])
-    ribs = 14
-    for i in range(ribs):
-        angle = math.tau*i/ribs
-        def edge(offset,y,r):
-            a=angle+offset*math.tau/ribs
-            return (r*math.cos(a), y, r*math.sin(a))
-        # A folded section has two narrow bevels and a broad face.
-        widths = [(-.43,.224),(-.34,.244),(.34,.244),(.43,.224)]
-        for (a,ra),(b,rb) in zip(widths,widths[1:]):
-            enamel.face([edge(a,.105,ra),edge(a,.727,ra+.012),edge(b,.727,rb+.012),edge(b,.105,rb)])
-    bands(enamel, [(.71,.252,.252),(.74,.268,.268),(.78,.268,.268),(.803,.251,.251)], 14)
-    bands(alloy, [(.80,.25,.25),(.827,.268,.268),(.850,.27,.27),(.880,.249,.249),
-                  (.880,.164,.164),(.862,.148,.148)], 14)
-    bands(dark, [(.862,.148,.148),(.731,.143,.143)], 14)
-    return materials, [dark,enamel,alloy]
-
-
 def main():
     args=argparse.ArgumentParser(description=__doc__)
     args.add_argument('--check', action='store_true', help='verify the checked-in meshes')
     check=args.parse_args().check
     if not check:
         ROOT.mkdir(parents=True, exist_ok=True)
-    for name, create in [('lamp', lamp), ('bin', bin_model)]:
+    for name, create in [('lamp', lamp)]:
         materials, groups = create()
         blob = glb({m['name']: g for m,g in zip(materials,groups)}, materials, 'Port Meridian street furniture')
         path = ROOT / (name + '.glb')

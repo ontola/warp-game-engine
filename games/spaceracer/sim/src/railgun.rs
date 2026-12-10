@@ -84,7 +84,7 @@ impl Race {
         let mut best_error = 1.000001;
         let mut end = from + basis.z_axis * self.combat.rail_range;
         for (index, pilot) in self.pilots.iter().enumerate() {
-            if index == shooter || pilot.crashed || pilot.finished || pilot.recovery > 0.0 || pilot.warp_time > 0.0 {
+            if index == shooter || pilot.crashed || pilot.recovery > 0.0 || pilot.warp_time > 0.0 {
                 continue;
             }
             let body = self.pose(index);
@@ -113,7 +113,7 @@ impl Race {
         let mut shot = Trace { from, to: end, target: None };
         let mut closest = 1.00001;
         for (index, pilot) in self.pilots.iter().enumerate() {
-            if index == shooter || pilot.crashed || pilot.finished {
+            if index == shooter || pilot.crashed {
                 continue;
             }
             let body = self.pose(index);

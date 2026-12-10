@@ -122,3 +122,25 @@ fn rail_hits_slide_along_instead_of_bouncing_across() {
     assert!(original.0 >= 2, "the full bounce should still reach the far rail: {original:?}");
     assert!(player.1 < original.1 * 0.5);
 }
+
+/// Nose centering (party setting, players default 0) straightens the nose
+/// only after the stick is let go; while it is held it changes nothing.
+#[test]
+fn centering_straightens_only_after_release() {
+    let road = Surface { width: 1.0e6, rails: false, ..Surface::default() };
+    let drive = |centering: f64| {
+        let g = HandlingGains { centering, ..HandlingGains::player() };
+        let mut p = Pilot { speed: TOP_SPEED, energy: 100., ..Pilot::default() };
+        for _ in 0..240 { p.ground_step_tuned(Input { throttle: 1., ..Input::default() }, road, DT, g); }
+        for _ in 0..15 { p.ground_step_tuned(Input { throttle: 1., steer: 1., ..Input::default() }, road, DT, g); }
+        let held = p.heading;
+        for _ in 0..60 { p.ground_step_tuned(Input { throttle: 1., ..Input::default() }, road, DT, g); }
+        (held, p.heading)
+    };
+    let (held_off, after_off) = drive(0.);
+    let (held_on, after_on) = drive(1.);
+    println!("centering 0: held {held_off:.3} after 0.5 s {after_off:.3}; centering 1: held {held_on:.3} after 0.5 s {after_on:.3}");
+    assert!((held_off - held_on).abs() < 1e-9, "held steering is never fought");
+    assert!((after_off - held_off).abs() < 1e-9, "default keeps the nose angle");
+    assert!(after_on.abs() < 0.1 * held_on.abs(), "centering straightens within half a second");
+}

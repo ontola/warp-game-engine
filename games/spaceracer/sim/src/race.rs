@@ -360,7 +360,7 @@ impl Race {
     pub fn target(&self, i: usize, cone: f32, range: f32) -> Option<usize> {
         let pose = self.pose(i);
         (0..self.pilots.len())
-            .filter(|&j| j != i && !self.pilots[j].crashed && !self.pilots[j].finished && self.pilots[j].warp_time<=0.)
+            .filter(|&j| j != i && !self.pilots[j].crashed && self.pilots[j].warp_time<=0.)
             .filter_map(|j| {
                 let d = self.pose(j).origin - pose.origin;
                 let len = d.length();
@@ -662,7 +662,9 @@ impl Race {
                 let rot = Quat::from_mat3(&(before[i].basis.inverse() * pose.basis)).normalize();
                 let (axis, angle) = rot.to_axis_angle();
                 d.motion.air.rates = (axis * angle / DT as f32).clamp_length_max(3.);
-                if !p.finished && (launch || !n.supported(p.x, 0.)) {
+                // Fall only once the whole ship, jets and wings, is past the
+                // edge, not as soon as its centre is (Joep, 10 December 2026).
+                if !p.finished && (launch || !n.supported(p.x, -p.half_span())) {
                     d.motion.launch(p, pose);
                 } else if n.rails && !n.air_gap {
                     d.safe_distance = p.distance;
@@ -795,13 +797,33 @@ impl Race {
     }
     pub(crate) fn damage(&mut self, owner: usize, target: usize, amount: f64, impulse: f64) {
         if self.pilots[target].crashed
-            || self.pilots[target].finished
             || self.pilots[target].warp_time > 0.
+            || (self.pilots[target].finished && owner == target)
         {
             return;
         }
         if owner != target && amount >= ANNOUNCED_HIT {
             self.hit = Some((owner, target, self.clock));
+        }
+        // A finished ship flies its victory lap on rails: it can still be
+        // shot (Joep, 10 December 2026) and blown up, but its result stands
+        // and it comes back on the same lap.
+        if self.pilots[target].finished {
+            let p = &mut self.pilots[target];
+            p.energy = (p.energy - amount).max(0.);
+            p.flash = 0.15;
+            if p.energy <= 0. {
+                let pose = self.pose(target);
+                let speed = self.pilots[target].speed as f32;
+                let d = &mut self.drivers[target];
+                d.motion.crash_velocity = pose.basis.z_axis * speed;
+                d.motion.crash_normal = Vec3::ZERO;
+                d.motion.crash_id += 1;
+                d.crash_time = 0.;
+                self.pilots[target].crashed = true;
+                self.destroyed = Some((owner, target, self.clock));
+            }
+            return;
         }
         let p = &mut self.pilots[target];
         p.energy = (p.energy - amount).max(0.);
@@ -1058,6 +1080,7 @@ impl Race {
             let before = p.previous;
             let hit = p.time > 0.38
                 && (0..self.pilots.len()).any(|j| {
+                    // The cruise missile is after the leader of the race.
                     if j == p.owner || self.pilots[j].crashed || self.pilots[j].finished {
                         return false;
                     }
@@ -1200,6 +1223,45 @@ mod tests {
         assert!(r.projectiles.is_empty());
         assert!(r.pilots[2].energy < 100.);
         assert_eq!(r.pilots[1].energy, 100.);
+    }
+    /// Off an open edge the ship falls only once its whole hull is past it.
+    #[test]
+    fn falls_only_when_the_whole_ship_is_off_the_road() {
+        let probe = |over: f64| {
+            let mut r = Race::new(35, "easy", "city", 1, 1);
+            r.countdown = 0.;
+            for n in &mut r.world.track.nodes { n.rails = false; n.air_gap = false; n.dead_gap = false; n.split_gap = 0.; }
+            r.drivers[0].bot = false;
+            let width = r.world.track.sample(r.pilots[0].distance).geometry.width;
+            r.pilots[0].x = width + over;
+            r.pilots[0].heading = 0.;
+            r.step(&[Controls::default()]);
+            r.pilots[0].airborne
+        };
+        assert!(!probe(2.), "centre past the edge, jets still over the road");
+        assert!(probe(6.), "whole hull past the edge");
+    }
+    /// Joep, 10 December 2026: a finished ship can still be shot. It blows
+    /// up, keeps its result and comes back on its victory lap.
+    #[test]
+    fn finished_ships_can_be_shot_and_come_back() {
+        let mut r = Race::new(35, "easy", "city", 2, 1);
+        r.countdown = 0.;
+        r.pilots[1].finished = true;
+        r.drivers[1].finish_time = Some(61.);
+        r.step(&[]);
+        assert!(r.drivers[1].victory.is_some());
+        assert_eq!(r.target(0, -1., 1.0e5), Some(1), "aimed weapons see it");
+        let crash = r.drivers[1].motion.crash_id;
+        r.damage(0, 1, 30., 0.);
+        assert!(r.pilots[1].energy < 100. && !r.pilots[1].crashed);
+        r.damage(0, 1, 500., 0.);
+        assert!(r.pilots[1].crashed && r.drivers[1].motion.crash_id == crash + 1);
+        assert_eq!(r.destroyed.map(|d| d.1), Some(1));
+        let ticks = (r.balance.respawn_seconds / DT) as usize + 2;
+        for _ in 0..ticks { r.step(&[]); }
+        assert!(!r.pilots[1].crashed && r.pilots[1].finished && r.pilots[1].energy == 100.);
+        assert_eq!(r.drivers[1].finish_time, Some(61.));
     }
     #[test]
     fn emp_uses_world_radius_including_altitude_and_spares_distant_missiles() {

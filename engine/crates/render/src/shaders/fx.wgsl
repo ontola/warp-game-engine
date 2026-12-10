@@ -605,7 +605,17 @@ fn fx_billow(in: V) -> @location(0) vec4<f32> {
     }
     if alpha < 0.0005 { discard; }
     if u32(p.center_kind.w) == 0u {
-        return fx_output(in.world, vec4<f32>(fp16_safe(smoke_radiance(in.world,clamp(in.shade*0.5+0.5,0.0,1.0),color))*alpha,alpha));
+        var radiance = smoke_radiance(in.world,clamp(in.shade*0.5+0.5,0.0,1.0),color);
+        // A blast's smoke still burns for its first moments: the core glows
+        // with the fire (as the baked plume), so a dark room shows a fireball
+        // cooling to smoke, not a black ball. Dust (az.w 3) never burns.
+        let burn = select(p.az.w, p.az.w - 2.0, continuous);
+        if burn > 0.0 && p.az.w < 3.0 {
+            let seconds = age * p.timing.y;
+            let heat = burn * 1.6 * (1.0 - smoothstep(0.05, 0.6, seconds)) * pow(facing, 1.5);
+            if heat > 0.0 { radiance += fire_glow(clamp(heat, 0.0, 1.0)) * u.clock.y; }
+        }
+        return fx_output(in.world, vec4<f32>(fp16_safe(radiance)*alpha,alpha));
     }
     // Fire and sparks retain their emission.
     return fx_output(in.world, vec4<f32>(fp16_safe(color * u.clock.y) * alpha, alpha));

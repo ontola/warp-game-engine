@@ -1,0 +1,4 @@
+{"levels": [
+    {"model": "meter_lod1.glb", "below_px": 400},
+    {"model": "meter_lod2.glb", "below_px": 400}
+]}

@@ -18,13 +18,15 @@ pub fn hit(size: [f32; 2], race_started: bool, lobby: bool, at: [f32; 2]) -> Opt
 }
 /// Row 6, Back to lobby: under a Splitscreen Club host only.
 pub const LOBBY: usize = 6;
+/// Row 7, Restart race: the same track for the same people, directly under
+/// Resume (house menu rule) once a race runs.
+pub const RESTART: usize = 7;
 /// The rows top to bottom (rules/game.luau `menu_order`): Resume once a race
 /// runs, Start new race, Back to lobby under a host, then the settings.
 pub fn order(race_started: bool, lobby: bool) -> Vec<usize> {
-    let mut rows = vec![0, 1];
+    let mut rows = if race_started { vec![0, RESTART, 1] } else { vec![1] };
     if lobby { rows.push(LOBBY); }
     rows.extend(2..6);
-    if !race_started { rows.remove(0); }
     rows
 }
 /// The loading screen while a new race builds: the logo panel and a bar.
@@ -92,6 +94,7 @@ pub fn draw(hud: &mut HudDrawList, size: [f32; 2], row: usize, r: &super::Racer)
         "Difficulty",
         "Track seed",
         "Back to lobby",
+        "Restart race",
     ];
     let values = [
         String::new(),
@@ -100,6 +103,7 @@ pub fn draw(hud: &mut HudDrawList, size: [f32; 2], row: usize, r: &super::Racer)
         if r.random_biome {"RANDOM".into()} else {super::BIOMES[r.biome].to_uppercase()},
         if r.random_difficulty {"RANDOM".into()} else {super::DIFFICULTIES[r.difficulty].to_uppercase()},
         if r.random_seed {"RANDOM".into()} else {format!("{:05}", r.seed)},
+        String::new(),
         String::new(),
     ];
     let rows = order(r.race_started, r.lobby());
@@ -125,7 +129,7 @@ pub fn draw(hud: &mut HudDrawList, size: [f32; 2], row: usize, r: &super::Racer)
         ] {
             hud.line(a, b, 1., border, clip);
         }
-        if i < 2 || i == LOBBY {
+        if i < 2 || i == LOBBY || i == RESTART {
             super::text(
                 hud,
                 10 + i as u64,
