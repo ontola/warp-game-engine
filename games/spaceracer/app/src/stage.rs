@@ -708,7 +708,7 @@ impl Stage {
                                 mesh: "rod".into(),
                                 mat,
                                 xf: link(vec(a), vec(b), width),
-                                solid: false,
+                                solid: true,
                                 motion: None,
                             });
                             Ok(())
@@ -941,9 +941,10 @@ impl Stage {
             walker_meshes[i] = stage_mesh::build(scene, shape, m).0;
         }
         println!(
-            "stage {}: {} static/dynamic parts, {} traffic/creatures, {} walkers",
+            "stage {}: {} static/dynamic parts ({} solid), {} traffic/creatures, {} walkers",
             race.biome,
             requests.lock().unwrap().len(),
+            obstacles.len(),
             dynamic.len(),
             walkers.lock().unwrap().len()
         );

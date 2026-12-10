@@ -211,10 +211,7 @@ impl Race {
             }
             let value = 1. - dot + 0.12 * dist / self.combat.bomb_range;
             if value >= score
-                || self
-                    .obstacles
-                    .iter()
-                    .any(|o| o.trace(at, current).is_some())
+                || self.obstacles.blocks(at, current)
             {
                 continue;
             }
@@ -443,7 +440,7 @@ impl Race {
                 + pose.basis * Vec3::new(0., 1.95, -1.8)
                 + self.sentry_basis(i).z_axis * 2.6;
             let to = self.pose(j).origin;
-            if self.obstacles.iter().any(|o| o.trace(from, to).is_some()) {
+            if self.obstacles.blocks(from, to) {
                 return;
             }
             self.drivers[i].shot_count += 1;

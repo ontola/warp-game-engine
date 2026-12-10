@@ -141,18 +141,7 @@ fn track_lights(scene: &mut Scene, race: &Race) -> Vec<render::headlights::Local
 }
 // Two continuous ribbons, not cells discarded by their midpoint. This preserves
 // the exact collision boundary even when the split expands between samples.
-use spaceracer::track_collision::road_span;
-/// The road deck's thickness at its edges, and how much deeper its keel
-/// runs under the centreline: the track reads as a solid slab with a hull
-/// below, not paper (Joep, 5 December 2026).
-const DECK: f64 = 4.5;
-const KEEL: f64 = 3.5;
-/// Depth of the deck's underside at lateral offset `x` on node `n`.
-fn underside(n: &spaceracer::track::Node, x: f64) -> f64 {
-    // A forked road keeps a flat underside: both halves end in an edge wall.
-    if n.split_gap > 0.0001 || n.dead_gap { return -DECK; }
-    -(DECK + KEEL * (1. - (x.abs() / n.geometry.width.max(1.)).min(1.)).powf(0.7))
-}
+use spaceracer::track_collision::{DECK, road_span, underside};
 fn road_edge(parts:&mut [Primitive],a:&spaceracer::track::Node,b:&spaceracer::track::Node,x:f64,y:f64,inward:f64,ha:f64,hb:f64) {
     let na=a.frame(x);let nb=b.frame(y);
     let top=[na.y_axis,na.y_axis,nb.y_axis,nb.y_axis];

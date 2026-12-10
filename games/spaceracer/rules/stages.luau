@@ -9,7 +9,10 @@ local TAU=math.pi*2
 -- Placement policy lives here; mesh/height-field queries run in native code.
 local reefPlantClearance={root_band=.035,max_slope_degrees=45,clearance=.25,road_margin=8}
 local function R(a,b) return a+(b-a)*random() end
-local function put(mesh,mat,p,s,r,solid) emit(mesh,mat,p,s,r or Z,solid or false) end
+-- Everything placed is solid (Joep, 10 December 2026: "every single mesh
+-- should clip"); only pass false for foliage, the cell membrane and parts
+-- that sit inside another solid part.
+local function put(mesh,mat,p,s,r,solid) emit(mesh,mat,p,s,r or Z,solid~=false) end
 local function box(mat,p,s,solid) put("box",mat,p,s,Z,solid) end
 local function part(mat,c,x,y,z,w,h,d) box(mat,c+V(x,y,z),V(w,h,d),true) end
 local function line(mat,a,b,w) beam(mat,a,b,w) end
@@ -180,7 +183,7 @@ local function forest(ctx)
         for plant=1,integer(3,8) do
             local angle=plant*TAU/5+random();local spot=p+V(math.cos(angle),0,math.sin(angle))*h*.065
             spot=V(spot.x,ground(spot.x,spot.z)-.15,spot.z);local s=R(2,18)
-            if spot.y>ctx.water+1.5 and clear(spot+U*s*.7,V(s*1.4,s*.7,s*1.4)) then put("fern","fern",spot,V(R(.65,1.3),R(.55,1.4),R(.65,1.3))*s,V(0,angle,0)) end
+            if spot.y>ctx.water+1.5 and clear(spot+U*s*.7,V(s*1.4,s*.7,s*1.4)) then put("fern","fern",spot,V(R(.65,1.3),R(.55,1.4),R(.65,1.3))*s,V(0,angle,0),false) end
         end
     end end
     -- Understory follows the route and shoreline rather than a uniform grid.
@@ -200,14 +203,14 @@ local function forest(ctx)
             local a=R(0,TAU);local q=p+V(math.cos(a),0,math.sin(a))*R(size*.6,size*1.8)
             q=V(q.x,ground(q.x,q.z)-.2,q.z)
             local h=R(4,10)
-            if q.y>ctx.water+1 and clear(q+U*h*.5,V(h,h*.5,h)) then put("fern","fern",q,V(h,h*.7,h),V(0,a,0)) end
+            if q.y>ctx.water+1 and clear(q+U*h*.5,V(h,h*.5,h)) then put("fern","fern",q,V(h,h*.7,h),V(0,a,0),false) end
         end
     end
 end
 local function cell(ctx)
     local lowest,highest,reach=math.huge,-math.huge,0
     for i=0,ctx.nodes-1 do local p=node(i).p;lowest=math.min(lowest,p.y);highest=math.max(highest,p.y);reach=math.max(reach,vector.magnitude(V(p.x,0,p.z))) end
-    put("membrane","membrane",V(0,(highest+lowest)*.5,0),V((reach+1200)*2,math.max(2800,highest-lowest+2000),(reach+1200)*2))
+    put("membrane","membrane",V(0,(highest+lowest)*.5,0),V((reach+1200)*2,math.max(2800,highest-lowest+2000),(reach+1200)*2),Z,false)
     seed(ctx.seed+92273)
     local colors={"tissue0","tissue1","tissue2","tissue3"}
     for i=0,ctx.nodes-1,9 do
@@ -219,8 +222,8 @@ local function cell(ctx)
         local s=V(size,size,size)*(kind=="mitochondrion" and V(.78,.55,1.35) or V(1,1,1))
         if not mesh_clear(kind,p,s,rot) then continue end
         local m=colors[integer(1,4)]
-        put(kind,m,p,s,rot,kind=="mitochondrion")
-        if kind=="mitochondrion" then put("cristae","fold",p,s,rot) end
+        put(kind,m,p,s,rot)
+        if kind=="mitochondrion" then put("cristae","fold",p,s,rot,false) end
     end
     local p=V(0,80,0);local s=V(720,630,720)
     if clear(p,s*.5+V(15,15,15)) then
@@ -259,7 +262,7 @@ local function dry(ctx,ocean)
             for k=1,count do
                 local spot=p+V(R(-55,55),0,R(-55,55));spot=V(spot.x,ground(spot.x,spot.z)-.5,spot.z)
                 local h=kind=="kelp" and R(40,115) or (kind=="lantern" and R(40,85) or R(18,42));local size=V(h,h,h);local rot=V(0,R(0,TAU),0)
-                if mesh_clear(kind,spot,size,rot,reefPlantClearance) then put(kind,kind,spot,size,rot) end
+                if mesh_clear(kind,spot,size,rot,reefPlantClearance) then put(kind,kind,spot,size,rot,false) end
             end
         end
     end end

@@ -210,7 +210,7 @@ impl Racer {
             rules,
         )?;
         let visuals = visuals::Visuals::new(&race, &root.join("assets"))?;
-        race.obstacles = visuals.obstacles.clone();
+        race.obstacles = visuals.obstacles.clone().into();
         race.environment.landscape = Some(visuals.stage.landscape.clone());
         let previous = (0..race.pilots.len()).map(|i| race.pose(i)).collect();
         let preferences = party_settings::Settings::new(&root)?;
@@ -323,7 +323,7 @@ impl Racer {
     fn finish_restart(&mut self, mut race: Race, visuals: visuals::Visuals, renderer: Option<render::Renderer>) -> Result<(), String> {
         self.visuals = visuals;
         self.renderer_ahead = renderer;
-        race.obstacles = self.visuals.obstacles.clone();
+        race.obstacles = self.visuals.obstacles.clone().into();
         race.environment.landscape = Some(self.visuals.stage.landscape.clone());
         self.previous = (0..race.pilots.len()).map(|i| race.pose(i)).collect();
         self.race = race;

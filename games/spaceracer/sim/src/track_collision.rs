@@ -2,6 +2,20 @@
 //! Nearest-centreline projection is useful for progress, never collision authority.
 use crate::{track::{Node,Track},handling::smooth};
 use glam::Vec3;
+/// The road deck's thickness at its edges, and how much deeper its keel
+/// runs under the centreline: the track reads as a solid slab with a hull
+/// below, not paper (Joep, 5 December 2026). The app draws it, and the
+/// sweep below collides with the same slab.
+pub const DECK: f64 = 4.5;
+pub const KEEL: f64 = 3.5;
+/// How far the ship's centre stays off the slab's underside and edge faces.
+const CLEAR: f64 = 1.0;
+/// Depth of the deck's underside at lateral offset `x` on node `n`.
+pub fn underside(n: &Node, x: f64) -> f64 {
+    // A forked road keeps a flat underside: both halves end in an edge wall.
+    if n.split_gap > 0.0001 || n.dead_gap { return -DECK; }
+    -(DECK + KEEL * (1. - (x.abs() / n.geometry.width.max(1.)).min(1.)).powf(0.7))
+}
 #[derive(Clone,Copy,Debug)]
 pub struct Hit {pub t:f32,pub distance:f64,pub normal:Vec3,pub top:bool}
 pub fn road_span(a:&Node,b:&Node,side:f64,u:f64,v:f64)->[f64;4] {
@@ -50,10 +64,16 @@ impl Track {
                     let pts=[a.point(x,0.),a.point(y,0.),b.point(z,0.),b.point(w,0.)];
                     let normal=(ns[0]+ns[1]+ns[2]+ns[3]).normalize_or_zero();
                     quad(std::array::from_fn(|j|pts[j]+ns[j]*1.3),normal,true,true);
+                    // The drawn slab's underside (keel included), so flying
+                    // up into it crashes where it is seen (Joep, 10 December
+                    // 2026: you could fly up through the underside).
+                    let depth=[underside(a,x),underside(a,y),underside(b,z),underside(b,w)];
+                    quad(std::array::from_fn(|j|pts[j]+ns[j]*(depth[j]-CLEAR) as f32),-normal,false,true);
+                    // Something already inside the slab still meets the deck.
                     quad(std::array::from_fn(|j|pts[j]-ns[j]*0.7),-normal,false,true);
                 }
                 let mut edge=|x:f64,y:f64,ha:f64,hb:f64| {
-                    quad([a.point(x,-2.5),a.point(x,ha),b.point(y,hb),b.point(y,-2.5)],a.frame(x).x_axis,false,false);
+                    quad([a.point(x,-DECK-CLEAR),a.point(x,ha),b.point(y,hb),b.point(y,-DECK-CLEAR)],a.frame(x).x_axis,false,false);
                 };
                 edge(side*a.geometry.width,side*b.geometry.width,
                     if a.rails && a.geometry.shape_angle<3. {2.4}else{0.},
@@ -91,6 +111,10 @@ mod tests {
         let mut t=flat();
         assert!(t.sweep_road(Vec3::new(0.,20.,50.),Vec3::new(0.,-20.,50.)).unwrap().top);
         assert!(!t.sweep_road(Vec3::new(0.,-20.,50.),Vec3::new(0.,20.,50.)).unwrap().top);
+        // The drawn slab, keel included, is solid from below.
+        let keel=underside(&t.nodes[0],0.) as f32;
+        assert!(!t.sweep_road(Vec3::new(0.,-20.,50.),Vec3::new(0.,keel,50.)).unwrap().top);
+        assert!(!t.sweep_road(Vec3::new(25.,-DECK as f32+0.5,50.),Vec3::new(15.,-DECK as f32+0.5,50.)).unwrap().top);
         assert!(!t.sweep_road(Vec3::new(30.,1.,50.),Vec3::new(15.,1.,50.)).unwrap().top);
         assert!(t.sweep_road(Vec3::new(30.,-10.,50.),Vec3::new(15.,-10.,50.)).is_none());
         for n in &mut t.nodes {n.tunnel=true;}

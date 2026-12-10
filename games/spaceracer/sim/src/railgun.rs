@@ -131,9 +131,7 @@ impl Race {
             }
         }
         if scenery {
-            let wall = self.obstacles.iter()
-                .filter_map(|obstacle| obstacle.trace(from, shot.to).map(|hit| hit.0))
-                .min_by(f32::total_cmp);
+            let wall = self.obstacles.sweep(from, shot.to, 0.).map(|hit| hit.0);
             // The road only blocks when it rises well over the line, so a gentle
             // crest between two hover racers does not eat a shot inside the circle.
             let lift = pose.basis.y_axis * ROAD_CLEARANCE;
