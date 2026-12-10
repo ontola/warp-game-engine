@@ -72,7 +72,7 @@ impl Sound {
         let voices = race
             .players
             .iter()
-            .map(|p| presets.for_car(crate::car_audio::sound_id(&p.car)))
+            .map(|p| presets.for_car(p.car_id))
             .collect::<Result<Vec<_>, _>>()?;
         let feed = Arc::new(Mutex::new(Feed {
             paused: true,
