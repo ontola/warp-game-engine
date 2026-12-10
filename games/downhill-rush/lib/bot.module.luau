@@ -29,6 +29,7 @@ local function new(seed: number, skill: number)
 	local caution = 0.0 -- > 0 while the chosen line has a ledge coming up.
 	local stuck = 0.0
 	local progress_s = 0.0
+	local bold = rng.float() < 0.15 + skill * 0.3 -- Takes the risky lines.
 
 	function self.start_at(d: number)
 		target_d = d
@@ -109,14 +110,16 @@ local function new(seed: number, skill: number)
 		caution = if sc.best_ledge then 1.0 else 0.0
 		-- A big cliff coming up: head for the nearest chute in good time.
 		local band = c.band_ahead(b.s, reach + 25.0)
-		if band and band.h > 3.0 then
+		-- Ledges lie slanted: what counts is where this one crosses the bot's line.
+		local edge = if band then c.band_edge_s(band, b.d) else 0.0
+		if band and band.h > 3.0 and edge > b.s - 1.0 then
 			local pick = huge
 			for _, chute in band.chutes do
 				if abs(chute.d - b.d) < abs(pick - b.d) then pick = chute.d end
 			end
 			if pick < huge then
 				target_d = pick
-				if band.s - b.s < 30.0 then caution = 1.0 end
+				if edge - b.s < 30.0 then caution = 1.0 end
 			end
 		end
 		-- A gorge: line up with a rock bridge well before it.
@@ -184,6 +187,26 @@ local function new(seed: number, skill: number)
 		if gully and c.gully_fade(gully, b.s + look) > 0.2 then
 			target_d = c.gully_line(gully, b.s + look)
 			target_v = min(target_v, 6.0 + skill * 1.5)
+		end
+		-- Set pieces with one sure way through: keep to the trail. A bold
+		-- bot takes a fork's quick side and the big ramp.
+		local guide = c.guide_at(b.s + look)
+		if guide then
+			local kind = guide.kind
+			target_d = c.trail_d(b.s + look)
+			if kind == "ridge" then
+				target_v = min(target_v, 5.5 + skill * 1.5)
+			elseif kind == "fork" and bold then
+				target_d = guide.rd
+				-- The gap wants speed.
+				if guide.gs > b.s then target_v = max(target_v, 11.0) end
+			elseif kind == "mega" and bold then
+				local lip = guide.lips[1]
+				if lip.s > b.s - 2.0 then
+					target_d = lip.d
+					target_v = max(target_v, 11.0)
+				end
+			end
 		end
 		local desired = atan2(target_d - b.d, look)
 		local across = c.height_rough(b.s, b.d + 0.5) - c.height_rough(b.s, b.d - 0.5)

@@ -121,7 +121,9 @@ fn boulder(s: GameSprite) -> vec4<f32> {
     // Turn the surface about the axis across the roll.
     let d = normalize(vec2(s.params.z, -s.params.w) + vec2(1e-4, 0.0));
     let axis = normalize(vec3(-d.y, d.x, 0.0));
-    let a = s.params.y;
+    // The stone now at n was turned there from n turned back by the roll:
+    // look it up there (with +a it spun against its travel, Joep).
+    let a = -s.params.y;
     let p = n * cos(a) + cross(axis, n) * sin(a) + axis * dot(axis, n) * (1.0 - cos(a));
     let v = el_cells(p * 2.2 + vec3(s.params.x));
     let crack = smoothstep(0.0, 0.06, v.x);

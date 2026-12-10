@@ -9,6 +9,7 @@ description = "Sideways rally game inside the Warp Game Room"
 app = { path = "../../../engine/crates/app" }
 audio = { path = "../../../engine/crates/audio" }
 render = { path = "../../../engine/crates/render" }
+assets = { path = "../../../engine/crates/assets" }
 vfs = { path = "../../../engine/crates/vfs" }
 script = { path = "../../../engine/crates/script" }
 gdcompat.workspace = true
@@ -21,3 +22,6 @@ glam = "0.31"
 web-time = "1.1"
 gltf = { version = "1.4", default-features = false, features = ["utils", "names", "KHR_texture_transform", "allow_empty_texture", "extensions"] }
 image = { version = "0.25", default-features = false, features = ["webp", "png", "jpeg"] }
+
+[dev-dependencies]
+wgpu = "30"

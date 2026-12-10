@@ -59,33 +59,9 @@ pub struct Report {
     pub settings: Settings,
 }
 
-fn mix(mut v:u64)->u64 {
-    v=(v^(v>>30)).wrapping_mul(0xbf58476d1ce4e5b9);
-    v=(v^(v>>27)).wrapping_mul(0x94d049bb133111eb);
-    v^(v>>31)
-}
-fn root_rank(root:[f32;3])->f64 {
-    let key=(root[0].to_bits() as u64)^((root[2].to_bits() as u64)<<32)^0x7e55_1a8d_0ea4_6c39;
-    (mix(key)>>11) as f64 / 9_007_199_254_740_992.0
-}
-/// Smooth value noise in 0..1 over world XZ, cell `GROVE_M` metres.
-const GROVE_M:f64=55.0;
-fn grove_noise(root:[f32;3])->f64 {
-    let (x,z)=(f64::from(root[0])/GROVE_M,f64::from(root[2])/GROVE_M);
-    let (ix,iz)=(x.floor(),z.floor());let (fx,fz)=(x-ix,z-iz);
-    let corner=|dx:f64,dz:f64|{let k=((ix+dx) as i64 as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)^((iz+dz) as i64 as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f)^0x51ed_2701;
-        (mix(k)>>11) as f64/9_007_199_254_740_992.0};
-    let s=|t:f64|t*t*(3.0-2.0*t);let (u,v)=(s(fx),s(fz));
-    let a=corner(0.0,0.0)+(corner(1.0,0.0)-corner(0.0,0.0))*u;
-    let b=corner(0.0,1.0)+(corner(1.0,1.0)-corner(0.0,1.0))*u;
-    a+(b-a)*v
-}
-/// Local keep share: clearings where the noise is low, full groves where
-/// it is high; averages close to `density` over a stage.
-fn keep_share(density:f64,root:[f32;3])->f64 {
-    let n=grove_noise(root);
-    (density*(0.15+1.7*n)).clamp(0.0,1.0)
-}
+use crate::plant_population::card_trees::{keep_share, root_rank};
+#[cfg(test)]
+use crate::plant_population::card_trees::grove_noise;
 fn scale_of(instance:&GpuInstance)->Result<[f32;2],String> {
     let x=glam::Vec3::new(instance.rows[0][0],instance.rows[1][0],instance.rows[2][0]);
     let y=glam::Vec3::new(instance.rows[0][1],instance.rows[1][1],instance.rows[2][1]);

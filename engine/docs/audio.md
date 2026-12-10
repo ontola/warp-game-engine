@@ -30,6 +30,8 @@ single-file Windows MSVC demo with its C runtime included, use
 
 Luau sound patches can use the shared pulse exhaust model with `engine("inline_four", rpm, throttle, load, cut, gear, speed)` and add `tyres(speed, slip, contact, loose, soft, wet)`. Built-in engine presets include `inline_four`, `inline_five` and `boxer_four`. A caller can register additional presets or override a built-in ID. Warp Theft Auto builds its sedan, sport and wagon patches from one graph. Each recipe selects a firing layout and exhaust dimensions. The solver supplies each car's RPM, load and gear changes. All local listeners share the vehicle's single spatial voice. Use `sound.move_to(handle, worldPosition)` to keep a running spatial voice attached to its vehicle as it passes the listeners. [Warp Theft Auto's motor patch](../../games/warp-theft-auto/sounds/motor.luau)
 
+Sideways uses this same expansion-chamber model in its native game and browser. The Asti has an inline four, the MV6 an inline five, and the Toyama a flat four with unequal header lengths. Each has a different lined chamber and tailpipe. The race selects the voice from the car specification key, so swapping the body mesh preserves the engine sound. The EJ3 impulse-response reference is available for direct comparison with `sideways sound reference.wav --car ej3`. [Sideways sound presets](../../games/sideways/data/sounds.luau)
+
 Each cylinder generates a blowdown pulse at its exhaust valve timing. Firing
 order, RPM, load and ignition cuts shape the source. The shared engine can
 mix separately synthesized intake, valvetrain, turbo and gear sounds.

@@ -1171,6 +1171,9 @@ impl World {
                 let relic = a.relic;
                 self.wiz_mut(w).took.push(shrine);
                 self.give_relic(w, relic);
+                // A tome taken: a bright, rewarding flourish (Joep: it must
+                // sound cheerful, it is a big thing).
+                self.sound(apos, "relic", None);
                 self.burst(
                     apos + Vec3::Y * 1.3,
                     fx::rgb(1.0, 0.8, 0.4),

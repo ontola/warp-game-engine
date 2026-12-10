@@ -1,11 +1,13 @@
 //! Visual-only explosion admission. Simulation damage never enters this module.
 use super::*;
 #[derive(Clone,Copy,Debug)]
-pub struct ExplosionBudget {pub cluster_metres:f32,pub pending:usize,pub full_per_tick:usize,pub full_per_window:usize,pub window_seconds:f32,pub live_puffs:usize,pub compact:bool}
+pub struct ExplosionBudget {pub cluster_metres:f32,pub pending:usize,pub full_per_tick:usize,pub full_per_window:usize,pub window_seconds:f32,pub live_puffs:usize,pub compact:bool,
+    /// Share of the full ground dust a blast raises (render::blast).
+    pub dust:f32}
 impl ExplosionBudget {
-    pub const FULL:Self=Self{cluster_metres:3.,pending:13,full_per_tick:3,full_per_window:25,window_seconds:0.5,live_puffs:512,compact:false};
-    pub const LOW:Self=Self{pending:8,full_per_tick:2,full_per_window:12,live_puffs:96,..Self::FULL};
-    pub const MINIMUM:Self=Self{pending:8,full_per_tick:1,full_per_window:4,live_puffs:12,compact:true,..Self::FULL};
+    pub const FULL:Self=Self{cluster_metres:3.,pending:13,full_per_tick:3,full_per_window:25,window_seconds:0.5,live_puffs:512,compact:false,dust:1.};
+    pub const LOW:Self=Self{pending:8,full_per_tick:2,full_per_window:12,live_puffs:96,dust:0.25,..Self::FULL};
+    pub const MINIMUM:Self=Self{pending:8,full_per_tick:1,full_per_window:4,live_puffs:12,compact:true,dust:0.,..Self::FULL};
 }
 #[derive(Clone,Copy,Debug,Default)]
 pub struct ExplosionStats {pub requested:u64,pub clustered:u64,pub full:u64,pub cheap:u64,pub omitted:u64}
@@ -19,17 +21,26 @@ impl BudgetState {
 }
 impl Effects {
     pub fn with_explosion_budget(budget:ExplosionBudget)->Self{Self{budget:Some(BudgetState::new(budget)),..Default::default()}}
+    /// Follow a new quality profile; queued and live effects stay.
+    pub fn set_explosion_budget(&mut self,budget:ExplosionBudget){match self.budget.as_mut(){Some(b)=>b.settings=budget,None=>self.budget=Some(BudgetState::new(budget))}}
+    /// Ground dust share of the quality profile (no budget: full).
+    pub fn dust_share(&self)->f32{self.budget.as_ref().map_or(1.,|b|b.settings.dust)}
     pub fn explosion_stats(&self)->ExplosionStats{self.budget.as_ref().map_or(Default::default(),|b|b.stats)}
     pub fn explosion(&mut self,time:f32,pos:Vec3,radius:f32,color:Vec3) {
         self.explosion_with_light_range(time,pos,radius,color,None);
     }
     /// Set the local light reach independently of the diameter of the smoke and flames.
     pub fn explosion_with_light_range(&mut self,time:f32,pos:Vec3,radius:f32,color:Vec3,light_range:Option<f32>) {
+        self.explosion_clustered(time,pos,radius,color,light_range,true);
+    }
+    /// `cluster`: false never merges this blast into a neighbour's (it still
+    /// counts against the full-blast budget).
+    pub fn explosion_clustered(&mut self,time:f32,pos:Vec3,radius:f32,color:Vec3,light_range:Option<f32>,cluster:bool) {
         if !time.is_finite()||!pos.is_finite()||!radius.is_finite()||!color.is_finite(){return;}
         if light_range.is_some_and(|reach| !(1.0..=500.0).contains(&reach)) {return;}
         let Some(b)=self.budget.as_mut() else {self.full_explosion(time,pos,radius,color,light_range);return};
         b.stats.requested+=1;
-        if let Some(old)=b.pending.iter_mut().find(|p|(p.time-time).abs()<0.02&&p.pos.distance_squared(pos)<=b.settings.cluster_metres*b.settings.cluster_metres) {
+        if let Some(old)=b.pending.iter_mut().filter(|_|cluster).find(|p|(p.time-time).abs()<0.02&&p.pos.distance_squared(pos)<=b.settings.cluster_metres*b.settings.cluster_metres) {
             // Keep the first centre but encompass a larger neighbouring blast.
             old.radius=old.radius.max(old.pos.distance(pos)+radius);old.color=old.color.max(color);
             old.light_range = old.light_range.zip(light_range).map(|(first, next)| first.max(next));
@@ -48,8 +59,8 @@ impl Effects {
             if full {b.tick_full+=1;b.window_full+=1;b.stats.full+=1;}else{b.stats.cheap+=1;}
             if full&&!b.settings.compact {self.full_explosion(blast.time,blast.pos,blast.radius,blast.color,blast.light_range);}
             else {
-                if full {self.billows(blast.time,blast.pos,blast.radius,1,false,0.65,0.6,1.0,blast.radius*0.3,1.,0.,Vec3::ONE,0.55);}
-                self.billows(blast.time,blast.pos,blast.radius,if full{2}else{1},true,0.55,0.6,1.2,blast.radius*0.12,1.,0.,Vec3::ONE,0.9);
+                if full {self.billows(blast.time,blast.pos,blast.radius,1,false,0.65,0.6,1.0,blast.radius*0.3,1.,0.,Vec3::ONE,0.55,1.);}
+                self.billows(blast.time,blast.pos,blast.radius,if full{2}else{1},true,0.55,0.6,1.2,blast.radius*0.12,1.,0.,Vec3::ONE,0.9,0.);
                 self.pops.push(LightPop{pos:blast.pos,birth:blast.time,kind:0,radius:blast.radius,color:blast.color,light_range:blast.light_range});self.changed=true;
             }
         }

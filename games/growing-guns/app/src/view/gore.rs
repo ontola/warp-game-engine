@@ -85,7 +85,7 @@ impl Gore {
             scene.add_mesh(&crate::blood::drop_mesh(m).mesh())
         });
         let slots = Slots::reserve(scene, MAX_PIECES);
-        let cut = cut.unwrap_or_else(|| std::array::from_fn(|i| scene.add_mesh(&crate::stadium::gibs::unit_shard(flesh[i], i).mesh())));
+        let cut = cut.unwrap_or_else(|| std::array::from_fn(|i| scene.add_mesh(&render::crowd_gibs::unit_shard(flesh[i], i).mesh())));
         Gore { cut, character_shards, shards, blobs, slots, pieces: Vec::new(), rng: seed | 1 }
     }
 

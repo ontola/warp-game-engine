@@ -2,6 +2,7 @@
 //! Coordinates and clips are physical pixels; all rectangles are x/y/width/height.
 use crate::Gpu;
 #[path="hud_cached_labels.rs"] mod cached_labels;
+#[path="hud_turned_text.rs"] mod turned_text;
 use bytemuck::{Pod, Zeroable};
 use glyphon::{Attrs, Buffer, Cache, Color, ColorMode, ContentType, CustomGlyph, CustomGlyphId, RasterizedCustomGlyph, Family, FontSystem, Metrics, Resolution, Shaping, Style, SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight, Wrap};
 use glyphon::cosmic_text::Align;
@@ -92,6 +93,20 @@ pub struct TextRun {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Outline { pub width: f32, pub color: [u8; 4] }
 
+/// A text run turned `angle` radians (clockwise on screen) and scaled by
+/// `scale` around `pivot` ([`HudDrawList::turn`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Turn { pub pivot: [f32; 2], pub angle: f32, pub scale: f32 }
+
+impl Turn {
+    /// Where the point `p` lands.
+    pub fn apply(&self, p: [f32; 2]) -> [f32; 2] {
+        let (s, c) = self.angle.sin_cos();
+        let (x, y) = ((p[0] - self.pivot[0]) * self.scale, (p[1] - self.pivot[1]) * self.scale);
+        [self.pivot[0] + x * c - y * s, self.pivot[1] + x * s + y * c]
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct HudVertex {
@@ -140,18 +155,32 @@ pub struct HudDrawList {
     pub pictures: Vec<(HudImage, std::sync::Arc<crate::picture::Picture>, ImageFilter)>,
     /// Text runs drawn with a stroke, by run id.
     pub outlines: HashMap<u64, Outline>,
+    /// Text runs drawn turned or scaled, by run id, and how many vertices
+    /// the list held when each was asked for (its place in the painting order).
+    pub turns: HashMap<u64, (Turn, usize)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct HudLayer { vertices: Range<u32>, text: Range<usize> }
 
 impl HudDrawList {
-    pub fn new(size: [u32; 2]) -> Self { Self { cached_text:false,size, optics: Vec::new(), vision_tints: Vec::new(), vision_background_tints:Vec::new(), vertices: Vec::new(), text: Vec::new(), screen_space:None, foreground: None, overlay_boundaries: Vec::new(), editor_windows: Vec::new(), window_order: Vec::new(), image_runs: Vec::new(), pictures: Vec::new(), outlines: HashMap::new() } }
+    pub fn new(size: [u32; 2]) -> Self { Self { cached_text:false,size, optics: Vec::new(), vision_tints: Vec::new(), vision_background_tints:Vec::new(), vertices: Vec::new(), text: Vec::new(), screen_space:None, foreground: None, overlay_boundaries: Vec::new(), editor_windows: Vec::new(), window_order: Vec::new(), image_runs: Vec::new(), pictures: Vec::new(), outlines: HashMap::new(), turns: HashMap::new() } }
 
     /// Draw text run `id` with a real stroke of `width` pixels around its
     /// letters (under the fill), for text over busy scenes.
     pub fn outline(&mut self, id: u64, width: f32, color: [u8; 4]) {
         if width > 0.0 && width.is_finite() { self.outlines.insert(id, Outline { width: width.min(64.0), color }); }
+    }
+
+    /// Draw text run `id` turned `angle` radians (clockwise on screen) and
+    /// scaled by `scale` around `pivot`, stroke included: a tilted sticker,
+    /// a label that pops. The run is laid out as usual and then turned.
+    /// Unlike upright text (which lies over all shapes of its layer), a
+    /// turned run is painted in order: over the shapes drawn before this
+    /// call and under the ones drawn after it, so overlapping stickers
+    /// cover each other's words.
+    pub fn turn(&mut self, id: u64, pivot: [f32; 2], angle: f32, scale: f32) {
+        if angle != 0.0 || scale != 1.0 { self.turns.insert(id, (Turn { pivot, angle, scale }, self.vertices.len())); } else { self.turns.remove(&id); }
     }
 
     fn bind(&mut self, image: Option<HudImage>) {
@@ -229,6 +258,7 @@ impl HudDrawList {
         flat.window_order=std::mem::take(&mut self.window_order);
         flat.pictures.clone_from(&self.pictures);
         flat.outlines.clone_from(&self.outlines);
+        flat.turns = self.turns.iter().map(|(id, (t, at))| (*id, (*t, at.saturating_sub(cut.0)))).collect();
         let v=cut.0 as u32;
         let start=self.image_runs.partition_point(|(i,_)|*i<v);
         let previous=start.checked_sub(1).and_then(|i|self.image_runs[i].1);
@@ -307,6 +337,40 @@ impl HudDrawList {
         let n = points.len() as f32;
         let c = points.iter().fold([0.0, 0.0], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n]);
         for k in 0..points.len() { self.triangle([c, points[k], points[(k + 1) % points.len()]], color, clip); }
+    }
+
+    /// A filled convex polygon with antialiased edges (a one pixel feather
+    /// around the outline): turned boxes, rounded plates.
+    pub fn smooth_polygon(&mut self, points: &[[f32; 2]], color: [f32; 4], clip: [f32; 4]) {
+        let n = points.len();
+        if n < 3 { return; }
+        let c = points.iter().fold([0.0, 0.0], |a, p| [a[0] + p[0] / n as f32, a[1] + p[1] / n as f32]);
+        // Each corner's way out: between the normals of its two edges,
+        // long enough to move both edges half a pixel.
+        let normal = |a: [f32; 2], b: [f32; 2]| {
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let l = dx.hypot(dy).max(1.0e-6);
+            let m = [(a[0] + b[0]) * 0.5 - c[0], (a[1] + b[1]) * 0.5 - c[1]];
+            if dy / l * m[0] - dx / l * m[1] >= 0.0 { [dy / l, -dx / l] } else { [-dy / l, dx / l] }
+        };
+        let mut rim = Vec::with_capacity(n);
+        for k in 0..n {
+            let (p, a, b) = (points[k], normal(points[(k + n - 1) % n], points[k]), normal(points[k], points[(k + 1) % n]));
+            let (mx, my) = (a[0] + b[0], a[1] + b[1]);
+            let l = mx.hypot(my);
+            let out = if l < 1.0e-4 { a } else { [mx / l, my / l] };
+            let d = 0.5 / (out[0] * a[0] + out[1] * a[1]).max(0.35);
+            rim.push(([p[0] - out[0] * d, p[1] - out[1] * d], [p[0] + out[0] * d, p[1] + out[1] * d]));
+        }
+        self.bind(None);
+        let clear = [color[0], color[1], color[2], 0.0];
+        let mut put = |position: [f32; 2], color: [f32; 4]| self.vertices.push(HudVertex { position, color, clip, shape: [0.0; 4] });
+        for k in 0..n {
+            let ((i0, o0), (i1, o1)) = (rim[k], rim[(k + 1) % n]);
+            put(c, color); put(i0, color); put(i1, color);
+            put(i0, color); put(o0, clear); put(o1, clear);
+            put(i0, color); put(o1, clear); put(i1, color);
+        }
     }
 
     /// A ring segment from angle `from` to `to` (radians, 0 = +x, clockwise
@@ -474,6 +538,7 @@ pub struct HudRenderer {
     stroke_context: swash::scale::ScaleContext,
     text_phase_ms:[f64;3],
     cached_labels:cached_labels::Labels, cached_label_ids:HashSet<HudImage>,
+    turned_text:turned_text::Turned, turned_ids:HashSet<HudImage>,
 }
 
 /// Custom glyph ids are 16 bit; past this the stroke cache (and the atlas
@@ -533,7 +598,7 @@ impl HudRenderer {
         let viewport=Viewport::new(&gpu.device,&cache);
         let mut atlas=new_atlas(gpu,&cache,format);
         let renderer=TextRenderer::new(&mut atlas,&gpu.device,wgpu::MultisampleState::default(),None);
-        Ok(Self{optics:None,optics_active:false,pipeline,bind,image_layout,linear,nearest,blank,images:HashMap::new(),provided:HashMap::new(),spans:Vec::new(),uniform,vertices,vertex_capacity,layers:Vec::new(),srgb:format.is_srgb(),text:FontCache::new()?,swash:SwashCache::new(),viewport,atlas,renderers:vec![renderer],warmed:HashSet::new(),size:[0;2],cache,format,full_said:false,strokes:HashMap::new(),stroke_images:Vec::new(),cached_labels:Default::default(),cached_label_ids:HashSet::new(),text_phase_ms:[0.;3],stroke_context:swash::scale::ScaleContext::new()})
+        Ok(Self{optics:None,optics_active:false,pipeline,bind,image_layout,linear,nearest,blank,images:HashMap::new(),provided:HashMap::new(),spans:Vec::new(),uniform,vertices,vertex_capacity,layers:Vec::new(),srgb:format.is_srgb(),text:FontCache::new()?,swash:SwashCache::new(),viewport,atlas,renderers:vec![renderer],warmed:HashSet::new(),size:[0;2],cache,format,full_said:false,strokes:HashMap::new(),stroke_images:Vec::new(),cached_labels:Default::default(),cached_label_ids:HashSet::new(),turned_text:Default::default(),turned_ids:HashSet::new(),text_phase_ms:[0.;3],stroke_context:swash::scale::ScaleContext::new()})
     }
 
     /// Upload (or replace) the picture drawn by `HudDrawList::image` with `id`.
@@ -548,6 +613,12 @@ impl HudRenderer {
     pub fn image_size(&self,id:HudImage)->Option<[u32;2]> {self.images.get(&id).map(|i|i.size)}
 
     pub fn prepare(&mut self,gpu:&Gpu,list:&HudDrawList)->Result<HudStats,String> {
+        // Turned text becomes pictures first, so every path below draws it.
+        let turned=self.turned_text.convert(list,&mut self.text,&mut self.swash,&mut self.stroke_context);
+        let alive=self.turned_text.ids();
+        for id in self.turned_ids.difference(&alive) {self.images.remove(id);self.provided.remove(id);}
+        self.turned_ids=alive;
+        let list=turned.as_ref().unwrap_or(list);
         self.optics_active=false;
         if !list.optics.is_empty() {
             if list.optics.len()>4 || list.size.contains(&0) || list.size.iter().any(|v|*v>16384) || list.optics.iter().any(|v|v.rect.iter().any(|x|!x.is_finite()) || v.rect[0]<0. || v.rect[1]<0. || v.rect[2]<=0. || v.rect[3]<=0. || v.rect[0]+v.rect[2]>list.size[0] as f32+0.01 || v.rect[1]+v.rect[3]>list.size[1] as f32+0.01 || !v.curvature.is_finite() || v.curvature.abs()>0.1 || !v.glow.is_finite() || !(0.0..=2.0).contains(&v.glow)) {return Err("invalid HUD optics viewport".into());}

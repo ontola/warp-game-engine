@@ -88,6 +88,9 @@ pub fn mouse_menu_rows(lobby: &Lobby, size: [u32; 2]) -> Option<([f32; 4], Vec<[
     menu_layout(lobby, crate::mouse::MOUSE, at, fs, size)
 }
 
+/// How long the room says a game could not start.
+const LOAD_ERROR_SECONDS: f32 = 15.0;
+
 pub fn draw(lobby: &Lobby, size: [u32; 2], _alpha: f32) -> HudDrawList {
     let mut list = HudDrawList::new(size);
     let (w, h) = (size[0] as f32, size[1] as f32);
@@ -102,6 +105,19 @@ pub fn draw(lobby: &Lobby, size: [u32; 2], _alpha: f32) -> HudDrawList {
         crate::paint::panel_with(&mut c, r, scale, crate::room::PANEL_SOLID, crate::room::RED.with_alpha(0.6));
         text(&mut c, "COULD NOT PREPARE YOUR GAME", [r[0] + 24.0 * scale, r[1] + 34.0 * scale], (16.0 * scale).floor(), AMBER);
         text(&mut c, &short(&error, 120), [r[0] + 24.0 * scale, r[1] + 66.0 * scale], (21.0 * scale).floor(), TEXT);
+        c.over();
+    }
+
+    // A game that could not start (the host's `load_error`): which, and
+    // why, on every host instead of a silent skip (Joep, 10 December 2026).
+    if let Some((title, why, _)) = lobby.load_error.as_ref().filter(|e| lobby.time - e.2 < LOAD_ERROR_SECONDS) {
+        let title = title.to_uppercase();
+        let bw = (w * 0.9).min(1080.0 * scale);
+        let top = if !error.is_empty() && error != "<null>" { 148.0 } else { 24.0 };
+        let r = [(w - bw) / 2.0, top * scale, bw, 112.0 * scale];
+        crate::paint::panel_with(&mut c, r, scale, crate::room::PANEL_SOLID, crate::room::RED.with_alpha(0.6));
+        text(&mut c, &short(&format!("COULD NOT START {title}"), 60), [r[0] + 24.0 * scale, r[1] + 34.0 * scale], (16.0 * scale).floor(), AMBER);
+        text(&mut c, &short(why, 120), [r[0] + 24.0 * scale, r[1] + 66.0 * scale], (21.0 * scale).floor(), TEXT);
         c.over();
     }
 
@@ -168,6 +184,14 @@ pub fn draw(lobby: &Lobby, size: [u32; 2], _alpha: f32) -> HudDrawList {
         c.over();
         let hover = lobby.mouse.at.is_some_and(|m| crate::card::layout(&card, size, scale).1.is_some_and(|r| crate::card::inside(r, m)));
         crate::card::draw(&mut c, &card, size, scale, hover, lobby.card_nod());
+    }
+    // The host page's notice, under it (card.rs notice_rect).
+    if let Some(notice) = &lobby.notice && lobby.accepts_input() && !lobby.visit_typing() {
+        c.over();
+        let r = crate::card::notice_rect(lobby, notice, size, scale);
+        crate::card::paint(&mut c, notice, r, None, scale, crate::card::MAX_LINE, false, None);
+        let hover = lobby.mouse.at.and_then(|m| crate::card::button_rects(notice, r, scale).into_iter().find(|(_, b)| crate::card::inside(*b, m)).map(|(id, _)| id));
+        crate::card::paint_buttons(&mut c, notice, r, scale, hover.as_deref());
     }
 
     // Toasts, bottom centre; in the catalog view top centre, clear of its

@@ -2,6 +2,10 @@
 -- Everything drawn over the mountain, in a sticker-and-signpaint style: ink
 -- outlines, paper cards a little askew, sun-yellow for the shouting.
 --
+-- Nothing hangs straight: every sticker has its own tilt (`hud.tilt`), the
+-- score cards sway a little, and a card jumps when something happens to its
+-- rider (a place gained, a life lost, a round won).
+--
 -- `tick` moves what is animated (cards sliding into race order, text that
 -- lands with a bounce); `draw` only paints.
 
@@ -34,6 +38,7 @@ local function new()
 	local time = 0.0
 	local pick = 0
 	local last_count = -1
+	local cards_seen = 0
 
 	local function k(): number
 		local _, h = hud.size()
@@ -76,15 +81,16 @@ local function new()
 	local function heart(cx: number, cy: number, r: number, color: any)
 		hud.circle(cx - r * 0.5, cy - r * 0.25, r * 0.56, color)
 		hud.circle(cx + r * 0.5, cy - r * 0.25, r * 0.56, color)
+		-- Steps that overlap, so a tilted heart shows no seams.
 		for i = 0, 4 do
 			local t = i / 5
 			local w = r * 2.05 * (1 - t)
-			hud.box(cx - w / 2, cy + r * (-0.05 + t * 1.05), w, r * 0.24, color)
+			hud.box(cx - w / 2, cy + r * (-0.05 + t * 1.05), w, r * (if i < 4 then 0.4 else 0.24), color)
 		end
 	end
 
 	function self.toast(text: string, color: vector)
-		table.insert(toasts, { text = text, color = color, age = 0.0 })
+		table.insert(toasts, { text = text, color = color, age = 0.0, tilt = if #toasts % 2 == 0 then -2.5 else 2.0 })
 		if #toasts > 5 then table.remove(toasts, 1) end
 	end
 
@@ -131,7 +137,19 @@ local function new()
 			if not table.find(order, r) then
 				table.insert(order, r)
 				r.card_y = nil
+				-- Each card hangs at its own angle and slides in from the side.
+				cards_seen += 1
+				r.card_tilt = (if cards_seen % 2 == 0 then 1 else -1) * (2.6 + (cards_seen * 37 % 10) * 0.26)
+				r.card_in, r.card_pop, r.card_hit = 0.0, 9.0, 9.0
+				r.card_lives, r.card_wins, r.card_out = r.lives, r.wins, r.out
 			end
+			r.card_in = min(1.0, r.card_in + dt * 2.5)
+			r.card_pop += dt
+			r.card_hit += dt
+			-- A life lost shakes the card, a round won or going out makes it jump.
+			if r.lives < r.card_lives then r.card_hit = 0.0 end
+			if r.wins > r.card_wins or (r.out and not r.card_out) then r.card_pop = 0.0 end
+			r.card_lives, r.card_wins, r.card_out = r.lives, r.wins, r.out
 		end
 		local rank: { [any]: number } = {}
 		for i, r in order do rank[r] = i end
@@ -144,6 +162,7 @@ local function new()
 			local a, b = order[i - 1], order[i]
 			if not a.out and not b.out and b.bike.s > a.bike.s + 1.0 then
 				order[i - 1], order[i] = b, a
+				b.card_pop = 0.0
 			end
 		end
 		local y = 0.0
@@ -209,9 +228,18 @@ local function new()
 			local hearts_w = max(1, r.lives) * 24 * s + (if note ~= "" then hud.measure(note, 18 * s) + 8 * s else 0)
 			local cw = max(nw + 12 * s + pips * 14 * s, hearts_w) + 34 * s
 			local ch = 68 * s
-			local x = w - 26 * s - cw
-			local y = 22 * s + (r.card_y or step) * (ch + 6 * s)
+			-- In from the right, past its place and back.
+			local t_in = r.card_in or 1.0
+			local slide = (1.0 - t_in) ^ 2 * (1.0 - 2.6 * t_in)
+			local hit = r.card_hit or 9.0
+			local x = w - 30 * s - cw + slide * (cw + 60 * s) + 9 * s * exp(-hit * 7.0) * sin(hit * 46.0)
+			local y = 22 * s + (r.card_y or step) * (ch + 8 * s)
 			local alpha = if r.out then 0.7 else 1
+			-- Its own tilt, a slow sway while riding, a jump and a wobble on news.
+			local jump = r.card_pop or 9.0
+			local sway = if r.out then 0.0 else 0.9 * sin(time * 1.7 + step * 1.9)
+			local angle = (r.card_tilt or 0.0) * (if r.out then 1.6 else 1.0) + sway + 7.0 * exp(-jump * 5.0) * sin(jump * 17.0)
+			hud.tilt(x + cw / 2, y + ch / 2, angle, 1.0 + 0.2 * exp(-jump * 6.0) * cos(jump * 15.0))
 			card(x, y, cw, ch, if r.out then GREY else r.color, alpha)
 			hud.text(name, x + 17 * s, y + 8 * s, { size = size, color = rgba(INK, alpha) })
 			-- Rounds won: filled pips.
@@ -229,6 +257,7 @@ local function new()
 			if note ~= "" then hud.text(note, x + 21 * s + max(1, r.lives) * 24 * s, y + 38 * s, { size = 18 * s, color = rgba(INK, alpha) }) end
 			-- Out: crossed through.
 			if r.out then hud.box(x + 12 * s, y + 20 * s, nw + 10 * s, 4 * s, rgba(INK, 0.85)) end
+			hud.tilt()
 			step += 1
 		end
 	end
@@ -238,9 +267,12 @@ local function new()
 		local l = self.loading
 		hud.box(0, 0, w, h, vec(0.16, 0.2, 0.3))
 		hud.box(0, h * 0.74, w, h * 0.26, vec(0.13, 0.16, 0.25))
+		hud.tilt(w / 2, h * 0.4, -3.0)
 		label(l.kicker, w / 2, h * 0.26, 34 * s, PAPER, 0.5)
 		label(string.upper(l.title), w / 2, h * 0.33, 110 * s, SUN, 0.5)
+		hud.tilt(w / 2, h * 0.52, 1.5)
 		if l.sub ~= "" then label(l.sub, w / 2, h * 0.5, 30 * s, vec(0.98, 0.55, 0.45), 0.5) end
+		hud.tilt()
 		local bw = 420 * s
 		hud.box(w / 2 - bw / 2 - 5 * s, h * 0.6 - 5 * s, bw + 10 * s, 26 * s, INK, 13 * s)
 		hud.box(w / 2 - bw / 2, h * 0.6, max(16 * s, bw * clamp(l.progress, 0, 1)), 16 * s, SUN, 8 * s)
@@ -256,6 +288,20 @@ local function new()
 			return
 		end
 		if not g.course then return end
+		-- Rain: slanted streaks falling across the picture, under everything.
+		if self.rain then
+			local now = game.time()
+			for i = 1, 70 do
+				local fall = 0.9 + (i % 7) * 0.09
+				local u = (i * 0.618034 + now * 0.16 * fall) % 1.0
+				local v = (i * 0.754877 + now * 1.5 * fall) % 1.0
+				local x, y = (u * 1.2 - 0.1) * w, (v * 1.2 - 0.1) * h
+				local len = (26 + (i % 5) * 9) * s
+				hud.tilt(x, y, 12)
+				hud.box(x - 1 * s, y - len * 0.5, 2 * s, len, "#e6f1f755", 1 * s)
+			end
+			hud.tilt()
+		end
 		-- Name tags over the riders.
 		for _, r in g.riders do
 			if r.tag and not r.out and r.respawn_left <= 0 then
@@ -288,23 +334,31 @@ local function new()
 		-- The mountain's name on a sticker, the round under it.
 		local title = string.upper(self.mountain)
 		local tw = hud.measure(title, 30 * s)
-		card(30 * s, 22 * s, tw + 36 * s, 52 * s, SUN)
-		hud.text(title, 48 * s, 32 * s, { size = 30 * s, color = INK })
-		if g.round_number > 0 then label(string.format("Round %d", g.round_number), 38 * s, 84 * s, 22 * s, PAPER) end
+		hud.tilt(34 * s + (tw + 36 * s) / 2, 52 * s, -3.5)
+		card(34 * s, 26 * s, tw + 36 * s, 52 * s, SUN)
+		hud.text(title, 52 * s, 36 * s, { size = 30 * s, color = INK })
+		if g.round_number > 0 then label(string.format("Round %d", g.round_number), 44 * s, 90 * s, 22 * s, PAPER) end
+		hud.tilt()
 		draw_scores(g, w, s)
 		for i, t in toasts do
+			-- Slapped on: lands large, shrinks to size, each at its own angle.
 			local a = clamp(3.0 - t.age, 0.0, 1.0)
-			local grow = 1.0 + 0.3 * exp(-t.age * 10.0)
-			local size = 26 * s * grow
+			local size = 26 * s
 			local tw2 = hud.measure(t.text, size)
-			local y = (128 + (i - 1) * 56) * s
-			card(30 * s, y, tw2 + 36 * s, 48 * s * grow, t.color, a)
-			hud.text(t.text, 48 * s, y + 9 * s * grow, { size = size, color = rgba(INK, a) })
+			local y = (138 + (i - 1) * 58) * s
+			hud.tilt(34 * s + (tw2 + 36 * s) / 2, y + 24 * s, t.tilt + 6.0 * exp(-t.age * 6.0) * sin(t.age * 18.0), 1.0 + 0.3 * exp(-t.age * 10.0))
+			card(34 * s, y, tw2 + 36 * s, 48 * s, t.color, a)
+			hud.text(t.text, 52 * s, y + 9 * s, { size = size, color = rgba(INK, a) })
+			hud.tilt()
 		end
 		if self.centre ~= "" then
+			-- Lands with a bounce and a wobble, never level. The bounce scales
+			-- the drawn text; its size stays the same.
 			local bounce = 1.0 + 0.35 * exp(-pop * 9.0) * cos(pop * 22.0)
-			local size = self.centre_size * s * bounce
+			local size = self.centre_size * s
 			local y = h * 0.28 - size * 0.1
+			local lean = if tonumber(self.centre) and tonumber(self.centre) % 2 == 0 then 5.0 else -4.0
+			hud.tilt(w / 2, y + size * 0.6, lean + 9.0 * exp(-pop * 6.0) * sin(pop * 19.0), bounce)
 			for line in string.gmatch(self.centre, "[^\n]+") do
 				label(line, w / 2, y, size, lighter(self.centre_color, 0.15), 0.5)
 				y += size * 1.05
@@ -316,6 +370,7 @@ local function new()
 					y += 44 * s
 				end
 			end
+			hud.tilt()
 		end
 	end
 

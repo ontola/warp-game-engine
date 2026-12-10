@@ -154,8 +154,9 @@ const MAX_MIRRORED_VIEWS: usize = 8;
 
 pub(crate) struct AutoExposureGpu {
     layout: wgpu::BindGroupLayout,
-    histogram: wgpu::ComputePipeline,
-    adapt: wgpu::ComputePipeline,
+    /// The meter (`histogram`, `adapt`); none on the low tier, which
+    /// meters nothing (its exposure is the game's).
+    pipelines: crate::frame::VbOnly<(wgpu::ComputePipeline, wgpu::ComputePipeline)>,
     views: std::sync::Mutex<Vec<View>>,
     slots: std::sync::Mutex<Vec<Slot>>,
     /// The newest exposure (EV100) and meter reading that reached the CPU, per view.
@@ -166,7 +167,8 @@ pub(crate) struct AutoExposureGpu {
 }
 
 impl AutoExposureGpu {
-    pub fn new(gpu: &Gpu) -> Self {
+    /// `used` false (the low tier): no pipelines.
+    pub fn new(gpu: &Gpu, used: bool) -> Self {
         let storage = |binding| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE,
             ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }, count: None };
         let layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("auto exposure"), entries: &[
@@ -178,12 +180,15 @@ impl AutoExposureGpu {
             storage(3),
         ]});
         let pipeline_layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("auto exposure"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("auto exposure"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/auto_exposure.wgsl").into()) });
-        let pipeline = |entry: &str| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(&pipeline_layout),
-            module: &module, entry_point: Some(entry), compilation_options: Default::default(), cache: gpu.pipeline_cache() });
+        let pipelines = used.then(|| {
+            let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("auto exposure"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/auto_exposure.wgsl").into()) });
+            let pipeline = |entry: &str| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(&pipeline_layout),
+                module: &module, entry_point: Some(entry), compilation_options: Default::default(), cache: gpu.pipeline_cache() });
+            (pipeline("histogram"), pipeline("adapt"))
+        });
         let slots = (0..MIRROR_SLOTS).map(|_| Slot { read: gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("auto exposure readback"),
             size: 16 * MAX_MIRRORED_VIEWS as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false }), views: 0, pending: None }).collect();
-        AutoExposureGpu { histogram: pipeline("histogram"), adapt: pipeline("adapt"), layout, views: Default::default(), slots: std::sync::Mutex::new(slots),
+        AutoExposureGpu { pipelines: crate::frame::VbOnly(pipelines), layout, views: Default::default(), slots: std::sync::Mutex::new(slots),
             mirrored: Default::default(), clock: Default::default(), reset: Default::default() }
     }
 
@@ -260,9 +265,10 @@ impl AutoExposureGpu {
             timestamp_writes: timestamps.map(|(query_set, i)| wgpu::ComputePassTimestampWrites { query_set,
                 beginning_of_pass_write_index: Some(i), end_of_pass_write_index: Some(i + 1) }) });
         pass.set_bind_group(0, bind, &[]);
-        pass.set_pipeline(&self.histogram);
+        let (histogram, adapt) = &*self.pipelines;
+        pass.set_pipeline(histogram);
         pass.dispatch_workgroups(samples[0].div_ceil(16), samples[1].div_ceil(16), 1);
-        pass.set_pipeline(&self.adapt);
+        pass.set_pipeline(adapt);
         pass.dispatch_workgroups(1, 1, 1);
         drop(pass);
         v.state.clone()

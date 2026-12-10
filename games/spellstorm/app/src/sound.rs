@@ -371,6 +371,8 @@ pub struct Sounds {
     walk: HashMap<u64, (Vec3, f32)>,
     /// Running sprays (the flamethrower) and the loop each one plays.
     streams: HashMap<u64, (Handle, usize)>,
+    /// When the level's next detail plays (detail.<biome>).
+    detail_t: f64,
     biome: &'static str,
     rng: u32,
     warned: std::collections::HashSet<String>,
@@ -388,7 +390,7 @@ pub struct Speakers { pub sounds: Sounds, _speaker: app::sound::Speaker }
 
 impl Sounds {
     fn with(txs: Vec<SoundSender>, knobs: Arc<Vec<AtomicU32>>, mix: MixCfg) -> Result<Sounds, String> {
-        Ok(Sounds { txs, knobs, patches: patches()?, samples: samples(), last_variant: HashMap::new(), bed: None, mix, last: HashMap::new(), hp: Vec::new(), amb_t: -1.0, walk: HashMap::new(), streams: HashMap::new(), biome: "", rng: 0x9e37_79b9, warned: Default::default(), synth: true, log: None })
+        Ok(Sounds { txs, knobs, patches: patches()?, samples: samples(), last_variant: HashMap::new(), bed: None, mix, last: HashMap::new(), hp: Vec::new(), amb_t: -1.0, walk: HashMap::new(), streams: HashMap::new(), detail_t: 0.0, biome: "", rng: 0x9e37_79b9, warned: Default::default(), synth: true, log: None })
     }
 
     /// Sound through the device's speakers (natively and in a browser).
@@ -521,18 +523,56 @@ impl Sounds {
         }
         self.walk.retain(|b, _| seen.contains(b));
         for (key, at, el, extra, n) in want { self.start(w.time, key, at, centre, el, &extra, n); }
-        // Sprays (the flamethrower): a loop as long as the spray runs.
+        // Sprays and beams (flamethrower, water jet): a loop as long as they run.
         let mut running = Vec::new();
         for &id in &w.fx {
-            let Ok(sp) = w.ecs.get::<&spellstorm::spells::Spray>(id) else { continue };
+            // Beams too (the water jet).
+            // A beam hums as a beam, a spray hisses (Joep: the venom beam).
+            let (el, at, cue) = if let Ok(sp) = w.ecs.get::<&spellstorm::spells::Spray>(id) {
+                (sp.spell.primary, sp.at, "spray")
+            } else if let Ok(bm) = w.ecs.get::<&spellstorm::spells::Beam>(id) {
+                (bm.spell.primary, bm.from, if self.samples.contains_key("beam") { "beam" } else { "spray" })
+            } else {
+                continue;
+            };
             let b = id.to_bits().get();
             running.push(b);
             if self.streams.contains_key(&b) { continue; }
-            let el = sp.spell.primary;
-            let at = sp.at;
-            drop(sp);
-            let bus = self.mix.sounds.get("spray").and_then(|c| BUSES.iter().position(|x| *x == c.bus)).unwrap_or(1);
-            if let Some(h) = self.start(w.time, "spray", Some(at), centre, el, &[], 1) { self.streams.insert(b, (h, bus)); }
+            let bus = self.mix.sounds.get(cue).and_then(|c| BUSES.iter().position(|x| *x == c.bus)).unwrap_or(1);
+            if let Some(h) = self.start(w.time, cue, Some(at), centre, el, &[], 1) { self.streams.insert(b, (h, bus)); }
+        }
+        // Cataclysms (overloads): a bed for what it is as long as it lasts
+        // (blizzard, storm, tidal wave, the boulder rolling...) and a layer
+        // per element added to it (a Burning Blizzard: the blizzard and
+        // fire's crackle). Joep, 10 December: each sounds like what it is.
+        for &id in &w.fx {
+            let Ok(o) = w.ecs.get::<&spellstorm::spells::Overload>(id) else { continue };
+            let primary = o.spell.primary;
+            let on = match primary {
+                // The meteor: its fall and boom are one-shots.
+                Some(El::Fire) => false,
+                // The boulder: its roll, once it has landed.
+                Some(El::Earth) => o.t > spellstorm::spells::BOULDER_GROW + spellstorm::spells::BOULDER_THROW,
+                Some(El::Lightning) => o.cloud.is_some(),
+                _ => true,
+            };
+            if !on { continue; }
+            let at = o.thing.or(o.cloud.map(|c| Vec3::new(c.x, 0.0, c.z))).unwrap_or(o.target);
+            let b = id.to_bits().get();
+            let mut layers: Vec<(u64, String)> = Vec::new();
+            if let Some(e) = el_name(primary) { layers.push((b << 4, format!("cataclysm.{e}"))); }
+            for (i, r) in o.riders.iter().enumerate().take(3) {
+                if let Some(e) = el_name(Some(*r)) { layers.push(((b << 4) | (i as u64 + 1), format!("layer.{e}"))); }
+            }
+            drop(o);
+            for (k, key) in layers {
+                running.push(k);
+                if self.streams.contains_key(&k) || !self.samples.contains_key(&key) { continue; }
+                let base = key.split('.').next().unwrap_or("layer");
+                let bus = self.mix.sounds.get(base).and_then(|c| BUSES.iter().position(|x| *x == c.bus)).unwrap_or(1);
+                // The key itself picks the recording: no per-element cooldown clash.
+                if let Some(h) = self.start(w.time, &key, Some(at), centre, None, &[], 1) { self.streams.insert(k, (h, bus)); }
+            }
         }
         let txs = &self.txs;
         self.streams.retain(|b, (h, bus)| {
@@ -543,6 +583,19 @@ impl Sounds {
         // The bed: a recorded loop for the biome, else an eight-second
         // patch every six seconds.
         let biome = w.level.biome().id;
+        // The level's details now and then (a far bell, a crow, a drip),
+        // somewhere left or right of the party, under the fight like the bed.
+        let detail = format!("detail.{biome}");
+        if self.samples.contains_key(&detail) {
+            if self.detail_t <= 0.0 {
+                self.detail_t = w.time + 3.0 + 5.0 * f64::from(self.rand());
+            } else if w.time >= self.detail_t {
+                self.detail_t = w.time + 5.0 + 10.0 * f64::from(self.rand());
+                let side = if self.rand() < 0.5 { -1.0 } else { 1.0 };
+                let at = centre + Vec3::new(side * (6.0 + 8.0 * self.rand()), 0.0, -4.0 + 8.0 * self.rand());
+                self.start(w.time, &detail, Some(at), centre, None, &[], 1);
+            }
+        }
         let bed_key = format!("ambience.{biome}");
         if self.samples.contains_key(&bed_key) {
             if self.bed.as_ref().is_some_and(|b| b.0 == biome) { return; }

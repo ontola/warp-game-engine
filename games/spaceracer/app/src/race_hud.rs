@@ -21,7 +21,7 @@ fn font_bytes() -> &'static [u8] {
         if let Some(bytes) = std::env::var_os("SPACERACER_UI_FONT").and_then(|p| std::fs::read(p).ok()) {
             return Box::leak(bytes.into_boxed_slice());
         }
-        include_bytes!("../../assets/fonts/OpenSans-SemiBold.ttf")
+        include_bytes!("../../assets/fonts/TitilliumWeb-SemiBold.ttf")
     })
 }
 struct Visor<'a> {
@@ -77,7 +77,7 @@ impl Visor<'_> {
         self.h.circle(self.point(p), r * self.s, c, self.r);
     }
     /// A controller button: a smooth anti-aliased rim on a dark disc, the
-    /// letter centred optically (Open Sans caps sit high in the line box).
+    /// letter centred optically (caps sit high in the line box).
     /// A pad button as the house glyph (lobbies/game-room/DESIGN.md
     /// "Controller and key glyphs"): a filled disc in the Xbox face colour
     /// with dark ink, as tall as 1.4 x the text `size` it sits beside.
@@ -136,6 +136,7 @@ pub fn draw(
     h: &mut HudDrawList,
     race: &Race,
     next_ready: Option<bool>,
+    replay_ready: bool,
     i: usize,
     r: [f32; 4],
     cam: &Camera,
@@ -188,7 +189,10 @@ pub fn draw(
             Some(false) => v.text("Preparing the next race…", [24., 282.], 12., TextAlign::Left, dim),
             None => {}
         }
-        v.text("Start · race menu", [24., 312.], 10., TextAlign::Left, dim);
+        if replay_ready {
+            v.prompt("X", "Same track again", [24., 322.], 18., false, white);
+        }
+        v.text("Start · race menu", [24., if replay_ready { 344. } else { 312. }], 10., TextAlign::Left, dim);
         return;
     }
     if p.finished {

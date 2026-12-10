@@ -8,9 +8,12 @@ use spellstorm_app::{mixlab, sound};
 fn every_sound_has_a_patch_and_a_mix_line() {
     let mix = sound::MixCfg::shipped();
     let patches = sound::patches().expect("the patches compile");
+    // Recording-only cues (loops like cataclysm.*, beam, detail.*) need no
+    // patch: synth patches no longer play live.
+    let recorded: std::collections::HashSet<String> = sound::samples().keys().map(|k| k.split('.').next().unwrap_or(k).to_string()).collect();
     for k in patches.keys() { assert!(mix.sounds.contains_key(k), "{k} has a patch but no line in mix.json"); }
     for (k, s) in &mix.sounds {
-        assert!(patches.contains_key(k), "mix.json has {k} but no patch makes it");
+        assert!(patches.contains_key(k) || recorded.contains(k), "mix.json has {k} but no patch or recording makes it");
         assert!(sound::BUSES.contains(&s.bus.as_str()), "{k} is on bus {} (want one of {:?})", s.bus, sound::BUSES);
     }
     // The sim's own sound keys (Ev::Sound) all have a line.

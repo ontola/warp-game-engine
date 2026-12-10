@@ -31,6 +31,7 @@ local PROP_TRIS = 10000
 local WATER_TRIS = 420
 local EDGE, CORRIDOR, TRACK_HALF, START_LINE = Course.EDGE, Course.CORRIDOR, Course.TRACK_HALF, Course.START_LINE
 local GRASS_S, DIRT_S, ROCK_S, SCREE_S, WATER_S, ICE_S, TRAIL_S, ASPHALT_S = Course.GRASS, Course.DIRT, Course.ROCK, Course.SCREE, Course.WATER, Course.ICE, Course.TRAIL, Course.ASPHALT
+local WOOD_S, ROOF_S = Course.WOOD, Course.ROOF
 
 -- Surface kinds in surface.wgsl.
 local SURFACE_TERRAIN, SURFACE_WATER, SURFACE_PROPS = 1, 2, 3
@@ -43,6 +44,9 @@ local GREENS = { vec(0.3, 0.52, 0.2), vec(0.38, 0.58, 0.22), vec(0.26, 0.46, 0.2
 local SNOW = vec(0.96, 0.97, 1.0)
 local ASPHALT = hex("505963")
 local WHITE = vec(1, 1, 1)
+local PLANK = vec(0.5, 0.32, 0.19)
+local ROOFS = { hex("b8493c"), hex("8f4a3a"), hex("5d6b7a"), hex("a8643c") }
+local WALLS = { hex("efe4cf"), hex("e2d3b8"), hex("d9c7a6") }
 
 -- Ground colours per biome: grass, grass_dark, meadow, dirt, dirt_dark, stone,
 -- cliff, scree, sand, forest_floor, fern.
@@ -143,6 +147,14 @@ local function new()
 		local col: vector
 		if kind == ASPHALT_S then
 			return ASPHALT
+		elseif kind == WOOD_S then
+			-- Planks across the way: every other row a shade apart.
+			local plank = floor(s / ROW + 0.5) % 2
+			return darkened(lightened(PLANK, plank * 0.1 + hash(floor(s / ROW + 0.5), 3.0) * 0.06), clamp(steep * 0.5, 0.0, 0.3))
+		elseif kind == ROOF_S then
+			-- Tiles on top, the barn's wall down the sides.
+			if steep > 0.45 then return WALLS[c.seed % #WALLS + 1] end
+			return darkened(if snow then mix(ROOFS[c.seed % #ROOFS + 1], SNOW, 0.75) else ROOFS[c.seed % #ROOFS + 1], (floor(s / ROW + 0.5) % 2) * 0.08)
 		elseif kind == WATER_S then
 			col = SAND
 		elseif kind == ICE_S then
@@ -277,6 +289,219 @@ local function new()
 		if snow then lp.blob(p + vec(r * 0.1, r * 0.8, 0), vec(r * 0.6, r * 0.22, r * 0.55), SNOW, rng, 2, 7, 0.3) end
 	end
 
+	local L: (s: number, d: number, y: number?) -> vector
+
+	-- A house: walls, a gable roof, a door, a chimney. `yaw` turns it a little
+	-- off the street.
+	local function house(lp: any, p: vector, s: number, yaw: number, k: number)
+		local fx, fz = course.forward(s)
+		local ca, sa = cos(yaw), sin(yaw)
+		local bz = vec(fx * ca - fz * sa, 0, fx * sa + fz * ca)
+		local bx = cross(UP, bz)
+		local wall = WALLS[k % #WALLS + 1]
+		if desert then wall = hex("d9a877") end
+		local roof = if snow then mix(ROOFS[k % #ROOFS + 1], SNOW, 0.8) else ROOFS[k % #ROOFS + 1]
+		local w, l, hh, rise = 2.1, 2.3, 2.5, 1.5
+		local base = p - vec(0, 0.8, 0)
+		lp.box(base + vec(0, (hh + 0.8) * 0.5, 0), vec(w * 2, hh + 0.8, l * 2), wall, bx, UP, bz)
+		local top = p + vec(0, hh, 0)
+		local e0, e1 = top - bx * (w + 0.3), top + bx * (w + 0.3)
+		local r0, r1 = top + vec(0, rise, 0) - bz * (l + 0.3), top + vec(0, rise, 0) + bz * (l + 0.3)
+		if desert then
+			-- Flat roofed, with a parapet.
+			lp.box(top + vec(0, 0.15, 0), vec(w * 2 + 0.3, 0.3, l * 2 + 0.3), darkened(wall, 0.12), bx, UP, bz)
+		else
+			lp.quad(e0 - bz * (l + 0.3), e0 + bz * (l + 0.3), r1, r0, roof, top - vec(0, 1, 0))
+			lp.quad(e1 + bz * (l + 0.3), e1 - bz * (l + 0.3), r0, r1, darkened(roof, 0.1), top - vec(0, 1, 0))
+			for side = -1, 1, 2 do
+				local g = top + bz * (side * l)
+				lp.tri(g - bx * w, g + bx * w, g + vec(0, rise, 0), darkened(wall, 0.06), top)
+			end
+			lp.box(top + bx * (w * 0.5) + vec(0, rise * 0.75, 0) + bz * 0.6, vec(0.5, 1.3, 0.5), darkened(wall, 0.25), bx, UP, bz)
+		end
+		-- Door and windows on the street side and the downhill side.
+		local dark = hex("4a3b33")
+		lp.box(p + bz * (l + 0.03) + vec(0, 0.95, 0), vec(0.8, 1.7, 0.06), dark, bx, UP, bz)
+		lp.box(p + bz * (l + 0.03) + bx * 1.25 + vec(0, 1.5, 0), vec(0.6, 0.6, 0.06), hex("8fb6c9"), bx, UP, bz)
+		lp.box(p - bx * (w + 0.03) + vec(0, 1.5, 0), vec(0.06, 0.6, 0.7), hex("8fb6c9"), bx, UP, bz)
+		lp.box(p + bx * (w + 0.03) + vec(0, 1.5, 0), vec(0.06, 0.6, 0.7), hex("8fb6c9"), bx, UP, bz)
+	end
+
+	local function hay(lp: any, p: vector)
+		local col = if snow then mix(hex("d9b24c"), SNOW, 0.5) else hex("d9b24c")
+		lp.cone(p - vec(0, 0.2, 0), 0.75, 0.75, 1.15, 9, col, nil, nil, nil, 0, nil, true)
+		lp.cone(p + vec(0, 0.55, 0), 0.77, 0.77, 0.12, 9, darkened(col, 0.2), nil, nil, nil, 0, nil, false)
+	end
+
+	-- A post with a little flag: marks an edge you want to see coming.
+	local function flag_post(lp: any, p: vector, col: vector, height: number?)
+		local h = height or 1.5
+		lp.beam(p - vec(0, 0.3, 0), p + vec(0, h, 0), 0.09, lightened(TRUNK, 0.1))
+		lp.tri(p + vec(0, h, 0), p + vec(0, h - 0.45, 0), p + vec(0.6, h - 0.22, 0.15), col, p + vec(0, h, -1))
+		lp.tri(p + vec(0, h, 0), p + vec(0, h - 0.45, 0), p + vec(0.6, h - 0.22, 0.15), col, p + vec(0, h, 1))
+	end
+
+	-- What the set pieces add to a chunk: arches, flags, fences, rails.
+	local FLAG_RED, FLAG_YELLOW = hex("e2503f"), hex("f5cb56")
+	local function set_pieces(s0: number, s1: number)
+		local lp = props
+		local c = course
+		local wood = lightened(TRUNK, 0.1)
+		local function within(s: number): boolean
+			return s >= s0 and s < s1
+		end
+		for _, sec in c.sections do
+			if sec.s > s1 + 2.0 or sec.s + sec.len < s0 - 2.0 then continue end
+			local kind = sec.kind
+			if kind == "mega" then
+				-- An arch over the lip, and flags down the run-in.
+				local lip = sec.lips[1]
+				if within(lip.s) then
+					local left, right = L(lip.s - 1.0, lip.d - lip.w - 1.3), L(lip.s - 1.0, lip.d + lip.w + 1.3)
+					local top = max(left.y, right.y) + 6.2
+					lp.beam(left - vec(0, 0.5, 0), vec(left.x, top, left.z), 0.4, wood)
+					lp.beam(right - vec(0, 0.5, 0), vec(right.x, top, right.z), 0.4, wood)
+					local a, b = vec(left.x, top - 0.2, left.z), vec(right.x, top - 0.2, right.z)
+					local fx, fz = c.forward(lip.s)
+					local fwd = vec(fx, 0, fz)
+					for i = 0, 9 do
+						local p0, p1 = mix(a, b, i / 10), mix(a, b, (i + 1) / 10)
+						local col = if i % 2 == 0 then FLAG_RED else FLAG_YELLOW
+						local drop = vec(0, 0.9, 0)
+						lp.quad(p0, p1, p1 - drop, p0 - drop, col, (p0 + p1) * 0.5 - drop * 0.5 + fwd)
+						lp.quad(p0, p1, p1 - drop, p0 - drop, col, (p0 + p1) * 0.5 - drop * 0.5 - fwd)
+					end
+				end
+				local at = sec.s + 4.0
+				while at < lip.s - 3.0 do
+					if within(at) then
+						for side = -1, 1, 2 do
+							flag_post(lp, L(at, lip.d + side * (lip.w + 1.4)), if floor(at / 6.0) % 2 == 0 then FLAG_RED else FLAG_YELLOW)
+						end
+					end
+					at += 6.0
+				end
+			elseif kind == "ridge" then
+				-- Red flags where the ground starts to fall away.
+				for _, at in { sec.s + 1.0, sec.s + 5.0 } do
+					if within(at) then
+						for side = -1, 1, 2 do
+							flag_post(lp, L(at, c.ridge_line(sec, at) + side * (sec.hw + 0.5)), FLAG_RED, 1.8)
+						end
+					end
+				end
+			elseif kind == "fork" then
+				-- At the rib's nose: yellow to the broad side, red to the quick one.
+				local at = sec.s + 1.5
+				if within(at) then
+					flag_post(lp, L(at, sec.div - sec.side * 2.2), FLAG_YELLOW, 2.0)
+					flag_post(lp, L(at, sec.div + sec.side * 2.2), FLAG_RED, 2.0)
+				end
+				-- And either side of the take-off.
+				local to = sec.gs - sec.gw * 0.5 - 2.0
+				if within(to) then
+					for side = -1, 1, 2 do
+						flag_post(lp, L(to, sec.rd + side * 3.2), FLAG_RED)
+					end
+				end
+			elseif kind == "traverse" then
+				-- A fence along the bench's downhill edge.
+				local at = sec.s + 18.0
+				local prev: vector? = nil
+				while at < sec.s + sec.len - 18.0 do
+					local th = c.heading(at)
+					local side = if sin(th) > 0.0 then 1.0 else -1.0
+					local p = L(at, c.valley_mid(at) + side * 4.1)
+					if within(at) then
+						lp.beam(p - vec(0, 0.3, 0), p + vec(0, 0.95, 0), 0.11, wood)
+						if prev then
+							lp.beam(prev + vec(0, 0.8, 0), p + vec(0, 0.8, 0), 0.07, wood)
+							lp.beam(prev + vec(0, 0.45, 0), p + vec(0, 0.45, 0), 0.07, wood)
+						end
+					end
+					prev = p
+					at += 2.5
+				end
+			elseif kind == "wood" then
+				-- Legs under the log ride, posts behind the wall ride.
+				local sk = sec.skinny
+				local at = sk.s + 3.0
+				while at < sk.s + sk.len do
+					if within(at) then
+						for side = -1, 1, 2 do
+							local p = L(at, sk.d + side * (sk.hw + 0.35))
+							lp.beam(p - vec(0, sk.h + 0.4, 0), p + vec(0, 0.05, 0), 0.12, wood)
+						end
+					end
+					at += 3.0
+				end
+				local wl = sec.wall
+				at = wl.s + 2.0
+				while at < wl.s + wl.len - 1.0 do
+					if within(at) then
+						local p = L(at, wl.d + wl.side * (wl.w + 0.75))
+						lp.beam(p - vec(0, 0.4, 0), p + vec(0, wl.h * 0.95, 0), 0.14, wood)
+					end
+					at += 2.5
+				end
+			elseif kind == "village" then
+				-- The barns' downhill walls, with a big door, under the eaves.
+				for _, lip in sec.lips do
+					if within(lip.s) then
+						local rx, rz = c.right(lip.s)
+						local fx, fz = c.forward(lip.s)
+						local bx, bz = vec(rx, 0, rz), vec(fx, 0, fz)
+						local p = L(lip.s + 0.75, lip.d)
+						local wall = WALLS[c.seed % #WALLS + 1]
+						lp.box(p + vec(0, lip.h * 0.5 - 0.3, 0), vec(lip.w * 2 + 1.6, lip.h + 0.6, 0.3), wall, bx, UP, bz)
+						lp.box(p + bz * 0.17 + vec(0, lip.h * 0.4 - 0.3, 0), vec(2.2, lip.h * 0.8, 0.08), hex("6b4a36"), bx, UP, bz)
+						-- The eave: a dark board along the lip.
+						lp.box(p - bz * 0.1 + vec(0, lip.h + 0.02, 0), vec(lip.w * 2 + 2.0, 0.16, 0.5), darkened(ROOFS[c.seed % #ROOFS + 1], 0.25), bx, UP, bz)
+					end
+				end
+				-- A fence along the street.
+				local at = sec.s + 2.0
+				local prev: { vector? } = { nil, nil }
+				while at < sec.s + sec.len - 2.0 do
+					for i, side in { -1.0, 1.0 } do
+						local d = sec.sd + side * (c.trail_half(at) + 0.9)
+						local blocked = false
+						for _, lip in sec.lips do
+							if abs(d - lip.d) < lip.w + 2.0 and at > lip.s - lip.run - 2.0 and at < lip.s + 6.0 then blocked = true end
+						end
+						local p = L(at, d)
+						if within(at) and not blocked and floor(at / 3.0 + i) % 5 ~= 0 then
+							lp.beam(p - vec(0, 0.3, 0), p + vec(0, 0.8, 0), 0.1, wood)
+							local q = prev[i]
+							if q then lp.beam(q + vec(0, 0.62, 0), p + vec(0, 0.62, 0), 0.06, wood) end
+							prev[i] = p
+						else
+							prev[i] = nil
+						end
+					end
+					at += 3.0
+				end
+			elseif kind == "chasm" then
+				-- Rails on the plank bridges.
+				for _, br in sec.bridges do
+					if br.wood then
+						local cs = c.chasm_center_s(sec, br.d)
+						local half = c.chasm_half(sec, br.d) + 1.0
+						if within(cs) then
+							for side = -1, 1, 2 do
+								local d = br.d + side * (br.w * 0.5 + 0.1)
+								local a, b = L(cs - half, d), L(cs + half, d)
+								lp.beam(a - vec(0, 0.3, 0), a + vec(0, 0.9, 0), 0.1, wood)
+								lp.beam(b - vec(0, 0.3, 0), b + vec(0, 0.9, 0), 0.1, wood)
+								lp.beam(a + vec(0, 0.85, 0), b + vec(0, 0.85, 0), 0.07, wood)
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
 	-- A fan of long leaves, the bracken that lines every forest trail.
 	local function fern(lp: any, p: vector)
 		local count = rng.int(5, 8)
@@ -327,7 +552,7 @@ local function new()
 	end
 
 	-- A point of the mountain in the chunk's own space.
-	local function L(s: number, d: number, y: number?): vector
+	L = function(s: number, d: number, y: number?): vector
 		local x, yy, z = course.world(s, d, y)
 		return vec(x - job.ox, yy - job.oy, z - job.oz)
 	end
@@ -711,6 +936,10 @@ local function new()
 					local p = L(o.s, o.d, o.y)
 					if o.kind == "tree" then
 						tree(props, p, o.look)
+					elseif o.kind == "house" then
+						house(props, p, o.s, o.yaw or 0.0, o.id)
+					elseif o.kind == "hay" then
+						hay(props, p)
 					else
 						rock(props, p, o.r)
 					end
@@ -728,6 +957,7 @@ local function new()
 					end
 				end
 				waters()
+				set_pieces(j.s0, j.s0 + CHUNK)
 				j.stage = "road"
 				budget -= 12
 			elseif stage == "road" then

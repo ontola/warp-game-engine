@@ -113,13 +113,14 @@ local function menu_defaults(c)
     return {seed=c.entropy%99999+1,biome=math.floor(c.entropy/99999)%5,
         difficulty=math.floor(c.entropy/499995)%3}
 end
-local rows={"RESUME RACE","START NEW RACE","PLAYERS","WORLD","DIFFICULTY","TRACK SEED","BACK TO LOBBY"}
+local rows={"RESUME RACE","START NEW RACE","PLAYERS","WORLD","DIFFICULTY","TRACK SEED","BACK TO LOBBY","RESTART RACE"}
 -- Rows keep their numbers; under a Splitscreen Club host (c.lobby) Back to
 -- lobby (6) shows right under Start new race. app/src/menu_view.rs `order`
 -- lays them out the same way.
 local function menu_order(c)
-    local order=c.lobby and {0,1,6,2,3,4,5} or {0,1,2,3,4,5}
-    if not c.can_resume then table.remove(order,1) end
+    -- 7 Restart race (same track, same people) right under Resume.
+    local order=c.lobby and {0,7,1,6,2,3,4,5} or {0,7,1,2,3,4,5}
+    if not c.can_resume then table.remove(order,1); table.remove(order,1) end
     return order
 end
 local function menu(c)
@@ -130,7 +131,8 @@ local function menu(c)
     local action="none"
     if c.start then action=c.can_resume and row~=1 and "play" or "new"
     elseif c.accept and row<2 then action=row==0 and "play" or "new"
-    elseif c.accept and row==6 then action="lobby" end
+    elseif c.accept and row==6 then action="lobby"
+    elseif c.accept and row==7 then action="restart" end
     local players,biome,difficulty,seed=c.players,c.biome,c.difficulty,c.seed
     if c.horizontal~=0 and row<6 then
         if row==2 then players=(players-1+c.horizontal)%4+1
@@ -169,11 +171,15 @@ local function environment(c)
     end
     return e
 end
+local CAMERAS={"chase","trackside","drone","chase","trackside","drone","chase","trackside"}
 -- Source victory choreography and cruise guidance policy. Geometry/sweeps stay native.
 local function victory(c)
     local curve=c.curve
     local t=(c.age%4.8)/4.8
-    local shot=math.floor(c.age/4.8)%4
+    local cut=math.floor(c.age/4.8)
+    -- Chase shots ride along at offsets[shot]; trackside and drone shots are
+    -- free cameras (Joep: not only cameras bolted to the ship).
+    local shot=({0,0,0,1,0,0,3,0})[cut%#CAMERAS+1]
     local offsets={{-13+4*t,6,-21},{11,4.5,21-5*t},{20-4*t,9,-5},{-7,25-6*t,-23}}
     -- Keep racing after the classification is fixed. Look ahead for braking,
     -- and stagger boost decisions per driver rather than a synchronized parade.
@@ -198,14 +204,22 @@ local function victory(c)
         trim=clamp(c.crest*c.speed*.25,-.3,.3),
         line=clamp(-c.next_curve*35,-.24,.24)+.035*math.sin(c.age*.6+c.slot),
         heading=clamp(curve*c.speed*(.1+brake*.18),-.22,.22),bank=-steer*.19,
-        hop_height=24,offset=offsets[shot+1],fov=({58,52,56,62})[shot+1]}
+        hop_height=24,offset=offsets[shot+1],fov=({58,52,56,62})[shot+1],
+        camera=CAMERAS[cut%#CAMERAS+1],cut=cut}
 end
+-- Launch (Joep, 10 December 2026: make it dramatic): the engine lights in
+-- the rack for `hold`, the missile climbs `rise` m off the car and drifts
+-- `drift` m back over `release`, riding along, then burns away.
+local MISSILE={hold=.45,release=.6,rise=4.5,drift=3}
 local function missile(c)
-    local speed=math.min(500,math.max(80,c.launch_speed)+math.max(0,c.age-.18)*620)
-    return {speed=speed,launch_blend=clamp((c.age-.18)/.87,0,1),
-        lock=c.target and c.age>.38 and c.range/speed<.75,
-        terminal=c.target and c.age>.38 and c.range<180 and math.abs(c.along)<100,
-        fuse=3.4,laser_seconds=.75}
+    local burn=MISSILE.hold+MISSILE.release
+    local t=math.max(0,c.age-burn)
+    local start=math.max(80,c.launch_speed)
+    local speed=math.min(math.max(500,start+40),start+t*700)
+    return {speed=speed,launch_blend=clamp(t/.7,0,1),
+        lock=c.target and t>.2 and c.range/speed<.75,
+        terminal=c.target and t>.2 and c.range<180 and math.abs(c.along)<100,
+        fuse=3.4+burn,laser_seconds=.75,hold=MISSILE.hold,release=MISSILE.release,rise=MISSILE.rise,drift=MISSILE.drift}
 end
 -- Non-critical weapon policy remains editable without rebuilding the native game.
 local function combat(_)

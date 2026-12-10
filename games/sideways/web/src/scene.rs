@@ -7,7 +7,6 @@ use render::scene::{ALPHA_TEST, GeometryCategory, Material, ROAD, TERRAIN, TRIPL
 use render::{Gpu, Renderer, Scene};
 use sideways::builder::{self, Chunk, N};
 use sideways::race::Race;
-use sideways::vegetation::TreeArchetype;
 use std::{collections::HashMap, path::PathBuf};
 
 #[path = "../../app/src/car_model.rs"]
@@ -292,40 +291,34 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
     }
 
     step(pause).await;
-    let wood_a = assets.texture(&mut scene, "trees/trunk_a_albedo.jpg")?;
-    let wood_b = assets.texture(&mut scene, "trees/trunk_b_albedo.jpg")?;
-    let bark = assets.texture(&mut scene, "trees/bark_albedo.jpg")?;
-    let needles = assets.texture(&mut scene, "trees/authored_pine_albedo.png")?;
-    let wood_a = surface(&mut scene, [1.0; 3], wood_a, 0, 1.0);
-    let wood_b = surface(&mut scene, [1.0; 3], wood_b, 0, 1.0);
-    let bark = surface(&mut scene, [1.0; 3], bark, 0, 1.0);
-    let tint = stage.vegetation.pine_tint();
-    let crown = surface(
+    // The Warp Vegetation card trees and tree count of the native game
+    // (card_trees.rs): never closed crowns, open shadows at every distance.
+    let mut names = Vec::new();
+    let (cards, _) = crate::card_trees::add_card_sources(
         &mut scene,
-        [0.62 * tint[0], 0.66 * tint[1], 0.55 * tint[2]],
-        needles,
-        ALPHA_TEST | TWO_SIDED,
-        1.0,
-    );
-    let mut firs = Vec::with_capacity(3);
-    for archetype in TreeArchetype::ALL {
-        let source = tree_assets::load_with_fullness(&assets.root, archetype, 1.0)?;
-        let mesh = tree_assets::cluster(&source, wood_a, wood_b, bark, crown);
-        firs.push(scene.add_mesh(&mesh));
-    }
+        stage.vegetation.pine_tint(),
+        &mut names,
+        &assets.root.join("assets/trees/cards"),
+    )?;
+    let mut planted = 0;
     for tree in &scenery.trees {
-        let family = stage
-            .vegetation
-            .tree(stage.noise_seed as u64, tree.pos.0, tree.pos.2)
-            .archetype;
+        let root = [tree.pos.0, tree.pos.1, tree.pos.2];
+        if !crate::card_trees::kept(crate::card_trees::DEFAULT_DENSITY, root) {
+            continue;
+        }
         let xf = Affine3A::from_scale_rotation_translation(
             tree_assets::native_scale(tree),
             Quat::from_rotation_y(tree.yaw),
-            Vec3::new(tree.pos.0, tree.pos.1, tree.pos.2),
+            Vec3::from_array(root),
         );
-        scene.add_classified_instance(firs[family.index()], xf, GeometryCategory::Trees);
+        let species = crate::card_trees::stage_index(stage, tree.pos.0, tree.pos.2);
+        scene.add_classified_instance(cards[species], xf, GeometryCategory::Trees);
         scene.mark_foliage();
+        planted += 1;
     }
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    app::web::log(&format!("Sideways: {planted} card trees, {} scene", if light() { "light" } else { "full" }));
+    let _ = planted;
     step(pause).await;
     let rock_tex = assets.texture(&mut scene, "textures/mossy_rock_albedo.jpg")?;
     let rock_mat = surface(&mut scene, [1.0; 3], rock_tex, TRIPLANAR, 1.0);
@@ -361,7 +354,7 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
     // Native tuft footprints are sampled in course order. Bound the total GPU
     // instance list regardless of stage size, with the same distribution for every seat.
     let count: usize = scenery.terrain.iter().map(|chunk| chunk.grass.len()).sum();
-    let stride = count.div_ceil(12_000).max(1);
+    let stride = count.div_ceil(if light() { 5_000 } else { 12_000 }).max(1);
     for spot in scenery
         .terrain
         .iter()
@@ -423,12 +416,31 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
     }
     #[cfg(target_arch = "wasm32")]
     app::web::log(&format!(
-        "Sideways stage: {} trees, {} grass tufts, {} terrain chunks, {} cars. {}",
-        scenery.trees.len(),
+        "Sideways stage: {} card trees, {} grass tufts, {} terrain chunks, {} cars. {}",
+        planted,
         count.div_ceil(stride),
         scenery.terrain.len(),
         cars.len(),
         scene.stats()
     ));
     Ok(Built { scene, cars })
+}
+
+/// The lighter browser scene (fewer grass tufts): on a phone and on a
+/// computer without an NVIDIA or AMD GPU (Apple, integrated, and Firefox,
+/// which names none), as Spellstorm's lite scene (Joep, 10 December 2026:
+/// Sideways ran badly in Zen on an M1). `?graphics=high` draws the full one.
+pub fn light() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        app::web::mobile() || app::web::device_level() < app::graphics::Level::High
+    }
+    #[cfg(target_os = "android")]
+    {
+        app::web::mobile()
+    }
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    {
+        false
+    }
 }

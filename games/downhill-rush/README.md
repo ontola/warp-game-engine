@@ -26,8 +26,29 @@ In the air the brake lifts the nose. Hop small rocks; go around everything
 else. Cars on the roads, hikers on the trail, sheep, deer and hares beside it
 and the odd bear all get in the way.
 
+A mountain is a string of sections, a different order each time: gullies,
+slaloms, cliff bands, gorges, lakes, kickers, and
+
+- a **fork**: a rocky rib splits the way; one side is broad and longer, the
+  other narrow and quick with a gap to clear;
+- a **ridge**: a narrow winding crest with a drop on both sides;
+- one **huge ramp** per mountain (under the arch), with a way around it;
+- a **traverse**: the trail cuts across the slope on a bench, so the pack
+  rides across the picture;
+- **wood**: a log ride, a banked wall to ride high on, a plank kicker, and
+  plank bridges over some gorges;
+- a **village**: a street between houses, with two barn roofs to ride up and
+  jump off;
+- **falling rock**: boulders bound across the way, one by one or as a slide;
+- a **herd** that crosses the trail when the leader comes near.
+
+Each mountain also has its weather: mostly a clear afternoon, sometimes fog
+(you see less far ahead), rain (every surface has less grip) or dusk (low
+sun, a lamp on every bike).
+
 The start menu (Start) has the game's settings: difficulty, landscape
-(alpine, forest, autumn, desert, snow or random), mountain length, rounds to
+(alpine, forest, autumn, desert, snow or random), weather (clear, fog,
+rain, dusk or random), mountain length, rounds to
 win, lives per rider and computer players. They apply from the next mountain;
 New round starts one straight away.
 
@@ -36,12 +57,12 @@ New round starts one straight away.
 | File | What it holds |
 | --- | --- |
 | `main.luau` | The race: phases, lives, rounds, the referee, the camera, controls, and the card behind which the next mountain is put together. `-- @knobs` at the top are live-editable. |
-| `lib/course.module.luau` | A mountain from a seed: height, surface, grip, trail, sections (gullies, slaloms, cliff bands, chasms), roads, streams and obstacles, all as functions of `s` (metres down the fall line) and `d` (metres across). |
+| `lib/course.module.luau` | A mountain from a seed: height, surface, grip, trail, sections (gullies, slaloms, cliff bands, chasms, forks, ridges, the big ramp, traverses, wood, villages), roads, streams and obstacles, all as functions of `s` (metres down the fall line) and `d` (metres across). |
 | `lib/bike.module.luau` | Bike physics at 120 Hz: steering through the front wheel, grip, hops, landings, crashes with a ragdoll and a tumbling bike, rider-to-rider bumps. |
 | `lib/bot.module.luau` | Computer riders: they score a fan of lines down the slope and ride the cheapest. |
 | `lib/mountain.module.luau` | The mountain you see: a pool of six 30 m chunk meshes made in `init` and refilled with `world.reshape`, a few rows a tick, as the riders descend. |
 | `lib/rider.module.luau` | A rider and bike as sixteen small meshes, posed from the physics (springs, leg and arm reach) or from the ragdoll. |
-| `lib/traffic.module.luau` | Cars, hikers, wildlife and bears. |
+| `lib/traffic.module.luau` | Cars, hikers, wildlife, bears, herds that cross and rolling boulders. |
 | `lib/marks.module.luau` | Tyre marks and splats. |
 | `lib/hud.module.luau` | The HUD. |
 | `lib/audio.module.luau` | The sound desk: one mix line per cue. |

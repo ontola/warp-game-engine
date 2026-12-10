@@ -1510,6 +1510,8 @@ impl World {
         match s.primary {
             Some(El::Fire) => {
                 o.thing = Some(METEOR_FROM);
+                // Its roar as it falls, ending on the boom (Joep: "zjoef").
+                self.sound(target, "meteor_fall", Some(El::Fire));
                 // With earth in it, a shower: more rocks rain down round it.
                 if riders.contains(&El::Earth) {
                     for i in 0..4 {
@@ -1774,6 +1776,7 @@ impl World {
         let mut at = o.thing.unwrap_or(land);
         if o.t - dt < BOULDER_GROW + BOULDER_THROW {
             at = land;
+            self.sound(at, "boulder", Some(El::Earth));
             self.shake(0.6);
             self.burst(flat(at), fx::el_c(El::Earth), 24, 5.0, 0.35, Some(El::Earth));
         }
@@ -1815,6 +1818,7 @@ impl World {
             // It breaks up where it stops.
             let s = o.spell.clone();
             let end = flat(at);
+            self.sound(end, "boulder_break", Some(El::Earth));
             self.nova(caster, &s, NovaN { radius: 3.0, rate: 0.8 }, end, true, Some(MONSTERS), 1.0);
             for i in 0..8 {
                 let q = end + yaw_rot(Vec3::X, i as f32 * TAU / 8.0) * self.rng.range(0.5, 2.5);
@@ -1947,6 +1951,8 @@ impl World {
             None => under + Vec3::new(self.rng.range(-4.0, 4.0), 0.0, self.rng.range(-4.0, 4.0)),
         };
         self.arc_strike(o.caster, &o.spell, at);
+        // Each strike its own crack of thunder (they were silent, Joep).
+        self.sound(at, "thunder", Some(El::Lightning));
         let c = fx::el_c(El::Lightning);
         self.ev(Ev::LightPop {
             at,

@@ -82,7 +82,7 @@ fn pipeline(gpu: &Gpu, layout: &wgpu::PipelineLayout, source: &str) -> wgpu::Com
 pub(crate) fn shader_source() -> String {
     format!(
         "{}\n{}",
-        crate::wind::shade_source(),
+        crate::shaders::game_free_shade_source(),
         crate::shaders::source("far_grass.wgsl")
     )
 }

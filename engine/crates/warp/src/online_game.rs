@@ -245,7 +245,7 @@ impl LuaGame {
         };
         self.hook("draw", || Ok(mlua::MultiValue::new()));
         let mut c = self.core();
-        let hud: Vec<HudItem> = std::mem::take(&mut c.hud).into_iter().filter(|h| online::on_screen(h, screen)).collect();
+        let hud: Vec<HudItem> = online::on_screen_items(std::mem::take(&mut c.hud), screen);
         (c.views, c.screen, c.hud, c.phase) = saved;
         hud
     }

@@ -631,8 +631,15 @@ pub fn build(scene: &mut Scene, name: &str, m: u32) -> (usize, Vec3, Vec3) {
             hi = hi.max(v.pos.into());
         }
     }
-    let mesh = scene.add_mesh(&ClusterMesh::build(
-        &parts.iter().map(Primitive::part).collect::<Vec<_>>(),
-    ));
+    let parts: Vec<_> = parts.iter().map(Primitive::part).collect();
+    // Thin underwater leaves and fronds: the plain geometry policy let the
+    // LOD drop whole double-sided blades, so kelp read as bare sticks until
+    // a few metres away (Joep, 10 December 2026). ThinFoliage keeps their
+    // projected area through the DAG.
+    let mesh = if matches!(name, "kelp" | "lantern" | "fan") {
+        scene.add_mesh(&ClusterMesh::build_with_policy(&parts, |_| render::cluster::SimplificationPolicy::ThinFoliage))
+    } else {
+        scene.add_mesh(&ClusterMesh::build(&parts))
+    };
     (mesh, lo, hi)
 }

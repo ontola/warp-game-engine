@@ -71,7 +71,7 @@ export type EntityOptions = {
 	emissive: number?, -- glow: 0 off, 1 bright in daylight
 	roughness: number?, -- 0 mirror .. 1 matte (default 0.7)
 	metal: number?, -- 0 .. 1
-	surface: number?, -- a kind (0 .. 255) of the game's own shader, surface.wgsl; false for none
+	surface: number?, -- a kind (0 .. 255) of the game's own shader, surface.wgsl (it can call the engine's warp_ library: see kit.md); false for none
 	coverage: (number | false)?, -- opaque primitive proxy coverage from 0 to 1; false restores the ordinary material
 	points: { Vec }?, -- "wire" only: points in the entity's own space (set them each tick to animate)
 	edges: { { number } }?, -- "wire" only: pairs of 1-based point numbers, or a flat list
@@ -172,7 +172,7 @@ declare fx: {
     -- Growing Guns fire, smoke, embers, heat distortion and local lights in all views.
     -- Radius is in metres (0 < radius <= 200). This visual effect uses no entity slots.
     warm_explosions: () -> (),
-    explosion: (pos: Vec, radius: number, lightRange: number?) -> (),
+    explosion: (pos: Vec, radius: number, lightRange: number?, opts: { merge: boolean? }?) -> (),
     gib_mist: (pos: Vec, intensity: number) -> (),
     -- One upright flame rooted at pos, in metres and seconds, or one rising smoke puff.
     flame: (pos: Vec, width: number, height: number, life: number) -> (),
@@ -202,9 +202,10 @@ declare players: {
 
 declare camera: {
 	-- A player's camera (each person has a view). fov is vertical, in degrees (default 60).
+	-- near clips everything closer, in metres (default 0.05): a close-up can clip grass in front.
 	-- Bots' cameras are kept but not shown.
-	set: (player: number, opts: { pos: Vec?, target: Vec?, fov: number? }) -> (),
-	get: (player: number?) -> { pos: Vec, target: Vec, fov: number },
+	set: (player: number, opts: { pos: Vec?, target: Vec?, fov: number?, near: number? }) -> (),
+	get: (player: number?) -> { pos: Vec, target: Vec, fov: number, near: number },
 }
 
 declare sound: {
@@ -242,6 +243,10 @@ declare hud: {
 	-- A filled rectangle (default colour black at half alpha).
 	box: (x: number, y: number, w: number, h: number, color: Color?, radius: number?) -> (), -- radius: rounded corners, pixels
 	circle: (x: number, y: number, radius: number, color: Color?) -> (), -- a filled disc
+	-- Turn (degrees, clockwise) and scale everything drawn after this around
+	-- (x, y): tilted stickers, a card that pops. No arguments: straight again.
+	-- Each draw starts straight.
+	tilt: (x: number?, y: number?, degrees: number?, scale: number?) -> (),
 	-- A person's Splitscreen Club face (their profile art on a head in their skin
 	-- colour; a plain face outside Splitscreen Club), size pixels square at x, y
 	-- (top left). false for a bot or an unknown id.

@@ -45,6 +45,26 @@ pub struct Props {
     /// Kit instances moved this frame (fireballs, beam).
     moved: Vec<usize>,
     faded: Vec<usize>,
+    /// Warp's one explosion (render::blast), as every game has it (Joep,
+    /// 10 December: the room still threw its own Godot-era fireballs).
+    blasts: render::fx::Effects,
+    /// Bombs gone off since the last update, there.
+    pending_blasts: Vec<Vec3>,
+    /// The room clock at the last update (the blasts' time).
+    now: f32,
+}
+
+/// A bomb's fireball radius in metres (the room is about 23 m wide).
+const BLAST_RADIUS: f32 = 1.4;
+
+/// The room's floor and its platforms, for a blast's dust.
+fn room_ground(at: Vec3, reach: f32) -> Option<f32> {
+    let x = at.x as f64;
+    let mut top = 0.0f64;
+    for p in game_room_sim::layout::PLATFORMS {
+        if x >= p.x0 && x <= p.x1 && p.top <= at.y as f64 + 0.05 && p.top > top { top = p.top; }
+    }
+    (at.y - top as f32 <= reach).then_some(top as f32)
 }
 
 /// An omni light as room.gd makes it.
@@ -74,7 +94,7 @@ impl Props {
         if let Some(i) = room.scene_index[kit.beam] { scene.instances[i].flags |= NO_SHADOW; }
         let fireballs = kit.fireballs.iter().map(|p| p.iter().map(|_| None).collect()).collect();
         Self { kit, items, fx, sparks: vec![], flashes: vec![], fireballs, beam: None, prev: HashMap::new(), blades: HashMap::new(), depths: HashMap::new(),
-            shake: 0.0, rng: Pcg::new(9), moved: vec![], faded: vec![] }
+            shake: 0.0, rng: Pcg::new(9), moved: vec![], faded: vec![], blasts: render::fx::Effects::default(), pending_blasts: vec![], now: 0.0 }
     }
 
     fn randf(&mut self) -> f32 { self.rng.randf() as f32 }
@@ -116,15 +136,6 @@ impl Props {
         self.flashes.push(Flash { pos, color, energy, start: energy, range });
     }
 
-    fn fireball(&mut self, kind: usize, pos: Vec3) {
-        let pool = &mut self.fireballs[kind];
-        // A free member, or the oldest.
-        let k = pool.iter().position(Option::is_none).unwrap_or_else(|| {
-            (0..FIREBALLS).max_by(|&a, &b| pool[a].as_ref().unwrap().age.total_cmp(&pool[b].as_ref().unwrap().age)).unwrap()
-        });
-        pool[k] = Some(Fireball { pos, age: 0.0 });
-    }
-
     fn shake(&mut self, amount: f32) { self.shake = self.shake.max(amount); }
 
     /// view.gd `_event`.
@@ -132,12 +143,10 @@ impl Props {
         let pos = Vec3::new(e.x as f32, e.y as f32, 0.2);
         match e.ev {
             Ev::Explode => {
-                self.flash(pos, "ffb454", 16.0, 9.0);
-                self.fireball(0, pos);
-                self.fireball(1, pos);
+                // The engine's blast (fire, smoke, embers, flash): made in
+                // update, on the room's clock.
+                self.pending_blasts.push(pos);
                 self.shake(0.9);
-                self.burst(pos, 60, "fire", 9.0, 0.7, 0.09);
-                self.burst(pos, 26, "smoke", 3.0, 1.4, 0.22);
             }
             Ev::Hit => { self.burst(pos, 14, "hit", 5.0, 0.35, 0.06); self.shake(0.25); }
             Ev::Fire => match e.kind {
@@ -187,6 +196,16 @@ impl Props {
         self.moved.clear();
         self.faded.clear();
         let mesh = |room: &Room, instance: usize| room.scene_mesh[instance].expect("kit mesh");
+
+        // Bombs: Warp's blast, its lights with the flashes.
+        self.now = time;
+        self.blasts.light_scale = light;
+        for pos in std::mem::take(&mut self.pending_blasts) {
+            let blast = render::blast::Blast::new(pos, BLAST_RADIUS, glam::Vec3::new(1.0, 0.7, 0.2));
+            render::blast::explode(&mut self.blasts, None, time, &blast, &room_ground);
+        }
+        self.blasts.advance(time);
+        for l in self.blasts.lights(time) { lights.push((l, 2.0)); }
 
         // Flashes fade at 3.5 times their energy per second.
         for f in &mut self.flashes { f.energy = (f.energy - f.start * delta * 3.5).max(0.0); }
@@ -340,8 +359,21 @@ impl Props {
         (lights, shot_lights)
     }
 
+    /// A new renderer (the room uploaded again): the blasts' quality follows
+    /// its profile, and their pipelines are made now, behind the room's
+    /// loading, not in the frame of the first bomb.
+    pub fn renderer_ready(&mut self, gpu: &render::Gpu, renderer: &render::Renderer) -> Result<(), String> {
+        self.blasts.set_explosion_budget(renderer.explosion_budget());
+        // Procedural smoke (Joep chose it, 10 December): the room loads first
+        // in splitscreen.club, so it skips the baked smoke volume download.
+        self.blasts.set_baked_smoke(false);
+        self.blasts.renderer_replaced();
+        renderer.prepare_explosions(gpu)
+    }
+
     /// Send this frame's changes to the renderer.
     pub fn flush(&mut self, gpu: &render::Gpu, renderer: &render::Renderer, room: &Room, scene: &mut Scene) -> Result<(), String> {
+        self.blasts.flush(gpu, renderer, self.now)?;
         self.items.flush(gpu, renderer, scene)?;
         self.fx.flush(gpu, renderer, scene)?;
         for &k in &self.moved {

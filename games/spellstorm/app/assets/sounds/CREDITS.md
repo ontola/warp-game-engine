@@ -109,3 +109,44 @@ From Freesound (freesound.org), chosen by the sound judge (tools/sound_judge.py)
 - `zap-1.ogg`: "Finger Snap." by greenlinker (https://freesound.org/s/484994/), CC0 1.0
 - `zap-2.ogg`: "Spark." by BMacZero (https://freesound.org/s/94132/), CC0 1.0
 - `zap-3.ogg`: "snap3." by Godowan (https://freesound.org/s/235282/), CC0 1.0
+- `boulder-1.ogg`: "Metal Door Slam Heavy Reverb 1." by Sheyvan (https://freesound.org/s/570004/), CC0 1.0
+- `boulder-2.ogg`: "Metal Door Slam Heavy Reverb 3." by Sheyvan (https://freesound.org/s/570002/), CC0 1.0
+- `boulder-3.ogg`: "door metal big heavy close kinda slam thud echo offmic." by kyles (https://freesound.org/s/406197/), CC0 1.0
+- `boulder_break-1.ogg`: "Concrete SMASH 2." by magnuswaker (https://freesound.org/s/522099/), CC0 1.0
+- `boulder_break-2.ogg`: "Concrete SMASH." by magnuswaker (https://freesound.org/s/522098/), CC0 1.0
+- `meteor_fall-1.ogg`: "JM FX Fireball 01." by Julien Matthey (https://freesound.org/s/105016/), CC0 1.0
+- `meteor_fall-2.ogg`: "Incoming mortar 1." by Zagge28 (https://freesound.org/s/241840/), CC0 1.0
+- `cataclysm.frost-1.ogg`: "FEBRUARY STORM." by tubbers (https://freesound.org/s/558749/), CC0 1.0
+- `cataclysm.air-1.ogg`: "CycloneWindLoop." by kragdigital (https://freesound.org/s/472191/), CC0 1.0
+- `cataclysm.lightning-1.ogg`: "sfx rain heavy thunder-01." by bajko (https://freesound.org/s/378052/), CC0 1.0
+- `cataclysm.lightning-2.ogg`: "rain strong with thunders." by loopbasedmusic (https://freesound.org/s/157486/), CC0 1.0
+- `cataclysm.water-1.ogg`: "Sea Waves Beach 01." by acollier123 (https://freesound.org/s/401160/), CC0 1.0
+- `cataclysm.water-2.ogg`: "Intense waves at seashore (big ship approaching)." by Makape (https://freesound.org/s/414116/), CC0 1.0
+- `cataclysm.water-3.ogg`: "Waves Crashing Against Wall/Breakwater." by Ali_6868 (https://freesound.org/s/384359/), CC0 1.0
+- `cataclysm.earth-1.ogg`: "Heavy stone door opens 2." by PostProdDog (https://freesound.org/s/578491/), CC0 1.0
+- `cataclysm.poison-1.ogg`: "water sissling." by gecop (https://freesound.org/s/568864/), CC0 1.0
+- `cataclysm.void-1.ogg`: "Void of a Black Hole (fictional)." by ericnorcross81 (https://freesound.org/s/568574/), CC0 1.0
+- `layer.fire-1.ogg`: "R28-02-Large Fire Burning." by craigsmith (https://freesound.org/s/483321/), CC0 1.0
+- `layer.fire-2.ogg`: "Fire Crackling 01." by kingsrow (https://freesound.org/s/181563/), CC0 1.0
+- `layer.fire-3.ogg`: "Fire Burning 03." by Foleyhaven (https://freesound.org/s/624425/), CC0 1.0
+- `layer.lightning-1.ogg`: "1.5 sparkler." by 15GKovacovaJulie (https://freesound.org/s/461085/), CC0 1.0
+- `layer.water-1.ogg`: "Rain - Moderate rain." by TheMinkman (https://freesound.org/s/437037/), CC0 1.0
+- `layer.water-2.ogg`: "Stream water2." by Lydmakeren (https://freesound.org/s/510909/), CC0 1.0
+- `layer.earth-1.ogg`: "Cracking Earthquake (cracking soil, cracking stone)." by uagadugu (https://freesound.org/s/222521/), CC0 1.0
+- `layer.air-1.ogg`: "wind howl2 stereo." by swiftoid (https://freesound.org/s/117611/), CC0 1.0
+- `layer.poison-1.ogg`: "ambient bubbling liquid." by plamdi1 (https://freesound.org/s/95052/), CC0 1.0
+- `layer.void-1.ogg`: "drone0006." by Trebblofang (https://freesound.org/s/172672/), CC0 1.0
+- `beam-1.ogg`: "singing bowl 1." by bejd (https://freesound.org/s/231451/), CC0 1.0
+- `beam.fire-1.ogg`: "Roaring House Fire Wall Fall In." by 7778 (https://freesound.org/s/196619/), CC0 1.0
+- `beam.fire-2.ogg`: "Jet Engine." by m_cel (https://freesound.org/s/534856/), CC0 1.0
+- `beam.lightning-1.ogg`: "Bread Crackling Cooling Fresh from Oven." by Erbsland-Music (https://freesound.org/s/623368/), CC0 1.0
+- `beam.void-1.ogg`: "Didgeridoo." by Jandre160108 (https://freesound.org/s/437396/), CC0 1.0
+- `detail.chapel-1.ogg`: "Church Bells In the Distance." by bensnedden (https://freesound.org/s/149057/), CC0 1.0
+- `detail.chapel-2.ogg`: "Wood Creak." by cclaretc (https://freesound.org/s/346140/), CC0 1.0
+- `detail.chapel-3.ogg`: "Caw." by egomassive (https://freesound.org/s/536732/), CC0 1.0
+- `detail.catacombs-1.ogg`: "Metallic clunk." by michael_grinnell (https://freesound.org/s/512475/), CC0 1.0
+- `detail.isles-1.ogg`: "Rock moving under waves." by FractalStudios (https://freesound.org/s/363114/), CC0 1.0
+- `detail.isles-2.ogg`: "seagull." by speakingmusic (https://freesound.org/s/586831/), CC0 1.0
+- `detail.caves-1.ogg`: "cave amb." by Zixem (https://freesound.org/s/69391/), CC0 1.0
+- `detail.keep-1.ogg`: "gust of wind." by Tony B kksm (https://freesound.org/s/80937/), CC0 1.0
+- `detail.pit-1.ogg`: "Low Monster Roar." by Robson220pl (https://freesound.org/s/497056/), CC0 1.0

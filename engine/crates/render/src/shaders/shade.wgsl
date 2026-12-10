@@ -2063,17 +2063,26 @@ fn stage_sun_visibility(p:vec3<f32>,plane_n:vec3<f32>)->f32 {
         }
         orientation=sign(shadow_cross2(triangle[1]-triangle[0],triangle[2]-triangle[0]));
     }
+    // A 4x4 tent (two texels each way) instead of a 2x2 bilinear footprint:
+    // with metre-wide texels the bilinear edge stair-stepped into sharp,
+    // jagged teeth on far canyon walls (Joep, 10 December 2026).
     var lit=0.;var total=0.;
-    for(var y=0;y<2;y++){for(var x=0;x<2;x++){
+    for(var y=-1;y<3;y++){for(var x=-1;x<3;x++){
         let pixel=clamp(base+vec2<i32>(x,y),vec2<i32>(0),size-1);
         if clipped && (orientation==0. || !shadow_triangle_contains(vec2<f32>(pixel),triangle[0],triangle[1],triangle[2],orientation)){continue;}
-        let weight=select(1.-f.x,f.x,x==1)*select(1.-f.y,f.y,y==1);
+        let away=abs(vec2<f32>(base+vec2<i32>(x,y))-q);
+        let weight=max(0.,2.-away.x)*max(0.,2.-away.y);
         let reference=c.z+dot(gradient,vec2<f32>(pixel)-q)-epsilon;
         lit+=weight*select(0.,1.,reference<=textureLoad(far_sun_tex,pixel,0,0));total+=weight;
     }}
     if total>1e-8 {return lit/total;}
+    // Receiver triangle smaller than a texel: no tap centre inside it. The
+    // nearest texel still sits up to half a texel off, so carry the receiver
+    // plane there too; without it steep walls went dark one whole triangle
+    // at a time (Joep's "triangle shadows", 10 December 2026).
     let nearest=clamp(vec2<i32>(floor(q+.5)),vec2<i32>(0),size-1);
-    return select(0.,1.,c.z-epsilon<=textureLoad(far_sun_tex,nearest,0,0));
+    let reference=c.z+dot(gradient,vec2<f32>(nearest)-q)-epsilon;
+    return select(0.,1.,reference<=textureLoad(far_sun_tex,nearest,0,0));
 }
 
 // Distant ground: the sun march of `distant_sun_visibility`, interpolated
@@ -3235,18 +3244,21 @@ fn classify(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invoca
     textureStore(out_hdr, vec2<i32>(gid.xy), vec4<f32>(visible_background_radiance(dir), 1.0));
 }
 
-// KERN_SPLIT_FULL_SHADE (shade-split-plan.md): the full pass as two
-// kernels from this one function. SHADE_SPLIT 1 (`shade_full_surface`)
-// stops after the material and leaves its result in split_words and
-// split_emit; 2 (`shade_full_light`) skips the material's work and takes
-// them from the surface pass instead. One kernel spilled 3 KiB of
-// registers a thread on an M5 Pro (27 November 2026).
+// KERN_SPLIT_FULL_SHADE (shade-split-plan.md): the full pass in stages,
+// one function each, so a kernel calls only the stages it runs.
+// `full_pixel` finds the triangle and point under a pixel (every kernel),
+// `full_material` turns it into a surface (`shade`, `shade_full_surface`:
+// the only stage that reaches game_surface), `full_light` lights that
+// surface (`shade`, and from the stored surface `shade_full_light`,
+// `shade_full_light_terms` and `shade_full_terms`). So the light and terms
+// kernels can be made from the game-free module (shaders::GameFree).
+// SHADE_SPLIT 1 is the surface kernel, 2 the light kernel, 3 the terms
+// kernel. One kernel spilled 3 KiB of registers a thread on an M5 Pro
+// (27 November 2026).
 override SHADE_SPLIT: u32 = 0u;
-var<private> split_ok: bool;
-var<private> split_px: vec2<i32>;
-var<private> split_words: vec4<u32>;
-var<private> split_emit: vec3<f32>;
-// The emission as a buffer, not a fifth storage texture (WebGPU allows 4).
+// The surface kernel's result: the surface in surface_out (rgba32uint, see
+// `shade_full_surface`), its emission as a buffer, not a fifth storage
+// texture (WebGPU allows 4).
 @group(3) @binding(37) var<storage, read_write> split_emit_out: array<vec2<u32>>;
 @group(3) @binding(38) var<storage, read> split_emit_in: array<vec2<u32>>;
 // KERN_SPLIT_FULL_SHADE=2: SHADE_SPLIT 3 (`shade_full_terms`) works out the
@@ -3254,61 +3266,126 @@ var<private> split_emit: vec3<f32>;
 // reads them (sun and far shadow, contact x/y as halves).
 @group(3) @binding(39) var<storage, read_write> split_terms_out: array<vec2<u32>>;
 @group(3) @binding(40) var<storage, read> split_terms_in: array<vec2<u32>>;
+var<private> split_ok: bool;
 var<private> split_terms: vec2<u32>;
 var<private> split_has_terms: bool;
 
+// The point under a pixel of the full pass: what `full_pixel` finds for
+// the material and light stages. `ok` is false when the pixel is done
+// (outside the view, background, voxel, another class, probe 2).
+struct FullPixel {
+    ok: bool,
+    px: vec2<i32>,
+    size: vec2<u32>,
+    dir: vec3<f32>,
+    depth: f32,
+    vis: vec2<u32>,
+    cl_material: u32,
+    inst: Instance,
+    m: Material,
+    gust: vec3<f32>,
+    vi: array<u32, 3>,
+    bary: vec3<f32>,
+    e1: vec3<f32>,
+    e2: vec3<f32>,
+    p: vec3<f32>,
+    uv: vec2<f32>,
+    authored_normal: vec3<f32>,
+    // The smooth normal (two-sided cards turned to the viewer), before relief.
+    n: vec3<f32>,
+    geo_n: vec3<f32>,
+    dist: f32,
+    duv_x: vec2<f32>,
+    duv_y: vec2<f32>,
+};
+
+// The material stage's result: what the light stage reads. The split
+// stores base, tex_alpha, n, rough, metal, occlusion * bark_ao, gloss and
+// emit; the rest takes its default there (scenes with cars or terrain do
+// not split).
+struct FullSurface {
+    base: vec3<f32>,
+    tex_alpha: f32,
+    n: vec3<f32>,
+    rough: f32,
+    metal: f32,
+    occlusion: f32,
+    bark_ao: f32,
+    gloss: f32,
+    emit: vec3<f32>,
+    coat: f32,
+    coat_rough: f32,
+    coat_n: vec3<f32>,
+    glint: vec3<f32>,
+    car_debug: vec3<f32>,
+    meadow_ground_sky: f32,
+};
+
 @compute @workgroup_size(8, 8)
 fn shade(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>, @builtin(local_invocation_index) local:u32) {
-    shade_full(wid, lid, local);
+    let g = full_pixel(wid, lid, local);
+    if !g.ok { return; }
+    let s = full_material(g);
+    if SHADE_PROBE == 3u { textureStore(out_hdr,g.px,vec4<f32>(min(s.base,vec3<f32>(65504.0)),1.0)); return; }
+    full_light(g, s);
 }
 
 @compute @workgroup_size(8, 8)
 fn shade_full_surface(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>, @builtin(local_invocation_index) local:u32) {
-    shade_full(wid, lid, local);
-    if split_ok {
-        textureStore(surface_out, split_px, split_words);
-        let e = min(split_emit, vec3<f32>(65504.0));
-        split_emit_out[u32(split_px.y) * u32(view.size.x) + u32(split_px.x)] = vec2<u32>(pack2x16float(e.rg), pack2x16float(vec2<f32>(e.b, 0.0)));
-    }
+    let g = full_pixel(wid, lid, local);
+    if !g.ok { return; }
+    let s = full_material(g);
+    if SHADE_PROBE == 3u { textureStore(out_hdr,g.px,vec4<f32>(min(s.base,vec3<f32>(65504.0)),1.0)); return; }
+    textureStore(surface_out, g.px, vec4<u32>(pack2x16float(s.base.rg), pack2x16float(vec2<f32>(s.base.b, s.tex_alpha)),
+        pack2x16snorm(oct_encode(s.n)), pack4x8unorm(vec4<f32>(s.rough, s.metal, s.occlusion * s.bark_ao, s.gloss))));
+    let e = min(s.emit, vec3<f32>(65504.0));
+    split_emit_out[u32(g.px.y) * u32(g.size.x) + u32(g.px.x)] = vec2<u32>(pack2x16float(e.rg), pack2x16float(vec2<f32>(e.b, 0.0)));
 }
 
-fn load_split_surface(wid: vec3<u32>, lid: vec3<u32>) {
-    let px = vec2<i32>(wid.xy * 8u + lid.xy);
-    if all(px < vec2<i32>(view.size.xy)) {
-        split_words = textureLoad(surface_in, px, 0);
-        let e = split_emit_in[u32(px.y) * u32(view.size.x) + u32(px.x)];
-        split_emit = vec3<f32>(unpack2x16float(e.x), unpack2x16float(e.y).x);
-    }
+// The surface `shade_full_surface` stored for this pixel.
+fn load_full_surface(g: FullPixel) -> FullSurface {
+    let words = textureLoad(surface_in, g.px, 0);
+    let e = split_emit_in[u32(g.px.y) * u32(g.size.x) + u32(g.px.x)];
+    let b = vec4<f32>(unpack2x16float(words.x), unpack2x16float(words.y));
+    let n = oct_decode(unpack2x16snorm(words.z));
+    let r = unpack4x8unorm(words.w);
+    return FullSurface(b.xyz, b.w, n, r.x, r.y, r.z, 1.0, r.w, vec3<f32>(unpack2x16float(e.x), unpack2x16float(e.y).x),
+        select(0.0, 1.0, (g.m.flags & 32u) != 0u), 0.04, n, vec3<f32>(0.0), vec3<f32>(0.0), 1.0);
 }
 
 @compute @workgroup_size(8, 8)
 fn shade_full_terms(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>, @builtin(local_invocation_index) local:u32) {
-    load_split_surface(wid, lid);
-    shade_full(wid, lid, local);
+    let g = full_pixel(wid, lid, local);
+    if !g.ok { return; }
+    // Probe 3 shows the material: none in the kernels after the surface.
+    if SHADE_PROBE == 3u { textureStore(out_hdr,g.px,vec4<f32>(min(g.m.tint,vec3<f32>(65504.0)),1.0)); return; }
+    full_light(g, load_full_surface(g));
     if split_ok {
-        let px = vec2<u32>(wid.xy * 8u + lid.xy);
-        split_terms_out[px.y * u32(view.size.x) + px.x] = split_terms;
+        split_terms_out[u32(g.px.y) * u32(g.size.x) + u32(g.px.x)] = split_terms;
     }
 }
 
 @compute @workgroup_size(8, 8)
 fn shade_full_light_terms(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>, @builtin(local_invocation_index) local:u32) {
-    load_split_surface(wid, lid);
-    let px = vec2<u32>(wid.xy * 8u + lid.xy);
-    if all(px < vec2<u32>(view.size.xy)) {
-        split_terms = split_terms_in[px.y * u32(view.size.x) + px.x];
-        split_has_terms = true;
-    }
-    shade_full(wid, lid, local);
+    let g = full_pixel(wid, lid, local);
+    if !g.ok { return; }
+    if SHADE_PROBE == 3u { textureStore(out_hdr,g.px,vec4<f32>(min(g.m.tint,vec3<f32>(65504.0)),1.0)); return; }
+    split_terms = split_terms_in[u32(g.px.y) * u32(g.size.x) + u32(g.px.x)];
+    split_has_terms = true;
+    full_light(g, load_full_surface(g));
 }
 
 @compute @workgroup_size(8, 8)
 fn shade_full_light(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>, @builtin(local_invocation_index) local:u32) {
-    load_split_surface(wid, lid);
-    shade_full(wid, lid, local);
+    let g = full_pixel(wid, lid, local);
+    if !g.ok { return; }
+    if SHADE_PROBE == 3u { textureStore(out_hdr,g.px,vec4<f32>(min(g.m.tint,vec3<f32>(65504.0)),1.0)); return; }
+    full_light(g, load_full_surface(g));
 }
 
-fn shade_full(wid: vec3<u32>, lid: vec3<u32>, local: u32) {
+// The triangle and point under the pixel of workgroup `wid`, thread `lid`.
+fn full_pixel(wid: vec3<u32>, lid: vec3<u32>, local: u32) -> FullPixel {
+    var out: FullPixel;
     let size = vec2<u32>(view.size.xy);
     // With sky tiles the dispatch walks the list of tiles with geometry.
     var tile = wid.xy;
@@ -3333,13 +3410,13 @@ fn shade_full(wid: vec3<u32>, lid: vec3<u32>, local: u32) {
         if local==0u {let count=atomicLoad(&hidden_meadow_count);if count!=0u {atomicAdd(&shade_scratch.skipped,count);}}
     }
     if gid.x >= size.x || gid.y >= size.y {
-        return;
+        return out;
     }
     let px = vec2<i32>(gid.xy);
     if hidden {
         // Later source alpha is exactly1. Keep a finite initialized background
         // for intervening premultiplied layers; no partial coverage is skipped.
-        textureStore(out_hdr,px,vec4<f32>(0.0,0.0,0.0,1.0));return;
+        textureStore(out_hdr,px,vec4<f32>(0.0,0.0,0.0,1.0));return out;
     }
     let ndc = vec2<f32>((f32(gid.x) + 0.5) / view.size.x * 2.0 - 1.0, 1.0 - (f32(gid.y) + 0.5) / view.size.y * 2.0);
     let far = view.inv_view_proj * vec4<f32>(ndc, 1e-4, 1.0);
@@ -3347,13 +3424,13 @@ fn shade_full(wid: vec3<u32>, lid: vec3<u32>, local: u32) {
     let depth = textureLoad(depth_tex, px, 0);
     if depth <= 0.0 {
         if SHADE_CLASS != 1u { textureStore(out_hdr, px, vec4<f32>(visible_background_radiance(dir), 1.0)); }
-        return;
+        return out;
     }
-    if VOXEL_OCCLUSION && textureLoad(voxel_depth, px, 0) > depth { return; }
+    if VOXEL_OCCLUSION && textureLoad(voxel_depth, px, 0) > depth { return out; }
     let id = textureLoad(vis_tex, px, 0).r;
     if VOXEL_SURFACE && (id & 0x80000000u) != 0u {
         if !VOXEL_PASS { shade_voxel(px, size, dir, depth); }
-        return;
+        return out;
     }
     let vis = visible[id >> 7u];
     let tri = id & 127u;
@@ -3361,7 +3438,7 @@ fn shade_full(wid: vec3<u32>, lid: vec3<u32>, local: u32) {
     // Terrain: a TERRAIN material that is not a car part (car materials keep
     // their index in bits 16.. and may carry low flag bits of their own).
     let terrain_class = (material(cl.material).flags & 2u) != 0u && ((material(cl.material).flags >> 16u) & 0x3fffu) == 0u;
-    if SHADE_CLASS != 0u && terrain_class != (SHADE_CLASS == 1u) { return; }
+    if SHADE_CLASS != 0u && terrain_class != (SHADE_CLASS == 1u) { return out; }
     let inst = instance_at(vis.x);
     irradiance_receiver_radius = select(0.0, 0.5, (inst.flags & 64u) != 0u);
     let packed = tri_word(cl.first_tri + tri);
@@ -3436,14 +3513,33 @@ fn shade_full(wid: vec3<u32>, lid: vec3<u32>, local: u32) {
     fp.dy *= mip_scale;
     let duv_x = uv_at(fp.dx, e1, e2, vi) ;
     let duv_y = uv_at(fp.dy, e1, e2, vi);
-    if SHADE_PROBE == 2u { textureStore(out_hdr,px,vec4<f32>(n*0.5+0.5,1.0)); return; }
+    if SHADE_PROBE == 2u { textureStore(out_hdr,px,vec4<f32>(n*0.5+0.5,1.0)); return out; }
+    field_sun = 1.0;
+    out.ok = true;
+    out.px = px; out.size = size; out.dir = dir; out.depth = depth;
+    out.vis = vis; out.cl_material = cl.material; out.inst = inst; out.m = m; out.gust = gust;
+    out.vi = vi; out.bary = vec3<f32>(b0, b1, b2); out.e1 = e1; out.e2 = e2;
+    out.p = p; out.uv = uv; out.authored_normal = authored_normal; out.n = n; out.geo_n = geo_n;
+    out.dist = dist; out.duv_x = duv_x; out.duv_y = duv_y;
+    return out;
+}
+
+// The material: the surface at the point `g` (textures, procedural
+// surfaces, game_surface, cars, wounds, weathering).
+fn full_material(g: FullPixel) -> FullSurface {
+    let px = g.px; let depth = g.depth; let dir = g.dir; let vis = g.vis; let cl_material = g.cl_material;
+    let inst = g.inst; let m = g.m; let gust = g.gust; let vi = g.vi; let e1 = g.e1; let e2 = g.e2;
+    let b0 = g.bary.x; let b1 = g.bary.y; let b2 = g.bary.z;
+    let w = array<f32, 3>(b0, b1, b2);
+    let p = g.p; let uv = g.uv; let authored_normal = g.authored_normal; let geo_n = g.geo_n;
+    let dist = g.dist; let duv_x = g.duv_x; let duv_y = g.duv_y;
+    var n = g.n;
+    let surface_n = n;
     var base = m.tint;
     // Albedo alpha of an opaque textured material: SKIN|HAIR reads it as
     // the texel's skin and hair shares (skin_hair_shares).
-    // The material's own branches: none of them in the split light pass.
-    var mat_flags = m.flags;
-    var mat_layer = m.layer;
-    if SHADE_SPLIT >= 2u { mat_flags = (m.flags & 0xc0000009u) | 1024u; mat_layer = -1; }
+    let mat_flags = m.flags;
+    let mat_layer = m.layer;
     var tex_alpha = 1.0;
     var nn = n; // the normal after normal maps
     var orm = vec3<f32>(1.0); // material map: occlusion, roughness, metalness
@@ -3451,7 +3547,6 @@ fn shade_full(wid: vec3<u32>, lid: vec3<u32>, local: u32) {
     // (0 where hair stands over it, the scalp of a head of grown hair).
     var gloss = 1.0;
     var meadow_ground_sky = 1.0;
-    field_sun = 1.0;
     if FEATURE_TERRAIN && (mat_flags & 2u) != 0u && (mat_flags & 32768u) == 0u {
         // Terrain (src/shaders/terrain.gdshader): moss, needles, a grassy
         // verge, bare ground beside the road and rock where it is steep.
@@ -3732,7 +3827,7 @@ fn shade_full(wid: vec3<u32>, lid: vec3<u32>, local: u32) {
     // Wounds (instance bits 27..31): wet blood stains in the body's own
     // space, spreading from a few blotches to most of it.
     let wounds = f32(inst.flags >> 27u) / 31.0;
-    if wounds > 0.0 && SHADE_SPLIT < 2u {
+    if wounds > 0.0 {
         let o = (pos_of(vi[0]) * b0 + pos_of(vi[1]) * b1 + pos_of(vi[2]) * b2) * inst.scale;
         let blot = 0.5 * vnoise(o.xy * 3.1 + o.z * 1.7) + 0.5 * vnoise(o.zy * 3.3 - o.x * 1.9 + 7.0);
         let fleck = vnoise(o.xz * 17.0 + o.y * 11.0);
@@ -3748,7 +3843,7 @@ fn shade_full(wid: vec3<u32>, lid: vec3<u32>, local: u32) {
     // Lighting::wetness and Lighting::snow. Roads and verges keep their own wet look;
     // cars, skin, hair, lava and emissive surfaces take none.
     if (mat_flags & (4u | 1024u | 4096u | 0xc0000000u)) == 0u && car == 0u {
-        let wx = material_weather(cl.material);
+        let wx = material_weather(cl_material);
         // The road-side terrain (TERRAIN without SURFACE) has its own wet look.
         let wet = select(light.fog.w * wx.x, 0.0, (mat_flags & 32770u) == 2u);
         let snow = light.sh[0].w * wx.y;
@@ -3784,30 +3879,20 @@ fn shade_full(wid: vec3<u32>, lid: vec3<u32>, local: u32) {
             }
         }
     }
-    if SHADE_PROBE == 3u { textureStore(out_hdr,px,vec4<f32>(min(base,vec3<f32>(65504.0)),1.0)); return; }
-    if SHADE_SPLIT == 1u {
-        split_ok = true;
-        split_px = px;
-        split_words = vec4<u32>(pack2x16float(base.rg), pack2x16float(vec2<f32>(base.b, tex_alpha)),
-            pack2x16snorm(oct_encode(n)), pack4x8unorm(vec4<f32>(rough_m, metal, orm.x * bark_ao, gloss)));
-        split_emit = surface_emit;
-        return;
-    }
-    if SHADE_SPLIT >= 2u {
-        let b = vec4<f32>(unpack2x16float(split_words.x), unpack2x16float(split_words.y));
-        base = b.xyz;
-        tex_alpha = b.w;
-        n = oct_decode(unpack2x16snorm(split_words.z));
-        coat_n = n;
-        let r = unpack4x8unorm(split_words.w);
-        rough_m = r.x;
-        metal = r.y;
-        orm.x = r.z;
-        bark_ao = 1.0;
-        gloss = r.w;
-        surface_emit = split_emit;
-        coat = select(0.0, 1.0, (m.flags & 32u) != 0u);
-    }
+    return FullSurface(base, tex_alpha, n, rough_m, metal, orm.x, bark_ao, gloss, surface_emit, coat, coat_rough, coat_n, glint, car_debug, meadow_ground_sky);
+}
+
+// Light the surface `s` at the point `g` and write the pixel; with
+// SHADE_SPLIT 3 only work out the sun shadow and contact terms.
+fn full_light(g: FullPixel, s: FullSurface) {
+    let px = g.px; let size = g.size; let depth = g.depth; let dir = g.dir; let vis = g.vis;
+    let inst = g.inst; let m = g.m; let p = g.p; let uv = g.uv; let geo_n = g.geo_n;
+    let dist = g.dist; let duv_x = g.duv_x; let duv_y = g.duv_y;
+    let surface_n = g.n;
+    var base = s.base; let tex_alpha = s.tex_alpha; var n = s.n; var rough_m = s.rough; var metal = s.metal;
+    let occlusion = s.occlusion; let bark_ao = s.bark_ao; let gloss = s.gloss; let surface_emit = s.emit;
+    let coat = s.coat; let coat_rough = s.coat_rough; let coat_n = s.coat_n; let glint = s.glint; let car_debug = s.car_debug;
+    let meadow_ground_sky = s.meadow_ground_sky;
     // Skin and hair shares of this point (SKIN 1<<30, HAIR 1<<31).
     var skin = 0.0;
     var hair = 0.0;
@@ -3824,7 +3909,7 @@ fn shade_full(wid: vec3<u32>, lid: vec3<u32>, local: u32) {
     let ndl = dot(n, l);
     var sun = max(ndl, 0.0);
     var back = vec3<f32>(0.0);
-    var ao = bark_ao * orm.x;
+    var ao = bark_ao * occlusion;
     let grass = (m.flags & 64u) != 0u;
     let procedural_leaf = FEATURE_FOLIAGE && (m.flags & 512u) != 0u;
     let needles = procedural_leaf || (FEATURE_FOLIAGE && (m.flags & 9u) == 9u && (inst.flags & 1u) != 0u && !grass);
@@ -3944,7 +4029,7 @@ fn shade_full(wid: vec3<u32>, lid: vec3<u32>, local: u32) {
         let env=mix(bounce/PI,environment(refl,rough,bounce),reflection_vis)*spec_contact;
         let unresolved_leaf = select(0.0, 1.0, (m.flags & 1u) != 0u);
         let response=thin_foliage_response(base,n,v,rough,1.0,unresolved_leaf,sun_e,front_ambient,back_ambient,env);
-        direct=response.direct;indirect=response.indirect*orm.x;specular=response.specular;
+        direct=response.direct;indirect=response.indirect*occlusion;specular=response.specular;
     } else if FEATURE_GRASS && grass {
         let height=clamp((p.y-inst.r1.w)/max(inst.scale*0.5,1e-4),0.0,1.0);
         let response=grass_leaf_response(base,height,v,sun_e,shadow,sky_vis,contact,rough);
@@ -4103,7 +4188,7 @@ fn shade_full(wid: vec3<u32>, lid: vec3<u32>, local: u32) {
         rad = mix(rad, white, clamp(flash * 0.9, 0.0, 1.0));
     }
     // A game's own glow on any surface (set_game_surface's game_glow).
-    let glow = game_glow(p, vis.x, cl.material);
+    let glow = game_glow(p, vis.x, g.cl_material);
     rad = rad * (1.0 - glow.a) + glow.rgb;
     rad = apply_distance_fog(rad, dist, dir);
     // Froxel fog: the surface seen through the medium, plus what it scatters.

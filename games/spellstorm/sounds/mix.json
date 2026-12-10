@@ -41,12 +41,20 @@
     "prop_break": {"bus": "world", "db": -5, "jitter": 0.1, "cooldown": 0.08, "reverb": 0.15},
     "prop_chip": {"bus": "world", "db": -12, "jitter": 0.1, "cooldown": 0.06},
     "banner": {"bus": "ui", "db": 0, "cooldown": 1.0},
-    "unlock": {"bus": "ui", "db": -6, "cooldown": 0.5, "reverb": 0.2},
+    "relic": {"bus": "ui", "db": 0, "cooldown": 0.5, "reverb": 0.25},
+    "unlock": {"bus": "ui", "db": -3, "cooldown": 0.5, "reverb": 0.2},
     "tome": {"bus": "ui", "db": -4, "cooldown": 0.5},
     "toast": {"bus": "ui", "db": -12, "cooldown": 0.3},
     "level_start": {"bus": "ui", "db": 0, "cooldown": 2.0},
     "you_died": {"bus": "ui", "db": 3, "cooldown": 2.0},
     "victory": {"bus": "ui", "db": 3, "cooldown": 2.0},
-    "ambience": {"bus": "ambience", "db": -14}
+    "ambience": {"bus": "ambience", "db": -14},
+    "boulder": {"bus": "spells", "db": 4, "jitter": 0.04, "cooldown": 0.3, "reverb": 0.3},
+    "boulder_break": {"bus": "spells", "db": 4, "jitter": 0.05, "cooldown": 0.3, "reverb": 0.3},
+    "meteor_fall": {"bus": "spells", "db": 0, "jitter": 0.04, "cooldown": 0.15, "reverb": 0.2},
+    "cataclysm": {"bus": "spells", "db": -4, "jitter": 0.03, "cooldown": 0.1, "reverb": 0.2},
+    "layer": {"bus": "spells", "db": -10, "jitter": 0.03, "cooldown": 0.1, "reverb": 0.2},
+    "beam": {"bus": "spells", "db": -8, "jitter": 0.03, "cooldown": 0.1, "reverb": 0.15},
+    "detail": {"bus": "ambience", "db": -14, "jitter": 0.08, "cooldown": 2.0, "reverb": 0.3}
   }
 }

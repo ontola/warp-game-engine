@@ -7,6 +7,7 @@
 //! emissive, roughness, metal) seen for the first time adds a material and a
 //! mesh, which needs a new renderer on the next frame (`rebuild`): free
 //! during `init`, a short stall later.
+mod blast;
 mod debris;
 mod dents;
 pub(crate) mod geometry;
@@ -286,7 +287,33 @@ impl Filter {
     }
 }
 
-struct ModelInfo { mesh: usize, min: Vec3, max: Vec3, crush_hinge: Vec3, rest: std::ops::Range<usize>, vertex_parts: Vec<u8>, part_center: Vec3 }
+struct ModelInfo { mesh: usize, min: Vec3, max: Vec3, crush_hinge: Vec3, rest: std::ops::Range<usize>, vertex_parts: Vec<u8>, part_center: Vec3, levels: Vec<Level> }
+
+/// An authored detail level of a model (from `NAME.lods.json` beside
+/// `NAME.glb`): its mesh, drawn while the model's bounding sphere is at most
+/// `below_px` pixels across on screen. Coarser levels come later.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Level { mesh: usize, below_px: f32 }
+
+/// `NAME.lods.json`: `{"levels": [{"model": "NAME_lod1.glb", "below_px": 160}, ..]}`,
+/// model paths relative to the manifest, sizes falling (what `lod_gate` reports).
+#[derive(serde::Deserialize)]
+struct LevelsFile { levels: Vec<LevelEntry> }
+#[derive(serde::Deserialize)]
+struct LevelEntry { model: String, below_px: f32 }
+
+/// A camera for [`World::choose_levels`]: where it is, and pixels per unit of
+/// size at unit distance (view height / (2 tan(fov_y / 2))).
+#[derive(Clone, Copy, Debug)]
+pub struct LevelView { pub pos: Vec3, pub pixels: f32 }
+
+/// The level to draw at `px` on-screen pixels, staying on `current` within
+/// a 10% band around each switch size so a prop at the edge does not flicker.
+fn pick_level(levels: &[Level], current: usize, px: f32) -> usize {
+    let coarser = levels.iter().take_while(|l| px <= l.below_px * 0.95).count();
+    let finer = levels.iter().take_while(|l| px <= l.below_px * 1.05).count();
+    current.clamp(coarser, finer)
+}
 
 pub struct World {
     pub(crate) fleet: Option<physics::vehicle::fleet::Fleet>,
@@ -310,6 +337,11 @@ pub struct World {
     /// Renderer-owned particle drawing, shared by every seat, outside entity slots.
     pub explosions: Option<render::fx::Effects>,
     pub(crate) baked_explosion_smoke: bool,
+    /// The renderer profile's explosion budget (low until a renderer exists).
+    explosion_budget: render::fx::ExplosionBudget,
+    /// Blast sparks, embers, burning chunks and grit (`KERN_GPU_PARTICLES=1`).
+    pub sparks: Option<render::gpu_particles::GpuParticles>,
+    draws_gpu_particles: bool,
     /// None uses lazy loading; Some records whether the requested warmup ran on this renderer.
     pub(crate) explosions_prepared: Option<bool>,
     /// The renderer holds wheel debris from a fleet (reset it when the fleet goes).
@@ -365,25 +397,43 @@ impl World {
         let m = scene.add_material(material(&Look::default()));
         let cube = scene.add_mesh(&primitives::cube(m).mesh());
         let slots = Slots::reserve(&mut scene, max_entities);
-        let mut w = World { fleet: None, entities: BTreeMap::new(), next: 1, scene, slots, materials: HashMap::new(), meshes: HashMap::new(), models: HashMap::new(), geometry: Default::default(), dents: Default::default(), warmed: BTreeMap::new(), rebuild: true, added: Vec::new(), dir: dir.to_path_buf(), fx: Fx::default(), explosions: None, baked_explosion_smoke: false, explosions_prepared: None, debris_live: false };
+        let mut w = World { fleet: None, entities: BTreeMap::new(), next: 1, scene, slots, materials: HashMap::new(), meshes: HashMap::new(), models: HashMap::new(), geometry: Default::default(), dents: Default::default(), warmed: BTreeMap::new(), rebuild: true, added: Vec::new(), dir: dir.to_path_buf(), fx: Fx::default(), explosions: None, baked_explosion_smoke: false, explosion_budget: render::fx::ExplosionBudget::LOW, sparks: None, draws_gpu_particles: true, explosions_prepared: None, debris_live: false };
         w.materials.insert(Look::default().key(), m);
         w.meshes.insert((0, m), cube);
         w
     }
 
-    /// New effects follow the renderer profile. Headless games use procedural billows.
-    pub(crate) fn set_baked_explosion_smoke(&mut self, enabled: bool) {
-        self.baked_explosion_smoke = enabled;
-        if let Some(effects) = &mut self.explosions { effects.set_baked_smoke(enabled); }
+    /// Effects follow the renderer profile, as in Growing Guns: baked smoke
+    /// and the full budget on desktop lighting, low on simple lighting,
+    /// minimum (no GPU particles) on the minimal forward path. Headless
+    /// games use procedural billows within the low budget.
+    pub(crate) fn set_explosion_profile(&mut self, r: &render::Renderer, gpu: &render::Gpu) {
+        self.baked_explosion_smoke = r.supports_baked_explosion_smoke(gpu);
+        self.explosion_budget = r.explosion_budget();
+        self.draws_gpu_particles = r.draws_gpu_particles();
+        if let Some(effects) = &mut self.explosions {
+            effects.set_baked_smoke(self.baked_explosion_smoke);
+            effects.set_explosion_budget(self.explosion_budget);
+        }
+        // GPU particles live in the renderer: a new one starts empty.
+        self.sparks = None;
     }
 
     pub(crate) fn render_effects(&mut self) -> &mut render::fx::Effects {
-        let baked = self.baked_explosion_smoke;
+        let (baked, budget) = (self.baked_explosion_smoke, self.explosion_budget);
         self.explosions.get_or_insert_with(|| {
-            let mut effects = render::fx::Effects::with_explosion_budget(render::fx::ExplosionBudget::LOW);
+            let mut effects = render::fx::Effects::with_explosion_budget(budget);
             effects.set_baked_smoke(baked);
             effects
         })
+    }
+
+    /// The blast particle pool, when this profile draws GPU particles and
+    /// `KERN_GPU_PARTICLES=1` turns them on.
+    pub(crate) fn blast_sparks(&mut self) -> Option<&mut render::gpu_particles::GpuParticles> {
+        if !self.draws_gpu_particles || !render::gpu_particles::GpuParticles::switched_on() { return None; }
+        let capacity = if self.explosion_budget.compact || self.explosion_budget.dust < 1.0 { 16_384 } else { 65_536 };
+        Some(self.sparks.get_or_insert_with(|| render::gpu_particles::GpuParticles::new(capacity)))
     }
 
     pub fn capacity(&self) -> usize { self.slots.capacity() }
@@ -468,13 +518,14 @@ impl World {
                         let file = self.asset(base)?;
                         let model = assets::gltf::load(&mut self.scene, &file)?;
                         for (i, part) in model.crush_sections {
-                            self.models.insert(format!("{base}#crush{i}"), ModelInfo { mesh: part.mesh, min: part.min, max: part.max, crush_hinge: part.hinge, rest:0..0, vertex_parts:Vec::new(), part_center:Vec3::ZERO });
+                            self.models.insert(format!("{base}#crush{i}"), ModelInfo { mesh: part.mesh, min: part.min, max: part.max, crush_hinge: part.hinge, rest:0..0, vertex_parts:Vec::new(), part_center:Vec3::ZERO, levels: Vec::new() });
                         }
                         for (name, part) in model.parts {
-                            self.models.insert(format!("{base}#part-{name}"), ModelInfo { mesh: part.mesh, min: part.min, max: part.max, crush_hinge: Vec3::ZERO, rest:0..0, vertex_parts:Vec::new(),part_center:part.hinge });
+                            self.models.insert(format!("{base}#part-{name}"), ModelInfo { mesh: part.mesh, min: part.min, max: part.max, crush_hinge: Vec3::ZERO, rest:0..0, vertex_parts:Vec::new(),part_center:part.hinge, levels: Vec::new() });
                         }
                         let rest=model.vertex_start..model.vertex_start+model.vertex_count;
-                        self.models.insert(base.to_owned(), ModelInfo { mesh: model.mesh, min: model.min, max: model.max, crush_hinge: Vec3::ZERO, rest, vertex_parts:model.vertex_parts, part_center:Vec3::ZERO });
+                        let levels = self.load_levels(&file)?;
+                        self.models.insert(base.to_owned(), ModelInfo { mesh: model.mesh, min: model.min, max: model.max, crush_hinge: Vec3::ZERO, rest, vertex_parts:model.vertex_parts, part_center:Vec3::ZERO, levels });
                         self.rebuild = true;
                     }
                     if !self.models.contains_key(path) { return Err(format!("model has no section {path}")); }
@@ -508,6 +559,51 @@ impl World {
         self.meshes.insert((kind, m), mesh);
         self.rebuild = true;
         Ok((mesh, local))
+    }
+
+    /// The detail levels in `NAME.lods.json` beside a model file, if any.
+    fn load_levels(&mut self, file: &Path) -> Result<Vec<Level>, String> {
+        let manifest = file.with_extension("lods.json");
+        if !vfs::exists(&manifest) { return Ok(Vec::new()); }
+        let bytes = vfs::read(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
+        let list: LevelsFile = serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", manifest.display()))?;
+        let dir = manifest.parent().unwrap_or(Path::new(""));
+        let mut levels = Vec::new();
+        for entry in list.levels {
+            let rel = Path::new(&entry.model);
+            if rel.components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir)) {
+                return Err(format!("{}: level {}: a path beside the manifest, without '..'", manifest.display(), entry.model));
+            }
+            if !(entry.below_px > 0.0) || levels.last().is_some_and(|l: &Level| entry.below_px > l.below_px) {
+                return Err(format!("{}: below_px must be positive and fall from level to level", manifest.display()));
+            }
+            let model = assets::gltf::load(&mut self.scene, &dir.join(rel))?;
+            levels.push(Level { mesh: model.mesh, below_px: entry.below_px });
+        }
+        Ok(levels)
+    }
+
+    /// Draw each model that has detail levels at the level its size on
+    /// screen calls for: the largest it appears in any view, so a split
+    /// screen draws one level for all. Hidden, dented and re-meshed entities
+    /// are left alone. Render only: the simulation never sees levels.
+    pub fn choose_levels(&mut self, views: &[LevelView]) {
+        if views.is_empty() || self.models.values().all(|m| m.levels.is_empty()) { return; }
+        for e in self.entities.values_mut() {
+            let (Shape::Model(path), Some(slot)) = (&e.shape, e.slot) else { continue };
+            let Some(m) = self.models.get(path).filter(|m| !m.levels.is_empty()) else { continue };
+            let current = if e.mesh == m.mesh { 0 } else {
+                match m.levels.iter().position(|l| l.mesh == e.mesh) { Some(i) => i + 1, None => continue }
+            };
+            let xf = e.transform();
+            let center = xf.transform_point3(e.local.0);
+            let radius = (Vec3::from(xf.matrix3.x_axis).abs() * e.local.1.x + Vec3::from(xf.matrix3.y_axis).abs() * e.local.1.y + Vec3::from(xf.matrix3.z_axis).abs() * e.local.1.z).length();
+            let px = views.iter().map(|v| 2.0 * radius * v.pixels / v.pos.distance(center).max(1e-3)).fold(0.0, f32::max);
+            let want = pick_level(&m.levels, current, px);
+            if want == current { continue; }
+            e.mesh = if want == 0 { m.mesh } else { m.levels[want - 1].mesh };
+            self.slots.set(&mut self.scene, slot, e.mesh, xf);
+        }
     }
 
     /// A path inside the game folder: relative, no `..`.
@@ -688,6 +784,7 @@ impl World {
         for id in ids { self.remove(id); }
         self.fx = Fx::default();
         if let Some(explosions) = &mut self.explosions { explosions.clear(); }
+        if let Some(sparks) = &mut self.sparks { sparks.clear(); }
     }
 
     /// Add a shape and look's mesh now (in `init`), so spawning it later
@@ -975,6 +1072,35 @@ mod tests {
         assert!(w.spawn(Spawn { shape: Shape::Wire, ..Default::default() }).is_err(), "a wire needs points");
         w.remove(id);
         assert_eq!(w.slots.len(), 0);
+    }
+
+    #[test]
+    fn models_switch_to_authored_levels_by_size_on_screen() {
+        let dir = std::env::temp_dir().join(format!("warp-levels-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let glb = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto/assets/street/hydrant.glb");
+        for name in ["prop.glb", "prop_lod1.glb", "prop_lod2.glb"] { std::fs::copy(&glb, dir.join(name)).unwrap(); }
+        std::fs::write(dir.join("prop.lods.json"), r#"{"levels": [{"model": "prop_lod1.glb", "below_px": 160}, {"model": "prop_lod2.glb", "below_px": 40}]}"#).unwrap();
+        let mut w = World::new(&dir, 8);
+        let id = w.spawn(Spawn { shape: Shape::Model("prop.glb".into()), ..Default::default() }).unwrap();
+        let info = &w.models["prop.glb"];
+        let (l0, l1, l2) = (info.mesh, info.levels[0].mesh, info.levels[1].mesh);
+        assert!(l0 != l1 && l1 != l2);
+        // The hydrant is about 0.85 m across its bounds; 1000 px per unit at 1 m.
+        let radius = w.get(id).unwrap().local.1.length();
+        let at = |px: f32| [LevelView { pos: Vec3::new(0.0, 0.4, 2.0 * radius * 1000.0 / px), pixels: 1000.0 }];
+        let mesh = |w: &World| w.get(id).unwrap().mesh;
+        w.choose_levels(&at(400.0)); assert_eq!(mesh(&w), l0);
+        w.choose_levels(&at(100.0)); assert_eq!(mesh(&w), l1);
+        w.choose_levels(&at(163.0)); assert_eq!(mesh(&w), l1, "inside the band: stays");
+        w.choose_levels(&at(20.0)); assert_eq!(mesh(&w), l2);
+        w.choose_levels(&at(1000.0)); assert_eq!(mesh(&w), l0);
+        // Two views: the closer one decides.
+        w.choose_levels(&[at(20.0)[0], at(100.0)[0]]); assert_eq!(mesh(&w), l1);
+        std::fs::write(dir.join("prop.lods.json"), r#"{"levels": [{"model": "prop_lod1.glb", "below_px": 40}, {"model": "prop_lod2.glb", "below_px": 160}]}"#).unwrap();
+        let mut w = World::new(&dir, 8);
+        assert!(w.spawn(Spawn { shape: Shape::Model("prop.glb".into()), ..Default::default() }).unwrap_err().contains("fall"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

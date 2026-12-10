@@ -252,3 +252,29 @@ Warp Theft Auto gives the eight nearest damaged cars within 48 metres of any pla
 During a Splitscreen Club session the [vibe studio](../tools/vibe-studio/README.md)
 does the same for one prompt from the couch: it writes the game, playtests
 it with bots, fixes what fails and hands over the files.
+
+## Custom materials: surface.wgsl
+
+A game folder may hold `surface.wgsl`: `fn game_surface(s: SurfaceIn) -> SurfaceOut`,
+chosen per entity with `surface = N` (0 to 255, `s.kind`). The engine puts a
+library of pure `warp_` functions in front of the file, so do not write your
+own hash or noise: `warp_h21(vec2)` (hashes `warp_hIO`, I in and O out from 1
+to 3), `warp_noise`, `warp_noise3`, `warp_fbm(p, fw)`, `warp_cells(p)`,
+`warp_cracks`, `warp_fade(size, fw)`, `warp_srgb_to_linear`, `warp_tilt` and
+`warp_bump`, and materials that return `WarpMat { albedo, rough, metal, h }`:
+`warp_brick`, `warp_asphalt`, `warp_pavement`, `warp_plaster`, `warp_concrete`,
+`warp_wood`, `warp_bark`, `warp_rust`, `warp_tiles`. Arguments are world metres
+`uv` and the pixel footprint `fw = max(length(s.dx), length(s.dy))`. Every
+function and a short example are in `materials.md` ("The warp_ library").
+Ten lines are enough:
+
+```wgsl
+fn game_surface(s: SurfaceIn) -> SurfaceOut {
+    let fw = max(max(length(s.dx), length(s.dy)), 0.0005);
+    let uv = s.p.xz;
+    var m = WarpMat(s.tint, s.rough, s.metal, 0.0);
+    if s.kind == 1u { m = warp_asphalt(uv, s.tint, fw); }
+    if s.kind == 2u { m = warp_wood(uv, s.tint, fw); }
+    return SurfaceOut(m.albedo, s.n, m.rough, m.metal, vec3<f32>(0.0));
+}
+```

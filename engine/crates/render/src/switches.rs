@@ -106,6 +106,8 @@ pub const OWNER_RANGE_INDEX: Switch = Switch::new("KERN_OWNER_RANGE_INDEX");
 pub const PAGED_FOLIAGE_SUN: Switch = Switch::new("KERN_PAGED_FOLIAGE_SUN");
 pub const PIPELINE_CACHE: Switch = Switch::new("KERN_PIPELINE_CACHE");
 pub const PIPELINE_CACHE_DIR: Switch = Switch::new("KERN_PIPELINE_CACHE_DIR");
+/// Append one JSON line per shader module and pipeline made to this file (pipeline_log.rs).
+pub const PIPELINE_LOG: Switch = Switch::new("KERN_PIPELINE_LOG");
 pub const PORTABLE: Switch = Switch::new("KERN_PORTABLE");
 pub const PROBE_AGE: Switch = Switch::new("KERN_PROBE_AGE");
 pub const PROBE_GRADIENTS: Switch = Switch::new("KERN_PROBE_GRADIENTS");
@@ -123,6 +125,7 @@ pub const RSM: Switch = Switch::new("KERN_RSM");
 pub const SHADER_DIR: Switch = Switch::new("KERN_SHADER_DIR");
 pub const SHADE_CLASSES: Switch = Switch::new("KERN_SHADE_CLASSES");
 pub const SHADE_FEATURES: Switch = Switch::new("KERN_SHADE_FEATURES");
+pub const SHADE_PROFILES: Switch = Switch::new("KERN_SHADE_PROFILES");
 pub const SHADE_UNLIT: Switch = Switch::new("KERN_SHADE_UNLIT");
 pub const SHADE_PROBE: Switch = Switch::new("KERN_SHADE_PROBE");
 pub const PHONE_GI: Switch = Switch::new("KERN_PHONE_GI");
@@ -131,10 +134,14 @@ pub const FOOTPRINT_LOD: Switch = Switch::new("KERN_FOOTPRINT_LOD");
 pub const ALBEDO_LOD_BIAS: Switch = Switch::new("KERN_ALBEDO_LOD_BIAS");
 pub const SPLIT_SHADE: Switch = Switch::new("KERN_SPLIT_SHADE");
 pub const SPLIT_FULL_SHADE: Switch = Switch::new("KERN_SPLIT_FULL_SHADE");
+pub const SPLIT_UNLIT: Switch = Switch::new("KERN_SPLIT_UNLIT");
 /// The low tier: the forward renderer (forward.rs) for plain mesh scenes,
 /// whatever the game asked for (1 on, 0 off; `auto`, the Android host's
 /// default: on when the scene has no terrain and its game surface compiles there).
 pub const FORWARD: Switch = Switch::new("KERN_FORWARD");
+/// The low tier's mesh detail: the coarsest LOD cut whose geometric error
+/// stays within this many metres (default `forward::COARSE_ERROR_M`).
+pub const FORWARD_ERROR_M: Switch = Switch::new("KERN_FORWARD_ERROR_M");
 pub const SHADOW_DISTANCE_LOD: Switch = Switch::new("KERN_SHADOW_DISTANCE_LOD");
 pub const SHADOW_REACH: Switch = Switch::new("KERN_SHADOW_REACH");
 pub const SIMPLE_CULL: Switch = Switch::new("KERN_SIMPLE_CULL");
@@ -159,6 +166,7 @@ pub const SUN_DITHER_TEXEL: Switch = Switch::new("KERN_SUN_DITHER_TEXEL");
 pub const SUN_INSTANCE_GROUPS: Switch = Switch::new("KERN_SUN_INSTANCE_GROUPS");
 pub const SUN_LEVELS: Switch = Switch::new("KERN_SUN_LEVELS");
 pub const SUN_SKINNED_M: Switch = Switch::new("KERN_SUN_SKINNED_M");
+pub const SHARED_SUN_EVERY: Switch = Switch::new("KERN_SHARED_SUN_EVERY");
 pub const SUN_RECEIVER_PLANE: Switch = Switch::new("KERN_SUN_RECEIVER_PLANE");
 pub const SUN_SCENE_DEPTH: Switch = Switch::new("KERN_SUN_SCENE_DEPTH");
 pub const SUN_STAGGER: Switch = Switch::new("KERN_SUN_STAGGER");
@@ -275,6 +283,7 @@ pub const ALL: &[&Switch] = &[
     &PAGED_FOLIAGE_SUN,
     &PIPELINE_CACHE,
     &PIPELINE_CACHE_DIR,
+    &PIPELINE_LOG,
     &PORTABLE,
     &PROBE_GRADIENTS,
     &RASTER_FLOOR,
@@ -289,6 +298,7 @@ pub const ALL: &[&Switch] = &[
     &SHADER_DIR,
     &SHADE_CLASSES,
     &SHADE_FEATURES,
+    &SHADE_PROFILES,
     &SHADE_UNLIT,
     &SHADE_PROBE,
     &PHONE_GI,
@@ -297,6 +307,7 @@ pub const ALL: &[&Switch] = &[
     &ALBEDO_LOD_BIAS,
     &SPLIT_SHADE,
     &SPLIT_FULL_SHADE,
+    &SPLIT_UNLIT,
     &FORWARD,
     &SHADOW_DISTANCE_LOD,
     &SHADOW_REACH,
@@ -315,6 +326,7 @@ pub const ALL: &[&Switch] = &[
     &STARTUP_PROFILE,
     &STATIC_SUN_CACHE,
     &SUN_SKINNED_M,
+    &SHARED_SUN_EVERY,
     &SUN_CACHE_GUARD_METRES,
     &SUN_CLIPMAP,
     &SUN_DAMAGE_REPORT,

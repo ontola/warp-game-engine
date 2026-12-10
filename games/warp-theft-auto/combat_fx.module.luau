@@ -118,7 +118,9 @@ function effects.hit(ctx, pos, ray, lethal, seed, origins, damage)
 	-- Growing Guns sprays footprints along travel with lateral scatter and one dominant pool.
 	for i=1, if lethal then 2 else 1 do
 		local at = pos + axis*draw(.18,if i==1 then .65 else 1.6) + side*draw(-.48,.48)
-		local y = ground(at)
+		-- A downward shot (a body on the ground) carries the mark's point below the
+		-- floor; probe from the hit's own height so the pool still lands.
+		local y = ground(v(at.x, math.max(at.y, pos.y), at.z))
 		if y then
 			local width = if i==1 and lethal then draw(.95,1.38) else draw(.48,.86)
 			local heading = math.atan2(-axis.z,axis.x) + draw(-.55,.55)

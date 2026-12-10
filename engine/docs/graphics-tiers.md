@@ -64,6 +64,45 @@ fragment shader:
 Where no mesh is, the sky's SH as a soft gradient. Glow (`forward_bloom.wgsl`) then works on the finished image at an eighth of
 its size. Sprites, text tags and `fx` draw as on the other tiers.
 
+## What a low-tier renderer creates
+
+The tier is decided when the renderer is made (`Renderer::new`) and holds
+for its life (a renderer made later decides again). A renderer on the low tier (or on the minimum profile,
+`Graphics::minimal_forward`) draws every frame with `forward.rs` and makes
+only what that frame reads:
+
+- `forward lit`, opaque and blended (`fs`, or `fs_srgb` for sRGB eyes): the
+  only pipelines with the game's `game_surface` in them;
+- `forward lit sky`, and with a game surface `forward lit depth` (the depth
+  prepass), from `forward_lit.wgsl` with the engine's own surface
+  (`shaders::forward_lit_game_free`), the same text in every game, so a
+  game shares them with the room; the vertex stage of `forward lit` comes
+  from that module too, so prepass and shading run the same vertex code;
+- `forward bloom` (3), or `minimal forward` instead of the `forward lit*`
+  pipelines on the minimum profile;
+- what draws on every tier: weighted skinning, sprites, text tags, `fx`,
+  the HUD and the window's presentation; and still `plant wind` (one small
+  compute pipeline, whose bind group the renderer makes from it).
+
+Its own pipelines are made for one output format: Rgba8Unorm, which the
+window, the browser canvas and headless captures copy from, or
+Rgba8UnormSrgb when `render::frame::set_direct_eyes_srgb(true)` was called
+before (the OpenXR runner, `xr/src/android.rs`, draws straight into sRGB
+eyes). A frame into the other format makes that format's pipelines in that
+frame (an unannounced sRGB eye, an offscreen diagnostic on XR).
+
+It makes none of the visibility buffer's: no shade module or kernel, cull,
+raster, RSM, froxel fog, TAA, tonemap, HDR bloom, screen-space reflections,
+reflection mips or probe capture, glass, auto exposure meter, occlusion
+pyramid or history, canopy density, exhaust, wheel particles or strand
+hair. Requests that would make such pipelines later are ignored on the low
+tier: `set_motion_blur`, `set_depth_of_field`,
+`prepare_gpu_particles`/`update_gpu_particles`; `set_upscale` refuses every
+mode but Native; `reload_shaders` reloads nothing it draws with. Measured on
+lavapipe with `KERN_FORWARD=1` (10 December 2026,
+`log/2026-12-10-low-tier-pipelines.md`): the Game Room creates 10
+pipelines instead of 56, Dead Miles 12 instead of 59.
+
 ## Material primitives
 
 On the low tier each material falls into one of a few primitives. The flags
@@ -83,7 +122,8 @@ the cheapest one that gives the look.
 
 What the low tier leaves out: shadows of any kind, highlights of lights
 (roughness only fades the sky's reflection), normal and material maps,
-`TERRAIN` materials, foliage, grass, terrain, crowds and debris (weighted
+`TERRAIN` materials, foliage, grass, terrain, crowds and debris, exhaust,
+wheel dust, GPU particles and strand hair (weighted
 characters are skinned by the same compute pass as on the other tiers), and a game surface that reads more than listed above (Warp Theft
 Auto's reads the sky's radiance and GI). Such a scene stays on the medium
 tier until the low tier supports it.
@@ -97,3 +137,24 @@ tier until the low tier supports it.
 
 Compare with the same shot without the switch. What carries gameplay (an
 attack's telegraph, a pickup's glow) must stay visible on every tier.
+
+## The quality slider
+
+The graphics level above is chosen once, at start: it decides which
+pipelines and content a game builds, and changing it would rebuild them
+(a hitch). On top of it sits the quality slider (`app::quality::Slider`),
+which only moves knobs that rebuild nothing: the 3D render resolution
+(through the upscaler, the HUD stays sharp), grass reach and count,
+contact occlusion and bloom. These are the rungs of `app::quality::LADDER`,
+8 levels from 100% down to 67% render scale; it can move mid-game.
+
+- Dynamic on (the default): the controller adapts on frame time, but never
+  above the slider's level. `auto` is no cap.
+- Dynamic off: the ladder stays at the slider's level, whatever the frame time.
+
+Set it with `WARP_QUALITY_SLIDER=auto|85|auto:85` natively,
+`?quality_slider=` in the browser and on the Android host,
+`window.warp.set_quality_slider("auto:85")` from a page (per module, like
+the pipeline log), or live in the F2 menu under Rendering ("Dynamic
+quality" and "Quality"). A game that pauses adaptation
+(`Game::fixed_quality`) keeps the slider's level.

@@ -24,7 +24,7 @@ physics = { path = "../physics" }
 kern.workspace = true
 glam = "0.31"
 bytemuck = "1"
-serde.workspace = true
+serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
 toml.workspace = true
 jsonschema = { version = "0.60.2", default-features = false }

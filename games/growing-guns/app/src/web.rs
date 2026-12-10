@@ -1,4 +1,5 @@
-//! Growing Guns in a browser: the page fetches the mods, sound patches and
+//! Growing Guns in a browser (and the Android host, which serves the same
+//! bundle): the page fetches the mods, sound patches and
 //! the character rig into the vfs and starts a local match (bots fill the
 //! arena to four) straight away, as under Splitscreen Club.
 //!
@@ -12,7 +13,7 @@
 pub const ROOT: &str = "growing-guns";
 
 /// `rel` inside the fetched game folder, if the page fetched it.
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 pub(crate) fn served(rel: &str) -> Option<std::path::PathBuf> {
     let dir = std::path::Path::new(ROOT).join(rel);
     vfs::is_dir(&dir).then_some(dir)
@@ -23,10 +24,10 @@ pub(crate) fn served(rel: &str) -> Option<std::path::PathBuf> {
 #[cfg(target_arch = "wasm32")]
 pub fn job(name: &str, input: &[u8]) -> Result<Vec<u8>, String> { crate::stadium::bake_jobs::run(name, input) }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 pub use page::*;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 mod page {
     use super::ROOT;
     use std::path::Path;

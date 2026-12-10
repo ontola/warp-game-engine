@@ -39,12 +39,14 @@ struct Uniform {
 }
 struct Target {size:(u32,u32),output:wgpu::Texture,uniform:wgpu::Buffer,order:wgpu::Buffer}
 pub struct ExhaustRenderer {
-    pipeline:wgpu::RenderPipeline,layout:wgpu::BindGroupLayout,sampler:wgpu::Sampler,
+    /// None on the low tier, which draws no exhaust (the pool still takes sprites).
+    pipeline:crate::frame::VbOnly<wgpu::RenderPipeline>,layout:wgpu::BindGroupLayout,sampler:wgpu::Sampler,
     sprites:wgpu::Buffer,source:Mutex<Vec<Sprite>>,targets:Mutex<Vec<Option<Target>>>,
 }
 pub fn shader_source()->&'static str {include_str!("shaders/exhaust.wgsl")}
 impl ExhaustRenderer {
-    pub fn new(gpu:&Gpu)->Self {
+    /// `used` false (the low tier): no pipeline.
+    pub fn new(gpu:&Gpu,used:bool)->Self {
         let entries=(0..6).map(|binding|wgpu::BindGroupLayoutEntry {binding,
             visibility:wgpu::ShaderStages::VERTEX_FRAGMENT, count:None,
             ty:match binding {
@@ -56,11 +58,13 @@ impl ExhaustRenderer {
             }}).collect::<Vec<_>>();
         let layout=gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {label:Some("exhaust"),entries:&entries});
         let pipeline_layout=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {label:Some("exhaust"),bind_group_layouts:&[Some(&layout)],immediate_size:0});
-        let shader=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("exhaust"),source:wgpu::ShaderSource::Wgsl(shader_source().into())});
-        let pipeline=gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {label:Some("exhaust heat and gas"),layout:Some(&pipeline_layout),
-            vertex:wgpu::VertexState {module:&shader,entry_point:Some("exhaust_vs"),compilation_options:Default::default(),buffers:&[]},
-            primitive:wgpu::PrimitiveState {cull_mode:None,..Default::default()},depth_stencil:None,multisample:Default::default(),
-            fragment:Some(wgpu::FragmentState {module:&shader,entry_point:Some("exhaust_fs"),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState {format:wgpu::TextureFormat::Rgba16Float,blend:Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),write_mask:wgpu::ColorWrites::ALL})]}),multiview_mask:None,cache: gpu.pipeline_cache()});
+        let pipeline=crate::frame::VbOnly(used.then(||{
+            let shader=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("exhaust"),source:wgpu::ShaderSource::Wgsl(shader_source().into())});
+            gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {label:Some("exhaust heat and gas"),layout:Some(&pipeline_layout),
+                vertex:wgpu::VertexState {module:&shader,entry_point:Some("exhaust_vs"),compilation_options:Default::default(),buffers:&[]},
+                primitive:wgpu::PrimitiveState {cull_mode:None,..Default::default()},depth_stencil:None,multisample:Default::default(),
+                fragment:Some(wgpu::FragmentState {module:&shader,entry_point:Some("exhaust_fs"),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState {format:wgpu::TextureFormat::Rgba16Float,blend:Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),write_mask:wgpu::ColorWrites::ALL})]}),multiview_mask:None,cache: gpu.pipeline_cache()})
+        }));
         let sprites=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("shared exhaust sprites"),size:(MAX_SPRITES*std::mem::size_of::<Sprite>())as u64,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
         let sampler=gpu.device.create_sampler(&wgpu::SamplerDescriptor {label:Some("exhaust background"),mag_filter:wgpu::FilterMode::Linear,min_filter:wgpu::FilterMode::Linear,..Default::default()});
         Self {pipeline,layout,sampler,sprites,source:Mutex::new(Vec::new()),targets:Mutex::new(Vec::new())}

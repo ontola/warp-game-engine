@@ -59,7 +59,7 @@ pub fn godot_checkout(rel: &str) -> Vec<PathBuf> {
 /// The patch folder: `--sfx DIR`, `GG_SFX`, beside the working directory, or
 /// the source tree this binary was built from.
 pub fn find_patches(arg: Option<&str>) -> Option<PathBuf> {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     if arg.is_none() { return crate::web::served("sounds"); }
     let built = concat!(env!("CARGO_MANIFEST_DIR"), "/../sounds").to_string();
     let candidates = [arg.map(PathBuf::from), std::env::var("GG_SFX").ok().map(PathBuf::from), beside_exe("sounds"), Some("games/growing-guns/sounds".into()), Some("sounds".into()), Some(built.into())];

@@ -5,7 +5,7 @@
 //!   game-room play [--players 1] [--bots 3] [--fullscreen]
 //!   game-room bake-light --out room-light.bin
 //!   game-room loading-shot --out loading.png [--size 2400x1080] [--css 2.75] [--pads N] [--ready N] [--code K7MQ2X] [--fraction 0.4] [--no-poster] [--nod 0.5]
-//!   game-room live-shot --out room.png [--ticks 180] [--bots 3] [--items] [--fx] [--mouse X,Y] [--mouse-menu] [--pending NAME] [--queue TITLE] [--loading TITLE] [--keys] [--catalog] [--back-menu] [--keyboard] [--shelf] [--bug]
+//!   game-room live-shot --out room.png [--ticks 180] [--bots 3] [--items] [--fx [--fx-ticks 8]] [--mouse X,Y] [--mouse-menu] [--pending NAME] [--queue TITLE] [--loading TITLE] [--keys] [--catalog] [--back-menu] [--keyboard] [--shelf] [--bug]
 //!
 //! For now the room comes from the Godot lobby's export (tools/
 //! warp_export.gd in gamenight/lobbies/game-room), so both engines draw the
@@ -164,7 +164,7 @@ fn run() -> Result<(), String> {
         let ticks = numf("--ticks", 180.0) as u32;
         let mut rgba = headless.frame(&mut lobby)?;
         for t in 0..ticks {
-            if flag("--fx") && t + 8 == ticks {
+            if flag("--fx") && t + numf("--fx-ticks", 8.0) as u32 == ticks {
                 // An explosion, a laser and a spawn, caught mid-effect.
                 use game_room_sim::world::{Ev, Event};
                 let e = |ev, x, y, value| Event { ev, x, y, player: None, kind: None, value };

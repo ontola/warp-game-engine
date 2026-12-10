@@ -44,12 +44,23 @@ jobs:
       - name: Rust tests
         run: cargo test --locked --workspace --all-targets --no-fail-fast
       - name: Tool tests
-        run: python3 -m unittest discover -s engine/tools -p "test_*.py"
+        run: |
+          python3 -m pip install --quiet --break-system-packages pillow
+          python3 -m unittest discover -s engine/tools -p "test_*.py"
   native:
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      # CC0 recordings the packages bundle; kept between runs so CI does not
+      # hit the sources' rate limits (429) on every push.
+      WARP_SAMPLES_CACHE: ${{ github.workspace }}/.samples-cache
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: .samples-cache
+          key: warp-samples-${{ hashFiles('games/*/samples.lock') }}
+          restore-keys: warp-samples-
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -64,7 +75,7 @@ jobs:
       - name: Packaged deterministic simulation
         run: |
           $env:SIDEWAYS_GAME_ROOT=(Resolve-Path build/windows).Path
-          ./build/windows/Sideways.exe sim --ticks 45000 --seed 1 --km 2
+          ./build/windows/Sideways.exe sim --ticks 45000 --seed 1 --km 2 | Out-Host
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Archive
         run: |
@@ -76,14 +87,24 @@ jobs:
           cargo +stable build --locked --release -p warp --bin warp
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./engine/crates/warp/tools/package-windows.ps1 -Game games/hello-warp -Executable target/release/warp.exe -OutDirectory build/hello-warp
-          ./build/hello-warp/warp.exe check build/hello-warp/game --ticks 600
+          ./build/hello-warp/warp.exe check build/hello-warp/game --ticks 600 | Out-Host
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path build/hello-warp/* -DestinationPath build/hello-warp-windows.zip
-      - name: Package Dead Miles and Relay Keepers
+      - name: Fetch the CC0 recordings once
         run: |
-          foreach ($game in 'dead-miles','relay-keepers') {
+          foreach ($game in 'dead-miles','warp-theft-auto') {
+            & ./target/release/warp.exe samples games/$game | Out-Host
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - uses: actions/cache/save@v4
+        with:
+          path: .samples-cache
+          key: warp-samples-${{ hashFiles('games/*/samples.lock') }}
+      - name: Package Dead Miles, Relay Keepers and Bombing Bugs
+        run: |
+          foreach ($game in 'dead-miles','relay-keepers','bombing-bugs') {
             ./engine/crates/warp/tools/package-windows.ps1 -Game games/$game -Executable target/release/warp.exe -OutDirectory build/$game
-            ./build/$game/warp.exe check build/$game/game --ticks 600
+            & "./build/$game/warp.exe" check "build/$game/game" --ticks 600 | Out-Host
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             Compress-Archive -Path build/$game/* -DestinationPath build/$game-windows.zip
           }
@@ -96,6 +117,11 @@ jobs:
         with:
           name: relay-keepers-windows
           path: build/relay-keepers-windows.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bombing-bugs-windows
+          path: build/bombing-bugs-windows.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:

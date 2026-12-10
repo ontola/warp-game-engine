@@ -71,6 +71,7 @@ local BEDS: { [string]: { number } } = {
 -- Beds, for a source at -20 dB RMS; the synth beds are trimmed to that.
 local MASTER_DB = -3 -- Everything, cues and beds.
 local BED_DB, ROLL_DB, CAR_DB = -10 + MASTER_DB, -8 + MASTER_DB, -4 + MASTER_DB
+local RAIN_DB = -15 + MASTER_DB
 local BED_TRIM, ROLL_TRIM, CAR_TRIM = 18.4, 21.0, -9.5
 
 local function gain_of(db: number): number
@@ -83,6 +84,8 @@ local function new()
 	local time = 0.0
 	local listener, centre = vec(0, 0, 0), vec(0, 0, 0)
 	local bed: number? = nil
+	local rain: number? = nil
+	local raining, hush, rain_gain = false, 1.0, 0.0
 	local bed_gain, duck = 0.0, 0.0
 	local roll: number? = nil
 	local roll_state = { speed = 0.0, slip = 0.0, loose = 0.6, soft = 0.2, wet = 0.0, coast = 0.0, gain = 0.0 }
@@ -124,8 +127,10 @@ local function new()
 		return true
 	end
 
-	function self.set_biome(name: string)
+	function self.set_biome(name: string, weather: string?)
 		biome = name
+		raining = weather == "rain"
+		hush = if weather == "fog" then 0.45 elseif raining then 0.2 else 1.0
 		if bed then
 			sound.stop(bed)
 			bed = nil
@@ -149,10 +154,23 @@ local function new()
 				bed = sound.play("ambience." .. biome, { gain = bed_gain })
 			else
 				local b = BEDS[biome] or BEDS.alpine
-				bed = sound.play("ambience", { wind = b[1], whistle = b[2], birds = b[3], cicadas = b[4], gain = bed_gain })
+				bed = sound.play("ambience", { wind = b[1], whistle = b[2], birds = b[3] * hush, cicadas = b[4] * hush, gain = bed_gain })
 			end
 		else
 			sound.set_param(bed, "gain", bed_gain)
+		end
+		-- Rain on the ground, under the bed.
+		local rain_want = if raining then gain_of(RAIN_DB - duck * 4) else 0.0
+		rain_gain += (rain_want - rain_gain) * min(1, dt * 2)
+		if raining and not rain then
+			rain = sound.play("rain", { gain = rain_gain })
+		elseif rain then
+			if not raining and rain_gain < 0.002 then
+				sound.stop(rain)
+				rain = nil
+			else
+				sound.set_param(rain, "gain", rain_gain)
+			end
 		end
 		-- Tyres: one voice for the pack.
 		local rs = roll_state
@@ -199,6 +217,8 @@ local function new()
 
 	-- Everything goes quiet: a new mountain, or the game starting over.
 	function self.silence()
+		if rain then sound.stop(rain) end
+		rain, rain_gain = nil, 0
 		for _, h in { bed, roll, car } do
 			if h then sound.stop(h) end
 		end

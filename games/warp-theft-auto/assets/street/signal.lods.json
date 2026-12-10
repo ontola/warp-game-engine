@@ -1,0 +1,4 @@
+{"levels": [
+    {"model": "signal_lod1.glb", "below_px": 400},
+    {"model": "signal_lod2.glb", "below_px": 400}
+]}

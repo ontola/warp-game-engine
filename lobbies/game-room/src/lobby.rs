@@ -44,7 +44,7 @@ pub struct Toast { pub text: String, pub color: Color, pub until: f32 }
 /// What came back from the host's web port on a worker thread.
 pub enum Web { Links(Value), PickupRefused(String) }
 
-fn monotonic() -> f64 {
+pub(crate) fn monotonic() -> f64 {
     static START: std::sync::OnceLock<web_time::Instant> = std::sync::OnceLock::new();
     START.get_or_init(web_time::Instant::now).elapsed().as_secs_f64()
 }
@@ -136,7 +136,28 @@ impl Lobby {
 
     pub fn set_party(&mut self, snapshot: Value) {
         let was_ready = self.host.update_ready();
+        let issues = |p: &Value| -> Vec<(String, String)> { p["game_issues"].as_array().into_iter().flatten()
+            .map(|i| (get(i, "game", ""), get(i, "kind", ""))).collect() };
+        let (old_issues, old_failed) = (issues(&self.host.party), self.host.party["load_error"].clone());
         self.host.party = snapshot;
+        // A game that would not start, said in the room on every host
+        // (Joep, 10 December 2026: it was skipped without a word).
+        for (game, kind) in issues(&self.host.party) {
+            if old_issues.contains(&(game.clone(), kind.clone())) { continue; }
+            let why = match kind.as_str() {
+                "failed_to_start" => "The game would not start on this computer.",
+                "startup_timeout" => "The game did not answer in time.",
+                "exited_unexpectedly" => "The game closed unexpectedly.",
+                _ => continue,
+            };
+            let title = self.host.game_meta(&game).map(|m| get(m, "title", &game)).unwrap_or(game);
+            self.load_error = Some((title, why.into(), self.time));
+        }
+        let failed = &self.host.party["load_error"];
+        if failed.is_object() && *failed != old_failed {
+            self.load_error = Some((get(failed, "title", "the game"), get(failed, "error", ""), self.time));
+        }
+        if failed.is_null() && old_failed.is_object() { self.load_error = None; }
         if let Some((game, _)) = &self.host.quitting {
             let active = &self.host.party["active_session"];
             if !(active.is_object() && get(active, "game", "") == *game) { self.host.quitting = None; }
@@ -328,20 +349,15 @@ impl Lobby {
         }
         let station = self.station_for(id);
         let kind = station.as_ref().map_or("", |s| s.kind.as_str()).to_string();
-        // The room-code field under the JOIN sign takes X only, never Y:
-        // Y there picks up a profile at the doors, and a Y meant for that
-        // started typing a code (Joep, 8 December).
-        let station_x = matches!(kind.as_str(), "shelf" | "queue" | "visit");
+        // The room-code field: Y on the ledge under the JOIN sign, as every
+        // station (Joep, 10 December; X from the floor was odd).
+        let station_x = matches!(kind.as_str(), "shelf" | "queue");
         // X only works the room's buttons; the world never sees it.
         self.world.set_input(id, buttons & !BTN_X, stick);
         if station.as_ref().is_some_and(|s| s.hold) {
             if pressed & BTN_Y != 0 { self.holds.insert(id.into(), (station.as_ref().unwrap().id.clone(), self.time)); }
-        } else if pressed & BTN_Y != 0 && kind != "visit" { self.use_station(id, false); }
+        } else if pressed & BTN_Y != 0 { self.use_station(id, false); }
         if station_x && pressed & BTN_X != 0 { self.use_station(id, true); }
-        if kind == "door" && pressed & BTN_X != 0 && self.at_door_under_plaque(id) {
-            let visit = Station { id: "visit".into(), kind: "visit".into(), enabled: true, ..Default::default() };
-            self.use_station_as(Some(id), visit, false);
-        }
         if kind == "shelf" && pressed & (BTN_LB | BTN_RB) != 0 {
             let key = if pressed & BTN_LB != 0 { "LB" } else { "RB" };
             self.press_prompt("shelf", key);
@@ -426,13 +442,6 @@ impl Lobby {
 
     pub fn station_for(&self, id: &str) -> Option<Station> { self.world.player(id).and_then(|p| self.host.station_for(p)) }
 
-    /// A player at a pickup door under the JOIN sign: X opens the visit
-    /// there, since Y picks up the profile waiting at that door.
-    pub fn at_door_under_plaque(&self, id: &str) -> bool {
-        self.station_for(id).is_some_and(|s| s.kind == "door")
-            && self.world.player(id).is_some_and(|p| crate::host::under_plaque(game_room_sim::layout::apparent_x(p.x, 0.0)))
-    }
-
     fn cooldown(&mut self, key: String) -> bool {
         let now = monotonic();
         if now < *self.station_cooldown.get(&key).unwrap_or(&0.0) { return false; }
@@ -492,6 +501,14 @@ impl Lobby {
     /// it never leaves the party or picks up a profile.
     pub(crate) fn use_station_as(&mut self, id: Option<&str>, station: Station, queue: bool) {
         if !station.enabled { return; }
+        // Y on the TV's game that starts once loaded: it only loads now. The
+        // host's queue_game puts it first again, which ends a pending start.
+        if !queue && station.loading && station.kind == "tv" && station.action == "hold" {
+            if !self.cooldown(format!("{}:wait", station.id)) { return; }
+            self.press_prompt(&station.id, "Y");
+            if let Some(first) = self.host.upcoming().first() { self.command(json!({"type": "queue_game", "game": first.game, "first": true})); }
+            return;
+        }
         // Y on a game still loading starts it once it has loaded.
         if !queue && station.loading && matches!(station.kind.as_str(), "tv" | "queue") && station.action == "next" {
             if !self.cooldown(format!("{}:wait", station.id)) { return; }
@@ -512,8 +529,11 @@ impl Lobby {
                     self.command(json!({"type": "close_overlay"}));
                 } else {
                     // Play now: on top of the queue, then switch once it has loaded.
+                    // The game named: the host starts that one, or says why it
+                    // can't, never the next one that fits (Joep, 10 December:
+                    // Spellstorm on the tablet started Space Racer).
                     self.command(json!({"type": "queue_next", "game": station.game}));
-                    self.command(json!({"type": "next"}));
+                    self.command(json!({"type": "next", "game": station.game}));
                 }
             }
             "queue" => {
@@ -526,7 +546,7 @@ impl Lobby {
                 } else if self.host.upcoming().first() != Some(first) {
                     // The cabinet's game is not the TV's: put it first, then start it.
                     self.command(json!({"type": "queue_next", "game": first.game}));
-                    self.command(json!({"type": "next"}));
+                    self.command(json!({"type": "next", "game": first.game}));
                     self.close_current();
                 } else {
                     self.command(json!({"type": "next"}));
@@ -964,13 +984,14 @@ impl Lobby {
         // Also while the TV's game loads or waits to start.
         let on = self.host.current_game().is_some() || tv.loading;
         // (RB is what X Quit was: the next game, this one closes.)
-        let mut tv_items: Vec<(&str, &str, bool)> = vec![("Y", &tv.short, true)];
+        // Y greyed where it does nothing (a start the host can't hold).
+        let mut tv_items: Vec<(&str, &str, bool)> = vec![("Y", &tv.short, tv.enabled)];
         if on { tv_items.insert(0, ("LB", "Previous", true)); }
         let more = self.host.upcoming().len() > if self.host.current_game().is_some() { 0 } else { 1 };
         if on && more { tv_items.push(("RB", "Next", true)); }
         // No hop from afar (Joep, 2026-11-27: "F Play" over the TV read as
         // a key that works from anywhere; it works only standing there).
-        self.set_prompt("tv", &tv_items, tv.enabled, occupied.contains_key("tv"));
+        self.set_prompt("tv", &tv_items, tv.enabled || on, occupied.contains_key("tv"));
         let q = self.host.queue_station();
         self.set_prompt("queue", &[("Y", &q.short, !q.loading), ("X", "Skip", true)], q.enabled, occupied.contains_key("queue"));
         let shelf_live = !self.host.shelf_games().is_empty();
@@ -988,10 +1009,8 @@ impl Lobby {
         let exit = if mouse_only.as_deref() == Some("exit") { if self.mouse_quit_armed() { "Click again to quit" } else { "Quit Splitscreen Club" } }
             else if self.last_one_out() { if self.mouse_quit_armed() { "Press again to quit" } else { "Quit Splitscreen Club" } } else { "Leave" };
         self.set_prompt("exit", &[("Y", exit, true)], true, occupied.contains_key("exit"));
-        // Over the JOIN sign, clear of the door prompts under it: always X
-        // (Y is the doors' pickup, Joep, 8 December).
-        let at_door = ids.iter().any(|id| !self.menus.contains_key(id) && self.at_door_under_plaque(id));
-        self.set_prompt("visit", &[("X", "Enter a code", true)], true, (occupied.contains_key("visit") || at_door) && !self.visit.open);
+        // Over the JOIN sign, for whoever stands on the ledge under it.
+        self.set_prompt("visit", &[("Y", "Enter a code", true)], true, occupied.contains_key("visit") && !self.visit.open);
         let keyed_join = matches!(self.join_with, crate::live::JoinWith::Key(_));
         for (name, p) in self.prompts.iter_mut() {
             let mouse = mouse_only.as_deref() == Some(name.as_str());

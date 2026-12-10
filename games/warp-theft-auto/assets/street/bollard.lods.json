@@ -1,0 +1,4 @@
+{"levels": [
+    {"model": "bollard_lod1.glb", "below_px": 400},
+    {"model": "bollard_lod2.glb", "below_px": 400}
+]}

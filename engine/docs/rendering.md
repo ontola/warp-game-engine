@@ -36,7 +36,17 @@ and the measurements and dead ends are in the [development log](log/README.md).
 - **Shader specialisation.** The shade pipeline compiles only the paths the
   scene's materials and resources can reach (`shade_features.rs`); images
   are pixel-identical to compiling everything. A pipeline cache shortens
-  later starts.
+  later starts. Each pipeline of the shade module gets only the override
+  constants its entry point can read (naga's compaction to that entry,
+  `shaders::GameFree::constants`), so kernels such as classify, the sky
+  transmittance bake and the RSM filters have the same key in every game.
+  In a browser and with the compact shade (`KERN_SHADE_PROFILES`), the
+  feature constants are rounded up to the fixed profile `base`
+  (foliage, irradiance volume, skin and hair: the room and every Luau game)
+  where the scene fits in it, so games with slightly different scenes share
+  the room's shade kernels at the price of a bigger kernel; a scene with
+  cars, tyre tracks, terrain or grass keeps its exact set;
+  the native full shade keeps the exact, leanest set.
 - **Reconstruction and output.** Temporal anti-aliasing, or upscaling from a
   lower render resolution: Warp's portable temporal upscaler on every GPU
   (`temporal-*` modes) or DLSS (the `dlss` cargo feature), both fed by

@@ -652,11 +652,21 @@ impl LuaGame {
         let s = (size[1] as f32 / 720.0).max(0.5) * crate::ui_scale();
         let n = self.menu_items().len() as f32;
         let (pitch, _, head) = Self::menu_pitch(n as usize);
-        let under = self.host.has("menu") || !self.controls().is_empty();
+        let under = (self.host.has("menu") && !self.menu_beside(size)) || !self.controls().is_empty();
         let centre = if under { size[1] as f32 * 0.26 } else { size[1] as f32 * 0.5 };
         // A long menu (a game with its own options) starts at the top edge.
         let top = (centre - (head - 32.0 + pitch * n) * s * 0.5).max(16.0 * s);
         (top, top + (head + pitch * n) * s)
+    }
+
+    /// Whether the game draws beside the start menu instead of under it:
+    /// its `menu_beside` export is the narrowest aspect (width / height)
+    /// for that, so a 16:9 screen uses its sides and a tall one stacks.
+    fn menu_beside(&self, size: [u32; 2]) -> bool {
+        let min = self.host.modules().iter().filter_map(|m| m.exports.as_ref())
+            .filter_map(|e| e.raw_get::<Option<f32>>("menu_beside").ok().flatten())
+            .next();
+        min.is_some_and(|a| size[0] as f32 >= a * size[1].max(1) as f32)
     }
 
     /// Row height and font size of the menu's items and the title's height
@@ -1149,14 +1159,45 @@ impl LuaGame {
         // `menu` hook drew goes over the menu's backdrop.
         if self.menu.is_some() { list.rect(full, [0.02, 0.02, 0.05, 0.72], full); }
         let items = self.core().hud.clone();
+        // `hud.tilt`: what follows is turned and scaled around a point.
+        let mut turn: Option<render::hud::Turn> = None;
         for (k, item) in items.iter().enumerate() {
             match item {
-                HudItem::Box { rect, color } => list.rect(*rect, *color, full),
-                HudItem::Circle { center, radius, color } => list.circle(*center, *radius, *color, full),
-                HudItem::Text { text, pos, size: fs, color, align, width, outline, ink } => { if *outline > 0.0 { list.outline(k as u64 + 1, *outline, rgba(*ink)); } list.text.push(TextRun {
-                    id: k as u64 + 1, text: text.clone(), position: *pos, bounds: full, font_size: *fs, color: rgba(*color), font: FontFace::Body, align: *align,
-                    width: if *width > 0.0 { *width } else { (size[0] as f32 - pos[0]).max(fs * 4.0) },
-                }); }
+                HudItem::Tilt { pivot, angle, scale } => turn = (*angle != 0.0 || *scale != 1.0).then_some(render::hud::Turn { pivot: *pivot, angle: *angle, scale: *scale }),
+                HudItem::Box { rect, color, radius } => {
+                    let [x, y, w, h] = *rect;
+                    if w <= 0.0 || h <= 0.0 { continue; }
+                    let scale = turn.map_or(1.0, |t| t.scale);
+                    let at = |p: [f32; 2]| turn.map_or(p, |t| t.apply(p));
+                    let corners = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+                    if *radius > 0.25 {
+                        // One outline: four quarter circles, finer when larger.
+                        let r = radius.min(w / 2.0).min(h / 2.0);
+                        let steps = ((r * scale).sqrt() * 1.5).ceil().clamp(2.0, 16.0) as usize;
+                        let mut points = Vec::with_capacity(4 * (steps + 1));
+                        for (q, c) in [[x + w - r, y + r], [x + w - r, y + h - r], [x + r, y + h - r], [x + r, y + r]].into_iter().enumerate() {
+                            for s in 0..=steps {
+                                let a = (q as f32 - 1.0 + s as f32 / steps as f32) * std::f32::consts::FRAC_PI_2;
+                                points.push(at([c[0] + a.cos() * r, c[1] + a.sin() * r]));
+                            }
+                        }
+                        list.smooth_polygon(&points, *color, full);
+                    } else if turn.is_none() { list.rect(*rect, *color, full); }
+                    else if *radius < 0.0 { list.polygon(&corners.map(at), *color, full); }
+                    else { list.smooth_polygon(&corners.map(at), *color, full); }
+                }
+                HudItem::Circle { center, radius, color } => match turn {
+                    Some(t) => list.circle(t.apply(*center), *radius * t.scale, *color, full),
+                    None => list.circle(*center, *radius, *color, full),
+                },
+                HudItem::Text { text, pos, size: fs, color, align, width, outline, ink } => {
+                    if *outline > 0.0 { list.outline(k as u64 + 1, *outline, rgba(*ink)); }
+                    if let Some(t) = turn { list.turn(k as u64 + 1, t.pivot, t.angle, t.scale); }
+                    list.text.push(TextRun {
+                        id: k as u64 + 1, text: text.clone(), position: *pos, bounds: full, font_size: *fs, color: rgba(*color), font: FontFace::Body, align: *align,
+                        width: if *width > 0.0 { *width } else { (size[0] as f32 - pos[0]).max(fs * 4.0) },
+                    });
+                }
             }
         }
         // The start menu over the whole screen: the title, then the items.
@@ -1443,7 +1484,16 @@ impl Game for LuaGame {
             let mut below = self.menu_layout(frame.size).1;
             let controls = self.controls();
             if !controls.is_empty() { below = api::draw_controls(&mut self.core(), &controls, below, frame.size); }
-            self.hook("menu", || Ok(mlua::MultiValue::from_vec(vec![Value::Number(below as f64)])));
+            // Beside (a wide screen and the game's `menu_beside`): also
+            // where the menu's column starts and ends, to draw left and right of it.
+            let mut args = vec![Value::Number(below as f64)];
+            if controls.is_empty() && self.menu_beside(frame.size) {
+                let s = (frame.size[1] as f32 / 720.0).max(0.5) * crate::ui_scale();
+                let half = frame.size[0] as f32 * 0.5;
+                args.push(Value::Number((half - 230.0 * s) as f64));
+                args.push(Value::Number((half + 230.0 * s) as f64));
+            }
+            self.hook("menu", || Ok(mlua::MultiValue::from_vec(args.clone())));
         } else {
             self.hook("draw", || Ok(mlua::MultiValue::new()));
         }
@@ -1518,13 +1568,19 @@ impl Game for LuaGame {
             r.update_daylight(gpu, cycle);
         }
         let r = frame.renderer().ok_or("no renderer")?;
+        // Authored detail levels follow this frame's cameras.
+        let level_views: Vec<crate::world::LevelView> = c.roster.iter()
+            .filter_map(|p| p.view.filter(|&v| v < shown).map(|v| (v, p.cam_prev.towards(&p.cam, frame.alpha))))
+            .filter_map(|(v, k)| c.views.get(v).map(|r| crate::world::LevelView { pos: k.pos, pixels: r[3] / (2.0 * (k.fov.to_radians() * 0.5).tan()) }))
+            .collect();
+        c.world.choose_levels(&level_views);
         c.world.flush_at(frame.gpu, r, frame.alpha)?;
         if c.world.scene.meadow.is_some() {
             let time = c.render_time(frame.alpha);
             r.set_meadow_wind(&render::wind::WindState { time_seconds: time, strength: 0.35, ..Default::default() })?;
         }
         if rebuild {
-            c.world.set_baked_explosion_smoke(r.supports_baked_explosion_smoke(frame.gpu));
+            c.world.set_explosion_profile(r, frame.gpu);
         }
         if c.world.explosions_prepared.is_some_and(|prepared| rebuild || !prepared) {
             if loading && let Some(p) = self.party.as_mut() { p.loading(96, "preparing explosions"); }
@@ -1541,6 +1597,7 @@ impl Game for LuaGame {
         } else {
             Vec::new()
         };
+        if let Some(sparks) = &mut c.world.sparks { sparks.flush(frame.gpu, r, blast_time)?; }
         post(r, &c.post, &c.lamps, c.render_spots(frame.alpha), blast_lights)?;
         if c.rooms.enabled {
             let c = &mut *c;
@@ -1556,7 +1613,7 @@ impl Game for LuaGame {
         seen.dedup_by_key(|(v, _)| *v);
         if seen.is_empty() { seen.push((0, Cam::default())); }
         seen.truncate(shown);
-        let cameras = seen.into_iter().map(|(_, k)| k).map(|k| Camera { pos: k.pos, target: k.target, fov_y: k.fov.to_radians(), near: 0.05 }).collect();
+        let cameras = seen.into_iter().map(|(_, k)| k).map(|k| Camera { pos: k.pos, target: k.target, fov_y: k.fov.to_radians(), near: k.near }).collect();
         drop(c);
         if let Some(line) = surface_line { self.say(line); }
         if let Some(line) = late { self.say(line); }

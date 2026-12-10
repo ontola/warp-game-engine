@@ -195,7 +195,7 @@ impl Race {
         let mut score = f32::INFINITY;
         for j in 0..self.pilots.len() {
             let p = &self.pilots[j];
-            if i == j || p.crashed || p.finished || p.warp_time > 0. {
+            if i == j || p.crashed || p.warp_time > 0. {
                 continue;
             }
             let current = self.pose(j).origin;
@@ -211,10 +211,7 @@ impl Race {
             }
             let value = 1. - dot + 0.12 * dist / self.combat.bomb_range;
             if value >= score
-                || self
-                    .obstacles
-                    .iter()
-                    .any(|o| o.trace(at, current).is_some())
+                || self.obstacles.blocks(at, current)
             {
                 continue;
             }
@@ -261,7 +258,6 @@ impl Race {
             let target = &self.pilots[j];
             let offset = self.pose(j).origin - p.position;
             if target.crashed
-                || target.finished
                 || target.warp_time > 0.
                 || p.velocity
                     .normalize_or_zero()
@@ -322,7 +318,6 @@ impl Race {
         for j in 0..self.pilots.len() {
             if (j == p.owner && !p.owner_clear)
                 || self.pilots[j].crashed
-                || self.pilots[j].finished
                 || self.pilots[j].warp_time > 0.
             {
                 continue;
@@ -414,7 +409,7 @@ impl Race {
         let mut ahead = self.combat.sentry_ahead;
         for j in 0..self.pilots.len() {
             let p = &self.pilots[j];
-            if i == j || p.crashed || p.finished || p.warp_time > 0. {
+            if i == j || p.crashed || p.warp_time > 0. {
                 continue;
             }
             let progress = p.distance - self.pilots[i].distance;
@@ -445,7 +440,7 @@ impl Race {
                 + pose.basis * Vec3::new(0., 1.95, -1.8)
                 + self.sentry_basis(i).z_axis * 2.6;
             let to = self.pose(j).origin;
-            if self.obstacles.iter().any(|o| o.trace(from, to).is_some()) {
+            if self.obstacles.blocks(from, to) {
                 return;
             }
             self.drivers[i].shot_count += 1;

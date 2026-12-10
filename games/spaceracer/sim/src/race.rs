@@ -131,6 +131,10 @@ pub struct Projectile {
     pub time: f64,
     /// Set when a glide bomb was lobbed from the ground (no lock, no motor).
     pub lob: Option<crate::combat::Lob>,
+    /// Cruise missile: when it leaves the rack and its engine goes to full
+    /// thrust (Luau `missile` hold + release). Before it, it rides with its
+    /// shooter and cannot hit anyone.
+    pub burn_at: f64,
 }
 #[derive(Clone, Debug)]
 pub struct Blast {
@@ -160,7 +164,7 @@ pub struct Race {
     pub script_error: Option<String>,
     pub world: Generated,
     pub environment: crate::environment::Environment,
-    pub obstacles: Vec<crate::environment::Obstacle>,
+    pub obstacles: crate::environment::Obstacles,
     pub pilots: Vec<Pilot>,
     pub drivers: Vec<Driver>,
     pub gates: Vec<Gate>,
@@ -299,7 +303,7 @@ impl Race {
             world,
             combat,
             environment,
-            obstacles: vec![],
+            obstacles: Default::default(),
             pilots,
             drivers,
             gates,
@@ -360,7 +364,7 @@ impl Race {
     pub fn target(&self, i: usize, cone: f32, range: f32) -> Option<usize> {
         let pose = self.pose(i);
         (0..self.pilots.len())
-            .filter(|&j| j != i && !self.pilots[j].crashed && !self.pilots[j].finished && self.pilots[j].warp_time<=0.)
+            .filter(|&j| j != i && !self.pilots[j].crashed && self.pilots[j].warp_time<=0.)
             .filter_map(|j| {
                 let d = self.pose(j).origin - pose.origin;
                 let len = d.length();
@@ -422,7 +426,7 @@ impl Race {
         // Only the pilot fields `ai` reads: converting the whole Pilot into a
         // Luau table on every tick for every AI ship cost most of the sim.
         let pilot = serde_json::json!({"airborne":p.airborne,"speed":p.speed,"x":p.x,"energy":p.energy,"slot":p.slot,"slide":p.slide,"heading":p.heading,"slip":p.slip,"lap":p.lap,"boost_cost":p.boost_cost,"boost":p.boost});
-        let mut args = serde_json::json!({"p":pilot,"node":{"curve":n.curve,"width":n.geometry.width,"zone":n.zone,"split_gap":n.split_gap,"route":n.preferred_route},"preview":preview,"hard":track.difficulty=="hard","boost_speed":BOOST_SPEED,"line":d.ai_line,"pace":d.ai_pace,"style":d.ai_style,"pickup":pickup,"next_curve":next.curve,"next_route":next.preferred_route,"boost_ready":boost_request,"missed":d.checkpoint.missed,"has_item":d.item.is_some() && (d.item != Some(Weapon::GlideBomb) || self.lob_ready(i)),"fire_tick":self.tick%120==i as u64*17,
+        let mut args = serde_json::json!({"p":pilot,"node":{"curve":n.curve,"width":n.geometry.width,"zone":n.zone,"split_gap":n.split_gap,"route":n.preferred_route},"preview":preview,"hard":track.difficulty=="hard","boost_speed":BOOST_SPEED*p.speed_scale,"line":d.ai_line,"pace":d.ai_pace,"style":d.ai_style,"pickup":pickup,"next_curve":next.curve,"next_route":next.preferred_route,"boost_ready":boost_request,"missed":d.checkpoint.missed,"has_item":d.item.is_some() && (d.item != Some(Weapon::GlideBomb) || self.lob_ready(i)),"fire_tick":self.tick%120==i as u64*17,
             "near_jump":self.world.jump_distances.iter().any(|j|(j[0]-p.distance).rem_euclid(track.length)<500.),"at_jump":self.world.jump_distances.iter().any(|j|(j[0]-p.distance).rem_euclid(track.length)<180.)});
         if p.airborne {
             let (at, _, _) = track.project(d.motion.air.position, p.distance, track.length);
@@ -662,7 +666,9 @@ impl Race {
                 let rot = Quat::from_mat3(&(before[i].basis.inverse() * pose.basis)).normalize();
                 let (axis, angle) = rot.to_axis_angle();
                 d.motion.air.rates = (axis * angle / DT as f32).clamp_length_max(3.);
-                if !p.finished && (launch || !n.supported(p.x, 0.)) {
+                // Fall only once the whole ship, jets and wings, is past the
+                // edge, not as soon as its centre is (Joep, 10 December 2026).
+                if !p.finished && (launch || !n.supported(p.x, -p.half_span())) {
                     d.motion.launch(p, pose);
                 } else if n.rails && !n.air_gap {
                     d.safe_distance = p.distance;
@@ -795,13 +801,33 @@ impl Race {
     }
     pub(crate) fn damage(&mut self, owner: usize, target: usize, amount: f64, impulse: f64) {
         if self.pilots[target].crashed
-            || self.pilots[target].finished
             || self.pilots[target].warp_time > 0.
+            || (self.pilots[target].finished && owner == target)
         {
             return;
         }
         if owner != target && amount >= ANNOUNCED_HIT {
             self.hit = Some((owner, target, self.clock));
+        }
+        // A finished ship flies its victory lap on rails: it can still be
+        // shot (Joep, 10 December 2026) and blown up, but its result stands
+        // and it comes back on the same lap.
+        if self.pilots[target].finished {
+            let p = &mut self.pilots[target];
+            p.energy = (p.energy - amount).max(0.);
+            p.flash = 0.15;
+            if p.energy <= 0. {
+                let pose = self.pose(target);
+                let speed = self.pilots[target].speed as f32;
+                let d = &mut self.drivers[target];
+                d.motion.crash_velocity = pose.basis.z_axis * speed;
+                d.motion.crash_normal = Vec3::ZERO;
+                d.motion.crash_id += 1;
+                d.crash_time = 0.;
+                self.pilots[target].crashed = true;
+                self.destroyed = Some((owner, target, self.clock));
+            }
+            return;
         }
         let p = &mut self.pilots[target];
         p.energy = (p.energy - amount).max(0.);
@@ -1002,6 +1028,7 @@ impl Race {
                                     distance: self.pilots[i].distance - 1.8,
                                     time: 0.,
                                     lob,
+                                    burn_at: 0.,
                                 })},
                                 _ => {
                                     self.script_error =
@@ -1056,8 +1083,9 @@ impl Race {
                 p.trail.push_back(p.position);
             }
             let before = p.previous;
-            let hit = p.time > 0.38
+            let hit = p.time > 0.38_f64.max(p.burn_at)
                 && (0..self.pilots.len()).any(|j| {
+                    // The cruise missile is after the leader of the race.
                     if j == p.owner || self.pilots[j].crashed || self.pilots[j].finished {
                         return false;
                     }
@@ -1153,7 +1181,8 @@ mod tests {
                 saw_lock = p.locked;
                 break;
             }
-            if p.time > 1.05 {
+            // Hold + release (1.05 s) and the blend onto the route (0.7 s).
+            if p.time > 1.8 {
                 assert!(
                     p.position
                         .distance(r.world.track.sample(p.distance).point(p.x, 10.))
@@ -1166,13 +1195,42 @@ mod tests {
             "must catch the moving leader rather than orbit/cut through corners"
         );
     }
+    /// Joep, 10 December 2026: the launch is a moment. The missile stays in
+    /// its rack while the engine lights, climbs slowly off the moving car,
+    /// riding along with it, and only then burns away ahead of it.
+    #[test]
+    fn missile_launch_holds_climbs_then_burns_away() {
+        let mut r = missile_race();
+        let mut p = r.projectiles.remove(0);
+        let mut ticks = 0;
+        let rack = |r: &Race| { let o = r.pose(0); o.origin + o.basis * Vec3::new(0., 1.15, -1.8) };
+        while p.time < 0.4 {
+            p.time += DT; p.previous = p.position; ticks += 1;
+            r.pilots[0].distance += 200. * DT;
+            r.guide_missile(&mut p).unwrap();
+            assert!(p.position.distance(rack(&r)) < 0.01, "in the rack, tick {ticks}");
+        }
+        while p.time < 1.0 {
+            p.time += DT; p.previous = p.position;
+            r.pilots[0].distance += 200. * DT;
+            r.guide_missile(&mut p).unwrap();
+        }
+        let above = (p.position - rack(&r)).dot(r.pose(0).basis.y_axis);
+        assert!(above > 3.5 && p.position.distance(rack(&r)) < 8., "climbed clear but still with the car: {above}");
+        while p.time < 2.0 {
+            p.time += DT; p.previous = p.position;
+            r.pilots[0].distance += 200. * DT;
+            r.guide_missile(&mut p).unwrap();
+        }
+        assert!(p.distance > r.pilots[0].distance + 100., "burned away ahead");
+    }
     #[test]
     fn missile_retargets_leader_until_laser_lock_then_keeps_target() {
         let mut r = missile_race();
         let mut p = r.projectiles.remove(0);
         r.drivers[2].rank = 1;
         r.drivers[1].rank = 4;
-        p.time = 1.2;
+        p.time = 1.4;
         r.guide_missile(&mut p).unwrap();
         assert_eq!(p.target, Some(2));
         r.pilots[2].distance = p.distance + 60.;
@@ -1201,6 +1259,45 @@ mod tests {
         assert!(r.pilots[2].energy < 100.);
         assert_eq!(r.pilots[1].energy, 100.);
     }
+    /// Off an open edge the ship falls only once its whole hull is past it.
+    #[test]
+    fn falls_only_when_the_whole_ship_is_off_the_road() {
+        let probe = |over: f64| {
+            let mut r = Race::new(35, "easy", "city", 1, 1);
+            r.countdown = 0.;
+            for n in &mut r.world.track.nodes { n.rails = false; n.air_gap = false; n.dead_gap = false; n.split_gap = 0.; }
+            r.drivers[0].bot = false;
+            let width = r.world.track.sample(r.pilots[0].distance).geometry.width;
+            r.pilots[0].x = width + over;
+            r.pilots[0].heading = 0.;
+            r.step(&[Controls::default()]);
+            r.pilots[0].airborne
+        };
+        assert!(!probe(2.), "centre past the edge, jets still over the road");
+        assert!(probe(6.), "whole hull past the edge");
+    }
+    /// Joep, 10 December 2026: a finished ship can still be shot. It blows
+    /// up, keeps its result and comes back on its victory lap.
+    #[test]
+    fn finished_ships_can_be_shot_and_come_back() {
+        let mut r = Race::new(35, "easy", "city", 2, 1);
+        r.countdown = 0.;
+        r.pilots[1].finished = true;
+        r.drivers[1].finish_time = Some(61.);
+        r.step(&[]);
+        assert!(r.drivers[1].victory.is_some());
+        assert_eq!(r.target(0, -1., 1.0e5), Some(1), "aimed weapons see it");
+        let crash = r.drivers[1].motion.crash_id;
+        r.damage(0, 1, 30., 0.);
+        assert!(r.pilots[1].energy < 100. && !r.pilots[1].crashed);
+        r.damage(0, 1, 500., 0.);
+        assert!(r.pilots[1].crashed && r.drivers[1].motion.crash_id == crash + 1);
+        assert_eq!(r.destroyed.map(|d| d.1), Some(1));
+        let ticks = (r.balance.respawn_seconds / DT) as usize + 2;
+        for _ in 0..ticks { r.step(&[]); }
+        assert!(!r.pilots[1].crashed && r.pilots[1].finished && r.pilots[1].energy == 100.);
+        assert_eq!(r.drivers[1].finish_time, Some(61.));
+    }
     #[test]
     fn emp_uses_world_radius_including_altitude_and_spares_distant_missiles() {
         let mut r=missile_race();let center=r.pose(0).origin;
@@ -1222,7 +1319,7 @@ mod tests {
         for p in r.pilots.iter_mut().skip(1) {
             p.finished = true;
         }
-        for _ in 0..480 {
+        for _ in 0..600 {
             r.clock += DT;
             r.weapons(&[]);
         }

@@ -28,13 +28,24 @@ pub const PHONE_SHARE: usize = 250;
 const BROWSER_VARIETY: usize = 2;
 
 use crate::config::HumanPool;
-use crate::online::{self, WDistant, WDoll, WHuman};
+use crate::online::{self, CrowdUpdate, WDoll, WHuman};
 
 const RIG_JSON: &[u8] = include_bytes!("../../../assets/humans/rig/player-rig.json");
 const RIG_ANIM: &[u8] = include_bytes!("../../../assets/humans/rig/player.anim.bin");
 
 /// Where unused actors wait.
 const HIDDEN: Vec3 = Vec3::new(0.0, -500.0, 0.0);
+/// Walking frames of the distant residents per cycle (a standing frame follows).
+pub(crate) const STREET_FRAMES: usize = 12;
+/// Triangles of a distant resident: its own fitted body, simplified.
+pub(crate) const STREET_TRIANGLES: usize = 900;
+
+/// The distant residents' colour channels (shirt, trousers, shoes, skin,
+/// hair) of each fitted surface tag (`StreetMaterials::dress`).
+fn street_channel(tag: u32) -> Option<u8> {
+    Some(match tag { 12 | 15 | 16 => 0, 14 => 1, 3 | 17 => 2, 20..=22 => 4, _ => 3 })
+}
+
 
 /// The capture skeleton's bones and the rig's joint names.
 const JOINTS: [(Bone, &str); BONES] = [
@@ -190,6 +201,9 @@ impl Rig {
         }
         Ok(Rig { character, lib, joint, skeleton, palms, capture, walk, jog, sprint, idle, crouch, crouch_idle, clips })
     }
+
+    /// Metres one walking cycle covers at the rig's size.
+    pub(crate) fn walk_metres(&self) -> f32 { self.walk.metres }
 
     /// A person's skeleton: the rig's with the spine, head and arms where
     /// that person's body has them (`Character::warp_human_joints`).
@@ -397,10 +411,36 @@ impl Pool {
         self.person(name, k + 733).body_scale() / source
     }
 
+    /// The distant resident of `body`: that body's own fitted model cut to
+    /// about `STREET_TRIANGLES`, posed on its own skeleton by the same walk
+    /// the fitted people use, `STREET_FRAMES` phases of one cycle and then
+    /// standing. Each frame is (positions, normals, triangles, channel per triangle).
+    fn street_frames(&self, rig: &Rig, name: &str, body: usize) -> (assets::skinned::FarMesh, Vec<(Vec<Vec3>, Vec<Vec3>)>) {
+        let model = &self.models[body % self.models.len()];
+        let far = model.far_mesh(STREET_TRIANGLES, street_channel, Some((3, &[0, 1, 2])));
+        let skeleton = self.skeleton(rig, name, body);
+        let mut palette = vec![Mat4::IDENTITY; model.joint_count];
+        let frames = (0..=STREET_FRAMES).map(|k| {
+            let standing = k == STREET_FRAMES;
+            let gait = Gait { phase: k as f32 / STREET_FRAMES as f32, speed: if standing { 0.0 } else { 1.3 } };
+            let p = Person::posed(name, body, gait);
+            pose(rig, skeleton, &p, self.zombie, 1.0, &mut palette);
+            far.pose(&palette)
+        }).collect();
+        (far, frames)
+    }
+
     /// The skeleton of the person in `slot`.
     fn skeleton<'a>(&'a self, rig: &'a Rig, name: &str, slot: usize) -> &'a Skeleton {
         let all = self.skeletons.get_or_init(|| (0..self.cfg.variety.max(1)).filter_map(|k| rig.skeleton_of(&self.person(name, k)).ok()).collect());
         all.get(slot % self.cfg.variety.max(1)).unwrap_or(&rig.skeleton)
+    }
+}
+
+impl Person {
+    /// A person standing at the origin in `gait`, for baking poses.
+    fn posed(pool: &str, slot: usize, gait: Gait) -> Self {
+        Person { pool: pool.to_string(), slot, look: slot, size: Vec3::ONE, resident: None, pos: Vec3::ZERO, yaw: 0.0, visible: true, prev_pos: Vec3::ZERO, prev_yaw: 0.0, legs: 0.0, prev_legs: 0.0, from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, age: 0.0, fresh: false }
     }
 }
 
@@ -714,11 +754,17 @@ impl Humans {
             if pool.cfg.distant == 0 { continue; }
             pool.looks = (0..pool.look_count()).map(|i| pool.street_look(name, i)).collect();
             let sizes = (0..pool.look_count()).map(|i| pool.street_size(name, i)).collect();
-            pool.distant.attach(scene, pool.cfg.distant, &pool.looks, sizes, pool.cfg.variety.max(1), pool.cfg.skin.as_deref().and_then(parse_rgb));
+            let bodies: Vec<_> = (0..pool.cfg.variety.max(1)).map(|b| pool.street_frames(rig, name, b)).collect();
+            pool.distant.attach(scene, pool.cfg.distant, &pool.looks, sizes, pool.cfg.variety.max(1), pool.cfg.skin.as_deref().and_then(parse_rgb), &bodies, rig.walk_metres());
         }
         self.palettes = palettes;
         self.attached = true;
         Ok(note)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn street_frames_for_test(&self, pool: &str, body: usize) -> (assets::skinned::FarMesh, Vec<(Vec<Vec3>, Vec<Vec3>)>) {
+        self.pools[pool].street_frames(Rig::shared().unwrap(), pool, body)
     }
 
     pub fn attached(&self) -> bool { self.attached }
@@ -800,11 +846,15 @@ impl Humans {
         true
     }
 
-    /// Everyone as an online follower needs them (`online.rs`): the people,
-    /// and each street-crowd pool's latest batch with its number.
-    pub(crate) fn mirror_out(&self) -> (BTreeMap<u32, WHuman>, Vec<(String, u64, WDistant)>) {
+    pub(crate) fn distant_crowds(&self) -> impl Iterator<Item = (&str, &crate::distant_humans::Distant)> {
+        self.pools.iter().filter(|(_, pool)| pool.cfg.distant > 0)
+            .map(|(name, pool)| (name.as_str(), &pool.distant))
+    }
+
+    /// The fitted people as an online follower sees them.
+    pub(crate) fn mirror_people(&self) -> BTreeMap<u32, WHuman> {
         let rig = Rig::shared().ok();
-        let people = self.people.iter().map(|(&id, p)| {
+        self.people.iter().map(|(&id, p)| {
             let doll = rig.and_then(|rig| {
                 let mut palette = vec![Mat4::IDENTITY; rig.character.joint_count];
                 let centre = doll_pose(rig, &self.dolls, &self.mirrored_dolls, id, 1.0, &mut palette)?;
@@ -818,19 +868,13 @@ impl Humans {
                 coil: (p.coil.clamp(-1.0, 1.0) * 10000.0).round() as i16,
                 hold: [online::mm(p.hold.grip), online::mm(p.hold.support)], pitch: online::angle(p.hold.pitch), doll,
             })
-        }).collect();
-        let crowds = self.pools.iter().filter(|(_, pool)| pool.cfg.distant > 0)
-            .map(|(name, pool)| (name.clone(), pool.distant.generation(), pool.distant.mirror_out())).collect();
-        (people, crowds)
+        }).collect()
     }
 
     /// An online follower: show these people as the host has them (and
     /// forget `gone`), and the street crowds' new batches.
-    pub(crate) fn mirror_in(&mut self, people: &[(u32, WHuman)], gone: &[u32], crowds: &[(String, WDistant)]) {
+    pub(crate) fn mirror_in(&mut self, people: &[(u32, WHuman)], gone: &[u32], crowds: &[(String, CrowdUpdate)]) {
         for id in gone { self.remove(*id); }
-        for (pool, d) in crowds {
-            if let Some(p) = self.pools.get_mut(pool) { p.distant.mirror_in(d); }
-        }
         for (id, w) in people {
             let Some(pool) = self.pools.get_mut(&w.pool) else { continue };
             let slot = w.slot as usize;
@@ -847,7 +891,6 @@ impl Humans {
                 self.people.insert(*id, Person { pool: w.pool.clone(), slot, look: 0, size: Vec3::ONE, resident: None, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, from: Gait::default(), to: Gait::default(), pose: String::new(), hold: Hold::default(), prev_hold: Hold::default(), t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, age: (hash(*id as u64, 7) % 1000) as f32 * 0.01, fresh: true });
                 self.next = self.next.max(id + 1);
             }
-            if let Some(key) = w.resident && let Some(pool) = self.pools.get_mut(&w.pool) { pool.distant.set_fitted(key as usize, true); }
             let p = self.people.get_mut(id).unwrap();
             p.look = w.look as usize;
             p.size = online::unmm(w.size);
@@ -867,6 +910,11 @@ impl Humans {
                 }
                 None => { self.mirrored_dolls.remove(id); }
             }
+        }
+        // Removal can return a fitted resident to its street slot. The host's
+        // final visibility for that slot takes precedence.
+        for (pool, update) in crowds {
+            if let Some(pool) = self.pools.get_mut(pool) { pool.distant.apply_update(update); }
         }
     }
 

@@ -4,6 +4,7 @@
 //! fixed ticks, keyboard, mouse and gamepads (Gamepad API), the game's
 //! frame and HUD. No debug menu, screenshots, HDR or adaptive quality yet.
 
+use crate::room_lighting::RoomLighting;
 use crate::{Draw, Frame, Game, Output, Screen, input::Devices};
 use render::{Gpu, Renderer};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
@@ -23,6 +24,8 @@ thread_local! {
     static EXIT: RefCell<Option<Box<dyn FnMut(Exit) -> bool>>> = const { RefCell::new(None) };
     /// Players who joined since the last tick ([`player_joins`]).
     static JOINS: RefCell<Vec<(String, Option<[f32; 3]>)>> = const { RefCell::new(Vec::new()) };
+    /// Seats (controls order) whose players left since the last tick ([`player_leaves`]).
+    static LEAVES: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
     /// The host's players' names and colours, with a version ([`set_players`]).
     static NAMED: RefCell<(u64, Vec<(String, Option<[f32; 3]>)>)> = const { RefCell::new((0, Vec::new())) };
     /// The running game's [`crate::Game::takes_joins`], each frame.
@@ -178,6 +181,8 @@ pub fn progress(fraction: Option<f32>, step: &str) {
     web_sys::console::log_1(&format!("loading: {step}").into());
     // Work the player didn't ask for (a game prepared ahead): logged only.
     if MUTED.with(|m| m.get()) > 0 { return; }
+    // Measured once this device has loaded the game (load_report.rs).
+    let fraction = crate::load_report::shown(fraction, step);
     LAST_PROGRESS.with(|l| *l.borrow_mut() = (fraction, step.to_string()));
     match fraction { Some(f) => curtain_progress(f, step), None => curtain(None) }
     if fraction.is_some() && QUIET.with(|q| q.get().1) { return; }
@@ -187,6 +192,7 @@ pub fn progress(fraction: Option<f32>, step: &str) {
 /// [`progress`] without the console line, for counters updated often.
 fn update_progress(fraction: Option<f32>, step: &str) {
     if MUTED.with(|m| m.get()) > 0 { return; }
+    let fraction = crate::load_report::shown(fraction, step);
     LAST_PROGRESS.with(|l| *l.borrow_mut() = (fraction, step.to_string()));
     if let Some(f) = fraction { curtain_progress(f, step); }
     if fraction.is_some() && QUIET.with(|q| q.get().1) { return; }
@@ -410,6 +416,8 @@ fn set_audio_aside() {
 /// held for it plays.
 fn on_screen() {
     ON_SCREEN.with(|n| n.set(n.get() + 1));
+    // A timed load (load_report::begin) ends here: learned and reported.
+    crate::load_report::finish();
     // The first loading screen stays while the game up next gets ready
     // behind it ([`hold_first_cover`]).
     if first_cover() { update_progress(Some(0.97), "Getting the first game ready") } else { progress(None, "Ready") }
@@ -451,7 +459,11 @@ thread_local! {
 
 /// The last [`progress`] reported (also after the first frame, when the
 /// page may show it its own way, as the Game Room's loading card).
-pub fn loading() -> (Option<f32>, String) { LAST_PROGRESS.with(|l| l.borrow().clone()) }
+pub fn loading() -> (Option<f32>, String) {
+    let (f, step) = LAST_PROGRESS.with(|l| l.borrow().clone());
+    // Between calls, the measured bar moves on through a long step.
+    match f.and_then(|_| crate::load_report::live(&step)) { Some((m, words)) => (Some(m.max(f.unwrap_or(0.0))), words), None => (f, step) }
+}
 
 fn show_progress(fraction: Option<f32>, step: &str) {
     page("progress", &[fraction.map_or(wasm_bindgen::JsValue::NULL, |f| f.clamp(0.0, 1.0).into()), step.into()]);
@@ -1010,7 +1022,7 @@ fn room_compact() -> bool {
     match query_param("shade").as_deref() {
         Some("full") => false,
         _ if firefox() => true,
-        _ => !IN_GAME.with(std::cell::Cell::get) && ROOM_SHADE.get() != 2,
+        _ => !IN_GAME.with(std::cell::Cell::get) && ROOM_LIGHTING.get() != RoomLighting::FullActive,
     }
 }
 
@@ -1238,9 +1250,7 @@ pub enum Exit {
 /// a quit game keeps running.
 thread_local! {
     static IN_GAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// The room's lighting: 0 compact (its first frames), 1 the full one
-    /// compiling in the background, 3 compiled, 2 full ([`room_shade_later`]).
-    static ROOM_SHADE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    static ROOM_LIGHTING: std::cell::Cell<RoomLighting> = const { std::cell::Cell::new(RoomLighting::Compact) };
     /// F4 went down: a game leaves to report a bug on its next tick, the room reads it with [`take_report_key`].
     static REPORT_KEY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -1253,6 +1263,29 @@ thread_local! {
     static WANTS_STATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static LAST_STATE: RefCell<Option<String>> = const { RefCell::new(None) };
 }
+
+/// The pipeline log (render::pipeline_log, KERN_PIPELINE_LOG natively):
+/// `window.warp.pipeline_log(true)` before the room or a game makes its
+/// renderer records one JSON line per shader module and pipeline made on this
+/// module (page or game worker); `pipeline_log_take()` returns them, one per
+/// line, and empties the list; `pipeline_log_mark("game")` separates phases.
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn pipeline_log(on: bool) { render::pipeline_log::collect(on); }
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn pipeline_log_take() -> String { render::pipeline_log::take().join("\n") }
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn pipeline_log_mark(name: &str) { render::pipeline_log::mark(name); }
+
+/// The quality slider (app::quality::Slider) from the page, for testing
+/// and a settings screen: `window.warp.set_quality_slider("auto:85")`,
+/// `"70"` (pinned) or `"auto"`. Returns false for text it does not read.
+/// Like the pipeline log it is per module: call it on the one that renders.
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn set_quality_slider(value: &str) -> bool {
+    crate::quality::Slider::parse(value).map(crate::quality::set_slider).is_some()
+}
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn quality_slider() -> String { crate::quality::slider().to_string() }
 
 /// Ask the running game for its next Game::state snapshot and take the previous
 /// reply, if any. Poll the module which owns the canvas (page or game worker).
@@ -1281,7 +1314,7 @@ pub fn in_game() -> bool { IN_GAME.with(std::cell::Cell::get) }
 /// The room's renderer is made for good: its full lighting is in (or it
 /// keeps the compact one). Until then a renderer made for another game
 /// could set the global render hooks the room's next renderer reads.
-pub fn room_lighting_settled() -> bool { ROOM_SHADE.get() == 2 || !room_shade_later() }
+pub fn room_lighting_settled() -> bool { ROOM_LIGHTING.get() == RoomLighting::FullActive || !room_shade_later() }
 
 pub fn on_exit(f: impl FnMut(Exit) -> bool + 'static) { EXIT.with(|e| *e.borrow_mut() = Some(Box::new(f))); }
 
@@ -1302,6 +1335,11 @@ fn exit(why: Exit) -> bool {
 /// must then drive the game's next player in controls order.
 pub fn player_joins(name: &str, color: Option<[f32; 3]>) { JOINS.with(|j| j.borrow_mut().push((name.to_string(), color))); }
 
+/// The player in controls order `seat` left the party while the game on
+/// screen runs: it gets [`crate::Game::player_leaves`] before its next tick.
+/// (A game parked behind the room: call it on the [`Parked`] game itself.)
+pub fn player_leaves(seat: usize) { LEAVES.with(|l| l.borrow_mut().push(seat)); }
+
 /// The host's players in controls order, with names and colours: the
 /// running game gets [`crate::Game::players_named`] when they change, and
 /// a game that comes on (loaded or resumed) gets them before its first tick.
@@ -1314,6 +1352,10 @@ pub fn set_players(players: Vec<(String, Option<[f32; 3]>)>) {
 
 /// Apply queued joins and profile changes before routing the next tick's input.
 pub(crate) fn sync_party(game: &mut dyn Game, named: &mut u64, title: &str) {
+    for seat in LEAVES.with(|l| std::mem::take(&mut *l.borrow_mut())) {
+        let gone = game.player_leaves(seat);
+        log(&format!("{title}: seat {seat} left{}", if gone { "; the game goes on without them" } else { "; kept until the next round" }));
+    }
     for (name, color) in JOINS.with(|j| std::mem::take(&mut *j.borrow_mut())) {
         let joined = game.player_joins(Some(&name), color);
         log(&format!("{title}: {name} {}", if joined { "joined the game" } else { "joins from the next game" }));
@@ -1647,8 +1689,11 @@ impl Shell {
         }
         // The room is up with the compact lighting: compile the full one in
         // the background (a stand-in scene, as above), then swap renderers.
-        if !IN_GAME.with(std::cell::Cell::get) && live.renderer.is_some() && ROOM_SHADE.get() == 0 && room_shade_later() && !room_forward() && prewarm() && room_steady() {
-            ROOM_SHADE.set(1);
+        let lobby_has_renderer = !IN_GAME.get() && live.renderer.is_some();
+        if lobby_has_renderer && ROOM_LIGHTING.get() == RoomLighting::Compact
+            && room_shade_later() && !room_forward() && prewarm() && room_steady()
+        {
+            ROOM_LIGHTING.set(RoomLighting::CompilingFull);
             let t = Instant::now();
             wgpu::webgpu::set_prewarm(true); render::frame::set_pipelines_only(true);
             render::frame::set_force_compact_shade(false);
@@ -1668,13 +1713,13 @@ impl Shell {
                 let _kept = wasm_bindgen_futures::JsFuture::from(all).await;
                 log(&format!("{title}: full lighting compiled in {:.0} ms", t.elapsed().as_secs_f32() * 1000.0));
                 log_slowest_pipelines(&title, start);
-                if ROOM_SHADE.get() == 1 { ROOM_SHADE.set(3); }
+                ROOM_LIGHTING.set(ROOM_LIGHTING.get().compile_finished());
             });
         }
         // Compiled: the room makes its renderer again with it (the pipelines
         // come from wgpu's memo, no compile).
-        if !IN_GAME.with(std::cell::Cell::get) && live.renderer.is_some() && ROOM_SHADE.get() == 3 {
-            ROOM_SHADE.set(2);
+        if ROOM_LIGHTING.get().can_activate(lobby_has_renderer) {
+            ROOM_LIGHTING.set(RoomLighting::FullActive);
             live.renderer = None;
             log(&format!("{}: full lighting", self.cfg.title));
         }
@@ -1753,6 +1798,7 @@ impl Shell {
         let wait_ms = ms(t_out);
         let view = texture.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(live.config.format.add_srgb_suffix()), ..Default::default() });
         let quality = self.quality.get_or_insert_with(|| crate::quality::AdaptiveQuality::new(chase(self.game.target_fps()), screen_hz(self.mobile), Instant::now()).unwrap_or_else(|| unreachable!()));
+        if quality.set_slider(crate::quality::slider()) { log(&format!("{}: quality slider moved, {}", self.cfg.title, quality.label())); }
         // The refresh rate just became known: chase what the screen can show.
         if REFRESH.with(|r| { let (hz, used) = r.get(); r.set((hz, true)); hz.is_some() && !used }) { quality.set_target_fps(chase(self.game.target_fps()), screen_hz(self.mobile)); }
         // As natively: a large canvas starts from 1440 lines, 0 is native,

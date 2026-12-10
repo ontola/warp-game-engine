@@ -106,3 +106,11 @@ sound("ambience", function()
   local cicada = bandpass(noise(), 4600, 5) * (0.5 + square(46) * 0.5) * (0.6 + wander(0.3) * 0.4) * 0.1 * param("cicadas", 0)
   return (wind * 0.5 + whistle + (bird + bird2) * param("birds", 1) + cicada) * param("gain", 1) * adsr(0.6, 0.1, 1, 0.6)
 end)
+
+-- Rain on the trail: a steady hiss with a soft patter under it.
+sound("rain", function()
+  loop()
+  local hiss = bandpass(noise(), 5200 + wander(0.2) * 600, 0.6) * (0.75 + wander(0.6) * 0.25)
+  local patter = bandpass(noise("pink"), 950, 0.8) * (0.6 + wander(3) * 0.4)
+  return (hiss * 0.3 + patter * 0.25) * param("gain", 1) * adsr(0.8, 0.1, 1, 0.8)
+end)

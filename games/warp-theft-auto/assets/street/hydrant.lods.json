@@ -1,0 +1,4 @@
+{"levels": [
+    {"model": "hydrant_lod1.glb", "below_px": 400},
+    {"model": "hydrant_lod2.glb", "below_px": 400}
+]}

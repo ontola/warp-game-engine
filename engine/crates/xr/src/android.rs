@@ -20,6 +20,9 @@ fn swapchain(session:&xr::Session<xr::Vulkan>,size:[u32;2],layers:u32)->Result<x
 /// Keep lifecycle callbacks responsive even while the driver compiles pipelines.
 /// The game is created on the render thread; it need not be Send.
 pub fn run<G: Game + 'static>(app:AndroidApp, make:impl FnOnce()->Result<G,String> + Send + 'static)->Result<()> {
+    // The eyes are RGBA8 sRGB swapchain images: renderers made from here on
+    // make the low tier's sRGB pipelines with themselves, not in a frame.
+    render::frame::set_direct_eyes_srgb(true);
     let stop=Arc::new(AtomicBool::new(false));
     let worker_app=app.clone(); let worker_stop=stop.clone();
     let worker=std::thread::Builder::new().name("warp-openxr".into()).spawn(move || {

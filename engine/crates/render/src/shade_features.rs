@@ -63,6 +63,40 @@ pub const REGION_WORD: usize = 6;
 /// Road data pointer of a style block (its far forest params' metal).
 pub const ROAD_WORD: usize = 2;
 
+/// How many features [`ShadeFeatures::roundable`] lists: foliage,
+/// irradiance, skin_hair, cars, tracks, terrain, grass.
+pub const ROUNDABLE: usize = 7;
+
+/// The fixed feature profiles, smallest first, each holding the one before
+/// (KERN_SHADE_PROFILES; shared-shade-plan.md step 4), over the roundable
+/// features in [`ShadeFeatures::roundable`] order. Every profile is a set of
+/// shade kernels the room may have to warm, so the list stays short.
+/// - `base`: foliage, the irradiance volume, skin and hair. The room's own
+///   scene (foliage, irradiance) and every Luau game without vehicles or
+///   terrain land here.
+///
+/// A scene with a feature no profile has (cars, tyre tracks, terrain,
+/// grass: Sideways) keeps its exact features. A `vehicles` profile with
+/// everything on had one game in it, so it shared nothing, and its bigger
+/// kernels made Sideways' first frame in Chromium on an RTX 5070 Ti about
+/// 40 s slower (100 to 108 s before, 138 to 151 s with it, 10 December
+/// 2026).
+pub const PROFILES: [(&str, [bool; ROUNDABLE]); 1] = [
+    ("base", [true, true, true, false, false, false, false]),
+];
+
+/// Whether the shade constants use [`ShadeFeatures::profile`] instead of
+/// the scene's exact features: `KERN_SHADE_PROFILES=1`/`0` forces it; by
+/// default on in a browser (wasm32) and with the compact shade, where a
+/// kernel shared with the room or another game saves a cold compile, and
+/// off for the native full shade, which wants the leanest kernel and has a
+/// disk pipeline cache.
+pub fn profiles_on(compact_shade: bool) -> bool {
+    if crate::switches::SHADE_PROFILES.on() { return true; }
+    if crate::switches::SHADE_PROFILES.off() { return false; }
+    cfg!(target_arch = "wasm32") || compact_shade
+}
+
 impl ShadeFeatures {
     pub const ALL: Self = Self { low_surface_detail: false, cars: true, grass: true, grass_shade: true, tracks: true, world_terrain: true, foliage_pages: true, meadow: true, terrain: true, foliage: true, procedural: true, irradiance: true, field_regions: true, field_roads: true, skin_hair: true };
 
@@ -99,6 +133,58 @@ impl ShadeFeatures {
         features
     }
 
+    /// For the constants only: `KERN_SHADE_FEATURES=+cars,+terrain,...`
+    /// compiles those paths in although the scene cannot reach them, while
+    /// the renderer keeps deciding passes from the scene's exact features
+    /// (as with a profile), to check that a feature is image neutral.
+    pub fn with_forced(mut self) -> Self {
+        let on = crate::switches::SHADE_FEATURES.get().unwrap_or_default();
+        for name in on.split(',').filter_map(|f| f.trim().strip_prefix('+')) {
+            match name {
+                "cars" => self.cars = true, "grass" => self.grass = true, "grass_shade" => self.grass_shade = true,
+                "tracks" => self.tracks = true, "world_terrain" => self.world_terrain = true,
+                "foliage_pages" => self.foliage_pages = true, "meadow" => self.meadow = true,
+                "terrain" => self.terrain = true, "foliage" => self.foliage = true, "procedural" => self.procedural = true,
+                "irradiance" => self.irradiance = true, "field_regions" => self.field_regions = true,
+                "field_roads" => self.field_roads = true, "skin_hair" => self.skin_hair = true,
+                _ => {}
+            }
+        }
+        self
+    }
+
+    /// The features a profile may turn on although the scene lacks them:
+    /// those the shader reaches only through a material flag of that
+    /// feature (or an irradiance volume), so with no such material (or no
+    /// volume) the enabled path is never taken and the picture is the same.
+    /// The rest stay exactly as the scene has them: `grass_shade`,
+    /// `world_terrain`, `foliage_pages` and `meadow` read resources made for
+    /// the scene, the field features read the terrain's style blocks,
+    /// `low_surface_detail` is a quality choice, and `procedural` also lights
+    /// molten debris by an instance flag (shade.wgsl, MOLTEN_DEBRIS) that no
+    /// material announces.
+    pub fn roundable(&self) -> [bool; ROUNDABLE] {
+        [self.foliage, self.irradiance, self.skin_hair, self.cars, self.tracks, self.terrain, self.grass]
+    }
+    fn with_roundable(self, r: [bool; ROUNDABLE]) -> Self {
+        let [foliage, irradiance, skin_hair, cars, tracks, terrain, grass] = r;
+        Self { foliage, irradiance, skin_hair, cars, tracks, terrain, grass, ..self }
+    }
+
+    /// The smallest profile ([`PROFILES`]) that holds this scene's roundable
+    /// features, and the features with those turned on as the profile has
+    /// them (the others unchanged). Two scenes in one profile give the same
+    /// constants for every shade kernel unless a non-roundable feature or a
+    /// non-feature constant differs.
+    pub fn profile(&self) -> (&'static str, Self) {
+        let need = self.roundable();
+        match PROFILES.iter().find(|(_, has)| need.iter().zip(has).all(|(n, h)| !n || *h)) {
+            Some((name, has)) => (name, self.with_roundable(*has)),
+            // No profile holds it: the scene's own features.
+            None => ("exact", *self),
+        }
+    }
+
     /// Pipeline constants for the shade module, with the two existing ones.
     pub fn constants(&self, rock_variation: bool, skip_hidden_meadow: bool) -> Vec<(&'static str, f64)> {
         let b = |v: bool| if v { 1.0 } else { 0.0 };
@@ -123,6 +209,21 @@ impl ShadeFeatures {
         ]
     }
 }
+
+/// The room's and the games' scene features (roundable ones and
+/// `procedural`) from their pipeline logs, with the profile each lands on.
+#[cfg(test)]
+pub(crate) const REAL_SCENES: &[(&str, &[&str], &str)] = &[
+    ("room", &["foliage", "irradiance"], "base"),
+    ("hello-warp", &[], "base"),
+    ("neon-siege", &[], "base"),
+    ("neon-trails", &[], "base"),
+    ("stack-together", &[], "base"),
+    ("downhill-rush", &[], "base"),
+    ("relay-keepers", &[], "base"),
+    ("dead-miles", &["foliage", "skin_hair"], "base"),
+    ("warp-theft-auto", &["foliage", "irradiance", "skin_hair"], "base"),
+];
 
 #[cfg(test)]
 mod tests {
@@ -149,6 +250,90 @@ mod tests {
         let f = ShadeFeatures::for_scene(&scene, false, false, true);
         // Skin bits sit above the car tag: no car shading is compiled for them.
         assert!(f.skin_hair && !f.cars);
+    }
+
+    fn from_roundable(r: [bool; ROUNDABLE]) -> ShadeFeatures {
+        ShadeFeatures { low_surface_detail: false, cars: false, grass: false, grass_shade: false, tracks: false, world_terrain: false,
+            foliage_pages: false, meadow: false, terrain: false, foliage: false, procedural: false, irradiance: false,
+            field_regions: false, field_roads: false, skin_hair: false }.with_roundable(r)
+    }
+    fn subset(a: &[bool; ROUNDABLE], b: &[bool; ROUNDABLE]) -> bool { a.iter().zip(b).all(|(x, y)| !x || *y) }
+
+    #[test]
+    fn profiles_are_ordered_and_the_last_holds_everything() {
+        for pair in PROFILES.windows(2) { assert!(subset(&pair[0].1, &pair[1].1) && pair[0].1 != pair[1].1, "{} then {}", pair[0].0, pair[1].0); }
+        assert_eq!(ShadeFeatures::ALL.roundable(), [true; ROUNDABLE]);
+    }
+
+    /// Every set of features rounds up to the first profile that holds it,
+    /// keeps what is not roundable, and never turns a feature off.
+    #[test]
+    fn rounding_is_the_smallest_profile_holding_the_scene() {
+        for bits in 0u32..(1 << ROUNDABLE) {
+            let r: [bool; ROUNDABLE] = std::array::from_fn(|i| bits & (1 << i) != 0);
+            for extra in [false, true] {
+                let mut f = from_roundable(r);
+                f.procedural = extra; f.meadow = extra; f.low_surface_detail = extra; f.field_roads = extra;
+                let (name, p) = f.profile();
+                match PROFILES.iter().position(|(n, _)| *n == name) {
+                    Some(at) => {
+                        assert_eq!(p.roundable(), PROFILES[at].1);
+                        assert!(PROFILES[..at].iter().all(|(_, has)| !subset(&r, has)), "{bits:b}: an earlier profile holds it");
+                    }
+                    // No profile holds it: exactly the scene's features.
+                    None => {
+                        assert_eq!(name, "exact");
+                        assert_eq!(p.roundable(), r);
+                        assert!(PROFILES.iter().all(|(_, has)| !subset(&r, has)), "{bits:b}: a profile holds it");
+                    }
+                }
+                assert!(subset(&r, &p.roundable()));
+                assert_eq!((p.procedural, p.meadow, p.low_surface_detail, p.field_roads, p.grass_shade, p.world_terrain), (extra, extra, extra, extra, false, false));
+            }
+        }
+    }
+
+    /// The feature sets of the room and the games as their pipeline logs
+    /// show them (shader-share-report.py, 9 December 2026): each is inside
+    /// its profile, and the room and the Luau games without vehicles share
+    /// one.
+    #[test]
+    fn real_scenes_land_on_their_profiles() {
+        let set = |names: &[&str]| {
+            let mut f = from_roundable([false; ROUNDABLE]);
+            for n in names {
+                match *n {
+                    "foliage" => f.foliage = true, "irradiance" => f.irradiance = true, "skin_hair" => f.skin_hair = true,
+                    "cars" => f.cars = true, "tracks" => f.tracks = true, "terrain" => f.terrain = true, "grass" => f.grass = true,
+                    "procedural" => f.procedural = true, other => panic!("{other}"),
+                }
+            }
+            f
+        };
+        for (scene, features, profile) in REAL_SCENES {
+            let f = set(features);
+            let (name, p) = f.profile();
+            assert_eq!(name, *profile, "{scene}");
+            assert!(subset(&f.roundable(), &p.roundable()), "{scene}");
+        }
+        let room = set(REAL_SCENES[0].1).profile();
+        let plain = set(&[]).profile();
+        assert_eq!(room, plain, "the room and a plain game round to the same features");
+        assert_eq!(room.1.constants(false, false), plain.1.constants(false, false));
+    }
+
+    /// Two different plain scenes: identical constants with profiles.
+    #[test]
+    fn different_plain_scenes_give_identical_constants() {
+        let plain = Material { tint: [0.5; 3], layer: -1, roughness: 0.8, flags: 0, scale: 1.0, metal: 0.0 };
+        let (mut a, mut b) = (Scene::default(), Scene::default());
+        a.add_material(plain);
+        b.add_material(plain);
+        b.add_material(Material { tint: [0.5; 3], layer: -1, roughness: 0.8, flags: crate::scene::SKIN, scale: 1.0, metal: 0.0 });
+        b.add_material(Material { tint: [0.5; 3], layer: -1, roughness: 0.8, flags: THIN_FOLIAGE, scale: 1.0, metal: 0.0 });
+        let (fa, fb) = (ShadeFeatures::for_scene(&a, false, false, false), ShadeFeatures::for_scene(&b, false, false, false));
+        assert_ne!(fa.constants(false, false), fb.constants(false, false));
+        assert_eq!(fa.profile().1.constants(false, false), fb.profile().1.constants(false, false));
     }
 
     #[test]

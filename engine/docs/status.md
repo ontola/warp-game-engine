@@ -89,6 +89,14 @@ Games can opt into [artist lighting and per-view image effects](materials.md#art
   phones/Quest; streaming is by time, not visibility (no feedback-driven
   residency or eviction); grass, meadow and voxel trees ignore weather;
   terrain, road and rock paths ignore material maps.
+- **Authored detail levels for glTF props** (3 December): a
+  `NAME.lods.json` beside a model lets the `warp` runtime switch its
+  entities between cheaper authored levels by size on screen
+  ([guide](warp-cli.md)); the `lod_gate` assets example measures the switch
+  sizes in pixels and writes the manifest. **Opt-in** per model (Warp Theft
+  Auto's bench). **Open:** chosen on the CPU per entity each frame (fine for
+  hundreds of props, not crowds); textured glTFs keep UV seams under
+  cluster LOD only with `warpPreserveShading`, which is not the default.
 - **Portable temporal upscaler** (8 November): `temporal-quality`,
   `-balanced` and `-performance` render at 2/3, 0.58 and 1/2 resolution and
   rebuild the output on every GPU, WebGPU included; motion vectors now cover
@@ -192,8 +200,11 @@ Owned by the foliage work; its working checklist is
   material, sun shadow with contact/SSAO, then light as three kernels
   (`KERN_SPLIT_FULL_SHADE`). Growing Guns FULL 1440p on an M5 Pro: GPU
   median 20.2 to 18.1 ms, p95 32.4 to 24.8 ms. Open: the browser keeps
-  one kernel until measured on WebGPU; scenes with cars, terrain, grass,
-  tracks or meadow still use one kernel.
+  one kernel until measured on WebGPU (`?split_shade=2` opts in); scenes
+  with cars, terrain, grass, tracks or meadow still use one kernel. With
+  `KERN_SPLIT_UNLIT` (browser default, off natively until a GPU A/B)
+  frames without local lights run the split too and the unsplit `shade`
+  is made only on demand.
 - **Opt-in static/dynamic sun split:** retains GPU source and voxel tree
   casters; exact split/full depth oracle covers still, wind, removal and
   restoration. Does not yet skip forest cull/splat work on unchanged pages.
@@ -236,11 +247,22 @@ Luau entities can follow a parent, and native games can resolve named model sock
 - **SpaceRacer:** playable native development port with Luau rules; visual
   and content parity in progress.
 - **Spellstorm** and Splitscreen Club's **Game Room** lobby: being ported.
+- **Loading bar** (every host): measured per step and per renderer section, weighted by this machine's last cold or warm load, and reported to Sentry per game, step and GPU ([loading progress](loading-progress.md)); the same on the browser and Android hosts.
 - **Downhill Rush:** the Godot game ported to Luau (`games/downhill-rush`):
   playable with bots, all five landscapes; checked on the RTX 5070 Ti
   (5.1 ms GPU at 4K with eight riders); synth sound, recordings being picked.
+  Its HUD stickers are tilted and animated with `hud.tilt` (any Luau game
+  can turn and scale boxes, circles and text).
+  Mountains mix seventeen kinds of section (forks, a ridge, one huge ramp,
+  traverses, wooden features, a village, falling rock, herds) and have
+  weather (clear, fog, rain, dusk); the new parts are checked headless and
+  with bots only, not yet played by a person or timed on a GPU.
+- **Bombing Bugs:** the Godot game ported to Luau (`games/bombing-bugs`):
+  playable with bots, all five gardens, the power-ups, curses, gloats and
+  the winner's close-up; synth sound. Checked headless and on lavapipe only,
+  not yet played by a person or timed on a GPU.
 - Luau-only games (`hello-warp`, `neon-siege`, `neon-trails`,
-  `stack-together`, `downhill-rush`) run with the
+  `stack-together`, `downhill-rush`, `bombing-bugs`) run with the
   [`warp` executable](warp-cli.md).
 
 ## Platforms
@@ -264,7 +286,10 @@ Luau entities can follow a parent, and native games can resolve named model sock
   The Android host defaults to `KERN_FORWARD=auto`: the low tier (one forward
   pass, no shadows) for the Game Room, Spellstorm, Dead Miles and Space Racer's
   city and desert; scenes with crowds, foliage or terrain (Warp Theft Auto,
-  Space Racer's forest) stay on the medium tier. Tab S9+: Game
+  Space Racer's forest) stay on the medium tier. A low-tier renderer makes
+  only the pipelines its forward frame draws with, for its one output format
+  (about 10 instead of 50 to 60); motion blur, depth of field, upscaling and
+  GPU particles are off there ([log](log/2026-12-10-low-tier-pipelines.md)). Tab S9+: Game
   Room 60 to ~116 fps
   ([log](log/2026-11-25-low-tier-tablet.md)).
 - The cloud container has no GPU: Mesa lavapipe runs GPU tests in software.

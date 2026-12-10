@@ -12,7 +12,7 @@ use crate::room::{AMBER, TEXT};
 use render::hud::TextAlign;
 
 /// The muted line wraps at this width (points at 720 lines, as index.html's card).
-const MAX_LINE: f32 = 520.0;
+pub const MAX_LINE: f32 = 520.0;
 
 /// `text` in lines no wider than `max` at `size` (Outfit 600).
 fn wrap(text: &str, size: f32, max: f32) -> Vec<String> {
@@ -53,7 +53,17 @@ pub struct Card {
     /// keyboard when everyone plays there (DESIGN.md "Hint": glyph first,
     /// then the verb).
     pub glyph: Option<(String, Option<String>)>,
+    /// Buttons side by side along the bottom (the page's notices: "Play
+    /// with strangers" with Sign in / Not now), for the mouse and a tap.
+    pub buttons: Vec<CardButton>,
+    /// A spinner instead of the controller icon (still looking).
+    pub busy: bool,
 }
+
+/// A card's button: `id` goes back to whoever showed the card, `main` is
+/// violet (DESIGN.md "Button"), the rest the panel's grey.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CardButton { pub id: String, pub label: String, pub main: bool }
 
 /// The way back to the lobby, the same words on every host: this card in
 /// the room while a game loads, and the browser page's `#back-hint` and
@@ -74,7 +84,7 @@ fn join_card(pads: bool, keyboard: bool) -> Card {
         (false, false) => format!("Connect one to join. Or {phone}."),
         (false, true) => format!("Connect one to join. Or press Enter to play on the keyboard, or {phone}."),
     };
-    Card { kicker: "Best with a controller".into(), title: if pads { "Press A to join".into() } else { "Grab a controller".into() }, line, hideable: false, hops: false, rim: Rim::Plain, glyph: None }
+    Card { kicker: "Best with a controller".into(), title: if pads { "Press A to join".into() } else { "Grab a controller".into() }, line, hideable: false, hops: false, rim: Rim::Plain, glyph: None, buttons: vec![], busy: false }
 }
 
 /// The loading screen's card (crate::loading, and index.html `#pad-hint`,
@@ -84,7 +94,7 @@ fn join_card(pads: bool, keyboard: bool) -> Card {
 pub fn loading(pads: usize, ready: usize, keyboard: bool) -> Card {
     if ready > 0 {
         let title = if ready == 1 { "1 player ready".to_string() } else { format!("{ready} players ready") };
-        return Card { kicker: "Best with a controller".into(), title, line: "You join when the room opens.".into(), hideable: false, hops: false, rim: Rim::Ready, glyph: None };
+        return Card { kicker: "Best with a controller".into(), title, line: "You join when the room opens.".into(), hideable: false, hops: false, rim: Rim::Ready, glyph: None, buttons: vec![], busy: false };
     }
     Card { rim: if pads > 0 { Rim::Found } else { Rim::Plain }, ..join_card(pads > 0, keyboard) }
 }
@@ -155,13 +165,13 @@ impl Lobby {
     fn catalog_card(&self) -> Option<Card> {
         let line = "Then pick a game together.".to_string();
         if self.mood.pad_activity > 0.0 {
-            return Some(Card { kicker: "Controller found".into(), title: "Press A to join".into(), line, hideable: false, hops: true, rim: Rim::Plain, glyph: None });
+            return Some(Card { kicker: "Controller found".into(), title: "Press A to join".into(), line, hideable: false, hops: true, rim: Rim::Plain, glyph: None, buttons: vec![], busy: false });
         }
         // The keyboard, while nobody plays on it (someone typing on it in
         // the catalog is already in).
         let second = matches!(&self.join_with, crate::live::JoinWith::Key(k) if *k == "JOIN2");
         if self.key_activity > 0.0 && !second && self.card.keyboard.is_none() {
-            return Some(Card { kicker: "Keyboard found".into(), title: "Press Enter to join".into(), line, hideable: false, hops: true, rim: Rim::Plain, glyph: None });
+            return Some(Card { kicker: "Keyboard found".into(), title: "Press Enter to join".into(), line, hideable: false, hops: true, rim: Rim::Plain, glyph: None, buttons: vec![], busy: false });
         }
         None
     }
@@ -180,7 +190,7 @@ impl Lobby {
         // Pads and the keyboard at one table: the key for the keyboard too.
         let some_keys = self.world.players.iter().any(|p| self.keyboard_half(&p.id).is_some());
         let line = if cap.is_none() && some_keys { "Tab on the keyboard".to_string() } else { String::new() };
-        Some(Card { kicker: format!("Loading {title}"), title: BACK_HINT.into(), line, hideable: false, hops: false, rim: Rim::Plain, glyph: Some(("BACK".into(), cap)) })
+        Some(Card { kicker: format!("Loading {title}"), title: BACK_HINT.into(), line, hideable: false, hops: false, rim: Rim::Plain, glyph: Some(("BACK".into(), cap)), buttons: vec![], busy: false })
     }
 
     /// What the card shows now, if anything.
@@ -203,7 +213,7 @@ impl Lobby {
             let mut line = "Best with a controller: connect one and your player moves to it.".to_string();
             if !split { line += "\nTwo on one keyboard? Player 2 presses , (their A)"; }
             let kicker = if *split { format!("Keyboard · {who}") } else { format!("Keyboard & mouse · {who}") };
-            return Some(Card { kicker, title: if pads { "Press A to take over".into() } else { "Grab a controller".into() }, line, hideable: true, hops: false, rim: Rim::Plain, glyph: None });
+            return Some(Card { kicker, title: if pads { "Press A to take over".into() } else { "Grab a controller".into() }, line, hideable: true, hops: false, rim: Rim::Plain, glyph: None, buttons: vec![], busy: false });
         }
         None
     }
@@ -215,6 +225,15 @@ pub fn layout(card: &Card, size: [u32; 2], scale: f32) -> ([f32; 4], Option<[f32
     let [w, h] = measure(card, scale, MAX_LINE, size[0] as f32 - 48.0 * scale);
     let r = [(size[0] as f32 - w) / 2.0, 28.0 * scale, w, h];
     (r, hide_button(card, r, scale))
+}
+
+/// Where the page's notice goes: top centre, under the controller card
+/// when one shows (they never overlap), else where that card would be.
+pub fn notice_rect(lobby: &Lobby, notice: &Card, size: [u32; 2], scale: f32) -> [f32; 4] {
+    let s = scale * 1.5;
+    let [w, h] = measure(notice, scale, MAX_LINE, size[0] as f32 - 48.0 * scale);
+    let top = lobby.room_card().map_or(28.0 * scale, |card| { let r = layout(&card, size, scale).0; r[1] + r[3] + 8.0 * s });
+    [(size[0] as f32 - w) / 2.0, top, w, h]
 }
 
 /// The card's Hide button in `r` (a hideable card).
@@ -243,9 +262,45 @@ pub fn measure(card: &Card, scale: f32, max_line: f32, max_w: f32) -> [f32; 2] {
     let icon = icon_width(card, s);
     let (gap, pl, pr, pv) = (18.0 * s, 18.0 * s, 24.0 * s, 16.0 * s);
     let hide_w = if card.hideable { render::hud::measure("Hide", bold, lf)[0] + 36.0 * s } else { 0.0 };
-    let w = (pl + icon + gap + kw.max(title_w).max(lw) + 4.0 + pr + hide_w).min(max_w);
+    let bw = buttons_width(card, s);
+    let w = (pl + icon + gap + kw.max(title_w).max(lw).max(bw) + 4.0 + pr + hide_w).min(max_w);
     let text_h = kf * 1.25 + tf * 1.3 + lines.len() as f32 * lf * 1.35;
-    [w, text_h.max(56.0 * s * 0.7) + 2.0 * pv]
+    [w, text_h.max(56.0 * s * 0.7) + button_row(card, s) + 2.0 * pv]
+}
+
+/// The height the buttons' row adds under the text (0 without buttons).
+fn button_row(card: &Card, s: f32) -> f32 { if card.buttons.is_empty() { 0.0 } else { 14.0 * s + button_h(s) } }
+fn button_h(s: f32) -> f32 { 16.0 * s * 2.3 }
+fn button_w(label: &str, s: f32) -> f32 { render::hud::measure(label, crate::fonts::faces().bold, 16.0 * s)[0] + 32.0 * s }
+fn buttons_width(card: &Card, s: f32) -> f32 {
+    card.buttons.iter().map(|b| button_w(&b.label, s)).sum::<f32>() + 10.0 * s * card.buttons.len().saturating_sub(1) as f32
+}
+
+/// Where `card`'s buttons are when it is drawn over `r` at `scale`: along
+/// its bottom, side by side, from where the text starts.
+pub fn button_rects(card: &Card, r: [f32; 4], scale: f32) -> Vec<(String, [f32; 4])> {
+    let s = scale * 1.5;
+    let (pl, gap, pv) = (18.0 * s, 18.0 * s, 16.0 * s);
+    let mut x = r[0] + pl + icon_width(card, s) + gap;
+    let (h, y) = (button_h(s), r[1] + r[3] - pv - button_h(s));
+    card.buttons.iter().map(|b| {
+        let w = button_w(&b.label, s);
+        let rect = [x, y, w, h];
+        x += w + 10.0 * s;
+        (b.id.clone(), rect)
+    }).collect()
+}
+
+/// The buttons of `card` over `r`, `hover` the one under the mouse.
+pub fn paint_buttons(c: &mut Canvas, card: &Card, r: [f32; 4], scale: f32, hover: Option<&str>) {
+    let s = scale * 1.5;
+    let lf = 16.0 * s;
+    for ((id, b), button) in button_rects(card, r, scale).into_iter().zip(&card.buttons) {
+        let fill = if button.main { crate::room::VIOLET_DEEP } else { crate::room::PANEL_SOLID };
+        let on = hover == Some(id.as_str());
+        if on { crate::paint::hover_pill(c, b, 2.0 * s); } else { c.style_box(b, [b[3] / 2.0; 4], fill, Some(((1.0 * scale).max(1.0), crate::room::LINE))); }
+        c.text(crate::fonts::faces().bold, [b[0], b[1] + b[3] / 2.0 + lf * 0.36], &button.label, TextAlign::Center, b[2], lf, TEXT);
+    }
 }
 
 /// The glyph's radius on a card: as tall as the title's line (1.4 x).
@@ -290,15 +345,18 @@ pub fn paint(c: &mut Canvas, card: &Card, mut r: [f32; 4], mut hide: Option<[f32
         Rim::Ready => crate::room::GREEN.with_alpha(0.7),
     };
     crate::paint::panel_with(c, r, scale, crate::room::PANEL, edge);
+    // The text and icon sit over the buttons' row.
+    let body_h = r[3] - button_row(card, s);
     match &card.glyph {
-        Some((key, cap)) => crate::paint::glyph(c, [r[0] + pl + icon / 2.0, r[1] + r[3] / 2.0], glyph_radius(s), key, cap.as_deref(), true, 0.0, 0.0),
-        None => pad_icon(c, [r[0] + pl, r[1] + (r[3] - icon) / 2.0], icon),
+        Some((key, cap)) => crate::paint::glyph(c, [r[0] + pl + icon / 2.0, r[1] + body_h / 2.0], glyph_radius(s), key, cap.as_deref(), true, 0.0, 0.0),
+        None if card.busy => spinner(c, [r[0] + pl + icon / 2.0, r[1] + body_h / 2.0], icon * 0.32, s),
+        None => pad_icon(c, [r[0] + pl, r[1] + (body_h - icon) / 2.0], icon),
     }
     let tx = r[0] + pl + icon + gap;
     let tw = r[0] + r[2] - pr - tx - hide.map_or(0.0, |h| h[2] + 12.0 * s);
     let lines = wrap(&card.line, lf, max_line * s);
     let text_h = kf * 1.25 + tf * 1.3 + lines.len() as f32 * lf * 1.35;
-    let mut y = r[1] + (r[3] - text_h) / 2.0;
+    let mut y = r[1] + (body_h - text_h) / 2.0;
     c.text(bold, [tx, y + kf], &card.kicker.to_uppercase(), TextAlign::Left, tw, kf, AMBER);
     y += kf * 1.25;
     // The nod: the title shakes and lights lilac for a moment.
@@ -327,6 +385,20 @@ pub fn paint(c: &mut Canvas, card: &Card, mut r: [f32; 4], mut hide: Option<[f32
         // A button the mouse clicks: lit when hovered, as every button in the room.
         if hover { crate::paint::hover_pill(c, h, 2.0 * s); }
         c.text(bold, [h[0], h[1] + h[3] / 2.0 + lf * 0.36], "Hide", TextAlign::Center, h[2], lf, if hover { TEXT } else { crate::room::DIM });
+    }
+}
+
+/// A turning ring: amber arc on a faint ring, `radius` at `at`.
+fn spinner(c: &mut Canvas, at: [f32; 2], radius: f32, s: f32) {
+    let t = crate::lobby::monotonic() as f32;
+    let dot = 2.2 * s;
+    for i in 0..12 {
+        let a = i as f32 / 12.0 * std::f32::consts::TAU;
+        c.circle([at[0] + a.cos() * radius, at[1] + a.sin() * radius], dot, TEXT.with_alpha(0.15));
+    }
+    for i in 0..4 {
+        let a = t * 7.0 + i as f32 * 0.35;
+        c.circle([at[0] + a.cos() * radius, at[1] + a.sin() * radius], dot, AMBER.with_alpha(1.0 - i as f32 * 0.2));
     }
 }
 

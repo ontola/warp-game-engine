@@ -28,6 +28,8 @@ pub struct Spellstorm {
     /// Under a party: its seat for each entry of `drive`.
     pub party: Option<Party>,
     party_seats: Vec<usize>,
+    /// Under a party: the host seats its keyboard plays.
+    keyboard_seats: Vec<usize>,
     quit: bool,
     built: bool,
     /// The scene was built ahead ([`Spellstorm::prepare`]): the first draw
@@ -156,7 +158,7 @@ impl Spellstorm {
         // Straight into the first level, no title screen (Joep); Start
         // opens the menu.
         let _ = humans;
-        Spellstorm { world, view: View::new(kits), hud, menu, humans, drive: (0..humans).collect(), party, party_seats: vec![], quit: false, built: false, prebuilt: false, renderer_ahead: None, ready_after_build: false, interp: Default::default(), tuning, shader, live: None, scan_t: 0, online: None, sound: None, loading: Loading::Idle, mouse: Default::default(), heavy: 0 }
+        Spellstorm { world, view: View::new(kits), hud, menu, humans, drive: (0..humans).collect(), party, party_seats: vec![], keyboard_seats: vec![], quit: false, built: false, prebuilt: false, renderer_ahead: None, ready_after_build: false, interp: Default::default(), tuning, shader, live: None, scan_t: 0, online: None, sound: None, loading: Loading::Idle, mouse: Default::default(), heavy: 0 }
     }
 
     /// The party's seats (main.gd _on_prepared): a wizard for each, couch
@@ -165,6 +167,7 @@ impl Spellstorm {
         let mut seats = vec![];
         self.drive.clear();
         self.party_seats.clear();
+        self.keyboard_seats = list.iter().filter(|s| s.keyboard).map(|s| s.seat).collect();
         for s in &list {
             let i = seats.len();
             if s.bot {
@@ -222,6 +225,21 @@ impl Spellstorm {
         Some(i)
     }
 
+    /// The player driving `drive[k]` left: the AI takes their wizard over
+    /// and the players after them move one place up in controls order.
+    fn leave(&mut self, k: usize) -> bool {
+        if k >= self.drive.len() {
+            return false;
+        }
+        let i = self.drive.remove(k);
+        if k < self.party_seats.len() {
+            self.party_seats.remove(k);
+        }
+        self.world.hand_to_bot(i);
+        self.humans = self.drive.len();
+        true
+    }
+
     /// The party's news, then its controllers for this tick.
     fn party_tick(&mut self) -> Option<Vec<Controls>> {
         let evs = self.party.as_mut()?.poll();
@@ -242,6 +260,14 @@ impl Spellstorm {
                 // Someone picked up a spare controller and pressed A (a
                 // desktop host): their wizard joins the run in progress.
                 PartyEv::Seats(list) => {
+                    // Someone left (kicked, phone gone): the AI takes their
+                    // wizard, the run goes on.
+                    let gone: Vec<usize> = (0..self.party_seats.len()).rev()
+                        .filter(|&k| !list.iter().any(|s| !s.bot && s.seat == self.party_seats[k])).collect();
+                    for k in gone {
+                        self.leave(k);
+                    }
+                    self.keyboard_seats = list.iter().filter(|s| s.keyboard).map(|s| s.seat).collect();
                     for s in list.iter().filter(|s| !s.bot) {
                         if self.party_seats.contains(&s.seat) {
                             continue;
@@ -256,6 +282,11 @@ impl Spellstorm {
                 PartyEv::Dispose => self.menu.open = false,
             }
         }
+        // Each player's device, from the host (a pad unless its keyboard
+        // plays the seat): the mouse, cursor and key glyphs follow it, not
+        // a cursor that happens to move over the window (Joep, 10 December:
+        // a lone controller player got the crosshair and keyboard menu).
+        app::set_seat_devices(self.party_seats.iter().map(|s| Some(if self.keyboard_seats.contains(s) { app::Device::Keyboard } else { app::Device::Pad(0) })).collect());
         let takes = self.drive.len() < 4;
         let p = self.party.as_mut()?;
         p.watch_joins(takes);
@@ -428,6 +459,15 @@ impl Spellstorm {
 impl app::Game for Spellstorm {
     fn takes_joins(&self) -> bool { self.party.is_none() && self.drive.len() < 4 }
     fn notice(&mut self) -> Option<String> { self.party.as_mut()?.take_notice() }
+    /// The page host's player `seat` (controls order) left: the AI takes
+    /// their wizard, the run goes on.
+    fn player_leaves(&mut self, seat: usize) -> bool {
+        if self.online.is_some() {
+            return false;
+        }
+        self.leave(seat)
+    }
+
     fn player_joins(&mut self, name: Option<&str>, color: Option<[f32; 3]>) -> bool {
         self.join_player(name, color)
     }
@@ -594,7 +634,14 @@ impl app::Game for Spellstorm {
     }
 
     /// The mouse aims at the floor (mouse.rs): the cursor and its buttons.
+    /// Only for a keyboard player (mouse::Mouse::slot): with pads alone the
+    /// cursor stays an ordinary one and never aims.
     fn pointer(&mut self, pointer: app::Pointer, size: [u32; 2]) {
+        if crate::mouse::Mouse::slot(self.drive.len()).is_none() {
+            self.mouse.active = false;
+            self.mouse.used = false;
+            return;
+        }
         self.mouse.pointer(pointer, size);
     }
 

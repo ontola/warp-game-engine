@@ -19,9 +19,10 @@ use render::hud::TextAlign;
 use script::mlua::{self, Lua, Table, Value, Vector};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-/// A local player's camera. `fov` is vertical, in degrees.
+/// A local player's camera. `fov` is vertical, in degrees; `near` is the
+/// near clip plane in metres (default 0.05).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Cam { pub pos: Vec3, pub target: Vec3, pub fov: f32 }
+pub struct Cam { pub pos: Vec3, pub target: Vec3, pub fov: f32, pub near: f32 }
 
 impl Cam {
     /// `self` drawn `alpha` (0..1) of the way to `to`; a jump snaps.
@@ -30,20 +31,26 @@ impl Cam {
         // Interpolate the displacement so a fixed eye or target stays bit-exact.
         Cam { pos: self.pos + (to.pos - self.pos) * alpha,
             target: self.target + (to.target - self.target) * alpha,
-            fov: self.fov + (to.fov - self.fov) * alpha }
+            fov: self.fov + (to.fov - self.fov) * alpha, near: to.near }
     }
 }
 
 impl Default for Cam {
-    fn default() -> Self { Cam { pos: Vec3::new(0.0, 6.0, 12.0), target: Vec3::new(0.0, 1.0, 0.0), fov: 60.0 } }
+    fn default() -> Self { Cam { pos: Vec3::new(0.0, 6.0, 12.0), target: Vec3::new(0.0, 1.0, 0.0), fov: 60.0, near: 0.05 } }
 }
 
 #[derive(Clone, Debug)]
 pub enum HudItem {
     /// `outline`: a stroke of that many pixels around the letters in `ink` (0: none).
     Text { text: String, pos: [f32; 2], size: f32, color: [f32; 4], align: TextAlign, width: f32, outline: f32, ink: [f32; 4] },
-    Box { rect: [f32; 4], color: [f32; 4] },
+    /// `radius`: rounded corners of that many pixels (0: square). Below 0:
+    /// one tile of a mosaic (a face), drawn without soft edges when turned
+    /// so neighbours leave no seams.
+    Box { rect: [f32; 4], color: [f32; 4], radius: f32 },
     Circle { center: [f32; 2], radius: f32, color: [f32; 4] },
+    /// Everything after this is turned `angle` radians (clockwise) and
+    /// scaled around `pivot`, until the next one (`hud.tilt`).
+    Tilt { pivot: [f32; 2], angle: f32, scale: f32 },
 }
 
 /// The device player `i` plays on, when a host seated them on one
@@ -77,14 +84,9 @@ fn pad_letter(button: &str) -> String {
     }
 }
 
-/// A rounded box from rects and corner circles.
+/// A rounded box.
 fn rounded(hud: &mut Vec<HudItem>, r: [f32; 4], radius: f32, color: [f32; 4]) {
-    let rad = radius.min(r[2] / 2.0).min(r[3] / 2.0);
-    hud.push(HudItem::Box { rect: [r[0] + rad, r[1], r[2] - 2.0 * rad, r[3]], color });
-    hud.push(HudItem::Box { rect: [r[0], r[1] + rad, r[2], r[3] - 2.0 * rad], color });
-    for (x, y) in [(r[0] + rad, r[1] + rad), (r[0] + r[2] - rad, r[1] + rad), (r[0] + rad, r[1] + r[3] - rad), (r[0] + r[2] - rad, r[1] + r[3] - rad)] {
-        hud.push(HudItem::Circle { center: [x, y], radius: rad, color });
-    }
+    hud.push(HudItem::Box { rect: r, color, radius: radius.min(r[2] / 2.0).min(r[3] / 2.0).max(0.0) });
 }
 
 /// Pad button `button` as player `i` presses it, `size` pixels high with
@@ -1152,7 +1154,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             c.world.explosions_prepared.get_or_insert(false);
             Ok(())
         })),
-        ("explosion", f!(core, move |_, (pos, radius, light_range): (Value, Value, Option<f32>)| {
+        ("explosion", f!(core, move |_, (pos, radius, light_range, opts): (Value, Value, Option<f32>, Option<Table>)| {
             let pos = vec3(&pos, "fx.explosion position")?;
             let radius = number(&radius, "fx.explosion radius")?;
             if !pos.is_finite() || !radius.is_finite() || radius <= 0.0 || radius > 200.0 {
@@ -1161,10 +1163,16 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             if light_range.is_some_and(|reach| !(1.0..=500.0).contains(&reach)) {
                 return Err(rt("fx.explosion light range must be 1 to 500 metres"));
             }
+            let mut merge = true;
+            if let Some(opts) = opts {
+                for (k, v) in options(&opts, &["merge"], "fx.explosion")? {
+                    if k == "merge" { merge = v.as_boolean().ok_or_else(|| rt("fx.explosion merge must be true or false"))?; }
+                }
+            }
             let mut c = lock(&core);
             sim(&c, "fx.explosion")?;
             let time = c.tick as f32 / c.tick_rate;
-            c.world.render_effects().explosion_with_light_range(time, pos, radius, Vec3::new(1.0, 0.70, 0.20), light_range);
+            c.world.explode(time, pos, radius, Vec3::new(1.0, 0.70, 0.20), light_range, merge);
             Ok(())
         })),
         ("flame", f!(core, move |_, (pos, width, height, life): (Value, f32, f32, f32)| {
@@ -1222,11 +1230,12 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             let i = player(&c, Some(p))?;
             let i = viewer(&c, i);
             let mut cam = c.roster[i].cam;
-            for (k, v) in options(&opts, &["pos", "target", "fov"], "camera.set")? {
+            for (k, v) in options(&opts, &["pos", "target", "fov", "near"], "camera.set")? {
                 match k.as_str() {
                     "pos" => cam.pos = vec3(&v, "camera pos")?,
                     "target" => cam.target = vec3(&v, "camera target")?,
                     "fov" => cam.fov = number(&v, "fov")?.clamp(5.0, 170.0),
+                    "near" => cam.near = number(&v, "near")?.clamp(0.01, 50.0),
                     _ => unreachable!(),
                 }
             }
@@ -1261,6 +1270,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             t.raw_set("pos", vector(cam.pos))?;
             t.raw_set("target", vector(cam.target))?;
             t.raw_set("fov", cam.fov)?;
+            t.raw_set("near", cam.near)?;
             Ok(t)
         })),
     ])?;
@@ -1342,8 +1352,18 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             let mut c = lock(&core);
             match radius {
                 Some(r) if r > 0.5 && w > 0.0 && h > 0.0 => rounded(&mut c.hud, [x, y, w, h], r, col),
-                _ => c.hud.push(HudItem::Box { rect: [x, y, w, h], color: col }),
+                _ => c.hud.push(HudItem::Box { rect: [x, y, w, h], color: col, radius: 0.0 }),
             }
+            Ok(())
+        })),
+        // Turn and scale everything drawn after this around (x, y):
+        // `degrees` clockwise, `scale` times as large. No arguments: straight
+        // again. Each draw starts straight.
+        ("tilt", f!(core, move |_, (x, y, degrees, scale): (Option<f32>, Option<f32>, Option<f32>, Option<f32>)| {
+            let (angle, scale) = (degrees.unwrap_or(0.0).to_radians(), scale.unwrap_or(1.0).clamp(0.0, 100.0));
+            let pivot = [x.unwrap_or(0.0), y.unwrap_or(0.0)];
+            if !(pivot[0].is_finite() && pivot[1].is_finite() && angle.is_finite() && scale.is_finite()) { return Err(rt("hud.tilt: x, y, degrees and scale must be numbers")); }
+            lock(&core).hud.push(HudItem::Tilt { pivot, angle, scale });
             Ok(())
         })),
         // A filled disc around (x, y).
@@ -1364,7 +1384,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
                 if r[0] + r[2] <= bx as f32 || r[0] >= (bx + bs) as f32 || r[1] < by as f32 || r[1] >= (by + bs) as f32 { continue; }
                 let x0 = r[0].max(bx as f32);
                 let x1 = (r[0] + r[2]).min((bx + bs) as f32);
-                c.hud.push(HudItem::Box { rect: [x + (x0 - bx as f32) * k, y + (r[1] - by as f32) * k, (x1 - x0) * k + 0.5, k + 0.5], color: col });
+                c.hud.push(HudItem::Box { rect: [x + (x0 - bx as f32) * k, y + (r[1] - by as f32) * k, (x1 - x0) * k + 0.5, k + 0.5], color: col, radius: -1.0 });
             }
             Ok(true)
         })),
@@ -1823,7 +1843,7 @@ mod tests {
     #[test]
     fn stationary_camera_components_stay_exact_between_ticks() {
         let cam = Cam { pos: Vec3::new(168.27, 8.31, 21.45),
-            target: Vec3::new(168.27, 8.288, 20.45), fov: 51.0 };
+            target: Vec3::new(168.27, 8.288, 20.45), fov: 51.0, near: 0.05 };
         let moving = Cam { pos: cam.pos + Vec3::Y, target: cam.target + Vec3::Y, ..cam };
         for step in 0..=180 {
             let alpha = step as f32 / 180.0;
@@ -1850,7 +1870,7 @@ mod tests {
         let xs: Vec<f64> = (0..100).map(|_| a.float()).collect();
         assert!(xs.iter().all(|x| (0.0..1.0).contains(x)));
         assert_eq!(xs, (0..100).map(|_| b.float()).collect::<Vec<_>>(), "the same seed, the same numbers");
-        let cam = Cam { pos: Vec3::new(0.0, 10.0, 0.01), target: Vec3::ZERO, fov: 60.0 };
+        let cam = Cam { pos: Vec3::new(0.0, 10.0, 0.01), target: Vec3::ZERO, fov: 60.0, near: 0.05 };
         let mid = project(&cam, [0.0, 0.0, 200.0, 100.0], Vec3::ZERO).unwrap();
         assert!((mid[0] - 100.0).abs() < 0.01 && (mid[1] - 50.0).abs() < 0.01, "{mid:?}");
         let right = project(&cam, [0.0, 0.0, 200.0, 100.0], Vec3::X).unwrap();

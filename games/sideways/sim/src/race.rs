@@ -73,6 +73,9 @@ impl Default for Settings {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Player {
+    /// Configuration key for the selected vehicle, independent of its body mesh.
+    #[serde(skip)]
+    pub car_id: &'static str,
     pub name: String,
     pub rival: bool,
     pub car: Car,
@@ -274,7 +277,8 @@ impl Race {
         }
         self.players.clear();
         for (i, (name, rival)) in roster.into_iter().enumerate() {
-            let spec = self.cars.get(GRID[i % GRID.len()]).expect("car spec");
+            let car_id = GRID[i % GRID.len()];
+            let spec = self.cars.get(car_id).expect("car spec");
             let body = self.phys.add_car(&spec, Pose3::IDENTITY, self.settings.contact);
             let mut car = Car::new(spec, body);
             car.manual = self.settings.manual;
@@ -284,7 +288,7 @@ impl Race {
             let pace = if rival { self.rng.randf_range(0.86, 0.97) } else { 0.95 };
             let _wobble = self.rng.randf_global(); // RallyAI draws it; keeps the stream in step
             let ai = RallyAi::new(&self.stage, &self.surfaces, pace);
-            self.players.push(Player { name, rival, car, ai, time: 0.0, finished: false, penalty: 0.0, hint: -1, along: 0.0, ghost: 0.0, off_road: 0.0, off_track: 0.0 });
+            self.players.push(Player { car_id, name, rival, car, ai, time: 0.0, finished: false, penalty: 0.0, hint: -1, along: 0.0, ghost: 0.0, off_road: 0.0, off_track: 0.0 });
             self.place(i, self.settings.start_at, i);
         }
         self.phase = "countdown";

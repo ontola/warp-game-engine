@@ -667,7 +667,9 @@ impl Generated {
                         n.section = "NARROWS".into();
                     }
                     "open" => {
-                        n.rails = difficulty == "easy";
+                        // Joep (10 December 2026): falling off is for hard
+                        // only; easy and normal keep every edge railed.
+                        n.rails = difficulty != "hard";
                         n.section = if n.rails {
                             "SKYWAY"
                         } else {
@@ -679,13 +681,15 @@ impl Generated {
                         n.geometry.shape_angle =
                             if difficulty == "easy" { 1.1 } else { 1.48 } * blend;
                         n.geometry.width = mix(n.geometry.width, 52.0 * size, blend);
-                        n.rails = difficulty == "easy";
+                        // Joep (10 December 2026): an open halfpipe was the
+                        // easiest place to fly off; only hard leaves it open.
+                        n.rails = difficulty != "hard";
                         n.section = "HALF PIPE".into();
                     }
                     "tube" => {
                         n.geometry.shape_angle = PI * blend;
                         n.geometry.width = mix(n.geometry.width, PI * 30.0 * size, blend);
-                        n.rails = difficulty == "easy";
+                        n.rails = difficulty != "hard";
                         n.section = "360Ãƒâ€šÃ‚Â° MAGNETIC TUBE".into();
                     }
                     "split" => {
@@ -929,11 +933,18 @@ mod generated_tests {
                     (a.geometry.shape_angle - b.geometry.shape_angle).abs() < 0.001,
                     "{label}: shape"
                 );
+                // Normal keeps every edge railed now (the original left
+                // halfpipes, open sky and tube ends open), so normal may only
+                // ADD rails.
+                let rails = if source.difficulty == "normal" { b.rails || a.rails } else { b.rails };
                 assert_eq!(
                     (&a.feature, &a.zone, a.rails, a.air_gap, a.dead_gap),
-                    (&b.feature, &b.zone, b.rails, b.air_gap, b.dead_gap),
+                    (&b.feature, &b.zone, rails, b.air_gap, b.dead_gap),
                     "{label}: gameplay"
                 );
+                if source.difficulty != "hard" && !a.air_gap && a.geometry.shape_angle < 3. {
+                    assert!(a.rails, "{label}: only hard may leave an edge open ({})", a.section);
+                }
             }
         }
     }
