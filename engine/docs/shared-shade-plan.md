@@ -1,6 +1,7 @@
 # Shared shaders across games (plan)
 
-Status: plan, 9 December 2026. Goal (Joep): a game opened from the
+Status: plan, 9 December 2026; steps 2 and 4 done, step 3 in part
+(10 December 2026, see step 3). Goal (Joep): a game opened from the
 Splitscreen Club room should compile almost nothing, because the big shade
 kernels are the same for every game and already compiled by the room.
 
@@ -86,6 +87,22 @@ the loading report must show it.
    `shade` reaches every hook; and off for cars, terrain, grass, tracks
    and meadow. `reload_shaders` does not rebuild the split pipelines (a
    shader edit reaches them only with a new renderer).
+   *Frames without local lights, 10 December 2026* (`KERN_SPLIT_UNLIT`,
+   default on in a browser, off natively until the GPU A/B in
+   `shade-split-plan.md`): where the split runs, frames without spot or
+   local lights run it too, with `shade_full_terms` and the light kernel
+   made with `FEATURE_LOCAL_LIGHTS` and `FEATURE_CLUSTERED_LIGHTS` off
+   (from the game-free module where the game qualifies, so shared like the
+   lit ones; `shade_full_surface` reads neither and serves both). The
+   unsplit `shade` and its twin without local lights are then not made:
+   no frame path runs them (diagnostics have their own pipeline,
+   reflection probe captures run the split), so `shade` is made only if
+   something asks. A game with its own surface and no lights now owns
+   `shade_full_surface` and nothing else from the shade module; see
+   `log/2026-12-10-split-shade-sharing.md`. `reload_shaders` rebuilds the
+   split kernels now (with the switch on or off). Still open: the split
+   is opt-in in the browser (`?split_shade=2`) and off for cars, terrain,
+   grass, tracks and meadow.
 4. **Feature profiles.** Replace the exact per-scene `FEATURE_*` sets on the
    shared kernels with a few fixed profiles (plain, outdoor, vehicles, all),
    so two games with slightly different scenes still share pipelines. The
