@@ -328,14 +328,20 @@ end
 -- Furnish the corners where Exchange Avenue meets the tram route. The small
 -- plinths and tree grates sit behind the continuous sidewalk patrol loops.
 local function crossing(s,x,z,side)
-    -- Pole and two-way head come from scripts/source/street/signal.forma.
-    -- The lenses are separate lit boxes in front of the hooded slots.
+    -- Pole and two back-to-back heads come from the Blender recipe
+    -- scripts/source/street/blender/signal.py. The lenses are flattened
+    -- spheres in its dark lens wells, under the visors; amber is lit.
     world.spawn("assets/street/signal.glb",{pos=v(x,0,z),solid=false,tag="street-signal"})
     for _,face in {-1,1} do
-        local lz=z+.162*face
-        box(x,3.33,lz,.17,.17,.02,"#5a1a14")
-        box(x,3.02,lz,.17,.17,.02,"#ffba47",nil,false,{emissive=.84})
-        box(x,2.71,lz,.17,.17,.02,"#1d3b2c")
+        local lz=z+.156*face
+        local function lens(y,color,extra)
+            local opts=extra or {}
+            opts.pos,opts.size,opts.color,opts.solid,opts.tag=v(x,y,lz),v(.25,.25,.03),color,false,"scenery"
+            world.spawn("sphere",opts)
+        end
+        lens(3.33,"#5a1a14")
+        lens(3.02,"#ffba47",{emissive=.84})
+        lens(2.71,"#1d3b2c")
     end
     sign(x+side*.50,3.80,z,1.72,.50,"#286660",1)
     table.insert(s.furnitureSites,v(x,0,z))
@@ -359,8 +365,8 @@ local function avenue(s)
     crossing(s,7.15,-49,1)
     -- Covered bus stop, lit timetable and a bench, with an open sightline
     -- down the road. Riders can walk between it and the curb on either side.
-    -- The shelter is scripts/source/street/shelter.forma: back posts and
-    -- glass on the shop side, the roof cantilevered over the kerb.
+    -- The shelter is scripts/source/street/blender/shelter.py: round back
+    -- posts and glass on the shop side, the roof cantilevered over the kerb.
     local x,z=-10.1,-27
     world.spawn("assets/street/shelter.glb",{pos=v(x+.45,0,z),rot=v(0,math.pi/2,0),solid=false,tag="bus-shelter"})
     box(x+.12,1.42,z-1.65,.22,1.47,.67,"#e4d8b9",19)

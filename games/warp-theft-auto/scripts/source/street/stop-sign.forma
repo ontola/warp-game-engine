@@ -1,8 +1,0 @@
-post = cyl(0.03, 2.55, segs=12, z0=0, at=(0,0.035,0)) | add(box(0.08,0.03,0.12, at=(0,0.0,2.2)))
-  | mat("sign_post", color=(0.55,0.57,0.58), metallic=0.8, roughness=0.4)
-plate = cyl(0.31, 0.012, segs=8, axis=y) | rot(0,22.5,0) | move(0,-0.012,2.2)
-  | mat("stop_red", color=(0.62,0.04,0.04), metallic=0.0, roughness=0.45)
-_rim = cyl(0.30, 0.016, segs=8, axis=y) | cut(cyl(0.275, 0.1, segs=8, axis=y)) | rot(0,22.5,0) | move(0,-0.016,2.2)
-legend = text3d("STOP", height=0.17, depth=0.008) | rot(90,0,0) | align(x,center,0) | align(z,center,2.2) | align(y,max,-0.017)
-  | add(_rim)
-  | mat("sign_white", color=(0.92,0.92,0.90), metallic=0.0, roughness=0.4)

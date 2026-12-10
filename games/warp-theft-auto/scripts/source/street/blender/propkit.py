@@ -49,6 +49,10 @@ def transform(bm, verts, mat):
     bmesh.ops.transform(bm, matrix=mat, verts=verts)
 
 def join(objs, name):
+    # Every part needs the same UV layer, or the join drops label UVs.
+    if any(o.data.uv_layers for o in objs):
+        for o in objs:
+            if not o.data.uv_layers: o.data.uv_layers.new(name='UVMap')
     bpy.ops.object.select_all(action='DESELECT')
     for o in objs: o.select_set(True)
     bpy.context.view_layer.objects.active = objs[0]
@@ -282,3 +286,94 @@ def rounded_box(name, size, at, radius, d, segs=(3, 2, 0)):
     ob = obj_from_bmesh(name, bm, 30)
     if segs[d] > 0: bevel(ob, radius, segs[d], 30)
     return ob
+
+def image_material(name, image_path, rough, metal=0.0, rough_dark=None):
+    """A bake-layout material whose base colour is an image on the mesh's
+    UVs (labels, mastheads, sign faces). rough_dark: roughness where the
+    image is dark (printed ink vs sheeting), else constant."""
+    m = bpy.data.materials.new(name); m.use_nodes = True
+    g = bpy.data.node_groups.new(name + '_channels', 'ShaderNodeTree')
+    for n, t in [('base', 'NodeSocketColor'), ('rough', 'NodeSocketFloat'), ('metal', 'NodeSocketFloat'), ('height', 'NodeSocketFloat')]:
+        g.interface.new_socket(n, in_out='OUTPUT', socket_type=t)
+    out = g.nodes.new('NodeGroupOutput')
+    tex = g.nodes.new('ShaderNodeTexImage'); tex.image = bpy.data.images.load(image_path); tex.interpolation = 'Cubic'
+    g.links.new(tex.outputs['Color'], out.inputs['base'])
+    if rough_dark is None:
+        out.inputs['rough'].default_value = rough
+    else:
+        mr = g.nodes.new('ShaderNodeMapRange')
+        g.links.new(tex.outputs['Color'], mr.inputs['Value'])
+        mr.inputs['To Min'].default_value = rough_dark; mr.inputs['To Max'].default_value = rough
+        g.links.new(mr.outputs['Result'], out.inputs['rough'])
+    out.inputs['metal'].default_value = metal
+    out.inputs['height'].default_value = 0.0
+    ch = m.node_tree.nodes.new('ShaderNodeGroup'); ch.node_tree = g; ch.name = 'channels'
+    bsdf = m.node_tree.nodes['Principled BSDF']
+    m.node_tree.links.new(ch.outputs['base'], bsdf.inputs['Base Color'])
+    m.node_tree.links.new(ch.outputs['rough'], bsdf.inputs['Roughness'])
+    return m
+
+def quad(name, corners, uv=((0, 0), (1, 0), (1, 1), (0, 1))):
+    """A single quad (corners counter-clockwise seen from its front) with
+    given UVs: the carrier for a printed label in the bake source."""
+    bm = bmesh.new()
+    vs = [bm.verts.new(c) for c in corners]
+    f = bm.faces.new(vs)
+    lay = bm.loops.layers.uv.new('UVMap')
+    for l, t in zip(f.loops, uv): l[lay].uv = t
+    me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free()
+    ob = bpy.data.objects.new(name, me); bpy.context.scene.collection.objects.link(ob)
+    return ob
+
+def planar_uv(ob, origin, u_axis, v_axis, size):
+    """Give a mesh UVs by projecting onto a plane: uv = ((p-origin).u, (p-origin).v)/size."""
+    me = ob.data
+    if not me.uv_layers: me.uv_layers.new(name='UVMap')
+    lay = me.uv_layers.active.data
+    o, U, V = Vector(origin), Vector(u_axis), Vector(v_axis)
+    for poly in me.polygons:
+        for li in poly.loop_indices:
+            p = me.vertices[me.loops[li].vertex_index].co - o
+            lay[li].uv = (p.dot(U) / size[0], p.dot(V) / size[1])
+
+def uv_hero(ob, pick, frac, origin, u_axis, v_axis, size, rows=False):
+    """Smart-project ob into the strip u in [frac, 1], then map the faces
+    for which pick(face_center, normal) is true by a planar projection
+    into [0, frac) x [0, 1]: a sign face or label gets most of the texels.
+    The projection rectangle (origin, axes, size in metres) must cover them."""
+    uv_unwrap(ob, 0.008)
+    me = ob.data; lay = me.uv_layers.active.data
+    for poly in me.polygons:
+        for li in poly.loop_indices:
+            u, v = lay[li].uv
+            lay[li].uv = (u, frac + (1 - frac) * v) if rows else (frac + (1 - frac) * u, v)
+    o, U, V = Vector(origin), Vector(u_axis), Vector(v_axis)
+    pad = 0.01
+    for poly in me.polygons:
+        if not pick(poly.center, poly.normal): continue
+        for li in poly.loop_indices:
+            p = me.vertices[me.loops[li].vertex_index].co - o
+            u = min(max(p.dot(U) / size[0], 0), 1); v = min(max(p.dot(V) / size[1], 0), 1)
+            lay[li].uv = (pad + u * (1 - 2 * pad), pad + v * (frac - 2 * pad)) if rows else (pad + u * (frac - 2 * pad), pad + v * (1 - 2 * pad))
+
+def glass_material(name, color, alpha, rough=0.05):
+    """Untextured see-through material: exported as glTF BLEND, which Warp
+    draws in its sorted forward pass (never baked)."""
+    m = bpy.data.materials.new(name); m.use_nodes = True
+    b = m.node_tree.nodes['Principled BSDF']
+    b.inputs['Base Color'].default_value = color
+    b.inputs['Alpha'].default_value = alpha
+    b.inputs['Roughness'].default_value = rough
+    try: m.surface_render_method = 'BLENDED'
+    except Exception: m.blend_method = 'BLEND'
+    return m
+
+def export_with(ob, extra, path):
+    """Export ob (baked) plus extra objects (glass) as one GLB."""
+    bpy.ops.object.select_all(action='DESELECT')
+    for o in [ob] + list(extra): o.select_set(True)
+    bpy.context.view_layer.objects.active = ob
+    bpy.ops.export_scene.gltf(filepath=path, use_selection=True, export_format='GLB',
+        export_yup=True, export_apply=True, export_texcoords=True, export_normals=True,
+        export_tangents=False, export_image_format='JPEG', export_jpeg_quality=88)
+    set_material_extras(path, {'warpPreserveShading': True})

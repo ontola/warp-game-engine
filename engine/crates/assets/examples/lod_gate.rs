@@ -67,11 +67,17 @@ fn main() -> Result<(), String> {
     scene.sky = Some(primitives::gradient_sky([0.3, 0.45, 0.7], [0.75, 0.8, 0.85], [0.35, 0.33, 0.3]));
     let ground_m = scene.add_material(Material { tint: [0.35; 3], layer: -1, roughness: 0.9, flags: 0, scale: 1.0, metal: 0.0 });
     let ground = scene.add_mesh(&primitives::cube(ground_m).mesh());
-    let mut levels = Vec::new();
+    let mut levels: Vec<Level> = Vec::new();
     for (k, path) in paths.iter().enumerate() {
         let model = assets::gltf::load(&mut scene, path.as_ref())?;
         let at = Vec3::new(k as f32 * APART, 0.0, 0.0);
-        let (center, radius) = ((model.min + model.max) * 0.5, ((model.max - model.min).length() * 0.5).max(0.01));
+        // Frame every level by level 0's bounds, as the game sizes the
+        // prop: a level that drops a part sticking out (a handle) must
+        // not be zoomed differently from its neighbour.
+        let (center, radius) = match levels.first() {
+            Some(l0) => (l0.center, l0.radius),
+            None => ((model.min + model.max) * 0.5, ((model.max - model.min).length() * 0.5).max(0.01)),
+        };
         scene.add_instance(ground, Affine3A::from_scale_rotation_translation(Vec3::new(160.0, radius * 0.02, 160.0), Quat::IDENTITY, at + Vec3::new(center.x, model.min.y - radius * 0.01, center.z)));
         scene.add_instance(model.mesh, Affine3A::from_translation(at));
         println!("level {k}: {path}: {} triangles", model.triangles);

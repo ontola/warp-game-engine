@@ -4,8 +4,9 @@ local furniture = {}
 local v = vector.create
 local LAMP = "assets/street/lamp.glb"
 local BIN = "assets/street/bin.glb"
--- Modelled in Forma: scripts/source/street/*.forma, baked by
--- scripts/bake_street_forma.py. Each model's front faces +Z.
+-- Blender recipes in scripts/source/street/blender, modelled against
+-- reference photos; each has detail levels in NAME.lods.json. Each model's
+-- front faces +Z.
 local HYDRANT = "assets/street/hydrant.glb"
 local BOLLARD = "assets/street/bollard.glb"
 local BENCH = "assets/street/bench.glb"
