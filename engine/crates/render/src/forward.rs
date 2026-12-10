@@ -20,7 +20,11 @@ struct Part {indices:Range<u32>,material:u32,lava:bool,blend:bool,
 struct RigidDraw {model:usize,rows:[[f32;4];3],base:u32,hidden_views:u8,centre:Vec3}
 /// Joint rows the palette buffer holds: 16 characters of 64 joints.
 const PALETTE_ROWS:usize=16*64*3;
-struct Mesh {parts:Vec<Part>}
+/// A mesh's levels, finest first: (LOD error in metres, its parts). Each
+/// owner draws the coarsest level whose error spans at most a pixel.
+struct Mesh {lods:Vec<(f32,Vec<Part>)>}
+/// Coarser cuts each mesh gets beside its finest one (metres of error).
+const LOD_ERRORS:[f32;4]=[0.01,0.03,0.1,0.3];
 struct Target {size:[u32;2],color:wgpu::Texture,depth:wgpu::Texture,instances:wgpu::Buffer,capacity:usize,uniform:wgpu::Buffer,bind:wgpu::BindGroup}
 /// What the low tier (`Lit`) reads from the main renderer.
 pub(crate) struct LitInputs<'a> {pub albedo:&'a wgpu::TextureView,pub headlights:&'a wgpu::Buffer,pub scene_tables:&'a wgpu::Buffer,pub instances:&'a wgpu::Buffer,pub source:String,
@@ -83,6 +87,16 @@ pub(crate) struct Forward {
 }
 /// The low tier's default LOD error, metres (`KERN_FORWARD_ERROR_M`).
 pub const COARSE_ERROR_M: f32 = 0.1;
+/// `list` (triangles into `vertices`) simplified to at most `error` metres,
+/// borders kept so parts of one mesh stay closed. Indices stay global.
+fn simplify_fixed(vertices:&[crate::cluster::Vertex],list:&[u32],error:f32)->Vec<u32> {
+    let mut local=HashMap::new();let mut global=Vec::new();
+    let remapped:Vec<u32>=list.iter().map(|&g|*local.entry(g).or_insert_with(||{global.push(g);global.len()as u32-1})).collect();
+    let positions:Vec<[f32;3]>=global.iter().map(|&g|vertices[g as usize].pos).collect();
+    let Ok(adapter)=meshopt::VertexDataAdapter::new(bytemuck::cast_slice(&positions),12,0) else {return list.to_vec()};
+    meshopt::simplify(&remapped,&adapter,0,error,meshopt::SimplifyOptions::LockBorder|meshopt::SimplifyOptions::ErrorAbsolute,None)
+        .into_iter().map(|i|global[i as usize]).collect()
+}
 impl Forward {
     pub fn new(gpu:&Gpu,scene:&Scene,materials:&wgpu::Buffer,lit:Option<LitInputs>)->Self {
         let mut indices=Vec::new();let mut meshes=Vec::new();let mut ranges=HashMap::new();
@@ -94,21 +108,44 @@ impl Forward {
         // Any error threshold is a crack-free cut (cluster.rs tests).
         let error=if scene.graphics.forward_lit {0.0} else {crate::switches::FORWARD_ERROR_M.parse::<f32>().filter(|e|*e>=0.0).unwrap_or(COARSE_ERROR_M)};
         let mut triangles=0usize;let mut per_mesh=Vec::new();
+        // Phones (Dead Miles on a Tab S9+, 10 December 2026): one finest cut
+        // for every owner drew 36k-triangle bodies at any distance. Coarser
+        // cuts per mesh, picked per owner by distance (`render`).
+        let levels:Vec<f32>=std::iter::once(error).chain(LOD_ERRORS.into_iter().filter(|e|*e>error)).collect();
         for mesh in &scene.meshes {
             let before=triangles;
-            let mut by_material:BTreeMap<u32,Vec<u32>>=BTreeMap::new();
-            for c in &scene.clusters[mesh.first_cluster as usize..(mesh.first_cluster+mesh.cluster_count)as usize] {
-                if !(c.own_error<=error && c.parent_error>error) {continue;}
-                triangles+=c.tri_count as usize;
-                let out=by_material.entry(c.material).or_default();
-                for &tri in &scene.tris[c.first_tri as usize..(c.first_tri+c.tri_count)as usize] {
-                    for k in 0..3 {out.push(scene.cluster_verts[c.first_vert as usize+((tri>>(k*8))&255)as usize]);}
+            let clusters=&scene.clusters[mesh.first_cluster as usize..(mesh.first_cluster+mesh.cluster_count)as usize];
+            // Fixed meshes (skinned characters, build_fixed) have no LOD DAG:
+            // their coarser levels are simplified here, indices only, so the
+            // same vertices still skin. Dead Miles drew nineteen 30k-triangle
+            // Warp Humans at full detail on a Tab S9+ (10 December 2026).
+            let fixed=clusters.iter().all(|c|c.parent_error==f32::MAX);
+            let mut lods:Vec<(f32,Vec<Part>)>=Vec::new();let mut last=usize::MAX;
+            let mut finest:BTreeMap<u32,Vec<u32>>=BTreeMap::new();
+            for (k,&level) in levels.iter().enumerate() {
+                let mut by_material:BTreeMap<u32,Vec<u32>>=BTreeMap::new();let mut count=0usize;
+                if fixed && k>0 {
+                    for (&material,list) in &finest {let out=simplify_fixed(&scene.vertices,list,level);count+=out.len()/3;by_material.insert(material,out);}
+                } else {
+                    for c in clusters {
+                        if !(c.own_error<=level && c.parent_error>level) {continue;}
+                        count+=c.tri_count as usize;
+                        let out=by_material.entry(c.material).or_default();
+                        for &tri in &scene.tris[c.first_tri as usize..(c.first_tri+c.tri_count)as usize] {
+                            for t in 0..3 {out.push(scene.cluster_verts[c.first_vert as usize+((tri>>(t*8))&255)as usize]);}
+                        }
+                    }
                 }
+                if k==0 {triangles+=count;if fixed {finest=by_material.clone();}}
+                // A level no coarser than the one before adds nothing.
+                if k>0 && count*10>=last*9 {continue;}
+                last=count;
+                let mut parts=Vec::new();
+                for (material,list) in by_material {if list.is_empty(){continue;}let start=indices.len()as u32;indices.extend(list);let flags=scene.materials[material as usize].flags;parts.push(Part{indices:start..indices.len()as u32,material,lava:flags&crate::scene::LAVA!=0,blend:flags&crate::scene::BLEND!=0,solid:flags&(crate::scene::BLEND|crate::scene::ALPHA_TEST)==0});}
+                lods.push((level,parts));
             }
-            let mut parts=Vec::new();
-            for (material,list) in by_material {let start=indices.len()as u32;indices.extend(list);let flags=scene.materials[material as usize].flags;parts.push(Part{indices:start..indices.len()as u32,material,lava:flags&crate::scene::LAVA!=0,blend:flags&crate::scene::BLEND!=0,solid:flags&(crate::scene::BLEND|crate::scene::ALPHA_TEST)==0});}
             per_mesh.push((triangles-before,meshes.len()));
-            ranges.insert((mesh.first_cluster,mesh.cluster_count),meshes.len());meshes.push(Mesh{parts});
+            ranges.insert((mesh.first_cluster,mesh.cluster_count),meshes.len());meshes.push(Mesh{lods});
         }
         eprintln!("low tier: {triangles} mesh triangles at a {error} m LOD cut");
         if crate::switches::FORWARD_ERROR_M.get().is_some() {per_mesh.sort();per_mesh.reverse();eprintln!("  largest meshes (triangles, mesh): {:?}",&per_mesh[..per_mesh.len().min(8)]);}
@@ -221,7 +258,9 @@ impl Forward {
         for (vi,view) in views.iter().enumerate(){
             let vp=matrices[vi].view_projection;let rows:[Vec4;4]=std::array::from_fn(|i|vp.row(i));
             let planes=[rows[3]+rows[0],rows[3]-rows[0],rows[3]+rows[1],rows[3]-rows[1],rows[3]-rows[2]];
-            let mut groups:Vec<Vec<usize>>=vec![Vec::new();self.meshes.len()];
+            let mut groups:Vec<Vec<(usize,usize)>>=vec![Vec::new();self.meshes.len()];
+            // Pixels one metre spans at distance 1 m in this view.
+            let px_m=view.h as f32/(2.0*(view.cam.fov_y*0.5).tan()).max(1e-4);
             for (owner,i) in self.owners.iter().enumerate(){
                 if i.cluster_count==0 || (i.flags>>(8+vi))&1!=0 {continue;}
                 let c=Vec3::from_slice(&i.sphere[..3]);let r=i.sphere[3];
@@ -231,14 +270,21 @@ impl Forward {
                     if self.draw_distance>0.0 && d-r>self.draw_distance {continue;}
                     if r<d*self.min_angle {continue;}
                 }
-                if let Some(&mesh)=self.ranges.get(&(i.first_cluster,i.cluster_count)){groups[mesh].push(owner);}
+                if let Some(&mesh)=self.ranges.get(&(i.first_cluster,i.cluster_count)){
+                    let d=(c.distance(view.cam.pos)-r).max(0.1);let scale=i.scale.max(1e-3);
+                    let lod=self.meshes[mesh].lods.iter().rposition(|(e,_)|e*scale*px_m/d<=1.0).unwrap_or(0);
+                    groups[mesh].push((owner,lod));
+                }
             }
             let mut packed=Vec::new();let mut draws=Vec::new();
             for (mesh,owners) in self.meshes.iter().zip(groups){if owners.is_empty(){continue;}
-                for part in &mesh.parts {let start=packed.len()as u32;
-                    for &owner in &owners {let i=self.owners[owner];packed.push(Instance{rows:i.rows,material:part.material,flags:i.flags,pad:[0,owner as u32]});}
+                for (lod,(_,parts)) in mesh.lods.iter().enumerate() {
+                if !owners.iter().any(|o|o.1==lod) {continue;}
+                for part in parts {let start=packed.len()as u32;
+                    for &(owner,_) in owners.iter().filter(|o|o.1==lod) {let i=self.owners[owner];packed.push(Instance{rows:i.rows,material:part.material,flags:i.flags,pad:[0,owner as u32]});}
                     let end=packed.len()as u32;stats.triangles+=(part.indices.len()/3)as u32*(end-start);stats.submitted_vertices+=part.indices.len()as u64*(end-start)as u64;
                     draws.push((part.lava,part.blend,part.indices.clone(),start..end,part.solid));
+                }
                 }
             }
             for actor in &self.rigid_actors {
