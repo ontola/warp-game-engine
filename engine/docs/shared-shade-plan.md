@@ -159,3 +159,8 @@ and every game without a game mask shares them. On the low tier
 (`--profile forward`) most of a game's own compile is the visibility
 buffer's shade pipelines, which the forward frame never runs (log, "Low
 tier").
+Status 10 December: a low-tier renderer makes none of the visibility
+buffer's pipelines, its sky and depth prepass come from a game-free module,
+and its pipelines are made for its one output format; its own compile per
+game is the game surface's two `forward lit` pipelines
+(`log/2026-12-10-low-tier-pipelines.md`).

@@ -270,7 +270,10 @@ Luau entities can follow a parent, and native games can resolve named model sock
   The Android host defaults to `KERN_FORWARD=auto`: the low tier (one forward
   pass, no shadows) for the Game Room, Spellstorm, Dead Miles and Space Racer's
   city and desert; scenes with crowds, foliage or terrain (Warp Theft Auto,
-  Space Racer's forest) stay on the medium tier. Tab S9+: Game
+  Space Racer's forest) stay on the medium tier. A low-tier renderer makes
+  only the pipelines its forward frame draws with, for its one output format
+  (about 10 instead of 50 to 60); motion blur, depth of field, upscaling and
+  GPU particles are off there ([log](log/2026-12-10-low-tier-pipelines.md)). Tab S9+: Game
   Room 60 to ~116 fps
   ([log](log/2026-11-25-low-tier-tablet.md)).
 - The cloud container has no GPU: Mesa lavapipe runs GPU tests in software.
