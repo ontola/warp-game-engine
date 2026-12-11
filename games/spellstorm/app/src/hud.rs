@@ -615,6 +615,7 @@ impl Hud {
             panel(&mut p, w, id, Vec2::new(x, y), right);
         }
         grave_arrows(&mut p, w, &vp, sw);
+        enemy_arrows(&mut p, w, &vp, sw);
         // Toasts at the top in the middle.
         for (k, (text, c, t)) in self.toasts.iter().enumerate() {
             let a = if *t < 4.0 { 1.0 } else { 1.0 - (t - 4.0) };
@@ -665,10 +666,14 @@ impl Hud {
             let col = [0.86, 0.8, 0.68, 1.0];
             p.shadow_text(&self.card, sw * 0.5, 520.0, title(), 96.0, col);
             p.text("Loading...", sw * 0.5, 600.0, body(), 40.0, [0.86, 0.8, 0.68, 0.7], TextAlign::Center, 0.0);
-            // The death words' letters into the glyph atlas now, black on
-            // black: titles over 96 px are not warmed by the renderer, so the
-            // first death rasterised them all at once (Joep: the game froze
-            // briefly as he died). The words are capitals only.
+        }
+        // The death words' letters into the glyph atlas, black on black,
+        // behind a loading screen and in the first moments of every level
+        // (the first level has no loading screen of its own): titles over
+        // 96 px are not warmed by the renderer, so the first death
+        // rasterised them all at once (Joep: the game froze as he died).
+        // The words are capitals only.
+        if self.held || (0.0..0.5).contains(&self.card_t) {
             for size in [150.0, 108.0] {
                 p.text("ABCDEFGHIJKLM", sw * 0.5, 860.0, title(), size, [0.0, 0.0, 0.0, 0.01], TextAlign::Center, 0.0);
                 p.text("NOPQRSTUVWXYZ'", sw * 0.5, 960.0, title(), size, [0.0, 0.0, 0.0, 0.01], TextAlign::Center, 0.0);
@@ -752,6 +757,41 @@ fn grave_arrows(p: &mut Painter, w: &World, vp: &Mat4, sw: f32) {
         p.circle(base - dir * 26.0, 18.0, lighten(wz.robe, 0.1));
         let first = wz.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
         p.text(&first, base.x - dir.x * 26.0, base.y - dir.y * 26.0, title(), 24.0, [1.0, 1.0, 1.0, 1.0], TextAlign::Center, 6.0);
+    }
+}
+
+/// Joep: the last monsters still to clear, off the screen, each get a
+/// small arrow at the screen's edge pointing their way. Only once few are
+/// left (the stragglers you look for), and quieter than a grave's arrow.
+fn enemy_arrows(p: &mut Painter, w: &World, vp: &Mat4, sw: f32) {
+    const FEW: usize = 6;
+    let left: Vec<Vec3> = w
+        .enemies
+        .iter()
+        .filter(|&&id| w.alive(id) && !w.ecs.get::<&spellstorm::enemy::Enemy>(id).is_ok_and(|e| e.under))
+        .map(|&id| w.pos(id))
+        .collect();
+    if left.is_empty() || left.len() > FEW {
+        return;
+    }
+    let (inset, mid) = (40.0, Vec2::new(sw * 0.5, 540.0));
+    for at in left {
+        let c = *vp * Vec4::new(at.x, at.y + 1.0, at.z, 1.0);
+        let ndc = Vec2::new(c.x, -c.y) / c.w.abs().max(1e-4);
+        let q = mid + ndc * Vec2::new(sw * 0.5, 540.0) * c.w.signum();
+        let seen = c.w > 0.0 && q.x > 0.0 && q.x < sw && q.y > 0.0 && q.y < 1080.0;
+        if seen {
+            continue;
+        }
+        let dir = if c.w > 0.0 { q - mid } else { mid - q }.normalize_or(Vec2::Y);
+        let half = Vec2::new(sw * 0.5 - inset, 540.0 - inset);
+        let t = (half.x / dir.x.abs().max(1e-4)).min(half.y / dir.y.abs().max(1e-4));
+        let tip = mid + dir * t;
+        let side = Vec2::new(-dir.y, dir.x);
+        let (len, wide) = (20.0, 11.0);
+        let base = tip - dir * len;
+        p.poly(&[tip + dir * 3.0, base + side * (wide + 3.0) - dir * 2.0, base - side * (wide + 3.0) - dir * 2.0], [0.0, 0.0, 0.0, 0.45]);
+        p.poly(&[tip, base + side * wide, base - side * wide], [0.85, 0.22, 0.16, 0.7]);
     }
 }
 

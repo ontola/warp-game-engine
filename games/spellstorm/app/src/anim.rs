@@ -50,11 +50,14 @@ pub struct WizardAnim {
     sword_rot: Vec3,
     body_scale: Vec3,
     body_yaw: f32,
+    /// Seconds of breathing: the idle sway's clock (Joep, 11 December:
+    /// standing still the wizard looked like a statue).
+    idle: f32,
 }
 
 impl Default for WizardAnim {
     fn default() -> Self {
-        WizardAnim { walk: 0.0, stride: 0.0, sword_pos: Vec3::new(-0.36, 0.78, 0.24), sword_rot: Vec3::ZERO, body_scale: Vec3::ONE, body_yaw: 0.0 }
+        WizardAnim { walk: 0.0, stride: 0.0, sword_pos: Vec3::new(-0.36, 0.78, 0.24), sword_rot: Vec3::ZERO, body_scale: Vec3::ONE, body_yaw: 0.0, idle: 0.0 }
     }
 }
 
@@ -69,15 +72,25 @@ impl WizardAnim {
         // The sim turns the body (it aims the staff); between ticks it is
         // smoothed the same way here.
         self.body_yaw = lerp_angle(self.body_yaw, w.body_yaw, (30.0 * dt).min(1.0));
-        let mut body_pos = Vec3::new(0.0, if moving { self.walk.sin().abs() * 0.07 } else { 0.0 }, 0.0);
-        let mut body_rot = Vec3::new(0.0, self.body_yaw, if moving { self.walk.sin() * 0.05 } else { 0.0 });
+        // Idle: slow breathing and a little sway, fading out as the
+        // stride comes in; each wizard on their own phase.
+        self.idle += dt;
+        let still = 1.0 - self.stride;
+        let t = self.idle + w.seat as f32 * 1.7;
+        let breath = (t * 2.1).sin() * still;
+        let sway = (t * 0.8).sin() * still;
+        let mut body_pos = Vec3::new(0.0, if moving { self.walk.sin().abs() * 0.07 } else { 0.0 } + 0.008 * breath, 0.0);
+        let mut body_rot = Vec3::new(0.012 * breath, self.body_yaw, if moving { self.walk.sin() * 0.05 } else { 0.0 } + 0.02 * sway);
         // Staff: the sim's pitch and reach.
         if let Some(s) = node("staff") {
             let rest = kit.nodes[s].xf.w_axis.truncate();
             // Shaken (R3): it rattles side to side as well.
             let k = (w.shake_t / spellstorm::wizard::SHAKE_TIME) as f32;
             let roll = if k > 0.0 { ((1.0 - k) * 3.0 * std::f32::consts::TAU).sin() * 0.18 * (k * std::f32::consts::PI).sin() } else { 0.0 };
-            pose.insert(s, trs(Vec3::new(rest.x, rest.y, w.staff_z), euler(Vec3::new(w.staff_rx, 0.0, roll)), Vec3::ONE));
+            // At rest the staff drifts a little with the breath.
+            let drift = Vec3::new(0.0, 0.012 * (t * 2.1 + 0.7).sin(), 0.0) * still;
+            let lean = Vec3::new(0.03 * (t * 1.3).sin(), 0.0, 0.04 * (t * 0.9 + 1.1).sin()) * still;
+            pose.insert(s, trs(Vec3::new(rest.x, rest.y, w.staff_z) + drift, euler(Vec3::new(w.staff_rx, 0.0, roll) + lean), Vec3::ONE));
         }
         let k12 = 1.0 - (-12.0 * dt).exp();
         let sweep = if w.swing_t > 0.0 { 1.0 - (w.swing_t / SWING_COOLDOWN) as f32 } else { -1.0 };
@@ -88,11 +101,11 @@ impl WizardAnim {
             body_rot.y = target_yaw + lerp(-0.6, 0.6, e);
             self.body_yaw = body_rot.y;
         } else {
-            let rest = Vec3::new(-0.4, 0.74, 0.12 - self.walk.sin() * self.stride * 0.08);
+            let rest = Vec3::new(-0.4, 0.74 + 0.015 * (t * 2.1 + 1.4).sin() * still, 0.12 - self.walk.sin() * self.stride * 0.08);
             let length = w.enchant_reach().max(swing_reach()) - SWORD_HAND + 0.05;
             let dip = ((rest.y - 0.12) / length).clamp(0.0, 1.0).asin() * 0.9;
             self.sword_pos = self.sword_pos.lerp(rest, k12);
-            self.sword_rot = self.sword_rot.lerp(Vec3::new(PI * 0.5 + dip, 0.0, 0.32 + self.walk.sin() * self.stride * 0.05), k12);
+            self.sword_rot = self.sword_rot.lerp(Vec3::new(PI * 0.5 + dip + 0.04 * (t * 1.1).sin() * still, 0.0, 0.32 + self.walk.sin() * self.stride * 0.05), k12);
         }
         let sword = node("sword");
         if let Some(s) = sword {

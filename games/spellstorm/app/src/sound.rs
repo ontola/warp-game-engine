@@ -479,8 +479,9 @@ impl Sounds {
                     add("monster_die", found, None, vec![("size", size), ("how", how)]);
                 }
                 Ev::Banner { .. } => add("banner", None, None, vec![]),
-                // A spell form cast for the first time: the unlock jingle.
-                Ev::Grimoire { .. } => add("unlock", None, None, vec![]),
+                // A spell cast for the first time (the hint under a wizard
+                // done) is silent: Joep, "too much, not needed". Unlocks
+                // still play theirs (wizard.rs learn).
                 Ev::Toast { .. } => add("toast", None, None, vec![]),
                 Ev::Level { .. } => {
                     add("level_start", None, None, vec![]);
@@ -712,7 +713,11 @@ impl Sounds {
         params.extend_from_slice(extra);
         let pitch = cfg.pitch * (1.0 + cfg.jitter * (self.rand() * 2.0 - 1.0));
         let seed = (self.rand() * 1e6) as u32 + 1;
-        let play = Play { place, reverb: cfg.reverb, ..Default::default() }.db(db).pitch(pitch).seed(seed);
+        // The level's bed and details all round the room: an unplaced voice
+        // with no spread plays from straight ahead, the centre speaker
+        // alone on 5.1/7.1 (Joep: no ambience in the surrounds).
+        let spread = if bus == AMBIENCE { 1.0 } else { 0.0 };
+        let play = Play { place, reverb: cfg.reverb, spread, ..Default::default() }.db(db).pitch(pitch).seed(seed);
         let h = self.txs[bus].play(&patch, &params, play);
         if let Some((starts, _)) = &mut self.log { starts.push(Start { t, key: key.into(), bus, db }); }
         Some(h)
