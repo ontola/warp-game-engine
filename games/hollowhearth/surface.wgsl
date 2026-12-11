@@ -353,12 +353,49 @@ fn hh_paper_sky(s: SurfaceIn, fw: f32) -> SurfaceOut {
     return SurfaceOut(vec3<f32>(0.0), s.n, 1.0, 0.0, lit);
 }
 
+// A cutting has just two visible inks. Its shape and changing normal give
+// it a fold that stays readable while the cutting crosses other materials.
+fn hh_flying_paper(s: SurfaceIn) -> SurfaceOut {
+    let code = u32(s.uv0.x + 0.5);
+    let m = code / 4u;
+    var front = hh_base(m);
+    var reverse = mix(front, hh_rgb(0xf1cfa0u), 0.48);
+    var transmitted = 0.0;
+    if m == 35u || m == 12u {
+        front = hh_rgb(0xeb502cu);
+        reverse = hh_rgb(0xffaf46u);
+        transmitted = 0.62;
+    } else if m == 33u {
+        front = hh_rgb(0x398eabu);
+        reverse = hh_rgb(0x9ed6cbu);
+        transmitted = 0.20;
+    }
+    let ink = select(front, reverse, code % 4u == 2u);
+    let fold = 0.84 + 0.16 * dot(s.n, vec3<f32>(-0.42, 0.63, 0.65));
+    let day = hh_daylight(hh_hour(s.time, s.kind - 6u));
+    let exposure = exp2(mix(HH_EV_NIGHT, HH_EV_DAY, day));
+    let sky = fract(s.uv0.y) * mix(HH_NIGHT_SKY, 1.0, day);
+    let lamp = floor(s.uv0.y) / 63.0;
+    let light = vec3<f32>(0.31 + sky + transmitted) + vec3<f32>(0.68, 0.49, 0.28) * lamp;
+    return SurfaceOut(vec3<f32>(0.0), s.n, 1.0, 0.0, ink * fold * light * HH_WHITE * exposure);
+}
+
 fn game_surface(s: SurfaceIn) -> SurfaceOut {
-    if s.kind == 75u {
-        // The grain follows a tumbling scrap in its rest coordinates.
+    if s.kind >= 7u && s.kind <= 12u {
+        return hh_flying_paper(s);
+    }
+    if s.kind == 75u || s.kind == 76u {
+        // The tooth follows the rest coordinates. Moving tissue carries
+        // only the broad pulp mottling that survives at spell distance.
         let p = vec2<f32>(s.local.x + 0.61 * s.local.z, s.local.y - 0.37 * s.local.z);
         let fw = max(max(length(s.dx), length(s.dy)), 0.0005);
-        let ink = s.tint * hh_paper_grain(p, fw);
+        var tooth = 1.0;
+        if s.kind == 76u {
+            tooth += (warp_noise(p * vec2<f32>(4.5, 7.0)) - 0.5) * 0.08;
+        } else {
+            tooth = hh_paper_grain(p, fw);
+        }
+        let ink = s.tint * tooth;
         // Warp passes authored emission in nits through scale (ordinary
         // stock has scale 1). Light shines through the dyed sheet; its two
         // folds and pulp remain visible even on a bright attack tell.

@@ -237,7 +237,7 @@ M.CELL = CELL
 
 -- Start the cell world for the generated surface (after M.new).
 function M.setup()
-	cells.setup({ width = W * 8, height = H * 8, size = CELL })
+	cells.setup({ width = W * 8, height = H * 8, size = CELL, paper_scraps = true })
 	T.cells()
 	local hint = table.create(W)
 	for x = 0, W - 1 do

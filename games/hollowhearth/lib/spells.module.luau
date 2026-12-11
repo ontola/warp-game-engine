@@ -106,7 +106,7 @@ function M.cast(k: any, wand: number, x: number, y: number, dx: number, dy: numb
 	elseif wand == M.FIRE then
 		-- A stream of burning grains: they set what they land on alight.
 		cells.spray(x + dx * 0.4, y + dy * 0.4, dx * 15, dy * 15, T.FIRE, 5, 0.14)
-		PaperFX.scatter(v(x + dx * 0.5, y + dy * 0.5, 0.58), "ember", 1, 8, 0.24, v(dx, dy, 0))
+		k.fire_tissue = true -- shown at the gem once the Keeper has posed their hand
 		-- What stands in the flame burns at once.
 		local bx, by = x + dx * 1.6, y + dy * 1.6
 		Mobs.hit_box(bx - 1.3, by - 1.0, bx + 1.3, by + 1.0, 40 * dt, if dx >= 0 then 1 else -1)
@@ -122,7 +122,11 @@ function M.cast(k: any, wand: number, x: number, y: number, dx: number, dy: numb
 		return 0
 	elseif wand == M.TIDE then
 		cells.spray(x + dx * 0.4, y + dy * 0.4, dx * 16, dy * 16, T.WATER, 7, 0.1)
-		PaperFX.scatter(v(x, y, 0.58), "aqua", 1, 9, 0.19, v(dx, dy, 0))
+		local now = game.time()
+		if now >= (k.drop_fx_at or 0) then
+			PaperFX.scatter(v(x, y, 0.58), "aqua", 1, 9, 0.24, v(dx, dy, 0))
+			k.drop_fx_at = now + 0.08
+		end
 		return M.WANDS[wand].mana * dt
 	end
 	return 0

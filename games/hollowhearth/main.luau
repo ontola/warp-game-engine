@@ -145,7 +145,8 @@ local function init()
 			table.insert(idx, b + 1) table.insert(idx, b + 2) table.insert(idx, b + 3)
 			table.insert(idx, b + 1) table.insert(idx, b + 3) table.insert(idx, b + 4)
 		end
-		G.grains = world.mesh({ { data = buffer.create(Q * 4 * 32), indices = idx, surface = surface_kind(), roughness = 1.0 } },
+		-- Kinds 7–12 share the terrain clock and dye the folds of a flying sheet.
+		G.grains = world.mesh({ { data = buffer.create(Q * 4 * 32), indices = idx, surface = 6 + surface_kind(), roughness = 1.0 } },
 			{ reshape = 60, solid = false, pos = v(0, -200, 0), tag = "grains" })
 		G.grains_shown = 0
 	end
@@ -249,9 +250,10 @@ local function tick(dt: number, input: any)
 	-- Grains in flight, drawn round the middle of the players.
 	local cs0 = cells.stats()
 	if G.grains and (cs0.grains > 0 or G.grains_shown > 0) then
-		local sx, sy, n = 0, 0, 0
-		for _, o in observers() do sx += o.x sy += o.y n += 1 end
-		G.grains_shown = cells.grains(G.grains, sx / n, sy / n, true)
+		local views = observers()
+		local sx, sy = 0, 0
+		for _, o in views do sx += o.x sy += o.y end
+		G.grains_shown = cells.grains(G.grains, sx / #views, sy / #views, true, views)
 	end
 	if G.tick % 6 == 0 then lamps() end
 

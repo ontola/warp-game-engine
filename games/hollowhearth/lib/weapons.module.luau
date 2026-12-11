@@ -178,14 +178,14 @@ end
 -- Show slot i holding `kind` at hand (x, y, z), aimed (ax, ay).
 -- opts: gem (colour of a staff's gem), draw (0..1 how far a bow is drawn),
 -- arrow (a bow shows an arrow on the string), swing (turn for a strike).
-function M.show(i: number, kind: string?, x: number, y: number, z: number, ax: number, ay: number, opts: any?)
+function M.show(i: number, kind: string?, x: number, y: number, z: number, ax: number, ay: number, opts: any?): vector?
 	local s = slots[i]
-	if not s then return end
+	if not s then return nil end
 	if s.held ~= kind then
 		hide(s)
 		s.held = kind
 	end
-	if not kind then return end
+	if not kind then return nil end
 	opts = opts or {}
 	local turn = opts.swing or 0
 	if turn ~= 0 then
@@ -200,7 +200,11 @@ function M.show(i: number, kind: string?, x: number, y: number, z: number, ax: n
 		local gem = s.gems[opts.gem or M.GEMS[110]]
 		if s.lastGem and s.lastGem ~= gem then world.set(s.lastGem, { visible = false }) end
 		s.lastGem = gem
-		world.set(gem, { pos = v(x + gx, y + gy, z), rot = rot, size = v(0.25, 0.23, 0.24), visible = true })
+		local center = v(x + gx, y + gy, z)
+		local size = v(0.25, 0.23, 0.24)
+		world.set(gem, { pos = center, rot = rot, size = size, visible = true })
+		local nose = PaperFX.fold_nose * size
+		return center + v(ax * nose.x, ay * nose.x, if ax < 0 then -nose.z else nose.z)
 	elseif kind == "bow" then
 		-- The string runs from each tip to the nock, pulled back by draw.
 		local draw = opts.draw or 0
@@ -218,6 +222,7 @@ function M.show(i: number, kind: string?, x: number, y: number, z: number, ax: n
 			world.set(s.arrow, { visible = false })
 		end
 	end
+	return nil
 end
 
 -- An arrow in flight or stuck somewhere: one spare model per call.

@@ -361,7 +361,10 @@ declare cells: {
 	-- width x height cells of `size` metres (default 0.125), cell (0, 0) at
 	-- the origin, y up, in chunks of 64 x 64. Starts empty; fill chunks with
 	-- cells.fill. Coordinates below are metres unless they say chunk.
-	setup: (opts: { width: number, height: number, size: number? }) -> (),
+	-- paper_scraps: draw detached cells and pairs of gas, fire, liquid and
+	-- powder as folded sheets. Connected flames and gas have torn contours.
+	-- All queries still use the same material grid.
+	setup: (opts: { width: number, height: number, size: number?, paper_scraps: boolean? }) -> (),
 	-- What material id (1..255; 0 is air) does. kind: solid, powder (falls
 	-- and piles), liquid (falls and runs `flow` cells sideways), gas (rises),
 	-- fire (spreads to materials that `burns`, turning them into their
@@ -423,7 +426,8 @@ declare cells: {
 	-- Throw n new grains of mat from (x, y) with velocity (vx, vy).
 	spray: (x: number, y: number, vx: number, vy: number, mat: number, n: number, spread: number?) -> (),
 	-- Write every grain in flight near (x, y) into a reshape mesh; returns quads.
-	grains: (mesh: number, x: number, y: number, paper: boolean?) -> number,
+	-- Optional camera centres use the union of their radii and set the mesh scale.
+	grains: (mesh: number, x: number, y: number, paper: boolean?, views: {Vec}?) -> number,
 }
 
 declare plants: {

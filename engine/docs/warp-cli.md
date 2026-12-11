@@ -687,7 +687,12 @@ collision queries, the light and the chunk meshes
 (`engine/crates/warp/src/cells.rs`).
 
 - `cells.setup{width, height, size}` makes an empty world of cells
-  (default 0.125 m) in chunks of 64 x 64.
+  (default 0.125 m) in chunks of 64 x 64. Set `paper_scraps = true`
+  to render detached single cells and pairs of powder, liquid, gas and fire
+  as small folded sheets. Connected flames and gas form thin sheets with
+  torn contours. The mesh keeps their flat silhouettes if the chunk's quad
+  budget is tight. Water and powder merge into pools and piles. Collision,
+  flow and material queries use the full cell grid.
 - `cells.material(id, {...})` says what a material does: `solid`, `powder`
   (sand falls and piles), `liquid` (falls and runs sideways), `gas` (rises),
   `fire` (spreads to what `burns`), with a lifetime, light, hardness and
@@ -716,9 +721,14 @@ collision queries, the light and the chunk meshes
   there; `cells.spray(x, y, vx, vy, mat, n, spread)` throws new ones (a
   flame or water jet). Grains fly with gravity and settle as cells again
   where they land; a material's `debris` id says what it lands as (rock
-  becomes gravel). `cells.grains(mesh, x, y, paper?)` draws the grains in
-  one reshape mesh. Pass `true` for folded paper scraps. Both styles use
-  two quads per grain and share the same flight, collision and settling.
+  becomes gravel). `cells.grains(mesh, x, y, paper?, views?)` draws the grains in
+  one reshape mesh. For split screen, pass up to four world-space camera
+  centres as vectors and use their average for (x, y). The mesh renders
+  grains within its authored radius of any camera and automatically scales
+  its bounds. An empty list uses (x, y) as the sole view. In paper mode,
+  debris tumbles as broad offcuts and sprays bend into tapered strips.
+  Dense clouds show a stable sample with two quads per visible piece.
+  All grains still fly, collide and settle.
 - Looks that change nothing (sparks, embers, dust) go on the GPU with
   `fx.particles(pos, {preset = "sparks" | "embers" | "burning" | "dust",
   count, speed, life, size, direction, spread, color, ...})`: they cost the

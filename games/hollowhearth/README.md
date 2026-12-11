@@ -89,7 +89,7 @@ buttons on a whole keyboard).
 
 ## Wands
 
-![A folded paper Keeper firing orange and yellow scraps into the dam](../../engine/docs/images/hollowhearth-paper-spell.jpg)
+![A Keeper unrolls red, orange and saffron tissue from the tip of a fire wand](../../engine/docs/images/hollowhearth-paper-spell.jpg)
 
 Twin-stick spells that change the cell world. Every Keeper starts with a
 Spark wand and a Burrowing wand; the rest come from the workbench. Mana
@@ -113,10 +113,13 @@ ball, a kick back). Every held thing is a small model in the Keeper's hand
 Behind the world stand three parallax layers (lib/backdrop): a forest
 edge, hills and mountains per biome, hazed and misty toward the sky.
 
-Rubble and sprays tumble as paper cuttings and can settle back into the world.
-Bolts are folded darts, and a bomb throws spinning scraps with dyed faces
-and pale backs. Spell trails, hit effects and the Rootmother's attack markers
-reuse folded pieces from a fixed pool in `lib/paper-fx.module.luau`.
+The Fire wand unfurls three twisting strips of tissue. Each strip has a dyed
+front and reverse. Releasing the trigger lets the trailing ends catch up with
+the tips. The underlying fire cells still fly, settle and ignite terrain.
+Water travels in curved strips. A bomb throws broad cuttings with clipped
+corners, which tumble to show the crease. Loose fire and rubble in the cell
+grid keep a thin silhouette after impact. Darts, scraps and the Rootmother's
+attack markers reuse geometry allocated at startup.
 
 ## Base modules
 

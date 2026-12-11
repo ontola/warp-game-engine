@@ -116,6 +116,7 @@ function M.remove(id: number)
 			if k.wslot then
 				Weapons.show(k.wslot, nil, 0, 0, 0, 1, 0)
 				Mantle.hide(k.wslot)
+				PaperFX.stop_fire(k.wslot)
 			end
 			world.remove(k.fill)
 			world.remove(k.reticle)
@@ -681,11 +682,15 @@ function M.show(k: any, alpha: number?)
 				opts = { gem = Spells.GEM[sel0.id], draw = k.draw, arrow = (w.ammo and (k.inv[w.ammo] or 0) > 0 and k.cast_cd <= 0) }
 			end
 			-- Held at the hand, a little toward the viewer.
-			Weapons.show(k.wslot, kind, hand.x, hand.y, hand.z + 0.06, ax, ay, opts)
+			local tip = Weapons.show(k.wslot, kind, hand.x, hand.y, hand.z + 0.06, ax, ay, opts)
+			if k.fire_tissue and tip then
+				PaperFX.fire(k.wslot, tip, v(ax, ay, 0), chest(k))
+			end
 		end
 	elseif k.wslot then
 		Weapons.show(k.wslot, nil, 0, 0, 0, 1, 0)
 	end
+	k.fire_tissue = false
 	if k.human and k.wslot then Mantle.show(k.wslot, k.human, k.face * 1.25) end
 	-- The aim of a wand: a small gold paper diamond ahead of the wand.
 	local sel = selected(k)

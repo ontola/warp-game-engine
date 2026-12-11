@@ -985,14 +985,16 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
 
     table("cells", vec![
         ("setup", f!(core, move |_, opts: Table| {
-            options(&opts, &["width", "height", "size"], "cells.setup")?;
+            options(&opts, &["width", "height", "size", "paper_scraps"], "cells.setup")?;
             let w: i32 = opts.raw_get::<Option<i32>>("width")?.ok_or_else(|| rt("cells.setup: needs width (cells)"))?;
             let h: i32 = opts.raw_get::<Option<i32>>("height")?.ok_or_else(|| rt("cells.setup: needs height (cells)"))?;
             let size = opts.raw_get::<Option<f32>>("size")?.unwrap_or(0.125);
             if !(1..=65536).contains(&w) || !(1..=16384).contains(&h) || !(0.01..=4.0).contains(&size) { return Err(rt("cells.setup: width 1..65536, height 1..16384, size 0.01..4 m")); }
             let mut c = lock(&core);
             sim(&c, "cells.setup")?;
+            let paper_scraps = opts.raw_get::<Option<bool>>("paper_scraps")?.unwrap_or(false);
             c.cells = crate::cells::Cells::new(w, h, size);
+            c.cells.paper_scraps = paper_scraps;
             Ok(())
         })),
         ("material", f!(core, move |_, (id, opts): (u8, Table)| {
@@ -1153,14 +1155,28 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             c.cells.spray(x, y, vx, vy, m, n, spread.unwrap_or(0.2));
             Ok(())
         })),
-        ("grains", f!(core, move |_, (id, x, y, paper): (u32, f32, f32, Option<bool>)| {
+        ("grains", f!(core, move |_, (id, x, y, paper, views): (u32, f32, f32, Option<bool>, Option<Table>)| {
             let mut c = lock(&core);
             sim(&c, "cells.grains")?;
             let (cap, radius) = c.world.reshape_room(id, 0).ok_or_else(|| rt("cells.grains: make the mesh with world.mesh(parts, {reshape = R})"))?;
-            let (verts, quads) = c.cells.grains_mesh([x, y], radius, cap / 4, paper.unwrap_or(false));
-            c.world.reshape_geometry(id, 0, 0, &verts).map_err(rt)?;
             let e = c.world.get(id).ok_or_else(|| rt("cells.grains: no such mesh"))?;
-            let (rot, size) = (e.rot, e.size);
+            let rot = e.rot;
+            let (verts, quads, size) = if let Some(views) = views {
+                let mut cameras = [[0.0; 2]; 4];
+                let count = views.raw_len();
+                if count > cameras.len() { return Err(rt("cells.grains: at most four views")); }
+                for (i, dst) in cameras[..count].iter_mut().enumerate() {
+                    let point = vec3(&views.raw_get(i + 1)?, "cells.grains view")?;
+                    if !point.is_finite() { return Err(rt("cells.grains: view must be finite")); }
+                    *dst = [point.x, point.y];
+                }
+                let (verts, quads, scale) = c.cells.grains_mesh_for_views([x, y], radius, cap / 4, paper.unwrap_or(false), &cameras[..count]);
+                (verts, quads, Vec3::splat(scale))
+            } else {
+                let (verts, quads) = c.cells.grains_mesh([x, y], radius, cap / 4, paper.unwrap_or(false));
+                (verts, quads, e.size)
+            };
+            c.world.reshape_geometry(id, 0, 0, &verts).map_err(rt)?;
             c.world.set_pose(id, Vec3::new(x, y, 0.0), rot, size).map_err(rt)?;
             Ok(quads)
         })),

@@ -81,37 +81,70 @@ impl Material {
 pub struct Grain { pub x: f32, pub y: f32, pub vx: f32, pub vy: f32, pub mat: u8, pub age: f32, paper_seed: f32 }
 
 impl Grain {
-    /// Two faces of a creased scrap share a spine. Its cut and tumble stay
-    /// with the grain as nearby grains land and leave the draw list.
-    fn paper_faces(&self, out: &mut Vec<Vertex>, center: [f32; 3], half_cell: f32, kind: Kind, uv: [f32; 2]) {
-        let seed = self.paper_seed;
-        let phase = seed * std::f32::consts::TAU;
-        let flutter = (phase + self.age * (5.0 + 3.0 * seed)).sin();
-        let (width, length, roll) = match kind {
-            Kind::Liquid | Kind::Fire | Kind::Gas => {
-                let heading = self.vy.atan2(self.vx) - std::f32::consts::FRAC_PI_2;
-                (0.62, 1.24, heading + 0.18 * flutter)
-            }
-            _ => (1.0, 0.9 + 0.22 * seed, phase + self.age * (6.0 * seed - 3.0)),
+    /// Thin dense clouds using a permanent draw choice for each grain.
+    /// Dense flame sprays use the fewest pieces, solid debris the most.
+    fn show_paper(&self, kind: Kind) -> bool {
+        let keep = match kind {
+            Kind::Fire => 25, Kind::Gas => 48, Kind::Liquid => 63, _ => 86,
         };
-        let (sr, cr) = roll.sin_cos();
-        let (st, ct) = (0.62 * flutter).sin_cos();
-        let turn = |x: f32, y: f32, z: f32| {
-            let flat = x * ct + z * st;
-            [flat * cr - y * sr, flat * sr + y * cr, -x * st + z * ct]
+        (self.paper_seed * 16_777_216.0) as u32 & 255 < keep
+    }
+}
+
+/// The two stock faces can run across a creased chip or along a bent
+/// ribbon. Every cut and angular velocity is fixed at birth.
+fn paper_faces(
+    out: &mut Vec<Vertex>, center: [f32; 3], cell: f32, kind: Kind, uv: [f32; 2],
+    seed: f32, age: f32, velocity: [f32; 2],
+) {
+    use glam::{Quat, Vec3, vec3};
+    let grain = (seed * 16_777_216.0) as u32;
+    let a = ((grain >> 8) & 255) as f32 / 255.0;
+    let b = (grain >> 16) as f32 / 255.0;
+    let phase = a * std::f32::consts::TAU;
+    let flutter = (phase + age * (4.0 + 4.0 * b)).sin();
+    let tilt = Quat::from_rotation_y(0.65 * flutter);
+    let flowing = matches!(kind, Kind::Liquid | Kind::Fire | Kind::Gas);
+    let (faces, roll) = if flowing {
+        // Three alternating cross sections make a curl, with a bias-cut
+        // end. Water has a heavier leading end, fire peels away to a tip.
+        let (width, length, curl, heel, tip) = match kind {
+            Kind::Fire => (0.33 + 0.30 * a, 1.65 + 0.72 * b, 0.69, 0.66, 0.045),
+            Kind::Gas => (0.48 + 0.39 * a, 1.62 + 1.02 * b, 0.88, 0.45, 0.22),
+            _ => (0.45 + 0.30 * a, 1.33 + 1.06 * b, 0.41, 0.08, 0.56),
         };
-        let slope = 0.42 + 0.32 * seed;
-        let normal_z = 1.0 / (1.0 + slope * slope).sqrt();
-        let toe = -0.48 - 0.23 * seed;
-        let left = [(-0.88, toe), (0.0, -1.0), (0.0, 1.0), (-0.58, 0.55)];
-        let right = [(0.0, -1.0), (0.76, -0.48), (0.84, 0.30 + 0.27 * seed), (0.0, 1.0)];
-        for (points, side, face) in [(left, -1.0, 0.0), (right, 1.0, 2.0)] {
-            let normal = turn(side * slope * normal_z, 0.0, normal_z);
-            for (px, py) in points {
-                let x = px * width * half_cell;
-                let p = turn(x, py * length * half_cell, -x.abs() * slope);
-                out.push(Vertex { pos: [center[0]+p[0], center[1]+p[1], center[2]+p[2]], normal, uv: [uv[0]+face, uv[1]] });
-            }
+        let bend = curl * (0.72 + 0.28 * flutter) * if grain & 256 == 0 { -1.0 } else { 1.0 };
+        let heel_center = vec3(-0.65 * bend, -0.91 * length, -0.12);
+        let waist = vec3(bend, -0.13 * length, 0.27);
+        let tip_center = vec3(-0.60 * bend, length, -0.16);
+        let heel_edge = vec3(heel * width, -0.16 * heel, -0.19 * heel);
+        let middle_edge = vec3(width, 0.16 * (a - 0.5), 0.20);
+        let tip_edge = vec3(tip * width, (0.10 + 0.16 * b) * tip, -0.18 * tip);
+        let first = [heel_center + heel_edge, waist + middle_edge, waist - middle_edge, heel_center - heel_edge];
+        let next = [waist + middle_edge, tip_center + tip_edge, tip_center - tip_edge, waist - middle_edge];
+        let heading = velocity[1].atan2(velocity[0]) - std::f32::consts::FRAC_PI_2;
+        ([first, next], heading + (a - 0.5) * 0.45 + 0.24 * flutter)
+    } else {
+        // Alternate a broad deckle-edged tab with a narrow triangular tear.
+        // A notch in the top of the shared crease breaks the hexagon outline.
+        let width = 1.05 + 0.73 * a;
+        let length = 1.10 + 0.92 * b;
+        let notched = grain & 512 == 0;
+        let toe = vec3((a - 0.5) * 0.34, -length * (0.62 + 0.30 * a), 0.12);
+        let seam = vec3((b - 0.5) * 0.46, length * if notched { 0.27 } else { 1.0 }, 0.33);
+        let left = [vec3(-width, length * (-0.78 + 0.53 * b), -0.29), toe, seam,
+            vec3(-width * (0.69 + 0.24 * a), length * (0.69 + 0.26 * b), -0.18)];
+        let right = [toe, vec3(width * (0.50 + 0.30 * b), -length, -0.26),
+            vec3(width * (0.72 + 0.28 * a), length * if notched { 0.75 } else { 0.35 }, -0.37), seam];
+        ([left, right], phase + age * (2.4 + 2.4 * b) * if notched { 1.0 } else { -1.0 })
+    };
+    let rotation = Quat::from_rotation_z(roll) * tilt;
+    let origin = Vec3::from_array(center);
+    for (face, code) in faces.iter().zip([0.0, 2.0]) {
+        let normal = rotation * (face[2] - face[0]).cross(face[3] - face[1]).normalize();
+        for point in face {
+            let pos = origin + rotation * (*point * cell);
+            out.push(Vertex { pos: pos.to_array(), normal: normal.to_array(), uv: [uv[0] + code, uv[1]] });
         }
     }
 }
@@ -151,6 +184,8 @@ pub struct Cells {
     pub w: i32,
     pub h: i32,
     pub size: f32,
+    /// Draw loose powder, gas, fire and liquid cells as thin sheets.
+    pub paper_scraps: bool,
     cw: i32,
     ch: i32,
     chunks: Vec<Option<Box<Chunk>>>,
@@ -195,7 +230,7 @@ impl Cells {
         chunks.resize_with((cw * ch).max(0) as usize, || None);
         let mut mats = vec![Material::default(); 256];
         mats[0] = Material { front: -0.5, ..Default::default() };
-        Cells { w, h, size, cw, ch, chunks, mats, reacts: vec![Vec::new(); 256], hint: vec![f32::MIN; ((w + BLOCK - 1) / BLOCK).max(0) as usize],
+        Cells { w, h, size, paper_scraps: false, cw, ch, chunks, mats, reacts: vec![Vec::new(); 256], hint: vec![f32::MIN; ((w + BLOCK - 1) / BLOCK).max(0) as usize],
             tick: 0, stamp: 1, grains: Vec::new(), stats: Stats::default() }
     }
 
@@ -240,12 +275,17 @@ impl Cells {
         // A change on a chunk edge also changes the neighbour's side faces and light.
         let (cx, cy) = (x.div_euclid(CHUNK), y.div_euclid(CHUNK));
         let (lx, ly) = (x.rem_euclid(CHUNK), y.rem_euclid(CHUNK));
+        // A scrap can comprise a pair. An edit up to two cells inside this
+        // chunk may turn that pair back into a sheet and cover a neighbour's wall.
+        let scraps = self.paper_scraps;
+        let margin = if scraps { 2 } else { 0 };
         let mut mark = |cx: i32, cy: i32| if let Some(i) = self.index(cx, cy) && let Some(c) = self.chunks[i].as_mut() { c.mesh_dirty = true };
         mark(cx, cy);
-        if lx == 0 { mark(cx - 1, cy) }
-        if lx == CHUNK - 1 { mark(cx + 1, cy) }
-        if ly == 0 { mark(cx, cy - 1) }
-        if ly == CHUNK - 1 { mark(cx, cy + 1) }
+        let direction = |v| if v <= margin { -1 } else if v >= CHUNK - 1 - margin { 1 } else { 0 };
+        let (dx, dy) = (direction(lx), direction(ly));
+        if dx != 0 { mark(cx + dx, cy); }
+        if dy != 0 { mark(cx, cy + dy); }
+        if scraps && dx != 0 && dy != 0 { mark(cx + dx, cy + dy); }
     }
 
     fn life_for(&self, m: u8, x: i32, y: i32) -> u8 {
@@ -431,14 +471,37 @@ impl Cells {
     /// paper. Keep at most `max_quads`, only within `radius`. Same vertex
     /// layout as `mesh`, relative to `center`.
     pub fn grains_mesh(&self, center: [f32; 2], radius: f32, max_quads: usize, paper: bool) -> (Vec<Vertex>, usize) {
+        let (vertices, quads, _) = self.grains_mesh_for_views(center, radius, max_quads, paper, &[]);
+        (vertices, quads)
+    }
+
+    /// The same fixed mesh can enclose several distant views. The returned
+    /// uniform instance scale restores the grain dimensions and positions.
+    pub(crate) fn grains_mesh_for_views(&self, center: [f32; 2], radius: f32, max_quads: usize, paper: bool, views: &[[f32; 2]]) -> (Vec<Vertex>, usize, f32) {
+        let views = if views.is_empty() { std::slice::from_ref(&center) } else { views };
+        debug_assert!(views.len() <= 4);
+        let anchor = glam::Vec2::from_array(center);
+        let spread = views.iter().map(|&v| anchor.distance(glam::Vec2::from_array(v))).fold(0.0, f32::max);
+        let scale = 1.0 + spread / radius;
+        let view_radius2 = (radius - 1.0).powi(2);
         let mut out: Vec<Vertex> = Vec::with_capacity(max_quads * 4);
         let h = self.size * 0.5;
         let mut tops: std::collections::HashMap<i32, i32> = std::collections::HashMap::new();
+        // Each camera must see at least one nearby grain of each material
+        // before dense bursts of that material can be thinned there.
+        let mut represented = [0u8; 256];
         for g in &self.grains {
             if out.len() / 4 + 2 > max_quads { break; }
             let (x, y) = (g.x - center[0], g.y - center[1]);
-            if x * x + y * y > (radius - 1.0).powi(2) { continue; }
+            let mut visible_to = 0u8;
+            for (i, view) in views.iter().enumerate() {
+                if (g.x - view[0]).powi(2) + (g.y - view[1]).powi(2) <= view_radius2 {
+                    visible_to |= 1 << i;
+                }
+            }
+            if visible_to == 0 { continue; }
             let d = &self.mats[g.mat as usize];
+            if paper && represented[g.mat as usize] & visible_to == visible_to && !g.show_paper(d.kind) { continue; }
             let col = (g.x / self.size).floor() as i32;
             let top = *tops.entry(col).or_insert_with(|| self.top(col));
             let sky = if (g.y / self.size) as i32 > top { 0.999 } else { 0.12 };
@@ -446,7 +509,14 @@ impl Cells {
             let z = d.front.min(0.45);
             let u = g.mat as f32 * 4.0;
             if paper {
-                g.paper_faces(&mut out, [x, y, z], h, d.kind, [u, v]);
+                let start = out.len();
+                paper_faces(&mut out, [x, y, z], self.size, d.kind, [u, v], g.paper_seed, g.age, [g.vx, g.vy]);
+                // A long strip at the very edge must still fit the reshape sphere.
+                if out[start..].iter().all(|v| glam::Vec3::from_array(v.pos).length_squared() <= (radius * scale).powi(2)) {
+                    represented[g.mat as usize] |= visible_to;
+                } else {
+                    out.truncate(start);
+                }
                 continue;
             }
             for (n, p) in [([0.0, 0.0, 1.0], [[x - h, y - h, z], [x + h, y - h, z], [x + h, y + h, z], [x - h, y + h, z]]),
@@ -454,9 +524,14 @@ impl Cells {
                 for q in p { out.push(Vertex { pos: q, normal: n, uv: [u + if n[1] > 0.5 { 2.0 } else { 0.0 }, v] }); }
             }
         }
+        if scale != 1.0 {
+            for vertex in &mut out {
+                vertex.pos = vertex.pos.map(|component| component / scale);
+            }
+        }
         let quads = out.len() / 4;
         out.resize(max_quads * 4, Vertex { pos: [0.0; 3], normal: [0.0, 0.0, 1.0], uv: [0.0, 0.0] });
-        (out, quads)
+        (out, quads, scale)
     }
 
     fn update(&mut self, x: i32, y: i32) {
@@ -837,6 +912,36 @@ impl Cells {
         (sky[gy * g + gx], emit[gy * g + gx])
     }
 
+    /// One loose cell, or a detached pair, with at least two sides exposed.
+    /// The decision includes the neighbour's neighbours across chunk borders.
+    /// A growing puddle or a bank of grains keeps its continuous surface.
+    fn loose_paper_cell(&self, x: i32, y: i32, m: u8) -> bool {
+        if !matches!(self.mats[m as usize].kind, Kind::Powder | Kind::Liquid | Kind::Gas | Kind::Fire) {
+            return false;
+        }
+        const SIDES: [(i32, i32); 4] = [(-1, 0), (1, 0), (0, -1), (0, 1)];
+        let exposed_end = |x, y| {
+            let mut air = 0;
+            let mut mate = None;
+            for (dx, dy) in SIDES {
+                let pos = (x + dx, y + dy);
+                let id = self.get(pos.0, pos.1)?;
+                if id == m {
+                    if mate.is_some() { return None; }
+                    mate = Some(pos);
+                } else if !self.mats[id as usize].visible() {
+                    air += 1;
+                }
+            }
+            (air >= 2).then_some(mate)
+        };
+        match exposed_end(x, y) {
+            Some(None) => true,
+            Some(Some((px, py))) => exposed_end(px, py) == Some(Some((x, y))),
+            None => false,
+        }
+    }
+
     /// The vertices of chunk (cx, cy), relative to its centre, at most
     /// `max_quads` quads (the rest are dropped and counted). Every quad is
     /// four vertices; uv.x = material * 4 + face (0 front, 1 side, 2 top,
@@ -873,13 +978,43 @@ impl Cells {
                 out.push(Vertex { pos: [v[0] - ox, v[1] - oy, v[2]], normal: n, uv: [u, light(v[0], v[1])] });
             }
         };
-        let get = |lx: i32, ly: i32| -> u8 {
+        let source = |lx: i32, ly: i32| -> u8 {
             if (0..CHUNK).contains(&lx) && (0..CHUNK).contains(&ly) { c.mat[(ly * CHUNK + lx) as usize] }
             else { self.get(x0 + lx, y0 + ly).unwrap_or(1) }
         };
+        // Feed the ordinary greedy mesher the continuous stock. Its one-cell
+        // border also excludes scraps so the faces behind them become visible.
+        let mut scraps = Vec::new();
+        let mut has_vapor = false;
+        let stride = CHUNK + 2;
+        let material_map = self.paper_scraps.then(|| {
+            let mut map = Vec::with_capacity((stride * stride) as usize);
+            for ly in -1..=CHUNK {
+                for lx in -1..=CHUNK {
+                    let m = source(lx, ly);
+                    if self.loose_paper_cell(x0 + lx, y0 + ly, m) {
+                        if (0..CHUNK).contains(&lx) && (0..CHUNK).contains(&ly) {
+                            scraps.push((lx, ly, m));
+                        }
+                        map.push(0);
+                    } else {
+                        has_vapor |= matches!(self.mats[m as usize].kind, Kind::Fire | Kind::Gas);
+                        map.push(m);
+                    }
+                }
+            }
+            map
+        });
+        let get = |lx, ly| match &material_map {
+            Some(map) => map[((ly + 1) * stride + lx + 1) as usize],
+            None => source(lx, ly),
+        };
         let mats = &self.mats;
         // How far forward a neighbour reaches, for side faces.
-        let front_of = |m: u8| -> f32 { let d = &mats[m as usize]; if d.visible() { d.front } else { -0.5 } };
+        let front_of = |m: u8| -> f32 {
+            let d = &mats[m as usize];
+            if !d.visible() || self.paper_scraps && matches!(d.kind, Kind::Gas | Kind::Fire) { -0.5 } else { d.front }
+        };
         for by in 0..BPC {
             for bx in 0..BPC {
                 let (lx0, ly0) = (bx * BLOCK, by * BLOCK);
@@ -891,10 +1026,10 @@ impl Cells {
                     if ly < ly0 + BLOCK {
                         let mut lx = lx0;
                         while lx < lx0 + BLOCK {
-                            let m = c.mat[(ly * CHUNK + lx) as usize];
+                            let m = get(lx, ly);
                             if !mats[m as usize].opaque() { all_opaque = false; }
                             let mut e = lx + 1;
-                            while e < lx0 + BLOCK && c.mat[(ly * CHUNK + e) as usize] == m { e += 1; }
+                            while e < lx0 + BLOCK && get(e, ly) == m { e += 1; }
                             if mats[m as usize].visible() { runs.push((lx, e, m)); }
                             lx = e;
                         }
@@ -926,7 +1061,7 @@ impl Cells {
                         let mut run: Option<(i32, u8, f32, f32)> = None; // (y0, mat, zlo, zhi)
                         for ly in ly0..=ly0 + BLOCK {
                             let cur = if ly < ly0 + BLOCK {
-                                let m = c.mat[(ly * CHUNK + lx) as usize];
+                                let m = get(lx, ly);
                                 let (zf, zn) = (front_of(m), front_of(get(lx + dir, ly)));
                                 (mats[m as usize].visible() && zf > zn + 1e-3).then_some((m, zn, zf))
                             } else { None };
@@ -947,7 +1082,7 @@ impl Cells {
                         let mut run: Option<(i32, u8, f32, f32)> = None;
                         for lx in lx0..=lx0 + BLOCK {
                             let cur = if lx < lx0 + BLOCK {
-                                let m = c.mat[(ly * CHUNK + lx) as usize];
+                                let m = get(lx, ly);
                                 let (zf, zn) = (front_of(m), front_of(get(lx, ly + dir)));
                                 (mats[m as usize].visible() && zf > zn + 1e-3).then_some((m, zn, zf))
                             } else { None };
@@ -964,6 +1099,22 @@ impl Cells {
                 }
             }
         }
+        if has_vapor && dropped == 0 {
+            self.cut_vapor_edges(&mut out, max_quads.saturating_sub(scraps.len() * 2), cx, cy, get, light);
+        }
+        // Give the continuous terrain priority in the existing reshape pool.
+        // Each scrap takes exactly two quads, with no side stretching to the
+        // cave back wall. A settled cell retains the same fold on every mesh.
+        for (lx, ly, m) in scraps {
+            if out.len() / 4 + 2 > max_quads { dropped += 2; continue; }
+            let mat = self.mats[m as usize];
+            let x = (x0 + lx) as f32 * s + 0.5 * s;
+            let y = (y0 + ly) as f32 * s + 0.5 * s;
+            let seed = chance(x0 + lx, y0 + ly, 0, m as u32 + 73);
+            let dir = if mat.kind == Kind::Liquid { -1.0 } else { 1.0 };
+            paper_faces(&mut out, [x - ox, y - oy, mat.front], s * 0.20, mat.kind,
+                [m as f32 * 4.0, light(x, y)], seed, 0.0, [(seed - 0.5) * 0.6, dir]);
+        }
         if dropped == 0 && out.len() / 4 + 2 <= max_quads && mats.iter().any(|m| m.bevel) {
             self.bevel_contours(&mut out, max_quads, cx, cy, |p| light(p[0] + ox, p[1] + oy));
         }
@@ -975,6 +1126,86 @@ impl Cells {
         self.stats.dropped += dropped as u64;
         self.stats.quads = self.stats.quads.max(quads + dropped);
         (out, quads)
+    }
+
+    /// Cut the perimeter of connected flames and wisps in the XY plane. The
+    /// four cells sharing a grid point agree on its new position. Interior
+    /// rows can still be merged. Keep the complete flat sheet if the extra
+    /// cuts do not fit the slot; the vapour has no metre-deep side walls.
+    fn cut_vapor_edges(&self, out: &mut Vec<Vertex>, max_quads: usize, cx: i32, cy: i32,
+        get: impl Fn(i32, i32) -> u8, light: impl Fn(f32, f32) -> f32) {
+        use glam::{Vec2, vec2};
+        let size = self.size;
+        let half = CHUNK as f32 * 0.5;
+        let world = vec2((cx * CHUNK) as f32, (cy * CHUNK) as f32);
+        let mut cut = Vec::with_capacity(out.len());
+        for rect in out.chunks_exact(4) {
+            let code = rect[0].uv[0] as u32;
+            let m = (code / 4) as u8;
+            let mat = self.mats[m as usize];
+            if code % 4 != 0 || !matches!(mat.kind, Kind::Fire | Kind::Gas) {
+                cut.extend_from_slice(rect);
+                continue;
+            }
+            let grid = |p: f32| (p / size + half).round() as i32;
+            let (x0, x1) = (grid(rect[0].pos[0]), grid(rect[2].pos[0]));
+            let (y0, y1) = (grid(rect[0].pos[1]), grid(rect[2].pos[1]));
+            let at_edge = (x0-1..=x1).any(|x| get(x, y0-1) != m || get(x, y1) != m)
+                || (y0..y1).any(|y| get(x0-1, y) != m || get(x1, y) != m);
+            if !at_edge {
+                cut.extend_from_slice(rect);
+                continue;
+            }
+            let corner = |x: i32, y: i32| {
+                let p = vec2(x as f32, y as f32);
+                // The two independently budgeted adjoining meshes always meet.
+                if x == 0 || y == 0 || x == CHUNK || y == CHUNK { return p; }
+                let filled = |x, y| i32::from(get(x, y) == m);
+                let (sw, se, ne, nw) = (filled(x-1,y-1), filled(x,y-1), filled(x,y), filled(x-1,y));
+                let normal = vec2((sw + nw - se - ne) as f32, (sw + se - nw - ne) as f32);
+                let wobble = chance(cx*CHUNK+x, cy*CHUNK+y, 0, m as u32 + 103);
+                let shift = match sw + se + ne + nw {
+                    1 => -0.32 - 0.09 * wobble, // clip a projecting corner
+                    2 => (wobble - 0.5) * 0.31, // flutter along a straight edge
+                    3 => 0.18 + 0.10 * wobble, // bridge a concave stair
+                    _ => 0.0,
+                };
+                p + normal * shift
+            };
+            let vertex = |p: Vec2| {
+                let at = (p + world) * size;
+                Vertex { pos: [(p.x-half)*size, (p.y-half)*size, mat.front], normal: [0., 0., 1.],
+                    uv: [code as f32, light(at.x, at.y)] }
+            };
+            for y in y0..y1 {
+                let mut x = x0;
+                while x < x1 {
+                    let bottom = corner(x, y);
+                    let top = corner(x, y+1);
+                    let mut end = x+1;
+                    // Collinear interior strips have exactly the original shape.
+                    if y > y0 && y+1 < y1 && x > x0 && x+1 < x1 { end = x1-1; }
+                    let right = corner(end, y+1);
+                    cut.extend([vertex(bottom), vertex(corner(end, y)), vertex(right), vertex(top)]);
+                    if get(x, y+1) == 0 && end == x+1 && y+1 != CHUNK {
+                        let seed = chance(cx*CHUNK+x, cy*CHUNK+y, 0, m as u32 + 157);
+                        if seed > 0.38 {
+                            // A tongue has a broad root, a shoulder and a
+                            // leaning tip. Vellum has shorter, rounder folds.
+                            let height = if mat.kind == Kind::Fire { 0.44 + seed * 1.05 } else { 0.23 + seed * 0.47 };
+                            let heel = top.lerp(right, 0.06);
+                            let toe = top.lerp(right, 0.90);
+                            let shoulder = top.lerp(right, 0.75) + vec2(0.13, height * 0.49);
+                            let tip = top.lerp(right, 0.32) + vec2(0.42 * (seed - 0.15), height);
+                            cut.extend([vertex(heel), vertex(toe), vertex(shoulder), vertex(tip)]);
+                        }
+                    }
+                    if cut.len() > max_quads*4 { return; }
+                    x = end;
+                }
+            }
+        }
+        if cut.len() <= max_quads*4 { *out = cut; }
     }
 
     /// The chunk's centre in metres.
@@ -1156,6 +1387,8 @@ mod tests {
     fn paper_grains_share_a_fold_and_keep_the_same_draw_budget_and_materials() {
         let mut c = world();
         c.spray(4.0, 5.0, 3.0, 2.0, WATER, 2, 0.1);
+        c.grains[0].paper_seed = 0.25;
+        c.grains[1].paper_seed = 0.50;
         let draw = |c: &Cells, paper| c.grains_mesh([4.0, 5.0], 10.0, 3, paper);
         let (regular, n) = draw(&c, false);
         let (sheets, m) = draw(&c, true);
@@ -1180,6 +1413,75 @@ mod tests {
     }
 
     #[test]
+    fn dense_paper_bursts_leave_room_between_large_material_specific_cuts() {
+        let mut c = world();
+        const FIRE: u8 = 4;
+        c.define(FIRE, Material { kind: Kind::Fire, emit: 1.0, ..Default::default() });
+        for mat in [STONE, FIRE] {
+            c.spray(4.0, 6.0, 4.0, 3.0, mat, 128, 0.20);
+        }
+        let (regular, count) = c.grains_mesh([4.0, 6.0], 10.0, 512, false);
+        assert_eq!(count, 512);
+        let (paper, cuts) = c.grains_mesh([4.0, 6.0], 10.0, 512, true);
+        let batches: Vec<_> = paper[..cuts*4].chunks_exact(8).collect();
+        let embers = batches.iter().filter(|q| q[0].uv[0] == f32::from(FIRE)*4.0).count();
+        let rubble = batches.len() - embers;
+        assert!(embers > 0 && embers < rubble && rubble < 85);
+        let point = |v: &Vertex| glam::Vec3::from_array(v.pos);
+        let span = |q: &[Vertex]| q.iter().flat_map(|v| q.iter().map(move |w| point(v).distance(point(w)))).fold(0.0, f32::max);
+        assert!(batches.iter().all(|q| span(q) > span(&regular[..8])));
+        // A large cell close to the sphere's edge may only be represented if
+        // its complete ribbon fits, including both tapered ends.
+        c.size = 2.0;
+        let (bounded, count) = c.grains_mesh([4.0, 6.0], 1.1, 512, true);
+        assert!(bounded[..count*4].iter().all(|v| point(v).length_squared() <= 1.1*1.1));
+        assert_eq!(c.grains.len(), 256);
+    }
+
+    #[test]
+    fn one_grain_mesh_covers_separated_views_and_skips_the_space_between_them() {
+        let mut c = world();
+        // This offscreen grain comes first and must not consume the four-quad budget.
+        let center = [104.0, 5.0];
+        let views = [[4.0, 5.0], [204.0, 5.0]];
+        for pos in [center, views[0], views[1]] {
+            c.spray(pos[0], pos[1], 0.0, 0.0, WATER, 1, 0.0);
+        }
+        // Neither would be selected in a dense cloud. Each is the first
+        // grain for its own camera, so both must also be drawn in paper mode.
+        for g in &mut c.grains {
+            g.paper_seed = 200.0 / 16_777_216.0;
+            assert!(!g.show_paper(Kind::Liquid));
+        }
+        for paper in [false, true] {
+            let (all, quads, scale) = c.grains_mesh_for_views(center, 20.0, 4, paper, &views);
+            assert_eq!(quads, 4);
+            assert!(scale > 1.0);
+            for (group, view) in views.iter().enumerate() {
+                let (local, count) = c.grains_mesh(*view, 20.0, 2, paper);
+                assert_eq!(count, 2);
+                for (vertex, reference) in all[group * 8..group * 8 + 8].iter().zip(&local) {
+                    let p = glam::Vec3::from_array(vertex.pos);
+                    assert!(p.length() <= 20.0);
+                    let rendered = p * scale + glam::Vec3::new(center[0], center[1], 0.0);
+                    let expected = glam::Vec3::from_array(reference.pos) + glam::Vec3::new(view[0], view[1], 0.0);
+                    assert!(rendered.distance(expected) < 0.0001);
+                    assert_eq!((vertex.uv, vertex.normal), (reference.uv, reference.normal));
+                }
+            }
+            // Empty, single and coincident views use the original coordinate frame.
+            let (legacy, count) = c.grains_mesh(center, 20.0, 4, paper);
+            for cameras in [&[][..], &[center][..], &[center, center][..]] {
+                let (vertices, n, scale) = c.grains_mesh_for_views(center, 20.0, 4, paper, cameras);
+                assert_eq!((n, scale), (count, 1.0));
+                for (a, b) in vertices.iter().zip(&legacy) {
+                    assert_eq!((a.pos, a.uv, a.normal), (b.pos, b.uv, b.normal));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn mesh_fits_and_collision_sees_cells() {
         let mut c = world();
         let (v, quads) = c.mesh(0, 0, 2000);
@@ -1190,6 +1492,82 @@ mod tests {
         assert_eq!(c.walk(1.0, 3.1, 1.5, 4.0), 0);
         let dug = c.circle(2.0, 2.9, 0.3, 0, 255, None);
         assert!(dug.iter().any(|&(m, n)| m == STONE && n > 10));
+    }
+
+    #[test]
+    fn loose_powder_water_gas_and_fire_are_folded_in_the_chunk_without_changing_queries() {
+        let mut c = world();
+        const GAS: u8 = 4;
+        const FIRE: u8 = 5;
+        c.define(GAS, Material { kind: Kind::Gas, front: 0.1, ..Default::default() });
+        c.define(FIRE, Material { kind: Kind::Fire, walk: WALK_HURT, front: 0.3, ..Default::default() });
+        c.paper_scraps = true;
+        for (i, id) in [SAND, WATER, GAS, FIRE].into_iter().enumerate() {
+            c.set(10 + 3 * i as i32, 90, id);
+        }
+        let (mesh, count) = c.mesh(0, 1, 100);
+        assert_eq!(count, 8);
+        for (i, id) in [SAND, WATER, GAS, FIRE].into_iter().enumerate() {
+            let at = (10 + 3 * i as i32, 90);
+            assert_eq!(c.get(at.0, at.1), Some(id));
+            let (x, y) = (at.0 as f32 * c.size, at.1 as f32 * c.size);
+            assert_eq!(c.walk(x, y, x + 0.5*c.size, y + 0.5*c.size), c.mats[id as usize].walk);
+            let faces: Vec<_> = mesh[..count*4].chunks_exact(4).filter(|q| q[0].uv[0] as u8 / 4 == id).collect();
+            assert_eq!(faces.len(), 2);
+            assert_ne!(faces[0][0].normal, faces[1][0].normal, "two sides of a real fold");
+            assert!(faces.iter().flat_map(|q| q.iter()).all(|v| (v.pos[2] - c.mats[id as usize].front).abs() < 0.5*c.size));
+        }
+        let (again, _) = c.mesh(0, 1, 100);
+        assert!(mesh.iter().zip(again).all(|(a, b)| a.pos == b.pos));
+        let (_, budgeted) = c.mesh(0, 1, 3);
+        assert_eq!(budgeted, 2, "a fold is always drawn whole");
+    }
+
+    #[test]
+    fn attached_fire_and_gas_make_continuous_thin_torn_sheets() {
+        for kind in [Kind::Fire, Kind::Gas] {
+            let mut c = world();
+            const PLUME: u8 = 5;
+            c.define(PLUME, Material { kind, front: 0.3, walk: WALK_HURT, ..Default::default() });
+            c.paper_scraps = true;
+            for x in 20..28 {
+                for y in 80..84 { c.set(x, y, PLUME); }
+            }
+            let (mesh, count) = c.mesh(0, 1, 200);
+            let faces = &mesh[..count*4];
+            assert!(faces.iter().all(|v| v.uv[0] == 20.0 && v.pos[2] == 0.3));
+            let (lo, hi) = ((80-64-32) as f32 * c.size, (84-64-32) as f32 * c.size);
+            assert!(faces.iter().any(|v| v.pos[1] > hi + c.size * 0.4), "independent lobes rise from the upper contour");
+            assert!(faces.iter().any(|v| (v.pos[1] - lo).abs() < 0.5*c.size && (v.pos[1]-lo).abs() > 0.015*c.size),
+                "the lower edge also departs from its grid row");
+            assert_eq!(c.count(20.0*c.size, 80.0*c.size, 28.0*c.size, 84.0*c.size, Some(PLUME)), 32);
+            assert_eq!(c.walk(22.0*c.size, 82.0*c.size, 23.0*c.size, 83.0*c.size), WALK_HURT);
+            // The rect crosses an eight-cell lighting-block boundary. Both
+            // complete fronts survive when the spare budget cannot fit detail.
+            let (tight, tight_count) = c.mesh(0, 1, 2);
+            assert_eq!(tight_count, 2);
+            assert!(tight[..8].iter().all(|v| v.pos[2] == 0.3));
+        }
+    }
+
+    #[test]
+    fn loose_pair_joins_the_original_pool_across_a_chunk_boundary() {
+        let mut c = world();
+        c.paper_scraps = true;
+        c.set(63, 90, WATER);
+        c.set(64, 90, WATER);
+        assert_eq!(c.mesh(0, 1, 100).1, 2);
+        assert_eq!(c.mesh(1, 1, 100).1, 2);
+        c.set(65, 90, WATER);
+        assert!(c.dirty().contains(&(0, 1)), "the extra cell changes the far end of the pair");
+        let (joined, n) = c.mesh(0, 1, 100);
+        c.paper_scraps = false;
+        let (plain, plain_n) = c.mesh(0, 1, 100);
+        assert_eq!(n, plain_n);
+        assert!(joined.iter().zip(plain).all(|(a, b)| a.pos == b.pos && a.uv == b.uv && a.normal == b.normal));
+        c.paper_scraps = true;
+        c.set(65, 90, 0);
+        assert_eq!(c.mesh(0, 1, 100).1, 2);
     }
 
     #[test]

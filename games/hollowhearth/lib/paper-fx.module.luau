@@ -1,14 +1,15 @@
 -- Cosmetic paper pieces. Each has a crease, two dyed faces and a lighter reverse.
 -- The pools are fixed at startup; older scraps can be reused without changing a spell.
+local Body = require("lib/body")
 local v = vector.create
 local M = {}
 
 local inks = {
-	kraft = { "#bd8958", "#e7c491", 16 }, ash = { "#88959c", "#c2bbb3", 10 },
-	ember = { "#db5b46", "#f2a358", 18 }, aqua = { "#56acb7", "#aedbce", 12 },
-	gold = { "#e8ad54", "#f2d89b", 14 },
-	ring = { "#d8ad76", "#f0d7ae", 16 },
+	kraft = { "#b67a46", "#e4b578", "#dbc397", 12 }, ash = { "#827f92", "#b1acb8", "#d8c8b5", 7 },
+	ember = { "#d7503d", "#ec9351", "#f4b670", 10 }, aqua = { "#4da6ae", "#9ad7c7", "#d2dfb6", 9 },
+	gold = { "#dea154", "#f1cb85", "#eaca96", 10 }, ring = { "#bd8958", "#e3b680", "#f0d7ae", 12 },
 }
+local streams: { any } = {}
 local pools: { [string]: any } = {}
 local scraps: { any } = {}
 local sequence = 1
@@ -18,38 +19,173 @@ local function sample(): number
 	return sequence / 2147483647
 end
 
--- A long ridge joins both wings. A scrap has a clipped corner; the darts
--- have swept-back points. The back is unprinted straw-coloured paper.
-function M.fold(front: string, wing: string, tag: string, dart: boolean?): number
-	local tail = if dart then v(-0.2, 0, 0.21) else v(-0.5, 0.03, 0.19)
-	local nose = v(0.58, 0, 0.08)
-	local top = if dart then v(-0.55, 0.46, 0) else v(-0.18, 0.48, 0)
-	local bottom = if dart then v(-0.51, -0.45, 0) else v(0.12, -0.43, -0.035)
-	local face1 = vector.normalize(vector.cross(nose - tail, top - tail))
-	local face2 = vector.normalize(vector.cross(bottom - tail, nose - tail))
-	-- The visibility pass draws both windings. Give the reverse a real
-	-- depth and keep both wings joined along the back of the crease.
-	local stock = v(0, 0, 0.016)
-	local parts = {
-		{ positions = { tail, nose, top }, normals = { face1, face1, face1 }, indices = { 1, 2, 3 }, color = front, surface = 75, roughness = 1 },
-		{ positions = { tail, bottom, nose }, normals = { face2, face2, face2 }, indices = { 1, 2, 3 }, color = wing, surface = 75, roughness = 1 },
-		{ positions = { top - stock, nose - stock, tail - stock, nose - stock, bottom - stock, tail - stock }, normals = { -face1, -face1, -face1, -face2, -face2, -face2 }, indices = { 1, 2, 3, 4, 5, 6 }, color = "#d4c2a0", surface = 75, roughness = 1 },
-	}
+local function paper(color: string, surface: number): any
+	return { positions = {}, normals = {}, indices = {}, color = color, surface = surface, roughness = 1 }
+end
+
+-- A long ridge joins two pressed facets. The visibility pass draws both
+-- windings, so the differently dyed reverse sits behind the front faces.
+local function folded_mesh(upper: {vector}, lower: {vector}, front: string, wing: string, reverse: string, tag: string, surface: number): number
+	local parts = { paper(front, surface), paper(wing, surface), paper(reverse, surface) }
+	local back = parts[3]
+	for i, polygon in { upper, lower } do
+		local p = parts[i]
+		local n = vector.normalize(vector.cross(polygon[2] - polygon[1], polygon[3] - polygon[1]))
+		local backStart = #back.positions
+		for _, point in polygon do
+			table.insert(p.positions, point)
+			table.insert(p.normals, n)
+			table.insert(back.positions, point - v(0, 0, 0.016))
+			table.insert(back.normals, -n)
+		end
+		for j = 2, #polygon - 1 do
+			for _, index in { 1, j, j + 1 } do table.insert(p.indices, index) end
+			for _, index in { 1, j + 1, j } do table.insert(back.indices, backStart + index) end
+		end
+	end
 	local id, err = world.mesh(parts, { visible = false, solid = false, tag = tag })
 	assert(id, err)
 	return id
 end
 
+M.fold_nose = v(0.58, 0, 0.08)
+
+function M.fold(front: string, wing: string, tag: string, dart: boolean?): number
+	local tail = if dart then v(-0.2, 0, 0.21) else v(-0.5, 0.03, 0.19)
+	local nose = M.fold_nose
+	local top = if dart then v(-0.55, 0.46, 0) else v(-0.18, 0.48, 0)
+	local bottom = if dart then v(-0.51, -0.45, 0) else v(0.12, -0.43, -0.035)
+	return folded_mesh({tail, nose, top}, {tail, bottom, nose}, front, wing, "#d4c2a0", tag, 75)
+end
+
+local function offcut(ink: any, variant: number): number
+	local a, b = v(-0.61, 0, 0.15), v(0.65, 0, 0.15)
+	local upper, lower
+	if variant == 1 then -- a clipped corner and a long torn point
+		upper = { a, b, v(0.25, 0.38, 0), v(-0.49, 0.25, 0.05) }
+		lower = { a, v(-0.30, -0.25, 0.05), b }
+	elseif variant == 2 then -- the broad end of a roll torn diagonally
+		upper = { a, b, v(-0.60, 0.48, -0.04) }
+		lower = { a, v(-0.67, -0.39, 0), v(0.13, -0.20, 0.07), b }
+	else -- an irregular chip folded across the long axis
+		upper = { a, b, v(0.13, 0.55, -0.07) }
+		lower = { a, v(-0.42, -0.17, 0.08), v(0.18, -0.46, -0.03), b }
+	end
+	return folded_mesh(upper, lower, ink[1], ink[2], ink[3], "paper-fx", 76)
+end
+
+-- Each active caster has three continuous strips. Each strip twists around
+-- its long axis, exposing a warm reverse as folds travel from grip to tip.
+local ROWS = 13
+local REACH = 3.6
+local tissue = {
+	{ front = "#d44331", back = "#f1904f", length = 1.0, width = 0.39, bend = 0.55 },
+	{ front = "#ed7e35", back = "#b83b35", length = 0.86, width = 0.31, bend = -0.43 },
+	{ front = "#f5c55d", back = "#dc6639", length = 0.72, width = 0.20, bend = 0.12 },
+}
+
+local function make_stream(): any
+	local faces, buffers = {}, {}
+	for _, layer in tissue do
+		for side, ink in { layer.front, layer.back } do
+			local indices = {}
+			for row = 0, ROWS - 2 do
+				local i = row * 2 + 1
+				local corners = if side == 1 then { i, i + 2, i + 1, i + 1, i + 2, i + 3 } else { i + 1, i + 2, i, i + 3, i + 2, i + 1 }
+				for _, j in corners do table.insert(indices, j) end
+			end
+			local data = buffer.create(ROWS * 2 * 32)
+			table.insert(buffers, data)
+			table.insert(faces, { data = data, indices = indices, color = ink, surface = 76, roughness = 1 })
+		end
+	end
+	local id, err = world.mesh(faces, { visible = false, solid = false, tag = "fire-ribbon", reshape = REACH + 1 })
+	assert(id, err)
+	return { id = id, buffers = buffers, live = false, reach = 0, trim = 0, phase = 0 }
+end
+
+local function ribbon_vertex(data: buffer, offset: number, x: number, y: number, z: number, normalY: number, normalZ: number)
+	buffer.writef32(data, offset, x)
+	buffer.writef32(data, offset + 4, y)
+	buffer.writef32(data, offset + 8, z)
+	buffer.writef32(data, offset + 16, normalY)
+	buffer.writef32(data, offset + 20, normalZ)
+end
+
+local function draw_stream(s: any)
+	local growth = math.min(1, s.reach * 1.5)
+	for i, layer in tissue do
+		local frontPart, backPart = i * 2 - 1, i * 2
+		local front, back = s.buffers[frontPart], s.buffers[backPart]
+		local phase = s.phase + (i - 1) * 2.3
+		local length = s.reach * layer.length
+		for row = 0, ROWS - 1 do
+			local t = s.trim + (1 - s.trim) * row / (ROWS - 1)
+			local flap = math.sin(8.7 * t - phase)
+			local twist = 0.2 + t * (2.05 * flap + (i - 2) * 0.45)
+			local ny, nz = -math.sin(twist), math.cos(twist)
+			local hull = math.max(0, math.sin(math.pi * t)) ^ 0.70
+			local width = (0.008 + layer.width * hull * (0.6 + 0.65 * t)) * growth
+			local x = length * t
+			local curl = t * t * (layer.bend + 0.12 * t * flap)
+			local y = (curl + (0.03 + 0.28 * t) * hull * flap) * s.up * growth
+			local z = (i - 2) * 0.095 * math.min(1, 4 * t) + 0.055 * hull * math.cos(6.6 * t - phase)
+			for edge = 0, 1 do
+				local lateral = if edge == 0 then -width else width * (0.9 + 0.1 * flap)
+				local offset = (row * 2 + edge) * 32
+				local py, pz = y + nz * lateral, z - ny * lateral
+				ribbon_vertex(front, offset, x, py, pz, ny, nz)
+				ribbon_vertex(back, offset, x, py - ny * 0.012, pz - nz * 0.012, -ny, -nz)
+			end
+		end
+		world.reshape(s.id, frontPart, front)
+		world.reshape(s.id, backPart, back)
+	end
+	world.set(s.id, { pos = s.origin, rot = v(0, 0, s.angle), visible = true })
+end
+
+function M.stop_fire(slot: number)
+	local s = streams[slot]
+	if s and s.live then
+		s.live, s.firing = false, false
+		world.set(s.id, { visible = false })
+	end
+end
+
+function M.fire(slot: number, tip: vector, direction: vector, chestX: number, chestY: number)
+	local s = streams[slot]
+	if not s then return end
+	local mask = Body.SOLID + Body.LIQUID
+	-- A staff can poke through a thin wall. Keep its stream on the caster's side.
+	if cells.ray(chestX, chestY, tip.x, tip.y, mask) then
+		M.stop_fire(slot)
+		return
+	end
+	if s.live and (vector.magnitude(tip - s.origin) > REACH or vector.dot(direction, s.direction) < 0) then
+		M.stop_fire(slot)
+	end
+	if not s.live then s.reach, s.phase = 0, 0 end
+	s.live, s.firing, s.trim = true, true, 0
+	s.origin, s.direction = tip, direction
+	s.angle = math.atan2(direction.y, direction.x)
+	s.up = if direction.x < 0 then -1 else 1
+	local endpoint = tip + direction * REACH
+	local hx, hy = cells.ray(tip.x, tip.y, endpoint.x, endpoint.y, mask)
+	s.limit = if hx then math.clamp((hx - tip.x) * direction.x + (hy - tip.y) * direction.y - 0.06, 0.02, REACH) else REACH
+end
+
 function M.init()
 	table.clear(pools)
 	table.clear(scraps)
+	table.clear(streams)
+	for i = 1, 4 do streams[i] = make_stream() end
 	sequence = 1
 	for _, kind in { "kraft", "ash", "ember", "aqua", "gold", "ring" } do
 		local ink = inks[kind]
 		local pool = { slots = {}, next = 1 }
 		pools[kind] = pool
-		for i = 1, ink[3] do
-			local piece = { id = M.fold(ink[1], ink[2], "paper-fx"), left = 0 }
+		for i = 1, ink[4] do
+			local piece = { id = offcut(ink, (i - 1) % 3 + 1), left = 0 }
 			pool.slots[i] = piece
 			table.insert(scraps, piece)
 		end
@@ -72,18 +208,19 @@ end
 
 function M.scatter(pos: vector, kind: string, count: number, speed: number, size: number, direction: vector?)
 	local direction_angle = if direction then math.atan2(direction.y, direction.x) else 0
-	for _ = 1, math.min(count, #pools[kind].slots) do
+	for _ = 1, math.min(math.ceil(count * 0.65), #pools[kind].slots) do
 		local angle = if direction then direction_angle + (sample() - 0.5) * 0.85 else sample() * math.pi * 2
 		local pace = speed * (0.28 + 0.72 * sample())
 		local p = take(kind)
 		p.pos = v(pos.x, pos.y, math.max(0.58, pos.z) + 0.09 * sample())
 		p.vel = v(math.cos(angle) * pace, math.sin(angle) * pace + 0.55, 0)
-		p.spin = (sample() - 0.5) * 14
+		p.spin = (sample() - 0.5) * 11
+		p.flutter = (sample() - 0.5) * 3.4
 		p.angle, p.turn, p.tilt = angle, sample() * 2, sample() * 0.7
-		p.left = 0.22 + 0.28 * sample()
+		p.left = 0.31 + 0.36 * sample()
 		p.ring = false
-		local length = size * (0.85 + sample())
-		p.scale = v(length, length * (0.35 + sample() * 0.4), length)
+		local length = size * (1.45 + 1.25 * sample())
+		p.scale = v(length, length * (0.42 + sample() * 0.46), length)
 		show(p)
 	end
 end
@@ -97,19 +234,55 @@ function M.ring(pos: vector, radius: number, life: number)
 		p.pos = v(pos.x, pos.y, math.max(0.62, pos.z))
 		p.vel = v(math.cos(angle) * radius / life, math.sin(angle) * 0.16 * radius / life, 0)
 		p.angle, p.turn, p.tilt = math.atan2(math.cos(angle) * 0.16, -math.sin(angle)), 0, 0
-		p.scale = v(radius * 0.24, 0.13, 0.16)
+		p.scale = v(radius * 0.34, 0.21, 0.20)
 		p.left, p.ring = life, true
 		show(p)
 	end
 end
 
+-- The blast peels five larger sheets from the rim. Separate launch sectors
+-- keep their silhouettes readable ahead of the smaller shreds at its centre.
+local blastRim = {
+	{ kind = "kraft", angle = -0.31 }, { kind = "ember", angle = 0.48 },
+	{ kind = "gold", angle = 1.40 }, { kind = "kraft", angle = 2.45 }, { kind = "ember", angle = 3.18 },
+}
+
 function M.blast(pos: vector, radius: number)
-	M.scatter(pos, "kraft", 14, radius * 3.8, 0.16 * radius)
-	M.scatter(pos, "ember", 12, radius * 3.3, 0.20 * radius)
-	M.scatter(pos, "gold", 10, radius * 4.7, 0.11 * radius)
+	M.scatter(pos, "kraft", 5, radius * 4.0, 0.15 * radius)
+	M.scatter(pos, "ember", 4, radius * 4.3, 0.18 * radius)
+	M.scatter(pos, "gold", 3, radius * 5.0, 0.13 * radius)
+	for i, sector in blastRim do
+		local p = take(sector.kind)
+		local angle = sector.angle + (sample() - 0.5) * 0.18
+		local radial = v(math.cos(angle), math.sin(angle), 0)
+		p.pos = v(pos.x, pos.y, math.max(0.65, pos.z)) + radial * (0.34 * radius)
+		p.vel = radial * ((10.8 + 1.6 * sample()) * radius) + v(0, 1, 0)
+		p.angle, p.turn, p.tilt = angle + 0.3, if i % 3 == 1 then math.pi else 0, 0.12
+		p.spin, p.flutter = (sample() - 0.5) * 5, (sample() - 0.5) * 3.4
+		p.left, p.ring = 0.47 + 0.15 * sample(), false
+		local length = radius * (0.42 + 0.13 * sample())
+		p.scale = v(length, length * (0.70 + 0.15 * sample()), length)
+		show(p)
+	end
 end
 
 function M.tick(dt: number)
+	for _, s in streams do
+		if not s.live then continue end
+		if s.firing then
+			s.reach = math.min(s.limit, s.reach + 13 * dt)
+		else
+			s.trim = math.min(1, s.trim + dt * 4.5)
+		end
+		s.phase += dt * 9
+		s.firing = false
+		if s.trim == 1 then
+			s.live = false
+			world.set(s.id, { visible = false })
+		else
+			draw_stream(s)
+		end
+	end
 	for _, p in scraps do
 		if p.left <= 0 then continue end
 		p.left -= dt
@@ -117,9 +290,9 @@ function M.tick(dt: number)
 			world.set(p.id, { visible = false })
 		else
 			if not p.ring then
-				p.turn += p.spin * dt
+				p.turn += (p.spin + 4 * math.sin(p.left * 14 + p.flutter)) * dt
 				p.angle += p.spin * dt * 0.55
-				p.vel = p.vel * (1 - 2 * dt) + v(0, -8 * dt, 0)
+				p.vel = p.vel * (1 - 2 * dt) + v(p.flutter * math.sin(p.turn) * dt, -7 * dt, 0)
 			end
 			p.pos += p.vel * dt
 			show(p)
