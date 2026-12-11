@@ -66,7 +66,10 @@ fn hash(x: u32) -> u32 {
     let p = centre + shift + (right * corner.x + up * corner.y) * half;
     out.position = view_proj * vec4<f32>(p, 1.0);
     out.splat = splat + 1u;
-    out.alpha = min(alpha, 1.0) / solid;
+    // After area thinning, alpha > 1 is the coverage weight of several
+    // sub-pixel cells. The enlarged footprint already represents that weight.
+    // Dividing its opacity again would make distant crowns progressively thinner.
+    out.alpha = alpha / solid;
     out.disc = corner;
     return out;
 }
