@@ -1438,7 +1438,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             let kb = (0..c.roster.len()).find(|&i| !c.roster[i].bot && player_device(&c, i) == Some(app::Device::Keyboard))
                 .or_else(|| (!c.roster.is_empty() && c.roster.iter().all(|p| p.bot || p.seat.and_then(app::seat_device).is_none())).then_some(0));
             let Some(i) = kb else { return Ok(mlua::MultiValue::new()) };
-            Ok(mlua::MultiValue::from_vec(vec![Value::Number(at[0] as f64), Value::Number(at[1] as f64), Value::Integer(c.roster[i].id as i64), Value::Integer(c.pointer_moves as i64)]))
+            Ok(mlua::MultiValue::from_vec(vec![Value::Number(at[0] as f64), Value::Number(at[1] as f64), Value::Integer(c.roster[i].id as mlua::Integer), Value::Integer(c.pointer_moves as mlua::Integer)]))
         })),
         // The point at `height` (metres) on the level floor under HUD pixel
         // x, y, as player `p` sees it: where a mouse aims. Nil when that
