@@ -4306,8 +4306,10 @@ local function tick(dt, input)
 		end
 	end
 
+	local mouse = tell.mouse()
 	for _, u in s.survivors do
 		local it = if u.bot or KNOBS.autopilot == 1 then bot_intent(u) else from_input(input[u.id])
+		if mouse and mouse.id == u.id and not u.bot then tell.mouse_aim(u, it, mouse) end
 		act(u, it, dt)
 	end
 	-- A torch in the hand while its light is on.
@@ -4473,6 +4475,39 @@ end
 -- Buttons as the engine draws them everywhere (start menu too): round
 -- A B X Y discs, pills for the rest, key caps on a keyboard.
 -- { { "A", "search" }, ... } centred on x, for player `pid` (nil: the first).
+-- The mouse aims for the player on the keyboard: the system pointer is a
+-- crosshair and they face the ground under it (like Spellstorm). It takes
+-- the aim once it moves. Nil when nobody plays on the keyboard.
+function tell.mouse()
+	local x, y, id, moves = hud.pointer()
+	if not x then
+		if state.mouse_on then hud.crosshair(false) end
+		state.mouse_on = false
+		return nil
+	end
+	local m = state.mouse
+	if not m or m.id ~= id then
+		m = { id = id, moves = moves, on = false }
+		state.mouse = m
+	end
+	if moves ~= m.moves then m.on = true end
+	m.moves, m.x, m.y = moves, x, y
+	if m.on ~= state.mouse_on then hud.crosshair(m.on) end
+	state.mouse_on = m.on
+	return if m.on then m else nil
+end
+
+-- Face the floor under the pointer (at hip height, where the hands are).
+function tell.mouse_aim(u, it, m)
+	if not players.get(u.id) then return end
+	local at = hud.ground(m.x, m.y, 1.0, u.id)
+	if not at then return end
+	local dx, dz = at.x - u.pos.x, at.z - u.pos.z
+	local d = math.sqrt(dx * dx + dz * dz)
+	if d < 0.15 then return end
+	it.ax, it.az = dx / d, dz / d
+end
+
 -- How wide hud.button draws `b` for player pid at this height.
 function tell.button_width(pid, b, size)
 	local key = hud.key(pid, b)
@@ -4686,7 +4721,7 @@ end
 -- The start menu (open, the game frozen): everyone's profile card under it.
 -- The start menu shows each player's controls on their own buttons (a
 -- disc on a controller, the key on a keyboard or keyboard half).
-local MENU_CONTROLS = { { "move", "Move" }, { "X", "Attack" }, { "A", "Search, pick up, revive (hold)" }, { "Y", "First aid kit" }, { "LB", "Torch on or off" } }
+local MENU_CONTROLS = { { "move", "Move" }, { "RS", "Aim" }, { "RT", "Use your weapon (hold: heavy hit)" }, { "X", "Quick hit" }, { "LT", "Sprint" }, { "A", "Search, pick up, revive (hold)" }, { "Y", "First aid kit, switch weapon" }, { "LB", "Torch on or off" } }
 local function menu_controls(top, rx, rw)
 	local w, h = hud.size()
 	local k = hud.unit()

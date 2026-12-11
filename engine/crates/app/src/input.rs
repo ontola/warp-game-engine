@@ -187,18 +187,21 @@ pub fn seat_device(seat: usize) -> Option<Device> { SEAT_DEVICES.lock().ok()?.ge
 /// (draw the pad glyph) or for a button that keyboard doesn't have.
 /// `button`: A B X Y LB RB LT RT Start Back, or the Luau names (south,
 /// east, west, north, left_shoulder, right_shoulder, start, select, jump);
-/// `move` names the stick (WASD or arrows).
+/// `move` names the stick (WASD or arrows), `rs` (or `look`) the right
+/// stick (the mouse), `up` `down` `left` `right` the d-pad (the arrows).
 pub fn key_label(device: Device, button: &str) -> Option<&'static str> {
     let b = match button.to_ascii_lowercase().as_str() {
         "a" | "south" | "jump" => "a", "b" | "east" => "b", "x" | "west" => "x", "y" | "north" => "y",
         "lb" | "left_shoulder" => "lb", "rb" | "right_shoulder" => "rb", "lt" | "left_trigger" | "aim" => "lt", "rt" | "right_trigger" | "fire" => "rt",
-        "start" => "start", "back" | "select" => "back", "move" => "move", _ => return None,
+        "start" => "start", "back" | "select" => "back", "move" => "move", "rs" | "right_stick" | "look" => "look",
+        "up" => "up", "down" => "down", "left" => "left", "right" => "right", _ => return None,
     };
     Some(match (device, b) {
         (Device::Pad(_), _) => return None,
         (Device::KeyHalf(0), b) => match b { "a" => "C", "b" => "V", "x" => "B", "y" => "F", "back" => "Tab", "start" => "1", "move" => "WASD", _ => return None },
         (Device::KeyHalf(_), b) => match b { "a" => ",", "b" => ".", "x" => "/", "y" => "L", "back" => "Backspace", "start" => "Enter", "move" => "Arrows", _ => return None },
-        (Device::Keyboard, b) => match b { "a" => "Space", "b" => "Backspace", "x" => "R", "y" => "F", "lb" => "Q", "rb" => "E", "lt" => "RMB", "rt" => "LMB", "back" => "Tab", "start" => "Enter", "move" => "WASD", _ => return None },
+        (Device::Keyboard, b) => match b { "a" => "Space", "b" => "Backspace", "x" => "R", "y" => "F", "lb" => "Q", "rb" => "E", "lt" => "RMB", "rt" => "LMB", "back" => "Tab", "start" => "Enter", "move" => "WASD", "look" => "Mouse",
+            "up" => "Up", "down" => "Down", "left" => "Left", "right" => "Right", _ => return None },
     })
 }
 

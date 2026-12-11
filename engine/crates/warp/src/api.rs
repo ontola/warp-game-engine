@@ -304,6 +304,12 @@ pub struct Core {
     /// The game's start-menu options as chosen: (id, value). They outlive a
     /// restart, like the computer players.
     pub options: Vec<(String, String)>,
+    /// The mouse pointer in HUD pixels (None: off the window or never
+    /// seen), how often it has moved, and whether the game wants the
+    /// system pointer drawn as a crosshair (`hud.pointer`, `hud.crosshair`).
+    pub pointer: Option<[f32; 2]>,
+    pub pointer_moves: u64,
+    pub crosshair: bool,
 }
 
 impl Core {
@@ -801,6 +807,23 @@ pub fn project(cam: &Cam, view: [f32; 4], at: Vec3) -> Option<[f32; 2]> {
     if clip.w <= 1e-4 { return None; }
     let ndc = clip.truncate() / clip.w;
     Some([view[0] + (ndc.x * 0.5 + 0.5) * view[2], view[1] + (0.5 - ndc.y * 0.5) * view[3]])
+}
+
+/// Where the ray through view pixel `at` meets the level plane at
+/// `height`, or None when it points away from it.
+pub fn ground(cam: &Cam, view: [f32; 4], at: [f32; 2], height: f32) -> Option<Vec3> {
+    let aspect = (view[2] / view[3].max(1.0)).max(1e-3);
+    let proj = glam::Mat4::perspective_rh(cam.fov.to_radians(), aspect, 0.05, 10_000.0);
+    let look = glam::Mat4::look_at_rh(cam.pos, cam.target, Vec3::Y);
+    let inv = (proj * look).inverse();
+    let nx = (at[0] - view[0]) / view[2].max(1.0) * 2.0 - 1.0;
+    let ny = 1.0 - (at[1] - view[1]) / view[3].max(1.0) * 2.0;
+    let a = inv.project_point3(Vec3::new(nx, ny, 0.0));
+    let b = inv.project_point3(Vec3::new(nx, ny, 1.0));
+    let d = b - a;
+    if d.y.abs() < 1e-6 { return None; }
+    let t = (height - a.y) / d.y;
+    (t > 0.0).then(|| a + d * t)
 }
 
 /// The roster left to right on the couch: people by their lobby couch
@@ -1405,6 +1428,30 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             let v = c.roster[i].view.and_then(|v| c.views.get(v)).copied().unwrap_or([0.0, 0.0, c.screen[0] as f32, c.screen[1] as f32]);
             Ok(match project(&c.roster[i].cam, v, at) { Some([x, y]) => (Value::Number(x as f64), Value::Number(y as f64)), None => (Value::Nil, Value::Nil) })
         })),
+        // The mouse for the player on the whole keyboard (or the first
+        // player when no host seats anyone): x, y in HUD pixels, that
+        // player's id and a count that goes up whenever it moves. Nil
+        // without a keyboard player or a pointer over the window.
+        ("pointer", f!(core, move |_, ()| {
+            let c = lock(&core);
+            let Some(at) = c.pointer else { return Ok(mlua::MultiValue::new()) };
+            let kb = (0..c.roster.len()).find(|&i| !c.roster[i].bot && player_device(&c, i) == Some(app::Device::Keyboard))
+                .or_else(|| (!c.roster.is_empty() && c.roster.iter().all(|p| p.bot || p.seat.and_then(app::seat_device).is_none())).then_some(0));
+            let Some(i) = kb else { return Ok(mlua::MultiValue::new()) };
+            Ok(mlua::MultiValue::from_vec(vec![Value::Number(at[0] as f64), Value::Number(at[1] as f64), Value::Integer(c.roster[i].id as i64), Value::Integer(c.pointer_moves as i64)]))
+        })),
+        // The point at `height` (metres) on the level floor under HUD pixel
+        // x, y, as player `p` sees it: where a mouse aims. Nil when that
+        // ray never comes down to it.
+        ("ground", f!(core, move |_, (x, y, height, p): (f32, f32, Option<f32>, Option<i64>)| {
+            let c = lock(&core);
+            let i = viewer(&c, player(&c, p)?);
+            let v = c.roster[i].view.and_then(|v| c.views.get(v)).copied().unwrap_or([0.0, 0.0, c.screen[0] as f32, c.screen[1] as f32]);
+            Ok(match ground(&c.roster[i].cam, v, [x, y], height.unwrap_or(0.0)) { Some(at) => vector(at), None => Value::Nil })
+        })),
+        // The system pointer as a crosshair while `on` (a game aimed with
+        // the mouse): drawn by the OS or browser, it never lags a frame.
+        ("crosshair", f!(core, move |_, on: bool| { lock(&core).crosshair = on; Ok(()) })),
         ("view", f!(core, move |_, p: Option<i64>| {
             let c = lock(&core);
             let i = player(&c, p)?;

@@ -25,12 +25,13 @@ co-op: design" doc.
 | --- | --- |
 | Left stick / WASD | move |
 | LT / right mouse (held) | run: faster, but the dead hear your footsteps |
-| Right stick | aim (melee and guns follow it; else you face where you walk) |
+| Right stick / mouse | aim (melee and guns follow it; else you face where you walk). The mouse aims absolutely: you face the ground under the pointer, which becomes a crosshair once the mouse moves (`hud.pointer`, `hud.ground`, `hud.crosshair`) |
 | RT / left mouse (also X, RB, R) | attack with what is in your hand: fire the gun (shared ammo; aim help within about 20 degrees), or swing (costs stamina: the bar under you; heavy weapons cost more, some people have more) |
 | A / Space (hold) | search, pick up a weapon, revive, talk to a stranger |
 | Y / F | use a first aid kit |
 | LB / Q | torch on or off |
-| D-pad up and down, A, B | pick an answer when talking, confirm, walk away |
+| Start / Esc or Enter | menu (the game pauses) |
+| D-pad up and down (arrows), A, B | pick an answer when talking, confirm, walk away |
 | As a ghost, A | moan: pulls nearby zombies towards you |
 
 Every zombie attack is telegraphed: the arms go up for a second and the

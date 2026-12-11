@@ -230,6 +230,9 @@ impl LuaGame {
             shared_view: !cfg.split,
             options: Vec::new(),
             phase: Phase::Sim,
+            pointer: None,
+            pointer_moves: 0,
+            crosshair: false,
         }));
         let shared = core.clone();
         let mut host = Host::new(Limits { memory: cfg.memory_mb << 20, steps: cfg.steps }, move |lua, base| api::register(lua, base, shared))?;
@@ -1400,7 +1403,23 @@ impl Game for LuaGame {
 
     /// Under Splitscreen Club the party's controllers play: never grab the mouse
     /// (and so no click-to-capture hint on the TV).
-    fn mouse_capture(&self) -> Option<bool> { self.party.as_ref().map(|_| false) }
+    fn mouse_capture(&self) -> Option<bool> {
+        if self.core().crosshair { return Some(false); }
+        self.party.as_ref().map(|_| false)
+    }
+
+    /// The mouse for `hud.pointer`, in HUD pixels.
+    fn pointer(&mut self, pointer: app::Pointer, size: [u32; 2]) {
+        let mut c = self.core();
+        let scale = [c.screen[0] as f32 / size[0].max(1) as f32, c.screen[1] as f32 / size[1].max(1) as f32];
+        let at = pointer.position.map(|p| [p[0] * scale[0], p[1] * scale[1]]);
+        if pointer.moved && at.is_some() { c.pointer_moves += 1; }
+        if at.is_some() || pointer.moved { c.pointer = at; }
+    }
+
+    /// The pointer is a crosshair while the game aims with the mouse
+    /// (`hud.crosshair`), not in the start menu.
+    fn crosshair(&self) -> bool { self.menu.is_none() && self.core().crosshair }
 
     fn tick(&mut self, controls: &[Controls]) {
         // Frames until the next tick are drawn from here (Frame::alpha).

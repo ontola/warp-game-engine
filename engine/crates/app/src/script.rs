@@ -40,7 +40,7 @@
 //! "pad1"` makes the step's controls come from that device, routed through
 //! [`Game::seats`] as the window does (a spare pad pressing X to join).
 //! Without either, controls go straight to seat `player`. Scripts never touch
-//! the system clipboard.
+//! the system clipboard. `cursor: [x, y]` moves the mouse pointer there.
 use crate::input::Device;
 use crate::text::TextEvent;
 use crate::{Buttons, Controls, Game, Headless};
@@ -120,6 +120,9 @@ pub struct Step {
     pub pads: Option<u32>,
     /// The device this step's controls come from (`keyboard`, `pad0`..).
     pub device: Option<String>,
+    /// Move the mouse pointer here (pixels of `size`) before the ticks
+    /// (`Game::pointer`): a game that aims with the mouse.
+    pub cursor: Option<[f32; 2]>,
 }
 
 fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
@@ -212,6 +215,7 @@ fn run_steps(game: &mut dyn Game, mut headless: Option<&mut Headless>, script: &
         for k in &step.keys { typed.push(TextEvent::key(k).map_err(|e| format!("step {i}: {e}"))?); }
         let text_events = typed.len();
         for ev in typed { game.text(ev); }
+        if let Some(at) = step.cursor { game.pointer(crate::Pointer { position: Some(at), moved: true, ..Default::default() }, script.size); }
         for t in 0..ticks {
             let mine = Controls {
                 mv: step.mv.unwrap_or_default(),
