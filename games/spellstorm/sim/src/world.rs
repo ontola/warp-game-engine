@@ -862,6 +862,13 @@ impl World {
                 let (ox, oy) = (h.x - d.x.abs(), h.y - d.y.abs());
                 if ox < oy { q.x += ox * d.x.signum(); } else { q.y += oy * d.y.signum(); }
             }
+            // Round the chained demons.
+            for (at, _) in crate::run::OFFICE_DEMONS {
+                let d = q - at;
+                if d.length() < 1.0 {
+                    q = at + d.normalize_or(Vec2::X) * 1.0;
+                }
+            }
             return Vec3::new(o.x + q.x, p.y, o.y + q.y);
         }
         if !self.level.corridor {

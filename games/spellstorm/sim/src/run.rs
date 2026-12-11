@@ -39,8 +39,19 @@ pub const ASCEND_TIME: f64 = 15.0;
 pub const OFFICE_IN: f64 = 3.5;
 /// The office's floor, an oval of these half-widths (x, z), and its desk:
 /// centre (from the office's middle) and half-size, the windows behind it.
-pub const OFFICE_R: Vec2 = Vec2::new(10.0, 7.5);
-pub const DESK_AT: Vec2 = Vec2::new(0.0, -3.6);
+/// Long from front to back (Joep): the desk at the far narrow end.
+pub const OFFICE_R: Vec2 = Vec2::new(5.6, 7.5);
+pub const DESK_AT: Vec2 = Vec2::new(0.0, -4.6);
+/// The beaten rebellion along the side walls (Joep): (spot from the
+/// office's middle, monster kind), chained to the wall behind them.
+pub const OFFICE_DEMONS: [(Vec2, &str); 6] = [
+    (Vec2::new(-4.2, -1.4), "demon"),
+    (Vec2::new(-4.3, 0.9), "imp"),
+    (Vec2::new(-4.0, 2.7), "demon"),
+    (Vec2::new(4.2, -1.4), "demon"),
+    (Vec2::new(4.3, 0.9), "imp"),
+    (Vec2::new(4.0, 2.7), "demon"),
+];
 pub const DESK_HALF: Vec2 = Vec2::new(2.6, 0.55);
 
 impl Run {
