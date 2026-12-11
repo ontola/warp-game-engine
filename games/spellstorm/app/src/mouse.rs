@@ -54,7 +54,7 @@ pub const CONTROLS: [(&str, &str); 13] = [
     ("Mouse", "Aim"),
     ("1 2 3 4", "Load an element"),
     ("Middle + flick", "Load the element that way"),
-    ("Shift", "Hold: each key's second element"),
+    ("Shift", "Hold: each key's second element (once open)"),
     ("LMB", "Hold: shoot bolts from the staff"),
     ("RMB", "Cast ahead: winds up, hold to aim"),
     ("F", "Sword swing; hold and let go: burst"),
