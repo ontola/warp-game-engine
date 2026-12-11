@@ -533,14 +533,19 @@ fn second_splat_pipeline(gpu: &Gpu, layout: &wgpu::PipelineLayout, source: &str,
             constants: &constants, ..Default::default() }, cache: gpu.pipeline_cache() })
 }
 fn surface_pipeline(gpu: &Gpu, layout: &wgpu::PipelineLayout, source: &str) -> wgpu::ComputePipeline {
-    let coarser: Vec<(&str, f64)> = crate::switches::VOXEL_SELF_SHADOW_COARSER.parse()
-        .map(|v: f64| ("VOXEL_SELF_SHADOW_COARSER", v)).into_iter().collect();
+    let mut constants = Vec::new();
+    if let Some(value) = crate::switches::VOXEL_SELF_SHADOW_COARSER.parse::<f64>() {
+        constants.push(("VOXEL_SELF_SHADOW_COARSER", value));
+    }
+    if let Some(value) = crate::switches::VOXEL_LEAF_PARITY.parse::<f64>() {
+        constants.push(("VOXEL_LEAF_PARITY", value));
+    }
     let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("voxel surface"), source: wgpu::ShaderSource::Wgsl(source.into()) });
     gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("voxel_splat_gbuffer"), layout: Some(layout), module: &module,
         entry_point: Some("voxel_splat_gbuffer"), compilation_options: wgpu::PipelineCompilationOptions {
-            constants: &coarser, ..Default::default() }, cache: gpu.pipeline_cache() })
+            constants: &constants, ..Default::default() }, cache: gpu.pipeline_cache() })
 }
 fn sun_splat_pipeline(gpu: &Gpu, layout: &wgpu::PipelineLayout, source: &str, cached:bool) -> wgpu::ComputePipeline {
     let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {

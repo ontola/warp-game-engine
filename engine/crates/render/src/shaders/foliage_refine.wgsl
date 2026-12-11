@@ -268,28 +268,42 @@ fn projected(t:Tree,n:Node,roles:u32)->vec2<f32> {
  let s=sphere(t,n);var all_scale=0.0;var camera_scale=0.0;
  for(var i=0u;i<view.consumer_count.x;i++) {
   let c=view.consumers[i];if (roles&select(512u,256u,c.pixels.z==0.0))!=0u && visible_in(s,c.vp) {
-   let p=error_in(s,1.0,c.vp,c.pixels.xy);all_scale=max(all_scale,p);
-   if c.pixels.z==0.0 {camera_scale=max(camera_scale,p);}
+   // Camera detail follows angular size. A turn alone should not refine
+   // the same visible branch; the footprint for work() still bounds the
+   // perspective distortion and the frustum tests stay conservative.
+   var scale=0.0;
+   if c.pixels.z==0.0 {
+    scale=source_pixels(s,c);camera_scale=max(camera_scale,scale);
+   } else {scale=error_in(s,1.0,c.vp,c.pixels.xy);}
+   all_scale=max(all_scale,scale);
   }
  }
  return vec2<f32>(all_scale,camera_scale)*t.scale.x;
 }
-// Pixels per metre of the whole tree for the step into needles: its root bound
-// judged no nearer than its own radius. A crown that surrounds the camera has
-// no nearest point to judge it at (the bound gave 1e30 for every tree within a
-// radius of the camera plane, about ten at once in a forest), so no source
-// scale could turn any of them down: at 4K they asked for more needle clusters
-// than the cap holds, a different set of branches lost the race for it each
-// frame, and the scale ran to its 1e5 limit and took the needles off every
-// tree behind them (Joep's capture, Mancave 2 December). Closer than a radius
-// each branch is judged at its own distance (fast_round_phase takes the larger
-// of the two), so the far side of that crown is what gives way first.
-fn tree_step(t:Tree,roles:u32)->f32 {
- let s=sphere(t,node_at(t.info.x));var scale=0.0;
+// Rank by angular detail at the nearest part of the bound, using distance
+// from the eye. A crown crossing the camera plane can have unbounded
+// projected error even when it is off to the side. The conservative bound
+// still determines traversal and cluster charges; a source *priority* must
+// stay finite and favour the geometry the camera has actually approached.
+fn source_pixels(s:vec4<f32>,c:Consumer)->f32 {
+ let rows=transpose(c.vp);let focal=vec2<f32>(length(rows[0].xyz),length(rows[1].xyz));
+ let perspective=length(rows[3].xyz);
+ if perspective<1e-6 || any(focal<vec2<f32>(1e-6)) {return error_in(s,1.0,c.vp,c.pixels.xy);}
+ let p=vec4<f32>(s.xyz,1.0);
+ let eye=vec3<f32>(dot(rows[0],p)/focal.x,dot(rows[1],p)/focal.y,dot(rows[3],p)/perspective);
+ let centre=length(eye);
+ // When the eye enters the bound, retain a gradient toward its centre.
+ // A floor equal to the full radius made the nearest crowns lose to large
+ // bounds at the edge of the frame on the Mancave spruce flight.
+ let distance=max(centre-s.w,max((centre+s.w)*0.125,0.001));
+ return 0.5*length(focal*c.pixels.xy)/(distance*perspective);
+}
+fn source_step(t:Tree,n:Node)->f32 {
+ let branch=sphere(t,n);let root=sphere(t,node_at(t.info.x));var scale=0.0;
  for(var i=0u;i<view.consumer_count.x;i++) {
-  let c=view.consumers[i];if (roles&select(512u,256u,c.pixels.z==0.0))!=0u && visible_in(s,c.vp) {
-   scale=max(scale,error_from(s,1.0,c.vp,c.pixels.xy,s.w));
-  }
+  let c=view.consumers[i];if c.pixels.z!=0.0 {continue;}
+  if visible_in(branch,c.vp) {scale=max(scale,source_pixels(branch,c));}
+  if SOURCE_PER_TREE && visible_in(root,c.vp) {scale=max(scale,source_pixels(root,c));}
  }
  return scale*t.scale.x;
 }
@@ -773,8 +787,8 @@ fn fast_splat_ratio()->f32 {let r=bitcast<f32>(atomicLoad(&counters[STATE_BASE+8
 fn fast_limits()->vec4<u32> {
  var cap=limits();cap.y=u32(min(f32(cap.y)*fast_splat_ratio(),4e9));return cap;
 }
-// 0: reserved. 1: a cap refused it. 2: the shadow slot allowance did, which
-// is the camera's priority and no reason to coarsen the shadow cut.
+// 0: reserved. 1: slots or splats. 2: the shadow slot allowance reserved
+// for camera priority. 3: source clusters. Only the binding cap adapts.
 fn fast_reserve(delta:vec4<u32>,shadow:bool)->u32 {
  // The shadow slot allowance comes first, and a task it refuses books
  // nothing. A reservation adds before it tests, so a refused task holds its
@@ -793,18 +807,18 @@ fn fast_reserve(delta:vec4<u32>,shadow:bool)->u32 {
   if before>allowance || delta.x>allowance-before {atomicSub(&counters[STATE_BASE+81],delta.x);return 2u;}
   own=true;
  }
- let cap=fast_limits();var ok=true;var taken=vec4<u32>(0u);
+ let cap=fast_limits();var refused=0u;var taken=vec4<u32>(0u);
  for(var k=0u;k<4u;k++) {
   if delta[k]==0u {continue;}
   let word=select(k,69u,k==3u);
   let before=atomicAdd(&counters[STATE_BASE+word],delta[k]);taken[k]=delta[k];
-  if before>cap[k] || delta[k]>cap[k]-before {ok=false;break;}
+  if before>cap[k] || delta[k]>cap[k]-before {refused=select(1u,3u,k==3u);break;}
  }
- if !ok {
+ if refused!=0u {
   for(var k=0u;k<4u;k++) {if taken[k]!=0u {atomicSub(&counters[STATE_BASE+select(k,69u,k==3u)],taken[k]);}}
   if own {atomicSub(&counters[STATE_BASE+81],delta.x);}
  }
- return select(1u,0u,ok);
+ return refused;
 }
 fn fast_refund(amount:vec4<u32>,shadow:bool) {
  for(var k=0u;k<4u;k++) {if amount[k]!=0u {atomicSub(&counters[STATE_BASE+select(k,69u,k==3u)],amount[k]);}}
@@ -924,14 +938,11 @@ fn fast_round_phase(at:u32,phase_late:bool)->vec4<u32> {
  }
  // Missing pages keep the complete parent; ready() has requested them.
  if !resident {atomicAdd(&counters[STATE_BASE+73],1u);return task;}
- // Into source leaves only past the coarser source cut. The step is judged
- // at the whole tree's nearest point (its root bound encloses every branch),
- // so a tree turns to needles as one: per branch, the far side of a near
- // crown and the branches that lost the budget race stayed 4-16 px voxel
- // balls among needles (Joep, 13 November). KERN_SOURCE_PER_TREE=0: per branch.
+ // The whole crown sets a common minimum priority for its branches so the
+ // far side of a nearby tree can also keep its needles. KERN_SOURCE_PER_TREE=0
+ // uses only the individual branch bound.
  if (task.z&256u)!=0u && source_leaves && task.y!=NONE && (n.links.w&1u)==0u {
-  var step=scale.x;
-  if SOURCE_PER_TREE {step=max(step,tree_step(t,task.z));}
+  let step=source_step(t,n);
   let s=fast_source_scale()/select(1.0,CUT_HYSTERESIS,detailed);
   if step<1e29 && step*n.error.x<=view.pixels.z*s && step*n.error.y<=s {return task;}
  }
@@ -942,7 +953,7 @@ fn fast_round_phase(at:u32,phase_late:bool)->vec4<u32> {
  let shadow=(task.z&256u)==0u;
  let refusal=fast_reserve(replacement-min(replacement,old),shadow);
  if refusal==2u {atomicAdd(&counters[STATE_BASE+17],1u);return task;}
- if refusal!=0u {atomicAdd(&counters[STATE_BASE+17],1u);atomicAdd(&counters[STATE_BASE+select(select(75u,76u,(task.z&256u)!=0u),86u,!shadow && source_leaves)],1u);return task;}
+ if refusal!=0u {atomicAdd(&counters[STATE_BASE+17],1u);atomicAdd(&counters[STATE_BASE+select(select(75u,76u,!shadow),86u,refusal==3u)],1u);return task;}
  if shadow {atomicMax(&demand[task.x+view.counts.x].failed,atomicLoad(&counters[STATE_BASE+87])+1u);}
  let capacity=refine_layout.queue.z;
  var out=0u;var late_children=false;
