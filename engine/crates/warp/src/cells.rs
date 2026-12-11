@@ -18,6 +18,7 @@ use render::cluster::Vertex;
 
 pub const CHUNK: i32 = 64;
 const N: usize = (CHUNK * CHUNK) as usize;
+const MAX_STREAM_DEPTH: i32 = 12;
 /// Light and back walls are kept per block of 8 x 8 cells.
 pub const BLOCK: i32 = 8;
 const BPC: i32 = CHUNK / BLOCK;
@@ -57,6 +58,8 @@ pub struct Material {
     pub crisp: bool,
     /// Trim convex corners exposed to air in the mesh of a solid material.
     pub bevel: bool,
+    /// In paper mode, shape unsupported, shallow runs of this liquid.
+    pub paper_stream: bool,
     /// What a flying grain of it becomes when it lands (0: itself).
     pub debris: u8,
 }
@@ -64,7 +67,7 @@ pub struct Material {
 impl Default for Material {
     fn default() -> Self {
         Material { kind: Kind::Air, density: 0.0, hard: 0, flow: 0, emit: 0.0, life: (0, 0), to: 0, burns: 0.0, fire: 0,
-            walk: 0, front: 0.5, skin: None, crisp: false, bevel: false, debris: 0 }
+            walk: 0, front: 0.5, skin: None, crisp: false, bevel: false, paper_stream: false, debris: 0 }
     }
 }
 
@@ -279,10 +282,17 @@ impl Cells {
         // chunk may turn that pair back into a sheet and cover a neighbour's wall.
         let scraps = self.paper_scraps;
         let margin = if scraps { 2 } else { 0 };
+        // A change in the floor or depth of a suspended column can alter
+        // its surface in the chunk above or below.
+        let mut y_margin = margin;
+        if scraps && (ly <= MAX_STREAM_DEPTH+1 || ly >= CHUNK-2-MAX_STREAM_DEPTH)
+            && [-1, 0, 1].iter().any(|dy| self.get(x, y+dy).is_some_and(|id| self.mats[id as usize].paper_stream)) {
+            y_margin = MAX_STREAM_DEPTH+1;
+        }
         let mut mark = |cx: i32, cy: i32| if let Some(i) = self.index(cx, cy) && let Some(c) = self.chunks[i].as_mut() { c.mesh_dirty = true };
         mark(cx, cy);
-        let direction = |v| if v <= margin { -1 } else if v >= CHUNK - 1 - margin { 1 } else { 0 };
-        let (dx, dy) = (direction(lx), direction(ly));
+        let direction = |v, margin| if v <= margin { -1 } else if v >= CHUNK - 1 - margin { 1 } else { 0 };
+        let (dx, dy) = (direction(lx, margin), direction(ly, y_margin));
         if dx != 0 { mark(cx + dx, cy); }
         if dy != 0 { mark(cx, cy + dy); }
         if scraps && dx != 0 && dy != 0 { mark(cx + dx, cy + dy); }
@@ -942,6 +952,34 @@ impl Cells {
         }
     }
 
+    /// Mark each suspended column once, including runs crossing the padded
+    /// mesh border. A floor, an unknown chunk or a deep water column keeps
+    /// the reservoir's ordinary top and side faces.
+    fn mark_streams(&self, cx: i32, cy: i32, map: &mut [(u8, bool)]) -> bool {
+        let mut found = false;
+        let index = |x, y| ((y+1)*(CHUNK+2) + x+1) as usize;
+        for lx in -1..=CHUNK {
+            let x = cx*CHUNK + lx;
+            let mut ly = -1;
+            while ly <= CHUNK {
+                let start = ly;
+                let id = map[index(lx, ly)].0;
+                ly += 1;
+                if !self.mats[id as usize].paper_stream { continue; }
+                while ly <= CHUNK && map[index(lx, ly)].0 == id { ly += 1; }
+                let mut bottom = cy*CHUNK + start;
+                let mut end = cy*CHUNK + ly;
+                while end-bottom <= MAX_STREAM_DEPTH && self.get(x, bottom-1) == Some(id) { bottom -= 1; }
+                while end-bottom <= MAX_STREAM_DEPTH && self.get(x, end) == Some(id) { end += 1; }
+                if end-bottom > MAX_STREAM_DEPTH || self.get(x, end).is_none() ||
+                    !self.get(x, bottom-1).is_some_and(|below| !self.mats[below as usize].visible()) { continue; }
+                for y in start..ly { map[index(lx, y)].1 = true; }
+                found = true;
+            }
+        }
+        found
+    }
+
     /// The vertices of chunk (cx, cy), relative to its centre, at most
     /// `max_quads` quads (the rest are dropped and counted). Every quad is
     /// four vertices; uv.x = material * 4 + face (0 front, 1 side, 2 top,
@@ -985,7 +1023,8 @@ impl Cells {
         // Feed the ordinary greedy mesher the continuous stock. Its one-cell
         // border also excludes scraps so the faces behind them become visible.
         let mut scraps = Vec::new();
-        let mut has_vapor = false;
+        let mut has_cutout = false;
+        let mut has_stream_material = false;
         let stride = CHUNK + 2;
         let material_map = self.paper_scraps.then(|| {
             let mut map = Vec::with_capacity((stride * stride) as usize);
@@ -996,24 +1035,28 @@ impl Cells {
                         if (0..CHUNK).contains(&lx) && (0..CHUNK).contains(&ly) {
                             scraps.push((lx, ly, m));
                         }
-                        map.push(0);
+                        map.push((0, false));
                     } else {
-                        has_vapor |= matches!(self.mats[m as usize].kind, Kind::Fire | Kind::Gas);
-                        map.push(m);
+                        has_cutout |= matches!(self.mats[m as usize].kind, Kind::Fire | Kind::Gas);
+                        has_stream_material |= self.mats[m as usize].paper_stream;
+                        map.push((m, false));
                     }
                 }
             }
+            if has_stream_material { has_cutout |= self.mark_streams(cx, cy, &mut map); }
             map
         });
+        let index = |x, y| ((y+1)*stride + x+1) as usize;
+        let stream = |x, y| material_map.as_ref().is_some_and(|map| map[index(x,y)].1);
         let get = |lx, ly| match &material_map {
-            Some(map) => map[((ly + 1) * stride + lx + 1) as usize],
+            Some(map) => map[index(lx, ly)].0,
             None => source(lx, ly),
         };
         let mats = &self.mats;
         // How far forward a neighbour reaches, for side faces.
-        let front_of = |m: u8| -> f32 {
+        let front_of = |x, y, m: u8| -> f32 {
             let d = &mats[m as usize];
-            if !d.visible() || self.paper_scraps && matches!(d.kind, Kind::Gas | Kind::Fire) { -0.5 } else { d.front }
+            if !d.visible() || self.paper_scraps && (matches!(d.kind, Kind::Gas | Kind::Fire) || d.paper_stream && stream(x,y)) { -0.5 } else { d.front }
         };
         for by in 0..BPC {
             for bx in 0..BPC {
@@ -1062,8 +1105,9 @@ impl Cells {
                         for ly in ly0..=ly0 + BLOCK {
                             let cur = if ly < ly0 + BLOCK {
                                 let m = get(lx, ly);
-                                let (zf, zn) = (front_of(m), front_of(get(lx + dir, ly)));
-                                (mats[m as usize].visible() && zf > zn + 1e-3).then_some((m, zn, zf))
+                                let other = get(lx + dir, ly);
+                                let (zf, zn) = (front_of(lx, ly, m), front_of(lx + dir, ly, other));
+                                (m != other && mats[m as usize].visible() && zf > zn + 1e-3).then_some((m, zn, zf))
                             } else { None };
                             if let Some((ry, rm, rlo, rhi)) = run && cur.is_none_or(|(m, lo, hi)| m != rm || lo != rlo || hi != rhi) {
                                 let x = (x0 + lx + if dir > 0 { 1 } else { 0 }) as f32 * s;
@@ -1083,8 +1127,9 @@ impl Cells {
                         for lx in lx0..=lx0 + BLOCK {
                             let cur = if lx < lx0 + BLOCK {
                                 let m = get(lx, ly);
-                                let (zf, zn) = (front_of(m), front_of(get(lx, ly + dir)));
-                                (mats[m as usize].visible() && zf > zn + 1e-3).then_some((m, zn, zf))
+                                let other = get(lx, ly + dir);
+                                let (zf, zn) = (front_of(lx, ly, m), front_of(lx, ly + dir, other));
+                                (m != other && mats[m as usize].visible() && zf > zn + 1e-3).then_some((m, zn, zf))
                             } else { None };
                             if let Some((rx, rm, rlo, rhi)) = run && cur.is_none_or(|(m, lo, hi)| m != rm || lo != rlo || hi != rhi) {
                                 let y = (y0 + ly + if dir > 0 { 1 } else { 0 }) as f32 * s;
@@ -1099,8 +1144,8 @@ impl Cells {
                 }
             }
         }
-        if has_vapor && dropped == 0 {
-            self.cut_vapor_edges(&mut out, max_quads.saturating_sub(scraps.len() * 2), cx, cy, get, light);
+        if has_cutout && dropped == 0 {
+            self.cut_sheet_edges(&mut out, max_quads.saturating_sub(scraps.len() * 2), cx, cy, get, stream, light);
         }
         // Give the continuous terrain priority in the existing reshape pool.
         // Each scrap takes exactly two quads, with no side stretching to the
@@ -1128,12 +1173,12 @@ impl Cells {
         (out, quads)
     }
 
-    /// Cut the perimeter of connected flames and wisps in the XY plane. The
+    /// Cut the perimeter of suspended streams, flames and wisps in the XY plane. The
     /// four cells sharing a grid point agree on its new position. Interior
     /// rows can still be merged. Keep the complete flat sheet if the extra
-    /// cuts do not fit the slot; the vapour has no metre-deep side walls.
-    fn cut_vapor_edges(&self, out: &mut Vec<Vertex>, max_quads: usize, cx: i32, cy: i32,
-        get: impl Fn(i32, i32) -> u8, light: impl Fn(f32, f32) -> f32) {
+    /// cuts do not fit the slot. Free sheets have no metre-deep side walls.
+    fn cut_sheet_edges(&self, out: &mut Vec<Vertex>, max_quads: usize, cx: i32, cy: i32,
+        get: impl Fn(i32, i32) -> u8, stream: impl Fn(i32, i32) -> bool, light: impl Fn(f32, f32) -> f32) {
         use glam::{Vec2, vec2};
         let size = self.size;
         let half = CHUNK as f32 * 0.5;
@@ -1143,7 +1188,7 @@ impl Cells {
             let code = rect[0].uv[0] as u32;
             let m = (code / 4) as u8;
             let mat = self.mats[m as usize];
-            if code % 4 != 0 || !matches!(mat.kind, Kind::Fire | Kind::Gas) {
+            if code % 4 != 0 || !(matches!(mat.kind, Kind::Fire | Kind::Gas) || mat.paper_stream) {
                 cut.extend_from_slice(rect);
                 continue;
             }
@@ -1152,7 +1197,7 @@ impl Cells {
             let (y0, y1) = (grid(rect[0].pos[1]), grid(rect[2].pos[1]));
             let at_edge = (x0-1..=x1).any(|x| get(x, y0-1) != m || get(x, y1) != m)
                 || (y0..y1).any(|y| get(x0-1, y) != m || get(x1, y) != m);
-            if !at_edge {
+            if !at_edge || mat.paper_stream && !(y0..y1).any(|y| (x0..x1).any(|x| stream(x,y))) {
                 cut.extend_from_slice(rect);
                 continue;
             }
@@ -1160,12 +1205,16 @@ impl Cells {
                 let p = vec2(x as f32, y as f32);
                 // The two independently budgeted adjoining meshes always meet.
                 if x == 0 || y == 0 || x == CHUNK || y == CHUNK { return p; }
+                // Keep the joint flush where a hanging ribbon meets a pool.
+                if mat.paper_stream && [(x-1,y-1), (x,y-1), (x,y), (x-1,y)].iter()
+                    .any(|&(nx, ny)| get(nx,ny) == m && !stream(nx,ny)) { return p; }
                 let filled = |x, y| i32::from(get(x, y) == m);
                 let (sw, se, ne, nw) = (filled(x-1,y-1), filled(x,y-1), filled(x,y), filled(x-1,y));
                 let normal = vec2((sw + nw - se - ne) as f32, (sw + se - nw - ne) as f32);
                 let wobble = chance(cx*CHUNK+x, cy*CHUNK+y, 0, m as u32 + 103);
                 let shift = match sw + se + ne + nw {
                     1 => -0.32 - 0.09 * wobble, // clip a projecting corner
+                    2 if mat.paper_stream => vnoise((world.x+p.x)*0.43, (world.y+p.y)*0.34, 293) * 0.24,
                     2 => (wobble - 0.5) * 0.31, // flutter along a straight edge
                     3 => 0.18 + 0.10 * wobble, // bridge a concave stair
                     _ => 0.0,
@@ -1187,7 +1236,7 @@ impl Cells {
                     if y > y0 && y+1 < y1 && x > x0 && x+1 < x1 { end = x1-1; }
                     let right = corner(end, y+1);
                     cut.extend([vertex(bottom), vertex(corner(end, y)), vertex(right), vertex(top)]);
-                    if get(x, y+1) == 0 && end == x+1 && y+1 != CHUNK {
+                    if !mat.paper_stream && get(x, y+1) == 0 && end == x+1 && y+1 != CHUNK {
                         let seed = chance(cx*CHUNK+x, cy*CHUNK+y, 0, m as u32 + 157);
                         if seed > 0.38 {
                             // A tongue has a broad root, a shoulder and a
@@ -1521,6 +1570,43 @@ mod tests {
         assert!(mesh.iter().zip(again).all(|(a, b)| a.pos == b.pos));
         let (_, budgeted) = c.mesh(0, 1, 3);
         assert_eq!(budgeted, 2, "a fold is always drawn whole");
+    }
+
+    #[test]
+    fn suspended_tide_stream_has_curved_edges_and_supported_water_keeps_the_pool_mesh() {
+        let mut c = world();
+        c.paper_scraps = true;
+        c.mats[WATER as usize].paper_stream = true;
+        // A 9 to 11-cell-deep stepped jet crosses the horizontal chunk seam.
+        let mut cells = 0;
+        for x in 20..28 {
+            for y in 58..67+(x-20)/3 { c.set(x, y, WATER); cells += 1; }
+        }
+        let (sheet, n) = c.mesh(0, 1, 200);
+        let faces = &sheet[..4*n];
+        assert!(!faces.is_empty());
+        assert!(faces.iter().all(|v| v.uv[0] == 4.0*WATER as f32 && v.pos[2] == 0.3));
+        assert!(faces.iter().any(|v| (v.pos[1]/c.size - (v.pos[1]/c.size).round()).abs() > 0.12));
+        let highest = (69 - CHUNK - CHUNK/2) as f32 * c.size;
+        assert!(faces.iter().all(|v| v.pos[1] < highest + 0.51*c.size), "water has no flame tips");
+        assert_eq!(c.count(20.0*c.size, 58.0*c.size, 28.0*c.size, 70.0*c.size, Some(WATER)), cells);
+        assert_eq!(c.walk(22.0*c.size, 65.0*c.size, 23.0*c.size, 66.0*c.size), WALK_LIQUID);
+
+        // A floor six cells below the chunk changes the entire column back.
+        for x in 20..28 { c.set(x, 57, STONE); }
+        assert!(c.dirty().contains(&(0, 1)));
+        for deep in [false, true] {
+            if deep {
+                // Even with air underneath, a deep column retains its pool top.
+                for x in 20..28 { for y in 49..58 { c.set(x, y, WATER); } }
+            }
+            c.mats[WATER as usize].paper_stream = true;
+            let (pool, count) = c.mesh(0, 1, 200);
+            c.mats[WATER as usize].paper_stream = false;
+            let (original, normal) = c.mesh(0, 1, 200);
+            assert_eq!(count, normal);
+            assert!(pool.iter().zip(original).all(|(a,b)| a.pos == b.pos && a.uv == b.uv && a.normal == b.normal));
+        }
     }
 
     #[test]

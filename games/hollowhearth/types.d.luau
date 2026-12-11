@@ -376,7 +376,7 @@ declare cells: {
 	-- `crisp`: cells.fill does not roughen it. `hard`: what cells.circle's
 	-- `hard` must reach to replace it. Set `bevel` on solid stock to cut
 	-- its air-facing corners in the mesh (0.45 cells).
-	material: (id: number, opts: { kind: string?, density: number?, hard: number?, flow: number?, emit: number?, life: any?, to: number?, burns: number?, fire: number?, walk: string?, hurt: boolean?, front: number?, skin: { number }?, crisp: boolean?, bevel: boolean?, debris: number? }) -> (),
+	material: (id: number, opts: { kind: string?, density: number?, hard: number?, flow: number?, emit: number?, life: any?, to: number?, burns: number?, fire: number?, walk: string?, hurt: boolean?, front: number?, skin: { number }?, crisp: boolean?, bevel: boolean?, paper_stream: boolean?, debris: number? }) -> (),
 	-- When a cell of `a` touches `b`: with `chance` per tick, a becomes `to`
 	-- and b becomes `other_to` (lava + water: rock + steam).
 	react: (a: number, b: number, opts: { to: number?, other_to: number?, chance: number? }) -> (),

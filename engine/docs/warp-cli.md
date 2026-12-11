@@ -691,7 +691,9 @@ collision queries, the light and the chunk meshes
   to render detached single cells and pairs of powder, liquid, gas and fire
   as small folded sheets. Connected flames and gas form thin sheets with
   torn contours. The mesh keeps their flat silhouettes if the chunk's quad
-  budget is tight. Water and powder merge into pools and piles. Collision,
+  budget is tight. A liquid material can set `paper_stream = true` to give
+  shallow streams suspended over air a curved edge. Supported or deep water
+  keeps its pool surface. Water and powder merge into pools and piles. Collision,
   flow and material queries use the full cell grid.
 - `cells.material(id, {...})` says what a material does: `solid`, `powder`
   (sand falls and piles), `liquid` (falls and runs sideways), `gas` (rises),
