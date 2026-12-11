@@ -328,6 +328,16 @@ function M.blast(pos: vector, radius: number)
 	end
 end
 
+function M.clear()
+	for slot = 1, #streams do M.stop_fire(slot) end
+	for _, piece in scraps do
+		if piece.left > 0 then
+			piece.left = 0
+			world.set(piece.id, {visible=false})
+		end
+	end
+end
+
 function M.tick(dt: number)
 	for _, s in streams do
 		if not s.live then continue end

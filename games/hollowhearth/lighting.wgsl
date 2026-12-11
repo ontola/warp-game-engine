@@ -1,6 +1,11 @@
 // Tags cross into finish.wgsl in the HDR alpha channel. The foreground
 // carries a two-bit pulp pattern, fixed to the cut in world space.
 fn game_lighting(s: LightingSample) -> StyledLight {
+    if s.kind >= 89 && s.kind <= 112 {
+        let sky = s.kind >= 101 && s.kind <= 106;
+        let layer = select(11u, 12u, s.kind >= 95);
+        return StyledLight(s.radiance, select(layer, 10u, sky));
+    }
     if s.kind >= 77 && s.kind <= 82 {
         return StyledLight(s.radiance, select(8u, 9u, s.position.z < 0.13));
     }

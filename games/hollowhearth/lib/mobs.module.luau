@@ -5,6 +5,7 @@ local T = require("content/tiles")
 local K = require("content/monsters")
 local World = require("lib/world")
 local Body = require("lib/body")
+local Guardians = require("lib/guardians")
 local PaperFX = require("lib/paper-fx")
 local Limbs = require("lib/paper-limbs")
 
@@ -157,7 +158,7 @@ end
 
 -- Players hit monsters in a box. Returns how many were hit.
 function M.hit_box(x0: number, y0: number, x1: number, y1: number, dmg: number, dir: number): number
-	local n = 0
+	local n = if Guardians.hit_box(x0,y0,x1,y1,dmg) then 1 else 0
 	for _, m in mobs do
 		if not m.dead and Body.overlaps(m.body, x0, y0, x1, y1) then
 			m.hp -= dmg

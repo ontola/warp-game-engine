@@ -6,11 +6,14 @@ A couch co-op sandbox survival game for one to four people, each in their
 own split-screen view. A procedural world 2048 m wide and 512 m deep,
 made of cells of 12.5 cm that sand, water and magma move through: dig,
 gather, build a base out of whole modules round your Hearth, live through
-the night and wake the Rootmother under the hills. Play takes place in the
+the night and wake the Rootmother under the hills. Eight hand-painted sites
+lie along the surface trails and in caverns beneath them. Play takes place in the
 XY plane of a paper diorama. Tearing through an ochre bank exposes its pale
 cardboard core. The blue-green cave behind it is made of overlapping cutouts.
-The Keeper's pointed hood, pleated cloak, mitts and folded boots move with
-the joints of an animated Warp Human.
+Each Keeper is a side-facing cardboard wizard with a crooked hat, painted
+robe and a fluttering scarf. The sleeve pivots on its brass pin and the
+staff follows the mitten. Boot motion tracks the distance walked. An
+invisible Warp Human supplies the joints for a fall.
 
 A Luau game on the `warp` runtime. The design is the doc "Hollowhearth:
 ontwerp" (project files); this README says what is built.
@@ -33,6 +36,45 @@ The switch applies to every view and keeps
 the current flowing. The same control is in the F2 inspector. From the
 console use `lua command("water plastic")` or `lua command("water paper")`.
 
+## Exploring from the Hearth
+
+![The Keeper casts Storm Ribbon as Captain Breakwater closes in](../../engine/docs/images/hollowhearth-squall.jpg)
+
+Walk east or west from the Hearth to find four surface clearings. Each has a
+ladder to a different cavern 40 m below. All eight sites belong to the same
+diggable world, and their locations vary with the seed. Hold **D-pad Right** (keyboard **→**)
+for the field guide. It sketches the routes and records the sites your party
+has found and cleared.
+
+The upper left shows health in five paper hearts and mana on a blue ribbon.
+The raised ticket in the inventory is the item in hand. A hanging sign shows
+the local guardian’s name, remaining health and phase.
+
+Look for the brass bell on the left side of each clearing or cavern.
+Approach it to collect and equip that site's wand. Use **LB / RB** to switch
+between your tools and the wands you have collected. Press **D-pad Up** (keyboard **↑**) at
+the bell when you want to call the guardian. One touring guardian can be
+active at a time. Watch the floor marks, dodge the attack and cast during
+the recovery. If everyone leaves the site or the whole party falls, you can
+return and ring again. A win leaves a star on the bell. Each surviving Keeper
+at the site receives **8 Ironbloom** and a full mana bar.
+
+<details>
+<summary>Field notes for all eight sites, their terrain and wands</summary>
+
+| Site | What to watch underfoot | Wand |
+| --- | --- | --- |
+| 1 · Applefall | The footbridge sheds a board half a second after you step on it. Keep moving. | **Orchard Waltz** skips folded apples in low arcs. |
+| 2 · Squall Coast | Watch the flying scraps. The next gust pushes airborne Keepers east. | **Storm Ribbon** sends a fast bolt of folded lightning along your aim. |
+| 3 · Redrail Canyon | Land on the raised rail to gain speed to the east. | **Ticket Punch** stamps a line at intervals and can hit several targets. |
+| 4 · Mooncap Wood | The mushroom caps bounce you toward the upper ledges. | **Mooncap Bloom** plants a spore that bursts a second time after impact. |
+| 5 · Root Cellar | Dig up a carrot near its green top to recover 24 health. | **Carrot Chorus** sends a row of roots erupting along your aim. |
+| 6 · Whale Grotto | The pool spits up scraps before its spout lifts you. | **Whalesong Bubble** drifts in a wave and bursts over a wider area. |
+| 7 · Cinderworks | Sparks warn which of the two forge vents will flare next. | **Dragon Sigh** unfolds three tongues of paper flame in a fan. |
+| 8 · Clockwork Vault | The brass steps appear and vanish in alternating time. | **Clockwork Star** can hit on its way out and again as it returns to you. |
+
+</details>
+
 ## Controls (controller first)
 
 | | |
@@ -43,6 +85,8 @@ console use `lua command("water plastic")` or `lua command("water paper")`.
 | RT (hold) | dig with the pick, strike with the blade, or cast with a wand (aimed with the right stick, also mid-jump; without the stick it casts where you face) |
 | LT | place the block in hand (wood becomes planks), use a poultice |
 | LB / RB | previous / next item in the hotbar |
+| D-pad Right (hold) | open the field guide |
+| D-pad Up (at a site bell) | call its guardian |
 | X | build mode: LB / RB choose a module, LT places it where the green frame is |
 | Y | make menu (stick or d-pad, A makes, B closes); at a Beacon with a Root idol: wake the Rootmother |
 | B | roll (briefly untouchable) |
@@ -66,7 +110,7 @@ buttons on a whole keyboard).
   Emberdeep (magma, basalt). Winding tunnels and caverns from noise, ores by
   depth: verdigris, ironbloom, sunsteel, embersilver, crystals and amber.
   Trees per biome: oaks, pines, giant glowcaps you can stand on.
-- `lib/mesher.module.luau`: a pool of 120 chunk meshes made in `init`
+- `lib/mesher.module.luau`: a pool of 104 chunk meshes made in `init`
   (`world.mesh` with `reshape`, 1000 quads each) that `cells.mesh` rewrites
   when a chunk changes or comes into view, at most six a tick in play. A
   chunk of only air takes no mesh. Nothing rebuilds the renderer during
@@ -101,11 +145,13 @@ buttons on a whole keyboard).
 
 ## Wands
 
+![The Orchard Waltz wand in the jointed Keeper’s mitten](../../engine/docs/images/hollowhearth-keeper.jpg)
+
 ![A Keeper unrolls red, orange and saffron tissue from the tip of a fire wand](../../engine/docs/images/hollowhearth-paper-spell.jpg)
 
-Twin-stick spells that change the cell world. Every Keeper starts with a
-Spark wand and a Burrowing wand; the rest come from the workbench. Mana
-(blue bar) refills on its own.
+Every Keeper starts with a Spark wand and a Burrowing wand. Craft Bomb,
+Fire and Tide wands at a workbench or explore for the eight site wands
+listed in the field notes. Mana (the blue bar) refills on its own.
 
 | Wand | What it does |
 |---|---|
@@ -162,11 +208,34 @@ stone, verdigris and ironbloom (at a Workshop), the Root idol.
 
 ## Tests
 
+The biome scenario visits all eight guardians, casts the local wand at each
+site and captures the field guide after all eight discoveries. Each fight
+has a normal view and a closer action shot. Use `lua command('hud off')`
+for a clean frame and `lua command('hud on')` to restore the overlay.
+
+The single-player `ladder-and-bell.json` replay walks from the Hearth to
+the first bell, starts a fight, descends to the Root Cellar and climbs back
+to retry. The longer `eight-guardians.json` replay uses debug travel between
+encounters and regular controller inputs to verify both phases and rewards.
+Use seed 7 for these recorded routes.
+
+```sh
+warp script games/hollowhearth games/hollowhearth/scripts/biomes.json --seed 7 --out build/hollowhearth-biomes
+warp script games/hollowhearth games/hollowhearth/scripts/ladder-and-bell.json --seed 7 --out build/hollowhearth-ladder
+warp script games/hollowhearth games/hollowhearth/scripts/eight-guardians.json --seed 7 --out build/hollowhearth-guardians
+```
+
+For a particular site, use `lua command('visit N')` to arrive at its bell or
+`lua command('stage N')` to start its guardian encounter. Replace `N` with
+the site number from the field notes. The bell sits 7.55 m west of the site
+centre.
+
 `scripts/paper-cavern.json` captures the sandstone bank before and after a
 Keeper cuts through with a Burrowing wand. It checks that water reaches the
-dry side and the Keeper can walk through the opening. The script writes
-`bank.png`, `cast.png` and `breach.png` in the output directory. It then
-resets the bank to show the Fire wand in `fire.png`, a timed bomb in
+dry side, keeps flowing through a plastic-to-paper style change and leaves
+room for the Keeper to walk through the opening. The script writes
+`bank.png`, `cast.png`, `breach.png` and `cellophane.png` in the output
+directory. It then resets the bank to show the Fire wand in `fire.png`, a timed bomb in
 `blast.png` and the Tide wand in `tide.png`. After the Tide cast, the script
 checks for liquid on the dry side. Two outdoor captures show the Hearth and
 the Rootmother.
@@ -185,6 +254,6 @@ cave.
 - World saves (Warp `storage`), Smithy, Watchtower, more monsters
   (Duskwing, Cave lurker), the other two Wardens, sound for digging and
   building, keyboard and mouse.
-- A New round rebuilds the 120 chunk meshes, so the renderer is rebuilt
+- A New round rebuilds the 104 chunk meshes, so the renderer is rebuilt
   once then (a stall of about a second).
 - Underground the people are still lit by the sun (readable, not dark).

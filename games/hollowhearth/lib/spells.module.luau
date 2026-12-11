@@ -9,6 +9,7 @@ local Mobs = require("lib/mobs")
 local Body = require("lib/body")
 local W = require("lib/weapons")
 local PaperFX = require("lib/paper-fx")
+local StageMagic = require("lib/stage-magic")
 
 local v = vector.create
 local sqrt, max, min = math.sqrt, math.max, math.min
@@ -30,6 +31,23 @@ M.WANDS = {
 -- The gem colour of each staff.
 M.GEM = W.GEMS
 M.ORDER = { 116, 115, 110, 113, 111, 112, 114 }
+for stage, wand in StageMagic.wands do
+	local id = 120 + stage
+	M.WANDS[id] = wand
+	table.insert(M.ORDER, id)
+end
+
+function M.stage_wand(stage: number): number
+	assert(StageMagic.wands[stage], "unknown stage")
+	return 120 + stage
+end
+function M.stage_name(stage: number): string
+	return StageMagic.wands[stage].name
+end
+function M.stage_hint(stage: number): string
+	return StageMagic.wands[stage].hint
+end
+
 M.MANA = 100
 M.REGEN = 22 -- a second
 
@@ -61,6 +79,7 @@ function M.warm(surface: number)
 	end
 	table.clear(quiver)
 	for i = 1, NARROWS do quiver[i] = { id = W.arrow_model(), t = 0, free = true } end
+	StageMagic.warm()
 end
 
 -- After a restart the engine removed every entity already.
@@ -72,7 +91,7 @@ function M.reset(on_hurt: any, list: any)
 end
 
 function M.count(): number
-	return #bolts
+	return #bolts + StageMagic.count()
 end
 
 local function show_bolt(b: any)
@@ -89,7 +108,10 @@ end
 
 -- Cast wand `wand` from (x, y) towards unit (dx, dy). Returns the mana it took.
 function M.cast(k: any, wand: number, x: number, y: number, dx: number, dy: number, dt: number): number
-	if wand == M.SPARK then
+	if StageMagic.wands[wand - 120] then
+		StageMagic.cast(wand - 120, k, x, y, dx, dy)
+		return M.WANDS[wand].mana
+	elseif wand == M.SPARK then
 		spawn("spark", k, x, y, dx * 30, dy * 30, 0.6, 0, 0.16)
 		PaperFX.scatter(v(x, y, 0.58), "gold", 4, 6, 0.16, v(dx, dy, 0))
 		sound.play("swing", { at = v(x, y, 0), pitch = 2.2, db = -10 })
@@ -163,6 +185,22 @@ local function remove(i: number)
 	table.remove(bolts, i)
 end
 
+-- Changing sets removes active hitboxes, delayed blooms and stuck arrows.
+function M.clear()
+	for i = #bolts, 1, -1 do remove(i) end
+	for _, a in quiver do
+		a.free, a.stuck, a.t = true, false, 0
+		world.set(a.id, {visible=false})
+	end
+	StageMagic.clear()
+	PaperFX.clear()
+	if keepers_list then
+		for _, k in keepers_list() do
+			k.fire_tissue, k.tide_sheet, k.draw = false, false, 0
+		end
+	end
+end
+
 -- Loose an arrow: draw 0..1 sets its speed and its hurt.
 function M.loose(k: any, x: number, y: number, dx: number, dy: number, draw: number)
 	local a
@@ -184,6 +222,7 @@ end
 
 function M.tick(dt: number)
 	PaperFX.tick(dt)
+	StageMagic.tick(dt)
 	-- Stuck arrows stay a while, then go back in the quiver.
 	for _, a in quiver do
 		if a.stuck then

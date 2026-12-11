@@ -4,25 +4,20 @@
 local T = require("content/tiles")
 local R = require("content/recipes")
 local Keepers = require("lib/keepers")
+local World = require("lib/world")
 
 local M = {}
 
-local INK = "#203633"
-local SOFT_INK = "#48564d"
-local STOCK = "#e9d8b5"
-local TEAL = "#254441"
-local OCHRE = "#ecc27e"
-local TRACK = "#c0ad89"
-local MOSS = "#376349"
-local CLAY = "#88372e"
-local WATER = "#236482"
-local SHADOW = { 0.04, 0.09, 0.08, 0.56 }
-
--- A square-cut scrap held off the layer beneath it by one hard shadow.
-local function paper(x: number, y: number, w: number, h: number, color: string, u: number)
-	hud.box(x + 2 * u, y + 3 * u, w, h, SHADOW)
-	hud.box(x, y, w, h, color)
-end
+local Art = require("lib/paper-hud")
+local INK = "#402c2b"
+local SOFT_INK = "#77523d"
+local STOCK = "#f0d7a4"
+local UMBER = "#513531"
+local OCHRE = "#ecb969"
+local MOSS = "#507047"
+local CLAY = "#9e382b"
+local WATER = "#397786"
+local paper = Art.sheet
 
 -- hud.text aligns inside a box from x to x + width: centre and right
 -- align on x itself here.
@@ -61,61 +56,277 @@ local function draw_costs(parts: { any }, x: number, y: number, size: number)
 	end
 end
 
+-- A narrow strip of ink, rotated about its first end, makes a pencil line
+-- without moving the open guide out of the player's viewport.
+local function stroke(x: number, y: number, nx: number, ny: number, thickness: number, ink: string)
+	local dx, dy = nx-x, ny-y
+	hud.tilt(x, y, math.deg(math.atan2(dy, dx)))
+	hud.box(x, y-thickness/2, math.sqrt(dx*dx+dy*dy), thickness, ink)
+	hud.tilt()
+end
+
+local function fitted(s: string, x: number, y: number, w: number, size: number, ink: string)
+	local px = size * math.min(1, w/math.max(1, hud.measure(s, size)))
+	txt(s, x, y, {size=px, width=w, align="center", color=ink})
+end
+
+-- Small offset cuts give a two-colour print its imperfect registration.
+local function atlas_cut(x: number,y: number,w: number,h: number,angle: number,ink: string,r: number?)
+	hud.tilt(x,y,angle)
+	hud.box(x-w/2,y-h/2,w,h,ink,r)
+	hud.tilt()
+end
+
+local function stamp(id: number,x: number,y: number,u: number)
+	local dark,bone,red="#593b2c","#f1dfb8","#a74834"
+	local function cut(dx: number,dy: number,w: number,h: number,a: number,c: string,r: number?)
+		atlas_cut(x+dx*u,y+dy*u,w*u,h*u,a,c,if r then r*u else nil)
+	end
+	local function dot(dx: number,dy: number,r: number,c: string)
+		hud.circle(x+dx*u,y+dy*u,r*u,c)
+	end
+	if id==1 then -- twin lobes, one imperfect pipped highlight, a little leaf
+		cut(-3,1,9,13,-17,red,4); cut(3,0,9,13,16,"#bc5238",4)
+		cut(0,-6,2,6,19,dark); cut(3,-8,6,3,-23,"#67804b",1); dot(-4,-2,1.3,bone)
+	elseif id==2 then -- coast beacon, a stripe printed over its tower
+		cut(0,1,8,14,3,"#b04b38"); cut(-0.2,0,8,4,3,bone); cut(0,-6,9,4,3,dark)
+		cut(0,-6,4,3,3,"#ebba60"); cut(0,-9,12,2,-3,dark); cut(0,8,13,2,-5,"#916e56")
+	elseif id==3 then -- engine on a pair of solid iron wheels
+		cut(-3,0,14,7,-4,"#9f5739",2); cut(5,-3,8,11,-4,"#49746c")
+		cut(5,-5,4,4,-4,bone); cut(-7,-5,3,6,4,dark); dot(-5,5,3,dark); dot(5,5,3,dark)
+	elseif id==4 then -- wide cap and a pale stem with a violet shadow
+		cut(1,3,4,11,-8,"#9a695f"); cut(-1,4,3,10,-8,"#ddbe8a")
+		cut(-3,-4,12,8,-20,"#936482",3); cut(4,-4,10,7,21,"#a76d88",3)
+		cut(0,-1,18,2,-2,"#694954"); dot(-3,-5,1.3,bone); dot(4,-4,1,bone)
+	elseif id==5 then -- roots printed in two narrowing strokes
+		cut(-1,1,14,7,-43,"#c36f3c",2); cut(-5,5,9,3,-44,"#af5b3b",1)
+		cut(4,-6,3,9,-14,"#78844d",1); cut(7,-6,6,3,-39,"#566e46",1); cut(0,-1,4,1,21,dark)
+	elseif id==6 then -- belly, fluke and a puff of brine
+		cut(-2,1,17,11,-7,"#507c81",5); cut(-3,4,10,3,-9,"#a5bfaa",1)
+		cut(8,0,4,10,39,"#507c81",2); cut(9,-3,6,3,-22,"#507c81",1)
+		dot(-6,0,1,bone); cut(-1,-8,2,5,-18,"#659693",1)
+	elseif id==7 then -- fire in the brick mouth of a kiln
+		cut(0,2,15,12,-2,"#98513b"); cut(-3,-6,5,6,2,dark); cut(0,-4,17,3,-3,dark)
+		cut(0,5,8,7,-2,dark); cut(0,4,3,6,22,"#e39e4e",1); cut(2,5,2,4,33,"#d3703d")
+	else -- clock face hanging from its winding key
+		dot(0,0,8.5,dark); dot(-0.5,-0.5,6.6,"#dba857"); dot(0,0,1.4,dark)
+		cut(-0.5,-2,1.5,5,-12,dark); cut(2,-1,4,1.5,-24,dark); cut(0,8,5,2,5,dark)
+	end
+end
+
+local function atlas_tape(x: number,y: number,w: number,u: number,angle: number)
+	hud.tilt(x,y,angle)
+	hud.box(x-w/2,y-4*u,w,9*u,"#c4a873")
+	hud.box(x-w/2+2*u,y-4*u,w-3*u,6*u,"#dac290")
+	hud.box(x-w/2+4*u,y+1*u,w*0.37,0.8*u,"#ecdbb3")
+	hud.tilt()
+end
+
+local function field_guide(k: any,ctx: any,vx: number,vy: number,vw: number,vh: number,u: number)
+	local w,h=492*u,252*u
+	local x,y=vx+(vw-w)/2,vy+(vh-h)/2
+	local umber,sand,ochre,red="#6e5340","#c1a77d","#b5843f","#9a4735"
+	local function line(ax: number,ay: number,bx: number,by: number,c: string,weight: number?)
+		stroke(x+ax*u,y+ay*u,x+bx*u,y+by*u,(weight or 1.2)*u,c)
+	end
+	-- A second leaf below the open sheet, worn edges and two old folds.
+	atlas_cut(x+w/2,y+h/2+2*u,w-3*u,h-2*u,-0.9,"#ae8b61")
+	paper(x,y,w,h,STOCK,u)
+	line(169,2,166,247,"#bca17c",1.3); line(171,2,168,248,"#f5e4bd",1.5)
+	line(324,2,327,249,"#bc9e75",1.0); line(322,3,325,248,"#f2dfb6",1.4)
+	atlas_tape(x+8*u,y+9*u,33*u,u,-35)
+	atlas_tape(x+w-9*u,y+h-5*u,35*u,u,-31)
+	hud.circle(x+w-13*u,y+12*u,4.0*u,"#805b43"); hud.circle(x+w-14*u,y+10*u,3.8*u,red)
+	hud.circle(x+w-15*u,y+9*u,1.25*u,"#d48e65")
+
+	hud.tilt(x+24*u,y+19*u,-2)
+	txt("Field guide",x+22*u,y+8*u,{size=25*u,color=INK})
+	hud.tilt()
+	line(23,39,99,36,red,1.8); line(32,41,108,38,"#bd7f5a",0.9)
+	local found=0
+	for _,s in World.places do if s.found then found+=1 end end
+	txt(`{found}/8 found`,x+w-30*u,y+16*u,{size=14*u,color=umber,align="right",width=113*u})
+
+	-- A hand-drawn elevation. Its scale is deliberately loose. The order and
+	-- direction of the four clearings follow this world's seed.
+	local cx={52,146,246,346,440}
+	local cy={88,97,82,92,86}
+	local low={171,178,0,174,166}
+	local cord="#8e7051"
+	for i=1,4 do
+		local a,b=cx[i],cx[i+1]; local ya,yb=cy[i],cy[i+1]
+		local q=a+(b-a)*0.43
+		line(a,ya,q,ya+4,cord,1.9); line(q,ya+4,b,yb,cord,1.3)
+		line(q+8,ya+5,q+19,ya+4,"#ba966e",0.8)
+	end
+	txt("West",x+13*u,y+60*u,{size=11*u,color=umber})
+	txt("East",x+w-13*u,y+56*u,{size=11*u,color=umber,align="right",width=37*u})
+	-- The hearth is sketched directly onto the map, with a scarlet door.
+	atlas_cut(x+246*u,y+81*u,17*u,14*u,2,"#b59669")
+	line(233,79,244,68,umber,3.2); line(244,68,259,76,umber,3.4)
+	line(251,72,251,67,umber,3.2); line(254,60,258,58,sand)
+	atlas_cut(x+246*u,y+84*u,5*u,8*u,-4,red); fitted("Hearth",x+246*u,y+94*u,70*u,14*u,INK)
+
+	local function mark(s: any,mx: number,my: number)
+		local px,py=x+mx*u,y+my*u
+		if ctx.stage and ctx.stage.id==s.id then
+			-- A greasy pencil circle, deliberately left open at its starting point.
+			line(mx-14,my-5,mx-6,my-13,ochre,2); line(mx-6,my-13,mx+8,my-13,ochre,1.6)
+			line(mx+8,my-13,mx+15,my-4,ochre,1.8); line(mx+15,my-4,mx+12,my+9,ochre,1.5)
+			line(mx+12,my+9,mx-3,my+13,ochre,1.7); line(mx-3,my+13,mx-14,my+6,ochre,2.1)
+		end
+		if not s.found then
+			atlas_cut(px-u,py+u,14*u,12*u,-11,"#c4ad87",4*u)
+			atlas_cut(px+3*u,py,8*u,10*u,14,"#c1a781",3*u)
+			fitted("?",px,py-8*u,24*u,15*u,umber)
+			return
+		end
+		stamp(s.id,px,py,1.10*u)
+		local tw=math.min(87*u,hud.measure(s.name,14*u))
+		atlas_cut(px,py+23*u,tw+6*u,13*u,if s.id%2==0 then -2 else 1,"#e6d1a5")
+		fitted(s.name,px,py+15*u,88*u,14*u,INK)
+		if s.cleared then
+			atlas_cut(px+10*u,py+8*u,12*u,6*u,-19,red)
+			stroke(px+6*u,py+8*u,px+9*u,py+10*u,1.2*u,"#f1deb2")
+			stroke(px+9*u,py+10*u,px+13*u,py+4*u,1.4*u,"#f1deb2")
+		end
+	end
+	for i=1,4 do
+		local top,under=World.places[i],World.places[i+4]
+		if not top or not under then continue end
+		local rank=if top.x>World.W/2 then 2 else 1
+		for j=1,4 do if World.places[j].x<top.x then rank+=1 end end
+		local mx,my,cave=cx[rank],cy[rank],low[rank]
+		local turn=if rank<3 then 1 else -1
+		local a=mx+turn*20
+		-- A short run of ladder rungs crosses the path below each clearing.
+		line(mx+turn*9,my+4,a+turn*7,my+11,sand)
+		line(a+turn*7,my+11,a+turn*10,my+30,sand)
+		line(a+turn*10,my+34,a+turn*6,my+44,cord)
+		line(a+turn*7,my+47,a+turn*2,cave-12,cord)
+		line(a+turn*2,cave-12,mx+turn*8,cave-3,sand)
+		line(a+turn*6,my+32,a+turn*12,my+34,cord,1.2)
+		line(a+turn*4,my+40,a+turn*10,my+42,cord,1.2)
+		mark(top,mx,my); mark(under,mx,cave)
+	end
+	line(18,218,162,216,sand,0.9); line(165,216,471,219,sand,1.1)
+	hud.circle(x+22*u,y+234*u,4.2*u,ochre); hud.circle(x+22*u,y+234*u,2.7*u,STOCK)
+	txt("Here",x+31*u,y+225*u,{size=13*u,color=umber})
+	atlas_cut(x+84*u,y+233*u,12*u,6*u,-14,red)
+	txt("Guardian cleared",x+95*u,y+225*u,{size=13*u,color=umber})
+	txt("Release Right to fold",x+w-20*u,y+226*u,{size=13*u,color=umber,align="right",width=170*u})
+end
+
+-- Inventory illustrations are drawn only for the visible slots. Angled cuts
+-- share the same shadow, binding and copper ferrule across the staff family.
+local staffInk = {"#b54b3c","#edb839","#dc9757","#9164a8","#d67437","#45939c","#c85238","#c99340"}
+local gemInk = {"#d79730","#8f5451","#c95535","#539478","#458da2"}
+local mineralInk = {
+	[1]="#996944",[3]="#77827e",[4]="#daa856",[5]="#b77855",[6]="#cbdedb",[7]="#7fb5c9",
+	[8]="#75604b",[11]="#685769",[13]="#57a187",[14]="#9e7272",[15]="#daa53f",
+	[16]="#9697bb",[17]="#d39a43",[26]="#7b9db9",
+}
+
+local function inventory_art(it: any, tier: number, x: number, y: number, u: number, stock: string)
+	local function cut(ax: number,ay: number,bx: number,by: number,c: string,w: number)
+		stroke(x+ax*u,y+ay*u,x+bx*u,y+by*u,w*u,c)
+	end
+	local function disc(dx: number,dy: number,r: number,c: string)
+		hud.circle(x+dx*u,y+dy*u,r*u,c)
+	end
+	local function rect(dx: number,dy: number,w: number,h: number,c: string)
+		hud.box(x+dx*u,y+dy*u,w*u,h*u,c)
+	end
+	local id=it.id
+	local wood="#845235"
+	local tool=if tier==3 then "#528778" elseif tier==4 then "#9e6674" else "#8a9894"
+	if it.kind=="pick" then
+		cut(-11,13,6,-6,wood,4); cut(-4,-12,8,-7,tool,5); cut(8,-7,13,2,tool,4)
+		cut(-5,-13,3,-10,"#d4d8c6",2)
+	elseif it.kind=="blade" then
+		cut(-10,12,10,-10,tool,7); cut(2,0,13,-13,"#c7d6ca",3); cut(-12,10,-6,4,wood,5); cut(-12,2,-2,10,wood,2.7)
+	elseif id==116 then -- bow with a nocked arrow
+		cut(-11,-9,4,-9,wood,3); cut(4,-9,12,0,wood,3.8); cut(12,0,9,13,wood,3)
+		cut(-11,-9,9,13,INK,1); cut(-6,7,9,-7,"#655441",2); cut(5,-6,10,-7,UMBER,3)
+	elseif id==115 then
+		cut(-11,10,-5,1,wood,6); cut(-5,1,14,-4,INK,5); cut(-2,-3,14,-7,tool,2.5); disc(-4,1,3,"#bd8647")
+	elseif it.kind=="wand" then
+		cut(-12,14,6,-6,"#644933",4.8); cut(-11,12,4,-5,"#a57542",2.4); cut(-6,10,-8,6,"#c8aa77",2)
+		local ix,iy=x+6*u,y-7*u
+		if id and id>=121 and id<=128 then
+			local stage=id-120
+			local c=staffInk[stage]
+			if stage==1 or stage==5 then
+				stamp(stage,ix,iy,u)
+			elseif stage==2 then -- forked lightning
+				cut(1,-1,7,-10,"#ac782b",5); cut(5,-8,11,-8,c,4); cut(9,-7,15,-14,c,3); cut(8,-7,12,-2,"#a087a3",2)
+			elseif stage==3 then -- train ticket
+				rect(-2,-13,16,11,c); rect(1,-10,5,5,wood); rect(9,-12,1,8,STOCK)
+				disc(-2,-8,2,stock); disc(14,-8,2,stock)
+			elseif stage==4 then
+				disc(6,-8,7.5,c); rect(-1,-6,15,7,stock); rect(4,-6,4,6,"#8a6c76")
+				cut(-2,-5,14,-5,"#e3cad7",2); disc(5,-11,1.8,"#f1e0cf")
+			elseif stage==6 then
+				disc(6,-7,8.5,"#397388"); disc(6,-7,5.7,stock); cut(1,-10,4,-13,"#afebe4",2.8)
+			elseif stage==7 then
+				cut(-1,-2,4,-11,c,5); cut(1,-3,11,-12,c,4); cut(5,-3,15,-9,c,3); cut(1,-3,8,-9,"#f0aa43",3)
+			else -- clock star
+				for n=0,4 do local a=n*math.pi*0.4; cut(6,-7,6+9*math.sin(a),-7-9*math.cos(a),c,3.8) end
+				disc(6,-7,4.7,UMBER); cut(6,-7,6,-10,STOCK,1.5); cut(6,-7,9,-6,STOCK,1.5)
+			end
+		else
+			local c=gemInk[(id or 110)-109] or WATER
+			if id==111 then disc(5,-7,7,c); cut(7,-12,10,-15,wood,2)
+			elseif id==112 then cut(2,-2,5,-12,c,6); cut(5,-5,12,-13,"#d98742",3.7)
+			elseif id==113 then cut(0,-2,9,-12,c,6); cut(4,-9,9,-5,INK,2); cut(7,-12,12,-8,INK,2)
+			elseif id==114 then disc(5,-7,7,c); disc(4,-9,2.5,"#a8d7d1")
+			else disc(5,-7,6,c); cut(5,-17,5,-12,c,2); cut(12,-7,16,-7,c,2); disc(4,-8,2,STOCK) end
+		end
+	elseif id==25 then -- torch
+		cut(-6,12,4,-6,wood,5); disc(4,-6,6,"#bf603e"); cut(3,-5,7,-13,"#e69942",5); cut(5,-7,6,-11,"#efcc70",2)
+	elseif id==18 then
+		cut(-9,6,9,-5,wood,12); disc(-9,6,6,"#bc8b5a"); disc(-9,6,3,"#895f43"); cut(-2,-1,8,-6,"#ab8058",1.5)
+	elseif id==9 then stamp(4,x,y,u*1.35)
+	elseif id==100 then
+		disc(0,-6,6,MOSS); rect(-3,-1,6,12,wood); cut(-2,3,-9,-3,MOSS,3); cut(3,3,9,-2,MOSS,3); disc(1,-7,1.3,STOCK)
+	elseif id==101 then
+		disc(0,4,9,MOSS); rect(-4,-8,8,6,wood); cut(-5,-2,5,-2,"#d2c19a",2); cut(-3,4,3,4,STOCK,2); cut(0,1,0,7,STOCK,2)
+	else -- torn and folded mineral or soil sample
+		local ink=mineralInk[id] or wood
+		cut(-8,6,6,-8,ink,13); cut(-9,2,3,-10,ink,5); cut(-5,7,9,-7,"#807b6c",2)
+		if id and (id>=13 or id==7) then cut(-5,-1,2,-7,"#e8dbba",2) end
+	end
+end
+
+local function prompt(text: string, cx: number, y: number, maxWidth: number, u: number)
+	local size=math.min(16*u, 16*u*(maxWidth-14*u)/math.max(1,hud.measure(text,16*u)))
+	txt(text,cx,y,{size=size,width=maxWidth,align="center",color="#fff0c8",outline=2.2*u,outline_color=INK})
+end
+
 function M.view(k: any, ctx: any)
 	local vx, vy, vw, vh = hud.view(k.id)
 	local u = math.min(vh / 720, vw / 520)
 	local pad = 14 * u
+	local multi = #Keepers.list()>1
+	local cx = vx + vw / 2
+	Art.vitals(k,vx+pad,vy+pad,u,multi)
+	Art.location(ctx.biome,ctx.clock.hour,ctx.night,vx+vw-pad,vy+pad,u)
 
-	-- Health and tools, top left.
-	paper(vx + pad, vy + pad, 198 * u, 58 * u, STOCK, u)
-	hud.box(vx + pad, vy + pad, 5 * u, 58 * u, k.color)
-	txt(k.name, vx + pad + 12 * u, vy + pad + 4 * u, { size = 17 * u, color = INK, width = 178 * u })
-	local frac = math.clamp(k.hp / 100, 0, 1)
-	hud.box(vx + pad + 12 * u, vy + pad + 28 * u, 176 * u, 10 * u, TRACK)
-	if frac > 0 then
-		hud.box(vx + pad + 12 * u, vy + pad + 28 * u, 176 * u * frac, 10 * u, if frac > 0.35 then MOSS else CLAY)
-	end
-	if (k.hurt_t or 0) > 0 and k.hp_before_hit then
-		-- The lost end of the health strip peels off its backing.
-		local width = 176 * u * (math.clamp(k.hp_before_hit / 100, 0, 1) - frac)
-		if width > 0 then
-			local fall = 1 - k.hurt_t / 0.35
-			local x = vx + pad + (12 + 176 * frac) * u
-			local y = vy + pad + (28 + 9 * fall) * u
-			hud.tilt(x, y, 26 * fall)
-			hud.box(x, y, width, 10 * u, CLAY)
-			hud.box(x, y, math.min(2 * u, width), 10 * u, OCHRE)
-			hud.tilt()
-		end
-	end
-	-- Mana, for the wands.
-	local mana = math.clamp((k.mana or 0) / 100, 0, 1)
-	hud.box(vx + pad + 12 * u, vy + pad + 43 * u, 176 * u, 6 * u, TRACK)
-	if mana > 0 then hud.box(vx + pad + 12 * u, vy + pad + 43 * u, 176 * u * mana, 6 * u, WATER) end
-
-	-- Time of day, top right.
-	local clock = ctx.clock
-	local label = if ctx.night then "Night" else "Day"
-	local h = math.floor(clock.hour)
-	local mm = math.floor((clock.hour - h) * 6) * 10
-	local stamp = `{label} {string.format("%02d:%02d", h, mm)}`
-	local right = vx + vw - pad
-	local timeWidth = hud.measure(stamp, 17 * u)
-	local biomeWidth = hud.measure(ctx.biome, 14 * u)
-	local stampWidth = math.max(timeWidth, biomeWidth) + 20 * u
-	paper(right - stampWidth, vy + pad, stampWidth, 48 * u, TEAL, u)
-	txt(stamp, right - 10 * u, vy + pad + 3 * u, { size = 17 * u, color = if ctx.night then "#c8cfed" else OCHRE, align = "right" })
-	txt(ctx.biome, right - 10 * u, vy + pad + 25 * u, { size = 14 * u, color = STOCK, align = "right" })
-
-	-- The Rootmother.
-	local boss = ctx.boss
+	local boss,guardian = ctx.boss,ctx.guardian
+	local room = vw-384*u
+	local top = vy+pad
+	if room<326*u then top+=(if multi then 81 else 61)*u end
 	if boss and not boss.dead then
-		local bw = math.min(vw - 2 * pad, 420 * u)
-		local bx = vx + (vw - bw) / 2
-		local top = vy + pad + 64 * u
-		txt("The Rootmother", vx + vw / 2, top, { size = 17 * u, color = OCHRE, align = "center", outline = 2 * u, outline_color = INK })
-		paper(bx, top + 24 * u, bw, 10 * u, STOCK, u)
-		hud.box(bx, top + 24 * u, bw * math.clamp(boss.hp / boss.max, 0, 1), 10 * u, CLAY)
+		top=Art.marquee("The Rootmother",boss.hp/boss.max,nil,cx,vy,top,u)
+	end
+	if guardian and not guardian.dead and ctx.stage then
+		top=Art.marquee(guardian.name,guardian.hp/guardian.maxhp,guardian.phase,cx,vy,top,u)
+	end
+	if k.alive and k.mode~="make" and not k.guide then
+		local hint=if guardian and not guardian.dead and guardian.tell then guardian.tell else ctx.prompt
+		if hint and hint~="" then
+			prompt(hint,cx,top,math.min(vw-2*pad,if top<vy+80*u then math.max(room,300*u) else 490*u),u)
+		end
 	end
 
 	if not k.alive then
@@ -152,6 +363,8 @@ function M.view(k: any, ctx: any)
 		txt("Make", px + 42 * u, py + ph - 26 * u, { size = 14 * u, color = INK })
 		hud.button(k.id, "B", px + 110 * u, py + ph - 26 * u, 20 * u)
 		txt("Close", px + 136 * u, py + ph - 26 * u, { size = 14 * u, color = INK })
+		if k.toast_t>0 and k.toast then prompt(k.toast,cx,py+ph+6*u,vw-36*u,u) end
+		return
 	end
 
 	-- Build mode: the chosen module.
@@ -180,61 +393,61 @@ function M.view(k: any, ctx: any)
 			end
 		end
 	else
-		-- The hotbar.
-		local sel, bar = Keepers.selected(k)
-		local n = #bar
-		local sw = 64 * u
-		local gap = 6 * u
-		local maxn = math.max(1, math.floor((vw - 2 * pad - 80 * u) / (sw + gap)))
-		local first = 1
-		if n > maxn then first = math.clamp(k.slot - maxn // 2, 1, n - maxn + 1) end
-		local shown = math.min(n, maxn)
-		local tw = shown * sw + (shown - 1) * gap
-		local bx = vx + (vw - tw) / 2
-		local by = vy + vh - pad - sw
-		hud.button(k.id, "LB", bx - 34 * u, by + sw / 2 - 11 * u, 22 * u, 0.8)
-		hud.button(k.id, "RB", bx + tw + 10 * u, by + sw / 2 - 11 * u, 22 * u, 0.8)
-		for i = first, first + shown - 1 do
-			local it = bar[i]
-			local x = bx + (i - first) * (sw + gap)
-			local on = i == k.slot
-			local y = if on then by - 4 * u else by
-			paper(x, y, sw, sw, if on then OCHRE else TEAL, u)
-			local name, count
-			if it.kind == "pick" then
-				name = R.picks[k.pick]
-			elseif it.kind == "blade" then
-				name = R.blades[k.blade]
-			else
-				name, count = short(it.id), it.n
+		-- Fan the tickets around the held item. Only print its full name.
+		local sel,bar = Keepers.selected(k)
+		local n=#bar
+		local pitch=51*u
+		local shown=math.min(9,n,math.max(1,math.floor((vw-2*pad-88*u)/pitch)))
+		local first=math.clamp(k.slot-shown//2,1,n-shown+1)
+		local x0 = cx - (shown-1)*pitch/2
+		local y0 = vy + vh - pad - 28*u
+		for i=first,first+shown-1 do
+			local it=bar[i]
+			local x=x0+(i-first)*pitch
+			local on=i==k.slot
+			local y=y0 + (if on then -10 else (i*7)%4)*u
+			local stock=if on then "#ffdc8a" elseif i%2==0 then "#f2dbac" else "#e8c794"
+			local scale=if on then u*1.10 else u*.94
+			Art.ticket(x,y,scale,on,i,stock)
+			inventory_art(it,if it.kind=="blade" then k.blade else k.pick,x,y+(if it.n then -3 else 1)*u,1.08*scale,stock)
+			if it.n then
+				local qty=tostring(it.n)
+				txt(qty,x+18*u,y+8*u,{size=13*u,color=INK,align="right",width=40*u,outline=u,outline_color=STOCK})
 			end
-			local labelSize = 12 * u * math.min(1, (sw - 8 * u) / math.max(1, hud.measure(name, 12 * u)))
-			txt(name, x + sw / 2, y + 8 * u, { size = labelSize, color = if on then INK else STOCK, align = "center", width = sw - 6 * u })
-			if count then
-				txt(tostring(count), x + sw - 6 * u, y + sw - 20 * u, { size = 14 * u, color = if on then INK else STOCK, align = "right" })
-			end
+		end
+		for _,side in {-1,1} do
+			local x = cx + side*(shown*pitch*.5+17*u)
+			local button = if side<0 then "LB" else "RB"
+			local key = hud.key(k.id,button) or button
+			stroke(x-6*u*side,y0-14*u,x+3*u*side,y0-8*u,3.8*u,INK)
+			stroke(x+3*u*side,y0-8*u,x-6*u*side,y0-u,3.8*u,INK)
+			stroke(x-6*u*side,y0-15*u,x+3*u*side,y0-9*u,2.4*u,STOCK)
+			stroke(x+3*u*side,y0-9*u,x-6*u*side,y0-2*u,2.4*u,STOCK)
+			txt(key,x,y0+u,{size=13*u,color=STOCK,width=44*u,align="center",outline=1.5*u,outline_color=INK})
 		end
 		if sel then
 			local what = if sel.kind == "pick" then R.picks[k.pick] elseif sel.kind == "blade" then R.blades[k.blade] else short(sel.id)
-			txt(what, vx + vw / 2, by - 26 * u, { size = 15 * u, color = STOCK, align = "center", outline = 2 * u, outline_color = INK })
+			prompt(what,cx,y0-66*u,300*u,u)
 		end
 	end
 
-	if k.toast_t > 0 and k.toast then
-		local a = math.min(1, k.toast_t * 2)
-		txt(k.toast, vx + vw / 2, vy + vh * 0.62, { size = 18 * u, color = { 1, 0.93, 0.85, a }, align = "center", outline = 2 * u, outline_color = INK })
+	if k.guide and k.mode~="make" then
+		field_guide(k,ctx,vx,vy,vw,vh,u)
+	elseif k.toast_t > 0 and k.toast then
+		prompt(k.toast,cx,vy+vh-143*u,vw-36*u,u)
 	end
 end
 
 function M.loading(frac: number)
 	local w, h = hud.size()
 	local u = h / 720
-	hud.box(0, 0, w, h, TEAL)
+	hud.box(0, 0, w, h, UMBER)
 	txt("Hollowhearth", w / 2, h * 0.38, { size = 46 * u, color = STOCK, align = "center" })
 	txt("Raising the world", w / 2, h * 0.38 + 62 * u, { size = 18 * u, color = STOCK, align = "center" })
-	local bw = 320 * u
-	paper((w - bw) / 2, h * 0.38 + 96 * u, bw, 8 * u, INK, u)
-	hud.box((w - bw) / 2, h * 0.38 + 96 * u, bw * math.clamp(frac, 0, 1), 8 * u, OCHRE)
+	local bw = math.min(w-50*u,320*u)
+	local ratio=math.clamp(frac,0,1)
+	hud.box((w-bw)/2,h*.38+96*u,bw,8*u,INK)
+	if ratio>0 then hud.box((w-bw)/2,h*.38+96*u,bw*ratio,7*u,OCHRE) end
 end
 
 return M

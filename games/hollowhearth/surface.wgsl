@@ -501,7 +501,93 @@ fn hh_flying_paper(s: SurfaceIn) -> SurfaceOut {
     return SurfaceOut(vec3<f32>(0.0), s.n, 1.0, 0.0, ink * fold * light * HH_WHITE * exposure);
 }
 
+// A loaded flat brush changes direction as the wrist turns. More pigment
+// accumulates in a broad swipe, then skips over the tooth in groups of bristles.
+fn hh_tempera(p: vec2<f32>, fw: f32, dye: vec3<f32>, strength: f32) -> vec3<f32> {
+    let slant = warp_noise(p * 0.53) - 0.5;
+    let across = dot(p, vec2<f32>(-0.31, 0.95)) + slant * 0.67;
+    let along = dot(p, vec2<f32>(0.95, 0.31)) + 0.19*sin(across*2.7);
+    let uv = vec2<f32>(along, across);
+    let loaded = warp_noise(uv*vec2<f32>(1.36, 5.8));
+    let scumble = warp_noise(uv*vec2<f32>(3.6, 21.0) + vec2<f32>(0.43, loaded));
+    let pressure = smoothstep(0.25, 0.74, loaded + slant*0.16);
+    let wash = mix(vec3<f32>(0.78, 0.84, 0.96), vec3<f32>(1.17, 1.10, 0.96), pressure);
+    var paint = dye * wash * (0.90 + loaded*0.20);
+    let dry = smoothstep(0.55,0.83,scumble) * (1.0-pressure*0.63) * warp_fade(0.052, fw);
+    // Broken pale bristles retain the colour of the paint below.
+    let chalk = mix(dye * 1.4, hh_rgb(0xf1dfb8u), 0.25);
+    paint = mix(paint, chalk, dry*0.52);
+    if !SURFACE_LOW_DETAIL && fw < 0.065 {
+        let tooth = warp_noise(uv * vec2<f32>(9.0,45.0) + vec2<f32>(scumble, loaded));
+        paint *= 1.0 + (tooth - 0.5)*warp_fade(0.023,fw)*0.20;
+    }
+    return mix(dye, paint, strength);
+}
+
+fn hh_stage_sky(p: vec2<f32>, stage: u32, fw: f32) -> vec3<f32> {
+    // At the foot, horizon and zenith the painter laid down separate washes.
+    let foot = array(0xf1ce77u,0xda8877u,0xf7a04au,0x59699bu,
+                     0x64433eu,0x1e5467u,0xe86935u,0xb47c58u);
+    let middle = array(0x9bc7ccu,0x667897u,0xe87b6du,0x51477bu,
+                       0x926343u,0x327e89u,0xa34543u,0x765474u);
+    let zenith = array(0x4f80b9u,0x293d66u,0xb34d73u,0x262658u,
+                       0x684335u,0x629fa0u,0x4f2e47u,0x403057u);
+    let i = clamp(stage, 1u, 8u)-1u;
+    let field = warp_noise(p*vec2<f32>(0.15,0.27)+vec2<f32>(f32(i)*3.9,1.3));
+    let y = p.y + (field-0.5)*2.8 + 0.48*sin(p.x*0.32+f32(i));
+    let lower = mix(hh_rgb(foot[i]), hh_rgb(middle[i]), smoothstep(-3.8,4.6,y));
+    let hue = mix(lower, hh_rgb(zenith[i]), smoothstep(2.2,10.8,y));
+    // Broad overlapping arcs in the backcloth are legible above the actual
+    // cutout clouds and rooftops. The paler strokes feather at their ends.
+    let sweep = p.y + 0.59*sin(0.57*p.x+field*3.0) + (field-0.5)*1.6;
+    let drag = warp_noise(vec2<f32>(p.x*0.34 + 1.8*field,sweep*1.52));
+    let curl = smoothstep(0.54,0.78,drag) * (0.45+0.55*field);
+    let lit = mix(hue, mix(hue*1.23, hh_rgb(0xe9c9b0u),0.17), curl*0.85);
+    return hh_tempera(p*0.68 + vec2<f32>(0.0,3.8*field), fw*0.68, lit,0.49);
+}
+
+fn hh_paint_stage(s: SurfaceIn) -> SurfaceOut {
+    let sky = s.kind >= 101u && s.kind <= 106u;
+    let puppet = s.kind >= 95u && s.kind <= 100u;
+    var clock = 3u;
+    if s.kind >= 107u { clock = s.kind-106u; }
+    else if sky { clock = s.kind-100u; }
+    else if puppet { clock = s.kind-94u; }
+    else if s.kind < 95u { clock = s.kind-88u; }
+    let day = hh_daylight(hh_hour(s.time, clock));
+    let white = HH_WHITE * 1.30 * exp2(mix(HH_EV_NIGHT,HH_EV_DAY,day));
+    let p = s.local.xy;
+    let fw = max(0.0007, max(length(s.dx),length(s.dy)));
+    var paint: vec3<f32>;
+    if sky {
+        paint = hh_stage_sky(p,u32(s.uv0.x + 0.5),fw);
+    } else if s.kind >= 107u {
+        // A brass split pin has an embossed head, polished on one side.
+        let brush = warp_noise((p+vec2<f32>(p.y*0.57,0.0))*vec2<f32>(6.0,26.0));
+        let glint = smoothstep(0.56,0.80,brush) * warp_fade(0.05,fw);
+        let brass = s.tint * (0.8 + 0.9*s.tint.r);
+        paint = brass * (1.0 + 1.05*glint);
+    } else {
+        // Pieces cut from different painted stock carry independent brush
+        // tracks, including eyes, costumes and props moving on their pins.
+        let offset = vec2<f32>(s.tint.g*6.2,s.tint.r*4.3);
+        paint = hh_tempera(p+offset,fw,s.tint,select(0.67,0.58,puppet));
+        let facing = clamp(dot(s.n,normalize(vec3<f32>(-0.52,0.58,0.91))),-1.0,1.0);
+        paint *= (0.86 + 0.18*max(0.0,facing)) * select(0.94,1.23,puppet);
+        if puppet {
+            // Keep the black sockets dark and the painted eyes luminous,
+            // even over a set of the same colour as the puppet.
+            paint *= 0.75 + 0.77*max(s.tint.r,max(s.tint.g,s.tint.b));
+        } else {
+            paint = mix(paint, vec3<f32>(0.16,0.18,0.25), 0.11);
+        }
+    }
+    let fill = mix(vec3<f32>(0.76,0.81,0.90),vec3<f32>(1.0),day);
+    return SurfaceOut(vec3<f32>(0.0),s.n,1.0,0.0,paint*fill*white);
+}
+
 fn game_surface(s: SurfaceIn) -> SurfaceOut {
+    if s.kind >= 89u && s.kind <= 112u { return hh_paint_stage(s); }
     if s.kind >= 77u && s.kind <= 82u { return hh_water_strip(s); }
     if s.kind >= 7u && s.kind <= 12u {
         return hh_flying_paper(s);
@@ -563,6 +649,20 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
                 (m >= 13u && m <= 17u) || m == 27u || m == 37u || m == 38u;
     let cave_wall = face == 3u && (m <= 17u || m == 27u);
     var c = hh_base(m);
+    let stage_ground = m >= 41u && m <= 56u;
+    if stage_ground {
+        // Each flooring has a thick stock and a different top coat. Keep
+        // brushwork in world space even when a chunk is cut and remeshed.
+        let boards = array(0x93623fu,0x97b84cu, 0x434e65u,0xc29561u,
+                           0xb34e39u,0xe0a35fu, 0x503b71u,0xcf647bu,
+                           0x8f5036u,0xdf8445u, 0x296779u,0x76b8a7u,
+                           0x55394fu,0xd48751u, 0x534470u,0xd7a752u);
+        c = hh_rgb(boards[m-41u]);
+        if face == 0u {
+            if (m & 1u) != 0u { c = hh_sheets(uv, fw, c); }
+            c = hh_tempera(uv, fw, c, 0.94);
+        }
+    }
     var glow = 0.0;
     var glow_c = vec3<f32>(0.0);
     if earth && face == 0u {
@@ -690,7 +790,8 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
     let moon = mix(vec3<f32>(0.62, 0.72, 1.0), vec3<f32>(1.0), day);
     let ambient = select(HH_DEEP, 0.24, cave_wall);
     let light = ambient + open * moon * shade + vec3<f32>(1.0, 0.78, 0.52) * emit * emit * 0.95;
-    let emission = (c * light + glow_c * glow * 1.2) * white;
+    let local_light = select(light, vec3<f32>(shade * 0.99), stage_ground);
+    let emission = (c * local_light + glow_c * glow * 1.2) * white;
     return SurfaceOut(vec3<f32>(0.0), s.n, 1.0, 0.0, emission);
 }
 

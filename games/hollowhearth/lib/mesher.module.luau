@@ -7,7 +7,9 @@
 -- reads: u = material * 4 + face (0 front, 1 side, 2 top, 3 back wall),
 -- v = emitted light * 64 (whole part) + daylight (fraction).
 
-local POOL = 120
+-- A 32 × 26 m window intersects at most 5 × 5 chunks, even on a seam.
+-- Keep room for four disjoint views and the prebuilt theatre scenery.
+local POOL = 104
 local QUADS = 1000 -- per chunk; the rest are dropped (cells.stats().dropped)
 local RADIUS = 6.0
 local SIZE = 8.0 -- metres a chunk

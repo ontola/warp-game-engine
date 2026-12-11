@@ -7,6 +7,7 @@
 
 local T = require("content/tiles")
 local BIOMES = require("content/biomes")
+local Ground = require("lib/stage-ground")
 
 local W, H, C = 2048, 512, 16
 local CW, CH = W // C, H // C
@@ -49,6 +50,31 @@ local function column_height(b: any, x: number): number
 	end
 	n += noise(x / 11, so + 7.7, 0.3) * b.rough
 	return SURFACE + b.offset + n
+end
+
+-- Two routes out of Mosswold. A theatre lies under each of the four
+-- clearings. Seeded offsets leave room for the Hearth and for other biomes.
+local names = { "Applefall", "Squall Coast", "Redrail Canyon", "Mooncap Wood",
+	"Root Cellar", "Whale Grotto", "Cinderworks", "Clockwork Vault" }
+M.places = {}
+local function clearings()
+	table.clear(M.places)
+	for i, steps in { 7, -27, 24, -10 } do
+		local variation = floor(hash(i, 0, 871) * (if i==1 or i==4 then 3 else 13))
+		local x = W//2 + (steps + math.sign(steps) * variation) * 8
+		local y = 8 * floor((buffer.readu16(surf, x*2)+4)/8)
+		for j = i, i+4, 4 do
+			M.places[j] = { id=j, name=names[j], x=x, y=if j==i then y else y-40 }
+		end
+		-- Grade the approaches before the generator plants any trees.
+		for col = x-32,x+31 do
+			local old = buffer.readu16(surf,col*2)
+			local f = smooth(math.clamp((abs(col-x+0.5)-17)/15,0,1))
+			local h = floor(y-1 + f*(old-y+1) + 0.5)
+			buffer.writeu16(surf,col*2,h)
+			buffer.writeu16(top,col*2,h)
+		end
+	end
 end
 
 -- Lay out the biomes and the surface for a new world.
@@ -104,6 +130,7 @@ function M.new(world_seed: number)
 			writeu8(biome, cx, s.b)
 		end
 	end
+	clearings()
 	-- Trees: never two within three columns, only on gentle ground.
 	for cx = 0, W - 1 do
 		writeu8(tree, cx, 0)
@@ -239,6 +266,7 @@ M.CELL = CELL
 function M.setup()
 	cells.setup({ width = W * 8, height = H * 8, size = CELL, paper_scraps = true })
 	T.cells()
+	Ground.init()
 	local hint = table.create(W)
 	for x = 0, W - 1 do
 		hint[x + 1] = buffer.readu16(surf, x * 2) + 1
@@ -269,9 +297,34 @@ local function fill(cx: number, cy: number)
 	M.generated += 1
 end
 
+-- Stamp a pair only on the first stream of its columns. Do this before
+-- asking for missing chunks so the regular generator never overwrites it.
+function M.prepare(s: any)
+	local top = M.places[(s.id-1)%4+1]
+	if top.generated then return end
+	local below = M.places[top.id+4]
+	Ground.build(top)
+	Ground.build(below)
+	local cx, cy = (top.x-11)//8, (below.y+16)//8
+	fill(cx,cy)
+	Ground.connect(top,below)
+	M.generated += 32
+	top.generated, below.generated = true, true
+end
+
 -- Fill the chunks near the observers, at most `budget`. Returns how many
 -- are still missing in the near range.
 function M.stream(observers: { vector }, budget: number): number
+	for i=1,4 do
+		local s = M.places[i]
+		if s.generated then continue end
+		for _, o in observers do
+			if abs(o.x-s.x) <= 64 and o.y >= s.y-88 and o.y <= s.y+48 then
+				M.prepare(s)
+				break
+			end
+		end
+	end
 	local list = cells.wanted(observers, 44, 26, budget)
 	for i = 1, #list, 2 do
 		fill(list[i], list[i + 1])

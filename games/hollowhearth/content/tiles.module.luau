@@ -98,21 +98,19 @@ local DEF: { [number]: any } = {
 }
 T.DEF = DEF
 
-local SOLID = buffer.create(256)
-local OPAQUE = buffer.create(256)
+function T.solid(id: number): boolean
+	local d = DEF[id]
+	return d ~= nil and d.solid == true
+end
+function T.opaque(id: number): boolean
+	local d = DEF[id]
+	return d ~= nil and d.shape == "block"
+end
 local LIGHT = buffer.create(256)
 for id, d in DEF do
-	buffer.writeu8(SOLID, id, if d.solid then 1 else 0)
-	buffer.writeu8(OPAQUE, id, if d.shape == "block" then 1 else 0)
 	buffer.writeu8(LIGHT, id, math.floor((d.light or 0) * 255))
 end
 
-function T.solid(id: number): boolean
-	return buffer.readu8(SOLID, id) == 1
-end
-function T.opaque(id: number): boolean
-	return buffer.readu8(OPAQUE, id) == 1
-end
 function T.light(id: number): number
 	return buffer.readu8(LIGHT, id) / 255
 end

@@ -13,6 +13,7 @@ local Mesher = require("lib/mesher")
 local Build = require("lib/build")
 local Keepers = require("lib/keepers")
 local Mobs = require("lib/mobs")
+local Frontier = require("lib/frontier")
 local Hud = require("lib/hud")
 local Spells = require("lib/spells")
 local Weapons = require("lib/weapons")
@@ -130,6 +131,7 @@ end
 
 local function init()
 	G.phase = "loading"
+	G.hide_hud = false
 	G.load = 0
 	G.load_t = 0
 	G.tick = 0
@@ -152,8 +154,9 @@ local function init()
 	G.grains = quad_mesh("grains", 2600, 60, 6 + surface_kind(), true)
 	G.grains_shown = 0
 	G.water_sheets = quad_mesh("water-sheets", 2600, 24, 76 + surface_kind(), false)
-	Keepers.warm()
+	Keepers.warm(surface_kind())
 	Keepers.forget()
+	Frontier.init(surface_kind(),hurt)
 	local x0, y0 = Build.found_hearth(World.W // 2)
 	G.hearths = { { x0 = x0, y0 = y0, x = x0 + 3, y = y0 } }
 	Keepers.set_spawn(hearth_spawn())
@@ -250,9 +253,10 @@ local function tick(dt: number, input: any)
 	for _, k in Keepers.list() do
 		Keepers.tick(k, input[k.id] or {}, dt, hooks)
 		Keepers.show(k)
-		Keepers.camera(k, dt)
+		Frontier.camera(k, dt)
 	end
 	Spells.tick(dt)
+	Frontier.tick(dt,input,state)
 	Mobs.spawn(dt, Keepers.list(), G.night, G.hearths)
 	Mobs.tick(dt, Keepers.list(), G.night)
 	local boss = Mobs.boss()
@@ -294,19 +298,21 @@ local function tick(dt: number, input: any)
 	for _, k in Keepers.list() do
 		table.insert(ks, { id = k.id, x = math.floor(k.body.x * 10) / 10, y = math.floor(k.body.y * 10) / 10, hp = k.hp,
 			alive = k.alive, mode = k.mode, mined = k.mined, placed = k.placed, built = k.built, pick = k.pick,
+			ironbloom = k.inv[T.IRONBLOOM] or 0, held = (Keepers.hotbar(k)[k.slot] or {}).id,
 			wood = k.inv[T.LOG] or 0, stone = k.inv[T.STONE] or 0, dirt = k.inv[T.DIRT] or 0 })
 	end
 	state.keepers = ks
 end
 
 local function draw()
+	if G.hide_hud then return end
 	if G.phase == "loading" then
 		Hud.loading(G.load)
 		return
 	end
 	local boss = Mobs.boss()
 	for _, k in Keepers.list() do
-		Hud.view(k, { clock = { hour = G.hour }, night = G.night, boss = boss, biome = World.biome(k.body.x).name })
+		Hud.view(k, Frontier.view(k, { clock = { hour = G.hour }, night = G.night, boss = boss }))
 	end
 end
 
@@ -328,13 +334,6 @@ local function players_changed()
 	end
 end
 
-local function hold_wand(k: any, id: number)
-	k.inv[id] = math.max(1, k.inv[id] or 0)
-	for i, item in Keepers.hotbar(k) do
-		if item.id == id then k.slot = i break end
-	end
-end
-
 local function enter_paper_cavern(wand: number): string
 	local keepers = Keepers.list()
 	if #keepers == 0 then return "nobody" end
@@ -345,19 +344,25 @@ local function enter_paper_cavern(wand: number): string
 		keeper.body.x, keeper.body.y, keeper.body.vx, keeper.body.vy = x, spawn.y, 0, 0
 		keeper.cam = v(x, spawn.y + 1.6, 0)
 		keeper.mana, keeper.cast_cd, keeper.face = Spells.MANA, 0, 1
-		hold_wand(keeper, wand)
+		Frontier.equip(keeper, wand)
 	end
 	return "paper cavern ready"
 end
 
 -- Debug and test commands (console `lua command("...")`).
 local function command(line: string): string?
+	if line == "hud off" or line == "hud on" then
+		G.hide_hud = line == "hud off"
+		return line
+	end
 	if line == "water plastic" then return water_style(true) end
 	if line == "water paper" then return water_style(false) end
 	local words = string.split(line, " ")
 	local k = Keepers.list()[1]
 	if not k then return "nobody" end
-	if line == "paper cavern" then
+	if words[1] == "stage" or words[1] == "visit" then
+		return Frontier.visit(tonumber(words[2]) or 1, words[1]=="stage")
+	elseif line == "paper cavern" then
 		return enter_paper_cavern(Spells.BURROW)
 	elseif words[1] == "give" then
 		local id = tonumber(words[2]) or T.LOG
@@ -404,7 +409,7 @@ local function command(line: string): string?
 	elseif words[1] == "wand" then
 		-- wand ID: hold that wand (gives it when missing).
 		local id = tonumber(words[2]) or Spells.SPARK
-		hold_wand(k, id)
+		Frontier.equip(k, id)
 		return "holding"
 	elseif words[1] == "torch" then
 		World.set(k.body.x + (tonumber(words[2]) or 1), k.body.y + 1, T.TORCH)
@@ -453,6 +458,8 @@ return {
 		{ "X", "Build modules" },
 		{ "Y", "Make" },
 		{ "B", "Roll" },
+		{ "Up", "Ring the bell" },
+		{ "Right", "Hold field guide" },
 		{ "Back", "Switch water material" },
 	},
 }

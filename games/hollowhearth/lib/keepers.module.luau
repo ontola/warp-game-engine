@@ -63,8 +63,8 @@ function M.set_spawn(p: vector)
 end
 
 local CURSOR, FITS, BLOCKED = "#f4d284", "#78cd9b", "#e36f61"
-function M.warm()
-	Mantle.init()
+function M.warm(clock: number)
+	Mantle.init(clock)
 	for _, color in { CURSOR, FITS, BLOCKED } do
 		world.warm("cube", { color = color, surface = 75, roughness = 1 })
 	end
@@ -96,7 +96,7 @@ function M.add(p: any): any
 		cursor = nil, mode = "play", module = 1, menu = 1, toast = nil, toast_t = 0.0,
 		cam = v(x, spawn_at.y + 2, 0), mined = 0, placed = 0, built = 0, kills = 0,
 	}
-	-- The rig drives the paper costume, weapon and ragdoll through its joints.
+	-- The hidden physics rig drives the fallen marionette.
 	if k.human then humans.set(k.human, { visible = false }) end
 	-- The weapon models of the first free player slot.
 	local used = {}
@@ -159,7 +159,7 @@ function M.hotbar(k: any): { any }
 end
 
 function M.item_name(id: number): string
-	return R.names[id] or T.def(id).name
+	return R.names[id] or (Spells.WANDS[id] and Spells.WANDS[id].name) or T.def(id).name
 end
 
 local function give(k: any, id: number, n: number)
@@ -648,12 +648,13 @@ function M.show(k: any, alpha: number?)
 	if k.human and k.alive then
 		local pose, t = "walk", 0.0
 		local moving = abs(b.vx) > 0.5
+		local climbing = Body.on_ladder(b) and not b.grounded
 		if k.roll > 0 then
 			pose, t = "roll", 1 - k.roll / 0.26
 		elseif k.swing > 0 then
 			pose, t = "strike", 1 - k.swing / 0.32
 			if k.mine.p > 0 then t = (game.time() * 2.6) % 1 end
-		elseif Body.on_ladder(b) and not b.grounded then
+		elseif climbing then
 			pose, t = "raise", 0.5
 		elseif k.hurt_t and k.hurt_t > 0 then
 			pose, t = "hit", 1 - k.hurt_t / 0.35
@@ -665,7 +666,7 @@ function M.show(k: any, alpha: number?)
 		local ranged = sel0 and sel0.kind == "wand" and k.roll <= 0 and k.mode == "play"
 		if ranged and pose ~= "hit" then pose, t = "aim", 0.5 + 0.5 * k.aim[2] end
 		humans.set(k.human, { pos = v(b.x, b.y, 0), yaw = k.face * 1.25, pose = pose, t = t })
-		local hand = humans.joint(k.human, "hand_r")
+		local hand = if k.wslot then Mantle.show(k,ranged,climbing) else nil
 		if hand and k.wslot then
 			local kind, opts = nil, nil
 			local ax, ay = k.face, 0.0
@@ -679,10 +680,12 @@ function M.show(k: any, alpha: number?)
 				local w = Spells.WANDS[sel0.id]
 				kind = w.model or "staff"
 				ax, ay = k.aim[1], k.aim[2]
-				opts = { gem = Spells.GEM[sel0.id], draw = k.draw, arrow = (w.ammo and (k.inv[w.ammo] or 0) > 0 and k.cast_cd <= 0) }
+				opts = { gem = Spells.GEM[sel0.id], stage = sel0.id >= 121 and sel0.id <= 128, draw = k.draw, arrow = (w.ammo and (k.inv[w.ammo] or 0) > 0 and k.cast_cd <= 0) }
 			end
-			-- Held at the hand, a little toward the viewer.
-			local tip = Weapons.show(k.wslot, kind, hand.x, hand.y, hand.z + 0.06, ax, ay, opts)
+			-- Slide the staff behind the near mitten. Its butt must not
+			-- cover the rivet when the sleeve lines up with the shaft.
+			local depth = hand.z + (if kind=="staff" then -0.02 else 0.06)
+			local tip = Weapons.show(k.wslot, kind, hand.x, hand.y, depth, ax, ay, opts)
 			if k.fire_tissue and tip then
 				PaperFX.fire(k.wslot, tip, v(ax, ay, 0), chest(k))
 			end
@@ -695,7 +698,7 @@ function M.show(k: any, alpha: number?)
 	end
 	k.fire_tissue = false
 	k.tide_sheet = false
-	if k.human and k.wslot then Mantle.show(k.wslot, k.human, k.face * 1.25) end
+	if not k.alive and k.human and k.wslot then Mantle.show(k,false,false) end
 	-- The aim of a wand: a small gold paper diamond ahead of the wand.
 	local sel = selected(k)
 	if k.alive and sel and sel.kind == "wand" and k.mode == "play" then

@@ -5,6 +5,7 @@
 -- would rebuild the renderer) and hidden until they are held.
 
 local PaperFX = require("lib/paper-fx")
+local StageArt = require("lib/stage-cutouts")
 local v = vector.create
 local cos, sin, atan2, pi = math.cos, math.sin, math.atan2, math.pi
 
@@ -18,6 +19,8 @@ local KRAFT, UMBER = "#bf8b58", "#76513e"
 local SLATE, LINEN, OCHRE = "#808b97", "#e4d7b8", "#d2a24c"
 local PULP, STRING, FLETCH = "#e1c192", "#e3ceaa", "#c96d57"
 M.GEMS = { [110] = "#efc970", [111] = "#bc6b51", [112] = "#df775a", [113] = "#99cdb5", [114] = "#71b4bf" }
+
+for stage, ink in StageArt.inks do M.GEMS[120 + stage] = ink end
 
 -- One box into a part: centre (x, y, z), size (w, h, d), turned by a round z.
 local function box(p: any, x: number, y: number, z: number, w: number, h: number, d: number, a: number?)
@@ -149,6 +152,7 @@ function M.init()
 			local ink = M.GEMS[wand]
 			s.gems[ink] = PaperFX.fold(ink, "#e5c992", "weapon")
 		end
+		for stage, ink in StageArt.inks do s.gems[ink] = StageArt.cutout(stage, "stage-wand") end
 		s.str = { world.spawn("cube", { pos = v(0, -80, 0), size = v(0.012, 0.5, 0.012), color = STRING, surface = 75, roughness = 1, solid = false, visible = false, tag = "weapon" }),
 			world.spawn("cube", { pos = v(0, -80, 0), size = v(0.012, 0.5, 0.012), color = STRING, surface = 75, roughness = 1, solid = false, visible = false, tag = "weapon" }) }
 		slots[i] = s
@@ -201,7 +205,7 @@ function M.show(i: number, kind: string?, x: number, y: number, z: number, ax: n
 		if s.lastGem and s.lastGem ~= gem then world.set(s.lastGem, { visible = false }) end
 		s.lastGem = gem
 		local center = v(x + gx, y + gy, z)
-		local size = v(0.25, 0.23, 0.24)
+		local size = if opts.stage then v(0.72, 0.72, 0.72) else v(0.25, 0.23, 0.24)
 		world.set(gem, { pos = center, rot = rot, size = size, visible = true })
 		local nose = PaperFX.fold_nose * size
 		return center + v(ax * nose.x, ay * nose.x, if ax < 0 then -nose.z else nose.z)

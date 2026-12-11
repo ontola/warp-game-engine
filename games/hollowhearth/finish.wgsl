@@ -19,6 +19,29 @@ fn game_finish(pixel: vec2<i32>, center: FinishSample) -> vec3<f32> {
         let shade = select(0.0, smoothstep(bias, 3.0*bias, raised), caster.tag == center.tag);
         return center.color * (1.0 - select(0.31, 0.10, center.tag == 9u)*shade);
     }
+    if center.tag >= 10u {
+        // A top-left work light casts short, stepped shadows behind the
+        // independently hinged leaves, the strings and the painted scenery.
+        let near = scene_sample(pixel - step * vec2<i32>(2, 3));
+        let far = scene_sample(pixel - step * vec2<i32>(5, 8));
+        let bias = center.depth * 0.00072;
+        let contact = smoothstep(bias, 3.2*bias, near.depth-center.depth);
+        let penumbra = smoothstep(4.0*bias, 9.0*bias, far.depth-center.depth);
+        var color = center.color * (1.0 - 0.26*contact - 0.14*penumbra);
+        // Dark ink around the profile only. Small internal depth steps
+        // between a paper eyelid, its backing and a rivet stay crisp.
+        if center.tag == 12u {
+            let outer = scene_sample(pixel + step * vec2<i32>(2, 1));
+            if outer.tag != 12u && outer.depth < center.depth { color *= 0.44; }
+        }
+        if center.tag != 10u {
+            let rim = scene_sample(pixel - step * vec2<i32>(1, 1));
+            if rim.depth < center.depth - 3.0*bias && rim.tag != center.tag {
+                color = mix(color, bare_pulp(color), 0.38);
+            }
+        }
+        return color;
+    }
     if center.tag >= 4u {
         // Slightly different widths around the silhouette break up a
         // straight computer outline. The tags travel with the terrain.
