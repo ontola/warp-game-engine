@@ -209,3 +209,24 @@ outside loading (4 CPUs, three races at once, timed with a temporary wall
 clock that is not committed); the game test. Not played by a person, not
 timed on a GPU, and the rolling boulders reuse the `thud` and `car_hit`
 cues.
+
+## 11 December: a ring under riders in the air, softer ground
+
+Joep: you cannot tell where a rider in the air is over the ground, and the
+ground looks too angular and its colours too abrupt; show variants first.
+
+- `lib/landing.module.luau`: a ring in the rider's colour on the slope
+  straight below any bike more than 0.45 m up, wider the higher it is. One
+  mesh, rewritten only on ticks somebody is in the air; props with finish 2
+  glow in `surface.wgsl`.
+- Ground shape: the terrain mesh now carries the slope's normal per vertex
+  and the shader turns each facet's normal towards it (`DR_ROUND` 0.6),
+  except where the two differ much, so ledges and cliffs keep their edge.
+- Ground colour: `emit_row` blends each vertex with its neighbours across
+  the row and with the row above (`SOFTEN` 1), built surfaces excepted; the
+  grit is smooth noise instead of 14 cm blocks (`DR_SOFT_GRIT`).
+
+Shown as A (as it was), B (the above) and C (`DR_ROUND` 1, `SOFTEN` 2: five
+vertices wide); Joep chose B. Checked with headless pictures on lavapipe and
+a 4000 tick bot race; not played, not timed on a GPU.
+
