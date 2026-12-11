@@ -141,7 +141,11 @@ impl Mouse {
         let d = Vec2::new(hit.x - from.x, hit.z - from.z);
         let aim = if self.flick.is_some() { *self.held_aim.get_or_insert(d) } else { d };
         if aim.length() > 0.05 {
-            pad.aim = aim.normalize();
+            // The wizard turns to any aim past 0.3, and fires past 0.5: the
+            // aim is what crosses the network (NetPad::pad), so the mouse
+            // aims at 0.4 and only a held LMB makes it a whole stick (Joep:
+            // the staff fired all the time, LMB or not).
+            pad.aim = aim.normalize() * if pad.fire { 1.0 } else { 0.4 };
         }
         pad
     }
@@ -181,8 +185,15 @@ mod tests {
         let mut m = Mouse::default();
         m.pointer(Pointer { position: Some([1500.0, 540.0]), moved: true, ..Default::default() }, [1920, 1080]);
         let p = m.apply(Pad::default(), &Controls::default(), Vec3::ZERO, &cam());
-        assert!(p.aim.x > 0.99 && p.aim.y.abs() < 0.05, "{}", p.aim);
+        let dir = p.aim.normalize();
+        assert!(dir.x > 0.99 && dir.y.abs() < 0.05, "{}", p.aim);
         assert!(!p.fire, "bolts only while LMB is held");
+        // What the wizard reads is what crossed the network: no LMB, no fire.
+        let sent = spellstorm::net::NetPad::from_pad(&p).pad();
+        assert!(!sent.fire && sent.aim.length() > 0.3, "turns, does not shoot: {}", sent.aim);
+        m.left = true;
+        let p = m.apply(Pad::default(), &Controls::default(), Vec3::ZERO, &cam());
+        assert!(spellstorm::net::NetPad::from_pad(&p).pad().fire, "LMB held fires");
     }
 
     #[test]
@@ -193,7 +204,7 @@ mod tests {
         m.pointer(at(1500.0, 540.0, true), [1920, 1080]);
         m.pointer(at(1500.0, 480.0, true), [1920, 1080]);
         let p = m.apply(Pad::default(), &Controls::default(), Vec3::ZERO, &cam());
-        assert!(p.aim.x > 0.99, "the aim holds while flicking: {}", p.aim);
+        assert!(p.aim.normalize().x > 0.99, "the aim holds while flicking: {}", p.aim);
         m.pointer(at(1500.0, 480.0, false), [1920, 1080]);
         let p = m.apply(Pad::default(), &Controls::default(), Vec3::ZERO, &cam());
         assert!(p.down(Pad::Y) && !p.down(Pad::A));
