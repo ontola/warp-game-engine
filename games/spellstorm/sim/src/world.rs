@@ -823,7 +823,7 @@ impl World {
             let a = self.a(id);
             (a.wizard, a.team != WIZARDS)
         };
-        if !wizard && !monster {
+        if (!wizard && !monster) || self.run.office.is_some() {
             return p;
         }
         let a = Vec2::new(from.x, from.z);
@@ -847,6 +847,23 @@ impl World {
     /// through: in a walled level nobody ends up outside the band. (Walls
     /// of mist: wall_block.)
     fn keep_inside(&self, _id: Id, mut p: Vec3) -> Vec3 {
+        // In the ending's office: its oval walls and the desk.
+        if let Some(o) = self.run.office {
+            let mut q = Vec2::new(p.x, p.z) - o;
+            let r = crate::run::OFFICE_R - Vec2::splat(0.9);
+            let k = (q / r).length();
+            if k > 1.0 {
+                q /= k;
+            }
+            let d = q - crate::run::DESK_AT;
+            let h = crate::run::DESK_HALF + Vec2::splat(0.35);
+            if d.x.abs() < h.x && d.y.abs() < h.y {
+                // Out the nearer side.
+                let (ox, oy) = (h.x - d.x.abs(), h.y - d.y.abs());
+                if ox < oy { q.x += ox * d.x.signum(); } else { q.y += oy * d.y.signum(); }
+            }
+            return Vec3::new(o.x + q.x, p.y, o.y + q.y);
+        }
         if !self.level.corridor {
             return p;
         }

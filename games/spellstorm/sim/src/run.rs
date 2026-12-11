@@ -30,6 +30,37 @@ pub const ALTAR_R: f32 = 1.4;
 /// A monster left this far from every wizard no longer holds anything up.
 pub const STRAY_DIST: f32 = 45.0;
 pub const GATE_BACK: f32 = 2.0;
+/// The ending after the last boss (Joep, 11 Dec): black from 1 s, the
+/// title card from 2 s, the wizards behind the desk of the Oval Office at
+/// 3.5 s (under the black), seen from 5 s and free to walk about, white from
+/// 12.5 s, "Back to the Pit" from 14 s, a new run at 15.
+pub const ASCEND_TIME: f64 = 15.0;
+/// When (seconds into the ending) the wizards are moved into the office.
+pub const OFFICE_IN: f64 = 3.5;
+/// The office's floor, an oval of these half-widths (x, z), and its desk:
+/// centre (from the office's middle) and half-size, the windows behind it.
+pub const OFFICE_R: Vec2 = Vec2::new(10.0, 7.5);
+pub const DESK_AT: Vec2 = Vec2::new(0.0, -3.6);
+pub const DESK_HALF: Vec2 = Vec2::new(2.6, 0.55);
+
+impl Run {
+    /// Seconds into the ending after the last boss, while it runs.
+    pub fn ending_t(&self) -> Option<f64> {
+        (self.state == State::Won).then(|| ASCEND_TIME - self.end_t)
+    }
+}
+
+/// Where the ending's office stands: well past the level's far end, on
+/// nothing, so no wall or prop of the level reaches it.
+pub fn office_at(l: &Level) -> Vec2 {
+    Vec2::new(0.0, l.half.y + 90.0)
+}
+
+/// Where wizard `i` of `n` sits behind the desk, from the office's middle.
+pub fn desk_seat(i: usize, n: usize) -> Vec2 {
+    let span = (n.max(1) as f32 - 1.0) * 1.3;
+    Vec2::new(DESK_AT.x - span * 0.5 + i as f32 * 1.3, DESK_AT.y - DESK_HALF.y - 0.9)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum State {
@@ -183,6 +214,8 @@ pub struct Run {
     pub wards: Vec<Ward>,
     /// The boss arena has shut behind the party: the whole of it is theirs
     /// to spread out in (wizard::leash).
+    /// The ending's office, once the wizards are in it (ASCEND_TIME).
+    pub office: Option<Vec2>,
     pub sealed: bool,
     pub practice: Option<Practice>,
     lead: f32,
@@ -227,6 +260,7 @@ impl Default for Run {
             boss: None,
             wards: Vec::new(),
             sealed: false,
+            office: None,
             practice: None,
             lead: 0.0,
             lead_t: 0.0,
@@ -414,6 +448,7 @@ impl World {
         r.guard_quiet.clear();
         r.wards.clear();
         r.sealed = false;
+        r.office = None;
         r.practice = None;
         r.wave_at = -1.0;
         // How far the front wizard got belongs to the level just left.
@@ -527,6 +562,9 @@ impl World {
                 self.portal_step(dt);
             }
             State::Dead | State::Won => {
+                if self.run.state == State::Won && self.run.office.is_none() && ASCEND_TIME - self.run.end_t >= OFFICE_IN {
+                    self.into_office();
+                }
                 self.run.end_t -= dt;
                 if self.run.end_t <= 0.0 {
                     // run_start ends a death screen (YouDiedEnd, runs_ended).
@@ -1130,10 +1168,47 @@ impl World {
         }
     }
 
+    /// The wizards to their chairs behind the desk, facing the room.
+    fn into_office(&mut self) {
+        let o = office_at(&self.level);
+        self.run.office = Some(o);
+        let n = self.wizards.len();
+        for (i, id) in self.wizards.clone().into_iter().enumerate() {
+            let s = o + desk_seat(i, n);
+            {
+                let mut a = self.am(id);
+                a.pos = Vec3::new(s.x, 0.0, s.y);
+                a.vel = Vec3::ZERO;
+                a.push = Vec3::ZERO;
+                a.burn = 0.0;
+                a.poison = 0.0;
+            }
+            let mut w = self.wiz_mut(id);
+            w.aim_dir = Vec3::Z;
+            w.body_yaw = 0.0;
+            w.tomb = None;
+        }
+        // Nothing of the fight follows them in.
+        for id in self.fx.clone() {
+            self.despawn(id);
+        }
+        self.fx.clear();
+    }
+
     fn level_cleared(&mut self) {
         if self.run.biome_index == crate::biome::biomes().len() - 1 {
+            // The ascension (Joep, 11 Dec): everyone up, fallen or not; they
+            // float up to the cheering crowd, walk about among them, then
+            // white and back to the Pit (app view.rs ascend, hud.rs).
             self.run.state = State::Won;
-            self.run.end_t = 12.0;
+            self.run.end_t = ASCEND_TIME;
+            for id in self.wizards.clone() {
+                if !self.alive(id) {
+                    self.revive_id(id, 1.0);
+                }
+                let mut a = self.am(id);
+                a.invuln = a.invuln.max(ASCEND_TIME);
+            }
             let sub = format!(
                 "Your names will be sung. {} monsters slain.",
                 self.run.kills

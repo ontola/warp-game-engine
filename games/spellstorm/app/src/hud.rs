@@ -108,6 +108,10 @@ pub struct Hud {
     card: String,
     card_t: f32,
     death: Option<(String, f32)>,
+    /// The ending after the last boss: seconds into it while it runs, then
+    /// how long the new run has been on (its white fading out).
+    ending: Option<f32>,
+    ending_out: Option<f32>,
     death_end: Option<f32>,
     /// The line under the death words about the run to come.
     next_run: String,
@@ -291,6 +295,8 @@ impl Default for Hud {
             card: String::new(),
             card_t: 99.0,
             death: None,
+            ending: None,
+            ending_out: None,
             death_end: None,
             next_run: String::new(),
             vignette: Arc::new(vignette()),
@@ -351,6 +357,12 @@ impl Hud {
     }
 
     pub fn absorb(&mut self, w: &World) {
+        if let Some(t) = w.run.ending_t() {
+            self.ending = Some(t as f32);
+            self.ending_out = None;
+        } else if self.ending.take().is_some() {
+            self.ending_out = Some(0.0);
+        }
         for e in &w.events {
             match e {
                 Ev::Banner { title, sub, c } => {
@@ -551,6 +563,15 @@ impl Hud {
     }
 
     pub fn update(&mut self, dt: f32) {
+        if let Some(e) = &mut self.ending_out {
+            // The white stays while the next run's scene comes in.
+            if !self.held {
+                *e += dt;
+            }
+            if *e > 1.4 {
+                self.ending_out = None;
+            }
+        }
         if !self.unlocks.is_empty() {
             self.unlock_t += dt;
             if self.unlock_t > UNLOCK_SHOW {
@@ -596,10 +617,12 @@ impl Hud {
         }
         let hurt = hurt.clamp(0.0, 1.0) * 0.6;
         p.d.image([0.0, 0.0, size[0] as f32, size[1] as f32], VIGNETTE, [0.0, 0.0, 1.0, 1.0], [0.35 * hurt, 0.0, 0.0, 0.85 + hurt * 0.3], NO_CLIP);
-        // Names under the wizards' feet, under the rest of the HUD.
+        // Names under the wizards' feet, under the rest of the HUD. None in
+        // the ending's office: a clean picture, no panels or bars.
+        let office = w.run.office.is_some();
         let vp = view_proj(cam, size);
         let kb_slot = crate::mouse::Mouse::slot(w.wizards.len());
-        for (slot, &id) in w.wizards.iter().enumerate() {
+        for (slot, &id) in w.wizards.iter().enumerate().filter(|_| !office) {
             let kb = kb_slot == Some(slot);
             let a = w.a(id);
             let wz = w.wiz(id);
@@ -635,19 +658,23 @@ impl Hud {
                 }
             }
         }
-        tome_labels(&mut p, w, cam, &vp, size);
-        enemy_bars(&mut p, w, &vp, size);
-        self.draw_numbers(&mut p, &vp, size);
+        if !office {
+            tome_labels(&mut p, w, cam, &vp, size);
+            enemy_bars(&mut p, w, &vp, size);
+            self.draw_numbers(&mut p, &vp, size);
+        }
         p.d.begin_overlay();
-        for (i, &id) in w.wizards.iter().enumerate() {
+        for (i, &id) in w.wizards.iter().enumerate().filter(|_| !office) {
             let right = i % 2 == 1;
             let top = i >= 2;
             let x = if right { sw - MARGIN - PANEL.x } else { MARGIN };
             let y = if top { MARGIN } else { 1080.0 - MARGIN - PANEL.y };
             panel(&mut p, w, id, Vec2::new(x, y), right);
         }
-        grave_arrows(&mut p, w, &vp, sw);
-        enemy_arrows(&mut p, w, &vp, sw);
+        if !office {
+            grave_arrows(&mut p, w, &vp, sw);
+            enemy_arrows(&mut p, w, &vp, sw);
+        }
         // Toasts at the top in the middle.
         for (k, (text, c, t)) in self.toasts.iter().enumerate() {
             let a = if *t < 4.0 { 1.0 } else { 1.0 - (t - 4.0) };
@@ -693,7 +720,41 @@ impl Hud {
         }
         // A death screen waits out the loading itself: its words, not the
         // next level's name over them.
-        if self.held && self.death.is_none() {
+        // The ending (Joep, 11 Dec): black, the title card, the office;
+        // then white and back to the Pit, the white fading off the new run.
+        let smooth = |a: f32, b: f32, t: f32| {
+            let x = ((t - a) / (b - a)).clamp(0.0, 1.0);
+            x * x * (3.0 - 2.0 * x)
+        };
+        let gold = [0.93, 0.78, 0.42, 1.0];
+        let back_to_pit = |p: &mut Painter, a: f32| {
+            p.text("BACK TO THE PIT", sw * 0.5, 540.0, title(), 96.0, [0.45, 0.05, 0.03, a], TextAlign::Center, 0.0);
+        };
+        if let Some(t) = self.ending {
+            let black = smooth(1.0, 2.0, t) * (1.0 - smooth(5.0, 5.9, t));
+            if black > 0.0 {
+                p.rect([0.0, 0.0, sw, 1080.0], [0.0, 0.0, 0.0, black]);
+            }
+            let a = smooth(2.2, 2.9, t) * (1.0 - smooth(4.4, 5.0, t));
+            if a > 0.0 {
+                p.text("The wizards have crushed the demon rebellion.", sw * 0.5, 490.0, title(), 64.0, alpha(gold, a), TextAlign::Center, 0.0);
+                p.text("They may now reign in tyranny once again.", sw * 0.5, 590.0, body(), 48.0, [0.86, 0.8, 0.68, a], TextAlign::Center, 0.0);
+            }
+            let white = smooth(12.5, 14.0, t);
+            if white > 0.0 {
+                p.rect([0.0, 0.0, sw, 1080.0], [1.0, 1.0, 1.0, white]);
+            }
+            let a = smooth(14.0, 14.5, t);
+            if a > 0.0 {
+                back_to_pit(&mut p, a);
+            }
+        }
+        if let Some(e) = self.ending_out {
+            let a = 1.0 - smooth(0.2, 1.4, e);
+            p.rect([0.0, 0.0, sw, 1080.0], [1.0, 1.0, 1.0, a]);
+            back_to_pit(&mut p, 1.0 - smooth(0.0, 0.6, e));
+        }
+        if self.held && self.death.is_none() && self.ending_out.is_none() {
             // The level card's look and sizes (the glyph atlas has them).
             let col = [0.86, 0.8, 0.68, 1.0];
             p.shadow_text(&self.card, sw * 0.5, 520.0, title(), 96.0, col);

@@ -171,6 +171,9 @@ pub struct View {
     /// Each wizard's blade length as drawn: it grows to the enchanted reach.
     blade_len: Vec<f32>,
     blade_sparks: f32,
+    /// The ending's office: when each wizard at the desk next scribbles
+    /// and next tosses a signed sheet.
+    writing: Vec<(f32, f32)>,
 }
 
 fn level_key(l: &Level) -> u64 {
@@ -219,6 +222,7 @@ impl View {
             wizard_hurt: vec![],
             blade_len: vec![],
             blade_sparks: 0.0,
+            writing: Vec::new(),
             enemy_anims: HashMap::new(),
             rig: match body::Library::builtin() {
                 Ok(lib) => crate::rig::Clips::new(&lib).map(|c| (lib, c)),
@@ -403,6 +407,11 @@ impl View {
         }
 
         self.shrines.build(&mut scene);
+        // The last level holds the ending's office, far past its end.
+        if w.run.biome_index + 1 == spellstorm::biome::biomes().len() {
+            let lamps = crate::office::build(&mut scene, spellstorm::run::office_at(l));
+            self.lamps.extend(lamps);
+        }
         // The pool for whatever moves: every kit it may show is built now.
         for (i, &id) in w.wizards.iter().enumerate() {
             let robe = w.wiz(id).robe;
@@ -520,6 +529,7 @@ impl View {
         // Where each staff's gem is as the staff moves: its light and orbs sit there.
         let mut gems = vec![None; w.wizards.len()];
         let doll_alpha = self.dolls.step(dt);
+        self.office_writing(w, dt);
         for (i, &id) in w.wizards.iter().enumerate() {
             let a = w.a(id);
             let wz = w.wiz(id);
@@ -941,6 +951,49 @@ impl View {
     }
 
     /// main.gd _update_camera: over the wizards, higher as they spread.
+    /// The wizards at the desk sign papers (Joep): ink scratches on their
+    /// sheet, and now and then a signed one tossed onto the pile.
+    fn office_writing(&mut self, w: &World, dt: f32) {
+        let Some(o) = w.run.office else { return };
+        let n = w.wizards.len();
+        self.writing.resize(n, (0.3, 1.5));
+        for (i, &id) in w.wizards.iter().enumerate() {
+            let s = o + spellstorm::run::desk_seat(i, n);
+            let p = w.pos(id);
+            if Vec2::new(p.x, p.z).distance(s) > 0.6 {
+                continue;
+            }
+            let paper = Vec3::new(s.x, 0.97, o.y + spellstorm::run::DESK_AT.y - 0.1);
+            let (scratch, toss) = &mut self.writing[i];
+            *scratch -= dt;
+            *toss -= dt;
+            if *scratch <= 0.0 {
+                *scratch = 0.15 + 0.3 * self.fx.f();
+                let mut em = crate::fx::particles([0.05, 0.05, 0.12, 1.0], 2, 0.35, 0.035);
+                em.glow = 0.0;
+                em.solid = true;
+                em.v = (0.1, 0.4);
+                em.spread = 60.0;
+                em.dir = Vec3::Y;
+                em.gravity = Vec3::Y * -2.0;
+                let jig = Vec3::new(self.fx.f() * 0.24 - 0.12, 0.0, self.fx.f() * 0.2 - 0.1);
+                self.fx.emit(em, paper + jig, 2);
+            }
+            if *toss <= 0.0 {
+                *toss = 1.8 + 2.0 * self.fx.f();
+                let mut em = crate::fx::particles([0.95, 0.94, 0.9, 1.0], 1, 1.1, 0.22);
+                em.glow = 0.0;
+                em.solid = true;
+                em.dir = Vec3::new(if i % 2 == 0 { -0.6 } else { 0.6 }, 1.0, 0.5).normalize();
+                em.spread = 20.0;
+                em.v = (2.0, 2.8);
+                em.gravity = Vec3::Y * -5.0;
+                em.spin = (-6.0, 6.0);
+                self.fx.emit(em, paper + Vec3::Y * 0.05, 1);
+            }
+        }
+    }
+
     fn follow(&mut self, w: &World, dt: f32) {
         let mut pts: Vec<Vec3> = w.wizards.iter().filter(|&&id| w.alive(id)).map(|&id| w.pos(id)).collect();
         if pts.is_empty() {
@@ -974,7 +1027,16 @@ impl View {
         // Shut in the boss's arena the party may spread over all of it: the
         // camera rises to keep everyone in view.
         let top = if w.run.sealed { 44.0 } else { 30.0 };
-        let want_h = (13.5 + spread * 0.85).clamp(16.5, top);
+        let mut want_h = (13.5 + spread * 0.85).clamp(16.5, top);
+        // The ending's office: the whole room in view, still.
+        if let Some(o) = w.run.office {
+            center = Vec3::new(o.x, 0.0, o.y + 1.2);
+            want_h = 17.5;
+            if self.cam_center.distance(center) > 20.0 {
+                self.cam_center = center;
+                self.cam_height = want_h;
+            }
+        }
         if self.fresh {
             self.cam_center = center;
             self.cam_height = 18.5;
