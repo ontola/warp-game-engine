@@ -12,6 +12,7 @@ local World = require("lib/world")
 local Mesher = require("lib/mesher")
 local Build = require("lib/build")
 local Keepers = require("lib/keepers")
+local Handwork = require("lib/handwork")
 local Mobs = require("lib/mobs")
 local Frontier = require("lib/frontier")
 local Couch = require("lib/couch")
@@ -254,13 +255,16 @@ local function tick(dt: number, input: any)
 	light.set({ exposure = EV_NIGHT + (EV_DAY - EV_NIGHT) * daylight(G.hour) })
 
 	Hearth.begin(G.hour,G.night,dt)
+	Handwork.begin(dt, #Keepers.list())
 	local hooks = { summon = summon, built = Hearth.built, can_build = Hearth.can_build }
 	for _, k in Keepers.list() do
+		Handwork.tick(k,dt)
 		local seat = input[k.id]
 		if seat then
 			k.usedUp = Hearth.interact(k,seat,dt)
 			Keepers.tick(k,seat,dt,hooks)
 		end
+		Handwork.release(k,dt)
 		Keepers.show(k)
 	end
 	Spells.tick(dt)
@@ -308,7 +312,7 @@ local function tick(dt: number, input: any)
 	local ks = {}
 	for _, k in Keepers.list() do
 		table.insert(ks, { id = k.id, x = math.floor(k.body.x * 10) / 10, y = math.floor(k.body.y * 10) / 10, hp = k.hp,
-			alive = k.alive, mode = k.mode, view = k.panel, recall = k.recall, mined = k.mined, placed = k.placed, built = k.built, pick = k.pick,
+			alive = k.alive, mode = k.mode, view = k.panel, recall = k.recall, mined = k.mined, taps = k.taps, placed = k.placed, built = k.built, pick = k.pick,
 			ironbloom = k.inv[T.IRONBLOOM] or 0, held = (Keepers.hotbar(k)[k.slot] or {}).id,
 			wood = k.inv[T.LOG] or 0, stone = k.inv[T.STONE] or 0, dirt = k.inv[T.DIRT] or 0 })
 	end

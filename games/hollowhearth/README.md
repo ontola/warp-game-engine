@@ -14,8 +14,10 @@ XY plane of a paper diorama. Tearing through an ochre bank exposes its pale
 cardboard core. The blue-green cave behind it is made of overlapping cutouts.
 Each Keeper is a side-facing cardboard wizard with a crooked hat, painted
 robe and a fluttering scarf. The sleeve pivots on its brass pin and the
-staff follows the mitten. Boot motion tracks the distance walked. An
-invisible Warp Human supplies the joints for a fall.
+staff follows the mitten. Footsteps track the boots and change pitch on
+timber and stone. On landing the legs bend and two paper puffs kick out.
+A longer fall gives a deeper thump. An invisible Warp Human supplies the
+joints for a fall.
 
 A Luau game on the `warp` runtime. The design is the doc "Hollowhearth:
 ontwerp" (project files); this README says what is built.
@@ -179,6 +181,14 @@ buttons on a whole keyboard).
   yields to a wider cut. A trunk cut fells the connected stem and bundles
   the wood at triple yield. Recycled masonry and joinery return a quarter
   of their cell count as scraps. Placing pours a round blob into the air.
+- `lib/handwork.module.luau` times each swing from the tile hardness and
+  pick tier. Each contact bends the puppet forward, taps the controller
+  and opens a paper crack. Only that puppet holds the contact pose.
+  Soil, timber, rock and ore have distinct strikes and breaks. A gold glint
+  flies to the coat and two notes play when the cut yields a whole item.
+  The inventory updates on the break. Each seat has its own cutouts in
+  `lib/strike-cards.module.luau`. Successful placement, room construction
+  and crafting each have their own motion and sound.
 - `surface.wgsl`: tiles are not lit by the sun; they glow with the light
   they should have (daylight from how open to the sky they are, torches,
   crystals, magma), measured against the exposure that `main.luau` sets
@@ -267,6 +277,15 @@ stone, verdigris and ironbloom (at a Workshop), the Root idol.
 
 ## Tests
 
+The mining replay checks the wind-up, contact and reward sounds, cuts
+through a trunk and stone, jumps the gap and digs turf. It writes five
+stills and a stereo `mining.wav`. Each Keeper’s `taps` counts pick contacts
+including the final stroke, while `mined` counts completed cuts.
+
+```sh
+warp script games/hollowhearth games/hollowhearth/scripts/mining.json --players 1 --seed 7 --out build/mining
+```
+
 Run the couch replays with seed 7. The two-player homecoming uses controller
 inputs to harvest a tree, quarry stone, unload, build from the other seat
 and open and close a private menu. The night watch places a ward and meets
@@ -326,8 +345,7 @@ cave.
 ## Open
 
 - World saves (Warp `storage`), Smithy, Watchtower, more monsters
-  (Duskwing, Cave lurker), the other two Wardens, sound for digging and
-  building, keyboard and mouse.
+  (Duskwing, Cave lurker), the other two Wardens, keyboard and mouse.
 - A New round rebuilds the 104 chunk meshes, so the renderer is rebuilt
   once then (a stall of about a second).
 - Underground the people are still lit by the sun (readable, not dark).

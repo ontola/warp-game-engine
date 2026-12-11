@@ -6,6 +6,7 @@ local v = vector.create
 local M = {}
 
 local inks = {
+	foliage = { "#739354", "#a9bc64", "#ecd27e", 16 },
 	kraft = { "#b67a46", "#e4b578", "#dbc397", 12 }, ash = { "#827f92", "#b1acb8", "#d8c8b5", 7 },
 	ember = { "#d7503d", "#ec9351", "#f4b670", 10 }, aqua = { "#4da6ae", "#9ad7c7", "#d2dfb6", 9 },
 	tide = { "#38b4be", "#246c9c", "#e3b478", 8 },
@@ -223,7 +224,7 @@ function M.init(surface: number)
 	table.clear(streams)
 	for i = 1, 4 do streams[i] = make_stream() end
 	sequence = 1
-	for _, kind in { "kraft", "ash", "ember", "aqua", "gold", "ring", "tide" } do
+	for _, kind in { "foliage", "kraft", "ash", "ember", "aqua", "gold", "ring", "tide" } do
 		local ink = inks[kind]
 		local pool = { slots = {}, next = 1 }
 		pools[kind] = pool

@@ -14,6 +14,8 @@ local Spells = require("lib/spells")
 local Weapons = require("lib/weapons")
 local Mantle = require("lib/mantle")
 local PaperFX = require("lib/paper-fx")
+local Cards = require("lib/strike-cards")
+local Handwork = require("lib/handwork")
 
 local v = vector.create
 local floor, abs, min, max = math.floor, math.abs, math.min, math.max
@@ -54,7 +56,6 @@ M.BUILDABLE = BUILDABLE
 
 local keepers: { any } = {}
 local spawn_at = v(1024, 410, 0)
-local sounds_this_tick = 0
 
 function M.list(): { any }
 	return keepers
@@ -66,6 +67,7 @@ end
 local CURSOR, FITS, BLOCKED = "#f4d284", "#78cd9b", "#e36f61"
 function M.warm(clock: number)
 	Mantle.init(clock)
+	Cards.init(clock)
 	for _, color in { CURSOR, FITS, BLOCKED } do
 		world.warm("cube", { color = color, surface = 75, roughness = 1 })
 	end
@@ -117,7 +119,7 @@ function M.add(p: any): any
 		pick = 1, blade = 1, slot = 3,
 		mine = { x = 0, y = 0, p = 0.0 }, swing = 0.0, swing_cd = 0.0, place_cd = 0.0, roll = 0.0, roll_cd = 0.0,
 		cursor = nil, mode = "play", module = 1, menu = 1, toast = nil, toast_t = 0.0,
-		cam = v(x, spawn.y + 2, 0), mined = 0, placed = 0, built = 0, kills = 0,
+		cam = v(x, spawn.y + 2, 0), mined = 0, taps = 0, placed = 0, built = 0, kills = 0,
 	}
 	-- The hidden physics rig drives the fallen marionette.
 	if k.human then humans.set(k.human, { visible = false }) end
@@ -129,8 +131,7 @@ function M.add(p: any): any
 		issuedKit[k.wslot] = true
 		k.inv[T.TORCH], k.inv[Spells.ARROW] = 6, 20
 	end
-	k.frame = frame_cubes(CURSOR)
-	k.fill = world.spawn("cube", { pos = v(0, -50, 0), size = 0.1, color = CURSOR, surface = 75, roughness = 1, solid = false, visible = false, tag = "cursor" })
+	k.frame = frame_cubes(FITS)
 	k.reticle = world.spawn("cube", { pos = v(0, -50, 0), size = v(0.13, 0.13, 0.023), rot = v(0, 0.22, math.pi / 4), color = CURSOR, surface = 75, roughness = 1, solid = false, visible = false, tag = "cursor" })
 	table.insert(keepers, k)
 	return k
@@ -143,9 +144,9 @@ function M.remove(id: number)
 			if k.wslot then
 				Weapons.show(k.wslot, nil, 0, 0, 0, 1, 0)
 				Mantle.hide(k.wslot)
+				Cards.hide(k.wslot)
 				PaperFX.stop_fire(k.wslot)
 			end
-			world.remove(k.fill)
 			world.remove(k.reticle)
 			for _, f in k.frame do world.remove(f) end
 			table.remove(keepers, i)
@@ -342,10 +343,16 @@ local function dig(k: any, tx: number, ty: number, dt: number)
 		if k.mine.warned ~= id then toast(k, `{d.name}: needs a better pick`) k.mine.warned = id end
 		return
 	end
-	if k.mine.x ~= tx or k.mine.y ~= ty then k.mine = { x = tx, y = ty, p = 0.0 } end
+	if k.mine.x ~= tx or k.mine.y ~= ty or k.mine.id ~= id or k.mine.p == 0 then
+		-- Moving straight on to the next cut starts from the planted pose.
+		local chained = k.mine.p == 0 and k.stroke and k.stroke.drive > .95
+		k.mine = { x = tx, y = ty, id = id, p = 0.0, hits = 0, chained = chained }
+		if k.wslot then Cards.clear(k.wslot) end
+	end
 	local power = 1 + 0.6 * (k.pick - 1)
-	k.mine.p += dt * power / max(0.05, d.hard)
-	k.swing = max(k.swing, 0.01)
+	local hard = max(0.05, d.hard)
+	k.mine.p += dt * power / hard
+	Handwork.dig(k, hard / power)
 	if k.mine.p >= 1 then
 		local got
 		if id == T.LOG or id == T.STEM then
@@ -363,8 +370,14 @@ local function dig(k: any, tx: number, ty: number, dt: number)
 						cells.rect(x,top-3,x+1,top-2,T.AIR,T.LOG)
 					end
 				end
+				local leaves = 0
 				for _,leaf in {T.LEAVES,T.PINE} do
-					cells.rect(tx-2,top-2,tx+3,top+3,T.AIR,leaf)
+					leaves += cells.rect(tx-2,top-2,tx+3,top+3,T.AIR,leaf)
+				end
+				if leaves>0 then
+					for _,side in {-1,1} do
+						PaperFX.scatter(v(tx+.5+side*.8,top-1,.64),"foliage",6,4,.28,v(side,-1,0))
+					end
 				end
 			end
 			got = {[id]=n*3}
@@ -383,6 +396,7 @@ local function dig(k: any, tx: number, ty: number, dt: number)
 			k.bits[drop]=bits-items*64
 			if items>0 then
 				give(k,drop,items)
+				Handwork.collect(k)
 				if drop==T.STONE or drop==T.LOG or (drop>=T.VERDIGRIS and drop<=T.AMBER) then
 					toast(k,`+{items} {M.item_name(drop)}   ({k.inv[drop]} carried)`)
 				end
@@ -390,8 +404,6 @@ local function dig(k: any, tx: number, ty: number, dt: number)
 		end
 		k.mined += 1
 		k.mine.p = 0
-		PaperFX.scatter(v(tx + 0.5, ty + 0.5, 0.6), "kraft", 8, 3, 0.14)
-		if sounds_this_tick < 2 then sound.play("crack", { at = v(tx + 0.5, ty + 0.5, 0), db = -8, pitch = 1.3 }) sounds_this_tick += 1 end
 	end
 end
 
@@ -407,7 +419,7 @@ local function place(k: any, item: number, tx: number, ty: number)
 	k.inv[item] -= 1
 	k.placed += 1
 	k.place_cd = 0.16
-	sound.play("click", { at = v(tx + 0.5, ty + 0.5, 0), db = -6 })
+	Handwork.fit(k,tx,ty,1,1)
 end
 
 -- Build mode: where the chosen module goes.
@@ -454,13 +466,12 @@ local function craft(k: any, r: any): boolean
 	if r.gives.pick then k.pick = r.gives.pick end
 	if r.gives.blade then k.blade = r.gives.blade end
 	toast(k, `Made: {r.name}`)
-	sound.play("pickup", {})
+	Handwork.craft(k)
 	return true
 end
 
 -- One tick of one keeper. hooks: { summon = function(k) -> bool }
 function M.tick(k: any, inp: any, dt: number, hooks: any)
-	sounds_this_tick = 0
 	local b = k.body
 	k.invuln = max(0, k.invuln - dt)
 	k.toast_t = max(0, k.toast_t - dt)
@@ -475,7 +486,7 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 	local held = inp.held
 
 	if not k.alive then
-		k.step_distance = 0
+		k.step_distance, k.stride = 0, 0
 		k.down_t -= dt
 		if k.down_t <= 0 then
 			k.alive = true
@@ -551,12 +562,14 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 		b.vx += math.clamp(target - b.vx, -a * dt, a * dt)
 	end
 	if pressed.east and k.roll_cd <= 0 and k.mode == "play" then
+		Handwork.push(k,true)
 		k.roll = 0.26
 		k.roll_cd = 0.85
 		k.invuln = max(k.invuln, 0.34)
 	end
 	local swim = bit32.band(Body.flags(b), Body.LIQUID) ~= 0
 	if pressed.south and (b.grounded or ladder or swim) then
+		if not swim then Handwork.push(k,false) end
 		b.vy = JUMP
 		k.jumped = true
 	end
@@ -574,19 +587,23 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 		b.vy = max(-MAX_FALL, b.vy - GRAVITY * dt)
 	end
 	local start_x = b.x
+	local fall = if b.grounded or swim or ladder then 0 else -b.vy
 	local walking = mx ~= 0 and b.grounded and not swim and k.roll <= 0
 	Body.move(b, dt, { drop = inp.move_y < -0.6 and not ladder })
 	if b.y < 2 then
 		b.x, b.y = spawn_at.x, spawn_at.y
-		k.step_distance = 0
+		k.step_distance, k.stride = 0, 0
+	elseif b.grounded and fall > 5 then
+		Handwork.land(k,fall)
+		k.step_distance, k.stride = 0, 0
 	elseif walking and b.grounded then
-		k.step_distance = (k.step_distance or 0) + abs(b.x - start_x)
+		local dx = abs(b.x - start_x)
+		k.step_distance = (k.step_distance or 0) + dx
+		k.stride = (k.stride or 0) + dx * math.pi / STEP_DISTANCE
 		if k.step_distance >= STEP_DISTANCE then
 			k.step_distance -= STEP_DISTANCE
-			sound.play("step", { at = v(b.x, b.y, 0) })
+			Handwork.step(k,World.get(floor(b.x),floor(b.y-.05)))
 		end
-	else
-		k.step_distance = 0
 	end
 
 	-- Hurting cells (magma, fire).
@@ -604,7 +621,7 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 				k.built += 1
 				if hooks.built then hooks.built(k,m.id,x0,y0) end
 				toast(k, `Built: {m.name}`)
-				sound.play("pickup", { at = v(x0 + w / 2, y0 + h / 2, 0), pitch = 0.8 })
+				Handwork.fit(k,x0,y0,w,h)
 				game.log(`{k.name} built a {m.name}`)
 			else
 				toast(k, if why=="limit" then "Ward limit reached" elseif not afford then "Not enough materials" else "Doesn't fit here")
@@ -667,7 +684,7 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 	if held.right_trigger then
 		if sel.kind == "blade" then
 			swing(k)
-		elseif tx and minable(World.get(tx, ty)) and not (sel.kind == "blade") then
+		elseif tx and minable(World.get(tx, ty)) then
 			dig(k, tx, ty, dt)
 		else
 			swing(k)
@@ -695,14 +712,19 @@ end
 function M.show(k: any, alpha: number?)
 	local b = k.body
 	if k.human and k.alive then
+		local sel0 = selected(k)
+		if k.stroke and not k.digging and sel0 and sel0.kind ~= "pick" and sel0.kind ~= "item" then
+			k.stroke = nil
+		end
 		local pose, t = "walk", 0.0
 		local moving = abs(b.vx) > 0.5
 		local climbing = Body.on_ladder(b) and not b.grounded
 		if k.roll > 0 then
 			pose, t = "roll", 1 - k.roll / 0.26
+		elseif k.stroke then
+			pose, t = "strike", k.stroke.drive
 		elseif k.swing > 0 then
 			pose, t = "strike", 1 - k.swing / 0.32
-			if k.mine.p > 0 then t = (game.time() * 2.6) % 1 end
 		elseif climbing then
 			pose, t = "raise", 0.5
 		elseif k.hurt_t and k.hurt_t > 0 then
@@ -711,7 +733,6 @@ function M.show(k: any, alpha: number?)
 			pose = "idle"
 		end
 		-- With a ranged weapon the arms follow the aim.
-		local sel0 = selected(k)
 		local ranged = sel0 and sel0.kind == "wand" and k.roll <= 0 and k.mode == "play"
 		if ranged and pose ~= "hit" then pose, t = "aim", 0.5 + 0.5 * k.aim[2] end
 		humans.set(k.human, { pos = v(b.x, b.y, 0), yaw = k.face * 1.25, pose = pose, t = t })
@@ -719,7 +740,13 @@ function M.show(k: any, alpha: number?)
 		if hand and k.wslot then
 			local kind, opts = nil, nil
 			local ax, ay = k.face, 0.0
-			if sel0 and sel0.kind == "pick" then
+			if k.stroke then
+				local s = k.stroke
+				kind, ax, ay = "pick", s.face * math.cos(s.angle), math.sin(s.angle)
+				-- Shift the grip to the end of the handle on the downstroke.
+				hand += v(ax,ay,0)*(.11*s.drive)
+				if k.contact then Cards.hit(k.wslot, hand, s.target, k.contact, k.contact >= 1) end
+			elseif sel0 and sel0.kind == "pick" then
 				kind, ax, ay = "pick", k.face * 0.3, 1
 				if k.swing > 0 then opts = { swing = -k.face * 2.2 * (1 - k.swing / 0.32) } end
 			elseif sel0 and sel0.kind == "blade" then
@@ -767,18 +794,18 @@ function M.show(k: any, alpha: number?)
 	if k.ghost then
 		local g = k.ghost
 		show_rect(g.x0, g.y0, g.w, g.h, if g.ok then FITS else BLOCKED)
-		world.set(k.fill, { visible = false })
-	elseif k.cursor and k.alive then
-		show_rect(k.cursor.x, k.cursor.y, 1, 1, CURSOR)
-		if k.mine.p > 0 and k.mine.x == k.cursor.x and k.mine.y == k.cursor.y then
-			local s = 0.15 + 0.75 * k.mine.p
-			world.set(k.fill, { pos = v(k.cursor.x + 0.5, k.cursor.y + 0.5, 0.6), size = v(s, s, 0.05), visible = true })
-		else
-			world.set(k.fill, { visible = false })
-		end
-	else
+	elseif k.showingGhost then
 		for _, f in fr do world.set(f, { visible = false }) end
-		world.set(k.fill, { visible = false })
+	end
+	k.showingGhost = k.ghost ~= nil
+	if k.wslot then
+		local s = k.stroke
+		if k.cursor and k.alive and not k.ghost and (not s or (k.digging and k.mine.p>0)) then
+			local scale = if s then 1-.08*s.wind+.13*s.drive else 1
+			Cards.aim(k.wslot,k.cursor.x,k.cursor.y,scale)
+		else
+			Cards.aim(k.wslot,nil,nil,nil)
+		end
 	end
 end
 

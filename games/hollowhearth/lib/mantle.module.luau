@@ -50,24 +50,36 @@ function M.show(k: any, ranged: boolean, climbing: boolean): vector?
 		fallen(p,k.human,face)
 		return nil
 	end
-	local dx=b.x-(k.puppetX or b.x)
-	k.puppetX=b.x
-	if math.abs(dx)<.5 and b.grounded then k.stride=(k.stride or 0)+dx*3.55 end
+	local stroke=k.stroke
+	if stroke then
+		face=stroke.face
+	elseif (k.fold or 0)>0 and not ranged then
+		face=k.foldFace
+	end
+	local wind=if stroke then stroke.wind else 0
+	local drive=if stroke then stroke.drive else 0
+	local snap=if stroke then stroke.recoil else 0
+	-- Card stays rigid. Let the ankle, hip and scarf absorb the landing
+	-- in that order, with a much smaller spring back up.
+	local landing=1-(k.land or 0)/.22
+	local squash=(.32+.68*(k.weight or 0))*math.max(0,1-landing)*sin(landing*5.6+.5)
+	local fold=sin(math.min(1,(k.fold or 0)/.24)*pi)
 	local speed=clamp(math.abs(b.vx)/6.7,0,1)
 	local air=not b.grounded and not climbing
 	local t=math.floor(game.time()*16)/16
 	local breath=sin(t*3.6+k.wslot)
 	local hurt=clamp((k.hurt_t or 0)/.35,0,1)
-	local step=if climbing then sin(b.y*4.5) else sin(k.stride or 0)*speed*face
+	local step=if climbing then sin(b.y*4.5) else sin(k.stride or 0)*speed
 	local turn=if k.roll>0 then clamp(1-k.roll/.26,0,1) else 0
 	local curl=sin(turn*pi)
 	local pivot=-2*pi*turn
 	local lean=-.14*speed+.34*hurt+.026*breath
+	lean+=.24*wind-.44*drive+.12*snap-.26*squash-.19*fold
 	local walk=if air then .32+clamp(b.vy/30,-.24,.24) else step*.52
 	local lift=if b.grounded then -.053*math.abs(step) else 0
 	local aim=if ranged then math.atan2(k.aim[2],math.abs(k.aim[1])) else 0
 	local kick=if ranged then clamp(k.swing/.12,0,1) else 0
-	local root=.59+lift+.18*curl
+	local root=.59+lift+.18*curl-.16*squash-.103*drive+.045*wind
 	local c,s=cos(pivot),sin(pivot)
 	local function at(x,y,z)
 		return v(b.x+face*(c*x-s*(y-.88)),b.y+.88+s*x+c*(y-.88),z)
@@ -76,22 +88,43 @@ function M.show(k: any, ranged: boolean, climbing: boolean): vector?
 		return at(x*cos(lean)-y*sin(lean),root+x*sin(lean)+y*cos(lean),z)
 	end
 	-- Opposing boots take their stride from actual distance travelled.
-	place(p.farBoot,face,at(-.108,root+.13*math.max(step,0),.32),pivot-walk-.13-.49*curl)
-	place(p.boot,face,at(.094,root+.13*math.max(-step,0),.44),pivot+walk+.065+.64*curl)
+	place(p.farBoot,face,at(-.108,root+.13*math.max(step,0),.32),pivot-walk-.13-.49*curl-.50*squash-.28*drive)
+	place(p.boot,face,at(.094,root+.13*math.max(-step,0),.44),pivot+walk+.065+.64*curl+.49*squash+.19*drive)
 	place(p.body,face,coat(0,0,.50),pivot+lean)
-	local flutter=sin(t*6.2)*.10+sin(t*9.5)*.045
+	local flutter=sin(t*6.2)*.10+sin(t*9.5)*.045+.32*snap-.39*squash-.29*drive
 	place(p.scarf,face,coat(-.12,.51,.37),pivot+lean+.23-.37*speed+flutter-clamp(b.vy/38,-.3,.3))
-	local nod=lean*.65+clamp(.19*aim,-.17,.23)-.09*kick-.13*curl
+	local nod=lean*.65+clamp(.19*aim,-.17,.23)-.09*kick-.13*curl-.12*snap
+	local shoulder=coat(-.082+.052*drive,.418,.66)
+	local direction=0
+	if stroke then
+		local d=stroke.target-shoulder
+		direction=math.atan2(d.y,math.max(.04,d.x*face))
+		nod+=.26*direction
+	end
 	place(p.head,face,coat(.018,.58+.018*breath-.072*curl,.58),pivot+nod)
 	local reach=if ranged then aim*.62+.035*breath+.17*kick else -.88-step*.24
 	local other=if ranged then -.35+aim*.6 else -1.92+step*.5
-	if climbing then
+	if stroke then
+		-- An upward scoop uses the other folded point. In either
+		-- direction the leading tip and sleeve line up at contact.
+		local sign=if stroke.target.y-b.y-1 > math.abs(stroke.target.x-b.x)*.45 then -1 else 1
+		local rest=1-drive-wind
+		reach=rest*reach+wind*(if sign>0 then 2.03 else -1.32)+drive*direction+sign*.25*snap
+		other=-1.92+.83*wind-.76*drive+.3*snap
+		stroke.angle=rest*1.28+wind*(if sign>0 then 2.32 else -.82)
+			+drive*(direction+sign*.55)+sign*.34*snap
+	elseif fold>0 then
+		reach,other=reach+1.24*fold,other+1.33*fold
+	elseif climbing then
 		reach,other=.2+step*1.1,.2-step*1.1
 	elseif k.swing>0 and not ranged then
 		reach=-.74+1.86*clamp(k.swing/.32,0,1)
+	elseif not ranged then
+		local rise=if air then clamp(b.vy/15,-1,1) else 0
+		reach+=.59*rise-.37*squash
+		other-=.49*rise+.25*squash
 	end
 	place(p.back,face,coat(.115,.388,.39),pivot+other)
-	local shoulder=coat(-.082,.418,.66)
 	local angle=pivot+reach+.62*hurt-.39*curl
 	place(p.arm,face,shoulder,angle)
 	return shoulder+v(.48*cos(angle)*face,.48*sin(angle),0)
