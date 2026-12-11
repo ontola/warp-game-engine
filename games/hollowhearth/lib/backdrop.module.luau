@@ -3,11 +3,11 @@
 -- The camera's perspective moves them slower the further back they stand.
 -- surface.wgsl draws them soft and hazed toward the sky colour (materials
 -- 60 + layer * 4 + biome), so the far ones melt into the sky.
--- Made once in init: three static meshes.
+-- The final sheet is the paper sky behind the three silhouettes.
 
 local World = require("lib/world")
 
-local floor, max, min, sin, abs = math.floor, math.max, math.min, math.sin, math.abs
+local floor, max, abs = math.floor, math.max, math.abs
 
 local M = {}
 
@@ -79,10 +79,31 @@ local ids: { number } = {}
 function M.init(surface_kind: number, seed: number)
 	table.clear(ids)
 	local W = World.W
+	local v = vector.create
+	local sky_uv = v(72 * 4, 0, 0)
+	local normal = v(0, 0, 1)
+	local sky_id, sky_error = world.mesh({ {
+		positions = { v(-750, -300, -170), v(W + 750, -300, -170), v(W + 750, 1050, -170), v(-750, 1050, -170) },
+		normals = { normal, normal, normal, normal },
+		uvs = { sky_uv, sky_uv, sky_uv, sky_uv },
+		indices = { 1, 2, 3, 1, 3, 4 },
+		surface = surface_kind, roughness = 1,
+	} }, { tag = "paper-sky", solid = false })
+	assert(sky_id, sky_error)
 	for l, L in LAYERS do
 		local x0, x1 = -L.pad, W + L.pad
 		local cols = floor((x1 - x0) / L.step)
-		local data = buffer.create(cols * 4 * 32)
+		-- Share each vertical edge inside a biome. Duplicate the edge at a
+		-- material boundary so the encoded tile ID never interpolates.
+		local materials = table.create(cols)
+		local pairs = cols
+		for i = 1, cols do
+			local x = x0 + (i - 1) * L.step
+			local biome = World.biome(math.clamp(x, 0, W - 1))
+			materials[i] = 60 + (l - 1) * 4 + ((biome and biome.id or 1) - 1)
+			if materials[i] ~= materials[i - 1] then pairs += 1 end
+		end
+		local data = buffer.create(pairs * 2 * 32)
 		local indices = table.create(cols * 6)
 		local o = 0
 		local function vert(x: number, y: number, u: number, below: number)
@@ -91,24 +112,24 @@ function M.init(surface_kind: number, seed: number)
 			buffer.writef32(data, o + 24, u); buffer.writef32(data, o + 28, below)
 			o += 32
 		end
-		local prev = height(l, x0, seed)
-		for i = 0, cols - 1 do
-			local xa = x0 + i * L.step
-			local xb = xa + L.step
-			local ha, hb = prev, height(l, xb, seed)
-			prev = hb
-			local b = World.biome(math.clamp(xa, 0, W - 1))
-			local mat = 60 + (l - 1) * 4 + ((b and b.id or 1) - 1)
-			local u = mat * 4
-			-- Down to well below the ground; the cells' back wall hides it there.
-			local bottom = min(ha, hb) - 120
-			-- uv.y: how far below the silhouette's edge (mist and shade by it).
-			vert(xa, bottom, u, ha - bottom); vert(xb, bottom, u, hb - bottom)
-			vert(xb, hb, u, 0); vert(xa, ha, u, 0)
-			local a = i * 4 + 1
-			local offset = i * 6
-			indices[offset + 1], indices[offset + 2], indices[offset + 3] = a, a + 1, a + 2
-			indices[offset + 4], indices[offset + 5], indices[offset + 6] = a, a + 2, a + 3
+		local function edge(x: number, top: number, u: number): number
+			local bottom_index = o // 32 + 1
+			vert(x, top - 120, u, 120)
+			vert(x, top, u, 0)
+			return bottom_index
+		end
+		local top = height(l, x0, seed)
+		local left = 0
+		for i = 1, cols do
+			local x = x0 + (i - 1) * L.step
+			local u = materials[i] * 4
+			if materials[i] ~= materials[i - 1] then left = edge(x, top, u) end
+			top = height(l, x + L.step, seed)
+			local right = edge(x + L.step, top, u)
+			local offset = (i - 1) * 6
+			indices[offset + 1], indices[offset + 2], indices[offset + 3] = left, right, right + 1
+			indices[offset + 4], indices[offset + 5], indices[offset + 6] = left, right + 1, left + 1
+			left = right
 		end
 		local id, err = world.mesh({ { data = data, indices = indices, surface = surface_kind, roughness = 1.0 } }, { pos = vector.create(0, 0, 0), tag = "backdrop" })
 		assert(id, err)

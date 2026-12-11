@@ -423,7 +423,7 @@ declare cells: {
 	-- Throw n new grains of mat from (x, y) with velocity (vx, vy).
 	spray: (x: number, y: number, vx: number, vy: number, mat: number, n: number, spread: number?) -> (),
 	-- Write every grain in flight near (x, y) into a reshape mesh; returns quads.
-	grains: (mesh: number, x: number, y: number) -> number,
+	grains: (mesh: number, x: number, y: number, paper: boolean?) -> number,
 }
 
 declare plants: {

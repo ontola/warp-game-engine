@@ -716,8 +716,9 @@ collision queries, the light and the chunk meshes
   there; `cells.spray(x, y, vx, vy, mat, n, spread)` throws new ones (a
   flame or water jet). Grains fly with gravity and settle as cells again
   where they land; a material's `debris` id says what it lands as (rock
-  becomes gravel). `cells.grains(mesh, x, y)` draws every grain in one
-  reshape mesh, so thousands of them cost one draw.
+  becomes gravel). `cells.grains(mesh, x, y, paper?)` draws the grains in
+  one reshape mesh. Pass `true` for folded paper scraps. Both styles use
+  two quads per grain and share the same flight, collision and settling.
 - Looks that change nothing (sparks, embers, dust) go on the GPU with
   `fx.particles(pos, {preset = "sparks" | "embers" | "burning" | "dust",
   count, speed, life, size, direction, spread, color, ...})`: they cost the

@@ -1,14 +1,14 @@
 -- Wands and their spells: aimed with the right stick, cast with RT. Bolts
--- fly as small glowing spheres and hit cells and monsters; what they do to
+-- are folded paper darts and packets; what they do to
 -- the world happens in the cells (cells.explode, cells.spray), so a bomb
 -- throws gravel that piles up again, fire spreads through grass and wood,
--- water puts it out and turns magma to rock. Sparks, embers and dust are
--- GPU particles (fx.particles): looks only, the game never sees them.
+-- water puts it out and turns magma to rock. Flying paper scraps are cosmetic.
 
 local T = require("content/tiles")
 local Mobs = require("lib/mobs")
 local Body = require("lib/body")
 local W = require("lib/weapons")
+local PaperFX = require("lib/paper-fx")
 
 local v = vector.create
 local sqrt, max, min = math.sqrt, math.max, math.min
@@ -28,17 +28,19 @@ M.WANDS = {
 	[116] = { name = "Bow", mana = 0, delay = 0.2, model = "bow", ammo = 117 },
 }
 -- The gem colour of each staff.
-M.GEM = { [110] = "#ffe08a", [111] = "#ff7a3a", [112] = "#ff4a2a", [113] = "#b8ff7a", [114] = "#5ab8ff" }
+M.GEM = W.GEMS
 M.ORDER = { 116, 115, 110, 113, 111, 112, 114 }
 M.MANA = 100
 M.REGEN = 22 -- a second
 
+-- Enough folded projectiles for four simultaneous casts at each wand's cadence.
 local LOOK = {
-	spark = { color = "#ffe08a", emissive = 0.3 },
-	burrow = { color = "#b8ff7a", emissive = 0.25 },
-	bomb = { color = "#2a2a30", roughness = 0.4, metal = 0.3 },
-	shot = { color = "#fff3c0", emissive = 0.5 },
+	spark = { front = "#f1c96e", wing = "#cf8b48", count = 28, size = v(0.52, 0.27, 0.25), dart = true },
+	burrow = { front = "#a9d8bd", wing = "#509e98", count = 12, size = v(0.76, 0.38, 0.35), dart = true },
+	bomb = { front = "#bd6a53", wing = "#513e52", count = 12, size = v(0.54, 0.53, 0.56) },
+	shot = { front = "#d6b98c", wing = "#927071", count = 8, size = v(0.36, 0.16, 0.19), dart = true },
 }
+local spare: { [string]: {number} } = {}
 
 local bolts: { any } = {}
 -- Arrows are small meshes, made in init and reused: in flight, then stuck
@@ -49,7 +51,14 @@ local hurt_keeper: any = nil
 local keepers_list: any = nil
 
 function M.warm()
-	for _, l in LOOK do world.warm("sphere", l) end
+	PaperFX.init()
+	table.clear(spare)
+	for _, kind in { "spark", "burrow", "bomb", "shot" } do
+		local look = LOOK[kind]
+		local ids = {}
+		for i = 1, look.count do ids[i] = PaperFX.fold(look.front, look.wing, "bolt", look.dart) end
+		spare[kind] = ids
+	end
 	table.clear(quiver)
 	for i = 1, NARROWS do quiver[i] = { id = W.arrow_model(), t = 0, free = true } end
 end
@@ -66,21 +75,28 @@ function M.count(): number
 	return #bolts
 end
 
+local function show_bolt(b: any)
+	if not b.id then return end
+	local a = if b.kind == "bomb" then b.life * 5 else math.atan2(b.vy, b.vx)
+	world.set(b.id, { pos = v(b.x, b.y, 0.6), rot = v(0, 0, a), size = LOOK[b.kind].size, visible = true })
+end
+
 local function spawn(kind: string, k: any, x: number, y: number, vx: number, vy: number, life: number, g: number, size: number)
-	local id = world.spawn("sphere", { pos = v(x, y, 0.3), size = size, color = LOOK[kind].color, emissive = LOOK[kind].emissive,
-		roughness = LOOK[kind].roughness, metal = LOOK[kind].metal, solid = false, tag = "bolt" })
-	table.insert(bolts, { kind = kind, k = k, x = x, y = y, vx = vx, vy = vy, life = life, g = g, id = id, size = size })
+	local b = { kind = kind, k = k, x = x, y = y, vx = vx, vy = vy, life = life, g = g, id = table.remove(spare[kind]), size = size, trail = 0 }
+	table.insert(bolts, b)
+	show_bolt(b)
 end
 
 -- Cast wand `wand` from (x, y) towards unit (dx, dy). Returns the mana it took.
 function M.cast(k: any, wand: number, x: number, y: number, dx: number, dy: number, dt: number): number
 	if wand == M.SPARK then
 		spawn("spark", k, x, y, dx * 30, dy * 30, 0.6, 0, 0.16)
-		fx.particles(v(x, y, 0.3), { preset = "sparks", count = 18, direction = v(dx, dy, 0), spread = 0.35, speed = { 3, 9 }, life = { 0.08, 0.2 } })
+		PaperFX.scatter(v(x, y, 0.58), "gold", 4, 6, 0.16, v(dx, dy, 0))
 		sound.play("swing", { at = v(x, y, 0), pitch = 2.2, db = -10 })
 		return M.WANDS[wand].mana
 	elseif wand == M.BURROW then
 		spawn("burrow", k, x, y, dx * 22, dy * 22, 0.32, 0, 0.2)
+		PaperFX.scatter(v(x, y, 0.58), "aqua", 4, 4, 0.15, v(dx, dy, 0))
 		sound.play("swing", { at = v(x, y, 0), pitch = 1.4, db = -12 })
 		return M.WANDS[wand].mana
 	elseif wand == M.BOMB then
@@ -90,7 +106,7 @@ function M.cast(k: any, wand: number, x: number, y: number, dx: number, dy: numb
 	elseif wand == M.FIRE then
 		-- A stream of burning grains: they set what they land on alight.
 		cells.spray(x + dx * 0.4, y + dy * 0.4, dx * 15, dy * 15, T.FIRE, 5, 0.14)
-		fx.particles(v(x + dx * 0.5, y + dy * 0.5, 0.3), { preset = "embers", count = 10, direction = v(dx, dy, 0), spread = 0.3, speed = { 4, 10 }, life = { 0.2, 0.6 }, duration = 0 })
+		PaperFX.scatter(v(x + dx * 0.5, y + dy * 0.5, 0.58), "ember", 1, 8, 0.24, v(dx, dy, 0))
 		-- What stands in the flame burns at once.
 		local bx, by = x + dx * 1.6, y + dy * 1.6
 		Mobs.hit_box(bx - 1.3, by - 1.0, bx + 1.3, by + 1.0, 40 * dt, if dx >= 0 then 1 else -1)
@@ -98,14 +114,15 @@ function M.cast(k: any, wand: number, x: number, y: number, dx: number, dy: numb
 	elseif wand == M.GUN then
 		-- A flintlock: one heavy ball, a flash, smoke and a kick.
 		spawn("shot", k, x + dx * 0.6, y + dy * 0.6, dx * 60, dy * 60, 0.7, 3, 0.09)
-		fx.particles(v(x + dx * 0.75, y + dy * 0.75, 0.3), { preset = "sparks", count = 40, direction = v(dx, dy, 0), spread = 0.25, speed = { 6, 16 }, life = { 0.05, 0.15 } })
-		fx.particles(v(x + dx * 0.8, y + dy * 0.8, 0.3), { preset = "dust", count = 40, direction = v(dx, dy, 0), spread = 0.5, speed = { 1, 3 }, color = "#d8d2c8" })
+		PaperFX.scatter(v(x + dx * 0.75, y + dy * 0.75, 0.58), "gold", 7, 11, 0.16, v(dx, dy, 0))
+		PaperFX.scatter(v(x + dx * 0.8, y + dy * 0.8, 0.58), "ash", 5, 3, 0.25, v(dx, dy, 0))
 		sound.play("crack", { at = v(x, y, 0), pitch = 1.6, db = -2 })
 		k.body.vx -= dx * 3
 		players.rumble(k.id, 0.5, 0.12)
 		return 0
 	elseif wand == M.TIDE then
 		cells.spray(x + dx * 0.4, y + dy * 0.4, dx * 16, dy * 16, T.WATER, 7, 0.1)
+		PaperFX.scatter(v(x, y, 0.58), "aqua", 1, 9, 0.19, v(dx, dy, 0))
 		return M.WANDS[wand].mana * dt
 	end
 	return 0
@@ -126,10 +143,7 @@ local function blast(b: any, x: number, y: number)
 			bd.vy += 7
 		end
 	end
-	fx.explosion(v(x, y, 0.2), 1.4, 9)
-	fx.particles(v(x, y, 0.3), { preset = "sparks", count = 500, speed = { 5, 18 } })
-	fx.particles(v(x, y, 0.3), { preset = "burning", count = 60 })
-	fx.particles(v(x, y, 0.3), { preset = "dust", count = 260, radius = 1.2 })
+	PaperFX.blast(v(x, y, 0.58), 1.4)
 	sound.play("crack", { at = v(x, y, 0), pitch = 0.5, db = 2 })
 	players.rumble(b.k.id, 0.7, 0.25)
 end
@@ -138,8 +152,9 @@ local function remove(i: number)
 	local b = bolts[i]
 	if b.arrow then
 		b.arrow.t = 0 -- left to the stuck list
-	else
-		world.remove(b.id)
+	elseif b.id then
+		world.set(b.id, { visible = false })
+		table.insert(spare[b.kind], b.id)
 	end
 	table.remove(bolts, i)
 end
@@ -164,6 +179,7 @@ function M.loose(k: any, x: number, y: number, dx: number, dy: number, draw: num
 end
 
 function M.tick(dt: number)
+	PaperFX.tick(dt)
 	-- Stuck arrows stay a while, then go back in the quiver.
 	for _, a in quiver do
 		if a.stuck then
@@ -180,9 +196,14 @@ function M.tick(dt: number)
 		local r = b.size * 0.5 + 0.1
 		if b.kind == "burrow" then
 			-- Eats a tunnel through anything the pick could dig, then fades.
-			cells.explode(nx, ny, 0.5, { hard = b.k.pick + 1, debris = 0.2, speed = 3 })
+			local dug = cells.explode(nx, ny, 0.5, { hard = b.k.pick + 1, debris = 0.2, speed = 3 })
+			b.trail -= dt
+			if b.trail <= 0 then
+				PaperFX.scatter(v(nx, ny, 0.58), if next(dug) then "kraft" else "aqua", 2, 2, 0.15)
+				b.trail = 0.05
+			end
 			b.x, b.y = nx, ny
-			world.set(b.id, { pos = v(nx, ny, 0.3) })
+			show_bolt(b)
 			if b.life <= 0 then remove(i) end
 			continue
 		end
@@ -192,7 +213,7 @@ function M.tick(dt: number)
 			if hx or struck or b.life <= 0 then
 				local ix, iy = hx or nx, hy or ny
 				if hx then cells.explode(ix, iy, 0.26, { hard = 0, debris = 0.8, speed = 4 }) end
-				fx.particles(v(ix, iy, 0.3), { preset = "sparks", count = 50, speed = { 2, 8 }, life = { 0.1, 0.4 } })
+				PaperFX.scatter(v(ix, iy, 0.58), "gold", 10, 7, 0.18)
 				remove(i)
 				continue
 			end
@@ -201,8 +222,8 @@ function M.tick(dt: number)
 			if hx or hit or b.life <= 0 then
 				local ix, iy = hx or nx, hy or ny
 				if hx then cells.explode(ix, iy, 0.2, { hard = 1, debris = 0.9, speed = 6 }) end
-				fx.particles(v(ix, iy, 0.3), { preset = "sparks", count = 30, speed = { 2, 7 }, life = { 0.08, 0.3 } })
-				fx.particles(v(ix, iy, 0.3), { preset = "dust", count = 30, radius = 0.2 })
+				PaperFX.scatter(v(ix, iy, 0.58), "gold", 6, 6, 0.16)
+				PaperFX.scatter(v(ix, iy, 0.58), "kraft", 7, 4, 0.22)
 				remove(i)
 				continue
 			end
@@ -215,9 +236,9 @@ function M.tick(dt: number)
 					-- Sticks in the ground, tip in.
 					local ux, uy = b.vx / sp, b.vy / sp
 					a.stuck, a.t = true, 12
-									local _, rot = W.frame(ux, uy)
+					local _, rot = W.frame(ux, uy)
 					world.set(a.id, { pos = v(hx + ux * 0.1, hy + uy * 0.1, 0.3), rot = rot })
-					fx.particles(v(hx, hy, 0.3), { preset = "dust", count = 12, radius = 0.05 })
+					PaperFX.scatter(v(hx, hy, 0.58), "kraft", 4, 2, 0.14)
 					sound.play("hit", { at = v(hx, hy, 0), pitch = 1.6, db = -10 })
 				else
 					a.free = true
@@ -226,7 +247,7 @@ function M.tick(dt: number)
 				remove(i)
 				continue
 			end
-					local _, rot = W.frame(b.vx / sp, b.vy / sp)
+			local _, rot = W.frame(b.vx / sp, b.vy / sp)
 			b.x, b.y = nx, ny
 			world.set(b.id, { pos = v(nx, ny, 0.3), rot = rot })
 			continue
@@ -243,7 +264,7 @@ function M.tick(dt: number)
 			end
 		end
 		b.x, b.y = nx, ny
-		world.set(b.id, { pos = v(nx, ny, 0.3) })
+		show_bolt(b)
 	end
 end
 

@@ -1153,11 +1153,11 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             c.cells.spray(x, y, vx, vy, m, n, spread.unwrap_or(0.2));
             Ok(())
         })),
-        ("grains", f!(core, move |_, (id, x, y): (u32, f32, f32)| {
+        ("grains", f!(core, move |_, (id, x, y, paper): (u32, f32, f32, Option<bool>)| {
             let mut c = lock(&core);
             sim(&c, "cells.grains")?;
             let (cap, radius) = c.world.reshape_room(id, 0).ok_or_else(|| rt("cells.grains: make the mesh with world.mesh(parts, {reshape = R})"))?;
-            let (verts, quads) = c.cells.grains_mesh([x, y], radius, cap / 4);
+            let (verts, quads) = c.cells.grains_mesh([x, y], radius, cap / 4, paper.unwrap_or(false));
             c.world.reshape_geometry(id, 0, 0, &verts).map_err(rt)?;
             let e = c.world.get(id).ok_or_else(|| rt("cells.grains: no such mesh"))?;
             let (rot, size) = (e.rot, e.size);

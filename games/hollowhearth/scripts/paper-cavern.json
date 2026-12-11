@@ -2,9 +2,13 @@
   "size": [1280, 720],
   "steps": [
     { "until": "/state/phase", "equals": "play", "max_ticks": 400 },
+    { "ticks": 2 },
     {
       "note": "An underground chamber in sandstone. Both banks, the water and the wall belong to the normal cell world. Coordinates below are metres relative to the foot of the dam.",
-      "cmd": "lua assert(command('paper cavern') == 'paper cavern ready')",
+      "cmd": [
+        "lua home_x = state.keepers[1].x; home_y = state.keepers[1].y",
+        "lua assert(command('paper cavern') == 'paper cavern ready')"
+      ],
       "ticks": 120
     },
     {
@@ -20,7 +24,10 @@
       ],
       "capture": "bank.png"
     },
-    { "aim": [1, 0], "hold": ["RIGHT_TRIGGER"], "ticks": 10 },
+    { "aim": [1, 0], "hold": ["RIGHT_TRIGGER"], "ticks": 6 },
+    { "expect": "/state/bolts", "min": 1 },
+    { "cmd": "lua frame()", "capture": "cast.png" },
+    { "aim": [1, 0], "hold": ["RIGHT_TRIGGER"], "ticks": 4 },
     { "aim": [1, -0.12], "hold": ["RIGHT_TRIGGER"], "ticks": 10 },
     { "aim": [1, -0.22], "hold": ["RIGHT_TRIGGER"], "ticks": 10 },
     { "aim": [1, 0.09], "hold": ["RIGHT_TRIGGER"], "ticks": 10 },
@@ -38,6 +45,31 @@
     { "note": "Walk the Keeper all the way through the cut bank.", "mv": [1, 0], "ticks": 80 },
     { "expect": "/state/keepers/0/x", "min": 1027.5 },
     { "expect": "/state/keepers/0/alive", "equals": true },
+    {
+      "note": "The fire wand feeds flame cells into the same chamber.",
+      "cmd": ["lua command('paper cavern')", "lua command('wand 112')"],
+      "ticks": 25
+    },
+    { "aim": [1, 0.19], "hold": ["RIGHT_TRIGGER"], "ticks": 26 },
+    { "expect": "/state/cells/grains", "min": 1 },
+    { "cmd": "lua frame()", "capture": "fire.png" },
+    {
+      "note": "A timed bomb tears the bank and scatters folded scraps.",
+      "cmd": ["lua command('paper cavern')", "lua command('wand 111')"],
+      "ticks": 30
+    },
+    { "aim": [1, 0.36], "hold": ["RIGHT_TRIGGER"], "ticks": 4 },
+    { "ticks": 99 },
+    { "cmd": "lua frame()", "capture": "blast.png" },
+    {
+      "note": "The same materials above ground, from the Hearth to the Rootmother.",
+      "cmd": ["lua command('tp ' .. home_x .. ' ' .. (home_y + 0.25))", "lua command('zoom 0.70')"],
+      "ticks": 90
+    },
+    { "capture": "hearth.png" },
+    { "cmd": "lua command('summon')", "ticks": 100 },
+    { "expect": "/state/boss", "min": 1 },
+    { "cmd": "lua camera.set(players.list()[1].id,{pos=vector.create(home_x+5,home_y+3.4,13),target=vector.create(home_x+5,home_y+1.9,0),fov=50})", "capture": "rootmother.png" },
     { "expect": "/errors", "equals": [] }
   ]
 }

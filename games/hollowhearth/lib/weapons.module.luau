@@ -1,9 +1,10 @@
--- What a Keeper holds, as small 3D models built from boxes: a pick, a
--- blade, a staff (its gem in the wand's colour), a flintlock and a bow.
+-- A Keeper's tools are cut from stacked strips of card. Pick, blade and
+-- arrowheads have scored ridges; each staff carries its own folded pennant.
 -- Each model points along +x from the grip; show() turns it to the aim.
 -- The meshes are made once per player slot in init (making a mesh later
 -- would rebuild the renderer) and hidden until they are held.
 
+local PaperFX = require("lib/paper-fx")
 local v = vector.create
 local cos, sin, atan2, pi = math.cos, math.sin, math.atan2, math.pi
 
@@ -12,14 +13,11 @@ M.SLOTS = 4
 -- Bigger than life, so they read at play distance.
 local S = 1.3
 
-local WOOD = { color = "#6b4528", roughness = 0.8 }
-local DARK = { color = "#3c2a1c", roughness = 0.7 }
-local IRON = { color = "#8a8f99", roughness = 0.35, metal = 0.8 }
-local STEEL = { color = "#c9ced6", roughness = 0.25, metal = 0.9 }
-local BRASS = { color = "#c89b3c", roughness = 0.3, metal = 0.9 }
-local BONE = { color = "#e8dcc0", roughness = 0.6 }
-local STRING = { color = "#efe6d0", roughness = 0.9 }
-local FLETCH = { color = "#d84a3a", roughness = 0.9 }
+-- Dyed stock and the unprinted kraft backing.
+local KRAFT, UMBER = "#bf8b58", "#76513e"
+local SLATE, LINEN, OCHRE = "#808b97", "#e4d7b8", "#d2a24c"
+local PULP, STRING, FLETCH = "#e1c192", "#e3ceaa", "#c96d57"
+M.GEMS = { [110] = "#efc970", [111] = "#bc6b51", [112] = "#df775a", [113] = "#99cdb5", [114] = "#71b4bf" }
 
 -- One box into a part: centre (x, y, z), size (w, h, d), turned by a round z.
 local function box(p: any, x: number, y: number, z: number, w: number, h: number, d: number, a: number?)
@@ -27,7 +25,7 @@ local function box(p: any, x: number, y: number, z: number, w: number, h: number
 	local function at(lx: number, ly: number, lz: number)
 		return v((x + lx * c - ly * s) * S, (y + lx * s + ly * c) * S, (z + lz) * S)
 	end
-	local hw, hh, hd = w / 2, h / 2, d / 2
+	local hw, hh, hd = w / 2, h / 2, d * 0.26
 	local faces = {
 		{ v(c, s, 0), { { hw, -hh, -hd }, { hw, hh, -hd }, { hw, hh, hd }, { hw, -hh, hd } } },
 		{ v(-c, -s, 0), { { -hw, -hh, hd }, { -hw, hh, hd }, { -hw, hh, -hd }, { -hw, -hh, -hd } } },
@@ -49,32 +47,32 @@ end
 -- Models: a list of {look, {boxes}}; a box is {x, y, z, w, h, d, angle?}.
 local MODELS = {
 	pick = {
-		{ WOOD, { { 0.18, 0, 0, 0.62, 0.05, 0.05 } } },
-		{ IRON, { { 0.46, 0.1, 0, 0.07, 0.26, 0.06, -0.25 }, { 0.46, -0.1, 0, 0.07, 0.26, 0.06, 0.25 } } },
+		{ KRAFT, { { 0.18, 0, 0, 0.62, 0.05, 0.05 } } },
+		{ SLATE, {} }, -- folded points
 	},
 	blade = {
-		{ DARK, { { -0.02, 0, 0, 0.16, 0.045, 0.045 } } },
-		{ BRASS, { { 0.07, 0, 0, 0.04, 0.2, 0.06 } } },
-		{ STEEL, { { 0.36, 0, 0, 0.56, 0.07, 0.015 }, { 0.66, 0, 0, 0.08, 0.035, 0.015, 0.4 } } },
+		{ UMBER, { { -0.02, 0, 0, 0.16, 0.045, 0.045 } } },
+		{ OCHRE, { { 0.07, 0, 0, 0.04, 0.2, 0.06 } } },
+		{ LINEN, {} }, -- creased blade
 	},
 	staff = {
-		{ WOOD, { { 0.25, 0, 0, 1.15, 0.045, 0.045 }, { -0.36, 0, 0, 0.06, 0.06, 0.06 } } },
-		{ BRASS, { { 0.82, 0.06, 0, 0.18, 0.025, 0.025, 0.5 }, { 0.82, -0.06, 0, 0.18, 0.025, 0.025, -0.5 },
+		{ KRAFT, { { 0.25, 0, 0, 1.15, 0.045, 0.045 }, { -0.36, 0, 0, 0.06, 0.06, 0.06 } } },
+		{ OCHRE, { { 0.82, 0.06, 0, 0.18, 0.025, 0.025, 0.5 }, { 0.82, -0.06, 0, 0.18, 0.025, 0.025, -0.5 },
 			{ 0.82, 0, 0.06, 0.18, 0.025, 0.025 }, { 0.7, 0, 0, 0.05, 0.08, 0.08 } } },
 	},
 	gun = {
-		{ IRON, { { 0.36, 0.04, 0, 0.62, 0.045, 0.045 }, { 0.66, 0.075, 0, 0.03, 0.025, 0.02 } } },
-		{ WOOD, { { 0.18, 0.0, 0, 0.42, 0.07, 0.05 }, { -0.1, -0.06, 0, 0.26, 0.1, 0.05, -0.45 } } },
-		{ BRASS, { { 0.02, 0.07, 0, 0.06, 0.05, 0.03, 0.4 }, { 0.02, -0.05, 0, 0.08, 0.02, 0.04 }, { 0.5, 0.04, 0, 0.03, 0.06, 0.06 } } },
+		{ SLATE, { { 0.36, 0.04, 0, 0.62, 0.045, 0.045 }, { 0.66, 0.075, 0, 0.03, 0.025, 0.02 } } },
+		{ KRAFT, { { 0.18, 0.0, 0, 0.42, 0.07, 0.05 }, { -0.1, -0.06, 0, 0.26, 0.1, 0.05, -0.45 } } },
+		{ OCHRE, { { 0.02, 0.07, 0, 0.06, 0.05, 0.03, 0.4 }, { 0.02, -0.05, 0, 0.08, 0.02, 0.04 }, { 0.5, 0.04, 0, 0.03, 0.06, 0.06 } } },
 	},
 	bow = {
-		{ WOOD, {} }, -- limbs, filled below
-		{ BONE, { { 0, 0, 0, 0.06, 0.12, 0.05 } } },
+		{ KRAFT, {} }, -- limbs, filled below
+		{ PULP, { { 0, 0, 0, 0.06, 0.12, 0.05 } } },
 	},
 	arrow = {
-		{ BONE, { { 0.0, 0, 0, 0.7, 0.024, 0.024 } } },
-		{ IRON, { { 0.37, 0, 0, 0.07, 0.04, 0.012 } } },
-		{ FLETCH, { { -0.3, 0.02, 0, 0.12, 0.03, 0.006 }, { -0.3, -0.02, 0, 0.12, 0.03, 0.006 } } },
+		{ PULP, { { 0.0, 0, 0, 0.7, 0.024, 0.024 } } },
+		{ SLATE, {} }, -- triangular arrowhead
+		{ FLETCH, {} }, -- paper vanes
 	},
 }
 -- The bow: limbs bent back from the grip in an arc, tips curved forward.
@@ -95,15 +93,45 @@ end
 -- Where the string meets the tips (local), for drawing it.
 local TIP = { x = 0.62 * cos(1.05) - 0.62 + 0.06, y = 0.62 * sin(1.05) }
 
-local function build(name: string): any
+-- Two pressed facets meet at the spine of a point. Both sides are visible as
+-- the model turns toward the left or right side of the cave.
+local function point(p: any, x: number, y: number, tipX: number, tipY: number, width: number)
+	local length = math.sqrt((tipX - x)^2 + (tipY - y)^2)
+	local side = v(-(tipY - y) / length, (tipX - x) / length, 0) * width * S
+	local base, tip = v(x, y, 0) * S, v(tipX, tipY, 0) * S
+	local ridge = base + v(0, 0, width * S * 0.35)
+	local stock = v(0, 0, width * S * 0.06)
+	for _, pts in { { ridge, tip, base + side }, { ridge, base - side, tip } } do
+		local first = #p.positions
+		local n = vector.normalize(vector.cross(pts[2] - pts[1], pts[3] - pts[1]))
+		for i, j in { 1, 2, 3, 3, 2, 1 } do
+			table.insert(p.positions, if i <= 3 then pts[j] else pts[j] - stock)
+			table.insert(p.normals, if i <= 3 then n else -n)
+			table.insert(p.indices, first + i)
+		end
+	end
+end
+
+local function build(name: string, tag: string?): number
 	local parts = {}
 	for _, piece in MODELS[name] do
-		local look, boxes = piece[1], piece[2]
-		local p = { positions = {}, normals = {}, indices = {}, color = look.color, roughness = look.roughness, metal = look.metal or 0 }
+		local ink, boxes = piece[1], piece[2]
+		local p = { positions = {}, normals = {}, indices = {}, color = ink, surface = 75, roughness = 1 }
 		for _, b in boxes do box(p, b[1], b[2], b[3], b[4], b[5], b[6], b[7]) end
-		if #p.positions > 0 then table.insert(parts, p) end
+		if name == "pick" and ink == SLATE then
+			point(p, 0.47, 0, 0.40, 0.26, 0.053)
+			point(p, 0.47, 0, 0.39, -0.24, 0.053)
+		elseif name == "blade" and ink == LINEN then
+			point(p, 0.07, 0, 0.72, 0.025, 0.062)
+		elseif name == "arrow" and ink == SLATE then
+			point(p, 0.30, 0, 0.45, 0, 0.049)
+		elseif name == "arrow" and ink == FLETCH then
+			point(p, -0.30, 0.035, -0.19, 0, 0.045)
+			point(p, -0.30, -0.035, -0.19, 0, 0.045)
+		end
+		table.insert(parts, p)
 	end
-	local id, err = world.mesh(parts, { pos = v(0, -80, 0), visible = false, tag = "weapon" })
+	local id, err = world.mesh(parts, { pos = v(0, -80, 0), visible = false, tag = tag or "weapon" })
 	assert(id, err)
 	return id
 end
@@ -116,9 +144,13 @@ function M.init()
 	for i = 1, M.SLOTS do
 		local s = { held = nil }
 		for _, name in { "pick", "blade", "staff", "gun", "bow", "arrow" } do s[name] = build(name) end
-		s.gem = world.spawn("sphere", { pos = v(0, -80, 0), size = 0.13, color = "#ffe08a", emissive = 0.6, solid = false, visible = false, tag = "weapon" })
-		s.str = { world.spawn("cube", { pos = v(0, -80, 0), size = v(0.012, 0.5, 0.012), color = STRING.color, roughness = 0.9, solid = false, visible = false, tag = "weapon" }),
-			world.spawn("cube", { pos = v(0, -80, 0), size = v(0.012, 0.5, 0.012), color = STRING.color, roughness = 0.9, solid = false, visible = false, tag = "weapon" }) }
+		s.gems = {}
+		for wand = 110, 114 do
+			local ink = M.GEMS[wand]
+			s.gems[ink] = PaperFX.fold(ink, "#e5c992", "weapon")
+		end
+		s.str = { world.spawn("cube", { pos = v(0, -80, 0), size = v(0.012, 0.5, 0.012), color = STRING, surface = 75, roughness = 1, solid = false, visible = false, tag = "weapon" }),
+			world.spawn("cube", { pos = v(0, -80, 0), size = v(0.012, 0.5, 0.012), color = STRING, surface = 75, roughness = 1, solid = false, visible = false, tag = "weapon" }) }
 		slots[i] = s
 	end
 end
@@ -136,7 +168,10 @@ end
 
 local function hide(s: any)
 	for _, name in { "pick", "blade", "staff", "gun", "bow", "arrow" } do world.set(s[name], { visible = false }) end
-	world.set(s.gem, { visible = false })
+	if s.lastGem then
+		world.set(s.lastGem, { visible = false })
+		s.lastGem = nil
+	end
 	for _, c in s.str do world.set(c, { visible = false }) end
 end
 
@@ -162,7 +197,10 @@ function M.show(i: number, kind: string?, x: number, y: number, z: number, ax: n
 	world.set(id, { pos = v(x, y, z), rot = rot, visible = true })
 	if kind == "staff" then
 		local gx, gy = to(0.86, 0)
-		world.set(s.gem, { pos = v(x + gx, y + gy, z), color = opts.gem or "#ffe08a", visible = true })
+		local gem = s.gems[opts.gem or M.GEMS[110]]
+		if s.lastGem and s.lastGem ~= gem then world.set(s.lastGem, { visible = false }) end
+		s.lastGem = gem
+		world.set(gem, { pos = v(x + gx, y + gy, z), rot = rot, size = v(0.25, 0.23, 0.24), visible = true })
 	elseif kind == "bow" then
 		-- The string runs from each tip to the nock, pulled back by draw.
 		local draw = opts.draw or 0
@@ -184,16 +222,7 @@ end
 
 -- An arrow in flight or stuck somewhere: one spare model per call.
 function M.arrow_model(): number
-	local parts = {}
-	for _, piece in MODELS.arrow do
-		local look, boxes = piece[1], piece[2]
-		local p = { positions = {}, normals = {}, indices = {}, color = look.color, roughness = look.roughness, metal = look.metal or 0 }
-		for _, b in boxes do box(p, b[1], b[2], b[3], b[4], b[5], b[6], b[7]) end
-		table.insert(parts, p)
-	end
-	local id, err = world.mesh(parts, { pos = v(0, -80, 0), visible = false, tag = "arrow" })
-	assert(id, err)
-	return id
+	return build("arrow", "arrow")
 end
 
 M.frame = frame

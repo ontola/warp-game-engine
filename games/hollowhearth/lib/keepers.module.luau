@@ -12,6 +12,7 @@ local Mobs = require("lib/mobs")
 local Spells = require("lib/spells")
 local Weapons = require("lib/weapons")
 local Mantle = require("lib/mantle")
+local PaperFX = require("lib/paper-fx")
 
 local v = vector.create
 local floor, abs, min, max = math.floor, math.abs, math.min, math.max
@@ -21,6 +22,7 @@ M.zoom = 1 -- camera distance factor (the zoom command, for close-up shots)
 
 -- @knobs
 local SPEED = 7.0 -- run speed, tiles a second
+local STEP_DISTANCE = 1.65 -- metres between foot scuffs
 local ACCEL = 60.0 -- how fast you reach it on the ground
 local AIR_ACCEL = 35.0 -- and in the air
 local JUMP = 15.5 -- jump speed (about 3.3 tiles high)
@@ -60,19 +62,18 @@ function M.set_spawn(p: vector)
 	spawn_at = p
 end
 
-local CURSOR = "#ffe9a8"
+local CURSOR, FITS, BLOCKED = "#f4d284", "#78cd9b", "#e36f61"
 function M.warm()
 	Mantle.init()
-	world.warm("cube", { color = CURSOR, emissive = 0.12 })
-	world.warm("cube", { color = "#3ddc97", emissive = 0.12 })
-	world.warm("cube", { color = "#e2574c", emissive = 0.12 })
-	world.warm("sphere", { color = CURSOR, emissive = 0.12 })
+	for _, color in { CURSOR, FITS, BLOCKED } do
+		world.warm("cube", { color = color, surface = 75, roughness = 1 })
+	end
 end
 
 local function frame_cubes(color: string): { number }
 	local ids = {}
 	for i = 1, 4 do
-		ids[i] = world.spawn("cube", { pos = v(0, -50, 0), size = 0.06, color = color, emissive = 0.12, solid = false, visible = false, tag = "cursor" })
+		ids[i] = world.spawn("cube", { pos = v(0, -50, 0), size = 0.06, color = color, surface = 75, roughness = 1, solid = false, visible = false, tag = "cursor" })
 	end
 	return ids
 end
@@ -95,13 +96,15 @@ function M.add(p: any): any
 		cursor = nil, mode = "play", module = 1, menu = 1, toast = nil, toast_t = 0.0,
 		cam = v(x, spawn_at.y + 2, 0), mined = 0, placed = 0, built = 0, kills = 0,
 	}
+	-- The rig drives the paper costume, weapon and ragdoll through its joints.
+	if k.human then humans.set(k.human, { visible = false }) end
 	-- The weapon models of the first free player slot.
 	local used = {}
 	for _, o in keepers do used[o.wslot] = true end
 	for i = 1, Weapons.SLOTS do if not used[i] then k.wslot = i break end end
 	k.frame = frame_cubes(CURSOR)
-	k.fill = world.spawn("cube", { pos = v(0, -50, 0), size = 0.1, color = CURSOR, emissive = 0.12, solid = false, visible = false, tag = "cursor" })
-	k.reticle = world.spawn("sphere", { pos = v(0, -50, 0), size = 0.14, color = CURSOR, emissive = 0.12, solid = false, visible = false, tag = "cursor" })
+	k.fill = world.spawn("cube", { pos = v(0, -50, 0), size = 0.1, color = CURSOR, surface = 75, roughness = 1, solid = false, visible = false, tag = "cursor" })
+	k.reticle = world.spawn("cube", { pos = v(0, -50, 0), size = v(0.13, 0.13, 0.023), rot = v(0, 0.22, math.pi / 4), color = CURSOR, surface = 75, roughness = 1, solid = false, visible = false, tag = "cursor" })
 	table.insert(keepers, k)
 	return k
 end
@@ -176,11 +179,13 @@ M.has = has
 
 function M.hurt(k: any, dmg: number, dir: number)
 	if not k.alive or k.invuln > 0 then return end
+	k.hp_before_hit = k.hp
 	k.hp -= dmg
 	k.invuln = 0.7
 	k.hurt_t = 0.35
 	k.body.vx = dir * 7
 	k.body.vy = 6
+	PaperFX.scatter(v(k.body.x, k.body.y + 0.95, 0.64), "kraft", 5, 3.2, 0.12, v(dir, 0.5, 0))
 	players.rumble(k.id, 0.5, 0.2)
 	if k.human then humans.hit(k.human, v(dir * 0.9, 0, 0)) end
 	sound.play("hurt", { at = v(k.body.x, k.body.y + 1, 0) })
@@ -337,7 +342,7 @@ local function dig(k: any, tx: number, ty: number, dt: number)
 		end
 		k.mined += 1
 		k.mine.p = 0
-		fx.burst(v(tx + 0.5, ty + 0.5, 0.3), { color = "#8a6a4a", count = 8, speed = 3, life = 0.35, size = 0.14, gravity = 14 })
+		PaperFX.scatter(v(tx + 0.5, ty + 0.5, 0.6), "kraft", 8, 3, 0.14)
 		if sounds_this_tick < 2 then sound.play("crack", { at = v(tx + 0.5, ty + 0.5, 0), db = -8, pitch = 1.3 }) sounds_this_tick += 1 end
 	end
 end
@@ -422,6 +427,7 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 	local held = inp.held
 
 	if not k.alive then
+		k.step_distance = 0
 		k.down_t -= dt
 		if k.down_t <= 0 then
 			k.alive = true
@@ -518,8 +524,21 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 	else
 		b.vy = max(-MAX_FALL, b.vy - GRAVITY * dt)
 	end
+	local start_x = b.x
+	local walking = mx ~= 0 and b.grounded and not swim and k.roll <= 0
 	Body.move(b, dt, { drop = inp.move_y < -0.6 and not ladder })
-	if b.y < 2 then b.x, b.y = spawn_at.x, spawn_at.y end
+	if b.y < 2 then
+		b.x, b.y = spawn_at.x, spawn_at.y
+		k.step_distance = 0
+	elseif walking and b.grounded then
+		k.step_distance = (k.step_distance or 0) + abs(b.x - start_x)
+		if k.step_distance >= STEP_DISTANCE then
+			k.step_distance -= STEP_DISTANCE
+			sound.play("step", { at = v(b.x, b.y, 0) })
+		end
+	else
+		k.step_distance = 0
+	end
 
 	-- Hurting cells (magma, fire).
 	if bit32.band(Body.flags(b), Body.HURT) ~= 0 then M.hurt(k, 12, -k.face) end
@@ -668,7 +687,7 @@ function M.show(k: any, alpha: number?)
 		Weapons.show(k.wslot, nil, 0, 0, 0, 1, 0)
 	end
 	if k.human and k.wslot then Mantle.show(k.wslot, k.human, k.face * 1.25) end
-	-- The aim of a wand: a small light a little way out.
+	-- The aim of a wand: a small gold paper diamond ahead of the wand.
 	local sel = selected(k)
 	if k.alive and sel and sel.kind == "wand" and k.mode == "play" then
 		world.set(k.reticle, { pos = v(b.x + k.aim[1] * 1.8, b.y + 1.1 + k.aim[2] * 1.8, 0.4), visible = true })
@@ -679,14 +698,14 @@ function M.show(k: any, alpha: number?)
 	local fr = k.frame
 	local function show_rect(x0: number, y0: number, w: number, h: number, color: string)
 		local z = 0.62
-		world.set(fr[1], { pos = v(x0 + w / 2, y0, z), size = v(w + 0.08, 0.08, 0.08), visible = true, color = color, emissive = 0.12 })
-		world.set(fr[2], { pos = v(x0 + w / 2, y0 + h, z), size = v(w + 0.08, 0.08, 0.08), visible = true, color = color, emissive = 0.12 })
-		world.set(fr[3], { pos = v(x0, y0 + h / 2, z), size = v(0.08, h, 0.08), visible = true, color = color, emissive = 0.12 })
-		world.set(fr[4], { pos = v(x0 + w, y0 + h / 2, z), size = v(0.08, h, 0.08), visible = true, color = color, emissive = 0.12 })
+		world.set(fr[1], { pos = v(x0 + w / 2, y0, z), size = v(w + 0.08, 0.08, 0.025), visible = true, color = color })
+		world.set(fr[2], { pos = v(x0 + w / 2, y0 + h, z), size = v(w + 0.08, 0.08, 0.025), visible = true, color = color })
+		world.set(fr[3], { pos = v(x0, y0 + h / 2, z), size = v(0.08, h, 0.025), visible = true, color = color })
+		world.set(fr[4], { pos = v(x0 + w, y0 + h / 2, z), size = v(0.08, h, 0.025), visible = true, color = color })
 	end
 	if k.ghost then
 		local g = k.ghost
-		show_rect(g.x0, g.y0, g.w, g.h, if g.ok then "#3ddc97" else "#e2574c")
+		show_rect(g.x0, g.y0, g.w, g.h, if g.ok then FITS else BLOCKED)
 		world.set(k.fill, { visible = false })
 	elseif k.cursor and k.alive then
 		show_rect(k.cursor.x, k.cursor.y, 1, 1, CURSOR)

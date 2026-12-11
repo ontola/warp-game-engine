@@ -136,7 +136,6 @@ local function init()
 	Backdrop.init(surface_kind(), seed)
 	Spells.warm()
 	Spells.reset(hurt, Keepers.list)
-	fx.warm_explosions()
 	-- One mesh for every grain in flight (cells.grains rewrites it each tick).
 	do
 		local Q = 2600
@@ -158,7 +157,7 @@ local function init()
 	for _, p in players.list() do add_person(p) end
 	sky.set_time(G.hour, "clear")
 	light.set({ exposure = EV_NIGHT + (EV_DAY - EV_NIGHT) * daylight(G.hour) })
-	post.set({ bloom = 0.22, bloom_threshold = 1.4, vignette = 0.25, saturation = 1.08, contrast = 1.05 })
+	post.set({ bloom = 0, vignette = 0.18, saturation = 1.04, contrast = 1.02 })
 	state.seed = seed
 end
 
@@ -252,7 +251,7 @@ local function tick(dt: number, input: any)
 	if G.grains and (cs0.grains > 0 or G.grains_shown > 0) then
 		local sx, sy, n = 0, 0, 0
 		for _, o in observers() do sx += o.x sy += o.y n += 1 end
-		G.grains_shown = cells.grains(G.grains, sx / n, sy / n)
+		G.grains_shown = cells.grains(G.grains, sx / n, sy / n, true)
 	end
 	if G.tick % 6 == 0 then lamps() end
 
@@ -313,22 +312,28 @@ local function hold_wand(k: any, id: number)
 	end
 end
 
+local function enter_paper_cavern(wand: number): string
+	local keepers = Keepers.list()
+	if #keepers == 0 then return "nobody" end
+	local spawn = PaperCavern.build()
+	Keepers.zoom = 0.5
+	for i, keeper in keepers do
+		local x = spawn.x - (i - 1) * 0.9
+		keeper.body.x, keeper.body.y, keeper.body.vx, keeper.body.vy = x, spawn.y, 0, 0
+		keeper.cam = v(x, spawn.y + 1.6, 0)
+		keeper.mana, keeper.cast_cd, keeper.face = Spells.MANA, 0, 1
+		hold_wand(keeper, wand)
+	end
+	return "paper cavern ready"
+end
+
 -- Debug and test commands (console `lua command("...")`).
 local function command(line: string): string?
 	local words = string.split(line, " ")
 	local k = Keepers.list()[1]
 	if not k then return "nobody" end
 	if line == "paper cavern" then
-		local spawn = PaperCavern.build()
-		Keepers.zoom = 0.5
-		for i, keeper in Keepers.list() do
-			local x = spawn.x - (i - 1) * 0.9
-			keeper.body.x, keeper.body.y, keeper.body.vx, keeper.body.vy = x, spawn.y, 0, 0
-			keeper.cam = v(x, spawn.y + 1.6, 0)
-			keeper.mana, keeper.cast_cd, keeper.face = Spells.MANA, 0, 1
-			hold_wand(keeper, Spells.BURROW)
-		end
-		return "paper cavern ready"
+		return enter_paper_cavern(Spells.BURROW)
 	elseif words[1] == "give" then
 		local id = tonumber(words[2]) or T.LOG
 		k.inv[id] = (k.inv[id] or 0) + (tonumber(words[3]) or 20)
@@ -398,10 +403,15 @@ return {
 	editor_pages = {
 		{ id = 1000, label = "Hollowhearth", buttons = {
 			{ id = 1001, label = "Enter paper cavern", help = "Start at the sealed sandstone bank with a Burrowing wand." },
+			{ id = 1002, label = "Paper cavern with Fire wand", help = "Refill the reservoir and equip everyone with a Fire wand." },
+			{ id = 1003, label = "Paper cavern with Bomb wand", help = "Refill the reservoir and equip everyone with a Bomb wand." },
 		} },
 	},
 	editor_action = function(id)
-		if id == 1001 then command("paper cavern") end
+		if id == 1001 then enter_paper_cavern(Spells.BURROW)
+		elseif id == 1002 then enter_paper_cavern(Spells.FIRE)
+		elseif id == 1003 then enter_paper_cavern(Spells.BOMB)
+		end
 	end,
 	options = OPTIONS,
 	controls = {

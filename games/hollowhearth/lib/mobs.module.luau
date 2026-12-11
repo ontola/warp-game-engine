@@ -5,6 +5,8 @@ local T = require("content/tiles")
 local K = require("content/monsters")
 local World = require("lib/world")
 local Body = require("lib/body")
+local PaperFX = require("lib/paper-fx")
+local Limbs = require("lib/paper-limbs")
 
 local v = vector.create
 local floor, abs, min, max = math.floor, math.abs, math.min, math.max
@@ -15,33 +17,47 @@ local boss: any = nil
 local marks: { any } = {}
 local spawn_t: { [number]: number } = {}
 local hurt_cb: any = nil
+local spareLimbs: { any } = {}
+local hollowedStock = { upper = "#374654", sleeve = "#506776", mitt = "#929a9a",
+	thigh = "#505866", shin = "#47505a", boot = "#565261" }
+-- A half-metre stroke fills Warp's unit outline, making a solid cut-card
+-- prism. Its face lies in XZ and its thin edge runs along local Y.
+local TRI, DIAMOND, HEX = "outline3:0.5", "outline4:0.5", "outline6:0.5"
+type Stock = { shape: string, color: string, emissive: number? }
 local LOOK = {
-	mite = { color = K.mite.color, roughness = 0.6 },
-	mite_tell = { color = K.mite.tell_color, emissive = 0.12, roughness = 0.6 },
-	eye = { color = "#ffd27a", emissive = 0.1 },
-	claw = { color = "#ff3b2f", emissive = 0.15 },
-	mark = { color = "#ff2a1a", emissive = 0.15 },
-	root = { color = K.rootmother.color, roughness = 0.85 },
-	core = { color = K.rootmother.core, emissive = 0.06 },
-	core_tell = { color = "#fff2d0", emissive = 0.2 },
+	mite = { shape = HEX, color = K.mite.color },
+	wing = { shape = TRI, color = "#b97349" },
+	wing_tell = { shape = TRI, color = K.mite.tell_color, emissive = 0.12 },
+	liner = { shape = TRI, color = "#e5bf86" },
+	eye = { shape = DIAMOND, color = "#ffda85", emissive = 0.1 },
+	mask = { shape = HEX, color = "#858f9e" },
+	mantle = { shape = HEX, color = "#374654" },
+	lapel = { shape = TRI, color = "#60798a" },
+	claw = { shape = DIAMOND, color = "#ff4437", emissive = 0.15 },
+	mark = { shape = "cube", color = "#ff3828", emissive = 0.15 },
+	root = { shape = HEX, color = K.rootmother.color },
+	bark = { shape = TRI, color = "#b27949" },
+	root_tip = { shape = DIAMOND, color = "#9d6841" },
+	core = { shape = "outline8:0.5", color = K.rootmother.core, emissive = 0.06 },
+	core_tell = { shape = "outline8:0.5", color = "#fff2d0", emissive = 0.2 },
+	core_fold = { shape = DIAMOND, color = "#ffd991", emissive = 0.06 },
 }
-M.LOOK = LOOK
+
+local function paper(look: Stock)
+	return { surface = 75, roughness = 1, color = look.color, emissive = look.emissive or 0 }
+end
+
+local function cut(look: Stock, pos: vector, size: vector, rot: vector, tag: string, parent: number?): number
+	local opts: any = paper(look)
+	opts.pos, opts.size, opts.rot, opts.tag, opts.solid = pos, size, rot, tag, false
+	return world.spawn(look.shape, opts, parent)
+end
 
 function M.warm()
-	world.warm("sphere", LOOK.mite)
-	world.warm("sphere", LOOK.mite_tell)
-	world.warm("sphere", LOOK.eye)
-	world.warm("sphere", LOOK.claw)
-	world.warm("cube", LOOK.mark)
-	world.warm("cube", LOOK.root)
-	world.warm("sphere", LOOK.root)
-	world.warm("sphere", LOOK.core)
-	world.warm("sphere", LOOK.core_tell)
-	-- Burst pieces (fx.burst cubes, emissive 0.06 unless given).
-	for _, c in { "#8a6a4a", K.mite.color, "#6f7d8c", K.rootmother.color, "#7a5233" } do
-		world.warm("cube", { color = c, emissive = 0.06 })
-	end
-	world.warm("cube", { color = K.rootmother.color, emissive = 0.06 })
+	for _, look in LOOK do world.warm(look.shape, paper(look)) end
+	table.clear(spareLimbs)
+	local _, total = humans.room("hollowed")
+	for i = 1, total do spareLimbs[i] = Limbs.new(hollowedStock, "hollowed-limbs") end
 end
 
 -- After a restart: the engine already removed every entity.
@@ -64,6 +80,13 @@ function M.remove(m: any)
 	if m.ent then world.remove(m.ent) end
 	if m.eye then world.remove(m.eye) end
 	if m.claw then world.remove(m.claw) end
+	if m.mask then world.remove(m.mask) end
+	if m.mantle then world.remove(m.mantle) end
+	if m.limbs then
+		Limbs.hide(m.limbs)
+		table.insert(spareLimbs, m.limbs)
+		m.limbs = nil
+	end
 	if m.human then humans.remove(m.human) end
 	m.dead = true
 end
@@ -72,8 +95,11 @@ local function spawn_mite(x: number, y: number): any
 	local d = K.mite
 	local m = { kind = "mite", body = Body.new(x, y, d.size[1], d.size[2]), hp = d.hp, max = d.hp,
 		state = "walk", t = 0.0, cd = 1.0, face = 1 }
-	m.ent = world.spawn("sphere", { pos = v(x, y + 0.3, 0), size = v(0.95, 0.62, 0.8), color = LOOK.mite.color, roughness = 0.6, solid = false, tag = "mob" })
-	m.eye = world.spawn("sphere", { pos = v(x, y + 0.4, 0.3), size = 0.16, color = LOOK.eye.color, emissive = LOOK.eye.emissive, solid = false, tag = "mob" })
+	-- Two overlapping cover folds and their pale reverse rise off the belly.
+	m.ent = cut(LOOK.mite, v(x, y + 0.24, 0), v(0.95, 0.30, 0.68), v(0, 0, 0), "mob")
+	cut(LOOK.liner, v(-0.02, 0.10, 0.04), v(1.05, 0.075, 0.50), v(1.02, 0, 0.1), "mob", m.ent)
+	m.wing = cut(LOOK.wing, v(-0.04, 0.13, 0.10), v(1.02, 0.065, 0.47), v(1.04, 0, 0.12), "mob", m.ent)
+	m.eye = cut(LOOK.eye, v(x, y + 0.4, 0.32), v(0.18, 0.045, 0.14), v(1.4, 0, 0), "mob")
 	table.insert(mobs, m)
 	return m
 end
@@ -82,10 +108,22 @@ M.spawn_mite = spawn_mite
 local function spawn_hollowed(x: number, y: number): any?
 	local h = humans.spawn("hollowed", { pos = v(x, y, 0), yaw = 0 })
 	if not h then return nil end
+	humans.set(h, { visible = false })
 	local d = K.hollowed
 	local m = { kind = "hollowed", body = Body.new(x, y, d.size[1], d.size[2]), hp = d.hp, max = d.hp,
-		state = "walk", t = 0.0, cd = 0.5, face = 1, human = h }
-	m.claw = world.spawn("sphere", { pos = v(x, y - 50, 0), size = 0.3, color = LOOK.claw.color, emissive = LOOK.claw.emissive, solid = false, visible = false, tag = "mob" })
+		state = "walk", t = 0.0, cd = 0.5, face = 1, human = h, limbs = assert(table.remove(spareLimbs)) }
+	-- These cutouts follow the actual animated head and chest. The lapels
+	-- and eye slits are local to their parent so hits and wind-ups carry them.
+	m.mask = cut(LOOK.mask, v(x, y + 1.55, 0), v(0.42, 0.34, 0.47), v(1.45, 0, 0), "mob")
+	for _, side in { -1, 1 } do
+		cut(LOOK.eye, v(side * 0.092, 0.174, -0.035), v(0.10, 0.025, 0.043), v(0, side * 0.22, 0), "mob", m.mask)
+	end
+	m.mantle = cut(LOOK.mantle, v(x, y + 1.18, 0), v(0.54, 0.36, 0.73), v(1.38, 0, 0), "mob")
+	for _, side in { -1, 1 } do
+		cut(LOOK.lapel, v(side * 0.09, 0.185, -0.075), v(0.33, 0.06, 0.44), v(0, side * 0.40, side * 0.17), "mob", m.mantle)
+	end
+	m.claw = cut(LOOK.claw, v(x, y - 50, 0), v(0.40, 0.09, 0.32), v(1.36, 0, 0), "mob")
+	world.set(m.claw, { visible = false })
 	table.insert(mobs, m)
 	return m
 end
@@ -93,7 +131,7 @@ M.spawn_hollowed = spawn_hollowed
 
 -- A red mark on the ground for `t` seconds; f runs when it is up.
 local function mark(x0: number, y: number, w: number, t: number, f: () -> ())
-	local id = world.spawn("cube", { pos = v(x0 + w / 2, y + 0.06, 0.1), size = v(w, 0.12, 1.25), color = LOOK.mark.color, emissive = LOOK.mark.emissive, solid = false, tag = "mark" })
+	local id = cut(LOOK.mark, v(x0 + w / 2, y + 0.06, 0.1), v(w, 0.12, 1.25), v(0, 0, 0), "mark")
 	table.insert(marks, { id = id, t = t, total = t, f = f, x = x0 + w / 2, y = y, w = w })
 end
 
@@ -214,7 +252,7 @@ local function tick_mite(m: any, dt: number, keepers: { any })
 		if k and dist < d.range and m.cd <= 0 and b.grounded then
 			m.state = "tell"
 			m.t = d.tell
-			world.set(m.ent, { color = LOOK.mite_tell.color, emissive = LOOK.mite_tell.emissive })
+			world.set(m.wing, paper(LOOK.wing_tell))
 		end
 	elseif m.state == "tell" then
 		b.vx = 0
@@ -224,7 +262,7 @@ local function tick_mite(m: any, dt: number, keepers: { any })
 			m.t = 0.9
 			b.vx = m.face * d.leap[1]
 			b.vy = d.leap[2]
-			world.set(m.ent, { color = LOOK.mite.color, emissive = 0 })
+			world.set(m.wing, paper(LOOK.wing))
 		end
 	elseif m.state == "leap" then
 		m.t -= dt
@@ -236,7 +274,7 @@ local function tick_mite(m: any, dt: number, keepers: { any })
 	end
 	if m.state ~= "tell" then
 		-- The colour comes back after a tell interrupted by a hit.
-		if m.told then world.set(m.ent, { color = LOOK.mite.color, emissive = 0 }) m.told = false end
+		if m.told then world.set(m.wing, paper(LOOK.wing)) m.told = false end
 	else
 		m.told = true
 	end
@@ -245,8 +283,8 @@ local function tick_mite(m: any, dt: number, keepers: { any })
 	Body.move(b, dt, { monster = true })
 	local shake = if m.state == "tell" then math.sin(game.time() * 70) * 0.06 else 0
 	local squash = if m.state == "leap" then 0.1 else 0
-	world.place(m.ent, v(b.x + shake, b.y + 0.3 + squash, 0), 0)
-	world.place(m.eye, v(b.x + m.face * 0.38 + shake, b.y + 0.42, 0.2), 0)
+	world.place(m.ent, v(b.x + shake, b.y + 0.24 + squash, 0), if m.face > 0 then 0 else math.pi)
+	world.place(m.eye, v(b.x + m.face * 0.38 + shake, b.y + 0.38 + squash, 0.32), 0)
 end
 
 local function tick_hollowed(m: any, dt: number, keepers: { any }, night: boolean)
@@ -289,7 +327,16 @@ local function tick_hollowed(m: any, dt: number, keepers: { any }, night: boolea
 	if m.state ~= "tell" and m.claw then world.set(m.claw, { visible = false }) end
 	b.vy -= 32 * dt
 	Body.move(b, dt, { monster = true })
-	humans.set(m.human, { pos = v(b.x, b.y, -0.05), yaw = m.face * 1.2, pose = pose, t = t, coil = coil })
+	local yaw = m.face * 1.2
+	humans.set(m.human, { pos = v(b.x, b.y, -0.05), yaw = yaw, pose = pose, t = t, coil = coil })
+	local head, chest = humans.joint(m.human, "head"), humans.joint(m.human, "chest")
+	if head and chest then
+		local forward = v(math.sin(yaw), 0, math.cos(yaw))
+		world.place(m.mask, head + forward * 0.035 + v(0, 0.04, 0), yaw)
+		world.place(m.mantle, chest - v(0, 0.13, 0), yaw)
+	end
+	local hips = humans.joint(m.human, "hips")
+	if hips then Limbs.show(m.limbs, m.human, hips, yaw) end
 	if m.state == "tell" then
 		local hand = humans.joint(m.human, "hand_r")
 		if hand then world.place(m.claw, hand, 0) end
@@ -304,17 +351,19 @@ function M.summon(x: number, y: number, people: number)
 	local hp = d.hp * (1 + d.per_player * max(0, people - 1))
 	local b = { x = x, y = y, hp = hp, max = hp, t = 0.0, spike = 2.0, slam = 4.0, brood = 6.0,
 		state = "rise", st = 1.6, flash = 0.0, parts = {}, face = 1, dead = false }
-	-- A heap of roots round a glowing core.
+	-- Layered kraft plates, pointed root folds and a stamped vermilion core.
+	local hidden = v(x, y - 4, 0)
 	for i = 1, 9 do
-		local a = i / 9 * math.pi
-		local id = world.spawn("sphere", { pos = v(x, y - 4, 0), size = v(1.6, 1.3, 1.4), color = LOOK.root.color, roughness = 0.85, solid = false, tag = "boss" })
+		local id = cut(LOOK.root, hidden, v(1.65, 0.58, 1.4), v(1.16, 0, 0), "boss")
+		cut(LOOK.bark, v(0, 0.30, 0), v(1.43, 0.10, 1.16), v(0, i * 0.66, 0.10), "boss", id)
 		table.insert(b.parts, id)
 	end
 	for i = 1, 6 do
-		local id = world.spawn("cube", { pos = v(x, y - 4, 0), size = v(0.35, 2.6, 0.35), color = LOOK.root.color, roughness = 0.85, solid = false, tag = "boss" })
+		local id = cut(LOOK.root_tip, hidden, v(0.56, 0.27, 2.64), v(1.42, 0, 0), "boss")
 		table.insert(b.parts, id)
 	end
-	b.core = world.spawn("sphere", { pos = v(x, y - 4, 0.6), size = 1.3, color = LOOK.core.color, emissive = LOOK.core.emissive, solid = false, tag = "boss" })
+	b.core = cut(LOOK.core, hidden, v(1.4, 0.22, 1.4), v(1.47, 0, 0), "boss")
+	cut(LOOK.core_fold, v(0, 0.13, 0), v(0.89, 0.075, 1.04), v(0, 0.18, 0.16), "boss", b.core)
 	boss = b
 	return true
 end
@@ -356,8 +405,8 @@ local function tick_boss(dt: number, keepers: { any })
 					local sy = kk.body.y
 					mark(sx - d.spike.width / 2, sy, d.spike.width, d.spike.tell, function()
 						hurt_box(keepers, sx - d.spike.width / 2, sy, sx + d.spike.width / 2, sy + d.spike.height, d.spike.damage, sx)
-						fx.burst(v(sx, sy + 0.5, 0), { color = d.color, count = 14, speed = 7, life = 0.6, size = 0.25, gravity = 14 })
-						local id = world.spawn("cube", { pos = v(sx, sy + d.spike.height / 2 - 0.3, 0), size = v(0.7, d.spike.height, 0.7), color = LOOK.root.color, roughness = 0.85, solid = false, tag = "spike" })
+						PaperFX.scatter(v(sx, sy + 0.5, 0), "kraft", 14, 7, 0.25)
+						local id = cut(LOOK.root_tip, v(sx, sy + d.spike.height / 2 - 0.3, 0), v(0.85, 0.29, d.spike.height), v(math.pi / 2, 0, 0), "spike")
 						table.insert(marks, { id = id, t = 0.6, total = 0.6, spike = true })
 						sound.play("crack", { at = v(sx, sy, 0) })
 					end)
@@ -379,8 +428,8 @@ local function tick_boss(dt: number, keepers: { any })
 		rise = 1.6 * (1 - b.st / d.slam.tell)
 		if b.st <= 0 then
 			hurt_box(keepers, b.x - d.slam.radius, b.y - 0.5, b.x + d.slam.radius, b.y + 2.5, d.slam.damage, b.x)
-			fx.ring(v(b.x, b.y + 0.1, 0), { color = d.color, radius = d.slam.radius, life = 0.4, width = 0.2 })
-			fx.burst(v(b.x, b.y + 0.3, 0), { color = "#7a5233", count = 24, speed = 9, life = 0.7, size = 0.3, gravity = 18 })
+			PaperFX.ring(v(b.x, b.y + 0.1, 0), d.slam.radius, 0.4)
+			PaperFX.scatter(v(b.x, b.y + 0.3, 0), "kraft", 24, 9, 0.3)
 			sound.play("down", { at = v(b.x, b.y, 0), pitch = 0.5 })
 			for _, kk in keepers do players.rumble(kk.id, 0.6, 0.3) end
 			b.state = "fight"
@@ -413,12 +462,12 @@ local function tick_boss(dt: number, keepers: { any })
 	end
 	world.place(b.core, v(b.x, b.y + rise + 1.4, 0.9), 0)
 	if telling ~= b.telling then
-		world.set(b.core, if telling then { color = LOOK.core_tell.color, emissive = LOOK.core_tell.emissive } else { color = LOOK.core.color, emissive = LOOK.core.emissive })
+		world.set(b.core, paper(if telling then LOOK.core_tell else LOOK.core))
 		b.telling = telling
 	end
 	if b.hp <= 0 then
 		b.dead = true
-		fx.explosion(v(b.x, b.y + 1.5, 0), 3.0, 18)
+		PaperFX.blast(v(b.x, b.y + 1.5, 0), 3.0)
 		for _, id in b.parts do world.remove(id) end
 		world.remove(b.core)
 		b.parts = {}
@@ -442,7 +491,7 @@ function M.tick(dt: number, keepers: { any }, night: boolean)
 		-- Too far from everyone: gone.
 		local _, dist = nearest(keepers, m.body.x, m.body.y)
 		if m.hp <= 0 then
-			fx.burst(v(m.body.x, m.body.y + 0.5, 0), { color = if m.kind == "mite" then K.mite.color else "#6f7d8c", count = 14, speed = 5, life = 0.5, size = 0.18, gravity = 12 })
+			PaperFX.scatter(v(m.body.x, m.body.y + 0.5, 0), if m.kind == "mite" then "kraft" else "ash", 14, 5, 0.18)
 			sound.play("hit", { at = v(m.body.x, m.body.y, 0), pitch = 0.8 })
 			m.killed = true
 			M.remove(m)

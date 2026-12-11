@@ -78,7 +78,43 @@ impl Material {
 /// A cell in flight: thrown out by a blast or sprayed. It lands as its
 /// material (or the material's `debris`) where it hits something.
 #[derive(Clone, Copy, Debug)]
-pub struct Grain { pub x: f32, pub y: f32, pub vx: f32, pub vy: f32, pub mat: u8, pub age: f32 }
+pub struct Grain { pub x: f32, pub y: f32, pub vx: f32, pub vy: f32, pub mat: u8, pub age: f32, paper_seed: f32 }
+
+impl Grain {
+    /// Two faces of a creased scrap share a spine. Its cut and tumble stay
+    /// with the grain as nearby grains land and leave the draw list.
+    fn paper_faces(&self, out: &mut Vec<Vertex>, center: [f32; 3], half_cell: f32, kind: Kind, uv: [f32; 2]) {
+        let seed = self.paper_seed;
+        let phase = seed * std::f32::consts::TAU;
+        let flutter = (phase + self.age * (5.0 + 3.0 * seed)).sin();
+        let (width, length, roll) = match kind {
+            Kind::Liquid | Kind::Fire | Kind::Gas => {
+                let heading = self.vy.atan2(self.vx) - std::f32::consts::FRAC_PI_2;
+                (0.62, 1.24, heading + 0.18 * flutter)
+            }
+            _ => (1.0, 0.9 + 0.22 * seed, phase + self.age * (6.0 * seed - 3.0)),
+        };
+        let (sr, cr) = roll.sin_cos();
+        let (st, ct) = (0.62 * flutter).sin_cos();
+        let turn = |x: f32, y: f32, z: f32| {
+            let flat = x * ct + z * st;
+            [flat * cr - y * sr, flat * sr + y * cr, -x * st + z * ct]
+        };
+        let slope = 0.42 + 0.32 * seed;
+        let normal_z = 1.0 / (1.0 + slope * slope).sqrt();
+        let toe = -0.48 - 0.23 * seed;
+        let left = [(-0.88, toe), (0.0, -1.0), (0.0, 1.0), (-0.58, 0.55)];
+        let right = [(0.0, -1.0), (0.76, -0.48), (0.84, 0.30 + 0.27 * seed), (0.0, 1.0)];
+        for (points, side, face) in [(left, -1.0, 0.0), (right, 1.0, 2.0)] {
+            let normal = turn(side * slope * normal_z, 0.0, normal_z);
+            for (px, py) in points {
+                let x = px * width * half_cell;
+                let p = turn(x, py * length * half_cell, -x.abs() * slope);
+                out.push(Vertex { pos: [center[0]+p[0], center[1]+p[1], center[2]+p[2]], normal, uv: [uv[0]+face, uv[1]] });
+            }
+        }
+    }
+}
 
 pub const MAX_GRAINS: usize = 6000;
 const GRAIN_GRAVITY: f32 = 22.0;
@@ -350,8 +386,9 @@ impl Cells {
         for i in 0..n.min(2000) {
             let a = a0 + (chance(i as i32, self.grains.len() as i32, self.tick, 31) * 2.0 - 1.0) * spread;
             let v = speed * (0.6 + 0.4 * chance(i as i32, 7, self.tick, 37));
-            let j = (chance(i as i32, 3, self.tick, 41) - 0.5) * self.size;
-            self.grains.push(Grain { x: x + j, y: y + j, vx: a.cos() * v, vy: a.sin() * v, mat: m, age: 0.0 });
+            let paper_seed = chance(i as i32, 3, self.tick, 41);
+            let j = (paper_seed - 0.5) * self.size;
+            self.grains.push(Grain { x: x + j, y: y + j, vx: a.cos() * v, vy: a.sin() * v, mat: m, age: 0.0, paper_seed });
         }
         if self.grains.len() > MAX_GRAINS { let n = self.grains.len() - MAX_GRAINS; self.grains.drain(..n); }
     }
@@ -379,8 +416,9 @@ impl Cells {
                     match counts.iter_mut().find(|e| e.0 == old) { Some(e) => e.1 += 1, None => counts.push((old, 1)) }
                     if chance(cx, cy, t, 53) < debris && self.grains.len() < MAX_GRAINS {
                         let (dx, dy) = if dist > 1e-3 { (px / dist, py / dist) } else { (0.0, 1.0) };
-                        let v = speed * (0.35 + 0.65 * chance(cx, cy, t, 57)) * (1.0 - 0.5 * dist / r);
-                        self.grains.push(Grain { x: x + px, y: y + py, vx: dx * v, vy: dy * v + speed * 0.35, mat: old, age: 0.0 });
+                        let paper_seed = chance(cx, cy, t, 57);
+                        let v = speed * (0.35 + 0.65 * paper_seed) * (1.0 - 0.5 * dist / r);
+                        self.grains.push(Grain { x: x + px, y: y + py, vx: dx * v, vy: dy * v + speed * 0.35, mat: old, age: 0.0, paper_seed });
                     }
                 }
                 if fire != 0 && self.get(cx, cy) == Some(0) && chance(cx, cy, t, 59) < fire_chance { self.set(cx, cy, fire); }
@@ -389,10 +427,10 @@ impl Cells {
         counts
     }
 
-    /// The grains as one mesh around `center`: a front and a top face each,
-    /// at most `max_quads` and only within `radius`. Same vertex layout as
-    /// `mesh`, relative to `center`.
-    pub fn grains_mesh(&self, center: [f32; 2], radius: f32, max_quads: usize) -> (Vec<Vertex>, usize) {
+    /// Two quads per grain: front and top by default, two folded wings for
+    /// paper. Keep at most `max_quads`, only within `radius`. Same vertex
+    /// layout as `mesh`, relative to `center`.
+    pub fn grains_mesh(&self, center: [f32; 2], radius: f32, max_quads: usize, paper: bool) -> (Vec<Vertex>, usize) {
         let mut out: Vec<Vertex> = Vec::with_capacity(max_quads * 4);
         let h = self.size * 0.5;
         let mut tops: std::collections::HashMap<i32, i32> = std::collections::HashMap::new();
@@ -407,6 +445,10 @@ impl Cells {
             let v = (d.emit.clamp(0.0, 1.0) * 63.0 + 0.5).floor() + sky;
             let z = d.front.min(0.45);
             let u = g.mat as f32 * 4.0;
+            if paper {
+                g.paper_faces(&mut out, [x, y, z], h, d.kind, [u, v]);
+                continue;
+            }
             for (n, p) in [([0.0, 0.0, 1.0], [[x - h, y - h, z], [x + h, y - h, z], [x + h, y + h, z], [x - h, y + h, z]]),
                 ([0.0, 1.0, 0.0], [[x - h, y + h, z], [x + h, y + h, z], [x + h, y + h, z - 2.0 * h], [x - h, y + h, z - 2.0 * h]])] {
                 for q in p { out.push(Vertex { pos: q, normal: n, uv: [u + if n[1] > 0.5 { 2.0 } else { 0.0 }, v] }); }
@@ -1108,6 +1150,33 @@ mod tests {
         assert!(c.grains.is_empty(), "every grain landed or left");
         let after = c.count(0.0, 0.0, 16.0, 16.0, Some(STONE));
         assert!(after + n / 4 >= before, "most of the stone came down again: {before} -> {after}");
+    }
+
+    #[test]
+    fn paper_grains_share_a_fold_and_keep_the_same_draw_budget_and_materials() {
+        let mut c = world();
+        c.spray(4.0, 5.0, 3.0, 2.0, WATER, 2, 0.1);
+        let draw = |c: &Cells, paper| c.grains_mesh([4.0, 5.0], 10.0, 3, paper);
+        let (regular, n) = draw(&c, false);
+        let (sheets, m) = draw(&c, true);
+        assert_eq!((n, m), (2, 2), "the odd spare quad cannot draw a partial grain");
+        assert_eq!(regular[0].normal, [0.0, 0.0, 1.0]);
+        assert_eq!(regular[4].normal, [0.0, 1.0, 0.0]);
+        assert!(regular.iter().zip(&sheets).all(|(a, b)| a.uv == b.uv));
+        assert_eq!(sheets[1].pos, sheets[4].pos);
+        assert_eq!(sheets[2].pos, sheets[7].pos);
+        assert_ne!(sheets[0].normal, sheets[4].normal);
+        for face in sheets[..8].chunks_exact(4) {
+            let [x, y, z] = face[0].normal;
+            assert!((x*x + y*y + z*z - 1.0).abs() < 0.00001);
+            assert!(face.iter().all(|v| v.pos.iter().all(|p| p.is_finite())));
+        }
+        let old_second = c.grains_mesh([4.0, 5.0], 10.0, 4, true).0[8..].to_vec();
+        c.grains.remove(0);
+        let (first, _) = draw(&c, true);
+        assert!(first[..8].iter().zip(&old_second).all(|(a, b)| a.pos == b.pos));
+        c.grains[0].age += 0.2;
+        assert_ne!(draw(&c, true).0[0].pos, first[0].pos);
     }
 
     #[test]

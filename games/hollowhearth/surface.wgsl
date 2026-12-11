@@ -137,71 +137,161 @@ fn hh_ore(m: u32) -> vec3<f32> {
     }
 }
 
-// Two fibre scales share the same world coordinates on every chunk. Even
-// after a blast, the grain on the surviving sheet stays where it was.
+// Cloudy clumps of pulp and fine fibres embedded in the stock. All samples
+// use the sheet's coordinates, including when a neighbouring chunk is cut.
 fn hh_paper_grain(p: vec2<f32>, fw: f32) -> f32 {
-    let pulp = warp_noise(p * 9.0);
-    var grain = (pulp - 0.5) * 0.12 * warp_fade(0.10, fw);
-    if !SURFACE_LOW_DETAIL && fw < 0.08 {
-        let along = vec2<f32>(p.x + 0.43 * p.y, p.y - 0.28 * p.x);
-        let fibre = warp_noise(along * vec2<f32>(10.0, 42.0));
-        grain += (fibre - 0.5) * 0.17 * warp_fade(0.024, fw);
-        // A scattering of individual, differently oriented paper fibres.
-        // The entire stroke fits its lattice square, including the AA edge.
-        let lattice = p * 7.0;
-        let seed = warp_h22(floor(lattice));
-        let offset = fract(lattice) - (0.36 + 0.28 * seed);
-        let axis = normalize(vec2<f32>(1.0, 2.8 * (seed.y - 0.5)));
-        let stroke = offset - axis * clamp(dot(offset, axis), -0.21, 0.21);
-        let aa = clamp(fw * 3.5, 0.007, 0.12);
-        let hair = 1.0 - smoothstep(0.0, 0.021 + aa, length(stroke));
-        grain += (seed.x - 0.35) * hair * 0.76 * warp_fade(0.019, fw);
+    let clump = warp_noise(p * 2.7);
+    let tooth = warp_noise(p * 16.0) - 0.5;
+    var grain = (clump - 0.5) * 0.11 + tooth * 0.25 * warp_fade(0.060, fw);
+    if !SURFACE_LOW_DETAIL && fw < 0.080 {
+        // A fibre is a short arc of an irregular contour. Masking the contour
+        // in clumps leaves bare stock between the pale and dark threads.
+        let skew = vec2<f32>(dot(p, vec2<f32>(0.91, 0.42)), dot(p, vec2<f32>(-0.42, 0.91)));
+        let strand = warp_noise(skew * vec2<f32>(3.7, 26.0) + vec2<f32>(clump, 2.2 * clump));
+        let v = abs(strand - 0.47);
+        let filament = 1.0 - smoothstep(0.012, 0.072 + min(0.10, fw * 2.8), v);
+        let pinch = smoothstep(0.13, 0.38, abs(tooth));
+        let cross = warp_noise(vec2<f32>(p.y * 35.0 + p.x * 17.0, p.x * 7.2));
+        grain += ((cross - 0.5) * 0.20 +
+            filament * pinch * select(-0.16, 0.44, tooth > 0.0)) * warp_fade(0.020, fw);
     }
     return 1.0 + grain;
 }
 
-// Broad sheets overlap at torn seams. The dark lip is on the underlying
-// sheet, the pale pulp on the edge facing it. Distances are in metres.
-fn hh_sheets(p: vec2<f32>, fw: f32, ink: vec3<f32>) -> vec3<f32> {
-    let fold = warp_noise(p * vec2<f32>(0.18, 0.12));
-    let tear = warp_noise(p * vec2<f32>(1.35, 0.62));
-    let nick = (warp_noise(p * 7.5) - 0.5) * 0.11 * warp_fade(0.13, fw);
-    let height = p.y * 0.92 + p.x * 0.09 + fold * 2.4 + (tear - 0.5) * 0.50 + nick;
-    let course = height / 2.15;
-    let edge = fract(course) * 2.15;
-    let tint = warp_h11(floor(course) + 71.0);
-    var c = ink * mix(vec3<f32>(0.76, 0.63, 0.56), vec3<f32>(1.10, 1.10, 1.02), tint);
-    let aa = clamp(fw * 0.7, 0.008, 0.16);
-    let shadow = 1.0 - smoothstep(0.035, 0.19 + aa, edge);
-    let pulp = 1.0 - smoothstep(0.018, 0.055 + aa, 2.15 - edge);
-    c *= 1.0 - shadow * 0.42;
-    return mix(c, hh_rgb(0xf6d8a6u), pulp * (0.50 + 0.25 * tear) * warp_fade(0.055, fw));
+// A lifted sheet throws a short shadow onto the stock underneath. Only
+// the newly exposed inner lip is pale. d is positive inside the top sheet.
+fn hh_lap(under: vec3<f32>, top: vec3<f32>, d: f32, lift: f32, fw: f32,
+          raw_edge: vec3<f32>, pulp: f32) -> vec3<f32> {
+    let aa = clamp(fw * 0.65, 0.003, 0.085);
+    let shadow = smoothstep(-lift * 3.1 - aa, -0.003, d);
+    let contact = smoothstep(-lift * 0.85 - aa, 0.0, d);
+    let base = under * (1.0 - shadow * 0.26 - contact * 0.23);
+    let lip = (1.0 - smoothstep(0.0, lift * (0.25 + 0.62 * pulp) + aa, d)) * warp_fade(lift, fw);
+    return mix(base, mix(top, raw_edge, lip * (0.30 + 0.53 * pulp)), smoothstep(-aa, aa, d));
 }
 
-// One cut sheet in the cave backdrop. Each strip has a roof and a floor
-// with pointed folds. Both ends of the vertical repeat are inside rock.
+// Two separately torn pieces overlap the base wrapping. One can end
+// partway along the other, making seams that fork and disappear.
+fn hh_sheets(p: vec2<f32>, fw: f32, ink: vec3<f32>) -> vec3<f32> {
+    let coarse = warp_noise(p * 0.64);
+    let snag = warp_noise(p * 3.7);
+    let stray = (warp_noise(p * 12.0) - 0.5) * 0.050 * warp_fade(0.072, fw);
+    let deckle = (coarse - 0.5) * 0.44 + (snag - 0.5) * 0.15 + stray;
+    let a = vec2<f32>(p.x * 0.16 - p.y * 0.10, p.y * 0.47 + p.x * 0.12);
+    let b = vec2<f32>(p.x * 0.20 + p.y * 0.09, p.y * 0.31 - p.x * 0.16);
+    let lower = (warp_noise(a) - 0.48) * 4.1 + deckle;
+    let upper = (warp_noise(b + 18.3) - 0.57) * 4.6 - deckle * 0.90;
+    let core = hh_rgb(0xffdfadu);
+    let backing = ink * vec3<f32>(0.85, 0.55, 0.40);
+    let kraft = hh_lap(backing, ink * vec3<f32>(1.05, 0.88, 0.73), lower,
+                       0.10 + 0.06 * coarse, fw, core, snag);
+    return hh_lap(kraft, ink * vec3<f32>(1.20, 1.14, 1.01), upper,
+                  0.075 + 0.08 * snag, fw, core, 1.0 - snag);
+}
+
+// A torn aperture, wider than it is tall. Unequal pleats pinch the roof
+// and floor in different places. The join between repeats is always solid.
 fn hh_cutout(p: vec2<f32>, offset: f32) -> f32 {
     let band = floor(p.y / 8.0);
     let h = fract(p.y / 8.0) * 8.0;
     let x = p.x + offset;
-    let ridge = warp_noise(vec2<f32>(x * 0.43, band + offset));
-    let roof = warp_noise(vec2<f32>(x * 0.67, band + offset + 13.0));
-    let tooth = abs(2.0 * fract(x * 0.46 + ridge * 0.88) - 1.0);
-    let floor_y = 0.55 + 2.15 * ridge + (0.25 + 1.8 * roof) * max(0.0, 2.6 * tooth - 1.6);
-    let roof_y = 7.65 - roof - (0.55 + 2.0 * ridge) * max(0.0, 1.0 - 3.2 * tooth);
+    let rise = warp_noise(vec2<f32>(x * 0.37, band + offset));
+    let roof = warp_noise(vec2<f32>(x * 0.51, band + offset + 13.0));
+    let hem = warp_noise(vec2<f32>(x * 1.5, band + offset + 3.4));
+    let tip = smoothstep(0.36, 0.88, warp_noise(vec2<f32>(x * 0.96 + rise, band - offset)));
+    let fold = smoothstep(0.38, 0.86, warp_noise(vec2<f32>(x * 0.77 - roof, band + offset + 6.1)));
+    let floor_y = 0.45 + 2.0 * rise + tip * tip * (0.48 + 1.55 * roof) + 0.23 * hem;
+    let roof_y = 7.75 - 1.62 * roof - fold * fold * (0.65 + 1.75 * rise) - 0.20 * hem;
     return max(floor_y - h, h - roof_y);
 }
 
 fn hh_cave_wall(p: vec2<f32>, fw: f32) -> vec3<f32> {
-    let nick = (warp_noise(p * 4.0) - 0.5) * 0.11;
+    let pulp = warp_noise(p * 6.8);
+    let nick = (warp_noise(p * 2.4) - 0.5) * 0.21 + (pulp - 0.5) * 0.076 * warp_fade(0.12, fw);
     let near = hh_cutout(p * vec2<f32>(0.76, 0.92), 31.7) + nick;
-    let far = hh_cutout(p * vec2<f32>(0.99, 1.13) + vec2<f32>(2.0, 2.8), 13.1) + nick * 0.5;
-    let aa = clamp(fw, 0.004, 0.09);
-    var c = mix(hh_rgb(0x79a6a7u), hh_rgb(0x477f83u), smoothstep(-aa, aa, far));
-    c *= 0.75 + 0.25 * smoothstep(0.0, 0.16, abs(near));
-    c = mix(c, hh_rgb(0x28585bu), smoothstep(-aa, aa, near));
-    c *= 1.0 + 0.28 * (1.0 - smoothstep(aa, aa + 0.025, abs(near)));
-    return c * hh_paper_grain(p, fw);
+    let far = hh_cutout(p * vec2<f32>(0.99, 1.13) + vec2<f32>(2.0, 2.8), 13.1) - nick * 0.67;
+    let middle = hh_lap(hh_rgb(0x7d9fa8u), hh_rgb(0x51758bu), far, 0.14, fw, hh_rgb(0x99b0b0u), pulp);
+    let c = hh_lap(middle, hh_rgb(0x285858u), near, 0.17, fw, hh_rgb(0x74928bu), 1.0 - pulp);
+    return c * mix(1.0, hh_paper_grain(p, fw), 0.55);
+}
+
+// A shallow fold in a coloured sheet. The two planes meet at an off-centre
+// crease; the mark catches the light along only part of its length.
+fn hh_fold(p: vec2<f32>, fw: f32, ink: vec3<f32>) -> vec3<f32> {
+    let slant = p.x + 0.43 * p.y;
+    let n = warp_noise(p * 0.85);
+    let crease = fract(slant * 0.91 + 0.16 * n) - 0.48;
+    let reveal = smoothstep(0.18, 0.57, n);
+    let aa = clamp(fw, 0.005, 0.07);
+    let plane = smoothstep(-aa, aa, crease) * (1.0 - smoothstep(0.0, 0.43, crease));
+    let ridge = 1.0 - smoothstep(0.003, 0.015 + aa, abs(crease));
+    return ink * (1.0 + reveal * (plane * 0.25 + ridge * 0.31));
+}
+
+// Overlapping waves of dyed glassine. Their lighter crest and raw edge
+// stay on the same moving strip as it curls past the other waves.
+fn hh_water(p: vec2<f32>, t: f32, fw: f32) -> vec3<f32> {
+    let q = vec2<f32>(p.x - t * 0.23, p.y);
+    let swell = warp_noise(q * vec2<f32>(0.62, 1.15));
+    let fold = warp_noise(q * vec2<f32>(2.0, 3.2));
+    let tide = warp_noise(q * vec2<f32>(0.28, 0.54));
+    let phase = q.y * 0.91 + 0.34 * sin(q.x * 1.46 + q.y * 0.63 + 1.2 * tide)
+              + 0.72 * tide + 0.16 * swell + 0.03 * fold;
+    let row = floor(phase);
+    let dye = warp_h11(row + 30.2);
+    let taper = warp_noise(vec2<f32>(q.x * (0.25 + 0.26 * dye), row * 2.71));
+    // The width can fall through zero, so some strips taper off completely.
+    // Neighbouring waves have different heights and miss each other's ends.
+    let width = 0.38 * taper + 0.105 * swell - 0.12;
+    let strip = width - abs(fract(phase) - (0.35 + 0.30 * dye));
+    let deep = mix(hh_rgb(0x227e93u), hh_rgb(0x439fafu), swell);
+    let crest = mix(hh_rgb(0x50acb6u), hh_rgb(0x90d7d1u), fold * 0.6 + dye * 0.4);
+    return hh_lap(deep, crest, strip, 0.039 + 0.035 * taper, fw, hh_rgb(0xd5f2e5u), fold);
+}
+
+fn hh_fire(p: vec2<f32>, t: f32, fw: f32) -> vec3<f32> {
+    let q = p * vec2<f32>(2.6, 1.15) - vec2<f32>(0.0, t * 0.72);
+    let curl = warp_noise(q);
+    let fold = abs(2.0 * fract(q.x * 0.83 - q.y * 0.49 + curl * 0.75) - 1.0);
+    let tip = curl + fold * 0.40;
+    let ember = hh_lap(hh_rgb(0xae361fu), hh_rgb(0xf37532u), (tip - 0.53) * 0.8,
+                       0.04, fw, hh_rgb(0xffbb60u), curl);
+    return hh_lap(ember, hh_rgb(0xffce70u), (tip - 0.80) * 0.8,
+                  0.034, fw, hh_rgb(0xffe6a3u), fold);
+}
+
+fn hh_vellum(p: vec2<f32>, t: f32, fw: f32, ink: vec3<f32>) -> vec3<f32> {
+    let q = p + vec2<f32>(0.04 * t, -0.22 * t);
+    let drift = warp_noise(q * 1.25);
+    let ribbon = sin(q.y * 4.2 + sin(q.x * 2.7 + q.y) * 1.4 + 2.4 * drift);
+    let strip = (0.58 - abs(ribbon)) * 0.18;
+    return hh_lap(ink * 0.72, ink * 1.18, strip, 0.037, fw, ink * 1.6, drift);
+}
+
+// A small kite with unequal folded flaps. Ores use the same foil as a
+// large crystal, cut into pieces and glued into the kraft face.
+fn hh_inlay(p: vec2<f32>, fw: f32, ink: vec3<f32>, ore: vec3<f32>) -> vec3<f32> {
+    let row = floor(p.y);
+    let q = vec2<f32>(p.x + 0.5 * row, p.y);
+    let seed = warp_h22(floor(q));
+    let v = fract(q) - mix(vec2<f32>(0.33), vec2<f32>(0.67), seed);
+    let fold = v.x + (seed.y - 0.5) * 0.68 * v.y;
+    let edge = (0.15 + 0.15 * seed.x - abs(fold) - abs(v.y) * 0.85);
+    let foil = ore * select(0.67, 1.20, fold > 0.0) * select(0.90, 1.02, v.y > -fold);
+    return hh_lap(ink, foil, edge, 0.042, fw, ore * 1.35, seed.y);
+}
+
+fn hh_board(p: vec2<f32>, fw: f32, ink: vec3<f32>) -> vec3<f32> {
+    let pulp = warp_noise(p * 3.8);
+    let score = warp_noise(p * vec2<f32>(0.7, 2.0));
+    let row = p.y * 2.5 + 0.022 * pulp;
+    let seam = min(fract(row), 1.0 - fract(row)) * 0.4;
+    let aa = min(fw, 0.04);
+    let layer = warp_h11(floor(row) + 5.2);
+    let raw = 1.0 - smoothstep(0.003, 0.014 + aa, seam);
+    let wrap = 1.0 - smoothstep(0.02, 0.11, abs(fract(row) - 0.21));
+    let c = ink * (0.88 + layer * 0.23 + wrap * score * 0.11);
+    return mix(c, hh_rgb(0xe4c082u), raw * (0.31 + pulp * 0.26) * warp_fade(0.035, fw));
 }
 
 // Parallax layers behind the world (lib/backdrop): layer 0 a treeline,
@@ -246,7 +336,37 @@ fn hh_backdrop(s: SurfaceIn, code: u32) -> SurfaceOut {
     return SurfaceOut(vec3<f32>(0.0), s.n, 1.0, 0.0, col * white);
 }
 
+// The theatre's last sheet covers the physical sky. Its clouds are torn
+// from a second sheet of vellum. The existing sky clock still lights play.
+fn hh_paper_sky(s: SurfaceIn, fw: f32) -> SurfaceOut {
+    let p = s.p.xy * 0.075;
+    let day = hh_daylight(hh_hour(s.time, s.kind));
+    let stock = mix(hh_rgb(0x282e4au), hh_rgb(0x92bab9u), day);
+    let cloud = mix(hh_rgb(0x42435bu), hh_rgb(0xe4ddc9u), day);
+    let cut = warp_noise(p * vec2<f32>(0.12, 0.42)) +
+              0.25 * warp_noise(p * vec2<f32>(0.6, 1.4)) + 0.038 * warp_noise(p * 4.0) - 0.76;
+    let aa = clamp(fw * 0.014, 0.002, 0.08);
+    let shadow = 0.78 + 0.22 * smoothstep(0.0, 0.048, abs(cut + 0.018));
+    let shade = mix(stock * shadow, cloud, smoothstep(-aa, aa, cut));
+    let ev = mix(HH_EV_NIGHT, HH_EV_DAY, day);
+    let lit = shade * hh_paper_grain(p, fw * 0.075) * mix(0.42, 0.88, day) * exp2(ev);
+    return SurfaceOut(vec3<f32>(0.0), s.n, 1.0, 0.0, lit);
+}
+
 fn game_surface(s: SurfaceIn) -> SurfaceOut {
+    if s.kind == 75u {
+        // The grain follows a tumbling scrap in its rest coordinates.
+        let p = vec2<f32>(s.local.x + 0.61 * s.local.z, s.local.y - 0.37 * s.local.z);
+        let fw = max(max(length(s.dx), length(s.dy)), 0.0005);
+        let ink = s.tint * hh_paper_grain(p, fw);
+        // Warp passes authored emission in nits through scale (ordinary
+        // stock has scale 1). Light shines through the dyed sheet; its two
+        // folds and pulp remain visible even on a bright attack tell.
+        let transmitted = clamp((s.scale - 1.0) * 0.46, 0.0, 420.0);
+        let facing = dot(s.n, vec3<f32>(-0.46, 0.65, 0.60));
+        let fold = mix(0.65, 1.0, smoothstep(-0.45, 0.75, facing));
+        return SurfaceOut(ink, s.n, 1.0, 0.0, ink * transmitted * fold);
+    }
     if s.kind < 1u || s.kind > 6u {
         return SurfaceOut(s.tint, s.n, s.rough, s.metal, vec3<f32>(0.0));
     }
@@ -268,6 +388,9 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
         uv = vec2<f32>(s.p.x, s.p.z);
     }
     let cell = fract(s.p.xy);
+    if m == 72u {
+        return hh_paper_sky(s, fw);
+    }
     if m >= 60u {
         return hh_backdrop(s, m - 60u);
     }
@@ -285,64 +408,50 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
     if cave_wall {
         c = hh_cave_wall(uv, fw);
     } else if m == 2u {
-        c = hh_rgb(0x799357u);
+        c = hh_fold(uv * 2.3, fw * 2.3, hh_rgb(0x799357u));
+    } else if m == 4u || m == 6u || m == 7u {
+        c = hh_fold(uv * 1.7, fw, c);
     } else if m == 33u {
-        // Translucent blue paper, with short, narrow ripples across the fold.
-        let water_p = vec2<f32>(uv.x - s.time * 0.22, uv.y);
-        let drift = warp_noise(water_p * vec2<f32>(0.95, 1.3));
-        let row = water_p.y * 3.4 + (drift - 0.5) * 0.42;
-        let fleck = warp_noise(vec2<f32>(water_p.x * 2.3, floor(row) * 1.7));
-        let thin = 1.0 - smoothstep(0.018, 0.055 + min(fw * 2.0, 0.1), abs(fract(row) - 0.5));
-        let glint = thin * smoothstep(0.48, 0.80, fleck) * warp_fade(0.065, fw);
-        c = mix(hh_rgb(0x267d91u), hh_rgb(0x48a7b0u), drift);
-        c = mix(c, hh_rgb(0xc0ebe1u), glint);
-        if face == 2u { c = mix(c, hh_rgb(0xace2d5u), 0.55); }
-        glow = 0.09 + glint * 0.18;
-        glow_c = hh_rgb(0x78cecfu);
+        c = hh_water(uv, s.time, fw);
+        if face == 2u { c = mix(c, hh_rgb(0xc0ebe1u), 0.58); }
+        glow = 0.22;
+        glow_c = c;
     } else if m == 39u {
-        // Rock oil: near black with an oily sheen that drifts.
-        let w = warp_noise(uv * 2.5 + vec2<f32>(s.time * 0.3, 0.0));
-        c = mix(hh_rgb(0x1e1812u), hh_rgb(0x6a4a7au), smoothstep(0.7, 0.95, w) * 0.6);
+        c = hh_vellum(uv, s.time * 0.4, fw, hh_rgb(0x57415eu));
     } else if m == 34u || m == 36u {
-        c *= 0.85 + 0.3 * warp_noise(uv * 2.0 + vec2<f32>(0.0, -s.time));
-    } else if m == 35u {
-        let f = warp_noise(uv * 4.0 + vec2<f32>(0.0, -s.time * 3.0));
-        c = mix(hh_rgb(0xff5a1au), hh_rgb(0xffe08au), f);
-        glow = 0.7 + 0.3 * f;
+        c = hh_vellum(uv, s.time, fw, c);
+    } else if m == 35u || m == 12u {
+        let scale = select(1.0, 1.6, m == 35u);
+        c = hh_fire(uv * scale, s.time * scale, fw * scale);
+        glow = select(0.72, 0.95, m == 35u);
         glow_c = c;
     } else if m >= 13u && m <= 17u {
-        // Coloured inclusions stay distinct from the stock they run through.
-        let cl = warp_cells(uv * select(3.0, 1.6, m == 17u));
-        let speck = 1.0 - smoothstep(0.17, 0.32, cl.x);
-        let ore = hh_ore(m);
-        c = mix(c, ore, speck);
-        if m >= 15u { glow = speck * select(0.5, 0.25, m == 17u); glow_c = ore; }
+        let scale = select(2.6, 1.7, m == 17u);
+        let foil = hh_ore(m);
+        let stock = c;
+        c = hh_inlay(uv * scale, fw * scale, stock, foil);
+        if m >= 15u {
+            glow = 0.28;
+            glow_c = max(vec3<f32>(0.0), c - stock);
+        }
     } else if m == 9u {
-        // Glowcap: purple flesh with teal spots that glow.
-        let cl = warp_cells(uv * 1.7);
-        let spot = smoothstep(0.3, 0.16, cl.x);
-        c = mix(c, hh_rgb(0x59f2d9u), spot);
-        glow = 0.15 + spot * 0.85;
-        glow_c = hh_rgb(0x59f2d9u);
-    } else if m == 12u {
-        // Magma: a glowing flow with darker crust drifting on it.
-        let f = warp_noise(uv * 1.7 + vec2<f32>(s.time * 0.2, s.time * 0.07));
-        let pulse = 0.8 + 0.2 * sin(s.time * 1.7 + s.p.x * 0.6);
-        glow = mix(0.35, 1.0, smoothstep(0.25, 0.75, f)) * pulse;
-        glow_c = mix(hh_rgb(0xff4010u), hh_rgb(0xffb040u), f);
-    } else if m == 18u || m == 31u || m == 10u {
-        c *= 0.8 + 0.3 * warp_noise(vec2<f32>(uv.x * 9.0, uv.y * 1.2));
+        let foil = hh_rgb(0x65e5c4u);
+        c = hh_inlay(uv * 1.7, fw * 1.7, c, foil);
+        glow = 0.46;
+        glow_c = c;
+    } else if m == 18u || m == 31u || m == 10u || m == 24u {
+        c = hh_board(uv.yx, fw, c);
     } else if m == 19u || m == 32u {
-        let leaf = warp_noise(uv * 5.0);
-        c *= 0.6 + 0.6 * leaf;
-    } else if m == 20u || m == 22u || m == 24u || m == 29u {
-        // Boards.
-        let board = fract(s.p.y * 3.0);
-        c *= 0.82 + 0.25 * warp_noise(vec2<f32>(uv.x * 2.0, floor(s.p.y * 3.0) * 7.1));
-        c *= 1.0 - 0.45 * smoothstep(0.08, 0.0, min(board, 1.0 - board));
+        c = hh_fold(uv * 2.3, fw * 2.3, c);
+    } else if m == 20u || m == 22u || m == 29u {
+        c = hh_board(uv, fw, c);
     } else if m == 21u {
-        let b = warp_brick(uv * vec2<f32>(1.0, 1.0), cell.y, c, fw);
-        c = b.albedo;
+        // Staggered rectangles of dyed board. The cut reveals a buff core.
+        let row = floor(uv.y * 2.0);
+        let xy = fract(vec2<f32>(uv.x + row * 0.5, uv.y * 2.0));
+        let margins = min(xy, 1.0 - xy) * vec2<f32>(1.0, 0.5);
+        let joint = min(margins.x, margins.y);
+        c = hh_lap(c * 0.50, c, joint - 0.012, 0.065, fw, hh_rgb(0xd5b18du), xy.x);
     } else if m == 23u {
         // Ladder: two rails and rungs on a dark gap.
         let x = fract(s.p.x);
@@ -352,36 +461,48 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
     } else if m == 25u {
         // Torch: a stick with a flame on top.
         let flame = smoothstep(0.45, 0.62, cell.y);
-        c = mix(c, hh_rgb(0xffcf7au), flame);
-        glow = flame * (0.85 + 0.15 * sin(s.time * 13.0 + s.p.x * 5.0));
-        glow_c = hh_rgb(0xffb347u);
+        let tip = hh_fire(uv * 2.7, s.time, fw * 2.7);
+        c = mix(hh_board(uv.yx, fw, c), tip, flame);
+        glow = flame * 0.94;
+        glow_c = tip;
     } else if m == 26u {
-        glow = 0.5 + 0.3 * warp_noise(uv * 7.0);
-        glow_c = hh_rgb(0x86dec6u);
+        c = hh_fold(uv * 1.7, fw * 1.7, hh_rgb(0x68b8aau));
+        c = hh_inlay(uv * 1.15, fw * 1.15, c, hh_rgb(0xb9f2d5u));
+        glow = 0.55;
+        glow_c = c;
     } else if m == 28u {
         // The Hearth: stone round a fire that never goes out.
         let cx = abs(cell.x - 0.5);
         let fire = smoothstep(0.32, 0.18, cx) * smoothstep(0.7, 0.2, cell.y);
         let flick = 0.8 + 0.2 * sin(s.time * 9.0 + warp_noise(uv * 7.0) * 6.0);
-        c = mix(c, hh_rgb(0xffa040u), fire);
+        let ember = hh_fire(uv * 2.5, s.time, fw * 2.5);
+        c = mix(hh_board(uv, fw, c), ember, fire);
         glow = fire * flick;
-        glow_c = hh_rgb(0xff8a30u);
+        glow_c = ember;
     } else if m == 30u {
         let lamp = smoothstep(0.55, 0.75, cell.y);
+        let screen = hh_fold(uv * 2.1, fw * 2.1, hh_rgb(0x9fe0ebu));
+        c = mix(hh_board(uv, fw, c), screen, lamp);
         glow = lamp * (0.6 + 0.4 * sin(s.time * 2.0));
-        glow_c = hh_rgb(0x77ccffu);
+        glow_c = screen;
     }
 
     if !fluid && !cave_wall {
         if face == 1u || face == 2u {
             // The mesher emits these faces against actual openings. A cut
             // exposes the unprinted plies through the thickness of the stock.
-            let seam = abs(fract(s.p.z * 4.0 + 0.09 * warp_noise(uv * 5.0)) - 0.5);
-            let ply = (1.0 - smoothstep(0.025, 0.14, seam)) * warp_fade(0.06, fw);
-            c = mix(c, hh_rgb(0xf4dab3u), select(0.32, 0.69, earth));
-            c *= 1.0 - 0.28 * ply;
+            let tear = warp_noise(s.p.xy * 5.8);
+            let z = s.p.z + (tear - 0.5) * 0.065;
+            let lamina = smoothstep(-0.15, -0.09, z) - smoothstep(0.19, 0.24, z);
+            let inner = mix(hh_rgb(0xe0b57bu), hh_rgb(0xf8dfb0u), lamina);
+            let dark = 1.0 - smoothstep(0.002, 0.024 + min(fw, 0.038), abs(z + 0.13));
+            c = mix(c, inner, select(0.51, 0.81, earth)) * (1.0 - dark * 0.31);
         }
-        c *= hh_paper_grain(uv, fw);
+    }
+    if !cave_wall {
+        let grain = hh_paper_grain(uv, fw);
+        c *= grain;
+        glow_c *= grain;
     }
     if face == 3u && !cave_wall {
         c *= 0.50;

@@ -7,8 +7,10 @@ own split-screen view. A procedural world 2048 m wide and 512 m deep,
 made of cells of 12.5 cm that sand, water and magma move through: dig,
 gather, build a base out of whole modules round your Hearth, live through
 the night and wake the Rootmother under the hills. Play takes place in the
-XY plane of a cut-paper world. Ochre rock opens onto layers of blue-green
-paper, and each Keeper wears a folded hood over their animated Warp Human.
+XY plane of a paper diorama. Tearing through an ochre bank exposes its pale
+cardboard core. The blue-green cave behind it is made of overlapping cutouts.
+The Keeper's pointed hood, pleated cloak, mitts and folded boots move with
+the joints of an animated Warp Human.
 
 A Luau game on the `warp` runtime. The design is the doc "Hollowhearth:
 ontwerp" (project files); this README says what is built.
@@ -19,10 +21,11 @@ warp script games/hollowhearth games/hollowhearth/scripts/paper-cavern.json --ou
 warp script games/hollowhearth games/hollowhearth/scripts/smoke.json --out /tmp/hh --players 2
 ```
 
-For the paper cavern, open **F2 → Hollowhearth → Enter paper cavern**.
-Close the inspector, face the sandstone dam on the right and hold RT to
-burrow. The reservoir drains through the hole. Entering the cavern again
-restores the dam for another try.
+Open **F2 → Hollowhearth → Enter paper cavern**, close the inspector,
+aim at the dam on the right and hold RT. The reservoir drains through the
+hole. The same menu has **Paper cavern with Fire wand** and **Paper cavern
+with Bomb wand**. Each entry restores the dam, refills the reservoir and
+equips every Keeper.
 
 ## Controls (controller first)
 
@@ -74,13 +77,19 @@ buttons on a whole keyboard).
   computes the same hour (the day length and start ride on the surface
   kind). A cave is dark by day; a torch lights it at night. People and
   monsters are lit by the sun, the sky and the 32 nearest lamps.
-- The surface shader anchors the paper grain and torn seams in world
-  coordinates. Exposed sides show the pale plies through the sheet.
-  `lighting.wgsl` marks its front plane and recessed surfaces, and
-  `finish.wgsl` puts a thin rim and contact shadow along their silhouette.
-  Digging, collision and water all read the same underlying cells.
+- The surface shader anchors pulp, fibres and torn seams to the sheet. Cut
+  banks expose pale plies, wood shows corrugated board, and ore appears as
+  coloured inserts. The sky and its clouds are separate sheets of dyed paper.
+  Water curls into blue strips, flames overlap in orange and yellow, and
+  smoke rises in layers of grey tissue. Digging, collision, fire and fluid
+  flow all use the same underlying cells.
+- Folded props and puppets carry the grain in their own coordinates as they
+  turn. `lighting.wgsl` marks the overlapping planes and `finish.wgsl`
+  adds a torn lip and a short contact shadow at the edge of the card.
 
 ## Wands
+
+![A folded paper Keeper firing orange and yellow scraps into the dam](../../engine/docs/images/hollowhearth-paper-spell.jpg)
 
 Twin-stick spells that change the cell world. Every Keeper starts with a
 Spark wand and a Burrowing wand; the rest come from the workbench. Mana
@@ -104,8 +113,10 @@ ball, a kick back). Every held thing is a small model in the Keeper's hand
 Behind the world stand three parallax layers (lib/backdrop): a forest
 edge, hills and mountains per biome, hazed and misty toward the sky.
 
-Rubble and sprays are cells in flight (Rust, one mesh for all of them);
-sparks, embers and dust are GPU particles that change nothing.
+Rubble and sprays tumble as paper cuttings and can settle back into the world.
+Bolts are folded darts, and a bomb throws spinning scraps with dyed faces
+and pale backs. Spell trails, hit effects and the Rootmother's attack markers
+reuse folded pieces from a fixed pool in `lib/paper-fx.module.luau`.
 
 ## Base modules
 
@@ -119,11 +130,11 @@ through and keep monsters out; nothing spawns on a plank back wall
 
 `content/monsters.module.luau`. By day Burrowmites spawn anywhere out of
 view (22 to 40 tiles away); at night, underground and in the Glowmire the
-Hollowed (zombie Warp Humans) come too, 13 to 21 tiles away. Never within
-14 tiles of the Hearth. Every attack is told first: a mite glows red and
-shivers before it leaps, a Hollowed winds up (coil) with a red glow in its
-hand, the Rootmother's roots burst up where a red mark pulsed and she
-rears up white hot before a slam. A hit interrupts a wind-up.
+Hollowed (jointed paper figures with blue-grey masks) come too, 13 to 21 tiles away. Never within
+14 tiles of the Hearth. Before a leap, a mite shivers and unfolds its
+warning tabs. A Hollowed winds up with a coloured paper claw. The
+Rootmother marks the ground before her roots emerge and raises her folded
+core before a slam. A hit interrupts a wind-up.
 
 The Rootmother: make a Root idol at a Workshop, build a Beacon, press Y
 next to it. Her health grows with the number of people.
@@ -138,7 +149,9 @@ stone, verdigris and ironbloom (at a Workshop), the Root idol.
 `scripts/paper-cavern.json` captures the sandstone bank before and after a
 Keeper cuts through with a Burrowing wand. It checks that water reaches the
 dry side and the Keeper can walk through the opening. The script writes
-`bank.png` and `breach.png` in the output directory.
+`bank.png`, `cast.png` and `breach.png` in the output directory. It then
+resets the bank to show the fire wand in `fire.png` and a timed bomb in
+`blast.png`. Two outdoor captures show the Hearth and the Rootmother.
 
 `scripts/smoke.json` (two players): the world loads behind its card, digs
 down and ahead with the smart cursor, places a Room, starts a new world at
