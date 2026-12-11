@@ -1,11 +1,12 @@
 # Hollowhearth
 
 A couch co-op sandbox survival game for one to four people, each in their
-own split-screen view. A procedural world of tiles, 2048 wide and 512
-deep: dig, gather, build a base out of whole modules round your Hearth,
-live through the night and wake the Rootmother under the hills. 2D play
-(everything moves in the XY plane) in a 3D world: tiles are 1 m blocks,
-the people are Warp Humans.
+own split-screen view. A procedural world 2048 m wide and 512 m deep,
+made of cells of 12.5 cm that sand, water and magma move through: dig,
+gather, build a base out of whole modules round your Hearth, live through
+the night and wake the Rootmother under the hills. 2D play (everything
+moves in the XY plane) in a 3D world: every cell is a little bevelled
+block, the people are Warp Humans.
 
 A Luau game on the `warp` runtime. The design is the doc "Hollowhearth:
 ontwerp" (project files); this README says what is built.
@@ -35,17 +36,29 @@ buttons on a whole keyboard).
 
 ## The world
 
-- `lib/world.module.luau`: chunks of 16 x 16 tiles made the first time
-  anything looks at them; a tile layer and a back-wall layer. Biomes
+- `lib/world.module.luau`: the generator says what each 1 m tile is; the
+  engine's `cells` (engine/docs/warp-cli.md "Cells") fills that into 8 x 8
+  cells a tile with roughened edges, a chunk of 8 x 8 tiles at a time as
+  people come near, and simulates it: sand falls and piles, water and
+  magma run, magma and water make basalt and steam, fire burns wood into
+  smoke. Tile queries (`get`, `set`) read and write the cells inside a
+  tile. Biomes
   (`content/biomes`) are stretches of Mosswold (start, in the middle),
   Amberdunes, Frostfell and Glowmire; under them Rootdeep, Stonehollow and
   Emberdeep (magma, basalt). Winding tunnels and caverns from noise, ores by
   depth: verdigris, ironbloom, sunsteel, embersilver, crystals and amber.
   Trees per biome: oaks, pines, giant glowcaps you can stand on.
-- `lib/mesher.module.luau`: a pool of 64 chunk meshes made in `init`
-  (`world.mesh` with `reshape`, 1100 quads each) and rewritten with
-  `world.reshape` when a chunk changes or comes into view, at most two a
-  tick in play. Nothing rebuilds the renderer during play.
+- `lib/mesher.module.luau`: a pool of 120 chunk meshes made in `init`
+  (`world.mesh` with `reshape`, 1000 quads each) that `cells.mesh` rewrites
+  when a chunk changes or comes into view, at most six a tick in play. A
+  chunk of only air takes no mesh. Nothing rebuilds the renderer during
+  play.
+- `lib/body.module.luau`: people and monsters collide with cells
+  (`cells.walk`), climb up to half a metre while walking, swim in water and
+  get hurt in magma and fire.
+- Digging takes a round bite of cells (pick tier against each cell's
+  hardness); every 64 cells of a kind make one item. Placing pours a round
+  blob into the air.
 - `surface.wgsl`: tiles are not lit by the sun; they glow with the light
   they should have (daylight from how open to the sky they are, torches,
   crystals, magma), measured against the exposure that `main.luau` sets
@@ -86,13 +99,16 @@ stone, verdigris and ironbloom (at a Workshop), the Root idol.
 down and ahead with the smart cursor, places a Room, starts a new world at
 night (spawns), wakes the Rootmother. Run it with `KERN_ADAPTER=software`
 on a machine without a GPU. Debug commands for scripts:
-`lua command('give ID N')`, `tp X Y`, `cave DEPTH`, `torch DX`, `summon`.
+`lua command('give ID N')`, `tp X Y`, `cave DEPTH`, `torch DX`, `summon`,
+`clear R DX DY` (hollow a chamber), `pour MATERIAL R DX DY` (a blob of water
+33, sand 4, magma 12 ...). The script also pours water, sand and magma in a
+cave.
 
 ## Open
 
 - World saves (Warp `storage`), Smithy, Watchtower, more monsters
   (Duskwing, Cave lurker), the other two Wardens, sound for digging and
   building, keyboard and mouse.
-- A New round rebuilds the 64 chunk meshes, so the renderer is rebuilt
+- A New round rebuilds the 120 chunk meshes, so the renderer is rebuilt
   once then (a stall of about a second).
 - Underground the people are still lit by the sun (readable, not dark).

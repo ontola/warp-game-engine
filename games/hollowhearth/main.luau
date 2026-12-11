@@ -121,7 +121,11 @@ local function init()
 	local seed = random.int(1, 999983)
 	G.seed = seed
 	World.new(seed)
+	World.setup()
+	World.reset_lights()
 	Mesher.init(surface_kind())
+	-- The ground around the Hearth exists before anything is built on it.
+	World.stream({ v(World.W // 2, World.surface(World.W // 2), 0) }, 200)
 	Mobs.warm()
 	Mobs.reset(hurt)
 	Keepers.warm()
@@ -182,9 +186,11 @@ local function tick(dt: number, input: any)
 	G.tick += 1
 	if G.phase == "loading" then
 		G.load_t += dt
-		local left = Mesher.update(observers(), 10)
+		World.stream(observers(), 12)
+		cells.step()
+		local left = Mesher.update(observers(), 12)
 		local total = 0
-		for _ in observers() do total += 12 end
+		for _ in observers() do total += 25 end
 		G.load = 1 - left / math.max(1, total)
 		if left == 0 or G.load_t > 6 then G.phase = "play" end
 		for _, k in Keepers.list() do Keepers.camera(k, 1) end
@@ -215,7 +221,9 @@ local function tick(dt: number, input: any)
 		end
 		game.log("The Rootmother fell")
 	end
-	Mesher.update(observers(), 2)
+	World.stream(observers(), 4)
+	cells.step()
+	Mesher.update(observers(), 6)
 	if G.tick % 6 == 0 then lamps() end
 
 	-- What scripts and the live tools read.
@@ -226,7 +234,9 @@ local function tick(dt: number, input: any)
 	state.boss = if boss and not boss.dead then math.floor(boss.hp) else nil
 	state.chunks = World.generated
 	state.meshed = Mesher.built
-	state.dropped_quads = Mesher.dropped
+	local cs = cells.stats()
+	state.dropped_quads = cs.dropped
+	state.cells = { active = cs.active, step_ms = math.floor(cs.step_ms * 100) / 100, quads = cs.quads }
 	local ks = {}
 	for _, k in Keepers.list() do
 		table.insert(ks, { id = k.id, x = math.floor(k.body.x * 10) / 10, y = math.floor(k.body.y * 10) / 10, hp = k.hp,
@@ -280,10 +290,14 @@ local function command(line: string): string?
 	elseif words[1] == "cave" then
 		-- Teleport to the nearest cave floor at least `depth` tiles down.
 		local depth = tonumber(words[2]) or 40
+		local function there(x: number, y: number)
+			World.stream({ vector.create(x, y, 0) }, 200)
+		end
 		for dx = 0, 400 do
 			for _, x in { math.floor(k.body.x) + dx, math.floor(k.body.x) - dx } do
 				local s = World.surface(x)
 				for y = s - depth, s - depth - 120, -1 do
+					if y % 8 == 0 then there(x, y) end
 					if T.solid(World.get(x, y - 1)) and World.get(x, y) == T.AIR and World.get(x, y + 1) == T.AIR and World.get(x + 1, y) == T.AIR then
 						k.body.x, k.body.y, k.body.vx, k.body.vy = x + 0.5, y, 0, 0
 						k.cam = vector.create(k.body.x, k.body.y + 2, 0)
@@ -293,6 +307,15 @@ local function command(line: string): string?
 			end
 		end
 		return "no cave"
+	elseif words[1] == "clear" then
+		-- clear RADIUS DX DY: hollow out a round chamber.
+		cells.circle(k.body.x + (tonumber(words[3]) or 0), k.body.y + 1 + (tonumber(words[4]) or 2), tonumber(words[2]) or 3, T.AIR, { hard = 199 })
+		return "cleared"
+	elseif words[1] == "pour" then
+		-- pour MATERIAL RADIUS DX DY: a blob of cells into the air near you.
+		local id = tonumber(words[2]) or T.WATER
+		local n = cells.circle(k.body.x + (tonumber(words[4]) or 0), k.body.y + 1 + (tonumber(words[5]) or 2), tonumber(words[3]) or 1, id, { only = T.AIR })
+		return `poured {n[T.AIR] or 0}`
 	elseif words[1] == "torch" then
 		World.set(k.body.x + (tonumber(words[2]) or 1), k.body.y + 1, T.TORCH)
 		return "torch"

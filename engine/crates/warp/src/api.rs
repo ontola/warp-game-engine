@@ -275,6 +275,8 @@ pub struct Core {
     pub world: World,
     /// Grown plants (`plants.grow`), attached to the scene on the next frame.
     pub plants: crate::plants::Plants,
+    /// Falling-sand cells (`cells`), when the game sets them up.
+    pub cells: crate::cells::Cells,
     pub sounds: SoundOut,
     /// Every player, people first in view order, then bots.
     pub roster: Vec<Player>,
@@ -978,6 +980,160 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             let Ok(text) = vfs::read_to_string(&file) else { return Ok(Value::Nil) };
             let j: serde_json::Value = serde_json::from_str(&text).map_err(|e| rt(format!("{}: {e}", file.display())))?;
             crate::luajson::from_json(lua, &j)
+        })),
+    ])?;
+
+    table("cells", vec![
+        ("setup", f!(core, move |_, opts: Table| {
+            options(&opts, &["width", "height", "size"], "cells.setup")?;
+            let w: i32 = opts.raw_get::<Option<i32>>("width")?.ok_or_else(|| rt("cells.setup: needs width (cells)"))?;
+            let h: i32 = opts.raw_get::<Option<i32>>("height")?.ok_or_else(|| rt("cells.setup: needs height (cells)"))?;
+            let size = opts.raw_get::<Option<f32>>("size")?.unwrap_or(0.125);
+            if !(1..=65536).contains(&w) || !(1..=16384).contains(&h) || !(0.01..=4.0).contains(&size) { return Err(rt("cells.setup: width 1..65536, height 1..16384, size 0.01..4 m")); }
+            let mut c = lock(&core);
+            sim(&c, "cells.setup")?;
+            c.cells = crate::cells::Cells::new(w, h, size);
+            Ok(())
+        })),
+        ("material", f!(core, move |_, (id, opts): (u8, Table)| {
+            use crate::cells::*;
+            options(&opts, &["kind", "density", "hard", "flow", "emit", "life", "to", "burns", "fire", "walk", "hurt", "front", "skin", "crisp"], "cells.material")?;
+            let kind = match opts.raw_get::<Option<String>>("kind")?.as_deref().unwrap_or("solid") {
+                "air" => Kind::Air, "solid" => Kind::Solid, "powder" => Kind::Powder, "liquid" => Kind::Liquid, "gas" => Kind::Gas, "fire" => Kind::Fire,
+                k => return Err(rt(format!("cells.material: kind {k}? (air, solid, powder, liquid, gas, fire)"))),
+            };
+            let mut walk = match kind { Kind::Solid | Kind::Powder => WALK_SOLID, Kind::Liquid => WALK_LIQUID, _ => 0 };
+            if let Some(w) = opts.raw_get::<Option<String>>("walk")? {
+                walk = match w.as_str() { "solid" => WALK_SOLID, "platform" => WALK_PLATFORM, "ladder" => WALK_LADDER, "door" => WALK_DOOR, "liquid" => WALK_LIQUID, "none" => 0,
+                    k => return Err(rt(format!("cells.material: walk {k}? (solid, platform, ladder, door, liquid, none)"))) };
+            }
+            if opts.raw_get::<Option<bool>>("hurt")?.unwrap_or(false) { walk |= WALK_HURT; }
+            let life = match opts.raw_get::<Value>("life")? {
+                Value::Nil => (0, 0),
+                Value::Table(t) => (t.raw_get::<u8>(1)?, t.raw_get::<u8>(2)?),
+                v => { let n = number(&v, "cells.material life")?.clamp(0.0, 255.0) as u8; (n, n) }
+            };
+            let skin = match opts.raw_get::<Option<Table>>("skin")? { Some(t) => Some((t.raw_get::<u8>(1)?, t.raw_get::<u8>(2)?)), None => None };
+            let m = Material { kind,
+                density: opts.raw_get::<Option<f32>>("density")?.unwrap_or(match kind { Kind::Air => 0.0, Kind::Gas => 0.1, Kind::Liquid => 1.0, _ => 10.0 }),
+                hard: opts.raw_get::<Option<u8>>("hard")?.unwrap_or(1),
+                flow: opts.raw_get::<Option<u8>>("flow")?.unwrap_or(4),
+                emit: opts.raw_get::<Option<f32>>("emit")?.unwrap_or(0.0).clamp(0.0, 1.0),
+                life, to: opts.raw_get::<Option<u8>>("to")?.unwrap_or(0),
+                burns: opts.raw_get::<Option<f32>>("burns")?.unwrap_or(0.0),
+                fire: opts.raw_get::<Option<u8>>("fire")?.unwrap_or(0),
+                walk,
+                front: opts.raw_get::<Option<f32>>("front")?.unwrap_or(if kind == Kind::Air { -0.5 } else { 0.5 }).clamp(-0.5, 0.5),
+                skin, crisp: opts.raw_get::<Option<bool>>("crisp")?.unwrap_or(false) };
+            let mut c = lock(&core);
+            sim(&c, "cells.material")?;
+            c.cells.define(id, m);
+            Ok(())
+        })),
+        ("react", f!(core, move |_, (a, b, opts): (u8, u8, Table)| {
+            options(&opts, &["to", "other_to", "chance"], "cells.react")?;
+            let r = crate::cells::React { other: b, to: opts.raw_get::<Option<u8>>("to")?.unwrap_or(a), other_to: opts.raw_get::<Option<u8>>("other_to")?.unwrap_or(b),
+                chance: opts.raw_get::<Option<f32>>("chance")?.unwrap_or(1.0) };
+            let mut c = lock(&core);
+            sim(&c, "cells.react")?;
+            c.cells.react(a, r);
+            Ok(())
+        })),
+        ("hint", f!(core, move |_, heights: Table| {
+            let v: Vec<f32> = heights.sequence_values::<f32>().collect::<mlua::Result<_>>()?;
+            let mut c = lock(&core);
+            sim(&c, "cells.hint")?;
+            c.cells.set_hint(&v);
+            Ok(())
+        })),
+        ("fill", f!(core, move |_, (cx, cy, coarse, opts): (i32, i32, mlua::Buffer, Option<Table>)| {
+            let (mut scale, mut jitter, mut walls) = (8, 0.45, None);
+            if let Some(o) = opts {
+                options(&o, &["scale", "jitter", "walls"], "cells.fill")?;
+                scale = o.raw_get::<Option<i32>>("scale")?.unwrap_or(8);
+                jitter = o.raw_get::<Option<f32>>("jitter")?.unwrap_or(0.45);
+                walls = o.raw_get::<Option<mlua::Buffer>>("walls")?.map(|b| b.to_vec());
+            }
+            let mut c = lock(&core);
+            sim(&c, "cells.fill")?;
+            c.cells.fill(cx, cy, &coarse.to_vec(), scale, jitter, walls.as_deref()).map_err(rt)
+        })),
+        ("wanted", f!(core, move |lua, (observers, rx, ry, max): (Table, f32, f32, Option<usize>)| {
+            let mut o = Vec::new();
+            for v in observers.sequence_values::<Value>() { let p = vec3(&v?, "cells.wanted observer")?; o.push([p.x, p.y]); }
+            let list = lock(&core).cells.wanted(&o, rx, ry, max.unwrap_or(64));
+            let t = lua.create_table()?;
+            for (cx, cy) in list { t.raw_push(cx)?; t.raw_push(cy)?; }
+            Ok(t)
+        })),
+        ("dirty", f!(core, move |lua, ()| {
+            let t = lua.create_table()?;
+            for (cx, cy) in lock(&core).cells.dirty() { t.raw_push(cx)?; t.raw_push(cy)?; }
+            Ok(t)
+        })),
+        ("mesh", f!(core, move |_, (cx, cy, id): (i32, i32, u32)| {
+            let mut c = lock(&core);
+            sim(&c, "cells.mesh")?;
+            let cap = c.world.reshape_capacity(id, 0).ok_or_else(|| rt("cells.mesh: make the mesh with world.mesh(parts, {reshape = 6})"))?;
+            let (verts, quads) = c.cells.mesh(cx, cy, cap / 4);
+            if verts.len() != cap { return Ok(0); }
+            c.world.reshape_geometry(id, 0, 0, &verts).map_err(rt)?;
+            let [x, y] = c.cells.chunk_center(cx, cy);
+            let e = c.world.get(id).ok_or_else(|| rt("cells.mesh: no such mesh"))?;
+            let (rot, size) = (e.rot, e.size);
+            c.world.set_pose(id, Vec3::new(x, y, 0.0), rot, size).map_err(rt)?;
+            Ok(quads)
+        })),
+        ("info", f!(core, move |lua, ()| {
+            let c = lock(&core);
+            let t = lua.create_table()?;
+            let (cw, ch) = c.cells.chunk_count();
+            t.raw_set("width", c.cells.w)?; t.raw_set("height", c.cells.h)?; t.raw_set("size", c.cells.size)?;
+            t.raw_set("chunk", crate::cells::CHUNK)?; t.raw_set("chunks_x", cw)?; t.raw_set("chunks_y", ch)?;
+            Ok(t)
+        })),
+        ("get", f!(core, move |_, (x, y): (f32, f32)| { let c = lock(&core); let (a, b) = c.cells.cell_of(x, y); Ok(c.cells.get(a, b)) })),
+        ("set", f!(core, move |_, (x, y, m): (f32, f32, u8)| {
+            let mut c = lock(&core); sim(&c, "cells.set")?; let (a, b) = c.cells.cell_of(x, y); Ok(c.cells.set(a, b, m))
+        })),
+        ("circle", f!(core, move |lua, (x, y, r, m, opts): (f32, f32, f32, u8, Option<Table>)| {
+            let (mut hard, mut only) = (255u8, None);
+            if let Some(o) = opts { options(&o, &["hard", "only"], "cells.circle")?; hard = o.raw_get::<Option<u8>>("hard")?.unwrap_or(255); only = o.raw_get::<Option<u8>>("only")?; }
+            let mut c = lock(&core);
+            sim(&c, "cells.circle")?;
+            let counts = c.cells.circle(x, y, r.clamp(0.0, 16.0), m, hard, only);
+            let t = lua.create_table()?;
+            for (k, n) in counts { t.raw_set(k, n)?; }
+            Ok(t)
+        })),
+        ("rect", f!(core, move |_, (x0, y0, x1, y1, m, only): (f32, f32, f32, f32, u8, Option<u8>)| {
+            let mut c = lock(&core); sim(&c, "cells.rect")?; Ok(c.cells.rect(x0, y0, x1, y1, m, only))
+        })),
+        ("count", f!(core, move |_, (x0, y0, x1, y1, m): (f32, f32, f32, f32, Option<u8>)| Ok(lock(&core).cells.count(x0, y0, x1, y1, m)))),
+        ("walk", f!(core, move |_, (x0, y0, x1, y1): (f32, f32, f32, f32)| Ok(lock(&core).cells.walk(x0, y0, x1, y1)))),
+        ("major", f!(core, move |_, (x0, y0, x1, y1): (f32, f32, f32, f32)| {
+            Ok(match lock(&core).cells.major(x0, y0, x1, y1) { Some((m, n, t)) => (Some(m), Some(n), Some(t)), None => (None, None, None) })
+        })),
+        ("ray", f!(core, move |_, (x0, y0, x1, y1, mask): (f32, f32, f32, f32, Option<u8>)| {
+            let c = lock(&core);
+            let s = c.cells.size;
+            Ok(match c.cells.ray(x0, y0, x1, y1, mask.unwrap_or(0)) { Some((a, b, m)) => (Some((a as f32 + 0.5) * s), Some((b as f32 + 0.5) * s), Some(m)), None => (None, None, None) })
+        })),
+        ("top", f!(core, move |_, x: f32| {
+            let c = lock(&core);
+            let t = c.cells.top((x / c.cells.size).floor() as i32);
+            Ok(if t < 0 { None } else { Some((t + 1) as f32 * c.cells.size) })
+        })),
+        ("light", f!(core, move |_, (x, y): (f32, f32)| Ok(lock(&core).cells.light(x, y)))),
+        ("wall", f!(core, move |_, (x, y): (f32, f32)| Ok(lock(&core).cells.wall(x, y)))),
+        ("set_wall", f!(core, move |_, (x, y, w): (f32, f32, u8)| { let mut c = lock(&core); sim(&c, "cells.set_wall")?; Ok(c.cells.set_wall(x, y, w)) })),
+        ("step", f!(core, move |_, ()| { let mut c = lock(&core); sim(&c, "cells.step")?; c.cells.step(); Ok(()) })),
+        ("stats", f!(core, move |lua, ()| {
+            let s = lock(&core).cells.stats;
+            let t = lua.create_table()?;
+            t.raw_set("chunks", s.chunks)?; t.raw_set("active", s.active)?; t.raw_set("moved", s.moved)?; t.raw_set("meshed", s.meshed)?;
+            t.raw_set("quads", s.quads)?; t.raw_set("dropped", s.dropped)?; t.raw_set("step_ms", s.step_us as f64 / 1000.0)?;
+            Ok(t)
         })),
     ])?;
 

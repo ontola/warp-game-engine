@@ -1,7 +1,9 @@
--- The tile world: 2048 x 512 tiles of 1 m, in chunks of 16 x 16 made the
--- first time anything looks at them (so nothing waits for a whole world).
+-- The world: 2048 x 512 tiles of 1 m, each 8 x 8 cells of 12.5 cm that
+-- sand, water and lava move through (the engine's `cells`). The generator
+-- here says what each tile is; cells.fill roughens that into cells, one
+-- chunk of 8 x 8 tiles at a time, the first time a player comes near.
 -- Tile (x, y) fills the box [x, x+1] x [y, y+1]; +y is up, y = 0 the
--- bottom. Two layers: the tile and the back wall behind it.
+-- bottom. Tile queries (get, set) read and write the cells inside.
 
 local T = require("content/tiles")
 local BIOMES = require("content/biomes")
@@ -18,13 +20,11 @@ local M = { W = W, H = H, C = C, CW = CW, CH = CH, SURFACE = SURFACE, EMBER = EM
 
 local seed = 1
 local so = 0.0 -- noise offset from the seed
-local chunks: { [number]: any } = {}
 local surf = buffer.create(W * 2) -- surface height per column (u16)
 local top = buffer.create(W * 2) -- highest opaque tile per column (u16), for daylight
 local biome = buffer.create(W) -- biome index per column
 local tree = buffer.create(W) -- tree height per column, 0 none
 local segments: { any } = {}
-local dirty: { [number]: boolean } = {}
 M.generated = 0
 
 -- A deterministic hash of two integers and the seed, 0..1.
@@ -55,8 +55,6 @@ end
 function M.new(world_seed: number)
 	seed = world_seed
 	so = (world_seed % 997) * 1.618 + 0.37
-	table.clear(chunks)
-	table.clear(dirty)
 	M.generated = 0
 	-- Stretches of 180 to 320 columns; the middle one is Mosswold.
 	segments = {}
@@ -177,9 +175,9 @@ local function natural(x: number, y: number): (number, number)
 	local tile, wall
 	if y < EMBER then
 		tile, wall = T.BASALT, T.BASALT
-		if noise(x / 9, y / 7, so + 40) > 0.5 then tile = T.MAGMA end
+		if noise(x / 9, y / 7, so + 40) > 0.62 then tile = T.MAGMA end
 	elseif d <= b.depth + floor(noise(x / 7, so + 2, 0.1) * 2) then
-		tile = if d == 0 then b.top else b.under
+		tile = if d == 0 then (if b.top == T.GRASS then T.DIRT else b.top) else b.under
 		wall = if b.under == T.SANDSTONE then T.SANDSTONE elseif b.top == T.MUD then T.MUD else T.DIRT
 		if b.top == T.SNOW and d > 2 then tile = if noise(x / 5, y / 5, so + 9) > 0.35 then T.ICE else T.STONE end
 		if b.top == T.MUD and d > 2 and noise(x / 4, y / 4, so + 12) > 0.55 then tile = T.GLOWCAP end
@@ -204,6 +202,10 @@ local function natural(x: number, y: number): (number, number)
 	if y < EMBER + 6 and y > EMBER - 30 and noise(x / 60, y / 20, so + 35) > 0.25 then cave = true end
 	if cave then
 		if d <= 1 then return T.AIR, 0 end
+		-- Some caves hold water, the Emberdeep holds lava.
+		if d > 14 and noise(x / 23, y / 11, so + 60) > 0.42 then
+			return if y < EMBER then T.MAGMA else T.WATER, wall
+		end
 		return T.AIR, wall
 	end
 	-- Ores and crystals in stone.
@@ -226,174 +228,105 @@ local function natural(x: number, y: number): (number, number)
 	return tile, wall
 end
 
-local function key(cx: number, cy: number): number
-	return cy * CW + cx
-end
-M.key = key
+local CELL = 0.125
+local K = 8 -- tiles per cell chunk (64 cells)
+M.CELL = CELL
 
-local function generate(cx: number, cy: number): any
-	local tiles = buffer.create(C * C)
-	local walls = buffer.create(C * C)
-	local lights = {}
-	for ly = 0, C - 1 do
-		local y = cy * C + ly
-		for lx = 0, C - 1 do
-			local x = cx * C + lx
-			local t, w = natural(x, y)
-			writeu8(tiles, ly * C + lx, t)
-			writeu8(walls, ly * C + lx, w)
-			if T.light(t) > 0 then table.insert(lights, x + y * W) end
+-- Start the cell world for the generated surface (after M.new).
+function M.setup()
+	cells.setup({ width = W * 8, height = H * 8, size = CELL })
+	T.cells()
+	local hint = table.create(W)
+	for x = 0, W - 1 do
+		hint[x + 1] = buffer.readu16(surf, x * 2) + 1
+	end
+	cells.hint(hint)
+	M.generated = 0
+end
+
+local coarse = buffer.create(100)
+local walls = buffer.create(64)
+local function fill(cx: number, cy: number)
+	local tx0, ty0 = cx * K - 1, cy * K - 1
+	for gy = 0, K + 1 do
+		local y = ty0 + gy
+		for gx = 0, K + 1 do
+			local x = tx0 + gx
+			local t, w = T.BEDROCK, 0
+			if y >= H then
+				t = T.AIR
+			elseif x >= 0 and x < W and y >= 0 then
+				t, w = natural(x, y)
+			end
+			writeu8(coarse, gy * (K + 2) + gx, t)
+			if gx >= 1 and gx <= K and gy >= 1 and gy <= K then writeu8(walls, (gy - 1) * K + gx - 1, w) end
 		end
 	end
-	local ch = { tiles = tiles, walls = walls, lights = lights }
-	chunks[key(cx, cy)] = ch
+	cells.fill(cx, cy, coarse, { scale = 8, jitter = 0.5, walls = walls })
 	M.generated += 1
-	return ch
 end
 
-function M.chunk(cx: number, cy: number): any?
-	if cx < 0 or cx >= CW or cy < 0 or cy >= CH then return nil end
-	return chunks[key(cx, cy)] or generate(cx, cy)
-end
-function M.has_chunk(cx: number, cy: number): boolean
-	return chunks[key(cx, cy)] ~= nil
+-- Fill the chunks near the observers, at most `budget`. Returns how many
+-- are still missing in the near range.
+function M.stream(observers: { vector }, budget: number): number
+	local list = cells.wanted(observers, 44, 26, budget)
+	for i = 1, #list, 2 do
+		fill(list[i], list[i + 1])
+	end
+	return #list // 2
 end
 
+-- The tile at (x, y): the most common material among its cells (a thin
+-- shape such as a torch counts from a few cells), air when it is mostly
+-- dug out.
 function M.get(x: number, y: number): number
 	x, y = floor(x), floor(y)
 	if y >= H then return T.AIR end
 	if x < 0 or x >= W or y < 0 then return T.BEDROCK end
-	local ch = chunks[key(x // C, y // C)] or generate(x // C, y // C)
-	return readu8(ch.tiles, (y % C) * C + (x % C))
+	local m, n, total = cells.major(x, y, x + 1, y + 1)
+	if m == nil then return (natural(x, y)) end
+	if m == T.AIR then return T.AIR end
+	if T.DEF[m] and T.DEF[m].shape ~= "block" then
+		if n >= 3 then return m end
+		return T.AIR
+	end
+	if n * 3 < total then return T.AIR end
+	return m
 end
 
 function M.wall(x: number, y: number): number
-	x, y = floor(x), floor(y)
-	if x < 0 or x >= W or y < 0 or y >= H then return 0 end
-	local ch = chunks[key(x // C, y // C)] or generate(x // C, y // C)
-	return readu8(ch.walls, (y % C) * C + (x % C))
+	return cells.wall(floor(x) + 0.5, floor(y) + 0.5) or 0
 end
 
-local function mark(x: number, y: number)
-	local cx, cy = x // C, y // C
-	dirty[key(cx, cy)] = true
-	local lx, ly = x % C, y % C
-	if lx == 0 and cx > 0 then dirty[key(cx - 1, cy)] = true end
-	if lx == C - 1 and cx < CW - 1 then dirty[key(cx + 1, cy)] = true end
-	if ly == 0 and cy > 0 then dirty[key(cx, cy - 1)] = true end
-	if ly == C - 1 and cy < CH - 1 then dirty[key(cx, cy + 1)] = true end
-end
+-- Placed light sources (torches, hearth, beacon) for the real lamps.
+local lights: { [number]: number } = {}
 
--- Mark every chunk whose light a change at (x, y) reaches.
-local function mark_light(x: number, y0: number, y1: number, r: number)
-	for cx = (x - r) // C, (x + r) // C do
-		for cy = (y0 - r) // C, (y1 + r) // C do
-			if cx >= 0 and cx < CW and cy >= 0 and cy < CH then dirty[key(cx, cy)] = true end
-		end
-	end
-end
-
+-- Put a whole tile: its cells, in the tile's shape.
 function M.set(x: number, y: number, id: number)
 	x, y = floor(x), floor(y)
 	if x < 0 or x >= W or y < 0 or y >= H then return end
-	local ch = M.chunk(x // C, y // C)
-	local i = (y % C) * C + (x % C)
-	local old = readu8(ch.tiles, i)
-	if old == id then return end
-	writeu8(ch.tiles, i, id)
-	mark(x, y)
-	-- Lights in this chunk.
-	local idx = x + y * W
-	if T.light(old) > 0 then
-		local at = table.find(ch.lights, idx)
-		if at then table.remove(ch.lights, at) end
-		mark_light(x, y, y, 8)
+	local d = T.def(id)
+	cells.rect(x, y, x + 1, y + 1, T.AIR)
+	if type(d.shape) == "table" then
+		local s = d.shape
+		cells.rect(x + s[1], y + s[3], x + s[2], y + s[4], id)
+	elseif id ~= T.AIR then
+		cells.rect(x, y, x + 1, y + 1, id)
 	end
-	if T.light(id) > 0 then
-		table.insert(ch.lights, idx)
-		mark_light(x, y, y, 8)
-	end
-	-- Daylight: the highest opaque tile in the column.
-	local t = buffer.readu16(top, x * 2)
-	if T.opaque(id) and y > t then
-		buffer.writeu16(top, x * 2, y)
-		mark_light(x, t, y, 4)
-	elseif not T.opaque(id) and y == t then
-		local ny = y - 1
-		while ny > y - 48 and ny > 0 and not T.opaque(M.get(x, ny)) do ny -= 1 end
-		buffer.writeu16(top, x * 2, ny)
-		mark_light(x, ny, y, 4)
-	end
+	local k = x + y * W
+	if id == T.TORCH or id == T.HEARTH or id == T.BEACON then lights[k] = id else lights[k] = nil end
 end
 
 function M.set_wall(x: number, y: number, id: number)
-	x, y = floor(x), floor(y)
-	if x < 0 or x >= W or y < 0 or y >= H then return end
-	local ch = M.chunk(x // C, y // C)
-	writeu8(ch.walls, (y % C) * C + (x % C), id)
-	mark(x, y)
+	cells.set_wall(floor(x) + 0.5, floor(y) + 0.5, id)
 end
 
--- Chunks that changed since the last call.
-function M.take_dirty(): { [number]: boolean }
-	local d = dirty
-	dirty = {}
-	return d
-end
-
--- Light for the mesher: a (C+2) x (C+2) grid around a chunk, 0..1,
--- daylight from the columns' highest tiles plus every light source near.
-function M.light_grid(cx: number, cy: number): (buffer, buffer)
-	local N = C + 2
-	local grid = buffer.create(N * N * 4)
-	local emit = buffer.create(N * N * 4)
-	local x0, y0 = cx * C - 1, cy * C - 1
-	local tops = table.create(N + 8, 0)
-	for i = 0, N + 7 do
-		tops[i + 1] = M.top(x0 - 4 + i)
-	end
-	for gy = 0, N - 1 do
-		local y = y0 + gy
-		for gx = 0, N - 1 do
-			local best = 0.0
-			for dx = -3, 3 do
-				local t = tops[gx + 4 + dx + 1]
-				local l = if y > t then 1.0 else 1.0 - (t - y + 1) * 0.12
-				l -= abs(dx) * 0.16
-				if l > best then best = l end
-			end
-			best = max(best, 0.0)
-			buffer.writef32(grid, (gy * N + gx) * 4, best)
-		end
-	end
-	-- Light sources within 8 tiles.
-	for kx = (x0 - 8) // C, (x0 + N + 8) // C do
-		for ky = (y0 - 8) // C, (y0 + N + 8) // C do
-			local ch = if kx >= 0 and kx < CW and ky >= 0 and ky < CH then chunks[key(kx, ky)] else nil
-			if not ch then continue end
-			for _, idx in ch.lights do
-				local lx, ly = idx % W, idx // W
-				local strength = T.light(M.get(lx, ly))
-				local r = 3 + strength * 6
-				local gx0, gx1 = max(0, lx - x0 - floor(r)), min(N - 1, lx - x0 + floor(r))
-				local gy0, gy1 = max(0, ly - y0 - floor(r)), min(N - 1, ly - y0 + floor(r))
-				for gy = gy0, gy1 do
-					for gx = gx0, gx1 do
-						local ddx, ddy = gx + x0 - lx, gy + y0 - ly
-						local d = math.sqrt(ddx * ddx + ddy * ddy)
-						local l = strength * (1 - d / (r + 0.5))
-						local at = (gy * N + gx) * 4
-						if l > buffer.readf32(emit, at) then buffer.writef32(emit, at, l) end
-					end
-				end
-			end
-		end
-	end
-	return grid, emit
-end
-
-function M.redirty(k: number)
-	dirty[k] = true
+-- The highest solid tile row in column x (for daylight and spawns).
+function M.top(x: number): number
+	x = math.clamp(floor(x), 0, W - 1)
+	local t = cells.top(x + 0.5)
+	if not t then return buffer.readu16(surf, x * 2) end
+	return math.ceil(t) - 1
 end
 
 -- Collision: is the tile at (x, y) solid for a walker?
@@ -401,19 +334,23 @@ function M.solid(x: number, y: number): boolean
 	return T.solid(M.get(x, y))
 end
 
--- Light sources near a point, nearest first (for the 32 real lamps).
+-- Light sources near a point (for the 32 real lamps).
 function M.lights_near(px: number, py: number, r: number, out: { any })
-	for kx = floor(px - r) // C, floor(px + r) // C do
-		for ky = floor(py - r) // C, floor(py + r) // C do
-			local ch = if kx >= 0 and kx < CW and ky >= 0 and ky < CH then chunks[key(kx, ky)] else nil
-			if not ch then continue end
-			for _, idx in ch.lights do
-				local lx, ly = idx % W, idx // W
-				local dx, dy = lx - px, ly - py
-				if dx * dx + dy * dy < r * r then table.insert(out, { x = lx, y = ly, d = dx * dx + dy * dy, t = M.get(lx, ly) }) end
+	for k, id in lights do
+		local lx, ly = k % W, k // W
+		local dx, dy = lx - px, ly - py
+		if dx * dx + dy * dy < r * r then
+			if M.get(lx, ly) ~= id then
+				lights[k] = nil
+			else
+				table.insert(out, { x = lx, y = ly, d = dx * dx + dy * dy, t = id })
 			end
 		end
 	end
+end
+
+function M.reset_lights()
+	table.clear(lights)
 end
 
 return M

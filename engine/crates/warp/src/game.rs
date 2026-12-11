@@ -209,6 +209,7 @@ impl LuaGame {
             storage: if cfg.storage { Some(crate::storage::Storage::open(dir, &cfg.id, location).map_err(|e| format!("storage: {e}"))?) } else { None },
             world,
             plants: Default::default(),
+            cells: Default::default(),
             sounds: SoundOut::new(bank, sound),
             roster: Vec::new(),
             hud: Vec::new(),
@@ -346,6 +347,7 @@ impl LuaGame {
             let mut c = self.core();
             c.world.clear();
             c.plants.clear();
+            c.cells = Default::default();
             c.sounds.stop_all();
             c.rng = Rng(self.seed);
             c.tick = 0;

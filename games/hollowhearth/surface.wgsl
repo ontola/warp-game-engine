@@ -113,6 +113,10 @@ fn hh_base(m: u32) -> vec3<f32> {
         case 30u: { return hh_rgb(0x5d6d7au); }
         case 31u: { return hh_rgb(0xd9cfb8u); }
         case 32u: { return hh_rgb(0x2f5d3au); }
+        case 33u: { return hh_rgb(0x2a6fb8u); }
+        case 34u: { return hh_rgb(0xc9d3dcu); }
+        case 35u: { return hh_rgb(0xffb23au); }
+        case 36u: { return hh_rgb(0x3b3a3fu); }
         default: { return vec3<f32>(1.0, 0.0, 1.0); }
     }
 }
@@ -151,23 +155,38 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
         uv = vec2<f32>(s.p.x, s.p.z);
     }
     let cell = fract(s.p.xy);
-    let edge = min(min(cell.x, 1.0 - cell.x), min(cell.y, 1.0 - cell.y));
+    // The world is cells of 1/8 m: every pattern is sampled once per cell
+    // (q), so it reads as grains, and each cell gets its own shade and a
+    // soft bevel, so a wall reads as heaped little blocks.
+    let q = (floor(uv * 8.0) + 0.5) / 8.0;
+    let cf = fract(uv * 8.0);
+    let cedge = min(min(cf.x, 1.0 - cf.x), min(cf.y, 1.0 - cf.y));
+    let grain = warp_noise(q * 11.3 + vec2<f32>(17.0, 3.0));
 
     var c = hh_base(m);
     var rough = 0.9;
     var glow = 0.0;
     var glow_c = vec3<f32>(0.0);
-    let n1 = warp_fbm(uv * 2.0, fw);
-    let n2 = warp_noise(uv * 7.0);
-    c *= 0.82 + 0.36 * n1;
+    let n1 = warp_fbm(q * 2.0, fw);
+    let n2 = warp_noise(q * 7.0);
+    c *= (0.84 + 0.3 * n1) * (0.86 + 0.28 * grain);
+    let liquid = m == 12u || m == 33u || m == 34u || m == 35u || m == 36u;
 
-    if m == 2u || m == 6u {
-        // Turf and snow: a cap on top, roots of it hanging down the front.
-        let lip = 0.22 + 0.12 * warp_noise(vec2<f32>(s.p.x * 3.0, 0.5));
-        let top = select(1.0 - cell.y, 0.0, face == 2u);
-        if face == 2u || (face != 3u && top < lip) {
-            c = select(hh_rgb(0x5d9b3au), hh_rgb(0xf4f8fbu), m == 6u) * (0.85 + 0.3 * n2);
-        }
+    if m == 2u {
+        c = hh_rgb(0x5d9b3au) * (0.8 + 0.4 * grain);
+    } else if m == 33u {
+        // Water: deep blue, a moving glint.
+        let w = warp_noise(q * 3.0 + vec2<f32>(s.time * 0.6, s.time * 0.25));
+        c = hh_rgb(0x2a6fb8u) * (0.75 + 0.4 * w);
+        glow = smoothstep(0.78, 0.95, w) * 0.12;
+        glow_c = hh_rgb(0x9fd8ffu);
+    } else if m == 34u || m == 36u {
+        c *= 0.85 + 0.3 * warp_noise(q * 2.0 + vec2<f32>(0.0, -s.time));
+    } else if m == 35u {
+        let f = warp_noise(q * 4.0 + vec2<f32>(0.0, -s.time * 3.0));
+        c = mix(hh_rgb(0xff5a1au), hh_rgb(0xffe08au), f);
+        glow = 0.7 + 0.3 * f;
+        glow_c = c;
     } else if m == 3u || m == 13u || m == 14u || m == 15u || m == 16u || m == 11u || m == 27u {
         // Rock with cracks; ores as glinting specks.
         c *= 1.0 - 0.35 * warp_cracks(uv, 0.7, 0.05, fw, 0.6);
@@ -200,11 +219,11 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
         glow = 0.15 + spot * 0.85;
         glow_c = hh_rgb(0x59f2d9u);
     } else if m == 12u {
-        // Magma: dark crust over glowing cracks.
-        let cr = warp_cracks(uv, 0.8, 0.14, fw, 1.0);
-        let pulse = 0.75 + 0.25 * sin(s.time * 1.7 + s.p.x * 0.6);
-        glow = cr * pulse;
-        glow_c = hh_rgb(0xff6a1fu);
+        // Magma: a glowing flow with darker crust drifting on it.
+        let f = warp_noise(q * 1.7 + vec2<f32>(s.time * 0.2, s.time * 0.07));
+        let pulse = 0.8 + 0.2 * sin(s.time * 1.7 + s.p.x * 0.6);
+        glow = mix(0.35, 1.0, smoothstep(0.25, 0.75, f)) * pulse;
+        glow_c = mix(hh_rgb(0xff4010u), hh_rgb(0xffb040u), f);
     } else if m == 18u || m == 31u || m == 10u {
         c *= 0.8 + 0.3 * warp_noise(vec2<f32>(uv.x * 9.0, uv.y * 1.2));
     } else if m == 19u || m == 32u {
@@ -248,9 +267,11 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
         glow_c = hh_rgb(0x77ccffu);
     }
 
-    // Bevelled block edges on fronts, the back wall darker and flatter.
-    if face == 0u && m != 19u && m != 32u {
-        c *= mix(0.55, 1.0, smoothstep(0.0, 0.07, edge));
+    // Each cell bevelled on fronts; built tiles keep their own look.
+    let crisp = m == 20u || m == 21u || m == 22u || m == 23u || m == 24u || m == 25u || m == 28u || m == 29u || m == 30u;
+    if face == 0u && !liquid && !crisp {
+        c *= mix(0.62, 1.0, smoothstep(0.0, 0.22, cedge));
+        c *= 1.0 + 0.12 * smoothstep(0.55, 0.85, cf.y) * smoothstep(0.45, 0.15, cf.x);
     }
     if face == 3u {
         c *= 0.42;
