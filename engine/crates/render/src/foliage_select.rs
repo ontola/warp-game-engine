@@ -442,6 +442,34 @@ mod tests {
   let roots=selector.demand.read(&gpu);assert_eq!((roots[2],roots[6]),(1,1),"missing child preserves a complete resident ancestor for each consumer");assert_eq!(read(&gpu,&selector.counters)[0],0);
  }
  #[test]
+ #[ignore="exclusive GPU camera-angle cut fixture"]
+ fn gpu_camera_turn_preserves_visible_branch_detail_at_the_same_distance() {
+  let gpu=Gpu::new().unwrap();
+  let (_,trees)=fixture(1);
+  let nodes=[
+   Node {sphere:[0.,0.,-12.,0.6],error:[0.37,0.,0.,0.],links:[1,3,0,2]},
+   Node {sphere:[-0.2,0.,-12.,0.2],error:[0.;4],links:[NONE,2,1,0]},
+   Node {sphere:[0.2,0.,-12.,0.2],error:[0.;4],links:[NONE,3,2,0]},
+  ];
+  let selector=Selector::new(&gpu,&nodes,&trees,8,8).unwrap();
+  selector.refiner.set_error_cut(true);
+  let depth=depth(&gpu,0.);
+  let projection=Mat4::perspective_infinite_reverse_rh(std::f32::consts::FRAC_PI_2,1.,0.05);
+  // Both branches stay in the frustum. Turning puts them near the edge;
+  // walking six metres toward them should still select their finer cut.
+  for (camera_z,deg,expected_parts) in [(0.,0_f32,0),(0.,35.,0),(-6.,35.,2),(-6.,0.,2)] {
+   let yaw=deg.to_radians();
+   let direction=glam::Vec3::new(yaw.sin(),0.,-yaw.cos());
+   let view=Mat4::look_to_rh(glam::Vec3::Z*camera_z,direction,glam::Vec3::Y);
+   let consumer=ConsumerView::camera(crate::part_wind::AnimationView {view_projection:projection*view,viewport:[128;2]});
+   let mut encoder=gpu.device.create_command_encoder(&Default::default());
+   selector.union_consumers_budget(&gpu,&mut encoder,&[consumer],1.,8,[32;2],&depth).unwrap();
+   gpu.queue.submit([encoder.finish()]);
+   assert_eq!(read(&gpu,&selector.counters)[0],expected_parts,"camera z={camera_z}, yaw={deg}");
+   assert_eq!(selector.fallback.read(&gpu),[0]);
+  }
+ }
+ #[test]
  #[ignore="exclusive GPU source cut inside a branch bound"]
  fn gpu_source_cut_inside_crown_respects_error_and_budget() {
   let gpu=Gpu::new().unwrap();

@@ -268,8 +268,14 @@ fn projected(t:Tree,n:Node,roles:u32)->vec2<f32> {
  let s=sphere(t,n);var all_scale=0.0;var camera_scale=0.0;
  for(var i=0u;i<view.consumer_count.x;i++) {
   let c=view.consumers[i];if (roles&select(512u,256u,c.pixels.z==0.0))!=0u && visible_in(s,c.vp) {
-   let p=error_in(s,1.0,c.vp,c.pixels.xy);all_scale=max(all_scale,p);
-   if c.pixels.z==0.0 {camera_scale=max(camera_scale,p);}
+   // Camera detail follows angular size. A turn alone should not refine
+   // the same visible branch; the footprint for work() still bounds the
+   // perspective distortion and the frustum tests stay conservative.
+   var scale=0.0;
+   if c.pixels.z==0.0 {
+    scale=source_pixels(s,c);camera_scale=max(camera_scale,scale);
+   } else {scale=error_in(s,1.0,c.vp,c.pixels.xy);}
+   all_scale=max(all_scale,scale);
   }
  }
  return vec2<f32>(all_scale,camera_scale)*t.scale.x;

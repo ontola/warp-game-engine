@@ -1944,6 +1944,8 @@ the seed depth, the root test and the cut alike: the sub-pixel offset must not
 decide what is visible or how detailed (a still view otherwise re-deals its cut
 in step with the 16-frame jitter). The viewport is the internal one.
 
+Perspective cameras also rank refinement of visible foliage volumes by angular size at their physical distance from the eye. Turning about a fixed eye therefore gives the same visible branch the same detail score. Frustum tests, orthographic shadow projections and work estimates retain their conservative bounds.
+
 When a visible branch can switch from voxels to mesh, its source priority uses
 the angular size at a finite distance from the eye. Both the branch and its
 parent crown can contribute. A bound that intersects the camera plane still
