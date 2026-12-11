@@ -1909,6 +1909,16 @@ fn bind(gpu: &Gpu, layout: &wgpu::BindGroupLayout, entries: &[(u32, wgpu::Bindin
 /// both arrays on the page's only thread: 0.2-0.3 s still on a Mac). One
 /// array per label is kept; the key is the images (where they live, their
 /// size and a sample of their pixels) and every setting.
+/// GPU bytes the albedo and normal arrays may take together before a scene's
+/// layers drop their top mips (see `texture_mip_bias`).
+const TEXTURE_ARRAY_BUDGET: u64 = 1 << 30;
+
+/// Bytes of a texture array with a full mip chain (a third more than the top level).
+fn texture_array_bytes(layers: usize, size: u32, encoding: crate::texture_stream::Encoding) -> u64 {
+    let texel = match encoding { crate::texture_stream::Encoding::Rgba8 => 4, crate::texture_stream::Encoding::Bc7 => 1 };
+    layers.max(1) as u64 * u64::from(size) * u64::from(size) * texel * 4 / 3
+}
+
 fn texture_array(gpu: &Gpu, label: &'static str, images: &[Option<&image::RgbaImage>], size: u32, format: wgpu::TextureFormat, encoding: crate::texture_stream::Encoding, fill: [u8; 4], cutout_layers: &[bool], tail: &[bool], profile: &mut crate::startup_profile::Trace) -> wgpu::Texture {
     #[cfg(target_arch = "wasm32")]
     {
@@ -2609,7 +2619,21 @@ impl Renderer {
         // Phones and tablets draw at most ~1200 lines: half-size layers
         // (a quarter of the memory and of the baking).
         let phone_bias = if cfg!(feature = "phone") { 1 } else { 0 };
-        let bias = u32::from(scene.graphics.texture_mip_bias).max(phone_bias).min(NORMAL_SIZE.ilog2() - 2);
+        let max_bias = NORMAL_SIZE.ilog2() - 2;
+        let mut bias = u32::from(scene.graphics.texture_mip_bias).max(phone_bias).min(max_bias);
+        // A memory budget for the two arrays: every layer costs the full
+        // layer size, however small its source. Warp Theft Auto's street
+        // props took it to 64 albedo + 91 normal layers, 1.9 GB of RGBA8 in
+        // a browser (no BC7 there), and Chromium ran out of GPU memory
+        // (release check, 10 December 2026). Over the budget, drop top mips
+        // until it fits (the renderer's log line shows the layer size).
+        // Renderable screen layers keep their size: only scenes without
+        // them shrink.
+        if scene.screen_layers.is_empty() {
+            let normal_layers = scene.textures.len() + scene.textures.iter().filter(|t| t.orm.is_some()).count();
+            while bias < max_bias && texture_array_bytes(scene.textures.len(), TEXTURE_SIZE >> bias, albedo_encoding)
+                + texture_array_bytes(normal_layers, NORMAL_SIZE >> bias, encoding) > TEXTURE_ARRAY_BUDGET { bias += 1; }
+        }
         let albedo_size = if scene.screen_layers.is_empty() { TEXTURE_SIZE >> bias } else { TEXTURE_SIZE };
         let normal_size = NORMAL_SIZE >> bias;
         let pipelines_only = PIPELINES_ONLY.load(std::sync::atomic::Ordering::Relaxed);
