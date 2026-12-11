@@ -8,6 +8,7 @@
 //! (`app::run_headless`) or from a JSON script (`app::script`), and serves
 //! live control over MCP through the `live` crate.
 pub mod api;
+pub mod cells;
 pub mod config;
 pub mod face;
 pub mod game;

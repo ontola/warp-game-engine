@@ -84,6 +84,7 @@ function M.add(p: any): any
 		face = 1, hp = HP, alive = true, down_t = 0.0, invuln = 1.0,
 		human = humans.spawn("keeper", { pos = v(x, spawn_at.y, 0), yaw = 1.2 }),
 		inv = { [T.TORCH] = 6, [T.LOG] = 10 },
+		bits = {},
 		pick = 1, blade = 1, slot = 1,
 		mine = { x = 0, y = 0, p = 0.0 }, swing = 0.0, swing_cd = 0.0, place_cd = 0.0, roll = 0.0, roll_cd = 0.0,
 		cursor = nil, mode = "play", module = 1, menu = 1, toast = nil, toast_t = 0.0,
@@ -303,9 +304,18 @@ local function dig(k: any, tx: number, ty: number, dt: number)
 	k.mine.p += dt * power / max(0.05, d.hard)
 	k.swing = max(k.swing, 0.01)
 	if k.mine.p >= 1 then
-		World.set(tx, ty, T.AIR)
-		local drop = T.drop(id)
-		if drop then give(k, drop, 1) end
+		-- A round bite out of the cells; every 64 cells of a kind make one item.
+		local got = cells.circle(tx + 0.5, ty + 0.5, 0.62, T.AIR, { hard = k.pick })
+		for mat, n in got do
+			local drop = T.drop(mat)
+			if drop then
+				k.bits[drop] = (k.bits[drop] or 0) + n
+				while k.bits[drop] >= 64 do
+					k.bits[drop] -= 64
+					give(k, drop, 1)
+				end
+			end
+		end
 		k.mined += 1
 		k.mine.p = 0
 		fx.burst(v(tx + 0.5, ty + 0.5, 0.3), { color = "#8a6a4a", count = 8, speed = 3, life = 0.35, size = 0.14, gravity = 14 })
@@ -316,7 +326,12 @@ end
 local function place(k: any, item: number, tx: number, ty: number)
 	if k.place_cd > 0 then return end
 	if not can_place_at(tx, ty) then return end
-	World.set(tx, ty, PLACES[item] or item)
+	local put = PLACES[item] or item
+	if type(T.def(put).shape) == "table" then
+		World.set(tx, ty, put)
+	elseif next(cells.circle(tx + 0.5, ty + 0.5, 0.6, put, { only = T.AIR })) == nil then
+		return
+	end
 	k.inv[item] -= 1
 	k.placed += 1
 	k.place_cd = 0.16
@@ -466,7 +481,8 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 		k.roll_cd = 0.85
 		k.invuln = max(k.invuln, 0.34)
 	end
-	if pressed.south and (b.grounded or ladder) then
+	local swim = bit32.band(Body.flags(b), Body.LIQUID) ~= 0
+	if pressed.south and (b.grounded or ladder or swim) then
 		b.vy = JUMP
 		k.jumped = true
 	end
@@ -477,15 +493,17 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 		b.vy = inp.move_y * CLIMB
 	elseif ladder and abs(inp.move_y) <= 0.3 and b.vy <= 0 and not b.grounded then
 		b.vy = 0
+	elseif swim then
+		b.vy = max(-3.5, b.vy - GRAVITY * 0.35 * dt)
+		if held.south then b.vy = max(b.vy, 4.5) end
 	else
 		b.vy = max(-MAX_FALL, b.vy - GRAVITY * dt)
 	end
 	Body.move(b, dt, { drop = inp.move_y < -0.6 and not ladder })
 	if b.y < 2 then b.x, b.y = spawn_at.x, spawn_at.y end
 
-	-- Hurting tiles (magma).
-	local under = T.def(World.get(b.x, b.y - 0.1))
-	if under.hurts and b.grounded then M.hurt(k, under.hurts, -k.face) end
+	-- Hurting cells (magma, fire).
+	if bit32.band(Body.flags(b), Body.HURT) ~= 0 then M.hurt(k, 12, -k.face) end
 
 	if k.mode == "build" then
 		local m, x0, y0, ok, why = build_spot(k, inp)

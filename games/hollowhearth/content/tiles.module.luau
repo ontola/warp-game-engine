@@ -46,6 +46,10 @@ T.BENCH = 29
 T.BEACON = 30
 T.STEM = 31
 T.PINE = 32
+T.WATER = 33
+T.STEAM = 34
+T.FIRE = 35
+T.SMOKE = 36
 
 local DEF: { [number]: any } = {
 	[T.AIR] = { name = "Air", solid = false, shape = "none" },
@@ -60,7 +64,7 @@ local DEF: { [number]: any } = {
 	[T.GLOWCAP] = { name = "Glowcap", solid = true, hard = 0.3, tier = 0, light = 0.6, shape = "block" },
 	[T.ROOT] = { name = "Old root", solid = true, hard = 1.1, tier = 1, drop = T.LOG, shape = "block" },
 	[T.BASALT] = { name = "Basalt", solid = true, hard = 1.6, tier = 2, shape = "block" },
-	[T.MAGMA] = { name = "Magma", solid = true, hard = 1.4, tier = 3, light = 0.9, shape = "block", hurts = 12 },
+	[T.MAGMA] = { name = "Magma", solid = false, hard = math.huge, tier = 99, drop = false, light = 0.9, shape = "none", hurts = 12 },
 	[T.VERDIGRIS] = { name = "Verdigris ore", solid = true, hard = 1.2, tier = 1, shape = "block" },
 	[T.IRONBLOOM] = { name = "Ironbloom ore", solid = true, hard = 1.6, tier = 2, shape = "block" },
 	[T.SUNSTEEL] = { name = "Sunsteel ore", solid = true, hard = 2.2, tier = 3, light = 0.25, shape = "block" },
@@ -81,6 +85,10 @@ local DEF: { [number]: any } = {
 	[T.BEACON] = { name = "Beacon", solid = false, hard = math.huge, tier = 99, drop = false, light = 0.5, shape = { 0.15, 0.85, 0, 0.9, -0.4, 0.1 } },
 	[T.STEM] = { name = "Glowcap stem", solid = false, hard = 0.5, tier = 0, drop = T.LOG, shape = { 0.3, 0.7, 0, 1, -0.45, -0.1 } },
 	[T.PINE] = { name = "Pine needles", solid = false, hard = 0.1, tier = 0, drop = false, shape = { 0, 1, 0, 1, -0.5, -0.1 } },
+	[T.WATER] = { name = "Water", solid = false, hard = math.huge, tier = 99, drop = false, shape = "none" },
+	[T.STEAM] = { name = "Steam", solid = false, hard = math.huge, tier = 99, drop = false, shape = "none" },
+	[T.FIRE] = { name = "Fire", solid = false, hard = math.huge, tier = 99, drop = false, light = 1.0, shape = "none", hurts = 8 },
+	[T.SMOKE] = { name = "Smoke", solid = false, hard = math.huge, tier = 99, drop = false, shape = "none" },
 }
 T.DEF = DEF
 
@@ -109,6 +117,48 @@ function T.drop(id: number): number?
 	local d = DEF[id]
 	if not d or d.drop == false then return nil end
 	return d.drop or id
+end
+
+-- The cell world (cells.material): how each kind falls, flows, burns
+-- and what a walker does with it. `hard` is the pick tier it needs.
+local BURN: { [number]: number } = { [T.LOG] = 0.03, [T.LEAVES] = 0.09, [T.PINE] = 0.09, [T.PLANKS] = 0.015,
+	[T.PLATFORM] = 0.02, [T.LADDER] = 0.02, [T.DOOR] = 0.015, [T.ROOT] = 0.01, [T.STEM] = 0.03 }
+local POWDER: { [number]: boolean } = { [T.SAND] = true }
+local CRISP: { [number]: boolean } = { [T.BRICK] = true, [T.PLANKS] = true, [T.PLATFORM] = true, [T.LADDER] = true, [T.DOOR] = true,
+	[T.TORCH] = true, [T.HEARTH] = true, [T.BENCH] = true, [T.BEACON] = true }
+function T.cells()
+	for id, d in DEF do
+		if id == T.AIR then
+			cells.material(id, { kind = "air" })
+			continue
+		end
+		local o: any = { hard = if d.tier == nil then 0 elseif d.tier >= 99 then 200 else d.tier, emit = d.light or 0,
+			crisp = CRISP[id] or false, burns = BURN[id] or 0, fire = T.FIRE }
+		if id == T.BEDROCK then o.hard = 255 end
+		if POWDER[id] then
+			o.kind = "powder"
+			o.density = 5
+		elseif d.shape == "block" then
+			o.kind = "solid"
+		else
+			o.kind = "solid"
+			o.walk = if d.platform then "platform" elseif d.ladder then "ladder" elseif d.door then "door" else "none"
+			if type(d.shape) == "table" then o.front = d.shape[6] end
+		end
+		cells.material(id, o)
+	end
+	cells.material(T.DIRT, { kind = "solid", hard = 0, skin = { T.GRASS, 2 } })
+	cells.material(T.MAGMA, { kind = "liquid", density = 3, flow = 2, emit = 0.9, hurt = true, front = 0.4, hard = 200 })
+	cells.material(T.WATER, { kind = "liquid", density = 1, flow = 6, front = 0.3, hard = 200 })
+	cells.material(T.STEAM, { kind = "gas", density = 0.05, life = { 60, 150 }, to = T.AIR, front = 0.15, hard = 200, walk = "none" })
+	cells.material(T.FIRE, { kind = "fire", emit = 1, life = { 18, 45 }, to = T.SMOKE, hurt = true, front = 0.3, hard = 200, walk = "none" })
+	cells.material(T.SMOKE, { kind = "gas", density = 0.08, life = { 40, 100 }, to = T.AIR, front = 0.1, hard = 200, walk = "none" })
+	-- Lava meets water: rock and steam. Water puts fire out. Lava lights wood.
+	cells.react(T.MAGMA, T.WATER, { to = T.BASALT, other_to = T.STEAM, chance = 0.5 })
+	cells.react(T.FIRE, T.WATER, { to = T.STEAM, chance = 0.6 })
+	for id, p in BURN do
+		cells.react(T.MAGMA, id, { other_to = T.FIRE, chance = p * 2 })
+	end
 end
 
 return T

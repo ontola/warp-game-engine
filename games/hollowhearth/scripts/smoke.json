@@ -123,6 +123,39 @@
       "capture": "cave.png"
     },
     {
+      "cmd": [
+        "lua command('clear 3.4 0 2.2')",
+        "lua command('pour 33 1.3 -2 3.2')",
+        "lua command('pour 4 0.8 2.2 3.4')"
+      ],
+      "note": "water and sand fall and settle"
+    },
+    {
+      "ticks": 50
+    },
+    {
+      "capture": "flow.png"
+    },
+    {
+      "cmd": [
+        "lua command('pour 12 0.6 -3.5 4')"
+      ],
+      "note": "lava meets the water"
+    },
+    {
+      "ticks": 40
+    },
+    {
+      "capture": "steam.png"
+    },
+    {
+      "ticks": 120
+    },
+    {
+      "expect": "/errors",
+      "equals": []
+    },
+    {
       "cmd": "lua command('tp 1021 400')"
     },
     {

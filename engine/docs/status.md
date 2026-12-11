@@ -236,6 +236,8 @@ Native Luau games can opt into [versioned, schema-validated local storage](stora
 
 Luau folder games support local library imports and dependency-aware hot reload ([guide](warp-cli.md#local-libraries)).
 
+Luau games can run a side-view falling-sand world of small cells (sand, water, lava, gas, fire) with collision, light and chunk meshes in the engine ([cells](warp-cli.md#cells)); Hollowhearth uses it.
+
 Luau entities can follow a parent, and native games can resolve named model sockets ([parenting](parenting.md)).
 
 - **Sideways** (rally) uses the shared Rust race simulation and Warp renderer on Windows and in the WebGPU Game Room. Each local driver has a chase view. Two drivers can share a keyboard in the browser, including joining a solo stage in progress. [Browser build](../../games/sideways/README.md#play-in-a-browser).

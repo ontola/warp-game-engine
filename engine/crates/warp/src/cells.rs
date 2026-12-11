@@ -1,0 +1,867 @@
+//! Falling-sand cells (`cells` in Luau): a side-view world of small square
+//! cells that sand, water, lava, gas and fire move through, drawn as 3D
+//! chunk meshes. Luau decides (materials, reactions, what a chunk holds, who
+//! digs where); this file computes (the simulation, collision queries,
+//! light and the chunk meshes). Documented for game authors in
+//! starter/types.d.luau and engine/docs/warp-cli.md ("Cells").
+//!
+//! The world is `width` x `height` cells of `size` metres, cell (0, 0) at
+//! the origin, y up, in chunks of 64 x 64 cells. A chunk exists once the
+//! game fills it (`cells.fill`, usually from a coarse tile grid that is
+//! roughened here so nothing looks square). Only chunks where something
+//! moved last tick are simulated, and only the dirty rectangle inside them,
+//! so a settled world costs nothing.
+//!
+//! Deterministic: every random choice hashes (x, y, tick), and chunks run
+//! bottom to top in a fixed order.
+use render::cluster::Vertex;
+
+pub const CHUNK: i32 = 64;
+const N: usize = (CHUNK * CHUNK) as usize;
+/// Light and back walls are kept per block of 8 x 8 cells.
+pub const BLOCK: i32 = 8;
+const BPC: i32 = CHUNK / BLOCK;
+
+pub const WALK_SOLID: u8 = 1;
+pub const WALK_PLATFORM: u8 = 2;
+pub const WALK_LADDER: u8 = 4;
+pub const WALK_DOOR: u8 = 8;
+pub const WALK_LIQUID: u8 = 16;
+pub const WALK_HURT: u8 = 32;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Kind { #[default] Air, Solid, Powder, Liquid, Gas, Fire }
+
+#[derive(Clone, Copy, Debug)]
+pub struct Material {
+    pub kind: Kind,
+    pub density: f32,
+    /// 0..255: what it takes to dig (`cells.circle` `hard`).
+    pub hard: u8,
+    /// Liquids: how far sideways a cell may run in one tick.
+    pub flow: u8,
+    /// 0..1: light it gives off.
+    pub emit: f32,
+    /// Ticks it lasts (random in min..=max), then it becomes `to`. 0: forever.
+    pub life: (u8, u8),
+    pub to: u8,
+    /// Chance per tick that fire next to it sets it alight (it becomes `fire`).
+    pub burns: f32,
+    pub fire: u8,
+    pub walk: u8,
+    /// Front face z (the back is at -0.5 m).
+    pub front: f32,
+    /// When filled: this material with air within `depth` cells above becomes `mat`.
+    pub skin: Option<(u8, u8)>,
+    /// Filled from a coarse grid without roughening (built things).
+    pub crisp: bool,
+}
+
+impl Default for Material {
+    fn default() -> Self {
+        Material { kind: Kind::Air, density: 0.0, hard: 0, flow: 0, emit: 0.0, life: (0, 0), to: 0, burns: 0.0, fire: 0,
+            walk: 0, front: 0.5, skin: None, crisp: false }
+    }
+}
+
+impl Material {
+    pub fn visible(&self) -> bool { self.kind != Kind::Air }
+    /// Hides what is behind it (side faces are drawn against what is not).
+    fn opaque(&self) -> bool { matches!(self.kind, Kind::Solid | Kind::Powder) }
+    fn moves(&self) -> bool { matches!(self.kind, Kind::Powder | Kind::Liquid | Kind::Gas) }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct React { pub other: u8, pub to: u8, pub other_to: u8, pub chance: f32 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Rect { x0: i32, y0: i32, x1: i32, y1: i32 }
+impl Rect {
+    const EMPTY: Rect = Rect { x0: CHUNK, y0: CHUNK, x1: -1, y1: -1 };
+    fn empty(&self) -> bool { self.x0 > self.x1 }
+    fn add(&mut self, x0: i32, y0: i32, x1: i32, y1: i32) {
+        self.x0 = self.x0.min(x0.max(0)); self.y0 = self.y0.min(y0.max(0));
+        self.x1 = self.x1.max(x1.min(CHUNK - 1)); self.y1 = self.y1.max(y1.min(CHUNK - 1));
+    }
+}
+
+struct Chunk {
+    mat: Box<[u8; N]>,
+    life: Box<[u8; N]>,
+    clock: Box<[u8; N]>,
+    /// Back wall per block (0: none).
+    wall: [u8; (BPC * BPC) as usize],
+    awake: Rect,
+    mesh_dirty: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Stats { pub chunks: usize, pub active: usize, pub moved: u64, pub meshed: u64, pub quads: usize, pub dropped: u64, pub step_us: u64 }
+
+pub struct Cells {
+    pub w: i32,
+    pub h: i32,
+    pub size: f32,
+    cw: i32,
+    ch: i32,
+    chunks: Vec<Option<Box<Chunk>>>,
+    pub mats: Vec<Material>,
+    reacts: Vec<Vec<React>>,
+    /// Ground height (metres) per block column for chunks not filled yet,
+    /// so caves under them are dark before they exist.
+    hint: Vec<f32>,
+    tick: u32,
+    stamp: u8,
+    pub stats: Stats,
+}
+
+fn hash(x: i32, y: i32, t: u32, salt: u32) -> u32 {
+    let mut h = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ t.wrapping_mul(0xcb1a_b31f) ^ salt.wrapping_mul(0x1656_67b1);
+    h ^= h >> 15; h = h.wrapping_mul(0x2c1b_3c6d); h ^= h >> 12; h = h.wrapping_mul(0x297a_2d39); h ^= h >> 15;
+    h
+}
+fn chance(x: i32, y: i32, t: u32, salt: u32) -> f32 { (hash(x, y, t, salt) >> 8) as f32 / (1u32 << 24) as f32 }
+
+/// Smooth value noise, about one bump per `scale` cells.
+fn vnoise(x: f32, y: f32, salt: u32) -> f32 {
+    let (ix, iy) = (x.floor() as i32, y.floor() as i32);
+    let (fx, fy) = (x - ix as f32, y - iy as f32);
+    let s = |t: f32| t * t * (3.0 - 2.0 * t);
+    let v = |a: i32, b: i32| chance(a, b, 0, salt) * 2.0 - 1.0;
+    let (u, w) = (s(fx), s(fy));
+    let a = v(ix, iy) + (v(ix + 1, iy) - v(ix, iy)) * u;
+    let b = v(ix, iy + 1) + (v(ix + 1, iy + 1) - v(ix, iy + 1)) * u;
+    a + (b - a) * w
+}
+
+impl Default for Cells {
+    fn default() -> Self { Cells::new(0, 0, 0.125) }
+}
+
+impl Cells {
+    pub fn new(w: i32, h: i32, size: f32) -> Cells {
+        let (cw, ch) = ((w + CHUNK - 1) / CHUNK, (h + CHUNK - 1) / CHUNK);
+        let mut chunks = Vec::new();
+        chunks.resize_with((cw * ch).max(0) as usize, || None);
+        let mut mats = vec![Material::default(); 256];
+        mats[0] = Material { front: -0.5, ..Default::default() };
+        Cells { w, h, size, cw, ch, chunks, mats, reacts: vec![Vec::new(); 256], hint: vec![f32::MIN; ((w + BLOCK - 1) / BLOCK).max(0) as usize],
+            tick: 0, stamp: 1, stats: Stats::default() }
+    }
+
+    pub fn chunk_count(&self) -> (i32, i32) { (self.cw, self.ch) }
+
+    pub fn define(&mut self, id: u8, m: Material) { self.mats[id as usize] = m; }
+    pub fn react(&mut self, a: u8, r: React) {
+        let list = &mut self.reacts[a as usize];
+        list.retain(|x| x.other != r.other);
+        list.push(r);
+    }
+    pub fn set_hint(&mut self, heights: &[f32]) {
+        for (i, h) in heights.iter().enumerate().take(self.hint.len()) { self.hint[i] = *h; }
+    }
+
+    fn index(&self, cx: i32, cy: i32) -> Option<usize> {
+        (cx >= 0 && cy >= 0 && cx < self.cw && cy < self.ch).then(|| (cy * self.cw + cx) as usize)
+    }
+    pub fn filled(&self, cx: i32, cy: i32) -> bool { self.index(cx, cy).is_some_and(|i| self.chunks[i].is_some()) }
+
+    /// The material at cell (x, y); None outside the world or in a chunk not filled yet.
+    #[inline]
+    pub fn get(&self, x: i32, y: i32) -> Option<u8> {
+        let i = self.index(x.div_euclid(CHUNK), y.div_euclid(CHUNK))?;
+        let c = self.chunks[i].as_ref()?;
+        Some(c.mat[(y.rem_euclid(CHUNK) * CHUNK + x.rem_euclid(CHUNK)) as usize])
+    }
+
+    /// Wake the cells around (x, y) for the next tick.
+    fn wake(&mut self, x: i32, y: i32) {
+        for (cx, cy) in [((x - 1).div_euclid(CHUNK), (y - 1).div_euclid(CHUNK)), ((x + 1).div_euclid(CHUNK), (y - 1).div_euclid(CHUNK)),
+            ((x - 1).div_euclid(CHUNK), (y + 1).div_euclid(CHUNK)), ((x + 1).div_euclid(CHUNK), (y + 1).div_euclid(CHUNK))] {
+            let Some(i) = self.index(cx, cy) else { continue };
+            if let Some(c) = self.chunks[i].as_mut() {
+                let (ox, oy) = (cx * CHUNK, cy * CHUNK);
+                c.awake.add(x - 1 - ox, y - 1 - oy, x + 1 - ox, y + 1 - oy);
+            }
+        }
+    }
+
+    fn mark_mesh(&mut self, x: i32, y: i32) {
+        // A change on a chunk edge also changes the neighbour's side faces and light.
+        let (cx, cy) = (x.div_euclid(CHUNK), y.div_euclid(CHUNK));
+        let (lx, ly) = (x.rem_euclid(CHUNK), y.rem_euclid(CHUNK));
+        let mut mark = |cx: i32, cy: i32| if let Some(i) = self.index(cx, cy) && let Some(c) = self.chunks[i].as_mut() { c.mesh_dirty = true };
+        mark(cx, cy);
+        if lx == 0 { mark(cx - 1, cy) }
+        if lx == CHUNK - 1 { mark(cx + 1, cy) }
+        if ly == 0 { mark(cx, cy - 1) }
+        if ly == CHUNK - 1 { mark(cx, cy + 1) }
+    }
+
+    fn life_for(&self, m: u8, x: i32, y: i32) -> u8 {
+        let (lo, hi) = self.mats[m as usize].life;
+        if hi == 0 { return 0; }
+        lo.max(1) + (hash(x, y, self.tick, 7) % (hi.saturating_sub(lo) as u32 + 1)) as u8
+    }
+
+    /// Put material `m` at cell (x, y). False outside filled chunks.
+    pub fn set(&mut self, x: i32, y: i32, m: u8) -> bool {
+        let life = self.life_for(m, x, y);
+        let Some(i) = self.index(x.div_euclid(CHUNK), y.div_euclid(CHUNK)) else { return false };
+        let Some(c) = self.chunks[i].as_mut() else { return false };
+        let at = (y.rem_euclid(CHUNK) * CHUNK + x.rem_euclid(CHUNK)) as usize;
+        if c.mat[at] == m { return true; }
+        let lit = self.mats[c.mat[at] as usize].emit > 0.0 || self.mats[m as usize].emit > 0.0;
+        c.mat[at] = m;
+        c.life[at] = life;
+        c.clock[at] = self.stamp;
+        self.wake(x, y);
+        self.mark_mesh(x, y);
+        if lit {
+            // Light reaches the chunks around.
+            let (cx, cy) = (x.div_euclid(CHUNK), y.div_euclid(CHUNK));
+            for dy in -1..=1 { for dx in -1..=1 {
+                if let Some(j) = self.index(cx + dx, cy + dy) && let Some(n) = self.chunks[j].as_mut() { n.mesh_dirty = true; }
+            } }
+        }
+        true
+    }
+
+    fn swap(&mut self, x: i32, y: i32, x2: i32, y2: i32) {
+        let (Some(i), Some(j)) = (self.index(x.div_euclid(CHUNK), y.div_euclid(CHUNK)), self.index(x2.div_euclid(CHUNK), y2.div_euclid(CHUNK))) else { return };
+        let a = (y.rem_euclid(CHUNK) * CHUNK + x.rem_euclid(CHUNK)) as usize;
+        let b = (y2.rem_euclid(CHUNK) * CHUNK + x2.rem_euclid(CHUNK)) as usize;
+        let stamp = self.stamp;
+        let (am, al) = { let c = self.chunks[i].as_ref().unwrap(); (c.mat[a], c.life[a]) };
+        let (bm, bl) = { let c = self.chunks[j].as_ref().unwrap(); (c.mat[b], c.life[b]) };
+        { let c = self.chunks[i].as_mut().unwrap(); c.mat[a] = bm; c.life[a] = bl; c.clock[a] = stamp; }
+        { let c = self.chunks[j].as_mut().unwrap(); c.mat[b] = am; c.life[b] = al; c.clock[b] = stamp; }
+        self.wake(x, y); self.wake(x2, y2);
+        self.mark_mesh(x, y); self.mark_mesh(x2, y2);
+        self.stats.moved += 1;
+    }
+
+    /// Can a cell of `m` move into the cell holding `t`?
+    #[inline]
+    fn enters(&self, m: &Material, t: Option<u8>) -> bool {
+        let Some(t) = t else { return false };
+        let d = &self.mats[t as usize];
+        match d.kind {
+            Kind::Air => true,
+            Kind::Liquid | Kind::Gas => m.density > d.density && !(m.kind == Kind::Gas && d.kind == Kind::Liquid),
+            _ => false,
+        }
+    }
+
+    /// One tick of the simulation.
+    pub fn step(&mut self) {
+        let started = std::time::Instant::now();
+        self.tick = self.tick.wrapping_add(1);
+        self.stamp = (self.tick % 255) as u8 + 1;
+        let mut work: Vec<(i32, i32, Rect)> = Vec::new();
+        for cy in 0..self.ch {
+            for cx in 0..self.cw {
+                let i = (cy * self.cw + cx) as usize;
+                if let Some(c) = self.chunks[i].as_mut() && !c.awake.empty() {
+                    work.push((cx, cy, c.awake));
+                    c.awake = Rect::EMPTY;
+                }
+            }
+        }
+        self.stats.active = work.len();
+        for (cx, cy, r) in work {
+            let (ox, oy) = (cx * CHUNK, cy * CHUNK);
+            for ly in r.y0..=r.y1 {
+                let flip = (ly + self.tick as i32) & 1 == 1;
+                for k in 0..=(r.x1 - r.x0) {
+                    let lx = if flip { r.x1 - k } else { r.x0 + k };
+                    self.update(ox + lx, oy + ly);
+                }
+            }
+        }
+        self.stats.step_us = started.elapsed().as_micros() as u64;
+    }
+
+    fn update(&mut self, x: i32, y: i32) {
+        let Some(i) = self.index(x.div_euclid(CHUNK), y.div_euclid(CHUNK)) else { return };
+        let at = (y.rem_euclid(CHUNK) * CHUNK + x.rem_euclid(CHUNK)) as usize;
+        let (m, clock) = { let Some(c) = self.chunks[i].as_ref() else { return }; (c.mat[at], c.clock[at]) };
+        if clock == self.stamp { return; }
+        let def = self.mats[m as usize];
+        if def.kind == Kind::Air || (def.kind == Kind::Solid && self.reacts[m as usize].is_empty()) { return; }
+        let t = self.tick;
+        // Lifetime.
+        if def.life.1 > 0 {
+            let c = self.chunks[i].as_mut().unwrap();
+            if c.life[at] <= 1 {
+                self.set(x, y, def.to);
+                return;
+            }
+            c.life[at] -= 1;
+            self.wake(x, y);
+        }
+        // Reactions with the four neighbours, and fire spreading.
+        let mut waiting = false;
+        let reacts = &self.reacts[m as usize];
+        if !reacts.is_empty() || def.kind == Kind::Fire {
+            let reacts = reacts.clone();
+            for (k, (dx, dy)) in [(0, 1), (1, 0), (0, -1), (-1, 0)].into_iter().enumerate() {
+                let (nx, ny) = (x + dx, y + dy);
+                let Some(n) = self.get(nx, ny) else { continue };
+                if let Some(r) = reacts.iter().find(|r| r.other == n) {
+                    waiting = true;
+                    if chance(x, y, t, 11 + k as u32) < r.chance {
+                        self.set(x, y, r.to);
+                        self.set(nx, ny, r.other_to);
+                        return;
+                    }
+                }
+                if def.kind == Kind::Fire {
+                    let nd = self.mats[n as usize];
+                    if nd.burns > 0.0 {
+                        waiting = true;
+                        if chance(nx, ny, t, 23 + k as u32) < nd.burns { self.set(nx, ny, nd.fire); }
+                    }
+                }
+            }
+            if waiting { self.wake(x, y); }
+        }
+        let side = if hash(x, y, t, 3) & 1 == 0 { 1 } else { -1 };
+        match def.kind {
+            Kind::Powder => {
+                if self.enters(&def, self.get(x, y - 1)) { self.swap(x, y, x, y - 1); return; }
+                for dx in [side, -side] {
+                    if self.enters(&def, self.get(x + dx, y - 1)) && self.enters(&def, self.get(x + dx, y)) {
+                        self.swap(x, y, x + dx, y - 1); return;
+                    }
+                }
+            }
+            Kind::Liquid => {
+                if self.enters(&def, self.get(x, y - 1)) { self.swap(x, y, x, y - 1); return; }
+                for dx in [side, -side] {
+                    if self.enters(&def, self.get(x + dx, y - 1)) && self.enters(&def, self.get(x + dx, y)) {
+                        self.swap(x, y, x + dx, y - 1); return;
+                    }
+                }
+                for dx in [side, -side] {
+                    let mut to = 0;
+                    for k in 1..=def.flow.max(1) as i32 {
+                        if !self.enters(&def, self.get(x + dx * k, y)) { break; }
+                        to = k;
+                        if self.enters(&def, self.get(x + dx * k, y - 1)) { break; }
+                    }
+                    if to > 0 { self.swap(x, y, x + dx * to, y); return; }
+                }
+            }
+            Kind::Gas => {
+                if self.enters(&def, self.get(x, y + 1)) && chance(x, y, t, 5) < 0.8 { self.swap(x, y, x, y + 1); return; }
+                for dx in [side, -side] {
+                    if self.enters(&def, self.get(x + dx, y + 1)) { self.swap(x, y, x + dx, y + 1); return; }
+                }
+                if self.enters(&def, self.get(x + side, y)) { self.swap(x, y, x + side, y); return; }
+                self.wake(x, y);
+            }
+            _ => {}
+        }
+    }
+
+    /// Fill chunk (cx, cy) from a coarse grid: `coarse` holds (k + 2)^2
+    /// materials, k = 64 / scale, the chunk's own cells plus one coarse cell
+    /// of border all round, row by row from the bottom. Edges are roughened
+    /// by `jitter` coarse cells (crisp materials are not). `walls`: k * k
+    /// back walls (scale must be 8 for walls).
+    pub fn fill(&mut self, cx: i32, cy: i32, coarse: &[u8], scale: i32, jitter: f32, walls: Option<&[u8]>) -> Result<(), String> {
+        let Some(i) = self.index(cx, cy) else { return Err(format!("cells.fill: chunk {cx},{cy} is outside the world")) };
+        if !(1..=CHUNK).contains(&scale) || CHUNK % scale != 0 { return Err("cells.fill: scale must divide 64".into()); }
+        let k = CHUNK / scale;
+        let n = (k + 2) as usize;
+        if coarse.len() != n * n { return Err(format!("cells.fill: expected {} coarse cells ((64 / scale + 2)^2), got {}", n * n, coarse.len())); }
+        let (x0, y0) = (cx * CHUNK, cy * CHUNK);
+        let gx0 = cx * k - 1;
+        let gy0 = cy * k - 1;
+        let s = scale as f32;
+        let sample = |x: i32, y: i32| -> u8 {
+            let (fx, fy) = ((x as f32 + 0.5) / s, (y as f32 + 0.5) / s);
+            let pick = |fx: f32, fy: f32| {
+                let ix = (fx.floor() as i32 - gx0).clamp(0, k + 1) as usize;
+                let iy = (fy.floor() as i32 - gy0).clamp(0, k + 1) as usize;
+                coarse[iy * n + ix]
+            };
+            let straight = pick(fx, fy);
+            if jitter <= 0.0 || self.mats[straight as usize].crisp { return straight; }
+            let f = 1.0 / s;
+            let jx = vnoise(x as f32 * f * 1.3, y as f32 * f * 1.3, 1) * 0.7 + vnoise(x as f32 * f * 3.1, y as f32 * f * 3.1, 2) * 0.3;
+            let jy = vnoise(x as f32 * f * 1.3, y as f32 * f * 1.3, 3) * 0.7 + vnoise(x as f32 * f * 3.1, y as f32 * f * 3.1, 4) * 0.3;
+            let m = pick(fx + jx * jitter, fy + jy * jitter);
+            if self.mats[m as usize].crisp { straight } else { m }
+        };
+        let mut c = Box::new(Chunk { mat: Box::new([0; N]), life: Box::new([0; N]), clock: Box::new([0; N]), wall: [0; (BPC * BPC) as usize],
+            awake: Rect::EMPTY, mesh_dirty: true });
+        for ly in 0..CHUNK {
+            for lx in 0..CHUNK {
+                let (x, y) = (x0 + lx, y0 + ly);
+                let mut m = sample(x, y);
+                if let Some((skin, depth)) = self.mats[m as usize].skin {
+                    if (1..=depth as i32).any(|d| self.mats[sample(x, y + d) as usize].kind == Kind::Air) { m = skin; }
+                }
+                let at = (ly * CHUNK + lx) as usize;
+                c.mat[at] = m;
+                c.life[at] = self.life_for(m, x, y);
+                if self.mats[m as usize].moves() || self.mats[m as usize].life.1 > 0 { c.awake.add(lx, ly, lx, ly); }
+            }
+        }
+        if let Some(w) = walls {
+            if scale != BLOCK || w.len() != (BPC * BPC) as usize { return Err("cells.fill: walls need scale 8 and 64 entries".into()); }
+            c.wall.copy_from_slice(w);
+        }
+        self.chunks[i] = Some(c);
+        // Neighbours' edge faces and light change too.
+        for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+            if let Some(j) = self.index(cx + dx, cy + dy) && let Some(n) = self.chunks[j].as_mut() {
+                n.mesh_dirty = true;
+                // Let what rests on the edge fall into the new chunk.
+                let (ax, ay, bx, by) = match (dx, dy) { (-1, 0) => (CHUNK - 1, 0, CHUNK - 1, CHUNK - 1), (1, 0) => (0, 0, 0, CHUNK - 1),
+                    (0, -1) => (0, CHUNK - 1, CHUNK - 1, CHUNK - 1), _ => (0, 0, CHUNK - 1, 0) };
+                n.awake.add(ax, ay, bx, by);
+            }
+        }
+        self.stats.chunks = self.chunks.iter().filter(|c| c.is_some()).count();
+        Ok(())
+    }
+
+    /// Chunks around the observers (metres) not filled yet, nearest first.
+    pub fn wanted(&self, observers: &[[f32; 2]], rx: f32, ry: f32, max: usize) -> Vec<(i32, i32)> {
+        let mut out: Vec<(f32, i32, i32)> = Vec::new();
+        let cm = CHUNK as f32 * self.size;
+        for o in observers {
+            for cy in ((o[1] - ry) / cm).floor() as i32..=((o[1] + ry) / cm).floor() as i32 {
+                for cx in ((o[0] - rx) / cm).floor() as i32..=((o[0] + rx) / cm).floor() as i32 {
+                    if self.index(cx, cy).is_none() || self.filled(cx, cy) { continue; }
+                    let d = ((cx as f32 + 0.5) * cm - o[0]).powi(2) + ((cy as f32 + 0.5) * cm - o[1]).powi(2);
+                    if let Some(e) = out.iter_mut().find(|e| e.1 == cx && e.2 == cy) { e.0 = e.0.min(d) } else { out.push((d, cx, cy)) }
+                }
+            }
+        }
+        out.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2)).then(a.1.cmp(&b.1)));
+        out.into_iter().take(max).map(|(_, x, y)| (x, y)).collect()
+    }
+
+    /// Filled chunks whose mesh is out of date.
+    pub fn dirty(&self) -> Vec<(i32, i32)> {
+        let mut out = Vec::new();
+        for (i, c) in self.chunks.iter().enumerate() {
+            if let Some(c) = c && c.mesh_dirty { out.push((i as i32 % self.cw, i as i32 / self.cw)); }
+        }
+        out
+    }
+
+    pub fn cell_of(&self, x: f32, y: f32) -> (i32, i32) { ((x / self.size).floor() as i32, (y / self.size).floor() as i32) }
+
+    /// Walk flags of every cell touching the box (metres); a chunk not
+    /// filled yet or the world's edge counts as solid.
+    pub fn walk(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> u8 {
+        let (a, b) = self.cell_of(x0, y0);
+        let (c, d) = self.cell_of(x1 - 1e-4, y1 - 1e-4);
+        let mut f = 0;
+        for y in b..=d {
+            for x in a..=c {
+                f |= match self.get(x, y) { Some(m) => self.mats[m as usize].walk, None => WALK_SOLID };
+            }
+        }
+        f
+    }
+
+    /// Replace cells within `r` metres of (x, y) with `m`. `hard`: only
+    /// cells at most that hard; `only`: only cells of that material.
+    /// Returns how many of each material were replaced.
+    pub fn circle(&mut self, x: f32, y: f32, r: f32, m: u8, hard: u8, only: Option<u8>) -> Vec<(u8, u32)> {
+        let mut counts: Vec<(u8, u32)> = Vec::new();
+        let (a, b) = self.cell_of(x - r, y - r);
+        let (c, d) = self.cell_of(x + r, y + r);
+        let s = self.size;
+        for cy in b..=d {
+            for cx in a..=c {
+                let (px, py) = ((cx as f32 + 0.5) * s - x, (cy as f32 + 0.5) * s - y);
+                if px * px + py * py > r * r { continue; }
+                let Some(old) = self.get(cx, cy) else { continue };
+                if old == m || only.is_some_and(|o| o != old) || self.mats[old as usize].hard > hard { continue; }
+                if self.set(cx, cy, m) {
+                    match counts.iter_mut().find(|e| e.0 == old) { Some(e) => e.1 += 1, None => counts.push((old, 1)) }
+                }
+            }
+        }
+        counts
+    }
+
+    /// Fill the box (metres) with `m`; with `only`, replace just that material.
+    pub fn rect(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, m: u8, only: Option<u8>) -> u32 {
+        let (a, b) = self.cell_of(x0 + 1e-4, y0 + 1e-4);
+        let (c, d) = self.cell_of(x1 - 1e-4, y1 - 1e-4);
+        let mut n = 0;
+        for y in b..=d {
+            for x in a..=c {
+                if only.is_some_and(|o| self.get(x, y) != Some(o)) { continue; }
+                if self.get(x, y).is_some() && self.set(x, y, m) { n += 1; }
+            }
+        }
+        n
+    }
+
+    /// Count cells of `m` in the box (metres); `m` None: every non-air cell.
+    pub fn count(&self, x0: f32, y0: f32, x1: f32, y1: f32, m: Option<u8>) -> u32 {
+        let (a, b) = self.cell_of(x0 + 1e-4, y0 + 1e-4);
+        let (c, d) = self.cell_of(x1 - 1e-4, y1 - 1e-4);
+        let mut n = 0;
+        for y in b..=d {
+            for x in a..=c {
+                if let Some(v) = self.get(x, y) && match m { Some(m) => v == m, None => self.mats[v as usize].kind != Kind::Air } { n += 1; }
+            }
+        }
+        n
+    }
+
+    /// The most common visible material in the box (metres), how many
+    /// cells of it, and how many cells the box holds; None where a chunk is
+    /// not filled yet.
+    pub fn major(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> Option<(u8, u32, u32)> {
+        let (a, b) = self.cell_of(x0 + 1e-4, y0 + 1e-4);
+        let (c, d) = self.cell_of(x1 - 1e-4, y1 - 1e-4);
+        let mut counts = [0u32; 256];
+        let mut total = 0;
+        for y in b..=d {
+            for x in a..=c {
+                let m = self.get(x, y)?;
+                total += 1;
+                if self.mats[m as usize].visible() { counts[m as usize] += 1; }
+            }
+        }
+        let (m, n) = counts.iter().enumerate().max_by_key(|(i, n)| (**n, std::cmp::Reverse(*i))).map(|(i, n)| (i as u8, *n))?;
+        Some(if n == 0 { (0, 0, total) } else { (m, n, total) })
+    }
+
+    /// First cell along the segment whose walk flags meet `mask` (and any
+    /// visible cell when mask is 0): its cell coordinates and material.
+    pub fn ray(&self, x0: f32, y0: f32, x1: f32, y1: f32, mask: u8) -> Option<(i32, i32, u8)> {
+        let len = ((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt();
+        let steps = (len / (self.size * 0.5)).ceil().max(1.0) as i32;
+        for k in 0..=steps {
+            let t = k as f32 / steps as f32;
+            let (cx, cy) = self.cell_of(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+            let Some(m) = self.get(cx, cy) else { return None };
+            let d = &self.mats[m as usize];
+            if if mask == 0 { d.visible() } else { d.walk & mask != 0 } { return Some((cx, cy, m)); }
+        }
+        None
+    }
+
+    pub fn wall(&self, x: f32, y: f32) -> Option<u8> {
+        let (cx, cy) = self.cell_of(x, y);
+        let i = self.index(cx.div_euclid(CHUNK), cy.div_euclid(CHUNK))?;
+        let c = self.chunks[i].as_ref()?;
+        Some(c.wall[((cy.rem_euclid(CHUNK) / BLOCK) * BPC + cx.rem_euclid(CHUNK) / BLOCK) as usize])
+    }
+
+    pub fn set_wall(&mut self, x: f32, y: f32, w: u8) -> bool {
+        let (cx, cy) = self.cell_of(x, y);
+        let Some(i) = self.index(cx.div_euclid(CHUNK), cy.div_euclid(CHUNK)) else { return false };
+        let Some(c) = self.chunks[i].as_mut() else { return false };
+        c.wall[((cy.rem_euclid(CHUNK) / BLOCK) * BPC + cx.rem_euclid(CHUNK) / BLOCK) as usize] = w;
+        c.mesh_dirty = true;
+        true
+    }
+
+    /// The highest solid cell in column `x` (cell), as a cell row; chunks
+    /// not filled yet stand solid below the hint. -1: none.
+    pub fn top(&self, x: i32) -> i32 {
+        if x < 0 || x >= self.w { return -1; }
+        let hint = self.hint.get((x / BLOCK) as usize).copied().unwrap_or(f32::MIN);
+        let hint_row = if hint == f32::MIN { -1 } else { (hint / self.size).floor() as i32 - 1 };
+        let cx = x / CHUNK;
+        for cy in (0..self.ch).rev() {
+            match self.index(cx, cy).and_then(|i| self.chunks[i].as_ref()) {
+                None => {
+                    let top_row = cy * CHUNK + CHUNK - 1;
+                    if hint_row >= cy * CHUNK { return hint_row.min(top_row); }
+                }
+                Some(c) => {
+                    for ly in (0..CHUNK).rev() {
+                        if self.mats[c.mat[(ly * CHUNK + x % CHUNK) as usize] as usize].opaque() { return cy * CHUNK + ly; }
+                    }
+                }
+            }
+        }
+        -1
+    }
+
+    /// Light at block (bx, by) from the sky (0..1) for column tops `tops`
+    /// (block rows, indexed from `tx0`).
+    fn sky_at(tops: &[i32], tx0: i32, bx: i32, by: i32) -> f32 {
+        let mut best: f32 = 0.0;
+        for dx in -3..=3i32 {
+            let Some(&t) = tops.get((bx + dx - tx0) as usize) else { continue };
+            let mut l = if by > t { 1.0 } else { 1.0 - (t - by + 1) as f32 * 0.12 };
+            l -= dx.abs() as f32 * 0.16;
+            best = best.max(l);
+        }
+        best.clamp(0.0, 0.999)
+    }
+
+    /// Light per block around chunk (cx, cy): (sky, emit) on a grid of
+    /// (BPC + 2)^2 blocks, the chunk's own plus one all round.
+    fn light_grid(&self, cx: i32, cy: i32) -> (Vec<f32>, Vec<f32>) {
+        let g = (BPC + 2) as usize;
+        let (bx0, by0) = (cx * BPC - 1, cy * BPC - 1);
+        let tx0 = bx0 - 3;
+        let tops: Vec<i32> = (0..(g as i32 + 6)).map(|i| {
+            let bx = tx0 + i;
+            // The block row of the column's top, from its middle cell.
+            let t = self.top(bx * BLOCK + BLOCK / 2);
+            if t < 0 { -1 } else { t / BLOCK }
+        }).collect();
+        let mut sky = vec![0.0; g * g];
+        for gy in 0..g { for gx in 0..g { sky[gy * g + gx] = Self::sky_at(&tops, tx0, bx0 + gx as i32, by0 + gy as i32); } }
+        // Emitters within 9 blocks: the brightest cell of each block.
+        let mut emit = vec![0.0f32; g * g];
+        let reach = 9;
+        for by in (by0 - reach)..(by0 + g as i32 + reach) {
+            for bx in (bx0 - reach)..(bx0 + g as i32 + reach) {
+                let (kx, ky) = (bx.div_euclid(BPC), by.div_euclid(BPC));
+                let Some(c) = self.index(kx, ky).and_then(|i| self.chunks[i].as_ref()) else { continue };
+                let (lx0, ly0) = (bx.rem_euclid(BPC) * BLOCK, by.rem_euclid(BPC) * BLOCK);
+                let mut s: f32 = 0.0;
+                let mut lit = 0;
+                for ly in ly0..ly0 + BLOCK { for lx in lx0..lx0 + BLOCK {
+                    let e = self.mats[c.mat[(ly * CHUNK + lx) as usize] as usize].emit;
+                    if e > 0.0 { s = s.max(e); lit += 1; }
+                } }
+                if lit == 0 { continue; }
+                // A lone spark lights less than a pool.
+                let strength = s * (0.55 + 0.45 * (lit as f32 / 12.0).min(1.0));
+                let r = 3.0 + strength * 6.0;
+                for gy in 0..g { for gx in 0..g {
+                    let (dx, dy) = ((bx0 + gx as i32 - bx) as f32, (by0 + gy as i32 - by) as f32);
+                    let l = strength * (1.0 - (dx * dx + dy * dy).sqrt() / (r + 0.5));
+                    let e = &mut emit[gy * g + gx];
+                    if l > *e { *e = l; }
+                } }
+            }
+        }
+        (sky, emit)
+    }
+
+    /// Light (sky, emit) at a point in metres.
+    pub fn light(&self, x: f32, y: f32) -> (f32, f32) {
+        let (cx, cy) = self.cell_of(x, y);
+        let (kx, ky) = (cx.div_euclid(CHUNK), cy.div_euclid(CHUNK));
+        let (sky, emit) = self.light_grid(kx, ky);
+        let g = (BPC + 2) as usize;
+        let gx = (cx.rem_euclid(CHUNK) / BLOCK + 1) as usize;
+        let gy = (cy.rem_euclid(CHUNK) / BLOCK + 1) as usize;
+        (sky[gy * g + gx], emit[gy * g + gx])
+    }
+
+    /// The vertices of chunk (cx, cy), relative to its centre, at most
+    /// `max_quads` quads (the rest are dropped and counted). Every quad is
+    /// four vertices; uv.x = material * 4 + face (0 front, 1 side, 2 top,
+    /// 3 back wall), uv.y = round(emit * 63) + sky.
+    pub fn mesh(&mut self, cx: i32, cy: i32, max_quads: usize) -> (Vec<Vertex>, usize) {
+        let mut out: Vec<Vertex> = Vec::with_capacity(max_quads * 4);
+        let Some(i) = self.index(cx, cy) else { return (out, 0) };
+        if self.chunks[i].is_none() { return (out, 0); }
+        let (sky, emit) = self.light_grid(cx, cy);
+        let c = self.chunks[i].as_ref().unwrap();
+        let s = self.size;
+        let half = CHUNK as f32 * s * 0.5;
+        let (ox, oy) = (cx as f32 * CHUNK as f32 * s + half, cy as f32 * CHUNK as f32 * s + half);
+        let (x0, y0) = (cx * CHUNK, cy * CHUNK);
+        let g = (BPC + 2) as usize;
+        let bm = BLOCK as f32 * s;
+        // Bilinear light between block centres.
+        let light = |px: f32, py: f32| -> f32 {
+            let fx = ((px - (x0 as f32 * s)) / bm - 0.5 + 1.0).clamp(0.0, g as f32 - 1.001);
+            let fy = ((py - (y0 as f32 * s)) / bm - 0.5 + 1.0).clamp(0.0, g as f32 - 1.001);
+            let (ix, iy) = (fx.floor() as usize, fy.floor() as usize);
+            let (tx, ty) = (fx - ix as f32, fy - iy as f32);
+            let at = |v: &Vec<f32>| {
+                let a = v[iy * g + ix] + (v[iy * g + ix + 1] - v[iy * g + ix]) * tx;
+                let b = v[(iy + 1) * g + ix] + (v[(iy + 1) * g + ix + 1] - v[(iy + 1) * g + ix]) * tx;
+                a + (b - a) * ty
+            };
+            (at(&emit).clamp(0.0, 1.0) * 63.0 + 0.5).floor() + at(&sky).clamp(0.0, 0.999)
+        };
+        let mut dropped = 0usize;
+        let mut quad = |out: &mut Vec<Vertex>, u: f32, n: [f32; 3], p: [[f32; 3]; 4]| {
+            if out.len() / 4 >= max_quads { dropped += 1; return; }
+            for v in p {
+                out.push(Vertex { pos: [v[0] - ox, v[1] - oy, v[2]], normal: n, uv: [u, light(v[0], v[1])] });
+            }
+        };
+        let get = |lx: i32, ly: i32| -> u8 {
+            if (0..CHUNK).contains(&lx) && (0..CHUNK).contains(&ly) { c.mat[(ly * CHUNK + lx) as usize] }
+            else { self.get(x0 + lx, y0 + ly).unwrap_or(1) }
+        };
+        let mats = &self.mats;
+        // How far forward a neighbour reaches, for side faces.
+        let front_of = |m: u8| -> f32 { let d = &mats[m as usize]; if d.visible() { d.front } else { -0.5 } };
+        for by in 0..BPC {
+            for bx in 0..BPC {
+                let (lx0, ly0) = (bx * BLOCK, by * BLOCK);
+                // Fronts: runs per row, merged upward while identical.
+                let mut open: Vec<(i32, i32, u8, i32)> = Vec::new(); // (x0, x1, mat, y0)
+                let mut all_opaque = true;
+                for ly in ly0..=ly0 + BLOCK {
+                    let mut runs: Vec<(i32, i32, u8)> = Vec::new();
+                    if ly < ly0 + BLOCK {
+                        let mut lx = lx0;
+                        while lx < lx0 + BLOCK {
+                            let m = c.mat[(ly * CHUNK + lx) as usize];
+                            if !mats[m as usize].opaque() { all_opaque = false; }
+                            let mut e = lx + 1;
+                            while e < lx0 + BLOCK && c.mat[(ly * CHUNK + e) as usize] == m { e += 1; }
+                            if mats[m as usize].visible() { runs.push((lx, e, m)); }
+                            lx = e;
+                        }
+                    }
+                    let mut next = Vec::new();
+                    for o in open.drain(..) {
+                        if let Some(k) = runs.iter().position(|r| r.0 == o.0 && r.1 == o.1 && r.2 == o.2) {
+                            runs.remove(k);
+                            next.push(o);
+                        } else {
+                            let (ax, bx_, ay, by_) = ((x0 + o.0) as f32 * s, (x0 + o.1) as f32 * s, (y0 + o.3) as f32 * s, (y0 + ly) as f32 * s);
+                            let z = mats[o.2 as usize].front;
+                            quad(&mut out, o.2 as f32 * 4.0, [0.0, 0.0, 1.0], [[ax, ay, z], [bx_, ay, z], [bx_, by_, z], [ax, by_, z]]);
+                        }
+                    }
+                    for r in runs { next.push((r.0, r.1, r.2, ly)); }
+                    open = next;
+                }
+                // Back wall behind what is not solid.
+                let w = c.wall[(by * BPC + bx) as usize];
+                if w != 0 && !all_opaque {
+                    let (ax, bx_, ay, by_) = ((x0 + lx0) as f32 * s, (x0 + lx0 + BLOCK) as f32 * s, (y0 + ly0) as f32 * s, (y0 + ly0 + BLOCK) as f32 * s);
+                    quad(&mut out, w as f32 * 4.0 + 3.0, [0.0, 0.0, 1.0], [[ax, ay, -0.5], [bx_, ay, -0.5], [bx_, by_, -0.5], [ax, by_, -0.5]]);
+                }
+                // Side faces where a cell stands in front of its neighbour.
+                // Vertical edges (left, right), merged along y.
+                for dir in [-1i32, 1] {
+                    for lx in lx0..lx0 + BLOCK {
+                        let mut run: Option<(i32, u8, f32, f32)> = None; // (y0, mat, zlo, zhi)
+                        for ly in ly0..=ly0 + BLOCK {
+                            let cur = if ly < ly0 + BLOCK {
+                                let m = c.mat[(ly * CHUNK + lx) as usize];
+                                let (zf, zn) = (front_of(m), front_of(get(lx + dir, ly)));
+                                (mats[m as usize].visible() && zf > zn + 1e-3).then_some((m, zn, zf))
+                            } else { None };
+                            if let Some((ry, rm, rlo, rhi)) = run && cur.is_none_or(|(m, lo, hi)| m != rm || lo != rlo || hi != rhi) {
+                                let x = (x0 + lx + if dir > 0 { 1 } else { 0 }) as f32 * s;
+                                let (ay, by_) = ((y0 + ry) as f32 * s, (y0 + ly) as f32 * s);
+                                let p = if dir > 0 { [[x, ay, rhi], [x, ay, rlo], [x, by_, rlo], [x, by_, rhi]] } else { [[x, ay, rlo], [x, ay, rhi], [x, by_, rhi], [x, by_, rlo]] };
+                                quad(&mut out, rm as f32 * 4.0 + 1.0, [dir as f32, 0.0, 0.0], p);
+                                run = None;
+                            }
+                            if run.is_none() && let Some((m, lo, hi)) = cur { run = Some((ly, m, lo, hi)); }
+                        }
+                    }
+                }
+                // Horizontal edges (top, bottom), merged along x.
+                for dir in [-1i32, 1] {
+                    for ly in ly0..ly0 + BLOCK {
+                        let mut run: Option<(i32, u8, f32, f32)> = None;
+                        for lx in lx0..=lx0 + BLOCK {
+                            let cur = if lx < lx0 + BLOCK {
+                                let m = c.mat[(ly * CHUNK + lx) as usize];
+                                let (zf, zn) = (front_of(m), front_of(get(lx, ly + dir)));
+                                (mats[m as usize].visible() && zf > zn + 1e-3).then_some((m, zn, zf))
+                            } else { None };
+                            if let Some((rx, rm, rlo, rhi)) = run && cur.is_none_or(|(m, lo, hi)| m != rm || lo != rlo || hi != rhi) {
+                                let y = (y0 + ly + if dir > 0 { 1 } else { 0 }) as f32 * s;
+                                let (ax, bx_) = ((x0 + rx) as f32 * s, (x0 + lx) as f32 * s);
+                                let p = if dir > 0 { [[ax, y, rhi], [bx_, y, rhi], [bx_, y, rlo], [ax, y, rlo]] } else { [[ax, y, rlo], [bx_, y, rlo], [bx_, y, rhi], [ax, y, rhi]] };
+                                quad(&mut out, rm as f32 * 4.0 + if dir > 0 { 2.0 } else { 1.0 }, [0.0, dir as f32, 0.0], p);
+                                run = None;
+                            }
+                            if run.is_none() && let Some((m, lo, hi)) = cur { run = Some((lx, m, lo, hi)); }
+                        }
+                    }
+                }
+            }
+        }
+        let quads = out.len() / 4;
+        out.resize(max_quads * 4, Vertex { pos: [0.0; 3], normal: [0.0, 0.0, 1.0], uv: [0.0, 0.0] });
+        let c = self.chunks[i].as_mut().unwrap();
+        c.mesh_dirty = false;
+        self.stats.meshed += 1;
+        self.stats.dropped += dropped as u64;
+        self.stats.quads = self.stats.quads.max(quads + dropped);
+        (out, quads)
+    }
+
+    /// The chunk's centre in metres.
+    pub fn chunk_center(&self, cx: i32, cy: i32) -> [f32; 2] {
+        let cm = CHUNK as f32 * self.size;
+        [(cx as f32 + 0.5) * cm, (cy as f32 + 0.5) * cm]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STONE: u8 = 1;
+    const SAND: u8 = 2;
+    const WATER: u8 = 3;
+
+    fn world() -> Cells {
+        let mut c = Cells::new(128, 128, 0.125);
+        c.define(STONE, Material { kind: Kind::Solid, density: 10.0, hard: 10, walk: WALK_SOLID, ..Default::default() });
+        c.define(SAND, Material { kind: Kind::Powder, density: 5.0, hard: 1, walk: WALK_SOLID, ..Default::default() });
+        c.define(WATER, Material { kind: Kind::Liquid, density: 1.0, flow: 4, walk: WALK_LIQUID, front: 0.3, ..Default::default() });
+        for cy in 0..2 { for cx in 0..2 {
+            let mut g = vec![0u8; 100];
+            for y in 0..10 { for x in 0..10 { if cy * 8 + y as i32 - 1 <= 2 { g[y * 10 + x] = STONE; } } }
+            c.fill(cx, cy, &g, 8, 0.0, None).unwrap();
+        } }
+        c
+    }
+
+    #[test]
+    fn sand_falls_and_piles() {
+        let mut c = world();
+        let floor = c.top(40);
+        assert_eq!(floor, 23, "three coarse rows of stone");
+        for y in 60..70 { c.set(40, y, SAND); }
+        for _ in 0..200 { c.step(); }
+        assert_eq!(c.get(40, 24), Some(SAND));
+        assert_eq!(c.get(40, 69), Some(0));
+        let sand: u32 = (0..128).flat_map(|x| (0..128).map(move |y| (x, y))).filter(|&(x, y)| c.get(x, y) == Some(SAND)).count() as u32;
+        assert_eq!(sand, 10, "nothing is lost");
+        for _ in 0..10 { c.step(); }
+        assert_eq!(c.stats.active, 0, "a settled pile sleeps");
+    }
+
+    #[test]
+    fn water_spreads_flat_and_sand_sinks() {
+        let mut c = world();
+        for x in 50..54 { for y in 30..40 { c.set(x, y, WATER); } }
+        for _ in 0..600 { c.step(); }
+        let level = (0..128).filter(|&x| c.get(x, 24) == Some(WATER)).count();
+        assert!(level >= 30, "water ran out over the floor: {level}");
+        c.set(60, 40, SAND);
+        for _ in 0..100 { c.step(); }
+        assert_eq!(c.get(60, 24), Some(SAND), "sand sinks through water");
+    }
+
+    #[test]
+    fn mesh_fits_and_collision_sees_cells() {
+        let mut c = world();
+        let (v, quads) = c.mesh(0, 0, 2000);
+        assert!(quads > 0 && quads < 400, "{quads} quads");
+        assert_eq!(v.len(), 8000);
+        assert!(v.iter().all(|v| v.pos.iter().all(|p| p.abs() <= 6.0)));
+        assert_eq!(c.walk(1.0, 2.9, 1.5, 3.2) & WALK_SOLID, WALK_SOLID);
+        assert_eq!(c.walk(1.0, 3.1, 1.5, 4.0), 0);
+        let dug = c.circle(2.0, 2.9, 0.3, 0, 255, None);
+        assert!(dug.iter().any(|&(m, n)| m == STONE && n > 10));
+    }
+}

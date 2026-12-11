@@ -678,6 +678,39 @@ Register a handling profile after each fleet reset with `vehicles.profile("estat
 
 `vehicles.surface_local(id, profile, origin, direction, max_distance)` returns the hit point and unit normal in axle-local coordinates. It uses the current panel shape, including dents and openings. A miss returns nil for both results. Use this to attach marks to a moving car.
 
+### Cells
+
+`cells` is a side-view falling-sand world, for games where the ground is
+dug, flooded and burnt a grain at a time (Hollowhearth). Luau decides what
+the materials are and what goes where; the engine runs the simulation, the
+collision queries, the light and the chunk meshes
+(`engine/crates/warp/src/cells.rs`).
+
+- `cells.setup{width, height, size}` makes an empty world of cells
+  (default 0.125 m) in chunks of 64 x 64.
+- `cells.material(id, {...})` says what a material does: `solid`, `powder`
+  (sand falls and piles), `liquid` (falls and runs sideways), `gas` (rises),
+  `fire` (spreads to what `burns`), with a lifetime, light, hardness and
+  what a walker does with it. `cells.react(a, b, {...})` turns touching
+  pairs into others (lava and water into rock and steam).
+- `cells.fill(cx, cy, coarse)` fills a chunk from a coarse grid (one byte
+  per 8 x 8 cells, plus a border); the edges are roughened so nothing looks
+  square. Ask `cells.wanted(observers, rx, ry)` which chunks to fill next.
+- `cells.step()` once a tick moves what can move. Only chunks where
+  something moved last tick are visited, and only the part that changed, so
+  a settled world costs nothing.
+- `cells.mesh(cx, cy, mesh)` writes a chunk into a pooled reshape mesh
+  (`world.mesh(parts, {reshape = 6})`): front faces merged per run, side
+  faces where a cell stands in front of its neighbour, a back wall per 8 x 8
+  block, and light per vertex in the uv (sky openness and emitted light) for
+  the game's `surface.wgsl`. `cells.dirty()` lists the chunks to redo.
+- Queries for bodies and tools: `walk` (collision flags in a box), `circle`
+  and `rect` (dig and place, with counts of what went), `major`, `ray`,
+  `top`, `light`, `count`.
+
+Every random choice hashes (x, y, tick), so a run replays exactly.
+games/hollowhearth (lib/world, lib/mesher, lib/body) is the example.
+
 ### Your own shader
 
 Optional `lighting.wgsl` and `finish.wgsl` files control the lit colour and the per-view opaque image. See [Artist lighting and image effects](materials.md#artist-lighting-and-image-effects) for the signatures and a playable example.

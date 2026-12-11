@@ -161,6 +161,14 @@ impl World {
         target.install_geometry(key, g.source.clone(), g.reshape);
     }
 
+    /// How many vertices part `part` of reshapeable mesh `id` holds.
+    pub(crate) fn reshape_capacity(&self, id: u32, part: usize) -> Option<usize> {
+        let Some(Shape::Generated(key)) = self.entities.get(&id).map(|e| &e.shape) else { return None };
+        let g = self.geometry.entries.get(key)?;
+        g.reshape?;
+        Some(g.source.get(part)?.vertices.len())
+    }
+
     /// Rewrite vertices of one part of a reshapeable mesh, from `first`
     /// (0-based). Nothing is rebuilt: the bytes go to the GPU on the next
     /// flush. Triangles and materials stay as authored.

@@ -354,6 +354,69 @@ declare grass: {
         growth: number?, distance: number? }?) -> (),
 }
 
+declare cells: {
+	-- A side-view falling-sand world (engine/docs/warp-cli.md "Cells"):
+	-- width x height cells of `size` metres (default 0.125), cell (0, 0) at
+	-- the origin, y up, in chunks of 64 x 64. Starts empty; fill chunks with
+	-- cells.fill. Coordinates below are metres unless they say chunk.
+	setup: (opts: { width: number, height: number, size: number? }) -> (),
+	-- What material id (1..255; 0 is air) does. kind: solid, powder (falls
+	-- and piles), liquid (falls and runs `flow` cells sideways), gas (rises),
+	-- fire (spreads to materials that `burns`, turning them into their
+	-- `fire`), air. `life` {min, max} ticks, then it becomes `to`. `walk`:
+	-- what a body does with it (solid, platform, ladder, door, liquid,
+	-- none; defaults from kind); `hurt` adds the hurt flag. `front`: z of
+	-- its front face (-0.5..0.5). `skin` {mat, depth}: filled cells of it
+	-- with air within depth cells above become mat (grass on dirt).
+	-- `crisp`: cells.fill does not roughen it. `hard`: what cells.circle's
+	-- `hard` must reach to replace it.
+	material: (id: number, opts: { kind: string?, density: number?, hard: number?, flow: number?, emit: number?, life: any?, to: number?, burns: number?, fire: number?, walk: string?, hurt: boolean?, front: number?, skin: { number }?, crisp: boolean? }) -> (),
+	-- When a cell of `a` touches `b`: with `chance` per tick, a becomes `to`
+	-- and b becomes `other_to` (lava + water: rock + steam).
+	react: (a: number, b: number, opts: { to: number?, other_to: number?, chance: number? }) -> (),
+	-- Ground height in metres per 8-cell column, for chunks not filled yet
+	-- (so caves under them are dark).
+	hint: (heights: { number }) -> (),
+	-- Fill chunk (cx, cy) from a coarse grid: (64 / scale + 2)^2 material ids,
+	-- the chunk plus one coarse cell of border, rows from the bottom. Edges
+	-- are roughened by `jitter` coarse cells (0.45). `walls`: 64 back walls,
+	-- one per 8 x 8 cells (scale 8).
+	fill: (cx: number, cy: number, coarse: buffer, opts: { scale: number?, jitter: number?, walls: buffer? }?) -> (),
+	-- Chunks not filled yet within rx, ry of the observers, nearest first: cx1, cy1, cx2, cy2 ...
+	wanted: (observers: { Vec }, rx: number, ry: number, max: number?) -> { number },
+	-- Filled chunks whose mesh is out of date: cx1, cy1, cx2, cy2 ...
+	dirty: () -> { number },
+	-- Write chunk (cx, cy) into a world.mesh made with {reshape = 6} (four
+	-- vertices a quad, indices 1 2 3, 1 3 4 per quad) and move it there.
+	-- Vertex uv.x = material * 4 + face (0 front, 1 side, 2 top, 3 back
+	-- wall), uv.y = round(emit * 63) + sky light (0..1). Returns quads.
+	mesh: (cx: number, cy: number, mesh: number) -> number,
+	info: () -> { width: number, height: number, size: number, chunk: number, chunks_x: number, chunks_y: number },
+	get: (x: number, y: number) -> number?,
+	set: (x: number, y: number, id: number) -> boolean,
+	-- Replace cells within r of (x, y) with id (only those at most `hard`,
+	-- only those of `only`). Returns how many of each material went.
+	circle: (x: number, y: number, r: number, id: number, opts: { hard: number?, only: number? }?) -> { [number]: number },
+	rect: (x0: number, y0: number, x1: number, y1: number, id: number, only: number?) -> number,
+	count: (x0: number, y0: number, x1: number, y1: number, id: number?) -> number,
+	-- Walk flags of the cells in a box: 1 solid, 2 platform, 4 ladder, 8
+	-- door, 16 liquid, 32 hurt. Unfilled chunks count as solid.
+	walk: (x0: number, y0: number, x1: number, y1: number) -> number,
+	-- The most common visible material in a box, its cell count and the box's.
+	major: (x0: number, y0: number, x1: number, y1: number) -> (number?, number?, number?),
+	-- The first cell on a segment with walk flags in `mask` (0: any visible): its centre and material.
+	ray: (x0: number, y0: number, x1: number, y1: number, mask: number?) -> (number?, number?, number?),
+	-- Top of the highest solid cell in a column.
+	top: (x: number) -> number?,
+	-- Light at a point: sky (0..1) and emitted (0..1).
+	light: (x: number, y: number) -> (number, number),
+	wall: (x: number, y: number) -> number?,
+	set_wall: (x: number, y: number, id: number) -> boolean,
+	-- One tick of the simulation (only where something moved).
+	step: () -> (),
+	stats: () -> { chunks: number, active: number, moved: number, meshed: number, quads: number, dropped: number, step_ms: number },
+}
+
 declare plants: {
 	-- A grown plant (a Jeffrey pine unless `species` changes its rules): its
 	-- age in years sets how many shoots, limbs and needle brushes it has, not
