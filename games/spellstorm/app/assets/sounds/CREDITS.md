@@ -26,7 +26,6 @@ From Freesound (freesound.org), chosen by the sound judge (tools/sound_judge.py)
 - `bolt.poison-2.ogg`: "Slime 2." by Lukeo135 (https://freesound.org/s/530616/), CC0 1.0
 - `bolt.water-1.ogg`: "Rock Splash 7." by deadrobotmusic (https://freesound.org/s/609950/), CC0 1.0
 - `bolt.water-2.ogg`: "water splash- small." by morganveilleux (https://freesound.org/s/390005/), CC0 1.0
-- `bolt.water-3.ogg`: "Splash throw 2." by cribbler (https://freesound.org/s/440431/), CC0 1.0
 - `boss_slam-1.ogg`: "Huge Explosion Part 2 - Impact." by bevibeldesign (https://freesound.org/s/366088/), CC0 1.0
 - `boss_slam-2.ogg`: "Huge Impact #2." by IanStarGem (https://freesound.org/s/273918/), CC0 1.0
 - `boss_wind-1.ogg`: "Build 01." by PaulMorek (https://freesound.org/s/196730/), CC0 1.0
@@ -165,10 +164,6 @@ From Freesound (freesound.org), chosen by the sound judge (tools/sound_judge.py)
 - `ground.frost-1.ogg`: "ice grinding cracking freezing designed." by kyles (https://freesound.org/s/452645/), CC0 1.0
 - `ground.lightning-1.ogg`: "Sparkler." by Ned Bouhalassa (https://freesound.org/s/8320/), CC0 1.0
 - `ground.lightning-2.ogg`: "Match Sizzle 03." by squareal (https://freesound.org/s/237406/), CC0 1.0
-- `step-1.ogg`: "footsteps on stone patio 1." by soundmary (https://freesound.org/s/117628/), CC0 1.0
-- `step-3.ogg`: "Footsteps Stone (6)." by Wdomino (https://freesound.org/s/517137/), CC0 1.0
-- `monster_step-1.ogg`: "Monster Footsteps 01." by juansua990 (https://freesound.org/s/339439/), CC0 1.0
-- `monster_step-2.ogg`: "DinoSteps1." by andysm (https://freesound.org/s/77027/), CC0 1.0
 - `boss_slain-1.ogg`: "son doong gong 1." by strangehorizon (https://freesound.org/s/612784/), CC0 1.0
 - `boss_slain-1.ogg` (layer): "Big Bell with Verb." by dr_knoise (https://freesound.org/s/181292/), CC0 1.0
 - `boss_slain-1.ogg` (layer): "Choir of Voices - Single Chord." by bone666138 (https://freesound.org/s/274121/), CC0 1.0
@@ -177,3 +172,6 @@ From Freesound (freesound.org), chosen by the sound judge (tools/sound_judge.py)
 - `charge.big-1.ogg`: "drone6 bowed cymbal1." by decembered (https://freesound.org/s/372202/), CC0 1.0
 - `charge.big-1.ogg` (layer): "Distant Thunder 3." by Fission9 (https://freesound.org/s/581124/), CC0 1.0
 - `charge.big-1.ogg` (layer): "singing bowl 1." by bejd (https://freesound.org/s/231451/), CC0 1.0
+- `step-1.ogg`: "Footstep Walk HardSurface 5." by nicholasdaryl (https://freesound.org/s/563472/), CC0 1.0
+- `step-2.ogg`: "Footstep Walk HardSurface 6." by nicholasdaryl (https://freesound.org/s/563473/), CC0 1.0
+- `monster_step-1.ogg`: "Giant footsteps running." by aroth4 (https://freesound.org/s/133891/), CC0 1.0

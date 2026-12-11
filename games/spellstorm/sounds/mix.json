@@ -2,7 +2,7 @@
   "master": {"db": -2, "threshold": -8.0, "ratio": 2.0, "attack": 0.005, "release": 0.25, "ceiling": -1, "duck_db": 3.0, "duck_threshold": -18.0, "room": [1.6, 0.5, 0.5]},
   "buses": {"player": -3.0, "spells": -1.5, "enemies": 3.0, "world": 3.0, "ui": 0, "ambience": 12.0},
   "sounds": {
-    "bolt": {"bus": "player", "db": -13.0, "jitter": 0.06, "cooldown": 0.03, "reverb": 0.08},
+    "bolt": {"bus": "player", "db": -13.0, "jitter": 0.12, "cooldown": 0.03, "reverb": 0.08},
     "cast": {"bus": "player", "db": -4, "jitter": 0.04, "cooldown": 0.1, "reverb": 0.15},
     "charge": {"bus": "player", "db": -8, "reverb": 0.15},
     "cast_plant": {"bus": "player", "db": -4, "jitter": 0.04, "cooldown": 0.1, "reverb": 0.15},

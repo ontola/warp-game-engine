@@ -134,12 +134,6 @@
     "gain_db": 4.9,
     "looping": false,
     "source": "fs609950"
-   },
-   {
-    "file": "bolt.water-3.ogg",
-    "gain_db": 8.4,
-    "looping": false,
-    "source": "fs440431"
    }
   ],
   "boss_slain": [
@@ -767,15 +761,9 @@
   "monster_step": [
    {
     "file": "monster_step-1.ogg",
-    "gain_db": -2.7,
+    "gain_db": 13.7,
     "looping": false,
-    "source": "fs339439"
-   },
-   {
-    "file": "monster_step-2.ogg",
-    "gain_db": -3.1,
-    "looping": false,
-    "source": "fs77027"
+    "source": "fs133891"
    }
   ],
   "no_mana": [
@@ -941,15 +929,15 @@
   "step": [
    {
     "file": "step-1.ogg",
-    "gain_db": 30.0,
+    "gain_db": 15.1,
     "looping": false,
-    "source": "fs117628"
+    "source": "fs563472"
    },
    {
-    "file": "step-3.ogg",
-    "gain_db": 30.0,
+    "file": "step-2.ogg",
+    "gain_db": 14.8,
     "looping": false,
-    "source": "fs517137"
+    "source": "fs563473"
    }
   ],
   "summon": [

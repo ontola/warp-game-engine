@@ -665,10 +665,14 @@ impl Hud {
             let col = [0.86, 0.8, 0.68, 1.0];
             p.shadow_text(&self.card, sw * 0.5, 520.0, title(), 96.0, col);
             p.text("Loading...", sw * 0.5, 600.0, body(), 40.0, [0.86, 0.8, 0.68, 0.7], TextAlign::Center, 0.0);
-            // The death words' letters into the glyph atlas now, black on
-            // black: titles over 96 px are not warmed by the renderer, so the
-            // first death rasterised them all at once (Joep: the game froze
-            // briefly as he died). The words are capitals only.
+        }
+        // The death words' letters into the glyph atlas, black on black,
+        // behind a loading screen and in the first moments of every level
+        // (the first level has no loading screen of its own): titles over
+        // 96 px are not warmed by the renderer, so the first death
+        // rasterised them all at once (Joep: the game froze as he died).
+        // The words are capitals only.
+        if self.held || (0.0..0.5).contains(&self.card_t) {
             for size in [150.0, 108.0] {
                 p.text("ABCDEFGHIJKLM", sw * 0.5, 860.0, title(), size, [0.0, 0.0, 0.0, 0.01], TextAlign::Center, 0.0);
                 p.text("NOPQRSTUVWXYZ'", sw * 0.5, 960.0, title(), size, [0.0, 0.0, 0.0, 0.01], TextAlign::Center, 0.0);

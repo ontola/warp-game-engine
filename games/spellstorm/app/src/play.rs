@@ -502,7 +502,10 @@ impl app::Game for Spellstorm {
     }
 
     fn tick(&mut self, controls: &[Controls]) {
+        let t0 = Instant::now();
         self.step(controls);
+        let ms = t0.elapsed().as_secs_f32() * 1000.0;
+        if ms > 30.0 { slow(&format!("tick {ms:.0} ms; events: {}", events_of(&self.world))); }
     }
 
     fn go_online(&mut self, wire: Box<dyn app::net::Wire>) -> bool {
@@ -513,6 +516,37 @@ impl app::Game for Spellstorm {
     }
 
     fn draw(&mut self, frame: &mut Frame) -> Result<Draw, String> {
+        let t0 = Instant::now();
+        let r = self.draw_inner(frame);
+        let ms = t0.elapsed().as_secs_f32() * 1000.0;
+        // A hitch while playing (Joep: a freeze as he died): what the frame
+        // held, so the next playtest's log names the cause.
+        if ms > 30.0 && matches!(self.loading, Loading::Idle) && self.built {
+            slow(&format!("draw {ms:.0} ms; events: {}", events_of(&self.world)));
+        }
+        r
+    }
+}
+
+/// A frame that took too long, in the log (browser console or stderr).
+fn slow(what: &str) {
+    let line = format!("spellstorm: slow frame: {what}");
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    app::web::log(&line);
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    eprintln!("{line}");
+}
+
+/// The kinds of this tick's sim events, for a slow frame's line.
+fn events_of(w: &World) -> String {
+    let mut kinds: Vec<String> = w.events.iter().map(|e| format!("{e:?}").split([' ', '{', '(']).next().unwrap_or("").to_string()).collect();
+    kinds.sort();
+    kinds.dedup();
+    kinds.join(",")
+}
+
+impl Spellstorm {
+    fn draw_inner(&mut self, frame: &mut Frame) -> Result<Draw, String> {
         self.live_frame(frame);
         // Through a portal: the new level's scene takes a second to build
         // and the browser seconds more to draw it first (Firefox, 4.5 s,

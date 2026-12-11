@@ -479,8 +479,9 @@ impl Sounds {
                     add("monster_die", found, None, vec![("size", size), ("how", how)]);
                 }
                 Ev::Banner { .. } => add("banner", None, None, vec![]),
-                // A spell form cast for the first time: the unlock jingle.
-                Ev::Grimoire { .. } => add("unlock", None, None, vec![]),
+                // A spell cast for the first time (the hint under a wizard
+                // done) is silent: Joep, "too much, not needed". Unlocks
+                // still play theirs (wizard.rs learn).
                 Ev::Toast { .. } => add("toast", None, None, vec![]),
                 Ev::Level { .. } => {
                     add("level_start", None, None, vec![]);

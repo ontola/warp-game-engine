@@ -3,5 +3,8 @@
  "boulder_break": "Joep wants the boulder to feel impactful: a big, crunching, weighty rock crash, not a thin crack.",
  "deflect": "Joep: one sound only, the shortest bright ting, varied by pitch; no different sounds for a deflect (they were too different from each other).",
  "unlock": "Joep: the bleep-bloop unlock jingles are cheerful but do not fit the game. Make it more of a chord, something mythical that radiates magic, not a nursery rhyme.",
- "relic": "Joep: the bleep-bloop unlock jingles are cheerful but do not fit the game. Make it more of a chord, something mythical that radiates magic, not a nursery rhyme."
+ "relic": "Joep: the bleep-bloop unlock jingles are cheerful but do not fit the game. Make it more of a chord, something mythical that radiates magic, not a nursery rhyme.",
+ "step": "Joep (11 Dec): the new footsteps sound really bad ('super kut'), they must change. The last picks were tiny quiet recordings boosted +30 dB, so their hiss and room noise came up with them. Want: a clean, close, well-recorded single soft footstep (leather boot on dirt or stone), full-bodied but soft, no hiss, no clack of hard heels, no background; subtle in the mix.",
+ "monster_step": "Joep (11 Dec): the new footsteps sound really bad, they must change. Want: a clean, dull, soft thud of a heavy creature foot on dirt, well recorded, no hiss, no background, no dino roar or cartoon stomp; subtle in the mix.",
+ "bolt.water": "Joep (11 Dec): keep only the droplet-like water bolt, not the thump; vary it by pitch."
 }
