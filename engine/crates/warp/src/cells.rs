@@ -55,6 +55,8 @@ pub struct Material {
     pub skin: Option<(u8, u8)>,
     /// Filled from a coarse grid without roughening (built things).
     pub crisp: bool,
+    /// Trim convex corners exposed to air in the mesh of a solid material.
+    pub bevel: bool,
     /// What a flying grain of it becomes when it lands (0: itself).
     pub debris: u8,
 }
@@ -62,7 +64,7 @@ pub struct Material {
 impl Default for Material {
     fn default() -> Self {
         Material { kind: Kind::Air, density: 0.0, hard: 0, flow: 0, emit: 0.0, life: (0, 0), to: 0, burns: 0.0, fire: 0,
-            walk: 0, front: 0.5, skin: None, crisp: false, debris: 0 }
+            walk: 0, front: 0.5, skin: None, crisp: false, bevel: false, debris: 0 }
     }
 }
 
@@ -267,7 +269,7 @@ impl Cells {
 
     /// One tick of the simulation.
     pub fn step(&mut self) {
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         self.tick = self.tick.wrapping_add(1);
         self.stamp = (self.tick % 255) as u8 + 1;
         let mut work: Vec<(i32, i32, Rect)> = Vec::new();
@@ -920,6 +922,9 @@ impl Cells {
                 }
             }
         }
+        if dropped == 0 && out.len() / 4 + 2 <= max_quads && mats.iter().any(|m| m.bevel) {
+            self.bevel_contours(&mut out, max_quads, cx, cy, |p| light(p[0] + ox, p[1] + oy));
+        }
         let quads = out.len() / 4;
         out.resize(max_quads * 4, Vertex { pos: [0.0; 3], normal: [0.0, 0.0, 1.0], uv: [0.0, 0.0] });
         let c = self.chunks[i].as_mut().unwrap();
@@ -934,6 +939,112 @@ impl Cells {
     pub fn chunk_center(&self, cx: i32, cy: i32) -> [f32; 2] {
         let cm = CHUNK as f32 * self.size;
         [(cx as f32 + 0.5) * cm, (cy as f32 + 0.5) * cm]
+    }
+
+    /// Clip the corners of the merged front rectangles. Each accepted cut
+    /// belongs to one cell and both its exposed walls, even at a chunk edge.
+    /// Spend only the slots left after all ordinary geometry is accounted for.
+    fn bevel_contours(&self, out: &mut Vec<Vertex>, max_quads: usize, cx: i32, cy: i32, light: impl Fn([f32; 3]) -> f32) {
+        const CORNERS: [(i32, i32); 4] = [(-1, -1), (1, -1), (1, 1), (-1, 1)];
+        let inset = 0.45 * self.size;
+        let cell_at_corner = |v: Vertex, dx: i32, dy: i32| {
+            let grid = |p: f32| (p / self.size + CHUNK as f32 * 0.5).round() as i32;
+            (grid(v.pos[0]) - i32::from(dx > 0), grid(v.pos[1]) - i32::from(dy > 0))
+        };
+        let air = |x, y| self.get(cx * CHUNK + x, cy * CHUNK + y)
+            .is_some_and(|id| self.mats[id as usize].kind == Kind::Air);
+        let shifted = |mut v: Vertex, axis: usize, distance: f32| {
+            v.pos[axis] += distance;
+            v.uv[1] = light(v.pos);
+            v
+        };
+        let base_len = out.len();
+        let mut cuts = [0u8; N];
+        // The regular mesher omitted each back wall that was completely
+        // covered. Reveal it once if a bevel opens a window onto it.
+        let chunk = self.chunks[self.index(cx, cy).unwrap()].as_ref().unwrap();
+        let mut hidden_walls = chunk.wall;
+        let block_at = |x: i32, y: i32| (y / BLOCK * BPC + x / BLOCK) as usize;
+        for face in out.chunks_exact(4).filter(|q| q[0].uv[0] as u32 % 4 == 3) {
+            let (x, y) = cell_at_corner(face[0], -1, -1);
+            hidden_walls[block_at(x, y)] = 0;
+        }
+        for i in (0..base_len).step_by(4) {
+            let face: [Vertex; 4] = out[i..i+4].try_into().unwrap();
+            let tag = face[0].uv[0] as u32;
+            let mat = &self.mats[(tag / 4) as usize];
+            if tag % 4 != 0 || !mat.bevel || mat.kind != Kind::Solid || mat.front <= -0.5 + 0.001 { continue; }
+            let mut corners = [None; 4];
+            let mut count = 0usize;
+            for (j, &(dx, dy)) in CORNERS.iter().enumerate() {
+                let (x, y) = cell_at_corner(face[j], dx, dy);
+                if air(x + dx, y) && air(x, y + dy) {
+                    corners[j] = Some((y * CHUNK + x) as usize);
+                    count += 1;
+                }
+            }
+            if count == 0 { continue; }
+            let (x, y) = cell_at_corner(face[0], -1, -1);
+            let block = block_at(x, y);
+            let wall = hidden_walls[block];
+            // A clipped rectangle has 4 + count vertices. Its fan uses one
+            // extra quad per pair of cuts, plus one wall per cut.
+            if out.len() / 4 + count + count.div_ceil(2) + usize::from(wall != 0) > max_quads { continue; }
+            if wall != 0 {
+                let bx = x / BLOCK * BLOCK - CHUNK / 2;
+                let by = y / BLOCK * BLOCK - CHUNK / 2;
+                for (dx, dy) in [(0, 0), (BLOCK, 0), (BLOCK, BLOCK), (0, BLOCK)] {
+                    let pos = [(bx + dx) as f32 * self.size, (by + dy) as f32 * self.size, -0.5];
+                    out.push(Vertex { pos, normal: [0.0, 0.0, 1.0], uv: [wall as f32 * 4.0 + 3.0, light(pos)] });
+                }
+                hidden_walls[block] = 0;
+            }
+            let mut polygon = [face[0]; 8];
+            let mut len = 0;
+            for (j, &v) in face.iter().enumerate() {
+                if let Some(cell) = corners[j] {
+                    cuts[cell] |= 1 << j;
+                    let (dx, dy) = CORNERS[j];
+                    let x = shifted(v, 0, -(dx as f32) * inset);
+                    let y = shifted(v, 1, -(dy as f32) * inset);
+                    // Visit the incoming then the outgoing edge counterclockwise.
+                    let (a, b) = if j % 2 == 0 { (y, x) } else { (x, y) };
+                    polygon[len] = a;
+                    polygon[len + 1] = b;
+                    len += 2;
+                    let wall = |mut v: Vertex, z| {
+                        let k = std::f32::consts::FRAC_1_SQRT_2;
+                        v.normal = [dx as f32 * k, dy as f32 * k, 0.0];
+                        v.uv[0] += if dy > 0 { 2.0 } else { 1.0 };
+                        v.pos[2] = z;
+                        v
+                    };
+                    out.extend([wall(a, mat.front), wall(a, -0.5), wall(b, -0.5), wall(b, mat.front)]);
+                } else {
+                    polygon[len] = v;
+                    len += 1;
+                }
+            }
+            for start in (1..len-1).step_by(2) {
+                let quad = [polygon[0], polygon[start], polygon[start+1], polygon[(start+2).min(len-1)]];
+                if start == 1 { out[i..i+4].copy_from_slice(&quad); } else { out.extend(quad); }
+            }
+        }
+        // Bring both ends of each original side wall to the matching bevel.
+        // Interior greedy rectangle boundaries never acquire a cut.
+        for face in out[..base_len].chunks_exact_mut(4) {
+            let n = face[0].normal;
+            if n[2] != 0.0 { continue; }
+            let axis = usize::from(n[0] != 0.0);
+            let low = face[0].pos[axis];
+            for v in face {
+                let end = if v.pos[axis] == low { -1 } else { 1 };
+                let (dx, dy) = if axis == 1 { (n[0] as i32, end) } else { (end, n[1] as i32) };
+                let (x, y) = cell_at_corner(*v, dx, dy);
+                let j = match (dx, dy) { (-1, -1) => 0, (1, -1) => 1, (1, 1) => 2, _ => 3 };
+                if cuts[(y * CHUNK + x) as usize] & (1 << j) != 0 { *v = shifted(*v, axis, -(end as f32) * inset); }
+            }
+        }
     }
 }
 
@@ -1010,5 +1121,69 @@ mod tests {
         assert_eq!(c.walk(1.0, 3.1, 1.5, 4.0), 0);
         let dug = c.circle(2.0, 2.9, 0.3, 0, 255, None);
         assert!(dug.iter().any(|&(m, n)| m == STONE && n > 10));
+    }
+
+    #[test]
+    fn exposed_bevel_tracks_edits_at_chunk_edge_and_respects_budget() {
+        let mut c = world();
+        const PAPER: u8 = 4;
+        let plain = c.mats[STONE as usize];
+        c.define(PAPER, Material { bevel: true, ..plain });
+        c.set(63, 40, PAPER);
+        c.set(64, 40, STONE);
+        let diagonals = |v: &[Vertex]| v.chunks_exact(4).filter(|q| {
+            q[0].uv[0] as u8 / 4 == PAPER && q[0].normal[0] != 0.0 && q[0].normal[1] != 0.0
+        }).count();
+        let (joined, _) = c.mesh(0, 0, 1000);
+        assert_eq!(diagonals(&joined), 2, "the adjacent equal-depth stone keeps the shared edge straight");
+        c.set(64, 40, 0);
+        assert!(c.dirty().contains(&(0, 0)));
+        let (cut, n) = c.mesh(0, 0, 1000);
+        assert_eq!(diagonals(&cut), 4, "digging the neighbour exposes both corners");
+        let mesh: Vec<_> = cut[..4*n].chunks_exact(4).filter(|q| q[0].uv[0] as u8 / 4 == PAPER).collect();
+        let front = |v: &Vertex| v.normal[2] == 1.0;
+        let axis_wall = |v: &Vertex| v.normal[0].abs() == 1.0 || v.normal[1].abs() == 1.0;
+        for side in mesh.iter().filter(|q| !front(&q[0]) && !axis_wall(&q[0])) {
+            let a = side[0].pos;
+            let b = side[1].pos;
+            let d = side[2].pos;
+            let n = side[0].normal;
+            assert!((a[2]-b[2]) * ((d[1]-a[1])*n[0] - (d[0]-a[0])*n[1]) > 0.0);
+            for v in side.iter().filter(|v| v.pos[2] == plain.front) {
+                assert!(mesh.iter().filter(|q| front(&q[0])).any(|q| q.iter().any(|u| u.pos == v.pos)));
+                assert!(mesh.iter().filter(|q| axis_wall(&q[0])).any(|q| q.iter().any(|u| u.pos == v.pos)));
+            }
+        }
+        let area: f32 = mesh.iter().filter(|q| front(&q[0])).map(|q| {
+            let [ax, ay, _] = q[0].pos;
+            [(1, 2), (2, 3)].iter().map(|&(i, j)| {
+                let [bx, by, _] = q[i].pos;
+                let [cx, cy, _] = q[j].pos;
+                ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)) * 0.5
+            }).sum::<f32>()
+        }).sum();
+        assert!((area / c.size.powi(2) - (1.0 - 2.0 * 0.45f32.powi(2))).abs() < 0.0001);
+        c.define(PAPER, plain);
+        let (square, budget) = c.mesh(0, 0, 1000);
+        assert_eq!(diagonals(&square), 0);
+        c.define(PAPER, Material { bevel: true, ..plain });
+        let (tight, count) = c.mesh(0, 0, budget);
+        assert_eq!(count, budget);
+        assert!(tight.iter().zip(square.iter()).all(|(a, b)| a.pos == b.pos && a.normal == b.normal && a.uv == b.uv));
+        assert_eq!(c.stats.dropped, 0);
+    }
+
+    #[test]
+    fn bevel_reveals_stored_back_wall_of_fully_opaque_block() {
+        let mut c = Cells::new(64, 64, 0.125);
+        c.define(STONE, Material { kind: Kind::Solid, bevel: true, ..Default::default() });
+        let mut tiles = [0; 100];
+        tiles[33] = STONE;
+        let mut walls = [0; 64];
+        walls[18] = STONE;
+        c.fill(0, 0, &tiles, 8, 0.0, Some(&walls)).unwrap();
+        let (mesh, count) = c.mesh(0, 0, 100);
+        let tag = f32::from(STONE) * 4.0 + 3.0;
+        assert_eq!(mesh[..count*4].chunks_exact(4).filter(|q| q[0].uv[0] == tag).count(), 1);
     }
 }

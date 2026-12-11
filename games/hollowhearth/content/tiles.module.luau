@@ -152,6 +152,7 @@ function T.cells()
 			o.density = 5
 		elseif d.shape == "block" then
 			o.kind = "solid"
+			o.bevel = not CRISP[id]
 		else
 			o.kind = "solid"
 			o.walk = if d.platform then "platform" elseif d.ladder then "ladder" elseif d.door then "door" else "none"
@@ -159,8 +160,8 @@ function T.cells()
 		end
 		cells.material(id, o)
 	end
-	cells.material(T.DIRT, { kind = "solid", hard = 0, skin = { T.GRASS, 2 }, debris = T.SOIL })
-	cells.material(T.GRASS, { kind = "solid", hard = 0, burns = BURN[T.GRASS], fire = T.FIRE, debris = T.SOIL })
+	cells.material(T.DIRT, { kind = "solid", bevel = true, hard = 0, skin = { T.GRASS, 2 }, debris = T.SOIL })
+	cells.material(T.GRASS, { kind = "solid", bevel = true, hard = 0, burns = BURN[T.GRASS], fire = T.FIRE, debris = T.SOIL })
 	cells.material(T.OIL, { kind = "liquid", density = 0.8, flow = 5, front = 0.3, hard = 200, burns = BURN[T.OIL], fire = T.FIRE })
 	cells.material(T.MAGMA, { kind = "liquid", density = 3, flow = 2, emit = 0.9, hurt = true, front = 0.4, hard = 200 })
 	cells.material(T.WATER, { kind = "liquid", density = 1, flow = 6, front = 0.3, hard = 200 })

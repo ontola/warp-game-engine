@@ -1,4 +1,4 @@
-// Hollowhearth's tiles (surface 1). Every chunk mesh vertex carries its
+// Hollowhearth's cut-paper world. Every chunk mesh vertex carries its
 // tile in uv.x (material * 4 + face: 0 front, 1 side, 2 top, 3 back wall)
 // and its light in uv.y: the whole part is light from torches, crystals
 // and magma (0..63), the fraction how open to the sky it is (0..1).
@@ -50,8 +50,9 @@ const HH_EV_NIGHT: f32 = 5.0;
 const HH_NIGHT_SKY: f32 = 0.16; // moonlight against full day
 // Screen brightness of a white tile in full light (1 = the tone curve's white).
 const HH_WHITE: f32 = 0.62;
-// Least light deep underground (a hint of the rock, never pitch black).
-const HH_DEEP: f32 = 0.012;
+// Reflected light in an unlit cave keeps cut edges legible. Local lamps
+// still supply most of the light in a room.
+const HH_DEEP: f32 = 0.14;
 
 fn hh_hour(t: f32, kind: u32) -> f32 {
     let dl = (kind - 1u) / 2u;
@@ -81,23 +82,23 @@ fn hh_rgb(hex: u32) -> vec3<f32> {
 
 fn hh_base(m: u32) -> vec3<f32> {
     switch m {
-        case 1u: { return hh_rgb(0x7a5233u); }
-        case 2u: { return hh_rgb(0x7a5233u); }
-        case 3u: { return hh_rgb(0x7d7f85u); }
-        case 4u: { return hh_rgb(0xd9bf7au); }
-        case 5u: { return hh_rgb(0xbf9152u); }
+        case 1u: { return hh_rgb(0xc08041u); }
+        case 2u: { return hh_rgb(0xc08041u); }
+        case 3u: { return hh_rgb(0xbf9159u); }
+        case 4u: { return hh_rgb(0xebc77eu); }
+        case 5u: { return hh_rgb(0xd69d4cu); }
         case 6u: { return hh_rgb(0xeef3f8u); }
         case 7u: { return hh_rgb(0x9fd0eeu); }
-        case 8u: { return hh_rgb(0x4a3b4fu); }
+        case 8u: { return hh_rgb(0x785663u); }
         case 9u: { return hh_rgb(0x9a62d6u); }
         case 10u: { return hh_rgb(0x6b4a2bu); }
-        case 11u: { return hh_rgb(0x3a3537u); }
+        case 11u: { return hh_rgb(0x685966u); }
         case 12u: { return hh_rgb(0x5a1d10u); }
-        case 13u: { return hh_rgb(0x7d7f85u); }
-        case 14u: { return hh_rgb(0x7d7f85u); }
-        case 15u: { return hh_rgb(0x6e7076u); }
-        case 16u: { return hh_rgb(0x3a3537u); }
-        case 17u: { return hh_rgb(0xbf9152u); }
+        case 13u: { return hh_rgb(0xbf9159u); }
+        case 14u: { return hh_rgb(0xbf9159u); }
+        case 15u: { return hh_rgb(0x9c805eu); }
+        case 16u: { return hh_rgb(0x685966u); }
+        case 17u: { return hh_rgb(0xd69d4cu); }
         case 18u: { return hh_rgb(0x6e4a2au); }
         case 19u: { return hh_rgb(0x3f7d32u); }
         case 20u: { return hh_rgb(0xa8763eu); }
@@ -106,19 +107,19 @@ fn hh_base(m: u32) -> vec3<f32> {
         case 23u: { return hh_rgb(0xa8763eu); }
         case 24u: { return hh_rgb(0x7a5230u); }
         case 25u: { return hh_rgb(0x6e4a2au); }
-        case 26u: { return hh_rgb(0x8fd8ffu); }
-        case 27u: { return hh_rgb(0x1f1d22u); }
+        case 26u: { return hh_rgb(0x86dec6u); }
+        case 27u: { return hh_rgb(0x524854u); }
         case 28u: { return hh_rgb(0x6b5a50u); }
         case 29u: { return hh_rgb(0x9a6b3au); }
         case 30u: { return hh_rgb(0x5d6d7au); }
         case 31u: { return hh_rgb(0xd9cfb8u); }
         case 32u: { return hh_rgb(0x2f5d3au); }
-        case 33u: { return hh_rgb(0x2a6fb8u); }
+        case 33u: { return hh_rgb(0x409eaau); }
         case 34u: { return hh_rgb(0xc9d3dcu); }
         case 35u: { return hh_rgb(0xffb23au); }
         case 36u: { return hh_rgb(0x3b3a3fu); }
-        case 37u: { return hh_rgb(0x8a8580u); }
-        case 38u: { return hh_rgb(0x5e4128u); }
+        case 37u: { return hh_rgb(0xa68b70u); }
+        case 38u: { return hh_rgb(0xa26f46u); }
         case 39u: { return hh_rgb(0x2a2218u); }
         default: { return vec3<f32>(1.0, 0.0, 1.0); }
     }
@@ -136,6 +137,73 @@ fn hh_ore(m: u32) -> vec3<f32> {
     }
 }
 
+// Two fibre scales share the same world coordinates on every chunk. Even
+// after a blast, the grain on the surviving sheet stays where it was.
+fn hh_paper_grain(p: vec2<f32>, fw: f32) -> f32 {
+    let pulp = warp_noise(p * 9.0);
+    var grain = (pulp - 0.5) * 0.12 * warp_fade(0.10, fw);
+    if !SURFACE_LOW_DETAIL && fw < 0.08 {
+        let along = vec2<f32>(p.x + 0.43 * p.y, p.y - 0.28 * p.x);
+        let fibre = warp_noise(along * vec2<f32>(10.0, 42.0));
+        grain += (fibre - 0.5) * 0.17 * warp_fade(0.024, fw);
+        // A scattering of individual, differently oriented paper fibres.
+        // The entire stroke fits its lattice square, including the AA edge.
+        let lattice = p * 7.0;
+        let seed = warp_h22(floor(lattice));
+        let offset = fract(lattice) - (0.36 + 0.28 * seed);
+        let axis = normalize(vec2<f32>(1.0, 2.8 * (seed.y - 0.5)));
+        let stroke = offset - axis * clamp(dot(offset, axis), -0.21, 0.21);
+        let aa = clamp(fw * 3.5, 0.007, 0.12);
+        let hair = 1.0 - smoothstep(0.0, 0.021 + aa, length(stroke));
+        grain += (seed.x - 0.35) * hair * 0.76 * warp_fade(0.019, fw);
+    }
+    return 1.0 + grain;
+}
+
+// Broad sheets overlap at torn seams. The dark lip is on the underlying
+// sheet, the pale pulp on the edge facing it. Distances are in metres.
+fn hh_sheets(p: vec2<f32>, fw: f32, ink: vec3<f32>) -> vec3<f32> {
+    let fold = warp_noise(p * vec2<f32>(0.18, 0.12));
+    let tear = warp_noise(p * vec2<f32>(1.35, 0.62));
+    let nick = (warp_noise(p * 7.5) - 0.5) * 0.11 * warp_fade(0.13, fw);
+    let height = p.y * 0.92 + p.x * 0.09 + fold * 2.4 + (tear - 0.5) * 0.50 + nick;
+    let course = height / 2.15;
+    let edge = fract(course) * 2.15;
+    let tint = warp_h11(floor(course) + 71.0);
+    var c = ink * mix(vec3<f32>(0.76, 0.63, 0.56), vec3<f32>(1.10, 1.10, 1.02), tint);
+    let aa = clamp(fw * 0.7, 0.008, 0.16);
+    let shadow = 1.0 - smoothstep(0.035, 0.19 + aa, edge);
+    let pulp = 1.0 - smoothstep(0.018, 0.055 + aa, 2.15 - edge);
+    c *= 1.0 - shadow * 0.42;
+    return mix(c, hh_rgb(0xf6d8a6u), pulp * (0.50 + 0.25 * tear) * warp_fade(0.055, fw));
+}
+
+// One cut sheet in the cave backdrop. Each strip has a roof and a floor
+// with pointed folds. Both ends of the vertical repeat are inside rock.
+fn hh_cutout(p: vec2<f32>, offset: f32) -> f32 {
+    let band = floor(p.y / 8.0);
+    let h = fract(p.y / 8.0) * 8.0;
+    let x = p.x + offset;
+    let ridge = warp_noise(vec2<f32>(x * 0.43, band + offset));
+    let roof = warp_noise(vec2<f32>(x * 0.67, band + offset + 13.0));
+    let tooth = abs(2.0 * fract(x * 0.46 + ridge * 0.88) - 1.0);
+    let floor_y = 0.55 + 2.15 * ridge + (0.25 + 1.8 * roof) * max(0.0, 2.6 * tooth - 1.6);
+    let roof_y = 7.65 - roof - (0.55 + 2.0 * ridge) * max(0.0, 1.0 - 3.2 * tooth);
+    return max(floor_y - h, h - roof_y);
+}
+
+fn hh_cave_wall(p: vec2<f32>, fw: f32) -> vec3<f32> {
+    let nick = (warp_noise(p * 4.0) - 0.5) * 0.11;
+    let near = hh_cutout(p * vec2<f32>(0.76, 0.92), 31.7) + nick;
+    let far = hh_cutout(p * vec2<f32>(0.99, 1.13) + vec2<f32>(2.0, 2.8), 13.1) + nick * 0.5;
+    let aa = clamp(fw, 0.004, 0.09);
+    var c = mix(hh_rgb(0x79a6a7u), hh_rgb(0x477f83u), smoothstep(-aa, aa, far));
+    c *= 0.75 + 0.25 * smoothstep(0.0, 0.16, abs(near));
+    c = mix(c, hh_rgb(0x28585bu), smoothstep(-aa, aa, near));
+    c *= 1.0 + 0.28 * (1.0 - smoothstep(aa, aa + 0.025, abs(near)));
+    return c * hh_paper_grain(p, fw);
+}
+
 // Parallax layers behind the world (lib/backdrop): layer 0 a treeline,
 // 1 hills, 2 mountains; four biome tints each. Soft, low in detail and
 // hazed toward the sky colour by depth, so they read as out of focus.
@@ -147,7 +215,7 @@ fn hh_backdrop(s: SurfaceIn, code: u32) -> SurfaceOut {
         case 1u: { c = select(select(hh_rgb(0xc9a36au), hh_rgb(0xb98d58u), layer == 1u), hh_rgb(0xa88a6au), layer == 2u); }
         case 2u: { c = select(select(hh_rgb(0x2f4a52u), hh_rgb(0x8fa6b8u), layer == 1u), hh_rgb(0xdde8f2u), layer == 2u); }
         case 3u: { c = select(select(hh_rgb(0x2a2f4au), hh_rgb(0x3d3a5eu), layer == 1u), hh_rgb(0x56527au), layer == 2u); }
-        default: { c = select(select(hh_rgb(0x2f6a34u), hh_rgb(0x5f9452u), layer == 1u), hh_rgb(0x6f7f8cu), layer == 2u); }
+        default: { c = select(select(hh_rgb(0x34615bu), hh_rgb(0x59827fu), layer == 1u), hh_rgb(0x799aabu), layer == 2u); }
     }
     let fw = max(max(length(s.dx), length(s.dy)), 0.0005);
     // Broad, soft variation only: no detail finer than a few metres.
@@ -157,7 +225,9 @@ fn hh_backdrop(s: SurfaceIn, code: u32) -> SurfaceOut {
     // further down, so each layer has volume and the valleys fill with haze.
     let below = dot(vec3<f32>(s.uv0.y, s.uv1.y, s.uv2.y), s.bary);
     let reach = 5.0 * (1.0 + f32(layer) * 2.5);
-    c *= mix(1.2, 0.7, smoothstep(0.0, reach, below));
+    let sheet_rim = 1.0 - smoothstep(0.0, 0.14 + fw, below);
+    c *= (1.0 + sheet_rim * 0.32) * mix(1.12, 0.78, smoothstep(0.0, reach, below));
+    c *= hh_paper_grain(s.p.xy, fw);
     let day = hh_daylight(hh_hour(s.time, s.kind));
     let ev = mix(HH_EV_NIGHT, HH_EV_DAY, day);
     let white = HH_WHITE * 1.2 * exp2(ev);
@@ -201,64 +271,52 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
     if m >= 60u {
         return hh_backdrop(s, m - 60u);
     }
-    // The world is cells of 1/8 m: every pattern is sampled once per cell
-    // (q), so it reads as grains with a faint shade of their own; no
-    // outlines, so a wall reads as one rough surface.
-    let q = (floor(uv * 8.0) + 0.5) / 8.0;
-    let grain = warp_noise(q * 11.3 + vec2<f32>(17.0, 3.0));
-
+    let fluid = m == 12u || (m >= 33u && m <= 36u) || m == 39u;
+    let earth = m == 1u || m == 3u || m == 5u || m == 8u || m == 11u ||
+                (m >= 13u && m <= 17u) || m == 27u || m == 37u || m == 38u;
+    let cave_wall = face == 3u && (m <= 17u || m == 27u);
     var c = hh_base(m);
-    var rough = 0.9;
     var glow = 0.0;
     var glow_c = vec3<f32>(0.0);
-    let n1 = warp_fbm(q * 2.0, fw);
-    let n2 = warp_noise(q * 7.0);
-    c *= (0.84 + 0.3 * n1) * (0.94 + 0.12 * grain);
-    let liquid = m == 12u || m == 33u || m == 34u || m == 35u || m == 36u || m == 39u;
+    if earth && face == 0u {
+        c = hh_sheets(uv, fw, c);
+    }
 
-    if m == 2u {
-        c = hh_rgb(0x5d9b3au) * (0.8 + 0.4 * grain);
+    if cave_wall {
+        c = hh_cave_wall(uv, fw);
+    } else if m == 2u {
+        c = hh_rgb(0x799357u);
     } else if m == 33u {
-        // Water: deep blue, a moving glint.
-        let w = warp_noise(q * 3.0 + vec2<f32>(s.time * 0.6, s.time * 0.25));
-        c = hh_rgb(0x2a6fb8u) * (0.75 + 0.4 * w);
-        glow = smoothstep(0.78, 0.95, w) * 0.12;
-        glow_c = hh_rgb(0x9fd8ffu);
+        // Translucent blue paper, with short, narrow ripples across the fold.
+        let water_p = vec2<f32>(uv.x - s.time * 0.22, uv.y);
+        let drift = warp_noise(water_p * vec2<f32>(0.95, 1.3));
+        let row = water_p.y * 3.4 + (drift - 0.5) * 0.42;
+        let fleck = warp_noise(vec2<f32>(water_p.x * 2.3, floor(row) * 1.7));
+        let thin = 1.0 - smoothstep(0.018, 0.055 + min(fw * 2.0, 0.1), abs(fract(row) - 0.5));
+        let glint = thin * smoothstep(0.48, 0.80, fleck) * warp_fade(0.065, fw);
+        c = mix(hh_rgb(0x267d91u), hh_rgb(0x48a7b0u), drift);
+        c = mix(c, hh_rgb(0xc0ebe1u), glint);
+        if face == 2u { c = mix(c, hh_rgb(0xace2d5u), 0.55); }
+        glow = 0.09 + glint * 0.18;
+        glow_c = hh_rgb(0x78cecfu);
     } else if m == 39u {
         // Rock oil: near black with an oily sheen that drifts.
-        let w = warp_noise(q * 2.5 + vec2<f32>(s.time * 0.3, 0.0));
+        let w = warp_noise(uv * 2.5 + vec2<f32>(s.time * 0.3, 0.0));
         c = mix(hh_rgb(0x1e1812u), hh_rgb(0x6a4a7au), smoothstep(0.7, 0.95, w) * 0.6);
     } else if m == 34u || m == 36u {
-        c *= 0.85 + 0.3 * warp_noise(q * 2.0 + vec2<f32>(0.0, -s.time));
+        c *= 0.85 + 0.3 * warp_noise(uv * 2.0 + vec2<f32>(0.0, -s.time));
     } else if m == 35u {
-        let f = warp_noise(q * 4.0 + vec2<f32>(0.0, -s.time * 3.0));
+        let f = warp_noise(uv * 4.0 + vec2<f32>(0.0, -s.time * 3.0));
         c = mix(hh_rgb(0xff5a1au), hh_rgb(0xffe08au), f);
         glow = 0.7 + 0.3 * f;
         glow_c = c;
-    } else if m == 3u || m == 13u || m == 14u || m == 15u || m == 16u || m == 11u || m == 27u {
-        // Rock with cracks; ores as glinting specks.
-        c *= 1.0 - 0.35 * warp_cracks(uv, 0.7, 0.05, fw, 0.6);
+    } else if m >= 13u && m <= 17u {
+        // Coloured inclusions stay distinct from the stock they run through.
+        let cl = warp_cells(uv * select(3.0, 1.6, m == 17u));
+        let speck = 1.0 - smoothstep(0.17, 0.32, cl.x);
         let ore = hh_ore(m);
-        if dot(ore, ore) > 0.0 {
-            let cl = warp_cells(uv * 3.0);
-            let speck = smoothstep(0.32, 0.18, cl.x);
-            c = mix(c, ore, speck);
-            rough = mix(rough, 0.35, speck);
-            if m == 15u || m == 16u { glow = speck * 0.5; glow_c = ore; }
-        }
-    } else if m == 5u || m == 17u {
-        // Sandstone in bands; amber in drops.
-        c *= 0.9 + 0.12 * sin(s.p.y * 9.0 + n1 * 3.0);
-        if m == 17u {
-            let cl = warp_cells(uv * 1.6);
-            let drop = smoothstep(0.42, 0.25, cl.x);
-            c = mix(c, hh_ore(17u), drop);
-            glow = drop * 0.25;
-            glow_c = hh_ore(17u);
-            rough = mix(rough, 0.2, drop);
-        }
-    } else if m == 7u {
-        rough = 0.15;
+        c = mix(c, ore, speck);
+        if m >= 15u { glow = speck * select(0.5, 0.25, m == 17u); glow_c = ore; }
     } else if m == 9u {
         // Glowcap: purple flesh with teal spots that glow.
         let cl = warp_cells(uv * 1.7);
@@ -268,7 +326,7 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
         glow_c = hh_rgb(0x59f2d9u);
     } else if m == 12u {
         // Magma: a glowing flow with darker crust drifting on it.
-        let f = warp_noise(q * 1.7 + vec2<f32>(s.time * 0.2, s.time * 0.07));
+        let f = warp_noise(uv * 1.7 + vec2<f32>(s.time * 0.2, s.time * 0.07));
         let pulse = 0.8 + 0.2 * sin(s.time * 1.7 + s.p.x * 0.6);
         glow = mix(0.35, 1.0, smoothstep(0.25, 0.75, f)) * pulse;
         glow_c = mix(hh_rgb(0xff4010u), hh_rgb(0xffb040u), f);
@@ -298,14 +356,13 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
         glow = flame * (0.85 + 0.15 * sin(s.time * 13.0 + s.p.x * 5.0));
         glow_c = hh_rgb(0xffb347u);
     } else if m == 26u {
-        glow = 0.5 + 0.3 * n2;
-        glow_c = hh_rgb(0x8fd8ffu);
-        rough = 0.2;
+        glow = 0.5 + 0.3 * warp_noise(uv * 7.0);
+        glow_c = hh_rgb(0x86dec6u);
     } else if m == 28u {
         // The Hearth: stone round a fire that never goes out.
         let cx = abs(cell.x - 0.5);
         let fire = smoothstep(0.32, 0.18, cx) * smoothstep(0.7, 0.2, cell.y);
-        let flick = 0.8 + 0.2 * sin(s.time * 9.0 + n2 * 6.0);
+        let flick = 0.8 + 0.2 * sin(s.time * 9.0 + warp_noise(uv * 7.0) * 6.0);
         c = mix(c, hh_rgb(0xffa040u), fire);
         glow = fire * flick;
         glow_c = hh_rgb(0xff8a30u);
@@ -315,8 +372,19 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
         glow_c = hh_rgb(0x77ccffu);
     }
 
-    if face == 3u {
-        c *= 0.42;
+    if !fluid && !cave_wall {
+        if face == 1u || face == 2u {
+            // The mesher emits these faces against actual openings. A cut
+            // exposes the unprinted plies through the thickness of the stock.
+            let seam = abs(fract(s.p.z * 4.0 + 0.09 * warp_noise(uv * 5.0)) - 0.5);
+            let ply = (1.0 - smoothstep(0.025, 0.14, seam)) * warp_fade(0.06, fw);
+            c = mix(c, hh_rgb(0xf4dab3u), select(0.32, 0.69, earth));
+            c *= 1.0 - 0.28 * ply;
+        }
+        c *= hh_paper_grain(uv, fw);
+    }
+    if face == 3u && !cave_wall {
+        c *= 0.50;
         glow = 0.0;
     }
 
@@ -324,12 +392,13 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
     let ev = mix(HH_EV_NIGHT, HH_EV_DAY, day);
     let white = HH_WHITE * 1.2 * exp2(ev);
     let open = smoothstep(0.0, 1.0, sky) * mix(HH_NIGHT_SKY, 1.0, day);
-    // Faces turned from the light a shade darker, so blocks read as blocks.
+    // Surfaces recede from the cut lip to the sheet behind the action.
     var shade = 1.0;
     if face == 1u { shade = 0.72; }
     if face == 2u { shade = 1.08; }
     let moon = mix(vec3<f32>(0.62, 0.72, 1.0), vec3<f32>(1.0), day);
-    let light = HH_DEEP + open * moon * shade + vec3<f32>(1.0, 0.78, 0.52) * emit * emit * 0.95;
+    let ambient = select(HH_DEEP, 0.24, cave_wall);
+    let light = ambient + open * moon * shade + vec3<f32>(1.0, 0.78, 0.52) * emit * emit * 0.95;
     let emission = (c * light + glow_c * glow * 1.2) * white;
     return SurfaceOut(vec3<f32>(0.0), s.n, 1.0, 0.0, emission);
 }

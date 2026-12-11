@@ -1,0 +1,43 @@
+{
+  "size": [1280, 720],
+  "steps": [
+    { "until": "/state/phase", "equals": "play", "max_ticks": 400 },
+    {
+      "note": "An underground chamber in sandstone. Both banks, the water and the wall belong to the normal cell world. Coordinates below are metres relative to the foot of the dam.",
+      "cmd": "lua assert(command('paper cavern') == 'paper cavern ready')",
+      "ticks": 120
+    },
+    {
+      "note": "The bank blocks a walker and the water stays in the reservoir.",
+      "cmd": [
+        "lua ox = 1024; oy = 352; water = 33",
+        "lua function frame() camera.set(players.list()[1].id, {pos=vector.create(ox,oy+3,11.8), target=vector.create(ox,oy+2.25,0), fov=50}) end",
+        "lua function open_channel() for row = 5, 12 do local y = oy + row/8; if bit32.band(cells.walk(ox+1.5, y, ox+2.875, y+0.125), 1) == 0 then return true end end return false end",
+        "lua assert(not open_channel(), 'bank must start solid')",
+        "lua assert(cells.count(ox+3,oy,ox+9,oy+3.3,water) > 400, 'reservoir must contain water')",
+        "lua assert(cells.count(ox-5,oy-1,ox+1.4,oy+3,water) == 0, 'bank leaks before the spell')",
+        "lua frame()"
+      ],
+      "capture": "bank.png"
+    },
+    { "aim": [1, 0], "hold": ["RIGHT_TRIGGER"], "ticks": 10 },
+    { "aim": [1, -0.12], "hold": ["RIGHT_TRIGGER"], "ticks": 10 },
+    { "aim": [1, -0.22], "hold": ["RIGHT_TRIGGER"], "ticks": 10 },
+    { "aim": [1, 0.09], "hold": ["RIGHT_TRIGGER"], "ticks": 10 },
+    { "aim": [1, 0.19], "hold": ["RIGHT_TRIGGER"], "ticks": 10 },
+    { "ticks": 22 },
+    {
+      "note": "The same collision query sees open space in the bank. Water is now on the previously dry side.",
+      "cmd": [
+        "lua assert(open_channel(), 'burrowing wand must cut a continuous opening')",
+        "lua assert(cells.count(ox-5,oy-1,ox+1.4,oy+3,water) > 10, 'water must cross the opening')",
+        "lua frame()"
+      ],
+      "capture": "breach.png"
+    },
+    { "note": "Walk the Keeper all the way through the cut bank.", "mv": [1, 0], "ticks": 80 },
+    { "expect": "/state/keepers/0/x", "min": 1027.5 },
+    { "expect": "/state/keepers/0/alive", "equals": true },
+    { "expect": "/errors", "equals": [] }
+  ]
+}

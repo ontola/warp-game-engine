@@ -17,6 +17,7 @@ local Hud = require("lib/hud")
 local Spells = require("lib/spells")
 local Weapons = require("lib/weapons")
 local Backdrop = require("lib/backdrop")
+local PaperCavern = require("lib/paper-cavern")
 
 local v = vector.create
 
@@ -305,12 +306,30 @@ local function players_changed()
 	end
 end
 
--- Debug and test commands (console `lua command("...")`): give ID N, tp X Y, cave DEPTH, torch DX, summon.
+local function hold_wand(k: any, id: number)
+	k.inv[id] = math.max(1, k.inv[id] or 0)
+	for i, item in Keepers.hotbar(k) do
+		if item.id == id then k.slot = i break end
+	end
+end
+
+-- Debug and test commands (console `lua command("...")`).
 local function command(line: string): string?
 	local words = string.split(line, " ")
 	local k = Keepers.list()[1]
 	if not k then return "nobody" end
-	if words[1] == "give" then
+	if line == "paper cavern" then
+		local spawn = PaperCavern.build()
+		Keepers.zoom = 0.5
+		for i, keeper in Keepers.list() do
+			local x = spawn.x - (i - 1) * 0.9
+			keeper.body.x, keeper.body.y, keeper.body.vx, keeper.body.vy = x, spawn.y, 0, 0
+			keeper.cam = v(x, spawn.y + 1.6, 0)
+			keeper.mana, keeper.cast_cd, keeper.face = Spells.MANA, 0, 1
+			hold_wand(keeper, Spells.BURROW)
+		end
+		return "paper cavern ready"
+	elseif words[1] == "give" then
 		local id = tonumber(words[2]) or T.LOG
 		k.inv[id] = (k.inv[id] or 0) + (tonumber(words[3]) or 20)
 		return "given"
@@ -355,10 +374,7 @@ local function command(line: string): string?
 	elseif words[1] == "wand" then
 		-- wand ID: hold that wand (gives it when missing).
 		local id = tonumber(words[2]) or Spells.SPARK
-		k.inv[id] = math.max(1, k.inv[id] or 0)
-		for i, it in Keepers.hotbar(k) do
-			if it.id == id then k.slot = i end
-		end
+		hold_wand(k, id)
 		return "holding"
 	elseif words[1] == "torch" then
 		World.set(k.body.x + (tonumber(words[2]) or 1), k.body.y + 1, T.TORCH)
@@ -379,6 +395,14 @@ return {
 	player_left = player_left,
 	players_changed = players_changed,
 	command = command,
+	editor_pages = {
+		{ id = 1000, label = "Hollowhearth", buttons = {
+			{ id = 1001, label = "Enter paper cavern", help = "Start at the sealed sandstone bank with a Burrowing wand." },
+		} },
+	},
+	editor_action = function(id)
+		if id == 1001 then command("paper cavern") end
+	end,
 	options = OPTIONS,
 	controls = {
 		{ "move", "Run, climb" },

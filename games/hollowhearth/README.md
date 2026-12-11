@@ -1,20 +1,28 @@
 # Hollowhearth
 
+![A Keeper opens the sandstone dam and water spills through the exposed paper layers](../../engine/docs/images/hollowhearth-paper-cavern.jpg)
+
 A couch co-op sandbox survival game for one to four people, each in their
 own split-screen view. A procedural world 2048 m wide and 512 m deep,
 made of cells of 12.5 cm that sand, water and magma move through: dig,
 gather, build a base out of whole modules round your Hearth, live through
-the night and wake the Rootmother under the hills. 2D play (everything
-moves in the XY plane) in a 3D world: every cell is a little bevelled
-block, the people are Warp Humans.
+the night and wake the Rootmother under the hills. Play takes place in the
+XY plane of a cut-paper world. Ochre rock opens onto layers of blue-green
+paper, and each Keeper wears a folded hood over their animated Warp Human.
 
 A Luau game on the `warp` runtime. The design is the doc "Hollowhearth:
 ontwerp" (project files); this README says what is built.
 
 ```sh
 warp run games/hollowhearth --players 2
+warp script games/hollowhearth games/hollowhearth/scripts/paper-cavern.json --out build/paper-cavern
 warp script games/hollowhearth games/hollowhearth/scripts/smoke.json --out /tmp/hh --players 2
 ```
+
+For the paper cavern, open **F2 → Hollowhearth → Enter paper cavern**.
+Close the inspector, face the sandstone dam on the right and hold RT to
+burrow. The reservoir drains through the hole. Entering the cavern again
+restores the dam for another try.
 
 ## Controls (controller first)
 
@@ -66,6 +74,11 @@ buttons on a whole keyboard).
   computes the same hour (the day length and start ride on the surface
   kind). A cave is dark by day; a torch lights it at night. People and
   monsters are lit by the sun, the sky and the 32 nearest lamps.
+- The surface shader anchors the paper grain and torn seams in world
+  coordinates. Exposed sides show the pale plies through the sheet.
+  `lighting.wgsl` marks its front plane and recessed surfaces, and
+  `finish.wgsl` puts a thin rim and contact shadow along their silhouette.
+  Digging, collision and water all read the same underlying cells.
 
 ## Wands
 
@@ -121,6 +134,11 @@ next to it. Her health grows with the number of people.
 stone, verdigris and ironbloom (at a Workshop), the Root idol.
 
 ## Tests
+
+`scripts/paper-cavern.json` captures the sandstone bank before and after a
+Keeper cuts through with a Burrowing wand. It checks that water reaches the
+dry side and the Keeper can walk through the opening. The script writes
+`bank.png` and `breach.png` in the output directory.
 
 `scripts/smoke.json` (two players): the world loads behind its card, digs
 down and ahead with the smart cursor, places a Room, starts a new world at

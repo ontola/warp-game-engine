@@ -11,6 +11,7 @@ local Build = require("lib/build")
 local Mobs = require("lib/mobs")
 local Spells = require("lib/spells")
 local Weapons = require("lib/weapons")
+local Mantle = require("lib/mantle")
 
 local v = vector.create
 local floor, abs, min, max = math.floor, math.abs, math.min, math.max
@@ -61,6 +62,7 @@ end
 
 local CURSOR = "#ffe9a8"
 function M.warm()
+	Mantle.init()
 	world.warm("cube", { color = CURSOR, emissive = 0.12 })
 	world.warm("cube", { color = "#3ddc97", emissive = 0.12 })
 	world.warm("cube", { color = "#e2574c", emissive = 0.12 })
@@ -108,7 +110,10 @@ function M.remove(id: number)
 	for i, k in keepers do
 		if k.id == id then
 			if k.human then humans.remove(k.human) end
-			if k.wslot then Weapons.show(k.wslot, nil, 0, 0, 0, 1, 0) end
+			if k.wslot then
+				Weapons.show(k.wslot, nil, 0, 0, 0, 1, 0)
+				Mantle.hide(k.wslot)
+			end
 			world.remove(k.fill)
 			world.remove(k.reticle)
 			for _, f in k.frame do world.remove(f) end
@@ -662,6 +667,7 @@ function M.show(k: any, alpha: number?)
 	elseif k.wslot then
 		Weapons.show(k.wslot, nil, 0, 0, 0, 1, 0)
 	end
+	if k.human and k.wslot then Mantle.show(k.wslot, k.human, k.face * 1.25) end
 	-- The aim of a wand: a small light a little way out.
 	local sel = selected(k)
 	if k.alive and sel and sel.kind == "wand" and k.mode == "play" then

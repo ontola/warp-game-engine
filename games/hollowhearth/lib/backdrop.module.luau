@@ -82,7 +82,8 @@ function M.init(surface_kind: number, seed: number)
 	for l, L in LAYERS do
 		local x0, x1 = -L.pad, W + L.pad
 		local cols = floor((x1 - x0) / L.step)
-		local data = buffer.create(cols * 6 * 32)
+		local data = buffer.create(cols * 4 * 32)
+		local indices = table.create(cols * 6)
 		local o = 0
 		local function vert(x: number, y: number, u: number, below: number)
 			buffer.writef32(data, o, x); buffer.writef32(data, o + 4, y); buffer.writef32(data, o + 8, L.z)
@@ -102,10 +103,14 @@ function M.init(surface_kind: number, seed: number)
 			-- Down to well below the ground; the cells' back wall hides it there.
 			local bottom = min(ha, hb) - 120
 			-- uv.y: how far below the silhouette's edge (mist and shade by it).
-			vert(xa, bottom, u, ha - bottom); vert(xb, bottom, u, hb - bottom); vert(xb, hb, u, 0)
-			vert(xa, bottom, u, ha - bottom); vert(xb, hb, u, 0); vert(xa, ha, u, 0)
+			vert(xa, bottom, u, ha - bottom); vert(xb, bottom, u, hb - bottom)
+			vert(xb, hb, u, 0); vert(xa, ha, u, 0)
+			local a = i * 4 + 1
+			local offset = i * 6
+			indices[offset + 1], indices[offset + 2], indices[offset + 3] = a, a + 1, a + 2
+			indices[offset + 4], indices[offset + 5], indices[offset + 6] = a, a + 2, a + 3
 		end
-		local id, err = world.mesh({ { data = data, surface = surface_kind, roughness = 1.0 } }, { pos = vector.create(0, 0, 0), tag = "backdrop" })
+		local id, err = world.mesh({ { data = data, indices = indices, surface = surface_kind, roughness = 1.0 } }, { pos = vector.create(0, 0, 0), tag = "backdrop" })
 		assert(id, err)
 		ids[l] = id
 	end

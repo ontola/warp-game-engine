@@ -997,7 +997,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         })),
         ("material", f!(core, move |_, (id, opts): (u8, Table)| {
             use crate::cells::*;
-            options(&opts, &["kind", "density", "hard", "flow", "emit", "life", "to", "burns", "fire", "walk", "hurt", "front", "skin", "crisp", "debris"], "cells.material")?;
+            options(&opts, &["kind", "density", "hard", "flow", "emit", "life", "to", "burns", "fire", "walk", "hurt", "front", "skin", "crisp", "bevel", "debris"], "cells.material")?;
             let kind = match opts.raw_get::<Option<String>>("kind")?.as_deref().unwrap_or("solid") {
                 "air" => Kind::Air, "solid" => Kind::Solid, "powder" => Kind::Powder, "liquid" => Kind::Liquid, "gas" => Kind::Gas, "fire" => Kind::Fire,
                 k => return Err(rt(format!("cells.material: kind {k}? (air, solid, powder, liquid, gas, fire)"))),
@@ -1025,6 +1025,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
                 walk,
                 front: opts.raw_get::<Option<f32>>("front")?.unwrap_or(if kind == Kind::Air { -0.5 } else { 0.5 }).clamp(-0.5, 0.5),
                 skin, crisp: opts.raw_get::<Option<bool>>("crisp")?.unwrap_or(false),
+                bevel: opts.raw_get::<Option<bool>>("bevel")?.unwrap_or(false),
                 debris: opts.raw_get::<Option<u8>>("debris")?.unwrap_or(0) };
             let mut c = lock(&core);
             sim(&c, "cells.material")?;

@@ -691,7 +691,11 @@ collision queries, the light and the chunk meshes
 - `cells.material(id, {...})` says what a material does: `solid`, `powder`
   (sand falls and piles), `liquid` (falls and runs sideways), `gas` (rises),
   `fire` (spreads to what `burns`), with a lifetime, light, hardness and
-  what a walker does with it. `cells.react(a, b, {...})` turns touching
+  what a walker does with it. Set `bevel = true` on a solid material to
+  chamfer convex corners exposed to air by 0.45 cell widths. The mesh
+  uses square corners by default and when the cut corners would exceed
+  its quad budget. Collision and flow always use whole cells.
+  `cells.react(a, b, {...})` turns touching
   pairs into others (lava and water into rock and steam).
 - `cells.fill(cx, cy, coarse)` fills a chunk from a coarse grid (one byte
   per 8 x 8 cells, plus a border); the edges are roughened so nothing looks
