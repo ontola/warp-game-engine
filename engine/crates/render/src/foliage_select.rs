@@ -442,6 +442,38 @@ mod tests {
   let roots=selector.demand.read(&gpu);assert_eq!((roots[2],roots[6]),(1,1),"missing child preserves a complete resident ancestor for each consumer");assert_eq!(read(&gpu,&selector.counters)[0],0);
  }
  #[test]
+ #[ignore="exclusive GPU source cut inside a branch bound"]
+ fn gpu_source_cut_inside_crown_respects_error_and_budget() {
+  let gpu=Gpu::new().unwrap();
+  let (_,trees)=fixture(1);
+  let node=|x,radius,first,end,rep,flags|Node {
+   sphere:[x,0.,-0.6,radius],error:[if first==NONE {0.}else{1.},0.,0.,0.],
+   links:[first,end,rep,flags],
+  };
+  // Two branch bounds cross the camera plane. Each has a pair of source leaves.
+  let nodes=[node(0.,2.,1,7,0,2),
+   node(-0.2,1.,2,4,1,0),node(-0.2,0.05,NONE,3,2,4|(1<<8)),node(-0.2,0.05,NONE,4,3,4|(1<<8)),
+   node(0.2,1.,5,7,4,0),node(0.2,0.05,NONE,6,5,4|(1<<8)),node(0.2,0.05,NONE,7,6,4|(1<<8))];
+  let selector=Selector::new(&gpu,&nodes,&trees,8,8).unwrap();
+  selector.refiner.set_error_cut(true);
+  let empty=depth(&gpu,0.);
+  let view=ConsumerView::camera(crate::part_wind::AnimationView {
+   view_projection:Mat4::perspective_infinite_reverse_rh(1.,1.,0.05),viewport:[128;2],
+  });
+  let state=crate::foliage_refine::STATE_OFFSET;
+  for (source_scale,slots,sources,slot_refusals) in [(4_f32,8,4,0),(100_000.,8,0,0),(4.,3,2,1),(4.,8,4,0)] {
+   gpu.queue.write_buffer(&selector.refiner.state,state+85*4,bytemuck::bytes_of(&source_scale));
+   let mut encoder=gpu.device.create_command_encoder(&Default::default());
+   selector.union_consumers_budget(&gpu,&mut encoder,&[view],1.,slots,[100;2],&empty).unwrap();
+   gpu.queue.submit([encoder.finish()]);
+   let words=read(&gpu,&selector.refiner.state);
+   let cut=&words[(state/4) as usize..];
+   assert_eq!(cut[69],sources,"source clusters at scale {source_scale}, slots {slots}");
+   assert_eq!((cut[76],cut[86]),(slot_refusals,0),"charge the limit that held the complete branch");
+   assert_eq!(selector.fallback.read(&gpu),[0]);
+  }
+ }
+ #[test]
  #[ignore="exclusive GPU error-driven cut oracle"]
  fn gpu_error_cut_refines_by_error_and_coarsens_when_a_cap_binds() {
   let gpu=Gpu::new().unwrap();let (_,mut trees)=fixture(1);trees[0].scale[2]=1.;trees[0].scale[3]=1.;

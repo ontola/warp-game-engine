@@ -1943,6 +1943,15 @@ Each camera uses its current projection without the anti-aliasing jitter, for
 the seed depth, the root test and the cut alike: the sub-pixel offset must not
 decide what is visible or how detailed (a still view otherwise re-deals its cut
 in step with the 16-frame jitter). The viewport is the internal one.
+
+When a visible branch can switch from voxels to mesh, its source priority uses
+the angular size at a finite distance from the eye. Both the branch and its
+parent crown can contribute. A bound that intersects the camera plane still
+has a conservative cost, while nearby branches compete for mesh by distance.
+When the camera rasterizer groups multiple subpixel cells into one splat, its
+footprint carries the combined coverage. The enlarged splat keeps full
+opacity inside the usual stochastic edge mask.
+
 Root bounds include authored wind support. Missing cameras or mismatched matrices
 reject the API call. Terrain seed capacity is 8192 clusters: missing occluders
 reduce rejection rather than create holes. Normal final terrain rendering stays
