@@ -521,11 +521,13 @@ impl app::Game for Spellstorm {
 
     fn draw(&mut self, frame: &mut Frame) -> Result<Draw, String> {
         let t0 = Instant::now();
+        // A frame that builds the scene is a loading frame, not a hitch.
+        let was_built = self.built;
         let r = self.draw_inner(frame);
         let ms = t0.elapsed().as_secs_f32() * 1000.0;
         // A hitch while playing (Joep: a freeze as he died): what the frame
         // held, so the next playtest's log names the cause.
-        if ms > 30.0 && matches!(self.loading, Loading::Idle) && self.built {
+        if ms > 30.0 && matches!(self.loading, Loading::Idle) && was_built && self.built {
             slow(&format!("draw {ms:.0} ms; events: {}", events_of(&self.world)));
         }
         r

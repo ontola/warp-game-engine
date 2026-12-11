@@ -617,10 +617,12 @@ impl Hud {
         }
         let hurt = hurt.clamp(0.0, 1.0) * 0.6;
         p.d.image([0.0, 0.0, size[0] as f32, size[1] as f32], VIGNETTE, [0.0, 0.0, 1.0, 1.0], [0.35 * hurt, 0.0, 0.0, 0.85 + hurt * 0.3], NO_CLIP);
-        // Names under the wizards' feet, under the rest of the HUD.
+        // Names under the wizards' feet, under the rest of the HUD. None in
+        // the ending's office: a clean picture, no panels or bars.
+        let office = w.run.office.is_some();
         let vp = view_proj(cam, size);
         let kb_slot = crate::mouse::Mouse::slot(w.wizards.len());
-        for (slot, &id) in w.wizards.iter().enumerate() {
+        for (slot, &id) in w.wizards.iter().enumerate().filter(|_| !office) {
             let kb = kb_slot == Some(slot);
             let a = w.a(id);
             let wz = w.wiz(id);
@@ -656,19 +658,23 @@ impl Hud {
                 }
             }
         }
-        tome_labels(&mut p, w, cam, &vp, size);
-        enemy_bars(&mut p, w, &vp, size);
-        self.draw_numbers(&mut p, &vp, size);
+        if !office {
+            tome_labels(&mut p, w, cam, &vp, size);
+            enemy_bars(&mut p, w, &vp, size);
+            self.draw_numbers(&mut p, &vp, size);
+        }
         p.d.begin_overlay();
-        for (i, &id) in w.wizards.iter().enumerate() {
+        for (i, &id) in w.wizards.iter().enumerate().filter(|_| !office) {
             let right = i % 2 == 1;
             let top = i >= 2;
             let x = if right { sw - MARGIN - PANEL.x } else { MARGIN };
             let y = if top { MARGIN } else { 1080.0 - MARGIN - PANEL.y };
             panel(&mut p, w, id, Vec2::new(x, y), right);
         }
-        grave_arrows(&mut p, w, &vp, sw);
-        enemy_arrows(&mut p, w, &vp, sw);
+        if !office {
+            grave_arrows(&mut p, w, &vp, sw);
+            enemy_arrows(&mut p, w, &vp, sw);
+        }
         // Toasts at the top in the middle.
         for (k, (text, c, t)) in self.toasts.iter().enumerate() {
             let a = if *t < 4.0 { 1.0 } else { 1.0 - (t - 4.0) };

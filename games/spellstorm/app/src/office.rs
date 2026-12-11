@@ -129,6 +129,10 @@ pub fn build(scene: &mut Scene, o: Vec2) -> Vec<Lamp> {
         paper: pcube(scene, [0.95, 0.94, 0.9], 0.9),
     };
     let r = OFFICE_R;
+    // Round the room a dim hall floor, so no black void shows in the
+    // picture's corners past the oval.
+    let hall = pcube(scene, [0.2, 0.15, 0.11], 0.9);
+    put(scene, at, hall, Vec3::new(0.0, -0.02, 0.0), Vec3::new(45.0, 0.01, 40.0), 0.0);
 
     // The floor: dark parquet, the oval rug in navy, its gold seal.
     let floor = poval(scene, [0.3, 0.18, 0.09], 0.6, r + Vec2::splat(0.4), 0.0);
