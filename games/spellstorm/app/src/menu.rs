@@ -330,6 +330,9 @@ impl Menu {
         if self.keyboard {
             // The keyboard's keys: one column, each key on a cap.
             let keys = crate::mouse::CONTROLS;
+            // Shift does nothing before the element pairs open (Joep pressed
+            // it and saw nothing change).
+            let pairs_open = w.wizards.iter().any(|&id| w.wiz(id).lb_open());
             let row_h = 40.0;
             p.frame([kx, ky, side, keys.len() as f32 * row_h + 30.0]);
             for (i, (key, what)) in keys.iter().enumerate() {
@@ -338,7 +341,8 @@ impl Menu {
                 p.rect([kx + 24.0, y - 14.0, w, 28.0], PAD_EDGE);
                 p.rect([kx + 25.0, y - 13.0, w - 2.0, 26.0], [0.9, 0.86, 0.78, 1.0]);
                 p.text(key, kx + 24.0 + w * 0.5, y + 1.0, title(), 18.0, INK, TextAlign::Center);
-                p.wrapped(what, kx + 190.0, y, side - 210.0, 19.0, [0.85, 0.79, 0.68, 1.0]);
+                let what = if *key == "Shift" && !pairs_open { format!("{what} (unlocks later)") } else { what.to_string() };
+                p.wrapped(&what, kx + 190.0, y, side - 210.0, 19.0, [0.85, 0.79, 0.68, 1.0]);
             }
             return;
         }

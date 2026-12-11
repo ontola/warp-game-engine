@@ -623,7 +623,14 @@ impl Hud {
         // Close-up shots (SPELLSTORM_ZOOM) leave the middle of the screen free,
         // and the pause menu covers it (the card showed through the menu).
         if let Some(u) = self.unlocks.first().filter(|_| std::env::var_os("SPELLSTORM_ZOOM").is_none() && !w.paused) {
-            unlock_card(&mut p, u, self.unlock_t, sw);
+            // In keys when the keyboard player is the one (or the only one)
+            // who learned it (Joep: "B loads fire" while on the keyboard).
+            let humans = w.wizards.iter().filter(|&&id| w.wiz(id).bot.is_none()).count();
+            let keys = crate::mouse::Mouse::slot(w.wizards.len()).and_then(|s| w.wizards.get(s)).is_some_and(|&k| {
+                let name = w.wiz(k).name.clone();
+                u.who == [name] || (u.who.is_empty() && humans == 1)
+            });
+            unlock_card(&mut p, u, self.unlock_t, sw, keys);
         }
         // Banner.
         if self.banner_t > 0.0 {
@@ -1023,7 +1030,7 @@ fn hint_line(p: &mut Painter, text: &str, x: f32, y: f32, a: f32, tick: Option<f
 
 /// What was just learned, below the middle of the screen in the start
 /// menu's look (menu::unlock_card): in and up, a hold, out.
-fn unlock_card(p: &mut Painter, u: &Unlock, t: f32, sw: f32) {
+fn unlock_card(p: &mut Painter, u: &Unlock, t: f32, sw: f32, keys: bool) {
     use crate::menu::CardIcon;
     let a = (t / 0.25).min(1.0) * ((UNLOCK_SHOW - t) / 0.5).clamp(0.0, 1.0);
     if a <= 0.0 {
@@ -1037,6 +1044,12 @@ fn unlock_card(p: &mut Painter, u: &Unlock, t: f32, sw: f32) {
                 .find_map(|(pair, b)| pair.iter().position(|&x| x == e).map(|i| (*b, i == 1)))
                 .unwrap_or(("A", false));
             let hint = if lb { format!("Hold LB and press {pad}") } else { format!("Press {pad} to load it") };
+            // On the keyboard: its number key, or the middle button's flick.
+            let hint = match [("A", "1", "down"), ("B", "2", "right"), ("X", "3", "left"), ("Y", "4", "up")].iter().find(|k| k.0 == pad).filter(|_| keys) {
+                Some((_, n, dir)) if lb => format!("Hold Shift and press {n}, or hold the middle mouse button and flick {dir}"),
+                Some((_, n, dir)) => format!("Press {n}, or hold the middle mouse button and flick {dir}"),
+                None => hint,
+            };
             ("New element", e.name().to_string(), hint, CardIcon::Element(e))
         }
         Learned::Move(f) => {
