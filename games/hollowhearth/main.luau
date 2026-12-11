@@ -1,6 +1,6 @@
 -- Hollowhearth: a couch co-op sandbox survival game. Dig, gather, build a
 -- base of modules round your Hearth, live through the night and wake the
--- Rootmother. One split-screen view per person; 2D play in a 3D world.
+-- Rootmother. A shared camera splits when the party spreads out.
 --
 -- The world:    lib/world (tiles, chunks, generation), lib/mesher (drawing)
 -- The people:   lib/keepers (moving, digging, building, making), lib/hud
@@ -14,6 +14,8 @@ local Build = require("lib/build")
 local Keepers = require("lib/keepers")
 local Mobs = require("lib/mobs")
 local Frontier = require("lib/frontier")
+local Couch = require("lib/couch")
+local Hearth = require("lib/hearth")
 local Hud = require("lib/hud")
 local Spells = require("lib/spells")
 local Weapons = require("lib/weapons")
@@ -145,7 +147,7 @@ local function init()
 	Mesher.init(surface_kind())
 	-- The ground around the Hearth exists before anything is built on it.
 	World.stream({ v(World.W // 2, World.surface(World.W // 2), 0) }, 200)
-	Mobs.warm()
+	Mobs.warm(surface_kind())
 	Mobs.reset(hurt)
 	Weapons.init()
 	Backdrop.init(surface_kind(), seed)
@@ -158,6 +160,8 @@ local function init()
 	Keepers.forget()
 	Frontier.init(surface_kind(),hurt)
 	local x0, y0 = Build.found_hearth(World.W // 2)
+	Couch.reset(x0,y0)
+	Hearth.init(x0,y0,surface_kind())
 	G.hearths = { { x0 = x0, y0 = y0, x = x0 + 3, y = y0 } }
 	Keepers.set_spawn(hearth_spawn())
 	for _, p in players.list() do add_person(p) end
@@ -249,16 +253,23 @@ local function tick(dt: number, input: any)
 	sky.set_time(G.hour, "clear")
 	light.set({ exposure = EV_NIGHT + (EV_DAY - EV_NIGHT) * daylight(G.hour) })
 
-	local hooks = { summon = summon }
+	Hearth.begin(G.hour,G.night,dt)
+	local hooks = { summon = summon, built = Hearth.built, can_build = Hearth.can_build }
 	for _, k in Keepers.list() do
-		Keepers.tick(k, input[k.id] or {}, dt, hooks)
+		local seat = input[k.id]
+		if seat then
+			k.usedUp = Hearth.interact(k,seat,dt)
+			Keepers.tick(k,seat,dt,hooks)
+		end
 		Keepers.show(k)
-		Frontier.camera(k, dt)
 	end
 	Spells.tick(dt)
 	Frontier.tick(dt,input,state)
+	Couch.tick(dt)
+	state.views = #Couch.groups
 	Mobs.spawn(dt, Keepers.list(), G.night, G.hearths)
 	Mobs.tick(dt, Keepers.list(), G.night)
+	Hearth.tick(dt,state)
 	local boss = Mobs.boss()
 	if boss and boss.dead and not boss.rewarded then
 		boss.rewarded = true
@@ -297,7 +308,7 @@ local function tick(dt: number, input: any)
 	local ks = {}
 	for _, k in Keepers.list() do
 		table.insert(ks, { id = k.id, x = math.floor(k.body.x * 10) / 10, y = math.floor(k.body.y * 10) / 10, hp = k.hp,
-			alive = k.alive, mode = k.mode, mined = k.mined, placed = k.placed, built = k.built, pick = k.pick,
+			alive = k.alive, mode = k.mode, view = k.panel, recall = k.recall, mined = k.mined, placed = k.placed, built = k.built, pick = k.pick,
 			ironbloom = k.inv[T.IRONBLOOM] or 0, held = (Keepers.hotbar(k)[k.slot] or {}).id,
 			wood = k.inv[T.LOG] or 0, stone = k.inv[T.STONE] or 0, dirt = k.inv[T.DIRT] or 0 })
 	end
@@ -311,8 +322,18 @@ local function draw()
 		return
 	end
 	local boss = Mobs.boss()
-	for _, k in Keepers.list() do
-		Hud.view(k, Frontier.view(k, { clock = { hour = G.hour }, night = G.night, boss = boss }))
+	for _, group in Couch.groups do
+		local k = group.leader
+		-- The nearest interaction takes priority over a generic travel hint.
+		for _,member in group.members do
+			if member.atBell or member.helping or (member.recall or 0)>0 then
+				k=member
+				break
+			end
+		end
+		local ctx = Frontier.view(k,{clock={hour=G.hour}, night=G.night, boss=boss})
+		Hearth.view(k,ctx)
+		if #group.members>1 then Hud.shared(group,ctx,k) else Hud.view(k,ctx) end
 	end
 end
 
@@ -458,7 +479,9 @@ return {
 		{ "X", "Build modules" },
 		{ "Y", "Make" },
 		{ "B", "Roll" },
-		{ "Up", "Ring the bell" },
+		{ "Up", "Share materials, help up, ring bell" },
+		{ "Down", "Repair the Hearth" },
+		{ "Left", "Hold to return at dusk or night" },
 		{ "Right", "Hold field guide" },
 		{ "Back", "Switch water material" },
 	},

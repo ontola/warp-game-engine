@@ -8,6 +8,7 @@ local Body = require("lib/body")
 local Guardians = require("lib/guardians")
 local PaperFX = require("lib/paper-fx")
 local Limbs = require("lib/paper-limbs")
+local Moth = require("lib/moth-cutouts")
 
 local v = vector.create
 local floor, abs, min, max = math.floor, math.abs, math.min, math.max
@@ -54,7 +55,8 @@ local function cut(look: Stock, pos: vector, size: vector, rot: vector, tag: str
 	return world.spawn(look.shape, opts, parent)
 end
 
-function M.warm()
+function M.warm(clock: number?)
+	Moth.init(clock or 3)
 	for _, look in LOOK do world.warm(look.shape, paper(look)) end
 	table.clear(spareLimbs)
 	local _, total = humans.room("hollowed")
@@ -78,6 +80,7 @@ function M.boss(): any
 end
 
 function M.remove(m: any)
+	if m.moth then Moth.release(m.moth) m.moth = nil end
 	if m.ent then world.remove(m.ent) end
 	if m.eye then world.remove(m.eye) end
 	if m.claw then world.remove(m.claw) end
@@ -92,10 +95,14 @@ function M.remove(m: any)
 	m.dead = true
 end
 
-local function spawn_mite(x: number, y: number): any
+local function mite_body(x: number, y: number): any
 	local d = K.mite
-	local m = { kind = "mite", body = Body.new(x, y, d.size[1], d.size[2]), hp = d.hp, max = d.hp,
+	return { kind = "mite", body = Body.new(x, y, d.size[1], d.size[2]), hp = d.hp, max = d.hp,
 		state = "walk", t = 0.0, cd = 1.0, face = 1 }
+end
+
+local function spawn_mite(x: number, y: number): any
+	local m = mite_body(x, y)
 	-- Two overlapping cover folds and their pale reverse rise off the belly.
 	m.ent = cut(LOOK.mite, v(x, y + 0.24, 0), v(0.95, 0.30, 0.68), v(0, 0, 0), "mob")
 	cut(LOOK.liner, v(-0.02, 0.10, 0.04), v(1.05, 0.075, 0.50), v(1.02, 0, 0.1), "mob", m.ent)
@@ -105,6 +112,32 @@ local function spawn_mite(x: number, y: number): any
 	return m
 end
 M.spawn_mite = spawn_mite
+
+-- Raid moths use the same physical body as a mite and a distinct puppet.
+function M.spawn_raider(x: number, y: number, raid: any): any
+	local m = mite_body(x, y)
+	m.raid = raid
+	m.hp, m.max = raid.hp, raid.hp
+	m.moth = Moth.take()
+	if not m.moth then
+		-- A weapon may have finished a moth before this tick's corpse pass.
+		for _, other in mobs do
+			if other.moth and other.hp <= 0 then
+				m.moth, other.moth = other.moth, nil
+				break
+			end
+		end
+	end
+	assert(m.moth, "raid exceeded its seven-moth cap")
+	table.insert(mobs, m)
+	Moth.pose(m.moth,x,y,m.face,raid.age,raid.offset,false,false)
+	return m
+end
+
+function M.pose_raider(m: any, telling: boolean)
+	local b, r = m.body, m.raid
+	Moth.pose(m.moth,b.x,b.y,m.face,r.age,r.offset,telling,r.stolen)
+end
 
 local function spawn_hollowed(x: number, y: number): any?
 	local h = humans.spawn("hollowed", { pos = v(x, y, 0), yaw = 0 })
@@ -156,12 +189,19 @@ local function hurt_box(keepers: { any }, x0: number, y0: number, x1: number, y1
 	end
 end
 
+-- A telegraphed raid bite uses the same local damage route as wild mobs.
+function M.raider_swipe(m: any, keepers: any)
+	local b = m.body
+	hurt_box(keepers, b.x - 1.10, b.y - 0.20, b.x + 1.10, b.y + 1.05, 8, b.x)
+end
+
 -- Players hit monsters in a box. Returns how many were hit.
 function M.hit_box(x0: number, y0: number, x1: number, y1: number, dmg: number, dir: number): number
 	local n = if Guardians.hit_box(x0,y0,x1,y1,dmg) then 1 else 0
 	for _, m in mobs do
 		if not m.dead and Body.overlaps(m.body, x0, y0, x1, y1) then
 			m.hp -= dmg
+			if m.raid and dmg > 0 then m.raid.stun = 0.34 end
 			m.flash = 0.15
 			m.body.vx = dir * 6
 			m.body.vy = 4
@@ -482,7 +522,9 @@ function M.tick(dt: number, keepers: { any }, night: boolean)
 			table.remove(mobs, i)
 			continue
 		end
-		if m.kind == "mite" then tick_mite(m, dt, keepers) else tick_hollowed(m, dt, keepers, night) end
+		if not m.raid then
+			if m.kind == "mite" then tick_mite(m, dt, keepers) else tick_hollowed(m, dt, keepers, night) end
+		end
 		m.flash = max(0, (m.flash or 0) - dt)
 		-- Fire and magma burn monsters too.
 		if bit32.band(Body.flags(m.body), Body.HURT) ~= 0 then
@@ -496,7 +538,7 @@ function M.tick(dt: number, keepers: { any }, night: boolean)
 			sound.play("hit", { at = v(m.body.x, m.body.y, 0), pitch = 0.8 })
 			m.killed = true
 			M.remove(m)
-		elseif dist > 70 or m.body.y < 0 then
+		elseif (not m.raid and dist > 70) or m.body.y < 0 then
 			M.remove(m)
 		end
 	end

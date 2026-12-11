@@ -15,7 +15,7 @@ local T = require("content/tiles")
 
 return {
 	{
-		id = "hearth", name = "Hearth", free_once = true,
+		id = "hearth", name = "Hearth", free_once = true, joins = true,
 		blueprint = {
 			"WWWWWWW",
 			"D.T.T.D",
@@ -23,10 +23,10 @@ return {
 			"WWWWWWW",
 		},
 		cost = {}, support = "floor",
-		about = "Where everyone wakes up. Monsters keep away.",
+		about = "Where everyone wakes up. Keep the fire alight.",
 	},
 	{
-		id = "room", name = "Room",
+		id = "room", name = "Room", joins = true,
 		blueprint = {
 			"WWWWWW",
 			"D..T.D",
@@ -34,10 +34,10 @@ return {
 			"WWWWWW",
 		},
 		cost = { [T.LOG] = 12, [T.STONE] = 8 }, support = "floor",
-		about = "Walls, a roof and a door. Nothing spawns inside.",
+		about = "Rest inside to recover 5 health per second.",
 	},
 	{
-		id = "workshop", name = "Workshop",
+		id = "workshop", name = "Workshop", joins = true,
 		blueprint = {
 			"WWWWWW",
 			"D..T.D",
@@ -68,5 +68,11 @@ return {
 		},
 		cost = { [T.STONE] = 20, [T.VERDIGRIS] = 6 }, support = "floor",
 		about = "Offer a Root idol here to wake the Rootmother.",
+	},
+	{
+		id = "ward", name = "Ward post",
+		blueprint = { "T" },
+		cost = { [T.LOG] = 6 }, support = "floor",
+		about = "Slows ember moths within five metres.",
 	},
 }

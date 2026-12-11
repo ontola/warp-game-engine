@@ -32,7 +32,11 @@ fn game_lighting(s: LightingSample) -> StyledLight {
     let luma = vec3<f32>(0.2126, 0.7152, 0.0722);
     let ink = mix(s.albedo, vec3<f32>(0.74, 0.60, 0.43), 0.022);
     let incident = dot(s.radiance, luma) / max(0.035, dot(ink, luma));
-    let diffuse = min(incident, 1.15 * max(s.sun_lux, 25.0) + 60.0);
+    // Front fill on unlit folded actors and tools. Keep their dyed paper
+    // readable outside the lamp radius at night (EV 5). Daylight dominates
+    // this small minimum, and bright warning marks retain their own signal.
+    let fill = select(0.0, 17.0, s.kind == 75 || s.kind == 76);
+    let diffuse = clamp(incident, fill, 1.15 * max(s.sun_lux, 25.0) + 60.0);
     let key = dot(s.normal, normalize(vec3<f32>(-0.65, 0.75, 0.85)));
     let fold = smoothstep(-0.15, 0.6, key);
     let bounce = mix(vec3<f32>(0.82, 0.79, 0.82), vec3<f32>(1.10, 1.04, 0.94), fold);

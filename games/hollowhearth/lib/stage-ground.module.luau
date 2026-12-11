@@ -24,13 +24,22 @@ local stocks = {
 	{"Kiln stone", "Hammered copper"}, {"Clock masonry", "Brass tread"},
 }
 
+-- A keeper can make a supply run without ringing the guardian bell.
+-- Richer materials occupy only the thin top course, never the infinite
+-- foundation or the regenerating brass steps.
+local salvage = {
+	Tiles.DIRT, Tiles.LOG, Tiles.LOG, Tiles.GLOWCAP,
+	Tiles.DIRT, Tiles.CRYSTAL, Tiles.VERDIGRIS, Tiles.STONE,
+}
+
 function M.init()
 	table.clear(grounds)
 	for i, names in stocks do
 		for j, name in names do
 			local id = 38 + i * 2 + j
 			local drop = if i == 1 or i == 4 or i == 5 then Tiles.DIRT else Tiles.STONE
-			Tiles.DEF[id] = {name = name, shape = "block", solid = true, hard = if j == 1 then 0.45 else 0.28, tier = 0, drop = drop}
+			Tiles.DEF[id] = {name = name, shape = "block", solid = true, hard = if j == 1 then 0.45 else 0.28, tier = 0,
+				drop = if j == 2 then salvage[i] else drop}
 			cells.material(id, {kind = "solid", hard = 0, bevel = true, debris = if drop == Tiles.DIRT then Tiles.SOIL else Tiles.GRAVEL})
 		end
 	end

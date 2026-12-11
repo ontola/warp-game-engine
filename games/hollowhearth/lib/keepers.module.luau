@@ -4,6 +4,7 @@
 
 local T = require("content/tiles")
 local R = require("content/recipes")
+local Stores = require("lib/stores")
 local MODULES = require("content/modules")
 local World = require("lib/world")
 local Body = require("lib/body")
@@ -78,23 +79,45 @@ local function frame_cubes(color: string): { number }
 	return ids
 end
 
+-- Each seat gets one starter kit per world. Leaving and rejoining cannot
+-- create fresh supplies or make a second bag of construction materials.
+local issuedKit: {[number]: boolean} = {}
+
+local function safe_spawn(x: number, except: any?): vector
+	for up=0,4 do
+		local y = spawn_at.y+up
+		for _,offset in {0,-0.4,0.4,-0.9,0.9,-1.8,1.8,-2.7,2.7} do
+			local px = x+offset
+			if Body.hits(px-.35,y+.01,px+.35,y+1.8,true) then continue end
+			if not Body.hits(px-.3,y-.13,px+.3,y-.01,false) then continue end
+			local free = true
+			for _,other in keepers do
+				if other~=except and other.alive and Body.overlaps(other.body,px-.35,y,px+.35,y+1.8) then free=false break end
+			end
+			if free then return v(px,y,0) end
+		end
+	end
+	return v(x,spawn_at.y,0)
+end
+
 function M.add(p: any): any
 	for _, k in keepers do
 		if k.id == p.id then return k end
 	end
-	local x = spawn_at.x + (#keepers - 1.5) * 0.9
+	local spawn = safe_spawn(spawn_at.x + (#keepers - 1.5) * 0.9)
+	local x = spawn.x
 	local k = {
 		id = p.id, name = p.name, color = p.color, bot = p.bot,
-		body = Body.new(x, spawn_at.y, 0.7, 1.8),
+		body = Body.new(x, spawn.y, 0.7, 1.8),
 		face = 1, hp = HP, alive = true, down_t = 0.0, invuln = 1.0,
-		human = humans.spawn("keeper", { pos = v(x, spawn_at.y, 0), yaw = 1.2 }),
-		inv = { [T.TORCH] = 6, [T.LOG] = 10, [Spells.SPARK] = 1, [Spells.BURROW] = 1, [Spells.BOW] = 1, [Spells.ARROW] = 20 },
+		human = humans.spawn("keeper", { pos = spawn, yaw = 1.2 }),
+		inv = { [Spells.SPARK] = 1, [Spells.BURROW] = 1, [Spells.BOW] = 1 },
 		mana = Spells.MANA, cast_cd = 0.0, aim = { 1, 0 }, draw = 0.0,
 		bits = {},
 		pick = 1, blade = 1, slot = 3,
 		mine = { x = 0, y = 0, p = 0.0 }, swing = 0.0, swing_cd = 0.0, place_cd = 0.0, roll = 0.0, roll_cd = 0.0,
 		cursor = nil, mode = "play", module = 1, menu = 1, toast = nil, toast_t = 0.0,
-		cam = v(x, spawn_at.y + 2, 0), mined = 0, placed = 0, built = 0, kills = 0,
+		cam = v(x, spawn.y + 2, 0), mined = 0, placed = 0, built = 0, kills = 0,
 	}
 	-- The hidden physics rig drives the fallen marionette.
 	if k.human then humans.set(k.human, { visible = false }) end
@@ -102,6 +125,10 @@ function M.add(p: any): any
 	local used = {}
 	for _, o in keepers do used[o.wslot] = true end
 	for i = 1, Weapons.SLOTS do if not used[i] then k.wslot = i break end end
+	if k.wslot and not issuedKit[k.wslot] then
+		issuedKit[k.wslot] = true
+		k.inv[T.TORCH], k.inv[Spells.ARROW] = 6, 20
+	end
 	k.frame = frame_cubes(CURSOR)
 	k.fill = world.spawn("cube", { pos = v(0, -50, 0), size = 0.1, color = CURSOR, surface = 75, roughness = 1, solid = false, visible = false, tag = "cursor" })
 	k.reticle = world.spawn("cube", { pos = v(0, -50, 0), size = v(0.13, 0.13, 0.023), rot = v(0, 0.22, math.pi / 4), color = CURSOR, surface = 75, roughness = 1, solid = false, visible = false, tag = "cursor" })
@@ -133,6 +160,7 @@ end
 
 -- After a restart the engine has removed every entity already.
 function M.forget()
+	table.clear(issuedKit)
 	table.clear(keepers)
 end
 
@@ -166,17 +194,7 @@ local function give(k: any, id: number, n: number)
 	k.inv[id] = (k.inv[id] or 0) + n
 end
 
-local function has(k: any, cost: { [number]: number }): boolean
-	for id, n in cost do
-		if (k.inv[id] or 0) < n then return false end
-	end
-	return true
-end
-
-local function pay(k: any, cost: { [number]: number })
-	for id, n in cost do k.inv[id] -= n end
-end
-M.has = has
+M.has = Stores.has
 
 function M.hurt(k: any, dmg: number, dir: number)
 	if not k.alive or k.invuln > 0 then return end
@@ -329,15 +347,44 @@ local function dig(k: any, tx: number, ty: number, dt: number)
 	k.mine.p += dt * power / max(0.05, d.hard)
 	k.swing = max(k.swing, 0.01)
 	if k.mine.p >= 1 then
-		-- A round bite out of the cells; every 64 cells of a kind make one item.
-		local got = cells.circle(tx + 0.5, ty + 0.5, 0.62, T.AIR, { hard = k.pick })
-		for mat, n in got do
+		local got
+		if id == T.LOG or id == T.STEM then
+			-- A cut through a standing trunk brings down its connected stem.
+			local n, top = 0, ty
+			while top<ty+20 and World.get(tx,top)==id do
+				n += cells.rect(tx,top,tx+1,top+1,T.AIR,id)
+				top += 1
+			end
+			if id == T.LOG then
+				-- The two short forks on a coppiced tree fall with its crown.
+				for _,side in {-1,1} do
+					local x=tx+side
+					if World.get(x,top-3)==T.LOG and World.get(x,top-4)~=T.LOG then
+						cells.rect(x,top-3,x+1,top-2,T.AIR,T.LOG)
+					end
+				end
+				for _,leaf in {T.LEAVES,T.PINE} do
+					cells.rect(tx-2,top-2,tx+3,top+3,T.AIR,leaf)
+				end
+			end
+			got = {[id]=n*3}
+		elseif id == T.STONE then
+			got = cells.circle(tx+.5,ty+.5,1.0,T.AIR,{hard=k.pick,only=T.STONE})
+		else
+			got = cells.circle(tx+.5,ty+.5,.62,T.AIR,{hard=k.pick})
+		end
+		for mat,n in got do
 			local drop = T.drop(mat)
-			if drop then
-				k.bits[drop] = (k.bits[drop] or 0) + n
-				while k.bits[drop] >= 64 do
-					k.bits[drop] -= 64
-					give(k, drop, 1)
+			if not drop then continue end
+			-- Built masonry and joinery yield scraps, never a module's full price.
+			if mat==T.BRICK or mat==T.DOOR or mat==T.LADDER or mat==T.PLATFORM or mat==T.PLANKS then n=n/4 end
+			local bits=(k.bits[drop] or 0)+n
+			local items=floor(bits/64)
+			k.bits[drop]=bits-items*64
+			if items>0 then
+				give(k,drop,items)
+				if drop==T.STONE or drop==T.LOG or (drop>=T.VERDIGRIS and drop<=T.AMBER) then
+					toast(k,`+{items} {M.item_name(drop)}   ({k.inv[drop]} carried)`)
 				end
 			end
 		end
@@ -354,7 +401,7 @@ local function place(k: any, item: number, tx: number, ty: number)
 	local put = PLACES[item] or item
 	if type(T.def(put).shape) == "table" then
 		World.set(tx, ty, put)
-	elseif next(cells.circle(tx + 0.5, ty + 0.5, 0.6, put, { only = T.AIR })) == nil then
+	elseif next(cells.circle(tx + 0.5, ty + 0.5, 0.55, put, { only = T.AIR })) == nil then
 		return
 	end
 	k.inv[item] -= 1
@@ -396,13 +443,13 @@ local function craft(k: any, r: any): boolean
 		toast(k, "Needs a Workshop nearby")
 		return false
 	end
-	if not has(k, r.cost) then
+	if not Stores.has(k, r.cost) then
 		toast(k, "Not enough materials")
 		return false
 	end
 	if r.gives.pick and r.gives.pick <= k.pick then toast(k, "You have a better pick") return false end
 	if r.gives.blade and r.gives.blade <= k.blade then toast(k, "You have a better blade") return false end
-	pay(k, r.cost)
+	if not Stores.pay(k, r.cost) then return false end
 	if r.gives.item then give(k, r.gives.item, r.gives.count) end
 	if r.gives.pick then k.pick = r.gives.pick end
 	if r.gives.blade then k.blade = r.gives.blade end
@@ -434,7 +481,8 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 			k.alive = true
 			k.hp = HP
 			k.invuln = 2.0
-			b.x, b.y, b.vx, b.vy = spawn_at.x, spawn_at.y, 0, 0
+			local spawn = safe_spawn(spawn_at.x,k)
+			b.x, b.y, b.vx, b.vy = spawn.x, spawn.y, 0, 0
 			if k.human then humans.set(k.human, { pos = v(b.x, b.y, 0), pose = "walk" }) end
 			toast(k, "You wake by the Hearth")
 		end
@@ -547,18 +595,19 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 	if k.mode == "build" then
 		local m, x0, y0, ok, why = build_spot(k, inp)
 		local w, h = Build.size(m)
-		local afford = has(k, m.cost)
+		if hooks.can_build and not hooks.can_build(m.id) then ok, why = false, "limit" end
+		local afford = Stores.has(k, m.cost)
 		k.ghost = { x0 = x0, y0 = y0, w = w, h = h, ok = ok and afford, why = if not afford then "materials" else why, m = m }
 		if pressed.left_trigger then
-			if ok and afford then
-				pay(k, m.cost)
+			if ok and afford and Stores.pay(k, m.cost) then
 				Build.stamp(m, x0, y0)
 				k.built += 1
+				if hooks.built then hooks.built(k,m.id,x0,y0) end
 				toast(k, `Built: {m.name}`)
 				sound.play("pickup", { at = v(x0 + w / 2, y0 + h / 2, 0), pitch = 0.8 })
 				game.log(`{k.name} built a {m.name}`)
 			else
-				toast(k, if not afford then "Not enough materials" else "Doesn't fit here")
+				toast(k, if why=="limit" then "Ward limit reached" elseif not afford then "Not enough materials" else "Doesn't fit here")
 			end
 		end
 		return

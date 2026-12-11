@@ -14,6 +14,7 @@ local M = {}
 local fight: any = nil
 local hurt: any
 local discovered, cleared = 0, 0
+local RING = "UP   Ring the bell"
 
 function M.init(clock: number, damage: any)
 	fight, hurt = nil, damage
@@ -48,6 +49,8 @@ local function near(k: any): any
 	return nil
 end
 
+M.near = near
+
 local function party(s: any): {any}
 	local out = {}
 	for _,k in Keepers.list() do
@@ -70,6 +73,7 @@ end
 local function explore(k: any, seat: any)
 	local s = near(k)
 	k.guide = seat.held and seat.held.right
+	k.atBell = false
 	k.prompt = nil
 	if not k.alive or k.mode~="play" then return end
 	if not s then
@@ -92,8 +96,9 @@ local function explore(k: any, seat: any)
 		if s.cleared then
 			k.prompt = "Guardian defeated"
 		elseif not fight then
-			k.prompt = "UP   Ring the bell"
-			if seat.pressed and seat.pressed.up then start(s) end
+			k.prompt = RING
+			k.atBell = true
+			if not k.usedUp and seat.pressed and seat.pressed.up then start(s) end
 		elseif fight~=s then
 			k.prompt = "A bell is ringing in " .. fight.name
 		end
@@ -175,7 +180,7 @@ function M.camera(k: any, dt: number)
 	camera.set(k.id,{pos=v(k.cam.x,k.cam.y+0.07*z,z),target=k.cam,fov=50})
 end
 
--- Reproducible captures / developer console. Ordinary play never teleports.
+-- Reproducible captures and developer console travel.
 function M.visit(id: number, wake: boolean): string
 	local s = World.places[id]
 	if not s then return "unknown stage" end

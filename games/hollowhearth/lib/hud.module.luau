@@ -9,6 +9,7 @@ local World = require("lib/world")
 local M = {}
 
 local Art = require("lib/paper-hud")
+local Stores = require("lib/stores")
 local INK = "#402c2b"
 local SOFT_INK = "#77523d"
 local STOCK = "#f0d7a4"
@@ -42,7 +43,7 @@ end
 local function cost_line(k: any, cost: { [number]: number }): { any }
 	local parts = {}
 	for id, n in cost do
-		table.insert(parts, { text = `{n} {short(id)}`, ok = (k.inv[id] or 0) >= n })
+		table.insert(parts, { text = `{n} {short(id)}`, ok = Stores.count(k,id) >= n })
 	end
 	table.sort(parts, function(a, b) return a.text < b.text end)
 	return parts
@@ -303,6 +304,139 @@ local function prompt(text: string, cx: number, y: number, maxWidth: number, u: 
 	txt(text,cx,y,{size=size,width=maxWidth,align="center",color="#fff0c8",outline=2.2*u,outline_color=INK})
 end
 
+-- Print shared information just once, including when a group occupies one
+-- half of the screen and another player is somewhere else in the world.
+local function home_strip(ctx, cx, y, width, u)
+	local h=ctx.home
+	if not h then return y end
+	local active = h.near or ctx.night or h.dusk
+	if not active then return y end
+	local w=math.min(width,336*u)
+	local x=cx-w*.5
+	local raid=h.raid
+	local title
+	if ctx.night then
+		local side=if raid.side==-1 then "West" elseif raid.side==1 then "East" else "Both sides"
+		title=if raid.count>0 then `Wave {raid.wave}   /   {side}   x{raid.count}`
+			else `Next wave in {math.ceil(raid.next)}s`
+	elseif h.dusk then title="Night falls at 19:30"
+	else title=`Day {h.day}     {h.wood} wood    {h.stone} stone` end
+	paper(x,y,w,34*u,if h.flash then "#ffae85" else STOCK,u)
+	local centre=x+73*u
+	-- A little roof over the hearth's remaining embers.
+	stroke(x+7*u,y+15*u,x+18*u,y+6*u,5*u,CLAY)
+	stroke(x+18*u,y+6*u,x+30*u,y+14*u,5*u,CLAY)
+	hud.box(x+11*u,y+14*u,15*u,12*u,UMBER)
+	hud.circle(x+18*u,y+21*u,4*u,if h.hp>0 then "#ffc057" else SOFT_INK)
+	hud.box(centre-34*u,y+12*u,68*u,11*u,UMBER)
+	if h.hp>0 then hud.box(centre-32*u,y+14*u,.64*u*h.hp,7*u,if h.hp<40 then "#ff613d" else "#e89a36") end
+	for j=1,3 do hud.box(centre+(j-2)*16*u,y+13*u,1.3*u,9*u,UMBER) end
+	fitted(title,x+(w+109*u)*.5,y+7*u,w-122*u,16*u,if h.flash then CLAY else INK)
+	return y+43*u
+end
+
+local function home_hint(k,ctx)
+	if k.helping then return ctx.prompt end
+	local h=ctx.home
+	if h and not h.near and (h.dusk or ctx.night) then
+		if (k.recall or 0)>0 then return `Going home   {math.floor(k.recall*100)}%` end
+		local dir=if h.above then "above" elseif h.west then "west" else "east"
+		return `Home {h.distance} m {dir}   /   Hold LEFT to return`
+	end
+	return ctx.prompt
+end
+
+local dyes={"#684481","#236960","#a0394b","#335c94"}
+local function marker(k,vx,vy,vw,vh,u)
+	if not k.wslot then return end
+	local x,y=hud.project(vector.create(k.body.x,k.body.y+2.55,.6),k.id)
+	if not x or not y or x<vx+13*u or x>vx+vw-13*u or y<vy+92*u or y>vy+vh-90*u then return end
+	local color=dyes[k.wslot]
+	atlas_cut(x,y,11*u,11*u,45,STOCK)
+	hud.circle(x,y-6*u,11*u,STOCK)
+	hud.circle(x,y-6*u,9.5*u,color)
+	fitted(tostring(k.wslot),x,y-15*u,16*u,14*u,"#fff4d8")
+end
+
+-- Keep only the item in hand and the adjacent tickets on a crowded couch.
+-- A player can keep building while the others are running and casting.
+local function tray(k,x,y,w,u,common)
+	local dye=dyes[k.wslot] or CLAY
+	local tile=if w<275*u then .79 else 1
+	local stamp=u*tile
+	Art.vitals(k,x,y,stamp,false)
+	local name=k.name
+	local tabW=math.min(144*stamp,hud.measure(name,15*stamp)+40*stamp)
+	atlas_cut(x+tabW*.5,y+68*stamp,tabW,20*stamp,-1,dye)
+	fitted(`{k.wslot}    {name}`,x+tabW*.5,y+58*stamp,tabW-7*stamp,15*stamp,"#fff2cd")
+	local left=x+153*stamp
+	local span=w-153*stamp
+	local mid=left+span*.5
+	if not k.alive then
+		prompt(`Down   {math.ceil(k.down_t)}s`,mid,y+17*u,span,u)
+	elseif k.mode=="build" and k.ghost then
+		local g=k.ghost
+		local what=if g.ok then "LT   Place" elseif g.why=="materials" then "Need supplies" elseif g.why=="limit" then "Ward limit" else "Blocked"
+		paper(left+3*u,y,span-6*u,74*u,STOCK,u)
+		fitted("<  "..g.m.name.."  >",mid,y+2*u,span-11*u,17*u,INK)
+		local amounts={}
+		for id,n in g.m.cost do table.insert(amounts,`{Stores.count(k,id)}/{n} {short(id)}`) end
+		table.sort(amounts)
+		fitted(table.concat(amounts,"  "),mid,y+27*u,span-10*u,14*u,SOFT_INK)
+		fitted(what,mid,y+49*u,span-10*u,16*u,if g.ok then MOSS else CLAY)
+	else
+		local item,bar=Keepers.selected(k)
+		local around=if span>=140*u then 1 else 0
+		for i=-around,around do
+			local index=(k.slot+i-1)%#bar+1
+			local it=bar[index]
+			local on=i==0
+			local a=if on then u else .74*u
+			local px,py=mid+46*i*u,y+(if on then 21 else 29)*u
+			local bg=if on then "#ffdc8a" else "#e4c28a"
+			Art.ticket(px,py,a,on,index,bg)
+			inventory_art(it,if it.kind=="blade" then k.blade else k.pick,px,py,a,bg)
+			if it.n then txt(tostring(it.n),px+17*a,py+5*a,{size=14*a,color=INK,align="right",width=40*a,outline=a,outline_color=STOCK}) end
+		end
+		local label=if item.kind=="pick" then R.picks[k.pick] elseif item.kind=="blade" then R.blades[k.blade] else short(item.id)
+		prompt(label,mid,y+53*u,span,u)
+	end
+	if k.toast_t>0 and k.toast and not common then prompt(k.toast,x+w*.5,y-37*u,w,u) end
+end
+
+function M.shared(group,ctx,k)
+	local vx,vy,vw,vh=hud.view(k.id)
+	local n=#group.members
+	local u=math.min(vh/720,vw/math.max(550,250*n))
+	local cx=vx+vw*.5
+	local step=math.min((vw-16*u)/n,344*u)
+	local top=vy+14*u
+	local title=if ctx.night then `Night {ctx.home.day}` else ctx.biome
+	Art.location(title,ctx.clock.hour,ctx.night,vx+vw-14*u,top,u)
+	local boss=ctx.guardian or ctx.boss
+	if boss and not boss.dead then
+		top=Art.marquee(boss.name or "The Rootmother",boss.hp/(boss.maxhp or boss.max),boss.phase,cx,vy,top,u)
+	end
+	top=home_strip(ctx,cx,top,vw-270*u,u)
+	local hint=if boss and not boss.dead and boss.tell then boss.tell else home_hint(k,ctx)
+	for _,member in group.members do
+		if member.helping then hint="UP   Help " .. member.helping .. " up" break end
+	end
+	if hint then prompt(hint,cx,top,math.min(490*u,vw-252*u),u) end
+	local common=k.toast_t>0 and k.toast~=nil
+	if common then
+		for _,member in group.members do
+			if member.toast_t<=0 or member.toast~=k.toast then common=false end
+		end
+		if common then prompt(k.toast,cx,vy+vh-135*u,vw-32*u,u) end
+	end
+	for i,member in group.members do
+		local x=cx+(i-1-n*.5)*step+8*u
+		marker(member,vx,vy,vw,vh,u)
+		tray(member,x,vy+vh-98*u,step-16*u,u,common)
+	end
+end
+
 function M.view(k: any, ctx: any)
 	local vx, vy, vw, vh = hud.view(k.id)
 	local u = math.min(vh / 720, vw / 520)
@@ -323,7 +457,8 @@ function M.view(k: any, ctx: any)
 		top=Art.marquee(guardian.name,guardian.hp/guardian.maxhp,guardian.phase,cx,vy,top,u)
 	end
 	if k.alive and k.mode~="make" and not k.guide then
-		local hint=if guardian and not guardian.dead and guardian.tell then guardian.tell else ctx.prompt
+		top=home_strip(ctx,cx,top,math.min(336*u,vw-2*pad),u)
+		local hint=if guardian and not guardian.dead and guardian.tell then guardian.tell else home_hint(k,ctx)
 		if hint and hint~="" then
 			prompt(hint,cx,top,math.min(vw-2*pad,if top<vy+80*u then math.max(room,300*u) else 490*u),u)
 		end
@@ -384,7 +519,7 @@ function M.view(k: any, ctx: any)
 		draw_costs(parts, px + (pw - tw) / 2, py + 62 * u, 14 * u)
 		local sx, sy = hud.project(vector.create(g.x0 + g.w / 2, g.y0 + g.h + 0.6, 0.5), k.id)
 		if sx and sy then
-			local word = if g.ok then "Place" elseif g.why == "materials" then "Need materials" elseif g.why == "ground" then "Needs ground" else "Blocked"
+			local word = if g.ok then "Place" elseif g.why == "materials" then "Need materials" elseif g.why == "ground" then "Needs ground" elseif g.why=="limit" then "Ward limit" else "Blocked"
 			if g.ok then
 				local bw = hud.button(k.id, "LT", sx - 40 * u, sy - 12 * u, 22 * u)
 				txt(word, sx - 40 * u + bw + 6 * u, sy - 10 * u, { size = 16 * u, color = "#c6e4a7", outline = 2 * u, outline_color = INK })

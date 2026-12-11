@@ -3,9 +3,10 @@
 title = "Hollowhearth"
 id = "hollowhearth"
 tick_rate = 60
-# One view per person: side by side for two, quarters for three or four.
+# Camera groups share the stage until the party splits up.
 split = true
 split_layout = "side"
+gamepad_seats = true
 players = 1
 bots = 0
 min_players = 1

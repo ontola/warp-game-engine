@@ -1,12 +1,14 @@
 # Hollowhearth
 
-![A Keeper opens the sandstone dam and water spills through the exposed paper layers](../../engine/docs/images/hollowhearth-paper-cavern.jpg)
+![Four Keepers defending the Hearth from a wave of ember moths](../../engine/docs/images/hollowhearth-night-shift.jpg)
 
-A couch co-op sandbox survival game for one to four people, each in their
-own split-screen view. A procedural world 2048 m wide and 512 m deep,
-made of cells of 12.5 cm that sand, water and magma move through: dig,
-gather, build a base out of whole modules round your Hearth, live through
-the night and wake the Rootmother under the hills. Eight hand-painted sites
+A couch co-op survival sandbox for one to four people. Explore in daylight,
+bring supplies home and protect the common fire until dawn. Everyone nearby
+shares a camera. Walk apart to explore independently or split into teams,
+then meet up to bring the views back together. The world is 2048 m wide and
+512 m deep. Water, sand and magma flow through its 12.5 cm cells.
+
+Eight hand-painted sites
 lie along the surface trails and in caverns beneath them. Play takes place in the
 XY plane of a paper diorama. Tearing through an ochre bank exposes its pale
 cardboard core. The blue-green cave behind it is made of overlapping cutouts.
@@ -23,6 +25,56 @@ warp run games/hollowhearth --players 2
 warp script games/hollowhearth games/hollowhearth/scripts/paper-cavern.json --out build/paper-cavern
 warp script games/hollowhearth games/hollowhearth/scripts/smoke.json --out /tmp/hh --players 2
 ```
+
+## A first day together
+
+![One Keeper returns with materials and a second builds the east wing](../../engine/docs/images/hollowhearth-room.jpg)
+
+- **Go out.** Start with two controllers or a keyboard and a controller.
+  Everyone has a personal pack and a numbered marker in their coat colour.
+  The fire, material store, discoveries and defeated guardians belong to the
+  whole party. The store starts with eight wood each round.
+- **Gather.** From the starting bow, press LB twice to reach the pick.
+  Walk east to the first tree, aim at the bottom of its trunk and hold RT.
+  Dig into the exposed stone beside it. The field guide opens in a separate
+  view so companions can keep playing. Take timber from the dock and
+  rail sleepers, glowcaps from Mooncap Wood or verdigris from the copper
+  ledges at Cinderworks. You can mine a site without starting its fight.
+- **Return.** Press D-pad Up within 9.5 m of the fire to unload resources.
+  Tools, wands, ammunition and consumables stay in your pack. Building and
+  making within 13 m automatically spend shared supplies first. Outside
+  that radius you use your own pack. Placing individual blocks always
+  draws from your pack.
+- **Expand.** Face a side of the house, press X, choose with LB/RB, then
+  press LT. A Room costs 12 wood and 8 stone. Rest inside it while the fire
+  burns to recover 5 health per second once invulnerability wears off.
+  A Workshop costs 16 wood and 10 stone and provides a bench for advanced
+  recipes. A Ward post costs 6 wood and slows moths within 5 m. You can keep
+  12 posts. Dig up a post to free its slot.
+
+## The night watch
+
+The supper bell rings at 17:30. Follow the direction and distance home or
+hold D-pad Left for two seconds to return from the field. Releasing early or
+casting cancels the trip. Each person travels independently. At 19:30 moths
+start approaching the house from alternating sides. Other monsters roam
+independently. The hanging card shows the fire, the wave and its direction.
+Catch the moths before they steal embers. A hit interrupts the warning
+flash. A wall delays the flight and a ward slows the approach.
+
+Press D-pad Down near home to spend 2 wood on 25 fire health. D-pad Up
+beside a downed teammate gets them back up with 50 health. This takes
+priority over a deposit or bell. A lone fallen Keeper wakes back at the
+Hearth after five seconds.
+
+At 05:30 the raiders leave. A fire that never went out earns 4 Ironbloom
+for the shared store. If the fire goes out, the party keeps its buildings
+and supplies and can rekindle it during the night. Dawn restores the fire
+to at least half strength. A new round creates a fresh world.
+
+## Paper cavern demonstration
+
+![A Keeper opens the sandstone dam and water spills through the exposed paper layers](../../engine/docs/images/hollowhearth-paper-cavern.jpg)
 
 Open **F2 → Hollowhearth → Enter paper cavern**, close the inspector,
 aim at the dam on the right and hold RT. The reservoir drains through the
@@ -46,7 +98,9 @@ diggable world, and their locations vary with the seed. Hold **D-pad Right** (ke
 for the field guide. It sketches the routes and records the sites your party
 has found and cleared.
 
-The upper left shows health in five paper hearts and mana on a blue ribbon.
+Five paper hearts and a blue ribbon show health and mana. On a shared
+screen each player has a strip along the bottom. In a private view these
+appear at the upper left.
 The raised ticket in the inventory is the item in hand. A hanging sign shows
 the local guardian’s name, remaining health and phase.
 
@@ -86,7 +140,9 @@ at the site receives **8 Ironbloom** and a full mana bar.
 | LT | place the block in hand (wood becomes planks), use a poultice |
 | LB / RB | previous / next item in the hotbar |
 | D-pad Right (hold) | open the field guide |
-| D-pad Up (at a site bell) | call its guardian |
+| D-pad Up | help up a fallen teammate, unload at the Hearth or ring a site bell |
+| D-pad Down | repair the fire at home |
+| D-pad Left (hold) | return home from dusk until dawn |
 | X | build mode: LB / RB choose a module, LT places it where the green frame is |
 | Y | make menu (stick or d-pad, A makes, B closes); at a Beacon with a Root idol: wake the Rootmother |
 | B | roll (briefly untouchable) |
@@ -119,8 +175,10 @@ buttons on a whole keyboard).
   (`cells.walk`), climb up to half a metre while walking, swim in water and
   get hurt in magma and fire.
 - Digging takes a round bite of cells (pick tier against each cell's
-  hardness); every 64 cells of a kind make one item. Placing pours a round
-  blob into the air.
+  hardness). Every 64 ordinary cells of a kind make one item. Stone
+  yields to a wider cut. A trunk cut fells the connected stem and bundles
+  the wood at triple yield. Recycled masonry and joinery return a quarter
+  of their cell count as scraps. Placing pours a round blob into the air.
 - `surface.wgsl`: tiles are not lit by the sun; they glow with the light
   they should have (daylight from how open to the sky they are, torches,
   crystals, magma), measured against the exposure that `main.luau` sets
@@ -183,8 +241,9 @@ at startup.
 ## Base modules
 
 `content/modules.module.luau`: Hearth (built at the start, where everyone
-wakes), Room, Workshop (workbench), Ladder shaft, Bridge and Beacon. Each
-is a blueprint; modules may share an outer wall or door. Doors let people
+wakes), Room, Workshop (workbench), Ladder shaft, Bridge, Beacon and Ward
+post. The smart cursor snaps rooms to an open side door, with the right
+stick for manual placement. Doors let people
 through and keep monsters out; nothing spawns on a plank back wall
 (inside a module).
 
@@ -207,6 +266,21 @@ next to it. Her health grows with the number of people.
 stone, verdigris and ironbloom (at a Workshop), the Root idol.
 
 ## Tests
+
+Run the couch replays with seed 7. The two-player homecoming uses controller
+inputs to harvest a tree, quarry stone, unload, build from the other seat
+and open and close a private menu. The night watch places a ward and meets
+the first wave. The four-player night shift splits the party into three
+defenders and a scout, then rejoins them through a recall. The dawn replay
+covers an entire short night, a repair, departure of the raiders and the
+shared reward.
+
+```sh
+warp script games/hollowhearth games/hollowhearth/scripts/homecoming.json --players 2 --seed 7 --out build/homecoming
+warp script games/hollowhearth games/hollowhearth/scripts/hearth-watch.json --players 2 --seed 7 --out build/hearth-watch
+warp script games/hollowhearth games/hollowhearth/scripts/night-shift.json --players 4 --seed 7 --out build/night-shift
+warp script games/hollowhearth games/hollowhearth/scripts/dawn.json --players 1 --seed 7 --out build/dawn
+```
 
 The biome scenario visits all eight guardians, casts the local wand at each
 site and captures the field guide after all eight discoveries. Each fight

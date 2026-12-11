@@ -5,6 +5,10 @@ local MODULES = require("content/modules")
 local World = require("lib/world")
 
 local M = {}
+-- Outward-facing doors, keyed by their foundation tile. Two buildings
+-- sharing an entrance remove it from this list of expansion sites.
+local exits: { [number]: number } = {}
+local yard = { left=0, right=-1, floor=0 }
 
 local CELL: { [string]: number } = {
 	W = T.BRICK, P = T.PLANKS, ["."] = T.AIR, D = T.DOOR, L = T.LADDER,
@@ -47,6 +51,10 @@ function M.fits(m: any, x0: number, y0: number, bodies: { any }): (boolean, stri
 	local ok = cells(m, x0, y0, function(x, y, ch)
 		local t = World.get(x, y)
 		if SOFT[t] then return true end
+		-- The starter yard is flush with the door sill. Seat a room floor
+		-- in its topsoil so there is no step between connected buildings.
+		if ch == "W" and m.joins and y == y0 and y == yard.floor and x >= yard.left and x <= yard.right
+			and (t == T.GRASS or t == T.DIRT) then return true end
 		-- Shared walls with a module next door.
 		if (ch == "W" or ch == "D") and (t == T.BRICK or t == T.DOOR) then return true end
 		return false
@@ -81,14 +89,60 @@ function M.stamp(m: any, x0: number, y0: number)
 		local old = World.get(x, y)
 		if ch == "W" and old == T.DOOR then t = T.DOOR end
 		World.set(x, y, t)
-		if ch ~= "-" then World.set_wall(x, y, T.PLANKS) end
+		if ch ~= "-" and m.id ~= "ward" then World.set_wall(x, y, T.PLANKS) end
 		return true
 	end)
+	if m.joins then
+		local w = M.size(m)
+		for _, direction in {-1, 1} do
+			local x = if direction < 0 then x0 else x0 + w - 1
+			local key = x + y0 * World.W
+			if exits[key] == -direction then exits[key] = nil else exits[key] = direction end
+		end
+	end
+end
+
+-- A room meets the jamb on the side the Keeper faces. Give the Ward post
+-- one room of clearance so it protects the approach without blocking expansion.
+local function doorway(m, x0, y0, bodies, dir)
+	local w = M.size(m)
+	local nearest = math.huge
+	local bestX, bestY
+	local builderX = if dir > 0 then x0-1.5 else x0+w+0.5
+	for key, facing in exits do
+		local x, floor = key % World.W, key // World.W
+		if math.abs(y0 - floor) > 3 then continue end
+		-- Outdoors the Keeper can also look back at the entrance.
+		if facing ~= dir and (m.id == "ward" or (builderX-x)*facing < 1) then continue end
+		local px = if facing > 0 then x else x - w + 1
+		local distance = math.abs(px - x0)
+		if distance > 14 or distance >= nearest then continue end
+		if World.get(x, floor + 1) ~= T.DOOR then continue end
+		if m.id == "ward" then
+			for _, gap in {7,6,8,5,4,3,2,1} do
+				local outside = x + dir * gap
+				for _, dy in {1, 0, 2, -1} do
+					if M.fits(m, outside, floor + dy, bodies) then
+						bestX, bestY, nearest = outside, floor + dy, distance
+						break
+					end
+				end
+				if nearest == distance then break end
+			end
+		elseif M.fits(m, px, floor, bodies) then
+			bestX, bestY, nearest = px, floor, distance
+		end
+	end
+	return bestX, bestY
 end
 
 -- Find a spot for a module near (x0, y0): the same column, a few rows up
 -- or down. Returns x0, y0, ok, reason.
 function M.settle(m: any, x0: number, y0: number, bodies: { any }, dir: number?): (number, number, boolean, string?)
+	if dir and (m.joins or m.id == "ward") then
+		local x, y = doorway(m, x0, y0, bodies, dir)
+		if x then return x, y, true, nil end
+	end
 	local first: string? = nil
 	local w = M.size(m)
 	local step = dir or 1
@@ -127,18 +181,41 @@ function M.found_hearth(cx: number): (number, number)
 	local w, h = M.size(m)
 	local x0 = cx - w // 2
 	local y0 = World.surface(cx) + 1
-	for x = x0 - 3, x0 + w + 2 do
-		local s = World.surface(x)
-		-- Fill up to the floor, clear above it.
-		for y = math.min(s, y0 - 4), y0 - 1 do
-			if not T.solid(World.get(x, y)) then World.set(x, y, if y == y0 - 1 then T.GRASS else T.DIRT) end
+	table.clear(exits)
+	yard = { left=x0-10, right=x0+w+9, floor=y0 }
+	-- Two rooms fit on either side. The last few metres grade naturally
+	-- back into the hillside, keeping an open route to both clearings.
+	for x = yard.left-5, yard.right+5 do
+		local natural = World.surface(x)
+		local margin = math.max(yard.left-x, x-yard.right, 0)
+		local ground = math.floor(y0 + (natural-y0) * margin/5 + 0.5)
+		for y = math.min(natural, ground-2), ground-1 do
+			if not T.solid(World.get(x,y)) then World.set(x,y,T.DIRT) end
 		end
-		for y = y0, y0 + h + 8 do
-			World.set(x, y, T.AIR)
+		World.set(x,ground,T.GRASS)
+		for y = ground+1, math.max(natural+13,ground+h+3) do
+			World.set(x,y,T.AIR)
+			World.set_wall(x,y,T.AIR)
 		end
-		if x < x0 - 1 or x > x0 + w then
-			-- Ramps down to the land at either side.
+	end
+	-- A small near-surface seam reaches daylight at the east edge of the
+	-- yard. Its lower courses remain mineable from beside the foundation.
+	for i = 0, 6 do
+		local x = yard.right-2+i
+		local surface = math.floor(y0 + (World.surface(x)-y0)*math.max(0,x-yard.right)/5 + 0.5)
+		local top = if i == 4 or i == 5 then surface else surface-1
+		for y = surface-3, top do World.set(x,y,T.STONE) end
+	end
+	-- Coppiced trees at the ends leave the doorways and building pads clear.
+	for _, x in {yard.left-2, yard.right+2} do
+		local ground = math.floor(y0+(World.surface(x)-y0)*2/5+0.5)
+		for y = 1, 5 do World.set(x,ground+y,T.LOG) end
+		for side = -1, 1, 2 do
+			World.set(x+side,ground+3,T.LOG)
+			for y = 4, 5 do World.set(x+side,ground+y,T.LEAVES) end
+			World.set(x+side*2,ground+4,T.LEAVES)
 		end
+		World.set(x,ground+6,T.LEAVES)
 	end
 	M.stamp(m, x0, y0)
 	return x0, y0

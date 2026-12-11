@@ -1,0 +1,11 @@
+{"steps":[
+{"cmd":["menu day short","menu start evening","menu new round"]},
+{"ticks":120},{"expect":"/state/night","equals":true},
+{"ticks":850},{"expect":"/state/home/wave","equals":1},
+{"press":["DOWN"]},{"ticks":2},{"expect":"/state/home/repairs","equals":1},
+{"expect":"/state/home/wood","equals":6},
+{"ticks":7710},{"expect":"/state/home/day","equals":2},
+{"expect":"/state/night","equals":false},{"expect":"/state/home/defended","equals":1},
+{"expect":"/state/home/ironbloom","equals":4},{"expect":"/state/home/raiders","equals":0},
+{"expect":"/errors","equals":[]}
+]}
