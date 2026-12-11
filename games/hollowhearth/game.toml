@@ -1,0 +1,38 @@
+# Hollowhearth: co-op sandbox survival. Dig, build a base from modules
+# around your Hearth, live through the night, wake the Wardens below.
+title = "Hollowhearth"
+id = "hollowhearth"
+tick_rate = 60
+# One view per person: side by side for two, quarters for three or four.
+split = true
+split_layout = "side"
+players = 1
+bots = 0
+min_players = 1
+seed = 7
+fresh_seed = true # a new world every New round
+sky = "morning:clear"
+hdr = true
+# Chunk meshes are world.mesh entities; mobs, tools, cursors and effects
+# are entities too.
+max_entities = 4000
+# World generation and chunk meshing run in Luau within a tick budget.
+steps = 6000000
+memory_mb = 256
+
+# The Hearthkeepers: one Warp Human per person.
+[humans.keeper]
+count = 4
+variety = 4
+height = [1.6, 1.85]
+seed = 3
+
+# The Hollowed: night walkers.
+[humans.hollowed]
+count = 14
+variety = 4
+style = "zombie"
+skin = "#6f7d8c"
+shirt = "#2e3440"
+height = [1.6, 1.9]
+seed = 9

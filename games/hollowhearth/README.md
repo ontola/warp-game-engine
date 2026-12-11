@@ -1,0 +1,98 @@
+# Hollowhearth
+
+A couch co-op sandbox survival game for one to four people, each in their
+own split-screen view. A procedural world of tiles, 2048 wide and 512
+deep: dig, gather, build a base out of whole modules round your Hearth,
+live through the night and wake the Rootmother under the hills. 2D play
+(everything moves in the XY plane) in a 3D world: tiles are 1 m blocks,
+the people are Warp Humans.
+
+A Luau game on the `warp` runtime. The design is the doc "Hollowhearth:
+ontwerp" (project files); this README says what is built.
+
+```sh
+warp run games/hollowhearth --players 2
+warp script games/hollowhearth games/hollowhearth/scripts/smoke.json --out /tmp/hh --players 2
+```
+
+## Controls (controller first)
+
+| | |
+| --- | --- |
+| Left stick | run; up and down on ladders; down drops through a platform |
+| A | jump (hold for higher) |
+| Right stick | aim the cursor (snaps to tiles within reach). Let go and the smart cursor picks for you: the block in front (or under you, holding down; over you, holding up) to dig, the gap in front of or under you to fill |
+| RT (hold) | dig with the pick, or strike with the blade |
+| LT | place the block in hand (wood becomes planks), use a poultice |
+| LB / RB | previous / next item in the hotbar |
+| X | build mode: LB / RB choose a module, LT places it where the green frame is |
+| Y | make menu (stick or d-pad, A makes, B closes); at a Beacon with a Root idol: wake the Rootmother |
+| B | roll (briefly untouchable) |
+| Start | menu: Resume, New round, options (day length, monsters, start in the morning or evening) and the controls |
+
+Keyboard play is not declared yet: digging uses the triggers (the mouse
+buttons on a whole keyboard).
+
+## The world
+
+- `lib/world.module.luau`: chunks of 16 x 16 tiles made the first time
+  anything looks at them; a tile layer and a back-wall layer. Biomes
+  (`content/biomes`) are stretches of Mosswold (start, in the middle),
+  Amberdunes, Frostfell and Glowmire; under them Rootdeep, Stonehollow and
+  Emberdeep (magma, basalt). Winding tunnels and caverns from noise, ores by
+  depth: verdigris, ironbloom, sunsteel, embersilver, crystals and amber.
+  Trees per biome: oaks, pines, giant glowcaps you can stand on.
+- `lib/mesher.module.luau`: a pool of 64 chunk meshes made in `init`
+  (`world.mesh` with `reshape`, 1100 quads each) and rewritten with
+  `world.reshape` when a chunk changes or comes into view, at most two a
+  tick in play. Nothing rebuilds the renderer during play.
+- `surface.wgsl`: tiles are not lit by the sun; they glow with the light
+  they should have (daylight from how open to the sky they are, torches,
+  crystals, magma), measured against the exposure that `main.luau` sets
+  from the clock. The clock is a pure function of game time, so the shader
+  computes the same hour (the day length and start ride on the surface
+  kind). A cave is dark by day; a torch lights it at night. People and
+  monsters are lit by the sun, the sky and the 32 nearest lamps.
+
+## Base modules
+
+`content/modules.module.luau`: Hearth (built at the start, where everyone
+wakes), Room, Workshop (workbench), Ladder shaft, Bridge and Beacon. Each
+is a blueprint; modules may share an outer wall or door. Doors let people
+through and keep monsters out; nothing spawns on a plank back wall
+(inside a module).
+
+## Monsters
+
+`content/monsters.module.luau`. By day Burrowmites spawn anywhere out of
+view (22 to 40 tiles away); at night, underground and in the Glowmire the
+Hollowed (zombie Warp Humans) come too, 13 to 21 tiles away. Never within
+14 tiles of the Hearth. Every attack is told first: a mite glows red and
+shivers before it leaps, a Hollowed winds up (coil) with a red glow in its
+hand, the Rootmother's roots burst up where a red mark pulsed and she
+rears up white hot before a slam. A hit interrupts a wind-up.
+
+The Rootmother: make a Root idol at a Workshop, build a Beacon, press Y
+next to it. Her health grows with the number of people.
+
+## Making
+
+`content/recipes.module.luau`: torches, poultices, picks and blades of
+stone, verdigris and ironbloom (at a Workshop), the Root idol.
+
+## Tests
+
+`scripts/smoke.json` (two players): the world loads behind its card, digs
+down and ahead with the smart cursor, places a Room, starts a new world at
+night (spawns), wakes the Rootmother. Run it with `KERN_ADAPTER=software`
+on a machine without a GPU. Debug commands for scripts:
+`lua command('give ID N')`, `tp X Y`, `cave DEPTH`, `torch DX`, `summon`.
+
+## Open
+
+- World saves (Warp `storage`), Smithy, Watchtower, more monsters
+  (Duskwing, Cave lurker), the other two Wardens, sound for digging and
+  building, keyboard and mouse.
+- A New round rebuilds the 64 chunk meshes, so the renderer is rebuilt
+  once then (a stall of about a second).
+- Underground the people are still lit by the sun (readable, not dark).

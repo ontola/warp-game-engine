@@ -1,0 +1,605 @@
+-- The Hearthkeepers: one per person. Movement on the tile grid, the
+-- cursor (right stick, or the smart cursor when the stick rests), digging,
+-- placing, the blade, build mode and the make menu.
+
+local T = require("content/tiles")
+local R = require("content/recipes")
+local MODULES = require("content/modules")
+local World = require("lib/world")
+local Body = require("lib/body")
+local Build = require("lib/build")
+local Mobs = require("lib/mobs")
+
+local v = vector.create
+local floor, abs, min, max = math.floor, math.abs, math.min, math.max
+
+local M = {}
+
+-- @knobs
+local SPEED = 7.0 -- run speed, tiles a second
+local ACCEL = 60.0 -- how fast you reach it on the ground
+local AIR_ACCEL = 35.0 -- and in the air
+local JUMP = 15.5 -- jump speed (about 3.3 tiles high)
+local GRAVITY = 36.0 -- tiles/s2
+local MAX_FALL = 30.0
+local REACH = 4.6 -- tiles from your chest you can dig or place
+local CLIMB = 4.5 -- ladder speed
+local HP = 100
+local RESPAWN = 5.0 -- seconds down before you wake at the Hearth
+-- @end
+
+-- Items a hotbar shows, in this order, when you have them.
+local HOTBAR_ITEMS = {
+	T.TORCH, T.LOG, T.DIRT, T.STONE, T.SAND, T.SANDSTONE, T.SNOW, T.ICE, T.MUD,
+	T.GLOWCAP, T.BASALT, T.AMBER, T.VERDIGRIS, T.IRONBLOOM, T.SUNSTEEL, T.EMBERSILVER, T.CRYSTAL,
+	R.items.POULTICE, R.items.IDOL,
+}
+-- What a carried item puts down.
+local PLACES: { [number]: number } = { [T.LOG] = T.PLANKS }
+local NOT_PLACEABLE: { [number]: boolean } = { [R.items.POULTICE] = true, [R.items.IDOL] = true,
+	[T.VERDIGRIS] = true, [T.IRONBLOOM] = true, [T.SUNSTEEL] = true, [T.EMBERSILVER] = true, [T.CRYSTAL] = true, [T.AMBER] = true }
+
+local BUILDABLE = {}
+for _, m in MODULES do
+	if not m.free_once then table.insert(BUILDABLE, m) end
+end
+M.BUILDABLE = BUILDABLE
+
+local keepers: { any } = {}
+local spawn_at = v(1024, 410, 0)
+local sounds_this_tick = 0
+
+function M.list(): { any }
+	return keepers
+end
+function M.set_spawn(p: vector)
+	spawn_at = p
+end
+
+local LOOK_TOOL = { color = "#8a8f99", roughness = 0.4, metal = 0.6 }
+local CURSOR = "#ffe9a8"
+function M.warm()
+	world.warm("cube", LOOK_TOOL)
+	world.warm("cube", { color = CURSOR, emissive = 0.12 })
+	world.warm("cube", { color = "#3ddc97", emissive = 0.12 })
+	world.warm("cube", { color = "#e2574c", emissive = 0.12 })
+end
+
+local function frame_cubes(color: string): { number }
+	local ids = {}
+	for i = 1, 4 do
+		ids[i] = world.spawn("cube", { pos = v(0, -50, 0), size = 0.06, color = color, emissive = 0.12, solid = false, visible = false, tag = "cursor" })
+	end
+	return ids
+end
+
+function M.add(p: any): any
+	for _, k in keepers do
+		if k.id == p.id then return k end
+	end
+	local x = spawn_at.x + (#keepers - 1.5) * 0.9
+	local k = {
+		id = p.id, name = p.name, color = p.color, bot = p.bot,
+		body = Body.new(x, spawn_at.y, 0.7, 1.8),
+		face = 1, hp = HP, alive = true, down_t = 0.0, invuln = 1.0,
+		human = humans.spawn("keeper", { pos = v(x, spawn_at.y, 0), yaw = 1.2 }),
+		inv = { [T.TORCH] = 6, [T.LOG] = 10 },
+		pick = 1, blade = 1, slot = 1,
+		mine = { x = 0, y = 0, p = 0.0 }, swing = 0.0, swing_cd = 0.0, place_cd = 0.0, roll = 0.0, roll_cd = 0.0,
+		cursor = nil, mode = "play", module = 1, menu = 1, toast = nil, toast_t = 0.0,
+		cam = v(x, spawn_at.y + 2, 0), mined = 0, placed = 0, built = 0, kills = 0,
+	}
+	k.tool = world.spawn("cube", { pos = v(x, -50, 0), size = v(0.1, 0.1, 0.5), color = LOOK_TOOL.color, roughness = 0.4, metal = 0.6, solid = false, tag = "tool" })
+	k.frame = frame_cubes(CURSOR)
+	k.fill = world.spawn("cube", { pos = v(0, -50, 0), size = 0.1, color = CURSOR, emissive = 0.12, solid = false, visible = false, tag = "cursor" })
+	table.insert(keepers, k)
+	return k
+end
+
+function M.remove(id: number)
+	for i, k in keepers do
+		if k.id == id then
+			if k.human then humans.remove(k.human) end
+			world.remove(k.tool)
+			world.remove(k.fill)
+			for _, f in k.frame do world.remove(f) end
+			table.remove(keepers, i)
+			return
+		end
+	end
+end
+
+function M.clear()
+	for i = #keepers, 1, -1 do M.remove(keepers[i].id) end
+end
+
+-- After a restart the engine has removed every entity already.
+function M.forget()
+	table.clear(keepers)
+end
+
+local function toast(k: any, text: string)
+	k.toast = text
+	k.toast_t = 2.2
+end
+M.toast = toast
+
+-- The hotbar: pick, blade, then what you carry.
+function M.hotbar(k: any): { any }
+	local bar = { { kind = "pick" }, { kind = "blade" } }
+	for _, id in HOTBAR_ITEMS do
+		local n = k.inv[id] or 0
+		if n > 0 then table.insert(bar, { kind = "item", id = id, n = n }) end
+	end
+	return bar
+end
+
+function M.item_name(id: number): string
+	return R.names[id] or T.def(id).name
+end
+
+local function give(k: any, id: number, n: number)
+	k.inv[id] = (k.inv[id] or 0) + n
+end
+
+local function has(k: any, cost: { [number]: number }): boolean
+	for id, n in cost do
+		if (k.inv[id] or 0) < n then return false end
+	end
+	return true
+end
+
+local function pay(k: any, cost: { [number]: number })
+	for id, n in cost do k.inv[id] -= n end
+end
+M.has = has
+
+function M.hurt(k: any, dmg: number, dir: number)
+	if not k.alive or k.invuln > 0 then return end
+	k.hp -= dmg
+	k.invuln = 0.7
+	k.hurt_t = 0.35
+	k.body.vx = dir * 7
+	k.body.vy = 6
+	players.rumble(k.id, 0.5, 0.2)
+	if k.human then humans.hit(k.human, v(dir * 0.9, 0, 0)) end
+	sound.play("hurt", { at = v(k.body.x, k.body.y + 1, 0) })
+	if k.hp <= 0 then
+		k.alive = false
+		k.down_t = RESPAWN
+		k.hp = 0
+		if k.human then humans.ragdoll(k.human, v(dir * 4, 3, 0)) end
+		sound.play("down", { at = v(k.body.x, k.body.y, 0) })
+		game.log(`{k.name} went down`)
+	end
+end
+
+local function chest(k: any): (number, number)
+	return k.body.x, k.body.y + 1.1
+end
+
+local function in_reach(k: any, tx: number, ty: number): boolean
+	local cx, cy = chest(k)
+	local dx, dy = tx + 0.5 - cx, ty + 0.5 - cy
+	return dx * dx + dy * dy <= REACH * REACH
+end
+
+local function minable(id: number): boolean
+	local d = T.def(id)
+	return id ~= T.AIR and d.hard ~= nil and d.hard < math.huge
+end
+
+local function body_boxes(): { any }
+	local list = {}
+	for _, k in keepers do
+		if k.alive then
+			local b = k.body
+			table.insert(list, { b.x - b.w / 2, b.y, b.x + b.w / 2, b.y + b.h })
+		end
+	end
+	for _, m in Mobs.list() do
+		local b = m.body
+		table.insert(list, { b.x - b.w / 2, b.y, b.x + b.w / 2, b.y + b.h })
+	end
+	return list
+end
+M.body_boxes = body_boxes
+
+local function can_place_at(tx: number, ty: number): boolean
+	local t = World.get(tx, ty)
+	if not (t == T.AIR or t == T.LEAVES or t == T.PINE) then return false end
+	for _, b in body_boxes() do
+		if b[3] > tx and b[1] < tx + 1 and b[4] > ty and b[2] < ty + 1 then return false end
+	end
+	-- Something to hold on to: a neighbour or a back wall.
+	if World.wall(tx, ty) ~= 0 then return true end
+	for _, d in { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } } do
+		local n = World.get(tx + d[1], ty + d[2])
+		if n ~= T.AIR and n ~= T.LEAVES and n ~= T.PINE then return true end
+	end
+	return false
+end
+
+-- The smart cursor: what you most likely mean to dig or place.
+local function smart(k: any, inp: any, want: string): (number?, number?)
+	local b = k.body
+	local fx = floor(b.x)
+	local foot = floor(b.y + 0.05)
+	local up, down = inp.move_y > 0.55, inp.move_y < -0.55
+	if want == "dig" then
+		local cand = {}
+		if down then
+			table.insert(cand, { fx, foot - 1 })
+			table.insert(cand, { floor(b.x + k.face * 0.45), foot - 1 })
+		elseif up then
+			table.insert(cand, { fx, foot + 2 })
+			table.insert(cand, { fx + k.face, foot + 2 })
+		end
+		for d = 1, 4 do
+			local x = floor(b.x + k.face * (b.w / 2 + d - 0.5))
+			table.insert(cand, { x, foot + 1 })
+			table.insert(cand, { x, foot })
+		end
+		for _, c in cand do
+			local t = World.get(c[1], c[2])
+			if minable(t) and in_reach(k, c[1], c[2]) then return c[1], c[2] end
+		end
+		return nil, nil
+	else
+		local cand = {}
+		if down or not b.grounded then
+			table.insert(cand, { fx, foot - 1 })
+		end
+		local x = floor(b.x + k.face * (b.w / 2 + 0.5))
+		if up then table.insert(cand, { x, foot + 2 }) end
+		table.insert(cand, { x, foot - 1 }) -- a gap at your feet
+		table.insert(cand, { x, foot })
+		table.insert(cand, { x, foot + 1 })
+		for _, c in cand do
+			if can_place_at(c[1], c[2]) and in_reach(k, c[1], c[2]) then return c[1], c[2] end
+		end
+		return nil, nil
+	end
+end
+
+local function aim_cursor(k: any, inp: any): (number?, number?)
+	local ax, ay = inp.aim_x or 0, inp.aim_y or 0
+	local m = math.sqrt(ax * ax + ay * ay)
+	if m < 0.35 then return nil, nil end
+	local cx, cy = chest(k)
+	local r = REACH * min(1, (m - 0.2) / 0.7)
+	return floor(cx + ax / m * r), floor(cy + ay / m * r)
+end
+
+local function selected(k: any): any
+	local bar = M.hotbar(k)
+	if k.slot > #bar then k.slot = #bar end
+	if k.slot < 1 then k.slot = 1 end
+	return bar[k.slot], bar
+end
+M.selected = selected
+
+local function swing(k: any)
+	if k.swing_cd > 0 then return end
+	local dmg = if selected(k).kind == "blade" then R.blade_damage[k.blade] else 6
+	k.swing = 0.32
+	k.swing_cd = 0.42
+	local b = k.body
+	local x0 = if k.face > 0 then b.x - 0.2 else b.x - 2.1
+	local n = Mobs.hit_box(x0, b.y - 0.2, x0 + 2.3, b.y + 2.1, dmg, k.face)
+	sound.play(if n > 0 then "hit" else "swing", { at = v(b.x, b.y + 1, 0) })
+	if n > 0 then players.rumble(k.id, 0.25, 0.08) end
+end
+
+local function dig(k: any, tx: number, ty: number, dt: number)
+	local id = World.get(tx, ty)
+	local d = T.def(id)
+	if d.tier and d.tier > k.pick then
+		if k.mine.warned ~= id then toast(k, `{d.name}: needs a better pick`) k.mine.warned = id end
+		return
+	end
+	if k.mine.x ~= tx or k.mine.y ~= ty then k.mine = { x = tx, y = ty, p = 0.0 } end
+	local power = 1 + 0.6 * (k.pick - 1)
+	k.mine.p += dt * power / max(0.05, d.hard)
+	k.swing = max(k.swing, 0.01)
+	if k.mine.p >= 1 then
+		World.set(tx, ty, T.AIR)
+		local drop = T.drop(id)
+		if drop then give(k, drop, 1) end
+		k.mined += 1
+		k.mine.p = 0
+		fx.burst(v(tx + 0.5, ty + 0.5, 0.3), { color = "#8a6a4a", count = 8, speed = 3, life = 0.35, size = 0.14, gravity = 14 })
+		if sounds_this_tick < 2 then sound.play("crack", { at = v(tx + 0.5, ty + 0.5, 0), db = -8, pitch = 1.3 }) sounds_this_tick += 1 end
+	end
+end
+
+local function place(k: any, item: number, tx: number, ty: number)
+	if k.place_cd > 0 then return end
+	if not can_place_at(tx, ty) then return end
+	World.set(tx, ty, PLACES[item] or item)
+	k.inv[item] -= 1
+	k.placed += 1
+	k.place_cd = 0.16
+	sound.play("click", { at = v(tx + 0.5, ty + 0.5, 0), db = -6 })
+end
+
+-- Build mode: where the chosen module goes.
+local function build_spot(k: any, inp: any): (any, number, number, boolean, string?)
+	local m = BUILDABLE[k.module]
+	local w, h = Build.size(m)
+	local ax, ay = aim_cursor(k, inp)
+	local x0, y0
+	if ax then
+		x0, y0 = ax - w // 2, ay
+	elseif m.id == "ladder" then
+		x0, y0 = floor(k.body.x), floor(k.body.y + 0.05)
+		if inp.move_y < -0.5 then y0 -= h end
+	elseif m.id == "bridge" then
+		x0 = if k.face > 0 then floor(k.body.x + 0.5) + 1 else floor(k.body.x - 0.5) - w
+		y0 = floor(k.body.y + 0.05) - 1
+	else
+		x0 = if k.face > 0 then floor(k.body.x + 0.5) + 1 else floor(k.body.x - 0.5) - w
+		y0 = floor(k.body.y + 0.05)
+	end
+	local ok, why
+	x0, y0, ok, why = Build.settle(m, x0, y0, body_boxes(), if ax then nil else k.face)
+	return m, x0, y0, ok, why
+end
+
+local function station_near(k: any, id: number): boolean
+	return Build.near(id, k.body.x, k.body.y + 1, 6)
+end
+M.station_near = station_near
+
+local function craft(k: any, r: any): boolean
+	if r.needs == "workbench" and not station_near(k, T.BENCH) then
+		toast(k, "Needs a Workshop nearby")
+		return false
+	end
+	if not has(k, r.cost) then
+		toast(k, "Not enough materials")
+		return false
+	end
+	if r.gives.pick and r.gives.pick <= k.pick then toast(k, "You have a better pick") return false end
+	if r.gives.blade and r.gives.blade <= k.blade then toast(k, "You have a better blade") return false end
+	pay(k, r.cost)
+	if r.gives.item then give(k, r.gives.item, r.gives.count) end
+	if r.gives.pick then k.pick = r.gives.pick end
+	if r.gives.blade then k.blade = r.gives.blade end
+	toast(k, `Made: {r.name}`)
+	sound.play("pickup", {})
+	return true
+end
+
+-- One tick of one keeper. hooks: { summon = function(k) -> bool }
+function M.tick(k: any, inp: any, dt: number, hooks: any)
+	sounds_this_tick = 0
+	local b = k.body
+	k.invuln = max(0, k.invuln - dt)
+	k.toast_t = max(0, k.toast_t - dt)
+	k.swing = max(0, k.swing - dt)
+	k.swing_cd = max(0, k.swing_cd - dt)
+	k.place_cd = max(0, k.place_cd - dt)
+	k.roll_cd = max(0, k.roll_cd - dt)
+	k.hurt_t = max(0, (k.hurt_t or 0) - dt)
+	k.cursor = nil
+	k.ghost = nil
+	local pressed = inp.pressed
+	local held = inp.held
+
+	if not k.alive then
+		k.down_t -= dt
+		if k.down_t <= 0 then
+			k.alive = true
+			k.hp = HP
+			k.invuln = 2.0
+			b.x, b.y, b.vx, b.vy = spawn_at.x, spawn_at.y, 0, 0
+			if k.human then humans.set(k.human, { pos = v(b.x, b.y, 0), pose = "walk" }) end
+			toast(k, "You wake by the Hearth")
+		end
+		return
+	end
+
+	-- Menus take the stick and the face buttons.
+	if k.mode == "make" then
+		local n = #R.recipes
+		k.nav = k.nav or 0
+		local dy = if inp.move_y > 0.6 then -1 elseif inp.move_y < -0.6 then 1 else 0
+		if pressed.up then dy = -1 end
+		if pressed.down then dy = 1 end
+		if dy ~= 0 and k.nav <= 0 then
+			k.menu = ((k.menu - 1 + dy) % n) + 1
+			k.nav = 0.18
+		end
+		if dy == 0 then k.nav = 0 else k.nav -= dt end
+		if pressed.south then craft(k, R.recipes[k.menu]) end
+		if pressed.east or pressed.north then k.mode = "play" end
+		b.vx *= 0.8
+		b.vy -= GRAVITY * dt
+		Body.move(b, dt)
+		return
+	end
+
+	-- Hotbar or module choice.
+	if pressed.right_shoulder then
+		if k.mode == "build" then k.module = (k.module % #BUILDABLE) + 1 else k.slot += 1 end
+	end
+	if pressed.left_shoulder then
+		if k.mode == "build" then k.module = ((k.module - 2) % #BUILDABLE) + 1 else k.slot -= 1 end
+	end
+	local bar
+	local sel
+	sel, bar = selected(k)
+	if k.slot > #bar then k.slot = 1 end
+	if k.slot < 1 then k.slot = #bar end
+	sel = bar[k.slot]
+
+	if pressed.west then
+		k.mode = if k.mode == "build" then "play" else "build"
+		if k.mode == "build" then toast(k, BUILDABLE[k.module].name) end
+	end
+	if pressed.north then
+		-- At a Beacon with an idol: wake the Rootmother. Else the make menu.
+		if (k.inv[R.items.IDOL] or 0) > 0 and station_near(k, T.BEACON) and hooks.summon(k) then
+			k.inv[R.items.IDOL] -= 1
+		else
+			k.mode = "make"
+			return
+		end
+	end
+
+	-- Running and jumping.
+	local mx = inp.move_x
+	if abs(mx) < 0.15 then mx = 0 end
+	if mx ~= 0 then k.face = if mx > 0 then 1 else -1 end
+	local ladder = Body.on_ladder(b)
+	if k.roll > 0 then
+		k.roll -= dt
+		b.vx = k.face * 13
+	else
+		local target = mx * SPEED
+		local a = if b.grounded then ACCEL else AIR_ACCEL
+		b.vx += math.clamp(target - b.vx, -a * dt, a * dt)
+	end
+	if pressed.east and k.roll_cd <= 0 and k.mode == "play" then
+		k.roll = 0.26
+		k.roll_cd = 0.85
+		k.invuln = max(k.invuln, 0.34)
+	end
+	if pressed.south and (b.grounded or ladder) then
+		b.vy = JUMP
+		k.jumped = true
+	end
+	-- A short hop when A is let go early.
+	if not held.south and b.vy > 6 and k.jumped then b.vy = 6 end
+	if b.grounded then k.jumped = false end
+	if ladder and abs(inp.move_y) > 0.3 and not pressed.south then
+		b.vy = inp.move_y * CLIMB
+	elseif ladder and abs(inp.move_y) <= 0.3 and b.vy <= 0 and not b.grounded then
+		b.vy = 0
+	else
+		b.vy = max(-MAX_FALL, b.vy - GRAVITY * dt)
+	end
+	Body.move(b, dt, { drop = inp.move_y < -0.6 and not ladder })
+	if b.y < 2 then b.x, b.y = spawn_at.x, spawn_at.y end
+
+	-- Hurting tiles (magma).
+	local under = T.def(World.get(b.x, b.y - 0.1))
+	if under.hurts and b.grounded then M.hurt(k, under.hurts, -k.face) end
+
+	if k.mode == "build" then
+		local m, x0, y0, ok, why = build_spot(k, inp)
+		local w, h = Build.size(m)
+		local afford = has(k, m.cost)
+		k.ghost = { x0 = x0, y0 = y0, w = w, h = h, ok = ok and afford, why = if not afford then "materials" else why, m = m }
+		if pressed.left_trigger then
+			if ok and afford then
+				pay(k, m.cost)
+				Build.stamp(m, x0, y0)
+				k.built += 1
+				toast(k, `Built: {m.name}`)
+				sound.play("pickup", { at = v(x0 + w / 2, y0 + h / 2, 0), pitch = 0.8 })
+				game.log(`{k.name} built a {m.name}`)
+			else
+				toast(k, if not afford then "Not enough materials" else "Doesn't fit here")
+			end
+		end
+		return
+	end
+
+	-- The cursor: right stick, else smart.
+	local want = if sel.kind == "item" and held.left_trigger then "place" else "dig"
+	local tx, ty = aim_cursor(k, inp)
+	if tx and not in_reach(k, tx, ty) then tx, ty = nil, nil end
+	if not tx then tx, ty = smart(k, inp, if sel.kind == "item" and not held.right_trigger then "place" else "dig") end
+	if tx then k.cursor = { x = tx, y = ty } end
+
+	if held.right_trigger then
+		if sel.kind == "blade" then
+			swing(k)
+		elseif tx and minable(World.get(tx, ty)) and not (sel.kind == "blade") then
+			dig(k, tx, ty, dt)
+		else
+			swing(k)
+		end
+	else
+		k.mine.p = max(0, k.mine.p - dt * 2)
+	end
+	if held.left_trigger and sel.kind == "item" then
+		if sel.id == R.items.POULTICE then
+			if pressed.left_trigger and k.hp < HP then
+				k.inv[sel.id] -= 1
+				k.hp = min(HP, k.hp + 45)
+				toast(k, "Healed")
+			end
+		elseif sel.id == R.items.IDOL then
+			if pressed.left_trigger then toast(k, "Take it to a Beacon and press Y") end
+		elseif not NOT_PLACEABLE[sel.id] and tx then
+			place(k, sel.id, tx, ty)
+		end
+	end
+	_ = want
+end
+
+-- Pose the body, the tool and the cursor (in tick, after moving).
+function M.show(k: any, alpha: number?)
+	local b = k.body
+	if k.human and k.alive then
+		local pose, t = "walk", 0.0
+		local moving = abs(b.vx) > 0.5
+		if k.roll > 0 then
+			pose, t = "roll", 1 - k.roll / 0.26
+		elseif k.swing > 0 then
+			pose, t = "strike", 1 - k.swing / 0.32
+			if k.mine.p > 0 then t = (game.time() * 2.6) % 1 end
+		elseif Body.on_ladder(b) and not b.grounded then
+			pose, t = "raise", 0.5
+		elseif k.hurt_t and k.hurt_t > 0 then
+			pose, t = "hit", 1 - k.hurt_t / 0.35
+		elseif not moving and k.mode == "make" then
+			pose = "idle"
+		end
+		humans.set(k.human, { pos = v(b.x, b.y, 0), yaw = k.face * 1.25, pose = pose, t = t })
+		local hand = humans.joint(k.human, "hand_r")
+		if hand then
+			world.place(k.tool, hand + v(0, 0, 0.1), 0)
+		end
+	end
+	-- Cursor frame: a tile, or the module ghost.
+	local fr = k.frame
+	local function show_rect(x0: number, y0: number, w: number, h: number, color: string)
+		local z = 0.62
+		world.set(fr[1], { pos = v(x0 + w / 2, y0, z), size = v(w + 0.08, 0.08, 0.08), visible = true, color = color, emissive = 0.12 })
+		world.set(fr[2], { pos = v(x0 + w / 2, y0 + h, z), size = v(w + 0.08, 0.08, 0.08), visible = true, color = color, emissive = 0.12 })
+		world.set(fr[3], { pos = v(x0, y0 + h / 2, z), size = v(0.08, h, 0.08), visible = true, color = color, emissive = 0.12 })
+		world.set(fr[4], { pos = v(x0 + w, y0 + h / 2, z), size = v(0.08, h, 0.08), visible = true, color = color, emissive = 0.12 })
+	end
+	if k.ghost then
+		local g = k.ghost
+		show_rect(g.x0, g.y0, g.w, g.h, if g.ok then "#3ddc97" else "#e2574c")
+		world.set(k.fill, { visible = false })
+	elseif k.cursor and k.alive then
+		show_rect(k.cursor.x, k.cursor.y, 1, 1, CURSOR)
+		if k.mine.p > 0 and k.mine.x == k.cursor.x and k.mine.y == k.cursor.y then
+			local s = 0.15 + 0.75 * k.mine.p
+			world.set(k.fill, { pos = v(k.cursor.x + 0.5, k.cursor.y + 0.5, 0.6), size = v(s, s, 0.05), visible = true })
+		else
+			world.set(k.fill, { visible = false })
+		end
+	else
+		for _, f in fr do world.set(f, { visible = false }) end
+		world.set(k.fill, { visible = false })
+	end
+end
+
+-- Follow camera, a little ahead of where you run.
+function M.camera(k: any, dt: number)
+	local b = k.body
+	local want = v(b.x + b.vx * 0.22, b.y + 1.6, 0)
+	local c = k.cam
+	local f = min(1, dt * 5)
+	k.cam = c + (want - c) * f
+	camera.set(k.id, { pos = v(k.cam.x, k.cam.y + 1.5, 23), target = v(k.cam.x, k.cam.y, 0), fov = 50 })
+end
+
+return M

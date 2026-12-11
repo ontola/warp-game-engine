@@ -1,0 +1,327 @@
+-- Hollowhearth: a couch co-op sandbox survival game. Dig, gather, build a
+-- base of modules round your Hearth, live through the night and wake the
+-- Rootmother. One split-screen view per person; 2D play in a 3D world.
+--
+-- The world:    lib/world (tiles, chunks, generation), lib/mesher (drawing)
+-- The people:   lib/keepers (moving, digging, building, making), lib/hud
+-- The monsters: lib/mobs, numbers in content/monsters
+-- Content:      content/tiles, biomes, modules, recipes
+
+local T = require("content/tiles")
+local World = require("lib/world")
+local Mesher = require("lib/mesher")
+local Build = require("lib/build")
+local Keepers = require("lib/keepers")
+local Mobs = require("lib/mobs")
+local Hud = require("lib/hud")
+
+local v = vector.create
+
+local OPTIONS = {
+	{ id = "day", label = "Day length", values = { "short", "normal", "long" }, default = "normal" },
+	{ id = "monsters", label = "Monsters", values = { "gentle", "normal", "fierce" }, default = "normal" },
+	{ id = "start", label = "Start in the", values = { "morning", "evening" }, default = "morning" },
+}
+local function opt(id: string): string
+	local c = game.option(id)
+	if c then return c end
+	for _, o in OPTIONS do
+		if o.id == id then return o.default end
+	end
+	return ""
+end
+
+-- Seconds of day and of night for each day length.
+local DAY = { short = { 300, 150 }, normal = { 480, 240 }, long = { 840, 360 } }
+local DUSK, DAWN = 19.5, 5.5 -- night runs from dusk to dawn
+local EV_DAY, EV_NIGHT = 13.0, 5.0
+
+-- The clock is a pure function of game time, the day length and the
+-- start, because surface.wgsl computes the same to light the tiles (it
+-- gets them as the chunks' surface kind). Keep the two in step.
+local function surface_kind(): number
+	local dl = ({ short = 0, normal = 1, long = 2 })[opt("day")] or 1
+	local st = if opt("start") == "evening" then 1 else 0
+	return 1 + dl * 2 + st
+end
+
+local function clock(t: number): number
+	local len = DAY[opt("day")] or DAY.normal
+	local day_s, night_s = len[1], len[2]
+	local start = if opt("start") == "evening" then 20.0 else 8.0
+	local t0 = (start - DAWN) / (DUSK - DAWN) * day_s
+	if start >= DUSK then t0 = day_s + (start - DUSK) / (24 - DUSK + DAWN) * night_s end
+	local w = (t + t0) % (day_s + night_s)
+	if w < day_s then return DAWN + w / day_s * (DUSK - DAWN) end
+	return (DUSK + (w - day_s) / night_s * (24 - DUSK + DAWN)) % 24
+end
+
+local function smoothstep(a: number, b: number, x: number): number
+	local t = math.clamp((x - a) / (b - a), 0, 1)
+	return t * t * (3 - 2 * t)
+end
+
+local function daylight(h: number): number
+	return smoothstep(DAWN, DAWN + 1.5, h) * (1 - smoothstep(DUSK - 1.5, DUSK, h))
+end
+
+local G: any = {
+	phase = "loading", hour = 8.0, night = false, hearths = {}, load = 0, load_t = 0.0,
+}
+
+local function hearth_spawn(): vector
+	local h = G.hearths[1]
+	return v(h.x0 + 1.5, h.y0 + 1, 0)
+end
+
+local function add_person(p: any)
+	if p.bot then return end
+	local k = Keepers.add(p)
+	k.cam = v(k.body.x, k.body.y + 2, 0)
+end
+
+local function summon(k: any): boolean
+	local b = k.body
+	-- The beacon tile nearest the keeper.
+	for r = 0, 6 do
+		for dx = -r, r do
+			for dy = -r, r do
+				if World.get(b.x + dx, b.y + 1 + dy) == T.BEACON then
+					local bx = math.floor(b.x + dx)
+					local sx = bx + (if World.hash(bx, G.tick or 0, 71) < 0.5 then -7 else 7)
+					local people = 0
+					for _, kk in Keepers.list() do if kk.alive then people += 1 end end
+					if Mobs.summon(sx + 0.5, World.top(sx) + 1, people) then
+						game.log("The Rootmother wakes")
+						for _, kk in Keepers.list() do Keepers.toast(kk, "The Rootmother wakes!") end
+						sound.play("groan", { at = v(sx, World.top(sx), 0), pitch = 0.45 })
+						return true
+					end
+					Keepers.toast(k, "She is already awake")
+					return false
+				end
+			end
+		end
+	end
+	return false
+end
+
+local function hurt(k: any, dmg: number, dir: number)
+	local scale = ({ gentle = 0.6, normal = 1.0, fierce = 1.45 })[opt("monsters")] or 1
+	Keepers.hurt(k, dmg * scale, dir)
+end
+
+local function init()
+	G.phase = "loading"
+	G.load = 0
+	G.load_t = 0
+	G.tick = 0
+	G.hour = clock(0)
+	G.boss_was = false
+	local seed = random.int(1, 999983)
+	G.seed = seed
+	World.new(seed)
+	Mesher.init(surface_kind())
+	Mobs.warm()
+	Mobs.reset(hurt)
+	Keepers.warm()
+	Keepers.forget()
+	local x0, y0 = Build.found_hearth(World.W // 2)
+	G.hearths = { { x0 = x0, y0 = y0, x = x0 + 3, y = y0 } }
+	Keepers.set_spawn(hearth_spawn())
+	for _, p in players.list() do add_person(p) end
+	sky.set_time(G.hour, "clear")
+	light.set({ exposure = EV_NIGHT + (EV_DAY - EV_NIGHT) * daylight(G.hour) })
+	post.set({ bloom = 0.22, bloom_threshold = 1.4, vignette = 0.25, saturation = 1.08, contrast = 1.05 })
+	state.seed = seed
+end
+
+local function observers(): { vector }
+	local list = {}
+	for _, k in Keepers.list() do
+		table.insert(list, k.cam)
+	end
+	if #list == 0 then
+		local s = hearth_spawn()
+		table.insert(list, v(s.x, s.y + 2, 0))
+	end
+	return list
+end
+
+-- Real lamps (they light the people; tiles carry their own torch light).
+local function lamps()
+	local list = {}
+	local ks = Keepers.list()
+	local each = math.max(4, 32 // math.max(1, #ks))
+	local seen = {}
+	for _, k in ks do
+		local near = {}
+		World.lights_near(k.body.x, k.body.y + 1, 12, near)
+		table.sort(near, function(a, b) return a.d < b.d end)
+		local n = 0
+		for _, l in near do
+			local key = l.x * 4096 + l.y
+			if seen[key] then continue end
+			if n >= each or #list >= 32 then break end
+			seen[key] = true
+			n += 1
+			local t = l.t
+			local color, intensity, range = "#ffb060", 45, 6
+			if t == T.HEARTH then color, intensity, range = "#ff9040", 70, 8 end
+			if t == T.CRYSTAL then color, intensity, range = "#8fd8ff", 30, 5 end
+			if t == T.GLOWCAP then color, intensity, range = "#59f2d9", 18, 4 end
+			if t == T.MAGMA then color, intensity, range = "#ff5a1f", 40, 5 end
+			if t == T.BEACON then color, intensity, range = "#77ccff", 60, 6 end
+			table.insert(list, { pos = v(l.x + 0.5, l.y + 0.6, 0.6), color = color, intensity = intensity, range = range })
+		end
+	end
+	lights.set(list)
+end
+
+local function tick(dt: number, input: any)
+	G.tick += 1
+	if G.phase == "loading" then
+		G.load_t += dt
+		local left = Mesher.update(observers(), 10)
+		local total = 0
+		for _ in observers() do total += 12 end
+		G.load = 1 - left / math.max(1, total)
+		if left == 0 or G.load_t > 6 then G.phase = "play" end
+		for _, k in Keepers.list() do Keepers.camera(k, 1) end
+		state.phase = G.phase
+		return
+	end
+
+	-- The clock: day and night at their own pace.
+	G.hour = clock(game.time())
+	G.night = G.hour >= DUSK or G.hour < DAWN
+	sky.set_time(G.hour, "clear")
+	light.set({ exposure = EV_NIGHT + (EV_DAY - EV_NIGHT) * daylight(G.hour) })
+
+	local hooks = { summon = summon }
+	for _, k in Keepers.list() do
+		Keepers.tick(k, input[k.id] or {}, dt, hooks)
+		Keepers.show(k)
+		Keepers.camera(k, dt)
+	end
+	Mobs.spawn(dt, Keepers.list(), G.night, G.hearths)
+	Mobs.tick(dt, Keepers.list(), G.night)
+	local boss = Mobs.boss()
+	if boss and boss.dead and not boss.rewarded then
+		boss.rewarded = true
+		for _, k in Keepers.list() do
+			k.inv[T.IRONBLOOM] = (k.inv[T.IRONBLOOM] or 0) + 12
+			Keepers.toast(k, "The Rootmother falls. Ironbloom for everyone!")
+		end
+		game.log("The Rootmother fell")
+	end
+	Mesher.update(observers(), 2)
+	if G.tick % 6 == 0 then lamps() end
+
+	-- What scripts and the live tools read.
+	state.phase = G.phase
+	state.hour = math.floor(G.hour * 10) / 10
+	state.night = G.night
+	state.mobs = #Mobs.list()
+	state.boss = if boss and not boss.dead then math.floor(boss.hp) else nil
+	state.chunks = World.generated
+	state.meshed = Mesher.built
+	state.dropped_quads = Mesher.dropped
+	local ks = {}
+	for _, k in Keepers.list() do
+		table.insert(ks, { id = k.id, x = math.floor(k.body.x * 10) / 10, y = math.floor(k.body.y * 10) / 10, hp = k.hp,
+			alive = k.alive, mode = k.mode, mined = k.mined, placed = k.placed, built = k.built, pick = k.pick,
+			wood = k.inv[T.LOG] or 0, stone = k.inv[T.STONE] or 0, dirt = k.inv[T.DIRT] or 0 })
+	end
+	state.keepers = ks
+end
+
+local function draw()
+	if G.phase == "loading" then
+		Hud.loading(G.load)
+		return
+	end
+	local boss = Mobs.boss()
+	for _, k in Keepers.list() do
+		Hud.view(k, { clock = { hour = G.hour }, night = G.night, boss = boss, biome = World.biome(k.body.x).name })
+	end
+end
+
+local function player_joined(p: any)
+	add_person(p)
+end
+
+local function player_left(p: any)
+	Keepers.remove(p.id)
+end
+
+local function players_changed()
+	for _, k in Keepers.list() do
+		local p = players.get(k.id)
+		if p then
+			k.name = p.name
+			k.color = p.color
+		end
+	end
+end
+
+-- Debug and test commands (console `lua command("...")`): give ID N, tp X Y, cave DEPTH, torch DX, summon.
+local function command(line: string): string?
+	local words = string.split(line, " ")
+	local k = Keepers.list()[1]
+	if not k then return "nobody" end
+	if words[1] == "give" then
+		local id = tonumber(words[2]) or T.LOG
+		k.inv[id] = (k.inv[id] or 0) + (tonumber(words[3]) or 20)
+		return "given"
+	elseif words[1] == "tp" then
+		k.body.x, k.body.y = tonumber(words[2]) or k.body.x, tonumber(words[3]) or k.body.y
+		return "moved"
+	elseif words[1] == "cave" then
+		-- Teleport to the nearest cave floor at least `depth` tiles down.
+		local depth = tonumber(words[2]) or 40
+		for dx = 0, 400 do
+			for _, x in { math.floor(k.body.x) + dx, math.floor(k.body.x) - dx } do
+				local s = World.surface(x)
+				for y = s - depth, s - depth - 120, -1 do
+					if T.solid(World.get(x, y - 1)) and World.get(x, y) == T.AIR and World.get(x, y + 1) == T.AIR and World.get(x + 1, y) == T.AIR then
+						k.body.x, k.body.y, k.body.vx, k.body.vy = x + 0.5, y, 0, 0
+						k.cam = vector.create(k.body.x, k.body.y + 2, 0)
+						return `cave at {x} {y}`
+					end
+				end
+			end
+		end
+		return "no cave"
+	elseif words[1] == "torch" then
+		World.set(k.body.x + (tonumber(words[2]) or 1), k.body.y + 1, T.TORCH)
+		return "torch"
+	elseif words[1] == "summon" then
+		local sx = math.floor(k.body.x + 8)
+		Mobs.summon(sx + 0.5, World.top(sx) + 1, #Keepers.list())
+		return "summoned"
+	end
+	return nil
+end
+
+return {
+	init = init,
+	tick = tick,
+	draw = draw,
+	player_joined = player_joined,
+	player_left = player_left,
+	players_changed = players_changed,
+	command = command,
+	options = OPTIONS,
+	controls = {
+		{ "move", "Run, climb" },
+		{ "A", "Jump" },
+		{ "RT", "Dig, strike" },
+		{ "LT", "Place" },
+		{ "LB", "Previous item" },
+		{ "RB", "Next item" },
+		{ "X", "Build modules" },
+		{ "Y", "Make" },
+		{ "B", "Roll" },
+	},
+}
