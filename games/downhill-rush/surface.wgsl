@@ -6,7 +6,7 @@
 //  1 ground  vertex colours blended across each facet, a little grit
 //  2 water   streams and tarns: ripples that drift and catch the sky
 //  3 props   trees, rocks, roads, gates: one colour per facet; uv.y is the
-//            finish (0 matte, 1 glossy ice)
+//            finish (0 matte, 1 glossy ice, 2 glowing marker)
 //
 // Functions are prefixed dr_ (the file is compiled with the engine's shading
 // code).
@@ -38,6 +38,9 @@ struct SurfaceOut {
     metal: f32,
     emission: vec3<f32>,
 };
+
+const DR_ROUND: f32 = 0.6;
+const DR_SOFT_GRIT: f32 = 1.0;
 
 fn dr_unpack(u: f32) -> vec3<f32> {
     let i = u32(u + 0.5);
@@ -88,15 +91,27 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
         return SurfaceOut(albedo, n, 0.12, 0.0, vec3<f32>(0.0));
     }
     let n = dr_facet(s);
-    let col = dr_unpack(s.uv0.x) * s.bary.x + dr_unpack(s.uv1.x) * s.bary.y + dr_unpack(s.uv2.x) * s.bary.z;
     if s.kind == 1u {
-        // Ground: chunky grit, so speed reads and nothing looks like plastic.
-        let fine = dr_hash(floor(s.p * 7.0));
+        // Ground. The facets are rounded off towards the slope's own normal.
+        let sn = select(s.n, -s.n, dot(s.n, s.dir) > 0.0);
+        let ns = normalize(sn);
+        // Only where neighbouring facets nearly agree: a ledge or a cliff
+        // keeps its edge.
+        let crease = smoothstep(0.04, 0.22, 1.0 - dot(n, ns));
+        let gn = normalize(mix(n, ns, DR_ROUND * (1.0 - crease)));
+        let col = dr_unpack(s.uv0.x) * s.bary.x + dr_unpack(s.uv1.x) * s.bary.y + dr_unpack(s.uv2.x) * s.bary.z;
+        // Grit, so speed reads and nothing looks like plastic.
+        let fine = mix(dr_hash(floor(s.p * 7.0)), dr_noise(s.p * 9.0) * 0.6 + dr_noise(s.p * 23.0) * 0.4, DR_SOFT_GRIT);
         let coarse = dr_noise(s.p * 1.3);
         let grit = 0.9 + 0.14 * fine + 0.1 * (coarse - 0.5);
-        return SurfaceOut(col * grit, n, 0.95, 0.0, vec3<f32>(0.0));
+        return SurfaceOut(col * grit, gn, 0.95, 0.0, vec3<f32>(0.0));
     }
+    let col = dr_unpack(s.uv0.x) * s.bary.x + dr_unpack(s.uv1.x) * s.bary.y + dr_unpack(s.uv2.x) * s.bary.z;
     if s.kind == 3u {
+        if s.uv0.y > 1.5 {
+            // Markers that must read in any light: they glow in their colour.
+            return SurfaceOut(col, n, 0.9, 0.0, col * 0.45);
+        }
         let glossy = s.uv0.y > 0.5;
         let grit = 0.94 + 0.1 * dr_hash(floor(s.p * 5.0));
         return SurfaceOut(col * select(grit, 1.0, glossy), n, select(0.9, 0.22, glossy), 0.0, vec3<f32>(0.0));

@@ -15,6 +15,7 @@ local Mountain = require("lib/mountain")
 local Rider = require("lib/rider")
 local Traffic = require("lib/traffic")
 local Marks = require("lib/marks")
+local Landing = require("lib/landing")
 local Audio = require("lib/audio")
 local Hud = require("lib/hud")
 local LowPoly = require("lib/lowpoly")
@@ -75,6 +76,7 @@ local G: any = {
 	round_number = 0, rounds_to_win = 3, lives = 3,
 	round_winner = nil, match_winner = nil,
 }
+local landing: any
 local mountain: any, traffic: any, marks: any, audio: any, hud_: any
 local views: { any } = {} -- Rider models, a pool of MAX_RIDERS.
 local job: any = nil -- The mountain being put together: the next one, or the first.
@@ -380,6 +382,7 @@ local function loading(dt: number)
 		mountain.set_course(c)
 		traffic.set_course(c)
 		marks.clear()
+		landing.clear()
 		set_weather(c)
 		focus_s = Course.START_LINE + 2.0
 		focus_d = 0.0
@@ -735,6 +738,7 @@ local function init()
 	mountain = Mountain.new()
 	traffic = Traffic.new()
 	marks = Marks.new()
+	landing = Landing.new()
 	audio = Audio.new()
 	hud_ = Hud.new()
 	for i = 1, MAX_RIDERS do views[i] = Rider.new(i) end
@@ -841,6 +845,7 @@ local function tick(dt: number, input: any)
 	camera.set(1, { pos = cam_pos, target = cam_target, fov = CAMERA_FOV })
 	mountain.update(focus_s, BUILD_BUDGET)
 	marks.update(dt, cam_target)
+	landing.update(G.riders, c, cam_target)
 	audio.update(dt, cam_pos, cam_target, tyres, nearest_car())
 	hud_.tick(dt, G)
 	if tick_n % 30 == 0 then

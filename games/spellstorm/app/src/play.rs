@@ -585,7 +585,8 @@ impl app::Game for Spellstorm {
         }
         // While the middle button is held: the cross of elements round it.
         if let Some(flick) = self.mouse.flick.zip(self.mouse.at) && !self.menu.open {
-            crate::hud::flick_cross(&mut hud, frame.size, flick);
+            let second = self.mouse.who.and_then(|id| self.world.ecs.get::<&spellstorm::wizard::Wizard>(id).ok().map(|wz| wz.input.down(Pad::LB) && wz.lb_open())).unwrap_or(false);
+            crate::hud::flick_cross(&mut hud, frame.size, flick, second);
         }
         self.interp.restore(&mut self.world);
         posed?;
@@ -596,10 +597,10 @@ impl app::Game for Spellstorm {
 
     /// Esc: the host's overlay in a party, else the menu.
     fn escape(&mut self) -> bool {
-        match &self.party {
-            Some(p) if !p.session().is_empty() => p.overlay(),
-            _ => self.menu.escape(&self.world),
-        }
+        // Esc is Start: the game's own menu, which pauses (Joep: in the
+        // browser room it opened the host's panel and the run went on).
+        // Tab is Back, for the host.
+        self.menu.escape(&self.world);
         true
     }
 

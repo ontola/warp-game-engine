@@ -275,7 +275,10 @@ fn ss_cloth(s: SurfaceIn, o: u32) -> SurfaceOut {
     let op = s.local;
     let dxl = ss_world_dir_to_local(s.instance, s.dx);
     let dyl = ss_world_dir_to_local(s.instance, s.dy);
-    let fade = 1.0 - smoothstep(0.15, 0.5, (abs(dxl.y) + abs(dyl.y)) * weave);
+    // Fade the weave out once a pixel spans a good part of a thread, in
+    // every direction: the pattern runs along x+z too, and only y faded,
+    // so the robe's hem aliased into chevrons (Joep's photo, 11 December).
+    let fade = 1.0 - smoothstep(0.15, 0.5, (length(dxl) + length(dyl)) * weave);
     let dw = ss_cloth_h(op, weave, fade);
     let grime = smoothstep(0.55, 0.8, ss_vnoise3(op * 3.0 + 11.0));
     let tint = pow(ss_vcol(s).rgb, vec3<f32>(2.2));

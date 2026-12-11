@@ -64,10 +64,11 @@ New round starts one straight away.
 | `lib/rider.module.luau` | A rider and bike as sixteen small meshes, posed from the physics (springs, leg and arm reach) or from the ragdoll. |
 | `lib/traffic.module.luau` | Cars, hikers, wildlife, bears, herds that cross and rolling boulders. |
 | `lib/marks.module.luau` | Tyre marks and splats. |
+| `lib/landing.module.luau` | The ring on the ground under a rider in the air. |
 | `lib/hud.module.luau` | The HUD. |
 | `lib/audio.module.luau` | The sound desk: one mix line per cue. |
 | `lib/lowpoly.module.luau` | Flat-shaded triangle soup written into buffers, colour per vertex. |
-| `surface.wgsl` | The game's shader: vertex colours, facet normals, water. |
+| `surface.wgsl` | The game's shader: vertex colours, facet normals (rounded off on the ground), water. |
 | `sounds/*.luau` | Synth patches, the fallback for every cue. |
 
 Everything is in mountain space (`s`, `d`) until it is drawn. Nothing is ever

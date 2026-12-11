@@ -164,16 +164,24 @@ fn new_element(wz: &spellstorm::wizard::Wizard, used_el: u32) -> Option<El> {
 
 /// The button that loads base element `e` ("{B}"), or with LB held; in
 /// braces, drawn as the pad's own button (hint_line).
-fn button_of(e: El) -> String {
-    [(el::PAIR_A, "A"), (el::PAIR_B, "B"), (el::PAIR_X, "X"), (el::PAIR_Y, "Y")]
+/// On the keyboard (Joep): the number key, or the middle button flicked
+/// that way ("{B} or hold {mmb}, flick right:"), drawn as key caps.
+fn button_of(e: El, kb: bool) -> String {
+    [(el::PAIR_A, "A", "down"), (el::PAIR_B, "B", "right"), (el::PAIR_X, "X", "left"), (el::PAIR_Y, "Y", "up")]
         .iter()
-        .find_map(|(pair, b)| pair.iter().position(|&x| x == e).map(|i| if i == 1 { format!("{{lb}} {{{b}}}") } else { format!("{{{b}}}") }))
+        .find_map(|(pair, b, way)| {
+            pair.iter().position(|&x| x == e).map(|i| {
+                let lb = if i == 1 { "{lb} " } else { "" };
+                if kb { format!("{lb}{{{b}}} or hold {lb}{{mmb}} and flick {way}:") } else { format!("{lb}{{{b}}}") }
+            })
+        })
         .unwrap_or_else(|| "{A}".into())
 }
 
 /// A hint's words for this wizard: their own first elements and buttons,
 /// and the spells those make.
-fn hint_text(bit: u32, wz: &spellstorm::wizard::Wizard, mods: &spellstorm::relics::Mods, used_el: u32) -> String {
+fn hint_text(bit: u32, wz: &spellstorm::wizard::Wizard, mods: &spellstorm::relics::Mods, used_el: u32, kb: bool) -> String {
+    let button_of = |e: El| button_of(e, kb);
     let order = spellstorm::wizard::ELEMENT_ORDER[wz.element_order % spellstorm::wizard::ELEMENT_ORDER.len()];
     let open: Vec<El> = order.iter().copied().filter(|&e| wz.element_open(e)).collect();
     let e = wz.queue.slots.first().copied().or(open.first().copied()).unwrap_or(order[0]);
@@ -355,7 +363,9 @@ impl Hud {
         }
         let fight = !w.living_enemies().is_empty();
         let shots = !w.bullets().is_empty();
-        for &id in &w.wizards {
+        let kb_slot = crate::mouse::Mouse::slot(w.wizards.len());
+        for (slot, &id) in w.wizards.iter().enumerate() {
+            let kb = kb_slot == Some(slot);
             let wz = w.wiz(id);
             if wz.bot.is_some() || !w.alive(id) {
                 continue;
@@ -412,13 +422,13 @@ impl Hud {
                     if h.learned_wait >= HINT_WAIT {
                         h.now = Some((l, 0.0));
                         h.learned_wait = 0.0;
-                        h.text = hint_text(l, &wz, &w.a(id).mods, h.used_el);
+                        h.text = hint_text(l, &wz, &w.a(id).mods, h.used_el, kb);
                     } else {
-                        h.text = hint_text(*bit, &wz, &w.a(id).mods, h.used_el);
+                        h.text = hint_text(*bit, &wz, &w.a(id).mods, h.used_el, kb);
                     }
                 } else {
                     h.learned_wait = 0.0;
-                    h.text = hint_text(*bit, &wz, &w.a(id).mods, h.used_el);
+                    h.text = hint_text(*bit, &wz, &w.a(id).mods, h.used_el, kb);
                 }
                 continue;
             }
@@ -428,7 +438,7 @@ impl Hud {
             }
             h.now = HINTS.iter().copied().find(|&bit| !done(bit, h.used, h.used_el) && ready(bit)).map(|bit| (bit, 0.0));
             if let Some((bit, _)) = h.now {
-                h.text = hint_text(bit, &wz, &w.a(id).mods, h.used_el);
+                h.text = hint_text(bit, &wz, &w.a(id).mods, h.used_el, kb);
             }
         }
     }
@@ -556,7 +566,9 @@ impl Hud {
         p.d.image([0.0, 0.0, size[0] as f32, size[1] as f32], VIGNETTE, [0.0, 0.0, 1.0, 1.0], [0.35 * hurt, 0.0, 0.0, 0.85 + hurt * 0.3], NO_CLIP);
         // Names under the wizards' feet, under the rest of the HUD.
         let vp = view_proj(cam, size);
-        for &id in &w.wizards {
+        let kb_slot = crate::mouse::Mouse::slot(w.wizards.len());
+        for (slot, &id) in w.wizards.iter().enumerate() {
+            let kb = kb_slot == Some(slot);
             let a = w.a(id);
             let wz = w.wiz(id);
             let at = a.pos + Vec3::new(0.0, 0.0, 0.6);
@@ -582,12 +594,12 @@ impl Hud {
                 if let Some((_, t)) = h.now.filter(|_| !h.text.is_empty()) {
                     // In softly, then a slow pulse so it is noticed.
                     let a = (t / 0.4).min(1.0) * (0.8 + 0.2 * (t * 3.0).sin());
-                    hint_line(&mut p, &h.text, x, y + 62.0, a, None);
+                    hint_line(&mut p, &h.text, x, y + 62.0, a, None, kb);
                 } else if let Some((text, t)) = h.gone.as_ref().filter(|g| !g.0.is_empty()) {
                     // Done (Joep): a tick in front, then it fades and rises.
                     let k = (t / HINT_GONE).clamp(0.0, 1.0);
                     let a = 1.0 - smooth01(((k - 0.35) / 0.65).clamp(0.0, 1.0));
-                    hint_line(&mut p, text, x, y + 62.0 - 10.0 * k * k, a, Some((t / 0.2).min(1.0)));
+                    hint_line(&mut p, text, x, y + 62.0 - 10.0 * k * k, a, Some((t / 0.2).min(1.0)), kb);
                 }
             }
         }
@@ -611,7 +623,14 @@ impl Hud {
         // Close-up shots (SPELLSTORM_ZOOM) leave the middle of the screen free,
         // and the pause menu covers it (the card showed through the menu).
         if let Some(u) = self.unlocks.first().filter(|_| std::env::var_os("SPELLSTORM_ZOOM").is_none() && !w.paused) {
-            unlock_card(&mut p, u, self.unlock_t, sw);
+            // In keys when the keyboard player is the one (or the only one)
+            // who learned it (Joep: "B loads fire" while on the keyboard).
+            let humans = w.wizards.iter().filter(|&&id| w.wiz(id).bot.is_none()).count();
+            let keys = crate::mouse::Mouse::slot(w.wizards.len()).and_then(|s| w.wizards.get(s)).is_some_and(|&k| {
+                let name = w.wiz(k).name.clone();
+                u.who == [name] || (u.who.is_empty() && humans == 1)
+            });
+            unlock_card(&mut p, u, self.unlock_t, sw, keys);
         }
         // Banner.
         if self.banner_t > 0.0 {
@@ -902,9 +921,34 @@ fn smooth01(t: f32) -> f32 {
 }
 
 /// A hint's line centred on `x`, its `{button}`s drawn as the pad's own
+/// The keyboard key for a pad button in a hint (docs/controls.md).
+fn key_cap(kind: &str) -> &'static str {
+    match kind.to_ascii_lowercase().as_str() {
+        "a" => "1",
+        "b" => "2",
+        "x" => "3",
+        "y" => "4",
+        "lb" => "Shift",
+        "rt" => "RMB",
+        "rb" | "rb_hold" => "F",
+        "lt" => "Space",
+        "ls" => "Q",
+        "rs" | "rs_hold" => "E",
+        "rstick" => "LMB",
+        "lstick" => "WASD",
+        "mmb" => "Middle",
+        "start" => "Esc",
+        "back" => "Tab",
+        "up" => "R",
+        "left" => "Z",
+        "right" => "C",
+        _ => "?",
+    }
+}
+
 /// buttons (Joep: icons, not "RT"), at opacity `a`; `tick` (0..1, how far
 /// it has popped in) puts a green tick in front for a hint just done.
-fn hint_line(p: &mut Painter, text: &str, x: f32, y: f32, a: f32, tick: Option<f32>) {
+fn hint_line(p: &mut Painter, text: &str, x: f32, y: f32, a: f32, tick: Option<f32>, kb: bool) {
     const SIZE: f32 = 24.0;
     const K: f32 = 0.62;
     if a <= 0.003 {
@@ -925,6 +969,9 @@ fn hint_line(p: &mut Painter, text: &str, x: f32, y: f32, a: f32, tick: Option<f
         parts.push((false, rest));
     }
     let wide = |kind: &str| -> f32 {
+        if kb {
+            return 14.0 + 11.0 * key_cap(kind).len() as f32;
+        }
         match kind.to_ascii_lowercase().as_str() {
             "lb" | "rb" | "lt" | "rt" => 38.0,
             "rb_hold" => 56.0,
@@ -953,7 +1000,16 @@ fn hint_line(p: &mut Painter, text: &str, x: f32, y: f32, a: f32, tick: Option<f
     for &(icon, t) in &parts {
         if icon {
             let w = wide(t);
-            crate::menu::pad_icon(p.d, p.s * K, &t.to_ascii_lowercase(), Vec2::new(cx + w * 0.5, y) / K);
+            if kb {
+                // A keyboard player sees the key (Joep: "B" next to Load
+                // Fire while he played on the keyboard): a key cap.
+                let cap = key_cap(t);
+                p.rect([cx + 2.0, y - 14.0, w - 4.0, 28.0], [0.9, 0.86, 0.78, 1.0]);
+                p.rect([cx + 4.0, y - 12.0, w - 8.0, 24.0], [0.97, 0.94, 0.88, 1.0]);
+                p.text(cap, cx + w * 0.5, y + 1.0, title(), 18.0, [0.1, 0.08, 0.06, 1.0], TextAlign::Center, 0.0);
+            } else {
+                crate::menu::pad_icon(p.d, p.s * K, &t.to_ascii_lowercase(), Vec2::new(cx + w * 0.5, y) / K);
+            }
             cx += w;
         } else {
             runs.push((cx, t));
@@ -974,7 +1030,7 @@ fn hint_line(p: &mut Painter, text: &str, x: f32, y: f32, a: f32, tick: Option<f
 
 /// What was just learned, below the middle of the screen in the start
 /// menu's look (menu::unlock_card): in and up, a hold, out.
-fn unlock_card(p: &mut Painter, u: &Unlock, t: f32, sw: f32) {
+fn unlock_card(p: &mut Painter, u: &Unlock, t: f32, sw: f32, keys: bool) {
     use crate::menu::CardIcon;
     let a = (t / 0.25).min(1.0) * ((UNLOCK_SHOW - t) / 0.5).clamp(0.0, 1.0);
     if a <= 0.0 {
@@ -988,6 +1044,12 @@ fn unlock_card(p: &mut Painter, u: &Unlock, t: f32, sw: f32) {
                 .find_map(|(pair, b)| pair.iter().position(|&x| x == e).map(|i| (*b, i == 1)))
                 .unwrap_or(("A", false));
             let hint = if lb { format!("Hold LB and press {pad}") } else { format!("Press {pad} to load it") };
+            // On the keyboard: its number key, or the middle button's flick.
+            let hint = match [("A", "1", "down"), ("B", "2", "right"), ("X", "3", "left"), ("Y", "4", "up")].iter().find(|k| k.0 == pad).filter(|_| keys) {
+                Some((_, n, dir)) if lb => format!("Hold Shift and press {n}, or hold the middle mouse button and flick {dir}"),
+                Some((_, n, dir)) => format!("Press {n}, or hold the middle mouse button and flick {dir}"),
+                None => hint,
+            };
             ("New element", e.name().to_string(), hint, CardIcon::Element(e))
         }
         Learned::Move(f) => {
@@ -1291,7 +1353,7 @@ fn buttons(p: &mut Painter, wz: &spellstorm::wizard::Wizard, c: Vec2) {
 /// The middle button's cross (mouse.rs, `flick`: where it went down, where
 /// it is now): the elements the pad's way round, Y up, A down, X left, B
 /// right, the one the flick points at larger.
-pub fn flick_cross(d: &mut HudDrawList, size: [u32; 2], flick: (Vec2, Vec2)) {
+pub fn flick_cross(d: &mut HudDrawList, size: [u32; 2], flick: (Vec2, Vec2), second: bool) {
     let s = size[1] as f32 / 1080.0;
     let mut p = Painter { d, s };
     let (start, now) = flick;
@@ -1299,9 +1361,14 @@ pub fn flick_cross(d: &mut HudDrawList, size: [u32; 2], flick: (Vec2, Vec2)) {
         let (c, now) = (start / s, now / s);
         let dv = now - c;
         let pick = (dv.length() >= 18.0 / s).then(|| if dv.x.abs() > dv.y.abs() { if dv.x > 0.0 { 1 } else { 2 } } else if dv.y < 0.0 { 3 } else { 0 });
-        for (k, (pair, off)) in [(el::PAIR_A, Vec2::new(0.0, 1.0)), (el::PAIR_B, Vec2::new(1.0, 0.0)), (el::PAIR_X, Vec2::new(-1.0, 0.0)), (el::PAIR_Y, Vec2::new(0.0, -1.0))].into_iter().enumerate() {
+        for (k, (pair, off, key)) in [(el::PAIR_A, Vec2::new(0.0, 1.0), "1"), (el::PAIR_B, Vec2::new(1.0, 0.0), "2"), (el::PAIR_X, Vec2::new(-1.0, 0.0), "3"), (el::PAIR_Y, Vec2::new(0.0, -1.0), "4")].into_iter().enumerate() {
             let q = c + off * 46.0;
-            let e: El = pair[0];
+            // Shift held (once the second set is open): that set (Joep).
+            let e: El = pair[usize::from(second)];
+            // The number key that loads it too, as a hint beside it.
+            let kq = q + Vec2::new(17.0, -17.0);
+            p.rect([kq.x - 9.0, kq.y - 10.0, 18.0, 20.0], [0.97, 0.94, 0.88, 0.95]);
+            p.text(key, kq.x, kq.y + 1.0, title(), 15.0, [0.1, 0.08, 0.06, 1.0], TextAlign::Center, 0.0);
             let ec = e.color();
             let on = pick == Some(k);
             p.circle(q, if on { 22.0 } else { 18.0 }, [0.05, 0.04, 0.04, 0.85]);

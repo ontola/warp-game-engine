@@ -578,16 +578,58 @@ local function new()
 		return pts, ys
 	end
 
+	-- Rows are coloured from the mountain's kinds of ground, a vertex at a
+	-- time, and then softened: each vertex takes some of its neighbours across
+	-- the row and of the row above, so grass runs into dirt and scree over a
+	-- metre or two and no border follows the triangles. Built things (asphalt,
+	-- planks, roofs) keep their own colour to the edge.
+	local SOFTEN = 1 -- 0 off, 1 a little, 2 wide
+	local raw: { vector }, crisp: { boolean } = table.create(ncols), table.create(ncols)
+	local above: { vector } = table.create(ncols)
+	local have_above = false
+
+	local function facet_normal(row: { vector }, nxt: { vector }, i: number): vector
+		local j = if i < ncols then i else ncols - 1
+		local p0 = row[j]
+		local nr = cross(nxt[j] - p0, row[j + 1] - p0)
+		local len = magnitude(nr)
+		nr = if len > 1e-9 then nr / len else UP
+		return if nr.y < 0 then -nr else nr
+	end
+
 	local function emit_row(r: number, s: number, row: { vector }, ys: { number }, nxt: { vector })
+		local c = course
+		if r == 0 then have_above = false end
+		for i = 1, ncols do
+			local nr = facet_normal(row, nxt, i)
+			local d = columns[i]
+			local ny = abs(nr.y)
+			local kind = c.surface(s, d, sqrt(max(0.0, 1.0 - ny * ny)) / max(ny, 0.05))
+			crisp[i] = kind == ASPHALT_S or kind == WOOD_S or kind == ROOF_S
+			raw[i] = vertex_color(nr, ys[i], s, d)
+			-- The first row of a chunk has no row above it in memory: colour
+			-- that one from the mountain too, so chunks meet without a seam.
+			if SOFTEN > 0 and not have_above then above[i] = vertex_color(nr, ys[i], s - ROW, d) end
+		end
 		local o = r * ncols * 32
 		for i = 1, ncols do
-			local j = if i < ncols then i else ncols - 1
-			local p0 = row[j]
-			local nr = cross(nxt[j] - p0, row[j + 1] - p0)
+			local col = raw[i]
+			if SOFTEN > 0 and not crisp[i] then
+				local l, r1 = max(i - 1, 1), min(i + 1, ncols)
+				if SOFTEN > 1 then
+					local l2, r2 = max(i - 2, 1), min(i + 2, ncols)
+					col = (col * 3 + (raw[l] + raw[r1]) * 2 + raw[l2] + raw[r2]) * (0.6 / 9) + (above[i] * 3 + (above[l] + above[r1]) * 2 + above[l2] + above[r2]) * (0.4 / 9)
+				else
+					col = (col * 2 + raw[l] + raw[r1]) * 0.15 + (above[i] * 2 + above[l] + above[r1]) * 0.1
+				end
+			end
+			-- The slope's own normal at the vertex (the shader rounds the facets
+			-- off with it): across its two neighbours, and down to the next row.
+			local across = row[min(i + 1, ncols)] - row[max(i - 1, 1)]
+			local nr = cross(nxt[i] - row[i], across)
 			local len = magnitude(nr)
 			nr = if len > 1e-9 then nr / len else UP
 			if nr.y < 0 then nr = -nr end
-			local col = vertex_color(nr, ys[i], s, columns[i])
 			local p = row[i]
 			writef32(terrain, o, p.x)
 			writef32(terrain, o + 4, p.y)
@@ -599,6 +641,8 @@ local function new()
 			writef32(terrain, o + 28, 0)
 			o += 32
 		end
+		for i = 1, ncols do above[i] = raw[i] end
+		have_above = true
 	end
 
 	local function decorate_row(s: number)
