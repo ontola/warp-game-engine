@@ -11,7 +11,7 @@ use glam::{Affine3A, Quat, Vec2, Vec3};
 use render::cluster::{ClusterMesh, Part, Vertex};
 use render::scene::{Material, EMISSIVE};
 use render::Scene;
-use spellstorm::run::{desk_seat, DESK_AT, DESK_HALF, OFFICE_R};
+use spellstorm::run::{desk_seat, DESK_AT, DESK_HALF, OFFICE_DEMONS, OFFICE_R};
 use std::f32::consts::{PI, TAU};
 
 fn plain(scene: &mut Scene, c: [f32; 3], rough: f32) -> u32 {
@@ -180,32 +180,54 @@ pub fn build(scene: &mut Scene, o: Vec2) -> Vec<Lamp> {
     };
 
     // Three tall windows behind the desk, gold curtains either side.
-    for x in [-2.6f32, 0.0, 2.6] {
+    for x in [-1.75f32, 0.0, 1.75] {
         let (p, yaw) = on_wall(x);
-        put(scene, at, k.trim, Vec3::new(p.x, 2.4, p.y), Vec3::new(0.82, 1.62, 0.05), yaw);
-        put(scene, at, k.window, Vec3::new(p.x, 2.4, p.y + 0.04), Vec3::new(0.7, 1.5, 0.03), yaw);
+        put(scene, at, k.trim, Vec3::new(p.x, 2.4, p.y), Vec3::new(0.6, 1.62, 0.05), yaw);
+        put(scene, at, k.window, Vec3::new(p.x, 2.4, p.y + 0.04), Vec3::new(0.5, 1.5, 0.03), yaw);
         for side in [-1.0f32, 1.0] {
-            let (q, yaw) = on_wall(x + side * 0.98);
-            put(scene, at, k.gold, Vec3::new(q.x, 2.35, q.y + 0.1), Vec3::new(0.2, 1.95, 0.08), yaw);
+            let (q, yaw) = on_wall(x + side * 0.72);
+            put(scene, at, k.gold, Vec3::new(q.x, 2.35, q.y + 0.1), Vec3::new(0.15, 1.95, 0.08), yaw);
         }
     }
-    // Two flags on gold poles: stripes and a blue corner, and plain blue.
-    for (x, stripes) in [(-4.3f32, true), (4.3, false)] {
-        let z = DESK_AT.y - 1.9;
+    // Two flags on gold poles. The wizards' own (Joep): deep purple, a gold
+    // pointed hat with a bent tip under white stars, a gold fringe; and a
+    // black one to match.
+    let purple = pcube(scene, [0.2, 0.04, 0.3], 0.85);
+    for (x, wizard) in [(-2.9f32, true), (2.9, false)] {
+        let z = DESK_AT.y - 0.4;
         put(scene, at, k.gold, Vec3::new(x, 1.6, z), Vec3::new(0.04, 1.6, 0.04), 0.0);
         put(scene, at, k.gold, Vec3::new(x, 3.25, z), Vec3::new(0.08, 0.08, 0.08), 0.0);
         let (w, h) = (0.42, 0.75);
-        let cx = x + if x < 0.0 { 0.46 } else { -0.46 };
-        if stripes {
-            for s in 0..7 {
-                let m = if s % 2 == 0 { k.red } else { k.white };
-                let y = 3.05 - (s as f32 + 0.5) * (2.0 * h / 7.0);
-                put(scene, at, m, Vec3::new(cx, y, z), Vec3::new(w, h / 7.0, 0.02), 0.0);
+        let cx = x + if x < 0.0 { -0.46 } else { 0.46 };
+        let cy = 3.05 - h;
+        if wizard {
+            put(scene, at, purple, Vec3::new(cx, cy, z), Vec3::new(w, h, 0.02), 0.0);
+            put(scene, at, k.gold, Vec3::new(cx, cy - h + 0.03, z + 0.01), Vec3::new(w, 0.035, 0.025), 0.0);
+            let f = z + 0.03;
+            // The brim, then the cone in steps, leaning over at the tip.
+            put(scene, at, k.gold, Vec3::new(cx, cy - 0.32, f), Vec3::new(0.3, 0.035, 0.01), 0.0);
+            for i in 0..7 {
+                let t = i as f32 / 6.0;
+                let lean = t * t * 0.14;
+                put(scene, at, k.gold, Vec3::new(cx - 0.02 + lean, cy - 0.25 + t * 0.62, f), Vec3::new(0.19 * (1.0 - t) + 0.025, 0.05, 0.01), 0.0);
             }
-            put(scene, at, k.navy, Vec3::new(cx - w * 0.45, 3.05 - h * 0.3, z + 0.025), Vec3::new(w * 0.55, h * 0.3, 0.02), 0.0);
+            for (sx, sy, r) in [(-0.25f32, 0.45f32, 0.06f32), (0.27, 0.12, 0.045), (-0.22, -0.05, 0.035), (0.2, 0.55, 0.035)] {
+                put(scene, at, k.white, Vec3::new(cx + sx, cy + sy, f), Vec3::new(r, r, 0.01), PI * 0.25);
+            }
         } else {
-            put(scene, at, k.navy, Vec3::new(cx, 3.05 - h, z), Vec3::new(w, h, 0.02), 0.0);
-            put(scene, at, k.gold, Vec3::new(cx, 3.05 - h, z + 0.025), Vec3::new(0.14, 0.14, 0.01), PI * 0.25);
+            // Its match: black, a gold staff under a crescent moon.
+            put(scene, at, k.leather, Vec3::new(cx, cy, z), Vec3::new(w, h, 0.02), 0.0);
+            put(scene, at, k.gold, Vec3::new(cx, cy - h + 0.03, z + 0.01), Vec3::new(w, 0.035, 0.025), 0.0);
+            let f = z + 0.03;
+            put(scene, at, k.gold, Vec3::new(cx, cy - 0.2, f), Vec3::new(0.025, 0.36, 0.01), 0.0);
+            put(scene, at, k.white, Vec3::new(cx, cy + 0.2, f), Vec3::new(0.06, 0.06, 0.01), PI * 0.25);
+            for i in 0..9 {
+                let a = (40.0 + i as f32 * 35.0).to_radians();
+                put(scene, at, k.gold, Vec3::new(cx + a.cos() * 0.2, cy + 0.38 + a.sin() * 0.2, f), Vec3::new(0.035, 0.035, 0.01), a);
+            }
+            for (sx, sy) in [(0.25f32, 0.6f32), (-0.27, 0.05), (0.24, -0.3)] {
+                put(scene, at, k.white, Vec3::new(cx + sx, cy + sy, f), Vec3::new(0.035, 0.035, 0.01), PI * 0.25);
+            }
         }
     }
 
@@ -232,7 +254,7 @@ pub fn build(scene: &mut Scene, o: Vec2) -> Vec<Lamp> {
     }
     // Two sofas face each other over a low table, a lamp table by each.
     for side in [-1.0f32, 1.0] {
-        let x = side * 3.3;
+        let x = side * 2.3;
         put(scene, at, k.sofa, Vec3::new(x, 0.25, 2.0), Vec3::new(0.48, 0.25, 1.35), 0.0);
         put(scene, at, k.sofa, Vec3::new(x + side * 0.4, 0.6, 2.0), Vec3::new(0.12, 0.45, 1.35), 0.0);
         for end in [-1.0f32, 1.0] {
@@ -241,22 +263,51 @@ pub fn build(scene: &mut Scene, o: Vec2) -> Vec<Lamp> {
     }
     put(scene, at, k.wood, Vec3::new(0.0, 0.22, 2.0), Vec3::new(0.55, 0.22, 1.0), 0.0);
     put(scene, at, k.paper, Vec3::new(0.15, 0.45, 1.7), Vec3::new(0.15, 0.01, 0.2), 0.3);
-    // Portraits on the side walls, in gold frames.
+    // Portraits on the side walls where they stand tall, in gold frames.
     for side in [-1.0f32, 1.0] {
-        let x = side * (r.x - 0.05);
-        put(scene, at, k.gold, Vec3::new(x, 2.4, -1.5), Vec3::new(0.05, 0.6, 0.45), 0.0);
-        put(scene, at, k.dark_wood, Vec3::new(x - side * 0.04, 2.4, -1.5), Vec3::new(0.03, 0.5, 0.36), 0.0);
+        let z = -3.4;
+        let x = side * ((r.x + 0.2) * (1.0 - (z / (r.y + 0.2)).powi(2)).sqrt());
+        let yaw = side * 0.35;
+        put(scene, at, k.gold, Vec3::new(x, 2.4, z), Vec3::new(0.05, 0.6, 0.45), yaw);
+        put(scene, at, k.dark_wood, Vec3::new(x - side * 0.04, 2.4, z), Vec3::new(0.03, 0.5, 0.36), yaw);
+    }
+    // Chains from rings in the wall to each demon's neck, sagging.
+    let iron = pcube(scene, [0.06, 0.06, 0.065], 0.35);
+    for (spot, kind) in OFFICE_DEMONS {
+        let side = spot.x.signum();
+        let z = spot.y;
+        let wx = side * ((r.x + 0.2) * (1.0 - (z / (r.y + 0.2)).powi(2)).sqrt());
+        let anchor = Vec3::new(wx, 0.55, z);
+        let neck = Vec3::new(spot.x, if kind == "imp" { 0.75 } else { 1.15 }, z);
+        put(scene, at, iron, anchor, Vec3::new(0.08, 0.12, 0.12), 0.0);
+        // One heavy chain, sagging, its links turned in turn.
+        let b = neck;
+        let a = anchor;
+        let n = 11;
+        let mut prev = a;
+        for l in 1..=n {
+            let t = l as f32 / n as f32;
+            let p = a.lerp(b, t) - Vec3::Y * (t * (1.0 - t)) * 0.6;
+            let dir = (p - prev).normalize_or(Vec3::X);
+            let mid = (p + prev) * 0.5;
+            let roll = if l % 2 == 0 { 0.0 } else { PI * 0.5 };
+            let rot = Quat::from_rotation_arc(Vec3::X, dir) * Quat::from_rotation_x(roll);
+            let len = (p - prev).length();
+            let xf = Affine3A::from_scale_rotation_translation(Vec3::new(len * 1.05, 0.09, 0.035), rot, at + mid);
+            scene.add_instance(iron, xf);
+            prev = p;
+        }
     }
 
     // Warm light from above the desk and the room, cool from the windows.
     let warm = Light { color: [1.0, 0.9, 0.75], energy: 3.2, range: 16.0, attenuation: 0.9 };
     let cool = Light { color: [0.75, 0.85, 1.0], energy: 2.0, range: 9.0, attenuation: 1.0 };
     let mut lamps = Vec::new();
-    for p in [Vec3::new(0.0, 4.5, -1.5), Vec3::new(-5.0, 4.0, 1.5), Vec3::new(5.0, 4.0, 1.5), Vec3::new(0.0, 4.0, 4.0)] {
+    for p in [Vec3::new(0.0, 4.5, -3.0), Vec3::new(-3.2, 4.0, 0.0), Vec3::new(3.2, 4.0, 0.0), Vec3::new(0.0, 4.0, 3.5)] {
         lamps.push(Lamp { pos: at + p, light: omni(at + p, warm), owner: (0, 0) });
     }
-    for x in [-2.6f32, 2.6] {
-        let p = at + Vec3::new(x, 2.6, -r.y + 1.4);
+    for x in [-1.75f32, 1.75] {
+        let p = at + Vec3::new(x, 2.6, -r.y + 1.6);
         lamps.push(Lamp { pos: p, light: omni(p, cool), owner: (0, 0) });
     }
     lamps

@@ -411,6 +411,10 @@ impl View {
         if w.run.biome_index + 1 == spellstorm::biome::biomes().len() {
             let lamps = crate::office::build(&mut scene, spellstorm::run::office_at(l));
             self.lamps.extend(lamps);
+            // The chained demons' bodies, built now so the ending adds no mesh.
+            for (_, kind) in spellstorm::run::OFFICE_DEMONS {
+                look.pieces(&self.kits, &mut scene, &format!("enemy/{kind}"));
+            }
         }
         // The pool for whatever moves: every kit it may show is built now.
         for (i, &id) in w.wizards.iter().enumerate() {
@@ -787,6 +791,27 @@ impl View {
         for d in &self.debris {
             d.push(&mut out);
         }
+        // The ending's chained demons, on their knees, now and then
+        // straining forward at their chains (Joep).
+        if let Some(o) = w.run.office {
+            for (k, (spot, kind)) in spellstorm::run::OFFICE_DEMONS.into_iter().enumerate() {
+                let name = format!("enemy/{kind}");
+                let pieces = self.look.pieces(&self.kits, &mut self.scene, &name);
+                let Some(kit) = self.kits.kit(&name) else { continue };
+                let ph = time * 1.3 + k as f32 * 1.7;
+                let strain = (ph.sin() * 0.5 + 0.5).powi(6);
+                let shake = (time * 31.0 + k as f32).sin() * 0.03 * strain;
+                let pos = Vec3::new(o.x + spot.x, -0.32, o.y + spot.y);
+                // Face the desk's side of the room, bowed.
+                let yaw = (-spot.x).atan2(-0.6 * spot.y.signum() - 1.0) + shake;
+                let at = Mat4::from_rotation_translation(Quat::from_rotation_y(yaw), pos)
+                    * Mat4::from_rotation_x(0.38 + 0.25 * strain)
+                    * Mat4::from_scale(Vec3::splat(kit.base_scale));
+                for p in &pieces {
+                    out.push((p.mesh, look::affine(at * kit.model_xf(p.node)), p.shadow));
+                }
+            }
+        }
         self.shrines.update(w, &gems, time, &mut out);
         let first = self.pool_first;
         for i in 0..POOL {
@@ -1030,8 +1055,9 @@ impl View {
         let mut want_h = (13.5 + spread * 0.85).clamp(16.5, top);
         // The ending's office: the whole room in view, still.
         if let Some(o) = w.run.office {
-            center = Vec3::new(o.x, 0.0, o.y + 1.2);
-            want_h = 17.5;
+            // Closer in (Joep): the desk and the demons fill the picture.
+            center = Vec3::new(o.x, 0.0, o.y - 0.6);
+            want_h = 12.5;
             if self.cam_center.distance(center) > 20.0 {
                 self.cam_center = center;
                 self.cam_height = want_h;
