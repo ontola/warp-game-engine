@@ -42,6 +42,18 @@
       ],
       "capture": "breach.png"
     },
+    {
+      "note": "The moving strips keep flowing when their material changes in place.",
+      "cmd": [
+        "lua function downstream() return cells.count(ox-14,oy-3,ox+1.5,oy+6,water) end",
+        "lua wet = downstream(); assert(command('water plastic') == 'water plastic'); assert(downstream() == wet)"
+      ],
+      "ticks": 5
+    },
+    { "expect": "/state/water_style", "equals": "plastic" },
+    { "cmd": "lua frame()", "capture": "cellophane.png" },
+    { "cmd": "lua assert(command('water paper') == 'water paper')" },
+    { "expect": "/state/water_style", "equals": "paper" },
     { "note": "Walk the Keeper all the way through the cut bank.", "mv": [1, 0], "ticks": 80 },
     { "expect": "/state/keepers/0/x", "min": 1027.5 },
     { "expect": "/state/keepers/0/alive", "equals": true },

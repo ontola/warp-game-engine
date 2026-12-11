@@ -715,6 +715,22 @@ collision queries, the light and the chunk meshes
   faces where a cell stands in front of its neighbour, a back wall per 8 x 8
   block, and light per vertex in the uv (sky openness and emitted light) for
   the game's `surface.wgsl`. `cells.dirty()` lists the chunks to redo.
+  Changing the `front` depth of an existing material marks the chunks
+  containing it and their neighbours dirty so that the side faces still meet.
+- `cells.sheets(mesh, liquidId, views)` draws overlapping strips on top of
+  the cell mesh. Each strip keeps its own texture coordinates as it travels
+  with the net movement of nearby liquid. Call it after `cells.step()` at
+  the desired animation rate, once per liquid with one to four camera
+  centres in metres. The first call starts recording movement. It has no
+  effect on collision, simulation order or the amount of liquid.
+  Use a single reshape mesh with four vertices per quad and the same
+  indices as `cells.mesh`. Budget ten quads per strip. The call positions
+  and scales the mesh for all views, hides it when empty and returns the
+  number of quads used. In the surface shader, `floor(uv0 / 2)` gives
+  a stable colour index (0–31) in x and packed light (sky + 16 × lamp,
+  each 0–15) in y. Subtract twice that pair from each vertex UV to get
+  coordinates from 0 to 1 across the strip. See Hollowhearth's
+  `hh_water_strip` for an example.
 - Queries for bodies and tools: `walk` (collision flags in a box), `circle`
   and `rect` (dig and place, with counts of what went), `major`, `ray`,
   `top`, `light`, `count`.

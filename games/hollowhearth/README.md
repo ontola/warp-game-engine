@@ -27,6 +27,12 @@ hole. Choose **Paper cavern with Tide wand** to cast water beside the dam.
 The Fire and Bomb wands have their own entries. Each entry restores the dam,
 refills the reservoir and equips every Keeper.
 
+Press **Tab** or **Back/Select** during the spill to switch between painted
+cardboard and [crinkled plastic](../../engine/docs/images/hollowhearth-cellophane.jpg).
+The switch applies to every view and keeps
+the current flowing. The same control is in the F2 inspector. From the
+console use `lua command("water plastic")` or `lua command("water paper")`.
+
 ## Controls (controller first)
 
 | | |
@@ -40,6 +46,7 @@ refills the reservoir and equips every Keeper.
 | X | build mode: LB / RB choose a module, LT places it where the green frame is |
 | Y | make menu (stick or d-pad, A makes, B closes); at a Beacon with a Root idol: wake the Rootmother |
 | B | roll (briefly untouchable) |
+| Back / Select | switch water between cardboard and plastic |
 | Start | menu: Resume, New round, options (day length, monsters, start in the morning or evening) and the controls |
 
 Keyboard play is not declared yet: digging uses the triggers (the mouse
@@ -80,7 +87,11 @@ buttons on a whole keyboard).
 - The surface shader anchors pulp, fibres and torn seams to the sheet. Cut
   banks expose pale plies, wood shows corrugated board, and ore appears as
   coloured inserts. The sky and its clouds are separate sheets of dyed paper.
-  The blue-green cardboard pieces in a pool shift eight times a second.
+  At 12 poses per second, `cells.sheets` moves overlapping strips of water
+  with the local current. Each carries its own paint, folds and highlights
+  through the breach. In plastic mode, the folds bend the view ray into
+  the procedural cave wall. This approximates transparency for that
+  backdrop only. Objects behind the water do not appear in the refraction.
   Flames overlap in orange and yellow, and smoke rises in layers of grey
   tissue. Digging, collision, fire and fluid flow all use the same
   underlying cells.

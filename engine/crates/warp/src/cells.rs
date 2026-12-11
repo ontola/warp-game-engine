@@ -16,6 +16,8 @@
 //! bottom to top in a fixed order.
 use render::cluster::Vertex;
 
+mod sheets;
+
 pub const CHUNK: i32 = 64;
 const N: usize = (CHUNK * CHUNK) as usize;
 const MAX_STREAM_DEPTH: i32 = 12;
@@ -246,6 +248,8 @@ pub struct Cells {
     tick: u32,
     stamp: u8,
     pub grains: Vec<Grain>,
+    /// Only materials drawn with cells.sheets need a history of the current.
+    sheet_flows: std::collections::BTreeMap<u8, sheets::Flow>,
     pub stats: Stats,
 }
 
@@ -280,12 +284,26 @@ impl Cells {
         let mut mats = vec![Material::default(); 256];
         mats[0] = Material { front: -0.5, ..Default::default() };
         Cells { w, h, size, paper_scraps: false, cw, ch, chunks, mats, reacts: vec![Vec::new(); 256], hint: vec![f32::MIN; ((w + BLOCK - 1) / BLOCK).max(0) as usize],
-            tick: 0, stamp: 1, grains: Vec::new(), stats: Stats::default() }
+            tick: 0, stamp: 1, grains: Vec::new(), sheet_flows: Default::default(), stats: Stats::default() }
     }
 
     pub fn chunk_count(&self) -> (i32, i32) { (self.cw, self.ch) }
 
-    pub fn define(&mut self, id: u8, m: Material) { self.mats[id as usize] = m; }
+    pub fn define(&mut self, id: u8, m: Material) {
+        if m.front != self.mats[id as usize].front && self.stats.chunks != 0 {
+            // Side faces in adjacent chunks also depend on a material's depth.
+            let affected: Vec<_> = self.chunks.iter().enumerate()
+                .filter(|(_, c)| c.as_ref().is_some_and(|c| c.mat.contains(&id)))
+                .map(|(i, _)| (i as i32 % self.cw, i as i32 / self.cw)).collect();
+            for (x, y) in affected {
+                for (dx, dy) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    if let Some(i) = self.index(x+dx, y+dy) && let Some(c) = &mut self.chunks[i] { c.mesh_dirty = true; }
+                }
+            }
+        }
+        if m.kind != Kind::Liquid { self.sheet_flows.remove(&id); }
+        self.mats[id as usize] = m;
+    }
     pub fn react(&mut self, a: u8, r: React) {
         let list = &mut self.reacts[a as usize];
         list.retain(|x| x.other != r.other);
@@ -380,6 +398,10 @@ impl Cells {
         let stamp = self.stamp;
         let (am, al) = { let c = self.chunks[i].as_ref().unwrap(); (c.mat[a], c.life[a]) };
         let (bm, bl) = { let c = self.chunks[j].as_ref().unwrap(); (c.mat[b], c.life[b]) };
+        if !self.sheet_flows.is_empty() {
+            if let Some(flow) = self.sheet_flows.get_mut(&am) { flow.record(x, y, x2, y2); }
+            if let Some(flow) = self.sheet_flows.get_mut(&bm) { flow.record(x2, y2, x, y); }
+        }
         { let c = self.chunks[i].as_mut().unwrap(); c.mat[a] = bm; c.life[a] = bl; c.clock[a] = stamp; }
         { let c = self.chunks[j].as_mut().unwrap(); c.mat[b] = am; c.life[b] = al; c.clock[b] = stamp; }
         self.wake(x, y); self.wake(x2, y2);
@@ -729,6 +751,7 @@ impl Cells {
             c.wall.copy_from_slice(w);
         }
         self.chunks[i] = Some(c);
+        for flow in self.sheet_flows.values_mut() { flow.reset_chunk(cx, cy); }
         // Neighbours' edge faces and light change too.
         for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
             if let Some(j) = self.index(cx + dx, cy + dy) && let Some(n) = self.chunks[j].as_mut() {

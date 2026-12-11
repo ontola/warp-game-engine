@@ -428,6 +428,9 @@ declare cells: {
 	-- Write every grain in flight near (x, y) into a reshape mesh; returns quads.
 	-- Optional camera centres use the union of their radii and set the mesh scale.
 	grains: (mesh: number, x: number, y: number, paper: boolean?, views: {Vec}?) -> number,
+	-- Write visible liquid sheets near one to four view centres. Positions the
+	-- reshape mesh, hides it when empty, and returns the number of quads.
+	sheets: (mesh: number, material: number, views: {Vec}) -> number,
 }
 
 declare plants: {

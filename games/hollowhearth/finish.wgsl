@@ -7,6 +7,18 @@ fn bare_pulp(ink: vec3<f32>) -> vec3<f32> {
 
 fn game_finish(pixel: vec2<i32>, center: FinishSample) -> vec3<f32> {
     let step = i32(clamp(round(f32(textureDimensions(scene_color).y) / 720.0), 1.0, 3.0));
+    if center.tag == 8u || center.tag == 9u {
+        // Compare both sides of the receiving sheet. A continuous slope
+        // has the same depth step twice, while a lifted lip breaks that slope.
+        let offset = step * vec2<i32>(1, 2);
+        let caster = scene_sample(pixel - offset);
+        let below = scene_sample(pixel + offset);
+        let slope = select(0.0, center.depth - below.depth, below.tag == center.tag);
+        let bias = center.depth * 0.00055;
+        let raised = max(0.0, caster.depth - center.depth - max(0.0, slope));
+        let shade = select(0.0, smoothstep(bias, 3.0*bias, raised), caster.tag == center.tag);
+        return center.color * (1.0 - select(0.31, 0.10, center.tag == 9u)*shade);
+    }
     if center.tag >= 4u {
         // Slightly different widths around the silhouette break up a
         // straight computer outline. The tags travel with the terrain.
@@ -14,7 +26,7 @@ fn game_finish(pixel: vec2<i32>, center: FinishSample) -> vec3<f32> {
         let around = array(vec2<i32>(-1, 0), vec2<i32>(0, -1), vec2<i32>(1, 0), vec2<i32>(0, 1));
         for (var i = 0u; i < 4u; i++) {
             let tap = scene_sample(pixel + reach * around[i]);
-            if tap.tag < 4u && tap.depth < center.depth {
+            if (tap.tag < 4u || tap.tag >= 8u) && tap.depth < center.depth {
                 return mix(center.color, bare_pulp(center.color), 0.57 + 0.10 * f32(center.tag - 4u));
             }
         }
@@ -29,7 +41,9 @@ fn game_finish(pixel: vec2<i32>, center: FinishSample) -> vec3<f32> {
         let far = scene_sample(pixel - step * vec2<i32>(3, 5));
         let contact = near.tag >= 3u && near.depth > center.depth;
         let penumbra = far.tag >= 3u && far.depth > center.depth;
-        return center.color * (1.0 - select(0.0, 0.25, contact) - select(0.0, 0.13, penumbra));
+        let near_ink = select(0.25, 0.08, near.tag == 9u);
+        let far_ink = select(0.13, 0.04, far.tag == 9u);
+        return center.color * (1.0 - select(0.0, near_ink, contact) - select(0.0, far_ink, penumbra));
     } else if center.tag == 3u {
         // Rim of the small folded puppets and cutout effects.
         let rim = scene_sample(pixel - vec2<i32>(step, step));

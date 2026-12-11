@@ -1181,6 +1181,39 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             c.world.set_pose(id, Vec3::new(x, y, 0.0), rot, size).map_err(rt)?;
             Ok(quads)
         })),
+        ("sheets", f!(core, move |_, (id, material, views): (u32, u8, Table)| {
+            let count = views.raw_len();
+            if !(1..=4).contains(&count) { return Err(rt("cells.sheets: supply one to four view centres")); }
+            let mut cameras = [[0.0; 2]; 4];
+            let mut center = [0.0; 2];
+            for (i, dst) in cameras[..count].iter_mut().enumerate() {
+                let Value::Vector(view) = views.raw_get(i + 1)? else { return Err(rt("cells.sheets: each view must be a vector")); };
+                if ![view.x(), view.y(), view.z()].iter().all(|n| n.is_finite()) { return Err(rt("cells.sheets: view must be finite")); }
+                *dst = [view.x(), view.y()];
+                center[0] += view.x() / count as f32;
+                center[1] += view.y() / count as f32;
+            }
+            let mut c = lock(&core);
+            sim(&c, "cells.sheets")?;
+            let (cap, radius) = c.world.reshape_room(id, 0).ok_or_else(|| rt("cells.sheets: make the mesh with world.mesh(parts, {reshape = R})"))?;
+            let (verts, quads, scale) = c.cells.sheets(material, center, radius, cap / 4, &cameras[..count]);
+            let e = c.world.get(id).ok_or_else(|| rt("cells.sheets: no such mesh"))?;
+            if quads == 0 {
+                if e.visible { c.world.update(id, |e| e.visible = false).map_err(rt)?; }
+                return Ok(0);
+            }
+            let pos = Vec3::new(center[0], center[1], 0.0);
+            let size = Vec3::splat(scale);
+            let (visible, moved) = (e.visible, e.pos != pos || e.size != size);
+            c.world.reshape_geometry(id, 0, 0, &verts).map_err(rt)?;
+            // These vertices already use the new frame. Reacquiring the
+            // instance slot keeps it from blending with the previous frame.
+            if visible && moved { c.world.update(id, |e| e.visible = false).map_err(rt)?; }
+            if !visible || moved {
+                c.world.update(id, |e| { e.pos = pos; e.size = size; e.visible = true; }).map_err(rt)?;
+            }
+            Ok(quads)
+        })),
         ("stats", f!(core, move |lua, ()| {
             let s = lock(&core).cells.stats;
             let t = lua.create_table()?;

@@ -1,6 +1,7 @@
 -- Cosmetic paper pieces. Each has a crease, two dyed faces and a lighter reverse.
 -- The pools are fixed at startup; older scraps can be reused without changing a spell.
 local Body = require("lib/body")
+local T = require("content/tiles")
 local v = vector.create
 local M = {}
 
@@ -75,11 +76,11 @@ local function offcut(ink: any, variant: number): number
 	return folded_mesh(upper, lower, ink[1], ink[2], ink[3], "paper-fx", 76)
 end
 
-local function tide_sheet(ink: any, variant: number): number
+local function tide_sheet(ink: any, variant: number, surface: number): number
 	-- Each cross section gives X, lower cut and upper cut. An offset
 	-- duplicate of the front exposes the cardboard along the lower edge.
 	local function layer(inkColor: string, depth: number, sections: {vector}, offset: number)
-		local part = paper(inkColor, 75)
+		local part = paper(inkColor, 82 + surface)
 		for i, section in sections do
 			table.insert(part.positions, v(section.x, section.y + offset, depth))
 			table.insert(part.positions, v(section.x, section.z + offset, depth))
@@ -216,7 +217,7 @@ function M.fire(slot: number, tip: vector, direction: vector, chestX: number, ch
 	s.limit = if hx then math.clamp((hx - tip.x) * direction.x + (hy - tip.y) * direction.y - 0.06, 0.02, REACH) else REACH
 end
 
-function M.init()
+function M.init(surface: number)
 	table.clear(pools)
 	table.clear(scraps)
 	table.clear(streams)
@@ -228,7 +229,7 @@ function M.init()
 		pools[kind] = pool
 		for i = 1, ink[4] do
 			local variant = (i - 1) % 3 + 1
-			local piece = { id = if kind == "tide" then tide_sheet(ink, variant) else offcut(ink, variant), left = 0, tide = kind == "tide" }
+			local piece = { id = if kind == "tide" then tide_sheet(ink, variant, surface) else offcut(ink, variant), left = 0, tide = kind == "tide" }
 			pool.slots[i] = piece
 			table.insert(scraps, piece)
 		end
@@ -246,7 +247,8 @@ local function take(kind: string): any
 end
 
 local function show(p: any)
-	world.set(p.id, { pos = p.pos, rot = v(p.tilt, p.turn, p.angle), size = p.scale, visible = true })
+	local pos = if p.tide and T.plastic then v(p.pos.x, p.pos.y, 0) else p.pos
+	world.set(p.id, { pos = pos, rot = v(p.tilt, p.turn, p.angle), size = p.scale, visible = true })
 end
 
 -- A broad lap of board leaves the gem before the separated airborne plates.

@@ -228,75 +228,140 @@ fn hh_fold(p: vec2<f32>, fw: f32, ink: vec3<f32>) -> vec3<f32> {
     return ink * (1.0 + reveal * (plane * 0.25 + ridge * 0.31));
 }
 
-// A finite scrap with bias-cut ends and a short exposed kraft edge. The
-// pigments, shape, tilt and dry-brush mark travel together with the card.
-fn hh_water_card(under: vec3<f32>, delta: vec2<f32>, seed: vec3<f32>,
-                 nick: f32, tooth: f32, fw: f32) -> vec3<f32> {
-    let length = 1.53 + 0.42*seed.x;
-    let u = delta.x / length;
-    let shoulder = smoothstep(-0.74, 0.66, u);
-    let wave = 0.15*(shoulder - 0.45) + 0.11*sin(3.1*u + 1.5*seed.z)
-             + 0.10*smoothstep(0.52, 0.97, u);
-    let v = delta.y - wave;
-    // The scissors enter from below and sweep upward, leaving a long
-    // projecting point. The scoop underneath casts a shadow on the next wave.
-    let heel = smoothstep(-1.07, -0.46, u);
-    let tip = smoothstep(0.36, 1.0, u);
-    let upper = (0.13 + (0.20 + 0.063*seed.y)*heel)*(1.0-tip) + 0.016;
-    let lower = (0.23 + 0.10*seed.z + 0.066*heel)*
-                (1.0-smoothstep(0.04, 0.90, u)) + 0.018;
-    let end = length - abs(delta.x) + 0.18*v;
-    let edge = min(end, min(upper - v, v + lower)) + nick;
-    if edge < -0.17 { return under; }
-
-    var dye = hh_rgb(0x288eafu);
-    if seed.z < 0.21 { dye = hh_rgb(0x2879a5u); }
-    else if seed.z > 0.80 { dye = hh_rgb(0x67cbbfu); }
-    else if seed.z > 0.49 { dye = hh_rgb(0x36afb7u); }
-    // A broad, darker blue tuck lies underneath the clear crest. Short
-    // strokes of pale paint repeat the upward sweep of the scissor cut.
-    let crest = smoothstep(-0.05, 0.24, v + 0.10*shoulder);
-    dye = mix(dye * vec3<f32>(0.62, 0.78, 0.95), dye*1.13, crest);
-    if seed.x > 0.22 {
-        let brush_x = (u - 0.13 - 0.22*seed.z) / (0.34 + 0.18*seed.y);
-        let taper = max(0.0, 1.0 - brush_x*brush_x);
-        let brush_y = upper - (0.075 + 0.028*brush_x*brush_x) + 0.009*tooth;
-        let width = (0.018 + 0.012*seed.x)*taper;
-        let paint = taper*(1.0-smoothstep(width, width + fw*0.70, abs(v - brush_y)));
-        dye = mix(dye, hh_rgb(0xc8f4e4u), paint*(0.78 + 0.18*tooth));
-    }
-    let raw = select(0.22, 0.80, v + lower < upper - v || end < upper - v);
-    let pulp = mix(hh_rgb(0x95e3d5u), hh_rgb(0xe9c389u), raw);
-    return hh_lap(under, dye, edge, 0.041 + 0.014*seed.y, fw, pulp, tooth);
+// A pinched fold has two facets with opposed normals, and a narrow roll
+// between them. The third component is the broken glint along that roll.
+fn hh_film_fold(d: vec2<f32>, axis: vec2<f32>, bend: f32, power: f32, aa: f32) -> vec3<f32> {
+    let along = dot(d, vec2<f32>(axis.y, -axis.x));
+    let cut = dot(d, axis) + bend * along * abs(along);
+    let extent = 1.0 - smoothstep(0.13, 1.0, abs(along));
+    let slope = (2.0*smoothstep(-aa, aa, cut)-1.0) * power * extent;
+    let ridge = 1.0 - smoothstep(0.004, aa + 0.012, abs(cut));
+    return vec3<f32>(axis * slope, ridge * extent);
 }
 
-fn hh_water(p: vec2<f32>, t: f32, fw: f32) -> vec3<f32> {
-    // An animator would shift the pieces, hold the pose, then shift again.
-    let pose = floor(t * 8.0) * 0.125;
-    let q = vec2<f32>(p.x - pose * 0.28, p.y);
-    let swell = warp_noise(q * vec2<f32>(0.49, 0.72));
-    let y = q.y + 0.14*sin(q.x*1.41 + 0.45*q.y) + 0.18*(swell - 0.5);
-    let tooth = warp_noise(q*8.0);
-    let nick = 0.044*(warp_noise(q*2.9) - 0.5) + 0.020*(tooth - 0.5)*warp_fade(0.11, fw);
-    var stock = mix(hh_rgb(0x23648bu), hh_rgb(0x287f9cu), swell);
+// Slopes of the two triangular faces that share a crinkle. Distorting the
+// coordinates first breaks up the grid while keeping the ridges on the film.
+fn hh_crinkle(q: vec2<f32>) -> vec2<f32> {
+    let i = floor(q);
+    let f = fract(q);
+    let a = warp_h21(i);
+    let b = warp_h21(i + vec2<f32>(1.0, 0.0));
+    let c = warp_h21(i + vec2<f32>(0.0, 1.0));
+    let d = warp_h21(i + 1.0);
+    return mix(vec2<f32>(b-a,c-a), vec2<f32>(d-c,d-b), smoothstep(0.94,1.06,f.x+f.y));
+}
 
-    // Paint the far rows and columns first: the tips of the nearer waves
-    // physically overlap the next coloured face instead of enclosing islands.
-    let far_row = floor(y / 0.57) + 1.0;
-    for (var j = 0; j < 2; j++) {
-        let row = far_row - f32(j);
-        let offset = 1.90*warp_h11(row + 5.7) + 0.16*sin(pose*0.83 + row);
-        let x = q.x + offset;
-        let far_col = floor(x / 2.28) + 1.0;
-        for (var i = 0; i < 2; i++) {
-            let col = far_col - f32(i);
-            let seed = warp_h23(vec2<f32>(col, row) + vec2<f32>(7.8, 41.3));
-            let center = vec2<f32>(2.28*col + 0.26*(seed.y-0.5),
-                                   0.57*row + 0.048*(seed.z-0.5));
-            stock = hh_water_card(stock, vec2<f32>(x, y)-center, seed, nick, tooth, fw);
+// The cave wall lives on a known plane half a metre behind the grid. Bend
+// the view ray at the film and shade that point on the procedural backdrop.
+fn hh_cellophane(s: SurfaceIn, uv: vec2<f32>, seed: vec3<f32>, folded: bool,
+                 sky: f32, lamp: f32, kind: u32) -> SurfaceOut {
+    let fw = max(length(s.dx), length(s.dy));
+    var slope = s.n.xy * select(0.30, 0.50, folded);
+    var glint = 0.0;
+    var stack = 0.0;
+    if folded {
+        let flat = (uv - vec2<f32>(0.30 + 0.4*seed.x, 0.32 + 0.4*seed.y))*vec2<f32>(2.8, 1.0);
+        let rub = warp_noise(flat*vec2<f32>(4.5, 9.0) + 10.0*seed.xy);
+        let buckle = warp_noise(flat*3.1 + 16.0*seed.zy);
+        let d = flat + vec2<f32>(0.14*buckle, 0.055*rub + 0.08*buckle) - vec2<f32>(0.07);
+        let aa = clamp(fw*1.1, 0.008, 0.045);
+        let ridge = hh_film_fold(d, normalize(vec2<f32>(0.2+0.38*seed.z, 1.0)), 0.22, 0.29, aa);
+        let tuck = hh_film_fold(d, normalize(vec2<f32>(0.78,-0.45-0.3*seed.y)), -0.17, 0.23, aa);
+        let pinch = hh_film_fold(d-vec2<f32>(0.24, -0.10), normalize(vec2<f32>(0.11-seed.x, 1.0)), -0.33, 0.14, aa);
+        let fold = ridge + tuck + pinch;
+        let q = vec2<f32>(d.x*2.7 + d.y*1.4, d.y*4.6 - d.x*1.3) + seed.yz*18.0;
+        let kinks = hh_crinkle(q) + 0.47 * hh_crinkle(q.yx*1.76 + d*2.0);
+        slope += fold.xy + 0.32*kinks + vec2<f32>(0.16*buckle-0.09, 0.19*sin(2.3*d.x+seed.z));
+        glint = (ridge.z*0.84 + tuck.z*0.42 + pinch.z*0.32) * smoothstep(0.25,0.88,rub);
+        stack = 0.30 + 0.34*seed.y + 0.28*(1.0-smoothstep(0.0,0.35,uv.y));
+        glint += smoothstep(0.955,0.997,uv.y) * (0.10+0.36*seed.x) * (0.26+0.74*rub);
+    }
+
+    let ray = normalize(s.dir);
+    let normal = normalize(vec3<f32>(slope, 1.0));
+    let bent = refract(ray, normal, 1.0/1.49);
+    let gap = max(0.0, s.p.z + 0.5);
+    let straight = ray.xy / max(0.20,-ray.z);
+    let diverted = bent.xy / max(0.20,-bent.z);
+    let sample_at = s.p.xy + gap*mix(straight, diverted, 0.65);
+    let wall = hh_cave_wall(sample_at, fw);
+    let day = hh_daylight(hh_hour(s.time, kind));
+    let open = smoothstep(0.0,1.0,sky) * mix(HH_NIGHT_SKY,1.0,day);
+    let moon = mix(vec3<f32>(0.62,0.72,1.0), vec3<f32>(1.0),day);
+    let ambient = 0.24 + moon*open + vec3<f32>(1.0,0.78,0.52)*lamp*lamp*0.95;
+    let transmittance = mix(vec3<f32>(0.49,0.85,0.96),vec3<f32>(0.17,0.56,0.93),stack);
+    let scatter = hh_rgb(0x14b0ddu) * (0.24 + 0.42*stack + 0.22*abs(slope.y));
+    let key = normalize(vec3<f32>(-0.39,0.67,0.67));
+    let shine = pow(max(0.0, dot(normal, normalize(key-ray))), 104.0);
+    // A broad reflected skylight with a thin bright rim across the folds.
+    let reflected = reflect(ray, normal);
+    let stripe = abs(reflected.y + 0.32*reflected.x - 0.58);
+    let soft = 1.0 - smoothstep(0.0,0.34,stripe);
+    let edge = 1.0 - smoothstep(0.016,0.067,stripe);
+    let reflectance = shine*1.40 + glint*1.42 +
+                      select(0.0, (0.16*soft + 0.85*edge)*max(0.0, reflected.z), folded);
+    let gleam = mix(hh_rgb(0xcdffffu), hh_rgb(0xfff0dcu), 0.45*lamp);
+    let exposure = HH_WHITE * 1.2 * exp2(mix(HH_EV_NIGHT,HH_EV_DAY,day));
+    let lit = (wall*transmittance + scatter)*ambient +
+              gleam*reflectance*(0.52 + 0.72*open + 0.75*lamp);
+    return SurfaceOut(vec3<f32>(0.0), normal, 1.0, 0.0, lit*exposure);
+}
+
+// Each moving strip owns its sheet coordinates, pigment and light. The
+// meshes can bend and slide over one another without the print drifting.
+fn hh_water_strip(s: SurfaceIn) -> SurfaceOut {
+    let code = floor(s.uv0 * 0.5);
+    let uv = clamp((s.uv0-2.0*code)*s.bary.x + (s.uv1-2.0*code)*s.bary.y +
+                   (s.uv2-2.0*code)*s.bary.z, vec2<f32>(0.0), vec2<f32>(1.0));
+    let seed = warp_h13(code.x + 19.2);
+    let fw = max(length(s.dx), length(s.dy));
+    let sky = f32(u32(code.y) & 15u) / 15.0;
+    let lamp = f32(u32(code.y) >> 4u) / 15.0;
+    if s.p.z < 0.13 { return hh_cellophane(s, uv, seed, true, sky, lamp, s.kind - 76u); }
+    let paper = uv * vec2<f32>(1.65, 0.34) + 10.0*seed.xy;
+    let tooth = warp_noise(paper * 16.0);
+    let grain = hh_paper_grain(paper, fw);
+
+    // Dense Prussian blue, ocean blue, cyan and sea-green sheets from
+    // the same paint box. A wash pools at the heel of each scissor cut.
+    let colors = array(0x246794u, 0x2389bdu, 0x3780aeu, 0x2cabbeu,
+                       0x36b9c3u, 0x3e9fa8u, 0x66cfc3u, 0x40b5b1u);
+    let dye = hh_rgb(colors[u32(code.x) % 8u]);
+    let wash = warp_noise(paper * 2.8);
+    let turn = smoothstep(0.10, 0.87, uv.y + 0.17*(wash-0.5));
+    var ink = dye * mix(vec3<f32>(0.57, 0.69, 0.86), vec3<f32>(1.13), turn)
+                  * (0.88 + 0.22*wash);
+    let score = uv.y - (0.19 + 0.23*seed.y + (uv.x-0.5)*(seed.z-0.5)*0.63);
+    ink *= 0.96 + 0.10*smoothstep(-0.02, 0.03, score);
+
+    // A cut reveals buff pulp underneath the print and a cooler, almost
+    // white edge at the crest. Pale gouache sweeps follow only some crests.
+    let feather = (tooth-0.5) * 0.028;
+    let aa = clamp(fw * 2.2, 0.009, 0.090);
+    let core = 1.0 - smoothstep(0.018, 0.045 + aa, uv.y + feather);
+    ink = mix(ink, hh_rgb(0xe4c18eu), core*(0.50 + 0.28*tooth));
+    let crest = smoothstep(0.95 - aa, 0.992, uv.y + feather);
+    ink = mix(ink, hh_rgb(0xbcf0deu), crest * (0.29 + 0.29*seed.y));
+    if seed.x > 0.25 {
+        let brush_x = (uv.x - (0.33 + 0.36*seed.y)) / (0.15 + 0.16*seed.z);
+        let taper = max(0.0, 1.0-brush_x*brush_x);
+        let curve = uv.y -(0.74 + 0.08*seed.z - 0.12*brush_x*brush_x + feather);
+        let width = 0.018 + 0.022*seed.y;
+        let stroke = taper*(1.0-smoothstep(width*taper, width*taper + aa, abs(curve)));
+        ink = mix(ink, hh_rgb(0xe0f3dbu), stroke*(0.74 + 0.20*tooth));
+        if seed.z > 0.42 {
+            let dash = max(0.0, 1.0-abs(brush_x+0.15)*2.1);
+            let echo = dash*(1.0-smoothstep(0.013*dash, 0.013*dash+aa, abs(curve+0.14)));
+            ink = mix(ink, hh_rgb(0x9bdfd6u), echo*0.68);
         }
     }
-    return stock;
+
+    let day = hh_daylight(hh_hour(s.time, s.kind - 76u));
+    let exposure = HH_WHITE * 1.2 * exp2(mix(HH_EV_NIGHT, HH_EV_DAY, day));
+    let moon = mix(vec3<f32>(0.62, 0.72, 1.0), vec3<f32>(1.0), day);
+    let light = vec3<f32>(HH_DEEP + 0.34) + moon * smoothstep(0.0,1.0,sky) * mix(HH_NIGHT_SKY,1.0,day)
+              + vec3<f32>(1.0,0.78,0.52)*lamp*lamp*0.95;
+    return SurfaceOut(vec3<f32>(0.0), s.n, 1.0, 0.0, ink*grain*light*exposure);
 }
 
 fn hh_fire(p: vec2<f32>, t: f32, fw: f32) -> vec3<f32> {
@@ -416,6 +481,12 @@ fn hh_flying_paper(s: SurfaceIn) -> SurfaceOut {
         reverse = hh_rgb(0xffaf46u);
         transmitted = 0.62;
     } else if m == 33u {
+        if s.p.z < 0.13 {
+            let shine = select(0.34, 0.67, code % 4u == 2u);
+            // The four cut sections have distinct actual mesh normals.
+            return hh_cellophane(s, vec2<f32>(0.53, shine), vec3<f32>(shine, 0.45, 0.6),
+                                true, fract(s.uv0.y), floor(s.uv0.y)/63.0, s.kind - 6u);
+        }
         front = hh_rgb(0x3cbac2u);
         reverse = hh_rgb(0x2c7eafu);
         transmitted = 0.34;
@@ -431,10 +502,16 @@ fn hh_flying_paper(s: SurfaceIn) -> SurfaceOut {
 }
 
 fn game_surface(s: SurfaceIn) -> SurfaceOut {
+    if s.kind >= 77u && s.kind <= 82u { return hh_water_strip(s); }
     if s.kind >= 7u && s.kind <= 12u {
         return hh_flying_paper(s);
     }
-    if s.kind == 75u || s.kind == 76u {
+    let launch = s.kind >= 83u && s.kind <= 88u;
+    if launch && s.p.z < 0.13 {
+        let uv = clamp(s.local.xy*vec2<f32>(0.7,1.65)+vec2<f32>(0.5), vec2<f32>(0.0), vec2<f32>(1.0));
+        return hh_cellophane(s, uv, warp_h13(f32(s.instance) + 32.8), true, 0.63, 0.10, s.kind - 82u);
+    }
+    if s.kind == 75u || s.kind == 76u || launch {
         // The tooth follows the rest coordinates. Moving tissue carries
         // only the broad pulp mottling that survives at spell distance.
         let p = vec2<f32>(s.local.x + 0.61 * s.local.z, s.local.y - 0.37 * s.local.z);
@@ -499,16 +576,15 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
     } else if m == 4u || m == 6u || m == 7u {
         c = hh_fold(uv * 1.7, fw, c);
     } else if m == 33u {
-        c = hh_water(uv, s.time, fw);
-        if face == 1u || face == 2u {
-            // The edge of the actual pool exposes the kraft core between
-            // painted top sheets.
-            let layer = fract((s.p.z + 0.5)*5.0 + 0.12*warp_noise(uv*4.5));
-            let seam = 1.0 - smoothstep(0.04, 0.15 + min(0.07, fw), abs(layer - 0.5));
-            c = mix(c, hh_rgb(0x9dd4c4u), select(0.25, 0.52, face == 2u));
-            c = mix(c, hh_rgb(0xd9b782u), seam*warp_fade(0.045, fw)*0.63);
+        if s.p.z < 0.13 {
+            return hh_cellophane(s, vec2<f32>(0.0), vec3<f32>(0.0), false, sky, emit, s.kind);
         }
-        glow = 0.22;
+        // A quiet sheet of deep blue stock under the moving strips.
+        c = mix(hh_rgb(0x1d5276u), hh_rgb(0x296785u), warp_noise(uv*1.6));
+        if face == 1u || face == 2u {
+            c = mix(c, hh_rgb(0x77babau), select(0.16, 0.36, face == 2u));
+        }
+        glow = 0.20;
         glow_c = c;
     } else if m == 39u {
         c = hh_vellum(uv, s.time * 0.4, fw, hh_rgb(0x57415eu));

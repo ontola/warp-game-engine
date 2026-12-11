@@ -50,8 +50,8 @@ local NARROWS = 24
 local hurt_keeper: any = nil
 local keepers_list: any = nil
 
-function M.warm()
-	PaperFX.init()
+function M.warm(surface: number)
+	PaperFX.init(surface)
 	table.clear(spare)
 	for _, kind in { "spark", "burrow", "bomb", "shot" } do
 		local look = LOOK[kind]

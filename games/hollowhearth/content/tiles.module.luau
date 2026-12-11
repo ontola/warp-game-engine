@@ -138,6 +138,11 @@ local DEBRIS: { [number]: number } = { [T.DIRT] = T.SOIL, [T.GRASS] = T.SOIL, [T
 	[T.CRYSTAL] = T.GRAVEL, [T.PLATFORM] = T.SOIL, [T.LADDER] = T.SOIL, [T.DOOR] = T.SOIL, [T.TORCH] = T.FIRE }
 local CRISP: { [number]: boolean } = { [T.BRICK] = true, [T.PLANKS] = true, [T.PLATFORM] = true, [T.LADDER] = true, [T.DOOR] = true,
 	[T.TORCH] = true, [T.HEARTH] = true, [T.BENCH] = true, [T.BEACON] = true }
+function T.water(plastic: boolean)
+	T.plastic = plastic
+	cells.material(T.WATER, { kind = "liquid", paper_stream = true, density = 1, flow = 6, front = if plastic then 0 else 0.30, hard = 200 })
+end
+
 function T.cells()
 	for id, d in DEF do
 		if id == T.AIR then
@@ -164,7 +169,7 @@ function T.cells()
 	cells.material(T.GRASS, { kind = "solid", bevel = true, hard = 0, burns = BURN[T.GRASS], fire = T.FIRE, debris = T.SOIL })
 	cells.material(T.OIL, { kind = "liquid", density = 0.8, flow = 5, front = 0.3, hard = 200, burns = BURN[T.OIL], fire = T.FIRE })
 	cells.material(T.MAGMA, { kind = "liquid", density = 3, flow = 2, emit = 0.9, hurt = true, front = 0.4, hard = 200 })
-	cells.material(T.WATER, { kind = "liquid", paper_stream = true, density = 1, flow = 6, front = 0.3, hard = 200 })
+	T.water(false)
 	cells.material(T.STEAM, { kind = "gas", density = 0.05, life = { 60, 150 }, to = T.AIR, front = 0.15, hard = 200, walk = "none" })
 	cells.material(T.FIRE, { kind = "fire", emit = 1, life = { 18, 45 }, to = T.SMOKE, hurt = true, front = 0.3, hard = 200, walk = "none" })
 	cells.material(T.SMOKE, { kind = "gas", density = 0.08, life = { 40, 100 }, to = T.AIR, front = 0.1, hard = 200, walk = "none" })

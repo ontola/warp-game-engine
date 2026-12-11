@@ -115,6 +115,19 @@ local function hurt(k: any, dmg: number, dir: number)
 	Keepers.hurt(k, dmg * scale, dir)
 end
 
+local function quad_mesh(tag: string, quads: number, radius: number, surface: number, visible: boolean): number
+	local indices = table.create(quads * 6)
+	for q = 0, quads - 1 do
+		local b = q * 4
+		table.insert(indices, b + 1) table.insert(indices, b + 2) table.insert(indices, b + 3)
+		table.insert(indices, b + 1) table.insert(indices, b + 3) table.insert(indices, b + 4)
+	end
+	local id, err = world.mesh({ { data = buffer.create(quads * 4 * 32), indices = indices, surface = surface, roughness = 1.0 } },
+		{ reshape = radius, solid = false, visible = visible, pos = v(0, -200, 0), tag = tag })
+	if not id then error(`{tag} mesh: {err}`) end
+	return id
+end
+
 local function init()
 	G.phase = "loading"
 	G.load = 0
@@ -134,22 +147,11 @@ local function init()
 	Mobs.reset(hurt)
 	Weapons.init()
 	Backdrop.init(surface_kind(), seed)
-	Spells.warm()
+	Spells.warm(surface_kind())
 	Spells.reset(hurt, Keepers.list)
-	-- One mesh for every grain in flight (cells.grains rewrites it each tick).
-	do
-		local Q = 2600
-		local idx = table.create(Q * 6)
-		for q = 0, Q - 1 do
-			local b = q * 4
-			table.insert(idx, b + 1) table.insert(idx, b + 2) table.insert(idx, b + 3)
-			table.insert(idx, b + 1) table.insert(idx, b + 3) table.insert(idx, b + 4)
-		end
-		-- Kinds 7–12 share the terrain clock and dye the folds of a flying sheet.
-		G.grains = world.mesh({ { data = buffer.create(Q * 4 * 32), indices = idx, surface = 6 + surface_kind(), roughness = 1.0 } },
-			{ reshape = 60, solid = false, pos = v(0, -200, 0), tag = "grains" })
-		G.grains_shown = 0
-	end
+	G.grains = quad_mesh("grains", 2600, 60, 6 + surface_kind(), true)
+	G.grains_shown = 0
+	G.water_sheets = quad_mesh("water-sheets", 2600, 24, 76 + surface_kind(), false)
 	Keepers.warm()
 	Keepers.forget()
 	local x0, y0 = Build.found_hearth(World.W // 2)
@@ -160,6 +162,7 @@ local function init()
 	light.set({ exposure = EV_NIGHT + (EV_DAY - EV_NIGHT) * daylight(G.hour) })
 	post.set({ bloom = 0, vignette = 0.18, saturation = 1.04, contrast = 1.02 })
 	state.seed = seed
+	state.water_style = "paper"
 end
 
 local function observers(): { vector }
@@ -172,6 +175,15 @@ local function observers(): { vector }
 		table.insert(list, v(s.x, s.y + 2, 0))
 	end
 	return list
+end
+
+local function water_style(plastic: boolean): string
+	if T.plastic ~= plastic then
+		T.water(plastic)
+		cells.sheets(G.water_sheets, T.WATER, observers())
+		state.water_style = if plastic then "plastic" else "paper"
+	end
+	return `water {state.water_style}`
 end
 
 -- Real lamps (they light the people; tiles carry their own torch light).
@@ -208,18 +220,26 @@ local function tick(dt: number, input: any)
 	G.tick += 1
 	if G.phase == "loading" then
 		G.load_t += dt
-		World.stream(observers(), 12)
+		local views = observers()
+		World.stream(views, 12)
 		cells.step()
-		local left = Mesher.update(observers(), 12)
-		local total = 0
-		for _ in observers() do total += 25 end
-		G.load = 1 - left / math.max(1, total)
-		if left == 0 or G.load_t > 6 then G.phase = "play" end
+		local left = Mesher.update(views, 12)
+		G.load = 1 - left / math.max(1, #views * 25)
+		if left == 0 or G.load_t > 6 then
+			cells.sheets(G.water_sheets, T.WATER, views)
+			G.phase = "play"
+		end
 		for _, k in Keepers.list() do Keepers.camera(k, 1) end
 		state.phase = G.phase
 		return
 	end
 
+	for _, seat in input do
+		if seat.pressed.select then
+			water_style(not T.plastic)
+			break
+		end
+	end
 	-- The clock: day and night at their own pace.
 	G.hour = clock(game.time())
 	G.night = G.hour >= DUSK or G.hour < DAWN
@@ -244,13 +264,14 @@ local function tick(dt: number, input: any)
 		end
 		game.log("The Rootmother fell")
 	end
-	World.stream(observers(), 4)
+	local views = observers()
+	World.stream(views, 4)
 	cells.step()
-	Mesher.update(observers(), 6)
+	Mesher.update(views, 6)
+	if G.tick % 5 == 0 then cells.sheets(G.water_sheets, T.WATER, views) end
 	-- Grains in flight, drawn round the middle of the players.
 	local cs0 = cells.stats()
 	if G.grains and (cs0.grains > 0 or G.grains_shown > 0) then
-		local views = observers()
 		local sx, sy = 0, 0
 		for _, o in views do sx += o.x sy += o.y end
 		G.grains_shown = cells.grains(G.grains, sx / #views, sy / #views, true, views)
@@ -331,6 +352,8 @@ end
 
 -- Debug and test commands (console `lua command("...")`).
 local function command(line: string): string?
+	if line == "water plastic" then return water_style(true) end
+	if line == "water paper" then return water_style(false) end
 	local words = string.split(line, " ")
 	local k = Keepers.list()[1]
 	if not k then return "nobody" end
@@ -408,6 +431,7 @@ return {
 			{ id = 1002, label = "Paper cavern with Fire wand", help = "Refill the reservoir and equip everyone with a Fire wand." },
 			{ id = 1003, label = "Paper cavern with Bomb wand", help = "Refill the reservoir and equip everyone with a Bomb wand." },
 			{ id = 1004, label = "Paper cavern with Tide wand", help = "Cast cardboard waves beside the sealed reservoir." },
+			{ id = 1005, label = "Switch water material (Tab)", help = "Switch between cut paper and crinkled plastic. On a controller, press Back." },
 		} },
 	},
 	editor_action = function(id)
@@ -415,6 +439,7 @@ return {
 		elseif id == 1002 then enter_paper_cavern(Spells.FIRE)
 		elseif id == 1003 then enter_paper_cavern(Spells.BOMB)
 		elseif id == 1004 then enter_paper_cavern(Spells.TIDE)
+		elseif id == 1005 then water_style(not T.plastic)
 		end
 	end,
 	options = OPTIONS,
@@ -428,5 +453,6 @@ return {
 		{ "X", "Build modules" },
 		{ "Y", "Make" },
 		{ "B", "Roll" },
+		{ "Back", "Switch water material" },
 	},
 }
