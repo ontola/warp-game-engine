@@ -791,54 +791,57 @@ impl World {
         }
         let mut at = Vec3::new(p.x, 0.0, p.y);
         at = self.keep_inside(id, at);
+        at = self.wall_block(id, from, at);
         let mut a = self.am(id);
         a.vel = (at - from) / dt as f32;
         a.vel.y = 0.0;
         a.pos = at;
     }
 
-    /// Walls have gaps where they meet and a hard shove can squeeze
-    /// through: in a walled level nobody ends up outside the band. A wizard
-    /// also waits at a shut wall of mist (Ward::holds).
-    fn keep_inside(&self, id: Id, mut p: Vec3) -> Vec3 {
-        // A wizard waits at a shut wall of mist (Ward::holds), and monsters
-        // never get past one that is still up (Joep): whatever is ahead of
-        // the wizards stays ahead. Round a wall's end too, in open levels
-        // where nothing walls the band in: there the path tells.
+    /// Whether `q` is past a wall of mist: further along the path than it
+    /// and not well short of its line. Path and line together: where the
+    /// path bends back the line alone runs on into ground before the wall,
+    /// and where it ends the path alone let you wade round it (Joep, isles).
+    pub(crate) fn past_wall(&self, wd: &crate::run::Ward, q: Vec2) -> bool {
+        let s = if wd.back { -1.0 } else { 1.0 };
+        let ahead = (self.level.progress_of(q) - wd.at) * s;
+        let (d, _) = wd.past(q);
+        (-0.3..30.0).contains(&ahead) && d > -1.0 && d < 25.0
+    }
+
+    /// A shut wall of mist as a wall you bump into: a step from this side
+    /// to past it slides along it or stops, for wizards and monsters alike
+    /// (nothing comes in behind one, Joep).
+    /// Never moves anyone who is already where they are.
+    fn wall_block(&self, id: Id, from: Vec3, p: Vec3) -> Vec3 {
         let (wizard, monster) = {
             let a = self.a(id);
             (a.wizard, a.team != WIZARDS)
         };
-        if wizard || monster {
-            for wd in self.run.wards.iter().filter(|w| if wizard { w.holds } else { !w.opening && !w.back }) {
-                let q = Vec2::new(p.x, p.z);
-                let (d, within) = wd.past(q);
-                // (Where the path loops back near the wall, its earlier
-                // stretch is no part of it: the path tells which side. In a
-                // sharp bend that stretch can lie just past the wall's line,
-                // and holding it there was an invisible wall (Joep, 25 Nov).)
-                let prog = self.level.progress_of(q);
-                let s = if wd.back { -1.0 } else { 1.0 };
-                let ahead = (prog - wd.at) * s;
-                if within && d > -0.5 && d < 2.0 && ahead > -3.0 && ahead < 12.0 {
-                    p.x -= wd.n.x * (d + 0.5);
-                    p.z -= wd.n.y * (d + 0.5);
-                    continue;
-                }
-                // Round its end, past it along the path: back to this side,
-                // straight back through the wall's plane. Only near the wall:
-                // where the path winds, a later stretch can be nearest from
-                // open ground far from it, and moving a wizard by the path
-                // between there and the wall threw them through it (Joep:
-                // "teleporting through the mist wall"). And only a hold, never a
-                // jump: a wizard found further past (a shove, a join) stays.
-                let t = (q - wd.c).dot(wd.across());
-                if ahead > -0.5 && ahead < 25.0 && d > -0.5 && d < 2.0 && t > wd.lo - 2.5 && t < wd.hi + 2.5 {
-                    p.x -= wd.n.x * (d + 0.5);
-                    p.z -= wd.n.y * (d + 0.5);
-                }
-            }
+        if !wizard && !monster {
+            return p;
         }
+        let a = Vec2::new(from.x, from.z);
+        let mut b = Vec2::new(p.x, p.z);
+        for wd in self.run.wards.iter().filter(|w| if wizard { w.holds } else { !w.opening && !w.back }) {
+            let crosses = |q: Vec2| {
+                !self.past_wall(wd, a) && self.past_wall(wd, q)
+            };
+            if !crosses(b) {
+                continue;
+            }
+            // Slide along the wall, else stay put.
+            let step = b - a;
+            let slide = a + wd.across() * step.dot(wd.across());
+            b = if crosses(slide) { a } else { slide };
+        }
+        Vec3::new(b.x, p.y, b.y)
+    }
+
+    /// Walls have gaps where they meet and a hard shove can squeeze
+    /// through: in a walled level nobody ends up outside the band. (Walls
+    /// of mist: wall_block.)
+    fn keep_inside(&self, _id: Id, mut p: Vec3) -> Vec3 {
         if !self.level.corridor {
             return p;
         }
@@ -1269,22 +1272,6 @@ mod ward_tests {
                     if !wd.holds || wd.back {
                         continue;
                     }
-                    // Open ground round the wall: whatever the path calls
-                    // earlier than the wall must stay where it is.
-                    for gx in -40..=40 {
-                        for gz in -40..=40 {
-                            let q = wd.c + Vec2::new(gx as f32, gz as f32) * 0.3;
-                            if w.level.bound(q) > -0.5 || w.level.progress_of(q) > wd.at - 1.5 {
-                                continue;
-                            }
-                            let p = Vec3::new(q.x, 0.0, q.y);
-                            let out = w.keep_inside(id, p);
-                            let (d, _) = wd.past(q);
-                            if d < -0.6 && out.distance(p) > 0.05 || d >= -0.6 && w.level.progress_of(q) < wd.at - 3.0 && out.distance(p) > 0.05 {
-                                bad.push(format!("seed {seed} biome {b} wall at {:.1}: ground prog {:.1} d {d:.2} moved {:.2} m", wd.at, w.level.progress_of(q), out.distance(p)));
-                            }
-                        }
-                    }
                     // Just past it on the path: held back to this side.
                     for k in 1..4 {
                         let q = w.level.point_at(wd.at + 0.3 * k as f32);
@@ -1292,7 +1279,8 @@ mod ward_tests {
                         if !within || d0 < -0.4 {
                             continue;
                         }
-                        let out = w.keep_inside(id, Vec3::new(q.x, 0.0, q.y));
+                        let before = w.level.point_at(wd.at - 0.6);
+                        let out = w.wall_block(id, Vec3::new(before.x, 0.0, before.y), Vec3::new(q.x, 0.0, q.y));
                         let (d1, _) = wd.past(Vec2::new(out.x, out.z));
                         if d1 > -0.4 {
                             bad.push(format!("seed {seed} biome {b} wall at {:.1}: not held at d {d0:.2}", wd.at));
@@ -1308,9 +1296,13 @@ mod ward_tests {
                             if w.level.corridor && w.level.bound(q) > -0.5 {
                                 continue;
                             }
+                            // A step on along the path is never held
+                            // short of the wall (Joep, 25 Nov: invisible
+                            // walls in sharp bends).
                             let p = Vec3::new(q.x, 0.0, q.y);
-                            let out = w.keep_inside(id, p);
-                            if out.distance(p) > 0.05 {
+                            let to = p + Vec3::new(n.x, 0.0, n.y) * 0.1;
+                            let out = w.wall_block(id, p, to);
+                            if out.distance(to) > 0.01 {
                                 bad.push(format!("seed {seed} biome {b} wall at {:.1}: path {:.1} off {off} moved {:.2} m", wd.at, s, out.distance(p)));
                             }
                         }
@@ -1323,5 +1315,91 @@ mod ward_tests {
             eprintln!("{l}");
         }
         assert!(bad.is_empty(), "{} spots on this side of a wall were moved", bad.len());
+    }
+    /// Monsters come in on this side of every wall still up, wherever a
+    /// wave picks (Joep saw them spawn behind the mist).
+    #[test]
+    fn no_spawns_behind_walls() {
+        let mut bad = vec![];
+        for seed in 1..30u64 {
+            for b in 0..crate::biome::biomes().len() {
+                let mut w = World::new(&[Seat::player(0, "Joep")], seed, Settings::default());
+                w.run.biome_index = b;
+                w.enter_level();
+                for wd in w.run.wards.clone() {
+                    if wd.opening || wd.back {
+                        continue;
+                    }
+                    for gx in -20..=20 {
+                        for gz in -20..=20 {
+                            let q = wd.c + Vec2::new(gx as f32, gz as f32) * 1.5;
+                            let out = w.before_walls(Vec3::new(q.x, 0.0, q.y));
+                            if w.past_wall(&wd, Vec2::new(out.x, out.z)) {
+                                bad.push(format!("seed {seed} biome {b} wall at {:.1}: spawn at prog {:.1} d {:.1} stays behind", wd.at, w.level.progress_of(Vec2::new(out.x, out.z)), wd.past(Vec2::new(out.x, out.z)).0));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for l in bad.iter().take(30) {
+            eprintln!("{l}");
+        }
+        assert!(bad.is_empty(), "{} spawns behind a wall", bad.len());
+    }
+
+    /// Walks at every shut wall from this side, straight and slanted, in
+    /// small steps as a wizard moves: nobody gets round its end (Joep waded
+    /// round one on the isles) and the hold never jumps a wizard.
+    #[test]
+    fn walls_have_no_way_round() {
+        let mut bad = vec![];
+        for seed in 1..30u64 {
+            for b in 0..crate::biome::biomes().len() {
+                let mut w = World::new(&[Seat::player(0, "Joep")], seed, Settings::default());
+                w.run.biome_index = b;
+                w.enter_level();
+                let id = w.wizards[0];
+                let wade = !w.level.isles.is_empty();
+                for wd in w.run.wards.clone() {
+                    if !wd.holds || wd.back {
+                        continue;
+                    }
+                    let across = wd.across();
+                    let mut t = wd.lo - 8.0;
+                    while t < wd.hi + 8.0 {
+                        let start = wd.c + across * t - wd.n * 2.5;
+                        t += 1.0;
+                        let prog = w.level.progress_of(start);
+                        if !(wd.at - 8.0..wd.at - 1.0).contains(&prog) || (!wade && w.level.bound(start) > -0.5) {
+                            continue;
+                        }
+                        for slant in [-0.8f32, -0.4, 0.0, 0.4, 0.8] {
+                            let dir = (wd.n + across * slant).normalize();
+                            let mut p = Vec3::new(start.x, 0.0, start.y);
+                            for _ in 0..120 {
+                                let to = p + Vec3::new(dir.x, 0.0, dir.y) * 0.1;
+                                let out = w.wall_block(id, p, w.keep_inside(id, to));
+                                if out.distance(to) > 0.6 {
+                                    bad.push(format!("seed {seed} biome {b} wall at {:.1}: jumped {:.2} m", wd.at, out.distance(to)));
+                                    break;
+                                }
+                                p = out;
+                            }
+                            let q = Vec2::new(p.x, p.z);
+                            let (d, _) = wd.past(q);
+                            let ahead = w.level.progress_of(q) - wd.at;
+                            if d > 1.0 && (0.5..15.0).contains(&ahead) && (wade || w.level.bound(q) < 0.0) {
+                                bad.push(format!("seed {seed} biome {b} wall at {:.1}: round it from t {t:.1} slant {slant} to d {d:.1} ahead {ahead:.1} end t {:.1} lo {:.1} hi {:.1} bound {:.1}", wd.at, (q - wd.c).dot(across), wd.lo, wd.hi, w.level.bound(q)));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for l in bad.iter().take(30) {
+            eprintln!("{l}");
+        }
+        assert!(bad.is_empty(), "{} ways round a wall", bad.len());
     }
 }

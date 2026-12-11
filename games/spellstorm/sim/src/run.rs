@@ -604,7 +604,11 @@ impl World {
         // crossed the path again where it winds back (Joep saw two).
         // Nor over the stretch before it where the path bends back close
         // (Joep: the wall went wrong in sharp bends).
-        let ours = |p: Vec2| l.bound(p) < 0.0 && (-3.0..10.0).contains(&(l.progress_of(p) - at));
+        // On the isles you can wade: the water round the shore is ground you
+        // walk too, and a wall that stopped at the shore let you wade round
+        // its end (Joep, 11 Dec).
+        let wade = !l.isles.is_empty();
+        let ours = |p: Vec2| (wade || l.bound(p) < 0.0) && (-3.0..10.0).contains(&(l.progress_of(p) - at));
         let (mut lo, mut hi) = (0.0f32, 0.0f32);
         while lo > -reach && ours(c + across * (lo - 0.5)) {
             lo -= 0.5;
@@ -869,21 +873,28 @@ impl World {
     /// `p` moved back to this side of every wall of mist still up: nothing
     /// comes in behind one (Joep).
     pub(crate) fn before_walls(&self, mut p: Vec3) -> Vec3 {
-        for wd in self.run.wards.iter().filter(|w| !w.opening && !w.back) {
+        // The furthest wall first: back short of it can still be past an
+        // earlier one, which then moves it on back.
+        let mut up: Vec<&crate::run::Ward> = self.run.wards.iter().filter(|w| !w.opening && !w.back).collect();
+        up.sort_by(|a, b| b.at.total_cmp(&a.at));
+        for wd in up {
             let q = Vec2::new(p.x, p.z);
             let prog = self.level.progress_of(q);
             let (d, within) = wd.past(q);
-            let behind = (within && d > -2.0 && d < 25.0 && (prog - wd.at).abs() < 30.0) || (prog > wd.at - 2.0 && prog < wd.at + 40.0);
+            let behind = self.past_wall(wd, q) || (within && d > -2.0 && d < 25.0 && (prog - wd.at).abs() < 30.0) || (prog > wd.at - 2.0 && prog < wd.at + 40.0);
             if behind {
-                // As far to the side of the path, a few metres short of it.
-                let side = q - self.level.point_at(prog);
-                let mut back = self.level.point_at(wd.at - 3.5) + side;
-                // Where the path bends, the side can still reach past it.
-                let (d, within) = wd.past(back);
-                if within && d > -2.0 {
-                    back -= wd.n * (d + 2.5);
-                }
+                // A few metres short of the wall, as far along it as it was
+                // (inside its ends): carried along the path's side instead,
+                // a bend could set it down round the wall's end, still
+                // behind it (Joep saw monsters come in behind the mist).
+                let t = (q - wd.c).dot(wd.across()).max(wd.lo + 1.5).min(wd.hi - 1.5);
+                let back = wd.c + wd.across() * t - wd.n * 3.5;
                 p = self.level.clamp_inside(Vec3::new(back.x, p.y, back.y));
+                // Off the ground there, or still past it: on the path itself.
+                if self.past_wall(wd, Vec2::new(p.x, p.z)) {
+                    let on = self.level.point_at(wd.at - 4.0);
+                    p = Vec3::new(on.x, p.y, on.y);
+                }
             }
         }
         p
