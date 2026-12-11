@@ -1,0 +1,178 @@
+{
+  "size": [
+    1280,
+    720
+  ],
+  "steps": [
+    {
+      "ticks": 90,
+      "note": "the first chunks are drawn behind the loading card"
+    },
+    {
+      "expect": "/errors",
+      "equals": []
+    },
+    {
+      "expect": "/state/phase",
+      "equals": "play"
+    },
+    {
+      "ticks": 30
+    },
+    {
+      "capture": "start.png"
+    },
+    {
+      "ticks": 100,
+      "player": 0,
+      "mv": [
+        0,
+        -1
+      ],
+      "hold": [
+        "RIGHT_TRIGGER"
+      ],
+      "note": "dig straight down with the smart cursor"
+    },
+    {
+      "expect": "/state/keepers/0/mined",
+      "min": 1
+    },
+    {
+      "ticks": 40,
+      "player": 0,
+      "mv": [
+        1,
+        0
+      ],
+      "note": "walk out right"
+    },
+    {
+      "ticks": 60,
+      "player": 0,
+      "mv": [
+        1,
+        0
+      ],
+      "hold": [
+        "RIGHT_TRIGGER"
+      ],
+      "note": "dig into what is in front"
+    },
+    {
+      "capture": "dug.png"
+    },
+    {
+      "cmd": [
+        "lua command('give 3 40')",
+        "lua command('give 18 40')"
+      ]
+    },
+    {
+      "press": [
+        "WEST"
+      ],
+      "note": "build mode"
+    },
+    {
+      "ticks": 5
+    },
+    {
+      "capture": "ghost.png"
+    },
+    {
+      "press": [
+        "LEFT_TRIGGER"
+      ],
+      "note": "place a Room"
+    },
+    {
+      "ticks": 30
+    },
+    {
+      "expect": "/state/keepers/0/built",
+      "min": 1
+    },
+    {
+      "press": [
+        "WEST"
+      ]
+    },
+    {
+      "ticks": 20
+    },
+    {
+      "capture": "built.png"
+    },
+    {
+      "cmd": [
+        "lua command('cave 45')",
+        "lua command('torch 2')",
+        "lua command('torch -3')"
+      ],
+      "note": "a cave by torchlight"
+    },
+    {
+      "ticks": 60
+    },
+    {
+      "expect": "/errors",
+      "equals": []
+    },
+    {
+      "capture": "cave.png"
+    },
+    {
+      "cmd": "lua command('tp 1021 400')"
+    },
+    {
+      "ticks": 30
+    },
+    {
+      "cmd": [
+        "menu start evening",
+        "menu new round"
+      ],
+      "note": "a new world that starts at night"
+    },
+    {
+      "ticks": 900,
+      "note": "fifteen seconds of night"
+    },
+    {
+      "expect": "/errors",
+      "equals": []
+    },
+    {
+      "expect": "/state/mobs",
+      "min": 1
+    },
+    {
+      "expect": "/state/night",
+      "equals": true
+    },
+    {
+      "capture": "night.png"
+    },
+    {
+      "cmd": "lua command('summon')"
+    },
+    {
+      "ticks": 200
+    },
+    {
+      "expect": "/state/boss",
+      "min": 1
+    },
+    {
+      "capture": "boss.png"
+    },
+    {
+      "ticks": 300
+    },
+    {
+      "expect": "/errors",
+      "equals": []
+    }
+  ]
+}
