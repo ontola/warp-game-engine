@@ -151,7 +151,7 @@ const HINT_GONE: f32 = 1.2;
 /// shot, cast (clearing elements is not taught: Joep, 24 Nov), then the same for the other starting element;
 /// dodging and the sword. New skills first once learned: two elements
 /// together as soon as a second slot opens.
-const HINTS: [u32; 13] = [used::DRINK, NEW_ELEMENT, used::CAST2, used::NOVA, used::PLANT, used::ENCHANT, used::LOAD, used::BOLT_EL, used::CAST, used::CAST_PAIR, used::ROLL, used::SWING, used::DEFLECT];
+const HINTS: [u32; 15] = [used::DRINK, NEW_ELEMENT, used::CAST2, used::NOVA, used::PLANT, used::ENCHANT, used::SENTRY, used::OVERLOAD, used::LOAD, used::BOLT_EL, used::CAST, used::CAST_PAIR, used::ROLL, used::SWING, used::DEFLECT];
 /// Not a move: an element learned and never loaded yet. After a new skill's
 /// card, its hint stays until it has been used (Joep).
 const NEW_ELEMENT: u32 = 1 << 30;
@@ -178,6 +178,15 @@ fn button_of(e: El, kb: bool) -> String {
         .unwrap_or_else(|| "{A}".into())
 }
 
+/// The button that loads `e`, alone: "{B}", "{lb}{B}" (key caps 1-4 on the
+/// keyboard, Shift for LB).
+fn button_of_short(e: El) -> String {
+    [(el::PAIR_A, "A"), (el::PAIR_B, "B"), (el::PAIR_X, "X"), (el::PAIR_Y, "Y")]
+        .iter()
+        .find_map(|(pair, b)| pair.iter().position(|&x| x == e).map(|i| format!("{}{{{b}}}", if i == 1 { "{lb}" } else { "" })))
+        .unwrap_or_else(|| "{A}".into())
+}
+
 /// A hint's words for this wizard: their own first elements and buttons,
 /// and the spells those make.
 fn hint_text(bit: u32, wz: &spellstorm::wizard::Wizard, mods: &spellstorm::relics::Mods, used_el: u32, kb: bool) -> String {
@@ -186,6 +195,8 @@ fn hint_text(bit: u32, wz: &spellstorm::wizard::Wizard, mods: &spellstorm::relic
     let open: Vec<El> = order.iter().copied().filter(|&e| wz.element_open(e)).collect();
     let e = wz.queue.slots.first().copied().or(open.first().copied()).unwrap_or(order[0]);
     let name = |els: &[El]| spellstorm::compose(els, Form::Cast, mods).name;
+    // Just the element's button (a number key on the keyboard).
+    let key = |e: El| button_of_short(e);
     match bit {
         NEW_ELEMENT => match new_element(wz, used_el | wz.used_el) {
             Some(n) => format!("New: {} loads {}", button_of(n), n.name()),
@@ -212,6 +223,23 @@ fn hint_text(bit: u32, wz: &spellstorm::wizard::Wizard, mods: &spellstorm::relic
             format!("New: {} {} and {} {}, then {{rt}} casts {}", button_of(a), a.name(), button_of(b), b.name(), name(&[a, b]))
         }
         used::DRINK => "Drink blood to heal".into(),
+        used::SENTRY => {
+            let (a, b) = (open.first().copied().unwrap_or(order[0]), open.get(1).copied().unwrap_or(order[1]));
+            let els = [a, a, b];
+            let n = spellstorm::compose(&els, Form::Plant, mods).name;
+            format!("New: three elements {} {} {}, then {{ls}} plants a {n} that fights for you", key(a), key(a), key(b))
+        }
+        used::OVERLOAD => {
+            // A storm if they can (Joep's example), else their first two.
+            let els = if wz.element_open(El::Lightning) && wz.element_open(El::Water) {
+                [El::Lightning, El::Lightning, El::Water]
+            } else {
+                let (a, b) = (open.first().copied().unwrap_or(order[0]), open.get(1).copied().unwrap_or(order[1]));
+                [a, a, b]
+            };
+            let n = name(&els);
+            format!("New: three elements {} {} {}, then {{rt}} calls down a {n}", key(els[0]), key(els[1]), key(els[2]))
+        }
         _ => String::new(),
     }
 }
@@ -400,12 +428,16 @@ impl Hud {
                 // Taught as soon as a second slot opens (Joep), after its card.
                 used::CAST2 => !cards && wz.queue.size >= 2 && u & used::CAST != 0,
                 used::DRINK => hurt,
+                // Three slots open (Joep): a sentry of three, then a
+                // cataclysm, each once the simpler lesson is done.
+                used::SENTRY => !cards && wz.queue.size >= 3 && wz.form_open(Form::Plant) && u & used::PLANT != 0,
+                used::OVERLOAD => !cards && wz.queue.size >= 3 && u & used::CAST2 != 0 && u & used::SENTRY != 0,
                 _ => true,
             };
             // Something just learned (a new element, a new move) comes before
             // whatever basic is showing, a while after its card (Joep: "press
             // X to load it" under the player too, until they do).
-            const NEW: [u32; 6] = [used::DRINK, NEW_ELEMENT, used::CAST2, used::NOVA, used::PLANT, used::ENCHANT];
+            const NEW: [u32; 8] = [used::DRINK, NEW_ELEMENT, used::CAST2, used::NOVA, used::PLANT, used::ENCHANT, used::SENTRY, used::OVERLOAD];
             let learned = NEW.iter().copied().find(|&bit| !done(bit, h.used, h.used_el) && ready(bit));
             if let Some((bit, t)) = &mut h.now {
                 *t += dt;

@@ -13,8 +13,9 @@
 -- and `raise` (raising a friend) all multiply; `leech`, `thorns`, `wind`
 -- (killing blows survived a level) and `chain` (lightning jumps) add;
 -- `hp` and `mana` add max health and max mana; `echo` (novas go off twice),
--- `planter` (2 sentries and 5 traps) and `firewalker` (the ground never
--- hurts) are true or absent.
+-- `planter` (2 sentries and 5 traps), `firewalker` (the ground never
+-- hurts) and `steadfast` (chill and slows leave your stride alone) are true
+-- or absent.
 --
 -- A shrine offers only tomes someone there can use: an element tome needs
 -- one of its elements learned, Echo Stone the nova, Mason's Chisel the
@@ -60,6 +61,9 @@ local tomes = {
 	{ name = "Forked Rod", text = "Your chain lightning jumps to one more monster", mods = { chain = 1 } },
 	{ name = "Wide Sigil", text = "Bursts around you reach 30% further", mods = { nova = 1.3 } },
 	{ name = "Shepherd's Crook", text = "You raise fallen friends twice as fast", mods = { raise = 2 } },
+	-- Pilgrim Boots keep the ground off you; this keeps hits and spells
+	-- from slowing you (Joep, 11 Dec).
+	{ name = "Iron Greaves", text = "Hits and spells can't slow you down", mods = { steadfast = true } },
 }
 
 return { tomes = tomes }

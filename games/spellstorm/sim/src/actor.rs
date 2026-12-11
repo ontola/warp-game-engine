@@ -149,9 +149,12 @@ impl Actor {
         }
     }
 
-    /// Resistance to one element; fused ones average their parts.
+    /// Resistance to one element; fused ones average their parts, plus
+    /// their own entry (a kind weak to magma, Joep: later monsters ask for
+    /// fused elements).
     pub fn resistance(&self, e: El) -> f64 {
         let parts = e.parts();
+        let own = if parts.len() > 1 { self.resist[e.idx()] } else { 0.0 };
         let mut r = 0.0;
         for p in &parts {
             let mut x = self.resist[p.idx()];
@@ -160,7 +163,7 @@ impl Actor {
             }
             r += x;
         }
-        (r / parts.len() as f64).clamp(-1.0, 1.0)
+        (r / parts.len() as f64 + own).clamp(-1.0, 1.0)
     }
 
     pub fn afflicted(&self) -> bool {
@@ -279,9 +282,11 @@ impl Actor {
 
     pub fn move_speed(&self) -> f64 {
         let mut m = self.speed * self.haste;
-        m *= 1.0 - (self.chill * 0.18).min(0.6);
-        if self.slow > 0.0 {
-            m *= 0.5;
+        if !self.mods.steadfast {
+            m *= 1.0 - (self.chill * 0.18).min(0.6);
+            if self.slow > 0.0 {
+                m *= 0.5;
+            }
         }
         if self.wading {
             m *= 0.72;

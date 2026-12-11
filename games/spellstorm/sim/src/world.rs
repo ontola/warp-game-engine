@@ -434,7 +434,12 @@ impl World {
 
     /// A sound for the app (Ev::Sound); the sim itself never hears it.
     pub fn sound(&mut self, at: Vec3, key: &'static str, el: Option<El>) {
-        self.ev(Ev::Sound { at, key, el });
+        self.ev(Ev::Sound { at, key, el, power: 1.0 });
+    }
+
+    /// sound() with more behind it (Ev::Sound power).
+    pub fn sound_power(&mut self, at: Vec3, key: &'static str, el: Option<El>, power: f32) {
+        self.ev(Ev::Sound { at, key, el, power });
     }
 
     pub fn count(&mut self, what: &'static str) {
@@ -846,11 +851,15 @@ impl World {
             return p;
         }
         let q = Vec2::new(p.x, p.z);
+        // Only well out of it: the walls themselves are what you bump
+        // into. Holding 0.4 m inside the band's edge was an invisible wall
+        // where two stretches of the band barely meet but the floor runs
+        // on between the walls (Joep, catacombs, 11 Dec).
         let d = self.level.bound(q);
-        if d > -0.4 {
+        if d > 0.4 {
             let o = self.level.bound_out(q);
-            p.x -= o.x * (d + 0.4);
-            p.z -= o.y * (d + 0.4);
+            p.x -= o.x * (d - 0.4);
+            p.z -= o.y * (d - 0.4);
         }
         p
     }

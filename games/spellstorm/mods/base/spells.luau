@@ -27,7 +27,9 @@ local effects = {
 	air = { dmg = 1, push = 4 },
 	steam = { dmg = 10, wet = 0.6, burn = 0.3 },
 	ice = { dmg = 12, chill = 1.2 },
-	mud = { dmg = 5, slow = 1, wet = 0.4 },
+	-- Mud: mostly a hit, a little slow (Joep: the Mud Ball felt weak; most
+	-- of its worth went to slowing). Same worth a unit as before.
+	mud = { dmg = 7.5, slow = 0.25, wet = 0.2 },
 	magma = { dmg = 14, burn = 1.2 },
 	storm = { dmg = 9, shock = 0.8, push = 2 },
 }

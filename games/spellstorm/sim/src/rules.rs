@@ -486,7 +486,7 @@ fn mods_table(lua: &Lua, m: &Mods) -> mlua::Result<Table> {
     for (k, v) in [("dmg", m.dmg), ("heal", m.heal), ("reach", m.reach), ("charge", m.charge), ("enchant_time", m.enchant_time), ("sword", m.sword), ("afflicted", m.afflicted), ("speed", m.speed), ("hp", m.hp), ("mana", m.mana), ("regen", m.regen), ("cost", m.cost), ("souls", m.souls), ("magnet", m.magnet), ("guard", m.guard), ("status", m.status), ("push", m.push), ("bolt", m.bolt), ("swing", m.swing), ("leech", m.leech), ("thorns", m.thorns), ("wind", m.wind), ("chain", m.chain), ("nova", m.nova), ("raise", m.raise)] {
         t.raw_set(k, v)?;
     }
-    for (k, v) in [("echo", m.echo), ("planter", m.planter), ("firewalker", m.firewalker)] {
+    for (k, v) in [("echo", m.echo), ("planter", m.planter), ("firewalker", m.firewalker), ("steadfast", m.steadfast)] {
         t.raw_set(k, v)?;
     }
     Ok(t)
@@ -635,7 +635,8 @@ fn read_tomes(t: &Table) -> mlua::Result<Vec<Tome>> {
                     "echo" if val.as_boolean() == Some(true) => Mod::Echo,
                     "planter" if val.as_boolean() == Some(true) => Mod::Planter,
                     "firewalker" if val.as_boolean() == Some(true) => Mod::Firewalker,
-                    "echo" | "planter" | "firewalker" => continue,
+                    "steadfast" if val.as_boolean() == Some(true) => Mod::Steadfast,
+                    "echo" | "planter" | "firewalker" | "steadfast" => continue,
                     other => Mod::El(el_of(other).map_err(|_| mlua::Error::runtime(format!("{name}: no tome mod called {other}")))?, f()?),
                 });
             }

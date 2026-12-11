@@ -18,6 +18,7 @@ pub enum Mod {
     Speed(f64),
     Heal(f64),
     Firewalker,
+    Steadfast,
     Afflicted(f64),
     /// Max mana, added.
     Mana(f64),
@@ -122,6 +123,8 @@ pub struct Mods {
     pub echo: bool,
     pub planter: bool,
     pub firewalker: bool,
+    /// Chill and slows leave your stride alone (Iron Greaves).
+    pub steadfast: bool,
     pub mana: f64,
     pub regen: f64,
     pub cost: f64,
@@ -156,6 +159,7 @@ impl Default for Mods {
             echo: false,
             planter: false,
             firewalker: false,
+            steadfast: false,
             mana: 0.0,
             regen: 1.0,
             cost: 1.0,
@@ -196,6 +200,7 @@ impl Mods {
                     M::Speed(f) => m.speed *= f,
                     M::Heal(f) => m.heal *= f,
                     M::Firewalker => m.firewalker = true,
+                    M::Steadfast => m.steadfast = true,
                     M::Afflicted(f) => m.afflicted *= f,
                     M::Mana(f) => m.mana += f,
                     M::Regen(f) => m.regen *= f,
@@ -237,7 +242,7 @@ impl Mods {
 /// May tome `i` be taken again? Every tome adds up but the ones that only
 /// switch something on (Echo Stone, Mason's Chisel, Pilgrim Boots).
 pub fn stacks(i: usize) -> bool {
-    all().get(i).is_some_and(|t| !t.mods.iter().any(|m| matches!(m, M::Echo | M::Planter | M::Firewalker)))
+    all().get(i).is_some_and(|t| !t.mods.iter().any(|m| matches!(m, M::Echo | M::Planter | M::Firewalker | M::Steadfast)))
 }
 
 /// Is tome `i` any use to someone who `has` what a need asks for? A tome

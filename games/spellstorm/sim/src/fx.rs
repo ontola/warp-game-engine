@@ -272,5 +272,8 @@ pub enum Ev {
         at: Vec3,
         key: &'static str,
         el: Option<El>,
+        /// 1 as usual; more for the same thing with more behind it (an
+        /// enchanted staff of three elements: heavier, lower, louder).
+        power: f32,
     },
 }

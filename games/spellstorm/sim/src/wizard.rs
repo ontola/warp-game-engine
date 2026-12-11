@@ -72,6 +72,10 @@ pub mod used {
     pub const CAST_PAIR: u32 = CAST_FIRST | CAST_SECOND;
     /// Drank a pool of blood (a health globe).
     pub const DRINK: u32 = 16384;
+    /// Planted a full queue (a sentry), cast one ahead (a cataclysm): taught
+    /// once a third slot opens (Joep).
+    pub const SENTRY: u32 = 32768;
+    pub const OVERLOAD: u32 = 65536;
 }
 pub const ROLL_TIME: f64 = 0.5;
 pub const ROLL_SPEED: f64 = 12.5;
@@ -539,6 +543,13 @@ impl World {
         w.roll_cd = (w.roll_cd - dt).max(0.0);
         w.no_mana = (w.no_mana - dt).max(0.0);
         if !self.alive(id) {
+            // The fallen lie where they fell: a rolling boulder or a blast
+            // used to shove the body far off, and you got up there (Joep).
+            {
+                let mut a = self.am(id);
+                a.push = Vec3::ZERO;
+                a.slick = 0.0;
+            }
             self.drive(id, Vec3::ZERO, dt);
             self.raise(id, w, dt);
             return;
@@ -845,7 +856,9 @@ impl World {
         }
         World::muzzle(w, s.primary.map(fx::el_c).unwrap_or(fx::WHITE));
         let at = staff_tip(self.pos(id), w);
-        self.sound(at, "bolt", s.primary);
+        // Three magma on the staff sounds like it (Joep: it looked great
+        // and sounded lame): heavier with each element in it.
+        self.sound_power(at, "bolt", s.primary, enchant_power(&en.counts));
         self.count("shots");
         w.spend_enchant(spend);
     }
@@ -860,10 +873,12 @@ impl World {
         w.used |= used::SWING;
         w.swing_cd = SWING_COOLDOWN + crate::knobs::swing_recover() * w.mods().swing;
         let at = self.pos(id);
-        self.sound(at, "swing", None);
-        self.count("swings");
         let touch = w.bolt_spell();
         let enchanted = w.enchant_time > 0.0 && w.enchant.is_some();
+        let power = if enchanted { w.enchant.as_ref().map_or(1.0, |e| enchant_power(&e.counts)) } else { 1.0 };
+        let el = if enchanted { w.enchant.as_ref().and_then(|e| e.primary) } else { None };
+        self.sound_power(at, "swing", el, power);
+        self.count("swings");
         if enchanted {
             self.enchanted_swing(id, w);
         }
@@ -897,7 +912,7 @@ impl World {
         }
         // One meaty hit per swing that connects, however many it cuts.
         if let Some(hp) = first_hit {
-            self.sound(hp, "sword_hit", None);
+            self.sound_power(hp, "sword_hit", el, power);
         }
         // The sword smashes what stands in the arc too.
         let cut = if enchanted {
@@ -1180,6 +1195,11 @@ impl World {
             Form::Enchant => used::ENCHANT,
             Form::Cast => 0,
         };
+        match s.shape {
+            Shape::Sentry => w.used |= used::SENTRY,
+            Shape::Overload => w.used |= used::OVERLOAD,
+            _ => {}
+        }
         if form == Form::Cast {
             w.used |= used::CAST;
             if s.slots.len() >= 2 {
@@ -1497,9 +1517,27 @@ impl World {
         if self.alive(id) {
             return;
         }
+        // Back up by the party: far from every living friend (the shrine
+        // raises all the fallen, wherever they lie), beside the nearest.
+        let me = self.pos(id);
+        let near = self
+            .wizards
+            .iter()
+            .filter(|&&o| o != id && self.alive(o))
+            .map(|&o| self.pos(o))
+            .min_by(|a, b| a.distance(me).total_cmp(&b.distance(me)));
+        if let Some(f) = near.filter(|f| f.distance(me) > 6.0) {
+            let side = Vec3::new(1.2 - 2.4 * (w.seat % 2) as f32, 0.0, 0.8);
+            let mut at = self.level.clamp_inside(f + side);
+            let p = self.level.statics.push_out(Vec2::new(at.x, at.z), self.a(id).radius);
+            at = Vec3::new(p.x, 0.0, p.y);
+            self.am(id).pos = at;
+            w.tomb = None;
+        }
         {
             let mut a = self.am(id);
             a.alive = true;
+            a.push = Vec3::ZERO;
             a.hp = a.max_hp * frac;
             a.frozen = 0.0;
             a.chill = 0.0;
@@ -1581,4 +1619,11 @@ impl World {
             });
         }
     }
+}
+
+/// How much heavier an enchanted swing or shot sounds: 1 for one element,
+/// 2 for three, 2.5 for four (Ev::Sound power).
+pub fn enchant_power(counts: &[(El, u8)]) -> f32 {
+    let n: u32 = counts.iter().map(|c| c.1 as u32).sum();
+    1.0 + 0.5 * (n.max(1) - 1) as f32
 }

@@ -946,6 +946,20 @@ impl View {
         if pts.is_empty() {
             pts = w.wizards.iter().map(|&id| w.pos(id)).collect();
         }
+        // A boss fight frames the boss too (Joep: it sat cut off at the
+        // bottom edge), with room for its bulk.
+        let mut margin = 0.0f32;
+        if let Some(mid) = (!pts.is_empty()).then(|| pts.iter().copied().sum::<Vec3>() / pts.len() as f32) {
+            for &e in &w.enemies {
+                if w.alive(e) && spellstorm::enemy::kinds()[w.enemy(e).kind].boss {
+                    let b = w.pos(e);
+                    if b.distance(mid) < 26.0 {
+                        pts.push(b);
+                        margin = margin.max(w.a(e).radius * 2.0 + 1.5);
+                    }
+                }
+            }
+        }
         let mut center = Vec3::ZERO;
         let (mut lo, mut hi) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
         for p in &pts {
@@ -956,7 +970,7 @@ impl View {
         if !pts.is_empty() {
             center /= pts.len() as f32;
         }
-        let spread = if pts.is_empty() { 0.0 } else { ((hi.x - lo.x) * 0.56).max(hi.y - lo.y) };
+        let spread = if pts.is_empty() { 0.0 } else { ((hi.x - lo.x) * 0.56).max(hi.y - lo.y) + margin };
         // Shut in the boss's arena the party may spread over all of it: the
         // camera rises to keep everyone in view.
         let top = if w.run.sealed { 44.0 } else { 30.0 };

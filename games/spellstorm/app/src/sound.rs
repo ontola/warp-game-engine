@@ -366,6 +366,9 @@ pub struct Sounds {
     last: HashMap<String, f64>,
     hp: Vec<f64>,
     amb_t: f64,
+    /// The party fell: everything but the ui bus silent (Joep: only the
+    /// dramatic bang, not the monsters fighting on behind it).
+    hushed: bool,
     /// Footsteps: per walker, where it was last tick and how far it went
     /// since its last step.
     walk: HashMap<u64, (Vec3, f32)>,
@@ -390,7 +393,7 @@ pub struct Speakers { pub sounds: Sounds, _speaker: app::sound::Speaker }
 
 impl Sounds {
     fn with(txs: Vec<SoundSender>, knobs: Arc<Vec<AtomicU32>>, mix: MixCfg) -> Result<Sounds, String> {
-        Ok(Sounds { txs, knobs, patches: patches()?, samples: samples(), last_variant: HashMap::new(), bed: None, mix, last: HashMap::new(), hp: Vec::new(), amb_t: -1.0, walk: HashMap::new(), streams: HashMap::new(), detail_t: 0.0, biome: "", rng: 0x9e37_79b9, warned: Default::default(), synth: true, log: None })
+        Ok(Sounds { txs, knobs, patches: patches()?, samples: samples(), last_variant: HashMap::new(), bed: None, mix, last: HashMap::new(), hp: Vec::new(), amb_t: -1.0, hushed: false, walk: HashMap::new(), streams: HashMap::new(), detail_t: 0.0, biome: "", rng: 0x9e37_79b9, warned: Default::default(), synth: true, log: None })
     }
 
     /// Sound through the device's speakers (natively and in a browser).
@@ -441,6 +444,23 @@ impl Sounds {
             for (_, (h, bus)) in self.streams.drain() { self.txs[bus].stop(&h); }
             return;
         }
+        let dead = matches!(w.run.state, spellstorm::run::State::Dead);
+        if dead != self.hushed {
+            self.hushed = dead;
+            let ui = BUSES.iter().position(|b| *b == "ui").unwrap_or(4);
+            for b in 0..BUSES.len() {
+                if b != ui { put(&self.knobs[b], if dead { -120.0 } else { self.mix.bus_db(b) }); }
+            }
+        }
+        if dead {
+            for (_, (h, bus)) in self.streams.drain() { self.txs[bus].stop(&h); }
+            if let Some((_, h)) = self.bed.take() { self.txs[AMBIENCE].stop(&h); }
+            if w.events.iter().any(|e| matches!(e, Ev::YouDied)) {
+                let c = w.wizards.first().map(|&id| w.pos(id)).unwrap_or(Vec3::ZERO);
+                self.start(w.time, "you_died", None, c, None, &[], 1);
+            }
+            return;
+        }
         // The party's middle: what the shared camera looks at.
         let alive: Vec<Vec3> = w.wizards.iter().filter(|&&id| w.alive(id)).map(|&id| w.pos(id)).collect();
         let centre = if alive.is_empty() { w.wizards.first().map(|&id| w.pos(id)).unwrap_or(Vec3::ZERO) } else { alive.iter().sum::<Vec3>() / alive.len() as f32 };
@@ -457,7 +477,17 @@ impl Sounds {
         };
         for e in &w.events {
             match e {
-                Ev::Sound { at, key, el } => add(key, Some(*at), *el, vec![]),
+                Ev::Sound { at, key, el, power } if *power > 1.01 => {
+                    // More behind it: the sound itself lower and louder
+                    // (start), its element's impact under it, and from
+                    // four elements on a deep thump too (Joep: enchanted
+                    // magma sounded lame, three lightning like one).
+                    let p = power.min(3.0);
+                    add(key, Some(*at), *el, vec![("power", p)]);
+                    if p >= 1.5 { add("impact", Some(*at), *el, vec![("size", p.min(2.0)), ("power", p)]); }
+                    if p >= 2.4 { add("land", Some(*at), *el, vec![("size", (p * 0.6).min(1.8)), ("power", p - 1.0)]); }
+                }
+                Ev::Sound { at, key, el, .. } => add(key, Some(*at), *el, vec![]),
                 Ev::Impact { at, el, size } => add("impact", Some(*at), *el, vec![("size", size.clamp(0.5, 2.0))]),
                 Ev::Boom { at, r, .. } => add("boom", Some(*at), Some(El::Fire), vec![("size", (r / 3.0).clamp(0.6, 1.8))]),
                 Ev::Nova { at, el, .. } => add("nova", Some(*at), *el, vec![]),
@@ -707,11 +737,12 @@ impl Sounds {
             _ => (Place::Head, 0.0),
         };
         let many = 3.0 * (n as f32).log2().min(2.0);
-        let db = cfg.db + gain + dist_db + many;
+        let power = extra.iter().find(|x| x.0 == "power").map_or(1.0, |x| x.1).max(1.0);
+        let db = cfg.db + gain + dist_db + many + (2.5 * (power - 1.0)).min(5.0);
         let tb = timbre(el);
         let mut params: Vec<(&str, f32)> = vec![("tone", tb[0]), ("bright", tb[1]), ("grit", tb[2]), ("wet", tb[3]), ("airy", tb[4])];
         params.extend_from_slice(extra);
-        let pitch = cfg.pitch * (1.0 + cfg.jitter * (self.rand() * 2.0 - 1.0));
+        let pitch = cfg.pitch * (1.0 + cfg.jitter * (self.rand() * 2.0 - 1.0)) / (1.0 + 0.14 * (power - 1.0));
         let seed = (self.rand() * 1e6) as u32 + 1;
         // The level's bed and details all round the room: an unplaced voice
         // with no spread plays from straight ahead, the centre speaker
