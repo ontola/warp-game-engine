@@ -15,6 +15,8 @@ local Keepers = require("lib/keepers")
 local Mobs = require("lib/mobs")
 local Hud = require("lib/hud")
 local Spells = require("lib/spells")
+local Weapons = require("lib/weapons")
+local Backdrop = require("lib/backdrop")
 
 local v = vector.create
 
@@ -129,6 +131,8 @@ local function init()
 	World.stream({ v(World.W // 2, World.surface(World.W // 2), 0) }, 200)
 	Mobs.warm()
 	Mobs.reset(hurt)
+	Weapons.init()
+	Backdrop.init(surface_kind(), seed)
 	Spells.warm()
 	Spells.reset(hurt, Keepers.list)
 	fx.warm_explosions()
@@ -342,6 +346,9 @@ local function command(line: string): string?
 		local id = tonumber(words[2]) or T.WATER
 		local n = cells.circle(k.body.x + (tonumber(words[4]) or 0), k.body.y + 1 + (tonumber(words[5]) or 2), tonumber(words[3]) or 1, id, { only = T.AIR })
 		return `poured {n[T.AIR] or 0}`
+	elseif words[1] == "zoom" then
+		Keepers.zoom = math.clamp(tonumber(words[2]) or 1, 0.15, 2)
+		return "zoom"
 	elseif words[1] == "slot" then
 		k.slot = tonumber(words[2]) or 1
 		return "slot"

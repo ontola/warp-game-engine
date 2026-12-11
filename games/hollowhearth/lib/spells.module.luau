@@ -8,6 +8,7 @@
 local T = require("content/tiles")
 local Mobs = require("lib/mobs")
 local Body = require("lib/body")
+local W = require("lib/weapons")
 
 local v = vector.create
 local sqrt, max, min = math.sqrt, math.max, math.min
@@ -16,14 +17,19 @@ local M = {}
 
 -- Wand item ids (they sit in the inventory like anything else).
 M.SPARK, M.BOMB, M.FIRE, M.BURROW, M.TIDE = 110, 111, 112, 113, 114
+M.GUN, M.BOW, M.ARROW = 115, 116, 117
 M.WANDS = {
 	[110] = { name = "Spark wand", mana = 4, delay = 0.11 },
 	[111] = { name = "Bomb wand", mana = 30, delay = 0.75 },
 	[112] = { name = "Fire wand", mana = 26, delay = 0.0 }, -- mana a second while held
 	[113] = { name = "Burrowing wand", mana = 6, delay = 0.16 },
 	[114] = { name = "Tide wand", mana = 16, delay = 0.0 },
+	[115] = { name = "Flintlock", mana = 0, delay = 0.55, model = "gun" },
+	[116] = { name = "Bow", mana = 0, delay = 0.2, model = "bow", ammo = 117 },
 }
-M.ORDER = { 110, 113, 111, 112, 114 }
+-- The gem colour of each staff.
+M.GEM = { [110] = "#ffe08a", [111] = "#ff7a3a", [112] = "#ff4a2a", [113] = "#b8ff7a", [114] = "#5ab8ff" }
+M.ORDER = { 116, 115, 110, 113, 111, 112, 114 }
 M.MANA = 100
 M.REGEN = 22 -- a second
 
@@ -31,19 +37,27 @@ local LOOK = {
 	spark = { color = "#ffe08a", emissive = 0.3 },
 	burrow = { color = "#b8ff7a", emissive = 0.25 },
 	bomb = { color = "#2a2a30", roughness = 0.4, metal = 0.3 },
+	shot = { color = "#fff3c0", emissive = 0.5 },
 }
 
 local bolts: { any } = {}
+-- Arrows are small meshes, made in init and reused: in flight, then stuck
+-- where they hit for a while.
+local quiver: { any } = {}
+local NARROWS = 24
 local hurt_keeper: any = nil
 local keepers_list: any = nil
 
 function M.warm()
 	for _, l in LOOK do world.warm("sphere", l) end
+	table.clear(quiver)
+	for i = 1, NARROWS do quiver[i] = { id = W.arrow_model(), t = 0, free = true } end
 end
 
 -- After a restart the engine removed every entity already.
 function M.reset(on_hurt: any, list: any)
 	table.clear(bolts)
+	for _, a in quiver do a.free = true a.t = 0 end
 	hurt_keeper = on_hurt
 	keepers_list = list
 end
@@ -81,6 +95,15 @@ function M.cast(k: any, wand: number, x: number, y: number, dx: number, dy: numb
 		local bx, by = x + dx * 1.6, y + dy * 1.6
 		Mobs.hit_box(bx - 1.3, by - 1.0, bx + 1.3, by + 1.0, 40 * dt, if dx >= 0 then 1 else -1)
 		return M.WANDS[wand].mana * dt
+	elseif wand == M.GUN then
+		-- A flintlock: one heavy ball, a flash, smoke and a kick.
+		spawn("shot", k, x + dx * 0.6, y + dy * 0.6, dx * 60, dy * 60, 0.7, 3, 0.09)
+		fx.particles(v(x + dx * 0.75, y + dy * 0.75, 0.3), { preset = "sparks", count = 40, direction = v(dx, dy, 0), spread = 0.25, speed = { 6, 16 }, life = { 0.05, 0.15 } })
+		fx.particles(v(x + dx * 0.8, y + dy * 0.8, 0.3), { preset = "dust", count = 40, direction = v(dx, dy, 0), spread = 0.5, speed = { 1, 3 }, color = "#d8d2c8" })
+		sound.play("crack", { at = v(x, y, 0), pitch = 1.6, db = -2 })
+		k.body.vx -= dx * 3
+		players.rumble(k.id, 0.5, 0.12)
+		return 0
 	elseif wand == M.TIDE then
 		cells.spray(x + dx * 0.4, y + dy * 0.4, dx * 16, dy * 16, T.WATER, 7, 0.1)
 		return M.WANDS[wand].mana * dt
@@ -112,11 +135,42 @@ local function blast(b: any, x: number, y: number)
 end
 
 local function remove(i: number)
-	world.remove(bolts[i].id)
+	local b = bolts[i]
+	if b.arrow then
+		b.arrow.t = 0 -- left to the stuck list
+	else
+		world.remove(b.id)
+	end
 	table.remove(bolts, i)
 end
 
+-- Loose an arrow: draw 0..1 sets its speed and its hurt.
+function M.loose(k: any, x: number, y: number, dx: number, dy: number, draw: number)
+	local a
+	for _, q in quiver do if q.free then a = q break end end
+	if not a then
+		-- Every arrow is out: take back the one stuck longest.
+		local best = nil
+		for _, q in quiver do if q.stuck and (not best or q.t < best.t) then best = q end end
+		a = best
+	end
+	if not a then return end
+	a.free, a.stuck, a.t = false, false, 12
+	local sp = 14 + draw * 24
+	table.insert(bolts, { kind = "arrow", k = k, x = x, y = y, vx = dx * sp, vy = dy * sp, life = 3, g = 14, id = a.id, size = 0.05,
+		arrow = a, dmg = 8 + draw * 26 })
+	world.set(a.id, { visible = true })
+	sound.play("swing", { at = v(x, y, 0), pitch = 1.8 + draw * 0.4, db = -8 })
+end
+
 function M.tick(dt: number)
+	-- Stuck arrows stay a while, then go back in the quiver.
+	for _, a in quiver do
+		if a.stuck then
+			a.t -= dt
+			if a.t <= 0 then a.stuck, a.free = false, true world.set(a.id, { visible = false }) end
+		end
+	end
 	for i = #bolts, 1, -1 do
 		local b = bolts[i]
 		b.life -= dt
@@ -142,6 +196,40 @@ function M.tick(dt: number)
 				remove(i)
 				continue
 			end
+		elseif b.kind == "shot" then
+			local hit = Mobs.hit_box(nx - r, ny - r, nx + r, ny + r, 26, dir) > 0
+			if hx or hit or b.life <= 0 then
+				local ix, iy = hx or nx, hy or ny
+				if hx then cells.explode(ix, iy, 0.2, { hard = 1, debris = 0.9, speed = 6 }) end
+				fx.particles(v(ix, iy, 0.3), { preset = "sparks", count = 30, speed = { 2, 7 }, life = { 0.08, 0.3 } })
+				fx.particles(v(ix, iy, 0.3), { preset = "dust", count = 30, radius = 0.2 })
+				remove(i)
+				continue
+			end
+		elseif b.kind == "arrow" then
+			local hit = Mobs.hit_box(nx - r, ny - r, nx + r, ny + r, b.dmg, dir) > 0
+			local sp = sqrt(b.vx * b.vx + b.vy * b.vy)
+			if hx or hit or b.life <= 0 then
+				local a = b.arrow
+				if hx and not hit then
+					-- Sticks in the ground, tip in.
+					local ux, uy = b.vx / sp, b.vy / sp
+					a.stuck, a.t = true, 12
+									local _, rot = W.frame(ux, uy)
+					world.set(a.id, { pos = v(hx + ux * 0.1, hy + uy * 0.1, 0.3), rot = rot })
+					fx.particles(v(hx, hy, 0.3), { preset = "dust", count = 12, radius = 0.05 })
+					sound.play("hit", { at = v(hx, hy, 0), pitch = 1.6, db = -10 })
+				else
+					a.free = true
+					world.set(a.id, { visible = false })
+				end
+				remove(i)
+				continue
+			end
+					local _, rot = W.frame(b.vx / sp, b.vy / sp)
+			b.x, b.y = nx, ny
+			world.set(b.id, { pos = v(nx, ny, 0.3), rot = rot })
+			continue
 		elseif b.kind == "bomb" then
 			if struck or b.life <= 0 then
 				blast(b, nx, ny)

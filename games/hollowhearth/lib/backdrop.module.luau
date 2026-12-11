@@ -1,0 +1,114 @@
+-- Parallax behind the world: three silhouettes at depth, a treeline, hills
+-- and mountains, each following the surface of the biome in front of it.
+-- The camera's perspective moves them slower the further back they stand.
+-- surface.wgsl draws them soft and hazed toward the sky colour (materials
+-- 60 + layer * 4 + biome), so the far ones melt into the sky.
+-- Made once in init: three static meshes.
+
+local World = require("lib/world")
+
+local floor, max, min, sin, abs = math.floor, math.max, math.min, math.sin, math.abs
+
+local M = {}
+
+-- z (metres behind the world), column step, extra width beyond the world.
+local LAYERS = {
+	{ z = -11, step = 0.5, pad = 40 }, -- treeline
+	{ z = -38, step = 2.0, pad = 160 },
+	{ z = -130, step = 4.0, pad = 700 },
+}
+
+local function hash(i: number): number
+	local h = (i * 374761393 + 668265263) % 2147483647
+	h = (h * 1274126177) % 2147483647
+	return (h % 100000) / 100000
+end
+
+local function vnoise(x: number, seed: number): number
+	local i = floor(x)
+	local f = x - i
+	local a, b = hash(i + seed * 7919), hash(i + 1 + seed * 7919)
+	f = f * f * (3 - 2 * f)
+	return a + (b - a) * f
+end
+
+local function fbm(x: number, seed: number): number
+	return vnoise(x, seed) * 0.55 + vnoise(x * 2.1, seed + 1) * 0.3 + vnoise(x * 4.3, seed + 2) * 0.15
+end
+
+-- The surface, smoothed over +-r metres.
+local function smooth(x: number, r: number): number
+	local s, n = 0, 0
+	local W = World.W
+	for dx = -r, r, max(1, r // 6) do
+		s += World.surface(math.clamp(x + dx, 0, W - 1))
+		n += 1
+	end
+	return s / n
+end
+
+-- The height of layer l at x.
+local function height(l: number, x: number, seed: number): number
+	if l == 1 then
+		-- A forest canopy: a bumpy band, spikes of pines where they grow.
+		local base = smooth(x, 10)
+		local b = World.biome(math.clamp(x, 0, World.W - 1))
+		local trees = b and b.trees and b.trees > 0
+		local h = base + 1 + fbm(x / 9, seed) * 2
+		if trees then
+			h = base + 4 + fbm(x / 7, seed) * 3.5 + fbm(x / 1.9, seed + 3) * 1.6
+			if b.tree == "pine" then
+				local cell = floor(x / 1.6)
+				for c = cell - 2, cell + 2 do
+					local cx = (c + 0.5 + (hash(c * 3 + 1) - 0.5) * 0.6) * 1.6
+					local top = base + 6 + hash(c * 7 + 2) * 5
+					h = max(h, top - abs(x - cx) * 2.6)
+				end
+			end
+		end
+		return h
+	elseif l == 2 then
+		return smooth(x, 40) + 6 + fbm(x / 70, seed + 5) * 16 + fbm(x / 13, seed + 6) * 2.5
+	end
+	local ridge = 1 - abs(fbm(x / 260, seed + 9) * 2 - 1)
+	return 440 + ridge * ridge * 95 + fbm(x / 40, seed + 11) * 10
+end
+
+local ids: { number } = {}
+
+function M.init(surface_kind: number, seed: number)
+	table.clear(ids)
+	local W = World.W
+	for l, L in LAYERS do
+		local x0, x1 = -L.pad, W + L.pad
+		local cols = floor((x1 - x0) / L.step)
+		local data = buffer.create(cols * 6 * 32)
+		local o = 0
+		local function vert(x: number, y: number, u: number, below: number)
+			buffer.writef32(data, o, x); buffer.writef32(data, o + 4, y); buffer.writef32(data, o + 8, L.z)
+			buffer.writef32(data, o + 12, 0); buffer.writef32(data, o + 16, 0); buffer.writef32(data, o + 20, 1)
+			buffer.writef32(data, o + 24, u); buffer.writef32(data, o + 28, below)
+			o += 32
+		end
+		local prev = height(l, x0, seed)
+		for i = 0, cols - 1 do
+			local xa = x0 + i * L.step
+			local xb = xa + L.step
+			local ha, hb = prev, height(l, xb, seed)
+			prev = hb
+			local b = World.biome(math.clamp(xa, 0, W - 1))
+			local mat = 60 + (l - 1) * 4 + ((b and b.id or 1) - 1)
+			local u = mat * 4
+			-- Down to well below the ground; the cells' back wall hides it there.
+			local bottom = min(ha, hb) - 120
+			-- uv.y: how far below the silhouette's edge (mist and shade by it).
+			vert(xa, bottom, u, ha - bottom); vert(xb, bottom, u, hb - bottom); vert(xb, hb, u, 0)
+			vert(xa, bottom, u, ha - bottom); vert(xb, hb, u, 0); vert(xa, ha, u, 0)
+		end
+		local id, err = world.mesh({ { data = data, surface = surface_kind, roughness = 1.0 } }, { pos = vector.create(0, 0, 0), tag = "backdrop" })
+		assert(id, err)
+		ids[l] = id
+	end
+end
+
+return M

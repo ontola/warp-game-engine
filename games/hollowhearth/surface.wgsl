@@ -136,6 +136,46 @@ fn hh_ore(m: u32) -> vec3<f32> {
     }
 }
 
+// Parallax layers behind the world (lib/backdrop): layer 0 a treeline,
+// 1 hills, 2 mountains; four biome tints each. Soft, low in detail and
+// hazed toward the sky colour by depth, so they read as out of focus.
+fn hh_backdrop(s: SurfaceIn, code: u32) -> SurfaceOut {
+    let layer = code / 4u;
+    let biome = code % 4u;
+    var c = vec3<f32>(0.0);
+    switch biome {
+        case 1u: { c = select(select(hh_rgb(0xc9a36au), hh_rgb(0xb98d58u), layer == 1u), hh_rgb(0xa88a6au), layer == 2u); }
+        case 2u: { c = select(select(hh_rgb(0x2f4a52u), hh_rgb(0x8fa6b8u), layer == 1u), hh_rgb(0xdde8f2u), layer == 2u); }
+        case 3u: { c = select(select(hh_rgb(0x2a2f4au), hh_rgb(0x3d3a5eu), layer == 1u), hh_rgb(0x56527au), layer == 2u); }
+        default: { c = select(select(hh_rgb(0x2f6a34u), hh_rgb(0x5f9452u), layer == 1u), hh_rgb(0x6f7f8cu), layer == 2u); }
+    }
+    let fw = max(max(length(s.dx), length(s.dy)), 0.0005);
+    // Broad, soft variation only: no detail finer than a few metres.
+    let n = warp_fbm(s.p.xy * vec2<f32>(0.05, 0.08) / (1.0 + f32(layer)), fw);
+    c *= 0.82 + 0.3 * n;
+    // Metres below the silhouette's edge: a lit rim, darker and mistier
+    // further down, so each layer has volume and the valleys fill with haze.
+    let below = dot(vec3<f32>(s.uv0.y, s.uv1.y, s.uv2.y), s.bary);
+    let reach = 5.0 * (1.0 + f32(layer) * 2.5);
+    c *= mix(1.2, 0.7, smoothstep(0.0, reach, below));
+    let day = hh_daylight(hh_hour(s.time, s.kind));
+    let ev = mix(HH_EV_NIGHT, HH_EV_DAY, day);
+    let white = HH_WHITE * 1.2 * exp2(ev);
+    let sky_day = hh_rgb(0xa9c8e8u);
+    let sky_night = hh_rgb(0x1c2436u);
+    let dusk = smoothstep(0.0, 0.5, day) * (1.0 - smoothstep(0.5, 1.0, day));
+    let sky = mix(sky_night, sky_day, day) + hh_rgb(0xff9a5au) * dusk * 0.35;
+    let moon = mix(vec3<f32>(0.5, 0.6, 0.9) * HH_NIGHT_SKY, vec3<f32>(1.0), day);
+    // Haze grows with depth and toward each silhouette's foot.
+    var haze = 0.0;
+    if layer == 1u { haze = 0.15; }
+    if layer == 2u { haze = 0.4; }
+    haze = min(1.0, haze + 0.35 * smoothstep(reach * 0.4, reach * 2.5, below));
+    let lit = c * (HH_DEEP + moon * 1.1);
+    let col = mix(lit, sky * mix(0.25, 1.0, day), haze);
+    return SurfaceOut(vec3<f32>(0.0), s.n, 1.0, 0.0, col * white);
+}
+
 fn game_surface(s: SurfaceIn) -> SurfaceOut {
     if s.kind < 1u || s.kind > 6u {
         return SurfaceOut(s.tint, s.n, s.rough, s.metal, vec3<f32>(0.0));
@@ -158,12 +198,13 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
         uv = vec2<f32>(s.p.x, s.p.z);
     }
     let cell = fract(s.p.xy);
+    if m >= 60u {
+        return hh_backdrop(s, m - 60u);
+    }
     // The world is cells of 1/8 m: every pattern is sampled once per cell
-    // (q), so it reads as grains, and each cell gets its own shade and a
-    // soft bevel, so a wall reads as heaped little blocks.
+    // (q), so it reads as grains with a faint shade of their own; no
+    // outlines, so a wall reads as one rough surface.
     let q = (floor(uv * 8.0) + 0.5) / 8.0;
-    let cf = fract(uv * 8.0);
-    let cedge = min(min(cf.x, 1.0 - cf.x), min(cf.y, 1.0 - cf.y));
     let grain = warp_noise(q * 11.3 + vec2<f32>(17.0, 3.0));
 
     var c = hh_base(m);
@@ -172,7 +213,7 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
     var glow_c = vec3<f32>(0.0);
     let n1 = warp_fbm(q * 2.0, fw);
     let n2 = warp_noise(q * 7.0);
-    c *= (0.84 + 0.3 * n1) * (0.86 + 0.28 * grain);
+    c *= (0.84 + 0.3 * n1) * (0.94 + 0.12 * grain);
     let liquid = m == 12u || m == 33u || m == 34u || m == 35u || m == 36u || m == 39u;
 
     if m == 2u {
@@ -274,12 +315,6 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
         glow_c = hh_rgb(0x77ccffu);
     }
 
-    // Each cell bevelled on fronts; built tiles keep their own look.
-    let crisp = m == 20u || m == 21u || m == 22u || m == 23u || m == 24u || m == 25u || m == 28u || m == 29u || m == 30u;
-    if face == 0u && !liquid && !crisp {
-        c *= mix(0.62, 1.0, smoothstep(0.0, 0.22, cedge));
-        c *= 1.0 + 0.12 * smoothstep(0.55, 0.85, cf.y) * smoothstep(0.45, 0.15, cf.x);
-    }
     if face == 3u {
         c *= 0.42;
         glow = 0.0;

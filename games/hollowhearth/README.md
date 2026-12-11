@@ -80,6 +80,16 @@ Spark wand and a Burrowing wand; the rest come from the workbench. Mana
 | Bomb | bounces, blows a crater after 1.6 s or on a monster; rubble flies and lands again as gravel and soil |
 | Fire | a stream of burning grains: grass, wood and oil catch, water puts it out as steam |
 | Tide | a water jet: cools lava into basalt, fills pits |
+| Bow | draw and loose arrows; harder drawn flies further and hurts more |
+| Flintlock | slow, heavy shot that chips rock |
+
+Besides the staffs there is a Bow (hold RT to draw, let go to loose; it
+needs Arrows, and arrows stick where they land) and a Flintlock (one heavy
+ball, a kick back). Every held thing is a small model in the Keeper's hand
+(lib/weapons) that turns with the aim.
+
+Behind the world stand three parallax layers (lib/backdrop): a forest
+edge, hills and mountains per biome, hazed and misty toward the sky.
 
 Rubble and sprays are cells in flight (Rust, one mesh for all of them);
 sparks, embers and dust are GPU particles that change nothing.

@@ -10,11 +10,13 @@ local Body = require("lib/body")
 local Build = require("lib/build")
 local Mobs = require("lib/mobs")
 local Spells = require("lib/spells")
+local Weapons = require("lib/weapons")
 
 local v = vector.create
 local floor, abs, min, max = math.floor, math.abs, math.min, math.max
 
 local M = {}
+M.zoom = 1 -- camera distance factor (the zoom command, for close-up shots)
 
 -- @knobs
 local SPEED = 7.0 -- run speed, tiles a second
@@ -57,10 +59,8 @@ function M.set_spawn(p: vector)
 	spawn_at = p
 end
 
-local LOOK_TOOL = { color = "#8a8f99", roughness = 0.4, metal = 0.6 }
 local CURSOR = "#ffe9a8"
 function M.warm()
-	world.warm("cube", LOOK_TOOL)
 	world.warm("cube", { color = CURSOR, emissive = 0.12 })
 	world.warm("cube", { color = "#3ddc97", emissive = 0.12 })
 	world.warm("cube", { color = "#e2574c", emissive = 0.12 })
@@ -85,15 +85,18 @@ function M.add(p: any): any
 		body = Body.new(x, spawn_at.y, 0.7, 1.8),
 		face = 1, hp = HP, alive = true, down_t = 0.0, invuln = 1.0,
 		human = humans.spawn("keeper", { pos = v(x, spawn_at.y, 0), yaw = 1.2 }),
-		inv = { [T.TORCH] = 6, [T.LOG] = 10, [Spells.SPARK] = 1, [Spells.BURROW] = 1 },
-		mana = Spells.MANA, cast_cd = 0.0, aim = { 1, 0 },
+		inv = { [T.TORCH] = 6, [T.LOG] = 10, [Spells.SPARK] = 1, [Spells.BURROW] = 1, [Spells.BOW] = 1, [Spells.ARROW] = 20 },
+		mana = Spells.MANA, cast_cd = 0.0, aim = { 1, 0 }, draw = 0.0,
 		bits = {},
 		pick = 1, blade = 1, slot = 3,
 		mine = { x = 0, y = 0, p = 0.0 }, swing = 0.0, swing_cd = 0.0, place_cd = 0.0, roll = 0.0, roll_cd = 0.0,
 		cursor = nil, mode = "play", module = 1, menu = 1, toast = nil, toast_t = 0.0,
 		cam = v(x, spawn_at.y + 2, 0), mined = 0, placed = 0, built = 0, kills = 0,
 	}
-	k.tool = world.spawn("cube", { pos = v(x, -50, 0), size = v(0.1, 0.1, 0.5), color = LOOK_TOOL.color, roughness = 0.4, metal = 0.6, solid = false, tag = "tool" })
+	-- The weapon models of the first free player slot.
+	local used = {}
+	for _, o in keepers do used[o.wslot] = true end
+	for i = 1, Weapons.SLOTS do if not used[i] then k.wslot = i break end end
 	k.frame = frame_cubes(CURSOR)
 	k.fill = world.spawn("cube", { pos = v(0, -50, 0), size = 0.1, color = CURSOR, emissive = 0.12, solid = false, visible = false, tag = "cursor" })
 	k.reticle = world.spawn("sphere", { pos = v(0, -50, 0), size = 0.14, color = CURSOR, emissive = 0.12, solid = false, visible = false, tag = "cursor" })
@@ -105,7 +108,7 @@ function M.remove(id: number)
 	for i, k in keepers do
 		if k.id == id then
 			if k.human then humans.remove(k.human) end
-			world.remove(k.tool)
+			if k.wslot then Weapons.show(k.wslot, nil, 0, 0, 0, 1, 0) end
 			world.remove(k.fill)
 			world.remove(k.reticle)
 			for _, f in k.frame do world.remove(f) end
@@ -134,7 +137,10 @@ M.toast = toast
 function M.hotbar(k: any): { any }
 	local bar = { { kind = "pick" }, { kind = "blade" } }
 	for _, id in Spells.ORDER do
-		if (k.inv[id] or 0) > 0 then table.insert(bar, { kind = "wand", id = id }) end
+		if (k.inv[id] or 0) > 0 then
+			local ammo = Spells.WANDS[id].ammo
+			table.insert(bar, { kind = "wand", id = id, n = if ammo then k.inv[ammo] or 0 else nil })
+		end
 	end
 	for _, id in HOTBAR_ITEMS do
 		local n = k.inv[id] or 0
@@ -549,8 +555,23 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 			k.aim = { k.face / l, ty / l }
 		end
 		k.cursor = nil
+		local w = Spells.WANDS[sel.id]
+		if w.ammo then
+			-- A bow: hold RT to draw, let go to loose. Needs arrows.
+			if held.right_trigger and (k.inv[w.ammo] or 0) > 0 and k.cast_cd <= 0 then
+				k.draw = min(1, k.draw + dt / 0.6)
+			elseif k.draw > 0 then
+				if k.draw > 0.12 then
+					local cx, cy = chest(k)
+					Spells.loose(k, cx + k.aim[1] * 0.6, cy + k.aim[2] * 0.6, k.aim[1], k.aim[2], k.draw)
+					k.inv[w.ammo] -= 1
+					k.cast_cd = w.delay
+				end
+				k.draw = 0
+			end
+			return
+		end
 		if held.right_trigger and k.cast_cd <= 0 then
-			local w = Spells.WANDS[sel.id]
 			local cx, cy = chest(k)
 			local need = if w.delay > 0 then w.mana else w.mana * dt
 			if k.mana >= need then
@@ -614,11 +635,32 @@ function M.show(k: any, alpha: number?)
 		elseif not moving and k.mode == "make" then
 			pose = "idle"
 		end
+		-- With a ranged weapon the arms follow the aim.
+		local sel0 = selected(k)
+		local ranged = sel0 and sel0.kind == "wand" and k.roll <= 0 and k.mode == "play"
+		if ranged and pose ~= "hit" then pose, t = "aim", 0.5 + 0.5 * k.aim[2] end
 		humans.set(k.human, { pos = v(b.x, b.y, 0), yaw = k.face * 1.25, pose = pose, t = t })
 		local hand = humans.joint(k.human, "hand_r")
-		if hand then
-			world.place(k.tool, hand + v(0, 0, 0.1), 0)
+		if hand and k.wslot then
+			local kind, opts = nil, nil
+			local ax, ay = k.face, 0.0
+			if sel0 and sel0.kind == "pick" then
+				kind, ax, ay = "pick", k.face * 0.3, 1
+				if k.swing > 0 then opts = { swing = -k.face * 2.2 * (1 - k.swing / 0.32) } end
+			elseif sel0 and sel0.kind == "blade" then
+				kind, ax, ay = "blade", k.face * 0.5, 0.86
+				if k.swing > 0 then opts = { swing = -k.face * 2.6 * (1 - k.swing / 0.32) } end
+			elseif ranged then
+				local w = Spells.WANDS[sel0.id]
+				kind = w.model or "staff"
+				ax, ay = k.aim[1], k.aim[2]
+				opts = { gem = Spells.GEM[sel0.id], draw = k.draw, arrow = (w.ammo and (k.inv[w.ammo] or 0) > 0 and k.cast_cd <= 0) }
+			end
+			-- Held at the hand, a little toward the viewer.
+			Weapons.show(k.wslot, kind, hand.x, hand.y, hand.z + 0.06, ax, ay, opts)
 		end
+	elseif k.wslot then
+		Weapons.show(k.wslot, nil, 0, 0, 0, 1, 0)
 	end
 	-- The aim of a wand: a small light a little way out.
 	local sel = selected(k)
@@ -661,7 +703,7 @@ function M.camera(k: any, dt: number)
 	local c = k.cam
 	local f = min(1, dt * 5)
 	k.cam = c + (want - c) * f
-	camera.set(k.id, { pos = v(k.cam.x, k.cam.y + 1.5, 23), target = v(k.cam.x, k.cam.y, 0), fov = 50 })
+	camera.set(k.id, { pos = v(k.cam.x, k.cam.y + 1.5 * M.zoom, 23 * M.zoom), target = v(k.cam.x, k.cam.y, 0), fov = 50 })
 end
 
 return M

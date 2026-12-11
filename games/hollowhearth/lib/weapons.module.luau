@@ -1,0 +1,200 @@
+-- What a Keeper holds, as small 3D models built from boxes: a pick, a
+-- blade, a staff (its gem in the wand's colour), a flintlock and a bow.
+-- Each model points along +x from the grip; show() turns it to the aim.
+-- The meshes are made once per player slot in init (making a mesh later
+-- would rebuild the renderer) and hidden until they are held.
+
+local v = vector.create
+local cos, sin, atan2, pi = math.cos, math.sin, math.atan2, math.pi
+
+local M = {}
+M.SLOTS = 4
+-- Bigger than life, so they read at play distance.
+local S = 1.3
+
+local WOOD = { color = "#6b4528", roughness = 0.8 }
+local DARK = { color = "#3c2a1c", roughness = 0.7 }
+local IRON = { color = "#8a8f99", roughness = 0.35, metal = 0.8 }
+local STEEL = { color = "#c9ced6", roughness = 0.25, metal = 0.9 }
+local BRASS = { color = "#c89b3c", roughness = 0.3, metal = 0.9 }
+local BONE = { color = "#e8dcc0", roughness = 0.6 }
+local STRING = { color = "#efe6d0", roughness = 0.9 }
+local FLETCH = { color = "#d84a3a", roughness = 0.9 }
+
+-- One box into a part: centre (x, y, z), size (w, h, d), turned by a round z.
+local function box(p: any, x: number, y: number, z: number, w: number, h: number, d: number, a: number?)
+	local c, s = cos(a or 0), sin(a or 0)
+	local function at(lx: number, ly: number, lz: number)
+		return v((x + lx * c - ly * s) * S, (y + lx * s + ly * c) * S, (z + lz) * S)
+	end
+	local hw, hh, hd = w / 2, h / 2, d / 2
+	local faces = {
+		{ v(c, s, 0), { { hw, -hh, -hd }, { hw, hh, -hd }, { hw, hh, hd }, { hw, -hh, hd } } },
+		{ v(-c, -s, 0), { { -hw, -hh, hd }, { -hw, hh, hd }, { -hw, hh, -hd }, { -hw, -hh, -hd } } },
+		{ v(-s, c, 0), { { -hw, hh, -hd }, { -hw, hh, hd }, { hw, hh, hd }, { hw, hh, -hd } } },
+		{ v(s, -c, 0), { { -hw, -hh, hd }, { -hw, -hh, -hd }, { hw, -hh, -hd }, { hw, -hh, hd } } },
+		{ v(0, 0, 1), { { -hw, -hh, hd }, { hw, -hh, hd }, { hw, hh, hd }, { -hw, hh, hd } } },
+		{ v(0, 0, -1), { { hw, -hh, -hd }, { -hw, -hh, -hd }, { -hw, hh, -hd }, { hw, hh, -hd } } },
+	}
+	for _, f in faces do
+		local b = #p.positions
+		for _, q in f[2] do
+			table.insert(p.positions, at(q[1], q[2], q[3]))
+			table.insert(p.normals, f[1])
+		end
+		for _, i in { 1, 2, 3, 1, 3, 4 } do table.insert(p.indices, b + i) end
+	end
+end
+
+-- Models: a list of {look, {boxes}}; a box is {x, y, z, w, h, d, angle?}.
+local MODELS = {
+	pick = {
+		{ WOOD, { { 0.18, 0, 0, 0.62, 0.05, 0.05 } } },
+		{ IRON, { { 0.46, 0.1, 0, 0.07, 0.26, 0.06, -0.25 }, { 0.46, -0.1, 0, 0.07, 0.26, 0.06, 0.25 } } },
+	},
+	blade = {
+		{ DARK, { { -0.02, 0, 0, 0.16, 0.045, 0.045 } } },
+		{ BRASS, { { 0.07, 0, 0, 0.04, 0.2, 0.06 } } },
+		{ STEEL, { { 0.36, 0, 0, 0.56, 0.07, 0.015 }, { 0.66, 0, 0, 0.08, 0.035, 0.015, 0.4 } } },
+	},
+	staff = {
+		{ WOOD, { { 0.25, 0, 0, 1.15, 0.045, 0.045 }, { -0.36, 0, 0, 0.06, 0.06, 0.06 } } },
+		{ BRASS, { { 0.82, 0.06, 0, 0.18, 0.025, 0.025, 0.5 }, { 0.82, -0.06, 0, 0.18, 0.025, 0.025, -0.5 },
+			{ 0.82, 0, 0.06, 0.18, 0.025, 0.025 }, { 0.7, 0, 0, 0.05, 0.08, 0.08 } } },
+	},
+	gun = {
+		{ IRON, { { 0.36, 0.04, 0, 0.62, 0.045, 0.045 }, { 0.66, 0.075, 0, 0.03, 0.025, 0.02 } } },
+		{ WOOD, { { 0.18, 0.0, 0, 0.42, 0.07, 0.05 }, { -0.1, -0.06, 0, 0.26, 0.1, 0.05, -0.45 } } },
+		{ BRASS, { { 0.02, 0.07, 0, 0.06, 0.05, 0.03, 0.4 }, { 0.02, -0.05, 0, 0.08, 0.02, 0.04 }, { 0.5, 0.04, 0, 0.03, 0.06, 0.06 } } },
+	},
+	bow = {
+		{ WOOD, {} }, -- limbs, filled below
+		{ BONE, { { 0, 0, 0, 0.06, 0.12, 0.05 } } },
+	},
+	arrow = {
+		{ BONE, { { 0.0, 0, 0, 0.7, 0.024, 0.024 } } },
+		{ IRON, { { 0.37, 0, 0, 0.07, 0.04, 0.012 } } },
+		{ FLETCH, { { -0.3, 0.02, 0, 0.12, 0.03, 0.006 }, { -0.3, -0.02, 0, 0.12, 0.03, 0.006 } } },
+	},
+}
+-- The bow: limbs bent back from the grip in an arc, tips curved forward.
+do
+	local limbs = MODELS.bow[1][2]
+	local R, n = 0.62, 7
+	for side = -1, 1, 2 do
+		for i = 1, n do
+			local t0, t1 = (i - 1) / n, i / n
+			local a0, a1 = side * t0 * 1.05, side * t1 * 1.05
+			local x0, y0 = R * cos(a0) - R, R * sin(a0)
+			local x1, y1 = R * cos(a1) - R, R * sin(a1)
+			local th = 0.05 - 0.025 * t1
+			table.insert(limbs, { (x0 + x1) / 2 + 0.06, (y0 + y1) / 2, 0, th, math.sqrt((x1 - x0) ^ 2 + (y1 - y0) ^ 2) + 0.01, 0.04, atan2(y1 - y0, x1 - x0) - pi / 2 })
+		end
+	end
+end
+-- Where the string meets the tips (local), for drawing it.
+local TIP = { x = 0.62 * cos(1.05) - 0.62 + 0.06, y = 0.62 * sin(1.05) }
+
+local function build(name: string): any
+	local parts = {}
+	for _, piece in MODELS[name] do
+		local look, boxes = piece[1], piece[2]
+		local p = { positions = {}, normals = {}, indices = {}, color = look.color, roughness = look.roughness, metal = look.metal or 0 }
+		for _, b in boxes do box(p, b[1], b[2], b[3], b[4], b[5], b[6], b[7]) end
+		if #p.positions > 0 then table.insert(parts, p) end
+	end
+	local id, err = world.mesh(parts, { pos = v(0, -80, 0), visible = false, tag = "weapon" })
+	assert(id, err)
+	return id
+end
+
+local slots: { any } = {}
+
+-- Make every model for every player slot. Call from init only.
+function M.init()
+	table.clear(slots)
+	for i = 1, M.SLOTS do
+		local s = { held = nil }
+		for _, name in { "pick", "blade", "staff", "gun", "bow", "arrow" } do s[name] = build(name) end
+		s.gem = world.spawn("sphere", { pos = v(0, -80, 0), size = 0.13, color = "#ffe08a", emissive = 0.6, solid = false, visible = false, tag = "weapon" })
+		s.str = { world.spawn("cube", { pos = v(0, -80, 0), size = v(0.012, 0.5, 0.012), color = STRING.color, roughness = 0.9, solid = false, visible = false, tag = "weapon" }),
+			world.spawn("cube", { pos = v(0, -80, 0), size = v(0.012, 0.5, 0.012), color = STRING.color, roughness = 0.9, solid = false, visible = false, tag = "weapon" }) }
+		slots[i] = s
+	end
+end
+
+-- Turn a local point of a model held at (x, y) aiming (ax, ay).
+local function frame(ax: number, ay: number)
+	local flip = ax < 0
+	local a = atan2(ay, if flip then -ax else ax)
+	local c, s = cos(a), sin(a)
+	return function(lx: number, ly: number): (number, number)
+		local wx, wy = (lx * c - ly * s) * S, (lx * s + ly * c) * S
+		return if flip then -wx else wx, wy
+	end, if flip then v(0, pi, a) else v(0, 0, a)
+end
+
+local function hide(s: any)
+	for _, name in { "pick", "blade", "staff", "gun", "bow", "arrow" } do world.set(s[name], { visible = false }) end
+	world.set(s.gem, { visible = false })
+	for _, c in s.str do world.set(c, { visible = false }) end
+end
+
+-- Show slot i holding `kind` at hand (x, y, z), aimed (ax, ay).
+-- opts: gem (colour of a staff's gem), draw (0..1 how far a bow is drawn),
+-- arrow (a bow shows an arrow on the string), swing (turn for a strike).
+function M.show(i: number, kind: string?, x: number, y: number, z: number, ax: number, ay: number, opts: any?)
+	local s = slots[i]
+	if not s then return end
+	if s.held ~= kind then
+		hide(s)
+		s.held = kind
+	end
+	if not kind then return end
+	opts = opts or {}
+	local turn = opts.swing or 0
+	if turn ~= 0 then
+		local c, sn = cos(turn), sin(turn)
+		ax, ay = ax * c - ay * sn * (if ax < 0 then -1 else 1), ay * c + ax * sn * (if ax < 0 then -1 else 1)
+	end
+	local to, rot = frame(ax, ay)
+	local id = s[kind]
+	world.set(id, { pos = v(x, y, z), rot = rot, visible = true })
+	if kind == "staff" then
+		local gx, gy = to(0.86, 0)
+		world.set(s.gem, { pos = v(x + gx, y + gy, z), color = opts.gem or "#ffe08a", visible = true })
+	elseif kind == "bow" then
+		-- The string runs from each tip to the nock, pulled back by draw.
+		local draw = opts.draw or 0
+		local nx, ny = to(-0.08 - draw * 0.42, 0)
+		for k, side in { 1, -1 } do
+			local tx, ty = to(TIP.x, TIP.y * side)
+			local dx, dy = nx - tx, ny - ty
+			local len = math.sqrt(dx * dx + dy * dy)
+			world.set(s.str[k], { pos = v(x + (tx + nx) / 2, y + (ty + ny) / 2, z), rot = v(0, 0, atan2(dy, dx) - pi / 2), size = v(0.014, len, 0.014), visible = true })
+		end
+		if opts.arrow then
+			local axx, ayy = to(0.27 - draw * 0.42, 0)
+			world.set(s.arrow, { pos = v(x + axx, y + ayy, z), rot = rot, visible = true })
+		else
+			world.set(s.arrow, { visible = false })
+		end
+	end
+end
+
+-- An arrow in flight or stuck somewhere: one spare model per call.
+function M.arrow_model(): number
+	local parts = {}
+	for _, piece in MODELS.arrow do
+		local look, boxes = piece[1], piece[2]
+		local p = { positions = {}, normals = {}, indices = {}, color = look.color, roughness = look.roughness, metal = look.metal or 0 }
+		for _, b in boxes do box(p, b[1], b[2], b[3], b[4], b[5], b[6], b[7]) end
+		table.insert(parts, p)
+	end
+	local id, err = world.mesh(parts, { pos = v(0, -80, 0), visible = false, tag = "arrow" })
+	assert(id, err)
+	return id
+end
+
+M.frame = frame
+return M

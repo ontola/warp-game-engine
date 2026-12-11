@@ -23,6 +23,9 @@ local R = {
 	{ name = "Bomb wand", cost = { [T.STONE] = 15, [T.LOG] = 6, [T.VERDIGRIS] = 3 }, gives = { item = 111, count = 1 }, needs = "workbench" },
 	{ name = "Fire wand", cost = { [T.AMBER] = 4, [T.LOG] = 8, [T.STONE] = 6 }, gives = { item = 112, count = 1 }, needs = "workbench" },
 	{ name = "Tide wand", cost = { [T.GLOWCAP] = 4, [T.ICE] = 4, [T.STONE] = 6 }, gives = { item = 114, count = 1 }, needs = "workbench" },
+	{ name = "Bow", cost = { [T.LOG] = 8, [T.GLOWCAP] = 1 }, gives = { item = 116, count = 1 } },
+	{ name = "Arrows", cost = { [T.LOG] = 2, [T.STONE] = 1 }, gives = { item = 117, count = 10 } },
+	{ name = "Flintlock", cost = { [T.IRONBLOOM] = 6, [T.LOG] = 4, [T.AMBER] = 1 }, gives = { item = 115, count = 1 }, needs = "workbench" },
 	{ name = "Root idol", cost = { [T.LOG] = 10, [T.DIRT] = 10, [T.VERDIGRIS] = 4 }, gives = { item = I.IDOL, count = 1 }, needs = "workbench" },
 }
 
@@ -34,6 +37,9 @@ local NAMES = {
 	[112] = "Fire wand",
 	[113] = "Burrowing wand",
 	[114] = "Tide wand",
+	[115] = "Flintlock",
+	[116] = "Bow",
+	[117] = "Arrows",
 }
 
 return { items = I, recipes = R, names = NAMES,
