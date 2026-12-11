@@ -120,6 +120,12 @@ fn run() -> Result<(), String> {
                         let p = game.world.pos(id) + glam::Vec3::new(0.0, 0.0, -5.0);
                         game.world.thunder(id, &s, p);
                     }
+                    // A cataclysm (three of a kind and a rider): a few
+                    // metres ahead, where the camera sees it.
+                    spellstorm::Shape::Overload => {
+                        let p = game.world.pos(id) + glam::Vec3::new(0.0, 0.0, -5.0);
+                        game.world.overload(id, &s, p);
+                    }
                     _ => {}
                 }
             };
