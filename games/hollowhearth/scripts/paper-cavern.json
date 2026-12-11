@@ -62,6 +62,16 @@
     { "ticks": 99 },
     { "cmd": "lua frame()", "capture": "blast.png" },
     {
+      "note": "The Tide wand lays blue cardboard waves across the dry chamber.",
+      "cmd": ["lua command('paper cavern')", "lua command('wand 114')"],
+      "ticks": 20
+    },
+    { "aim": [1, 0.28], "hold": ["RIGHT_TRIGGER"], "ticks": 20 },
+    { "expect": "/state/cells/grains", "min": 1 },
+    { "cmd": "lua frame()", "capture": "tide.png" },
+    { "ticks": 80 },
+    { "cmd": "lua assert(cells.count(ox-5,oy-1,ox+1.4,oy+3,water) > 10, 'the Tide wand must leave liquid on the dry side')" },
+    {
       "note": "The same materials above ground, from the Hearth to the Rootmother.",
       "cmd": ["lua command('tp ' .. home_x .. ' ' .. (home_y + 0.25))", "lua command('zoom 0.70')"],
       "ticks": 90

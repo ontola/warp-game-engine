@@ -686,11 +686,15 @@ function M.show(k: any, alpha: number?)
 			if k.fire_tissue and tip then
 				PaperFX.fire(k.wslot, tip, v(ax, ay, 0), chest(k))
 			end
+			if k.tide_sheet and tip then
+				PaperFX.tide(tip, v(ax, ay, 0), chest(k))
+			end
 		end
 	elseif k.wslot then
 		Weapons.show(k.wslot, nil, 0, 0, 0, 1, 0)
 	end
 	k.fire_tissue = false
+	k.tide_sheet = false
 	if k.human and k.wslot then Mantle.show(k.wslot, k.human, k.face * 1.25) end
 	-- The aim of a wand: a small gold paper diamond ahead of the wand.
 	local sel = selected(k)

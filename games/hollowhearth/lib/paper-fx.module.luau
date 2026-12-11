@@ -7,6 +7,7 @@ local M = {}
 local inks = {
 	kraft = { "#b67a46", "#e4b578", "#dbc397", 12 }, ash = { "#827f92", "#b1acb8", "#d8c8b5", 7 },
 	ember = { "#d7503d", "#ec9351", "#f4b670", 10 }, aqua = { "#4da6ae", "#9ad7c7", "#d2dfb6", 9 },
+	tide = { "#38b4be", "#246c9c", "#e3b478", 8 },
 	gold = { "#dea154", "#f1cb85", "#eaca96", 10 }, ring = { "#bd8958", "#e3b680", "#f0d7ae", 12 },
 }
 local streams: { any } = {}
@@ -72,6 +73,47 @@ local function offcut(ink: any, variant: number): number
 		lower = { a, v(-0.42, -0.17, 0.08), v(0.18, -0.46, -0.03), b }
 	end
 	return folded_mesh(upper, lower, ink[1], ink[2], ink[3], "paper-fx", 76)
+end
+
+local function tide_sheet(ink: any, variant: number): number
+	-- Each cross section gives X, lower cut and upper cut. An offset
+	-- duplicate of the front exposes the cardboard along the lower edge.
+	local function layer(inkColor: string, depth: number, sections: {vector}, offset: number)
+		local part = paper(inkColor, 75)
+		for i, section in sections do
+			table.insert(part.positions, v(section.x, section.y + offset, depth))
+			table.insert(part.positions, v(section.x, section.z + offset, depth))
+			table.insert(part.normals, v(0, 0, 1))
+			table.insert(part.normals, v(0, 0, 1))
+			if i > 1 then
+				local j = i * 2 - 3
+				for _, index in { j, j + 2, j + 1, j + 1, j + 2, j + 3 } do
+					table.insert(part.indices, index)
+				end
+			end
+		end
+		return part
+	end
+	local lift = 0.035 * (variant - 2)
+	local lap = {
+		v(-0.68, -0.03, -0.01), v(-0.42, -0.20, 0.08), v(-0.18, -0.27, 0.06),
+		v(0.08, -0.25, 0.02), v(0.32, -0.15, 0.07), v(0.49, 0.11, 0.14),
+	}
+	local wave = {
+		v(-0.57, -0.09, -0.07), v(-0.36, -0.13, -0.01), v(-0.17, -0.16, 0.16),
+		v(0.02, -0.14, 0.24 + lift), v(0.18, -0.06, 0.25 + lift),
+		v(0.35, 0.13, 0.22 + lift), v(0.56, 0.16 + lift, 0.18 + lift),
+	}
+	local brush = {
+		v(-0.28, 0.00, 0.01), v(-0.13, 0.10, 0.13), v(0.02, 0.16 + lift, 0.20 + lift),
+		v(0.15, 0.19 + lift, 0.22 + lift), v(0.29, 0.19 + lift, 0.20 + lift),
+	}
+	local id, err = world.mesh({
+		layer(ink[2], 0, lap, 0), layer(ink[3], 0.042, wave, -0.022),
+		layer(ink[1], 0.060, wave, 0), layer("#c1eee0", 0.078, brush, 0),
+	}, { visible = false, solid = false, tag = "tide-sheet" })
+	assert(id, err)
+	return id
 end
 
 -- Each active caster has three continuous strips. Each strip twists around
@@ -180,12 +222,13 @@ function M.init()
 	table.clear(streams)
 	for i = 1, 4 do streams[i] = make_stream() end
 	sequence = 1
-	for _, kind in { "kraft", "ash", "ember", "aqua", "gold", "ring" } do
+	for _, kind in { "kraft", "ash", "ember", "aqua", "gold", "ring", "tide" } do
 		local ink = inks[kind]
 		local pool = { slots = {}, next = 1 }
 		pools[kind] = pool
 		for i = 1, ink[4] do
-			local piece = { id = offcut(ink, (i - 1) % 3 + 1), left = 0 }
+			local variant = (i - 1) % 3 + 1
+			local piece = { id = if kind == "tide" then tide_sheet(ink, variant) else offcut(ink, variant), left = 0, tide = kind == "tide" }
 			pool.slots[i] = piece
 			table.insert(scraps, piece)
 		end
@@ -204,6 +247,23 @@ end
 
 local function show(p: any)
 	world.set(p.id, { pos = p.pos, rot = v(p.tilt, p.turn, p.angle), size = p.scale, visible = true })
+end
+
+-- A broad lap of board leaves the gem before the separated airborne plates.
+function M.tide(tip: vector, direction: vector, chestX: number, chestY: number)
+	local origin = tip + direction * 0.42
+	local ahead = origin + direction * 0.38
+	if cells.ray(chestX, chestY, ahead.x, ahead.y, Body.SOLID + Body.LIQUID) then return end
+	local p = take("tide")
+	local shape = sample()
+	p.pos = v(origin.x, origin.y, math.max(0.60, tip.z + 0.06))
+	p.vel = direction * (8.5 + 2.0 * shape)
+	p.angle = math.atan2(direction.y, direction.x) + 0.23 * (shape - 0.5)
+	p.spin = 1.3 * (sample() - 0.5)
+	p.turn, p.tilt = 0.12 * (shape - 0.5), 0.14
+	p.scale = v(1.02 + 0.18 * shape, 0.88 + 0.18 * sample(), 1)
+	p.left = 0.22
+	show(p)
 end
 
 function M.scatter(pos: vector, kind: string, count: number, speed: number, size: number, direction: vector?)
@@ -289,7 +349,17 @@ function M.tick(dt: number)
 		if p.left <= 0 then
 			world.set(p.id, { visible = false })
 		else
-			if not p.ring then
+			if p.tide then
+				p.angle += p.spin * dt
+				p.tilt = 0.19 * math.sin(p.left * 16)
+				p.vel += v(0, -22 * dt, 0)
+				local nose = p.pos + p.vel * dt + vector.normalize(p.vel) * (0.56 * p.scale.x)
+				if cells.ray(p.pos.x, p.pos.y, nose.x, nose.y, Body.SOLID + Body.LIQUID) then
+					p.left = 0
+					world.set(p.id, { visible = false })
+					continue
+				end
+			elseif not p.ring then
 				p.turn += (p.spin + 4 * math.sin(p.left * 14 + p.flutter)) * dt
 				p.angle += p.spin * dt * 0.55
 				p.vel = p.vel * (1 - 2 * dt) + v(p.flutter * math.sin(p.turn) * dt, -7 * dt, 0)

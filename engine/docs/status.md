@@ -236,7 +236,7 @@ Native Luau games can opt into [versioned, schema-validated local storage](stora
 
 Luau folder games support local library imports and dependency-aware hot reload ([guide](warp-cli.md#local-libraries)).
 
-Luau games can run a side-view falling-sand world with cell collision, lighting and chunk meshes. Hollowhearth draws airborne rubble and water as folded cuttings across split-screen views. Its optional paper rendering for the cell grid gives loose cells thin silhouettes and connected fire and gas a torn edge. [Cells](warp-cli.md#cells) · [Hollowhearth](../../games/hollowhearth/README.md)
+Luau games can run a side-view falling-sand world with cell collision, lighting and chunk meshes. Hollowhearth draws airborne rubble as folded cuttings and water as overlapping painted cardboard with stepped motion. The optional paper rendering gives connected fire and gas a torn edge and shapes liquid into thin sheets and pool rims. [Cells](warp-cli.md#cells) · [Hollowhearth](../../games/hollowhearth/README.md)
 
 Luau entities can follow a parent, and native games can resolve named model sockets ([parenting](parenting.md)).
 

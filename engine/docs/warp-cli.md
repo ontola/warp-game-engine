@@ -691,10 +691,10 @@ collision queries, the light and the chunk meshes
   to render detached single cells and pairs of powder, liquid, gas and fire
   as small folded sheets. Connected flames and gas form thin sheets with
   torn contours. The mesh keeps their flat silhouettes if the chunk's quad
-  budget is tight. A liquid material can set `paper_stream = true` to give
-  shallow streams suspended over air a curved edge. Supported or deep water
-  keeps its pool surface. Water and powder merge into pools and piles. Collision,
-  flow and material queries use the full cell grid.
+  budget is tight. In this mode, a liquid with `paper_stream = true` forms
+  curved sheets in midair and thin, layered rims along pools. Detached
+  drops and pairs join the visible surface once at least three cells
+  connect. Collision, flow and material queries use the full cell grid.
 - `cells.material(id, {...})` says what a material does: `solid`, `powder`
   (sand falls and piles), `liquid` (falls and runs sideways), `gas` (rises),
   `fire` (spreads to what `burns`), with a lifetime, light, hardness and
@@ -729,7 +729,9 @@ collision queries, the light and the chunk meshes
   grains within its authored radius of any camera and automatically scales
   its bounds. An empty list uses (x, y) as the sole view. In paper mode,
   debris tumbles as broad offcuts and sprays bend into tapered strips.
-  Dense clouds show a stable sample with two quads per visible piece.
+  Dense clouds use a stable sample of flying grains. Most grains take two
+  quads each. Liquids with `paper_stream` show fewer, wider pairs of
+  overlapping waves. Each pair takes eight quads and is drawn as a unit.
   All grains still fly, collide and settle.
 - Looks that change nothing (sparks, embers, dust) go on the GPU with
   `fx.particles(pos, {preset = "sparks" | "embers" | "burning" | "dust",

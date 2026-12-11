@@ -228,25 +228,75 @@ fn hh_fold(p: vec2<f32>, fw: f32, ink: vec3<f32>) -> vec3<f32> {
     return ink * (1.0 + reveal * (plane * 0.25 + ridge * 0.31));
 }
 
-// Overlapping waves of dyed glassine. Their lighter crest and raw edge
-// stay on the same moving strip as it curls past the other waves.
+// A finite scrap with bias-cut ends and a short exposed kraft edge. The
+// pigments, shape, tilt and dry-brush mark travel together with the card.
+fn hh_water_card(under: vec3<f32>, delta: vec2<f32>, seed: vec3<f32>,
+                 nick: f32, tooth: f32, fw: f32) -> vec3<f32> {
+    let length = 1.53 + 0.42*seed.x;
+    let u = delta.x / length;
+    let shoulder = smoothstep(-0.74, 0.66, u);
+    let wave = 0.15*(shoulder - 0.45) + 0.11*sin(3.1*u + 1.5*seed.z)
+             + 0.10*smoothstep(0.52, 0.97, u);
+    let v = delta.y - wave;
+    // The scissors enter from below and sweep upward, leaving a long
+    // projecting point. The scoop underneath casts a shadow on the next wave.
+    let heel = smoothstep(-1.07, -0.46, u);
+    let tip = smoothstep(0.36, 1.0, u);
+    let upper = (0.13 + (0.20 + 0.063*seed.y)*heel)*(1.0-tip) + 0.016;
+    let lower = (0.23 + 0.10*seed.z + 0.066*heel)*
+                (1.0-smoothstep(0.04, 0.90, u)) + 0.018;
+    let end = length - abs(delta.x) + 0.18*v;
+    let edge = min(end, min(upper - v, v + lower)) + nick;
+    if edge < -0.17 { return under; }
+
+    var dye = hh_rgb(0x288eafu);
+    if seed.z < 0.21 { dye = hh_rgb(0x2879a5u); }
+    else if seed.z > 0.80 { dye = hh_rgb(0x67cbbfu); }
+    else if seed.z > 0.49 { dye = hh_rgb(0x36afb7u); }
+    // A broad, darker blue tuck lies underneath the clear crest. Short
+    // strokes of pale paint repeat the upward sweep of the scissor cut.
+    let crest = smoothstep(-0.05, 0.24, v + 0.10*shoulder);
+    dye = mix(dye * vec3<f32>(0.62, 0.78, 0.95), dye*1.13, crest);
+    if seed.x > 0.22 {
+        let brush_x = (u - 0.13 - 0.22*seed.z) / (0.34 + 0.18*seed.y);
+        let taper = max(0.0, 1.0 - brush_x*brush_x);
+        let brush_y = upper - (0.075 + 0.028*brush_x*brush_x) + 0.009*tooth;
+        let width = (0.018 + 0.012*seed.x)*taper;
+        let paint = taper*(1.0-smoothstep(width, width + fw*0.70, abs(v - brush_y)));
+        dye = mix(dye, hh_rgb(0xc8f4e4u), paint*(0.78 + 0.18*tooth));
+    }
+    let raw = select(0.22, 0.80, v + lower < upper - v || end < upper - v);
+    let pulp = mix(hh_rgb(0x95e3d5u), hh_rgb(0xe9c389u), raw);
+    return hh_lap(under, dye, edge, 0.041 + 0.014*seed.y, fw, pulp, tooth);
+}
+
 fn hh_water(p: vec2<f32>, t: f32, fw: f32) -> vec3<f32> {
-    let q = vec2<f32>(p.x - t * 0.23, p.y);
-    let swell = warp_noise(q * vec2<f32>(0.62, 1.15));
-    let fold = warp_noise(q * vec2<f32>(2.0, 3.2));
-    let tide = warp_noise(q * vec2<f32>(0.28, 0.54));
-    let phase = q.y * 0.91 + 0.34 * sin(q.x * 1.46 + q.y * 0.63 + 1.2 * tide)
-              + 0.72 * tide + 0.16 * swell + 0.03 * fold;
-    let row = floor(phase);
-    let dye = warp_h11(row + 30.2);
-    let taper = warp_noise(vec2<f32>(q.x * (0.25 + 0.26 * dye), row * 2.71));
-    // The width can fall through zero, so some strips taper off completely.
-    // Neighbouring waves have different heights and miss each other's ends.
-    let width = 0.38 * taper + 0.105 * swell - 0.12;
-    let strip = width - abs(fract(phase) - (0.35 + 0.30 * dye));
-    let deep = mix(hh_rgb(0x227e93u), hh_rgb(0x439fafu), swell);
-    let crest = mix(hh_rgb(0x50acb6u), hh_rgb(0x90d7d1u), fold * 0.6 + dye * 0.4);
-    return hh_lap(deep, crest, strip, 0.039 + 0.035 * taper, fw, hh_rgb(0xd5f2e5u), fold);
+    // An animator would shift the pieces, hold the pose, then shift again.
+    let pose = floor(t * 8.0) * 0.125;
+    let q = vec2<f32>(p.x - pose * 0.28, p.y);
+    let swell = warp_noise(q * vec2<f32>(0.49, 0.72));
+    let y = q.y + 0.14*sin(q.x*1.41 + 0.45*q.y) + 0.18*(swell - 0.5);
+    let tooth = warp_noise(q*8.0);
+    let nick = 0.044*(warp_noise(q*2.9) - 0.5) + 0.020*(tooth - 0.5)*warp_fade(0.11, fw);
+    var stock = mix(hh_rgb(0x23648bu), hh_rgb(0x287f9cu), swell);
+
+    // Paint the far rows and columns first: the tips of the nearer waves
+    // physically overlap the next coloured face instead of enclosing islands.
+    let far_row = floor(y / 0.57) + 1.0;
+    for (var j = 0; j < 2; j++) {
+        let row = far_row - f32(j);
+        let offset = 1.90*warp_h11(row + 5.7) + 0.16*sin(pose*0.83 + row);
+        let x = q.x + offset;
+        let far_col = floor(x / 2.28) + 1.0;
+        for (var i = 0; i < 2; i++) {
+            let col = far_col - f32(i);
+            let seed = warp_h23(vec2<f32>(col, row) + vec2<f32>(7.8, 41.3));
+            let center = vec2<f32>(2.28*col + 0.26*(seed.y-0.5),
+                                   0.57*row + 0.048*(seed.z-0.5));
+            stock = hh_water_card(stock, vec2<f32>(x, y)-center, seed, nick, tooth, fw);
+        }
+    }
+    return stock;
 }
 
 fn hh_fire(p: vec2<f32>, t: f32, fw: f32) -> vec3<f32> {
@@ -366,9 +416,9 @@ fn hh_flying_paper(s: SurfaceIn) -> SurfaceOut {
         reverse = hh_rgb(0xffaf46u);
         transmitted = 0.62;
     } else if m == 33u {
-        front = hh_rgb(0x398eabu);
-        reverse = hh_rgb(0x9ed6cbu);
-        transmitted = 0.20;
+        front = hh_rgb(0x3cbac2u);
+        reverse = hh_rgb(0x2c7eafu);
+        transmitted = 0.34;
     }
     let ink = select(front, reverse, code % 4u == 2u);
     let fold = 0.84 + 0.16 * dot(s.n, vec3<f32>(-0.42, 0.63, 0.65));
@@ -450,7 +500,14 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
         c = hh_fold(uv * 1.7, fw, c);
     } else if m == 33u {
         c = hh_water(uv, s.time, fw);
-        if face == 2u { c = mix(c, hh_rgb(0xc0ebe1u), 0.58); }
+        if face == 1u || face == 2u {
+            // The edge of the actual pool exposes the kraft core between
+            // painted top sheets.
+            let layer = fract((s.p.z + 0.5)*5.0 + 0.12*warp_noise(uv*4.5));
+            let seam = 1.0 - smoothstep(0.04, 0.15 + min(0.07, fw), abs(layer - 0.5));
+            c = mix(c, hh_rgb(0x9dd4c4u), select(0.25, 0.52, face == 2u));
+            c = mix(c, hh_rgb(0xd9b782u), seam*warp_fade(0.045, fw)*0.63);
+        }
         glow = 0.22;
         glow_c = c;
     } else if m == 39u {

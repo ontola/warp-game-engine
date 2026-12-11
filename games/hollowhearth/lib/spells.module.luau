@@ -124,8 +124,8 @@ function M.cast(k: any, wand: number, x: number, y: number, dx: number, dy: numb
 		cells.spray(x + dx * 0.4, y + dy * 0.4, dx * 16, dy * 16, T.WATER, 7, 0.1)
 		local now = game.time()
 		if now >= (k.drop_fx_at or 0) then
-			PaperFX.scatter(v(x, y, 0.58), "aqua", 1, 9, 0.24, v(dx, dy, 0))
-			k.drop_fx_at = now + 0.08
+			k.tide_sheet = true -- attach the launch sheet to this tick's posed gem
+			k.drop_fx_at = now + 0.16
 		end
 		return M.WANDS[wand].mana * dt
 	end

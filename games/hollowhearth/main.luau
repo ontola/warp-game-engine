@@ -407,12 +407,14 @@ return {
 			{ id = 1001, label = "Enter paper cavern", help = "Start at the sealed sandstone bank with a Burrowing wand." },
 			{ id = 1002, label = "Paper cavern with Fire wand", help = "Refill the reservoir and equip everyone with a Fire wand." },
 			{ id = 1003, label = "Paper cavern with Bomb wand", help = "Refill the reservoir and equip everyone with a Bomb wand." },
+			{ id = 1004, label = "Paper cavern with Tide wand", help = "Cast cardboard waves beside the sealed reservoir." },
 		} },
 	},
 	editor_action = function(id)
 		if id == 1001 then enter_paper_cavern(Spells.BURROW)
 		elseif id == 1002 then enter_paper_cavern(Spells.FIRE)
 		elseif id == 1003 then enter_paper_cavern(Spells.BOMB)
+		elseif id == 1004 then enter_paper_cavern(Spells.TIDE)
 		end
 	end,
 	options = OPTIONS,

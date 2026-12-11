@@ -58,7 +58,7 @@ pub struct Material {
     pub crisp: bool,
     /// Trim convex corners exposed to air in the mesh of a solid material.
     pub bevel: bool,
-    /// In paper mode, shape unsupported, shallow runs of this liquid.
+    /// In paper mode, shape this liquid into continuous sheets with thin rims.
     pub paper_stream: bool,
     /// What a flying grain of it becomes when it lands (0: itself).
     pub debris: u8,
@@ -85,12 +85,58 @@ pub struct Grain { pub x: f32, pub y: f32, pub vx: f32, pub vy: f32, pub mat: u8
 
 impl Grain {
     /// Thin dense clouds using a permanent draw choice for each grain.
-    /// Dense flame sprays use the fewest pieces, solid debris the most.
-    fn show_paper(&self, kind: Kind) -> bool {
-        let keep = match kind {
+    /// Large stream plates need fewer representatives than narrow strips.
+    fn show_paper(&self, material: &Material) -> bool {
+        let keep = match material.kind {
+            Kind::Liquid if material.paper_stream => 5,
             Kind::Fire => 25, Kind::Gas => 48, Kind::Liquid => 63, _ => 86,
         };
         (self.paper_seed * 16_777_216.0) as u32 & 255 < keep
+    }
+}
+
+const WATER_SECTIONS: usize = 5;
+const WATER_PLATE_QUADS: usize = 2 * (WATER_SECTIONS - 1);
+
+/// Overlapping hand-cut waves. Five cross sections per sheet trace a broad
+/// crest falling away into tapered tips. The backing peeks out at the heel.
+fn airborne_water_plates(out: &mut Vec<Vertex>, center: [f32; 3], cell: f32, uv: [f32; 2], g: &Grain) {
+    use glam::{Quat, Vec3, vec3};
+    let bits = (g.paper_seed * 16_777_216.0) as u32;
+    let a = ((bits >> 8) & 255) as f32 / 255.0;
+    let b = (bits >> 16) as f32 / 255.0;
+    let ripple = (a * std::f32::consts::TAU + g.age * (4.0 + b * 3.0)).sin();
+    let angle = g.vy.atan2(g.vx) + (a - 0.5) * 0.75 + 0.17 * ripple;
+    let turn = Quat::from_rotation_z(angle) * Quat::from_rotation_y(0.23 * ripple);
+    let length = cell * (2.65 + 1.15 * b);
+    let width = cell * (1.24 + 0.72 * a);
+    let depth = 0.13 * cell;
+    let point = |x, y, z| Vec3::from_array(center) + turn * vec3(x * length, y * width, z * depth);
+    // (along the sheet, upper edge, lower edge). The displaced crest and
+    // asymmetric shoulder keep the profile from reading as a pointed oval.
+    let cut: [(f32, f32, f32); WATER_SECTIONS] = [
+        (-1.12, -0.26, -0.32),
+        (-0.70 + 0.11 * a, 0.39 + 0.26 * b, -0.49),
+        (-0.10 + 0.20 * b, 0.97, -0.52 - 0.14 * a),
+        (0.50 + 0.10 * a, 0.71 - 0.12 * b, -0.06 + 0.15 * b),
+        (1.09, -0.13 + 0.12 * a, -0.21 + 0.12 * a),
+    ];
+    for (back, code) in [(false, 0.0), (true, 2.0)] {
+        let sections = cut.map(|(x, top, bottom)| {
+            let (x, lift, z) = if back {
+                (0.90 * x - 0.22, -0.26 - 0.14 * x, -0.45)
+            } else {
+                (x, 0.0, 0.29)
+            };
+            [point(x, bottom + lift, z), point(x, top + lift, z + 0.12 * (1.0 - x * x))]
+        });
+        for edge in sections.windows(2) {
+            let corners = [edge[0][0], edge[1][0], edge[1][1], edge[0][1]];
+            let n = (corners[2] - corners[0]).cross(corners[3] - corners[1]).normalize();
+            for p in corners {
+                out.push(Vertex { pos: p.to_array(), normal: n.to_array(), uv: [uv[0] + code, uv[1]] });
+            }
+        }
     }
 }
 
@@ -477,8 +523,8 @@ impl Cells {
         counts
     }
 
-    /// Two quads per grain: front and top by default, two folded wings for
-    /// paper. Keep at most `max_quads`, only within `radius`. Same vertex
+    /// Keep whole grains within `radius` and `max_quads`. Each uses two
+    /// quads, except overlapping water sheets in paper mode. Same vertex
     /// layout as `mesh`, relative to `center`.
     pub fn grains_mesh(&self, center: [f32; 2], radius: f32, max_quads: usize, paper: bool) -> (Vec<Vertex>, usize) {
         let (vertices, quads, _) = self.grains_mesh_for_views(center, radius, max_quads, paper, &[]);
@@ -511,7 +557,9 @@ impl Cells {
             }
             if visible_to == 0 { continue; }
             let d = &self.mats[g.mat as usize];
-            if paper && represented[g.mat as usize] & visible_to == visible_to && !g.show_paper(d.kind) { continue; }
+            if paper && represented[g.mat as usize] & visible_to == visible_to && !g.show_paper(d) { continue; }
+            let water_plates = paper && d.kind == Kind::Liquid && d.paper_stream;
+            if water_plates && out.len() / 4 + WATER_PLATE_QUADS > max_quads { continue; }
             let col = (g.x / self.size).floor() as i32;
             let top = *tops.entry(col).or_insert_with(|| self.top(col));
             let sky = if (g.y / self.size) as i32 > top { 0.999 } else { 0.12 };
@@ -520,7 +568,11 @@ impl Cells {
             let u = g.mat as f32 * 4.0;
             if paper {
                 let start = out.len();
-                paper_faces(&mut out, [x, y, z], self.size, d.kind, [u, v], g.paper_seed, g.age, [g.vx, g.vy]);
+                if water_plates {
+                    airborne_water_plates(&mut out, [x, y, z], self.size, [u, v], g);
+                } else {
+                    paper_faces(&mut out, [x, y, z], self.size, d.kind, [u, v], g.paper_seed, g.age, [g.vx, g.vy]);
+                }
                 // A long strip at the very edge must still fit the reshape sphere.
                 if out[start..].iter().all(|v| glam::Vec3::from_array(v.pos).length_squared() <= (radius * scale).powi(2)) {
                     represented[g.mat as usize] |= visible_to;
@@ -955,8 +1007,7 @@ impl Cells {
     /// Mark each suspended column once, including runs crossing the padded
     /// mesh border. A floor, an unknown chunk or a deep water column keeps
     /// the reservoir's ordinary top and side faces.
-    fn mark_streams(&self, cx: i32, cy: i32, map: &mut [(u8, bool)]) -> bool {
-        let mut found = false;
+    fn mark_streams(&self, cx: i32, cy: i32, map: &mut [(u8, bool)]) {
         let index = |x, y| ((y+1)*(CHUNK+2) + x+1) as usize;
         for lx in -1..=CHUNK {
             let x = cx*CHUNK + lx;
@@ -974,10 +1025,8 @@ impl Cells {
                 if end-bottom > MAX_STREAM_DEPTH || self.get(x, end).is_none() ||
                     !self.get(x, bottom-1).is_some_and(|below| !self.mats[below as usize].visible()) { continue; }
                 for y in start..ly { map[index(lx, y)].1 = true; }
-                found = true;
             }
         }
-        found
     }
 
     /// The vertices of chunk (cx, cy), relative to its centre, at most
@@ -1012,7 +1061,13 @@ impl Cells {
         let mut dropped = 0usize;
         let mut quad = |out: &mut Vec<Vertex>, u: f32, n: [f32; 3], p: [[f32; 3]; 4]| {
             if out.len() / 4 >= max_quads { dropped += 1; return; }
-            for v in p {
+            let material = &self.mats[(u as usize)/4];
+            for mut v in p {
+                if self.paper_scraps && material.paper_stream && n[2] == 0.0 {
+                    // A pool has a visible laminate at the shoreline, even on a
+                    // tight mesh budget. Its rim needn't reach the cave back wall.
+                    v[2] = v[2].max(material.front - 1.25*s);
+                }
                 out.push(Vertex { pos: [v[0] - ox, v[1] - oy, v[2]], normal: n, uv: [u, light(v[0], v[1])] });
             }
         };
@@ -1032,7 +1087,10 @@ impl Cells {
                 for lx in -1..=CHUNK {
                     let m = source(lx, ly);
                     if self.loose_paper_cell(x0 + lx, y0 + ly, m) {
-                        if (0..CHUNK).contains(&lx) && (0..CHUNK).contains(&ly) {
+                        // A detached drop or pair is smaller than the stock's
+                        // cut edge. It joins the visible sheet as soon as it
+                        // connects to a third cell; simulation keeps every drop.
+                        if !self.mats[m as usize].paper_stream && (0..CHUNK).contains(&lx) && (0..CHUNK).contains(&ly) {
                             scraps.push((lx, ly, m));
                         }
                         map.push((0, false));
@@ -1043,7 +1101,10 @@ impl Cells {
                     }
                 }
             }
-            if has_stream_material { has_cutout |= self.mark_streams(cx, cy, &mut map); }
+            if has_stream_material {
+                self.mark_streams(cx, cy, &mut map);
+                has_cutout = true;
+            }
             map
         });
         let index = |x, y| ((y+1)*stride + x+1) as usize;
@@ -1145,7 +1206,7 @@ impl Cells {
             }
         }
         if has_cutout && dropped == 0 {
-            self.cut_sheet_edges(&mut out, max_quads.saturating_sub(scraps.len() * 2), cx, cy, get, stream, light);
+            self.cut_sheet_edges(&mut out, max_quads.saturating_sub(scraps.len() * 2), cx, cy, get, light);
         }
         // Give the continuous terrain priority in the existing reshape pool.
         // Each scrap takes exactly two quads, with no side stretching to the
@@ -1173,12 +1234,12 @@ impl Cells {
         (out, quads)
     }
 
-    /// Cut the perimeter of suspended streams, flames and wisps in the XY plane. The
+    /// Cut the perimeter of water, flames and wisps in the XY plane. The
     /// four cells sharing a grid point agree on its new position. Interior
     /// rows can still be merged. Keep the complete flat sheet if the extra
     /// cuts do not fit the slot. Free sheets have no metre-deep side walls.
     fn cut_sheet_edges(&self, out: &mut Vec<Vertex>, max_quads: usize, cx: i32, cy: i32,
-        get: impl Fn(i32, i32) -> u8, stream: impl Fn(i32, i32) -> bool, light: impl Fn(f32, f32) -> f32) {
+        get: impl Fn(i32, i32) -> u8, light: impl Fn(f32, f32) -> f32) {
         use glam::{Vec2, vec2};
         let size = self.size;
         let half = CHUNK as f32 * 0.5;
@@ -1188,26 +1249,26 @@ impl Cells {
             let code = rect[0].uv[0] as u32;
             let m = (code / 4) as u8;
             let mat = self.mats[m as usize];
-            if code % 4 != 0 || !(matches!(mat.kind, Kind::Fire | Kind::Gas) || mat.paper_stream) {
+            let face = code % 4;
+            if face == 3 || !(mat.paper_stream || face == 0 && matches!(mat.kind, Kind::Fire | Kind::Gas)) {
                 cut.extend_from_slice(rect);
                 continue;
             }
             let grid = |p: f32| (p / size + half).round() as i32;
             let (x0, x1) = (grid(rect[0].pos[0]), grid(rect[2].pos[0]));
             let (y0, y1) = (grid(rect[0].pos[1]), grid(rect[2].pos[1]));
-            let at_edge = (x0-1..=x1).any(|x| get(x, y0-1) != m || get(x, y1) != m)
-                || (y0..y1).any(|y| get(x0-1, y) != m || get(x1, y) != m);
-            if !at_edge || mat.paper_stream && !(y0..y1).any(|y| (x0..x1).any(|x| stream(x,y))) {
-                cut.extend_from_slice(rect);
-                continue;
+            if face == 0 {
+                let at_edge = (x0-1..=x1).any(|x| get(x, y0-1) != m || get(x, y1) != m)
+                    || (y0..y1).any(|y| get(x0-1, y) != m || get(x1, y) != m);
+                if !at_edge { cut.extend_from_slice(rect); continue; }
             }
             let corner = |x: i32, y: i32| {
                 let p = vec2(x as f32, y as f32);
                 // The two independently budgeted adjoining meshes always meet.
                 if x == 0 || y == 0 || x == CHUNK || y == CHUNK { return p; }
-                // Keep the joint flush where a hanging ribbon meets a pool.
+                // A shoreline touching another material keeps that contact.
                 if mat.paper_stream && [(x-1,y-1), (x,y-1), (x,y), (x-1,y)].iter()
-                    .any(|&(nx, ny)| get(nx,ny) == m && !stream(nx,ny)) { return p; }
+                    .any(|&(nx, ny)| { let id = get(nx,ny); id != m && id != 0 }) { return p; }
                 let filled = |x, y| i32::from(get(x, y) == m);
                 let (sw, se, ne, nw) = (filled(x-1,y-1), filled(x,y-1), filled(x,y), filled(x-1,y));
                 let normal = vec2((sw + nw - se - ne) as f32, (sw + se - nw - ne) as f32);
@@ -1226,6 +1287,25 @@ impl Cells {
                 Vertex { pos: [(p.x-half)*size, (p.y-half)*size, mat.front], normal: [0., 0., 1.],
                     uv: [code as f32, light(at.x, at.y)] }
             };
+            if face != 0 {
+                // Split a merged water rim at the same lattice points as its
+                // front. Preserve front/back depth and the original winding.
+                let along_x = x0 != x1;
+                let (start, end) = if along_x { (x0, x1) } else { (y0, y1) };
+                for i in start..end {
+                    for v in rect {
+                        let at_end = grid(v.pos[if along_x { 0 } else { 1 }]) == end;
+                        let k = i + i32::from(at_end);
+                        let xy = if along_x { corner(k, y0) } else { corner(x0, k) };
+                        let mut edge = vertex(xy);
+                        edge.pos[2] = v.pos[2];
+                        edge.normal = v.normal;
+                        cut.push(edge);
+                    }
+                }
+                if cut.len() > max_quads*4 { return; }
+                continue;
+            }
             for y in y0..y1 {
                 let mut x = x0;
                 while x < x1 {
@@ -1488,6 +1568,50 @@ mod tests {
     }
 
     #[test]
+    fn only_opted_in_liquid_flies_as_sparse_overlapping_board_plates() {
+        let mut c = world();
+        c.spray(4.0, 5.0, 16.0, 0.0, WATER, 180, 0.10);
+        let draw = |c: &Cells, paper| c.grains_mesh([4.0, 5.0], 10.0, 360, paper);
+        let (boxes, _) = draw(&c, false);
+        let (strips, strip_count) = draw(&c, true);
+        assert_eq!(strips[1].pos, strips[4].pos, "ordinary liquid uses joined narrow strips");
+        c.mats[WATER as usize].paper_stream = true;
+        let (same_boxes, count) = draw(&c, false);
+        assert_eq!(count, 360);
+        assert!(boxes.iter().zip(same_boxes).all(|(a, b)| a.pos == b.pos && a.uv == b.uv));
+        for &age in &[0.0, 0.17, 0.53, 1.0] {
+            for g in &mut c.grains { g.age = age; }
+            let (plates, n) = draw(&c, true);
+            assert_eq!(n % WATER_PLATE_QUADS, 0);
+            let visible = n / WATER_PLATE_QUADS;
+            assert!((1..=8).contains(&visible) && visible < strip_count / 2);
+            let pair_size = WATER_PLATE_QUADS * 4;
+            for pair in plates[..n*4].chunks_exact(pair_size) {
+                for (i, layer) in pair.chunks_exact(pair_size / 2).enumerate() {
+                    let p = |j: usize| glam::Vec3::from_array(layer[j].pos);
+                    let width = p(5).distance(p(6));
+                    assert!(width > 5.0 * p(0).distance(p(3)) && width > 5.0 * p(13).distance(p(14)));
+                    let mut area = 0.0;
+                    for start in (0..layer.len()).step_by(4) {
+                        area += (p(start+2) - p(start)).cross(p(start+3) - p(start+1)).z * 0.5;
+                        assert_eq!(layer[start].uv[0], f32::from(WATER) * 4.0 + 2.0 * i as f32);
+                        if start > 0 {
+                            assert_eq!(p(start), p(start-3));
+                            assert_eq!(p(start+3), p(start-2));
+                        }
+                    }
+                    assert!(area > 2.0 * c.size.powi(2), "broad front faces even on a stopped frame");
+                }
+            }
+        }
+        let budget = WATER_PLATE_QUADS - 1;
+        assert_eq!(c.grains_mesh([4.0, 5.0], 10.0, budget, true).1, 0);
+        c.spray(4.0, 5.0, 1.0, 0.0, STONE, 1, 0.0);
+        assert_eq!(c.grains_mesh([4.0, 5.0], 10.0, budget, true).1, 2, "smaller grains still fit");
+        assert_eq!(c.grains_mesh([4.0, 5.0], 10.0, WATER_PLATE_QUADS + 1, true).1, WATER_PLATE_QUADS);
+    }
+
+    #[test]
     fn one_grain_mesh_covers_separated_views_and_skips_the_space_between_them() {
         let mut c = world();
         // This offscreen grain comes first and must not consume the four-quad budget.
@@ -1500,7 +1624,7 @@ mod tests {
         // grain for its own camera, so both must also be drawn in paper mode.
         for g in &mut c.grains {
             g.paper_seed = 200.0 / 16_777_216.0;
-            assert!(!g.show_paper(Kind::Liquid));
+            assert!(!g.show_paper(&c.mats[WATER as usize]));
         }
         for paper in [false, true] {
             let (all, quads, scale) = c.grains_mesh_for_views(center, 20.0, 4, paper, &views);
@@ -1573,7 +1697,7 @@ mod tests {
     }
 
     #[test]
-    fn suspended_tide_stream_has_curved_edges_and_supported_water_keeps_the_pool_mesh() {
+    fn suspended_tide_streams_and_supported_pools_share_curved_fronts() {
         let mut c = world();
         c.paper_scraps = true;
         c.mats[WATER as usize].paper_stream = true;
@@ -1600,13 +1724,46 @@ mod tests {
                 // Even with air underneath, a deep column retains its pool top.
                 for x in 20..28 { for y in 49..58 { c.set(x, y, WATER); } }
             }
-            c.mats[WATER as usize].paper_stream = true;
-            let (pool, count) = c.mesh(0, 1, 200);
-            c.mats[WATER as usize].paper_stream = false;
-            let (original, normal) = c.mesh(0, 1, 200);
-            assert_eq!(count, normal);
-            assert!(pool.iter().zip(original).all(|(a,b)| a.pos == b.pos && a.uv == b.uv && a.normal == b.normal));
+            let (pool, count) = c.mesh(0, 1, 400);
+            let front = 4.0*WATER as f32;
+            let visible = &pool[..count*4];
+            let tops: Vec<_> = visible.iter().filter(|v| v.uv[0] == front+2.0).collect();
+            assert!(!tops.is_empty(), "a supported or deep pool has a top laminate");
+            assert!(tops.iter().all(|v| v.pos[2] >= 0.3-1.25*c.size));
+            assert!(tops.iter().any(|v| (v.pos[1]/c.size - (v.pos[1]/c.size).round()).abs() > 0.1));
+            for v in tops.iter().filter(|v| v.pos[2] == 0.3) {
+                assert!(visible.iter().any(|f| f.uv[0] == front && f.pos == v.pos),
+                    "the top and front share their entire edge");
+            }
         }
+    }
+
+    #[test]
+    fn individual_water_cells_join_the_paper_stream_across_chunks() {
+        let mut c = world();
+        c.paper_scraps = true;
+        c.mats[WATER as usize].paper_stream = true;
+        for x in 63..=64 { c.set(x, 90, WATER); }
+        assert_eq!(c.mesh(0, 1, 100).1, 0);
+        assert_eq!(c.mesh(1, 1, 100).1, 0);
+        assert_eq!(c.count(63.0*c.size, 90.0*c.size, 65.0*c.size, 91.0*c.size, Some(WATER)), 2);
+        c.set(65, 90, WATER);
+        assert!(c.dirty().contains(&(0, 1)));
+        let mut joins = Vec::new();
+        for cx in 0..=1 {
+            let (mesh, count) = c.mesh(cx, 1, 100);
+            assert!(count > 0);
+            let seam = (64 - cx*CHUNK - CHUNK/2) as f32 * c.size;
+            let mut ys: Vec<_> = mesh[..count*4].iter().filter(|v| v.pos[0] == seam)
+                .map(|v| v.pos[1].to_bits()).collect();
+            ys.sort_unstable();
+            ys.dedup();
+            joins.push(ys);
+        }
+        assert_eq!(joins[0].len(), 2);
+        assert_eq!(joins[0], joins[1]);
+        c.set(65, 90, 0);
+        assert_eq!(c.mesh(0, 1, 100).1, 0);
     }
 
     #[test]

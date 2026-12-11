@@ -23,9 +23,9 @@ warp script games/hollowhearth games/hollowhearth/scripts/smoke.json --out /tmp/
 
 Open **F2 → Hollowhearth → Enter paper cavern**, close the inspector,
 aim at the dam on the right and hold RT. The reservoir drains through the
-hole. The same menu has **Paper cavern with Fire wand** and **Paper cavern
-with Bomb wand**. Each entry restores the dam, refills the reservoir and
-equips every Keeper.
+hole. Choose **Paper cavern with Tide wand** to cast water beside the dam.
+The Fire and Bomb wands have their own entries. Each entry restores the dam,
+refills the reservoir and equips every Keeper.
 
 ## Controls (controller first)
 
@@ -80,9 +80,10 @@ buttons on a whole keyboard).
 - The surface shader anchors pulp, fibres and torn seams to the sheet. Cut
   banks expose pale plies, wood shows corrugated board, and ore appears as
   coloured inserts. The sky and its clouds are separate sheets of dyed paper.
-  Water curls into blue strips, flames overlap in orange and yellow, and
-  smoke rises in layers of grey tissue. Digging, collision, fire and fluid
-  flow all use the same underlying cells.
+  The blue-green cardboard pieces in a pool shift eight times a second.
+  Flames overlap in orange and yellow, and smoke rises in layers of grey
+  tissue. Digging, collision, fire and fluid flow all use the same
+  underlying cells.
 - Folded props and puppets carry the grain in their own coordinates as they
   turn. `lighting.wgsl` marks the overlapping planes and `finish.wgsl`
   adds a torn lip and a short contact shadow at the edge of the card.
@@ -116,10 +117,11 @@ edge, hills and mountains per biome, hazed and misty toward the sky.
 The Fire wand unfurls three twisting strips of tissue. Each strip has a dyed
 front and reverse. Releasing the trigger lets the trailing ends catch up with
 the tips. The underlying fire cells still fly, settle and ignite terrain.
-Water travels in curved strips. A bomb throws broad cuttings with clipped
-corners, which tumble to show the crease. Loose fire and rubble in the cell
-grid keep a thin silhouette after impact. Darts, scraps and the Rootmother's
-attack markers reuse geometry allocated at startup.
+The Tide wand throws overlapping pieces of painted board. A bomb throws
+broad cuttings with clipped corners, which tumble to show the crease.
+Loose fire and rubble in the cell grid keep a thin silhouette after impact.
+Darts, scraps and the Rootmother's attack markers reuse geometry allocated
+at startup.
 
 ## Base modules
 
@@ -153,8 +155,10 @@ stone, verdigris and ironbloom (at a Workshop), the Root idol.
 Keeper cuts through with a Burrowing wand. It checks that water reaches the
 dry side and the Keeper can walk through the opening. The script writes
 `bank.png`, `cast.png` and `breach.png` in the output directory. It then
-resets the bank to show the fire wand in `fire.png` and a timed bomb in
-`blast.png`. Two outdoor captures show the Hearth and the Rootmother.
+resets the bank to show the Fire wand in `fire.png`, a timed bomb in
+`blast.png` and the Tide wand in `tide.png`. After the Tide cast, the script
+checks for liquid on the dry side. Two outdoor captures show the Hearth and
+the Rootmother.
 
 `scripts/smoke.json` (two players): the world loads behind its card, digs
 down and ahead with the smart cursor, places a Room, starts a new world at
