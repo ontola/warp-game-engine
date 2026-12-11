@@ -134,8 +134,10 @@ impl World {
             pad.set(bt, false);
         }
         pad.fire = false;
-        if !self.alive(id) {
+        // At their desk in the ending's office: they sit and sign.
+        if !self.alive(id) || self.run.office.is_some() {
             pad.mv = Vec2::ZERO;
+            pad.aim = Vec2::ZERO;
             return;
         }
         let me = self.pos(id);

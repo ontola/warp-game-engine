@@ -11,6 +11,7 @@ pub mod look;
 pub mod marks;
 pub mod menu;
 pub mod mouse;
+pub mod office;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mixlab;
 pub mod net;

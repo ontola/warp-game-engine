@@ -363,3 +363,46 @@ fn a_player_who_leaves_hands_their_wizard_to_the_ai() {
     }
     assert!(w.pos(bob).distance(at) > 0.5, "the AI walks Bob's wizard on");
 }
+
+#[test]
+fn the_ending_seats_the_wizards_in_the_office_then_starts_again() {
+    // Joep, 11 Dec: after the last boss the wizards sit behind the desk of
+    // the Oval Office, may walk about, and a new run follows.
+    let mut w = bots(3, 5);
+    w.run.biome_index = spellstorm::biome::biomes().len() - 1;
+    w.enter_level();
+    w.skip_level();
+    assert_eq!(w.run.state, spellstorm::run::State::Won);
+    let steps = |w: &mut spellstorm::World, s: f64| for _ in 0..(s * 60.0) as usize { w.step() };
+    steps(&mut w, spellstorm::run::OFFICE_IN + 0.5);
+    let o = w.run.office.expect("in the office");
+    for &id in &w.wizards {
+        let p = w.pos(id);
+        let q = glam::Vec2::new(p.x, p.z) - o;
+        assert!((q / spellstorm::run::OFFICE_R).length() < 1.0, "a wizard outside the office at {q}");
+        assert!(w.alive(id));
+    }
+    steps(&mut w, spellstorm::run::ASCEND_TIME);
+    assert_eq!(w.run.state, spellstorm::run::State::Fight);
+    assert_eq!(w.run.biome_index, 0);
+    assert!(w.run.office.is_none());
+}
+
+#[test]
+fn the_next_run_can_be_built_ahead_from_a_copy() {
+    // The app builds the next run's scene on a helper thread during the
+    // ending, from a copy taken on to that run: it must be the same level.
+    let mut w = bots(2, 9);
+    w.run.biome_index = spellstorm::biome::biomes().len() - 1;
+    w.enter_level();
+    w.skip_level();
+    for _ in 0..120 { w.step() }
+    let snap = w.save_frame();
+    let mut ahead = World::new(&[], 0, Settings::default());
+    ahead.load_frame(&snap);
+    ahead.new_run();
+    for _ in 0..(spellstorm::run::ASCEND_TIME * 60.0) as usize { w.step() }
+    assert_eq!(w.run.biome_index, 0);
+    assert_eq!(ahead.level.path, w.level.path);
+    assert_eq!(ahead.wizards.len(), w.wizards.len());
+}

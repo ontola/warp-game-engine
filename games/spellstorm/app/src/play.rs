@@ -38,6 +38,10 @@ pub struct Spellstorm {
     /// The renderer for the prebuilt scene, made on a helper thread while
     /// the host's loading card moves ([`Spellstorm::set_renderer_ahead`]).
     renderer_ahead: Option<render::Renderer>,
+    /// The next run's scene and renderer, built on a helper thread while the
+    /// ending plays (never freeze: no loading screen after it).
+    #[cfg(not(target_arch = "wasm32"))]
+    ahead: Option<std::thread::JoinHandle<Result<(View, render::Renderer), String>>>,
     /// Prepared: tell the host ready once the run's scene is built, so the
     /// build never stalls a started game.
     ready_after_build: bool,
@@ -158,7 +162,7 @@ impl Spellstorm {
         // Straight into the first level, no title screen (Joep); Start
         // opens the menu.
         let _ = humans;
-        Spellstorm { world, view: View::new(kits), hud, menu, humans, drive: (0..humans).collect(), party, party_seats: vec![], keyboard_seats: vec![], quit: false, built: false, prebuilt: false, renderer_ahead: None, ready_after_build: false, interp: Default::default(), tuning, shader, live: None, scan_t: 0, online: None, sound: None, loading: Loading::Idle, mouse: Default::default(), heavy: 0 }
+        Spellstorm { world, view: View::new(kits), hud, menu, humans, drive: (0..humans).collect(), party, party_seats: vec![], keyboard_seats: vec![], quit: false, built: false, prebuilt: false, renderer_ahead: None, #[cfg(not(target_arch = "wasm32"))] ahead: None, ready_after_build: false, interp: Default::default(), tuning, shader, live: None, scan_t: 0, online: None, sound: None, loading: Loading::Idle, mouse: Default::default(), heavy: 0 }
     }
 
     /// The party's seats (main.gd _on_prepared): a wizard for each, couch
@@ -546,8 +550,51 @@ fn events_of(w: &World) -> String {
 }
 
 impl Spellstorm {
+    /// The ending after the last boss runs 15 s before a new run starts:
+    /// its first level's scene and renderer are made meanwhile on a helper
+    /// thread, from a copy of the world taken on to that run, and swapped in
+    /// as the run begins (behind the ending's white).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn build_ahead(&mut self, frame: &mut Frame) {
+        let ending = self.world.run.ending_t();
+        if ending.is_some_and(|t| t > 1.0) && self.ahead.is_none() && self.built {
+            let snap = self.world.save_frame();
+            let gpu = frame.gpu.clone();
+            self.ahead = Some(std::thread::spawn(move || {
+                let mut w = World::new(&[], 0, Settings::default());
+                w.load_frame(&snap);
+                w.new_run();
+                let mut v = View::new(Kits::load(None)?);
+                v.build(&w)?;
+                let r = render::Renderer::with_generated_streaming(&gpu, &v.scene, &v.light, false);
+                Ok((v, r))
+            }));
+        }
+        if ending.is_some() {
+            return;
+        }
+        let Some(h) = self.ahead.take() else { return };
+        // The new run is on: take what was made if it is its level.
+        if !self.view.new_level(&self.world) || !h.is_finished() {
+            return;
+        }
+        match h.join() {
+            Ok(Ok((v, r))) if !v.stale(&self.world) => {
+                self.view = v;
+                self.renderer_ahead = Some(r);
+                self.built = false;
+                self.prebuilt = true;
+                eprintln!("spellstorm: next run's scene was built ahead");
+            }
+            Ok(Err(e)) => eprintln!("spellstorm: building ahead failed: {e}"),
+            _ => {}
+        }
+    }
+
     fn draw_inner(&mut self, frame: &mut Frame) -> Result<Draw, String> {
         self.live_frame(frame);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.build_ahead(frame);
         // Through a portal: the new level's scene takes a second to build
         // and the browser seconds more to draw it first (Firefox, 4.5 s,
         // Joep, 2 December 2026). Show the loading screen first, one frame
