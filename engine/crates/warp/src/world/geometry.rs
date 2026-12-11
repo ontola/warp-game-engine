@@ -162,11 +162,13 @@ impl World {
     }
 
     /// How many vertices part `part` of reshapeable mesh `id` holds.
-    pub(crate) fn reshape_capacity(&self, id: u32, part: usize) -> Option<usize> {
+    pub(crate) fn reshape_capacity(&self, id: u32, part: usize) -> Option<usize> { self.reshape_room(id, part).map(|r| r.0) }
+
+    /// Vertices part `part` of reshapeable mesh `id` holds, and its radius.
+    pub(crate) fn reshape_room(&self, id: u32, part: usize) -> Option<(usize, f32)> {
         let Some(Shape::Generated(key)) = self.entities.get(&id).map(|e| &e.shape) else { return None };
         let g = self.geometry.entries.get(key)?;
-        g.reshape?;
-        Some(g.source.get(part)?.vertices.len())
+        Some((g.source.get(part)?.vertices.len(), g.reshape?))
     }
 
     /// Rewrite vertices of one part of a reshapeable mesh, from `first`

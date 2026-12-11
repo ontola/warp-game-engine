@@ -997,7 +997,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         })),
         ("material", f!(core, move |_, (id, opts): (u8, Table)| {
             use crate::cells::*;
-            options(&opts, &["kind", "density", "hard", "flow", "emit", "life", "to", "burns", "fire", "walk", "hurt", "front", "skin", "crisp"], "cells.material")?;
+            options(&opts, &["kind", "density", "hard", "flow", "emit", "life", "to", "burns", "fire", "walk", "hurt", "front", "skin", "crisp", "debris"], "cells.material")?;
             let kind = match opts.raw_get::<Option<String>>("kind")?.as_deref().unwrap_or("solid") {
                 "air" => Kind::Air, "solid" => Kind::Solid, "powder" => Kind::Powder, "liquid" => Kind::Liquid, "gas" => Kind::Gas, "fire" => Kind::Fire,
                 k => return Err(rt(format!("cells.material: kind {k}? (air, solid, powder, liquid, gas, fire)"))),
@@ -1024,7 +1024,8 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
                 fire: opts.raw_get::<Option<u8>>("fire")?.unwrap_or(0),
                 walk,
                 front: opts.raw_get::<Option<f32>>("front")?.unwrap_or(if kind == Kind::Air { -0.5 } else { 0.5 }).clamp(-0.5, 0.5),
-                skin, crisp: opts.raw_get::<Option<bool>>("crisp")?.unwrap_or(false) };
+                skin, crisp: opts.raw_get::<Option<bool>>("crisp")?.unwrap_or(false),
+                debris: opts.raw_get::<Option<u8>>("debris")?.unwrap_or(0) };
             let mut c = lock(&core);
             sim(&c, "cells.material")?;
             c.cells.define(id, m);
@@ -1128,11 +1129,46 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         ("wall", f!(core, move |_, (x, y): (f32, f32)| Ok(lock(&core).cells.wall(x, y)))),
         ("set_wall", f!(core, move |_, (x, y, w): (f32, f32, u8)| { let mut c = lock(&core); sim(&c, "cells.set_wall")?; Ok(c.cells.set_wall(x, y, w)) })),
         ("step", f!(core, move |_, ()| { let mut c = lock(&core); sim(&c, "cells.step")?; c.cells.step(); Ok(()) })),
+        ("explode", f!(core, move |lua, (x, y, r, opts): (f32, f32, f32, Option<Table>)| {
+            let (mut hard, mut debris, mut speed, mut fire, mut fire_chance) = (255u8, 0.3f32, 9.0f32, 0u8, 0.0f32);
+            if let Some(o) = opts {
+                options(&o, &["hard", "debris", "speed", "fire", "fire_chance"], "cells.explode")?;
+                hard = o.raw_get::<Option<u8>>("hard")?.unwrap_or(255);
+                debris = o.raw_get::<Option<f32>>("debris")?.unwrap_or(0.3);
+                speed = o.raw_get::<Option<f32>>("speed")?.unwrap_or(9.0);
+                fire = o.raw_get::<Option<u8>>("fire")?.unwrap_or(0);
+                fire_chance = o.raw_get::<Option<f32>>("fire_chance")?.unwrap_or(0.0);
+            }
+            let mut c = lock(&core);
+            sim(&c, "cells.explode")?;
+            let counts = c.cells.explode(x, y, r.clamp(0.0, 12.0), hard, debris, speed, fire, fire_chance);
+            let t = lua.create_table()?;
+            for (k, n) in counts { t.raw_set(k, n)?; }
+            Ok(t)
+        })),
+        ("spray", f!(core, move |_, (x, y, vx, vy, m, n, spread): (f32, f32, f32, f32, u8, u32, Option<f32>)| {
+            let mut c = lock(&core);
+            sim(&c, "cells.spray")?;
+            c.cells.spray(x, y, vx, vy, m, n, spread.unwrap_or(0.2));
+            Ok(())
+        })),
+        ("grains", f!(core, move |_, (id, x, y): (u32, f32, f32)| {
+            let mut c = lock(&core);
+            sim(&c, "cells.grains")?;
+            let (cap, radius) = c.world.reshape_room(id, 0).ok_or_else(|| rt("cells.grains: make the mesh with world.mesh(parts, {reshape = R})"))?;
+            let (verts, quads) = c.cells.grains_mesh([x, y], radius, cap / 4);
+            c.world.reshape_geometry(id, 0, 0, &verts).map_err(rt)?;
+            let e = c.world.get(id).ok_or_else(|| rt("cells.grains: no such mesh"))?;
+            let (rot, size) = (e.rot, e.size);
+            c.world.set_pose(id, Vec3::new(x, y, 0.0), rot, size).map_err(rt)?;
+            Ok(quads)
+        })),
         ("stats", f!(core, move |lua, ()| {
             let s = lock(&core).cells.stats;
             let t = lua.create_table()?;
             t.raw_set("chunks", s.chunks)?; t.raw_set("active", s.active)?; t.raw_set("moved", s.moved)?; t.raw_set("meshed", s.meshed)?;
             t.raw_set("quads", s.quads)?; t.raw_set("dropped", s.dropped)?; t.raw_set("step_ms", s.step_us as f64 / 1000.0)?;
+            t.raw_set("grains", s.grains)?; t.raw_set("landed", s.landed)?;
             Ok(t)
         })),
     ])?;
@@ -1386,6 +1422,48 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             sim(&c, "fx.gib_mist")?;
             let time = c.tick as f32 / c.tick_rate;
             c.world.render_effects().gib_mist(time, pos, intensity);
+            Ok(())
+        })),
+        ("particles", f!(core, move |_, (pos, opts): (Value, Option<Table>)| {
+            use render::gpu_particles::{Emitter, Shape as PShape};
+            let p = vec3(&pos, "fx.particles position")?;
+            let o = match opts { Some(t) => options(&t, &["preset", "count", "speed", "direction", "spread", "velocity", "radius", "life", "size", "color", "color_end", "glow", "additive", "gravity", "drag", "turbulence", "bounce", "stretch", "shape", "duration"], "fx.particles")?, None => Vec::new() };
+            let get = |k: &str| o.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+            let mut e = match get("preset").and_then(|v| v.as_string().map(|s| s.to_string_lossy())).as_deref().unwrap_or("sparks") {
+                "sparks" => Emitter::sparks(), "embers" => Emitter::embers(), "burning" => Emitter::burning(), "dust" => Emitter::dust(),
+                other => return Err(rt(format!("fx.particles: preset {other}? (sparks, embers, burning, dust)"))),
+            };
+            e.position = p;
+            let pair = |v: &Value, what: &str| -> mlua::Result<[f32; 2]> {
+                match v { Value::Table(t) => Ok([t.raw_get::<f32>(1)?, t.raw_get::<f32>(2)?]), v => { let n = number(v, what)?; Ok([n, n]) } }
+            };
+            if let Some(v) = get("count") { e.count = number(&v, "fx.particles count")?.clamp(0.0, 20000.0) as u32; }
+            if let Some(v) = get("speed") { e.speed = pair(&v, "fx.particles speed")?; }
+            if let Some(v) = get("life") { e.life = pair(&v, "fx.particles life")?; }
+            if let Some(v) = get("size") { e.size = pair(&v, "fx.particles size")?; }
+            if let Some(v) = get("direction") { e.direction = vec3(&v, "fx.particles direction")?; }
+            if let Some(v) = get("velocity") { e.velocity = vec3(&v, "fx.particles velocity")?; }
+            if let Some(v) = get("spread") { e.spread = number(&v, "fx.particles spread")?; }
+            if let Some(v) = get("radius") { e.radius = number(&v, "fx.particles radius")?; }
+            if let Some(v) = get("glow") { e.glow = number(&v, "fx.particles glow")?; }
+            if let Some(v) = get("additive") { e.additive = number(&v, "fx.particles additive")?; }
+            if let Some(v) = get("gravity") { e.gravity = number(&v, "fx.particles gravity")?; }
+            if let Some(v) = get("drag") { e.drag = number(&v, "fx.particles drag")?; }
+            if let Some(v) = get("turbulence") { e.turbulence = number(&v, "fx.particles turbulence")?; }
+            if let Some(v) = get("bounce") { e.bounce = number(&v, "fx.particles bounce")?; }
+            if let Some(v) = get("stretch") { e.stretch = number(&v, "fx.particles stretch")?; }
+            if let Some(v) = get("duration") { e.duration = number(&v, "fx.particles duration")?; }
+            if let Some(v) = get("color") { e.color[0] = glam::Vec4::from(color(&v, "fx.particles color")?); }
+            if let Some(v) = get("color_end") { e.color[1] = glam::Vec4::from(color(&v, "fx.particles color_end")?); }
+            if let Some(v) = get("shape") {
+                e.shape = match v.as_string().map(|s| s.to_string_lossy()).as_deref() {
+                    Some("soft") => PShape::Soft, Some("spark") => PShape::Spark, Some("ember") => PShape::Ember, Some("trail") => PShape::Trail,
+                    _ => return Err(rt("fx.particles: shape is soft, spark, ember or trail")),
+                };
+            }
+            let mut c = lock(&core);
+            let time = c.tick as f32 / c.tick_rate;
+            if let Some(pool) = c.world.gpu_particles() { pool.emit(time, &e); }
             Ok(())
         })),
         ("burst", f!(core, move |_, (pos, opts): (Value, Option<Table>)| {

@@ -59,13 +59,17 @@ function M.view(k: any, ctx: any)
 	local pad = 14 * u
 
 	-- Health and tools, top left.
-	hud.box(vx + pad, vy + pad, 240 * u, 54 * u, PANEL, 8 * u)
+	hud.box(vx + pad, vy + pad, 240 * u, 66 * u, PANEL, 8 * u)
 	txt(k.name, vx + pad + 10 * u, vy + pad + 6 * u, { size = 17 * u, color = k.color })
 	local frac = math.clamp(k.hp / 100, 0, 1)
 	hud.box(vx + pad + 10 * u, vy + pad + 30 * u, 220 * u, 12 * u, { 1, 1, 1, 0.12 }, 6 * u)
 	if frac > 0 then
 		hud.box(vx + pad + 10 * u, vy + pad + 30 * u, 220 * u * frac, 12 * u, if frac > 0.35 then GREEN else RED, 6 * u)
 	end
+	-- Mana, for the wands.
+	local mana = math.clamp((k.mana or 0) / 100, 0, 1)
+	hud.box(vx + pad + 10 * u, vy + pad + 47 * u, 220 * u, 7 * u, { 1, 1, 1, 0.12 }, 3.5 * u)
+	if mana > 0 then hud.box(vx + pad + 10 * u, vy + pad + 47 * u, 220 * u * mana, 7 * u, "#6ea8ff", 3.5 * u) end
 
 	-- Time of day, top right.
 	local clock = ctx.clock

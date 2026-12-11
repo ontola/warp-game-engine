@@ -23,7 +23,7 @@ warp script games/hollowhearth games/hollowhearth/scripts/smoke.json --out /tmp/
 | Left stick | run; up and down on ladders; down drops through a platform |
 | A | jump (hold for higher) |
 | Right stick | aim the cursor (snaps to tiles within reach). Let go and the smart cursor picks for you: the block in front (or under you, holding down; over you, holding up) to dig, the gap in front of or under you to fill |
-| RT (hold) | dig with the pick, or strike with the blade |
+| RT (hold) | dig with the pick, strike with the blade, or cast with a wand (aimed with the right stick, also mid-jump; without the stick it casts where you face) |
 | LT | place the block in hand (wood becomes planks), use a poultice |
 | LB / RB | previous / next item in the hotbar |
 | X | build mode: LB / RB choose a module, LT places it where the green frame is |
@@ -66,6 +66,23 @@ buttons on a whole keyboard).
   computes the same hour (the day length and start ride on the surface
   kind). A cave is dark by day; a torch lights it at night. People and
   monsters are lit by the sun, the sky and the 32 nearest lamps.
+
+## Wands
+
+Twin-stick spells that change the cell world. Every Keeper starts with a
+Spark wand and a Burrowing wand; the rest come from the workbench. Mana
+(blue bar) refills on its own.
+
+| Wand | What it does |
+|---|---|
+| Spark | fast bolts that chip what they hit |
+| Burrowing | eats a short tunnel through anything your pick can dig |
+| Bomb | bounces, blows a crater after 1.6 s or on a monster; rubble flies and lands again as gravel and soil |
+| Fire | a stream of burning grains: grass, wood and oil catch, water puts it out as steam |
+| Tide | a water jet: cools lava into basalt, fills pits |
+
+Rubble and sprays are cells in flight (Rust, one mesh for all of them);
+sparks, embers and dust are GPU particles that change nothing.
 
 ## Base modules
 

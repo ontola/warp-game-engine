@@ -204,7 +204,10 @@ local function natural(x: number, y: number): (number, number)
 		if d <= 1 then return T.AIR, 0 end
 		-- Some caves hold water, the Emberdeep holds lava.
 		if d > 14 and noise(x / 23, y / 11, so + 60) > 0.42 then
-			return if y < EMBER then T.MAGMA else T.WATER, wall
+			if y < EMBER then return T.MAGMA, wall end
+			-- Rock oil pools in the Rootdeep, water elsewhere.
+			if d < 60 and noise(x / 31, y / 17, so + 66) > 0.15 then return T.OIL, wall end
+			return T.WATER, wall
 		end
 		return T.AIR, wall
 	end

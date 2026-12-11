@@ -55,12 +55,14 @@ pub struct Material {
     pub skin: Option<(u8, u8)>,
     /// Filled from a coarse grid without roughening (built things).
     pub crisp: bool,
+    /// What a flying grain of it becomes when it lands (0: itself).
+    pub debris: u8,
 }
 
 impl Default for Material {
     fn default() -> Self {
         Material { kind: Kind::Air, density: 0.0, hard: 0, flow: 0, emit: 0.0, life: (0, 0), to: 0, burns: 0.0, fire: 0,
-            walk: 0, front: 0.5, skin: None, crisp: false }
+            walk: 0, front: 0.5, skin: None, crisp: false, debris: 0 }
     }
 }
 
@@ -70,6 +72,15 @@ impl Material {
     fn opaque(&self) -> bool { matches!(self.kind, Kind::Solid | Kind::Powder) }
     fn moves(&self) -> bool { matches!(self.kind, Kind::Powder | Kind::Liquid | Kind::Gas) }
 }
+
+/// A cell in flight: thrown out by a blast or sprayed. It lands as its
+/// material (or the material's `debris`) where it hits something.
+#[derive(Clone, Copy, Debug)]
+pub struct Grain { pub x: f32, pub y: f32, pub vx: f32, pub vy: f32, pub mat: u8, pub age: f32 }
+
+pub const MAX_GRAINS: usize = 6000;
+const GRAIN_GRAVITY: f32 = 22.0;
+const GRAIN_LIFE: f32 = 6.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct React { pub other: u8, pub to: u8, pub other_to: u8, pub chance: f32 }
@@ -96,7 +107,7 @@ struct Chunk {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Stats { pub chunks: usize, pub active: usize, pub moved: u64, pub meshed: u64, pub quads: usize, pub dropped: u64, pub step_us: u64 }
+pub struct Stats { pub chunks: usize, pub active: usize, pub moved: u64, pub meshed: u64, pub quads: usize, pub dropped: u64, pub step_us: u64, pub grains: usize, pub landed: u64 }
 
 pub struct Cells {
     pub w: i32,
@@ -112,6 +123,7 @@ pub struct Cells {
     hint: Vec<f32>,
     tick: u32,
     stamp: u8,
+    pub grains: Vec<Grain>,
     pub stats: Stats,
 }
 
@@ -146,7 +158,7 @@ impl Cells {
         let mut mats = vec![Material::default(); 256];
         mats[0] = Material { front: -0.5, ..Default::default() };
         Cells { w, h, size, cw, ch, chunks, mats, reacts: vec![Vec::new(); 256], hint: vec![f32::MIN; ((w + BLOCK - 1) / BLOCK).max(0) as usize],
-            tick: 0, stamp: 1, stats: Stats::default() }
+            tick: 0, stamp: 1, grains: Vec::new(), stats: Stats::default() }
     }
 
     pub fn chunk_count(&self) -> (i32, i32) { (self.cw, self.ch) }
@@ -279,7 +291,128 @@ impl Cells {
                 }
             }
         }
+        self.step_grains(1.0 / 60.0);
         self.stats.step_us = started.elapsed().as_micros() as u64;
+    }
+
+    /// Fly the grains; each lands in the last free cell before what it hits.
+    fn step_grains(&mut self, dt: f32) {
+        let mut grains = std::mem::take(&mut self.grains);
+        let s = self.size;
+        grains.retain_mut(|g| {
+            g.age += dt;
+            if g.age > GRAIN_LIFE { return false; }
+            let d = self.mats[g.mat as usize];
+            let gas = d.kind == Kind::Gas || d.kind == Kind::Fire;
+            g.vy -= if gas { -2.0 } else { GRAIN_GRAVITY } * dt;
+            let drag = if gas { 3.0 } else { 0.4 };
+            g.vx -= g.vx * drag * dt;
+            g.vy -= g.vy * drag * dt;
+            let (nx, ny) = (g.x + g.vx * dt, g.y + g.vy * dt);
+            let steps = (((nx - g.x).abs().max((ny - g.y).abs())) / (s * 0.5)).ceil().max(1.0) as i32;
+            let (mut px, mut py) = self.cell_of(g.x, g.y);
+            for k in 1..=steps {
+                let t = k as f32 / steps as f32;
+                let (cx, cy) = self.cell_of(g.x + (nx - g.x) * t, g.y + (ny - g.y) * t);
+                if (cx, cy) == (px, py) { continue; }
+                let Some(m) = self.get(cx, cy) else { return false };
+                if self.mats[m as usize].kind != Kind::Air {
+                    // Land: in the free cell before, or the first free one above.
+                    let to = if d.debris != 0 { d.debris } else { g.mat };
+                    for up in 0..10 {
+                        if self.get(px, py + up) == Some(0) {
+                            self.set(px, py + up, to);
+                            self.stats.landed += 1;
+                            break;
+                        }
+                    }
+                    return false;
+                }
+                (px, py) = (cx, cy);
+            }
+            g.x = nx;
+            g.y = ny;
+            true
+        });
+        grains.extend(std::mem::take(&mut self.grains));
+        if grains.len() > MAX_GRAINS { let n = grains.len() - MAX_GRAINS; grains.drain(..n); }
+        self.grains = grains;
+        self.stats.grains = self.grains.len();
+    }
+
+    /// Throw `n` grains of `m` from (x, y) towards (vx, vy), each turned up
+    /// to `spread` radians and at 60 to 100 % of the speed.
+    pub fn spray(&mut self, x: f32, y: f32, vx: f32, vy: f32, m: u8, n: u32, spread: f32) {
+        let speed = (vx * vx + vy * vy).sqrt();
+        let a0 = vy.atan2(vx);
+        for i in 0..n.min(2000) {
+            let a = a0 + (chance(i as i32, self.grains.len() as i32, self.tick, 31) * 2.0 - 1.0) * spread;
+            let v = speed * (0.6 + 0.4 * chance(i as i32, 7, self.tick, 37));
+            let j = (chance(i as i32, 3, self.tick, 41) - 0.5) * self.size;
+            self.grains.push(Grain { x: x + j, y: y + j, vx: a.cos() * v, vy: a.sin() * v, mat: m, age: 0.0 });
+        }
+        if self.grains.len() > MAX_GRAINS { let n = self.grains.len() - MAX_GRAINS; self.grains.drain(..n); }
+    }
+
+    /// A blast at (x, y): cells within r at most `hard` are knocked out
+    /// (`debris` of them fly off as grains, the rest are gone), and fire
+    /// (material `fire`) takes `fire_chance` of the air left inside.
+    /// Returns how many of each material went.
+    pub fn explode(&mut self, x: f32, y: f32, r: f32, hard: u8, debris: f32, speed: f32, fire: u8, fire_chance: f32) -> Vec<(u8, u32)> {
+        let mut counts: Vec<(u8, u32)> = Vec::new();
+        let (a, b) = self.cell_of(x - r, y - r);
+        let (c, d) = self.cell_of(x + r, y + r);
+        let s = self.size;
+        let t = self.tick;
+        for cy in b..=d {
+            for cx in a..=c {
+                let (px, py) = ((cx as f32 + 0.5) * s - x, (cy as f32 + 0.5) * s - y);
+                let dist = (px * px + py * py).sqrt();
+                // A ragged edge.
+                if dist > r * (0.85 + 0.3 * chance(cx, cy, t, 51)) { continue; }
+                let Some(old) = self.get(cx, cy) else { continue };
+                let od = self.mats[old as usize];
+                if old != 0 && od.hard <= hard {
+                    self.set(cx, cy, 0);
+                    match counts.iter_mut().find(|e| e.0 == old) { Some(e) => e.1 += 1, None => counts.push((old, 1)) }
+                    if chance(cx, cy, t, 53) < debris && self.grains.len() < MAX_GRAINS {
+                        let (dx, dy) = if dist > 1e-3 { (px / dist, py / dist) } else { (0.0, 1.0) };
+                        let v = speed * (0.35 + 0.65 * chance(cx, cy, t, 57)) * (1.0 - 0.5 * dist / r);
+                        self.grains.push(Grain { x: x + px, y: y + py, vx: dx * v, vy: dy * v + speed * 0.35, mat: old, age: 0.0 });
+                    }
+                }
+                if fire != 0 && self.get(cx, cy) == Some(0) && chance(cx, cy, t, 59) < fire_chance { self.set(cx, cy, fire); }
+            }
+        }
+        counts
+    }
+
+    /// The grains as one mesh around `center`: a front and a top face each,
+    /// at most `max_quads` and only within `radius`. Same vertex layout as
+    /// `mesh`, relative to `center`.
+    pub fn grains_mesh(&self, center: [f32; 2], radius: f32, max_quads: usize) -> (Vec<Vertex>, usize) {
+        let mut out: Vec<Vertex> = Vec::with_capacity(max_quads * 4);
+        let h = self.size * 0.5;
+        let mut tops: std::collections::HashMap<i32, i32> = std::collections::HashMap::new();
+        for g in &self.grains {
+            if out.len() / 4 + 2 > max_quads { break; }
+            let (x, y) = (g.x - center[0], g.y - center[1]);
+            if x * x + y * y > (radius - 1.0).powi(2) { continue; }
+            let d = &self.mats[g.mat as usize];
+            let col = (g.x / self.size).floor() as i32;
+            let top = *tops.entry(col).or_insert_with(|| self.top(col));
+            let sky = if (g.y / self.size) as i32 > top { 0.999 } else { 0.12 };
+            let v = (d.emit.clamp(0.0, 1.0) * 63.0 + 0.5).floor() + sky;
+            let z = d.front.min(0.45);
+            let u = g.mat as f32 * 4.0;
+            for (n, p) in [([0.0, 0.0, 1.0], [[x - h, y - h, z], [x + h, y - h, z], [x + h, y + h, z], [x - h, y + h, z]]),
+                ([0.0, 1.0, 0.0], [[x - h, y + h, z], [x + h, y + h, z], [x + h, y + h, z - 2.0 * h], [x - h, y + h, z - 2.0 * h]])] {
+                for q in p { out.push(Vertex { pos: q, normal: n, uv: [u + if n[1] > 0.5 { 2.0 } else { 0.0 }, v] }); }
+            }
+        }
+        let quads = out.len() / 4;
+        out.resize(max_quads * 4, Vertex { pos: [0.0; 3], normal: [0.0, 0.0, 1.0], uv: [0.0, 0.0] });
+        (out, quads)
     }
 
     fn update(&mut self, x: i32, y: i32) {
@@ -850,6 +983,20 @@ mod tests {
         c.set(60, 40, SAND);
         for _ in 0..100 { c.step(); }
         assert_eq!(c.get(60, 24), Some(SAND), "sand sinks through water");
+    }
+
+    #[test]
+    fn a_blast_throws_grains_that_land_again() {
+        let mut c = world();
+        let before = c.count(0.0, 0.0, 16.0, 16.0, Some(STONE));
+        let went = c.explode(8.0, 3.0, 1.0, 255, 1.0, 8.0, 0, 0.0);
+        let n: u32 = went.iter().map(|e| e.1).sum();
+        assert!(n > 50, "{n}");
+        assert!(!c.grains.is_empty());
+        for _ in 0..600 { c.step(); }
+        assert!(c.grains.is_empty(), "every grain landed or left");
+        let after = c.count(0.0, 0.0, 16.0, 16.0, Some(STONE));
+        assert!(after + n / 4 >= before, "most of the stone came down again: {before} -> {after}");
     }
 
     #[test]

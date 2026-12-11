@@ -1,0 +1,162 @@
+-- Wands and their spells: aimed with the right stick, cast with RT. Bolts
+-- fly as small glowing spheres and hit cells and monsters; what they do to
+-- the world happens in the cells (cells.explode, cells.spray), so a bomb
+-- throws gravel that piles up again, fire spreads through grass and wood,
+-- water puts it out and turns magma to rock. Sparks, embers and dust are
+-- GPU particles (fx.particles): looks only, the game never sees them.
+
+local T = require("content/tiles")
+local Mobs = require("lib/mobs")
+local Body = require("lib/body")
+
+local v = vector.create
+local sqrt, max, min = math.sqrt, math.max, math.min
+
+local M = {}
+
+-- Wand item ids (they sit in the inventory like anything else).
+M.SPARK, M.BOMB, M.FIRE, M.BURROW, M.TIDE = 110, 111, 112, 113, 114
+M.WANDS = {
+	[110] = { name = "Spark wand", mana = 4, delay = 0.11 },
+	[111] = { name = "Bomb wand", mana = 30, delay = 0.75 },
+	[112] = { name = "Fire wand", mana = 26, delay = 0.0 }, -- mana a second while held
+	[113] = { name = "Burrowing wand", mana = 6, delay = 0.16 },
+	[114] = { name = "Tide wand", mana = 16, delay = 0.0 },
+}
+M.ORDER = { 110, 113, 111, 112, 114 }
+M.MANA = 100
+M.REGEN = 22 -- a second
+
+local LOOK = {
+	spark = { color = "#ffe08a", emissive = 0.3 },
+	burrow = { color = "#b8ff7a", emissive = 0.25 },
+	bomb = { color = "#2a2a30", roughness = 0.4, metal = 0.3 },
+}
+
+local bolts: { any } = {}
+local hurt_keeper: any = nil
+local keepers_list: any = nil
+
+function M.warm()
+	for _, l in LOOK do world.warm("sphere", l) end
+end
+
+-- After a restart the engine removed every entity already.
+function M.reset(on_hurt: any, list: any)
+	table.clear(bolts)
+	hurt_keeper = on_hurt
+	keepers_list = list
+end
+
+function M.count(): number
+	return #bolts
+end
+
+local function spawn(kind: string, k: any, x: number, y: number, vx: number, vy: number, life: number, g: number, size: number)
+	local id = world.spawn("sphere", { pos = v(x, y, 0.3), size = size, color = LOOK[kind].color, emissive = LOOK[kind].emissive,
+		roughness = LOOK[kind].roughness, metal = LOOK[kind].metal, solid = false, tag = "bolt" })
+	table.insert(bolts, { kind = kind, k = k, x = x, y = y, vx = vx, vy = vy, life = life, g = g, id = id, size = size })
+end
+
+-- Cast wand `wand` from (x, y) towards unit (dx, dy). Returns the mana it took.
+function M.cast(k: any, wand: number, x: number, y: number, dx: number, dy: number, dt: number): number
+	if wand == M.SPARK then
+		spawn("spark", k, x, y, dx * 30, dy * 30, 0.6, 0, 0.16)
+		fx.particles(v(x, y, 0.3), { preset = "sparks", count = 18, direction = v(dx, dy, 0), spread = 0.35, speed = { 3, 9 }, life = { 0.08, 0.2 } })
+		sound.play("swing", { at = v(x, y, 0), pitch = 2.2, db = -10 })
+		return M.WANDS[wand].mana
+	elseif wand == M.BURROW then
+		spawn("burrow", k, x, y, dx * 22, dy * 22, 0.32, 0, 0.2)
+		sound.play("swing", { at = v(x, y, 0), pitch = 1.4, db = -12 })
+		return M.WANDS[wand].mana
+	elseif wand == M.BOMB then
+		spawn("bomb", k, x, y, dx * 13, dy * 13 + 3, 1.6, 20, 0.36)
+		sound.play("swing", { at = v(x, y, 0), pitch = 0.7, db = -6 })
+		return M.WANDS[wand].mana
+	elseif wand == M.FIRE then
+		-- A stream of burning grains: they set what they land on alight.
+		cells.spray(x + dx * 0.4, y + dy * 0.4, dx * 15, dy * 15, T.FIRE, 5, 0.14)
+		fx.particles(v(x + dx * 0.5, y + dy * 0.5, 0.3), { preset = "embers", count = 10, direction = v(dx, dy, 0), spread = 0.3, speed = { 4, 10 }, life = { 0.2, 0.6 }, duration = 0 })
+		-- What stands in the flame burns at once.
+		local bx, by = x + dx * 1.6, y + dy * 1.6
+		Mobs.hit_box(bx - 1.3, by - 1.0, bx + 1.3, by + 1.0, 40 * dt, if dx >= 0 then 1 else -1)
+		return M.WANDS[wand].mana * dt
+	elseif wand == M.TIDE then
+		cells.spray(x + dx * 0.4, y + dy * 0.4, dx * 16, dy * 16, T.WATER, 7, 0.1)
+		return M.WANDS[wand].mana * dt
+	end
+	return 0
+end
+
+-- A blast: cells fly, monsters and people near are hurt and thrown.
+local function blast(b: any, x: number, y: number)
+	cells.explode(x, y, 1.9, { hard = 2, debris = 0.45, speed = 12, fire = T.FIRE, fire_chance = 0.05 })
+	local dir = if b.vx >= 0 then 1 else -1
+	Mobs.hit_box(x - 2.4, y - 2.4, x + 2.4, y + 2.4, 45, dir)
+	for _, k in (if keepers_list then keepers_list() else {}) do
+		local bd = k.body
+		local dx, dy = bd.x - x, bd.y + 0.9 - y
+		local d = sqrt(dx * dx + dy * dy)
+		if k.alive and d < 2.6 then
+			if hurt_keeper then hurt_keeper(k, 16 * (1 - d / 2.6) + 4, if dx >= 0 then 1 else -1) end
+			bd.vx += dx / max(d, 0.3) * 9
+			bd.vy += 7
+		end
+	end
+	fx.explosion(v(x, y, 0.2), 1.4, 9)
+	fx.particles(v(x, y, 0.3), { preset = "sparks", count = 500, speed = { 5, 18 } })
+	fx.particles(v(x, y, 0.3), { preset = "burning", count = 60 })
+	fx.particles(v(x, y, 0.3), { preset = "dust", count = 260, radius = 1.2 })
+	sound.play("crack", { at = v(x, y, 0), pitch = 0.5, db = 2 })
+	players.rumble(b.k.id, 0.7, 0.25)
+end
+
+local function remove(i: number)
+	world.remove(bolts[i].id)
+	table.remove(bolts, i)
+end
+
+function M.tick(dt: number)
+	for i = #bolts, 1, -1 do
+		local b = bolts[i]
+		b.life -= dt
+		b.vy -= b.g * dt
+		local nx, ny = b.x + b.vx * dt, b.y + b.vy * dt
+		local dir = if b.vx >= 0 then 1 else -1
+		local r = b.size * 0.5 + 0.1
+		if b.kind == "burrow" then
+			-- Eats a tunnel through anything the pick could dig, then fades.
+			cells.explode(nx, ny, 0.5, { hard = b.k.pick + 1, debris = 0.2, speed = 3 })
+			b.x, b.y = nx, ny
+			world.set(b.id, { pos = v(nx, ny, 0.3) })
+			if b.life <= 0 then remove(i) end
+			continue
+		end
+		local hx, hy = cells.ray(b.x, b.y, nx, ny, Body.SOLID)
+		local struck = Mobs.hit_box(nx - r, ny - r, nx + r, ny + r, if b.kind == "spark" then 7 else 0, dir) > 0
+		if b.kind == "spark" then
+			if hx or struck or b.life <= 0 then
+				local ix, iy = hx or nx, hy or ny
+				if hx then cells.explode(ix, iy, 0.26, { hard = 0, debris = 0.8, speed = 4 }) end
+				fx.particles(v(ix, iy, 0.3), { preset = "sparks", count = 50, speed = { 2, 8 }, life = { 0.1, 0.4 } })
+				remove(i)
+				continue
+			end
+		elseif b.kind == "bomb" then
+			if struck or b.life <= 0 then
+				blast(b, nx, ny)
+				remove(i)
+				continue
+			end
+			if hx then
+				-- Bounce: off a floor or ceiling if it came mostly down or up.
+				if math.abs(b.vy) > math.abs(b.vx) then b.vy = -b.vy * 0.35 b.vx *= 0.6 else b.vx = -b.vx * 0.35 end
+				nx, ny = b.x, b.y
+			end
+		end
+		b.x, b.y = nx, ny
+		world.set(b.id, { pos = v(nx, ny, 0.3) })
+	end
+end
+
+return M

@@ -50,6 +50,9 @@ T.WATER = 33
 T.STEAM = 34
 T.FIRE = 35
 T.SMOKE = 36
+T.GRAVEL = 37
+T.SOIL = 38
+T.OIL = 39
 
 local DEF: { [number]: any } = {
 	[T.AIR] = { name = "Air", solid = false, shape = "none" },
@@ -89,6 +92,9 @@ local DEF: { [number]: any } = {
 	[T.STEAM] = { name = "Steam", solid = false, hard = math.huge, tier = 99, drop = false, shape = "none" },
 	[T.FIRE] = { name = "Fire", solid = false, hard = math.huge, tier = 99, drop = false, light = 1.0, shape = "none", hurts = 8 },
 	[T.SMOKE] = { name = "Smoke", solid = false, hard = math.huge, tier = 99, drop = false, shape = "none" },
+	[T.GRAVEL] = { name = "Gravel", solid = true, hard = 0.3, tier = 0, drop = T.STONE, shape = "block" },
+	[T.SOIL] = { name = "Loose soil", solid = true, hard = 0.2, tier = 0, drop = T.DIRT, shape = "block" },
+	[T.OIL] = { name = "Rock oil", solid = false, hard = math.huge, tier = 99, drop = false, shape = "none" },
 }
 T.DEF = DEF
 
@@ -121,9 +127,15 @@ end
 
 -- The cell world (cells.material): how each kind falls, flows, burns
 -- and what a walker does with it. `hard` is the pick tier it needs.
-local BURN: { [number]: number } = { [T.LOG] = 0.03, [T.LEAVES] = 0.09, [T.PINE] = 0.09, [T.PLANKS] = 0.015,
+local BURN: { [number]: number } = { [T.GRASS] = 0.035, [T.OIL] = 0.35, [T.LOG] = 0.03, [T.LEAVES] = 0.09, [T.PINE] = 0.09, [T.PLANKS] = 0.015,
 	[T.PLATFORM] = 0.02, [T.LADDER] = 0.02, [T.DOOR] = 0.015, [T.ROOT] = 0.01, [T.STEM] = 0.03 }
-local POWDER: { [number]: boolean } = { [T.SAND] = true }
+local POWDER: { [number]: boolean } = { [T.SAND] = true, [T.GRAVEL] = true, [T.SOIL] = true }
+-- What a cell thrown by a blast lands as.
+local DEBRIS: { [number]: number } = { [T.DIRT] = T.SOIL, [T.GRASS] = T.SOIL, [T.MUD] = T.SOIL, [T.SNOW] = T.SOIL, [T.ROOT] = T.SOIL,
+	[T.LOG] = T.SOIL, [T.LEAVES] = T.SOIL, [T.PINE] = T.SOIL, [T.PLANKS] = T.SOIL, [T.STEM] = T.SOIL, [T.GLOWCAP] = T.SOIL,
+	[T.STONE] = T.GRAVEL, [T.BASALT] = T.GRAVEL, [T.SANDSTONE] = T.SAND, [T.ICE] = T.GRAVEL, [T.BRICK] = T.GRAVEL,
+	[T.VERDIGRIS] = T.GRAVEL, [T.IRONBLOOM] = T.GRAVEL, [T.SUNSTEEL] = T.GRAVEL, [T.EMBERSILVER] = T.GRAVEL, [T.AMBER] = T.GRAVEL,
+	[T.CRYSTAL] = T.GRAVEL, [T.PLATFORM] = T.SOIL, [T.LADDER] = T.SOIL, [T.DOOR] = T.SOIL, [T.TORCH] = T.FIRE }
 local CRISP: { [number]: boolean } = { [T.BRICK] = true, [T.PLANKS] = true, [T.PLATFORM] = true, [T.LADDER] = true, [T.DOOR] = true,
 	[T.TORCH] = true, [T.HEARTH] = true, [T.BENCH] = true, [T.BEACON] = true }
 function T.cells()
@@ -133,7 +145,7 @@ function T.cells()
 			continue
 		end
 		local o: any = { hard = if d.tier == nil then 0 elseif d.tier >= 99 then 200 else d.tier, emit = d.light or 0,
-			crisp = CRISP[id] or false, burns = BURN[id] or 0, fire = T.FIRE }
+			crisp = CRISP[id] or false, burns = BURN[id] or 0, fire = T.FIRE, debris = DEBRIS[id] }
 		if id == T.BEDROCK then o.hard = 255 end
 		if POWDER[id] then
 			o.kind = "powder"
@@ -147,7 +159,9 @@ function T.cells()
 		end
 		cells.material(id, o)
 	end
-	cells.material(T.DIRT, { kind = "solid", hard = 0, skin = { T.GRASS, 2 } })
+	cells.material(T.DIRT, { kind = "solid", hard = 0, skin = { T.GRASS, 2 }, debris = T.SOIL })
+	cells.material(T.GRASS, { kind = "solid", hard = 0, burns = BURN[T.GRASS], fire = T.FIRE, debris = T.SOIL })
+	cells.material(T.OIL, { kind = "liquid", density = 0.8, flow = 5, front = 0.3, hard = 200, burns = BURN[T.OIL], fire = T.FIRE })
 	cells.material(T.MAGMA, { kind = "liquid", density = 3, flow = 2, emit = 0.9, hurt = true, front = 0.4, hard = 200 })
 	cells.material(T.WATER, { kind = "liquid", density = 1, flow = 6, front = 0.3, hard = 200 })
 	cells.material(T.STEAM, { kind = "gas", density = 0.05, life = { 60, 150 }, to = T.AIR, front = 0.15, hard = 200, walk = "none" })

@@ -434,6 +434,11 @@ function M.tick(dt: number, keepers: { any }, night: boolean)
 		end
 		if m.kind == "mite" then tick_mite(m, dt, keepers) else tick_hollowed(m, dt, keepers, night) end
 		m.flash = max(0, (m.flash or 0) - dt)
+		-- Fire and magma burn monsters too.
+		if bit32.band(Body.flags(m.body), Body.HURT) ~= 0 then
+			m.hp -= 30 * dt
+			m.flash = 0.1
+		end
 		-- Too far from everyone: gone.
 		local _, dist = nearest(keepers, m.body.x, m.body.y)
 		if m.hp <= 0 then
@@ -459,7 +464,13 @@ function M.tick(dt: number, keepers: { any }, night: boolean)
 			if mk.f then mk.f() end
 		end
 	end
-	if boss and not boss.dead then tick_boss(dt, keepers) end
+	if boss and not boss.dead then
+		tick_boss(dt, keepers)
+		if bit32.band(cells.walk(boss.x - 2, boss.y, boss.x + 2, boss.y + 3), Body.HURT) ~= 0 then
+			boss.hp -= 20 * dt
+			boss.flash = 0.1
+		end
+	end
 end
 
 return M

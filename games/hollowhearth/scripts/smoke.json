@@ -23,6 +23,12 @@
       "capture": "start.png"
     },
     {
+      "cmd": [
+        "lua command('slot 1')"
+      ],
+      "note": "hold the pick"
+    },
+    {
       "ticks": 100,
       "player": 0,
       "mv": [
@@ -149,6 +155,101 @@
       "capture": "steam.png"
     },
     {
+      "cmd": [
+        "lua command('wand 110')"
+      ],
+      "note": "spark wand, aimed with the right stick"
+    },
+    {
+      "ticks": 18,
+      "player": 0,
+      "aim": [
+        1,
+        0.25
+      ],
+      "hold": [
+        "RIGHT_TRIGGER"
+      ]
+    },
+    {
+      "capture": "sparks.png"
+    },
+    {
+      "ticks": 20,
+      "player": 0,
+      "aim": [
+        1,
+        0.25
+      ],
+      "hold": [
+        "RIGHT_TRIGGER"
+      ]
+    },
+    {
+      "cmd": [
+        "lua command('wand 111')"
+      ],
+      "note": "a bomb that bounces and blows the cave apart"
+    },
+    {
+      "ticks": 90,
+      "note": "mana refills after the sparks"
+    },
+    {
+      "ticks": 4,
+      "player": 0,
+      "aim": [
+        1,
+        0.5
+      ],
+      "hold": [
+        "RIGHT_TRIGGER"
+      ]
+    },
+    {
+      "ticks": 97
+    },
+    {
+      "capture": "blast.png"
+    },
+    {
+      "ticks": 30
+    },
+    {
+      "capture": "rubble.png"
+    },
+    {
+      "expect": "/state/cells/landed",
+      "min": 1
+    },
+    {
+      "cmd": [
+        "lua command('wand 112')"
+      ],
+      "note": "fire wand"
+    },
+    {
+      "ticks": 40,
+      "player": 0,
+      "aim": [
+        -1,
+        0.1
+      ],
+      "hold": [
+        "RIGHT_TRIGGER"
+      ]
+    },
+    {
+      "capture": "fire.png"
+    },
+    {
+      "ticks": 60
+    },
+    {
+      "expect": "/errors",
+      "equals": []
+    },
+    {
       "ticks": 120
     },
     {
@@ -199,6 +300,25 @@
     },
     {
       "capture": "boss.png"
+    },
+    {
+      "cmd": [
+        "lua command('wand 112')"
+      ]
+    },
+    {
+      "ticks": 50,
+      "player": 0,
+      "aim": [
+        1,
+        0.1
+      ],
+      "hold": [
+        "RIGHT_TRIGGER"
+      ]
+    },
+    {
+      "capture": "night_fire.png"
     },
     {
       "ticks": 300

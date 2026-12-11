@@ -9,6 +9,7 @@ local World = require("lib/world")
 local Body = require("lib/body")
 local Build = require("lib/build")
 local Mobs = require("lib/mobs")
+local Spells = require("lib/spells")
 
 local v = vector.create
 local floor, abs, min, max = math.floor, math.abs, math.min, math.max
@@ -63,6 +64,7 @@ function M.warm()
 	world.warm("cube", { color = CURSOR, emissive = 0.12 })
 	world.warm("cube", { color = "#3ddc97", emissive = 0.12 })
 	world.warm("cube", { color = "#e2574c", emissive = 0.12 })
+	world.warm("sphere", { color = CURSOR, emissive = 0.12 })
 end
 
 local function frame_cubes(color: string): { number }
@@ -83,9 +85,10 @@ function M.add(p: any): any
 		body = Body.new(x, spawn_at.y, 0.7, 1.8),
 		face = 1, hp = HP, alive = true, down_t = 0.0, invuln = 1.0,
 		human = humans.spawn("keeper", { pos = v(x, spawn_at.y, 0), yaw = 1.2 }),
-		inv = { [T.TORCH] = 6, [T.LOG] = 10 },
+		inv = { [T.TORCH] = 6, [T.LOG] = 10, [Spells.SPARK] = 1, [Spells.BURROW] = 1 },
+		mana = Spells.MANA, cast_cd = 0.0, aim = { 1, 0 },
 		bits = {},
-		pick = 1, blade = 1, slot = 1,
+		pick = 1, blade = 1, slot = 3,
 		mine = { x = 0, y = 0, p = 0.0 }, swing = 0.0, swing_cd = 0.0, place_cd = 0.0, roll = 0.0, roll_cd = 0.0,
 		cursor = nil, mode = "play", module = 1, menu = 1, toast = nil, toast_t = 0.0,
 		cam = v(x, spawn_at.y + 2, 0), mined = 0, placed = 0, built = 0, kills = 0,
@@ -93,6 +96,7 @@ function M.add(p: any): any
 	k.tool = world.spawn("cube", { pos = v(x, -50, 0), size = v(0.1, 0.1, 0.5), color = LOOK_TOOL.color, roughness = 0.4, metal = 0.6, solid = false, tag = "tool" })
 	k.frame = frame_cubes(CURSOR)
 	k.fill = world.spawn("cube", { pos = v(0, -50, 0), size = 0.1, color = CURSOR, emissive = 0.12, solid = false, visible = false, tag = "cursor" })
+	k.reticle = world.spawn("sphere", { pos = v(0, -50, 0), size = 0.14, color = CURSOR, emissive = 0.12, solid = false, visible = false, tag = "cursor" })
 	table.insert(keepers, k)
 	return k
 end
@@ -103,6 +107,7 @@ function M.remove(id: number)
 			if k.human then humans.remove(k.human) end
 			world.remove(k.tool)
 			world.remove(k.fill)
+			world.remove(k.reticle)
 			for _, f in k.frame do world.remove(f) end
 			table.remove(keepers, i)
 			return
@@ -128,6 +133,9 @@ M.toast = toast
 -- The hotbar: pick, blade, then what you carry.
 function M.hotbar(k: any): { any }
 	local bar = { { kind = "pick" }, { kind = "blade" } }
+	for _, id in Spells.ORDER do
+		if (k.inv[id] or 0) > 0 then table.insert(bar, { kind = "wand", id = id }) end
+	end
 	for _, id in HOTBAR_ITEMS do
 		local n = k.inv[id] or 0
 		if n > 0 then table.insert(bar, { kind = "item", id = id, n = n }) end
@@ -525,6 +533,35 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 		return
 	end
 
+	-- Wands: aim with the right stick (else where you face, tilted by the
+	-- left stick), RT casts. Mana comes back by itself.
+	k.mana = min(Spells.MANA, k.mana + Spells.REGEN * dt)
+	k.cast_cd = max(0, k.cast_cd - dt)
+	if sel.kind == "wand" then
+		local ax, ay = inp.aim_x or 0, inp.aim_y or 0
+		local m = math.sqrt(ax * ax + ay * ay)
+		if m > 0.35 then
+			k.aim = { ax / m, ay / m }
+			k.face = if ax > 0.1 then 1 elseif ax < -0.1 then -1 else k.face
+		else
+			local ty = if inp.move_y > 0.5 then 0.7 elseif inp.move_y < -0.5 then -0.7 else 0
+			local l = math.sqrt(1 + ty * ty)
+			k.aim = { k.face / l, ty / l }
+		end
+		k.cursor = nil
+		if held.right_trigger and k.cast_cd <= 0 then
+			local w = Spells.WANDS[sel.id]
+			local cx, cy = chest(k)
+			local need = if w.delay > 0 then w.mana else w.mana * dt
+			if k.mana >= need then
+				k.mana -= Spells.cast(k, sel.id, cx + k.aim[1] * 0.5, cy + k.aim[2] * 0.5, k.aim[1], k.aim[2], dt)
+				k.cast_cd = w.delay
+				k.swing = max(k.swing, 0.12)
+			end
+		end
+		return
+	end
+
 	-- The cursor: right stick, else smart.
 	local want = if sel.kind == "item" and held.left_trigger then "place" else "dig"
 	local tx, ty = aim_cursor(k, inp)
@@ -582,6 +619,13 @@ function M.show(k: any, alpha: number?)
 		if hand then
 			world.place(k.tool, hand + v(0, 0, 0.1), 0)
 		end
+	end
+	-- The aim of a wand: a small light a little way out.
+	local sel = selected(k)
+	if k.alive and sel and sel.kind == "wand" and k.mode == "play" then
+		world.set(k.reticle, { pos = v(b.x + k.aim[1] * 1.8, b.y + 1.1 + k.aim[2] * 1.8, 0.4), visible = true })
+	else
+		world.set(k.reticle, { visible = false })
 	end
 	-- Cursor frame: a tile, or the module ghost.
 	local fr = k.frame

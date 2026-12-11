@@ -20,12 +20,20 @@ local R = {
 	{ name = "Verdigris blade", cost = { [T.VERDIGRIS] = 10, [T.LOG] = 4 }, gives = { blade = 3 }, needs = "workbench" },
 	{ name = "Ironbloom pick", cost = { [T.IRONBLOOM] = 10, [T.VERDIGRIS] = 4 }, gives = { pick = 4 }, needs = "workbench" },
 	{ name = "Ironbloom blade", cost = { [T.IRONBLOOM] = 10, [T.VERDIGRIS] = 4 }, gives = { blade = 4 }, needs = "workbench" },
+	{ name = "Bomb wand", cost = { [T.STONE] = 15, [T.LOG] = 6, [T.VERDIGRIS] = 3 }, gives = { item = 111, count = 1 }, needs = "workbench" },
+	{ name = "Fire wand", cost = { [T.AMBER] = 4, [T.LOG] = 8, [T.STONE] = 6 }, gives = { item = 112, count = 1 }, needs = "workbench" },
+	{ name = "Tide wand", cost = { [T.GLOWCAP] = 4, [T.ICE] = 4, [T.STONE] = 6 }, gives = { item = 114, count = 1 }, needs = "workbench" },
 	{ name = "Root idol", cost = { [T.LOG] = 10, [T.DIRT] = 10, [T.VERDIGRIS] = 4 }, gives = { item = I.IDOL, count = 1 }, needs = "workbench" },
 }
 
 local NAMES = {
 	[I.IDOL] = "Root idol",
 	[I.POULTICE] = "Glow poultice",
+	[110] = "Spark wand",
+	[111] = "Bomb wand",
+	[112] = "Fire wand",
+	[113] = "Burrowing wand",
+	[114] = "Tide wand",
 }
 
 return { items = I, recipes = R, names = NAMES,

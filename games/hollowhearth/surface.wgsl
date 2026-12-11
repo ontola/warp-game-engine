@@ -117,6 +117,9 @@ fn hh_base(m: u32) -> vec3<f32> {
         case 34u: { return hh_rgb(0xc9d3dcu); }
         case 35u: { return hh_rgb(0xffb23au); }
         case 36u: { return hh_rgb(0x3b3a3fu); }
+        case 37u: { return hh_rgb(0x8a8580u); }
+        case 38u: { return hh_rgb(0x5e4128u); }
+        case 39u: { return hh_rgb(0x2a2218u); }
         default: { return vec3<f32>(1.0, 0.0, 1.0); }
     }
 }
@@ -170,7 +173,7 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
     let n1 = warp_fbm(q * 2.0, fw);
     let n2 = warp_noise(q * 7.0);
     c *= (0.84 + 0.3 * n1) * (0.86 + 0.28 * grain);
-    let liquid = m == 12u || m == 33u || m == 34u || m == 35u || m == 36u;
+    let liquid = m == 12u || m == 33u || m == 34u || m == 35u || m == 36u || m == 39u;
 
     if m == 2u {
         c = hh_rgb(0x5d9b3au) * (0.8 + 0.4 * grain);
@@ -180,6 +183,10 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
         c = hh_rgb(0x2a6fb8u) * (0.75 + 0.4 * w);
         glow = smoothstep(0.78, 0.95, w) * 0.12;
         glow_c = hh_rgb(0x9fd8ffu);
+    } else if m == 39u {
+        // Rock oil: near black with an oily sheen that drifts.
+        let w = warp_noise(q * 2.5 + vec2<f32>(s.time * 0.3, 0.0));
+        c = mix(hh_rgb(0x1e1812u), hh_rgb(0x6a4a7au), smoothstep(0.7, 0.95, w) * 0.6);
     } else if m == 34u || m == 36u {
         c *= 0.85 + 0.3 * warp_noise(q * 2.0 + vec2<f32>(0.0, -s.time));
     } else if m == 35u {

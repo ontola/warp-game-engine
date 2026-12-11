@@ -436,6 +436,15 @@ impl World {
         Some(self.sparks.get_or_insert_with(|| render::gpu_particles::GpuParticles::new(capacity)))
     }
 
+    /// The particle pool for a game that emits GPU particles itself
+    /// (`fx.particles`): on whenever this renderer profile draws them.
+    pub(crate) fn gpu_particles(&mut self) -> Option<&mut render::gpu_particles::GpuParticles> {
+        if !self.draws_gpu_particles { return None; }
+        let p = self.sparks.get_or_insert_with(|| render::gpu_particles::GpuParticles::forced(65_536, true));
+        if !p.enabled() { *p = render::gpu_particles::GpuParticles::forced(65_536, true); }
+        Some(p)
+    }
+
     pub fn capacity(&self) -> usize { self.slots.capacity() }
 
     /// The game folder.

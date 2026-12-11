@@ -181,6 +181,8 @@ declare fx: {
 	-- 50-100 % of life (s) and shrinking. flat: in the ground plane only;
 	-- stretch: seconds of velocity as length (streaks); gravity: m/s^2 down.
 	-- Defaults: 12 cubes of 0.12 m, speed 4, life 0.4, emissive 0.06.
+	-- GPU particles: presets sparks, embers, burning, dust; options override.
+	particles: (pos: Vec, opts: { preset: string?, count: number?, speed: { number }?, life: { number }?, size: { number }?, direction: Vec?, velocity: Vec?, spread: number?, radius: number?, glow: number?, additive: boolean?, gravity: number?, drag: number?, turbulence: number?, bounce: number?, stretch: number?, duration: number?, color: Color?, color_end: Color?, shape: string? }?) -> (),
 	burst: (pos: Vec, opts: { color: Color?, emissive: number?, roughness: number?, metal: number?, shape: string?, count: number?, speed: number?, life: number?, size: number?, stretch: number?, gravity: number?, flat: boolean? }?) -> (),
 	-- A ring of thin cubes in the ground plane, growing out to radius (m)
 	-- over life (s). Defaults: radius 2, life 0.35, width 0.08, 24 segments.
@@ -370,7 +372,7 @@ declare cells: {
 	-- with air within depth cells above become mat (grass on dirt).
 	-- `crisp`: cells.fill does not roughen it. `hard`: what cells.circle's
 	-- `hard` must reach to replace it.
-	material: (id: number, opts: { kind: string?, density: number?, hard: number?, flow: number?, emit: number?, life: any?, to: number?, burns: number?, fire: number?, walk: string?, hurt: boolean?, front: number?, skin: { number }?, crisp: boolean? }) -> (),
+	material: (id: number, opts: { kind: string?, density: number?, hard: number?, flow: number?, emit: number?, life: any?, to: number?, burns: number?, fire: number?, walk: string?, hurt: boolean?, front: number?, skin: { number }?, crisp: boolean?, debris: number? }) -> (),
 	-- When a cell of `a` touches `b`: with `chance` per tick, a becomes `to`
 	-- and b becomes `other_to` (lava + water: rock + steam).
 	react: (a: number, b: number, opts: { to: number?, other_to: number?, chance: number? }) -> (),
@@ -414,7 +416,13 @@ declare cells: {
 	set_wall: (x: number, y: number, id: number) -> boolean,
 	-- One tick of the simulation (only where something moved).
 	step: () -> (),
-	stats: () -> { chunks: number, active: number, moved: number, meshed: number, quads: number, dropped: number, step_ms: number },
+	stats: () -> { chunks: number, active: number, moved: number, meshed: number, quads: number, dropped: number, step_ms: number, grains: number, landed: number },
+	-- Clear a ragged circle; `debris` of what was there flies off as grains.
+	explode: (x: number, y: number, r: number, opts: { hard: number?, debris: number?, speed: number?, fire: number?, fire_chance: number? }?) -> { [number]: number },
+	-- Throw n new grains of mat from (x, y) with velocity (vx, vy).
+	spray: (x: number, y: number, vx: number, vy: number, mat: number, n: number, spread: number?) -> (),
+	-- Write every grain in flight near (x, y) into a reshape mesh; returns quads.
+	grains: (mesh: number, x: number, y: number) -> number,
 }
 
 declare plants: {

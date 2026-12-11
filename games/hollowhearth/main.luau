@@ -14,6 +14,7 @@ local Build = require("lib/build")
 local Keepers = require("lib/keepers")
 local Mobs = require("lib/mobs")
 local Hud = require("lib/hud")
+local Spells = require("lib/spells")
 
 local v = vector.create
 
@@ -128,6 +129,22 @@ local function init()
 	World.stream({ v(World.W // 2, World.surface(World.W // 2), 0) }, 200)
 	Mobs.warm()
 	Mobs.reset(hurt)
+	Spells.warm()
+	Spells.reset(hurt, Keepers.list)
+	fx.warm_explosions()
+	-- One mesh for every grain in flight (cells.grains rewrites it each tick).
+	do
+		local Q = 2600
+		local idx = table.create(Q * 6)
+		for q = 0, Q - 1 do
+			local b = q * 4
+			table.insert(idx, b + 1) table.insert(idx, b + 2) table.insert(idx, b + 3)
+			table.insert(idx, b + 1) table.insert(idx, b + 3) table.insert(idx, b + 4)
+		end
+		G.grains = world.mesh({ { data = buffer.create(Q * 4 * 32), indices = idx, surface = surface_kind(), roughness = 1.0 } },
+			{ reshape = 60, solid = false, pos = v(0, -200, 0), tag = "grains" })
+		G.grains_shown = 0
+	end
 	Keepers.warm()
 	Keepers.forget()
 	local x0, y0 = Build.found_hearth(World.W // 2)
@@ -210,6 +227,7 @@ local function tick(dt: number, input: any)
 		Keepers.show(k)
 		Keepers.camera(k, dt)
 	end
+	Spells.tick(dt)
 	Mobs.spawn(dt, Keepers.list(), G.night, G.hearths)
 	Mobs.tick(dt, Keepers.list(), G.night)
 	local boss = Mobs.boss()
@@ -224,6 +242,13 @@ local function tick(dt: number, input: any)
 	World.stream(observers(), 4)
 	cells.step()
 	Mesher.update(observers(), 6)
+	-- Grains in flight, drawn round the middle of the players.
+	local cs0 = cells.stats()
+	if G.grains and (cs0.grains > 0 or G.grains_shown > 0) then
+		local sx, sy, n = 0, 0, 0
+		for _, o in observers() do sx += o.x sy += o.y n += 1 end
+		G.grains_shown = cells.grains(G.grains, sx / n, sy / n)
+	end
 	if G.tick % 6 == 0 then lamps() end
 
 	-- What scripts and the live tools read.
@@ -236,7 +261,8 @@ local function tick(dt: number, input: any)
 	state.meshed = Mesher.built
 	local cs = cells.stats()
 	state.dropped_quads = cs.dropped
-	state.cells = { active = cs.active, step_ms = math.floor(cs.step_ms * 100) / 100, quads = cs.quads }
+	state.cells = { active = cs.active, step_ms = math.floor(cs.step_ms * 100) / 100, quads = cs.quads, grains = cs.grains, landed = cs.landed }
+	state.bolts = Spells.count()
 	local ks = {}
 	for _, k in Keepers.list() do
 		table.insert(ks, { id = k.id, x = math.floor(k.body.x * 10) / 10, y = math.floor(k.body.y * 10) / 10, hp = k.hp,
@@ -316,6 +342,17 @@ local function command(line: string): string?
 		local id = tonumber(words[2]) or T.WATER
 		local n = cells.circle(k.body.x + (tonumber(words[4]) or 0), k.body.y + 1 + (tonumber(words[5]) or 2), tonumber(words[3]) or 1, id, { only = T.AIR })
 		return `poured {n[T.AIR] or 0}`
+	elseif words[1] == "slot" then
+		k.slot = tonumber(words[2]) or 1
+		return "slot"
+	elseif words[1] == "wand" then
+		-- wand ID: hold that wand (gives it when missing).
+		local id = tonumber(words[2]) or Spells.SPARK
+		k.inv[id] = math.max(1, k.inv[id] or 0)
+		for i, it in Keepers.hotbar(k) do
+			if it.id == id then k.slot = i end
+		end
+		return "holding"
 	elseif words[1] == "torch" then
 		World.set(k.body.x + (tonumber(words[2]) or 1), k.body.y + 1, T.TORCH)
 		return "torch"

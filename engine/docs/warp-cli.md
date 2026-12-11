@@ -707,6 +707,17 @@ collision queries, the light and the chunk meshes
 - Queries for bodies and tools: `walk` (collision flags in a box), `circle`
   and `rect` (dig and place, with counts of what went), `major`, `ray`,
   `top`, `light`, `count`.
+- Grains: cells in flight. `cells.explode(x, y, r, {hard, debris, speed,
+  fire, fire_chance})` clears a ragged circle and throws a share of what was
+  there; `cells.spray(x, y, vx, vy, mat, n, spread)` throws new ones (a
+  flame or water jet). Grains fly with gravity and settle as cells again
+  where they land; a material's `debris` id says what it lands as (rock
+  becomes gravel). `cells.grains(mesh, x, y)` draws every grain in one
+  reshape mesh, so thousands of them cost one draw.
+- Looks that change nothing (sparks, embers, dust) go on the GPU with
+  `fx.particles(pos, {preset = "sparks" | "embers" | "burning" | "dust",
+  count, speed, life, size, direction, spread, color, ...})`: they cost the
+  CPU nothing per particle.
 
 Every random choice hashes (x, y, tick), so a run replays exactly.
 games/hollowhearth (lib/world, lib/mesher, lib/body) is the example.
