@@ -1734,6 +1734,38 @@ fn volume_self_transmittance(tree:VolumeTree,grid:vec4<f32>,p:vec3<f32>,sun:vec3
     return exp(-tau);
 }
 
+// Optical depth above this receiver, from the cooked directional cells of
+// the same branch. Select a mip covering the span in at most four intervals.
+fn volume_sky_transmittance(tree: VolumeTree, p: vec3<f32>, world_height: f32) -> f32 {
+    let finest = volume_level_origin(tree.identity.y).w;
+    let local_up = vec3<f32>(tree.inverse[0].y, tree.inverse[1].y, tree.inverse[2].y);
+    let extent = world_height * length(local_up);
+    // The thin-brush response already represents the receiver's own needles.
+    if extent <= finest { return 1.0; }
+    let thickness = extent - finest;
+    let direction = normalize(local_up);
+    let mip = min(u32(floor(log2(max(thickness / (4.0 * finest), 1.0)))), tree.identity.z - 1u);
+    let level = volume_level_at(tree.identity.y + mip);
+    let optical_direction = volume_direction(direction);
+    let stride = max(level.origin_cell.w, thickness * 0.25);
+    let local = vec3<f32>(dot(tree.inverse[0], vec4<f32>(p, 1.0)),
+                          dot(tree.inverse[1], vec4<f32>(p, 1.0)),
+                          dot(tree.inverse[2], vec4<f32>(p, 1.0)));
+    var tau = 0.0;
+    for (var i = 0u; i < 4u; i++) {
+        let start = f32(i) * stride;
+        let width = min(stride, thickness - start);
+        if width <= 0.0 { break; }
+        let midpoint = local + direction * (finest + start + 0.5 * width);
+        let c = vec3<i32>(floor((midpoint - level.origin_cell.xyz) / level.origin_cell.w));
+        if all(c >= vec3<i32>(0)) && all(c < vec3<i32>(level.dims_offset.xyz)) {
+            let address = volume_cell_address(level, vec3<u32>(c));
+            if address != 0u { tau += volume_cell_sigma(address - 1u, optical_direction) * width; }
+        }
+    }
+    return exp(-tau);
+}
+
 @compute @workgroup_size(8,8)
 fn voxel_splat_gbuffer(@builtin(global_invocation_id) id:vec3<u32>) {
     if any(id.xy>=volume_config.size_count.xy) {return;}
@@ -1833,10 +1865,21 @@ fn voxel_splat_gbuffer(@builtin(global_invocation_id) id:vec3<u32>) {
         albedo*=1.0-0.45*clamp(0.6*inner+0.5*low,0.0,1.0);
     }
     let rough_leaf=u32(round(clamp(sample.roughness,0.0,1.0)*255.0))|(u32(round(clamp(sample.leaf_fraction,0.0,1.0)*255.0))<<8u);
-    let own_exit=u32(round(own*255.0))|(u32(round(exit*4.0))<<8u);
+    // The branch grid resolves its own needles. Begin the neighbour sky
+    // query at its upper surface and retain the optical path to that surface.
+    var sky_exit = select(0.0, -1.0, exit >= 63.5);
+    var sky_through = 1.0;
+    if sky_exit >= 0.0 && sample.leaf_fraction > 0.0 && VOXEL_LEAF_PARITY > 0.0 {
+        sky_exit = max(tree.bounds_max.y - p.y, 0.0);
+        if sky_exit > 0.0 {
+            sky_through = volume_sky_transmittance(tree, p, sky_exit);
+        }
+    }
+    let optical = (pack2x16float(vec2<f32>(sky_exit, 0.0)) & 65535u)
+        | (u32(round(own * 255.0)) << 16u) | (u32(round(sky_through * 255.0)) << 24u);
     textureStore(volume_gbuffer,px,vec4<u32>(pack2x16float(albedo.rg),
         (pack2x16float(vec2<f32>(albedo.b,0.0))&0xffffu)|(rough_leaf<<16u),
-        pack2x16float(n.xy),(pack2x16float(vec2<f32>(n.z,0.0))&0xffffu)|(own_exit<<16u)));
+        pack2x16snorm(oct_encode(n)),optical));
 }
 
 @compute @workgroup_size(8,8)

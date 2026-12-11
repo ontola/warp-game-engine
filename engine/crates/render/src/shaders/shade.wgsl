@@ -355,27 +355,25 @@ fn shade_voxel(px: vec2<i32>, size: vec2<u32>, dir: vec3<f32>, depth: f32) {
     let p = hit.xyz / hit.w;
     let dist = distance(p, view.cam.xyz);
     // voxel_splat_gbuffer: albedo, roughness and leaf fraction (unorm8), the
-    // normal, the tree's own sun transmittance (unorm8) and where the sun ray
-    // leaves its box (quarter metres).
+    // octahedral normal, height to the branch's upper boundary (fp16), and
+    // its local transmittance towards the sun and sky (unorm8 each).
     let g = textureLoad(voxel_surface, px, 0);
     let base = vec3<f32>(unpack2x16float(g.x), unpack2x16float(g.y & 0xffffu).x);
-    var n = normalize(vec3<f32>(unpack2x16float(g.z), unpack2x16float(g.w & 0xffffu).x));
+    let n = oct_decode(unpack2x16snorm(g.z));
     let rough = clamp(f32((g.y >> 16u) & 255u) / 255.0, 0.04, 1.0);
     let leaf = f32(g.y >> 24u) / 255.0;
-    // A proxy's own march, or for branch volumes (own 1) the canopy depth
-    // the sun maps see above this point; the smaller of the two. The sky
-    // term counts at most 1.5 m of it: grass under a tree is metres below
-    // the crown, and lost its sky fill too (shadows went nearly black).
+    // The local sun path and the canopy beyond the sun map control direct
+    // shadows. A negative sky height marks a ground-cover receiver.
     let marched = f32((g.w >> 16u) & 255u) / 255.0;
-    let canopy = select(crown_depth(p), 0.0, (g.w >> 24u) == 255u);
+    let sky_exit = unpack2x16float(g.w & 65535u).x;
+    let canopy = select(crown_depth(p), 0.0, sky_exit < 0.0);
     // Inside the sun clipmap the maps hold every caster (mesh leaves and
     // voxel cells) at a fine texel, so the crown shades itself through
     // shadow_at_surface exactly as a mesh tree does: one lighting source at
     // every distance. The canopy estimate only covers the gap beyond it.
     let estimate = 1.0 - sun_clipmap_cover(p);
     let own = min(marched, exp(-CROWN_EXTINCTION_PER_M * canopy * estimate));
-    let own_sky = min(marched, exp(-CROWN_EXTINCTION_PER_M * min(canopy, 1.5) * estimate));
-    let exit = f32(g.w >> 24u) / 4.0;
+    let own_sky = f32(g.w >> 24u) / 255.0;
     let l = light.sun_dir.xyz;
     let v = -dir;
     // Other casters from the sun maps past this tree, its own crown from
@@ -430,14 +428,25 @@ fn shade_voxel(px: vec2<i32>, size: vec2<u32>, dir: vec3<f32>, depth: f32) {
     shadow *= brush_own;
     shadow *= cloud_sun_transmittance(p, l, light.clouds, light.cloud_motion);
     let sun_e = light.sun_color.rgb * light.sun_dir.w * shadow;
-    // Sky reaches a cell through its own crown too. sky_visibility only sees
-    // what lies past the lift, so inner cells lit as if under open sky and
-    // a voxel crown read ~3.5x brighter than the same tree as a mesh (Joep,
-    // 6 November). The crown's sun transmittance stands in for the sky's.
-    let crown_sky = 0.25 + 0.75 * sqrt(min(own_sky, brush_own));
+    // The canopy clipmap combines neighbouring trees with this tree's coarse
+    // crown. A leaf may see the sky through a gap inside that coarse shape.
+    // Keep incident light visible at the actual receiver, including side
+    // light under a bough. Also test the upper edge of this branch, reached
+    // through its cooked needle cells. Both positions are in world space.
+    let local_own = min(marched, exp(-CROWN_EXTINCTION_PER_M * min(canopy, 1.5) * estimate));
+    let local_crown_sky = 0.25 + 0.75 * sqrt(min(local_own, brush_own));
     let sky_lift = VOXEL_SKY_LIFT_OLD * (1.0 - VOXEL_LEAF_PARITY);
-    let sky_vis = sky_visibility(p + n * sky_lift, n) * crown_sky;
-    let back_sky_vis = sky_visibility(p - n * sky_lift, -n) * crown_sky;
+    var sky_vis = sky_visibility(p + n * sky_lift, n) * local_crown_sky;
+    var back_sky_vis = sky_visibility(p - n * sky_lift, -n) * local_crown_sky;
+    if sky_exit > 0.0 && VOXEL_LEAF_PARITY > 0.0 {
+        let upper = p + vec3<f32>(0.0, sky_exit, 0.0);
+        let branch_sky = 0.25 + 0.75 * sqrt(min(own_sky, brush_own));
+        let upper_front = sky_visibility(upper + n * sky_lift, n) * branch_sky;
+        let upper_back = sky_visibility(upper - n * sky_lift, -n) * branch_sky;
+        let parity = clamp(VOXEL_LEAF_PARITY, 0.0, 1.0);
+        sky_vis = mix(sky_vis, max(sky_vis, upper_front), parity);
+        back_sky_vis = mix(back_sky_vis, max(back_sky_vis, upper_back), parity);
+    }
     let refl = reflect(dir, n);
     // No screen-space AO: a voxel's blocky depth darkened its own crown to
     // 60 % of the leaves' sky light (forest_ladder, sun_lux=0).
