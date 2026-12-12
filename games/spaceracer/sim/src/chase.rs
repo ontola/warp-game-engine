@@ -142,7 +142,9 @@ impl Chase {
         } else {
             0.0
         };
-        let reference = (tuning.fov_base + rush*tuning.fov_speed + self.surge*tuning.fov_surge + self.boost*tuning.fov_boost + extreme*4.)
+        // Keep some peripheral vision after boost cuts out, without prolonging shake.
+        let carry = if effects { 0.45 * smooth(350.0, 465.0, speed) } else { 0.0 };
+        let reference = (tuning.fov_base + rush*tuning.fov_speed + self.surge*tuning.fov_surge + self.boost.max(carry)*tuning.fov_boost + extreme*4.)
             .clamp(tuning.fov_base, 100.0);
         let fov = (2.0
             * ((reference.to_radians() * 0.5).tan() * (16.0 / 9.0 / aspect).min(1.0)).atan())
@@ -205,6 +207,26 @@ impl Chase {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn residual_speed_widens_view_without_boost_shake() {
+        let pose = Pose { basis: Mat3::IDENTITY, origin: Vec3::ZERO };
+        for aspect in [8. / 9., 16. / 9., 32. / 9.] {
+            let view = |speed, boosting, effects| {
+                let mut cam = Chase::default();
+                cam.update(pose, speed, boosting, 0., 1. / 120., true, effects, aspect);
+                cam
+            };
+            let coast = view(465., false, true);
+            assert_eq!(coast.boost, 0.);
+            assert!(coast.fov > view(350., false, true).fov);
+            assert!(coast.fov < view(465., true, true).fov);
+            assert_eq!(view(465., false, false).fov, view(0., false, false).fov);
+            if aspect < 2. {
+                assert!((coast.fov - 86.05).abs() < 1e-6);
+            }
+        }
+    }
+
     #[test]
     fn source_chase_camera_through_rolls_and_split_aspects() {
         let cases: serde_json::Value = serde_json::from_str(&crate::oracle("chase")).unwrap();

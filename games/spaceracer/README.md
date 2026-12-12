@@ -6,6 +6,16 @@ valid equal-content performance comparison. Source provenance remains pinned
 in `port-status.json`; original assets and their attribution are retained.
 There is no Godot runtime or Godot build/export step.
 
+## Carrying speed
+
+Hold the throttle and use small steering corrections after a boost or pad.
+The ship keeps more of its excess speed until you brake, turn hard or slide.
+To exit a drift, release the brake and line up with the road. As sideways
+motion settles, steering costs less speed while grip returns.
+
+The chase camera keeps part of the wider boost view above 350 speed units.
+This fades with speed independently of boost shake.
+
 ## Playtest fixes, 5 December 2026 (round 3)
 
 - The road is a slab, not paper: edge walls 4.5 m deep, a keel under the
