@@ -5,8 +5,8 @@
 //!   cargo run -p app --example hello -- --script s.json --out dir
 //!
 //! Shows the pieces every game uses: a scene from primitives, Slots for
-//! objects that come and go, app::Game for tick/draw, a HUD and state().
-use app::{Buttons, Controls, Draw, Frame, Game};
+//! objects that come and go, app::GameLoop for tick/draw, a HUD and state().
+use app::{Buttons, Controls, Draw, Frame, GameLoop};
 use glam::{Affine3A, Quat, Vec3};
 use render::hud::{FontFace, HudDrawList, TextAlign, TextRun};
 use render::scene::{Material, EMISSIVE};
@@ -59,8 +59,7 @@ impl Hello {
     }
 }
 
-impl Game for Hello {
-    fn local_players(&self) -> usize { 1 }
+impl GameLoop for Hello {
 
     fn tick(&mut self, c: &[Controls]) {
         let dt = 1.0 / TICK_HZ;
@@ -109,7 +108,7 @@ impl Game for Hello {
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
     let arg = |k: &str| args.windows(2).find(|w| w[0] == k).map(|w| w[1].clone());
-    let mut game = Hello::new();
+    let mut game = app::Simple(Hello::new());
     if let Some(out) = arg("--shot") {
         let gpu = render::Gpu::new()?;
         let rgba = app::capture(&mut game, &gpu, [960, 540], 30, TICK_HZ)?;

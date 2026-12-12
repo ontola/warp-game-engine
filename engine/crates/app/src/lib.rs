@@ -167,6 +167,23 @@ const HIDDEN_DRAW_EVERY: std::time::Duration = std::time::Duration::from_secs(1)
 /// cap the loop spun at ~1000 fps behind the game being played.
 const OCCLUDED_FRAME: std::time::Duration = std::time::Duration::from_micros(16_667);
 
+/// Minimal game loop. Wrap in Simple to run it on the full shell.
+pub trait GameLoop {
+    fn tick(&mut self, controls: &[Controls]);
+    fn draw(&mut self, frame: &mut Frame) -> Result<Draw, String>;
+    fn local_players(&self) -> usize { 1 }
+    fn state(&self) -> Option<String> { None }
+}
+
+pub struct Simple<T>(pub T);
+
+impl<T: GameLoop> Game for Simple<T> {
+    fn tick(&mut self, controls: &[Controls]) { self.0.tick(controls); }
+    fn draw(&mut self, frame: &mut Frame) -> Result<Draw, String> { self.0.draw(frame) }
+    fn local_players(&self) -> usize { self.0.local_players() }
+    fn state(&self) -> Option<String> { self.0.state() }
+}
+
 pub trait Game {
     /// Local players whose controls the shell gathers.
     fn local_players(&self) -> usize;
