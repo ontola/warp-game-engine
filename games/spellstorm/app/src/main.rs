@@ -38,7 +38,7 @@ fn run() -> Result<(), String> {
             let humans = (numf("--players", 1.0) as usize).max(1);
             let party = party::Party::connect();
             let mut game = play::Spellstorm::with_party(kits::Kits::load(None)?, humans, numf("--bots", 0.0) as usize, seed, party);
-            game.live = live::start(&args, live::game_dir().as_deref())?.map(Box::new);
+            game.live = live::start(&game, &args, live::game_dir().as_deref())?.map(Box::new);
             if !flag("--mute") { game.start_sound(); }
             let cfg = app::Config { title: "Spellstorm".into(), size: [1920, 1080], tick_hz: 60.0, fullscreen: !flag("--windowed"), keyboard: true, pointer: false, frames: numf("--frames", 0.0) as u64, max_render_height: None, target_fps: None };
             app::run(cfg, &mut game)

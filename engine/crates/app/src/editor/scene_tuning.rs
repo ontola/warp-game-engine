@@ -194,6 +194,26 @@ impl SceneTuning {
         json!({"game": self.game, "title": self.title, "controls": controls})
     }
 
+    /// MCP input schema. Use the editor index because labels can repeat.
+    pub fn inspection_schema(&self) -> serde_json::Value {
+        let options: Vec<_> = self.specs.iter().enumerate()
+            .map(|(index, spec)| json!({"const": index, "title": spec.label}))
+            .collect();
+        let properties = if options.is_empty() { json!({}) } else {
+            json!({"index": {"type": "integer", "oneOf": options}})
+        };
+        json!({"type": "object", "properties": properties, "additionalProperties": false})
+    }
+
+    pub fn inspect(&self, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+        let fields = args.as_object().ok_or("expected an object")?;
+        if fields.is_empty() { return Ok(self.snapshot()); }
+        if fields.len() != 1 { return Err("only index is supported".into()); }
+        let index = args["index"].as_u64().and_then(|i| usize::try_from(i).ok())
+            .filter(|&i| i < self.specs.len()).ok_or("invalid scene control index")?;
+        Ok(self.snapshot()["controls"][index].take())
+    }
+
     fn report(&self) -> serde_json::Value {
         let changes: Vec<_> = self
             .specs
@@ -285,6 +305,13 @@ mod tests {
         assert_eq!(t.snapshot()["controls"][0], json!({
             "label": "Glow", "value": 1.5, "default": 1., "min": 0., "max": 2., "step": 0.1
         }));
+        assert_eq!(t.inspection_schema()["properties"]["index"]["oneOf"][0],
+            json!({"const": 0, "title": "Glow"}));
+        assert_eq!(t.inspect(&json!({})).unwrap(), t.snapshot());
+        assert_eq!(t.inspect(&json!({"index": 0})).unwrap()["value"], 1.5);
+        for bad in [json!({"index": 1}), json!({"index": -1}), json!({"value": 2})] {
+            assert!(t.inspect(&bad).is_err());
+        }
         assert!(t.model.controls[0].label.starts_with("* Glow"));
         assert_eq!(
             t.report()["changes"][0],

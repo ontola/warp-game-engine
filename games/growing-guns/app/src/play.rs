@@ -1836,7 +1836,7 @@ pub fn run(args: &Args) -> Result<(), String> {
     game.vis.stadium.bake_in_background = true;
     game.party = crate::party::Party::connect();
     if game.party.is_some() { println!("splitscreen-club: waiting for the party host"); }
-    game.live = crate::live::start(args, game.party.is_some())?.map(Box::new);
+    game.live = crate::live::start(&game, args, game.party.is_some())?.map(Box::new);
     if let (Some(party), Some(file)) = (game.party.as_mut(), game.live.as_ref().and_then(|l| l.token_file())) {
         party.offer_live("Growing Guns can be changed live while you play: damage, fire rate, run and bullet speed, explosions, health, cards for a player, bots, rounds, rules and sounds. Send any request to change the game as it is said.".into(), file);
     }

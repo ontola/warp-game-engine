@@ -256,7 +256,7 @@ pub struct SsLive {
 }
 
 /// `--live [PORT]` (see live::Config::from_args).
-pub fn start(args: &[String], dir: Option<&Path>) -> Result<Option<SsLive>, String> {
+pub fn start(game: &dyn app::Game, args: &[String], dir: Option<&Path>) -> Result<Option<SsLive>, String> {
     let Some(cfg) = live::Config::from_args("spellstorm", args)? else { return Ok(None) };
     let mut roots = Vec::new();
     if let Some(d) = dir {
@@ -268,6 +268,11 @@ pub fn start(args: &[String], dir: Option<&Path>) -> Result<Option<SsLive>, Stri
     let shaders = render::shaders::dir();
     if let Some(d) = &shaders {
         roots.push(Root::new("shaders", d, Reload::Shaders, "the engine's WGSL shading chain from KERN_SHADER_DIR; a write recompiles it on the next frame, a failure keeps the old shaders").extensions(&["wgsl"]));
+    }
+    let mut available = tools();
+    if let Some(panel) = game.scene_tuning() {
+        available.push(ToolSpec::new("inspect_scene", "Read current scene controls, ranges and defaults. Omit index for all controls.",
+            panel.inspection_schema()).read_only());
     }
     let manifest = Manifest {
         name: "Spellstorm".into(),
@@ -282,7 +287,7 @@ pub fn start(args: &[String], dir: Option<&Path>) -> Result<Option<SsLive>, Stri
              - The spells, tomes, monster kinds, biomes and knobs are Luau in mods/base (they reload while the game runs); levels and the rest of the sim are Rust (games/spellstorm/sim): they change with a rebuild.",
             if shaders.is_some() { "The engine's own shaders are in `shaders/` (reload_shaders)." } else { "Start with KERN_SHADER_DIR=engine/crates/render/src/shaders to edit the engine's shaders too." }
         ),
-        tools: tools(),
+        tools: available,
         roots,
         features: Features { state: true, screenshot: true, luau: true, shaders: shaders.is_some(), sound: false },
     };
@@ -440,6 +445,10 @@ impl LiveGame for Ctx<'_> {
     }
 
     fn call(&mut self, tool: &str, args: &Value) -> Reply {
+        if tool == "inspect_scene" {
+            let panel = app::Game::scene_tuning(&*self.g).ok_or("scene controls unavailable")?;
+            return Ok(vec![Content::Json(panel.inspect(args)?)]);
+        }
         let g = &mut *self.g;
         match tool {
             "knobs" => text(g.tuning.list()),

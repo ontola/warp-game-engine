@@ -49,3 +49,11 @@ order. Roads and buildings remain separate. See the terrain_fly example.
 
 All bundled games and the lobby supply quality and join overrides through
 quality_policy and join_player. The older hooks remain for external games.
+
+## MCP scene inspection
+
+Growing Guns and Spellstorm advertise inspect_scene when their live server
+starts with an editor panel. The read-only tool generates its index choices
+from the panel labels. Send {} for the full snapshot or {"index":0} for
+one control. Values come from the current panel at call time. If the panel
+is unavailable during replay the tool returns an error.

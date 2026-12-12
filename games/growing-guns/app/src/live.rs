@@ -29,7 +29,7 @@ pub struct GgLive {
 /// `--live [PORT]` and friends (see live::Config::from_args). Under
 /// Splitscreen Club (`party`) it is on without them, on a free local port, so the
 /// session assistant in the app can change the game (`WARP_LIVE=0`: off).
-pub fn start(args: &Args, party: bool) -> Result<Option<GgLive>, String> {
+pub fn start(game: &dyn app::Game, args: &Args, party: bool) -> Result<Option<GgLive>, String> {
     let cfg = match live::Config::from_args("growing-guns", &args.list)? {
         Some(cfg) => cfg,
         None if party && std::env::var("WARP_LIVE").as_deref() != Ok("0") => {
@@ -52,6 +52,11 @@ pub fn start(args: &Args, party: bool) -> Result<Option<GgLive>, String> {
     if let Some(d) = &shaders {
         roots.push(Root::new("shaders", d, Reload::Shaders, "WGSL shading chain from KERN_SHADER_DIR; a write recompiles it on the next frame, a failure keeps the old shaders").extensions(&["wgsl"]));
     }
+    let mut available = tools();
+    if let Some(panel) = game.scene_tuning() {
+        available.push(ToolSpec::new("inspect_scene", "Read current scene controls, ranges and defaults. Omit index for all controls.",
+            panel.inspection_schema()).read_only());
+    }
     let manifest = Manifest {
         name: "Growing Guns".into(),
         version: env!("CARGO_PKG_VERSION").into(),
@@ -64,7 +69,7 @@ pub fn start(args: &Args, party: bool) -> Result<Option<GgLive>, String> {
             - Shaders: {}",
             if sounds.is_some() { "" } else { "(no sounds folder found)" },
             if shaders.is_some() { "edit WGSL in `shaders/`, then `reload_shaders` (a write reloads too)." } else { "start the game with KERN_SHADER_DIR=engine/crates/render/src/shaders to edit shaders live." }),
-        tools: tools(),
+        tools: available,
         roots,
         features: Features { state: true, screenshot: true, luau: true, shaders: shaders.is_some(), sound: true },
     };
@@ -133,7 +138,7 @@ pub fn serve(args: &Args) -> Result<(), String> {
     // Every seat is a bot; the single view follows player 0 (for screenshots).
     let mut game = Gg::new(world, crate::session::Session::Local, vec![0]);
     game.world.release_cage();
-    game.live = start(args, false)?.map(Box::new);
+    game.live = start(&game, args, false)?.map(Box::new);
     // The game's sound runs as when playing, into a mixer drained in real
     // time and thrown away: triggers, patches and play_sound all work, silently.
     let (mut mix, tx, _crowd) = crate::sounds::offline(None);
@@ -283,6 +288,10 @@ impl LiveGame for Ctx<'_> {
     }
 
     fn call(&mut self, tool: &str, args: &Value) -> Reply {
+        if tool == "inspect_scene" {
+            let panel = app::Game::scene_tuning(&*self.gg).ok_or("scene controls unavailable")?;
+            return Ok(vec![Content::Json(panel.inspect(args)?)]);
+        }
         let tick=self.gg.world.tick;
         let seed=self.gg.world.arena.seed;
         let reply=match tool {
