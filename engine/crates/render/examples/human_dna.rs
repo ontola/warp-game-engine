@@ -6,7 +6,8 @@ use render::{
 };
 
 fn main() -> Result<(), String> {
-    let faces = std::env::args().any(|arg| arg == "--faces");
+    let hair = std::env::args().any(|arg| arg == "--hair");
+    let faces = hair || std::env::args().any(|arg| arg == "--faces");
     let (w, h) = if faces { (720, 800) } else { (2880, 1800) };
     let position = |i: usize| Vec3::X * ((i as f32 - 1.5) * 0.79);
     // Seed, height, weight, muscle, shoulder balance, age and shirt dye.
@@ -21,6 +22,13 @@ fn main() -> Result<(), String> {
         .enumerate()
         .map(
             |(i, (seed, height_m, weight_kg, muscle, shape, age_years, shirt))| {
+                if hair {
+                    let mut dna = Dna::seeded(seed, [1.75, 1.75]);
+                    dna.age_years = age_years;
+                    let person = Instance::from_dna(seed, position(i), 0.32, dna, Some(shirt));
+                    // A young curl, a blond crop, a bob and a receding grey cut.
+                    return person.street_body([7, 1, 4, 1][i]);
+                }
                 if faces {
                     // Same identity, lighting and weight. Sweep only the androgen control.
                     let mut dna = Dna::seeded(10409, [1.75, 1.75]);
@@ -78,9 +86,10 @@ fn main() -> Result<(), String> {
         wgpu::TextureUsages::RENDER_ATTACHMENT,
     );
     let camera = if faces {
+        let eye_level = if hair { 1.618 } else { 1.60 };
         Camera {
-            pos: Vec3::new(0., 1.60, 1.95),
-            target: Vec3::Y * 1.60,
+            pos: Vec3::new(0., eye_level, 1.95),
+            target: Vec3::Y * eye_level,
             near: 0.04,
             fov_y: 10.74f32.to_radians(),
         }
@@ -131,7 +140,9 @@ fn main() -> Result<(), String> {
         image::imageops::FilterType::Lanczos3,
     );
     resolved
-        .save(if faces {
+        .save(if hair {
+            "build/human-hair.png"
+        } else if faces {
             "build/human-faces.png"
         } else {
             "build/human-dna.png"

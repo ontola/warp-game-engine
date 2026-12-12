@@ -79,7 +79,8 @@ fn grow_strand(vid:u32,style:u32,seed:u32,weights:vec4<f32>,clock:f32)->Fibre {
     let loose=strand_hash(salt+8u);
     let end=max(-.022-.06*loose,start-(.24+.69*strand_hash(key+1u)+.15*strand_hash(salt+13u)));
     let h=mix(start,end,t);
-    let dir=sin(6.283185*a0+1.3)+.25;
+    let sweep=strand_hash(seed+118u);
+    let dir=sin(6.283185*a0+1.05+.5*sweep)+.62*sweep;
     let curl=6.283185*((1.7+.7*loose)*t+strand_hash(key+9u));
     let a=a0+t*dir*select(.116,.033,style==2u)+.006*t*(loose-.5)
         +select(0.,.013*sin(curl),style==2u);
@@ -89,8 +90,12 @@ fn grow_strand(vid:u32,style:u32,seed:u32,weights:vec4<f32>,clock:f32)->Fibre {
     let normal=normalize(radial+vec3<f32>(0.,.08+2.4*max(h,0.)*max(h,0.),0.));
     var p=groom_surface(style,a,h,weights);
     let wave=sin(clock*2.7+f32(seed%157u)*.05+theta);
-    p+=normal*(.0003+.0017*sin(3.14159*t)+.0019*loose*t*t
-              +select(0.,.0013*cos(curl),style==2u));
+    // Shape the silhouette in locks, with a sparse layer of escaping tips.
+    let lift=strand_hash(key+83u);
+    let fly=smoothstep(.92,1.,loose);
+    let arch=sin(3.14159*t)*(.001+.0035*lift*lift);
+    p+=normal*(.0002+arch+(.0016*loose+.004*fly)*t*t
+              +select(0.,.0019*t*cos(curl),style==2u));
     p+=across*(.0016*wave*t*t+.0013*sin(4.*t+theta)*t);
     p.y+=min(h,0.)*.075;
     // Fade tips as they enter the brow/eye opening. The fitted side hair
@@ -98,5 +103,21 @@ fn grow_strand(vid:u32,style:u32,seed:u32,weights:vec4<f32>,clock:f32)->Fibre {
     let clearance=max(p.y-.942,max(abs(p.x)-.041,.021-p.z));
     let radius=mix(.00014,.00027,strand_hash(salt+5u))*(1.-.90*t*t)*smoothstep(0.,.010,clearance);
     let tangent=normalize(cross(across,normal)+(.42*dir+select(0.,.65*cos(curl),style==2u))*across);
-    return Fibre(p,normal,across,tangent,mix(.60,1.20,strand_hash(salt+6u)),side,radius);
+    let lock_shade=mix(.72,1.17,strand_hash(key+3u));
+    let shade=lock_shade*mix(.72,1.20,strand_hash(salt+6u))*mix(.74,1.10,t);
+    return Fibre(p,normal,across,tangent,shade,side,radius);
+}
+
+// Two shifted longitudinal lobes: a tight surface reflection and a broader
+// return through pigmented fibres. Inputs and output use linear light.
+fn hair_reflection(t:vec3f, n:vec3f, eye:vec3f, light_dir:vec3f, pigment:vec3f)->vec3f {
+    let h=eye+light_dir;
+    let along=dot(t,h)*inverseSqrt(max(dot(h,h),1e-6));
+    let offset=vec2f(along+0.075,along-0.18);
+    let lobe=pow(max(vec2f(0.),1.-offset*offset),vec2f(52.,15.));
+    let rim=1.-clamp(dot(n,eye),0.,1.);
+    let facing=clamp(0.28+0.72*dot(n,light_dir),0.,1.);
+    let back=max(0.,-dot(eye,light_dir))*rim*rim;
+    return facing*(vec3f(0.044*lobe.x)+0.13*lobe.y*sqrt(pigment))
+        +back*(0.014+0.16*sqrt(pigment));
 }

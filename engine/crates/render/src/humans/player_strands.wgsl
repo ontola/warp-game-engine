@@ -29,7 +29,15 @@ fn grown_fibre(vid:u32,first:u32,width:f32)->Fibre {
     let normal=normalize(at.xyz-vec3<f32>(0.,.925,-.008));
     let t=f32(k)/9.;
     let radius=mix(.00013,.00024,strand_hash(base))*(1.-.85*t*t*t*t)*width;
-    return Fibre(at.xyz,normal,cross(tangent,normal),tangent,at.w,side,radius);
+    // Nearby locks share a gust. Use distance from the root, so a cut
+    // strand's repeated endpoint stays coincident and short cuts stay still.
+    let root=grown[base].xyz;
+    let reach=length(at.xyz-root);
+    let free=smoothstep(.03,.16,reach)*(1.-smoothstep(.88,.96,at.y));
+    let phase=cam.clock*1.9+root.x*17.+root.z*11.-reach*6.;
+    let sway=vec3f(.004*sin(phase)+.0015*sin(2.4*phase),0.,.002*cos(phase));
+    let p=at.xyz+free*sway;
+    return Fibre(p,normal,cross(tangent,normal),tangent,at.w,side,radius);
 }
 @group(1) @binding(0) var<uniform> view:View;
 @group(1) @binding(2) var<uniform> light:Light;
@@ -63,14 +71,19 @@ struct StrandOut { @builtin(position) clip:vec4<f32>, @location(0) world:vec3<f3
     else {f=grow_strand(id%VERTICES_PER_HEAD,g.info.z,g.info.w,g.weights,cam.clock);}
     let world=affine(r,affine(b,g.fit*vec4<f32>(f.p,1.)));
     let normal=normalize(affine(r,affine(b,g.fit*vec4<f32>(f.normal,0.))).xyz);
-    let tangent=normalize(affine(r,affine(b,g.fit*vec4<f32>(f.tangent,0.))).xyz);
+    let axis=affine(r,affine(b,g.fit*vec4<f32>(f.tangent,0.))).xyz;
+    let tangent=axis*inverseSqrt(max(dot(axis,axis),1.e-12));
     let projected=cross(normalize(world.xyz-view.cam.xyz),tangent);
     let across=projected*inverseSqrt(max(dot(projected,projected),1.e-8));
     let pixel=max((cam.vp*world).w,.01)/cam.focal;
     let radius=f.radius*length(g.fit[1].xyz);
     let filtered=max(radius,.76*pixel);
     let edge=world.xyz+across*(f.side*filtered);
-    return StrandOut(cam.vp*vec4<f32>(edge,1.),world.xyz,normal,mix(g.tint.rgb,vec3<f32>(.72,.71,.69),floor(f.tint*.5)/8.)*(f.tint-2.*floor(f.tint*.5)),tangent,vec2<f32>(f.side,radius/filtered));
+    let grey=floor(f.tint*.5);
+    let dye=mix(g.tint.rgb,vec3f(.72,.71,.69),grey/8.)*(f.tint-2.*grey);
+    let lengthwise=f32((id/6u)%9u+u32(id%6u==1u || id%6u>=4u))/9.;
+    let shade=mix(.66,1.08,smoothstep(0.,.78,lengthwise));
+    return StrandOut(cam.vp*vec4<f32>(edge,1.),world.xyz,normal,dye*shade,tangent,vec2<f32>(f.side,radius/filtered));
 }
 @fragment fn strand_light(v:StrandOut)->@location(0) vec4<f32> {
     let n=normalize(v.normal);
@@ -86,11 +99,10 @@ struct StrandOut { @builtin(position) clip:vec4<f32>, @location(0) world:vec3<f3
     let sun=wrap*light.sun_dir.w*visibility;
     let ambient=max(light.sh[0].rgb*.282095,vec3<f32>(light.fog_sampling.z));
     let eye=normalize(view.cam.xyz-v.world);
-    let half_dir=normalize(light.sun_dir.xyz+eye);
-    let along=dot(normalize(v.tangent),half_dir);
-    let sheen=.021*pow(max(0.,1.-(along+.09)*(along+.09)),25.);
-    let pigment=mix(v.color,vec3<f32>(dot(v.color,vec3<f32>(.3,.59,.11))),.19);
-    let radiance=(pigment*ambient+(pigment+sheen)*sun*light.sun_color.rgb)/PI;
+    let pigment=mix(v.color,vec3<f32>(dot(v.color,vec3<f32>(.3,.59,.11))),.12);
+    let sheen=hair_reflection(tangent,n,eye,light.sun_dir.xyz,pigment);
+    let direct=pigment*sun+sheen*light.sun_dir.w*visibility;
+    let radiance=(pigment*ambient+direct*light.sun_color.rgb)/PI;
     let ray=v.world-view.cam.xyz; let d=length(ray);
     let alpha=.88*v.edge.y*(1.-smoothstep(.26,1.,abs(v.edge.x)));
     return vec4<f32>(alpha*apply_distance_fog(radiance,d,ray/max(d,.001)),alpha);

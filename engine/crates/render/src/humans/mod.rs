@@ -502,7 +502,7 @@ impl ReviewRenderer {
                 primitive: Default::default(),
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(true),
+                    depth_write_enabled: Some(entry != "crowd_strand"),
                     depth_compare: Some(if game.is_some() {
                         wgpu::CompareFunction::Greater
                     } else {
@@ -522,7 +522,7 @@ impl ReviewRenderer {
                         } else {
                             wgpu::TextureFormat::Rgba8Unorm
                         },
-                        blend: None,
+                        blend: (entry == "crowd_strand").then_some(wgpu::BlendState::ALPHA_BLENDING),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),

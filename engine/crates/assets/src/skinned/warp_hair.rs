@@ -483,9 +483,9 @@ fn grow(root: Vec3, normal: Vec3, cut: Cut, skull: &Skull, id: u32) -> [Vec3; PO
     // instead of stacking on one coil.
     let loose = (length / 0.03).clamp(1., 1.6);
     let spiral = (
-        (0.0020 + 0.0012 * of_tuft(4)) * (0.8 + 0.35 * roll(13)) * loose,
+        (0.0020 + 0.0012 * of_tuft(4) + 0.00055 * (1.6 - loose)) * (0.8 + 0.35 * roll(13)) * loose,
         std::f32::consts::TAU / ((0.0065 + 0.004 * of_tuft(5)) * loose) * if tuft & 1 == 0 { 1. } else { -1. },
-        std::f32::consts::TAU * of_tuft(6) + 1.6 * (roll(17) - 0.5),
+        std::f32::consts::TAU * of_tuft(6) + 2.8 * (roll(17) - 0.5),
     );
     // Every coiled hair also kinks its own way as it grows, so a mass of
     // it is hairs in all directions and not a brush of spokes.

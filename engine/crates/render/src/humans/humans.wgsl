@@ -272,7 +272,7 @@ fn artifact_sample(tile:u32, uv:vec2<f32>) -> vec4<f32> {
     @location(3) tags:vec4<u32>,@location(4) bones:vec4<f32>,@location(5) face0:vec4<f32>,
     @location(6) face1:vec4<f32>,@location(7) face2:vec4<f32>,@location(8) face3:vec4<f32>,
     @builtin(instance_index) idx:u32)->V {
-    return pose_vertex(position,direction,pivot,tags,bones,face0,face1,face2,face3,draw_ids[tags.z*u32(camera.settings.w)+idx]);
+    return pose_vertex(position,direction,pivot,tags,bones,face0,face1,face2,face3,vec3f(0.),draw_ids[tags.z*u32(camera.settings.w)+idx]);
 }
 // identity.y stores 10 pigment bits, 7 muscle bits and 7 age bits.
 fn face_identity(id:vec4<f32>)->vec4<f32> {
@@ -283,16 +283,39 @@ fn face_band(y:f32, center:f32, radius:f32)->f32 {
     let t=max(0.,1.-d*d);
     return t*t;
 }
+// Apply the same volume and sway to the cutout and the fine hair.
+// The crown lifts away from the head, the hem of a bob moves as a unit.
+fn groom_offset(p:vec3f, style:u32, seed:f32, time:f32)->vec3f {
+    let crown=smoothstep(.949,1.005,p.y);
+    let wave=sin(p.x*95.+p.z*61.+seed*23.);
+    let side=2.*seed-1.;
+    if style==1u {
+        let hem=1.-smoothstep(.85,.96,p.y);
+        let swing=sin(time*1.85+seed*17.+p.z*19.-hem);
+        let bend=sin(86.*p.y+31.*p.z+seed*11.);
+        return vec3f(hem*(.003*swing+.0027*bend),crown*.003,hem*.0015*swing);
+    }
+    let lift=select(.005,.009,style==2u)*crown;
+    return vec3f(side*.004*crown,lift*(.74+.35*wave+.28*side),lift*.35);
+}
 fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<u32>,bones:vec4<f32>,
-    face0:vec4<f32>,face1:vec4<f32>,face2:vec4<f32>,face3:vec4<f32>,seat:SeatLight)->V {
+    face0:vec4<f32>,face1:vec4<f32>,face2:vec4<f32>,face3:vec4<f32>,hair_axis:vec3f,seat:SeatLight)->V {
     let rest=position.xyz*1.2; let normal=direction.xyz; let center=pivot.xyz;
     let tagged_mat=tags.x; let arm=f32(tags.y)-1.; let bin=tags.z;
     let a=actor(seat.index);
+    var axis_world=hair_axis;
     var p=rest; var n=normal; var anchor=center;
     let anatomical=bin==4u && center.z< -0.9;
     var o:V;
     let mat=tagged_mat & 31u;
     let mask=tagged_mat >> 5u;
+    if mat>=20u {
+        // Approximate flow on the underlying groom between the fine ribbons.
+        let dome=normalize(rest-vec3f(0.,.938,.002));
+        let comb=select(vec3f(.45,-.65,.42),vec3f(sign(rest.x)*.46,-1.,-.12),mat==21u);
+        axis_world=comb-dome*dot(dome,comb);
+        n=dome;
+    }
     // People store wardrobe + 1 in the low nine bits. Zero is a stand.
     let appearance=u32(max(0.,a.color.w-1.));
     let outfit=appearance & 3u;
@@ -344,6 +367,9 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
             let raw=squared*squared+0.001;
             let weights=raw/dot(raw,vec4<f32>(1.));
             p+=section*0.055*(face0.xyz*weights.x+face1.xyz*weights.y+face2.xyz*weights.z+face3.xyz*weights.w);
+            if mat>=20u || mat==7u {
+                p+=section*groom_offset(p/section,u32(a.identity.z*3.),a.identity.x,camera.settings.x);
+            }
             if rest.y>0.79 {
                 let features=u32(a.identity.w*16777216.);
                 let androgen=f32(features&63u)/31.5-1.;
@@ -480,6 +506,7 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
             p=turn_xz(p,turn);
             n=vec3<f32>(n.x,nod*n.yz);
             n=turn_xz(n,turn);
+            axis_world=turn_xz(vec3f(axis_world.x,nod*axis_world.yz),turn);
             anchor=vec3<f32>(anchor.x,pivot.yz+nod*(anchor.yz-pivot.yz));
             anchor=turn_xz(anchor,turn);
         }
@@ -492,6 +519,8 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
             let waist=vec2<f32>(0.,0.49-drop);
             p=turn_xz(p,twist);
             p=vec3<f32>(waist+lean*(p.xy-waist),p.z);
+            axis_world=turn_xz(axis_world,twist);
+            axis_world=vec3f(lean*axis_world.xy,axis_world.z);
             n=turn_xz(n,twist);
             n=vec3<f32>(lean*n.xy,n.z);
             anchor=turn_xz(anchor,twist);
@@ -515,6 +544,7 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
     if mat==2u || mat==14u {dye=a.color.y;}
     if mat==3u {dye=a.color.z;}
     o.color=unpack4x8unorm(u32(dye)).rgb;
+    if mat==7u || mat>=20u {o.color=rot*axis_world;}
     o.appearance=appearance; o.mat=select(mat,1u,!anatomical && arm!=0. && mat==4u && outfit!=1u && rest.y>0.558); o.identity=a.identity; o.disc=disc; return o;
 }
 @vertex fn crowd_strand(@builtin(vertex_index) id:u32,@builtin(instance_index) idx:u32)->V {
@@ -524,10 +554,22 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
     let style=u32(a.identity.z*3.);
     let fibre=grow_strand(id,style,u32(a.identity.x*16777216.),w,camera.settings.x);
     let zero=vec4<f32>(0.);
-    // Tag 7 applies the common head rig.
-    var v=pose_vertex(vec4<f32>((fibre.p+fibre.across*fibre.side*fibre.radius)/1.2,0.),vec4<f32>(fibre.normal,0.),vec4<f32>(0.,0.,-1.,0.),
-        vec4<u32>(7u,1u,4u,0u),zero,zero,zero,zero,vec4<f32>(0.,0.,0.,1.),seat);
-    v.mat=23u; v.uv.x=fibre.tint;
+    // Pose the centreline and tangent together. Expand perpendicular to
+    // the projected hair so edge-on ribbons retain their coverage.
+    var v=pose_vertex(vec4f(fibre.p/1.2,0.),vec4f(fibre.normal,0.),vec4f(0.,0.,-1.,0.),
+        vec4<u32>(7u,1u,4u,0u),zero,zero,zero,zero,vec4f(0.,0.,0.,1.),fibre.tangent,seat);
+    let right=camera.right.xyz;
+    let up=camera.up.xyz;
+    let perpendicular=right*dot(up,v.color)-up*dot(right,v.color);
+    let across=perpendicular*inverseSqrt(max(1e-8,dot(perpendicular,perpendicular)));
+    let pixel=max(v.pos.w,0.01)/camera.settings.y;
+    let radius=fibre.radius*a.size_phase.y;
+    let filtered=max(radius,0.78*pixel);
+    v.world+=across*(fibre.side*filtered);
+    v.pos=camera.vp*vec4f(v.world,1.);
+    v.mat=23u;
+    v.disc.x=fibre.side;
+    v.uv=vec2f(fibre.tint,radius/filtered*smoothstep(70.,106.,0.22/pixel));
     return v;
 }
 fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
@@ -543,15 +585,33 @@ fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
     let base_hair=vec3<f32>(vec3<u32>(hair_bits>>8u,hair_bits>>4u,hair_bits) & vec3<u32>(15u))/15.;
     let years=18.+f32(u32(v.identity.y*16777216.)&127u);
     let grey=smoothstep(35.+16.*id.x,79.,years);
-    let hair=mix(base_hair,vec3<f32>(0.68,0.67,0.64),grey);
-    // A receding short cut exposes the scalp at the temples first.
-    // Test both the textured cap and the guide strands in head space.
-    if (v.mat==20u || (v.mat==23u && id.z<1./3.)) && years>38. {
-        let recession=smoothstep(38.,76.,years)*smoothstep(0.20,0.82,id.x);
-        let temple=smoothstep(0.006,0.033,abs(p.x));
-        if p.z>0.066-recession*(0.059+0.009*temple) {discard;}
+    var hair=mix(base_hair,vec3<f32>(0.68,0.67,0.64),grey);
+    var density=1.;
+    if v.mat>=20u {
+        // Use head-space coordinates so the hairline does not crawl when
+        // the camera moves. Narrow locks break up the falloff at the temples.
+        let temple=smoothstep(.012,.042,abs(p.x));
+        let phase=dot(p,vec3f(640.,-210.,370.))+id.x*27.;
+        let locks=.55*sin(phase)+.30*sin(phase*2.7)+.15*sin(phase*6.3);
+        let silver=clamp(grey+grey*(1.-grey)*(.75*temple+.50*locks),0.,1.);
+        hair=mix(base_hair,vec3f(.72,.71,.69),silver)*(.96+.12*locks);
+        if id.z<1./3. {
+            let recession=smoothstep(38.,76.,years)*smoothstep(.20,.82,id.x);
+            let edge=.066-recession*(.059+.009*temple)-p.z+.003*locks;
+            density=mix(1.,smoothstep(-.003,.005,edge),smoothstep(0.,.14,recession));
+        }
+        if id.z<1./3. || id.z>=2./3. {
+            let front=smoothstep(.013,.044,p.z);
+            let edge=p.y-select(.963,.966,id.z<1./3.)+.014*temple+.002*locks;
+            density*=mix(1.,smoothstep(-.006,.010,edge),front);
+            // Feather the sideburn into the hair above the ear.
+            let sideburn=(1.-smoothstep(.927,.959,p.y))*temple*smoothstep(.003,.029,p.z);
+            density*=1.-sideburn*(.58+.22*locks);
+        }
+        if density<.04 {discard;}
     }
     let wardrobe=v.appearance & 511u;
+    var alpha=1.;
     var color=v.color;
     var specular=0.;
     var gloss=32.;
@@ -597,7 +657,7 @@ fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
     case 13u,20u,21u,22u: {
         let tile=select(7u,v.mat-20u+3u,v.mat>=20u);
         let strand=artifact_sample(tile,v.uv);
-        if strand.a<0.43 {discard;}
+        if strand.a*density<0.43 {discard;}
         let brow=mix(mix(vec3<f32>(0.09,0.065,0.05),vec3<f32>(0.47,0.36,0.26),f32(hair_bits>>12u)/5.),skin,0.20);
         // Use the same source highlights as the fitted player grooms. In
         // particular the light bob texture must retain a dark selected tint.
@@ -605,6 +665,10 @@ fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
         let luma=dot(strand.rgb,vec3<f32>(0.3,0.5,0.2));
         let fibre=0.22+0.72*sqrt(min(1.1,luma*(255./highlights[tile-3u])));
         color=select(hair,mix(brow,vec3<f32>(0.62),0.6*grey*grey),v.mat==13u)*fibre;
+        if v.mat>=20u {
+            // Let scalp colour show through the thin band next to the roots.
+            color=mix(skin*.86,color,smoothstep(.28,.92,density));
+        }
     }
     case 6u: {
         let clock=camera.settings.x+17.*id.x;
@@ -619,7 +683,10 @@ fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
         specular=0.95; gloss=95.;
     }
     case 7u: {color=hair;}
-    case 23u: {color=hair*v.uv.x;}
+    case 23u: {
+        color=hair*v.uv.x;
+        alpha=density*v.uv.y*(1.-smoothstep(0.32,1.,abs(v.disc.x)));
+    }
     default: {}
     }
     let sun=select(normalize(vec3<f32>(-0.65,0.85,0.5)),camera.sun.xyz,camera.game.x>0.);
@@ -630,16 +697,22 @@ fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
         let lamp=v.direction_sun.xyz;
         lamp_glint=specular*pow(max(dot(n,normalize(eye_dir+lamp)),0.),gloss)*max(dot(n,lamp),0.);
     }
+    var reflection=vec3f(0.);
+    if v.mat>=20u {
+        let t=v.color*inverseSqrt(max(dot(v.color,v.color),1e-8));
+        let sheen=density*select(.65,1.,v.mat==23u)*select(1.,.58,id.z>=2./3.);
+        reflection=sheen*hair_reflection(t,n,eye_dir,sun,color*color);
+    }
     if camera.game.x>0. {
         let direct=camera.sun_color.rgb*camera.game.w*v.direction_sun.w*max(dot(n,camera.sun.xyz),0.);
         // Wrapped diffuse retains opposing lamps when their first moments cancel.
         let local=v.lamps*max(0.,0.25+0.75*dot(n,v.direction_sun.xyz));
         let irradiance=camera.game.z*(0.5+0.25*n.y)+direct+local;
         return vec4<f32>(pow(max(color,vec3<f32>(0.)),vec3<f32>(2.2))*irradiance/3.14159+
-            (sun_glint*camera.sun_color.rgb*camera.game.w*v.direction_sun.w+lamp_glint*v.lamps)/3.14159,1.);
+            ((sun_glint+reflection)*camera.sun_color.rgb*camera.game.w*v.direction_sun.w+lamp_glint*v.lamps)/3.14159,alpha);
     }
     let light=0.68+0.33*max(dot(n,sun),0.)+0.07*n.y;
-    return vec4<f32>(clamp(color*light+sun_glint,vec3<f32>(0.),vec3<f32>(1.)),1.);
+    return vec4<f32>(clamp(color*light+sun_glint+reflection,vec3<f32>(0.),vec3<f32>(1.)),alpha);
 }
 
 @fragment fn fs_review(v:V)->@location(0) vec4<f32> {
@@ -653,7 +726,7 @@ fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
         return vec4f(exposed/(1.+exposed),1.);
     }
     let ray = v.world - view.cam.xyz;
-    let radiance = human_color(v,normalize(-ray)).rgb;
+    let shaded = human_color(v,normalize(-ray));
     let d = length(ray);
-    return vec4<f32>(apply_distance_fog(radiance, d, ray / max(d, 1e-6)), 1.0);
+    return vec4<f32>(apply_distance_fog(shaded.rgb, d, ray / max(d, 1e-6)), shaded.a);
 }
