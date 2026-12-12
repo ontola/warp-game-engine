@@ -57,3 +57,11 @@ starts with an editor panel. The read-only tool generates its index choices
 from the panel labels. Send {} for the full snapshot or {"index":0} for
 one control. Values come from the current panel at call time. If the panel
 is unavailable during replay the tool returns an error.
+
+## Placement cache
+
+placement::CellCache stores samples for a seed, terrain style, shared
+constraint world and a caller-supplied rule key. Include any extra placement
+inputs in the key. terrain_fly uses the grass variant offset. A different
+world allocation invalidates cells even when its contents match. Moving
+the camera only evicts cells outside the streaming window.

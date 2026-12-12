@@ -97,7 +97,7 @@ const GRASS_CELL_OVERLAP: f32 = 1.0;
 /// the next population and returns it alongside the matching centre.
 #[derive(Default)]
 struct GrassCells {
-    placements: std::collections::HashMap<(i32, i32), Option<WorldRoot>>,
+    placements: render::placement::CellCache<usize, Option<WorldRoot>>,
 }
 struct ForestArea {
     centre: Vec3,
@@ -498,7 +498,7 @@ impl Game for Fly {
                 let biome=environment(self.style).biome;let world=World {tree_density:self.world.tree_density/0.6*biome.tree_density,..self.world};let track=self.current_track().cloned();let lands=self.lands();
                 let mut grass = std::mem::take(&mut self.grass_cells);
                 background(move || {
-                    let roots = forest(seed, &style, &lands, centre, world, track.as_deref(), &mut grass);
+                    let roots = forest(seed, &style, &lands, centre, world, track.as_ref(), &mut grass);
                     let _ = tx.send((ForestArea { centre, grass }, preparation.prepare(&roots)));
                 });
                 self.forest_building=Some(rx);
@@ -754,7 +754,7 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
     scene.add_texture(&root.join("mossy_rock_albedo.jpg"))?;
     let material = scene.add_material(Material { tint: [1.0; 3], layer: t0, roughness: 0.9, flags: TERRAIN | SURFACE, scale: 4.0, metal: 0.0 });
     if world.trees || world.grass {
-        let roots = forest(seed, &style, lands, centre, world, track.as_deref(), &mut grass);
+        let roots = forest(seed, &style, lands, centre, world, track.as_ref(), &mut grass);
         recipe_spruces(&mut scene, lands, palette.meadow_dry_season, world, &roots, world.branch_slots)?;
     }
     // Beyond the trees the terrain draws the same forest as colour, out to
@@ -986,12 +986,12 @@ fn recipe_spruces(scene:&mut Scene,lands:&render::biome::Lands,season:f32,world:
 /// Trees within `world.tree_radius` of `centre`, from the engine's forest
 /// field (the distant terrain draws the same forest). Position, yaw, scale
 /// and variant.
-fn forest(seed: u32, style: &Style, lands: &render::biome::Lands, centre: Vec3, world: World, track: Option<&Constraints>, grass: &mut GrassCells) -> Vec<WorldRoot> {
+fn forest(seed: u32, style: &Style, lands: &render::biome::Lands, centre: Vec3, world: World, track: Option<&Arc<Constraints>>, grass: &mut GrassCells) -> Vec<WorldRoot> {
     use render::placement::{self, TerrainWorld};
     let (start, end) = handover_band(world);
     let c = Vec2::new(centre.x, centre.z);
     // Bent to the --track road; the rules keep off it (placement::off_road).
-    let land = TerrainWorld { seed, style, constraints: track };
+    let land = TerrainWorld { seed, style, constraints: track.map(Arc::as_ref) };
     // Each region grows its own biome's flora (render::biome::Lands).
     // No forest in a town (--town: render::zones).
     let (trees, shrubs): (Vec<_>, Vec<_>) = placement::thinned(lands.rules(), "zone:town").into_iter().partition(|r| placement::base_rule(r.id) == placement::TREE);
@@ -1059,7 +1059,7 @@ fn forest(seed: u32, style: &Style, lands: &render::biome::Lands, centre: Vec3, 
     let offset=if world.trees {flora_count(lands)} else {0};
     let mut roots=woody;
     let started=web_time::Instant::now();
-    let cells=grass.roots(seed,&land,|x,z|land.style_at(x,z).grass,c,offset,GRASS_RADIUS);
+    let cells=grass.roots(seed,style,track,&land,|x,z|land.style_at(x,z).grass,c,offset,GRASS_RADIUS);
     eprintln!("grass world cells: count={} generation_cpu_ms={:.2} radius_m={GRASS_RADIUS}",cells.len(),started.elapsed().as_secs_f64()*1000.);
     roots.extend(cells);roots
 }
@@ -1086,13 +1086,14 @@ fn handover_band(world: World) -> (f32, f32) {
 const GRASS_VARIANT_SEEDS: [u64; 4] = [47, 83, 131, 197];
 
 impl GrassCells {
-    fn roots(&mut self, seed: u32, land: &impl render::placement::World, grass: impl Fn(f32, f32) -> f32,
+    fn roots(&mut self, seed: u32, style: &Style, track: Option<&Arc<Constraints>>, land: &impl render::placement::World, grass: impl Fn(f32, f32) -> f32,
         centre: Vec2, variant_offset: usize, radius: f32) -> Vec<WorldRoot> {
         use render::placement::Cell;
         let cell = recipe_forest::MEADOW_CELL_SIZE;
         let lo = ((centre - Vec2::splat(radius)) / cell).floor().as_ivec2();
         let hi = ((centre + Vec2::splat(radius)) / cell).ceil().as_ivec2();
-        self.placements.retain(|&(i, j), _| i >= lo.x - 1 && i <= hi.x && j >= lo.y && j <= hi.y);
+        let placements = self.placements.cells_for(seed, style, track, variant_offset);
+        placements.retain(|&(i, j), _| i >= lo.x - 1 && i <= hi.x && j >= lo.y && j <= hi.y);
         let mut roots = Vec::new();
         for j in lo.y..=hi.y {
             // Each row slides by its own fraction of a cell to break up the grid.
@@ -1106,7 +1107,7 @@ impl GrassCells {
                 // depends on the new centre even when the placement is cached.
                 let key = Cell::new(i, j, seed);
                 if key.hash(81) < ((d - 0.7 * radius) / (0.3 * radius)).clamp(0., 1.) { continue; }
-                let root = self.placements.entry((i, j)).or_insert_with(|| {
+                let root = placements.entry((i, j)).or_insert_with(|| {
                     let ground = land.ground(x, z);
                     let sparse = 0.5 + 0.8 * terrain_field::noised(Vec2::new(x, z) / 40., seed.wrapping_add(31)).x > grass(x, z);
                     if sparse || ground.scree > 0.8 || ground.water > 0.02 || land.clearance(x, z) < cell { return None; }
@@ -1547,6 +1548,29 @@ mod vegetation_tests {
         fn clearance(&self,x:f32,_z:f32)->f32 {if (2.0..4.0).contains(&x) {0.} else {100.}}
     }
     #[test]
+    fn grass_cells_follow_terrain_changes() {
+        let mut cache = GrassCells::default();
+        let road = Arc::new(Constraints::default());
+        let other = Arc::new(Constraints::default());
+        let mut style = Style { grass: 1., ..Default::default() };
+        let mut check = |seed, style: &Style, track: &Arc<Constraints>, offset, changed| {
+            let calls = std::cell::Cell::new(0);
+            let density = |_: f32, _: f32| { calls.set(calls.get() + 1); style.grass };
+            let roots = cache.roots(seed, style, Some(track), &Slope, density, Vec2::ZERO, offset, 12.);
+            assert_eq!(calls.get() > 0, changed);
+            let fresh = GrassCells::default().roots(seed, style, Some(track), &Slope, density, Vec2::ZERO, offset, 12.);
+            assert_eq!(roots, fresh);
+        };
+        check(1, &style, &road, 0, true);
+        check(1, &style, &road.clone(), 0, false);
+        check(2, &style, &road, 0, true);
+        check(2, &style, &other, 0, true);
+        check(2, &style, &other, 7, true);
+        style.grass = 0.;
+        check(2, &style, &other, 7, true);
+    }
+
+    #[test]
     fn grass_cache_reuses_samples_and_matches_fresh_streams() {
         let mut cache = GrassCells::default();
         let density_calls = std::cell::Cell::new(0);
@@ -1554,9 +1578,9 @@ mod vegetation_tests {
         let centres = [Vec2::ZERO, Vec2::ZERO, Vec2::new(-4., 3.), Vec2::new(500., -500.), Vec2::ZERO];
         for (step, centre) in centres.into_iter().enumerate() {
             density_calls.set(0);
-            let roots = cache.roots(1, &Slope, density, centre, 7, 12.);
+            let roots = cache.roots(1, &Style::default(), None, &Slope, density, centre, 7, 12.);
             let generated = density_calls.get();
-            let fresh = GrassCells::default().roots(1, &Slope, density, centre, 7, 12.);
+            let fresh = GrassCells::default().roots(1, &Style::default(), None, &Slope, density, centre, 7, 12.);
             assert_eq!(roots, fresh);
             if step == 1 {
                 assert_eq!(generated, 0);
@@ -1565,7 +1589,7 @@ mod vegetation_tests {
                 assert!(generated < (density_calls.get() - generated) / 2);
             }
             // Leaving a field drops even its bare cells.
-            assert!(cache.placements.len() <= 19 * 19);
+            assert!(cache.placements.cells_for(1, &Style::default(), None, 7).len() <= 19 * 19);
         }
     }
 
@@ -1573,8 +1597,8 @@ mod vegetation_tests {
     fn streamed_grass_cells_keep_ids_terrain_orientation_and_catalog_offset() {
         let style=Style {grass:1.,..Style::default()};
         let mut cells = GrassCells::default();
-        let a=cells.roots(1,&Slope,|_,_|style.grass,Vec2::ZERO,7,12.);
-        let b=cells.roots(1,&Slope,|_,_|style.grass,Vec2::new(4.,0.),7,12.);
+        let a=cells.roots(1,&style,None,&Slope,|_,_|style.grass,Vec2::ZERO,7,12.);
+        let b=cells.roots(1,&style,None,&Slope,|_,_|style.grass,Vec2::new(4.,0.),7,12.);
         assert!(!a.is_empty());let mut overlap=0;
         for root in &a {
             let p=root.placement;
