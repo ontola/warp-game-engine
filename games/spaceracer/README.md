@@ -80,6 +80,9 @@ This fades with speed independently of boost shake.
   centreline (3.5 m deeper, flat under forks), a light line along the lower
   edge (`DECK`, `KEEL` in visuals.rs). `road-view D` + `scenarios/road-depth.json`
   look at it from beside and below.
+- Spectators wear white space helmets with blue visors. About 15% hold
+  GO!, heart or checkered signs. Four shared meshes reuse the GPU crowd's
+  helmet slot. Review from the track with `spot-close 0`.
 - Viewing spots are bigger (loges 34-46 m, five tiers; terraces 42-58 m,
   eight tiers; towers 13-17 m) with open sides: a railing follows the tiers
   down each end (posts, top rail, low glass), slim columns carry the loge

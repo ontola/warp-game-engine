@@ -52,6 +52,11 @@ fn animate(@builtin(global_invocation_id) id: vec3<u32>) {
         a.sphere=vec4<f32>(head,h*0.15);
         a.first_cluster=bitcast<u32>(u.ring.z);
         a.cluster_count=helmet;
+        if s.shape.y > 0.0 {
+            a.sphere.w=h*s.shape.y;
+            a.first_cluster=s.meshes.z;
+            a.cluster_count=s.meshes.w;
+        }
         a.scale=h;
         instances[body_index + 1u]=a;
         return;

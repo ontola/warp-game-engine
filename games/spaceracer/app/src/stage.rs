@@ -1067,6 +1067,15 @@ impl Stage {
         }
         Ok(())
     }
+    /// Resolve the review camera once, accounting for variable balcony heights.
+    pub fn front_seat(&self, center: Vec3, toward_road: Vec3) -> Option<Vec3> {
+        let crowd = self.crowd.as_ref()?;
+        let eye = center + toward_road * 20.;
+        (0..crowd.len()).map(|i| crowd.position(i))
+            .filter(|p| p.distance_squared(center) < 25. * 25.)
+            .min_by(|a, b| a.distance_squared(eye).total_cmp(&b.distance_squared(eye)))
+    }
+
     /// A crash or blast at `at`: spectators within `radius` die (on the GPU)
     /// and burst into pieces a frame later (Joep, 10 December 2026: a jet
     /// hitting the crowd kills them, as in Growing Guns).
@@ -1222,20 +1231,6 @@ pub fn venue_on() -> bool {
 /// are only the crowd pass's required stand-in meshes: the humans renderer
 /// draws the people. The minimum renderer (phones, Quest) and the browser
 /// build keep the empty stands.
-/// A round glass space helmet with a metal neck ring, for a person 1 m tall
-/// about the head centre (Crowd::set_helmet). Joep, 10 December 2026: the
-/// crowd in spherical space helmets, cheap and on the GPU: one small mesh in
-/// each spectator's spare instance.
-fn space_helmet(scene: &mut Scene) -> usize {
-    use render::scene::{CLEARCOAT, Material};
-    let glass = scene.add_material(Material { tint: [0.035, 0.05, 0.065], layer: -1, roughness: 0.04, metal: 0., flags: CLEARCOAT, scale: 1. });
-    let metal = scene.add_material(Material { tint: [0.62, 0.64, 0.68], layer: -1, roughness: 0.3, metal: 1., flags: 0, scale: 1. });
-    let mut dome = render::primitives::sphere(glass, 12, 18);
-    for v in &mut dome.vertices { v.pos = (Vec3::from(v.pos) * 0.1 + Vec3::new(0., 0., 0.01)).to_array(); }
-    let mut ring = render::primitives::torus(metal, 0.18, 18, 6);
-    for v in &mut ring.vertices { v.pos = (Vec3::from(v.pos) * Vec3::new(0.08, 0.06, 0.08) + Vec3::new(0., -0.085, 0.01)).to_array(); }
-    scene.add_mesh(&render::cluster::ClusterMesh::build(&[dome.part(), ring.part()]))
-}
 fn spectator_crowd(scene: &mut Scene, race: &Race, spots: &[(Vec3, f32, f32)], materials: &mut HashMap<String, u32>)
     -> Option<render::crowd::Crowd> {
     // Diagnostic only (A/B timing): SPACERACER_CROWD=0 keeps the stands empty.
@@ -1263,8 +1258,15 @@ fn spectator_crowd(scene: &mut Scene, race: &Race, spots: &[(Vec3, f32, f32)], m
     }).collect();
     crowd.set_seats(scene, &seats, glam::Vec2::ZERO);
     crowd.set_humans(race.world.track.seed as u64, &seats);
-    let helmet = space_helmet(scene);
+    let [helmet, go, heart, flag] = fan_meshes(scene);
     crowd.set_helmet(scene, helmet);
+    for (i, seat) in seats.iter().enumerate() {
+        let pick = hash(seat.pos, 6);
+        if pick < 0.15 {
+            let mesh = if pick < 0.05 { go } else if pick < 0.10 { heart } else { flag };
+            crowd.set_helmet_with_sign(scene, i, mesh, 0.49);
+        }
+    }
     // The stands are lit by the authored ambient cube (Stage::build: 0.7 of
     // the level sideways, 1.0 up), not the sky: give the people the same
     // light, as the sky hemisphere that matches it sideways.
@@ -1273,6 +1275,51 @@ fn spectator_crowd(scene: &mut Scene, race: &Race, spots: &[(Vec3, f32, f32)], m
     }
     Some(crowd)
 }
+// Four shared meshes, in body heights relative to the head. +Z faces the track.
+fn fan_meshes(scene: &mut Scene) -> [usize; 4] {
+    use render::{cluster::ClusterMesh, primitives::{cube, sphere}};
+    let white = material(scene, [0.94, 0.97, 1.], 0.52, 0.);
+    let glass = material(scene, [0.012, 0.065, 0.12], 0.12, 0.);
+    let mut shell = sphere(white, 6, 10);
+    for v in &mut shell.vertices {
+        v.pos = (Vec3::from(v.pos) * 0.108 + Vec3::Z * 0.01).to_array();
+    }
+    let mut visor = sphere(glass, 4, 10);
+    for v in &mut visor.vertices {
+        v.pos = (Vec3::from(v.pos) * Vec3::new(0.103, 0.066, 0.064)
+            + Vec3::new(0., 0.002, 0.069)).to_array();
+    }
+    let helmet = scene.add_mesh(&ClusterMesh::build(&[shell.part(), visor.part()]));
+    let mut sign = |color, rows: [&str; 5], ink| {
+        let mut board = cube(material(scene, color, 0.65, 0.));
+        for v in &mut board.vertices {
+            v.pos = (Vec3::from(v.pos) * Vec3::new(0.49, 0.24, 0.021)
+                + Vec3::new(0., 0.26, 0.085)).to_array();
+        }
+        // One quad per horizontal run, no per-fan textures or text layout.
+        let mut print = Primitive { material: ink, ..Default::default() };
+        for (i, row) in rows.iter().enumerate() {
+            for (j, _) in row.match_indices('#') {
+                if j > 0 && row.as_bytes()[j-1] == b'#' { continue; }
+                let len = row[j..].bytes().take_while(|&b| b == b'#').count();
+                let x = (j as f32 - row.len() as f32 * 0.5) * 0.036;
+                let y = 0.314 - i as f32 * 0.036;
+                let p = Vec3::new(x, y, 0.097);
+                let w = Vec3::X * (len as f32 * 0.036);
+                let h = Vec3::Y * 0.036;
+                quad(&mut print, [p, p+w, p+w+h, p+h], [Vec3::Z; 4], [[0.; 2]; 4]);
+            }
+        }
+        scene.add_mesh(&ClusterMesh::build(&[shell.part(), visor.part(), board.part(), print.part()]))
+    };
+    [
+        helmet,
+        sign([0.06, 0.91, 0.79], ["####.###.#", "#....#.#.#", "#.##.#.#.#", "#..#.#.#..", "####.###.#"], glass),
+        sign([1., 0.025, 0.13], [".##.##.", "#######", ".#####.", "..###..", "...#..."], white),
+        sign([1., 0.74, 0.04], ["##..##..##", "..##..##..", "##..##..##", "..##..##..", "##..##..##"], glass),
+    ]
+}
+
 fn reflection_data(scene: &mut Scene, posters: &[Request], buildings: &[(Bounds, [f32; 3])]) {
     // Packed screen planes, facade boxes and a shared balanced spatial hierarchy.
     // GPU rays use near-first traversal, independent of receiver tile boundaries.
@@ -1567,6 +1614,26 @@ mod tests {
         }
         assert!(!PlantShape::new("kelp").clears_ground(&terrain, upright, rules));
     }
+    #[test]
+    fn fan_meshes_fit_the_gpu_culling_bounds_and_budget() {
+        let mut scene = Scene::default();
+        let meshes = fan_meshes(&mut scene);
+        assert!(scene.instances.is_empty());
+        for (i, id) in meshes.into_iter().enumerate() {
+            let mesh = &scene.meshes[id];
+            let start = mesh.first_cluster as usize;
+            let clusters = &scene.clusters[start..start + mesh.cluster_count as usize];
+            let radius = if i == 0 { 0.15 } else { 0.49 };
+            let triangles: u32 = clusters.iter().filter(|c| c.own_error == 0.).map(|c| c.tri_count).sum();
+            let end = scene.clusters.get(start + clusters.len())
+                .map_or(scene.cluster_verts.len(), |c| c.first_vert as usize);
+            for &k in &scene.cluster_verts[clusters[0].first_vert as usize..end] {
+                assert!(Vec3::from(scene.vertices[k as usize].pos).length() <= radius);
+            }
+            assert!(triangles > 0 && triangles <= 256);
+        }
+    }
+
     #[test]
     fn source_stages_keep_distinct_components_and_road_clearance() {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../assets");

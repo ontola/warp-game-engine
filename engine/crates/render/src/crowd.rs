@@ -132,6 +132,17 @@ impl Crowd {
         self.seats_dirty = true;
     }
 
+    /// After set_humans and set_helmet, replace one helmet with a combined
+    /// helmet and overhead placard. Radius is measured from the head in body heights.
+    pub fn set_helmet_with_sign(&mut self, scene: &Scene, index: usize, mesh: usize, radius: f32) {
+        assert!(self.uses_humans() && self.helmet[1] > 0 && radius > 0.);
+        let m = &scene.meshes[mesh];
+        let seat = &mut self.seats[index];
+        seat.meshes[2..].copy_from_slice(&[m.first_cluster, m.cluster_count]);
+        seat.shape[1] = radius;
+        self.seats_dirty = true;
+    }
+
     pub fn uses_humans(&self) -> bool { self.human_identities.is_some() }
 
     /// Rigged spectators wear `mesh` on their heads (Space Racer's spherical

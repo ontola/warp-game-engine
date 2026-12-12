@@ -5,7 +5,7 @@ struct Seat {
     params: vec4<f32>,
     // body first cluster, count; arms first cluster, count
     meshes: vec4<u32>,
-    // shoulder width relative to the height, unused x3
+    // shoulder width relative to the height, helmet + sign radius (0 for ordinary seats), unused x2
     shape: vec4<f32>,
 };
 // Distances are fractions of standing height. Keep the CPU seat sampler in

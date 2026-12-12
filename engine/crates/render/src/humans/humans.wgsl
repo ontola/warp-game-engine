@@ -240,6 +240,12 @@ fn select_match(@builtin(global_invocation_id) gid:vec3<u32>) {
         joints.x=pack2x16float(unpack2x16float(joints.x)+vec2<f32>(0.15,-0.15)*counter);
         joints.z=pack2x16float(unpack2x16float(joints.z)+vec2<f32>(0.025,0.09)*counter);
     }
+    // Both hands grip the lower edge. Keep the jump but suppress independent waves.
+    if crowd_seats[seat_id].shape.y > 0. {
+        joints.x=pack2x16float(vec2f(-2.78));
+        joints.y=pack2x16float(vec2f(-0.25));
+        joints.z=0u;
+    }
     let legs=spectator_legs(a,crowd_mood.x,joints,travel,speed,crouch+jump.compression,jump.tuck);
     store_seat(slot,SeatLight(seat_id,pack2x16float(energy.rg),pack2x16float(vec2<f32>(energy.b,blast_turn_at(escape,crowd_mood.x))),
         pack4x8snorm(vec4<f32>(direction,sun)),joints,legs),a);
