@@ -160,7 +160,7 @@ fn game_surface(s:SurfaceIn)->SurfaceOut {
     let uv=s.uv0*s.bary.x+s.uv1*s.bary.y+s.uv2*s.bary.z;
     let fp=max(length(s.dx),length(s.dy));
     var o=SurfaceOut(s.tint,s.n,s.rough,s.metal,vec3<f32>(0));
-    if s.kind==0u { // Road: metres along ribbon, normalized lateral position.
+    if s.kind==0u || s.kind==26u || s.kind==27u { // Road: metres along ribbon, normalized lateral position.
         let grain=sr_noise(s.p.xz*14.0);let variation=sr_noise(s.p.xz*0.11);
         let micro=mix(0.5,grain,1.0-smoothstep(0.03,0.3,fp));
         let cross_seam=sr_line(fract(uv.y/18.0)-0.5,0.0007,max(0.0004,fp/12.0));
@@ -179,13 +179,10 @@ fn game_surface(s:SurfaceIn)->SurfaceOut {
         let shoulder=smoothstep(0.77,0.98,abs(uv.x));
         let drain=sr_line(fract(uv.y*1.8)-0.5,0.12,clamp(fp*0.7,0.01,0.3));
         o.albedo*=1.0-shoulder*drain*0.35;
-        // Switch finishes at expansion joints. Long sectors keep the pattern
-        // readable at race speed. Scale carries the world's exposure reference.
-        let sector = u32(floor(uv.y / 432.0)) % 5u;
         let x = abs(uv.x);
         let fade = 1.0 - smoothstep(0.28, 1.8, fp);
         let rim = sr_line(x-0.887,0.032,0.002+fp*0.012);
-        if sector == 1u || sector == 4u {
+        if s.kind==26u {
             // Staggered ceramic slabs with dark grout and inset corner keys.
             let col = floor(uv.x*5.0);
             let tile = vec2<f32>(uv.x*5.0,uv.y/11.0+fract(col*0.5));
@@ -199,7 +196,7 @@ fn game_surface(s:SurfaceIn)->SurfaceOut {
             o.emission *= 0.23;
             let pin = smoothstep(0.39,0.42,min(cell.x,cell.y))*(1.0-joint)*fade;
             o.albedo *= 1.0-0.52*pin;
-        } else if sector == 2u {
+        } else if s.kind==27u {
             // Brushed titanium plates, dark central spline and vented shoulders.
             let band = step(0.5,fract(uv.x*3.0));
             let rib = sr_line(fract(uv.y/3.6)-0.5,0.034,0.015+fp*0.08)*fade;

@@ -157,7 +157,13 @@ fn road_edge(parts:&mut [Primitive],a:&spaceracer::track::Node,b:&spaceracer::tr
 fn road(scene: &mut Scene, race: &Race) {
     let (paint, accent) = super::circuit_lights::palette(&race.biome);
     let brightness = 2f32.powf(race.environment.exposure);
-    let asphalt = surface(scene, 0, paint, 0.35, brightness);
+    // One surface for every ribbon chunk, including forks and landings.
+    let finish = match race.biome.as_str() {
+        "desert" | "cell" => 26, // ceramic
+        "ocean" => 27,          // brushed metal
+        _ => 0,                 // asphalt
+    };
+    let deck = surface(scene, finish, paint, 0.35, brightness);
     let leds = surface(scene, 25, accent, 0.38, brightness);
     let edge = material(scene, accent, 0.3, brightness * 0.45);
     let rail = material(scene, [0.08, 0.1, 0.14], 0.4, 0.);
@@ -165,7 +171,7 @@ fn road(scene: &mut Scene, race: &Race) {
     let charge = material(scene, [0.2, 0.9, 0.48], 0.3, 60f32.max(brightness));
     let nodes = &race.world.track.nodes;
     for start in (0..nodes.len()).step_by(64) {
-        let mut parts: Vec<_> = [asphalt, edge, rail, boost, charge, leds]
+        let mut parts: Vec<_> = [deck, edge, rail, boost, charge, leds]
             .map(|material| Primitive {
                 material,
                 ..Default::default()

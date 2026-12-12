@@ -35,9 +35,9 @@ time, then active pilots by progress, then retired pilots by progress.
 
 ## Road finishes and scenery
 
-The deck cycles through wet asphalt, staggered ceramic tiles and brushed
-metal in 432 m sectors. Each world has its own ceramic glaze and rail light
-colours. These finishes are visual only. Boost arrows sit on dark inlays
+The deck keeps one finish throughout the race. City and Forest use wet
+asphalt, Desert and Cell use ceramic tiles, and Ocean uses brushed metal.
+Each world has its own rail light colour. These finishes are visual only. Boost arrows sit on dark inlays
 and repair strips stay green. The markings follow the same lane bounds
 as the simulation.
 
