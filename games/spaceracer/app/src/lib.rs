@@ -1,5 +1,6 @@
 //! SpaceRacer on Warp: the desktop game (`run`) and the native VR app (`xr`).
 mod crash_fx;
+mod festival;
 mod integration_probe;
 mod jets;
 mod menu_view;

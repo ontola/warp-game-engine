@@ -301,7 +301,10 @@ fn mat(scene: &mut Scene, name: &str, cache: &mut HashMap<String, u32>) -> u32 {
             "lantern" => material(scene, [0.20, 0.10, 0.24], 0.7, 0.),
             "fan" => material(scene, [0.65, 0.12, 0.22], 0.7, 0.),
             "sponge" => material(scene, [0.65, 0.24, 0.09], 0.8, 0.),
-            "jelly" => surface(scene, 5, [0.35, 0.65, 0.7], 0.4, 18.),
+            "jelly" => surface(scene, 5, [0.18, 0.75, 0.92], 0.4, 140.),
+            "jelly_rose" => surface(scene, 5, [0.96, 0.18, 0.46], 0.4, 160.),
+            "silk_coral" => surface(scene, 24, [0.92, 0.045, 0.08], 0.75, 1.),
+            "silk_blue" => surface(scene, 24, [0.025, 0.22, 0.67], 0.75, 1.),
             "manta" => material(scene, [0.10, 0.15, 0.2], 0.6, 0.),
             "tissue0" => surface(scene, 5, palette("d986a2"), 0.48, 1.),
             "tissue1" => surface(scene, 5, palette("d99766"), 0.48, 1.),
@@ -1588,7 +1591,10 @@ mod tests {
                     assert!(stage.walker_data.len() > 10);
                     assert_eq!(count("membrane"), 1);
                 }
-                "desert" => assert!(count("cactus") > 200 && count("rock0") + count("rock1") > 100),
+                "desert" => {
+                    assert!(count("cactus") > 200 && count("rock0") + count("rock1") > 100);
+                    assert!((1..=24).contains(&count("balloon")));
+                }
                 "ocean" => {
                     assert!(count("kelp") > 500 && count("jelly") == 112 && count("manta") == 6);
                     assert!(count("octopus") >= 3);

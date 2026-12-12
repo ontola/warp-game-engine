@@ -135,6 +135,14 @@ local function city(ctx)
             if width>10 then
                 put("box","metal",pos,V(width+1,height+1,1),rot)
                 put("poster"..((index*7+face*5+ctx.seed)%6),"poster",pos+normal*.55,V(width,height,1),rot)
+                -- Marquee bulbs follow selected billboards instead of filling every facade.
+                if width>24 and (b.landmark or index%5==0) then
+                    local across=V(normal.z,0,-normal.x)
+                    for k=-3,3 do
+                        local pt=pos+normal*1.1+across*(width*.135*k)+U*(height*.5+1.6)
+                        put("sphere",k%2==0 and "neon2" or b.neon,pt,V(1.7,1.7,1.7))
+                    end
+                end
                 signs+=1
                 if signs%8==0 or b.landmark then lamp(pos+normal*5,V(.55,.72,1),10000,150) end
             end
@@ -270,7 +278,40 @@ local function dry(ctx,ocean)
     for i=0,7 do
         local n=sample((i+.35)/8);local p=n.p+n.r*(i%2==0 and 200 or -200);p=V(p.x,ground(p.x,p.z)-3,p.z)
         local size=V(R(150,240),R(110,180),R(45,65))
-        local rot=V(0,R(0,TAU),0);if mesh_clear("arch",p,size,rot) then put("arch",ocean and "reef" or "sandstone",p,size,rot,true) end
+        local rot=V(0,R(0,TAU),0)
+        -- The two feet can be on opposite canyon slopes. Bury both rims,
+        -- sampling the scaled tube after yaw around the vertical axis.
+        local right=V(math.cos(rot.y),0,-math.sin(rot.y))
+        local forward=V(math.sin(rot.y),0,math.cos(rot.y))
+        local base=p.y
+        for _,side in {-1,1} do
+            local foot=p+right*(side*size.x*.5)
+            for k=0,9 do
+                local angle=TAU*k/10
+                local q=foot+(right*(math.cos(angle)*size.x)+forward*(math.sin(angle)*size.z))*.095
+                base=math.min(base,ground(q.x,q.z)-4)
+            end
+        end
+        p=V(p.x,base,p.z)
+        if mesh_clear("arch",p,size,rot) then put("arch",ocean and "reef" or "sandstone",p,size,rot,true) end
+    end
+    if not ocean then
+        -- Small rallies of hot-air balloons over the canyon rim.
+        for group=0,7 do
+            local n=sample((group+.55)/8)
+            for k=0,2 do
+                local p=n.p+n.r*((group%2==0 and 1 or -1)*(98+48*k))+U*(58+22*k)+n.f*(k*53)
+                local size=34+((group*7+k*11)%16)
+                p=V(p.x,math.max(p.y,ground(p.x,p.z)+size+12),p.z)
+                if clear(p,V(size,size,size)) then
+                    put("balloon",(group+k)%2==0 and "silk_coral" or "silk_blue",p,V(size,size*1.25,size))
+                    box("metal",p-U*(size*.74),V(5,3.8,5))
+                    for _,s in {-1,1} do
+                        line("metal",p-U*(size*.55)+n.r*(s*size*.10),p-U*(size*.72)+n.r*(s*2),.34)
+                    end
+                end
+            end
+        end
     end
     if ocean then
         seed(ctx.seed+81919)
@@ -307,7 +348,16 @@ local function dry(ctx,ocean)
             local n=sample((school+R(.1,.9))/12);local p=n.p+n.r*(school%2==0 and 130 or -130)+U*R(10,45)
             if clear(p,V(65,45,65)) then for k=0,59 do moving("fish","fish"..(school%5),p+V(R(-35,35),R(-14,14),R(-35,35)),V(5,5,5),Z,"swim",R(0,TAU),R(.1,.18),R(40,100)) end end
         end
-        for swarm=0,6 do local n=sample((swarm+.5)/7);local p=n.p+n.r*230+U*60;for k=1,16 do moving("jelly","jelly",p+V(R(-70,70),R(-40,70),R(-70,70)),V(20,20,20),Z,"drift",R(0,TAU),.2,12) end end
+        for swarm=0,6 do
+            local n=sample((swarm+.5)/7)
+            local p=n.p+n.r*(swarm%2==0 and 122 or -122)+U*34
+            for k=1,16 do
+                local at=p+V(R(-38,38),R(-24,42),R(-38,38))
+                local size=10+(k*7+swarm)%19
+                if not clear(at,V(30,44,30)) then at+=U*90 end
+                moving("jelly",k%3==0 and "jelly_rose" or "jelly",at,V(size,size,size),Z,"drift",R(0,TAU),.2,12)
+            end
+        end
         for i=0,5 do local n=sample((i+.3)/6);moving("manta","manta",n.p+n.r*190+U*70,V(45,45,45),Z,"swim",R(0,TAU),.08,90) end
     end
 end

@@ -117,6 +117,20 @@ pub fn geometry(scene: &mut Scene, name: &str, m: u32) -> Vec<Primitive> {
         "octagon" => p = primitives::cylinder(m, 0.5, 0.5, 8),
         "rod" => p = primitives::cylinder(m, 0.5, 0.5, 8),
         "sphere" | "mitochondrion" | "bubble" => p = normalized_sphere(m),
+        "balloon" => {
+            p = normalized_sphere(m);
+            for v in &mut p.vertices {
+                let t = (-v.pos[1]).max(0.);
+                let taper = 1. - t * 1.18;
+                v.pos[0] *= taper;
+                v.pos[2] *= taper;
+                let mut n = Vec3::from(v.normal);
+                if t > 0. {
+                    n.y = n.y * taper - 1.18 * (n.x * v.pos[0] + n.z * v.pos[2]) / taper;
+                    v.normal = n.normalize_or_zero().to_array();
+                }
+            }
+        }
         "pore" => p = primitives::torus(m, 0.23, 24, 8),
         "dna" => {
             for strand in 0..2 {

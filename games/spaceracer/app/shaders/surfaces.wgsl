@@ -179,9 +179,53 @@ fn game_surface(s:SurfaceIn)->SurfaceOut {
         let shoulder=smoothstep(0.77,0.98,abs(uv.x));
         let drain=sr_line(fract(uv.y*1.8)-0.5,0.12,clamp(fp*0.7,0.01,0.3));
         o.albedo*=1.0-shoulder*drain*0.35;
-        // A broad reflection under the luminous edge, never a solid coloured lane.
-        o.emission+=vec3<f32>(0.04,0.45,0.65)*pow(smoothstep(0.78,1.0,abs(uv.x)),5.0)*3.0;
+        // Switch finishes at expansion joints. Long sectors keep the pattern
+        // readable at race speed. Scale carries the world's exposure reference.
+        let sector = u32(floor(uv.y / 432.0)) % 5u;
+        let x = abs(uv.x);
+        let fade = 1.0 - smoothstep(0.28, 1.8, fp);
+        let rim = sr_line(x-0.887,0.032,0.002+fp*0.012);
+        if sector == 1u || sector == 4u {
+            // Staggered ceramic slabs with dark grout and inset corner keys.
+            let col = floor(uv.x*5.0);
+            let tile = vec2<f32>(uv.x*5.0,uv.y/11.0+fract(col*0.5));
+            let cell = abs(fract(tile)-0.5);
+            let joint = smoothstep(0.472,0.492,max(cell.x,cell.y))*fade;
+            let glaze = 0.82+0.20*sr_hash(floor(tile));
+            let colour = mix(s.tint,vec3<f32>(0.51,0.57,0.61),0.38);
+            o.albedo = colour*glaze*(0.95+0.1*micro)*(1.0-0.76*joint);
+            o.metal = 0.05;
+            o.rough = 0.48-0.09*variation;
+            o.emission *= 0.23;
+            let pin = smoothstep(0.39,0.42,min(cell.x,cell.y))*(1.0-joint)*fade;
+            o.albedo *= 1.0-0.52*pin;
+        } else if sector == 2u {
+            // Brushed titanium plates, dark central spline and vented shoulders.
+            let band = step(0.5,fract(uv.x*3.0));
+            let rib = sr_line(fract(uv.y/3.6)-0.5,0.034,0.015+fp*0.08)*fade;
+            let vents = smoothstep(0.55,0.73,x)*rib;
+            o.albedo = mix(vec3<f32>(0.066,0.08,0.11),s.tint,0.31)
+                *(0.81+0.17*band+0.08*micro)*(1.0-0.65*max(vents,cross_seam));
+            o.albedo *= 0.55+0.45*smoothstep(0.06,0.07,x);
+            o.metal = 0.68;
+            o.rough = 0.24+0.08*micro;
+            o.emission *= 0.65;
+            o.emission += vec3<f32>(1.0,0.34,0.055)*s.scale*0.42*sr_line(x-0.066,0.004,0.002+fp*0.01);
+        }
+        let tick = step(0.44,fract(uv.y/6.0+1.9*x));
+        let curb = mix(vec3<f32>(0.94,0.62,0.24),vec3<f32>(0.08,0.09,0.12),tick);
+        o.albedo = mix(o.albedo,curb,rim*0.92);
+        o.albedo = mix(o.albedo,vec3<f32>(0.75,0.80,0.85),max(lane,edge)*0.45);
+        o.emission += vec3<f32>(0.04,0.45,0.65)*pow(smoothstep(0.78,1.0,x),5.0)*s.scale*0.075;
 
+    } else if s.kind==24u {
+        // Silk gores and a pair of ivory bands on the festival balloons.
+        let a = atan2(s.local.z,s.local.x);
+        let rib = cos(12.0*a);
+        let stripe = 1.0-smoothstep(0.042,0.055,abs(abs(s.local.y)-0.17));
+        let fabric = mix(s.tint,vec3<f32>(0.95,0.74,0.38),0.23+0.22*cos(6.0*a));
+        o.albedo = mix(fabric,vec3<f32>(0.94,0.86,0.62),stripe)*(0.93+0.07*rib);
+        o.rough = 0.78;
     } else if s.kind==1u {
         o=sr_facade(s.p,s.n,s.tint,fp);
     } else if s.kind>=10u && s.kind<=14u { // Authored hull livery, in the opaque paint pass.
