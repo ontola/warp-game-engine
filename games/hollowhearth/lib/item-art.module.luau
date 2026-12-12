@@ -6,6 +6,8 @@ local Faces = require("lib/neighbour-stamps")
 local Heirlooms = require("lib/heirloom-stamps")
 local Magic = require("lib/magic-stamps")
 local Charms = require("lib/charm-stamps")
+local Outfits = require("lib/outfits")
+local Stamps = require("lib/outfit-stamps")
 local Mods = require("lib/mod-content")
 local M = {}
 local cache = {}
@@ -46,6 +48,8 @@ local function printBlock(id,tier)
 	local charm=Mods.items[id]
 	if charm then
 		Charms.draw(p,charm.icon,charm.color,tier)
+	elseif Outfits.byId[id] then
+		Stamps.draw(p,id,tier)
 	elseif id=="challenge" then
 		Charms.draw(p,"bell","#27baa9",2)
 	elseif id=="recipe" then

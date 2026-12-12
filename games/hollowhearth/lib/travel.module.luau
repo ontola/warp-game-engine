@@ -92,7 +92,7 @@ local function advance(k,dt)
 end
 
 -- Returns true if a jump press has already been used to push off the line.
-function M.controls(k,inp,dt,canHook,swim,ladder)
+function M.controls(k,inp,dt,canHook,swim,ladder,spring)
 	local b = k.body
 	local lt = inp.held.left_trigger
 	local cast = lt and not k.spooling
@@ -127,9 +127,9 @@ function M.controls(k,inp,dt,canHook,swim,ladder)
 		end
 	end
 
-	-- A second press deploys the wings. Holding the original jump never
+	-- The spring pin gets first use of an air press. Holding a jump never
 	-- spends charge, and an exhausted pair cannot restart before landing.
-	if not k.wings or k.hook or b.grounded or ladder or k.charge<=0 or not inp.held.south then
+	if spring or not k.wings or k.hook or b.grounded or ladder or k.charge<=0 or not inp.held.south then
 		k.flying = false
 	elseif inp.pressed.south and not k.flying then
 		k.flying,k.jumped,k.coast,k.flap = true,false,0,0

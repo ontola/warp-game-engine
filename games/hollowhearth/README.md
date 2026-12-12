@@ -12,8 +12,9 @@ Eight hand-painted sites
 lie along the surface trails and in caverns beneath them. Play takes place in the
 XY plane of a paper diorama. Tearing through an ochre bank exposes its pale
 cardboard core. The blue-green cave behind it is made of overlapping cutouts.
-Each Keeper is a side-facing cardboard wizard with a crooked hat, painted
-robe and a fluttering scarf. The sleeve pivots on its brass pin and the
+Each Keeper is a side-facing cutout with a warm kraft-paper face, painted
+robe and a fluttering scarf. Their crooked hat can be swapped for any
+of twelve [costume pieces](#personal-gear). The sleeve pivots on its brass pin and the
 staff follows the mitten. Footsteps track the boots and change pitch on
 timber and stone. On landing the legs bend and two paper puffs kick out.
 A longer fall gives a deeper thump. An invisible Warp Human supplies the
@@ -152,7 +153,9 @@ The raised ticket in the inventory is the item in hand. A hanging sign shows
 the local guardian’s name, remaining health and phase.
 
 Look for the brass bell on the left side of each clearing or cavern.
-Approach it to collect and equip that site's wand. Use **LB / RB** to switch
+Approach it to collect that site's wand. It goes straight to your hand
+unless you're using a blade with a Lion hat or a bow with a Swift cap.
+Use **LB / RB** to switch
 between your tools and the wands you have collected. Press **D-pad Up** (keyboard **↑**) at
 the bell when you want to call the guardian. One touring guardian can be
 active at a time. Watch the floor marks, dodge the attack and cast during
@@ -185,7 +188,7 @@ at the site receives **8 Ironbloom** and a full mana bar.
 | Right stick | aim the cursor (snaps to tiles within reach). Let go and the smart cursor picks for you: the block in front (or under you, holding down; over you, holding up) to dig, the gap in front of or under you to fill |
 | RT (hold) | dig with the pick, strike with the blade, or cast with a wand (aimed with the right stick, also mid-jump; without the stick it casts where you face) |
 | LT | place a block, use a poultice or hold with a tool to cast the Spool hook |
-| LB / RB | previous / next item in the hotbar |
+| LB / RB | previous / next item in the hotbar, or switch between Make and [Gear](#personal-gear) in the book |
 | D-pad Right (hold) | open the field guide, tap LB or RB for the map, journal and any mod pages |
 | D-pad Up | help up a fallen teammate, talk to a neighbour (A to confirm, B to leave), unload at the Hearth or ring a site bell |
 | D-pad Down | repair the fire at home |
@@ -347,7 +350,58 @@ torch, a poultice or the idol to see its paper layers in the Keeper’s hand.
   show how much flight is left. A full winding gives just over two seconds
   of lift. Rest on the ground for a little over a second to recharge.
 
+## Personal gear
+
+![Four different hats in the paper cavern](../../engine/docs/images/hollowhearth-four-hats.jpg)
+
+Press **Y**, then **LB** or **RB** for Gear. Choose with the D-pad or left
+stick and press **A** to make and wear the highlighted piece. Press **A**
+again to take it off. A Keeper can wear one hat and one pin. Switching
+between pieces you own is free. The first hat per seat is free and the
+other starter hats cost two wood each. Supplies come from the same
+stock as Make. Each seat keeps its patterns until the next round.
+
+![Two players inspecting their own gear](../../engine/docs/images/hollowhearth-gear.jpg)
+
+Each column is a style. Make the previous hat in that column and discover
+its site to unlock rank II for three wood and three stone. Defeating the
+site's guardian opens rank III for four Ironbloom. Discoveries and guardian
+victories count for the whole party. The hats themselves are personal.
+
+| Style and site | First hat | Second hat | Third hat |
+| --- | --- | --- | --- |
+| Lion · Redrail Canyon | **Lion Cub** roars for 16 on the third blade swing. Keep swings within 1.3 seconds. | **Red Mane** can prime a roar with a roll. The roar deals 26 and heals you for 5 on contact. | **Sun King** widens the roar, deals 42 and heals you and nearby friends for 8 on contact. |
+| Swift · Squall Coast | **Kite Cap** slows your fall as you draw the bow. Release at full draw for lightning. | **Gale Plume** forks the lightning into two ribbons. | **Sky Dancer** sends three ribbons, keeps the arrow and lifts you in the air. |
+| Prism · Mooncap Wood | **Star Glass** weaves a returning star for each 24 mana spent. | **Moon Prism** adds a spore that blooms on impact and restores 6 mana to you. | **Aurora** casts two stars and a spore, restoring 10 mana to you and nearby friends. |
+| Hive · Applefall | **Bee Bonnet** brings a friend that dives for 10 damage while you work. | **Honeycomb** dives for 18 and heals the weakest nearby Keeper for 3 per hit. | **Queen Bee** dives for 28, keeps the heal and splashes for 36 on every third hit. |
+
+Lion and Swift select the matching tool. Prism keeps a magic wand in hand
+or selects Spark. Hive leaves your hands free. Two lit rivets on Lion or
+Queen Bee mean the next swing or hit triggers the burst. Swift and Prism
+have ribbons for draw and mana spent.
+
+Pins fit any hat. **Spring Step** adds a midair jump before Kite wings.
+**Tumbleweed** gives the roll a damaging gust and a half-second cooldown.
+Explore the four caverns for the others.
+
+| Cavern | Pin | Effect |
+| --- | --- | --- |
+| Root Cellar | Heartleaf | Stand still for a second to heal everyone within six tiles for 4 HP. Repeats while you stay put. |
+| Whale Grotto | Pearl Guard | Block one hit every eight seconds. Run 15% slower. |
+| Cinderworks | Firefall | Hard landings send a shockwave for up to 60 damage. |
+| Clockwork Vault | Quick Tick | Gain 5 mana per tile run. Passive recovery is halved. |
+
 ## Tests
+
+The gear replays exercise independent purchases and swapping, all four
+styles on a shared screen, a guardian-gated upgrade and pin effects.
+
+```sh
+warp script games/hollowhearth games/hollowhearth/scripts/outfits.json --players 2 --seed 7 --out build/outfits
+warp script games/hollowhearth games/hollowhearth/scripts/four-hats.json --players 4 --seed 7 --out build/four-hats
+warp script games/hollowhearth games/hollowhearth/scripts/queen-bee.json --players 1 --seed 7 --out build/queen-bee
+warp script games/hollowhearth games/hollowhearth/scripts/pins.json --players 1 --seed 7 --out build/pins
+```
 
 In the Bram replay one Keeper gathers supplies and builds a Room while
 the other handles both conversations and earns the final mitt upgrade.

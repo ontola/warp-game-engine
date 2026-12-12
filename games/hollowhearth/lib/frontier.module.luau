@@ -3,6 +3,7 @@
 local T = require("content/tiles")
 local World = require("lib/world")
 local Keepers = require("lib/keepers")
+local Outfits = require("lib/outfits")
 local Spells = require("lib/spells")
 local Ground = require("lib/stage-ground")
 local Guardians = require("lib/guardians")
@@ -134,7 +135,13 @@ local function explore(k: any, seat: any)
 	if abs(k.body.x-(s.x-7.55))<2.4 and abs(k.body.y-s.y)<1.9 then
 		local id = Spells.stage_wand(s.id)
 		if (k.inv[id] or 0)==0 then
-			M.equip(k,id)
+			-- A bell pickup must not interrupt a blade combo or a full draw.
+			local hat,tool = Outfits.list[k.hat],Keepers.selected(k)
+			if hat and ((hat.family=="lion" and tool.kind=="blade") or (hat.family=="swift" and tool.id==Spells.BOW)) then
+				k.inv[id] = 1
+			else
+				M.equip(k,id)
+			end
 			Keepers.toast(k,Spells.stage_name(s.id) .. "  /  " .. Spells.stage_hint(s.id))
 			sound.play("pickup",{at=v(k.body.x,k.body.y,0),pitch=1.28})
 		end

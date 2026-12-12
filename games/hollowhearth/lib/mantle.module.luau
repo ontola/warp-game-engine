@@ -19,36 +19,57 @@ function M.init(clock: number)
 			for rank,layers in patterns[if hand then 1 else 2] do
 				local id,err=world.mesh(layers,{visible=false,solid=false,tag="heirloom"})
 				assert(id,err)
-				set[rank]=id
+				set[rank]={id}
 			end
 			wardrobe[p[name]]=set
 		end
+		-- Each row clips one more layer to the hat in the row above.
+		-- All silhouettes are warmed here. A swap only needs visibility.
+		local hats={[0]={p.hat}}
+		p.hat=nil
+		for rank,layers in ipairs(patterns.hats) do
+			local id,err=world.mesh(layers,{visible=false,solid=false,tag="keeper-hat"})
+			assert(id,err)
+			local cards=if rank>4 then table.clone(hats[rank-4]) else {}
+			table.insert(cards,id)
+			hats[rank]=cards
+		end
+		wardrobe[p.head]=hats
+	end
+end
+
+local function stow(set)
+	if set and set.last then
+		for _,id in set.last do world.set(id,{visible=false}) end
+		set.last=nil
 	end
 end
 
 function M.hide(slot: number)
 	for _,id in slots[slot] do
 		world.set(id,{visible=false})
-		local set=wardrobe[id]
-		if set and set.last then world.set(set.last,{visible=false}) set.last=nil end
+		stow(wardrobe[id])
 	end
 end
 
-local function place(id, face, pos, angle)
+local function place(id, face, pos, angle, hat)
 	local pose={visible=true, pos=pos, size=v(face,1,1), rot=v(0,0,face*angle)}
 	world.set(id,pose)
 	local set=wardrobe[id]
 	if set then
-		local card=set[set.gear.rank or 0]
-		if set.last and set.last~=card then world.set(set.last,{visible=false}) end
-		if card then world.set(card,pose) end
-		set.last=card
+		local rank=if set.gear then set.gear.rank else hat
+		local cards=set[rank or 0]
+		if set.last~=cards then stow(set) end
+		if cards then
+			for _,card in cards do world.set(card,pose) end
+			set.last=cards
+		end
 	end
 end
 
 -- Project the physics rig onto the plane for the fall. Keep each cardboard
 -- part at the same scale even if a joint has turned away from the viewer.
-local function fallen(parts, human, face)
+local function fallen(parts, human, face, hat)
 	local hip, chest = humans.joint(human,"hips"), humans.joint(human,"chest")
 	if not hip or not chest then return end
 	local lean = math.atan2((hip.x-chest.x)*face,chest.y-hip.y)
@@ -61,7 +82,7 @@ local function fallen(parts, human, face)
 	end
 	place(parts.body,face,v(hip.x,hip.y,.50),lean)
 	place(parts.scarf,face,v(chest.x,chest.y,.34),lean-.24)
-	place(parts.head,face,v(hip.x-.59*sin(lean)*face,hip.y+.59*cos(lean),.58),lean+.14)
+	place(parts.head,face,v(hip.x-.59*sin(lean)*face,hip.y+.59*cos(lean),.58),lean+.14,hat)
 	limb("arm",chest,"hand_r",.66,0)
 	limb("back",chest,"hand_l",.40,0)
 	limb("boot",hip,"foot_r",.44,pi/2)
@@ -74,7 +95,7 @@ function M.show(k: any, ranged: boolean, climbing: boolean, carrying: boolean?):
 	local p=slots[k.wslot]
 	local b,face=k.body,k.face
 	if not k.alive then
-		fallen(p,k.human,face)
+		fallen(p,k.human,face,k.hat)
 		return nil,nil
 	end
 	local hook=k.hook
@@ -140,7 +161,7 @@ function M.show(k: any, ranged: boolean, climbing: boolean, carrying: boolean?):
 		direction=math.atan2(d.y,math.max(.04,d.x*face))
 		nod+=.26*direction
 	end
-	place(p.head,face,coat(.018,.58+.018*breath-.072*curl,.58),pivot+nod)
+	place(p.head,face,coat(.018,.58+.018*breath-.072*curl,.58),pivot+nod,k.hat)
 	local reach=if ranged then aim*.62+.035*breath+.17*kick elseif carrying then -.28-step*.13 else -.88-step*.24
 	local other=if ranged then -.35+aim*.6 else -1.92+step*.5
 	if stroke then

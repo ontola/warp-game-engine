@@ -89,6 +89,20 @@ local function sparkle(p,x,y,r,c)
 	p.cut(c,x,y,{0,-r,.25*r,-.23*r,.8*r,0,.2*r,.23*r,0,r,-.2*r,.23*r,-.8*r,0,-.25*r,-.23*r})
 end
 
+-- A bookmark sticks out above the board, clear of the hearts and stamps.
+local function tab(p,k,x,label,color)
+	local shape={0,7,3,-23,14,-30,169,-32,177,-26,181,6}
+	p.cut(ink,x+2,1,shape)
+	p.cut(color,x,0,shape)
+	p.line({1,.94,.71,.55},x+14,-28,x+167,-30,2)
+	p.cut(milk,x+10,-25,{1,2,88,0,90,20,0,21})
+	p.text((hud.key(k.id,"LB") or "LB").." / "..(hud.key(k.id,"RB") or "RB"),x+14,-26,80,19,ink)
+	p.text(label,x+104,-28,67,22,milk)
+end
+
+-- Both pages are made with the same paper and tools.
+M.press,M.board,M.tape,M.sparkle,M.tab=press,board,tape,sparkle,tab
+
 local function banner(p,k,w,small)
 	local y=if small then 39 else 49
 	p.rotate(132,y,-3)
@@ -255,6 +269,7 @@ function M.draw(k,vx,vy,vw,vh)
 	local pop=.072*math.max(0,1-k.menuAge/.16)
 	local left=if small then w else 610
 	hud.box(vx,vy,vw,vh,{.07,.03,.075,.49})
+	tab(p,k,left-206,"Gear","#ad3841")
 	board(p,0,0,left,if small then 329 else h,kraft)
 	if small then
 		board(p,0,347,w,h-347,"#db9d5b")

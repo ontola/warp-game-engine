@@ -288,6 +288,24 @@ function M.scatter(pos: vector, kind: string, count: number, speed: number, size
 	end
 end
 
+-- Two spreading fans of coloured folds. Stay out of the ring pool so a
+-- simultaneous Keeper effect never erases a guardian's warning.
+function M.wave(pos: vector, radius: number, kind: string)
+	for _,side in {-1,1} do
+		for i=-2,2 do
+			local p = take(if i==0 then "gold" else kind)
+			local angle = i*.34
+			local radial = v(side*math.cos(angle),math.sin(angle),0)
+			p.pos = pos + radial*.32
+			p.vel = radial*(radius/.32)
+			p.angle,p.turn,p.tilt = side*angle+math.pi/2,.12,0
+			p.scale = v(radius*.29,radius*.073,.11)
+			p.left,p.ring = .32,true
+			show(p)
+		end
+	end
+end
+
 -- A broken oval of card shows the ground range of the Rootmother's slam.
 function M.ring(pos: vector, radius: number, life: number)
 	local count = #pools.ring.slots

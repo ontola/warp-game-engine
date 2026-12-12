@@ -17,6 +17,8 @@ local PaperFX = require("lib/paper-fx")
 local Cards = require("lib/strike-cards")
 local Handwork = require("lib/handwork")
 local Gear = require("lib/heirlooms")
+local Outfits = require("lib/outfits")
+local Effects = require("lib/outfit-effects")
 local Mods = require("lib/mod-content")
 local Travel = require("lib/travel")
 local Parcel = require("lib/parcel")
@@ -135,6 +137,7 @@ function M.add(p: any): any
 	local used = {}
 	for _, o in keepers do used[o.wslot] = true end
 	for i = 1, Weapons.SLOTS do if not used[i] then k.wslot = i break end end
+	Outfits.join(k)
 	if k.wslot and not issuedKit[k.wslot] then
 		issuedKit[k.wslot] = true
 		k.inv[T.TORCH], k.inv[Spells.ARROW] = 6, 20
@@ -171,6 +174,7 @@ end
 
 -- After a restart the engine has removed every entity already.
 function M.forget()
+	Outfits.reset()
 	table.clear(issuedKit)
 	table.clear(keepers)
 end
@@ -209,6 +213,7 @@ M.has = Stores.has
 
 function M.hurt(k: any, dmg: number, dir: number)
 	if not k.alive or k.invuln > 0 then return end
+	if dmg>0 and Effects.guard(k) then return end
 	k.hp_before_hit = k.hp
 	k.hp -= dmg
 	k.invuln = 0.7
@@ -223,6 +228,7 @@ function M.hurt(k: any, dmg: number, dir: number)
 		Travel.reset(k)
 		if k.wslot then TravelCards.hide(k.wslot) end
 		k.alive = false
+		k.combo,k.weave,k.draw,k.rootTime = 0,0,0,0
 		k.down_t = RESPAWN
 		k.hp = 0
 		if k.human then humans.ragdoll(k.human, v(dir * 4, 3, 0)) end
@@ -338,7 +344,8 @@ M.selected = selected
 
 local function swing(k: any)
 	if k.swing_cd > 0 then return end
-	local dmg = if selected(k).kind == "blade" then R.blade_damage[k.blade] else 6
+	local blade = selected(k).kind == "blade"
+	local dmg = if blade then R.blade_damage[k.blade] else 6
 	k.swing = 0.32
 	k.swing_cd = 0.42
 	local b = k.body
@@ -346,6 +353,7 @@ local function swing(k: any)
 	local n = Mobs.hit_box(x0, b.y - 0.2, x0 + 2.3, b.y + 2.1, dmg, k.face)
 	sound.play(if n > 0 then "hit" else "swing", { at = v(b.x, b.y + 1, 0) })
 	if n > 0 then players.rumble(k.id, 0.25, 0.08) end
+	if blade then Effects.swing(k,keepers,HP) end
 end
 
 local function dig(k: any, tx: number, ty: number, dt: number)
@@ -507,6 +515,21 @@ local function craft(k: any, r: any): boolean
 	return true
 end
 
+-- Put the matching tool in hand on a hat change. Keep a favourite
+-- magic staff, and leave the beekeeper free to work with any tool.
+local function dress(k)
+	if not Outfits.choose(k) or k.look~=k.hat then return end
+	local family = Outfits.list[k.hat].family
+	local sel,bar = selected(k)
+	if family=="lion" then k.slot=2 return end
+	if family=="hive" then return end
+	if family=="prism" and sel.kind=="wand" and Spells.WANDS[sel.id].mana>0 then return end
+	local wanted = if family=="swift" then Spells.BOW else Spells.SPARK
+	for i,item in bar do
+		if item.id==wanted then k.slot=i break end
+	end
+end
+
 -- One tick of one keeper. hooks: { summon = function(k) -> bool }
 function M.tick(k: any, inp: any, dt: number, hooks: any)
 	local b = k.body
@@ -537,6 +560,7 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 		return
 	end
 
+	Effects.tick(k,keepers,dt,HP)
 	-- A conversation only takes over the speaker's controls. The floor
 	-- can still fall away and knock the Keeper out of talking range.
 	if k.mode=="talk" then
@@ -548,6 +572,10 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 
 	-- Menus take the stick and the face buttons.
 	if k.mode == "make" then
+		if pressed.left_shoulder or pressed.right_shoulder then
+			k.gearPage = not k.gearPage
+			k.menuAge,k.nav,k.navStep,k.made = 0,0,0,nil
+		end
 		local n = #R.recipes
 		local x,y = inp.move_x, inp.move_y
 		local step = 0
@@ -562,16 +590,21 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 		k.menuAge += dt
 		k.nav -= dt
 		if step ~= 0 and (step ~= k.navStep or k.nav <= 0 or pressed.up or pressed.down or pressed.left or pressed.right) then
-			-- Across wraps to the adjacent page row. Vertically stay in the
-			-- same column, skipping any unused spaces in the last row.
-			local slots = if abs(step) == 1 then n else math.ceil(n/R.columns)*R.columns
-			repeat
-				k.menu = (k.menu - 1 + step) % slots + 1
-			until k.menu <= n
+			if k.gearPage then
+				Outfits.move(k,if abs(step)==1 then step else 0,if abs(step)>1 then math.sign(step) else 0)
+			else
+				-- Vertical navigation skips unused spaces in the last row.
+				local slots = if abs(step) == 1 then n else math.ceil(n/R.columns)*R.columns
+				repeat
+					k.menu = (k.menu - 1 + step) % slots + 1
+				until k.menu <= n
+			end
 			k.menuAge, k.nav, k.made = 0, .18, nil
 		end
 		k.navStep = step
-		if pressed.south then craft(k, R.recipes[k.menu]) end
+		if pressed.south then
+			if k.gearPage then dress(k) else craft(k, R.recipes[k.menu]) end
+		end
 		if pressed.east or pressed.north then k.mode = "play" end
 		b.vx *= 0.8
 		b.vy -= GRAVITY * dt
@@ -592,6 +625,7 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 	if k.slot > #bar then k.slot = 1 end
 	if k.slot < 1 then k.slot = #bar end
 	sel = bar[k.slot]
+	if sel.id~=Spells.BOW then k.draw=0 end
 
 	if pressed.west then
 		k.mode = if k.mode == "build" then "play" else "build"
@@ -604,6 +638,7 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 		else
 			Travel.reset(k)
 			k.mode = "make"
+			k.gearPage,k.draw = false,0
 			k.menuAge, k.nav, k.navStep, k.made = 0, 0, 0, nil
 			return
 		end
@@ -615,7 +650,9 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 	if mx ~= 0 then k.face = if mx > 0 then 1 else -1 end
 	local ladder = Body.on_ladder(b)
 	local swim = bit32.band(Body.flags(b), Body.LIQUID) ~= 0
-	local pushed = k.hasHook and Travel.controls(k,inp,dt,sel.kind~="item",swim,ladder)
+	local spring = pressed.south and not b.grounded and not ladder and not swim
+		and not k.hook and not k.sprung and not k.flying and Effects.pin(k,"spring")
+	local pushed = k.hasHook and Travel.controls(k,inp,dt,sel.kind~="item",swim,ladder,spring)
 	local hanging = k.hook and k.hook.attached
 	k.working = held.right_trigger
 	if k.roll > 0 then
@@ -623,6 +660,7 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 		b.vx = k.face * 13
 	elseif not hanging and not k.flying then
 		local target = mx * SPEED * (1 + .1*Gear.boot.rank + .01*Mods.bonus.speed)
+		if Effects.pin(k,"shell") then target *= .85 end
 		local a = if b.grounded then ACCEL elseif k.coast>0 and b.vx*mx>=0 then 4 else AIR_ACCEL
 		b.vx += math.clamp(target - b.vx, -a * dt, a * dt)
 	end
@@ -631,10 +669,12 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 		Handwork.push(k,true)
 		k.roll = 0.26
 		k.roll_cd = 0.85
+		Effects.roll(k)
 		k.invuln = max(k.invuln, 0.34)
 	end
-	if not pushed and pressed.south and (b.grounded or ladder or swim) then
+	if not pushed and pressed.south and (b.grounded or ladder or swim or spring) then
 		if not swim then Handwork.push(k,false) end
+		if spring then Effects.spring(k) end
 		b.vy = JUMP + (if Gear.boot.rank==3 then 1.3 else 0) + Mods.bonus.jump
 		k.jumped = true
 	end
@@ -654,6 +694,10 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 		b.vy = max(-MAX_FALL, b.vy - GRAVITY * dt)
 	end
 	if k.hasHook then Travel.move(k,dt,mx,inp.move_y) end
+	local freeAir = not (hanging or k.flying or swim or ladder)
+	if freeAir and k.mode=="play" and sel.id==Spells.BOW and k.draw>0 and held.right_trigger and Effects.glide(k) then
+		b.vy = max(b.vy,-2)
+	end
 	local start_x = b.x
 	local fall = if b.grounded or swim or ladder then 0 else -b.vy
 	local walking = mx ~= 0 and b.grounded and not swim and k.roll <= 0
@@ -664,9 +708,11 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 		k.step_distance, k.stride = 0, 0
 	elseif b.grounded and fall > 5 then
 		Handwork.land(k,fall)
+		Effects.land(k,fall)
 		k.step_distance, k.stride = 0, 0
 	elseif walking and b.grounded then
 		local dx = abs(b.x - start_x)
+		if Effects.pin(k,"clock") then k.mana=min(Spells.MANA,k.mana+dx*5) end
 		if k.roll<=0 and b.grounded then Gear.train(Gear.boot,dx,k) end
 		k.step_distance = (k.step_distance or 0) + dx
 		k.stride = (k.stride or 0) + dx * math.pi / STEP_DISTANCE
@@ -702,7 +748,9 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 
 	-- Wands: aim with the right stick (else where you face, tilted by the
 	-- left stick), RT casts. Mana comes back by itself.
-	k.mana = min(Spells.MANA, k.mana + (Spells.REGEN + 2*Gear.lantern.rank + Mods.bonus.mana) * dt)
+	local regen = Spells.REGEN + 2*Gear.lantern.rank + Mods.bonus.mana
+	if Effects.pin(k,"clock") then regen *= .5 end
+	k.mana = min(Spells.MANA, k.mana + regen * dt)
 	k.cast_cd = max(0, k.cast_cd - dt)
 	if sel.kind == "wand" then
 		local ax, ay = inp.aim_x or 0, inp.aim_y or 0
@@ -725,7 +773,7 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 				if k.draw > 0.12 then
 					local cx, cy = chest(k)
 					Spells.loose(k, cx + k.aim[1] * 0.6, cy + k.aim[2] * 0.6, k.aim[1], k.aim[2], k.draw)
-					k.inv[w.ammo] -= 1
+					if not Effects.release(k,freeAir) then k.inv[w.ammo] -= 1 end
 					k.cast_cd = w.delay
 				end
 				k.draw = 0
@@ -738,6 +786,7 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 			if k.mana >= need then
 				local spent = Spells.cast(k, sel.id, cx + k.aim[1] * 0.5, cy + k.aim[2] * 0.5, k.aim[1], k.aim[2], dt)
 				k.mana -= spent
+				Effects.cast(k,keepers,spent)
 				Gear.train(Gear.lantern,spent,k)
 				k.cast_cd = w.delay
 				k.swing = max(k.swing, 0.12)

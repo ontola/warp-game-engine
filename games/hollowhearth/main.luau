@@ -12,6 +12,8 @@ local World = require("lib/world")
 local Mesher = require("lib/mesher")
 local Build = require("lib/build")
 local Keepers = require("lib/keepers")
+local Bees = require("lib/bee-friends")
+local Outfits = require("lib/outfits")
 local Handwork = require("lib/handwork")
 local Mobs = require("lib/mobs")
 local Frontier = require("lib/frontier")
@@ -181,6 +183,7 @@ local function init()
 	G.grains_shown = 0
 	G.water_sheets = quad_mesh("water-sheets", 2600, 24, 76 + surface_kind(), false)
 	Keepers.warm(surface_kind())
+	Bees.init(surface_kind())
 	Keepers.forget()
 	Frontier.init(surface_kind(),hurt)
 	local x0, y0 = Build.found_hearth(World.W // 2)
@@ -267,7 +270,7 @@ local function tick(dt: number, input: any)
 			for i,r in Recipes.recipes do
 				if r.gives.charm==key then k.menu,found=i,true break end
 			end
-			if not found and k.mode=="make" then k.mode="play" end
+			if not found and k.mode=="make" and not k.gearPage then k.mode="play" end
 		end
 	end
 	G.tick += 1
@@ -314,6 +317,7 @@ local function tick(dt: number, input: any)
 		Handwork.release(k,dt)
 		Keepers.show(k)
 	end
+	Bees.tick(dt,Keepers.list())
 	Spells.tick(dt)
 	Frontier.tick(dt,input,state)
 	Errands.tick(state)
@@ -362,7 +366,13 @@ local function tick(dt: number, input: any)
 		table.insert(ks, { id = k.id, x = math.floor(k.body.x * 10) / 10, y = math.floor(k.body.y * 10) / 10, hp = k.hp,
 			alive = k.alive, mode = k.mode, view = k.panel, recall = k.recall, mined = k.mined, taps = k.taps, placed = k.placed, built = k.built, pick = k.pick,
 			talking = if k.talking then k.talking.story.face else nil, journal = k.guide and k.journal==true,
-			recipe = if k.mode=="make" then k.menu else nil,
+			recipe = if k.mode=="make" and not k.gearPage then k.menu else nil,
+			look = if k.mode=="make" and k.gearPage then k.look else nil,
+			hat = if k.hat>0 then Outfits.list[k.hat].id else "none",
+			pin = if k.pin>0 then Outfits.list[k.pin].id else "none",
+			combo = k.combo, weave = math.floor(k.weave*100), bursts = k.bursts, pinUses = k.pinUses,
+			beeHits = k.beeHits, beeBursts = k.beeBursts or 0, beeHealing = k.beeHealing or 0,
+			mana = math.floor(k.mana), arrows = k.inv[Spells.ARROW] or 0,
 			hasHook = k.hasHook, hooked = k.hook ~= nil and k.hook.attached, line = if k.hook then math.floor(k.hook.length*100)/100 else 0,
 			wings = k.wings, flying = k.flying, charge = math.floor(k.charge*100), grounded = k.body.grounded,
 			ironbloom = k.inv[T.IRONBLOOM] or 0, held = (Keepers.hotbar(k)[k.slot] or {}).id,
@@ -534,7 +544,7 @@ return {
 		{ "LB", "Previous item" },
 		{ "RB", "Next item" },
 		{ "X", "Build modules" },
-		{ "Y", "Make" },
+		{ "Y", "Make, then LB or RB for gear" },
 		{ "B", "Roll" },
 		{ "Up", "Talk, help up, share or ring bell" },
 		{ "Down", "Repair the Hearth" },
