@@ -108,6 +108,17 @@ impl GgLive {
     pub fn token_file(&self) -> Option<PathBuf> { self.live.token_file().map(PathBuf::from) }
 }
 
+/// Unix captures stderr. Other hosts need to forward mod output explicitly.
+pub fn mod_message(game: &Gg, line: &str) {
+    eprintln!("mods: {line}");
+    #[cfg(not(unix))]
+    if let Some(session) = &game.live {
+        session.live.log(format!("mods: {line}"));
+    }
+    #[cfg(unix)]
+    let _ = game;
+}
+
 /// The game thread's part, once per tick.
 pub fn tick(gg: &mut Gg) {
     let Some(mut l) = gg.live.take() else { return };

@@ -1143,7 +1143,7 @@ impl app::Game for Gg {
         self.since_poll += 1;
         if self.since_poll >= TICK_HZ / 4 {
             self.since_poll = 0;
-            if let Some(s) = &self.scripts { for line in s.poll(&mut self.world) { eprintln!("mods: {line}"); } }
+            if let Some(s) = &self.scripts { for line in s.poll(&mut self.world) { crate::live::mod_message(self, &line); } }
         }
         self.hud.locals.clone_from(&self.slots);
         let names = self.seat_names();
@@ -1591,7 +1591,7 @@ impl app::Game for Gg {
             "knob" => {
                 let (name, value) = cmd.trim_start().strip_prefix("knob").unwrap_or("").trim().split_once(' ').ok_or("knob NAME VALUE")?;
                 let rel = crate::knobs::set(name.trim(), value.trim())?;
-                if let Some(s) = &self.scripts { for line in s.poll(&mut self.world) { eprintln!("mods: {line}"); } }
+                if let Some(s) = &self.scripts { for line in s.poll(&mut self.world) { crate::live::mod_message(self, &line); } }
                 if let Some(p) = self.party.as_mut() { p.knob_changed(name.trim(), value.trim()); }
                 Ok(format!("{} = {} in mods/{rel}", name.trim(), value.trim()))
             }
@@ -1616,7 +1616,7 @@ impl app::Game for Gg {
             }
             "mods" => {
                 let s = self.scripts.as_ref().ok_or("no mods loaded")?;
-                for line in s.poll(&mut self.world) { eprintln!("mods: {line}"); }
+                for line in s.poll(&mut self.world) { crate::live::mod_message(self, &line); }
                 Ok(s.status())
             }
             "arena" => {

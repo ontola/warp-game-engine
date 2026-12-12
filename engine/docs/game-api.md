@@ -9,6 +9,9 @@ For games with fixed simulation slots, keep a session::RoundRoster per round.
 Pass the original slot count to active, leave and queue. Reset the roster
 when installing the next round. SpaceRacer keeps bots in departed slots.
 
+All bundled games and the lobby supply quality and join overrides through
+quality_policy and join_player. The older hooks remain for external games.
+
 ## Small games
 
 Implement app::GameLoop and pass app::Simple(game) to app::run.
@@ -47,9 +50,6 @@ optional regional grounds, a forest handover band and a grass proxy.
 build reserves a fresh scene's terrain once and applies layers in shader
 order. Roads and buildings remain separate. See the terrain_fly example.
 
-All bundled games and the lobby supply quality and join overrides through
-quality_policy and join_player. The older hooks remain for external games.
-
 ## MCP scene inspection
 
 Growing Guns and Spellstorm advertise inspect_scene when their live server
@@ -57,6 +57,9 @@ starts with an editor panel. The read-only tool generates its index choices
 from the panel labels. Send {} for the full snapshot or {"index":0} for
 one control. Values come from the current panel at call time. If the panel
 is unavailable during replay the tool returns an error.
+
+Growing Guns forwards polled mod output to live logs on platforms without
+Unix console capture.
 
 ## Placement cache
 
