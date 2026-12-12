@@ -1,7 +1,8 @@
 -- What each person sees over their view: health, the hotbar, build mode,
 -- the make menu, the time of day and the Rootmother's health.
 
-local T = require("content/tiles")
+local Items = require("lib/item-art")
+local Book = require("lib/make-book")
 local R = require("content/recipes")
 local Keepers = require("lib/keepers")
 local World = require("lib/world")
@@ -218,90 +219,36 @@ local function field_guide(k: any,ctx: any,vx: number,vy: number,vw: number,vh: 
 	txt("Release Right to fold",x+w-20*u,y+226*u,{size=13*u,color=umber,align="right",width=170*u})
 end
 
--- Inventory illustrations are drawn only for the visible slots. Angled cuts
--- share the same shadow, binding and copper ferrule across the staff family.
-local staffInk = {"#b54b3c","#edb839","#dc9757","#9164a8","#d67437","#45939c","#c85238","#c99340"}
-local gemInk = {"#d79730","#8f5451","#c95535","#539478","#458da2"}
-local mineralInk = {
-	[1]="#996944",[3]="#77827e",[4]="#daa856",[5]="#b77855",[6]="#cbdedb",[7]="#7fb5c9",
-	[8]="#75604b",[11]="#685769",[13]="#57a187",[14]="#9e7272",[15]="#daa53f",
-	[16]="#9697bb",[17]="#d39a43",[26]="#7b9db9",
-}
-
-local function inventory_art(it: any, tier: number, x: number, y: number, u: number, stock: string)
-	local function cut(ax: number,ay: number,bx: number,by: number,c: string,w: number)
-		stroke(x+ax*u,y+ay*u,x+bx*u,y+by*u,w*u,c)
-	end
-	local function disc(dx: number,dy: number,r: number,c: string)
-		hud.circle(x+dx*u,y+dy*u,r*u,c)
-	end
-	local function rect(dx: number,dy: number,w: number,h: number,c: string)
-		hud.box(x+dx*u,y+dy*u,w*u,h*u,c)
-	end
-	local id=it.id
-	local wood="#845235"
-	local tool=if tier==3 then "#528778" elseif tier==4 then "#9e6674" else "#8a9894"
-	if it.kind=="pick" then
-		cut(-11,13,6,-6,wood,4); cut(-4,-12,8,-7,tool,5); cut(8,-7,13,2,tool,4)
-		cut(-5,-13,3,-10,"#d4d8c6",2)
-	elseif it.kind=="blade" then
-		cut(-10,12,10,-10,tool,7); cut(2,0,13,-13,"#c7d6ca",3); cut(-12,10,-6,4,wood,5); cut(-12,2,-2,10,wood,2.7)
-	elseif id==116 then -- bow with a nocked arrow
-		cut(-11,-9,4,-9,wood,3); cut(4,-9,12,0,wood,3.8); cut(12,0,9,13,wood,3)
-		cut(-11,-9,9,13,INK,1); cut(-6,7,9,-7,"#655441",2); cut(5,-6,10,-7,UMBER,3)
-	elseif id==115 then
-		cut(-11,10,-5,1,wood,6); cut(-5,1,14,-4,INK,5); cut(-2,-3,14,-7,tool,2.5); disc(-4,1,3,"#bd8647")
-	elseif it.kind=="wand" then
-		cut(-12,14,6,-6,"#644933",4.8); cut(-11,12,4,-5,"#a57542",2.4); cut(-6,10,-8,6,"#c8aa77",2)
-		local ix,iy=x+6*u,y-7*u
-		if id and id>=121 and id<=128 then
-			local stage=id-120
-			local c=staffInk[stage]
-			if stage==1 or stage==5 then
-				stamp(stage,ix,iy,u)
-			elseif stage==2 then -- forked lightning
-				cut(1,-1,7,-10,"#ac782b",5); cut(5,-8,11,-8,c,4); cut(9,-7,15,-14,c,3); cut(8,-7,12,-2,"#a087a3",2)
-			elseif stage==3 then -- train ticket
-				rect(-2,-13,16,11,c); rect(1,-10,5,5,wood); rect(9,-12,1,8,STOCK)
-				disc(-2,-8,2,stock); disc(14,-8,2,stock)
-			elseif stage==4 then
-				disc(6,-8,7.5,c); rect(-1,-6,15,7,stock); rect(4,-6,4,6,"#8a6c76")
-				cut(-2,-5,14,-5,"#e3cad7",2); disc(5,-11,1.8,"#f1e0cf")
-			elseif stage==6 then
-				disc(6,-7,8.5,"#397388"); disc(6,-7,5.7,stock); cut(1,-10,4,-13,"#afebe4",2.8)
-			elseif stage==7 then
-				cut(-1,-2,4,-11,c,5); cut(1,-3,11,-12,c,4); cut(5,-3,15,-9,c,3); cut(1,-3,8,-9,"#f0aa43",3)
-			else -- clock star
-				for n=0,4 do local a=n*math.pi*0.4; cut(6,-7,6+9*math.sin(a),-7-9*math.cos(a),c,3.8) end
-				disc(6,-7,4.7,UMBER); cut(6,-7,6,-10,STOCK,1.5); cut(6,-7,9,-6,STOCK,1.5)
-			end
-		else
-			local c=gemInk[(id or 110)-109] or WATER
-			if id==111 then disc(5,-7,7,c); cut(7,-12,10,-15,wood,2)
-			elseif id==112 then cut(2,-2,5,-12,c,6); cut(5,-5,12,-13,"#d98742",3.7)
-			elseif id==113 then cut(0,-2,9,-12,c,6); cut(4,-9,9,-5,INK,2); cut(7,-12,12,-8,INK,2)
-			elseif id==114 then disc(5,-7,7,c); disc(4,-9,2.5,"#a8d7d1")
-			else disc(5,-7,6,c); cut(5,-17,5,-12,c,2); cut(12,-7,16,-7,c,2); disc(4,-8,2,STOCK) end
-		end
-	elseif id==25 then -- torch
-		cut(-6,12,4,-6,wood,5); disc(4,-6,6,"#bf603e"); cut(3,-5,7,-13,"#e69942",5); cut(5,-7,6,-11,"#efcc70",2)
-	elseif id==18 then
-		cut(-9,6,9,-5,wood,12); disc(-9,6,6,"#bc8b5a"); disc(-9,6,3,"#895f43"); cut(-2,-1,8,-6,"#ab8058",1.5)
-	elseif id==9 then stamp(4,x,y,u*1.35)
-	elseif id==100 then
-		disc(0,-6,6,MOSS); rect(-3,-1,6,12,wood); cut(-2,3,-9,-3,MOSS,3); cut(3,3,9,-2,MOSS,3); disc(1,-7,1.3,STOCK)
-	elseif id==101 then
-		disc(0,4,9,MOSS); rect(-4,-8,8,6,wood); cut(-5,-2,5,-2,"#d2c19a",2); cut(-3,4,3,4,STOCK,2); cut(0,1,0,7,STOCK,2)
-	else -- torn and folded mineral or soil sample
-		local ink=mineralInk[id] or wood
-		cut(-8,6,6,-8,ink,13); cut(-9,2,3,-10,ink,5); cut(-5,7,9,-7,"#807b6c",2)
-		if id and (id>=13 or id==7) then cut(-5,-1,2,-7,"#e8dbba",2) end
-	end
+local function inventory_art(it, k, x, y, scale)
+	Items.draw(it.id or it.kind, if it.kind=="blade" then k.blade else k.pick,x,y,scale)
 end
 
 local function prompt(text: string, cx: number, y: number, maxWidth: number, u: number)
 	local size=math.min(16*u, 16*u*(maxWidth-14*u)/math.max(1,hud.measure(text,16*u)))
 	txt(text,cx,y,{size=size,width=maxWidth,align="center",color="#fff0c8",outline=2.2*u,outline_color=INK})
+end
+
+local function gear_strip(k,x,y,u)
+	local item=Keepers.selected(k)
+	if item.kind~="item" then
+		atlas_cut(x+25*u,y+u,51*u,22*u,-2,INK)
+		atlas_cut(x+25*u,y,49*u,20*u,-2,if k.hook then "#ffce62" else STOCK)
+		Items.draw("hasHook",1,x+10*u,y,.6*u)
+		fitted(hud.key(k.id,"LT") or "LT",x+35*u,y-9*u,24*u,15*u,INK)
+	end
+	if k.wings then
+		local charge=math.clamp(k.charge or 0,0,1)
+		atlas_cut(x+99*u,y+u,88*u,22*u,1,INK)
+		atlas_cut(x+99*u,y,86*u,20*u,1,if k.flying then "#ffce62" else STOCK)
+		Items.draw("wings",1,x+68*u,y,.68*u)
+		fitted(hud.key(k.id,"A") or "A",x+86*u,y-9*u,14*u,15*u,INK)
+		hud.box(x+95*u,y-5*u,44*u,11*u,INK)
+		if charge>0 then
+			hud.box(x+96*u,y-4*u,42*u*charge,9*u,if charge<.23 then "#ee6441" else "#5cb697")
+			hud.box(x+96*u,y-4*u,42*u*charge,2*u,"#ffdf95")
+		end
+		for n=1,3 do atlas_cut(x+(96+10.5*n)*u,y,1.7*u,10*u,11,INK) end
+	end
 end
 
 -- Print shared information just once, including when a group occupies one
@@ -365,6 +312,8 @@ local function tray(k,x,y,w,u,common)
 	local tile=if w<275*u then .79 else 1
 	local stamp=u*tile
 	Art.vitals(k,x,y,stamp,false)
+	local gear=k.alive and k.mode=="play" and k.hasHook
+	if gear then gear_strip(k,x+6*stamp,y-13*stamp,stamp) end
 	local name=k.name
 	local tabW=math.min(144*stamp,hud.measure(name,15*stamp)+40*stamp)
 	atlas_cut(x+tabW*.5,y+68*stamp,tabW,20*stamp,-1,dye)
@@ -395,13 +344,13 @@ local function tray(k,x,y,w,u,common)
 			local px,py=mid+46*i*u,y+(if on then 21 else 29)*u
 			local bg=if on then "#ffdc8a" else "#e4c28a"
 			Art.ticket(px,py,a,on,index,bg)
-			inventory_art(it,if it.kind=="blade" then k.blade else k.pick,px,py,a,bg)
+			inventory_art(it,k,px,py,a)
 			if it.n then txt(tostring(it.n),px+17*a,py+5*a,{size=14*a,color=INK,align="right",width=40*a,outline=a,outline_color=STOCK}) end
 		end
 		local label=if item.kind=="pick" then R.picks[k.pick] elseif item.kind=="blade" then R.blades[k.blade] else short(item.id)
 		prompt(label,mid,y+53*u,span,u)
 	end
-	if k.toast_t>0 and k.toast and not common then prompt(k.toast,x+w*.5,y-37*u,w,u) end
+	if k.toast_t>0 and k.toast and not common then prompt(k.toast,x+w*.5,y-(if gear then 51 else 37)*u,w,u) end
 end
 
 function M.shared(group,ctx,k)
@@ -425,10 +374,12 @@ function M.shared(group,ctx,k)
 	if hint then prompt(hint,cx,top,math.min(490*u,vw-252*u),u) end
 	local common=k.toast_t>0 and k.toast~=nil
 	if common then
+		local margin=135
 		for _,member in group.members do
+			if member.hasHook then margin=149 end
 			if member.toast_t<=0 or member.toast~=k.toast then common=false end
 		end
-		if common then prompt(k.toast,cx,vy+vh-135*u,vw-32*u,u) end
+		if common then prompt(k.toast,cx,vy+vh-margin*u,vw-32*u,u) end
 	end
 	for i,member in group.members do
 		local x=cx+(i-1-n*.5)*step+8*u
@@ -439,6 +390,10 @@ end
 
 function M.view(k: any, ctx: any)
 	local vx, vy, vw, vh = hud.view(k.id)
+	if k.alive and k.mode=="make" then
+		Book.draw(k,vx,vy,vw,vh)
+		return
+	end
 	local u = math.min(vh / 720, vw / 520)
 	local pad = 14 * u
 	local multi = #Keepers.list()>1
@@ -449,14 +404,17 @@ function M.view(k: any, ctx: any)
 	local boss,guardian = ctx.boss,ctx.guardian
 	local room = vw-384*u
 	local top = vy+pad
-	if room<326*u then top+=(if multi then 81 else 61)*u end
+	local gear=k.alive and k.mode=="play" and k.hasHook and not k.guide
+	local below=if multi then 81 else 61
+	if gear then gear_strip(k,vx+pad+6*u,vy+pad+(below+9)*u,u) end
+	if room<326*u then top+=(below+(if gear then 28 else 0))*u end
 	if boss and not boss.dead then
 		top=Art.marquee("The Rootmother",boss.hp/boss.max,nil,cx,vy,top,u)
 	end
 	if guardian and not guardian.dead and ctx.stage then
 		top=Art.marquee(guardian.name,guardian.hp/guardian.maxhp,guardian.phase,cx,vy,top,u)
 	end
-	if k.alive and k.mode~="make" and not k.guide then
+	if k.alive and not k.guide then
 		top=home_strip(ctx,cx,top,math.min(336*u,vw-2*pad),u)
 		local hint=if guardian and not guardian.dead and guardian.tell then guardian.tell else home_hint(k,ctx)
 		if hint and hint~="" then
@@ -470,35 +428,6 @@ function M.view(k: any, ctx: any)
 		paper(x, y - 10 * u, width, 86 * u, STOCK, u)
 		txt("You are down", vx + vw / 2, y, { size = 34 * u, color = CLAY, align = "center" })
 		txt(`Waking at the Hearth in {math.ceil(k.down_t)}`, vx + vw / 2, y + 44 * u, { size = 18 * u, color = INK, align = "center" })
-		return
-	end
-
-	-- The make menu.
-	if k.mode == "make" then
-		local pw, ph = math.min(vw - 2 * pad, 460 * u), (82 + #R.recipes * 34) * u
-		local px, py = vx + (vw - pw) / 2, vy + (vh - ph) / 2
-		paper(px, py, pw, ph, STOCK, u)
-		txt("Make", px + 16 * u, py + 12 * u, { size = 22 * u, color = INK })
-		local bench = Keepers.station_near(k, T.BENCH)
-		for i, r in R.recipes do
-			local y = py + (48 + (i - 1) * 34) * u
-			if i == k.menu then paper(px + 8 * u, y - 4 * u, pw - 16 * u, 30 * u, OCHRE, u) end
-			local can = Keepers.has(k, r.cost) and (r.needs ~= "workbench" or bench)
-			txt(r.name, px + 18 * u, y, { size = 16 * u, color = if can then INK else SOFT_INK })
-			if r.needs == "workbench" and not bench then
-				txt("Workshop", px + pw - 18 * u, y + 2 * u, { size = 13 * u, color = CLAY, align = "right" })
-			else
-				local parts = cost_line(k, r.cost)
-				local tw = 0
-				for _, p in parts do tw += hud.measure(p.text, 13 * u) + 13 * u * 0.8 end
-				draw_costs(parts, px + pw - 18 * u - tw, y + 2 * u, 13 * u)
-			end
-		end
-		hud.button(k.id, "A", px + 16 * u, py + ph - 26 * u, 20 * u)
-		txt("Make", px + 42 * u, py + ph - 26 * u, { size = 14 * u, color = INK })
-		hud.button(k.id, "B", px + 110 * u, py + ph - 26 * u, 20 * u)
-		txt("Close", px + 136 * u, py + ph - 26 * u, { size = 14 * u, color = INK })
-		if k.toast_t>0 and k.toast then prompt(k.toast,cx,py+ph+6*u,vw-36*u,u) end
 		return
 	end
 
@@ -544,7 +473,7 @@ function M.view(k: any, ctx: any)
 			local stock=if on then "#ffdc8a" elseif i%2==0 then "#f2dbac" else "#e8c794"
 			local scale=if on then u*1.10 else u*.94
 			Art.ticket(x,y,scale,on,i,stock)
-			inventory_art(it,if it.kind=="blade" then k.blade else k.pick,x,y+(if it.n then -3 else 1)*u,1.08*scale,stock)
+			inventory_art(it,k,x,y+(if it.n then -3 else 1)*u,1.08*scale)
 			if it.n then
 				local qty=tostring(it.n)
 				txt(qty,x+18*u,y+8*u,{size=13*u,color=INK,align="right",width=40*u,outline=u,outline_color=STOCK})
@@ -566,7 +495,7 @@ function M.view(k: any, ctx: any)
 		end
 	end
 
-	if k.guide and k.mode~="make" then
+	if k.guide then
 		field_guide(k,ctx,vx,vy,vw,vh,u)
 	elseif k.toast_t > 0 and k.toast then
 		prompt(k.toast,cx,vy+vh-143*u,vw-36*u,u)

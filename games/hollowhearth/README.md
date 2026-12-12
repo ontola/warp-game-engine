@@ -135,18 +135,18 @@ at the site receives **8 Ironbloom** and a full mana bar.
 
 | | |
 | --- | --- |
-| Left stick | run; up and down on ladders; down drops through a platform |
-| A | jump (hold for higher) |
+| Left stick | run, climb ladders, drop through a platform with down, swing, reel or steer in flight |
+| A | jump, push off a hook or press again and hold in midair to fly |
 | Right stick | aim the cursor (snaps to tiles within reach). Let go and the smart cursor picks for you: the block in front (or under you, holding down; over you, holding up) to dig, the gap in front of or under you to fill |
 | RT (hold) | dig with the pick, strike with the blade, or cast with a wand (aimed with the right stick, also mid-jump; without the stick it casts where you face) |
-| LT | place the block in hand (wood becomes planks), use a poultice |
+| LT | place a block, use a poultice or hold with a tool to cast the Spool hook |
 | LB / RB | previous / next item in the hotbar |
 | D-pad Right (hold) | open the field guide |
 | D-pad Up | help up a fallen teammate, unload at the Hearth or ring a site bell |
 | D-pad Down | repair the fire at home |
 | D-pad Left (hold) | return home from dusk until dawn |
 | X | build mode: LB / RB choose a module, LT places it where the green frame is |
-| Y | make menu (stick or d-pad, A makes, B closes); at a Beacon with a Root idol: wake the Rootmother |
+| Y | open the [Make book](#making-and-travelling) or wake the Rootmother at a Beacon with a Root idol |
 | B | roll (briefly untouchable) |
 | Back / Select | switch water between cardboard and plastic |
 | Start | menu: Resume, New round, options (day length, monsters, start in the morning or evening) and the controls |
@@ -270,12 +270,50 @@ core before a slam. A hit interrupts a wind-up.
 The Rootmother: make a Root idol at a Workshop, build a Beacon, press Y
 next to it. Her health grows with the number of people.
 
-## Making
+## Making and travelling
 
-`content/recipes.module.luau`: torches, poultices, picks and blades of
-stone, verdigris and ironbloom (at a Workshop), the Root idol.
+![Two Keepers comparing a Spool hook and Kite wings in their Make books](../../engine/docs/images/hollowhearth-make-book.jpg)
+
+Open **Y** to browse the 17 recipes in `content/recipes.module.luau`. Use the
+left stick or D-pad to move the taped selection. The large cutout shows the
+result, with each ingredient and its available and required amounts below.
+A green dot marks recipes you can make now. A tick marks gear you already
+have. Each player gets a private book. The game keeps running while you
+browse, so watch the hearts along the top.
+
+**A** makes the selected recipe. Near home you spend Hearth supplies first,
+then anything in your pack. Everyone can use those supplies. Each Keeper
+equips their own gear automatically. **B** or **Y** closes the book.
+
+The book and the hotbar share the same 45 cutouts. Select a material, a
+torch, a poultice or the idol to see its paper layers in the Keeper’s hand.
+
+![A Keeper flies over the painted mushrooms in Mooncap Wood](../../engine/docs/images/hollowhearth-kite.jpg)
+
+- **Spool hook** costs 5 wood and 2 stone anywhere. With a tool selected,
+  aim the right stick and hold **LT** to cast up to 12 m. Leave the stick
+  centred to search overhead. Swing left and right with the left stick,
+  reel in with up or let out line with down. Release **LT** to coast or
+  press **A** to jump off. Digging away the anchor drops the line.
+- **Kite wings** require a Spool hook, a nearby Workshop, 8 wood and
+  4 Ironbloom. One night defending the fire earns enough Ironbloom for
+  one pair. In the air, press **A** again and hold it. Steer with the
+  left stick and pull down to descend. The four divisions under the hearts
+  show how much flight is left. A full winding gives just over two seconds
+  of lift. Rest on the ground for a little over a second to recharge.
 
 ## Tests
+
+The Make book replay navigates two separate books, spends shared supplies
+and checks that a second player cannot use the first player’s upgrade.
+The travel replay grants ingredients, builds the Workshop, crafts both
+upgrades and moves to a ledge in Mooncap Wood. It verifies the catch,
+reeling, release, powered flight, landing and recharge.
+
+```sh
+warp script games/hollowhearth games/hollowhearth/scripts/make-book.json --players 2 --seed 7 --out build/make-book
+warp script games/hollowhearth games/hollowhearth/scripts/travel.json --players 1 --seed 7 --out build/travel
+```
 
 The mining replay checks the wind-up, contact and reward sounds, cuts
 through a trunk and stone, jumps the gap and digs turf. It writes five

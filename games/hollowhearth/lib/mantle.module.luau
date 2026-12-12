@@ -43,13 +43,17 @@ end
 
 -- Aim is in world coordinates. Work right-facing until the last transform
 -- so the shoulder still meets the mitten when mirror-facing left.
-function M.show(k: any, ranged: boolean, climbing: boolean): vector?
+function M.show(k: any, ranged: boolean, climbing: boolean, carrying: boolean?): (vector?, vector?)
 	local p=slots[k.wslot]
 	local b,face=k.body,k.face
 	if not k.alive then
 		fallen(p,k.human,face)
-		return nil
+		return nil,nil
 	end
+	local hook=k.hook
+	local hanging=hook and hook.attached
+	local wing=k.lift
+	local beat=wing*sin(k.flap)
 	local stroke=k.stroke
 	if stroke then
 		face=stroke.face
@@ -80,6 +84,12 @@ function M.show(k: any, ranged: boolean, climbing: boolean): vector?
 	local aim=if ranged then math.atan2(k.aim[2],math.abs(k.aim[1])) else 0
 	local kick=if ranged then clamp(k.swing/.12,0,1) else 0
 	local root=.59+lift+.18*curl-.16*squash-.103*drive+.045*wind
+	-- The body trails the line as a pendulum. Boots tuck up on the
+	-- downbeat of the paper wings and hang loose on the return stroke.
+	local sway=if hanging then clamp((hook.x-b.x)*face/math.max(1,hook.length),-.85,.85) else 0
+	lean-=.36*sway+wing*.14
+	walk+=wing*.27+beat*.16+(if hanging then .19 else 0)
+	root+=.04*beat
 	local c,s=cos(pivot),sin(pivot)
 	local function at(x,y,z)
 		return v(b.x+face*(c*x-s*(y-.88)),b.y+.88+s*x+c*(y-.88),z)
@@ -94,6 +104,8 @@ function M.show(k: any, ranged: boolean, climbing: boolean): vector?
 	local flutter=sin(t*6.2)*.10+sin(t*9.5)*.045+.32*snap-.39*squash-.29*drive
 	place(p.scarf,face,coat(-.12,.51,.37),pivot+lean+.23-.37*speed+flutter-clamp(b.vy/38,-.3,.3))
 	local nod=lean*.65+clamp(.19*aim,-.17,.23)-.09*kick-.13*curl-.12*snap
+	if hook and not k.working then nod+=.19 end
+	nod+=.08*beat
 	local shoulder=coat(-.082+.052*drive,.418,.66)
 	local direction=0
 	if stroke then
@@ -102,7 +114,7 @@ function M.show(k: any, ranged: boolean, climbing: boolean): vector?
 		nod+=.26*direction
 	end
 	place(p.head,face,coat(.018,.58+.018*breath-.072*curl,.58),pivot+nod)
-	local reach=if ranged then aim*.62+.035*breath+.17*kick else -.88-step*.24
+	local reach=if ranged then aim*.62+.035*breath+.17*kick elseif carrying then -.28-step*.13 else -.88-step*.24
 	local other=if ranged then -.35+aim*.6 else -1.92+step*.5
 	if stroke then
 		-- An upward scoop uses the other folded point. In either
@@ -124,10 +136,20 @@ function M.show(k: any, ranged: boolean, climbing: boolean): vector?
 		reach+=.59*rise-.37*squash
 		other-=.49*rise+.25*squash
 	end
-	place(p.back,face,coat(.115,.388,.39),pivot+other)
+	local back=coat(.115,.388,.39)
+	local grip=nil
+	if hook then
+		other=math.atan2(hook.y-back.y,(hook.x-back.x)*face)
+		grip=back+v(.48*cos(other)*face,.48*sin(other),0)
+		if not k.working then reach=-1.42-.42*sway end
+	elseif wing>0 and not stroke and not ranged then
+		reach+=.53*wing-.27*beat
+		other-=.42*wing+.17*beat
+	end
+	place(p.back,face,back,pivot+other)
 	local angle=pivot+reach+.62*hurt-.39*curl
 	place(p.arm,face,shoulder,angle)
-	return shoulder+v(.48*cos(angle)*face,.48*sin(angle),0)
+	return shoulder+v(.48*cos(angle)*face,.48*sin(angle),0),grip
 end
 
 return M

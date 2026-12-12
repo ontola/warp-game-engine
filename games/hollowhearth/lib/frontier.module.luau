@@ -72,7 +72,7 @@ end
 
 local function explore(k: any, seat: any)
 	local s = near(k)
-	k.guide = seat.held and seat.held.right
+	k.guide = k.mode ~= "make" and seat.held and seat.held.right
 	k.atBell = false
 	k.prompt = nil
 	if not k.alive or k.mode~="play" then return end

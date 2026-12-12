@@ -1,6 +1,6 @@
 -- What Y (make) can make. `needs` is the station that must be within 6
 -- tiles ("workbench", "hearth" or nil for anywhere); `gives` either an item
--- and a count, or an upgrade of the pick or the blade to that tier.
+-- and a count, a tool tier or personal travel gear.
 -- Items are tile ids for blocks; ids from 100 are things you carry.
 -- Applies at once.
 
@@ -14,9 +14,11 @@ local I = {
 local R = {
 	{ name = "Torches", cost = { [T.LOG] = 2 }, gives = { item = T.TORCH, count = 4 } },
 	{ name = "Glow poultice", cost = { [T.GLOWCAP] = 3 }, gives = { item = I.POULTICE, count = 1 } },
+	{ name = "Spool hook", cost = { [T.LOG] = 5, [T.STONE] = 2 }, gives = { gear = "hasHook" } },
 	{ name = "Stone pick", cost = { [T.STONE] = 12, [T.LOG] = 6 }, gives = { pick = 2 }, needs = "workbench" },
 	{ name = "Stone blade", cost = { [T.STONE] = 10, [T.LOG] = 4 }, gives = { blade = 2 }, needs = "workbench" },
 	{ name = "Verdigris pick", cost = { [T.VERDIGRIS] = 10, [T.LOG] = 6 }, gives = { pick = 3 }, needs = "workbench" },
+	{ name = "Kite wings", cost = { [T.LOG] = 8, [T.IRONBLOOM] = 4 }, gives = { gear = "wings" }, needs = "workbench", requires = "hasHook" },
 	{ name = "Verdigris blade", cost = { [T.VERDIGRIS] = 10, [T.LOG] = 4 }, gives = { blade = 3 }, needs = "workbench" },
 	{ name = "Ironbloom pick", cost = { [T.IRONBLOOM] = 10, [T.VERDIGRIS] = 4 }, gives = { pick = 4 }, needs = "workbench" },
 	{ name = "Ironbloom blade", cost = { [T.IRONBLOOM] = 10, [T.VERDIGRIS] = 4 }, gives = { blade = 4 }, needs = "workbench" },
@@ -42,7 +44,7 @@ local NAMES = {
 	[117] = "Arrows",
 }
 
-return { items = I, recipes = R, names = NAMES,
+return { columns = 6, items = I, recipes = R, names = NAMES,
 	picks = { "Bone pick", "Stone pick", "Verdigris pick", "Ironbloom pick" },
 	blades = { "Bone knife", "Stone blade", "Verdigris blade", "Ironbloom blade" },
 	blade_damage = { 10, 16, 24, 34 },
