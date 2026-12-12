@@ -14,7 +14,7 @@ use render::Scene;
 use spellstorm::run::{desk_seat, DESK_AT, DESK_HALF, OFFICE_DEMONS, OFFICE_R};
 use std::f32::consts::{PI, TAU};
 
-fn plain(scene: &mut Scene, c: [f32; 3], rough: f32) -> u32 {
+pub(crate) fn plain(scene: &mut Scene, c: [f32; 3], rough: f32) -> u32 {
     scene.add_material(Material { tint: c, layer: -1, roughness: rough, flags: 0, scale: 1.0, metal: 0.0 }) as u32
 }
 
@@ -33,7 +33,7 @@ fn poval(scene: &mut Scene, c: [f32; 3], rough: f32, r: Vec2, inner: f32) -> usi
 }
 
 /// A unit cube (-0.5..0.5) in `mat`.
-fn cube(scene: &mut Scene, mat: u32) -> usize {
+pub(crate) fn cube(scene: &mut Scene, mat: u32) -> usize {
     let mut v = Vec::new();
     let mut idx = Vec::new();
     let faces = [

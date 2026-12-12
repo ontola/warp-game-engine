@@ -31,6 +31,35 @@ fn write(path: &Path, text: &str) {
 }
 
 #[test]
+fn hud_polygons_validate_and_follow_the_couch_transform() {
+    use warp::{api::HudItem, online};
+    let dir = folder("hud-polygon");
+    write(&dir.join("main.luau"), "return {}");
+    let mut g = game(&dir);
+    g.luau(r##"
+        assert(not pcall(hud.polygon, {1, 2, 3, 4}))
+        assert(not pcall(hud.polygon, {1, 2, 3, 4, 5, 6, 7}))
+        assert(not pcall(hud.polygon, {1, 2, 3, 4, 5, math.huge}))
+        assert(not pcall(hud.polygon, {1, 2, 3, 4, 5, "6"}))
+        assert(not pcall(hud.polygon, table.create(258, 0)))
+        local points = {120, 10, 140, 10, 128, 30}
+        hud.polygon(points, {1,0,0})
+        hud.tilt(80, 40, 180)
+        hud.polygon(points, "#00ff00")
+        hud.tilt()
+    "##).unwrap();
+    // Only the turned copy lands inside the follower's viewport.
+    let items = online::on_screen_items(g.core().hud.clone(), [100, 100]);
+    assert!(matches!(items.as_slice(), [HudItem::Tilt { .. }, HudItem::Polygon { .. }]));
+    let wire = online::hud_out(&items[1]);
+    let bytes = postcard::to_allocvec(&wire).unwrap();
+    let copy = online::hud_in(&postcard::from_bytes(&bytes).unwrap());
+    let HudItem::Polygon { points, color } = copy else { panic!("expected polygon") };
+    assert_eq!(points, [[120., 10.], [140., 10.], [128., 30.]]);
+    assert_eq!(color, [0., 1., 0., 1.]);
+}
+
+#[test]
 fn story_errors_leave_the_running_story_and_tick_hook_intact() {
     let dir = folder("story-editor");
     write(&dir.join("main.luau"), r#"

@@ -224,6 +224,9 @@ fn apache_optics_show_the_camera_bearing_and_live_readouts_inside_each_viewport(
             for item in &core.hud {
                 match item {
                     HudItem::Tilt { .. } => {}
+                    HudItem::Polygon { points, .. } => {
+                        assert!(points.iter().all(|&[px,py]| px>=x && px<=2.*x && py>=0. && py<=y));
+                    }
                     HudItem::Box { rect:[left,top,width,height], .. } => {
                         assert!(*left>=x && *top>=0. && left+width<=2.*x && top+height<=y);
                         assert!(!(*left<=cx && left+width>cx && *top<=y*0.5 && top+height>y*0.5),

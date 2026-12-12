@@ -47,11 +47,12 @@ impl Clips {
     }
 
     /// What an attack plays.
-    pub fn action(&self, lib: &Library, attack: Attack) -> Action {
+    pub fn action(&self, lib: &Library, key: &str, attack: Attack) -> Action {
         let blow = |clip: usize| Action { wind: clip, wind_to: lib.get(clip).hit, release: clip, release_from: lib.get(clip).hit };
         match attack {
             // A caster draws its hand up, then throws.
             Attack::Ranged | Attack::Lob => Action { wind: self.raise, wind_to: lib.get(self.raise).length, release: self.cast, release_from: 0.0 },
+            Attack::Melee if matches!(key, "ghoul" | "drowned" | "shieldbearer") => blow(self.punch),
             Attack::Dash => blow(self.punch),
             Attack::Melee | Attack::Burrow | Attack::Slam => blow(self.sword),
         }

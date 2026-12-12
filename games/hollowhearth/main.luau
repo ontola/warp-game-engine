@@ -313,6 +313,9 @@ local function tick(dt: number, input: any)
 	for _, k in Keepers.list() do
 		table.insert(ks, { id = k.id, x = math.floor(k.body.x * 10) / 10, y = math.floor(k.body.y * 10) / 10, hp = k.hp,
 			alive = k.alive, mode = k.mode, view = k.panel, recall = k.recall, mined = k.mined, taps = k.taps, placed = k.placed, built = k.built, pick = k.pick,
+			recipe = if k.mode=="make" then k.menu else nil,
+			hasHook = k.hasHook, hooked = k.hook ~= nil and k.hook.attached, line = if k.hook then math.floor(k.hook.length*100)/100 else 0,
+			wings = k.wings, flying = k.flying, charge = math.floor(k.charge*100), grounded = k.body.grounded,
 			ironbloom = k.inv[T.IRONBLOOM] or 0, held = (Keepers.hotbar(k)[k.slot] or {}).id,
 			wood = k.inv[T.LOG] or 0, stone = k.inv[T.STONE] or 0, dirt = k.inv[T.DIRT] or 0 })
 	end
@@ -474,10 +477,10 @@ return {
 	end,
 	options = OPTIONS,
 	controls = {
-		{ "move", "Run, climb" },
-		{ "A", "Jump" },
+		{ "move", "Run, climb, swing, reel up or down" },
+		{ "A", "Jump off, press again and hold to fly" },
 		{ "RT", "Dig, strike" },
-		{ "LT", "Place" },
+		{ "LT", "Place item or hold to hook with a tool" },
 		{ "LB", "Previous item" },
 		{ "RB", "Next item" },
 		{ "X", "Build modules" },

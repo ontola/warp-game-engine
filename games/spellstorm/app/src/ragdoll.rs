@@ -43,10 +43,10 @@ impl Default for Dolls {
 fn part_of(kit: &Kit, node: usize) -> usize {
     let named = |name: &str| kit.tree.node(name);
     for j in kit.tree.ancestors(node) {
-        if named("staff") == Some(j) {
+        if named("staff") == Some(j) || named("fore_r") == Some(j) {
             return 3;
         }
-        if named("sword") == Some(j) {
+        if named("sword") == Some(j) || named("fore_l") == Some(j) {
             return 2;
         }
         if let Some(p) = PARTS.iter().position(|&x| named(x) == Some(j)) {

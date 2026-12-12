@@ -245,6 +245,8 @@ declare hud: {
 	-- A filled rectangle (default colour black at half alpha).
 	box: (x: number, y: number, w: number, h: number, color: Color?, radius: number?) -> (), -- radius: rounded corners, pixels
 	circle: (x: number, y: number, radius: number, color: Color?) -> (), -- a filled disc
+	-- Fill a convex or star-shaped outline. List 3 to 128 points as {x1, y1, x2, y2, ...}.
+	polygon: (points: {number}, color: Color?) -> (),
 	-- Turn (degrees, clockwise) and scale everything drawn after this around
 	-- (x, y): tilted stickers, a card that pops. No arguments: straight again.
 	-- Each draw starts straight.

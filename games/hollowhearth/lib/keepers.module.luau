@@ -16,6 +16,9 @@ local Mantle = require("lib/mantle")
 local PaperFX = require("lib/paper-fx")
 local Cards = require("lib/strike-cards")
 local Handwork = require("lib/handwork")
+local Travel = require("lib/travel")
+local Parcel = require("lib/parcel")
+local TravelCards = require("lib/travel-cards")
 
 local v = vector.create
 local floor, abs, min, max = math.floor, math.abs, math.min, math.max
@@ -68,6 +71,8 @@ local CURSOR, FITS, BLOCKED = "#f4d284", "#78cd9b", "#e36f61"
 function M.warm(clock: number)
 	Mantle.init(clock)
 	Cards.init(clock)
+	TravelCards.init(clock)
+	Parcel.init(clock,HOTBAR_ITEMS)
 	for _, color in { CURSOR, FITS, BLOCKED } do
 		world.warm("cube", { color = color, surface = 75, roughness = 1 })
 	end
@@ -117,6 +122,7 @@ function M.add(p: any): any
 		mana = Spells.MANA, cast_cd = 0.0, aim = { 1, 0 }, draw = 0.0,
 		bits = {},
 		pick = 1, blade = 1, slot = 3,
+		hasHook = false, wings = false, charge = 1, flying = false, lift = 0, flap = 0, coast = 0,
 		mine = { x = 0, y = 0, p = 0.0 }, swing = 0.0, swing_cd = 0.0, place_cd = 0.0, roll = 0.0, roll_cd = 0.0,
 		cursor = nil, mode = "play", module = 1, menu = 1, toast = nil, toast_t = 0.0,
 		cam = v(x, spawn.y + 2, 0), mined = 0, taps = 0, placed = 0, built = 0, kills = 0,
@@ -144,7 +150,9 @@ function M.remove(id: number)
 			if k.wslot then
 				Weapons.show(k.wslot, nil, 0, 0, 0, 1, 0)
 				Mantle.hide(k.wslot)
+				Parcel.show(k.wslot,nil)
 				Cards.hide(k.wslot)
+				TravelCards.hide(k.wslot)
 				PaperFX.stop_fire(k.wslot)
 			end
 			world.remove(k.reticle)
@@ -210,6 +218,8 @@ function M.hurt(k: any, dmg: number, dir: number)
 	if k.human then humans.hit(k.human, v(dir * 0.9, 0, 0)) end
 	sound.play("hurt", { at = v(k.body.x, k.body.y + 1, 0) })
 	if k.hp <= 0 then
+		Travel.reset(k)
+		if k.wslot then TravelCards.hide(k.wslot) end
 		k.alive = false
 		k.down_t = RESPAWN
 		k.hp = 0
@@ -450,22 +460,36 @@ local function station_near(k: any, id: number): boolean
 end
 M.station_near = station_near
 
+-- A single verdict for a recipe ticket and the button that spends the
+-- materials. Making always checks the shared stock again on this tick.
+function M.recipeStatus(k,r,bench)
+	local g=r.gives
+	if g.gear and k[g.gear] then return "Equipped",true end
+	if (g.pick and k.pick>=g.pick) or (g.blade and k.blade>=g.blade) then return "Already upgraded",true end
+	local station=r.needs=="workbench" and not bench
+	if r.requires and not k[r.requires] then
+		return if station then "Needs Spool hook + Workshop" else "Make a Spool hook first",false
+	end
+	if station then return "Stand by a Workshop",false end
+	if not Stores.has(k,r.cost) then return "Gather more supplies",false end
+	return nil,false
+end
+
 local function craft(k: any, r: any): boolean
-	if r.needs == "workbench" and not station_near(k, T.BENCH) then
-		toast(k, "Needs a Workshop nearby")
-		return false
-	end
-	if not Stores.has(k, r.cost) then
-		toast(k, "Not enough materials")
-		return false
-	end
-	if r.gives.pick and r.gives.pick <= k.pick then toast(k, "You have a better pick") return false end
-	if r.gives.blade and r.gives.blade <= k.blade then toast(k, "You have a better blade") return false end
+	local gear = r.gives.gear
+	local reason = M.recipeStatus(k,r,r.needs and station_near(k,T.BENCH))
+	if reason then toast(k,reason) return false end
 	if not Stores.pay(k, r.cost) then return false end
 	if r.gives.item then give(k, r.gives.item, r.gives.count) end
 	if r.gives.pick then k.pick = r.gives.pick end
 	if r.gives.blade then k.blade = r.gives.blade end
-	toast(k, `Made: {r.name}`)
+	if gear then
+		k[gear] = true
+		toast(k, if gear=="hasHook" then "Hold LT with a tool to hook" else "In air, press A again and hold")
+	else
+		toast(k, "Made "..r.name)
+	end
+	k.made = k.menu
 	Handwork.craft(k)
 	return true
 end
@@ -503,15 +527,28 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 	-- Menus take the stick and the face buttons.
 	if k.mode == "make" then
 		local n = #R.recipes
-		k.nav = k.nav or 0
-		local dy = if inp.move_y > 0.6 then -1 elseif inp.move_y < -0.6 then 1 else 0
-		if pressed.up then dy = -1 end
-		if pressed.down then dy = 1 end
-		if dy ~= 0 and k.nav <= 0 then
-			k.menu = ((k.menu - 1 + dy) % n) + 1
-			k.nav = 0.18
+		local x,y = inp.move_x, inp.move_y
+		local step = 0
+		if pressed.left then step = -1
+		elseif pressed.right then step = 1
+		elseif pressed.up then step = -R.columns
+		elseif pressed.down then step = R.columns
+		elseif held.left or held.right then step = if held.left then -1 else 1
+		elseif held.up or held.down then step = if held.up then -R.columns else R.columns
+		elseif abs(x) > .6 and abs(x) >= abs(y) then step = math.sign(x)
+		elseif abs(y) > .6 then step = -math.sign(y) * R.columns end
+		k.menuAge += dt
+		k.nav -= dt
+		if step ~= 0 and (step ~= k.navStep or k.nav <= 0 or pressed.up or pressed.down or pressed.left or pressed.right) then
+			-- Across wraps to the adjacent page row. Vertically stay in the
+			-- same column, skipping any unused spaces in the last row.
+			local slots = if abs(step) == 1 then n else math.ceil(n/R.columns)*R.columns
+			repeat
+				k.menu = (k.menu - 1 + step) % slots + 1
+			until k.menu <= n
+			k.menuAge, k.nav, k.made = 0, .18, nil
 		end
-		if dy == 0 then k.nav = 0 else k.nav -= dt end
+		k.navStep = step
 		if pressed.south then craft(k, R.recipes[k.menu]) end
 		if pressed.east or pressed.north then k.mode = "play" end
 		b.vx *= 0.8
@@ -543,7 +580,9 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 		if (k.inv[R.items.IDOL] or 0) > 0 and station_near(k, T.BEACON) and hooks.summon(k) then
 			k.inv[R.items.IDOL] -= 1
 		else
+			Travel.reset(k)
 			k.mode = "make"
+			k.menuAge, k.nav, k.navStep, k.made = 0, 0, 0, nil
 			return
 		end
 	end
@@ -553,22 +592,26 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 	if abs(mx) < 0.15 then mx = 0 end
 	if mx ~= 0 then k.face = if mx > 0 then 1 else -1 end
 	local ladder = Body.on_ladder(b)
+	local swim = bit32.band(Body.flags(b), Body.LIQUID) ~= 0
+	local pushed = k.hasHook and Travel.controls(k,inp,dt,sel.kind~="item",swim,ladder)
+	local hanging = k.hook and k.hook.attached
+	k.working = held.right_trigger
 	if k.roll > 0 then
 		k.roll -= dt
 		b.vx = k.face * 13
-	else
+	elseif not hanging and not k.flying then
 		local target = mx * SPEED
-		local a = if b.grounded then ACCEL else AIR_ACCEL
+		local a = if b.grounded then ACCEL elseif k.coast>0 and b.vx*mx>=0 then 4 else AIR_ACCEL
 		b.vx += math.clamp(target - b.vx, -a * dt, a * dt)
 	end
 	if pressed.east and k.roll_cd <= 0 and k.mode == "play" then
+		Travel.reset(k)
 		Handwork.push(k,true)
 		k.roll = 0.26
 		k.roll_cd = 0.85
 		k.invuln = max(k.invuln, 0.34)
 	end
-	local swim = bit32.band(Body.flags(b), Body.LIQUID) ~= 0
-	if pressed.south and (b.grounded or ladder or swim) then
+	if not pushed and pressed.south and (b.grounded or ladder or swim) then
 		if not swim then Handwork.push(k,false) end
 		b.vy = JUMP
 		k.jumped = true
@@ -576,7 +619,9 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 	-- A short hop when A is let go early.
 	if not held.south and b.vy > 6 and k.jumped then b.vy = 6 end
 	if b.grounded then k.jumped = false end
-	if ladder and abs(inp.move_y) > 0.3 and not pressed.south then
+	if hanging or k.flying then
+		b.vy = max(-MAX_FALL, b.vy - GRAVITY * dt)
+	elseif ladder and abs(inp.move_y) > 0.3 and not pressed.south then
 		b.vy = inp.move_y * CLIMB
 	elseif ladder and abs(inp.move_y) <= 0.3 and b.vy <= 0 and not b.grounded then
 		b.vy = 0
@@ -586,10 +631,12 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 	else
 		b.vy = max(-MAX_FALL, b.vy - GRAVITY * dt)
 	end
+	if k.hasHook then Travel.move(k,dt,mx,inp.move_y) end
 	local start_x = b.x
 	local fall = if b.grounded or swim or ladder then 0 else -b.vy
 	local walking = mx ~= 0 and b.grounded and not swim and k.roll <= 0
 	Body.move(b, dt, { drop = inp.move_y < -0.6 and not ladder })
+	if b.grounded then k.flying = false end
 	if b.y < 2 then
 		b.x, b.y = spawn_at.x, spawn_at.y
 		k.step_distance, k.stride = 0, 0
@@ -733,14 +780,23 @@ function M.show(k: any, alpha: number?)
 			pose = "idle"
 		end
 		-- With a ranged weapon the arms follow the aim.
-		local ranged = sel0 and sel0.kind == "wand" and k.roll <= 0 and k.mode == "play"
+		local gripping = k.hook and not k.working
+		local ranged = not gripping and sel0 and sel0.kind == "wand" and k.roll <= 0 and k.mode == "play"
 		if ranged and pose ~= "hit" then pose, t = "aim", 0.5 + 0.5 * k.aim[2] end
 		humans.set(k.human, { pos = v(b.x, b.y, 0), yaw = k.face * 1.25, pose = pose, t = t })
-		local hand = if k.wslot then Mantle.show(k,ranged,climbing) else nil
+		local hand,grip
+		if k.wslot then
+			local carry = sel0.kind=="item" and not gripping and not k.stroke and k.roll<=0 and k.mode=="play"
+			hand,grip = Mantle.show(k,ranged,climbing,carry)
+			Parcel.show(k.wslot,if carry then sel0.id else nil,hand,k.face)
+			if k.hasHook then TravelCards.show(k,grip) end
+		end
 		if hand and k.wslot then
 			local kind, opts = nil, nil
 			local ax, ay = k.face, 0.0
-			if k.stroke then
+			if gripping then
+				kind = nil
+			elseif k.stroke then
 				local s = k.stroke
 				kind, ax, ay = "pick", s.face * math.cos(s.angle), math.sin(s.angle)
 				-- Shift the grip to the end of the handle on the downstroke.
@@ -770,6 +826,7 @@ function M.show(k: any, alpha: number?)
 			end
 		end
 	elseif k.wslot then
+		Parcel.show(k.wslot,nil)
 		Weapons.show(k.wslot, nil, 0, 0, 0, 1, 0)
 	end
 	k.fire_tissue = false
@@ -777,7 +834,7 @@ function M.show(k: any, alpha: number?)
 	if not k.alive and k.human and k.wslot then Mantle.show(k,false,false) end
 	-- The aim of a wand: a small gold paper diamond ahead of the wand.
 	local sel = selected(k)
-	if k.alive and sel and sel.kind == "wand" and k.mode == "play" then
+	if k.alive and sel and sel.kind == "wand" and k.mode == "play" and (not k.hook or k.working) then
 		world.set(k.reticle, { pos = v(b.x + k.aim[1] * 1.8, b.y + 1.1 + k.aim[2] * 1.8, 0.4), visible = true })
 	else
 		world.set(k.reticle, { visible = false })
@@ -800,7 +857,7 @@ function M.show(k: any, alpha: number?)
 	k.showingGhost = k.ghost ~= nil
 	if k.wslot then
 		local s = k.stroke
-		if k.cursor and k.alive and not k.ghost and (not s or (k.digging and k.mine.p>0)) then
+		if k.cursor and k.alive and not k.ghost and (not k.hook or k.working) and (not s or (k.digging and k.mine.p>0)) then
 			local scale = if s then 1-.08*s.wind+.13*s.drive else 1
 			Cards.aim(k.wslot,k.cursor.x,k.cursor.y,scale)
 		else

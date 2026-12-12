@@ -48,6 +48,8 @@ pub enum HudItem {
     /// so neighbours leave no seams.
     Box { rect: [f32; 4], color: [f32; 4], radius: f32 },
     Circle { center: [f32; 2], radius: f32, color: [f32; 4] },
+    /// A convex outline or a star whose vertex average sees the whole boundary.
+    Polygon { points: Vec<[f32; 2]>, color: [f32; 4] },
     /// Everything after this is turned `angle` radians (clockwise) and
     /// scaled around `pivot`, until the next one (`hud.tilt`).
     Tilt { pivot: [f32; 2], angle: f32, scale: f32 },
@@ -1662,6 +1664,21 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
                 Some(r) if r > 0.5 && w > 0.0 && h > 0.0 => rounded(&mut c.hud, [x, y, w, h], r, col),
                 _ => c.hud.push(HudItem::Box { rect: [x, y, w, h], color: col, radius: 0.0 }),
             }
+            Ok(())
+        })),
+        ("polygon", f!(core, move |_, (xy, col): (Table, Option<Value>)| {
+            let count = xy.raw_len();
+            if !(6..=256).contains(&count) || count % 2 != 0 {
+                return Err(rt("hud.polygon: expected 3 to 128 points as {x1, y1, x2, y2, ...}"));
+            }
+            let color = match col { Some(v) => color(&v, "hud.polygon colour")?, None => [0.0, 0.0, 0.0, 0.5] };
+            let coord = |i| -> mlua::Result<f32> {
+                num(&xy.raw_get(i)?).filter(|x| x.is_finite())
+                    .ok_or_else(|| rt(format!("hud.polygon: coordinate {i} must be a finite number")))
+            };
+            let mut points = Vec::with_capacity(count / 2);
+            for i in (1..=count).step_by(2) { points.push([coord(i)?, coord(i + 1)?]); }
+            lock(&core).hud.push(HudItem::Polygon { points, color });
             Ok(())
         })),
         // Turn and scale everything drawn after this around (x, y):

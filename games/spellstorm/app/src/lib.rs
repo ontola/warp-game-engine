@@ -1,6 +1,7 @@
 //! Spellstorm on Warp as a library: the `spellstorm` binary (main.rs) and
 //! a browser host (`web::load`, wasm32) both start the game from here.
 pub mod anim;
+mod attacks;
 pub mod effects;
 pub mod fx;
 pub mod hud;
@@ -12,6 +13,7 @@ pub mod marks;
 pub mod menu;
 pub mod mouse;
 pub mod office;
+mod scenery;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mixlab;
 pub mod net;

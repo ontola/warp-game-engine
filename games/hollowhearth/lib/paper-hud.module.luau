@@ -73,12 +73,16 @@ local function heart(x,y,u,fill)
 	turn()
 end
 
-function M.vitals(k,x,y,u,multi)
+function M.hearts(k,x,y,u)
 	for i=1,5 do
 		local hp=(k.hp-(i-1)*20)/20
 		local hurt=if hp<1 then math.max(0,k.hurt_t or 0) else 0
 		heart(x+(i*30-12)*u,y+(16+i%2*2-10*hurt)*u,u,hp)
 	end
+end
+
+function M.vitals(k,x,y,u,multi)
+	M.hearts(k,x,y,u)
 	-- A folded sky-blue ribbon held shut by a brass clasp.
 	local mx,my=x+10*u,y+39*u
 	local fill=math.clamp(k.mana/100,0,1)
