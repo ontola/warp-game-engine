@@ -276,7 +276,12 @@ fn artifact_sample(tile:u32, uv:vec2<f32>) -> vec4<f32> {
 }
 // identity.y stores 10 pigment bits, 7 muscle bits and 7 age bits.
 fn face_identity(id:vec4<f32>)->vec4<f32> {
-    return vec4<f32>(id.x,floor(id.y*1024.)/1024.,id.zw);
+    return vec4<f32>(id.x,floor(id.y*1024.)/1024.,id.z,floor(id.w*4096.)/4096.);
+}
+fn face_band(y:f32, center:f32, radius:f32)->f32 {
+    let d=(y-center)/radius;
+    let t=max(0.,1.-d*d);
+    return t*t;
 }
 fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<u32>,bones:vec4<f32>,
     face0:vec4<f32>,face1:vec4<f32>,face2:vec4<f32>,face3:vec4<f32>,seat:SeatLight)->V {
@@ -309,8 +314,9 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
         let regions=(unpack4x8unorm(packed).xyz*255.-128.)*(0.15/127.);
         let offsets=zones*zones*(3.-2.*zones)*regions;
         let ribs=max(0.,regions.x-regions.z);
-        let trunk=(0.78*ribs+0.62*max(regions.y,0.)-0.024)*(1.-smoothstep(0.,0.175,abs(rest.y-0.62)));
-        let width=1.+dot(offsets,vec3<f32>(1.))+trunk;
+        let trunk=(0.42*ribs+0.30*max(regions.y,0.)-0.012)*(1.-smoothstep(0.,0.175,abs(rest.y-0.62)));
+        let taper=0.08*(1.-smoothstep(0.,0.20,abs(rest.y-0.48)));
+        let width=1.+dot(offsets,vec3<f32>(1.))+trunk-taper;
         let muscle=f32(u32(a.identity.y*131072.)&127u)/127.;
         let thigh=(muscle-0.5)*(1.-smoothstep(0.,0.12,abs(rest.y-0.365)));
         let depth=1.+dot(offsets,vec3<f32>(0.65,1.35,0.45))+0.18*thigh;
@@ -338,11 +344,20 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
             let raw=squared*squared+0.001;
             let weights=raw/dot(raw,vec4<f32>(1.));
             p+=section*0.055*(face0.xyz*weights.x+face1.xyz*weights.y+face2.xyz*weights.z+face3.xyz*weights.w);
-            let jaw_y=(rest.y-0.884)/0.038;
-            let jaw=max(0.,1.-jaw_y*jaw_y);
-            let years=18.+f32(u32(a.identity.y*16777216.)&127u);
-            let maturity=clamp((years-40.)/40.,0.,1.);
-            p.x*=1.+head*jaw*jaw*(0.16*maturity+0.14*(muscle-0.5)+0.14*(a.identity.x-0.5));
+            if rest.y>0.79 {
+                let features=u32(a.identity.w*16777216.);
+                let androgen=f32(features&63u)/31.5-1.;
+                let angularity=f32((features>>6u)&63u)/31.5-1.;
+                let years=18.+f32(u32(a.identity.y*16777216.)&127u);
+                let maturity=clamp((years-40.)/40.,0.,1.);
+                let jaw=face_band(rest.y,0.886,0.040);
+                let neck=face_band(rest.y,0.843,0.047)*max(0.,1.-rest.x*rest.x/0.0036);
+                let cheek=face_band(rest.y,0.911,0.011)-face_band(rest.y,0.898,0.015);
+                let jaw_width=0.065*maturity+0.10*(muscle-0.5)+0.10*(a.identity.x-0.5)+0.105*androgen;
+                let front=clamp(rest.z/0.05,0.,1.)*head;
+                p.x*=1.+head*jaw*jaw_width+0.050*front*angularity*cheek+0.14*androgen*neck;
+                p.z+=section.z*front*androgen*(0.004*face_band(rest.y,0.876,0.017)+0.0025*face_band(rest.y,0.936,0.009));
+            }
             let closure=vec3<f32>(face0.w,face1.w,face2.w);
             if any(closure!=vec3<f32>(0.)) {
                 let phase=fract(camera.settings.x/(3.1+1.8*a.identity.x)+a.identity.x);
@@ -357,7 +372,7 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
             let lower=rotate(elbow_angle+0.44*tuck);
             p=vec3<f32>(p.x,mix(p.yz,elbow.yz+lower*(p.yz-elbow.yz),bones.y));
             n=vec3<f32>(n.x,mix(n.yz,lower*n.yz,bones.y));
-            let relax=rotate(-(0.61-0.09*tuck-0.35*max(0.,regions.z))*side);
+            let relax=rotate(-(0.61-0.045*tuck-0.26*max(0.,regions.z))*side);
             let rest_arm=vec3<f32>(shoulder.xy+relax*(p.xy-shoulder.xy),p.z);
             let swing=rotate(angle+0.27*tuck);
             p=mix(p,vec3<f32>(rest_arm.x,shoulder.yz+swing*(rest_arm.yz-shoulder.yz)),bones.x);
@@ -388,7 +403,7 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
         let shoulder_point=select(rest,center,bin==1u);
         let outer_chest=smoothstep(0.032,0.104,abs(shoulder_point.x))
             *smoothstep(0.70,0.78,shoulder_point.y)*(1.-smoothstep(0.81,0.85,shoulder_point.y));
-        let shoulder_drop=0.012*tuck*max(arm_weight,outer_chest);
+        let shoulder_drop=0.018*tuck*max(arm_weight,outer_chest);
         p.y-=shoulder_drop;
         anchor.y-=shoulder_drop;
         if arm_weight>0. {

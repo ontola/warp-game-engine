@@ -401,6 +401,10 @@ impl Pool {
         if let Some(range) = self.cfg.weight { dna.weight_kg = sample(range, 1); }
         if let Some(range) = self.cfg.muscle { dna.muscle = sample(range, 2); }
         if let Some(range) = self.cfg.shape { dna.shape = sample(range, 3); }
+        if let Some(range) = self.cfg.androgen { dna.androgen = sample(range, 4); }
+        if let Some(range) = self.cfg.frame { dna.frame = sample(range, 5); }
+        if let Some(range) = self.cfg.fat_distribution { dna.fat_distribution = sample(range, 6); }
+        if let Some(range) = self.cfg.angularity { dna.angularity = sample(range, 7); }
         if let Some([lo, hi]) = self.cfg.age {
             dna.age_years = lo + (hi - lo) * (hash(self.cfg.seed ^ 0xa9e, k as u64) % 1000) as f32 / 999.;
         }
@@ -1081,11 +1085,11 @@ fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palett
             // shoulder and the hanging arm follow together at any stature.
             let clavicle = if left { Bone::ClavicleL } else { Bone::ClavicleR };
             let collar = rig.joint[clavicle as usize];
-            turn(palette, &[collar, upper, fore, hand], at(clavicle, palette), Quat::from_rotation_z(-side * still * 0.10));
+            turn(palette, &[collar, upper, fore, hand], at(clavicle, palette), Quat::from_rotation_z(-side * still * 0.17));
             let shoulder = at(if left { Bone::UpperArmL } else { Bone::UpperArmR }, palette);
             // Keep the capture's outward arm angle as the shoulder settles.
             // Adducting the arm with the collarbone puts the fingers inside the hip.
-            turn(palette, &[upper, fore, hand], shoulder, Quat::from_rotation_z(side * still * 0.10) * Quat::from_rotation_x(still * 0.04));
+            turn(palette, &[upper, fore, hand], shoulder, Quat::from_rotation_z(side * still * 0.17) * Quat::from_rotation_x(still * 0.04));
             let elbow = at(if left { Bone::LowerArmL } else { Bone::LowerArmR }, palette);
             turn(palette, &[fore, hand], elbow, Quat::from_rotation_x(-still * (0.22 + 0.02 * breath)));
         }

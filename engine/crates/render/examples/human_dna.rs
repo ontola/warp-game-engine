@@ -6,7 +6,9 @@ use render::{
 };
 
 fn main() -> Result<(), String> {
-    let (w, h) = (2880, 1800);
+    let faces = std::env::args().any(|arg| arg == "--faces");
+    let (w, h) = if faces { (720, 800) } else { (2880, 1800) };
+    let position = |i: usize| Vec3::X * ((i as f32 - 1.5) * 0.79);
     // Seed, height, weight, muscle, shoulder balance, age and shirt dye.
     let cast = [
         (249, 1.58, 64., 0.32, -0.95, 34., [0.80, 0.34, 0.30]),
@@ -19,20 +21,31 @@ fn main() -> Result<(), String> {
         .enumerate()
         .map(
             |(i, (seed, height_m, weight_kg, muscle, shape, age_years, shirt))| {
+                if faces {
+                    // Same identity, lighting and weight. Sweep only the androgen control.
+                    let mut dna = Dna::seeded(10409, [1.75, 1.75]);
+                    dna.age_years = 32.;
+                    dna.androgen = i as f32 / 3.;
+                    return Instance::from_dna(
+                        10409,
+                        position(i),
+                        0.,
+                        dna,
+                        Some([0.23, 0.34, 0.57]),
+                    );
+                }
                 let dna = Dna {
                     height_m,
                     weight_kg,
                     muscle,
                     shape,
                     age_years,
+                    androgen: [0.08, 0.56, 0.95, 0.76][i],
+                    frame: [0.39, 0.26, 0.72, 0.54][i],
+                    fat_distribution: [0.24, 0.48, 0.42, 0.92][i],
+                    angularity: [0.25, 0.85, 0.67, 0.16][i],
                 };
-                Instance::from_dna(
-                    seed,
-                    Vec3::X * ((i as f32 - 1.5) * 0.79),
-                    0.,
-                    dna,
-                    Some(shirt),
-                )
+                Instance::from_dna(seed, position(i), 0., dna, Some(shirt))
             },
         )
         .collect();
@@ -64,11 +77,20 @@ fn main() -> Result<(), String> {
         wgpu::TextureFormat::Depth32Float,
         wgpu::TextureUsages::RENDER_ATTACHMENT,
     );
-    let camera = Camera {
-        pos: Vec3::new(0., 0.96, 7.5),
-        target: Vec3::Y * 0.96,
-        near: 0.04,
-        fov_y: 15.6f32.to_radians(),
+    let camera = if faces {
+        Camera {
+            pos: Vec3::new(0., 1.60, 1.95),
+            target: Vec3::Y * 1.60,
+            near: 0.04,
+            fov_y: 10.74f32.to_radians(),
+        }
+    } else {
+        Camera {
+            pos: Vec3::new(0., 0.96, 7.5),
+            target: Vec3::Y * 0.96,
+            near: 0.04,
+            fov_y: 15.6f32.to_radians(),
+        }
     };
     let start = std::time::Instant::now();
     while !renderer.detail_ready {
@@ -78,13 +100,41 @@ fn main() -> Result<(), String> {
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    let sample = renderer.draw(&gpu, &camera, 0., &col, &depth)?;
-    assert_eq!(sample.counts[2], 4);
+    // Keep the eye line and perspective identical for each portrait.
+    let views = if faces { 4 } else { 1 };
+    let mut pixels = image::RgbaImage::new(w * views, h);
+    for i in 0..views {
+        let offset = if faces {
+            position(i as usize)
+        } else {
+            Vec3::ZERO
+        };
+        let view = Camera {
+            pos: camera.pos + offset,
+            target: camera.target + offset,
+            ..camera
+        };
+        let sample = renderer.draw(&gpu, &view, 0., &col, &depth)?;
+        if faces {
+            assert!(sample.counts[2] > 0);
+        } else {
+            assert_eq!(sample.counts[2], 4);
+        }
+        let frame = image::RgbaImage::from_raw(w, h, gpu.read_rgba8(&col)).unwrap();
+        image::imageops::replace(&mut pixels, &frame, i64::from(i * w), 0);
+    }
     std::fs::create_dir_all("build").map_err(|e| e.to_string())?;
-    let pixels = image::RgbaImage::from_raw(w, h, gpu.read_rgba8(&col)).unwrap();
-    let resolved =
-        image::imageops::resize(&pixels, w / 2, h / 2, image::imageops::FilterType::Lanczos3);
+    let resolved = image::imageops::resize(
+        &pixels,
+        w * views / 2,
+        h / 2,
+        image::imageops::FilterType::Lanczos3,
+    );
     resolved
-        .save("build/human-dna.png")
+        .save(if faces {
+            "build/human-faces.png"
+        } else {
+            "build/human-dna.png"
+        })
         .map_err(|e| e.to_string())
 }

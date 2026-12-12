@@ -38,20 +38,41 @@ The Luau pool accepts ranges. Equal endpoints fix a trait.
 | weight | weight_kg | Kilograms, 25–250. Defaults to a seeded mass relative to stature |
 | muscle | muscle | 0–1. At fixed weight a muscular build carries more volume in the chest, upper arms and thighs and less around the waist |
 | shape | shape | −1 for wider hips, 0 for balanced, +1 for wider shoulders |
+| frame | frame | 0–1, narrow to broad build at fixed weight |
+| fat_distribution | fat_distribution | 0–1, more volume at the hips to more at the abdomen |
+| androgen | androgen | 0–1, linked shaping of chin, jaw, brow, neck, shoulders and hips. A visual control with no clinical units |
+| angularity | angularity | 0–1, soft cheeks to more pronounced cheekbones |
 | age | age_years | 18–100 years. Defaults to 18–78, weighted toward younger adults |
 
 Weight is a visual control. Extreme weight-to-height ratios saturate to keep
 the mesh within the rig's range. The 64-byte GPU record stores three regional
 offsets in the timing channels, plus 10 bits for pigment, 7 for muscle and
-7 for whole years above 18 in one identity channel. The vertex shader shapes
+7 for whole years above 18 in one identity channel. Another channel packs 12 bits of head
+blend and 6 bits each for androgen and angularity. The vertex shader shapes
 shared crowd geometry before posing it. Fitted actors apply the same profile
-at load. Street palette swaps retain the body's age and muscle. The detailed
+at load. Standing Luau actors scale arm reach with height around the fitted shoulder. Street palette swaps retain the body's age and muscle. The detailed
 skin model reaches its oldest appearance at 78.
 
 Run `cargo run -p render --example human_dna` for four fixed adults in a
 neutral stance at 1440 × 900 in `build/human-dna.png`. The example waits for
 the shared detail page and checks that all four instances use it.
+Append `-- --faces` to see the same 32-year-old face with androgen set to
+0, ⅓, ⅔ and 1 in `build/human-faces.png`.
 
+For example, this pool varies bone structure and facial contours while
+holding mass and height constant. Unspecified fields still vary by seed.
+
+```toml
+[humans.person]
+count = 8
+variety = 8
+height = [1.75, 1.75]
+weight = [74, 74]
+androgen = [0, 1]
+frame = [0.2, 0.7]
+angularity = [0, 1]
+fat_distribution = [0.3, 0.6]
+```
 
 When Splitscreen Club prepares a match, the seated players wear the sRGB shirt colour and skin tone from their profiles. The face texture keeps its features and uses the same base skin tone as the arms and hands. Each missing colour uses its own fallback. The effective skin colour weights the seeded natural hair palette for players and spectators. Darker skin makes black and dark brown more frequent, while the full range through honey and pale blond remains possible. A separate seed draw gives 6 in 256 people a muted dye and keeps their brows in the natural palette. These are art-direction weights. Colour edits from the lobby refresh the visuals for the active match. The roster seed stays fixed across graphics changes.
 

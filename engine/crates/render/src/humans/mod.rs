@@ -105,7 +105,7 @@ pub struct Constraints {
 }
 impl Instance {
     pub fn hair_style(&self) -> u32 { (self.identity[2] * 3.) as u32 }
-    pub fn face_tile(&self) -> usize { (self.identity[3] * 3.) as usize }
+    pub fn face_tile(&self) -> usize { (self.face_mix() * 3.) as usize }
     pub fn shirt_color(&self) -> [f32; 3] { unpack_color(self.color[0]) }
     pub fn trouser_color(&self) -> [f32; 3] { unpack_color(self.color[1]) }
     pub fn shoe_color(&self) -> [f32; 3] { unpack_color(self.color[2]) }
@@ -147,9 +147,18 @@ impl Instance {
     fn muscle(&self) -> f32 { (self.traits() >> 7) as f32 / 127. }
     fn pigment(&self) -> f32 { (self.identity[1] * 1024.).floor() / 1024. }
 
+    // The top 12 bits still blend the reference heads. Mask the lower
+    // bits before tile selection so a slider never changes the skin texture.
+    fn face_mix(&self) -> f32 { (self.identity[3] * 4096.).floor() / 4096. }
+    fn facial_traits(&self) -> (f32, f32) {
+        let bits = (self.identity[3] * 16777216.) as u32;
+        let unpack = |v: u32| (v & 63) as f32 / 31.5 - 1.;
+        (unpack(bits), unpack(bits >> 6))
+    }
+
     pub fn from_dna(seed: u64, position: Vec3, yaw: f32, dna: Dna, shirt: Option<[f32; 3]>) -> Self {
         let height = dna.height_m;
-        let (breadth, regions) = dna.proportions(seed);
+        let (breadth, regions) = dna.proportions();
         let mut packed = 0;
         for (i, offset) in regions.into_iter().enumerate() {
             let byte = (128. + offset.clamp(-0.15, 0.15) * (127. / 0.15)).round() as u32;
@@ -194,6 +203,9 @@ impl Instance {
         let age = (dna.age_years.clamp(18., 100.) - 18.).round() as u32;
         let muscle = (dna.muscle.clamp(0., 1.) * 127.).round() as u32;
         person.identity[1] = person.pigment() + ((muscle << 7) | age) as f32 / 16777216.;
+        let pack = |v: f32| (v.clamp(0., 1.) * 63.).round() as u32;
+        let features = pack(dna.androgen) | (pack(dna.angularity) << 6);
+        person.identity[3] = person.face_mix() + features as f32 / 16777216.;
         let palette = person.hair_palette(person.skin_color());
         person.color[3] = ((person.color[3] as u32) | (palette.0 << 9)) as f32;
         person

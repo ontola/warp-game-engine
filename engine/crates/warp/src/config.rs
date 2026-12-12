@@ -81,6 +81,10 @@ pub struct HumanPool {
     pub weight: Option<[f32; 2]>,
     pub muscle: Option<[f32; 2]>,
     pub shape: Option<[f32; 2]>,
+    pub androgen: Option<[f32; 2]>,
+    pub frame: Option<[f32; 2]>,
+    pub fat_distribution: Option<[f32; 2]>,
+    pub angularity: Option<[f32; 2]>,
     /// Age range in years (adults); default: seeded, 18 to 78 with the
     /// young the most.
     pub age: Option<[f32; 2]>,
@@ -88,7 +92,7 @@ pub struct HumanPool {
 }
 
 impl Default for HumanPool {
-    fn default() -> Self { HumanPool { count: 8, reserved: 0, distant: 0, variety: 4, style: "person".into(), skin: None, shirt: None, gripping: false, height: [1.6, 1.9], weight: None, muscle: None, shape: None, age: None, seed: 1 } }
+    fn default() -> Self { HumanPool { count: 8, reserved: 0, distant: 0, variety: 4, style: "person".into(), skin: None, shirt: None, gripping: false, height: [1.6, 1.9], weight: None, muscle: None, shape: None, androgen: None, frame: None, fat_distribution: None, angularity: None, age: None, seed: 1 } }
 }
 
 impl Default for GameToml {
@@ -198,6 +202,10 @@ impl GameToml {
                 ("weight", p.weight, 25., 250.),
                 ("muscle", p.muscle, 0., 1.),
                 ("shape", p.shape, -1., 1.),
+                ("androgen", p.androgen, 0., 1.),
+                ("frame", p.frame, 0., 1.),
+                ("fat_distribution", p.fat_distribution, 0., 1.),
+                ("angularity", p.angularity, 0., 1.),
             ] {
                 if let Some([lo, hi]) = range {
                     if !(min..=max).contains(&lo) || !(lo..=max).contains(&hi) {
@@ -241,9 +249,9 @@ mod tests {
     #[test]
     fn human_dna_ranges() {
         let parse = |settings| GameToml::parse(&format!("[humans.person]\n{settings}"));
-        let game = parse("weight = [64, 92]\nmuscle = [0.2, 0.9]\nshape = [-1, 1]").unwrap();
+        let game = parse("weight = [64, 92]\nmuscle = [0.2, 0.9]\nshape = [-1, 1]\nandrogen = [0, 1]\nangularity = [0.2, 0.6]\nframe = [0, 1]\nfat_distribution = [0.5, 0.5]").unwrap();
         assert_eq!(game.humans["person"].weight, Some([64., 92.]));
-        for invalid in ["weight = [90, 50]", "muscle = [0, 1.1]", "shape = [-2, 0]"] {
+        for invalid in ["weight = [90, 50]", "muscle = [0, 1.1]", "shape = [-2, 0]", "androgen = [0, 2]", "frame = [1, 0]", "angularity = [-1, 0]", "fat_distribution = [0, 1.1]"] {
             assert!(parse(invalid).is_err());
         }
     }

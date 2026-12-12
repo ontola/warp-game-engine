@@ -216,6 +216,7 @@ impl super::Instance {
     pub fn head_weights(&self) -> [f32; 4] {
         let mut identity = self.identity;
         identity[1] = self.pigment();
+        identity[3] = self.face_mix();
         let w = identity.map(|x| { let x2 = x * x; x2 * x2 + 0.001 });
         let sum = w.iter().sum::<f32>();
         w.map(|x| x / sum)
@@ -242,8 +243,10 @@ impl super::Instance {
         // Continue a broad rib cage down to the belt. The shirt mesh
         // otherwise flares out at the hem even on a straight torso.
         let ribs = (regions[0] - regions[2]).max(0.);
-        let trunk = (0.78 * ribs + 0.62 * regions[1].max(0.) - 0.024) * zone(0.62, 0.175);
-        (1. + chest + waist + hips + trunk,
+        let trunk = (0.42 * ribs + 0.30 * regions[1].max(0.) - 0.012) * zone(0.62, 0.175);
+        // Take in the flared shirt hem and upper trousers together.
+        let taper = 0.08 * zone(0.48, 0.20);
+        (1. + chest + waist + hips + trunk - taper,
          1. + 0.65 * chest + 1.35 * waist + 0.45 * hips + 0.18 * thigh)
     }
     pub fn body_mesh(&self) -> (Vec<BodyVertex>, Vec<u32>) {
@@ -257,6 +260,7 @@ impl super::Instance {
         let hair = 20 + (self.identity[2] * 3.0) as u32;
         let weights = self.head_weights();
         let regions = self.regional_breadths();
+        let (androgen, angularity) = self.facial_traits();
         let mut vertices = Vec::new();
         let mut remap = vec![u32::MAX; mesh.vertices.len()];
         for (i, v) in mesh.vertices.iter().enumerate() {
@@ -283,11 +287,20 @@ impl super::Instance {
                 (p, n) = curled_hand(p, n, hands[usize::from(p.x > 0.)]);
             }
             let head = v.morphs[3][3] as f32 / 127.;
-            // Fullness below the cheekbones, fading before the eye sockets.
-            let jaw = (1. - ((v.pos[1] - 0.884) / 0.038).powi(2)).max(0.);
-            let maturity = ((self.age_years() - 40.) / 40.).clamp(0., 1.);
-            p.x *= 1. + head * jaw * jaw * (0.16 * maturity + 0.14 * (self.muscle() - 0.5)
-                + 0.14 * (self.face_phase() - 0.5));
+            // Work in bind coordinates, shared by skin, brows and garments.
+            // Keep the eye line and scalp fixed across all settings.
+            if v.pos[1] > 0.79 {
+                let band = |y: f32, radius: f32| (1. - ((v.pos[1] - y) / radius).powi(2)).max(0.).powi(2);
+                let jaw = band(0.886, 0.040);
+                let neck = band(0.843, 0.047) * (1. - (v.pos[0] / 0.06).powi(2)).max(0.);
+                let maturity = ((self.age_years() - 40.) / 40.).clamp(0., 1.);
+                let cheek = band(0.911, 0.011) - band(0.898, 0.015);
+                let jaw_width = 0.065 * maturity + 0.10 * (self.muscle() - 0.5)
+                    + 0.10 * (self.face_phase() - 0.5) + 0.105 * androgen;
+                let front = (v.pos[2] / 0.05).clamp(0., 1.) * head;
+                p.x *= 1. + head * jaw * jaw_width + 0.050 * front * angularity * cheek + 0.14 * androgen * neck;
+                p.z += front * androgen * (0.004 * band(0.876, 0.017) + 0.0025 * band(0.936, 0.009));
+            }
             let skull = 1. + head * (self.size_phase[1] / self.size_phase[0] - 1.);
             // Grow the upper arm around its own axis. Apply to sleeves too.
             let arm = v.bones[0] as f32 / 255.;
@@ -416,9 +429,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dna_changes_body_composition_without_changing_the_face() {
+    fn dna_preserves_reference_head_and_pigment() {
         use super::super::{Dna, Instance};
-        let base = Dna { height_m: 1.75, weight_kg: 75., muscle: 0.5, shape: 0., age_years: 35. };
+        let base = Dna { height_m: 1.75, weight_kg: 75., muscle: 0.5, shape: 0., age_years: 35., androgen: 0.5, frame: 0.5, fat_distribution: 0.5, angularity: 0.5 };
         let build = |dna| Instance::from_dna(73, Vec3::ZERO, 0., dna, None);
         let reference = build(base);
         let section = |dna, y| {
@@ -430,6 +443,15 @@ mod tests {
             let (x, z) = p.section(p.regional_breadths(), y);
             (x * p.body_scale().x, z * p.body_scale().z)
         };
+        let broad = Dna { frame: 1., ..base };
+        let central = Dna { fat_distribution: 1., ..base };
+        let defined = Dna { androgen: 1., angularity: 0., ..base };
+        assert_eq!(build(defined).facial_traits(), (1., -1.));
+        assert!(section(defined, 0.78).0 > section(base, 0.78).0);
+        assert!(section(defined, 0.46).0 < section(base, 0.46).0);
+        assert!(section(broad, 0.78).0 > section(base, 0.78).0);
+        assert!(section(central, 0.615).1 > section(base, 0.615).1);
+        assert!(section(central, 0.46).0 < section(base, 0.46).0);
         let strong = Dna { muscle: 1., ..base };
         let hips = Dna { shape: -1., ..base };
         assert!(section(strong, 0.78).0 > section(base, 0.78).0);
@@ -484,7 +506,10 @@ mod tests {
         for tail in [short, tall] {
             assert!((0.012..0.030).contains(&(tail as f64 / n)));
         }
-        assert!(mean.iter().all(|x| (0.99..1.01).contains(x)));
+        // The hem correction peaks at hip height and fades toward the chest.
+        for (actual, expected) in mean.into_iter().zip([0.94, 0.897, 0.865]) {
+            assert!((actual - expected).abs() < 0.01, "section means {mean:?}");
+        }
         assert!(std.iter().all(|x| (0.035..0.10).contains(x)));
         assert!(correlation.iter().all(|x| (0.55..0.995).contains(x)));
         let beyond_two: [f64; 3] = std::array::from_fn(|i| {

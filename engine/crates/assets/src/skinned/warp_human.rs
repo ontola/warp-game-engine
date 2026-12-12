@@ -98,6 +98,17 @@ const LEG_POINTS: [[f32; 3]; 4] = [
 // Lowest vertex of the common hm08 shoe (material 3) in person.bin.
 // Its outsole extends below the anatomical model's zero plane.
 const SOLE_Y: f32 = -0.01146275;
+// Scale reach with stature around the fitted shoulder. The arm is
+// diagonal in bind space, so scaling its X/Z by frame width shortens it.
+fn standing_arm(body: Affine3A, sign: f32, height: f32) -> Affine3A {
+    let [x, y, z] = ARM_POINTS[0];
+    let shoulder = Vec3::new(x * sign, y, z);
+    Affine3A::from_scale_rotation_translation(
+        Vec3::splat(height), Quat::IDENTITY,
+        body.transform_point3(shoulder) - shoulder * height,
+    )
+}
+
 fn standing_body(person: &Instance) -> Affine3A {
     let scale = person.body_scale();
     Affine3A::from_scale_rotation_translation(scale, Quat::IDENTITY, Vec3::Y * (-SOLE_Y * scale.y))
@@ -205,21 +216,22 @@ impl Character {
     pub fn warp_human_joints(&self, person: &Instance) -> Result<Vec<(String, Mat4)>, String> {
         let mut joints = self.joints.clone();
         let standing = standing_body(person);
-        let mut place = |name: &str, point: Vec3| -> Result<(), String> {
+        let mut place = |name: &str, point: Vec3, fit: Affine3A| -> Result<(), String> {
             let joint = joints
                 .iter_mut()
                 .find(|(n, _)| n == name)
                 .ok_or_else(|| format!("Warp Human rig missing {name}"))?;
-            joint.1.w_axis = standing.transform_point3(point).extend(1.);
+            joint.1.w_axis = fit.transform_point3(point).extend(1.);
             Ok(())
         };
         for (name, point) in CORE_NAMES.iter().zip(CORE_POINTS) {
-            place(name, Vec3::from_array(point))?;
+            place(name, Vec3::from_array(point), standing)?;
         }
         for (side, sign) in SIDES {
-            for (names, points) in [(&ARM_NAMES, &ARM_POINTS), (&LEG_NAMES, &LEG_POINTS)] {
+            let arm = standing_arm(standing, sign, person.body_scale().y);
+            for (names, points, fit) in [(&ARM_NAMES, &ARM_POINTS, arm), (&LEG_NAMES, &LEG_POINTS, standing)] {
                 for (name, &[x, y, z]) in names.iter().zip(points) {
-                    place(&format!("{side}{name}"), Vec3::new(x * sign, y, z))?;
+                    place(&format!("{side}{name}"), Vec3::new(x * sign, y, z), fit)?;
                 }
             }
             // These landmarks anchor the capture's collarbone and foot roll.
@@ -227,7 +239,7 @@ impl Character {
             for (name, [x, y, z]) in [("Shoulder", [0.037, 0.815, -0.016]), ("ToeBase", LEG_POINTS[3])] {
                 let name = format!("{side}{name}");
                 if self.joints.iter().any(|(n, _)| *n == name) {
-                    place(&name, Vec3::new(x * sign, y, z))?;
+                    place(&name, Vec3::new(x * sign, y, z), standing)?;
                 }
             }
         }
@@ -271,7 +283,7 @@ impl Character {
         let upper_body = if retargeted { standing_body(person) } else { self.upper_body(person)? };
         // Normalized hm08 joint positions, in the same space as the crowd rig.
         let mut chain =
-            |names: &[&str], points: &[Vec3], keep_upper: bool| -> Result<Vec<Bone>, String> {
+            |names: &[&str], points: &[Vec3], keep_upper: bool, fit: Affine3A| -> Result<Vec<Bone>, String> {
                 let joints = names
                     .iter()
                     .map(|name| {
@@ -284,16 +296,16 @@ impl Character {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 if retargeted || (bind_pose == BindPose::AnatomicalUpperBody && keep_upper) {
-                    let normal = Mat3::from(upper_body.matrix3).inverse().transpose();
+                    let normal = Mat3::from(fit.matrix3).inverse().transpose();
                     return Ok(joints
                         .iter()
                         .zip(points)
                         .map(|(&(joint, _), &point)| {
                             fitted_joints[joint].1.w_axis =
-                                upper_body.transform_point3(point).extend(1.);
+                                fit.transform_point3(point).extend(1.);
                             Bone {
                                 joint,
-                                transform: upper_body,
+                                transform: fit,
                                 normal,
                             }
                         })
@@ -326,7 +338,7 @@ impl Character {
                 }
                 Ok(result)
             };
-        let core = chain(&CORE_NAMES, &CORE_POINTS.map(Vec3::from_array), true)?;
+        let core = chain(&CORE_NAMES, &CORE_POINTS.map(Vec3::from_array), true, upper_body)?;
         let mut limbs = Vec::new();
         for (side, sign) in SIDES {
             let mut limb = |names: &[&str], points: &[[f32; 3]], keep_upper| {
@@ -339,6 +351,7 @@ impl Character {
                     &names.iter().map(String::as_str).collect::<Vec<_>>(),
                     &points,
                     keep_upper,
+                    if retargeted && keep_upper { standing_arm(upper_body, sign, scale.y) } else { upper_body },
                 )
             };
             let arm = limb(&ARM_NAMES, &ARM_POINTS, true)?;
