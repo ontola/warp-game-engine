@@ -63,6 +63,9 @@ impl Node {
             shape_angle: self.geometry.shape_angle,
             split_gap: self.split_gap,
             zone: match self.zone.as_str() {
+                "choice_left" => Zone::Choice(-1.),
+                "choice_right" => Zone::Choice(1.),
+                "bridge" => Zone::Bridge(self.dead_side),
                 "boost" => Zone::Boost,
                 "repair" => Zone::Repair,
                 _ => Zone::None,

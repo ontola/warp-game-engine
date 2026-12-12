@@ -33,6 +33,21 @@ The last human finish or retirement ends the race, subject to the time limit.
 Bots still racing at that point are listed as ON TRACK. Finishers rank by
 time, then active pilots by progress, then retired pilots by progress.
 
+## Choosing a racing line
+
+Watch the left and right labels above the road. Cyan chevrons give speed on
+a narrow line near the edge. Green bars restore energy on the opposite side.
+Choose before the divider on a split. The first recharge strip stays wide,
+as do all ordinary recharge strips on Easy. On Normal and Hard, later strips
+can offer both lines if there is enough separation from the next fork.
+
+On Hard, JUMP marks a fast branch with a short gap. Follow the chevrons at
+speed and enter straight. The launch pad carries your existing sideways
+velocity, so a late turn can send you into a rail. The repair branch stays
+continuous. The builder checks the landing against the road mesh at four
+speeds and keeps both branches continuous if any check fails. Try City,
+Hard, seed 31 for a left jump and right repair lane.
+
 ## Carrying speed
 
 Hold the throttle and use small steering corrections after a boost or pad.

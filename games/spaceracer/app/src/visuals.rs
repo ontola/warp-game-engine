@@ -225,7 +225,8 @@ fn road(scene: &mut Scene, race: &Race) {
                         ],
                     ],
                 );
-                if a.zone == "repair" && u >= -0.88 && v <= 0.3 && i % 3 == 0 {
+                let mid = (ax + bx) * 0.5;
+                if i % 3 == 0 && a.surface().repair_band().is_some_and(|[lo, hi]| mid >= lo && mid <= hi) {
                     quad(
                         &mut parts[4],
                         std::array::from_fn(|j| top[j] + norms[j] * 0.035),
@@ -234,21 +235,16 @@ fn road(scene: &mut Scene, race: &Race) {
                     );
                 }
             }
-            if a.zone == "boost" && i % 3 == 0 {
-                let d = (i as f64) * race.world.track.length / nodes.len() as f64;
-                for side in [-1., 1.] {
-                    if a.dead_gap && a.dead_side*side>0. {continue;}
-                    let split=a.split_gap.max(b.split_gap)>0.0001;
-                    let wings:&[f64]=if split {&[-1.,1.]}else{&[1.]};
-                    for &wing_side in wings {
-                        let points = [(0.28,d),(0.,d+6.),(0.,d+8.),(0.28,d+2.)]
-                            .map(|(wing,d)| {
-                                let n=race.world.track.sample(d);
-                                let center=if split {side*(n.geometry.width+n.split_gap)*0.5}else{0.};
-                                let span=n.geometry.width-n.split_gap;
-                                n.point(center+side*wing_side*span*wing,0.05)
-                            });
-                        quad(&mut parts[3],points,[a.geometry.basis().y_axis;4],[[0.;2];4]);
+            if let Some([lo, hi]) = a.surface().boost_band() {
+                if i % 3 == 0 {
+                    let d = i as f64 * race.world.track.step;
+                    let center = (lo + hi) * 0.5;
+                    for side in [-1., 1.] {
+                        let points = [(1., 0.), (0., 6.), (0., 8.), (1., 2.)].map(|(wing, offset)| {
+                            let n = race.world.track.sample(d + offset);
+                            n.point(center + side * (hi - lo) * 0.5 * wing, 0.05)
+                        });
+                        quad(&mut parts[3], points, [a.geometry.basis().y_axis; 4], [[0.; 2]; 4]);
                     }
                 }
             }

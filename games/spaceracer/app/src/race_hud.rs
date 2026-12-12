@@ -416,6 +416,20 @@ pub fn draw(
             dim,
         );
     }
+    if race.countdown <= 0. && !p.airborne && !d.checkpoint.missed {
+        if let Some((side, pad)) = race.world.track.route_ahead(p.distance, (p.speed * 1.25).clamp(300., 650.)) {
+            let fast = if pad.dead_side != 0. { "JUMP" } else { "BOOST" };
+            let (left, right) = if side < 0. { (fast, "REPAIR") } else { ("REPAIR", fast) };
+            for (sign, label, align) in [(-1., left, TextAlign::Right), (1., right, TextAlign::Left)] {
+                let color = match label {
+                    "REPAIR" => [122, 255, 170, 245],
+                    "JUMP" => [255, 185, 85, 245],
+                    _ => [100, 235, 255, 245],
+                };
+                v.text(label, [w * 0.5 + sign * 18., 36.], 15., align, color);
+            }
+        }
+    }
     if d.checkpoint.missed {
         v.text(
             "CHECKPOINT MISSED",

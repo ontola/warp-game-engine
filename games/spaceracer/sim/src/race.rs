@@ -218,7 +218,8 @@ impl Race {
         let balance = rules.balance()?;
         let combat = crate::combat::Config::load(&mut rules)?;
         let mut environment = rules.environment(biome)?;
-        let world = Generated::with_recipe(seed, difficulty, biome, rules.track(seed, difficulty)?);
+        let mut world = Generated::with_recipe(seed, difficulty, biome, rules.track(seed, difficulty)?);
+        world.install_routes();
         environment.ground = environment.ground.min(
             world
                 .track
@@ -456,6 +457,11 @@ impl Race {
         let pilot = serde_json::json!({"airborne":p.airborne,"speed":p.speed,"x":p.x,"energy":p.energy,"slot":p.slot,"slide":p.slide,"heading":p.heading,"slip":p.slip,"lap":p.lap,"boost_cost":p.boost_cost,"boost":p.boost});
         let mut args = serde_json::json!({"p":pilot,"node":{"curve":n.curve,"width":n.geometry.width,"zone":n.zone,"split_gap":n.split_gap,"route":n.preferred_route},"preview":preview,"hard":track.difficulty=="hard","boost_speed":BOOST_SPEED*p.speed_scale,"line":d.ai_line,"pace":d.ai_pace,"style":d.ai_style,"pickup":pickup,"next_curve":next.curve,"next_route":next.preferred_route,"boost_ready":boost_request,"missed":d.checkpoint.missed,"has_item":d.item.is_some() && (d.item != Some(Weapon::GlideBomb) || self.lob_ready(i)),"fire_tick":self.tick%120==i as u64*17,
             "near_jump":self.world.jump_distances.iter().any(|j|(j[0]-p.distance).rem_euclid(track.length)<500.),"at_jump":self.world.jump_distances.iter().any(|j|(j[0]-p.distance).rem_euclid(track.length)<180.)});
+        if let Some((side, pad)) = track.route_ahead(p.distance, 280.) {
+            args["line_choice"] = serde_json::json!({
+                "side": side, "jump": pad.dead_side != 0., "fork": pad.split_gap > 0.01
+            });
+        }
         if p.airborne {
             let (at, _, _) = track.project(d.motion.air.position, p.distance, track.length);
             let mut destination = at + 100.;
@@ -709,6 +715,9 @@ impl Race {
                 // edge, not as soon as its centre is (Joep, 10 December 2026).
                 if !p.finished && (launch || !n.supported(p.x, -p.half_span())) {
                     d.motion.launch(p, pose);
+                    if n.dead_gap && n.zone == "bridge" && p.x * n.dead_side > 0. {
+                        d.motion.fork_launch(n.geometry.basis().y_axis);
+                    }
                 } else if n.rails && !n.air_gap {
                     d.safe_distance = p.distance;
                 }

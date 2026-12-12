@@ -82,6 +82,10 @@ pub enum Zone {
     None,
     Boost,
     Repair,
+    /// Sign of the fast lane. The opposite lane carries the repair strip.
+    Choice(f64),
+    /// On a hard fork only the repair lane continues across the gap.
+    Bridge(f64),
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Surface {
@@ -94,6 +98,33 @@ pub struct Surface {
     pub split_gap: f64,
     pub zone: Zone,
 }
+impl Surface {
+    /// Physical bounds in road coordinates, shared with the deck markings.
+    pub fn boost_band(self) -> Option<[f64; 2]> {
+        match self.zone {
+            Zone::Boost => Some([-0.35 * self.width, 0.35 * self.width]),
+            Zone::Choice(side) => {
+                let span = self.width - self.split_gap;
+                let center = side * (self.split_gap + span * 0.625);
+                Some([center - span * 0.125, center + span * 0.125])
+            }
+            _ => None,
+        }
+    }
+
+    pub fn repair_band(self) -> Option<[f64; 2]> {
+        match self.zone {
+            Zone::Repair => Some([-0.88 * self.width, 0.30 * self.width]),
+            Zone::Choice(side) | Zone::Bridge(side) => {
+                let span = self.width - self.split_gap;
+                let center = -side * (self.split_gap + span * 0.5);
+                Some([center - span * 0.375, center + span * 0.375])
+            }
+            _ => None,
+        }
+    }
+}
+
 impl Default for Surface {
     fn default() -> Self {
         Self {
@@ -292,8 +323,7 @@ impl Pilot {
         }
         self.boost_held = c.boost;
         self.boost = (self.boost - dt).max(0.0);
-        self.on_pad = n.zone == Zone::Boost
-            && self.x.abs() < n.width * 0.35
+        self.on_pad = n.boost_band().is_some_and(|[lo, hi]| self.x > lo && self.x < hi)
             && brake < 0.05
             && self.lift < 1.0
             && self.emp_time <= 0.0;
@@ -400,7 +430,7 @@ impl Pilot {
         }
         self.constrain(n);
         self.charging = false;
-        if n.zone == Zone::Repair
+        if n.repair_band().is_some_and(|[lo, hi]| self.x >= lo && self.x <= hi)
             && !self.airborne
             && !self.crashed
             && !self.finished
@@ -409,8 +439,6 @@ impl Pilot {
             && self.energy > 0.0
             && self.energy < 100.0
             && self.lift < 1.0
-            && self.x >= n.width * (-0.88)
-            && self.x <= n.width * 0.30
         {
             self.energy = (self.energy + 40.0 * dt).min(100.0);
             self.charging = true;

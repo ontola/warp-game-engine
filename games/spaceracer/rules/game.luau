@@ -85,9 +85,15 @@ local function ai(c)
     if math.abs(c.next_curve)>.003 then target-=math.sign(c.next_curve)*n.width*.18 end
     if math.abs(n.curve)>.004 then target+=math.sign(n.curve)*n.width*.22 end
     if n.zone=="repair" and p.energy<70 then target=-n.width*.29 end
+    local choice=c.line_choice
     if n.split_gap>.01 then
-        local side=n.route~=0 and n.route or (p.slot%2==0 and 1 or -1)
-        target=side*(n.split_gap+(n.width-n.split_gap)*.5)
+        -- The divider locks the branch. Stay on it even if recharging crosses the threshold.
+        local side=p.x~=0 and math.sign(p.x) or (p.slot%2==0 and 1 or -1)
+        local lane=choice and choice.side==side and .625 or .5
+        target=side*(n.split_gap+(n.width-n.split_gap)*lane)
+    elseif choice then
+        local repair=p.energy<math.max(55,c.style.reserve+12) or choice.jump
+        target=choice.side*n.width*(repair and -.5 or .625)
     elseif c.next_route~=0 then target=c.next_route*15 end
     local lateral=clamp((target-p.x)*2.4,-45,45)
     local demand=lateral+n.curve*p.speed^2*(.25+.75*p.slide)/(14-12.2*p.slide)
