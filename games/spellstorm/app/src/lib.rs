@@ -2,6 +2,7 @@
 //! a browser host (`web::load`, wasm32) both start the game from here.
 pub mod anim;
 mod attacks;
+mod bestiary;
 pub mod effects;
 pub mod fx;
 pub mod hud;

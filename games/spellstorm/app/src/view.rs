@@ -158,6 +158,7 @@ pub struct View {
     pub camera: Camera,
     /// Headless shot of the first wizard, facing their current heading.
     pub portrait: bool,
+    pub bestiary: bool,
     pub fresh: bool,
     pub fx: crate::fx::Fx,
     pub marks: crate::marks::Marks,
@@ -240,6 +241,7 @@ impl View {
             cam_center: Vec3::ZERO,
             cam_height: 18.5,
             portrait: false,
+            bestiary: false,
             camera: Camera { pos: Vec3::new(0.0, 20.0, 12.0), target: Vec3::ZERO, fov_y: 42f32.to_radians(), near: 0.1 },
             fresh: true,
             fx: crate::fx::Fx::default(),
@@ -506,6 +508,14 @@ impl View {
         self.probes = vec![Probe { axes: [amb; 6] }; grid.count()];
 
         self.light = lighting(w, amb);
+        if self.bestiary {
+            self.light.volumetric = None;
+            self.light.sun_color = Vec3::new(1.0, 0.89, 0.73);
+            self.light.sun_lux = 4.2;
+            self.light.sun_dir = Vec3::new(-0.55, 0.74, 0.56).normalize();
+            self.probes.fill(Probe { axes: [Vec3::new(0.38, 0.45, 0.58); 6] });
+            crate::bestiary::build(&mut scene, &self.kits, &mut look);
+        }
         self.skins.reserve(&mut scene);
         self.scene = scene;
         self.look = look;
@@ -561,6 +571,10 @@ impl View {
 
     /// Pose everything that moves, the camera and the nearest lights.
     pub fn pose(&mut self, gpu: &Gpu, renderer: &Renderer, w: &World, dt: f32) -> Result<(), String> {
+        if self.bestiary {
+            self.camera = crate::bestiary::camera();
+            return Ok(());
+        }
         let mut out: Vec<(usize, Affine3A, bool)> = Vec::new();
         // Bodies that flash white from a hit or are bloodied: (out range, flash, wounds).
         let mut marked: Vec<(std::ops::Range<usize>, f32, f32)> = Vec::new();

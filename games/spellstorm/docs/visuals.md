@@ -57,3 +57,20 @@ four per island and three per plaza. Keep the chunk margins at least as wide
 as the shader's apron. The masonry flag at stone offset 10 applies only to
 built wall blocks. Deck grain uses metre UVs with the first axis along the
 board.
+
+## Checking enemy silhouettes
+
+Run the headless Warp app from the repository root with the base mod.
+
+```sh
+SPELLSTORM_NO_HUD=1 target/debug/spellstorm shot --bestiary --ticks 1 --frames 2 --size 1800x1500 --out bestiary.png
+```
+
+The six columns follow enemy kind order, including training variants. The
+last cell shows a posed wizard for reference. Each enemy uses its kit rest
+pose and fits its own cell under the same light. Check relative sizes,
+motion and contrast in a regular gameplay shot as well.
+
+When changing the kit meshes, keep the named attachment points for the
+waistcloth, seaweed and hood. The rig binds these pieces explicitly because
+their hems can shift the mesh centre closer to another joint.

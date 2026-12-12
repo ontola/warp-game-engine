@@ -16,7 +16,15 @@ pub fn bind(rig: &Rig, kit: &Kit, kits: &Kits) -> Bound {
             n.mesh.and_then(|m| kits.mesh_centre(m)).map(|c| xf.transform_point3(c)).unwrap_or(xf.w_axis.truncate())
         })
         .collect();
-    Bound::new(rig, &pieces)
+    let mut bound = Bound::new(rig, &pieces);
+    // Draped pieces extend well below their attachment. Their centre can
+    // be nearer a thigh or the chest than the joint that carries them.
+    for (name, bone) in [("waistcloth", Pelvis), ("seaweed", Spine3), ("hood", Head)] {
+        if let Some(i) = kit.tree.node(name) {
+            bound.bone_of[i] = bone as u8;
+        }
+    }
+    bound
 }
 
 /// The clips the monsters use, looked up once.
@@ -328,6 +336,25 @@ mod tests {
             let m = b.pose(&lib, &[Layer { clip: c.set.idle, t: 0.0, looped: true, w: 1.0 }]);
             let head = m[Head as usize].transform_point3(b.rest[Head as usize].unwrap());
             assert!(head.y > b.hip() * 1.2, "{}: head at {head}", k.key);
+        }
+    }
+
+    #[test]
+    fn draped_cloth_follows_its_anchor() {
+        let kits = Kits::load(None).unwrap();
+        for (key, part, bone) in [
+            ("skeleton", "waistcloth", Pelvis),
+            ("bone_archer", "waistcloth", Pelvis),
+            ("practice_archer", "waistcloth", Pelvis),
+            ("gravekeeper", "waistcloth", Pelvis),
+            ("necromancer", "hood", Head),
+            ("drowned", "seaweed", Spine3),
+            ("drowned_king", "seaweed", Spine3),
+        ] {
+            let kit = kits.kit(&format!("enemy/{key}")).unwrap();
+            let b = bind(rig(key).unwrap(), kit, &kits);
+            assert!(b.rest[bone as usize].is_some());
+            assert_eq!(b.bone_of[kit.tree.node(part).unwrap()], bone as u8, "{key}");
         }
     }
 
