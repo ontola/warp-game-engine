@@ -22,6 +22,7 @@ pub mod editor;
 pub mod dev_bar;
 pub mod stats;
 pub mod input;
+pub mod session;
 pub mod text;
 pub mod script;
 pub mod sound;
@@ -247,6 +248,10 @@ pub trait Game {
     /// game kept paused (as Back does); true once per request. Only offered
     /// when [`host_takes_back`] holds.
     fn take_back(&mut self) -> bool { false }
+    /// Rich join outcome for hosts. Existing games can keep implementing player_joins.
+    fn join_player(&mut self, name: Option<&str>, color: Option<[f32; 3]>) -> session::JoinResult {
+        if self.player_joins(name, color) { session::JoinResult::Joined } else { session::JoinResult::Rejected }
+    }
     /// A player picked up a controller while this game runs (a browser host
     /// that showed "press A to join"): add them to the game in progress, as
     /// the next player in controls order. `name` and `color` (sRGB) are

@@ -90,8 +90,7 @@ struct Racer {
     /// Under a page host (browser, Android): pilots whose player left the
     /// party this race (the AI flies them), and how many joined since; both
     /// settle at the next race. Under Splitscreen Club the party's seats say it.
-    gone: Vec<usize>,
-    joining: usize,
+    roster: app::session::RoundRoster,
     /// The device, for building the next race's renderer off the frame.
     gpu: Option<render::Gpu>,
     /// The next race's renderer, built on its worker, swapped in on its
@@ -273,8 +272,7 @@ impl Racer {
             over_ticks: 0,
             back: false,
             target_fps: None,
-            gone: vec![],
-            joining: 0,
+            roster: Default::default(),
         })
     }
     /// The grid: the people here plus the AI racers. Auto is a full grid for
@@ -336,8 +334,7 @@ impl Racer {
             p.waiting.clear();
         } else {
             self.players = self.next_players();
-            self.gone.clear();
-            self.joining = 0;
+            self.roster = Default::default();
         }
         self.apply_live_settings();
         self.sync_profiles();
@@ -440,7 +437,7 @@ impl Racer {
     fn viewed(&self) -> Vec<usize> {
         let left: Vec<bool> = (0..self.players.min(self.race.pilots.len())).map(|i| match &self.party {
             Some(p) => p.seats.get(i).is_some_and(|s| s.ai),
-            None => self.gone.contains(&i),
+            None => self.roster.departed(i),
         }).collect();
         viewed(&left)
     }
@@ -448,7 +445,7 @@ impl Racer {
     fn next_players(&self) -> usize {
         match &self.party {
             Some(_) => self.next_seats().iter().filter(|s| !s.ai).count().clamp(1, 4),
-            None => (self.players - self.gone.len() + self.joining).clamp(1, 4),
+            None => self.roster.next_count(self.players).clamp(1, 4),
         }
     }
     /// The seats for the next race: people first, then the AI, without
@@ -655,30 +652,31 @@ impl Game for Racer {
     fn scene_tuning(&self)->Option<&app::editor::SceneTuning>{Some(&self.handling)}
     fn scene_tuning_mut(&mut self)->Option<&mut app::editor::SceneTuning>{Some(&mut self.handling)}
     fn local_players(&self) -> usize {
-        if self.party.is_some() { self.players } else { self.players - self.gone.len() }
+        if self.party.is_some() { self.players } else { self.roster.active(self.players).count() }
     }
     /// A page host's player left mid-race (kicked, phone gone): the AI flies
     /// their ship and their view closes; the next race is without them.
     fn player_leaves(&mut self, seat: usize) -> bool {
         if self.party.is_some() { return false; }
-        let Some(pilot) = (0..self.players).filter(|i| !self.gone.contains(i)).nth(seat) else { return false };
-        self.gone.push(pilot);
+        let Some(pilot) = self.roster.leave(self.players, seat) else { return false };
         if let Some(d) = self.race.drivers.get_mut(pilot) { d.bot = true; }
         if self.next.is_some() { if let Err(e) = self.preload_next() { self.fatal = Some(e); } }
         true
     }
     /// Someone picked up a controller mid-race: they race from the next race.
-    fn player_joins(&mut self, _name: Option<&str>, _color: Option<[f32; 3]>) -> bool {
-        if self.party.is_some() || self.players - self.gone.len() + self.joining >= 4 { return false; }
-        self.joining += 1;
+    fn join_player(&mut self, _name: Option<&str>, _color: Option<[f32; 3]>) -> app::session::JoinResult {
+        use app::session::JoinResult;
+        if self.party.is_some() { return JoinResult::Rejected; }
+        let result = self.roster.queue(self.players, 4);
+        if result != JoinResult::Queued { return result; }
         if self.next.is_some() { if let Err(e) = self.preload_next() { self.fatal = Some(e); } }
-        false
+        result
     }
     /// Names from the page host, in controls order: the people still racing.
     fn players_named(&mut self, players: &[(String, Option<[f32; 3]>)]) {
         if self.party.is_some() { return; }
         for (k, (name, _)) in players.iter().enumerate() {
-            let Some(pilot) = (0..self.players).filter(|i| !self.gone.contains(i)).nth(k) else { break };
+            let Some(pilot) = self.roster.active(self.players).nth(k) else { break };
             if let Some(d) = self.race.drivers.get_mut(pilot) { if !name.is_empty() { d.name = name.clone(); } }
         }
     }
@@ -881,7 +879,7 @@ impl Game for Racer {
             let mut seat = controls.iter().enumerate();
             (0..self.players.max(controls.len()))
                 .map(|i| {
-                    if self.gone.contains(&i) { return Drive::default(); }
+                    if self.roster.departed(i) { return Drive::default(); }
                     seat.next().map_or_else(Drive::default, |(k, c)| {
                         let pad = app::seat_device(k).or(self.devices.get(k).copied()).is_some_and(|d| d.is_pad());
                         Self::controls(*c, pad)
@@ -1455,6 +1453,19 @@ mod tests {
         seats[0].ai = true;
         seats[2].ai = true;
         assert_eq!(viewed(&left(&seats)), [0], "always one view");
+    }
+    #[test]
+    fn page_joins_wait_for_the_next_grid() {
+        use app::session::JoinResult;
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut game = Racer::new(root, 2, 31, 0, 0, false).unwrap();
+        assert_eq!(game.join_player(None, None), JoinResult::Queued);
+        assert_eq!(game.local_players(), 2);
+        assert_eq!(game.next_players(), 3);
+        assert!(game.player_leaves(0));
+        assert_eq!(game.local_players(), 1);
+        assert_eq!(game.next_players(), 2);
+        assert!(game.race.drivers[0].bot);
     }
     #[test]
     fn views_follow_the_browser_hosts_couch() {

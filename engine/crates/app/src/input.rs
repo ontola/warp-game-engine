@@ -725,6 +725,9 @@ mod tests {
     #[test]
     fn a_split_keyboard_is_two_halves() {
         let mut d = Devices::new(true);
+        // Keep the fixture keyboard-only even on a couch with connected pads.
+        #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+        d.pads.clear();
         for k in [KeyCode::Comma, KeyCode::KeyW, KeyCode::ArrowLeft, KeyCode::Space] { d.key(k, ElementState::Pressed, false); }
         let whole = d.device_controls(0.016);
         assert_eq!(whole.len(), 1);

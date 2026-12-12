@@ -1335,8 +1335,8 @@ impl Shell {
                 log(&format!("{}: seat {seat} left{}", self.cfg.title, if gone { "; the game goes on without them" } else { "; kept until the next round" }));
             }
             for (name, color) in JOINS.with(|j| std::mem::take(&mut *j.borrow_mut())) {
-                let now = self.game.player_joins(Some(&name), color);
-                log(&format!("{}: {name} {}", self.cfg.title, if now { "joined the game" } else { "joins from the next game" }));
+                let now = self.game.join_player(Some(&name), color);
+                log(&format!("{}: {name} {}", self.cfg.title, now.description()));
             }
             let named = NAMED.with(|n| { let n = n.borrow(); (n.0 != self.named).then(|| (n.0, n.1.clone())) });
             if let Some((version, players)) = named {

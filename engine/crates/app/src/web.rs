@@ -1331,8 +1331,8 @@ fn exit(why: Exit) -> bool {
 /// pad that wakes up as a player there, and keeps each player on the same
 /// pad from the room into the games.
 /// Someone joined the party while a game runs: the game gets
-/// [`crate::Game::player_joins`] before its next tick, and their device
-/// must then drive the game's next player in controls order.
+/// [`crate::Game::join_player`] before its next tick. Only an immediate
+/// join adds a player to the current controls order.
 pub fn player_joins(name: &str, color: Option<[f32; 3]>) { JOINS.with(|j| j.borrow_mut().push((name.to_string(), color))); }
 
 /// The player in controls order `seat` left the party while the game on
@@ -1357,8 +1357,8 @@ pub(crate) fn sync_party(game: &mut dyn Game, named: &mut u64, title: &str) {
         log(&format!("{title}: seat {seat} left{}", if gone { "; the game goes on without them" } else { "; kept until the next round" }));
     }
     for (name, color) in JOINS.with(|j| std::mem::take(&mut *j.borrow_mut())) {
-        let joined = game.player_joins(Some(&name), color);
-        log(&format!("{title}: {name} {}", if joined { "joined the game" } else { "joins from the next game" }));
+        let joined = game.join_player(Some(&name), color);
+        log(&format!("{title}: {name} {}", joined.description()));
     }
     let profiles = NAMED.with(|n| {
         let n = n.borrow();
