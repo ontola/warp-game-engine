@@ -281,6 +281,14 @@ fn mat(scene: &mut Scene, name: &str, cache: &mut HashMap<String, u32>) -> u32 {
     } else {
         match name {
             "membrane" => surface(scene, 9, [0.1, 0.3, 0.26], 1., 1.),
+            "wood" => material(scene, palette("994b25"), 0.86, 0.),
+            "honey" => material(scene, palette("ffae42"), 0.7, 1800.),
+            "firefly" => material(scene, palette("dcff58"), 0.7, 6800.),
+            "cascade" => material(scene, palette("63cce2"), 0.66, 0.),
+            "foam" => material(scene, palette("c2fbff"), 0.7, 0.),
+            "dust" => material(scene, palette("d17e46"), 0.95, 0.),
+            "ivory" => material(scene, palette("ffe2ac"), 0.85, 0.),
+            "charge" => material(scene, palette("58fff4"), 0.6, 480.),
             "metal" => material(scene, [0.035, 0.05, 0.075], 0.55, 0.),
             // Grandstand composite shell, smoked glass and seat decks.
             // The shell is a white composite membrane: matte. At 0.3 its roofs
@@ -1102,6 +1110,20 @@ impl Stage {
             let t = time * a.speed + a.phase;
             if a.kind == "traffic" {
                 xf.translation.x += (t).rem_euclid(a.length);
+            } else if a.kind == "metro" {
+                xf.translation.x += t.sin() * a.length;
+            } else if a.kind == "cascade" {
+                xf.translation.y -= t.rem_euclid(a.length);
+            } else if a.kind == "pulse" {
+                xf.translation.z += t.sin() * a.length;
+                xf.matrix3 *= 0.8 + 0.35 * (3. * t).cos();
+            } else if a.kind == "vortex" {
+                let height = (t * 0.07).rem_euclid(1.);
+                let radius = 1. + height * 11.;
+                xf.translation += glam::Vec3A::new(
+                    radius * t.cos() + 6. * height, height * a.length, radius * t.sin(),
+                );
+                xf.matrix3 *= 0.3 + height;
             } else if a.kind == "bubble" {
                 xf.translation.y += t.rem_euclid(a.length);
                 xf.translation.x += (t * 0.13).sin() * 2.;
@@ -1642,6 +1664,15 @@ mod tests {
             let mut scene = Scene::default();
             let stage = Stage::build(&mut scene, &race, &root).unwrap();
             let count = |name: &str| *stage.counts.get(name).unwrap_or(&0);
+            let has_motion = |kind: &str| {
+                stage.dynamic.iter().any(|(_, r)| {
+                    r.motion.as_ref().is_some_and(|m| m.0 == kind)
+                })
+            };
+            for (world, kind) in [("city", "metro"), ("forest", "cascade"),
+                ("cell", "pulse"), ("desert", "vortex")] {
+                assert_eq!(has_motion(kind), venue_on() && biome == world, "{biome}: {kind}");
+            }
             match biome {
                 "city" => {
                     assert!(count("box") > 10000);
@@ -1663,6 +1694,7 @@ mod tests {
                     assert!((1..=24).contains(&count("balloon")));
                 }
                 "ocean" => {
+                    assert!(has_motion("swim"));
                     assert!(count("kelp") > 500 && count("jelly") == 112 && count("manta") == 6);
                     assert!(count("octopus") >= 3);
                     scene

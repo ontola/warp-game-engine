@@ -94,6 +94,14 @@ This fades with speed independently of boost shake.
 
 ## Playtest fixes, 5 December 2026 (afternoon)
 
+- High graphics adds team flags, inflatable astronauts and hovering cameras
+  above the grandstands. Away from the start, the stage reserves space for
+  airships, waterfalls, fossil beds, camps and underwater observatories
+  before filling the landscape. City trains use existing traffic corridors.
+  Forest cabins sit on tree trunks, and Cell pulses move beside the walkers.
+  Ocean fish circle in schools. These details leave the road materials alone.
+  Static props share meshes. Moving parts use the existing CPU transform
+  update and instanced renderer, with no extra local lights.
 - The start venue's grandstands now stand in every world (the cell and the
   ocean had none, so a cell race had no crowd). Each stage logs
   `stage BIOME: venue on|off (graphics ..., phone ..., minimum ...), N spectators`.

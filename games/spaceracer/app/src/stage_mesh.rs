@@ -113,6 +113,12 @@ pub fn geometry(scene: &mut Scene, name: &str, m: u32) -> Vec<Primitive> {
     };
     let mut parts = Vec::new();
     match name {
+        "spark" => {
+            p = primitives::sphere(m, 4, 6);
+            for v in &mut p.vertices {
+                v.pos = (Vec3::from(v.pos) * 0.5).to_array();
+            }
+        }
         "box" => p = primitives::cube(m),
         "octagon" => p = primitives::cylinder(m, 0.5, 0.5, 8),
         "rod" => p = primitives::cylinder(m, 0.5, 0.5, 8),
