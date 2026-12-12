@@ -1021,8 +1021,13 @@ impl app::Game for Gg {
         true
     }
     fn notice(&mut self) -> Option<String> { self.party.as_mut()?.take_notice() }
-    fn adaptive_resolution_only(&self) -> bool { true }
-    fn fixed_quality(&self) -> bool { self.replay.as_ref().is_some_and(|r| app::Game::fixed_quality(&**r)) || self.recorder.disabled }
+    fn quality_policy(&self) -> app::QualityPolicy {
+        app::QualityPolicy {
+            resolution_only: true,
+            fixed: self.recorder.disabled || self.replay.as_ref().is_some_and(|r| app::Game::quality_policy(&**r).fixed),
+            ..Default::default()
+        }
+    }
     /// A severe, sustained fall at the lowest resolution: step the graphics
     /// profile down for the next round, this session only, and never
     /// automatically to MINIMUM (the headset's look). A manual Settings
@@ -2035,7 +2040,7 @@ mod tests {
         assert_ne!(game.sky.applied, first);
         assert_eq!(game.sky.applied, choice.for_arena(game.world.round, 0., game.world.arena.seed, false));
         assert!(game.sky.live.is_none());
-        assert!(game.adaptive_resolution_only());
+        assert!(game.quality_policy().resolution_only);
     }
 
     #[test]

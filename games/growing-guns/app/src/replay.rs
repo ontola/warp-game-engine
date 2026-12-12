@@ -882,12 +882,12 @@ mod tests {
         impact.silence();
         assert!(game.function_key(11));
         assert_eq!(game.mouse_capture(), Some(false));
-        assert!(game.fixed_quality());
+        assert!(game.quality_policy().fixed);
         assert!(game.escape());
-        assert!(!game.fixed_quality());
+        assert!(!game.quality_policy().fixed);
         game.recorder.last = None; // A fresh process has no in-memory capture.
         assert!(game.function_key(11));
-        assert!(game.fixed_quality(), "F11 did not reopen the saved file");
+        assert!(game.quality_policy().fixed, "F11 did not reopen the saved file");
         assert!(game.escape());
         println!("GPU review saved to {}", root.display());
     }

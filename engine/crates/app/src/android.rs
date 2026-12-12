@@ -1302,7 +1302,7 @@ impl Shell {
             self.times.clear();
             self.profiling = false;
             if let Some(b) = &mut self.bench { b.restart(); }
-            if let Some(q) = &mut self.quality { q.set_enabled(false); q.set_enabled(true); q.idle(); q.set_target_fps(self.game.target_fps(), requested_hz().map(f64::from)); }
+            if let Some(q) = &mut self.quality { q.set_enabled(false); q.set_enabled(true); q.idle(); q.set_target_fps(self.game.quality_policy().target_fps, requested_hz().map(f64::from)); }
         }
         follow_window(live);
         let Some((_, config, _)) = live.surface.as_ref() else { return Ok(()) };
@@ -1387,12 +1387,12 @@ impl Shell {
         // Waiting for a free swapchain image is the GPU's time, not the CPU's.
         let wait_ms = ms(t_out);
         let view = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let quality = self.quality.get_or_insert_with(|| crate::quality::AdaptiveQuality::new(self.game.target_fps(), requested_hz().map(f64::from), Instant::now()).unwrap_or_else(|| unreachable!()));
+        let quality = self.quality.get_or_insert_with(|| crate::quality::AdaptiveQuality::new(self.game.quality_policy().target_fps, requested_hz().map(f64::from), Instant::now()).unwrap_or_else(|| unreachable!()));
         if quality.set_slider(crate::quality::slider()) { log(&format!("{}: quality slider moved, {}", self.cfg.title, quality.label())); }
         // A game that settles for 60 fps or less (the Game Room) asks for
         // sharpness: start at the panel's own height and let adaptive quality
         // find the most it can hold, not the 1080-line phone start.
-        let sharp = self.game.target_fps().is_some_and(|f| f <= 60.0);
+        let sharp = self.game.quality_policy().target_fps.is_some_and(|f| f <= 60.0);
         let base = |game: Option<u32>| match (self.mobile, game) {
             (true, _) => self.render_height.unwrap_or(if self.upscale.is_some() || sharp { size[1] } else { MOBILE_BASE_HEIGHT }).min(game.filter(|h| *h > 0).unwrap_or(u32::MAX)).min(size[1]),
             (false, Some(0)) => size[1],

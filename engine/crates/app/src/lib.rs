@@ -184,7 +184,26 @@ impl<T: GameLoop> Game for Simple<T> {
     fn state(&self) -> Option<String> { self.0.state() }
 }
 
+/// Per-frame choices. A fixed frame can still preserve authored effects.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct QualityPolicy {
+    pub fixed: bool,
+    pub resolution_only: bool,
+    pub hold: bool,
+    pub target_fps: Option<f32>,
+}
+
 pub trait Game {
+    /// Override this to supply all quality settings together.
+    fn quality_policy(&self) -> QualityPolicy {
+        QualityPolicy {
+            fixed: self.fixed_quality(),
+            resolution_only: self.adaptive_resolution_only(),
+            hold: self.hold_quality(),
+            target_fps: self.target_fps(),
+        }
+    }
+
     /// Local players whose controls the shell gathers.
     fn local_players(&self) -> usize;
     /// One fixed simulation step.
@@ -966,7 +985,7 @@ pub fn run(cfg: Config, game: &mut dyn Game) -> Result<(), String> {
     load_report::install();
     let mut devices = Devices::new(cfg.keyboard);
     devices.pointer_enabled = cfg.pointer;
-    let target_fps = game.target_fps().or(cfg.target_fps);
+    let target_fps = game.quality_policy().target_fps.or(cfg.target_fps);
     let mut quality = quality::AdaptiveQuality::new(target_fps, None, Instant::now());
     if let Some(q) = &mut quality { q.set_slider(quality::slider()); }
     let mut debug = debug::EngineDebug::default();
@@ -1052,22 +1071,23 @@ impl Shell<'_> {
         self.last = now;
         if let Some(q) = &mut self.quality {
             // A probe measures the top rung; adaptation resumes after it.
-            q.resolution_only = self.game.adaptive_resolution_only();
+            let policy = self.game.quality_policy();
+            q.resolution_only = policy.resolution_only;
             if q.set_slider(quality::slider()) {
                 let line = format!("adaptive quality: slider moved, {}", q.label());
                 println!("{} {} {line}", manners::stamp(), manners::process());
                 self.game.quality_event(&line);
             }
-            q.set_enabled(self.debug.adaptive_quality() && !self.game.fixed_quality() && self.probe.is_none());
+            q.set_enabled(self.debug.adaptive_quality() && !policy.fixed && self.probe.is_none());
             let target = match self.debug.target_fps() {
                 Some(user) => user,
-                None => self.game.target_fps().or(self.cfg.target_fps),
+                None => policy.target_fps.or(self.cfg.target_fps),
             };
             q.set_target_fps(target, emulate::refresh_hz().or(self.screen_refresh_hz));
             // A hidden or parked window (a warm game behind the lobby) idles
             // at a few frames a second: that says nothing about the GPU, and
             // must not cut its resolution or content before it is shown.
-            let measuring = self.focused && !self.zero_size && !self.manners.offscreen() && !self.game.hold_quality();
+            let measuring = self.focused && !self.zero_size && !self.manners.offscreen() && !policy.hold;
             if !measuring { q.idle(); }
             if measuring && q.frame(f64::from(dt) * 1000.0, now) {
                 let line = format!("adaptive quality: {}", q.label());
@@ -1712,7 +1732,7 @@ impl ApplicationHandler for Shell<'_> {
             self.screen_refresh_hz = refresh;
             let target = match self.debug.target_fps() {
                 Some(user) => user,
-                None => self.game.target_fps().or(self.cfg.target_fps),
+                None => self.game.quality_policy().target_fps.or(self.cfg.target_fps),
             };
             if let Some(q) = &mut self.quality {
                 q.set_target_fps(target, refresh);
@@ -1753,7 +1773,7 @@ impl ApplicationHandler for Shell<'_> {
             {
                 let target = match self.debug.target_fps() {
                     Some(user) => user,
-                    None => self.game.target_fps().or(self.cfg.target_fps),
+                    None => self.game.quality_policy().target_fps.or(self.cfg.target_fps),
                 };
                 let hz = target.map(f64::from).or(self.screen_refresh_hz).unwrap_or(120.0).clamp(30.0, 240.0);
                 // A slow draw can already exhaust the frame deadline. Do not

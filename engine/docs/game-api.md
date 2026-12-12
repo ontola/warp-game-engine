@@ -15,3 +15,11 @@ Implement app::GameLoop and pass app::Simple(game) to app::run.
 Only tick and draw are required. Override local_players for a couch
 game or state for inspection. See engine/crates/app/examples/hello.rs.
 Implement app::Game directly when the game needs custom shell hooks.
+
+## Adaptive quality
+
+Game::quality_policy returns the current frame's settings. Native uses fixed
+to disable adaptation, hold to suspend samples, resolution_only to preserve
+effects and target_fps as a preference below a user override. The browser
+uses resolution_only with its own frame budget. Existing individual hooks
+feed the default implementation. Read the policy when querying a game.
