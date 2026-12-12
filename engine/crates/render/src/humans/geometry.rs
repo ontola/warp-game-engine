@@ -214,7 +214,9 @@ impl super::Instance {
     // Nonnegative weights keep every landmark inside the four registered
     // reference heads. Squaring twice still allows distinctive individuals.
     pub fn head_weights(&self) -> [f32; 4] {
-        let w = self.identity.map(|x| { let x2 = x * x; x2 * x2 + 0.001 });
+        let mut identity = self.identity;
+        identity[1] = self.pigment();
+        let w = identity.map(|x| { let x2 = x * x; x2 * x2 + 0.001 });
         let sum = w.iter().sum::<f32>();
         w.map(|x| x / sum)
     }
@@ -226,13 +228,23 @@ impl super::Instance {
         [0, 8, 16].map(|shift| (((packed >> shift) & 255u32) as f32 - 128.) * (0.15 / 127.))
     }
 
-    fn width_at(regions: [f32; 3], y: f32) -> f32 {
+    fn section(&self, regions: [f32; 3], y: f32) -> (f32, f32) {
         let zone = |center: f32, span: f32| {
             let t = (1. - (y - center).abs() / span).clamp(0., 1.);
             t * t * (3. - 2. * t)
         };
-        1. + regions[0] * zone(0.78, 0.12) + regions[1] * zone(0.57, 0.13)
-            + regions[2] * zone(0.48, 0.11)
+        // Keep in sync with pose_vertex. Front-to-back fullness peaks
+        // below the pecs and above the hip, tapering to zero at the knees.
+        let chest = regions[0] * zone(0.78, 0.12);
+        let waist = regions[1] * zone(0.615, 0.15);
+        let hips = regions[2] * zone(0.46, 0.105);
+        let thigh = (self.muscle() - 0.5) * zone(0.365, 0.12);
+        // Continue a broad rib cage down to the belt. The shirt mesh
+        // otherwise flares out at the hem even on a straight torso.
+        let ribs = (regions[0] - regions[2]).max(0.);
+        let trunk = (0.78 * ribs + 0.62 * regions[1].max(0.) - 0.024) * zone(0.62, 0.175);
+        (1. + chest + waist + hips + trunk,
+         1. + 0.65 * chest + 1.35 * waist + 0.45 * hips + 0.18 * thigh)
     }
     pub fn body_mesh(&self) -> (Vec<BodyVertex>, Vec<u32>) {
         self.fitted_mesh(false)
@@ -271,12 +283,32 @@ impl super::Instance {
                 (p, n) = curled_hand(p, n, hands[usize::from(p.x > 0.)]);
             }
             let head = v.morphs[3][3] as f32 / 127.;
+            // Fullness below the cheekbones, fading before the eye sockets.
+            let jaw = (1. - ((v.pos[1] - 0.884) / 0.038).powi(2)).max(0.);
+            let maturity = ((self.age_years() - 40.) / 40.).clamp(0., 1.);
+            p.x *= 1. + head * jaw * jaw * (0.16 * maturity + 0.14 * (self.muscle() - 0.5)
+                + 0.14 * (self.face_phase() - 0.5));
             let skull = 1. + head * (self.size_phase[1] / self.size_phase[0] - 1.);
-            let width = 1. + (1. - head) * (Self::width_at(regions, v.pos[1]) - 1.);
+            // Grow the upper arm around its own axis. Apply to sleeves too.
+            let arm = v.bones[0] as f32 / 255.;
+            if arm > 0. {
+                let side = p.x.signum();
+                let shoulder = Vec3::new(side * 0.1008, 0.805, -0.012);
+                let axis = Vec3::new(side * 0.087, -0.1056, -0.0012);
+                let t = (p - shoulder).dot(axis) / axis.length_squared();
+                let bulge = (1. - ((t - 0.66) / 0.66).powi(2)).max(0.);
+                p += (p - shoulder - t * axis) * (arm * bulge * (self.muscle() - 0.4) * 0.68);
+            }
+            // Keep fullness on the front of the abdomen and off the forearms.
+            let belly = (1. - ((p.y - 0.60) / 0.125).powi(2)).max(0.);
+            p.z += belly * belly * regions[1].max(0.) * p.z.max(0.) * (1. - arm) * 2.;
+            let (width, depth) = self.section(regions, v.pos[1]);
+            let width = 1. + (1. - head) * (width - 1.) * (1. - 0.85 * arm);
+            let depth = 1. + (1. - head) * (depth - 1.) * (1. - arm);
             p.x *= width * skull;
-            p.z *= skull;
+            p.z *= depth * skull;
             n.x /= width * skull;
-            n.z /= skull;
+            n.z /= depth * skull;
             remap[i] = vertices.len() as u32;
             vertices.push(BodyVertex {
                 position: p,
@@ -384,6 +416,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dna_changes_body_composition_without_changing_the_face() {
+        use super::super::{Dna, Instance};
+        let base = Dna { height_m: 1.75, weight_kg: 75., muscle: 0.5, shape: 0., age_years: 35. };
+        let build = |dna| Instance::from_dna(73, Vec3::ZERO, 0., dna, None);
+        let reference = build(base);
+        let section = |dna, y| {
+            let p = build(dna);
+            assert_eq!(p.head_weights(), reference.head_weights());
+            assert_eq!(p.skin_color(), reference.skin_color());
+            assert_eq!(p.age_years(), dna.age_years);
+            assert!((p.muscle() - dna.muscle).abs() <= 0.004);
+            let (x, z) = p.section(p.regional_breadths(), y);
+            (x * p.body_scale().x, z * p.body_scale().z)
+        };
+        let strong = Dna { muscle: 1., ..base };
+        let hips = Dna { shape: -1., ..base };
+        assert!(section(strong, 0.78).0 > section(base, 0.78).0);
+        assert!(section(strong, 0.57).1 < section(base, 0.57).1);
+        assert!(section(strong, 0.36).1 > section(base, 0.36).1);
+        assert!(section(hips, 0.48).0 > section(base, 0.48).0);
+        assert!(section(hips, 0.78).0 < section(base, 0.78).0);
+        assert!(section(Dna { weight_kg: 95., ..base }, 0.57).1 > section(base, 0.57).1);
+        assert!(section(Dna { age_years: 90., ..base }, 0.57).1 > section(base, 0.57).1);
+    }
+
+    #[test]
     fn heights_and_body_sections_cluster_and_vary_together() {
         use super::super::{Constraints, Instance, seeded_height};
         let samples = 16384;
@@ -405,7 +463,7 @@ mod tests {
                 height_m: Some(1.75), shirt: None,
             });
             let factors = [0.78, 0.57, 0.48].map(|y| {
-                (Instance::width_at(person.regional_breadths(), y) * person.body_scale().x / 1.75) as f64
+                (person.section(person.regional_breadths(), y).0 * person.body_scale().x / 1.75) as f64
             });
             for i in 0..3 {
                 assert!((0.68..1.38).contains(&factors[i]));

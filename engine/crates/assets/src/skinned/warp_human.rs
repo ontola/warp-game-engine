@@ -153,7 +153,7 @@ impl Character {
     /// The mesh and the capture retargeter share those same bind coordinates.
     /// Open hands, blinking eyes and close-up hair strands. The caller poses
     /// the joints this returns, not the donor's.
-    /// `age` in years; the seed chooses one when it is `None`.
+    /// `age` in years; defaults to the instance DNA.
     pub fn warp_human_person(
         &self,
         person: &Instance,
@@ -351,7 +351,7 @@ impl Character {
         let seed = (person.face_phase() * 16777216.) as u32;
         let fair = skin_color.dot(Vec3::new(0.3, 0.6, 0.1));
         let traits = warp_skin::Traits::new(seed, fair);
-        let traits = age.map_or(traits, |years| traits.aged(years));
+        let traits = traits.aged(age.unwrap_or_else(|| person.age_years()));
         let cut = warp_hair::Cut::new(seed, fair, traits.years());
         // Coiled hair is dark: light shades of it are rare.
         let (hair, brows) = if cut.coil > 0.5 { (hair * 0.55, brows * 0.7) } else { (hair, brows) };

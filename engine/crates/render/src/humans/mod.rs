@@ -1,5 +1,7 @@
 //! Seeded crowd rendering probe. One immutable instance table serves every view.
 //! The GPU buckets visible people by projected height and writes indirect draws.
+mod dna;
+pub use dna::Dna;
 mod geometry;
 mod standing;
 pub use standing::StandingPose;
@@ -126,7 +128,7 @@ impl Instance {
     }
     pub fn skin_color(&self) -> Vec3 {
         let cheeks = [Vec3::new(0.855, 0.659, 0.541), Vec3::new(0.894, 0.741, 0.639), Vec3::new(0.353, 0.224, 0.149)];
-        let pigment = Vec3::new(0.28, 0.125, 0.076).lerp(Vec3::new(0.85, 0.55, 0.409), self.identity[1]);
+        let pigment = Vec3::new(0.28, 0.125, 0.076).lerp(Vec3::new(0.85, 0.55, 0.409), self.pigment());
         cheeks[self.face_tile()].lerp(pigment, 0.46)
     }
     /// Metre scale of the normalized human mesh in its local axes.
@@ -134,19 +136,20 @@ impl Instance {
         Vec3::new(self.size_phase[0], self.size_phase[1], self.size_phase[0])
     }
     pub fn person(seed: u64, position: Vec3, yaw: f32, rules: &Constraints) -> Self {
-        let height = rules
-            .height_m
-            .unwrap_or_else(|| seeded_height(seed, [1.53, 2.00]));
-        let frame = body_deviate(seed, 38).clamp(-3., 3.);
-        let fullness = body_deviate(seed, 44).clamp(-3., 3.);
-        let taper = body_deviate(seed, 50).clamp(-3., 3.);
-        // A broader frame carries the whole body. Fullness especially fills
-        // the waist, while taper redistributes some breadth from hips to chest.
-        let breadth = 1. + 0.040 * frame + 0.018 * fullness
-            - 0.20 * ((height - 1.75) / 1.75).clamp(-0.25, 0.25);
-        let regions = [0.014 * fullness + 0.024 * taper,
-                       0.042 * fullness - 0.005 * taper,
-                       0.025 * fullness - 0.019 * taper];
+        let heights = rules.height_m.map_or([1.53, 2.00], |h| [h, h]);
+        Self::from_dna(seed, position, yaw, Dna::seeded(seed, heights), rules.shirt)
+    }
+
+    // Pigment retains ten bits. The remaining fourteen carry age and
+    // muscularity, independent of the animation, hair and face tile.
+    fn traits(&self) -> u32 { (self.identity[1] * 16777216.) as u32 & 16383 }
+    pub fn age_years(&self) -> f32 { 18. + (self.traits() & 127) as f32 }
+    fn muscle(&self) -> f32 { (self.traits() >> 7) as f32 / 127. }
+    fn pigment(&self) -> f32 { (self.identity[1] * 1024.).floor() / 1024. }
+
+    pub fn from_dna(seed: u64, position: Vec3, yaw: f32, dna: Dna, shirt: Option<[f32; 3]>) -> Self {
+        let height = dna.height_m;
+        let (breadth, regions) = dna.proportions(seed);
         let mut packed = 0;
         for (i, offset) in regions.into_iter().enumerate() {
             let byte = (128. + offset.clamp(-0.15, 0.15) * (127. / 0.15)).round() as u32;
@@ -162,8 +165,7 @@ impl Instance {
             [0.21, 0.23, 0.26],
             [0.46, 0.52, 0.60],
         ];
-        let shirt = rules
-            .shirt
+        let shirt = shirt
             .unwrap_or(palette[(sample(seed, 2) * 8.) as usize]);
         let trousers = [[0.20,0.29,0.39],[0.42,0.55,0.64],[0.23,0.24,0.25],[0.53,0.49,0.36],
             [0.34,0.40,0.28],[0.38,0.27,0.21],[0.29,0.34,0.39],[0.64,0.61,0.53]];
@@ -189,6 +191,9 @@ impl Instance {
                 pack_color(shoes[(sample(seed,12)*6.) as usize]), (1+outfit+4*print) as f32],
             identity: std::array::from_fn(|i| sample(seed, 6 + i as u64)),
         };
+        let age = (dna.age_years.clamp(18., 100.) - 18.).round() as u32;
+        let muscle = (dna.muscle.clamp(0., 1.) * 127.).round() as u32;
+        person.identity[1] = person.pigment() + ((muscle << 7) | age) as f32 / 16777216.;
         let palette = person.hair_palette(person.skin_color());
         person.color[3] = ((person.color[3] as u32) | (palette.0 << 9)) as f32;
         person
@@ -219,7 +224,7 @@ impl Instance {
             self.color[0] = pack_color(SHIRTS[k % SHIRTS.len()].map(|c| c as f32 / 255.));
         }
         self.identity[0] = dyes.identity[0];
-        self.identity[1] = dyes.identity[1];
+        self.identity[1] = dyes.pigment() + self.traits() as f32 / 16777216.;
         let hair = dyes.hair_palette(self.skin_color());
         self.color[3] = ((self.color[3] as u32 & 511) | (hair.0 << 9)) as f32;
         self
@@ -367,6 +372,8 @@ pub struct ReviewRenderer {
     seat_bounds: Vec<(Vec3, Vec3)>,
     pending: Option<std::sync::mpsc::Receiver<(geometry::Mesh, image::RgbaImage)>>,
     pub appearance_bytes: u64,
+    /// Hold a relaxed standing pose when comparing body proportions.
+    pub neutral_pose: bool,
     pub detail_ready: bool,
     pub resident_buffer_bytes: u64,
 }
@@ -595,6 +602,7 @@ impl ReviewRenderer {
             seat_bounds,
             pending: None,
             appearance_bytes: 4,
+            neutral_pose: false,
             detail_ready: false,
             resident_buffer_bytes,
         })
@@ -811,6 +819,7 @@ impl ReviewRenderer {
         u[..16].copy_from_slice(&vp.to_cols_array());
         u[16..19].copy_from_slice(&right.to_array());
         u[20..23].copy_from_slice(&up.to_array());
+        u[25] = f32::from(self.neutral_pose);
         u[36..].copy_from_slice(&[
             time,
             h as f32 / (2. * (cam.fov_y * 0.5).tan()),

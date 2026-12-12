@@ -162,6 +162,11 @@ fn select_lod(@builtin(global_invocation_id) gid:vec3<u32>) {
     let a=actor(gid.x);
     let slot=reserve_slot(a);
     if slot!=0xffffffffu {
+        if camera.game.y>0. {
+            let joints=vec4<u32>(pack2x16float(vec2<f32>(-0.18)),pack2x16float(vec2<f32>(-0.31)),0u,0u);
+            store_seat(slot,SeatLight(gid.x,0u,0u,0u,joints,vec4<u32>(0u)),a);
+            return;
+        }
         let joints=spectator_joints(a,camera.settings.x,0.45,0.);
         store_seat(slot,SeatLight(gid.x,0u,0u,0u,joints,spectator_legs(a,camera.settings.x,joints,0.,0.,0.,0.)),a);
     }
@@ -249,7 +254,7 @@ fn select_match(@builtin(global_invocation_id) gid:vec3<u32>) {
 @group(1) @binding(1) var atlas_sampler:sampler;
 struct V { @builtin(position) pos:vec4<f32>, @location(0) n:vec3<f32>, @location(1) local:vec3<f32>,
     @location(2) color:vec3<f32>, @location(3) @interpolate(flat) mat:u32,
-    @location(4) identity:vec4<f32>, @location(5) disc:vec2<f32>, @location(6) uv:vec2<f32>, @location(7) @interpolate(flat) lamps:vec3<f32>,
+    @location(4) @interpolate(flat) identity:vec4<f32>, @location(5) disc:vec2<f32>, @location(6) uv:vec2<f32>, @location(7) @interpolate(flat) lamps:vec3<f32>,
     @location(8) @interpolate(flat) direction_sun:vec4<f32>, @location(9) world:vec3<f32>, @location(10) @interpolate(flat) appearance:u32 }
 fn rotate(angle:f32) -> mat2x2<f32> {
     return mat2x2<f32>(cos(angle),sin(angle),-sin(angle),cos(angle));
@@ -268,6 +273,10 @@ fn artifact_sample(tile:u32, uv:vec2<f32>) -> vec4<f32> {
     @location(6) face1:vec4<f32>,@location(7) face2:vec4<f32>,@location(8) face3:vec4<f32>,
     @builtin(instance_index) idx:u32)->V {
     return pose_vertex(position,direction,pivot,tags,bones,face0,face1,face2,face3,draw_ids[tags.z*u32(camera.settings.w)+idx]);
+}
+// identity.y stores 10 pigment bits, 7 muscle bits and 7 age bits.
+fn face_identity(id:vec4<f32>)->vec4<f32> {
+    return vec4<f32>(id.x,floor(id.y*1024.)/1024.,id.zw);
 }
 fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<u32>,bones:vec4<f32>,
     face0:vec4<f32>,face1:vec4<f32>,face2:vec4<f32>,face3:vec4<f32>,seat:SeatLight)->V {
@@ -294,22 +303,46 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
         let elbow_angle=select(elbows.x,elbows.y,right_arm);
         // As each shoulder lowers, let the wrist settle beside the thigh.
         let tuck=1.-smoothstep(0.18,0.78,-angle);
-        let zones=1.-clamp(abs(vec3<f32>(rest.y)-vec3<f32>(0.78,0.57,0.48))/vec3<f32>(0.12,0.13,0.11),vec3<f32>(0.),vec3<f32>(1.));
+        let zones=1.-clamp(abs(vec3<f32>(rest.y)-vec3<f32>(0.78,0.615,0.46))/vec3<f32>(0.12,0.15,0.105),vec3<f32>(0.),vec3<f32>(1.));
         let sections=vec2<u32>(a.size_phase.zw*16777216.)&vec2<u32>(4095u);
         let packed=sections.x|(sections.y<<12u);
         let regions=(unpack4x8unorm(packed).xyz*255.-128.)*(0.15/127.);
-        let width=1.+dot(zones*zones*(3.-2.*zones),regions);
+        let offsets=zones*zones*(3.-2.*zones)*regions;
+        let ribs=max(0.,regions.x-regions.z);
+        let trunk=(0.78*ribs+0.62*max(regions.y,0.)-0.024)*(1.-smoothstep(0.,0.175,abs(rest.y-0.62)));
+        let width=1.+dot(offsets,vec3<f32>(1.))+trunk;
+        let muscle=f32(u32(a.identity.y*131072.)&127u)/127.;
+        let thigh=(muscle-0.5)*(1.-smoothstep(0.,0.12,abs(rest.y-0.365)));
+        let depth=1.+dot(offsets,vec3<f32>(0.65,1.35,0.45))+0.18*thigh;
         let head=select(smoothstep(0.825,0.860,select(rest.y,center.y,bin==1u)),face3.w,anatomical);
-        let breadth=mix(width,1.,head);
+        let limb=select(f32(arm!=0.),bones.x,anatomical);
+        let breadth=mix(1.,width,(1.-head)*(1.-0.85*limb));
         let skull=mix(1.,a.size_phase.y/a.size_phase.x,head);
-        p*=vec3<f32>(breadth*skull,1.,skull);
-        n/=vec3<f32>(breadth*skull,1.,skull);
-        anchor*=vec3<f32>(breadth*skull,1.,skull);
+        let section=vec3<f32>(breadth*skull,1.,mix(1.,depth,(1.-head)*(1.-limb))*skull);
+        let belly_y=(rest.y-0.60)/0.125;
+        let belly=max(0.,1.-belly_y*belly_y);
+        p.z+=belly*belly*max(regions.y,0.)*max(p.z,0.)*(1.-limb)*2.;
+        if anatomical && limb>0. {
+            let side=sign(rest.x);
+            let start=vec3<f32>(side*0.1008,0.805,-0.012);
+            let axis=vec3<f32>(side*0.087,-0.1056,-0.0012);
+            let t=dot(p-start,axis)/dot(axis,axis);
+            let u=(t-0.66)/0.66;
+            p+=(p-start-t*axis)*(limb*max(0.,1.-u*u)*(muscle-0.4)*0.68);
+        }
+        p*=section;
+        n/=section;
+        anchor*=section;
         if anatomical {
-            let squared=a.identity*a.identity;
+            let squared=face_identity(a.identity)*face_identity(a.identity);
             let raw=squared*squared+0.001;
             let weights=raw/dot(raw,vec4<f32>(1.));
-            p+=vec3<f32>(breadth*skull,1.,skull)*0.055*(face0.xyz*weights.x+face1.xyz*weights.y+face2.xyz*weights.z+face3.xyz*weights.w);
+            p+=section*0.055*(face0.xyz*weights.x+face1.xyz*weights.y+face2.xyz*weights.z+face3.xyz*weights.w);
+            let jaw_y=(rest.y-0.884)/0.038;
+            let jaw=max(0.,1.-jaw_y*jaw_y);
+            let years=18.+f32(u32(a.identity.y*16777216.)&127u);
+            let maturity=clamp((years-40.)/40.,0.,1.);
+            p.x*=1.+head*jaw*jaw*(0.16*maturity+0.14*(muscle-0.5)+0.14*(a.identity.x-0.5));
             let closure=vec3<f32>(face0.w,face1.w,face2.w);
             if any(closure!=vec3<f32>(0.)) {
                 let phase=fract(camera.settings.x/(3.1+1.8*a.identity.x)+a.identity.x);
@@ -324,7 +357,7 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
             let lower=rotate(elbow_angle+0.44*tuck);
             p=vec3<f32>(p.x,mix(p.yz,elbow.yz+lower*(p.yz-elbow.yz),bones.y));
             n=vec3<f32>(n.x,mix(n.yz,lower*n.yz,bones.y));
-            let relax=rotate(-(0.61-0.05*tuck)*side);
+            let relax=rotate(-(0.61-0.09*tuck-0.35*max(0.,regions.z))*side);
             let rest_arm=vec3<f32>(shoulder.xy+relax*(p.xy-shoulder.xy),p.z);
             let swing=rotate(angle+0.27*tuck);
             p=mix(p,vec3<f32>(rest_arm.x,shoulder.yz+swing*(rest_arm.yz-shoulder.yz)),bones.x);
@@ -409,7 +442,7 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
         // nearly under the hips. Bring in each leg from hip to ankle, translating
         // the entire sole equally so the planted shoe stays level.
         let bind_y=select(rest.y,center.y,bin==1u);
-        let inset=select(0.005,0.036,anatomical)*leg*(1.-smoothstep(ankle.y,hip.y,bind_y));
+        let inset=select(0.005,0.058,anatomical)*leg*(1.-smoothstep(ankle.y,hip.y,bind_y));
         let inward=select(inset,-inset,right_leg);
         p.x+=inward;
         anchor.x+=inward;
@@ -471,7 +504,7 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
 }
 @vertex fn crowd_strand(@builtin(vertex_index) id:u32,@builtin(instance_index) idx:u32)->V {
     let seat=draw_ids[3u*u32(camera.settings.w)+idx];
-    let a=actor(seat.index); let sq=a.identity*a.identity;
+    let a=actor(seat.index); let sq=face_identity(a.identity)*face_identity(a.identity);
     let raw=sq*sq+.001; let w=raw/dot(raw,vec4<f32>(1.));
     let style=u32(a.identity.z*3.);
     let fibre=grow_strand(id,style,u32(a.identity.x*16777216.),w,camera.settings.x);
@@ -484,7 +517,7 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
 }
 fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
     if dot(v.disc,v.disc)>1. {discard;}
-    let id=v.identity; let p=v.local; let n=normalize(v.n);
+    let id=face_identity(v.identity); let p=v.local; let n=normalize(v.n);
     let pigment=mix(vec3<f32>(0.28,0.125,0.076),vec3<f32>(0.85,0.55,0.409),id.y);
     let tile=u32(id.w*3.);
     // Median cheek colour sampled from the three source albedos. Use the
@@ -492,7 +525,17 @@ fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
     let cheeks=array<vec3<f32>,3>(vec3<f32>(0.855,0.659,0.541),vec3<f32>(0.894,0.741,0.639),vec3<f32>(0.353,0.224,0.149));
     let skin=mix(cheeks[tile],pigment,0.46);
     let hair_bits=v.appearance>>9u;
-    let hair=vec3<f32>(vec3<u32>(hair_bits>>8u,hair_bits>>4u,hair_bits) & vec3<u32>(15u))/15.;
+    let base_hair=vec3<f32>(vec3<u32>(hair_bits>>8u,hair_bits>>4u,hair_bits) & vec3<u32>(15u))/15.;
+    let years=18.+f32(u32(v.identity.y*16777216.)&127u);
+    let grey=smoothstep(35.+16.*id.x,79.,years);
+    let hair=mix(base_hair,vec3<f32>(0.68,0.67,0.64),grey);
+    // A receding short cut exposes the scalp at the temples first.
+    // Test both the textured cap and the guide strands in head space.
+    if (v.mat==20u || (v.mat==23u && id.z<1./3.)) && years>38. {
+        let recession=smoothstep(38.,76.,years)*smoothstep(0.20,0.82,id.x);
+        let temple=smoothstep(0.006,0.033,abs(p.x));
+        if p.z>0.066-recession*(0.059+0.009*temple) {discard;}
+    }
     let wardrobe=v.appearance & 511u;
     var color=v.color;
     var specular=0.;
@@ -509,6 +552,13 @@ fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
         gloss=18.+46.*sheen;
 
         color=mix(skin,clamp(skin*tex/cheeks[tile],vec3<f32>(0.),vec3<f32>(1.)),smoothstep(0.862,0.895,p.y));
+        // Subtle orbital shadows and smile folds on the shared face tile.
+        let age=smoothstep(32.,80.,years)*smoothstep(0.034,0.054,p.z);
+        let x=abs(p.x);
+        let orbit=length((vec2<f32>(x,p.y)-vec2<f32>(0.018,0.918))/vec2<f32>(0.014,0.005));
+        let fold=abs(x-0.010-0.46*(0.904-p.y));
+        let cheek=(1.-smoothstep(0.0004,0.0025,fold))*(1.-smoothstep(0.005,0.016,abs(p.y-0.894)));
+        color*=1.-age*(0.20*(1.-smoothstep(0.,1.,orbit))+0.18*cheek);
     }
     case 12u,14u: {
         var outfit=wardrobe & 3u;
@@ -539,7 +589,7 @@ fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
         let highlights=array<f32,5>(45.,222.,27.,1.,24.);
         let luma=dot(strand.rgb,vec3<f32>(0.3,0.5,0.2));
         let fibre=0.22+0.72*sqrt(min(1.1,luma*(255./highlights[tile-3u])));
-        color=select(hair,brow,v.mat==13u)*fibre;
+        color=select(hair,mix(brow,vec3<f32>(0.62),0.6*grey*grey),v.mat==13u)*fibre;
     }
     case 6u: {
         let clock=camera.settings.x+17.*id.x;

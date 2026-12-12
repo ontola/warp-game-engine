@@ -394,9 +394,18 @@ impl Pool {
     /// The pool's `k`th person, from its seed and name.
     fn person(&self, name: &str, k: usize) -> render::humans::Instance {
         let seed = hash(hash(self.cfg.seed, name.bytes().fold(0u64, |a, b| a.wrapping_mul(31).wrapping_add(b as u64))), k as u64);
-        let height = render::humans::seeded_height(seed, self.cfg.height);
+        let mut dna = render::humans::Dna::seeded(seed, self.cfg.height);
+        let sample = |[lo, hi]: [f32; 2], channel| {
+            lo + (hi - lo) * (hash(seed, channel) % 10000) as f32 / 9999.
+        };
+        if let Some(range) = self.cfg.weight { dna.weight_kg = sample(range, 1); }
+        if let Some(range) = self.cfg.muscle { dna.muscle = sample(range, 2); }
+        if let Some(range) = self.cfg.shape { dna.shape = sample(range, 3); }
+        if let Some([lo, hi]) = self.cfg.age {
+            dna.age_years = lo + (hi - lo) * (hash(self.cfg.seed ^ 0xa9e, k as u64) % 1000) as f32 / 999.;
+        }
         let shirt = self.cfg.shirt.as_deref().and_then(parse_rgb);
-        render::humans::Instance::person(seed, Vec3::ZERO, 0.0, &render::humans::Constraints { height_m: Some(height), shirt })
+        render::humans::Instance::from_dna(seed, Vec3::ZERO, 0.0, dna, shirt)
     }
 
     fn look_count(&self) -> usize { self.cfg.variety.max(1) * if self.cfg.distant > 0 { 8 } else { 1 } }
@@ -680,12 +689,10 @@ impl Humans {
             if pool.models.is_empty() {
                 let skin = pool.cfg.skin.as_deref().and_then(parse_rgb);
                 for k in 0..pool.cfg.variety.max(1) {
-                    // Spread over the pool's age range, in no order.
-                    let age = pool.cfg.age.map(|[lo, hi]| lo + (hi - lo) * (hash(pool.cfg.seed ^ 0xa9e, k as u64) % 1000) as f32 / 999.);
                     let street = pool.cfg.distant > 0;
                     let person = if street { pool.street_look(name, k) } else { pool.person(name, k) };
                     let model = rig.character.warp_human_anatomical(
-                        &person, skin, if street { None } else { age }, pool.cfg.gripping, !street,
+                        &person, skin, None, pool.cfg.gripping, !street,
                     )?;
                     pool.models.push(model);
                 }

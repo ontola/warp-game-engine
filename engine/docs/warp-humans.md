@@ -25,7 +25,33 @@ cargo run --release -p growing-guns-app --bin growing-guns -- play --skip-menu -
 
 In this mode each player slot and bot gets a Warp Human from the arena seed. The game fixes standing height at 1.80 m and assigns the slot's shirt colour. Faces, hair, skin, shoulder breadth, waist and hips vary. The wardrobe selects a pullover, a short-sleeved T-shirt or a jacket, then colours trousers and shoes independently. A chest can be plain, have a two-digit number or carry a wordmark. The match binds the fitted body and clothing to the player skeleton at load time, so ordinary movement, hand sockets and ragdolls use the same model across respawns.
 
-Warp Human height follows a symmetric, bell-shaped distribution within each pool’s configured range. Equal endpoints give a fixed height. The seed picks a shared frame, fullness and taper for the chest, waist and hips. This keeps related measurements moving together while allowing broad shoulders, narrower hips and fuller waists in different combinations. Fitted actors and instanced spectators use the same proportions. Standing actors fit their leg lengths, shoulders and arm joints to the sampled stature. In the idle pose the collarbones settle and the hands hang beside the hips. Facial identity, wardrobe and animation timing have separate seed channels.
+### Adult DNA
+
+`render::humans::Dna::seeded(seed, [low, high])` samples an adult. Pass it to
+`Instance::from_dna(seed, position, yaw, dna, shirt)` after editing any fields.
+The same seed selects skeletal variation, face, pigmentation, outfit and timing.
+The Luau pool accepts ranges. Equal endpoints fix a trait.
+
+| Pool key | Rust field | Meaning |
+| --- | --- | --- |
+| height | height_m | Standing metres, bell-shaped within the range |
+| weight | weight_kg | Kilograms, 25–250. Defaults to a seeded mass relative to stature |
+| muscle | muscle | 0–1. At fixed weight a muscular build carries more volume in the chest, upper arms and thighs and less around the waist |
+| shape | shape | −1 for wider hips, 0 for balanced, +1 for wider shoulders |
+| age | age_years | 18–100 years. Defaults to 18–78, weighted toward younger adults |
+
+Weight is a visual control. Extreme weight-to-height ratios saturate to keep
+the mesh within the rig's range. The 64-byte GPU record stores three regional
+offsets in the timing channels, plus 10 bits for pigment, 7 for muscle and
+7 for whole years above 18 in one identity channel. The vertex shader shapes
+shared crowd geometry before posing it. Fitted actors apply the same profile
+at load. Street palette swaps retain the body's age and muscle. The detailed
+skin model reaches its oldest appearance at 78.
+
+Run `cargo run -p render --example human_dna` for four fixed adults in a
+neutral stance at 1440 × 900 in `build/human-dna.png`. The example waits for
+the shared detail page and checks that all four instances use it.
+
 
 When Splitscreen Club prepares a match, the seated players wear the sRGB shirt colour and skin tone from their profiles. The face texture keeps its features and uses the same base skin tone as the arms and hands. Each missing colour uses its own fallback. The effective skin colour weights the seeded natural hair palette for players and spectators. Darker skin makes black and dark brown more frequent, while the full range through honey and pale blond remains possible. A separate seed draw gives 6 in 256 people a muted dye and keeps their brows in the natural palette. These are art-direction weights. Colour edits from the lobby refresh the visuals for the active match. The roster seed stays fixed across graphics changes.
 

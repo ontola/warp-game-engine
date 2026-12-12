@@ -77,6 +77,10 @@ pub struct HumanPool {
     pub gripping: bool,
     /// Standing height range in metres.
     pub height: [f32; 2],
+    /// Optional adult DNA ranges (kg, muscularity, hip-to-shoulder balance).
+    pub weight: Option<[f32; 2]>,
+    pub muscle: Option<[f32; 2]>,
+    pub shape: Option<[f32; 2]>,
     /// Age range in years (adults); default: seeded, 18 to 78 with the
     /// young the most.
     pub age: Option<[f32; 2]>,
@@ -84,7 +88,7 @@ pub struct HumanPool {
 }
 
 impl Default for HumanPool {
-    fn default() -> Self { HumanPool { count: 8, reserved: 0, distant: 0, variety: 4, style: "person".into(), skin: None, shirt: None, gripping: false, height: [1.6, 1.9], age: None, seed: 1 } }
+    fn default() -> Self { HumanPool { count: 8, reserved: 0, distant: 0, variety: 4, style: "person".into(), skin: None, shirt: None, gripping: false, height: [1.6, 1.9], weight: None, muscle: None, shape: None, age: None, seed: 1 } }
 }
 
 impl Default for GameToml {
@@ -190,6 +194,17 @@ impl GameToml {
             if p.distant > 8192 { return Err(format!("game.toml: humans.{name}.distant exceeds 8192")); }
             if p.reserved > p.count { return Err(format!("game.toml: humans.{name}.reserved exceeds count")); }
             if !(1..=16).contains(&p.variety) { return Err(format!("game.toml: humans.{name}.variety {} (1 to 16)", p.variety)); }
+            for (field, range, min, max) in [
+                ("weight", p.weight, 25., 250.),
+                ("muscle", p.muscle, 0., 1.),
+                ("shape", p.shape, -1., 1.),
+            ] {
+                if let Some([lo, hi]) = range {
+                    if !(min..=max).contains(&lo) || !(lo..=max).contains(&hi) {
+                        return Err(format!("game.toml: humans.{name}.{field} [{lo}, {hi}] ({min} to {max}, low first)"));
+                    }
+                }
+            }
             if let Some([lo, hi]) = p.age { if !(18.0..=100.0).contains(&lo) || !(lo..=100.0).contains(&hi) { return Err(format!("game.toml: humans.{name}.age [{lo}, {hi}] (years, 18 to 100, low first)")); } }
             if p.style != "person" && p.style != "zombie" { return Err(format!("game.toml: humans.{name}.style {:?} (\"person\" or \"zombie\")", p.style)); }
             if !(p.height[0] >= 1.0 && p.height[0] <= p.height[1] && p.height[1] <= 2.3) { return Err(format!("game.toml: humans.{name}.height {:?} (1 to 2.3 m, low first)", p.height)); }
@@ -221,6 +236,16 @@ mod tests {
         assert_eq!(GameToml::parse_header("--! title = \"Orb Hunt\"", "orbs").unwrap().title, "Orb Hunt");
         assert!(GameToml::parse_header("--! nonsense = 1", "x").is_err());
         assert!(GameToml::parse_header("--! players = 9", "x").is_err());
+    }
+
+    #[test]
+    fn human_dna_ranges() {
+        let parse = |settings| GameToml::parse(&format!("[humans.person]\n{settings}"));
+        let game = parse("weight = [64, 92]\nmuscle = [0.2, 0.9]\nshape = [-1, 1]").unwrap();
+        assert_eq!(game.humans["person"].weight, Some([64., 92.]));
+        for invalid in ["weight = [90, 50]", "muscle = [0, 1.1]", "shape = [-2, 0]"] {
+            assert!(parse(invalid).is_err());
+        }
     }
 
     #[test]
