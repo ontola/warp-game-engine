@@ -218,6 +218,34 @@ fn game_surface(s:SurfaceIn)->SurfaceOut {
         o.albedo = mix(o.albedo,vec3<f32>(0.75,0.80,0.85),max(lane,edge)*0.45);
         o.emission += vec3<f32>(0.04,0.45,0.65)*pow(smoothstep(0.78,1.0,x),5.0)*s.scale*0.075;
 
+        // A fine recessed guide inboard of the patterned curb.
+        let guide = sr_line(x-0.815,0.0025,0.001+min(fp,0.6)*0.008);
+        o.emission += mix(s.tint,vec3<f32>(0.62,0.78,1.0),0.45)*s.scale*guide*0.32;
+    } else if s.kind==25u {
+        // Only the narrow lens fragments need a proximity lookup. The nearest
+        // ship wins, so six racers together cannot overexpose a rail.
+        var near2 = 3600.0;
+        if aux_len()>=8u && aux_word(5)>0u {
+            let base = aux_word(5)+1u;
+            for(var i=0u;i<6u;i++) {
+                let b = base+i*24u;
+                if b+21u<aux_len() && aux_word(b+21u)!=0u {
+                    let delta = s.p-sr_v3(b+4u);
+                    near2 = min(near2,dot(delta,delta));
+                }
+            }
+        }
+        let pulse = 1.0-smoothstep(225.0,3025.0,near2);
+        let aa = clamp(fp*0.14,0.007,0.085);
+        var lens = sr_line(abs(uv.x-0.5)-0.125,0.098,aa);
+        var tint = s.tint;
+        if uv.x>1.5 {
+            // Two forward-pointing chevrons. Dark margins separate the arrows.
+            lens = sr_line(abs(uv.x-2.60+abs(uv.y)*0.20)-0.185,0.057,aa);
+            tint = vec3<f32>(1.0,0.48,0.065);
+        }
+        o.albedo = mix(vec3<f32>(0.045,0.055,0.08),tint*0.32,lens);
+        o.emission = tint*s.scale*lens*(0.78+1.85*pulse);
     } else if s.kind==24u {
         // Silk gores and a pair of ivory bands on the festival balloons.
         let a = atan2(s.local.z,s.local.x);

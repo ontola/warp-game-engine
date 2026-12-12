@@ -36,14 +36,14 @@ time, then active pilots by progress, then retired pilots by progress.
 ## Road finishes and scenery
 
 The deck cycles through wet asphalt, staggered ceramic tiles and brushed
-metal in 432 m sectors. Each world has its own ceramic glaze and lantern
+metal in 432 m sectors. Each world has its own ceramic glaze and rail light
 colours. These finishes are visual only. Boost arrows sit on dark inlays
 and repair strips stay green. The markings follow the same lane bounds
 as the simulation.
 
-The renderer batches the rail studs, garlands and star-shaped lights with
-each road chunk. The five worlds share the same decoration code in
-`app/src/festival.rs`. World-specific scenery lives in `rules/stages.luau`,
+Recessed LEDs brighten near passing ships. Amber chevrons on the outside
+rail mark sharp turns. The renderer batches the inserts with each road
+chunk in `app/src/circuit_lights.rs`. World-specific scenery lives in `rules/stages.luau`,
 including billboard lights, desert balloon groups and drifting jellyfish.
 
 For a reproducible preview, run the native demo on seed 35, Normal, with

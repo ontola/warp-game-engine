@@ -152,32 +152,32 @@ fn road_edge(parts:&mut [Primitive],a:&spaceracer::track::Node,b:&spaceracer::tr
     let out=|n:&spaceracer::track::Node,x:f64,h:f64| n.point(x,h)+n.frame(x).x_axis*(-inward as f32*0.06);
     quad(&mut parts[1],[out(a,x,-DECK+0.35),out(a,x,-DECK+0.6),out(b,y,-DECK+0.6),out(b,y,-DECK+0.35)],normal,[[0.;2];4]);
     // One continuous neon strip along each actual edge, including unguarded edges.
-    quad(&mut parts[1],[a.point(x,ha+0.05),a.point(x+inward*0.3,ha+0.05),b.point(y+inward*0.3,hb+0.05),b.point(y,hb+0.05)],top,[[0.;2];4]);
+    quad(&mut parts[1],[a.point(x,ha+0.05),a.point(x+inward*0.14,ha+0.05),b.point(y+inward*0.14,hb+0.05),b.point(y,hb+0.05)],top,[[0.;2];4]);
 }
 fn road(scene: &mut Scene, race: &Race) {
-    let festival = super::festival::Palette::new(race);
-    let asphalt = surface(scene, 0, festival.paint, 0.35, festival.brightness);
-    let bulbs = festival.colors.map(|c| material(scene, c, 0.4, festival.brightness * 2.8));
-    let edge = material(scene, [0.07, 0.65, 0.95], 0.3, 140.);
+    let (paint, accent) = super::circuit_lights::palette(&race.biome);
+    let brightness = 2f32.powf(race.environment.exposure);
+    let asphalt = surface(scene, 0, paint, 0.35, brightness);
+    let leds = surface(scene, 25, accent, 0.38, brightness);
+    let edge = material(scene, accent, 0.3, brightness * 0.45);
     let rail = material(scene, [0.08, 0.1, 0.14], 0.4, 0.);
-    let boost = material(scene, [0.1, 0.8, 0.9], 0.3, 80f32.max(festival.brightness * 1.4));
-    let charge = material(scene, [0.2, 0.9, 0.48], 0.3, 60f32.max(festival.brightness));
+    let boost = material(scene, [0.1, 0.8, 0.9], 0.3, 80f32.max(brightness * 1.4));
+    let charge = material(scene, [0.2, 0.9, 0.48], 0.3, 60f32.max(brightness));
     let nodes = &race.world.track.nodes;
     for start in (0..nodes.len()).step_by(64) {
-        let mut parts: Vec<_> = [asphalt, edge, rail, boost, charge]
+        let mut parts: Vec<_> = [asphalt, edge, rail, boost, charge, leds]
             .map(|material| Primitive {
                 material,
                 ..Default::default()
             })
             .into();
-        let mut decor = super::festival::Decor::new(bulbs, rail);
         for i in start..(start + 64).min(nodes.len()) {
             let a = &nodes[i];
             let b = &nodes[(i + 1) % nodes.len()];
             if a.air_gap {
                 continue;
             }
-            decor.segment(race, i, a, b);
+            super::circuit_lights::inserts(&mut parts[5], a, b);
             for lane in 0..16 {
                 let side = if lane<8 {-1.}else{1.};
                 if a.dead_gap && a.dead_side*side>0. {continue;}
@@ -298,7 +298,7 @@ fn road(scene: &mut Scene, race: &Race) {
                 }
             }
         }
-        for p in parts.into_iter().chain(decor.parts) {
+        for p in parts {
             if !p.indices.is_empty() {
                 let mesh = scene.add_mesh(&p.mesh());
                 scene.add_instance(mesh, Affine3A::IDENTITY);
@@ -788,6 +788,7 @@ impl Visuals {
             for (offset,v) in [(4,pose.origin),(8,pose.basis.x_axis),(12,pose.basis.y_axis),(16,pose.basis.z_axis)] {
                 for (j,f) in v.to_array().into_iter().enumerate() {record[offset+j]=f.to_bits();}
             }
+            record[21] = u32::from(!p.crashed);
             record[20] = (2f32.powf(race.environment.exposure)*8.).to_bits();
 
             let new_crash = race.drivers[i].motion.crash_id > self.crashes[i];
