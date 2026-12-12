@@ -367,13 +367,14 @@ fn mark_at_phase(phase: f64, frames: usize) -> Mark {
 }
 
 impl Game for Viewer {
-    fn adaptive_resolution_only(&self) -> bool { true }
     fn quit(&self) -> bool { self.exit }
     fn editor_shortcut(&self,key:u8)->Option<(&'static str,bool)> { (key==11).then_some(("Replay",self.overlay)) }
     fn editor_windows_open(&self) -> bool { self.overlay }
     fn set_editor_windows_open(&mut self, open: bool) { self.overlay = open; self.dragging = false; self.scrub_changed = None; self.window.cancel(); }
     fn function_key(&mut self, n: u8) -> bool { if n == 11 { self.exit = true; true } else { false } }
-    fn fixed_quality(&self) -> bool { self.paused && !self.dragging }
+    fn quality_policy(&self) -> app::QualityPolicy {
+        app::QualityPolicy { resolution_only: true, fixed: self.paused && !self.dragging, ..Default::default() }
+    }
     fn local_players(&self) -> usize { 1 }
     fn mouse_capture(&self) -> Option<bool> { Some(false) }
     fn tick(&mut self, controls: &[Controls]) {
@@ -658,7 +659,7 @@ mod tests {
         viewer.current = Some(20);
         viewer.target = Mark { frame: 20, alpha: 0.25 };
         viewer.toggle();
-        assert!(!viewer.fixed_quality(), "normal adaptive quality during playback");
+        assert!(!viewer.quality_policy().fixed, "normal adaptive quality during playback");
         let now = web_time::Instant::now();
         viewer.advance_clock(now);
         viewer.advance_clock(now + std::time::Duration::from_millis(250));

@@ -46,3 +46,6 @@ Use render::procedural_terrain::TerrainLayers to combine a palette with
 optional regional grounds, a forest handover band and a grass proxy.
 build reserves a fresh scene's terrain once and applies layers in shader
 order. Roads and buildings remain separate. See the terrain_fly example.
+
+All bundled games and the lobby supply quality and join overrides through
+quality_policy and join_player. The older hooks remain for external games.

@@ -387,7 +387,7 @@ impl Game for Fly {
 
     // This is a renderer inspection demo: changing resolution or density while
     // judging LOD hides failures. Keep the requested quality stable by default.
-    fn fixed_quality(&self) -> bool { true }
+    fn quality_policy(&self) -> app::QualityPolicy { app::QualityPolicy { fixed: true, ..Default::default() } }
 
     fn pointer(&mut self, pointer: Pointer, _size: [u32; 2]) { self.wheel += pointer.wheel; }
 

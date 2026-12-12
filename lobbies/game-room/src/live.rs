@@ -818,11 +818,13 @@ impl Game for Lobby {
     /// (Joep's Xiaomi, 25 November); on a 120 Hz Mac the browser room chased
     /// 120 too and read low-res (Joep, 27 November). A lobby gains little
     /// from 120 and sharpness shows.
-    fn target_fps(&self) -> Option<f32> {
-        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
-        { return Some(60.0); }
-        #[allow(unreachable_code)]
-        None
+    fn quality_policy(&self) -> app::QualityPolicy {
+        app::QualityPolicy {
+            target_fps: cfg!(any(target_arch = "wasm32", target_os = "android")).then_some(60.0),
+            // Ignore the game's last frames while the room takes the display back.
+            hold: self.display_active == Some(false) || self.display_at.elapsed().as_secs_f32() < 3.0,
+            ..Default::default()
+        }
     }
 
     fn tick(&mut self, controls: &[Controls]) {
@@ -927,10 +929,6 @@ impl Game for Lobby {
     fn text(&mut self, event: app::TextEvent) { self.visit_text(event); }
 
     /// Escape is the mouse's Start: the room never closes on it.
-    /// The game handing the screen back keeps rendering for a moment
-    /// (about 1.6 s before it hides): those frames are not the room's cost.
-    fn hold_quality(&self) -> bool { self.display_active == Some(false) || self.display_at.elapsed().as_secs_f32() < 3.0 }
-
     fn escape(&mut self) -> bool {
         // Escape belongs to the game in front; the one that closed it may
         // still reach the room as it comes back, so ignore it for a moment.

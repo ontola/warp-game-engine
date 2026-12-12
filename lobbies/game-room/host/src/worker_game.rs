@@ -472,10 +472,10 @@ struct WorkerGame { id: u32, back: bool, quit: bool }
 impl Game for WorkerGame {
     fn local_players(&self) -> usize { game_players(self.id) as usize }
     fn takes_joins(&self) -> bool { game_takes_joins(self.id) }
-    fn player_joins(&mut self, name: Option<&str>, color: Option<[f32; 3]>) -> bool {
-        if !self.takes_joins() { return false; }
+    fn join_player(&mut self, name: Option<&str>, color: Option<[f32; 3]>) -> app::session::JoinResult {
+        if !self.takes_joins() { return app::session::JoinResult::Rejected; }
         game_party(self.id, &json!({"join": [name.unwrap_or_default(), color]}).to_string());
-        true
+        app::session::JoinResult::Joined
     }
     fn player_leaves(&mut self, seat: usize) -> bool {
         // The worker's game answers in its own log; a leave never restarts it.

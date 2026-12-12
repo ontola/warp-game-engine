@@ -287,7 +287,7 @@ pub trait Game {
     fn take_back(&mut self) -> bool { false }
     /// Rich join outcome for hosts. Existing games can keep implementing player_joins.
     fn join_player(&mut self, name: Option<&str>, color: Option<[f32; 3]>) -> session::JoinResult {
-        if self.player_joins(name, color) { session::JoinResult::Joined } else { session::JoinResult::Rejected }
+        self.player_joins(name, color).into()
     }
     /// A player picked up a controller while this game runs (a browser host
     /// that showed "press A to join"): add them to the game in progress, as

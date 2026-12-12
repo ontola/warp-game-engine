@@ -890,7 +890,7 @@ pub mod page {
         // The lobby's own choice (60 fps at full sharpness on phones and
         // tablets). Without it the host chased 120 fps and the room fell to
         // ~60% of the panel's lines (Joep's Tab S9+, 10 December).
-        fn target_fps(&self) -> Option<f32> { self.lobby.target_fps() }
+        fn quality_policy(&self) -> app::QualityPolicy { self.lobby.quality_policy() }
         fn tick(&mut self, controls: &[Controls]) {
             follow_loading();
             if PUBLIC_OK.with(|p| p.replace(false)) {
@@ -1017,7 +1017,6 @@ pub mod page {
         }
         fn title(&self) -> Option<String> { self.lobby.title() }
         fn escape(&mut self) -> bool { self.lobby.escape() }
-        fn hold_quality(&self) -> bool { self.lobby.hold_quality() }
     }
 
     fn room_config() -> Config {

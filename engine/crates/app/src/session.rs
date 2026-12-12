@@ -6,6 +6,12 @@ pub enum JoinResult {
     Rejected,
 }
 
+impl From<bool> for JoinResult {
+    fn from(joined: bool) -> Self {
+        if joined { Self::Joined } else { Self::Rejected }
+    }
+}
+
 impl JoinResult {
     pub fn description(self) -> &'static str {
         match self {

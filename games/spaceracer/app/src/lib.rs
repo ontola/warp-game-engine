@@ -648,7 +648,9 @@ impl Game for Racer {
         self.visuals.faces.resend();
         self.visuals.fx.resend();
     }
-    fn target_fps(&self) -> Option<f32> { self.target_fps }
+    fn quality_policy(&self) -> app::QualityPolicy {
+        app::QualityPolicy { target_fps: self.target_fps, ..Default::default() }
+    }
     fn scene_tuning(&self)->Option<&app::editor::SceneTuning>{Some(&self.handling)}
     fn scene_tuning_mut(&mut self)->Option<&mut app::editor::SceneTuning>{Some(&mut self.handling)}
     fn local_players(&self) -> usize {

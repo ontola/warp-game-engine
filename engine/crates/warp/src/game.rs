@@ -1413,7 +1413,7 @@ impl Game for LuaGame {
     // A new seat reaches a Luau game through the page's seats (`page_seats`,
     // then its `player_joined` hook), up to four people.
     fn takes_joins(&self) -> bool { self.core().roster.iter().filter(|p| !p.bot).count() < 4 }
-    fn player_joins(&mut self, _name: Option<&str>, _color: Option<[f32; 3]>) -> bool { self.takes_joins() }
+    fn join_player(&mut self, _name: Option<&str>, _color: Option<[f32; 3]>) -> app::session::JoinResult { self.takes_joins().into() }
     // Under a desktop party host: the join hint and "<name> joined the game".
     fn notice(&mut self) -> Option<String> { self.party.as_mut()?.take_notice() }
 
