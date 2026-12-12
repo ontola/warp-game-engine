@@ -16,6 +16,7 @@ local Mantle = require("lib/mantle")
 local PaperFX = require("lib/paper-fx")
 local Cards = require("lib/strike-cards")
 local Handwork = require("lib/handwork")
+local Gear = require("lib/heirlooms")
 local Travel = require("lib/travel")
 local Parcel = require("lib/parcel")
 local TravelCards = require("lib/travel-cards")
@@ -359,7 +360,7 @@ local function dig(k: any, tx: number, ty: number, dt: number)
 		k.mine = { x = tx, y = ty, id = id, p = 0.0, hits = 0, chained = chained }
 		if k.wslot then Cards.clear(k.wslot) end
 	end
-	local power = 1 + 0.6 * (k.pick - 1)
+	local power = (1 + 0.6 * (k.pick - 1)) * (1 + .15*Gear.mitt.rank)
 	local hard = max(0.05, d.hard)
 	k.mine.p += dt * power / hard
 	Handwork.dig(k, hard / power)
@@ -392,7 +393,7 @@ local function dig(k: any, tx: number, ty: number, dt: number)
 			end
 			got = {[id]=n*3}
 		elseif id == T.STONE then
-			got = cells.circle(tx+.5,ty+.5,1.0,T.AIR,{hard=k.pick,only=T.STONE})
+			got = cells.circle(tx+.5,ty+.5,if Gear.mitt.rank==3 then 1.2 else 1,T.AIR,{hard=k.pick,only=T.STONE})
 		else
 			got = cells.circle(tx+.5,ty+.5,.62,T.AIR,{hard=k.pick})
 		end
@@ -413,6 +414,7 @@ local function dig(k: any, tx: number, ty: number, dt: number)
 			end
 		end
 		k.mined += 1
+		Gear.train(Gear.mitt,1,k)
 		k.mine.p = 0
 	end
 end
@@ -524,6 +526,15 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 		return
 	end
 
+	-- A conversation only takes over the speaker's controls. The floor
+	-- can still fall away and knock the Keeper out of talking range.
+	if k.mode=="talk" then
+		b.vx *= .65
+		b.vy = max(-MAX_FALL,b.vy-GRAVITY*dt)
+		Body.move(b,dt)
+		return
+	end
+
 	-- Menus take the stick and the face buttons.
 	if k.mode == "make" then
 		local n = #R.recipes
@@ -558,10 +569,10 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 	end
 
 	-- Hotbar or module choice.
-	if pressed.right_shoulder then
+	if pressed.right_shoulder and not held.right then
 		if k.mode == "build" then k.module = (k.module % #BUILDABLE) + 1 else k.slot += 1 end
 	end
-	if pressed.left_shoulder then
+	if pressed.left_shoulder and not held.right then
 		if k.mode == "build" then k.module = ((k.module - 2) % #BUILDABLE) + 1 else k.slot -= 1 end
 	end
 	local bar
@@ -600,7 +611,7 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 		k.roll -= dt
 		b.vx = k.face * 13
 	elseif not hanging and not k.flying then
-		local target = mx * SPEED
+		local target = mx * SPEED * (1 + .1*Gear.boot.rank)
 		local a = if b.grounded then ACCEL elseif k.coast>0 and b.vx*mx>=0 then 4 else AIR_ACCEL
 		b.vx += math.clamp(target - b.vx, -a * dt, a * dt)
 	end
@@ -613,7 +624,7 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 	end
 	if not pushed and pressed.south and (b.grounded or ladder or swim) then
 		if not swim then Handwork.push(k,false) end
-		b.vy = JUMP
+		b.vy = JUMP + (if Gear.boot.rank==3 then 1.3 else 0)
 		k.jumped = true
 	end
 	-- A short hop when A is let go early.
@@ -645,6 +656,7 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 		k.step_distance, k.stride = 0, 0
 	elseif walking and b.grounded then
 		local dx = abs(b.x - start_x)
+		if k.roll<=0 and b.grounded then Gear.train(Gear.boot,dx,k) end
 		k.step_distance = (k.step_distance or 0) + dx
 		k.stride = (k.stride or 0) + dx * math.pi / STEP_DISTANCE
 		if k.step_distance >= STEP_DISTANCE then
@@ -679,7 +691,7 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 
 	-- Wands: aim with the right stick (else where you face, tilted by the
 	-- left stick), RT casts. Mana comes back by itself.
-	k.mana = min(Spells.MANA, k.mana + Spells.REGEN * dt)
+	k.mana = min(Spells.MANA, k.mana + (Spells.REGEN + 2*Gear.lantern.rank) * dt)
 	k.cast_cd = max(0, k.cast_cd - dt)
 	if sel.kind == "wand" then
 		local ax, ay = inp.aim_x or 0, inp.aim_y or 0
@@ -713,7 +725,9 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 			local cx, cy = chest(k)
 			local need = if w.delay > 0 then w.mana else w.mana * dt
 			if k.mana >= need then
-				k.mana -= Spells.cast(k, sel.id, cx + k.aim[1] * 0.5, cy + k.aim[2] * 0.5, k.aim[1], k.aim[2], dt)
+				local spent = Spells.cast(k, sel.id, cx + k.aim[1] * 0.5, cy + k.aim[2] * 0.5, k.aim[1], k.aim[2], dt)
+				k.mana -= spent
+				Gear.train(Gear.lantern,spent,k)
 				k.cast_cd = w.delay
 				k.swing = max(k.swing, 0.12)
 			end
@@ -794,7 +808,7 @@ function M.show(k: any, alpha: number?)
 		if hand and k.wslot then
 			local kind, opts = nil, nil
 			local ax, ay = k.face, 0.0
-			if gripping then
+			if gripping or k.mode=="talk" then
 				kind = nil
 			elseif k.stroke then
 				local s = k.stroke

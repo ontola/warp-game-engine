@@ -149,4 +149,46 @@ function M.new(slot:number, clock:number): { [string]:number }
 	return ids
 end
 
+-- Small overlaid pieces share the underlying joint. Clip them to the
+-- original mitten and shoe so neither the grip nor the stride changes.
+local function mitt(b,t)
+	paint(b,ink,{.27,.1,.38,.1,.43,.18,.5,.15,.61,.064,.61,-.085,.49,-.127,.29,-.116},.027)
+	paint(b,"#f8872b",{.30,.086,.402,.083,.433,.159,.486,.131,.591,.058,.581,-.07,.49,-.108,.298,-.092},.029)
+	paint(b,"#b44927",{.33,-.03,.58,-.06,.53,-.093,.326,-.095},.031)
+	paint(b,"#157980",{.246,.092,.35,.10,.362,-.115,.245,-.124},.032)
+	paint(b,"#66debf",{.26,.092,.28,.092,.29,-.11,.268,-.11},.034)
+	for i=1,t do
+		local y=.065-(i-1)*.059
+		paint(b,gold,{.512,y,.584,y-.004,.605,y-.037,.53,y-.043},.036)
+	end
+	if t>=2 then paint(b,gold,{.375,.043,.46,.066,.505,-.019,.404,-.06},.037) end
+	if t==3 then star(b,.436,.004,.064,.039) end
+end
+
+local function post(b,t)
+	paint(b,"#ad2f3c",{-.192,-.168,.111,-.164,.114,-.37,.285,-.39,.347,-.464,.29,-.548,-.173,-.536},.027)
+	paint(b,"#e33e39",{-.139,-.19,.087,-.203,.082,-.37,.274,-.393,.339,-.462,.255,-.503,-.107,-.506},.029)
+	paint(b,if t==3 then gold else "#873537",{-.187,-.498,.263,-.505,.341,-.465,.326,-.539,.26,-.58,-.167,-.57},.031)
+	paint(b,straw,{-.17,-.17,.116,-.16,.114,-.186,-.158,-.201},.032)
+	paint(b,"#ff995f",{.104,-.392,.234,-.395,.299,-.429,.163,-.424},.032)
+	if t>=2 then paint(b,if t==3 then gold else "#66debf",{-.069,-.349,-.37,-.34,-.32,-.44,-.14,-.411},.033) end
+	paint(b,"#fff4d1",{-.071,-.382,-.285,-.323,-.408,-.162,-.189,-.212,-.084,-.293},.035)
+	if t==3 then paint(b,gold,{-.111,-.346,-.26,-.20,-.276,-.068,-.142,-.164,-.074,-.303},.037) end
+	paint(b,gold,{-.174,-.36,-.137,-.296,-.072,-.325,-.086,-.39,-.147,-.40},.039)
+end
+
+function M.outfits(clock)
+	local sets={}
+	for _,draw in {mitt,post} do
+		local tiers={}
+		for rank=1,3 do
+			local b={surface=94+clock,byColor={},layers={}}
+			draw(b,rank)
+			tiers[rank]=b.layers
+		end
+		table.insert(sets,tiers)
+	end
+	return sets
+end
+
 return M

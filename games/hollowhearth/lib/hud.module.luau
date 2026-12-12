@@ -1,6 +1,8 @@
 -- What each person sees over their view: health, the hotbar, build mode,
 -- the make menu, the time of day and the Rootmother's health.
 
+local Errands = require("lib/errands")
+local Stories = require("lib/story-cards")
 local Items = require("lib/item-art")
 local Book = require("lib/make-book")
 local R = require("content/recipes")
@@ -216,7 +218,45 @@ local function field_guide(k: any,ctx: any,vx: number,vy: number,vw: number,vh: 
 	txt("Here",x+31*u,y+225*u,{size=13*u,color=umber})
 	atlas_cut(x+84*u,y+233*u,12*u,6*u,-14,red)
 	txt("Guardian cleared",x+95*u,y+225*u,{size=13*u,color=umber})
-	txt("Release Right to fold",x+w-20*u,y+226*u,{size=13*u,color=umber,align="right",width=170*u})
+	txt("LB / RB   Quests",x+w-20*u,y+226*u,{size=13*u,color=umber,align="right",width=170*u})
+end
+
+-- Each world marker belongs to this camera. Keep the entire label on
+-- one side of the split and let the rescue prompt take priority.
+local function canTalk(k)
+	return k.mode=="play" and k.alive and not k.guide and not k.helping
+end
+local function neighbours(k,vx,vy,vw,vh,u,members)
+	if not members and not canTalk(k) then return end
+	for _,n in Errands.people do
+		if not n.visible then continue end
+		local x,y=hud.project(vector.create(n.poseX,n.y+2.6,.64),k.id)
+		if not x or x<vx+21*u or x>vx+vw-21*u or y<vy+87*u or y>vy+vh-110*u then continue end
+		-- The camera owner may be far away or busy building. Offer the
+		-- prompt to whoever can talk, favouring a ready hand-in.
+		local mark,near=nil,false
+		for _,viewer in members or {k} do
+			if not canTalk(viewer) then continue end
+			local here=Errands.nearby(n,viewer)
+			if not near or here then mark=Errands.marker(n,viewer) end
+			if here then
+				near=true
+				if mark=="?" then break end
+			end
+		end
+		if not mark and not near then continue end
+		y+=2*u*math.sin(3*game.time()+n.i)
+		local color=if mark=="?" then "#4b9872" else "#ffd36a"
+		local w=if near then 116*u else 29*u
+		local mx=math.clamp(x,vx+w*.5+4*u,vx+vw-w*.5-4*u)
+		atlas_cut(mx,y+10*u,11*u,11*u,45,INK)
+		atlas_cut(mx,y+2*u,w,27*u,-3,INK)
+		atlas_cut(mx,y,w-3*u,25*u,-3,if near then STOCK else color)
+		local ix=if near then mx-w*.5+16*u else mx
+		if mark=="mail" then Items.draw("mail",1,ix,y,.72*u,-8)
+		else fitted(mark or "...",ix,y-12*u,22*u,20*u,INK) end
+		if near then fitted("UP   "..n.story.name,mx+11*u,y-10*u,w-32*u,17*u,INK) end
+	end
 end
 
 local function inventory_art(it, k, x, y, scale)
@@ -360,6 +400,7 @@ function M.shared(group,ctx,k)
 	local cx=vx+vw*.5
 	local step=math.min((vw-16*u)/n,344*u)
 	local top=vy+14*u
+	neighbours(k,vx,vy,vw,vh,u,group.members)
 	local title=if ctx.night then `Night {ctx.home.day}` else ctx.biome
 	Art.location(title,ctx.clock.hour,ctx.night,vx+vw-14*u,top,u)
 	local boss=ctx.guardian or ctx.boss
@@ -390,6 +431,16 @@ end
 
 function M.view(k: any, ctx: any)
 	local vx, vy, vw, vh = hud.view(k.id)
+	if k.alive and k.mode=="talk" and k.talking then
+		local a = math.min(vh/720,vw/520)
+		Art.hearts(k,vx+14*a,vy+14*a,a)
+		Stories.talk(k,Errands.dialogue(k),vx,vy,vw,vh)
+		return
+	end
+	if k.alive and k.guide and k.journal then
+		Stories.journal(k,Errands.journal(k),vx,vy,vw,vh)
+		return
+	end
 	if k.alive and k.mode=="make" then
 		Book.draw(k,vx,vy,vw,vh)
 		return
@@ -398,6 +449,7 @@ function M.view(k: any, ctx: any)
 	local pad = 14 * u
 	local multi = #Keepers.list()>1
 	local cx = vx + vw / 2
+	neighbours(k,vx,vy,vw,vh,u)
 	Art.vitals(k,vx+pad,vy+pad,u,multi)
 	Art.location(ctx.biome,ctx.clock.hour,ctx.night,vx+vw-pad,vy+pad,u)
 

@@ -2,6 +2,8 @@
 -- portrait. Bake the ink edges once per design in the artist's 30-unit space.
 local Material = require("lib/material-stamps")
 local Workshop = require("lib/workshop-stamps")
+local Faces = require("lib/neighbour-stamps")
+local Heirlooms = require("lib/heirloom-stamps")
 local Magic = require("lib/magic-stamps")
 local M = {}
 local cache = {}
@@ -39,7 +41,11 @@ local function printBlock(id,tier)
 		if rim then p.line(ink,x,y+.22,a,b+.22,w+1.55) end
 		face(c,{x+nx,y+ny,a+nx,b+ny,a-nx,b-ny,x-nx,y-ny})
 	end
-	if type(id)=="string" or id==100 or id==101 then
+	if id=="bram" or id=="pip" or id=="lumi" then
+		Faces.draw(p,id,tier)
+	elseif id=="mitt" or id=="boot" or id=="lantern" or id=="mail" then
+		Heirlooms.draw(p,id,tier)
+	elseif type(id)=="string" or id==100 or id==101 then
 		Workshop.draw(p,id,tier)
 	elseif id>=110 then Magic.draw(p,id)
 	else Material.draw(p,id) end
@@ -47,7 +53,7 @@ local function printBlock(id,tier)
 end
 
 function M.draw(id,tier,x,y,size,angle)
-	local key=if id=="blade" or id=="pick" then id..tier else id
+	local key=if type(id)=="string" then id..(tier or 1) else id
 	local pieces=cache[key]
 	if not pieces then
 		pieces=printBlock(id,tier)

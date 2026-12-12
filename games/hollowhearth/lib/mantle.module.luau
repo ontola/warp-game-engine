@@ -1,22 +1,49 @@
 -- Side-view marionette. Pieces are flat and rigid. Only the pins, the grip
 -- and the hip travel; the folds and painted details move with their card.
 local Art = require("lib/keeper-cutouts")
+local Gear = require("lib/heirlooms")
 local v = vector.create
 local sin, cos, clamp, pi = math.sin, math.cos, math.clamp, math.pi
 local M = {}
-local slots = {}
+local slots, wardrobe = {}, {}
 
 function M.init(clock: number)
-	table.clear(slots)
-	for i=1,4 do slots[i]=Art.new(i,clock) end
+	table.clear(wardrobe)
+	local patterns=Art.outfits(clock)
+	for i=1,4 do
+		local p=Art.new(i,clock)
+		slots[i]=p
+		for _,name in {"arm","back","boot","farBoot"} do
+			local hand=name=="arm" or name=="back"
+			local set={gear=if hand then Gear.mitt else Gear.boot}
+			for rank,layers in patterns[if hand then 1 else 2] do
+				local id,err=world.mesh(layers,{visible=false,solid=false,tag="heirloom"})
+				assert(id,err)
+				set[rank]=id
+			end
+			wardrobe[p[name]]=set
+		end
+	end
 end
 
 function M.hide(slot: number)
-	for _,id in slots[slot] do world.set(id,{visible=false}) end
+	for _,id in slots[slot] do
+		world.set(id,{visible=false})
+		local set=wardrobe[id]
+		if set and set.last then world.set(set.last,{visible=false}) set.last=nil end
+	end
 end
 
 local function place(id, face, pos, angle)
-	world.set(id,{visible=true, pos=pos, size=v(face,1,1), rot=v(0,0,face*angle)})
+	local pose={visible=true, pos=pos, size=v(face,1,1), rot=v(0,0,face*angle)}
+	world.set(id,pose)
+	local set=wardrobe[id]
+	if set then
+		local card=set[set.gear.rank or 0]
+		if set.last and set.last~=card then world.set(set.last,{visible=false}) end
+		if card then world.set(card,pose) end
+		set.last=card
+	end
 end
 
 -- Project the physics rig onto the plane for the fall. Keep each cardboard

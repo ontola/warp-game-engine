@@ -2,6 +2,7 @@
 -- A depleted Hearth costs the dawn reward, never the party's buildings.
 local T = require("content/tiles")
 local Keepers = require("lib/keepers")
+local Errands = require("lib/errands")
 local Stores = require("lib/stores")
 local Raids = require("lib/raids")
 local Wards = require("lib/wards")
@@ -34,6 +35,7 @@ function M.can_build(id)
 end
 
 function M.built(k,id,x,y)
+	Errands.built(k,id)
 	if id=="ward" then Wards.built(x,y) else Props.built(id,x,y) end
 	if not Stores.near(k) then return end
 	local label = if id=="ward" then "Ward post" elseif id=="workshop" then "Workshop" elseif id=="room" then "Room" else nil
@@ -152,6 +154,7 @@ function M.interact(k,seat,dt)
 		k.helping=down.name
 		if seat.pressed.up then help_up(k,down) return true end
 	end
+	if seat.pressed.up and Errands.open(k) then return true end
 	if not atHome then return end
 	if seat.pressed.up then
 		local n=Stores.deposit(k)
@@ -227,6 +230,7 @@ function M.view(k,ctx)
 	elseif atHome and k.mode=="play" then
 		if hp<100 then ctx.prompt="DOWN   Repair with 2 wood"
 		elseif night then ctx.prompt="Protect the fire until dawn"
+		elseif Errands.nearby(Errands.people[1],k) then ctx.prompt="UP   Talk to Bram   /   RIGHT + RB   Journal"
 		elseif dusk then ctx.prompt="Build a Ward post before dark"
 		elseif (k.inv[T.LOG] or 0)+(k.inv[T.STONE] or 0)>0 then ctx.prompt="UP   Share supplies"
 		elseif delivered==0 and game.time()<18 then ctx.prompt="Gather wood and stone   /   X   Build"

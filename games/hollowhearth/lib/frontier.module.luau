@@ -72,7 +72,10 @@ end
 
 local function explore(k: any, seat: any)
 	local s = near(k)
-	k.guide = k.mode ~= "make" and seat.held and seat.held.right
+	k.guide = k.mode == "play" and seat.held and seat.held.right
+	if k.guide and seat.pressed and (seat.pressed.left_shoulder or seat.pressed.right_shoulder) then
+		k.journal = not k.journal
+	end
 	k.atBell = false
 	k.prompt = nil
 	if not k.alive or k.mode~="play" then return end

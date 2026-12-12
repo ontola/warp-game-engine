@@ -27,7 +27,7 @@ local function group_views()
 	local assignment = {}
 	for _, k in Keepers.list() do
 		local x,y = k.body.x,k.body.y
-		local private = k.alive and (k.guide or k.mode == "make")
+		local private = k.alive and (k.guide or k.mode == "make" or k.mode=="talk")
 		local g
 		if not private then
 			for _, group in groups do
@@ -55,6 +55,19 @@ local function frame(g,dt)
 	local near = math.clamp(min(15-abs(dx),10-abs(dy))*.2,0,1)
 	local f = min(1,dt*6)
 	local entering = a.viewKey~=a.id or a.shared~=shared or a.panels~=#M.groups
+	-- Leave the bottom third clear for the speech card. Centre the
+	-- conversation between the two puppets, also in a tall seat.
+	if a.mode=="talk" and a.talking then
+		local n=a.talking
+		local goal=v((n.poseX+a.body.x)*.5,(n.y+a.body.y)*.5+.28,0)
+		local z=if split then 6.85 else 5.85
+		local f=if entering then 1 else math.min(1,dt*11)
+		a.cam+=(goal-a.cam)*f
+		a.couchZoom=z
+		a.viewKey,a.shared,a.panels=a.id,false,#M.groups
+		camera.set(a.id,{pos=a.cam+v(0,.04*z,z),target=a.cam,fov=50})
+		return
+	end
 	if not shared and near<=0 and not entering then
 		Frontier.camera(a,dt)
 		a.couchZoom = nil

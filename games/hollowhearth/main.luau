@@ -17,6 +17,7 @@ local Mobs = require("lib/mobs")
 local Frontier = require("lib/frontier")
 local Couch = require("lib/couch")
 local Hearth = require("lib/hearth")
+local Errands = require("lib/errands")
 local Hud = require("lib/hud")
 local Spells = require("lib/spells")
 local Weapons = require("lib/weapons")
@@ -163,6 +164,7 @@ local function init()
 	local x0, y0 = Build.found_hearth(World.W // 2)
 	Couch.reset(x0,y0)
 	Hearth.init(x0,y0,surface_kind())
+	Errands.init(x0,y0,surface_kind())
 	G.hearths = { { x0 = x0, y0 = y0, x = x0 + 3, y = y0 } }
 	Keepers.set_spawn(hearth_spawn())
 	for _, p in players.list() do add_person(p) end
@@ -197,6 +199,7 @@ end
 -- Real lamps (they light the people; tiles carry their own torch light).
 local function lamps()
 	local list = {}
+	Errands.lights(list)
 	local ks = Keepers.list()
 	local each = math.max(4, 32 // math.max(1, #ks))
 	local seen = {}
@@ -261,14 +264,17 @@ local function tick(dt: number, input: any)
 		Handwork.tick(k,dt)
 		local seat = input[k.id]
 		if seat then
+			local chatting = k.mode=="talk"
 			k.usedUp = Hearth.interact(k,seat,dt)
 			Keepers.tick(k,seat,dt,hooks)
+			if chatting then Errands.respond(k,seat) end
 		end
 		Handwork.release(k,dt)
 		Keepers.show(k)
 	end
 	Spells.tick(dt)
 	Frontier.tick(dt,input,state)
+	Errands.tick(state)
 	Couch.tick(dt)
 	state.views = #Couch.groups
 	Mobs.spawn(dt, Keepers.list(), G.night, G.hearths)
@@ -313,6 +319,7 @@ local function tick(dt: number, input: any)
 	for _, k in Keepers.list() do
 		table.insert(ks, { id = k.id, x = math.floor(k.body.x * 10) / 10, y = math.floor(k.body.y * 10) / 10, hp = k.hp,
 			alive = k.alive, mode = k.mode, view = k.panel, recall = k.recall, mined = k.mined, taps = k.taps, placed = k.placed, built = k.built, pick = k.pick,
+			talking = if k.talking then k.talking.story.face else nil, journal = k.guide and k.journal==true,
 			recipe = if k.mode=="make" then k.menu else nil,
 			hasHook = k.hasHook, hooked = k.hook ~= nil and k.hook.attached, line = if k.hook then math.floor(k.hook.length*100)/100 else 0,
 			wings = k.wings, flying = k.flying, charge = math.floor(k.charge*100), grounded = k.body.grounded,
@@ -486,10 +493,10 @@ return {
 		{ "X", "Build modules" },
 		{ "Y", "Make" },
 		{ "B", "Roll" },
-		{ "Up", "Share materials, help up, ring bell" },
+		{ "Up", "Talk, help up, share or ring bell" },
 		{ "Down", "Repair the Hearth" },
 		{ "Left", "Hold to return at dusk or night" },
-		{ "Right", "Hold field guide" },
+		{ "Right", "Hold guide, LB or RB for quests" },
 		{ "Back", "Switch water material" },
 	},
 }
