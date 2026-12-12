@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Native ALPN and browser signaling protocol. Bump it when the wire format changes.
-pub const PROTOCOL: &str = "warp-couch/5";
+pub const PROTOCOL: &str = "warp-couch/6";
 pub const ALPN: &[u8] = PROTOCOL.as_bytes();
 
 /// Frames a second the host sends; a follower ticks at this rate and
@@ -214,6 +214,7 @@ pub enum WHud {
     Box { rect: [f32; 4], color: [f32; 4], radius: f32 },
     Circle { center: [f32; 2], radius: f32, color: [f32; 4] },
     Tilt { pivot: [f32; 2], angle: f32, scale: f32 },
+    Polygon { points: Vec<[f32; 2]>, color: [f32; 4] },
 }
 
 /// The HUD as changes: its new length and the items that differ by position.
@@ -272,6 +273,7 @@ pub fn hud_out(h: &HudItem) -> WHud {
     match h {
         HudItem::Text { text, pos, size, color, align, width, outline, ink } => WHud::Text { outline: *outline, ink: *ink, text: text.clone(), pos: *pos, size: *size, color: *color, align: match align { TextAlign::Left => 0, TextAlign::Center => 1, TextAlign::Right => 2 }, width: *width },
         HudItem::Box { rect, color, radius } => WHud::Box { rect: *rect, color: *color, radius: *radius },
+        HudItem::Polygon { points, color } => WHud::Polygon { points: points.clone(), color: *color },
         HudItem::Circle { center, radius, color } => WHud::Circle { center: *center, radius: *radius, color: *color },
         HudItem::Tilt { pivot, angle, scale } => WHud::Tilt { pivot: *pivot, angle: *angle, scale: *scale },
     }
@@ -282,6 +284,7 @@ pub fn hud_in(h: &WHud) -> HudItem {
     match h {
         WHud::Text { text, pos, size, color, align, width, outline, ink } => HudItem::Text { outline: *outline, ink: *ink, text: text.clone(), pos: *pos, size: *size, color: *color, align: match align { 1 => TextAlign::Center, 2 => TextAlign::Right, _ => TextAlign::Left }, width: *width },
         WHud::Box { rect, color, radius } => HudItem::Box { rect: *rect, color: *color, radius: *radius },
+        WHud::Polygon { points, color } => HudItem::Polygon { points: points.clone(), color: *color },
         WHud::Circle { center, radius, color } => HudItem::Circle { center: *center, radius: *radius, color: *color },
         WHud::Tilt { pivot, angle, scale } => HudItem::Tilt { pivot: *pivot, angle: *angle, scale: *scale },
     }
@@ -324,6 +327,15 @@ fn extent(h: &HudItem) -> [f32; 4] {
     match h {
         HudItem::Text { pos, size, width, .. } => [pos[0] - width.max(*size * 8.0), pos[1], width.max(*size * 8.0) * 2.0, *size * 2.0],
         HudItem::Box { rect, .. } => *rect,
+        HudItem::Polygon { points, .. } => {
+            let Some(&[x, y]) = points.first() else { return [0.0; 4] };
+            let (mut l, mut t, mut r, mut b) = (x, y, x, y);
+            for &[u, v] in points {
+                l = l.min(u); t = t.min(v);
+                r = r.max(u); b = b.max(v);
+            }
+            [l, t, r - l, b - t]
+        }
         HudItem::Circle { center, radius, .. } => [center[0] - radius, center[1] - radius, radius * 2.0, radius * 2.0],
         HudItem::Tilt { pivot, .. } => [pivot[0], pivot[1], 0.0, 0.0],
     }

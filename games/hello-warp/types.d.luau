@@ -181,6 +181,8 @@ declare fx: {
 	-- 50-100 % of life (s) and shrinking. flat: in the ground plane only;
 	-- stretch: seconds of velocity as length (streaks); gravity: m/s^2 down.
 	-- Defaults: 12 cubes of 0.12 m, speed 4, life 0.4, emissive 0.06.
+	-- GPU particles: presets sparks, embers, burning, dust; options override.
+	particles: (pos: Vec, opts: { preset: string?, count: number?, speed: { number }?, life: { number }?, size: { number }?, direction: Vec?, velocity: Vec?, spread: number?, radius: number?, glow: number?, additive: boolean?, gravity: number?, drag: number?, turbulence: number?, bounce: number?, stretch: number?, duration: number?, color: Color?, color_end: Color?, shape: string? }?) -> (),
 	burst: (pos: Vec, opts: { color: Color?, emissive: number?, roughness: number?, metal: number?, shape: string?, count: number?, speed: number?, life: number?, size: number?, stretch: number?, gravity: number?, flat: boolean? }?) -> (),
 	-- A ring of thin cubes in the ground plane, growing out to radius (m)
 	-- over life (s). Defaults: radius 2, life 0.35, width 0.08, 24 segments.
@@ -243,6 +245,8 @@ declare hud: {
 	-- A filled rectangle (default colour black at half alpha).
 	box: (x: number, y: number, w: number, h: number, color: Color?, radius: number?) -> (), -- radius: rounded corners, pixels
 	circle: (x: number, y: number, radius: number, color: Color?) -> (), -- a filled disc
+	-- Fill a convex or star-shaped outline. List 3 to 128 points as {x1, y1, x2, y2, ...}.
+	polygon: (points: {number}, color: Color?) -> (),
 	-- Turn (degrees, clockwise) and scale everything drawn after this around
 	-- (x, y): tilted stickers, a card that pops. No arguments: straight again.
 	-- Each draw starts straight.
@@ -352,6 +356,83 @@ declare grass: {
     -- world metres and optional yaw in radians. The top of each ground surface is pos.y.
     set: (opts: { patches: {GrassRect}, cutouts: {GrassRect}?, seed: number?,
         growth: number?, distance: number? }?) -> (),
+}
+
+declare cells: {
+	-- A side-view falling-sand world (engine/docs/warp-cli.md "Cells"):
+	-- width x height cells of `size` metres (default 0.125), cell (0, 0) at
+	-- the origin, y up, in chunks of 64 x 64. Starts empty; fill chunks with
+	-- cells.fill. Coordinates below are metres unless they say chunk.
+	-- paper_scraps: draw detached cells and pairs of gas, fire, liquid and
+	-- powder as folded sheets. Connected flames and gas have torn contours.
+	-- All queries still use the same material grid.
+	setup: (opts: { width: number, height: number, size: number?, paper_scraps: boolean? }) -> (),
+	-- What material id (1..255; 0 is air) does. kind: solid, powder (falls
+	-- and piles), liquid (falls and runs `flow` cells sideways), gas (rises),
+	-- fire (spreads to materials that `burns`, turning them into their
+	-- `fire`), air. `life` {min, max} ticks, then it becomes `to`. `walk`:
+	-- what a body does with it (solid, platform, ladder, door, liquid,
+	-- none; defaults from kind); `hurt` adds the hurt flag. `front`: z of
+	-- its front face (-0.5..0.5). `skin` {mat, depth}: filled cells of it
+	-- with air within depth cells above become mat (grass on dirt).
+	-- `crisp`: cells.fill does not roughen it. `hard`: what cells.circle's
+	-- `hard` must reach to replace it. Set `bevel` on solid stock to cut
+	-- its air-facing corners in the mesh (0.45 cells).
+	material: (id: number, opts: { kind: string?, density: number?, hard: number?, flow: number?, emit: number?, life: any?, to: number?, burns: number?, fire: number?, walk: string?, hurt: boolean?, front: number?, skin: { number }?, crisp: boolean?, bevel: boolean?, paper_stream: boolean?, debris: number? }) -> (),
+	-- When a cell of `a` touches `b`: with `chance` per tick, a becomes `to`
+	-- and b becomes `other_to` (lava + water: rock + steam).
+	react: (a: number, b: number, opts: { to: number?, other_to: number?, chance: number? }) -> (),
+	-- Ground height in metres per 8-cell column, for chunks not filled yet
+	-- (so caves under them are dark).
+	hint: (heights: { number }) -> (),
+	-- Fill chunk (cx, cy) from a coarse grid: (64 / scale + 2)^2 material ids,
+	-- the chunk plus one coarse cell of border, rows from the bottom. Edges
+	-- are roughened by `jitter` coarse cells (0.45). `walls`: 64 back walls,
+	-- one per 8 x 8 cells (scale 8).
+	fill: (cx: number, cy: number, coarse: buffer, opts: { scale: number?, jitter: number?, walls: buffer? }?) -> (),
+	-- Chunks not filled yet within rx, ry of the observers, nearest first: cx1, cy1, cx2, cy2 ...
+	wanted: (observers: { Vec }, rx: number, ry: number, max: number?) -> { number },
+	-- Filled chunks whose mesh is out of date: cx1, cy1, cx2, cy2 ...
+	dirty: () -> { number },
+	-- Write chunk (cx, cy) into a world.mesh made with {reshape = 6} (four
+	-- vertices a quad, indices 1 2 3, 1 3 4 per quad) and move it there.
+	-- Vertex uv.x = material * 4 + face (0 front, 1 side, 2 top, 3 back
+	-- wall), uv.y = round(emit * 63) + sky light (0..1). Returns quads.
+	mesh: (cx: number, cy: number, mesh: number) -> number,
+	info: () -> { width: number, height: number, size: number, chunk: number, chunks_x: number, chunks_y: number },
+	get: (x: number, y: number) -> number?,
+	set: (x: number, y: number, id: number) -> boolean,
+	-- Replace cells within r of (x, y) with id (only those at most `hard`,
+	-- only those of `only`). Returns how many of each material went.
+	circle: (x: number, y: number, r: number, id: number, opts: { hard: number?, only: number? }?) -> { [number]: number },
+	rect: (x0: number, y0: number, x1: number, y1: number, id: number, only: number?) -> number,
+	count: (x0: number, y0: number, x1: number, y1: number, id: number?) -> number,
+	-- Walk flags of the cells in a box: 1 solid, 2 platform, 4 ladder, 8
+	-- door, 16 liquid, 32 hurt. Unfilled chunks count as solid.
+	walk: (x0: number, y0: number, x1: number, y1: number) -> number,
+	-- The most common visible material in a box, its cell count and the box's.
+	major: (x0: number, y0: number, x1: number, y1: number) -> (number?, number?, number?),
+	-- The first cell on a segment with walk flags in `mask` (0: any visible): its centre and material.
+	ray: (x0: number, y0: number, x1: number, y1: number, mask: number?) -> (number?, number?, number?),
+	-- Top of the highest solid cell in a column.
+	top: (x: number) -> number?,
+	-- Light at a point: sky (0..1) and emitted (0..1).
+	light: (x: number, y: number) -> (number, number),
+	wall: (x: number, y: number) -> number?,
+	set_wall: (x: number, y: number, id: number) -> boolean,
+	-- One tick of the simulation (only where something moved).
+	step: () -> (),
+	stats: () -> { chunks: number, active: number, moved: number, meshed: number, quads: number, dropped: number, step_ms: number, grains: number, landed: number },
+	-- Clear a ragged circle; `debris` of what was there flies off as grains.
+	explode: (x: number, y: number, r: number, opts: { hard: number?, debris: number?, speed: number?, fire: number?, fire_chance: number? }?) -> { [number]: number },
+	-- Throw n new grains of mat from (x, y) with velocity (vx, vy).
+	spray: (x: number, y: number, vx: number, vy: number, mat: number, n: number, spread: number?) -> (),
+	-- Write every grain in flight near (x, y) into a reshape mesh; returns quads.
+	-- Optional camera centres use the union of their radii and set the mesh scale.
+	grains: (mesh: number, x: number, y: number, paper: boolean?, views: {Vec}?) -> number,
+	-- Write visible liquid sheets near one to four view centres. Positions the
+	-- reshape mesh, hides it when empty, and returns the number of quads.
+	sheets: (mesh: number, material: number, views: {Vec}) -> number,
 }
 
 declare plants: {

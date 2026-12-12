@@ -1193,6 +1193,13 @@ impl LuaGame {
                     else if *radius < 0.0 { list.polygon(&corners.map(at), *color, full); }
                     else { list.smooth_polygon(&corners.map(at), *color, full); }
                 }
+                HudItem::Polygon { points, color } => match turn {
+                    Some(t) => {
+                        let turned: Vec<_> = points.iter().map(|&p| t.apply(p)).collect();
+                        list.polygon(&turned, *color, full);
+                    }
+                    None => list.polygon(points, *color, full),
+                },
                 HudItem::Circle { center, radius, color } => match turn {
                     Some(t) => list.circle(t.apply(*center), *radius * t.scale, *color, full),
                     None => list.circle(*center, *radius, *color, full),

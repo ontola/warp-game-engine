@@ -72,11 +72,12 @@ QUIC) on native builds; the format does not depend on it.
     tick the host runs the game's `draw()` again with the follower's screen
     size and its people's split-screen rectangles, and every other person's
     view placed far off screen. Items off screen are dropped. The HUD is
-    sent as a patch against the previous one;
+    sent as a patch against the previous one. Polygons carry ordered
+    vertices and colour and follow the active HUD transform.
   - the sounds played that tick (`sound.play`), played again on the
     follower at the same positions;
   - the sky's name when it changes.
-  - Warp Humans (couch protocol `warp-couch/5`): every person who
+  - Warp Humans (couch protocol `warp-couch/6`): every person who
     changed (pool slot, look, size, resident, pose name and time, gait,
     held hands, aim pitch, position in millimetres) and removed ids. A
     limp person carries its ragdoll's joints, so a body knocked down on
