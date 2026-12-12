@@ -51,9 +51,58 @@ fn prism(scene: &mut Scene, mat: u32, face: [Vec3; 4], depth: Vec3, at: Vec3) {
     scene.add_instance(mesh, Affine3A::from_translation(at + centre));
 }
 
+// Level::band_walls offsets each run outwards. At a convex turn this
+// pulls the backs of adjacent stones apart. Cap those turns with a pier.
+fn wall_corners(scene: &mut Scene, l: &Level, block: usize) {
+    use spellstorm::level::WallMesh;
+    let mut previous = None;
+    for w in &l.walls {
+        let WallMesh::Box(size) = w.mesh else {
+            continue;
+        };
+        // Only the main wall course. Its local X runs from b towards a.
+        if w.mat != 0 || size.z != 0.8 {
+            continue;
+        }
+        let along = -Vec3::from(w.xf.matrix3.x_axis).normalize();
+        let mid = Vec3::from(w.xf.translation).with_y(0.0);
+        let half = along * ((size.x - 0.35) * 0.5);
+        let start = mid - half;
+        let Some((end, tangent, height)) = previous.replace((mid + half, along, size.y)) else {
+            continue;
+        };
+        let gap = end.distance(start);
+        // Disconnected chains (especially the gate) stay open.
+        if !(0.24..=0.93).contains(&gap) || along.dot(tangent) > 0.94 {
+            continue;
+        }
+        let foot = (start + end) * 0.5;
+        let p = Vec2::new(foot.x, foot.z);
+        if l.path_dist(p) < PATH_W * 0.5 + 0.85 {
+            continue;
+        }
+        let dir = along + tangent;
+        let rot = Quat::from_rotation_y((-dir.z).atan2(dir.x));
+        let h = height.min(size.y) + 0.17;
+        let width = gap + 0.39;
+        for (y, scale) in [
+            (h * 0.5, Vec3::new(width, h, 1.04)),
+            (h + 0.08, Vec3::new(width + 0.15, 0.16, 1.2)),
+        ] {
+            scene.add_instance(
+                block,
+                Affine3A::from_scale_rotation_translation(scale, rot, foot + Vec3::Y * y),
+            );
+        }
+    }
+}
+
 pub fn build(scene: &mut Scene, l: &Level, stone: u32) {
     let gate = l.gate_at();
     let ashlar = cube(scene, stone);
+    if l.corridor {
+        wall_corners(scene, l, ashlar);
+    }
     for side in [-1.0, 1.0] {
         let foot = gate + Vec3::X * (side * 2.08);
         for i in 0..6 {
@@ -249,6 +298,20 @@ pub fn shoreline(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn corner_piers_leave_the_walkway_open() {
+        let level = Level::build(0, 7);
+        let mut scene = Scene::default();
+        let stone = plain(&mut scene, [0.2; 3], 0.9);
+        let mesh = cube(&mut scene, stone);
+        wall_corners(&mut scene, &level, mesh);
+        assert!(!scene.instances.is_empty());
+        for pier in &scene.instances {
+            let at = Vec2::new(pier.rows[0][3], pier.rows[2][3]);
+            assert!(level.path_dist(at) > PATH_W * 0.5 + 0.8);
+        }
+    }
 
     #[test]
     fn wet_route_has_a_continuous_deck() {
