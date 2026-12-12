@@ -91,7 +91,12 @@ mod tests {
     #[test]
     fn settings_validate_and_restore_without_changing_other_values() {
         let mut s = Settings::new(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()).unwrap();
-        assert_eq!(s.specs.as_array().unwrap().len(), 16);
+        assert_eq!(s.specs.as_array().unwrap().len(), 21);
+        assert!(s.set("race_mode", json!("Grand Prix")).unwrap());
+        for ship in spaceracer::ship::Ship::ALL {
+            assert!(s.set("ship_4", json!(ship.name())).unwrap());
+        }
+        assert!(!s.set("ship_1", json!("unknown")).unwrap());
         for (k, v) in [
             ("boost_cost", json!(35)),
             ("boost_duration", json!(150)),

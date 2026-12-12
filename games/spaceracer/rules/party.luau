@@ -1,7 +1,13 @@
 -- Splitscreen Club declarations and validation are game policy, not engine code.
 -- When an edit applies: at the next start of the game (the settings list is read
 -- once); each setting's label says when its value applies (live or next race).
+local ships={"Interceptor","Phantom","Arrow","Titan","Viper","Comet"}
 local specs={
+ {key="race_mode",label="Race mode (next race)",kind="choice",default="Party",options={"Party","Grand Prix"}},
+ {key="ship_1",label="Player 1 ship (next race)",kind="choice",default="Interceptor",options=ships},
+ {key="ship_2",label="Player 2 ship (next race)",kind="choice",default="Interceptor",options=ships},
+ {key="ship_3",label="Player 3 ship (next race)",kind="choice",default="Interceptor",options=ships},
+ {key="ship_4",label="Player 4 ship (next race)",kind="choice",default="Interceptor",options=ships},
  {key="laps",label="Laps (next race)",kind="number",default=3,min=1,max=5},
  {key="difficulty",label="Difficulty (next race)",kind="choice",default="normal",options={"easy","normal","hard"}},
  {key="biome",label="World (next race)",kind="choice",default="random",options={"random","city","forest","cell","desert","ocean"}},

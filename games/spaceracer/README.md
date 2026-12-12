@@ -6,6 +6,33 @@ valid equal-content performance comparison. Source provenance remains pinned
 in `port-status.json`; original assets and their attribution are retained.
 There is no Godot runtime or Godot build/export step.
 
+## Ships and race modes
+
+In the race menu, use left and right on **Edit pilot** to select P1 through P4.
+Choose **Ship** for that seat, repeat for the other pilots, then start a new race.
+The host can also set each seat in Splitscreen Club. All six profiles use the
+existing ship art. Interceptor is the balanced default.
+
+| Ship | Cruise and boost speed | Thrust | Steering | Grip | Strafe | Wall penalty |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Interceptor | 100% | 100% | 100% | 100% | 100% | 100% |
+| Phantom | 107% | 82% | 92% | 78% | 95% | 120% |
+| Arrow | 96% | 124% | 112% | 110% | 105% | 118% |
+| Titan | 100% | 86% | 82% | 105% | 78% | 60% |
+| Viper | 100% | 96% | 105% | 135% | 92% | 110% |
+| Comet | 98% | 110% | 108% | 68% | 125% | 100% |
+
+**Party** keeps the configurable combat, energy and respawn rules.
+
+**Grand Prix** is a single competitive race. Boost unlocks on lap two and
+costs 22 energy for 1.25 seconds. Repair strips are the only energy source.
+There are no weapon pickups, free boosts or respawns. Wall penalties and bounce
+start at full strength before ship modifiers. A missed checkpoint allows a
+reset for 15 energy. Crashing or running out of energy retires the pilot.
+The last human finish or retirement ends the race, subject to the time limit.
+Bots still racing at that point are listed as ON TRACK. Finishers rank by
+time, then active pilots by progress, then retired pilots by progress.
+
 ## Carrying speed
 
 Hold the throttle and use small steering corrections after a boost or pad.
@@ -371,8 +398,8 @@ projected onto the nacelle paint; there are no floating face meshes. Names and
 profiles are matched by player ID. Fixed race rosters decline instant joining;
 changing seats/players in the overlay takes effect through the host's next Prepare.
 
-All eleven host settings are declared and validated by `rules/party.luau`. Laps,
-difficulty, world, seed and pickup placement wait for the next race. Boost cost,
+Host settings are declared and validated by `rules/party.luau`. Laps,
+difficulty, world, seed, mode, ships and pickup placement wait for the next race. In Party, boost cost,
 energy regeneration and crash recovery apply live; duration affects the next
 boost. Graphics presets change LOD error, motion blur and nearby shadows, not
 resolution. The app's New race action races the settings again: seed 0 and the

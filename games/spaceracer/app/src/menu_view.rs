@@ -9,9 +9,12 @@ use std::sync::{Arc, OnceLock};
 pub fn hit(size: [f32; 2], race_started: bool, lobby: bool, at: [f32; 2]) -> Option<(usize, i32)> {
     let x = (size[0] * 0.065).max(36.);
     let width = 480_f32.min(size[0] - x * 2.);
-    order(race_started, lobby).into_iter().enumerate().find_map(|(k, i)| {
-        let y = 180. + k as f32 * 66.;
-        let inside = at[0] >= x && at[0] <= x + width && at[1] >= y && at[1] <= y + 54.;
+    let rows = order(race_started, lobby);
+    let step = row_step(size[1], rows.len());
+    let rh = (step - 5.).min(54.);
+    rows.into_iter().enumerate().find_map(|(k, i)| {
+        let y = 180. + k as f32 * step;
+        let inside = at[0] >= x && at[0] <= x + width && at[1] >= y && at[1] <= y + rh;
         let side = if at[0] < x + width / 3. { -1 } else if at[0] > x + width * 2. / 3. { 1 } else { 0 };
         inside.then_some((i, side))
     })
@@ -27,7 +30,11 @@ pub fn order(race_started: bool, lobby: bool) -> Vec<usize> {
     let mut rows = if race_started { vec![0, RESTART, 1] } else { vec![1] };
     if lobby { rows.push(LOBBY); }
     rows.extend(2..6);
+    rows.extend(8..=10);
     rows
+}
+fn row_step(height: f32, count: usize) -> f32 {
+    ((height - 216.) / count as f32).clamp(34., 66.)
 }
 /// The loading screen while a new race builds: the logo panel and a bar.
 pub fn loading(hud: &mut HudDrawList, size: [f32; 2], done: f32) {
@@ -95,7 +102,12 @@ pub fn draw(hud: &mut HudDrawList, size: [f32; 2], row: usize, r: &super::Racer)
         "Track seed",
         "Back to lobby",
         "Restart race",
+        "Race mode",
+        "Edit pilot",
+        "Ship",
     ];
+    let ship = r.selected_ship(r.ship_seat);
+    let mode = r.preferences.values["race_mode"].as_str().unwrap_or("Party");
     let values = [
         String::new(),
         String::new(),
@@ -105,17 +117,22 @@ pub fn draw(hud: &mut HudDrawList, size: [f32; 2], row: usize, r: &super::Racer)
         if r.random_seed {"RANDOM".into()} else {format!("{:05}", r.seed)},
         String::new(),
         String::new(),
+        mode.to_uppercase(),
+        format!("P{}", r.ship_seat + 1),
+        ship.name().to_uppercase(),
     ];
     let rows = order(r.race_started, r.lobby());
+    let step = row_step(h, rows.len());
+    let rh = (step - 5.).min(54.);
     for (k, &i) in rows.iter().enumerate() {
-        let y = 180. + k as f32 * 66.;
+        let y = 180. + k as f32 * step;
         let selected = i == row;
         let color = if selected {
             [0.49, 0.91, 0.84, 0.22]
         } else {
             [1., 1., 1., 0.045]
         };
-        hud.rect([x, y, width, 54.], color, clip);
+        hud.rect([x, y, width, rh], color, clip);
         let border = if selected {
             [0.49, 0.91, 0.84, 0.85]
         } else {
@@ -123,12 +140,13 @@ pub fn draw(hud: &mut HudDrawList, size: [f32; 2], row: usize, r: &super::Racer)
         };
         for (a, b) in [
             ([x, y], [x + width, y]),
-            ([x + width, y], [x + width, y + 54.]),
-            ([x + width, y + 54.], [x, y + 54.]),
-            ([x, y + 54.], [x, y]),
+            ([x + width, y], [x + width, y + rh]),
+            ([x + width, y + rh], [x, y + rh]),
+            ([x, y + rh], [x, y]),
         ] {
             hud.line(a, b, 1., border, clip);
         }
+        let y = y + (rh - 54.) * 0.5;
         if i < 2 || i == LOBBY || i == RESTART {
             super::text(
                 hud,
@@ -180,8 +198,14 @@ pub fn draw(hud: &mut HudDrawList, size: [f32; 2], row: usize, r: &super::Racer)
     super::text(
         hud,
         90,
-        if r.random_seed {"Random track type"} else {spaceracer::generation::Recipe::name_for_seed(r.seed)},
-        [x, 180.+rows.len() as f32*66.+14.],
+        match row {
+            8 if mode == "Grand Prix" => "Repair strips only - No weapons or respawns",
+            8 => "Custom boost, pickups and respawns",
+            9 | 10 => ship.hint(),
+            _ if r.random_seed => "Random track type",
+            _ => spaceracer::generation::Recipe::name_for_seed(r.seed),
+        },
+        [x, 180. + rows.len() as f32 * step + 3.],
         18.,
         clip,
         [125, 233, 214, 235],

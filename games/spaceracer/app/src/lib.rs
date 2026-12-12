@@ -49,6 +49,7 @@ struct Racer {
     random_biome: bool,
     random_difficulty: bool,
     random_seed: bool,
+    ship_seat: usize,
     menu_axis: [i32; 2],
     cameras: Vec<Chase>,
     replay: Vec<replay::Replay>,
@@ -150,6 +151,8 @@ struct RaceSpec {
     /// desktop only; None builds it in the first frame as before).
     gpu: Option<render::Gpu>,
     pickups: bool,
+    grand_prix: bool,
+    ships: [spaceracer::ship::Ship; 4],
 }
 impl RaceSpec {
     fn build(self) -> Built {
@@ -164,6 +167,7 @@ impl RaceSpec {
             }
             driver.bot = bot;
         }
+        race.configure_grid(self.grand_prix, self.ships);
         if !self.pickups {
             race.pickups.clear();
         }
@@ -228,6 +232,7 @@ impl Racer {
             } else {
                 Some(1)
             },
+            ship_seat: 0,
             menu_axis: [0; 2],
             settings_dirty: false,
             race_started: demo || party.is_some(),
@@ -287,6 +292,11 @@ impl Racer {
             None => spaceracer::race::MAX_RACERS,
         }
     }
+    fn selected_ship(&self, seat: usize) -> spaceracer::ship::Ship {
+        spaceracer::ship::Ship::ALL.into_iter()
+            .find(|s| self.preferences.values[format!("ship_{}", seat + 1)] == s.name())
+            .unwrap_or_default()
+    }
     fn race_spec(&self) -> RaceSpec {
         RaceSpec {
             root: self.root.clone(),
@@ -297,6 +307,8 @@ impl Racer {
             racers: self.racers(),
             laps: self.preferences.values["laps"].as_u64().unwrap_or(3) as u32,
             seats: self.next_seats().iter().map(|s| (s.name.clone(), s.ai)).collect(),
+            grand_prix: self.preferences.values["race_mode"] == "Grand Prix",
+            ships: std::array::from_fn(|i| self.selected_ship(i)),
             pickups: self.preferences.values["weapon_pickups"] != false,
             gpu: self.gpu.clone(),
         }
@@ -412,14 +424,15 @@ impl Racer {
         self.restart()
     }
     fn apply_live_settings(&mut self) {
-        for p in &mut self.race.pilots {
-            p.boost_cost = self.live_settings.cost;
-            p.boost_duration = self.live_settings.duration;
-            p.speed_scale = self.live_settings.speed_scale;
+        let gp = self.race.grand_prix;
+        for (i, p) in self.race.pilots.iter_mut().enumerate() {
+            p.boost_cost = if gp { 22. } else { self.live_settings.cost };
+            p.boost_duration = if gp { 1.25 } else { self.live_settings.duration };
+            p.speed_scale = self.live_settings.speed_scale * self.race.ships[i].speed();
         }
-        self.race.balance.refill_rate = self.live_settings.refill;
+        self.race.balance.refill_rate = if gp { 0. } else { self.live_settings.refill };
         self.race.balance.respawn_seconds = self.live_settings.recovery;
-        self.race.infinite_boost = self.live_settings.infinite_boost;
+        self.race.infinite_boost = !gp && self.live_settings.infinite_boost;
     }
     /// Where each local player sits on the couch (0 leftmost): from the
     /// party's seats, or from the browser host's seats; None: unknown.
@@ -471,6 +484,9 @@ impl Racer {
     fn setting(&mut self, key: &str, value: serde_json::Value) -> Result<(), String> {
         if !self.preferences.set(key, value.clone())? {
             return Ok(());
+        }
+        if matches!(key, "race_mode" | "ship_1" | "ship_2" | "ship_3" | "ship_4") {
+            self.settings_dirty = true;
         }
         match key {
             "seed" => {
@@ -554,7 +570,7 @@ impl Racer {
         ];
         let click = self.menu_click.take();
         let horizontal = c.pressed.has(Buttons::RIGHT) as i32 - c.pressed.has(Buttons::LEFT) as i32
-            + if (2..menu_view::LOBBY).contains(&row) { click.unwrap_or(0) } else { 0 }
+            + if (2..menu_view::LOBBY).contains(&row) || row >= 8 { click.unwrap_or(0) } else { 0 }
             + if axis[0] != self.menu_axis[0] {
                 axis[0]
             } else {
@@ -572,6 +588,23 @@ impl Racer {
             let out = out?;
             let row = out["row"].as_u64().ok_or("menu row")? as usize;
             self.menu = Some(row);
+            if horizontal != 0 && row >= 8 {
+                use spaceracer::ship::Ship;
+                match row {
+                    8 => {
+                        let gp = self.preferences.values["race_mode"] == "Grand Prix";
+                        self.setting("race_mode", json!(if gp { "Party" } else { "Grand Prix" }))?;
+                    }
+                    9 => self.ship_seat = (self.ship_seat as i32 + horizontal).rem_euclid(4) as usize,
+                    10 => {
+                        let current = self.selected_ship(self.ship_seat);
+                        let index = Ship::ALL.iter().position(|&s| s == current).unwrap() as i32;
+                        let next = (index + horizontal).rem_euclid(Ship::ALL.len() as i32) as usize;
+                        self.setting(&format!("ship_{}", self.ship_seat + 1), json!(Ship::ALL[next].name()))?;
+                    }
+                    _ => {}
+                }
+            }
             // Apply the displayed selections before starting, including a
             // simultaneous direction + Start input on the same controller tick.
             if out["rebuild"].as_bool() == Some(true) {
@@ -801,7 +834,7 @@ impl Game for Racer {
                             && self.preferences.values[&key] != value
                             && matches!(
                                 key.as_str(),
-                                "seed" | "difficulty" | "biome" | "laps" | "weapon_pickups" | "ai_players"
+                                "seed" | "difficulty" | "biome" | "laps" | "weapon_pickups" | "ai_players" | "race_mode" | "ship_1" | "ship_2" | "ship_3" | "ship_4"
                             )
                         {
                             prepare = true;
@@ -1074,7 +1107,7 @@ impl Game for Racer {
             let rect = rects[views[k]].map(|v| v / ui_scale);
             let dt = if frozen { 0. } else { frame.dt as f64 };
             let aspect=rect[2] as f64/rect[3] as f64;
-            if !self.respawn[i].update(&self.race,i,alpha,&mut self.cameras[i],aspect,effect.camera) {
+            if !self.race.retired(i) && !self.respawn[i].update(&self.race,i,alpha,&mut self.cameras[i],aspect,effect.camera) {
                 self.cameras[i].update_tuned(pose,p.speed,p.boost>0.||p.on_pad,p.acceleration,dt,false,self.race.countdown<=0.,aspect,effect.camera);
             }
             let c = &self.cameras[i];
@@ -1146,7 +1179,7 @@ impl Game for Racer {
                     self.visuals.jets.config.speed_kmh_per_unit,
                     &drawn,
                 );
-                if !p.finished && !self.race.over {
+                if !p.finished && !self.race.retired(i) && !self.race.over {
                     self.visuals.faces.draw_hud(&mut hud, i, rect);
                 }
             }
@@ -1189,7 +1222,7 @@ impl Game for Racer {
         })
     }
     fn state(&self) -> Option<String> {
-        Some(json!({"menu_random":{"world":self.random_biome,"difficulty":self.random_difficulty,"seed":self.random_seed},"track_type":spaceracer::generation::Recipe::name_for_seed(self.seed),"active_track_type":self.race.world.centreline.recipe.name,"stage_shadow_cache":self.visuals.scene.stage_sun,"flight_state":self.race.drivers.iter().map(|d|json!({"position":d.motion.air.position,"velocity":d.motion.air.velocity,"frame":d.motion.air.frame.to_cols_array(),"time":d.motion.air.time})).collect::<Vec<_>>(),"weapon_state":self.race.drivers.iter().map(|d|json!({"item":d.item,"active":d.active,"remaining":d.active_time,"shots":d.shot_count,"target":d.sentry_target,"warp_fx":d.warp_fx})).collect::<Vec<_>>(),"projectiles":self.race.projectiles.iter().map(|p|json!({"target":p.target,"locked":p.locked,"terminal":p.terminal,"position":p.position,"age":p.time})).collect::<Vec<_>>(),"victory_age":self.race.drivers.iter().map(|d|d.victory.as_ref().map(|v|v.age)).collect::<Vec<_>>(),"seed":self.seed,"biome":BIOMES[self.biome],"difficulty":DIFFICULTIES[self.difficulty],"players":self.players,"clock":self.race.clock,"countdown":self.race.countdown,"paused":self.menu.is_some(),"pilots":self.race.pilots,"inputs":self.race.drivers.iter().map(|d|d.input).collect::<Vec<_>>(),"stage":self.visuals.stage.counts,"trees":self.visuals.stage.tree_report,"debris":self.visuals.crash_fx.active_pieces(),"face_revisions":self.visuals.faces.revisions,"settings":self.preferences.values,"active_laps":self.race.laps,"pickup_count":self.race.pickups.len(),"pilot_names":self.race.drivers.iter().map(|d|&d.name).collect::<Vec<_>>(),"host_seats":self.party.as_ref().map(|p|p.seats.iter().map(|s|s.index).collect::<Vec<_>>()),"bots":self.race.drivers.iter().map(|d|d.bot).collect::<Vec<_>>(),"live_settings":{"refill":self.race.balance.refill_rate,"recovery":self.race.balance.respawn_seconds},"host_phase":self.party.as_ref().map(|p|p.host.client.state.phase.as_str()),"script_error":self.race.script_error,"error":self.fatal}).to_string())
+        Some(json!({"grand_prix":self.race.grand_prix,"ships":self.race.ships[..self.race.pilots.len()].iter().map(|s|s.name()).collect::<Vec<_>>(),"menu_random":{"world":self.random_biome,"difficulty":self.random_difficulty,"seed":self.random_seed},"track_type":spaceracer::generation::Recipe::name_for_seed(self.seed),"active_track_type":self.race.world.centreline.recipe.name,"stage_shadow_cache":self.visuals.scene.stage_sun,"flight_state":self.race.drivers.iter().map(|d|json!({"position":d.motion.air.position,"velocity":d.motion.air.velocity,"frame":d.motion.air.frame.to_cols_array(),"time":d.motion.air.time})).collect::<Vec<_>>(),"weapon_state":self.race.drivers.iter().map(|d|json!({"item":d.item,"active":d.active,"remaining":d.active_time,"shots":d.shot_count,"target":d.sentry_target,"warp_fx":d.warp_fx})).collect::<Vec<_>>(),"projectiles":self.race.projectiles.iter().map(|p|json!({"target":p.target,"locked":p.locked,"terminal":p.terminal,"position":p.position,"age":p.time})).collect::<Vec<_>>(),"victory_age":self.race.drivers.iter().map(|d|d.victory.as_ref().map(|v|v.age)).collect::<Vec<_>>(),"seed":self.seed,"biome":BIOMES[self.biome],"difficulty":DIFFICULTIES[self.difficulty],"players":self.players,"clock":self.race.clock,"countdown":self.race.countdown,"paused":self.menu.is_some(),"pilots":self.race.pilots,"inputs":self.race.drivers.iter().map(|d|d.input).collect::<Vec<_>>(),"stage":self.visuals.stage.counts,"trees":self.visuals.stage.tree_report,"debris":self.visuals.crash_fx.active_pieces(),"face_revisions":self.visuals.faces.revisions,"settings":self.preferences.values,"active_laps":self.race.laps,"pickup_count":self.race.pickups.len(),"pilot_names":self.race.drivers.iter().map(|d|&d.name).collect::<Vec<_>>(),"host_seats":self.party.as_ref().map(|p|p.seats.iter().map(|s|s.index).collect::<Vec<_>>()),"bots":self.race.drivers.iter().map(|d|d.bot).collect::<Vec<_>>(),"live_settings":{"refill":self.race.balance.refill_rate,"recovery":self.race.balance.respawn_seconds},"host_phase":self.party.as_ref().map(|p|p.host.client.state.phase.as_str()),"script_error":self.race.script_error,"error":self.fatal}).to_string())
     }
     fn command(&mut self, cmd: &str) -> Result<String, String> {
         let args: Vec<_> = cmd.split_whitespace().collect();
@@ -1600,6 +1633,40 @@ mod tests {
         assert!(!game.race.over && game.loading.is_none(),"A starts the preloaded race at once");
         assert!(game.renderer_ahead.is_some(),"its renderer was built on the worker");
     }
+    #[test]
+    fn menu_selects_independent_ships_and_gp_on_the_next_grid() {
+        use spaceracer::ship::Ship;
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut game = Racer::new(root, 2, 31, 0, 0, false).unwrap();
+        for row in [8, 10, 9, 10, 10] {
+            game.menu = Some(row);
+            game.menu_tick(Controls { pressed: Buttons(Buttons::RIGHT), ..Default::default() });
+        }
+        let spec = game.race_spec();
+        assert!(spec.grand_prix && !game.race.grand_prix);
+        assert_eq!(&spec.ships[..2], &[Ship::Phantom, Ship::Arrow]);
+        assert!(game.settings_dirty);
+        game.background_loading = false;
+        game.restart().unwrap();
+        assert!(game.race.grand_prix && game.race.pickups.is_empty());
+        assert_eq!(&game.race.ships[..2], &[Ship::Phantom, Ship::Arrow]);
+        let speed = game.race.pilots[0].speed_scale;
+        game.setting("infinite_boost", json!(true)).unwrap();
+        game.setting("energy_refill", json!(200)).unwrap();
+        game.setting("boost_cost", json!(5)).unwrap();
+        assert_eq!(speed, game.race.pilots[0].speed_scale);
+        assert_eq!(game.race.pilots[0].boost_cost, 22.);
+        assert!(!game.race.infinite_boost);
+        assert_eq!(game.race.balance.refill_rate, 0.);
+        for (started, lobby) in [(false, false), (true, true)] {
+            let rows = menu_view::order(started, lobby);
+            for (i, &row) in rows.iter().enumerate() {
+                let y = 180. + (i as f32 + 0.5) * 504. / rows.len() as f32;
+                assert_eq!(menu_view::hit([1280., 720.], started, lobby, [450., y]), Some((row, 1)));
+            }
+        }
+    }
+
     #[test]
     fn the_pointer_hovers_and_clicks_menu_rows() {
         let root=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");

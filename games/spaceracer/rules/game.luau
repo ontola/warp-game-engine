@@ -113,7 +113,7 @@ local function menu_defaults(c)
     return {seed=c.entropy%99999+1,biome=math.floor(c.entropy/99999)%5,
         difficulty=math.floor(c.entropy/499995)%3}
 end
-local rows={"RESUME RACE","START NEW RACE","PLAYERS","WORLD","DIFFICULTY","TRACK SEED","BACK TO LOBBY","RESTART RACE"}
+local rows={"RESUME RACE","START NEW RACE","PLAYERS","WORLD","DIFFICULTY","TRACK SEED","BACK TO LOBBY","RESTART RACE","MODE","PILOT","SHIP"}
 -- Rows keep their numbers; under a Splitscreen Club host (c.lobby) Back to
 -- lobby (6) shows right under Start new race. app/src/menu_view.rs `order`
 -- lays them out the same way.
@@ -121,6 +121,7 @@ local function menu_order(c)
     -- 7 Restart race (same track, same people) right under Resume.
     local order=c.lobby and {0,7,1,6,2,3,4,5} or {0,7,1,2,3,4,5}
     if not c.can_resume then table.remove(order,1); table.remove(order,1) end
+    for row=8,10 do table.insert(order,row) end
     return order
 end
 local function menu(c)

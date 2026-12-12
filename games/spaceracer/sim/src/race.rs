@@ -173,6 +173,8 @@ pub struct Race {
     pub clock: f64,
     pub countdown: f64,
     pub over: bool,
+    pub grand_prix: bool,
+    pub ships: [crate::ship::Ship; MAX_RACERS],
     pub tick: u64,
     pub pickups: Vec<Pickup>,
     pub projectiles: Vec<Projectile>,
@@ -312,6 +314,8 @@ impl Race {
             clock: 0.,
             countdown: balance.countdown,
             over: false,
+            grand_prix: false,
+            ships: Default::default(),
             tick: 0,
             rules,
             balance,
@@ -324,6 +328,30 @@ impl Race {
             hit: None,
         })
     }
+    /// Apply once on a freshly built race, after assigning human and AI seats.
+    pub fn configure_grid(&mut self, grand_prix: bool, choices: [crate::ship::Ship; 4]) {
+        self.grand_prix = grand_prix;
+        if grand_prix {
+            self.pickups.clear();
+            self.balance.refill_rate = 0.;
+            self.infinite_boost = false;
+        }
+        for (i, d) in self.drivers.iter().enumerate() {
+            self.ships[i] = if !d.bot {
+                choices.get(i).copied().unwrap_or_default()
+            } else if grand_prix {
+                crate::ship::Ship::ALL[i % crate::ship::Ship::ALL.len()]
+            } else {
+                Default::default()
+            };
+            self.pilots[i].speed_scale = self.ships[i].speed();
+        }
+    }
+
+    pub fn retired(&self, i: usize) -> bool {
+        self.grand_prix && self.pilots[i].crashed
+    }
+
     pub fn reload(&mut self) {
         let changed = self.rules.host.poll();
         for line in self.rules.host.drain_log() {
@@ -502,6 +530,7 @@ impl Race {
         Pose {origin:n.point(x,1.3),basis:n.frame(x)}
     }
     pub fn reset(&mut self, i: usize) {
+        if self.retired(i) { return; }
         let (distance,x) = self.respawn_location(i);
         let p = &mut self.pilots[i]; let d = &mut self.drivers[i];
         p.distance = distance; p.x = x; p.trim = 0.;
@@ -515,7 +544,9 @@ impl Race {
         p.unload = 0.;
         p.slide = 0.;
         p.boost = 0.;
-        p.energy = if d.crash_time > 0. {
+        p.energy = if self.grand_prix {
+            (p.energy - 15.).max(0.)
+        } else if d.crash_time > 0. {
             65.
         } else {
             (p.energy - 15.).max(20.)
@@ -555,7 +586,7 @@ impl Race {
         }
         let mut input: Vec<_> = (0..self.pilots.len())
             .map(|i| {
-                if self.pilots[i].finished {
+                if self.pilots[i].finished || self.retired(i) {
                     Controls::default() // Finished drivers have their own racing policy.
                 } else if self.drivers[i].bot {
                     self.ai(i)
@@ -591,13 +622,14 @@ impl Race {
             }
             if self.pilots[i].crashed {
                 self.drivers[i].crash_time += DT;
-                if self.drivers[i].crash_time >= self.balance.respawn_seconds {
+                if !self.grand_prix && self.drivers[i].crash_time >= self.balance.respawn_seconds {
                     self.reset(i);
                 }
                 continue;
             }
-            if input[i].reset && (self.pilots[i].airborne || self.drivers[i].checkpoint.missed) {
+            if input[i].reset && ((!self.grand_prix && self.pilots[i].airborne) || self.drivers[i].checkpoint.missed) {
                 self.reset(i);
+                if self.grand_prix && self.pilots[i].energy <= 0. { self.crash(i); }
                 continue;
             }
             if self.pilots[i].recovery > 0. {
@@ -632,8 +664,15 @@ impl Race {
             d.checkpoint.flash = (d.checkpoint.flash - DT).max(0.);
             d.bump.begin(p, input[i].left, input[i].right, DT, 0.);
             p.bump_velocity = d.bump.velocity();
-            let gains = if d.bot || p.finished { Default::default() } else { self.player_handling };
-            if self.infinite_boost && !d.bot && !p.finished
+            let mut gains = if d.bot { Default::default() } else { self.player_handling };
+            if self.grand_prix {
+                gains.rail_penalty = 1.;
+                gains.rail_bounce = 1.;
+                p.boost_cost = 22.;
+                p.boost_duration = 1.25;
+            }
+            let gains = self.ships[i].tune(gains);
+            if !self.grand_prix && self.infinite_boost && !d.bot && !p.finished
                 && input[i].drive.boost && input[i].drive.brake < 0.05 && !p.airborne && p.emp_time <= 0.
             {
                 // Held boost keeps the boost timer topped up, also on lap 1.
@@ -703,7 +742,7 @@ impl Race {
                     p.distance -= self.world.track.length;
                 }
             }
-            p.refill(DT, self.balance.refill_rate);
+            if !self.grand_prix { p.refill(DT, self.balance.refill_rate); }
             if input[i].drive.boost && p.boost > 0. {
                 d.boost_ready = self.clock + d.ai_style.boost_cooldown;
             }
@@ -717,13 +756,14 @@ impl Race {
             }
         }
         self.contacts();
-        self.weapons(&input);
+        if !self.grand_prix { self.weapons(&input); }
         let mut order: Vec<_> = (0..self.pilots.len()).collect();
         order.sort_by(
             |&a, &b| match (self.drivers[a].finish_time, self.drivers[b].finish_time) {
                 (Some(x), Some(y)) => x.total_cmp(&y),
                 (Some(_), None) => std::cmp::Ordering::Less,
                 (None, Some(_)) => std::cmp::Ordering::Greater,
+                _ if self.retired(a) != self.retired(b) => self.retired(a).cmp(&self.retired(b)),
                 _ => self.drivers[b]
                     .checkpoint
                     .progress(&self.pilots[b], &self.gates, self.world.track.length)
@@ -737,8 +777,10 @@ impl Race {
         for (rank, i) in order.into_iter().enumerate() {
             self.drivers[i].rank = rank + 1;
         }
-        self.over =
-            self.pilots.iter().all(|p| p.finished) || self.clock >= self.balance.race_timeout;
+        // In a human GP the final local result ends the race. AI demos still run.
+        let humans = self.grand_prix && self.drivers.iter().any(|d| !d.bot);
+        self.over = self.clock >= self.balance.race_timeout || self.pilots.iter().enumerate()
+            .all(|(i, p)| p.finished || self.retired(i) || (humans && self.drivers[i].bot));
     }
     fn contacts(&mut self) {
         // Resolve packs against rails repeatedly. EMP disables engines, not hulls.
@@ -1110,6 +1152,70 @@ impl Race {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gp_retirement_is_final_and_does_not_wait_for_bots() {
+        let mut r = Race::new(35, "easy", "city", 2, 3);
+        r.configure_grid(true, Default::default());
+        r.countdown = 0.;
+        r.pilots[0].distance = 500.;
+        r.crash(0);
+        r.reset(0);
+        for _ in 0..360 { r.step(&[]); }
+        assert!(r.retired(0) && !r.over);
+        assert!(r.drivers[0].rank > r.drivers[1].rank);
+        r.pilots[1].energy = 12.;
+        r.drivers[1].checkpoint.missed = true;
+        r.step(&[Controls::default(), Controls { reset: true, ..Default::default() }]);
+        assert!(r.retired(1) && r.over);
+        assert!(r.drivers[1].finish_time.is_none());
+    }
+
+    #[test]
+    fn gp_energy_requires_repair_strips_and_paid_boost() {
+        let rules = crate::rules::Rules::new(None).unwrap();
+        let mut r = Race::with_rules(35, "easy", "city", 1, 1, 3, rules).unwrap();
+        r.configure_grid(true, Default::default());
+        // Isolate passive refill from traffic and repair zones.
+        let plain = (0..1000).map(|d| d as f64)
+            .find(|&d| r.world.track.sample(d).surface().zone == crate::handling::Zone::None)
+            .unwrap();
+        r.pilots[0].distance = plain;
+        assert!(r.pickups.is_empty());
+        r.countdown = 0.;
+        r.pilots[0].energy = 75.;
+        r.balance.refill_rate = 3.;
+        r.infinite_boost = true;
+        let boost = Controls { drive: Input { boost: true, ..Default::default() }, ..Default::default() };
+        r.step(&[boost]);
+        assert_eq!(r.pilots[0].boost, 0.);
+        for _ in 0..360 {
+            r.pilots[0].distance = plain;
+            r.pilots[0].speed = 0.;
+            r.step(&[]);
+            assert!(!r.pilots[0].charging);
+        }
+        assert_eq!(r.pilots[0].energy, 75.);
+        r.pilots[0].lap = 2;
+        r.step(&[boost]);
+        assert_eq!(r.pilots[0].energy, 53.);
+        let strip = crate::handling::Surface { zone: crate::handling::Zone::Repair, ..Default::default() };
+        r.pilots[0].ground_step(Input::default(), strip, DT);
+        assert!(r.pilots[0].energy > 53.);
+    }
+
+    #[test]
+    fn ships_change_acceleration_on_the_same_grid() {
+        use crate::ship::Ship;
+        let mut r = Race::new(35, "easy", "city", 2, 3);
+        r.configure_grid(false, [Ship::Arrow, Ship::Phantom, Ship::Titan, Ship::Comet]);
+        r.countdown = 0.;
+        let throttle = Controls { drive: Input { throttle: 1., ..Default::default() }, ..Default::default() };
+        r.step(&[throttle, throttle]);
+        assert!(r.pilots[0].speed > r.pilots[1].speed);
+        assert!(r.pilots[0].speed_scale < r.pilots[1].speed_scale);
+        assert_eq!(r.ships[2], Ship::Interceptor);
+    }
+
     fn contact_race() -> Race {
         let mut r=Race::new(35,"normal","city",1,3);
         for p in &mut r.pilots {p.recovery=3.;p.distance=200.;p.x=0.;p.heading=0.;p.speed=200.;}
