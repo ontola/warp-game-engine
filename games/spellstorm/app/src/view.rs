@@ -102,13 +102,14 @@ impl Col {
 /// weave each cloth has there.
 pub fn wizard_cloth(robe: [f32; 3]) -> HashMap<u32, Vec3> {
     let (h, s, v) = Col(robe).hsv();
-    let robe = Col::from_hsv(h, s * 0.7, v * 0.6);
+    let robe = Col::from_hsv(h, s * 0.68, v * 0.53);
     let dark = robe.darkened(0.45);
     HashMap::from([
         (90, robe.linear()),
-        (70, robe.darkened(0.15).lerp(Col([0.25, 0.22, 0.2]), 0.2).linear()),
+        (70, robe.darkened(0.26).lerp(Col([0.14, 0.13, 0.12]), 0.42).linear()),
         (120, dark.darkened(0.3).linear()),
-        (200, robe.darkened(0.3).lerp(Col([0.2, 0.17, 0.14]), 0.2).linear()),
+        (110, dark.linear()),
+        (145, robe.darkened(0.36).lerp(Col([0.11, 0.105, 0.095]), 0.28).linear()),
     ])
 }
 
@@ -155,6 +156,8 @@ pub struct View {
     cam_center: Vec3,
     cam_height: f32,
     pub camera: Camera,
+    /// Headless shot of the first wizard, facing their current heading.
+    pub portrait: bool,
     pub fresh: bool,
     pub fx: crate::fx::Fx,
     pub marks: crate::marks::Marks,
@@ -236,6 +239,7 @@ impl View {
             debris: Vec::new(),
             cam_center: Vec3::ZERO,
             cam_height: 18.5,
+            portrait: false,
             camera: Camera { pos: Vec3::new(0.0, 20.0, 12.0), target: Vec3::ZERO, fov_y: 42f32.to_radians(), near: 0.1 },
             fresh: true,
             fx: crate::fx::Fx::default(),
@@ -315,7 +319,7 @@ impl View {
                 for i in 0..l.path.len().saturating_sub(1) {
                     let (a, b) = (l.path[i], l.path[i + 1]);
                     if a.x.min(b.x) - reach < hi.x && a.x.max(b.x) + reach > lo.x && a.y.min(b.y) - reach < hi.y && a.y.max(b.y) + reach > lo.y && segs < 32 {
-                        for v in [a.x, a.y, b.x, b.y, l.path_run[i]] {
+                        for v in [a.x, a.y, b.x, b.y] {
                             push_f32(&mut scene.aux, v);
                         }
                         segs += 1;
@@ -332,7 +336,7 @@ impl View {
                 }
                 let mut plazas = 0u32;
                 for c in &l.plazas {
-                    if c.x - c.z - 1.0 < hi.x && c.x + c.z + 1.0 > lo.x && c.y - c.z - 1.0 < hi.y && c.y + c.z + 1.0 > lo.y && plazas < 4 {
+                    if c.x - c.z - 3.0 < hi.x && c.x + c.z + 3.0 > lo.x && c.y - c.z - 3.0 < hi.y && c.y + c.z + 3.0 > lo.y && plazas < 4 {
                         for v in c.to_array() {
                             push_f32(&mut scene.aux, v);
                         }
@@ -355,6 +359,9 @@ impl View {
         // Walls: blocks and rocks in the biome's stone.
         let wall_mats: Vec<usize> = self.kits.entry(&format!("walls/{}", biome.id))["materials"].as_array().map(|a| a.iter().filter_map(|v| v.as_u64().map(|v| v as usize)).collect()).unwrap_or_default();
         let box_mesh = self.kits.entry("box")["mesh"].as_u64().unwrap_or(0) as usize;
+        use spellstorm::biome::WallStyle;
+        let masonry = wall_mats.first().filter(|_| matches!(biome.wall_style, WallStyle::Masonry | WallStyle::Castle | WallStyle::Ossuary))
+            .map(|&m| look.masonry(&self.kits, &mut scene, m));
         for piece in &l.walls {
             let kit_mesh = match piece.mesh {
                 WallMesh::Box(_) => box_mesh,
@@ -364,9 +371,39 @@ impl View {
             // The outer walls of an open level are lit and dark (Arena._walls).
             let mi = if !l.corridor && piece.mat == 1 { 4 } else { piece.mat as usize };
             let Some(&mat) = wall_mats.get(mi).or(wall_mats.first()) else { continue };
-            if let Some((mesh, _)) = look.mesh(&self.kits, &mut scene, kit_mesh, Some(mat)) {
+            let wall = match masonry {
+                Some(m) if mi == 0 && kit_mesh == box_mesh => look.mesh_with(&self.kits, &mut scene, box_mesh, &[m], (mat, usize::MAX)),
+                _ => look.mesh(&self.kits, &mut scene, kit_mesh, Some(mat)),
+            };
+            if let Some((mesh, _)) = wall {
                 scene.add_instance(mesh, piece.xf);
             }
+        }
+
+        if let Some(&mat) = wall_mats.first() {
+            let stone = look.material(&self.kits, &mut scene, mat);
+            crate::scenery::build(&mut scene, l, stone.id);
+            for side in [-1.0, 1.0] {
+                let at = l.gate_at() + Vec3::new(side * 2.08, 1.98, 0.81);
+                self.place(&mut look, &mut scene, "torch", Affine3A::from_translation(at));
+            }
+            for (i, deco) in l.deco.iter().enumerate() {
+                if let spellstorm::level::Deco::Kerb(pos, deg) = *deco {
+                    let Some(id) = self.kits.entry(&format!("crag/{}/0", i % 3))["mesh"].as_u64() else { continue };
+                    if let Some((mesh, _)) = look.mesh(&self.kits, &mut scene, id as usize, Some(mat)) {
+                        let size = Vec3::new(0.38 + deg * 0.002, 0.23, 0.31);
+                        scene.add_instance(mesh, Affine3A::from_scale_rotation_translation(size, Quat::from_rotation_y(deg.to_radians()), pos));
+                    }
+                }
+            }
+        }
+
+        if !l.isles.is_empty() {
+            let reeds = self.kits.prop_variants(biome.id, "reeds");
+            let rocks = self.kits.prop_variants(biome.id, "rock");
+            crate::scenery::shoreline(l, level_key(l), reeds, rocks, |name, at| {
+                self.place(&mut look, &mut scene, name, at);
+            });
         }
 
         // Props: one of the biome's looks of each, picked by its seed.
@@ -403,6 +440,10 @@ impl View {
             self.place(&mut look, &mut scene, "torch", Affine3A::from_translation(*t));
         }
         for lamp in &l.lamps {
+            let p = Vec2::new(lamp.pos.x, lamp.pos.z);
+            if l.path_dist(p) < PATH_W * 0.5 + 0.22 || (l.corridor && l.bound(p) > -0.45) || (!l.isles.is_empty() && l.shore(p) > -0.16) {
+                continue;
+            }
             self.place(&mut look, &mut scene, "lamp", Affine3A::from_rotation_translation(Quat::from_rotation_y(lamp.yaw), lamp.pos));
         }
 
@@ -644,9 +685,10 @@ impl View {
                 let layers = ea.body.step(&clips.set, b.hip() * kit.base_scale, &doing, dt);
                 (b.pose(lib, &layers), b)
             });
+            let creature = ea.pieces(e.cfg().key, seed);
             let part = |node: usize| match &bones {
                 Some((m, b)) => m[b.bone_of[node] as usize] * kit.model_xf(node),
-                None => kit.model_xf(node),
+                None => creature(kit.model_xf(node)),
             };
             seen.push(id);
             // Dust kicked up over a burrower tunnelling (the mound's dust).
@@ -1020,6 +1062,14 @@ impl View {
     }
 
     fn follow(&mut self, w: &World, dt: f32) {
+        if self.portrait {
+            if let Some(&id) = w.wizards.first() {
+                let target = w.pos(id) + Vec3::Y * 0.95;
+                let pos = target + Quat::from_rotation_y(w.wiz(id).body_yaw) * Vec3::new(1.38, 0.54, 3.28);
+                self.camera = Camera { pos, target, fov_y: 35f32.to_radians(), near: 0.08 };
+                return;
+            }
+        }
         let mut pts: Vec<Vec3> = w.wizards.iter().filter(|&&id| w.alive(id)).map(|&id| w.pos(id)).collect();
         if pts.is_empty() {
             pts = w.wizards.iter().map(|&id| w.pos(id)).collect();

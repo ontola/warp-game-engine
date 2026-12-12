@@ -66,8 +66,11 @@ impl WizardAnim {
     pub fn pose(&mut self, kit: &Kit, a: &Actor, w: &Wizard, dt: f32) -> Pose {
         let node = |k: &str| kit.tree.node(k);
         let mut pose = Pose::new();
-        let moving = a.vel.length() > 0.5;
-        self.walk += dt * if moving { 9.0 } else { 0.0 };
+        let velocity = a.vel.with_y(0.0);
+        let speed = if w.roll_t > 0.0 { 0.0 } else { velocity.length().min(7.0) };
+        self.stride = lerp(self.stride, smoothstep(0.08, 3.8, speed), 1.0 - (-12.0 * dt).exp());
+        self.walk = (self.walk + dt * (5.0 * self.stride + 1.48 * speed)) % TAU;
+        let step = self.walk.sin() * self.stride;
         let target_yaw = w.aim_dir.x.atan2(w.aim_dir.z);
         // The sim turns the body (it aims the staff); between ticks it is
         // smoothed the same way here.
@@ -79,8 +82,11 @@ impl WizardAnim {
         let t = self.idle + w.seat as f32 * 1.7;
         let breath = (t * 2.1).sin() * still;
         let sway = (t * 0.8).sin() * still;
-        let mut body_pos = Vec3::new(0.0, if moving { self.walk.sin().abs() * 0.07 } else { 0.0 } + 0.008 * breath, 0.0);
-        let mut body_rot = Vec3::new(0.012 * breath, self.body_yaw, if moving { self.walk.sin() * 0.05 } else { 0.0 } + 0.02 * sway);
+        let mut body_pos = Vec3::Y * (0.008 * breath - 0.028 * step * step);
+        let mut body_rot = Vec3::new(0.012 * breath + 0.065 * self.stride, self.body_yaw, 0.023 * step + 0.012 * sway);
+        if let Some(hood) = node("hat") {
+            pose.insert(hood, kit.nodes[hood].xf * Mat4::from_rotation_x(0.025 * breath - 0.04 * self.stride));
+        }
         // Staff: the sim's pitch and reach.
         if let Some(s) = node("staff") {
             let rest = kit.nodes[s].xf.w_axis.truncate();
@@ -101,7 +107,7 @@ impl WizardAnim {
             body_rot.y = target_yaw + lerp(-0.6, 0.6, e);
             self.body_yaw = body_rot.y;
         } else {
-            let rest = Vec3::new(-0.4, 0.74 + 0.015 * (t * 2.1 + 1.4).sin() * still, 0.12 - self.walk.sin() * self.stride * 0.08);
+            let rest = Vec3::new(-0.4, 0.74 + 0.015 * (t * 2.1 + 1.4).sin() * still, 0.12 + step * 0.08);
             let length = w.enchant_reach().max(swing_reach()) - SWORD_HAND + 0.05;
             let dip = ((rest.y - 0.12) / length).clamp(0.0, 1.0).asin() * 0.9;
             self.sword_pos = self.sword_pos.lerp(rest, k12);
@@ -115,45 +121,68 @@ impl WizardAnim {
         if w.roll_t > 0.0 {
             let k = 1.0 - (w.roll_t / ROLL_TIME) as f32;
             let ang = TAU * (1.0 - (1.0 - k).powi(2));
-            let mid = 0.55;
+            let mid = 0.61;
             let tuck = (k * PI).sin();
             body_rot = Vec3::new(ang, w.roll_dir.x.atan2(w.roll_dir.z), 0.0);
             let off = Vec3::new(0.0, mid * (1.0 - ang.cos()), -mid * ang.sin());
             body_pos = Quat::from_rotation_y(body_rot.y) * off + Vec3::Y * 0.5 * (ang * 0.5).sin();
-            self.body_scale = Vec3::new(1.0 + 0.08 * tuck, 1.0 - 0.35 * tuck, 1.0 + 0.08 * tuck);
+            self.body_scale = Vec3::new(1.0, 1.0 - 0.18 * tuck, 1.0);
         } else {
             self.body_scale = self.body_scale.lerp(Vec3::ONE, (14.0 * dt).min(1.0));
         }
         if let Some(b) = node("body") {
             pose.insert(b, trs(body_pos, euler(body_rot), self.body_scale));
         }
-        // Legs step, arms reach for what their hands hold.
-        self.stride = lerp(self.stride, if moving && w.roll_t <= 0.0 { 1.0 } else { 0.0 }, 1.0 - (-10.0 * dt).exp());
-        let step = self.walk.sin() * self.stride;
+        // Aiming is independent of travel. Lift the knee on the return
+        // stroke and carry the boot sideways when strafing.
+        let local = Quat::from_rotation_y(-body_rot.y) * velocity.normalize_or_zero();
         let tuck = if w.roll_t > 0.0 { ((1.0 - (w.roll_t / ROLL_TIME) as f32) * PI).sin() } else { 0.0 };
-        for (leg, sign) in [("leg_l", 1.0), ("leg_r", -1.0)] {
+        for (leg, knee, side) in [("leg_l", "knee_l", -1.0), ("leg_r", "knee_r", 1.0)] {
+            let bend = (self.walk.cos() * side).max(0.0) * self.stride * 0.82;
             if let Some(l) = node(leg) {
-                let rest = kit.nodes[l].xf.w_axis.truncate();
-                pose.insert(l, trs(rest, euler(Vec3::new(sign * step * 0.6 - tuck * 1.2, 0.0, 0.0)), Vec3::ONE));
+                let rot = Vec3::new(-step * side * local.z * 0.42 - bend * 0.55 - tuck * 1.35, 0.0, step * side * local.x * 0.32);
+                pose.insert(l, kit.nodes[l].xf * Mat4::from_mat3(euler(rot)));
+            }
+            if let Some(k) = node(knee) {
+                pose.insert(k, kit.nodes[k].xf * Mat4::from_rotation_x(bend + tuck * 1.55));
             }
         }
-        for (arm, held) in [("arm_r", "staff"), ("arm_l", "sword")] {
-            let (Some(a), Some(h)) = (node(arm), node(held)) else { continue };
-            let arm_at = kit.nodes[a].xf.w_axis.truncate();
-            let held_at = pose.get(&h).map(|m| m.w_axis.truncate()).unwrap_or(kit.nodes[h].xf.w_axis.truncate());
-            let to_hand = held_at - arm_at;
-            if to_hand.length() > 0.01 {
-                let q = Quat::from_rotation_arc(Vec3::NEG_Y, to_hand.normalize());
-                pose.insert(a, trs(arm_at, Mat3::from_quat(q), Vec3::ONE));
-            }
+        for (arm, fore, held, side) in [("arm_r", "fore_r", "staff", 1.0), ("arm_l", "fore_l", "sword", -1.0)] {
+            let (Some(a), Some(f), Some(h)) = (node(arm), node(fore), node(held)) else { continue };
+            let shoulder = kit.nodes[a].xf.w_axis.truncate();
+            let hand = pose[&h].w_axis.truncate();
+            let (upper, lower) = reach(shoulder, hand, side);
+            pose.insert(a, upper);
+            pose.insert(f, lower);
         }
         pose
     }
 }
 
+/// Both sleeves are authored downwards in body space. Keep the elbow
+/// behind the wrist and out of the torso. At full extension allow a
+/// little stretch along the sleeve so the sim's grip stays exact.
+fn reach(shoulder: Vec3, hand: Vec3, side: f32) -> (Mat4, Mat4) {
+    const LENGTH: f32 = 0.25;
+    let delta = hand - shoulder;
+    let dir = delta.normalize_or(Vec3::NEG_Y);
+    let pole = Vec3::new(side * 0.55, -0.8, -1.0);
+    let bend = (pole - dir * pole.dot(dir)).normalize_or_zero();
+    let height = (LENGTH * LENGTH - 0.25 * delta.length_squared()).max(0.0).sqrt();
+    let elbow = shoulder + delta * 0.5 + bend * height;
+    let segment = |a: Vec3, b: Vec3| {
+        let v = b - a;
+        let rot = Quat::from_rotation_arc(Vec3::NEG_Y, v.normalize_or(Vec3::NEG_Y));
+        Mat4::from_scale_rotation_translation(Vec3::new(1.0, v.length() / LENGTH, 1.0), rot, a)
+    };
+    (segment(shoulder, elbow), segment(elbow, hand))
+}
+
 /// A monster's frame-to-frame look.
 #[derive(Clone, Debug, Default)]
 pub struct EnemyAnim {
+    stride: f32,
+    flap: f32,
     walk: f32,
     rot_x: f32,
     scale: f32,
@@ -253,6 +282,32 @@ fn ease_in(k: f32) -> f32 {
 }
 
 impl EnemyAnim {
+    /// Rigid creatures outside the humanoid clip set. Each pair of wing
+    /// bones and membranes shares one pivot. Diagonal paws step together.
+    pub fn pieces(&self, kind: &'static str, seed: u32) -> impl Fn(Mat4) -> Mat4 + use<> {
+        let stride = self.walk.sin() * self.stride;
+        let flap = self.flap + (seed % 97) as f32;
+        move |rest| {
+            let p = rest.w_axis.truncate();
+            let side = p.x.signum();
+            let step = side * stride;
+            let (pivot, rotation) = match kind {
+                "bat" if p.x.abs() > 0.25 => {
+                    let t = flap;
+                    (Vec3::new(side * 0.1, 1.33, 0.0), Quat::from_rotation_z(side * 0.65 * (t.sin() + 0.12 * (2.0 * t).sin())))
+                }
+                "hellhound" if p.y < 0.48 && p.z.abs() > 0.2 => {
+                    let front = p.z > 0.0;
+                    let hip = if front { Vec3::new(side * 0.12, 0.66, 0.34) } else { Vec3::new(side * 0.1, 0.64, -0.36) };
+                    (hip, Quat::from_rotation_x(if front { -0.46 * step } else { 0.46 * step }))
+                }
+                "shambler" if p.y < 0.32 => (Vec3::new(side * 0.1, 0.36, 0.0), Quat::from_rotation_x(0.28 * step)),
+                _ => return rest,
+            };
+            Mat4::from_rotation_translation(rotation, pivot - rotation * pivot) * rest
+        }
+    }
+
     /// The model's transform under the monster's root (Enemy._animate).
     /// `rigged`: its clips move the body, so the whole-body bob, wind-up lean
     /// and toppling are left to them.
@@ -262,14 +317,19 @@ impl EnemyAnim {
             self.scale = base;
         }
         self.born += dt;
-        let moving = a.vel.length() > 0.4;
-        self.walk += dt * if moving { 8.0 } else { 0.0 } * a.speed as f32 / 3.0;
+        let active = a.alive && a.frozen <= 0.0 && a.stun <= 0.0;
+        let speed = if active { a.vel.with_y(0.0).length().min(a.speed as f32 * 1.25) } else { 0.0 };
+        self.stride = lerp(self.stride, smoothstep(0.1, 1.2, speed), 1.0 - (-11.0 * dt).exp());
+        self.walk = (self.walk + dt * (3.0 * self.stride + 2.6 * speed / base.max(0.1))) % TAU;
+        if active {
+            self.flap = (self.flap + dt * 18.0) % TAU;
+        }
         if !a.alive {
             *self.dead_t.get_or_insert(0.0) += dt;
         }
-        let bob = if rigged { 0.0 } else { 1.0 };
-        let mut pos = Vec3::new(0.0, (self.walk.sin()).abs() * 0.06 * bob, 0.0);
-        let mut rot = Vec3::new(self.rot_x, 0.0, self.walk.sin() * 0.06 * bob);
+        let bob = if rigged { 0.0 } else { self.stride };
+        let mut pos = Vec3::new(0.0, -self.walk.sin().powi(2) * 0.026 * bob, 0.0);
+        let mut rot = Vec3::new(self.rot_x, 0.0, self.walk.sin() * 0.028 * bob);
         let mut scale = Vec3::splat(self.scale);
         let winding = (e.wind > 0.0 || e.boss_wind > 0.0) && !rigged;
         if winding {
@@ -280,17 +340,17 @@ impl EnemyAnim {
             match attack {
                 Attack::Slam => {
                     rot.x = -0.35 * ee;
-                    pos.y = 0.35 * ee;
-                    scale = Vec3::splat(base) * Vec3::new(1.0 + 0.08 * ee, 1.0 + 0.18 * ee, 1.0 + 0.08 * ee);
+                    pos.y = 0.095 * ee;
+                    scale = Vec3::splat(base) * Vec3::new(1.0, 1.0 + 0.045 * ee, 1.0);
                 }
                 Attack::Dash => {
                     rot.x = 0.35 * ee;
-                    scale = Vec3::splat(base) * Vec3::new(1.0 + 0.12 * ee, 1.0 - 0.25 * ee, 1.0 + 0.12 * ee);
+                    scale = Vec3::splat(base) * Vec3::new(1.0, 1.0 - 0.12 * ee, 1.0);
                 }
                 Attack::Ranged | Attack::Lob => rot.x = -0.25 * ee,
                 _ => {
-                    rot.x = -0.6 * ee;
-                    scale = Vec3::splat(base) * Vec3::new(1.0, 1.0 + 0.1 * ee, 1.0);
+                    rot.x = -0.38 * ee;
+                    scale = Vec3::splat(base) * Vec3::new(1.0, 1.0 + 0.025 * ee, 1.0);
                 }
             }
             rot.z += shake;
@@ -311,9 +371,8 @@ impl EnemyAnim {
             pos.y = 0.3 + (time * 1000.0 / 400.0).sin() * 0.1;
         } else if cfg.key == "bat" {
             // Flutters: bobs and rocks as it hangs in the air.
-            let tt = time * 9.0 + jitter;
-            pos.y = 0.1 + tt.sin().abs() * 0.12;
-            rot.z = (tt * 0.5).sin() * 0.12;
+            pos.y = 0.14 - (self.flap + jitter - 0.6).sin() * 0.065;
+            rot.z = (self.flap * 0.25 + jitter).sin() * 0.06;
         } else if cfg.key == "watcher" {
             let tt = time + jitter;
             pos.y = 0.25 + (tt * 2.1).sin() * 0.15;
@@ -433,4 +492,52 @@ impl EnemyAnim {
 fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wizard_kit_stays_connected_through_a_stride_and_roll() {
+        let kits = crate::kits::Kits::load(None).unwrap();
+        let kit = kits.kit("wizard").unwrap();
+        let node = |name| kit.tree.node(name).unwrap();
+        let mut anim = WizardAnim::default();
+        let mut a = Actor::new(0, Vec3::ZERO, 100.0, 0.3, 5.0);
+        let mut w = Wizard::default();
+        w.staff_z = 0.18;
+        for frame in 0..90 {
+            a.vel = if frame < 30 { Vec3::Z * 4.0 } else { Vec3::X * 4.0 };
+            if frame >= 60 {
+                w.roll_dir = Vec3::X;
+                w.roll_t = ROLL_TIME * ((90 - frame) as f64 / 30.0);
+            }
+            let pose = anim.pose(kit, &a, &w, 1.0 / 60.0);
+            let xf = |key| posed(kit, &pose, node(key));
+            for (arm, fore, grip) in [("arm_r", "fore_r", "staff"), ("arm_l", "fore_l", "sword")] {
+                let end = Vec3::NEG_Y * 0.25;
+                assert!(xf(arm).transform_point3(end).distance(xf(fore).w_axis.truncate()) < 1e-5);
+                assert!(xf(fore).transform_point3(end).distance(xf(grip).w_axis.truncate()) < 1e-5);
+            }
+            for knee in ["knee_l", "knee_r"] {
+                assert!(xf(knee).is_finite());
+                assert!(pose.contains_key(&node(knee)));
+            }
+        }
+    }
+
+    #[test]
+    fn wrists_track_the_grip_through_full_extension() {
+        for side in [-1.0, 1.0] {
+            let shoulder = Vec3::new(0.273 * side, 1.06, 0.02);
+            for hand in [Vec3::new(0.42 * side, 0.75, 0.18), Vec3::new(0.42 * side, 0.75, 0.43), Vec3::new(0.15 * side, 0.95, 0.5)] {
+                let (upper, lower) = reach(shoulder, hand, side);
+                let end = Vec3::NEG_Y * 0.25;
+                assert!(upper.transform_point3(end).distance(lower.w_axis.truncate()) < 1e-5);
+                assert!(lower.transform_point3(end).distance(hand) < 1e-5);
+            }
+        }
+    }
 }

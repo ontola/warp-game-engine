@@ -3,7 +3,7 @@
 //!
 //!   spellstorm play [--players 1] [--bots 0] [--seed 7] [--fullscreen]
 //!   spellstorm shot --out-dir DIR [--from T] [--every N] [--count C]   (a PNG sequence; SPELLSTORM_NO_HUD=1 hides the HUD)
-//!   spellstorm shot --out frame.png [--seed 7] [--bots 3] [--ticks 240] [--size 1920x1080] [--menu]
+//!   spellstorm shot --out frame.png [--portrait] [--seed 7] [--bots 3] [--ticks 240] [--size 1920x1080] [--menu]
 //!                   [--cast fire,fire [--cast-at T]] [--bolts frost] [--lua CODE [--lua-at TICK]]
 //!
 //! The sim is games/spellstorm/sim (hecs, the Godot game's rules); the look
@@ -48,6 +48,7 @@ fn run() -> Result<(), String> {
             let (w, h) = arg("--size").and_then(|s| s.split_once('x').map(|(a, b)| (a.parse().unwrap_or(1920), b.parse().unwrap_or(1080)))).unwrap_or((1920u32, 1080u32));
             // --humans N: seats nobody drives (they stand where they start).
             let mut game = play::Spellstorm::new(kits::Kits::load(None)?, numf("--humans", 0.0) as usize, numf("--bots", 3.0) as usize, seed);
+            game.view.portrait = flag("--portrait");
             // Seats nobody drives would sit in the start menu.
             game.menu.open = false;
             // --biome N: start at level N+1 (0 chapel .. 5 pit).

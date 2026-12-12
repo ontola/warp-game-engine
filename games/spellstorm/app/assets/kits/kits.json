@@ -9710,7 +9710,7 @@
     },
     {
      "material": 86,
-     "mesh": 254,
+     "mesh": 1520,
      "name": "@MeshInstance3D@600",
      "parent": 0,
      "shadow": true,
@@ -9728,15 +9728,15 @@
       0.0,
       1.0,
       0,
-      0.135760456323624,
-      0.351162731647491,
-      0.0480997487902641,
+      0.134756773710251,
+      0.215704888105392,
+      0.0155619829893112,
       1
      ]
     },
     {
      "material": 86,
-     "mesh": 255,
+     "mesh": 1521,
      "name": "@MeshInstance3D@601",
      "parent": 0,
      "shadow": true,
@@ -9754,9 +9754,9 @@
       0.0,
       1.0,
       0,
-      -0.135760456323624,
-      0.351162731647491,
-      0.0480997487902641,
+      -0.13475675880909,
+      0.215704888105392,
+      0.0155619829893112,
       1
      ]
     },
@@ -9840,7 +9840,7 @@
     },
     {
      "material": 86,
-     "mesh": 250,
+     "mesh": 1522,
      "name": "@MeshInstance3D@605",
      "parent": 0,
      "shadow": true,
@@ -9858,15 +9858,15 @@
       0.0,
       1.0,
       0,
-      0.325138539075851,
-      1.20176792144775,
-      0.149909809231758,
+      0.351996064186096,
+      0.868008255958557,
+      0.169648945331573,
       1
      ]
     },
     {
      "material": 86,
-     "mesh": 251,
+     "mesh": 1523,
      "name": "@MeshInstance3D@606",
      "parent": 0,
      "shadow": true,
@@ -9884,9 +9884,9 @@
       0.0,
       1.0,
       0,
-      -0.367695510387421,
-      1.14029455184937,
-      0.0672792941331863,
+      -0.355064451694489,
+      0.868827939033508,
+      0.168212711811066,
       1
      ]
     },
@@ -9918,7 +9918,7 @@
     },
     {
      "material": 89,
-     "mesh": 319,
+     "mesh": 336,
      "name": "@MeshInstance3D@608",
      "parent": 0,
      "shadow": true,
@@ -9944,7 +9944,7 @@
     },
     {
      "material": 89,
-     "mesh": 320,
+     "mesh": 336,
      "name": "@MeshInstance3D@609",
      "parent": 0,
      "shadow": true,
@@ -9970,7 +9970,7 @@
     },
     {
      "material": 90,
-     "mesh": 321,
+     "mesh": 325,
      "name": "@MeshInstance3D@610",
      "parent": 0,
      "shadow": true,
@@ -9996,7 +9996,7 @@
     },
     {
      "material": 90,
-     "mesh": 322,
+     "mesh": 325,
      "name": "@MeshInstance3D@611",
      "parent": 0,
      "shadow": true,
@@ -10022,7 +10022,7 @@
     },
     {
      "material": 90,
-     "mesh": 323,
+     "mesh": 325,
      "name": "@MeshInstance3D@612",
      "parent": 0,
      "shadow": true,
@@ -10048,7 +10048,7 @@
     },
     {
      "material": 90,
-     "mesh": 324,
+     "mesh": 325,
      "name": "@MeshInstance3D@613",
      "parent": 0,
      "shadow": true,
@@ -22216,7 +22216,7 @@
   "prop/catacombs/pillar/0": {
    "nodes": [
     {
-     "name": "@StaticBody3D@1771",
+     "name": "@StaticBody3D@1815",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -22239,7 +22239,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@1775",
+     "name": "@CollisionShape3D@1824",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -22263,8 +22263,34 @@
     },
     {
      "material": 156,
-     "mesh": 640,
-     "name": "@MeshInstance3D@1776",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@1825",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 238,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@1826",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -22292,7 +22318,7 @@
   "prop/catacombs/pillar/1": {
    "nodes": [
     {
-     "name": "@StaticBody3D@1777",
+     "name": "@StaticBody3D@1827",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -22315,7 +22341,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@1781",
+     "name": "@CollisionShape3D@1836",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -22339,8 +22365,34 @@
     },
     {
      "material": 156,
-     "mesh": 641,
-     "name": "@MeshInstance3D@1782",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@1837",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 238,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@1838",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -22368,7 +22420,7 @@
   "prop/catacombs/pillar/2": {
    "nodes": [
     {
-     "name": "@StaticBody3D@1783",
+     "name": "@StaticBody3D@1839",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -22391,7 +22443,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@1787",
+     "name": "@CollisionShape3D@1848",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -22415,8 +22467,34 @@
     },
     {
      "material": 156,
-     "mesh": 642,
-     "name": "@MeshInstance3D@1788",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@1849",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 238,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@1850",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -22444,7 +22522,7 @@
   "prop/catacombs/pillar/3": {
    "nodes": [
     {
-     "name": "@StaticBody3D@1789",
+     "name": "@StaticBody3D@1851",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -22467,7 +22545,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@1793",
+     "name": "@CollisionShape3D@1860",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -22491,8 +22569,34 @@
     },
     {
      "material": 156,
-     "mesh": 643,
-     "name": "@MeshInstance3D@1794",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@1861",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 238,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@1862",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -22520,7 +22624,7 @@
   "prop/catacombs/pillar/4": {
    "nodes": [
     {
-     "name": "@StaticBody3D@1795",
+     "name": "@StaticBody3D@1863",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -22543,7 +22647,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@1799",
+     "name": "@CollisionShape3D@1872",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -22567,8 +22671,34 @@
     },
     {
      "material": 156,
-     "mesh": 644,
-     "name": "@MeshInstance3D@1800",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@1873",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 238,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@1874",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -22596,7 +22726,7 @@
   "prop/catacombs/pillar/5": {
    "nodes": [
     {
-     "name": "@StaticBody3D@1801",
+     "name": "@StaticBody3D@1875",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -22619,7 +22749,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@1805",
+     "name": "@CollisionShape3D@1884",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -22643,8 +22773,34 @@
     },
     {
      "material": 156,
-     "mesh": 645,
-     "name": "@MeshInstance3D@1806",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@1885",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 238,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@1886",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -22672,7 +22828,7 @@
   "prop/catacombs/sarcophagus/0": {
    "nodes": [
     {
-     "name": "@StaticBody3D@1891",
+     "name": "@StaticBody3D@1971",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -22696,8 +22852,34 @@
     },
     {
      "material": 156,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@1973",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 156,
      "mesh": 612,
-     "name": "@MeshInstance3D@1896",
+     "name": "@MeshInstance3D@1976",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -22721,7 +22903,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@1897",
+     "name": "@CollisionShape3D@1977",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -22745,8 +22927,8 @@
     },
     {
      "material": 156,
-     "mesh": 682,
-     "name": "@MeshInstance3D@1898",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@1978",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -22774,7 +22956,7 @@
   "prop/catacombs/sarcophagus/1": {
    "nodes": [
     {
-     "name": "@StaticBody3D@1899",
+     "name": "@StaticBody3D@1979",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -22798,8 +22980,34 @@
     },
     {
      "material": 156,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@1981",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 156,
      "mesh": 612,
-     "name": "@MeshInstance3D@1904",
+     "name": "@MeshInstance3D@1984",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -22823,7 +23031,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@1905",
+     "name": "@CollisionShape3D@1985",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -22847,8 +23055,8 @@
     },
     {
      "material": 156,
-     "mesh": 683,
-     "name": "@MeshInstance3D@1906",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@1986",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -22876,7 +23084,7 @@
   "prop/catacombs/sarcophagus/2": {
    "nodes": [
     {
-     "name": "@StaticBody3D@1907",
+     "name": "@StaticBody3D@1987",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -22900,8 +23108,34 @@
     },
     {
      "material": 156,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@1989",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 156,
      "mesh": 612,
-     "name": "@MeshInstance3D@1912",
+     "name": "@MeshInstance3D@1992",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -22925,7 +23159,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@1913",
+     "name": "@CollisionShape3D@1993",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -22949,8 +23183,8 @@
     },
     {
      "material": 156,
-     "mesh": 684,
-     "name": "@MeshInstance3D@1914",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@1994",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -22978,7 +23212,7 @@
   "prop/catacombs/sarcophagus/3": {
    "nodes": [
     {
-     "name": "@StaticBody3D@1915",
+     "name": "@StaticBody3D@1995",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -23002,8 +23236,34 @@
     },
     {
      "material": 156,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@1997",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 156,
      "mesh": 612,
-     "name": "@MeshInstance3D@1920",
+     "name": "@MeshInstance3D@2000",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -23027,7 +23287,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@1921",
+     "name": "@CollisionShape3D@2001",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -23051,8 +23311,8 @@
     },
     {
      "material": 156,
-     "mesh": 685,
-     "name": "@MeshInstance3D@1922",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@2002",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -23080,7 +23340,7 @@
   "prop/catacombs/sarcophagus/4": {
    "nodes": [
     {
-     "name": "@StaticBody3D@1923",
+     "name": "@StaticBody3D@2003",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -23104,8 +23364,34 @@
     },
     {
      "material": 156,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@2005",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 156,
      "mesh": 612,
-     "name": "@MeshInstance3D@1928",
+     "name": "@MeshInstance3D@2008",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -23129,7 +23415,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@1929",
+     "name": "@CollisionShape3D@2009",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -23153,8 +23439,8 @@
     },
     {
      "material": 156,
-     "mesh": 686,
-     "name": "@MeshInstance3D@1930",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@2010",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -23182,7 +23468,7 @@
   "prop/catacombs/sarcophagus/5": {
    "nodes": [
     {
-     "name": "@StaticBody3D@1931",
+     "name": "@StaticBody3D@2011",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -23206,8 +23492,34 @@
     },
     {
      "material": 156,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@2013",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 156,
      "mesh": 612,
-     "name": "@MeshInstance3D@1936",
+     "name": "@MeshInstance3D@2016",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -23231,7 +23543,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@1937",
+     "name": "@CollisionShape3D@2017",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -23255,8 +23567,8 @@
     },
     {
      "material": 156,
-     "mesh": 687,
-     "name": "@MeshInstance3D@1938",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@2018",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -33784,7 +34096,7 @@
   "prop/caves/pillar/0": {
    "nodes": [
     {
-     "name": "@StaticBody3D@3841",
+     "name": "@StaticBody3D@3957",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -33807,7 +34119,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@3845",
+     "name": "@CollisionShape3D@3966",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -33831,8 +34143,34 @@
     },
     {
      "material": 182,
-     "mesh": 1142,
-     "name": "@MeshInstance3D@3846",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@3967",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 239,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@3968",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -33860,7 +34198,7 @@
   "prop/caves/pillar/1": {
    "nodes": [
     {
-     "name": "@StaticBody3D@3847",
+     "name": "@StaticBody3D@3969",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -33883,7 +34221,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@3851",
+     "name": "@CollisionShape3D@3978",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -33907,8 +34245,34 @@
     },
     {
      "material": 182,
-     "mesh": 1143,
-     "name": "@MeshInstance3D@3852",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@3979",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 239,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@3980",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -33936,7 +34300,7 @@
   "prop/caves/pillar/2": {
    "nodes": [
     {
-     "name": "@StaticBody3D@3853",
+     "name": "@StaticBody3D@3981",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -33959,7 +34323,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@3857",
+     "name": "@CollisionShape3D@3990",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -33983,8 +34347,34 @@
     },
     {
      "material": 182,
-     "mesh": 1144,
-     "name": "@MeshInstance3D@3858",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@3991",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 239,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@3992",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -34012,7 +34402,7 @@
   "prop/caves/pillar/3": {
    "nodes": [
     {
-     "name": "@StaticBody3D@3859",
+     "name": "@StaticBody3D@3993",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -34035,7 +34425,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@3863",
+     "name": "@CollisionShape3D@4002",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -34059,8 +34449,34 @@
     },
     {
      "material": 182,
-     "mesh": 1145,
-     "name": "@MeshInstance3D@3864",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@4003",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 239,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@4004",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -34088,7 +34504,7 @@
   "prop/caves/pillar/4": {
    "nodes": [
     {
-     "name": "@StaticBody3D@3865",
+     "name": "@StaticBody3D@4005",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -34111,7 +34527,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@3869",
+     "name": "@CollisionShape3D@4014",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -34135,8 +34551,34 @@
     },
     {
      "material": 182,
-     "mesh": 1146,
-     "name": "@MeshInstance3D@3870",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@4015",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 239,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@4016",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -34164,7 +34606,7 @@
   "prop/caves/pillar/5": {
    "nodes": [
     {
-     "name": "@StaticBody3D@3871",
+     "name": "@StaticBody3D@4017",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -34187,7 +34629,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@3875",
+     "name": "@CollisionShape3D@4026",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -34211,8 +34653,34 @@
     },
     {
      "material": 182,
-     "mesh": 1147,
-     "name": "@MeshInstance3D@3876",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@4027",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 239,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@4028",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -34696,7 +35164,7 @@
   "prop/caves/sarcophagus/0": {
    "nodes": [
     {
-     "name": "@StaticBody3D@3877",
+     "name": "@StaticBody3D@4029",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -34720,8 +35188,34 @@
     },
     {
      "material": 182,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@4031",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 182,
      "mesh": 612,
-     "name": "@MeshInstance3D@3882",
+     "name": "@MeshInstance3D@4034",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -34745,7 +35239,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@3883",
+     "name": "@CollisionShape3D@4035",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -34769,8 +35263,8 @@
     },
     {
      "material": 182,
-     "mesh": 1148,
-     "name": "@MeshInstance3D@3884",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@4036",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -34798,7 +35292,7 @@
   "prop/caves/sarcophagus/1": {
    "nodes": [
     {
-     "name": "@StaticBody3D@3885",
+     "name": "@StaticBody3D@4037",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -34822,8 +35316,34 @@
     },
     {
      "material": 182,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@4039",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 182,
      "mesh": 612,
-     "name": "@MeshInstance3D@3890",
+     "name": "@MeshInstance3D@4042",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -34847,7 +35367,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@3891",
+     "name": "@CollisionShape3D@4043",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -34871,8 +35391,8 @@
     },
     {
      "material": 182,
-     "mesh": 1149,
-     "name": "@MeshInstance3D@3892",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@4044",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -34900,7 +35420,7 @@
   "prop/caves/sarcophagus/2": {
    "nodes": [
     {
-     "name": "@StaticBody3D@3893",
+     "name": "@StaticBody3D@4045",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -34924,8 +35444,34 @@
     },
     {
      "material": 182,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@4047",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 182,
      "mesh": 612,
-     "name": "@MeshInstance3D@3898",
+     "name": "@MeshInstance3D@4050",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -34949,7 +35495,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@3899",
+     "name": "@CollisionShape3D@4051",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -34973,8 +35519,8 @@
     },
     {
      "material": 182,
-     "mesh": 1150,
-     "name": "@MeshInstance3D@3900",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@4052",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -35002,7 +35548,7 @@
   "prop/caves/sarcophagus/3": {
    "nodes": [
     {
-     "name": "@StaticBody3D@3901",
+     "name": "@StaticBody3D@4053",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -35026,8 +35572,34 @@
     },
     {
      "material": 182,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@4055",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 182,
      "mesh": 612,
-     "name": "@MeshInstance3D@3906",
+     "name": "@MeshInstance3D@4058",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -35051,7 +35623,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@3907",
+     "name": "@CollisionShape3D@4059",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -35075,8 +35647,8 @@
     },
     {
      "material": 182,
-     "mesh": 1151,
-     "name": "@MeshInstance3D@3908",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@4060",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -35104,7 +35676,7 @@
   "prop/caves/sarcophagus/4": {
    "nodes": [
     {
-     "name": "@StaticBody3D@3909",
+     "name": "@StaticBody3D@4061",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -35128,8 +35700,34 @@
     },
     {
      "material": 182,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@4063",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 182,
      "mesh": 612,
-     "name": "@MeshInstance3D@3914",
+     "name": "@MeshInstance3D@4066",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -35153,7 +35751,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@3915",
+     "name": "@CollisionShape3D@4067",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -35177,8 +35775,8 @@
     },
     {
      "material": 182,
-     "mesh": 1152,
-     "name": "@MeshInstance3D@3916",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@4068",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -35206,7 +35804,7 @@
   "prop/caves/sarcophagus/5": {
    "nodes": [
     {
-     "name": "@StaticBody3D@3917",
+     "name": "@StaticBody3D@4069",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -35230,8 +35828,34 @@
     },
     {
      "material": 182,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@4071",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 182,
      "mesh": 612,
-     "name": "@MeshInstance3D@3922",
+     "name": "@MeshInstance3D@4074",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -35255,7 +35879,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@3923",
+     "name": "@CollisionShape3D@4075",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -35279,8 +35903,8 @@
     },
     {
      "material": 182,
-     "mesh": 1153,
-     "name": "@MeshInstance3D@3924",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@4076",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -48268,7 +48892,7 @@
   "prop/chapel/pillar/0": {
    "nodes": [
     {
-     "name": "@StaticBody3D@1633",
+     "name": "@StaticBody3D@1641",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -48291,7 +48915,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@1637",
+     "name": "@CollisionShape3D@1650",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -48315,8 +48939,34 @@
     },
     {
      "material": 115,
-     "mesh": 606,
-     "name": "@MeshInstance3D@1638",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@1651",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 240,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@1652",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -48344,7 +48994,7 @@
   "prop/chapel/pillar/1": {
    "nodes": [
     {
-     "name": "@StaticBody3D@1639",
+     "name": "@StaticBody3D@1653",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -48367,7 +49017,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@1643",
+     "name": "@CollisionShape3D@1662",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -48391,8 +49041,34 @@
     },
     {
      "material": 115,
-     "mesh": 607,
-     "name": "@MeshInstance3D@1644",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@1663",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 240,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@1664",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -48420,7 +49096,7 @@
   "prop/chapel/pillar/2": {
    "nodes": [
     {
-     "name": "@StaticBody3D@1645",
+     "name": "@StaticBody3D@1665",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -48443,7 +49119,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@1649",
+     "name": "@CollisionShape3D@1674",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -48467,8 +49143,34 @@
     },
     {
      "material": 115,
-     "mesh": 608,
-     "name": "@MeshInstance3D@1650",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@1675",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 240,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@1676",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -48496,7 +49198,7 @@
   "prop/chapel/pillar/3": {
    "nodes": [
     {
-     "name": "@StaticBody3D@1651",
+     "name": "@StaticBody3D@1677",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -48519,7 +49221,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@1655",
+     "name": "@CollisionShape3D@1686",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -48543,8 +49245,34 @@
     },
     {
      "material": 115,
-     "mesh": 609,
-     "name": "@MeshInstance3D@1656",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@1687",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 240,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@1688",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -48572,7 +49300,7 @@
   "prop/chapel/pillar/4": {
    "nodes": [
     {
-     "name": "@StaticBody3D@1657",
+     "name": "@StaticBody3D@1689",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -48595,7 +49323,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@1661",
+     "name": "@CollisionShape3D@1698",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -48619,8 +49347,34 @@
     },
     {
      "material": 115,
-     "mesh": 610,
-     "name": "@MeshInstance3D@1662",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@1699",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 240,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@1700",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -48648,7 +49402,7 @@
   "prop/chapel/pillar/5": {
    "nodes": [
     {
-     "name": "@StaticBody3D@1663",
+     "name": "@StaticBody3D@1701",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -48671,7 +49425,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@1667",
+     "name": "@CollisionShape3D@1710",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -48695,8 +49449,34 @@
     },
     {
      "material": 115,
-     "mesh": 611,
-     "name": "@MeshInstance3D@1668",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@1711",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 240,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@1712",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -49792,7 +50572,7 @@
   "prop/chapel/sarcophagus/0": {
    "nodes": [
     {
-     "name": "@StaticBody3D@1669",
+     "name": "@StaticBody3D@1713",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -49816,8 +50596,34 @@
     },
     {
      "material": 115,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@1715",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 115,
      "mesh": 612,
-     "name": "@MeshInstance3D@1674",
+     "name": "@MeshInstance3D@1718",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -49841,7 +50647,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@1675",
+     "name": "@CollisionShape3D@1719",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -49865,8 +50671,8 @@
     },
     {
      "material": 115,
-     "mesh": 613,
-     "name": "@MeshInstance3D@1676",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@1720",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -49894,7 +50700,7 @@
   "prop/chapel/sarcophagus/1": {
    "nodes": [
     {
-     "name": "@StaticBody3D@1677",
+     "name": "@StaticBody3D@1721",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -49918,8 +50724,34 @@
     },
     {
      "material": 115,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@1723",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 115,
      "mesh": 612,
-     "name": "@MeshInstance3D@1682",
+     "name": "@MeshInstance3D@1726",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -49943,7 +50775,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@1683",
+     "name": "@CollisionShape3D@1727",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -49967,8 +50799,8 @@
     },
     {
      "material": 115,
-     "mesh": 614,
-     "name": "@MeshInstance3D@1684",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@1728",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -49996,7 +50828,7 @@
   "prop/chapel/sarcophagus/2": {
    "nodes": [
     {
-     "name": "@StaticBody3D@1685",
+     "name": "@StaticBody3D@1729",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -50020,8 +50852,34 @@
     },
     {
      "material": 115,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@1731",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 115,
      "mesh": 612,
-     "name": "@MeshInstance3D@1690",
+     "name": "@MeshInstance3D@1734",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -50045,7 +50903,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@1691",
+     "name": "@CollisionShape3D@1735",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -50069,8 +50927,8 @@
     },
     {
      "material": 115,
-     "mesh": 615,
-     "name": "@MeshInstance3D@1692",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@1736",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -50098,7 +50956,7 @@
   "prop/chapel/sarcophagus/3": {
    "nodes": [
     {
-     "name": "@StaticBody3D@1693",
+     "name": "@StaticBody3D@1737",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -50122,8 +50980,34 @@
     },
     {
      "material": 115,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@1739",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 115,
      "mesh": 612,
-     "name": "@MeshInstance3D@1698",
+     "name": "@MeshInstance3D@1742",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -50147,7 +51031,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@1699",
+     "name": "@CollisionShape3D@1743",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -50171,8 +51055,8 @@
     },
     {
      "material": 115,
-     "mesh": 616,
-     "name": "@MeshInstance3D@1700",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@1744",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -50200,7 +51084,7 @@
   "prop/chapel/sarcophagus/4": {
    "nodes": [
     {
-     "name": "@StaticBody3D@1701",
+     "name": "@StaticBody3D@1745",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -50224,8 +51108,34 @@
     },
     {
      "material": 115,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@1747",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 115,
      "mesh": 612,
-     "name": "@MeshInstance3D@1706",
+     "name": "@MeshInstance3D@1750",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -50249,7 +51159,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@1707",
+     "name": "@CollisionShape3D@1751",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -50273,8 +51183,8 @@
     },
     {
      "material": 115,
-     "mesh": 617,
-     "name": "@MeshInstance3D@1708",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@1752",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -50302,7 +51212,7 @@
   "prop/chapel/sarcophagus/5": {
    "nodes": [
     {
-     "name": "@StaticBody3D@1709",
+     "name": "@StaticBody3D@1753",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -50326,8 +51236,34 @@
     },
     {
      "material": 115,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@1755",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 115,
      "mesh": 612,
-     "name": "@MeshInstance3D@1714",
+     "name": "@MeshInstance3D@1758",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -50351,7 +51287,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@1715",
+     "name": "@CollisionShape3D@1759",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -50375,8 +51311,8 @@
     },
     {
      "material": 115,
-     "mesh": 618,
-     "name": "@MeshInstance3D@1716",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@1760",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -57604,7 +58540,7 @@
   "prop/isles/pillar/0": {
    "nodes": [
     {
-     "name": "@StaticBody3D@3000",
+     "name": "@StaticBody3D@3080",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -57627,7 +58563,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@3004",
+     "name": "@CollisionShape3D@3089",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -57651,8 +58587,34 @@
     },
     {
      "material": 170,
-     "mesh": 954,
-     "name": "@MeshInstance3D@3005",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@3090",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 241,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@3091",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -57680,7 +58642,7 @@
   "prop/isles/pillar/1": {
    "nodes": [
     {
-     "name": "@StaticBody3D@3006",
+     "name": "@StaticBody3D@3092",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -57703,7 +58665,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@3010",
+     "name": "@CollisionShape3D@3101",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -57727,8 +58689,34 @@
     },
     {
      "material": 170,
-     "mesh": 955,
-     "name": "@MeshInstance3D@3011",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@3102",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 241,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@3103",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -57756,7 +58744,7 @@
   "prop/isles/pillar/2": {
    "nodes": [
     {
-     "name": "@StaticBody3D@3012",
+     "name": "@StaticBody3D@3104",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -57779,7 +58767,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@3016",
+     "name": "@CollisionShape3D@3113",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -57803,8 +58791,34 @@
     },
     {
      "material": 170,
-     "mesh": 956,
-     "name": "@MeshInstance3D@3017",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@3114",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 241,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@3115",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -57832,7 +58846,7 @@
   "prop/isles/pillar/3": {
    "nodes": [
     {
-     "name": "@StaticBody3D@3018",
+     "name": "@StaticBody3D@3116",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -57855,7 +58869,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@3022",
+     "name": "@CollisionShape3D@3125",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -57879,8 +58893,34 @@
     },
     {
      "material": 170,
-     "mesh": 957,
-     "name": "@MeshInstance3D@3023",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@3126",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 241,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@3127",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -57908,7 +58948,7 @@
   "prop/isles/pillar/4": {
    "nodes": [
     {
-     "name": "@StaticBody3D@3024",
+     "name": "@StaticBody3D@3128",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -57931,7 +58971,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@3028",
+     "name": "@CollisionShape3D@3137",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -57955,8 +58995,34 @@
     },
     {
      "material": 170,
-     "mesh": 958,
-     "name": "@MeshInstance3D@3029",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@3138",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 241,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@3139",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -57984,7 +59050,7 @@
   "prop/isles/pillar/5": {
    "nodes": [
     {
-     "name": "@StaticBody3D@3030",
+     "name": "@StaticBody3D@3140",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -58007,7 +59073,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@3034",
+     "name": "@CollisionShape3D@3149",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -58031,8 +59097,34 @@
     },
     {
      "material": 170,
-     "mesh": 959,
-     "name": "@MeshInstance3D@3035",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@3150",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 241,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@3151",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -58990,7 +60082,7 @@
   "prop/isles/sarcophagus/0": {
    "nodes": [
     {
-     "name": "@StaticBody3D@3036",
+     "name": "@StaticBody3D@3152",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -59014,8 +60106,34 @@
     },
     {
      "material": 170,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@3154",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 170,
      "mesh": 612,
-     "name": "@MeshInstance3D@3041",
+     "name": "@MeshInstance3D@3157",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -59039,7 +60157,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@3042",
+     "name": "@CollisionShape3D@3158",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -59063,8 +60181,8 @@
     },
     {
      "material": 170,
-     "mesh": 960,
-     "name": "@MeshInstance3D@3043",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@3159",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -59092,7 +60210,7 @@
   "prop/isles/sarcophagus/1": {
    "nodes": [
     {
-     "name": "@StaticBody3D@3044",
+     "name": "@StaticBody3D@3160",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -59116,8 +60234,34 @@
     },
     {
      "material": 170,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@3162",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 170,
      "mesh": 612,
-     "name": "@MeshInstance3D@3049",
+     "name": "@MeshInstance3D@3165",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -59141,7 +60285,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@3050",
+     "name": "@CollisionShape3D@3166",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -59165,8 +60309,8 @@
     },
     {
      "material": 170,
-     "mesh": 961,
-     "name": "@MeshInstance3D@3051",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@3167",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -59194,7 +60338,7 @@
   "prop/isles/sarcophagus/2": {
    "nodes": [
     {
-     "name": "@StaticBody3D@3052",
+     "name": "@StaticBody3D@3168",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -59218,8 +60362,34 @@
     },
     {
      "material": 170,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@3170",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 170,
      "mesh": 612,
-     "name": "@MeshInstance3D@3057",
+     "name": "@MeshInstance3D@3173",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -59243,7 +60413,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@3058",
+     "name": "@CollisionShape3D@3174",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -59267,8 +60437,8 @@
     },
     {
      "material": 170,
-     "mesh": 962,
-     "name": "@MeshInstance3D@3059",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@3175",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -59296,7 +60466,7 @@
   "prop/isles/sarcophagus/3": {
    "nodes": [
     {
-     "name": "@StaticBody3D@3060",
+     "name": "@StaticBody3D@3176",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -59320,8 +60490,34 @@
     },
     {
      "material": 170,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@3178",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 170,
      "mesh": 612,
-     "name": "@MeshInstance3D@3065",
+     "name": "@MeshInstance3D@3181",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -59345,7 +60541,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@3066",
+     "name": "@CollisionShape3D@3182",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -59369,8 +60565,8 @@
     },
     {
      "material": 170,
-     "mesh": 963,
-     "name": "@MeshInstance3D@3067",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@3183",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -59398,7 +60594,7 @@
   "prop/isles/sarcophagus/4": {
    "nodes": [
     {
-     "name": "@StaticBody3D@3068",
+     "name": "@StaticBody3D@3184",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -59422,8 +60618,34 @@
     },
     {
      "material": 170,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@3186",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 170,
      "mesh": 612,
-     "name": "@MeshInstance3D@3073",
+     "name": "@MeshInstance3D@3189",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -59447,7 +60669,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@3074",
+     "name": "@CollisionShape3D@3190",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -59471,8 +60693,8 @@
     },
     {
      "material": 170,
-     "mesh": 964,
-     "name": "@MeshInstance3D@3075",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@3191",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -59500,7 +60722,7 @@
   "prop/isles/sarcophagus/5": {
    "nodes": [
     {
-     "name": "@StaticBody3D@3076",
+     "name": "@StaticBody3D@3192",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -59524,8 +60746,34 @@
     },
     {
      "material": 170,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@3194",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 170,
      "mesh": 612,
-     "name": "@MeshInstance3D@3081",
+     "name": "@MeshInstance3D@3197",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -59549,7 +60797,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@3082",
+     "name": "@CollisionShape3D@3198",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -59573,8 +60821,8 @@
     },
     {
      "material": 170,
-     "mesh": 965,
-     "name": "@MeshInstance3D@3083",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@3199",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -67882,7 +69130,7 @@
   "prop/keep/pillar/0": {
    "nodes": [
     {
-     "name": "@StaticBody3D@4026",
+     "name": "@StaticBody3D@4178",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -67905,7 +69153,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@4030",
+     "name": "@CollisionShape3D@4187",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -67929,8 +69177,34 @@
     },
     {
      "material": 204,
-     "mesh": 1178,
-     "name": "@MeshInstance3D@4031",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@4188",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 242,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@4189",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -67958,7 +69232,7 @@
   "prop/keep/pillar/1": {
    "nodes": [
     {
-     "name": "@StaticBody3D@4032",
+     "name": "@StaticBody3D@4190",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -67981,7 +69255,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@4036",
+     "name": "@CollisionShape3D@4199",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -68005,8 +69279,34 @@
     },
     {
      "material": 204,
-     "mesh": 1179,
-     "name": "@MeshInstance3D@4037",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@4200",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 242,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@4201",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -68034,7 +69334,7 @@
   "prop/keep/pillar/2": {
    "nodes": [
     {
-     "name": "@StaticBody3D@4038",
+     "name": "@StaticBody3D@4202",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -68057,7 +69357,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@4042",
+     "name": "@CollisionShape3D@4211",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -68081,8 +69381,34 @@
     },
     {
      "material": 204,
-     "mesh": 1180,
-     "name": "@MeshInstance3D@4043",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@4212",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 242,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@4213",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -68110,7 +69436,7 @@
   "prop/keep/pillar/3": {
    "nodes": [
     {
-     "name": "@StaticBody3D@4044",
+     "name": "@StaticBody3D@4214",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -68133,7 +69459,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@4048",
+     "name": "@CollisionShape3D@4223",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -68157,8 +69483,34 @@
     },
     {
      "material": 204,
-     "mesh": 1181,
-     "name": "@MeshInstance3D@4049",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@4224",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 242,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@4225",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -68186,7 +69538,7 @@
   "prop/keep/pillar/4": {
    "nodes": [
     {
-     "name": "@StaticBody3D@4050",
+     "name": "@StaticBody3D@4226",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -68209,7 +69561,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@4054",
+     "name": "@CollisionShape3D@4235",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -68233,8 +69585,34 @@
     },
     {
      "material": 204,
-     "mesh": 1182,
-     "name": "@MeshInstance3D@4055",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@4236",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 242,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@4237",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -68262,7 +69640,7 @@
   "prop/keep/pillar/5": {
    "nodes": [
     {
-     "name": "@StaticBody3D@4056",
+     "name": "@StaticBody3D@4238",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -68285,7 +69663,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@4060",
+     "name": "@CollisionShape3D@4247",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -68309,8 +69687,34 @@
     },
     {
      "material": 204,
-     "mesh": 1183,
-     "name": "@MeshInstance3D@4061",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@4248",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 242,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@4249",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -68794,7 +70198,7 @@
   "prop/keep/sarcophagus/0": {
    "nodes": [
     {
-     "name": "@StaticBody3D@4569",
+     "name": "@StaticBody3D@4757",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -68818,8 +70222,34 @@
     },
     {
      "material": 204,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@4759",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 204,
      "mesh": 612,
-     "name": "@MeshInstance3D@4574",
+     "name": "@MeshInstance3D@4762",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -68843,7 +70273,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@4575",
+     "name": "@CollisionShape3D@4763",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -68867,8 +70297,8 @@
     },
     {
      "material": 204,
-     "mesh": 1297,
-     "name": "@MeshInstance3D@4576",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@4764",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -68896,7 +70326,7 @@
   "prop/keep/sarcophagus/1": {
    "nodes": [
     {
-     "name": "@StaticBody3D@4577",
+     "name": "@StaticBody3D@4765",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -68920,8 +70350,34 @@
     },
     {
      "material": 204,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@4767",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 204,
      "mesh": 612,
-     "name": "@MeshInstance3D@4582",
+     "name": "@MeshInstance3D@4770",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -68945,7 +70401,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@4583",
+     "name": "@CollisionShape3D@4771",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -68969,8 +70425,8 @@
     },
     {
      "material": 204,
-     "mesh": 1298,
-     "name": "@MeshInstance3D@4584",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@4772",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -68998,7 +70454,7 @@
   "prop/keep/sarcophagus/2": {
    "nodes": [
     {
-     "name": "@StaticBody3D@4585",
+     "name": "@StaticBody3D@4773",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -69022,8 +70478,34 @@
     },
     {
      "material": 204,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@4775",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 204,
      "mesh": 612,
-     "name": "@MeshInstance3D@4590",
+     "name": "@MeshInstance3D@4778",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -69047,7 +70529,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@4591",
+     "name": "@CollisionShape3D@4779",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -69071,8 +70553,8 @@
     },
     {
      "material": 204,
-     "mesh": 1299,
-     "name": "@MeshInstance3D@4592",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@4780",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -69100,7 +70582,7 @@
   "prop/keep/sarcophagus/3": {
    "nodes": [
     {
-     "name": "@StaticBody3D@4593",
+     "name": "@StaticBody3D@4781",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -69124,8 +70606,34 @@
     },
     {
      "material": 204,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@4783",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 204,
      "mesh": 612,
-     "name": "@MeshInstance3D@4598",
+     "name": "@MeshInstance3D@4786",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -69149,7 +70657,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@4599",
+     "name": "@CollisionShape3D@4787",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -69173,8 +70681,8 @@
     },
     {
      "material": 204,
-     "mesh": 1300,
-     "name": "@MeshInstance3D@4600",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@4788",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -69202,7 +70710,7 @@
   "prop/keep/sarcophagus/4": {
    "nodes": [
     {
-     "name": "@StaticBody3D@4601",
+     "name": "@StaticBody3D@4789",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -69226,8 +70734,34 @@
     },
     {
      "material": 204,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@4791",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 204,
      "mesh": 612,
-     "name": "@MeshInstance3D@4606",
+     "name": "@MeshInstance3D@4794",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -69251,7 +70785,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@4607",
+     "name": "@CollisionShape3D@4795",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -69275,8 +70809,8 @@
     },
     {
      "material": 204,
-     "mesh": 1301,
-     "name": "@MeshInstance3D@4608",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@4796",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -69304,7 +70838,7 @@
   "prop/keep/sarcophagus/5": {
    "nodes": [
     {
-     "name": "@StaticBody3D@4609",
+     "name": "@StaticBody3D@4797",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -69328,8 +70862,34 @@
     },
     {
      "material": 204,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@4799",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 204,
      "mesh": 612,
-     "name": "@MeshInstance3D@4614",
+     "name": "@MeshInstance3D@4802",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -69353,7 +70913,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@4615",
+     "name": "@CollisionShape3D@4803",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -69377,8 +70937,8 @@
     },
     {
      "material": 204,
-     "mesh": 1302,
-     "name": "@MeshInstance3D@4616",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@4804",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -80682,7 +82242,7 @@
   "prop/pit/pillar/0": {
    "nodes": [
     {
-     "name": "@StaticBody3D@5301",
+     "name": "@StaticBody3D@5489",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -80705,7 +82265,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@5305",
+     "name": "@CollisionShape3D@5498",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -80729,8 +82289,34 @@
     },
     {
      "material": 229,
-     "mesh": 1470,
-     "name": "@MeshInstance3D@5306",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@5499",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 243,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@5500",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -80758,7 +82344,7 @@
   "prop/pit/pillar/1": {
    "nodes": [
     {
-     "name": "@StaticBody3D@5307",
+     "name": "@StaticBody3D@5501",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -80781,7 +82367,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@5311",
+     "name": "@CollisionShape3D@5510",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -80805,8 +82391,34 @@
     },
     {
      "material": 229,
-     "mesh": 1471,
-     "name": "@MeshInstance3D@5312",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@5511",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 243,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@5512",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -80834,7 +82446,7 @@
   "prop/pit/pillar/2": {
    "nodes": [
     {
-     "name": "@StaticBody3D@5313",
+     "name": "@StaticBody3D@5513",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -80857,7 +82469,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@5317",
+     "name": "@CollisionShape3D@5522",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -80881,8 +82493,34 @@
     },
     {
      "material": 229,
-     "mesh": 1472,
-     "name": "@MeshInstance3D@5318",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@5523",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 243,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@5524",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -80910,7 +82548,7 @@
   "prop/pit/pillar/3": {
    "nodes": [
     {
-     "name": "@StaticBody3D@5319",
+     "name": "@StaticBody3D@5525",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -80933,7 +82571,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@5323",
+     "name": "@CollisionShape3D@5534",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -80957,8 +82595,34 @@
     },
     {
      "material": 229,
-     "mesh": 1473,
-     "name": "@MeshInstance3D@5324",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@5535",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 243,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@5536",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -80986,7 +82650,7 @@
   "prop/pit/pillar/4": {
    "nodes": [
     {
-     "name": "@StaticBody3D@5325",
+     "name": "@StaticBody3D@5537",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -81009,7 +82673,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@5329",
+     "name": "@CollisionShape3D@5546",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -81033,8 +82697,34 @@
     },
     {
      "material": 229,
-     "mesh": 1474,
-     "name": "@MeshInstance3D@5330",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@5547",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 243,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@5548",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -81062,7 +82752,7 @@
   "prop/pit/pillar/5": {
    "nodes": [
     {
-     "name": "@StaticBody3D@5331",
+     "name": "@StaticBody3D@5549",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -81085,7 +82775,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@5335",
+     "name": "@CollisionShape3D@5558",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -81109,8 +82799,34 @@
     },
     {
      "material": 229,
-     "mesh": 1475,
-     "name": "@MeshInstance3D@5336",
+     "mesh": 1524,
+     "name": "@MeshInstance3D@5559",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 243,
+     "mesh": 1525,
+     "name": "@MeshInstance3D@5560",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -81138,7 +82854,7 @@
   "prop/pit/sarcophagus/0": {
    "nodes": [
     {
-     "name": "@StaticBody3D@5337",
+     "name": "@StaticBody3D@5561",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -81162,8 +82878,34 @@
     },
     {
      "material": 229,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@5563",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 229,
      "mesh": 612,
-     "name": "@MeshInstance3D@5342",
+     "name": "@MeshInstance3D@5566",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -81187,7 +82929,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@5343",
+     "name": "@CollisionShape3D@5567",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -81211,8 +82953,8 @@
     },
     {
      "material": 229,
-     "mesh": 1476,
-     "name": "@MeshInstance3D@5344",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@5568",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -81240,7 +82982,7 @@
   "prop/pit/sarcophagus/1": {
    "nodes": [
     {
-     "name": "@StaticBody3D@5345",
+     "name": "@StaticBody3D@5569",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -81264,8 +83006,34 @@
     },
     {
      "material": 229,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@5571",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 229,
      "mesh": 612,
-     "name": "@MeshInstance3D@5350",
+     "name": "@MeshInstance3D@5574",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -81289,7 +83057,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@5351",
+     "name": "@CollisionShape3D@5575",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -81313,8 +83081,8 @@
     },
     {
      "material": 229,
-     "mesh": 1477,
-     "name": "@MeshInstance3D@5352",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@5576",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -81342,7 +83110,7 @@
   "prop/pit/sarcophagus/2": {
    "nodes": [
     {
-     "name": "@StaticBody3D@5353",
+     "name": "@StaticBody3D@5577",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -81366,8 +83134,34 @@
     },
     {
      "material": 229,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@5579",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 229,
      "mesh": 612,
-     "name": "@MeshInstance3D@5358",
+     "name": "@MeshInstance3D@5582",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -81391,7 +83185,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@5359",
+     "name": "@CollisionShape3D@5583",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -81415,8 +83209,8 @@
     },
     {
      "material": 229,
-     "mesh": 1478,
-     "name": "@MeshInstance3D@5360",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@5584",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -81444,7 +83238,7 @@
   "prop/pit/sarcophagus/3": {
    "nodes": [
     {
-     "name": "@StaticBody3D@5361",
+     "name": "@StaticBody3D@5585",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -81468,8 +83262,34 @@
     },
     {
      "material": 229,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@5587",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 229,
      "mesh": 612,
-     "name": "@MeshInstance3D@5366",
+     "name": "@MeshInstance3D@5590",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -81493,7 +83313,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@5367",
+     "name": "@CollisionShape3D@5591",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -81517,8 +83337,8 @@
     },
     {
      "material": 229,
-     "mesh": 1479,
-     "name": "@MeshInstance3D@5368",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@5592",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -81546,7 +83366,7 @@
   "prop/pit/sarcophagus/4": {
    "nodes": [
     {
-     "name": "@StaticBody3D@5369",
+     "name": "@StaticBody3D@5593",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -81570,8 +83390,34 @@
     },
     {
      "material": 229,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@5595",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 229,
      "mesh": 612,
-     "name": "@MeshInstance3D@5374",
+     "name": "@MeshInstance3D@5598",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -81595,7 +83441,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@5375",
+     "name": "@CollisionShape3D@5599",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -81619,8 +83465,8 @@
     },
     {
      "material": 229,
-     "mesh": 1480,
-     "name": "@MeshInstance3D@5376",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@5600",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -81648,7 +83494,7 @@
   "prop/pit/sarcophagus/5": {
    "nodes": [
     {
-     "name": "@StaticBody3D@5377",
+     "name": "@StaticBody3D@5601",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -81672,8 +83518,34 @@
     },
     {
      "material": 229,
+     "mesh": 1526,
+     "name": "@MeshInstance3D@5603",
+     "parent": 0,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.449999988079071,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 229,
      "mesh": 612,
-     "name": "@MeshInstance3D@5382",
+     "name": "@MeshInstance3D@5606",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -81697,7 +83569,7 @@
      ]
     },
     {
-     "name": "@CollisionShape3D@5383",
+     "name": "@CollisionShape3D@5607",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -81721,8 +83593,8 @@
     },
     {
      "material": 229,
-     "mesh": 1481,
-     "name": "@MeshInstance3D@5384",
+     "mesh": 1527,
+     "name": "@MeshInstance3D@5608",
      "parent": 0,
      "shadow": true,
      "visible": true,
@@ -84825,7 +86697,7 @@
   "torch": {
    "nodes": [
     {
-     "name": "@Node3D@5439",
+     "name": "@Node3D@5663",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -84848,7 +86720,7 @@
      ]
     },
     {
-     "name": "@Node3D@5440",
+     "name": "@Node3D@5664",
      "parent": 0,
      "visible": true,
      "xf": [
@@ -84871,9 +86743,9 @@
      ]
     },
     {
-     "material": 233,
-     "mesh": 1514,
-     "name": "@MeshInstance3D@5441",
+     "material": 114,
+     "mesh": 1528,
+     "name": "@MeshInstance3D@5665",
      "parent": 1,
      "shadow": true,
      "visible": true,
@@ -84897,9 +86769,9 @@
      ]
     },
     {
-     "material": 234,
-     "mesh": 1515,
-     "name": "@MeshInstance3D@5442",
+     "material": 129,
+     "mesh": 1529,
+     "name": "@MeshInstance3D@5666",
      "parent": 1,
      "shadow": true,
      "visible": true,
@@ -84917,13 +86789,65 @@
       1.0,
       0,
       0.0,
-      0.100000001490116,
+      -0.0549999997019768,
       0.0,
       1
      ]
     },
     {
-     "name": "@CPUParticles3D@5443",
+     "material": 129,
+     "mesh": 1530,
+     "name": "@MeshInstance3D@5667",
+     "parent": 1,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0199999995529652,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 234,
+     "mesh": 1531,
+     "name": "@MeshInstance3D@5668",
+     "parent": 1,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      0.990268051624298,
+      -0.139173105359077,
+      0.0,
+      0,
+      0.2574702501297,
+      1.83199596405029,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.140000000596046,
+      0.0,
+      1
+     ]
+    },
+    {
+     "name": "@CPUParticles3D@5669",
      "parent": 1,
      "particles": {
       "amount": 14,
@@ -84985,7 +86909,7 @@
       "range": 11.0,
       "shadow": false
      },
-     "name": "@OmniLight3D@5444",
+     "name": "@OmniLight3D@5670",
      "parent": 1,
      "visible": true,
      "xf": [
@@ -85065,23 +86989,27 @@
   },
   "wizard": {
    "named": {
-    "arm_l": 17,
-    "arm_r": 14,
-    "blade": 37,
+    "arm_l": 27,
+    "arm_r": 21,
+    "blade": 45,
     "body": 1,
-    "gem": 35,
-    "hat": 26,
-    "leg_l": 5,
+    "fore_l": 29,
+    "fore_r": 23,
+    "gem": 43,
+    "hat": 36,
+    "knee_l": 8,
+    "knee_r": 3,
+    "leg_l": 7,
     "leg_r": 2,
     "root": 0,
-    "staff": 30,
-    "steel": 38,
-    "stone": 44,
-    "sword": 36
+    "staff": 38,
+    "steel": 46,
+    "stone": 52,
+    "sword": 44
    },
    "nodes": [
     {
-     "name": "@Node3D@698",
+     "name": "@Node3D@706",
      "parent": -1,
      "visible": true,
      "xf": [
@@ -85150,10 +87078,33 @@
      ]
     },
     {
-     "material": 94,
-     "mesh": 337,
-     "name": "@MeshInstance3D@651",
+     "name": "@Node3D@651",
      "parent": 2,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      -0.275000005960464,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 95,
+     "mesh": 1532,
+     "name": "@MeshInstance3D@653",
+     "parent": 3,
      "shadow": true,
      "visible": true,
      "xf": [
@@ -85170,7 +87121,7 @@
       1.0,
       0,
       0.0,
-      0.0,
+      -0.119999997317791,
       0.0,
       1
      ]
@@ -85178,6 +87129,32 @@
     {
      "material": 95,
      "mesh": 338,
+     "name": "@MeshInstance3D@654",
+     "parent": 3,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      -0.275000005960464,
+      0.0350000001490116,
+      1
+     ]
+    },
+    {
+     "material": 244,
+     "mesh": 1533,
      "name": "@MeshInstance3D@652",
      "parent": 2,
      "shadow": true,
@@ -85196,13 +87173,13 @@
       1.0,
       0,
       0.0,
-      -0.550000011920929,
-      0.0350000001490116,
+      -0.140000000596046,
+      0.0,
       1
      ]
     },
     {
-     "name": "@Node3D@653",
+     "name": "@Node3D@655",
      "parent": 1,
      "visible": true,
      "xf": [
@@ -85225,10 +87202,33 @@
      ]
     },
     {
-     "material": 94,
-     "mesh": 339,
-     "name": "@MeshInstance3D@654",
-     "parent": 5,
+     "name": "@Node3D@656",
+     "parent": 7,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      -0.275000005960464,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 95,
+     "mesh": 1532,
+     "name": "@MeshInstance3D@658",
+     "parent": 8,
      "shadow": true,
      "visible": true,
      "xf": [
@@ -85245,7 +87245,7 @@
       1.0,
       0,
       0.0,
-      0.0,
+      -0.119999997317791,
       0.0,
       1
      ]
@@ -85253,8 +87253,8 @@
     {
      "material": 95,
      "mesh": 340,
-     "name": "@MeshInstance3D@655",
-     "parent": 5,
+     "name": "@MeshInstance3D@659",
+     "parent": 8,
      "shadow": true,
      "visible": true,
      "xf": [
@@ -85271,15 +87271,41 @@
       1.0,
       0,
       0.0,
-      -0.550000011920929,
+      -0.275000005960464,
       0.0350000001490116,
       1
      ]
     },
     {
-     "material": 96,
+     "material": 244,
+     "mesh": 1533,
+     "name": "@MeshInstance3D@657",
+     "parent": 7,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      -0.140000000596046,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 245,
      "mesh": 341,
-     "name": "@MeshInstance3D@656",
+     "name": "@MeshInstance3D@660",
      "parent": 1,
      "shadow": true,
      "visible": true,
@@ -85303,9 +87329,9 @@
      ]
     },
     {
-     "material": 97,
-     "mesh": 342,
-     "name": "@MeshInstance3D@657",
+     "material": 96,
+     "mesh": 1534,
+     "name": "@MeshInstance3D@661",
      "parent": 1,
      "script": "res://src/actors/robe.gd",
      "shadow": true,
@@ -85332,7 +87358,7 @@
     {
      "material": 95,
      "mesh": 343,
-     "name": "@MeshInstance3D@658",
+     "name": "@MeshInstance3D@662",
      "parent": 1,
      "shadow": true,
      "visible": true,
@@ -85358,7 +87384,7 @@
     {
      "material": 98,
      "mesh": 344,
-     "name": "@MeshInstance3D@659",
+     "name": "@MeshInstance3D@663",
      "parent": 1,
      "shadow": true,
      "visible": true,
@@ -85384,7 +87410,7 @@
     {
      "material": 95,
      "mesh": 345,
-     "name": "@MeshInstance3D@660",
+     "name": "@MeshInstance3D@664",
      "parent": 1,
      "shadow": true,
      "visible": true,
@@ -85408,391 +87434,10 @@
      ]
     },
     {
-     "material": 99,
-     "mesh": 346,
-     "name": "@MeshInstance3D@661",
+     "material": 246,
+     "mesh": 1535,
+     "name": "@MeshInstance3D@665",
      "parent": 1,
-     "shadow": true,
-     "visible": true,
-     "xf": [
-      1.10000002384186,
-      0.0,
-      0.0,
-      0,
-      0.0,
-      1.0,
-      0.0,
-      0,
-      0.0,
-      0.0,
-      0.949999988079071,
-      0,
-      0.0,
-      0.0,
-      0.0,
-      1
-     ]
-    },
-    {
-     "name": "@Node3D@662",
-     "parent": 1,
-     "visible": true,
-     "xf": [
-      1.0,
-      0.0,
-      0.0,
-      0,
-      0.0,
-      1.0,
-      0.0,
-      0,
-      0.0,
-      0.0,
-      1.0,
-      0,
-      0.28999999165535,
-      1.03999996185303,
-      0.0199999995529652,
-      1
-     ]
-    },
-    {
-     "material": 96,
-     "mesh": 347,
-     "name": "@MeshInstance3D@663",
-     "parent": 14,
-     "shadow": true,
-     "visible": true,
-     "xf": [
-      1.0,
-      0.0,
-      0.0,
-      0,
-      0.0,
-      1.0,
-      0.0,
-      0,
-      0.0,
-      0.0,
-      1.0,
-      0,
-      0.0,
-      0.0,
-      0.0,
-      1
-     ]
-    },
-    {
-     "material": 100,
-     "mesh": 348,
-     "name": "@MeshInstance3D@664",
-     "parent": 14,
-     "shadow": true,
-     "visible": true,
-     "xf": [
-      1.0,
-      0.0,
-      0.0,
-      0,
-      0.0,
-      1.0,
-      0.0,
-      0,
-      0.0,
-      0.0,
-      1.0,
-      0,
-      0.0,
-      -0.449999988079071,
-      0.0,
-      1
-     ]
-    },
-    {
-     "name": "@Node3D@665",
-     "parent": 1,
-     "visible": true,
-     "xf": [
-      1.0,
-      0.0,
-      0.0,
-      0,
-      0.0,
-      1.0,
-      0.0,
-      0,
-      0.0,
-      0.0,
-      1.0,
-      0,
-      -0.28999999165535,
-      1.03999996185303,
-      0.0199999995529652,
-      1
-     ]
-    },
-    {
-     "material": 96,
-     "mesh": 349,
-     "name": "@MeshInstance3D@666",
-     "parent": 17,
-     "shadow": true,
-     "visible": true,
-     "xf": [
-      1.0,
-      0.0,
-      0.0,
-      0,
-      0.0,
-      1.0,
-      0.0,
-      0,
-      0.0,
-      0.0,
-      1.0,
-      0,
-      0.0,
-      0.0,
-      0.0,
-      1
-     ]
-    },
-    {
-     "material": 100,
-     "mesh": 350,
-     "name": "@MeshInstance3D@667",
-     "parent": 17,
-     "shadow": true,
-     "visible": true,
-     "xf": [
-      1.0,
-      0.0,
-      0.0,
-      0,
-      0.0,
-      1.0,
-      0.0,
-      0,
-      0.0,
-      0.0,
-      1.0,
-      0,
-      0.0,
-      -0.449999988079071,
-      0.0,
-      1
-     ]
-    },
-    {
-     "material": 100,
-     "mesh": 351,
-     "name": "@MeshInstance3D@668",
-     "parent": 1,
-     "shadow": true,
-     "visible": true,
-     "xf": [
-      1.0,
-      0.0,
-      0.0,
-      0,
-      0.0,
-      1.0,
-      0.0,
-      0,
-      0.0,
-      0.0,
-      1.0,
-      0,
-      0.0,
-      1.29999995231628,
-      0.0299999993294477,
-      1
-     ]
-    },
-    {
-     "material": 100,
-     "mesh": 352,
-     "name": "@MeshInstance3D@669",
-     "parent": 1,
-     "shadow": true,
-     "visible": true,
-     "xf": [
-      1.0,
-      0.0,
-      0.0,
-      0,
-      0.0,
-      1.0,
-      0.0,
-      0,
-      0.0,
-      0.0,
-      1.0,
-      0,
-      0.0,
-      0.0,
-      0.0,
-      1
-     ]
-    },
-    {
-     "material": 101,
-     "mesh": 353,
-     "name": "@MeshInstance3D@670",
-     "parent": 1,
-     "shadow": true,
-     "visible": true,
-     "xf": [
-      1.0,
-      0.0,
-      0.0,
-      0,
-      0.0,
-      1.0,
-      0.0,
-      0,
-      0.0,
-      0.0,
-      1.0,
-      0,
-      0.0500000007450581,
-      1.33000004291534,
-      0.144999995827675,
-      1
-     ]
-    },
-    {
-     "material": 101,
-     "mesh": 354,
-     "name": "@MeshInstance3D@671",
-     "parent": 1,
-     "shadow": true,
-     "visible": true,
-     "xf": [
-      1.0,
-      0.0,
-      0.0,
-      0,
-      0.0,
-      1.0,
-      0.0,
-      0,
-      0.0,
-      0.0,
-      1.0,
-      0,
-      -0.0500000007450581,
-      1.33000004291534,
-      0.144999995827675,
-      1
-     ]
-    },
-    {
-     "material": 102,
-     "mesh": 355,
-     "name": "@MeshInstance3D@672",
-     "parent": 1,
-     "shadow": true,
-     "visible": true,
-     "xf": [
-      1.0,
-      0.0,
-      0.0,
-      0,
-      0.0,
-      1.0,
-      0.0,
-      0,
-      0.0,
-      0.0,
-      1.0,
-      0,
-      0.0,
-      1.29999995231628,
-      -0.0299999993294477,
-      1
-     ]
-    },
-    {
-     "material": 102,
-     "mesh": 356,
-     "name": "@MeshInstance3D@673",
-     "parent": 1,
-     "shadow": true,
-     "visible": true,
-     "xf": [
-      1.0,
-      0.0,
-      0.0,
-      0,
-      0.0,
-      1.0,
-      0.0,
-      0,
-      0.0,
-      0.0,
-      0.75,
-      0,
-      0.0,
-      0.0,
-      0.0,
-      1
-     ]
-    },
-    {
-     "name": "@Node3D@674",
-     "parent": 1,
-     "visible": true,
-     "xf": [
-      1.0,
-      0.0,
-      0.0,
-      0,
-      0.0,
-      1.0,
-      0.0,
-      0,
-      0.0,
-      0.0,
-      1.0,
-      0,
-      0.0,
-      1.37999999523163,
-      0.0,
-      1
-     ]
-    },
-    {
-     "material": 103,
-     "mesh": 357,
-     "name": "@MeshInstance3D@675",
-     "parent": 26,
-     "shadow": true,
-     "visible": true,
-     "xf": [
-      1.0,
-      0.0,
-      0.0,
-      0,
-      0.0,
-      1.0,
-      0.0,
-      0,
-      0.0,
-      0.0,
-      1.0,
-      0,
-      0.0,
-      0.0,
-      0.0,
-      1
-     ]
-    },
-    {
-     "material": 103,
-     "mesh": 358,
-     "name": "@MeshInstance3D@676",
-     "parent": 26,
      "shadow": true,
      "visible": true,
      "xf": [
@@ -85816,9 +87461,9 @@
     },
     {
      "material": 95,
-     "mesh": 359,
-     "name": "@MeshInstance3D@677",
-     "parent": 26,
+     "mesh": 1536,
+     "name": "@MeshInstance3D@666",
+     "parent": 1,
      "shadow": true,
      "visible": true,
      "xf": [
@@ -85835,13 +87480,492 @@
       1.0,
       0,
       0.0,
-      0.0399999991059303,
+      0.0,
       0.0,
       1
      ]
     },
     {
-     "name": "@Node3D@678",
+     "material": 247,
+     "mesh": 1537,
+     "name": "@MeshInstance3D@667",
+     "parent": 1,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.12999999523163,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      0.949999988079071,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 248,
+     "mesh": 1538,
+     "name": "@MeshInstance3D@668",
+     "parent": 1,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      0.913545429706573,
+      0.0,
+      -0.406736642122269,
+      0,
+      0.365572482347488,
+      0.438371151685715,
+      0.821089208126068,
+      0,
+      0.178301617503166,
+      -0.898794054985046,
+      0.400471955537796,
+      0,
+      0.162000000476837,
+      1.07599997520447,
+      0.25900000333786,
+      1
+     ]
+    },
+    {
+     "name": "@Node3D@669",
+     "parent": 1,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.273000001907349,
+      1.05999994277954,
+      0.0199999995529652,
+      1
+     ]
+    },
+    {
+     "material": 245,
+     "mesh": 1539,
+     "name": "@MeshInstance3D@670",
+     "parent": 21,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "name": "@Node3D@671",
+     "parent": 1,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.273000001907349,
+      0.809999942779541,
+      0.0199999995529652,
+      1
+     ]
+    },
+    {
+     "material": 95,
+     "mesh": 1540,
+     "name": "@MeshInstance3D@672",
+     "parent": 23,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      -0.104999996721745,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 98,
+     "mesh": 1541,
+     "name": "@MeshInstance3D@673",
+     "parent": 23,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      -0.180000007152557,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 95,
+     "mesh": 1542,
+     "name": "@MeshInstance3D@674",
+     "parent": 23,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      -0.25,
+      0.0,
+      1
+     ]
+    },
+    {
+     "name": "@Node3D@675",
+     "parent": 1,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      -0.273000001907349,
+      1.05999994277954,
+      0.0199999995529652,
+      1
+     ]
+    },
+    {
+     "material": 245,
+     "mesh": 1539,
+     "name": "@MeshInstance3D@676",
+     "parent": 27,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "name": "@Node3D@677",
+     "parent": 1,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      -0.273000001907349,
+      0.809999942779541,
+      0.0199999995529652,
+      1
+     ]
+    },
+    {
+     "material": 95,
+     "mesh": 1540,
+     "name": "@MeshInstance3D@678",
+     "parent": 29,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      -0.104999996721745,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 98,
+     "mesh": 1541,
+     "name": "@MeshInstance3D@679",
+     "parent": 29,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      -0.180000007152557,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 95,
+     "mesh": 1543,
+     "name": "@MeshInstance3D@680",
+     "parent": 29,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      -0.25,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 249,
+     "mesh": 1544,
+     "name": "@MeshInstance3D@681",
+     "parent": 1,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      1.33500003814697,
+      0.0520000010728836,
+      1
+     ]
+    },
+    {
+     "material": 249,
+     "mesh": 1545,
+     "name": "@MeshInstance3D@682",
+     "parent": 1,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 250,
+     "mesh": 1546,
+     "name": "@MeshInstance3D@683",
+     "parent": 1,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "name": "@Node3D@684",
+     "parent": 1,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      1.35000002384186,
+      0.0,
+      1
+     ]
+    },
+    {
+     "material": 251,
+     "mesh": 1547,
+     "name": "@MeshInstance3D@685",
+     "parent": 36,
+     "shadow": true,
+     "visible": true,
+     "xf": [
+      1.0,
+      0.0,
+      0.0,
+      0,
+      0.0,
+      1.0,
+      0.0,
+      0,
+      0.0,
+      0.0,
+      1.0,
+      0,
+      0.0,
+      0.0,
+      0.0,
+      1
+     ]
+    },
+    {
+     "name": "@Node3D@686",
      "parent": 1,
      "visible": true,
      "xf": [
@@ -85866,8 +87990,8 @@
     {
      "material": 104,
      "mesh": 360,
-     "name": "@MeshInstance3D@679",
-     "parent": 30,
+     "name": "@MeshInstance3D@687",
+     "parent": 38,
      "shadow": true,
      "visible": true,
      "xf": [
@@ -85892,8 +88016,8 @@
     {
      "material": 104,
      "mesh": 361,
-     "name": "@MeshInstance3D@680",
-     "parent": 30,
+     "name": "@MeshInstance3D@688",
+     "parent": 38,
      "shadow": true,
      "visible": true,
      "xf": [
@@ -85918,8 +88042,8 @@
     {
      "material": 104,
      "mesh": 362,
-     "name": "@MeshInstance3D@681",
-     "parent": 30,
+     "name": "@MeshInstance3D@689",
+     "parent": 38,
      "shadow": true,
      "visible": true,
      "xf": [
@@ -85944,8 +88068,8 @@
     {
      "material": 104,
      "mesh": 363,
-     "name": "@MeshInstance3D@682",
-     "parent": 30,
+     "name": "@MeshInstance3D@690",
+     "parent": 38,
      "shadow": true,
      "visible": true,
      "xf": [
@@ -85970,8 +88094,8 @@
     {
      "material": 105,
      "mesh": 364,
-     "name": "@MeshInstance3D@683",
-     "parent": 30,
+     "name": "@MeshInstance3D@691",
+     "parent": 38,
      "shadow": true,
      "visible": true,
      "xf": [
@@ -85994,7 +88118,7 @@
      ]
     },
     {
-     "name": "@Node3D@684",
+     "name": "@Node3D@692",
      "parent": 1,
      "visible": true,
      "xf": [
@@ -86017,8 +88141,8 @@
      ]
     },
     {
-     "name": "@Node3D@685",
-     "parent": 36,
+     "name": "@Node3D@693",
+     "parent": 44,
      "visible": true,
      "xf": [
       1.0,
@@ -86042,8 +88166,8 @@
     {
      "material": 106,
      "mesh": 365,
-     "name": "@MeshInstance3D@686",
-     "parent": 37,
+     "name": "@MeshInstance3D@694",
+     "parent": 45,
      "shadow": true,
      "visible": true,
      "xf": [
@@ -86068,8 +88192,8 @@
     {
      "material": 107,
      "mesh": 366,
-     "name": "@MeshInstance3D@687",
-     "parent": 36,
+     "name": "@MeshInstance3D@695",
+     "parent": 44,
      "shadow": true,
      "visible": true,
      "xf": [
@@ -86093,9 +88217,9 @@
     },
     {
      "material": 107,
-     "mesh": 367,
-     "name": "@MeshInstance3D@688",
-     "parent": 36,
+     "mesh": 369,
+     "name": "@MeshInstance3D@696",
+     "parent": 44,
      "shadow": true,
      "visible": true,
      "xf": [
@@ -86119,9 +88243,9 @@
     },
     {
      "material": 108,
-     "mesh": 368,
-     "name": "@MeshInstance3D@689",
-     "parent": 36,
+     "mesh": 370,
+     "name": "@MeshInstance3D@697",
+     "parent": 44,
      "shadow": true,
      "visible": true,
      "xf": [
@@ -86146,8 +88270,8 @@
     {
      "material": 107,
      "mesh": 369,
-     "name": "@MeshInstance3D@690",
-     "parent": 36,
+     "name": "@MeshInstance3D@698",
+     "parent": 44,
      "shadow": true,
      "visible": true,
      "xf": [
@@ -86172,8 +88296,8 @@
     {
      "material": 108,
      "mesh": 370,
-     "name": "@MeshInstance3D@691",
-     "parent": 36,
+     "name": "@MeshInstance3D@699",
+     "parent": 44,
      "shadow": true,
      "visible": true,
      "xf": [
@@ -86198,8 +88322,8 @@
     {
      "material": 109,
      "mesh": 371,
-     "name": "@MeshInstance3D@692",
-     "parent": 36,
+     "name": "@MeshInstance3D@700",
+     "parent": 44,
      "shadow": true,
      "visible": true,
      "xf": [
@@ -86224,8 +88348,8 @@
     {
      "material": 110,
      "mesh": 372,
-     "name": "@MeshInstance3D@693",
-     "parent": 36,
+     "name": "@MeshInstance3D@701",
+     "parent": 44,
      "shadow": true,
      "visible": true,
      "xf": [
@@ -86249,9 +88373,9 @@
     },
     {
      "material": 108,
-     "mesh": 373,
-     "name": "@MeshInstance3D@694",
-     "parent": 36,
+     "mesh": 375,
+     "name": "@MeshInstance3D@702",
+     "parent": 44,
      "shadow": true,
      "visible": true,
      "xf": [
@@ -86275,9 +88399,9 @@
     },
     {
      "material": 108,
-     "mesh": 374,
-     "name": "@MeshInstance3D@695",
-     "parent": 36,
+     "mesh": 375,
+     "name": "@MeshInstance3D@703",
+     "parent": 44,
      "shadow": true,
      "visible": true,
      "xf": [
@@ -86302,8 +88426,8 @@
     {
      "material": 108,
      "mesh": 375,
-     "name": "@MeshInstance3D@696",
-     "parent": 36,
+     "name": "@MeshInstance3D@704",
+     "parent": 44,
      "shadow": true,
      "visible": true,
      "xf": [
@@ -86328,8 +88452,8 @@
     {
      "material": 108,
      "mesh": 376,
-     "name": "@MeshInstance3D@697",
-     "parent": 36,
+     "name": "@MeshInstance3D@705",
+     "parent": 44,
      "shadow": true,
      "visible": true,
      "xf": [
@@ -96770,6 +98894,345 @@
     "strength": 0.75
    },
    "shader": "halo",
+   "type": "ShaderMaterial"
+  },
+  {
+   "params": {
+    "color": [
+     0.315750002861023,
+     0.29025000333786,
+     0.277500033378601,
+     1.0
+    ],
+    "moss": [
+     0.119999997317791,
+     0.159999996423721,
+     0.0799999982118607,
+     1.0
+    ],
+    "moss_amount": 0.25
+   },
+   "shader": "stone",
+   "type": "ShaderMaterial"
+  },
+  {
+   "params": {
+    "color": [
+     0.264750003814697,
+     0.277500033378601,
+     0.283874988555908,
+     1.0
+    ],
+    "moss": [
+     0.119999997317791,
+     0.159999996423721,
+     0.0799999982118607,
+     1.0
+    ],
+    "moss_amount": 0.5
+   },
+   "shader": "stone",
+   "type": "ShaderMaterial"
+  },
+  {
+   "params": {
+    "color": [
+     0.303000003099442,
+     0.296625018119812,
+     0.29025000333786,
+     1.0
+    ],
+    "moss": [
+     0.119999997317791,
+     0.159999996423721,
+     0.0799999982118607,
+     1.0
+    ],
+    "moss_amount": 0.6
+   },
+   "shader": "stone",
+   "type": "ShaderMaterial"
+  },
+  {
+   "params": {
+    "color": [
+     0.277500033378601,
+     0.303000003099442,
+     0.29025000333786,
+     1.0
+    ],
+    "moss": [
+     0.119999997317791,
+     0.159999996423721,
+     0.0799999982118607,
+     1.0
+    ],
+    "moss_amount": 0.7
+   },
+   "shader": "stone",
+   "type": "ShaderMaterial"
+  },
+  {
+   "params": {
+    "color": [
+     0.373124986886978,
+     0.392250001430511,
+     0.436874985694885,
+     1.0
+    ],
+    "moss": [
+     0.119999997317791,
+     0.159999996423721,
+     0.0799999982118607,
+     1.0
+    ],
+    "moss_amount": 0.7
+   },
+   "shader": "stone",
+   "type": "ShaderMaterial"
+  },
+  {
+   "params": {
+    "color": [
+     0.245625019073486,
+     0.213750004768372,
+     0.207375019788742,
+     1.0
+    ],
+    "moss": [
+     0.119999997317791,
+     0.159999996423721,
+     0.0799999982118607,
+     1.0
+    ],
+    "moss_amount": 0.5
+   },
+   "shader": "stone",
+   "type": "ShaderMaterial"
+  },
+  {
+   "params": {
+    "color": [
+     0.147994011640549,
+     0.0739970058202744,
+     0.0739970058202744,
+     1.0
+    ],
+    "weave": 120.0
+   },
+   "shader": "cloth",
+   "type": "ShaderMaterial"
+  },
+  {
+   "params": {
+    "color": [
+     0.384400010108948,
+     0.192200005054474,
+     0.192200005054474,
+     1.0
+    ],
+    "weave": 90.0
+   },
+   "shader": "cloth",
+   "type": "ShaderMaterial"
+  },
+  {
+   "params": {
+    "color": [
+     0.31139200925827,
+     0.174696013331413,
+     0.170696005225182,
+     1.0
+    ],
+    "weave": 70.0
+   },
+   "shader": "cloth",
+   "type": "ShaderMaterial"
+  },
+  {
+   "params": {
+    "color": [
+     0.211420014500618,
+     0.105710007250309,
+     0.105710007250309,
+     1.0
+    ],
+    "weave": 110.0
+   },
+   "shader": "cloth",
+   "type": "ShaderMaterial"
+  },
+  {
+   "additive": false,
+   "albedo": [
+    0.550000011920929,
+    0.400000005960464,
+    0.230000004172325,
+    1.0
+   ],
+   "albedo_texture": -1,
+   "billboard": 0,
+   "emission": null,
+   "emission_energy": 1.0,
+   "metallic": 0.550000011920929,
+   "normal_scale": 1.0,
+   "normal_texture": -1,
+   "rim": 0.0,
+   "roughness": 0.519999980926514,
+   "transparent": false,
+   "triplanar": false,
+   "two_sided": false,
+   "type": "StandardMaterial3D",
+   "unshaded": false,
+   "uv1_scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "vertex_color": true,
+   "vertex_color_srgb": false
+  },
+  {
+   "additive": false,
+   "albedo": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "albedo_ramp": {
+    "colors": [
+     [
+      0.239999994635582,
+      0.159999996423721,
+      0.129999995231628,
+      1.0
+     ],
+     [
+      0.389999985694885,
+      0.26800000667572,
+      0.208000004291534,
+      1.0
+     ],
+     [
+      0.490000009536743,
+      0.340000003576279,
+      0.259999990463257,
+      1.0
+     ],
+     [
+      0.520600020885468,
+      0.379599988460541,
+      0.304399996995926,
+      1.0
+     ]
+    ],
+    "interpolation": 0,
+    "offsets": [
+     0.100000001490116,
+     0.379999995231628,
+     0.550000011920929,
+     0.850000023841858
+    ]
+   },
+   "albedo_texture": 96,
+   "billboard": 0,
+   "emission": null,
+   "emission_energy": 1.0,
+   "metallic": 0.0,
+   "normal_scale": 0.200000002980232,
+   "normal_texture": 97,
+   "rim": 0.0,
+   "roughness": 0.699999988079071,
+   "transparent": false,
+   "triplanar": true,
+   "two_sided": false,
+   "type": "StandardMaterial3D",
+   "unshaded": false,
+   "uv1_scale": [
+    5.0,
+    5.0,
+    5.0
+   ],
+   "vertex_color": true,
+   "vertex_color_srgb": false
+  },
+  {
+   "additive": false,
+   "albedo": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "albedo_ramp": {
+    "colors": [
+     [
+      0.170000001788139,
+      0.150000005960464,
+      0.140000000596046,
+      1.0
+     ],
+     [
+      0.356000006198883,
+      0.336000025272369,
+      0.307999968528748,
+      1.0
+     ],
+     [
+      0.479999989271164,
+      0.46000000834465,
+      0.419999986886978,
+      1.0
+     ],
+     [
+      0.51120001077652,
+      0.492399990558624,
+      0.454799979925156,
+      1.0
+     ]
+    ],
+    "interpolation": 0,
+    "offsets": [
+     0.100000001490116,
+     0.379999995231628,
+     0.550000011920929,
+     0.850000023841858
+    ]
+   },
+   "albedo_texture": 4,
+   "billboard": 0,
+   "emission": null,
+   "emission_energy": 1.0,
+   "metallic": 0.0,
+   "normal_scale": 0.899999976158142,
+   "normal_texture": 5,
+   "rim": 0.0,
+   "roughness": 0.949999988079071,
+   "transparent": false,
+   "triplanar": true,
+   "two_sided": false,
+   "type": "StandardMaterial3D",
+   "unshaded": false,
+   "uv1_scale": [
+    12.0,
+    12.0,
+    12.0
+   ],
+   "vertex_color": true,
+   "vertex_color_srgb": false
+  },
+  {
+   "params": {
+    "color": [
+     0.334428012371063,
+     0.167214006185532,
+     0.167214006185532,
+     1.0
+    ],
+    "weave": 145.0
+   },
+   "shader": "cloth",
    "type": "ShaderMaterial"
   }
  ],
@@ -139333,6 +141796,790 @@
     }
    ],
    "type": "QuadMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22049952,
+      520
+     ],
+     "indices": [
+      22052032,
+      720
+     ],
+     "material": -1,
+     "normals": [
+      22047352,
+      390
+     ],
+     "positions": [
+      22045792,
+      390
+     ],
+     "uvs": [
+      22048912,
+      260
+     ]
+    }
+   ],
+   "type": "ArrayMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22059072,
+      520
+     ],
+     "indices": [
+      22061152,
+      720
+     ],
+     "material": -1,
+     "normals": [
+      22056472,
+      390
+     ],
+     "positions": [
+      22054912,
+      390
+     ],
+     "uvs": [
+      22058032,
+      260
+     ]
+    }
+   ],
+   "type": "ArrayMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22069600,
+      696
+     ],
+     "indices": [
+      22072384,
+      900
+     ],
+     "material": -1,
+     "normals": [
+      22066120,
+      522
+     ],
+     "positions": [
+      22064032,
+      522
+     ],
+     "uvs": [
+      22068208,
+      348
+     ]
+    }
+   ],
+   "type": "ArrayMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22081552,
+      696
+     ],
+     "indices": [
+      22084336,
+      900
+     ],
+     "material": -1,
+     "normals": [
+      22078072,
+      522
+     ],
+     "positions": [
+      22075984,
+      522
+     ],
+     "uvs": [
+      22080160,
+      348
+     ]
+    }
+   ],
+   "type": "ArrayMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22121920,
+      0
+     ],
+     "indices": [
+      22121920,
+      4896
+     ],
+     "material": -1,
+     "normals": [
+      22100680,
+      3186
+     ],
+     "positions": [
+      22087936,
+      3186
+     ],
+     "uvs": [
+      22113424,
+      2124
+     ]
+    }
+   ],
+   "type": "ArrayMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22148416,
+      0
+     ],
+     "indices": [
+      22148416,
+      288
+     ],
+     "material": -1,
+     "normals": [
+      22144960,
+      864
+     ],
+     "positions": [
+      22141504,
+      864
+     ],
+     "uvs": [
+      22148416,
+      0
+     ]
+    }
+   ],
+   "type": "ArrayMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22150336,
+      0
+     ],
+     "indices": [
+      22150336,
+      36
+     ],
+     "material": -1,
+     "normals": [
+      22149856,
+      72
+     ],
+     "positions": [
+      22149568,
+      72
+     ],
+     "uvs": [
+      22150144,
+      48
+     ]
+    }
+   ],
+   "type": "BoxMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22160848,
+      0
+     ],
+     "indices": [
+      22160848,
+      432
+     ],
+     "material": -1,
+     "normals": [
+      22155664,
+      1296
+     ],
+     "positions": [
+      22150480,
+      1296
+     ],
+     "uvs": [
+      22160848,
+      0
+     ]
+    }
+   ],
+   "type": "ArrayMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22164080,
+      0
+     ],
+     "indices": [
+      22164080,
+      144
+     ],
+     "material": -1,
+     "normals": [
+      22163140,
+      141
+     ],
+     "positions": [
+      22162576,
+      141
+     ],
+     "uvs": [
+      22163704,
+      94
+     ]
+    }
+   ],
+   "type": "CylinderMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22166480,
+      0
+     ],
+     "indices": [
+      22166480,
+      180
+     ],
+     "material": -1,
+     "normals": [
+      22165340,
+      171
+     ],
+     "positions": [
+      22164656,
+      171
+     ],
+     "uvs": [
+      22166024,
+      114
+     ]
+    }
+   ],
+   "type": "CylinderMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22169024,
+      0
+     ],
+     "indices": [
+      22169024,
+      180
+     ],
+     "material": -1,
+     "normals": [
+      22167884,
+      171
+     ],
+     "positions": [
+      22167200,
+      171
+     ],
+     "uvs": [
+      22168568,
+      114
+     ]
+    }
+   ],
+   "type": "CylinderMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22171472,
+      0
+     ],
+     "indices": [
+      22171472,
+      240
+     ],
+     "material": -1,
+     "normals": [
+      22170392,
+      162
+     ],
+     "positions": [
+      22169744,
+      162
+     ],
+     "uvs": [
+      22171040,
+      108
+     ]
+    }
+   ],
+   "type": "SphereMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22174256,
+      0
+     ],
+     "indices": [
+      22174256,
+      180
+     ],
+     "material": -1,
+     "normals": [
+      22173116,
+      171
+     ],
+     "positions": [
+      22172432,
+      171
+     ],
+     "uvs": [
+      22173800,
+      114
+     ]
+    }
+   ],
+   "type": "CylinderMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22176800,
+      0
+     ],
+     "indices": [
+      22176800,
+      180
+     ],
+     "material": -1,
+     "normals": [
+      22175660,
+      171
+     ],
+     "positions": [
+      22174976,
+      171
+     ],
+     "uvs": [
+      22176344,
+      114
+     ]
+    }
+   ],
+   "type": "CylinderMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22180832,
+      552
+     ],
+     "indices": [
+      22183040,
+      660
+     ],
+     "material": -1,
+     "normals": [
+      22179176,
+      414
+     ],
+     "positions": [
+      22177520,
+      414
+     ],
+     "uvs": [
+      22180832,
+      0
+     ]
+    }
+   ],
+   "type": "ArrayMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22201360,
+      0
+     ],
+     "indices": [
+      22201360,
+      2304
+     ],
+     "material": -1,
+     "normals": [
+      22191560,
+      1470
+     ],
+     "positions": [
+      22185680,
+      1470
+     ],
+     "uvs": [
+      22197440,
+      980
+     ]
+    }
+   ],
+   "type": "ArrayMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22218736,
+      0
+     ],
+     "indices": [
+      22218736,
+      1500
+     ],
+     "material": -1,
+     "normals": [
+      22213636,
+      765
+     ],
+     "positions": [
+      22210576,
+      765
+     ],
+     "uvs": [
+      22216696,
+      510
+     ]
+    }
+   ],
+   "type": "ArrayMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22231296,
+      0
+     ],
+     "indices": [
+      22231296,
+      960
+     ],
+     "material": -1,
+     "normals": [
+      22227196,
+      615
+     ],
+     "positions": [
+      22224736,
+      615
+     ],
+     "uvs": [
+      22229656,
+      410
+     ]
+    }
+   ],
+   "type": "ArrayMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22236640,
+      0
+     ],
+     "indices": [
+      22236640,
+      144
+     ],
+     "material": -1,
+     "normals": [
+      22235700,
+      141
+     ],
+     "positions": [
+      22235136,
+      141
+     ],
+     "uvs": [
+      22236264,
+      94
+     ]
+    }
+   ],
+   "type": "CylinderMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22240864,
+      0
+     ],
+     "indices": [
+      22240864,
+      540
+     ],
+     "material": -1,
+     "normals": [
+      22238584,
+      342
+     ],
+     "positions": [
+      22237216,
+      342
+     ],
+     "uvs": [
+      22239952,
+      228
+     ]
+    }
+   ],
+   "type": "ArrayMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22245168,
+      0
+     ],
+     "indices": [
+      22245168,
+      216
+     ],
+     "material": -1,
+     "normals": [
+      22243828,
+      201
+     ],
+     "positions": [
+      22243024,
+      201
+     ],
+     "uvs": [
+      22244632,
+      134
+     ]
+    }
+   ],
+   "type": "CylinderMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22248176,
+      0
+     ],
+     "indices": [
+      22248176,
+      216
+     ],
+     "material": -1,
+     "normals": [
+      22246836,
+      201
+     ],
+     "positions": [
+      22246032,
+      201
+     ],
+     "uvs": [
+      22247640,
+      134
+     ]
+    }
+   ],
+   "type": "CylinderMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22251856,
+      0
+     ],
+     "indices": [
+      22251856,
+      420
+     ],
+     "material": -1,
+     "normals": [
+      22250096,
+      264
+     ],
+     "positions": [
+      22249040,
+      264
+     ],
+     "uvs": [
+      22251152,
+      176
+     ]
+    }
+   ],
+   "type": "ArrayMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22256352,
+      0
+     ],
+     "indices": [
+      22256352,
+      420
+     ],
+     "material": -1,
+     "normals": [
+      22254592,
+      264
+     ],
+     "positions": [
+      22253536,
+      264
+     ],
+     "uvs": [
+      22255648,
+      176
+     ]
+    }
+   ],
+   "type": "ArrayMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22263312,
+      0
+     ],
+     "indices": [
+      22263312,
+      840
+     ],
+     "material": -1,
+     "normals": [
+      22260012,
+      495
+     ],
+     "positions": [
+      22258032,
+      495
+     ],
+     "uvs": [
+      22261992,
+      330
+     ]
+    }
+   ],
+   "type": "ArrayMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22267440,
+      0
+     ],
+     "indices": [
+      22267440,
+      108
+     ],
+     "material": -1,
+     "normals": [
+      22266960,
+      72
+     ],
+     "positions": [
+      22266672,
+      72
+     ],
+     "uvs": [
+      22267248,
+      48
+     ]
+    }
+   ],
+   "type": "ArrayMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22286688,
+      2352
+     ],
+     "indices": [
+      22296096,
+      3234
+     ],
+     "material": -1,
+     "normals": [
+      22274928,
+      1764
+     ],
+     "positions": [
+      22267872,
+      1764
+     ],
+     "uvs": [
+      22281984,
+      1176
+     ]
+    }
+   ],
+   "type": "ArrayMesh"
+  },
+  {
+   "surfaces": [
+    {
+     "colors": [
+      22325608,
+      0
+     ],
+     "indices": [
+      22325608,
+      2592
+     ],
+     "material": -1,
+     "normals": [
+      22315248,
+      1554
+     ],
+     "positions": [
+      22309032,
+      1554
+     ],
+     "uvs": [
+      22321464,
+      1036
+     ]
+    }
+   ],
+   "type": "ArrayMesh"
   }
  ],
  "textures": [

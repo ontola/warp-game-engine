@@ -15,6 +15,7 @@ pub const NOISE: u32 = 1;
 pub const STONE: u32 = 2;
 pub const CLOTH: u32 = 3;
 pub const FLOOR: u32 = 4;
+pub const TIMBER: u32 = 5;
 
 /// Material::layer for one of surface.wgsl's surfaces, its numbers at `aux`.
 pub fn surface_layer(kind: u32, aux: usize) -> i32 {
@@ -131,6 +132,15 @@ impl Look {
         v
     }
 
+    // Keep pillars, rubble and wall courses distinct even when the kit reuses stone.
+    pub fn masonry(&mut self, kits: &Kits, scene: &mut Scene, m: usize) -> Mat {
+        let mut d = kits.material(m).clone();
+        if let Some(params) = d["params"].as_object_mut() {
+            params.insert("masonry".into(), Value::from(1.0));
+        }
+        self.make(kits, scene, &d)
+    }
+
     fn make(&mut self, kits: &Kits, scene: &mut Scene, d: &Value) -> Mat {
         let plain = |scene: &mut Scene, m: Material| Mat { id: scene.add_material(m), vcol: false, no_shadow: false, billboard: false, cell: None };
         match d["type"].as_str().unwrap_or("") {
@@ -231,6 +241,7 @@ impl Look {
                         push_v3(aux, linear(&p["moss"]));
                         push_f32(aux, num(p, "moss_amount", 0.0));
                         push_f32(aux, num(p, "rough", 0.9));
+                        push_f32(aux, num(p, "masonry", 0.0));
                         plain(scene, Material { tint: [1.0; 3], layer: surface_layer(STONE, o), roughness: 0.9, flags: SURFACE, scale: 1.0, metal: 0.0 })
                     }
                     "cloth" => {

@@ -1,11 +1,10 @@
-// Spellstorm's own surfaces (render::set_game_surface), ported from the
-// Godot game's materials line by line:
+// Spellstorm surfaces (render::set_game_surface).
 //   0 PAINT  a plain colour times the vertex colours (Shape.flat, Fx.solid
 //            on code-built parts, the robe's skirt)
 //   1 NOISE  Shape.material: a noise picture through a colour ramp, laid on
 //            from three sides in the model's space, bumped by a second
 //            noise, times the vertex colours (darker towards the floor)
-//   2 STONE  stone.gdshader   3 CLOTH  cloth.gdshader   4 FLOOR floor.gdshader
+//   2 STONE  stone.gdshader   3 CLOTH  cloth.gdshader   4 FLOOR   5 TIMBER
 // Material::layer holds -2 - (kind | aux << 3): `aux` is where the
 // material's numbers start in Scene::aux. Vertex colours ride in the
 // corner uvs: x = r + 256 g, y = b + 256 a, 8 bits each.
@@ -227,9 +226,18 @@ fn ss_stone_at(wp: vec3<f32>, wn: vec3<f32>, o: u32, cw: f32) -> StoneAt {
     let grain = ss_fbm3(p * 3.0);
     let c = ss_fbm3(p * vec3<f32>(0.9, 1.8, 0.9) + 4.0);
     let crack = (1.0 - smoothstep(0.0, cw, abs(c - 0.5))) * (0.025 / cw);
-    let h = big * 0.6 + grain * 0.4 - crack * 0.3;
+    var h = big * 0.6 + grain * 0.4 - crack * 0.3;
     var col = color * (0.65 + 0.6 * big) * (0.85 + 0.3 * grain);
     col *= 1.0 - crack * 0.25;
+    if ss_f(o + 10u) > 0.5 && abs(wn.y) < 0.48 {
+        let row = wp.y / 0.46 + (grain - 0.5) * 0.06;
+        let axis = select(wp.x, wp.z, abs(wn.x) > abs(wn.z));
+        let brick = vec2<f32>(axis / 1.08 + floor(row) * 0.5, row);
+        let edge = (0.5 - abs(fract(brick) - 0.5)) * vec2<f32>(1.08, 0.46);
+        let joint = smoothstep(0.006, 0.041, min(edge.x, edge.y));
+        col *= mix(0.42, 0.83 + ss_hash2(floor(brick)) * 0.32, joint);
+        h += joint * 0.32;
+    }
     let up = smoothstep(0.35, 0.85, wn.y);
     let m = up * smoothstep(0.45, 0.65, ss_fbm3(p * 0.8 + 7.0)) * moss_amount;
     col = mix(col, moss * (0.7 + 0.5 * grain), m);
@@ -237,7 +245,7 @@ fn ss_stone_at(wp: vec3<f32>, wn: vec3<f32>, o: u32, cw: f32) -> StoneAt {
 }
 
 fn ss_stone(s: SurfaceIn, o: u32) -> SurfaceOut {
-    // aux: colour (linear), scale, bump, moss (linear), moss amount, rough.
+    // aux: colour (linear), scale, bump, moss (linear), moss amount, rough, masonry.
     let scale = ss_f(o + 3u);
     let bump = ss_f(o + 4u);
     let rough = ss_f(o + 9u);
@@ -261,7 +269,10 @@ fn ss_stone(s: SurfaceIn, o: u32) -> SurfaceOut {
 // ---- cloth.gdshader -----------------------------------------------------
 
 fn ss_cloth_h(op: vec3<f32>, weave: f32, fade: f32) -> vec2<f32> {
-    let dye = ss_vnoise3(op * 6.0) * 0.6 + ss_vnoise3(op * 17.0) * 0.4;
+    // Longer fibres along the drape, compressed folds near the cinch.
+    let warp = ss_vnoise3(op * 6.0);
+    let folds = ss_vnoise3(op * vec3<f32>(24.0, 3.0, 24.0) + warp * 1.4);
+    let dye = warp * 0.31 + folds * 0.49 + ss_vnoise3(op * 76.0) * 0.2;
     var w = sin(op.y * weave) * sin((op.x + op.z) * weave);
     w *= fade;
     return vec2<f32>(dye, w);
@@ -282,7 +293,14 @@ fn ss_cloth(s: SurfaceIn, o: u32) -> SurfaceOut {
     let dw = ss_cloth_h(op, weave, fade);
     let grime = smoothstep(0.55, 0.8, ss_vnoise3(op * 3.0 + 11.0));
     let tint = pow(ss_vcol(s).rgb, vec3<f32>(2.2));
-    var col = color * tint * (0.78 + 0.35 * dw.x) * (0.97 + 0.03 * dw.y);
+    var col = color * tint * (0.33 + 1.21 * dw.x) * (0.95 + 0.075 * dw.y);
+    // The hem has vertex shading, unlike sleeves in the same dye.
+    if weave == 90.0 && op.y > 0.05 && op.y < 0.33 && length(op.xz) > 0.2 {
+        let seam = abs(op.y - 0.185 + 0.011 * sin(op.x * 26.0 + op.z * 13.0));
+        let thread = 1.0 - smoothstep(0.002, 0.006 + length(dxl), abs(seam - 0.012));
+        col = mix(col, vec3<f32>(0.12, 0.065, 0.031) * dw.x, thread * fade);
+        col *= 0.5 + 0.5 * smoothstep(0.06, 0.29, op.y + 0.11 * (dw.x - 0.5));
+    }
     col = mix(col, col * 0.55, grime * 0.5);
     let rim = pow(1.0 - clamp(dot(s.n, -s.dir), 0.0, 1.0), 3.0);
     if SS_LITE { return SurfaceOut(col, s.n, 0.92, 0.0, col * rim * 0.15); }
@@ -442,7 +460,7 @@ fn ss_floor_at(p: vec2<f32>, o: u32, time: f32) -> FloorAt {
     let isle_n = aux_word(o + 2u);
     let plaza_n = aux_word(o + 3u);
     let segs = o + 4u;
-    let isles = segs + seg_n * 5u;
+    let isles = segs + seg_n * 4u;
     let plazas = isles + isle_n * 4u;
     let base_a = ss_v3(l + FL_BASE_A);
     let base_b = ss_v3(l + FL_BASE_B);
@@ -466,7 +484,8 @@ fn ss_floor_at(p: vec2<f32>, o: u32, time: f32) -> FloorAt {
     let n = ss_fbm2(p * 0.35);
     let fine = ss_fbm2(p * 2.5);
     var col: vec3<f32>;
-    var h = fine * 0.5 + n * 0.3;
+    let soil_h = fine * 0.5 + n * 0.3;
+    var h = soil_h;
     if tiles > 0.5 {
         col = mix(base_a, base_b, smoothstep(0.3, 0.7, n));
         col *= 0.85 + 0.3 * fine;
@@ -508,7 +527,12 @@ fn ss_floor_at(p: vec2<f32>, o: u32, time: f32) -> FloorAt {
             d = min(d, (length(q) - 1.0) * min(e.z, e.w));
         }
         shore = d + (ss_fbm2(p * 0.9) - 0.5) * 0.9;
-        col = mix(col, sand * (0.8 + 0.4 * fine), smoothstep(-1.2, -0.1, shore));
+        let gravel = ss_noise2(SS_ROT * p * 13.0);
+        let bank = smoothstep(-1.65, -0.14, shore + (gravel - 0.5) * 0.31);
+        let damp = smoothstep(-0.55, 0.0, shore);
+        col = mix(col, sand * (0.45 + 0.64 * gravel + 0.6 * fine) * (1.0 - 0.48 * damp), bank);
+        h += bank * gravel * 0.42;
+        rough = mix(rough, 0.32, damp);
     }
 
     var pz = 1e5;
@@ -517,79 +541,67 @@ fn ss_floor_at(p: vec2<f32>, o: u32, time: f32) -> FloorAt {
         let dq = abs(p - c.xy);
         pz = min(pz, select(length(dq), max(dq.x, dq.y), square_plazas) - c.z);
     }
-    pz += (ss_fbm2(p * 0.7 + 5.0) - 0.5) * select(1.6, 0.7, square_plazas);
-    if pz < 0.0 && shore < 0.0 {
-        var t = p / 1.5;
-        t.x += step(1.0, (floor(t.y) - 2.0 * floor(floor(t.y) / 2.0))) * 0.5;
-        let f = fract(t);
-        let edge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
-        var flag = mix(path_a, path_b, ss_hash2(floor(t))) * (0.8 + 0.35 * fine);
-        flag = mix(flag, vec3<f32>(0.2, 0.2, 0.19) * (0.8 + 0.4 * fine), 0.35);
-        flag *= mix(0.4, 1.0, smoothstep(0.0, 0.06, edge));
-        let worn = smoothstep(-1.4, 0.0, pz) * smoothstep(0.35, 0.7, ss_fbm2(p * 1.3));
-        col = mix(flag, col, worn);
-        h = mix(h + smoothstep(0.0, 0.06, edge) * 1.5, h, worn);
+    let grit = ss_fbm2(p * 1.7) - 0.5;
+    if pz < 0.85 && shore < 0.0 {
+        // Reuse the room grid so joints meet across the worn apron.
+        var t = p / 1.6;
+        t.x += floor(t.y) * 0.5;
+        let f = abs(fract(t) - 0.5);
+        let slab = smoothstep(0.004, 0.05, 0.5 - max(f.x, f.y) + grit * 0.032);
+        let inset = 1.0 - smoothstep(0.035, 0.11, abs(pz + 0.72 + grit * 0.08));
+        var flag = mix(base_a, base_b, ss_hash2(floor(t))) * (0.93 + 0.46 * fine);
+        flag *= mix(0.4, 1.0, slab) * (1.0 - inset * 0.27);
+        let laid = 1.0 - smoothstep(-0.88, 0.54, pz + grit * 0.55);
+        col = mix(col, flag, laid);
+        h = mix(h, soil_h + slab * 1.15 - inset * 0.21, laid);
     }
 
-    // The path: distance to it, distance along it.
     var best = 1e5;
-    var along = 0.0;
     for (var i = 0u; i < seg_n; i++) {
-        let s = segs + i * 5u;
+        let s = segs + i * 4u;
         let a = vec2<f32>(ss_f(s), ss_f(s + 1u));
         let ab = vec2<f32>(ss_f(s + 2u), ss_f(s + 3u)) - a;
-        let len = max(length(ab), 0.001);
-        let t = clamp(dot(p - a, ab) / (len * len), 0.0, 1.0);
-        let d = length(p - (a + ab * t));
-        if d < best {
-            best = d;
-            along = ss_f(s + 4u) + t * len;
-        }
+        let t = clamp(dot(p - a, ab) / max(dot(ab, ab), 0.000001), 0.0, 1.0);
+        best = min(best, length(p - (a + ab * t)));
     }
-    let half_w = path_w * 0.5 + (ss_fbm2(p * 1.7) - 0.5) * 0.5;
-    var on_path = select(0.0, 1.0 - smoothstep(half_w - 0.25, half_w + 0.1, best), seg_n > 0u);
-    let bridge = water && shore > -0.2;
-    // A plaza is paved over the path: the dirt runs up to its flagstones and
-    // stops (Joep, 24 Nov: a dark band across the plaza read as smeared mist).
-    if !bridge {
-        on_path *= smoothstep(-1.2, 0.2, pz);
-    }
+    // Widen at the landing and fade into the paving instead of crossing it.
+    let apron = 1.0 - smoothstep(0.0, 2.8, abs(pz));
+    let half_w = path_w * 0.5 + select(0.54 * apron + 0.47 * grit, 0.025 * grit, path_style == 2);
+    let margin = select(0.32, 0.055, path_style == 2);
+    let coverage = 1.0 - smoothstep(-margin, margin * 0.45, best - half_w);
+    let on_path = coverage * smoothstep(-1.85, 0.32, pz + grit * 0.85);
 
-    if water && shore > 0.0 && !(bridge && best < path_w * 0.5 + 0.1) {
+    // Decks are meshes, leaving moving water visible in the gaps.
+    if water && shore > 0.0 {
         let w1 = ss_fbm2(p * 0.5 + vec2<f32>(time * 0.05, time * 0.03));
         let w2 = ss_fbm2(p * 1.6 - vec2<f32>(time * 0.11, -time * 0.07));
         var wc = mix(water_a, water_b, w1 * 0.8 + w2 * 0.4);
         wc *= mix(1.0, 0.55, smoothstep(0.5, 6.0, shore));
-        var foam = (1.0 - smoothstep(0.0, 0.45, shore)) * (0.55 + 0.45 * sin(shore * 12.0 - time * 2.0));
-        foam += smoothstep(0.72, 0.8, w2) * 0.25;
-        wc = mix(wc, vec3<f32>(0.42, 0.52, 0.52), clamp(foam, 0.0, 1.0) * 0.55);
-        col = wc;
+        let ripples = ss_noise2(p * 7.5 + w2 * 1.8);
+        let crest = abs(shore - 0.15 - 0.11 * sin(time * 1.4 + w1 * 8.0) + (ripples - 0.5) * 0.19);
+        let foam = (1.0 - smoothstep(0.01, 0.22, crest)) * smoothstep(0.32, 0.74, w2 + 0.26 * ripples);
+        wc *= 0.83 + 0.36 * ripples;
+        col = mix(col, wc, smoothstep(0.0, 0.34, shore));
+        col = mix(col, vec3<f32>(0.31, 0.39, 0.37), foam * 0.31);
         rough = 0.08;
         h = w2 * 0.4;
         glow = water_b * 0.12 * (0.6 + w2);
     } else if on_path > 0.0 {
         var pc: vec3<f32>;
-        if bridge {
-            let al = along / 0.42;
-            let plank = fract(al);
-            let pid = floor(al);
-            pc = mix(vec3<f32>(0.11, 0.08, 0.05), vec3<f32>(0.065, 0.047, 0.03), ss_hash2(vec2<f32>(pid, 3.0)));
-            pc *= 0.8 + 0.35 * ss_fbm2(vec2<f32>(best * 6.0, pid * 3.0));
-            pc *= mix(0.25, 1.0, smoothstep(0.0, 0.08, plank) * smoothstep(1.0, 0.92, plank));
-            let rail = smoothstep(path_w * 0.5 - 0.22, path_w * 0.5 - 0.12, best);
-            pc = mix(pc, vec3<f32>(0.2, 0.13, 0.08), rail);
-            h = smoothstep(0.0, 0.08, plank) * smoothstep(1.0, 0.92, plank) * 1.4 + rail;
-            on_path = step(best, path_w * 0.5);
-            rough = mix(rough, 0.9, on_path);
-        } else if path_style == 1 {
-            let c = ss_cells(p * 1.3);
+        if path_style == 1 {
+            let c = ss_cells(p * 1.3 + vec2<f32>(fine - 0.5, n - 0.5) * 0.095);
             pc = mix(path_a, path_b, c.y) * (0.85 + 0.3 * fine);
             pc *= mix(0.3, 1.0, smoothstep(0.02, 0.12, c.x));
             h = mix(h, fine * 0.4 + smoothstep(0.02, 0.12, c.x) * 1.6, on_path);
         } else if path_style == 2 {
-            let edge = smoothstep(half_w - 0.45, half_w - 0.35, best);
-            pc = mix(path_a, vec3<f32>(0.3, 0.22, 0.09), edge * (1.0 - smoothstep(half_w - 0.2, half_w - 0.1, best)));
-            pc *= 0.75 + 0.4 * ss_fbm2(p * 4.0);
+            let border = half_w - best;
+            let line = min(abs(border - 0.13), abs(border - 0.31));
+            let trim = 1.0 - smoothstep(0.015, 0.044, line);
+            let d = abs(fract(p * 1.85) - 0.5);
+            let weave = 1.0 - smoothstep(0.01, 0.065, abs(d.x + d.y - 0.45));
+            pc = mix(path_b, path_a, 0.36 + 0.43 * n + 0.2 * weave);
+            pc = mix(pc, vec3<f32>(0.115, 0.063, 0.022), trim * (0.5 + 0.4 * fine));
+            h = mix(h, soil_h + trim * 0.18 + weave * 0.06, on_path);
             pc = mix(pc, col, smoothstep(0.62, 0.7, ss_fbm2(p * 0.8 + 11.0)) * 0.8);
         } else if path_style == 3 {
             let c = ss_cells(p * 1.1);
@@ -605,7 +617,10 @@ fn ss_floor_at(p: vec2<f32>, o: u32, time: f32) -> FloorAt {
             pc = mix(path_b, path_a, mid * 0.6 + 0.4 * fine);
             let pebble = ss_pebbles(p * 3.0) * smoothstep(half_w * 0.3, half_w * 0.8, best);
             pc = mix(pc, path_a * 1.1, pebble * 0.4);
-            h = mix(h, fine * 0.3 + pebble * 0.6, on_path);
+            let rut = 1.0 - smoothstep(0.025, 0.21, abs(best - 0.54 + grit * 0.17));
+            let dirt = ss_noise2(SS_ROT * p * 16.0);
+            pc *= (0.71 + 0.55 * dirt + 0.2 * grit) * (1.0 - 0.29 * rut);
+            h = mix(h, fine * 0.3 + pebble * 0.6 - rut * 0.19, on_path);
         }
         col = mix(col, pc, on_path);
     }
@@ -650,5 +665,14 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
     if kind == 2u { return ss_stone(s, o); }
     if kind == 3u { return ss_cloth(s, o); }
     if kind == 4u { return ss_floor(s, o); }
+    if kind == 5u {
+        let uv = s.uv0 * s.bary.x + s.uv1 * s.bary.y + s.uv2 * s.bary.z;
+        let seed = ss_hash2(vec2<f32>(f32(s.instance), 3.0));
+        let warp = ss_noise2(uv * vec2<f32>(3.1, 8.0) + seed * 31.0);
+        let grain = ss_noise2(vec2<f32>(uv.x * 2.4, uv.y * 64.0 + warp * 1.5 + seed * 71.0));
+        let stain = smoothstep(0.84, 1.22, abs(uv.x) + 0.15 * warp);
+        let wood = s.tint * (0.57 + 0.39 * seed + 0.29 * grain + 0.18 * warp) * (1.0 - 0.33 * stain);
+        return SurfaceOut(wood, s.n, 0.85 - stain * 0.22, 0.0, vec3<f32>(0.0));
+    }
     return SurfaceOut(s.tint * ss_vcol(s).rgb, s.n, s.rough, s.metal, vec3<f32>(0.0));
 }
