@@ -757,22 +757,22 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
         let roots = forest(seed, &style, lands, centre, world, track.as_deref(), &mut grass);
         recipe_spruces(&mut scene, lands, palette.meadow_dry_season, world, &roots, world.branch_slots)?;
     }
-    let mut pool = procedural_terrain::reserve(&mut scene, POOL, material, seed, style);
     // Beyond the trees the terrain draws the same forest as colour, out to
     // the horizon.
-    procedural_terrain::vegetation_style(&mut scene, material, palette);
+    let mut layers = procedural_terrain::TerrainLayers { palette: *palette, ..Default::default() };
     // --regions: each region's ground in its own biome's colours.
     if let Some(regions) = track.as_ref().and_then(|w| w.regions.as_ref()) {
         let grounds: Vec<_> = lands.biomes.iter().map(|b| render::biome::Environment { biome: *b, ..*env }.vegetation().ground).collect();
-        procedural_terrain::region_ground(&mut scene, material, regions, &grounds);
+        layers.regions = Some((regions, grounds));
     }
     // Drawn trees hand over to the painted forest in the outer 15 % of their
     // radius, tree by tree (forest_field::handover_keep), so the forest share
     // holds across the ring.
     if world.trees {
         let (start, end) = handover_band(world);
-        procedural_terrain::far_forest_handover(&mut scene, material, [centre.x, centre.z], start, end, world.tree_density, &palette.forest);
-        procedural_terrain::far_forest_slopes(&mut scene, material, style.forest_slopes);
+        layers.forest = Some(procedural_terrain::ForestBand {
+            centre: [centre.x, centre.z], start, end, density: world.tree_density,
+        });
     }
     // Past the grass disc the ground takes the blades' mean colour (measured
     // against the bare ground at the disc edge; KERN_GRASS_PROXY=r,g,b to tune).
@@ -780,8 +780,9 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
         let tint=std::env::var("KERN_GRASS_PROXY").ok().and_then(|v|{
             let p:Vec<f32>=v.split(',').filter_map(|x|x.trim().parse().ok()).collect();
             (p.len()==3).then(||[p[0],p[1],p[2]])}).unwrap_or([0.6,0.85,0.5]);
-        procedural_terrain::grass_proxy(&mut scene, material, GRASS_RADIUS, tint);
+        layers.grass = Some(procedural_terrain::GrassProxy { radius: GRASS_RADIUS, tint });
     }
+    let mut pool = layers.build(&mut scene, POOL, material, seed, style);
     // The --track road: the land bends to it, and its pixels draw gravel.
     if let Some(w) = track.clone() {
         if !std::env::args().any(|a| a == "--no-buildings") { buildings(&mut scene, &w, seed, &style); }
