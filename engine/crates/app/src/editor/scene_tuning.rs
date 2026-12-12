@@ -183,6 +183,17 @@ impl SceneTuning {
         }
         self.refresh();
     }
+    /// Read-only schema and current values in editor order.
+    pub fn snapshot(&self) -> serde_json::Value {
+        let controls: Vec<_> = self.specs.iter().zip(&self.values).map(|(spec, value)| {
+            json!({
+                "label": spec.label, "value": value, "default": spec.default,
+                "min": spec.min, "max": spec.max, "step": spec.step,
+            })
+        }).collect();
+        json!({"game": self.game, "title": self.title, "controls": controls})
+    }
+
     fn report(&self) -> serde_json::Value {
         let changes: Vec<_> = self
             .specs
@@ -271,6 +282,9 @@ mod tests {
             id: FIRST,
             value: 1.5,
         });
+        assert_eq!(t.snapshot()["controls"][0], json!({
+            "label": "Glow", "value": 1.5, "default": 1., "min": 0., "max": 2., "step": 0.1
+        }));
         assert!(t.model.controls[0].label.starts_with("* Glow"));
         assert_eq!(
             t.report()["changes"][0],

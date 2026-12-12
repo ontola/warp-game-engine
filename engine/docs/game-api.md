@@ -30,3 +30,12 @@ Create round_flow::RoundFlow with a delay in simulation ticks. Call
 tick_results once per results tick and reset on round installation.
 A rematch needs the delay alone. For next_ready pass a nonblocking
 readiness check for the preloaded round, as in SpaceRacer.
+
+## Inspecting live controls
+
+SceneTuning::snapshot reads the same controls as the editor. Native
+feedback metadata includes scene_tuning. In a script, use
+`{"inspect_tuning":true,"state":"controls.json","expect":"/controls/0/value","min":0}`
+to inspect the controls instead of game state for one step. The same
+selection applies to until. Games without a scene editor return an error.
+This is read-only and records no simulation inputs.

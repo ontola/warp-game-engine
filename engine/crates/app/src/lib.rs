@@ -1251,6 +1251,7 @@ impl Shell<'_> {
         let feedback_metadata = |game: &dyn Game, debug: &debug::EngineDebug| {
             let state = game.state().map(|s| serde_json::from_str(&s).unwrap_or(serde_json::Value::String(s)));
             let mut metadata = serde_json::json!({
+                "scene_tuning": game.scene_tuning().map(editor::SceneTuning::snapshot),
                 "schema": 1, "game": self.cfg.title, "title": game.title(), "state": state,
                 "cameras": draw.cameras.iter().map(|c| serde_json::json!({"position": c.pos.to_array(), "target": c.target.to_array(), "fov_y_deg": c.fov_y.to_degrees(), "near": c.near})).collect::<Vec<_>>(),
                 "debug": debug.metadata(), "render": {"adapter": live.gpu.info.name, "backend": format!("{:?}", live.gpu.info.backend), "driver": live.gpu.info.driver, "size": size, "fps": self.fps, "frame": self.frames, "uptime_s": self.started.elapsed().as_secs_f32()},
