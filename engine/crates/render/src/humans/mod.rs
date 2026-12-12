@@ -4,6 +4,8 @@ mod geometry;
 mod standing;
 pub use standing::StandingPose;
 mod player_strands;
+
+const FIBRE_VERTICES: u32 = 22; // Keep in sync with strands.wgsl.
 pub use player_strands::Groom;
 pub(crate) use player_strands::PlayerStrands;
 pub use geometry::{BodyVertex, hand_frame};
@@ -480,7 +482,14 @@ impl ReviewRenderer {
                     compilation_options: Default::default(),
                     buffers,
                 },
-                primitive: Default::default(),
+                primitive: wgpu::PrimitiveState {
+                    topology: if entry == "crowd_strand" {
+                        wgpu::PrimitiveTopology::TriangleStrip
+                    } else {
+                        wgpu::PrimitiveTopology::TriangleList
+                    },
+                    ..Default::default()
+                },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: wgpu::TextureFormat::Depth32Float,
                     depth_write_enabled: Some(true),
@@ -700,7 +709,7 @@ impl ReviewRenderer {
         for (mesh, bin) in self.meshes.iter().zip([0, 1, 2, 4]) {
             words[56 + 5 * bin] = mesh.count;
         }
-        words[56+15] = if self.detail_ready && broadcast.is_none() { 1536*54 } else { 0 };
+        words[56+15] = if self.detail_ready && broadcast.is_none() { 1536*FIBRE_VERTICES } else { 0 };
         let upload = gpu
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -823,7 +832,7 @@ impl ReviewRenderer {
         for (mesh, bin) in self.meshes.iter().zip([0, 1, 2, 4]) {
             commands[bin * 5] = mesh.count;
         }
-        commands[15]=if self.detail_ready {1536*54} else {0};
+        commands[15]=if self.detail_ready {1536*FIBRE_VERTICES} else {0};
         gpu.queue
             .write_buffer(&self.args, 0, bytemuck::cast_slice(&commands));
         let mut enc = gpu.device.create_command_encoder(&Default::default());
@@ -876,6 +885,9 @@ mod tests {
         let info = naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all(),
         ).validate(&module).unwrap();
+        let vertices = module.constants.iter().find(|(_, c)| c.name.as_deref() == Some("FIBRE_VERTICES")).unwrap().1;
+        assert!(matches!(module.global_expressions[vertices.init],
+            naga::Expression::Literal(naga::Literal::U32(n)) if n == FIBRE_VERTICES));
         let seat = module.types.iter().find(|(_, t)| t.name.as_deref() == Some("SeatLight")).unwrap().1;
         let naga::TypeInner::Struct { span, .. } = seat.inner else { panic!("expected visible spectator record"); };
         assert_eq!(u64::from(span), VISIBLE_SEAT_BYTES);

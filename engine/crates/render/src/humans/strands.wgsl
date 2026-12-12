@@ -1,4 +1,9 @@
-// Evaluated from a vertex ID. Each segment uses two triangles.
+// Ten left/right pairs form nine quads. Repeat both endpoints so
+// triangles connecting adjacent ribbons have zero area.
+const FIBRE_VERTICES:u32=22u;
+fn fibre_point(vid:u32)->u32 {
+    return clamp(vid%FIBRE_VERTICES,1u,20u)-1u;
+}
 // One periodic fitted field is shared by every head with the same cut.
 struct GuideSample { xy:u32, z:u32, d0:u32, d1:u32, d2:u32, d3:u32 }
 @group(0) @binding(8) var<storage,read> guides:array<GuideSample>;
@@ -67,10 +72,10 @@ fn bob_fibre(id:u32, t:f32, side:f32, seed:u32, weights:vec4<f32>, clock:f32)->F
     return Fibre(p,n,across,tangent,shade*mix(.65,1.30,strand_hash(salt+5u)),side,radius);
 }
 fn grow_strand(vid:u32,style:u32,seed:u32,weights:vec4<f32>,clock:f32)->Fibre {
-    let id=vid/54u; let corner=vid%6u;
-    let upper=corner==1u || corner==4u || corner==5u;
-    let side=select(-1.,1.,corner==2u || corner==3u || corner==5u);
-    let t=(f32((vid/6u)%9u)+f32(upper))/9.;
+    let id=vid/FIBRE_VERTICES;
+    let point=fibre_point(vid);
+    let side=select(-1.,1.,point%2u==1u);
+    let t=f32(point/2u)/9.;
     if style==1u {return bob_fibre(id,t,side,seed,weights,clock);}
     // Neighbours share a comb direction, with independent emergence and tips.
     let key=(id/5u)*149u+seed; let salt=id*151u+seed;
