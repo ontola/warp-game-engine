@@ -23,3 +23,10 @@ to disable adaptation, hold to suspend samples, resolution_only to preserve
 effects and target_fps as a preference below a user override. The browser
 uses resolution_only with its own frame budget. Existing individual hooks
 feed the default implementation. Read the policy when querying a game.
+
+## Results
+
+Create round_flow::RoundFlow with a delay in simulation ticks. Call
+tick_results once per results tick and reset on round installation.
+A rematch needs the delay alone. For next_ready pass a nonblocking
+readiness check for the preloaded round, as in SpaceRacer.

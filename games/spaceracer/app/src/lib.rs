@@ -81,7 +81,7 @@ struct Racer {
     /// The next race, built in the background while the results show.
     next: Option<Next>,
     /// Ticks since the race ended; A continues only after a short beat.
-    over_ticks: u32,
+    flow: app::round_flow::RoundFlow,
     /// The menu's Back to lobby, for a host in this program (a browser page).
     back: bool,
     /// The frame rate adaptive quality chases; None is the screen's refresh
@@ -269,7 +269,7 @@ impl Racer {
             background_loading: false,
             loading: None,
             next: None,
-            over_ticks: 0,
+            flow: app::round_flow::RoundFlow::new(CONTINUE_AFTER_TICKS),
             back: false,
             target_fps: None,
             roster: Default::default(),
@@ -347,7 +347,7 @@ impl Racer {
         self.menu = None;
         self.settings_dirty = false;
         self.race_started = true;
-        self.over_ticks = 0;
+        self.flow.reset();
         Ok(())
     }
     /// Roll the next race's Random choices and build it behind the results.
@@ -361,12 +361,12 @@ impl Racer {
     /// Results hint: None while racing, else whether the next race is ready.
     fn next_ready(&self) -> Option<bool> {
         if !self.race.over || self.demo { return None; }
-        Some(self.over_ticks >= CONTINUE_AFTER_TICKS && self.next.as_ref().is_some_and(|n| n.worker.is_finished()))
+        Some(self.flow.next_ready(self.next.as_ref().is_some_and(|n| n.worker.is_finished())))
     }
     /// Results: X races the same track again with the same people
     /// (Joep, 10 December 2026), after the same short beat as A.
     fn replay_ready(&self) -> bool {
-        self.race.over && !self.demo && self.over_ticks >= CONTINUE_AFTER_TICKS
+        self.race.over && !self.demo && self.flow.rematch_ready()
     }
     /// Rebuild the race being played (seed, world, difficulty) for the same
     /// people. Random settings stay Random: the race after it rolls anew.
@@ -919,7 +919,7 @@ impl Game for Racer {
             if let Some(p) = &mut self.party {
                 p.finished();
             }
-            self.over_ticks = self.over_ticks.saturating_add(1);
+            self.flow.tick_results();
             if self.next.is_none() && !self.demo {
                 if let Err(e) = self.preload_next() { self.fatal = Some(e); }
             }
@@ -1589,7 +1589,7 @@ mod tests {
         game.gpu=Some(gpu);
         game.tick(&[Controls::default()]);
         let start=std::time::Instant::now();
-        while game.next.as_ref().is_some_and(|n|!n.worker.is_finished()) || game.over_ticks<CONTINUE_AFTER_TICKS {
+        while game.next.as_ref().is_some_and(|n|!n.worker.is_finished()) || !game.flow.rematch_ready() {
             assert!(start.elapsed().as_secs()<300,"next race built");
             game.tick(&[Controls::default()]);
         }
