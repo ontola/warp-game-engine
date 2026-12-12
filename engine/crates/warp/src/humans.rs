@@ -409,7 +409,8 @@ impl Pool {
             dna.age_years = lo + (hi - lo) * (hash(self.cfg.seed ^ 0xa9e, k as u64) % 1000) as f32 / 999.;
         }
         let shirt = self.cfg.shirt.as_deref().and_then(parse_rgb);
-        render::humans::Instance::from_dna(seed, Vec3::ZERO, 0.0, dna, shirt)
+        let person = render::humans::Instance::from_dna(seed, Vec3::ZERO, 0.0, dna, shirt);
+        self.cfg.hair.map_or(person, |style| person.with_hair(style))
     }
 
     fn look_count(&self) -> usize { self.cfg.variety.max(1) * if self.cfg.distant > 0 { 8 } else { 1 } }

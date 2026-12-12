@@ -216,6 +216,7 @@ impl super::Instance {
     pub fn head_weights(&self) -> [f32; 4] {
         let mut identity = self.identity;
         identity[1] = self.pigment();
+        identity[2] = self.hair_mix();
         identity[3] = self.face_mix();
         let w = identity.map(|x| { let x2 = x * x; x2 * x2 + 0.001 });
         let sum = w.iter().sum::<f32>();
@@ -257,7 +258,7 @@ impl super::Instance {
         let hands = [hand_frame(false), hand_frame(true)];
         static BODY: std::sync::OnceLock<Mesh> = std::sync::OnceLock::new();
         let mesh = BODY.get_or_init(Mesh::anatomical);
-        let hair = 20 + (self.identity[2] * 3.0) as u32;
+        let hair = 20 + self.hair_mesh();
         let weights = self.head_weights();
         let regions = self.regional_breadths();
         let (androgen, angularity) = self.facial_traits();

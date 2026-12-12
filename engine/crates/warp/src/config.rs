@@ -85,6 +85,7 @@ pub struct HumanPool {
     pub frame: Option<[f32; 2]>,
     pub fat_distribution: Option<[f32; 2]>,
     pub angularity: Option<[f32; 2]>,
+    pub hair: Option<render::humans::HairStyle>,
     /// Age range in years (adults); default: seeded, 18 to 78 with the
     /// young the most.
     pub age: Option<[f32; 2]>,
@@ -92,7 +93,7 @@ pub struct HumanPool {
 }
 
 impl Default for HumanPool {
-    fn default() -> Self { HumanPool { count: 8, reserved: 0, distant: 0, variety: 4, style: "person".into(), skin: None, shirt: None, gripping: false, height: [1.6, 1.9], weight: None, muscle: None, shape: None, androgen: None, frame: None, fat_distribution: None, angularity: None, age: None, seed: 1 } }
+    fn default() -> Self { HumanPool { count: 8, reserved: 0, distant: 0, variety: 4, style: "person".into(), skin: None, shirt: None, gripping: false, height: [1.6, 1.9], weight: None, muscle: None, shape: None, androgen: None, frame: None, fat_distribution: None, angularity: None, hair: None, age: None, seed: 1 } }
 }
 
 impl Default for GameToml {
@@ -248,7 +249,13 @@ mod tests {
 
     #[test]
     fn human_dna_ranges() {
-        let parse = |settings| GameToml::parse(&format!("[humans.person]\n{settings}"));
+        let parse = |settings: &str| GameToml::parse(&format!("[humans.person]\n{settings}"));
+        use render::humans::HairStyle;
+        for (name, cut) in [("afro", HairStyle::Afro), ("locs", HairStyle::Locs), ("dreads", HairStyle::Locs), ("straight", HairStyle::Straight)] {
+            let game = parse(&format!("hair = '{name}'")).unwrap();
+            assert_eq!(game.humans["person"].hair, Some(cut));
+        }
+        assert!(parse("hair = 'unknown'").is_err());
         let game = parse("weight = [64, 92]\nmuscle = [0.2, 0.9]\nshape = [-1, 1]\nandrogen = [0, 1]\nangularity = [0.2, 0.6]\nframe = [0, 1]\nfat_distribution = [0.5, 0.5]").unwrap();
         assert_eq!(game.humans["person"].weight, Some([64., 92.]));
         for invalid in ["weight = [90, 50]", "muscle = [0, 1.1]", "shape = [-2, 0]", "androgen = [0, 2]", "frame = [1, 0]", "angularity = [-1, 0]", "fat_distribution = [0, 1.1]"] {

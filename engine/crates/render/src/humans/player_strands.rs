@@ -81,6 +81,7 @@ impl PlayerStrands {
         };
         let camera = buffer("strand camera", 80, U::UNIFORM | U::COPY_DST);
         let commands = buffer("strand draws", 16 * count as u64, U::INDIRECT | U::STORAGE);
+        let springs = buffer("hair inertia", 64 * count as u64, U::STORAGE);
         let heads = gpu
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -154,6 +155,7 @@ impl PlayerStrands {
                 (2, owners),
                 (3, palette),
                 (last, storage),
+                (5, &springs),
             ]
             .map(|(binding, b)| wgpu::BindGroupEntry {
                 binding,
@@ -167,7 +169,7 @@ impl PlayerStrands {
         };
         let cull_group = group(&select.get_bind_group_layout(0), 4, &commands);
         let draw_group = {
-            let entries = [(0, &camera), (1, &heads), (2, owners), (3, palette), (8, &guides), (9, &grown)]
+            let entries = [(0, &camera), (1, &heads), (2, owners), (3, palette), (6, &springs), (8, &guides), (9, &grown)]
                 .map(|(binding, b)| wgpu::BindGroupEntry { binding, resource: b.as_entire_binding() });
             gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("procedural hair sources"),

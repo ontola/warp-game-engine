@@ -150,7 +150,11 @@ fn store_seat(slot:u32, seat:SeatLight, a:Actor) {
     let count=u32(camera.settings.w);
     if slot/count!=4u || camera.game.x==2. {return;}
     let head=camera.vp*vec4<f32>(a.pos_yaw.xyz+vec3<f32>(0.,.94*a.size_phase.y,0.),1.);
-    if head.w>.08 && all(abs(head.xy)<vec2<f32>(head.w+.45)) && .22*camera.settings.y/head.w>70. {
+    if head.w>.08 && all(abs(head.xy)<vec2<f32>(head.w+.45)) && .22*camera.settings.y/head.w>select(70.,42.,hair_style(a.identity.z)>=4u) {
+        // Promote the strand draw only when a large silhouette is in view.
+        if hair_style(a.identity.z)>=4u && .22*camera.settings.y/head.w>116. && atomicLoad(&draws[15])!=0u {
+            atomicMax(&draws[15],6144u*54u);
+        }
         let index=atomicAdd(&draws[16],1u);
         visible[3u*count+index]=seat;
     }
@@ -275,8 +279,16 @@ fn artifact_sample(tile:u32, uv:vec2<f32>) -> vec4<f32> {
     return pose_vertex(position,direction,pivot,tags,bones,face0,face1,face2,face3,vec3f(0.),draw_ids[tags.z*u32(camera.settings.w)+idx]);
 }
 // identity.y stores 10 pigment bits, 7 muscle bits and 7 age bits.
+fn hair_style(z:f32)->u32 {
+    let code=u32(z*16777216.)&3u;
+    return select(u32(floor(z*4194304.)/4194304.*3.),code+3u,code!=0u);
+}
+fn hair_mesh(z:f32)->u32 {
+    let style=hair_style(z);
+    return select(style,select(0u,2u,style==4u),style>=4u);
+}
 fn face_identity(id:vec4<f32>)->vec4<f32> {
-    return vec4<f32>(id.x,floor(id.y*1024.)/1024.,id.z,floor(id.w*4096.)/4096.);
+    return vec4<f32>(id.x,floor(id.y*1024.)/1024.,floor(id.z*4194304.)/4194304.,floor(id.w*4096.)/4096.);
 }
 fn face_band(y:f32, center:f32, radius:f32)->f32 {
     let d=(y-center)/radius;
@@ -319,7 +331,7 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
     // People store wardrobe + 1 in the low nine bits. Zero is a stand.
     let appearance=u32(max(0.,a.color.w-1.));
     let outfit=appearance & 3u;
-    if (mask!=0u && (mask & (1u<<outfit))==0u) || (mat>=20u && mat!=20u+u32(a.identity.z*3.)) {
+    if (mask!=0u && (mask & (1u<<outfit))==0u) || (mat>=20u && mat!=20u+hair_mesh(a.identity.z)) {
         o.pos=vec4<f32>(2.,2.,2.,1.);
         return o;
     }
@@ -367,10 +379,10 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
             let raw=squared*squared+0.001;
             let weights=raw/dot(raw,vec4<f32>(1.));
             p+=section*0.055*(face0.xyz*weights.x+face1.xyz*weights.y+face2.xyz*weights.z+face3.xyz*weights.w);
-            if mat>=20u || mat==7u {
-                p+=section*groom_offset(p/section,u32(a.identity.z*3.),a.identity.x,camera.settings.x);
+            if (mat>=20u || mat==7u) && hair_style(a.identity.z)<4u {
+                p+=section*groom_offset(p/section,hair_style(a.identity.z),a.identity.x,camera.settings.x);
             }
-            if rest.y>0.79 {
+            if rest.y>0.79 && mat!=7u && mat<20u {
                 let features=u32(a.identity.w*16777216.);
                 let androgen=f32(features&63u)/31.5-1.;
                 let angularity=f32((features>>6u)&63u)/31.5-1.;
@@ -551,29 +563,45 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
     let seat=draw_ids[3u*u32(camera.settings.w)+idx];
     let a=actor(seat.index); let sq=face_identity(a.identity)*face_identity(a.identity);
     let raw=sq*sq+.001; let w=raw/dot(raw,vec4<f32>(1.));
-    let style=u32(a.identity.z*3.);
+    let style=hair_style(a.identity.z);
+    let distance=(camera.vp*vec4f(a.pos_yaw.xyz+vec3f(0.,.94*a.size_phase.y,0.),1.)).w;
+    let extra=smoothstep(116.,210.,.22*camera.settings.y/max(.08,distance));
+    if id>=1536u*54u && (style<4u || extra==0.) {
+        var culled:V; culled.pos=vec4f(2.,2.,2.,1.); return culled;
+    }
     let fibre=grow_strand(id,style,u32(a.identity.x*16777216.),w,camera.settings.x);
     let zero=vec4<f32>(0.);
+    // The crowd has a deterministic neck animation. Delayed rotation
+    // provides inertia without allocating simulation state per spectator.
+    var centre=fibre.p;
+    if style>=4u && (camera.game.x>0. || camera.game.y==0.) {
+        let beat=camera.settings.x*(2.+1.4*a.size_phase.w)+6.2832*a.size_phase.z;
+        let rate=.30*.31*cos(beat*.31+a.size_phase.z*12.)+.08*.64*cos(beat*.64);
+        let free=select(1.-smoothstep(.75,.95,centre.y),smoothstep(.05,.101,length(centre-vec3f(0.,.943,-.005))),style==4u);
+        centre=turn_xz(centre,rotate(-free*rate*select(select(.64,.83,style==5u),.30,style==4u)));
+    }
     // Pose the centreline and tangent together. Expand perpendicular to
     // the projected hair so edge-on ribbons retain their coverage.
-    var v=pose_vertex(vec4f(fibre.p/1.2,0.),vec4f(fibre.normal,0.),vec4f(0.,0.,-1.,0.),
+    var v=pose_vertex(vec4f(centre/1.2,0.),vec4f(fibre.normal,0.),vec4f(0.,0.,-1.,0.),
         vec4<u32>(7u,1u,4u,0u),zero,zero,zero,zero,vec4f(0.,0.,0.,1.),fibre.tangent,seat);
     let right=camera.right.xyz;
     let up=camera.up.xyz;
     let perpendicular=right*dot(up,v.color)-up*dot(right,v.color);
     let across=perpendicular*inverseSqrt(max(1e-8,dot(perpendicular,perpendicular)));
     let pixel=max(v.pos.w,0.01)/camera.settings.y;
-    let radius=fibre.radius*a.size_phase.y;
+    let detail=select(0.,extra,style>=4u);
+    let width=select(.31,.67,style==4u);
+    let radius=fibre.radius*a.size_phase.y*select(mix(1.,width,detail),width*detail,id>=1536u*54u);
     let filtered=max(radius,0.78*pixel);
     v.world+=across*(fibre.side*filtered);
     v.pos=camera.vp*vec4f(v.world,1.);
     v.mat=23u;
-    v.disc.x=fibre.side;
-    v.uv=vec2f(fibre.tint,radius/filtered*smoothstep(70.,106.,0.22/pixel));
+    v.disc=vec2f(fibre.side,fibre.exposure);
+    v.uv=vec2f(fibre.tint,radius/filtered*smoothstep(70.,106.,0.22/pixel*select(1.,1.67,style>=4u)));
     return v;
 }
 fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
-    if dot(v.disc,v.disc)>1. {discard;}
+    if v.mat!=23u && dot(v.disc,v.disc)>1. {discard;}
     let id=face_identity(v.identity); let p=v.local; let n=normalize(v.n);
     let pigment=mix(vec3<f32>(0.28,0.125,0.076),vec3<f32>(0.85,0.55,0.409),id.y);
     let tile=u32(id.w*3.);
@@ -586,6 +614,7 @@ fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
     let years=18.+f32(u32(v.identity.y*16777216.)&127u);
     let grey=smoothstep(35.+16.*id.x,79.,years);
     var hair=mix(base_hair,vec3<f32>(0.68,0.67,0.64),grey);
+    let style=hair_style(v.identity.z);
     var density=1.;
     if v.mat>=20u {
         // Use head-space coordinates so the hairline does not crawl when
@@ -595,14 +624,14 @@ fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
         let locks=.55*sin(phase)+.30*sin(phase*2.7)+.15*sin(phase*6.3);
         let silver=clamp(grey+grey*(1.-grey)*(.75*temple+.50*locks),0.,1.);
         hair=mix(base_hair,vec3f(.72,.71,.69),silver)*(.96+.12*locks);
-        if id.z<1./3. {
+        if style==0u {
             let recession=smoothstep(38.,76.,years)*smoothstep(.20,.82,id.x);
             let edge=.066-recession*(.059+.009*temple)-p.z+.003*locks;
             density=mix(1.,smoothstep(-.003,.005,edge),smoothstep(0.,.14,recession));
         }
-        if id.z<1./3. || id.z>=2./3. {
+        if style==0u || style==2u || (style>=4u && v.mat!=23u) {
             let front=smoothstep(.013,.044,p.z);
-            let edge=p.y-select(.963,.966,id.z<1./3.)+.014*temple+.002*locks;
+            let edge=p.y-select(.963,.966,style==0u)+.014*temple+.002*locks;
             density*=mix(1.,smoothstep(-.006,.010,edge),front);
             // Feather the sideburn into the hair above the ear.
             let sideburn=(1.-smoothstep(.927,.959,p.y))*temple*smoothstep(.003,.029,p.z);
@@ -627,6 +656,10 @@ fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
         gloss=18.+46.*sheen;
 
         color=mix(skin,clamp(skin*tex/cheeks[tile],vec3<f32>(0.),vec3<f32>(1.)),smoothstep(0.862,0.895,p.y));
+        if style>=4u {
+            let cover=smoothstep(.924,.975,p.y+.40*abs(p.x));
+            color*=1.-cover*select(.26,.46,style==4u);
+        }
         // Subtle orbital shadows and smile folds on the shared face tile.
         let age=smoothstep(32.,80.,years)*smoothstep(0.034,0.054,p.z);
         let x=abs(p.x);
@@ -685,6 +718,7 @@ fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
     case 7u: {color=hair;}
     case 23u: {
         color=hair*v.uv.x;
+        if style>=4u {color=mix(color,vec3f(dot(color,vec3f(.33))),.49);}
         alpha=density*v.uv.y*(1.-smoothstep(0.32,1.,abs(v.disc.x)));
     }
     default: {}
@@ -698,10 +732,18 @@ fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
         lamp_glint=specular*pow(max(dot(n,normalize(eye_dir+lamp)),0.),gloss)*max(dot(n,lamp),0.);
     }
     var reflection=vec3f(0.);
+    let exposure=select(1.,v.disc.y,v.mat==23u);
     if v.mat>=20u {
         let t=v.color*inverseSqrt(max(dot(v.color,v.color),1e-8));
-        let sheen=density*select(.65,1.,v.mat==23u)*select(1.,.58,id.z>=2./3.);
-        reflection=sheen*hair_reflection(t,n,eye_dir,sun,color*color);
+        let sheen=density*select(.65,1.,v.mat==23u)*select(1.,.58,style==2u || style==4u || style==5u);
+        reflection=exposure*sheen*hair_reflection(t,n,eye_dir,sun,color*color);
+        if style>=4u && v.mat==23u {
+            // Light scattered from the outer layer of tightly curled fibres.
+            let sky=max(0.,.32+.42*n.y+.54*dot(n,sun));
+            let rim=pow(1.-clamp(dot(n,eye_dir),0.,1.),2.);
+            reflection+=exposure*sky*(.052+.095*rim)*select(.87,1.,style==4u);
+            color*=sqrt(exposure);
+        }
     }
     if camera.game.x>0. {
         let direct=camera.sun_color.rgb*camera.game.w*v.direction_sun.w*max(dot(n,camera.sun.xyz),0.);

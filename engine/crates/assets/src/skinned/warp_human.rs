@@ -365,9 +365,16 @@ impl Character {
         let fair = skin_color.dot(Vec3::new(0.3, 0.6, 0.1));
         let traits = warp_skin::Traits::new(seed, fair);
         let traits = traits.aged(age.unwrap_or_else(|| person.age_years()));
-        let cut = warp_hair::Cut::new(seed, fair, traits.years());
+        let mut cut = warp_hair::Cut::new(seed, fair, traits.years());
+        let procedural = person.hair_style() >= 4;
+        if procedural {
+            cut.coil = f32::from(person.hair_style() != 6);
+            cut.recede = 0.;
+            cut.thin = 0.;
+        }
         // Coiled hair is dark: light shades of it are rare.
         let (hair, brows) = if cut.coil > 0.5 { (hair * 0.55, brows * 0.7) } else { (hair, brows) };
+        let groom_hair = if procedural { hair.lerp(Vec3::splat(0.65), cut.grey) } else { hair };
         // Brows grey later and less than the head.
         let brows = brows.lerp(Vec3::splat(0.62), 0.6 * cut.grey * cut.grey);
         let (mut body, indices) = person.fitted_mesh(gripping);
@@ -400,11 +407,15 @@ impl Character {
             let groom = render::humans::Groom {
                 fit: fit.to_cols_array_2d(),
                 weights: person.head_weights(),
-                tint: Vec3::from_array(hair.to_array().map(srgb_to_linear)).extend(1.).to_array(),
+                tint: Vec3::from_array(groom_hair.to_array().map(srgb_to_linear)).extend(1.).to_array(),
                 info: [0,0,person.hair_style(),(person.face_phase()*16777216.) as u32],
             };
             // Hair grown from the seed out of this person's own scalp.
-            let strands = std::sync::Arc::new(warp_hair::strands(&body, &indices, eye_midpoint(&body), skull, cut));
+            let strands = std::sync::Arc::new(if procedural {
+                Vec::new()
+            } else {
+                warp_hair::strands(&body, &indices, eye_midpoint(&body), skull, cut)
+            });
             FaceRig { strands, first, head, eyes, scale, phase: person.face_phase(), groom, width: cut.width() }
         });
         let skin = |v: &BodyVertex| {
@@ -497,9 +508,8 @@ impl Character {
         let mut groups = BTreeMap::<u32, Vec<u32>>::new();
         for tri in indices.chunks_exact(3) {
             let a = &body[tri[0] as usize];
-            // A fitted person's hair is grown strands; the crowd's groom
-            // meshes stay with the crowd.
-            if close_face && (a.material >= 20 || a.material == 13) {
+            // The new GPU cuts keep a shell for coverage at distance.
+            if close_face && ((a.material >= 20 && !procedural) || a.material == 13) {
                 continue;
             }
             let tag = if a.material == 3
@@ -585,7 +595,7 @@ impl Character {
         let surfaces = groups
             .into_iter()
             .map(|(tag, mut indices)| {
-                let mut surface = surface(person, tag, skin_color, hair, brows);
+                let mut surface = surface(person, tag, skin_color, groom_hair, brows);
                 if let (Some((name, albedo, normal, generate)), warp_skin::FACE | 6) = (&own_skin, tag) {
                     surface.texture = Some((name.clone(), albedo.clone()));
                     // Both surfaces name the one texture; whichever is added first

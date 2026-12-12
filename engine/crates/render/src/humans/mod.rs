@@ -103,8 +103,39 @@ pub struct Constraints {
     pub height_m: Option<f32>,
     pub shirt: Option<[f32; 3]>,
 }
+/// Optional silhouette override. The two low bits of identity.z leave
+/// the face blend and the 64-byte instance layout intact.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(u32)]
+pub enum HairStyle {
+    Afro = 1,
+    #[serde(alias = "dreads")]
+    Locs = 2,
+    Straight = 3,
+}
+
 impl Instance {
-    pub fn hair_style(&self) -> u32 { (self.identity[2] * 3.) as u32 }
+    pub fn with_hair(mut self, style: HairStyle) -> Self {
+        self.identity[2] = self.hair_mix() + style as u32 as f32 / 16777216.;
+        self
+    }
+
+    fn hair_mix(&self) -> f32 { (self.identity[2] * 4194304.).floor() / 4194304. }
+    pub fn hair_style(&self) -> u32 {
+        match (self.identity[2] * 16777216.) as u32 & 3 {
+            0 => (self.hair_mix() * 3.) as u32,
+            code => 3 + code, // 3 is reserved for fitted strand buffers
+        }
+    }
+
+    fn hair_mesh(&self) -> u32 {
+        match self.hair_style() {
+            4 => 2,
+            5 | 6 => 0,
+            style => style,
+        }
+    }
     pub fn face_tile(&self) -> usize { (self.face_mix() * 3.) as usize }
     pub fn shirt_color(&self) -> [f32; 3] { unpack_color(self.color[0]) }
     pub fn trouser_color(&self) -> [f32; 3] { unpack_color(self.color[1]) }
@@ -206,16 +237,26 @@ impl Instance {
         let pack = |v: f32| (v.clamp(0., 1.) * 63.).round() as u32;
         let features = pack(dna.androgen) | (pack(dna.angularity) << 6);
         person.identity[3] = person.face_mix() + features as f32 / 16777216.;
+        person.identity[2] = person.hair_mix();
         let palette = person.hair_palette(person.skin_color());
         person.color[3] = ((person.color[3] as u32) | (palette.0 << 9)) as f32;
-        person
+        // Keep all three cuts available for every complexion.
+        let roll = sample(seed, 77);
+        let (afro, locs) = if person.face_tile() == 2 { (0.21, 0.35) } else { (0.025, 0.055) };
+        match roll {
+            r if r < afro => person.with_hair(HairStyle::Afro),
+            r if r < locs => person.with_hair(HairStyle::Locs),
+            r if r > 0.90 => person.with_hair(HairStyle::Straight),
+            _ => person,
+        }
     }
     /// Cycle the three authored tops and three groom meshes across shared
     /// street bodies. Keep the sampled face, stature, print and build.
     pub fn street_body(mut self, index: usize) -> Self {
         let bits = self.color[3] as u32;
         self.color[3] = (bits - self.outfit() as u32 + (index % 3) as u32) as f32;
-        self.identity[2] = ((index / 3 % 3) as f32 + (self.identity[2] * 3.).fract()) / 3.;
+        self.identity[2] = ((index / 3 % 3) as f32 + (self.hair_mix() * 3.).fract()) / 3.;
+        self.identity[2] = self.hair_mix();
         self
     }
 
@@ -907,6 +948,20 @@ mod tests {
                 if var.binding.as_ref().is_some_and(|b| b.group == 2) {
                     assert_eq!(!stage[handle].is_empty(), expected, "{name} {:?}", var.name);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn hairstyle_is_independent_of_face_and_build() {
+        for seed in 0..256 {
+            let base = Instance::person(seed, Vec3::ZERO, 0., &Constraints::default());
+            for (cut, style, shell) in [(HairStyle::Afro, 4, 2), (HairStyle::Locs, 5, 0), (HairStyle::Straight, 6, 0)] {
+                let person = base.with_hair(HairStyle::Straight).with_hair(cut);
+                assert_eq!((person.hair_style(), person.hair_mesh()), (style, shell));
+                assert_eq!(person.head_weights(), base.head_weights());
+                assert_eq!(person.skin_color(), base.skin_color());
+                assert_eq!(person.body_scale(), base.body_scale());
             }
         }
     }

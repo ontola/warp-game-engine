@@ -20,7 +20,7 @@ fn strand_hash(id:u32)->f32 {
     v=(v^(v>>15u))*0x846ca68bu;
     return f32((v^(v>>16u))>>8u)/16777216.;
 }
-struct Fibre { p:vec3<f32>, normal:vec3<f32>, across:vec3<f32>, tangent:vec3<f32>, tint:f32, side:f32, radius:f32 }
+struct Fibre { p:vec3<f32>, normal:vec3<f32>, across:vec3<f32>, tangent:vec3<f32>, tint:f32, side:f32, radius:f32, exposure:f32 }
 // Interpolate neighbouring locks and their inner/outer guide layers first.
 // A Hermite segment then supplies both the curve and its shading tangent.
 fn bob_control(c:u32, u:f32, depth:f32, row:u32, weights:vec4<f32>)->vec3<f32> {
@@ -64,13 +64,99 @@ fn bob_fibre(id:u32, t:f32, side:f32, seed:u32, weights:vec4<f32>, clock:f32)->F
     p+=across*(.00065*t*sin(5.*t+phase)+.00135*t*t*sin(clock*2.2+6.283185*a/64.));
     let radius=mix(.00009,.00020,strand_hash(salt+3u))*(1.-.92*t*t);
     let shade=(.68+.58*strand_hash(lock+8u))*(1.-.28*depth);
-    return Fibre(p,n,across,tangent,shade*mix(.65,1.30,strand_hash(salt+5u)),side,radius);
+    return Fibre(p,n,across,tangent,shade*mix(.65,1.30,strand_hash(salt+5u)),side,radius,1.);
+}
+// Rooted coils fill a slightly irregular dome. The spring displacement
+// is shared by neighbouring curls and vanishes at the scalp.
+fn afro_fibre(id:u32,t:f32,side:f32,seed:u32,clock:f32)->Fibre {
+    let salt=seed+151u*id;
+    let group=(id%1536u)/6u;
+    let key=seed+group*193u;
+    let a=6.283185*fract(.618034*f32(group)+strand_hash(seed));
+    let across=vec3f(cos(a),0.,-sin(a));
+    let y=mix(1.,-.79+1.02*smoothstep(.05,.81,cos(a)),strand_hash(key+1u));
+    let axis=vec3f(sin(a),0.,cos(a))*sqrt(1.-y*y)+vec3f(0.,y,0.);
+    let up=cross(axis,across);
+    let angle=6.283185*strand_hash(salt+2u);
+    let dir=normalize(axis+.16*(cos(angle)*across+sin(angle)*up));
+    let curl=angle+12.7*t;
+    let ring=cos(curl)*across+sin(curl)*up;
+    let size=.94+.15*strand_hash(seed+9u);
+    let reach=size*(.87+.19*strand_hash(key+3u)+.09*strand_hash(salt+4u)+.046*sin(6.*a+9.*y));
+    let phase=clock*5.2+dir.x+1.3*y+.55*strand_hash(key+5u);
+    let spring=smoothstep(.1,.8,t)*vec3f(.003*sin(phase),.004*cos(phase*1.17),.002*sin(phase+.7));
+    // Short spiral sections lie across the surface above a dense undercoat.
+    let outer=id>=1536u;
+    let layer=select(sin(t*2.48),.50+.18*sin(2.9*t)+.39*strand_hash(salt+12u),outer);
+    let span=mix(vec3f(.042,.046,.052),vec3f(.097,.097,.101)*reach,layer);
+    let p=vec3f(0.,.943,-.005)+span*dir+ring*(.002+.004*t)+spring
+        +select(vec3f(0.),(.5-t)*.021*up+.004*sin(curl)*dir,outer);
+    let tangent=normalize(1.7*cos(t*2.48)*dir+cos(curl)*up-sin(curl)*across);
+    let shade=.74+.56*strand_hash(salt+4u);
+    let exposure=.15+.85*smoothstep(.51,1.01,reach*layer);
+    return Fibre(p,normalize(dir+.87*ring),across,tangent,shade,side,select(.00140,.00115,outer)*(1.-.55*layer*layer)*(1.-.74*t*t*t),exposure);
+}
+
+// The first five segments turn over the crown. After that gravity
+// dominates. All fibres of a loc follow the same moving centreline.
+fn long_fibre(id:u32,t:f32,side:f32,seed:u32,clock:f32,locs:bool)->Fibre {
+    let salt=seed+151u*id;
+    let lock=id%48u;
+    let key=select(salt,seed+lock*167u,locs);
+    let sign_x=select(-1.,1.,id%2u==0u);
+    let u=select(fract(.618034*f32(id/2u)+strand_hash(seed)),(f32(lock/2u)+.5)/24.,locs);
+    let front=select(.68,.42+.14*strand_hash(key+18u),locs);
+    let a=sign_x*mix(front,3.14159,u);
+    let radial=vec3f(sin(a),0.,cos(a));
+    let across=vec3f(cos(a),0.,-sin(a));
+    let depth=strand_hash(key+1u);
+    let r=.054+.010*depth+select(0.,.011*depth,locs);
+    let start=select(0.,.68*strand_hash(key+15u),locs);
+    let bend=mix(start,1.570796,min(t*1.8,1.));
+    let fall=max(0.,(9.*t-5.)*.25);
+    let lift=vec3f(0.,1.,0.);
+    let n=sin(bend)*radial+cos(bend)*lift;
+    let tangent=cos(bend)*radial-sin(bend)*lift;
+    let part=vec3f(.009*(strand_hash(seed)-.5),0.,.056*cos(3.14159*u));
+    let drop=mix(.14,.19,strand_hash(seed+29u))*mix(select(.91,.53,locs),1.,strand_hash(key+2u));
+    var p=vec3f(0.,.933,0.)+part*(1.-sin(bend))
+        +sin(bend)*radial*vec3f(r,0.,r+.013)+lift*((.064+.009*depth+.003*sin(2.*bend))*cos(bend)-drop*fall);
+    // Anchor to the skull along the part. Front roots sit below the crown.
+    let front_root=pow(abs(cos(3.14159*u)),4.);
+    let hairline=vec3f(part.x+.031*sin(start)*sign_x,.999-.026*front_root-.017*start,part.z);
+    p.y-=.022*front_root*cos(bend);
+    p=mix(hairline,p,smoothstep(0.,.22,t));
+    p.z+=.006*smoothstep(.78,1.,cos(3.14159*u))*(1.-smoothstep(.15,.55,t));
+    // Split around the shoulder rather than continuing through the chest.
+    p.z+=smoothstep(.02,.84,fall)*mix(-.037,.041,smoothstep(-.25,.25,cos(a)));
+    let phase=6.283185*strand_hash(key+6u);
+    if locs {
+        p+=n*(.003*sin(12.*t+phase)*t+.003*sin(3.14*t));
+        p.y+=.007*fall*(strand_hash(salt+21u)-.5);
+        p+=across*.004*sin(9.*t+phase);
+        p+=across*fall*(.012*sin(clock*1.55+phase-.65*fall)+.006*sin(5.*t+phase));
+        let twist=6.283185*strand_hash(salt+8u)+7.*t;
+        let ring=cos(twist)*across+sin(twist)*n;
+        let width=(.0026+.0015*strand_hash(key+7u))*(1.-.35*pow(t,18.))*(1.+.11*sin(t*24.+phase));
+        let core=id%1536u<48u;
+        p+=ring*select(width*(.62+.72*strand_hash(salt+4u)+.14*sin(23.*t+twist)),0.,core);
+        let shade=(.88+.67*strand_hash(key+9u))*(.75+.39*strand_hash(salt+3u));
+        return Fibre(p,select(ring,n,core),across,tangent,shade,side,select(.00035,width,core),.42+.58*depth);
+    }
+    let wind=2.8*clock-2.1*fall+.65*radial.x;
+    p.x+=fall*fall*(.018*sin(wind)+.0023*sin(6.1*clock-4.*fall+phase));
+    p+=across*fall*.002*sin(phase);
+    p+=n*(.002*sin(6.*u+fall)*fall+.006*smoothstep(.95,1.,strand_hash(salt+17u))*sin(3.14159*t));
+    let shade=(.62+.69*strand_hash(salt+4u))*(.69+.31*depth);
+    return Fibre(p,n,across,tangent,shade,side,.00051*(1.-.94*pow(t,6.)),.48+.52*depth);
 }
 fn grow_strand(vid:u32,style:u32,seed:u32,weights:vec4<f32>,clock:f32)->Fibre {
     let id=vid/54u; let corner=vid%6u;
     let upper=corner==1u || corner==4u || corner==5u;
     let side=select(-1.,1.,corner==2u || corner==3u || corner==5u);
     let t=(f32((vid/6u)%9u)+f32(upper))/9.;
+    if style==4u {return afro_fibre(id,t,side,seed,clock);}
+    if style>=5u {return long_fibre(id,t,side,seed,clock,style==5u);}
     if style==1u {return bob_fibre(id,t,side,seed,weights,clock);}
     // Neighbours share a comb direction, with independent emergence and tips.
     let key=(id/5u)*149u+seed; let salt=id*151u+seed;
@@ -105,7 +191,7 @@ fn grow_strand(vid:u32,style:u32,seed:u32,weights:vec4<f32>,clock:f32)->Fibre {
     let tangent=normalize(cross(across,normal)+(.42*dir+select(0.,.65*cos(curl),style==2u))*across);
     let lock_shade=mix(.72,1.17,strand_hash(key+3u));
     let shade=lock_shade*mix(.72,1.20,strand_hash(salt+6u))*mix(.74,1.10,t);
-    return Fibre(p,normal,across,tangent,shade,side,radius);
+    return Fibre(p,normal,across,tangent,shade,side,radius,1.);
 }
 
 // Two shifted longitudinal lobes: a tight surface reflection and a broader

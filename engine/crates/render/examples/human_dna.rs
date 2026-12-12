@@ -2,11 +2,17 @@
 use glam::Vec3;
 use render::{
     Camera, Gpu,
-    humans::{Dna, Far, Instance, ReviewRenderer},
+    humans::{Dna, Far, HairStyle, Instance, ReviewRenderer},
 };
 
 fn main() -> Result<(), String> {
-    let hair = std::env::args().any(|arg| arg == "--hair");
+    let styles = std::env::args().any(|arg| arg == "--styles");
+    let clock = std::env::args()
+        .skip_while(|a| a != "--time")
+        .nth(1)
+        .map_or(Ok(0.), |s| s.parse::<f32>())
+        .map_err(|e| e.to_string())?;
+    let hair = styles || std::env::args().any(|arg| arg == "--hair");
     let faces = hair || std::env::args().any(|arg| arg == "--faces");
     let (w, h) = if faces { (720, 800) } else { (2880, 1800) };
     let position = |i: usize| Vec3::X * ((i as f32 - 1.5) * 0.79);
@@ -22,6 +28,25 @@ fn main() -> Result<(), String> {
         .enumerate()
         .map(
             |(i, (seed, height_m, weight_kg, muscle, shape, age_years, shirt))| {
+                if styles {
+                    let seed = if i == 3 { 10409 } else { 53 };
+                    let mut dna = Dna::seeded(seed, [1.75, 1.75]);
+                    dna.age_years = 27.;
+                    let cut = [
+                        HairStyle::Afro,
+                        HairStyle::Locs,
+                        HairStyle::Straight,
+                        HairStyle::Straight,
+                    ][i];
+                    return Instance::from_dna(
+                        seed,
+                        position(i),
+                        [-0.31, -0.31, -0.31, 0.93][i],
+                        dna,
+                        Some(shirt),
+                    )
+                    .with_hair(cut);
+                }
                 if hair {
                     let mut dna = Dna::seeded(seed, [1.75, 1.75]);
                     dna.age_years = age_years;
@@ -86,12 +111,18 @@ fn main() -> Result<(), String> {
         wgpu::TextureUsages::RENDER_ATTACHMENT,
     );
     let camera = if faces {
-        let eye_level = if hair { 1.618 } else { 1.60 };
+        let eye_level = if styles {
+            1.56
+        } else if hair {
+            1.618
+        } else {
+            1.60
+        };
         Camera {
             pos: Vec3::new(0., eye_level, 1.95),
             target: Vec3::Y * eye_level,
             near: 0.04,
-            fov_y: 10.74f32.to_radians(),
+            fov_y: (if styles { 19. } else { 10.74f32 }).to_radians(),
         }
     } else {
         Camera {
@@ -123,7 +154,7 @@ fn main() -> Result<(), String> {
             target: camera.target + offset,
             ..camera
         };
-        let sample = renderer.draw(&gpu, &view, 0., &col, &depth)?;
+        let sample = renderer.draw(&gpu, &view, clock, &col, &depth)?;
         if faces {
             assert!(sample.counts[2] > 0);
         } else {
@@ -140,7 +171,9 @@ fn main() -> Result<(), String> {
         image::imageops::FilterType::Lanczos3,
     );
     resolved
-        .save(if hair {
+        .save(if styles {
+            "build/human-styles.png"
+        } else if hair {
             "build/human-hair.png"
         } else if faces {
             "build/human-faces.png"
