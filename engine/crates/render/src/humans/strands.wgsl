@@ -1,4 +1,9 @@
-// Evaluated from a vertex ID. Each segment uses two triangles.
+// A strip has ten pairs of edges. Duplicate the first and last vertex
+// to connect adjacent ribbons with zero-area triangles, without indices.
+const STRIP_VERTICES=22u;
+fn strip_edge(vid:u32)->u32 {return clamp(vid%STRIP_VERTICES,1u,20u)-1u;}
+fn strip_side(vid:u32)->f32 {return select(-1.,1.,strip_edge(vid)%2u==1u);}
+fn strip_point(vid:u32)->u32 {return strip_edge(vid)/2u;}
 // One periodic fitted field is shared by every head with the same cut.
 struct GuideSample { xy:u32, z:u32, d0:u32, d1:u32, d2:u32, d3:u32 }
 @group(0) @binding(8) var<storage,read> guides:array<GuideSample>;
@@ -151,10 +156,9 @@ fn long_fibre(id:u32,t:f32,side:f32,seed:u32,clock:f32,locs:bool)->Fibre {
     return Fibre(p,n,across,tangent,shade,side,.00051*(1.-.94*pow(t,6.)),.48+.52*depth);
 }
 fn grow_strand(vid:u32,style:u32,seed:u32,weights:vec4<f32>,clock:f32)->Fibre {
-    let id=vid/54u; let corner=vid%6u;
-    let upper=corner==1u || corner==4u || corner==5u;
-    let side=select(-1.,1.,corner==2u || corner==3u || corner==5u);
-    let t=(f32((vid/6u)%9u)+f32(upper))/9.;
+    let id=vid/STRIP_VERTICES;
+    let side=strip_side(vid);
+    let t=f32(strip_point(vid))/9.;
     if style==4u {return afro_fibre(id,t,side,seed,clock);}
     if style>=5u {return long_fibre(id,t,side,seed,clock,style==5u);}
     if style==1u {return bob_fibre(id,t,side,seed,weights,clock);}

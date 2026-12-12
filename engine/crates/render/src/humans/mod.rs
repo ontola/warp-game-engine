@@ -390,6 +390,18 @@ fn appearance(
 }
 
 const VISIBLE_SEAT_BYTES: u64 = 48;
+// Four indexed body draws and two hair strips. The extra strip command
+// uses first_vertex to select the high-detail end of the shared head list.
+const DRAW_WORDS: usize = 29;
+const DRAW_BYTES: u64 = DRAW_WORDS as u64 * 4;
+const STRIP_VERTICES: u32 = 22;
+fn hair_commands(words: &mut [u32], enabled: bool) {
+    if enabled {
+        words[15] = 1536 * STRIP_VERTICES;
+        words[25] = 6144 * STRIP_VERTICES;
+        words[27] = words[25];
+    }
+}
 const HUMAN_SHADER: &str = concat!(
     include_str!("../shaders/crowd_jump.wgsl"), "\n", include_str!("../shaders/crowd_displacement.wgsl"), "\n",
     include_str!("../shaders/surface_fog.wgsl"), "\n",
@@ -433,6 +445,8 @@ pub struct ReviewRenderer {
 pub struct ViewSample {
     pub counts: [u32; 3],
     pub gpu_ms: Option<f64>,
+    /// Number of heads in the regular and close ribbon draws.
+    pub hair_heads: [u32; 2],
 }
 impl ReviewRenderer {
     pub fn new(gpu: &Gpu, actors: &[Instance], far: Far) -> Result<Self, String> {
@@ -497,8 +511,8 @@ impl ReviewRenderer {
         let dummy = game.is_none().then(|| buffer(80, U::STORAGE));
         let poses = game.map(|(b, _)| b).or(dummy.as_ref()).unwrap();
         let ids = buffer(u64::from(count) * 5 * VISIBLE_SEAT_BYTES, U::STORAGE);
-        let args = buffer(100, U::STORAGE | U::COPY_DST | U::COPY_SRC | U::INDIRECT);
-        let read = buffer(120, U::MAP_READ | U::COPY_DST);
+        let args = buffer(DRAW_BYTES, U::STORAGE | U::COPY_DST | U::COPY_SRC | U::INDIRECT);
+        let read = buffer(136, U::MAP_READ | U::COPY_DST);
         let timer = gpu
             .features
             .contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)
@@ -540,7 +554,10 @@ impl ReviewRenderer {
                     compilation_options: Default::default(),
                     buffers,
                 },
-                primitive: Default::default(),
+                primitive: wgpu::PrimitiveState {
+                    topology: if entry == "crowd_strand" { wgpu::PrimitiveTopology::TriangleStrip } else { wgpu::PrimitiveTopology::TriangleList },
+                    ..Default::default()
+                },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: wgpu::TextureFormat::Depth32Float,
                     depth_write_enabled: Some(entry != "crowd_strand"),
@@ -733,7 +750,7 @@ impl ReviewRenderer {
                 self.load_detail(gpu);
             }
         }
-        let mut words = [0u32; 81];
+        let mut words = [0u32; 56 + DRAW_WORDS];
         let u: &mut [f32] = bytemuck::cast_slice_mut(&mut words[..56]);
         u[..16].copy_from_slice(&vp.to_cols_array());
         let axes = view.transpose();
@@ -761,7 +778,7 @@ impl ReviewRenderer {
         for (mesh, bin) in self.meshes.iter().zip([0, 1, 2, 4]) {
             words[56 + 5 * bin] = mesh.count;
         }
-        words[56+15] = if self.detail_ready && broadcast.is_none() { 1536*54 } else { 0 };
+        hair_commands(&mut words[56..], self.detail_ready && broadcast.is_none());
         let upload = gpu
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -770,7 +787,7 @@ impl ReviewRenderer {
                 usage: wgpu::BufferUsages::COPY_SRC,
             });
         enc.copy_buffer_to_buffer(&upload, 0, &self.camera, 0, 224);
-        enc.copy_buffer_to_buffer(&upload, 224, &self.args, 0, 100);
+        enc.copy_buffer_to_buffer(&upload, 224, &self.args, 0, DRAW_BYTES);
         let lamps = self.light_groups.get(gpu, self.light_layout.as_ref().unwrap(), "human scene lights", lights);
         let fog = self.fog_groups.get(gpu, self.fog_layout.as_ref().unwrap(), "human scene fog", atmosphere);
         let hair_fog=self.strand_fog_groups.get(gpu,self.strand_fog_layout.as_ref().unwrap(),"crowd strand atmosphere",atmosphere);
@@ -850,7 +867,8 @@ impl ReviewRenderer {
                 pass.set_bind_group(0,&self.strand_group,&[]);
                 pass.set_bind_group(1,&self.appearance[1],&[]);
                 if let Some((_,_,fog))=match_groups {pass.set_bind_group(2,fog,&[]);}
-                pass.draw_indirect(&self.args,15*4);
+                pass.draw_indirect(&self.args, 15 * 4);
+                pass.draw_indirect(&self.args, 25 * 4);
             }
         }
     }
@@ -881,11 +899,11 @@ impl ReviewRenderer {
         ]);
         gpu.queue
             .write_buffer(&self.camera, 0, bytemuck::cast_slice(&u));
-        let mut commands = [0u32; 25];
+        let mut commands = [0u32; DRAW_WORDS];
         for (mesh, bin) in self.meshes.iter().zip([0, 1, 2, 4]) {
             commands[bin * 5] = mesh.count;
         }
-        commands[15]=if self.detail_ready {1536*54} else {0};
+        hair_commands(&mut commands, self.detail_ready);
         gpu.queue
             .write_buffer(&self.args, 0, bytemuck::cast_slice(&commands));
         let mut enc = gpu.device.create_command_encoder(&Default::default());
@@ -902,9 +920,9 @@ impl ReviewRenderer {
         if let Some((q, b)) = &self.timer {
             enc.write_timestamp(q, 1);
             enc.resolve_query_set(q, 0..2, b, 0);
-            enc.copy_buffer_to_buffer(b, 0, &self.read, 104, 16);
+            enc.copy_buffer_to_buffer(b, 0, &self.read, 120, 16);
         }
-        enc.copy_buffer_to_buffer(&self.args, 0, &self.read, 0, 100);
+        enc.copy_buffer_to_buffer(&self.args, 0, &self.read, 0, DRAW_BYTES);
         gpu.queue.submit([enc.finish()]);
         self.read.slice(..).map_async(wgpu::MapMode::Read, |_| {});
         gpu.wait();
@@ -919,11 +937,15 @@ impl ReviewRenderer {
         });
         let gpu_ms = self.timer.as_ref().map(|_| {
             let ts = |i| u64::from_le_bytes(data[i..i + 8].try_into().unwrap());
-            ts(112).wrapping_sub(ts(104)) as f64 * f64::from(gpu.queue.get_timestamp_period()) / 1e6
+            ts(128).wrapping_sub(ts(120)) as f64 * f64::from(gpu.queue.get_timestamp_period()) / 1e6
+        });
+        let hair_heads = [15, 25].map(|word| {
+            let i = word * 4;
+            if data[i..i+4] == [0; 4] { 0 } else { u32::from_le_bytes(data[i+4..i+8].try_into().unwrap()) }
         });
         drop(data);
         self.read.unmap();
-        Ok(ViewSample { counts, gpu_ms })
+        Ok(ViewSample { counts, gpu_ms, hair_heads })
     }
 }
 

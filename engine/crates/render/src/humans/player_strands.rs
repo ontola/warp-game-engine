@@ -126,7 +126,7 @@ impl PlayerStrands {
                     buffers: &[],
                     compilation_options: Default::default(),
                 },
-                primitive: Default::default(),
+                primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
                 multisample: Default::default(),
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: wgpu::TextureFormat::Depth32Float,

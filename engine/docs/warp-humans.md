@@ -207,6 +207,22 @@ left and right smile and brow. Simplified street meshes omit the face rig.
 
 ### Hair shading and movement
 
+Run `cargo run -p render --example human_lod` to check the body and
+hair thresholds on the GPU. It writes `build/human-lod.png`. Each row shows
+one style at 19, 25, 41, 48, 65, 115 and 117 projected head pixels. Below
+the strand threshold the crowd uses an expanded curl shell or a longer
+bob to preserve the outline, blending the shell back as fibres fill in.
+Append `-- --bench` for timestamp medians and p90 in four isolated crowd
+scenes at 960 × 540. The probe excludes warmup and readback. Body detail
+changes above 32 and 170 projected pixels. Ribbon draws require the
+detailed body and the loaded detail page.
+
+Each nine-segment ribbon is a triangle strip with ten pairs of edge
+vertices. Repeated endpoints join successive strips with degenerate
+triangles, for 22 vertex invocations per ribbon. The regular and close
+crowd draws allocate from opposite ends of one head list. A head can
+enter only one draw. `ViewSample::hair_heads` reports both counts.
+
 The crowd renderer draws the cutout first. Above 70 projected head pixels
 it adds camera-facing ribbons with filtered edges, fading in through 106
 pixels. They test against the opaque depth buffer without writing to it.

@@ -151,12 +151,15 @@ fn store_seat(slot:u32, seat:SeatLight, a:Actor) {
     if slot/count!=4u || camera.game.x==2. {return;}
     let head=camera.vp*vec4<f32>(a.pos_yaw.xyz+vec3<f32>(0.,.94*a.size_phase.y,0.),1.);
     if head.w>.08 && all(abs(head.xy)<vec2<f32>(head.w+.45)) && .22*camera.settings.y/head.w>select(70.,42.,hair_style(a.identity.z)>=4u) {
-        // Promote the strand draw only when a large silhouette is in view.
-        if hair_style(a.identity.z)>=4u && .22*camera.settings.y/head.w>116. && atomicLoad(&draws[15])!=0u {
-            atomicMax(&draws[15],6144u*54u);
+        // A head belongs to exactly one list. Allocate from opposite ends
+        // of bin 3, so a close-up cannot multiply the work for other heads.
+        if hair_style(a.identity.z)>=4u && .22*camera.settings.y/head.w>116. {
+            let index=atomicAdd(&draws[26],1u);
+            visible[4u*count-1u-index]=seat;
+        } else {
+            let index=atomicAdd(&draws[16],1u);
+            visible[3u*count+index]=seat;
         }
-        let index=atomicAdd(&draws[16],1u);
-        visible[3u*count+index]=seat;
     }
 }
 
@@ -355,6 +358,37 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
     var o:V;
     let mat=tagged_mat & 31u;
     let mask=tagged_mat >> 5u;
+    // Keep the silhouette when individual ribbons become subpixel.
+    // The medium mesh has only an ellipsoid. Move its back below the
+    // nape, leaving the forehead clear. The far impostor is a few pixels.
+    let cut=hair_style(a.identity.z);
+    if mat==7u && !anatomical && bin!=1u && cut>=4u {
+        let back=1.-smoothstep(-.012,.045,rest.z);
+        if cut==4u {
+            p.x*=1.53;
+            p.y+=.037-.098*back*(1.-smoothstep(.927,.995,rest.y));
+            p.z*=1.47;
+        } else {
+            p.y-=.151*back*(1.-smoothstep(.92,.983,rest.y));
+            p.z-=.026*back;
+        }
+    }
+    var shell=0.;
+    if cut>=4u && (mat==21u || mat==22u) {
+        let head=camera.vp*vec4f(a.pos_yaw.xyz+vec3f(0.,.94*a.size_phase.y,0.),1.);
+        shell=1.-smoothstep(42.,64.,.22*camera.settings.y/max(.08,head.w));
+        if camera.game.x==2. {shell=1.;}
+        if cut==4u && mat==22u {
+            p+=shell*(rest-vec3f(0.,.942,0.))*vec3f(.78,.55,.49);
+        }
+        if cut>=5u && mat==21u {
+            // The bob supplies a low-cost long layer over the scalp.
+            let ends=1.-smoothstep(.851,.936,rest.y);
+            p.y-=.082*ends;
+            p.z+=.022*ends*sign(rest.z);
+            p=mix(vec3f(0.,.94,0.),p,.5+.5*shell);
+        }
+    }
     if mat>=20u {
         // Approximate flow on the underlying groom between the fine ribbons.
         let dome=normalize(rest-vec3f(0.,.938,.002));
@@ -365,7 +399,7 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
     // People store wardrobe + 1 in the low nine bits. Zero is a stand.
     let appearance=u32(max(0.,a.color.w-1.));
     let outfit=appearance & 3u;
-    if (mask!=0u && (mask & (1u<<outfit))==0u) || (mat>=20u && mat!=20u+hair_mesh(a.identity.z)) {
+    if (mask!=0u && (mask & (1u<<outfit))==0u) || (mat>=20u && mat!=20u+hair_mesh(a.identity.z) && !(cut>=5u && mat==21u && shell>0.)) {
         o.pos=vec4<f32>(2.,2.,2.,1.);
         return o;
     }
@@ -591,16 +625,17 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
     if mat==7u || mat>=20u {o.color=rot*axis_world;}
     o.appearance=appearance; o.mat=select(mat,1u,!anatomical && arm!=0. && mat==4u && outfit!=1u && rest.y>0.558); o.identity=a.identity; o.disc=disc; return o;
 }
-@vertex fn crowd_strand(@builtin(vertex_index) id:u32,@builtin(instance_index) idx:u32)->V {
-    let seat=draw_ids[3u*u32(camera.settings.w)+idx];
+@vertex fn crowd_strand(@builtin(vertex_index) vertex:u32,@builtin(instance_index) idx:u32)->V {
+    let count=u32(camera.settings.w);
+    let start=6144u*STRIP_VERTICES;
+    let close=vertex>=start;
+    let id=vertex%start;
+    let seat=draw_ids[select(3u*count+idx,4u*count-1u-idx,close)];
     let a=actor(seat.index); let sq=face_identity(a.identity)*face_identity(a.identity);
     let raw=sq*sq+.001; let w=raw/dot(raw,vec4<f32>(1.));
     let style=hair_style(a.identity.z);
     let distance=(camera.vp*vec4f(a.pos_yaw.xyz+vec3f(0.,.94*a.size_phase.y,0.),1.)).w;
     let extra=smoothstep(116.,210.,.22*camera.settings.y/max(.08,distance));
-    if id>=1536u*54u && (style<4u || extra==0.) {
-        var culled:V; culled.pos=vec4f(2.,2.,2.,1.); return culled;
-    }
     let fibre=grow_strand(id,style,u32(a.identity.x*16777216.),w,camera.settings.x);
     let zero=vec4<f32>(0.);
     // The crowd has a deterministic neck animation. Delayed rotation
@@ -623,7 +658,7 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
     let pixel=max(v.pos.w,0.01)/camera.settings.y;
     let detail=select(0.,extra,style>=4u);
     let width=select(.31,.67,style==4u);
-    let radius=fibre.radius*a.size_phase.y*select(mix(1.,width,detail),width*detail,id>=1536u*54u);
+    let radius=fibre.radius*a.size_phase.y*select(mix(1.,width,detail),width*detail,id>=1536u*STRIP_VERTICES);
     let filtered=max(radius,0.78*pixel);
     v.world+=across*(fibre.side*filtered);
     v.pos=camera.vp*vec4f(v.world,1.);
@@ -661,7 +696,7 @@ fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
             let edge=.066-recession*(.059+.009*temple)-p.z+.003*locks;
             density=mix(1.,smoothstep(-.003,.005,edge),smoothstep(0.,.14,recession));
         }
-        if style==0u || style==2u || (style>=4u && v.mat!=23u) {
+        if style==0u || style==2u || (style>=4u && v.mat!=23u && v.mat!=21u) {
             let front=smoothstep(.013,.044,p.z);
             let edge=p.y-select(.963,.966,style==0u)+.014*temple+.002*locks;
             density*=mix(1.,smoothstep(-.006,.010,edge),front);
