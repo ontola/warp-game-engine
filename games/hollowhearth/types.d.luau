@@ -10,6 +10,7 @@
 -- A module (main.luau, or any other *.luau outside sounds/, assets/ and
 -- scripts/) returns a table of hooks, all optional:
 --   init()               once, when the module first loads (and on restart)
+--   mod_content(packs)   game scripts receive {id, source, content} rows before init and on script changes
 --   tick(dt, input)      every tick, at game.toml's tick_rate; dt = 1 / tick_rate
 --   draw()               every displayed frame: HUD and camera only
 --   reload()             after a saved edit reloads the module

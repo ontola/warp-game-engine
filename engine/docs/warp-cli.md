@@ -192,6 +192,7 @@ A module returns a table of hooks. All of them are optional.
 
 | Hook | When |
 | --- | --- |
+| `mod_content(packs)` | Game scripts receive a [snapshot of player mods](mods.md#passing-content-to-a-luau-game) before `init` and on successful script changes or removal. [Hollowhearth example](../../games/hollowhearth/MODS.md) |
 | `init()` | Once, when the module first loads, and again after `restart`. |
 | `tick(dt, input)` | Every tick, at `tick_rate`. `input[1]` is player 1's input. |
 | `draw()` | Every displayed frame. For the HUD (and cameras). |

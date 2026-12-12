@@ -17,6 +17,7 @@ local PaperFX = require("lib/paper-fx")
 local Cards = require("lib/strike-cards")
 local Handwork = require("lib/handwork")
 local Gear = require("lib/heirlooms")
+local Mods = require("lib/mod-content")
 local Travel = require("lib/travel")
 local Parcel = require("lib/parcel")
 local TravelCards = require("lib/travel-cards")
@@ -360,7 +361,7 @@ local function dig(k: any, tx: number, ty: number, dt: number)
 		k.mine = { x = tx, y = ty, id = id, p = 0.0, hits = 0, chained = chained }
 		if k.wslot then Cards.clear(k.wslot) end
 	end
-	local power = (1 + 0.6 * (k.pick - 1)) * (1 + .15*Gear.mitt.rank)
+	local power = (1 + 0.6 * (k.pick - 1)) * (1 + .15*Gear.mitt.rank + .01*Mods.bonus.dig)
 	local hard = max(0.05, d.hard)
 	k.mine.p += dt * power / hard
 	Handwork.dig(k, hard / power)
@@ -414,6 +415,7 @@ local function dig(k: any, tx: number, ty: number, dt: number)
 			end
 		end
 		k.mined += 1
+		Mods.mined()
 		Gear.train(Gear.mitt,1,k)
 		k.mine.p = 0
 	end
@@ -467,6 +469,10 @@ M.station_near = station_near
 function M.recipeStatus(k,r,bench)
 	local g=r.gives
 	if g.gear and k[g.gear] then return "Equipped",true end
+	if g.charm then
+		local item=Mods.items[g.charm]
+		if item.rank>=#item.effects then return "Equipped by everyone",true end
+	end
 	if (g.pick and k.pick>=g.pick) or (g.blade and k.blade>=g.blade) then return "Already upgraded",true end
 	local station=r.needs=="workbench" and not bench
 	if r.requires and not k[r.requires] then
@@ -479,13 +485,18 @@ end
 
 local function craft(k: any, r: any): boolean
 	local gear = r.gives.gear
+	-- Two seats confirming the same rank together pay for one upgrade.
+	if r.gives.charm and r.madeAt==game.time() then return false end
 	local reason = M.recipeStatus(k,r,r.needs and station_near(k,T.BENCH))
 	if reason then toast(k,reason) return false end
 	if not Stores.pay(k, r.cost) then return false end
 	if r.gives.item then give(k, r.gives.item, r.gives.count) end
 	if r.gives.pick then k.pick = r.gives.pick end
 	if r.gives.blade then k.blade = r.gives.blade end
-	if gear then
+	if r.gives.charm then
+		r.madeAt = game.time()
+		Mods.grant(r.gives.charm)
+	elseif gear then
 		k[gear] = true
 		toast(k, if gear=="hasHook" then "Hold LT with a tool to hook" else "In air, press A again and hold")
 	else
@@ -611,7 +622,7 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 		k.roll -= dt
 		b.vx = k.face * 13
 	elseif not hanging and not k.flying then
-		local target = mx * SPEED * (1 + .1*Gear.boot.rank)
+		local target = mx * SPEED * (1 + .1*Gear.boot.rank + .01*Mods.bonus.speed)
 		local a = if b.grounded then ACCEL elseif k.coast>0 and b.vx*mx>=0 then 4 else AIR_ACCEL
 		b.vx += math.clamp(target - b.vx, -a * dt, a * dt)
 	end
@@ -624,7 +635,7 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 	end
 	if not pushed and pressed.south and (b.grounded or ladder or swim) then
 		if not swim then Handwork.push(k,false) end
-		b.vy = JUMP + (if Gear.boot.rank==3 then 1.3 else 0)
+		b.vy = JUMP + (if Gear.boot.rank==3 then 1.3 else 0) + Mods.bonus.jump
 		k.jumped = true
 	end
 	-- A short hop when A is let go early.
@@ -691,7 +702,7 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 
 	-- Wands: aim with the right stick (else where you face, tilted by the
 	-- left stick), RT casts. Mana comes back by itself.
-	k.mana = min(Spells.MANA, k.mana + (Spells.REGEN + 2*Gear.lantern.rank) * dt)
+	k.mana = min(Spells.MANA, k.mana + (Spells.REGEN + 2*Gear.lantern.rank + Mods.bonus.mana) * dt)
 	k.cast_cd = max(0, k.cast_cd - dt)
 	if sel.kind == "wand" then
 		local ax, ay = inp.aim_x or 0, inp.aim_y or 0

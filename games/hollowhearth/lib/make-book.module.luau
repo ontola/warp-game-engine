@@ -5,6 +5,7 @@ local T = require("content/tiles")
 local Keepers = require("lib/keepers")
 local Stores = require("lib/stores")
 local Items = require("lib/item-art")
+local Mods = require("lib/mod-content")
 local Paper = require("lib/paper-hud")
 
 local M = {}
@@ -181,6 +182,9 @@ local function card(p,k,r,x,y,w,h,small,pop)
 	local row=if small then y+61 else y+247
 	local sw=x+w-sx-15
 	local name=r.name..(if (r.gives.count or 1)>1 then "  x"..r.gives.count else "")
+	local charm=Mods.items[r.gives.charm]
+	local rank=if charm then math.min(charm.rank+1,#charm.effects) else 0
+	if charm and #charm.effects>1 then name..="  "..string.rep("I",rank) end
 	p.text(name,sx,y+(if small then 9 else 13),sw,32,ink)
 	portrait(p,r,if small then x+106 else x+w*.5,if small then y+96 else y+146,pop)
 	tape(p,x+18,y+9,-32)
@@ -205,6 +209,9 @@ local function card(p,k,r,x,y,w,h,small,pop)
 	elseif gear=="wings" then
 		line1="Jump, then hold "..(hud.key(k.id,"A") or "A").." again to fly."
 		line2="Land to wind the wings back up."
+	elseif charm then
+		line1=if rank>charm.rank and charm.rank>0 then "Next   "..charm.effects[rank] else charm.effects[rank]
+		line2=if charm.rank==0 then "For the whole party" else `Party rank   {charm.rank} / {#charm.effects}`
 	end
 	if line1 then
 		local t=if small then row+74 else row+97
@@ -230,6 +237,12 @@ local function footer(p,k,x,y,w,status,color,active)
 	if active then button(x+140,"A","Make") end
 	local at=if active then 222 else 114
 	p.line("#bd854b",x+at,y+5,x+at-2,y+35,2)
+	-- The eighteenth stamp takes the spot normally used by the counter.
+	if #R.recipes>=3*R.columns then
+		w-=88
+		p.line("#bd854b",x+w,y+5,x+w-2,y+35,2)
+		p.text(k.menu.." / "..#R.recipes,x+w+6,y+7,72,21,edge)
+	end
 	p.text(status,x+at+10,y+7,w-at-26,21,color)
 end
 
@@ -251,23 +264,36 @@ function M.draw(k,vx,vy,vw,vh)
 	banner(p,k,left,small)
 	Paper.hearts(k,vx+(vw-w*u)*.5+(if small then 249 else 260)*u,vy+(vh-h*u)*.5+(if small then 20 else 27)*u,.84*u)
 	local r=R.recipes[k.menu]
-	local status,color,active="Ready to make",green,true
-	for i,recipe in R.recipes do
+	local upgrading=r.gives.charm and Mods.items[r.gives.charm].rank>0
+	local status,color,active=if upgrading then "Ready to upgrade" else "Ready to make",green,true
+	-- Keep the selected row in the middle when there are more on both sides.
+	local rows=math.ceil(#R.recipes/R.columns)
+	local first=math.clamp((k.menu-1)//R.columns-1,0,math.max(0,rows-3))
+	local offset=first*R.columns
+	for i=offset+1,math.min(#R.recipes,offset+3*R.columns) do
+		local recipe=R.recipes[i]
 		local reason,owned=Keepers.recipeStatus(k,recipe,bench)
 		local on=i==k.menu
 		local x=(if small then 62 else 68)+(i-1)%R.columns*(if small then 90 else 93)
-		local y=(if small then 117 else 143)+(i-1)//R.columns*(if small then 79 else 99)
+		local y=(if small then 117 else 143)+(i-1-offset)//R.columns*(if small then 79 else 99)
 		local size=if small then 65 else 78
 		swatch(p,x,y,if on then size*(1.055+pop) else size,(i*17)%9-4,i,on,not reason,owned)
 		if on and reason then
 			status,color,active=reason,if owned then green else red,false
 		end
 	end
-	local ix,iy=if small then 512 else 533,if small then 275 else 341
-	p.rotate(ix,iy,-6)
-	p.text(k.menu.." / "..#R.recipes,ix-43,iy-15,86,24,"#613829")
-	p.line("#965831",ix-34,iy+17,ix+35,iy+14,3)
-	p.rotate()
+	if #R.recipes<3*R.columns then
+		local ix,iy=if small then 512 else 533,if small then 275 else 341
+		p.rotate(ix,iy,-6)
+		p.text(k.menu.." / "..#R.recipes,ix-43,iy-15,86,24,"#613829")
+		p.line("#965831",ix-34,iy+17,ix+35,iy+14,3)
+		p.rotate()
+	elseif rows>3 then
+		local x=left-14
+		p.line(edge,x,94,x,if small then 312 else 388,3)
+		local dy=(if small then 218 else 294)/rows
+		p.line(milk,x,94+dy*first,x,94+dy*(first+3),6)
+	end
 	if small then
 		card(p,k,r,24,368,528,188,true,pop)
 		for _,x in {90,288,486} do clasp(p,x,340,true) end
@@ -276,7 +302,7 @@ function M.draw(k,vx,vy,vw,vh)
 		for _,y in {90,244,395} do clasp(p,618,y,false) end
 	end
 	-- Keep the acknowledgement on the strip, never over the ingredients.
-	if k.made==k.menu and k.toast_t>1 and not r.gives.gear then
+	if k.made==k.menu and k.toast_t>1 and not r.gives.gear and not r.gives.charm then
 		status,color="Made "..r.name,green
 	end
 	footer(p,k,25,if small then 577 else 418,left-55,status,color,active)

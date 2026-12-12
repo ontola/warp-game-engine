@@ -115,7 +115,78 @@ local function lumi(p)
 	line("#793d34",4,13,12,13,1.8)
 end
 
-local portraits = {bram=bram,pip=pip,lumi=lumi}
+local teal,rose = "#20b5a5","#dc516a"
+
+local function fox(p)
+	local cut,dot,line = p.cut,p.dot,p.line
+	cut("#389fce",{-9,12,-5,4,5,4,9,13,0,14},true)
+	line("#87442f",-5,6,5,13,2.4)
+	cut(teal,{-8,6,8,5,7,9,1,11,-7,9},true)
+	line("#9affdb",-6,7,2,8,1)
+	-- The brass compass on the little travelling coat.
+	dot(gold,2,10.6,3,true)
+	dot("#27426b",2,10.6,2.3)
+	cut(cream,{-.2,10.6,2,9.5,4.2,10.6,2.6,11.1,2,13,1.4,11.1})
+	cut("#fa5635",{1.2,10.6,2,8,2.8,10.6})
+	for _,s in {-1,1} do
+		cut("#693c39",{s*3,-6,s*12,-14,s*10,1},true)
+		cut("#fc7131",{s*3,-6,s*11.3,-10.9,s*10,1})
+		cut("#ffb37c",{s*5,-5,s*9.7,-9,s*8,-2})
+	end
+	cut("#ec5926",{-13,1,-9,-3,-5,-6,1,-7,-1,-9,6,-6,10,-2,13,1,11,2,12,4,1,8,-12,4,-10,2},true)
+	cut("#ffa242",{-7,-5,1,-6,5,-5,1.5,-1,-1,-4})
+	cut(cream,{-13,1,-6,.3,1,3,7,-.3,13,1,11,2,12,4,1,8,-12,4,-10,2})
+	eye(p,-3.6,-.9,3.2,"#26b4a9")
+	eye(p,5,-1.3,3,"#26b4a9")
+	line("#ff8765",-9,1,-7,1.3,1.1)
+	line("#ff8765",8,1,10,.5,1.1)
+	cut(ink,{-1,2.7,.9,2,3.3,2.6,1.2,4.5})
+	dot(cream,.5,2.8,.4)
+	line(ink,-.7,4.7,1.2,5.6,.7)
+	line(ink,1.2,5.6,3,4.5,.7)
+end
+
+local function frog(p)
+	local cut,dot,line = p.cut,p.dot,p.line
+	cut(gold,{-10,11,-6,5,6,5,11,12,1,14},true)
+	line("#924635",1,7,1,13,1.2)
+	cut("#fff280",{-8,6,8,5,6,10,2,11,1,9,-2,11,-7,9},true)
+	dot("#29655d",3,12,1)
+	cut("#94cc56",{-13,1,-8,-4,8,-4,13,1,12,5,6,8,-5,8,-12,6},true)
+	cut("#dde987",{-12,3,0,2,12,3,9,6,4,8,-7,7,-12,5})
+	for _,s in {-1,1} do
+		dot("#94cc56",s*6,-3.3,5.3,true)
+		eye(p,s*6,-3.2,3.6,"#ec9534")
+		line("#f88e78",s*8.2,2,s*10.4,1.6,1.8)
+		dot("#4f7934",s*1.1,1,.6)
+	end
+	cut(ink,{-7,2,-1,4,3,4,8,2,4,5,0,5.6,-4,4.8})
+	cut("#39825c",{-13,-8,-7,-11,0,-10,-4,-9,-2,-7,-9,-7},true)
+	cut(rose,{-11,-13,-8,-11,-7,-15,-5,-12,-3,-14,-4,-10,-9,-10})
+end
+
+local function rabbit(p)
+	local cut,dot,line = p.cut,p.dot,p.line
+	cut(rose,{-9,12,-7,6,7,6,9,12,0,14},true)
+	cut(teal,{-6,7,1,9,7,7,7,12,1,11,-6,13},true)
+	dot(gold,1,10.2,1.45,true)
+	for _,s in {-1,1} do
+		local top=if s==-1 then -14 else -12
+		cut(cream,{s*1,-3,s*2,top+3,s*4,top,s*7,top,s*8,top+3,s*6,-2},true)
+		cut("#fc9e97",{s*3,-2,s*4,top+4,s*6,top+1,s*5,-1})
+	end
+	cut(cream,{-10,1,-6,-5,1,-6,7,-5,10,1,9,5,4,8,-5,8,-10,5},true)
+	for _,s in {-1,1} do
+		eye(p,s*3.8+.5,.4,3,"#b95575")
+		dot("#ff9a8f",s*7,3.4,1.4)
+		line("#693c39",s*6,4.5,s*12,3.7,.62)
+		line("#693c39",s*6,5.2,s*11,6.6,.62)
+		line(ink,1,4,1+s*1.7,5.4,.85)
+	end
+	cut(rose,{-1,3,1,2.6,2.8,3,1,4.7})
+end
+
+local portraits = {bram=bram,pip=pip,lumi=lumi,fox=fox,frog=frog,rabbit=rabbit}
 function M.draw(p,id,_tier)
 	portraits[id](p)
 end

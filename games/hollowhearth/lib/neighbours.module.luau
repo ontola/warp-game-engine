@@ -50,17 +50,18 @@ local function glint(b,x,y,r,tint)
 end
 
 local function eyes(b,i)
+	local iris = if i==4 then "#26b4a9" elseif i==5 then "#ec9534" elseif i==6 then "#b95575" else nil
 	for _,s in {-1,1} do
-		local x=s*(if i==3 then 19 else 15)
+		local x=s*(if i==3 then 19 elseif i==5 then 26 else 15)
 		local w=if s==-1 then 11 else 9
 		if i==1 then
 			oval(b,ink,x,0,w+2,13)
 			oval(b,cream,x,0,w,11)
 			oval(b,ink,x+3,0,w*.58,8)
 		else
-			oval(b,if i==2 then cream else "#bd845d",x,0,w+1,14)
+			oval(b,if i==2 or iris then white else "#bd845d",x,0,w+1,14)
 			oval(b,ink,x,0,w,12.5)
-			oval(b,if i==2 then "#90472f" else "#9672c1",x,-6,w*.7,4)
+			oval(b,iris or (if i==2 then "#90472f" else "#9672c1"),x,-6,w*.7,4)
 		end
 		oval(b,white,x+1,4,3.8,4)
 		oval(b,white,x+5,-2,1.45,1.5)
@@ -118,6 +119,11 @@ local function boots(b,i)
 			stroke(b,brown,x,35,x+2,9,9)
 			stroke(b,gold,x-1,27,x,9,4)
 			cut(b,"#e68833",{x-8,3,x-2,13,x+16,11,x+23,4,x+11,5,x+15,2},true)
+		elseif i>=4 then
+			local shade=if i==4 then brown elseif i==5 then "#467544" else "#a43c56"
+			stroke(b,shade,x-3*s,39,x,15,12)
+			cut(b,shade,{x-15,4,x-14,21,x+1,26,x+15,18,x+21,9,x+17,3},true)
+			stroke(b,gold,x-11,13,x+6,15,3)
 		else
 			oval(b,if i==1 then brown else violet,x,15,if i==1 then 22 else 15,12,true)
 			stroke(b,if i==1 then "#d38765" else "#d2a3ed",x,19,x+10,17,3)
@@ -240,10 +246,108 @@ local function flame(b)
 	end
 end
 
+-- The three guest puppets stay folded in the wings until a mod casts them.
+-- One shared sleeve pattern has a brass tack and a contrasting turned cuff.
+local lake,teal,ginger = "#389fce","#20b5a5","#f36726"
+local leaf,rose = "#94cc56","#dc516a"
+local function jacketArm(b,i)
+	local sleeve=if i==4 then lake elseif i==5 then gold else rose
+	local paw=if i==4 then brown elseif i==5 then leaf else cream
+	cut(b,paw,{28,9,38,13,39,9,50,6,53,-3,44,-10,28,-8},true)
+	cut(b,sleeve,{-7,7,5,14,34,11,34,-12,-3,-9},true)
+	stroke(b,if i==4 then teal else white,28,11,28,-11,6)
+	pin(b,0,0)
+end
+
+local function brush(b)
+	cut(b,ginger,{6,-8,-21,-14,-50,-6,-64,10,-75,48,-54,45,-59,51,-37,43,-22,27,-14,9,7,5},true)
+	cut(b,"#b53d26",{3,-6,-23,-10,-48,-4,-62,11,-39,1,-17,2})
+	cut(b,cream,{-75,48,-54,45,-59,51,-37,43,-22,27,-40,30,-40,18,-54,25,-63,12})
+end
+
+local function foxHead(b)
+	for _,s in {-1,1} do
+		cut(b,brown,{s*14,40,s*52,79,s*45,17},true)
+		cut(b,ginger,{s*14,40,s*50,64,s*45,17})
+		cut(b,"#ffb170",{s*21,38,s*44,57,s*39,24})
+	end
+	cut(b,ginger,{-50,14,-38,30,-20,45,6,49,1,55,26,47,44,28,48,17,56,11,48,9,52,1,21,-14,3,-23,-27,-14,-55,0,-49,7,-60,11},true)
+	cut(b,"#ff9b39",{-34,33,-12,44,10,46,24,41,12,40,2,17,-4,32})
+	cut(b,white,{-58,11,-29,12,4,0,36,13,56,11,48,9,52,1,21,-14,3,-23,-27,-14,-55,0,-49,7})
+	cut(b,cream,{-31,2,6,-7,37,2,12,-16,3,-20,-17,-10})
+	cut(b,ink,{-4,5,5,8,15,5,8,-2,7,-6,16,-3,10,-10,5,-11,-4,-6,4,-7,4,-2})
+	stroke(b,white,2,5,7,5,2)
+	for _,s in {-1,1} do stroke(b,"#fc8370",s*29,10,s*38,12,5) end
+end
+
+local function foxCoat(b)
+	cut(b,navy,{-25,36,32,28,41,-37,12,-39,3,-30,-7,-43,-43,-38},true)
+	cut(b,lake,{-25,34,28,27,37,-31,10,-32,4,-22,-9,-35,-42,-32})
+	stroke(b,brown,-31,25,32,-28,9)
+	stroke(b,"#d78445",-31,27,32,-26,4)
+	cut(b,teal,{-33,34,29,30,39,22,12,5,-14,9,-38,18},true)
+	stroke(b,"#9affdb",-31,25,20,19,4)
+	-- A compass rose with an enamel face.
+	oval(b,gold,9,-3,15,15,true,true)
+	oval(b,navy,9,-3,12,12)
+	glint(b,9,-3,9,cream)
+	cut(b,red,{6,-3,9,9,12,-3})
+end
+
+local function frogHead(b)
+	cut(b,leaf,{-52,19,-46,32,-46,44,-37,56,-23,59,-11,53,-5,44,11,44,18,55,33,58,45,51,48,32,56,17,53,-1,35,-14,-8,-21,-42,-12,-58,2},true)
+	cut(b,"#dde987",{-57,6,-24,14,20,9,54,10,51,-4,26,-16,-7,-20,-43,-12})
+	cut(b,ink,{-26,10,-8,3,14,4,35,13,19,1,0,-4,-14,0})
+	for _,s in {-1,1} do
+		oval(b,"#ef9271",s*40,13,9,5)
+		stroke(b,"#4f7934",s*6,20,s*6,16,3)
+	end
+	-- A lily pad by the left eye, with a folded pink blossom.
+	cut(b,"#39825c",{-61,53,-35,68,-7,64,-27,58,-16,54,-38,51},true)
+	cut(b,rose,{-46,69,-33,65,-32,78,-25,67,-16,74,-19,62,-34,61})
+end
+
+local function slicker(b)
+	cut(b,"#eb7b28",{-34,26,26,34,43,9,54,-31,16,-43,-39,-38,-53,-28},true)
+	cut(b,gold,{-35,18,24,30,37,6,42,-25,17,-36,-41,-31})
+	cut(b,"#fff280",{-34,31,34,35,37,12,15,3,5,13,-4,1,-30,10},true)
+	stroke(b,brown,6,8,7,-35,3)
+	for _,y in {-6,-20} do oval(b,"#29655d",13,y,4,4) end
+end
+
+local function hareHead(b)
+	for _,s in {-1,1} do
+		local h=if s<0 then 99 else 86
+		cut(b,cream,{s*8,33,s*9,h-22,s*19,h,s*31,h-2,s*39,h-17,s*29,25},true)
+		cut(b,"#fc9e97",{s*16,33,s*18,h-24,s*24,h-12,s*31,h-24,s*24,34})
+	end
+	cut(b,cream,{-41,18,-30,37,-5,46,26,42,38,24,48,10,43,-5,19,-17,-26,-16,-45,-6,-49,5},true)
+	cut(b,white,{-29,0,0,11,32,-2,20,-14,-11,-16})
+	for _,s in {-1,1} do
+		oval(b,"#ff9a8f",s*32,7,8,6)
+		for _,y in {-6,1} do stroke(b,brown,s*24,y,s*54,y*2,1.8) end
+		stroke(b,ink,4,-1,4+s*8,-5,3)
+	end
+	cut(b,rose,{-3,4,5,7,12,4,4,-2})
+end
+
+local function hareCoat(b)
+	stroke(b,cream,1,39,2,20,25)
+	cut(b,"#a43959",{-17,28,23,29,46,-28,22,-42,-32,-39,-47,-21},true)
+	cut(b,rose,{-14,29,20,24,41,-23,17,-35,-26,-34,-42,-21})
+	glint(b,10,-14,8,cream)
+	glint(b,-16,-21,5,gold)
+	cut(b,teal,{-21,31,5,20,28,31,28,4,4,11,-20,1},true)
+	pin(b,4,15)
+end
+
 local designs={
 	{head=moleHead,body=moleCoat,arm=paw,base=.746,neck=1.215,ex=.087,ey=.21,shoulder=.376},
 	{head=robinHead,body=robinCoat,arm=featherArm,prop=letter,base=.776,neck=1.23,ex=.052,ey=.108,shoulder=.30},
 	{head=mothHead,body=cape,arm=sleeve,prop=lantern,fire=flame,wing=wing,base=.70,neck=1.206,ex=.032,ey=.157,shoulder=.236},
+	{head=foxHead,body=foxCoat,arm=jacketArm,tail=brush,base=.61,neck=1.08,ex=.045,ey=.202,shoulder=.284},
+	{head=frogHead,body=slicker,arm=jacketArm,base=.60,neck=1.006,ex=.037,ey=.372,shoulder=.33},
+	{head=hareHead,body=hareCoat,arm=jacketArm,base=.595,neck=1.02,ex=.038,ey=.169,shoulder=.244},
 }
 
 function M.init(clock: number)
@@ -262,6 +366,7 @@ function M.init(clock: number)
 		piece("eyes",eyes)
 		piece("wave",d.arm)
 		piece("hand",d.arm)
+		if d.tail then piece("tail",d.tail) end
 		if d.prop then piece("prop",d.prop) end
 		if d.wing then
 			piece("left",d.wing)
@@ -309,9 +414,10 @@ function M.show(i:number,x:number,y:number,face:number,t:number,excited:boolean)
 	local rest=if i==2 then -.54 else -1.38
 	local wave=rest+.10*breathe+u*(.74-rest+.36*sin(f*12))
 	place(p.wave,-d.shoulder,y0,.143,-wave,-1)
-	local carry=if i==1 then -1.32+.22*u elseif i==2 then -.54+.61*u else -.19+.45*u
+	local carry=if i==1 or i>=4 then -1.32+.22*u elseif i==2 then -.54+.61*u else -.19+.45*u
 	carry+=.075*sin(f*3.1)
 	place(p.hand,d.shoulder,y0,.142,carry)
+	if p.tail then place(p.tail,-.16,.33,.041,-.16+.14*sin(f*3.5)+u*.12*sin(f*11)) end
 	if i==2 then
 		place(p.prop,d.shoulder+.48*cos(carry),y0+.48*sin(carry),.153,.18+.13*sin(f*4)+.23*u)
 	elseif i==3 then

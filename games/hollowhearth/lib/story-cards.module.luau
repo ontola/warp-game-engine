@@ -1,6 +1,7 @@
 -- A speech card at the foot of the stage, and the same three portraits
 -- thumbtacked into a Keeper's journal. All positions are viewport local.
 local Items = require("lib/item-art")
+local Mods = require("lib/mod-content")
 local M = {}
 local ink,edge,paper,milk,gold = "#402433","#824428","#ffe2a8","#fff1c8","#ffbe36"
 local green,red = "#15614f","#a23731"
@@ -8,6 +9,12 @@ local colors = {
 	bram = {"#226167","#61b7a0","#addeb1"},
 	pip  = {"#9c3938","#ed7644","#ffb65c"},
 	lumi = {"#5c408d","#9b76ce","#ccb7f6"},
+	fox = {"#17577f","#37a9c5","#95e4db"},
+	frog = {"#416636","#a8c345","#e4f19e"},
+	rabbit = {"#983a55","#e67884","#ffcfba"},
+	challenge = {"#743773","#bc74b1","#f5b5cf"},
+	recipe = {"#226167","#61b7a0","#addeb1"},
+	region = {"#77452b","#dd956a","#ffd58d"},
 }
 
 local function sheet(x0,y0,u)
@@ -83,9 +90,10 @@ end
 
 -- Owned ranks are gilded. An unclaimed reward shows its prospective
 -- rank on the label, leaving the corresponding star an empty cut.
-local function ranks(p,x,y,owned,spacing)
-	for i=1,3 do
-		local at=x+spacing*(i-2)
+local function ranks(p,x,y,owned,spacing,count)
+	count=count or 3
+	for i=1,count do
+		local at=x+spacing*(i-(count+1)*.5)
 		star(p,at,y,spacing*.52,if i<=owned then gold else "#a76c47")
 		if i<=owned then p.dot(milk,at-2,y-3,1.8) end
 	end
@@ -104,7 +112,7 @@ local function portrait(p,c,x,y,r)
 	p.cut(dye[1],x,y,shape)
 	p.dot(dye[2],x,y,r*.84)
 	p.dot(dye[3],x-2,y-2,r*.76)
-	p.art(c.face,1,x,y-4,r*.052,-5)
+	p.art(c.picture or c.face,1,x,y-4,r*.052,-5)
 	badge(p,x-r*.86,y+r*.53,r*1.72,r*.53,dye[1],c.name,r*.41,-4)
 end
 
@@ -124,6 +132,7 @@ end
 -- A separate ticket can mount vertically beside a speech or lie flat
 -- beneath it. The item illustration and rank always travel together.
 local function reward(p,c,x,y,w,h,upright)
+	if not c.item then return end
 	local dye=colors[c.face]
 	local shape={0,4,w-8,0,w,8,w-3,h-6,w-13,h,2,h-2}
 	p.cut("#a45c34",x+1,y+4,shape)
@@ -142,7 +151,7 @@ local function reward(p,c,x,y,w,h,upright)
 	p.text(label,left,row,space,size,ink)
 	p.text(c.effect,left,row+size*1.23,space,size*.84,dye[1])
 	local large=h>95
-	ranks(p,left+space*.5,y+h-(if large then 19 else 14),c.owned or c.rank,if large then 24 else 20)
+	ranks(p,left+space*.5,y+h-(if large then 19 else 14),c.owned or c.rank,if large then 24 else 20,c.maxRank)
 end
 
 local function button(p,k,key,label,x,y,color)
@@ -198,7 +207,7 @@ local function entry(p,c,y,w,h,narrow)
 	p.cut(dye[3],4,y+2,{0,4,col-8,0,col-7,7,29,25})
 	portrait(p,c,col*.5,y+h*.5-5,if narrow then 57 else 62)
 	local x=col+17
-	local segment=if narrow then w-x-18 else w-x-325
+	local segment=if narrow or not c.item then w-x-18 else w-x-325
 	local size=if narrow then 29 else 33
 	p.text(c.title,x,y+9,segment-126,size,dye[1],"left")
 	local status=if c.done or c.ready then green else dye[1]
@@ -221,7 +230,9 @@ function M.journal(k,rows,vx,vy,vw,vh)
 	local ox,oy=vx+(vw-w*u)*.5,vy+(vh-h*u)*.5-5*u
 	local p=sheet(ox,oy,u)
 	board(p,w,h,"#c57b43")
-	badge(p,29,11,258,58,"#24565c","JOURNAL",43,-2)
+	local page=k.bookPage or 1
+	local title=if page==1 then "JOURNAL" elseif Mods.pages==3 then "MODS" else `MODS  {page-1} / {Mods.pages-2}`
+	badge(p,29,11,258,58,"#24565c",title,43,-2)
 	star(p,45,19,14,gold)
 	star(p,272,60,11,milk)
 	tape(p,w-36,10,26)
@@ -235,7 +246,13 @@ function M.journal(k,rows,vx,vy,vw,vh)
 		tape(p,x,y+4,if i%2==0 then 29 else -24)
 	end
 	p.cut(ink,23,h-52,{0,2,w-47,0,w-51,42,3,39})
-	p.text("Release RIGHT to close   /   LB or RB   Map",35,h-47,w-70,23,milk)
+	local flip="LB or RB   Map"
+	if Mods.pages>2 then
+		local prev=if page==1 then "Map" elseif page==2 then "Journal" else "Prev"
+		local nextPage=if page==1 then "Mods" elseif page==Mods.pages-1 then "Map" else "Next"
+		flip="LB  "..prev.."    /    RB  "..nextPage
+	end
+	p.text("Release RIGHT to close   /   "..flip,35,h-47,w-70,23,milk)
 end
 
 return M

@@ -6,7 +6,8 @@
 -- bottom. Tile queries (get, set) read and write the cells inside.
 
 local T = require("content/tiles")
-local BIOMES = require("content/biomes")
+local BASE = require("content/biomes")
+local BIOMES = BASE
 local Ground = require("lib/stage-ground")
 
 local W, H, C = 2048, 512, 16
@@ -26,7 +27,19 @@ local top = buffer.create(W * 2) -- highest opaque tile per column (u16), for da
 local biome = buffer.create(W) -- biome index per column
 local tree = buffer.create(W) -- tree height per column, 0 none
 local segments: { any } = {}
+local pending: { any } = {}
+local landmarks: { [string]: any } = {}
 M.generated = 0
+
+-- Already generated chunks and the columns still waiting for a visitor
+-- must use the same material tables until the next round.
+function M.mods(catalog: any)
+	pending = catalog.biomes
+end
+
+function M.modBiomes()
+	return landmarks
+end
 
 -- A deterministic hash of two integers and the seed, 0..1.
 local function hash(x: number, y: number, s: number): number
@@ -77,8 +90,66 @@ local function clearings()
 	end
 end
 
+-- The backdrop shader has four palette slots per depth layer. Keep these
+-- separate from the column indices, which also include the mod biomes.
+local function palette(sky: string): number
+	local id, best = 1, math.huge
+	for i, b in BASE do
+		local d = 0
+		for p = 2, 6, 2 do
+			d += (tonumber(sky:sub(p, p+1), 16) - tonumber(b.sky:sub(p, p+1), 16))^2
+		end
+		if d < best then id, best = i, d end
+	end
+	return id
+end
+
+-- Reserve a stretch for each entry, alternating east and west. Fit
+-- the first pair on the near side of the outer stages where possible.
+-- Leave the 32 m graded approach to every stage intact.
+local function extensions()
+	landmarks = {}
+	if #pending == 0 then return end
+	BIOMES = table.clone(BASE)
+	for i, def in pending do
+		local b = table.clone(def)
+		local side = if i % 2 == 1 then 1 else -1
+		local stage = M.places[if side == 1 then 3 else 2]
+		local distance = abs(stage.x - W//2)
+		local ring = (i - 1) // 2
+		local radius = if ring == 0 then 24 else 48
+		local offset = if ring == 0 then distance + (if distance >= 248 then -56 else 56)
+			else 320 + ring * 192
+		local x = W//2 + side * offset
+		b.id, b.center = palette(b.sky), x
+		table.insert(BIOMES, b)
+		local h = column_height(b, x)
+		landmarks[b.key] = {x=x, y=floor(h + .5) + 1, name=b.name}
+		for cx = x - radius, x + radius - 1 do
+			-- A small level patch for visitors at the centre, then
+			-- blend down into the original hills at either end.
+			local d = abs(cx - x + .5)
+			local localHeight = h + (column_height(b, cx) - h) * smooth((d - 3) / 8)
+			local old = buffer.readu16(surf, cx * 2)
+			local y = floor(old + (localHeight - old) * smooth((radius - d) / min(24, radius - 4)) + .5)
+			buffer.writeu16(surf, cx * 2, y)
+			buffer.writeu16(top, cx * 2, y)
+			writeu8(biome, cx, #BIOMES)
+		end
+	end
+	-- A new stretch can cross an old border.
+	segments = {}
+	for x = 0, W - 1 do
+		local b = readu8(biome, x)
+		local last = segments[#segments]
+		if last and last.b == b then last.x1 = x + 1
+		else table.insert(segments, {x0=x, x1=x+1, b=b}) end
+	end
+end
+
 -- Lay out the biomes and the surface for a new world.
 function M.new(world_seed: number)
+	BIOMES = BASE
 	seed = world_seed
 	so = (world_seed % 997) * 1.618 + 0.37
 	M.generated = 0
@@ -131,11 +202,13 @@ function M.new(world_seed: number)
 		end
 	end
 	clearings()
+	extensions()
 	-- Trees: never two within three columns, only on gentle ground.
 	for cx = 0, W - 1 do
 		writeu8(tree, cx, 0)
 		local b = BIOMES[readu8(biome, cx)]
 		if not b.tree or cx < 3 or cx > W - 4 then continue end
+		if b.center and abs(cx - b.center) <= 4 then continue end
 		if hash(cx, 0, 21) >= b.trees then continue end
 		local blocked = false
 		for k = 1, 3 do
@@ -206,7 +279,7 @@ local function natural(x: number, y: number): (number, number)
 	elseif d <= b.depth + floor(noise(x / 7, so + 2, 0.1) * 2) then
 		tile = if d == 0 then (if b.top == T.GRASS then T.DIRT else b.top) else b.under
 		wall = if b.under == T.SANDSTONE then T.SANDSTONE elseif b.top == T.MUD then T.MUD else T.DIRT
-		if b.top == T.SNOW and d > 2 then tile = if noise(x / 5, y / 5, so + 9) > 0.35 then T.ICE else T.STONE end
+		if b.top == T.SNOW and d > 2 and noise(x / 5, y / 5, so + 9) > 0.35 then tile = T.ICE end
 		if b.top == T.MUD and d > 2 and noise(x / 4, y / 4, so + 12) > 0.55 then tile = T.GLOWCAP end
 	elseif d < 60 then
 		-- Rootdeep: dirt and stone, old roots.
@@ -227,7 +300,7 @@ local function natural(x: number, y: number): (number, number)
 		if d > 22 and noise(x / 48, y / 28, so + 30) > 0.38 - depth01 * 0.2 then cave = true end
 	end
 	if y < EMBER + 6 and y > EMBER - 30 and noise(x / 60, y / 20, so + 35) > 0.25 then cave = true end
-	if cave then
+	if cave and not (b.center and d <= 2 and abs(x - b.center) <= 3) then
 		if d <= 1 then return T.AIR, 0 end
 		-- Some caves hold water, the Emberdeep holds lava.
 		if d > 14 and noise(x / 23, y / 11, so + 60) > 0.42 then

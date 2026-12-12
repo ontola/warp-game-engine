@@ -28,6 +28,22 @@ warp script games/hollowhearth games/hollowhearth/scripts/paper-cavern.json --ou
 warp script games/hollowhearth games/hollowhearth/scripts/smoke.json --out /tmp/hh --players 2
 ```
 
+## Luau mods
+
+[Brass Trail](../../examples/hollowhearth-mods/brass-trail/main.luau) adds
+Fenn the fox, three jobs, a craftable charm, Frostpetal Vale and a second
+bell for the Button-Eyed Owl in Applefall. Run it from the repository root
+with a build of Warp that supports `mod_content`.
+
+```sh
+WARP_MODS="$PWD/examples/hollowhearth-mods" warp run games/hollowhearth --players 2
+```
+
+Walk east to the fence by the Hearth and press **D-pad Up** beside Fenn.
+From the map, hold **D-pad Right** and tap **LB** for the mod pages.
+Read the [authoring guide](MODS.md) to add your own content and learn
+which changes apply during play.
+
 ## A first day together
 
 ![One Keeper returns with materials and a second builds the east wing](../../engine/docs/images/hollowhearth-room.jpg)
@@ -170,7 +186,7 @@ at the site receives **8 Ironbloom** and a full mana bar.
 | RT (hold) | dig with the pick, strike with the blade, or cast with a wand (aimed with the right stick, also mid-jump; without the stick it casts where you face) |
 | LT | place a block, use a poultice or hold with a tool to cast the Spool hook |
 | LB / RB | previous / next item in the hotbar |
-| D-pad Right (hold) | open the field guide, tap LB or RB to switch between map and journal |
+| D-pad Right (hold) | open the field guide, tap LB or RB for the map, journal and any mod pages |
 | D-pad Up | help up a fallen teammate, talk to a neighbour (A to confirm, B to leave), unload at the Hearth or ring a site bell |
 | D-pad Down | repair the fire at home |
 | D-pad Left (hold) | return home from dusk until dawn |

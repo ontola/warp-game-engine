@@ -23,6 +23,27 @@ local Spells = require("lib/spells")
 local Weapons = require("lib/weapons")
 local Backdrop = require("lib/backdrop")
 local PaperCavern = require("lib/paper-cavern")
+local Mods = require("lib/mod-content")
+local Art = require("lib/item-art")
+local Recipes = require("content/recipes")
+
+-- A restart clears the world before init, so only store the snapshot
+-- inside the engine hook. Apply it in init or at the next tick boundary.
+local packs,dirty={},false
+local function mod_content(snapshot)
+	packs,dirty=snapshot,true
+end
+
+local function installMods(reset)
+	dirty=false
+	World.mods(Mods.install(packs,reset))
+	Art.refresh()
+end
+
+local function placeMods(x0,y0)
+	Frontier.mods(Mods.catalog)
+	Errands.mods(Mods.catalog,x0,y0)
+end
 
 local v = vector.create
 
@@ -134,6 +155,7 @@ local function quad_mesh(tag: string, quads: number, radius: number, surface: nu
 end
 
 local function init()
+	installMods(true)
 	G.phase = "loading"
 	G.hide_hud = false
 	G.load = 0
@@ -165,6 +187,7 @@ local function init()
 	Couch.reset(x0,y0)
 	Hearth.init(x0,y0,surface_kind())
 	Errands.init(x0,y0,surface_kind())
+	placeMods(x0,y0)
 	G.hearths = { { x0 = x0, y0 = y0, x = x0 + 3, y = y0 } }
 	Keepers.set_spawn(hearth_spawn())
 	for _, p in players.list() do add_person(p) end
@@ -228,6 +251,25 @@ local function lamps()
 end
 
 local function tick(dt: number, input: any)
+	if dirty then
+		-- An open book must never confirm a recipe that moved into
+		-- the selected slot when a different mod was removed.
+		local selected={}
+		for _,k in Keepers.list() do
+			local r=Recipes.recipes[k.menu]
+			if r then selected[k]=r.gives.charm end
+		end
+		installMods(false)
+		placeMods(G.hearths[1].x0,G.hearths[1].y0)
+		for k,key in selected do
+			k.menu,k.made=1,nil
+			local found=false
+			for i,r in Recipes.recipes do
+				if r.gives.charm==key then k.menu,found=i,true break end
+			end
+			if not found and k.mode=="make" then k.mode="play" end
+		end
+	end
 	G.tick += 1
 	if G.phase == "loading" then
 		G.load_t += dt
@@ -458,6 +500,7 @@ local function command(line: string): string?
 end
 
 return {
+	mod_content = mod_content,
 	init = init,
 	tick = tick,
 	draw = draw,

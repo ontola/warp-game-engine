@@ -2,6 +2,7 @@
 -- the make menu, the time of day and the Rootmother's health.
 
 local Errands = require("lib/errands")
+local Mods = require("lib/mod-content")
 local Stories = require("lib/story-cards")
 local Items = require("lib/item-art")
 local Book = require("lib/make-book")
@@ -218,7 +219,7 @@ local function field_guide(k: any,ctx: any,vx: number,vy: number,vw: number,vh: 
 	txt("Here",x+31*u,y+225*u,{size=13*u,color=umber})
 	atlas_cut(x+84*u,y+233*u,12*u,6*u,-14,red)
 	txt("Guardian cleared",x+95*u,y+225*u,{size=13*u,color=umber})
-	txt("LB / RB   Quests",x+w-20*u,y+226*u,{size=13*u,color=umber,align="right",width=170*u})
+	txt(if Mods.pages>2 then "LB Mods   /   RB Quests" else "LB / RB   Quests",x+w-20*u,y+226*u,{size=13*u,color=umber,align="right",width=186*u})
 end
 
 -- Each world marker belongs to this camera. Keep the entire label on

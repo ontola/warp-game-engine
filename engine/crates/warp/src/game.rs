@@ -145,6 +145,8 @@ pub struct LuaGame {
 
 #[path = "online_game.rs"]
 mod online_game;
+#[path = "mod_content.rs"]
+mod mod_content;
 
 /// The start menu's items: Joep's convention for every Splitscreen Club game
 /// (the title on top, Resume, then New round; no button hints).
@@ -259,6 +261,7 @@ impl LuaGame {
         g.host.mods_from_env();
         g.flush_log();
         g.inline_sounds();
+        g.mod_content();
         g.start_new();
         g.load_editor_pages();
         Ok(g)
@@ -316,9 +319,11 @@ impl LuaGame {
     pub fn reload(&mut self) -> Vec<String> {
         let mut lines = self.core().sounds.bank.scan();
         lines.extend(self.surface.scan());
+        let before = self.host.generation();
         let changed = self.host.poll();
         self.flush_log();
         if !changed.is_empty() { self.inline_sounds(); }
+        if self.host.generation() != before { self.mod_content(); }
         // An edit on disk wins over temporary changes.
         if changed.iter().any(|n| *n == self.main_name()) { self.trial = None; }
         // Changed modules that already ran init get `reload()` instead.
@@ -365,6 +370,7 @@ impl LuaGame {
         for m in self.host.modules() { let _ = m.state().clear(); }
         self.inited.clear();
         self.say("restarted".into());
+        self.mod_content();
         self.start_new();
     }
 
@@ -943,6 +949,7 @@ impl LuaGame {
             }
             self.flush_log();
             self.trial = Some(after);
+            self.mod_content();
             self.reloaded(&main);
             self.load_editor_pages();
             let broken = self.errors();

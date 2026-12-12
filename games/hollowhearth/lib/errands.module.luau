@@ -11,6 +11,8 @@ local Travel = require("lib/travel")
 local Puppets = require("lib/neighbours")
 local Lights = require("lib/light-friends")
 local FX = require("lib/paper-fx")
+local Mods = require("lib/mod-content")
+local Visitors = require("lib/mod-errands")
 local v = vector.create
 local abs,min,floor = math.abs,math.min,math.floor
 
@@ -20,6 +22,7 @@ local roosts = {{-4.25,4},{.5,5.9},{8.25,3.8}}
 local house, visited, caught, checkAt
 
 function M.init(x0,y0,clock)
+	table.clear(M.people)
 	Gear.reset()
 	Puppets.init(clock)
 	Lights.init(clock)
@@ -65,6 +68,22 @@ local function close(k)
 	if k.mode=="talk" then k.mode="play" end
 end
 
+function M.mods(catalog,x0,y0)
+	local previous={}
+	for _,k in Keepers.list() do
+		if k.talking and k.talking.mod then close(k) end
+	end
+	for i=#M.people,#Stories+1,-1 do
+		local n=table.remove(M.people)
+		previous[n.story.key]=n
+		Puppets.hide(n.i)
+	end
+	for _,story in catalog.npcs do
+		table.insert(M.people,Visitors.new(story,x0,y0,previous[story.key]))
+	end
+	checkAt=0
+end
+
 function M.nearby(n,k)
 	return n.visible and abs(k.body.x-n.x)<2.45 and abs(k.body.y-n.y)<1.65
 end
@@ -78,6 +97,7 @@ local function current(n)
 end
 
 local function page(n)
+	if n.mod then return Visitors.page(n) end
 	return n.gear.rank*2+(if n.active then 1 else 0)+n.i*10
 end
 
@@ -110,15 +130,17 @@ function M.respond(k,seat)
 	local speaker=k.talking
 	if not speaker or not M.nearby(speaker,k) or seat.pressed.east then close(k) return end
 	local n=current(speaker)
-	local item=n.gear
-	local quest=n.story[item.rank+1]
 	-- A second seat confirming the old card must not accept the next job,
 	-- pay twice or use the same press on a different neighbour's errand.
 	if k.receipt or k.offer~=page(n) then
 		if not k.receipt or seat.pressed.south then k.receipt,k.offer=nil,page(n) end
 		return
 	end
-	if not quest or not seat.pressed.south then return end
+	if not seat.pressed.south then return end
+	if n.mod then Visitors.respond(k,announce) return end
+	local item=n.gear
+	local quest=n.story[item.rank+1]
+	if not quest then return end
 	if not n.active then
 		n.active=true
 		k.offer=page(n)
@@ -182,6 +204,7 @@ end
 
 function M.dialogue(k)
 	local speaker,r=k.talking,k.receipt
+	if speaker.mod then return Visitors.dialogue(k) end
 	if not r then return card(k,current(speaker),speaker) end
 	local item=Gear[r.story.item]
 	return {name=speaker.story.name,face=speaker.story.face,quote=r.quest.thanks,
@@ -191,12 +214,14 @@ function M.dialogue(k)
 end
 
 function M.journal(k)
+	if k.bookPage and k.bookPage>=2 then return Visitors.journal(M.people,k) end
 	local rows={}
-	for i,n in M.people do rows[i]=card(k,n) end
+	for i=1,#Stories do rows[i]=card(k,M.people[i]) end
 	return rows
 end
 
 function M.marker(n,k)
+	if n.mod then return Visitors.marker(n,k) end
 	local job=current(n)
 	if job~=n then return "mail" end
 	local q=n.story[n.gear.rank+1]
@@ -249,6 +274,15 @@ function M.tick(report)
 	local t,kids=game.time(),Keepers.list()
 	local summary={completed=0}
 	local lamps={}
+	local status={files=Mods.catalog.files,errors=Mods.catalog.errors,npcs={},items={},bonus=Mods.bonus,
+		biomes=World.modBiomes(),cuts=Mods.cuts}
+	for _,item in Mods.items do status.items[item.key]=item.rank end
+	report.mods=status
+	for _,item in Mods.awards do
+		announce(item.name.."  "..string.rep("I",item.rank).."   /   "..item.effects[item.rank])
+		sound.play("heirloom",{pitch=.93+.065*item.rank})
+	end
+	table.clear(Mods.awards)
 	for _,n in M.people do
 		n.visible=not n.site or n.site.generated==true
 		if n.visible then
@@ -275,6 +309,10 @@ function M.tick(report)
 			end
 			Puppets.show(n.i,n.poseX,n.y,n.face,t,excited)
 		else Puppets.hide(n.i) end
+		if n.mod then
+			Visitors.tick(n,status,announce)
+			continue
+		end
 		local item=n.gear
 		if item.master then award(item.master,item) item.master=nil end
 		local result={rank=item.rank,xp=floor(item.xp),active=n.active,x=n.x,y=n.y}

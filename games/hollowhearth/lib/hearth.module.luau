@@ -228,6 +228,12 @@ function M.view(k,ctx)
 	elseif k.rest then
 		ctx.prompt="Resting   +5 health per second"
 	elseif atHome and k.mode=="play" then
+		for _,n in Errands.people do
+			if n.mod and Errands.nearby(n,k) then
+				ctx.prompt="UP   Talk to "..n.story.name.."   /   RIGHT + LB   Mods"
+				return ctx
+			end
+		end
 		if hp<100 then ctx.prompt="DOWN   Repair with 2 wood"
 		elseif night then ctx.prompt="Protect the fire until dawn"
 		elseif Errands.nearby(Errands.people[1],k) then ctx.prompt="UP   Talk to Bram   /   RIGHT + RB   Journal"
