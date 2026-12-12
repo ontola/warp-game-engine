@@ -180,6 +180,8 @@ pub struct BodyVertex {
     pub uv: [f32; 2],
     pub limb_weights: [f32; 4],
     pub lid_closure: Vec3,
+    /// Mouth/cheek and brow masks in the common bind pose.
+    pub expression: [f32; 2],
     pub head_weight: f32,
     pub material: u32,
 }
@@ -330,6 +332,16 @@ impl super::Instance {
                 uv: [v.center[0], v.center[1]],
                 head_weight: head,
                 lid_closure: Vec3::from_array([0, 1, 2].map(|axis| v.morphs[axis][3] as f32 * (0.012 / 127.))),
+                expression: if material == 11 {
+                    let [x, y, z] = v.pos;
+                    let band = |x: f32, c: f32, r: f32| (1. - ((x - c) / r).powi(2)).max(0.).powi(2);
+                    let f = ((z - 0.028) / 0.024).clamp(0., 1.);
+                    let front = f * f * (3. - 2. * f);
+                    let lip = band(x.abs(), 0.016, 0.016) * band(y, 0.887, 0.014);
+                    let cheek = band(x.abs(), 0.026, 0.018) * band(y, 0.905, 0.017);
+                    let brow = band(x.abs(), 0.019, 0.021) * band(y, 0.935, 0.008);
+                    [front * (lip + 0.43 * cheek), front * brow]
+                } else { [0.; 2] },
                 limb_weights: v.bones.map(|w| w as f32 / 255.0),
                 material,
             });

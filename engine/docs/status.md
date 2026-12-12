@@ -9,6 +9,8 @@ to. Dated measurements and the reasoning behind decisions are in the
 
 [Adult DNA](warp-humans.md#adult-dna) drives crowd instances and fitted actors. Games can set height, weight, muscle, shape, frame, fat distribution, androgen-related traits, facial angularity and age or leave them seeded.
 
+Close spectators and fitted actors have seeded resting expressions, blinks, gaze shifts, brow movements and closed-mouth smiles. The `human_dna` example captures them with `--expressions`.
+
 Crowd and player hair use directional highlights and filtered strand edges. Afros, locs and straight hair use layered shading and different responses to movement. Fitted heads use GPU springs and spectators use procedural motion. Hair does not collide with clothing.
 
 The [interactive stadium playtest and review](warp-humans.md) use per-view GPU selection, a weighted full-body mesh, facial morphs and three fitted hairstyles with procedural close-up strands. A shared close page is prepared as the camera approaches. Desktop Growing Guns matches use seeded Warp Human players and packed Warp Human stands by default. The earlier spacing is available with `--crowd-density standard`. Spectators receive the roof shadow and local stadium lighting across all detail levels. Shots and explosions act on shared GPU spectator state across views. Close spectators and players blink and shift gaze. Fitted players and Luau humans keep small face previews in RAM. Native interactive sessions stream the full-resolution skin to the GPU. Mouth expression and multi-page eviction remain open.

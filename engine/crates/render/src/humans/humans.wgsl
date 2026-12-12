@@ -295,6 +295,40 @@ fn face_band(y:f32, center:f32, radius:f32)->f32 {
     let t=max(0.,1.-d*d);
     return t*t;
 }
+// The same seeded performance drives FaceRig in assets/skinned/warp_human.rs.
+// Eye movements have short transitions and long fixations.
+fn gaze_at(seed:f32, time:f32)->vec2f {
+    let cycle=time/(1.32+.91*fract(seed*17.))+seed*8.;
+    let i=floor(cycle);
+    let step=vec2f(.381966,.732051);
+    let base=vec2f(19.,31.)*seed+i*step;
+    let aim=mix(fract(base),fract(base+step),smoothstep(.0,.065,fract(cycle)));
+    return (aim-.5)*vec2f(.34,.16);
+}
+fn expression(rest:vec3f, seed:f32, time:f32, closure:vec3f)->vec3f {
+    let x=abs(rest.x);
+    let side=sign(rest.x);
+    let clock=time+17.*seed;
+    let warmth=fract(13.*seed);
+    let reaction=smoothstep(.22,.96,sin(clock*(.83+.41*fract(seed*11.))));
+    let smile=clamp(-.09+.92*warmth*warmth+.27*reaction, -.09,1.);
+    let skew=(fract(seed*29.)-.5)*.32;
+    let front=smoothstep(.028,.052,rest.z);
+    let lip=face_band(x,.016,.016)*face_band(rest.y,.887,.014);
+    let cheek=face_band(x,.026,.018)*face_band(rest.y,.905,.017);
+    let corner=(lip+.43*cheek)*front*(smile+side*skew);
+    var motion=vec3f(.0024*side,.00355,-.0012)*corner;
+    let brow=face_band(x,.019,.021)*face_band(rest.y,.935,.008)*front;
+    let lift=.0007+.002*(fract(seed*37.)-.5)+.0023*smoothstep(.65,.99,sin(clock*1.73+side*.19));
+    motion.y+=brow*lift;
+    if any(closure!=vec3f(0.)) {
+        let phase=fract(time/(2.85+1.6*seed)+seed+.065*sin(time*1.11+seed*9.));
+        let blink=smoothstep(0.,.019,phase)*(1.-smoothstep(.026,.066,phase));
+        let opening=.31+.19*fract(seed*23.)-.08*smile+.025*sin(clock*1.73);
+        motion+=.012*closure*mix(-opening,1.,blink);
+    }
+    return motion;
+}
 // Apply the same volume and sway to the cutout and the fine hair.
 // The crown lifts away from the head, the hem of a bob moves as a unit.
 fn groom_offset(p:vec3f, style:u32, seed:f32, time:f32)->vec3f {
@@ -396,11 +430,9 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
                 p.x*=1.+head*jaw*jaw_width+0.050*front*angularity*cheek+0.14*androgen*neck;
                 p.z+=section.z*front*androgen*(0.004*face_band(rest.y,0.876,0.017)+0.0025*face_band(rest.y,0.936,0.009));
             }
-            let closure=vec3<f32>(face0.w,face1.w,face2.w);
-            if any(closure!=vec3<f32>(0.)) {
-                let phase=fract(camera.settings.x/(3.1+1.8*a.identity.x)+a.identity.x);
-                let blink=smoothstep(0.,0.020,phase)*(1.-smoothstep(0.025,0.064,phase));
-                p+=0.012*closure*blink;
+            if (mat==11u || mat==13u) && rest.y>.87 && rest.y<.945 && rest.z>.028 {
+                let closure=vec3f(face0.w,face1.w,face2.w);
+                p+=section*expression(rest,a.identity.x,camera.settings.x,closure);
             }
             let side=sign(rest.x);
             let shoulder=vec3<f32>(side*0.1008,0.805,-0.012);
@@ -704,16 +736,20 @@ fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
         }
     }
     case 6u: {
-        let clock=camera.settings.x+17.*id.x;
-        let glance=vec2<f32>(smoothstep(0.20,0.65,sin(clock*1.41)),smoothstep(0.35,0.76,sin(clock*0.92)));
-        let gaze=(glance-0.5)*vec2<f32>(0.28,0.13);
+        let gaze=gaze_at(id.x,camera.settings.x);
         let iris=length(v.uv-gaze);
-        let rim=1.-smoothstep(0.43,0.49,iris);
+        let rim=1.-smoothstep(0.53,0.60,iris);
         let stroma=mix(vec3<f32>(0.26,0.16,0.095),vec3<f32>(0.29,0.34,0.27),id.z);
-        color=mix(vec3<f32>(0.79,0.76,0.72),mix(stroma,stroma*0.44,smoothstep(0.35,0.46,iris)),rim);
-        color=mix(vec3<f32>(0.027,0.024,0.021),color,smoothstep(0.16,0.22,iris));
-        color*=1.-0.42*smoothstep(0.02,0.55,v.uv.y);
+        color=mix(vec3<f32>(0.69,0.66,0.63),mix(stroma,stroma*0.44,smoothstep(0.43,0.56,iris)),rim);
+        color=mix(vec3<f32>(0.027,0.024,0.021),color,smoothstep(0.18,0.24,iris));
+        color*=1.-0.52*smoothstep(-0.15,0.55,v.uv.y);
+        // The small corneal catchlight follows the light and view, while
+        // the iris moves underneath it. Preserve it at portrait resolution.
         specular=0.95; gloss=95.;
+        if camera.game.x==0. {
+            let reflection_axis=normalize(eye_dir+vec3f(-.24,.32,.91));
+            color+=vec3f(.70)*pow(max(0.,dot(n,reflection_axis)),320.);
+        }
     }
     case 7u: {color=hair;}
     case 23u: {

@@ -50,7 +50,8 @@ struct Bone {
 }
 
 // Two eye pivots and six signed translation axes reproduce the sparse lid
-// target through ordinary GPU skinning. All eight inherit the animated head.
+// target through ordinary GPU skinning. Four more joints lift the cheeks
+// and brows independently. All twelve inherit the animated head.
 pub(super) struct FaceRig {
     /// Grown hair (warp_hair), empty for the crowd's fitted grooms.
     pub(super) strands: std::sync::Arc<Vec<[f32; 4]>>,
@@ -65,9 +66,44 @@ pub(super) struct FaceRig {
 }
 
 const LID_RANGE: f32 = 0.016;
-// How far the lids rest open past the cooked neutral, as a share of a full
-// closure (the cooked opening is narrow: half-asleep up close).
-const LID_OPEN: f32 = 0.35;
+// Keep the timing and amplitudes in sync with expression() and gaze_at()
+// in humans.wgsl. All channels are functions of presentation time so
+// seeking, replay and split-screen views agree.
+struct Expression {
+    gaze: Quat,
+    closure: f32,
+    corners: [Vec3; 2],
+    brows: [Vec3; 2],
+}
+
+fn expression(seed: f32, seconds: f32) -> Expression {
+    let clock = seconds + 17. * seed;
+    let warmth = (13. * seed).fract();
+    let reaction = ramp(0.22, 0.96, (clock * (0.83 + 0.41 * (seed * 11.).fract())).sin());
+    let smile = (-0.09 + 0.92 * warmth * warmth + 0.27 * reaction).clamp(-0.09, 1.);
+    let skew = ((seed * 29.).fract() - 0.5) * 0.32;
+    let corners = [-1., 1.].map(|side| {
+        Vec3::new(0.0024 * side, 0.00355, -0.0012) * (smile + side * skew)
+    });
+    let brows = [-1., 1.].map(|side| {
+        let raise = ramp(0.65, 0.99, (clock * 1.73 + side * 0.19).sin());
+        Vec3::Y * (0.0007 + 0.002 * ((seed * 37.).fract() - 0.5) + 0.0023 * raise)
+    });
+    let phase = (seconds / (2.85 + 1.6 * seed) + seed
+        + 0.065 * (seconds * 1.11 + seed * 9.).sin()).rem_euclid(1.);
+    let blink = ramp(0., 0.019, phase) * (1. - ramp(0.026, 0.066, phase));
+    let opening = 0.31 + 0.19 * (seed * 23.).fract() - 0.08 * smile + 0.025 * (clock * 1.73).sin();
+    let closure = blink * (1. + opening) - opening;
+    let cycle = seconds / (1.32 + 0.91 * (seed * 17.).fract()) + seed * 8.;
+    let aim = |salt: f32, step: f32| {
+        let base = seed * salt + cycle.floor() * step;
+        let t = ramp(0., 0.065, cycle.rem_euclid(1.));
+        (1. - t) * base.rem_euclid(1.) + t * (base + step).rem_euclid(1.) - 0.5
+    };
+    let gaze = Quat::from_rotation_y(0.34 * aim(19., 0.381966))
+        * Quat::from_rotation_x(-0.16 * aim(31., 0.732051));
+    Expression { gaze, closure, corners, brows }
+}
 
 // Normalized hm08 joint positions (unit body height), each chain with the
 // point its last joint's segment ends at.
@@ -120,17 +156,15 @@ impl Character {
     pub fn pose_face(&self, palette: &mut [Mat4], seconds: f32) {
         let Some(face) = &self.face else { return };
         let head = palette[face.head];
-        let phase = (seconds / (3.1 + 1.8 * face.phase) + face.phase).rem_euclid(1.);
-        let blink = ramp(0., 0.020, phase) * (1. - ramp(0.025, 0.064, phase));
-        let clock = seconds + 17. * face.phase;
-        let yaw = 0.28 * (ramp(0.20, 0.65, (clock * 1.41).sin()) - 0.5);
-        let pitch = -0.13 * (ramp(0.35, 0.76, (clock * 0.92).sin()) - 0.5);
-        let gaze = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch);
+        let Expression { gaze, closure, corners, brows } = expression(face.phase, seconds);
         for (i, pivot) in face.eyes.into_iter().enumerate() {
             palette[face.first+i] = head * Mat4::from_rotation_translation(gaze, pivot - gaze*pivot);
         }
         for (i, axis) in [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z].into_iter().enumerate() {
-            palette[face.first+2+i] = head * Mat4::from_translation(face.scale * axis * (LID_RANGE * (blink * (1. + LID_OPEN) - LID_OPEN)));
+            palette[face.first+2+i] = head * Mat4::from_translation(face.scale * axis * (LID_RANGE * closure));
+        }
+        for (i, delta) in corners.into_iter().chain(brows).enumerate() {
+            palette[face.first + 8 + i] = head * Mat4::from_translation(face.scale * delta * 2.);
         }
     }
 
@@ -402,6 +436,9 @@ impl Character {
             for axis in ["Xp","Xn","Yp","Yn","Zp","Zn"] {
                 fitted_joints.push((format!("Lid{axis}"), bind));
             }
+            for name in ["RightSmile", "LeftSmile", "RightBrow", "LeftBrow"] {
+                fitted_joints.push((name.into(), bind));
+            }
             let skull = scale.y / scale.x;
             let fit = Mat4::from(upper_body) * Mat4::from_scale(Vec3::new(skull,1.,skull));
             let groom = render::humans::Groom {
@@ -474,11 +511,17 @@ impl Character {
                     inf = Influence { joints: [0;8], weights: [0.;8] };
                     inf.joints[0] = (face.first + usize::from(p.x > 0.)) as u32;
                     inf.weights[0] = 1.;
-                } else if v.lid_closure != Vec3::ZERO {
+                } else if v.lid_closure != Vec3::ZERO || v.expression != [0.; 2] {
                     inf = Influence { joints: [0;8], weights: [0.;8] };
                     for (axis, delta) in v.lid_closure.to_array().into_iter().enumerate() {
                         inf.joints[axis+1] = (face.first+2+2*axis+usize::from(delta < 0.)) as u32;
                         inf.weights[axis+1] = delta.abs() / LID_RANGE;
+                    }
+                    // Half weights leave room for the overlapping lid morph.
+                    // The matching translations in pose_face have twice the range.
+                    for (i, weight) in v.expression.into_iter().enumerate() {
+                        inf.joints[4 + i] = (face.first + 8 + 2 * i + usize::from(p.x > 0.)) as u32;
+                        inf.weights[4 + i] = 0.5 * weight;
                     }
                     inf.joints[0] = face.head as u32;
                     inf.weights[0] = 1. - inf.weights.iter().sum::<f32>();
@@ -814,6 +857,36 @@ mod fit_tests {
     use render::humans::Constraints;
 
     #[test]
+    fn resting_faces_vary_and_blink_without_losing_their_smile() {
+        let mut neutral = 0;
+        let mut smiling = 0;
+        for i in 0..64 {
+            let seed = (i as f32 + 0.5) / 64.;
+            let first = expression(seed, 0.);
+            let mut closed = false;
+            let mut opened = false;
+            let mut shifted = false;
+            let mut lowest = f32::INFINITY;
+            let mut highest = f32::NEG_INFINITY;
+            for frame in 0..360 {
+                let pose = expression(seed, frame as f32 / 60.);
+                closed |= pose.closure > 0.98;
+                opened |= pose.closure < -0.19;
+                shifted |= pose.gaze.dot(first.gaze).abs() < 0.999;
+                let lift = (pose.corners[0].y + pose.corners[1].y) * 0.5;
+                lowest = lowest.min(lift);
+                highest = highest.max(lift);
+                assert!((-0.55..=1.001).contains(&pose.closure));
+            }
+            assert!(opened && closed && shifted);
+            assert!(highest > lowest);
+            neutral += usize::from(lowest <= 0.);
+            smiling += usize::from(lowest > 0.0015);
+        }
+        assert!(neutral > 8 && smiling > 8);
+    }
+
+    #[test]
     fn fitted_stature_reaches_the_soles_and_matches_retarget_joints() {
         let rig = Character::animation_rig_from_bytes(
             include_bytes!("../../../../assets/humans/rig/player-rig.json"),
@@ -827,6 +900,14 @@ mod fit_tests {
             for ((name, m), (fit_name, fit)) in binds.iter().zip(&fitted.joints) {
                 assert_eq!(name, fit_name);
                 assert!(m.w_axis.distance(fit.w_axis) < 1e-5, "{name} at {height}");
+            }
+            let face = fitted.face.as_ref().unwrap();
+            let mut palette = vec![Mat4::IDENTITY; fitted.joint_count];
+            fitted.pose_face(&mut palette, 0.);
+            for joint in face.first + 8..face.first + 12 {
+                assert!(fitted.surfaces.iter().flat_map(|s| &s.influences).any(|inf|
+                    inf.joints.iter().zip(inf.weights).any(|(&j, w)| j as usize == joint && w > 0.)));
+                assert!(palette[joint].is_finite());
             }
             let points = fitted.surfaces.iter().flat_map(|s| s.vertices.iter().map(|v| v.pos[1]));
             let (sole, crown) = points.fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), y| (lo.min(y), hi.max(y)));

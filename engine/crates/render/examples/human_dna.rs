@@ -12,10 +12,17 @@ fn main() -> Result<(), String> {
         .nth(1)
         .map_or(Ok(0.), |s| s.parse::<f32>())
         .map_err(|e| e.to_string())?;
-    let hair = styles || std::env::args().any(|arg| arg == "--hair");
+    let expressions = std::env::args().any(|arg| arg == "--expressions");
+    let hair = expressions || styles || std::env::args().any(|arg| arg == "--hair");
     let faces = hair || std::env::args().any(|arg| arg == "--faces");
-    let (w, h) = if faces { (720, 800) } else { (2880, 1800) };
-    let position = |i: usize| Vec3::X * ((i as f32 - 1.5) * 0.79);
+    let (w, h) = if expressions {
+        (1728, 504)
+    } else if faces {
+        (720, 800)
+    } else {
+        (2880, 1800)
+    };
+    let position = |i: usize| Vec3::X * ((i as f32 - 1.5) * if expressions { 0.314 } else { 0.79 });
     // Seed, height, weight, muscle, shoulder balance, age and shirt dye.
     let cast = [
         (249, 1.58, 64., 0.32, -0.95, 34., [0.80, 0.34, 0.30]),
@@ -50,7 +57,17 @@ fn main() -> Result<(), String> {
                 if hair {
                     let mut dna = Dna::seeded(seed, [1.75, 1.75]);
                     dna.age_years = age_years;
-                    let person = Instance::from_dna(seed, position(i), 0.32, dna, Some(shirt));
+                    let person = Instance::from_dna(
+                        seed,
+                        position(i),
+                        if expressions {
+                            [0.20, -0.07, 0.02, -0.24][i]
+                        } else {
+                            0.32
+                        },
+                        dna,
+                        Some(shirt),
+                    );
                     // A young curl, a blond crop, a bob and a receding grey cut.
                     return person.street_body([7, 1, 4, 1][i]);
                 }
@@ -139,6 +156,20 @@ fn main() -> Result<(), String> {
             return Err("Detail page timed out".into());
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    if expressions {
+        let path = "build/human-expressions";
+        std::fs::create_dir_all(path).map_err(|e| e.to_string())?;
+        for frame in 0..96 {
+            let time = clock + frame as f32 / 20.;
+            let sample = renderer.draw(&gpu, &camera, time, &col, &depth)?;
+            assert_eq!(sample.counts[2], 4);
+            image::RgbaImage::from_raw(w, h, gpu.read_rgba8(&col))
+                .unwrap()
+                .save(format!("{path}/{frame:03}.png"))
+                .map_err(|e| e.to_string())?;
+        }
+        return Ok(());
     }
     // Keep the eye line and perspective identical for each portrait.
     let views = if faces { 4 } else { 1 };

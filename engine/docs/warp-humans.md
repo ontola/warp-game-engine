@@ -59,6 +59,11 @@ the shared detail page and checks that all four instances use it.
 Append `-- --faces` to see the same 32-year-old face with androgen set to
 0, ⅓, ⅔ and 1 in `build/human-faces.png`.
 
+Append `-- --expressions` to capture a 4.8 second close-up at 20 fps.
+The 96 PNG frames in `build/human-expressions/` keep the heads still so
+you can compare the eye, brow and cheek motion. Use `--time 1.5` to
+start at a different point in the performance.
+
 Append `-- --hair` for the four close crowd grooms in `build/human-hair.png`.
 The camera, dye seeds, head heights and angles stay fixed across captures.
 Use `-- --styles --time 0.6` for `build/human-styles.png`. The first three
@@ -186,6 +191,19 @@ At upload, the CPU bakes the detailed albedo and normal maps in 64-row strips, w
 The painted face tile they share supplies the fall of colour over the head, the lips and the lids. Over it the seed adds the skin's relief as a normal map (millimetre polygons bounded by fine furrows, pores where they meet, lip creases, forehead lines and crow's feet with age) and its colour (shadow in pores, uneven redness on cheeks, nose and ears, freckles, moles). The relief is a function of the point on the head, so it crosses UV seams and keeps its size where the unwrap stretches. The same texture holds the person's eyes in a free corner: an iris with fibres, a collarette and a dark rim in a colour drawn from the seed (lighter colours only with fair skin), and a white that warms towards the corners. The crowd keeps the shared tiles.
 
 Sunlight passing through thin skin reads the sun shadow map for the thickness in its way and blends the four texels round the point; one nearest texel printed the map's grid on a cheek turned from the sun.
+
+### Resting expression and facial motion
+
+The face seed controls the resting lid opening, smile and left/right
+asymmetry. Blinks reach the same closed target from different openings.
+Short gaze shifts alternate with longer fixations. Brows lift and the
+cheeks move with the mouth corners. This is a timed idle expression,
+independent of speech or game events.
+
+Close spectators evaluate the masks in the common bind pose in
+`humans.wgsl`. Fitted players use the same timing in `Character::pose_face`,
+with two eye pivots, six signed lid translations and four joints for the
+left and right smile and brow. Simplified street meshes omit the face rig.
 
 ### Hair shading and movement
 
