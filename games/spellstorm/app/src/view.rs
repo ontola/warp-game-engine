@@ -668,9 +668,9 @@ impl View {
             // Its bones under the motion-captured clips (rig.rs).
             let bones = bound.map(|(b, (lib, clips))| {
                 let wind = if e.wind > 0.0 {
-                    Some((clips.action(lib, e.cfg().attack), 1.0 - (e.wind / e.wind_time()) as f32))
+                    Some((clips.action(lib, e.cfg().key, e.cfg().attack), e.wind_k() as f32))
                 } else if e.boss_wind > 0.0 {
-                    Some((clips.action(lib, spellstorm::enemy::Attack::Slam), 1.0 - (e.boss_wind / e.boss_wind_time.max(1e-3)) as f32))
+                    Some((clips.action(lib, e.cfg().key, spellstorm::enemy::Attack::Slam), e.wind_k() as f32))
                 } else {
                     None
                 };
@@ -683,12 +683,14 @@ impl View {
                 };
                 ea.hurt_seen = a.hurt_t;
                 let layers = ea.body.step(&clips.set, b.hip() * kit.base_scale, &doing, dt);
-                (b.pose(lib, &layers), b)
+                let mut pose = b.pose(lib, &layers);
+                ea.attack.skeleton(e.cfg().key, b, &mut pose);
+                (pose, b)
             });
             let creature = ea.pieces(e.cfg().key, seed);
             let part = |node: usize| match &bones {
                 Some((m, b)) => m[b.bone_of[node] as usize] * kit.model_xf(node),
-                None => creature(kit.model_xf(node)),
+                None => creature(node, kit.model_xf(node)),
             };
             seen.push(id);
             // Dust kicked up over a burrower tunnelling (the mound's dust).
@@ -700,6 +702,17 @@ impl View {
                 }
             }
             let at = Mat4::from_rotation_translation(Quat::from_rotation_y(a.yaw), a.pos) * model;
+            if e.cfg().key == "shambler" && ea.attack.released {
+                // A short, cosmetic spray from the gills at melee contact.
+                let mut spores = crate::fx::particles([0.75, 0.66, 0.29, 0.82], 24, 0.46, 0.044);
+                spores.dir = at.transform_vector3(Vec3::new(0.0, -0.6, 1.0)).normalize_or_zero();
+                spores.sphere = 0.19;
+                spores.spread = 62.0;
+                spores.v = (0.75, 2.7);
+                spores.glow = 0.55;
+                spores.gravity = Vec3::NEG_Y * 2.0;
+                self.fx.emit(spores, (at * part(6)).w_axis.truncate(), 24);
+            }
             // Coming in: it is built up from the floor, glowing as it forms,
             // a ring of light running up it and motes drawn in (Joep).
             // Each part of it is made in turn from its toes to the top of

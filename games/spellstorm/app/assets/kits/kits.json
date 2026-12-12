@@ -86989,6 +86989,18 @@
   },
   "wizard": {
    "named": {
+    "chest": 12,
+    "hem": 13,
+    "belt": 14,
+    "buckle": 15,
+    "pouch": 16,
+    "mantle": 17,
+    "edging": 18,
+    "collar": 19,
+    "clasp": 20,
+    "face": 33,
+    "nose": 34,
+    "beard": 35,
     "arm_l": 27,
     "arm_r": 21,
     "blade": 45,

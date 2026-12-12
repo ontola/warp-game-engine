@@ -23,9 +23,25 @@ existing simulated grips. Knees are children of the thighs. The hood follows
 the hat node. Cloth weave IDs select seat colours in `view::wizard_cloth`.
 The named transforms also drive the fallen pose in `ragdoll.rs`.
 
-Humanoids with motion clips use `rig.rs`. Bat wings, hound legs and shambler
-legs use model-space pivots in `anim.rs`. Check the moving mesh centres when
-changing those kits.
+The named chest, collar, head, hip and hem groups pivot separately in
+`anim.rs`. The shoulder positions feed the arm solver. Keep the cap and face
+together when editing the wizard hierarchy.
+
+Each enemy key has an attack in `attacks.rs`. Humanoids layer spine and
+shoulder rotations on the motion clips from `rig.rs`. Rigid creatures use
+model-space pivots and node groups. Check node ordering when editing these
+kits. The shambler bends at the base of its stem, then at the gills. Its
+spore burst is cosmetic. Wind progress comes from `Enemy::wind_k` and the
+animation releases into a short recovery when the simulation strikes.
+
+For a reproducible view of an attack, run this from the workspace root.
+
+```sh
+SPELLSTORM_NO_HUD=1 SPELLSTORM_ZOOM=0.59 target/debug/spellstorm shot --size 768x432 --humans 1 --bots 0 --spawn shambler --out-dir frames --from 88 --every 2 --count 45
+```
+
+Play the frames at 30 fps. The attack tests load all built-in kits and
+compare the transforms of visible pieces at rest, wind-up and contact.
 
 ## Route geometry and shading
 
