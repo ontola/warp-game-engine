@@ -98,6 +98,7 @@ This fades with speed independently of boost shake.
   above the grandstands. Away from the start, the stage reserves space for
   airships, waterfalls, fossil beds, camps and underwater observatories
   before filling the landscape. City trains use existing traffic corridors.
+  Airships have ribbed envelopes, swept fins and lit passenger cabins.
   Forest cabins sit on tree trunks, and Cell pulses move beside the walkers.
   Ocean fish circle in schools. These details leave the road materials alone.
   Static props share meshes. Moving parts use the existing CPU transform
