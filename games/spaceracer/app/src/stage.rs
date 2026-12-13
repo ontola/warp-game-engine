@@ -390,22 +390,12 @@ impl Stage {
         let mut models = Vec::new();
         let mut tree_xf = Vec::new();
         if race.biome == "forest" {
-            // Baked Warp Vegetation trees (tools/bake_trees.py): closed opaque
-            // crowns, ~900 triangles, or ~480 on a phone. Index = "tree<k>".
+            // The same open crowns and bark materials in both card tiers.
             let tier = if crate::phone() { "-low" } else { "" };
             for name in TREE_MODELS {
                 let model = assets::gltf::load(scene, &root.join(format!("trees/{name}{tier}.glb")))?;
-                let h = (model.max.y - model.min.y).max(0.01);
-                let center = (model.min + model.max) * 0.5;
-                tree_xf.push(
-                    Affine3A::from_scale(Vec3::splat(1. / h))
-                        * Affine3A::from_translation(-Vec3::new(center.x, model.min.y, center.z)),
-                );
-                for &id in &model.materials {
-                    let m = &mut scene.materials[id as usize];
-                    m.metal = 0.;
-                    m.roughness = 0.95;
-                }
+                // The trunk sits at the origin even for lopsided crowns.
+                tree_xf.push(Affine3A::from_scale(Vec3::splat(1. / model.max.y.max(0.01))));
                 models.push(model);
             }
         }

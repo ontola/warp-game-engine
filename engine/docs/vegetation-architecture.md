@@ -6,28 +6,60 @@ plans. Architecture first; no interactive playtest until requested.
 
 ## Baking species for a fixed forest
 
-Rust games can grow one specimen with `render::woodland_tree::Source::grow` and call `Source::tier` for each triangle budget. Each tier draws its wood and crown from the same branch and foliage samples. Jeffrey pine and Norway spruce use `plant_growth`. The spruce grows two branch orders: limbs that hang under their weight (`Species::sag`) and branchlets along them, with a flat frond of eight needle balls every 35 cm of shoot (`Species::brush_every`, `Look::flat`). Where the limbs between two wind joints of the trunk would pass half of a joint's 4,000 members, the assembly cuts the trunk there, the first cut right above the foot, so no brush is left out. The trunk bends a little at every cut (the cuts share one joint's bend), which makes it sway slowly along its whole length and carry every limb along; limbs and branchlets with a joint of their own swing faster on top, the thinner the faster (about 0.8 to 2.2 Hz). `terrain_fly` blows at strength 0.4 unless `--wind` says otherwise. A silver birch and an English oak grow by the same rules (`Species::silver_birch`, `Species::english_oak`; `terrain_fly --birch-forest`, `--oak-forest`), the oak with few wide heavy limbs that turn a little every year (`crook`) and stems as thick as what they carry (`pipe`, the pipe model, instead of wood by age); its leader gives way to three steep limbs at a share of the final height (`fork`). For both the look sets `leaf`, which makes each needle of a brush a flat ovate leaf, and a white `wood` colour, which the bark shader gives to the plates between its dark cracks. Bark is drawn at its real size on every stem piece, with finer plates on limbs. A crown with more wood than its look's `wood_share` of the placement limit (conifers 0.6, broadleaves 0.25) leaves out its finest twigs; their sprays stay. A leaf is a folded four-triangle blade and a stem under 8 mm a three-sided piece. The biomes still place `plant_species` recipe trees for every species. The input seed, age, height and trunk radius belong to the game. Detailed tiers group foliage into tapered sprays along the limbs. Coarse tiers fit closed surfaces to clusters of growth samples. Both retain the bends in the largest stems.
+Warp Theft Auto, Space Racer and Sideways share the specimens, triangle budgets
+and glTF materials in [woodland.py](../tools/woodland.py). The shared presets
+grow Jeffrey pine, Norway spruce, silver birch and English oak with the
+`plant_growth` species and looks used by `terrain_fly`. The output names
+`birch` and `broadleaf` refer to silver birch and English oak. The baker also
+accepts named `plant_species` recipes.
 
-For an open crown near the viewer, bake a `woodland_tree::SprayAtlas` from the species' needle or leaf template geometry and call `Source::sprays`. This tier fits folded cutouts to the specimen's actual foliage samples. The budget covers both the supporting wood and the sprays. Reuse the texture across placements with the same spray template. `ClusterMesh::with_coarse_hierarchy` can attach the lower-cost cuts to the open tier so camera and shadow selection use the renderer's projected-error test. These meshes depict a tree in its rest pose.
+Run `python games/bake_woodland.py` from the workspace root to grow each
+specimen once and update all three games. Add `--check` to compare the
+generated files to the shipped bundles without changing them. Sideways
+and Space Racer package identical standalone models. Warp Theft Auto
+groups the meshes into stands using the same materials.
 
-The offline `bake_woodland_tree` example exposes the same cooker to asset pipelines. Warp Theft Auto and Space Racer use it to produce static assets. The native Sideways experiment grows four specimens at scene creation and shares their meshes across the stage. See the [Sideways forest modes](../../games/sideways/README.md#tree-species).
+To bake just a standalone bundle, run
+`python engine/tools/woodland.py --out DIR`. Repeat `--out` for more
+destinations. For just the city, run
+`python games/warp-theft-auto/scripts/bake_forest.py`.
 
-The same example has a card tier, `bake_woodland_tree --cards SPECIES SEED AGE HEIGHT STANDARD_TRIS PHONE_TRIS OUT_DIR [STANDARD_TEXTURES PHONE_TEXTURES]` (`examples/woodland/cards.rs`), for all nine species. It keeps the wood of the closed tiers and spends the rest of the budget on foliage cards:
+- A `Tree` describes a species, seed, age, dimensions in metres and two
+  triangle budgets. Both tiers
+  follow the same stems and foliage. The trunk flares to the requested
+  radius at the origin. Scale from that root so an asymmetric crown stays
+  aligned with the ground and collisions when changing detail.
+- Each foliage group gets four triangles. Two intersecting planes follow
+  the group's twigs and span its own leaves. Similar-sized groups share
+  texture coordinates. Each keeps its own orientation, bounds and shading.
+  The standard atlas is 2048 square with up to 16 pairs of views, the phone
+  atlas 1024 square with up to eight pairs. The baker rasterizes actual
+  needles, leaves and young twigs, then dithers fractional coverage.
+- [plant_glb.py](../tools/plant_glb.py) writes glTF materials and geometry.
+  Each species has three shades of two-sided, masked `warpThinFoliage`,
+  sharing one atlas. Normals follow both the local spray and the crown.
+  [Procedural bark](materials.md#procedural-bark) uses the species' wood
+  tint with smaller plates on branches. Games can apply seasonal leaf
+  tints without replacing the wood.
+- The city script reads heights, radii and root transforms from
+  `forest.module.luau`. The trail uses the stand's binary data and the
+  hillside oak uses the street tree without its planter. Add `--cards DIR`
+  to retain the atlases, JSON, three preview distances and coverage figures
+  in `stats.json`. Baked trees have a fixed pose. From inside a crown the
+  flat sprays can still be visible.
 
-- The tree's needle brushes or leaf sprays are split where they lie furthest apart until there is one group per four triangles. Each group becomes two crossed quads. The first axis of a group follows its twigs, the others are the widest directions of its foliage across that.
-- A card's texture is the group's own foliage and thin twigs, drawn square on. Only as many groups as `TEXTURES` (16 and 8 by default, 0 for all) keep textures of their own; every other group wears the pair of the group nearest in size, at its own place and heading. Sharing is what makes the texels small: one 2048 atlas gives a 10 m pine 4 mm texels instead of 13 mm.
-- A shared texture keeps only the twigs that run along the group's first axis, because a side twig points where no other group has one. Each card carries one shade for how deep in the crown its group hangs.
-- Output per tier: `cards-N.json` (wood, card quads with texture coordinates and shades) and `cards-N.png`. The engine tests alpha against one half, which would drop a needle that covers a fraction of a texel, so each texel of the PNG is opaque with its coverage as the chance. The run also writes preview pictures of the grown tree, the cards and the closed tiers from three distances, and `stats.json` with the share of each picture they cover.
+For a custom specimen the underlying command is
+`bake_woodland_tree --cards SPECIES SEED AGE HEIGHT STANDARD_TRIS PHONE_TRIS OUT_DIR [STANDARD_TEXTURES PHONE_TEXTURES] [--radius METRES]`.
+A texture count of zero gives every group its own pair. The example writes
+`cards-N.json` and `cards-N.png` per budget and includes closed surfaces
+in its comparison previews.
 
-Warp Theft Auto's trees are baked this way. To regenerate the shared stands, roadside groups and urban trees, run the following from the repository root (`DIR` keeps the previews and atlases; without `--cards` the script bakes the closed tiers).
+### Live growth and wind
 
-```sh
-python games/warp-theft-auto/scripts/bake_forest.py --cards DIR
-```
+Luau's `plants.grow` API and the live `terrain_fly` assemblies support
+in-game growth and articulated wind.
 
-The script writes each card material as a two-sided cutout with `warpThinFoliage`, three materials per species for the shades, and corner normals that point out of the crown so a tree shades as one rounded mass. The cards do not move in wind, and with the camera inside a crown the dithered coverage shows as blobs.
-
-The game loads the resulting static glTF assets on desktop and phone. Each stand shares one mesh per species across its placements. This path has no in-game tree growth, articulated wind or per-camera vegetation streaming cost. The separate `plants.grow` API remains available to games that need to generate or inspect living specimens at runtime.
+Jeffrey pine and Norway spruce use `plant_growth`. The spruce grows two branch orders: limbs that hang under their weight (`Species::sag`) and branchlets along them, with a flat frond of eight needle balls every 35 cm of shoot (`Species::brush_every`, `Look::flat`). Where the limbs between two wind joints of the trunk would pass half of a joint's 4,000 members, the assembly cuts the trunk there, the first cut right above the foot, so no brush is left out. The trunk bends a little at every cut (the cuts share one joint's bend), which makes it sway slowly along its whole length and carry every limb along; limbs and branchlets with a joint of their own swing faster on top, the thinner the faster (about 0.8 to 2.2 Hz). `terrain_fly` blows at strength 0.4 unless `--wind` says otherwise. A silver birch and an English oak grow by the same rules (`Species::silver_birch`, `Species::english_oak`; `terrain_fly --birch-forest`, `--oak-forest`), the oak with few wide heavy limbs that turn a little every year (`crook`) and stems as thick as what they carry (`pipe`, the pipe model, instead of wood by age); its leader gives way to three steep limbs at a share of the final height (`fork`). For both the look sets `leaf`, which makes each needle of a brush a flat ovate leaf, and a white `wood` colour, which the bark shader gives to the plates between its dark cracks. Bark is drawn at its real size on every stem piece, with finer plates on limbs. A crown with more wood than its look's `wood_share` of the placement limit (conifers 0.6, broadleaves 0.25) leaves out its finest twigs; their sprays stay. A leaf is a folded four-triangle blade and a stem under 8 mm a three-sided piece. The biomes still place `plant_species` recipe trees for every species.
 
 ## Where we are
 

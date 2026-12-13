@@ -4,8 +4,8 @@ use sideways::stage::Stage;
 use glam::Vec3;
 use render::{
     Scene,
-    cluster::{ClusterMesh, Part, Vertex},
-    scene::{ALPHA_TEST, BARK_LAYER, THIN_FOLIAGE, TWO_SIDED},
+    cluster::{ClusterMesh, Part},
+    scene::THIN_FOLIAGE,
 };
 use serde_json::{Value, json};
 
@@ -87,63 +87,46 @@ fn card_tier(
     path: &std::path::Path,
     height: f32,
     tint: [f32; 3],
-    wood_colour: [f32; 3],
-) -> Result<(Vec<(Vec<Vertex>, Vec<u32>, u32)>, usize), String> {
+) -> Result<Vec<assets::gltf::Primitive>, String> {
     let doc = assets::gltf::read(scene, path)?;
-    let mut prims: Vec<(Vec<Vertex>, Vec<u32>, u32)> = doc
-        .nodes
-        .into_iter()
+    let mut prims: Vec<_> = doc.nodes.into_iter()
         .flat_map(|n| n.primitives)
         .filter(|p| !p.detached_only && !p.indices.is_empty())
-        .map(|p| (p.vertices, p.indices, p.material))
         .collect();
-    let (mut lo, mut hi) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
-    for v in prims.iter().flat_map(|p| &p.0) {
-        lo = lo.min(Vec3::from_array(v.pos));
-        hi = hi.max(Vec3::from_array(v.pos));
+    // The bake anchors the trunk at the origin. Asymmetric crowns and cards
+    // that extend below the soil give each tier a different bounding box.
+    let top = prims.iter().flat_map(|p| &p.vertices).map(|v| v.pos[1]).fold(0.0, f32::max);
+    if !top.is_finite() || top <= 0.0 {
+        return Err(format!("{}: no tree geometry above the root", path.display()));
     }
-    if prims.is_empty() || !(hi.y > lo.y) {
-        return Err(format!("{}: no tree geometry", path.display()));
+    let scale = height / top;
+    for v in prims.iter_mut().flat_map(|p| &mut p.vertices) {
+        v.pos = v.pos.map(|x| x * scale);
     }
-    // Base centred on the root, scaled to the species' stage height so the
-    // existing per-placement width/height policy applies unchanged.
-    let k = height / (hi.y - lo.y);
-    let base = Vec3::new((lo.x + hi.x) * 0.5, lo.y, (lo.z + hi.z) * 0.5);
-    for v in prims.iter_mut().flat_map(|p| p.0.iter_mut()) {
-        v.pos = ((Vec3::from_array(v.pos) - base) * k).to_array();
-    }
-    for &m in &doc.materials {
-        let m = &mut scene.materials[m as usize];
-        m.metal = 0.0;
-        m.roughness = if m.flags & ALPHA_TEST != 0 { 0.92 } else { 0.96 };
-        if m.flags & ALPHA_TEST == 0 {
-            // The baked wood is a flat colour: give it the procedural bark
-            // of the grown trees (plates and furrows in object space, no UVs).
-            m.tint = wood_colour;
-            m.layer = BARK_LAYER;
-            m.scale = 0.1;
-        } else {
-            m.flags |= THIN_FOLIAGE | TWO_SIDED;
-            for i in 0..3 {
-                m.tint[i] *= tint[i];
+    // Both tiers carry their own bark and leaf materials. Only the foliage
+    // takes the stage's seasonal tint.
+    for id in doc.materials {
+        let m = &mut scene.materials[id as usize];
+        if m.flags & THIN_FOLIAGE != 0 {
+            for (channel, factor) in m.tint.iter_mut().zip(tint) {
+                *channel *= factor;
             }
         }
     }
-    let triangles = prims.iter().map(|p| p.1.len() / 3).sum();
-    Ok((prims, triangles))
+    Ok(prims)
 }
 
-fn fixed(prims: &[(Vec<Vertex>, Vec<u32>, u32)], height: f32) -> ClusterMesh {
+fn fixed(prims: &[assets::gltf::Primitive], height: f32) -> ClusterMesh {
     let center = Vec3::Y * (0.5 * height);
     let radius = prims
         .iter()
-        .flat_map(|p| &p.0)
+        .flat_map(|p| &p.vertices)
         .map(|v| center.distance_squared(Vec3::from_array(v.pos)))
         .fold(0.0f32, f32::max)
         .sqrt();
     let parts: Vec<Part> = prims
         .iter()
-        .map(|(vertices, indices, material)| Part { vertices, indices, material: *material })
+        .map(|p| Part { vertices: &p.vertices, indices: &p.indices, material: p.material })
         .collect();
     ClusterMesh::build_fixed(&parts, [center.x, center.y, center.z, radius])
 }
@@ -157,13 +140,14 @@ pub fn add_card_sources(
     let mut ids = Vec::with_capacity(TREE_IDS.len());
     let mut sources = Vec::with_capacity(TREE_IDS.len());
     for (id, model) in TREE_IDS.into_iter().zip(CARD_MODELS) {
-        let recipe = crate::plant_species::find(id)?.recipe;
-        let (near, near_tris) = card_tier(scene, &dir.join(format!("{model}.glb")), recipe.height, tint, recipe.wood_colour)?;
-        let (far, far_tris) = card_tier(scene, &dir.join(format!("{model}-low.glb")), recipe.height, tint, recipe.wood_colour)?;
-        let handoff = recipe.height * CARD_HANDOFF;
-        let mut mesh = fixed(&near, recipe.height).with_coarse(fixed(&far, recipe.height), handoff);
+        let height = crate::plant_species::find(id)?.recipe.height;
+        let near = fixed(&card_tier(scene, &dir.join(format!("{model}.glb")), height, tint)?, height);
+        let far = fixed(&card_tier(scene, &dir.join(format!("{model}-low.glb")), height, tint)?, height);
+        let (near_tris, far_tris) = (near.tris.len(), far.tris.len());
+        let handoff = height * CARD_HANDOFF;
+        let mut mesh = near.with_coarse(far, handoff);
         mesh.sort_coarse_first();
-        sources.push(json!({"id":id,"model":model,"height_m":recipe.height,"near_triangles":near_tris,
+        sources.push(json!({"id":id,"model":model,"height_m":height,"near_triangles":near_tris,
             "distant_triangles":far_tris,"handoff_error_m":handoff,"clusters":mesh.clusters.len()}));
         ids.push(scene.add_mesh(&mesh));
         mesh_names.push(format!("card {id}"));
@@ -175,6 +159,33 @@ pub fn add_card_sources(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use render::scene::{ALPHA_TEST, BARK_LAYER, TWO_SIDED};
+
+    #[test]
+    fn asymmetric_crowns_keep_the_trunk_on_the_stage_root_in_both_tiers() {
+        let dir = sideways::game_assets::root().join("assets/trees/cards");
+        let height = crate::plant_species::find("pine").unwrap().recipe.height;
+        for name in ["pine-a.glb", "pine-a-low.glb"] {
+            let mut scene = Scene::default();
+            let parts = card_tier(&mut scene, &dir.join(name), height, [0.0, 1.0, 1.0]).unwrap();
+            let top = parts.iter().flat_map(|p| &p.vertices).map(|v| v.pos[1]).fold(0.0, f32::max);
+            assert!((top - height).abs() < 1e-4);
+            let mut ring = Vec::new();
+            for part in parts {
+                let material = &scene.materials[part.material as usize];
+                if material.layer == BARK_LAYER {
+                    assert!(material.tint[0] > 0.0, "leaf tint changed the wood");
+                    ring.extend(part.vertices.iter().filter(|v| v.pos[1] == 0.0).map(|v| Vec3::from_array(v.pos)));
+                } else {
+                    assert_eq!(material.tint[0], 0.0);
+                }
+            }
+            assert!(ring.len() >= 3, "{name} has no trunk at ground level");
+            let root = ring.iter().copied().sum::<Vec3>() / ring.len() as f32;
+            assert!(root.length() < 0.005, "{name} root moved to {root:?}");
+        }
+    }
+
     #[test]
     fn card_forest_uses_open_cards_at_every_distance() {
         let mut scene = Scene::default();
@@ -188,11 +199,13 @@ mod tests {
             let cs = &scene.clusters[first..first + mesh.cluster_count as usize];
             // Every cut, near and far, keeps alpha-tested cards: no closed crowns.
             for coarse in [false, true] {
-                assert!(cs.iter().filter(|c| (c.parent_error > 1e30) == coarse)
-                    .any(|c| scene.materials[c.material as usize].flags & ALPHA_TEST != 0));
+                let mut materials = cs.iter().filter(|c| (c.parent_error > 1e30) == coarse)
+                    .map(|c| &scene.materials[c.material as usize]);
+                let leaf = ALPHA_TEST | THIN_FOLIAGE | TWO_SIDED;
+                assert!(materials.clone().any(|m| m.flags & leaf == leaf && m.layer >= 0));
+                assert!(materials.any(|m| m.layer == BARK_LAYER), "trunks wear bark");
             }
             assert!(stats["distant_triangles"].as_u64().unwrap() < stats["near_triangles"].as_u64().unwrap());
-            assert!(cs.iter().any(|c| scene.materials[c.material as usize].layer == BARK_LAYER), "trunks wear bark");
         }
     }
 }

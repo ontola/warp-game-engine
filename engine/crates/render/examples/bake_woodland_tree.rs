@@ -1,7 +1,7 @@
 //! Bake a species once for inexpensive static forest stands. Both budgets sample
 //! the same growth, using a continuous wood sweep and volumes fitted to foliage.
 use glam::Vec3;
-use render::{plant_growth, plant_recipe, plant_species};
+use render::{plant_growth, plant_growth_assembly::Look, plant_recipe, plant_species};
 use serde::Serialize;
 use std::{collections::BTreeMap, env, fs, path::Path};
 
@@ -27,28 +27,30 @@ struct Source {
     leaves: Vec<Leaf>,
 }
 
-fn grown(kind: &str, age: u32, seed: u64) -> Source {
+// Both the timber sweep and the foliage atlas must see the same growth rules.
+fn profile(kind: &str) -> Option<(plant_growth::Species, Look, &'static str)> {
     use plant_growth::Species;
-    use render::plant_growth_assembly::Look;
-    let (rules, label, reach) = if kind == "pine" {
-        (
-            Species::jeffrey_pine(),
-            "Pinus jeffreyi",
-            Look::jeffrey_pine().needle_length,
-        )
-    } else {
-        (
-            Species::norway_spruce(),
-            "Picea abies",
-            Look::norway_spruce().needle_length,
-        )
+    Some(match kind {
+        "pine" => (Species::jeffrey_pine(), Look::jeffrey_pine(), "Pinus jeffreyi"),
+        "spruce" => (Species::norway_spruce(), Look::norway_spruce(), "Picea abies"),
+        "silver_birch" => (Species::silver_birch(), Look::silver_birch(), "Betula pendula"),
+        "english_oak" => (Species::english_oak(), Look::english_oak(), "Quercus robur"),
+        _ => return None,
+    })
+}
+
+fn source(kind: &str, age: u32, seed: u64) -> Result<Source, String> {
+    let Some((rules, look, label)) = profile(kind) else {
+        return recipe(kind, age, seed);
     };
+    let reach = look.needle_length;
     let p = plant_growth::grow(&rules, age, seed);
-    // Follow annual shoots in parent order; a new first-order axis starts a limb.
+    // A forked leader needs the second order to connect its broad crown.
+    let last_order = if rules.fork > 0.0 { 2 } else { 1 };
     let mut stems: Vec<Vec<Joint>> = Vec::new();
     let mut axes = vec![0; p.segments.len()];
     for (i, s) in p.segments.iter().enumerate() {
-        if s.order > 1 {
+        if s.order > last_order {
             axes[i] = axes[s.parent.expect("lateral shoot has a parent") as usize];
             continue;
         }
@@ -80,12 +82,12 @@ fn grown(kind: &str, age: u32, seed: u64) -> Source {
             radius: reach * (0.3 + 0.7 * t.fullness),
         })
         .collect();
-    Source {
+    Ok(Source {
         label,
         model: "plant_growth",
         stems,
         leaves,
-    }
+    })
 }
 
 fn recipe(kind: &str, age: u32, seed: u64) -> Result<Source, String> {
@@ -226,6 +228,8 @@ struct Mesh {
     indices: Vec<u32>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tones: Vec<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trunk_indices: Option<usize>,
 }
 
 fn sweep(mesh: &mut Mesh, stem: &[Joint], spans: usize, sides: usize) {
@@ -282,9 +286,10 @@ fn wood(s: &Source, total: usize) -> Mesh {
     let leader = &s.stems[0];
     let spans = (if total >= 400 { 5 } else { 2 }).min(leader.len() - 1);
     sweep(&mut m, leader, spans, sides);
+    m.trunk_indices = Some(m.indices.len());
     for limb in &s.stems[1..] {
         let sides = if total >= 400 { 4 } else { 3 };
-        let spans = (if total >= 600 { 2 } else { 1 }).min(limb.len() - 1);
+        let spans = (if total >= 1500 { 4 } else if total >= 600 { 2 } else { 1 }).min(limb.len() - 1);
         if m.indices.len() / 3 + spans * sides * 2 + sides - 2 > allowed {
             break;
         }
@@ -601,10 +606,7 @@ fn run(args: &[String]) -> Result<(), String> {
     {
         return Err("age, dimensions or triangle budgets outside supported range".into());
     }
-    let mut s = match species.as_str() {
-        "pine" | "spruce" => grown(species, age, seed),
-        _ => recipe(species, age, seed)?,
-    };
+    let mut s = source(species, age, seed)?;
     s.fit(height, radius)?;
     let output = serde_json::json!({"species":species,"botanical_name":s.label,"source":s.model,"age":age,"seed":seed,
         "height":height,"trunk_radius":radius,"source_leaf_samples":s.leaves.len(),
@@ -627,12 +629,8 @@ mod tests {
 
     #[test]
     fn both_budgets_fit_one_grown_crown_and_keep_the_root_and_coverage() {
-        for kind in ["pine", "spruce", "birch", "broadleaf"] {
-            let mut s = if kind == "pine" || kind == "spruce" {
-                grown(kind, 14, 18)
-            } else {
-                recipe(kind, 14, 18).unwrap()
-            };
+        for kind in ["pine", "spruce", "birch", "broadleaf", "silver_birch", "english_oak"] {
+            let mut s = source(kind, 14, 18).unwrap();
             s.fit(10., 0.25).unwrap();
             for budget in [115, 850] {
                 let a = tier(&s, budget);

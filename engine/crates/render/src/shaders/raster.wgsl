@@ -231,7 +231,10 @@ fn alpha_cut(in: VOut) -> bool {
     if lod_proxy(m.layer) && lod_proxy_discards(in.pos.xy, instance_byte(instance_at(in.instance).flags)) { return true; }
     if (m.flags & 1u) != 0u && m.layer >= 0 {
         // PIXEL_ART keeps the top mip's hard silhouette.
-        let sharp = select(1.0, 0.0, (m.flags & 8192u) != 0u);
+        // Leaf and needle masks have mips balanced at a half-alpha cut.
+        // Keep some fine gaps in a spray when its plane is oblique.
+        let foliage = (m.flags & 512u) != 0u;
+        let sharp = select(select(1.0, 0.55, foliage), 0.0, (m.flags & 8192u) != 0u);
         let dx = dx * sharp;
         let dy = dy * sharp;
         var a: f32;
@@ -244,7 +247,7 @@ fn alpha_cut(in: VOut) -> bool {
         }
         // Grass density is a world-cell decision, not screen-space noise.
         // Keep its photo silhouette threshold fixed while TAA jitters geometry.
-        let threshold = select(view.extra.x, 0.5, (m.flags & 64u) != 0u);
+        let threshold = select(view.extra.x, 0.5, foliage || (m.flags & 64u) != 0u);
         return a < threshold;
     }
     return false;

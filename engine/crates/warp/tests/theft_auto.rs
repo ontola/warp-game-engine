@@ -21,7 +21,7 @@ fn cape_trunks_stream_for_two_seats_and_custom_routes_reach_the_lookout() {
         for (tag, name, ext) in [
             ("woodland", "forest-stand", "glb"),
             ("trail-woodland", "trail-copse", "gltf"),
-            ("woodland-tree", "street-tree", "glb"),
+            ("woodland-tree", "slope-tree", "gltf"),
             ("street-tree", "street-tree", "glb"),
         ] {
             let asset = format!("assets/plants/{name}{suffix}.{ext}");
@@ -807,12 +807,16 @@ fn shipped_trees_use_the_vegetation_cook_and_fit_the_city_triangle_budgets() {
         ("", "standard", 14_270, 3_048, 7_294),
         ("-low", "phone", 1_810, 468, 256),
     ] {
+        let mut scene = render::Scene::default();
         for (name, ext, cap) in [
             ("forest-stand", "glb", stand_cap),
             ("trail-copse", "gltf", trail_cap),
             ("street-tree", "glb", street_cap),
+            ("slope-tree", "gltf", street_cap),
         ] {
-            let bytes = std::fs::read(root.join(format!("{name}{suffix}.{ext}"))).unwrap();
+            let path = root.join(format!("{name}{suffix}.{ext}"));
+            assets::gltf::read(&mut scene, &path).unwrap();
+            let bytes = std::fs::read(path).unwrap();
             let json = if ext == "glb" {
                 assert_eq!(&bytes[..4], b"glTF");
                 let len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
@@ -823,11 +827,19 @@ fn shipped_trees_use_the_vegetation_cook_and_fit_the_city_triangle_budgets() {
             let doc: serde_json::Value = serde_json::from_slice(json).unwrap();
             let cook = &doc["asset"]["extras"]["warpVegetation"];
             assert_eq!(cook["tier"], tier, "{name}{suffix} needs a {tier} cook");
-            assert_eq!(cook["trees"].as_array().unwrap().len(), if name == "street-tree" { 1 } else { 3 });
+            assert_eq!(cook["trees"].as_array().unwrap().len(), if name.ends_with("-tree") { 1 } else { 3 });
             for tree in cook["trees"].as_array().unwrap() {
-                // "cards": the grown tree's needles on crossed cards (bake_woodland_tree --cards, 5 December).
-                assert!(matches!(tree["source"].as_str(), Some("plant_growth" | "plant_recipe" | "cards")), "{name}{suffix}: {}", tree["source"]);
-                if tree["source"] != "cards" { assert!(tree["source_leaf_samples"].as_u64().unwrap() > 0); }
+                assert_eq!(tree["source"], "cards", "{name}{suffix}");
+            }
+            // The same materials travel with both standalone trees and
+            // alternate arrangements referencing another GLB's buffer.
+            let materials = doc["materials"].as_array().unwrap();
+            let trees = cook["trees"].as_array().unwrap().len();
+            assert!(materials.iter().filter(|m| m["extras"]["warpBark"].is_number()).count() >= trees);
+            assert!(materials.iter().any(|m| m["alphaMode"] == "MASK"
+                && m["doubleSided"] == true && m["extras"]["warpThinFoliage"] == true));
+            if name == "slope-tree" {
+                assert_eq!(doc["nodes"].as_array().unwrap().len(), 1, "no paving on a slope");
             }
             let mut triangles = 0;
             for node in doc["nodes"].as_array().unwrap() {
@@ -839,6 +851,7 @@ fn shipped_trees_use_the_vegetation_cook_and_fit_the_city_triangle_budgets() {
             }
             assert!(triangles > 0 && triangles <= cap, "{name}{suffix}: {triangles} triangles, budget {cap}");
         }
+        assert_eq!(scene.textures.len(), 4, "share one atlas per species across arrangements");
     }
 }
 

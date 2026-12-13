@@ -157,10 +157,11 @@ The venue is high graphics only, like Growing Guns' stadium (`venue_on`):
 browser (unless `?graphics=high`) race without stands and crowd.
 
 Forest and desert use Warp's volumetric clouds and aerial perspective
-(`Lighting::sky_volume`). The forest's trees are card trees
-(`tools/bake_trees.py`, `render/examples/woodland/cards.rs`): spruce, birch,
-pine and broadleaf grown by Warp Vegetation, their own needles and leaves
-drawn onto alpha-tested cards, scaled to SpaceRacer's 80-650 m trees.
+(`Lighting::sky_volume`). The [shared woodland baker](../../engine/docs/vegetation-architecture.md#baking-species-for-a-fixed-forest)
+grows spruce, silver birch, pine and English oak with procedural bark and
+alpha-tested leaf and needle cards. Space Racer scales each tree from its
+root to 80-650 m. `python games/spaceracer/tools/bake_trees.py` builds
+just this game's bundle.
 `SPACERACER_GROWN_TREES=1` grows them on the GPU forest instead; its budgets
 are tuned for 10-15 m trees and fall back to coarse voxel balls at this
 scale. The canopy fills such giant crowns row by row (`canopy_fill.wgsl` `large`).
