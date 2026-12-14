@@ -463,9 +463,11 @@ mod tests {
             assert!(actual.distance(expected) < 1e-5, "{actual} != {expected}");
         };
         let n = STREET_FRAMES as f32;
-        check(1.5/n, 1.3, Vec3::new(0., 1.5, 0.));
-        check(0., 5.5, Vec3::new(1.5, 0., 0.));
-        check(1.-0.5/n, 6.2, Vec3::new(2., (n-1.)*0.5, 0.));
+        let [walk, jog, run] = crate::humans::STREET_SPEEDS;
+        check(1.5/n, walk, Vec3::new(0., 1.5, 0.));
+        check(0., (walk + jog) * 0.5, Vec3::new(0.5, 0., 0.));
+        check(0., (jog + run) * 0.5, Vec3::new(1.5, 0., 0.));
+        check(1.-0.5/n, run, Vec3::new(2., (n-1.)*0.5, 0.));
     }
 
     #[test]

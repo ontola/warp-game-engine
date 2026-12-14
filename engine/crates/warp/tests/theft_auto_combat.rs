@@ -962,9 +962,14 @@ fn a_settled_corpse_accepts_a_second_seats_shot_and_only_fragments_once() {
         local head=humans.joint(state.fallen,"head")
         assert(head and state.population.corpses[state.fallen] and head.y<25)
         local seat=state.fleet.players[2]
-        local feet=v(head.x,24,head.z+4)
+        -- The settled rig can face either way. A fixed world-space view can
+        -- put another joint in front of the reference point.
+        local hips=humans.joint(state.fallen,"hips")
+        local offset=v(head.x-hips.x,0,head.z-hips.z)
+        local axis=if vector.magnitude(offset)>.01 then vector.normalize(offset) else v(0,0,1)
+        local feet=v(head.x,24,head.z)+axis*4
         world.place(seat.body,feet+v(0,.85,0))
-        seat.view,seat.pitch=0,math.atan2(head.y-feet.y-1.25,4)
+        seat.view,seat.pitch=math.atan2(axis.x,axis.z),math.atan2(head.y-feet.y-1.25,4)
         state.lastHead=head
     "#);
     tick(&mut game,[Controls::default(),fire],1);
