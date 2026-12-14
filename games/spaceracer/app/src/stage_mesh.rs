@@ -1,5 +1,5 @@
 //! Shared source-defined stage meshes. CPU generation once, instanced thereafter.
-mod airship;
+pub(super) mod airship;
 use super::visuals::{material, quad};
 use glam::{Affine3A, Quat, Vec3};
 use render::{
@@ -114,7 +114,6 @@ pub fn geometry(scene: &mut Scene, name: &str, m: u32) -> Vec<Primitive> {
     };
     let mut parts = Vec::new();
     match name {
-        "airship" => return airship::build_parts(scene, m),
         "spark" => {
             p = primitives::sphere(m, 4, 6);
             for v in &mut p.vertices {
@@ -645,9 +644,13 @@ pub fn geometry(scene: &mut Scene, name: &str, m: u32) -> Vec<Primitive> {
 }
 pub fn build(scene: &mut Scene, name: &str, m: u32) -> (usize, Vec3, Vec3) {
     let parts = geometry(scene, name, m);
+    upload_parts(scene, name, &parts)
+}
+
+pub(super) fn upload_parts(scene: &mut Scene, name: &str, parts: &[Primitive]) -> (usize, Vec3, Vec3) {
     let mut lo = Vec3::splat(f32::INFINITY);
     let mut hi = Vec3::splat(f32::NEG_INFINITY);
-    for p in &parts {
+    for p in parts {
         for v in &p.vertices {
             lo = lo.min(v.pos.into());
             hi = hi.max(v.pos.into());

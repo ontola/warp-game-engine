@@ -27,19 +27,74 @@ const PROFILE: &[(f32, f32)] = &[
 
 fn patch(p: &mut Primitive, a: Vec3, b: Vec3, c: Vec3, d: Vec3) {
     let n = (b - a).cross(c - a).normalize();
-    quad(p, [a, b, c, d], [n; 4], [[0.; 2]; 4]);
+    let points = [a, b, c, d];
+    let uv = points.map(|v| [v.x / 16., v.y.hypot(v.z) / 16.]);
+    quad(p, points, [n; 4], uv);
 }
 
-pub(super) fn build_parts(scene: &mut Scene, paint: u32) -> Vec<Primitive> {
-    let mut parts = [
-        material(scene, [0.95, 0.93, 0.84], 0.54, 0.),
-        material(scene, [0.022, 0.045, 0.09], 0.55, 0.),
-        paint,
-        material(scene, [0.14, 0.84, 1.], 0.6, 92.),
-        material(scene, [1., 0.74, 0.34], 0.6, 75.),
-        material(scene, [0.98, 0.99, 1.], 0.6, 54.),
-    ]
-    .map(|material| Primitive {
+// A single neutral tile for every paint. Two courses of staggered panels,
+// folded edges, small fasteners and fine woven grain, filtered by Warp's mips.
+fn panel_tile() -> image::RgbaImage {
+    image::RgbaImage::from_fn(256, 256, |x, y| {
+        let row = y / 64;
+        let u = (x + (row % 2) * 64) % 128;
+        let v = y % 64;
+        let dx = u.min(127 - u);
+        let dy = v.min(63 - v);
+        let edge = dx.min(dy);
+        let mut hash = (x + y * 256).wrapping_mul(0x9e3779b9);
+        hash = (hash ^ (hash >> 16)).wrapping_mul(0x85ebca6b);
+        let grain = (hash >> 28) as i32 - 8;
+        let weave = if (x + y * 3) % 4 < 2 { 3 } else { -3 };
+        let panel = (row * 3 + (x + (row % 2) * 64) / 128 * 5) % 7;
+        let fold = match edge {
+            0 => -76,
+            1 => 26,
+            2..=6 => -18 + edge as i32 * 2,
+            _ => 0,
+        };
+        let stud = if dx.abs_diff(5) <= 1 && (v % 16).abs_diff(8) <= 1 {
+            -55
+        } else {
+            0
+        };
+        let crown = (14. * (PI * v as f32 / 64.).sin()) as i32;
+        let value =
+            (220 + panel as i32 * 2 + crown + fold + stud + grain + weave).clamp(0, 255) as u8;
+        image::Rgba([value, value, value, 255])
+    })
+}
+
+pub(crate) struct Palette {
+    layer: i32,
+    shared: [u32; 5],
+}
+
+impl Palette {
+    pub(crate) fn new(scene: &mut Scene) -> Self {
+        let layer = scene.add_image("spaceracer-hull-panels", panel_tile());
+        let shared = [
+            material(scene, [0.95, 0.93, 0.84], 0.54, 0.),
+            material(scene, [0.022, 0.045, 0.09], 0.55, 0.),
+            material(scene, [0.14, 0.84, 1.], 0.6, 92.),
+            material(scene, [1., 0.74, 0.34], 0.6, 75.),
+            material(scene, [0.98, 0.99, 1.], 0.6, 54.),
+        ];
+        for id in &shared[..2] {
+            scene.materials[*id as usize].layer = layer;
+        }
+        Self { layer, shared }
+    }
+
+    pub(crate) fn build_parts(&self, scene: &mut Scene, paint: u32) -> Vec<Primitive> {
+        scene.materials[paint as usize].layer = self.layer;
+        let [cream, navy, trim, window, number] = self.shared;
+        geometry([cream, navy, paint, trim, window, number])
+    }
+}
+
+fn geometry(ids: [u32; 6]) -> Vec<Primitive> {
+    let mut parts = ids.map(|material| Primitive {
         material,
         ..Default::default()
     });
@@ -145,6 +200,15 @@ pub(super) fn build_parts(scene: &mut Scene, paint: u32) -> Vec<Primitive> {
         }
     }
 
+    // Mirror both halves at keel and crown. End caps use the same mapping
+    // as the quads so there is no seam where the profile narrows.
+    for p in &mut parts[..3] {
+        for v in &mut p.vertices {
+            let [x, y, z] = v.pos;
+            v.uv = [(x + 43.) / 24., (y.atan2(z.abs()) / PI + 0.5) * 2.];
+        }
+    }
+
     // Swept stabilizers in an X around the narrow stern, with luminous tips.
     for k in 0..4 {
         let a = TAU * (k as f32 + 0.5) / 4.;
@@ -213,7 +277,7 @@ pub(super) fn build_parts(scene: &mut Scene, paint: u32) -> Vec<Primitive> {
 fn drifting_airship_fits_reserved_space() {
     let mut scene = Scene::default();
     let paint = material(&mut scene, [1., 0., 0.], 0.56, 0.);
-    let parts = build_parts(&mut scene, paint);
+    let parts = Palette::new(&mut scene).build_parts(&mut scene, paint);
     let mut triangles = 0;
     for part in parts {
         triangles += part.indices.len() / 3;
@@ -225,4 +289,20 @@ fn drifting_airship_fits_reserved_space() {
         }
     }
     assert!(triangles < 5000);
+}
+
+#[test]
+fn liveries_share_one_tile_and_all_non_paint_finishes() {
+    let mut scene = Scene::default();
+    let palette = Palette::new(&mut scene);
+    for tint in [[1., 0., 0.], [0., 0., 1.]] {
+        let paint = material(&mut scene, tint, 0.56, 0.);
+        let parts = palette.build_parts(&mut scene, paint);
+        for (i, p) in parts.iter().enumerate() {
+            let layer = scene.materials[p.material as usize].layer;
+            assert_eq!(layer, if i < 3 { 0 } else { -1 });
+        }
+    }
+    assert_eq!(scene.textures.len(), 1);
+    assert_eq!(scene.materials.len(), 7);
 }

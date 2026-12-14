@@ -788,6 +788,7 @@ impl Stage {
             .map_err(|e| e.to_string())?;
         host.run(0,"build",|lua|function.call::<()>(lua.to_value(&serde_json::json!({"seed":race.world.track.seed,"biome":race.biome,"nodes":nodes.len(),"water":water,"length":race.world.track.length,"venue":venue_on()}))?)).ok_or_else(||host.drain_log().join("\n"))?;
         let mut materials = HashMap::new();
+        let mut liner_palette = None;
         let mut meshes = HashMap::<(String, String), (usize, Vec3, Vec3)>::new();
         let mut obstacles = Vec::new();
         let mut dynamic = Vec::new();
@@ -854,7 +855,15 @@ impl Stage {
                         )
                     } else {
                         let m = mat(scene, &r.mat, &mut materials);
-                        stage_mesh::build(scene, &r.mesh, m)
+                        if r.mesh == "airship" {
+                            let palette = liner_palette.get_or_insert_with(|| {
+                                stage_mesh::airship::Palette::new(scene)
+                            });
+                            let parts = palette.build_parts(scene, m);
+                            stage_mesh::upload_parts(scene, &r.mesh, &parts)
+                        } else {
+                            stage_mesh::build(scene, &r.mesh, m)
+                        }
                     };
                     meshes.insert(key, v);
                     v

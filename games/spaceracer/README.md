@@ -99,7 +99,9 @@ This fades with speed independently of boost shake.
   airships, waterfalls, fossil beds, camps and underwater observatories
   before filling the landscape. City trains use existing traffic corridors.
   Each airship uses one animated instance with a tapered hull, swept fins,
-  a panoramic cabin and a wraparound racing livery.
+  a panoramic cabin and a wraparound racing livery. Both colors share five
+  finishes and one generated 256 x 256 panel texture. The hull, fins and
+  engine pods reuse it through their UVs. Lights and numbers stay untextured.
   Forest cabins sit on tree trunks, and Cell pulses move beside the walkers.
   Ocean fish circle in schools. These details leave the road materials alone.
   Static props share meshes. Moving parts use the existing CPU transform
