@@ -32,39 +32,6 @@ fn patch(p: &mut Primitive, a: Vec3, b: Vec3, c: Vec3, d: Vec3) {
     quad(p, points, [n; 4], uv);
 }
 
-// A single neutral tile for every paint. Two courses of staggered panels,
-// folded edges, small fasteners and fine woven grain, filtered by Warp's mips.
-fn panel_tile() -> image::RgbaImage {
-    image::RgbaImage::from_fn(256, 256, |x, y| {
-        let row = y / 64;
-        let u = (x + (row % 2) * 64) % 128;
-        let v = y % 64;
-        let dx = u.min(127 - u);
-        let dy = v.min(63 - v);
-        let edge = dx.min(dy);
-        let mut hash = (x + y * 256).wrapping_mul(0x9e3779b9);
-        hash = (hash ^ (hash >> 16)).wrapping_mul(0x85ebca6b);
-        let grain = (hash >> 28) as i32 - 8;
-        let weave = if (x + y * 3) % 4 < 2 { 3 } else { -3 };
-        let panel = (row * 3 + (x + (row % 2) * 64) / 128 * 5) % 7;
-        let fold = match edge {
-            0 => -76,
-            1 => 26,
-            2..=6 => -18 + edge as i32 * 2,
-            _ => 0,
-        };
-        let stud = if dx.abs_diff(5) <= 1 && (v % 16).abs_diff(8) <= 1 {
-            -55
-        } else {
-            0
-        };
-        let crown = (14. * (PI * v as f32 / 64.).sin()) as i32;
-        let value =
-            (220 + panel as i32 * 2 + crown + fold + stud + grain + weave).clamp(0, 255) as u8;
-        image::Rgba([value, value, value, 255])
-    })
-}
-
 pub(crate) struct Palette {
     layer: i32,
     shared: [u32; 5],

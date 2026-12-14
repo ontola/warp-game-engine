@@ -855,7 +855,13 @@ impl Stage {
                         )
                     } else {
                         let m = mat(scene, &r.mat, &mut materials);
-                        if r.mesh == "airship" {
+                        if r.mesh == "observatory" {
+                            let ids = ["deck", "glass", "charge", "honey", "metal"].map(|name| {
+                                mat(scene, name, &mut materials)
+                            });
+                            let parts = stage_mesh::observatory::build_parts(scene, ids);
+                            stage_mesh::upload_parts(scene, &r.mesh, &parts)
+                        } else if r.mesh == "airship" {
                             let palette = liner_palette.get_or_insert_with(|| {
                                 stage_mesh::airship::Palette::new(scene)
                             });

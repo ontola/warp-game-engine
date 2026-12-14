@@ -897,19 +897,12 @@ local function sights(ctx)
                 if not clear((foot+c)*.5,V(8,(c.y-g)*.5,8)) then continue end
                 venue(c,V(43,38,43))
                 line("metal",foot,c,10)
-                put("sphere","glass",c,V(60,42,60))
-                for _,side in {-1,1} do
-                    put("octagon","shell",c+U*side*9,V(58,6,58))
-                    put("octagon","charge",c+U*side*6,V(60,1,60))
-                end
-                for k=0,11 do
-                    local a=k*TAU/12
-                    local q=c+V(math.sin(a),0,math.cos(a))*30
-                    line("shell",q-U*6,q+U*6,1.6)
-                end
+                put("observatory","shell",c,V(1,1,1),V(0,yaw,0))
+                put("octagon","deck",foot,V(15,3,15))
+                put("octagon","shell",foot+U*2,V(12,1,12))
                 local dish=c+U*23+f*12
                 line("shell",c+U*11+f*12,dish,1.5)
-                put("sphere","shell",dish,V(16,3,16),V(.7,yaw,0))
+                put("sphere","shell",dish,V(16,3,16),V(-.7,yaw,0))
                 line("metal",dish,dish-o*5+U*6,.6)
                 put("spark","charge",dish-o*5+U*6,V(2,2,2))
                 line("shell",c+U*18,c+U*32,1)

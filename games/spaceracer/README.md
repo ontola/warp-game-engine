@@ -102,6 +102,8 @@ This fades with speed independently of boost shake.
   a panoramic cabin and a wraparound racing livery. Both colors share five
   finishes and one generated 256 x 256 panel texture. The hull, fins and
   engine pods reuse it through their UVs. Lights and numbers stay untextured.
+  Ocean observatories reuse the panel generator on a rounded pressure hull.
+  Their recessed observation deck shares one mesh across all stations.
   Forest cabins sit on tree trunks, and Cell pulses move beside the walkers.
   Ocean fish circle in schools. These details leave the road materials alone.
   Static props share meshes. Moving parts use the existing CPU transform
