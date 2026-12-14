@@ -39,9 +39,9 @@ mod cloud;
 mod mods;
 #[cfg(target_arch = "wasm32")]
 mod worker_game;
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(test, target_arch = "wasm32"))]
 mod quality;
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(test, target_arch = "wasm32"))]
 mod up_next;
 
 #[cfg(any(target_arch = "wasm32", target_os = "android"))]

@@ -11,6 +11,10 @@ name = "browser"
 path = "src/lib.rs"
 crate-type = ["cdylib", "rlib"]
 
+# The selection and warm-queue tests run on desktop without the WebGPU host.
+[dev-dependencies]
+app = { path = "../../../engine/crates/app" }
+
 # The browser page (engine/tools/build-web.py --warp): the room first, Luau
 # games from its shelf, Rust games built in (src/builtin.rs).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
