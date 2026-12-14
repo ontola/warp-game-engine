@@ -64,6 +64,10 @@ The 96 PNG frames in `build/human-expressions/` keep the heads still so
 you can compare the eye, brow and cheek motion. Use `--time 1.5` to
 start at a different point in the performance.
 
+Append `-- --wardrobe` for `build/human-wardrobe.png`. One person wears
+a slim cotton T-shirt, an oversized cotton T-shirt, a regular knit pullover
+and a loose denim jacket. The shirt dye, pose and DNA stay fixed.
+
 Append `-- --reactions` to watch the same four spectators at rest,
 cheering, startled and settling down again. The wider view includes the
 waistband and all three tops. The example writes 96 frames
@@ -150,6 +154,29 @@ height and shirt colour with `render::humans::Constraints`. Seats use the game's
 height. The close character uses a fitted top and trousers, shoes, alpha-cutout hair and brows on the MakeHuman hm08 body. Four adult heads share the template and are registered at the midpoint of the eyes. A seed blends their complete proportions with nonnegative weights summing to one. Shoulder breadth fades out over the neck. The original skull and facial-joint weights keep the cheeks, nose and jaw together when the head turns. Short, bobbed and tightly curled grooms supply the base silhouette. A close camera also draws individual tapered hair strands. The GPU grows each curve from the seed and a shared 64 by 16 fitted guide field, transports it with the head and varies the free tips over presentation time. Player heads fade in up to 6,144 strands between projected head sizes of 24 and 142 pixels. The bob adds up to 10,240 finer strands between 130 and 280 pixels. Its part, wavy undercoat and face-framing locks follow the same scalp-fitted guide volume. Spectators above 70 head pixels use 1,536 strands. Each strand uses a triangle strip with ten pairs of vertices and two repeated endpoints. This keeps the nine segments separate from neighbouring hairs and costs 22 vertex invocations per strand. The indirect draws use vertex IDs and allocate no vertex or index buffer per strand. Hip, knee, shoulder and elbow motion uses the body's transferred skin weights. Each visible spectator gets a seeded sequence of quiet shifts, glances and cheering bouts. Either arm can lead. The collarbone follows a raised arm, the spine leans and twists around the waist, and the head turns and nods about the neck. When someone moves along a row, each foot alternates between a fixed landing point and a swinging phase driven by signed distance from the seat. A two-segment leg solve bends the hip and knee and rolls the hip toward the target. The ankle counter-rotates to keep the shoe level. Fear lowers the pelvis while limb lengths stay fixed. A nearby escape or a rise in stadium panic makes spectators throw up one or both hands. Short reaches vary in strength and timing per arm and per spectator. Their phase follows the presentation clock through repeated scares and detail changes. The same upper-body angles and lower-body pose drive all detail levels. Live match excitement and fear come from the crowd's existing pose uniform. Attribution and the
 binary layout are in `engine/assets/humans/README.md`.
 
+### Garments
+
+Choose a top independently of DNA with `Instance::with_garment` or set it
+for a fitted pool in `game.toml`.
+
+```toml
+[humans.residents]
+garment = { top = "jacket", fit = "loose", fabric = "denim" }
+```
+
+The supported tops are `tshirt`, `pullover` and `jacket`. Fit accepts `slim`,
+`regular`, `loose` and `oversized`. Fabrics are `cotton`, `knit` and `denim`.
+An explicit garment defaults to regular cotton when fit or fabric is omitted.
+Without an override, the seed picks a top and fit. The standard T-shirt
+uses cotton, the pullover uses knit and the jacket uses denim. Street pools
+cycle the authored tops for variety unless the pool specifies a garment.
+
+Fit adjusts torso and sleeve clearance and the drop of free hems. Fabric
+changes thickness on both rendering paths. On close spectators it also
+changes weave contrast and the strength and spacing of folds under tension.
+The shoe word contains RGB in bits 0–23, fit in 24–25, fabric in 26–27 and
+a fixed high nibble of 3 to keep the float finite and normal.
+
 All spectators use one set of garment geometry. A vertex mask selects the outfit and the exposed skin. Shoe, trouser and shirt dyes fit in the existing 64-byte identity. At long range the GPU uses the large colour blocks. On the close model it combines fabric detail with glyphs from the shared atlas. Close players have smooth lighting across the deformed face, a shaped trouser cuff, a darker sole and a separate exposure for each textured groom. The player renderer uses the same outfit selection and glyphs, fits the chosen geometry at load time and shares the donor animation data across the roster.
 
 The shared close mesh measures distance along each top from its free edges
@@ -157,7 +184,9 @@ when loaded. Matching positions across UV cuts count as a single point for
 this measurement. The fit adds different amounts of room for the pullover,
 T-shirt and jacket, raised trim and folds near the waist. Both fitted actors
 and spectators inherit this shape. The edge distance occupies the spare
-fourth component of the packed pivot. The GPU vertex stays at 44 bytes.
+fourth component of the packed pivot. The loader stores clearance and hem
+drop masks in the fourth components of position and normal. The GPU vertex
+stays at 44 bytes.
 
 Close spectators also pull the fabric up towards the lifted shoulder and
 form diagonal folds across the ribs. The shader blends both arm angles

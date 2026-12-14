@@ -35,9 +35,16 @@ impl Vertex {
             [x, y, z, 0]
         };
         let [x, y, z] = self.normal.map(|v| (v.clamp(-1., 1.) * 127.).round() as i8);
+        // Bake the masks once into spare components of the existing layout.
+        let [clearance, drop] = if self.material & 31 == 12 {
+            super::Garment::weights(self.material == PULLOVER, self.pos[1],
+                self.bones[0] as f32 / 255., self.bones[1] as f32 / 255.)
+        } else { [0.; 2] };
+        let mut position = xyz(self.pos, 1.2);
+        position[3] = (clearance * 32767.).round() as i16;
         PackedVertex {
-            position: xyz(self.pos, 1.2),
-            normal: [x, y, z, 0],
+            position,
+            normal: [x, y, z, (drop * 127.).round() as i8],
             center: {
                 let mut pivot = xyz(self.center, 1.);
                 pivot[3] = (self.edge * 32767.).round() as i16;
@@ -351,6 +358,7 @@ impl super::Instance {
     }
 
     pub fn fitted_mesh(&self, gripping: bool) -> (Vec<BodyVertex>, Vec<u32>) {
+        let garment = self.garment();
         let hands = [hand_frame(false), hand_frame(true)];
         static BODY: std::sync::OnceLock<Mesh> = std::sync::OnceLock::new();
         let mesh = BODY.get_or_init(Mesh::anatomical);
@@ -369,6 +377,9 @@ impl super::Instance {
                 continue;
             }
             let mut p = Vec3::from(v.pos);
+            if material == 12 {
+                p = garment.drape(p, v.normal.into(), v.bones[0] as f32 / 255., v.bones[1] as f32 / 255.);
+            }
             for (morph, weight) in v.morphs.iter().zip(weights) {
                 let d = Vec3::new(morph[0] as f32, morph[1] as f32, morph[2] as f32);
                 p += d * (0.055 / 127.0 * weight);
@@ -671,7 +682,12 @@ mod tests {
             for v in top {
                 assert!(Vec3::from(v.pos).is_finite());
                 assert!(Vec3::from(v.normal).is_normalized());
-                let packed = v.packed().center;
+                let vertex = v.packed();
+                let [room, drop] = super::super::Garment::weights(mask == 1, v.pos[1],
+                    v.bones[0] as f32 / 255., v.bones[1] as f32 / 255.);
+                assert!((vertex.position[3] as f32 / 32767. - room).abs() < 0.00002);
+                assert!((vertex.normal[3] as f32 / 127. - drop).abs() < 0.004);
+                let packed = vertex.center;
                 assert_eq!(packed[2], -32767);
                 assert!((packed[3] as f32 / 32767. - v.edge).abs() < 0.00002);
                 rim += usize::from(v.edge == 0.);

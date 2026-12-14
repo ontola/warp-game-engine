@@ -1,5 +1,7 @@
 //! Seeded crowd rendering probe. One immutable instance table serves every view.
 //! The GPU buckets visible people by projected height and writes indirect draws.
+mod wardrobe;
+pub use wardrobe::{Fabric, Fit, Garment, Top};
 mod dna;
 pub use dna::Dna;
 mod geometry;
@@ -141,7 +143,6 @@ impl Instance {
     pub fn face_tile(&self) -> usize { (self.face_mix() * 3.) as usize }
     pub fn shirt_color(&self) -> [f32; 3] { unpack_color(self.color[0]) }
     pub fn trouser_color(&self) -> [f32; 3] { unpack_color(self.color[1]) }
-    pub fn shoe_color(&self) -> [f32; 3] { unpack_color(self.color[2]) }
     pub fn outfit(&self) -> usize { (self.color[3] as usize).saturating_sub(1) & 3 }
     pub fn chest_print(&self) -> usize { ((self.color[3] as usize & 511).saturating_sub(1)) >> 2 }
     /// Stable timing channel for the fitted player's lids and gaze.
@@ -213,7 +214,7 @@ impl Instance {
             [0.34,0.40,0.28],[0.38,0.27,0.21],[0.29,0.34,0.39],[0.64,0.61,0.53]];
         let shoes = [[0.17,0.17,0.19],[0.72,0.71,0.66],[0.41,0.29,0.20],[0.27,0.34,0.42],
             [0.47,0.22,0.19],[0.35,0.37,0.32]];
-        let outfit = (sample(seed,10)*3.) as u32;
+        let garment = Garment::seeded(seed);
         let print = if sample(seed, 13) < 0.58 {
             0
         } else if sample(seed, 15) < 0.5 {
@@ -221,6 +222,7 @@ impl Instance {
         } else {
             101 + (sample(seed, 14) * 6.) as u32
         };
+        let shoe = pack_color(shoes[(sample(seed,12)*6.) as usize]) as u32;
         let mut person = Self {
             pos_yaw: position.extend(yaw).into(),
             size_phase: [
@@ -230,7 +232,7 @@ impl Instance {
                 shape_phase(sample(seed, 5), packed >> 12),
             ],
             color: [pack_color(shirt), pack_color(trousers[(sample(seed,11)*8.) as usize]),
-                pack_color(shoes[(sample(seed,12)*6.) as usize]), (1+outfit+4*print) as f32],
+                wardrobe::pack(shoe, garment.fit, garment.fabric), (1+garment.top as u32+4*print) as f32],
             identity: std::array::from_fn(|i| sample(seed, 6 + i as u64)),
         };
         let age = (dna.age_years.clamp(18., 100.) - 18.).round() as u32;
@@ -274,7 +276,8 @@ impl Instance {
             [73,68,92], [126,147,155], [138,70,43], [73,85,74],
             [160,155,171], [63,105,113], [182,186,178], [91,55,65],
         ];
-        self.color[..3].copy_from_slice(&dyes.color[..3]);
+        self.color[..2].copy_from_slice(&dyes.color[..2]);
+        self.dye_shoes(dyes.color[2].to_bits());
         if let Some(k) = shirt_dye {
             self.color[0] = pack_color(SHIRTS[k % SHIRTS.len()].map(|c| c as f32 / 255.));
         }

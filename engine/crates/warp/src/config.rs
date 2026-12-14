@@ -86,6 +86,7 @@ pub struct HumanPool {
     pub fat_distribution: Option<[f32; 2]>,
     pub angularity: Option<[f32; 2]>,
     pub hair: Option<render::humans::HairStyle>,
+    pub garment: Option<render::humans::Garment>,
     /// Age range in years (adults); default: seeded, 18 to 78 with the
     /// young the most.
     pub age: Option<[f32; 2]>,
@@ -93,7 +94,7 @@ pub struct HumanPool {
 }
 
 impl Default for HumanPool {
-    fn default() -> Self { HumanPool { count: 8, reserved: 0, distant: 0, variety: 4, style: "person".into(), skin: None, shirt: None, gripping: false, height: [1.6, 1.9], weight: None, muscle: None, shape: None, androgen: None, frame: None, fat_distribution: None, angularity: None, hair: None, age: None, seed: 1 } }
+    fn default() -> Self { HumanPool { count: 8, reserved: 0, distant: 0, variety: 4, style: "person".into(), skin: None, shirt: None, gripping: false, height: [1.6, 1.9], weight: None, muscle: None, shape: None, androgen: None, frame: None, fat_distribution: None, angularity: None, hair: None, garment: None, age: None, seed: 1 } }
 }
 
 impl Default for GameToml {
@@ -250,7 +251,12 @@ mod tests {
     #[test]
     fn human_dna_ranges() {
         let parse = |settings: &str| GameToml::parse(&format!("[humans.person]\n{settings}"));
-        use render::humans::HairStyle;
+        use render::humans::{Fabric, Fit, Garment, HairStyle, Top};
+        let pool = parse("garment = { top = 'jacket', fit = 'loose', fabric = 'denim' }").unwrap();
+        assert_eq!(pool.humans["person"].garment, Some(Garment {
+            top: Top::Jacket, fit: Fit::Loose, fabric: Fabric::Denim,
+        }));
+        assert!(parse("garment = { top = 'tshirt', fit = 'unknown' }").is_err());
         for (name, cut) in [("afro", HairStyle::Afro), ("locs", HairStyle::Locs), ("dreads", HairStyle::Locs), ("straight", HairStyle::Straight)] {
             let game = parse(&format!("hair = '{name}'")).unwrap();
             assert_eq!(game.humans["person"].hair, Some(cut));

@@ -6,6 +6,7 @@ use render::{
 };
 
 fn main() -> Result<(), String> {
+    let wardrobe = std::env::args().any(|arg| arg == "--wardrobe");
     let styles = std::env::args().any(|arg| arg == "--styles");
     let clock = std::env::args()
         .skip_while(|a| a != "--time")
@@ -48,6 +49,18 @@ fn main() -> Result<(), String> {
         .enumerate()
         .map(
             |(i, (seed, height_m, weight_kg, muscle, shape, age_years, shirt))| {
+                if wardrobe {
+                    use render::humans::{Fabric, Fit, Garment, Top};
+                    let actor = Instance::from_dna(10409, position(i), 0.14,
+                        Dna::seeded(10409, [1.75, 1.75]), Some([0.38,0.52,0.64]));
+                    let (top, fit, fabric) = [
+                        (Top::TShirt, Fit::Slim, Fabric::Cotton),
+                        (Top::TShirt, Fit::Oversized, Fabric::Cotton),
+                        (Top::Pullover, Fit::Regular, Fabric::Knit),
+                        (Top::Jacket, Fit::Loose, Fabric::Denim),
+                    ][i];
+                    return actor.with_garment(Garment { top, fit, fabric });
+                }
                 if styles {
                     let seed = if i == 3 { 10409 } else { 53 };
                     let mut dna = Dna::seeded(seed, [1.75, 1.75]);
@@ -141,7 +154,14 @@ fn main() -> Result<(), String> {
         wgpu::TextureFormat::Depth32Float,
         wgpu::TextureUsages::RENDER_ATTACHMENT,
     );
-    let camera = if faces {
+    let camera = if wardrobe {
+        Camera {
+            pos: Vec3::new(0., 1.26, 4.),
+            target: Vec3::Y * 1.26,
+            near: 0.04,
+            fov_y: 27.5f32.to_radians(),
+        }
+    } else if faces {
         let eye_level = if reactions {
             1.368
         } else if styles {
@@ -236,7 +256,9 @@ fn main() -> Result<(), String> {
         image::imageops::FilterType::Lanczos3,
     );
     resolved
-        .save(if styles {
+        .save(if wardrobe {
+            "build/human-wardrobe.png"
+        } else if styles {
             "build/human-styles.png"
         } else if hair {
             "build/human-hair.png"

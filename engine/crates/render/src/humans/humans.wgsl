@@ -436,6 +436,9 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
     // People store wardrobe + 1 in the low nine bits. Zero is a stand.
     let appearance=u32(max(0.,a.color.w-1.));
     let outfit=appearance & 3u;
+    let shoe=bitcast<u32>(a.color.z);
+    let fit=(shoe>>24u)&3u;
+    let fabric=(shoe>>26u)&3u;
     if (mask!=0u && (mask & (1u<<outfit))==0u) || (mat>=20u && mat!=20u+hair_mesh(a.identity.z) && !(cut>=5u && mat==21u && shell>0.)) {
         o.pos=vec4<f32>(2.,2.,2.,1.);
         return o;
@@ -465,6 +468,13 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
         let breadth=mix(1.,width,(1.-head)*(1.-0.85*limb));
         let skull=mix(1.,a.size_phase.y/a.size_phase.x,head);
         let section=vec3<f32>(breadth*skull,1.,mix(1.,depth,(1.-head)*(1.-limb))*skull);
+        if anatomical && mat==12u {
+            // Garment::weights stores clearance and hem drop in spare lanes.
+            let room=vec4f(0.,-.002,.007,.015)[fit];
+            let loft=vec4f(0.,.002,.001,0.)[fabric];
+            p+=n*(room+loft)*position.w;
+            p.y-=room*direction.w;
+        }
         let belly_y=(rest.y-0.60)/0.125;
         let belly=max(0.,1.-belly_y*belly_y);
         p.z+=belly*belly*max(regions.y,0.)*max(p.z,0.)*(1.-limb)*2.;
@@ -476,19 +486,20 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
             let u=(t-0.66)/0.66;
             p+=(p-start-t*axis)*(limb*max(0.,1.-u*u)*(muscle-0.4)*0.68);
         }
-        if anatomical && mat==12u {
+        if anatomical && mat==12u && min(shoulders.x,shoulders.y)< -0.32 {
             // Pull cloth towards the raised shoulder. Blend across the sternum
             // so two different arm angles never split the centre seam.
             let lifts=smoothstep(vec2f(.32),vec2f(2.2),-shoulders);
             let pull=mix(lifts.x,lifts.y,smoothstep(-.075,.075,rest.x));
-            let slack=select(.72,1.,outfit==1u);
+            let compliance=vec4f(1.,.79,.49,1.)[fabric];
+            let slack=compliance*vec4f(1.,.75,1.12,1.26)[fit];
             let panel=(1.-limb)*(1.-smoothstep(.72,.812,rest.y));
             let free=select(1.,smoothstep(.523,.59,rest.y),outfit==0u);
             let tension=pull*panel*slack*free;
             let rib=abs(rest.x);
             let line=rest.y-.64-.68*rib+.019*pull;
             let fold=exp(-430.*line*line)*smoothstep(.016,.09,rib);
-            let phase=174.*line;
+            let phase=vec4f(174.,136.,108.,174.)[fabric]*line;
             p.y+=tension*(.006+.012*smoothstep(.02,.11,rib));
             p+=n*(.003*tension*fold*sin(phase));
             let gradient=vec3f(-.68*sign(rest.x),1.,0.)*(.52*tension*fold*cos(phase));
@@ -689,11 +700,11 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
     }
     var dye=a.color.x;
     if mat==2u || mat==14u {dye=a.color.y;}
-    if mat==3u {dye=a.color.z;}
+    if mat==3u {dye=f32(shoe&0xffffffu);}
     o.color=unpack4x8unorm(u32(dye)).rgb;
     if mat==7u || mat>=20u {o.color=rot*axis_world;}
     if mat==12u {disc.x=pivot.w;}
-    o.appearance=appearance; o.mat=select(mat,1u,!anatomical && arm!=0. && mat==4u && outfit!=1u && rest.y>0.558); o.identity=a.identity; o.disc=disc; return o;
+    o.appearance=appearance|(fabric<<24u); o.mat=select(mat,1u,!anatomical && arm!=0. && mat==4u && outfit!=1u && rest.y>0.558); o.identity=a.identity; o.disc=disc; return o;
 }
 @vertex fn crowd_strand(@builtin(vertex_index) vertex:u32,@builtin(instance_index) idx:u32)->V {
     let count=u32(camera.settings.w);
@@ -746,7 +757,7 @@ fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
     // same pigmentation at the collar, wrists and across the detailed face.
     let cheeks=array<vec3<f32>,3>(vec3<f32>(0.855,0.659,0.541),vec3<f32>(0.894,0.741,0.639),vec3<f32>(0.353,0.224,0.149));
     let skin=mix(cheeks[tile],pigment,0.46);
-    let hair_bits=v.appearance>>9u;
+    let hair_bits=(v.appearance&0xffffffu)>>9u;
     let base_hair=vec3<f32>(vec3<u32>(hair_bits>>8u,hair_bits>>4u,hair_bits) & vec3<u32>(15u))/15.;
     let years=18.+f32(u32(v.identity.y*16777216.)&127u);
     let grey=smoothstep(35.+16.*id.x,79.,years);
@@ -822,7 +833,8 @@ fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
             color*=mix(vec3f(1.),thread,band)*(1.-.19*stitch-.23*underarm-.19*collar);
             // Keep the fabric grain attached to the cut pattern.
             let fibre=fract(52.982*fract(dot(floor(v.uv*1536.),vec2f(.06711,.00584))));
-            color*=.958+.084*fibre;
+            let weave=vec4f(.084,.112,.14,.084)[(v.appearance>>24u)&3u];
+            color*=1.+weave*(fibre-.5);
         }
         let print=wardrobe>>2u;
         let chest=vec2<f32>(p.x/0.19+0.5,(0.738-p.y)/0.14+0.5);

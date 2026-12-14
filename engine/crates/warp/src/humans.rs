@@ -435,6 +435,7 @@ impl Pool {
         }
         let shirt = self.cfg.shirt.as_deref().and_then(parse_rgb);
         let person = render::humans::Instance::from_dna(seed, Vec3::ZERO, 0.0, dna, shirt);
+        let person = self.cfg.garment.map_or(person, |g| person.with_garment(g));
         self.cfg.hair.map_or(person, |style| person.with_hair(style))
     }
 
@@ -442,7 +443,8 @@ impl Pool {
 
     fn street_look(&self, name: &str, k: usize) -> render::humans::Instance {
         let body = k % self.cfg.variety.max(1);
-        self.person(name, body).street_body(body).street_palette(&self.person(name, k + 257), self.cfg.shirt.is_none().then_some(k))
+        let person = self.person(name, body).street_body(body);
+        self.cfg.garment.map_or(person, |g| person.with_garment(g)).street_palette(&self.person(name, k + 257), self.cfg.shirt.is_none().then_some(k))
     }
 
     fn street_size(&self, name: &str, k: usize) -> Vec3 {
