@@ -281,6 +281,8 @@ fn mat(scene: &mut Scene, name: &str, cache: &mut HashMap<String, u32>) -> u32 {
     } else {
         match name {
             "membrane" => surface(scene, 9, [0.1, 0.3, 0.26], 1., 1.),
+            "linerRed" => material(scene, [0.98, 0.075, 0.016], 0.56, 0.),
+            "linerBlue" => material(scene, [0.018, 0.31, 0.95], 0.56, 0.),
             "wood" => material(scene, palette("994b25"), 0.86, 0.),
             "honey" => material(scene, palette("ffae42"), 0.7, 1800.),
             "firefly" => material(scene, palette("dcff58"), 0.7, 6800.),

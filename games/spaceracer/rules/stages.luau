@@ -804,42 +804,8 @@ local function sights(ctx)
                 local c=p+U*(78+14*(i%4))
                 if not free(c,V(54,27,54)) then continue end
                 venue(c,V(54,27,54))
-                -- Local X points towards the bow. All pieces share one drift phase.
-                local cloth=i%4==1 and "silk_coral" or "silk_blue"
-                local light=i%4==1 and "neon3" or "neon2"
-                local function air(mesh,m,q,size,roll)
-                    moving(mesh,m,c+q,size,V(0,yaw,roll or 0),"drift",i,.21,6)
-                end
-                -- Long gas cells form scalloped seams around the envelope.
-                air("sphere","shell",Z,V(82,34,34))
-                for j=0,9 do
-                    local a=j*TAU/10
-                    local rib=(U*math.sin(a)+o*math.cos(a))*7
-                    air("sphere","shell",rib,V(72,23,23))
-                end
-                for _,side in {-1,1} do
-                    air("sphere","deck",f*(side*18),V(5,35,35))
-                    air("box",cloth,-f*35+U*side*13,V(12,18,2),side*.46)
-                    air("box",cloth,-f*34+o*side*13,V(14,2,17))
-                    air("spark","beacon",-f*39+U*side*21,V(1.6,1.6,1.6))
-                    local pod=-f*17-U*12+o*side*14
-                    air("sphere","metal",pod,V(16,7,7))
-                    air("rod",light,pod-f*6,V(5.8,1.6,5),math.pi*.5)
-                    air("rod","deck",pod-f*7,V(3.5,1,3.5),math.pi*.5)
-                end
-                air("sphere",cloth,-f*32,V(23,23,23))
-                local cabin=f*5-U*19
-                air("sphere","deck",cabin,V(29,10,14))
-                air("sphere","shell",cabin-U*2,V(27,7,13))
-                for j=-2,2 do
-                    air("box","neon2",cabin+f*(j*4),V(3,2,14.6-j*j*.4))
-                end
-                -- Twin illuminated chevrons face the road.
-                for _,x in {-5,4} do
-                    for _,side in {-1,1} do
-                        air("box",light,f*x+U*(side*2.6)-o*18,V(2.4,7,1.7),side*.65)
-                    end
-                end
+                -- One shared mesh per livery. Local +X is the bow.
+                moving("airship",i%4==1 and "linerRed" or "linerBlue",c,V(1,1,1),V(0,yaw,0),"drift",i,.21,4.5)
             elseif ctx.biome=="forest" then
                 local bottom=math.max(g,ctx.water)
                 local h=math.clamp(n.p.y-bottom+36,54,220)
