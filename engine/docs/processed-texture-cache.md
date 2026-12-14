@@ -23,7 +23,15 @@ startup. Image decoding happens in scene construction before this constructor.
 - Other platforms: `$XDG_CACHE_HOME/warp/texture-mips-v1`, falling back to
   `$HOME/.cache/warp/texture-mips-v1`.
 - Entries are reconstructible and may be removed while the game is closed.
-  There is currently no automatic disk-size eviction policy.
+  All games share a 1536 MiB budget for processed textures and a separate
+  512 MiB budget for Vulkan pipelines. A background worker checks each default
+  directory on first use and after writes. Above budget it removes the oldest
+  generated files first, targeting 87.5% of the budget to leave room for more.
+  Active writes may temporarily exceed the budget. A later launch also cleans
+  up after an interrupted session. Missing entries regenerate as needed.
+- A developer who sets `KERN_TEXTURE_CACHE_DIR` or `KERN_PIPELINE_CACHE_DIR`
+  manages the contents of that custom directory. Automatic removal applies
+  only to the default directories.
 
 When the texture arrays are BC7 ([materials](materials.md#compression)),
 the encoded blocks of a layer are a second entry (`WRPBLK01` header, same

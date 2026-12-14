@@ -50,7 +50,7 @@ impl Cache {
     pub fn from_env()->Self {
         let enabled=!crate::switches::TEXTURE_CACHE.off();
         let directory=if !enabled {None} else if let Some(path)=crate::switches::TEXTURE_CACHE_DIR.os().filter(|p|!p.is_empty()) {
-            Some(PathBuf::from(path))
+            return Self { directory: Some(PathBuf::from(path)) };
         } else if cfg!(target_os="windows") {
             std::env::var_os("LOCALAPPDATA").map(|p|PathBuf::from(p).join("Warp/Cache/texture-mips-v1"))
         } else {
@@ -58,6 +58,7 @@ impl Cache {
                 .or_else(||std::env::var_os("HOME").map(|p|PathBuf::from(p).join(".cache")))
                 .map(|p|p.join("warp/texture-mips-v1"))
         };
+        if let Some(dir) = &directory { crate::cache_budget::TEXTURES.start(dir); }
         Self{directory}
     }
 
@@ -117,7 +118,9 @@ impl Cache {
                 let mut writer=BufWriter::new(OpenOptions::new().write(true).create_new(true).open(&temporary)?);
                 writer.write_all(BLOCKS_MAGIC)?;writer.write_all(&key.0)?;writer.write_all(&(data.len()as u64).to_le_bytes())?;
                 writer.write_all(&<[u8;32]>::from(Sha256::digest(data)))?;writer.write_all(data)?;writer.flush()?;drop(writer);
-                fs::rename(&temporary,directory.join(key.filename()))
+                fs::rename(&temporary,directory.join(key.filename()))?;
+                crate::cache_budget::TEXTURES.published(HEADER_BYTES + data.len() as u64);
+                Ok::<_, io::Error>(())
             })();
             if result.is_err(){let _=fs::remove_file(&temporary);}
             result
@@ -197,6 +200,7 @@ fn write_entry(directory:&Path,key:Key,settings:Settings,chain:&[RgbaImage],prof
         // temporary file. Concurrent writers have the same content-addressed key.
         fs::rename(&temporary,directory.join(key.filename()))?;
         stats.written_bytes+=HEADER_BYTES+bytes;
+        crate::cache_budget::TEXTURES.published(HEADER_BYTES + bytes);
         Ok(())
     })();
     if result.is_err(){let _=fs::remove_file(&temporary);}

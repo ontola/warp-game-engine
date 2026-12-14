@@ -144,13 +144,15 @@ impl Cache {
 
 fn cache_directory() -> Option<PathBuf> {
     if let Some(path)=crate::switches::PIPELINE_CACHE_DIR.os().filter(|p|!p.is_empty()) {return Some(path.into());}
-    if cfg!(target_os="windows") {
+    let directory = if cfg!(target_os="windows") {
         std::env::var_os("LOCALAPPDATA").map(|p|PathBuf::from(p).join("Warp/Cache/pipelines-v1"))
     } else {
         std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from)
             .or_else(||std::env::var_os("HOME").map(|p|PathBuf::from(p).join(".cache")))
             .map(|p|p.join("warp/pipelines-v1"))
-    }
+    };
+    if let Some(dir) = &directory { crate::cache_budget::PIPELINES.start(dir); }
+    directory
 }
 
 fn implementation_fingerprint() -> &'static [u8;32] {
@@ -212,7 +214,9 @@ fn write_entry(directory:&Path,key:Key,data:&[u8],checksum:[u8;32])->io::Result<
         // Windows (MoveFileExW REPLACE_EXISTING). Never delete the old file first.
         // Concurrent processes may last-writer-win valid subsets, affecting only
         // cache usefulness, not correctness; no partially written blob is exposed.
-        fs::rename(&temporary,directory.join(key.filename()))
+        fs::rename(&temporary,directory.join(key.filename()))?;
+        crate::cache_budget::PIPELINES.published(HEADER_BYTES + data.len() as u64);
+        Ok(())
     })();
     if result.is_err() {let _=fs::remove_file(&temporary);}
     result
