@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Spellstorm combat, magic and boss courts on Mancave, 14 December](2026-12-14-spellstorm.md)
 - [Shared woodland trees in Warp Theft Auto, Sideways and Space Racer, 13 December](2026-12-13-shared-woodland.md)
 - [Forest crown coverage and stable near needles on Mancave, 11 December](2026-12-11-terrain-fly-crown-coverage.md)
 - [Sun shadow casters follow the camera's LOD (Sideways pop-in and triangle shadows), 10 December](2026-12-10-sun-camera-lod.md)
