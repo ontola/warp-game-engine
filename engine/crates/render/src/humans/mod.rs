@@ -440,6 +440,8 @@ pub struct ReviewRenderer {
     pub appearance_bytes: u64,
     /// Hold a relaxed standing pose when comparing body proportions.
     pub neutral_pose: bool,
+    /// Excitement and alarm for the animated review, both normalized.
+    pub mood: [f32; 2],
     pub detail_ready: bool,
     pub resident_buffer_bytes: u64,
 }
@@ -487,7 +489,8 @@ impl ReviewRenderer {
             Vec::new()
         };
         let count = u32::try_from(actors.len()).map_err(|_| "too many instances")?;
-        if count == 0
+        // SeatLight uses the high byte of its index for facial response.
+        if count == 0 || count > 1 << 24
             || u64::from(count) * 5 * VISIBLE_SEAT_BYTES > u64::from(gpu.limits.max_storage_buffer_binding_size)
         {
             return Err("invalid human instance count".into());
@@ -678,6 +681,7 @@ impl ReviewRenderer {
             pending: None,
             appearance_bytes: 4,
             neutral_pose: false,
+            mood: [0.45, 0.],
             detail_ready: false,
             resident_buffer_bytes,
         })
@@ -896,6 +900,7 @@ impl ReviewRenderer {
         u[16..19].copy_from_slice(&right.to_array());
         u[20..23].copy_from_slice(&up.to_array());
         u[25] = f32::from(self.neutral_pose);
+        u[26..28].copy_from_slice(&self.mood.map(|v| v.clamp(0., 1.)));
         u[36..].copy_from_slice(&[
             time,
             h as f32 / (2. * (cam.fov_y * 0.5).tan()),

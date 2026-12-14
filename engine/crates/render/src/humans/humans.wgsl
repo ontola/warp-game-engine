@@ -34,14 +34,28 @@ fn gesture_fear(mood:f32, row_offset:f32)->f32 {
     return max(mood,0.78*smoothstep(0.015,0.40,abs(row_offset)));
 }
 
-fn spectator_joints(a:Actor, time:f32, excitement:f32, fear:f32)->vec4<u32> {
+// Compute once per seat. Each person has a different response threshold,
+// dominant arm and degree of reserve. Alarm suppresses celebration.
+fn reaction(a:Actor, excitement:f32, fear:f32)->vec2f {
+    let seed=a.identity.x;
+    let reserve=fract(37.*seed);
+    let alarm=smoothstep(.04+.29*seed,.61+.30*seed,fear);
+    let joy=smoothstep(.12+.35*reserve,.86+.13*reserve,excitement);
+    return vec2f(joy*(1.-alarm)*(.67+.33*fract(17.*seed)),alarm);
+}
+// Two four-bit weights share the existing 48-byte seat record across LODs.
+fn reacting_seat(index:u32,mood:vec2f)->u32 {
+    let levels=vec2u(round(mood*15.));
+    return index|(levels.x<<24u)|(levels.y<<28u);
+}
+fn spectator_joints(a:Actor, time:f32, excitement:f32, fear:f32, mood:vec2f)->vec4<u32> {
     let seed=a.size_phase.z;
     let beat=time*(2.0+1.4*a.size_phase.w)+6.2832*seed;
     let breath=sin(beat*0.54);
     let shift=sin(beat*0.23+5.0*seed);
     // Bouts of cheering separated by quiet watching; either hand can lead.
     let bout=smoothstep(-0.18,0.65,sin(beat*0.29+4.0*seed));
-    let cheer=bout*(0.18+0.82*excitement)*(1.0-fear);
+    let cheer=max(bout*excitement,.78*mood.x)*(1.0-fear);
     let lead=step(0.5,seed);
     let sides=mix(vec2<f32>(1.,0.30),vec2<f32>(0.30,1.),lead);
     let wave=sin(vec2<f32>(beat,beat+1.2+seed));
@@ -53,16 +67,26 @@ fn spectator_joints(a:Actor, time:f32, excitement:f32, fear:f32)->vec4<u32> {
     var spine=vec2<f32>(0.042*shift+0.02*cheer*breath,0.10*shift+0.13*cheer*(2.*lead-1.));
     let glance=sin(beat*0.31+seed*12.0);
     var neck=vec2<f32>(0.30*glance+0.08*sin(beat*0.64),0.035*breath+0.10*cheer*sin(beat-0.45)+0.16*fear);
-    let alarm=smoothstep(0.08+0.12*seed,0.57+0.16*seed,fear);
+    let alarm=mood.y;
+    let lean=fract(23.*a.identity.x)-.5;
+    spine.x+=lean*(.052+.053*mood.x);
+    spine.y+=.045*mood.x*wave.x;
+    neck.x*=1.-.7*mood.x;
+    neck.y-=.090*mood.x;
+    spine.x+=.035*alarm*sign(lean);
+    neck.x+=alarm*.21*sign(lean);
     if alarm>0. {
         let salt=u32(seed*16777216.);
         let clock=time*(1.55+0.75*a.size_phase.w)+seed*19.;
         let reach=vec2<f32>(alarm_pulse(clock,salt),
             alarm_pulse(clock*(0.89+0.19*a.identity.z)+0.37,salt^0x9e3779b9u));
-        let other_arm=0.34+0.66*smoothstep(0.18,0.72,a.size_phase.w);
+        // Some brace close to the chest, others throw one or both arms up.
+        let guard=fract(41.*a.identity.x);
+        let other_arm=0.08+0.92*smoothstep(0.28,0.91,fract(31.*seed));
         let lift=mix(vec2<f32>(other_arm,1.),vec2<f32>(1.,other_arm),lead);
-        shoulders=mix(shoulders,-0.72-lift*(1.45+0.72*reach),alarm);
-        elbows=mix(elbows,-1.28+lift*(0.28+0.65*reach),alarm);
+        let extent=lift*smoothstep(.04,.84,guard);
+        shoulders=mix(shoulders,-0.32-0.44*lift-extent*(1.38+0.70*reach),alarm);
+        elbows=mix(elbows,-1.09-0.55*lift+extent*(0.64+0.65*reach),alarm);
         let twist=(reach.x-reach.y)*alarm;
         spine+=vec2<f32>(0.050,0.095)*twist;
         neck+=vec2<f32>(0.15*twist,-0.075*alarm*max(reach.x,reach.y));
@@ -174,8 +198,9 @@ fn select_lod(@builtin(global_invocation_id) gid:vec3<u32>) {
             store_seat(slot,SeatLight(gid.x,0u,0u,0u,joints,vec4<u32>(0u)),a);
             return;
         }
-        let joints=spectator_joints(a,camera.settings.x,0.45,0.);
-        store_seat(slot,SeatLight(gid.x,0u,0u,0u,joints,spectator_legs(a,camera.settings.x,joints,0.,0.,0.,0.)),a);
+        let mood=reaction(a,camera.game.z,camera.game.w);
+        let joints=spectator_joints(a,camera.settings.x,camera.game.z,camera.game.w,mood);
+        store_seat(slot,SeatLight(reacting_seat(gid.x,mood),0u,0u,0u,joints,spectator_legs(a,camera.settings.x,joints,0.,0.,0.,0.)),a);
     }
 }
 
@@ -242,7 +267,8 @@ fn select_match(@builtin(global_invocation_id) gid:vec3<u32>) {
     let right=vec2<f32>(cos(a.pos_yaw.w),-sin(a.pos_yaw.w));
     let travel=dot(a.pos_yaw.xz-actors[seat_id].pos_yaw.xz,right)/a.size_phase.x;
     let alarm=gesture_fear(crowd_mood.z,offset);
-    var joints=spectator_joints(a,crowd_mood.x,crowd_mood.y,alarm);
+    let mood=reaction(a,crowd_mood.y,alarm);
+    var joints=spectator_joints(a,crowd_mood.x,crowd_mood.y,alarm,mood);
     let stride=min(abs(displacement(escape,crowd_mood.x+0.016)-offset)*24.,1.);
     let jump=cheer_jump(crowd_seats[seat_id].params,crowd_mood.x,crowd_mood.yz,stride);
     joints.x=pack2x16float(max(vec2f(-2.85),unpack2x16float(joints.x)+jump.arm_swing));
@@ -259,7 +285,7 @@ fn select_match(@builtin(global_invocation_id) gid:vec3<u32>) {
         joints.z=0u;
     }
     let legs=spectator_legs(a,crowd_mood.x,joints,travel,speed,crouch+jump.compression,jump.tuck);
-    store_seat(slot,SeatLight(seat_id,pack2x16float(energy.rg),pack2x16float(vec2<f32>(energy.b,blast_turn_at(escape,crowd_mood.x))),
+    store_seat(slot,SeatLight(reacting_seat(seat_id,mood),pack2x16float(energy.rg),pack2x16float(vec2<f32>(energy.b,blast_turn_at(escape,crowd_mood.x))),
         pack4x8snorm(vec4<f32>(direction,sun)),joints,legs),a);
 }
 @group(0) @binding(4) var<storage,read> draw_ids:array<SeatLight>;
@@ -314,13 +340,14 @@ fn gaze_at(seed:f32, time:f32)->vec2f {
     let aim=mix(fract(base),fract(base+step),smoothstep(.0,.065,fract(cycle)));
     return (aim-.5)*vec2f(.34,.16);
 }
-fn expression(rest:vec3f, seed:f32, time:f32, closure:vec3f)->vec3f {
+fn expression(rest:vec3f, seed:f32, time:f32, closure:vec3f,mood:vec2f)->vec3f {
     let x=abs(rest.x);
     let side=sign(rest.x);
     let clock=time+17.*seed;
     let warmth=fract(13.*seed);
     let reaction=smoothstep(.22,.96,sin(clock*(.83+.41*fract(seed*11.))));
-    let smile=clamp(-.09+.92*warmth*warmth+.27*reaction, -.09,1.);
+    let rest_smile=clamp(-.09+.92*warmth*warmth+.27*reaction, -.09,1.);
+    let smile=mix(mix(rest_smile,1.29,mood.x),-.56,mood.y);
     let skew=(fract(seed*29.)-.5)*.32;
     let front=smoothstep(.028,.052,rest.z);
     let lip=face_band(x,.016,.016)*face_band(rest.y,.887,.014);
@@ -329,11 +356,13 @@ fn expression(rest:vec3f, seed:f32, time:f32, closure:vec3f)->vec3f {
     var motion=vec3f(.0024*side,.00355,-.0012)*corner;
     let brow=face_band(x,.019,.021)*face_band(rest.y,.935,.008)*front;
     let lift=.0007+.002*(fract(seed*37.)-.5)+.0023*smoothstep(.65,.99,sin(clock*1.73+side*.19));
-    motion.y+=brow*lift;
+    let inner=1.-smoothstep(.010,.028,x);
+    motion.y+=brow*(lift+.0014*mood.x+.0032*inner*mood.y);
+    motion.y-=.0017*mood.y*face_band(x,0.,.016)*face_band(rest.y,.884,.011)*front;
     if any(closure!=vec3f(0.)) {
         let phase=fract(time/(2.85+1.6*seed)+seed+.065*sin(time*1.11+seed*9.));
         let blink=smoothstep(0.,.019,phase)*(1.-smoothstep(.026,.066,phase));
-        let opening=.31+.19*fract(seed*23.)-.08*smile+.025*sin(clock*1.73);
+        let opening=.31+.19*fract(seed*23.)-.08*smile+.025*sin(clock*1.73)+.16*mood.y-.065*mood.x;
         motion+=.012*closure*mix(-opening,1.,blink);
     }
     return motion;
@@ -357,12 +386,13 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
     face0:vec4<f32>,face1:vec4<f32>,face2:vec4<f32>,face3:vec4<f32>,hair_axis:vec3f,seat:SeatLight)->V {
     let rest=position.xyz*1.2; let normal=direction.xyz; let center=pivot.xyz;
     let tagged_mat=tags.x; let arm=f32(tags.y)-1.; let bin=tags.z;
-    let a=actor(seat.index);
+    let a=actor(seat.index&0xffffffu);
     var axis_world=hair_axis;
     var p=rest; var n=normal; var anchor=center;
     let anatomical=bin==4u && center.z< -0.9;
     var o:V;
     let mat=tagged_mat & 31u;
+    let mood=vec2f(vec2u((seat.index>>24u)&15u,seat.index>>28u))/15.;
     let mask=tagged_mat >> 5u;
     // Keep the silhouette when individual ribbons become subpixel.
     // The medium mesh has only an ellipsoid. Move its back below the
@@ -472,7 +502,7 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
             }
             if (mat==11u || mat==13u) && rest.y>.87 && rest.y<.945 && rest.z>.028 {
                 let closure=vec3f(face0.w,face1.w,face2.w);
-                p+=section*expression(rest,a.identity.x,camera.settings.x,closure);
+                p+=section*expression(rest,a.identity.x,camera.settings.x,closure,mood);
             }
             let side=sign(rest.x);
             let shoulder=vec3<f32>(side*0.1008,0.805,-0.012);
@@ -623,7 +653,13 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
     o.lamps=vec3<f32>(unpack2x16float(seat.rg),unpack2x16float(seat.blue_turn).x);
     o.direction_sun=unpack4x8snorm(seat.direction_sun);
     o.world=world; o.uv=center.xy; o.pos=camera.vp*vec4<f32>(world,1); o.n=rot*(n/scale); o.local=rest;
-    if mat==6u { o.uv=normal.xy; }
+    if mat==6u {
+        // Keep attention on the action during a cheer. Look towards the
+        // direction of the startled head turn when alarmed.
+        let gaze=gaze_at(a.identity.x,camera.settings.x)*(1.-.8*mood.x);
+        let look=vec2f(.13*sign(fract(23.*a.identity.x)-.5),.055);
+        o.uv=normal.xy-mix(gaze,look,mood.y);
+    }
     var dye=a.color.x;
     if mat==2u || mat==14u {dye=a.color.y;}
     if mat==3u {dye=a.color.z;}
@@ -637,7 +673,7 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
     let close=vertex>=start;
     let id=vertex%start;
     let seat=draw_ids[select(3u*count+idx,4u*count-1u-idx,close)];
-    let a=actor(seat.index); let sq=face_identity(a.identity)*face_identity(a.identity);
+    let a=actor(seat.index&0xffffffu); let sq=face_identity(a.identity)*face_identity(a.identity);
     let raw=sq*sq+.001; let w=raw/dot(raw,vec4<f32>(1.));
     let style=hair_style(a.identity.z);
     let distance=(camera.vp*vec4f(a.pos_yaw.xyz+vec3f(0.,.94*a.size_phase.y,0.),1.)).w;
@@ -777,8 +813,7 @@ fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
         }
     }
     case 6u: {
-        let gaze=gaze_at(id.x,camera.settings.x);
-        let iris=length(v.uv-gaze);
+        let iris=length(v.uv);
         let rim=1.-smoothstep(0.53,0.60,iris);
         let stroma=mix(vec3<f32>(0.26,0.16,0.095),vec3<f32>(0.29,0.34,0.27),id.z);
         color=mix(vec3<f32>(0.69,0.66,0.63),mix(stroma,stroma*0.44,smoothstep(0.43,0.56,iris)),rim);

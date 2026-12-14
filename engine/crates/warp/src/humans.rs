@@ -13,7 +13,7 @@
 //!
 //! Simulation stays GPU-free: without a renderer nothing is fitted and only
 //! the positions are kept (`warp check`, tests).
-use assets::skinned::{ActorHandle, Character};
+use assets::skinned::{ActorHandle, Character, FaceMood};
 use body::{Bone, Bound, Layer, Library, BONES};
 use glam::{Affine3A, Mat4, Quat, Vec2, Vec3};
 use render::Scene;
@@ -329,6 +329,9 @@ pub struct Person {
     jolt: Vec2,
     prev_jolt: Vec2,
     jolt_v: Vec2,
+    prev_mood: FaceMood,
+    mood: FaceMood,
+    prev_age: f32,
     /// Seconds alive (idle sway, the zombie lurch).
     age: f32,
     /// Moved since the last tick.
@@ -336,6 +339,28 @@ pub struct Person {
 }
 
 impl Person {
+    fn react(&mut self, dt: f32) {
+        self.prev_mood = self.mood;
+        let flinch = match self.pose.as_str() {
+            "hit" | "hit_head" => 1. - ramp(0.1, 0.8, self.t),
+            _ => 0.,
+        }.max((self.jolt.length() * 3.).min(1.));
+        let target = FaceMood {
+            greeting: f32::from(self.pose == "wave"),
+            strain: self.tired.clamp(0., 1.),
+            flinch,
+            asleep: match self.pose.as_str() {
+                "down" => 1.,
+                "dead" => ramp(0., 0.45, self.t),
+                "rise" => 1. - ramp(0., 0.25, self.t),
+                _ => 0.,
+            },
+        };
+        // A startle closes the lids quickly. The face relaxes more slowly.
+        let tau = if flinch > self.mood.flinch { 0.035 } else { 0.17 };
+        self.mood = self.mood.lerp(target, 1. - (-dt / tau).exp());
+    }
+
     /// A hidden actor keeps its model and slot, e.g. while riding in a vehicle.
     pub fn set_visible(&mut self, visible: bool) {
         self.fresh |= visible && !self.visible;
@@ -454,7 +479,7 @@ impl Pool {
 impl Person {
     /// A person standing at the origin in `gait`, for baking poses.
     fn posed(pool: &str, slot: usize, gait: Gait) -> Self {
-        Person { pool: pool.to_string(), slot, look: slot, size: Vec3::ONE, resident: None, pos: Vec3::ZERO, yaw: 0.0, visible: true, prev_pos: Vec3::ZERO, prev_yaw: 0.0, legs: 0.0, prev_legs: 0.0, from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, age: 0.0, fresh: false }
+        Person { pool: pool.to_string(), slot, look: slot, size: Vec3::ONE, resident: None, pos: Vec3::ZERO, yaw: 0.0, visible: true, prev_pos: Vec3::ZERO, prev_yaw: 0.0, legs: 0.0, prev_legs: 0.0, from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: 0., age: 0.0, fresh: false }
     }
 }
 
@@ -495,7 +520,8 @@ impl Humans {
         let size = if p.cfg.distant > 0 { p.street_size(pool, look) } else { Vec3::ONE };
         let id = self.next;
         self.next += 1;
-        self.people.insert(id, Person { pool: pool.to_string(), slot, look, size, resident, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, age: (hash(id as u64, 7) % 1000) as f32 * 0.01, fresh: true });
+        let age = (hash(id as u64, 7) % 1000) as f32 * 0.01;
+        self.people.insert(id, Person { pool: pool.to_string(), slot, look, size, resident, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
         Ok(Some(id))
     }
 
@@ -600,6 +626,8 @@ impl Humans {
             p.prev_jolt = p.jolt;
             p.jolt_v += (-p.jolt * 140.0 - p.jolt_v * 11.0) * dt;
             p.jolt = (p.jolt + p.jolt_v * dt).clamp(Vec2::splat(-0.9), Vec2::splat(0.9));
+            p.react(dt);
+            p.prev_age = p.age;
             p.age += dt;
             p.fresh = false;
         }
@@ -819,7 +847,9 @@ impl Humans {
             let yaw = p.prev_yaw + turn * alpha;
             let limp = doll_pose(rig, &self.dolls, &self.mirrored_dolls, *id, alpha, &mut self.palettes[k]);
             if limp.is_none() { pose(rig, pool.skeleton(rig, &p.pool, p.slot), p, pool.zombie, alpha, &mut self.palettes[k]); }
-            model.pose_face(&mut self.palettes[k], p.age);
+            let age = p.prev_age + (p.age - p.prev_age) * alpha;
+            let mood = p.prev_mood.lerp(p.mood, alpha);
+            model.pose_face_mood(&mut self.palettes[k], age, mood);
             let h = pool.actors[p.slot];
             let at = model_transform(pos, yaw) * Affine3A::from_scale(p.size) * Affine3A::from_translation(limp.unwrap_or(Vec3::ZERO));
             scene.update_instance(h.instance, h.mesh, at);
@@ -900,7 +930,8 @@ impl Humans {
                 pool.used[slot] = true;
                 let pos = online::unmm(w.pos);
                 let yaw = online::unangle(w.yaw);
-                self.people.insert(*id, Person { pool: w.pool.clone(), slot, look: 0, size: Vec3::ONE, resident: None, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, from: Gait::default(), to: Gait::default(), pose: String::new(), hold: Hold::default(), prev_hold: Hold::default(), t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, age: (hash(*id as u64, 7) % 1000) as f32 * 0.01, fresh: true });
+                let age = (hash(*id as u64, 7) % 1000) as f32 * 0.01;
+                self.people.insert(*id, Person { pool: w.pool.clone(), slot, look: 0, size: Vec3::ONE, resident: None, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, from: Gait::default(), to: Gait::default(), pose: String::new(), hold: Hold::default(), prev_hold: Hold::default(), t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
                 self.next = self.next.max(id + 1);
             }
             let p = self.people.get_mut(id).unwrap();
@@ -1064,20 +1095,22 @@ fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palett
     // breath, the weight drifts from one leg to the other, the head looks
     // about, and the arms hang with the elbows a little bent. Each person
     // keeps their own time.
+    let age = p.prev_age + (p.age - p.prev_age) * alpha;
+    let greeting = p.prev_mood.lerp(p.mood, alpha).greeting;
     let still = (1.0 - moving) * if rig.clips.contains_key(p.pose.as_str()) { 0.15 } else { 1.0 };
     if !zombie && !matches!(p.pose.as_str(), "crouch" | "feed" | "rise") && still > 0.01 {
         let own = p.slot as f32 * 2.399;
-        let breath = (p.age * (1.25 + 0.2 * own.sin()) + own).sin();
-        let drift = (p.age * 0.31 + own * 1.7).sin();
+        let breath = (age * (1.25 + 0.2 * own.sin()) + own).sin();
+        let drift = (age * 0.31 + own * 1.7).sin();
         let waist = at(Bone::Spine1, palette);
         let upper: Vec<usize> = [Bone::Spine1, Bone::Spine2, Bone::Spine3, Bone::Neck, Bone::Head, Bone::ClavicleL, Bone::UpperArmL, Bone::LowerArmL, Bone::HandL, Bone::ClavicleR, Bone::UpperArmR, Bone::LowerArmR, Bone::HandR].iter().map(|b| rig.joint[*b as usize]).collect();
-        turn(palette, &upper, waist, Quat::from_rotation_z(still * 0.02 * drift));
+        turn(palette, &upper, waist, Quat::from_rotation_z(still * (0.02 * drift + 0.037 * greeting)));
         let chest = at(Bone::Spine3, palette);
         let ribs: Vec<usize> = [Bone::Spine3, Bone::Neck, Bone::Head, Bone::ClavicleL, Bone::UpperArmL, Bone::LowerArmL, Bone::HandL, Bone::ClavicleR, Bone::UpperArmR, Bone::LowerArmR, Bone::HandR].iter().map(|b| rig.joint[*b as usize]).collect();
         turn(palette, &ribs, chest, Quat::from_rotation_x(-still * 0.012 * breath));
         let neck = at(Bone::Neck, palette);
-        let glance = (p.age * 0.23 + own).sin() * (p.age * 0.071 + own * 0.6).sin();
-        turn(palette, &[rig.joint[Bone::Neck as usize], rig.joint[Bone::Head as usize]], neck, Quat::from_rotation_y(still * 0.22 * glance) * Quat::from_rotation_x(still * 0.012 * breath));
+        let glance = (age * 0.23 + own).sin() * (age * 0.071 + own * 0.6).sin();
+        turn(palette, &[rig.joint[Bone::Neck as usize], rig.joint[Bone::Head as usize]], neck, Quat::from_rotation_y(still * 0.22 * glance * (1. - greeting)) * Quat::from_rotation_x(still * (0.012 * breath - 0.064 * greeting)) * Quat::from_rotation_z(-0.09 * greeting));
         for left in [true, false] {
             let side = if left { 1.0 } else { -1.0 };
             let [upper, fore, hand] = arm(left);
@@ -1196,7 +1229,14 @@ fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palett
                 neck, Quat::from_rotation_x(-angle * t * 0.62));
         }
         // Over here: the right hand high, waving side to side.
-        "wave" => raise(palette, false, 2.6, 0.15 + 0.35 * (p.age * 7.0).sin()),
+        "wave" | "idle" | "walk" if greeting > 0.001 && reach == 0. => {
+            let weight = ramp(0., 0.82, greeting);
+            let phase = p.look as f32 * 2.399;
+            let wave = (age * (6.6 + 1.2 * phase.cos()) + phase).sin();
+            raise(palette, false, weight * (2.54 + 0.09 * phase.sin()), weight * (0.15 + 0.32 * wave));
+            let [_, elbow, hand] = arm(false);
+            turn(palette, &[elbow, hand], at(Bone::LowerArmR, palette), Quat::from_rotation_z(weight * 0.18 * wave));
+        }
         _ if reach > 0.0 => {
             // The zombie's arms hang forward, swaying out of step.
             let s = (g.phase * TAU).sin() * 0.12;
@@ -1210,6 +1250,29 @@ fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palett
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reactions_follow_pose_and_recover_at_different_tick_rates() {
+        let mut results = Vec::new();
+        for hz in [30, 60, 120] {
+            let mut p = Person::posed("person", 1, Gait::default());
+            let dt = 1. / hz as f32;
+            p.pose = "wave".into();
+            for _ in 0..hz / 2 { p.react(dt); }
+            results.push(p.mood.greeting);
+            let mid = p.prev_mood.lerp(p.mood, 0.5).greeting;
+            assert!(p.prev_mood.greeting < mid && mid < p.mood.greeting);
+            p.pose = "hit_head".into();
+            for _ in 0..hz / 10 { p.react(dt); }
+            assert!(p.mood.flinch > 0.90);
+            p.pose = "idle".into();
+            p.tired = 0.7;
+            for _ in 0..hz { p.react(dt); }
+            assert!(p.mood.greeting < 0.01 && p.mood.flinch < 0.01);
+            assert!((p.mood.strain - 0.7).abs() < 0.01);
+        }
+        assert!(results.iter().all(|v| (*v - results[0]).abs() < 1e-5));
+    }
 
     #[test]
     fn city_wardrobes_share_atlas_and_geometry_and_recolor_the_assigned_actor_only() {

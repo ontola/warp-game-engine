@@ -76,6 +76,47 @@ struct Expression {
     brows: [Vec3; 2],
 }
 
+/// Normalized presentation weights over a person's resting expression.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct FaceMood {
+    pub greeting: f32,
+    pub strain: f32,
+    pub flinch: f32,
+    pub asleep: f32,
+}
+
+impl FaceMood {
+    pub fn lerp(self, to: Self, alpha: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * alpha;
+        Self {
+            greeting: mix(self.greeting, to.greeting),
+            strain: mix(self.strain, to.strain),
+            flinch: mix(self.flinch, to.flinch),
+            asleep: mix(self.asleep, to.asleep),
+        }
+    }
+}
+
+impl Expression {
+    fn react(mut self, mood: FaceMood, seed: f32) -> Self {
+        let asleep = mood.asleep.clamp(0., 1.);
+        let flinch = mood.flinch.clamp(0., 1.);
+        let strain = mood.strain.clamp(0., 1.).max(flinch);
+        let joy = mood.greeting.clamp(0., 1.) * (1. - strain);
+        let intensity = 0.78 + 0.22 * (seed * 17.).fract();
+        for (i, side) in [-1., 1.].into_iter().enumerate() {
+            let smile = Vec3::new(0.003 * side, 0.0045, -0.0014) * intensity;
+            let grimace = Vec3::new(0.0007 * side, -0.0017, 0.);
+            self.corners[i] = self.corners[i].lerp(smile, joy).lerp(grimace, strain) * (1. - asleep);
+            self.brows[i] = (self.brows[i] + Vec3::Y * (0.0015 * joy - 0.0019 * strain)) * (1. - asleep);
+        }
+        let squeeze = (0.08 * joy + 0.18 * strain + 0.74 * flinch).min(1.);
+        self.closure += (1. - self.closure) * (squeeze + (1. - squeeze) * asleep);
+        self.gaze = self.gaze.slerp(Quat::IDENTITY, asleep.max(flinch).max(0.8 * joy));
+        self
+    }
+}
+
 fn expression(seed: f32, seconds: f32) -> Expression {
     let clock = seconds + 17. * seed;
     let warmth = (13. * seed).fract();
@@ -154,9 +195,13 @@ const SIDES: [(&str, f32); 2] = [("Right", -1.), ("Left", 1.)];
 impl Character {
     /// Apply after the head pose, using the interpolated presentation clock.
     pub fn pose_face(&self, palette: &mut [Mat4], seconds: f32) {
+        self.pose_face_mood(palette, seconds, FaceMood::default());
+    }
+
+    pub fn pose_face_mood(&self, palette: &mut [Mat4], seconds: f32, mood: FaceMood) {
         let Some(face) = &self.face else { return };
         let head = palette[face.head];
-        let Expression { gaze, closure, corners, brows } = expression(face.phase, seconds);
+        let Expression { gaze, closure, corners, brows } = expression(face.phase, seconds).react(mood, face.phase);
         for (i, pivot) in face.eyes.into_iter().enumerate() {
             palette[face.first+i] = head * Mat4::from_rotation_translation(gaze, pivot - gaze*pivot);
         }
@@ -855,6 +900,22 @@ fn shared_tiles() -> &'static [std::sync::Arc<image::RgbaImage>; 12] {
 mod fit_tests {
     use super::*;
     use render::humans::Constraints;
+
+    #[test]
+    fn expression_overlays_preserve_blinks_and_release_resting_smiles() {
+        for i in 1..64 {
+            let seed = i as f32 / 64.;
+            let pose = |m| expression(seed, 0.5).react(m, seed);
+            let rest = pose(FaceMood::default());
+            let joy = pose(FaceMood { greeting: 1., ..Default::default() });
+            let pain = pose(FaceMood { greeting: 1., flinch: 1., ..Default::default() });
+            let asleep = pose(FaceMood { asleep: 1., ..Default::default() });
+            assert!(joy.corners[0].y > 0.003 && pain.corners[0].y < 0.);
+            assert!(pain.closure >= rest.closure && pain.closure <= 1.001);
+            assert!((asleep.closure - 1.).abs() < 1e-5);
+            assert_eq!(asleep.corners, [Vec3::ZERO; 2]);
+        }
+    }
 
     #[test]
     fn resting_faces_vary_and_blink_without_losing_their_smile() {

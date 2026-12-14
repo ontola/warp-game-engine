@@ -12,7 +12,8 @@ fn main() -> Result<(), String> {
         .nth(1)
         .map_or(Ok(0.), |s| s.parse::<f32>())
         .map_err(|e| e.to_string())?;
-    let expressions = std::env::args().any(|arg| arg == "--expressions");
+    let reactions = std::env::args().any(|arg| arg == "--reactions");
+    let expressions = reactions || std::env::args().any(|arg| arg == "--expressions");
     let hair = expressions || styles || std::env::args().any(|arg| arg == "--hair");
     let faces = hair || std::env::args().any(|arg| arg == "--faces");
     let (w, h) = if expressions {
@@ -22,7 +23,17 @@ fn main() -> Result<(), String> {
     } else {
         (2880, 1800)
     };
-    let position = |i: usize| Vec3::X * ((i as f32 - 1.5) * if expressions { 0.314 } else { 0.79 });
+    let position = |i: usize| {
+        Vec3::X
+            * ((i as f32 - 1.5)
+                * if reactions {
+                    0.64
+                } else if expressions {
+                    0.314
+                } else {
+                    0.79
+                })
+    };
     // Seed, height, weight, muscle, shoulder balance, age and shirt dye.
     let cast = [
         (249, 1.58, 64., 0.32, -0.95, 34., [0.80, 0.34, 0.30]),
@@ -102,7 +113,7 @@ fn main() -> Result<(), String> {
     let far = Far::Mesh;
     let gpu = Gpu::new()?;
     let mut renderer = ReviewRenderer::new(&gpu, &instances, far)?;
-    renderer.neutral_pose = true;
+    renderer.neutral_pose = !reactions;
     let texture = |format, usage| {
         gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
@@ -128,7 +139,9 @@ fn main() -> Result<(), String> {
         wgpu::TextureUsages::RENDER_ATTACHMENT,
     );
     let camera = if faces {
-        let eye_level = if styles {
+        let eye_level = if reactions {
+            1.515
+        } else if styles {
             1.56
         } else if hair {
             1.618
@@ -139,7 +152,14 @@ fn main() -> Result<(), String> {
             pos: Vec3::new(0., eye_level, 1.95),
             target: Vec3::Y * eye_level,
             near: 0.04,
-            fov_y: (if styles { 19. } else { 10.74f32 }).to_radians(),
+            fov_y: (if reactions {
+                22.
+            } else if styles {
+                19.
+            } else {
+                10.74f32
+            })
+            .to_radians(),
         }
     } else {
         Camera {
@@ -158,10 +178,21 @@ fn main() -> Result<(), String> {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     if expressions {
-        let path = "build/human-expressions";
+        let path = if reactions {
+            "build/human-reactions"
+        } else {
+            "build/human-expressions"
+        };
         std::fs::create_dir_all(path).map_err(|e| e.to_string())?;
         for frame in 0..96 {
             let time = clock + frame as f32 / 20.;
+            if reactions {
+                let ramp = |start: f32, duration: f32| ((time - start) / duration).clamp(0., 1.);
+                renderer.mood = [
+                    ramp(0.55, 0.65) - ramp(1.7, 0.58),
+                    ramp(2.4, 0.41) - ramp(3.43, 0.94),
+                ];
+            }
             let sample = renderer.draw(&gpu, &camera, time, &col, &depth)?;
             assert_eq!(sample.counts[2], 4);
             image::RgbaImage::from_raw(w, h, gpu.read_rgba8(&col))

@@ -64,6 +64,10 @@ The 96 PNG frames in `build/human-expressions/` keep the heads still so
 you can compare the eye, brow and cheek motion. Use `--time 1.5` to
 start at a different point in the performance.
 
+Append `-- --reactions` to watch the same four spectators at rest,
+cheering, startled and settling down again. The example writes 96 frames
+at 20 fps to `build/human-reactions/`.
+
 Append `-- --hair` for the four close crowd grooms in `build/human-hair.png`.
 The camera, dye seeds, head heights and angles stay fixed across captures.
 Use `-- --styles --time 0.6` for `build/human-styles.png`. The first three
@@ -197,8 +201,22 @@ Sunlight passing through thin skin reads the sun shadow map for the thickness in
 The face seed controls the resting lid opening, smile and left/right
 asymmetry. Blinks reach the same closed target from different openings.
 Short gaze shifts alternate with longer fixations. Brows lift and the
-cheeks move with the mouth corners. This is a timed idle expression,
-independent of speech or game events.
+cheeks move with the mouth corners. These idle movements continue under
+reactions. There is no speech animation.
+
+Stadium spectators respond to crowd excitement and alarm. Each seat has
+seeded thresholds, a preferred arm and a different reach. Alarm suppresses
+cheering. The GPU computes the response during visibility selection and
+stores two four-bit weights in the high byte of the seat index, leaving
+24 bits for the actor and keeping the record at 48 bytes. Body poses use
+the continuous weights. Close faces use the packed weights for gaze,
+eyelids, brows and smile.
+
+Luau humans with fitted faces use `Character::pose_face_mood`. A wave
+brings up a smile and tilts the head. Fatigue, impacts and the down,
+dead and rise poses affect the eyes and mouth. The simulation smooths
+these weights in seconds and the renderer interpolates between ticks.
+Returning to idle or walk lets the waving arm settle with the smile.
 
 Close spectators evaluate the masks in the common bind pose in
 `humans.wgsl`. Fitted players use the same timing in `Character::pose_face`,
