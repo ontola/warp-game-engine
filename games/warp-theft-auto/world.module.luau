@@ -347,6 +347,28 @@ local function crossing(s,x,z,side)
     table.insert(s.furnitureSites,v(x,0,z))
 end
 
+-- The building owner switches both its exterior fixture and its receiver.
+-- This remains valid after removal of individual awnings.
+function city.set_shop_lights(s, buildingId, enabled)
+    local building=s.buildings[buildingId]
+    local shop=building and building.exteriorShop
+    if not shop then return false end
+    -- The whole city shares one asphalt mesh. Its unused metal channel
+    -- carries two four-bit offsets for pm_shop_spill, west first. Zero is off.
+    s.shopFronts[shop.side]=if enabled then shop.front else 0
+    if world.exists(s.pavement) then
+        world.set(s.pavement,{metal=(s.shopFronts[-1]+16*s.shopFronts[1])/255})
+    end
+    for _,id in shop.awnings do
+        if world.exists(id) then world.set(id,{surface=if enabled then 55 else 18}) end
+    end
+    for _,id in shop.displays do
+        if world.exists(id) then world.set(id,{surface=if enabled then 56 else 57}) end
+    end
+    shop.enabled=enabled
+    return true
+end
+
 local function avenue(s)
     -- Grates and storefronts occupy the furnishing strip, clear of traffic.
     for _,z in {-130,-92,-70,-42,-16,7} do
@@ -372,17 +394,30 @@ local function avenue(s)
     box(x+.12,1.42,z-1.65,.22,1.47,.67,"#e4d8b9",19)
     for _,endZ in {-2.15,0,2.15} do table.insert(s.furnitureSites,v(x+.3,0,z+endZ)) end
     -- Facade-mounted awnings and named storefronts face the avenue.
+    s.shopFronts={[-1]=0,[1]=0}
     for _,side in {-1,1} do
-        local ix=if side<0 then -1 else 0
-        local r=noise(s.seed,ix,-1,2)
-        local front=side*(28-(22+6*r)/2-3)
+        local owner
+        for _,building in s.buildings do
+            if building.x==side*28 and building.z==-28 then owner=building; break end
+        end
+        local front=owner.x-side*owner.w/2
+        -- Round towards the street so the light stops outside the wall.
+        local shop={side=side,awnings={},displays={},
+            front=1+math.clamp(math.floor((math.abs(front)-11)*4),0,12)}
+        owner.exteriorShop=shop
         local shade=if side<0 then "#c96644" else "#358780"
         for j=0,1 do
             local shopZ=-30+j*12
             box(front-side*.76,2.94,shopZ,1.52,.24,9.85,shade,18)
-            box(front-side*1.47,2.72,shopZ,.10,.32,9.85,shade,18)
+            table.insert(shop.awnings,box(front-side*1.47,2.72,shopZ,.10,.32,9.85,shade,18))
+            -- Glazed display cases on the solid masonry beside the existing
+            -- side aperture. The streamed interior window stays unobstructed.
+            local displayZ=if j==0 then -32.9 else -17.8
+            table.insert(shop.displays,box(front-side*.08,1.50,displayZ,
+                .16,1.76,if j==0 then 3.32 else 4.36,shade,56))
             sign(front-side*.17,3.61,shopZ,5.18,1.04,shade,if side<0 then 4+j else 3-j,-side*math.pi/2)
         end
+        city.set_shop_lights(s,owner.id,true)
     end
     -- Small corner kiosk with a striped canopy and newspaper racks.
     local kx,kz=17,-10.6
@@ -456,10 +491,10 @@ end
 function city.build(seed,data,baked)
     seed = math.floor(seed or 1)
     local lawns = {patches={}, cutouts={}, seed=seed, growth=.30, distance=16}
-    local s = { seed=seed, blocks={}, buildings={}, parks={}, walkLoops={}, plantSites={}, lamps={}, landmarks={}, furnitureSites={} }
+    local s = { seed=seed, blocks={}, buildings={}, parks={}, walkLoops={}, plantSites={}, lamps={}, lampRanges={}, landmarks={}, furnitureSites={} }
     for i=1,36 do s.blocks[i]={} end
     box(0,-3.9,0,30000,.8,30000,"#467e84",WATER)
-    box(0,-2,0,BOUND*2,4,BOUND*2,"#61666a",ASPHALT,true)
+    s.pavement=box(0,-2,0,BOUND*2,4,BOUND*2,"#61666a",ASPHALT,true)
     -- Keep walking and driving on the island, including along perimeter roads.
     for _,side in {-1,1} do
         if side==1 then
@@ -511,7 +546,7 @@ function city.build(seed,data,baked)
         table.insert(s.gripAreas,{pos=cut.pos,width=cut.width,depth=cut.depth,yaw=cut.yaw or 0,grip="asphalt"})
     end
     avenue(s)
-    furniture.build(s,STEP,noise)
+    furniture.build(s,STEP,noise,city.block_index)
     for i,pos in ipairs(s.plantSites) do
         local phase = (seed % 283 + i * 173) % 283
         box(pos.x,.035,pos.z,TREE_GRATE,.04,TREE_GRATE,"#747e75",17)

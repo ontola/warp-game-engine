@@ -9,7 +9,8 @@ tick_rate = 60
 seed = 1948
 fresh_seed = true
 sky = "afternoon:clear"
-max_entities = 2048
+# Retain room-streaming headroom for 72 additional poles and four shop displays.
+max_entities = 2124
 steps = 3600000
 memory_mb = 96
 

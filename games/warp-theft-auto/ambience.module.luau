@@ -88,28 +88,44 @@ function ambience.headlights(fleet, clock)
 	clock.headlights = #beams > 0
 end
 
+local phone = game.phone and game.phone()
 function ambience.lamps(city, seats, clock)
-	-- Streets keep a night-time pool of light around each occupied district.
+	-- Paving and luminaires carry the full street pattern at every distance.
+	-- Reserve analytic lights for close people and cars on larger devices.
 	local lamps = {}
-	if clock.lampLevel > 0 then
+	if clock.lampLevel > 0 and not phone then
 		local selected = {}
 		for _, seat in seats do
+			if seat.bot or seat.building then continue end
 			local near = {}
 			for index, pos in city.lamps do
-				local distance = vector.magnitude(pos - seat.pos)
-				if distance < 68 then table.insert(near, {distance = distance, index = index}) end
+				local delta = pos - seat.pos
+				local d2 = vector.dot(delta,delta)
+				if d2 < 324 and city.lampRanges[index] > .5 then
+					table.insert(near,{d2=d2,index=index})
+				end
 			end
-			table.sort(near, function(a,b) return a.distance < b.distance end)
-			for i = 1, math.min(5,#near) do
-				local index = near[i].index
-				if not selected[index] then
-					selected[index] = true
-					table.insert(lamps, {pos = city.lamps[index], color = "#ffc88f", intensity = 580 * clock.lampLevel, range = 23})
+			table.sort(near,function(a,b) return a.d2 < b.d2 or (a.d2 == b.d2 and a.index < b.index) end)
+			-- A third candidate softens the weaker lamp before it loses its slot.
+			local edge=if #near>2 then math.sqrt(near[3].d2) else 18
+			for i=1,math.min(2,#near) do
+				local hit = near[i]
+				local t = math.clamp((edge-math.sqrt(hit.d2))/10,0,1)
+				local weight = t*t*(3-2*t)
+				local existing = selected[hit.index]
+				local cd = 260 * clock.lampLevel * weight
+				if existing then
+					existing.intensity = math.max(existing.intensity,cd)
+				else
+					local light = {pos=city.lamps[hit.index],color="#ffd2aa",intensity=cd,range=city.lampRanges[hit.index]}
+					selected[hit.index]=light
+					table.insert(lamps,light)
 				end
 			end
 		end
 	end
-	clock.streetLights,clock.streetLightsChanged=lamps,true
+	clock.streetLightsChanged = #lamps>0 or (clock.streetLights~=nil and #clock.streetLights>0)
+	clock.streetLights = lamps
 end
 
 function ambience.weaponLights(clock,players)

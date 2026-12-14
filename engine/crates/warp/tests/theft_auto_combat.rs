@@ -222,7 +222,8 @@ fn muzzle_flashes_follow_each_of_four_guns_and_release_their_street_light_slots(
     check(&mut game, r#"
         local guns={"pistol","uzi","shotgun","launcher"}
         for i,seat in state.fleet.players do
-            world.place(seat.body,vector.create(26+i*1.6,.85,39))
+            -- Keep all four actors under the first curb lamp to exercise shared light slots.
+            world.place(seat.body,vector.create(3+i*.8,.85,17.4))
             seat.weapon,seat.view,seat.pitch=guns[i],0,.16
         end
         state.clock.hour,state.clock.secondsPerDay=22,1e15

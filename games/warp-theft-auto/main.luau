@@ -21,6 +21,18 @@ local function join(player)
 	state.fleet.players[player.id].bot = player.bot
 end
 
+-- Forward keeps Warp's daylight EV curve. Full meters each view, including
+-- streets looking away from a lamp, with a tighter range after civil twilight.
+local function outdoorExposure(clock)
+	local sinceNoon = math.abs(clock.hour - 12)
+	local t = math.clamp((sinceNoon - 6.45) / .70, 0, 1)
+	local night = t*t*(3-2*t)
+	if clock.exposureNight == night then return end
+	clock.exposureNight = night
+	light.set({exposure="auto", exposure_min=3+2.5*night, exposure_max=16, adapt_speed=6})
+	post.set({bloom=.10-.065*night, saturation=1.04})
+end
+
 local function init()
 	fx.warm_explosions()
 	state.seed = random.int(1, 1000000)
@@ -49,8 +61,7 @@ local function init()
 	state.storyBoard = {choice = 1}
 	state.job = dispatch.new(state.city)
 	waypoint.update(state)
-	light.set({exposure = "auto", exposure_min = 3, exposure_max = 16, adapt_speed = 6})
-	post.set({bloom=0.1, saturation=1.04})
+	outdoorExposure(state.clock)
 end
 
 local function tick(dt, input)
@@ -71,9 +82,12 @@ local function tick(dt, input)
 	if state.story then stories.tick(state, dt, input) else dispatch.tick(state.job, state.fleet, dt) end
 	waypoint.update(state)
 	ambience.headlights(state.fleet, state.clock)
-	if game.tick() % 4 == 0 then ambience.tick(state.fleet) end
 	if game.tick() % 15 == 0 then
+		outdoorExposure(state.clock)
 		city.set_clock(state.city, state.clock.hour)
+	end
+	if game.tick() % 4 == 0 then
+		ambience.tick(state.fleet)
 		ambience.lamps(state.city, state.fleet.players, state.clock)
 	end
 	ambience.weaponLights(state.clock,state.combat.players)
@@ -149,6 +163,7 @@ return {
 		drivers.bind(state.fleet,state.population)
 		combat.reload(state)
 	end,
+	set_shop_lights = function(buildingId, enabled) return city.set_shop_lights(state.city, buildingId, enabled) end,
 	get_layout = function() return map.definition(state) end,
 	apply_layout = function(definition) return map.apply(state, definition) end,
 	apply_story = function(definition)

@@ -34,11 +34,10 @@ local function taken(city, pos, gap)
     return false
 end
 
-local function site(city, curbStart, tangent, step, offset, avoid)
+local function site(city, curbStart, tangent, step, offset)
     for _,along in {offset,step-offset,13,step-13} do
         local pos = curbStart+tangent*along
-        if clearFrontage(city,pos) and (not avoid or vector.magnitude(avoid-pos)>=1.8)
-            and not taken(city,pos,1.8) then
+        if clearFrontage(city,pos) and not taken(city,pos,1.8) then
             return pos
         end
     end
@@ -53,11 +52,32 @@ local function prop(city, model, pos, direction, solid, tag, gap)
     return true
 end
 
-local function lamp(city, pos, direction)
+local function lamp(city, pos, direction, blockIndex)
     local yaw = math.atan2(direction.x,direction.z)
     world.spawn(LAMP,{pos=pos,rot=v(0,yaw,0),solid=false,tag="street-lamp"})
     table.insert(city.furnitureSites,pos)
-    table.insert(city.lamps,pos+direction*1.87+v(0,5.23,0))
+    local head = pos+direction*1.87+v(0,5.23,0)
+    table.insert(city.lamps,head)
+    -- Only moving actors need analytic fill. Its support ends before the
+    -- nearest building, even if a player stands against the opposite wall.
+    local range = 8.5
+    -- Each reserved site is at least 13m from a cross-street, so this sphere
+    -- can reach only the two blocks along its road. Perimeter sites share one.
+    local here=blockIndex(head.x,head.z)
+    local across=blockIndex(head.x+direction.x*8.5,head.z+direction.z*8.5)
+    for i=1,(if here==across then 1 else 2) do
+        for _,wall in city.blocks[if i==1 then here else across] do
+            -- Ground-floor shells, kiosks and containers are all indexed as
+            -- solid blocks. Small street fittings need no exclusion volume.
+            if wall.top<1.6 then continue end
+            local dx=math.max(wall.x0-head.x,0,head.x-wall.x1)
+            local dz=math.max(wall.z0-head.z,0,head.z-wall.z1)
+            if dx<range and dz<range then
+                range=math.min(range,math.sqrt(dx*dx+dz*dz)-.12)
+            end
+        end
+    end
+    table.insert(city.lampRanges,math.max(0,range))
 end
 
 local function bin(city, pos, direction)
@@ -66,7 +86,7 @@ local function bin(city, pos, direction)
     table.insert(city.furnitureSites,pos)
 end
 
-function furniture.build(city, step, noise)
+function furniture.build(city, step, noise, blockIndex)
     for axis=1,2 do
         local vertical = axis==1
         local tangent = if vertical then v(0,0,1) else v(1,0,0)
@@ -84,23 +104,29 @@ function furniture.build(city, step, noise)
 
                 local starter = vertical and street==0 and block==0
                 local busStop = vertical and street==0 and block==-1
-                if starter then side, offset, binOffset = 1, 17.4, 14.1
-                elseif busStop then side, offset, binOffset = -1, 19, 31.9 end
+                if starter then side, binOffset = 1, 14.1
+                elseif busStop then side, binOffset = -1, 31.9 end
 
                 local towardsRoad = if vertical then v(-side,0,0) else v(0,0,-side)
                 local start = if vertical then v(line,0,base) else v(base,0,line)
-                -- Each downtown frontage is lit. Alternate quieter blocks,
-                -- along the seawall, lights mark every third block.
+                -- The public lighting grid is also sampled by pm_lamp_axis in
+                -- surface.wgsl. These reserved sites are clear of doors and
+                -- driveway cuts. Other furniture can move around the poles.
                 local phase = city.seed+street*3+axis
                 local streetRing = math.abs(street)
-                local hasLamp = streetRing==0
-                    or (streetRing==1 and (block==-1 or block==0))
-                    or (streetRing<3 and (block+phase)%2==0)
-                    or (streetRing==3 and (block+phase)%3==0)
-                local pole
-                if hasLamp then
-                    pole = site(city,start-towardsRoad*6.74,tangent,step,offset,nil)
-                    if pole then lamp(city,pole,towardsRoad) end
+                for slot=0,(if streetRing<=1 then 1 else 0) do
+                    local lampSide = if street==-3 then 1 elseif street==3 then -1
+                        elseif (street+block+axis+slot)%2==0 then 1 else -1
+                    local along = if slot==0 then 13 else step-13
+                    if starter then
+                        lampSide=if slot==0 then 1 else -1
+                        if slot==0 then along=17.4 end
+                    elseif busStop then
+                        lampSide=if slot==0 then -1 else 1
+                        if slot==0 then along=19 end
+                    end
+                    local direction = if vertical then v(-lampSide,0,0) else v(0,0,-lampSide)
+                    lamp(city,start-direction*6.74+tangent*along,direction,blockIndex)
                 end
 
                 -- Every central transit block gets a bin. Secondary streets
@@ -111,7 +137,7 @@ function furniture.build(city, step, noise)
                     elseif streetRing==2 or street==3 then (block+phase)%6==0
                     else false
                 if hasBin then
-                    local basket = site(city,start-towardsRoad*6.78,tangent,step,binOffset,pole)
+                    local basket = site(city,start-towardsRoad*6.78,tangent,step,binOffset)
                     if basket then bin(city,basket,-towardsRoad) end
                 end
 

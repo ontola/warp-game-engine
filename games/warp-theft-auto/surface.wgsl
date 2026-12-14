@@ -55,6 +55,43 @@ fn pm_street(p: vec2<f32>, tint: vec3<f32>, aa: f32) -> vec3<f32> {
     return asphalt;
 }
 
+// A block has at most two street lamps along either axis. The mesh placement
+// in street_furniture uses these same reserved curb sites and bulb offset.
+fn pm_lamp_axis(across_world: f32, along_world: f32, axis: i32) -> f32 {
+    let line=i32(round(across_world/56.0));
+    let block=i32(floor(along_world/56.0));
+    let across=across_world-f32(line)*56.0;
+    if abs(across)>=10.0 || abs(line)>3 || block < -3 || block>2 { return 0.; }
+    let along=along_world-f32(block)*56.0;
+    // Between the two footprints, including the offset 19m bus-stop site.
+    let slot=select(0,1,abs(line)<=1 && along>31.);
+    var side=select(-1.,1.,((line+block+axis+slot)&1)==0);
+    if line == -3 { side=1.; } else if line==3 { side=-1.; }
+    var center=select(13.,43.,slot==1);
+    if axis==1 && line==0 {
+        if block==0 { side=select(1.,-1.,slot==1); center=select(17.4,43.,slot==1); }
+        if block == -1 { side=select(-1.,1.,slot==1); center=select(19.,43.,slot==1); }
+    }
+    let d=vec2<f32>((across-side*4.87)/8.,(along-center)/10.5);
+    let pool=max(0.,1.-dot(d,d));
+    // Keep reflected light on the public roadway and kerb, clear of walls.
+    return pool*pool*(1.-smoothstep(8.,10.,abs(across)));
+}
+
+fn pm_shop_spill(p: vec2<f32>, fronts: f32) -> f32 {
+    // The shared road stores the west/east shop depths in quarter metres.
+    let pair=u32(round(fronts*255.));
+    let offset=select(pair&15u,pair>>4u,p.x>0.);
+    if offset==0u { return 0.; }
+    let front=11.+.25*f32(offset-1u);
+    let depth=front-abs(p.x);
+    let z=min(abs(p.y+30.),abs(p.y+18.));
+    // Light exits each awning towards the street and falls off before the
+    // kerb. Only the two frontages on Exchange Avenue receive it.
+    return smoothstep(0.,.45,depth)*(1.-smoothstep(1.,6.,depth))
+        *smoothstep(7.5,8.4,abs(p.x))*(1.-smoothstep(2.8,5.8,z));
+}
+
 // Cast iron lies flush with the road. Use the same 56 m centre lines and
 // 6 m kerbs as pm_street, keeping the inlets upstream of the crossings.
 fn pm_road_iron(p: vec2<f32>, aa: f32, road: SurfaceOut) -> SurfaceOut {
@@ -975,7 +1012,7 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
     if s.kind==31u {
         // The diffuser follows the street lighting transition at sunset and dawn.
         let dusk=1.0-smoothstep(-.057,.224,light.sun_dir.y);
-        out.emission=vec3<f32>(82.0,61.0,39.0)*dusk;
+        out.emission=vec3<f32>(205.,153.,98.)*dusk;
         return out;
     }
     if s.kind==30u {
@@ -1002,10 +1039,20 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
     }
     if s.kind>=24u && s.kind<=28u { return pm_interior(s,aa); }
     if s.kind==0u {
+        out.metal=0.; // The input stores shop depths, asphalt is dielectric.
         out.albedo=vec3<f32>(.21,.25,.25);
         if s.n.y>=.5 {
             out.albedo=pm_street(s.p.xz,s.tint,aa);
             out=pm_road_iron(s.p.xz,aa,out);
+            let dusk=1.-smoothstep(-.057,.224,light.sun_dir.y);
+            if dusk>0. {
+                let pool=pm_lamp_axis(s.p.x,s.p.z,1)+pm_lamp_axis(s.p.z,s.p.x,2);
+                var incident=vec3<f32>(27.,18.,11.)*pool;
+                if abs(s.p.z+24.)<12. && abs(s.p.x)<14. {
+                    incident+=vec3<f32>(30.,18.,10.)*pm_shop_spill(s.p.xz,s.metal);
+                }
+                out.emission=out.albedo*incident*dusk;
+            }
         }
         return out;
     }
@@ -1090,9 +1137,38 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
         out.rough=.83;
         return out;
     }
-    if s.kind==18u {
+    if s.kind==18u || s.kind==55u {
         let stripe=pm_band((fract(s.p.z/.94)-.5)*.94,.23,aa);
         out.albedo=mix(s.tint,vec3<f32>(.74,.68,.50),stripe);
+        if s.kind==55u && s.n.x*s.p.x<0. {
+            let strip=pm_band(s.local.y+.28,.08,min(.09,aa*2.));
+            let dusk=1.-smoothstep(-.057,.224,light.sun_dir.y);
+            out.emission=vec3<f32>(57.,37.,18.)*strip*dusk;
+        }
+        return out;
+    }
+    if s.kind==56u || s.kind==57u {
+        // Shallow retail displays on a solid wall. The frame, mullion,
+        // shelf edges and stock interrupt the lit backplate at human scale.
+        out.albedo=s.tint*.35;
+        out.rough=.52;
+        if s.n.x*s.p.x<0. && abs(s.n.x)>.8 {
+            let uv=s.local.zy+vec2<f32>(.5);
+            let edge=min(min(uv.x,1.-uv.x)*2.1,min(uv.y,1.-uv.y));
+            let pane=smoothstep(.031,.055,edge)*smoothstep(.007,.016,abs(uv.x-.5));
+            let shelf=1.-smoothstep(.008,.025,min(abs(uv.y-.18),abs(uv.y-.55)));
+            let column=floor(uv.x*15.);
+            let goods=1.-smoothstep(.25,.37,abs(fract(uv.x*15.)-.5));
+            let height=.065+.16*pm_hash(vec2<f32>(column,floor(uv.y/.55)));
+            let above=uv.y-select(.18,.55,uv.y>.54);
+            let stock=goods*smoothstep(-.01,.012,above)*(1.-smoothstep(height-.012,height+.012,above));
+            let open=pane*(1.-.84*stock)*(1.-.72*shelf);
+            out.albedo=mix(out.albedo,vec3<f32>(.16,.19,.16)*(.44+.56*open),pane);
+            if s.kind==56u {
+                let dusk=1.-smoothstep(-.057,.224,light.sun_dir.y);
+                out.emission=vec3<f32>(31.,21.,11.)*(.44+.56*uv.y)*open*dusk;
+            }
+        }
         return out;
     }
     if s.kind==19u {
