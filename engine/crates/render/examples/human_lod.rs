@@ -102,6 +102,54 @@ fn main() -> Result<(), String> {
         }
         return Ok(());
     }
+    // Same body and lens centre on both sides of the body LOD gates.
+    // Nearest-neighbour enlargement keeps single-pixel gaps visible.
+    let mut bodies = image::RgbaImage::new(720, 680);
+    for (row, yaw) in [0., std::f32::consts::FRAC_PI_2].into_iter().enumerate() {
+        let actor = Instance::person(
+            53,
+            Vec3::new(0., -0.875, -6.),
+            yaw,
+            &Constraints {
+                height_m: Some(1.75),
+                shirt: None,
+            },
+        );
+        let mut model = renderer_for(&[actor])?;
+        model.neutral_pose = true;
+        for (col_idx, px) in [30u32, 34, 150, 186].into_iter().enumerate() {
+            let view = Camera {
+                fov_y: 2. * (0.5 * focal * 1.75 / (6. * px as f32)).atan(),
+                ..cam
+            };
+            let sample = model.draw(&gpu, &view, 0., &col, &depth)?;
+            assert_eq!(
+                sample.counts,
+                [[1, 0, 0], [0, 1, 0], [0, 1, 0], [0, 0, 1]][col_idx]
+            );
+            let frame = image::RgbaImage::from_raw(w, h, gpu.read_rgba8(&col)).unwrap();
+            let half = (px * 17 + 16) / 32;
+            let width = (px * 9 + 16) / 32;
+            let crop =
+                image::imageops::crop_imm(&frame, w / 2 - width, h / 2 - half, 2 * width, 2 * half);
+            let enlarged = image::imageops::resize(
+                &crop.to_image(),
+                180,
+                340,
+                image::imageops::FilterType::Nearest,
+            );
+            image::imageops::replace(
+                &mut bodies,
+                &enlarged,
+                col_idx as i64 * 180,
+                row as i64 * 340,
+            );
+        }
+    }
+    std::fs::create_dir_all("build").map_err(|e| e.to_string())?;
+    bodies
+        .save("build/human-body-lod.png")
+        .map_err(|e| e.to_string())?;
     // Vary focal length with one head centred in the view. Check both sides
     // of every gate and the return to a lower tier after a close-up.
     let single = renderer_for(&[person(53, 540., 0., 0.).with_hair(HairStyle::Afro)])?;

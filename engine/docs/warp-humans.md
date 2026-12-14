@@ -199,8 +199,10 @@ In the stands, feet have a seeded fore-aft stagger. A lateral weight shift at th
 
 The compute pass culls and classifies by projected height separately per
 view. Below 32 pixels the test draws articulated boxes, low-sided meshes, or
-camera-facing elliptical impostors. Up to 170 pixels it uses shared rounded
-parts. The medium band starts background decoding of the anatomical mesh and appearance atlas. Beyond 170 pixels the GPU receives the shared detail page; medium
+camera-facing impostors. Each distant trouser leg uses a four-triangle
+ribbon with a shared knee row. The rounded mesh up to 170 pixels uses a
+continuous tube with a knee ring. Both use the same leg angles as the close
+body. The distant stadium model costs 34 triangles per person. The medium band starts background decoding of the anatomical mesh and appearance atlas. Beyond 170 pixels the GPU receives the shared detail page; medium
 geometry covers any frames spent waiting for that page. The upload happens after both
 views have rendered. Both cameras can then use the same resident mesh.
 The embedded CPU reference stays available for the lifetime of the executable.
@@ -270,7 +272,9 @@ left and right smile and brow. Simplified street meshes omit the face rig.
 ### Hair shading and movement
 
 Run `cargo run -p render --example human_lod` to check the body and
-hair thresholds on the GPU. It writes `build/human-lod.png`. Each row shows
+hair thresholds on the GPU. The front and profile comparisons in
+`build/human-body-lod.png` show the same person enlarged from 30, 34, 150
+and 186 pixels. The hair comparison writes `build/human-lod.png`. Each row shows
 one style at 19, 25, 41, 48, 65, 115 and 117 projected head pixels. Below
 the strand threshold the crowd uses an expanded curl shell or a longer
 bob to preserve the outline, blending the shell back as fibres fill in.

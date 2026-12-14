@@ -602,11 +602,9 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
         let hip=vec3<f32>(select(-0.055,0.055,right_leg),0.527,0.);
         let ankle=vec3<f32>(hip.x,0.046,0.);
         let knee=vec2<f32>(0.269,0.);
-        let leg=select(f32((mat==2u||mat==3u)&&center.y<0.44),bones.z,anatomical);
-        // The far leg is a single shape. Place its centre on the line from
-        // the planted hip to the solved ankle so it still meets the shoe.
-        let single_leg=bin==1u && mat==2u && center.y<0.44;
-        let shin=select(f32((mat==2u||mat==3u)&&center.y<0.22 || single_leg),bones.w,anatomical);
+        // A nonzero lateral centre distinguishes trouser rows from the pelvis.
+        let leg=select(f32(mat==3u || (mat==2u && center.x!=0.)),bones.z,anatomical);
+        let shin=select(leg*(1.-smoothstep(.235,.303,rest.y)),bones.w,anatomical);
         let foot=shin*select(f32(mat==3u),1.-smoothstep(0.042,0.084,rest.y),anatomical);
         if leg>0. {
             let foot_roll=rotate(-roll_drop.x*foot);
@@ -616,16 +614,13 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
             let hip_roll=rotate(roll_drop.x*leg);
             // For impostors the animated centre moves the entire splat.
             let impostor=bin==1u && camera.settings.z==2.;
-            let source=select(select(p,anchor,impostor),ankle,single_leg);
+            let source=select(p,anchor,impostor);
             var point=vec3<f32>(ankle.xy+foot_roll*(source.xy-ankle.xy),source.z);
             point=vec3<f32>(point.x,ankle.yz+foot_pitch*(point.yz-ankle.yz));
             point=vec3<f32>(point.x,knee+knee_pitch*(point.yz-knee));
             point=vec3<f32>(point.x,hip.yz+hip_pitch*(point.yz-hip.yz));
             point=vec3<f32>(hip.xy+hip_roll*(point.xy-hip.xy),point.z);
-            if single_leg {
-                point=mix(hip,point,(hip.y-center.y)/(hip.y-ankle.y));
-                p=point+(p-center);
-            } else { p=point; }
+            p=point;
             anchor=point;
             n=vec3<f32>(foot_roll*n.xy,n.z);
             n=vec3<f32>(n.x,hip_pitch*(knee_pitch*(foot_pitch*n.yz)));
@@ -687,6 +682,9 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
         let d=(rest-center)*scale;
         world=a.pos_yaw.xyz+rot*(scale*anchor)+camera.right.xyz*d.x+camera.up.xyz*d.y;
         disc=sign(rest.xy-center.xy);
+        // Keep the full width of the connected knee and soften the chest corners.
+        if mat==2u && center.x!=0. {disc=vec2f(0.);}
+        if mat==1u && arm==0. {disc.y*=.67;}
     }
     o.lamps=vec3<f32>(unpack2x16float(seat.rg),unpack2x16float(seat.blue_turn).x);
     o.direction_sun=unpack4x8snorm(seat.direction_sun);

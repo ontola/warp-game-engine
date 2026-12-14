@@ -92,17 +92,73 @@ impl Mesh {
         }));
         self.indices.extend(shape.indices.iter().map(|i| start + i));
     }
+    // Share the knee row between shin and thigh. At stadium distance each
+    // row is just the two sides of a ribbon facing the camera.
+    fn trouser_leg(&mut self, bin: u32, far: Far, side: f32) {
+        let ribbon = bin == 1 && far == Far::Impostor;
+        let sides = match (bin, far) {
+            (1, Far::Impostor) => 2,
+            (1, Far::Cells) => 4,
+            (1, Far::Mesh) => 5,
+            _ => 8,
+        };
+        // Height, centre offset, half width and half depth in body heights.
+        let rows: &[(f32, f32, f32, f32)] = if bin == 1 {
+            &[
+                (0.042, 0.060, 0.035, 0.040),
+                (0.269, 0.059, 0.037, 0.043),
+                (0.452, 0.051, 0.047, 0.055),
+            ]
+        } else {
+            &[
+                (0.043, 0.058, 0.034, 0.040),
+                (0.090, 0.058, 0.032, 0.036),
+                (0.185, 0.057, 0.036, 0.042),
+                (0.269, 0.056, 0.033, 0.040),
+                (0.342, 0.054, 0.041, 0.049),
+                (0.415, 0.052, 0.047, 0.056),
+                (0.459, 0.050, 0.047, 0.055),
+            ]
+        };
+        let start = self.vertices.len() as u32;
+        for (row, &(y, x, rx, rz)) in rows.iter().enumerate() {
+            for k in 0..sides {
+                let angle = std::f32::consts::TAU * k as f32 / sides as f32;
+                let (sin, cos) = angle.sin_cos();
+                let normal = if ribbon {
+                    Vec3::Z
+                } else {
+                    Vec3::new(cos, 0., sin * rx / rz).normalize()
+                };
+                self.vertices.push(Vertex {
+                    pos: [side * x + rx * cos, y, rz * sin],
+                    center: [side * x, y, 0.],
+                    normal: normal.into(),
+                    material: 2,
+                    bin,
+                    ..Vertex::zeroed()
+                });
+                if row > 0 && (!ribbon || k == 0) {
+                    let a = start + (row as u32 - 1) * sides + k;
+                    let b = start + (row as u32 - 1) * sides + (k + 1) % sides;
+                    self.indices
+                        .extend([a, a + sides, b, b, a + sides, b + sides]);
+                }
+            }
+        }
+    }
+
     // Closed rings form the hem, shoulder line and collar of one pullover.
     fn pullover(&mut self, bin: u32) {
         let rings = [
-            (0.470, 0.095, 0.064),
-            (0.480, 0.106, 0.071),
+            (0.465, 0.102, 0.066),
+            (0.475, 0.109, 0.071),
             (0.525, 0.105, 0.072),
             (0.620, 0.100, 0.071),
-            (0.716, 0.122, 0.079),
-            (0.763, 0.133, 0.077),
-            (0.790, 0.120, 0.066),
-            (0.810, 0.078, 0.055),
+            (0.716, 0.107, 0.069),
+            (0.763, 0.111, 0.066),
+            (0.790, 0.104, 0.059),
+            (0.810, 0.085, 0.050),
             (0.829, 0.045, 0.042),
             (0.840, 0.041, 0.038),
         ];
@@ -499,16 +555,21 @@ pub(super) fn person(bin: u32, far: Far, detailed: bool) -> Mesh {
         return Mesh::anatomical();
     }
     let mut part = |center: [f32; 3], radius: [f32; 3], material, arm| {
+        let mut scale = Vec3::from(radius);
         let (shape, mult) = match (bin, far) {
             (1, Far::Cells) => (primitives::cube(0), 2.),
             (1, Far::Impostor) => (primitives::quad(0), 2.),
             (1, Far::Mesh) => (primitives::sphere(0, 2, 5), 1.),
+            _ if arm != 0. && radius[1] > 0.06 => {
+                scale.y /= 2.5;
+                (primitives::capsule(0, 3., 2, 8), 1.)
+            }
             _ => (primitives::sphere(0, 4, 8), 1.),
         };
         m.part(
             shape,
             center.into(),
-            Vec3::from(radius) * mult,
+            scale * mult,
             material,
             arm,
             bin,
@@ -517,25 +578,22 @@ pub(super) fn person(bin: u32, far: Far, detailed: bool) -> Mesh {
     // Shoes, trousers and pullover overlap slightly at their seams.
     for s in [-1., 1.] {
         part([s * 0.055, 0.035, 0.018], [0.037, 0.031, 0.073], 3, 0.);
-        if bin == 1 {
-            part([s * 0.055, 0.246, 0.], [0.045, 0.225, 0.05], 2, 0.);
-        } else {
-            part([s * 0.062, 0.365, 0.], [0.050, 0.139, 0.055], 2, 0.);
-            part([s * 0.065, 0.144, 0.], [0.035, 0.114, 0.041], 2, 0.);
-        }
     }
-    part([0., 0.457, 0.], [0.104, 0.085, 0.067], 2, 0.);
+    part([0., 0.457, 0.], [0.099, 0.068, 0.064], 2, 0.);
     if bin == 1 {
-        part([0., 0.639, 0.], [0.125, 0.195, 0.079], 1, 0.);
+        part([0., 0.639, 0.], [0.106, 0.188, 0.067], 1, 0.);
     }
     for s in [-1., 1.] {
-        part([s * 0.118, 0.719, 0.], [0.043, 0.094, 0.045], 1, s);
-        part([s * 0.130, 0.592, 0.012], [0.030, 0.085, 0.034], 4, s);
-        part([s * 0.133, 0.502, 0.019], [0.024, 0.036, 0.015], 4, s);
+        part([s * 0.111, 0.720, 0.], [0.034, 0.096, 0.039], 1, s);
+        part([s * 0.128, 0.576, 0.012], [0.028, 0.099, 0.032], 4, s);
+        part([s * 0.132, 0.466, 0.019], [0.023, 0.041, 0.016], 4, s);
     }
     part([0., 0.832, 0.], [0.038, 0.047, 0.035], 4, 0.);
     part([0., 0.919, 0.012], [0.062, 0.082, 0.059], 4, 0.);
     part([0., 0.963, 0.], [0.064, 0.043, 0.060], 7, 0.);
+    for side in [-1., 1.] {
+        m.trouser_leg(bin, far, side);
+    }
     if bin != 1 {
         m.pullover(bin);
     }
@@ -545,6 +603,39 @@ pub(super) fn person(bin: u32, far: Far, detailed: bool) -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coarse_trousers_share_a_full_knee_and_clear_the_shirt() {
+        for (bin, far) in [(1, Far::Cells), (1, Far::Mesh), (1, Far::Impostor), (2, Far::Mesh)] {
+            let mesh = person(bin, far, false);
+            let mut rows = [0; 2];
+            for (index, v) in mesh.vertices.iter().enumerate() {
+                if v.material == 1 && v.arm == 0. {
+                    assert!(v.pos[0].abs() <= 0.112 && v.pos[2].abs() <= 0.073);
+                }
+                if v.material != 2 || v.center[0] == 0. { continue; }
+                assert!(v.pos[1] < 0.465);
+                if v.pos[1] != 0.269 { continue; }
+                rows[usize::from(v.center[0] > 0.)] += 1;
+                let radius = (Vec3::from(v.pos) - Vec3::from(v.center)).length();
+                assert!((0.032..0.044).contains(&radius));
+                // Both segments must reference this exact vertex, even when bent.
+                let mut adjacent = [false; 2];
+                for tri in mesh.indices.chunks_exact(3).filter(|t| t.contains(&(index as u32))) {
+                    for &i in tri {
+                        let y = mesh.vertices[i as usize].pos[1];
+                        adjacent[0] |= y < v.pos[1];
+                        adjacent[1] |= y > v.pos[1];
+                    }
+                }
+                assert_eq!(adjacent, [true, true]);
+            }
+            assert!(rows.iter().all(|&n| n >= 2));
+            if bin == 1 && far == Far::Impostor {
+                assert_eq!(mesh.indices.len() / 3, 34);
+            }
+        }
+    }
 
     #[test]
     fn dna_preserves_reference_head_and_pigment() {
