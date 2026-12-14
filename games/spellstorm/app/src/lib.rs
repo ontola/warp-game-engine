@@ -2,6 +2,7 @@
 //! a browser host (`web::load`, wasm32) both start the game from here.
 pub mod anim;
 mod attacks;
+mod bestiary;
 pub mod effects;
 pub mod fx;
 pub mod hud;
@@ -14,6 +15,7 @@ pub mod menu;
 pub mod mouse;
 pub mod office;
 mod scenery;
+mod landmarks;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mixlab;
 pub mod net;

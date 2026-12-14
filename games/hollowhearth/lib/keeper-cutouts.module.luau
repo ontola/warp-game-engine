@@ -1,13 +1,14 @@
 -- Printed cardstock for the Hearthkeepers. Hinges stay at the local
 -- origin of every card; the keeper rig places and animates the assembled figure.
 local Cut = require("lib/cut-paper")
+local Hats = require("lib/hats")
 local M = {}
 local ink, stock, gold, straw = "#312934", "#bc8d63", "#efbd64", "#fff0bc"
 local sets = {
-	{ coat="#68538c", lit="#9073a2", shade="#423653", hat="#79578f", peak="#ad81b6", hem="#d4ab78" },
-	{ coat="#357e79", lit="#69a59a", shade="#294d54", hat="#3c8582", peak="#7cb6a1", hem="#ddbb81" },
-	{ coat="#a64e58", lit="#cf7880", shade="#673d4f", hat="#ac555d", peak="#dc8990", hem="#e7b77d" },
-	{ coat="#3d5986", lit="#6486a5", shade="#293952", hat="#416394", peak="#80a1c5", hem="#cdb58a" },
+	{ card="#f0b879", coat="#68538c", lit="#9073a2", shade="#423653", hat="#79578f", peak="#ad81b6", hem="#d4ab78" },
+	{ card="#d99960", coat="#357e79", lit="#69a59a", shade="#294d54", hat="#3c8582", peak="#7cb6a1", hem="#ddbb81" },
+	{ card="#f4c989", coat="#a64e58", lit="#cf7880", shade="#673d4f", hat="#ac555d", peak="#dc8990", hem="#e7b77d" },
+	{ card="#e6a56c", coat="#3d5986", lit="#6486a5", shade="#293952", hat="#416394", peak="#80a1c5", hem="#cdb58a" },
 }
 
 local function paint(b,color,p,z,edge,metal)
@@ -21,8 +22,11 @@ end
 
 local function oval(b,color,x,y,rx,ry,z,metal)
 	local p={}
-	for i=0,13 do
-		local a=i*math.pi/7
+	-- A little octagonal stud still reads as round at play scale. Keep
+	-- the full curve for the large eyes and spend the rest on headpieces.
+	local n=if rx<.025 then 6 elseif rx<.08 then 8 else 14
+	for i=0,n-1 do
+		local a=i*math.pi*2/n
 		local r=1+.022*math.sin(3.0*a+.7)
 		table.insert(p,x+rx*math.cos(a)*r)
 		table.insert(p,y+ry*math.sin(a)*r)
@@ -50,7 +54,7 @@ end
 
 local function eye(b,x,y,rx,ry)
 	oval(b,"#291f2b",x+.001,y-.003,rx+.012,ry+.011,.019)
-	oval(b,"#f7e7bd",x,y,rx,ry,.021)
+	oval(b,"#fff2d6",x,y,rx,ry,.021)
 	oval(b,"#392c35",x+rx*.31,y+ry*.01,rx*.47,ry*.64,.024)
 	oval(b,"#fff4cf",x+rx*.19,y+ry*.27,rx*.17,ry*.16,.026)
 end
@@ -58,18 +62,23 @@ end
 local function head(b,c)
 	-- A small ear, an asymmetric chin and a bead nose turn the face toward
 	-- the wand; both eyes remain visible when the entire figure is mirrored.
-	paint(b,"#624a50",{-.405,.28,-.427,.35,-.398,.40,-.33,.41,-.24,.35,-.26,.24,-.34,.21},.008,true)
-	paint(b,"#473847",{-.366,.30,-.332,.435,-.246,.474,-.020,.484,.194,.461,.325,.396,.365,.286,.381,.220,.407,.181,.369,.135,.346,.065,.253,.010,.115,-.016,-.048,-.018,-.179,.014,-.287,.088},.010,true)
-	paint(b,"#604a53",{-.333,.254,-.282,.190,-.249,.108,-.120,.045,.100,.019,.223,.060,.123,.002,-.060,-.010,-.196,.038,-.293,.120},.014)
+	paint(b,"#ce8252",{-.405,.28,-.427,.35,-.398,.40,-.33,.41,-.24,.35,-.26,.24,-.34,.21},.008,true)
+	paint(b,c.card,{-.366,.30,-.332,.435,-.246,.474,-.020,.484,.194,.461,.325,.396,.365,.286,.381,.220,.407,.181,.369,.135,.346,.065,.253,.010,.115,-.016,-.048,-.018,-.179,.014,-.287,.088},.010,true)
+	paint(b,"#bf7949",{-.333,.254,-.282,.190,-.249,.108,-.120,.045,.100,.019,.223,.060,.123,.002,-.060,-.010,-.196,.038,-.293,.120},.014)
+	-- Exposed cream fibre along the cut, with the russet fold under the chin.
+	paint(b,"#ffde9a",{-.363,.303,-.327,.415,-.297,.448,-.328,.320,-.323,.254},.013)
 	eye(b,-.080,.258,.115,.134)
 	eye(b,.161,.267,.100,.118)
-	paint(b,"#b58a78",{-.225,.373,-.183,.414,-.077,.426,-.049,.406,-.127,.406},.027)
-	paint(b,"#b58a78",{.111,.399,.153,.421,.218,.411,.254,.378,.202,.394},.027)
-	oval(b,"#c27b72",-.212,.164,.067,.033,.026)
-	oval(b,"#b36e65",.274,.176,.041,.023,.027)
-	paint(b,"#ba8370",{.289,.246,.343,.256,.404,.214,.414,.182,.374,.163,.315,.174},.029)
-	paint(b,"#eab295",{.342,.235,.367,.225,.384,.207,.359,.213},.030)
-	paint(b,"#261f29",{.050,.110,.104,.080,.161,.081,.217,.113,.197,.081,.142,.060,.087,.063},.027)
+	paint(b,"#834431",{-.225,.373,-.183,.414,-.077,.426,-.049,.406,-.127,.406},.027)
+	paint(b,"#834431",{.111,.399,.153,.421,.218,.411,.254,.378,.202,.394},.027)
+	oval(b,"#ed7852",-.22,.157,.075,.04,.026)
+	oval(b,"#e66b4b",.274,.155,.05,.03,.027)
+	paint(b,"#cd6338",{.289,.246,.343,.256,.404,.214,.414,.182,.374,.163,.315,.174},.029)
+	paint(b,"#ffd78a",{.342,.235,.367,.225,.384,.207,.359,.213},.030)
+	paint(b,"#613237",{.007,.115,.075,.087,.156,.090,.219,.123,.193,.079,.114,.052,.045,.066},.027)
+end
+
+local function hat(b,c)
 	-- The bent crown folds back on itself. The notched brim is a separate
 	-- silhouette, its dark underside framing the eyes in three-quarter view.
 	paint(b,c.hat,{-.474,.405,-.373,.548,-.339,.674,-.430,.803,-.528,.823,-.643,.766,-.616,.839,-.502,.899,-.363,.915,-.223,.873,-.137,.791,.043,.735,.151,.621,.221,.560,.331,.478,.360,.396},.031,true)
@@ -138,7 +147,7 @@ end
 function M.new(slot:number, clock:number): { [string]:number }
 	local c=sets[(slot-1)%#sets+1]
 	local ids={}
-	local cards={body=body,head=head,scarf=scarf,arm=arm,back=arm,boot=boot,farBoot=boot}
+	local cards={body=body,head=head,hat=hat,scarf=scarf,arm=arm,back=arm,boot=boot,farBoot=boot}
 	for name,draw in cards do
 		local b={surface=94+clock,byColor={},layers={}}
 		draw(b,c,name=="back" or name=="farBoot")
@@ -147,6 +156,49 @@ function M.new(slot:number, clock:number): { [string]:number }
 		ids[name]=id
 	end
 	return ids
+end
+
+-- Small overlaid pieces share the underlying joint. Clip them to the
+-- original mitten and shoe so neither the grip nor the stride changes.
+local function mitt(b,t)
+	paint(b,ink,{.27,.1,.38,.1,.43,.18,.5,.15,.61,.064,.61,-.085,.49,-.127,.29,-.116},.027)
+	paint(b,"#f8872b",{.30,.086,.402,.083,.433,.159,.486,.131,.591,.058,.581,-.07,.49,-.108,.298,-.092},.029)
+	paint(b,"#b44927",{.33,-.03,.58,-.06,.53,-.093,.326,-.095},.031)
+	paint(b,"#157980",{.246,.092,.35,.10,.362,-.115,.245,-.124},.032)
+	paint(b,"#66debf",{.26,.092,.28,.092,.29,-.11,.268,-.11},.034)
+	for i=1,t do
+		local y=.065-(i-1)*.059
+		paint(b,gold,{.512,y,.584,y-.004,.605,y-.037,.53,y-.043},.036)
+	end
+	if t>=2 then paint(b,gold,{.375,.043,.46,.066,.505,-.019,.404,-.06},.037) end
+	if t==3 then star(b,.436,.004,.064,.039) end
+end
+
+local function post(b,t)
+	paint(b,"#ad2f3c",{-.192,-.168,.111,-.164,.114,-.37,.285,-.39,.347,-.464,.29,-.548,-.173,-.536},.027)
+	paint(b,"#e33e39",{-.139,-.19,.087,-.203,.082,-.37,.274,-.393,.339,-.462,.255,-.503,-.107,-.506},.029)
+	paint(b,if t==3 then gold else "#873537",{-.187,-.498,.263,-.505,.341,-.465,.326,-.539,.26,-.58,-.167,-.57},.031)
+	paint(b,straw,{-.17,-.17,.116,-.16,.114,-.186,-.158,-.201},.032)
+	paint(b,"#ff995f",{.104,-.392,.234,-.395,.299,-.429,.163,-.424},.032)
+	if t>=2 then paint(b,if t==3 then gold else "#66debf",{-.069,-.349,-.37,-.34,-.32,-.44,-.14,-.411},.033) end
+	paint(b,"#fff4d1",{-.071,-.382,-.285,-.323,-.408,-.162,-.189,-.212,-.084,-.293},.035)
+	if t==3 then paint(b,gold,{-.111,-.346,-.26,-.20,-.276,-.068,-.142,-.164,-.074,-.303},.037) end
+	paint(b,gold,{-.174,-.36,-.137,-.296,-.072,-.325,-.086,-.39,-.147,-.40},.039)
+end
+
+function M.outfits(clock)
+	local sets={}
+	for _,draw in {mitt,post} do
+		local tiers={}
+		for rank=1,3 do
+			local b={surface=94+clock,byColor={},layers={}}
+			draw(b,rank)
+			tiers[rank]=b.layers
+		end
+		table.insert(sets,tiers)
+	end
+	sets.hats=Hats.patterns(clock,paint)
+	return sets
 end
 
 return M

@@ -16,7 +16,42 @@ local function put(mesh,mat,p,s,r,solid) emit(mesh,mat,p,s,r or Z,solid~=false) 
 local function box(mat,p,s,solid) put("box",mat,p,s,Z,solid) end
 local function part(mat,c,x,y,z,w,h,d) box(mat,c+V(x,y,z),V(w,h,d),true) end
 local function line(mat,a,b,w) beam(mat,a,b,w) end
-local function roof(b)
+-- Roof decorations are anchored to the stand, never to the road edge.
+local function team(c,f,o,yaw,k)
+    local color=k%2==0 and "silk_coral" or "silk_blue"
+    for _,side in {-1,1} do
+        local p=c+f*(side*3.8)
+        line("metal",p,p+U*6,.13)
+        for j=0,3 do
+            local q=p+f*(side*(.4+j*.79))+U*(5-j*.1)+o*(.19*math.sin(j*2))
+            put("box",j==2 and "shell" or color,q,V(.85,1.8,.12),V(0,yaw,0))
+        end
+    end
+    if k%3==0 then
+        -- Inflatable astronaut with two raised mittens.
+        put("sphere",color,c+U*1.9,V(4,4.6,3.8))
+        put("sphere","shell",c+U*5,V(5.5,5,5))
+        put("sphere","glass",c+U*5-o*1.7,V(4.7,2.9,2.4),V(0,yaw,0))
+        for _,side in {-1,1} do
+            local glove=c+f*(side*3.1)+U*4
+            line(color,c+U*1.6,glove,1.15)
+            put("sphere","shell",glove,V(1.7,1.7,1.7))
+        end
+    else
+        local eye=c+U*5-o*3
+        local function drone(mesh,m,p,size)
+            moving(mesh,m,eye+p,size,V(0,yaw,0),"drift",k,1.2,1.6)
+        end
+        drone("sphere","shell",Z,V(2.3,1.6,1.7))
+        drone("sphere","glass",-o*.68,V(1.25,1.25,1.1))
+        drone("sphere","beacon",-o*1.19,V(.36,.36,.25))
+        for _,side in {-1,1} do
+            drone("octagon",color,f*(side*1.45),V(1.45,.42,1.45))
+        end
+    end
+end
+
+local function roof(b,terrace)
     local w,d,h=b.w,b.d,b.h
     local c=b.c+U*h
     if b.kind==0 then w*=.78;d*=.82
@@ -28,6 +63,17 @@ local function roof(b)
     elseif b.kind==1 then c+=V(-w*.255,0,0);w*=.36;d*=.72
     elseif b.kind==4 then c+=V(w*.12,-h*.01,0);w*=.72;d*=.74 end
     local top=b.top;local m=b.mat
+    if terrace and b.roof==0 and math.min(w,d)>30 and b.h<450 and clear(c+U*5,V(15,6,15)) then
+        local patio=c+V(0,0,d*.22)
+        box("deck",patio,V(26,1,10))
+        for i=-1,1 do
+            local p=patio+V(i*8,0,0)
+            line("shell",p,p+U*5,.35)
+            put("octagon",b.neon,p+U*5,V(7,.65,7))
+            put("octagon","shell",p+U*1.2,V(3,1,3))
+        end
+        for i=-5,5 do put("spark","neon2",patio+V(i*2.4,1,4.8),V(.7,.7,.7)) end
+    end
     if b.roof==0 then part("metal",c,w*.17,4,-d*.18,w*.26,8,d*.22)
     elseif b.roof==1 then part(m,c,w*.11,top*.5,d*.08,w*.65,top,d*.64);c+=U*top
     elseif b.roof==2 then part(m,c,-w*.21,top*.5,0,w*.34,top,d*.62);part("metal",c,w*.21,top*.27,d*.15,w*.32,top*.54,d*.36)
@@ -54,7 +100,7 @@ local function architecture(b)
     elseif b.kind==5 then part(m,c,0,h*.23,0,w,h*.46,d);part(m,c,0,h*.65,0,w*.42,h*.7,d*.55);part(b.neon,c,w*.22,h*.64,0,2,h*.65,3)
     elseif b.kind==6 then part(m,c,0,h*.32,0,w,h*.64,d);part(m,c,w*.21,h*.82,-d*.12,w*.48,h*.36,d*.65)
     else part(m,c,-w*.29,h*.5,0,w*.42,h,d);part(m,c,w*.205,h*.32,d*.29,w*.57,h*.64,d*.42) end
-    roof(b)
+    roof(b,b.terrace)
     if b.landmark then
         for _,side in {-1,1} do for _,z in {-1,1} do part("metal",c,side*w*.39,h*.54,z*d*.41,1.2,h*.92,1.2) end end
         for j=1,6 do part("metal",c,0,h*j/7,0,w*.79,2.5,d*.83) end
@@ -78,7 +124,7 @@ local function city(ctx)
     local function add(c,w,d,h,kind,landmark)
         if not free(c+U*(h+180)*.5,V(w,h+180,d)*.5) then return false end
         occupy(c+U*(h+180)*.5,V(w,h+180,d)*.5+V(1,0,1))
-        local b={c=c,w=w,d=d,h=h,kind=kind,roof=integer(0,5),top=R(22,55),antenna=R(35,80),mat="facade"..integer(0,31),neon="neon"..integer(0,5),landmark=landmark}
+        local b={c=c,w=w,d=d,h=h,kind=kind,terrace=ctx.venue,roof=integer(0,5),top=R(22,55),antenna=R(35,80),mat="facade"..integer(0,31),neon="neon"..integer(0,5),landmark=landmark}
         table.insert(buildings,b);architecture(b);return true
     end
     for i,u in {.018,.04,.06,.078,.10,.12} do
@@ -135,6 +181,14 @@ local function city(ctx)
             if width>10 then
                 put("box","metal",pos,V(width+1,height+1,1),rot)
                 put("poster"..((index*7+face*5+ctx.seed)%6),"poster",pos+normal*.55,V(width,height,1),rot)
+                -- Marquee bulbs follow selected billboards instead of filling every facade.
+                if width>24 and (b.landmark or index%5==0) then
+                    local across=V(normal.z,0,-normal.x)
+                    for k=-3,3 do
+                        local pt=pos+normal*1.1+across*(width*.135*k)+U*(height*.5+1.6)
+                        put("sphere",k%2==0 and "neon2" or b.neon,pt,V(1.7,1.7,1.7))
+                    end
+                end
                 signs+=1
                 if signs%8==0 or b.landmark then lamp(pos+normal*5,V(.55,.72,1),10000,150) end
             end
@@ -153,6 +207,19 @@ local function city(ctx)
         local function flush()
             if not start or length<240 then return end
             local spacing=level==0 and R(24,38) or R(60,85);local speed=level==0 and R(15,25) or R(42,78)
+            if ctx.venue and level==2 and row%4==0 and length>=480 then
+                -- A single train per clear corridor. Reverse outside the car envelope.
+                local mid=start+V(length*.5,0,0)
+                for car=-2,2 do
+                    local function panel(m,y,size)
+                        moving("box",m,mid+V(car*23,y,0),size,Z,"metro",row,dir*.21,length*.5-60)
+                    end
+                    panel("shell",0,V(22,6,6))
+                    panel("glass",.55,V(20,2.6,6.1))
+                    panel("neon3",-1.45,V(22,.6,6.2))
+                end
+                return
+            end
             for k=0,math.floor(length/spacing)-1 do
                 moving("traffic"..integer(0,3),"traffic"..integer(0,5),start,V(1,1,1),V(0,dir*math.pi*.5,0),"traffic",k*spacing,speed*dir,length)
             end
@@ -180,6 +247,23 @@ local function forest(ctx)
         local model=variant+2*((x+z)%2)
         if not tree_clear(model,p,size,rotation) then continue end
         put("tree"..model,"tree",p-U*.5,size,rotation,true)
+        if ctx.venue and (x*7+z)%13==0 then
+            local n=nearest(p)
+            local y=math.clamp(n.p.y-p.y+9,24,h*.40)
+            local c=p+U*y
+            if vector.magnitude(n.p-c)<330 and clear(c,V(32,18,32)) then
+                local face=vector.normalize(V(n.p.x-p.x,0,n.p.z-p.z))
+                local cabin=c+face*(rw+7)
+                put("octagon","wood",c,V(2*rw+32,2,2*rw+32))
+                put("octagon","wood",cabin+U*6,V(15,11,15))
+                put("octagon","honey",cabin+U*7,V(15.2,4,15.2))
+                put("octagon","moss",cabin+U*12,V(19,3,19))
+                for j=1,10 do
+                    local a=j*2.4
+                    moving("spark","firefly",c+V(math.sin(a)*22,j,math.cos(a)*22),V(.85,.85,.85),Z,"drift",a,1.3,3)
+                end
+            end
+        end
         for plant=1,integer(3,8) do
             local angle=plant*TAU/5+random();local spot=p+V(math.cos(angle),0,math.sin(angle))*h*.065
             spot=V(spot.x,ground(spot.x,spot.z)-.15,spot.z);local s=R(2,18)
@@ -234,6 +318,11 @@ local function cell(ctx)
         local n=node(i);local size=R(32,52);local c=n.p+n.r*(i%48==0 and 245 or -245)-U*25
         if clear(c+U*(size*1.3),V(100,size*1.3+16,100)) then
             walker(c,size,R(0,TAU))
+            if ctx.venue then
+                for j=0,2 do
+                    moving("spark","charge",c+V(11,-8,0),V(10,10,14),Z,"pulse",j*TAU/3,1.65,60)
+                end
+            end
             local a=c-V(0,8,66);local b=c+V(0,-8,66)
             line("microtubule",a,b,9)
             for bead=0,17 do put("sphere","tissue2",a+(b-a)*bead/17,V(14,11,7)) end
@@ -270,7 +359,40 @@ local function dry(ctx,ocean)
     for i=0,7 do
         local n=sample((i+.35)/8);local p=n.p+n.r*(i%2==0 and 200 or -200);p=V(p.x,ground(p.x,p.z)-3,p.z)
         local size=V(R(150,240),R(110,180),R(45,65))
-        local rot=V(0,R(0,TAU),0);if mesh_clear("arch",p,size,rot) then put("arch",ocean and "reef" or "sandstone",p,size,rot,true) end
+        local rot=V(0,R(0,TAU),0)
+        -- The two feet can be on opposite canyon slopes. Bury both rims,
+        -- sampling the scaled tube after yaw around the vertical axis.
+        local right=V(math.cos(rot.y),0,-math.sin(rot.y))
+        local forward=V(math.sin(rot.y),0,math.cos(rot.y))
+        local base=p.y
+        for _,side in {-1,1} do
+            local foot=p+right*(side*size.x*.5)
+            for k=0,9 do
+                local angle=TAU*k/10
+                local q=foot+(right*(math.cos(angle)*size.x)+forward*(math.sin(angle)*size.z))*.095
+                base=math.min(base,ground(q.x,q.z)-4)
+            end
+        end
+        p=V(p.x,base,p.z)
+        if mesh_clear("arch",p,size,rot) then put("arch",ocean and "reef" or "sandstone",p,size,rot,true) end
+    end
+    if not ocean then
+        -- Small rallies of hot-air balloons over the canyon rim.
+        for group=0,7 do
+            local n=sample((group+.55)/8)
+            for k=0,2 do
+                local p=n.p+n.r*((group%2==0 and 1 or -1)*(98+48*k))+U*(58+22*k)+n.f*(k*53)
+                local size=34+((group*7+k*11)%16)
+                p=V(p.x,math.max(p.y,ground(p.x,p.z)+size+12),p.z)
+                if clear(p,V(size,size,size)) then
+                    put("balloon",(group+k)%2==0 and "silk_coral" or "silk_blue",p,V(size,size*1.25,size))
+                    box("metal",p-U*(size*.74),V(5,3.8,5))
+                    for _,s in {-1,1} do
+                        line("metal",p-U*(size*.55)+n.r*(s*size*.10),p-U*(size*.72)+n.r*(s*2),.34)
+                    end
+                end
+            end
+        end
     end
     if ocean then
         seed(ctx.seed+81919)
@@ -305,9 +427,23 @@ local function dry(ctx,ocean)
         end
         for school=0,11 do
             local n=sample((school+R(.1,.9))/12);local p=n.p+n.r*(school%2==0 and 130 or -130)+U*R(10,45)
-            if clear(p,V(65,45,65)) then for k=0,59 do moving("fish","fish"..(school%5),p+V(R(-35,35),R(-14,14),R(-35,35)),V(5,5,5),Z,"swim",R(0,TAU),R(.1,.18),R(40,100)) end end
+            if clear(p,V(82,45,70)) then
+                for k=0,59 do
+                    local offset=V(R(-35,35),R(-14,14),R(-35,35))
+                    moving("fish","fish"..(school%5),p+offset,V(5,5,5),Z,"swim",school+k*.003,.14,42)
+                end
+            end
         end
-        for swarm=0,6 do local n=sample((swarm+.5)/7);local p=n.p+n.r*230+U*60;for k=1,16 do moving("jelly","jelly",p+V(R(-70,70),R(-40,70),R(-70,70)),V(20,20,20),Z,"drift",R(0,TAU),.2,12) end end
+        for swarm=0,6 do
+            local n=sample((swarm+.5)/7)
+            local p=n.p+n.r*(swarm%2==0 and 122 or -122)+U*34
+            for k=1,16 do
+                local at=p+V(R(-38,38),R(-24,42),R(-38,38))
+                local size=10+(k*7+swarm)%19
+                if not clear(at,V(30,44,30)) then at+=U*90 end
+                moving("jelly",k%3==0 and "jelly_rose" or "jelly",at,V(size,size,size),Z,"drift",R(0,TAU),.2,12)
+            end
+        end
         for i=0,5 do local n=sample((i+.3)/6);moving("manta","manta",n.p+n.r*190+U*70,V(45,45,45),Z,"swim",R(0,TAU),.08,90) end
     end
 end
@@ -382,6 +518,9 @@ local function start_venue(ctx)
             -- Raked struts from the back wall to the roof's leading third.
             if (d//L)%2==0 then
                 line("metal",at_o(back+.3,top+1),at_o(back*.35,roofy+back*.15),.45)
+            end
+            if (d//L)%10==3 then
+                team(at_o(3,roofy+back*.09+(back*.5-2.4)*.18),f,o,yaw,d//100)
             end
             -- Billboards above the back wall, a lamp under the roof.
             if (d//L)%6==0 then
@@ -648,10 +787,178 @@ local function elite_spots(ctx)
         end
     end
 end
+-- Reserve a few separated sights before scattering trees, rocks and buildings.
+-- All motion stays inside each reservation. No random draws from the biome stream.
+local function sights(ctx)
+    if ctx.biome=="cell" then return end
+    for i=0,11 do
+        if ctx.biome~="desert" and i%2==0 then continue end
+        for attempt=0,5 do
+            local n=sample((i+.25+attempt*.08)/12)
+            local o=vector.normalize(V(n.r.x,0,n.r.z))*((i+attempt)%2==0 and 1 or -1)
+            local f=V(o.z,0,-o.x)
+            local yaw=math.atan2(o.x,o.z)
+            local p=n.p+o*(n.w+96+attempt*13)
+            local g=ground(p.x,p.z)
+            if ctx.biome=="city" then
+                local c=p+U*(78+14*(i%4))
+                if not free(c,V(54,27,54)) then continue end
+                venue(c,V(54,27,54))
+                -- Local X points towards the bow. All pieces share one drift phase.
+                local cloth=i%4==1 and "silk_coral" or "silk_blue"
+                local light=i%4==1 and "neon3" or "neon2"
+                local function air(mesh,m,q,size,roll)
+                    moving(mesh,m,c+q,size,V(0,yaw,roll or 0),"drift",i,.21,6)
+                end
+                -- Long gas cells form scalloped seams around the envelope.
+                air("sphere","shell",Z,V(82,34,34))
+                for j=0,9 do
+                    local a=j*TAU/10
+                    local rib=(U*math.sin(a)+o*math.cos(a))*7
+                    air("sphere","shell",rib,V(72,23,23))
+                end
+                for _,side in {-1,1} do
+                    air("sphere","deck",f*(side*18),V(5,35,35))
+                    air("box",cloth,-f*35+U*side*13,V(12,18,2),side*.46)
+                    air("box",cloth,-f*34+o*side*13,V(14,2,17))
+                    air("spark","beacon",-f*39+U*side*21,V(1.6,1.6,1.6))
+                    local pod=-f*17-U*12+o*side*14
+                    air("sphere","metal",pod,V(16,7,7))
+                    air("rod",light,pod-f*6,V(5.8,1.6,5),math.pi*.5)
+                    air("rod","deck",pod-f*7,V(3.5,1,3.5),math.pi*.5)
+                end
+                air("sphere",cloth,-f*32,V(23,23,23))
+                local cabin=f*5-U*19
+                air("sphere","deck",cabin,V(29,10,14))
+                air("sphere","shell",cabin-U*2,V(27,7,13))
+                for j=-2,2 do
+                    air("box","neon2",cabin+f*(j*4),V(3,2,14.6-j*j*.4))
+                end
+                -- Twin illuminated chevrons face the road.
+                for _,x in {-5,4} do
+                    for _,side in {-1,1} do
+                        air("box",light,f*x+U*(side*2.6)-o*18,V(2.4,7,1.7),side*.65)
+                    end
+                end
+            elseif ctx.biome=="forest" then
+                local bottom=math.max(g,ctx.water)
+                local h=math.clamp(n.p.y-bottom+36,54,220)
+                if bottom>n.p.y+18 or not clear(V(p.x,bottom+h*.5,p.z),V(69,h*.5+24,69)) then continue end
+                p=V(p.x,bottom,p.z)
+                venue(p+U*h*.5,V(69,h*.5+24,69))
+                local rot=V(0,yaw,0)
+                -- Overlapping rock shelves break the silhouette above and below the lip.
+                for j=-2,2 do
+                    local edge=math.abs(j)==2
+                    local q=p+f*(j*16)+o*(edge and 0 or 18)
+                    local top=h+(edge and 12+4*math.sin(i+j) or 0)
+                    local layers=math.ceil(top/28)
+                    for k=0,layers do
+                        local a=i*3+k*5+j
+                        local ledge=q+U*(k*top/layers-9)+o*(4*math.cos(a))
+                        put("rock2","moss",ledge,V(38+6*math.cos(a),57,43),V(0,a,0))
+                    end
+                    put("fern","fern",q+U*(top+13),V(22,16,22),rot,false)
+                end
+                for j=-3,3 do
+                    local q=p+f*(j*5)-o*(9+math.cos(j))
+                    local width=7+math.sin(j+i)
+                    put("rod",j%3==0 and "foam" or "cascade",q+U*(h*.5+2),V(width,h+6,width),rot,false)
+                    put("sphere","cascade",q+U*(h+3)+o*6,V(9,8,20),rot,false)
+                    moving("spark","foam",q+U*h-o*3.6,V(2,13,2),rot,"cascade",j*23,36+j,h)
+                    put("sphere","foam",q,V(15,9,21),Z,false)
+                end
+            elseif ctx.biome=="desert" then
+                p=V(p.x,g,p.z)
+                if i%3~=2 then
+                    local flat=true
+                    for k=0,11 do
+                        local a=k*TAU/12
+                        if math.abs(ground(p.x+34*math.cos(a),p.z+34*math.sin(a))-g)>6 then flat=false end
+                    end
+                    if not flat then continue end
+                end
+                if not clear(p+U*28,V(64,49,64)) then continue end
+                venue(p+U*28,V(64,49,64))
+                if i%3==0 then
+                    for j=-3,3 do
+                        local c=p+f*(j*10)
+                        local height=32-j*j*1.6
+                        if j<3 then line("ivory",c+U*height,c+f*10+U*(32-(j+1)^2*1.6),5) end
+                        put("sphere","ivory",c+U*height,V(7,7,7))
+                        for _,side in {-1,1} do
+                            local last=c+U*height
+                            for a=1,6 do
+                                local t=a*.32
+                                local q=c+o*(side*height*.65*math.sin(t))+U*height*math.cos(t)
+                                line("ivory",last,q,4-a*.39)
+                                last=q
+                            end
+                        end
+                    end
+                    local head=p+f*41+U*12
+                    local rot=V(0,yaw,0)
+                    put("sphere","ivory",head,V(19,22,25),rot)
+                    put("sphere","ivory",head+f*9-U*4,V(19,10,14),rot)
+                    for _,side in {-1,1} do
+                        put("sphere","metal",head+o*side*11+U*2,V(8,9,4),rot)
+                        for tooth=1,4 do
+                            local tip=head+f*(5+tooth*3)+o*side*4-U*7
+                            line("ivory",tip,tip-U*(tooth+1),1.6)
+                        end
+                    end
+                elseif i%3==1 then
+                    put("octagon","sandstone",p-U*9,V(83,20,83))
+                    for j=0,6 do
+                        local a=j*TAU/7
+                        local q=p+V(math.sin(a),0,math.cos(a))*26
+                        local cloth=j%2==0 and "silk_blue" or "silk_coral"
+                        for _,side in {-1,1} do
+                            put("box",cloth,q+V(math.cos(a),0,-math.sin(a))*side*3+U*4,V(9,.5,14),V(0,a,-side*.8))
+                        end
+                        line("metal",q,q+U*11,.28)
+                        put("spark","shell",q+U*11,V(1,1,1))
+                    end
+                else
+                    for j=1,36 do
+                        moving("spark","dust",p,V(4,2.4,4),Z,"vortex",j*2.39,3,68)
+                    end
+                end
+            else
+                local c=p+U*14
+                if g>c.y-19 or not clear(c,V(43,38,43)) then continue end
+                local foot=V(c.x,g,c.z)
+                if not clear((foot+c)*.5,V(8,(c.y-g)*.5,8)) then continue end
+                venue(c,V(43,38,43))
+                line("metal",foot,c,10)
+                put("sphere","glass",c,V(60,42,60))
+                for _,side in {-1,1} do
+                    put("octagon","shell",c+U*side*9,V(58,6,58))
+                    put("octagon","charge",c+U*side*6,V(60,1,60))
+                end
+                for k=0,11 do
+                    local a=k*TAU/12
+                    local q=c+V(math.sin(a),0,math.cos(a))*30
+                    line("shell",q-U*6,q+U*6,1.6)
+                end
+                local dish=c+U*23+f*12
+                line("shell",c+U*11+f*12,dish,1.5)
+                put("sphere","shell",dish,V(16,3,16),V(.7,yaw,0))
+                line("metal",dish,dish-o*5+U*6,.6)
+                put("spark","charge",dish-o*5+U*6,V(2,2,2))
+                line("shell",c+U*18,c+U*32,1)
+                put("spark","beacon",c+U*32,V(3,3,3))
+            end
+            break
+        end
+    end
+end
+
 return {build=function(ctx)
     -- The venue is high graphics only (ctx.venue), like Growing Guns' stadium.
     if ctx.venue then start_venue(ctx) end
     if ctx.venue then elite_spots(ctx) end
+    if ctx.venue then sights(ctx) end
     if ctx.biome=="city" then city(ctx)
     elseif ctx.biome=="forest" then forest(ctx)
     elseif ctx.biome=="cell" then cell(ctx)

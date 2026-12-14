@@ -158,6 +158,7 @@ pub struct View {
     pub camera: Camera,
     /// Headless shot of the first wizard, facing their current heading.
     pub portrait: bool,
+    pub bestiary: bool,
     pub fresh: bool,
     pub fx: crate::fx::Fx,
     pub marks: crate::marks::Marks,
@@ -240,6 +241,7 @@ impl View {
             cam_center: Vec3::ZERO,
             cam_height: 18.5,
             portrait: false,
+            bestiary: false,
             camera: Camera { pos: Vec3::new(0.0, 20.0, 12.0), target: Vec3::ZERO, fov_y: 42f32.to_radians(), near: 0.1 },
             fresh: true,
             fx: crate::fx::Fx::default(),
@@ -297,7 +299,7 @@ impl View {
         let wide = if l.corridor { 24.0 } else { 0.0 };
         let plane = |m: u32| {
             let h = chunk * 0.5;
-            let v = |x: f32, z: f32| Vertex { pos: [x, 0.0, z], normal: [0.0, 1.0, 0.0], uv: [0.0, 0.0] };
+            let v = |x: f32, z: f32| Vertex { pos: [x, 0.0, z], normal: [0.0, 1.0, 0.0], uv: [x / chunk + 0.5, z / chunk + 0.5] };
             let verts = [v(-h, -h), v(h, -h), v(h, h), v(-h, h)];
             ClusterMesh::build(&[Part { vertices: &verts, indices: &[0, 2, 1, 0, 3, 2], material: m }])
         };
@@ -346,6 +348,7 @@ impl View {
                 scene.aux[counts] = segs;
                 scene.aux[counts + 1] = isles;
                 scene.aux[counts + 2] = plazas;
+                crate::landmarks::ground(&mut scene.aux, l, lo, chunk);
                 let m = scene.add_material(Material { tint: [1.0; 3], layer: surface_layer(FLOOR, o), roughness: 0.95, flags: SURFACE, scale: 1.0, metal: 0.0 });
                 let mesh = scene.add_mesh(&plane(m));
                 scene.add_instance(mesh, Affine3A::from_translation(Vec3::new(x + chunk * 0.5, 0.0, z + chunk * 0.5)));
@@ -383,6 +386,7 @@ impl View {
         if let Some(&mat) = wall_mats.first() {
             let stone = look.material(&self.kits, &mut scene, mat);
             crate::scenery::build(&mut scene, l, stone.id);
+            crate::landmarks::build(&mut scene, l, stone.id);
             for side in [-1.0, 1.0] {
                 let at = l.gate_at() + Vec3::new(side * 2.08, 1.98, 0.81);
                 self.place(&mut look, &mut scene, "torch", Affine3A::from_translation(at));
@@ -506,6 +510,14 @@ impl View {
         self.probes = vec![Probe { axes: [amb; 6] }; grid.count()];
 
         self.light = lighting(w, amb);
+        if self.bestiary {
+            self.light.volumetric = None;
+            self.light.sun_color = Vec3::new(1.0, 0.89, 0.73);
+            self.light.sun_lux = 4.2;
+            self.light.sun_dir = Vec3::new(-0.55, 0.74, 0.56).normalize();
+            self.probes.fill(Probe { axes: [Vec3::new(0.38, 0.45, 0.58); 6] });
+            crate::bestiary::build(&mut scene, &self.kits, &mut look);
+        }
         self.skins.reserve(&mut scene);
         self.scene = scene;
         self.look = look;
@@ -561,6 +573,10 @@ impl View {
 
     /// Pose everything that moves, the camera and the nearest lights.
     pub fn pose(&mut self, gpu: &Gpu, renderer: &Renderer, w: &World, dt: f32) -> Result<(), String> {
+        if self.bestiary {
+            self.camera = crate::bestiary::camera();
+            return Ok(());
+        }
         let mut out: Vec<(usize, Affine3A, bool)> = Vec::new();
         // Bodies that flash white from a hit or are bloodied: (out range, flash, wounds).
         let mut marked: Vec<(std::ops::Range<usize>, f32, f32)> = Vec::new();
@@ -1211,8 +1227,9 @@ fn floor_record(scene: &mut Scene, l: &Level) -> usize {
     push_f32(a, l.sdf_o.y - 0.5);
     push_f32(a, l.sdf_w as f32);
     push_f32(a, l.sdf_h as f32);
-    let sdf_at = a.len() + 1;
+    let sdf_at = a.len() + 4;
     a.push(sdf_at as u32);
+    v3(a, linear3(b.mist_c) * b.mist * 0.027);
     for v in &l.sdf {
         push_f32(a, v.clamp(-40.0, 40.0));
     }

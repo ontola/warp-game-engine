@@ -371,9 +371,9 @@ impl Game for RallyGame {
         true
     }
 
-    fn player_joins(&mut self, name: Option<&str>, _color: Option<[f32; 3]>) -> bool {
+    fn join_player(&mut self, name: Option<&str>, _color: Option<[f32; 3]>) -> app::session::JoinResult {
         if !self.takes_joins() {
-            return false;
+            return app::session::JoinResult::Rejected;
         }
         // The solo rival already has a body, render pose and audio voice.
         self.touched = true;
@@ -385,7 +385,7 @@ impl Game for RallyGame {
         driving.seats += 1;
         driving.race.settings.bots = driving.seats;
         driving.race.settings.rivals -= 1;
-        true
+        app::session::JoinResult::Joined
     }
 
     fn split(&self) -> SplitLayout {

@@ -84,6 +84,9 @@ pub struct Step {
     /// sun map (what a shadow pass costs, on any machine).
     #[serde(default)]
     pub measure: bool,
+    /// Read scene editor metadata for state, expect and until in this step.
+    #[serde(default)]
+    pub inspect_tuning: bool,
     pub state: Option<String>,
     pub expect: Option<String>,
     /// Tick (with this step's controls) until this pointer passes the
@@ -180,6 +183,10 @@ fn check(state: &Value, pointer: &str, step: &Step) -> (Value, bool) {
     (got, ok)
 }
 
+fn tuning_snapshot(game: &dyn Game) -> Result<Value, String> {
+    game.scene_tuning().map(|t| t.snapshot()).ok_or_else(|| "this game exposes no scene controls".into())
+}
+
 /// Run a script; `base` resolves reference images. Returns failed checks.
 pub fn run(game: &mut dyn Game, headless: &mut Headless, script: &Script, out: &Path, base: &Path) -> Result<usize, String> {
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
@@ -257,7 +264,11 @@ fn run_steps(game: &mut dyn Game, mut headless: Option<&mut Headless>, script: &
                 mix.render(&mut headless.recorded[start..], 2);
             }
             if let Some(pointer) = &step.until {
-                let state: Value = game.state().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+                let state: Value = if step.inspect_tuning {
+                    tuning_snapshot(game)?
+                } else {
+                    game.state().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null)
+                };
                 if check(&state, pointer, step).1 { reached = Some(t + 1); break; }
             }
         }
@@ -333,6 +344,7 @@ fn run_steps(game: &mut dyn Game, mut headless: Option<&mut Headless>, script: &
             }
         }
         let state = || -> Result<Value, String> {
+            if step.inspect_tuning { return tuning_snapshot(game); }
             let text = game.state().ok_or("this game exposes no state")?;
             serde_json::from_str(&text).map_err(|e| format!("game state is not JSON: {e}"))
         };
@@ -410,6 +422,16 @@ mod tests {
             match e { TextEvent::Insert(s) | TextEvent::Paste(s) => self.typed += &s, TextEvent::Backspace => { self.typed.pop(); } _ => {} }
         }
         fn state(&self) -> Option<String> { Some(json!({ "seats": self.seats.len(), "typed": self.typed }).to_string()) }
+    }
+
+    #[test]
+    fn inspecting_an_absent_editor_does_not_fall_back_to_game_state() {
+        let mut game = Seats { seats: vec![], ticks: vec![], typed: String::new() };
+        let script = serde_json::from_str(r#"{"steps":[
+            {"inspect_tuning":true,"expect":"/seats","equals":0}
+        ]}"#).unwrap();
+        let err = run_steps(&mut game, None, &script, Path::new("."), Path::new(".")).unwrap_err();
+        assert_eq!(err, "this game exposes no scene controls");
     }
 
     #[test]

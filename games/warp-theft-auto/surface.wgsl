@@ -813,6 +813,52 @@ fn pm_cape_fields(p: vec2<f32>, grass: vec3<f32>, aa: f32) -> vec3<f32> {
     return mix(grass,soil,cover);
 }
 
+// Soft clumps and short fibres share one noise sample per scale for colour
+// and relief. The last two components are its analytic slopes in the XZ plane.
+fn pm_ground_grain(q: vec2<f32>) -> vec3<f32> {
+    let i=floor(q);
+    let f=fract(q);
+    let u=f*f*(3.0-2.0*f);
+    let a=pm_hash(i);
+    let b=pm_hash(i+vec2<f32>(1,0));
+    let c=pm_hash(i+vec2<f32>(0,1));
+    let d=pm_hash(i+vec2<f32>(1,1));
+    let low=mix(a,b,u.x);
+    let high=mix(c,d,u.x);
+    let slope=6.0*f*(1.0-f)*vec2<f32>(mix(b-a,d-c,u.y),high-low);
+    return vec3<f32>(mix(low,high,u.y)-.5,slope);
+}
+
+fn pm_ground_detail(p: vec2<f32>, fw: f32) -> vec3<f32> {
+    let turn=mat2x2<f32>(vec2<f32>(.8,.6),vec2<f32>(-.6,.8));
+    let clumps=pm_ground_grain(turn*p*7.3);
+    var detail=vec3<f32>(clumps.x,clumps.yz*turn)*warp_fade(.060,fw);
+    if fw<.055 {
+        let grain=pm_ground_grain(p*vec2<f32>(34.0,18.0));
+        detail+=grain*vec3<f32>(.87,1.0,.53)*warp_fade(.022,fw);
+    }
+    return detail;
+}
+
+// Randomly oriented fallen leaves on the woodland floor. Their tapered
+// halves catch different amounts of light along the central fold.
+fn pm_leaf_litter(p: vec2<f32>, fw: f32, ground: vec3<f32>, cover: f32) -> vec3<f32> {
+    let uv=p*5.7;
+    let seed=warp_h23(floor(uv));
+    let q=fract(uv)-.5-.29*(seed.xy-.5);
+    let angle=seed.z*6.283185;
+    let axis=vec2<f32>(cos(angle),sin(angle));
+    let along=dot(q,axis);
+    let across=dot(q,vec2<f32>(-axis.y,axis.x));
+    let lengthwise=along/(.21+.12*seed.y);
+    let width=(.07+.06*seed.x)*(1.0-lengthwise*lengthwise);
+    let edge=max(.01,fw*3.0);
+    let leaf=1.0-smoothstep(width-edge,width+edge,abs(across));
+    let pigment=mix(vec3<f32>(.071,.035,.017),vec3<f32>(.42,.235,.061),fract(seed.z*17.3));
+    let fold=.73+.40*smoothstep(-edge,edge,across);
+    return mix(ground,pigment*fold,leaf*cover*warp_fade(.020,fw));
+}
+
 fn pm_cape_ground(s: SurfaceIn, aa: f32) -> SurfaceOut {
     let p=s.p.xz;
     let weather=sin(.015*p.x+.022*p.y)+.53*cos(.034*p.y-.010*p.x);
@@ -831,18 +877,29 @@ fn pm_cape_ground(s: SurfaceIn, aa: f32) -> SurfaceOut {
     color=mix(color,vec3<f32>(.097,.13,.066),woodland);
     color=mix(color,vec3<f32>(.194,.159,.110),heath);
     color=mix(color,vec3<f32>(.297,.290,.255),granite);
+    var normal=s.n;
     if !SURFACE_LOW_DETAIL {
-        let tufts=pm_scorch_noise(p*.37)*.7+pm_scorch_noise(p*1.29)*.3;
+        let fw=max(length(s.dx),length(s.dy));
+        let tufts=pm_scorch_noise(p*.37)*.63+pm_scorch_noise(p*1.29)*.37;
         let striae=sin(dot(p,vec2<f32>(1.34,.59))+4.0*tufts);
         let swath=sin(.65*p.y+.074*p.x+1.25*sin(.033*p.x));
-        color*=1.0+.30*(tufts-.5)+.082*meadow*swath+.12*granite*striae;
-        let resolved=1.0-smoothstep(.028,.20,aa);
-        if resolved>0.0 {
-            let blade=pm_scorch_noise(p*vec2<f32>(6.4,3.7))-.5;
-            color+=resolved*blade*mix(vec3<f32>(.073,.083,.021),vec3<f32>(.050,.048,.044),granite);
+        var detail=vec3<f32>(0.0);
+        if fw<.15 {
+            detail=pm_ground_detail(p,fw);
+            normal=normalize(s.n-.085*vec3<f32>(detail.y,0.0,detail.z));
+        }
+        // Open patches of warm humus between cooler mossy hummocks. Let
+        // exposed rock and heath break through on the steep, higher slopes.
+        let woods=woodland*(1.0-.62*heath)*(1.0-granite);
+        let humus=smoothstep(.35,.68,tufts-.23*detail.x);
+        color=mix(color,vec3<f32>(.136,.081,.038),woods*humus);
+        color*=1.0+.55*(tufts-.5)+.082*meadow*swath+.12*granite*striae;
+        color*=1.0+detail.x*mix(.72,.36,granite);
+        if woods>0.0 && fw<.05 {
+            color=pm_leaf_litter(p,fw,color,woods*(.38+.62*humus));
         }
     }
-    return SurfaceOut(pm_cape_fields(p,color,aa),s.n,mix(.91,.81,granite),0.0,vec3<f32>(0.0));
+    return SurfaceOut(pm_cape_fields(p,color,aa),normal,mix(.91,.81,granite),0.0,vec3<f32>(0.0));
 }
 
 // Stony trail faces use metre-scale course coordinates in the untextured mesh.
@@ -876,6 +933,7 @@ fn pm_cape_gravel(s: SurfaceIn, aa: f32) -> SurfaceOut {
     let gravel=mix(vec3<f32>(.147,.121,.088),vec3<f32>(.294,.238,.168),variation);
     var color=mix(gravel,vec3<f32>(.155,.117,.080),compact*.72);
     var rough=.94-.12*compact;
+    var normal=s.n;
     if !SURFACE_LOW_DETAIL {
         let resolved=1.0-smoothstep(.036,.145,footprint);
         let coarse=1.0-smoothstep(.17,.46,footprint);
@@ -884,16 +942,20 @@ fn pm_cape_gravel(s: SurfaceIn, aa: f32) -> SurfaceOut {
             color+=vec3<f32>(.103,.087,.066)*grit*coarse;
         }
         if resolved>0.0 {
+            let detail=pm_ground_detail(p,footprint);
             let chips=pm_gravel_chip(p,6.3,aa)+.5*pm_gravel_chip(p.yx+12.3,11.1,aa);
-            color+=vec3<f32>(.23,.22,.19)*chips*resolved*(1.0-.52*compact);
+            let loose=1.0-.52*compact;
+            color*=1.0+(.72*chips*resolved+.57*detail.x)*loose;
+            normal=normalize(s.n-.075*loose*vec3<f32>(detail.y,0.0,detail.z));
         }
     }
     if fringe>0.0 {
         let land=pm_cape_ground(s,aa);
         color=mix(color,land.albedo,fringe);
+        normal=normalize(mix(normal,land.normal,fringe));
         rough=mix(rough,land.rough,fringe);
     }
-    return SurfaceOut(color,s.n,rough,0.,vec3<f32>(0));
+    return SurfaceOut(color,normal,rough,0.,vec3<f32>(0));
 }
 
 fn game_surface(s: SurfaceIn) -> SurfaceOut {
@@ -976,14 +1038,30 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
         let path=pm_band(min(abs(p.x+p.y),abs(p.x-p.y)),1.15,aa);
         let tile=pm_band((fract(s.p.x/1.4+0.5)-0.5)*1.4,.034,aa);
         if s.kind==4u {
-            let mown=select(.92,1.03,fract((s.p.x+s.p.z*.35)/4.0)>.5);
-            // The clipped turf underneath the blades also carries the lawn at
-            // distance. Filter the fine colour variation as it becomes subpixel.
-            let cut=vec2<f32>(s.p.x+s.p.z*.35,s.p.z-s.p.x*.35);
-            let thatch=(pm_hash(floor(cut*vec2<f32>(42.,18.)))-.5)
-                *(1.-smoothstep(.012,.055,aa));
-            let turf=s.tint*(mown+.22*thatch);
-            out.albedo=mix(turf,vec3<f32>(.57,.49,.34),path);
+            let cut=s.p.x+s.p.z*.35;
+            let mown=.92+.11*pm_band(fract(cut*.25-.25)-.5,.25,aa*.25);
+            var turf=s.tint*mown;
+            var sand=vec3<f32>(.57,.49,.34);
+            if SURFACE_LOW_DETAIL {
+                let stripe=vec2<f32>(cut,s.p.z-s.p.x*.35);
+                let thatch=pm_hash(floor(stripe*vec2<f32>(42.,18.)))-.5;
+                turf+=s.tint*.22*thatch*(1.-smoothstep(.012,.055,aa));
+            } else {
+                let fw=max(length(s.dx),length(s.dy));
+                let patches=pm_scorch_noise(s.p.xz*.78)-.5;
+                var detail=vec3<f32>(0.0);
+                if fw<.15 {
+                    detail=pm_ground_detail(s.p.xz,fw);
+                    out.normal=normalize(s.n-mix(.14,.07,path)*vec3<f32>(detail.y,0.0,detail.z));
+                }
+                // Worn grass and compacted grit soften both sides of each
+                // diagonal without changing the turf cutout or tyre grip.
+                let border=pm_band(min(abs(p.x+p.y),abs(p.x-p.y))-1.15,.14,aa+.09);
+                turf*=1.0+.32*patches+.66*detail.x;
+                turf=mix(turf,vec3<f32>(.20,.17,.073),.52*border);
+                sand*=.91+.14*patches+.26*detail.x-.22*border;
+            }
+            out.albedo=mix(turf,sand,path);
             out.rough=mix(.96,out.rough,path);
         } else {
             let ring=pm_band(length(p)-9.5,.32,aa);

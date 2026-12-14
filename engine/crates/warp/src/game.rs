@@ -145,6 +145,8 @@ pub struct LuaGame {
 
 #[path = "online_game.rs"]
 mod online_game;
+#[path = "mod_content.rs"]
+mod mod_content;
 
 /// The start menu's items: Joep's convention for every Splitscreen Club game
 /// (the title on top, Resume, then New round; no button hints).
@@ -259,6 +261,7 @@ impl LuaGame {
         g.host.mods_from_env();
         g.flush_log();
         g.inline_sounds();
+        g.mod_content();
         g.start_new();
         g.load_editor_pages();
         Ok(g)
@@ -316,9 +319,11 @@ impl LuaGame {
     pub fn reload(&mut self) -> Vec<String> {
         let mut lines = self.core().sounds.bank.scan();
         lines.extend(self.surface.scan());
+        let before = self.host.generation();
         let changed = self.host.poll();
         self.flush_log();
         if !changed.is_empty() { self.inline_sounds(); }
+        if self.host.generation() != before { self.mod_content(); }
         // An edit on disk wins over temporary changes.
         if changed.iter().any(|n| *n == self.main_name()) { self.trial = None; }
         // Changed modules that already ran init get `reload()` instead.
@@ -365,6 +370,7 @@ impl LuaGame {
         for m in self.host.modules() { let _ = m.state().clear(); }
         self.inited.clear();
         self.say("restarted".into());
+        self.mod_content();
         self.start_new();
     }
 
@@ -943,6 +949,7 @@ impl LuaGame {
             }
             self.flush_log();
             self.trial = Some(after);
+            self.mod_content();
             self.reloaded(&main);
             self.load_editor_pages();
             let broken = self.errors();
@@ -1406,7 +1413,7 @@ impl Game for LuaGame {
     // A new seat reaches a Luau game through the page's seats (`page_seats`,
     // then its `player_joined` hook), up to four people.
     fn takes_joins(&self) -> bool { self.core().roster.iter().filter(|p| !p.bot).count() < 4 }
-    fn player_joins(&mut self, _name: Option<&str>, _color: Option<[f32; 3]>) -> bool { self.takes_joins() }
+    fn join_player(&mut self, _name: Option<&str>, _color: Option<[f32; 3]>) -> app::session::JoinResult { self.takes_joins().into() }
     // Under a desktop party host: the join hint and "<name> joined the game".
     fn notice(&mut self) -> Option<String> { self.party.as_mut()?.take_notice() }
 

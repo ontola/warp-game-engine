@@ -63,13 +63,15 @@ local function action(b: any, kind: string, duration: number)
 	if kind=="stagger" then b.tell="Opening! Strike now" end
 end
 
-function M.start(stage: any, people: number, hurt: any)
+function M.start(stage: any, people: number, hurt: any, extra: any?)
 	M.stop()
-	local id=stage.id
+	local id=if extra then extra.puppet else stage.id
 	local d=cast[id]
-	local hp=math.floor((136+id*13)*(1+0.65*(clamp(people,1,4)-1)))
+	local base=if extra then extra.hp else 136+id*13
+	local hp=math.floor(base*(1+0.65*(clamp(people,1,4)-1)))
 	local x=stage.x+4.4
-	actor={id=id,name=d.name,hp=hp,maxhp=hp,phase=1,dead=false,x=x,y=stage.y,
+	actor={id=id,name=if extra then extra.name else d.name,hp=hp,maxhp=hp,phase=1,dead=false,x=x,y=stage.y,
+		tempo=if extra then extra.tempo else 1,
 		home=x,floor=stage.y,origin=stage.x,face=-1,hurt=hurt,round=0,lanes={},ink=d.ink,
 		fx=if id==6 then "aqua" elseif id==1 or id==7 then "ember" else "gold"}
 	action(actor,"intro",2.0)
@@ -248,7 +250,8 @@ local patterns={apples,claws,train,owl,worm,whale,dragon,clock}
 function M.tick(dt: number,keepers: any)
 	local b=actor
 	if not b then return end
-	b.time=math.min(b.duration,b.time+dt)
+	-- One clock keeps the puppet, warnings and hit boxes in step.
+	b.time=math.min(b.duration,b.time+dt*b.tempo)
 	local t=b.time/b.duration
 	if b.dead then
 		Puppets.pose(b.id,b.x,b.y,b.face,"dead",t)

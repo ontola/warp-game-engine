@@ -106,6 +106,38 @@ pub fn base_rule(id: u32) -> u32 { id & 0xff }
 /// The region kind of a `kind_rule` id.
 pub fn rule_kind(id: u32) -> u32 { (id >> 8) & 0xff }
 
+/// Cached cells belong to one terrain and one placement rule configuration.
+/// Keep a weak reference so replacement cannot reuse the same address, without
+/// retaining a discarded road network. Camera motion leaves the cells intact.
+pub struct CellCache<K, V> {
+    inputs: Option<(u32, Style, Option<std::sync::Weak<world_constraints::World>>, K)>,
+    cells: HashMap<(i32, i32), V>,
+}
+
+impl<K, V> Default for CellCache<K, V> {
+    fn default() -> Self { Self { inputs: None, cells: HashMap::new() } }
+}
+
+impl<K: PartialEq, V> CellCache<K, V> {
+    pub fn cells_for(&mut self, seed: u32, style: &Style,
+        constraints: Option<&std::sync::Arc<world_constraints::World>>, rules: K,
+    ) -> &mut HashMap<(i32, i32), V> {
+        let world = constraints.map(std::sync::Arc::downgrade);
+        let same = self.inputs.as_ref().is_some_and(|(s, terrain, old, key)| {
+            *s == seed && terrain == style && key == &rules && match (old, &world) {
+                (Some(a), Some(b)) => a.ptr_eq(b),
+                (None, None) => true,
+                _ => false,
+            }
+        });
+        if !same {
+            self.cells.clear();
+            self.inputs = Some((seed, *style, world, rules));
+        }
+        &mut self.cells
+    }
+}
+
 /// The procedural terrain and its forest (terrain_field, forest_field),
 /// bent to the world's constraints when it has any.
 pub struct TerrainWorld<'a> {

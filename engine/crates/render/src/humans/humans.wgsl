@@ -252,6 +252,12 @@ fn select_match(@builtin(global_invocation_id) gid:vec3<u32>) {
         joints.x=pack2x16float(unpack2x16float(joints.x)+vec2<f32>(0.15,-0.15)*counter);
         joints.z=pack2x16float(unpack2x16float(joints.z)+vec2<f32>(0.025,0.09)*counter);
     }
+    // Both hands grip the lower edge. Keep the jump but suppress independent waves.
+    if crowd_seats[seat_id].shape.y > 0. {
+        joints.x=pack2x16float(vec2f(-2.78));
+        joints.y=pack2x16float(vec2f(-0.25));
+        joints.z=0u;
+    }
     let legs=spectator_legs(a,crowd_mood.x,joints,travel,speed,crouch+jump.compression,jump.tuck);
     store_seat(slot,SeatLight(seat_id,pack2x16float(energy.rg),pack2x16float(vec2<f32>(energy.b,blast_turn_at(escape,crowd_mood.x))),
         pack4x8snorm(vec4<f32>(direction,sun)),joints,legs),a);
@@ -627,7 +633,7 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
 }
 @vertex fn crowd_strand(@builtin(vertex_index) vertex:u32,@builtin(instance_index) idx:u32)->V {
     let count=u32(camera.settings.w);
-    let start=6144u*STRIP_VERTICES;
+    let start=6144u*FIBRE_VERTICES;
     let close=vertex>=start;
     let id=vertex%start;
     let seat=draw_ids[select(3u*count+idx,4u*count-1u-idx,close)];
@@ -658,7 +664,7 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
     let pixel=max(v.pos.w,0.01)/camera.settings.y;
     let detail=select(0.,extra,style>=4u);
     let width=select(.31,.67,style==4u);
-    let radius=fibre.radius*a.size_phase.y*select(mix(1.,width,detail),width*detail,id>=1536u*STRIP_VERTICES);
+    let radius=fibre.radius*a.size_phase.y*select(mix(1.,width,detail),width*detail,id>=1536u*FIBRE_VERTICES);
     let filtered=max(radius,0.78*pixel);
     v.world+=across*(fibre.side*filtered);
     v.pos=camera.vp*vec4f(v.world,1.);

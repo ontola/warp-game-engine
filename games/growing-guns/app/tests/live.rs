@@ -79,6 +79,17 @@ fn headless_game_under_live_control() {
     };
     let state = |r: &Value| r["structuredContent"].clone();
 
+    let inspect = tools["tools"].as_array().unwrap().iter()
+        .find(|t| t["name"] == "inspect_scene").expect("missing scene inspection");
+    assert_eq!(inspect["annotations"]["readOnlyHint"], true);
+    let choices = &inspect["inputSchema"]["properties"]["index"]["oneOf"];
+    let panel = state(&call("inspect_scene", json!({})));
+    let controls = panel["controls"].as_array().unwrap();
+    assert!(!controls.is_empty());
+    assert_eq!(choices.as_array().unwrap().len(), controls.len());
+    assert_eq!(choices[0]["title"], controls[0]["label"]);
+    assert_eq!(state(&call("inspect_scene", json!({"index": 0}))), controls[0]);
+
     let s = call("match_state", json!({}));
     assert_eq!(state(&s)["players"].as_array().unwrap().len(), 4);
     assert_eq!(state(&s)["session"], "local");

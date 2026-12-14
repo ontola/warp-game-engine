@@ -29,6 +29,51 @@ https://claude.ai/artifact/3JsWpJxd2aiEKSvsYxQGe3
   The same sandbox rules as every module (no os/io, `math.random`, clock;
   step budget; memory cap).
 
+## Passing content to a Luau game
+
+A game can opt in by exporting a `mod_content(packs)` hook. A mod file
+under `$WARP_MODS/orchard/items.luau` might return the following data.
+
+```lua
+return { content = { fruit = { { id = "pear", points = 3 } } } }
+```
+
+Each game script that exports the hook receives its own snapshot. The
+host calls it before `init` on load and restart, then after a successful
+script change or removal, before any `reload` or new `init` hooks. Only
+game scripts receive the callback. Mod scripts can still run their usual
+hooks. Each entry has the folder ID, full module name and a private copy
+of its `content` table. Entries follow module path order. The array is
+empty when there are no contributions. Rebuild the catalogue from it so
+switching off a mod removes its entries.
+
+```lua
+local fruit = {}
+return {
+    mod_content = function(packs)
+        local nextFruit = {}
+        for _, pack in packs do
+            -- pack.id == "orchard", pack.source == "+orchard/items.luau"
+            for _, item in pack.content.fruit or {} do
+                nextFruit[pack.id .. "/" .. item.id] = item.points
+            end
+        end
+        fruit = nextFruit
+    end,
+}
+```
+
+Use plain tables with string or finite number keys. Values can be plain
+tables, strings, finite numbers or booleans. Each file can contribute up
+to 4,096 entries in total, 64 KiB of string data including keys and 16
+levels of tables. Repeated references count each time. The host logs and
+skips exports outside these limits, including cycles, functions and
+tables with metatables. A script load error keeps the previous exports.
+Games define their own fields and validate them before use.
+
+[Hollowhearth's mod guide](../../games/hollowhearth/MODS.md) shows a
+complete registration library and playable examples using this hook.
+
 ## In a browser (and the Android host)
 
 There is no environment there. The page (lobbies/game-room/host

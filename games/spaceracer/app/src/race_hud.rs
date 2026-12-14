@@ -160,6 +160,13 @@ pub fn draw(
     let dim = [157, 206, 226, 200];
     let cyan = [0.25, 0.85, 1., 0.75];
     let racers = race.pilots.len();
+    if race.retired(i) {
+        v.text("RETIRED", [w * 0.5, 8.], 32., TextAlign::Center, white);
+        if !race.over {
+            v.text("Waiting for the other pilots", [w * 0.5, 52.], 14., TextAlign::Center, dim);
+            return;
+        }
+    }
     if race.over {
         if p.finished {
             v.text(&placement(d.rank, racers), [w * 0.5, 8.], 38., TextAlign::Center, placement_color(d.rank));
@@ -171,10 +178,14 @@ pub fn draw(
             let other = &race.drivers[j];
             v.text(&other.rank.to_string(), [24., y], 13., TextAlign::Left, dim);
             v.text(&other.name, [52., y], 13., TextAlign::Left, white);
+            let result = match other.finish_time {
+                Some(t) => format!("{t:.2}s"),
+                None if race.retired(j) => "RETIRED".into(),
+                None if race.grand_prix && race.clock < race.balance.race_timeout => "ON TRACK".into(),
+                None => "DNF".into(),
+            };
             v.text(
-                &other
-                    .finish_time
-                    .map_or("DNF".into(), |t| format!("{t:.2}s")),
+                &result,
                 [294., y],
                 12.,
                 TextAlign::Right,
@@ -234,6 +245,10 @@ pub fn draw(
             dim,
         );
         return;
+    }
+    if race.grand_prix || race.ships[i] != Default::default() {
+        let mode = if race.grand_prix { "GP - " } else { "" };
+        v.text(&format!("{mode}{}", race.ships[i].name()), [40., 45.], 10., TextAlign::Left, dim);
     }
     v.text(&d.name, [40., 12.], 12., TextAlign::Left, white);
     v.text(
@@ -320,7 +335,7 @@ pub fn draw(
         "SLIDING"
     } else if p.slipstream > 0.2 {
         "SLIPSTREAM"
-    } else if p.lap == 1 {
+    } else if p.lap == 1 && race.laps > 1 && !race.infinite_boost {
         "BOOST ON LAP 2"
     } else {
         ""
@@ -401,6 +416,20 @@ pub fn draw(
             dim,
         );
     }
+    if race.countdown <= 0. && !p.airborne && !d.checkpoint.missed {
+        if let Some((side, pad)) = race.world.track.route_ahead(p.distance, (p.speed * 1.25).clamp(300., 650.)) {
+            let fast = if pad.dead_side != 0. { "JUMP" } else { "BOOST" };
+            let (left, right) = if side < 0. { (fast, "REPAIR") } else { ("REPAIR", fast) };
+            for (sign, label, align) in [(-1., left, TextAlign::Right), (1., right, TextAlign::Left)] {
+                let color = match label {
+                    "REPAIR" => [122, 255, 170, 245],
+                    "JUMP" => [255, 185, 85, 245],
+                    _ => [100, 235, 255, 245],
+                };
+                v.text(label, [w * 0.5 + sign * 18., 36.], 15., align, color);
+            }
+        }
+    }
     if d.checkpoint.missed {
         v.text(
             "CHECKPOINT MISSED",
@@ -410,7 +439,7 @@ pub fn draw(
             [255, 150, 100, 245],
         );
         v.prompt("Y", "RESET", [w * 0.5, height * 0.28 + 45.], 15., true, white);
-    } else if p.airborne {
+    } else if p.airborne && !race.grand_prix {
         v.prompt("Y", "RESET", [w * 0.5, height * 0.9], 13., true, white);
     }
     if race.countdown > 0. {

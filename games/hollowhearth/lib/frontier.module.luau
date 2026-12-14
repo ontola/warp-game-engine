@@ -3,21 +3,27 @@
 local T = require("content/tiles")
 local World = require("lib/world")
 local Keepers = require("lib/keepers")
+local Outfits = require("lib/outfits")
 local Spells = require("lib/spells")
 local Ground = require("lib/stage-ground")
 local Guardians = require("lib/guardians")
 local Scenery = require("lib/scenery")
 local Bell = require("lib/call-bell")
+local Mods = require("lib/mod-content")
 local v = vector.create
 local abs, clamp = math.abs, math.clamp
 local M = {}
 local fight: any = nil
+local challenge: any = nil
+local victories = {}
 local hurt: any
 local discovered, cleared = 0, 0
 local RING = "UP   Ring the bell"
 
 function M.init(clock: number, damage: any)
 	fight, hurt = nil, damage
+	challenge = nil
+	table.clear(victories)
 	discovered, cleared = 0, 0
 	Guardians.init(clock)
 	Scenery.init(clock)
@@ -59,20 +65,60 @@ local function party(s: any): {any}
 	return out
 end
 
-local function start(s: any)
-	fight = s
-	Guardians.start(s,#party(s),hurt)
-	sound.play("pickup",{at=v(s.x-7.55,s.y+2,0), pitch=0.65})
+local function start(s: any, extra: any?)
+	fight,challenge = s,extra
+	Guardians.start(s,#party(s),hurt,extra)
+	local x=if extra then s.x+Bell.encoreX else s.x-7.55
+	sound.play("pickup",{at=v(x,s.y+2,0), pitch=if extra then 1.15 else 0.65})
 end
 
 local function stop()
 	Guardians.stop()
-	fight = nil
+	fight,challenge = nil,nil
+end
+
+-- Each stage's second bell presents one visitor at a time in catalogue
+-- order. Keep the results separate from the eight field guide stamps.
+function M.defeated(key: string): boolean
+	return victories[key]==true
+end
+
+local function next_challenge(s)
+	if not s.challenges then return nil end
+	for _,definition in s.challenges do
+		if not victories[definition.key] then return definition end
+	end
+	return nil
+end
+
+function M.mods(catalog)
+	for _,s in World.places do s.challenges=nil end
+	local results,active={},nil
+	for _,d in catalog.bosses do
+		local s=World.places[d.site]
+		s.challenges=s.challenges or {}
+		table.insert(s.challenges,d)
+		results[d.key]=M.defeated(d.key)
+		if challenge and challenge.key==d.key and s==fight then active=d end
+	end
+	victories=results
+	-- A removed or relocated visitor must take its props and hit boxes
+	-- with it. An edit in place leaves the ongoing animation undisturbed.
+	if challenge then
+		if active then challenge=active else stop() end
+	end
+	for _,k in Keepers.list() do
+		if k.bookPage and k.bookPage>=Mods.pages then k.bookPage=1 end
+	end
 end
 
 local function explore(k: any, seat: any)
 	local s = near(k)
-	k.guide = k.mode ~= "make" and seat.held and seat.held.right
+	k.guide = k.mode == "play" and seat.held and seat.held.right
+	if k.guide and seat.pressed and (seat.pressed.left_shoulder or seat.pressed.right_shoulder) then
+		k.bookPage = ((k.bookPage or 0) + (if seat.pressed.right_shoulder then 1 else -1)) % Mods.pages
+		k.journal = k.bookPage>0
+	end
 	k.atBell = false
 	k.prompt = nil
 	if not k.alive or k.mode~="play" then return end
@@ -89,7 +135,13 @@ local function explore(k: any, seat: any)
 	if abs(k.body.x-(s.x-7.55))<2.4 and abs(k.body.y-s.y)<1.9 then
 		local id = Spells.stage_wand(s.id)
 		if (k.inv[id] or 0)==0 then
-			M.equip(k,id)
+			-- A bell pickup must not interrupt a blade combo or a full draw.
+			local hat,tool = Outfits.list[k.hat],Keepers.selected(k)
+			if hat and ((hat.family=="lion" and tool.kind=="blade") or (hat.family=="swift" and tool.id==Spells.BOW)) then
+				k.inv[id] = 1
+			else
+				M.equip(k,id)
+			end
 			Keepers.toast(k,Spells.stage_name(s.id) .. "  /  " .. Spells.stage_hint(s.id))
 			sound.play("pickup",{at=v(k.body.x,k.body.y,0),pitch=1.28})
 		end
@@ -102,6 +154,17 @@ local function explore(k: any, seat: any)
 		elseif fight~=s then
 			k.prompt = "A bell is ringing in " .. fight.name
 		end
+	elseif s.challenges and abs(k.body.x-(s.x+Bell.encoreX))<2.4 and abs(k.body.y-s.y)<1.9 then
+		local extra=next_challenge(s)
+		if not extra then
+			k.prompt="Encore complete"
+		elseif not fight then
+			k.prompt="UP   Challenge "..extra.name
+			k.atBell=true
+			if not k.usedUp and not k.guide and seat.pressed and seat.pressed.up then start(s,extra) end
+		elseif fight~=s then
+			k.prompt="A bell is ringing in " .. fight.name
+		end
 	elseif fight~=s then
 		k.prompt = Ground.hints[s.id]
 	end
@@ -113,7 +176,14 @@ local function battle(dt: number)
 	if #members==0 and not boss.dead then stop() return end
 	Guardians.tick(dt,members)
 	if not boss.dead then return end
-	if not fight.cleared then
+	if challenge then
+		if not M.defeated(challenge.key) then
+			victories[challenge.key]=true
+			if not challenge.reward or not Mods.grant(challenge.reward) then
+				for _,k in members do Keepers.toast(k,challenge.name.." defeated!") end
+			end
+		end
+	elseif not fight.cleared then
 		fight.cleared = true
 		cleared += 1
 		for _,k in members do
@@ -137,17 +207,22 @@ function M.tick(dt: number, input: any, report: any)
 			Scenery.show(s)
 			s.shown = true
 		end
-		Bell.tick(s,t,s.cleared==true,fight==s)
+		Bell.tick(s,t,s.cleared==true,fight==s and not challenge)
+		Bell.encore(s,t,fight==s and challenge~=nil)
 		Ground.tick(s,t,dt,keepers,hurt)
 	end
 	Scenery.tick(t)
 	report.discovered, report.cleared = discovered, cleared
+	report.challenges=if next(victories) then table.clone(victories) else nil
 	local current = fight or (keepers[1] and near(keepers[1]))
+	local extra=current and next_challenge(current)
 	local b = Guardians.current()
 	report.stage = if current then {
 		id=current.id, name=current.name, x=current.x, y=current.y, cleared=current.cleared==true,
 		boss=b and b.name, hp=b and b.hp, maxhp=b and b.maxhp, phase=b and b.phase,
 		action=b and b.action, wand=Spells.stage_name(current.id),
+		challenge=challenge and challenge.key, nextChallenge=extra and extra.key,
+		challengeX=current.challenges and (current.x+Bell.encoreX),
 	} else nil
 end
 

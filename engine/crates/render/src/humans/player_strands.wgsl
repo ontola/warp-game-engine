@@ -1,6 +1,6 @@
 const PI:f32=3.14159265;
 const STRAND_LIMIT:u32=16384u;
-const VERTICES_PER_HEAD:u32=STRAND_LIMIT*STRIP_VERTICES;
+const VERTICES_PER_HEAD:u32=STRAND_LIMIT*FIBRE_VERTICES;
 struct Groom { fit:mat4x4<f32>, weights:vec4<f32>, tint:vec4<f32>, info:vec4<u32> }
 struct Rows { x:vec4<f32>, y:vec4<f32>, z:vec4<f32> }
 struct Owner { r:Rows, sphere:vec4<f32>, first:u32, count:u32, scale:f32, flags:u32 }
@@ -17,7 +17,7 @@ struct HairView { vp:mat4x4<f32>, focal:f32, slot:u32, clock:f32, heads:u32 }
 fn grown_fibre(vid:u32,first:u32,width:f32)->Fibre {
     let side=strip_side(vid);
     let k=strip_point(vid);
-    let base=(first+vid/STRIP_VERTICES)*10u;
+    let base=(first+vid/FIBRE_VERTICES)*10u;
     let at=grown[base+k];
     let before=grown[base+max(k,1u)-1u].xyz; let after=grown[base+min(k+1u,9u)].xyz;
     // A strand cut short repeats its last point: no direction, no width.
@@ -96,7 +96,7 @@ fn step_hair(i:u32,anchor:vec3f,style:u32) {
         if g.info.z>=4u {count=u32(1536.*smoothstep(8.,56.,head_pixels)+4608.*smoothstep(116.,210.,head_pixels));}
         if g.info.z==3u {count=u32(g.weights.x*smoothstep(4.,40.,head_pixels));}
     }
-    arguments[i]=vec4<u32>(count*STRIP_VERTICES,1u,i*VERTICES_PER_HEAD,0u);
+    arguments[i]=vec4<u32>(count*FIBRE_VERTICES,1u,i*VERTICES_PER_HEAD,0u);
 }
 struct StrandOut { @builtin(position) clip:vec4<f32>, @location(0) world:vec3<f32>, @location(1) normal:vec3<f32>, @location(2) color:vec3<f32>, @location(3) tangent:vec3<f32>, @location(4) edge:vec3<f32> }
 @vertex fn player_strand(@builtin(vertex_index) id:u32)->StrandOut {

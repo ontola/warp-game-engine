@@ -6,12 +6,83 @@ valid equal-content performance comparison. Source provenance remains pinned
 in `port-status.json`; original assets and their attribution are retained.
 There is no Godot runtime or Godot build/export step.
 
+## Ships and race modes
+
+In the race menu, use left and right on **Edit pilot** to select P1 through P4.
+Choose **Ship** for that seat, repeat for the other pilots, then start a new race.
+The host can also set each seat in Splitscreen Club. All six profiles use the
+existing ship art. Interceptor is the balanced default.
+
+| Ship | Cruise and boost speed | Thrust | Steering | Grip | Strafe | Wall penalty |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Interceptor | 100% | 100% | 100% | 100% | 100% | 100% |
+| Phantom | 107% | 82% | 92% | 78% | 95% | 120% |
+| Arrow | 96% | 124% | 112% | 110% | 105% | 118% |
+| Titan | 100% | 86% | 82% | 105% | 78% | 60% |
+| Viper | 100% | 96% | 105% | 135% | 92% | 110% |
+| Comet | 98% | 110% | 108% | 68% | 125% | 100% |
+
+**Party** keeps the configurable combat, energy and respawn rules.
+
+**Grand Prix** is a single competitive race. Boost unlocks on lap two and
+costs 22 energy for 1.25 seconds. Repair strips are the only energy source.
+There are no weapon pickups, free boosts or respawns. Wall penalties and bounce
+start at full strength before ship modifiers. A missed checkpoint allows a
+reset for 15 energy. Crashing or running out of energy retires the pilot.
+The last human finish or retirement ends the race, subject to the time limit.
+Bots still racing at that point are listed as ON TRACK. Finishers rank by
+time, then active pilots by progress, then retired pilots by progress.
+
+## Road finishes and scenery
+
+The deck keeps one finish throughout the race. City and Forest use wet
+asphalt, Desert and Cell use ceramic tiles, and Ocean uses brushed metal.
+Each world has its own rail light colour. These finishes are visual only. Boost arrows sit on dark inlays
+and repair strips stay green. The markings follow the same lane bounds
+as the simulation.
+
+Recessed LEDs brighten near passing ships. Amber chevrons on the outside
+rail mark sharp turns. The renderer batches the inserts with each road
+chunk in `app/src/circuit_lights.rs`. World-specific scenery lives in `rules/stages.luau`,
+including billboard lights, desert balloon groups and drifting jellyfish.
+
+For a reproducible preview, run the native demo on seed 35, Normal, with
+`--biome city`, `--biome desert` or `--biome ocean`.
+
+## Choosing a racing line
+
+Watch the left and right labels above the road. Cyan chevrons give speed on
+a narrow line near the edge. Green bars restore energy on the opposite side.
+Choose before the divider on a split. The first recharge strip stays wide,
+as do all ordinary recharge strips on Easy. On Normal and Hard, later strips
+can offer both lines if there is enough separation from the next fork.
+
+On Hard, JUMP marks a fast branch with a short gap. Follow the chevrons at
+speed and enter straight. The launch pad carries your existing sideways
+velocity, so a late turn can send you into a rail. The repair branch stays
+continuous. The builder checks the landing against the road mesh at four
+speeds and keeps both branches continuous if any check fails. Try City,
+Hard, seed 31 for a left jump and right repair lane.
+
+## Carrying speed
+
+Hold the throttle and use small steering corrections after a boost or pad.
+The ship keeps more of its excess speed until you brake, turn hard or slide.
+To exit a drift, release the brake and line up with the road. As sideways
+motion settles, steering costs less speed while grip returns.
+
+The chase camera keeps part of the wider boost view above 350 speed units.
+This fades with speed independently of boost shake.
+
 ## Playtest fixes, 5 December 2026 (round 3)
 
 - The road is a slab, not paper: edge walls 4.5 m deep, a keel under the
   centreline (3.5 m deeper, flat under forks), a light line along the lower
   edge (`DECK`, `KEEL` in visuals.rs). `road-view D` + `scenarios/road-depth.json`
   look at it from beside and below.
+- Spectators wear white space helmets with blue visors. About 15% hold
+  GO!, heart or checkered signs. Four shared meshes reuse the GPU crowd's
+  helmet slot. Review from the track with `spot-close 0`.
 - Viewing spots are bigger (loges 34-46 m, five tiers; terraces 42-58 m,
   eight tiers; towers 13-17 m) with open sides: a railing follows the tiers
   down each end (posts, top rail, low glass), slim columns carry the loge
@@ -23,6 +94,15 @@ There is no Godot runtime or Godot build/export step.
 
 ## Playtest fixes, 5 December 2026 (afternoon)
 
+- High graphics adds team flags, inflatable astronauts and hovering cameras
+  above the grandstands. Away from the start, the stage reserves space for
+  airships, waterfalls, fossil beds, camps and underwater observatories
+  before filling the landscape. City trains use existing traffic corridors.
+  Airships have ribbed envelopes, swept fins and lit passenger cabins.
+  Forest cabins sit on tree trunks, and Cell pulses move beside the walkers.
+  Ocean fish circle in schools. These details leave the road materials alone.
+  Static props share meshes. Moving parts use the existing CPU transform
+  update and instanced renderer, with no extra local lights.
 - The start venue's grandstands now stand in every world (the cell and the
   ocean had none, so a cell race had no crowd). Each stage logs
   `stage BIOME: venue on|off (graphics ..., phone ..., minimum ...), N spectators`.
@@ -77,10 +157,11 @@ The venue is high graphics only, like Growing Guns' stadium (`venue_on`):
 browser (unless `?graphics=high`) race without stands and crowd.
 
 Forest and desert use Warp's volumetric clouds and aerial perspective
-(`Lighting::sky_volume`). The forest's trees are card trees
-(`tools/bake_trees.py`, `render/examples/woodland/cards.rs`): spruce, birch,
-pine and broadleaf grown by Warp Vegetation, their own needles and leaves
-drawn onto alpha-tested cards, scaled to SpaceRacer's 80-650 m trees.
+(`Lighting::sky_volume`). The [shared woodland baker](../../engine/docs/vegetation-architecture.md#baking-species-for-a-fixed-forest)
+grows spruce, silver birch, pine and English oak with procedural bark and
+alpha-tested leaf and needle cards. Space Racer scales each tree from its
+root to 80-650 m. `python games/spaceracer/tools/bake_trees.py` builds
+just this game's bundle.
 `SPACERACER_GROWN_TREES=1` grows them on the GPU forest instead; its budgets
 are tuned for 10-15 m trees and fall back to coarse voxel balls at this
 scale. The canopy fills such giant crowns row by row (`canopy_fill.wgsl` `large`).
@@ -361,8 +442,8 @@ projected onto the nacelle paint; there are no floating face meshes. Names and
 profiles are matched by player ID. Fixed race rosters decline instant joining;
 changing seats/players in the overlay takes effect through the host's next Prepare.
 
-All eleven host settings are declared and validated by `rules/party.luau`. Laps,
-difficulty, world, seed and pickup placement wait for the next race. Boost cost,
+Host settings are declared and validated by `rules/party.luau`. Laps,
+difficulty, world, seed, mode, ships and pickup placement wait for the next race. In Party, boost cost,
 energy regeneration and crash recovery apply live; duration affects the next
 boost. Graphics presets change LOD error, motion blur and nearby shadows, not
 resolution. The app's New race action races the settings again: seed 0 and the

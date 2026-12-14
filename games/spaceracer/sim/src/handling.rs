@@ -82,6 +82,10 @@ pub enum Zone {
     None,
     Boost,
     Repair,
+    /// Sign of the fast lane. The opposite lane carries the repair strip.
+    Choice(f64),
+    /// On a hard fork only the repair lane continues across the gap.
+    Bridge(f64),
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Surface {
@@ -94,6 +98,33 @@ pub struct Surface {
     pub split_gap: f64,
     pub zone: Zone,
 }
+impl Surface {
+    /// Physical bounds in road coordinates, shared with the deck markings.
+    pub fn boost_band(self) -> Option<[f64; 2]> {
+        match self.zone {
+            Zone::Boost => Some([-0.35 * self.width, 0.35 * self.width]),
+            Zone::Choice(side) => {
+                let span = self.width - self.split_gap;
+                let center = side * (self.split_gap + span * 0.625);
+                Some([center - span * 0.125, center + span * 0.125])
+            }
+            _ => None,
+        }
+    }
+
+    pub fn repair_band(self) -> Option<[f64; 2]> {
+        match self.zone {
+            Zone::Repair => Some([-0.88 * self.width, 0.30 * self.width]),
+            Zone::Choice(side) | Zone::Bridge(side) => {
+                let span = self.width - self.split_gap;
+                let center = -side * (self.split_gap + span * 0.5);
+                Some([center - span * 0.375, center + span * 0.375])
+            }
+            _ => None,
+        }
+    }
+}
+
 impl Default for Surface {
     fn default() -> Self {
         Self {
@@ -237,6 +268,11 @@ impl Pilot {
         self.ground_step_tuned(c, n, dt, HandlingGains::default())
     }
     pub fn ground_step_tuned(&mut self, c: Input, n: Surface, dt: f64, gains: HandlingGains) -> bool {
+        self.step_with_carry::<true>(c, n, dt, gains)
+    }
+
+    // Only the historical control trace and comparison tests disable momentum carry.
+    fn step_with_carry<const CARRY: bool>(&mut self, c: Input, n: Surface, dt: f64, gains: HandlingGains) -> bool {
         self.flash = (self.flash - dt).max(0.0);
         self.launch_cooldown = (self.launch_cooldown - dt).max(0.0);
         let steer = c.steer.clamp(-1.0, 1.0);
@@ -287,8 +323,7 @@ impl Pilot {
         }
         self.boost_held = c.boost;
         self.boost = (self.boost - dt).max(0.0);
-        self.on_pad = n.zone == Zone::Boost
-            && self.x.abs() < n.width * 0.35
+        self.on_pad = n.boost_band().is_some_and(|[lo, hi]| self.x > lo && self.x < hi)
             && brake < 0.05
             && self.lift < 1.0
             && self.emp_time <= 0.0;
@@ -304,8 +339,14 @@ impl Pilot {
         };
         let target = target + loose * 60.0 - planted * 35.0;
         let drag = 1.0 - self.slipstream * if fast { 0.12 } else { 0.26 };
-        let mut accel =
-            throttle * (1.0 - brake * 0.9) * 160.0 * scale * gains.thrust * (1.0 - (self.speed / target).powi(2) * drag);
+        let drive = 1.0 - (self.speed / target).powi(2) * drag;
+        let mut accel = throttle * (1.0 - brake * 0.9) * 160.0 * scale * gains.thrust * drive;
+        if CARRY && drive < 0.0 && !fast {
+            // Carry excess speed on a clean line. Braking and hard turns restore full drag.
+            let carry = (1.0 - smooth(0.1, 0.8, steer.abs()))
+                * (1.0 - smooth(0.0, 0.2, brake)) * (1.0 - self.slide);
+            accel *= 1.0 - 0.45 * carry;
+        }
         if fast {
             accel += (target - self.speed).max(0.0) * if stacked { 4.2 } else { 3.0 };
         }
@@ -313,7 +354,15 @@ impl Pilot {
             accel -= 38.0 * drag;
         }
         accel -= 240.0 * brake + planted * self.speed * 0.12;
-        accel -= steer.abs() * self.speed * lerp(0.045, 0.08, self.slide)
+        // Release the brake and line up with the road to shed less speed as grip returns.
+        // Reduce cornering loss only, so pumping the brake cannot add speed.
+        let exit = if CARRY && brake == 0.0 && self.slide_hold == 0.0 && self.drifting {
+            throttle * self.slide * (1.0 - smooth(0.04, 0.25, self.heading.abs()))
+                * (1.0 - smooth(0.05, 0.3, self.slip.abs() / self.speed.max(1.0)))
+        } else {
+            0.0
+        };
+        accel -= steer.abs() * self.speed * (lerp(0.045, 0.08, self.slide) - 0.05 * exit)
             + n.slope * 28.0 * self.heading.cos();
         self.acceleration = accel.max(0.0);
         self.speed = (self.speed + accel * dt).clamp(0.0, MAX_SPEED * scale);
@@ -381,7 +430,7 @@ impl Pilot {
         }
         self.constrain(n);
         self.charging = false;
-        if n.zone == Zone::Repair
+        if n.repair_band().is_some_and(|[lo, hi]| self.x >= lo && self.x <= hi)
             && !self.airborne
             && !self.crashed
             && !self.finished
@@ -390,8 +439,6 @@ impl Pilot {
             && self.energy > 0.0
             && self.energy < 100.0
             && self.lift < 1.0
-            && self.x >= n.width * (-0.88)
-            && self.x <= n.width * 0.30
         {
             self.energy = (self.energy + 40.0 * dt).min(100.0);
             self.charging = true;
@@ -433,6 +480,42 @@ mod tests {
         assert!((tuned.heading - 6. * normal.heading).abs() < 1e-12);
     }
     #[test]
+    fn boost_exit_carries_speed_without_raising_cruise_speed() {
+        for scale in [0.5, 1.0, 2.0] {
+            let input = Input { throttle: 1., ..Input::default() };
+            let mut p = Pilot { speed: BOOST_SPEED * scale, speed_scale: scale, ..Pilot::default() };
+            let mut baseline = p.clone();
+            for _ in 0..120 {
+                p.ground_step(input, Surface::default(), DT);
+                baseline.step_with_carry::<false>(input, Surface::default(), DT, HandlingGains::default());
+            }
+            println!("scale {scale}: {} vs {}", p.speed, baseline.speed);
+            assert!(p.speed > baseline.speed + 15. * scale && p.speed < BOOST_SPEED * scale);
+            for _ in 0..2400 {
+                p.ground_step(input, Surface::default(), DT);
+            }
+            assert!((p.speed / scale - TOP_SPEED).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn only_aligned_drift_exits_reduce_turn_loss() {
+        for (heading, slip, brake, steer, reward) in [
+            (0., 0., 0., 0.5, true), (0.4, 0., 0., 0.5, false),
+            (0., 120., 0., 0.5, false), (0., 0., 0.2, 0.5, false),
+            (0., 0., 0., 0., false),
+        ] {
+            let mut p = Pilot { speed: TOP_SPEED, slide: 0.8, heading, slip, ..Pilot::default() };
+            let mut baseline = p.clone();
+            let input = Input { throttle: 1., brake, steer, ..Input::default() };
+            p.ground_step(input, Surface::default(), DT);
+            baseline.step_with_carry::<false>(input, Surface::default(), DT, HandlingGains::default());
+            assert_eq!(p.speed > baseline.speed, reward);
+            assert!(p.speed <= TOP_SPEED);
+        }
+    }
+
+    #[test]
     fn original_godot_control_traces() {
         let raw = crate::oracle("handling");
         let cases: serde_json::Value = serde_json::from_str(&raw).unwrap();
@@ -461,7 +544,7 @@ mod tests {
             for (tick, frame) in case["frames"].as_array().unwrap().iter().enumerate() {
                 let c: Input = serde_json::from_value(frame["input"].clone()).unwrap();
                 assert!(
-                    !p.ground_step(c, surface, DT),
+                    !p.step_with_carry::<false>(c, surface, DT, HandlingGains::default()),
                     "unexpected launch {name}:{tick}"
                 );
                 p.constrain(surface);

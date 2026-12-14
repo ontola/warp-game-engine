@@ -1021,8 +1021,13 @@ impl app::Game for Gg {
         true
     }
     fn notice(&mut self) -> Option<String> { self.party.as_mut()?.take_notice() }
-    fn adaptive_resolution_only(&self) -> bool { true }
-    fn fixed_quality(&self) -> bool { self.replay.as_ref().is_some_and(|r| app::Game::fixed_quality(&**r)) || self.recorder.disabled }
+    fn quality_policy(&self) -> app::QualityPolicy {
+        app::QualityPolicy {
+            resolution_only: true,
+            fixed: self.recorder.disabled || self.replay.as_ref().is_some_and(|r| app::Game::quality_policy(&**r).fixed),
+            ..Default::default()
+        }
+    }
     /// A severe, sustained fall at the lowest resolution: step the graphics
     /// profile down for the next round, this session only, and never
     /// automatically to MINIMUM (the headset's look). A manual Settings
@@ -1138,7 +1143,7 @@ impl app::Game for Gg {
         self.since_poll += 1;
         if self.since_poll >= TICK_HZ / 4 {
             self.since_poll = 0;
-            if let Some(s) = &self.scripts { for line in s.poll(&mut self.world) { eprintln!("mods: {line}"); } }
+            if let Some(s) = &self.scripts { for line in s.poll(&mut self.world) { crate::live::mod_message(self, &line); } }
         }
         self.hud.locals.clone_from(&self.slots);
         let names = self.seat_names();
@@ -1586,7 +1591,7 @@ impl app::Game for Gg {
             "knob" => {
                 let (name, value) = cmd.trim_start().strip_prefix("knob").unwrap_or("").trim().split_once(' ').ok_or("knob NAME VALUE")?;
                 let rel = crate::knobs::set(name.trim(), value.trim())?;
-                if let Some(s) = &self.scripts { for line in s.poll(&mut self.world) { eprintln!("mods: {line}"); } }
+                if let Some(s) = &self.scripts { for line in s.poll(&mut self.world) { crate::live::mod_message(self, &line); } }
                 if let Some(p) = self.party.as_mut() { p.knob_changed(name.trim(), value.trim()); }
                 Ok(format!("{} = {} in mods/{rel}", name.trim(), value.trim()))
             }
@@ -1611,7 +1616,7 @@ impl app::Game for Gg {
             }
             "mods" => {
                 let s = self.scripts.as_ref().ok_or("no mods loaded")?;
-                for line in s.poll(&mut self.world) { eprintln!("mods: {line}"); }
+                for line in s.poll(&mut self.world) { crate::live::mod_message(self, &line); }
                 Ok(s.status())
             }
             "arena" => {
@@ -1831,7 +1836,7 @@ pub fn run(args: &Args) -> Result<(), String> {
     game.vis.stadium.bake_in_background = true;
     game.party = crate::party::Party::connect();
     if game.party.is_some() { println!("splitscreen-club: waiting for the party host"); }
-    game.live = crate::live::start(args, game.party.is_some())?.map(Box::new);
+    game.live = crate::live::start(&game, args, game.party.is_some())?.map(Box::new);
     if let (Some(party), Some(file)) = (game.party.as_mut(), game.live.as_ref().and_then(|l| l.token_file())) {
         party.offer_live("Growing Guns can be changed live while you play: damage, fire rate, run and bullet speed, explosions, health, cards for a player, bots, rounds, rules and sounds. Send any request to change the game as it is said.".into(), file);
     }
@@ -2035,7 +2040,7 @@ mod tests {
         assert_ne!(game.sky.applied, first);
         assert_eq!(game.sky.applied, choice.for_arena(game.world.round, 0., game.world.arena.seed, false));
         assert!(game.sky.live.is_none());
-        assert!(game.adaptive_resolution_only());
+        assert!(game.quality_policy().resolution_only);
     }
 
     #[test]

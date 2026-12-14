@@ -92,6 +92,17 @@ impl Motion {
         p.slide = 0.0;
         p.drifting = false;
     }
+    /// Short magnetic kicker. Keep the actual incoming lateral velocity so a
+    /// poor approach can still miss the deck. Slow ships fall short.
+    pub fn fork_launch(&mut self, up: Vec3) {
+        // The pad field lasts 0.24 s before normal lift takes over. Its
+        // downforce grows with speed to keep boosted ships in the landing area.
+        self.air.velocity += up * 19.;
+        self.air.entry_acceleration = -up * (self.air.entry_speed as f32 * 0.46).clamp(170., 280.);
+        self.air.entry_rates = Vec3::ZERO;
+        self.air.handoff = 0.89;
+    }
+
     pub fn crash(&mut self, p: &mut Pilot, normal: Vec3) -> AirEvent {
         if p.crashed {
             return AirEvent::None;

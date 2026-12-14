@@ -1,8 +1,13 @@
 -- What each person sees over their view: health, the hotbar, build mode,
 -- the make menu, the time of day and the Rootmother's health.
 
+local Errands = require("lib/errands")
+local Mods = require("lib/mod-content")
+local Stories = require("lib/story-cards")
 local Items = require("lib/item-art")
 local Book = require("lib/make-book")
+local Wardrobe = require("lib/wardrobe")
+local Outfits = require("lib/outfits")
 local R = require("content/recipes")
 local Keepers = require("lib/keepers")
 local World = require("lib/world")
@@ -216,7 +221,45 @@ local function field_guide(k: any,ctx: any,vx: number,vy: number,vw: number,vh: 
 	txt("Here",x+31*u,y+225*u,{size=13*u,color=umber})
 	atlas_cut(x+84*u,y+233*u,12*u,6*u,-14,red)
 	txt("Guardian cleared",x+95*u,y+225*u,{size=13*u,color=umber})
-	txt("Release Right to fold",x+w-20*u,y+226*u,{size=13*u,color=umber,align="right",width=170*u})
+	txt(if Mods.pages>2 then "LB Mods   /   RB Quests" else "LB / RB   Quests",x+w-20*u,y+226*u,{size=13*u,color=umber,align="right",width=186*u})
+end
+
+-- Each world marker belongs to this camera. Keep the entire label on
+-- one side of the split and let the rescue prompt take priority.
+local function canTalk(k)
+	return k.mode=="play" and k.alive and not k.guide and not k.helping
+end
+local function neighbours(k,vx,vy,vw,vh,u,members)
+	if not members and not canTalk(k) then return end
+	for _,n in Errands.people do
+		if not n.visible then continue end
+		local x,y=hud.project(vector.create(n.poseX,n.y+2.6,.64),k.id)
+		if not x or x<vx+21*u or x>vx+vw-21*u or y<vy+87*u or y>vy+vh-110*u then continue end
+		-- The camera owner may be far away or busy building. Offer the
+		-- prompt to whoever can talk, favouring a ready hand-in.
+		local mark,near=nil,false
+		for _,viewer in members or {k} do
+			if not canTalk(viewer) then continue end
+			local here=Errands.nearby(n,viewer)
+			if not near or here then mark=Errands.marker(n,viewer) end
+			if here then
+				near=true
+				if mark=="?" then break end
+			end
+		end
+		if not mark and not near then continue end
+		y+=2*u*math.sin(3*game.time()+n.i)
+		local color=if mark=="?" then "#4b9872" else "#ffd36a"
+		local w=if near then 116*u else 29*u
+		local mx=math.clamp(x,vx+w*.5+4*u,vx+vw-w*.5-4*u)
+		atlas_cut(mx,y+10*u,11*u,11*u,45,INK)
+		atlas_cut(mx,y+2*u,w,27*u,-3,INK)
+		atlas_cut(mx,y,w-3*u,25*u,-3,if near then STOCK else color)
+		local ix=if near then mx-w*.5+16*u else mx
+		if mark=="mail" then Items.draw("mail",1,ix,y,.72*u,-8)
+		else fitted(mark or "...",ix,y-12*u,22*u,20*u,INK) end
+		if near then fitted("UP   "..n.story.name,mx+11*u,y-10*u,w-32*u,17*u,INK) end
+	end
 end
 
 local function inventory_art(it, k, x, y, scale)
@@ -249,6 +292,51 @@ local function gear_strip(k,x,y,u)
 		end
 		for n=1,3 do atlas_cut(x+(96+10.5*n)*u,y,1.7*u,10*u,11,INK) end
 	end
+end
+
+-- A pair of punched cardboard badges. Two filled rivets mean the next
+-- swing or dive triggers the third hit. Continuous effects use a ribbon.
+local function badge(item,x,y,u,fill,pips,angle)
+	local ready=fill==1
+	hud.circle(x,y+u,18*u,INK)
+	hud.circle(x,y,17*u,if ready then "#ffbf3c" else "#ac774c")
+	hud.circle(x,y-u,15.5*u,if ready then "#fff2bc" else STOCK)
+	Items.draw(item.id,item.tier,x,y-u,.94*u,angle)
+	if pips then
+		for i=1,2 do
+			local px=x+(i*10-15)*u
+			hud.circle(px,y+15*u,4.7*u,INK)
+			if fill*2>=i then
+				hud.circle(px,y+15*u,3.3*u,item.color)
+				hud.circle(px-u,y+14*u,1.4*u,"#fff5b4")
+			end
+		end
+	elseif fill then
+		hud.box(x-13*u,y+12*u,26*u,7*u,INK,2*u)
+		if fill>0 then
+			hud.box(x-11*u,y+13.5*u,22*u*fill,4*u,item.color)
+			hud.box(x-11*u,y+13.5*u,22*u*fill,u,"#fff0c1")
+		end
+	end
+end
+
+local function badges(k,x,y,u)
+	local hat,pin=Outfits.list[k.hat],Outfits.list[k.pin]
+	if hat then
+		local fill,pips
+		if hat.family=="lion" then fill,pips=k.combo/2,true
+		elseif hat.family=="hive" and hat.tier==3 then fill,pips=(k.beeHits%3)/2,true
+		elseif hat.family=="prism" then fill=k.weave
+		elseif hat.family=="swift" then fill=k.draw end
+		badge(hat,x+18*u,y,u,fill,pips,-7)
+		x+=38*u
+	end
+	if pin then badge(pin,x+18*u,y,u,k.pinMeter,false,6) end
+end
+
+local function badge_count(k)
+	if not k.alive or k.guide then return 0 end
+	return (if k.hat>0 then 1 else 0)+(if k.pin>0 then 1 else 0)
 end
 
 -- Print shared information just once, including when a group occupies one
@@ -307,6 +395,12 @@ end
 
 -- Keep only the item in hand and the adjacent tickets on a crowded couch.
 -- A player can keep building while the others are running and casting.
+local function tray_margin(k)
+	if badge_count(k)>0 then return 76 end
+	if k.alive and k.mode=="play" and k.hasHook then return 51 end
+	return 37
+end
+
 local function tray(k,x,y,w,u,common)
 	local dye=dyes[k.wslot] or CLAY
 	local tile=if w<275*u then .79 else 1
@@ -314,6 +408,12 @@ local function tray(k,x,y,w,u,common)
 	Art.vitals(k,x,y,stamp,false)
 	local gear=k.alive and k.mode=="play" and k.hasHook
 	if gear then gear_strip(k,x+6*stamp,y-13*stamp,stamp) end
+	if badge_count(k)>0 then
+		-- Shift up over the tickets only if both travel labels are present.
+		local wide=gear and k.wings
+		local offset=if wide then 155 elseif gear then 63 else 4
+		badges(k,x+offset*stamp,y-(if wide then 33 else 23)*u,u)
+	end
 	local name=k.name
 	local tabW=math.min(144*stamp,hud.measure(name,15*stamp)+40*stamp)
 	atlas_cut(x+tabW*.5,y+68*stamp,tabW,20*stamp,-1,dye)
@@ -350,7 +450,9 @@ local function tray(k,x,y,w,u,common)
 		local label=if item.kind=="pick" then R.picks[k.pick] elseif item.kind=="blade" then R.blades[k.blade] else short(item.id)
 		prompt(label,mid,y+53*u,span,u)
 	end
-	if k.toast_t>0 and k.toast and not common then prompt(k.toast,x+w*.5,y-(if gear then 51 else 37)*u,w,u) end
+	if k.toast_t>0 and k.toast and not common then
+		prompt(k.toast,x+w*.5,y-tray_margin(k)*u,w,u)
+	end
 end
 
 function M.shared(group,ctx,k)
@@ -360,6 +462,15 @@ function M.shared(group,ctx,k)
 	local cx=vx+vw*.5
 	local step=math.min((vw-16*u)/n,344*u)
 	local top=vy+14*u
+	local common=k.toast_t>0 and k.toast~=nil
+	local margin=0
+	for _,member in group.members do
+		margin=math.max(margin,tray_margin(member))
+		if member.toast_t<=0 or member.toast~=k.toast then common=false end
+	end
+	-- Leave the occupied part of every tray clear of floating labels.
+	local playHeight=vh-margin*u
+	neighbours(k,vx,vy,vw,playHeight,u,group.members)
 	local title=if ctx.night then `Night {ctx.home.day}` else ctx.biome
 	Art.location(title,ctx.clock.hour,ctx.night,vx+vw-14*u,top,u)
 	local boss=ctx.guardian or ctx.boss
@@ -372,37 +483,42 @@ function M.shared(group,ctx,k)
 		if member.helping then hint="UP   Help " .. member.helping .. " up" break end
 	end
 	if hint then prompt(hint,cx,top,math.min(490*u,vw-252*u),u) end
-	local common=k.toast_t>0 and k.toast~=nil
-	if common then
-		local margin=135
-		for _,member in group.members do
-			if member.hasHook then margin=149 end
-			if member.toast_t<=0 or member.toast~=k.toast then common=false end
-		end
-		if common then prompt(k.toast,cx,vy+vh-margin*u,vw-32*u,u) end
-	end
+	if common then prompt(k.toast,cx,vy+playHeight-98*u,vw-32*u,u) end
 	for i,member in group.members do
 		local x=cx+(i-1-n*.5)*step+8*u
-		marker(member,vx,vy,vw,vh,u)
+		marker(member,vx,vy,vw,playHeight,u)
 		tray(member,x,vy+vh-98*u,step-16*u,u,common)
 	end
 end
 
 function M.view(k: any, ctx: any)
 	local vx, vy, vw, vh = hud.view(k.id)
+	if k.alive and k.mode=="talk" and k.talking then
+		local a = math.min(vh/720,vw/520)
+		Art.hearts(k,vx+14*a,vy+14*a,a)
+		Stories.talk(k,Errands.dialogue(k),vx,vy,vw,vh)
+		return
+	end
+	if k.alive and k.guide and k.journal then
+		Stories.journal(k,Errands.journal(k),vx,vy,vw,vh)
+		return
+	end
 	if k.alive and k.mode=="make" then
-		Book.draw(k,vx,vy,vw,vh)
+		if k.gearPage then Wardrobe.draw(k,vx,vy,vw,vh)
+		else Book.draw(k,vx,vy,vw,vh) end
 		return
 	end
 	local u = math.min(vh / 720, vw / 520)
 	local pad = 14 * u
 	local multi = #Keepers.list()>1
 	local cx = vx + vw / 2
+	neighbours(k,vx,vy,vw,vh,u)
 	Art.vitals(k,vx+pad,vy+pad,u,multi)
+	local worn=badge_count(k)
 	Art.location(ctx.biome,ctx.clock.hour,ctx.night,vx+vw-pad,vy+pad,u)
 
 	local boss,guardian = ctx.boss,ctx.guardian
-	local room = vw-384*u
+	local room = vw-(384+64*worn)*u
 	local top = vy+pad
 	local gear=k.alive and k.mode=="play" and k.hasHook and not k.guide
 	local below=if multi then 81 else 61
@@ -414,6 +530,8 @@ function M.view(k: any, ctx: any)
 	if guardian and not guardian.dead and ctx.stage then
 		top=Art.marquee(guardian.name,guardian.hp/guardian.maxhp,guardian.phase,cx,vy,top,u)
 	end
+	-- The marquee cords hang behind the badges on a tall split.
+	if worn>0 then badges(k,vx+pad+158*u,vy+pad+23*u,u) end
 	if k.alive and not k.guide then
 		top=home_strip(ctx,cx,top,math.min(336*u,vw-2*pad),u)
 		local hint=if guardian and not guardian.dead and guardian.tell then guardian.tell else home_hint(k,ctx)

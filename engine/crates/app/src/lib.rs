@@ -22,6 +22,8 @@ pub mod editor;
 pub mod dev_bar;
 pub mod stats;
 pub mod input;
+pub mod session;
+pub mod round_flow;
 pub mod text;
 pub mod script;
 pub mod sound;
@@ -166,7 +168,43 @@ const HIDDEN_DRAW_EVERY: std::time::Duration = std::time::Duration::from_secs(1)
 /// cap the loop spun at ~1000 fps behind the game being played.
 const OCCLUDED_FRAME: std::time::Duration = std::time::Duration::from_micros(16_667);
 
+/// Minimal game loop. Wrap in Simple to run it on the full shell.
+pub trait GameLoop {
+    fn tick(&mut self, controls: &[Controls]);
+    fn draw(&mut self, frame: &mut Frame) -> Result<Draw, String>;
+    fn local_players(&self) -> usize { 1 }
+    fn state(&self) -> Option<String> { None }
+}
+
+pub struct Simple<T>(pub T);
+
+impl<T: GameLoop> Game for Simple<T> {
+    fn tick(&mut self, controls: &[Controls]) { self.0.tick(controls); }
+    fn draw(&mut self, frame: &mut Frame) -> Result<Draw, String> { self.0.draw(frame) }
+    fn local_players(&self) -> usize { self.0.local_players() }
+    fn state(&self) -> Option<String> { self.0.state() }
+}
+
+/// Per-frame choices. A fixed frame can still preserve authored effects.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct QualityPolicy {
+    pub fixed: bool,
+    pub resolution_only: bool,
+    pub hold: bool,
+    pub target_fps: Option<f32>,
+}
+
 pub trait Game {
+    /// Override this to supply all quality settings together.
+    fn quality_policy(&self) -> QualityPolicy {
+        QualityPolicy {
+            fixed: self.fixed_quality(),
+            resolution_only: self.adaptive_resolution_only(),
+            hold: self.hold_quality(),
+            target_fps: self.target_fps(),
+        }
+    }
+
     /// Local players whose controls the shell gathers.
     fn local_players(&self) -> usize;
     /// One fixed simulation step.
@@ -247,6 +285,10 @@ pub trait Game {
     /// game kept paused (as Back does); true once per request. Only offered
     /// when [`host_takes_back`] holds.
     fn take_back(&mut self) -> bool { false }
+    /// Rich join outcome for hosts. Existing games can keep implementing player_joins.
+    fn join_player(&mut self, name: Option<&str>, color: Option<[f32; 3]>) -> session::JoinResult {
+        self.player_joins(name, color).into()
+    }
     /// A player picked up a controller while this game runs (a browser host
     /// that showed "press A to join"): add them to the game in progress, as
     /// the next player in controls order. `name` and `color` (sRGB) are
@@ -944,7 +986,7 @@ pub fn run(cfg: Config, game: &mut dyn Game) -> Result<(), String> {
     load_report::install();
     let mut devices = Devices::new(cfg.keyboard);
     devices.pointer_enabled = cfg.pointer;
-    let target_fps = game.target_fps().or(cfg.target_fps);
+    let target_fps = game.quality_policy().target_fps.or(cfg.target_fps);
     let mut quality = quality::AdaptiveQuality::new(target_fps, None, Instant::now());
     if let Some(q) = &mut quality { q.set_slider(quality::slider()); }
     let mut debug = debug::EngineDebug::default();
@@ -1030,22 +1072,23 @@ impl Shell<'_> {
         self.last = now;
         if let Some(q) = &mut self.quality {
             // A probe measures the top rung; adaptation resumes after it.
-            q.resolution_only = self.game.adaptive_resolution_only();
+            let policy = self.game.quality_policy();
+            q.resolution_only = policy.resolution_only;
             if q.set_slider(quality::slider()) {
                 let line = format!("adaptive quality: slider moved, {}", q.label());
                 println!("{} {} {line}", manners::stamp(), manners::process());
                 self.game.quality_event(&line);
             }
-            q.set_enabled(self.debug.adaptive_quality() && !self.game.fixed_quality() && self.probe.is_none());
+            q.set_enabled(self.debug.adaptive_quality() && !policy.fixed && self.probe.is_none());
             let target = match self.debug.target_fps() {
                 Some(user) => user,
-                None => self.game.target_fps().or(self.cfg.target_fps),
+                None => policy.target_fps.or(self.cfg.target_fps),
             };
             q.set_target_fps(target, emulate::refresh_hz().or(self.screen_refresh_hz));
             // A hidden or parked window (a warm game behind the lobby) idles
             // at a few frames a second: that says nothing about the GPU, and
             // must not cut its resolution or content before it is shown.
-            let measuring = self.focused && !self.zero_size && !self.manners.offscreen() && !self.game.hold_quality();
+            let measuring = self.focused && !self.zero_size && !self.manners.offscreen() && !policy.hold;
             if !measuring { q.idle(); }
             if measuring && q.frame(f64::from(dt) * 1000.0, now) {
                 let line = format!("adaptive quality: {}", q.label());
@@ -1208,6 +1251,7 @@ impl Shell<'_> {
         let feedback_metadata = |game: &dyn Game, debug: &debug::EngineDebug| {
             let state = game.state().map(|s| serde_json::from_str(&s).unwrap_or(serde_json::Value::String(s)));
             let mut metadata = serde_json::json!({
+                "scene_tuning": game.scene_tuning().map(editor::SceneTuning::snapshot),
                 "schema": 1, "game": self.cfg.title, "title": game.title(), "state": state,
                 "cameras": draw.cameras.iter().map(|c| serde_json::json!({"position": c.pos.to_array(), "target": c.target.to_array(), "fov_y_deg": c.fov_y.to_degrees(), "near": c.near})).collect::<Vec<_>>(),
                 "debug": debug.metadata(), "render": {"adapter": live.gpu.info.name, "backend": format!("{:?}", live.gpu.info.backend), "driver": live.gpu.info.driver, "size": size, "fps": self.fps, "frame": self.frames, "uptime_s": self.started.elapsed().as_secs_f32()},
@@ -1690,7 +1734,7 @@ impl ApplicationHandler for Shell<'_> {
             self.screen_refresh_hz = refresh;
             let target = match self.debug.target_fps() {
                 Some(user) => user,
-                None => self.game.target_fps().or(self.cfg.target_fps),
+                None => self.game.quality_policy().target_fps.or(self.cfg.target_fps),
             };
             if let Some(q) = &mut self.quality {
                 q.set_target_fps(target, refresh);
@@ -1731,7 +1775,7 @@ impl ApplicationHandler for Shell<'_> {
             {
                 let target = match self.debug.target_fps() {
                     Some(user) => user,
-                    None => self.game.target_fps().or(self.cfg.target_fps),
+                    None => self.game.quality_policy().target_fps.or(self.cfg.target_fps),
                 };
                 let hz = target.map(f64::from).or(self.screen_refresh_hz).unwrap_or(120.0).clamp(30.0, 240.0);
                 // A slow draw can already exhaust the frame deadline. Do not

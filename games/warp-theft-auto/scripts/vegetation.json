@@ -1,0 +1,26 @@
+{
+  "size": [1600, 900],
+  "steps": [
+    {"ticks":45,"bench":24},
+    {"capture":"avenue.png"},
+    {"cmd":"lua state.clock.hour=14; state.visit=function(x,z,yaw,pitch) local p=state.fleet.players[1]; local g=world.raycast(vector.create(x,50,z),vector.create(0,-1,0),75,{tag='city'}); world.place(p.body,vector.create(x,(g and g.point.y or 0)+.93,z)); p.view=yaw; p.pitch=pitch end; state.visit(-6,13,.44,.32)","ticks":65,"bench":24},
+    {"capture":"street.png"},
+    {"cmd":"lua state.visit(-84,79,1.79,.27)","ticks":65,"bench":24},
+    {"capture":"park.png"},
+    {"cmd":"lua state.visit(-87,95,.04,.16)","ticks":65,"bench":24},
+    {"capture":"garden.png"},
+    {"cmd":"lua state.visit(-87,95,3.04,.21)","ticks":65,"bench":24},
+    {"capture":"flowers.png"},
+    {"cmd":"lua state.visit(-84,79,-1.7,.3)","ticks":65,"bench":24},
+    {"capture":"green.png"},
+    {"cmd":"lua state.visit(-692,-112,1.2,.30)","ticks":65,"bench":24},
+    {"capture":"trail.png"},
+    {"cmd":"lua state.visit(-589,-68,1.61,.27)","ticks":65,"bench":24},
+    {"capture":"ridge.png"},
+    {"cmd":"lua local a=world.get(world.find('woodland')[1]); state.visit(a.pos.x+18,a.pos.z+4,1.31,.34)","ticks":65,"bench":24},
+    {"capture":"stand.png"},
+    {"cmd":"lua local a=world.get(world.find('woodland')[1]); state.visit(a.pos.x+3,a.pos.z+1,1.31,.34)","ticks":65,"bench":24},
+    {"capture":"inside.png"},
+    {"expect":"/errors","equals":[]}
+  ]
+}

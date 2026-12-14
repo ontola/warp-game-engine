@@ -26,6 +26,9 @@ const VERTS: u32 = 81;
 /// Instance flag: geometry rewritten at runtime (a dynamic shadow caster).
 pub const PROCEDURAL: u32 = 128;
 
+mod layers;
+pub use layers::{ForestBand, GrassProxy, TerrainLayers};
+
 const SHADER: &str = include_str!("shaders/procedural_terrain.wgsl");
 
 /// The reserved pool, made by [`reserve`] before the renderer.

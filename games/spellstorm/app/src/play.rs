@@ -204,7 +204,7 @@ impl Spellstorm {
     /// A player picks up a controller mid-run (Joep): their wizard joins
     /// the run in progress, driven by the next controls. Without a party
     /// host only; under one the host seats people.
-    pub fn join_player(&mut self, name: Option<&str>, color: Option<[f32; 3]>) -> bool {
+    pub fn try_join_player(&mut self, name: Option<&str>, color: Option<[f32; 3]>) -> bool {
         if self.party.is_some() {
             return false;
         }
@@ -472,8 +472,8 @@ impl app::Game for Spellstorm {
         self.leave(seat)
     }
 
-    fn player_joins(&mut self, name: Option<&str>, color: Option<[f32; 3]>) -> bool {
-        self.join_player(name, color)
+    fn join_player(&mut self, name: Option<&str>, color: Option<[f32; 3]>) -> app::session::JoinResult {
+        self.try_join_player(name, color).into()
     }
     /// A profile picked up or changed at the page host: the wizard those
     /// controls drive takes its name and colour, live, the run going on
@@ -744,12 +744,12 @@ impl Spellstorm {
     /// in Zen fell to 964 lines chasing 120 and still stuttered. On the low
     /// tier (live::forward) too: chasing 120 it fell to 964 lines and drew
     /// ~80 fps alternating 8 and 16 ms; at 60 a steady 17 ms at 1152 lines.
-    fn target_fps(&self) -> Option<f32> {
+    fn quality_policy(&self) -> app::QualityPolicy {
         #[cfg(target_arch = "wasm32")]
-        if crate::live::lite() && !app::web::mobile() {
-            return Some(60.0);
-        }
-        None
+        let target_fps = (crate::live::lite() && !app::web::mobile()).then_some(60.0);
+        #[cfg(not(target_arch = "wasm32"))]
+        let target_fps = None;
+        app::QualityPolicy { target_fps, ..Default::default() }
     }
 
     fn content_too_heavy(&mut self) {

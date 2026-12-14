@@ -2,7 +2,13 @@
 -- portrait. Bake the ink edges once per design in the artist's 30-unit space.
 local Material = require("lib/material-stamps")
 local Workshop = require("lib/workshop-stamps")
+local Faces = require("lib/neighbour-stamps")
+local Heirlooms = require("lib/heirloom-stamps")
 local Magic = require("lib/magic-stamps")
+local Charms = require("lib/charm-stamps")
+local Outfits = require("lib/outfits")
+local Stamps = require("lib/outfit-stamps")
+local Mods = require("lib/mod-content")
 local M = {}
 local cache = {}
 local ink = "#402631"
@@ -39,7 +45,27 @@ local function printBlock(id,tier)
 		if rim then p.line(ink,x,y+.22,a,b+.22,w+1.55) end
 		face(c,{x+nx,y+ny,a+nx,b+ny,a-nx,b-ny,x-nx,y-ny})
 	end
-	if type(id)=="string" or id==100 or id==101 then
+	local charm=Mods.items[id]
+	if charm then
+		Charms.draw(p,charm.icon,charm.color,tier)
+	elseif Outfits.byId[id] then
+		Stamps.draw(p,id,tier)
+	elseif id=="challenge" then
+		Charms.draw(p,"bell","#27baa9",2)
+	elseif id=="recipe" then
+		-- Scissors from the Make book cover.
+		for _,s in {-1,1} do
+			p.cut(if s==1 then "#99d5d5" else "#fff2c9",{-2*s,1,-9*s,-11,-7*s,-13,2*s,1},true)
+			p.line(ink,0,0,s*6,7,3)
+			p.dot("#f26c43",s*6,7,5,true)
+			p.dot("#246360",s*6,7,2.4)
+		end
+		p.dot("#ffba38",0,0,2,true)
+	elseif id=="bram" or id=="pip" or id=="lumi" or id=="fox" or id=="frog" or id=="rabbit" then
+		Faces.draw(p,id,tier)
+	elseif id=="mitt" or id=="boot" or id=="lantern" or id=="mail" then
+		Heirlooms.draw(p,id,tier)
+	elseif type(id)=="string" or id==100 or id==101 then
 		Workshop.draw(p,id,tier)
 	elseif id>=110 then Magic.draw(p,id)
 	else Material.draw(p,id) end
@@ -47,7 +73,7 @@ local function printBlock(id,tier)
 end
 
 function M.draw(id,tier,x,y,size,angle)
-	local key=if id=="blade" or id=="pick" then id..tier else id
+	local key=if type(id)=="string" then id.."/"..(tier or 1) else id
 	local pieces=cache[key]
 	if not pieces then
 		pieces=printBlock(id,tier)
@@ -69,8 +95,16 @@ function M.draw(id,tier,x,y,size,angle)
 	if angle then hud.tilt() end
 end
 
+function M.refresh()
+	table.clear(cache)
+end
+
 function M.product(recipe)
 	local g=recipe.gives
+	if g.charm then
+		local item=Mods.items[g.charm]
+		return g.charm,math.min(#item.effects,item.rank+1)
+	end
 	return g.gear or g.item or (if g.pick then "pick" else "blade"), g.pick or g.blade or 1
 end
 

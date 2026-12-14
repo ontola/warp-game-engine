@@ -1331,8 +1331,8 @@ fn exit(why: Exit) -> bool {
 /// pad that wakes up as a player there, and keeps each player on the same
 /// pad from the room into the games.
 /// Someone joined the party while a game runs: the game gets
-/// [`crate::Game::player_joins`] before its next tick, and their device
-/// must then drive the game's next player in controls order.
+/// [`crate::Game::join_player`] before its next tick. Only an immediate
+/// join adds a player to the current controls order.
 pub fn player_joins(name: &str, color: Option<[f32; 3]>) { JOINS.with(|j| j.borrow_mut().push((name.to_string(), color))); }
 
 /// The player in controls order `seat` left the party while the game on
@@ -1357,8 +1357,8 @@ pub(crate) fn sync_party(game: &mut dyn Game, named: &mut u64, title: &str) {
         log(&format!("{title}: seat {seat} left{}", if gone { "; the game goes on without them" } else { "; kept until the next round" }));
     }
     for (name, color) in JOINS.with(|j| std::mem::take(&mut *j.borrow_mut())) {
-        let joined = game.player_joins(Some(&name), color);
-        log(&format!("{title}: {name} {}", if joined { "joined the game" } else { "joins from the next game" }));
+        let joined = game.join_player(Some(&name), color);
+        log(&format!("{title}: {name} {}", joined.description()));
     }
     let profiles = NAMED.with(|n| {
         let n = n.borrow();
@@ -1502,7 +1502,7 @@ impl Shell {
             self.times.clear();
             if let Some(b) = &mut self.bench { b.restart(); }
             // Each game starts at full resolution, chasing its own target.
-            if let Some(q) = &mut self.quality { q.set_enabled(false); q.set_enabled(true); q.idle(); q.set_target_fps(chase(self.game.target_fps()), screen_hz(self.mobile)); }
+            if let Some(q) = &mut self.quality { q.set_enabled(false); q.set_enabled(true); q.idle(); q.set_target_fps(chase(self.game.quality_policy().target_fps), screen_hz(self.mobile)); }
             if let Some(w) = &self.window {
                 w.set_title(&self.cfg.title);
                 // The next game (or the room) starts with a free, visible
@@ -1797,10 +1797,10 @@ impl Shell {
         // Waiting for a free canvas image is the GPU's time, not the CPU's.
         let wait_ms = ms(t_out);
         let view = texture.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(live.config.format.add_srgb_suffix()), ..Default::default() });
-        let quality = self.quality.get_or_insert_with(|| crate::quality::AdaptiveQuality::new(chase(self.game.target_fps()), screen_hz(self.mobile), Instant::now()).unwrap_or_else(|| unreachable!()));
+        let quality = self.quality.get_or_insert_with(|| crate::quality::AdaptiveQuality::new(chase(self.game.quality_policy().target_fps), screen_hz(self.mobile), Instant::now()).unwrap_or_else(|| unreachable!()));
         if quality.set_slider(crate::quality::slider()) { log(&format!("{}: quality slider moved, {}", self.cfg.title, quality.label())); }
         // The refresh rate just became known: chase what the screen can show.
-        if REFRESH.with(|r| { let (hz, used) = r.get(); r.set((hz, true)); hz.is_some() && !used }) { quality.set_target_fps(chase(self.game.target_fps()), screen_hz(self.mobile)); }
+        if REFRESH.with(|r| { let (hz, used) = r.get(); r.set((hz, true)); hz.is_some() && !used }) { quality.set_target_fps(chase(self.game.quality_policy().target_fps), screen_hz(self.mobile)); }
         // As natively: a large canvas starts from 1440 lines, 0 is native,
         // and the controller scales down from there.
         // A phone starts lower (`?render=H` is its start, not a fixed cap).
@@ -1840,7 +1840,7 @@ impl Shell {
         if fresh && live.renderer.is_some() { WARM.with(|w| *w.borrow_mut() = Warm::Idle); }
         if !IN_GAME.with(std::cell::Cell::get) && !fresh { room_calm(f64::from(dt) * 1000.0); }
         if self.switched.is_none() && benching.is_none() && (self.render_height.is_none() || self.mobile) {
-            quality.resolution_only = self.game.adaptive_resolution_only();
+            quality.resolution_only = self.game.quality_policy().resolution_only;
             if !IN_GAME.with(std::cell::Cell::get) && !fresh { room_frame(f64::from(dt) * 1000.0, quality.level()); }
             // The room kept the refresh at full resolution (room_headroom):
             // a later slow spell there is the browser (a vsync missed, a tab,

@@ -15,11 +15,21 @@ buffers per stage ([browser](browser.md)) still holds.
 
 The glTF material boolean `extras.warpThinFoliage` enables reflected and transmitted light for leaves and needles. It defaults to `false`. A masked woody twig can share the same atlas and keep an opaque lighting response. The alpha mask controls the silhouette independently. A cutout spray can represent many needles or leaves with one shading normal. Warp weights its direct solar highlight by the projected area and uses roughness to limit the grazing reflection of the group. The diffuse light transmitted through the leaves keeps its source colour. The same filtering applies to the leaf fraction of a foliage voxel.
 
-## Procedural bark
-
-A material using `render::scene::BARK_LAYER` sets the plate size in metres with `scale`. Warp samples grain and relief on the undeformed mesh. The planting transform supplies its scale, using the geometric mean for unequal axes. The branch and wind transforms carry relief normals with the wood.
+For masked thin foliage, the raster pass uses a half-alpha cut and samples a slightly finer mip at oblique angles. Embedded leaf atlases with identical encoded bytes share one texture layer across models when there are no companion normal, metallic-roughness or occlusion maps.
 
 When baking masked foliage into an atlas, call `render::cutout_mips::pad_chart_colour` on each chart, including its gutter, before packing. It copies the nearest covered colour into transparent texels and preserves the alpha mask. This keeps ordinary texture minification from mixing the empty background into distant leaves.
+
+## Procedural bark
+
+Set `"extras": {"warpBark": 0.10}` on an untextured, opaque glTF material
+for bark with 10 cm plates. The width is in metres, from 0.01 to 1 inclusive.
+The base colour tints the plates. Set `metallicFactor` to zero for wood.
+Keep `warpSurface` and `warpThinFoliage` off this material.
+
+In Rust, use `render::scene::BARK_LAYER` and set `scale` to the plate width.
+Warp samples grain and relief on the undeformed mesh, using the length of
+each transformed axis to keep the pattern in metres. The branch and wind
+transforms carry relief normals with the wood.
 
 ## Material maps
 

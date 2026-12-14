@@ -11,7 +11,7 @@
 //! scene.add_instance(model.mesh, Affine3A::from_translation(at));
 //! ```
 use render::cluster::{ClusterMesh, Part, SimplificationPolicy, Vertex};
-use render::scene::{Material, Scene, ALPHA_TEST, THIN_FOLIAGE, TWO_SIDED};
+use render::scene::{Material, Scene, ALPHA_TEST, BARK_LAYER, THIN_FOLIAGE, TWO_SIDED};
 use glam::{Mat4, Vec3};
 use std::collections::HashSet;
 use std::path::Path;
@@ -157,15 +157,50 @@ pub fn read_bytes(scene: &mut Scene, bytes: &[u8], path: &Path) -> Result<Docume
         Ok(image::load_from_memory(&data).map_err(|e| format!("image {index}: {e}"))?.to_rgba8())
     };
     let key = path.display().to_string();
+    let mut atlas_keys = vec![None; g.images().len()];
     let mut materials = Vec::new();
     let mut preserve_shading = HashSet::new();
     for m in g.materials() {
         let pbr = m.pbr_metallic_roughness();
         let f = pbr.base_color_factor();
+        let mut flags = 0;
+        if m.double_sided() { flags |= TWO_SIDED; }
+        if m.alpha_mode() == ::gltf::material::AlphaMode::Mask { flags |= ALPHA_TEST; }
+        let mut preserve = false;
+        let extras = m.extras().as_ref().map(|raw| serde_json::from_str::<serde_json::Value>(raw.get()))
+            .transpose().map_err(|e| e.to_string())?;
+        if let Some(extras) = &extras {
+            if let Some(value) = extras.get("warpPreserveShading") {
+                preserve = value.as_bool().ok_or("material extras.warpPreserveShading must be a boolean")?;
+            }
+            if let Some(value) = extras.get("warpThinFoliage") {
+                if value.as_bool().ok_or("material extras.warpThinFoliage must be a boolean")? {
+                    flags |= THIN_FOLIAGE;
+                }
+            }
+        }
         let mut layer = -1;
+        let mut scale = 1.0;
         if let Some(info) = pbr.base_color_texture() {
-            if let Some(src) = info.texture().source().map(|s| s.index()) {
-                let name = format!("{key}#{src}");
+            if let Some(source) = info.texture().source() {
+                let src = source.index();
+                // Several arrangements can reference the same foliage atlas
+                // inside a GLB. Hash the encoded view once for all its tints.
+                // Keep layers carrying companion maps local to the model.
+                let name = match source.source() {
+                    ::gltf::image::Source::View { view, .. }
+                        if flags & THIN_FOLIAGE != 0 && m.normal_texture().is_none()
+                            && pbr.metallic_roughness_texture().is_none() && m.occlusion_texture().is_none() =>
+                    {
+                        atlas_keys[src].get_or_insert_with(|| {
+                            let mut hash = kern::Digest::default();
+                            let buffer = &buffers[view.buffer().index()];
+                            hash.bytes(&buffer[view.offset()..view.offset() + view.length()]);
+                            format!("foliage#{}", hash.hex16())
+                        }).clone()
+                    }
+                    _ => format!("{key}#{src}"),
+                };
                 layer = match scene.textures.iter().position(|t| t.name == name) {
                     Some(l) => l as i32,
                     None => {
@@ -190,22 +225,9 @@ pub fn read_bytes(scene: &mut Scene, bytes: &[u8], path: &Path) -> Result<Docume
                 };
             }
         }
-        let mut flags = 0;
-        if m.double_sided() { flags |= TWO_SIDED; }
-        if m.alpha_mode() == ::gltf::material::AlphaMode::Mask { flags |= ALPHA_TEST; }
         // A game can assign an untextured opaque material the same surface
         // kind used by Luau's world.spawn and by custom lighting.
-        let mut preserve = false;
-        if let Some(extras) = m.extras() {
-            let extras: serde_json::Value = serde_json::from_str(extras.get()).map_err(|e| e.to_string())?;
-            if let Some(value) = extras.get("warpPreserveShading") {
-                preserve = value.as_bool().ok_or("material extras.warpPreserveShading must be a boolean")?;
-            }
-            if let Some(value) = extras.get("warpThinFoliage") {
-                if value.as_bool().ok_or("material extras.warpThinFoliage must be a boolean")? {
-                    flags |= THIN_FOLIAGE;
-                }
-            }
+        if let Some(extras) = extras {
             if let Some(kind) = extras.get("warpSurface") {
                 let kind = kind.as_u64().and_then(|n| u8::try_from(n).ok())
                     .ok_or("material extras.warpSurface must be an integer from 0 to 255")?;
@@ -215,8 +237,24 @@ pub fn read_bytes(scene: &mut Scene, bytes: &[u8], path: &Path) -> Result<Docume
                 flags |= render::scene::SURFACE;
                 layer = -2 - i32::from(kind);
             }
+            if let Some(plate) = extras.get("warpBark") {
+                // A custom surface of kind 1 shares the bark layer number.
+                // Keep the two shading paths mutually exclusive.
+                if flags & (render::scene::SURFACE | THIN_FOLIAGE) != 0 {
+                    return Err("warpBark cannot be combined with warpSurface or warpThinFoliage".into());
+                }
+                if m.alpha_mode() != ::gltf::material::AlphaMode::Opaque
+                    || pbr.base_color_texture().is_some() || pbr.metallic_roughness_texture().is_some()
+                    || m.normal_texture().is_some() || m.occlusion_texture().is_some() || m.emissive_texture().is_some()
+                {
+                    return Err("warpBark requires an untextured opaque material".into());
+                }
+                scale = plate.as_f64().filter(|n| (0.01..=1.0).contains(n))
+                    .ok_or("material extras.warpBark must be a plate width from 0.01 to 1 metre")? as f32;
+                layer = BARK_LAYER;
+            }
         }
-        let id = scene.add_material(Material { tint: [f[0], f[1], f[2]], layer, roughness: pbr.roughness_factor(), flags, scale: 1.0, metal: pbr.metallic_factor() });
+        let id = scene.add_material(Material { tint: [f[0], f[1], f[2]], layer, roughness: pbr.roughness_factor(), flags, scale, metal: pbr.metallic_factor() });
         // Glass and other see-through surfaces: the sorted forward pass,
         // never a shadow caster or light blocker in the room bake.
         if m.alpha_mode() == ::gltf::material::AlphaMode::Blend { scene.set_material_blend(id, f[3], m.double_sided()); }
@@ -300,6 +338,42 @@ mod tests {
         assert_eq!(flags, [ALPHA_TEST, ALPHA_TEST, ALPHA_TEST | THIN_FOLIAGE, 0]);
         let invalid = br#"{"asset":{"version":"2.0"},"materials":[{"extras":{"warpThinFoliage":"true"}}]}"#;
         assert!(read_bytes(&mut scene, invalid, Path::new("tree.gltf")).is_err());
+    }
+
+    #[test]
+    fn bark_uses_the_plate_width_and_authored_colour_only_on_opted_in_wood() {
+        let mut scene = Scene::default();
+        let bytes = br#"{"asset":{"version":"2.0"},"materials":[
+            {"extras":{"warpBark":0.085},"pbrMetallicRoughness":{"baseColorFactor":[0.2,0.12,0.07,1],"metallicFactor":0}},
+            {"extras":{"warpSurface":1}},{}
+        ]}"#;
+        let doc = read_bytes(&mut scene, bytes, Path::new("wood.gltf")).unwrap();
+        let wood = &scene.materials[doc.materials[0] as usize];
+        assert_eq!((wood.layer, wood.scale, wood.flags), (BARK_LAYER, 0.085, 0));
+        assert_eq!(wood.tint, [0.2, 0.12, 0.07]);
+        let surface = &scene.materials[doc.materials[1] as usize];
+        assert_eq!((surface.layer, surface.scale, surface.flags), (-3, 1.0, render::scene::SURFACE));
+        let plain = &scene.materials[doc.materials[2] as usize];
+        assert_eq!((plain.layer, plain.scale), (-1, 1.0));
+    }
+
+    #[test]
+    fn bark_rejects_bad_widths_and_conflicting_materials() {
+        use serde_json::json;
+        for material in [
+            json!({"extras":{"warpBark":true}}),
+            json!({"extras":{"warpBark":0.009}}),
+            json!({"extras":{"warpBark":1.01}}),
+            json!({"extras":{"warpBark":0.1,"warpSurface":1}}),
+            json!({"extras":{"warpBark":0.1,"warpThinFoliage":true}}),
+            json!({"extras":{"warpBark":0.1},"alphaMode":"MASK"}),
+            json!({"extras":{"warpBark":0.1},"alphaMode":"BLEND"}),
+            json!({"extras":{"warpBark":0.1},"normalTexture":{"index":0}}),
+        ] {
+            let bytes = json!({"asset":{"version":"2.0"},"textures":[{}],"materials":[material]}).to_string();
+            let err = read_bytes(&mut Scene::default(), bytes.as_bytes(), Path::new("wood.gltf")).err().unwrap();
+            assert!(err.contains("warpBark"), "{material}: {err}");
+        }
     }
 
     #[test]

@@ -10,7 +10,7 @@ local forest = require("forest")
 local phone = game.phone and game.phone()
 local standMesh = if phone then "assets/plants/forest-stand-low.glb" else "assets/plants/forest-stand.glb"
 local trailMesh = if phone then "assets/plants/trail-copse-low.gltf" else "assets/plants/trail-copse.gltf"
-local slopeMesh = if phone then "assets/plants/street-tree-low.glb" else "assets/plants/street-tree.glb"
+local slopeMesh = if phone then "assets/plants/slope-tree-low.gltf" else "assets/plants/slope-tree.gltf"
 local cape = {}
 local v = vector.create
 function cape.heightIn(terrain,x,z)

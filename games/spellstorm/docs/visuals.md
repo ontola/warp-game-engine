@@ -57,3 +57,57 @@ four per island and three per plaza. Keep the chunk margins at least as wide
 as the shader's apron. The masonry flag at stone offset 10 applies only to
 built wall blocks. Deck grain uses metre UVs with the first axis along the
 board.
+
+## Checking enemy silhouettes
+
+Run the headless Warp app from the repository root with the base mod.
+
+```sh
+SPELLSTORM_NO_HUD=1 target/debug/spellstorm shot --bestiary --ticks 1 --frames 2 --size 1800x1500 --out bestiary.png
+```
+
+The six columns follow enemy kind order, including training variants. The
+last cell shows a posed wizard for reference. Each enemy uses its kit rest
+pose and fits its own cell under the same light. Check relative sizes,
+motion and contrast in a regular gameplay shot as well.
+
+When changing the kit meshes, keep the named attachment points for the
+waistcloth, seaweed and hood. The rig binds these pieces explicitly because
+their hems can shift the mesh centre closer to another joint.
+
+## Ground detail on the low tier
+
+The road shoulders, remnants of paving, plaza compass and damp stone
+footings are part of the existing surface shader. They add no geometry,
+textures, shadow casters or light sources. The compass uses the nearest
+plaza's centre and radius in world space so it spans floor chunks. Keep
+the dirt verge inside the path segment margin in `view.rs`.
+
+On lite, the ground shares fine noise for grit, grass and roadside stones,
+and stone uses its broad noise for lichen. Dry floors skip puddle noise.
+For comparable low-tier shots use seed 7 with the same camera and tick.
+Use `--biome 1 --at 101` for the catacomb plaza.
+
+```sh
+SPELLSTORM_FORWARD=1 SPELLSTORM_LITE=1 SPELLSTORM_NO_HUD=1 \
+  target/debug/spellstorm shot --humans 1 --bots 0 --seed 7 --biome 0 \
+  --at 10 --ticks 5 --size 960x540 --frames 12 --out chapel.png
+```
+
+## Landmarks and ground wear
+
+`landmarks.rs` builds one shared mesh per base biome. The local positive Z
+axis faces into the level. Tall features follow the wall distance gradient
+and skip the near cutaway. On the islands the moorings use shoreline and
+path clearance instead. Window panes and mineral tips are emissive surfaces
+and do not allocate local lights. Placement leaves the simulation RNG alone.
+
+The floor record stores the RGB haze tint immediately after the SDF pointer.
+The chunk lists end with a wear flag followed, when set, by a 25 × 25 grid
+of bytes. Each row occupies seven little-endian words. The floor's UVs span
+the tile from 0 to 1. Adjacent tiles share their final sample so the stain
+crosses seams. Wear stays on the ground when an object breaks. This layout
+changes both Rust and WGSL, so rebuild the app before previewing it.
+
+For matched previews use the low-tier command above with biome indices
+0 through 5 and respective route distances 10, 101, 16, 26, 12 and 20.

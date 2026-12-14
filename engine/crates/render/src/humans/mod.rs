@@ -6,6 +6,8 @@ mod geometry;
 mod standing;
 pub use standing::StandingPose;
 mod player_strands;
+
+const FIBRE_VERTICES: u32 = 22; // Keep in sync with strands.wgsl.
 pub use player_strands::Groom;
 pub(crate) use player_strands::PlayerStrands;
 pub use geometry::{BodyVertex, hand_frame};
@@ -394,11 +396,10 @@ const VISIBLE_SEAT_BYTES: u64 = 48;
 // uses first_vertex to select the high-detail end of the shared head list.
 const DRAW_WORDS: usize = 29;
 const DRAW_BYTES: u64 = DRAW_WORDS as u64 * 4;
-const STRIP_VERTICES: u32 = 22;
 fn hair_commands(words: &mut [u32], enabled: bool) {
     if enabled {
-        words[15] = 1536 * STRIP_VERTICES;
-        words[25] = 6144 * STRIP_VERTICES;
+        words[15] = 1536 * FIBRE_VERTICES;
+        words[25] = 6144 * FIBRE_VERTICES;
         words[27] = words[25];
     }
 }
@@ -555,7 +556,11 @@ impl ReviewRenderer {
                     buffers,
                 },
                 primitive: wgpu::PrimitiveState {
-                    topology: if entry == "crowd_strand" { wgpu::PrimitiveTopology::TriangleStrip } else { wgpu::PrimitiveTopology::TriangleList },
+                    topology: if entry == "crowd_strand" {
+                        wgpu::PrimitiveTopology::TriangleStrip
+                    } else {
+                        wgpu::PrimitiveTopology::TriangleList
+                    },
                     ..Default::default()
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
@@ -960,6 +965,9 @@ mod tests {
         let info = naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all(),
         ).validate(&module).unwrap();
+        let vertices = module.constants.iter().find(|(_, c)| c.name.as_deref() == Some("FIBRE_VERTICES")).unwrap().1;
+        assert!(matches!(module.global_expressions[vertices.init],
+            naga::Expression::Literal(naga::Literal::U32(n)) if n == FIBRE_VERTICES));
         let seat = module.types.iter().find(|(_, t)| t.name.as_deref() == Some("SeatLight")).unwrap().1;
         let naga::TypeInner::Struct { span, .. } = seat.inner else { panic!("expected visible spectator record"); };
         assert_eq!(u64::from(span), VISIBLE_SEAT_BYTES);

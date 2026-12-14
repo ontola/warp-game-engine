@@ -152,17 +152,26 @@ fn road_edge(parts:&mut [Primitive],a:&spaceracer::track::Node,b:&spaceracer::tr
     let out=|n:&spaceracer::track::Node,x:f64,h:f64| n.point(x,h)+n.frame(x).x_axis*(-inward as f32*0.06);
     quad(&mut parts[1],[out(a,x,-DECK+0.35),out(a,x,-DECK+0.6),out(b,y,-DECK+0.6),out(b,y,-DECK+0.35)],normal,[[0.;2];4]);
     // One continuous neon strip along each actual edge, including unguarded edges.
-    quad(&mut parts[1],[a.point(x,ha+0.05),a.point(x+inward*0.3,ha+0.05),b.point(y+inward*0.3,hb+0.05),b.point(y,hb+0.05)],top,[[0.;2];4]);
+    quad(&mut parts[1],[a.point(x,ha+0.05),a.point(x+inward*0.14,ha+0.05),b.point(y+inward*0.14,hb+0.05),b.point(y,hb+0.05)],top,[[0.;2];4]);
 }
 fn road(scene: &mut Scene, race: &Race) {
-    let asphalt = surface(scene, 0, [0.035, 0.045, 0.055], 0.35, 1.);
-    let edge = material(scene, [0.07, 0.65, 0.95], 0.3, 140.);
+    let (paint, accent) = super::circuit_lights::palette(&race.biome);
+    let brightness = 2f32.powf(race.environment.exposure);
+    // One surface for every ribbon chunk, including forks and landings.
+    let finish = match race.biome.as_str() {
+        "desert" | "cell" => 26, // ceramic
+        "ocean" => 27,          // brushed metal
+        _ => 0,                 // asphalt
+    };
+    let deck = surface(scene, finish, paint, 0.35, brightness);
+    let leds = surface(scene, 25, accent, 0.38, brightness);
+    let edge = material(scene, accent, 0.3, brightness * 0.45);
     let rail = material(scene, [0.08, 0.1, 0.14], 0.4, 0.);
-    let boost = material(scene, [0.1, 0.8, 0.9], 0.3, 80.);
-    let charge = material(scene, [0.2, 0.9, 0.48], 0.3, 60.);
+    let boost = material(scene, [0.1, 0.8, 0.9], 0.3, 80f32.max(brightness * 1.4));
+    let charge = material(scene, [0.2, 0.9, 0.48], 0.3, 60f32.max(brightness));
     let nodes = &race.world.track.nodes;
     for start in (0..nodes.len()).step_by(64) {
-        let mut parts: Vec<_> = [asphalt, edge, rail, boost, charge]
+        let mut parts: Vec<_> = [deck, edge, rail, boost, charge, leds]
             .map(|material| Primitive {
                 material,
                 ..Default::default()
@@ -174,6 +183,7 @@ fn road(scene: &mut Scene, race: &Race) {
             if a.air_gap {
                 continue;
             }
+            super::circuit_lights::inserts(&mut parts[5], a, b);
             for lane in 0..16 {
                 let side = if lane<8 {-1.}else{1.};
                 if a.dead_gap && a.dead_side*side>0. {continue;}
@@ -225,7 +235,8 @@ fn road(scene: &mut Scene, race: &Race) {
                         ],
                     ],
                 );
-                if a.zone == "repair" && u >= -0.88 && v <= 0.3 && i % 3 == 0 {
+                let mid = (ax + bx) * 0.5;
+                if i % 3 == 0 && a.surface().repair_band().is_some_and(|[lo, hi]| mid >= lo && mid <= hi) {
                     quad(
                         &mut parts[4],
                         std::array::from_fn(|j| top[j] + norms[j] * 0.035),
@@ -234,21 +245,21 @@ fn road(scene: &mut Scene, race: &Race) {
                     );
                 }
             }
-            if a.zone == "boost" && i % 3 == 0 {
-                let d = (i as f64) * race.world.track.length / nodes.len() as f64;
-                for side in [-1., 1.] {
-                    if a.dead_gap && a.dead_side*side>0. {continue;}
-                    let split=a.split_gap.max(b.split_gap)>0.0001;
-                    let wings:&[f64]=if split {&[-1.,1.]}else{&[1.]};
-                    for &wing_side in wings {
-                        let points = [(0.28,d),(0.,d+6.),(0.,d+8.),(0.28,d+2.)]
-                            .map(|(wing,d)| {
-                                let n=race.world.track.sample(d);
-                                let center=if split {side*(n.geometry.width+n.split_gap)*0.5}else{0.};
-                                let span=n.geometry.width-n.split_gap;
-                                n.point(center+side*wing_side*span*wing,0.05)
-                            });
-                        quad(&mut parts[3],points,[a.geometry.basis().y_axis;4],[[0.;2];4]);
+            if let Some([lo, hi]) = a.surface().boost_band() {
+                if i % 3 == 0 {
+                    let d = i as f64 * race.world.track.step;
+                    let center = (lo + hi) * 0.5;
+                    // Dark backing keeps the cyan arrow readable on pale ceramic.
+                    let surround = ((hi-lo)*0.035).min(0.55);
+                    let bed = [(lo-surround,0.),(hi+surround,0.),(hi+surround,8.5),(lo-surround,8.5)]
+                        .map(|(x, offset)| race.world.track.sample(d+offset).point(x,0.025));
+                    quad(&mut parts[2], bed, [a.geometry.basis().y_axis;4], [[0.;2];4]);
+                    for side in [-1., 1.] {
+                        let points = [(1., 0.), (0., 6.), (0., 8.), (1., 2.)].map(|(wing, offset)| {
+                            let n = race.world.track.sample(d + offset);
+                            n.point(center + side * (hi - lo) * 0.5 * wing, 0.05)
+                        });
+                        quad(&mut parts[3], points, [a.geometry.basis().y_axis; 4], [[0.; 2]; 4]);
                     }
                 }
             }
@@ -783,6 +794,7 @@ impl Visuals {
             for (offset,v) in [(4,pose.origin),(8,pose.basis.x_axis),(12,pose.basis.y_axis),(16,pose.basis.z_axis)] {
                 for (j,f) in v.to_array().into_iter().enumerate() {record[offset+j]=f.to_bits();}
             }
+            record[21] = u32::from(!p.crashed);
             record[20] = (2f32.powf(race.environment.exposure)*8.).to_bits();
 
             let new_crash = race.drivers[i].motion.crash_id > self.crashes[i];

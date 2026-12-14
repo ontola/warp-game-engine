@@ -102,7 +102,7 @@ impl PlayerStrands {
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("procedural player hair"),
                 source: wgpu::ShaderSource::Wgsl(
-                    PLAYER_HAIR_SHADER.into(),
+                    PLAYER_SHADER.into(),
                 ),
             });
         let select = gpu
@@ -126,7 +126,10 @@ impl PlayerStrands {
                     buffers: &[],
                     compilation_options: Default::default(),
                 },
-                primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleStrip,
+                    ..Default::default()
+                },
                 multisample: Default::default(),
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: wgpu::TextureFormat::Depth32Float,
@@ -258,17 +261,21 @@ impl PlayerStrands {
     }
 }
 
-const PLAYER_HAIR_SHADER: &str = concat!(
-    include_str!("../shaders/surface_fog.wgsl"), "\n",
-    include_str!("strands.wgsl"), "\n",
+
+const PLAYER_SHADER: &str = concat!(
+    include_str!("../shaders/surface_fog.wgsl"),
+    "\n",
+    include_str!("strands.wgsl"),
+    "\n",
     include_str!("player_strands.wgsl")
 );
 
 #[test]
-fn player_hair_shader_validates() {
-    let module = naga::front::wgsl::parse_str(PLAYER_HAIR_SHADER)
-        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(PLAYER_HAIR_SHADER)));
+fn validate_player_strands() {
+    let module = naga::front::wgsl::parse_str(PLAYER_SHADER)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(PLAYER_SHADER)));
     naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all(),
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
     ).validate(&module).unwrap();
 }

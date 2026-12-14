@@ -12,16 +12,40 @@ local World = require("lib/world")
 local Mesher = require("lib/mesher")
 local Build = require("lib/build")
 local Keepers = require("lib/keepers")
+local Bees = require("lib/bee-friends")
+local Outfits = require("lib/outfits")
 local Handwork = require("lib/handwork")
 local Mobs = require("lib/mobs")
 local Frontier = require("lib/frontier")
 local Couch = require("lib/couch")
 local Hearth = require("lib/hearth")
+local Errands = require("lib/errands")
 local Hud = require("lib/hud")
 local Spells = require("lib/spells")
 local Weapons = require("lib/weapons")
 local Backdrop = require("lib/backdrop")
 local PaperCavern = require("lib/paper-cavern")
+local Mods = require("lib/mod-content")
+local Art = require("lib/item-art")
+local Recipes = require("content/recipes")
+
+-- A restart clears the world before init, so only store the snapshot
+-- inside the engine hook. Apply it in init or at the next tick boundary.
+local packs,dirty={},false
+local function mod_content(snapshot)
+	packs,dirty=snapshot,true
+end
+
+local function installMods(reset)
+	dirty=false
+	World.mods(Mods.install(packs,reset))
+	Art.refresh()
+end
+
+local function placeMods(x0,y0)
+	Frontier.mods(Mods.catalog)
+	Errands.mods(Mods.catalog,x0,y0)
+end
 
 local v = vector.create
 
@@ -133,6 +157,7 @@ local function quad_mesh(tag: string, quads: number, radius: number, surface: nu
 end
 
 local function init()
+	installMods(true)
 	G.phase = "loading"
 	G.hide_hud = false
 	G.load = 0
@@ -158,11 +183,14 @@ local function init()
 	G.grains_shown = 0
 	G.water_sheets = quad_mesh("water-sheets", 2600, 24, 76 + surface_kind(), false)
 	Keepers.warm(surface_kind())
+	Bees.init(surface_kind())
 	Keepers.forget()
 	Frontier.init(surface_kind(),hurt)
 	local x0, y0 = Build.found_hearth(World.W // 2)
 	Couch.reset(x0,y0)
 	Hearth.init(x0,y0,surface_kind())
+	Errands.init(x0,y0,surface_kind())
+	placeMods(x0,y0)
 	G.hearths = { { x0 = x0, y0 = y0, x = x0 + 3, y = y0 } }
 	Keepers.set_spawn(hearth_spawn())
 	for _, p in players.list() do add_person(p) end
@@ -197,6 +225,7 @@ end
 -- Real lamps (they light the people; tiles carry their own torch light).
 local function lamps()
 	local list = {}
+	Errands.lights(list)
 	local ks = Keepers.list()
 	local each = math.max(4, 32 // math.max(1, #ks))
 	local seen = {}
@@ -225,6 +254,25 @@ local function lamps()
 end
 
 local function tick(dt: number, input: any)
+	if dirty then
+		-- An open book must never confirm a recipe that moved into
+		-- the selected slot when a different mod was removed.
+		local selected={}
+		for _,k in Keepers.list() do
+			local r=Recipes.recipes[k.menu]
+			if r then selected[k]=r.gives.charm end
+		end
+		installMods(false)
+		placeMods(G.hearths[1].x0,G.hearths[1].y0)
+		for k,key in selected do
+			k.menu,k.made=1,nil
+			local found=false
+			for i,r in Recipes.recipes do
+				if r.gives.charm==key then k.menu,found=i,true break end
+			end
+			if not found and k.mode=="make" and not k.gearPage then k.mode="play" end
+		end
+	end
 	G.tick += 1
 	if G.phase == "loading" then
 		G.load_t += dt
@@ -261,14 +309,18 @@ local function tick(dt: number, input: any)
 		Handwork.tick(k,dt)
 		local seat = input[k.id]
 		if seat then
+			local chatting = k.mode=="talk"
 			k.usedUp = Hearth.interact(k,seat,dt)
 			Keepers.tick(k,seat,dt,hooks)
+			if chatting then Errands.respond(k,seat) end
 		end
 		Handwork.release(k,dt)
 		Keepers.show(k)
 	end
+	Bees.tick(dt,Keepers.list())
 	Spells.tick(dt)
 	Frontier.tick(dt,input,state)
+	Errands.tick(state)
 	Couch.tick(dt)
 	state.views = #Couch.groups
 	Mobs.spawn(dt, Keepers.list(), G.night, G.hearths)
@@ -313,7 +365,14 @@ local function tick(dt: number, input: any)
 	for _, k in Keepers.list() do
 		table.insert(ks, { id = k.id, x = math.floor(k.body.x * 10) / 10, y = math.floor(k.body.y * 10) / 10, hp = k.hp,
 			alive = k.alive, mode = k.mode, view = k.panel, recall = k.recall, mined = k.mined, taps = k.taps, placed = k.placed, built = k.built, pick = k.pick,
-			recipe = if k.mode=="make" then k.menu else nil,
+			talking = if k.talking then k.talking.story.face else nil, journal = k.guide and k.journal==true,
+			recipe = if k.mode=="make" and not k.gearPage then k.menu else nil,
+			look = if k.mode=="make" and k.gearPage then k.look else nil,
+			hat = if k.hat>0 then Outfits.list[k.hat].id else "none",
+			pin = if k.pin>0 then Outfits.list[k.pin].id else "none",
+			combo = k.combo, weave = math.floor(k.weave*100), bursts = k.bursts, pinUses = k.pinUses,
+			beeHits = k.beeHits, beeBursts = k.beeBursts or 0, beeHealing = k.beeHealing or 0,
+			mana = math.floor(k.mana), arrows = k.inv[Spells.ARROW] or 0,
 			hasHook = k.hasHook, hooked = k.hook ~= nil and k.hook.attached, line = if k.hook then math.floor(k.hook.length*100)/100 else 0,
 			wings = k.wings, flying = k.flying, charge = math.floor(k.charge*100), grounded = k.body.grounded,
 			ironbloom = k.inv[T.IRONBLOOM] or 0, held = (Keepers.hotbar(k)[k.slot] or {}).id,
@@ -451,6 +510,7 @@ local function command(line: string): string?
 end
 
 return {
+	mod_content = mod_content,
 	init = init,
 	tick = tick,
 	draw = draw,
@@ -484,12 +544,12 @@ return {
 		{ "LB", "Previous item" },
 		{ "RB", "Next item" },
 		{ "X", "Build modules" },
-		{ "Y", "Make" },
+		{ "Y", "Make, then LB or RB for gear" },
 		{ "B", "Roll" },
-		{ "Up", "Share materials, help up, ring bell" },
+		{ "Up", "Talk, help up, share or ring bell" },
 		{ "Down", "Repair the Hearth" },
 		{ "Left", "Hold to return at dusk or night" },
-		{ "Right", "Hold field guide" },
+		{ "Right", "Hold guide, LB or RB for quests" },
 		{ "Back", "Switch water material" },
 	},
 }

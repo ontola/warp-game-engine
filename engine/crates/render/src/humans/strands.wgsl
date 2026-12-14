@@ -1,7 +1,7 @@
 // A strip has ten pairs of edges. Duplicate the first and last vertex
 // to connect adjacent ribbons with zero-area triangles, without indices.
-const STRIP_VERTICES=22u;
-fn strip_edge(vid:u32)->u32 {return clamp(vid%STRIP_VERTICES,1u,20u)-1u;}
+const FIBRE_VERTICES=22u;
+fn strip_edge(vid:u32)->u32 {return clamp(vid%FIBRE_VERTICES,1u,20u)-1u;}
 fn strip_side(vid:u32)->f32 {return select(-1.,1.,strip_edge(vid)%2u==1u);}
 fn strip_point(vid:u32)->u32 {return strip_edge(vid)/2u;}
 // One periodic fitted field is shared by every head with the same cut.
@@ -156,7 +156,7 @@ fn long_fibre(id:u32,t:f32,side:f32,seed:u32,clock:f32,locs:bool)->Fibre {
     return Fibre(p,n,across,tangent,shade,side,.00051*(1.-.94*pow(t,6.)),.48+.52*depth);
 }
 fn grow_strand(vid:u32,style:u32,seed:u32,weights:vec4<f32>,clock:f32)->Fibre {
-    let id=vid/STRIP_VERTICES;
+    let id=vid/FIBRE_VERTICES;
     let side=strip_side(vid);
     let t=f32(strip_point(vid))/9.;
     if style==4u {return afro_fibre(id,t,side,seed,clock);}

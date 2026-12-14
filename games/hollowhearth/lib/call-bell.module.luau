@@ -1,5 +1,5 @@
 -- Each stage keeps its own school bell, hanging from a painted wooden bracket.
-local M = {}
+local M = {encoreX=11.5}
 local paintSurface = 91
 local v = vector.create
 local bells = {}
@@ -97,11 +97,31 @@ local function star(dye, won)
 	return mesh(p)
 end
 
+-- The turquoise encore bell hangs on the right, clear of the raised
+-- ledges and forge vents. Precut the two small pieces for each stage so
+-- switching a mod on during play only changes their visibility.
+local function encore()
+	local post,chime={},{}
+	local ink,mint,coral="#383249","#97f0cf","#e95853"
+	cut(post,ink,{.48,0,.70,0,.73,2.52,.46,2.58},0)
+	cut(post,wood,{.51,0,.62,0,.63,2.51,.49,2.55},.01)
+	cut(post,ink,{-.24,2.32,.81,2.35,.76,2.56,-.30,2.53},.02)
+	cut(post,coral,{-.21,2.38,.75,2.40,.74,2.51,-.24,2.49},.03)
+	cut(post,honey,{.46,2.44,.60,2.30,.72,2.46,.57,2.59},.04)
+	cut(chime,coral,{-.08,0,.08,0,.13,-.31,-.17,-.28},0)
+	cut(chime,honey,{0,-.7,.16,-1.03,0,-1.27,-.15,-1.04},0)
+	cut(chime,ink,{-.5,-.94,.50,-.93,.28,-.35,.05,-.18,-.21,-.29},.01)
+	cut(chime,"#249e9b",{-.43,-.86,.42,-.87,.23,-.37,.04,-.24,-.17,-.32},.02)
+	cut(chime,mint,{-.35,-.84,-.19,-.84,.01,-.30,-.14,-.38},.03)
+	cut(chime,cream,{-.49,-.86,.48,-.83,.52,-.93,-.52,-.96},.04)
+	return {stand=mesh(post),bell=mesh(chime)}
+end
+
 function M.init(clock: number?)
 	paintSurface = 88 + (clock or 3)
 	table.clear(bells)
 	for id,dye in ribbons do
-		bells[id]={stand=stand(dye),bell=bell(dye),dim=star("#877969",false),gold=star(dye,true)}
+		bells[id]={stand=stand(dye),bell=bell(dye),dim=star("#877969",false),gold=star(dye,true),encore=encore()}
 	end
 end
 
@@ -117,6 +137,36 @@ function M.show(stage)
 	world.set(b.gold,{pos=emblem,visible=b.won==true})
 end
 
+local function sway(b,t,fighting,phase)
+	if fighting and not b.fighting then b.rang=t end
+	b.fighting=fighting
+	local swing=.017*math.sin(t*1.6+phase)
+	if b.rang then
+		local age=t-b.rang
+		if age<2.8 then swing+=.46*math.exp(-1.65*age)*math.sin(age*12) else b.rang=nil end
+	end
+	world.set(b.bell,{rot=v(0,0,swing)})
+end
+
+function M.encore(stage,t:number,fighting:boolean)
+	local b=bells[stage.id].encore
+	if not stage.challenges then
+		if b.visible then
+			world.set(b.stand,{visible=false})
+			world.set(b.bell,{visible=false})
+			b.visible,b.fighting,b.rang=false,false,nil
+		end
+		return
+	end
+	if not b.visible then
+		local x,y=stage.x+M.encoreX,stage.y
+		world.set(b.stand,{pos=v(x,y,-.28),visible=true})
+		world.set(b.bell,{pos=v(x,y+2.38,-.20),visible=true})
+		b.visible=true
+	end
+	sway(b,t,fighting,-stage.id)
+end
+
 function M.tick(stage,t:number,cleared:boolean,fighting:boolean)
 	M.show(stage)
 	local b=bells[stage.id]
@@ -125,14 +175,7 @@ function M.tick(stage,t:number,cleared:boolean,fighting:boolean)
 		world.set(b.dim,{visible=not cleared})
 		world.set(b.gold,{visible=cleared})
 	end
-	if fighting and not b.fighting then b.rang=t end
-	b.fighting=fighting
-	local swing=.017*math.sin(t*1.6+stage.id)
-	if b.rang then
-		local age=t-b.rang
-		if age<2.8 then swing+=.46*math.exp(-1.65*age)*math.sin(age*12) else b.rang=nil end
-	end
-	world.set(b.bell,{rot=v(0,0,swing)})
+	sway(b,t,fighting,stage.id)
 end
 
 return M
