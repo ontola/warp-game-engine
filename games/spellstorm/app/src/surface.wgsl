@@ -345,6 +345,7 @@ fn ss_noise2(p: vec2<f32>) -> f32 {
 const SS_ROT: mat2x2<f32> = mat2x2<f32>(vec2<f32>(0.8, 0.6), vec2<f32>(-0.6, 0.8));
 
 fn ss_fbm2(q: vec2<f32>) -> f32 {
+    if SS_LITE { return ss_noise2(q) * 0.5 + ss_noise2(SS_ROT * q * 2.03) * 0.25; }
     var p = q;
     var v = 0.0;
     var a = 0.5;
@@ -441,6 +442,8 @@ fn ss_bounds_lin(l: u32, uv: vec2<f32>) -> f32 {
 fn ss_bounds_at(l: u32, p: vec2<f32>) -> f32 {
     let rect = vec4<f32>(ss_f(l + FL_BOUNDS), ss_f(l + FL_BOUNDS + 1u), ss_f(l + FL_BOUNDS + 2u), ss_f(l + FL_BOUNDS + 3u));
     let sz = rect.zw;
+    // A single bilinear lookup suffices for the soft wall apron on low.
+    if SS_LITE { return ss_bounds_lin(l, (p - rect.xy) / sz); }
     let c = (p - rect.xy) - 0.5;
     let i = floor(c);
     let f = c - i;
@@ -489,7 +492,9 @@ fn ss_floor_at(p: vec2<f32>, o: u32, time: f32) -> FloorAt {
     let sand = vec3<f32>(0.0331, 0.0273, 0.0152);
 
     let n = ss_fbm2(p * 0.35);
-    let fine = ss_fbm2(p * 2.5);
+    var fine: f32;
+    if SS_LITE { fine = ss_noise2(SS_ROT * p * 3.2) * 0.65 + 0.05; }
+    else { fine = ss_fbm2(p * 2.5); }
     var col: vec3<f32>;
     let soil_h = fine * 0.5 + n * 0.3;
     var h = soil_h;
@@ -497,9 +502,8 @@ fn ss_floor_at(p: vec2<f32>, o: u32, time: f32) -> FloorAt {
         col = mix(base_a, base_b, smoothstep(0.3, 0.7, n));
         col *= 0.85 + 0.3 * fine;
     } else {
-        var patch_k = ss_fbm2(p * 0.13 + 4.0) * 0.75;
-        if SS_LITE { patch_k += n * 0.25; }
-        else { patch_k += ss_fbm2(p * 0.5) * 0.25; }
+        var patch_k = n;
+        if !SS_LITE { patch_k = ss_fbm2(p * 0.13 + 4.0) * 0.75 + ss_fbm2(p * 0.5) * 0.25; }
         col = mix(base_b, base_a, smoothstep(0.32, 0.68, patch_k));
         col *= 0.9 + 0.2 * fine;
         col *= 0.93 + 0.14 * ss_noise2(SS_ROT * p * 13.0);
@@ -519,7 +523,8 @@ fn ss_floor_at(p: vec2<f32>, o: u32, time: f32) -> FloorAt {
         let id = floor(t);
         let edge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
         let grout = smoothstep(0.0, 0.05, edge + (fine - 0.45) * 0.035);
-        let vein = abs(ss_fbm2(p * 1.1 + 7.0) - 0.5);
+        var vein = abs(n + 0.21 * fine - 0.5);
+        if !SS_LITE { vein = abs(ss_fbm2(p * 1.1 + 7.0) - 0.5); }
         col *= 0.65 + 0.35 * smoothstep(0.0, 0.02, vein);
         col *= mix(0.35, 1.0, grout);
         col *= 0.8 + 0.4 * ss_hash2(id);
@@ -691,7 +696,7 @@ fn ss_floor_at(p: vec2<f32>, o: u32, time: f32) -> FloorAt {
         col = mix(col, base_b * (0.75 + 0.4 * fine), smoothstep(0.0, 1.5, sd));
         edge_dark = smoothstep(1.0, 14.0, sd) * 0.75;
         glow += base_b * (0.6 + 0.5 * fine) * 0.22 * smoothstep(0.5, 3.0, sd);
-        if outside_lava {
+        if outside_lava && sd > 0.6 {
             let out_k = smoothstep(0.6, 2.2, sd);
             let ln = ss_fbm2(p * 0.35 + vec2<f32>(0.0, time * 0.02));
             let seam = pow(1.0 - abs(ln * 2.0 - 1.0), 6.0);
@@ -703,17 +708,40 @@ fn ss_floor_at(p: vec2<f32>, o: u32, time: f32) -> FloorAt {
         }
     }
     col *= 1.0 - min(edge_dark, 1.0) * 0.6 - max(edge_dark - 1.0, 0.0) * 0.8;
+    // Low, broken banks of haze pick up the sky, leaving the route clear.
+    // Use existing noise rather than a second fog pass on low.
+    let haze = smoothstep(0.23, 0.67, n + grit * 0.20 - select(0.09, 0.0, SS_LITE));
+    let cloud = haze * (1.0 - on_path * 0.85) * (0.32 + 0.68 * smoothstep(-3.0, 0.0, pz));
+    glow += ss_v3(l + FL_SDF + 1u) * cloud;
     return FloorAt(col * 2.4, h, rough, glow);
 }
 
+// Ground wear follows the variable length chunk lists. 25 samples per
+// row padded to seven words, with the last sample shared by neighbours.
+fn ss_wear_at(base: u32, p: vec2<u32>) -> f32 {
+    let bits = aux_word(base + p.y * 7u + (p.x >> 2u));
+    return f32((bits >> ((p.x & 3u) * 8u)) & 255u) / 255.0;
+}
+fn ss_wear(s: SurfaceIn, o: u32) -> f32 {
+    let end = o + 4u + (aux_word(o+1u) + aux_word(o+2u))*4u + aux_word(o+3u)*3u;
+    if aux_word(end) == 0u { return 0.0; }
+    let uv = s.uv0 * s.bary.x + s.uv1 * s.bary.y + s.uv2 * s.bary.z;
+    let q = clamp(uv * 24.0, vec2<f32>(0.0), vec2<f32>(24.0));
+    let p = min(vec2<u32>(q), vec2<u32>(23u));
+    let f = q - vec2<f32>(p);
+    let b = end + 1u;
+    return mix(mix(ss_wear_at(b,p), ss_wear_at(b,p+vec2<u32>(1u,0u)), f.x),
+               mix(ss_wear_at(b,p+vec2<u32>(0u,1u)), ss_wear_at(b,p+vec2<u32>(1u)), f.x), f.y);
+}
 fn ss_floor(s: SurfaceIn, o: u32) -> SurfaceOut {
     let here = ss_floor_at(s.p.xz, o, s.time);
-    if SS_LITE { return SurfaceOut(here.col, s.n, here.rough, 0.0, here.glow); }
+    let contact = 1.0 - 0.76 * ss_wear(s, o);
+    if SS_LITE { return SurfaceOut(here.col * contact, s.n, here.rough, 0.0, here.glow * contact); }
     let hx = ss_floor_at(s.p.xz + s.dx.xz, o, s.time).h;
     let hy = ss_floor_at(s.p.xz + s.dy.xz, o, s.time).h;
     let bump = 0.035;
     let n = ss_bump(s.n, s.dx, s.dy, (hx - here.h) * bump, (hy - here.h) * bump);
-    return SurfaceOut(here.col, n, here.rough, 0.0, here.glow);
+    return SurfaceOut(here.col * contact, n, here.rough, 0.0, here.glow * contact);
 }
 
 fn game_surface(s: SurfaceIn) -> SurfaceOut {
