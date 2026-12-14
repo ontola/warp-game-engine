@@ -144,6 +144,16 @@ struct Variant {
     looping: bool,
 }
 
+pub(crate) type Samples = HashMap<String, Vec<(Arc<CompiledPatch>, f32)>>;
+
+impl Variant {
+    fn compile(&self, clip: audio::sfx::Clip) -> Result<(Arc<CompiledPatch>, f32), String> {
+        let unit = Unit::Clip { name: self.file.clone(), samples: clip.0, looping: self.looping };
+        let patch = Patch { name: self.file.clone(), nodes: vec![Node { unit, inputs: vec![] }], out: 0, looping: self.looping, ..Default::default() };
+        Ok((Arc::new(patch.compile()?), self.gain_db))
+    }
+}
+
 /// Recorded sounds by key (`bolt`, `bolt.fire`, `ambience.chapel`): each
 /// variant as a clip patch and its gain. Chosen by the sound judge
 /// (tools/sound_judge.py); a key without one plays its synth patch.
@@ -159,17 +169,47 @@ pub fn samples() -> HashMap<String, Vec<(Arc<CompiledPatch>, f32)>> {
         let mut list = Vec::new();
         for v in vs {
             let clip = vfs::read(dir.join(&v.file)).map_err(|e| e.to_string()).and_then(|b| audio::sfx::decode_any(&b));
-            match clip {
-                Ok(c) => {
-                    let p = Patch { name: v.file.clone(), nodes: vec![Node { unit: Unit::Clip { name: v.file.clone(), samples: c.0.clone(), looping: v.looping }, inputs: vec![] }], out: 0, looping: v.looping, ..Default::default() };
-                    match p.compile() { Ok(c) => list.push((Arc::new(c), v.gain_db)), Err(e) => eprintln!("sound: {}: {e}", v.file) }
-                }
+            match clip.and_then(|clip| v.compile(clip)) {
+                Ok(sample) => list.push(sample),
                 Err(e) => eprintln!("sound: {}: {e}", v.file),
             }
         }
         if !list.is_empty() { out.insert(key, list); }
     }
     out
+}
+
+/// One clip in flight at a time on the page's shared CPU worker. Do not
+/// create an audio context here or retain a second bank after the game ends.
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn prepare_samples() -> Result<Samples, String> {
+    let dir = sounds_dir();
+    let text = vfs::read_to_string(dir.join("sounds.json")).map_err(|e| e.to_string())?;
+    let manifest: Manifest = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let count = manifest.sounds.values().map(Vec::len).sum::<usize>();
+    let mut samples = Samples::new();
+    let mut done = 0;
+    let mut worker = true;
+    let start = web_time::Instant::now();
+    for (key, variants) in manifest.sounds {
+        for v in variants {
+            done += 1;
+            app::web::progress(Some(0.63 + 0.13 * done as f32 / count as f32), &format!("Spellstorm: sounds {done}/{count}"));
+            let path = dir.join(&v.file);
+            let clip = match vfs::read(&path) {
+                Ok(input) => crate::web::load_clip(input, &mut worker).await,
+                Err(e) => Err(e.to_string()),
+            };
+            match clip.and_then(|clip| v.compile(clip)) {
+                Ok(sample) => samples.entry(key.clone()).or_default().push(sample),
+                Err(e) => app::web::log(&format!("Spellstorm sound: {}: {e}", v.file)),
+            }
+        }
+    }
+    let loaded = samples.values().map(Vec::len).sum::<usize>();
+    app::web::log(&format!("Spellstorm: {loaded}/{count} recordings prepared in {:.0} ms", start.elapsed().as_secs_f32() * 1000.0));
+    if loaded == 0 { return Err("no playable recordings".into()); }
+    Ok(samples)
 }
 
 /// The base element a sample is chosen by (fusions sound like their base).
@@ -357,7 +397,7 @@ pub struct Sounds {
     txs: Vec<SoundSender>,
     knobs: Arc<Vec<AtomicU32>>,
     patches: HashMap<String, Arc<CompiledPatch>>,
-    samples: HashMap<String, Vec<(Arc<CompiledPatch>, f32)>>,
+    samples: Samples,
     /// The last variant played per key (never twice in a row).
     last_variant: HashMap<String, usize>,
     /// A recorded bed playing for this biome.
@@ -392,12 +432,22 @@ pub struct Sounds {
 pub struct Speakers { pub sounds: Sounds, _speaker: app::sound::Speaker }
 
 impl Sounds {
-    fn with(txs: Vec<SoundSender>, knobs: Arc<Vec<AtomicU32>>, mix: MixCfg) -> Result<Sounds, String> {
-        Ok(Sounds { txs, knobs, patches: patches()?, samples: samples(), last_variant: HashMap::new(), bed: None, mix, last: HashMap::new(), hp: Vec::new(), amb_t: -1.0, hushed: false, walk: HashMap::new(), streams: HashMap::new(), detail_t: 0.0, biome: "", rng: 0x9e37_79b9, warned: Default::default(), synth: true, log: None })
+    fn with(txs: Vec<SoundSender>, knobs: Arc<Vec<AtomicU32>>, mix: MixCfg, prepared: Option<Samples>) -> Result<Sounds, String> {
+        // The local page plays the recordings only. Do not compile the
+        // offline synth patches or decode the files again on the first tick.
+        let (patches, samples) = match prepared {
+            Some(bank) => (HashMap::new(), bank),
+            None => (patches()?, samples()),
+        };
+        Ok(Sounds { txs, knobs, patches, samples, last_variant: HashMap::new(), bed: None, mix, last: HashMap::new(), hp: Vec::new(), amb_t: -1.0, hushed: false, walk: HashMap::new(), streams: HashMap::new(), detail_t: 0.0, biome: "", rng: 0x9e37_79b9, warned: Default::default(), synth: true, log: None })
     }
 
     /// Sound through the device's speakers (natively and in a browser).
     pub fn speakers() -> Result<Speakers, String> {
+        Self::speakers_with(None)
+    }
+
+    pub(crate) fn speakers_with(prepared: Option<Samples>) -> Result<Speakers, String> {
         let mix = MixCfg::shipped();
         let mut made = None;
         let speaker = app::sound::open(|rate, channels| {
@@ -410,7 +460,7 @@ impl Sounds {
             d
         })?;
         let (txs, knobs) = made.ok_or("no sound device")?;
-        let mut sounds = Sounds::with(txs, knobs, mix)?;
+        let mut sounds = Sounds::with(txs, knobs, mix, prepared)?;
         sounds.synth = std::env::var("SPELLSTORM_SYNTH").is_ok_and(|v| v == "1");
         Ok(Speakers { sounds, _speaker: speaker })
     }
@@ -419,7 +469,7 @@ impl Sounds {
     pub fn offline(mix: MixCfg) -> Result<(Sounds, Desk), String> {
         let (mut d, txs, knobs) = desk(Layout::stereo(), audio::SAMPLE_RATE, &mix);
         d.taps = Some(Taps { stems: vec![Vec::new(); BUSES.len()], ..Default::default() });
-        let mut s = Sounds::with(txs, knobs, mix)?;
+        let mut s = Sounds::with(txs, knobs, mix, None)?;
         s.log = Some((Vec::new(), BTreeMap::new()));
         Ok((s, d))
     }
@@ -761,6 +811,7 @@ struct Hushable(Box<dyn audio::Source>);
 #[cfg(target_arch = "wasm32")]
 impl audio::Source for Hushable {
     fn render(&mut self, out: &mut [f32], channels: usize) {
-        if app::sound::hushed() { out.fill(0.0); } else { self.0.render(out, channels); }
+        // Quit clears the global pause before the next frame drops the game.
+        if app::sound::hushed() || !app::web::in_game() { out.fill(0.0); } else { self.0.render(out, channels); }
     }
 }

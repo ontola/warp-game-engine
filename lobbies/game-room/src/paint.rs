@@ -8,6 +8,7 @@
 
 use crate::fonts::faces;
 use crate::godot::Color;
+use crate::host::LoadBar;
 use crate::room::{AMBER, GREEN, NIGHT_LILAC, PINK, VIOLET};
 use render::hud::{FontFace, HudDrawList, TextAlign, TextRun};
 use std::f32::consts::{PI, TAU};
@@ -36,8 +37,7 @@ pub struct Banner {
     pub kicker: String,
     pub color: Color,
     pub detail: String,
-    /// Loading progress, 0 to 100, while the game is on its way.
-    pub loading: Option<f32>,
+    pub loading: Option<LoadBar>,
 }
 
 /// A game's decoded cover: the image id it is drawn as, and its size.
@@ -75,7 +75,7 @@ pub struct Show {
     pub queue: Vec<Game>,
     /// The cabinet's first game is loading or broken: its status line.
     pub queue_status: Option<(String, bool)>,
-    pub queue_loading: Option<f32>,
+    pub queue_loading: Option<LoadBar>,
     /// Something is queued for the TV, so the cabinet says "Nothing after this".
     pub tv_has_next: bool,
     /// Numbers before the cabinet's first title (1 when the TV shows one).
@@ -382,9 +382,17 @@ fn scanlines(c: &mut Canvas) {
     }
 }
 
-fn loading_bar(c: &mut Canvas, r: [f32; 4], percent: Option<f32>) {
-    let Some(p) = percent else { return };
-    progress(c, r, p / 100.0, 1.0);
+pub(crate) fn loading_bar(c: &mut Canvas, r: [f32; 4], bar: LoadBar, time: f32, alpha: f32) {
+    match bar {
+        LoadBar::Percent(p) => progress(c, r, f32::from(p) / 100.0, alpha),
+        LoadBar::Busy => {
+            // A fixed-width segment travels both ways, never filling the track.
+            progress(c, r, 0.0, alpha);
+            let width = r[2] * 0.22;
+            let x = r[0] + (r[2] - width) * (0.5 - 0.5 * (time * PI).cos());
+            c.style_box([x, r[1], width, r[3]], [r[3] / 2.0; 4], AMBER.with_alpha(alpha), None);
+        }
+    }
 }
 
 /// The one progress bar (DESIGN.md "Progress"): a round track, white at
@@ -421,7 +429,7 @@ pub fn tv(c: &mut Canvas, show: &Show) {
         c.circle([x, h - 60.0], 14.0, Color::from_string(color, VIOLET));
         x -= 36.0;
     }
-    loading_bar(c, [28.0, 88.0, w - 56.0, 12.0], banner.loading);
+    if let Some(bar) = banner.loading { loading_bar(c, [28.0, 88.0, w - 56.0, 12.0], bar, show.time, 1.0); }
     scanlines(c);
 }
 
@@ -484,7 +492,7 @@ pub fn queue_preview(c: &mut Canvas, show: &Show) {
     if let Some((status, broken)) = &show.queue_status {
         left(c, status, [x, below + 12.0], fit(status, 24.0, tw, 17.0), if *broken { PINK } else { AMBER });
     }
-    loading_bar(c, [x, below + 34.0, tw, 12.0], show.queue_loading);
+    if let Some(bar) = show.queue_loading { loading_bar(c, [x, below + 34.0, tw, 12.0], bar, show.time, 1.0); }
 }
 
 /// main.gd `_draw_queue_titles`: the numbered list under the cabinet.

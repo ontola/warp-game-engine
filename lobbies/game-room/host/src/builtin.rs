@@ -33,7 +33,9 @@ pub(crate) fn runs_here(game: &serde_json::Value) -> bool {
 /// Whether built-in game `folder`, drawn once into a stand-in renderer to
 /// compile its pipelines, takes the real renderer after Game::gpu_reset:
 /// the page then keeps that game instead of loading it a second time.
-pub(crate) fn keeps_stand_in_game(folder: &str) -> bool { folder == "spaceracer" }
+pub(crate) fn keeps_stand_in_game(folder: &str) -> bool {
+    matches!(folder, "spaceracer" | "growing-guns" | "spellstorm")
+}
 
 /// Load built-in game `folder` for `players`, or None: not one of these
 /// (a Luau game). The render hooks (game surface, glow, mask) are global;
@@ -71,6 +73,8 @@ pub(crate) async fn load_seeded(folder: &str, players: usize, seed: u64) -> Opti
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn worker_job(name: &str, input: &[u8]) -> Result<Vec<u8>, wasm_bindgen::JsValue> {
-    let out = if name.starts_with("growing-guns/") { growing_guns_app::web::job(name, input) } else { Err(format!("unknown job {name}")) };
+    let out = if name.starts_with("growing-guns/") { growing_guns_app::web::job(name, input) }
+        else if name == "spellstorm/clip" { spellstorm_app::web::decode_clip(input) }
+        else { Err(format!("unknown job {name}")) };
     out.map_err(|e| wasm_bindgen::JsValue::from_str(&e))
 }

@@ -1,5 +1,6 @@
 #![allow(clippy::type_complexity)]
 
+mod adapter_info;
 mod defined_non_null_js_value;
 mod ext_bindings;
 #[allow(clippy::allow_attributes)]
@@ -1347,7 +1348,11 @@ fn map_wgt_limits(limits: webgpu_sys::GpuSupportedLimits) -> wgt::Limits {
 fn map_adapter_info(adapter_info: &webgpu_sys::GpuAdapterInfo) -> wgt::AdapterInfo {
     // TODO(https://github.com/gfx-rs/wgpu/issues/8819): populate more fields if/when possible
     wgt::AdapterInfo {
-        name: adapter_info.description().to_string(),
+        name: adapter_info::adapter_name(
+            adapter_info.description(),
+            &adapter_info.vendor(),
+            &adapter_info.architecture(),
+        ),
         vendor: 0,
         device: 0,
         device_type: if adapter_info.is_fallback_adapter() {

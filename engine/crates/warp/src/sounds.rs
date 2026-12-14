@@ -194,7 +194,7 @@ pub fn check_params(patch: &CompiledPatch, params: &[(String, f32)]) -> Result<(
 pub struct SoundOut {
     pub bank: Bank,
     tx: Option<SoundSender>,
-    handles: HashMap<u32, Handle>,
+    handles: HashMap<u32, (Handle, bool)>, // mixer handle, recorded clip at play time
     order: VecDeque<u32>,
     next: u32,
     /// Plays so far, and the last few (name, tick), for `state`.
@@ -213,6 +213,13 @@ impl SoundOut {
     }
 
     pub fn has_output(&self) -> bool { self.tx.is_some() }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn replace_output(&mut self, tx: Option<SoundSender>) {
+        self.handles.clear();
+        self.order.clear();
+        self.tx = tx;
+    }
 
     /// Play a sound; returns its handle (also without an output, so a
     /// script behaves the same in `warp check`).
@@ -233,7 +240,7 @@ impl SoundOut {
             let refs: Vec<(&str, f32)> = params.iter().map(|(n, v)| (n.as_str(), *v)).collect();
             let place = at.map_or(Place::Head, Place::At);
             let h = tx.play(&patch, &refs, Play { place, reverb: 0.15, ..Default::default() }.db(db).pitch(pitch.clamp(0.05, 8.0)).seed(id));
-            self.handles.insert(id, h);
+            self.handles.insert(id, (h, sampled));
             self.order.push_back(id);
             while self.order.len() > HANDLES { if let Some(old) = self.order.pop_front() { self.handles.remove(&old); } }
         }
@@ -241,15 +248,24 @@ impl SoundOut {
     }
 
     pub fn set(&self, id: u32, param: &str, value: f32) {
-        if let (Some(tx), Some(h)) = (&self.tx, self.handles.get(&id)) { tx.set(h, param, value); }
+        if let (Some(tx), Some((h, _))) = (&self.tx, self.handles.get(&id)) { tx.set(h, param, value); }
     }
 
     pub fn move_to(&self, id: u32, at: [f32; 3]) {
-        if let (Some(tx), Some(h)) = (&self.tx, self.handles.get(&id)) { tx.move_to(h, Place::At(at), 0.0); }
+        if let (Some(tx), Some((h, _))) = (&self.tx, self.handles.get(&id)) { tx.move_to(h, Place::At(at), 0.0); }
     }
 
     pub fn stop(&self, id: u32) {
-        if let (Some(tx), Some(h)) = (&self.tx, self.handles.get(&id)) { tx.release(h); }
+        if let (Some(tx), Some((h, sampled))) = (&self.tx, self.handles.get(&id)) {
+            // Recorded one-shots have no ADSR gate. Fade their gain over
+            // the last mixer block and retire them, even mid-sentence.
+            if *sampled {
+                tx.set(h, "gain", 0.0);
+                tx.stop(h);
+            } else {
+                tx.release(h);
+            }
+        }
     }
 
     pub fn stop_all(&self) { if let Some(tx) = &self.tx { tx.stop_all(); } }

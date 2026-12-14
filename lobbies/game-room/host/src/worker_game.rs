@@ -4,6 +4,8 @@
 //! own process. The page starts it with [`game_in_worker`] and sends the
 //! players' controls with [`worker_controls`].
 
+use super::quality::{plan, same_scene};
+use app::graphics::{automatic::Plan, Level};
 use app::{Buttons, Controls, Game};
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
@@ -116,28 +118,43 @@ struct Warm { folder: String, players: usize, id: u32 }
 thread_local! {
     static WARM: std::cell::RefCell<Option<Warm>> = const { std::cell::RefCell::new(None) };
     /// The game whose files are here, to warm once the room is quiet.
-    static WANTED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
-    /// Since when the room has been on screen with nothing paused.
+    static WANTED: std::cell::RefCell<Option<super::up_next::Target>> = const { std::cell::RefCell::new(None) };
+    /// Since when the current target has been eligible for background work.
     static QUIET: std::cell::Cell<Option<web_time::Instant>> = const { std::cell::Cell::new(None) };
 }
 
 /// The next game's files are here: warm it once the room is quiet ([`poll`]).
-pub(crate) fn want(folder: &str) { WANTED.with(|w| *w.borrow_mut() = Some(folder.to_string())); }
+pub(crate) fn want(target: Option<&super::up_next::Target>) {
+    if WANTED.with_borrow(|w| w.as_ref() == target) { return; }
+    WANTED.set(target.cloned());
+    QUIET.set(None);
+    // Drop an old completed scene before allocating another. An in-flight
+    // operation owns the hooks until it yields them back, so let it finish.
+    PAGE.with_borrow_mut(|p| {
+        if p.as_ref().is_some_and(|p| !p.busy && !matches_target(&p.folder, p.players)) { *p = None; }
+    });
+    BUILTIN.with_borrow_mut(|b| {
+        if b.as_ref().is_some_and(|b| !b.busy && !matches_target(&b.plan.game, b.plan.players)) { *b = None; }
+    });
+}
 
-/// `Some(players)` while the room is on screen with nothing paused or
-/// loading (each room tick), or while a game plays that has been on screen
-/// a few seconds (main.rs `while_playing`); None otherwise. Once the room's
-/// own start is done ([`app::web::room_steady`]) and that has held for a
-/// second, the wanted game warms: the next one as soon as the room is up,
-/// the one after that as soon as the current game runs (Joep, 28 November
-/// 2026).
+fn matches_target(folder: &str, players: usize) -> bool {
+    WANTED.with_borrow(|w| w.as_ref().is_some_and(|t| t.folder == folder && t.players == players))
+}
+
+/// Only the opt-in worker can prepare a scene beside a playing game.
+/// On the default path the files stream during play. Start the 300 ms
+/// quiet period for scene work after this visit to the room settles.
 pub(crate) fn poll(quiet: Option<usize>) {
-    // Not before the room's own start is done (its shaders compiled).
-    let Some(players) = quiet.filter(|_| app::web::room_steady()) else { return QUIET.set(None) };
+    let steady = if app::web::in_game() { enabled() && app::web::playing_steadily() } else { app::web::room_steady() };
+    let Some(players) = quiet.filter(|_| steady) else { return QUIET.set(None) };
     let since = *QUIET.get().get_or_insert_with(web_time::Instant::now);
     QUIET.set(Some(since));
-    if since.elapsed().as_secs_f32() < 1.0 { return; }
-    if let Some(folder) = WANTED.with(|w| w.borrow().clone()) { warm(&folder, players); }
+    if since.elapsed().as_millis() < 300 { return; }
+    QUIET.set(Some(web_time::Instant::now()));
+    if let Some(t) = WANTED.with_borrow(Clone::clone).filter(|t| t.players == players) {
+        warm(&t.folder, players);
+    }
 }
 
 /// Warming the next game in a worker (its own engine and GPU device): off
@@ -169,13 +186,23 @@ thread_local! {
 /// set global render hooks as they load, so they aren't prepared beside
 /// another game.
 fn prepare_on_page(folder: &str, players: usize) {
+    // Files can stream while playing. Luau init, like a built-in world's
+    // construction, runs synchronously on this same thread. Even Dead Miles
+    // cost a playing Growing Guns a 637 ms frame. Wait for the room, where
+    // poll() still has this target, or Play if the player skips the room.
+    if !app::web::room_steady() { return; }
+    if PAGE.with_borrow(|p| p.as_ref().is_some_and(|p| p.busy))
+        || BUILTIN.with_borrow(|b| b.as_ref().is_some_and(|b| b.busy)) { return; }
+    PAGE.with_borrow_mut(|p| if p.as_ref().is_some_and(|p| p.folder != folder || p.players != players) { *p = None; });
+    BUILTIN.with_borrow_mut(|b| if b.as_ref().is_some_and(|b| b.plan.game != folder || b.plan.players != players) { *b = None; });
     if super::builtin::is_builtin(folder) { return prepare_builtin(folder, players); }
     let state = PAGE.with(|p| {
         let mut p = p.borrow_mut();
         match p.as_mut() {
             Some(p) if p.folder == folder && p.players == players => {
                 // Scripts done, graphics not yet: now, if the room is on screen.
-                if p.busy || p.cfg.is_some() || p.game.is_none() || !app::web::graphics_ahead() { return 0; }
+                if p.busy || p.cfg.is_some() || p.game.is_none() || !app::web::graphics_ahead()
+                    || app::web::in_game() || !app::web::room_lighting_settled() { return 0; }
                 p.busy = true;
                 2
             }
@@ -192,20 +219,27 @@ fn prepare_on_page(folder: &str, players: usize) {
             // over the room read as the game starting by itself (Mancave,
             // 29 November: "Loading Dead Miles" with nobody playing).
             app::web::mute_progress(true);
-            let result = warp::web::load_scripts(&folder, Some(players)).await;
+            let visit = app::web::on_screen_count();
+            let result = warp::web::load_scripts_if(&folder, Some(players), || {
+                !app::web::in_game() && app::web::on_screen_count() == visit && matches_target(&folder, players)
+            }).await;
             app::web::mute_progress(false);
             let ok = PAGE.with(|p| {
                 let mut p = p.borrow_mut();
                 let Some(prep) = p.as_mut().filter(|p| p.folder == folder && p.players == players && p.game.is_none()) else { return false };
                 match result {
-                    Ok(game) => { prep.game = Some(game); app::web::log(&format!("{folder}: scripts prepared on the page in {:.0} ms", started.elapsed().as_secs_f32() * 1000.0)); true }
+                    Ok(Some(game)) => { prep.game = Some(game); app::web::log(&format!("{folder}: scripts prepared on the page in {:.0} ms", started.elapsed().as_secs_f32() * 1000.0)); true }
+                    Ok(None) => { *p = None; false }
                     Err(e) => { app::web::log(&format!("{folder}: not prepared: {e}")); *p = None; false }
                 }
             });
             if !ok { return; }
         }
         if app::web::graphics_ahead() { graphics_on_page(&folder, players).await; }
-        else if state == 1 { app::web::log(&format!("{folder}: prepared on the page in {:.0} ms (load only)", started.elapsed().as_secs_f32() * 1000.0)); }
+        else if state == 1 {
+            PAGE.with_borrow_mut(|p| if let Some(p) = p.as_mut() { p.busy = false; });
+            app::web::log(&format!("{folder}: prepared on the page in {:.0} ms (load only)", started.elapsed().as_secs_f32() * 1000.0));
+        }
     });
 }
 
@@ -213,24 +247,32 @@ fn prepare_on_page(folder: &str, players: usize) {
 /// renderer settled (a game's renderer sets global render hooks: not
 /// beside another game's, nor before the room's last one).
 async fn graphics_on_page(folder: &str, players: usize) {
-    let ready = || !app::web::in_game() && app::web::room_steady() && app::web::room_lighting_settled();
+    let ready = || app::web::room_steady() && app::web::room_lighting_settled() && matches_target(folder, players);
+    // A Play, Resume or seat change can run in the intervening browser turn.
+    if ready() { app::web::yield_to_browser().await; }
     if !ready() {
-        PAGE.with(|p| if let Some(p) = p.borrow_mut().as_mut().filter(|p| p.folder == folder) { p.busy = false; });
+        PAGE.with(|p| if let Some(p) = p.borrow_mut().as_mut().filter(|p| p.folder == folder && p.players == players) { p.busy = false; });
         return;
     }
-    let Some(game) = PAGE.with(|p| p.borrow_mut().as_mut().filter(|p| p.folder == folder && p.players == players).and_then(|p| p.game.take())) else { return };
+    let Some(mut game) = PAGE.with(|p| p.borrow_mut().as_mut().filter(|p| p.folder == folder && p.players == players).and_then(|p| p.game.take())) else { return };
+    let presentation = app::web::on_screen_count();
+    let wanted = || !app::web::in_game() && app::web::on_screen_count() == presentation && matches_target(folder, players);
     let started = web_time::Instant::now();
     app::web::mute_progress(true);
-    let result = warp::web::load_graphics(folder, game).await;
+    let result = warp::web::prepare_graphics(folder, &mut game, Some(&wanted)).await;
     app::web::mute_progress(false);
     PAGE.with(|p| {
         let mut p = p.borrow_mut();
         let Some(prep) = p.as_mut().filter(|p| p.folder == folder && p.players == players && p.game.is_none()) else { return };
         prep.busy = false;
         match result {
-            Ok((cfg, game)) => {
+            Ok(cfg) => {
                 prep.game = Some(game);
-                prep.cfg = Some(cfg);
+                prep.cfg = cfg;
+                if prep.cfg.is_none() {
+                    app::web::log(&format!("{folder}: graphics deferred, keeping scene"));
+                    return;
+                }
                 app::web::log(&format!("{folder}: prepared on the page in {:.0} ms (graphics too)", started.elapsed().as_secs_f32() * 1000.0));
             }
             Err(e) => { app::web::log(&format!("{folder}: graphics not prepared: {e}")); *p = None; }
@@ -244,7 +286,11 @@ async fn graphics_on_page(folder: &str, players: usize) {
 /// that copy dropped, then the game itself loaded, undrawn. Its first frame
 /// after Play makes its renderer with the compiled pipelines (wgpu's
 /// memo). Its render hooks wait aside until then; the room keeps its own.
-struct Builtin { folder: String, players: usize, game: Option<(app::Config, Box<dyn app::Game>, render::GameHooks, Option<render::Renderer>)>, busy: bool }
+struct Builtin {
+    plan: Plan,
+    game: Option<(app::Config, Box<dyn app::Game>, render::GameHooks, Option<render::Renderer>)>,
+    busy: bool,
+}
 
 thread_local! {
     /// The renderer made ahead for the built-in game just taken ([`take_builtin`]), for the switch ([`take_renderer`]).
@@ -276,19 +322,22 @@ async fn load_aside(folder: &str, players: usize, seed: u64) -> Option<(super::b
     loaded.map(|l| (l, mine))
 }
 
-fn alive(folder: &str, players: usize) -> bool { BUILTIN.with(|b| b.borrow().as_ref().is_some_and(|b| b.folder == folder && b.players == players)) }
+fn alive(next: &Plan) -> bool {
+    BUILTIN.with(|b| b.borrow().as_ref().is_some_and(|b| same_scene(&b.plan, next)))
+}
 
 fn prepare_builtin(folder: &str, players: usize) {
     if !(app::web::prewarm() && !app::web::in_game() && app::web::room_steady() && app::web::room_lighting_settled()) { return; }
+    let next = plan(folder, players);
     let start = BUILTIN.with(|b| {
         let mut b = b.borrow_mut();
-        if b.as_ref().is_some_and(|b| b.busy || (b.folder == folder && b.players == players)) { return false; }
-        *b = Some(Builtin { folder: folder.to_string(), players, game: None, busy: true });
+        if b.as_ref().is_some_and(|b| b.busy || same_scene(&b.plan, &next)) { return false; }
+        *b = Some(Builtin { plan: next.clone(), game: None, busy: true });
         true
     });
     if !start { return; }
-    let folder = folder.to_string();
-    app::web::spawn(async move {
+    app::web::spawn(app::web::building_at(next.level, async move {
+        let folder = next.game.as_str();
         let started = web_time::Instant::now();
         app::web::log(&format!("{folder}: preparing on the page for {players}"));
         app::web::mute_progress(true);
@@ -296,10 +345,10 @@ fn prepare_builtin(folder: &str, players: usize) {
         // A game that takes a new renderer (Game::gpu_reset) keeps the one
         // loaded for the stand-in frame: its race is built once.
         let mut kept = None;
-        let mut result: Result<(), String> = match load_aside(&folder, players, seed).await {
+        let mut result: Result<(), String> = match load_aside(folder, players, seed).await {
             // A game started meanwhile: not beside it (GPU memory: Firefox
             // ran out with Growing Guns, release run 46320487842).
-            Some((Ok(_), _)) if !alive(&folder, players) || app::web::in_game() => Err("a game started".into()),
+            Some((Ok(_), _)) if !alive(&next) || app::web::in_game() => Err("a game started".into()),
             // No graphics ahead (Firefox): the game loads, that is all.
             Some((Ok((cfg, copy)), hooks)) if !app::web::graphics_ahead() => { kept = Some((cfg, copy, hooks)); Ok(()) }
             Some((Ok((cfg, mut copy)), hooks)) => {
@@ -307,9 +356,9 @@ fn prepare_builtin(folder: &str, players: usize) {
                 // does not draw meanwhile), then the room's back.
                 let room = render::take_game_hooks();
                 render::put_game_hooks(hooks.clone());
-                let compiling = app::web::prewarm_game(&mut *copy, &folder);
+                let compiling = app::web::prewarm_game(&mut *copy, folder);
                 render::put_game_hooks(room);
-                if super::builtin::keeps_stand_in_game(&folder) {
+                if super::builtin::keeps_stand_in_game(folder) {
                     copy.gpu_reset();
                     kept = Some((cfg, copy, hooks));
                 } else {
@@ -324,15 +373,15 @@ fn prepare_builtin(folder: &str, players: usize) {
         // The copy drew a stand-in frame: the game itself loads fresh (or is
         // that copy, kept above).
         let mut game = None;
-        if result.is_ok() && alive(&folder, players) && !app::web::in_game() {
-            let loaded = match kept.take() { Some((cfg, g, hooks)) => Some((Ok((cfg, g)), hooks)), None => load_aside(&folder, players, seed).await };
+        if result.is_ok() && alive(&next) && !app::web::in_game() {
+            let loaded = match kept.take() { Some((cfg, g, hooks)) => Some((Ok((cfg, g)), hooks)), None => load_aside(folder, players, seed).await };
             match loaded {
                 // Its renderer made now too (scene uploaded, pipelines from
                 // the memo), with its own hooks: Play then only switches.
-                Some((Ok((cfg, mut g)), hooks)) if alive(&folder, players) && !app::web::in_game() && app::web::graphics_ahead() => {
+                Some((Ok((cfg, mut g)), hooks)) if alive(&next) && !app::web::in_game() && app::web::graphics_ahead() => {
                     let room = render::take_game_hooks();
                     render::put_game_hooks(hooks.clone());
-                    let renderer = app::web::draw_ahead(&mut *g, &folder);
+                    let renderer = app::web::draw_ahead(&mut *g, folder);
                     render::put_game_hooks(room);
                     game = Some((cfg, g, hooks, renderer));
                 }
@@ -344,7 +393,7 @@ fn prepare_builtin(folder: &str, players: usize) {
         app::web::mute_progress(false);
         BUILTIN.with(|b| {
             let mut b = b.borrow_mut();
-            let Some(prep) = b.as_mut().filter(|b| b.folder == folder && b.players == players) else { return };
+            let Some(prep) = b.as_mut().filter(|b| same_scene(&b.plan, &next)) else { return };
             prep.busy = false;
             match (result, game) {
                 (Ok(()), Some(g)) => { prep.game = Some(g); app::web::log(&format!("{folder}: prepared on the page in {:.0} ms ({})", started.elapsed().as_secs_f32() * 1000.0, if app::web::graphics_ahead() { "graphics too" } else { "load only" })); }
@@ -352,30 +401,39 @@ fn prepare_builtin(folder: &str, players: usize) {
                 _ => *b = None,
             }
         });
-    });
+    }));
 }
 
-/// The built-in game prepared on the page for `folder` and `players`, its
+/// The built-in game prepared on the page for this plan, its
 /// render hooks in place; None: load it as usual. Waits for a built-in
 /// game loading aside (render hooks are global), and for this game's own
 /// preparing to finish (a minute at most).
-pub(crate) async fn take_builtin(folder: &str, players: usize) -> Option<(app::Config, Box<dyn app::Game>)> {
+pub(crate) async fn take_builtin(next: &Plan) -> Option<(app::Config, Box<dyn app::Game>)> {
     AHEAD.with(|a| *a.borrow_mut() = None);
-    for _ in 0..1200 {
+    let progress = app::web::PreparationWait::new();
+    for tick in 0..1200 {
         // Another game preparing: it stops (one game's GPU memory at a time).
-        BUILTIN.with(|b| { let mut b = b.borrow_mut(); if b.as_ref().is_some_and(|b| b.folder != folder || b.players != players) { *b = None; } });
-        let wait = LOADING_ASIDE.get() || BUILTIN.with(|b| b.borrow().as_ref().is_some_and(|b| b.busy && b.folder == folder && b.players == players));
+        let busy = BUILTIN.with(|b| {
+            let mut b = b.borrow_mut();
+            if b.as_ref().is_some_and(|b| !same_scene(&b.plan, next)) { *b = None; }
+            b.as_ref().is_some_and(|b| b.busy)
+        });
+        let wait = LOADING_ASIDE.get() || busy;
         if !wait { break; }
+        if tick % 5 == 0 {
+            if busy { progress.update(&next.game, if LOADING_ASIDE.get() { "Loading game assets" } else { "Preparing graphics" }); }
+            else { progress.update("", "Finishing earlier load"); }
+        }
         app::web::sleep(50).await;
     }
     BUILTIN.with(|b| {
         let mut b = b.borrow_mut();
         let prep = b.take()?;
-        if prep.folder != folder || prep.players != players || prep.busy { return None; }
+        if !same_scene(&prep.plan, next) || prep.busy { return None; }
         let (cfg, game, hooks, renderer) = prep.game?;
         render::put_game_hooks(hooks);
         AHEAD.with(|a| *a.borrow_mut() = renderer);
-        app::web::log(&format!("{folder}: using the game prepared on the page{}", if AHEAD.with(|a| a.borrow().is_some()) { ", graphics too" } else { "" }));
+        app::web::log(&format!("{}: using the game prepared on the page{}", next.game, if AHEAD.with(|a| a.borrow().is_some()) { ", graphics too" } else { "" }));
         Some((cfg, game))
     })
 }
@@ -411,7 +469,15 @@ pub(crate) async fn load_builtin_warm(folder: &str, players: usize) -> Option<su
 /// The game prepared on the page, if it is `folder` for `players`, with
 /// its config once its graphics are made too (start() then switches at
 /// once; without it, it finishes with warp::web::load_graphics).
-pub(crate) fn take_prepared(folder: &str, players: usize) -> Option<(warp::LuaGame, Option<app::Config>)> {
+pub(crate) async fn take_prepared(folder: &str, players: usize) -> Option<(warp::LuaGame, Option<app::Config>)> {
+    let wait = app::web::PreparationWait::new();
+    for tick in 0..2400 {
+        let busy = PAGE.with_borrow(|p| p.as_ref().is_some_and(|p| p.busy && p.folder == folder && p.players == players));
+        if !busy { break; }
+        if tick % 5 == 0 { wait.update(folder, "Preparing game"); }
+        app::web::sleep(50).await;
+    }
+    WANTED.set(None);
     PAGE.with(|p| {
         let mut p = p.borrow_mut();
         let prep = p.take()?;
@@ -428,11 +494,29 @@ pub(crate) fn take_prepared(folder: &str, players: usize) -> Option<(warp::LuaGa
 
 /// Whether `folder` is prepared on the page with its graphics (shaders
 /// compiled, renderer made).
-pub(crate) fn ready_ahead(folder: &str) -> bool {
+pub(crate) fn ready_ahead(folder: &str, players: usize) -> bool {
     if super::builtin::is_builtin(folder) {
-        return BUILTIN.with(|b| b.borrow().as_ref().filter(|b| b.folder == folder).is_some_and(|b| !b.busy && b.game.is_some()));
+        let next = plan(folder, players);
+        return BUILTIN.with(|b| b.borrow().as_ref().filter(|b| same_scene(&b.plan, &next)).is_some_and(|b| !b.busy && b.game.is_some()));
     }
-    PAGE.with(|p| p.borrow().as_ref().filter(|p| p.folder == folder).is_some_and(|p| !p.busy && p.cfg.is_some()))
+    PAGE.with(|p| p.borrow().as_ref().filter(|p| p.folder == folder && p.players == players).is_some_and(|p| !p.busy && p.cfg.is_some()))
+}
+
+/// A separate status for the TV. A background download must not turn
+/// into a foreground "starts once loaded" session or reorder the queue.
+pub(crate) fn preparation_label(folder: &str, players: usize) -> &'static str {
+    if super::builtin::is_builtin(folder) {
+        let next = plan(folder, players);
+        return BUILTIN.with_borrow(|slot| {
+            let Some(b) = slot.as_ref().filter(|b| same_scene(&b.plan, &next)) else { return "FILES READY" };
+            if b.busy { return "PREPARING" }
+            if b.game.as_ref().is_some_and(|g| g.3.is_some()) { "READY" } else { "SCENE READY" }
+        });
+    }
+    PAGE.with_borrow(|slot| {
+        let Some(p) = slot.as_ref().filter(|p| p.folder == folder && p.players == players) else { return "FILES READY" };
+        if p.busy { "PREPARING" } else if p.cfg.is_some() { "READY" } else { "SCENE READY" }
+    })
 }
 
 /// Build `folder` for `players` in a worker, unless it already is; any
@@ -440,7 +524,13 @@ pub(crate) fn ready_ahead(folder: &str) -> bool {
 /// prepared on the page instead ([`prepare_on_page`]).
 pub(crate) fn warm(folder: &str, players: usize) {
     if off() { return; }
-    if !enabled() { return prepare_on_page(folder, players); }
+    if !enabled() || (folder == "spellstorm" && app::web::local_playtest()) { return prepare_on_page(folder, players); }
+    // The opt-in worker has no page query or measured adapter when loading,
+    // so device_level() there is Medium. Other presets need the page.
+    if super::builtin::is_builtin(folder) && plan(folder, players).level != Level::Medium {
+        WARM.with(|w| if let Some(old) = w.borrow_mut().take() { dispose_game(old.id); });
+        return prepare_builtin(folder, players);
+    }
     WARM.with(|w| {
         let mut w = w.borrow_mut();
         if w.as_ref().is_some_and(|w| w.folder == folder && w.players == players) { return; }
@@ -452,11 +542,17 @@ pub(crate) fn warm(folder: &str, players: usize) {
 
 /// The warmed game, if it is `folder` for `players` and drew its first
 /// frame; any other warmed game goes.
-pub(crate) fn take(folder: &str, players: usize, title: &str) -> Option<(app::Config, Box<dyn Game>)> {
-    WANTED.with(|w| if w.borrow().as_deref() == Some(folder) { *w.borrow_mut() = None; });
+pub(crate) fn take(next: &Plan, title: &str) -> Option<(app::Config, Box<dyn Game>)> {
+    let (folder, players) = (next.game.as_str(), next.players);
+    // Play will await this exact page load in take_prepared. Clearing its
+    // target now would cancel a fit or a compile between two browser turns.
+    let matching = PAGE.with_borrow(|p| p.as_ref().is_some_and(|p| p.busy && p.folder == folder && p.players == players));
+    if !matching { WANTED.set(None); }
+    QUIET.set(None);
     let warm = WARM.with(|w| w.borrow_mut().take())?;
     let state = game_state(warm.id);
-    if warm.folder != folder || warm.players != players || state != "ready" {
+    if warm.folder != folder || warm.players != players || state != "ready"
+        || (super::builtin::is_builtin(folder) && next.level != Level::Medium) {
         app::web::log(&format!("{}: warmed worker not used ({state}, for {} players)", warm.folder, warm.players));
         dispose_game(warm.id);
         return None;

@@ -83,9 +83,10 @@ pub(super) struct Cut {
     pub full: f32,
 }
 
-/// The cuts a seed chooses from.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Style {
+/// Strand haircuts for a fitted face, chosen explicitly or by its seed.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Style {
     Buzz,
     Crop,
     SidePart,
@@ -157,6 +158,16 @@ impl Cut {
         // cut of it is shorter than the same cut of straight hair.
         let top = if style == Style::Crop { 0.55 * cut.top } else { cut.top };
         Self { top, taper: cut.taper.min(top), lift: 0.9, sweep: 0., part: 0., bangs: 0., wave: 0., ..cut }
+    }
+
+    /// Change the cut, keeping this person's age-dependent hairline,
+    /// thinning, density and greying at the temples.
+    pub fn restyled(self, style: Style) -> Self {
+        Self {
+            coil: f32::from(style == Style::Afro),
+            recede: self.recede, thin: self.thin, full: self.full, grey: self.grey,
+            ..Self::styled(self.seed, style)
+        }
     }
 
     pub fn styled(seed: u32, style: Style) -> Self {

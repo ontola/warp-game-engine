@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en" data-local-playtest data-report-list>
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Playtest reports · Splitscreen Club</title>
+  <link rel="icon" href="splitscreen-club-icon.png">
+  <link rel="stylesheet" href="reports.css">
+  <script defer src="local-reports.js"></script>
+  <script defer src="reports.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand">Splitscreen<span>.Club</span></div>
+    <span class="local">Local playtest</span>
+  </header>
+  <main>
+    <h1>Playtest reports</h1>
+    <p>Press <kbd>F4</kbd> or Back + Y in the game to save a report. This browser keeps the latest 20 for this address.</p>
+    <div class="tools">
+      <strong id="count" aria-live="polite"></strong>
+      <select id="game" aria-label="Filter by game" hidden></select>
+      <button type="button" id="refresh">Refresh</button>
+    </div>
+    <p id="status" role="status">Reading local reports…</p>
+    <section id="reports" aria-label="Reports, newest first"></section>
+  </main>
+  <template id="report">
+    <article>
+      <div class="shot">
+        <button type="button" hidden><img loading="lazy" decoding="async" alt=""></button>
+        <span>No screenshot</span>
+      </div>
+      <div class="info">
+        <div class="meta"><time></time><span></span></div>
+        <h2></h2>
+        <dl></dl>
+        <div class="build">Build <code></code></div>
+      </div>
+    </article>
+  </template>
+  <dialog aria-labelledby="caption">
+    <div class="tools">
+      <strong id="caption"></strong>
+      <a download>Save JPEG</a>
+      <button type="button" id="close">Close</button>
+    </div>
+    <img alt="">
+  </dialog>
+</body>
+</html>

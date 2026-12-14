@@ -120,6 +120,10 @@ pub struct LuaGame {
     windowed: bool,
     /// Ticks seen, for the file checks (the game's own tick stops while paused).
     polls: u64,
+    /// Page audio belongs to this game, including while it is parked. The
+    /// shell's own menu, voice chat and the next game's preload are separate.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) web_audio: Option<crate::web::GameAudio>,
     /// The next player id: ids are never reused in a session.
     next_id: u32,
     quit: bool,
@@ -218,6 +222,7 @@ impl LuaGame {
             screen: cfg.size,
             views: Vec::new(),
             rng: Rng(cfg.seed),
+            fresh,
             sky: default_sky,
             light: Default::default(),
             post: Default::default(),
@@ -244,6 +249,7 @@ impl LuaGame {
         crate::kit::install(&mut host);
         let mut g = LuaGame { dir: dir.to_path_buf(), single: single.clone(), seed: cfg.seed, fresh, cfg, host, core, inited: BTreeSet::new(), light: Lighting::default(), applied_sky: None, sky_upload: None, renderer_ahead: None, daylight: None,
             log: VecDeque::new(), live: None, live_logs: None, default_sky, echo: true, party: None, pad_seats: Vec::new(), menu: None, menu_stick: 0.0, running_for: 0, ready_due: false, windowed: false, polls: 0, next_id: 1, quit: false, back: false, page_seats: 0, surface: GameSurface::new(dir), trial: None, editor_pages: Default::default(),
+            #[cfg(target_arch = "wasm32")] web_audio: None,
             online: Default::default(), bots_chosen: None, seats_given: (Vec::new(), false) };
         g.surface.install();
         match &over.seats {
@@ -348,6 +354,15 @@ impl LuaGame {
 
     /// Start over: clear the world and every module's `state`, reseed, run `init`.
     pub fn restart(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(audio) = self.web_audio.take() {
+            // CPAL may already hold part of an old line. Drop that queue
+            // rather than playing it when the new round leaves the menu.
+            drop(audio);
+            let (output, sender) = crate::web::game_audio();
+            self.web_audio = output;
+            self.core().sounds.replace_output(sender);
+        }
         {
             let mut c = self.core();
             c.world.clear();
@@ -656,6 +671,8 @@ impl LuaGame {
         if self.fresh { self.seed = fresh_seed(self.seed); }
         self.restart();
         self.menu = menu;
+        #[cfg(target_arch = "wasm32")]
+        if let Some(audio) = &mut self.web_audio { audio.menu(self.menu.is_some()); }
         self.say(format!("{} menu: {n} computer players", app::manners::stamp()));
     }
 
@@ -699,14 +716,25 @@ impl LuaGame {
             .unwrap_or_default()
     }
 
-    pub fn open_menu(&mut self) { self.menu = Some(0); self.menu_stick = 0.0; }
+    pub fn open_menu(&mut self) {
+        self.menu = Some(0);
+        self.menu_stick = 0.0;
+        #[cfg(target_arch = "wasm32")]
+        if let Some(audio) = &mut self.web_audio { audio.menu(true); }
+    }
 
-    fn close_menu(&mut self) { self.menu = None; }
+    fn close_menu(&mut self) {
+        self.menu = None;
+        #[cfg(target_arch = "wasm32")]
+        if let Some(audio) = &mut self.web_audio { audio.menu(false); }
+    }
 
     fn choose(&mut self, item: MenuItem) {
         if item == MenuItem::Bots { return self.set_bots((self.bot_count() + 1) % (MAX_MENU_BOTS + 1)); }
         if let MenuItem::Option(k) = item { return self.step_option(k, 1); }
-        self.close_menu();
+        // Closing via Quit, Back or New Round must not briefly unpause
+        // queued PCM. A parked game will resume on its own activation.
+        if item == MenuItem::Resume { self.close_menu(); } else { self.menu = None; }
         match item {
             MenuItem::Resume => {}
             MenuItem::Bots | MenuItem::Option(_) => {}
@@ -1050,9 +1078,27 @@ impl LuaGame {
         Ok((std::mem::take(&mut c.world.scene), light))
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn fit_next_human(&mut self) -> bool {
+        let mut c = api::lock(&self.core);
+        if c.humans.attached() || c.humans.error().is_some() { return false; }
+        match c.humans.fit_next() {
+            Ok(fitted) => fitted,
+            Err(e) => { c.humans.set_error(Some(format!("humans: {e}"))); false }
+        }
+    }
+
+    /// Resume took priority over the background renderer. Keep the scene
+    /// including any attached actors for the next presentation of the room.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn restore_scene(&mut self, scene: render::Scene) {
+        api::lock(&self.core).world.scene = scene;
+    }
+
     /// Before a renderer made ahead: the game's surface.wgsl goes in (a
     /// browser reports its compile errors later, on the device's handler).
     pub fn surface_ahead(&mut self) {
+        if !self.surface.pending() { self.surface.install(); return; }
         if let Some(line) = self.surface.apply(|| Ok(())) { self.say(line); }
     }
 
@@ -1373,7 +1419,28 @@ fn post(r: &render::Renderer, p: &api::Post, lamps: &[api::Lamp], spots: impl It
 }
 
 impl Game for LuaGame {
+    #[cfg(target_arch = "wasm32")]
+    fn web_parked(&mut self, parked: bool) {
+        if !parked { self.surface.install(); }
+        if let Some(audio) = &mut self.web_audio { audio.park(parked, self.menu.is_some()); }
+    }
+
     fn hdr(&self) -> Option<bool> { self.cfg.hdr }
+    fn key_layout(&self) -> Option<&'static [(app::KeyCode, u32)]> {
+        // A whole-keyboard alias for games with an interaction button.
+        // Split keyboards keep each half's independent bindings.
+        use app::{Buttons as B, KeyCode::*};
+        let enabled = self.host.modules().iter().filter_map(|m| m.exports.as_ref())
+            .any(|e| e.raw_get::<bool>("interact_i").unwrap_or(false));
+        enabled.then_some(&[
+            (Space, B::SOUTH), (Backspace, B::EAST), (KeyR, B::WEST),
+            (KeyF, B::NORTH), (KeyI, B::NORTH), (KeyC, B::RIGHT_STICK),
+            (KeyQ, B::LEFT_SHOULDER), (ControlLeft, B::LEFT_SHOULDER), (ControlRight, B::LEFT_SHOULDER),
+            (KeyE, B::RIGHT_SHOULDER), (ShiftLeft, B::RIGHT_SHOULDER), (ShiftRight, B::RIGHT_SHOULDER),
+            (Tab, B::SELECT), (Enter, B::START), (Comma, B::KEYBOARD_JOIN),
+            (ArrowUp, B::UP), (ArrowDown, B::DOWN), (ArrowLeft, B::LEFT), (ArrowRight, B::RIGHT),
+        ])
+    }
     fn split(&self) -> render::SplitLayout {
         if self.cfg.split_layout.as_deref() == Some("side") { render::SplitLayout::SideBySide } else { render::SplitLayout::Stacked }
     }
@@ -1577,6 +1644,9 @@ impl Game for LuaGame {
                 let gpu = frame.gpu;
                 surface_line = self.surface.apply(|| render::validated(gpu, || frame.set_scene(&c.world.scene, &light)));
             } else {
+                // The last page prewarm may have installed a different game.
+                #[cfg(target_arch = "wasm32")]
+                self.surface.install();
                 frame.set_scene(&c.world.scene, &light);
             }
             self.sky_upload = None;
@@ -1642,7 +1712,7 @@ impl Game for LuaGame {
         }
         {
             let c = &mut *c;
-            c.humans.draw(frame.gpu, r, &mut c.world.scene, frame.alpha)?;
+            c.humans.draw_for_views(frame.gpu, r, &mut c.world.scene, frame.alpha, &level_views)?;
         }
         let mut seen: Vec<(usize, Cam)> = c.roster.iter().filter_map(|p| p.view.map(|v| (v, p.cam_prev.towards(&p.cam, frame.alpha)))).collect();
         // Players sharing a view: the first one's camera.

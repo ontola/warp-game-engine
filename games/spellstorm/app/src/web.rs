@@ -9,6 +9,46 @@
 /// the characters are beside them in `spellstorm/assets/characters`.
 pub const KITS: &str = "spellstorm/assets/kits";
 
+/// CPU job for the browser host. The engine's decoder produces mono f32
+/// samples at its mixer rate, the same as on desktop.
+#[cfg(target_arch = "wasm32")]
+pub fn decode_clip(input: &[u8]) -> Result<Vec<u8>, String> {
+    let clip = audio::sfx::decode_any(input)?;
+    Ok(clip.0.iter().flat_map(|s| s.to_le_bytes()).collect())
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn load_clip(input: Vec<u8>, worker: &mut bool) -> Result<audio::sfx::Clip, String> {
+    use std::{cell::Cell, rc::Rc, task::Poll};
+    if *worker {
+        let reply = Rc::new(Cell::new(None));
+        let wake = Rc::new(Cell::new(None::<std::task::Waker>));
+        let (output, ready) = (reply.clone(), wake.clone());
+        app::web_jobs::job("spellstorm/clip", input.clone(), move |result| {
+            output.set(Some(result));
+            if let Some(w) = ready.take() { w.wake(); }
+        });
+        let result = std::future::poll_fn(|cx| {
+            if let Some(result) = reply.take() { return Poll::Ready(result); }
+            wake.set(Some(cx.waker().clone()));
+            Poll::Pending
+        }).await;
+        match result {
+            Ok(bytes) => {
+                let samples = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect::<Vec<_>>();
+                return Ok(audio::sfx::Clip(samples.into()));
+            }
+            Err(e) => {
+                app::web::log(&format!("Spellstorm: {e}, decoding sounds on the page"));
+                *worker = false;
+            }
+        }
+    }
+    // A browser without workers still gets a turn between recordings.
+    app::web::yield_to_browser().await;
+    audio::sfx::decode_any(&input)
+}
+
 #[cfg(any(target_arch = "wasm32", target_os = "android"))]
 pub use page::*;
 
@@ -22,7 +62,9 @@ mod page {
     /// Fetch the assets into the vfs, once: they stay for a later load.
     pub async fn fetch_assets() -> Result<(), String> {
         let root = Path::new("spellstorm/assets");
-        if vfs::is_file(root.join("kits/kits.json")) {
+        // The kits come before the sounds. An interrupted download must
+        // not leave a partial sound bank marked ready on retry.
+        if vfs::is_file(root.join(".loaded")) {
             return Ok(());
         }
         let files: Vec<String> = serde_json::from_slice(&app::web::fetch(&format!("{SERVED}/files.json")).await?).map_err(|e| format!("{SERVED}/files.json: {e}"))?;
@@ -36,6 +78,7 @@ mod page {
             bytes += data.len();
             vfs::insert(root.join(rel), data);
         }
+        vfs::insert(root.join(".loaded"), Vec::new());
         app::web::log(&format!("spellstorm: {} files, {} KB in {:.0} ms", files.len(), bytes / 1024, t0.elapsed().as_secs_f32() * 1000.0));
         Ok(())
     }
@@ -49,8 +92,16 @@ mod page {
         let t1 = web_time::Instant::now();
         let kits = crate::kits::Kits::load(None)?;
         let mut game = crate::play::Spellstorm::with_party(kits, players.max(1), 0, seed, None);
+        #[cfg(target_os = "android")]
         game.start_sound();
         app::web::log(&format!("spellstorm: kits loaded in {:.0} ms", t1.elapsed().as_secs_f32() * 1000.0));
+        #[cfg(target_arch = "wasm32")]
+        if app::web::local_playtest() {
+            match crate::sound::prepare_samples().await {
+                Ok(bank) => game.pending_sound = Some(bank),
+                Err(e) => app::web::log(&format!("Spellstorm sound: {e} (playing silent)")),
+            }
+        }
         app::web::progress(Some(0.78), "Spellstorm: building the arena");
         app::web::yield_to_browser().await;
         let t2 = web_time::Instant::now();

@@ -5,6 +5,8 @@
 //! frame and HUD. No debug menu, screenshots, HDR or adaptive quality yet.
 
 use crate::room_lighting::RoomLighting;
+use crate::room_readiness::RoomReadiness;
+use crate::graphics::{Level, automatic::{self, Adapter, Plan, Profiles}};
 use crate::{Draw, Frame, Game, Output, Screen, input::Devices};
 use render::{Gpu, Renderer};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
@@ -181,20 +183,21 @@ pub fn progress(fraction: Option<f32>, step: &str) {
     web_sys::console::log_1(&format!("loading: {step}").into());
     // Work the player didn't ask for (a game prepared ahead): logged only.
     if MUTED.with(|m| m.get()) > 0 { return; }
-    // Measured once this device has loaded the game (load_report.rs).
-    let fraction = crate::load_report::shown(fraction, step);
-    LAST_PROGRESS.with(|l| *l.borrow_mut() = (fraction, step.to_string()));
-    match fraction { Some(f) => curtain_progress(f, step), None => curtain(None) }
-    if fraction.is_some() && QUIET.with(|q| q.get().1) { return; }
-    show_progress(fraction, step);
+    publish_progress(fraction, step, false);
 }
 
-/// [`progress`] without the console line, for counters updated often.
+/// A counter for the foreground load. Keep timing its step for the next
+/// load, but do not replace the live numbers with a historical estimate.
 fn update_progress(fraction: Option<f32>, step: &str) {
     if MUTED.with(|m| m.get()) > 0 { return; }
-    let fraction = crate::load_report::shown(fraction, step);
-    LAST_PROGRESS.with(|l| *l.borrow_mut() = (fraction, step.to_string()));
-    if let Some(f) = fraction { curtain_progress(f, step); }
+    publish_progress(fraction, step, true);
+}
+
+fn publish_progress(fraction: Option<f32>, step: &str, counter: bool) {
+    let measured = crate::load_report::shown(fraction, step);
+    let fraction = if counter { fraction } else { measured };
+    LAST_PROGRESS.with(|l| *l.borrow_mut() = (fraction, step.to_string(), counter));
+    match fraction { Some(f) => curtain_progress(f, step), None => curtain(None) }
     if fraction.is_some() && QUIET.with(|q| q.get().1) { return; }
     show_progress(fraction, step);
 }
@@ -205,49 +208,89 @@ fn update_progress(fraction: Option<f32>, step: &str) {
 /// hang. `None` hides it again (Joep, Firefox, 2 December 2026: 4.5 s
 /// between two levels looked hung).
 pub fn game_loading(step: Option<&str>) {
-    if MUTED.with(|m| m.get()) > 0 { return; }
+    // A background fetch must not hide a foreground level transition.
+    if MUTED.get() > 0 && !in_game() { return; }
+    GAME_LOADING.set(step.is_some());
     match step {
         Some(step) => { web_sys::console::log_1(&format!("loading: {step}").into()); show_progress(Some(0.9), step) }
         None => show_progress(None, ""),
     }
 }
 
-/// While the browser compiles a batch of `n` pipelines for this
-/// presentation: "Preparing graphics: 12 of 39 shaders" on the loading
-/// card, its bar from `from` to `to` (Joep: show substeps and real
-/// progress, never a card that looks stuck).
-///
-/// The bar goes by each pipeline's expected cost, not its count: the shade
-/// pipelines take most of the time (Firefox on Windows: 14 s of 43 for one,
-/// most others well under a second), and with every pipeline counted alike
-/// the bar ran to the end and then stood still (Joep, Zen, 2 December
-/// 2026: "the last 10% takes like 70% of the time"). Between two finished
-/// pipelines it creeps on towards the next, so it never stands still.
-fn count_compiles(n: usize, from: f32, to: f32) {
-    if n == 0 { return; }
-    let generation = PRESENTATION.with(|p| p.get());
-    let asked = wgpu::webgpu::prewarm_pending();
-    let total: f32 = asked.iter().map(|l| compile_weight(l)).sum::<f32>().max(1.0);
+struct CompileBatch {
+    name: String,
+    n: usize,
+    weight: f32,
+    started: Instant,
+    generation: u64,
+}
+
+thread_local! {
+    // wgpu's pending list belongs to the newest batch. Only the future
+    // awaiting its promises owns it, so even a failed batch stops counting.
+    static BATCH: RefCell<std::rc::Weak<CompileBatch>> = const { RefCell::new(std::rc::Weak::new()) };
+}
+
+impl CompileBatch {
+    fn progress(&self, from: f32) -> (f32, String) {
+        let pending = wgpu::webgpu::prewarm_pending();
+        let done = self.n.saturating_sub(pending.len());
+        let left = pending.iter().map(|l| compile_weight(l)).sum::<f32>();
+        // Only completed work advances the bar. A single shade pipeline
+        // can take 14 s: the clock still advances while we wait for it.
+        let finished = (1.0 - left / self.weight).clamp(0.0, 1.0);
+        let step = format!("Compiling pipelines {done}/{} · {}s", self.n, self.started.elapsed().as_secs());
+        (from + (0.95 - from) * finished, step)
+    }
+}
+
+/// Keep the returned batch alive until its promises settle. A game built
+/// ahead stays silent. Only Play can read its counters ([`PreparationWait`]).
+fn count_compiles(name: &str, n: usize, fallback: f32) -> Rc<CompileBatch> {
+    let weight = wgpu::webgpu::prewarm_pending().iter().map(|l| compile_weight(l)).sum::<f32>().max(1.0);
+    let batch = Rc::new(CompileBatch { name: name.into(), n, weight, started: Instant::now(), generation: PRESENTATION.get() });
+    let current = Rc::downgrade(&batch);
+    BATCH.with_borrow_mut(|b| *b = current.clone());
+    if n == 0 || MUTED.get() > 0 { return batch; }
+    // Keep progress already reported for the game's world and audio.
+    let from = LAST_PROGRESS.with_borrow(|p| p.0.unwrap_or(fallback).min(0.95));
     spawn(async move {
-        let (mut shown, mut last_done, mut since) = (0.0f32, f32::MAX, Instant::now());
         loop {
             sleep(250).await;
-            if PRESENTATION.with(|p| p.get()) != generation { break; }
-            let pending = wgpu::webgpu::prewarm_pending();
-            let left = pending.len().min(n);
-            if left == 0 { break; }
-            let done = n - left;
-            let left_weight: f32 = pending.iter().filter(|l| asked.contains(l)).map(|l| compile_weight(l)).sum();
-            let finished = ((total - left_weight) / total).clamp(0.0, 1.0);
-            if finished != last_done { last_done = finished; since = Instant::now(); }
-            // The cheapest pipeline still pending, as the next step: creep a
-            // part of it, more the longer it takes (half in 8 s).
-            let next = pending.iter().map(|l| compile_weight(l)).fold(f32::MAX, f32::min).min(left_weight) / total;
-            let creep = next * 0.9 * (1.0 - 0.5f32.powf(since.elapsed().as_secs_f32() / 8.0));
-            shown = shown.max((finished + creep).min(1.0));
-            update_progress(Some(from + (to - from) * shown), &format!("Preparing graphics: {done} of {n} shaders"));
+            let Some(batch) = current.upgrade() else { break };
+            if PRESENTATION.get() != batch.generation || !BATCH.with_borrow(|b| b.ptr_eq(&current)) { break; }
+            let (fraction, step) = batch.progress(from);
+            update_progress(Some(fraction), &step);
         }
     });
+    batch
+}
+
+/// The foreground Play waiting for a game already being built. Report
+/// only this wait to the room and curtain, leaving all background work
+/// (and its audio) muted.
+pub struct PreparationWait {
+    started: Instant,
+    generation: u64,
+    fraction: std::cell::Cell<f32>,
+}
+
+impl PreparationWait {
+    pub fn new() -> Self {
+        // Play begins at 5%, even if a background load muted that update.
+        Self { started: Instant::now(), generation: PRESENTATION.get(), fraction: std::cell::Cell::new(0.05) }
+    }
+
+    pub fn update(&self, folder: &str, phase: &str) {
+        if self.generation != PRESENTATION.get() || !HOLD_AUDIO.get() || first_cover() { return; }
+        let batch = BATCH.with_borrow(|b| b.upgrade());
+        let (fraction, step) = match batch {
+            Some(b) if b.n > 0 && b.generation == self.generation && b.name == folder => b.progress(0.05),
+            _ => (self.fraction.get(), format!("{phase} · {}s", self.started.elapsed().as_secs())),
+        };
+        self.fraction.set(fraction);
+        publish_progress(Some(fraction), &step, true);
+    }
 }
 
 /// A pipeline's expected share of a compile, by its label (see
@@ -259,6 +302,8 @@ fn compile_weight(label: &str) -> f32 {
 }
 
 fn next_presentation() -> u64 {
+    GAME_SHOWN_AT.set(None);
+    ROOM_READY.set(RoomReadiness::default());
     PRESENTATION.with(|current| {
         let next = current.get().wrapping_add(1);
         current.set(next);
@@ -348,13 +393,13 @@ pub fn hold_first_cover() { if FIRST_COVER.get() == 0 { FIRST_COVER.set(1); } }
 pub fn first_cover() -> bool { FIRST_COVER.get() == 1 }
 
 /// Seconds since the room's first frame reached the screen (0 before).
-pub fn shown_for() -> f32 { SHOWN_AT.with(std::cell::Cell::get).map_or(0.0, |t| t.elapsed().as_secs_f32()) }
+pub fn shown_for() -> f32 { ROOM_READY.get().elapsed(Instant::now()) }
 
 /// The held first loading screen's line (not muted by a game prepared
 /// ahead: that is what it waits for).
 pub fn first_cover_step(step: &str) {
     if !first_cover() || LAST_PROGRESS.with(|l| l.borrow().1 == step) { return; }
-    LAST_PROGRESS.with(|l| *l.borrow_mut() = (Some(0.97), step.to_string()));
+    LAST_PROGRESS.with(|l| *l.borrow_mut() = (Some(0.97), step.to_string(), true));
     show_progress(Some(0.97), step);
 }
 
@@ -362,7 +407,7 @@ pub fn first_cover_step(step: &str) {
 pub fn release_first_cover() {
     if FIRST_COVER.replace(2) != 1 { return; }
     log(&format!("first loading screen released {:.1} s after the room was ready", shown_for()));
-    progress(None, "Ready");
+    publish_progress(None, "Ready", false);
 }
 
 /// Wait until a rising curtain covers the room (at most a second), so no
@@ -396,12 +441,35 @@ pub fn mute_progress(on: bool) {
     set_audio_aside();
 }
 
-thread_local! { static HOLD_AUDIO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+pub fn preparing_in_background() -> bool { MUTED.get() > 0 }
+
+thread_local! {
+    static HOLD_AUDIO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static GAME_SHOWN_AT: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+}
 
 /// A game is loading for Play: the sound it makes waits for its first frame
 /// on screen. Sideways and Growing Guns played seconds of sound behind
 /// "Preparing graphics" (Joep, Zen, 30 November 2026).
-pub fn hold_audio() { HOLD_AUDIO.with(|h| h.set(true)); set_audio_aside(); }
+pub fn hold_audio() {
+    HOLD_AUDIO.set(true);
+    set_audio_aside();
+    // Include existing contexts, e.g. a parked game returning from the room.
+    if let Some(w) = web_sys::window()
+        && let Ok(f) = js_sys::Reflect::get(&w, &"warpAudioHold".into()).and_then(|f| f.dyn_into::<js_sys::Function>()) {
+        let _ = f.call0(&w);
+    }
+}
+
+/// A failed load returns to the room without a new presentation.
+pub fn cancel_audio_hold() { show_held_audio(); }
+
+/// A foreground failure has no first frame to clear the curtain. A muted
+/// background job must not suppress the return to the room.
+pub fn load_failed() {
+    publish_progress(None, "Could not load", false);
+    cancel_audio_hold();
+}
 
 /// AudioContexts made while a game loads beside the room
 /// ([`mute_progress`]: "prepare") or for Play ([`hold_audio`]: "play") stay
@@ -416,15 +484,22 @@ fn set_audio_aside() {
 /// held for it plays.
 fn on_screen() {
     ON_SCREEN.with(|n| n.set(n.get() + 1));
+    SHOWN.set(true);
+    // A direct selection starts *before* the room has presented. Its
+    // first frame cannot finish the game's load or release the game's mixer.
+    if HOLD_AUDIO.get() && !in_game() { return; }
+    if in_game() { GAME_SHOWN_AT.set(Some(Instant::now())); }
+    else { ROOM_READY.set(RoomReadiness::presented(Instant::now())); }
     // A timed load (load_report::begin) ends here: learned and reported.
     crate::load_report::finish();
     // The first loading screen stays while the game up next gets ready
     // behind it ([`hold_first_cover`]).
-    if first_cover() { update_progress(Some(0.97), "Getting the first game ready") } else { progress(None, "Ready") }
+    // This is the foreground presentation, even if Up Next is suppressing
+    // its own progress. Its mute must never trap the room behind the
+    // loading overlay or keep the audio reveal waiting forever.
+    if first_cover() { first_cover_step("Getting the first game ready") } else { publish_progress(None, "Ready", false) }
     curtain(None);
     QUIET.with(|q| q.set((q.get().0, q.get().0)));
-    SHOWN.with(|s| s.set(true));
-    SHOWN_AT.with(|s| if s.get().is_none() { s.set(Some(Instant::now())) });
     show_held_audio();
 }
 
@@ -434,7 +509,7 @@ fn show_held_audio() {
     HOLD_AUDIO.with(|h| h.set(false));
     set_audio_aside();
     let Some(w) = web_sys::window() else { return };
-    let all = MUTED.with(|m| m.get()) == 0;
+    let all = in_game() && MUTED.get() == 0;
     if let Ok(f) = js_sys::Reflect::get(&w, &"warpAudioShow".into()).and_then(|f| f.dyn_into::<js_sys::Function>()) { let _ = f.call1(&w, &all.into()); }
 }
 
@@ -454,13 +529,14 @@ pub fn graphics_ahead() -> bool {
 }
 
 thread_local! {
-    static LAST_PROGRESS: RefCell<(Option<f32>, String)> = const { RefCell::new((None, String::new())) };
+    static LAST_PROGRESS: RefCell<(Option<f32>, String, bool)> = const { RefCell::new((None, String::new(), false)) };
 }
 
 /// The last [`progress`] reported (also after the first frame, when the
 /// page may show it its own way, as the Game Room's loading card).
 pub fn loading() -> (Option<f32>, String) {
-    let (f, step) = LAST_PROGRESS.with(|l| l.borrow().clone());
+    let (f, step, counter) = LAST_PROGRESS.with(|l| l.borrow().clone());
+    if counter { return (f, step); }
     // Between calls, the measured bar moves on through a long step.
     match f.and_then(|_| crate::load_report::live(&step)) { Some((m, words)) => (Some(m.max(f.unwrap_or(0.0))), words), None => (f, step) }
 }
@@ -526,6 +602,11 @@ pub fn set_version(v: &str) { VERSION.with(|s| *s.borrow_mut() = Some(v.to_strin
 
 /// Forget what [`prefetch`] kept that nobody fetched.
 pub fn clear_prefetched() { PREFETCHED.with(|p| p.borrow_mut().clear()); }
+
+/// Keep the manifest alongside the files it described until Play takes it.
+pub fn keep_prefetched(path: String, data: Vec<u8>) {
+    PREFETCHED.with_borrow_mut(|files| { files.insert(path, data); });
+}
 
 pub async fn fetch(url: &str) -> Result<Vec<u8>, String> {
     use wasm_bindgen_futures::JsFuture;
@@ -760,38 +841,51 @@ pub fn mobile() -> bool {
     }
 }
 
-/// The level a game starts on when nobody chose one ([`crate::graphics::chosen`]):
-/// High on a computer with an NVIDIA or AMD GPU (the browser names only the
-/// vendor), Medium elsewhere (integrated GPUs, Apple, phones). Joep's
-/// Mancave (RTX 5070 Ti) started Growing Guns on its cheap preset.
-pub fn device_level() -> crate::graphics::Level {
-    if let Some(level) = crate::graphics::chosen() { return level; }
-    let discrete = gpu().is_some_and(|g| {
-        let name = g.info.name.to_ascii_lowercase();
-        ["nvidia", "amd", "radeon", "geforce"].iter().any(|v| name.contains(v))
-    });
-    // Firefox names no GPU at all: the room keeping up is the evidence then,
-    // on the full tier only (on the forward one an M1 Pro kept up, then drew
-    // Spellstorm's full scene every 47 ms in Zen, 8 December 2026).
-    if (discrete || (room_headroom() == Some(true) && !ROOM_WAS_FORWARD.get())) && !mobile() { crate::graphics::Level::High } else { crate::graphics::Level::Medium }
+thread_local! {
+    static QUALITY: RefCell<automatic::Session> = RefCell::new(automatic::Session::default());
+    static BUILD_LEVEL: std::cell::Cell<Option<Level>> = const { std::cell::Cell::new(None) };
+    static GAME_LOADING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-thread_local! {
-    /// The room's recent frame intervals (ms), on its top rung, and what
-    /// they last said ([`room_headroom`]).
-    static ROOM_FRAMES: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
-    static HEADROOM: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+fn adapter() -> Adapter {
+    GPU.with_borrow(|gpu| gpu.as_ref().map_or(Adapter::Unknown, |g|
+        Adapter::classify(&g.info.name, mobile(), g.info.device_type == wgpu::DeviceType::Cpu)))
+}
+
+/// Plan before building a scene. The selected level travels with it even
+/// when a match is prepared while the room is drawing, parked or resumed.
+pub fn plan_game(folder: &str, players: usize, profiles: Profiles) -> Plan {
+    QUALITY.with_borrow(|s| s.choose(folder, players, profiles, adapter(), crate::graphics::chosen()))
+}
+
+/// A pending future must not change the quality seen by the current game.
+/// Install the load's level only while polling it on the browser thread.
+pub async fn building_at<T>(level: Level, task: impl std::future::Future<Output = T>) -> T {
+    let mut task = std::pin::pin!(task);
+    std::future::poll_fn(|cx| {
+        let previous = BUILD_LEVEL.replace(Some(level));
+        let result = task.as_mut().poll(cx);
+        BUILD_LEVEL.set(previous);
+        result
+    }).await
+}
+
+/// Fixed for this scene. The explicit choice remains separate so an
+/// automatic plan never disables a game's own between-round safeguards.
+pub fn device_level() -> Level {
+    BUILD_LEVEL.get()
+        .or_else(|| QUALITY.with_borrow(|s| s.active().map(|plan| plan.level)))
+        .or_else(crate::graphics::chosen)
+        .unwrap_or_else(|| if adapter() == Adapter::Discrete { Level::High } else { Level::Medium })
 }
 thread_local! {
-    /// A first frame (the room's, on this page) reached the screen.
+    /// Any first frame reached the screen on this page.
     static SHOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// The room's frames in a row under [`CALM_FRAME_MS`] since its last hitch.
-    static ROOM_CALM: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    /// When the first frame reached the screen.
-    static SHOWN_AT: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+    /// Readiness belongs to one visit. A parked game can outlive the timeout.
+    static ROOM_READY: std::cell::Cell<RoomReadiness> = std::cell::Cell::new(RoomReadiness::default());
 }
 
-/// The page's first frame (the room's) reached the screen.
+/// The page has presented at least one frame, including a direct game start.
 pub fn room_shown() -> bool { SHOWN.with(std::cell::Cell::get) }
 
 thread_local! {
@@ -805,79 +899,41 @@ thread_local! {
 /// something over the game itself (the Back hint), not over its loading.
 pub fn on_screen_count() -> u64 { ON_SCREEN.with(std::cell::Cell::get) }
 
-/// A room frame slower than this is a hitch for [`room_steady`].
-const CALM_FRAME_MS: f64 = 50.0;
-/// Calm frames in a row [`room_steady`] waits for (about a second).
-const CALM_FRAMES: u32 = 60;
-
-/// Whether the room has finished its own start (its first frame reached
-/// the screen, past the browser compiling its shaders) and has drawn
-/// [`CALM_FRAMES`] frames in a row without a hitch since: work beside it
-/// (warming the next game in a worker) waits for this, so it doesn't
-/// compete with the room's own compile (Mac measurement 28 November: the
-/// worker started 0.6 s before the room's first frame). Not the adaptive
-/// rung: the compile's stall drops it, and it can take most of a minute
-/// to climb back (the worker then never started in 40 s).
-///
-/// A device that never draws a calm second (a slow GPU) is taken as
-/// steady this long after the first frame, so files still come ahead.
+/// Heavy preparation waits for this visit's first completed frame and
+/// a calm room. File downloads can continue across Back.
 pub fn room_steady() -> bool {
-    if first_cover() { return SHOWN.with(std::cell::Cell::get); }
-    SHOWN.with(std::cell::Cell::get) && (ROOM_CALM.with(std::cell::Cell::get) >= CALM_FRAMES
-        || SHOWN_AT.with(std::cell::Cell::get).is_some_and(|t| t.elapsed().as_secs_f32() > 10.0))
+    !in_game() && ROOM_READY.get().steady(Instant::now(), first_cover())
 }
 
 /// Count the room's calm frames ([`room_steady`]).
 fn room_calm(dt_ms: f64) {
-    ROOM_CALM.with(|c| c.set(if dt_ms.is_finite() && dt_ms < CALM_FRAME_MS { c.get().saturating_add(1) } else { 0 }));
+    let mut room = ROOM_READY.get();
+    room.frame(dt_ms);
+    ROOM_READY.set(room);
 }
 
-/// Frames the room must draw on one rung before [`room_headroom`] answers.
-const HEADROOM_FRAMES: usize = 90;
+/// Recent stable room measurements. A light room can veto an overloaded
+/// preset, but cannot establish that a full scene fits.
+pub fn room_headroom() -> Option<bool> { QUALITY.with_borrow(automatic::Session::room_headroom) }
 
-/// Whether this page's GPU has room to spare, from the Game Room (the page's
-/// first game, drawn while nobody plays): Some(true) when it holds the
-/// screen's refresh at its full resolution on adaptive quality's top rung,
-/// Some(false) when it needs a lower rung or misses the refresh, None
-/// until it has drawn [`HEADROOM_FRAMES`] steady frames. Frames while a
-/// game loads don't count, Some(true) stays, and the last answer stays
-/// while a game runs. A strong GPU the browser doesn't name (Firefox)
-/// still gets [`device_level`] High (Joep's RTX 5070 Ti, 28 November).
-pub fn room_headroom() -> Option<bool> { HEADROOM.with(std::cell::Cell::get) }
-
-/// One frame of the room: `level` is its adaptive rung (0 the top).
-thread_local! {
-    /// The room drew on the forward (low) tier, so its headroom says
-    /// nothing about the full renderer ([`device_level`]).
-    static ROOM_WAS_FORWARD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-fn room_frame(dt_ms: f64, level: usize) {
-    if room_forward() { ROOM_WAS_FORWARD.set(true); }
-    let Some(hz) = REFRESH.with(|r| r.get().0) else { return };
-    // A game loading beside the room slows it for another reason; and once
-    // it kept up, this GPU can (a later slow spell is a load, not the GPU).
-    if !dt_ms.is_finite() || dt_ms <= 0.0 || loading().0.is_some() || room_headroom() == Some(true) { return; }
-    // A rung change, or a frame over a quarter second (shaders compiling):
-    // start counting again.
-    let answer = ROOM_FRAMES.with(|f| {
-        let mut f = f.borrow_mut();
-        if level > 0 { f.clear(); return Some(false); }
-        if dt_ms > 250.0 { f.clear(); return None; }
-        if f.len() == HEADROOM_FRAMES { f.remove(0); }
-        f.push(dt_ms);
-        if f.len() < HEADROOM_FRAMES { return None; }
-        let mut sorted = f.clone();
-        sorted.sort_by(f64::total_cmp);
-        Some(sorted[sorted.len() / 2] <= 1000.0 / f64::from(hz) * 1.12)
+fn observe_quality(dt_ms: f64, q: &crate::quality::AdaptiveQuality, busy: bool, full_room: bool) {
+    let room = !in_game();
+    QUALITY.with_borrow_mut(|s| {
+        if room != s.active().is_none() { return; }
+        let previous = s.room_headroom();
+        s.observe(automatic::Frame {
+            interval_ms: dt_ms,
+            target_fps: q.target_fps(),
+            scale: q.rung().scale,
+            rung: q.level(),
+            busy: busy || q.slider() != crate::quality::Slider::default(),
+        }, full_room);
+        if s.room_headroom() != previous {
+            log(&format!("room headroom: {:?} at {:.0} fps", s.room_headroom(), q.target_fps()));
+        }
     });
-    let Some(answer) = answer else { return };
-    if HEADROOM.with(|h| h.replace(Some(answer))) != Some(answer) {
-        log(&format!("room headroom: {} (refresh {hz:.0} Hz)", if answer { "keeps up at full resolution" } else { "needs a lower rung or misses the refresh" }));
-    }
 }
 
-/// Safari, or any browser on iOS: WebKit's WebGPU, not Chrome's or Firefox's.
 /// The page's GPU, once the device is made.
 pub fn gpu() -> Option<render::Gpu> { GPU.with(|g| g.borrow().clone()) }
 
@@ -898,7 +954,7 @@ pub async fn prewarm_with<T>(gpu: &render::Gpu, name: &str, build: impl FnOnce()
     wgpu::webgpu::set_prewarm(false); render::frame::set_pipelines_only(false);
     let (all, n) = wgpu::webgpu::prewarm_take();
     log(&format!("{name}: {n} pipelines compiling in parallel (stand-ins made in {:.0} ms)", t.elapsed().as_secs_f32() * 1000.0));
-    count_compiles(n as usize, 0.3, 0.95);
+    let _batch = count_compiles(name, n as usize, 0.3);
     let t = Instant::now();
     let start = now_ms();
     let kept = wasm_bindgen_futures::JsFuture::from(all).await.unwrap_or(wasm_bindgen::JsValue::UNDEFINED);
@@ -939,11 +995,11 @@ pub fn prewarm_game(game: &mut dyn crate::Game, name: &str) -> impl std::future:
         wgpu::webgpu::set_prewarm(false); render::frame::set_pipelines_only(false);
         let (all, n) = wgpu::webgpu::prewarm_take();
         log(&format!("{name}: {n} pipelines compiling in parallel (stand-in frame in {:.0} ms)", t.elapsed().as_secs_f32() * 1000.0));
-        (all, n)
+        (all, n, count_compiles(name, n as usize, 0.05))
     });
     let name = name.to_string();
     async move {
-        let (all, n) = started?;
+        let (all, n, _batch) = started?;
         let (t, start) = (Instant::now(), now_ms());
         let kept = wasm_bindgen_futures::JsFuture::from(all).await.unwrap_or(wasm_bindgen::JsValue::UNDEFINED);
         log(&format!("{name}: {n} pipelines compiled in {:.0} ms", t.elapsed().as_secs_f32() * 1000.0));
@@ -1051,11 +1107,8 @@ fn room_forward() -> bool {
         Some("low") => return true,
         _ => {}
     }
-    if crate::graphics::chosen() == Some(crate::graphics::Level::High) { return false; }
-    !gpu().is_some_and(|g| {
-        let name = g.info.name.to_ascii_lowercase();
-        ["nvidia", "amd", "radeon", "geforce"].iter().any(|v| name.contains(v))
-    })
+    if crate::graphics::chosen() == Some(Level::High) { return false; }
+    adapter() != Adapter::Discrete
 }
 
 /// The room in Firefox (and Zen) makes its pipelines only when it first
@@ -1169,11 +1222,12 @@ pub struct Parked {
     pub cfg: crate::Config,
     pub game: Box<dyn Game>,
     renderer: Option<Renderer>,
+    plan: Option<Plan>,
 }
 
 impl Parked {
     /// A game that never ran here (its scene uploads on its first frame).
-    pub fn new(cfg: crate::Config, game: Box<dyn Game>) -> Self { Parked { cfg, game, renderer: None } }
+    pub fn new(cfg: crate::Config, game: Box<dyn Game>) -> Self { Parked { cfg, game, renderer: None, plan: None } }
 }
 
 /// What [`switch_keeping`] hands the replaced game to.
@@ -1191,7 +1245,14 @@ pub fn switch_keeping(cfg: crate::Config, game: Box<dyn Game>, keep: impl FnOnce
 /// [`switch_keeping`] with `renderer` made ahead for `game` ([`draw_ahead`]):
 /// its first frame on screen only draws.
 pub fn switch_keeping_ahead(cfg: crate::Config, game: Box<dyn Game>, renderer: Option<Renderer>, keep: impl FnOnce(Parked) + 'static) {
-    resume(Parked { cfg, game, renderer }, Some(Box::new(keep)));
+    resume(Parked { cfg, game, renderer, plan: None }, Some(Box::new(keep)));
+}
+
+/// Present the exact preset the host prepared. A parked game keeps its plan
+/// so that resuming it never changes the scene's content settings.
+pub fn switch_planned(cfg: crate::Config, game: Box<dyn Game>, renderer: Option<Renderer>, plan: Plan, keep: Option<Keep>) {
+    log(&format!("{}: {:?} ({}, {} seats, starting rung {})", plan.game, plan.level, plan.reason, plan.players, plan.start_rung));
+    resume(Parked { cfg, game, renderer, plan: Some(plan) }, keep);
 }
 
 /// Draw `game` once now, off screen, and keep the renderer its frame made
@@ -1314,7 +1375,22 @@ pub fn in_game() -> bool { IN_GAME.with(std::cell::Cell::get) }
 /// The room's renderer is made for good: its full lighting is in (or it
 /// keeps the compact one). Until then a renderer made for another game
 /// could set the global render hooks the room's next renderer reads.
-pub fn room_lighting_settled() -> bool { ROOM_LIGHTING.get() == RoomLighting::FullActive || !room_shade_later() }
+pub fn room_lighting_settled() -> bool {
+    // A forward-only room never schedules the FullActive transition.
+    ROOM_LIGHTING.get() == RoomLighting::FullActive || !room_shade_later() || room_forward() || !prewarm()
+}
+
+/// Opt-ins specific to an intentionally marked local playtest bundle.
+pub fn local_playtest() -> bool {
+    web_sys::window().and_then(|w| w.document()).and_then(|d| d.document_element())
+        .is_some_and(|root| root.has_attribute("data-local-playtest"))
+}
+
+/// Wait for the actual first presentation before preparing the next title.
+pub fn playing_steadily() -> bool {
+    in_game() && GAME_SHOWN_AT.get().is_some() && !GAME_LOADING.get() && LAST_PROGRESS.with_borrow(|p| p.0.is_none())
+        && COMPILING.get().is_none()
+}
 
 pub fn on_exit(f: impl FnMut(Exit) -> bool + 'static) { EXIT.with(|e| *e.borrow_mut() = Some(Box::new(f))); }
 
@@ -1489,8 +1565,24 @@ impl Shell {
             // a new game builds its own on its first draw, a resumed one
             // brings its renderer back.
             if next.renderer.is_none() { show_progress(Some(0.95), "Preparing graphics"); }
-            let old = Parked { cfg: std::mem::replace(&mut self.cfg, next.cfg), game: std::mem::replace(&mut self.game, next.game), renderer: std::mem::replace(&mut live.renderer, next.renderer) };
+            let start_rung = next.plan.as_ref().map_or(0, |p| p.start_rung);
+            let plan = QUALITY.with_borrow_mut(|s| s.switch(next.plan));
+            GAME_LOADING.set(false);
+            self.game.web_parked(true);
+            let old = Parked {
+                cfg: std::mem::replace(&mut self.cfg, next.cfg),
+                game: std::mem::replace(&mut self.game, next.game),
+                renderer: std::mem::replace(&mut live.renderer, next.renderer),
+                plan,
+            };
             if let Some(keep) = keep { keep(old); }
+            self.game.web_parked(false);
+            // Back may invalidate the game's very first GPU callback. Once
+            // it is parked, that abandoned Play must not cover the room.
+            if !in_game() && HOLD_AUDIO.get() {
+                crate::load_report::cancel();
+                cancel_audio_hold();
+            }
             self.devices.keyboard_enabled = self.cfg.keyboard;
             self.devices.pointer_enabled = self.cfg.pointer;
             self.exited = false;
@@ -1501,8 +1593,10 @@ impl Shell {
             self.switched = Some((generation, Instant::now()));
             self.times.clear();
             if let Some(b) = &mut self.bench { b.restart(); }
-            // Each game starts at full resolution, chasing its own target.
-            if let Some(q) = &mut self.quality { q.set_enabled(false); q.set_enabled(true); q.idle(); q.set_target_fps(chase(self.game.quality_policy().target_fps), screen_hz(self.mobile)); }
+            if let Some(q) = &mut self.quality {
+                q.start_at(start_rung, now);
+                q.set_target_fps(chase(self.game.quality_policy().target_fps), screen_hz(self.mobile));
+            }
             if let Some(w) = &self.window {
                 w.set_title(&self.cfg.title);
                 // The next game (or the room) starts with a free, visible
@@ -1596,7 +1690,11 @@ impl Shell {
                     None => None,
                 };
                 let why = why.or_else(|| take_report_key().then_some(Exit::ReportBug));
-                if let Some(why) = why && exit(why) { self.exited = true; }
+                if let Some(why) = why && exit(why) {
+                    self.exited = true;
+                    self.game.web_parked(true);
+                    break;
+                }
             }
             self.game.devices(&devices);
             let page = SEATS.with(|s| s.borrow_mut().as_mut().and_then(|f| f(&devices)));
@@ -1606,6 +1704,7 @@ impl Shell {
             self.game.tick(&controls);
             if !self.exited && self.game.take_back() { self.exited = exit(Exit::Back); }
             if !self.exited && self.game.quit() { self.exited = exit(Exit::Quit); }
+            if self.exited { self.game.web_parked(true); break; }
         }
         if steps == 6 { self.acc = 0.0; }
         sample_game_state(&*self.game);
@@ -1628,11 +1727,15 @@ impl Shell {
         // (white) for seconds. Wait until the page says it has repainted.
         if live.renderer.is_none() && page_holds() { return Ok(()); }
         // Compile the new game's pipelines in parallel first (see `prewarm`).
-        if live.renderer.is_none() && PREPARED.with(|p| p.replace(false)) { WARM.with(|w| *w.borrow_mut() = Warm::Idle); }
+        // A direct game may finish preparing while the room still has no
+        // renderer. Do not spend the game's ready flag drawing that room.
+        if live.renderer.is_none() && (!HOLD_AUDIO.get() || in_game()) && PREPARED.replace(false) {
+            WARM.with(|w| *w.borrow_mut() = Warm::Idle);
+        }
         // Only the page's first game (the room): a game may keep its own
         // "scene built" state and expect the renderer it made to stay
         // (Spellstorm: "no renderer" after a stand-in first frame).
-        else if live.renderer.is_none() && self.frames == 0 && !by_page && prewarm() {
+        else if live.renderer.is_none() && self.frames == 0 && !in_game() && !by_page && prewarm() {
             let generation = PRESENTATION.with(|p| p.get());
             let state = WARM.with(|w| match &*w.borrow() { Warm::Idle => 0, Warm::Compiling(g) if *g == generation => 1, Warm::Ready(g, _) if *g == generation => 2, _ => 0 });
             if state == 0 {
@@ -1661,7 +1764,7 @@ impl Shell {
                 let title = self.cfg.title.clone();
                 log(&format!("{title}: {n} pipelines compiling in parallel (stand-in scene built in {:.0} ms{})", ms(t), built.err().map(|e| format!(", {e}")).unwrap_or_default()));
                 WARM.with(|w| *w.borrow_mut() = Warm::Compiling(generation));
-                count_compiles(n as usize, 0.35, 0.95);
+                let batch = count_compiles(&title, n as usize, 0.35);
                 let t = Instant::now();
                 let start = now_ms();
                 // Every 5 s until done: which pipelines the browser is still
@@ -1679,6 +1782,7 @@ impl Shell {
                 });
                 spawn(async move {
                     let kept = wasm_bindgen_futures::JsFuture::from(all).await.unwrap_or(wasm_bindgen::JsValue::UNDEFINED);
+                    drop(batch);
                     log(&format!("{title}: {n} pipelines compiled in {:.0} ms", t.elapsed().as_secs_f32() * 1000.0));
                     log_slowest_pipelines(&title, start);
                     WARM.with(|w| { let mut w = w.borrow_mut(); if matches!(*w, Warm::Compiling(g) if g == generation) { *w = Warm::Ready(generation, kept); } });
@@ -1723,8 +1827,10 @@ impl Shell {
             live.renderer = None;
             log(&format!("{}: full lighting", self.cfg.title));
         }
-        render::frame::set_force_compact_shade(room_compact());
-        render::frame::set_force_forward(room_forward());
+        let compact = room_compact();
+        let forward = room_forward();
+        render::frame::set_force_compact_shade(compact);
+        render::frame::set_force_forward(forward);
         wgpu::webgpu::set_lazy(room_lazy());
         let fresh = live.renderer.is_none();
         let made = wgpu::webgpu::created();
@@ -1840,8 +1946,17 @@ impl Shell {
         if fresh && live.renderer.is_some() { WARM.with(|w| *w.borrow_mut() = Warm::Idle); }
         if !IN_GAME.with(std::cell::Cell::get) && !fresh { room_calm(f64::from(dt) * 1000.0); }
         if self.switched.is_none() && benching.is_none() && (self.render_height.is_none() || self.mobile) {
-            quality.resolution_only = self.game.quality_policy().resolution_only;
-            if !IN_GAME.with(std::cell::Cell::get) && !fresh { room_frame(f64::from(dt) * 1000.0, quality.level()); }
+            let policy = self.game.quality_policy();
+            quality.resolution_only = policy.resolution_only;
+            // Starting the clock when Play was pressed would count shader
+            // compilation as warm-up. Time it from the first GPU completion.
+            let settling = in_game() && GAME_SHOWN_AT.get().is_none_or(|t| t.elapsed().as_secs_f32() < 8.0);
+            let busy = fresh || !room_shown() || settling || GAME_LOADING.get() || MUTED.get() > 0
+                || LAST_PROGRESS.with_borrow(|p| p.0.is_some()) || COMPILING.get().is_some()
+                || ROOM_LIGHTING.get() == RoomLighting::CompilingFull
+                || web_sys::window().and_then(|w| w.document()).is_some_and(|d| d.hidden());
+            observe_quality(f64::from(dt) * 1000.0, quality, busy || policy.fixed, !compact && !forward);
+            if busy { quality.idle(); }
             // The room kept the refresh at full resolution (room_headroom):
             // a later slow spell there is the browser (a vsync missed, a tab,
             // a load), not the GPU, and a smaller picture would not help. On
@@ -1852,13 +1967,13 @@ impl Shell {
             // dipped to 1206 lines before climbing back.
             let measuring = room_headroom().is_none() && !self.mobile && self.started.elapsed().as_secs_f32() < 8.0;
             let hold = !IN_GAME.with(std::cell::Cell::get) && (room_headroom() == Some(true) || measuring) && quality.level() == 0;
-            if !hold && quality.frame(f64::from(dt) * 1000.0, Instant::now()) {
+            if !hold && !busy && quality.frame(f64::from(dt) * 1000.0, Instant::now()) {
                 let next = quality.render_height(base(self.cfg.max_render_height));
                 log(&format!("{}: 3D view now {} lines high (chasing {:.0} fps)", self.cfg.title, next.min(size[1]), quality.target_fps()));
             }
             // As natively: resolution is spent and frames still miss badly,
             // so the game cuts content (Growing Guns: a cheaper profile next round).
-            if quality.content_too_heavy(Instant::now()) {
+            if !busy && quality.content_too_heavy(Instant::now()) {
                 log(&format!("{}: content too heavy at {}", self.cfg.title, quality.label()));
                 // Native resolution was asked for, and it doesn't fit: start
                 // a quarter lower, down to 720 lines, before cutting content.
@@ -1904,8 +2019,8 @@ impl Shell {
                 loop {
                     sleep(500).await;
                     if ticking.load(std::sync::atomic::Ordering::Relaxed) || PRESENTATION.with(|p| p.get()) != generation { break; }
-                    let s = submitted.elapsed().as_secs_f32();
-                    if s >= 1.5 { update_progress(Some(0.95 + 0.04 * (1.0 - 0.5f32.powf(s / 10.0))), &format!("Preparing graphics, {s:.0} s")); }
+                    let s = submitted.elapsed().as_secs();
+                    if s >= 1 { update_progress(Some(0.95), &format!("Drawing first frame · {s}s")); }
                 }
             });
             live.gpu.queue.on_submitted_work_done(move || {

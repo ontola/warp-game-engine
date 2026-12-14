@@ -61,9 +61,19 @@ pub struct Station {
     pub pending: String,
 }
 
-/// Something on its way to playable (main.gd `_loading_entries`).
+/// Only a measured download has a known total. Preparing a game may
+/// involve several pipelines and more work after the last one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LoadBar { Busy, Percent(u8) }
+
+impl LoadBar {
+    pub fn suffix(self) -> String {
+        match self { Self::Busy => "…".into(), Self::Percent(p) => format!("{p}%") }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
-pub struct Loading { pub game: String, pub stage: String, pub progress: Option<f64>, pub label: String }
+pub struct Loading { pub game: String, pub bar: LoadBar, pub label: String }
 
 /// The screen and GPU this host draws on, for [`Host::hardware_note`].
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -120,10 +130,8 @@ pub struct Host {
     pub quitting: Option<(String, f32)>,
     /// Doors emptied by a pickup the host hasn't confirmed yet.
     pub claimed_doors: HashMap<String, f32>,
-    load_shown: HashMap<String, f32>,
     /// Set by the shell that draws the room; None: no hardware notes.
     pub device: Option<HostDevice>,
-    load_report: HashMap<String, (f64, f32, String)>,
 }
 
 impl Host {
@@ -355,7 +363,7 @@ impl Host {
         for key in ["active_session", "warm_session"] {
             let session = &self.party[key];
             if dict(session) && matches!(get(session, "phase", "").as_str(), "created" | "preparing") {
-                result.push(Loading { game: get(session, "game", ""), stage: "load".into(), progress: session.get("progress").and_then(Value::as_f64),
+                result.push(Loading { game: get(session, "game", ""), bar: LoadBar::Busy,
                     label: session.get("progress_label").filter(|v| !v.is_null()).map(s).unwrap_or_else(|| "Preparing game".into()) });
             }
         }
@@ -364,13 +372,15 @@ impl Host {
             let label = match get(install, "state", "").as_str() {
                 "queued" => "Waiting to download", "downloading" => "Downloading", "verifying" => "Checking the download", "extracting" => "Unpacking", _ => continue,
             };
-            result.push(Loading { game: get(install, "game", ""), stage: "download".into(), progress: install.get("percent").and_then(Value::as_f64), label: label.into() });
+            let bar = install["percent"].as_f64().filter(|p| install["state"] == "downloading" && (0.0..=100.0).contains(p))
+                .map_or(LoadBar::Busy, |p| LoadBar::Percent(p as u8));
+            result.push(Loading { game: get(install, "game", ""), bar, label: label.into() });
         }
         let warming = &self.party["warming"];
         if warming.as_object().is_some_and(|o| !o.is_empty()) {
             let game = get(warming, "game", "");
             if self.issue(&game).is_empty() && !result.iter().any(|e| e.game == game) {
-                result.push(Loading { game, stage: "start".into(), progress: None, label: "Starting the game".into() });
+                result.push(Loading { game, bar: LoadBar::Busy, label: "Starting the game".into() });
             }
         }
         result
@@ -378,52 +388,24 @@ impl Host {
 
     pub fn loading_session(&self, game: &str) -> Option<Loading> { self.loading_entries().into_iter().find(|e| e.game == game) }
 
-    /// Ease the shown percentages towards what the host reports.
-    pub fn update_loading(&mut self, delta: f32) {
-        let mut seen = vec![];
-        for session in self.loading_entries() {
-            if seen.contains(&session.game) { continue; }
-            seen.push(session.game.clone());
-            let reported = session.progress.map_or(0.0, |p| p.clamp(0.0, 100.0));
-            let mut report = self.load_report.get(&session.game).cloned().unwrap_or((-1.0, self.time, session.stage.clone()));
-            if report.2 != session.stage {
-                // Downloading and loading are separate bars: each starts at 0.
-                report = (-1.0, self.time, session.stage.clone());
-                self.load_shown.insert(session.game.clone(), 0.0);
-            }
-            if reported != report.0 {
-                report = (reported, self.time, session.stage.clone());
-                self.load_report.insert(session.game.clone(), report.clone());
-            }
-            // Follow what is reported: downloads report bytes, Warp games
-            // their measured steps (splitscreen_club::load), several times a
-            // second through a long step. Between two reports creep at most
-            // 3 points: it used to creep halfway to 95%, so a game that said
-            // 75% sat at ~93% through a 30 s shader compile (Joep, 10 December 2026).
-            let mut ceiling = reported;
-            if session.stage != "download" && reported < 95.0 { ceiling = reported + ((95.0 - reported) * 0.5).min(3.0); }
-            let estimate = reported + (ceiling - reported) * (1.0 - (-((self.time - report.1) as f64) / 6.0).exp());
-            let now = *self.load_shown.get(&session.game).unwrap_or(&0.0) as f64;
-            let shown = 99.0f64.min(now.max(now + (estimate - now) * (delta as f64 * 2.5).min(1.0)));
-            self.load_shown.insert(session.game, shown as f32);
-        }
-        self.load_shown.retain(|g, _| seen.contains(g));
-        self.load_report.retain(|g, _| seen.contains(g));
-    }
+    pub fn loading_shown(&self, game: &str) -> Option<LoadBar> { self.loading_session(game).map(|l| l.bar) }
 
-    pub fn loading_percent(&self, game: &str) -> i64 { *self.load_shown.get(game).unwrap_or(&0.0) as i64 }
-    pub fn loading_shown(&self, game: &str) -> Option<f32> { self.loading_session(game).map(|_| *self.load_shown.get(game).unwrap_or(&0.0)) }
-
-    /// "LOADING 40%", or "DOWNLOADING 40%" while the game is still arriving.
     pub fn loading_kicker(&self, game: &str) -> String {
-        let stage = self.loading_session(game).map(|l| l.stage).unwrap_or_default();
-        format!("{} {}%", if stage == "download" { "DOWNLOADING" } else { "LOADING" }, self.loading_percent(game))
+        match self.loading_shown(game) {
+            Some(LoadBar::Percent(p)) => format!("DOWNLOADING {p}%"),
+            _ => "LOADING".into(),
+        }
     }
 
     pub fn queue_status(&self, game: &str) -> String {
         let issue = self.issue(game);
         if !issue.is_empty() { return issue + " · Press Y here to retry"; }
-        if let Some(loading) = self.loading_session(game) { return format!("{}% · {}", self.loading_percent(game), loading.label); }
+        if let Some(loading) = self.loading_session(game) {
+            return match loading.bar {
+                LoadBar::Busy => loading.label,
+                LoadBar::Percent(p) => format!("{p}% · {}", loading.label),
+            };
+        }
         let warm = &self.party["warm_session"];
         if dict(warm) && get(warm, "game", "") == game && warm["phase"] == "ready" { return "Ready to play".into(); }
         String::new()
@@ -499,6 +481,11 @@ impl Host {
         let on_tv_console = (p.y - console.top).abs() <= 0.1 && p.x >= console.x0 && p.x <= console.x1;
         if at_tv_floor || on_tv_console { return Some(Station { id: "tv".into(), kind: "tv".into(), ..self.tv_station() }); }
         if on_join_ledge(p.x, p.y) { return Some(Station { id: "visit".into(), kind: "visit".into(), label: "Enter a room code".into(), enabled: true, ..Default::default() }); }
+        // The entire display stand belongs to the switch, just like the TV console.
+        let stand = l::DISPLAY_STAND;
+        if self.no_jukebox && (p.y - stand.top).abs() <= 0.1 && (stand.x0..=stand.x1).contains(&p.x) {
+            return self.station_at(l::SWITCH, Some(&p.id));
+        }
         if !on_floor { return None; }
         self.station_at(x, Some(&p.id))
     }
@@ -724,13 +711,24 @@ mod tests {
     }
 
     #[test]
-    fn loading_creeps_only_a_little_past_the_report_and_downloads_follow_the_bytes() {
-        let mut h = host(json!({"warm_session": {"game": "a", "phase": "preparing"}, "installs": [{"game": "b", "state": "downloading", "percent": 40.0}]}));
-        for _ in 0..600 { h.time += 1.0 / 60.0; h.update_loading(1.0 / 60.0); }
-        assert!(h.loading_percent("a") >= 1 && h.loading_percent("a") <= 3, "{}", h.loading_percent("a"));
-        assert_eq!(h.loading_percent("b"), 39);
-        assert_eq!(h.loading_kicker("b"), "DOWNLOADING 39%");
-        assert_eq!(h.queue_status("a"), format!("{}% · Preparing game", h.loading_percent("a")));
+    fn preparing_keeps_the_step_and_only_measured_downloads_show_a_percentage() {
+        let mut h = host(json!({
+            "warm_session": {"game": "a", "phase": "preparing", "progress": 82, "progress_label": "17/30 pipelines · 8s"},
+            "installs": [{"game": "b", "state": "downloading", "percent": 40.0}, {"game": "c", "state": "downloading"}]
+        }));
+        for progress in [json!(0), json!(82), Value::Null] {
+            h.time += 60.0;
+            h.party["warm_session"]["progress"] = progress;
+            assert_eq!(h.loading_shown("a"), Some(LoadBar::Busy));
+            assert_eq!(h.loading_kicker("a"), "LOADING");
+            assert_eq!(h.queue_status("a"), "17/30 pipelines · 8s");
+        }
+        assert_eq!(h.loading_kicker("b"), "DOWNLOADING 40%");
+        assert_eq!(h.queue_status("b"), "40% · Downloading");
+        assert_eq!(h.loading_shown("c"), Some(LoadBar::Busy));
+        assert_eq!(h.queue_status("c"), "Downloading");
+        h.party["installs"][0]["state"] = json!("verifying");
+        assert_eq!(h.queue_status("b"), "Checking the download");
     }
 
     #[test]
@@ -749,6 +747,32 @@ mod tests {
         assert_ne!(at(l::stand_x(l::PLAQUE_CENTER[0])).map(|s| s.0), Some("visit".into()), "not from the floor under the JOIN sign");
         assert_eq!(at(l::stand_x(7.0)), None);
         assert_eq!(at_height(l::PLAQUE_CENTER[0], l::JOIN_LEDGE.top).map(|s| s.0), Some("visit".into()), "on the ledge under the JOIN sign");
+    }
+
+    #[test]
+    fn privacy_switch_works_from_the_floor_and_the_stand_only() {
+        let mut h = host(json!({}));
+        let mut world = game_room_sim::world::World::new(1);
+        let p = world.ensure_player("p0", 0);
+        let stand = l::DISPLAY_STAND;
+        p.grounded = true;
+        p.x = l::SWITCH;
+        p.y = stand.top;
+        assert!(h.station_for(p).is_none(), "no switch in a room with a jukebox");
+        h.no_jukebox = true;
+        for (x, y) in [(l::stand_x(l::SWITCH), 0.0), (stand.x0, stand.top), (l::SWITCH, stand.top), (stand.x1, stand.top)] {
+            p.x = x;
+            p.y = y;
+            assert_eq!(h.station_for(p).unwrap().action, "toggle_public");
+        }
+        p.grounded = false;
+        assert!(h.station_for(p).is_none());
+        p.grounded = true;
+        p.sleeping = true;
+        assert!(h.station_for(p).is_none());
+        p.sleeping = false;
+        p.y = 5.9;
+        assert!(h.station_for(p).is_none());
     }
 
     #[test]

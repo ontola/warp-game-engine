@@ -5,6 +5,26 @@ use render::humans::{APPEARANCE_ATLAS, BodyVertex, Instance};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+mod face_style;
+mod suit;
+
+/// Optional details on an ordinary anatomical Warp Human. Colours are sRGB.
+/// A suit selects the long-sleeve jacket and matching trousers. The shirt
+/// and tie dyes are optional overrides for that outfit. The abdomen,
+/// sunglasses and moustache also work with the person's usual clothes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Tailoring {
+    pub suit: Option<[f32; 3]>,
+    pub shirt: Option<[f32; 3]>,
+    pub tie: Option<[f32; 3]>,
+    /// Fullness from the original profile (0) to a rounded belly (1).
+    pub belly: f32,
+    pub shades: Option<[f32; 3]>,
+    pub moustache: bool,
+    /// A named strand cut for close-up faces. Overrides the seeded groom.
+    pub haircut: Option<Haircut>,
+}
+
 /// A fitted street actor owns only its material records. All actors continue
 /// to sample the same image layers and use the same weighted vertex buffers.
 pub struct StreetMaterials {
@@ -65,6 +85,14 @@ pub(super) struct FaceRig {
     pub(super) width: f32,
 }
 
+// Fitted street actors share their skin and groom. Two translations
+// suffice for speech at conversational distances, without a face bake.
+pub(super) struct StreetFace {
+    head: usize,
+    jaw: usize,
+    brow: usize,
+}
+
 const LID_RANGE: f32 = 0.016;
 // Keep the timing and amplitudes in sync with expression() and gaze_at()
 // in humans.wgsl. All channels are functions of presentation time so
@@ -83,6 +111,8 @@ pub struct FaceMood {
     pub strain: f32,
     pub flinch: f32,
     pub asleep: f32,
+    pub voice: f32,
+    pub emphasis: f32,
 }
 
 impl FaceMood {
@@ -93,6 +123,8 @@ impl FaceMood {
             strain: mix(self.strain, to.strain),
             flinch: mix(self.flinch, to.flinch),
             asleep: mix(self.asleep, to.asleep),
+            voice: mix(self.voice, to.voice),
+            emphasis: mix(self.emphasis, to.emphasis),
         }
     }
 }
@@ -199,6 +231,12 @@ impl Character {
     }
 
     pub fn pose_face_mood(&self, palette: &mut [Mat4], seconds: f32, mood: FaceMood) {
+        if let Some(face) = &self.street_face {
+            let head = palette[face.head];
+            palette[face.jaw] = head * Mat4::from_translation(Vec3::new(0., -0.011, -0.0015) * mood.voice.clamp(0., 1.));
+            palette[face.brow] = head * Mat4::from_translation(Vec3::Y * (0.004 * mood.emphasis.clamp(0., 1.)));
+            return;
+        }
         let Some(face) = &self.face else { return };
         let head = palette[face.head];
         let Expression { gaze, closure, corners, brows } = expression(face.phase, seconds).react(mood, face.phase);
@@ -225,7 +263,7 @@ impl Character {
         person: &Instance,
         skin: Option<[f32; 3]>,
     ) -> Result<Self, String> {
-        self.fit_human(person, skin, None, BindPose::Donor, false, false)
+        self.fit_human(person, skin, None, BindPose::Donor, false, false, None)
     }
 
     /// Keep the hm08 upper body in its native relaxed pose for a live two-hand
@@ -235,7 +273,7 @@ impl Character {
         person: &Instance,
         skin: Option<[f32; 3]>,
     ) -> Result<Self, String> {
-        self.fit_human(person, skin, None, BindPose::AnatomicalUpperBody, true, true)
+        self.fit_human(person, skin, None, BindPose::AnatomicalUpperBody, true, true, None)
     }
 
     /// A person with their own anatomy: the full resting skeleton uses hm08
@@ -263,7 +301,15 @@ impl Character {
     pub fn warp_human_anatomical(
         &self, person: &Instance, skin: Option<[f32; 3]>, age: Option<f32>, gripping: bool, close_face: bool,
     ) -> Result<Self, String> {
-        self.fit_human(person, skin, age, BindPose::AnatomicalBody, gripping, close_face)
+        self.warp_human_styled(person, skin, age, gripping, close_face, None)
+    }
+
+    /// Apply tailoring once in the same anatomical bind pose as the body.
+    pub fn warp_human_styled(
+        &self, person: &Instance, skin: Option<[f32; 3]>, age: Option<f32>, gripping: bool,
+        close_face: bool, style: Option<&Tailoring>,
+    ) -> Result<Self, String> {
+        self.fit_human(person, skin, age, BindPose::AnatomicalBody, gripping, close_face, style)
     }
 
     /// Give each surface its own material record while preserving its atlas
@@ -273,11 +319,15 @@ impl Character {
         let start = scene.materials.len();
         let mut tags = Vec::with_capacity(originals.len());
         let mut ends = Vec::with_capacity(originals.len());
+        let suited = self.surfaces.iter().any(|s| s.material.name == "warp-human-30");
         let mut end = scene.skinning.actors[actor.actor].first_vertex;
         for (surface, original) in self.surfaces.iter().zip(originals) {
             let material = scene.materials[original as usize];
             scene.add_material(material);
-            tags.push(surface.material.name.strip_prefix("warp-human-").and_then(|t| t.parse().ok()).unwrap_or(0));
+            let tag = surface.material.name.strip_prefix("warp-human-").and_then(|t| t.parse().ok()).unwrap_or(0);
+            // Pooled street actors can still change their skin and hair. Keep
+            // the fitted suit, matching trousers and dress shoes together.
+            tags.push(if suited && matches!(tag, 3 | 12 | 14 | 17) { 0 } else { tag });
             end += surface.vertices.len() as u32;
             ends.push(end);
         }
@@ -343,6 +393,7 @@ impl Character {
         ))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn fit_human(
         &self,
         person: &Instance,
@@ -351,7 +402,11 @@ impl Character {
         bind_pose: BindPose,
         gripping: bool,
         close_face: bool,
+        style: Option<&Tailoring>,
     ) -> Result<Self, String> {
+        let suited = style.is_some_and(|s| s.suit.is_some());
+        let dressed = suited.then(|| suit::dress(person));
+        let person = dressed.as_ref().unwrap_or(person);
         // A person's limbs are turned from this rig's bind onto the captures
         // (the `warp` crate's humans); a player's legs play the rig's own clips.
         let retargeted = bind_pose == BindPose::AnatomicalBody;
@@ -445,7 +500,11 @@ impl Character {
         let traits = warp_skin::Traits::new(seed, fair);
         let traits = traits.aged(age.unwrap_or_else(|| person.age_years()));
         let mut cut = warp_hair::Cut::new(seed, fair, traits.years());
-        let procedural = person.hair_style() >= 4;
+        let haircut = style.and_then(|s| s.haircut).filter(|_| close_face);
+        if let Some(choice) = haircut {
+            cut = cut.restyled(choice);
+        }
+        let procedural = haircut.is_none() && person.hair_style() >= 4;
         if procedural {
             cut.coil = f32::from(person.hair_style() != 6);
             cut.recede = 0.;
@@ -456,7 +515,7 @@ impl Character {
         let groom_hair = if procedural { hair.lerp(Vec3::splat(0.65), cut.grey) } else { hair };
         // Brows grey later and less than the head.
         let brows = brows.lerp(Vec3::splat(0.62), 0.6 * cut.grey * cut.grey);
-        let (mut body, indices) = person.fitted_mesh(gripping);
+        let (mut body, mut indices) = person.fitted_mesh(gripping);
         // The face comes down with the years.
         if close_face {
             let eyes = eye_midpoint(&body);
@@ -500,6 +559,22 @@ impl Character {
             });
             FaceRig { strands, first, head, eyes, scale, phase: person.face_phase(), groom, width: cut.width() }
         });
+        let street_face = (retargeted && !close_face).then(|| {
+            let head = core[5].joint;
+            let bind = fitted_joints[head].1;
+            let jaw = fitted_joints.len();
+            fitted_joints.push(("Jaw".into(), bind));
+            fitted_joints.push(("Brows".into(), bind));
+            StreetFace { head, jaw, brow: jaw + 1 }
+        });
+        // Keep accessories out of the texture generator and strand roots.
+        let base_len = (body.len(), indices.len());
+        if let Some(style) = style {
+            suit::build(&mut body, &mut indices, style);
+            if style.shades.is_some() || style.moustache {
+                face_style::build(&mut body, &mut indices, style);
+            }
+        }
         let skin = |v: &BodyVertex| {
             let p = v.position;
             let (arm, leg) = &limbs[usize::from(p.x > 0.)];
@@ -573,6 +648,24 @@ impl Character {
                     debug_assert!(inf.weights[0] >= 0.);
                 }
             }
+            if let Some(face) = &street_face
+                && matches!(v.material, warp_skin::FACE | 13)
+                && inf.joints[1] as usize == face.head
+            {
+                // In the normalized hm08 mesh the lip line lies at .887.
+                // Ease into the chin, holding the nose and temples still.
+                let jaw = ramp(0.890, 0.882, p.y) * ramp(0.852, 0.871, p.y)
+                    * ramp(0.015, 0.046, p.z) * ramp(0.037, 0.014, p.x.abs());
+                let brow = if v.material == 13 { 1. } else { v.expression[1] };
+                // Reassign only the skull's share. Neither leg influences a
+                // facial vertex, leaving two slots free in its existing skin.
+                debug_assert!(inf.weights[6] == 0. && inf.weights[7] == 0.);
+                inf.joints[6] = face.jaw as u32;
+                inf.joints[7] = face.brow as u32;
+                inf.weights[6] = inf.weights[1] * jaw;
+                inf.weights[7] = inf.weights[1] * brow;
+                inf.weights[1] -= inf.weights[6] + inf.weights[7];
+            }
             let uv = if v.material == 6 {
                 // A fitted person's eyes are drawn into a free patch of
                 // their own face texture; others share the eye tile.
@@ -597,7 +690,7 @@ impl Character {
         for tri in indices.chunks_exact(3) {
             let a = &body[tri[0] as usize];
             // The new GPU cuts keep a shell for coverage at distance.
-            if close_face && ((a.material >= 20 && !procedural) || a.material == 13) {
+            if close_face && (((20..=22).contains(&a.material) && !procedural) || a.material == 13) {
                 continue;
             }
             let tag = if a.material == 3
@@ -613,7 +706,7 @@ impl Character {
             };
             groups.entry(tag).or_default().extend(tri);
             // Reuse the shirt's skin weights for the small area carrying the print.
-            if a.material == 12 && person.chest_print() != 0 {
+            if !suited && a.material == 12 && person.chest_print() != 0 {
                 let points = [0, 1, 2].map(|k| body[tri[k] as usize].position);
                 let lo = points[0].min(points[1]).min(points[2]);
                 let hi = points[0].max(points[1]).max(points[2]);
@@ -632,8 +725,9 @@ impl Character {
         // A fitted person is seen up close: their own skin and eyes, grown
         // from the seed over the painted face they share.
         let own_skin = close_face.then(|| {
+            let (body, indices) = (&body[..base_len.0], &indices[..base_len.1]);
             let tile = person.face_tile();
-            let eyes = eye_midpoint(&body);
+            let eyes = eye_midpoint(body);
             let under_hair = (hair.lerp(Vec3::splat(0.6), cut.grey) * 0.7 * CHEEKS[tile]
                 / skin_color.max(Vec3::splat(0.05))).min(Vec3::ONE);
             let shade = 0.6 * (1. - hair.lerp(Vec3::splat(0.6), cut.grey).max_element()).powi(2);
@@ -655,7 +749,7 @@ impl Character {
             );
             // CPU consumers (e.g. rigid-part colours) and the streaming tail
             // use this small painted face. The recipe holds only parameters.
-            let preview = bake(&body, &indices, 64);
+            let preview = bake(body, indices, 64);
             #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
             let person = *person;
             // A browser bakes on the page's one thread, a face a frame: refitting
@@ -663,7 +757,7 @@ impl Character {
             // paints the body it already has at 128 texels (no age settling).
             #[cfg(target_arch = "wasm32")]
             let generate: render::scene::GeneratedTexture = {
-                let (body, indices) = (body.clone(), indices.clone());
+                let (body, indices) = (body.to_vec(), indices.to_vec());
                 std::sync::Arc::new(move || { let maps = bake(&body, &indices, 128); (maps.albedo, maps.normal) })
             };
             #[cfg(not(target_arch = "wasm32"))]
@@ -675,8 +769,11 @@ impl Character {
                 let maps = bake(&body, &indices, size as usize);
                 (maps.albedo, maps.normal)
             });
+            // The face bake includes the hairline and scalp under the strands.
+            let mut name = format!("warp-human-skin-{tile}-{seed:06x}");
+            if let Some(choice) = haircut { name.push_str(&format!("-{choice:?}")); }
             (
-                format!("warp-human-skin-{tile}-{seed:06x}"),
+                name,
                 std::sync::Arc::new(preview.albedo), preview.normal, generate,
             )
         });
@@ -684,6 +781,13 @@ impl Character {
             .into_iter()
             .map(|(tag, mut indices)| {
                 let mut surface = surface(person, tag, skin_color, groom_hair, brows);
+                if let Some(style) = style {
+                    if (40..50).contains(&tag) {
+                        face_style::finish(&mut surface, tag, style, groom_hair);
+                    } else if suited {
+                        suit::finish(&mut surface, tag, style, person);
+                    }
+                }
                 if let (Some((name, albedo, normal, generate)), warp_skin::FACE | 6) = (&own_skin, tag) {
                     surface.texture = Some((name.clone(), albedo.clone()));
                     // Both surfaces name the one texture; whichever is added first
@@ -732,6 +836,7 @@ impl Character {
             name: self.name.clone(),
             joint_count: fitted_joints.len(),
             face,
+            street_face,
             clips: self.clips.clone(),
             joints: fitted_joints,
             min: self.min.min(Vec3::splat(-1.0)),
@@ -792,7 +897,7 @@ fn surface(person: &Instance, tag: u32, skin: Vec3, hair: Vec3, brows: Vec3) -> 
         _ => tile,
     };
     let texture = slot.map(|i| (format!("warp-human-tile-{i}"), shared_tiles()[i].clone()));
-    let cutout = matches!(tag, 13 | 15 | 16) || tag >= 20;
+    let cutout = matches!(tag, 13 | 15 | 16 | 20..=22);
     Surface {
         vertices: Vec::new(),
         indices: Vec::new(),
@@ -900,6 +1005,45 @@ fn shared_tiles() -> &'static [std::sync::Arc<image::RgbaImage>; 12] {
 mod fit_tests {
     use super::*;
     use render::humans::Constraints;
+
+    #[test]
+    fn street_speech_keeps_the_resting_head_and_moves_the_jaw_and_brows() {
+        let rig = Character::animation_rig_from_bytes(
+            include_bytes!("../../../../assets/humans/rig/player-rig.json"),
+            include_bytes!("../../../../assets/humans/rig/player.anim.bin")).unwrap();
+        for seed in [11, 42, 91] {
+            let person = Instance::person(seed, Vec3::ZERO, 0., &Constraints::default());
+            let model = rig.warp_human_street(&person, None).unwrap();
+            let face = model.street_face.as_ref().unwrap();
+            assert_eq!(model.joint_count, rig.joint_count + 2);
+            assert!(model.joint_count <= skinning::MAX_JOINTS);
+            assert!(model.face.is_none());
+            let mut rest = vec![Mat4::IDENTITY; model.joint_count];
+            rest[face.head] = Mat4::from_rotation_y(0.52);
+            model.pose_face(&mut rest, 0.);
+            assert_eq!(rest[face.jaw], rest[face.head]);
+            assert_eq!(rest[face.brow], rest[face.head]);
+            let mut speech = rest.clone();
+            model.pose_face_mood(&mut speech, 0., FaceMood { voice: 1., emphasis: 1., ..Default::default() });
+            let (mut low, mut high) = (0f32, 0f32);
+            for surface in &model.surfaces {
+                for (vertex, skin) in surface.vertices.iter().zip(&surface.influences) {
+                    assert!(skin.weights.iter().all(|&w| w >= 0.));
+                    assert!((skin.weights.iter().sum::<f32>() - 1.).abs() < 1e-5);
+                    let at = |palette: &[Mat4]| skinning::skin_position(vertex.pos.into(), skin, palette);
+                    let delta = at(&speech) - at(&rest);
+                    if !matches!(surface.material.name.as_str(), "warp-human-11" | "warp-human-13") {
+                        assert_eq!(delta, Vec3::ZERO);
+                    }
+                    low = low.min(delta.y);
+                    high = high.max(delta.y);
+                }
+            }
+            assert!((-0.0111..-0.007).contains(&low) && (0.002..0.0041).contains(&high), "{low}..{high}");
+            model.pose_face(&mut speech, 1.);
+            assert_eq!(speech, rest);
+        }
+    }
 
     #[test]
     fn expression_overlays_preserve_blinks_and_release_resting_smiles() {

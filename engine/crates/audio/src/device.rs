@@ -33,6 +33,19 @@ pub struct Speaker {
     _stream: Option<cpal::Stream>,
 }
 
+#[cfg(target_arch = "wasm32")]
+impl Speaker {
+    /// Stop the WebAudio clock, preserving CPAL's already scheduled PCM.
+    /// Muting the mixer would consume the rest of a sentence in silence.
+    pub fn pause_game(&self, paused: bool) -> Result<(), String> {
+        if let Some(stream) = &self._stream {
+            let result = if paused { stream.pause() } else { stream.play() };
+            result.map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+}
+
 impl Drop for Speaker {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);

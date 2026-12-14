@@ -44,6 +44,14 @@ AUDIO_UNLOCK = '''<script>
 (() => {
   const made = [], Real = window.AudioContext || window.webkitAudioContext;
   if (!Real) return;
+  let holding = false, generation = 0;
+  // Keep the user's volume and voice-chat ducking independent of a load.
+  // A parked game can reuse its context after returning from the room.
+  window.warpAudioHold = () => {
+    holding = true;
+    ++generation;
+    for (const c of made) if (c.warpGate && c.state !== 'closed') c.warpGate.gain.value = 0;
+  };
   // Game sound goes through one gain per context, so voice chat can play
   // the game softer while another couch talks (voice.js, window.warpDuck).
   const realDestination = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Real.prototype), 'destination') || Object.getOwnPropertyDescriptor(Real.prototype, 'destination');
@@ -51,12 +59,22 @@ AUDIO_UNLOCK = '''<script>
     // Made while a game is prepared beside the room (app::web::mute_progress):
     // suspended, also when the game asks to resume, until it is on screen.
     constructor(...a) { super(...a); made.push(this); if (window.warpAudioAside) { this.warpAside = window.warpAudioAside; Real.prototype.suspend.call(this).catch(() => {}); } }
-    resume() { return this.warpAside ? Promise.resolve() : super.resume(); }
+    // Explicit CPAL pause (Start or parked). Browser activation is not a
+    // request to keep playing, and a loading fade cannot cancel a pause.
+    suspend() { this.warpPaused = true; return super.suspend(); }
+    resume() {
+      if (this.warpPaused && holding) this.warpAside = 'play';
+      this.warpPaused = false;
+      return this.warpAside ? Promise.resolve() : super.resume();
+    }
     get destination() {
       const real = realDestination.get.call(this);
       if (!this.warpGain) {
         this.warpGain = this.createGain();
-        this.warpGain.connect(real);
+        this.warpGate = this.createGain();
+        this.warpGate.gain.value = holding ? 0 : 1;
+        this.warpGain.connect(this.warpGate);
+        this.warpGate.connect(real);
         for (const k of ['maxChannelCount']) Object.defineProperty(this.warpGain, k, { value: real[k] });
       }
       return this.warpGain;
@@ -65,13 +83,36 @@ AUDIO_UNLOCK = '''<script>
   window.warpAudioReal = Real;
   // On a game's first frame: what was held for it ("play"), and with all,
   // what was prepared beside the room ("prepare").
-  window.warpAudioShow = all => made.forEach(c => { if (c.warpAside === 'play' || (all && c.warpAside)) { c.warpAside = false; if (c.state !== 'closed') Real.prototype.resume.call(c).catch(() => {}); } });
+  window.warpAudioShow = all => {
+    const ticket = ++generation;
+    const pending = c => c.warpAside === 'play' || (all && c.warpAside);
+    const reveal = () => {
+      if (ticket !== generation) return;
+      // The GPU completion callback can precede both browser compositing
+      // and the CSS fade. Check the real overlay, including reduced motion.
+      for (const id of ['warp-progress','warp-curtain']) {
+        const el = document.getElementById(id);
+        if (el && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).opacity > 0) {
+          requestAnimationFrame(reveal);
+          return;
+        }
+      }
+      holding = false;
+      for (const c of made) if (c.warpGate && c.state !== 'closed') c.warpGate.gain.value = 1;
+      // Start may be released while the game is still fading in.
+      for (const c of made.filter(pending)) {
+        c.warpAside = false;
+        if (!c.warpPaused && c.state !== 'closed') Real.prototype.resume.call(c).catch(() => {});
+      }
+    };
+    if (holding || made.some(pending)) requestAnimationFrame(() => requestAnimationFrame(reveal));
+  };
   window.warpDuck = level => made.forEach(c => c.warpGain && c.warpGain.gain.setTargetAtTime(level, c.currentTime, 0.12));
   // A closed context (a game's sound that was dropped, such as the copy a
   // built-in game is prepared with) leaves the list: resuming it throws.
   const resume = () => {
     for (let i = made.length - 1; i >= 0; i--) if (made[i].state === 'closed') made.splice(i, 1);
-    made.forEach(c => c.state !== 'running' && !c.warpAside && c.resume().catch(() => {}));
+    made.forEach(c => c.state !== 'running' && !c.warpAside && !c.warpPaused && c.resume().catch(() => {}));
   };
   for (const e of ['pointerdown', 'keydown', 'touchend']) addEventListener(e, resume, { capture: true });
   window.warpAudio = made;
@@ -139,6 +180,7 @@ parser.add_argument('--package', default='app', help='crate of the example (defa
 parser.add_argument('--example', default='terrain_fly', help='example to build (default terrain_fly)')
 parser.add_argument('--glb', action='append', default=[], help='a GLB to copy into assets/, with its NAME.light.bin when present (house_view)')
 parser.add_argument('--warp', action='store_true', help='build the Game Room with Luau games (lobbies/game-room/host)')
+parser.add_argument('--local-playtest', action='store_true', help='with --warp: mark a local Game Room bundle and include offline F4 reports at /reports.html')
 parser.add_argument('--sideways', action='store_true', help='build the Game Room with a Sideways-only shelf in build/sideways-web')
 parser.add_argument('--bare', action='store_true', help='with --warp: the games without the room (examples/warp_web.rs)')
 parser.add_argument('--games', default=','.join(WARP_GAMES), help='games/ folders to serve with --warp (comma separated)')
@@ -149,6 +191,8 @@ parser.add_argument('--production-shelf', nargs=2, type=Path, metavar=('BALLKICK
                     help='build the full /play/ Game Room shelf, including build/web exports from these two source checkouts')
 parser.add_argument('--assets-only', metavar='DIR', help="with --warp: only the room's files and the games (no wasm, no page) into DIR: the Android host's bundle (build-android-host.py)")
 args = parser.parse_args()
+if args.local_playtest and (not args.warp or args.production_shelf or args.bare or args.assets_only):
+    parser.error('--local-playtest requires a local --warp Game Room build')
 custom_shelf = bool(args.web_game or args.luau_only or args.games != ','.join(WARP_GAMES))
 if args.sideways:
     if args.warp or args.production_shelf or args.assets_only or args.bare or custom_shelf:
@@ -455,6 +499,17 @@ if not args.no_build:
         page = page.replace('src="strangers.js"', f'src="strangers.js?v={version}"')
         if not args.production_shelf and custom_shelf:
             page = page.replace('<html lang="en"', '<html lang="en" data-custom-shelf', 1)
+    # These four generated files are local-only. A later normal build in
+    # the same output directory must not package the previous test's page.
+    report_files = ('local-reports.js', 'reports.html', 'reports.js', 'reports.css')
+    if args.local_playtest:
+        page = page.replace('<html lang="en"', '<html lang="en" data-local-playtest', 1)
+        page = page.replace('<script src="freeze-watch.js', f'<script src="local-reports.js?v={version}"></script>\n<script src="freeze-watch.js', 1)
+        for name in report_files:
+            shutil.copy(template.parent / name, OUT / name)
+    elif (OUT / 'reports.html').is_file() and 'data-local-playtest' in (OUT / 'reports.html').read_text(encoding='utf-8'):
+        for name in report_files:
+            (OUT / name).unlink(missing_ok=True)
     (OUT / 'version.json').write_text(json.dumps({'version': version}))
     (OUT / 'index.html').write_text(page)
     if room:

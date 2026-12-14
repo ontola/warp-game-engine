@@ -55,6 +55,33 @@ pub struct GameToml {
     pub gamepad_seats: bool,
 }
 
+/// Optional tailoring on the same anatomical body, in sRGB hex colours.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct TailoringProfile {
+    pub suit: Option<String>,
+    pub shirt: Option<String>,
+    pub tie: Option<String>,
+    pub belly: f32,
+    pub shades: Option<String>,
+    pub moustache: bool,
+    pub haircut: Option<assets::skinned::Haircut>,
+}
+
+impl TailoringProfile {
+    pub(crate) fn resolve(&self) -> Result<assets::skinned::Tailoring, String> {
+        let rgb = |value: &Option<String>| value.as_deref().map(|text|
+            crate::humans::parse_rgb(text).ok_or_else(|| format!("colour {text:?} (\"#rrggbb\")"))
+        ).transpose();
+        if !(0.0..=1.0).contains(&self.belly) { return Err("belly must be in 0..1".into()); }
+        Ok(assets::skinned::Tailoring {
+            suit: rgb(&self.suit)?, shirt: rgb(&self.shirt)?, tie: rgb(&self.tie)?,
+            belly: self.belly, shades: rgb(&self.shades)?, moustache: self.moustache,
+            haircut: self.haircut,
+        })
+    }
+}
+
 /// A pool of Warp Humans (`[humans.NAME]` in game.toml).
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields, default)]
@@ -87,6 +114,7 @@ pub struct HumanPool {
     pub angularity: Option<[f32; 2]>,
     pub hair: Option<render::humans::HairStyle>,
     pub garment: Option<render::humans::Garment>,
+    pub tailoring: Option<TailoringProfile>,
     /// Age range in years (adults); default: seeded, 18 to 78 with the
     /// young the most.
     pub age: Option<[f32; 2]>,
@@ -94,7 +122,7 @@ pub struct HumanPool {
 }
 
 impl Default for HumanPool {
-    fn default() -> Self { HumanPool { count: 8, reserved: 0, distant: 0, variety: 4, style: "person".into(), skin: None, shirt: None, gripping: false, height: [1.6, 1.9], weight: None, muscle: None, shape: None, androgen: None, frame: None, fat_distribution: None, angularity: None, hair: None, garment: None, age: None, seed: 1 } }
+    fn default() -> Self { HumanPool { count: 8, reserved: 0, distant: 0, variety: 4, style: "person".into(), skin: None, shirt: None, gripping: false, height: [1.6, 1.9], weight: None, muscle: None, shape: None, androgen: None, frame: None, fat_distribution: None, angularity: None, hair: None, garment: None, tailoring: None, age: None, seed: 1 } }
 }
 
 impl Default for GameToml {
@@ -196,6 +224,9 @@ impl GameToml {
         crate::sky::SkyChoice::parse(&self.sky).map_err(|e| format!("game.toml: {e}"))?;
         let mut total = 0;
         for (name, p) in &self.humans {
+            if let Some(style) = &p.tailoring {
+                style.resolve().map_err(|why| format!("game.toml: humans.{name}.tailoring: {why}"))?;
+            }
             if !(1..=256).contains(&p.count) { return Err(format!("game.toml: humans.{name}.count {} (1 to 256)", p.count)); }
             if p.distant > 8192 { return Err(format!("game.toml: humans.{name}.distant exceeds 8192")); }
             if p.reserved > p.count { return Err(format!("game.toml: humans.{name}.reserved exceeds count")); }
@@ -246,6 +277,20 @@ mod tests {
         assert_eq!(GameToml::parse_header("--! title = \"Orb Hunt\"", "orbs").unwrap().title, "Orb Hunt");
         assert!(GameToml::parse_header("--! nonsense = 1", "x").is_err());
         assert!(GameToml::parse_header("--! players = 9", "x").is_err());
+    }
+
+    #[test]
+    fn tailoring_is_opt_in_and_keeps_profiles_independent() {
+        let cfg = GameToml::parse("[humans.plain]\n[humans.a]\ntailoring={suit='#273854', belly=0.9, moustache=true}\n[humans.b]\ntailoring={suit='#503f28', tie='#c20a07', shades='#633724'}").unwrap();
+        assert!(cfg.humans["plain"].tailoring.is_none());
+        let a = cfg.humans["a"].tailoring.as_ref().unwrap().resolve().unwrap();
+        let b = cfg.humans["b"].tailoring.as_ref().unwrap().resolve().unwrap();
+        assert_ne!(a.suit, b.suit);
+        assert!(a.belly > 0.8 && a.moustache && a.shades.is_none());
+        assert!(b.belly == 0.0 && !b.moustache && b.shades.is_some());
+        for invalid in ["suit='red'", "shades='22'", "belly=-1", "belly=1.1"] {
+            assert!(GameToml::parse(&format!("[humans.person]\ntailoring={{ {invalid} }}")).is_err());
+        }
     }
 
     #[test]

@@ -54,6 +54,10 @@ pub struct Spellstorm {
     pub online: Option<Box<crate::net::Online>>,
     /// The speakers (sound.rs); None in shots and headless runs.
     pub sound: Option<crate::sound::Speakers>,
+    /// Up Next can draw the game before anyone plays. Keep the decoded
+    /// recordings with this game and open its device only on its first tick.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) pending_sound: Option<crate::sound::Samples>,
     /// Between two levels: the loading screen, then the build, then black
     /// until the new level draws smoothly ([`Loading`]).
     loading: Loading,
@@ -122,15 +126,22 @@ impl Spellstorm {
 
     /// Sound through the device's speakers (a game someone plays; not shots).
     pub fn start_sound(&mut self) {
-        // Off until the sounds are redone (Joep, 2026-12-02: "horrible");
-        // SPELLSTORM_SOUND=1 turns them on natively for work on them.
         #[cfg(not(target_arch = "wasm32"))]
-        let on = std::env::var_os("SPELLSTORM_SOUND").is_some();
+        let opened = {
+            if std::env::var_os("SPELLSTORM_SOUND").is_none() { return; }
+            crate::sound::Sounds::speakers()
+        };
         #[cfg(target_arch = "wasm32")]
-        let on = false;
-        if !on { return; }
-        match crate::sound::Sounds::speakers() {
+        let opened = {
+            if !app::web::in_game() { return; }
+            let Some(bank) = self.pending_sound.take() else { return };
+            crate::sound::Sounds::speakers_with(Some(bank))
+        };
+        match opened {
             Ok(s) => self.sound = Some(s),
+            #[cfg(target_arch = "wasm32")]
+            Err(e) => app::web::log(&format!("Spellstorm sound: {e} (playing silent)")),
+            #[cfg(not(target_arch = "wasm32"))]
             Err(e) => eprintln!("sound: {e} (playing silent)"),
         }
     }
@@ -162,7 +173,9 @@ impl Spellstorm {
         // Straight into the first level, no title screen (Joep); Start
         // opens the menu.
         let _ = humans;
-        Spellstorm { world, view: View::new(kits), hud, menu, humans, drive: (0..humans).collect(), party, party_seats: vec![], keyboard_seats: vec![], quit: false, built: false, prebuilt: false, renderer_ahead: None, #[cfg(not(target_arch = "wasm32"))] ahead: None, ready_after_build: false, interp: Default::default(), tuning, shader, live: None, scan_t: 0, online: None, sound: None, loading: Loading::Idle, mouse: Default::default(), heavy: 0 }
+        Spellstorm { world, view: View::new(kits), hud, menu, humans, drive: (0..humans).collect(), party, party_seats: vec![], keyboard_seats: vec![], quit: false, built: false, prebuilt: false, renderer_ahead: None, #[cfg(not(target_arch = "wasm32"))] ahead: None, ready_after_build: false, interp: Default::default(), tuning, shader, live: None, scan_t: 0, online: None, sound: None,
+            #[cfg(target_arch = "wasm32")] pending_sound: None,
+            loading: Loading::Idle, mouse: Default::default(), heavy: 0 }
     }
 
     /// The party's seats (main.gd _on_prepared): a wizard for each, couch
@@ -501,12 +514,23 @@ impl app::Game for Spellstorm {
 
     fn loading(&mut self, percent: u32, step: &str) { if let Some(p) = self.party.as_mut() { p.loading(percent, step); } }
 
+    #[cfg(target_arch = "wasm32")]
+    fn gpu_reset(&mut self) {
+        // The stand-in renderer is gone. Keep the arena and the recordings
+        // so the real draw only uploads the scene (draw_inner checks stale).
+        self.renderer_ahead = None;
+        self.prebuilt |= self.built;
+        self.built = false;
+    }
+
     fn screen(&self) -> app::Screen {
         self.party.as_ref().map_or(app::Screen::Normal, |p| p.screen())
     }
 
     fn tick(&mut self, controls: &[Controls]) {
         let t0 = Instant::now();
+        #[cfg(target_arch = "wasm32")]
+        if self.pending_sound.is_some() { self.start_sound(); }
         self.step(controls);
         let ms = t0.elapsed().as_secs_f32() * 1000.0;
         if ms > 30.0 { slow(&format!("tick {ms:.0} ms; events: {}", events_of(&self.world))); }

@@ -28,6 +28,9 @@ pub struct Caps {
 pub enum Request {
     /// A party command, as the daemon would take it ({"type": "next"}, ...).
     Command(Value),
+    /// The controller was absent for the whole grace period. A reserved
+    /// seat can be reused here, unlike an explicit departure or removal.
+    ControllerTimeout(String),
     /// A player took a phone profile from a door: `pending` is its pickup.
     RoomPickup { pending: String, player_id: String, swap: bool },
     /// Go to the room with this code (only with [`Caps::follows_rooms`]).

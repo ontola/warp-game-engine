@@ -1,22 +1,15 @@
-// Freezes in the browser host: say something instead of a page that just
-// hangs (Joep, 30 November 2026: "iets tonen, een error state, een report
-// button, een sorry").
+// Watch the browser host for freezes. Only an ongoing stall needs a card.
 //
 // The engine draws on the page's own thread, so while it is stuck the page
 // can run no script and change nothing. Three things still work:
 //
-// 1. During the freeze, a "Hang on" card in the top-centre hint zone. It is
-//    an opacity animation with a 2 s delay that every frame starts over;
-//    the browser's compositor plays it on its own once the frames stop
-//    (Chrome, Edge, Safari, and Firefox where its compositor is free).
-//    After 15 s its line says how to reload instead.
+// 1. The compositor fades in a neutral loading indicator if frames stop
+//    for 5 s. The first frame back resets it immediately.
 // 2. A worker that keeps time on its own thread: no frame for 20 s while
 //    the page is shown, and it sends a `hang` report to Sentry while the
 //    page is still stuck (a page that never comes back has no other way).
-// 3. After the freeze, a "Sorry" card: how long it was, that it was us, and
-//    Report (a click, or Back + Y / F4 at the table, which the room already
-//    takes as a bug report). Freezes of 5 s or more are reported by
-//    themselves; Report adds the player's word to it as user feedback.
+// 3. When frames resume, report the gap silently unless the worker already
+//    reported that same stall. Each subsequent freeze is a new incident.
 //
 // And a load that stops moving (the bottom loading card's step unchanged
 // for 45 s) gets a panel with Reload (A) and Keep waiting (B).
@@ -26,15 +19,10 @@
 (() => {
   const q = new URLSearchParams(location.search);
   if (q.get('freeze') === 'off') return;
-  const HANG_MS = 2000, STILL_MS = 15000, SORRY_MS = 2000, AUTO_MS = 5000, WORKER_MS = 20000, STUCK_MS = 45000;
-  // With the small loading card on screen (a game loading, Spellstorm
-  // between levels) the wait is already shown: the Hang on card only after
-  // 10 s and the Sorry card only after 15 s. Reports go as always (Joep,
-  // 2 December 2026: a loading screen instead of "it hangs").
-  const LOADING_HANG_MS = 10000, LOADING_SORRY_MS = 15000;
+  const FREEZE_MS = 2000, HANG_MS = 5000, WORKER_MS = 20000, STUCK_MS = 45000;
+  // A loading card already explains the wait. Delay the indicator there.
+  const LOADING_HANG_MS = 10000;
   const root = document.documentElement;
-  const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-  const reloadKeys = mac ? '<kbd>⌘</kbd><kbd>R</kbd>' : '<kbd>F5</kbd>';
 
   const style = document.createElement('style');
   // Tokens and components: lobbies/game-room/DESIGN.md (panel, hint zone,
@@ -46,24 +34,14 @@
 .freeze-card small{display:block;color:var(--amber);font-weight:800;font-size:clamp(11px,1.15vw,13px);letter-spacing:.04em;text-transform:uppercase}
 .freeze-card strong{display:block;font-weight:800;font-size:clamp(18px,2vw,22px);margin:1px 0 1px}
 .freeze-card span{display:block;color:var(--muted)}
-.freeze-card kbd{font-size:.8em}
 #freeze-hang{opacity:0;pointer-events:none;will-change:opacity}
 #freeze-hang[hidden]{display:none}
-#freeze-hang .swap{display:grid}
-#freeze-hang .swap>span{grid-area:1/1;will-change:opacity}
-#freeze-hang .still{opacity:0;color:var(--text)}
-#freeze-sorry{opacity:0;visibility:hidden;transform:translate(-50%,-12px);transition:opacity .25s ease-in,visibility .25s}
-#freeze-sorry.on{opacity:1;visibility:visible;transform:translate(-50%,0);transition:opacity .35s ease-out,transform .35s ease-out,visibility .35s}
-#freeze-sorry.thanks small{color:var(--green)}
 .freeze-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px}
 .freeze-actions button{font:800 15px Outfit,system-ui;padding:8px 16px;border-radius:12px;border:0;cursor:pointer;background:rgba(255,255,255,.1);color:var(--text)}
 .freeze-actions button.primary{background:var(--violet-deep);color:#fff}
 .freeze-actions button:hover{filter:brightness(1.15)}
-.freeze-actions .chord{color:var(--muted);font-size:.9em;margin-left:4px}
-.freeze-actions .chord b{color:var(--text);font-weight:800}
-#freeze-sorry.thanks .freeze-actions{display:none}
-.pad-y,.pad-b,.freeze-actions .pad-a{display:inline-grid;place-items:center;width:1.4em;height:1.4em;border-radius:50%;color:#0d1020;font:800 .85em/1 Outfit,system-ui;vertical-align:middle;position:relative;top:-.06em;margin:0 .15em}
-.pad-y{background:#f2c14e}.pad-b{background:#e2574c}
+.pad-b,.freeze-actions .pad-a{display:inline-grid;place-items:center;width:1.4em;height:1.4em;border-radius:50%;color:#0d1020;font:800 .85em/1 Outfit,system-ui;vertical-align:middle;position:relative;top:-.06em;margin:0 .15em}
+.pad-b{background:#e2574c}
 #freeze-stuck{position:fixed;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(10,12,24,.72);
   opacity:0;visibility:hidden;transition:opacity .25s ease-in,visibility .25s}
 #freeze-stuck.on{opacity:1;visibility:visible;transition:opacity .35s ease-out,visibility .35s}
@@ -72,29 +50,16 @@
   document.head.appendChild(style);
 
   const el = html => { const t = document.createElement('template'); t.innerHTML = html.trim(); return document.body.appendChild(t.content.firstChild); };
-  const hang = el(`<div id="freeze-hang" class="freeze-card" role="status" aria-live="off">
-    <small>One moment</small><strong>Hang on, catching up</strong><div class="swap"><span class="busy">The browser is busy. This usually takes a few seconds.</span>
-    <span class="still">Still stuck? Press ${reloadKeys} to reload.</span></div></div>`);
-  const sorry = el(`<div id="freeze-sorry" class="freeze-card" role="status">
-    <small>Sorry</small><strong>Sorry about that freeze</strong><span id="freeze-what"></span>
-    <div class="freeze-actions"><button type="button" class="primary" data-report>Report it</button><button type="button" data-hide>Hide</button>
-    <span class="chord with-pad">or <kbd class="pill">Back</kbd>+<i class="pad-y">Y</i></span><span class="chord no-pad">or <kbd>F4</kbd></span></div></div>`);
+  const hang = el('<div id="freeze-hang" class="freeze-card" role="status" aria-live="off"><strong>Loading…</strong></div>');
   const stuck = el(`<div id="freeze-stuck" role="alertdialog" aria-labelledby="freeze-stuck-title">
     <div class="freeze-card"><small>Sorry</small><strong id="freeze-stuck-title">This is taking too long</strong><span id="freeze-stuck-what"></span>
     <div class="freeze-actions"><button type="button" class="primary" data-reload><i class="pad-a">A</i> Reload</button><button type="button" data-wait><i class="pad-b">B</i> Keep waiting</button></div></div></div>`);
 
-  // 1. The card the compositor shows by itself: both animations start over
-  // on every frame, so they only get to their end when frames stop.
-  const anims = [
-    hang.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 350, delay: HANG_MS, fill: 'forwards', easing: 'ease-out' }),
-    // After 15 s the muted line gives its place to how to reload.
-    hang.querySelector('.busy').animate([{ opacity: 1 }, { opacity: 0 }], { duration: 250, delay: STILL_MS, fill: 'forwards', easing: 'ease-in' }),
-    hang.querySelector('.still').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 350, delay: STILL_MS + 250, fill: 'forwards', easing: 'ease-out' }),
-  ];
+  const indicator = hang.animate([{ opacity: 0 }, { opacity: 1 }],
+    { duration: 350, delay: HANG_MS, fill: 'forwards', easing: 'ease-out' });
   // The room's own notices in the same top-centre zone (the controller
   // hint, Back hint, join hint...): faded out by the compositor as the
-  // Hang on card comes in, the same way, so the two never overlap (Joep,
-  // 3 December 2026). One keyframe: from whatever the notice shows now.
+  // indicator comes in, so the two never overlap.
   const NOTICES = '#back-hint,#join-hint,#pad-hint';
   const hidden = new Map();
   const hideNotices = () => {
@@ -103,7 +68,7 @@
     }
     for (const [el, a] of hidden) {
       if (!el.isConnected) { a.cancel(); hidden.delete(el); continue; }
-      a.effect.updateTiming({ delay: anims[0].effect.getTiming().delay });
+      a.effect.updateTiming({ delay: indicator.effect.getTiming().delay });
       a.currentTime = 0;
     }
   };
@@ -114,27 +79,42 @@
   // A game loading for Play behind the page's curtain (Firefox: index.html #warp-curtain).
   const curtain = () => document.getElementById('warp-curtain')?.hidden === false;
   const where = () => {
-    const p = progress(), game = root.getAttribute('data-playing');
-    if (curtain()) return { phase: 'loading', game: document.getElementById('warp-curtain-title')?.textContent || game || 'room', step: document.getElementById('warp-curtain-step')?.textContent || '' };
-    if (p && !p.hidden) return { phase: p.classList.contains('later') ? 'loading' : 'first-load', game: game || 'room', step: document.getElementById('warp-step')?.textContent || '' };
-    return { phase: game ? 'game' : 'room', game: game || 'room', step: '' };
+    const p = progress(), covered = curtain();
+    if (covered || (p && !p.hidden)) {
+      // The display strings can include a private room or user-created title.
+      const text = document.getElementById(covered ? 'warp-curtain-step' : 'warp-step')?.textContent || '';
+      const step = /pipeline|shader|graphics/i.test(text) ? 'graphics'
+        : /file|download|asset/i.test(text) ? 'assets'
+        : /start|init/i.test(text) ? 'starting' : 'loading';
+      return { phase: covered || p.classList.contains('later') ? 'loading' : 'first-load', step };
+    }
+    return { phase: root.getAttribute('data-playing') ? 'game' : 'room', step: '' };
   };
 
   // 2. The worker: its own clock while the page is stuck.
   let worker = null;
   try {
-    const src = `let last = Date.now(), visible = true, tpl = null, sent = 0, origin = '';
-onmessage = e => { const d = e.data; last = Date.now(); if (!d || typeof d !== 'object') return; if (d.tpl) tpl = d.tpl; if (d.origin) origin = d.origin; if ('visible' in d) visible = d.visible; if (d.recovered) armed = true; };
-let armed = true;
+    // The timer and the recovery message run on the same worker queue. It
+    // can tell us for certain whether it reported before the page resumed.
+    const src = `let last = Date.now(), visible = false, tpl = null, hangId = null, origin = '';
+onmessage = e => {
+  const d = e.data;
+  if (d.recovery) postMessage({ ...d.recovery, hangId });
+  last = Date.now();
+  hangId = null;
+  if (d.tpl) tpl = d.tpl;
+  if (d.origin) origin = d.origin;
+  if (typeof d.visible === 'boolean') visible = d.visible;
+};
 const hex = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, '0')).join('');
 setInterval(() => {
   const gap = Date.now() - last;
-  if (!tpl || !tpl.dsn || !visible || !armed || sent >= 2 || gap < ${WORKER_MS}) return;
-  armed = false; sent++;
+  if (!tpl || !tpl.dsn || !visible || hangId || gap < ${WORKER_MS}) return;
   const id = hex(16), t = tpl, d = t.dsn;
+  hangId = id;
   const event = Object.assign({}, t.event, { event_id: id, timestamp: Date.now() / 1000,
     exception: { values: [{ type: 'hang', value: 'page frozen in ' + t.where.phase + ', not back after 20 s', mechanism: { type: 'hang', handled: true } }] },
-    tags: Object.assign({}, t.event.tags, { phase: t.where.phase, game: t.where.game }),
+    tags: Object.assign({}, t.event.tags, { phase: t.where.phase }),
     extra: Object.assign({}, t.event.extra, { frozen_s: Math.round(gap / 1000), loading_step: t.where.step, uptime_s: t.uptime_s }) });
   const body = JSON.stringify({ event_id: id, sent_at: new Date().toISOString() }) + '\\n' + JSON.stringify({ type: 'event' }) + '\\n' + JSON.stringify(event);
   const post = url => fetch(url, { method: 'POST', body, headers: { 'content-type': 'text/plain;charset=UTF-8' }, credentials: 'omit' });
@@ -142,7 +122,9 @@ setInterval(() => {
   if (t.relay) post(origin + '/v1/telemetry/browser-errors').then(r => { if (!r.ok) direct(); }, direct); else direct();
 }, 1000);`;
     worker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
-    worker.postMessage({ origin: location.origin });
+    worker.onmessage = e => reportFreeze(e.data);
+    worker.onerror = () => { worker = null; };
+    worker.postMessage({ origin: location.origin, visible: document.visibilityState === 'visible' });
   } catch (e) { worker = null; }
   let tplAt = -1e9;
   const tell = now => {
@@ -156,50 +138,23 @@ setInterval(() => {
     } else worker.postMessage(0);
   };
 
-  // 3. After a freeze: the sorry card.
-  let hangLoading = false, last = performance.now(), resetAt = 0, posted = 0, hideTimer = 0;
-  let freeze = null; // { ms, at, where, eventId, reported }
-  const seconds = ms => ms < 10000 ? (ms / 1000).toFixed(1).replace(/\.0$/, '') : String(Math.round(ms / 1000));
-  const bucket = ms => ms < 10000 ? '5-10 s' : ms < 30000 ? '10-30 s' : '30 s or more';
-  const hideSorry = () => { sorry.classList.remove('on'); clearTimeout(hideTimer); };
-  const showSorry = f => {
-    sorry.classList.remove('thanks');
-    sorry.querySelector('small').textContent = 'Sorry';
-    sorry.querySelector('strong').textContent = 'Sorry about that freeze';
-    const what = f.where.phase === 'game' ? 'The game' : f.where.phase === 'loading' ? 'Loading' : 'The room';
-    document.getElementById('freeze-what').textContent = `${what} stopped for ${seconds(f.ms)} s. That was us, not you.`;
-    sorry.classList.add('on');
-    clearTimeout(hideTimer);
-    hideTimer = setTimeout(() => { if (!sorry.matches(':hover')) hideSorry(); else sorry.addEventListener('mouseleave', hideSorry, { once: true }); }, 12000);
+  // 3. One report per gap, regardless of earlier gaps of the same length.
+  let hangLoading = false, last = performance.now(), resetAt = 0, posted = 0;
+  let recent = null;
+  const bucket = ms => ms < 5000 ? '2-5 s' : ms < 10000 ? '5-10 s' : ms < 30000 ? '10-30 s' : '30 s or more';
+  const reportFreeze = ({ ms, at, where: w, hangId }) => {
+    const id = hangId || window.splitscreenReport?.('freeze', `page froze ${bucket(ms)} in ${w.phase}`, null, 'warning',
+      { tags: { phase: w.phase }, extra: { freeze_ms: Math.round(ms), loading_step: w.step } });
+    recent = id ? { id, at, ms, phase: w.phase } : null;
   };
-  const thank = () => {
-    sorry.classList.add('thanks', 'on');
-    sorry.querySelector('small').textContent = 'Reported';
-    sorry.querySelector('strong').textContent = 'Thanks, we got it';
-    document.getElementById('freeze-what').textContent = 'It helps us find what made it stop.';
-    clearTimeout(hideTimer);
-    hideTimer = setTimeout(hideSorry, 3500);
-  };
-  const reportFreeze = (f, how) => {
-    if (!f || f.reported) return;
-    f.reported = true;
-    let id = f.eventId;
-    if (!id) id = window.splitscreenReport?.('freeze', `page froze in ${f.where.phase}`, null, 'warning', { asked: true, tags: { phase: f.where.phase, reported: 'player' }, extra: { freeze_ms: Math.round(f.ms), loading_step: f.where.step } });
-    window.splitscreenFeedback?.(`${how}: froze ${seconds(f.ms)} s in ${f.where.phase} (${f.where.game})`, id, 'freeze-card');
-  };
-  sorry.querySelector('[data-report]').addEventListener('click', e => { e.stopPropagation(); reportFreeze(freeze, 'Report on the freeze card'); thank(); });
-  sorry.querySelector('[data-hide]').addEventListener('click', e => { e.stopPropagation(); hideSorry(); });
-  // Back + Y or F4 (cloud.rs report_bug -> error-report.js): the room's bug
-  // report; a freeze in the two minutes before it goes along to Sentry.
+  // Back + Y or F4 can still associate feedback with a recent freeze.
+  // Never send a second freeze event or show another notice.
   window.splitscreenBugReported = () => {
-    if (freeze && !freeze.reported && performance.now() - freeze.at < 120000) {
-      reportFreeze(freeze, 'Bug report at the table (Back + Y / F4)');
+    if (recent && performance.now() - recent.at < 120000) {
+      window.splitscreenFeedback?.(`Bug report at the table (Back + Y / F4): froze ${Math.round(recent.ms)} ms in ${recent.phase}`, recent.id, 'browser-host');
     }
-    // The room's own hint ("Bug reported in ...") says it went, in the
-    // same top-centre zone: one card at a time.
-    hideSorry();
+    recent = null;
   };
-
   let hiddenAt = -1e9;
   document.addEventListener('visibilitychange', () => {
     hiddenAt = performance.now();
@@ -210,18 +165,15 @@ setInterval(() => {
     const gap = now - last;
     last = now;
     const shown = document.visibilityState === 'visible' && now - hiddenAt > gap;
-    if (gap >= SORRY_MS && shown && !crashed()) {
+    if (gap >= FREEZE_MS && shown && !crashed()) {
       const w = where();
-      // A window going fullscreen holds the engine on purpose (window.warpHold).
-      if (w.phase !== 'first-load' && !window.warpHold) {
-        freeze = { ms: gap, at: now, where: w, eventId: null, reported: false };
-        if (gap >= AUTO_MS) freeze.eventId = window.splitscreenReport?.('freeze', `page froze ${bucket(gap)} in ${w.phase}`, null, 'warning', { tags: { phase: w.phase }, extra: { freeze_ms: Math.round(gap), loading_step: w.step } }) || null;
-        // Back + Y can still report it within two minutes.
-        if (w.phase !== 'loading' || gap >= LOADING_SORRY_MS) showSorry(freeze);
-      } else if (gap >= 10000) {
-        window.splitscreenReport?.('freeze', `page froze ${bucket(gap)} in ${w.phase}`, null, 'warning', { tags: { phase: w.phase }, extra: { freeze_ms: Math.round(gap), loading_step: w.step } });
+      // The first loading screen and the fullscreen transition can hold
+      // frames deliberately. Only long pauses count during those phases.
+      if ((w.phase !== 'first-load' && !window.warpHold) || gap >= 10000) {
+        const recovery = { ms: gap, at: now, where: w };
+        if (worker) worker.postMessage({ recovery });
+        else reportFreeze(recovery);
       }
-      worker?.postMessage({ recovered: true });
     }
     // Start the hang card's clock over (a few times a second is enough).
     if (now - resetAt > 200) {
@@ -231,11 +183,10 @@ setInterval(() => {
       const p = progress(), loading = (!!p && !p.hidden && p.classList.contains('later')) || curtain();
       if (loading !== hangLoading) {
         hangLoading = loading;
-        const extra = loading ? LOADING_HANG_MS - HANG_MS : 0;
-        anims.forEach((a, i) => a.effect.updateTiming({ delay: [HANG_MS, STILL_MS, STILL_MS + 250][i] + extra }));
+        indicator.effect.updateTiming({ delay: loading ? LOADING_HANG_MS : HANG_MS });
       }
-      for (const a of anims) a.currentTime = 0;
-      // No Hang on card (the first loading screen): the notices stay.
+      indicator.currentTime = 0;
+      // The first loading screen and real errors keep their own notices.
       if (off) { for (const a of hidden.values()) a.cancel(); hidden.clear(); } else hideNotices();
     }
     if (now - posted > 1000) { posted = now; tell(now); }

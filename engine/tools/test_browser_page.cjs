@@ -3,7 +3,7 @@
 // headless Chromium, without the engine: index.html with its module script
 // swapped for a stand-in that hides the loading screen and draws a 2D canvas.
 // Fails on any page error, console error or worker error, and drives the
-// freeze watch (a short freeze, a long one, Report, Back + Y).
+// freeze watch (recurring freezes, Back + Y and loading).
 //
 // Run before pushing a change to lobbies/game-room/host/web/*.js or
 // index.html (a worker heartbeat that threw broke every Play release check,
@@ -37,7 +37,7 @@ function page() {
   return html.slice(0, a) + STAND_IN + html.slice(b);
 }
 
-test('browser page scripts: no errors, freeze cards and reports work', { timeout: 120000 }, async t => {
+test('browser page scripts: no errors, freezes report silently', { timeout: 120000 }, async t => {
   let chromium;
   try { ({ chromium } = require('playwright')); } catch (e) { return t.skip('playwright not installed'); }
   const browser = await chromium.launch();
@@ -73,44 +73,35 @@ test('browser page scripts: no errors, freeze cards and reports work', { timeout
     await p.goto(ORIGIN + '/index.html?freeze=test&cloud=off');
     await p.waitForTimeout(2500); // a few worker heartbeats
 
-    const on = () => p.evaluate(() => document.getElementById('freeze-sorry').classList.contains('on'));
-    assert.equal(await on(), false, 'no sorry card without a freeze');
+    const noPopup = async () => assert.equal(await p.locator('#freeze-sorry, #freeze-what').count(), 0);
+    await noPopup();
 
-    // A short freeze: the card, nothing reported.
-    await p.evaluate(() => freezeFor(2500));
-    await p.waitForTimeout(500);
-    assert.equal(await on(), true, 'sorry card after a 2.5 s freeze');
-    assert.equal(envelopes.length, 0, 'a 2.5 s freeze is not reported by itself');
-    // Back + Y (cloud.rs report_bug) reports it, with the player's word.
+    // Two separate interruptions in the same duration bucket each report once.
+    for (let i = 1; i <= 2; i++) {
+      await p.evaluate(() => freezeFor(2500));
+      await p.waitForTimeout(500);
+      await noPopup();
+      assert.equal(envelopes.length, i);
+      assert.equal(envelopes[i - 1].item.tags.kind, 'freeze');
+      assert.equal(envelopes[i - 1].item.tags.phase, 'game');
+    }
+    assert.notEqual(envelopes[0].item.event_id, envelopes[1].item.event_id);
+    // Back + Y attaches feedback only to the most recent event.
     await p.evaluate(() => window.splitscreenReport('bug-report', 'room'));
     await p.waitForTimeout(500);
-    assert.deepEqual(envelopes.map(e => e.type), ['event', 'feedback']);
-    assert.match(envelopes[1].item.contexts.feedback.message, /Back \+ Y/);
+    assert.deepEqual(envelopes.map(e => e.type), ['event', 'event', 'feedback']);
+    assert.equal(envelopes[2].item.contexts.feedback.associated_event_id, envelopes[1].item.event_id);
 
-    // A long freeze: reported by itself; Report adds feedback on that event.
-    envelopes.length = 0;
-    await p.evaluate(() => freezeFor(5500));
-    await p.waitForTimeout(500);
-    assert.equal(await on(), true);
-    assert.equal(envelopes.length, 1, 'a 5.5 s freeze is reported by itself');
-    assert.equal(envelopes[0].item.tags.kind, 'freeze');
-    assert.equal(envelopes[0].item.tags.phase, 'game');
-    await p.click('#freeze-sorry [data-report]');
-    await p.waitForTimeout(500);
-    assert.equal(envelopes[1]?.type, 'feedback');
-    assert.equal(envelopes[1].item.contexts.feedback.associated_event_id, envelopes[0].item.event_id);
-
-    // A freeze under the small loading card (a game loading, Spellstorm
-    // between levels): reported, but no Sorry card under 15 s.
-    await p.evaluate(() => { document.getElementById('freeze-sorry').classList.remove('on'); const box = document.getElementById('warp-progress'); box.hidden = false; });
+    // Loading a game also reports silently.
+    await p.evaluate(() => { document.getElementById('warp-progress').hidden = false; });
     await p.waitForTimeout(500);
     envelopes.length = 0;
     await p.evaluate(() => freezeFor(5500));
     await p.waitForTimeout(500);
-    assert.equal(await on(), false, 'no sorry card for a loading freeze under 15 s');
-    assert.equal(envelopes.length, 1, 'a 5.5 s loading freeze is still reported');
+    await noPopup();
+    assert.equal(envelopes.length, 1);
     assert.equal(envelopes[0].item.tags.phase, 'loading');
-    // Its Hang on card waits 10 s there.
+    // The ongoing loading indicator waits 10 s there.
     assert.equal(await p.evaluate(() => document.getElementById('freeze-hang').getAnimations()[0].effect.getTiming().delay), 10000);
     await p.waitForTimeout(1500);
   } finally {

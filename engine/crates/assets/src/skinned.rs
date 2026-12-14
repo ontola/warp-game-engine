@@ -12,7 +12,8 @@ use render::{
 use serde::Deserialize;
 mod warp_hair;
 mod warp_human;
-pub use warp_human::{FaceMood, StreetMaterials};
+pub use warp_hair::Style as Haircut;
+pub use warp_human::{FaceMood, StreetMaterials, Tailoring};
 mod warp_skin;
 use std::{
     collections::HashMap,
@@ -157,6 +158,7 @@ pub struct Character {
     pub max: Vec3,
     pub triangles: usize,
     face: Option<warp_human::FaceRig>,
+    street_face: Option<warp_human::StreetFace>,
     surfaces: Vec<Surface>,
     joints: Vec<(String, Mat4)>,
 }
@@ -540,6 +542,7 @@ impl Character {
         max += Vec3::splat(0.001);
         Ok(Self {
             face: None,
+            street_face: None,
             name: manifest.name,
             joint_count: manifest.joint_count,
             clips,
@@ -1079,6 +1082,7 @@ mod tests {
     fn pose_bounds_character() -> Character {
         Character {
             face: None,
+            street_face: None,
             name: "pose bounds fixture".into(),
             joint_count: 3,
             clips: vec![Clip {

@@ -230,13 +230,14 @@ How the build differs from native:
   standard layout, in the order they first press a button, with
   `vibrationActuator` rumble. A browser shows a pad to the page only after
   one of its buttons is pressed.
-- Sound: `app::sound::open` plays through cpal's WebAudio host on the
-  page's thread (no audio thread); the example opens one synth mixer for
-  the page and gives every game a sender into it. Browsers start audio only
-  after a click or key press on the page (a gamepad button does not count):
-  the page remembers each AudioContext and resumes it then. While the page
-  thread is busy (a long frame) the sound can stutter; an AudioWorklet would
-  take it off that thread.
+- On the normal browser path each Luau game owns its mixer and CPAL
+  WebAudio context. Entering the Start menu or parking the game in the
+  lobby suspends that clock, including scheduled samples. Both conditions
+  must clear before it resumes. A new round discards the old audio queue.
+  Separate menu and voice contexts keep their own clocks. If the browser
+  requires a click or key press to enable audio, the page resumes only
+  eligible contexts during that gesture. A gamepad button alone may be
+  insufficient. Long frames can still delay mixing on the page thread.
 
 ### Building the full production shelf for `/play/`
 
@@ -289,13 +290,41 @@ resize policy fits the canvas to the iframe. The game's stretch settings and
 camera determine how much of the scene is visible inside it.
 
 
-## The next game warms in a Web Worker
+## Up Next and local playtests
 
-As the desktop host warms the next game in its own process, the browser
-host builds the next playlist game in a Web Worker (`worker_game.rs`,
-`worker-host.js`, `game-worker.js`, `app::web_offscreen`). Once
-`fetch_ahead` has its files and the room has been quiet for 3 s (nothing
-paused or loading), a worker gets the page's compiled wasm module and an
+The browser follows the next eligible title and seat count from the first
+room presentation. Files stream into the page cache, including during
+steady gameplay. The room prepares the scripts, scene and (on browsers
+that can compile asynchronously) graphics on the same device. Play can
+join preparation already in progress. A different player count, title or
+content preset requires a matching scene. Gameplay never runs the next
+game's synchronous init in its own frame loop. Jumping straight from game
+to game may still need that step after Play.
+
+The browser fits one Warp Human identity per turn during room preparation.
+It checks the selection, seats and room presentation before running scripts,
+between identities and before creating the final renderer. Resume keeps
+the fitted identities for the next visit. Script initialization, attaching
+the actors and each renderer construction still run synchronously.
+
+The first room frame of a direct launch cannot release gameplay audio.
+The host waits for GPU completion and the loading overlay to fade. The
+quality controller ignores the first eight seconds of a game, measured
+from its first presentation.
+
+For an offline browser test use `python engine/tools/build-web.py --warp --local-playtest`.
+On loopback the room defaults to `cloud=off` unless a cloud is explicitly
+selected. A normal build keeps its usual online behaviour.
+This includes Spellstorm's recording mix and local F4 / Back + Y reports.
+Open `/reports.html` in the same browser profile and origin. The latest
+20 reports are stored in IndexedDB. Clearing site data removes them.
+
+## Optional worker experiment
+
+With the explicit worker experiment the browser host builds the next
+playlist game in a Web Worker (`worker_game.rs`, `worker-host.js`,
+`game-worker.js`, `app::web_offscreen`). Once eligible for preparation,
+a worker gets the page's compiled wasm module and an
 `OffscreenCanvas` over the room's canvas, with its own GPU device. It loads
 the game and draws its first frame unseen, then waits. Play hands the
 room's shell a `WorkerGame`. The page forwards controls, joins and player
@@ -333,7 +362,8 @@ each car’s speed and position after sending input through the browser.
 `lobbies/game-room/host/web/error-report.js` sends the browser
 host's errors to Sentry, without the Sentry SDK: one envelope POST
 (`text/plain`, no CORS preflight) per error, each message once, at most
-five per page load. Its `DSN` constant is the key of Sentry project
+five per page load for ordinary errors. Freeze events have their own
+per-interruption rule below. The `DSN` constant identifies the Sentry project
 `ontola/splitscreen-browser-host` (ontola.sentry.io); empty sends nothing. Kinds (the `kind` tag): `crash` (an engine panic, via
 `window.warpCrash`), `gpu-problem` (a GPU internal error, via
 `window.warpGpuProblem`), `gpu-error` (the first other GPU error) and
@@ -346,38 +376,29 @@ It leaves out the device id, room code, address query and cookies (ids,
 codes and queries are scrubbed from the text too), and asks Sentry not to
 keep the IP address (`sdk.settings.infer_ip: never`; checked: `user.ip` stays empty).
 
-## Freezes: Hang on, Sorry, Report
+## Browser freezes
 
-`lobbies/game-room/host/web/freeze-watch.js` makes a freeze
-visible instead of a page that just hangs (Joep, 30 November 2026):
+The browser host reports freezes separately from manual bug reports.
+`cloud=off` disables the cloud room. On localhost telemetry still goes
+directly to Sentry when enabled. An empty DSN and file pages disable
+delivery. A request or local event ID cannot confirm server acceptance.
 
-- **During** a freeze, a "Hang on" card in the top-centre hint zone. The
-  page's thread is stuck, so no script can show it: it is an opacity
-  animation with a 2 s delay that each frame starts over, which the
-  compositor plays by itself once frames stop (checked in Chromium; Firefox
-  only when its compositor is not the thing that is stuck). After 15 s its
-  line says how to reload (F5, Cmd R on a Mac).
-- **While still stuck**, a worker (own clock) sends a `hang` report to
-  Sentry after 20 s without a frame: a page that never comes back is seen too.
-- **After** a freeze of 2 s or more (not on the first loading screen, not
-  while the tab was hidden or `window.warpHold`), a "Sorry about that
-  freeze" card: how long, "That was us, not you", **Report it** and Hide.
-  Freezes of 5 s or more are reported by themselves (`freeze`, grouped by
-  5-10 / 10-30 / 30+ s and `phase` room, game or loading); Report adds the
-  player's word as Sentry user feedback on that event. Back + Y or F4 (the
-  room's own bug report, `cloud.rs report_bug` -> `bug-report`) within two
-  minutes of a freeze reports it too, and hides the card. In a game, Back +
-  Y or F4 only sends the bug report (with the game's frame) and says so in
-  the top-centre hint; the game plays on (Joep, 2 December 2026). The
-  describe link (QR) waits in the room's bug panel.
-- With the small loading card on screen (a game loading, Spellstorm between
-  levels) the wait is already visible: the Hang on card waits 10 s and the
-  Sorry card shows only for 15 s or more. Freezes there are still reported.
-- A loading card whose step does not change for 45 s gets a panel "This is
-  taking too long" with Reload (A, Enter) and Keep waiting (B, Esc).
+- `freeze-watch.js` records each visible frame gap of at least two seconds.
+  During the first loading screen and fullscreen holds the threshold is
+  ten seconds. Hidden tabs and a displayed crash are excluded.
+- During a continuing pause the compositor can show **Loading…** after five
+  seconds, or ten seconds when a loading card is already on screen. The
+  first frame back clears the indicator. There is no post-freeze prompt.
+- After twenty seconds without a heartbeat a worker can send a `hang`
+  even if the page never recovers. It answers the recovery message with
+  that event's ID. Otherwise the page reports one `freeze` on recovery.
+  Repeated interruptions each get their own event, outside the error budget.
+- Back + Y or F4 can still attach feedback to the latest event for two minutes.
+  Sending the screenshot and report to the room requires a cloud room.
+  A loading step unchanged for 45 seconds still offers Reload and Keep waiting.
 
-`?freeze=off` turns it off; `?freeze=test` adds F9 (a 2.5 s freeze) and
-Shift+F9 (25 s) to try it.
+`?freeze=off` disables the watcher. Run `node --test engine/tools/test_freeze_watch.cjs`
+for simulated page and worker clocks with in-memory delivery.
 
 ## Preparing graphics: pipelines compile in parallel
 

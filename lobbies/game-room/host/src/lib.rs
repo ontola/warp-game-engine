@@ -39,6 +39,10 @@ mod cloud;
 mod mods;
 #[cfg(target_arch = "wasm32")]
 mod worker_game;
+#[cfg(target_arch = "wasm32")]
+mod quality;
+#[cfg(target_arch = "wasm32")]
+mod up_next;
 
 #[cfg(any(target_arch = "wasm32", target_os = "android"))]
 pub mod page {
@@ -93,11 +97,15 @@ pub mod page {
         pub(crate) on_screen: Option<String>,
         /// A game being fetched and loaded.
         pub(crate) loading: Option<String>,
+        /// A direct link whose content preset needs the browser's GPU.
+        #[cfg(target_arch = "wasm32")]
+        after_gpu: Option<String>,
         /// A game picked while nobody had joined: its files are fetched
         /// ahead, and it starts once there are players enough.
         waiting: Option<String>,
         pub(crate) players: usize,
-        /// The players `?players=` asked for: they stay when their pad goes.
+        /// The remaining starting seats. Only a controller timeout keeps
+        /// one reserved, and later joins never inherit that reservation.
         base: usize,
         /// The device on each seat; None: free (the next device pressing a
         /// button takes it).
@@ -172,8 +180,7 @@ pub mod page {
     /// Whether `players` people are enough for `game`, with the bots it
     /// brings (Stack Together: one person and its bot).
     pub(crate) fn fits(party: &Value, game: &str, players: usize) -> bool {
-        let bots = game_meta(party, game).and_then(|g| g["bots"].as_u64()).unwrap_or(0) as usize;
-        players >= 1 && players + bots >= min_players(party, game) && input_fits(party, game)
+        unfit_reason(party, game, players).is_none()
     }
 
     /// Why `players` people can't start `game` now, for phones (the room
@@ -639,34 +646,39 @@ pub mod page {
         i
     }
 
-    /// The room took player `id` out (their pad stayed gone, or their phone
-    /// left). One of the `?players=` seats stays as a free seat for the next
-    /// pad, in its own look again; any other player leaves the table.
+    /// Keep a starting seat free when its pad stays gone. A player who
+    /// joined later leaves after the same grace period.
+    fn controller_timeout(h: &mut Host, id: &str) {
+        let Some(i) = seat_of(h, id) else { return };
+        if !h.party["seats"][i]["controller"].is_null() { return; }
+        if i >= h.base { return leave_party(h, id); }
+        h.bound[i] = None;
+        h.phone[i] = false;
+        h.cloud.free_seat(i);
+        if let Some(own) = h.own_looks.get(i) { h.party["players"][i] = own.clone(); }
+        h.dirty = true;
+    }
+
+    /// A departure, including throwing someone out, removes the seat
+    /// even if it came from the initial player count in the URL.
     pub(crate) fn leave_party(h: &mut Host, id: &str) {
         let Some(i) = seat_of(h, id) else { return };
         let text = format!("{} left", name(h, i));
         note(h, "left", &text, None);
         if let Some(phones) = h.party["phones"].as_array_mut() { phones.retain(|p| p != id); }
-        if i < h.base {
-            h.bound[i] = None;
-            h.phone[i] = false;
-            h.cloud.free_seat(i);
-            if let Some(own) = h.own_looks.get(i) { h.party["players"][i] = own.clone(); }
-        } else {
-            // The game in play, or paused behind the room (someone kicked at
-            // the room mid-race), goes on without them: never a reload.
-            if h.on_screen.is_some() { app::web::player_leaves(i); }
-            else if let Some((_, parked)) = &mut h.paused { parked.game.player_leaves(i); }
-            h.bound.remove(i);
-            h.phone.remove(i);
-            h.own_looks.remove(i);
-            if let Some(list) = h.party["players"].as_array_mut() { list.remove(i); }
-            if let Some(seats) = h.party["seats"].as_array_mut() {
-                seats.remove(i);
-                for (k, seat) in seats.iter_mut().enumerate() { seat["index"] = json!(k); }
-            }
-            h.cloud.remove_seat(i);
+        // The game in play, or paused behind the room, goes on without them.
+        if h.on_screen.is_some() { app::web::player_leaves(i); }
+        else if let Some((_, parked)) = &mut h.paused { parked.game.player_leaves(i); }
+        if i < h.base { h.base -= 1; }
+        h.bound.remove(i);
+        h.phone.remove(i);
+        h.own_looks.remove(i);
+        if let Some(list) = h.party["players"].as_array_mut() { list.remove(i); }
+        if let Some(seats) = h.party["seats"].as_array_mut() {
+            seats.remove(i);
+            for (k, seat) in seats.iter_mut().enumerate() { seat["index"] = json!(k); }
         }
+        h.cloud.remove_seat(i);
         h.players = h.bound.len();
         h.dirty = true;
     }
@@ -820,9 +832,6 @@ pub mod page {
             if h.on_screen.as_deref() != Some(game.as_str()) { h.back_hint = None; return; }
             if app::web::on_screen_count() <= at { return; }
             let Some(doc) = web_sys::window().and_then(|w| w.document()) else { return };
-            // One card at a time in the top centre: a Sorry card for the
-            // first frame's compile (freeze-watch.js) goes first.
-            if doc.get_element_by_id("freeze-sorry").and_then(|e| e.get_attribute("class")).is_some_and(|c| c.split_whitespace().any(|c| c == "on")) { return; }
             h.back_hint = None;
             let Some(root) = doc.document_element() else { return };
             if root.has_attribute("data-back-hint") { return; }
@@ -842,6 +851,21 @@ pub mod page {
     struct Room { lobby: Lobby }
 
     impl Room {
+        /// Publish the host's current party without advancing time or consuming input.
+        fn sync_party(&mut self) {
+            if let Some(mut party) = with(|h| std::mem::take(&mut h.dirty).then(|| h.party.clone())) {
+                let ids = party["players"].as_array().map(|l| l.iter().filter_map(|p| p["id"].as_str().map(String::from)).collect()).unwrap_or_default();
+                self.lobby.set_local(ids);
+                // The other couches' people stand in the room too (`remote`).
+                let others = with(|h| h.others.clone());
+                if !others.is_empty() {
+                    party["remote"] = json!(others.iter().map(|p| p["id"].clone()).collect::<Vec<_>>());
+                    if let Some(list) = party["players"].as_array_mut() { list.extend(others); }
+                }
+                self.lobby.set_party(party);
+            }
+        }
+
         fn command(&mut self, msg: &Value) {
             let game = msg["game"].as_str().unwrap_or_default().to_string();
             match msg["type"].as_str().unwrap_or_default() {
@@ -886,12 +910,31 @@ pub mod page {
     }
 
     impl Game for Room {
+        #[cfg(target_arch = "wasm32")]
+        fn web_parked(&mut self, parked: bool) {
+            // Back draws before the first tick. Replace the old Play/loading
+            // snapshot immediately, after the outgoing game has been parked.
+            if parked { return; }
+            self.sync_party();
+            if let Some(id) = self.lobby.host.party["active_session"]["game"].as_str()
+                && self.lobby.host.party["active_session"]["phase"] == "paused" {
+                app::web::log(if self.lobby.host.loading_session(id).is_none() {
+                    "Game Room: paused game available before the first draw"
+                } else {
+                    "Game Room: paused game still marked as loading"
+                });
+            }
+        }
+
         fn local_players(&self) -> usize { self.lobby.local_players() }
         // The lobby's own choice (60 fps at full sharpness on phones and
         // tablets). Without it the host chased 120 fps and the room fell to
         // ~60% of the panel's lines (Joep's Tab S9+, 10 December).
         fn quality_policy(&self) -> app::QualityPolicy { self.lobby.quality_policy() }
         fn tick(&mut self, controls: &[Controls]) {
+            // The shell only ticks us after setup installed the adapter.
+            #[cfg(target_arch = "wasm32")]
+            if let Some(game) = with(|h| h.after_gpu.take()) { start(game); }
             follow_loading();
             if PUBLIC_OK.with(|p| p.replace(false)) {
                 self.lobby.host.public_confirmed = true;
@@ -912,17 +955,7 @@ pub mod page {
                 h.party["load_error"] = Value::Null;
                 h.dirty = true;
             });
-            if let Some(mut party) = with(|h| std::mem::take(&mut h.dirty).then(|| h.party.clone())) {
-                let ids = party["players"].as_array().map(|l| l.iter().filter_map(|p| p["id"].as_str().map(String::from)).collect()).unwrap_or_default();
-                self.lobby.set_local(ids);
-                // The other couches' people stand in the room too (`remote`).
-                let others = with(|h| h.others.clone());
-                if !others.is_empty() {
-                    party["remote"] = json!(others.iter().map(|p| p["id"].clone()).collect::<Vec<_>>());
-                    if let Some(list) = party["players"].as_array_mut() { list.extend(others); }
-                }
-                self.lobby.set_party(party);
-            }
+            self.sync_party();
             if let Some(links) = with(|h| std::mem::take(&mut h.links_dirty).then(|| h.links.clone())) { self.lobby.set_links(links); }
             if KEY_HINT.with(|k| k.replace(false)) { self.lobby.key_hint(); }
             if app::web::take_tap() { self.lobby.screen_tapped(); }
@@ -957,10 +990,10 @@ pub mod page {
             fetch_ahead();
             #[cfg(target_arch = "wasm32")]
             first_cover_check();
-            // Warmed from the room with nothing paused (and while a game
-            // plays, `while_playing`), once the room's own start is done.
+            // A paused game can resume. Its successor warms only after
+            // this visit to the room has presented and settled.
             #[cfg(target_arch = "wasm32")]
-            super::worker_game::poll(with(|h| (h.paused.is_none() && h.on_screen.is_none() && h.loading.is_none()).then_some(h.players.max(1))));
+            super::worker_game::poll(with(|h| (h.on_screen.is_none() && h.loading.is_none() && h.waiting.is_none()).then_some(h.players.max(1))));
             if app::web::take_report_key() { with(|h| h.chord = Some(Chord::ReportBug)); }
             match with(|h| h.chord.take()) {
                 Some(Chord::Next) => next_game(None),
@@ -978,6 +1011,7 @@ pub mod page {
                         if super::online::following() && matches!(msg["type"].as_str(), Some("next" | "previous" | "close_overlay")) { continue; }
                         self.command(&msg);
                     }
+                    game_room::embed::Request::ControllerTimeout(id) => with(|h| controller_timeout(h, &id)),
                     game_room::embed::Request::RoomPickup { pending, player_id, swap: _ } => {
                         if let Some(seat) = with(|h| seat_of(h, &player_id)) { super::cloud::pickup(pending, seat); }
                     }
@@ -998,9 +1032,18 @@ pub mod page {
         // The cursor points and clicks in the room: never captured.
         fn mouse_capture(&self) -> Option<bool> { Some(false) }
         fn draw(&mut self, frame: &mut Frame) -> Result<Draw, String> {
-            // A direct link is already loading its game. Upload the lobby the
-            // first time someone visits it, including after a failed game load.
-            if frame.renderer().is_none() && with(|h| h.loading.is_some()) {
+            // Only a direct launch can skip the room. When the already visible
+            // room switches from compact to full lighting during Play, this
+            // draw must replace its renderer before the host parks the room.
+            // Otherwise Back has to compile the entire room on the first frame.
+            let skip = frame.renderer().is_none() && with(|h| h.loading.is_some());
+            #[cfg(target_arch = "wasm32")]
+            if skip && app::web::room_shown() {
+                app::web::log("Game Room: completing the lighting switch during Play");
+            }
+            #[cfg(target_arch = "wasm32")]
+            let skip = skip && !app::web::room_shown();
+            if skip {
                 return Ok(Draw { cameras: Vec::new(), light: Default::default(), hud: render::hud::HudDrawList::new(frame.size) });
             }
             // The screen and GPU, for the catalog's "May stutter here".
@@ -1012,6 +1055,16 @@ pub mod page {
                 self.lobby.host.device = Some(device.clone());
                 let stutter: Vec<String> = self.lobby.host.library().iter().filter(|g| !self.lobby.host.runs_smoothly(g)).map(|g| g["id"].as_str().unwrap_or("?").to_string()).collect();
                 app::web::log(&format!("hardware notes: GPU '{}' {}x{}, {measured} of {total} games measured on it, may stutter: {}", device.gpu, device.size[0], device.size[1], if stutter.is_empty() { "none".into() } else { stutter.join(", ") }));
+            }
+            #[cfg(target_arch = "wasm32")]
+            if frame.renderer().is_none() {
+                // A Luau game can have installed its surface while the room's
+                // own pipelines were compiling. Match the room's stock shaders
+                // for both its stand-in and the renderer we keep for Back.
+                let hooks = render::take_game_hooks();
+                let result = self.lobby.draw(frame);
+                render::put_game_hooks(hooks);
+                return result;
             }
             self.lobby.draw(frame)
         }
@@ -1078,13 +1131,20 @@ pub mod page {
             h.waiting = None;
             // Play next: the paused game stops now, not once the new one is
             // ready (its voices end too, before the new one starts its own).
-            if h.paused.take().is_some() { warp::web::hush(None); }
+            if h.paused.take().is_some() {
+                warp::web::hush(None);
+                set_session(h, None, "");
+            }
             h.party["warm_session"] = json!({"game": id, "phase": "preparing", "progress": 50, "progress_label": "Loading"});
             h.dirty = true;
             h.cloud.refresh = true;
             Some((id, folder, h.players, entry))
         });
         let Some((game, folder, players, entry)) = found else { app::web::log(&format!("{game}: not on this page, or a game is loading")); return };
+        #[cfg(target_arch = "wasm32")]
+        let plan = super::quality::plan(&folder, players);
+        #[cfg(target_arch = "wasm32")]
+        NEXT_LOAD.with_borrow_mut(super::up_next::Queue::play);
         // Timed step by step (app::load_report): the bar follows what this
         // device took before, and the load goes to Sentry once its first
         // frame is on screen (app::web's on_screen, Android's first frame
@@ -1127,13 +1187,16 @@ pub mod page {
             let html = { let _ = entry; None };
             // Warmed in a worker (worker_game.rs, ?warm=worker): built and drawn already.
             #[cfg(target_arch = "wasm32")]
-            let warmed = if html.is_none() && !super::online::couches() { super::worker_game::take(&folder, players, &with(|h| title(&h.party, &game))) } else { None };
+            let warmed = if html.is_none() && !super::online::couches() { super::worker_game::take(&plan, &with(|h| title(&h.party, &game))) } else { None };
             #[cfg(not(target_arch = "wasm32"))]
             let warmed: Option<(Config, Box<dyn Game>)> = None;
             let loaded = if let Some(w) = warmed { local(); Ok(w) } else if let Some(html) = html { local(); Ok(html) } else {
                 // Prepared on the page while the room ran (worker_game.rs).
                 #[cfg(target_arch = "wasm32")]
-                let built = match super::worker_game::take_builtin(&folder, players).await { Some(g) => Some(Ok(g)), None => super::worker_game::load_builtin_warm(&folder, players).await };
+                let built = match super::worker_game::take_builtin(&plan).await {
+                    Some(g) => Some(Ok(g)),
+                    None => app::web::building_at(plan.level, super::worker_game::load_builtin_warm(&folder, players)).await,
+                };
                 #[cfg(not(target_arch = "wasm32"))]
                 let built = super::builtin::load(&folder, players).await;
                 match built {
@@ -1165,7 +1228,7 @@ pub mod page {
                     // Prepared on the page while the room or the game before
                     // it ran (worker_game.rs): only its graphics are left.
                     #[cfg(target_arch = "wasm32")]
-                    let prepared = super::worker_game::take_prepared(&folder, players);
+                    let prepared = super::worker_game::take_prepared(&folder, players).await;
                     #[cfg(not(target_arch = "wasm32"))]
                     let prepared: Option<(warp::LuaGame, Option<app::Config>)> = None;
                     let loaded = match prepared {
@@ -1198,7 +1261,10 @@ pub mod page {
                     Err(e) => {
                         app::web::log(&format!("{folder}: {e}"));
                         app::load_report::cancel();
+                        #[cfg(not(target_arch = "wasm32"))]
                         app::web::progress(None, "Could not load");
+                        #[cfg(target_arch = "wasm32")]
+                        app::web::load_failed();
                         // Said in the room, on every host: the game and why
                         // (Joep, 10 December 2026: a game that didn't load
                         // was skipped without a word).
@@ -1213,10 +1279,23 @@ pub mod page {
                 // buttons): that game goes, the room is already kept.
                 // The renderer made ahead (worker_game.rs): only in a browser.
                 #[cfg(target_arch = "wasm32")]
-                if h.on_screen.is_none() { app::web::switch_keeping_ahead(cfg, game_box, super::worker_game::take_renderer(), |p| with(|h| h.room = Some(p))); } else { app::web::switch(cfg, game_box); }
+                {
+                    let keep: Option<app::web::Keep> = if h.on_screen.is_none() {
+                        Some(Box::new(|p| with(|h| h.room = Some(p))))
+                    } else { None };
+                    app::web::switch_planned(cfg, game_box, super::worker_game::take_renderer(), plan, keep);
+                }
                 #[cfg(not(target_arch = "wasm32"))]
                 if h.on_screen.is_none() { app::web::switch_keeping(cfg, game_box, |p| with(|h| h.room = Some(p))); } else { app::web::switch(cfg, game_box); }
                 h.on_screen = Some(game.clone()); app::web::set_in_game(true);
+                // Direct starts and the page picker bypass next_game. Keep the
+                // TV queue in the same order for every successful start.
+                #[cfg(target_arch = "wasm32")]
+                if let Some(entries) = h.party["playlist"]["entries"].as_array_mut()
+                    && let Some(i) = entries.iter().position(|e| e["game"] == game) {
+                    let entry = entries.remove(i);
+                    entries.push(entry);
+                }
                 set_session(h, Some(&game), "running");
                 h.played.retain(|g| *g != game);
                 h.played.push(game.clone());
@@ -1290,15 +1369,95 @@ pub mod page {
         });
     }
 
+    #[cfg(target_arch = "wasm32")]
+    thread_local! {
+        static NEXT_LOAD: RefCell<super::up_next::Queue> = RefCell::new(Default::default());
+        static CHECKED: std::cell::Cell<Option<web_time::Instant>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// The TV's first compatible title. A paused or playing title already has
+    /// its own renderer and is not another scene to prepare.
+    #[cfg(target_arch = "wasm32")]
+    fn selection(h: &Host) -> Option<(String, super::up_next::Target, Option<String>)> {
+        let players = h.players.max(1);
+        let current = h.on_screen.as_deref().or_else(|| h.paused.as_ref().map(|p| p.0.as_str()));
+        let id = h.party["playlist"]["entries"].as_array()?.iter().filter_map(|e| e["game"].as_str())
+            .find(|id| Some(*id) != current && fits(&h.party, id, players))?;
+        let meta = game_meta(&h.party, id)?;
+        if meta["own_files"].is_string() { return None; }
+        let target = super::up_next::Target { folder: meta["folder"].as_str()?.into(), players };
+        Some((id.into(), target, meta["web_entry"].as_str().map(String::from)))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn fetch_ahead() {
+        use super::up_next::Action;
+        if CHECKED.get().is_some_and(|t| t.elapsed().as_millis() < 250) { return; }
+        if with(|h| h.loading.is_some() || h.waiting.is_some()) { return; }
+        if !app::web::in_game() && !app::web::room_shown() { return; }
+        CHECKED.set(Some(web_time::Instant::now()));
+        let pick = with(|h| selection(h));
+        if let Some((id, next, Some(entry))) = &pick
+            && !app::web::in_game() && app::web::room_steady() {
+            super::html_game::preload(id, entry, &with(|h| title(&h.party, id)), next.players);
+        }
+        let next = pick.as_ref().and_then(|(_, target, entry)| entry.is_none().then(|| target.clone()));
+        let action = NEXT_LOAD.with_borrow_mut(|q| q.select(next.clone()));
+        super::worker_game::want(next.as_ref().filter(|_| action == Action::Prepare));
+        if !app::web::in_game() {
+            let status = match pick {
+                Some((id, target, None)) => {
+                    let label = if action == Action::Prepare {
+                        super::worker_game::preparation_label(&target.folder, target.players)
+                    } else { "FETCHING" };
+                    json!({"game": id, "label": label})
+                }
+                _ => Value::Null,
+            };
+            with(|h| if h.party["up_next_status"] != status {
+                h.party["up_next_status"] = status;
+                h.dirty = true;
+            });
+        }
+        let Some(next) = next.filter(|_| action == Action::Download) else { return };
+        let folder = next.folder;
+        app::web::clear_prefetched();
+        app::web::spawn(async move {
+            let start = web_time::Instant::now();
+            let result = fetch_selection(&folder).await;
+            NEXT_LOAD.with_borrow_mut(|q| q.downloaded(&folder, result.is_ok()));
+            match result {
+                Ok(bytes) => app::web::log(&format!("{folder}: fetched ahead, {:.1} MB in {:.1} s", bytes as f64/1e6, start.elapsed().as_secs_f32())),
+                Err(e) if NEXT_LOAD.with_borrow(|q| q.wants(&folder)) => {
+                    app::web::log(&format!("{folder}: prefetch failed: {e}"));
+                    CHECKED.set(Some(web_time::Instant::now() + std::time::Duration::from_secs(3)));
+                }
+                _ => {}
+            }
+        });
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    async fn fetch_selection(folder: &str) -> Result<usize, String> {
+        let path = format!("games/{folder}/files.json");
+        let manifest = app::web::fetch(&path).await?;
+        let files = serde_json::from_slice::<Vec<String>>(&manifest).map_err(|e| e.to_string())?;
+        let mut bytes = 0;
+        for rel in files {
+            if !NEXT_LOAD.with_borrow(|q| q.wants(folder)) { return Err("selection changed".into()); }
+            bytes += app::web::prefetch(&format!("games/{folder}/{rel}")).await?;
+        }
+        if !NEXT_LOAD.with_borrow(|q| q.wants(folder)) { return Err("selection changed".into()); }
+        app::web::keep_prefetched(path, manifest);
+        Ok(bytes)
+    }
     /// The native host on a phone downloads a game's files the first time
     /// it needs them (app::android keeps them on the phone): this fetches
     /// the next game the playlist would start for these players while the
     /// room or the current game runs, so starting it reads from the phone.
     /// Only files, no GPU work; one game at a time, checked every 2 s.
-    /// The browser holds the files in memory (app::web::prefetch) for the
-    /// one game up next, so starting it only builds it.
+    #[cfg(target_os = "android")]
     fn fetch_ahead() {
-        #[cfg(any(target_os = "android", target_arch = "wasm32"))]
         {
             thread_local! {
                 static CHECKED: std::cell::Cell<Option<web_time::Instant>> = const { std::cell::Cell::new(None) };
@@ -1306,27 +1465,9 @@ pub mod page {
                 static BUSY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
             }
             if BUSY.get() || CHECKED.get().is_some_and(|t| t.elapsed().as_secs_f32() < 0.5) { return; }
-            // The room's first paint comes first: nothing fetched beside it
-            // until it is on screen (Joep, 28 November 2026).
-            #[cfg(target_arch = "wasm32")]
-            if !app::web::room_steady() { return; }
             // A game picked before anyone joined is fetching its own files.
             if with(|h| h.waiting.is_some() || h.loading.is_some()) { return; }
             CHECKED.set(Some(web_time::Instant::now()));
-            // An HTML game up next (Bombing Bugs, a Godot export) opens
-            // hidden beside the room and gets ready there; Play shows it.
-            #[cfg(target_arch = "wasm32")]
-            {
-                let html = with(|h| {
-                    let players = h.players.max(1);
-                    if h.on_screen.is_some() || app::web::in_game() { return None; }
-                    let g = h.party["playlist"]["entries"].as_array()?.iter().filter_map(|e| e["game"].as_str())
-                        .find(|g| fits(&h.party, g, players))?;
-                    let entry = game_meta(&h.party, g)?["web_entry"].as_str()?.to_string();
-                    Some((g.to_string(), entry, title(&h.party, g), players))
-                });
-                if let Some((game, entry, name, players)) = html { super::html_game::preload(&game, &entry, &name, players); }
-            }
             let next = with(|h| {
                 let players = h.players.max(1);
                 h.party["playlist"]["entries"].as_array()?.iter().filter_map(|e| e["game"].as_str())
@@ -1349,9 +1490,6 @@ pub mod page {
             });
             if first.as_deref() != Some(folder.as_str()) { return; }
             BUSY.set(true);
-            // In memory in a browser: only the one game up next.
-            #[cfg(target_arch = "wasm32")]
-            { app::web::clear_prefetched(); FETCHED.with(|f| f.borrow_mut().clear()); }
             app::web::spawn(async move {
                 let started = web_time::Instant::now();
                 let mut bytes = 0;
@@ -1362,8 +1500,6 @@ pub mod page {
                     Err(e) => app::web::log(&format!("{folder}: {e}")),
                 }
                 app::web::log(&format!("{folder}: fetched ahead, {:.1} MB in {:.1} s", bytes as f64 / 1e6, started.elapsed().as_secs_f32()));
-                #[cfg(target_arch = "wasm32")]
-                super::worker_game::want(&folder);
                 FETCHED.with(|f| f.borrow_mut().push(folder));
                 BUSY.set(false);
             });
@@ -1388,7 +1524,7 @@ pub mod page {
         let done = match &next {
             None => true,
             Some((_, Some(entry), _, players)) => super::html_game::ready_ahead(entry, *players),
-            Some((_, None, folder, _)) => super::worker_game::ready_ahead(folder),
+            Some((_, None, folder, players)) => super::worker_game::ready_ahead(folder, *players),
         };
         if done || waited > 60.0 || with(|h| h.loading.is_some() || h.on_screen.is_some()) { app::web::release_first_cover(); return; }
         if let Some((name, ..)) = next { app::web::first_cover_step(&format!("Getting {name} ready")); }
@@ -1404,7 +1540,7 @@ pub mod page {
         loop {
             app::web::sleep(500).await;
             let playing = with(|h| (h.paused.is_none() && h.loading.is_none()).then(|| h.on_screen.clone()).flatten());
-            let Some(game) = playing else { since = None; continue };
+            let Some(game) = playing.filter(|_| app::web::playing_steadily()) else { since = None; continue };
             if since.as_ref().is_none_or(|(g, _)| *g != game) { since = Some((game, web_time::Instant::now())); }
             if since.as_ref().is_some_and(|(_, t)| t.elapsed().as_secs_f32() < 3.0) { continue; }
             fetch_ahead();
@@ -1425,6 +1561,8 @@ pub mod page {
             if let Some(session) = h.party["active_session"]["id"].as_str() {
                 super::html_game::show_again(session);
             }
+            #[cfg(target_arch = "wasm32")]
+            app::web::hold_audio();
             app::web::resume(paused, Some(Box::new(|p| with(|h| h.room = Some(p)))));
             #[cfg(target_arch = "wasm32")]
             super::online::on_screen(true);
@@ -1461,34 +1599,32 @@ pub mod page {
         show_hint("!", why, "");
     }
 
-    /// Back + Y or F4 in the room: report a bug with the room on screen.
+    /// Back + Y or F4 in the room.
     fn report_room_bug() {
-        if !with(|h| { let ok = bug_allowed(h); if ok { bug_noted(h, None); } ok }) { return; }
-        if !app::web::can_capture() { super::cloud::report_bug(None, None, None); return; }
-        app::web::capture_frame(Box::new(|size, rgba| {
-            let img = image::RgbaImage::from_raw(size[0], size[1], rgba);
-            super::cloud::report_bug(None, None, img.as_ref());
-        }));
+        if with(bug_allowed) { report_bug(None, None, false); }
     }
 
-    /// Back or Quit in a game: the room comes back; Back keeps the game paused.
-    /// Back + Y or F4 in a game: report the bug with its frame and play
-    /// on, the hint saying it went (Joep, 2 December 2026: he expected the
-    /// report sent, not the room). The room's bug panel (the describe link)
-    /// waits there for when the table goes back.
+    /// Back + Y or F4 in a game: report the bug and keep playing.
     fn report_game_bug() {
         let Some((game, name, html)) = with(|h| {
             let game = h.on_screen.clone()?;
             if !bug_allowed(h) { return None; }
-            bug_noted(h, Some(&game));
             let html = game_meta(&h.party, &game).is_some_and(|m| m["web_entry"].is_string());
             Some((game.clone(), title(&h.party, &game), html))
         }) else { return };
+        report_bug(Some(game), Some(name), html);
+    }
+
+    fn report_bug(game: Option<String>, title: Option<String>, html: bool) {
         // An HTML game draws outside the engine's canvas: no screenshot.
-        if html || !app::web::can_capture() { super::cloud::report_bug(Some(game), Some(name), None); return; }
+        let capture = !html && app::web::can_capture();
+        #[cfg(target_arch = "wasm32")]
+        if super::cloud::report_playtest_bug(game.as_deref(), title.as_deref(), capture) { return; }
+        with(|h| bug_noted(h, game.as_deref()));
+        if !capture { super::cloud::report_bug(game, title, None); return; }
         app::web::capture_frame(Box::new(move |size, rgba| {
             let img = image::RgbaImage::from_raw(size[0], size[1], rgba);
-            super::cloud::report_bug(Some(game), Some(name), img.as_ref());
+            super::cloud::report_bug(game, title, img.as_ref());
         }));
     }
 
@@ -1780,7 +1916,16 @@ pub mod page {
         // compiles behind the curtain (app::web::curtain).
         #[cfg(target_arch = "wasm32")]
         if direct.is_none() && app::web::curtain_wanted() && warp::web::param("cover").as_deref() == Some("on") { app::web::hold_first_cover(); }
-        if let Some(game) = direct { start(game); }
+        if let Some(game) = direct {
+            // run() starts WebGPU asynchronously. Planning now would classify
+            // every direct Auto link as an unknown adapter.
+            #[cfg(target_arch = "wasm32")]
+            if super::builtin::is_builtin(&game) && app::graphics::chosen().is_none() {
+                with(|h| h.after_gpu = Some(game));
+                return Ok(());
+            }
+            start(game);
+        }
         Ok(())
     }
 

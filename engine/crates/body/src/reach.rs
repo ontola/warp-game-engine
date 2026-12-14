@@ -121,6 +121,10 @@ impl Reach {
     /// Keep the sampled wrist orientation and finger pose. Unreachable targets
     /// stop at the arm's reach. Weight zero preserves the exact input palette.
     pub fn apply(&self, pose: &mut [Mat4], target: Vec3, bend_hint: Vec3, weight: f32) {
+        self.solve(pose, target, bend_hint, weight, false);
+    }
+
+    fn solve(&self, pose: &mut [Mat4], target: Vec3, bend_hint: Vec3, weight: f32, carry: bool) {
         let weight = weight.clamp(0.0, 1.0);
         if weight == 0.0 {
             return;
@@ -140,7 +144,10 @@ impl Reach {
         let dist = goal.length().clamp((a - b).abs().max(1e-6), a + b);
         let along = ((a * a - b * b + dist * dist) / (2.0 * dist)).clamp(-a, a);
         let project = |v: Vec3| v - axis * axis.dot(v);
-        let bend = project(upper)
+        // During carrying, the free arm swing can point through the abdomen.
+        // Use an outward, downward pole instead of the sampled swing plane.
+        let pole = if carry { bend_hint - Vec3::Y * 1.25 } else { upper };
+        let bend = project(pole)
             .try_normalize()
             .unwrap_or_else(|| project(bend_hint).normalize_or(axis.any_orthonormal_vector()));
         let elbow = root + axis * along + bend * (a * a - along * along).max(0.0).sqrt();
@@ -207,6 +214,14 @@ impl TwoHandHold {
     /// Primary and secondary are wrist sockets in model space. Place the prop
     /// at the returned primary wrist, preserving its requested orientation.
     pub fn apply(&self, pose: &mut [Mat4], primary: Vec3, secondary: Vec3) -> Vec3 {
+        self.place(pose, primary, secondary, false)
+    }
+
+    pub fn carry(&self, pose: &mut [Mat4], primary: Vec3, secondary: Vec3) -> Vec3 {
+        self.place(pose, primary, secondary, true)
+    }
+
+    fn place(&self, pose: &mut [Mat4], primary: Vec3, secondary: Vec3, carry: bool) -> Vec3 {
         let spacing = secondary - primary;
         // Find a weapon translation that both arms can reach, keeping the
         // closest placement to the sampled primary hand when it already fits.
@@ -219,8 +234,8 @@ impl TwoHandHold {
             }
             primary = self.right.closest_target(pose, primary + miss);
         }
-        self.right.apply(pose, primary, Vec3::NEG_X, 1.0);
-        self.left.apply(pose, primary + spacing, Vec3::X, 1.0);
+        self.right.solve(pose, primary, Vec3::NEG_X, 1.0, carry);
+        self.left.solve(pose, primary + spacing, Vec3::X, 1.0, carry);
         primary
     }
 }

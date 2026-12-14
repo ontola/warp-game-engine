@@ -288,6 +288,8 @@ pub struct Core {
     pub screen: [u32; 2],
     pub views: Vec<[f32; 4]>,
     pub rng: Rng,
+    /// True for a live round using a host-generated seed.
+    pub(crate) fresh: bool,
     pub sky: SkyChoice,
     pub light: LightOverride,
     pub post: Post,
@@ -1552,6 +1554,16 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             c.roster[i].cam = cam;
             Ok(())
         })),
+        // A deliberate cut starts interpolation at the new shot. The
+        // current camera and every other viewport stay untouched.
+        ("cut", f!(core, move |_, p: i64| {
+            let mut c = lock(&core);
+            sim(&c, "camera.cut")?;
+            let i = viewer(&c, player(&c, Some(p))?);
+            let seat = &mut c.roster[i];
+            seat.cam_prev = seat.cam;
+            Ok(())
+        })),
         // Who looks through which part of the screen: {[player id] = view},
         // views numbered from 1. Players on the same view share its camera
         // (the first of them in players.list() is the one camera.set moves);
@@ -1945,6 +1957,12 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
     ])?;
 
     table("humans", vec![
+        ("pointing_arm", f!(core, move |_, (pool, look): (String, usize)| {
+            let mut c = lock(&core);
+            sim(&c, "humans.pointing_arm")?;
+            let (person, skin) = c.humans.fitted_profile(&pool, look).map_err(rt)?;
+            crate::pointing_arm::spawn(&mut c.world, &person, skin).map_err(rt)
+        })),
         ("spawn", f!(core, move |_, (pool, opts): (String, Option<Table>)| {
             let mut c = lock(&core);
             sim(&c, "humans.spawn")?;
@@ -1983,12 +2001,26 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
                         let name = match &v { Value::String(s) => s.to_str()?.to_string(), _ => return Err(rt("humans.set pose: expected a string".to_string())) };
                         if !crate::humans::POSES.contains(&name.as_str()) { return Err(rt(format!("humans.set: pose {name:?} (one of {})", crate::humans::POSES.join(", ")))); }
                         up |= !matches!(name.as_str(), "dead" | "down");
-                        p.pose = name;
+                        p.set_pose(name);
                     }
                     _ => unreachable!(),
                 }
             }
             if up { c.humans.stand(id); }
+            Ok(true)
+        })),
+        ("seated", f!(core, move |_, (id, mode, seconds, yaw, speaking, height): (u32, String, f32, f32, f32, f32)| {
+            let mut c = lock(&core);
+            sim(&c, "humans.seated")?;
+            let Some(p) = c.humans.people.get_mut(&id) else { return Ok(false) };
+            p.seated(&mode, seconds, yaw, speaking, height).map_err(rt)
+        })),
+        ("voice", f!(core, move |_, (id, level): (u32, f32)| {
+            let mut c = lock(&core);
+            sim(&c, "humans.voice")?;
+            if !level.is_finite() { return Err(rt("humans.voice needs a finite level")); }
+            let Some(p) = c.humans.people.get_mut(&id) else { return Ok(false) };
+            p.voice = Some(level.clamp(0., 1.));
             Ok(true)
         })),
         ("obstacles", f!(core, move |_, list: Table| {
@@ -2139,8 +2171,22 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         ("time", f!(core, move |_, ()| { let c = lock(&core); Ok(c.tick as f64 / c.tick_rate as f64) })),
         ("dt", f!(core, move |_, ()| Ok(1.0 / lock(&core).tick_rate))),
         ("players", f!(core, move |_, ()| Ok(lock(&core).roster.len()))),
+        ("fresh", f!(core, move |_, ()| Ok(lock(&core).fresh))),
         ("title", f!(core, move |_, ()| Ok(lock(&core).title.clone()))),
         ("phone", lua.create_function(|_, ()| Ok(crate::phone()))?),
+        // Read the host's decision while the game is being built. A game's
+        // visual budget must never select a different graphics profile.
+        ("graphics_level", lua.create_function(|_, ()| {
+            #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+            let level = app::web::device_level();
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            let level = app::graphics::chosen().unwrap_or(if crate::phone() {
+                app::graphics::Level::Medium
+            } else {
+                app::graphics::Level::High
+            });
+            Ok(level as u8)
+        })?),
         // What the people chose for one of the game's `options` in the
         // start menu; nil until someone changes it (the game's default).
         ("option", f!(core, move |_, id: String| Ok(lock(&core).options.iter().find(|(k, _)| *k == id).map(|(_, v)| v.clone())))),

@@ -35,15 +35,23 @@ const RIG_ANIM: &[u8] = include_bytes!("../../../assets/humans/rig/player.anim.b
 
 /// Where unused actors wait.
 const HIDDEN: Vec3 = Vec3::new(0.0, -500.0, 0.0);
-/// Walking frames of the distant residents per cycle (a standing frame follows).
-pub(crate) const STREET_FRAMES: usize = 12;
+/// Sample each aligned cycle at the speed where its weight is one.
+pub(crate) const STREET_FRAMES: usize = 16;
+pub(crate) const STREET_SPEEDS: [f32; 3] = [1.3, 4.7, 6.2];
+pub(crate) const STANDING: usize = STREET_FRAMES * STREET_SPEEDS.len();
 /// Triangles of a distant resident: its own fitted body, simplified.
 pub(crate) const STREET_TRIANGLES: usize = 900;
 
 /// The distant residents' colour channels (shirt, trousers, shoes, skin,
 /// hair) of each fitted surface tag (`StreetMaterials::dress`).
 fn street_channel(tag: u32) -> Option<u8> {
-    Some(match tag { 12 | 15 | 16 => 0, 14 => 1, 3 | 17 => 2, 20..=22 => 4, _ => 3 })
+    Some(match tag {
+        12 | 15 | 16 | 30..=35 => 0,
+        14 => 1,
+        3 | 17 => 2,
+        20..=22 | 40..=44 => 4,
+        _ => 3,
+    })
 }
 
 
@@ -123,6 +131,15 @@ impl Cycle {
         }
         Err("no support stroke in a walking capture".into())
     }
+    // A toe's peak speed at midstance is not a full cycle distance.
+    // Slow the capture around both planted feet and recover time in flight.
+    // This leaves the shared distance phase and the two contacts aligned.
+    fn running(&self, phase: f32, weight: f32, stride: f32) -> Layer {
+        let local = phase - (phase * 2.).round() * 0.5;
+        let ratio = stride / self.metres;
+        self.layer(phase + local * (ratio - 1.) * (1. - ramp(0.075, 0.25, local.abs())), weight)
+    }
+
     fn layer(&self, phase: f32, w: f32) -> Layer { Layer { clip: self.clip, t: (self.contact + phase) * self.length, looped: true, w } }
 }
 
@@ -202,9 +219,6 @@ impl Rig {
         Ok(Rig { character, lib, joint, skeleton, palms, capture, walk, jog, sprint, idle, crouch, crouch_idle, clips })
     }
 
-    /// Metres one walking cycle covers at the rig's size.
-    pub(crate) fn walk_metres(&self) -> f32 { self.walk.metres }
-
     /// A person's skeleton: the rig's with the spine, head and arms where
     /// that person's body has them (`Character::warp_human_joints`).
     fn skeleton_of(&self, person: &render::humans::Instance) -> Result<Skeleton, String> {
@@ -271,9 +285,35 @@ pub const JOINT_NAMES: &[(&str, Bone)] = &[("head", Bone::Head), ("neck", Bone::
 /// The poses a game can ask for (`humans.set(id, {pose = ...})`).
 pub const POSES: &[&str] = &["walk", "idle", "sit", "crouch", "feed", "rise", "wave", "reach", "raise", "strike", "aim", "hold", "shove", "attack", "punch", "jab", "hit", "hit_head", "dead", "down", "cast", "roll"];
 
+// Metres per left-to-left cycle on the reference skeleton.
+const JOG_STRIDE: f32 = 3.14;
+const SPRINT_STRIDE: f32 = 3.92;
+
 /// A person's gait between two ticks.
 #[derive(Clone, Copy, Default, Debug)]
-struct Gait { phase: f32, speed: f32 }
+pub(crate) struct Gait { pub phase: f32, pub speed: f32 }
+
+impl Gait {
+    /// Wrap only the start so interpolation crosses midstance without reversing.
+    pub fn wrapped(self) -> Self { Self { phase: self.phase.rem_euclid(1.), ..self } }
+
+    pub fn advance(self, rig: &Rig, travel: f32, dt: f32, height: f32, zombie: bool, low: bool) -> Self {
+        let speed = self.speed + (travel.abs() / dt.max(1e-4) - self.speed) * (1. - (-dt / 0.08).exp());
+        if travel.abs() <= 1e-5 { return Self { speed, ..self }; }
+        let [w, j, r] = pose_blend(speed, zombie);
+        let metres = if low { rig.crouch.metres }
+            else if zombie { rig.walk.metres * w + rig.jog.metres * j + rig.sprint.metres * r }
+            else { rig.walk.metres * w + JOG_STRIDE * j + SPRINT_STRIDE * r };
+        let stride = metres * (if zombie { 0.7 } else { 1. }) * height * (speed / 0.85).clamp(0.2, 1.).sqrt();
+        Self { phase: self.phase + travel / stride.max(0.05), speed }
+    }
+
+    pub fn lerp(self, to: Self, alpha: f32) -> Self {
+        Self { phase: self.phase + (to.phase - self.phase) * alpha, speed: self.speed + (to.speed - self.speed) * alpha }
+    }
+
+    pub fn moving(self) -> f32 { (self.speed / 0.6).clamp(0., 1.) }
+}
 
 /// Two wrist contacts for a held prop. Grip and support are expressed in
 /// metres, relative to the right shoulder and the primary wrist respectively.
@@ -287,6 +327,33 @@ pub struct Hold {
 impl Default for Hold {
     fn default() -> Self {
         Self { grip: Vec3::new(0.08, -0.22, 0.24), support: Vec3::new(0.075, 0.02, 0.16), pitch: 0.0 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SeatedActivity { Rest, Chat, Phone, Type, Cat }
+
+/// Authored chair height in metres. The game supplies the resident's clock,
+/// independent of which actor slot a returning visitor sees.
+#[derive(Clone, Copy, Debug)]
+struct Seated {
+    activity: SeatedActivity,
+    seconds: f32,
+    gaze: f32,
+    speaking: f32,
+    height: f32,
+}
+
+impl Seated {
+    fn sample(self, previous: Option<Self>, alpha: f32) -> Self {
+        let Some(p) = previous else { return self };
+        if self.activity != p.activity || (self.seconds-p.seconds).abs() > 0.5 { return self; }
+        Self {
+            seconds: p.seconds + (self.seconds - p.seconds) * alpha,
+            gaze: p.gaze + (self.gaze - p.gaze) * alpha,
+            speaking: p.speaking + (self.speaking - p.speaking) * alpha,
+            ..self
+        }
     }
 }
 
@@ -312,6 +379,8 @@ pub struct Person {
     pub pose: String,
     pub hold: Hold,
     prev_hold: Hold,
+    seated: Option<Seated>,
+    prev_seated: Option<Seated>,
     /// Progress through the pose, 0..1 (an attack's swing, a fall).
     pub t: f32,
     prev_t: f32,
@@ -329,6 +398,8 @@ pub struct Person {
     jolt: Vec2,
     prev_jolt: Vec2,
     jolt_v: Vec2,
+    /// Optional dialogue envelope, consumed by react in this simulation tick.
+    pub(crate) voice: Option<f32>,
     prev_mood: FaceMood,
     mood: FaceMood,
     prev_age: f32,
@@ -339,14 +410,45 @@ pub struct Person {
 }
 
 impl Person {
+    pub(crate) fn set_pose(&mut self, name: String) {
+        if name != "sit" { self.seated = None; }
+        self.pose = name;
+    }
+
+    pub(crate) fn seated(&mut self, mode: &str, seconds: f32, gaze: f32, speaking: f32, height: f32) -> Result<bool, String> {
+        let activity = match mode {
+            "rest" => SeatedActivity::Rest,
+            "chat" => SeatedActivity::Chat,
+            "phone" => SeatedActivity::Phone,
+            "type" => SeatedActivity::Type,
+            "cat" => SeatedActivity::Cat,
+            _ => return Err("humans.seated expects rest, chat, phone, type or cat".into()),
+        };
+        if ![seconds, gaze, speaking, height].iter().all(|v| v.is_finite()) || !(0.25..=0.85).contains(&height) {
+            return Err("humans.seated needs finite motion values and a seat height of 0.25..0.85 metres".into());
+        }
+        if self.pose != "sit" { return Ok(false); }
+        self.seated = Some(Seated {activity, seconds, gaze:gaze.clamp(-1.35,1.35),
+            speaking:speaking.clamp(0.,1.), height});
+        Ok(true)
+    }
+
     fn react(&mut self, dt: f32) {
         self.prev_mood = self.mood;
         let flinch = match self.pose.as_str() {
             "hit" | "hit_head" => 1. - ramp(0.1, 0.8, self.t),
             _ => 0.,
         }.max((self.jolt.length() * 3.).min(1.));
+        // A recorded line can overlay any pose. Ordinary seated conversations
+        // use their speaking channel for turn taking, not recorded dialogue.
+        let line = self.voice.take().or_else(|| {
+            self.seated.filter(|s| s.activity == SeatedActivity::Cat).map(|s| s.speaking)
+        });
+        let voice = line.unwrap_or(0.);
         let target = FaceMood {
             greeting: f32::from(self.pose == "wave"),
+            voice,
+            emphasis: (voice * 1.6).min(1.),
             strain: self.tired.clamp(0., 1.),
             flinch,
             asleep: match self.pose.as_str() {
@@ -359,6 +461,11 @@ impl Person {
         // A startle closes the lids quickly. The face relaxes more slowly.
         let tau = if flinch > self.mood.flinch { 0.035 } else { 0.17 };
         self.mood = self.mood.lerp(target, 1. - (-dt / tau).exp());
+        // The jaw follows syllables, the brows and free hand follow phrases.
+        self.mood.voice = voice;
+        if line.is_none() {
+            self.mood.emphasis = 0.;
+        }
     }
 
     /// A hidden actor keeps its model and slot, e.g. while riding in a vehicle.
@@ -444,6 +551,10 @@ impl Pool {
     fn street_look(&self, name: &str, k: usize) -> render::humans::Instance {
         let body = k % self.cfg.variety.max(1);
         let person = self.person(name, body).street_body(body);
+        let person = match (&self.cfg.tailoring, self.cfg.hair) {
+            (Some(_), Some(style)) => person.with_hair(style),
+            _ => person,
+        };
         self.cfg.garment.map_or(person, |g| person.with_garment(g)).street_palette(&self.person(name, k + 257), self.cfg.shirt.is_none().then_some(k))
     }
 
@@ -453,19 +564,19 @@ impl Pool {
     }
 
     /// The distant resident of `body`: that body's own fitted model cut to
-    /// about `STREET_TRIANGLES`, posed on its own skeleton by the same walk
-    /// the fitted people use, `STREET_FRAMES` phases of one cycle and then
-    /// standing. Each frame is (positions, normals, triangles, channel per triangle).
+    /// about `STREET_TRIANGLES`, posed on its own skeleton by the same
+    /// walking, jogging and sprinting captures as its fitted counterpart.
     fn street_frames(&self, rig: &Rig, name: &str, body: usize) -> (assets::skinned::FarMesh, Vec<(Vec<Vec3>, Vec<Vec3>)>) {
         let model = &self.models[body % self.models.len()];
         let far = model.far_mesh(STREET_TRIANGLES, street_channel, Some((3, &[0, 1, 2])));
         let skeleton = self.skeleton(rig, name, body);
         let mut palette = vec![Mat4::IDENTITY; model.joint_count];
-        let frames = (0..=STREET_FRAMES).map(|k| {
-            let standing = k == STREET_FRAMES;
-            let gait = Gait { phase: k as f32 / STREET_FRAMES as f32, speed: if standing { 0.0 } else { 1.3 } };
+        let frames = (0..=STANDING).map(|k| {
+            let speed = STREET_SPEEDS.get(k / STREET_FRAMES).copied().unwrap_or(0.);
+            let gait = Gait { phase: (k % STREET_FRAMES) as f32 / STREET_FRAMES as f32, speed };
             let p = Person::posed(name, body, gait);
             pose(rig, skeleton, &p, self.zombie, 1.0, &mut palette);
+            model.pose_face(&mut palette, 0.);
             far.pose(&palette)
         }).collect();
         (far, frames)
@@ -481,7 +592,7 @@ impl Pool {
 impl Person {
     /// A person standing at the origin in `gait`, for baking poses.
     fn posed(pool: &str, slot: usize, gait: Gait) -> Self {
-        Person { pool: pool.to_string(), slot, look: slot, size: Vec3::ONE, resident: None, pos: Vec3::ZERO, yaw: 0.0, visible: true, prev_pos: Vec3::ZERO, prev_yaw: 0.0, legs: 0.0, prev_legs: 0.0, from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: 0., age: 0.0, fresh: false }
+        Person { pool: pool.to_string(), slot, look: slot, size: Vec3::ONE, resident: None, pos: Vec3::ZERO, yaw: 0.0, visible: true, prev_pos: Vec3::ZERO, prev_yaw: 0.0, legs: 0.0, prev_legs: 0.0, from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: 0., age: 0.0, fresh: false }
     }
 }
 
@@ -496,10 +607,26 @@ impl Humans {
         // first frame (25 people took 150 s in Dead Miles): fewer there.
         let fitted = |c: &HumanPool| HumanPool { variety: if cfg!(target_arch = "wasm32") && c.distant == 0 { c.variety.min(BROWSER_VARIETY) } else { c.variety }, ..c.clone() };
         let pools = cfg.iter().map(|(name, c)| (name.clone(), Pool { zombie: c.style == "zombie", cfg: fitted(c), models: Vec::new(), skeletons: OnceLock::new(), actors: Vec::new(), used: vec![false; c.count], cap: c.count, distant: Default::default(), wardrobe: Vec::new(), looks: Vec::new() })).collect();
-        Humans { pools, next: 1, ..Default::default() }
+        let mut humans = Self { pools, next: 1, ..Default::default() };
+        for (name, pool) in &mut humans.pools {
+            if pool.cfg.distant > 0 {
+                // Stride length depends on stature even before a scene is attached.
+                pool.distant = crate::distant_humans::Distant::new((0..pool.look_count()).map(|i| pool.street_size(name, i)).collect());
+            }
+        }
+        humans
     }
 
     pub fn is_empty(&self) -> bool { self.pools.is_empty() }
+
+    /// Resolve a roster look without occupying an actor slot.
+    pub(crate) fn fitted_profile(&self, name: &str, look: usize) -> Result<(render::humans::Instance, [f32; 3]), String> {
+        let pool = self.pools.get(name).ok_or_else(|| format!("unknown human pool {name:?}"))?;
+        if look >= pool.look_count() { return Err(format!("look outside 0..{}", pool.look_count())); }
+        let person = if pool.cfg.distant > 0 { pool.street_look(name, look) } else { pool.person(name, look) };
+        let skin = pool.cfg.skin.as_deref().and_then(parse_rgb).unwrap_or_else(|| person.skin_color().into());
+        Ok((person, skin))
+    }
 
     pub fn spawn(&mut self, pool: &str, pos: Vec3, yaw: f32) -> Result<Option<u32>, String> {
         self.spawn_with_look(pool, pos, yaw, None, None)
@@ -515,15 +642,14 @@ impl Humans {
         if look.is_some_and(|i| i >= p.look_count()) { return Err(format!("humans.spawn: look outside 0..{}", p.look_count())); }
         let Some(slot) = (0..p.cap).find(|&i| !p.used[i] && look.is_none_or(|k| i % variety == k % variety)) else { return Ok(None) };
         p.used[slot] = true;
-        let gait = resident.and_then(|key| p.distant.gait(key))
-            .map_or(Gait::default(), |(phase, speed)| Gait { phase, speed });
+        let gait = resident.and_then(|key| p.distant.last(key)).map_or(Gait::default(), |last| last.gait);
         if let Some(key) = resident { p.distant.set_fitted(key, true); }
         let look = look.unwrap_or(slot % variety);
-        let size = if p.cfg.distant > 0 { p.street_size(pool, look) } else { Vec3::ONE };
+        let size = p.distant.size(look);
         let id = self.next;
         self.next += 1;
         let age = (hash(id as u64, 7) % 1000) as f32 * 0.01;
-        self.people.insert(id, Person { pool: pool.to_string(), slot, look, size, resident, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
+        self.people.insert(id, Person { pool: pool.to_string(), slot, look, size, resident, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
         Ok(Some(id))
     }
 
@@ -533,7 +659,10 @@ impl Humans {
         let Some(p) = self.people.remove(&id) else { return false };
         if let Some(pool) = self.pools.get_mut(&p.pool) {
             pool.used[p.slot] = false;
-            if let Some(key) = p.resident { pool.distant.resume_gait(key, p.to.phase); pool.distant.set_fitted(key, false); }
+            if let Some(key) = p.resident {
+                if !p.fresh { pool.distant.resume(key, p.pos, p.yaw, p.to); }
+                pool.distant.set_fitted(key, false);
+            }
         }
         true
     }
@@ -582,6 +711,7 @@ impl Humans {
             p.prev_yaw = p.yaw;
             p.prev_t = p.t;
             p.prev_hold = p.hold;
+            p.prev_seated = p.seated;
             p.prev_tired = p.tired;
             p.prev_coil = p.coil;
         }
@@ -589,22 +719,25 @@ impl Humans {
 
     /// A simulation tick has run: the legs advance by how far each person moved.
     pub fn tick(&mut self, dt: f32) {
-        for pool in self.pools.values_mut() { pool.distant.tick(dt); }
         let Ok(rig) = Rig::shared() else { return };
         for p in self.people.values_mut() {
             let zombie = self.pools.get(&p.pool).is_some_and(|pool| pool.zombie);
+            if p.fresh && let Some(last) = p.resident.and_then(|id| self.pools[&p.pool].distant.last(id)) {
+                // This person's previous tick was drawn by the crowd.
+                p.prev_pos = last.pos;
+                p.prev_yaw = last.yaw;
+                p.to = last.gait;
+                p.fresh = false;
+            }
             let moved = (p.pos - p.prev_pos).with_y(0.0);
             let teleport = p.fresh || p.pos.distance_squared(p.prev_pos) > 9.0;
             if teleport {
                 p.prev_pos = p.pos;
                 p.prev_yaw = p.yaw;
             }
-            p.from = p.to;
-            p.from.phase = p.from.phase.rem_euclid(1.0);
-            p.to.phase = p.from.phase;
+            p.from = p.to.wrapped();
             let distance = if teleport { 0.0 } else { moved.length() };
             let speed = distance / dt.max(1e-4);
-            p.to.speed += (speed - p.to.speed) * (1.0 - (-dt / 0.08).exp());
             // Where the legs go, against where the body faces: sideways turns
             // the hips and legs that way (up to 75 degrees), further round
             // walks backwards with the legs turned the other way.
@@ -615,15 +748,7 @@ impl Humans {
             let want = if back { a - PI * a.signum() } else { a }.clamp(-1.3, 1.3);
             p.prev_legs = p.legs;
             p.legs += (want - p.legs) * (1.0 - (-dt / 0.12).exp());
-            if distance > 1e-5 {
-                // Walking backwards plays the cycle backwards.
-                let sign = if back { -1.0 } else { 1.0 };
-                let [w, j, r] = blend(p.to.speed);
-                let metres = if matches!(p.pose.as_str(), "crouch" | "feed") { rig.crouch.metres } else { rig.walk.metres * w + rig.jog.metres * j + rig.sprint.metres * r };
-                // A zombie drags shorter steps at the same pace.
-                let stride = if zombie { 0.7 } else { 1.0 };
-                p.to.phase += sign * distance / (metres * stride * p.size.y * (p.to.speed / 0.85).clamp(0.2, 1.0).sqrt()).max(0.05);
-            }
+            p.to = p.from.advance(rig, if back { -distance } else { distance }, dt, p.size.y, zombie, matches!(p.pose.as_str(), "crouch" | "feed"));
             // The jolt springs back, overshooting once: a sway, not a snap.
             p.prev_jolt = p.jolt;
             p.jolt_v += (-p.jolt * 140.0 - p.jolt_v * 11.0) * dt;
@@ -633,6 +758,7 @@ impl Humans {
             p.age += dt;
             p.fresh = false;
         }
+        for pool in self.pools.values_mut() { pool.distant.tick(dt, rig, pool.zombie); }
         self.dolls.tick(dt);
     }
 
@@ -710,6 +836,26 @@ impl Humans {
     /// Ragdolls still moving.
     pub fn falling(&self) -> usize { self.dolls.active() }
 
+    /// One identity at a time so a browser can return to input between fits.
+    /// The fitted prefix belongs to this pool even if preparation is paused.
+    pub(crate) fn fit_next(&mut self) -> Result<bool, String> {
+        for (name, pool) in &mut self.pools {
+            let k = pool.models.len();
+            if k >= pool.cfg.variety.max(1) { continue; }
+            let rig = Rig::shared()?;
+            let skin = pool.cfg.skin.as_deref().and_then(parse_rgb);
+            let street = pool.cfg.distant > 0;
+            let person = if street { pool.street_look(name, k) } else { pool.person(name, k) };
+            let style = pool.cfg.tailoring.as_ref().map(|p| p.resolve()).transpose()?;
+            let model = rig.character.warp_human_styled(
+                &person, skin, None, pool.cfg.gripping, !street, style.as_ref(),
+            )?;
+            pool.models.push(model);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     /// Fit the people and add every actor to `scene` (once; again after the
     /// scene is rebuilt from scratch). `budget` is the most skinned-vertex
     /// bytes the device binds at once; pools shrink evenly to fit it, and the
@@ -720,19 +866,7 @@ impl Humans {
         self.first_actor = scene.skinning.actors.len();
         let first_instance = scene.instances.len();
         let mut palettes = Vec::new();
-        for (name, pool) in &mut self.pools {
-            if pool.models.is_empty() {
-                let skin = pool.cfg.skin.as_deref().and_then(parse_rgb);
-                for k in 0..pool.cfg.variety.max(1) {
-                    let street = pool.cfg.distant > 0;
-                    let person = if street { pool.street_look(name, k) } else { pool.person(name, k) };
-                    let model = rig.character.warp_human_anatomical(
-                        &person, skin, None, pool.cfg.gripping, !street,
-                    )?;
-                    pool.models.push(model);
-                }
-            }
-        }
+        while self.fit_next()? {}
         // What every slot would cost, against what the device holds.
         let bytes = |n: usize| (n * render::skinning::VERTEX_BYTES) as u64;
         let taken: u64 = scene.skinning.actors.iter().map(|a| bytes(a.influences.len())).sum();
@@ -795,9 +929,9 @@ impl Humans {
         for (name, pool) in &mut self.pools {
             if pool.cfg.distant == 0 { continue; }
             pool.looks = (0..pool.look_count()).map(|i| pool.street_look(name, i)).collect();
-            let sizes = (0..pool.look_count()).map(|i| pool.street_size(name, i)).collect();
             let bodies: Vec<_> = (0..pool.cfg.variety.max(1)).map(|b| pool.street_frames(rig, name, b)).collect();
-            pool.distant.attach(scene, pool.cfg.distant, &pool.looks, sizes, pool.cfg.variety.max(1), pool.cfg.skin.as_deref().and_then(parse_rgb), &bodies, rig.walk_metres());
+            let style = pool.cfg.tailoring.as_ref().map(|p| p.resolve()).transpose()?.unwrap_or_default();
+            pool.distant.attach(scene, pool.cfg.distant, &pool.looks, &style, pool.cfg.skin.as_deref().and_then(parse_rgb), &bodies);
         }
         self.palettes = palettes;
         self.attached = true;
@@ -822,6 +956,10 @@ impl Humans {
     /// Pose everyone `alpha` of the way from the last tick to this one and
     /// move their actors; then the palettes go to the renderer.
     pub fn draw(&mut self, gpu: &render::Gpu, renderer: &render::Renderer, scene: &mut Scene, alpha: f32) -> Result<(), String> {
+        self.draw_for_views(gpu, renderer, scene, alpha, &[])
+    }
+
+    pub(crate) fn draw_for_views(&mut self, gpu: &render::Gpu, renderer: &render::Renderer, scene: &mut Scene, alpha: f32, views: &[crate::world::LevelView]) -> Result<(), String> {
         if !self.attached { return Ok(()); }
         let rig = Rig::shared()?;
         let mut shown = vec![false; self.palettes.len()];
@@ -870,7 +1008,7 @@ impl Humans {
         if let (Some(&a), Some(&b)) = (instances.iter().min(), instances.iter().max()) {
             renderer.update_instances(gpu, a, &scene.instances[a..=b])?;
         }
-        for pool in self.pools.values() { pool.distant.draw(gpu, renderer, scene, alpha)?; }
+        for pool in self.pools.values() { pool.distant.draw(gpu, renderer, scene, alpha, views)?; }
         if self.first_actor == 0 && scene.skinning.actors.len() == self.palettes.len() {
             renderer.set_skinning_palettes(gpu, self.palettes.iter().map(|p| p.as_slice()).collect::<Vec<_>>().into_iter())?;
         } else {
@@ -933,7 +1071,7 @@ impl Humans {
                 let pos = online::unmm(w.pos);
                 let yaw = online::unangle(w.yaw);
                 let age = (hash(*id as u64, 7) % 1000) as f32 * 0.01;
-                self.people.insert(*id, Person { pool: w.pool.clone(), slot, look: 0, size: Vec3::ONE, resident: None, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, from: Gait::default(), to: Gait::default(), pose: String::new(), hold: Hold::default(), prev_hold: Hold::default(), t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
+                self.people.insert(*id, Person { pool: w.pool.clone(), slot, look: 0, size: Vec3::ONE, resident: None, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, from: Gait::default(), to: Gait::default(), pose: String::new(), hold: Hold::default(), prev_hold: Hold::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
                 self.next = self.next.max(id + 1);
             }
             let p = self.people.get_mut(id).unwrap();
@@ -1004,7 +1142,17 @@ fn doll_pose(rig: &Rig, dolls: &crate::ragdoll::Dolls, mirrored: &BTreeMap<u32, 
 }
 
 /// Walk, jog and sprint weights for a speed in m/s.
-fn blend(speed: f32) -> [f32; 3] {
+pub(crate) fn blend(speed: f32) -> [f32; 3] {
+    // Linear distance between the same three anchors as the street bake.
+    // Easing these weights makes cadence fall as the runner accelerates.
+    let [walk, jog, run] = STREET_SPEEDS;
+    let j = ((speed - walk) / (jog - walk)).clamp(0., 1.);
+    let r = ((speed - jog) / (run - jog)).clamp(0., 1.);
+    [1. - j, j - r, r]
+}
+
+fn pose_blend(speed: f32, zombie: bool) -> [f32; 3] {
+    if !zombie { return blend(speed); }
     let jog = ramp(1.6, 4.6, speed);
     let sprint = ramp(4.8, 6.2, speed);
     [1.0 - jog, jog * (1.0 - sprint), sprint]
@@ -1018,7 +1166,7 @@ fn turn(palette: &mut [Mat4], joints: &[usize], at: Vec3, q: Quat) {
 
 /// Seat the fitted skeleton on a chair. Each knee follows its own thigh
 /// length, with the shoes level and supported by the floor under the chair.
-fn sit(rig: &Rig, body: &Skeleton, palette: &mut [Mat4]) {
+fn sit(rig: &Rig, body: &Skeleton, palette: &mut [Mat4], seat: Option<f32>) {
     let mut lower_body = 0.0;
     for [hip, knee, ankle, toe] in [
         [Bone::ThighL, Bone::CalfL, Bone::FootL, Bone::BallL],
@@ -1027,8 +1175,17 @@ fn sit(rig: &Rig, body: &Skeleton, palette: &mut [Mat4]) {
         let joints = [hip, knee, ankle, toe].map(|bone| rig.joint[bone as usize]);
         let at = |bone: Bone, p: &[Mat4]| p[rig.joint[bone as usize]].transform_point3(body.rest(bone));
         let foot_height = at(ankle, palette).y;
-        let thigh = (at(knee, palette) - at(hip, palette)).normalize();
-        let forward = Quat::from_rotation_arc(thigh, Vec3::new(0.0, -0.22, 0.98).normalize());
+        let thigh = at(knee, palette) - at(hip, palette);
+        // Solve the thigh slope for this cushion. Leave the ankle at its
+        // standing height and account for flesh below the hip joint.
+        let direction = if let Some(y) = seat {
+            let shin = at(knee, palette).distance(at(ankle, palette));
+            let slope = ((foot_height + shin * 0.995 - (y + 0.095)) / thigh.length()).clamp(-0.74, 0.35);
+            Vec3::new(0., slope, (1. - slope * slope).sqrt())
+        } else {
+            Vec3::new(0.0, -0.22, 0.98).normalize()
+        };
+        let forward = Quat::from_rotation_arc(thigh.normalize(), direction);
         turn(palette, &joints, at(hip, palette), forward);
         let shin = (at(ankle, palette) - at(knee, palette)).normalize();
         let down = Quat::from_rotation_arc(shin, Vec3::new(0.0, -0.99, 0.10).normalize());
@@ -1040,11 +1197,116 @@ fn sit(rig: &Rig, body: &Skeleton, palette: &mut [Mat4]) {
     for &joint in &rig.joint { palette[joint] = drop * palette[joint]; }
 }
 
+/// A seated idle follows the resident's clock across rig assignments.
+/// Solve contact after the torso turns, with the pelvis planted.
+fn seated_idle(rig: &Rig, body: &Skeleton, p: &Person, s: Seated, palette: &mut [Mat4]) {
+    use Bone::*;
+    let t = s.seconds * (1. + 0.085 * (p.look as f32 * 2.399).sin());
+    let sway = (0.62*t).sin();
+    let breath = (1.44*t + 0.21*sway).sin();
+    let mut gaze = s.gaze + 0.075 * sway;
+    let mut pitch = 0.04;
+    let mut lean = 0.065 + 0.035*(t*0.41).sin() + 0.011*breath;
+    let mut right = Vec3::new(-0.145, 0.235, 0.22);
+    let mut left = Vec3::new(0.15, 0.235, 0.22);
+    // Both palms rest over the thighs, fingers pointing forwards.
+    let mut palm = Quat::from_rotation_z(-PI*0.5);
+    let mut support = Quat::from_rotation_z(PI*0.5);
+    match s.activity {
+        SeatedActivity::Chat => {
+            // Shift weight before gesturing, and give the listener an
+            // occasional double nod in the other half of the exchange.
+            let beat = 0.5 + 0.5*(t*3.1 + 0.44*breath).sin();
+            let gesture = s.speaking * beat;
+            let nod = ramp(0.48, 0.95, (1.34*t).sin()) * (0.5 + 0.5*(t*10.4).cos());
+            pitch += 0.145*nod*(1. - s.speaking) - 0.055*gesture;
+            lean += 0.083*s.speaking;
+            right += Vec3::new(-0.09, 0.17, 0.16)*gesture;
+            left += Vec3::new(0.03, 0.07, 0.09)*s.speaking*(1. - beat);
+            palm = Quat::from_rotation_x(-0.5*gesture) * Quat::from_rotation_z(-PI*(0.5-gesture));
+        }
+        SeatedActivity::Phone => {
+            // Lower the phone to look up, pause, then return to the screen.
+            let reading = 1. - ramp(0.42, 0.87, (0.67*t+0.18*breath).sin());
+            gaze = -0.16*reading + 0.32*sway*(1. - reading);
+            pitch += 0.54*reading;
+            lean += 0.11*reading;
+            right += Vec3::new(0.06, 0.245 + 0.008*breath, 0.135)*reading;
+            palm = Quat::from_rotation_x(-0.65 - 0.26*reading);
+        }
+        SeatedActivity::Type => {
+            // Stagger the hands in short bursts, then scan the monitor.
+            let keys = ramp(-0.75, -0.08, (0.83*t + 0.31*breath).sin());
+            let row = (1.7*t).sin();
+            gaze = 0.09*sway;
+            pitch += 0.05 + 0.27*keys*ramp(0.25, 0.96, (1.63*t).sin());
+            lean += 0.12 + 0.05*keys;
+            right = Vec3::new(-0.09 + 0.022*row, 0.345 + 0.014*keys*(17.4*t).sin(), 0.424 + 0.019*row);
+            left = Vec3::new(0.08 + 0.017*sway, 0.345 + 0.013*keys*(19.1*t + 1.4).sin(), 0.418 - 0.015*row);
+            palm = Quat::from_rotation_x(0.15) * palm;
+            support = Quat::from_rotation_x(0.15) * support;
+        }
+        SeatedActivity::Cat => {
+            let stroke = 2.32*t + 0.31*breath;
+            let pet = ramp(-0.85, -0.2, (0.59*t).sin());
+            // A broad sitter holds the animal nearer the knees. Derive
+            // the room needed for the forearms from the fitted shoulders.
+            let shoulders = (body.rest(UpperArmL).x - body.rest(UpperArmR).x) * p.size.x;
+            let broad = ramp(0.325, 0.366, shoulders);
+            // Look up to address the visitor to the right, and down
+            // toward the animal on the opposite knee when it answers.
+            let focus = ramp(0., 0.19, s.gaze.abs());
+            let accent = p.mood.emphasis * (0.74 + 0.26*(3.25*t + breath).sin());
+            pitch += 0.42*pet*(1. - focus) + focus*(if s.gaze > 0. { 0.52 } else { -0.13 })
+                + 0.078*accent;
+            lean += 0.10 - 0.15*broad;
+            // Stroke across the lap. Lift the palm on the return stroke.
+            right = Vec3::new(-0.044 + 0.106*pet*stroke.sin(), 0.40 + 0.051*pet*stroke.cos().max(0.), 0.174);
+            // A restrained gesture over the thigh, with the palm kept
+            // turned in. The other hand remains in contact with the pet.
+            left = Vec3::new(0.248, 0.195, 0.218) + Vec3::new(0.030, 0.082, 0.035)*accent;
+            // On the lower part of the lap the back is 31.6 cm above
+            // the seat and 41.6 cm ahead. Stroke diagonally with a flat
+            // palm, keeping the fingertips clear of the ears.
+            let lift = pet * stroke.cos().max(0.).powi(2);
+            right = right.lerp(Vec3::new(-0.142 + 0.064*pet*stroke.sin(),
+                0.337 + 0.042*lift, 0.330 + 0.005*breath), broad);
+            palm = Quat::from_rotation_y(0.55*broad)
+                * Quat::from_rotation_x((0.18 - 0.10*lift)*broad) * palm;
+            left += Vec3::new(0.032, 0.020, 0.052)*broad;
+            // Bias the natural elbow bend outwards before the wrist
+            // solve. The hands stay on their contacts through head turns.
+            for (side, bones) in [(-1., [UpperArmR, LowerArmR, HandR]), (1., [UpperArmL, LowerArmL, HandL])] {
+                let joints = bones.map(|b| rig.joint[b as usize]);
+                let shoulder = palette[joints[0]].transform_point3(body.rest(bones[0]));
+                turn(palette, &joints, shoulder, Quat::from_rotation_z(side * 0.27 * broad));
+            }
+            support = Quat::from_rotation_y(-0.44) * Quat::from_rotation_x(0.27 - 0.30*accent)
+                * Quat::from_rotation_z(0.65 - 0.27*accent);
+        }
+        SeatedActivity::Rest => { gaze += 0.21*(0.38*t).sin(); }
+    }
+
+    let joint = |b: Bone| rig.joint[b as usize];
+    let upper = [Spine1, Spine2, Spine3, Neck, Head, ClavicleL, UpperArmL, LowerArmL, HandL,
+        ClavicleR, UpperArmR, LowerArmR, HandR].map(joint);
+    let waist = palette[joint(Spine1)].transform_point3(body.rest(Spine1));
+    turn(palette, &upper, waist, Quat::from_rotation_y(gaze*0.28)
+        * Quat::from_rotation_x(lean) * Quat::from_rotation_z(0.031*sway));
+    let neck = palette[joint(Neck)].transform_point3(body.rest(Neck));
+    turn(palette, &[joint(Neck),joint(Head)], neck,
+        Quat::from_rotation_y(gaze*0.72) * Quat::from_rotation_x(pitch-lean*0.6));
+    let wrist = |v: Vec3| (v + Vec3::Y*s.height) / p.size;
+    body.arms.apply(palette, wrist(right), wrist(left));
+    body.arms.orient_primary(palette, palm * rig.palms[0]);
+    body.arms.orient_support(palette, support * rig.palms[1]);
+}
+
 fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palette: &mut [Mat4]) {
-    let g = Gait { phase: p.from.phase + (p.to.phase - p.from.phase) * alpha, speed: p.from.speed + (p.to.speed - p.from.speed) * alpha };
+    let g = p.from.lerp(p.to, alpha);
     let t = (p.prev_t + (p.t - p.prev_t) * alpha).clamp(0.0, 1.0);
-    let moving = if p.pose == "sit" { 0.0 } else { (g.speed / 0.6).clamp(0.0, 1.0) };
-    let [w, j, r] = blend(g.speed);
+    let moving = if p.pose == "sit" { 0.0 } else { g.moving() };
+    let [w, j, r] = pose_blend(g.speed, zombie);
     let mut layers = if matches!(p.pose.as_str(), "crouch" | "feed") {
         vec![Layer { clip: rig.crouch_idle, t: p.age, looped: true, w: 1.0 - moving }, rig.crouch.layer(g.phase, moving)]
     } else if p.pose == "rise" {
@@ -1064,8 +1326,8 @@ fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palett
             // right for the stooped dead, not for someone standing around.
             Layer { clip: if zombie { rig.idle } else { body::REST }, t: p.age, looped: true, w: 1.0 - moving },
             rig.walk.layer(g.phase, moving * w),
-            rig.jog.layer(g.phase, moving * j),
-            rig.sprint.layer(g.phase, moving * r),
+            if zombie { rig.jog.layer(g.phase, moving * j) } else { rig.jog.running(g.phase, moving * j, JOG_STRIDE) },
+            if zombie { rig.sprint.layer(g.phase, moving * r) } else { rig.sprint.running(g.phase, moving * r, SPRINT_STRIDE) },
         ]
     };
     // A clip pose takes over the whole body: attacks, hits, falls.
@@ -1100,7 +1362,7 @@ fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palett
     let age = p.prev_age + (p.age - p.prev_age) * alpha;
     let greeting = p.prev_mood.lerp(p.mood, alpha).greeting;
     let still = (1.0 - moving) * if rig.clips.contains_key(p.pose.as_str()) { 0.15 } else { 1.0 };
-    if !zombie && !matches!(p.pose.as_str(), "crouch" | "feed" | "rise") && still > 0.01 {
+    if !zombie && p.seated.is_none() && !matches!(p.pose.as_str(), "crouch" | "feed" | "rise") && still > 0.01 {
         let own = p.slot as f32 * 2.399;
         let breath = (age * (1.25 + 0.2 * own.sin()) + own).sin();
         let drift = (age * 0.31 + own * 1.7).sin();
@@ -1205,13 +1467,18 @@ fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palett
         "strike" => { let a = 2.5 - 1.9 * t; raise(palette, true, a, 0.05); raise(palette, false, a, 0.05); }
         "reach" => { raise(palette, true, 1.35, 0.05); raise(palette, false, 1.35, 0.05); }
         "sit" => {
+            if let Some(seat) = p.seated {
+                sit(rig, body, palette, Some(seat.height / p.size.y));
+                seated_idle(rig, body, p, seat.sample(p.prev_seated, alpha), palette);
+                return;
+            }
             for left in [true, false] {
                 let [_, elbow, hand] = arm(left);
                 raise(palette, left, 0.40, 0.05);
                 let pivot = at(if left { Bone::LowerArmL } else { Bone::LowerArmR }, palette);
                 turn(palette, &[elbow, hand], pivot, Quat::from_rotation_x(-0.75));
             }
-            sit(rig, body, palette);
+            sit(rig, body, palette, None);
         }
         "shove" => { let a = 1.2 + 0.3 * (t * PI).sin(); raise(palette, true, a, -0.1); raise(palette, false, a, -0.1); }
         "aim" => raise(palette, false, 1.45, -0.05),
@@ -1223,7 +1490,7 @@ fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palett
             let shoulder = at(Bone::UpperArmR, palette);
             // Offsets follow the prop in metres even on scaled crowd instances.
             let wrist = shoulder + tilt * grip / p.size;
-            body.arms.apply(palette, wrist, wrist + tilt * support / p.size);
+            body.arms.carry(palette, wrist, wrist + tilt * support / p.size);
             body.arms.orient_primary(palette, tilt * rig.palms[0]);
             body.arms.orient_support(palette, tilt * rig.palms[1]);
             let neck = at(Bone::Neck, palette);
@@ -1252,6 +1519,25 @@ fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palett
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interrupted_browser_fit_keeps_the_prefix_and_attaches_each_slot_once() {
+        let mut h = Humans::new(&BTreeMap::from([
+            ("guest".into(), HumanPool { count: 2, variety: 2, ..Default::default() }),
+            ("host".into(), HumanPool { count: 1, variety: 1, ..Default::default() }),
+        ]));
+        let mut scene = Scene::default();
+        assert!(h.fit_next().unwrap());
+        assert_eq!(h.pools["guest"].models.len(), 1);
+        assert_eq!(h.pools["host"].models.len(), 0);
+        assert!(!h.attached());
+        // Play or a returning room can finish an interrupted fit.
+        h.attach(&mut scene, 1 << 30).unwrap();
+        assert!(!h.fit_next().unwrap());
+        assert_eq!(h.pools["guest"].models.len(), 2);
+        assert_eq!(h.pools["host"].models.len(), 1);
+        assert_eq!(scene.skinning.actors.len(), 3);
+    }
 
     #[test]
     fn reactions_follow_pose_and_recover_at_different_tick_rates() {
@@ -1630,6 +1916,110 @@ mod tests {
     }
 
     #[test]
+    fn dialogue_follows_an_avatar_and_stops_without_a_final_sample() {
+        let mut p = Person::posed("local", 1, Gait::default());
+        p.voice = Some(0.7);
+        p.set_pose("walk".into());
+        p.react(1. / 60.);
+        assert_eq!(p.mood.voice, 0.7);
+        assert!(p.mood.emphasis > 0.);
+        p.react(1. / 60.);
+        assert_eq!((p.mood.voice, p.mood.emphasis), (0., 0.));
+        assert_eq!(p.prev_mood.voice, 0.7);
+    }
+
+    #[test]
+    fn seated_speech_tracks_the_voice_and_releases_when_the_actor_is_reused() {
+        let mut p = Person::posed("resident", 1, Gait::default());
+        p.set_pose("sit".into());
+        for i in 0..30 {
+            p.seated("cat", i as f32 / 60., -0.21, 0.8, 0.51).unwrap();
+            p.react(1. / 60.);
+        }
+        assert_eq!(p.mood.voice, 0.8);
+        assert!(p.mood.emphasis > 0.90);
+        p.seated("cat", 0.5, 0.46, 0., 0.51).unwrap();
+        p.react(1. / 60.);
+        assert_eq!(p.mood.voice, 0.);
+        assert!(p.mood.emphasis > 0.75);
+        p.seated("chat", 0.52, 0., 1., 0.51).unwrap();
+        p.react(1. / 60.);
+        assert_eq!((p.mood.voice, p.mood.emphasis), (0., 0.));
+    }
+
+    #[test]
+    fn seated_pet_contact_follows_a_broad_fitted_sitter() {
+        let rig = Rig::shared().unwrap();
+        let mut palette = vec![Mat4::IDENTITY; rig.character.joint_count];
+        let mut people = Humans::new(&BTreeMap::from([("guest".into(), HumanPool {
+            count: 1, variety: 1, height: [1.82; 2], weight: Some([116.; 2]),
+            frame: Some([0.87; 2]), muscle: Some([0.43; 2]),
+            androgen: Some([0.93; 2]), fat_distribution: Some([0.76; 2]), ..Default::default()
+        })]));
+        let id = people.spawn("guest", Vec3::ZERO, 0.).unwrap().unwrap();
+        people.people.get_mut(&id).unwrap().set_pose("sit".into());
+        let mut min = Vec3::splat(f32::INFINITY);
+        let mut max = -min;
+        // Check the underside of the knuckles in the hand's own frame,
+        // through a stroke, its lifted return and the speaker's head turns.
+        let contact = render::humans::hand_frame(false) * Vec3::new(0.097, -0.003, 0.);
+        for i in 0..80 {
+            let p = people.people.get_mut(&id).unwrap();
+            let (gaze, voice) = if i % 36 < 24 { (-0.55, 0.8) } else { (0.46, 0.) };
+            p.seated("cat", i as f32 * 0.125, gaze, voice, 0.51).unwrap();
+            p.react(1. / 60.);
+            let p = &people.people[&id];
+            let body = people.skeleton(rig, p);
+            pose(rig, body, p, false, 1., &mut palette);
+            let hand = palette[rig.joint[Bone::HandR as usize]];
+            let at = p.size * hand.transform_point3(body.rest(Bone::HandR) + contact);
+            min = min.min(at);
+            max = max.max(at);
+        }
+        assert!(min.x < -0.120 && max.x > -0.060, "{min:?}..{max:?}");
+        assert!((0.81..0.845).contains(&min.y) && max.y - min.y > 0.026, "{min:?}..{max:?}");
+        assert!(min.z > 0.38 && max.z < 0.445, "{min:?}..{max:?}");
+    }
+
+    #[test]
+    fn seated_activities_keep_contact_and_release_the_actor_when_walking() {
+        let cfg = BTreeMap::from([("guest".into(), HumanPool::default())]);
+        let mut h = Humans::new(&cfg);
+        let id = h.spawn("guest", Vec3::ZERO, 0.).unwrap().unwrap();
+        let ankle = h.joint(id, "foot_l").unwrap().y;
+        h.people.get_mut(&id).unwrap().set_pose("sit".into());
+        for (mode, height) in [("cat", 0.51), ("phone", 0.62), ("chat", 0.56), ("type", 0.51)] {
+            let mut min = Vec3::splat(f32::INFINITY);
+            let mut max = -min;
+            let mut hips = None;
+            for frame in 0..80 {
+                let seconds = frame as f32 * 0.125;
+                let p = h.people.get_mut(&id).unwrap();
+                assert!(p.seated(mode, seconds, 0.56, 1., height).unwrap());
+                let hip = h.joint(id, "hips").unwrap();
+                assert!(hip.distance(*hips.get_or_insert(hip)) < 0.001);
+                assert!((height+0.06..height+0.24).contains(&hip.y));
+                assert!((h.joint(id, "foot_l").unwrap().y - ankle).abs() < 0.03);
+                let hand = h.joint(id, "hand_r").unwrap();
+                assert!(hand.is_finite() && hand.z > 0.075, "{mode}: {hand:?}");
+                min = min.min(hand);
+                max = max.max(hand);
+            }
+            if mode == "cat" {
+                assert!(max.x - min.x > 0.1 && min.y > 0.82 && max.y < 1.03, "{min:?}..{max:?}");
+            } else if mode == "type" {
+                assert!(min.z > 0.35 && min.y > 0.8 && max.y - min.y > 0.01, "{min:?}..{max:?}");
+            } else {
+                assert!(max.y - min.y > 0.1, "{mode}: {min:?}..{max:?}");
+            }
+        }
+        let p = h.people.get_mut(&id).unwrap();
+        p.set_pose("walk".into());
+        assert!(p.seated.is_none() && !p.seated("rest", 0., 0., 0., 0.5).unwrap());
+        assert!(h.joint(id, "hips").unwrap().y > 0.85);
+    }
+
+    #[test]
     fn seated_people_rest_their_feet_on_the_floor_in_front_of_the_chair() {
         let cfg = BTreeMap::from([("guest".into(), HumanPool::default())]);
         let mut people = Humans::new(&cfg);
@@ -1715,6 +2105,22 @@ mod tests {
                 let visible = palm.iter().filter(|p| side * p.x > edge).count();
                 assert!(visible * 10 >= palm.len() * 9, "side {side} at {age}s: {visible}/{} hand vertices clear torso edge {edge} m", palm.len());
             }
+        }
+    }
+
+    #[test]
+    fn running_cadence_keeps_increasing_through_both_blends() {
+        let rig = Rig::shared().unwrap();
+        let mut last = 0.;
+        for i in 13..=65 {
+            let speed = i as f32 / 10.;
+            let start = Gait { phase: 0.99, speed };
+            let next = start.advance(rig, speed / 60., 1. / 60., 1., false, false);
+            let steps = (next.phase - start.phase) * 7200.;
+            assert!(steps >= last - 0.01 && steps < 210., "{speed}: {steps}");
+            if i == 38 { assert!((165.0..180.0).contains(&steps)); }
+            assert!(start.lerp(next, 0.5).phase > start.phase);
+            last = steps;
         }
     }
 

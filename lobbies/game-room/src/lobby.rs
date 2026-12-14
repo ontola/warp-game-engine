@@ -134,6 +134,14 @@ impl Lobby {
 
     // ------------------------------------------------------------ party
 
+    /// The simulation can tell that a throw hit the door. Only the host
+    /// knows whether the player actually left the party.
+    pub(crate) fn request_leave(&mut self, id: &str, notice: String) {
+        if self.host.party["remote"].as_array().is_some_and(|ids| ids.iter().any(|other| other == id)) { return; }
+        self.pending_leaves.insert(id.to_string(), (notice, self.time + 5.0));
+        self.command(json!({"type": "leave_party", "player_id": id}));
+    }
+
     pub fn set_party(&mut self, snapshot: Value) {
         let was_ready = self.host.update_ready();
         let issues = |p: &Value| -> Vec<(String, String)> { p["game_issues"].as_array().into_iter().flatten()
@@ -196,6 +204,14 @@ impl Lobby {
             else { self.lost_since.entry(p.id.clone()).or_insert(self.time); }
         }
         let known: Vec<String> = self.profiles.iter().map(|p| p.id.clone()).collect();
+        let mut left = vec![];
+        self.pending_leaves.retain(|id, (notice, until)| {
+            if self.time > *until { return false; }
+            if known.contains(id) { return true; }
+            left.push(std::mem::take(notice));
+            false
+        });
+        for notice in left { self.toast(notice, DIM); }
         self.lost_since.retain(|id, _| known.contains(id));
         for (i, id) in known.iter().enumerate() {
             if walkers.contains(id) || remote.contains(id) { self.world.ensure_player(id, *slots.get(id).unwrap_or(&i)); }
@@ -225,8 +241,12 @@ impl Lobby {
             if self.time - self.lost_since[&id] < LOST_SECONDS { continue; }
             self.lost_since.remove(&id);
             let name = self.name(&id);
-            self.toast(format!("{name} left the party: no controller."), DIM);
-            self.command(json!({"type": "leave_party", "player_id": id}));
+            if self.embedded.is_some() && self.client.is_none() {
+                self.ask_host(crate::embed::Request::ControllerTimeout(id));
+                self.toast(format!("{name} lost their controller."), DIM);
+            } else {
+                self.request_leave(&id, format!("{name} left the party: no controller."));
+            }
         }
     }
 
@@ -591,9 +611,8 @@ impl Lobby {
                     self.screens_dirty = true;
                     return;
                 }
-                self.command(json!({"type": "leave_party", "player_id": id}));
                 let name = self.name(id);
-                self.toast(format!("{name} left. Press a button to join again."), DIM);
+                self.request_leave(id, format!("{name} left. Press a button to join again."));
             }
             "door" => {
                 let Some(id) = id else { return };
@@ -789,8 +808,7 @@ impl Lobby {
             "remove_page" => self.menu_page(id, "remove"),
             "remove" => if confirm {
                 if page.starts_with("player:") { self.menus.remove(id); } else { self.menu_page(id, ""); }
-                self.toast(format!("{} left the party.", item.name), DIM);
-                self.command(json!({"type": "leave_party", "player_id": item.player}));
+                self.request_leave(&item.player, format!("{} left the party.", item.name));
             } else { set_confirm(self) },
             "back" => self.menu_page(id, ""),
             "couch_left" | "couch_right" => self.move_on_couch(&item.player, if item.action == "couch_left" { -1 } else { 1 }),

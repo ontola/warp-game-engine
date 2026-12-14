@@ -1,7 +1,8 @@
 // Errors of the browser host go to Sentry: an engine panic (warpCrash), a
 // partial GPU failure (warpGpuProblem), a failed start and uncaught page
 // errors. No Sentry SDK (the wasm is big enough): one envelope POST per
-// error, at most five per page load, each message once.
+// error, at most five per page load, each message once. Freezes have
+// their own detection in freeze-watch.js and never consume this budget.
 //
 // What a report holds: the error, the build (data-version), the browser's
 // user agent, the GPU and limits lines the engine pinned in #warp-log, the
@@ -12,11 +13,16 @@
   // The project's DSN. Empty: nothing is sent.
   const DSN = 'https://d2f7ad1543dc8d42a8100168640f3f0e@o1378995.ingest.us.sentry.io/4512486860718080';
   const MAX = 5, seen = new Set();
-  // Reports a player asked for (the freeze card's Report): their own budget.
+  // Reports a player asked for have their own budget.
   const ASKED = 3;
   let sent = 0, asked = 0;
   const dsn = /^https:\/\/([0-9a-f]+)@([^/]+)\/(\d+)$/.exec(DSN);
   const hex = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, '0')).join('');
+  // Only an engine game id. Never forward a free-form URL or curtain title.
+  const gameId = () => {
+    const id = document.documentElement.getAttribute('data-playing');
+    return !id ? 'room' : /^[a-z][a-z0-9_-]{0,62}$/.test(id) ? id : 'other';
+  };
   // Room codes, device ids and tokens out of free text.
   const scrub = text => String(text)
     .replace(/[0-9a-f]{24,}/gi, '[id]')
@@ -35,12 +41,19 @@
   // null when nothing was sent.
   const report = (kind, message, stack, level = 'error', more = {}) => {
     const text = scrub(message || 'unknown error').slice(0, 4000);
-    const key = kind + '\n' + text;
-    if (!dsn || location.protocol === 'file:' || (more.asked ? asked >= ASKED : sent >= MAX || seen.has(key))) return null;
-    if (more.asked) asked++; else { seen.add(key); sent++; }
+    if (!dsn || location.protocol === 'file:') return null;
+    if (more.asked) {
+      if (asked >= ASKED) return null;
+      asked++;
+    } else if (kind !== 'freeze') {
+      const key = kind + '\n' + text;
+      if (sent >= MAX || seen.has(key)) return null;
+      seen.add(key);
+      sent++;
+    }
     const root = document.documentElement, canvas = document.getElementById('warp');
     const version = root.dataset.version || 'dev';
-    const game = root.getAttribute('data-playing') || new URLSearchParams(location.search).get('game') || 'room';
+    const game = gameId();
     const { gpu, limits, log } = pinned();
     const [type, ...rest] = text.split('\n');
     const id = hex(16);
@@ -82,8 +95,7 @@
     return id;
   };
   let lastEvent = null, feedbacks = 0;
-  // A player's words on an event (Sentry user feedback, its own envelope):
-  // the freeze card's Report. At most three a page.
+  // A player's feedback on an event (a separate envelope). At most three a page.
   window.splitscreenFeedback = (message, eventId, source = 'browser-host') => {
     if (!dsn || location.protocol === 'file:' || feedbacks >= ASKED) return null;
     feedbacks++;
@@ -134,13 +146,13 @@
     const root = document.documentElement, version = root.dataset.version || 'dev';
     const { gpu, limits, log } = pinned();
     return {
-      dsn: dsn ? { key: dsn[1], host: dsn[2], project: dsn[3] } : null,
+      dsn: dsn && location.protocol !== 'file:' ? { key: dsn[1], host: dsn[2], project: dsn[3] } : null,
       relay: /(^|\.)splitscreen\.club$/.test(location.hostname) && location.protocol !== 'file:',
       event: {
         platform: 'javascript', logger: 'browser-host', level: 'warning',
         release: 'warp-browser@' + version.split('-')[0], dist: version,
         environment: /(^|\.)splitscreen\.club$/.test(location.hostname) ? 'production' : 'local',
-        tags: { kind: 'hang', game: root.getAttribute('data-playing') || 'room', gpu: gpu ? gpu.replace(/^GPU: /, '').replace(/, \d+x\d+.*$/, '').slice(0, 200) : 'unknown' },
+        tags: { kind: 'hang', game: gameId(), gpu: gpu ? gpu.replace(/^GPU: /, '').replace(/, \d+x\d+.*$/, '').slice(0, 200) : 'unknown' },
         sdk: { name: 'splitscreen.browser', version: '1', settings: { infer_ip: 'never' } },
         request: { url: location.origin + location.pathname, headers: { 'User-Agent': navigator.userAgent } },
         contexts: { gpu_limits: { type: 'default', gpu, limits } },

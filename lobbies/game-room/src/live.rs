@@ -163,6 +163,8 @@ pub struct Lobby {
     pub(crate) bench: Vec<String>,
     pub(crate) phones: Vec<String>,
     pub(crate) lost_since: HashMap<String, f32>,
+    /// Notices waiting for the host to confirm the player is gone.
+    pub(crate) pending_leaves: HashMap<String, (String, f32)>,
     pub(crate) toasts: Vec<Toast>,
     pub(crate) unjoined: HashMap<String, (u32, bool)>,
     /// The controllers on the coffee table (connected, not joined).
@@ -328,6 +330,7 @@ impl Lobby {
             next_order: 0, sheets_dirty: true, screen: None, show: Show::default(), prompts: HashMap::new(), prompt_active: HashMap::new(), nudges: Default::default(), started_once: false, prompt_glow: HashMap::new(),
             mood: Mood::default(), animated, time: 0.0, load_error: None, since_paint: 0.0, screens_dirty: true, local: vec![], bots: HashMap::new(), rng: Pcg::new(42), uploaded: false,
             props: props.expect("props"), board: board.expect("board"), events: vec![], controllers: HashMap::new(), held: HashMap::new(), input_blocked: HashSet::new(), menus: HashMap::new(),
+            pending_leaves: HashMap::new(),
             bench: vec![], phones: vec![], lost_since: HashMap::new(), toasts: vec![], unjoined: HashMap::new(), table: Default::default(), jukebox_gone: false, visit_shown: false, holds: HashMap::new(), station_cooldown: HashMap::new(),
             pickup_cooldown: 0.0, item_presses: HashMap::new(), pressed_flash: HashMap::new(), claims: HashMap::new(), pop_box: None, featured_visible: false,
             bumpers_visible: false, display_active: None, had_focus: false, switch_keys_at: -10.0, display_at: web_time::Instant::now(), beta_seen: HashMap::new(), beta_told: HashSet::new(), quit: false, web_tx, web_rx, links_due: 0.0, last_queue: vec![], featured, bumpers, key_dips: vec![0.0; keyboard.len()], keyboard, key_hop: 99.0, keyboard_shown: false, join_with: JoinWith::Pad, key_activity: 0.0, deeper, catalog: Default::default(), visit: Default::default(), card: Default::default(), notice: None, notice_pressed: vec![], hud_size: [1920, 1080], mouse: Default::default(), embedded: None,
@@ -550,6 +553,7 @@ impl Lobby {
                 Event::Controllers(frames) => self.controllers_changed(&frames),
                 Event::Rejected(message) => self.toast(message, crate::lobby::PINK),
                 Event::Disconnected(_) => {
+                    self.pending_leaves.clear();
                     self.display_active = None;
                     self.suspend_input();
                     self.toast("Reconnecting… your party is still here.", crate::lobby::AMBER);
@@ -635,6 +639,10 @@ impl Lobby {
             } else if warm.is_object() && get(warm, "game", "") == id && warm["phase"] == "ready" {
                 banner.kicker = "UP NEXT · READY".into();
                 banner.color = crate::lobby::GREEN;
+            } else if h.party["up_next_status"]["game"] == id {
+                let label = get(&h.party["up_next_status"], "label", "");
+                banner.kicker = format!("UP NEXT · {label}");
+                if label == "READY" { banner.color = crate::lobby::GREEN; }
             }
             // An open beta: say so before it starts, and that the table is
             // asked afterwards.
@@ -787,7 +795,6 @@ impl Lobby {
         if let Some(heights) = self.table.heights() { self.mood.pad_drop = heights; }
         self.update_prompts();
         self.update_catalog(delta);
-        self.host.update_loading(delta);
         self.refresh_show();
         let mut animating = false;
         for p in self.prompts.values_mut() {
@@ -843,8 +850,7 @@ impl Game for Lobby {
         // Carried to the exit and thrown out: an away player leaves the party.
         for id in std::mem::take(&mut self.world.ejected) {
             let name = self.name(&id);
-            self.toast(format!("{name} was thrown out of the party."), crate::lobby::DIM);
-            self.command(serde_json::json!({"type": "leave_party", "player_id": id}));
+            self.request_leave(&id, format!("{name} was thrown out of the party."));
         }
     }
 

@@ -110,7 +110,7 @@ my-game/
 | `bots` | 0 | Bots without a party host, 0 to 7. `--bots` overrides it. |
 | `min_players` | 1 | Bots fill up to this many players, with or without a party host (a duel needs two). 1 to 8. People override it with Computer players in [the start menu](#the-start-menu). |
 | `seed` | 1 | Seed of the `random` generator. `--seed` overrides it. |
-| `fresh_seed` | false | A new seed for every round played: `warp run` picks one at launch and New round in the start menu another. `--seed`, scripts and tests keep `seed`. |
+| `fresh_seed` | false | A live game with this setting gets a new seed at launch and on each new round. `game.fresh()` returns true for these rounds. An explicit `--seed`, scripts and tests keep their seed and return false. |
 | `sky` | `gradient` | The sky at start. `--sky` overrides it; scripts call `sky.set`. |
 | `room_lighting` | false | Enable shadowed panels and up to four streamed indoor lighting volumes. [Luau room lighting](interior-light.md#streamed-ground-floors-in-luau) |
 | `max_entities` | 1024 | Entities alive at once (render slots reserved up front). |
@@ -464,6 +464,12 @@ keyboard mapping is in `app::input`.
 - **Random**: SplitMix64 from the game's seed. `restart` reseeds it.
 
 ### Players
+
+After setting a camera for an intentional cut, call `camera.cut(id)` in
+the same tick to skip interpolation from that player's previous shot.
+Other views keep interpolating. Export `interact_i = true` from the main
+module to bind I alongside F for the Y button on a whole keyboard.
+The two halves of a shared keyboard retain their separate bindings.
 
 `players.list()` returns every player, people first (in couch order when
 the game starts), then bots: `{id, name, color, bot, human, seat, couch}`. Ids start

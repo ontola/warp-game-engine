@@ -294,6 +294,81 @@ pub(crate) fn start(players: usize) {
     });
 }
 
+/// Only an explicitly marked local playtest without a cloud session uses
+/// the page's local store. Keep identities, links and the room QR out.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn report_playtest_bug(game: Option<&str>, title: Option<&str>, capture: bool) -> bool {
+    if !app::web::local_playtest() || warp::web::param("follow").is_some() { return false; }
+    let hostname = web_sys::window().and_then(|w| w.location().hostname().ok());
+    if !matches!(hostname.as_deref(), Some("localhost" | "127.0.0.1" | "[::1]")) { return false; }
+    let Some(players) = with(|h| {
+        (h.cloud.token.is_none() && h.cloud.room_code.is_empty() && !h.cloud.registering).then_some(h.players)
+    }) else { return false };
+    let slug = game.unwrap_or("room");
+    let valid = slug.len() <= 64 && slug.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && slug.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_'));
+    let title: String = title.unwrap_or("Game Room").chars()
+        .filter(|c| c.is_alphanumeric() || " .,'’!+&:()_-".contains(*c)).take(80).collect();
+    let payload = json!({
+        "game": if valid { slug } else { "custom" },
+        "title": title,
+        "players": players,
+        "profile": app::web::device_level().name(),
+        "screenshot": null,
+        "diagnostics": {
+            "graphics_mode": app::graphics::chosen().map_or("auto", |level| level.name()),
+            "quality_slider": app::web::quality_slider(),
+            "room_headroom": app::web::room_headroom(),
+            "frame_width": null,
+            "frame_height": null
+        }
+    });
+    if !capture || game.is_none() || !valid {
+        save_playtest(payload);
+        return true;
+    }
+
+    // A failed GPU readback may never call back. Whichever finishes first
+    // takes the report, so a late frame cannot create a duplicate.
+    let pending = std::rc::Rc::new(std::cell::Cell::new(Some(payload)));
+    let readback = pending.clone();
+    app::web::capture_frame(Box::new(move |size, rgba| {
+        let Some(mut payload) = readback.take() else { return };
+        if with(|h| h.on_screen.as_deref() == payload["game"].as_str()) {
+            payload["diagnostics"]["frame_width"] = json!(size[0]);
+            payload["diagnostics"]["frame_height"] = json!(size[1]);
+            let img = image::RgbaImage::from_raw(size[0], size[1], rgba);
+            payload["screenshot"] = json!(img.as_ref().and_then(jpeg_data_uri));
+        }
+        save_playtest(payload);
+    }));
+    app::web::spawn(async move {
+        sleep(2000).await;
+        if let Some(payload) = pending.take() { save_playtest(payload); }
+    });
+    true
+}
+
+#[cfg(target_arch = "wasm32")]
+fn save_playtest(payload: Value) {
+    use wasm_bindgen::JsCast;
+    app::web::spawn(async move {
+        let saved = async {
+            let window = web_sys::window()?;
+            let save = js_sys::Reflect::get(&window, &"warpSaveLocalReport".into()).ok()?
+                .dyn_into::<js_sys::Function>().ok()?;
+            let data = js_sys::JSON::parse(&payload.to_string()).ok()?;
+            let promise = save.call1(&window, &data).ok()?.dyn_into::<js_sys::Promise>().ok()?;
+            wasm_bindgen_futures::JsFuture::from(promise).await.ok()?.as_string()
+        }.await;
+        if saved.is_some_and(|id| !id.trim().is_empty()) {
+            super::page::show_hint("✓", "Bug report saved locally", "");
+        } else {
+            super::page::bug_failed("Could not save the bug report locally");
+        }
+    });
+}
+
 /// Report a bug to the cloud room (`/v1/lobbies/bug-report`), as the
 /// desktop host's Back + Y does: the game on screen (None: the room), its
 /// title and a JPEG of `shot`. The cloud answers how many phones at the
@@ -301,8 +376,8 @@ pub(crate) fn start(players: usize) {
 /// with that link's QR code (hud.rs `bug_panel`), so a table without a
 /// linked phone is never told to use one.
 pub(crate) fn report_bug(game: Option<String>, title: Option<String>, shot: Option<&image::RgbaImage>) {
-    // The page's freeze watch sends a freeze just before this along to
-    // Sentry (freeze-watch.js splitscreenBugReported); nothing else is sent.
+    // Let the page associate manual feedback with an already reported
+    // freeze. The room's screenshot and bug report follow the cloud path.
     #[cfg(target_arch = "wasm32")]
     app::web::report("bug-report", game.as_deref().unwrap_or("room"));
     let screenshot = shot.and_then(jpeg_data_uri);

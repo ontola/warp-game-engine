@@ -15,6 +15,30 @@ A settled ragdoll keeps its pose after its rigid bodies leave the solver. `human
 
 Use `humans.set(id, {pose="hold", grip=grip, support=support, pitch=pitch, t=look})` to animate a two-handed prop over the current walk or run. In the facing body's frame, +Z points forward and +X toward the left shoulder. Supply the right shoulder-to-wrist offset and the right-to-left wrist spacing in metres at zero pitch. Positive pitch raises the prop. Set `t` between zero and one to blend the head into the look direction. Read `humans.joint(id,"hand_r")` after setting the pose to mount the prop at its fitted wrist. Each arm uses the same two-point contact solver as Growing Guns.
 
+## Speaking during a shot
+
+Call `humans.voice(id, level)` each simulation tick with an amplitude
+from zero to one. The fitted face responds independently of its body
+pose. When the samples stop the actor returns to the resting expression.
+This also lets an interrupted line release the face on a camera change.
+
+## Seated activities in Luau
+
+After setting a fitted actor's pose to `"sit"`, call
+`humans.seated(id, mode, seconds, gaze, speaking, height)` each tick.
+Use a continuous clock with a stable offset per resident, so activity
+resumes at the correct time when a room loads again. Supply the seat
+surface height above the actor's floor in metres (0.25 to 0.85).
+
+Use `"chat"` for conversation, passing the partner's direction relative
+to the actor in radians and a speaking weight from 0 to 1. Alternate
+that weight between speakers. For `"rest"`, `"phone"`, `"type"` and
+`"cat"`, pass zero for both gaze and speaking. These poses animate the
+body and hands. The game places props such as the phone using
+`humans.joint(id, "hand_r")` after the call. Changing the pose away
+from `"sit"` clears the activity. The function returns false if the actor
+is missing or no longer seated.
+
 ## Stadium playtest
 
 Play a full desktop Growing Guns match with one local player, three bots and the procedural spectators:
@@ -43,6 +67,32 @@ The Luau pool accepts ranges. Equal endpoints fix a trait.
 | androgen | androgen | 0–1, linked shaping of chin, jaw, brow, neck, shoulders and hips. A visual control with no clinical units |
 | angularity | angularity | 0–1, soft cheeks to more pronounced cheekbones |
 | age | age_years | 18–100 years. Defaults to 18–78, weighted toward younger adults |
+
+### Fitted formalwear
+
+The optional `tailoring` table in a `[humans.NAME]` profile adds formalwear
+to the fitted character. The actor keeps its normal face, skeleton, joint
+queries, clothing animation, speaking and seated poses.
+
+```toml
+[humans.reception]
+count = 1
+variety = 1
+height = [1.73, 1.73]
+garment = { top = "jacket", fit = "regular" }
+tailoring = { suit = "#313944", shirt = "#faf0db", tie = "#357569", belly = 0.3, haircut = "side_part" }
+```
+
+`suit` selects the jacket and matching trousers. Optional `shirt` and
+`tie` set the contrasting colours. Set `shades` to a frame colour to fit
+dark lenses to the head, or `moustache = true` to use the hair colour
+on the upper lip. All colours are sRGB hex. The `belly` control ranges
+from 0 to 1 and adds abdominal fullness to the existing body shape. On
+close-up profiles, `haircut` selects a grown style such as `"swept_back"`,
+`"side_part"`, `"crop"` or `"buzz"` with the person's own hairline and greying.
+Omitting the table preserves the seeded appearance.
+
+### Body proportions
 
 Weight is a visual control. Extreme weight-to-height ratios saturate to keep
 the mesh within the rig's range. The 64-byte GPU record stores three regional

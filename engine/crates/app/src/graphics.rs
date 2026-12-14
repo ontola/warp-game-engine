@@ -13,6 +13,9 @@
 //! defaults. A game maps the level onto its own content switches; it should
 //! not grow its own parameter for the same thing.
 
+#[path = "graphics/automatic.rs"]
+pub mod automatic;
+
 /// See the module docs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level { Low = 1, Medium = 2, High = 3 }

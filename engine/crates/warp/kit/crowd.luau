@@ -122,6 +122,8 @@ function methods:allocate(opts, candidates, observers)
 	if not actor then
 		local farthest, best = nil, 25
 		for other in self.active do
+			-- A guest sharing the update pass may own a different pool's slot.
+			if self.guests and self.guests[other] then continue end
 			local person = candidates[other]
 			if not person or person.externalPose or person.look % variety ~= opts.look % variety then continue end
 			local nearest = math.huge

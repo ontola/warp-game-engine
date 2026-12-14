@@ -1246,11 +1246,14 @@ fn grown_forest(scene: &mut Scene, mut trees: Vec<render::foliage_runtime::RootP
 }
 /// Whether the stage gets its venue (grandstands, crowd, finish portal, light
 /// masts), like Growing Guns' stadium: only at Warp's high graphics level
-/// (`WARP_GRAPHICS` / `?graphics=`), never on the minimum renderer (Quest),
-/// phones, Android or the browser unless high was chosen there.
+/// including a High scene selected by the browser host. The minimum
+/// renderer still cannot draw it.
 pub fn venue_on() -> bool {
-    use app::graphics::{chosen, Level};
-    let level = chosen();
+    use app::graphics::Level;
+    #[cfg(target_arch = "wasm32")]
+    let level = Some(app::web::device_level());
+    #[cfg(not(target_arch = "wasm32"))]
+    let level = app::graphics::chosen();
     // Diagnostic only (A/B timing): SPACERACER_VENUE=0 races without it.
     if std::env::var("SPACERACER_VENUE").is_ok_and(|v| v == "0") { return false; }
     if super::visuals::minimum() || level.is_some_and(|l| l < Level::High) { return false; }

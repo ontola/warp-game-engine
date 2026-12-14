@@ -35,6 +35,35 @@ game maps the level onto its own content switches instead of adding a
 parameter of its own: Growing Guns plays FULL on high, LOW on medium and
 MINIMUM on low (`Graphics::for_level`).
 
+## Automatic browser starts
+
+The Game Room describes each game's supported content presets and workload
+in `host/src/quality.rs`. `app::graphics::automatic::Session` plans a scene
+before loading it. Both background preparation and Play use this plan. A
+prepared scene is reusable for the same game, seat count and content level.
+A paused scene keeps its plan. The browser log records the selected preset,
+reason and initial resolution rung.
+
+WebGPU may provide only a vendor and architecture. These supply an initial
+hint when the description is empty. Without a usable hint the first estimate
+is conservative. Phones and software rendering keep the lighter preset.
+Growing Guns Auto starts at LOW or FULL. Games with fixed content such as
+Warp Theft Auto can still adapt their resolution.
+
+The session compares presented frame intervals with the current frame
+budget and accounts for resolution reductions. Loading, compilation,
+background preparation, hidden tabs and manual tuning do not train the
+estimate. After 45 settling frames, two slow 90-frame windows signal
+pressure. Three comfortable windows at the top rung are needed to raise the
+estimate. These thresholds are starting values for playtesting.
+
+A fast forward-rendered lobby cannot qualify a heavy game. A game can
+inform another with a comparable workload and seat count. Its own history
+takes priority on the next visit. After High fails, the same game and seat
+count stay on the lighter preset for the tab's lifetime. Existing in-game
+resolution control and between-round safeguards remain active. Nothing is
+persisted or sent by the estimator.
+
 ## Why the low tier is cheap
 
 A phone or tablet GPU draws the frame in small tiles in fast on-chip

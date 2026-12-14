@@ -1,7 +1,7 @@
 //! The warp runtime in a browser page: game folders fetched next to the
 //! page (what `engine/tools/build-web.py --warp` copies: `games/index.json`
-//! lists them, `games/NAME/files.json` their files) into the [`vfs`], one
-//! WebAudio output every game shares, and the page's query string. The
+//! lists them, `games/NAME/files.json` their files) into the [`vfs`],
+//! WebAudio for each game, and the page's query string. The
 //! pages themselves are examples/warp_web.rs (games only) and the Game
 //! Room's host/src/lib.rs (lobby first). See engine/docs/browser.md.
 
@@ -9,8 +9,7 @@ use crate::party::SeatInfo;
 use std::path::{Path, PathBuf};
 
 thread_local! {
-    /// The speakers and the synth mixer playing on them, opened once and
-    /// shared by every game the page switches to.
+    /// Android and callers that explicitly request a shared sender.
     static SOUND: std::cell::RefCell<Option<(app::sound::Speaker, audio::synth::SoundSender)>> = const { std::cell::RefCell::new(None) };
     /// The page host's seats and how often they changed ([`set_seats`]).
     static SEATS: std::cell::RefCell<(u64, Vec<SeatInfo>)> = const { std::cell::RefCell::new((0, Vec::new())) };
@@ -78,33 +77,65 @@ pub(crate) fn seats_after(version: u64) -> Option<(u64, Vec<SeatInfo>)> {
     SEATS.with(|s| { let s = s.borrow(); (s.0 > version).then(|| s.clone()) })
 }
 
-/// A sender into the page's one synth mixer, opening WebAudio the first time.
+/// A shared sender for hosts that don't park independent streams.
 pub fn sound() -> Option<audio::synth::SoundSender> {
-    SOUND.with(|s| {
-        let mut s = s.borrow_mut();
-        if s.is_none() {
-            let mut sender = None;
-            match app::sound::open(|rate, channels| {
-                let (tx, mix) = audio::synth::mixer(audio::synth::Layout::for_channels(channels), 128, rate);
-                tx.room(1.2, 0.4, 0.5);
-                sender = Some(tx);
-                Box::new(mix)
-            }) {
-                Ok(speaker) => {
-                    app::web::log(&format!("sound: {} Hz, {} channels", speaker.rate, speaker.channels));
-                    *s = Some((speaker, sender.expect("made in open")));
-                }
-                Err(e) => app::web::log(&format!("sound off: {e}")),
-            }
-        }
+    SOUND.with_borrow_mut(|s| {
+        if s.is_none() { *s = open_mixer(); }
         s.as_ref().map(|(_, tx)| tx.clone())
     })
 }
 
-/// The page's Luau games share one mixer ([`sound`]): silence it while a
-/// paused game waits behind the lobby (`Some(true)`), bring it back with
-/// the game (`Some(false)`), or end every voice of a game that quit
-/// (`None`). Opens nothing when no game made a sound yet.
+fn open_mixer() -> Option<(app::sound::Speaker, audio::synth::SoundSender)> {
+    let mut sender = None;
+    match app::sound::open(|rate, channels| {
+        let (tx, mix) = audio::synth::mixer(audio::synth::Layout::for_channels(channels), 128, rate);
+        tx.room(1.2, 0.4, 0.5);
+        sender = Some(tx);
+        Box::new(mix)
+    }) {
+        Ok(speaker) => {
+            app::web::log(&format!("sound: {} Hz, {} channels", speaker.rate, speaker.channels));
+            Some((speaker, sender.expect("made in open")))
+        }
+        Err(e) => { app::web::log(&format!("sound off: {e}")); None }
+    }
+}
+
+/// Each browser game owns its clock. A warm game cannot inherit an old
+/// sentence, and parking it does not stop host UI sounds or voice chat.
+#[cfg(target_arch = "wasm32")]
+pub(crate) struct GameAudio {
+    speaker: app::sound::Speaker,
+    parked: bool,
+    paused: bool,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl GameAudio {
+    pub(crate) fn park(&mut self, parked: bool, menu: bool) {
+        self.parked = parked;
+        self.menu(menu);
+    }
+
+    pub(crate) fn menu(&mut self, open: bool) {
+        let pause = self.parked || open;
+        if self.paused == pause { return; }
+        match self.speaker.pause_game(pause) {
+            Ok(()) => self.paused = pause,
+            Err(e) => app::web::log(&format!("game sound pause: {e}")),
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn game_audio() -> (Option<GameAudio>, Option<audio::synth::SoundSender>) {
+    let Some((speaker, sender)) = open_mixer() else { return (None, None) };
+    let mut output = GameAudio { speaker, parked: false, paused: false };
+    if app::web::preparing_in_background() { output.park(true, false); }
+    (Some(output), Some(sender))
+}
+
+/// Host audio is independent of a LuaGame's own start menu.
 pub fn hush(paused: Option<bool>) {
     // Rust games with their own speakers (Growing Guns) listen to this.
     app::sound::set_hushed(paused == Some(true));
@@ -185,9 +216,16 @@ pub async fn load(name: &str, players: Option<usize>) -> Result<(app::Config, cr
 /// plays (where it can't warm it in a worker), and finishes it with
 /// [`load_graphics`] when it starts.
 pub async fn load_scripts(name: &str, players: Option<usize>) -> Result<crate::LuaGame, String> {
+    load_scripts_if(name, players, || true).await?.ok_or_else(|| "load cancelled".into())
+}
+
+/// Keep the files in the virtual filesystem if Resume or a new selection
+/// arrives before init. No game audio or render hooks have been created yet.
+pub async fn load_scripts_if(name: &str, players: Option<usize>, wanted: impl FnOnce() -> bool) -> Result<Option<crate::LuaGame>, String> {
     let dir = fetch_game(name).await?;
     app::web::progress(Some(0.27), &format!("Starting {name}"));
     app::web::yield_to_browser().await;
+    if !wanted() { return Ok(None); }
     let t1 = web_time::Instant::now();
     let seats = SEATS.with(|s| { let s = s.borrow(); (s.0 > 0).then(|| s.1.clone()) });
     let over = crate::Overrides { fresh: true, players, seats, ..Default::default() };
@@ -204,16 +242,28 @@ pub async fn load_scripts(name: &str, players: Option<usize>) -> Result<crate::L
         unsafe impl Send for Fresh {}
         app::android::off_thread_low(move || crate::LuaGame::load_with_storage(&dir, &over, sound, crate::storage::Location::Memory).map(Fresh)).await?.0
     };
-    #[cfg(not(target_os = "android"))]
-    let game = crate::LuaGame::load_with_storage(&dir, &over, sound(), crate::storage::Location::Memory)?;
+    #[cfg(target_arch = "wasm32")]
+    let game = {
+        let (output, sender) = game_audio();
+        let mut game = crate::LuaGame::load_with_storage(&dir, &over, sender, crate::storage::Location::Memory)?;
+        game.web_audio = output;
+        game
+    };
     app::web::log(&format!("{name}: scripts loaded and init ran in {:.0} ms", t1.elapsed().as_secs_f32() * 1000.0));
-    Ok(game)
+    Ok(Some(game))
 }
 
 /// The second half of [`load`]: the renderer made ahead where the page can
 /// (a phone's helper thread, a browser's parallel compile), and the config.
-#[allow(unused_mut)]
 pub async fn load_graphics(name: &str, mut game: crate::LuaGame) -> Result<(app::Config, crate::LuaGame), String> {
+    let cfg = prepare_graphics(name, &mut game, None).await?.expect("foreground load always completes");
+    Ok((cfg, game))
+}
+
+/// During Up Next, return the partially prepared game to the room on a
+/// switch. Play can still take it, or a later room visit can continue.
+#[allow(unused_variables)]
+pub async fn prepare_graphics(name: &str, game: &mut crate::LuaGame, wanted: Option<&dyn Fn() -> bool>) -> Result<Option<app::Config>, String> {
     // On a phone the renderer (pipelines, buffers, texture arrays: seconds
     // on a tablet) is made on a helper thread, so the room keeps moving;
     // a browser has one thread and makes it in the game's first frame.
@@ -239,20 +289,48 @@ pub async fn load_graphics(name: &str, mut game: crate::LuaGame) -> Result<(app:
     if app::web::prewarm() && let Some(gpu) = app::web::gpu() {
         app::web::progress(Some(0.3), &format!("{name}: preparing the graphics"));
         app::web::yield_to_browser().await;
-        game.surface_ahead();
+        let interrupted = || wanted.is_some_and(|check| !check());
+        if interrupted() { return Ok(None); }
+        if wanted.is_some() {
+            let mut count = 0;
+            let mut slowest = 0.0_f32;
+            let mut total = 0.0;
+            loop {
+                let start = web_time::Instant::now();
+                if !game.fit_next_human() { break; }
+                let ms = start.elapsed().as_secs_f32() * 1000.0;
+                count += 1;
+                total += ms;
+                slowest = slowest.max(ms);
+                if count == 1 { app::web::log(&format!("{name}: fitting people between frames")); }
+                app::web::yield_to_browser().await;
+                if interrupted() { return Ok(None); }
+            }
+            if count > 0 { app::web::log(&format!("{name}: fitted {count} identities in {total:.0} ms, longest {slowest:.0} ms")); }
+        }
+        let started = web_time::Instant::now();
         let (scene, light) = game.scene_for_renderer(u64::from(gpu.limits.max_storage_buffer_binding_size))?;
+        if wanted.is_some() {
+            app::web::log(&format!("{name}: attached scene in {:.0} ms", started.elapsed().as_secs_f32() * 1000.0));
+            app::web::yield_to_browser().await;
+            if interrupted() { game.restore_scene(scene); return Ok(None); }
+        }
         // Firefox: the compact shade, as the room (app::web::game_compact);
         // the stand-ins and the real renderer alike, or the real one
         // compiles a pipeline the stand-ins never asked for.
         let compact = app::web::game_compact();
         let kept = app::web::prewarm_with(&gpu, name, || {
+            if interrupted() { return None; }
+            game.surface_ahead();
             render::frame::set_force_compact_shade(compact);
             let r = render::Renderer::with_generated_streaming(&gpu, &scene, &light, true);
             r.warm_later_pipelines(&gpu);
             render::frame::set_force_compact_shade(false);
-            r
+            Some(r)
         }).await;
         app::web::yield_to_browser().await;
+        if interrupted() { game.restore_scene(scene); return Ok(None); }
+        game.surface_ahead();
         let t2 = web_time::Instant::now();
         render::startup_profile::force(true);
         // In an error scope, as the first frame made it with a surface.wgsl
@@ -263,13 +341,13 @@ pub async fn load_graphics(name: &str, mut game: crate::LuaGame) -> Result<(app:
         render::frame::set_force_compact_shade(compact);
         let renderer = render::validated(&gpu, || render::Renderer::with_generated_streaming(&gpu, &scene, &light, true));
         render::frame::set_force_compact_shade(false);
-        let renderer = renderer?;
         render::startup_profile::force(false);
+        let renderer = renderer?;
         drop(kept);
         if let Some(p) = renderer.startup_profile() { app::web::log(&format!("{name}: renderer made ahead in {:.0} ms: {}", t2.elapsed().as_secs_f32() * 1000.0, p.slowest(6))); }
         game.set_renderer_ahead(renderer, scene);
         app::web::prepared();
     }
     let cfg = app::Config { title: game.cfg.title.clone(), size: game.cfg.size, tick_hz: game.cfg.tick_rate, keyboard: true, pointer: false, ..Default::default() };
-    Ok((cfg, game))
+    Ok(Some(cfg))
 }

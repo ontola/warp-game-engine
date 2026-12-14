@@ -206,7 +206,7 @@ mod tests {
         let x = (room.min.x + room.max.x) * 0.5;
         let sun = Vec3::new(0.2, 0.9, 0.4).normalize();
         let shirt = |inset: f32| {
-            let p = Vec3::new(x, 1.25, room.max.z - inset);
+            let p = Vec3::new(x, room.min.y + 1.25, room.max.z - inset);
             let (sky, emission, _) = sampler.trace(&geometry, p, sun, &lamps, 2., false);
             (sky.irradiance(Vec3::Z), emission.irradiance(Vec3::Z))
         };

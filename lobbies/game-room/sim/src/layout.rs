@@ -24,11 +24,13 @@ const fn p(x0: f64, x1: f64, top: f64, depth: f64) -> Platform {
 /// Players on it stand in front of the Up next cabinet beside it (its
 /// titles are at z -1.64): never hidden behind it (Joep, 2026-11-27).
 pub const TV_CONSOLE: Platform = p(-3.3, 3.3, 0.9, -1.45);
+/// The low stand with the browser host's privacy switch.
+pub const DISPLAY_STAND: Platform = p(DISPLAY.0, DISPLAY.1, 0.8, -1.75);
 
 pub const PLATFORMS: [Platform; 16] = [
     // Game bookcase and the display stand.
     p(-10.3, -8.9, 2.65, -1.95),
-    p(-8.7, -6.5, 0.8, -1.75),
+    DISPLAY_STAND,
     // Shelves on the left wall.
     p(-11.6, -8.6, 4.7, -2.0),
     p(-7.4, -5.2, 5.9, -2.0),

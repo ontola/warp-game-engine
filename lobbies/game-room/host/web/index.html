@@ -37,9 +37,18 @@ html.no-poster #warp-progress::before{display:none}
 #web-game-links a{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border:0;border-radius:12px;background:rgba(255,255,255,.1);color:var(--text);font-weight:800;text-decoration:none}
 #web-game-links a:hover,#web-game-links a:focus-visible{background:var(--violet-deep);color:#fff}
 #warp-progress.direct-games #warp-game,#warp-progress.direct-games #warp-track,#warp-progress.direct-games #warp-join,#warp-progress.direct-games .hints{display:none}
-#warp-track{height:10px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden}
-#warp-bar{height:100%;width:0;border-radius:999px;background:var(--amber);transition:width .3s ease}
-#warp-step{text-align:center;color:var(--muted);font-size:15px;min-height:1.5em}
+#warp-track,.curtain-track{height:10px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden}
+.load-fill{height:100%;border-radius:999px;background:var(--amber);transform-origin:left center;transition:transform .18s linear}
+/* A moving segment means there is no measured total for this step. The
+   compositor can keep it moving while the engine builds the scene. */
+.load-fill.busy{width:28%;animation:warp-activity 1.15s ease-in-out infinite alternate;transition:none}
+@keyframes warp-activity{from{transform:translateX(0)}to{transform:translateX(257%)}}
+#warp-progress[hidden] .load-fill{animation-play-state:paused}
+@media (prefers-reduced-motion:reduce){
+  .load-fill{transition:none}
+  .load-fill.busy{animation:none;width:auto;background:repeating-linear-gradient(115deg,var(--amber) 0 8px,transparent 8px 14px)}
+}
+#warp-step,#warp-curtain-step{text-align:center;color:var(--muted);font-size:15px;min-height:1.5em;font-variant-numeric:tabular-nums}
 .hints{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin:0;padding:0;list-style:none}
 .hints li{padding:8px 14px;border-radius:999px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08);color:var(--text);font-size:14px}
 .hints b{color:var(--amber);font-weight:800}
@@ -190,9 +199,6 @@ body.debug #warp-games{display:flex!important}
 #warp-curtain-game img:not([src]){display:none}
 #warp-curtain-game span{display:block;color:var(--muted);font-size:15px}
 #warp-curtain-game strong{display:block;font-size:clamp(24px,4vw,40px);font-weight:800;line-height:1.15}
-#warp-curtain .curtain-track{height:10px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden}
-#warp-curtain-bar{height:100%;width:100%;border-radius:999px;background:var(--amber);transform-origin:left center;transform:scaleX(.02);transition:transform .4s ease}
-#warp-curtain-step{text-align:center;color:var(--muted);font-size:15px;min-height:1.5em}
 #warp-curtain .curtain-dots{display:flex;gap:10px;justify-content:center}
 #warp-curtain .curtain-dots i{width:10px;height:10px;border-radius:50%;background:var(--lilac);animation:curtain-dot 1.2s ease-in-out infinite}
 #warp-curtain .curtain-dots i:nth-child(2){animation-delay:.2s}
@@ -220,8 +226,8 @@ html:not([data-qr]) #curtain-join{display:none}
   </div>
   <div id="warp-game" hidden><img id="warp-cover" alt=""><div><span>Loading</span><strong id="warp-game-title"></strong></div></div>
   <div class="loader">
-    <div id="warp-track"><div id="warp-bar"></div></div>
-    <div id="warp-step">Loading</div>
+    <div id="warp-track" role="progressbar" aria-labelledby="warp-step"><div id="warp-bar" class="load-fill busy"></div></div>
+    <div id="warp-step">Starting Splitscreen Club</div>
     <nav id="web-game-links" aria-label="Play a game directly" hidden></nav>
   </div>
   <ul class="hints">
@@ -237,7 +243,7 @@ html:not([data-qr]) #curtain-join{display:none}
 </div>
 <div id="warp-curtain" role="status" hidden>
   <div id="warp-curtain-game"><img id="warp-curtain-cover" alt=""><div><span>Loading</span><strong id="warp-curtain-title"></strong></div></div>
-  <div class="loader"><div class="curtain-track"><div id="warp-curtain-bar"></div></div><div id="warp-curtain-step">Loading</div></div>
+  <div class="loader"><div class="curtain-track" role="progressbar" aria-labelledby="warp-curtain-step"><div id="warp-curtain-bar" class="load-fill busy"></div></div><div id="warp-curtain-step">Loading</div></div>
   <div class="curtain-dots" aria-hidden="true"><i></i><i></i><i></i></div>
   <div class="curtain-hints">
     <div id="curtain-back"><kbd id="curtain-back-key" class="pill">Back</kbd><span>Back to the lobby</span></div>
@@ -273,28 +279,45 @@ import {connectStories} from './stories/editor.js';
 // ?debug shows the engine log and the game buttons.
 if (new URLSearchParams(location.search).has('debug')) document.body.classList.add('debug');
 const box = document.getElementById('warp-progress'), log = document.getElementById('warp-log'), bar = document.getElementById('warp-bar'), step = document.getElementById('warp-step');
-const show = (f, t) => { bar.style.width = (f * 100).toFixed(1) + '%'; step.textContent = t; };
+// Engine fractions mix estimates, previous loads and fixed milestones.
+// Only a byte, file or pipeline count measures progress within this step.
+function showStep(fill, label, text, done, total) {
+  const track = fill.parentElement;
+  const count = text.match(/(?:^|[\s(])(\d+)\s*\/\s*(\d+)(?=[\s)]|$)/);
+  if (count && total == null) { done = Number(count[1]); total = Number(count[2]); }
+  const measured = Number.isSafeInteger(done) && Number.isSafeInteger(total) && total > 0 && done >= 0 && done <= total;
+  track.hidden = /^(?:Could not start|WebGPU could not start|Stopped:|This device's WebGPU offers)/i.test(text);
+  fill.classList.toggle('busy', !measured);
+  fill.style.transform = measured ? 'scaleX(' + done / total + ')' : '';
+  if (measured) track.setAttribute('aria-valuenow', (100 * done / total).toFixed(1));
+  else track.removeAttribute('aria-valuenow');
+  if (label.textContent !== text) label.textContent = text;
+}
+const show = (text, done, total) => showStep(bar, step, text, done, total);
 // What the engine shows on this page (app::web `page`, engine/docs/browser.md
 // "The page"): its loading box, its log, and the curtain over the room
 // while a game loads. The engine knows these hooks, not this page's elements.
 {
   const curtain = document.getElementById('warp-curtain'), cBar = document.getElementById('warp-curtain-bar'), cStep = document.getElementById('warp-curtain-step');
   window.warpPage = {
-    progress(f, t) { box.hidden = f === null; if (f !== null) bar.style.width = (f * 100).toFixed(1) + '%'; step.textContent = t; },
+    progress(f, t, done, total) {
+      box.hidden = f === null;
+      if (!box.hidden) show(t, done, total);
+      else step.textContent = t;
+    },
     log(text) { log.textContent = text; },
     curtain(title, cover) {
       if (title === null) { curtain.hidden = true; return; }
       document.getElementById('warp-curtain-title').textContent = title;
       const img = document.getElementById('warp-curtain-cover');
       if (cover) img.src = cover; else img.removeAttribute('src');
-      cStep.textContent = 'Loading';
+      showStep(cBar, cStep, 'Loading ' + title);
       // The room's code, as on the loading screen (#warp-join), for phones.
       document.getElementById('curtain-qr').innerHTML = document.getElementById('warp-qr').innerHTML;
       document.getElementById('curtain-code').textContent = document.getElementById('warp-code').textContent;
-      cBar.style.transform = 'scaleX(0.02)';
       curtain.hidden = false;
     },
-    curtainProgress(f, t) { cBar.style.transform = `scaleX(${f.toFixed(3)})`; cStep.textContent = t; },
+    curtainProgress(f, t, done, total) { showStep(cBar, cStep, t, done, total); },
   };
 }
 // The cloud room, registered while the engine downloads, so the phone QR
@@ -380,25 +403,34 @@ if (opening) window.clubGameLibrary().then(list => {
 }).catch(() => {});
 // Once the room is on screen, later loading (a game) is a small card.
 new MutationObserver(() => { if (box.hidden) box.classList.add('later'); }).observe(box, { attributes: true, attributeFilter: ['hidden'] });
-// Download the wasm with byte progress (the first 30 % of the bar); the
-// engine reports the later steps itself.
+function bytesLabel(n) {
+  if (n < 1000) return n + ' B';
+  return n < 1e6 ? Math.floor(n / 1000) + ' kB' : (n / 1e6).toFixed(1) + ' MB';
+}
+// Content-Length for compressed responses measures the transfer, while
+// the reader yields decoded bytes. Only compare like-for-like counts.
 async function wasm() {
+  show('Downloading the game engine');
   const r = await fetch('pkg/terrain_fly_bg.wasm');
   if (!r.ok) throw new Error('pkg/terrain_fly_bg.wasm: HTTP ' + r.status);
-  const total = +r.headers.get('content-length') || 0, parts = [];
+  const encoding = r.headers.get('content-encoding');
+  const total = !encoding || encoding.toLowerCase() === 'identity' ? Number(r.headers.get('content-length')) : 0;
+  const parts = [];
   let got = 0;
   for (const reader = r.body.getReader();;) {
     const { done, value } = await reader.read();
     if (done) break;
     parts.push(value); got += value.length;
-    // A compressed download has no total we can use: show the bytes so far.
-    show(total && got <= total ? 0.3 * got / total : Math.min(0.28, 0.3 * got / 27e6), `Downloading the club (${(got / 1e6).toFixed(0)} MB)`);
+    const of = Number.isSafeInteger(total) && total >= got && total > 0 ? ' of ' + bytesLabel(total) : '';
+    show('Downloading the game engine · ' + bytesLabel(got) + of, got, total);
   }
+  show('Preparing the game engine');
   return new Blob(parts).arrayBuffer();
 }
 // A browser can run an HTML game even when it cannot render the 3D lobby.
 async function showDirectGames(reason) {
-  show(0, reason);
+  bar.parentElement.hidden = true;
+  step.textContent = reason;
   try {
     const games = await window.clubGameLibrary();
     const links = document.getElementById('web-game-links');
@@ -514,10 +546,18 @@ window.splitscreenEarlyKeyboard = 0;
 }
 const android = /Android/i.test(navigator.userAgent);
 
+show('Checking browser graphics support');
 if (!navigator.gpu) showDirectGames(android
   ? 'This browser has no WebGPU. Open this page in Chrome, or host from the Splitscreen Club app.'
   : 'Splitscreen Club needs WebGPU: open this page in Chrome or Edge on a computer.');
 // WebGPU there, but no adapter for this device's GPU (blocklisted or too old).
-else navigator.gpu.requestAdapter().catch(() => null).then(a => a ? wasm() : Promise.reject('no adapter')).then(async bytes => { show(0.3, 'Starting'); const module = await WebAssembly.compile(bytes); await init({module_or_path: module}); connectStories(window.warp, module); window.warpWasmModule = module; })
+else navigator.gpu.requestAdapter().catch(() => null).then(a => a ? wasm() : Promise.reject('no adapter')).then(async bytes => {
+    show('Compiling the game engine');
+    const module = await WebAssembly.compile(bytes);
+    show('Starting the game engine');
+    await init({module_or_path: module});
+    connectStories(window.warp, module);
+    window.warpWasmModule = module;
+  })
   .catch(e => { if (e === 'no adapter') { showDirectGames("This device's GPU isn't supported by this browser's WebGPU." + (android ? ' Try Chrome, or host from the Splitscreen Club app.' : ' Try Chrome or Edge, with hardware acceleration on.')); return; } showDirectGames('Could not start: ' + e); window.splitscreenReport?.('start-failed', e instanceof Error ? e.message : String(e), e?.stack); log.textContent += 'start failed: ' + e + '\n'; console.error(e); });
 </script></body></html>

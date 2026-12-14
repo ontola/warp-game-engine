@@ -528,7 +528,7 @@ pub fn draw(lobby: &Lobby, c: &mut Canvas, size: [u32; 2]) {
         c.clip_to(Some(open));
         let k = 0.8;
         let loading = lobby.host.loading_shown(game);
-        if let Some(percent) = loading {
+        if let Some(activity) = loading {
             let bh = (34.0 * scale * k).floor();
             let band = [r[0], r[1] + r[3] - bh * 1.9, r[2], bh * 1.9];
             c.rect(band, rgba(0.03, 0.03, 0.06, 0.85 * fade));
@@ -536,7 +536,7 @@ pub fn draw(lobby: &Lobby, c: &mut Canvas, size: [u32; 2]) {
             let fs = (bh * 0.5).floor();
             c.text(faces.bold, [open[0], band[1] + bh * 0.75], &label, TextAlign::Center, open[2], fs, crate::lobby::AMBER.with_alpha(fade));
             let bar = [r[0] + bh * 0.5, band[1] + bh * 1.15, r[2] - bh, bh * 0.28];
-            crate::paint::progress(c, bar, percent / 100.0, fade);
+            crate::paint::loading_bar(c, bar, activity, lobby.host.time, fade);
         }
         let reason = games.get(i).map(|g| Some(lobby.host.shortfall(g)).filter(|r| !r.is_empty()).unwrap_or_else(|| lobby.host.hardware_note(g))).unwrap_or_default();
         if !reason.is_empty() {
@@ -647,7 +647,7 @@ pub fn draw(lobby: &Lobby, c: &mut Canvas, size: [u32; 2]) {
         let buttons_right = layout.buttons.iter().map(|(_, r)| r[0] + r[2]).fold(0.0, f32::max);
         let buttons_bottom = layout.buttons.iter().map(|(_, r)| r[1] + r[3]).fold(0.0, f32::max);
         let shown = queue.len().min(4);
-        let title_of = |e: &crate::host::Entry| match lobby.host.loading_shown(&e.game) { Some(_) => format!("{}  {}%", e.title, lobby.host.loading_percent(&e.game)), None => e.title.clone() };
+        let title_of = |e: &crate::host::Entry| match lobby.host.loading_shown(&e.game) { Some(bar) => format!("{}  {}", e.title, bar.suffix()), None => e.title.clone() };
         // Measured as at 100%: the panel keeps its width while the
         // percentage counts up (Joep, 28 November: it moved).
         let widest = |e: &crate::host::Entry| match lobby.host.loading_shown(&e.game) { Some(_) => format!("{}  100%", e.title), None => e.title.clone() };
@@ -688,12 +688,11 @@ pub fn draw(lobby: &Lobby, c: &mut Canvas, size: [u32; 2]) {
                         c.rect(tr, color.darkened(0.4).with_alpha(fade));
                     }
                 }
-                let loading = lobby.host.loading_shown(&e.game).is_some();
                 let x = tr[0] + tr[2] + fs * 0.6;
                 c.text(faces.regular, [x, mid + fs * 0.36], &e.title, TextAlign::Left, -1.0, fs, TEXT.with_alpha(fade));
-                if loading {
+                if let Some(bar) = lobby.host.loading_shown(&e.game) {
                     let x = x + render::hud::measure(&format!("{}  ", e.title), faces.regular, fs)[0];
-                    c.text(faces.regular, [x, mid + fs * 0.36], &format!("{}%", lobby.host.loading_percent(&e.game)), TextAlign::Left, -1.0, fs, crate::lobby::AMBER.with_alpha(fade));
+                    c.text(faces.regular, [x, mid + fs * 0.36], &bar.suffix(), TextAlign::Left, -1.0, fs, crate::lobby::AMBER.with_alpha(fade));
                 }
             }
             if queue.len() > shown {

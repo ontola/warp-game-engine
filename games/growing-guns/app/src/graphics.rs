@@ -185,6 +185,16 @@ fn base_apple_chip(name:&str)->bool {
 }
 #[cfg(test)] mod tests {
     use super::*;
+    #[test] fn browser_auto_levels_preserve_characters() {
+        use app::graphics::Level;
+        assert_eq!(Graphics::for_level(Level::High), Graphics::FULL);
+        assert_eq!(Graphics::for_level(Level::Medium), Graphics::LOW);
+        assert_eq!(Graphics::for_level(Level::Low), Graphics::MINIMUM);
+        for level in [Level::Medium, Level::High] {
+            let g = Graphics::for_level(level);
+            assert!(g.characters && !g.minimal_forward);
+        }
+    }
     #[test] fn low_changes_only_visual_budgets() {
         assert!(Graphics::LOW.stadium && Graphics::LOW.stadium_lite && !Graphics::FULL.stadium_lite && !Graphics::LOW.sky_occlusion);
         assert_eq!(Graphics::LOW.debris_count(900),57);

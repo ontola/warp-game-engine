@@ -43,6 +43,8 @@ pub mod back_chord;
 pub mod bench;
 #[cfg(any(target_arch = "wasm32", test))]
 mod room_lighting;
+#[cfg(any(target_arch = "wasm32", test))]
+mod room_readiness;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 /// A game in a Web Worker with its own canvas (the browser's warm game).
@@ -195,6 +197,10 @@ pub struct QualityPolicy {
 }
 
 pub trait Game {
+    /// The page is keeping this game behind the room, or bringing it back.
+    #[cfg(target_arch = "wasm32")]
+    fn web_parked(&mut self, _parked: bool) {}
+
     /// Override this to supply all quality settings together.
     fn quality_policy(&self) -> QualityPolicy {
         QualityPolicy {

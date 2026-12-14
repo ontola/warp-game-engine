@@ -209,6 +209,18 @@ impl AdaptiveQuality {
     }
 
     pub fn slider(&self) -> Slider { self.slider }
+
+    /// Begin a presentation at a previously sustainable resolution. A user's
+    /// slider still wins, and the normal controller can climb again.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn start_at(&mut self, rung: usize, now: Instant) {
+        self.idle();
+        self.level = rung.clamp(self.slider.best, LADDER.len() - 1);
+        self.changed = now;
+        self.probing = None;
+        self.try_up = FIRST_TRY_UP;
+    }
+
     pub fn set_enabled(&mut self, enabled: bool) {
         if self.enabled != enabled {
             self.enabled = enabled;
