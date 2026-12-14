@@ -2,6 +2,7 @@
 -- Each walker looks up only that block's one or two ground floors.
 local city = require("world")
 local room = require("room")
+local don = require("biscotti")
 local interiors = {}
 local ENTER, LEAVE, OPEN = 4.5, 7, 1.25
 local BIAS = vector.create(.02,.02,.02)
@@ -25,7 +26,7 @@ function interiors.new(buildings)
 		end
 	end
 	room.warm(buildings)
-	return {lots = lots, active = {}, activities = {}, facades = {}, count = 0}
+	return {lots = lots, active = {}, activities = {}, facades = {}, contacts={}, count = 0}
 end
 
 local function smooth(x)
@@ -39,17 +40,41 @@ local function detail(distance)
 	return smooth((ENTER-distance)/(ENTER-OPEN))
 end
 
-local function visit(stream, buildings, seat)
+local function visit(stream, layout, seat)
 	seat.building, seat.doorway, seat.nearRoom = nil, nil, nil
 	seat.doorBlend = 0
 	local pos = seat.pos
-	if seat.mode ~= "walk" or pos.y < -0.5 or pos.y > 1.5 then return nil end
+	if seat.inLift then
+		local tower=layout.towers[seat.inLift]
+		local c=tower.car
+		if not c.level then
+			seat.doorBlend=1
+			-- Furnish behind closed doors. Arrival alone grants occupancy.
+			if c.duration-c.time<.55 then return tower.rooms[c.dest],0 end
+			return nil
+		end
+	end
+	-- A flight past an office never requests its room. Only lift passengers
+	-- have a floor ticket, invalidated by a respawn or story relocation.
+	local upper = layout.floors[seat.floorId]
+	if upper then
+		if seat.mode=="walk" and pos.y>=upper.y-.2 and pos.y<upper.y+upper.h
+			and math.abs(pos.x-upper.x)<upper.w/2 and math.abs(pos.z-upper.z)<upper.d/2 then
+			seat.building, seat.doorBlend = upper.id, 1
+			return upper.id, 0
+		end
+		seat.floorId = nil
+	end
+	if seat.mode ~= "walk" then return nil end
+	local buildings = layout.buildings
 	local ids = stream.lots[city.block_index(pos.x, pos.z)]
 	if not ids then return nil end
 
 	local nearest, door, best, second = nil, math.huge, math.huge, math.huge
 	for _, id in ids do
 		local b = buildings[id]
+		if b.damage==4 then continue end
+		if pos.y<b.y-.5 or pos.y>b.y+1.5 then continue end
 		if math.abs(pos.x-b.x)<b.w/2 and math.abs(pos.z-b.z)<b.d/2 then
 			seat.building, seat.doorBlend = id, 1
 			return id, 0
@@ -57,7 +82,7 @@ local function visit(stream, buildings, seat)
 		local radius = if stream.active[id] then LEAVE else ENTER
 		if math.abs(pos.x-b.x)>b.w/2+radius or math.abs(pos.z-b.z)>b.d/2+radius then continue end
 		local dx, dz = pos.x-b.door.x, pos.z-b.door.z
-		local doorSq = dx*dx + dz*dz + pos.y*pos.y
+		local doorSq = dx*dx + dz*dz + (pos.y-b.door.y)^2
 		local distanceSq = math.min(doorSq, room.window_distance_sq(b,pos))
 		if distanceSq > radius*radius then continue end
 		if distanceSq < best then
@@ -80,7 +105,7 @@ end
 -- The original shell shows the most opaque view. Each less opaque view
 -- that still needs shell pixels gets a private GPU coverage mask. Most
 -- rooms need no extra entities at all, including one fully entered alone.
-local function cover(b, facade, views, absent)
+local function cover(b, facade, views, absent, riders)
 	local highest = 0
 	for _, view in views do
 		highest = math.max(highest, if view.room==b.id then view.coverage else 255)
@@ -93,7 +118,7 @@ local function cover(b, facade, views, absent)
 		local copy = facade.copies[i]
 		if coverage>0 and coverage<highest then
 			if not copy then
-				local id = world.spawn("cube",{pos=vector.create(b.x,b.h/2,b.z), size=facade.size,
+				local id = world.spawn("cube",{pos=vector.create(b.x,b.y+b.h/2,b.z), size=facade.size,
 					color=b.color,surface=facade.surface,coverage=coverage/255,metal=absent/7,
 					hide_views=255-bit,solid=false})
 				facade.copies[i] = {id=id,coverage=coverage}
@@ -106,73 +131,155 @@ local function cover(b, facade, views, absent)
 	for i, copy in facade.copies do
 		if not views[i] then world.remove(copy.id); facade.copies[i]=nil end
 	end
+	hide=bit32.bor(hide,riders or 0)
 	if highest~=facade.coverage or hide~=facade.hide then
-		world.set(b.shell,{size=facade.size,solid=false,visible=highest>0,hide_views=hide,coverage=highest/255})
+		world.set(b.shell,{size=facade.size,solid=false,visible=highest>0,hide_views=hide,
+			coverage=if (b.level or 0)>0 then false else highest/255})
 		facade.coverage, facade.hide = highest, hide
 	end
 end
 
-local function lightRoom(b, pieces)
-	local v = vector.create
-	local color = if b.kind == "hotel" then "#ffce99" elseif b.kind == "office" then "#fff0d9" else "#dfedff"
-	local panels = {}
-	for _, x in {-1, 1} do
-		for _, z in {-1, 1} do
-			table.insert(panels, {pos = v(b.x + x*b.w*.23, b.h-.29, b.z + z*b.d*.22),
-				width = 1.5, depth = .6, color = color,
-				intensity = if b.kind == "hotel" then 700 else 1250, range = 18})
-		end
-	end
+local function lightRoom(b, pieces, panels, activities)
+	-- A bake should not leave a permanent shadow of moving doors or pets.
+	local moving,static={},{}
+	for _,leaf in b.leaves or {} do moving[leaf.id]=true end
+	local cat=activities[1] and activities[1].cat
+	if cat then moving[cat.body],moving[cat.head],moving[cat.tail]=true,true,true end
+	for _,id in pieces do if not moving[id] then table.insert(static,id) end end
 	local lower, upper = room.light_bounds(b)
 	lights.room(b.id, {min = lower, max = upper,
-		entities = pieces, panels = panels})
+		entities = static, panels = panels})
 end
 
-function interiors.release_unused(stream, buildings, seats)
-	local wanted, views = {}, {}
+-- Also used at the instant a lot is cleared, which may fall after this
+-- tick's streaming pass. A discarded ceiling must never mask the ruins.
+function interiors.release(stream,b)
+	local id=b.id
+	local pieces=stream.active[id]
+	if not pieces then return end
+	lights.room(id,nil)
+	for _,piece in pieces do world.remove(piece) end
+	local facade=stream.facades[id]
+	if facade then
+		for _,copy in facade.copies do world.remove(copy.id) end
+		stream.facades[id]=nil
+	end
+	b.leaves,b.slide,b.mats,b.floorFinish=nil,nil,nil,nil
+	stream.contacts[id]=nil
+	local intact=b.damage~=4
+	world.set(b.shell,{size=vector.create(b.w,b.h,b.d),visible=intact,solid=intact,
+		hide_views=stream.riders[b.lift] or 0,coverage=false})
+	stream.active[id],stream.activities[id]=nil,nil
+	stream.count-=1
+end
+
+function interiors.release_unused(stream, layout, seats)
+	local wanted, views, riders = {}, {}, {}
 	-- View indices are reassigned when the roster changes. Player IDs survive
 	-- those changes and cannot be used as bits in the renderer's view mask.
 	for _, info in players.list() do
 		local seat = seats[info.id]
 		if not seat then continue end
-		local id, coverage = visit(stream, buildings, seat)
+		local id, coverage = visit(stream, layout, seat)
 		if id then wanted[id] = true end
 		if info.view~=nil and not views[info.view] then
 			views[info.view] = {room=id,coverage=coverage}
+			if seat.inLift then riders[seat.inLift]=(riders[seat.inLift] or 0)+2^info.view end
 		end
 	end
+	-- The cheap closed block of a vacant floor fills the whole shaft.
+	-- Only hide those blocks for the views inside its car.
+	for index,tower in layout.towers do
+		if riders[index]~=(stream.riders and stream.riders[index]) then
+			for _,id in tower.rooms do
+				if not stream.active[id] then
+					local b=layout.buildings[id] or layout.floors[id]
+					world.set(b.shell,{hide_views=riders[index] or 0})
+				end
+			end
+		end
+	end
+	stream.riders=riders
 	stream.facades = stream.facades or {}
 	-- Release first so a four-player move between city blocks never needs eight rooms.
-	for id, pieces in stream.active do
+	for id in stream.active do
 		if not wanted[id] then
-			lights.room(id, nil)
-			for _, piece in pieces do world.remove(piece) end
-			local facade, b = stream.facades[id], buildings[id]
-			if facade then
-				for _, copy in facade.copies do world.remove(copy.id) end
-				stream.facades[id] = nil
-			end
-			world.set(b.shell,{size=vector.create(b.w,b.h,b.d),visible=true,solid=true,hide_views=0,coverage=false})
-			stream.active[id], stream.activities[id] = nil, nil
-			stream.count -= 1
+			interiors.release(stream,layout.buildings[id] or layout.floors[id])
 		end
 	end
 	return wanted, views
 end
 
-function interiors.load_visible(stream, buildings, wanted, views)
+function interiors.load_visible(stream, layout, wanted, views)
 	for id in wanted do
-		local b = buildings[id]
+		local b = layout.buildings[id] or layout.floors[id]
 		if not stream.active[id] then
-			stream.active[id], stream.activities[id] = room.build(b)
-			lightRoom(b, stream.active[id])
+			local pieces,activities,panels = room.build(b)
+			stream.active[id], stream.activities[id] = pieces,activities
+			lightRoom(b,pieces,panels,activities)
+			if b.suite then don.build(pieces,activities) end
+			-- A small pool of moving contact shadows, shared across views.
+			-- Full coverage suppresses shadow casting by the decals themselves.
+			local slots={}
+			stream.contacts[id]=slots
+			for i=1,#activities+4 do
+				local floor=b.floorFinish
+				local part=world.spawn("cube",{color=floor.color,surface=floor.surface+12,coverage=1,
+					size=vector.create(1.02,.002,1.32),visible=false,solid=false,tag="floor_contact"})
+				table.insert(pieces,part)
+				slots[i]={id=part}
+			end
 			stream.count += 1
 		end
 		if not stream.facades[id] then
-			stream.facades[id] = {surface=b.proxySurface or world.get(b.shell).surface,
+			stream.facades[id] = {surface=b.proxySurface or b.surface,
 				size=vector.create(b.w,b.h,b.d)+BIAS,copies={}}
 		end
-		cover(b,stream.facades[id],views,stream.windowAbsences and stream.windowAbsences[id] or 0)
+		-- An upper floor has only fully inside/outside views, so cover()
+		-- never needs a fading copy. Keep the opaque tower in other views.
+		cover(b,stream.facades[id],views,stream.windowAbsences and stream.windowAbsences[id] or 0,stream.riders[b.lift])
+	end
+end
+
+-- Compact lighting profiles bake fixtures without moving people. Match
+-- the grain and grout of the surface underneath a soft foot contact on
+-- every profile. Keep these out of the static room lighting geometry.
+local function contact(slot,b,pos)
+	if not pos or math.abs(pos.y-b.y)>.12
+		or math.abs(pos.x-b.x)>b.w/2-.49 or math.abs(pos.z-b.z)>b.d/2-.65 then
+		if slot.at then world.set(slot.id,{visible=false}); slot.at=nil end
+		return
+	end
+	if slot.at==pos then return end
+	local y,finish=b.y+.024,b.floorFinish
+	for _,mat in b.mats do
+		if math.abs(pos.x-mat.pos.x)<mat.w/2-.51 and math.abs(pos.z-mat.pos.z)<mat.d/2-.66 then
+			y,finish=mat.pos.y,mat.finish
+		end
+	end
+	local center=vector.create(pos.x,y+.003,pos.z)
+	if not slot.at or slot.finish~=finish then
+		world.set(slot.id,{pos=center,visible=true,color=finish.color,
+			surface=if finish.surface then finish.surface+12 else 38})
+	else world.place(slot.id,center) end
+	slot.at,slot.finish=pos,finish
+end
+
+function interiors.shadows(stream,cityState,pop,seats)
+	for id,slots in stream.contacts do
+		local b=cityState.buildings[id] or cityState.floors[id]
+		local n=0
+		for _,index in pop.rooms[id] do
+			local c=pop.residents[index]
+			n+=1
+			contact(slots[n],b,if pop.pedestrians.active[index] and c.active and not c.impact then c.pos else nil)
+		end
+		for _,p in seats do
+			if p.building~=id or p.inLift or p.impact or n==#slots then continue end
+			n+=1
+			contact(slots[n],b,p.pos)
+		end
+		for i=n+1,#slots do contact(slots[i],b,nil) end
 	end
 end
 

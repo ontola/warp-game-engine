@@ -42,6 +42,7 @@ fn downtown_draws_a_full_crowd_from_deterministic_sidewalk_schedules() {
             local farthest, nearestCoarse = 0, math.huge
             for id, c in p.residents do
                 if c.building or c.active == false then continue end
+                if c.role=="neighbour" then assert(math.abs(c.pos.y-state.city.parks[1].y)<.001) end
                 local d = vector.magnitude(c.pos - seat.pos)
                 if p.pedestrians.active[id] then farthest = math.max(farthest, d)
                 elseif d < 72 then nearestCoarse = math.min(nearestCoarse, d) end
@@ -170,7 +171,7 @@ fn people_are_visible_through_a_window_and_unload_when_the_observer_walks_away()
         end
         local b, seat = state.displayOffice, state.fleet.players[1]
         seat.view = math.pi/2
-        world.place(seat.body, vector.create(b.x+b.w/2+2,.85,b.z+1.4))
+        world.place(seat.body, vector.create(b.x+b.w/2+2,b.y+.85,b.z+1.4))
     "#);
     tick(&mut game, 26);
     eval(&mut game, r#"
@@ -231,7 +232,7 @@ fn walking_between_views_preserves_one_body_and_appearance_per_resident() {
             assert_eq!(distant, (initial[3] - initial[4]) as usize);
         }
         eval(&mut game, r#"
-            for _, seat in state.fleet.players do world.place(seat.body, vector.create(147,.85,150)) end
+            for _, seat in state.fleet.players do world.place(seat.body, vector.create(147,.12+.85,150)) end
         "#);
         tick(&mut game, 28);
         let (start, background_look) = game.core().humans.distant_pose("resident", id, 1.).unwrap();
@@ -297,7 +298,7 @@ fn a_discharged_shot_scatters_nearby_walkers_then_their_schedules_resume() {
     let mut game = load(2, 1948);
     eval(&mut game, r#"
         local seats=state.fleet.players
-        world.place(seats[1].body,vector.create(147,.85,150))
+        world.place(seats[1].body,vector.create(147,.12+.85,150))
         seats[2].weapon,seats[2].pitch="shotgun",.75
     "#);
     for _ in 0..26 { trigger_from_second_seat(&mut game, false); }
@@ -402,6 +403,9 @@ fn a_grenade_launch_is_heard_by_the_occupants_of_the_shooters_room() {
     eval(&mut game, r#"
         assert(state.fleet.players[2].building==state.testHotel.id)
         for _,c in state.population.residents do assert(not c.panic) end
+        local a,b=state.interiors.activities[state.testHotel.id][3].seat,state.interiors.activities[state.testHotel.id][4].seat
+        assert(a.clock==b.clock and a.offset~=b.offset,"a shared conversation with separate motion phases")
+        assert(a.gaze*b.gaze<0,"the two guests should turn towards one another")
     "#);
     trigger_from_second_seat(&mut game, true);
     eval(&mut game, r#"
@@ -414,7 +418,7 @@ fn a_grenade_launch_is_heard_by_the_occupants_of_the_shooters_room() {
             local c=p.residents[id]
             if c.active then
                 total+=1
-                if c.panic then scared+=1 end
+                if c.panic and c.panic.exit then scared+=1 end
                 if c.action=="sit" then state.seated[id]=c.pos end
             end
         end
@@ -425,10 +429,10 @@ fn a_grenade_launch_is_heard_by_the_occupants_of_the_shooters_room() {
         local guests=0
         for id,chair in state.seated do
             local c=state.population.residents[id]
-            if c.panic and vector.magnitude(c.pos-chair)>1.5 then guests+=1 end
+            if c.panic and vector.magnitude(c.pos-chair)>1.5 and c.pose~="sit" then guests+=1 end
         end
         assert(guests>0,"seated guests should get up and leave their chairs")
-        world.place(state.fleet.players[2].body,vector.create(147,.85,150))
+        world.place(state.fleet.players[2].body,vector.create(147,.12+.85,150))
     "#);
     tick(&mut game, 32);
     eval(&mut game, r#"
@@ -444,16 +448,108 @@ fn a_grenade_launch_is_heard_by_the_occupants_of_the_shooters_room() {
     eval(&mut game, r#"
         for id in state.seated do assert(state.population.residents[id].panic,"lost the guest's escape route on reload") end
     "#);
-    tick(&mut game, 1200);
+    for _ in 0..120 {
+        tick(&mut game, 10);
+        eval(&mut game, r#"
+            for id in state.seated do
+                local c=state.population.residents[id]
+                if c.last then assert(vector.magnitude(c.pos-c.last)<1.2,"resident teleported") end
+                if c.panic and c.panic.where==0 and c.pos.z>state.testHotel.door.z+.6 then c.outside=true end
+                c.last=c.pos
+            end
+        "#);
+    }
     eval(&mut game, r#"
         for id,chair in state.seated do
             local c=state.population.residents[id]
-            assert(not c.panic and c.pose=="sit" and vector.magnitude(c.pos-chair)<.15,
+            assert(c.outside and not c.panic and c.pose=="sit" and vector.magnitude(c.pos-chair)<.15,
                 "the guest should walk back to their own chair after hearing a single shot")
         end
     "#);
 }
 
+
+#[test]
+fn evacuees_ride_the_shared_car_and_leave_through_the_lobby_after_the_floor_unloads() {
+    let mut game=load(2,1948);
+    eval(&mut game,r#"
+        local tower=state.city.towers[1]
+        local lobby=state.city.buildings[tower.rooms[0]]
+        local b=state.city.floors[tower.rooms[2]]
+        local guest,up=state.fleet.players[1],state.fleet.players[2]
+        world.place(guest.body,lobby.door+vector.create(0,.85,2.4))
+        -- Stage an arrival, leaving the car at street level.
+        world.set(b.shell,{solid=false})
+        up.pos,up.floorId=vector.create(b.x,b.y+.024,b.z+.5),b.id
+        world.place(up.body,up.pos+vector.create(0,.85,0))
+        up.weapon,up.pitch="launcher",.75
+    "#);
+    tick(&mut game,4);
+    eval(&mut game,r#"
+        local lobby=state.city.buildings[state.city.towers[1].rooms[0]]
+        world.place(state.fleet.players[1].body,lobby.door+vector.create(0,.85,-3))
+    "#);
+    tick(&mut game,32);
+    eval(&mut game,r#"
+        local id=state.city.towers[1].rooms[2]
+        assert(state.fleet.players[2].building==id and state.interiors.count==2)
+        for _,a in state.interiors.activities[id] do
+            if a.seat and a.seat.phone then state.testPhone=a.seat.phone end
+        end
+        assert(state.testPhone.held and world.get(state.testPhone.screen).visible)
+    "#);
+    trigger_from_second_seat(&mut game,true);
+    eval(&mut game,r#"
+        world.remove(table.remove(state.combat.projectiles).entity)
+        local pop=state.population
+        state.escape={}
+        for _,id in pop.rooms[state.city.towers[1].rooms[2]] do
+            local c=pop.residents[id]
+            if c.active then
+                assert(c.panic and c.panic.ride)
+                state.escape[id]=c
+            end
+        end
+        assert(next(state.escape))
+    "#);
+    tick(&mut game,3);
+    eval(&mut game,"assert(not state.testPhone.held and not world.get(state.testPhone.screen).visible)");
+    for _ in 0..110 {
+        tick(&mut game,10);
+        let all_out=eval(&mut game,r#"
+            local t=state.city.towers[1]
+            local car,pop=t.car,state.population
+            if not car.level and car.dest==0 and not state.down then
+                state.down=true
+                local up=state.fleet.players[2]
+                up.floorId,up.pos=nil,vector.create(147,.12,151)
+                world.place(up.body,up.pos+vector.create(0,.85,0))
+            elseif state.down then
+                assert(not pop.rooms[t.rooms[2]],"the passengers should not stream in their home")
+            end
+            local all=true
+            for id,c in state.escape do
+                local p=c.panic
+                if car.dest==0 and not car.level and p.leg==p.ride then
+                    assert(math.abs(c.pos.y-car.y)<.01)
+                    c.rode=true
+                end
+                if p.where==t.rooms[0] and pop.pedestrians.active[id] then
+                    assert(math.abs(c.pos.y-state.city.buildings[t.rooms[0]].y)<.01)
+                    state.inLobby=true
+                end
+                if p.where==0 and c.pos.z>state.city.buildings[t.rooms[0]].door.z+.6 then
+                    assert(c.rode and pop.absentWorkers[id]==c)
+                    c.outside=true
+                end
+                if not c.outside then all=false end
+            end
+            return all and state.inLobby
+        "#);
+        if all_out=="true" { return; }
+    }
+    panic!("the office workers did not reach the street");
+}
 
 #[test]
 fn a_visible_runover_panics_fitted_and_distant_witnesses_on_the_street() {

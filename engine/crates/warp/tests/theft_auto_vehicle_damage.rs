@@ -138,7 +138,8 @@ fn ordinary_damage_starts_a_shared_fire_that_finishes_after_everyone_leaves() {
         local f=state.fleet
         local car=f.vehicles[1]
         assert(f.firePulse==state.lastFirePulse and not car.wrecked)
-        assert(car.burnRemaining<3 and car.charred and world.get(car.body).visible)
+        assert(car.burnRemaining<3 and not car.charred and world.get(car.body).visible)
+        assert(world.get(car.body).shape==car.model and not string.find(car.model,"wreck"))
     "#).unwrap();
     tick(&mut game, Controls::default(), 160);
     game.luau(r#"
@@ -168,6 +169,145 @@ fn ordinary_damage_starts_a_shared_fire_that_finishes_after_everyone_leaves() {
     game.luau("assert(not state.fleet.vehicles[1].wreckFireRemaining and state.fleet.vehicles[1].charred)").unwrap();
     assert_eq!(effects(&game), 0);
     assert_eq!(game.core().world.explosions.as_ref().unwrap().explosion_stats().full, 1);
+}
+
+// The second parked car has no waiting driver. Put the two local players at
+// opposite doors so these checks do not depend on the session's spawn order.
+fn at_car_doors() -> LuaGame {
+    let mut game = city();
+    game.luau(r#"
+        local f,v=state.fleet,vector.create
+        local c=f.vehicles[2]
+        world.place(f.players[1].body,c.pos+v(-2,.85,0))
+        world.place(f.players[2].body,c.pos+v(2,.85,0))
+    "#).unwrap();
+    tick(&mut game, Controls::default(), 1);
+    game
+}
+
+#[test]
+fn losing_the_driver_keeps_one_motor_until_the_next_deliberate_exit() {
+    let mut game = at_car_doors();
+    let board = Controls { pressed: Buttons(Buttons::NORTH), ..Controls::default() };
+    tick(&mut game, board, 1);
+    tick(&mut game, Controls::default(), 5);
+    game.luau(r#"
+        local c=state.fleet.vehicles[2]
+        assert(c.owner==1 and not c.passenger and c.voice)
+        state.originalVoice=c.voice
+        c.speed,c.rpm=6,4200
+        player_left(players.get(1))
+        assert(not c.owner and c.runOn and c.voice==state.originalVoice)
+        c.speed=0
+    "#).unwrap();
+    tick(&mut game, Controls::default(), 20);
+    game.luau(r#"
+        local c=state.fleet.vehicles[2]
+        assert(c.voice==state.originalVoice and c.runOn.rpm>900 and c.runOn.rpm<4200)
+    "#).unwrap();
+    tick(&mut game, Controls::default(), 120);
+    game.luau(r#"
+        local c=state.fleet.vehicles[2]
+        local idle=({motor_sport=850,motor_wagon=800})[c.motorSound] or 900
+        assert(c.voice==state.originalVoice and math.abs(c.runOn.rpm-idle)<4)
+    "#).unwrap();
+    game.tick(&[Controls::default(), board]);
+    tick(&mut game, Controls::default(), 5);
+    game.luau("local c=state.fleet.vehicles[2]; assert(c.owner==2 and not c.runOn and c.voice==state.originalVoice)").unwrap();
+    game.tick(&[Controls::default(), board]);
+    tick(&mut game, Controls::default(), 1);
+    game.luau("local c=state.fleet.vehicles[2]; assert(not c.owner and not c.runOn and not c.voice)").unwrap();
+}
+
+#[test]
+fn both_occupied_seats_retire_on_the_wreck_tick_and_return_once() {
+    let mut game = at_car_doors();
+    let board = Controls { pressed: Buttons(Buttons::NORTH), ..Controls::default() };
+    game.tick(&[board,board]);
+    tick(&mut game, Controls::default(), 5);
+    game.luau(r#"
+        local c=state.fleet.vehicles[2]
+        assert(c.owner==1 and c.passenger==2 and c.voice)
+        c.burnRemaining=.025
+        state.originalPaint=world.get(c.body).shape
+    "#).unwrap();
+    tick(&mut game, Controls::default(), 1);
+    game.luau(r#"
+        local c=state.fleet.vehicles[2]
+        assert(c.burnRemaining>0 and not c.wrecked and not c.charred)
+        assert(world.get(c.body).shape==state.originalPaint)
+    "#).unwrap();
+    tick(&mut game, Controls::default(), 1);
+    game.luau(r#"
+        local c=state.fleet.vehicles[2]
+        assert(c.wrecked and c.charred and world.get(c.body).shape~=state.originalPaint)
+        assert(not c.owner and not c.passenger and not c.voice and not c.runOn)
+        for _,p in state.fleet.players do
+            assert(p.health==0 and p.respawnIn and not p.vehicle and not p.seatedPos)
+        end
+    "#).unwrap();
+    tick(&mut game, board, 1);
+    tick(&mut game, Controls::default(), 160);
+    game.luau(r#"
+        assert(state.fleet.vehicles[2].wreckFireRemaining)
+        for _,p in state.fleet.players do
+            assert(p.health==100 and not p.respawnIn and p.mode=="walk" and not p.vehicle)
+            assert(vector.magnitude(world.get(p.body).pos-p.pos-vector.create(0,.85,0))<.01)
+        end
+    "#).unwrap();
+}
+
+#[test]
+fn leaving_on_the_last_tick_gives_only_one_distance_based_health_change() {
+    let mut game = at_car_doors();
+    let board = Controls { pressed: Buttons(Buttons::NORTH), ..Controls::default() };
+    tick(&mut game, board, 1);
+    game.luau(r#"
+        local f=state.fleet
+        assert(f.vehicles[2].owner==1)
+        world.place(f.players[2].body,f.vehicles[2].pos+vector.create(-7,.85,0))
+        f.vehicles[2].burnRemaining=.001
+    "#).unwrap();
+    tick(&mut game, board, 1);
+    game.luau(r#"
+        local f,v=state.fleet,vector.create
+        local c=f.vehicles[2]
+        assert(c.wrecked and not c.owner and f.players[1].mode=="walk")
+        assert(0<f.players[1].health and f.players[1].health<f.players[2].health and f.players[2].health<100)
+        state.afterWreck={}
+        for i,p in f.players do
+            local d=vector.magnitude(p.pos+v(0,.97,0)-(c.pos+v(0,.76,0)))
+            assert(math.abs(p.health-(100-100*(1-d/14)^2))<.001)
+            state.afterWreck[i]=p.health
+        end
+    "#).unwrap();
+    tick(&mut game, Controls::default(), 20);
+    game.luau("for i,p in state.fleet.players do assert(p.health==state.afterWreck[i]) end").unwrap();
+}
+
+#[test]
+fn a_wreck_releases_both_cast_seats_and_preserves_bystander_falloff() {
+    let mut game = city();
+    game.luau(r#"
+        local f,s,v=state.fleet,state.combat,vector.create
+        local c=f.vehicles[1]
+        local driver=assert(f.drivers.people["1"])
+        assert(driver.rideId==1 and s.cast:ride("rook",c,"passenger"))
+        driver.nextExit=game.time()+1
+        local other=assert(s.cast.people.vex)
+        other.route,other.arrived,other.pose=nil,false,"idle"
+        other.pos=c.pos+v(-9,0,0)
+        world.place(other.body,other.pos+v(0,.85,0))
+        c.burnRemaining=.001
+    "#).unwrap();
+    tick(&mut game, Controls::default(), 1);
+    game.luau(r#"
+        local f,s=state.fleet,state.combat
+        local c=f.vehicles[1]
+        assert(c.wrecked and not c.storyDriver and not c.storyPassenger)
+        assert(f.drivers.people["1"].dead and s.enemies.rook.health==0)
+        assert(s.enemies.vex.health>0 and s.enemies.vex.health<2)
+    "#).unwrap();
 }
 
 #[test]

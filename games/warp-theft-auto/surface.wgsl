@@ -28,10 +28,45 @@ fn pm_street(p: vec2<f32>, tint: vec3<f32>, aa: f32) -> vec3<f32> {
     let along_dist=max(curb.x,curb.y);
     let west_exit = p.x < -168.0 && abs(p.y) <= 6.0;
     if street>6.0 || (max(abs(p.x),abs(p.y))>174.0 && !west_exit) {
-        let grid=abs(fract(p/1.6+0.5)-0.5)*1.6;
-        let seam=pm_band(min(grid.x,grid.y),0.024,aa);
-        let slab=pm_hash(floor(p/1.6));
-        let walk=vec3<f32>(0.45,0.43,0.37)*(0.94+slab*0.09);
+        let block=floor(p/56.);
+        let q=p-(block+.5)*56.;
+        let port=all(block==vec2<f32>(-3.,-2.)) || all(block==vec2<f32>(2.,0.));
+        let docks=block.x==2. && !port;
+        let ramp=abs(q.x-select(0.,10.,docks));
+        let drive=(port || docks) && q.y>14. && ramp<3.5;
+        let inland=max(abs(p.x),abs(p.y))<168.;
+        if inland && street>8.5 {
+            // Same grade, different ownership. Running-bond forecourts,
+            // light entry paths under the awnings and service-yard aprons.
+            let office=abs(block.x)<=1. && block.y>=-1. && block.y<=0.;
+            let hotel=!office && !port && !docks;
+            let entry=select(abs(q.x+select(0.,5.,docks)),abs(abs(q.x)-9.),hotel);
+            let path=q.y>6. && entry<1.65 && !port;
+            let row=floor(p.y/.31);
+            let uv=vec2<f32>(p.x/.62+fract(row*.5),p.y/.31);
+            let joints=abs(fract(uv+.5)-.5)*vec2<f32>(.62,.31);
+            let grout=pm_band(min(joints.x,joints.y),.011,aa)*(1.-smoothstep(.04,.18,aa));
+            let brick=pm_hash(floor(uv));
+            var yard=vec3<f32>(.295,.212,.165)*(.90+.20*brick)*(1.-.26*grout);
+            if docks || port { yard=vec3<f32>(.235,.255,.25)*(1.-.10*grout); }
+            if path {
+                let joint=pm_band(fract(p.y+.5)-.5,.015,aa);
+                yard=vec3<f32>(.52,.47,.36)*(1.-.20*max(joint,pm_band(entry-1.56,.045,aa)));
+            }
+            return yard;
+        }
+        let grid=abs(fract(p/.85+0.5)-0.5)*.85;
+        let seam=pm_band(min(grid.x,grid.y),0.014,aa)*(1.-smoothstep(.10,.36,aa));
+        let slab=pm_hash(floor(p/.85));
+        var walk=vec3<f32>(0.45,0.43,0.37)*(0.96+slab*0.07);
+        if inland && street>8.39 { walk=vec3<f32>(.30,.31,.29); }
+        if drive && ramp<2.5 { walk*=.86; }
+        // A pale stone cap along the raised edge, broken for each zebra ramp.
+        if inland && street<6.26 && along_dist>9.5 && !drive {
+            let joint=pm_band(fract(along+0.5)-0.5,.012,min(aa,.4));
+            let lip=pm_band(street-6.24,.018,min(aa,.4));
+            return vec3<f32>(.68,.64,.53)*(1.0-.33*max(joint,lip));
+        }
         return mix(walk,vec3<f32>(0.24,0.27,0.25),seam*0.55);
     }
     let aggregate=pm_hash(floor(p*9.0))*(1.0-smoothstep(0.03,0.17,aa));
@@ -78,16 +113,12 @@ fn pm_lamp_axis(across_world: f32, along_world: f32, axis: i32) -> f32 {
     return pool*pool*(1.-smoothstep(8.,10.,abs(across)));
 }
 
-fn pm_shop_spill(p: vec2<f32>, fronts: f32) -> f32 {
-    // The shared road stores the west/east shop depths in quarter metres.
-    let pair=u32(round(fronts*255.));
-    let offset=select(pair&15u,pair>>4u,p.x>0.);
-    if offset==0u { return 0.; }
-    let front=11.+.25*f32(offset-1u);
+fn pm_shop_spill(p: vec2<f32>, kind: u32) -> f32 {
+    let front=11.+.25*f32(kind-42u);
     let depth=front-abs(p.x);
     let z=min(abs(p.y+30.),abs(p.y+18.));
     // Light exits each awning towards the street and falls off before the
-    // kerb. Only the two frontages on Exchange Avenue receive it.
+    // ramp edge. The owning forecourt carries this material while the shop is on.
     return smoothstep(0.,.45,depth)*(1.-smoothstep(1.,6.,depth))
         *smoothstep(7.5,8.4,abs(p.x))*(1.-smoothstep(2.8,5.8,z));
 }
@@ -288,14 +319,20 @@ fn pm_facade(s: SurfaceIn, aa: f32) -> SurfaceOut {
     return out;
 }
 
-// Seven rows per four-letter sign, 5x7 letters separated by one column.
-const PM_SIGN_ROWS=array<u32,42>(
+// Seven rows per four-letter block, 5x7 letters separated by one column.
+const PM_SIGN_ROWS=array<u32,70>(
     7923615u, 4527172u, 4527172u, 7935876u, 4265220u, 4265092u, 4252740u,
     3740561u, 4527185u, 4527178u, 4528068u, 5575748u, 4789316u, 3466308u,
     4253582u, 4211793u, 4211793u, 4211793u, 4211793u, 4211793u, 8185742u,
     8185759u, 1066064u, 1066064u, 1066078u, 1066064u, 1066064u, 1107871u,
     3991519u, 4264976u, 4264976u, 4323230u, 4264976u, 4264976u, 4002847u,
-    4515743u, 7148612u, 5575748u, 5633924u, 4527364u, 4527236u, 4527172u
+    4515743u, 7148612u, 5575748u, 5633924u, 4527364u, 4527236u, 4527172u,
+    // MERI / DIAN
+    4585375u, 7144516u, 5571652u, 5629828u, 4523268u, 4523140u, 4584543u,
+    7992209u, 4473945u, 4473945u, 4474837u, 4473939u, 4473939u, 7992401u,
+    // RAVI / OLI and the diamond from the container ship
+    7922783u, 4527172u, 4527172u, 7992388u, 5313604u, 4788868u, 4526367u,
+    3737540u, 4522250u, 4522257u, 4522257u, 4522257u, 4522250u, 3798980u
 );
 
 fn pm_shop(s: SurfaceIn, aa: f32) -> SurfaceOut {
@@ -995,9 +1032,62 @@ fn pm_cape_gravel(s: SurfaceIn, aa: f32) -> SurfaceOut {
     return SurfaceOut(color,normal,rough,0.,vec3<f32>(0));
 }
 
+// Three by five LED matrix digits, G and R. Each stop has a warmed
+// material. Metal carries the selected number, including on the indicator.
+const PM_LED=array<u32,12>(31599u,11415u,29671u,29647u,23497u,31183u,31215u,29257u,31727u,31695u,31087u,27565u);
+fn pm_lift(s: SurfaceIn) -> SurfaceOut {
+    let hover=s.kind==39u;
+    let panel=s.kind==34u || hover;
+    let selected=u32(round(s.metal*31.0));
+    var uv=vec2<f32>(select(-s.local.x,s.local.x,s.local.z>0.0),-s.local.y)+.5;
+    var n=selected;
+    var base=vec3<f32>(.016,.031,.042);
+    if panel {
+        uv=uv*vec2<f32>(4.,6.);
+        n=u32(clamp(floor(uv.x)+4.*(5.-floor(uv.y)),0.,23.));
+        uv=fract(uv);
+    }
+    let edge=max(abs(uv.x-.5),abs(uv.y-.5));
+    var light=vec3<f32>(0.);
+    if n<=21u && edge<.46 && abs(s.local.z)>.49 {
+        let lit=n==selected;
+        base=select(vec3<f32>(.072,.093,.11),vec3<f32>(.26,.105,.021),lit && panel);
+        if panel && edge>.414 { base=vec3<f32>(.65,.42,.18); }
+        let xy=(uv-.5)*vec2<f32>(select(14.,10.,panel),7.8)+vec2<f32>(3.5,2.5);
+        var glyph=select(n/10u,n%10u,xy.x>=4.);
+        var x=select(xy.x,xy.x-4.,xy.x>=4.);
+        if n==0u || n==21u { glyph=select(10u,11u,n==21u); x=xy.x-2.; }
+        let accent=select(vec3<f32>(1.,.75,.31),vec3<f32>(.18,1.,.82),hover);
+        let color=select(vec3<f32>(.53,.81,.92),accent,lit);
+        if lit && panel { light=color*.25; }
+        if hover && lit {
+            base=vec3<f32>(.018,.205,.168);
+            light=accent*select(.43,3.8,edge>.388);
+        }
+        if x>=0. && x<3. && xy.y>=0. && xy.y<5. {
+            let bit=14u-(u32(x)+3u*u32(xy.y));
+            if ((PM_LED[glyph]>>bit)&1u)!=0u { base=color; light=color*select(1.05,3.8,lit); }
+        }
+    }
+    return SurfaceOut(base,s.n,.38,.16,light);
+}
+
 fn game_surface(s: SurfaceIn) -> SurfaceOut {
     let aa=clamp(max(length(s.dx),length(s.dy))*0.56,0.012,0.5);
     var out=SurfaceOut(s.tint,s.n,s.rough,s.metal,vec3<f32>(0.0));
+    if s.kind==34u || s.kind==35u || s.kind==39u { return pm_lift(s); }
+    if s.kind>=36u && s.kind<=38u {
+        var floor_sample=s;
+        if s.kind!=38u {
+            floor_sample.kind-=12u;
+            out=pm_interior(floor_sample,aa);
+        }
+        let r=length(s.local.xz)*2.;
+        let soft=1.-smoothstep(.15,.98,r);
+        let core=1.-smoothstep(.08,.56,r);
+        out.albedo*=1.-.24*soft-.22*core;
+        return out;
+    }
     if s.kind==40u { return pm_cape_ground(s,aa); }
     if s.kind==41u { return pm_cape_gravel(s,aa); }
     if s.kind==220u { return pm_scorch(s,aa); }
@@ -1027,8 +1117,13 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
         out.metal=.32*edge;
         return out;
     }
-    if s.kind==29u || s.kind==32u { return pm_masonry(s,aa,s.kind==32u); }
-    if (s.kind>=20u && s.kind<=22u) || (s.kind>=64u && s.kind<100u) { return pm_ground_floor(s,aa); }
+    // Doors, rails and window proxies are measured from the level forecourt.
+    if s.kind==29u || s.kind==32u || (s.kind>=20u && s.kind<=22u) || (s.kind>=64u && s.kind<100u) {
+        var ground=s;
+        ground.p.y-=.12;
+        if s.kind==29u || s.kind==32u { return pm_masonry(ground,aa,s.kind==32u); }
+        return pm_ground_floor(ground,aa);
+    }
     if s.kind==23u {
         // Brass end caps on a narrow, warm welcome light.
         let strip=pm_band(s.local.x,.448,min(aa*.32,.08));
@@ -1038,8 +1133,7 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
         return out;
     }
     if s.kind>=24u && s.kind<=28u { return pm_interior(s,aa); }
-    if s.kind==0u {
-        out.metal=0.; // The input stores shop depths, asphalt is dielectric.
+    if s.kind==0u || (s.kind>=42u && s.kind<=54u) {
         out.albedo=vec3<f32>(.21,.25,.25);
         if s.n.y>=.5 {
             out.albedo=pm_street(s.p.xz,s.tint,aa);
@@ -1048,8 +1142,8 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
             if dusk>0. {
                 let pool=pm_lamp_axis(s.p.x,s.p.z,1)+pm_lamp_axis(s.p.z,s.p.x,2);
                 var incident=vec3<f32>(27.,18.,11.)*pool;
-                if abs(s.p.z+24.)<12. && abs(s.p.x)<14. {
-                    incident+=vec3<f32>(30.,18.,10.)*pm_shop_spill(s.p.xz,s.metal);
+                if s.kind>=42u {
+                    incident+=vec3<f32>(30.,18.,10.)*pm_shop_spill(s.p.xz,s.kind);
                 }
                 out.emission=out.albedo*incident*dusk;
             }
@@ -1179,14 +1273,22 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
         out.emission=out.albedo*2.0;
         return out;
     }
-    if s.kind>=10u && s.kind<=15u && abs(s.local.z)>.49 {
+    let wide_sign=s.kind==33u || s.kind==58u;
+    if ((s.kind>=10u && s.kind<=15u) || wide_sign) && abs(s.local.z)>.49 {
         let x=select(-s.local.x,s.local.x,s.local.z>0.0);
-        let uv=(vec2<f32>(x,-s.local.y)+0.5)*vec2<f32>(27.0,9.0)-vec2<f32>(2.0,1.0);
+        var uv=(vec2<f32>(x,-s.local.y)+0.5)*vec2<f32>(27.0,9.0)-vec2<f32>(2.0,1.0);
+        var row=(s.kind-10u)*7u;
+        if wide_sign {
+            uv.x=x*53.0+23.5;
+            row=select(42u,56u,s.kind==58u);
+            if uv.x>=24.0 { uv.x-=24.0; row+=7u; }
+        }
         if all(uv>=vec2<f32>(0.0)) && all(uv<vec2<f32>(23.0,7.0)) {
-            let bits=PM_SIGN_ROWS[(s.kind-10u)*7u+u32(uv.y)];
+            let bits=PM_SIGN_ROWS[row+u32(uv.y)];
             if (bits & (1u << (22u-u32(uv.x))))!=0u {
                 out.albedo=vec3<f32>(.96,.85,.57);
                 out.emission=vec3<f32>(3.5,2.2,.95);
+                if s.kind==58u { out.emission=vec3<f32>(1.2,3.8,3.0); }
             }
         }
     }

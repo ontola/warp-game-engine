@@ -1,6 +1,7 @@
 -- A panic route is sampled at an absolute time. Fitted people can move every
 -- tick while the distant crowd asks for the same route a fraction ahead.
 local refuge = require("refuge")
+local evacuation = require("evacuation")
 local panic = {}
 local WALK_BACK = 1.65
 
@@ -64,30 +65,20 @@ local function shelterFlight(pop,c,feet,source,id)
 	return {home=feet,homeYaw=c.yaw,homeTime=pop.elapsed+c.phase,legs=legs,limit=length,refuge=prev}
 end
 
--- One nearby voice carries the reaction of a crowd. Separate incidents in
--- splitscreen can each be heard, without playing dozens of overlapping cries.
-function panic.cry(pop, feet)
-	local recent = pop.panicVoices or {}
-	local now = pop.elapsed
-	for i = #recent, 1, -1 do
-		local voice = recent[i]
-		if now - voice.time >= 1.35 then
-			table.remove(recent, i)
-		elseif distanceSq(feet, voice.pos) < 32*32 then
-			return
-		end
-	end
-	if #recent >= 4 then return end
-	pop.panicVoices = recent
-	table.insert(recent, {time=now, pos=feet})
-	if sound.recorded("panic_cry") then sound.play("panic_cry", {at=feet + vector.create(0,1.55,0), db=-5}) end
-end
+local reactions=require("reactions")
 
 function panic.hear(pop,c,id,feet,source,delay)
 	local now,p = pop.elapsed,c.panic
-	if not p or now>=p.quiet then panic.cry(pop,feet) end
+	if not p or now>=p.quiet then reactions.hear(pop,feet,c) end
 	local variation = (id*37+pop.seed)%101/100
 	local quiet = now+5+variation*3
+	if p and p.exit then
+		p.quiet=math.max(p.quiet,quiet)
+		-- Turn back along this same clear leg on a renewed alarm.
+		if p.dir<0 then p.dir=1 end
+		return
+	end
+	if c.building and not p and evacuation.start(pop,c,id,feet,quiet,4.3+1.5*variation) then return end
 	if p and now<p.quiet then
 		local nearbySource = distanceSq(source,p.source)<6*6
 		local stronger = distanceSq(feet,source)+2*2<distanceSq(feet,p.source)

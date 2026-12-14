@@ -10,7 +10,7 @@ seed = 1948
 fresh_seed = true
 sky = "afternoon:clear"
 # Retain room-streaming headroom for 72 additional poles and four shop displays.
-max_entities = 2124
+max_entities = 2892
 steps = 3600000
 memory_mb = 96
 
@@ -43,3 +43,63 @@ variety = 2
 age = [24, 50]
 shirt = "#9b3043"
 seed = 347
+
+[humans.ravioli]
+count = 3
+reserved = 3
+variety = 3
+age = [24, 50]
+shirt = "#ed284d"
+seed = 619
+
+[humans.host]
+count = 1
+reserved = 1
+variety = 1
+seed = 456
+height = [1.82,1.82]
+weight = [116,116]
+frame = [0.87,0.87]
+muscle = [0.43,0.43]
+androgen = [0.93,0.93]
+fat_distribution = [0.76,0.76]
+angularity = [0.17,0.17]
+age = [54,54]
+skin = "#bf8060"
+shirt = "#1c2034"
+garment = {top="jacket", fit="regular"}
+tailoring = {suit="#212844", shirt="#fff3dc", tie="#ad1839", belly=0.57, shades="#dfa753", moustache=true, haircut="swept_back"}
+
+[humans.valet]
+count = 1
+reserved = 1
+variety = 1
+seed = 666
+height = [1.9,1.9]
+weight = [99,99]
+muscle = [0.88,0.88]
+shape = [0.72,0.72]
+androgen = [0.88,0.88]
+age = [39,39]
+skin = "#c98664"
+shirt = "#42424e"
+gripping = true
+garment = {top="jacket", fit="slim"}
+tailoring = {suit="#42424e", shirt="#f9eeeb", tie="#ab2c3d", haircut="side_part"}
+
+[humans.steward]
+count = 1
+reserved = 1
+variety = 1
+seed = 230
+height = [1.87,1.87]
+weight = [91,91]
+frame = [0.9,0.9]
+muscle = [0.78,0.78]
+androgen = [0.85,0.85]
+age = [33,33]
+skin = "#784638"
+shirt = "#162d49"
+gripping = true
+garment = {top="jacket"}
+tailoring = {suit="#162d49", shirt="#e5eeff", tie="#21b0a7", shades="#89959f", haircut="buzz"}

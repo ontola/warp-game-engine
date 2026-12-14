@@ -1,6 +1,8 @@
--- The city keeps only a seed and footprint for each ground floor. This module
--- builds one furnished, walkable floor when a pedestrian approaches a door or window.
+-- Build a furnished floor from its seed and footprint when a visitor
+-- approaches a street opening or arrives by lift.
 local refuge = require("refuge")
+local voice = require("movie_sound")
+local don = require("biscotti")
 local room = {}
 local v = vector.create
 local WALL, FLOOR, CEILING_SLAB = .23, .024, .17
@@ -27,10 +29,31 @@ local BRASS = finish("#c28a4b")
 local TEAL = finish("#438c87")
 local RUSSET = finish("#b85d46")
 local INDIGO = finish("#566f88")
+local VELVET = finish("#842c47")
 local FABRICS = {TEAL, RUSSET, INDIGO}
+local models = {}
+local function furnishing(name,mirrorX,width,depth)
+	local look = {mesh="assets/lounge/"..name..".glb",mirrorX=mirrorX,width=width,depth=depth}
+	table.insert(models,look)
+	return look
+end
+local SOFAS = {
+	[TEAL]=furnishing("sofa-teal",true), [RUSSET]=furnishing("sofa-rust",true),
+	[INDIGO]=furnishing("sofa-indigo",true), [VELVET]=furnishing("sofa-velvet",true),
+}
+local CAT, HEAD, TAIL = furnishing("cat-body"), furnishing("cat-head"), furnishing("cat-tail")
+local MOUTH = {color="#542132"}
+local CHAIR = furnishing("chair")
+local SINGLE = furnishing("desk-single",false,1.64,.8)
+local TWIN = furnishing("desk-twin",false,1.64,.8)
+local BOOKS = furnishing("case",false,1.66,.53)
+local PLANT = furnishing("planter",false,.84,.84)
+local PANEL = furnishing("panel-xiii",false,.48,5.53)
+local PANTRY = furnishing("pantry",false,2.24,.73)
 -- 3,000 nits at the warm diffuser and 3,400 at the cool panel.
 local LIGHT = finish("#fff1d4", nil, .75)
 local COOL_LIGHT = finish("#e1f4f7", nil, .85)
+local OFFICE_LIGHT = finish("#fff0d9", nil, .76)
 local PRINTS = {finish("#528982", 28), finish("#cc865e", 28)}
 local CRATES = {finish("#c8aa75", 27), finish("#a68e68", 27), finish("#b47c5b", 27)}
 local QUAY_SIGN = finish("#32656b", 11)
@@ -39,8 +62,15 @@ local GLASS = {color="#8e9b95", glass=.064, roughness=.055}
 -- Warp creates a renderer mesh on first use of a shape/material combination.
 -- Register the finite swatches at startup without creating any room entities.
 function room.warm(buildings)
+	don.warm()
 	world.warm("pane", GLASS)
+	world.warm("sphere", MOUTH)
+	for _, prop in models do world.warm(prop.mesh) end
 	for _, look in finishes do world.warm("cube", look) end
+	for _,floor in {STONE,SLATE,CONCRETE,OAK,WALNUT,TEAL,RUSSET,INDIGO} do
+		world.warm("cube",{surface=if floor.surface then floor.surface+12 else 38,
+			color=floor.color,coverage=1})
+	end
 	local known = {}
 	for _, b in buildings do
 		local key = b.color .. tostring(b.surface)
@@ -95,11 +125,12 @@ end
 -- this is the glass plane, so a reflection heading out sees the street.
 function room.light_bounds(b)
 	local halfW, halfD = (b.w-WALL)/2, (b.d-WALL)/2
-	return v(b.x-halfW,FLOOR/2,b.z-halfD), v(b.x+halfW,b.h-CEILING_SLAB/2,b.z+halfD)
+	local y = b.y
+	return v(b.x-halfW,y+FLOOR/2,b.z-halfD), v(b.x+halfW,y+b.h-CEILING_SLAB/2,b.z+halfD)
 end
 
 function room.window_distance_sq(b, feet)
-	local x, z, eye = math.abs(feet.x-b.x), feet.z-b.z, feet.y+1.5
+	local x, z, eye = math.abs(feet.x-b.x), feet.z-b.z, feet.y-b.y+1.5
 	local span, center, sill, head = sideWindow(b)
 	local dx = x-((b.w-WALL)/2)
 	local dz = math.max(0,math.abs(z-center)-span/2)
@@ -108,6 +139,47 @@ function room.window_distance_sq(b, feet)
 	local left, right, bottom, top = storefront(b)
 	dx, dy, dz = math.max(left-x,0,x-right), math.max(bottom-eye,0,eye-top), z-((b.d-WALL)/2)
 	return math.min(lateral, dx*dx + dy*dy + dz*dz)
+end
+
+-- The street threshold uses the continuous island collider. Higher up the
+-- slab itself supports the walker, even if the room below is also occupied.
+room.shaftZ = -5.2
+room.front = room.shaftZ+1.8
+-- Cut the same shaft through occupied storeys, cornices and roof.
+function room.slab(w,d,put)
+	local wing=(w-4)/2
+	for _,s in {-1,1} do put(s*(2+wing/2),0,wing,d) end
+	local back=room.shaftZ-1.8
+	put(0,(back-d/2)/2,4,back+d/2)
+	put(0,(room.front+d/2)/2,4,d/2-room.front)
+end
+
+local function slabs(b,put,floor,lamp)
+	b.floorFinish=floor
+	if b.lift then
+		room.slab(b.w,b.d,function(x,z,w,d)
+			put(x,FLOOR/2,z,w,FLOOR,d,floor,b.level>0)
+			put(x,b.h-CEILING_SLAB/2,z,w,CEILING_SLAB,d,CEILING)
+		end)
+	else
+		put(0,FLOOR/2,0,b.w-2*WALL,FLOOR,b.d-2*WALL,floor,false)
+		put(0,b.h-CEILING_SLAB/2,0,b.w,CEILING_SLAB,b.d,CEILING)
+	end
+	-- The same command draws each flush diffuser and supplies lights.room
+	-- with its size, tint and location. Fill the lift approach as well.
+	local function panel(x,z,cd)
+		put(x,b.h-CEILING_SLAB-.018,z,1.5,.036,.60,lamp,false,nil,cd)
+	end
+	for _, xSide in {-1,1} do
+		for _, zSide in {-1,1} do
+			panel(xSide*b.w*.23,zSide*b.d*.22,if b.kind=="hotel" then 700 else 1250)
+		end
+	end
+	if b.lift then
+		panel(0,-1.62,820)
+		if b.suite then panel(3.75,2.25,880)
+		else panel(0,b.d*.18,840) end
+	end
 end
 
 local function envelope(b, put, pane, wall, floor, lamp)
@@ -153,14 +225,30 @@ local function envelope(b, put, pane, wall, floor, lamp)
 	put(0,h/2,-d/2+thick+lining/2,w-2*thick,h,lining,wall,false)
 	put(0,(h+doorH)/2,(d-thick)/2,w,h-doorH,thick,exterior)
 	put(0,(h+doorH)/2,d/2-thick-lining/2,w-2*thick,h-doorH,lining,wall,false)
-	-- Feet remain on the continuous island collider through the threshold.
-	put(0,FLOOR/2,0,w-2*thick,FLOOR,d-2*thick,floor,false)
-	put(0,h-CEILING_SLAB/2,0,w,CEILING_SLAB,d,CEILING)
-	for _, xSide in {-1,1} do
-		for _, zSide in {-1,1} do
-			put(xSide*w*.23,h-.215,zSide*d*.22,1.5,.09,.60,lamp,false)
-		end
+	slabs(b,put,floor,lamp)
+end
+
+-- Stationary landing doors guard the shaft while the car is elsewhere.
+function room.liftDoors(put,h)
+	local z=room.front
+	local leaves={}
+	for _,side in {-1,1} do
+		put(side*1.94,h/2,room.shaftZ,.12,h,3.6,STEEL)
+		put(side*1.47,1.18,z,1.06,2.36,.16,BRASS)
+		local id=put(side*.47,1.18,z-.095,.94,2.36,.07,PALE_GREY)
+		table.insert(leaves,{id=id,pos=world.get(id).pos})
 	end
+	put(0,h/2,z-3.54,4,h,.12,STEEL)
+	put(0,(h+2.36)/2,z,4,h-2.36,.16,STEEL)
+	put(0,2.58,z+.1,1.10,.09,.06,LIGHT,false)
+	put(1.28,1.24,z+.11,.12,.18,.055,LIGHT,false)
+	return leaves
+end
+
+local function lift(b,put)
+	b.leaves=room.liftDoors(put,b.h)
+	put(0,.032,room.front+1.22,2.8,.014,2.36,TEAL,false)
+	put(0,.043,room.front+2.25,2.6,.008,.075,BRASS,false)
 end
 
 local function desk(put,x,z,width,wood)
@@ -171,18 +259,54 @@ local function desk(put,x,z,width,wood)
 end
 
 local function chair(put,x,z,back,color)
-	put(x,.29,z,.58,.54,.58,color)
-	put(x,.71,z+back*.23,.58,.55,.12,color)
+	put(x,.28,z,.58,.51,.58,color,"collider")
+	put(x,FLOOR,z,1,1,1,CHAIR,false,if back>0 then math.pi else 0)
 end
 
 local function sofa(put,x,z,length,color)
-	put(x,.32,z,1.03,.62,length,color)
-	put(x+.42,.77,z,.19,.72,length,color)
+	-- The rounded upholstery shares the old seat and backrest footprint.
+	put(x,.32,z,1.03,.62,length,color,"collider")
+	put(x+.42,.77,z,.19,.72,length,color,"collider")
+	put(x,FLOOR,z,1,1,length/3.4,SOFAS[color],false)
+end
+
+-- A cluster faces either the centre of its bay or another bank of screens.
+-- Guarantee a worker at one terminal and leave spare desks for visitors.
+local function terminals(put,activity,draw,x,z,back,count,paired)
+	local busy=1+math.floor(draw()*count)
+	local twin=draw()<.55
+	for i=1,count do
+		local u=x+(i-(count+1)*.5)*1.76
+		local yaw=if back>0 then math.pi else 0
+		local station=if (draw()<.76)==twin then TWIN else SINGLE
+		put(u,FLOOR,z,1,1,1,station,true,yaw)
+		chair(put,u,z+back*.84,back,TEAL)
+		if i==busy or (not paired and i==busy%count+1 and draw()<.45) then
+			activity(if station==TWIN then "designer" else "clerk","sit",u,z+back*.80,yaw)
+		end
+	end
+end
+
+local function meeting(put,activity,draw,x,z,fabric,wood)
+	put(x,.395,z,2.77,.76,1.19,wood)
+	put(x,.81,z,3.04,.09,1.32,LINEN)
+	put(x,.89,z,.31,.069,.29,STEEL,false)
+	local flip=if draw()<.5 then -1 else 1
+	for _,side in {-1,1} do
+		put(x+flip*side*.77,.867,z+side*.41,.24,.018,.30,INDIGO,false)
+		for _,i in {-1,1} do
+			local u=x+i*.77
+			chair(put,u,z+side*1.05,side,fabric)
+			if i==flip*side then
+				activity("colleague","sit",u,z+side*1.01,if side>0 then math.pi else 0,2)
+			end
+		end
+	end
 end
 
 local function office(b,put,pane,activity,draw,fabric,wood)
 	local w,d = b.w,b.d
-	envelope(b,put,pane,PLASTER,SLATE,COOL_LIGHT)
+	envelope(b,put,pane,PLASTER,SLATE,OFFICE_LIGHT)
 	local receptionZ = d*(.21+.05*draw())
 	desk(put,-w*.26,receptionZ,4.8,wood)
 	activity("receptionist","reach",-w*.26,receptionZ-.93,0,1)
@@ -204,14 +328,264 @@ local function office(b,put,pane,activity,draw,fabric,wood)
 			end
 		end
 	end
-	local workX,workZ = w*.25,-d*.20
-	desk(put,workX,workZ,3.1,wood)
-	chair(put,workX,workZ-.94,-1,fabric)
-	activity("clerk","sit",workX,workZ-.90,0,3)
+	local workX,workZ = w*(.254+.036*draw()),-d*.20
+	terminals(put,activity,draw,workX,workZ,-1,if draw()<.5 then 2 else 3,false)
 	activity("visitor","wave",workX,workZ+.99,math.pi,3)
-	activity("courier","walk",2.2,d*.31,math.pi,nil,2.2,-d*.16)
-	activity("colleague","walk",-2.2,-d*.32,0,nil,-2.2,.8)
-	put(0,2.08,-d/2+.32,4.8,1.95,.065,PRINTS[1],false)
+	terminals(put,activity,draw,workX,-d*.37,-1,2,true)
+	for _,side in {-1,1} do
+		put(side*(w*.5-1.6),FLOOR,d*.36,1,1,1,PLANT)
+		put(workX+side*.88,FLOOR,.08,1,1,1,BOOKS)
+	end
+	activity("courier","walk",2.2,d*.31,math.pi,nil,2.2,if b.lift then -.6 else -d*.16)
+	activity("colleague","walk",-2.2,if b.lift then -1 else -d*.32,0,nil,-2.2,if b.lift then d*.24 else .8)
+	if b.lift then lift(b,put)
+	else put(0,2.08,-d/2+.32,4.8,1.95,.065,PRINTS[1],false) end
+end
+
+-- The tower narrows at its crown. Fit both wings to the current footprint
+-- and leave the centre aisle clear all the way from the lift to the glass.
+local function studio(put,activity,draw,x,z,fabric,wood,b)
+	local conferenceSide=if draw()<.5 then -1 else 1
+	local conferenceRow=if draw()<.5 then -1 else 1
+	for _,side in {-1,1} do
+		for _,row in {-1,1} do
+			local u,t=side*x,row*z
+			if side==conferenceSide and row==conferenceRow then
+				meeting(put,activity,draw,u,t,fabric,wood)
+			else
+				local pair=draw()<.67
+				local count=if b.w>=22 and draw()<.45 and not pair then 3 else 2
+				terminals(put,activity,draw,u,t+row*(if pair then .44 else 0),row,count,pair)
+				if pair then terminals(put,activity,draw,u,t-row*.44,-row,count,true) end
+			end
+		end
+		put(side*x,.695,0,2.65,1.35,.17,fabric)
+		put(side*(x+1.89),FLOOR,0,1,1,1,PLANT)
+	end
+end
+
+local function lounge(put,activity,draw,x,z,fabric,wood,b)
+	-- Two conversation nooks and a long coffee bar with a brass foot rail.
+	for _,side in {-1,1} do
+		sofa(put,x,side*z,3.8,fabric)
+		put(x-1.75,.24,side*z,.65,.43,1.6,wood)
+		put(x-1.75,.51,side*z,.95,.11,1.94,LINEN)
+		for _,seat in {-1,1} do
+			if seat==side or draw()<.64 then activity("guest","sit",x-.12,side*z+seat*.62,-math.pi/2) end
+			put(x-1.75,.652,side*z+seat*.51,.135,.17,.135,if draw()<.5 then INDIGO else TEAL,false)
+		end
+	end
+	put(-b.w/2+.74,FLOOR,0,1,1,1,PANTRY,true,math.pi/2)
+	put(-x,.55,0,1.18,1.08,z*2,wood)
+	put(-x,1.14,0,1.54,.12,z*2+.24,STONE)
+	put(-x+.65,.21,0,.12,.08,z*2,BRASS)
+	for i=-1,1 do
+		put(-x,1.34,z*i*.62,.28,.28,.41,FABRICS[1+math.floor(draw()*#FABRICS)],false)
+	end
+	activity("barista","reach",-x-1.06,0,math.pi/2)
+	activity("guest","idle",-x+1.14,0,-math.pi/2)
+	local side=if draw()<.5 then -1 else 1
+	terminals(put,activity,draw,-x,side*(z+1.59),side,2,true)
+	put(x,FLOOR,0,1,1,1,PLANT)
+	put(-x,FLOOR,-side*(z+1.66),1,1,1,PLANT)
+end
+
+local function boardroom(put,activity,draw,x,z,fabric,wood)
+	-- Leave the head of the table free for a standing speaker.
+	put(-x,.035,0,3.98,.017,z*2+.73,fabric,false)
+	put(-x,.45,0,.85,.85,z*1.72,STEEL)
+	put(-x,.93,0,1.75,.15,z*2,wood)
+	activity("speaker","wave",-x,-z-.96,0)
+	local screenZ=z+1.49
+	put(-x,.235,screenZ,2.84,.436,.49,wood)
+	put(-x,1.32,screenZ,3.5,1.77,.16,SCREEN)
+	for bar=-3,3 do
+		local h=.32+draw()*.92
+		put(-x+bar*.428,.66+h*.5,screenZ-.09,.32,h,.023,if bar<1 then TEAL else BRASS,false)
+	end
+	for _,side in {-1,1} do
+		for i=-1,1 do
+			local u, t = -x+side*1.3, i*z*.65
+			put(u,.28,t,.58,.51,.58,fabric,"collider")
+			put(u,FLOOR,t,1,1,1,CHAIR,false,-side*math.pi/2)
+			put(-x+side*.55,1.02,t,.31,.024,.27,if i==0 then TEAL else INDIGO,false)
+			if i==-1 or draw()<.68 then activity("director","sit",u-side*.04,t,-side*math.pi/2) end
+		end
+	end
+	local wing=if draw()<.5 then 1 else -1
+	terminals(put,activity,draw,x,-z*wing,-wing,2,true)
+	z*=wing
+	sofa(put,x,z,3.4,fabric)
+	put(x-1.75,.285,z,.72,.52,1.78,wood)
+	put(x-1.75,.584,z,.86,.075,1.89,STONE)
+	activity("guest","sit",x-.12,z,-math.pi/2)
+end
+
+local function archives(put,activity,draw,x,z,fabric,wood,b)
+	for _,row in {-1,1} do
+		local count=if b.w>=22 and draw()<.7 then 3 else 2
+		for i=1,count do
+			put(-x+(i-(count+1)/2)*1.70,FLOOR,row*z,1,1,1,BOOKS,true,if row>0 then math.pi else 0)
+		end
+		activity("archivist","reach",-x,row*(z-.83),if row>0 then 0 else math.pi)
+	end
+	terminals(put,activity,draw,x,-z,-1,2,false)
+	meeting(put,activity,draw,x,0,fabric,wood)
+	for _,side in {-1,1} do
+		local u = x+side*.85
+		put(u,.52,z,1.44,.99,1.30,CRATES[1+math.floor(draw()*#CRATES)])
+		put(u,1.305,z,.85,.58,.65,CRATES[1+math.floor(draw()*#CRATES)])
+		put(-x+side*.85,FLOOR,0,1,1,1,BOOKS)
+	end
+	activity("courier","idle",x,z-1.06,0)
+end
+
+local BOSS_X, BOSS_Z = 5.25, 2.25
+function room.bossVisit(b)
+	return v(b.x+BOSS_X-1.70,b.y,b.z+BOSS_Z)
+end
+
+local function privateLounge(put,activity,draw,x,z,fabric,wood)
+	-- Don Biscotti and Gnocchi share one seat and stream with the office.
+	-- The first activity owns the cat's joints until the last visitor leaves.
+	local boss = activity("boss","sit",BOSS_X,BOSS_Z,-math.pi/2)
+	boss.profile="host"
+	for _,side in {-1,1} do
+		local escort=activity("escort","idle",BOSS_X-.85,BOSS_Z+side*2.15,boss.yaw-side*.12)
+		escort.profile=if side<0 then "valet" else "steward"
+	end
+	sofa(put,BOSS_X+.12,BOSS_Z,3.8,VELVET)
+	put(6.31,FLOOR,BOSS_Z,1,1,1,PANEL)
+	local cx,cy = BOSS_X-.416,FLOOR+.737
+	boss.cat={
+		body=put(cx,cy,BOSS_Z,.79,.79,.79,CAT,false,boss.yaw),
+		head=put(cx-.028,cy+.049,BOSS_Z+.158,.79,.79,.79,HEAD,false,boss.yaw),
+		tail=put(cx,cy,BOSS_Z-.15,.79,.79,.79,TAIL,false,boss.yaw),
+		rest=0,
+	}
+	-- Parent to the muzzle, so turning the head and unloading this floor
+	-- also move and remove the mouth.
+	boss.cat.mouth=world.spawn("sphere",{pos=v(0,-.055,.102),size=v(.037,.006,.017),
+		color=MOUTH.color,solid=false,tag="interior_detail"},boss.cat.head)
+	put(4.65,.032,BOSS_Z,4.2,.013,6.1,BRASS,false)
+	put(4.65,.041,BOSS_Z,4.04,.012,5.94,INDIGO,false)
+	for _,side in {-1,1} do
+		local t=BOSS_Z+side*2.35
+		put(6.31,1.33,BOSS_Z+side*3.47,.14,2.61,1.43,WALNUT,false)
+		for i=0,3 do
+			put(6.22,1.33,BOSS_Z+side*(2.84+i*.43),.06,2.61,.043,BRASS,false)
+		end
+		put(5.36,.346,t,.72,.64,.72,WALNUT)
+		put(5.36,.685,t,.80,.06,.80,BRASS)
+		put(5.36,.92,t,.13,.43,.13,STEEL,false)
+		put(5.36,1.24,t,.56,.34,.56,LIGHT,false)
+	end
+	terminals(put,activity,draw,x,-z,-1,2,true)
+	desk(put,-x,-z,3.4,WALNUT)
+	activity("concierge","reach",-x,-z-1,0)
+	meeting(put,activity,draw,-x,0,VELVET,WALNUT)
+	sofa(put,-x,z,3.4,fabric)
+	activity("guest","sit",-x-.12,z,-math.pi/2)
+end
+
+function room.animatePets(stream,pop,dt)
+	for id,anchors in stream.activities do
+		local boss=anchors[1]
+		if not boss or not boss.cat then continue end
+		local cat=boss.cat
+		local seated=don.tick(boss,pop,id)
+		-- Hop down onto the cushion if the owner gets up.
+		local r=math.clamp(cat.rest+(if seated then -1 else 1)*dt*2.4,0,1)
+		cat.rest=r
+		local t=pop.elapsed
+		local p=boss.pos+v(-.416+r*.371,.737-r*.131+.52*r*(1-r)+.004*math.sin(3*t),-.7*r)
+		local scene=pop.scene
+		local look,mew=0,0
+		if scene and scene.room==id and seated then
+			if scene.line==3 then look=math.clamp((scene.at-scene.duration+.6)/.6,0,1)
+			elseif scene.line==4 then look,mew=1,voice.level(scene)
+			elseif scene.line==5 then look=math.clamp(1-scene.at/.75,0,1) end
+			look=look*look*(3-2*look)
+		end
+		local yaw=-.22+.27*math.sin(1.3*t)
+		world.place(cat.body,p,boss.yaw)
+		world.set(cat.head,{pos=p+v(-.028,.049+.01*math.sin(3*t)+.011*mew,.158),
+			rot=v(.09*math.sin(3*t)-.19*look-.16*mew,boss.yaw+yaw+(.26-yaw)*look,
+				.09*math.cos(1.7*t)-.18*look)})
+		if mew>0 or cat.open then
+			world.set(cat.mouth,{size=v(.037,.006+.027*mew,.017),pos=v(0,-.055-.008*mew,.102)})
+			cat.open=mew>0
+		end
+		world.set(cat.tail,{pos=p+v(0,0,-.15),rot=v(0,boss.yaw+.4*math.sin(2*t),.23*math.sin(2.6*t)-.56*mew)})
+	end
+end
+
+local private = {name="Private lounge", furnish=privateLounge, floor=WALNUT}
+local floors = {
+	{name="Design studio", furnish=studio, floor=SLATE},
+	{name="Boardroom", furnish=boardroom, floor=STONE},
+	{name="Archives", furnish=archives, floor=CONCRETE},
+	{name="Sky lounge", furnish=lounge, floor=OAK},
+}
+
+local function floorPlan(b)
+	if b.suite then return private end
+	return floors[1+(b.level-1)%#floors]
+end
+
+function room.floorName(b)
+	return floorPlan(b).name
+end
+
+local function upper(b,put,pane,activity,draw,fabric,wood)
+	local w,d,h = b.w,b.d,b.h
+	local plan = floorPlan(b)
+	local sill,head = .66,h-.49
+	local mid,height = (sill+head)/2,head-sill
+	-- Ribbon windows on three sides. A continuous sill and solid panes
+	-- keep the walker and camera inside, including at the corner posts.
+	for _,side in {-1,1} do
+		local x = side*(w-WALL)/2
+		put(x,sill/2,0,WALL,sill,d-2*WALL,PLASTER)
+		put(x,(h+head)/2,0,WALL,h-head,d-2*WALL,PLASTER)
+		pane(x,mid,0,d-2*WALL,height,side*math.pi/2)
+		put(side*(w-.5)/2,mid,(d-WALL)/2,.5,height,WALL,STEEL)
+		for i=-1,1 do
+			put(x,mid,i*d*.25,.15,height,.10,STEEL)
+			if side>0 then put(i*w*.25,mid,(d-WALL)/2,.10,height,.15,STEEL) end
+		end
+	end
+	put(0,sill/2,(d-WALL)/2,w,sill,WALL,PLASTER)
+	put(0,(h+head)/2,(d-WALL)/2,w,h-head,WALL,PLASTER)
+	pane(0,mid,(d-WALL)/2,w-1,height,0)
+	put(0,h/2,(-d+WALL)/2,w,h,WALL,wood)
+	slabs(b,put,plan.floor,OFFICE_LIGHT)
+	lift(b,put)
+	local x,z = w*(.317+.011*draw()),d*(.224+.029*draw())
+	put(x,1.85,-d/2+.28,3.4,1.60,.07,PRINTS[1+math.floor(draw()*#PRINTS)],false)
+	plan.furnish(put,activity,draw,x,z,fabric,wood,b)
+	-- A reading wall and window planters give all departments a shared
+	-- architectural rhythm without occupying the lift or escape routes.
+	for _,side in {-1,1} do
+		put(-x+side*.86,FLOOR,-d/2+.61,1,1,1,BOOKS)
+		put(side*(w/2-1.08),FLOOR,d/2-1.10,1,1,1,PLANT)
+		if w>=22 then put(side*(w/2-1.08),FLOOR,-d/2+1.10,1,1,1,PLANT) end
+	end
+	-- On the wider floors, screen off the front or rear bay of each
+	-- wing. Keep both ends open and the narrower crown levels panoramic.
+	if w>=22 and plan~=private then
+		for _,side in {-1,1} do
+			local u = side*w*.14
+			local t = if draw()<.5 then -z else z
+			local length = d*(.27+.09*draw())
+			put(u,.48,t,.15,.96,length,wood)
+			pane(u,1.52,t,length,1.12,side*math.pi/2)
+			put(u,2.12,t,.16,.08,length,STEEL)
+		end
+	end
+	if plan==private then return end
+	activity("courier","walk",1.14,d*.31,math.pi,nil,1.14,-1.45)
+	activity("colleague","walk",-1.14,-1.45,0,nil,-1.14,d*.31)
 end
 
 local function hotel(b,put,pane,activity,draw,fabric,wood)
@@ -240,9 +614,9 @@ local function hotel(b,put,pane,activity,draw,fabric,wood)
 		put(suiteX+side*.49,.82,bedZ-1.03,.81,.18,.48,LINEN,false)
 	end
 	local workX,workZ = -w*.285,-d*(.24+.06*draw())
-	desk(put,workX,workZ,w*.23,wood)
-	chair(put,workX,workZ+.94,1,fabric)
-	activity("clerk","sit",workX,workZ+.90,math.pi)
+	put(workX,FLOOR,workZ,1,1,1,SINGLE,true,math.pi)
+	chair(put,workX,workZ+.84,1,fabric)
+	activity("clerk","sit",workX,workZ+.80,math.pi)
 	activity("porter","idle",suiteX,-d*.04,math.pi)
 	activity("porter","walk",1.02,d*.36,math.pi,nil,1.02,.40)
 	activity("traveler","walk",-1.02,-d*.35,0,nil,-1.02,.20)
@@ -286,24 +660,40 @@ local function warehouse(b,put,pane,activity,draw)
 end
 
 function room.build(b)
-	local ids, activities = {}, {}
+	local ids, activities, panels = {}, {}, {}
+	b.mats={}
 	local area = refuge.area(b.x,b.z,b.w-2*WALL,b.d-2*WALL)
+	if b.lift then refuge.block(area,b.x,b.z+room.shaftZ,4,3.6) end
 	local draw = sampler(b.seed)
 	local mirror, fabric, wood = style(b.kind, draw)
-	local function point(x,y,z) return v(b.x+mirror*x,y,b.z+z) end
-	local function put(x,y,z,w,h,d,look,solid)
+	if b.suite then mirror=1 end
+	local base = b.y
+	local feet = if (b.level or 0)>0 then FLOOR else 0
+	local function point(x,y,z) return v(b.x+mirror*x,base+y,b.z+z) end
+	local function put(x,y,z,w,h,d,look,solid,yaw,cd)
+		if not solid and y>.025 and y<.05 and w>=1 and d>=1 and look~=BRASS then
+			table.insert(b.mats,{pos=point(x,y+h/2,z),w=w,d=d,finish=look})
+		end
+		if cd then
+			table.insert(panels,{pos=point(x,y-h/2-.025,z),width=w,depth=d,
+				color=look.color,intensity=cd,range=18})
+		end
 		local blocking = solid ~= false
 		-- The area boundary already covers the envelope. Keep only fixtures
 		-- at body height, using the same mirrored footprint as their colliders.
 		if blocking and y-h/2<1.85 and y+h/2>.10 then
-			refuge.block(area,b.x+mirror*x,b.z+z,w,d)
+			local width,depth=look.width or w,look.depth or d
+			if yaw and math.abs(yaw)==math.pi/2 then width,depth=depth,width end
+			refuge.block(area,b.x+mirror*x,b.z+z,width,depth)
 		end
-		local id = world.spawn("cube", {
-			pos=point(x,y,z), size=v(w,h,d),
+		local angle = if mirror<0 and look.mirrorX then math.pi else mirror*(yaw or 0)
+		local id = world.spawn(look.mesh or "cube", {
+			pos=point(x,y,z), size=v(w,h,d), rot=if angle~=0 then v(0,angle,0) else nil,
 			color=look.color, surface=look.surface, emissive=look.emissive,
-			solid=blocking, tag=if blocking then "city" else "interior_detail",
+			solid=blocking, visible=solid~="collider", tag=if blocking then "city" else "interior_detail",
 		})
 		table.insert(ids,id)
+		return id
 	end
 	local function pane(x,y,z,width,height,yaw)
 		local id = world.spawn("pane", {
@@ -317,14 +707,16 @@ function room.build(b)
 	-- seated root is on the floor under the hips; +Z is forward for Warp Humans.
 	local function activity(role,pose,x,z,yaw,group,endX,endZ)
 		table.insert(activities,{
-			role=role, pose=pose, pos=point(x,0,z), yaw=mirror*yaw, group=group, refuge=area,
-			to=if endX then point(endX,0,endZ) else nil,
+			role=role, pose=pose, pos=point(x,feet,z), yaw=mirror*yaw, group=group, refuge=area,
+			to=if endX then point(endX,feet,endZ) else nil,
 		})
+		return activities[#activities]
 	end
-	if b.kind=="office" then office(b,put,pane,activity,draw,fabric,wood)
+	if (b.level or 0)>0 then upper(b,put,pane,activity,draw,fabric,wood)
+	elseif b.kind=="office" then office(b,put,pane,activity,draw,fabric,wood)
 	elseif b.kind=="hotel" then hotel(b,put,pane,activity,draw,fabric,wood)
 	else warehouse(b,put,pane,activity,draw) end
-	return ids, activities
+	return ids, activities, panels
 end
 
 return room

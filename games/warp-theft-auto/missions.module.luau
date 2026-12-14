@@ -1,6 +1,7 @@
 -- A story owns its cast and ordered objectives. The city continues to simulate
 -- while a player edits, joins a car, drives a gate or follows a passenger.
 local missions={validate=require("story_schema").validate}
+local success=require("objective_success")
 local util=require("kit/util")
 local explosions=require("explosions")
 local models=require("vehicles")
@@ -220,6 +221,7 @@ function missions.tick(m,fleet,cast,dt,input)
 		done=contractHit
 	end
 	if done then
+		success.mark(m,string.format("OBJECTIVE %d/%d COMPLETE",m.step,m.total))
 		if m.step==m.total then finish(m,"complete","Story complete.")
 		else m.step+=1; enterStep(m,cast) end
 	end

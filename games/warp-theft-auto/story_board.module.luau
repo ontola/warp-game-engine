@@ -1,4 +1,5 @@
 local missions = require("missions")
+local opening = require("opening")
 local Cast = require("story_cast")
 local passenger = require("story_passenger")
 local race = require("story_race")
@@ -10,6 +11,7 @@ board.titles = {passenger.title, race.title, contract.title, rally.title, "Harbo
 
 function board.clear(state)
 	if state.story then missions.stop(state.story, state.storyCast) end
+	opening.stop(state.job)
 	state.story, state.storyCast = nil, nil
 end
 

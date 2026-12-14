@@ -10,10 +10,13 @@ local function inEarshot(pos, seats, range)
 	return false
 end
 
+local idleRpm = {motor_sport=850, motor_wagon=800}
+
 -- Car voices stay attached to their emitters across every listener's view.
 function ambience.tick(fleet)
 	for _, car in fleet.vehicles do
-		local audible = not car.wrecked and (car.owner or car.auto) and inEarshot(car.pos, fleet.players, if car.voice then 58 else 50)
+		if car.owner or car.auto or car.storyDriver then car.runOn=nil end
+		local audible = not car.wrecked and (car.owner or car.auto or car.runOn) and inEarshot(car.pos, fleet.players, if car.voice then 58 else 50)
 		if audible then
 			local engine = car.kind == "car"
 			if not car.voice then
@@ -23,11 +26,17 @@ function ambience.tick(fleet)
 			sound.move_to(car.voice, car.pos)
 			sound.set_param(car.voice, "speed", math.abs(car.speed or 0))
 			if engine then
-				sound.set_param(car.voice, "rpm", car.rpm or 900)
-				sound.set_param(car.voice, "throttle", car.throttle or 0)
-				sound.set_param(car.voice, "load", car.load)
+				local run = car.runOn
+				if run then
+					local idle, now = idleRpm[car.motorSound] or 900, game.time()
+					run.rpm = idle + math.max(0,run.rpm-idle)*math.exp(-3.2*(now-run.at))
+					run.at = now
+				end
+				sound.set_param(car.voice, "rpm", if run then run.rpm else car.rpm or 900)
+				sound.set_param(car.voice, "throttle", if run then 0 else car.throttle or 0)
+				sound.set_param(car.voice, "load", if run then 0 else car.load)
 				sound.set_param(car.voice, "gear", car.gear or 1)
-				sound.set_param(car.voice, "cut", if car.cut then 1 else 0)
+				sound.set_param(car.voice, "cut", if not run and car.cut then 1 else 0)
 				sound.set_param(car.voice, "slip", car.slip)
 				sound.set_param(car.voice, "contact", car.contact)
 				sound.set_param(car.voice, "loose", car.loose)

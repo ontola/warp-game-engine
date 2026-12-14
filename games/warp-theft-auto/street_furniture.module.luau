@@ -1,6 +1,7 @@
 -- Curbside furniture occupies the strip between the asphalt edge (6 m from
 -- the street axis) and the pedestrian circuit (8 m). Models share mesh data.
 local furniture = {}
+local sidewalk = require("sidewalk")
 local v = vector.create
 local LAMP = "assets/street/lamp.glb"
 local BIN = "assets/street/bin.glb"
@@ -15,6 +16,10 @@ local NEWSBOX = "assets/street/newsbox.glb"
 local STOP = "assets/street/stop-sign.glb"
 
 local function clearFrontage(city, pos)
+    if sidewalk.onDrive(pos.x,pos.z,1.2) then return false end
+    for slot=0,3 do
+        if vector.magnitude(pos-sidewalk.start(slot))<1.6 then return false end
+    end
     for _, building in city.buildings do
         local door = building.door
         if math.abs(pos.x-door.x) < 1.8 and pos.z >= door.z-.5 and pos.z < door.z+16 then
@@ -47,12 +52,14 @@ end
 -- A small prop at one exact spot, or nothing when the spot is in use.
 local function prop(city, model, pos, direction, solid, tag, gap)
     if not clearFrontage(city,pos) or taken(city,pos,gap or 1.2) then return false end
+    pos += v(0,sidewalk.at(pos.x,pos.z),0)
     world.spawn(model,{pos=pos,rot=v(0,math.atan2(direction.x,direction.z),0),solid=solid,tag=tag})
     table.insert(city.furnitureSites,pos)
     return true
 end
 
 local function lamp(city, pos, direction, blockIndex)
+    pos += v(0,sidewalk.at(pos.x,pos.z),0)
     local yaw = math.atan2(direction.x,direction.z)
     world.spawn(LAMP,{pos=pos,rot=v(0,yaw,0),solid=false,tag="street-lamp"})
     table.insert(city.furnitureSites,pos)
@@ -81,6 +88,7 @@ local function lamp(city, pos, direction, blockIndex)
 end
 
 local function bin(city, pos, direction)
+    pos += v(0,sidewalk.at(pos.x,pos.z),0)
     local yaw = math.atan2(direction.x,direction.z)
     world.spawn(BIN,{pos=pos,rot=v(0,yaw,0),solid=true,tag="street-bin"})
     table.insert(city.furnitureSites,pos)
@@ -137,7 +145,9 @@ function furniture.build(city, step, noise, blockIndex)
                     elseif streetRing==2 or street==3 then (block+phase)%6==0
                     else false
                 if hasBin then
-                    local basket = site(city,start-towardsRoad*6.78,tangent,step,binOffset)
+                    -- Align with the bollards so walkers can pass the bin
+                    -- without being pushed into the oncoming pedestrian lane.
+                    local basket = site(city,start-towardsRoad*6.55,tangent,step,binOffset)
                     if basket then bin(city,basket,-towardsRoad) end
                 end
 

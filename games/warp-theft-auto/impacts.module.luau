@@ -347,9 +347,10 @@ local function residentDeath(pop,fleet,id,c,actor,gibbed)
 	c.panic=nil
 	if id<=pop.streetCount then humans.hide_distant("resident",id) end
 	pop.pedestrians.active[id]=nil
+	if pop.profiles then pop.profiles[id]=nil end
 	if pop.impactResidents then pop.impactResidents[id]=nil end
 	pop.selectionIn=0
-	return corpses.retain(pop,fleet,c,actor,"resident",gibbed)
+	return corpses.retain(pop,fleet,c,actor,c.profile or "resident",gibbed)
 end
 
 function impacts.shootResident(pop, fleet, id, feet, push, gibbed, point, velocity)

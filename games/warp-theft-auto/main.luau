@@ -2,7 +2,12 @@ local city = require("world")
 local cape = require("west-cape")
 local map = require("map_edit")
 local mobility = require("mobility")
+local health = require("vehicle_health")
+local district = require("district")
+local ravioli = require("ravioli")
 local interiors = require("interiors")
+local room = require("room")
+local lift = require("lift")
 local traffic = require("traffic")
 local drivers = require("traffic_drivers")
 local population = require("population")
@@ -10,6 +15,8 @@ local impacts = require("impacts")
 local daycycle = require("kit/daycycle")
 local ambience = require("ambience")
 local dispatch = require("dispatch")
+local cinematic = require("cinematic")
+local success = require("objective_success")
 local instruments = require("instruments")
 local stories = require("story_board")
 local waypoint = require("waypoint")
@@ -38,11 +45,14 @@ local function init()
 	state.seed = random.int(1, 1000000)
 	local layout, baked = map.initial(state)
 	state.city = city.build(state.seed, layout, baked)
+	lift.build(state.city)
 	state.fleet = mobility.new(state.city)
 	state.interiors = interiors.new(state.city.buildings)
 	traffic.add(state.fleet)
 	for _, player in players.list() do join(player) end
 	state.population = population.new(state.city, state.seed)
+	state.district = district.new()
+	ravioli.warm()
 	drivers.bind(state.fleet,state.population)
 	state.combat = combat.new(state.fleet, state.population)
 	state.clock = daycycle.new(16, 2400, "clear")
@@ -59,27 +69,42 @@ local function init()
 	stories.warm()
 	waypoint.warm()
 	state.storyBoard = {choice = 1}
-	state.job = dispatch.new(state.city)
+	-- Older web previews lack game.fresh. Their fixed 1948 replay starts
+	-- with city seed 773439, the first draw from that session's RNG.
+	local fresh = if game.fresh then game.fresh() else state.seed~=773439
+	state.job = dispatch.new(state.city,fresh)
 	waypoint.update(state)
 	outdoorExposure(state.clock)
 end
 
 local function tick(dt, input)
+	health.tick(state,dt)
 	daycycle.tick(state.clock, dt)
+	local movie = cinematic.input(state,input)
+	lift.input(state,input,dt)
 	wheel.input(state, input)
 	stories.input(state, input)
 	mobility.tick(state.fleet, dt, input)
 	drivers.tick(state.fleet,dt)
+	district.tick(state,input,dt)
 	-- Runtime stories can move all four players between the city and woods in
 	-- one tick. Release the previous rooms and trunks before filling either pool.
-	local wanted, views = interiors.release_unused(state.interiors,state.city.buildings,state.fleet.players)
+	local wanted, views = interiors.release_unused(state.interiors,state.city,state.fleet.players)
 	cape.update(state.city.cape,state.fleet.players)
-	interiors.load_visible(state.interiors,state.city.buildings,wanted,views)
+	interiors.load_visible(state.interiors,state.city,wanted,views)
+	lift.doors(state.city,state.interiors.active)
+	mobility.cameras(state.fleet,dt,input)
+	cinematic.tick(state,movie,dt)
+	state.population.scene = if movie and not movie.done then movie else nil
 	population.tick(state.population, state.city, state.fleet.players, dt, state.clock.hour, state.interiors)
+	room.animatePets(state.interiors,state.population,dt)
+	interiors.shadows(state.interiors,state.city,state.population,state.fleet.players)
 	if state.storyCast then state.storyCast:tick(dt) end
 	impacts.tick(state.population, state.fleet, dt)
 	combat.tick(state, dt, input)
-	if state.story then stories.tick(state, dt, input) else dispatch.tick(state.job, state.fleet, dt) end
+	if state.story then stories.tick(state, dt, input)
+	else dispatch.tick(state.job,state.fleet,dt,state) end
+	success.tick(state.story or state.job)
 	waypoint.update(state)
 	ambience.headlights(state.fleet, state.clock)
 	if game.tick() % 15 == 0 then
@@ -155,6 +180,7 @@ end
 
 
 return {
+	interact_i = true,
 	menu = menu_controls,
 	init = init, tick = tick, draw = draw, player_joined = join,
 	reload = function()

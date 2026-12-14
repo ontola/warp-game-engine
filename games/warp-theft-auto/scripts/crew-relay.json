@@ -5,8 +5,8 @@
   ],
   "steps": [
     {
-      "note": "Stage a compact at the actual ferry drop and a second player beside the west helicopter.",
-      "cmd": "lua local c=state.fleet.vehicles[1]; local pos=vector.create(164.5,0,59); c.native=vehicles.spawn(pos,0); c.pos=pos; world.place(c.body,pos+vector.create(0,.33,0)); world.place(state.fleet.players[1].body,pos+vector.create(2,.85,0)); world.place(state.fleet.players[2].body,state.fleet.vehicles[9].pos+vector.create(-1.12,.85,3.0))",
+      "note": "Stage a compact at the ferry drop and the tower helicopter at the West Field approach for the short landing test.",
+      "cmd": "lua local f=state.fleet; local c,h=f.vehicles[1],f.vehicles[9]; local v=vector.create; local pos=v(164.5,0,59); c.native=vehicles.spawn(pos,0); c.pos=pos; world.place(c.body,pos+v(0,.33,0)); world.place(f.players[1].body,pos+v(2,.85,0)); local center=world.get(h.body).pos-h.pos; h.pos=v(-154,0,-86); world.place(h.body,h.pos+center,h.yaw); world.place(f.players[2].body,h.pos+v(-1.12,.85,3.0))",
       "ticks": 3
     },
     {

@@ -1,13 +1,17 @@
 -- Port Meridian. Streets, sidewalk loops and collision all use metres in the
 -- same coordinate system. Buildings and civic landmarks are generated once.
 local room = require("room")
+local roof = require("tower_roof")
 local refuge = require("refuge")
 local furniture = require("street_furniture")
 local cape = require("west-cape")
-local city = { STEP = 56, BOUND = 178 }
+local sidewalk = require("sidewalk")
+local shells = require("building_shell")
+local city = { STEP = sidewalk.step, BOUND = 178, pavement = sidewalk.at }
 local v = vector.create
 local STEP = city.STEP
 local BOUND = city.BOUND
+local BLOCK_Y = sidewalk.height
 
 local ASPHALT, OFFICE, HOTEL, WAREHOUSE, LAWN, WATER, PAD, PLAZA, CONTAINER = 0, 1, 2, 3, 4, 5, 6, 7, 8
 local PARK_WIDTH, DIAGONAL_PATH, TREE_GRATE = 37, 1.15, 1.8
@@ -35,20 +39,32 @@ function city.block_index(x,z)
     return (index(x)-1)*6+index(z)
 end
 
-local function obstacle(s,x,y,z,w,h,d,color,surface,extra)
-    local id = box(x,y,z,w,h,d,color,surface,true,extra)
+local function obstacle(s,x,y,z,w,h,d,color,surface,extra,model)
+    local id = if model then world.spawn(model,{pos=v(x,y,z),size=v(w,h,d),solid=true,tag="city"})
+        else box(x,y,z,w,h,d,color,surface,true,extra)
     local r = { x0=x-w/2, x1=x+w/2, z0=z-d/2, z1=z+d/2, top=y+h/2 }
     for ix=index(r.x0),index(r.x1) do
         for iz=index(r.z0),index(r.z1) do
             table.insert(s.blocks[(ix-1)*6+iz],r)
         end
     end
-    return id
+    return id,r
+end
+
+city.resetVehicles = shells.resetVehicles
+
+function city.setDamage(s,b,stage)
+    if not shells.damage(s,b,stage,obstacle) then return false end
+    if stage==4 and b.exteriorShop then
+        city.set_shop_lights(s,b.id,false)
+        b.exteriorShop=nil
+    end
+    return true
 end
 
 function city.roof(s,x,z,radius)
     local r = math.max(radius or 0, 0)
-    local top = if s.cape and x < -BOUND then math.max(cape.height(x,z),cape.roof(s.cape,x,z,r)) else 0
+    local top = if s.cape and x < -BOUND then math.max(cape.height(x,z),cape.roof(s.cape,x,z,r)) else sidewalk.at(x,z)
     for ix=index(x-r),index(x+r) do
         for iz=index(z-r),index(z+r) do
             for _,b in s.blocks[(ix-1)*6+iz] do
@@ -77,18 +93,31 @@ function city.blocked(s,x,z,radius,bottomY)
         or city.roof(s,x,z,r) > (bottomY or 0) + 0.05
 end
 
-function city.spawn(id)
-    return v(6.1, 0, 11 + (id-1)%4*10)
+-- Start on the pavement alongside an existing parked car. A crew stays
+-- together on Exchange Avenue. A solo visitor can start across town too.
+function city.spawn(layout,id)
+    local offset = (layout.seed+1)%4
+    if players.count()==1 and offset~=0 then
+        local site = ({v(-64,0,-89),v(120,0,77),v(-81,0,120)})[offset]
+        local x,z = site.x,site.z
+        local clear = not city.blocked(layout,x,z,.55,sidewalk.height)
+        for _,prop in layout.furnitureSites do
+            if vector.magnitude(site-prop)<1.55 then clear=false; break end
+        end
+        if clear then return v(x,sidewalk.at(x,z),z) end
+    end
+    return sidewalk.start((id-1+offset)%4)
 end
 
-function city.vehicle_spawns(seed)
+function city.vehicle_spawns(layout)
+    local seed, deck = layout.seed, layout.towers[1].roof
     local spawns = {}
     for i=0,3 do table.insert(spawns,{ kind="car", pos=v(3.7,0,11+i*10), yaw=0, waitingDriver=i==0 }) end
     table.insert(spawns,{kind="car", pos=v(-60.85,0,-89), yaw=math.pi})
     table.insert(spawns,{kind="car", pos=v(116.85,0,77), yaw=0})
     table.insert(spawns,{kind="car", pos=v(-81,0,116.85), yaw=-math.pi/2})
-    table.insert(spawns,{ kind="helicopter", pos=v(154,0,26), yaw=0 })
-    table.insert(spawns,{ kind="helicopter", pos=v(-154,0,-86), yaw=math.pi/2 })
+    table.insert(spawns,{ kind="helicopter", pos=v(154,BLOCK_Y,26), yaw=0 })
+    table.insert(spawns,{ kind="helicopter", pos=deck.pos, yaw=deck.yaw })
     -- Park in marked curb lanes, well clear of intersections and both heliports.
     -- Keep the starter cars and aircraft at their stable fleet indices.
     for row=-2,2 do
@@ -99,6 +128,14 @@ function city.vehicle_spawns(seed)
             local side=if (row+col)%3==0 then -1 else 1
             local curb=row*STEP+side*4.85
             local vertical=(row+col)%2==0
+            -- The south driveway opens onto the north parking lane.
+            -- Leave half a car length beyond each flared edge.
+            if not vertical and side<0 then
+                local drive=sidewalk.driveway(col,row-1)
+                if drive and math.abs(along-drive)<6 then
+                    along=drive+(if along>drive then 6 else -6)
+                end
+            end
             local pos=if vertical then v(curb,0,along) else v(along,0,curb)
             local free=true
             for _,other in spawns do
@@ -138,23 +175,48 @@ local function sample(colors,f)
     return colors[1+math.floor(f*#colors)]
 end
 
--- Signs read PORT, QUAY, LIDO or TIDE in the facade shader.
+-- Shop signs and the wider MERIDIAN nameplate use the facade shader.
 local function sign(x,y,z,w,h,color,word,yaw)
-    box(x,y,z,w,h,0.28,color,10+word,false,{rot=v(0,yaw or 0,0)})
+    return box(x,y,z,w,h,0.28,color,10+word,false,{rot=v(0,yaw or 0,0)})
 end
 
 -- Only this ground-floor box is replaced while an interior is occupied.
 -- The index keeps its footprint for cars, rotorcraft and roof queries.
-local function groundFloor(s,kind,x,z,w,d,color,surface,seed)
+local function groundFloor(s,kind,x,z,w,d,color,surface,seed,landmark)
     local front = z+d/2
     local proxySurface = room.proxy_surface(kind,seed)
-    local shell = obstacle(s,x,GROUND_HEIGHT/2,z,w,GROUND_HEIGHT,d,color,proxySurface)
-    table.insert(s.buildings,{
-        id=#s.buildings+1, kind=kind, seed=seed, shell=shell, door=v(x,0,front),
-        x=x, z=z, w=w, h=GROUND_HEIGHT, d=d, color=color, surface=surface, proxySurface=proxySurface,
-    })
+    local shell,base = obstacle(s,x,BLOCK_Y+GROUND_HEIGHT/2,z,w,GROUND_HEIGHT,d,color,proxySurface)
+    local b = {
+        id=#s.buildings+1, kind=kind, seed=seed, shell=shell, door=v(x,BLOCK_Y,front),
+        x=x, y=BLOCK_Y, z=z, w=w, h=GROUND_HEIGHT, d=d, color=color, surface=surface, proxySurface=proxySurface,
+        damage=0, top=base.top,
+    }
+    table.insert(s.buildings,b)
     -- A lit transom marks the same opening before and after streaming.
-    box(x,2.59,front+.20,3.10,.18,.48,METAL,23)
+    if landmark then
+        box(x,BLOCK_Y+2.63,front+.83,8.75,.22,1.72,"#c28a4b",23)
+    else
+        shells.begin(s,b,base,city.block_index(x,z))
+        shells.trim(b,box(x,BLOCK_Y+2.59,front+.20,3.10,.18,.48,METAL,23))
+    end
+    return b
+end
+
+-- The permanent skyline is one solid box per storey. Only occupied boxes
+-- hand collision to their walls and furniture. The landing index stays put.
+local function storeys(s,tower,x,y,z,w,height,d,count,tone,seed,ix,iz)
+    local h = height/count
+    for i=1,count do
+        local level = #s.floors+1-tower.first
+        local base = y+(i-1)*h
+        local shell = obstacle(s,x,base+h/2,z,w,h,d,tone,OFFICE)
+        table.insert(s.floors,{
+            lift=#s.towers, level=level, kind="office", shell=shell,
+            suite=level==tower.suite,
+            seed=lotSeed(seed,ix,iz,100+level), color=tone, surface=OFFICE,
+            x=x, y=base, z=z, w=w, h=h, d=d,
+        })
+    end
 end
 
 local function office(s,x,z,ix,iz,seed)
@@ -163,20 +225,43 @@ local function office(s,x,z,ix,iz,seed)
     local w = 22 + 6*noise(seed,ix,iz,2)
     local d = 22 + 7*noise(seed,ix,iz,3)
     local tone = sample(OFFICE_COLORS,noise(seed,ix,iz,4))
-    groundFloor(s,"office",x,z,w+6,d+4,LIMESTONE,29,lotSeed(seed,ix,iz,61))
-    obstacle(s,x,h/2+GROUND_HEIGHT,z,w,h,d,tone,OFFICE)
-    obstacle(s,x,h+4.55,z,w+.6,.7,d+.6,LIMESTONE)
+    local lobby = groundFloor(s,"office",x,z,w+6,d+4,LIMESTONE,29,lotSeed(seed,ix,iz,61),landmark)
+    local tower
+    if landmark then
+        tower = {name="Meridian Tower", first=#s.floors, rooms={[0]=lobby.id},suite=13}
+        table.insert(s.towers,tower)
+        lobby.lift, lobby.level = #s.towers, 0
+        -- Match the 3.1 m rows in the office facade, including the setback.
+        storeys(s,tower,x,BLOCK_Y+GROUND_HEIGHT,z,w,h,d,17,tone,seed,ix,iz)
+    else
+        shells.body(lobby,tone,OFFICE,obstacle(s,x,BLOCK_Y+h/2+GROUND_HEIGHT,z,w,h,d,tone,OFFICE))
+    end
+    if landmark then
+        room.slab(w+.6,d+.6,function(dx,dz,width,depth)
+            obstacle(s,x+dx,BLOCK_Y+h+4.55,z+dz,width,.7,depth,LIMESTONE)
+        end)
+    else shells.part(lobby,obstacle(s,x,BLOCK_Y+h+4.55,z,w+.6,.7,d+.6,LIMESTONE)) end
     if landmark or noise(seed,ix,iz,5)>.38 then
         local crown = if landmark then 10 else 4.6
-        obstacle(s,x,h+4.9+crown/2,z,w*.69,crown,d*.72,tone,OFFICE)
-        obstacle(s,x,h+5.2+crown,z,w*.72,.6,d*.75,LIMESTONE)
         if landmark then
-            obstacle(s,x,h+17,z,6,4,6,LIMESTONE)
-            obstacle(s,x,h+23,z,.55,8,.55,METAL)
-            box(x,h+27.1,z,.6,.35,.6,"#ff805c",nil,false,{emissive=1.1})
+            storeys(s,tower,x,BLOCK_Y+h+4.9,z,w*.69,crown,d*.72,3,tone,seed,ix,iz)
+            tower.roof = roof.build(s,x,BLOCK_Y+h+5.5+crown,z,w*.72,d*.75,box,obstacle)
+            lobby.top = BLOCK_Y+h+5.5+crown
+        else
+            shells.part(lobby,obstacle(s,x,BLOCK_Y+h+4.9+crown/2,z,w*.69,crown,d*.72,tone,OFFICE))
+            shells.part(lobby,obstacle(s,x,BLOCK_Y+h+5.2+crown,z,w*.72,.6,d*.75,LIMESTONE))
         end
     end
-    sign(x,3.44,z+d/2+2.16,6.0,1.20,"#24616a",1)
+    if landmark then
+        -- Brass fins pick out the entrance face from across the city.
+        for _,side in {-1,1} do
+            box(x+side*(w/2-.23),BLOCK_Y+GROUND_HEIGHT+h/2,z+d/2+.18,.46,h,.36,
+                "#d79949",nil,false,{emissive=.008})
+        end
+        box(x,BLOCK_Y+3.46,z+d/2+2.16,8.3,1.30,.28,"#153f4d",33)
+    else
+        shells.trim(lobby,sign(x,BLOCK_Y+3.44,z+d/2+2.16,6.0,1.20,"#24616a",1))
+    end
 end
 
 local function hotel(s,x,z,ix,iz,seed)
@@ -188,41 +273,41 @@ local function hotel(s,x,z,ix,iz,seed)
         local d = 18+noise(seed,ix,iz,salt+1)*10
         local w = 12+noise(seed,ix,iz,salt+2)*3.5
         local tone = sample(HOTEL_COLORS,noise(seed,ix,iz,salt+3))
-        groundFloor(s,"hotel",u,z,w,d,tone,32,lotSeed(seed,ix,iz,63+side))
-        obstacle(s,u,(h+GROUND_HEIGHT)/2,z,w,h-GROUND_HEIGHT,d,tone,HOTEL)
-        obstacle(s,u,h+.2,z,w+.5,.4,d+.55,LIMESTONE)
-        box(u,2.78,z+d/2+.56,w*.82,.24,1.35,if side<0 then "#397c7c" else "#bc6149")
-        obstacle(s,u,h+.95,z-2,w*.28,1.5,d*.29,"#919e99")
-        if side < 0 then sign(u,3.37,z+d/2+.18,w*.44,1.18,"#a34e40",if ix < -1 then 2 else 3) end
+        local b = groundFloor(s,"hotel",u,z,w,d,tone,32,lotSeed(seed,ix,iz,63+side))
+        shells.body(b,tone,HOTEL,obstacle(s,u,BLOCK_Y+(h+GROUND_HEIGHT)/2,z,w,h-GROUND_HEIGHT,d,tone,HOTEL))
+        shells.part(b,obstacle(s,u,BLOCK_Y+h+.2,z,w+.5,.4,d+.55,LIMESTONE))
+        shells.trim(b,box(u,BLOCK_Y+2.78,z+d/2+.56,w*.82,.24,1.35,if side<0 then "#397c7c" else "#bc6149"))
+        shells.part(b,obstacle(s,u,BLOCK_Y+h+.95,z-2,w*.28,1.5,d*.29,"#919e99"))
+        if side < 0 then shells.trim(b,sign(u,BLOCK_Y+3.37,z+d/2+.18,w*.44,1.18,"#a34e40",if ix < -1 then 2 else 3)) end
     end
 end
 
 local function docks(s,x,z,ix,iz,seed)
     local tone = sample(DOCK_COLORS,noise(seed,ix,iz,32))
     local h = 5.5 + 3*noise(seed,ix,iz,31)
-    groundFloor(s,"warehouse",x-5,z-3,22,23,tone,WAREHOUSE,lotSeed(seed,ix,iz,65))
-    obstacle(s,x-5,(h+GROUND_HEIGHT)/2,z-3,22,h-GROUND_HEIGHT,23,tone,WAREHOUSE)
-    obstacle(s,x-5,h+.2,z-3,23,.4,24,METAL)
-    sign(x-5,h-.85,z+8.7,8.5,1.4,"#365767",0)
+    local b = groundFloor(s,"warehouse",x-5,z-3,22,23,tone,WAREHOUSE,lotSeed(seed,ix,iz,65))
+    shells.body(b,tone,WAREHOUSE,obstacle(s,x-5,BLOCK_Y+(h+GROUND_HEIGHT)/2,z-3,22,h-GROUND_HEIGHT,23,tone,WAREHOUSE))
+    shells.part(b,obstacle(s,x-5,BLOCK_Y+h+.2,z-3,23,.4,24,METAL))
+    shells.part(b,sign(x-5,BLOCK_Y+h-.85,z+8.7,8.5,1.4,"#365767",0))
     for i=0,2 do
         local c = sample(CONTAINERS,noise(seed,ix,iz,33+i))
         local units = if noise(seed,ix,iz,37+i)>.53 then 2 else 1
-        for n=1,units do obstacle(s,x+11,(n-.5)*2.6,z-8+i*7,8,2.58,3.15,c,CONTAINER) end
+        for n=1,units do obstacle(s,x+11,BLOCK_Y+(n-.5)*2.6,z-8+i*7,8,2.58,3.15,c,CONTAINER) end
     end
 end
 
 local function helipad(x,z)
     local side = if x>0 then 1 else -1
     local berth = x+14*side
-    box(berth,.012,z-2,8,.024,13,TARMAC)
-    box(x,.018,z,29,.036,29,TARMAC,PAD)
+    box(berth,BLOCK_Y+.012,z-2,8,.024,13,TARMAC)
+    box(x,BLOCK_Y+.018,z,29,.036,29,TARMAC,PAD)
     for _,edge in {-1,1} do
-        box(berth+edge*3.4,.042,z-2,.16,.016,10,"#d8bf80")
-        box(berth,.042,z-2+edge*5,6.9,.016,.16,"#d8bf80")
+        box(berth+edge*3.4,BLOCK_Y+.042,z-2,.16,.016,10,"#d8bf80")
+        box(berth,BLOCK_Y+.042,z-2+edge*5,6.9,.016,.16,"#d8bf80")
     end
     for _,i in {-1,1} do
         for _,j in {-1,1} do
-            box(x+13.1*i,.18,z+13.1*j,.36,.36,.36,"#a1f0d6",nil,false,{emissive=.7})
+            box(x+13.1*i,BLOCK_Y+.18,z+13.1*j,.36,.36,.36,"#a1f0d6",nil,false,{emissive=.7})
         end
     end
 end
@@ -255,19 +340,19 @@ function city.set_clock(s,hour)
     end
 end
 local function park(s,x,z,plaza,lawns)
-    box(x,.018,z,PARK_WIDTH,.036,PARK_WIDTH,if plaza then "#d0b78f" else "#657d49",if plaza then PLAZA else LAWN)
+    box(x,BLOCK_Y+.018,z,PARK_WIDTH,.036,PARK_WIDTH,if plaza then "#d0b78f" else "#657d49",if plaza then PLAZA else LAWN)
     local area = refuge.area(x,z,PARK_WIDTH,PARK_WIDTH)
-    table.insert(s.parks,{x=x,z=z,refuge=area})
+    table.insert(s.parks,{x=x,y=BLOCK_Y,z=z,refuge=area})
     if plaza then
         -- Ferry exchange: an illuminated four-faced clock on a stepped pier.
-        obstacle(s,x,.27,z,5.4,.54,5.4,LIMESTONE)
-        obstacle(s,x,2.75,z,1.8,4.5,1.8,"#66918c")
-        obstacle(s,x,5.8,z,3.15,1.6,3.15,"#d8cdb3",9)
-        clockHands(s,x,5.8,z)
-        obstacle(s,x,6.76,z,3.5,.34,3.5,METAL)
-        obstacle(s,x,7.38,z,1.1,.92,1.1,"#5c8685")
+        obstacle(s,x,BLOCK_Y+.27,z,5.4,.54,5.4,LIMESTONE)
+        obstacle(s,x,BLOCK_Y+2.75,z,1.8,4.5,1.8,"#66918c")
+        obstacle(s,x,BLOCK_Y+5.8,z,3.15,1.6,3.15,"#d8cdb3",9)
+        clockHands(s,x,BLOCK_Y+5.8,z)
+        obstacle(s,x,BLOCK_Y+6.76,z,3.5,.34,3.5,METAL)
+        obstacle(s,x,BLOCK_Y+7.38,z,1.1,.92,1.1,"#5c8685")
     else
-        local center = v(x,.036,z)
+        local center = v(x,BLOCK_Y+.036,z)
         table.insert(lawns.patches,{pos=center,width=PARK_WIDTH,depth=PARK_WIDTH})
         -- surface.wgsl paints the paths where abs(localX ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â± localZ) <= 1.15.
         -- Its diagonal coordinate is sqrt(2) times the perpendicular distance.
@@ -276,25 +361,44 @@ local function park(s,x,z,plaza,lawns)
                 depth=PARK_WIDTH*math.sqrt(2),yaw=turn*math.pi/4})
         end
         for _,i in {-1,1} do
-            box(x+9*i,.52,z+11,3.5,.22,.8,"#976d4e")
+            box(x+9*i,BLOCK_Y+.52,z+11,3.5,.22,.8,"#976d4e")
             refuge.block(area,x+9*i,z+11,3.5,.8)
-            for _,endX in {-1,1} do box(x+9*i+endX*1.1,.23,z+11,.22,.46,.6,METAL) end
+            for _,endX in {-1,1} do box(x+9*i+endX*1.1,BLOCK_Y+.23,z+11,.22,.46,.6,METAL) end
         end
     end
+end
+
+-- Keep the full crown in parks. Trim only the spread of trees and shrubs
+-- along narrow frontages, using the largest radius of either mesh tier.
+-- A door keeps a clear 3.6 m approach all the way to its street.
+local function plantingScale(s,x,z,scale,radius)
+    local space=scale*radius+.15
+    for _,b in s.buildings do
+        local dx,dz=math.abs(x-b.x),z-b.z
+        if dx>b.w/2+space or math.abs(dz)>STEP/2 then continue end
+        local gapX,gapZ=math.max(dx-b.w/2,0),math.max(math.abs(dz)-b.d/2,0)
+        space=math.min(space,math.sqrt(gapX*gapX+gapZ*gapZ))
+        if dz>=b.d/2 then space=math.min(space,dx-1.8) end
+    end
+    return math.max(0,(space-.15)/radius)
 end
 
 -- Each placement shares a small mesh. Only the woody trunk blocks movement.
 local streetTreeMesh = if game.phone and game.phone() then "assets/plants/street-tree-low.glb" else "assets/plants/street-tree.glb"
 local function streetTree(s,x,z,yaw,scale,garden)
-    local pos=v(x,if garden then .036 else 0,z)
+    local spread=plantingScale(s,x,z,scale,3.75)
+    if spread==0 then return end
+    local pos=v(x,if garden then BLOCK_Y+.036 else sidewalk.at(x,z),z)
     world.spawn(streetTreeMesh,{pos=pos,rot=v(0,yaw,0),
-        size=v(scale,scale,scale),solid=false,tag="street-tree"})
-    obstacle(s,x,1.65*scale,z,.38*scale,3.3*scale,.38*scale,"#635445",nil,{visible=false})
+        size=v(spread,scale,spread),solid=false,tag="street-tree"})
+    obstacle(s,x,pos.y+1.65*scale,z,.38*spread,3.3*scale,.38*spread,"#635445",nil,{visible=false})
     if garden then table.insert(garden.cutouts,{pos=pos,width=1.35*scale,depth=1.35*scale}) end
 end
 
-local function shrubBed(x,z,yaw,scale,garden,area)
-    local pos=v(x,if garden then .036 else 0,z)
+local function shrubBed(s,x,z,yaw,scale,garden,area)
+    scale=plantingScale(s,x,z,scale,2)
+    if scale==0 then return end
+    local pos=v(x,if garden then BLOCK_Y+.036 else sidewalk.at(x,z),z)
     world.spawn("assets/plants/shrub-bed.glb",{pos=pos,rot=v(0,yaw,0),
         size=v(scale,scale,scale),solid=false,tag="shrub-bed"})
     local width, depth=3.8*scale,1.6*scale
@@ -313,15 +417,15 @@ local function plantBlock(s,ix,iz,x,z,plaza,garden,pad,lawns)
         local area=s.parks[#s.parks].refuge
         for _,side in {-1,1} do
             streetTree(s,x+side*13.5,z+side*2.8,turn+side,scale,turf)
-            shrubBed(x+side*3.4,z+side*15.5,turn*.05,1.1,turf,area)
-            if garden then shrubBed(x+side*15.7,z-side*4.8,math.pi*.5,1,turf,area) end
+            shrubBed(s,x+side*3.4,z+side*15.5,turn*.05,1.1,turf,area)
+            if garden then shrubBed(s,x+side*15.7,z-side*4.8,math.pi*.5,1,turf,area) end
         end
     elseif not pad and ix<2 and (ix+iz)%2==0 then
         -- Behind the houses, in the furnishing strip inside the sidewalk loop.
         local dx=7.5+2.5*noise(s.seed,ix,iz,83)
         if ix%2==0 then dx=-dx end
         streetTree(s,x+dx,z-17.9,turn,scale,nil)
-        shrubBed(x-dx,z-17.6,0,scale,nil)
+        shrubBed(s,x-dx,z-17.6,0,scale,nil)
     end
 end
 
@@ -331,20 +435,21 @@ local function crossing(s,x,z,side)
     -- Pole and two back-to-back heads come from the Blender recipe
     -- scripts/source/street/blender/signal.py. The lenses are flattened
     -- spheres in its dark lens wells, under the visors; amber is lit.
-    world.spawn("assets/street/signal.glb",{pos=v(x,0,z),solid=false,tag="street-signal"})
+    local baseY = sidewalk.at(x,z)
+    world.spawn("assets/street/signal.glb",{pos=v(x,baseY,z),solid=false,tag="street-signal"})
     for _,face in {-1,1} do
         local lz=z+.156*face
         local function lens(y,color,extra)
             local opts=extra or {}
-            opts.pos,opts.size,opts.color,opts.solid,opts.tag=v(x,y,lz),v(.25,.25,.03),color,false,"scenery"
+            opts.pos,opts.size,opts.color,opts.solid,opts.tag=v(x,baseY+y,lz),v(.25,.25,.03),color,false,"scenery"
             world.spawn("sphere",opts)
         end
         lens(3.33,"#5a1a14")
         lens(3.02,"#ffba47",{emissive=.84})
         lens(2.71,"#1d3b2c")
     end
-    sign(x+side*.50,3.80,z,1.72,.50,"#286660",1)
-    table.insert(s.furnitureSites,v(x,0,z))
+    sign(x+side*.50,baseY+3.80,z,1.72,.50,"#286660",1)
+    table.insert(s.furnitureSites,v(x,baseY,z))
 end
 
 -- The building owner switches both its exterior fixture and its receiver.
@@ -353,11 +458,8 @@ function city.set_shop_lights(s, buildingId, enabled)
     local building=s.buildings[buildingId]
     local shop=building and building.exteriorShop
     if not shop then return false end
-    -- The whole city shares one asphalt mesh. Its unused metal channel
-    -- carries two four-bit offsets for pm_shop_spill, west first. Zero is off.
-    s.shopFronts[shop.side]=if enabled then shop.front else 0
-    if world.exists(s.pavement) then
-        world.set(s.pavement,{metal=(s.shopFronts[-1]+16*s.shopFronts[1])/255})
+    if world.exists(shop.pavement) then
+        world.set(shop.pavement,{surface=if enabled then shop.pavementSurface else ASPHALT})
     end
     for _,id in shop.awnings do
         if world.exists(id) then world.set(id,{surface=if enabled then 55 else 18}) end
@@ -369,18 +471,18 @@ function city.set_shop_lights(s, buildingId, enabled)
     return true
 end
 
-local function avenue(s)
+local function avenue(s,slabs)
     -- Grates and storefronts occupy the furnishing strip, clear of traffic.
     for _,z in {-130,-92,-70,-42,-16,7} do
         local x=if z==-16 then 9.35 else -9.35
-        table.insert(s.plantSites,v(x,0,z))
-        if z<0 then table.insert(s.plantSites,v(-x,0,z-4)) end
+        table.insert(s.plantSites,v(x,sidewalk.at(x,z),z))
+        if z<0 then table.insert(s.plantSites,v(-x,sidewalk.at(-x,z-4),z-4)) end
     end
     for i,z in {23,43,70,96,137} do
         local x=if i%2==0 then 10.1 else -10.1
         local scale=.88+.18*noise(s.seed,0,i,84)
         streetTree(s,x,z,i*2.4,scale,nil)
-        if i%2==1 then shrubBed(x,z+5,math.pi*.5,.90,nil) end
+        if i%2==1 then shrubBed(s,x,z+5,math.pi*.5,.90,nil) end
     end
     crossing(s,-7.15,-7.15,-1)
     crossing(s,7.15,7.15,1)
@@ -390,40 +492,46 @@ local function avenue(s)
     -- The shelter is scripts/source/street/blender/shelter.py: round back
     -- posts and glass on the shop side, the roof cantilevered over the kerb.
     local x,z=-10.1,-27
-    world.spawn("assets/street/shelter.glb",{pos=v(x+.45,0,z),rot=v(0,math.pi/2,0),solid=false,tag="bus-shelter"})
-    box(x+.12,1.42,z-1.65,.22,1.47,.67,"#e4d8b9",19)
-    for _,endZ in {-2.15,0,2.15} do table.insert(s.furnitureSites,v(x+.3,0,z+endZ)) end
+    world.spawn("assets/street/shelter.glb",{pos=v(x+.45,BLOCK_Y,z),rot=v(0,math.pi/2,0),solid=false,tag="bus-shelter"})
+    box(x+.12,BLOCK_Y+1.42,z-1.65,.22,1.47,.67,"#e4d8b9",19)
+    for _,endZ in {-2.15,0,2.15} do table.insert(s.furnitureSites,v(x+.3,BLOCK_Y,z+endZ)) end
     -- Facade-mounted awnings and named storefronts face the avenue.
-    s.shopFronts={[-1]=0,[1]=0}
     for _,side in {-1,1} do
+        local ix=if side<0 then -1 else 0
         local owner
         for _,building in s.buildings do
             if building.x==side*28 and building.z==-28 then owner=building; break end
         end
+        if not owner then continue end
+        local function fixture(id)
+            if owner.structure then shells.trim(owner,id) end
+            return id
+        end
         local front=owner.x-side*owner.w/2
-        -- Round towards the street so the light stops outside the wall.
-        local shop={side=side,awnings={},displays={},
-            front=1+math.clamp(math.floor((math.abs(front)-11)*4),0,12)}
+        -- Kinds 42..54 encode the facade offset in quarter metres. Round
+        -- towards the street, so even the last lit pixel is outside the wall.
+        local shop={pavement=slabs[city.block_index(owner.x,owner.z)],awnings={},displays={},
+            pavementSurface=42+math.clamp(math.floor((math.abs(front)-11)*4),0,12)}
         owner.exteriorShop=shop
         local shade=if side<0 then "#c96644" else "#358780"
         for j=0,1 do
             local shopZ=-30+j*12
-            box(front-side*.76,2.94,shopZ,1.52,.24,9.85,shade,18)
-            table.insert(shop.awnings,box(front-side*1.47,2.72,shopZ,.10,.32,9.85,shade,18))
+            fixture(box(front-side*.76,BLOCK_Y+2.94,shopZ,1.52,.24,9.85,shade,18))
+            table.insert(shop.awnings,fixture(box(front-side*1.47,BLOCK_Y+2.72,shopZ,.10,.32,9.85,shade,18)))
             -- Glazed display cases on the solid masonry beside the existing
             -- side aperture. The streamed interior window stays unobstructed.
             local displayZ=if j==0 then -32.9 else -17.8
-            table.insert(shop.displays,box(front-side*.08,1.50,displayZ,
-                .16,1.76,if j==0 then 3.32 else 4.36,shade,56))
-            sign(front-side*.17,3.61,shopZ,5.18,1.04,shade,if side<0 then 4+j else 3-j,-side*math.pi/2)
+            table.insert(shop.displays,fixture(box(front-side*.08,BLOCK_Y+1.50,displayZ,
+                .16,1.76,if j==0 then 3.32 else 4.36,shade,56)))
+            fixture(sign(front-side*.17,BLOCK_Y+3.61,shopZ,5.18,1.04,shade,if side<0 then 4+j else 3-j,-side*math.pi/2))
         end
         city.set_shop_lights(s,owner.id,true)
     end
     -- Small corner kiosk with a striped canopy and newspaper racks.
     local kx,kz=17,-10.6
-    obstacle(s,kx,1.04,kz,3.4,2.08,1.8,"#345e65",16)
-    obstacle(s,kx,2.20,kz,3.85,.23,2.32,"#398783",18)
-    sign(kx,1.74,kz+1.01,2.8,.68,"#39615f",3)
+    obstacle(s,kx,BLOCK_Y+1.04,kz,3.4,2.08,1.8,"#345e65",16)
+    obstacle(s,kx,BLOCK_Y+2.20,kz,3.85,.23,2.32,"#398783",18)
+    sign(kx,BLOCK_Y+1.74,kz+1.01,2.8,.68,"#39615f",3)
 end
 
 local function harbor()
@@ -492,9 +600,12 @@ function city.build(seed,data,baked)
     seed = math.floor(seed or 1)
     local lawns = {patches={}, cutouts={}, seed=seed, growth=.30, distance=16}
     local s = { seed=seed, blocks={}, buildings={}, parks={}, walkLoops={}, plantSites={}, lamps={}, lampRanges={}, landmarks={}, furnitureSites={} }
+    s.towers, s.floors = {}, {}
+    shells.init(s)
     for i=1,36 do s.blocks[i]={} end
     box(0,-3.9,0,30000,.8,30000,"#467e84",WATER)
-    s.pavement=box(0,-2,0,BOUND*2,4,BOUND*2,"#61666a",ASPHALT,true)
+    box(0,-2,0,BOUND*2,4,BOUND*2,"#61666a",ASPHALT,true)
+    local slabs = sidewalk.build()
     -- Keep walking and driving on the island, including along perimeter roads.
     for _,side in {-1,1} do
         if side==1 then
@@ -516,15 +627,16 @@ function city.build(seed,data,baked)
             elseif (ix==-1 or ix==0 or ix==1) and (iz==-1 or iz==0) then office(s,x,z,ix,iz,seed)
             else hotel(s,x,z,ix,iz,seed) end
             plantBlock(s,ix,iz,x,z,plaza,garden,pad,lawns)
-            -- One circuit per block, all of it on the continuous sidewalk.
+            -- The two walking lanes stay on the flat of the pavement.
             local reach=STEP/2-8
-            table.insert(s.walkLoops,{v(x-reach,0,z-reach),v(x+reach,0,z-reach),v(x+reach,0,z+reach),v(x-reach,0,z+reach)})
+            local y=sidewalk.height
+            table.insert(s.walkLoops,{v(x-reach,y,z-reach),v(x+reach,y,z-reach),v(x+reach,y,z+reach),v(x-reach,y,z+reach)})
             if plaza or garden then
                 -- In a lawn the trunks and their grates sit beside the diagonal paths.
                 local treeZ=if garden then 9 else 13
                 for _,dx in {-13,13} do
                     for _,dz in {-treeZ,treeZ} do
-                        local pos=v(x+dx,0,z+dz)
+                        local pos=v(x+dx,BLOCK_Y,z+dz)
                         table.insert(s.plantSites,pos)
                         if garden then table.insert(lawns.cutouts,{pos=pos,width=TREE_GRATE,depth=TREE_GRATE}) end
                     end
@@ -532,9 +644,17 @@ function city.build(seed,data,baked)
             elseif iz==0 and not pad then
                 -- Leave the path from the sidewalk to the front lobby clear.
                 local treeX = if ix==-1 or ix==1 then x+5 else x
-                table.insert(s.plantSites,v(treeX,0,z+18))
+                table.insert(s.plantSites,v(treeX,BLOCK_Y,z+18))
             end
         end
+    end
+    -- Preserve ground-floor IDs, including the window preview bit mapping.
+    local floors = s.floors
+    s.floors = {}
+    for index,b in floors do
+        b.id = #s.buildings+index
+        s.floors[b.id] = b
+        s.towers[b.lift].rooms[b.level] = b.id
     end
     grass.set(lawns)
     -- Tyres grip the lawns as grass; the paths cut through them stay paved.
@@ -545,11 +665,11 @@ function city.build(seed,data,baked)
     for _,cut in lawns.cutouts do
         table.insert(s.gripAreas,{pos=cut.pos,width=cut.width,depth=cut.depth,yaw=cut.yaw or 0,grip="asphalt"})
     end
-    avenue(s)
+    avenue(s,slabs)
     furniture.build(s,STEP,noise,city.block_index)
     for i,pos in ipairs(s.plantSites) do
         local phase = (seed % 283 + i * 173) % 283
-        box(pos.x,.035,pos.z,TREE_GRATE,.04,TREE_GRATE,"#747e75",17)
+        box(pos.x,pos.y+.035,pos.z,TREE_GRATE,.04,TREE_GRATE,"#747e75",17)
         streetTree(s,pos.x,pos.z,phase*2*math.pi/283,.74+.40*phase/283,nil)
     end
     -- Street-tree trunks, clock plinths and street furniture are already
@@ -565,14 +685,14 @@ function city.build(seed,data,baked)
     assert(built,err)
     s.cape=built
     s.landmarks = {
-        {name="Exchange Clock",pos=v(22,0,28),kind="walk"},
-        {name="Lido Gardens",pos=v(-84,0,84),kind="walk"},
-        {name="Market Green",pos=v(84,0,-84),kind="walk"},
+        {name="Exchange Clock",pos=v(22,BLOCK_Y,28),kind="walk"},
+        {name="Lido Gardens",pos=v(-84,BLOCK_Y,84),kind="walk"},
+        {name="Market Green",pos=v(84,BLOCK_Y,-84),kind="walk"},
         {name="Tide Market",pos=v(-53,0,87),kind="drive"},
         {name="Ferry Terminal",place="ferryTerminal",kind="drive"},
         {name="Meridian Tower",pos=v(-28,0,-3),kind="drive"},
-        {name="Harbor Heliport",pos=v(140,0,28),kind="fly"},
-        {name="West Field",pos=v(-140,0,-84),kind="fly"},
+        {name="Harbor Heliport",pos=v(140,BLOCK_Y,28),kind="fly"},
+        {name="West Field",pos=v(-140,BLOCK_Y,-84),kind="fly"},
         {name="Mariner Wood",place="marinerWood",kind="walk"},
         {name="Cape Lookout",place="lookoutStop",kind="drive"},
         {name="Lookout Meadow",place="lookoutMeadow",kind="fly"},

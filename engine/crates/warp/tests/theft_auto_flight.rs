@@ -174,7 +174,13 @@ fn west_field_landing_still_completes_the_relay_with_collective_and_cyclic() {
     game.luau(r#"
         local f=state.fleet
         state.job.leg=2
-        world.place(f.players[2].body,f.vehicles[9].pos+vector.create(-1.12,.85,3.0))
+        -- Stage just the final approach as in crew-relay.json. The second
+        -- helicopter normally starts on the tower, across the city.
+        local h=f.vehicles[9]
+        local center=world.get(h.body).pos-h.pos
+        h.pos=vector.create(-154,0,-86)
+        world.place(h.body,h.pos+center,h.yaw)
+        world.place(f.players[2].body,h.pos+vector.create(-1.12,.85,3.0))
     "#).unwrap();
     let idle = Controls::default();
     tick(&mut game, 2, idle, idle);

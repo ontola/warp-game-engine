@@ -207,6 +207,21 @@ function models.hit(car,worldPoint,amount,owner)
 	return true
 end
 
+function models.stopMotor(car)
+	car.runOn=nil
+	if car.voice then sound.stop(car.voice); car.voice=nil end
+end
+
+-- A moving car can lose its driver without anyone switching off the motor.
+-- Save the last audible revs before the native parked state clears them.
+function models.releaseDriver(car,forced)
+	if forced and not car.wrecked and math.abs(car.speed)>.35 then
+		car.runOn={rpm=car.rpm,at=game.time()}
+	else
+		models.stopMotor(car)
+	end
+end
+
 -- The hull, query surface and loose-parts mask all switch on the same tick.
 -- This guard also consumes overlapping grenades and a fuse that expires alongside one.
 function models.explode(car)
@@ -215,7 +230,7 @@ function models.explode(car)
 	car.damage=car.damage or damage.new()
 	car.damage.total,car.damage.disabled=1,true
 	car.auto,car.driver,car.panic,car.throttle=nil,nil,nil,0
-	if car.voice then sound.stop(car.voice); car.voice=nil end
+	models.stopMotor(car)
 	charred.apply(car)
 	detachment.explode(car)
 	local mask=car.missingParts or 0
@@ -286,7 +301,6 @@ function models.tickFires(fleet,dt,onExpired)
 			if not car.burnRemaining then ignite(car) end
 			if not car.burnRemaining then continue end
 			car.burnRemaining=math.max(0,car.burnRemaining-dt)
-			if car.burnRemaining<=BURN_SECONDS*.5 then charred.apply(car) end
 			if car.burnRemaining==0 then
 				expired=expired or {}
 				table.insert(expired,car)

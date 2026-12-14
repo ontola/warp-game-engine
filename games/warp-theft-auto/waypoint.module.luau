@@ -29,10 +29,14 @@ local function build(pos, kind, radius)
 			part(root, "cube", "objective-post", v(math.cos(angle)*radius,1.6,math.sin(angle)*radius), v(.22,3,.22))
 		end
 	end
-	local height = if radius then 5.0 else 3.05
-	local width = if radius then 2.35 else 1.05
+	local indoor = kind=="lift" or kind=="boss" or kind=="entry"
+	local wave = kind=="ship" or kind=="club"
+	local height = if wave then 8 elseif indoor then 1.75 elseif kind=="heli" then 5.7 elseif radius then 5.0 else 3.05
+	local width = if wave then 3.2 elseif kind=="lift" then .39 elseif indoor then .63 elseif radius then 2.35 else 1.05
+	-- Keep the sight line to the physical control panel clear.
+	local offset=if kind=="lift" then -1.32 else 0
 	for i=0,1 do
-		part(root, diamond, "objective-beacon", v(0,height,0), v(width,.10,width*1.32), v(math.pi/2,i*math.pi/2,0))
+		part(root, diamond, "objective-beacon", v(offset,height,0), v(width,.10,width*1.32), v(math.pi/2,i*math.pi/2,0))
 	end
 	return root
 end
@@ -47,8 +51,13 @@ function waypoint.update(state)
 		end
 	elseif state.job.pause == 0 then
 		local goal = dispatch.stop(state.job, state.fleet)
-		pos, kind, key = goal.pos, goal.kind, goal.name
-		if kind ~= "recover" then radius = dispatch.radius(kind) end
+		if goal then
+			pos, kind, key = goal.pos, goal.kind, goal.name
+			if state.job.intro then
+				radius,key = goal.radius,state.job.intro.step
+				if state.job.intro.scene then pos=nil end
+			elseif kind ~= "recover" then radius = dispatch.radius(kind) end
+		end
 	end
 
 	local current = state.waypoint

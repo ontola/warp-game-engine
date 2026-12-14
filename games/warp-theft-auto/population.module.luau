@@ -1,6 +1,9 @@
 local crowd = require("kit/crowd")
 local impacts = require("impacts")
 local panic = require("panic")
+local reactions = require("reactions")
+local evacuation = require("evacuation")
+local seated = require("seated")
 local cars = require("vehicles")
 local drivers = require("traffic_drivers")
 local roomStream = require("interiors")
@@ -63,7 +66,7 @@ local function social(pop, parks, seed)
 			local z = center.z + (if group==1 then 8.5 elseif group==2 then -6.9 else -8.1)
 			for side=-1,1,2 do
 				table.insert(pop.residents, {
-					role="neighbour", refuge=center.refuge, pos=v(x+.7*side,0,z), yaw=-side*math.pi/2,
+					role="neighbour", refuge=center.refuge, pos=v(x+.7*side,center.y,z), yaw=-side*math.pi/2,
 					action=if side>0 then "wave" else "idle", phase=sampleNoise(seed,i*4+group,side)*11,
 					night=group~=2,
 				})
@@ -73,6 +76,7 @@ local function social(pop, parks, seed)
 end
 
 function population.new(city, seed)
+	seated.warm()
 	local pop = {seed=seed, residents={}, paths={}, rooms={}, avatars={}, pedestrians=crowd.new("resident",72,seed), elapsed=0, selectionIn=0}
 	for block, loop in city.walkLoops do addBlock(pop,loop,block,seed) end
 	social(pop,city.parks,seed)
@@ -82,9 +86,17 @@ function population.new(city, seed)
 	return pop
 end
 
--- Activity anchors and furniture share the building generator. Their identities
--- are per lot, so two visitors see the same workers and guests. The city clock
--- continues their routines when a room is revisited.
+-- Leave the dense street and ground-floor IDs (including window previews)
+-- unchanged. Upper rooms use sparse IDs, with a 16-bit room number below
+-- the activity number. The crowd chooses a stable appearance from that ID.
+local ROOM_STRIDE = 65536
+local function workerId(pop, buildings, id, i)
+	if buildings[id] then return pop.streetCount + (i-1)*#buildings + id end
+	return i*ROOM_STRIDE + id
+end
+
+-- Visitors to the same floor share workers. The city clock continues their
+-- routines when a room is revisited.
 local function localResidents(pop, interiors, city)
 	local changed = false
 	pop.absentWorkers = pop.absentWorkers or {}
@@ -92,7 +104,10 @@ local function localResidents(pop, interiors, city)
 		if not interiors.active[id] then
 			for _, index in ids do
 				local worker=pop.residents[index]
-				if worker.shotUntil or worker.panic then pop.absentWorkers[index]=worker end
+				if worker.shotUntil or worker.panic then
+					worker.refuge=nil -- release the floor plan, keep only the current route
+					pop.absentWorkers[index]=worker
+				end
 				pop.residents[index] = nil
 			end
 			pop.rooms[id] = nil
@@ -102,15 +117,18 @@ local function localResidents(pop, interiors, city)
 	for id, anchors in interiors.activities do
 		if pop.rooms[id] then continue end
 		local ids = {}
-		local b = city.buildings[id]
+		local b = city.buildings[id] or city.floors[id]
+		if anchors[1] then evacuation.prepare(anchors[1].refuge,city,b) end
 		for i, anchor in anchors do
-			local index = pop.streetCount + (i-1)*#city.buildings + id
+			local index = workerId(pop,city.buildings,id,i)
 			local phase = sampleNoise(b.seed,i,3)
-			local c = {building=id, role=anchor.role, action=anchor.pose, pos=anchor.pos,
+			anchor.seat=seated.assign(anchor,anchors,interiors.active[id],i,b.seed,phase)
+			local c = {building=id, anchor=i, role=anchor.role, profile=anchor.profile, action=anchor.pose, pos=anchor.pos,
 				yaw=anchor.yaw, refuge=anchor.refuge, phase=phase*17, night=b.kind=="hotel" or i%4~=0}
 			local absent=pop.absentWorkers[index]
 			if type(absent)=="table" then
 				c=absent
+				c.anchor=i
 				c.refuge=anchor.refuge
 			elseif absent and absent>pop.elapsed then
 				-- Older live sessions stored just the worker's suppression time.
@@ -152,16 +170,22 @@ local function takeFlight(pop,c,id,feet,source,actor)
 	panic.hear(pop,c,id,feet,source,if c.path and not actor then math.max(0,pop.selectionIn) else nil)
 end
 
-function population.gunshot(pop, source, building)
+function population.evacuate(pop,c,id,source)
+	takeFlight(pop,c,id,c.pos,source,pop.pedestrians.active[id])
+end
+
+function population.alarm(pop, source, building)
 	local radius=54
 	visitNeighbours(pop,source,radius,function(id,c,feet,actor)
 		if c.active==false or c.impact or c.dead or c.shotUntil then return end
-		local reach=if c.building==building then radius else 18
+		local here=c.panic and c.panic.where or c.building
+		local reach=if here==building then radius else 18
 		local delta=feet-source
 		if vector.dot(delta,delta)<=reach*reach then takeFlight(pop,c,id,feet,source,actor) end
 	end)
 end
 
+population.gunshot=population.alarm
 local WITNESS_RANGE=35
 local PERIPHERAL=math.cos(math.rad(80))
 local CITY={tag="city"}
@@ -202,13 +226,13 @@ function population.witnessRunOver(pop,fleet,hit)
 		if seesImpact(fleet,p.pos,p.yaw,if p.rideId then 1.10 else 1.54,point,if p.rideId then car else nil)
 			and drivers.frightenWitness(fleet,key,p,hit.pos) then
 			seen[-p.trafficCar]=true
-			if not p.rideId then panic.cry(pop,p.pos) end
+			if not p.rideId then reactions.hear(pop,p.pos,p) end
 		end
 	end
 end
 
 local function sample(pop, c, ahead)
-	if c.impact then return end
+	if c.impact or (c.panic and c.panic.exit) then return end
 	local time=pop.elapsed+(ahead or 0)
 	local t, route=time+c.phase,nil
 	if c.panic then
@@ -233,15 +257,38 @@ local function sample(pop, c, ahead)
 	end
 end
 
+-- Pick from the bodies actually fitted on this device. The host supplies
+-- "Player N" for guests too, including browser seats with demo faces.
+-- Leave names, colours and profile art entirely under the host's control.
+local function spawnAvatar(pop,seat)
+	local _,_,variety = humans.room("local")
+	local player = players.get(seat.id)
+	local key = math.floor(pop.seed/11)+seat.id-1
+	if player and player.seat~=nil and not string.match(player.name,"^Player %d+$") then
+		key = 0
+		for i=1,#player.name do key=(key*31+string.byte(player.name,i))%65521 end
+	end
+	local start = seat.look or key
+	for i=0,variety-1 do
+		local look = (start+i)%variety
+		local model = humans.spawn("local", {pos=seat.pos,yaw=seat.yaw+math.pi,look=look})
+		if model then seat.look=look; return model end
+	end
+	return nil
+end
+
 local function updateAvatars(pop, seats)
 	local ids, people, observers = {}, {}, {}
+	for id, model in pop.avatars do
+		if not seats[id] then humans.remove(model); pop.avatars[id] = nil end
+	end
 	for id in seats do table.insert(ids,id) end
 	table.sort(ids)
 	for _, id in ids do
 		local seat = seats[id]
 		local model = pop.avatars[id]
 		if not model then
-			model = humans.spawn("local", {pos=seat.pos,yaw=seat.yaw+math.pi})
+			model = spawnAvatar(pop,seat)
 			pop.avatars[id] = model
 		end
 		if model and not seat.impact then
@@ -258,9 +305,6 @@ local function updateAvatars(pop, seats)
 	if #people==0 and ids[1] then
 		table.insert(people,seats[ids[1]])
 		table.insert(observers,seats[ids[1]].pos)
-	end
-	for id, model in pop.avatars do
-		if not seats[id] then humans.remove(model); pop.avatars[id] = nil end
 	end
 	return people, observers
 end
@@ -281,7 +325,7 @@ local function onShift(pop, id, c, hour, observers)
 		if deathObserved(c,observers) then return false end
 		c.shotUntil,c.dead,c.gibbed,c.externalPose,c.deathHome,c.deathPos,c.blastWounds=nil,nil,nil,nil,nil,nil,nil
 	end
-	if c.night or c.impact then return true end
+	if c.night or c.impact or (c.panic and c.panic.exit) then return true end
 	if not c.startsAt then
 		c.startsAt = 5.25 + 2.5*sampleNoise(pop.seed,id,111)
 		c.endsAt = 18.0 + 3.0*sampleNoise(pop.seed,id,193)
@@ -301,6 +345,7 @@ end
 -- are scheduled around the clock. Keep their windows in sync when they leave
 -- their normal positions, even after the furnished room streams out.
 local function markAbsent(masks, pop, buildings, index)
+	if index >= ROOM_STRIDE then return end -- only street-level windows have previews
 	local offset = index - pop.streetCount - 1
 	local id = offset % #buildings + 1
 	local anchor = math.floor(offset / #buildings) + 1
@@ -313,6 +358,7 @@ function population.tick(pop, city, seats, dt, hour, interiors)
 	pop.selectionIn -= dt
 	local people, observers = updateAvatars(pop,seats)
 	local changed = localResidents(pop,interiors,city)
+	evacuation.tick(pop,city,interiors,seats,dt)
 	if changed or pop.selectionIn<=0 then
 		local windowAbsences = {}
 		for id,worker in pop.absentWorkers do
@@ -347,20 +393,49 @@ function population.tick(pop, city, seats, dt, hour, interiors)
 		-- draw the street outside its windows.
 		local function rank(c, view, distance2)
 			local seat = people[view]
+			if c.profile then return nil end
 			if c.impact and (not c.building or c.building==seat.building or c.building==seat.nearRoom) then return -10000+distance2 end
 			if c.building then
-				if c.building~=seat.building and c.building~=seat.nearRoom then return nil end
+				local p=c.panic
+				local here=p and p.where or c.building
+				if p and p.ride and math.abs(p.leg-p.ride)<=2 and seat.inLift==p.tower then return -1600+distance2 end
+				if here~=0 and here~=seat.building and here~=seat.nearRoom then return nil end
+				-- Keep the passengers visible when their original room unloads.
+				-- A second couch on the street competes for the same fitted slots.
+				if p and p.exit and here~=0 then return -900+distance2*.24 end
 				return distance2*.24
 			end
 			if seat.building then return distance2+530 end
 			return distance2
 		end
+		-- Reserved profiles are full Warp Humans. Keep them out of the
+		-- street slot allocator, then share the ordinary pose/update path.
+		local active=pop.pedestrians.active
+		local profiles=pop.profiles or {}
+		pop.profiles=profiles
+		pop.pedestrians.guests=profiles
+		for id,actor in profiles do
+			active[id]=nil
+			local c=pop.residents[id]
+			if not c or not c.active or not c.profile then
+				if not (c and c.corpse) then humans.remove(actor) end
+				profiles[id]=nil
+			end
+		end
 		pop.pedestrians:select(pop.residents,observers,rank)
 		humans.distant("resident",pop.street,pop.pedestrians.active,pop.selectionIn)
+		for id,c in pop.residents do
+			if c.profile and c.active and not c.dead then
+				local actor=profiles[id] or humans.spawn(c.profile,{pos=c.pos,yaw=c.yaw})
+				if actor then profiles[id],active[id]=actor,actor end
+			end
+		end
 	else
 		for id in pop.pedestrians.active do sample(pop,pop.residents[id]) end
 	end
 	pop.pedestrians:update(pop.residents)
+	reactions.tick(pop,observers)
+	seated.tick(pop,interiors,dt)
 end
 
 return population

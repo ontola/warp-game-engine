@@ -1,5 +1,6 @@
 local controller = require("kit/controller")
 local cameraKit = require("kit/camera")
+local panel = require("lift_panel")
 local util = require("kit/util")
 local city = require("world")
 local cape = require("west-cape")
@@ -11,6 +12,7 @@ local v = vector.create
 local mobility = {}
 local HIP = v(0,.85,0)
 local QUERY = { tag="city" }
+local CABIN = { tag="lift" }
 local BOARD = 3.7
 local FAST = 2.0
 
@@ -25,13 +27,13 @@ function mobility.add_car(m, pos, yaw, paint, modelId)
 end
 
 function mobility.new(layout)
-	vehicles.reset("city",layout.cape.solids)
+	city.resetVehicles(layout)
 	catalog.register()
 	if layout.gripAreas then vehicles.grip_areas(layout.gripAreas) end
 	models.prepareContacts()
 	cape.installSolids(layout.cape)
 	local m = {players={}, vehicles={}, layout=layout}
-	for _, spawn in city.vehicle_spawns(layout.seed) do
+	for _, spawn in city.vehicle_spawns(layout) do
 		if spawn.kind == "car" then
 			local car=mobility.add_car(m,spawn.pos,spawn.yaw)
 			if spawn.waitingDriver then m.waitingDriverCar=car.index end
@@ -65,9 +67,9 @@ end
 
 function mobility.join(m, id)
 	if m.players[id] then return end
-	local pos = city.spawn(id)
+	local pos = city.spawn(m.layout,id)
 	local body = world.spawn("cube", {pos=pos+HIP, size=v(.64,1.7,.64), solid=false, visible=false, tag="walker"})
-	local p = { id=id, body=body, pos=pos, yaw=0, view=0, pitch=0, speed=0, mode="walk",
+	local p = { id=id, body=body, pos=pos, yaw=0, view=0, pitch=0, speed=0, mode="walk", health=100,
 		walk=controller.walker(body, {speed=3.8,accel=30,turn=11}), cam=cameraKit.rig(id,{smooth=10}) }
 	m.players[id] = p
 	local i = nearest(m,p)
@@ -76,14 +78,16 @@ function mobility.join(m, id)
 	p.nearbyPassenger = i and p.nearby=="car" and m.vehicles[i].owner~=nil
 end
 
-local function unseat(m,p,car)
+function mobility.unseat(m,p,car,forced)
 	if car.kind=="car" then
 		if car.owner==p.id then
-			local passenger=car.passenger and m.players[car.passenger]
+			local passenger=not car.wrecked and car.passenger and m.players[car.passenger]
 			car.owner=if passenger then passenger.id else nil
 			if passenger then
 				passenger.mode,passenger.view,passenger.pitch="drive",car.yaw,0
 				passenger.cam:snap()
+			else
+				models.releaseDriver(car,forced)
 			end
 		end
 		car.passenger=nil
@@ -105,7 +109,7 @@ end
 function mobility.leave(m, id)
 	local p = m.players[id]
 	if not p then return end
-	if p.vehicle then unseat(m,p,m.vehicles[p.vehicle]) end
+	if p.vehicle then mobility.unseat(m,p,m.vehicles[p.vehicle],true) end
 	world.remove(p.body)
 	m.players[id] = nil
 end
@@ -140,7 +144,7 @@ local function interact(m,p)
 		local car = m.vehicles[p.vehicle]
 		local pos = mobility.exitAt(m,car,if p.flightRole=="gunner" or p.mode=="drive" then -1 else 1)
 		if pos then
-			unseat(m,p,car)
+			mobility.unseat(m,p,car)
 			p.mode="walk"
 			p.cam:snap()
 			p.pos, p.view, p.walk.yaw, p.speed = pos, car.yaw, car.yaw, 0
@@ -181,9 +185,24 @@ local function walk(p,inp,dt)
 	p.yaw, p.speed = p.walk.yaw, vector.magnitude(util.flat(p.walk.vel))
 end
 
-local function cameraFor(p, inp, dt)
+local function cameraFor(p, inp, dt, layout)
 	if p.bot then return end
 	p.aiming=p.mode=="walk" and not p.impact and inp.held~=nil and inp.held.aim==true
+	if p.inLift then
+		-- Keep a raised third-person view over the shoulder, sliding along
+		-- the inner walls. The open doorway lets the boom follow us inside.
+		local c=layout.towers[p.inLift].car
+		local forward,right=util.forward(p.view),util.right(p.view)
+		local eye=p.pos-forward*1.72+right*.62
+		local entry=if c.open>.95 and math.abs(eye.x-c.x)<.8 then math.clamp(p.pos.z-c.z-.64,0,1) else 0
+		eye=v(math.clamp(eye.x,c.x-1.53,c.x+1.53),c.y+2.10,
+			math.clamp(eye.z,c.z-1.30,c.z+1.26+entry*2.35))
+		local target=p.pos+forward*1.18+right*.48+v(0,1.40+1.9*math.sin(p.pitch),0)
+		if panel.camera(p,c,eye,target) then return end
+		p.cam:look(eye,target,dt,70)
+		return
+	end
+	if p.panelNear then camera.set(p.id,{near=.05}); p.panelNear=nil end
 	if p.flightRole=="gunner" and p.mountPos then
 		-- A seat-local optics view follows the same pivot and axis used for the hit.
 		local eye=p.mountPos+p.mountDir*.035
@@ -216,6 +235,10 @@ local function cameraFor(p, inp, dt)
 		else (if passenger then p.seatedPos else p.pos) + v(0,if fly then 1.5*models.apacheScale elseif drive then 1.05 else 1.33,0)
 	local offset = -util.forward(p.view)*d + v(0,h-(target.y-p.pos.y)-d*math.sin(p.pitch),0)
 	local hit = world.raycast(target,offset,vector.magnitude(offset)+.2,QUERY)
+	if p.building or p.floorId then
+		local cab = world.raycast(target,offset,vector.magnitude(offset)+.2,CABIN)
+		if cab and (not hit or cab.distance<hit.distance) then hit=cab end
+	end
 	local cam = target+offset
 	if hit then
 		cam = target+vector.normalize(offset)*math.max(.18,hit.distance-.23)
@@ -228,6 +251,7 @@ end
 -- they get out. Other mission-owned cars can be removed immediately.
 function mobility.release_car(m,car)
 	if car.owner then car.releaseWhenEmpty=true; return end
+	models.stopMotor(car)
 	vehicles.remove(car.native)
 	world.remove(car.body)
 	m.vehicles[car.index]=nil
@@ -241,7 +265,7 @@ function mobility.tick(m,dt,input)
 	for _,id in ids do
 		local p, inp = m.players[id], input[id] or {}
 		p.pistolCooldown=math.max(0,(p.pistolCooldown or 0)-dt)
-		if not p.impact then
+		if not p.impact and not p.respawnIn then
 			if inp.pressed and inp.pressed.north then interact(m,p) end
 			if not p.vehicle then walk(p,inp,dt) end
 		end
@@ -293,7 +317,7 @@ function mobility.tick(m,dt,input)
 				p.seatedYaw=car.yaw+math.pi
 				if gunner then models.aimTurret(car,p,input[id] or {}) else models.aimRocket(car,p) end
 			else p.seatedPos,p.seatedYaw=nil,nil end
-		elseif not p.impact then
+		elseif not p.impact and not p.respawnIn then
 			p.seatedPos,p.seatedYaw=nil,nil
 			local i = nearest(m,p)
 			p.nearby = if i then m.vehicles[i].kind else nil
@@ -301,7 +325,13 @@ function mobility.tick(m,dt,input)
 			p.nearbyPassenger=i and p.nearby=="car" and m.vehicles[i].owner~=nil
 			p.nearbyGunner=i and p.nearby=="helicopter" and m.vehicles[i].owner~=nil
 		end
-		cameraFor(p,input[id] or {},dt)
+	end
+end
+
+-- Raycast after streaming, including the first frame out of the lift.
+function mobility.cameras(m,dt,input)
+	for id,p in m.players do
+		cameraFor(p,input[id] or {},dt,m.layout)
 	end
 end
 

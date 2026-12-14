@@ -1,0 +1,182 @@
+[
+  {
+    "n": 4,
+    "source": {
+      "id": 677888,
+      "author": "ranman22",
+      "title": "Man Gasping",
+      "link": "https://freesound.org/people/ranman22/sounds/677888/",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source": "https://cdn.freesound.org/previews/677/677888_2507671-hq.mp3",
+      "sha256": "db8c0d115c5ea11a976fee97f8a9b3ef4d3774c5c436387500464fdd8ff07fac"
+    },
+    "offset": 0.051,
+    "end": 0.572,
+    "highpass_hz": 94,
+    "gain_db": -3.0,
+    "desc": "short startled inhale, lower voice",
+    "path": "assets/audio/panic_cry_4.ogg",
+    "sha256": "e9e69ac80d0f3f03fe943e42a05a94e76f9da6bbffedfe844650e77a21659f44"
+  },
+  {
+    "n": 5,
+    "source": {
+      "id": 536786,
+      "author": "egomassive",
+      "title": "ScreamM.ogg",
+      "link": "https://freesound.org/people/egomassive/sounds/536786/",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source": "https://cdn.freesound.org/previews/536/536786_1415754-hq.mp3",
+      "sha256": "7db285df4129bd4d141b9fb419e43f2d94201520448908e0cdaa043c4fc2f499"
+    },
+    "offset": 0.079,
+    "end": 0.88,
+    "highpass_hz": 100,
+    "gain_db": 3.5,
+    "desc": "rising then breaking yell",
+    "path": "assets/audio/panic_cry_5.ogg",
+    "sha256": "442a7c1f5917257712c83bae858dac9babc9076653373c394738c63f56f95638"
+  },
+  {
+    "n": 6,
+    "source": {
+      "id": 221543,
+      "author": "joseppujol",
+      "title": "Injury scream",
+      "link": "https://freesound.org/people/joseppujol/sounds/221543/",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source": "https://cdn.freesound.org/previews/221/221543_4096172-hq.mp3",
+      "sha256": "53bbdd2cb09e97a2480c0ee7ceca1e769d9235e0810a4aa0839c5a31ceeabd25"
+    },
+    "offset": 0.24,
+    "end": 0.846,
+    "highpass_hz": 88,
+    "gain_db": 5.0,
+    "desc": "low, short startled grunt",
+    "path": "assets/audio/panic_cry_6.ogg",
+    "sha256": "0e0d3ceff8b9bd6f8d60172f848cebf2710de163dffeebb8c804392305f32fce"
+  },
+  {
+    "n": 7,
+    "source": {
+      "id": 242677,
+      "author": "Reitanna",
+      "title": "surprised 'oh!'.wav",
+      "link": "https://freesound.org/people/Reitanna/sounds/242677/",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source": "https://cdn.freesound.org/previews/242/242677_950925-hq.mp3",
+      "sha256": "1fceb78cd194b6f086576af780bb1d42262a201af83332647378cdf50e55cf62"
+    },
+    "offset": 0.018,
+    "end": 0.887,
+    "highpass_hz": 96,
+    "gain_db": -5.3,
+    "desc": "two-note surprised exclamation",
+    "path": "assets/audio/panic_cry_7.ogg",
+    "sha256": "0f85276a44c9b0e88c5191e5f6fc15e39d52bb778fbc86c7edada9ccbc367759"
+  },
+  {
+    "n": 8,
+    "source": {
+      "id": 556976,
+      "author": "marc3122",
+      "title": "Male Screams [1]",
+      "link": "https://freesound.org/people/marc3122/sounds/556976/",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source": "https://cdn.freesound.org/previews/556/556976_12497831-hq.mp3",
+      "sha256": "a7c4abd986ee308854ac33b6d5cad5f67d5d4c2b0eb36bd1a2231d3f93597dc4"
+    },
+    "offset": 9.495,
+    "end": 10.103,
+    "highpass_hz": 96,
+    "gain_db": -2.7,
+    "desc": "sharp open-throated cry",
+    "path": "assets/audio/panic_cry_8.ogg",
+    "sha256": "2c5cc21f46b54c3f7270009bbda423d2a96caa9f2e7eec4bbe2ebccd735cf618"
+  },
+  {
+    "n": 9,
+    "source": {
+      "id": 112557,
+      "author": "nickrave",
+      "title": "Frightened Breathing.aiff",
+      "link": "https://freesound.org/people/nickrave/sounds/112557/",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source": "https://cdn.freesound.org/previews/112/112557_591423-hq.mp3",
+      "sha256": "ad941799d547216ba9562d9be9bac8fbd9dd5a37e30db27562275efaea886ef4"
+    },
+    "offset": 2.911,
+    "end": 3.456,
+    "highpass_hz": 136,
+    "gain_db": -4.7,
+    "desc": "breath catching, higher voice",
+    "path": "assets/audio/panic_cry_9.ogg",
+    "sha256": "20dea6686bad6fbd5d2ad8b6e473f18916581e83ab3f9dcd405f1d0e99506770"
+  },
+  {
+    "n": 10,
+    "source": {
+      "id": 575675,
+      "author": "ericnorcross81",
+      "title": "Short Burst Screams (Girl)",
+      "link": "https://freesound.org/people/ericnorcross81/sounds/575675/",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source": "https://cdn.freesound.org/previews/575/575675_6970469-hq.mp3",
+      "sha256": "4170baf75ba68482587f453f9abff9bf66bf8c3bb0bfe6fc2ce12a3d826893fa"
+    },
+    "offset": 0.016,
+    "end": 0.732,
+    "highpass_hz": 145,
+    "gain_db": -4.1,
+    "desc": "high, two-part shriek",
+    "path": "assets/audio/panic_cry_10.ogg",
+    "sha256": "d28e6b5735a1a974fa45440e478bc85788ddeccd1ba4b2b5f5cf939fc93d11d8"
+  },
+  {
+    "n": 11,
+    "source": {
+      "id": 835484,
+      "author": "serbanel73",
+      "title": "frightened inhale breathing",
+      "link": "https://freesound.org/people/serbanel73/sounds/835484/",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source": "https://cdn.freesound.org/previews/835/835484_2934489-hq.mp3",
+      "sha256": "dcd17110e43088adb74bb44fca8044c85161f960e34ed74163cd9d8903893e85"
+    },
+    "offset": 3.317,
+    "end": 3.741,
+    "highpass_hz": 110,
+    "gain_db": 3.0,
+    "desc": "quick unvoiced gasp",
+    "path": "assets/audio/panic_cry_11.ogg",
+    "sha256": "e08f0c8570b56880f89d2b2fdda516ea7fc94b4a70c60f665d3af82bde83611f"
+  },
+  {
+    "n": 12,
+    "source": {
+      "id": 171942,
+      "author": "esperar",
+      "title": "surprise_gasps.wav",
+      "link": "https://freesound.org/people/esperar/sounds/171942/",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source": "https://cdn.freesound.org/previews/171/171942_377731-hq.mp3",
+      "sha256": "27ce9472df84d1dc532108b1c7ccfd41b05cb7fb507dae9683dbc35163f77c78"
+    },
+    "offset": 1.464,
+    "end": 1.948,
+    "highpass_hz": 90,
+    "gain_db": 0.6,
+    "desc": "short rounded voiced gasp",
+    "path": "assets/audio/panic_cry_12.ogg",
+    "sha256": "fff96c038f43a76fecb85b9fdd18b7e88cc93b6a2e5acb5e375f51548885bece"
+  }
+]

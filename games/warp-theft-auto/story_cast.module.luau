@@ -150,15 +150,18 @@ function Cast:ride(key,vehicle,seat)
 	return true
 end
 
-local function releaseSeat(p,car)
+local function releaseSeat(p,car,forced)
 	if car then
-		if car.storyDriver==p.actor then car.storyDriver=nil; car.auto=nil end
+		if car.storyDriver==p.actor then
+			models.releaseDriver(car,forced)
+			car.storyDriver,car.auto=nil,nil
+		end
 		if car.storyPassenger==p.actor then car.storyPassenger=nil end
 	end
 	p.rideId,p.seat=nil,nil
 end
 
-function Cast:dismount(key,stepOut)
+function Cast:dismount(key,stepOut,forced)
 	local p=self.people[key]
 	if not p or not p.rideId then return false end
 	local fleet=getmetatable(self).fleet
@@ -167,7 +170,7 @@ function Cast:dismount(key,stepOut)
 	if not pos then return false end
 	walkerBody(p)
 	if stepOut then p.exitStep={from=p.pos,to=pos,yaw=p.yaw,time=0} end
-	releaseSeat(p,car)
+	releaseSeat(p,car,forced)
 	if stepOut then
 		p.arrived,p.previousFeet=true,nil
 		return true
@@ -217,8 +220,8 @@ function Cast:hit(key,push,gibbed,point)
 			-- place a character several metres away in a single simulation tick.
 			local moved=if car and car.prevPos then car.pos-car.prevPos else util.ZERO
 			carried=if vector.dot(moved,moved)<=9 then moved/game.dt() else util.ZERO
-			releaseSeat(p,car)
-		elseif not self:dismount(key) then releaseSeat(p,car) end
+			releaseSeat(p,car,true)
+		elseif not self:dismount(key,false,true) then releaseSeat(p,car,true) end
 	end
 	push=push or v(0,1,-2)
 	local down=p.impact and p.impact.stage=="down"
@@ -248,7 +251,7 @@ function Cast:kill(key,push,gibbed,point)
 	if not gibbed then
 		if not self:hit(key,push,false,point) then return false end
 	elseif p.rideId then
-		releaseSeat(p,getmetatable(self).fleet.vehicles[p.rideId])
+		releaseSeat(p,getmetatable(self).fleet.vehicles[p.rideId],true)
 	end
 	return self:adoptDeath(key,gibbed)
 end

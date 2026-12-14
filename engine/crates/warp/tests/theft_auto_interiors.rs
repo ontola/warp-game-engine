@@ -1,4 +1,4 @@
-//! Exercise ground-floor streaming through real controller, collision and seat hooks.
+//! Exercise street and tower rooms through real controller, collision and seat hooks.
 use app::{Buttons, Controls, Game};
 use std::path::Path;
 use warp::{LuaGame, Overrides};
@@ -98,15 +98,282 @@ fn furnishings(game: &mut LuaGame, kind: &str) -> String {
         local pieces = {{}}
         for _, id in state.interiors.active[b.id] do
             local e = world.get(id)
-            local dx, dz = e.pos.x - b.x, e.pos.z - b.z
-            if math.abs(dx) < b.w / 2 - .5 and math.abs(dz) < b.d / 2 - .5
-                and e.pos.y > .15 and e.pos.y < 3 and e.size.y > .15 then
-                table.insert(pieces, {{dx, e.pos.y, dz, e.size, e.rot, e.shape, e.color}})
+            local dx, dy, dz = e.pos.x - b.x, e.pos.y - b.y, e.pos.z - b.z
+            if e.tag~="resident_prop" and math.abs(dx) < b.w / 2 - .5 and math.abs(dz) < b.d / 2 - .5
+                and dy > .15 and dy < 3 and e.size.y > .15 then
+                table.insert(pieces, {{dx, dy, dz, e.size, e.rot, e.shape, e.color}})
             end
         end
         assert(#pieces > 2, "expected several pieces of furniture")
         return pieces
     "#))
+}
+
+#[test]
+fn seeded_guest_starts_repeat_and_have_walking_space() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto");
+    let mut starts = Vec::new();
+    for seed in [1948, 925, 53154, 1948] {
+        let mut game = LuaGame::load(&dir, &Overrides {
+            players: Some(1), seed: Some(seed), ..Default::default()
+        }, None).unwrap();
+        run(&mut game, 9, &[Controls::default()]);
+        eval(&mut game, r#"
+            local p=state.fleet.players[1]
+            assert(p.walk.grounded and p.nearby=="car" and not p.building)
+            assert(math.abs(p.pos.y-.12)<.002,"start on the flat, off the kerb")
+            assert(state.population.avatars[1] and not state.job.intro)
+            for _,id in world.overlap(p.pos+vector.create(0,.84,0),.34) do
+                assert(not world.get(id).solid,"obstructed spawn")
+            end
+        "#);
+        starts.push((eval(&mut game,"return state.fleet.players[1].pos"),
+            eval(&mut game,"return state.fleet.players[1].look")));
+    }
+    assert_eq!(starts[0], starts[3]);
+    assert_ne!(starts[0].0, starts[1].0);
+    assert_ne!(starts[1].0, starts[2].0);
+    assert_ne!(starts[0].1, starts[1].1);
+}
+
+#[test]
+fn named_party_member_keeps_their_look_when_the_city_changes() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto");
+    let appearance = |seed| {
+        let player = warp::party::SeatInfo {
+            seat: 0, name: "Test Visitor".into(), color: Some([0.3,0.6,0.9]), bot: false,
+            couch: Some(1), skin: String::new(), avatar: String::new(),
+        };
+        let mut game = LuaGame::load(&dir, &Overrides {
+            seats: Some(vec![player]), seed: Some(seed), ..Default::default()
+        }, None).unwrap();
+        run(&mut game, 6, &[Controls::default()]);
+        eval(&mut game, r#"
+            local player=players.get(1)
+            assert(player.name=="Test Visitor" and player.seat==0)
+            assert(vector.magnitude(player.color-vector.create(.3,.6,.9))<.001)
+            return assert(state.fleet.players[1].look)
+        "#)
+    };
+    assert_eq!(appearance(1948),appearance(925));
+}
+
+#[test]
+fn meridian_from_the_street_to_the_helipad_and_back() {
+    let mut game = start(1, 1948);
+    let idle = Controls::default();
+    let press = |key| Controls { pressed: Buttons(key), ..idle };
+    let forward = Controls { mv: [0., 1.], ..idle };
+    let back = Controls { mv: [0., -1.], ..idle };
+    eval(&mut game, r#"
+        local tower=state.city.towers[1]
+        assert(#tower.rooms==20)
+        state.cab=tower.car
+        state.lot=state.city.buildings[tower.rooms[0]]
+        assert(math.abs(state.lot.y-.12)<.001 and math.abs(state.cab.y-state.lot.y)<.001)
+        assert(math.abs(state.fleet.vehicles[8].pos.y-state.lot.y)<.002)
+        state.rider=state.fleet.players[1]
+        world.place(state.rider.body,state.lot.door+vector.create(0,.85,3.8))
+    "#);
+    let goal = eval(&mut game, "return state.cab.z-state.lot.door.z+.48").parse().unwrap();
+    walk_to(&mut game, forward, goal);
+    run(&mut game, 6, &[idle]);
+    game.core().views = vec![[0.,0.,800.,600.]];
+    eval(&mut game, r#"
+        local c=state.cab
+        assert(state.rider.inLift==1 and c.open==1)
+        assert(not world.get(c.floor).visible and world.get(c.floor).solid)
+        local tile=world.get(c.finish)
+        assert(not tile.solid and math.abs(tile.world_pos.y+tile.size.y/2-c.y-.024)<.001)
+        draw()
+    "#);
+    assert!(game.core().hud.iter().any(|item| matches!(item,
+        warp::api::HudItem::Text { text,pos,.. } if text=="Use lift panel" && pos[0]>125. && pos[0]<650.)));
+    run(&mut game, 1, &[press(Buttons::NORTH)]);
+    eval(&mut game, "assert(state.rider.panel and not state.cab.dest); draw()");
+    for _ in 0..13 { run(&mut game, 1, &[press(Buttons::UP)]); }
+    run(&mut game, 1, &[press(Buttons::NORTH)]);
+    run(&mut game, 50, &[idle]);
+    // Walk into the closed door as the car accelerates. No intermediate
+    // floor should catch the walker or briefly replace the cabin.
+    for _ in 0..16 {
+        run(&mut game, 8, &[back]);
+        eval(&mut game, r#"
+            local p,c=state.rider,state.cab
+            assert(c.open==0 and not c.level and p.inLift and not p.building)
+            assert(math.abs(p.pos.y-c.y)<.003 and p.pos.z<c.z+1.4)
+            local previous=state.lastY or state.lot.y
+            assert(c.y>previous and c.y-previous<2.1)
+            assert(math.abs(p.cam.pos.y-c.y-2.10)<.01)
+            assert(state.interiors.count==0)
+            state.lastY=c.y
+        "#);
+    }
+    run(&mut game, 126, &[idle]);
+    eval(&mut game, r#"
+        local t=state.city.towers[1]
+        assert(state.interiors.active[t.rooms[13]] and not state.rider.building)
+        assert(not state.cab.level and state.cab.open==0)
+        draw()
+    "#);
+    run(&mut game, 60, &[idle]);
+    eval(&mut game, r#"
+        local p=state.rider
+        assert(p.inLift and p.building==state.city.towers[1].rooms[13])
+        assert(state.cab.open==1 and p.walk.grounded)
+    "#);
+    run(&mut game, 56, &[back]);
+    run(&mut game, 10, &[idle]);
+    eval(&mut game, "assert(not state.rider.inLift and state.rider.building==state.city.towers[1].rooms[13])");
+    walk_to(&mut game, forward, goal);
+    run(&mut game, 8, &[idle]);
+    for key in [Buttons::RIGHT, Buttons::SOUTH] { run(&mut game, 1, &[press(key)]); }
+    run(&mut game, 290, &[idle]);
+    eval(&mut game, r#"
+        local p=state.rider
+        local roof=state.city.towers[1].roof
+        assert(math.abs(roof.door.y-state.lot.y-68.5)<.01)
+        assert(p.inLift and not p.building and math.abs(p.pos.y-roof.door.y)<.01)
+        assert(state.interiors.count==0 and not p.nearby)
+    "#);
+    run(&mut game, 93, &[back]);
+    run(&mut game, 1, &[press(Buttons::NORTH)]);
+    run(&mut game, 3, &[idle]);
+    eval(&mut game, "assert(state.rider.vehicle==9)");
+    run(&mut game, 1, &[press(Buttons::NORTH)]);
+    run(&mut game, 3, &[idle]);
+    eval(&mut game, "assert(state.rider.mode=='walk' and state.rider.pos.y>68)");
+    run(&mut game, 1, &[press(Buttons::NORTH)]);
+    run(&mut game, 60, &[forward]);
+    eval(&mut game, r#"
+        local h=state.fleet.vehicles[9]
+        assert(h.owner==1 and not h.grounded and h.pos.y>73)
+        assert(state.interiors.count==0)
+    "#);
+}
+
+#[test]
+fn meridian_carries_both_riders_and_leaves_the_walker_at_their_stop() {
+    let mut game = start(3, 1948);
+    let idle = Controls::default();
+    let press = |key| Controls { pressed: Buttons(key), ..idle };
+    let forward = Controls { mv: [0., 1.], ..idle };
+    let back = Controls { mv: [0., -1.], ..idle };
+    eval(&mut game, r#"
+        local c=state.city.towers[1].car
+        state.cab=c
+        for i,p in state.fleet.players do
+            world.place(p.body,vector.create(c.x+(i-1.5)*.8,c.y+.85,c.z+5))
+        end
+    "#);
+    run(&mut game, 76, &[forward,forward,idle]);
+    run(&mut game, 8, &[idle;3]);
+    for key in [Buttons::UP, Buttons::SOUTH] { run(&mut game, 1, &[press(key),idle,idle]); }
+    run(&mut game, 60, &[idle;3]);
+    eval(&mut game, r#"
+        local p,q,r=unpack(state.fleet.players)
+        assert(p.inLift and q.inLift and not r.inLift)
+        local lobby=state.city.buildings[state.city.towers[1].rooms[0]]
+        assert(p.pos.y>lobby.y and math.abs(p.pos.y-q.pos.y)<.002 and math.abs(r.pos.y-lobby.y)<.01)
+        local beyond=state.city.floors[state.city.towers[1].rooms[10]]
+        assert(world.get(beyond.shell).hide_views==3)
+        draw()
+    "#);
+    run(&mut game, 114, &[idle;3]);
+    run(&mut game, 72, &[back,idle,idle]);
+    for key in [Buttons::LEFT, Buttons::SOUTH] { run(&mut game, 1, &[idle,press(key),idle]); }
+    run(&mut game, 165, &[idle;3]);
+    eval(&mut game, r#"
+        local p,q,r=unpack(state.fleet.players)
+        assert(p.building==state.city.towers[1].rooms[1] and not p.inLift and p.pos.y>4)
+        assert(q.inLift and q.building==r.building and not r.inLift and state.cab.level==0)
+        assert(math.abs(q.pos.y-r.pos.y)<.003)
+        assert(state.interiors.count==2)
+    "#);
+}
+
+#[test]
+fn meridian_streams_only_the_occupied_floors_and_repeats_the_cast_and_furniture() {
+    let mut game = start(4, 1948);
+    let still = [Controls::default(); 4];
+    eval(&mut game, r#"
+        local tower=state.city.towers[1]
+        -- Stage four simultaneous occupants, bypassing only the journey.
+        state.arrive=function(first,shared)
+            for i,p in state.fleet.players do
+                local level=if shared then first else first+i-1
+                local id=tower.rooms[level]
+                local b=state.city.floors[id]
+                world.set(b.shell,{solid=false})
+                p.pos=vector.create(b.x,b.y+.024,b.z+i-2)
+                p.building,p.floorId=id,id
+                world.place(p.body,p.pos+vector.create(0,.85,0))
+            end
+        end
+        state.signature=function()
+            local id=tower.rooms[1]
+            -- Door travel and gestures follow the live clock. Compare the
+            -- installed landing positions and all permanent furnishings.
+            local data, mounting={},{}
+            for _,leaf in state.city.floors[id].leaves do mounting[leaf.id]=leaf.pos end
+            for _,piece in state.interiors.active[id] do
+                local e=world.get(piece)
+                if e.tag~="resident_prop" and e.tag~="floor_contact" then
+                    table.insert(data,{mounting[piece] or e.pos,e.size,e.color,e.solid})
+                end
+            end
+            for _,worker in state.population.rooms[id] do
+                local c=state.population.residents[worker]
+                table.insert(data,{worker,c.look,c.role,c.phase})
+            end
+            return data
+        end
+    "#);
+    let mut signature = String::new();
+    for first in [1, 5, 9, 13, 17] {
+        eval(&mut game, &format!("state.arrive({first},false)"));
+        run(&mut game, 27, &still);
+        eval(&mut game, r#"
+            assert(state.interiors.count==4 and world.capacity()-world.count()>=300)
+            for i,p in state.fleet.players do
+                local b=assert(state.city.floors[p.building])
+                local shell=world.get(b.shell)
+                assert(not shell.solid and shell.hide_views==2^players.get(i).view)
+                assert(p.walk.grounded and math.abs(p.pos.y-b.y-.024)<.002)
+                local workers=state.population.rooms[b.id]
+                assert(#workers>=4)
+                local visible=0
+                for _,id in workers do
+                    local c=state.population.residents[id]
+                    assert(math.abs(c.pos.y-p.pos.y)<.002)
+                    if state.population.pedestrians.active[id] then visible+=1 end
+                end
+                assert(visible>0)
+            end
+        "#);
+        if first == 1 { signature = eval(&mut game, "return state.signature()"); }
+    }
+    eval(&mut game, "state.arrive(1,true)");
+    run(&mut game, 27, &still);
+    assert_eq!(signature, eval(&mut game, "return state.signature()"));
+    eval(&mut game, r#"
+        assert(state.interiors.count==1)
+        local floor=state.city.towers[1].rooms[1]
+        for i,p in state.fleet.players do
+            assert(p.building==floor)
+            for j,q in state.fleet.players do
+                assert(i==j or vector.magnitude(p.pos-q.pos)>.75)
+            end
+        end
+        for i=1,3 do player_left(players.get(i)) end
+    "#);
+    run(&mut game, 2, &still);
+    eval(&mut game, "assert(state.interiors.count==1); player_left(players.get(4))");
+    run(&mut game, 2, &still);
+    eval(&mut game, r#"
+        assert(state.interiors.count==0 and not next(state.population.rooms))
+        for _,b in state.city.floors do assert(world.get(b.shell).solid) end
+    "#);
 }
 
 #[test]
@@ -146,6 +413,7 @@ fn each_door_can_be_walked_through_and_regenerates_the_same_furnishings() {
         eval(&mut game, r#"
             local b, p = state.lot, state.fleet.players[1]
             assert(p.pos.z < b.door.z - 7 and p.building == b.id)
+            assert(math.abs(p.pos.y-b.door.y)<.003 and math.abs(b.door.y-b.y)<.001)
             assert(state.interiors.active[b.id] == state.roomIds)
         "#);
         walk_to(&mut game, leave, 5.4);
@@ -328,6 +596,7 @@ fn facade_coverage_is_reversible_and_follows_the_rendered_view() {
             if not copy then return 0 end
             local e = world.get(copy.id)
             assert(e.hide_views==255-2^view and e.solid==false)
+            assert(math.abs(e.pos.y-base.pos.y)<.001)
             return e.coverage
         "#).parse().unwrap()
     };
@@ -374,7 +643,7 @@ fn neighboring_hotel_windows_close_their_previews_at_the_room_handoff() {
         local b = state.testLots.hotel
         local other = state.city.buildings[b.id+1]
         assert(other.kind=="hotel" and other.z==b.z)
-        state.alley = vector.create((b.x+b.w/2+other.x-other.w/2)/2,.85,b.z+1.4)
+        state.alley = vector.create((b.x+b.w/2+other.x-other.w/2)/2,b.y+.85,b.z+1.4)
         state.rightHotel = other
     "#);
     for (dx, expected) in [(-0.08, "state.testLots.hotel"), (0.08, "state.rightHotel")] {
@@ -450,13 +719,13 @@ fn approaching_glass_streams_the_room_and_the_pane_blocks_both_directions() {
             state.aisleZ = b.z+centerZ+1.05
             p.view = 0
             p.walk.vel = vector.create(0,0,0)
-            world.place(p.body,vector.create(b.x+side*(b.w/2+9),.85,state.aisleZ))
+            world.place(p.body,vector.create(b.x+side*(b.w/2+9),b.y+.85,state.aisleZ))
         "#));
         run(&mut game, 8, &still);
         eval(&mut game, &format!("assert(not state.interiors.active[state.testLots.{kind}.id])"));
         eval(&mut game, &format!(r#"
             local b = state.testLots.{kind}
-            world.place(state.fleet.players[1].body,vector.create(b.x+state.windowSide*(b.w/2+3),.85,state.aisleZ))
+            world.place(state.fleet.players[1].body,vector.create(b.x+state.windowSide*(b.w/2+3),b.y+.85,state.aisleZ))
         "#));
         run(&mut game, 8, &still);
         let side = eval(&mut game, &format!(r#"
@@ -475,8 +744,8 @@ fn approaching_glass_streams_the_room_and_the_pane_blocks_both_directions() {
             end
             local side = state.windowSide
             local y = if b.kind=="warehouse" then 2.98 else 1.55
-            glass_at(vector.create(b.x+side*(b.w/2-.115),y,state.aisleZ),vector.create(side,0,0))
-            glass_at(vector.create(b.x+2.43,1.55,b.door.z-.115),vector.create(0,0,1))
+            glass_at(vector.create(b.x+side*(b.w/2-.115),b.y+y,state.aisleZ),vector.create(side,0,0))
+            glass_at(vector.create(b.x+2.43,b.y+1.55,b.door.z-.115),vector.create(0,0,1))
             return side
         "#)).parse::<f32>().unwrap();
         run(&mut game, 120, &[Controls { mv: [-side,0.], ..Default::default() }]);
@@ -513,10 +782,10 @@ fn room_activities_place_people_on_chairs_or_clear_floor() {
                     local foundSofa, foundDesk = false, false
                     for _, id in state.interiors.active[b.id] do
                         local piece=world.get(id)
-                        if math.abs(piece.size.x-1.03)<.001 and math.abs(piece.pos.y-.32)<.001 then
+                        if math.abs(piece.size.x-1.03)<.001 and math.abs(piece.pos.y-b.y-.32)<.001 then
                             assert(vector.magnitude(piece.color-upholstery)<.001)
                             foundSofa=true
-                        elseif math.abs(piece.size.z-.94)<.001 and math.abs(piece.pos.y-.46)<.001 then
+                        elseif math.abs(piece.size.z-.94)<.001 and math.abs(piece.pos.y-b.y-.46)<.001 then
                             assert(vector.magnitude(piece.color-wood)<.001)
                             foundDesk=true
                         end
@@ -533,7 +802,7 @@ fn room_activities_place_people_on_chairs_or_clear_floor() {
                     end
                 end
                 for _, a in stations do
-                    assert(a.role and a.pose and a.pos.y==0)
+                    assert(a.role and a.pose and math.abs(a.pos.y-b.y)<.001)
                     if a.pose=="sit" then
                         local chair = world.raycast(a.pos+vector.create(0,1.0,0),vector.create(0,-1,0),.8,{{tag="city"}})
                         assert(chair and chair.distance>.30 and chair.distance<.55, "missing seat under "..a.role)

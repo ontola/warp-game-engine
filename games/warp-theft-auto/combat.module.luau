@@ -11,6 +11,7 @@ local corpses=require("corpses")
 local sidearm=require("sidearm")
 local launcher=require("launcher")
 local cars=require("vehicles")
+local health=require("vehicle_health")
 local traffic=require("traffic")
 local catalog=require("weapon_catalog")
 local combat={}
@@ -332,13 +333,15 @@ local function blastDamage(state,owner,center,radius,target,forward,sourceCar,gr
 	local function candidate(kind,key,p,feet,actor,contact,velocity)
 		local delta=contact-center
 		local distance=vector.magnitude(delta)
-		if distance>=radius then return end
-		local direct=target and target.kind==kind and target.key==key
+		local aboard=sourceCar and p and p.rideId==sourceCar.index and
+			(actor==sourceCar.storyDriver or actor==sourceCar.storyPassenger)
+		if not aboard and distance>=radius then return end
+		local direct=aboard or target and target.kind==kind and target.key==key
 		if direct and profile.separateContact then return end
 		if not direct and blastBlocked(state.fleet,center,delta,distance,nil,sourceCar) then return end
 		-- Growing Guns uses quadratic falloff. The compact visible flash and the
 		-- gameplay radius are independent, so the outer edge only grazes a target.
-		local damage=profile.person*(1-distance/radius)^2
+		local damage=if aboard then profile.person else profile.person*(1-distance/radius)^2
 		table.insert(hits,{kind=kind,key=key,feet=feet,actor=actor,person=p,point=contact,velocity=velocity,
 			dir=if distance>.01 then delta/distance else forward,damage=damage})
 	end
@@ -385,7 +388,9 @@ local function explodeCar(state,car,owner,forward,grenade)
 	if state.story and state.story.status=="active" then state.story.checkWrecks=true end
 	local center=car.pos+v(0,.76,0)
 	explosions.play(center,6)
-	return blastDamage(state,owner,center,if grenade then launcher.blastRadius else 14,nil,forward,car,grenade)
+	local radius=if grenade then launcher.blastRadius else 14
+	health.wreck(state,car,center,radius,blastBlocked)
+	return blastDamage(state,owner,center,radius,nil,forward,car,grenade)
 end
 
 local function hitCrate(state,owner,id,forward,radius,grenade)
@@ -398,6 +403,7 @@ local function hitCrate(state,owner,id,forward,radius,grenade)
 end
 
 local function detonate(state,shot,center,target)
+	if shot.aircraft then population.alarm(state.population,center,nil) end
 	local immediate
 	if target and target.kind=="crate" then
 		immediate=hitCrate(state,shot.owner,target.key,shot.dir,launcher.blastRadius,true)
@@ -441,7 +447,6 @@ local function mountedShot(state,id,player,seat,input)
 	player.shotFlash,player.tip=.10,origin
 	local mount=if gunner then car.gunTip else car.rocketMounts[if car.rightRocket then 2 else 1]
 	sidearm.mountedMuzzle(player,mount,if gunner then .38 else .52,if gunner then players.get(id).view else nil)
-	population.gunshot(state.population,origin,nil)
 	if gunner then
 		local hit,point,surface=targetOnRay(state,origin,dir,origin,CANNON.range,false,true,car.body)
 		player.turretShots=(player.turretShots or 0)+1
@@ -453,6 +458,7 @@ local function mountedShot(state,id,player,seat,input)
 		-- Keep the cloud on the contact. Start the visibility rays just
 		-- outside it so a floor lights its own side and a wall shields the far side.
 		explosions.play(point,CANNON.effect)
+		population.alarm(state.population,point,nil)
 		local outside=point+(if surface then surface.normal else -dir)*.045
 		blastDamage(state,id,outside,CANNON.radius,hit,dir,nil,false,CANNON)
 		if hit then

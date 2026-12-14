@@ -273,7 +273,7 @@ fn shared_car_then_helicopter_with_an_abrupt_pilot_departure() {
     g.luau("player_left(players.get(1))").unwrap();
     check(&mut g,"state.testHeli.owner == nil and state.fleet.players[1] == nil");
     run(&mut g, 230, none, none);
-    check(&mut g,"state.testHeli.grounded and state.testHeli.pos.y < 0.1 and state.testHeli.speed < 0.1");
+    check(&mut g,"state.testHeli.grounded and math.abs(state.testHeli.pos.y-.12) < .01 and state.testHeli.speed < 0.1");
     g.restart();
     run(&mut g, 1, none, none);
     check(&mut g,"state.fleet.vehicles[1].native == 1 and state.fleet.players[1].mode == 'walk'");
