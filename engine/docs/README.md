@@ -48,6 +48,7 @@ and session notes are in the [development log](log/README.md).
 | [Networking](networking.md) | Host and clients over iroh, and Growing Guns' host-authoritative play. |
 | [Online couches](online.md) | Every Luau game online: a host runs it, other couches follow (`warp run --host`, `--join`, `warp nettest`). |
 | [Physics](physics.md) | `kern::collide` for characters and levels, the Rapier-based `physics` crate. |
+| [Improving props from screenshots](prop-iteration.md) | Matched captures, concept paintovers, shared materials and LOD checks. |
 | [Rendering overview](rendering.md) | Clusters, occlusion, visibility buffer, lighting, content systems, and where performance stands. |
 | [Graphics tiers](graphics-tiers.md) | Ultra, Standard and Mobile: what the low tier (forward, tile GPUs) draws, its material primitives and their cost, and how to check a game on it. |
 | [Materials and textures](materials.md) | Material maps, wet/snow/moss weathering, a game's own surfaces, BC7 compression and texture streaming. |

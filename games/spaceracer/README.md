@@ -94,6 +94,8 @@ This fades with speed independently of boost shake.
 
 ## Playtest fixes, 5 December 2026 (afternoon)
 
+See the [Warp prop workflow](../../engine/docs/prop-iteration.md) and [Ocean station LOD measurements](../../engine/docs/log/2026-12-14-observatory-lod.md).
+
 - High graphics adds team flags, inflatable astronauts and hovering cameras
   above the grandstands. Away from the start, the stage reserves space for
   airships, waterfalls, fossil beds, camps and underwater observatories
