@@ -96,13 +96,13 @@ fn flame(s: GameSprite) -> vec4<f32> {
     // fires): each particle is a soft ball of burning gas whose edge the
     // noise eats away, so overlapping particles merge into one body of fire.
     let c2 = s.uv * 2.0 - 1.0;
-    let q = vec2(c2.x * 1.4, c2.y * 1.4 + t * 1.6);
+    let q = vec2(c2.x * 1.82, c2.y * 1.25 + t * 1.9);
     let warp = vec2(sn_fbm(vec3(q, seed)), sn_fbm(vec3(q + vec2(5.2, 1.3), seed + 3.1)));
     let n = sn_fbm(vec3(q * 1.8 + (warp - 0.5) * 1.8, seed + 7.7 + t * 0.4));
     // params.z: the particle's age 0..1 (0 from older builds). Young gas at a
     // flamethrower's nozzle burns white-hot; it cools to orange and dark red.
     let age = s.params.z;
-    let r = length(c2);
+    let r = length(vec2(c2.x * (1.1 + 0.41 * p.y) + (warp.x - 0.5) * p.y * 0.68, c2.y));
     // Tongues, not balls: the noise eats deep into the edge and leaves
     // holes, so overlapping particles read as torn flame.
     // Hot while young, cooling as it burns out: a flame is yellow at the
@@ -117,7 +117,7 @@ fn flame(s: GameSprite) -> vec4<f32> {
     var c = mix(lin(vec3(0.55, 0.1, 0.01)), lin(vec3(1.0, 0.56, 0.08)), smoothstep(0.1, 0.45, heat));
     c = mix(c, lin(vec3(1.0, 0.78, 0.25)), smoothstep(0.45, 0.78, heat));
     c = mix(c, lin(vec3(1.0, 0.93, 0.7)), smoothstep(0.88, 1.0, heat));
-    let a = smoothstep(0.1, 0.32, heat);
+    let a = smoothstep(0.075, 0.26, heat) * (1.0 - smoothstep(0.82, 1.0, abs(c2.y)));
     return vec4(c * (0.3 + 1.5 * heat), a);
 }
 
@@ -140,8 +140,9 @@ fn wisp(s: GameSprite) -> vec4<f32> {
     let seed = s.params.x;
     let t = s.params.y;
     let n = sn_fbm(vec3(p.x * 1.4 + seed, p.y * 2.2 - t * 0.3, t * 0.1));
-    let r = length(p * vec2(0.8, 1.2));
-    let a = (1.0 - smoothstep(0.2, 1.0, r + (n - 0.5) * 0.8)) * smoothstep(0.25, 0.7, n);
+    let r = length(p * vec2(1.04, 1.24));
+    let a = (1.0 - smoothstep(0.2, 1.0, r + (n - 0.5) * 0.8)) * smoothstep(0.25, 0.7, n)
+        * (1.0 - smoothstep(0.77, 1.0, max(abs(p.x), abs(p.y))));
     return vec4(vec3(0.85 + 0.3 * n), clamp(a, 0.0, 1.0));
 }
 
@@ -251,6 +252,16 @@ fn cell_look(s: GameSprite) -> vec4<f32> {
         case 7u: { return puff(s); }
         case 8u: { return halo_out(s); }
         case 9u: { return halo_in(s); }
+        case 13u: {
+            // The edge of a blast tears into wisps. Keep its radius legible
+            // against dark flagstones without a solid luminous hoop.
+            let p = s.uv * 2.0 - 1.0;
+            let d = length(p);
+            let turbulence = sn_noise(vec3(p * 7.0, s.params.y * 2.0));
+            let band = abs(d - 0.88 + 0.09 * (turbulence - 0.5));
+            let ink = 1.0 - smoothstep(0.006, 0.060, band);
+            return vec4(vec3(1.0), ink * (0.18 + 0.82 * smoothstep(0.21, 0.76, turbulence)));
+        }
         case 15u: { return wisp(s); }
         case 19u: { return shard(s); }
         case 20u: { return glint(s); }
@@ -304,8 +315,8 @@ fn ground(s: GameSprite) -> vec4<f32> {
     let ang = atan2(q.y, q.x);
     // World-sized coordinates, so a big puddle is not a stretched small one.
     let w = q * radius;
-    let rag = sn_fbm(vec3(cos(ang) * 1.7 + seed, sin(ang) * 1.7, t * 0.15));
-    let edge_r = 0.72 + 0.26 * rag;
+    let rag = sn_fbm(vec3(cos(ang) * 2.8 + seed, sin(ang) * 2.8, t * 0.15));
+    let edge_r = 0.55 + 0.44 * rag;
     let inside = 1.0 - smoothstep(edge_r - 0.08, edge_r, r);
     let rim = smoothstep(edge_r - 0.25, edge_r - 0.04, r) * inside;
     var c = vec3(0.5);
@@ -336,9 +347,18 @@ fn ground(s: GameSprite) -> vec4<f32> {
         let rime = sn_fbm(vec3(w * 3.0, seed));
         c = mix(vec3(0.07, 0.11, 0.16), vec3(0.3, 0.38, 0.46), cell.y * 0.35 + rime * 0.55);
         c = mix(c, vec3(0.55, 0.62, 0.7), max(rim * rime * 0.8, crack * 0.5));
-        let glint = step(0.985, sn_hash(vec3(floor(w * 6.0), floor(t * 3.0))));
-        c += vec3(0.8, 0.95, 1.0) * glint * crack * 3.0;
+        // A leading vein freezes before the opaque plate catches it.
+        let vein = pow(max(0.0, cos(ang * 6.0 + wob.x * 3.0)), 6.0);
+        let glint = pow(max(0.0, sin(t * 3.0 + cell.y * 32.0)), 12.0);
+        c += vec3(0.60, 0.78, 0.86) * (glint * crack + vein * rim * 0.74);
+        a *= 0.82 + 0.18 * vein;
         a *= select(0.7, 0.85, kind == 9);
+    } else if kind == 5 || kind == 12 {
+        let dry = sn_noise(vec3(w * 6.0, seed));
+        let root = abs(sin(ang * 3.0 + 1.7 * dry + seed));
+        let channel = 1.0 - smoothstep(0.03, 0.20, root * (0.3 + r));
+        c = mix(vec3(0.04, 0.031, 0.021), vec3(1.0, 0.84, 0.52), exp(-9.0 * t) * dry);
+        a *= 0.52 * channel + 0.16 * (1.0 - r);
     } else if kind == 10 {
         // Mud: thick and brown, bubbles slowly swelling and popping.
         let cell = el_cells(vec3(w * 1.6, seed + t * 0.05));
@@ -361,11 +381,13 @@ fn ground(s: GameSprite) -> vec4<f32> {
         let wp = s.world;
         let char_c = mix(vec3(0.05, 0.02, 0.015), vec3(0.3, 0.06, 0.0), lava);
         if kind == 2 {
-            let warm = sn_fbm(vec3(wp.x * 0.9, tt * 0.5, wp.z * 0.9));
-            let ember = smoothstep(0.72, 0.9, sn_noise(vec3(wp.x * 5.0, wp.z * 5.0, tt * 2.0)));
-            c = mix(char_c, vec3(0.45, 0.1, 0.02), smoothstep(0.4, 0.75, warm) * 0.8);
-            c += vec3(1.0, 0.55, 0.15) * ember * 1.2;
-            a = clamp(inside * 0.6 + ember * inside, 0.0, 1.0);
+            let ash = sn_fbm(vec3(wp.xz * 4.1, seed));
+            let flicker = sn_noise(vec3(wp.xz * 11.0, tt * 2.0));
+            let ember = smoothstep(0.65, 0.89, flicker) * smoothstep(0.4, 0.68, ash);
+            let hot = exp(-1.6 * tt);
+            c = mix(vec3(0.028, 0.019, 0.017), vec3(0.21, 0.18, 0.14), ash * rim);
+            c += vec3(1.0, 0.33, 0.044) * (ember * (0.6 + hot) + ash * hot * 0.82);
+            a = inside * (0.54 + 0.44 * ash);
         } else {
             let n = sn_fbm(vec3(wp.x, tt * 0.7, wp.z) * 0.8 + vec3(0.0, 0.0, -tt * 0.5));
             let seams = pow(1.0 - abs(n * 2.0 - 1.0), 2.5);
@@ -388,7 +410,9 @@ fn ground(s: GameSprite) -> vec4<f32> {
         // Void: a pool of nothing, a violet swirl at its edge, specks of stars.
         let sw = atan2(q.y, q.x) + t * 0.8 + r * 3.0;
         let swirl = sn_fbm(vec3(cos(sw) * 2.0, sin(sw) * 2.0, t * 0.3));
-        c = mix(vec3(0.01, 0.0, 0.03), vec3(0.45, 0.2, 0.8), smoothstep(0.35, 0.8, swirl) * (0.3 + rim * 1.2));
+        let tendrils = pow(0.5 + 0.5 * cos(4.0 * sw + 6.0 * swirl + 2.7 * r * r), 8.0);
+        c = mix(vec3(0.013, 0.009, 0.024), vec3(0.49, 0.31, 0.61),
+            clamp(tendrils * r * 0.76 + rim * swirl, 0.0, 1.0));
         // Stars: a few cells hold one, a small round point somewhere in the
         // cell, twinkling (a whole lit cell drew as a square, Joep).
         let cell = floor(w * 6.0);
@@ -398,7 +422,7 @@ fn ground(s: GameSprite) -> vec4<f32> {
         let tw = 0.5 + 0.5 * sin(t * (2.0 + 3.0 * h) + h * 40.0);
         let star = select(0.0, 1.0, h > 0.97) * exp(-d * d * 30.0) * tw;
         c += vec3(0.9, 0.8, 1.0) * star;
-        a *= 0.8;
+        a *= 0.92;
     } else {
         // Any other element: its colour from the sprite, churning.
         let n = sn_fbm(vec3(w * 0.8, t * 0.4));

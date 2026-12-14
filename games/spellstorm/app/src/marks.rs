@@ -187,15 +187,79 @@ impl Marks {
         }
     }
 
-    /// Embers rising off the torches near the view (Arena._torch): 14
-    /// sparks each, half a second up and gone.
+    /// Small world-anchored banks of moving haze and airborne particles.
+    /// Stable cells and a distance fade prevent popping as the camera moves.
+    pub fn air(&mut self, id: &str, near: Vec3, time: f32, lite: bool) {
+        let (mist, dust) = match id {
+            "chapel" => ([0.15, 0.17, 0.21], [0.63, 0.49, 0.33]),
+            "catacombs" => ([0.17, 0.116, 0.073], [0.61, 0.43, 0.21]),
+            "isles" => ([0.11, 0.19, 0.18], [0.44, 0.57, 0.52]),
+            "caves" => ([0.085, 0.14, 0.18], [0.38, 0.59, 0.63]),
+            "keep" => ([0.22, 0.26, 0.34], [0.74, 0.81, 0.93]),
+            "pit" => ([0.14, 0.072, 0.049], [0.42, 0.33, 0.28]),
+            _ => return,
+        };
+        let origin = (near / 6.).floor();
+        let radius = if lite { 2 } else { 3 };
+        for iz in -radius..=radius {
+            for ix in -radius..=radius {
+                let gx = origin.x + ix as f32;
+                let gz = origin.z + iz as f32;
+                let key = gx * 1.71 + gz * 13.41;
+                let phase = hash(key + 0.3);
+                let center = Vec3::new(gx + hash(key), 0., gz + phase) * 6.;
+                let far = if lite { 11. } else { 17. };
+                let weight = 1. - smooth(far - 4., far, center.distance(near));
+                if weight <= 0. { continue; }
+                let wind = 0.39 * time + key;
+                if phase > if lite { 0.81 } else { 0.49 } {
+                    let pos = center + Vec3::new(1.6 * wind.sin(), 0.18 + phase * 0.14, (0.7 * wind).cos());
+                    // Irregular banks over open ground, narrow streaks in corridors.
+                    let open = matches!(id, "isles" | "caves" | "pit");
+                    let (axis, depth) = if open {
+                        let angle = 0.53 * key + 0.23 * wind.cos();
+                        (Vec3::new(angle.cos(), 0., angle.sin()), 3.8 + phase * 1.7)
+                    } else { (Vec3::X, 2.48) };
+                    let mut fog = Sprite::fixed(pos, [5.7 + phase * 2.4, depth],
+                        axis, Vec3::Y.cross(axis), IMAGE, uv(Cell::Wisp), Vec3::from(mist));
+                    fog.params = [phase * 71., 0., 0., 1.];
+                    fog.alpha_cut = 0.;
+                    fog.additive = false;
+                    fog.opacity = if open { 0.09 } else { 0.17 } * weight;
+                    self.sprites.push(fog);
+                }
+                for j in 0..if lite { 1 } else { 4 } {
+                    let h = key + j as f32 * 0.623;
+                    let ember = id == "pit" && j % 2 == 0;
+                    let snow = id == "keep";
+                    let t = (time * if ember { 0.45 } else { 0.19 } + hash(h + 0.5)).fract();
+                    let height = if ember { t } else { 1. - t };
+                    let pos = center + Vec3::new(3.1 * (t - 0.5) + (h + wind).sin(),
+                        0.12 + 3.2 * height, 4. * (hash(h + 1.) - 0.5) + 0.38 * (wind + t).cos());
+                    let size = if ember || snow { 0.068 } else { 0.045 };
+                    let col = if ember { Vec3::new(1.6, 0.39, 0.06) } else { Vec3::from(dust) };
+                    let mut mote = Sprite::billboard(pos,[size, size * if ember { 2. } else { 1. }],
+                        IMAGE, uv(if ember { Cell::Ember } else { Cell::Dot }), col);
+                    mote.alpha_cut = 0.;
+                    mote.additive = ember;
+                    mote.opacity = weight * (t * std::f32::consts::PI).sin() * if snow || ember { 0.8 } else { 0.38 };
+                    self.sprites.push(mote);
+                }
+            }
+        }
+    }
+
+    /// Flames fall back to a few tongues in the distance.
     pub fn torches(&mut self, torches: &[Vec3], near: Vec3, time: f32) {
         let c = linear3([1.0, 0.5, 0.15]) * 1.6;
+        let lite = crate::live::lite();
         for (i, &t) in torches.iter().enumerate() {
-            if t.distance_squared(near) > 900.0 {
+            let d = t.distance_squared(near);
+            if d > 900.0 {
                 continue;
             }
-            for j in 0..14 {
+            let count = if d > 18. * 18. { 3 } else if lite { 6 } else { 12 };
+            for j in 0..count {
                 let h = i as f32 * 7.3 + j as f32 * 1.91;
                 let ph = (time / 0.5 + hash(h)).fract();
                 let s = ph * 0.5;
@@ -338,8 +402,8 @@ impl Marks {
         // Pointing up with the cone's edge mirrored: 1 minus the spot's.
         self.spill.push(LocalLight { direction: Vec3::Y, inner_cos: -SPOT_OUTER.cos(), outer_cos: -SPOT_INNER.cos(), ..gem });
         // The soft bloom round the gem (Fx.halo, strength 0.55 * shine).
-        let size = 0.6 * (0.45 + 0.25 * shine) * 2.0;
-        let k = 0.55 * shine * 1.4;
+        let size = 0.92 * (0.45 + 0.24 * shine);
+        let k = 0.54 * shine;
         let inner = lin.lerp(Vec3::ONE, 0.6) * 0.8;
         self.sprites.push(glow(tip, size, Cell::HaloOut, lin * k));
         self.sprites.push(glow(tip, size, Cell::HaloIn, inner * k));

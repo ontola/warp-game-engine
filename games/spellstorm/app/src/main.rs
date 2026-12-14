@@ -51,6 +51,7 @@ fn run() -> Result<(), String> {
             game.view.portrait = flag("--portrait");
             game.view.steady_camera = flag("--steady-camera");
             game.view.bestiary = flag("--bestiary");
+            game.view.bestiary_phase = arg("--bestiary-phase").map(|_| numf("--bestiary-phase", 0.).clamp(0., 1.));
             // Seats nobody drives would sit in the start menu.
             game.menu.open = false;
             // --biome N: start at level N+1 (0 chapel .. 5 pit).

@@ -8,6 +8,8 @@ use render::{
 };
 use spellstorm::level::{Level, WallMesh};
 
+pub(crate) mod dressing;
+
 #[derive(Default)]
 struct Shape {
     v: Vec<Vertex>,

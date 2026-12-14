@@ -27,7 +27,11 @@ drain. The 1% low is 1000 divided by the mean of the six slowest submission
 intervals in milliseconds. This estimates headless pacing without display
 sync. GPU timestamps come from a separate run of the same scene using
 `app::profile::bench`, excluding HUD and presentation. Compare world digests
-and check sample counts before comparing medians.
+and check sample counts before comparing medians. The second profile run
+checks the device, settings and simulation digests across repeats and
+presets, then saves the individual measurements and medians to
+`CAPTURE_DIR/metingen.csv`. The pit profile measures the approach. For
+footage of the actual bosses use `boss0` through `boss5`.
 
 Run from the Warp workspace root. These commands render offscreen with seed 7.
 Set `SPELLSTORM_NO_HUD=1` for clean images. The default uses the full surface
@@ -56,12 +60,22 @@ The named chest, collar, head, hip and hem groups pivot separately in
 `anim.rs`. The shoulder positions feed the arm solver. Keep the cap and face
 together when editing the wizard hierarchy.
 
+The wizard filters momentum in world space before projecting braking and
+turns into the current pose. The mantle and hem follow the hips and shoulders
+on their own clock. Each character uses the actor's damage direction in
+local space. The mass adjustment is already in `hurt_k`. The upper body of
+a rigged monster takes most of the deflection, with the feet left in stance.
+Held items follow the arm solver and the cast origin stays in the simulation.
+
 Each enemy key has an attack in `attacks.rs`. Humanoids layer spine and
 shoulder rotations on the motion clips from `rig.rs`. Rigid creatures use
 model-space pivots and node groups. Check node ordering when editing these
 kits. The shambler bends at the base of its stem, then at the gills. Its
 spore burst is cosmetic. Wind progress comes from `Enemy::wind_k` and the
 animation releases into a short recovery when the simulation strikes.
+The commit point and recovery duration in `Beat::step` vary with the body.
+Bosses have a longer return, a gathering light at chest height and a burst
+of grit on release. A stun cancels the visual wind-up.
 
 For a reproducible view of an attack, run this from the workspace root.
 
@@ -100,17 +114,26 @@ last cell shows a posed wizard for reference. Each enemy uses its kit rest
 pose and fits its own cell under the same light. Check relative sizes,
 motion and contrast in a regular gameplay shot as well.
 
+Add `--bestiary-phase 0.62` to see the loaded poses or
+`--bestiary-phase 1.0` for contact. Each cell samples the attack clip and
+its pose accents or the articulated creature pivots. It fits the current
+pose to the frame, so use gameplay footage to assess stride and scale.
+
 When changing the kit meshes, keep the named attachment points for the
 waistcloth, seaweed and hood. The rig binds these pieces explicitly because
 their hems can shift the mesh centre closer to another joint.
 
 ## Ground detail on the low tier
 
-The road shoulders, remnants of paving, plaza compass and damp stone
+The road shoulders, remnants of paving, plaza inlays and damp stone
 footings are part of the existing surface shader. They add no geometry,
-textures, shadow casters or light sources. The compass uses the nearest
-plaza's centre and radius in world space so it spans floor chunks. Keep
-the dirt verge inside the path segment margin in `view.rs`.
+textures, shadow casters or light sources. The inlay uses the nearest
+plaza's centre and radius in world space so it spans floor chunks. Bits
+4–6 of the floor flags select the compass, tomb cross, salt deposits,
+mineral seams, frosted battlements or burnt fissures. Levels without
+paved plazas send the final clearing to the shader for ground markings
+that blend back into the soil. Keep the dirt
+verge inside the path segment margin in `view.rs`.
 
 On lite, the ground shares fine noise for grit, grass and roadside stones,
 and stone uses its broad noise for lichen. Dry floors skip puddle noise.
@@ -140,3 +163,16 @@ changes both Rust and WGSL, so rebuild the app before previewing it.
 
 For matched previews use the low-tier command above with biome indices
 0 through 5 and respective route distances 10, 101, 16, 26, 12 and 20.
+
+The last clearing carries a second set of instanced architectural pieces
+in `landmarks/dressing.rs`. From chapel to pit these are lancets, burial
+niches, ship ribs, crystal spires, frozen parapets and split furnaces.
+The approach, gate and front of the court remain clear. Standards have a
+static support and six linked cloth sections in the moving instance pool.
+Their shadows stop at 22 m and the cloth is culled beyond 32 m. Low omits
+cloth shadows and uses fewer blades in each roadside clump.
+
+Mist and suspended dust use stable world cells, fading at the view boundary.
+The keep has falling snow and the pit has rising embers among the ash.
+Torch detail falls with distance. Candle intensity, the ground haze and
+banner motion use the visual clock, which stops with pause.

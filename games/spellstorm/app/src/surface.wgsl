@@ -573,23 +573,74 @@ fn ss_floor_at(p: vec2<f32>, o: u32, time: f32) -> FloorAt {
         let inset = 1.0 - smoothstep(0.035, 0.11, abs(pz + 0.72 + grit * 0.08));
         var flag = mix(base_a, base_b, ss_hash2(floor(t))) * (0.93 + 0.46 * fine);
         flag *= mix(0.4, 1.0, slab) * (1.0 - inset * 0.27);
-        // Broken brass compass set into the slabs. Fold the quadrant into
-        // eight tapered rays, with shorter points on the diagonals.
+        // The floor echoes the silhouette of the perimeter masonry.
+        // Fold the quadrant once. Widths are relative to the plaza.
         let q = court.xy / court.z;
         let r = length(q);
-        let axis = max(q.x, q.y) + 3.8 * min(q.x, q.y);
+        let hi = max(q.x, q.y);
+        let lo = min(q.x, q.y);
+        let axis = hi + 3.8 * lo;
         let diagonal = (q.x + q.y + 3.8 * abs(q.x - q.y)) * 0.87;
-        let ray = min(axis, diagonal) - 0.59;
-        let rings = min(abs(r - 0.64), abs(r - 0.69));
+        var ray = min(axis, diagonal) - 0.59;
+        var rings = min(abs(r - 0.64), abs(r - 0.69));
+        var metal = vec3<f32>(0.109, 0.072, 0.033);
+        let motif = flags >> 4u;
+        switch motif {
+            case 1u: { // Ossuary: tomb panels, bone trim and an iron cross
+                rings = min(abs(hi - 0.69), abs(hi + lo - 0.62) * 0.72);
+                ray = max(hi - 0.55, lo - 0.087) * 3.0;
+                metal = vec3<f32>(0.18, 0.155, 0.117);
+            }
+            case 2u: { // Tide lines in salt and verdigris
+                let tide = r + 0.21 * (n - 0.5) + grit * 0.093;
+                rings = min(abs(tide - 0.61), abs(tide - 0.76));
+                ray = (tide - 0.39) * 1.8;
+                metal = vec3<f32>(0.086, 0.173, 0.155);
+                flag *= 0.65 + 0.45 * smoothstep(0.13, 0.88, tide);
+            }
+            case 3u: { // Faceted mineral seams
+                let facet = max(q.y, 0.866 * q.x + 0.5 * q.y) + 0.044 * grit;
+                rings = min(abs(facet - 0.44), abs(facet - 0.71));
+                ray = (max(0.31 - facet, facet - 0.58) + 1.35 * min(q.x, abs(0.5 * q.x - 0.866 * q.y))) * 2.0;
+                metal = vec3<f32>(0.067, 0.201, 0.26);
+            }
+            case 4u: { // Snow caught in the notches of a crenellated rim
+                let teeth = select(0.58, 0.69, fract(lo * 6.0) < 0.52);
+                rings = min(abs(hi - 0.75), abs(hi - teeth));
+                ray = (hi + 0.43 * lo - 0.44) * 3.0;
+                metal = vec3<f32>(0.238, 0.296, 0.36);
+                flag += metal * 0.29 * smoothstep(0.49, 0.75, hi + grit * 0.31) * slab;
+            }
+            case 5u: { // Radiating fissures in scorched stone
+                let crack = min(lo, hi - lo) + 0.074 * grit + 0.04 * (n - 0.5);
+                rings = min(abs(r + 0.12 * grit - 0.57), abs(r + 0.06 * grit - 0.62));
+                ray = max(abs(crack) - 0.024, r - 0.78) * 3.0;
+                metal = vec3<f32>(0.19, 0.046, 0.012);
+                flag *= 0.42 + 0.65 * smoothstep(0.12, 0.85, r + grit * 0.16);
+            }
+            default: {} // Chapel: broken brass compass
+        }
         let groove = min(min(rings, abs(r - 0.16)), abs(ray) * 0.26);
         let patina = smoothstep(0.15, 0.53, fine + 0.24 * n) * slab;
         let inlay = (1.0 - smoothstep(0.002, 0.012, groove)) * patina;
         flag *= 1.0 - 0.31 * (1.0 - smoothstep(0.0, 0.03, ray));
         flag *= 0.55 + 0.45 * smoothstep(0.006, 0.023, groove);
-        flag = mix(flag, vec3<f32>(0.109, 0.072, 0.033), inlay * 0.76);
+        flag = mix(flag, metal, inlay * 0.76);
+        let natural = motif == 2u || motif == 3u || motif == 5u;
+        if natural {
+            // Salt collects on soil, not on a grid of masonry. In the
+            // caves and pit only islands of the original stone survive.
+            let exposed = smoothstep(0.25, 0.73, n + 0.48 * grit);
+            flag = mix(col, flag, exposed * 0.46);
+            flag = mix(flag, metal, inlay * (0.32 + exposed * 0.58));
+            if motif == 5u {
+                flag *= 0.46 + 0.54 * smoothstep(0.13, 0.87, r + grit * 0.12);
+                glow += vec3<f32>(0.31, 0.036, 0.004) * inlay * exposed;
+            }
+        }
         let laid = 1.0 - smoothstep(-0.88, 0.54, pz + grit * 0.55);
         col = mix(col, flag, laid);
-        h = mix(h, soil_h + slab * 1.15 - inset * 0.21, laid);
+        h = mix(h, soil_h + select(slab * 1.15 - inset * 0.21, grit * 0.29 - inlay * 0.22, natural), laid);
     }
 
     var best = 1e5;
@@ -687,6 +738,8 @@ fn ss_floor_at(p: vec2<f32>, o: u32, time: f32) -> FloorAt {
         col = mix(col, pc, on_path);
     }
 
+    let verge = 1.0 - smoothstep(0.23, 1.03, abs(best - 2.54 + grit * 0.71));
+    col *= 1.0 - 0.24 * verge * smoothstep(-0.2, 0.75, pz) * smoothstep(0.31, 0.67, n + grit);
     let e = abs(p) / half_size;
     var edge_dark = smoothstep(0.75, 1.05, max(e.x, e.y));
     if bounded {
@@ -703,14 +756,15 @@ fn ss_floor_at(p: vec2<f32>, o: u32, time: f32) -> FloorAt {
             let pool = smoothstep(0.62, 0.8, ss_fbm2(p * 0.12 + 9.0));
             let heat = clamp(seam * 0.8 + pool, 0.0, 1.0) * (0.75 + 0.25 * sin(time * 1.3 + p.x * 0.4 + p.y * 0.3));
             col = mix(col, vec3<f32>(0.03, 0.015, 0.012) * (0.7 + 0.6 * fine), out_k);
-            glow += vec3<f32>(1.0, 0.3, 0.04) * heat * out_k * 0.9;
+            glow += vec3<f32>(1.0, 0.21, 0.028) * heat * out_k * 0.66;
             edge_dark *= 1.0 - out_k * 0.7;
         }
     }
     col *= 1.0 - min(edge_dark, 1.0) * 0.6 - max(edge_dark - 1.0, 0.0) * 0.8;
     // Low, broken banks of haze pick up the sky, leaving the route clear.
     // Use existing noise rather than a second fog pass on low.
-    let haze = smoothstep(0.23, 0.67, n + grit * 0.20 - select(0.09, 0.0, SS_LITE));
+    let drift = time * 0.34 + p.x * 0.49 + p.y * 0.21 + n * 4.2;
+    let haze = smoothstep(0.23, 0.67, n + grit * 0.20 + 0.12 * sin(drift) - select(0.09, 0.0, SS_LITE));
     let cloud = haze * (1.0 - on_path * 0.85) * (0.32 + 0.68 * smoothstep(-3.0, 0.0, pz));
     glow += ss_v3(l + FL_SDF + 1u) * cloud;
     return FloorAt(col * 2.4, h, rough, glow);

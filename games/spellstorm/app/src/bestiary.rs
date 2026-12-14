@@ -12,7 +12,13 @@ pub fn camera() -> Camera {
     }
 }
 
-pub fn build(scene: &mut Scene, kits: &Kits, look: &mut Look) {
+pub fn build(
+    scene: &mut Scene,
+    kits: &Kits,
+    look: &mut Look,
+    phase: Option<f32>,
+    rig: Option<&(body::Library, crate::rig::Clips)>,
+) {
     let mat = scene.add_material(render::scene::Material {
         tint: [0.028, 0.031, 0.036],
         layer: -1,
@@ -62,9 +68,37 @@ pub fn build(scene: &mut Scene, kits: &Kits, look: &mut Look) {
             wizard.staff_z = 0.18;
             crate::anim::WizardAnim::default().pose(kit, &actor, &wizard, 0.5)
         });
-        let model = |i| match &pose {
-            Some(p) => crate::anim::posed(kit, p, i),
-            None => kit.model_xf(i),
+        let mut beat = crate::attacks::Beat::default();
+        let bones = phase.and_then(|t| {
+            let kind = spellstorm::enemy::kinds().iter().find(|k| k.key == key)?;
+            beat.step(key, Some(t), true, 1. / 60.);
+            let (lib, clips) = rig?;
+            let b = crate::rig::bind(crate::rig::rig(key)?, kit, kits);
+            let action = clips.action(lib, key, kind.attack);
+            let mut transforms = b.pose(
+                lib,
+                &[body::Layer {
+                    clip: action.wind,
+                    t: action.wind_to * t,
+                    looped: false,
+                    w: 1.,
+                }],
+            );
+            beat.skeleton(key, &b, &mut transforms);
+            Some((b, transforms))
+        });
+        let model = |i| {
+            if let Some(p) = &pose {
+                return crate::anim::posed(kit, p, i);
+            }
+            let rest = kit.model_xf(i);
+            if let Some((b, m)) = &bones {
+                return m[b.bone_of[i] as usize] * rest;
+            }
+            if phase.is_some() {
+                return beat.creature(key, i, rest.w_axis.truncate(), 0.) * rest;
+            }
+            rest
         };
         let mut lo = Vec3::splat(f32::MAX);
         let mut hi = -lo;

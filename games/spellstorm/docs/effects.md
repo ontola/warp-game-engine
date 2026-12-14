@@ -34,11 +34,11 @@ secondary over the whole splash and a lasting mark.
 | Fire | flame tongues (`flame`), a hot heart | embers that rise and cool | dark smoke | scorch with embers winking out |
 | Frost, Ice | a faceted ice spike flying point first (`Shard`) | glints that twinkle (`Glint`), shards | cold mist that sinks | frost bloom |
 | Water | a clear orb with a white rim (`Bubble`) | drops that stretch as they fall | fine mist | wet patch with rings |
-| Lightning, Storm | a flickering spark with small arcs | fast sparks | (the arc's afterimage) | |
+| Lightning, Storm | forked arcs with a fading white core | sparks and grit | a short afterimage | dark channels after a nova |
 | Earth, Mud | a lit rock or gob of mud | grit and chips | dust lit by the lights round it | mud splat |
 | Magma | molten rock (`MOLTEN`) | burning drips and embers | black smoke | molten patch |
 | Poison | a gooey acid blob with bubbles | drips, bubbles that pop (`Bubble`) | low green gas | slick |
-| Void | a black disc inside a violet rim | motes spiralling in | a dark bloom | a hole with a violet swirl |
+| Void | a black disc inside a muted violet rim | motes pulled in | a dark bloom | tendrils contract towards the centre |
 | Air | a vortex ring across its flight | long wind lines | dust | |
 
 ## Particle cells
@@ -61,6 +61,17 @@ Effect sprites are added to the HDR image before AgX. Two things follow:
   leans its oranges towards yellow; flame particles glow at 0.8.
 
 ## GPU particles
+
+The ordinary impact path adds brief local lights on nearby surfaces. Lights
+are ranked by intensity and distance from the view centre. The forward
+path keeps eight spell lights, leaving room for staves and scenery. The
+clustered path takes up to 36. Floor scars use their own age for cooling
+and growth. Simulated fields retain their gameplay radius.
+
+The full path caps particles at 3000 and scars at 40. Low caps them at 1000
+and 12, thins secondary bursts, shortens arc meshes and uses billboards
+for smoke clouds. Single trail emissions and gameplay warnings are kept.
+The camera shake toggle for comparative captures only changes the camera.
 
 With `KERN_GPU_PARTICLES=1` a full-strength crash adds dense extras on the
 GPU (`Fx::gpu_extra`): embers off fire and magma, glitter off frost and ice,

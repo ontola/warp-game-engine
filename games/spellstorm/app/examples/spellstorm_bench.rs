@@ -51,7 +51,11 @@ fn main() -> Result<(), String> {
                 last = now;
             }
             gpu.wait();
-            (start.elapsed().as_secs_f64() * 1000. / n as f64, times, digest(&game))
+            (
+                start.elapsed().as_secs_f64() * 1000. / n as f64,
+                times,
+                digest(&game),
+            )
         };
         let mut game = start()?;
         let report = app::profile::bench(&mut game, &gpu, size, warmup, n, 60.)?;
@@ -68,8 +72,11 @@ fn main() -> Result<(), String> {
             "gpu_ms":report["summary"]["gpu.covered_interval_ms"], "gpu_samples":report["gpu_samples"],
             "errors":report["errors"], "dropped":report["dropped"], "summary":report["summary"]
         });
-        eprintln!("biome {biome}, {state}: {wall_ms:.3} ms, 1% {low:.1}, GPU {}", r["gpu_ms"]);
+        eprintln!(
+            "biome {biome}, {state}: {wall_ms:.3} ms, 1% {low:.1}, GPU {}",
+            r["gpu_ms"]
+        );
         reports.push(r);
     }
-    std::fs::write(path, serde_json::to_string_pretty(&reports).unwrap()).map_err(|e|e.to_string())
+    std::fs::write(path, serde_json::to_string_pretty(&reports).unwrap()).map_err(|e| e.to_string())
 }

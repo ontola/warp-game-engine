@@ -1,6 +1,6 @@
 //! Attack accents on top of motion clips, and articulated creature poses.
 //! The simulation owns timing. Strike peaks at contact, including short winds.
-use body::{Bone, Bound, ALL_BONES, BONES};
+use body::{ALL_BONES, BONES, Bone, Bound};
 use glam::{Mat4, Quat, Vec3};
 
 #[derive(Default, Debug, Clone, Copy)]
@@ -9,6 +9,8 @@ pub struct Beat {
     pub released: bool,
     load: f32,
     hit: f32,
+    recovery: f32,
+    weight: f32,
 }
 
 fn smooth(t: f32) -> f32 {
@@ -17,31 +19,68 @@ fn smooth(t: f32) -> f32 {
 }
 
 impl Beat {
-    pub fn step(&mut self, phase: Option<f32>, active: bool, dt: f32) {
+    pub fn step(&mut self, key: &str, phase: Option<f32>, active: bool, dt: f32) {
         self.released = false;
         if !active {
             *self = Self::default();
             return;
         }
+        // The committed part of a wind-up and the recovery in seconds.
+        // All of them still land at the simulation's release, t = 1.
+        let (commit, recover, weight) = match key {
+            "gravekeeper" => (0.77, 0.62, 1.25),
+            "abbot" => (0.69, 0.70, 1.18),
+            "drowned_king" => (0.73, 0.57, 1.23),
+            "crystal_mother" => (0.81, 0.54, 1.14),
+            "warden" => (0.74, 0.65, 1.28),
+            "pit_lord" => (0.78, 0.72, 1.32),
+            "brute" | "frost_brute" | "bile" | "demon" => (0.68, 0.48, 1.05),
+            "sprite" | "hellhound" | "bat" | "imp" => (0.82, 0.22, 0.78),
+            "bone_archer" | "practice_archer" => (0.89, 0.32, 0.65),
+            "watcher" | "wraith" | "crawler" | "necromancer" => (0.79, 0.42, 0.67),
+            "cultist" | "practice_caster" | "toad" => (0.72, 0.38, 0.74),
+            "lurker" | "shambler" => (0.76, 0.36, 0.92),
+            "ghoul" | "skeleton" | "drowned" | "shieldbearer" => (0.66, 0.34, 0.9),
+            _ => (0.74, 0.36, 0.8),
+        };
+        self.weight = weight;
         if let Some(t) = phase {
             self.winding = true;
-            self.hit = smooth((t - 0.74) / 0.26);
-            self.load = smooth(t / 0.64) * (1. - self.hit);
+            self.recovery = 0.;
+            self.hit = smooth((t - commit) / (1. - commit));
+            self.load = smooth(t / (commit * 0.77)) * (1. - self.hit);
         } else if self.winding {
             self.released = self.hit > 0.0;
             self.winding = false;
             self.load = 0.;
             self.hit = if self.released { 1. } else { 0. };
         } else {
-            self.hit = (self.hit - dt / 0.36).max(0.);
+            if self.hit > 0. {
+                self.recovery = (self.recovery + dt / recover).min(1.);
+                // Brief contact hold, then a soft return. Arms release
+                // later than the weight passing back over the feet.
+                self.hit = 1. - smooth((self.recovery - 0.09) / 0.91);
+            }
         }
+    }
+
+    pub fn transfer(self) -> (f32, f32) {
+        let drive = self.hit * (1. - smooth(self.recovery / 0.82));
+        (
+            (drive - self.load * 0.56) * self.weight,
+            (self.load + drive * 0.72) * self.weight,
+        )
+    }
+
+    pub fn tell(self) -> f32 {
+        self.load
     }
 
     // Work in posed space about each joint so the fingers and every
     // attached part follow the arm, even during a blended motion clip.
     pub fn skeleton(self, key: &str, b: &Bound, pose: &mut [Mat4; BONES]) {
         use Bone::*;
-        let (w, h) = (self.load, smooth(self.hit));
+        let (w, h) = (self.load * self.weight.max(1.), smooth(self.hit));
         if w + h == 0. {
             return;
         }
@@ -202,7 +241,7 @@ impl Beat {
     // Rigid kits have no bones. Keep connected pieces (eyes, jaws, cap
     // growths) on one transform, rotating from their attachment points.
     pub fn creature(self, key: &str, i: usize, p: Vec3, walk: f32) -> Mat4 {
-        let (w, h) = (self.load, smooth(self.hit));
+        let (w, h) = (self.load * self.weight.max(1.), smooth(self.hit));
         if w + h == 0. && key != "shambler" {
             return Mat4::IDENTITY;
         }
@@ -264,11 +303,56 @@ impl Beat {
             "bat" => pitch(1.28, 0., 0.55 * k),
             "crawler" if i == 7 || i == 8 => flare(0.25, 0.55, 0.24, 0.85 * w - 0.41 * h),
             "crawler" if i != 5 && i != 6 => pitch(0.51, -0.11, 0.37 * k),
-            "crystal_mother" if i == 7 || i == 8 => pitch(0.5, 0.14, -1.21 * w + 0.46 * h),
-            "crystal_mother" if i != 5 && i != 6 => {
-                Mat4::from_translation(Vec3::Y * (0.27 * w - 0.14 * h)) * pitch(0.5, 0., 0.33 * k)
+            "crystal_mother" => {
+                // Lift the carapace with the leg sockets. Spread the feet
+                // on impact instead of detaching the legs during wind-up.
+                let lift = Mat4::from_translation(Vec3::Y * (0.13 * w - 0.07 * h));
+                let shell = lift * pitch(0.5, 0., 0.29 * k);
+                match i {
+                    5 | 6 => lift * flare(0.32, 0.48, -0.03, -0.23 * w + 0.14 * h),
+                    7 | 8 => shell * pitch(0.5, 0.14, -1.13 * w + 0.42 * h),
+                    _ => shell,
+                }
             }
             _ => Mat4::IDENTITY,
+        }
+    }
+}
+
+/// The struck shoulder folds back while the lower body keeps its footing.
+pub fn flinch(hit: Vec3, b: &Bound, pose: &mut [Mat4; BONES]) {
+    if hit.length_squared() < 1e-6 {
+        return;
+    }
+    use Bone::*;
+    let hip = b.rest[Pelvis as usize].unwrap_or(Vec3::Y * b.hip());
+    let twist = around(
+        pose[Pelvis as usize].transform_point3(hip),
+        Quat::from_euler(
+            glam::EulerRot::YXZ,
+            -hit.x * 0.23,
+            hit.z * 0.29,
+            -hit.x * 0.31,
+        ),
+    );
+    for bone in ALL_BONES {
+        if matches!(
+            bone,
+            Spine1
+                | Spine2
+                | Spine3
+                | Neck
+                | Head
+                | ClavicleL
+                | ClavicleR
+                | UpperArmL
+                | LowerArmL
+                | HandL
+                | UpperArmR
+                | LowerArmR
+                | HandR
+        ) {
+            pose[bone as usize] = twist * pose[bone as usize];
         }
     }
 }
@@ -295,7 +379,7 @@ mod tests {
             let b = rig::rig(key).map(|r| rig::bind(r, kit, &kits));
             let sample = |phase| {
                 let mut beat = Beat::default();
-                beat.step(Some(phase), true, 1. / 60.);
+                beat.step(key, Some(phase), true, 1. / 60.);
                 let mut poses = [Mat4::IDENTITY; BONES];
                 if let Some(b) = &b {
                     beat.skeleton(key, b, &mut poses);
@@ -331,25 +415,55 @@ mod tests {
     }
 
     #[test]
+    fn every_kind_loads_releases_once_and_recovers_at_both_refresh_rates() {
+        let mut count = 0;
+        for kind in spellstorm::rules::builtin_kinds()
+            .iter()
+            .filter(|k| k.key != "none")
+        {
+            count += 1;
+            for hz in [60, 120] {
+                let mut beat = Beat::default();
+                let dt = 1. / hz as f32;
+                let mut peak = 0.0f32;
+                for t in 0..hz {
+                    beat.step(kind.key, Some(t as f32 * dt), true, dt);
+                    peak = peak.max(beat.tell());
+                    assert!(!beat.released);
+                }
+                assert!(peak > 0.98, "{}", kind.key);
+                beat.step(kind.key, None, true, dt);
+                assert!(beat.released && beat.transfer().0 > 0.5, "{}", kind.key);
+                for _ in 0..hz {
+                    beat.step(kind.key, None, true, dt);
+                    assert!(!beat.released, "{}", kind.key);
+                }
+                assert_eq!(beat.transfer(), (0., 0.), "{}", kind.key);
+            }
+        }
+        assert_eq!(count, 29);
+    }
+
+    #[test]
     fn cap_bends_apart_from_stem_and_releases_once() {
         let mut beat = Beat::default();
         for t in [0.2, 0.65, 0.98] {
-            beat.step(Some(t), true, 1. / 60.);
+            beat.step("shambler", Some(t), true, 1. / 60.);
             let part = |n| beat.creature("shambler", n, Vec3::ZERO, 0.);
             assert_ne!(part(4), part(1));
             assert_eq!(part(4), part(12));
             assert_eq!(part(2), Mat4::IDENTITY);
             assert!(!beat.released);
         }
-        beat.step(None, true, 1. / 60.);
+        beat.step("shambler", None, true, 1. / 60.);
         assert!(beat.released);
         for _ in 0..24 {
-            beat.step(None, true, 1. / 60.);
+            beat.step("shambler", None, true, 1. / 60.);
             assert!(!beat.released);
         }
         assert_eq!(beat.hit, 0.);
-        beat.step(Some(0.95), true, 1. / 60.);
-        beat.step(None, false, 1. / 60.);
+        beat.step("shambler", Some(0.95), true, 1. / 60.);
+        beat.step("shambler", None, false, 1. / 60.);
         assert!(!beat.released);
     }
 }

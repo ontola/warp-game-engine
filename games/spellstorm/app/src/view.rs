@@ -136,6 +136,7 @@ pub struct View {
     /// Each prop cut into chunks (mesh, where, shadow), thrown when it breaks.
     prop_chunks: Vec<Vec<(usize, Mat4, bool)>>,
     pub lamps: Vec<Lamp>,
+    dressing: crate::landmarks::dressing::Dressing,
     /// Camera-facing cards in the level: instance, mesh, centre, scale.
     cards: Vec<(usize, usize, Vec3, Vec3)>,
     probes: Vec<Probe>,
@@ -161,6 +162,7 @@ pub struct View {
     /// Matched captures omit random camera displacement from impacts.
     pub steady_camera: bool,
     pub bestiary: bool,
+    pub bestiary_phase: Option<f32>,
     pub fresh: bool,
     pub fx: crate::fx::Fx,
     pub marks: crate::marks::Marks,
@@ -217,6 +219,7 @@ impl View {
             prop_broken: vec![],
             prop_chunks: vec![],
             lamps: vec![],
+            dressing: Default::default(),
             cards: vec![],
             probes: vec![],
             wizard_pieces: HashMap::new(),
@@ -245,6 +248,7 @@ impl View {
             portrait: false,
             steady_camera: false,
             bestiary: false,
+            bestiary_phase: None,
             camera: Camera { pos: Vec3::new(0.0, 20.0, 12.0), target: Vec3::ZERO, fov_y: 42f32.to_radians(), near: 0.1 },
             fresh: true,
             fx: crate::fx::Fx::default(),
@@ -340,7 +344,11 @@ impl View {
                     }
                 }
                 let mut plazas = 0u32;
-                for c in &l.plazas {
+                // Open-air levels have no paved plazas. Send just the last
+                // clearing so their mineral, salt and scorch patterns can
+                // follow the actual arena without changing the route.
+                let clearing = l.clearings.last().filter(|_| l.plazas.is_empty());
+                for c in l.plazas.iter().chain(clearing) {
                     if c.x - c.z - 3.0 < hi.x && c.x + c.z + 3.0 > lo.x && c.y - c.z - 3.0 < hi.y && c.y + c.z + 3.0 > lo.y && plazas < 4 {
                         for v in c.to_array() {
                             push_f32(&mut scene.aux, v);
@@ -386,10 +394,12 @@ impl View {
             }
         }
 
+        self.dressing = Default::default();
         if let Some(&mat) = wall_mats.first() {
             let stone = look.material(&self.kits, &mut scene, mat);
             crate::scenery::build(&mut scene, l, stone.id);
             crate::landmarks::build(&mut scene, l, stone.id);
+            self.dressing = crate::landmarks::dressing::Dressing::build(&mut scene, l, stone.id, crate::live::lite());
             for side in [-1.0, 1.0] {
                 let at = l.gate_at() + Vec3::new(side * 2.08, 1.98, 0.81);
                 self.place(&mut look, &mut scene, "torch", Affine3A::from_translation(at));
@@ -519,7 +529,7 @@ impl View {
             self.light.sun_lux = 4.2;
             self.light.sun_dir = Vec3::new(-0.55, 0.74, 0.56).normalize();
             self.probes.fill(Probe { axes: [Vec3::new(0.38, 0.45, 0.58); 6] });
-            crate::bestiary::build(&mut scene, &self.kits, &mut look);
+            crate::bestiary::build(&mut scene, &self.kits, &mut look, self.bestiary_phase, self.rig.as_ref());
         }
         self.skins.reserve(&mut scene);
         self.scene = scene;
@@ -684,6 +694,10 @@ impl View {
             let seed = id.id();
             let ea = self.enemy_anims.entry(id).or_default();
             let model = ea.model(kit.base_scale, &a, &e, time, seed, dt, bound.is_some());
+            if e.cfg().boss && a.alive {
+                self.fx.boss_cue(e.cfg().key, a.pos, a.yaw, e.cfg().size,
+                    ea.attack.tell(), ea.attack.released);
+            }
             // Its bones under the motion-captured clips (rig.rs).
             let bones = bound.map(|(b, (lib, clips))| {
                 let wind = if e.wind > 0.0 {
@@ -704,6 +718,7 @@ impl View {
                 let layers = ea.body.step(&clips.set, b.hip() * kit.base_scale, &doing, dt);
                 let mut pose = b.pose(lib, &layers);
                 ea.attack.skeleton(e.cfg().key, b, &mut pose);
+                crate::attacks::flinch(ea.deflection, b, &mut pose);
                 (pose, b)
             });
             let creature = ea.pieces(e.cfg().key, seed);
@@ -829,7 +844,7 @@ impl View {
             }
             if !ea.scattered {
                 // Its eyes swell while it winds up a blow (Enemy._tell).
-                let eyes = if e.wind > 0.0 { 1.0 + 1.5 * (1.0 - e.wind / e.wind_time()) as f32 } else { 1.0 };
+                let eyes = 1.0 + ea.attack.tell() * if e.cfg().boss { 2.2 } else { 1.4 };
                 // Frozen to death it stands white as ice until it shatters.
                 let flash = if e.how == Some(Death::Freeze) { 0.6 } else { hit_flash(&a).max(forming) };
                 let kind = e.cfg();
@@ -887,6 +902,7 @@ impl View {
             }
         }
         self.shrines.update(w, &gems, time, &mut out);
+        self.dressing.pose(self.camera.target, self.fx.time, &mut out);
         let first = self.pool_first;
         for i in 0..POOL {
             let slot = first + i;
@@ -954,6 +970,7 @@ impl View {
         self.fx.update(w, dt);
         self.marks.update(w, &gems, self.fx.time, dt);
         self.marks.torches(&w.level.torches, self.camera.target, self.fx.time);
+        self.marks.air(w.level.biome().id, self.camera.target, self.fx.time, crate::live::lite());
         let shake = self.fx.shake_offset();
         if !self.steady_camera {
             self.camera.pos += shake;
@@ -973,32 +990,36 @@ impl View {
         let mut near: Vec<(usize, &Lamp)> = self.lamps.iter().enumerate().collect();
         near.sort_by(|a, b| a.1.pos.distance_squared(mid).total_cmp(&b.1.pos.distance_squared(mid)));
         // Spell lights first, the level's lamps after.
-        let mut locals: Vec<LocalLight> = self.fx.lights();
-        for light in &mut locals {light.intensity_cd*=self.spell_effects.value(1) as f32;}
-        locals.sort_by(|a, b| b.intensity_cd.max_element().total_cmp(&a.intensity_cd.max_element()));
-        locals.truncate(12);
+        let mut spells = self.fx.lights();
+        let intensity = self.spell_effects.value(1) as f32;
+        for light in &mut spells { light.intensity_cd *= intensity; }
+        // Prefer visible flashes to distant, bright but irrelevant bursts.
+        let importance = |l: &LocalLight| l.intensity_cd.max_element() / (36. + l.position.distance_squared(mid));
+        spells.sort_by(|a, b| importance(b).total_cmp(&importance(a)));
+        spells.truncate(if renderer.clustered_lights_enabled() { 36 } else { 8 });
+        let mut locals: Vec<_> = spells.iter().take(12).copied().collect();
         // Every wizard's staff light, always.
         locals.splice(0..0, self.marks.spill.iter().chain(&self.shrines.lights).copied());
+        locals.truncate(render::headlights::MAX_LOCAL_LIGHTS);
         let room = render::headlights::MAX_LOCAL_LIGHTS - locals.len();
-        // Every lamp flickers a little (Arena's torch loop).
-        let t = w.time as f32;
-        locals.extend(near.iter().take(room).map(|&(i, l)| {
-            let i = i as f32;
-            let k = 0.85 + 0.1 * (t * 9.0 + i * 1.7).sin() + 0.05 * (t * 23.0 + i).sin();
+        let t = self.fx.time;
+        let flicker = |i: usize, l: &Lamp| {
+            let phase = i as f32 * 1.733;
+            let gust = (t * 2.4 + phase).sin();
+            let k = 0.88 + 0.082 * (t * 9.7 + phase + gust * 1.4).sin()
+                + 0.037 * (t * 23. + phase * 7.1).sin() + 0.071 * gust;
             LocalLight { intensity_cd: l.light.intensity_cd * k, ..l.light }
-        }));
+        };
+        locals.extend(near.iter().take(room).map(|&(i, l)| flicker(i, l)));
         if renderer.clustered_lights_enabled() {
             // Clustered lights (KERN_CLUSTERED_LIGHTS=0 turns them off): every staff, shrine
             // and spell light, and every lamp, the lamps shadowed (the
             // renderer shadows the ones nearest the cameras within budget).
             use render::clustered_lights::{ClusteredLight, LightShadow};
-            let mut spells = self.fx.lights();
-            for light in &mut spells { light.intensity_cd *= self.spell_effects.value(1) as f32; }
             let mut all: Vec<ClusteredLight> = self.marks.spill.iter().chain(&self.shrines.lights).chain(&spells)
                 .map(|l| ClusteredLight::unshadowed(*l)).collect();
             all.extend(self.lamps.iter().enumerate().map(|(i, l)| {
-                let k = 0.85 + 0.1 * (t * 9.0 + i as f32 * 1.7).sin() + 0.05 * (t * 23.0 + i as f32).sin();
-                ClusteredLight { light: LocalLight { intensity_cd: l.light.intensity_cd * k, ..l.light },
+                ClusteredLight { light: flicker(i, l),
                     shadow: Some(LightShadow { id: i as u64, exclude: Some(l.owner) }), shape: Default::default(), face: None, bounce: false }
             }));
             all.truncate(render::clustered_lights::MAX_CLUSTERED_LIGHTS);
@@ -1022,7 +1043,7 @@ impl View {
             beams.splice(0..n, self.marks.lights.iter().copied());
             renderer.set_volumetric_beams(&beams)?;
         }
-        self.light.time = w.time as f32;
+        self.light.time = self.fx.time;
         let mut sprites = if crate::fx::hidden("marks") { vec![] } else { self.marks.sprites.clone() };
         if !crate::fx::hidden("shrines") {
             sprites.extend_from_slice(&self.shrines.sprites);
@@ -1172,7 +1193,7 @@ fn hit_flash(a: &spellstorm::actor::Actor) -> f32 {
         return 0.0;
     }
     let k = (a.hurt_t / spellstorm::actor::HURT_TIME) as f32;
-    0.8 * k * k
+    0.52 * k * k
 }
 
 pub fn facing(cam: &Camera) -> Mat3 {
@@ -1227,7 +1248,16 @@ fn floor_record(scene: &mut Scene, l: &Level) -> usize {
         v3(a, Vec3::from(t));
     }
     let flags = (!l.isles.is_empty()) as u32 | (l.corridor as u32) << 1 | (l.ortho as u32) << 2 | (b.outside_lava as u32) << 3;
-    a.push(flags);
+    // Bits 4..6 select the worn plaza inlay in ss_floor_at.
+    let inlay = match b.id {
+        "catacombs" => 1,
+        "isles" => 2,
+        "caves" => 3,
+        "keep" => 4,
+        "pit" => 5,
+        _ => 0,
+    };
+    a.push(flags | (inlay << 4));
     push_f32(a, l.sdf_o.x - 0.5);
     push_f32(a, l.sdf_o.y - 0.5);
     push_f32(a, l.sdf_w as f32);

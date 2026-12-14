@@ -256,7 +256,12 @@ Luau entities can follow a parent, and native games can resolve named model sock
   stable 120 ([native Quest](quest-native.md)).
 - **SpaceRacer:** playable native development port with Luau rules; visual
   and content parity in progress.
-- **Spellstorm** and Splitscreen Club's **Game Room** lobby: being ported.
+- **Spellstorm** has layered combat animation for all 29 enemy kits, six
+  distinct boss courts and separate Low and Ultra effect budgets. See the
+  [visual guide](../../games/spellstorm/docs/visuals.md) and
+  [effects guide](../../games/spellstorm/docs/effects.md). Low still needs
+  performance measurements on integrated graphics.
+- Splitscreen Club's **Game Room** lobby is being ported.
 - **Loading bar** (every host): measured per step and per renderer section, weighted by this machine's last cold or warm load, and reported to Sentry per game, step and GPU ([loading progress](loading-progress.md)); the same on the browser and Android hosts.
 - **Downhill Rush:** the Godot game ported to Luau (`games/downhill-rush`):
   playable with bots, all five landscapes; checked on the RTX 5070 Ti

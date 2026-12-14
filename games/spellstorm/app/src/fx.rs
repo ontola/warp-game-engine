@@ -330,7 +330,15 @@ fn lerp_c(a: C, b: C, t: f32) -> C {
 const WHITE: C = [1.0, 1.0, 1.0, 1.0];
 
 pub fn el_c(e: El) -> C {
-    let c = e.color();
+    // Keep the element vocabulary of the HUD, with less chroma in the
+    // light cast onto stone and cloth.
+    let c = match e {
+        El::Void => [0.51, 0.32, 0.65],
+        El::Frost | El::Ice => [0.63, 0.82, 0.92],
+        El::Lightning => [1., 0.88, 0.57],
+        El::Fire => [1., 0.49, 0.14],
+        _ => e.color(),
+    };
     [c[0], c[1], c[2], 1.0]
 }
 
@@ -593,7 +601,7 @@ pub fn bits(e: El, k: f32) -> Em {
             // Sparks: blinding, fast, short, falling.
             p.size = 0.05 * k;
             p.life = 0.3;
-            p.glow = 4.5;
+            p.glow = 2.8;
             p.stretch = 0.03;
             let hot = lerp_c(c, WHITE, 0.7);
             p.ramp = Ramp::new(&[WHITE, rgba(hot[0], hot[1], hot[2], 1.0), rgba(c[0], c[1], c[2], 0.0)], &[0.0, 0.35, 1.0]);
@@ -634,7 +642,7 @@ pub fn bits(e: El, k: f32) -> Em {
             p.life = 0.45;
             p.glow = 3.0;
             p.stretch = 0.04;
-            p.ramp = Ramp::new(&[rgba(0.5, 0.2, 0.9, 0.0), rgba(0.95, 0.6, 1.0, 1.0), rgba(1.0, 0.9, 1.0, 0.0)], &[0.0, 0.5, 1.0]);
+            p.ramp = Ramp::new(&[rgba(0.32, 0.22, 0.49, 0.0), rgba(0.68, 0.52, 0.78, 0.88), rgba(0.42, 0.38, 0.54, 0.0)], &[0.0, 0.45, 1.0]);
             p.gravity = Vec3::ZERO;
             p.damp = (0.0, 0.0);
             p.radial = (-14.0, -9.0);
@@ -799,6 +807,7 @@ struct Scar {
 struct Debt(HashMap<(u64, u8), f32>);
 
 pub struct Fx {
+    lite: bool,
     ems: Vec<Em>,
     em_index: HashMap<u64, u16>,
     parts: Vec<Part>,
@@ -875,6 +884,7 @@ impl Default for Fx {
         // The floor of every level is at 0.
         sparks.set_floor(0.0);
         Fx {
+            lite: crate::live::lite(),
             ems: vec![],
             em_index: HashMap::new(),
             parts: vec![],
@@ -954,6 +964,45 @@ impl Fx {
         render::sprites::irradiance(&self.env_lights, p, Vec3::Y, self.env_light) / std::f32::consts::PI
     }
 
+    /// Gather a boss's own element towards the shoulders before release.
+    /// The two silhouettes have very different heights even at equal mass.
+    pub fn boss_cue(&mut self, key: &str, pos: Vec3, yaw: f32, size: f32, load: f32, release: bool) {
+        let (color, height, spiral) = match key {
+            "gravekeeper" => ([0.94, 0.67, 0.35], 1.37, 0.2),
+            "abbot" => ([0.68, 0.78, 0.35], 0.97, 1.5),
+            "drowned_king" => ([0.32, 0.7, 0.72], 1.32, -1.2),
+            "crystal_mother" => ([0.56, 0.68, 1.0], 0.63, 0.4),
+            "warden" => ([0.68, 0.89, 1.0], 1.21, -0.5),
+            "pit_lord" => ([1., 0.36, 0.09], 1.36, 1.2),
+            _ => return,
+        };
+        let facing = Vec3::new(yaw.sin(), 0., yaw.cos());
+        if release {
+            let at = pos + facing * (0.54 * size);
+            self.grit(at, size);
+            self.pops.push(Pop { at: at + Vec3::Y * 0.8, c: color, energy: 7.,
+                range: 5.5, age: 0., time: 0.24 });
+        }
+        if load <= 0.01 { return; }
+        let chest = pos + Vec3::Y * height * size;
+        let tint = linear3(color);
+        self.early_lights.push(LocalLight {
+            position: chest + facing * (size * 0.59), direction: Vec3::NEG_Y,
+            intensity_cd: tint * (5. * LIGHT * load), range_m: 5.,
+            inner_cos: -0.999, outer_cos: -1., source_radius_m: 0.19, falloff: 1.,
+        });
+        for i in 0..if self.lite { 6 } else { 14 } {
+            let t = (self.time * 1.46 + i as f32 * 0.618).fract();
+            let a = i as f32 * 2.4 + t * spiral;
+            let p = pos.lerp(chest, t) + Vec3::new(a.sin(), 0., a.cos()) * size * (0.94 - 0.56 * t);
+            let k = (t * PI).sin() * load;
+            let mut s = Sprite::billboard(p, [0.065, 0.21], IMAGE, uv(Cell::Ember), tint * (2.1 * k));
+            s.alpha_cut = 0.;
+            s.additive = true;
+            self.early.push(s);
+        }
+    }
+
     pub fn spurt(&mut self, at: Vec3, dir: Vec3) {
         let mut p = particles(rgba(0.45, 0.04, 0.03, 1.0), 9, 0.5, 0.22);
         style(&mut p, El::Water, false);
@@ -966,9 +1015,13 @@ impl Fx {
     }
 
     pub fn emit(&mut self, e: Em, at: Vec3, n: u32) {
+        // Keep individual trails alive. Thin secondary bursts first, before
+        // spending time sampling positions and integrating unseen fragments.
+        let cap = if self.lite { 1000 } else { MAX_PARTS };
+        let n = if n > 3 && (self.lite || self.parts.len() > cap / 2) { n.div_ceil(2) } else { n };
         let idx = self.em(e);
         for _ in 0..n {
-            if self.parts.len() >= MAX_PARTS {
+            if self.parts.len() >= cap {
                 self.parts.swap_remove(0);
             }
             let mut pos = at;
@@ -1187,9 +1240,35 @@ impl Fx {
         self.sparks.emit(t, &em);
     }
 
+    // Thin, cold cloud without the ignition flash of volumetric blasts.
+    // Keep an open centre above players even with successive overcasts.
+    fn thunderhead(&mut self, at: Vec3, size: f32) {
+        let mut p = particles(rgba(0.17, 0.19, 0.25, 0.18), 4, 0.95, size);
+        p.cell = Cell::Puff;
+        p.glow = 0.;
+        p.angle = (-180., 180.);
+        p.spin = (-17., 17.);
+        p.ramp = Ramp::new(&[
+            rgba(0.28, 0.32, 0.42, 0.),
+            rgba(0.11, 0.13, 0.19, 0.21),
+            rgba(0.23, 0.25, 0.32, 0.),
+        ], &[0., 0.26, 1.]);
+        p.sphere = 0.72;
+        p.dir = Vec3::X;
+        p.spread = 50.;
+        p.v = (0.32, 1.1);
+        p.gravity = Vec3::ZERO;
+        self.emit(p, at, if self.lite { 2 } else { 4 });
+    }
+
     /// Growing Guns' volumetric smoke (render::fx::smoke_cloud): `tint` its
     /// linear albedo, `density` 0.3 a wisp .. 1.5 thick.
     fn smoke(&mut self, at: Vec3, r: f32, tint: [f32; 3], density: f32) {
+        if self.lite {
+            let c = Vec3::from(tint.map(f32::sqrt));
+            self.puff(at + Vec3::Y * 0.32, [c.x, c.y, c.z, density.min(0.4)], r.min(2.4));
+            return;
+        }
         // A little see-through: smoke must not wall off the fight (Joep).
         self.blasts.smoke_cloud(self.time, at, r, Vec3::from(tint), density * 0.65);
     }
@@ -1219,16 +1298,19 @@ impl Fx {
     /// `e`'s own particles welling up at `n` points round a ring `r` out.
     fn ring_of(&mut self, at: Vec3, r: f32, e: El, n: u32, each: u32, up: (f32, f32), size: f32) {
         let mut p = particles(el_c(e), each, 0.7, size);
-        let smoke = style(&mut p, e, false);
-        let _ = smoke;
+        let _ = style(&mut p, e, false);
         p.dir = Vec3::Y;
         p.spread = 25.0;
         p.sphere = 0.25;
         p.v = up;
         let off = self.f() * std::f32::consts::TAU;
         for i in 0..n {
-            let a = off + i as f32 / n as f32 * std::f32::consts::TAU;
-            let q = at + Vec3::new(a.cos() * r, 0.15, a.sin() * r);
+            let a = off + (i as f32 + self.range(-0.31, 0.31)) / n as f32 * std::f32::consts::TAU;
+            let radius = r * self.range(0.83, 1.11);
+            let q = at + Vec3::new(a.cos() * radius, self.range(0.07, 0.32), a.sin() * radius);
+            p.size = size * self.range(0.46, 0.98);
+            p.life = self.range(0.47, 0.85);
+            p.stretch = 0.066;
             self.emit(p, q, each);
         }
     }
@@ -1247,6 +1329,7 @@ impl Fx {
         };
         let c = el_c(e);
         let low = at.y < 0.6;
+        self.bounce_light(at, e, k);
         // Its secondary, thrown out and up off the spot.
         let mut b = bits(e, k);
         b.amount = (14.0 * k) as u32 + 4;
@@ -1265,8 +1348,9 @@ impl Fx {
                 self.emit(p, at, p.amount);
                 b.amount = (18.0 * k) as u32 + 6;
                 self.emit(b, at, b.amount);
-                if low {
-                    self.scar(at, El::Fire, 0.35 * k, 1.6);
+                if at.y < 1.5 {
+                    self.scar(at, El::Fire, 0.53 * k, 3.2);
+                    self.grit(at, k);
                 }
             }
             El::Frost | El::Ice => {
@@ -1290,8 +1374,8 @@ impl Fx {
                 if e == El::Ice {
                     self.chunks(at, 0.4 * k, e, (5.0 * k) as u32 + 2, 0.12 * k);
                 }
-                if low {
-                    self.scar(at, El::Frost, 0.45 * k, 2.4);
+                if at.y < 1.5 {
+                    self.scar(at, El::Frost, 0.64 * k, 3.0);
                 }
             }
             El::Water | El::Steam => {
@@ -1359,7 +1443,7 @@ impl Fx {
                 b.radial = (-20.0 * k, -14.0 * k);
                 b.amount = (18.0 * k) as u32 + 4;
                 self.emit(b, at, b.amount);
-                self.waves.push(Wave { at: at - Vec3::Y * (at.y - 0.05).max(0.0), c: rgba(0.85, 0.5, 1.0, 1.0), r: 0.7 * k, age: 0.0, time: 0.25, cell: Cell::Ring, glow: 1.2 });
+                self.scar(at, El::Void, 0.72 * k, 0.84);
             }
             El::Air => {
                 b.dir = Vec3::X;
@@ -1378,13 +1462,37 @@ impl Fx {
             self.emit(h, at + Vec3::Y * 0.1, h.amount);
         }
         let flash = if matches!(e, El::Void) { rgba(0.75, 0.35, 1.0, 1.0) } else { lerp_c(c, WHITE, 0.4) };
-        self.flash(at, flash, 0.55 * k, 0.1);
+        if e != El::Void { self.flash(at, flash, 0.43 * k, 0.09); }
+    }
+
+    // Surface response without an additional billboard over the target.
+    fn bounce_light(&mut self, at: Vec3, el: El, power: f32) {
+        let (energy, time) = match el {
+            El::Fire | El::Magma => (2.7, 0.38),
+            El::Frost | El::Ice => (1.7, 0.28),
+            El::Lightning | El::Storm => (4.8, 0.14),
+            El::Void => (1.55, 0.43),
+            _ => return,
+        };
+        let [r, g, b, _] = el_c(el);
+        self.pops.push(Pop { at: at.with_y(at.y.max(0.74)), c: [r, g, b], energy: energy * power,
+            range: 2.4 + power, age: 0., time });
+    }
+
+    fn grit(&mut self, at: Vec3, power: f32) {
+        let mut chips = bits(El::Earth, 1.25);
+        chips.dir = Vec3::Y;
+        chips.spread = 68.;
+        chips.v = (1.7, 4.8);
+        chips.life = 0.67;
+        chips.stretch = 0.011;
+        self.emit(chips, at.with_y(0.1), (6. * power) as u32);
     }
 
     /// A mark on the floor at `at`, `r` across, fading over `time` seconds.
     fn scar(&mut self, at: Vec3, kind: El, r: f32, time: f32) {
         let seed = self.f() * 97.0;
-        if self.scars.len() >= 48 {
+        if self.scars.len() >= if self.lite { 12 } else { 40 } {
             self.scars.remove(0);
         }
         self.scars.push(Scar { at: Vec3::new(at.x, 0.03, at.z), kind, r, seed, age: 0.0, time });
@@ -1416,7 +1524,8 @@ impl Fx {
                     self.ring_of(at, r * 0.85, El::Fire, n(10.0 + r * 2.0), 6, (1.5, 3.5), 0.55);
                     self.fire_burst(at, 0.6 * k);
                 }
-                self.smoke(at, r * 0.45 * k + 0.4, [0.16, 0.15, 0.14], 0.45);
+                self.grit(at, r * k);
+                self.smoke(at, r * 0.46 * k + 0.4, [0.082, 0.074, 0.067], 0.52);
             }
             El::Earth => {
                 // Rock thrown up and a ring of dust rolling out.
@@ -1451,7 +1560,7 @@ impl Fx {
             }
             El::Void => {
                 // Everything pulled in to a point, then a dark bloom.
-                let mut p = particles(el_c(El::Void), n(60.0), 0.45, 0.4);
+                let mut p = particles(el_c(El::Void), n(37.0), 0.54, 0.29);
                 style(&mut p, El::Void, false);
                 p.sphere = r * 0.9;
                 p.dir = Vec3::Y;
@@ -1459,7 +1568,11 @@ impl Fx {
                 p.v = (0.0, 0.3);
                 p.radial = (-r * 9.0, -r * 6.0);
                 self.emit(p, at + Vec3::Y * 0.8, p.amount);
-                self.smoke(at, r * 0.4 * k + 0.4, [0.12, 0.05, 0.16], 0.6);
+                if let Some(mut shadow) = haze(e, 1. + r * 0.32) {
+                    shadow.sphere = r * 0.4;
+                    shadow.radial = (-r * 1.2, -r * 0.8);
+                    self.emit(shadow, at + Vec3::Y * 0.38, n(8.));
+                }
             }
             El::Frost | El::Ice => {
                 // It shatters outward: shards flung out low point first,
@@ -1468,8 +1581,8 @@ impl Fx {
                 let ice = e == El::Ice;
                 let mut sh = bits(e, 1.0);
                 sh.cell = Cell::Shard;
-                sh.glow = 1.8;
-                sh.size = if ice { 0.2 } else { 0.13 };
+                sh.glow = 1.2;
+                sh.size = if ice { 0.27 } else { 0.19 };
                 sh.stretch = 0.045;
                 sh.life = 0.6;
                 sh.gravity = Vec3::NEG_Y * 6.0;
@@ -1486,7 +1599,7 @@ impl Fx {
                 g.sphere = r * 0.7;
                 g.v = (0.2, 1.2);
                 g.life = 1.1;
-                self.emit(g, at + Vec3::Y * 0.6, n(30.0 + r * 6.0));
+                self.emit(g, at + Vec3::Y * 0.6, n(15.0 + r * 3.0));
                 if let Some(mut m) = haze(e, 1.0 + 0.3 * r) {
                     m.dir = Vec3::X;
                     m.spread = 180.0;
@@ -1498,7 +1611,6 @@ impl Fx {
                 if ice {
                     self.chunks(at, r * 0.6 * k, El::Ice, n(14.0), 0.3);
                 }
-                self.smoke(at, r * 0.7 * k + 0.4, [0.82, 0.9, 0.98], 0.3);
                 self.scar(at, e, r * 0.9 * k.max(0.5), 4.0);
             }
             El::Water => {
@@ -1515,22 +1627,30 @@ impl Fx {
             El::Lightning | El::Storm => {
                 // Bolts forking out to the edge of it.
                 let c = el_c(e);
-                let m = n(7.0 + r);
+                let m = n(3.0 + r * 0.65);
                 let off = self.f() * std::f32::consts::TAU;
                 for i in 0..m {
                     let a = off + (i as f32 + self.range(-0.3, 0.3)) / m as f32 * std::f32::consts::TAU;
-                    let end = at + Vec3::new(a.cos() * r, self.range(0.1, 0.6), a.sin() * r);
-                    self.zap(at + Vec3::Y * 0.8, end, c, 0.06 * k + 0.03, 0.35, 0.35, 0.18);
+                    let ray = Vec3::new(a.cos(), 0., a.sin()) * r;
+                    let end = at + ray * self.range(0.77, 1.) + Vec3::Y * 0.1;
+                    let fork = at + ray * 0.52 + Vec3::Y * self.range(0.22, 0.68);
+                    self.zap(at + Vec3::Y * 0.8, fork, c, 0.065 * k, 0.37, 0.24, 0.15);
+                    self.zap(fork, end, c, 0.043 * k, 0.31, 0.23, 0.18);
+                    if !self.lite {
+                        self.zap(fork, end + ray.cross(Vec3::Y) * 0.28, c, 0.024 * k, 0.3, 0.23, 0.10);
+                    }
                 }
                 if e == El::Storm {
                     // A thundercloud overhead, bolts down from it.
-                    self.smoke(at + Vec3::Y * 2.5, r * 0.6 * k + 0.6, [0.2, 0.22, 0.28], 0.7);
+                    self.thunderhead(at + Vec3::Y * 2.5, (r * 0.6 * k + 0.6).min(2.4));
                     for _ in 0..n(3.0) {
                         let q = at + Vec3::new(self.range(-1.0, 1.0), 0.0, self.range(-1.0, 1.0)) * r * 0.7;
                         self.zap(q + Vec3::Y * 4.0, q, rgba(0.85, 0.9, 1.0, 1.0), 0.09, 0.5, 0.5, 0.2);
                     }
                 }
-                self.light_pop(at, c, 4.0 * k, r * 2.0, 0.25);
+                self.bounce_light(at, e, 1.6 * k);
+                self.grit(at, 1.3 * k);
+                self.scar(at, e, r * 0.88, 1.7);
             }
             El::Air => {
                 // A gust: streaks swirling out and dust lifted off the floor.
@@ -1562,7 +1682,7 @@ impl Fx {
                 b.v = (0.0, 0.3);
                 b.radial = (-r * 10.0, -r * 7.0);
             }
-            self.emit(b, at + Vec3::Y * 0.3, n(30.0 + r * 10.0));
+            self.emit(b, at + Vec3::Y * 0.3, n(18.0 + r * 6.0));
             if matches!(e, El::Fire | El::Magma | El::Water | El::Poison | El::Mud | El::Void | El::Steam) {
                 self.scar(at, e, r * 0.8 * k.max(0.5), if e == El::Steam { 2.0 } else { 3.5 });
             }
@@ -1584,7 +1704,7 @@ impl Fx {
 
     /// A jagged line from `a` to `b` (BoltFx._zap, _spark_line).
     fn zap(&mut self, a: Vec3, b: Vec3, c: C, width: f32, jitter: f32, step: f32, time: f32) {
-        let steps = ((a.distance(b) / step) as usize).max(3);
+        let steps = ((a.distance(b) / step) as usize).clamp(3, if self.lite { 16 } else { 36 });
         let mut pts = vec![a];
         for s in 1..=steps {
             let mut p = a.lerp(b, s as f32 / steps as f32);
@@ -1709,12 +1829,14 @@ impl Fx {
                 for &e in payload.iter().take(2) {
                     self.crash(at, r * 0.8, e, 0.5, false);
                 }
-                let c0 = cs.first().copied().unwrap_or(WHITE);
-                self.waves.push(Wave { at, c: c0, r: r + 0.4, age: 0.0, time: 0.55, cell: Cell::Shock, glow: 1.8 });
+                let c0 = el.map(el_c).unwrap_or_else(|| cs.first().copied().unwrap_or(WHITE));
+                self.waves.push(Wave { at, c: c0, r: r + 0.4, age: 0.0, time: 0.46, cell: Cell::Shock, glow: 0.68 });
                 for (i, &c) in cs.iter().enumerate().skip(1) {
                     self.ring(at, c, r * (1.0 - 0.12 * i as f32), 0.3 + 0.08 * i as f32);
                 }
-                self.flash(at + Vec3::Y * 0.6, c0, r * 1.2, 0.3);
+                if el != Some(El::Void) {
+                    self.flash(at + Vec3::Y * 0.6, c0, r * 0.66, 0.17);
+                }
                 // The front carries the element's pieces out with it,
                 // streaking low over the floor.
                 let mut p = match el {
@@ -1729,8 +1851,11 @@ impl Fx {
                 p.radial = (0.0, 0.0);
                 p.gravity = p.gravity * 0.3;
                 p.life = p.life.max(0.45);
-                self.emit(p, at + Vec3::Y * 0.4, 70);
-                self.light_pop(at, c0, 3.5, r * 2.5, 0.4);
+                if el != Some(El::Void) {
+                    self.emit(p, at + Vec3::Y * 0.4, 36);
+                }
+                self.pops.push(Pop { at: at + Vec3::Y, c: [c0[0], c0[1], c0[2]],
+                    energy: if el == Some(El::Void) { 2. } else { 4.2 }, range: r * 2.5, age: 0., time: 0.45 });
             }
             Ev::Boom { at, r, .. } => {
                 let at = Vec3::new(at.x, 0.0, at.z);
@@ -2019,8 +2144,8 @@ impl Fx {
                 let low = Vec3::new(cloud.x, 3.4, cloud.z);
                 if (ot * 6.0).fract() < dt * 6.0 {
                     let a = ot * 14.4 + key as f32;
-                    let r = 1.0 + (ot * 7.3).fract() * 4.0;
-                    self.smoke(low + Vec3::new(a.cos() * r, 0.0, a.sin() * r), 3.4, [0.08, 0.08, 0.12], 1.0);
+                    let r = 2.4 + (ot * 7.3).fract() * 2.1;
+                    self.thunderhead(low + Vec3::new(a.cos() * r, 0.0, a.sin() * r), 2.25);
                 }
                 if (t * 9.0 + key as f32).sin() > 0.9 {
                     self.light(low, [0.6, 0.65, 1.0, 1.0], 6.0, 14.0);
@@ -3066,10 +3191,15 @@ impl Fx {
             // A poison slick's plates are loud; it shows fainter.
             let fade = (1.0 - smooth(0.3, 1.0, k)) * if x.kind == El::Poison { 0.6 } else { 1.0 };
             let tint = if matches!(x.kind, El::Fire | El::Magma) { Vec3::splat(1.2) } else { Vec3::splat(LIT * 2.2) };
-            let mut s = flat_sprite(x.at, x.r, Cell::Patch, tint).solid();
+            let extent = match x.kind {
+                El::Void => 1.0 - 0.87 * smooth(0.08, 0.86, k),
+                El::Frost | El::Ice => 0.35 + 0.65 * smooth(0., 0.52, x.age),
+                _ => 1.0,
+            };
+            let mut s = flat_sprite(x.at, x.r * extent, Cell::Patch, tint).solid();
             s.opacity = fade;
             s.effect = crate::effects::GROUND;
-            s.params = [x.kind.idx() as f32, x.r, x.seed, self.time];
+            s.params = [x.kind.idx() as f32, x.r * extent, x.seed, x.age];
             out.push(s);
         }
         for x in &self.waves {
@@ -3095,7 +3225,7 @@ impl Fx {
                 break;
             }
             let k = g.age / g.time;
-            let size = g.size * (1.0 - 0.85 * k * k);
+            let size = g.size * (1.0 - 0.85 * k * k) * 0.78;
             let c3 = linear3([g.c[0], g.c[1], g.c[2]]);
             let inner = c3.lerp(Vec3::ONE, 0.6) * 0.8;
             out.push(glow_sprite(g.at, size, Cell::HaloOut, c3 * 0.9 * 1.4 * flash_k));
@@ -3105,6 +3235,8 @@ impl Fx {
             if hidden("zaps") {
                 break;
             }
+            let k = z.age / z.time;
+            let fade = (1. - smooth(0.34, 1., k)) * (0.8 + 0.2 * (19. * k).cos());
             let c3 = linear3([z.c[0], z.c[1], z.c[2]]);
             let core = c3.lerp(Vec3::ONE, 0.8);
             for p in z.pts.windows(2) {
@@ -3114,8 +3246,10 @@ impl Fx {
                     continue;
                 }
                 let mid = (p[0] + p[1]) * 0.5;
-                out.push(Sprite::shaft(mid, [z.width * 3.0, len + z.width], d / len, IMAGE, uv(Cell::Line), c3 * 2.0));
-                out.push(Sprite::shaft(mid, [z.width, len + z.width * 0.5], d / len, IMAGE, uv(Cell::Line), core * 4.0));
+                if !self.lite || z.width >= 0.06 {
+                    out.push(Sprite::shaft(mid, [z.width * 2.35, len + z.width], d / len, IMAGE, uv(Cell::Line), c3 * (1.3 * fade)));
+                }
+                out.push(Sprite::shaft(mid, [z.width, len + z.width * 0.5], d / len, IMAGE, uv(Cell::Line), core * (4. * fade)));
             }
         }
         if !hidden("live") {
@@ -3195,7 +3329,7 @@ impl Fx {
         let mut out = self.live_lights.clone();
         let light_k = spellstorm::knobs::flash_light() as f32;
         for p in &self.pops {
-            let k = (1.0 - p.age / p.time) * light_k;
+            let k = (1.0 - smooth(0.08, 1., p.age / p.time)) * light_k;
             out.push(LocalLight {
                 position: p.at,
                 direction: Vec3::NEG_Y,

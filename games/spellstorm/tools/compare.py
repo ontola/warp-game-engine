@@ -1,8 +1,10 @@
 """Reproduce the native profile and matched Warp shots. Run at workspace root."""
 import argparse
+import csv
 import json
 import os
 from pathlib import Path
+from statistics import median
 import subprocess
 import tempfile
 
@@ -17,7 +19,11 @@ SHOTS = {
 }
 for i, m in enumerate([10, 101, 16, 26, 12, 20]):
     SHOTS[f"route{i}"] = (8, 63, .95, f"--bots 2 --seed 7 --biome {i} --at {m}")
-    SHOTS[f"boss{i}"] = (214, 96, 1.12, f"--bots 4 --seed 3 --biome {i} --at -1")
+    # The bots can turn around before reaching the arena from --at -1.
+    # Place them just inside the last clearing and spawn the local boss.
+    arena = [252, 289, 396, 248, 284, 228][i]
+    boss = ["gravekeeper", "abbot", "drowned_king", "crystal_mother", "warden", "pit_lord"][i]
+    SHOTS[f"boss{i}"] = (70, 114, 1.23, f"--bots 3 --seed 3 --biome {i} --at {arena} --spawn {boss}")
 for el in ["fire", "frost", "lightning", "void"]:
     SHOTS[el] = (18, 66, .64, "--humans 1 --bots 0 --seed 7 --biome 1 --at 101")
 
@@ -40,18 +46,48 @@ def capture(name, folder, env):
         track = (Path(temp) / "camera.json").read_bytes()
         (folder / f"{name}.json").write_bytes(track)
         original = folder.parent / "before" / f"{name}.json"
-        if original.exists() and track != original.read_bytes():
+        if folder.name == "after" and track != original.read_bytes():
             raise ValueError(f"{name} camera mismatch")
         run("ffmpeg", "-v", "error", "-y", "-framerate", "30", "-i", Path(temp) / "%05d.png",
             "-c:v", "libx264", "-threads", "6", "-preset", "veryfast", "-crf", "12",
             "-pix_fmt", "yuv420p", folder / f"{name}.mp4")
 
 
+def compare_profiles(root):
+    """Keep the repeat values and reject cross-tier or replay mismatches."""
+    rows = []
+    reference = {}
+    for version in ("before", "after"):
+        for tier in ("low", "ultra"):
+            runs = [json.loads((root / version / f"{tier}{i}.json").read_text()) for i in range(3)]
+            for index, name in enumerate(("chapel", "pit")):
+                data = [run[index] for run in runs]
+                for s in data:
+                    if (s["frames"] != s["gpu_samples"] or s["dropped"] or s["errors"]
+                            or s["lite"] != (tier == "low") or s["forward"] != s["lite"]):
+                        raise ValueError(f"Incomplete or wrong preset in {version} {tier} {name}")
+                    scene = [s[key] for key in ("gpu", "backend", "size", "bots", "biome", "seed",
+                                                "warmup", "frames", "digest")]
+                    if reference.setdefault(name, scene) != scene:
+                        raise ValueError(f"Different scene or world digest in {version} {tier} {name}")
+                row = [version, tier, name, data[0]["digest"]]
+                for metric in ("wall_ms", "gpu_ms", "slowest_percent_fps"):
+                    values = [s[metric]["mean"] if metric == "gpu_ms" else s[metric] for s in data]
+                    row.extend(round(v, 3) for v in (median(values), *values))
+                rows.append(row)
+    with (root / "metingen.csv").open("w", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["version", "tier", "scene", "digest"] + [
+            f"{metric}_{i}" for metric in ("frame_ms", "gpu_ms", "slowest_percent_fps")
+            for i in ("median", 1, 2, 3)])
+        writer.writerows(rows)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path, help="output root with before/ and after/")
     parser.add_argument("version", choices=["before", "after"])
-    parser.add_argument("shots", nargs="*", help="bench, shot names or all")
+    parser.add_argument("shots", nargs="+", help="bench, shot names or all")
     opts = parser.parse_args()
     folder = opts.folder.resolve() / opts.version
     folder.mkdir(parents=True, exist_ok=True)
@@ -70,6 +106,8 @@ def main():
                 for scene in json.loads(path.read_text()):
                     if scene["gpu_samples"] != scene["frames"] or scene["errors"] or scene["dropped"]:
                         raise ValueError(f"Incomplete GPU profile in {path}")
+        if opts.version == "after":
+            compare_profiles(folder.parent)
 
 
 if __name__ == "__main__":
