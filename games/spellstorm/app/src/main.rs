@@ -49,6 +49,7 @@ fn run() -> Result<(), String> {
             // --humans N: seats nobody drives (they stand where they start).
             let mut game = play::Spellstorm::new(kits::Kits::load(None)?, numf("--humans", 0.0) as usize, numf("--bots", 3.0) as usize, seed);
             game.view.portrait = flag("--portrait");
+            game.view.steady_camera = flag("--steady-camera");
             game.view.bestiary = flag("--bestiary");
             // Seats nobody drives would sit in the start menu.
             game.menu.open = false;
@@ -171,6 +172,7 @@ fn run() -> Result<(), String> {
                 std::fs::create_dir_all(d).map_err(|e| format!("{d}: {e}"))?;
             }
             let mut seq_n = 0u32;
+            let mut cameras = Vec::new();
             for t in 0..ticks * if until_swing { 20 } else { 1 } {
                 if cast_at == Some(t) && let Some(list) = arg("--cast") {
                     cast(&mut game, &list);
@@ -216,10 +218,18 @@ fn run() -> Result<(), String> {
                 if let Some(d) = &out_dir {
                     if t >= seq_from && (t - seq_from) % seq_every == 0 && seq_n < seq_count {
                         let rgba = shot.frame(&mut game)?;
+                        if game.view.steady_camera {
+                            let cam = game.view.camera;
+                            cameras.push((t, cam.pos.to_array(), cam.target.to_array(), cam.fov_y));
+                        }
                         let path = format!("{d}/{seq_n:05}.png");
                         image::save_buffer(&path, &rgba, w, h, image::ColorType::Rgba8).map_err(|e| e.to_string())?;
                         seq_n += 1;
                         if seq_n == seq_count {
+                            if !cameras.is_empty() {
+                                std::fs::write(format!("{d}/camera.json"), serde_json::to_vec(&cameras).unwrap())
+                                    .map_err(|e| e.to_string())?;
+                            }
                             eprintln!("sequence: {seq_n} frames in {d} ({:.1}s)", started.elapsed().as_secs_f32());
                             return Ok(());
                         }

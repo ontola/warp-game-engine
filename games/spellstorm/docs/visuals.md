@@ -1,5 +1,34 @@
 # Spellstorm character and route art
 
+## Repeatable GPU and motion review
+
+Run on the same machine before and after a visual change. Use a fresh,
+absolute capture directory outside the checkout for each comparison.
+
+```sh
+cargo build --locked --release -p spellstorm-app --bin spellstorm --example spellstorm_bench
+python games/spellstorm/tools/compare.py CAPTURE_DIR before all
+# Rebuild with the visual change, then run
+python games/spellstorm/tools/compare.py CAPTURE_DIR after all
+```
+
+Replace `all` with `bench` or shot names such as `wizard fight frost boss3`
+for a subset. Shots require FFmpeg. Each sequence uses `--steady-camera`
+to omit cosmetic shake and save the camera track. The script compares ticks,
+positions, targets and fields of view against the original before encoding.
+The four single-element scenes use the simulation's scripted nova. Other
+scenes use bots, including a forced encounter and a scripted storm.
+
+The profile runs four bots, HUD on, at native 1920 × 1080 in a single view.
+Low sets both `SPELLSTORM_FORWARD` and `SPELLSTORM_LITE`, Ultra clears both.
+For each of three repetitions use 180 warmup ticks and 600 timed frames.
+Mean wall time covers tick, draw and submission including a final queue
+drain. The 1% low is 1000 divided by the mean of the six slowest submission
+intervals in milliseconds. This estimates headless pacing without display
+sync. GPU timestamps come from a separate run of the same scene using
+`app::profile::bench`, excluding HUD and presentation. Compare world digests
+and check sample counts before comparing medians.
+
 Run from the Warp workspace root. These commands render offscreen with seed 7.
 Set `SPELLSTORM_NO_HUD=1` for clean images. The default uses the full surface
 shader. Set `SPELLSTORM_LITE=1` to check the reduced shading path too.

@@ -158,6 +158,8 @@ pub struct View {
     pub camera: Camera,
     /// Headless shot of the first wizard, facing their current heading.
     pub portrait: bool,
+    /// Matched captures omit random camera displacement from impacts.
+    pub steady_camera: bool,
     pub bestiary: bool,
     pub fresh: bool,
     pub fx: crate::fx::Fx,
@@ -241,6 +243,7 @@ impl View {
             cam_center: Vec3::ZERO,
             cam_height: 18.5,
             portrait: false,
+            steady_camera: false,
             bestiary: false,
             camera: Camera { pos: Vec3::new(0.0, 20.0, 12.0), target: Vec3::ZERO, fov_y: 42f32.to_radians(), near: 0.1 },
             fresh: true,
@@ -952,8 +955,10 @@ impl View {
         self.marks.update(w, &gems, self.fx.time, dt);
         self.marks.torches(&w.level.torches, self.camera.target, self.fx.time);
         let shake = self.fx.shake_offset();
-        self.camera.pos += shake;
-        self.camera.target += shake;
+        if !self.steady_camera {
+            self.camera.pos += shake;
+            self.camera.target += shake;
+        }
         // Cards turn to the camera (halo.gdshader's billboard).
         let face = facing(&self.camera);
         for &(i, mesh, pos, scale) in &self.cards {
