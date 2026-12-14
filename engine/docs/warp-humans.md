@@ -65,7 +65,8 @@ you can compare the eye, brow and cheek motion. Use `--time 1.5` to
 start at a different point in the performance.
 
 Append `-- --reactions` to watch the same four spectators at rest,
-cheering, startled and settling down again. The example writes 96 frames
+cheering, startled and settling down again. The wider view includes the
+waistband and all three tops. The example writes 96 frames
 at 20 fps to `build/human-reactions/`.
 
 Append `-- --hair` for the four close crowd grooms in `build/human-hair.png`.
@@ -150,6 +151,20 @@ height. The close character uses a fitted top and trousers, shoes, alpha-cutout 
 binary layout are in `engine/assets/humans/README.md`.
 
 All spectators use one set of garment geometry. A vertex mask selects the outfit and the exposed skin. Shoe, trouser and shirt dyes fit in the existing 64-byte identity. At long range the GPU uses the large colour blocks. On the close model it combines fabric detail with glyphs from the shared atlas. Close players have smooth lighting across the deformed face, a shaped trouser cuff, a darker sole and a separate exposure for each textured groom. The player renderer uses the same outfit selection and glyphs, fits the chosen geometry at load time and shares the donor animation data across the roster.
+
+The shared close mesh measures distance along each top from its free edges
+when loaded. Matching positions across UV cuts count as a single point for
+this measurement. The fit adds different amounts of room for the pullover,
+T-shirt and jacket, raised trim and folds near the waist. Both fitted actors
+and spectators inherit this shape. The edge distance occupies the spare
+fourth component of the packed pivot. The GPU vertex stays at 44 bytes.
+
+Close spectators also pull the fabric up towards the lifted shoulder and
+form diagonal folds across the ribs. The shader blends both arm angles
+across the chest, shades trim by edge distance and attaches grain to UVs.
+This is a pose-driven approximation. It has no inertia or collision solver.
+Fitted actors use their normal skeleton animation after fitting. Distant
+tiers retain their original meshes and colour blocks.
 
 In the stands, feet have a seeded fore-aft stagger. A lateral weight shift at the pelvis feeds into the two leg solves so the ankles stay on the tread. A side step also drives opposing shoulder movement and torso rotation.
 

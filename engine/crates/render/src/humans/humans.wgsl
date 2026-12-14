@@ -55,7 +55,8 @@ fn spectator_joints(a:Actor, time:f32, excitement:f32, fear:f32, mood:vec2f)->ve
     let shift=sin(beat*0.23+5.0*seed);
     // Bouts of cheering separated by quiet watching; either hand can lead.
     let bout=smoothstep(-0.18,0.65,sin(beat*0.29+4.0*seed));
-    let cheer=max(bout*excitement,.78*mood.x)*(1.0-fear);
+    let enthusiasm=.45+.55*fract(19.*a.identity.x);
+    let cheer=max(bout*excitement,.78*mood.x)*enthusiasm*(1.0-fear);
     let lead=step(0.5,seed);
     let sides=mix(vec2<f32>(1.,0.30),vec2<f32>(0.30,1.),lead);
     let wave=sin(vec2<f32>(beat,beat+1.2+seed));
@@ -82,10 +83,10 @@ fn spectator_joints(a:Actor, time:f32, excitement:f32, fear:f32, mood:vec2f)->ve
             alarm_pulse(clock*(0.89+0.19*a.identity.z)+0.37,salt^0x9e3779b9u));
         // Some brace close to the chest, others throw one or both arms up.
         let guard=fract(41.*a.identity.x);
-        let other_arm=0.08+0.92*smoothstep(0.28,0.91,fract(31.*seed));
+        let other_arm=0.08+0.76*smoothstep(0.28,0.91,fract(31.*seed));
         let lift=mix(vec2<f32>(other_arm,1.),vec2<f32>(1.,other_arm),lead);
         let extent=lift*smoothstep(.04,.84,guard);
-        shoulders=mix(shoulders,-0.32-0.44*lift-extent*(1.38+0.70*reach),alarm);
+        shoulders=mix(shoulders,-0.32-0.44*lift-extent*(.97+.54*reach),alarm);
         elbows=mix(elbows,-1.09-0.55*lift+extent*(0.64+0.65*reach),alarm);
         let twist=(reach.x-reach.y)*alarm;
         spine+=vec2<f32>(0.050,0.095)*twist;
@@ -475,6 +476,24 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
             let u=(t-0.66)/0.66;
             p+=(p-start-t*axis)*(limb*max(0.,1.-u*u)*(muscle-0.4)*0.68);
         }
+        if anatomical && mat==12u {
+            // Pull cloth towards the raised shoulder. Blend across the sternum
+            // so two different arm angles never split the centre seam.
+            let lifts=smoothstep(vec2f(.32),vec2f(2.2),-shoulders);
+            let pull=mix(lifts.x,lifts.y,smoothstep(-.075,.075,rest.x));
+            let slack=select(.72,1.,outfit==1u);
+            let panel=(1.-limb)*(1.-smoothstep(.72,.812,rest.y));
+            let free=select(1.,smoothstep(.523,.59,rest.y),outfit==0u);
+            let tension=pull*panel*slack*free;
+            let rib=abs(rest.x);
+            let line=rest.y-.64-.68*rib+.019*pull;
+            let fold=exp(-430.*line*line)*smoothstep(.016,.09,rib);
+            let phase=174.*line;
+            p.y+=tension*(.006+.012*smoothstep(.02,.11,rib));
+            p+=n*(.003*tension*fold*sin(phase));
+            let gradient=vec3f(-.68*sign(rest.x),1.,0.)*(.52*tension*fold*cos(phase));
+            n-=gradient-n*dot(n,gradient);
+        }
         p*=section;
         n/=section;
         anchor*=section;
@@ -513,10 +532,18 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
             p=vec3<f32>(p.x,mix(p.yz,elbow.yz+lower*(p.yz-elbow.yz),bones.y));
             n=vec3<f32>(n.x,mix(n.yz,lower*n.yz,bones.y));
             let relax=rotate(-(0.61-0.045*tuck-0.26*max(0.,regions.z))*side);
-            let rest_arm=vec3<f32>(shoulder.xy+relax*(p.xy-shoulder.xy),p.z);
+            var rest_arm=vec3<f32>(shoulder.xy+relax*(p.xy-shoulder.xy),p.z);
+            var arm_normal=vec3<f32>(relax*n.xy,n.z);
+            // A bent elbow brings the palm back towards the chest.
+            if bones.y>0. {
+                let hinge=vec3f(shoulder.xy+relax*(elbow.xy-shoulder.xy),elbow.z);
+                let inward=rotate(side*bones.y*(1.-tuck)*(.36+.26*smoothstep(.3,1.35,-elbow_angle)));
+                rest_arm=hinge+turn_xz(rest_arm-hinge,inward);
+                arm_normal=turn_xz(arm_normal,inward);
+            }
             let swing=rotate(angle+0.27*tuck);
             p=mix(p,vec3<f32>(rest_arm.x,shoulder.yz+swing*(rest_arm.yz-shoulder.yz)),bones.x);
-            let arm_normal=vec3<f32>(relax*n.xy,n.z);
+
             n=mix(n,vec3<f32>(arm_normal.x,swing*arm_normal.yz),bones.x);
         } else if arm!=0. {
             let pivot=vec3<f32>(arm*0.118,0.770,0.);
@@ -665,6 +692,7 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
     if mat==3u {dye=a.color.z;}
     o.color=unpack4x8unorm(u32(dye)).rgb;
     if mat==7u || mat>=20u {o.color=rot*axis_world;}
+    if mat==12u {disc.x=pivot.w;}
     o.appearance=appearance; o.mat=select(mat,1u,!anatomical && arm!=0. && mat==4u && outfit!=1u && rest.y>0.558); o.identity=a.identity; o.disc=disc; return o;
 }
 @vertex fn crowd_strand(@builtin(vertex_index) vertex:u32,@builtin(instance_index) idx:u32)->V {
@@ -781,6 +809,21 @@ fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
         var outfit=wardrobe & 3u;
         if v.mat==14u && outfit>0u {outfit=1u;}
         color*=artifact_sample(6u,v.uv)[outfit];
+        if v.mat==12u {
+            // Rolled edges and contact shadow, measured along each pattern.
+            let edge=v.disc.x;
+            let seam=select(.235,.19,outfit==1u);
+            let band=1.-smoothstep(seam-.045,seam+.045,edge);
+            let stitch=1.-smoothstep(.012,.06,abs(edge-seam));
+            let thread=select(vec3f(.71,.70,.69),vec3f(.82,.83,.80),outfit==1u);
+            let underarm=smoothstep(.067,.119,abs(p.x))*(1.-smoothstep(.11,.17,abs(p.x)))
+                *(1.-smoothstep(.0,.089,abs(p.y-.728)));
+            let collar=1.-smoothstep(.034,.083,length(vec2f(p.x,p.y-.847)));
+            color*=mix(vec3f(1.),thread,band)*(1.-.19*stitch-.23*underarm-.19*collar);
+            // Keep the fabric grain attached to the cut pattern.
+            let fibre=fract(52.982*fract(dot(floor(v.uv*1536.),vec2f(.06711,.00584))));
+            color*=.958+.084*fibre;
+        }
         let print=wardrobe>>2u;
         let chest=vec2<f32>(p.x/0.19+0.5,(0.738-p.y)/0.14+0.5);
         if v.mat==12u && print!=0u && p.z>0.02 && all(chest>vec2<f32>(0.)) && all(chest<vec2<f32>(1.)) {

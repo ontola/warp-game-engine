@@ -16,7 +16,9 @@ fn main() -> Result<(), String> {
     let expressions = reactions || std::env::args().any(|arg| arg == "--expressions");
     let hair = expressions || styles || std::env::args().any(|arg| arg == "--hair");
     let faces = hair || std::env::args().any(|arg| arg == "--faces");
-    let (w, h) = if expressions {
+    let (w, h) = if reactions {
+        (1728, 864)
+    } else if expressions {
         (1728, 504)
     } else if faces {
         (720, 800)
@@ -80,7 +82,8 @@ fn main() -> Result<(), String> {
                         Some(shirt),
                     );
                     // A young curl, a blond crop, a bob and a receding grey cut.
-                    return person.street_body([7, 1, 4, 1][i]);
+                    let outfits = if reactions { [7, 2, 3, 1] } else { [7, 1, 4, 1] };
+                    return person.street_body(outfits[i]);
                 }
                 if faces {
                     // Same identity, lighting and weight. Sweep only the androgen control.
@@ -140,7 +143,7 @@ fn main() -> Result<(), String> {
     );
     let camera = if faces {
         let eye_level = if reactions {
-            1.515
+            1.368
         } else if styles {
             1.56
         } else if hair {
@@ -153,7 +156,7 @@ fn main() -> Result<(), String> {
             target: Vec3::Y * eye_level,
             near: 0.04,
             fov_y: (if reactions {
-                22.
+                36.86
             } else if styles {
                 19.
             } else {

@@ -9,6 +9,8 @@ to. Dated measurements and the reasoning behind decisions are in the
 
 [Adult DNA](warp-humans.md#adult-dna) drives crowd instances and fitted actors. Games can set height, weight, muscle, shape, frame, fat distribution, androgen-related traits, facial angularity and age or leave them seeded.
 
+Close tops have garment-specific ease, raised edges and waist folds. Close spectators also pull the cloth with their shoulders. The `--reactions` review shows the three cuts together.
+
 Close spectators and fitted actors have seeded resting expressions, blinks, gaze shifts, brow movements and closed-mouth smiles. Stadium spectators change their gaze, expression and posture when cheering or startled. Fitted Luau humans react to waving, fatigue, impacts and recovery. The `human_dna` example captures idle faces with `--expressions` and crowd reactions with `--reactions`.
 
 Crowd and player hair use directional highlights and filtered strand edges. Afros, locs and straight hair use layered shading and different responses to movement. Fitted heads use GPU springs and spectators use procedural motion. Hair does not collide with clothing.

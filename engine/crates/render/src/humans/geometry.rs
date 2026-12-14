@@ -10,6 +10,7 @@ pub(super) struct Vertex {
     material: u32,
     normal: [f32; 3],
     arm: f32,
+    edge: f32,
     center: [f32; 3],
     bin: u32,
     bones: [u8; 4],
@@ -37,7 +38,11 @@ impl Vertex {
         PackedVertex {
             position: xyz(self.pos, 1.2),
             normal: [x, y, z, 0],
-            center: xyz(self.center, 1.),
+            center: {
+                let mut pivot = xyz(self.center, 1.);
+                pivot[3] = (self.edge * 32767.).round() as i16;
+                pivot
+            },
             tags: [
                 self.material as u8,
                 (self.arm + 1.) as u8,
@@ -55,6 +60,9 @@ pub(super) struct Mesh {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
 }
+const PULLOVER: u32 = 12 | (1 << 5);
+const PULLOVER_PANTS: u32 = 14 | (1 << 5);
+
 impl Mesh {
     fn part(
         &mut self,
@@ -120,6 +128,81 @@ impl Mesh {
             }
         }
     }
+    // Measure along the fabric, welding UV splits only for this calculation.
+    // The collar, cuffs, hem and jacket opening all have free edges.
+    fn tailor(vertices: &mut [Vertex], indices: &[u32]) {
+        use std::collections::HashMap;
+        let mut weld = HashMap::new();
+        let mut ids = vec![0; vertices.len()];
+        for (i, v) in vertices
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v.material & 31 == 12)
+        {
+            ids[i] = *weld
+                .entry((v.material, v.pos.map(f32::to_bits)))
+                .or_insert(i);
+        }
+        let mut edges = HashMap::new();
+        for tri in indices.chunks_exact(3) {
+            if vertices[tri[0] as usize].material & 31 != 12 {
+                continue;
+            }
+            let [a, b, c] = [0, 1, 2].map(|i| ids[tri[i] as usize]);
+            for (i, j) in [(a, b), (b, c), (c, a)] {
+                *edges.entry((i.min(j), i.max(j))).or_insert(0u32) += 1;
+            }
+        }
+        let mut distance = vec![0.032_f32; vertices.len()];
+        let mut links = Vec::with_capacity(edges.len());
+        for ((i, j), count) in edges {
+            if count == 1 {
+                distance[i] = 0.;
+                distance[j] = 0.;
+            }
+            let len = Vec3::from(vertices[i].pos).distance(vertices[j].pos.into());
+            links.push((i, j, len));
+        }
+        for _ in 0..5 {
+            let prev = distance.clone();
+            for &(i, j, len) in &links {
+                distance[i] = distance[i].min(prev[j] + len);
+                distance[j] = distance[j].min(prev[i] + len);
+            }
+        }
+        for (i, v) in vertices
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, v)| v.material & 31 == 12)
+        {
+            let p = Vec3::from(v.pos);
+            let n = Vec3::from(v.normal);
+            let d = distance[ids[i]];
+            v.edge = d / 0.032;
+            let (ease, thickness) = match v.material >> 5 {
+                1 => (0.0040, 0.0024),
+                2 => (0.0022, 0.0012),
+                _ => (0.0050, 0.0030),
+            };
+            // Broader folds gather above the waistband. Keep the neckline pinned.
+            let trunk = 1. - v.bones[0] as f32 / 255.;
+            let waist = trunk * (1. - ((p.y - 0.58) / 0.123).powi(2)).max(0.);
+            let phase = 128. * p.y + 3.2 * (19. * p.x + 0.7).sin() + 11. * p.z;
+            let (wave, slope) = phase.sin_cos();
+            let fold = waist * ease * 0.63;
+            let grad = Vec3::new(60.8 * (19. * p.x + 0.7).cos(), 128., 11.) * (fold * slope);
+            let room = ease * ((0.84 - p.y) / 0.12).clamp(0., 1.);
+            let trim = thickness * (1. - d / 0.012).max(0.);
+            let free = if v.material == PULLOVER {
+                ((p.y - 0.523) / 0.04).clamp(0., 1.)
+            } else {
+                1.
+            };
+            v.pos = (p + n * (free * (room + trim + fold * wave))).into();
+            v.normal = (n - free * (grad - n * n.dot(grad))).normalize_or(n).into();
+        }
+    }
+
     pub(super) fn anatomical() -> Self {
         let bytes = include_bytes!("../../../../assets/humans/person.bin");
         let u32_at = |i| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap()) as usize;
@@ -143,6 +226,7 @@ impl Mesh {
                     },
                     bin: 4,
                     material: s[20] as u32,
+                    edge: 0.,
                     arm: 0.,
                 }
             })
@@ -160,6 +244,15 @@ impl Mesh {
             }
             cursor = end;
         }
+        // The pullover and trousers share a continuous waist. Compress the
+        // jagged material boundary on both sides without reversing triangles.
+        for v in &mut vertices {
+            if matches!(v.material, PULLOVER | PULLOVER_PANTS) {
+                let y = v.pos[1] - 0.519;
+                let weight = ((0.054 - y.abs()) / 0.036).clamp(0., 1.);
+                v.pos[1] -= 0.85 * weight * y;
+            }
+        }
         // Store the closure target in unused components of the four GPU morphs.
         let end = cursor + u32_at(28) * 5;
         for entry in bytes[cursor..end].chunks_exact(5) {
@@ -167,6 +260,7 @@ impl Mesh {
             for axis in 0..3 { v.morphs[axis][3] = entry[2 + axis] as i8; }
         }
         assert_eq!(end, bytes.len());
+        Self::tailor(&mut vertices, &indices);
         Self { vertices, indices }
     }
 }
@@ -559,6 +653,32 @@ mod tests {
             }
         }
         assert!(count > 1000 && lower_face > 100);
+    }
+
+    #[test]
+    fn garment_edges_are_local_and_survive_packing() {
+        let mesh = Mesh::anatomical();
+        let waist = |tag| mesh.vertices.iter()
+            .filter(|v| v.material == tag && (v.pos[1] - 0.519).abs() < 0.004)
+            .map(|v| v.pos.map(f32::to_bits))
+            .collect::<std::collections::HashSet<_>>();
+        let shared = waist(PULLOVER).intersection(&waist(PULLOVER_PANTS)).count();
+        assert!(shared >= 100, "only {shared} matching waistband positions");
+        for mask in [1, 2, 4] {
+            let top = mesh.vertices.iter().filter(|v| v.material == 12 + (mask << 5));
+            let mut rim = 0;
+            let mut panel = 0;
+            for v in top {
+                assert!(Vec3::from(v.pos).is_finite());
+                assert!(Vec3::from(v.normal).is_normalized());
+                let packed = v.packed().center;
+                assert_eq!(packed[2], -32767);
+                assert!((packed[3] as f32 / 32767. - v.edge).abs() < 0.00002);
+                rim += usize::from(v.edge == 0.);
+                panel += usize::from(v.edge == 1.);
+            }
+            assert!(rim > 20 && panel > rim, "mask {mask}: {rim} rim, {panel} panel");
+        }
     }
 
     #[test]
