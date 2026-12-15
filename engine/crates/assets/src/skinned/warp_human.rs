@@ -529,7 +529,7 @@ impl Character {
         let (mut body, mut indices) = person.fitted_mesh_with_anatomy(gripping, anatomy);
         if let Some(p) = anatomy {
             portrait::sculpt(&mut body, &indices, p.face());
-            contour::fit(&mut body, &indices, p.contour());
+            contour::fit(&mut body, p.contour(), p.composition(person));
         }
         // The face comes down with the years.
         if close_face {

@@ -242,6 +242,8 @@ struct Skeleton {
     to_rest: [Mat4; BONES],
     bound: Bound,
     arms: body::reach::TwoHandHold,
+    /// Extra outward angle for relaxed arms, shared by this body's poses.
+    arm_clearance: f32,
 }
 
 impl Skeleton {
@@ -275,7 +277,7 @@ impl Skeleton {
         }
         let to_rest: [Mat4; BONES] = std::array::from_fn(|b| Mat4::from_translation(rest[b]) * Mat4::from_quat(turn[b]) * Mat4::from_translation(-bind[b]));
         let spots: Vec<(Bone, [f32; 3])> = JOINTS.iter().map(|(bone, _)| (*bone, rest[*bone as usize].to_array())).collect();
-        Skeleton { bind, to_rest, bound: Bound::from_joints(&spots), arms }
+        Skeleton { bind, to_rest, bound: Bound::from_joints(&spots), arms, arm_clearance: 0. }
     }
 
     fn rest(&self, b: Bone) -> Vec3 { self.bind[b as usize] }
@@ -582,6 +584,13 @@ impl Pool {
         self.cfg.hair.map_or(person, |style| person.with_hair(style))
     }
 
+    fn anatomy(&self, name: &str, k: usize) -> Option<render::humans::Anatomy> {
+        self.cfg.anatomy.map(|factors| {
+            let (seed, dna) = self.dna(name, k);
+            factors.resolve(seed, dna)
+        })
+    }
+
     fn look_count(&self) -> usize { self.cfg.variety.max(1) * if self.cfg.distant > 0 { 8 } else { 1 } }
 
     fn street_look(&self, name: &str, k: usize) -> render::humans::Instance {
@@ -620,7 +629,16 @@ impl Pool {
 
     /// The skeleton of the person in `slot`.
     fn skeleton<'a>(&'a self, rig: &'a Rig, name: &str, slot: usize) -> &'a Skeleton {
-        let all = self.skeletons.get_or_init(|| (0..self.cfg.variety.max(1)).filter_map(|k| rig.skeleton_of(&self.person(name, k)).ok()).collect());
+        let all = self.skeletons.get_or_init(|| (0..self.cfg.variety.max(1)).filter_map(|k| {
+            let person = self.person(name, k);
+            let mut skeleton = rig.skeleton_of(&person).ok()?;
+            if let Some(profile) = self.anatomy(name, k) {
+                let (soft, muscle) = profile.composition(&person);
+                let [waist, hips, ..] = profile.contour();
+                skeleton.arm_clearance = (0.075 * soft + 0.045 * muscle + 0.024 * waist.max(hips)).max(0.);
+            }
+            Some(skeleton)
+        }).collect());
         all.get(slot % self.cfg.variety.max(1)).unwrap_or(&rig.skeleton)
     }
 }
@@ -896,9 +914,8 @@ impl Humans {
             let street = pool.cfg.distant > 0;
             let person = if street { pool.street_look(name, k) } else { pool.person(name, k) };
             let mut style = pool.cfg.tailoring.as_ref().map(|p| p.resolve()).transpose()?;
-            if let Some(factors) = pool.cfg.anatomy {
-                let (seed, dna) = pool.dna(name, k);
-                style.get_or_insert_with(Default::default).anatomy = Some(factors.resolve(seed, dna));
+            if let Some(profile) = pool.anatomy(name, k) {
+                style.get_or_insert_with(Default::default).anatomy = Some(profile);
             }
             let model = rig.character.warp_human_styled(
                 &person, skin, None, pool.cfg.gripping, !street, style.as_ref(),
@@ -1452,9 +1469,10 @@ fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palett
             let collar = rig.joint[clavicle as usize];
             turn(palette, &[collar, upper, fore, hand], at(clavicle, palette), Quat::from_rotation_z(-side * still * 0.17));
             let shoulder = at(if left { Bone::UpperArmL } else { Bone::UpperArmR }, palette);
-            // Keep the capture's outward arm angle as the shoulder settles.
-            // Adducting the arm with the collarbone puts the fingers inside the hip.
-            turn(palette, &[upper, fore, hand], shoulder, Quat::from_rotation_z(side * still * 0.17) * Quat::from_rotation_x(still * 0.04));
+            // Undo the collarbone tilt, then give fuller arms and hips
+            // room at rest. The extra rotation fades out into the walk.
+            let angle = 0.17 + body.arm_clearance;
+            turn(palette, &[upper, fore, hand], shoulder, Quat::from_rotation_z(side * still * angle) * Quat::from_rotation_x(still * 0.04));
             let elbow = at(if left { Bone::LowerArmL } else { Bone::LowerArmR }, palette);
             turn(palette, &[fore, hand], elbow, Quat::from_rotation_x(-still * (0.22 + 0.02 * breath)));
         }
@@ -2162,8 +2180,31 @@ mod tests {
 
     #[test]
     fn local_player_hands_clear_the_shirt_and_hips_at_rest() {
-        let rig = Rig::shared().unwrap();
         let cfg = HumanPool { seed: 45, count: 1, variety: 1, height: [1.63, 1.87], ..Default::default() };
+        check_resting_hands(cfg);
+    }
+
+    #[test]
+    fn resting_hands_clear_full_builds_at_different_muscularities() {
+        let mut cfg = crate::config::GameToml::parse(r#"
+            [humans.local]
+            count = 1
+            variety = 1
+            seed = 25
+            height = [1.62, 1.62]
+            weight = [91, 91]
+            age = [42, 42]
+            androgen = [0.32, 0.32]
+            garment = { top = "tshirt", fit = "regular", fabric = "cotton" }
+            anatomy = { breadth = 0.72, structure = -0.29, relief = -0.43, taper = -0.14, volume = 0.86 }
+        "#).unwrap().humans.remove("local").unwrap();
+        check_resting_hands(cfg.clone());
+        cfg.muscle = Some([0.95; 2]);
+        check_resting_hands(cfg);
+    }
+
+    fn check_resting_hands(cfg: HumanPool) {
+        let rig = Rig::shared().unwrap();
         let mut humans = Humans::new(&BTreeMap::from([("local".into(), cfg)]));
         let id = humans.spawn("local", Vec3::ZERO, 0.).unwrap().unwrap();
         let mut scene = Scene::default();

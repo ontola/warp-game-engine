@@ -124,6 +124,19 @@ impl Anatomy {
         .map(|x| x.clamp(-1., 1.))
     }
 
+    /// Smooth fullness and localized muscle definition for the fitter.
+    /// The shoulder transform preserves reach by scaling arms with height.
+    /// Recover the missing breadth from the same packed build as the trunk.
+    /// These are shape weights, not estimates of tissue percentages.
+    pub fn composition(self, person: &super::Instance) -> (f32, f32) {
+        let scale = person.body_scale();
+        let breadth = scale.x / scale.y - super::dna::FRAME_SCALE;
+        let volume = self.values()[6];
+        let muscle = (2. * person.muscle() - 1.).max(0.);
+        let soft = (3.6 * breadth + 0.53 * volume - 0.46 * muscle).clamp(-0.33, 1.);
+        (soft, muscle)
+    }
+
     /// A moderate residual of the four registered heads keeps their
     /// individual character without letting one corner dominate the mix.
     pub fn weights(self, base: [f32; 4]) -> [f32; 4] {
@@ -135,6 +148,26 @@ impl Anatomy {
 mod tests {
     use super::*;
     use crate::humans::Instance;
+
+    #[test]
+    fn body_mass_and_muscle_have_separate_effects_at_fixed_stature() {
+        let dna = Dna::population(25, [1.62; 2]);
+        let profile = Anatomy::default().resolve(25, dna);
+        let sample = |weight_kg, muscle| {
+            let body = Dna {
+                weight_kg,
+                muscle,
+                ..dna
+            };
+            let person = Instance::from_dna(25, glam::Vec3::ZERO, 0., body, None);
+            profile.composition(&person)
+        };
+        let light = sample(61., 0.35);
+        let full = sample(91., 0.35);
+        let strong = sample(91., 0.95);
+        assert!(full.0 > light.0 && full.1 == light.1);
+        assert!(strong.0 < full.0 && strong.1 > full.1);
+    }
 
     #[test]
     fn seeded_population_is_central_correlated_and_replayable() {

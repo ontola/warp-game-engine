@@ -95,7 +95,7 @@ anatomy = { structure = 0.3, asymmetry = -0.14 }
 | `fullness` | Both lips together, with softer lower cheeks |
 | `eyes` | Raised outer corners and brow arch, wider eye spacing |
 | `taper` | Narrower waist relative to chest, hips and thighs |
-| `volume` | More fullness around the waist, hips, chest and thighs |
+| `volume` | More fullness around the waist, hips, chest, arms, thighs and calves |
 | `asymmetry` | Slight opposing tilt of the mouth corners and brows |
 
 Each factor accepts −1 to 1. Negative values reverse the effect. Explicit
@@ -107,6 +107,19 @@ population or hormone measurements. The age and colour distributions
 remain separate. Supplied body ranges other than age concentrate near
 their midpoints. The two otherwise uniform angularity and androgen
 controls also get bell-shaped draws.
+
+The fitted body combines `volume` with breadth from weight, height
+and frame. Soft tissue rounds both arms continuously and tapers toward
+the wrists. Sleeves follow the same field as the skin. At a fixed weight,
+raising `muscle` concentrates volume at the shoulders, upper arms, upper
+forearms, chest, thighs and calves and draws in the waist. The two
+effects can coexist. These are visual controls, with no measured body
+fat percentage. See the fourth view in [Human Portraits](../../games/human-portraits/README.md)
+for a comparison with the same seed and weight.
+
+Fuller builds let the arms rest slightly further from the hips. The
+angle is computed once per shared skeleton, fades into the walking
+pose and leaves traversal targets and grip geometry alone.
 
 With this option the pool seed and zero-based body index specify a
 repeatable draw across pool names. Copy the seed and settings from

@@ -54,6 +54,21 @@ hair = "afro"
 garment = { top = "tshirt", fit = "regular", fabric = "cotton" }
 anatomy = { breadth = 0.72, structure = -0.29, relief = -0.43, taper = -0.14, volume = 0.86 }
 
+# The same build as round. Only the relative muscularity is pinned higher.
+[humans.strong]
+count = 1
+variety = 1
+seed = 25
+height = [1.62, 1.62]
+weight = [91, 91]
+age = [42, 42]
+androgen = [0.32, 0.32]
+muscle = [0.95, 0.95]
+shirt = "#af473c"
+hair = "afro"
+garment = { top = "tshirt", fit = "regular", fabric = "cotton" }
+anatomy = { breadth = 0.72, structure = -0.29, relief = -0.43, taper = -0.14, volume = 0.86 }
+
 [humans.tall]
 count = 1
 variety = 1
