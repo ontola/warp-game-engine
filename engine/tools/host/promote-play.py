@@ -3,6 +3,7 @@
 splitscreen.club/play/ changes.
 
     python3 promote-play.py status
+    python3 promote-play.py auto [--dry-run]
     python3 promote-play.py COMMIT [--dry-run]     # 40 hex, or latest
     python3 promote-play.py rollback [--dry-run]
 
@@ -22,8 +23,8 @@ the newest 3 releases it installed (never the live or previous one) and
 never touches other folders in play-releases/ (previews may link there).
 Every switch is appended to play-releases/HISTORY.
 
-Run only after Joep's written yes in the prod monitor thread. There is no
-timer: unlike /app/, /play/ is promoted by hand.
+The host timer runs auto. Only push builds of main can advance automatically.
+An explicit commit or latest is for manual recovery and may move backwards.
 """
 import fcntl
 import hashlib
@@ -44,6 +45,8 @@ ROOT = Path(os.environ.get('GAMENIGHT_SRV', '/srv/gamenight'))
 LIVE = ROOT / 'play'
 RELEASES = ROOT / 'play-releases'
 HISTORY = RELEASES / 'HISTORY'
+HOLD = RELEASES / 'AUTO_HOLD'
+API = f'https://api.github.com/repos/{REPO}'
 LOCK = ROOT / '.play-promote.lock'
 PUBLIC = os.environ.get('PLAY_PUBLIC_URL', 'https://splitscreen.club/play/')
 KEEP = 3
@@ -66,6 +69,17 @@ def live_version():
         return json.loads((LIVE / 'version.json').read_text()).get('version')
     except (OSError, ValueError):
         return None
+
+
+def live_commit():
+    if not LIVE.is_symlink():
+        raise SystemExit('Automatic promotion needs an existing live release symlink')
+    manifest = json.loads((LIVE / 'release.json').read_text())
+    commit = manifest.get('commit', '')
+    if (not re.fullmatch('[a-f0-9]{40}', commit) or manifest.get('repository') != REPO
+            or not manifest.get('version') or manifest['version'] != live_version()):
+        raise SystemExit('Cannot establish the live commit from release.json and version.json')
+    return commit
 
 
 def public_version():
@@ -105,7 +119,7 @@ def verify_public(version, previous):
             if public_version() == version:
                 return
         except Exception as e:
-            err = e
+            print(f'Public version check failed: {e}', file=sys.stderr)
         time.sleep(2)
     if previous:
         switch(previous)
@@ -170,9 +184,56 @@ def prune(keep):
             shutil.rmtree(path, ignore_errors=True)
 
 
+def release_files(release):
+    assets = {a['name']: a['browser_download_url'] for a in release['assets']}
+    return assets, json.loads(get(assets['release.json'], raw=True))
+
+
+def automatic(dry):
+    """Pick a published main push in push order, even while WebKit is running."""
+    live = live_commit()
+    held = HOLD.read_text().strip() if HOLD.exists() else None
+    if held is not None and not re.fullmatch('[a-f0-9]{40}', held):
+        raise SystemExit('Invalid AUTO_HOLD, inspect the release history before resuming')
+    # Two public API requests per idle poll. A tag alone may be a manual build,
+    # and a successful run alone may have skipped an already published tag.
+    releases = {r['target_commitish']: r for r in get(f'{API}/releases?per_page=50')
+                if r['prerelease'] and not r['draft']
+                and r['tag_name'] == 'play-' + r['target_commitish'][:12]}
+    runs = get(f'{API}/actions/workflows/play-release.yml/runs?branch=main&event=push&per_page=100')
+    for run in sorted(runs['workflow_runs'], key=lambda r: r['run_number'], reverse=True):
+        if run['event'] != 'push' or run['head_branch'] != 'main':
+            continue
+        commit = run['head_sha']
+        if commit in (live, held):
+            print(f'No newer candidate after {commit[:12]} (live or held)')
+            return
+        if commit not in releases or (run['status'] != 'in_progress' and run['conclusion'] != 'success'):
+            continue
+        release = releases[commit]
+        assets, manifest = release_files(release)
+        if manifest.get('run_id') != run['id']:
+            continue
+        jobs = get(f'{API}/actions/runs/{run["id"]}/jobs?per_page=100')['jobs']
+        # Reruns keep the run ID. A green rerun that skipped publication
+        # because a tag already existed is not evidence for that archive.
+        if not any(j['name'] == 'release' and j['conclusion'] == 'success'
+                   and any(s['name'] == 'Publish the candidate' and s['conclusion'] == 'success'
+                           for s in j['steps']) for j in jobs):
+            continue
+        for base in {live, held} - {None}:
+            if get(f'{API}/compare/{base}...{commit}?per_page=1')['status'] != 'ahead':
+                print(f'Skipping {commit[:12]}: not newer than {base[:12]}')
+                return
+        return install(commit, dry, release, assets, manifest, run, jobs)
+    print('No eligible published main push')
+
+
 def promote(commit, dry):
+    if commit == 'auto':
+        return automatic(dry)
     if commit == 'latest':
-        tags = [r['tag_name'] for r in get(f'https://api.github.com/repos/{REPO}/releases?per_page=50')
+        tags = [r['tag_name'] for r in get(f'{API}/releases?per_page=50')
                 if r['tag_name'].startswith('play-') and not r['draft']]
         if not tags:
             raise SystemExit('No candidate release')
@@ -180,14 +241,17 @@ def promote(commit, dry):
     if not re.fullmatch('[a-f0-9]{40}', commit):
         raise SystemExit('Give the full 40-hex commit')
     tag = f'play-{commit[:12]}'
-    release = get(f'https://api.github.com/repos/{REPO}/releases/tags/{tag}')
-    assets = {a['name']: a['browser_download_url'] for a in release['assets']}
-    manifest = json.loads(get(assets['release.json'], raw=True))
-    run = get(f'https://api.github.com/repos/{REPO}/actions/runs/{manifest["run_id"]}')
-    jobs = get(f'https://api.github.com/repos/{REPO}/actions/runs/{manifest["run_id"]}/jobs?per_page=100')['jobs']
-    compare = get(f'https://api.github.com/repos/{REPO}/compare/{commit}...main')
+    release = get(f'{API}/releases/tags/{tag}')
+    assets, manifest = release_files(release)
+    run = get(f'{API}/actions/runs/{manifest["run_id"]}')
+    jobs = get(f'{API}/actions/runs/{manifest["run_id"]}/jobs?per_page=100')['jobs']
+    install(commit, dry, release, assets, manifest, run, jobs)
+
+
+def install(commit, dry, release, assets, manifest, run, jobs):
+    compare = get(f'{API}/compare/{commit}...main?per_page=1')
     validate(commit, release, manifest, run, jobs, compare)
-    print(f'Candidate {tag}: {manifest["subject"]}')
+    print(f'Candidate {release["tag_name"]}: {manifest["subject"]}')
     print(f'  version {manifest["version"]}, {len(manifest["checks"])} checks passed, run {run["html_url"]}')
     print(f'  live now: {live_version()}')
     if live_version() == manifest['version']:
@@ -219,9 +283,12 @@ def promote(commit, dry):
     if previous and not history_targets():
         log(f'baseline {previous} - {live_version()} (live before the first promotion)')
     carry_godot(previous, destination)
+    # Leave this barrier in place if verification restores the previous link.
+    HOLD.write_text(commit + '\n')
     switch(destination)
-    log(f'promote {destination} {commit} {manifest["version"]} (was {previous})')
     verify_public(manifest['version'], previous)
+    log(f'promote {destination} {commit} {manifest["version"]} (was {previous})')
+    HOLD.unlink()
     prune([destination])
     print(f'/play/ now serves {manifest["version"]} ({destination})')
 
@@ -236,14 +303,18 @@ def rollback(dry):
     print(f'Roll back /play/ from {current} to {target} ({version})')
     if dry:
         return
+    if not HOLD.exists():
+        HOLD.write_text(live_commit() + '\n')
     previous = switch(target)
-    log(f'rollback {target} - {version} (was {previous})')
     verify_public(version, previous)
+    log(f'rollback {target} - {version} (was {previous})')
 
 
 def status():
     print(f'{LIVE} -> {os.readlink(LIVE) if LIVE.is_symlink() else "(not a symlink)"}')
     print(f'live version.json: {live_version()}')
+    if HOLD.exists():
+        print(f'Auto waits for a newer push than {HOLD.read_text().strip()}')
     try:
         print(f'public version.json: {public_version()}')
     except Exception as e:

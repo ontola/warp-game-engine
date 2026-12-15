@@ -17,8 +17,9 @@ Never copy, rsync, untar or symlink anything into `/play/` or
 `/play/` only changes through the release pipeline in
 [engine/docs/play-release.md](engine/docs/play-release.md): push to main, the
 *Play release candidate* workflow builds and checks that commit (including the
-two-seat Apache in Warp Theft Auto), and the prod monitor installs the
-candidate with `promote-play.py` after Joep's yes. Previews go to
+two-seat Apache in Warp Theft Auto), and the host's `gamenight-play-sync.timer`
+uses `promote-play.py auto` to install verified main pushes. Check the public
+`/play/version.json` before reporting a release as live. Previews go to
 `/playtests/GAME/NAME/` (same document, section 3).
 
 ## Map

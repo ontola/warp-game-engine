@@ -1,18 +1,17 @@
 # Releasing splitscreen.club/play/
 
-`/play/` (the browser host: the Game Room and its games) changes in one way
-only: a checked release candidate of a commit on main, installed on the
-host after Joep's written yes. Nobody copies files into `/play/` or
-`/srv/gamenight/play-releases/` by hand, from any machine. Previews go to
-`/playtests/`.
+The Game Room and its games ship together at `/play/`. GitHub checks the
+bundle. The host pulls the newest eligible main push every five minutes
+once [the timer is installed](../tools/host/README.md). No per-release
+approval is needed. Never copy files into `/play/` or
+`/srv/gamenight/play-releases/` by hand. Previews go to `/playtests/`.
 
 ```
 push to main ──► Play release candidate workflow (GitHub, public repo)
                  build-web.py --warp from that commit
                  play-release.py checks (incl. two-seat Apache, crew tests)
                  ──► prerelease play-<12 hex>: warp-web.tar.gz + release.json
-Joep: "ja, zet <commit> live" in the prod monitor thread
-                 ──► promote-play.py <commit> on the host
+host timer       ──► promote-play.py auto
                      checks release, run, job, main, every check, SHA-256
                      /srv/gamenight/play ──► play-releases/<12 hex>-<stamp>
                      public /play/version.json checked, else switched back
@@ -21,9 +20,12 @@ Joep: "ja, zet <commit> live" in the prod monitor thread
 ## 1. Candidates
 
 `.github/workflows/play-release.yml` runs on every push to main that
-touches `engine/`, `games/`, `lobbies/` or the Cargo files (a newer push
-cancels a candidate still building), and by hand (Actions, *Play release
-candidate*, *Run workflow*, optionally with a commit on main). It runs
+touches `engine/`, `games/`, `lobbies/`, the Cargo files or the workflow.
+The running release job finishes even when main moves. GitHub keeps only
+the newest waiting job. The next build can start while the optional WebKit
+test runs. A manual run (Actions, *Play release candidate*, *Run workflow*,
+optionally with a commit on main) produces a candidate for manual use.
+The workflow runs
 `python3 engine/tools/play-release.py build --native-tests --browser --hlsl --firefox` on a clean
 checkout. When every check passes it publishes the prerelease
 `play-<first 12 hex of the commit>` with:
@@ -77,21 +79,44 @@ a machine with a GPU.
 
 ## 2. Going live
 
-Only the prod monitor thread (Remote Control on the host) installs, and only
-after Joep names the commit (or "de nieuwste kandidaat") in that thread:
+The host's `gamenight-play-sync.timer` runs `promote-play.py auto` every
+five minutes. A build may take an hour or more before it is eligible.
+The script matches prereleases to recent main pushes by commit and run ID,
+in descending workflow run order. It requires a green `release` job with
+a successful `Publish the candidate` step. A
+manual build, an already live commit or a build behind the live commit
+cannot replace production. The script checks ancestry in both directions
+along the release path (live → candidate → main), so a newer push during
+testing does not block delivery.
+
+The script verifies the archive, preserves `/play/godot/`, switches the
+live symlink atomically and checks the public version. A failed public
+check restores the previous link. After either this restore or an operator
+rollback, `play-releases/AUTO_HOLD` keeps the rejected commit out of rotation
+until a newer verified descendant arrives. An explicit successful promotion
+also clears the hold. The timer and manual operations share the same lock.
+
+Check the [live build](https://splitscreen.club/play/version.json) and
+[manifest](https://splitscreen.club/play/release.json) for the deployed
+commit. On the host, use:
 
 ```sh
-python3 /opt/gamenight-cloud/promote-play.py <commit> --dry-run   # what would change
-python3 /opt/gamenight-cloud/promote-play.py <commit>
+systemctl list-timers --all gamenight-play-sync.timer
+journalctl -u gamenight-play-sync.service -n 40
 python3 /opt/gamenight-cloud/promote-play.py status
+python3 /opt/gamenight-cloud/promote-play.py auto --dry-run
+python3 /opt/gamenight-cloud/promote-play.py rollback --dry-run
 python3 /opt/gamenight-cloud/promote-play.py rollback
 ```
 
-`latest` instead of a commit takes the newest candidate. The script lives in
-`engine/tools/host/promote-play.py`; see its docstring for
-every check. It keeps the godot/ folder (`/play/godot/`) across releases,
-keeps its last 3 installs, and logs every switch in
-`/srv/gamenight/play-releases/HISTORY`.
+To freeze further releases during an incident, run
+`systemctl disable --now gamenight-play-sync.timer`. Let any running
+promotion finish. Use `python3 /opt/gamenight-cloud/promote-play.py COMMIT`
+with a full SHA to recover a specific checked release. The manual
+`latest` command follows release listing order and may move backwards.
+Resume with `systemctl enable --now gamenight-play-sync.timer`.
+The host retains three recent installs, protects the current and previous
+release and logs switches in `/srv/gamenight/play-releases/HISTORY`.
 
 ## 3. Previews
 

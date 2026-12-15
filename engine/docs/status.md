@@ -5,6 +5,14 @@ what is still open. This page is rewritten as things change, not appended
 to. Dated measurements and the reasoning behind decisions are in the
 [development log](log/README.md). Last reviewed 5 November 2026.
 
+## Browser releases
+
+The [Play release pipeline](play-release.md) tests the complete browser
+bundle on main. The host supports automatic promotion every five minutes
+after [one-time setup](../tools/host/README.md). A failed public version
+check restores the previous release. Check the
+[live manifest](https://splitscreen.club/play/release.json) for the deployed commit.
+
 ## Warp Motion
 
 [Procedural walkers](motion.md) support custom leg layouts and static height queries.

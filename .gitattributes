@@ -1,2 +1,4 @@
 # Shell scripts run in bash, also on Windows (Git Bash): LF only.
 *.sh text eol=lf
+engine/tools/host/*.service text eol=lf
+engine/tools/host/*.timer text eol=lf

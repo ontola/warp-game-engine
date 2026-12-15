@@ -1,0 +1,14 @@
+[Unit]
+Description=Promote the latest verified Warp main push to splitscreen.club/play/
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/gamenight-cloud/promote-play.py auto
+TimeoutStartSec=15min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/gamenight
+ProtectHome=yes
+PrivateTmp=yes

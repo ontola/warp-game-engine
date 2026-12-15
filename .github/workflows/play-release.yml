@@ -3,9 +3,8 @@
 # commit, runs the release checks (engine/tools/play-release.py, including
 # the two-seat Apache in Warp Theft Auto and its native crew tests) and, when
 # all pass, publishes the candidate as the prerelease play-<12 hex> with
-# warp-web.tar.gz and release.json. Production installs a candidate only
-# with engine/tools/host/promote-play.py, after Joep's yes in
-# the prod monitor thread; this workflow never touches the server.
+# warp-web.tar.gz and release.json. The production timer pulls verified
+# main pushes with promote-play.py auto. This workflow never touches the server.
 name: Play release candidate
 on:
   push:
@@ -24,12 +23,13 @@ on:
         required: false
 permissions:
   contents: write
-concurrency:
-  # A running candidate always finishes (with the Chromium and Firefox smoke tests it takes about an hour, and main moves faster); newer pushes wait, and only the newest waiting one runs next.
-  group: play-release-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.commit || 'main' }}
-  cancel-in-progress: false
 jobs:
   release:
+    # Finish the required checks and coalesce queued pushes. The next build
+    # can start as soon as we publish, while advisory WebKit runs separately.
+    concurrency:
+      group: play-release-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.commit || 'main' }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:
@@ -51,6 +51,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: echo "found=$(gh release view '${{ steps.commit.outputs.tag }}' >/dev/null 2>&1 && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - name: Test production promotion and rollback
+        # A manual rebuild can target an older commit without the units.
+        if: github.event_name == 'push'
+        run: |
+          python3 -m unittest discover -s engine/tools/host -p 'test_*.py'
+          bash -n engine/tools/host/install-play-sync.sh
+          systemd-analyze verify engine/tools/host/gamenight-play-sync.{service,timer}
       - name: Toolchain (wasm32, Luau's C++ library, sound and pads for the native tests)
         if: steps.exists.outputs.found == 'false'
         run: |
@@ -114,6 +121,7 @@ jobs:
           for c in r['checks']:
               print(f"- {'ok' if c['ok'] else '**FAIL**'} `{c['name']}`: {(c['detail'].splitlines() or [''])[0]}")
           EOF
+      # The host verifies this exact step name to exclude skipped reruns.
       - name: Publish the candidate
         if: steps.exists.outputs.found == 'false'
         env:
@@ -124,10 +132,8 @@ jobs:
           cat > notes.md <<EOF
           /play/ release candidate for \`$sha\` ($subject).
 
-          All release checks passed (release.json). Install on production only via
-          engine/tools/host/promote-play.py, after Joep's yes:
-
-              python3 /opt/gamenight-cloud/promote-play.py $sha
+          All release checks passed (release.json). The production timer selects
+          successful main pushes. [Check the live version](https://splitscreen.club/play/version.json).
           EOF
           gh release create '${{ steps.commit.outputs.tag }}' --prerelease --target "$sha" \
             --title "/play/ ${sha:0:12}" --notes-file notes.md \
@@ -145,7 +151,7 @@ jobs:
   # it. It becomes a required check once it has passed reliably.
   webkit:
     needs: release
-    if: always() && needs.release.result != 'skipped'
+    if: always() && (needs.release.result == 'success' || needs.release.result == 'failure')
     runs-on: macos-26
     timeout-minutes: 60
     continue-on-error: true

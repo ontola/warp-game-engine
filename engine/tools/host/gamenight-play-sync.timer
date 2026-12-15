@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a new tested Warp browser release every five minutes
+
+[Timer]
+OnCalendar=*-*-* *:00/5:00
+AccuracySec=10s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

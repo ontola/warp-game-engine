@@ -14,10 +14,9 @@ build/play-release/: warp-web.tar.gz (top folder warp-web/) and release.json
 It exits non-zero when any check fails, and then packages nothing.
 
 The GitHub workflow .github/workflows/play-release.yml runs this on every
-push to main and publishes the candidate as the GitHub release
-play-<12 hex>. Production installs a candidate only through
-engine/tools/host/promote-play.py, after Joep's yes in the
-prod monitor thread. Nobody copies files into /play/ by hand: previews go
+relevant push to main and publishes the candidate as the GitHub release
+play-<12 hex>. The production timer installs verified main pushes through
+engine/tools/host/promote-play.py auto. Previews go
 to /playtests/ (see engine/docs/play-release.md).
 
 The checks, each in release.json:
