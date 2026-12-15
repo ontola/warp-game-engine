@@ -650,9 +650,9 @@ pub struct Scene {
     /// Pooled roots for whole-tree wind without static canopy GI. These ranges
     /// also count as dynamic shadow casters, including temporarily empty slots.
     pub tree_wind_ranges: Vec<std::ops::Range<usize>>,
-    /// Rooted tree meshes in mixed dynamic instance pools (e.g. Luau models).
-    /// Only slots in dynamic_instances sway, and only while they hold one of
-    /// these mesh IDs. The minimum and forward tiers draw their rest pose.
+    /// Baked meshes tagged by register_tree_wind. Foliage instances and
+    /// mixed dynamic slots holding these meshes receive leaf flutter.
+    /// The minimum and forward tiers draw their rest pose.
     pub tree_wind_meshes: Vec<usize>,
     /// Root-indexed triangles in immutable planted stand instances.
     pub tree_wind_batches: Vec<crate::wind::TreeWindBatch>,

@@ -85,6 +85,19 @@ fn deform(m:array<vec4<f32>,3>,axis:vec3<f32>,angle:f32,mode:u32)->array<vec4<f3
  let shear=tangent*(sin(angle)*length(height));
  var out=m;for(var k=0u;k<3u;k++){out[k].y+=shear[k];}return out;
 }
+// animation.w is a fast harmonic only on leafy lateral tips. Carry the
+// phase past each pivot at the shared 12 m/s wind speed. Mixing the two
+// oscillations keeps the angle inside the original culling envelope.
+fn joint_angle(a:vec4<f32>,pivot:vec2<f32>)->f32 {
+ let slow=sin(state.wind.w*a.y+a.z);
+ var response=slow;
+ if a.w>0.0 {
+  let local=a.z-dot(pivot,state.wind.xy)*(6.28318530718/(120.0*12.0))*a.w;
+  let fast=sin(state.wind.w*a.w+local);
+  response=mix(slow,fast,0.16+0.06*slow);
+ }
+ return a.x*state.wind.z*response;
+}
 fn pose(root:Root,branch:u32)->array<vec4<f32>,3> {
  // Cook validation bounds ancestry at 64; branch data is shared, not copied
  // for every tree. Evaluate only selected branch chains, including ancestors.
@@ -92,7 +105,7 @@ fn pose(root:Root,branch:u32)->array<vec4<f32>,3> {
  loop {stack[n]=b;n++;b=branch_info(b).x;if b==0xffffffffu || n==64u {break;}}
  var m=root.rows;let axis=normalize(vec3<f32>(-state.wind.y,0.,state.wind.x));
  loop {if n==0u {break;}n--;let part=branch_at(stack[n]);m=multiply(m,part.rest);
-  m=deform(m,axis,part.animation.x*state.wind.z*sin(state.wind.w*part.animation.y+part.animation.z),part.info.w);}
+  m=deform(m,axis,joint_angle(part.animation,vec2<f32>(m[0].w,m[2].w)),part.info.w);}
  return m;
 }
 fn cached_pose(root:u32,branch:u32)->array<vec4<f32>,3> {
@@ -136,7 +149,7 @@ fn evaluate_poses(@builtin(global_invocation_id) id:vec3<u32>) {
  let root=key/state.counts.w;let branch=key%state.counts.w;let part=branch_at(branch);
  var m=multiply(cached_pose(root,part.info.x),part.rest);
  let axis=normalize(vec3<f32>(-state.wind.y,0.,state.wind.x));
- m=deform(m,axis,part.animation.x*state.wind.z*sin(state.wind.w*part.animation.y+part.animation.z),part.info.w);
+ m=deform(m,axis,joint_angle(part.animation,vec2<f32>(m[0].w,m[2].w)),part.info.w);
  pose_cache[at].rows=m;atomicAdd(&pose_work[66],1u);
 }
 // Appearance identity must survive transient branch allocation and page IO.

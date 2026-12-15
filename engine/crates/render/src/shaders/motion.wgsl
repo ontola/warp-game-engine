@@ -110,9 +110,13 @@ fn previous_source_point(owner:u32,world:vec3<f32>,cluster:u32,tri:u32)->vec4<f3
     var prior = bitcast<vec4<f32>>(previous_wind[slot]);
     var pivot = now.r1.w;
     var prior_pivot = old.r1.w;
-    if current.w > 0.0 || prior.w > 0.0 {
+    if current.w != 0.0 || prior.w != 0.0 {
         if cluster >= arrayLength(&clusters) || tri >= clusters[cluster].tri_count { return vec4<f32>(0.0); }
         let member = topology[motion.skin.z + clusters[cluster].first_tri + tri] >> 24u;
+        // The same byte selects a leaf response on ordinary card trees
+        // and a planting on terminal batches. Decode before changing pivots.
+        current = vec4<f32>(current.xy + leaf_shear(current.w, member), current.zw);
+        prior = vec4<f32>(prior.xy + leaf_shear(prior.w, member), prior.zw);
         if current.w > 0.0 {
             let first = u32(current.w);
             let last = u32(current_wind[first - 1u].w) - 1u;

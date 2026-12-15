@@ -4661,8 +4661,8 @@ impl Renderer {
             return Err("procedural meadow currently requires a renderer rebuild for shader changes; no lighting pipelines were reloaded".into());
         }
         let snapshot = crate::shaders::Snapshot::load()?;
-        if snapshot.source("wind_common.wgsl") != self.shader_wind_text {
-            return Err("wind_common.wgsl affects raster/cull/motion geometry; rebuild the renderer to change it".into());
+        if format!("{}\n{}", snapshot.source("leaf_wind.wgsl"), snapshot.source("wind_common.wgsl")) != self.shader_wind_text {
+            return Err("Plant wind affects raster/cull/motion geometry; rebuild the renderer to change it".into());
         }
         let sources = snapshot.lighting(self.style_lighting.as_deref());
         let game_free = crate::shaders::GameFree::new(&sources.shade, snapshot.shade_game_free(), snapshot.customised(self.style_lighting.as_deref()));

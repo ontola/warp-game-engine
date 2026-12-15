@@ -162,7 +162,9 @@ pub fn add_card_sources(
             mesh.sort_coarse_first();
             sources.push(json!({"id":id,"model":model,"form":form,"height_m":height,"near_triangles":near_tris,
                 "distant_triangles":far_tris,"handoff_error_m":handoff,"clusters":mesh.clusters.len()}));
-            ids.push(scene.add_mesh(&mesh));
+            let id = scene.add_mesh(&mesh);
+            scene.register_tree_wind(id);
+            ids.push(id);
             mesh_names.push(format!("card {id} {form}"));
         }
     }
@@ -224,11 +226,28 @@ mod tests {
         let dir = sideways::game_assets::root().join("assets/trees/cards");
         let (ids, source) = add_card_sources(&mut scene, [1.0; 3], &mut names, &dir).unwrap();
         assert_eq!(ids.len(), CARD_MESHES);
+        assert_eq!(scene.tree_wind_meshes, ids);
         assert_eq!(source["sources"].as_array().unwrap().len(), ids.len());
         for (&mesh, stats) in ids.iter().zip(source["sources"].as_array().unwrap()) {
             let mesh = &scene.meshes[mesh];
             let first = mesh.first_cluster as usize;
             let cs = &scene.clusters[first..first + mesh.cluster_count as usize];
+            // The high byte drives only leaves. The same corner always
+            // follows the same motion, even across a cluster boundary.
+            let mut corners = std::collections::BTreeMap::new();
+            for c in cs {
+                let foliage = scene.materials[c.material as usize].flags & THIN_FOLIAGE != 0;
+                let start = c.first_tri as usize;
+                for &packed in &scene.tris[start..start + c.tri_count as usize] {
+                    let tag = packed >> 24;
+                    assert_eq!(tag != 0, foliage);
+                    for i in [0, 8, 16] {
+                        let corner = c.first_vert + ((packed >> i) & 255u32);
+                        let vertex = scene.cluster_verts[corner as usize];
+                        assert_eq!(*corners.entry(vertex).or_insert(tag), tag);
+                    }
+                }
+            }
             // Every cut, near and far, keeps alpha-tested cards: no closed crowns.
             for coarse in [false, true] {
                 let mut materials = cs.iter().filter(|c| (c.parent_error > 1e30) == coarse)

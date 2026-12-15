@@ -571,19 +571,9 @@ impl World {
     }
 
     fn load_model(&mut self, file: &Path) -> Result<assets::gltf::Model, String> {
-        use render::scene::{ALPHA_TEST, BARK_LAYER, THIN_FOLIAGE};
         let model = assets::gltf::load(&mut self.scene, file)?;
-        // Both the trunk and the cutout crown must be in this mesh. Check
-        // used clusters, since a glTF can share its material list with props.
         if !crate::phone() {
-            let mesh = &self.scene.meshes[model.mesh];
-            let first = mesh.first_cluster as usize;
-            let clusters = &self.scene.clusters[first..first + mesh.cluster_count as usize];
-            let mut used = clusters.iter().map(|c| &self.scene.materials[c.material as usize]);
-            let cards = ALPHA_TEST | THIN_FOLIAGE;
-            if used.clone().any(|m| m.layer == BARK_LAYER) && used.any(|m| m.flags & cards == cards) {
-                self.scene.tree_wind_meshes.push(model.mesh);
-            }
+            self.scene.register_tree_wind(model.mesh);
         }
         Ok(model)
     }

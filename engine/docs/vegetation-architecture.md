@@ -47,12 +47,30 @@ and age. Both detail levels draw their wood and foliage from the same plant.
   pick a form. Sideways estimates shelter from grove density and Space
   Racer uses canopy height and distance from the forest edge. Scale from
   the origin to keep the root fixed when switching detail.
-- In the full Luau renderer, a mesh using both bark and masked thin foliage
-  sways in the meadow wind. A slot follows its current mesh, so a prop that
-  takes a tree's place stays still. Displacement increases with height
-  above the root plane. One group shares one gust. The phone preset and
-  forward renderer keep the rest pose. Sideways supplies its own wind
-  clock. Space Racer keeps its giant trees and attached platforms fixed.
+- The full Luau renderer and Sideways use `Scene::register_tree_wind`
+  for meshes with bark and masked thin foliage. A slot follows its
+  current mesh, so a prop that takes a tree's place stays still. The
+  Luau phone preset and forward renderer keep the rest pose. Space
+  Racer keeps its giant trees and attached platforms fixed.
+
+### Wind on baked trees
+
+One slow gust moves the wood and leaves of a planted group together.
+Two faster oscillations at 353 and 467 cycles per 120 seconds (2.94 and
+3.89 Hz) travel downwind at 12 m/s. Even in a moderate breeze these keep
+their tempo. Strength and gusts control how far the leaves move. Both
+motions fade together with distance from the nearest camera and stop in
+calm air. Displacement grows with height above the root plane.
+
+At load time the engine assigns each leaf card a mix of the two waves
+from its atlas rectangle. Both triangles get the same mix regardless of
+winding or cluster boundaries. Wood keeps a zero tag. Each frame the GPU
+evaluates the waves once per tree instance and stores two signed samples
+as one negative integer in the fourth wind coefficient. Positive values
+still address stand batches, whose triangle tags select member roots.
+Rasterization, shadow casting, shading and motion vectors all use the
+same per-triangle shear. The culling radius covers both motions. No
+additional vertices or textures are required.
 
 ### Sharing the foliage atlas
 
@@ -81,6 +99,13 @@ A texture count of zero gives every group its own pair. The example writes
 in its comparison previews.
 
 ### Live growth and wind
+
+In the GPU forest, flexible terminal branches that carry thin foliage
+also flutter around their moving pivots. A branch's phase chooses a
+frequency between 2.8 and 4 Hz. Flutter takes 10 to 22 percent of the
+bend response, preserving the angle limit. Upright leaders, supporting
+branches, bare tips and grass keep their existing motion. The shared
+pose cache and the fallback evaluate the same angle.
 
 Luau's `plants.grow` API and the live `terrain_fly` assemblies support
 in-game growth and articulated wind.

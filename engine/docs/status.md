@@ -167,7 +167,7 @@ Games can opt into [artist lighting and per-view image effects](materials.md#art
 Owned by the foliage work; its working checklist is
 [vegetation-architecture.md](vegetation-architecture.md).
 
-- **Baked woodland.** Sideways defaults to `cards`. It shares six forms each of Jeffrey pine, Norway spruce, silver birch and English oak with Space Racer and Warp Theft Auto. The full Luau renderer sways baked trees with the meadow wind. Phone and forward rendering keep the rest pose. Both detail levels use open foliage and procedural bark. See the [shared baker](vegetation-architecture.md#baking-species-for-a-fixed-forest) and [Sideways forest modes](../../games/sideways/README.md#tree-species).
+- **Baked woodland.** Sideways defaults to `cards`. It shares six forms each of Jeffrey pine, Norway spruce, silver birch and English oak with Space Racer and Warp Theft Auto. The full Luau renderer and Sideways add fast leaf flutter to the slower sway of baked trees. The Luau phone preset and forward rendering keep the rest pose. Flexible leafy tips in the GPU forest also flutter. Both detail levels use open foliage and procedural bark. See the [shared baker](vegetation-architecture.md#baking-species-for-a-fixed-forest) and [Sideways forest modes](../../games/sideways/README.md#tree-species).
 - **Default in `terrain_fly`:** one GPU route for trees and terrain grass:
   shared assemblies, a Nanite-style error-driven GPU cut (each root refines
   until its error is under the pixel target; when slots or splats run out the

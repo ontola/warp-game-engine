@@ -204,7 +204,8 @@ impl MotionRenderer {
         if fits {gpu.queue.write_buffer(&previous_wind,table_vec4*16,bytemuck::cast_slice(&table));}
         let placeholder=|label|gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some(label),size:256,usage:wgpu::BufferUsages::STORAGE,mapped_at_creation:false});
         let (topology,clusters,topology_starts)=match &geometry {
-            Some(g) if fits || wind_bytes>instance_count as u64*16=>(g.topology.buffer.clone(),g.clusters.clone(),g.topology.starts()),
+            // The high triangle byte also drives leaf motion on unskinned trees.
+            Some(g)=>(g.topology.buffer.clone(),g.clusters.clone(),g.topology.starts()),
             _=>(placeholder("no skinned motion topology"),placeholder("no skinned motion clusters"),[0,0]),
         };
         Ok(Self {pipeline,current_instances:instances.clone(),current_wind:wind.clone(),
@@ -331,7 +332,9 @@ empty_metadata:empty(gpu,wgpu::TextureFormat::Rg32Uint,8),
 }
 
 pub(crate) fn shader_source()->String {
-    format!("{}\n{}",include_str!("shaders/grass_common.wgsl"),concat!(include_str!("shaders/virtual_member.wgsl"), "\n", include_str!("shaders/motion.wgsl")))
+    format!("{}\n{}\n{}\n{}", include_str!("shaders/grass_common.wgsl"),
+        include_str!("shaders/virtual_member.wgsl"), crate::shaders::source("leaf_wind.wgsl"),
+        include_str!("shaders/motion.wgsl"))
 }
 
 /// Mathematical diagnostic, independent of jitter and raster sample location.

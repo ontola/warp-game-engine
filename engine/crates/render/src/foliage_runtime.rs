@@ -133,6 +133,34 @@ pub struct Species<'a> {
     pub deformation:Deformation,
 }
 
+/// Mark only leafy, flexible ends of lateral branches. The source rows
+/// still hold the whole plant's bind pose here, so +Y identifies upright
+/// leaders even when the parent is tilted. Each virtual template carries
+/// a single material. Do this once per recipe, before adding group proxies.
+fn mark_flutter_tips(scene: &Scene, branches: &mut [Branch]) {
+    let mut terminal = vec![true; branches.len()];
+    for b in branches.iter() {
+        if b.info[0] != NONE { terminal[b.info[0] as usize] = false; }
+    }
+    for (b, tip) in branches.iter_mut().zip(terminal) {
+        let source = &b.source;
+        if !tip || b.info[0] == NONE || b.info[3] != Deformation::Rigid as u32
+            || source.category() != crate::scene::GeometryCategory::Trees
+            || b.animation[0] < 0.18 || source.rows[1][1] > 0.90 {
+            continue;
+        }
+        let first = (source.first_cluster >> 12) as usize;
+        let count = (source.first_cluster & 4095) as usize;
+        if scene.instances[first..first + count].iter().any(|member| {
+            let material = scene.clusters[member.first_cluster as usize].material;
+            scene.materials[material as usize].flags & crate::scene::THIN_FOLIAGE != 0
+        }) {
+            // 336..480 whole cycles in the 120 second loop (2.8..4 Hz).
+            b.animation[3] = 336.0 + (23.0 * b.animation[2]).floor();
+        }
+    }
+}
+
 /// Attach shared recipe geometry once, plus one lightweight root per tree and
 /// a bounded number of branch OUTPUT slots. Never constructs recipe_forest::Pool.
 pub fn plant(scene:&mut Scene,plants:&[crate::vegetation_asset::CookedPlant],trees:&[RootPlacement],slots:u32,policy:crate::aggregate_lod::Policy)->Result<(),String> {
@@ -215,6 +243,7 @@ pub fn plant_species_population(scene:&mut Scene,species:&[Species<'_>],world:&[
             branch.info[3]=mode as u32;
         }
     }
+    mark_flutter_tips(scene, &mut branches);
     // Geometry descriptors share this buffer, but are NOT articulated joints.
     // Representation.x remains the original pose; .w selects volume data only.
     let mut group_records=std::collections::BTreeMap::new();
@@ -800,6 +829,62 @@ impl Runtime {
         assert!(representation_raster_work([0,1,3,0],&branch,&counts).is_err());
         assert!(exact_work((1<<24)+1).is_err());assert_eq!(exact_work(1<<24).unwrap(),16777216.);
     }
+    // Reference for both the shared GPU pose cache and its serial fallback.
+    fn joint_angle(a: [f32; 4], phase: f32, strength: f32, along: f32) -> f32 {
+        let slow = (phase * a[1] + a[2]).sin();
+        let mut response = slow;
+        if a[3] > 0.0 {
+            let local = a[2] - along * (std::f32::consts::TAU / (120.0 * 12.0)) * a[3];
+            let fast = (phase * a[3] + local).sin();
+            let share = 0.16 + 0.06 * slow;
+            response = (1.0 - share) * slow + share * fast;
+        }
+        a[0] * strength * response
+    }
+
+    #[test]
+    fn flutter_only_reaches_flexible_leafy_lateral_tips() {
+        use super::*;
+        use crate::scene::{GeometryCategory, Material, THIN_FOLIAGE};
+        let mut scene = Scene::default();
+        scene.materials.push(Material { flags: THIN_FOLIAGE, ..Material::zeroed() });
+        scene.materials.push(Material::zeroed());
+        for material in 0..2 {
+            scene.clusters.push(crate::cluster::GpuCluster { material, ..crate::cluster::GpuCluster::zeroed() });
+            scene.instances.push(GpuInstance { first_cluster: material, cluster_count: 1, ..GpuInstance::zeroed() });
+        }
+        let mut branch = Branch::zeroed();
+        branch.source.set_category(GeometryCategory::Trees);
+        branch.source.first_cluster = 1; // One template, at index zero.
+        branch.source.rows = rows(Mat4::from_rotation_z(1.0));
+        branch.animation = [0.24, 11., 2.75, 0.];
+        branch.info[0] = 1;
+        let mut branches = [branch; 8];
+        branches[0].info[0] = NONE;
+        branches[1].info[0] = 0;
+        branches[2].source.rows = rows(Mat4::IDENTITY); // Upper leader.
+        branches[3].info[3] = Deformation::BasalShear as u32;
+        branches[4].source.set_category(GeometryCategory::Grass);
+        branches[5].animation[0] = 0.08;
+        branches[6].source.first_cluster = (1 << 12) | 1; // Bare wood.
+        mark_flutter_tips(&scene, &mut branches);
+        assert!(branches[..7].iter().all(|b| b.animation[3] == 0.0));
+        let a = branches[7].animation;
+        assert!((336.0..=480.0).contains(&a[3]) && a[3].fract() == 0.0);
+        let mut peak_delta = 0.0f32;
+        for tick in 0..=120 * 120 {
+            let phase = tick as f32 * (std::f32::consts::TAU / 14400.0);
+            let at = |strength| joint_angle(a, phase, strength, 2.0);
+            assert_eq!(at(0.0), 0.0);
+            assert!(at(1.0).abs() <= a[0]);
+            peak_delta = peak_delta.max((at(0.3) - joint_angle(branch.animation, phase, 0.3, 2.0)).abs());
+        }
+        assert!(peak_delta > 0.01);
+        let start = joint_angle(a, 0.0, 0.4, 2.0);
+        assert!((start - joint_angle(a, std::f32::consts::TAU, 0.4, 2.0)).abs() < 1e-5);
+        assert!((start - joint_angle(a, 0.0, 0.4, 4.0)).abs() > 0.001);
+    }
+
     fn basal_reference(mut m:glam::Mat4,direction:glam::Vec2,angle:f32)->glam::Mat4 {
         let height=m.y_axis.truncate();let n=height.normalize();
         let wind=glam::Vec3::new(direction.x,0.,direction.y);
@@ -1081,6 +1166,8 @@ impl Runtime {
         for mode in [Deformation::Rigid,Deformation::BasalShear] {
         spec.branches[2].info[0]=if mode==Deformation::Rigid {1} else {0};
         for (i,b) in spec.branches.iter_mut().enumerate(){b.info[3]=mode as u32;b.animation[0]=if i==0 && mode==Deformation::BasalShear {0.} else {0.08};}
+        // Exercise the terminal joint through both the cache and forced overflow.
+        spec.branches[2].animation[3] = if mode == Deformation::Rigid { 396.0 } else { 0.0 };
         for capacity in [None,Some(1)] {
             let instances=upload(bytemuck::cast_slice(&scene.instances));let volumes=upload(bytemuck::cast_slice(&scene.voxel_forest.as_ref().unwrap().instances));
             let runtime=Runtime::with_pose_capacity(&gpu,&spec,&instances,&volumes,capacity).unwrap();
@@ -1097,7 +1184,19 @@ impl Runtime {
                     while spec.branches[*chain.last().unwrap()].info[0]!=NONE {chain.push(spec.branches[*chain.last().unwrap()].info[0]as usize);}
                     let mut m=matrix(spec.roots[slot.key[0]as usize].rows);
                     let axis=Vec3::new(-wind.direction.y,0.,wind.direction.x).normalize();let phase=(time/120.*std::f64::consts::TAU)as f32;
-                    for &b in chain.iter().rev(){let p=spec.branches[b];m*=matrix(p.rest);let translation=m.w_axis;let angle=p.animation[0]*wind.strength*(phase*p.animation[1]+p.animation[2]).sin();if p.info[3]==1 {m=basal_reference(m,wind.direction,angle);} else {m=Mat4::from_axis_angle(axis,angle)*m;m.w_axis=translation;}}
+                    for &b in chain.iter().rev() {
+                        let p = spec.branches[b];
+                        m *= matrix(p.rest);
+                        let translation = m.w_axis;
+                        let along = translation.x * wind.direction.x + translation.z * wind.direction.y;
+                        let angle = joint_angle(p.animation, phase, wind.strength, along);
+                        if p.info[3] == 1 {
+                            m = basal_reference(m, wind.direction, angle);
+                        } else {
+                            m = Mat4::from_axis_angle(axis, angle) * m;
+                            m.w_axis = translation;
+                        }
+                    }
                     let expected=rows(m);let got=actual[spec.first_owner as usize+i].rows;
                     for (a,b) in got.iter().flatten().zip(expected.iter().flatten()){assert!((a-b).abs()<2e-5,"pose differs {a} vs {b}");}compared+=1;
                 }

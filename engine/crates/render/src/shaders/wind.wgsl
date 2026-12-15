@@ -20,7 +20,7 @@ struct WindFreeze { params: vec4<f32>, cameras: array<vec4<f32>, 4> };
 // camera and shadow batches use the same indices. Ordinary scenes bind one zero.
 @group(0) @binding(6) var<storage,read> batch_roots: array<vec4<f32>>;
 
-fn field_shear(root: vec2<f32>, grass: bool) -> vec2<f32> {
+fn wind_fade(root: vec2<f32>, grass: bool) -> f32 {
     var still = 1.0;
     if !grass && freeze.params.w != 0.0 {
         var nearest = 1e30;
@@ -28,8 +28,12 @@ fn field_shear(root: vec2<f32>, grass: bool) -> vec2<f32> {
             nearest = min(nearest, distance(root, freeze.cameras[k].xz));
         }
         still = 1.0 - smoothstep(freeze.params.x, freeze.params.y, nearest);
-        if nearest >= freeze.params.y { return vec2<f32>(0.0); }
     }
+    return still;
+}
+
+fn field_shear(root: vec2<f32>, grass: bool, still: f32) -> vec2<f32> {
+    if still == 0.0 { return vec2<f32>(0.0); }
     let amplitude = select(wind.amplitudes.x,wind.amplitudes.y,grass);
     return plant_gust(root, wind.field.xy, wind.field.w, wind.field.z, false).load * (amplitude * wind.field.z * still);
 }
@@ -51,7 +55,7 @@ fn update_wind(@builtin(global_invocation_id) id: vec3<u32>) {
             // Integer length is exact; raster and motion use it to bound tags.
             output[owner].w = -root.w;
         } else {
-            output[owner] = vec4<f32>(field_shear(root.xz, false), 0.0, root.y);
+            output[owner] = vec4<f32>(field_shear(root.xz, false, wind_fade(root.xz, false)), 0.0, root.y);
         }
         return;
     }
@@ -76,16 +80,39 @@ fn update_wind(@builtin(global_invocation_id) id: vec3<u32>) {
             return;
         }
     }
-    if (inst.flags & 25u) == 0u && !tree_bit(owner) {
-        // Mixed dynamic pools opt in by mesh, so slot reuse is safe.
-        let count = arrayLength(&wind_instances);
-        if !tree_bit(count + owner) || !tree_bit(2u * count + inst.first_cluster) { return; }
-    }
+    let count = arrayLength(&wind_instances);
+    let tree = (inst.flags & 1u) != 0u || tree_bit(owner);
+    let grass = (inst.flags & 24u) != 0u;
+    if !tree && !grass && !tree_bit(count + owner) { return; }
+    // Mixed dynamic pools opt in by mesh, so slot reuse is safe.
+    let cards = !grass && tree_bit(2u * count + inst.first_cluster);
+    if !tree && !grass && !cards { return; }
     if wind_voxel_replacement[owner] != 0u
         && (wind_voxel_replacement[owner] & 0xc0000000u) != 0x40000000u { return; }
-    let shear = field_shear(vec2<f32>(inst.r0.w, inst.r2.w), (inst.flags & 24u) != 0u);
+    let root = vec2<f32>(inst.r0.w, inst.r2.w);
+    let fade = wind_fade(root, grass);
+    if fade == 0.0 { return; }
+    let shear = field_shear(root, grass, fade);
+    var pulse = 0.0;
+    var bound = length(shear);
+    if cards && wind.amplitudes.x > 0.0 {
+        // A passing gust excites fast tips even when the wind is moderate.
+        // Strength changes excursion, not frequency. The 120 s clock wraps
+        // on whole cycles and both waves travel with the 12 m/s gust field.
+        let along = dot(root, wind.field.xy);
+        let across = dot(root, vec2<f32>(-wind.field.y, wind.field.x));
+        let phase = wind.field.w - along * (6.28318530718 / (120.0 * 12.0));
+        let modes = sin(phase * vec2<f32>(353.0, 467.0) + across * vec2<f32>(0.71, -1.13));
+        let peak = wind.amplitudes.x * wind.field.z * fade;
+        let drive = min(0.030 * wind.field.z * fade, peak) * (0.65 + 0.35 * bound / max(peak, 1e-8));
+        let amplitude = min(drive, max(0.0, 0.32 - bound));
+        let wave = round(modes * vec2<f32>(0.8, 0.6) * (amplitude * 65536.0));
+        let codes = vec2<u32>(wave + 2048.0);
+        pulse = -f32(codes.x | (codes.y << 12u));
+        bound += length(wave) / 65536.0;
+    }
     // Triangle vertices lie in the original instance sphere. Height above the
     // anchor is bounded by |centre.y-root.y|+radius, even for unusual meshes.
-    let displacement = (abs(inst.sphere.y-inst.r1.w)+inst.sphere.w)*length(shear);
-    output[owner] = vec4<f32>(shear,displacement,0.0);
+    let displacement = (abs(inst.sphere.y-inst.r1.w)+inst.sphere.w)*bound;
+    output[owner] = vec4<f32>(shear,displacement,pulse);
 }

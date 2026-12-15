@@ -2,7 +2,7 @@
 //!
 //! All views, cluster LODs, depth shadows and deferred reconstruction consume
 //! one coefficient buffer. No CPU plant transforms or per-vertex trigonometry.
-//! This is whole-plant sway, not branch/leaf physics. The canopy and far-grass
+//! Card leaves mix two faster modes over the trunk sway. Canopy and far-grass
 //! density remain mean rest-pose fields; experimental volume-tree owners stay
 //! static until their density sampling supports the identical deformation.
 use crate::Gpu;
@@ -282,6 +282,54 @@ impl Cache {
     }
 }
 
+// The two triangles of a folded spray share an atlas rectangle even if
+// clustering changes the corner order or puts them in separate clusters.
+// Store two signed mixing weights in the spare triangle byte. The zero
+// byte remains reserved for rigid wood. No asset or vertex format change.
+fn spray_tag(uv: [[f32; 2]; 3]) -> u32 {
+    let uv = uv.map(Vec2::from);
+    let lo = uv[0].min(uv[1]).min(uv[2]);
+    let hi = uv[0].max(uv[1]).max(uv[2]);
+    let center = (lo + hi) * 0.5;
+    let angle = (center.x * 17.0 + center.y * 31.0) * std::f32::consts::TAU;
+    let (a, b) = angle.sin_cos();
+    let digit = |x: f32| (8.0 + 7.0 * x).round() as u32;
+    (digit(a) | (digit(b) << 4)) << 24
+}
+
+impl crate::scene::Scene {
+    /// Enable sway and local flutter on an ordinary baked tree. Only trees
+    /// with bark and leaf cards qualify. Terminal stand batches already use
+    /// the upper triangle byte for member addresses and keep their own wind.
+    pub fn register_tree_wind(&mut self, mesh: usize) {
+        use crate::scene::{ALPHA_TEST, BARK_LAYER, THIN_FOLIAGE};
+        let m = &self.meshes[mesh];
+        let first = m.first_cluster as usize;
+        let clusters = &self.clusters[first..first + m.cluster_count as usize];
+        if !clusters.iter().any(|c| self.materials[c.material as usize].layer == BARK_LAYER) {
+            return;
+        }
+        let leaves = ALPHA_TEST | THIN_FOLIAGE;
+        let mut tagged = false;
+        for c in clusters {
+            if self.materials[c.material as usize].flags & leaves != leaves { continue; }
+            let start = c.first_tri as usize;
+            for packed in &mut self.tris[start..start + c.tri_count as usize] {
+                let uv = [0, 8, 16].map(|shift| {
+                    let local = (*packed >> shift) & 255u32;
+                    let v = self.cluster_verts[(c.first_vert + local) as usize];
+                    self.vertices[v as usize].uv
+                });
+                *packed = (*packed & 0x00ff_ffff) | spray_tag(uv);
+                tagged = true;
+            }
+        }
+        if tagged && !self.tree_wind_meshes.contains(&mesh) {
+            self.tree_wind_meshes.push(mesh);
+        }
+    }
+}
+
 /// Store only the words up to the last opted-in root. Other scenes need one zero word.
 fn tree_slot_mask(count: usize, ranges: &[std::ops::Range<usize>]) -> Result<Vec<u32>, String> {
     if ranges.iter().any(|r| r.start > r.end || r.end > count) {
@@ -479,7 +527,9 @@ impl WindRenderer {
     }
 }
 
-pub(crate) fn common_source() -> String { crate::shaders::source("wind_common.wgsl") }
+pub(crate) fn common_source() -> String {
+    format!("{}\n{}", crate::shaders::source("leaf_wind.wgsl"), crate::shaders::source("wind_common.wgsl"))
+}
 /// The lighting helpers and the shade entry point, with the car materials.
 /// Read from `KERN_SHADER_DIR` when it is set (see shaders.rs).
 pub(crate) fn shade_source() -> String {
@@ -492,6 +542,10 @@ pub(crate) fn shade_source_with(lighting: Option<&str>) -> String {
     });
     format!("{}\n{}", include_str!("shaders/virtual_member.wgsl"), files.join("\n"))
 }
+
+#[cfg(test)]
+#[path = "leaf_wind_tests.rs"]
+mod leaf_wind_tests;
 
 #[cfg(test)]
 mod tests {
@@ -517,6 +571,23 @@ mod tests {
         assert_eq!(table[6], [1.,1.,1.,0.]);
         assert_eq!(table[4][3], -2.);
         assert!(batch_roots(4, &[a.clone(), a]).is_err());
+    }
+
+    #[test]
+    fn spray_motion_agrees_across_both_halves_and_corner_orders() {
+        let mut tags = std::collections::BTreeSet::new();
+        for i in 0..20 {
+            let x = i as f32 * 0.045;
+            let [a,b,c,d] = [[x,0.25], [x+0.04,0.25], [x+0.04,0.5], [x,0.5]];
+            let tag = spray_tag([a,b,c]);
+            assert_eq!(tag, spray_tag([c,d,a]));
+            assert_eq!(tag, spray_tag([b,a,d]));
+            assert_eq!(tag, spray_tag([d,c,b]));
+            assert_ne!(tag, 0);
+            assert_eq!(tag & 0x00ff_ffff, 0);
+            tags.insert(tag);
+        }
+        assert!(tags.len() >= 12);
     }
 
     #[test]
