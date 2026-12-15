@@ -4,6 +4,14 @@ local clips={"biscotti_parking","guest_tower","biscotti_tins","gnocchi_mrrp","bi
 local curves=require("movie_mouth")
 
 function movie_sound.level(scene)
+	if scene.asking then
+		-- Six syllables with a short pause before "son".
+		local level=0
+		for _,beat in {.14,.42,.71,.90,1.17,1.78} do
+			level=math.max(level,1-math.abs(scene.at-beat)/.17)
+		end
+		return level*.68
+	end
 	local curve=curves[clips[scene.line]]
 	if not curve then return 0 end
 	local time=scene.at*25

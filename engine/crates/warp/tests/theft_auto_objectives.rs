@@ -155,17 +155,53 @@ fn arrest_takes_only_the_responsible_officer_upstairs_and_counts_new_deaths() {
     assert_eq!(game.core().hud.iter().filter(|item| matches!(item,
         warp::api::HudItem::Polygon { points,color } if points.len()==10 && color[0]>0.95
             && points.iter().all(|p| p[0]>640. && p[1]<40.))).count(), 5);
-    for _ in 0..45 {
+    for _ in 0..65 {
         tick(&mut game, 20);
         if game.luau("return state.job.intro~=nil").unwrap()=="true" {break;}
     }
-    tick(&mut game, 65);
+    tick(&mut game, 8);
     eval(&mut game, r#"
         assert(state.job.review==2 and not state.waypoint)
         assert(state.fleet.players[1].byNotes and state.fleet.players[2].floorId==state.city.towers[1].rooms[13])
         assert(state.city.towers[1].car.level==0 and not state.city.towers[1].car.dest)
         local s=state.job.intro.scene
-        assert(s.id==2 and s.hearing[1][2]=="You killed 3 people. The press is all over this.")
+        assert(s.id==2 and s.shot=="cat" and s.line==0 and not s.asking)
+        local cat=state.interiors.activities[s.room][1].cat
+        local head=world.get(cat.head).pos
+        local x,y,w,h=hud.view(2)
+        local cx,cy=hud.project(head,2)
+        assert(cx>x+.15*w and cx<x+.85*w and cy>y+.15*h and cy<y+.85*h,"cat cropped")
+        local cam=camera.get(2)
+        local depth=vector.dot(head-cam.pos,vector.normalize(cam.target-cam.pos))
+        assert(depth>cam.near)
+        state.catExtent=depth*math.tan(math.rad(cam.fov)*.5)
+        draw()
+    "#);
+    let mut previous = game.core().roster[1].cam;
+    for _ in 0..185 {
+        tick(&mut game, 1);
+        let next = game.core().roster[1].cam;
+        assert!(next.pos.distance(previous.pos)<0.2 && next.target.is_finite(),
+            "cat pull-back jumped {previous:?} -> {next:?}");
+        previous = next;
+    }
+    eval(&mut game, r#"
+        local s=state.job.intro.scene
+        assert(s.shot=="host" and s.asking and s.line==0)
+        assert(s.question[2]=="You know why you're here, son?")
+        local host=state.interiors.activities[s.room][1]
+        local x,y,w,h=hud.view(2)
+        local hx,hy=hud.project(host.cast.headPos,2)
+        assert(hx>x+.1*w and hx<x+.9*w and hy>y+.1*h and hy<y+.8*h,"commissioner cropped")
+        local cam=camera.get(2)
+        local depth=vector.dot(world.get(host.cat.head).pos-cam.pos,vector.normalize(cam.target-cam.pos))
+        assert(depth*math.tan(math.rad(cam.fov)*.5)>state.catExtent*1.5,"no zoom out")
+        draw()
+    "#);
+    tick(&mut game, 155);
+    eval(&mut game, r#"
+        local s=state.job.intro.scene
+        assert(not s.asking and s.line==1 and s.hearing[1][2]=="You killed 3 people. The press is all over this.")
         draw()
         s.t=14.5
     "#);
@@ -175,6 +211,7 @@ fn arrest_takes_only_the_responsible_officer_upstairs_and_counts_new_deaths() {
     tick(&mut game, 26);
     eval(&mut game, r#"
         assert(not state.job.review and not state.job.intro and not state.fleet.internalAffairs)
+        assert(math.abs(camera.get(2).near-.05)<.001 and camera.get(2).fov==58)
         assert(state.fleet.players[2].reviewed==3 and state.job.ledger.days==3)
         assert(state.fleet.players[2].byNotes and state.fleet.players[2].wanted==0)
         draw()

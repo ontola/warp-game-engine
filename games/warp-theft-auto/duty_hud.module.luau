@@ -94,9 +94,9 @@ function patrol.stars(level,right,top,s)
 end
 
 function patrol.custody(t,x,y,w,h)
-	local fade=math.clamp(1-(arrestShot.duration-t)/.35,0,1)
+	local fade=math.clamp((t-arrestShot.duration+1.25)/1.10,0,1)
 	if fade<=0 then return end
-	hud.box(x,y,w,h,{.02,.04,.08,fade})
+	hud.box(x,y,w,h,{0,0,0,fade*fade*(3-2*fade)})
 end
 
 -- One short line of radio dialogue. No standing assignment card in play.

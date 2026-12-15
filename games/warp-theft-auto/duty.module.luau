@@ -199,7 +199,8 @@ local function arrestOfficer(state,p,at)
 	local job,unit=state.job,state.fleet.internalAffairs
 	local dir=unit.pos-at
 	local yaw=math.atan2(-dir.x,-dir.z)
-	mobility.relocate(state.fleet,p,at,yaw)
+	unit.entry=camera.get(p.id)
+	mobility.relocate(state.fleet,p,at,yaw,nil,true)
 	p.view=yaw+1.05
 	p.cuffed,p.radio=true,nil
 	job.wanted,job.review,job.custody=nil,p.id,0

@@ -481,7 +481,7 @@ local function privateLounge(put,activity,draw,x,z,fabric,wood)
 	}
 	-- Parent to the muzzle, so turning the head and unloading this floor
 	-- also move and remove the mouth.
-	boss.cat.mouth=world.spawn("sphere",{pos=v(0,-.055,.102),size=v(.037,.006,.017),
+	boss.cat.mouth=world.spawn("sphere",{pos=v(0,-.036,.084),size=v(.03,.005,.014),
 		color=MOUTH.color,solid=false,tag="interior_detail"},boss.cat.head)
 	put(4.65,.032,BOSS_Z,4.2,.013,6.1,BRASS,false)
 	put(4.65,.041,BOSS_Z,4.04,.012,5.94,INDIGO,false)
@@ -529,7 +529,7 @@ function room.animatePets(stream,pop,dt)
 			rot=v(.09*math.sin(3*t)-.19*look-.16*mew,boss.yaw+yaw+(.26-yaw)*look,
 				.09*math.cos(1.7*t)-.18*look)})
 		if mew>0 or cat.open then
-			world.set(cat.mouth,{size=v(.037,.006+.027*mew,.017),pos=v(0,-.055-.008*mew,.102)})
+			world.set(cat.mouth,{size=v(.03,.005+.022*mew,.014),pos=v(0,-.036-.007*mew,.084)})
 			cat.open=mew>0
 		end
 		world.set(cat.tail,{pos=p+v(0,0,-.15),rot=v(0,boss.yaw+.4*math.sin(2*t),.23*math.sin(2.6*t)-.56*mew)})

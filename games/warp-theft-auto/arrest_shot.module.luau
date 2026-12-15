@@ -2,20 +2,38 @@
 -- actors in the street so a second player sees the same hand contact.
 local constable=require("constable")
 local cruiser=require("cruiser")
+local util=require("kit/util")
 local v=vector.create
 local up=v(0,1,0)
-local shot={duration=2.1}
+local shot={duration=4.65}
+local approach=1.45
 
 local function ease(t)
 	t=math.clamp(t,0,1)
 	return t*t*(3-2*t)
 end
 
+-- Orbit around the pair from the player's actual camera. A straight
+-- interpolation can run through their heads when coming from behind.
+local function glide(entry,focus,eye,target,fov,t)
+	local u=ease(t/approach)
+	local a,b=entry.pos-focus,eye-focus
+	local start=math.atan2(a.x,a.z)
+	local yaw=start+util.angle_diff(math.atan2(b.x,b.z),start)*u
+	local radius=math.sqrt(a.x*a.x+a.z*a.z)
+	local finish=math.sqrt(b.x*b.x+b.z*b.z)
+	local distance=util.lerp(radius,finish,u)
+	local y=util.lerp(a.y,b.y,u)+.24*math.sin(math.pi*u)
+	local pos=focus+v(math.sin(yaw)*distance,y,math.cos(yaw)*distance)
+	local aim=entry.pos+vector.normalize(entry.target-entry.pos)*vector.magnitude(a)
+	return pos,util.lerp(aim,target,u),util.lerp(entry.fov,fov,u),util.lerp(entry.near,.18,u)
+end
+
 local function frame(unit,id,head,contact,forward,left,t)
 	-- Stay just above the hand, under the peak of the cap. A slow push
 	-- brings the face forward once the hand settles. Preserve the width
 	-- of the two-shot on a narrow split without clipping the officer.
-	local push=ease((t-.18)/1.62)
+	local push=ease((t-approach)/2.05)
 	local _,_,w,h=hud.view(id)
 	local aspect=math.max(w,1)/math.max(h,1)
 	local face=head+forward*.074-up*.093
@@ -28,11 +46,12 @@ local function frame(unit,id,head,contact,forward,left,t)
 	local aim=forward*math.cos(angle)+left*math.sin(angle)
 	local slope=(delta.y-.145*height)/depth
 	local fov=math.deg(2*math.atan(.5*height/depth))
-	camera.set(id,{pos=eye,target=eye+aim+up*slope,fov=fov,near=.18})
-	if not unit.cut then
-		if camera.cut then camera.cut(id) end
-		unit.cut=true
+	local target=eye+aim+up*slope
+	local near=.18
+	if t<approach then
+		eye,target,fov,near=glide(unit.entry,unit.focus,eye,target,fov,t)
 	end
+	camera.set(id,{pos=eye,target=target,fov=fov,near=near})
 end
 
 function shot.tick(fleet,p,actor,t)
@@ -43,19 +62,20 @@ function shot.tick(fleet,p,actor,t)
 	if not u.start then
 		u.start=u.pos
 		u.yaw=p.yaw
+		u.focus=(p.pos+u.start)*.5+up*1.52
 	end
 	local forward=v(math.sin(u.yaw),0,math.cos(u.yaw))
 	local left=v(forward.z,0,-forward.x)
 	local shoulder=humans.joint(actor,"shoulder_l")
 	local eyes=humans.head(actor)
 	local settle=p.pos-forward*.49
-	local step=ease(t/.32)
+	local step=ease(t/.82)
 	u.pos=u.start+(settle-u.start)*step
-	local blend=constable.prepare+(1-constable.prepare)*math.clamp((t-.12)/.51,0,1)
+	local blend=constable.prepare+(1-constable.prepare)*math.clamp((t-1.04)/.81,0,1)
 	local head,contact=constable.pat(u.cop,u.pos,u.yaw,forward,left,shoulder,eyes,blend)
 	u.key=head+forward*.95-left*.55+up*.04
 	u.rim=head-forward*.6+left*.42+up*.31
-	if t>=.13 then frame(u,p.id,head,contact,forward,left,t) end
+	frame(u,p.id,head,contact,forward,left,t)
 end
 
 return shot

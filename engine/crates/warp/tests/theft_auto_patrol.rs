@@ -122,11 +122,20 @@ fn shared_bank_pursuit_hands_off_to_air_response_then_returns_to_the_beat() {
 }
 
 fn check_shoulder_shot(game: &mut LuaGame, seat: usize) {
-    tick(game, 54);
+    // Sample the whole move from the chase camera, including a driver
+    // stepping out of the car. A good final frame can still hide a cut.
+    let mut previous = game.core().roster[seat-1].cam;
+    for _ in 0..120 {
+        tick(game, 1);
+        let next = game.core().roster[seat-1].cam;
+        assert!(next.pos.distance(previous.pos)<0.35 && next.target.is_finite()
+            && (next.fov-previous.fov).abs()<3., "camera jumped {previous:?} -> {next:?}");
+        previous = next;
+    }
     eval(game, &format!(r#"
         local id={seat}
         local unit=state.fleet.internalAffairs
-        assert(unit.cut and state.job.review==id and not state.job.intro)
+        assert(state.job.review==id and not state.job.intro)
         local wrist=humans.joint(unit.cop.actor,"hand_r")
         local shoulder=humans.joint(state.population.avatars[id],"shoulder_l")
         local forward=vector.create(math.sin(unit.yaw),0,math.cos(unit.yaw))
@@ -143,6 +152,15 @@ fn check_shoulder_shot(game: &mut LuaGame, seat: usize) {
         assert(px>fx and px<x+.9*w and py>fy and py<y+.95*h)
         draw()
     "#));
+    // The officer holds the pose before the fade. Only the cut to the
+    // tower may release the unit, its vehicle and the cuffed player.
+    tick(game, 75);
+    eval(game, "assert(state.job.custody and state.fleet.internalAffairs and not state.job.intro)");
+    for _ in 0..120 {
+        tick(game, 1);
+        if game.luau("return state.job.intro~=nil").unwrap()=="true" {return;}
+    }
+    panic!("arrest never reached the hearing");
 }
 
 #[test]
@@ -180,8 +198,8 @@ fn internal_affairs_follows_the_accused_and_recalls_the_whole_unit() {
         state.officerBody=u.body
         state.startingPoint=u.pos
     "#);
-    for _ in 0..60 {
-        tick(&mut game, 12);
+    for _ in 0..720 {
+        tick(&mut game, 1);
         if game.luau("return state.job.custody~=nil").unwrap()=="true" {break;}
     }
     eval(&mut game, r#"
@@ -194,7 +212,6 @@ fn internal_affairs_follows_the_accused_and_recalls_the_whole_unit() {
         draw()
     "#);
     check_shoulder_shot(&mut game, 2);
-    tick(&mut game, 81);
     eval(&mut game, r#"
         assert(state.job.intro.scene.hearing and state.job.intro.count==1)
         assert(camera.get(2).near<.18)
@@ -217,8 +234,8 @@ fn officer_reaches_the_stopped_drivers_door_and_leaves_the_partner_in_control() 
     "#);
     tick(&mut game, 3);
     eval(&mut game, "assert(state.job.wanted==1 and not state.job.review)");
-    for _ in 0..55 {
-        tick(&mut game, 20);
+    for _ in 0..1100 {
+        tick(&mut game, 1);
         if game.luau("return state.job.custody~=nil").unwrap()=="true" {break;}
     }
     eval(&mut game, r#"
@@ -230,7 +247,6 @@ fn officer_reaches_the_stopped_drivers_door_and_leaves_the_partner_in_control() 
         assert(not f.vehicles[1].passenger)
     "#);
     check_shoulder_shot(&mut game, 1);
-    tick(&mut game, 74);
     eval(&mut game, r#"
         assert(state.job.intro.scene.hearing and state.job.intro.count==0)
         assert(camera.get(1).near<.18)

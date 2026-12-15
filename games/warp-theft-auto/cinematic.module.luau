@@ -5,6 +5,9 @@ local util = require("kit/util")
 local cinematic = {}
 local v = vector.create
 local fade = .60
+-- Negative scene time is the hearing's silent establishing shot and
+-- opening question. Both stories keep the same five timed dialogue cues.
+local catStart,questionAt=-4.95,-2.0
 -- Speaker, full line, slot length, optional second-sentence cue during
 -- the recorded pause. Let the punchline land with the actor's delivery.
 local lines = {
@@ -52,6 +55,18 @@ local function frame(s,p,actor,forward,side,shot)
 	local origin=s.mark+couch
 	local _,_,w,h=hud.view(s.id)
 	local aspect=math.max(w,1)/math.max(h,1)
+	if s.hearing and t<invitation then
+		-- Hold on Gnocchi, then widen to include the commissioner. Land on
+		-- the first host camera by the time the report reaches its second line.
+		local pull=ease((t-catStart-.78)/(questionAt-catStart-.78))
+		local drift=ease((t-questionAt)/(invitation-questionAt))
+		local eye=origin+util.lerp(v(-1.28,.94,.24),util.lerp(v(-2.87,1.34,.38),shots[1][2],drift),pull)
+		local target=origin+util.lerp(v(-.444,.812,.14),util.lerp(v(-.20,1.075,0),shots[1][3],drift),pull)
+		local depth=vector.magnitude(target-eye)
+		local width=util.lerp(.34,1.22,pull)
+		local fov=math.max(23+10*pull,math.deg(2*math.atan(width/(2*aspect*depth))))
+		return eye,target,fov,depth*.49
+	end
 	if shot=="company" then
 		-- Line up the whole entourage under XIII, even on a narrow split.
 		-- Frame at the guards' plane, 85 cm in front of their seated host.
@@ -96,6 +111,7 @@ local function shoot(s,p,actor,dt)
 	s.visitorYaw=math.clamp(math.atan2(-forward.z,forward.x),-1.1,-.20)
 	local t=s.out or s.t
 	local shot=if t<invitation then "company" elseif t>=reaction and t<reply then "visitor" else "host"
+	if s.hearing and t<invitation then shot=if t<questionAt then "cat" else "host" end
 	local eye,target,fov,near=frame(s,p,actor,forward,side,shot)
 	local f=s.bars
 	if f<1 then
@@ -118,7 +134,7 @@ local function shoot(s,p,actor,dt)
 		fov=rig.fov+(fov-rig.fov)*f
 	end
 	camera.set(s.id,{pos=eye,target=target,fov=fov,near=util.lerp(.05,near,f^4)})
-	if shot~=s.shot and camera.cut then camera.cut(s.id) end
+	if shot~=s.shot and s.shot~="cat" and camera.cut then camera.cut(s.id) end
 	s.shot=shot
 end
 
@@ -126,6 +142,8 @@ function cinematic.start(id,building,mark,count)
 	local s={id=id,room=building,mark=mark,t=0,line=0,at=0,duration=fade,bars=0,shot="company"}
 	if count then
 		local chief="Commissioner Biscotti"
+		s.t,s.shot,s.bars=catStart,nil,1
+		s.question={chief,"You know why you're here, son?"}
 		s.hearing={
 			{chief,if count==0 then "My own officers had to arrest you. The press is all over this."
 				else "You killed "..count..(if count==1 then " person." else " people.").." The press is all over this.", 2.25},
@@ -169,8 +187,11 @@ function cinematic.tick(state,s,dt)
 		s.done=true
 		return
 	end
-	s.line=0
+	s.line,s.asking=0,false
 	if not s.out then
+		if s.hearing and s.t>=questionAt and s.t<lines[1].start then
+			s.asking,s.at,s.duration=true,s.t-questionAt,lines[1].start-questionAt
+		end
 		for i,line in lines do
 			if s.t<line.start then break end
 			s.line,s.at,s.duration=i,s.t-line.start,line[3]
@@ -179,11 +200,17 @@ function cinematic.tick(state,s,dt)
 	if not s.hearing then audio.tick(s,dt) end
 	local actor=state.population.avatars[s.id]
 	if s.line==2 and actor and humans.voice then humans.voice(actor,audio.level(s)) end
-	s.bars=ease((s.out or s.t)/fade)*(if s.out then 1-ease((s.t-s.out)/s.exit) else 1)
+	s.bars=(if s.hearing then 1 else ease((s.out or s.t)/fade))*(if s.out then 1-ease((s.t-s.out)/s.exit) else 1)
 	shoot(s,p,actor,dt)
 end
 
 function cinematic.draw(s,x,y,w,h)
+	-- The office is streamed on the tick after relocation. Keep the
+	-- final black frame until the close-up is ready, then cut straight in.
+	if s.hearing and s.t==catStart then
+		hud.box(x,y,w,h,{0,0,0,1})
+		return
+	end
 	local scale=math.clamp(math.min(h/610,w/680),.46,2)
 	local bar=math.max(h*.072,36*scale)
 	local base=math.max(h*.14,90*scale)
@@ -195,8 +222,8 @@ function cinematic.draw(s,x,y,w,h)
 		local top=y+(bar-15*scale)*.5
 		hud.text(if s.hearing then "INTERNAL AFFAIRS   /   13" else "MERIDIAN TOWER   /   13",x+18*scale,top,{color=brass,size=15*scale})
 	end
-	if s.line>0 then
-		local line=if s.hearing then s.hearing[s.line] else lines[s.line]
+	if s.asking or s.line>0 then
+		local line=if s.asking then s.question elseif s.hearing then s.hearing[s.line] else lines[s.line]
 		local caption=line[2]
 		local cue=if s.hearing then line[3] else line[4]
 		if cue then
@@ -218,10 +245,6 @@ function cinematic.draw(s,x,y,w,h)
 		for i,label in rows do
 			hud.text(label,x,top+(21+(i-1)*25)*scale,{align="center",width=w,size=size,color=ink})
 		end
-	end
-	-- Match the street fade while the first office camera takes over.
-	if s.hearing and s.t<fade then
-		hud.box(x,y,w,h,{.02,.04,.08,1-ease((s.t-.08)/(fade-.08))})
 	end
 end
 

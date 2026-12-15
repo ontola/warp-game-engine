@@ -139,7 +139,7 @@ end
 
 -- Custody can start at a car door and end in a streamed office. Move
 -- only this seat, returning the controls of a shared car to its passenger.
-function mobility.relocate(m,p,pos,yaw,floorId)
+function mobility.relocate(m,p,pos,yaw,floorId,keepView)
 	if p.vehicle then mobility.unseat(m,p,m.vehicles[p.vehicle]) end
 	parkour.cancel(p)
 	p.mode,p.pos,p.speed,p.floorId="walk",pos,0,floorId
@@ -148,8 +148,10 @@ function mobility.relocate(m,p,pos,yaw,floorId)
 	p.walk.vel,p.walk.yaw,p.walk.grounded=util.ZERO,yaw,true
 	p.previousFeet=nil
 	world.place(p.body,pos+HIP,yaw)
-	p.cam:snap()
-	if camera.cut then camera.cut(p.id) end
+	if not keepView then
+		p.cam:snap()
+		if camera.cut then camera.cut(p.id) end
+	end
 end
 
 function mobility.leave(m, id)

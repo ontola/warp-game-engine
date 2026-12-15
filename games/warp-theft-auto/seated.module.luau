@@ -95,7 +95,7 @@ function seated.address(scene)
 		turn=math.clamp((scene.duration-scene.at)/.54,0,1)
 	end
 	turn=turn*turn*(3-2*turn)
-	local speaking=scene.line==1 or scene.line==3 or scene.line==5
+	local speaking=scene.asking or scene.line==1 or scene.line==3 or scene.line==5
 	local visitor=scene.visitorYaw or -.21
 	return (visitor+(.46-visitor)*turn)*scene.bars,if speaking then voice.level(scene) else 0
 end
