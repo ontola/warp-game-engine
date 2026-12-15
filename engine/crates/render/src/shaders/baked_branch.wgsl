@@ -11,10 +11,10 @@ fn limb_row(row: vec4<f32>, pivot: vec3<f32>, axis: vec3<f32>, cs: vec2<f32>) ->
     return vec4<f32>(v, row.w + dot(row.xyz - v, pivot));
 }
 
-fn hinge(inst: Instance, id: u32, spec: vec4<u32>, phase: f32, strength: f32) -> Instance {
+fn hinge(inst: Instance, id: u32, spec: vec4<u32>, phase: f32, strength: f32, planting: vec2<f32>) -> Instance {
     let pivot = bitcast<vec4<f32>>(tree_rig_row(id));
     let reach = bitcast<f32>(spec.x) * inst.scale;
-    let angle = branch_angle(reach, bitcast<f32>(spec.y), pivot.w, phase, strength);
+    let angle = branch_angle(reach, bitcast<f32>(spec.y), pivot.w, phase, strength, planting);
     let heading = bitcast<f32>(spec.w);
     let axis = vec3<f32>(-sin(heading), 0.0, cos(heading));
     let cs = vec2<f32>(cos(angle), sin(angle));
@@ -38,9 +38,10 @@ fn baked_branch(inst: Instance, flags: u32, tri: u32, pulse: f32) -> Instance {
     // Undo the soft blade gain used by leaf_pulse. This also keeps the
     // branch response smooth through the fine-detail distance fade.
     let strength = f32(bits >> 18u) / (63.0 * 1.65);
+    let planting = vec2<f32>(inst.r0.w, inst.r2.w);
     var parent = inst;
     if spec.z != 0u {
-        parent = hinge(inst, spec.z, tree_rig_row(spec.z + 1u), phase, strength);
+        parent = hinge(inst, spec.z, tree_rig_row(spec.z + 1u), phase, strength, planting);
     }
-    return hinge(parent, id, spec, phase, strength);
+    return hinge(parent, id, spec, phase, strength, planting);
 }

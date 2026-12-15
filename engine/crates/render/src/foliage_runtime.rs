@@ -842,10 +842,10 @@ impl Runtime {
     }
 
     // Reference for both the shared GPU pose cache and its serial fallback.
-    fn joint_angle(a: [f32; 4], phase: f32, strength: f32, along: f32, scale: f32) -> f32 {
+    fn joint_angle(a: [f32; 4], phase: f32, strength: f32, along: f32, scale: f32, planting: glam::Vec2) -> f32 {
         if a[3] == 0.0 { return a[0] * strength * (phase * a[1] + a[2]).sin(); }
         let local = phase - along * (std::f32::consts::TAU / (120.0 * crate::wind::GUST_SPEED_MPS));
-        crate::wind::branch_angle(a[3] * scale, a[0], a[2], local, strength)
+        crate::wind::branch_angle(a[3] * scale, a[0], a[2], local, strength, planting)
     }
 
     #[test]
@@ -860,7 +860,7 @@ impl Runtime {
                 let mut travel = 0.0;
                 for tick in 0..14400 {
                     let phase = tick as f32 * (std::f32::consts::TAU / 14400.0);
-                    let at = |s| joint_angle(a, phase, s, 2.0, 1.0);
+                    let at = |s| joint_angle(a, phase, s, 2.0, 1.0, glam::Vec2::ZERO);
                     let full = at(1.0);
                     let breeze = at(strength);
                     assert!(breeze.abs() <= full.abs());
@@ -873,7 +873,7 @@ impl Runtime {
         // Zero reach selects the unchanged root and basal-shear path.
         let root = crate::part_wind::growth_angle(None, 0.6);
         for angle in [root, 0.2] {
-            assert_eq!(joint_angle([angle, 2., 0.5, 0.], 0.25, 0.35, 2., 1.),
+            assert_eq!(joint_angle([angle, 2., 0.5, 0.], 0.25, 0.35, 2., 1., glam::Vec2::ZERO),
                        angle * 0.35 * 1.0f32.sin());
         }
     }
@@ -899,22 +899,58 @@ impl Runtime {
         assert_eq!(branches.map(|b| b.animation[3]), [0., 4., 0.5, 1.5]);
 
         let angle = crate::part_wind::growth_angle(Some(0), 0.6);
-        let twig = branch_cycles(angle, 0.5);
-        assert!(twig > branch_cycles(angle, 4.0));
-        assert!(twig > branch_cycles(angle, 0.5 * 2.0));
-        assert!(twig > branch_cycles(crate::part_wind::growth_angle(Some(0), 0.8), 0.5));
-        assert_eq!(branch_cycles(0.6, 0.01), 96.0);
-        assert_eq!(branch_cycles(0.01, 100.0), 7.0);
+        let rate = |angle, reach| branch_cycles(angle, reach, 2.75, glam::Vec2::ZERO).0[0];
+        let twig = rate(angle, 0.5);
+        assert!(twig > rate(angle, 4.0));
+        assert!(twig > rate(angle, 0.5 * 2.0));
+        assert!(twig > rate(crate::part_wind::growth_angle(Some(0), 0.8), 0.5));
         let a = [angle, 11., 2.75, 0.5];
         for tick in 0..=120 * 120 {
             let phase = tick as f32 * (std::f32::consts::TAU / 14400.0);
-            let at = |strength| joint_angle(a, phase, strength, 2.0, 1.0);
+            let at = |strength| joint_angle(a, phase, strength, 2.0, 1.0, glam::Vec2::ZERO);
             assert_eq!(at(0.0), 0.0);
             assert!(at(1.0).abs() <= angle);
         }
-        let start = joint_angle(a, 0.0, 0.4, 2.0, 1.0);
-        assert!((start - joint_angle(a, std::f32::consts::TAU, 0.4, 2.0, 1.0)).abs() < 1e-5);
-        assert!((start - joint_angle(a, 0.0, 0.4, 4.0, 1.0)).abs() > 0.001);
+        let start = joint_angle(a, 0.0, 0.4, 2.0, 1.0, glam::Vec2::ZERO);
+        assert!((start - joint_angle(a, std::f32::consts::TAU, 0.4, 2.0, 1.0, glam::Vec2::ZERO)).abs() < 1e-5);
+        assert!((start - joint_angle(a, 0.0, 0.4, 4.0, 1.0, glam::Vec2::ZERO)).abs() > 0.001);
+    }
+
+    #[test]
+    fn branch_motion_separates_equal_limbs_and_neighbouring_plantings() {
+        use crate::wind::{branch_angle, branch_cycles};
+        use glam::Vec2;
+        use std::{collections::BTreeSet, f32::consts::TAU};
+        // Isolate local rotation. Equal length and identical wind would
+        // otherwise mask a dominant shared waveform behind phase offsets.
+        for (reach, angle) in [(0.01, 0.6), (0.5, 0.24), (3.0, 0.06), (100.0, 0.01)] {
+            let mut rates = BTreeSet::new();
+            let mut waves = Vec::<Vec<f32>>::new();
+            for tree in [Vec2::ZERO, Vec2::new(-8., 4.)] {
+                for joint in 0..12 {
+                    let phase = joint as f32 * TAU / 12.;
+                    let ([fast, slow], _) = branch_cycles(angle, reach, phase, tree);
+                    assert!(7 <= slow && slow < fast && fast <= 96);
+                    rates.insert(fast);
+                    let wave: Vec<_> = (0..512).map(|i| {
+                        branch_angle(reach, angle, phase, TAU * i as f32 / 512., 0.35, tree)
+                    }).collect();
+                    waves.push(wave);
+                }
+            }
+            assert!(rates.len() >= 6, "insufficient variation at reach {reach}");
+            let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| x*y).sum::<f32>();
+            let mut pairs = Vec::new();
+            for (i, wave) in waves.iter().enumerate() {
+                for other in &waves[..i] {
+                    pairs.push(dot(wave, other).abs() / (dot(wave, wave) * dot(other, other)).sqrt());
+                }
+            }
+            // Even anti-phase lock counts against independence.
+            let mean = pairs.iter().sum::<f32>() / pairs.len() as f32;
+            assert!(mean < 0.2, "mean absolute correlation {mean} at reach {reach}");
+            assert!(waves[..12].iter().zip(&waves[12..]).all(|(a,b)| a != b));
+        }
     }
 
     fn basal_reference(mut m:glam::Mat4,direction:glam::Vec2,angle:f32)->glam::Mat4 {
@@ -1226,12 +1262,13 @@ impl Runtime {
                     let mut m=matrix(spec.roots[slot.key[0]as usize].rows);
                     let axis=Vec3::new(-wind.direction.y,0.,wind.direction.x).normalize();let phase=(time/120.*std::f64::consts::TAU)as f32;
                     let scale = m.row(0).truncate().length();
+                    let planting = glam::Vec2::new(m.w_axis.x, m.w_axis.z);
                     for &b in chain.iter().rev() {
                         let p = spec.branches[b];
                         m *= matrix(p.rest);
                         let translation = m.w_axis;
                         let along = translation.x * wind.direction.x + translation.z * wind.direction.y;
-                        let angle = joint_angle(p.animation, phase, wind.strength, along, scale);
+                        let angle = joint_angle(p.animation, phase, wind.strength, along, scale, planting);
                         if p.info[3] == 1 {
                             m = basal_reference(m, wind.direction, angle);
                         } else {

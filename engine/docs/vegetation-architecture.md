@@ -64,11 +64,19 @@ The full renderer layers three movements on a registered tree.
 - Main branches pivot at their forks. A side branch inherits its
   support's rotation and turns about its own base. Smaller twigs follow
   that second joint. The GPU forest and baked trees share
-  `branch_wind.wgsl`. Reach and flexibility determine how quickly each
-  branch responds to the gust. Long branches swing more slowly.
+  `branch_wind.wgsl`. Reach and flexibility set the frequency range.
+  Long branches generally swing more slowly.
 - Folded foliage cards follow their supporting wood. Within a card,
   leaves and needles turn around individual projected attachments.
   Excursion scales with distance from that attachment.
+
+Each joint combines two oscillations with weights 0.62 and 0.38.
+The branch's fixed phase and the planting's XZ position, rounded to
+a quarter metre, select both rates and starting angles. This separates
+siblings of equal length and neighbouring copies of the same mesh.
+The moving fork only affects when a gust arrives. The joint uses
+whole cycles over 120 seconds, from 7 to 96, so the wind loops smoothly.
+The Rust sampler and both GPU paths use the same integer calculation.
 
 `Scene::register_tree_wind` builds one rig per mesh from the woodland
 baker's connected rings of bark vertices. The flat foot stays rooted.

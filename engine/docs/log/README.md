@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Independent branch frequencies in Lido Gardens on Mancave, 15 December](2026-12-15-vegetation-branch-frequency.md)
 - [Branch joints on baked woodland trees on Mancave, 15 December](2026-12-15-vegetation-branch-rig.md)
 - [Branch and leaf movement in Lido Gardens on Mancave, 15 December](2026-12-15-wind-balance.md)
 - [Reading individual leaves in a breeze on Mancave, 15 December](2026-12-15-individual-leaves.md)

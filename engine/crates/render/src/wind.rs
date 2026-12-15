@@ -50,18 +50,28 @@ impl Default for WindState {
     }
 }
 // CPU counterpart of branch_wind.wgsl for picking and pose diagnostics.
-pub(crate) fn branch_cycles(angle: f32, reach: f32) -> f32 {
+pub(crate) fn branch_cycles(angle: f32, reach: f32, phase: f32, planting: Vec2) -> ([u32; 2], Vec2) {
+    // Keep both rates and offsets stable across pose evaluation, cameras and
+    // frames. The world position belongs to the planting, never the bent wood.
+    let cell = (planting * 4. + Vec2::splat(0.5)).floor().as_ivec2();
+    let key = phase.to_bits() ^ (cell.x as u32).wrapping_mul(0x9e3779b9)
+        ^ (cell.y as u32).wrapping_mul(0x85ebca6b);
+    let h = (key ^ (key >> 16)).wrapping_mul(0x7feb352d);
+    let seed = h ^ (h >> 15);
     let flex = (angle / 0.6).clamp(0., 1.);
-    ((18. + 48. * flex) / reach.max(0.10).sqrt() + 0.5).floor().clamp(7., 96.)
+    let band = ((18. + 48. * flex) / reach.max(0.10).sqrt() + 0.5).floor().clamp(12., 60.) as u32;
+    let fast = (band * (17 + (seed & 15)) + 10) / 20;
+    let slow = 7 + (fast - 8) * (4 + ((seed >> 4) & 7)) / 16;
+    let offset = Vec2::new(((seed >> 8) & 4095) as f32, (seed >> 20) as f32)
+        * (std::f32::consts::TAU / 4096.);
+    ([fast, slow], offset)
 }
 
-pub(crate) fn branch_angle(reach: f32, max_angle: f32, phase: f32, local: f32, strength: f32) -> f32 {
-    let cycles = branch_cycles(max_angle, reach);
-    let mix = 0.32 + 0.4 * (max_angle / 0.6).clamp(0., 1.);
-    let wave = (1. - mix) * (9. * local).sin() + mix * (cycles * local + phase).sin();
+pub(crate) fn branch_angle(reach: f32, max_angle: f32, phase: f32, local: f32, strength: f32, planting: Vec2) -> f32 {
+    let ([fast, slow], offset) = branch_cycles(max_angle, reach, phase, planting);
+    let wave = 0.62 * (fast as f32 * local + offset.x).sin() + 0.38 * (slow as f32 * local + offset.y).sin();
     max_angle * strength * (1. + 0.75 * (1. - strength)) * wave
 }
-
 impl WindState {
     pub fn validated(&self) -> Result<Self, String> {
         if !self.time_seconds.is_finite() || !self.direction.is_finite()
@@ -152,7 +162,7 @@ impl WindState {
         let joint = |id: u32| {
             let [x, y, z, offset] = scene.tree_rig[id as usize - 1].map(f32::from_bits);
             let [reach, max_angle, _, heading] = scene.tree_rig[id as usize].map(f32::from_bits);
-            let angle = branch_angle(reach * inst.scale, max_angle, offset, local, strength);
+            let angle = branch_angle(reach * inst.scale, max_angle, offset, local, strength, xz);
             let axis = Vec3::new(-heading.sin(), 0., heading.cos());
             let rot = Quat::from_axis_angle(axis, angle);
             let pivot = Vec3::new(x, y, z);
