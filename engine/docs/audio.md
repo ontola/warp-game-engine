@@ -142,11 +142,12 @@ db = 0.3             # level to one loudness
   Use a synth patch or subtitles while `sound.recorded(name)` is false.
   The web loader skips dataset rows and user-authored cloud projects.
   Bundle dataset recordings and clips required for offline play.
-- `warp run` fetches missing files in the background (with the system's
+- `warp run` fetches missing remote files in the background (with the system's
   `curl`) into the user cache (`WARP_SAMPLES_CACHE` overrides it) and checks
-  each hash; `warp samples DIR` does it in the foreground, `--bundle` copies
-  them into `DIR/samples/` for a package (gitignored), `--credits` prints
-  who made them.
+  each hash. `warp samples DIR` also verifies existing files in the foreground.
+  `--bundle` copies remote recordings into `DIR/samples/` for a package
+  (gitignored). Local recordings already at their locked paths ship once.
+  `--credits` prints who made them.
 - A group replaces the synth patch of the same name once its file is here:
   `sound.play("groan")` plays a different recording each time (never the
   same twice in a row), else `sounds/groan.luau`. A recording takes only
@@ -158,6 +159,69 @@ db = 0.3             # level to one loudness
   touches the game's random numbers).
 - Pick sources whose licence allows it: Dead Miles uses only CC0 rows of a
   public Freesound mirror (games/dead-miles/samples.lock).
+
+### Required voices and private originals
+
+Use the [Donut Patrol recording manifest](../../games/warp-theft-auto/scripts/recordings.toml)
+for short dialogue. Each `[take.ID]` names exactly one `[[sample]]` of the same
+name in `samples.lock`. The lock pins the edited `assets/audio/ID.ogg`, SHA-256
+and credits. The manifest pins the original MP3 hash and edit timing and
+records provenance and rights. Keep the MP3s outside the checkout.
+The player loads only the edited files through the normal local path.
+Use the background HTTPS route above for optional audio with separate
+distribution rights. Provide a synth or subtitle fallback for that route.
+
+**Development and packaging** (Python 3.11+). The two pilot Oggs still ship
+in Git until the private bucket and a fresh developer checkout have both
+been verified. A checkout without the clips needs a directory of
+`<sha256>.ogg` files supplied by the build service. To prepare it locally,
+run these commands at the repository root.
+
+```sh
+export WARP_RECORDINGS_DIR=/path/outside/checkout/cooked
+python3 engine/tools/recordings.py games/warp-theft-auto
+python3 -B games/warp-theft-auto/scripts/bake_movie_audio.py --check
+cargo test --locked -p warp --test theft_auto_audio --test theft_auto_patrol
+```
+
+The browser, Android and Windows packagers can stage directly into their
+output. With `WARP_RECORDINGS_DIR` set, every required file must be present
+there. Any differing local copy also fails. Without it, the locked paths
+must already exist. A player cache cannot fill gaps in a release.
+The [release check](play-release.md) reads the packaged bytes again and
+runs both arrests against the bundled game with an empty sample cache.
+
+**Private storage** (trusted operator, Python 3.11+, `boto3>=1.36,<2`).
+Use the existing private store bucket. No store-media database entry,
+public ACL or presigned link is involved. The archive job alone uses the
+store's five `GAMENIGHT_MEDIA_S3_*` environment settings. Supply
+`ID.mp3` files in a private directory. Verify the bake before archiving.
+
+```sh
+game=games/warp-theft-auto
+python3 -B "$game/scripts/bake_movie_audio.py" --check --arrest-source "$ORIGINALS"
+python3 engine/tools/archive_recordings.py archive "$game" --originals "$ORIGINALS" --s3
+```
+
+For a local rehearsal replace `--s3` with `--directory "$PRIVATE_ROOT"`.
+The same layout lives under `store-media/warp-recordings/v1/` in S3.
+Each file is named by its full SHA-256. `private/originals/` holds the MP3s,
+`private/receipts/` the JSON rights and source-to-edit mapping, and
+`cooked/` the release Oggs. Uploads require conditional PUT support.
+The tool reads back every object, including existing keys. Limit each
+take to 64 MiB. Keep old keys for supported releases and include this prefix
+in private backups. Backups based only on the store's SQL rows omit these objects.
+
+Give the build reader only GetObject on `cooked/*`. Set
+`WARP_RECORDINGS_S3_ENDPOINT`, `WARP_RECORDINGS_S3_REGION` and
+`WARP_RECORDINGS_S3_BUCKET` as variables and the corresponding
+`WARP_RECORDINGS_S3_ACCESS_KEY` and `WARP_RECORDINGS_S3_SECRET_KEY` as
+secrets in the fetch step only. Test the reader separately with
+`python3 engine/tools/archive_recordings.py fetch "$game" --directory "$WARP_RECORDINGS_DIR"`.
+Setting the bucket variable enables this step on trusted main builds.
+Pull requests receive no storage credentials. Before removing tracked
+clips, provide a verified staging source for those checks and developers,
+and verify a clean build with the originals and both tracked Oggs absent.
 
 ## The procedural synth: `audio::synth`
 

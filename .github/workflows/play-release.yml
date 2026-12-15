@@ -28,9 +28,13 @@ on:
       - 'engine/crates/warp/tests/theft_auto.rs'
       - 'engine/crates/warp/tests/theft_auto_flight.rs'
       - 'engine/crates/warp/tests/theft_auto_apache_combat.rs'
+      - 'engine/crates/warp/tests/theft_auto_patrol.rs'
       - 'engine/docs/kit.md'
       - 'engine/tools/build-web.py'
       - 'engine/tools/play-release.py'
+      - 'engine/tools/recordings.py'
+      - 'engine/tools/archive_recordings.py'
+      - '.github/actions/fetch-recordings/**'
       - 'engine/tools/play-smoke*.cjs'
       - 'engine/tools/follow-smoke.cjs'
       - 'engine/tools/hlsl-check.py'
@@ -122,6 +126,12 @@ jobs:
           curl -fsSL https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.8.2505/linux_dxc_2025_05_24.x86_64.tar.gz | tar xz -C "$RUNNER_TEMP/dxc"
           echo "DXC=$RUNNER_TEMP/dxc/bin/dxc" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=$RUNNER_TEMP/dxc/lib" >> "$GITHUB_ENV"
+      - name: Fetch edited recordings on trusted main
+        if: steps.exists.outputs.found == 'false' && github.ref == 'refs/heads/main' && hashFiles('.github/actions/fetch-recordings/action.yml') != '' && vars.WARP_RECORDINGS_S3_BUCKET != ''
+        uses: ./.github/actions/fetch-recordings
+        with:
+          access-key: ${{ secrets.WARP_RECORDINGS_S3_ACCESS_KEY }}
+          secret-key: ${{ secrets.WARP_RECORDINGS_S3_SECRET_KEY }}
       - name: Build and check
         if: steps.exists.outputs.found == 'false'
         run: python3 engine/tools/play-release.py build --native-tests --browser --hlsl --firefox

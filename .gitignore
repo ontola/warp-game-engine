@@ -6,6 +6,8 @@ __pycache__/
 gpu-out/
 engine/webxr/node_modules/
 games/*/samples/
+# Private recording sources stay outside the checkout.
+games/warp-theft-auto/**/*.[mM][pP]3
 
 # Store clips are rendered from preview.json, never committed.
 **/build/preview/

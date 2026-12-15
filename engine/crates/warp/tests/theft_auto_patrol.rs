@@ -15,7 +15,10 @@ fn eval(game: &mut LuaGame, script: &str) {
 }
 
 fn patrol() -> LuaGame {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto");
+    // Cargo runs integration tests in the crate directory. Resolve a relative
+    // bundle override from the workspace root, just like the normal game path.
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
+        .join(std::env::var_os("WARP_TEST_PATROL_GAME").unwrap_or_else(|| "games/warp-theft-auto".into()));
     let options = Overrides { players: Some(2), fresh: true, ..Default::default() };
     let mut game = LuaGame::load(&dir, &options, None).unwrap();
     game.echo = false;
@@ -122,12 +125,26 @@ fn shared_bank_pursuit_hands_off_to_air_response_then_returns_to_the_beat() {
 }
 
 fn check_shoulder_shot(game: &mut LuaGame, seat: usize) {
+    let (clip, greeting) = if seat == 1 { ("arrest_frank", "Sorry, Frank.") } else { ("arrest_officer", "Sorry, officer.") };
+    let explanation = "I've gotta take you to see the commissioner.";
+    let caption = |game: &LuaGame, line: &str| {
+        game.core().hud.iter().any(|item| matches!(item, warp::api::HudItem::Text { text, .. } if text == line))
+    };
+    assert!(game.core().sounds.bank.is_sampled(clip), "{clip} must be ready before the scene");
     // Sample the whole move from the chase camera, including a driver
     // stepping out of the car. A good final frame can still hide a cut.
     let mut previous = game.core().roster[seat-1].cam;
     game.core().sounds.record = Some(Vec::new());
-    for _ in 0..120 {
+    for frame in 1..=120 {
         tick(game, 1);
+        // 1.62 seconds lies between ticks 97 and 98 at 60 Hz.
+        if matches!(frame, 97 | 98) {
+            game.core().hud.clear();
+            eval(game, "draw()");
+            let started = game.core().sounds.record.as_ref().unwrap().iter().any(|e| e.name == clip);
+            assert_eq!(started, frame == 98, "{clip} on tick {frame}");
+            assert_eq!(caption(game, greeting), started, "{greeting} on tick {frame}");
+        }
         let next = game.core().roster[seat-1].cam;
         assert!(next.pos.distance(previous.pos)<0.35 && next.target.is_finite()
             && (next.fov-previous.fov).abs()<3., "camera jumped {previous:?} -> {next:?}");
@@ -154,18 +171,33 @@ fn check_shoulder_shot(game: &mut LuaGame, seat: usize) {
         assert(px>fx and px<x+.9*w and py>fy and py<y+.95*h)
         draw()
     "#));
-    let (clip, greeting) = if seat == 1 { ("arrest_frank", "Sorry, Frank.") } else { ("arrest_officer", "Sorry, officer.") };
-    let caption = |game: &mut LuaGame, line: &str| {
-        assert!(game.core().hud.iter().any(|item| matches!(item, warp::api::HudItem::Text { text, .. }
-            if text == line)), "missing {line}");
-    };
-    caption(game, greeting);
+    assert!(caption(game, greeting));
+    // The console cannot import modules. Exercise the shipped curve reader
+    // with the bundle's own jaw samples across the breath between sentences.
+    let module = |name: &str| std::fs::read_to_string(game.core().world.dir().join(format!("{name}.module.luau"))).unwrap();
+    let check_jaw = format!(r#"
+        local function require(name)
+            assert(name=="movie_mouth")
+            {}
+        end
+        local audio=(function()
+            {}
+        end)()
+        local function jaw(at) return audio.clipLevel("{clip}",at) end
+        assert(jaw(.40)>.5 and jaw(1.50)==0 and jaw(1.68)>.4 and jaw(3.90)==0)
+    "#, module("movie_mouth"), module("movie_sound"));
+    eval(game, &check_jaw);
+    // The second caption starts at 3.22 seconds, between ticks 193 and 194.
+    tick(game, 73);
+    game.core().hud.clear();
+    eval(game, "draw()");
+    assert!(caption(game, greeting) && !caption(game, explanation));
     // The officer holds the pose before the fade. Only the cut to the
     // tower may release the unit, its vehicle and the cuffed player.
-    tick(game, 75);
+    tick(game, 1);
     game.core().hud.clear();
     eval(game, "assert(state.job.custody and state.fleet.internalAffairs and not state.job.intro); draw()");
-    caption(game, "I've gotta take you to see the commissioner.");
+    assert!(!caption(game, greeting) && caption(game, explanation));
     for _ in 0..240 {
         tick(game, 1);
         if game.luau("return state.job.intro~=nil").unwrap()=="true" {

@@ -1,0 +1,16 @@
+# Private originals. The file IDs also name the cooked takes in samples.lock.
+# onset is the start of "I've" in seconds in each untrimmed MP3.
+[archive]
+production = "Donut Patrol"
+recorded = "2026-12-15"
+source = "ElevenLabs Text to Speech, Eleven v4, Roger (CwhRBWXzGAHq8TQ4Fs17), 44.1 kHz MP3"
+rights = "On 2026-12-15 the project owner confirmed a paid account and permission to publish the edited voices in Donut Patrol. Keep the original exports private."
+terms = ["https://elevenlabs.io/terms-of-use-eu", "https://elevenlabs.io/elevenapi-terms"]
+
+[take.arrest_frank]
+source_sha256 = "995bb37358c3eee4a7a65a8a5f9ae3142587e39beee004952c78e0bb9112cba6"
+onset = 1.95
+
+[take.arrest_officer]
+source_sha256 = "f41e036ed74b6436e66b55ff6591ba5621b1c7412a63ae4580c3de5f44815da3"
+onset = 1.93

@@ -256,7 +256,8 @@ The seed controls lot dimensions, building heights, facade palettes, rooflines a
 Run these checks from the workspace root. The mission test boards the lift, checks the three reserved profiles on floor 13 and completes the flight objectives. The ruins test tracks the shop, its pavement and the surviving neighbour through the four damage stages.
 
 ```sh
-cargo test --locked -p warp --test theft_auto_objectives --test theft_auto_panel --test theft_auto_ruins --test theft_auto_street --test theft_auto_audio
+python -B engine/tools/recordings.py games/warp-theft-auto
+cargo test --locked -p warp --test theft_auto_objectives --test theft_auto_panel --test theft_auto_ruins --test theft_auto_street --test theft_auto_audio --test theft_auto_patrol
 python -B games/warp-theft-auto/scripts/bake_movie_audio.py --check
 ```
 

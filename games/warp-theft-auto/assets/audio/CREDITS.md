@@ -29,12 +29,18 @@ second subtitle appears at 3.22 s. Each take keeps its own pitch, pace and
 breath. The edit removes quiet padding and shortens the pause between
 sentences. The decoded clips drive the jaw at 25 samples per second.
 
-The normal movie bake reuses both recordings. To rebuild them with FFmpeg
+The normal movie bake reuses both recordings. The private exports stay
+outside the game. The [archive and build guide](../../../../engine/docs/audio.md#required-voices-and-private-originals)
+describes the SHA-256 checks and offline packages. The original hashes
+and speech onsets live in `scripts/recordings.toml`.
+
+To rebuild missing recordings with Python 3.11+ and FFmpeg
 8.1.2, put the original 44.1 kHz MP3 exports in a separate directory as
 `arrest_frank.mp3` and `arrest_officer.mp3`. From the game directory run
 `python -B scripts/bake_movie_audio.py --arrest-only --arrest-source DIR`.
-The script checks the original hashes before writing. Add `--check` to
-compare the export bake with the packaged files without changing anything.
+The script checks both source and output hashes before restoring missing
+clips. Add `--check` to compare the export bake with the lock, any local
+copies and the jaw curves without changing anything.
 With just `--check`, the script verifies the local audio, subtitle cut,
 lock and jaw curves without the exports or an ElevenLabs account.
 

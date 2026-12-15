@@ -132,9 +132,13 @@ impl File {
     }
 
     pub fn read_clip(&self, path: &Path) -> Result<audio::sfx::Clip, String> {
+        audio::sfx::decode_any(&self.read_verified(path)?)
+    }
+
+    fn read_verified(&self, path: &Path) -> Result<Vec<u8>, String> {
         let bytes = vfs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
         self.verify(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-        audio::sfx::decode_any(&bytes)
+        Ok(bytes)
     }
 
     fn verify(&self, bytes: &[u8]) -> Result<(), String> {
@@ -181,31 +185,51 @@ fn fetch_one(lock: &Lock, f: &File) -> Result<Vec<u8>, String> {
     get(audio)
 }
 
-/// Fetch every listed file that is not here yet into `into` (the cache, or
-/// the game's `samples/` for a bundle). Returns one line per file fetched.
+/// Verify every listed recording. Fetch missing remote files into the cache
+/// or the game's `samples/` for a bundle. A local `path` already ships as is.
 pub fn fetch(game: &Path, into: Option<&Path>, say: &mut dyn FnMut(String)) -> Result<usize, String> {
+    fetch_with_cache(game, into, cache_dir().as_deref(), say)
+}
+
+fn fetch_with_cache(game: &Path, into: Option<&Path>, cache: Option<&Path>, say: &mut dyn FnMut(String)) -> Result<usize, String> {
     let Some(lock) = read(game)? else { return Ok(0) };
-    let dir = match into { Some(d) => d.to_path_buf(), None => cache_dir().ok_or("no cache directory")? };
+    let samples = game.join("samples");
     let mut errors = Vec::new();
     let mut got = 0;
     for (id, f) in &lock.file {
-        let target = dir.join(&f.sha256);
-        if target.is_file() { continue; }
-        if into.is_some() {
-            if let Some(have) = f.find(game) {
-                std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-                std::fs::copy(&have, &target).map_err(|e| format!("{} -> {}: {e}", have.display(), target.display()))?;
-                say(format!("samples: copied {id} from {}", have.display()));
-                got += 1;
-                continue;
+        // Older packages can contain both the named file and a hash copy.
+        // Check the bytes we ship, even when the user's cache is warm.
+        let bundled = into.unwrap_or(&samples).join(&f.sha256);
+        let mut packaged = false;
+        for path in f.path.iter().map(|p| game.join(p)).chain([bundled]) {
+            if vfs::is_file(&path) {
+                if let Err(e) = f.read_verified(&path) { errors.push(format!("{id}: {e}")); }
+                packaged = true;
             }
-        } else if f.find(game).is_some() { continue; }
-        match fetch_one(&lock, f).and_then(|b| f.verify(&b).map(|_| b)) {
+        }
+        if packaged { continue; }
+        if let Some(path) = &f.path && f.url.is_none() && f.source.is_none() {
+            errors.push(format!("{id}: required recording {} is missing; stage it in the game folder", path.display()));
+            continue;
+        }
+        let cached = cache.map(|d| d.join(&f.sha256)).filter(|p| p.is_file());
+        let bytes = match &cached {
+            Some(path) => f.read_verified(path),
+            None => fetch_one(&lock, f).and_then(|b| f.verify(&b).map(|_| b)),
+        };
+        match bytes {
+            Ok(_) if cached.is_some() && into.is_none() => continue,
             Ok(b) => {
-                std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+                let dir = into.or(cache).ok_or("no cache directory")?;
+                let target = dir.join(&f.sha256);
+                std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
                 let tmp = dir.join(format!("{}.part", f.sha256));
                 std::fs::write(&tmp, &b).and_then(|_| std::fs::rename(&tmp, &target)).map_err(|e| format!("{}: {e}", target.display()))?;
-                say(format!("samples: fetched {id} ({} kB, {})", b.len() / 1024, f.license));
+                if let Some(path) = cached {
+                    say(format!("samples: copied {id} from {}", path.display()));
+                } else {
+                    say(format!("samples: fetched {id} ({} kB, {})", b.len() / 1024, f.license));
+                }
                 got += 1;
             }
             Err(e) => errors.push(format!("{id}: {e}")),
@@ -341,6 +365,73 @@ mod tests {
         let y = cut(&all, &one);
         assert_eq!(y[0], 0.0);
         assert!((y[sr] - all[sr + sr / 2] * 0.501).abs() < 0.01);
+    }
+
+    #[test]
+    fn required_recordings_ship_once_and_cannot_come_from_the_user_cache() {
+        let root = std::env::temp_dir().join(format!("warp-required-audio-{}", std::process::id()));
+        let game = root.join("game");
+        let cache = root.join("cache");
+        let bundle = game.join("samples");
+        let clip = game.join("line.ogg");
+        let bytes = b"staged recording";
+        let hash = sha256(bytes);
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join(&hash), bytes).unwrap();
+        std::fs::write(game.join(LOCK), format!(r#"
+            [file.line]
+            path = "line.ogg"
+            sha256 = "{hash}"
+            license = "MIT"
+        "#)).unwrap();
+        let fetch = |into| fetch_with_cache(&game, into, Some(&cache), &mut |_| {});
+        for into in [None, Some(bundle.as_path())] {
+            assert!(fetch(into).unwrap_err().contains("required recording line.ogg is missing"));
+        }
+        std::fs::write(&clip, b"wrong").unwrap();
+        assert!(fetch(Some(&bundle)).unwrap_err().contains("SHA-256"));
+        std::fs::write(&clip, bytes).unwrap();
+        assert_eq!(fetch(Some(&bundle)).unwrap(), 0);
+        assert!(!bundle.exists());
+        // A previous bundle can have a hash copy alongside or instead of the path.
+        std::fs::create_dir(&bundle).unwrap();
+        std::fs::write(bundle.join(&hash), bytes).unwrap();
+        assert_eq!(fetch(Some(&bundle)).unwrap(), 0);
+        std::fs::remove_file(clip).unwrap();
+        assert_eq!(fetch(Some(&bundle)).unwrap(), 0);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn cached_and_bundled_recordings_are_checked_before_reuse() {
+        let root = std::env::temp_dir().join(format!("warp-cached-audio-{}", std::process::id()));
+        let game = root.join("game");
+        let cache = root.join("cache");
+        let bundle = game.join("samples");
+        let bytes = b"cached recording";
+        let hash = sha256(bytes);
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(game.join(LOCK), format!(r#"
+            [file.line]
+            url = "https://example.org/{hash}.ogg"
+            sha256 = "{hash}"
+            license = "MIT"
+        "#)).unwrap();
+        let fetch = |into| fetch_with_cache(&game, into, Some(&cache), &mut |_| {});
+        std::fs::write(cache.join(&hash), b"wrong").unwrap();
+        for into in [None, Some(bundle.as_path())] {
+            assert!(fetch(into).unwrap_err().contains("SHA-256"));
+        }
+        assert!(!bundle.exists());
+        std::fs::write(cache.join(&hash), bytes).unwrap();
+        assert_eq!(fetch(None).unwrap(), 0);
+        assert_eq!(fetch(Some(&bundle)).unwrap(), 1);
+        assert_eq!(std::fs::read(bundle.join(&hash)).unwrap(), bytes);
+        std::fs::write(bundle.join(&hash), b"wrong").unwrap();
+        assert!(fetch(Some(&bundle)).unwrap_err().contains("SHA-256"));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

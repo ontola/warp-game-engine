@@ -297,6 +297,7 @@ def copy_games(names):
     """games/NAME for each Luau game, with files.json (its files),
     games/index.json (the names) and games/library.json (the room's shelf:
     the store id, folder, title and player counts from gamenight.json): the page fetches these."""
+    import recordings
     out = OUT / 'games'
     browser_games = []
     for manifest, entry, cover in args.web_game:
@@ -318,14 +319,20 @@ def copy_games(names):
         src = ROOT / 'games' / name
         if not (src / 'main.luau').exists():
             sys.exit(f'games/{name}: not a Luau game (no main.luau)')
+        # Stage verified game-only bytes directly into the output. A clean
+        # checkout can build from a private worker's cooked directory.
+        required = recordings.stage(src, out / name)
         files = sorted(str(p.relative_to(src)).replace(os.sep, '/') for p in src.rglob('*')
                        if p.is_file() and p.relative_to(src).parts[0] not in SKIP
                        and (p.suffix != '.md' or p.stem.upper() in {'CREDITS', 'LICENSE', 'NOTICE'})
                        # Store media (clip, cover, screenshots) and editor types: not played.
                        and p.relative_to(src).parts[:2] != ('assets', 'gamenight') and not p.name.endswith('.d.luau'))
         for rel in files:
+            if rel in required:
+                continue
             (out / name / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(src / rel, out / name / rel)
+        files = sorted(set(files).union(required))
         (out / name / 'files.json').write_text(json.dumps(files))
         # The cover (portrait PNG, 360x480) for the room's catalog; the rest
         # of the store media stays out.
@@ -334,7 +341,7 @@ def copy_games(names):
         # A gameplay screenshot for the room's TV (the store's gameplay.png).
         shot = src / 'assets' / 'gamenight' / 'gameplay.png'
         if shot.exists(): shutil.copy(shot, out / name / 'screenshot.png')
-        kb = sum((src / f).stat().st_size for f in files) / 1024
+        kb = sum((out / name / f).stat().st_size for f in files) / 1024
         print(f'build/web/games/{name}: {len(files)} files, {kb:.0f} KB')
         meta = json.loads((src / 'gamenight.json').read_text()) if (src / 'gamenight.json').exists() else {}
         players = meta.get('players', {})
@@ -346,7 +353,7 @@ def copy_games(names):
                          'keyboard': players.get('keyboard') is True, 'mouse': players.get('mouse') is True, 'shared_keyboard': players.get('shared_keyboard', 1),
                          # Bots the game brings itself (game.toml): they fill seats people leave empty.
                          # An open beta (gamenight.json "beta": true): the room labels it and asks the table for feedback afterwards.
-                         'beta': meta.get('beta') is True, 'version': str(meta.get('version') or files_version(src, files)),
+                         'beta': meta.get('beta') is True, 'version': str(meta.get('version') or files_version(out / name, files)),
                          'bots': tomllib.loads((src / 'game.toml').read_text()).get('bots', 0) if (src / 'game.toml').exists() else 0})
     for name, game in ({} if args.luau_only else RUST_GAMES).items():
         # A Rust game built into the engine (lobbies/game-room/host/src/builtin.rs):

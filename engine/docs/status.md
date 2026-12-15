@@ -33,7 +33,9 @@ street representations continue to share the same source body.
 Donut Patrol uses the optional `tailoring.caricature` setting and the
 `pat` pose to bring the pursuing officer into close-up at arrest.
 The [two arrest recordings](../../games/warp-theft-auto/assets/audio/CREDITS.md#donut-patrol-arrest)
-drive his jaw through `humans.voice` and play offline.
+drive his jaw through `humans.voice` and play offline. The
+[recording tools](audio.md#required-voices-and-private-originals) can stage
+both clips by hash from private storage. The tracked Oggs remain the default.
 Witnesses can report civilian casualties. Dispatch sends another officer if
 the first falls before making the arrest. Stopping a criminal on duty earns
 a bonus. After the hearing, the player takes a seat in Port Donuts. The

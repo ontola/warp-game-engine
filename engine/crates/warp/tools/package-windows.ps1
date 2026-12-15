@@ -10,6 +10,10 @@ $scriptsAtTop=@(Get-ChildItem -LiteralPath $gameRoot -File -Filter '*.luau' | Wh
 if(-not (Test-Path -LiteralPath (Join-Path $gameRoot 'main.luau')) -and $scriptsAtTop.Count -ne 1){throw "$Game has no main.luau (or one .luau file)"}
 $destination=[IO.Path]::GetFullPath($OutDirectory)
 if(Test-Path -LiteralPath $destination){throw 'Package output must be a new directory'}
+$recordings=Test-Path -LiteralPath (Join-Path $gameRoot 'scripts/recordings.toml')
+if($recordings -and (Get-ChildItem -LiteralPath $gameRoot -File -Recurse -Force -Filter '*.mp3')){
+  throw 'Keep original MP3s outside the game and build'
+}
 New-Item -ItemType Directory -Path $destination | Out-Null
 Copy-Item -LiteralPath (Resolve-Path -LiteralPath $Executable).Path -Destination (Join-Path $destination 'warp.exe')
 Copy-Item -LiteralPath $gameRoot -Destination (Join-Path $destination 'game') -Recurse
@@ -19,6 +23,10 @@ if(Test-Path -LiteralPath $scripts){Remove-Item -LiteralPath $scripts -Recurse}
 # Recordings a samples.lock lists travel inside the package (fetched and
 # hash-checked here), so players never download them.
 $packaged=Join-Path $destination 'game'
+if($recordings){
+  & python (Join-Path $PSScriptRoot '../../../tools/recordings.py') $gameRoot --dest $packaged
+  if($LASTEXITCODE -ne 0){throw 'Failed to stage verified recordings'}
+}
 if(Test-Path -LiteralPath (Join-Path $packaged 'samples.lock')){
   # warp.exe is a GUI-subsystem program: PowerShell only waits for it (and
   # sets $LASTEXITCODE) when its output is piped.

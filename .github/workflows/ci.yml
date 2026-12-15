@@ -63,7 +63,7 @@ jobs:
         if: fromJSON(needs.scope.outputs.plan).rust
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q libasound2-dev libudev-dev mesa-vulkan-drivers
+          sudo apt-get install -y -q libasound2-dev libudev-dev mesa-vulkan-drivers ffmpeg
           rustup toolchain install stable --profile minimal
           rustup default stable
       - uses: Swatinem/rust-cache@v2
@@ -71,6 +71,18 @@ jobs:
         with:
           shared-key: native-tests
           save-if: ${{ github.event_name == 'push' }}
+      - name: Fetch edited recordings on trusted main
+        if: fromJSON(needs.scope.outputs.plan).rust && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.WARP_RECORDINGS_S3_BUCKET != ''
+        uses: ./.github/actions/fetch-recordings
+        with:
+          access-key: ${{ secrets.WARP_RECORDINGS_S3_ACCESS_KEY }}
+          secret-key: ${{ secrets.WARP_RECORDINGS_S3_SECRET_KEY }}
+      - name: Check offline dialogue and bake tests
+        if: fromJSON(needs.scope.outputs.plan).rust
+        run: |
+          python3 engine/tools/recordings.py games/warp-theft-auto
+          python3 -B games/warp-theft-auto/scripts/bake_movie_audio.py --check
+          python3 -B games/warp-theft-auto/scripts/test_bake_movie_audio.py
       - name: Rust and game tests
         if: fromJSON(needs.scope.outputs.plan).rust
         env:
@@ -79,7 +91,7 @@ jobs:
       - name: Tool tests
         if: '!cancelled() && fromJSON(needs.scope.outputs.plan).tools'
         run: |
-          python3 -m pip install --quiet --break-system-packages pillow
+          python3 -m pip install --quiet --break-system-packages pillow 'moto[s3]>=5,<6' 'boto3>=1.36,<2'
           python3 -m unittest discover -s engine/tools -p "test_*.py"
           python3 -m unittest discover -s engine/tools/host -p "test_*.py"
           bash -n engine/tools/host/install-play-sync.sh
@@ -130,8 +142,16 @@ jobs:
           ./build/hello-warp/warp.exe check build/hello-warp/game --ticks 600 | Out-Host
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path build/hello-warp/* -DestinationPath build/hello-warp-windows.zip
-      - name: Fetch the CC0 recordings once
+      - name: Fetch edited recordings on trusted main
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.WARP_RECORDINGS_S3_BUCKET != ''
+        uses: ./.github/actions/fetch-recordings
+        with:
+          access-key: ${{ secrets.WARP_RECORDINGS_S3_ACCESS_KEY }}
+          secret-key: ${{ secrets.WARP_RECORDINGS_S3_SECRET_KEY }}
+      - name: Stage required dialogue and fetch CC0 recordings
         run: |
+          python engine/tools/recordings.py games/warp-theft-auto
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           foreach ($game in 'dead-miles','warp-theft-auto') {
             & ./target/release/warp.exe samples games/$game | Out-Host
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

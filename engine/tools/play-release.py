@@ -24,8 +24,8 @@ The checks, each in release.json:
 - engine: the wasm, its JavaScript and the baked room light are there.
 - shelf: games/library.json has every default game (WARP_GAMES and
   RUST_GAMES in build-web.py).
-- files:<game>: each Luau game ships exactly the files of its folder at
-  this commit (nothing missing, nothing extra, byte for byte); built-in
+- files:<game>: each Luau game ships its tracked files plus locked offline
+  recordings (nothing missing, nothing extra, byte for byte); built-in
   Rust games ship every file their files.json names.
 - wta-apache: Warp Theft Auto has the two-seat Apache: the eight files of
   assets/apache (body, rotor, tail rotor, livery, credits), the gunner
@@ -84,8 +84,10 @@ APACHE_CODE = [
     ('apache_hud.module.luau', '', 'the gunner optic'),
     ('vehicles.module.luau', 'assets/apache/', 'the Apache airframe from assets/apache'),
     ('vehicles.module.luau', 'tag="seat"', 'the Apache seat mounts'),
-    ('instruments.module.luau', 'Apache gunner seat', 'boarding the gunner seat'),
-    ('instruments.module.luau', 'Apache pilot seat', 'boarding the pilot seat'),
+    # Check the actual boarding assignments. The mission HUD can hide both labels.
+    ('mobility.module.luau', 'car.gunner,p.flightRole=p.id,"gunner"', 'boarding the gunner seat'),
+    ('mobility.module.luau', 'p.flightRole="pilot"', 'boarding the pilot seat'),
+    ('instruments.module.luau', 'seat.flightRole=="gunner"', 'the crew-specific HUD'),
     ('instruments.module.luau', 'require("apache_hud")', 'the optic in the HUD'),
 ]
 NATIVE_TESTS = [
@@ -93,6 +95,8 @@ NATIVE_TESTS = [
     ('theft_auto_flight', 'gunner_holds_world_direction_when_pilot_turns_and_zooms_until_a_stop_binds'),
     ('theft_auto_apache_combat', 'both_apache_stations_can_fire_and_switch_pilots_independently'),
     ('theft_auto', 'shared_car_then_helicopter_with_an_abrupt_pilot_departure'),
+    ('theft_auto_patrol', 'internal_affairs_follows_the_accused_and_recalls_the_whole_unit'),
+    ('theft_auto_patrol', 'officer_reaches_the_stopped_drivers_door_and_leaves_the_partner_in_control'),
 ]
 
 
@@ -128,6 +132,7 @@ def luau_files(name):
 
 
 def check(web, sha=None):
+    import recordings
     results = []
 
     def note(name, ok, detail):
@@ -176,8 +181,14 @@ def check(web, sha=None):
             note(f'files:{name}', shipped and not absent, f'{len(shipped)} files' + (f', missing {absent[:5]}' if absent else ''))
             continue
         source = luau_files(name)
-        left_out = sorted(set(source) - set(shipped))
-        extra = sorted(set(shipped) - set(source))
+        try:
+            required = recordings.verify(ROOT / 'games' / name, web / 'games' / name)
+        except (OSError, KeyError, ValueError) as error:
+            note(f'files:{name}', False, f'offline recordings: {error}')
+            continue
+        expected = set(source).union(required)
+        left_out = sorted(expected - set(shipped))
+        extra = sorted(set(shipped) - expected)
         differ = [f for f in shipped if f in source and (web / 'games' / name / f).is_file()
                   and (web / 'games' / name / f).read_bytes() != (ROOT / 'games' / name / f).read_bytes()]
         ok = not (absent or left_out or extra or differ)
@@ -266,8 +277,12 @@ def hlsl_check():
 def native_tests():
     results = []
     for test, name in NATIVE_TESTS:
+        env = os.environ.copy()
+        if test == 'theft_auto_patrol':
+            env['WARP_TEST_PATROL_GAME'] = str(WEB / 'games/warp-theft-auto')
+            env['WARP_SAMPLES_CACHE'] = str(OUT / 'empty-audio-cache')
         run = subprocess.run(['cargo', 'test', '--locked', '--release', '-p', 'warp', '--test', test, '--', '--exact', name],
-                             cwd=ROOT, capture_output=True, text=True)
+                             cwd=ROOT, capture_output=True, text=True, env=env)
         passed = run.returncode == 0 and ' 1 passed' in run.stdout
         tail = (run.stdout + run.stderr).strip().splitlines()[-12:]
         results.append({'name': f'native:{test}::{name}', 'ok': passed, 'detail': 'passed' if passed else '\n'.join(tail)})
