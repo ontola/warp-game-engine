@@ -12,6 +12,32 @@ Warp contributors wrote the dialogue and generated the four speech clips offline
 
 From the game directory, run `python -B scripts/bake_movie_audio.py` with FFmpeg (8.1.2 with the flite filter and libvorbis for this bake). The script reads the dialogue and subtitle cues from `cinematic.module.luau`, places the second sentence at each subtitle cut, levels the voices and writes the five mono Vorbis clips. It measures the decoded audio 25 times a second for `movie_mouth.module.luau`. Use `--check` to verify the shipped audio, lock and jaw curves without synthesizing.
 
+## Donut Patrol arrest
+
+The two lines are original Donut Patrol dialogue. The arresting officer uses
+the stock American English voice Roger (`CwhRBWXzGAHq8TQ4Fs17`) in Eleven v4.
+Each line was generated in a single take on 15 December 2026 through
+[ElevenLabs Text to Speech](https://elevenlabs.io/text-to-speech) using the
+[ElevenCreative connector](https://elevenlabs.io/docs/eleven-creative/mcp)
+on a paid plan. The rendered recordings are subject to the
+[ElevenLabs terms](https://elevenlabs.io/terms-of-use-eu) and
+[ElevenAPI terms](https://elevenlabs.io/elevenapi-terms).
+
+The game reads only the local 32 kHz mono Vorbis clips. In
+`arrest_shot.module.luau` the officer starts speaking at 1.62 s and the
+second subtitle appears at 3.22 s. Each take keeps its own pitch, pace and
+breath. The edit removes quiet padding and shortens the pause between
+sentences. The decoded clips drive the jaw at 25 samples per second.
+
+The normal movie bake reuses both recordings. To rebuild them with FFmpeg
+8.1.2, put the original 44.1 kHz MP3 exports in a separate directory as
+`arrest_frank.mp3` and `arrest_officer.mp3`. From the game directory run
+`python -B scripts/bake_movie_audio.py --arrest-only --arrest-source DIR`.
+The script checks the original hashes before writing. Add `--check` to
+compare the export bake with the packaged files without changing anything.
+With just `--check`, the script verifies the local audio, subtitle cut,
+lock and jaw curves without the exports or an ElevenLabs account.
+
 ## Additional street voices for Port Meridian
 
 Each clip is an independent human vocal recording from a different source account. Each original is marked [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) on its source page. The authors are credited below. The nine performances use their original pitch and speed.

@@ -15,7 +15,8 @@ local greeting={
 	arrest_frank="Sorry, Frank.",
 	arrest_officer="Sorry, officer.",
 }
-local pause=1.36
+-- Both recorded takes keep a breath before "I've gotta".
+local pause=1.60
 local explanation="I've gotta take you to see the commissioner."
 local shot={duration=voiceAt+voiceDuration+1.25}
 

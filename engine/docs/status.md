@@ -32,6 +32,8 @@ loose waves on the GPU and tinted lids and lips. The fitted and distant
 street representations continue to share the same source body.
 Donut Patrol uses the optional `tailoring.caricature` setting and the
 `pat` pose to bring the pursuing officer into close-up at arrest.
+The [two arrest recordings](../../games/warp-theft-auto/assets/audio/CREDITS.md#donut-patrol-arrest)
+drive his jaw through `humans.voice` and play offline.
 
 [Adult DNA](warp-humans.md#adult-dna) drives crowd instances and fitted actors. Games can set height, weight, muscle, shape, frame, fat distribution, androgen-related traits, facial angularity and age or leave them seeded.
 
