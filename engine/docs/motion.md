@@ -73,6 +73,38 @@ impact impulse. The game decides when the impact occurs and whether to
 switch to ragdoll. The layer defaults off and is local to the actor's host.
 Its parameters are outside the network snapshot.
 
+### Ledges and vehicle seats
+
+The game owns movement and collision. Supply the feet position, yaw and
+pose progress each tick. The renderer solves both limbs on each side
+independently using the fitted lengths and interpolated targets. The
+existing human snapshot carries the pose, progress, grip and pitch.
+
+```lua
+-- Hang facing +Z with the ledge 36 cm ahead of the feet.
+humans.set(id, {pos = edge - vector.create(0, 1.80, 0.36),
+    yaw = 0, pose = "climb", t = 0, grip = vector.create(0, 1.80, 0.36)})
+```
+
+For `grab`, `climb` and `vault`, `grip.y` is the lip height relative to the
+feet and `grip.z` the signed distance to the lip along the actor's forward
+axis, in metres. Update both as the root moves. `grip.x` changes the hand
+half-span from 24.5 cm by up to 10 cm to alternate reach while traversing.
+A target out of reach is clamped. Supply `t` in the range 0 to 1.
+
+| Pose | Start | End |
+| --- | --- | --- |
+| `grab` | Beginning the reach | Hanging from the edge |
+| `climb` | Hanging, including a stationary hold at 0 | Standing on top |
+| `vault` | Launch from the approach | Feet on the far side |
+| `board` | Standing at the door | Seated |
+
+Use `pitch = -1` for the driver's door and `1` for the passenger's door in
+the boarding pose. For an exit, reverse progress. The examples in
+[parkour](../../games/warp-theft-auto/parkour.module.luau) and
+[boarding](../../games/warp-theft-auto/boarding.module.luau) place the root
+along the approach and handle transitions back to the normal controller.
+
 ## Decorative GPU swarm
 
 ```toml

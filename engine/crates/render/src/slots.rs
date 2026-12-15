@@ -142,6 +142,14 @@ impl Slots {
         self.touch(id.0);
     }
 
+    /// A mesh variant in the same local frame (e.g. a car with its door
+    /// removed) can still use the old transform. Ordinary mesh swaps snap.
+    pub fn keep_motion_on_remesh(&mut self, scene: &Scene, id: SlotId) {
+        if let Some(prev) = &mut self.prev[id.0] {
+            prev.first_cluster = scene.instances[self.first + id.0].first_cluster;
+        }
+    }
+
     /// Hide an occupied slot from the camera views in `mask` (bit i: view
     /// i); it still casts shadows. 0xff: a shadow-only object.
     pub fn hide_in_views(&mut self, scene: &mut Scene, id: SlotId, mask: u8) {
@@ -257,5 +265,11 @@ mod tests {
         assert!(between(&slots.prev[a.0].unwrap(), &scene.instances[slots.instance(a)], 0.5).is_none(), "standing still");
         slots.set(&mut scene, a, cube, Affine3A::from_translation(glam::Vec3::new(50.0, 0.0, 0.0)));
         assert!(between(&slots.prev[a.0].unwrap(), &scene.instances[slots.instance(a)], 0.5).is_none(), "a teleport snaps");
+        slots.tick(&scene);
+        let variant = scene.add_mesh(&crate::primitives::cube(m).mesh());
+        slots.set(&mut scene, a, variant, Affine3A::from_translation(glam::Vec3::X * 51.0));
+        assert_eq!(slots.pose_at(&scene, a, 0.5).unwrap().1.x, 51.0);
+        slots.keep_motion_on_remesh(&scene, a);
+        assert_eq!(slots.pose_at(&scene, a, 0.5).unwrap().1.x, 50.5);
     }
 }

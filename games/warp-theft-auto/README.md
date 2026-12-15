@@ -29,6 +29,9 @@ A fresh round of the local build starts **The Cat's Cut** with a new city seed, 
 | --- | --- | --- |
 | Walk and look | WASD, mouse | Left and right sticks |
 | Sprint | Shift | RB |
+| Jump, vault or catch a ledge | Space | A |
+| Pull up from a hang | Space again | A again |
+| Traverse a ledge or let go | Move along the wall or away from it | Push the left stick along or away from the wall |
 | Use the panel in the lift or skip the film on 13 | F or I | Y |
 | Move the fingertip | WASD | Left stick |
 | Confirm a different floor | Space, F or I | A or Y |
@@ -37,7 +40,7 @@ A fresh round of the local build starts **The Cat's Cut** with a new city seed, 
 | Stories | R, arrows and Space | X, D-pad and A |
 | Edit a Luau story or West Cape in the browser | F2 | |
 | Weapon wheel on foot | Hold Q, point with the mouse or use the left/right arrows, release Q to equip | Hold LB, point with the right stick or use the D-pad, release LB |
-| Aim and fire the equipped weapon on foot | Hold right mouse to aim, left-click or tap Space to fire | LT and RT |
+| Aim and fire the equipped weapon on foot | Hold right mouse to aim, left-click to fire | LT and RT |
 | Take a vehicle or get out | F | Y / North |
 | Accelerate or brake and reverse | W / S | RT / LT or left stick |
 | Steer and handbrake | A / D, Space | Left stick, A |
@@ -47,6 +50,12 @@ A fresh round of the local build starts **The Cat's Cut** with a new city seed, 
 | Start a Gnocchi Wave in free flight | Hold Tab | Hold Back / Select |
 | Pilot: fire rockets | Left mouse | RT |
 | Gunner: aim, zoom and fire | Mouse, hold right mouse, left mouse | Right stick, hold LT, RT |
+
+Jump toward a bench to vault it. A jump toward a reachable higher edge catches it automatically. Release the stick to keep hanging, move along the wall to traverse it, or steer away from the wall to drop. Jump again to pull up. The top must have space to stand. Try the kiosk at (17, −10.6) in Civic Center and the single containers at the eastern docks. Static city collision boxes and street benches support traversal.
+
+On a street car, the driver and passenger approach their own front doors and step into the seats. Occupancy changes immediately. Driving away speeds up the transition. Walking away on exit ends it early.
+
+To reproduce the bench, ledge and car tour with the same seed and camera angles, run `cargo run --locked -p warp --example wta_climb -- build/wta-climb`. It saves a 30 fps sequence of PNG images.
 
 Walk through the entrance under the lit strip to enter any office, hotel or dock warehouse. The ground floors have reception desks, conference areas, hotel suites or freight racks. You can walk back out through the same doorway.
 
@@ -62,7 +71,7 @@ Every player starts with the pistol equipped. The wheel also contains a grenade 
 
 A crash can dent the body or tear off a panel or wheel. Missing wheels affect steering and acceleration. When a damaged engine catches fire, slow down and get out with **F / Y**. A wreck cannot be driven. Anyone still inside loses all health, and nearby players can lose HP too. At zero HP, your view shows a countdown. You return on foot with full health after 2.5 seconds while the rest of the crew keeps playing.
 
-Click the city to capture the mouse. Left-click, tap Space or press RT to fire. Hold the right mouse button or LT for the shoulder view. The free-roam pistol reaches 75 metres, far enough to shoot across a city block. The crosshair turns coral over a person in range. A short flash at the muzzle marks each shot. A small streak can briefly catch the light along the shot path. A cross at the impact point confirms a hit. You can shoot passing pedestrians, people inside buildings, and story characters. Shooting someone needed by a delivery story can fail that mission. Nearby civilians run when any player fires, even if the shot misses. Gunfire carries 54 metres outdoors and within the same building, or 18 metres across a building boundary. Sidewalk crowds sprint around their block. Park neighbours and indoor workers seek shelter, then walk back to their activities once the shooting stops.
+Click the city to capture the mouse. Left-click or press RT to fire. Hold the right mouse button or LT for the shoulder view. The free-roam pistol reaches 75 metres, far enough to shoot across a city block. The crosshair turns coral over a person in range. A short flash at the muzzle marks each shot. A small streak can briefly catch the light along the shot path. A cross at the impact point confirms a hit. You can shoot passing pedestrians, people inside buildings, and story characters. Shooting someone needed by a delivery story can fail that mission. Nearby civilians run when any player fires, even if the shot misses. Gunfire carries 54 metres outdoors and within the same building, or 18 metres across a building boundary. Sidewalk crowds sprint around their block. Park neighbours and indoor workers seek shelter, then walk back to their activities once the shooting stops.
 
 When a moving car knocks someone over, the contact pushes back on the car at the point of impact. A hard bumper strike can dent the panel and leave a small blood mark that travels with the car. A glancing strike slows the car less. Nearby witnesses can flee a collision they see within 35 metres. A wall or an intervening car blocks their view. A second wheel contact during the same fall can alert a new witness. Nearby voices come from the people reacting. The local mix shuffles twelve calls and staggers replies from the same crowd. [Sound credits](assets/audio/CREDITS.md)
 

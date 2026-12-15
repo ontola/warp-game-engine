@@ -342,7 +342,7 @@ function models.streamDamage(fleet,dt)
 	fleet.crushIn=.12
 	local near={}
 	for _,car in fleet.vehicles do
-		if car.kind~="car" or not car.damage or car.damage.total<=0 then continue end
+		if car.kind~="car" or not car.damage or (car.damage.total<=0 and not car.openDoors) then continue end
 		-- Retire panel children left by hot-reloading the former nine-cell model.
 		if car.panels then
 			for _,id in car.panels do world.remove(id) end
@@ -354,7 +354,8 @@ function models.streamDamage(fleet,dt)
 			local d=car.pos-p.pos
 			best=math.min(best,vector.dot(d,d))
 		end
-		if best<48^2 then table.insert(near,{car=car,distance=best*(if car.dentActive then .86 else 1)}) end
+		if car.openDoors then table.insert(near,{car=car,distance=-1})
+		elseif best<48^2 then table.insert(near,{car=car,distance=best*(if car.dentActive then .86 else 1)}) end
 	end
 	table.sort(near,function(a,b)
 		return a.distance<b.distance or (a.distance==b.distance and a.car.index<b.car.index)
@@ -364,7 +365,7 @@ function models.streamDamage(fleet,dt)
 	for i=1,limit do selected[near[i].car]=true end
 	for _,car in fleet.vehicles do
 		if car.kind~="car" or not car.damage or car.damage.total<=0 or selected[car] then continue end
-		local mask=car.missingParts or 0
+		local mask=bit32.bor(car.missingParts or 0,car.openDoors or 0)
 		if car.dentActive or car.shellMask~=mask then
 			world.dent(car.body,nil,mask)
 			car.dentActive,car.shellMask=nil,mask
@@ -373,7 +374,7 @@ function models.streamDamage(fleet,dt)
 	for i=1,limit do
 		local car=near[i].car
 		if not car.dentActive or car.damageDirty then
-			if world.dent(car.body,car.damage.dents or {},car.missingParts or 0) then
+			if world.dent(car.body,car.damage.dents or {},bit32.bor(car.missingParts or 0,car.openDoors or 0)) then
 				car.dentActive,car.damageDirty,car.shellMask=true,false,nil
 			end
 		end

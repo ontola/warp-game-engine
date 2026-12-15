@@ -1,0 +1,165 @@
+-- Occupancy and driving inputs take effect immediately. The visible actor
+-- goes around the chassis to the selected seat, then ducks through its door.
+local util=require("kit/util")
+local models=require("vehicles")
+local coachwork=require("coachwork_data")
+local v=vector.create
+local boarding={}
+local DURATION=.98
+
+local function ease(a,b,x)
+	local k=math.clamp((x-a)/(b-a),0,1)
+	return k*k*(3-2*k)
+end
+
+-- Keep temporary hinge motion out of the permanent panel damage state.
+local function doorMask(car,mask)
+	car.openDoors=if mask~=0 then mask else nil
+	local hidden=bit32.bor(car.missingParts or 0,mask)
+	-- A nil field list selects the distant shell. Even an undamaged car
+	-- needs full topology while a door is open beside the camera.
+	local detailed=mask~=0 or (car.dentActive and car.damage.total>0)
+	if not world.dent(car.body,if detailed then car.damage.dents or {} else nil,hidden) then
+		return false
+	end
+	car.dentActive=detailed or nil
+	car.shellMask=if detailed then nil else hidden
+	return true
+end
+
+local function close(a,car)
+	if not a.claimed then return end
+	if a.door and world.exists(a.door) then world.remove(a.door) end
+	a.door,a.claimed=nil,nil
+	if car and car.body==a.body then
+		if car.wrecked then car.openDoors=nil
+		else doorMask(car,bit32.band(car.openDoors or 0,bit32.bnot(a.bit))) end
+	end
+end
+
+local function swing(a,car,opening)
+	if opening<=0 or bit32.btest(car.missingParts or 0,a.bit) then
+		close(a,car)
+		return
+	end
+	if not a.door then
+		if world.count()>=world.capacity()-16 then return end
+		local path=car.model..(if a.side<0 then "#part-door-lf" else "#part-door-rf")
+		local center=world.part_center(path)
+		if not center then return end
+		-- A full pool is rebalanced by models.streamDamage. Wait for the
+		-- detailed shell before displaying the hinged panel.
+		a.claimed=true
+		if not doorMask(car,bit32.bor(car.openDoors or 0,a.bit)) then return end
+		local shape=coachwork[car.bodyStyle]
+		a.center=center
+		a.hinge=v(.845*a.side,center.y,if shape then shape.frontDoor else -.74)
+		a.door=world.spawn(path,{pos=center,solid=false,tag="car-door"},car.body)
+	end
+	local angle=1.12*opening*a.side
+	local delta=a.center-a.hinge
+	world.place(a.door,a.hinge+util.right(angle)*delta.x-util.forward(angle)*delta.z,angle)
+end
+
+-- Local X points towards this door and Z towards the rear bumper. Crossing
+-- from the other side uses the nearer end, including for the starting car.
+local function path(from,side,car)
+	local delta=from-car.pos
+	local first=v(vector.dot(delta,util.right(car.yaw))*side,delta.y,-vector.dot(delta,util.forward(car.yaw)))
+	local points={first}
+	if first.x<0 or (first.x<1.12 and math.abs(first.z)>2.45) then
+		local endZ=if first.z<0 then -2.78 else 2.78
+		if math.abs(first.z)<2.45 then table.insert(points,v(-1.44,.02,endZ)) end
+		table.insert(points,v(1.47,.02,endZ))
+	end
+	local shape=coachwork[car.bodyStyle]
+	-- The two-door sport has a much longer panel. Stand clear of its
+	-- rear edge until it has swung past the leading shoulder.
+	local trailing=if shape then shape.pillar else .20
+	table.insert(points,v(1.46,.02,trailing+.19))
+	local length=0
+	for i=2,#points do length+=vector.magnitude(points[i]-points[i-1]) end
+	return points,length
+end
+
+local function sample(points,distance)
+	for i=2,#points do
+		local delta=points[i]-points[i-1]
+		local span=vector.magnitude(delta)
+		if distance<span then return points[i-1]+delta*(distance/span),delta end
+		distance-=span
+	end
+	return points[#points],v(-1,0,0)
+end
+
+local function clear(m,id)
+	local a=m.boardings[id]
+	close(a,m.vehicles[a.car])
+	m.boardings[id]=nil
+	local p=m.players[id]
+	if p then p.boardPose,p.boardCamera=nil,nil end
+end
+
+function boarding.start(m,p,car,destination)
+	if m.boardings and m.boardings[p.id] then clear(m,p.id) end
+	if car.kind~="car" or p.bot then return end
+	local side=if p.mode=="ride" then 1 else -1
+	m.boardings=m.boardings or {}
+	-- A second player can take the same door while the first is stepping out.
+	for id,a in m.boardings do
+		if a.body==car.body and a.side==side then clear(m,id) end
+	end
+	local points,length=path(destination or p.pos,side,car)
+	m.boardings[p.id]={car=car.index,body=car.body,side=side,bit=if side<0 then 4 else 8,
+		destination=destination,elapsed=0,points=points,approach=length/5.45,heading=p.yaw+math.pi}
+end
+
+local function update(a,p,car,dt)
+	if not p or not car or car.body~=a.body or car.wrecked or p.impact or p.respawnIn or p.climb then return false end
+	if a.destination then
+		if p.vehicle or vector.magnitude(p.pos-a.destination)>.45 then return false end
+	elseif p.vehicle~=a.car or (p.mode=="ride")~=(a.side==1) then return false end
+	-- An immediate drive-away shortens the transition.
+	a.elapsed+=dt*(1+math.max(0,math.abs(car.speed)-1)*2)
+	local duration=a.approach+DURATION
+	if a.elapsed>=duration then return false end
+	local clock=if a.destination then duration-a.elapsed else a.elapsed
+	local q=math.clamp((clock-a.approach)/DURATION,0,1)
+	local t=ease(.17,.88,q)
+	local seat,yaw=models.seat(car,a.side)
+	local outward=util.right(car.yaw)*a.side
+	local back=-util.forward(car.yaw)
+	local point,direction=sample(a.points,clock*5.45)
+	local sill=vector.dot(seat-car.pos,back)+.1
+	local z=point.z+(sill-point.z)*ease(.22,.57,q)
+	local foot=car.pos+outward*point.x+back*z+util.UP*point.y
+	local pose,heading="board",yaw+a.side*math.pi*.5*(1-ease(.05,.62,q))
+	if clock<a.approach then
+		pose="walk"
+		local dir=outward*direction.x+back*direction.z
+		heading=util.yaw_to(if a.destination then -dir else dir)+math.pi
+	end
+	local pos=foot+(seat-foot)*ease(.31,.82,q)
+	a.heading=util.turn_towards(a.heading,heading,11*dt)
+	p.boardPose={pos=pos,yaw=a.heading,pose=pose,t=t,pitch=a.side,visible=true}
+	local weight=ease(0,.27,a.elapsed)*ease(0,.24,duration-a.elapsed)
+	local flank=math.clamp(point.x,-1,1)
+	local offset=outward*(2.9*flank)+back*2.45+v(0,1.08+1.6*(1-math.abs(flank)),0)
+	p.boardCamera={target=pos+v(0,1.08-.22*t,0),offset=offset,weight=weight}
+	swing(a,car,ease(.01,.30,q)*(1-ease(.72,.99,q)))
+	return true
+end
+
+function boarding.tick(m,dt)
+	if not m.boardings then return end
+	for id,a in m.boardings do
+		if not update(a,m.players[id],m.vehicles[a.car],dt) then clear(m,id) end
+	end
+end
+
+function boarding.camera(p,target,offset)
+	local c=p.boardCamera
+	return target+(c.target-target)*c.weight,offset+(c.offset-offset)*c.weight
+end
+
+return boarding

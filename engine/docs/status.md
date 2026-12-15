@@ -11,6 +11,9 @@ to. Dated measurements and the reasoning behind decisions are in the
 The [motion lab](../../games/motion-lab) exercises both presets, opt-in reactive
 Warp Humans and an optional GPU swarm. The swarm is decorative and follows
 fixed lanes on a horizontal plane. The human response layer runs locally.
+Warp Theft Auto uses the fitted human rig for jumps, vaults, ledge hangs,
+pull-ups and getting into and out of parked cars. The four traversal poses
+use the existing replicated pose, progress and target fields.
 
 ## Warp Humans
 

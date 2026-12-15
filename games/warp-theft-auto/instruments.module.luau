@@ -469,8 +469,16 @@ function instruments.draw(cityState, fleet, clock, job, player, story, menu, tit
 		mode = "ON FOOT"
 		local model = seat.nearbyModel and catalog.models[seat.nearbyModel]
 		action = if seat.nearby then "F / Y   Take " .. (if seat.nearbyPassenger then "passenger seat" elseif model then model.name elseif seat.nearby == "car" then "car" elseif seat.nearbyGunner then "Apache gunner seat" else "Apache pilot seat") elseif seat.doorway then "Walk through the doorway" else "WASD / stick   Move"
-		if hint then mode,action = hint,controls or "Walk to the lift"
-		elseif seat.doorway and cityState.buildings[seat.doorway].lift then action = "Meridian Tower   /   Lift inside" end
+		if seat.climb then
+			local kind=seat.climb.kind
+			mode=if kind=="hang" then "HANGING" elseif kind=="vault" then "VAULT" else "CLIMB"
+			action=if kind=="hang" then "Space / A   Pull up      Move away   Drop" else "Grabbing the edge"
+			if kind=="vault" then action="Clearing obstacle" elseif kind=="pull" then action="Pulling up" end
+		elseif seat.inAir then mode,action="AIRBORNE","Move toward a ledge to grab it"
+		elseif seat.boardPose then mode,action="ON FOOT","Getting out"
+		elseif hint then mode,action = hint,controls or "Walk to the lift"
+		elseif seat.doorway and cityState.buildings[seat.doorway].lift then action = "Meridian Tower   /   Lift inside"
+		elseif not seat.nearby and not seat.doorway then action="WASD / stick   Move     Space / A   Jump" end
 	elseif seat.mode=="ride" then
 		mode=string.format("PASSENGER   %d km/h",math.floor(math.abs(seat.speed)*3.6+.5))
 		action=if math.abs(seat.speed)<=2 then "F / Y   Exit" else "Mouse / right stick   Look around"
@@ -499,7 +507,7 @@ function instruments.draw(cityState, fleet, clock, job, player, story, menu, tit
 			if gunner then hitmark(weapon,id,x,y,w,h,s) else reticle(weapon,seat,id,x,y,w,h,s) end
 		end
 	end
-	local armed = seat.mode == "walk" and not hint and not seat.impact and weapon ~= nil
+	local armed = seat.mode == "walk" and not hint and not seat.impact and not seat.traversing and weapon ~= nil
 	local gunHint = if seat.flightRole=="pilot" then "LMB / RT   Rockets" elseif seat.flightRole=="gunner" then "LMB / RT   Fire" else "RMB / LT   Aim     LMB / RT   Fire"
 	if armed then
 		mode = string.upper(wheel.name(seat))

@@ -1314,6 +1314,14 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             let c = lock(&core);
             match c.world.get(id) { Some(e) => Ok(Value::Table(entity_table(lua, id, e)?)), None => Ok(Value::Nil) }
         })),
+        ("solid_box", f!(core, move |_, id: u32| {
+            let c = lock(&core);
+            let Some(e) = c.world.get(id).filter(|e| e.solid && e.terrain().is_none()) else {
+                return Ok((None, None, None, None));
+            };
+            let b = e.bounds();
+            Ok((Some(vector(b.center)), Some(vector(b.half)), Some(b.yaw), Some(e.tag.clone())))
+        })),
         ("exists", f!(core, move |_, id: u32| Ok(lock(&core).world.get(id).is_some()))),
         ("remove", f!(core, move |_, id: u32| {
             let mut c = lock(&core);
@@ -1987,6 +1995,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             let o = options(&opts, &["pos", "yaw", "pose", "t", "tired", "coil", "visible", "grip", "support", "pitch", "motion", "grounded"], "humans.set")?;
             let Some(p) = c.humans.people.get_mut(&id) else { return Ok(false) };
             let mut up = false;
+            let mut reset_phase = false;
             for (k, v) in o {
                 match k.as_str() {
                     "pos" => p.pos = vec3(&v, "humans.set pos")?,
@@ -2004,11 +2013,13 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
                         let name = match &v { Value::String(s) => s.to_str()?.to_string(), _ => return Err(rt("humans.set pose: expected a string".to_string())) };
                         if !crate::humans::POSES.contains(&name.as_str()) { return Err(rt(format!("humans.set: pose {name:?} (one of {})", crate::humans::POSES.join(", ")))); }
                         up |= !matches!(name.as_str(), "dead" | "down");
+                        reset_phase = p.pose != name && crate::humans::is_traversal(&name);
                         p.set_pose(name);
                     }
                     _ => unreachable!(),
                 }
             }
+            if reset_phase { p.start_traversal(); }
             if up { c.humans.stand(id); }
             Ok(true)
         })),

@@ -1,4 +1,6 @@
 local controller = require("kit/controller")
+local parkour = require("parkour")
+local boarding = require("boarding")
 local cameraKit = require("kit/camera")
 local panel = require("lift_panel")
 local util = require("kit/util")
@@ -144,6 +146,7 @@ local function interact(m,p)
 		local car = m.vehicles[p.vehicle]
 		local pos = mobility.exitAt(m,car,if p.flightRole=="gunner" or p.mode=="drive" then -1 else 1)
 		if pos then
+			boarding.start(m,p,car,pos)
 			mobility.unseat(m,p,car)
 			p.mode="walk"
 			p.cam:snap()
@@ -172,6 +175,8 @@ local function interact(m,p)
 			p.cam:snap()
 			p.mode = if car.kind=="helicopter" then "fly" elseif car.passenger==p.id then "ride" else "drive"
 			p.vehicle, p.nearby, p.view, p.pitch = i, nil, car.yaw, 0
+			parkour.cancel(p)
+			boarding.start(m,p,car)
 		end
 	end
 end
@@ -180,14 +185,16 @@ local function walk(p,inp,dt)
 	p.view -= inp.look_x or 0
 	p.pitch = math.clamp(p.pitch+(inp.look_y or 0),-.7,.35)
 	p.walk.speed = if inp.held and inp.held.right_shoulder then 6.5 else 3.8
-	p.walk:update(inp,dt,p.view)
-	p.pos = world.get(p.body).pos-HIP
-	p.yaw, p.speed = p.walk.yaw, vector.magnitude(util.flat(p.walk.vel))
+	parkour.walk(p,inp,dt)
+	-- On foot the bottom face button belongs to traversal, including
+	-- the held part after landing. Menus and lift controls run first.
+	if inp.pressed then inp.pressed.south=false end
+	if inp.held then inp.held.south=false end
 end
 
 local function cameraFor(p, inp, dt, layout)
 	if p.bot then return end
-	p.aiming=p.mode=="walk" and not p.impact and inp.held~=nil and inp.held.aim==true
+	p.aiming=p.mode=="walk" and not p.impact and not p.traversing and inp.held~=nil and inp.held.aim==true
 	if p.inLift then
 		-- Keep a raised third-person view over the shoulder, sliding along
 		-- the inner walls. The open doorway lets the boom follow us inside.
@@ -234,6 +241,7 @@ local function cameraFor(p, inp, dt, layout)
 	local target = if p.impact and p.impact.hips then p.impact.hips
 		else (if passenger then p.seatedPos else p.pos) + v(0,if fly then 1.5*models.apacheScale elseif drive then 1.05 else 1.33,0)
 	local offset = -util.forward(p.view)*d + v(0,h-(target.y-p.pos.y)-d*math.sin(p.pitch),0)
+	if p.boardPose then target,offset=boarding.camera(p,target,offset) end
 	local hit = world.raycast(target,offset,vector.magnitude(offset)+.2,QUERY)
 	if p.building or p.floorId then
 		local cab = world.raycast(target,offset,vector.magnitude(offset)+.2,CABIN)
@@ -266,8 +274,10 @@ function mobility.tick(m,dt,input)
 		local p, inp = m.players[id], input[id] or {}
 		p.pistolCooldown=math.max(0,(p.pistolCooldown or 0)-dt)
 		if not p.impact and not p.respawnIn then
-			if inp.pressed and inp.pressed.north then interact(m,p) end
+			if not p.climb and not p.inAir and inp.pressed and inp.pressed.north then interact(m,p) end
 			if not p.vehicle then walk(p,inp,dt) end
+		else
+			parkour.cancel(p)
 		end
 	end
 	for _, car in m.vehicles do
@@ -325,6 +335,10 @@ function mobility.tick(m,dt,input)
 			p.nearbyPassenger=i and p.nearby=="car" and m.vehicles[i].owner~=nil
 			p.nearbyGunner=i and p.nearby=="helicopter" and m.vehicles[i].owner~=nil
 		end
+	end
+	boarding.tick(m,dt)
+	for _,p in m.players do
+		p.traversing=p.climb~=nil or p.inAir or (p.landTime or 0)>0 or p.boardPose~=nil
 	end
 end
 

@@ -185,6 +185,51 @@ fn city_weather_follows_the_seed_and_survives_the_day_cycle() {
 }
 
 #[test]
+fn sport_door_hinges_and_closes_on_both_entry_and_exit() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto");
+    let mut g = LuaGame::load(&dir, &Overrides { players: Some(1), seed: Some(1948), ..Default::default() }, None).unwrap();
+    g.echo = false;
+    let idle = Controls::default();
+    let board = Controls { pressed: Buttons(Buttons::NORTH), ..idle };
+    let run = |g: &mut LuaGame, ticks, input| {
+        for i in 0..ticks { g.tick(&[if i == 0 { input } else { idle }]); }
+        assert!(g.errors().is_empty(), "{:?}", g.errors());
+    };
+    run(&mut g, 3, idle);
+    g.luau(r#"
+        local f=state.fleet
+        local car=f.vehicles[2]
+        assert(car.modelId=="sport" and not car.owner)
+        world.place(f.players[1].body,car.pos+vector.create(-1.6,.87,1.0))
+    "#).unwrap();
+    run(&mut g, 1, idle);
+    for entering in [true, false] {
+        run(&mut g, 30, board);
+        g.luau(r#"
+            local f=state.fleet
+            local p,c=f.players[1],f.vehicles[2]
+            local pose=assert(p.boardPose)
+            assert(pose.pose=="board" and pose.t>0 and pose.t<1)
+            local door=assert(f.boardings[1].door)
+            assert(world.get(door).rot.y<-.9 and c.openDoors==4 and c.dentActive)
+            assert((c.missingParts or 0)==0)
+        "#).unwrap();
+        run(&mut g, 60, idle);
+        g.luau(r#"
+            local f=state.fleet
+            assert(not f.players[1].boardPose and not f.boardings[1])
+            assert(not f.vehicles[2].openDoors and not f.vehicles[2].dentActive and #world.find("car-door")==0)
+            assert((f.vehicles[2].missingParts or 0)==0)
+        "#).unwrap();
+        g.luau(if entering {
+            "assert(state.fleet.players[1].mode=='drive' and state.fleet.vehicles[2].owner==1)"
+        } else {
+            "assert(state.fleet.players[1].mode=='walk' and not state.fleet.vehicles[2].owner)"
+        }).unwrap();
+    }
+}
+
+#[test]
 fn shared_car_then_helicopter_with_an_abrupt_pilot_departure() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto");
     let mut g = LuaGame::load(&dir, &Overrides { players: Some(2), seed: Some(1948), ..Default::default() }, None).unwrap();
@@ -229,7 +274,16 @@ fn shared_car_then_helicopter_with_an_abrupt_pilot_departure() {
         local former=f.drivers.people["1"]
         assert(not f.vehicles[1].driverActor and not f.vehicles[1].storyDriver)
         assert(not former.rideId and former.exitStep and former.body and world.exists(former.body))
+        assert(f.players[1].boardPose and f.players[2].boardPose)
+    "#).unwrap();
+    // The first player starts across the car from their assigned door.
+    // Occupancy is immediate, the visual actor needs time to walk around it.
+    run(&mut g, 175, none, none);
+    g.luau(r#"
+        local f=state.fleet
+        local former=f.drivers.people["1"]
         for i=1,2 do
+            assert(not f.players[i].boardPose)
             local avatar=state.population.avatars[i]
             local head=assert(humans.head(avatar))
             local seat=f.players[i].seatedPos

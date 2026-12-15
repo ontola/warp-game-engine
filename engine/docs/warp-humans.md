@@ -2,6 +2,8 @@
 
 For acceleration, jumping, landing and braking, see the optional
 [Warp Motion layer](motion.md#humans) and its [playable course](../../games/motion-lab).
+The [ledge and car poses](motion.md#ledges-and-vehicle-seats) are used in
+[Warp Theft Auto](../../games/warp-theft-auto).
 
 ## Falls in Luau games
 

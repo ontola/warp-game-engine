@@ -1,0 +1,143 @@
+//! cargo run --locked -p warp --example wta_climb -- <frames-directory>
+//! Three street-level shots, one PNG per two simulation ticks (30 fps).
+use app::{Buttons, Controls, Game, Headless};
+use std::path::{Path, PathBuf};
+use warp::{LuaGame, Overrides};
+
+const SIZE: [u32; 2] = [1280, 720];
+const WALK: [f32; 2] = [0., 1.];
+const STOP: [f32; 2] = [0.; 2];
+
+fn main() -> Result<(), String> {
+    let output = std::env::args_os()
+        .nth(1)
+        .map(PathBuf::from)
+        .ok_or("Pass a directory for the 30 fps PNG sequence")?;
+    std::fs::create_dir_all(&output).map_err(|e| e.to_string())?;
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto");
+    let options = Overrides {
+        players: Some(1),
+        seed: Some(1948),
+        ..Default::default()
+    };
+    let mut game = LuaGame::load(&path, &options, None)?;
+    let gpu = render::Gpu::new()?;
+    let mut screen = Headless::new(&gpu, SIZE, game.cfg.tick_rate)?;
+    let mut frame = 0;
+    for _ in 0..30 {
+        game.tick(&[Controls::default()]);
+    }
+
+    // Stage only the starting points and cameras. Movement and interactions
+    // in the shots use the regular player controls.
+    let mut shot = |name: &str,
+                    start: &str,
+                    camera: &str,
+                    actions: &[(usize, [f32; 2], bool)]|
+     -> Result<(), String> {
+        game.luau(&format!(
+            r#"
+            local p=state.fleet.players[1]
+            local v=vector.create
+            local pos,yaw={start}
+            world.place(p.body,pos+v(0,.85,0),yaw)
+            p.pos,p.yaw,p.view,p.pitch=pos,yaw,yaw,0
+            p.walk.yaw,p.walk.vel=yaw,v(0,0,0)
+            p.cam:snap()
+        "#
+        ))?;
+        let camera = format!("local v=vector.create; camera.set(1,{{{camera}}})");
+        for i in 0..8 {
+            game.tick(&[Controls::default()]);
+            game.luau(&camera)?;
+            if i == 0 {
+                game.luau("camera.cut(1)")?;
+            }
+            screen.render_at(&mut game, 1.)?;
+        }
+        for &(frames, mv, interact) in actions {
+            for tick in 0..frames * 2 {
+                let button = Buttons(if interact && tick == 0 {
+                    if name == "car" {
+                        Buttons::NORTH
+                    } else {
+                        Buttons::SOUTH
+                    }
+                } else {
+                    0
+                });
+                game.tick(&[Controls {
+                    mv,
+                    pressed: button,
+                    held: button,
+                    ..Default::default()
+                }]);
+                if tick % 2 == 0 {
+                    continue;
+                }
+                game.luau(&camera)?;
+                let rgba = screen.frame(&mut game)?;
+                image::save_buffer(
+                    output.join(format!("{frame:04}.png")),
+                    &rgba,
+                    SIZE[0],
+                    SIZE[1],
+                    image::ColorType::Rgba8,
+                )
+                .map_err(|e| e.to_string())?;
+                frame += 1;
+            }
+            let status = game.luau(
+                "local p=state.fleet.players[1]; return p.pos,p.climb and p.climb.kind,p.mode",
+            )?;
+            println!("{name} frame {frame}: {status}");
+            if !game.errors().is_empty() {
+                return Err(format!("{:?} {:?}", game.errors(), game.logs()));
+            }
+        }
+        Ok(())
+    };
+
+    shot(
+        "bench",
+        "v(10.16,.12,33.23115),math.pi/2",
+        "pos=v(6.7,1.71,28.25),target=v(7.7,1.21,33.23),fov=41",
+        &[
+            (17, WALK, false),
+            (8, WALK, true),
+            (21, WALK, false),
+            (8, STOP, false),
+        ],
+    )?;
+    shot(
+        "kiosk",
+        "v(17,.12,-6.92),0",
+        "pos=v(21.3,2.52,-6.05),target=v(17.16,2.12,-9.36),fov=51",
+        &[
+            (16, WALK, false),
+            (25, STOP, true),
+            (20, [0.65, 0.], false),
+            (6, STOP, false),
+            (6, [0., -1.], false),
+            (12, STOP, false),
+            (9, WALK, false),
+            (25, WALK, true),
+            (8, STOP, false),
+            (14, STOP, true),
+            (32, STOP, false),
+        ],
+    )?;
+    shot(
+        "car",
+        "v(1.94,.02,23.2),0",
+        "pos=v(-1.62,1.85,23.3),target=v(2.84,.93,21.08),fov=39",
+        &[
+            (13, WALK, false),
+            (12, STOP, true),
+            (43, STOP, false),
+            (12, STOP, true),
+            (28, STOP, false),
+        ],
+    )?;
+    Ok(())
+}

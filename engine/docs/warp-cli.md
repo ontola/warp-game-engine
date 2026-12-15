@@ -222,6 +222,7 @@ keyboard mapping is in `app::input`.
 | `world` | `spawn(shape, opts, parent?) -> id`, `set_parent(id, parent?)`, `set(id, opts)`, `place(id, pos, yaw?)`, `warm(shape, look)`, `get(id) -> entity or nil`, `exists(id)`, `remove(id)`, `clear()`, `find(tag) -> ids`, `count()`, `raycast(origin, dir, max?, query?) -> hit or nil`, `overlap(center, radius, query?) -> ids`, `move(id, vel, dt, query?) -> vel, grounded` |
 | `fx` | `warm_explosions()`, `explosion(pos, radius, lightRange?)`, `gib_mist(pos, intensity)`, `flame(pos, width, height, life)`, `exhaust_smoke(pos, radius)`, `burst(pos, {color, emissive, shape, count, speed, life, size, stretch, gravity, flat})`, `ring(pos, {color, emissive, radius, life, width, segments})`, `count() -> particles, rings` |
 | `motion` | [`walker(rig, learnedClearance?)`](motion.md) returns a function for one actor. Call it with `(pos, yaw, heightAt?)` once per tick to get world-space hips, knees, feet and torso. |
+| `world.solid_box(id)` | Returns the centre, half extents, yaw and tag of the collision box used for movement. Returns four nil values for a missing object, a non-solid entity or a terrain grid. |
 | `players` | `list() -> players`, `get(id) -> player or nil`, `count()`, `rumble(id, strength, seconds?)` |
 | `camera` | `set(player, {pos, target, fov, near})` (near: clip plane in metres, default 0.05), `get(player)`, `views({[player] = view})` (who shares which part of a split screen; views from 1, so a game can split when players walk apart) |
 | `sound` | `play(name, {at, db, pitch, <param> = value}) -> handle`, `set_param(handle, param, value)`, `stop(handle)`, `list()` |
@@ -414,6 +415,9 @@ keyboard mapping is in `app::input`.
   head), `strike` (from raised to low over `t`), `aim`, `shove`,
   `attack`, `punch`, `jab`, `hit`, `hit_head`, `cast`, `roll` (captures
   played by `t`, 0 to 1), `dead` (the fall over `t`) and `down` (lying).
+  [Traversal poses](motion.md#ledges-and-vehicle-seats) use `grab`, `climb`,
+  `vault` and `board` for reaching a lip, pulling up, clearing an obstacle
+  and getting into a car.
   `tired` (0 to 1) bends anyone over, out of breath, over any pose: the
   chest heaves and the arms hang. `coil` (-1 to 1) winds up a heavy blow:
   at 1 the chest turns the right shoulder back and leans away while the

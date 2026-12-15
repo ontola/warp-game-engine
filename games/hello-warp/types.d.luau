@@ -151,6 +151,9 @@ declare world: {
 	warm: (shape: string, look: { color: Color?, emissive: number?, roughness: number?, metal: number?, surface: number?, coverage: (number | false)? }?) -> (),
 	-- An entity's fields, or nil once removed.
 	get: (id: number) -> Entity?,
+	-- Centre, half extents, yaw and tag of the solid box used by world.move.
+	-- All four results are nil for a missing object, non-solid or terrain grid.
+	solid_box: (id: number) -> (Vec?, Vec?, number?, string?),
 	exists: (id: number) -> boolean,
 	remove: (id: number) -> boolean,
 	clear: () -> (),
@@ -340,6 +343,9 @@ declare humans: {
 	-- hold: grip = right shoulder to wrist, support = right wrist to left wrist (+Z forward, metres before pitch).
 	-- pitch is in radians, positive up. t blends in the head following that pitch.
 	-- Set motion to true for reactive movement, and supply grounded each tick.
+	-- grab/climb/vault use t from 0 to 1 and grip = (extra hand half-span,
+	-- height above feet, forward distance to lip). Hold climb at t=0 to hang.
+	-- board uses t from standing to seated and pitch -1/+1 for the door side.
 	set: (id: number, opts: { pos: Vec?, yaw: number?, pose: string?, t: number?, tired: number?, coil: number?, visible: boolean?, grip: Vec?, support: Vec?, pitch: number?, motion: boolean?, grounded: boolean? }) -> boolean,
 	-- A blow along dir (its length the strength, ~1 heavy): the upper body jolts and sways back
 	hit: (id: number, dir: Vec) -> boolean,

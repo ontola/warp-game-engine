@@ -291,7 +291,10 @@ local function updateAvatars(pop, seats)
 			model = spawnAvatar(pop,seat)
 			pop.avatars[id] = model
 		end
-		if model and not seat.impact then
+		if model and seat.traversing and not seat.impact then
+			humans.set(model,seat.climbPose or seat.boardPose or {
+				pos=seat.pos,yaw=seat.yaw+math.pi,pose="walk",motion=true,grounded=not seat.inAir,visible=true})
+		elseif model and not seat.impact then
 			-- Combat places the held prop and both wrists together for a walking player.
 			local armed=seat.mode=="walk" and not seat.bot
 			humans.set(model,{pos=seat.seatedPos or seat.pos,yaw=seat.seatedYaw or (if armed then nil else seat.yaw+math.pi),

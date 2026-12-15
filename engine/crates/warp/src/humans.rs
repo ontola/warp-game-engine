@@ -21,6 +21,8 @@ use std::collections::BTreeMap;
 use std::f32::consts::{PI, TAU};
 use std::sync::OnceLock;
 
+mod board;
+mod climb;
 mod motion;
 
 /// Share (per mille) of each pool's optional slots on phones; see `attach`.
@@ -285,7 +287,11 @@ pub const JOINT_NAMES: &[(&str, Bone)] = &[("head", Bone::Head), ("neck", Bone::
     ("hand_l", Bone::HandL), ("hand_r", Bone::HandR), ("knee_l", Bone::CalfL), ("knee_r", Bone::CalfR), ("foot_l", Bone::FootL), ("foot_r", Bone::FootR)];
 
 /// The poses a game can ask for (`humans.set(id, {pose = ...})`).
-pub const POSES: &[&str] = &["walk", "idle", "sit", "crouch", "feed", "rise", "wave", "reach", "raise", "strike", "aim", "hold", "shove", "attack", "punch", "jab", "hit", "hit_head", "dead", "down", "cast", "roll"];
+pub const POSES: &[&str] = &["walk", "idle", "sit", "crouch", "feed", "rise", "wave", "reach", "raise", "strike", "aim", "hold", "shove", "attack", "punch", "jab", "hit", "hit_head", "dead", "down", "cast", "roll", "grab", "climb", "vault", "board"];
+
+pub(crate) fn is_traversal(name: &str) -> bool {
+    matches!(name, "grab" | "climb" | "vault" | "board")
+}
 
 // Metres per left-to-left cycle on the reference skeleton.
 const JOG_STRIDE: f32 = 3.14;
@@ -415,6 +421,12 @@ pub struct Person {
 }
 
 impl Person {
+    // The previous pose's progress and hand target have a different meaning.
+    pub(crate) fn start_traversal(&mut self) {
+        self.prev_t = self.t;
+        self.prev_hold = self.hold;
+    }
+
     pub(crate) fn set_pose(&mut self, name: String) {
         if name != "sit" { self.seated = None; }
         self.pose = name;
@@ -1099,11 +1111,13 @@ impl Humans {
             p.pos = online::unmm(w.pos);
             p.yaw = online::unangle(w.yaw);
             p.set_visible(w.visible);
+            let reset_phase = p.pose != w.pose && is_traversal(&w.pose);
             p.pose.clone_from(&w.pose);
             p.t = w.t as f32 / 65535.0;
             p.tired = w.tired as f32 / 255.0;
             p.coil = w.coil as f32 / 10000.0;
             p.hold = Hold { grip: online::unmm(w.hold[0]), support: online::unmm(w.hold[1]), pitch: online::unangle(w.pitch) };
+            if reset_phase { p.start_traversal(); }
             match &w.doll {
                 Some(d) => {
                     let joints = d.joints.iter().map(|c| Mat4::from_cols_array(&[c[0], c[1], c[2], 0.0, c[3], c[4], c[5], 0.0, c[6], c[7], c[8], 0.0, c[9], c[10], c[11], 1.0])).collect();
@@ -1323,6 +1337,16 @@ fn seated_idle(rig: &Rig, body: &Skeleton, p: &Person, s: Seated, palette: &mut 
 fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palette: &mut [Mat4]) {
     let g = p.from.lerp(p.to, alpha);
     let t = (p.prev_t + (p.t - p.prev_t) * alpha).clamp(0.0, 1.0);
+    if is_traversal(&p.pose) {
+        for (bone, _) in JOINTS { palette[rig.joint[bone as usize]] = body.to_rest[bone as usize]; }
+        if p.pose == "board" {
+            board::apply(rig, body, palette, t, p.hold.pitch);
+        } else {
+            let edge = p.prev_hold.grip.lerp(p.hold.grip, alpha) / p.size;
+            climb::apply(rig, body, palette, &p.pose, t, edge);
+        }
+        return;
+    }
     let response = p.response.sample(alpha);
     let moving = if p.pose == "sit" { 0.0 } else { g.moving() * (1.0 - response.tuck) };
     let [w, j, r] = pose_blend(g.speed, zombie);

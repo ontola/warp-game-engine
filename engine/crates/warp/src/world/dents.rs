@@ -198,6 +198,11 @@ impl World {
                 .unwrap_or(source.mesh);
         }
         show(&mut self.slots, &mut self.scene, entity);
+        // Door masks and dent buffers change the mesh, never its frame.
+        // Carry the movement through for both the shell and its headlights.
+        if let Some(slot) = entity.slot {
+            self.slots.keep_motion_on_remesh(&self.scene, slot);
+        }
         Ok(true)
     }
 
