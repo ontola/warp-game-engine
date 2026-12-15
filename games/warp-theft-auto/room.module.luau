@@ -107,6 +107,20 @@ function room.proxy_surface(kind, seed)
 	return surface
 end
 
+local function reception(depth,draw)
+	return depth*(.21+.05*draw())
+end
+
+-- Reproduce the first two furnishing decisions without streaming the lobby.
+-- The board faces south on the return behind the existing reception desk.
+function room.stationLayout(b)
+	local draw=sampler(b.seed)
+	local mirror=style(b.kind,draw)
+	local board=v(b.x-mirror*b.w*.36,b.y+2,b.z-b.d*.10+.10)
+	local desk=v(b.x-mirror*b.w*.26,b.y+.46,b.z+reception(b.d,draw)+.48)
+	return board,desk
+end
+
 -- These dimensions also drive the distant glaze drawn by pm_ground_floor.
 local function sideWindow(b)
 	if b.kind=="warehouse" then return 7.2, 0, 2.45, 3.58 end
@@ -177,6 +191,7 @@ local function slabs(b,put,floor,lamp)
 	end
 	if b.lift then
 		panel(0,-1.62,820)
+		if b.stationBoard then panel(-b.w*.36,.1,1140) end
 		if b.suite then panel(3.75,2.25,880)
 		else panel(0,b.d*.18,840) end
 	end
@@ -307,7 +322,7 @@ end
 local function office(b,put,pane,activity,draw,fabric,wood)
 	local w,d = b.w,b.d
 	envelope(b,put,pane,PLASTER,SLATE,OFFICE_LIGHT)
-	local receptionZ = d*(.21+.05*draw())
+	local receptionZ = reception(d,draw)
 	desk(put,-w*.26,receptionZ,4.8,wood)
 	activity("receptionist","reach",-w*.26,receptionZ-.93,0,1)
 	activity("visitor","idle",-w*.26,receptionZ+1.0,math.pi,1)
@@ -316,7 +331,8 @@ local function office(b,put,pane,activity,draw,fabric,wood)
 	-- A low return and a taller side partition enclose the conference area.
 	local meetingX, meetingZ = -w*.26,-d*(.23+.04*draw())
 	put(-w*.115,1.28,-d*.31,.18,2.56,d*.33,PLASTER)
-	put(-w*.36,.76,-d*.10,w*.24,1.52,.18,PLASTER)
+	local height=if b.stationBoard then 3.48 else 1.52
+	put(-w*.36,height/2,-d*.10,w*.24,height,.18,PLASTER)
 	put(meetingX,.45,meetingZ,2.9,.84,.83,STEEL)
 	put(meetingX,.93,meetingZ,4.4,.15,1.65,wood)
 	for _, side in {-1,1} do

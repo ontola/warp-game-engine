@@ -475,7 +475,7 @@ end
 local function shoot(state,id,player,seat,input,dt)
 	local spec=catalog.get(seat.weapon or "pistol",seat)
 	local pressed=sidearm.trigger(input,spec.automatic)
-	local enabled=seat.mode=="walk" and not seat.impact and not seat.traversing
+	local enabled=seat.mode=="walk" and not seat.impact and not seat.traversing and not seat.holstered and (seat.donutTime or 0)<=0
 	player.weapon=spec.id
 	local gun=sidearm.magazine(player,spec)
 	player.aiming,player.onTarget=enabled and seat.aiming==true,false

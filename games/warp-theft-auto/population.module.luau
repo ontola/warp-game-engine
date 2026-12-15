@@ -233,6 +233,13 @@ end
 
 local function sample(pop, c, ahead)
 	if c.impact or (c.panic and c.panic.exit) then return end
+	if c.bookedUntil and pop.elapsed<c.bookedUntil and not c.dead then
+		c.pose="idle"
+		return
+	end
+	-- Street scenes temporarily direct the same resident, including their
+	-- distant representation. Normal reactions always take priority.
+	if c.streetScene and not (c.dead or c.panic) then return end
 	local time=pop.elapsed+(ahead or 0)
 	local t, route=time+c.phase,nil
 	if c.panic then
@@ -257,30 +264,22 @@ local function sample(pop, c, ahead)
 	end
 end
 
--- Pick from the bodies actually fitted on this device. The host supplies
--- "Player N" for guests too, including browser seats with demo faces.
--- Leave names, colours and profile art entirely under the host's control.
-local function spawnAvatar(pop,seat)
-	local _,_,variety = humans.room("local")
-	local player = players.get(seat.id)
-	local key = math.floor(pop.seed/11)+seat.id-1
-	if player and player.seat~=nil and not string.match(player.name,"^Player %d+$") then
-		key = 0
-		for i=1,#player.name do key=(key*31+string.byte(player.name,i))%65521 end
-	end
-	local start = seat.look or key
-	for i=0,variety-1 do
-		local look = (start+i)%variety
-		local model = humans.spawn("local", {pos=seat.pos,yaw=seat.yaw+math.pi,look=look})
-		if model then seat.look=look; return model end
-	end
-	return nil
+local officer = require("officer")
+-- A rejoining seat recovers its own officer regardless of who spawned first.
+local function spawnAvatar(seat)
+	seat.look=seat.id-1
+	local pool,look=officer.profile(seat.look)
+	return humans.spawn(pool,{pos=seat.pos,yaw=seat.yaw+math.pi,look=look})
 end
 
 local function updateAvatars(pop, seats)
 	local ids, people, observers = {}, {}, {}
 	for id, model in pop.avatars do
-		if not seats[id] then humans.remove(model); pop.avatars[id] = nil end
+		if not seats[id] then
+			officer.leave(pop,id)
+			humans.remove(model)
+			pop.avatars[id] = nil
+		end
 	end
 	for id in seats do table.insert(ids,id) end
 	table.sort(ids)
@@ -288,7 +287,7 @@ local function updateAvatars(pop, seats)
 		local seat = seats[id]
 		local model = pop.avatars[id]
 		if not model then
-			model = spawnAvatar(pop,seat)
+			model = spawnAvatar(seat)
 			pop.avatars[id] = model
 		end
 		if model and seat.traversing and not seat.impact then
@@ -296,10 +295,11 @@ local function updateAvatars(pop, seats)
 				pos=seat.pos,yaw=seat.yaw+math.pi,pose="walk",motion=true,grounded=not seat.inAir,visible=true})
 		elseif model and not seat.impact then
 			-- Combat places the held prop and both wrists together for a walking player.
-			local armed=seat.mode=="walk" and not seat.bot
+			local armed=seat.mode=="walk" and not seat.bot and not seat.holstered
 			humans.set(model,{pos=seat.seatedPos or seat.pos,yaw=seat.seatedYaw or (if armed then nil else seat.yaw+math.pi),
 				pose=if seat.seatedPos then "sit" elseif not armed then "walk" else nil,visible=seat.mode=="walk" or seat.seatedPos~=nil})
 		end
+		officer.update(pop,seat,model)
 		if not seat.bot then
 			table.insert(people,seat)
 			table.insert(observers,seat.pos)
@@ -323,6 +323,10 @@ end
 
 local function onShift(pop, id, c, hour, observers)
 	if c.corpse then return false end
+	if c.bookedUntil and not c.dead then
+		if pop.elapsed<c.bookedUntil then return pop.elapsed<c.takeAway end
+		c.bookedUntil,c.takeAway=nil,nil
+	end
 	if c.shotUntil and not c.impact then
 		if pop.elapsed < c.shotUntil then return false end
 		if deathObserved(c,observers) then return false end

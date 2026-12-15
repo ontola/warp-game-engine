@@ -19,13 +19,13 @@ check restores the previous release. Check the
 The [motion lab](../../games/motion-lab) exercises both presets, opt-in reactive
 Warp Humans and an optional GPU swarm. The swarm is decorative and follows
 fixed lanes on a horizontal plane. The human response layer runs locally.
-Warp Theft Auto uses the fitted human rig for jumps, vaults, ledge hangs,
+Donut Patrol uses the fitted human rig for jumps, vaults, ledge hangs,
 pull-ups and getting into and out of parked cars. The four traversal poses
 use the existing replicated pose, progress and target fields.
 
 ## Warp Humans
 
-The [portrait study](../../games/human-portraits) and Warp Theft Auto's local
+The [portrait study](../../games/human-portraits) and Donut Patrol's local
 and resident pools opt into [correlated anatomy](warp-humans.md#correlated-adult-profiles).
 Eight optional shape factors fit in four bytes. Close actors can select
 loose waves on the GPU and tinted lids and lips. The fitted and distant
@@ -131,8 +131,8 @@ Games can opt into [artist lighting and per-view image effects](materials.md#art
   `NAME.lods.json` beside a model lets the `warp` runtime switch its
   entities between cheaper authored levels by size on screen
   ([guide](warp-cli.md)); the `lod_gate` assets example measures the switch
-  sizes in pixels and writes the manifest. **Opt-in** per model (Warp Theft
-  Auto's bench). **Open:** chosen on the CPU per entity each frame (fine for
+  sizes in pixels and writes the manifest. **Opt-in** per model (Donut
+  Patrol's bench). **Open:** chosen on the CPU per entity each frame (fine for
   hundreds of props, not crowds); textured glTFs keep UV seams under
   cluster LOD only with `warpPreserveShading`, which is not the default.
 - **Portable temporal upscaler** (8 November): `temporal-quality`,
@@ -175,7 +175,7 @@ Games can opt into [artist lighting and per-view image effects](materials.md#art
 Owned by the foliage work; its working checklist is
 [vegetation-architecture.md](vegetation-architecture.md).
 
-- **Baked woodland.** Sideways defaults to `cards`. It shares six forms each of Jeffrey pine, Norway spruce, silver birch and English oak with Space Racer and Warp Theft Auto. The full Luau renderer and Sideways turn projected leaves around their individual bases on standard trees. The Luau phone preset and forward rendering keep the rest pose. GPU forest branches sway according to reach and stiffness, with separate flutter on full-detail blades. Both detail levels use open foliage and procedural bark. See the [shared baker](vegetation-architecture.md#baking-species-for-a-fixed-forest) and [Sideways forest modes](../../games/sideways/README.md#tree-species).
+- **Baked woodland.** Sideways defaults to `cards`. It shares six forms each of Jeffrey pine, Norway spruce, silver birch and English oak with Space Racer and Donut Patrol. The full Luau renderer and Sideways turn projected leaves around their individual bases on standard trees. The Luau phone preset and forward rendering keep the rest pose. GPU forest branches sway according to reach and stiffness, with separate flutter on full-detail blades. Both detail levels use open foliage and procedural bark. See the [shared baker](vegetation-architecture.md#baking-species-for-a-fixed-forest) and [Sideways forest modes](../../games/sideways/README.md#tree-species).
 - **Default in `terrain_fly`:** one GPU route for trees and terrain grass:
   shared assemblies, a Nanite-style error-driven GPU cut (each root refines
   until its error is under the pixel target; when slots or splats run out the
@@ -279,7 +279,7 @@ Luau games can run a side-view falling-sand world with cell collision, lighting 
 Luau entities can follow a parent, and native games can resolve named model sockets ([parenting](parenting.md)).
 
 - **Sideways** (rally) uses the shared Rust race simulation and Warp renderer on Windows and in the WebGPU Game Room. Each local driver has a chase view. Two drivers can share a keyboard in the browser, including joining a solo stage in progress. [Browser build](../../games/sideways/README.md#play-in-a-browser).
-- **[Warp Theft Auto](../../games/warp-theft-auto/README.md)** runs one to four split-screen players in a seeded city with shared cars, two-seat Apache helicopters, delivery contracts, a day clock and 52 enterable ground floors. Fresh rounds start The Cat’s Cut in Meridian Tower. The lift takes players to a voiced scene with three fitted Warp Humans on floor 13 and on to the roof. Street lighting follows the day cycle. Shared damage changes roof contacts, closes rooms and shuts down the affected shop’s lights. Two local players can board the same aircraft as pilot and gunner, each with a controller and a separate view. The GPU shows up to three simplified occupants behind distant ground-floor windows and tracks which have fled or fallen. Procedural masonry and inset window frames have a low-detail material option. Each viewport blends into the furnished room as a walker approaches. Detailed collision, residents and architectural lighting stream around pedestrians. The parks use the native GPU meadow through the Luau `grass.set` API for planted areas and paved cutouts. A seeded layer of native volumetric clouds drifts over all four views and casts moving shadows on the city and its grass. Its sedan, sports coupe and estate use named handling profiles on the same suspension, tyre and drivetrain solver as Sideways. Each model has its own synthesized engine and exhaust. The West Cape Luau layout can be edited from the F2 browser editor during a round. The road mesh, heightfield, grip, minimap and anchored rally objectives follow the edit. A 907 m gravel stage crosses the hills of Mariner Wood. The phone preset uses fewer foliage cards for the same specimens. The standard woodland adds fern and rosette clusters above the moss and leaf litter. Both detail levels use the same trunk collisions. Walkers and wheels share the triangulated ground registered by Luau with `world.heightfield`, and tyres sample the grip of each road. Players can edit and run Luau stories from inside the browser playtest, including a passenger run, a checkpoint race and an arcade contract. World-space markers follow their moving actors and mark the crossing radius of each checkpoint. Each on-foot seat can shoot pedestrians, interior occupants and story characters. Shared hit detection includes distant street residents and awards contract progress to the crew. Hits use ragdolls and effects adapted from Growing Guns. Distant residents share seeded outfits with their fitted actors, and the sedan’s chassis can catch individual ragdoll limbs. Falling Luau Warp Humans briefly flex their hips, knees and arms under the joints’ torque limits. [Measurements and matched office captures](log/2026-11-22-port-meridian-stories.md)
+- **[Donut Patrol](../../games/warp-theft-auto/README.md)** runs one to four split-screen players in a seeded city with shared cars, two-seat Apache helicopters, delivery contracts, a day clock and 52 enterable ground floors. Fresh rounds start in Meridian Tower's police station. Read the pinned notes for a bank pursuit or air support, patrol the streets for calls, or accept an undercover assignment. The lift takes players to a voiced scene with three fitted Warp Humans on floor 13 and on to the roof. Street lighting follows the day cycle. Shared damage changes roof contacts, closes rooms and shuts down the affected shop’s lights. Two local players can board the same aircraft as pilot and gunner, each with a controller and a separate view. The GPU shows up to three simplified occupants behind distant ground-floor windows and tracks which have fled or fallen. Procedural masonry and inset window frames have a low-detail material option. Each viewport blends into the furnished room as a walker approaches. Detailed collision, residents and architectural lighting stream around pedestrians. The parks use the native GPU meadow through the Luau `grass.set` API for planted areas and paved cutouts. A seeded layer of native volumetric clouds drifts over all four views and casts moving shadows on the city and its grass. Its sedan, sports coupe and estate use named handling profiles on the same suspension, tyre and drivetrain solver as Sideways. Each model has its own synthesized engine and exhaust. The West Cape Luau layout can be edited from the F2 browser editor during a round. The road mesh, heightfield, grip, minimap and anchored rally objectives follow the edit. A 907 m gravel stage crosses the hills of Mariner Wood. The phone preset uses fewer foliage cards for the same specimens. The standard woodland adds fern and rosette clusters above the moss and leaf litter. Both detail levels use the same trunk collisions. Walkers and wheels share the triangulated ground registered by Luau with `world.heightfield`, and tyres sample the grip of each road. Players can edit and run Luau stories from inside the browser playtest, including a passenger run, a checkpoint race and an arcade contract. World-space markers follow their moving actors and mark the crossing radius of each checkpoint. Each on-foot seat can shoot pedestrians, interior occupants and story characters. Shared hit detection includes distant street residents and awards contract progress to the crew. Hits use ragdolls and effects adapted from Growing Guns. Distant residents share seeded outfits with their fitted actors, and the sedan’s chassis can catch individual ragdoll limbs. Falling Luau Warp Humans briefly flex their hips, knees and arms under the joints’ torque limits. [Measurements and matched office captures](log/2026-11-22-port-meridian-stories.md)
 - **Growing Guns** (arena shooter): a port of the Godot game; its README's
   status tables say how far the port is. Native Quest build (OpenXR) is
   experimental: about 107 fps average at full eye resolution and 120 Hz, not a
@@ -331,7 +331,7 @@ Luau entities can follow a parent, and native games can resolve named model sock
 - Phones and tablets (Android host, Vulkan): three [graphics tiers](graphics-tiers.md).
   The Android host defaults to `KERN_FORWARD=auto`: the low tier (one forward
   pass, no shadows) for the Game Room, Spellstorm, Dead Miles and Space Racer's
-  city and desert; scenes with crowds, foliage or terrain (Warp Theft Auto,
+  city and desert; scenes with crowds, foliage or terrain (Donut Patrol,
   Space Racer's forest) stay on the medium tier. A low-tier renderer makes
   only the pipelines its forward frame draws with, for its one output format
   (about 10 instead of 50 to 60); motion blur, depth of field, upscaling and

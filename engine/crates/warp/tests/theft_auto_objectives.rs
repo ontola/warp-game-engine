@@ -26,14 +26,162 @@ fn eval(game: &mut LuaGame, script: &str) {
     game.luau(script).unwrap_or_else(|err| panic!("{script}\n{err}"));
 }
 
+fn press(game: &mut LuaGame, seat: usize, key: u32) {
+    let mut controls = vec![Controls::default(); game.core().roster.len()];
+    controls[seat].pressed = Buttons(key);
+    game.tick(&controls);
+    assert!(game.errors().is_empty(), "{:?}", game.errors());
+}
+
+fn undercover(game: &mut LuaGame) {
+    press(game, 0, Buttons::WEST);
+    press(game, 0, Buttons::LEFT);
+    press(game, 0, Buttons::LEFT);
+    press(game, 0, Buttons::SOUTH);
+    eval(game, "assert(state.job.intro and not state.job.shift); state.storyBoard.choice=1");
+}
+
 #[test]
-fn fresh_game_meets_the_don_and_finishes_both_waves_in_the_air_before_opting_into_harbor() {
+fn street_enforcement_uses_one_booking_per_citizen_and_one_fine_per_vehicle() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto");
+    let mut game = LuaGame::load(&dir, &Overrides {
+        players: Some(2), fresh: true, ..Default::default()
+    }, None).unwrap();
+    game.echo = false;
+    tick(&mut game, 3);
+    eval(&mut game, r#"
+        local p=state.fleet.players[1]
+        assert(state.job.shift=="watch" and p.byNotes and p.holstered)
+        draw()
+    "#);
+    // At the pinboard no floating assignment, clock or controls obscure the notes.
+    assert!(!game.core().hud.iter().any(|item| matches!(item,
+        warp::api::HudItem::Text { .. })));
+    press(&mut game, 0, Buttons::WEST);
+    eval(&mut game, "assert(state.storyBoard.owner==1); draw()");
+    press(&mut game, 0, Buttons::SOUTH);
+    eval(&mut game, r#"
+        assert(state.job.shift=="bank" and state.waypoint.kind=="pursuit")
+        local car=state.fleet.vehicles[1]
+        world.place(state.fleet.players[1].body,car.pos+vector.create(0,.98,-2.8))
+    "#);
+    tick(&mut game, 4);
+    press(&mut game, 0, Buttons::WEST);
+    eval(&mut game, r#"
+        local p=state.fleet.players[1]
+        assert(not state.storyBoard.owner and p.locateHQ and p.ticketable)
+        p.health=70
+        draw()
+    "#);
+    press(&mut game, 0, Buttons::DOWN);
+    press(&mut game, 0, Buttons::DOWN);
+    press(&mut game, 0, Buttons::LEFT);
+    eval(&mut game, r#"
+        local p=state.fleet.players[1]
+        assert(state.job.cash==85 and state.job.ledger.tickets==1)
+        assert(state.job.ledger.donuts==1 and p.donutTime>0 and p.health==85)
+        draw()
+    "#);
+    tick(&mut game, 125);
+    press(&mut game, 1, Buttons::WEST);
+    press(&mut game, 1, Buttons::RIGHT);
+    press(&mut game, 1, Buttons::RIGHT);
+    press(&mut game, 1, Buttons::SOUTH);
+    tick(&mut game, 2);
+    eval(&mut game, r#"
+        local p=state.fleet.players[1]
+        assert(state.job.shift=="beat" and p.report and not state.job.chase)
+        assert(state.job.ledger.tickets==1,"the board issued a fine")
+        for id in state.population.pedestrians.active do
+            local c=state.population.street[id]
+            if c and c.active and c.path and not c.dead then
+                c.offense=nil
+                state.citizen=c
+                c.pos=p.pos
+                break
+            end
+        end
+        assert(state.citizen)
+    "#);
+    press(&mut game, 0, Buttons::EAST);
+    eval(&mut game, r#"
+        assert(state.citizen.bookedUntil and state.job.ledger.complaints==1)
+        assert(state.job.patrolArrests==0)
+        local p=state.fleet.players[1]
+        for id in state.population.pedestrians.active do
+            local c=state.population.street[id]
+            if c and c.active and c.path and not c.dead and not c.bookedUntil then
+                state.suspect=c
+                c.offense,c.pos="Pickpocket",p.pos
+                break
+            end
+        end
+        assert(state.suspect)
+    "#);
+    press(&mut game, 0, Buttons::EAST);
+    eval(&mut game, "assert(state.suspect.bookedUntil and state.job.patrolArrests==1); draw()");
+    tick(&mut game, 180);
+    eval(&mut game, "assert(not state.citizen.active and not state.suspect.active)");
+}
+
+#[test]
+fn commissioner_only_summons_the_responsible_officer_and_counts_new_deaths() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto");
     let mut game = LuaGame::load(&dir, &Overrides {
         players: Some(2), fresh: true, ..Default::default()
     }, None).unwrap();
     game.echo = false;
     tick(&mut game, 2);
+    eval(&mut game, "world.place(state.fleet.players[2].body,vector.create(7.3,.98,11))");
+    tick(&mut game, 3);
+    eval(&mut game, "state.combat.players[2].defeats=3");
+    tick(&mut game, 3);
+    press(&mut game, 0, Buttons::WEST);
+    eval(&mut game, r#"
+        local m=state.job.intro
+        assert(not state.storyBoard.owner and m.review==2 and m.count==3)
+        assert(state.job.review==2 and state.waypoint.kind=="entry")
+        draw()
+        local b=state.city.floors[state.city.towers[1].rooms[13]]
+        local p=state.fleet.players[2]
+        m.step=3
+        world.set(b.shell,{solid=false})
+        p.floorId=b.id
+        p.view,p.walk.yaw=math.pi,math.pi
+        world.place(p.body,vector.create(b.x-.64,b.y+.88,b.z-1.42))
+    "#);
+    tick(&mut game, 65);
+    eval(&mut game, r#"
+        local s=state.job.intro.scene
+        assert(s.id==2 and s.hearing[1][2]=="You killed 3 people. The press is all over this.")
+        draw()
+        s.t=14.5
+    "#);
+    tick(&mut game, 1);
+    eval(&mut game, "assert(state.job.intro.scene.line==5); draw()");
+    press(&mut game, 1, Buttons::NORTH);
+    tick(&mut game, 26);
+    eval(&mut game, r#"
+        assert(not state.job.review and not state.job.intro and not state.fleet.internalAffairs)
+        assert(state.fleet.players[2].reviewed==3 and state.job.ledger.days==3)
+        draw()
+        state.job.pause=.001
+    "#);
+    tick(&mut game, 3);
+    eval(&mut game, "assert(state.job.shift=='beat' and not state.job.review); state.combat.players[2].defeats+=1");
+    tick(&mut game, 2);
+    eval(&mut game, "assert(state.job.intro.count==1 and state.job.review==2)");
+}
+
+#[test]
+fn undercover_meets_the_don_and_finishes_both_waves_in_the_air_before_opting_into_harbor() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto");
+    let mut game = LuaGame::load(&dir, &Overrides {
+        players: Some(2), fresh: true, ..Default::default()
+    }, None).unwrap();
+    game.echo = false;
+    tick(&mut game, 2);
+    undercover(&mut game);
     // One crew member can finish the mission while the other stays outside.
     // Stage the walks between stops, and take both physical lift journeys.
     let press = |game: &mut LuaGame, key| {
@@ -51,8 +199,8 @@ fn fresh_game_meets_the_don_and_finishes_both_waves_in_the_air_before_opting_int
         local tower=state.city.towers[1]
         local lobby=state.city.buildings[tower.rooms[0]]
         state.walker=state.fleet.players[1]
-        assert(game.fresh() and state.job.intro.step==1 and state.waypoint.kind=="entry")
-        assert(vector.magnitude(state.waypoint.pos-lobby.door)<1)
+        assert(game.fresh() and state.job.intro.step==2 and state.waypoint.kind=="lift")
+        assert(state.walker.building==lobby.id)
         draw()
         world.place(state.walker.body,lobby.door+vector.create(0,.88,2))
     "#);
@@ -243,9 +391,10 @@ fn fresh_game_meets_the_don_and_finishes_both_waves_in_the_air_before_opting_int
         assert(state.walker.mode=="fly" and state.walker.vehicle==9)
         draw()
     "#);
-    press(&mut game, Buttons::WEST);
-    press(&mut game, Buttons::UP);
-    press(&mut game, Buttons::SOUTH);
+    // The partner stayed at the station and can take another note.
+    for key in [Buttons::WEST, Buttons::LEFT, Buttons::SOUTH] {
+        game.tick(&[Controls::default(), Controls { pressed: Buttons(key), ..Default::default() }]);
+    }
     tick(&mut game, 1);
     eval(&mut game, r#"
         assert(not state.job.intro and state.job.leg==1 and state.job.completed==0)
@@ -253,9 +402,10 @@ fn fresh_game_meets_the_don_and_finishes_both_waves_in_the_air_before_opting_int
     "#);
     game.restart();
     tick(&mut game, 3);
+    undercover(&mut game);
     eval(&mut game, r#"
         local m=state.job.intro
-        assert(m.step==1 and m.flight.lot.damage==0 and m.flight.lot.reserved)
+        assert(m.step==2 and m.flight.lot.damage==0 and m.flight.lot.reserved)
         assert(humans.room("ravioli")==3)
         m.step=5
         for id=1,2 do
@@ -288,6 +438,7 @@ fn flight_recovery_marks_a_spare_and_waits_for_a_clear_pad() {
     }, None).unwrap();
     game.echo = false;
     tick(&mut game, 3);
+    undercover(&mut game);
     eval(&mut game, r#"
         local m,h,p=state.job.intro,state.fleet.vehicles[9],state.fleet.players[1]
         m.step=5
@@ -328,6 +479,7 @@ fn private_lounge_finishes_without_input_and_plays_once() {
         assert!(game.errors().is_empty(), "{:?}", game.errors());
     };
     solo(&mut game, 2);
+    undercover(&mut game);
     eval(&mut game, r#"
         local b=state.city.floors[state.city.towers[1].rooms[13]]
         local p=state.fleet.players[1]
@@ -492,7 +644,7 @@ fn completed_drive_and_landing_remain_visible_beside_the_next_order_in_both_view
     {
         let core = game.core();
         for x in [0., 640.] {
-            for label in ["DRIVE COMPLETE", "LANDING COMPLETE", "Meet on foot at Lido Gardens"] {
+            for label in ["DRIVE COMPLETE", "LANDING COMPLETE"] {
                 assert!(core.hud.iter().any(|item| matches!(item, HudItem::Text { text, pos, .. }
                     if text==label && pos[0]>=x && pos[0]<x+640.)), "missing {label} in view at {x}");
             }

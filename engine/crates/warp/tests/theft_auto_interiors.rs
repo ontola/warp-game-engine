@@ -133,7 +133,7 @@ fn seeded_guest_starts_repeat_and_have_walking_space() {
     assert_eq!(starts[0], starts[3]);
     assert_ne!(starts[0].0, starts[1].0);
     assert_ne!(starts[1].0, starts[2].0);
-    assert_ne!(starts[0].1, starts[1].1);
+    assert_eq!(starts[0].1, starts[1].1, "Frank keeps his look across city seeds");
 }
 
 #[test]

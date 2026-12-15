@@ -1,20 +1,21 @@
 -- One dispatch board for the whole crew. Any player can cover the next leg.
 local success = require("objective_success")
 local opening = require("opening")
+local duty = require("duty")
 local dispatch = {}
 local modes = { "drive", "fly", "walk" }
 local completed = { drive = "DRIVE COMPLETE", fly = "LANDING COMPLETE", walk = "HANDOFF COMPLETE" }
 local titles = { "Harbor transfer", "Cross-town relay", "Night courier" }
 
-function dispatch.new(city,fresh)
+function dispatch.new(city)
 	local stops = { drive = {}, fly = {}, walk = {} }
 	for _, place in city.landmarks do table.insert(stops[place.kind], place) end
-	return { stops = stops, completed = 0, leg = 1, cash = 0, pause = 0,
-		intro = if fresh then opening.new(city) else nil }
+	return { stops = stops, completed = 0, leg = 1, cash = 0, pause = 0 }
 end
 
 function dispatch.stop(job, fleet, seat)
 	if job.intro then return opening.goal(job.intro,fleet,seat) end
+	if job.shift then return duty.goal(job,fleet,seat) end
 	if job.leg == 1 and job.recovery then
 		local car = fleet.vehicles[job.recovery]
 		if not car.owner then
@@ -37,6 +38,7 @@ end
 
 function dispatch.tick(job, fleet, dt, round)
 	if job.intro then opening.tick(job,fleet,dt,round); return end
+	if job.shift then return end
 	if job.pause > 0 then job.pause = math.max(0, job.pause - dt); return end
 	local goal = dispatch.stop(job, fleet)
 	if job.leg==1 and job.recovery and not job.recovered and goal.kind=="drive" then

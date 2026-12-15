@@ -1,0 +1,242 @@
+//! Drive both pursuit legs through Donut Patrol's normal shared tick and native fleet.
+use app::{Buttons, Controls, Game};
+use std::path::Path;
+use warp::{LuaGame, Overrides};
+
+fn tick(game: &mut LuaGame, count: usize) {
+    for _ in 0..count {
+        game.tick(&[Controls::default(); 2]);
+    }
+    assert!(game.errors().is_empty(), "{:?}", game.errors());
+}
+
+fn eval(game: &mut LuaGame, script: &str) {
+    game.luau(script).unwrap_or_else(|e| panic!("{script}\n{e}"));
+}
+
+fn patrol() -> LuaGame {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto");
+    let options = Overrides { players: Some(2), fresh: true, ..Default::default() };
+    let mut game = LuaGame::load(&dir, &options, None).unwrap();
+    game.echo = false;
+    tick(&mut game, 3);
+    eval(&mut game, r#"
+        local p=state.fleet.players[1]
+        assert(p.building==state.city.station.room and p.byNotes)
+        assert(state.job.shift=="watch" and not state.job.chase)
+        draw()
+    "#);
+    for key in [Buttons::WEST, Buttons::SOUTH] {
+        game.tick(&[Controls { pressed: Buttons(key), ..Default::default() }, Controls::default()]);
+    }
+    eval(&mut game, r#"
+        assert(state.job.shift=="bank" and not state.storyBoard.owner)
+        for i,p in state.fleet.players do
+            world.place(p.body,vector.create(7.30,.98,1+i*10))
+        end
+    "#);
+    tick(&mut game, 4);
+    game
+}
+
+#[test]
+fn shared_bank_pursuit_hands_off_to_air_response_then_returns_to_the_beat() {
+    let mut game = patrol();
+    eval(&mut game, r#"
+        local f,c=state.fleet,state.job.chase
+        local unit,car=f.vehicles[1],f.vehicles[c.target]
+        assert(state.job.shift=="bank" and state.job.phase=="waiting")
+        assert(unit.patrolLights and unit.paint=="pearl" and not unit.storyDriver)
+        assert(car.storyDriver and car.escape and not car.escape.running)
+        state.bankStart,state.bankId,state.bankBody=c.pos,c.target,car.body
+        -- Place the first unit in the same lane, behind the actual moving car.
+        local forward=vector.normalize(car.escape.path[car.escape.leg]-car.pos)
+        vehicles.remove(unit.native)
+        unit.native=vehicles.spawn(car.pos-forward*11,car.yaw)
+        unit.active,unit.owner=true,1
+        f.players[1].mode,f.players[1].vehicle="drive",1
+    "#);
+    tick(&mut game, 12);
+    eval(&mut game, r#"
+        local c=state.job.chase
+        assert(c.tracking and c.officer==1 and not c.air and c.progress>0)
+        state.first=c.progress
+        local p,h=state.fleet.players[2],state.fleet.vehicles[8]
+        p.mode,p.vehicle,p.flightRole="fly",8,"pilot"
+        h.owner,h.grounded=2,false
+        world.place(h.body,c.pos+vector.create(0,20,0))
+    "#);
+    tick(&mut game, 12);
+    eval(&mut game, r#"
+        local c=state.job.chase
+        assert(c.tracking and c.officer==2 and c.air)
+        assert(math.abs(c.progress-state.first-12/300)<.0001,"two seats doubled progress")
+        draw()
+    "#);
+    tick(&mut game, 64);
+    eval(&mut game, r#"
+        local c=state.job.chase
+        assert(vector.magnitude(c.pos-state.bankStart)>1,"getaway did not move")
+        assert(c.tracking and c.air)
+        c.progress=.999
+    "#);
+    tick(&mut game, 120);
+    eval(&mut game, r#"
+        local j,f=state.job,state.fleet
+        assert(j.ledger.solved==1 and j.nextCase=="air" and not j.chase)
+        assert(not f.vehicles[state.bankId] and not world.exists(state.bankBody))
+        assert(humans.room("ravioli")==3)
+        -- Leave the ground unit on patrol. It cannot start the second call.
+        local p,h=f.players[2],f.vehicles[8]
+        p.mode,p.vehicle,p.flightRole="walk",nil,nil
+        h.owner,h.grounded=nil,true
+        j.pause=.001
+    "#);
+    tick(&mut game, 5);
+    eval(&mut game, r#"
+        local f,j=state.fleet,state.job
+        local c=j.chase
+        assert(c.airOnly and j.phase=="waiting" and c.progress==0)
+        assert(not f.vehicles[c.target].escape.running and c.target~=state.bankId)
+        assert(vector.magnitude(c.pos-state.bankStart)>20)
+        state.airId=c.target
+        local p,h=f.players[2],f.vehicles[8]
+        p.mode,p.vehicle,p.flightRole="fly",8,"pilot"
+        h.owner,h.grounded=2,false
+        world.place(h.body,c.pos+vector.create(0,20,0))
+    "#);
+    tick(&mut game, 18);
+    eval(&mut game, r#"
+        local c=state.job.chase
+        assert(c.tracking and c.officer==2 and c.air and c.progress>0)
+        c.progress=.999
+    "#);
+    tick(&mut game, 90);
+    eval(&mut game, r#"
+        assert(state.job.ledger.solved==2 and state.job.nextCase=="beat")
+        assert(not state.fleet.vehicles[state.airId] and humans.room("ravioli")==3)
+        state.job.pause=.001
+    "#);
+    tick(&mut game, 3);
+    eval(&mut game, r#"assert(state.job.shift=="beat" and not state.job.chase)"#);
+}
+
+#[test]
+fn internal_affairs_follows_the_accused_and_recalls_the_whole_unit() {
+    let mut game = patrol();
+    eval(&mut game, r#"state.combat.players[2].defeats=1"#);
+    tick(&mut game, 3);
+    eval(&mut game, r#"
+        local f=state.fleet
+        assert(state.job.review==2 and not state.job.chase)
+        local car=f.vehicles[f.internalAffairs.index]
+        assert(car.auto and car.storyDriver and car.patrolLights)
+        state.iaIndex,state.iaBody,state.iaLamp=car.index,car.body,car.patrolLights.red
+        state.gap=vector.magnitude(car.pos-f.players[2].pos)
+    "#);
+    tick(&mut game, 90);
+    eval(&mut game, r#"
+        local f=state.fleet
+        local car=f.vehicles[state.iaIndex]
+        assert(vector.magnitude(car.pos-f.players[2].pos)<state.gap-1,"backup parked")
+        state.job.intro.status="complete"
+    "#);
+    tick(&mut game, 3);
+    eval(&mut game, r#"
+        assert(not state.fleet.internalAffairs and not state.fleet.vehicles[state.iaIndex])
+        assert(not world.exists(state.iaBody) and not world.exists(state.iaLamp))
+    "#);
+}
+
+#[test]
+fn street_calls_rotate_and_release_all_borrowed_people_and_props() {
+    let mut game = patrol();
+    eval(&mut game, r#"
+        assert(state.job.nextCall>20 and state.job.nextCall<=22)
+        assert(state.population.avatars[1] and state.population.avatars[2])
+    "#);
+    {
+        let core = game.core();
+        let people = &core.humans.people;
+        assert_eq!(people.values().filter(|p| p.pool == "local").count(), 1);
+        assert_eq!(people.values().filter(|p| p.pool == "partner").count(), 1);
+    }
+    for kind in ["snatch","speed","graffiti","shop","parking","fight","stolen","deal","reckless","movie"] {
+        eval(&mut game, "state.job.nextCall=0");
+        tick(&mut game, 3);
+        eval(&mut game, &format!(r#"
+            local e=assert(state.job.call, "missing {kind}")
+            assert(e.kind=="{kind}" and e.pos)
+            assert(state.job.nextCall>269 and state.job.nextCall<=330)
+            if e.suspect then
+                assert(e.suspect.streetScene and e.suspect.offense==e.label)
+                state.sceneProps=table.clone(e.props)
+            else
+                assert(e.park or (e.car.driver and e.car.driver.pace>=13))
+            end
+            draw()
+            state.event=e
+        "#));
+        tick(&mut game, 41);
+        eval(&mut game, "state.event.left=.001");
+        tick(&mut game, 2);
+        eval(&mut game, r#"
+            local e=state.event
+            assert(not state.job.call)
+            if e.suspect then
+                assert(not e.suspect.streetScene and e.suspect.offense==e.old)
+                assert(not e.partner or not e.partner.streetScene)
+                for _,id in state.sceneProps do assert(not world.exists(id)) end
+            elseif e.pace and e.car.driver then
+                assert(e.car.driver.pace==e.pace and not e.car.driver.weaving)
+            end
+        "#);
+    }
+}
+
+#[test]
+fn hail_moving_traffic_once_and_take_the_wheel_after_the_driver_yields() {
+    let mut game = patrol();
+    eval(&mut game, r#"
+        local f=state.fleet
+        assert(not f.players[1].nearbyConfiscate,"flagged our own unit")
+        local getaway=f.vehicles[state.job.chase.target]
+        world.place(f.players[2].body,getaway.pos+vector.create(2.2,.85,0))
+    "#);
+    tick(&mut game, 65);
+    eval(&mut game, r#"
+        local f=state.fleet
+        assert(not f.players[2].nearbyConfiscate,"flagged a case vehicle")
+        local car=f.vehicles[f.traffic[1]]
+        local forward=vector.create(-math.sin(car.yaw),0,-math.cos(car.yaw))
+        local right=vector.create(math.cos(car.yaw),0,-math.sin(car.yaw))
+        assert(car.driverActor and car.speed>2,"traffic should already be moving")
+        state.hailedId,state.civilian=car.index,car.driverActor
+        world.place(f.players[1].body,car.pos+right*2.25+forward*(car.speed^2/15)+vector.create(0,.85,0))
+    "#);
+    tick(&mut game, 2);
+    eval(&mut game, "assert(state.fleet.players[1].nearbyConfiscate)");
+    let press = Controls { pressed: Buttons(Buttons::NORTH), ..Default::default() };
+    game.tick(&[press, Controls::default()]);
+    eval(&mut game, r#"
+        local p=state.fleet.players[1]
+        assert(p.mode=="walk" and p.hailed.index==state.hailedId,"boarded at speed")
+        assert(p.radio=="POLICE! I NEED YOUR VEHICLE!" and p.radioUntil>game.time())
+    "#);
+    tick(&mut game, 110);
+    eval(&mut game, r#"
+        local f=state.fleet
+        local car=f.vehicles[state.hailedId]
+        local former=f.drivers.people[tostring(car.index)]
+        assert(not former.rideId and former.actor==state.civilian and former.body and not former.dead)
+        assert(not car.auto and not car.driverActor and car.owner==1)
+        assert(f.players[1].vehicle==car.index and f.players[1].mode=="drive")
+        local right=vector.create(math.cos(car.yaw),0,-math.sin(car.yaw))
+        world.place(f.players[2].body,car.pos+right*1.8+vector.create(0,.85,0))
+    "#);
+    tick(&mut game, 2);
+    eval(&mut game, "assert(state.fleet.players[2].nearbyPassenger and not state.fleet.players[2].nearbyConfiscate)");
+    game.tick(&[Controls::default(), press]);
+    tick(&mut game, 1);
+    eval(&mut game, "assert(state.fleet.players[2].mode=='ride' and state.fleet.players[1].mode=='drive')");
+}

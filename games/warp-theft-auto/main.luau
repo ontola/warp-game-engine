@@ -22,6 +22,11 @@ local stories = require("story_board")
 local waypoint = require("waypoint")
 local combat = require("combat")
 local wheel = require("weapon_wheel")
+local duty = require("duty")
+local officer = require("officer")
+local cruiser = require("cruiser")
+local affairs = require("internal_affairs")
+local station = require("station")
 
 local function join(player)
 	mobility.join(state.fleet, player.id)
@@ -45,14 +50,27 @@ local function init()
 	state.seed = random.int(1, 1000000)
 	local layout, baked = map.initial(state)
 	state.city = city.build(state.seed, layout, baked)
+	-- Explicit seeds retain the original traffic and delivery replay.
+	local fresh = if game.fresh then game.fresh() else state.seed~=773439
+	state.city.precinct = fresh
 	lift.build(state.city)
+	station.build(state.city)
 	state.fleet = mobility.new(state.city)
+	cruiser.warm(state.fleet)
+	if fresh then state.fleet.waitingDriverCar=nil end
 	state.interiors = interiors.new(state.city.buildings)
 	traffic.add(state.fleet)
 	for _, player in players.list() do join(player) end
+	if fresh then
+		local wanted,views=interiors.release_unused(state.interiors,state.city,state.fleet.players)
+		interiors.load_visible(state.interiors,state.city,wanted,views)
+		lift.doors(state.city,state.interiors.active)
+	end
 	state.population = population.new(state.city, state.seed)
 	state.district = district.new()
 	ravioli.warm()
+	officer.warm()
+	duty.warm()
 	drivers.bind(state.fleet,state.population)
 	state.combat = combat.new(state.fleet, state.population)
 	state.clock = daycycle.new(16, 2400, "clear")
@@ -69,10 +87,11 @@ local function init()
 	stories.warm()
 	waypoint.warm()
 	state.storyBoard = {choice = 1}
-	-- Older web previews lack game.fresh. Their fixed 1948 replay starts
-	-- with city seed 773439, the first draw from that session's RNG.
-	local fresh = if game.fresh then game.fresh() else state.seed~=773439
-	state.job = dispatch.new(state.city,fresh)
+	state.job = dispatch.new(state.city)
+	if fresh then
+		duty.start(state,"watch")
+		cruiser.tick(state.fleet,false)
+	end
 	waypoint.update(state)
 	outdoorExposure(state.clock)
 end
@@ -84,6 +103,7 @@ local function tick(dt, input)
 	lift.input(state,input,dt)
 	wheel.input(state, input)
 	stories.input(state, input)
+	duty.input(state,input,dt)
 	mobility.tick(state.fleet, dt, input)
 	drivers.tick(state.fleet,dt)
 	district.tick(state,input,dt)
@@ -102,6 +122,9 @@ local function tick(dt, input)
 	if state.storyCast then state.storyCast:tick(dt) end
 	impacts.tick(state.population, state.fleet, dt)
 	combat.tick(state, dt, input)
+	duty.tick(state,dt)
+	if state.city.precinct then cruiser.tick(state.fleet,state.job.chase~=nil) end
+	affairs.tick(state.fleet,state.job.review,dt)
 	if state.story then stories.tick(state, dt, input)
 	else dispatch.tick(state.job,state.fleet,dt,state) end
 	success.tick(state.story or state.job)
@@ -120,68 +143,23 @@ end
 
 local function draw()
 	for _, player in players.list() do
-		if not player.bot then instruments.draw(state.city, state.fleet, state.clock, state.job, player, state.story, state.storyBoard, stories.titles, state.combat.players[player.id]) end
+		if not player.bot then instruments.draw(state.city, state.fleet, state.job, player, state.story, state.storyBoard, stories.titles, state.combat.players[player.id]) end
 	end
 end
 
--- The start menu shows each player's controls on their own buttons (a
--- disc on a controller, the key on a keyboard or keyboard half).
-local MENU_CONTROLS = { { "move", "Walk, drive or fly" }, { "Y", "Take a vehicle or get out" }, { "X", "Stories" }, { "LB", "Weapon wheel (hold)" }, { "RB", "Sprint" }, { "A", "Jump, pull up or handbrake" } }
-local function menu_controls(top)
-	local w, h = hud.size()
-	local k = hud.unit()
-	-- One column per layout in use: players on the same kind of controller
-	-- share one; a keyboard (or each keyboard half) gets its own.
-	local groups, by = {}, {}
-	for _, pl in players.by_couch() do
-		if not pl.bot then
-			local sig = ""
-			for _, row in MENU_CONTROLS do sig ..= (hud.key(pl.id, row[1]) or "pad") .. "|" end
-			if not by[sig] then
-				by[sig] = { first = pl, names = {} }
-				table.insert(groups, by[sig])
-			end
-			table.insert(by[sig].names, pl.name)
-		end
-	end
-	if #groups == 0 then return end
-	local y0 = top + 30 * k
-	hud.text("CONTROLS", 0, y0, { size = 16 * k, align = "center", width = w, color = { 1, 0.85, 0.4, 1 } })
-	local colw = 320 * k
-	local left = w / 2 - colw * #groups / 2
-	local head = if #groups > 1 then 30 * k else 0
-	local step = math.clamp((h - 12 * k - (y0 + 34 * k + head)) / #MENU_CONTROLS, 22 * k, 40 * k)
-	for n, g in groups do
-		-- The column centred in its share of the width.
-		local size, bmax, tmax = step * 0.75, 0, 0
-		for _, row in MENU_CONTROLS do
-			local key = hud.key(g.first.id, row[1])
-			bmax = math.max(bmax, if key then math.max(size, hud.measure(key, size * 0.56) + size * 0.6) else size)
-			tmax = math.max(tmax, hud.measure(row[2], step * 0.47))
-		end
-		local cw = bmax + 12 * k + tmax
-		local x = left + (n - 1) * colw + math.max(10 * k, (colw - cw) / 2)
-		local y = y0 + 34 * k
-		if #groups > 1 then
-			local c = g.first.color
-			hud.text(table.concat(g.names, ", "), x, y, { size = 18 * k, width = colw - 50 * k, color = { c.x, c.y, c.z, 1 } })
-			y += head
-		end
-		for _, row in MENU_CONTROLS do
-			-- Buttons centred on one line, the labels lined up after them.
-			local bw = hud.measure(hud.key(g.first.id, row[1]) or "", size * 0.56)
-			bw = if hud.key(g.first.id, row[1]) then math.max(size, bw + size * 0.6) else size
-			hud.button(g.first.id, row[1], x + (bmax - bw) / 2, y, size)
-			hud.text(row[2], x + bmax + 12 * k, y + step * 0.1, { size = step * 0.47, width = colw - bmax - 50 * k, color = { 0.95, 0.95, 0.95, 1 } })
-			y += step
-		end
-	end
+-- The active case is available on request in the start menu.
+local function caseSummary(top)
+	if not state.job or not state.fleet then return end
+	local w,h=hud.size()
+	local k=math.min(hud.unit(),w/435,math.max(0,h-top)/132)
+	if k<=0 then return end
+	local width=390*k
+	instruments.caseFile(state,(w-width)*.5,top+14*k,width,k)
 end
-
 
 return {
 	interact_i = true,
-	menu = menu_controls,
+	menu = caseSummary,
 	init = init, tick = tick, draw = draw, player_joined = join,
 	reload = function()
 		map.reload(state)

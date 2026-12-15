@@ -158,6 +158,7 @@ function interiors.release(stream,b)
 	local pieces=stream.active[id]
 	if not pieces then return end
 	lights.room(id,nil)
+	if b.stationBoard then world.set(b.stationBoard,{visible=false}) end
 	for _,piece in pieces do world.remove(piece) end
 	local facade=stream.facades[id]
 	if facade then
@@ -215,6 +216,9 @@ function interiors.load_visible(stream, layout, wanted, views)
 		local b = layout.buildings[id] or layout.floors[id]
 		if not stream.active[id] then
 			local pieces,activities,panels = room.build(b)
+			-- Built once alongside the exterior sign. Stream visibility only,
+			-- so returning officers never rebuild the generated lettering.
+			if b.stationBoard then world.set(b.stationBoard,{visible=true}) end
 			stream.active[id], stream.activities[id] = pieces,activities
 			lightRoom(b,pieces,panels,activities)
 			if b.suite then don.build(pieces,activities) end

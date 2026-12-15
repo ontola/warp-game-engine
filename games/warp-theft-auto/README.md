@@ -1,6 +1,40 @@
-# Warp Theft Auto
+# Donut Patrol
 
-Port Meridian is a 36-block coastal city you can explore on foot, by car or by helicopter. One to four people share the streets, traffic, time of day and dispatch board. Each local player has a camera and a north-up map. A Splitscreen Club party can change seats during play.
+Officer Frank Glaze, badge 404, is three breakfasts into the early shift when
+the bank alarm goes off. His partner takes the second seat. Together they
+share a cork board at the station, a ticket book and a growing stack of complaints.
+The package keeps the original `warp-theft-auto` ID so existing links still work.
+
+## First shift
+
+Start in the police station on the ground floor of Meridian Tower. Press
+**R / X** by the cork board to read the pinned notes. Use the arrows or
+D-pad to pick one and **Space / A** to take the case for the crew. You can
+also walk out the south entrance and go on patrol. On the street, **R / X**
+marks the route back to the blue **P** on your own map.
+
+1. **Bank Run** starts at the station. Take the cruiser outside with F or Y. Keep the red
+   wagon in sight within 22 m for five seconds until the driver pulls over.
+   Both local crews can contribute to the same pursuit.
+2. **Air Support** sends you to the marked Apache. Follow the accomplices
+   from the air within 42 m horizontally and 3 to 95 m above the road.
+3. **Walking the Beat** requires two reported suspects and one parking fine.
+   Follow the pink dots. Arresting an innocent adds a complaint. Frank can
+   even fine his own cruiser.
+
+Dispatch sends the first street call about 22 seconds into patrol, then
+another every 4½ to 5½ minutes while on duty. Intervene in a shop robbery,
+street robbery, fight, drug deal, graffiti incident or an illegal movie
+download. Ticket an illegally parked car, or follow a speeding, weaving or
+stolen car for four seconds. The pinboard's **Next street call** starts
+the next incident immediately for a quick demo.
+
+If someone dies at an officer's hands, Internal Affairs sends a patrol car
+after that officer. Enter Meridian Tower, take the lift to 13 and report to
+Commissioner Biscotti. He counts each officer's new fatalities separately.
+Two paid days pass in a short time skip and the crew returns to the beat.
+
+Port Meridian is a 36-block coastal city you can explore on foot, by car or by helicopter. One to four people share the streets, traffic, time of day and case notes. Each local player has a camera and a north-up map. A Splitscreen Club party can change seats during play.
 
 ## Play
 
@@ -10,7 +44,7 @@ To try a particular look, copy the seed and appearance settings from
 local package. Keep the player count, reserved slots, variety and grip.
 The `wta_climb` example accepts that game directory after the output directory.
 
-[Play Warp Theft Auto on Splitscreen Club](https://splitscreen.club/play/?game=warp-theft-auto&players=1)
+[Play on Splitscreen Club](https://splitscreen.club/play/?game=warp-theft-auto&players=1)
 
 [Play with low material detail](https://splitscreen.club/play/?game=warp-theft-auto&players=1&detail=low) for simpler stone, glass and window interiors. On desktop set `WARP_SURFACE_DETAIL=low` before starting Warp. The regular profile shades brick bevels, recessed mortar and inset window frames in the moving sunlight. Street-level windows show people before the fully furnished room loads.
 
@@ -29,7 +63,7 @@ Follow Exchange Avenue west through Lido Gardens to reach the 1.68 km paved loop
 
 Shoot the red crate with the yellow hazard stripe across the junction from the starting cars on Exchange Avenue. There are two more crates at the eastern docks. A shot ignites the crate, damaging exposed people and cars within 14 metres. The crate returns after 15 seconds once the site is clear. For a scripted blast, add a story step such as `{op="explosion",pos=vector.create(10.7,.625,-10.8),radius=5,text="Signal from the docks"}`. It plays once when the story reaches that step.
 
-A fresh round of the local build starts **The Cat's Cut** with a new city seed, guest appearance and starting spot beside a parked car. Named party members keep their looks. An explicit seed starts **Harbor Transfer** instead. Use `--seed 1948` for the original lineup. The clock starts at 16:00 and a full day takes forty minutes. The city gradually limits automatic exposure and bloom after sunset so that the sky, unlit streets and lit shop windows stay distinct.
+Fresh rounds use a new city seed and the same officers. Explicit seeds and headless replays start **Harbor Transfer** for compatibility. Choose **Bank Run** on the station pinboard to go on duty. The clock starts at 16:00 and a full day takes forty minutes.
 
 | Action | Keyboard and mouse | Controller |
 | --- | --- | --- |
@@ -43,7 +77,11 @@ A fresh round of the local build starts **The Cat's Cut** with a new city seed, 
 | Confirm a different floor | Space, F or I | A or Y |
 | Leave the panel without travelling | Backspace | B |
 | Optional shortcuts for floors, lobby and roof | Arrow keys | D-pad |
-| Stories | R, arrows and Space | X, D-pad and A |
+| Locate HQ or read the case notes at the station | R, arrows and Space | X, D-pad and A |
+| Board or confiscate a nearby civilian car | F | Y |
+| Arrest a nearby pedestrian | Backspace | B |
+| Issue an $85 parking ticket | Down arrow | D-pad down |
+| Eat a donut to recover up to 15 HP | Left arrow | D-pad left |
 | Edit a Luau story or West Cape in the browser | F2 | |
 | Weapon wheel on foot | Hold Q, point with the mouse or use the left/right arrows, release Q to equip | Hold LB, point with the right stick or use the D-pad, release LB |
 | Aim and fire the equipped weapon on foot | Hold right mouse to aim, left-click to fire | LT and RT |
@@ -87,7 +125,7 @@ Gold diamonds follow the current person or car in the world. At a destination, a
 
 ## Meridian Tower
 
-In a fresh game, **The Cat's Cut** sends the crew to the high tower northwest of the central junction. Follow the gold marker to the south entrance under the MERIDIAN sign and brass canopy. Walk straight through reception to the brass doors. They open automatically. If the car is elsewhere, step up to call it and wait until the car arrives.
+Choose **Undercover at the Tower** for **The Cat's Cut**, the optional story in the high tower northwest of the central junction. Follow the gold marker to the south entrance under the MERIDIAN sign and brass canopy. Walk straight through reception to the brass doors. They open automatically. If the car is elsewhere, step up to call it and wait until the car arrives.
 
 Walk fully into the lift and press **Y** or **F** to lean toward the numbered panel. Move the finger with the left stick or WASD and release to hold it still. Aim for **13**. The button lights up turquoise. Press **A** or **Space** to travel, or **B** or **Backspace** to step back. The whole keyboard also accepts **I** as an alternative to **F**. For a shortcut, the D-pad or arrow keys can select floors directly. Left selects the lobby (G) and right selects the roof (R).
 
@@ -137,7 +175,7 @@ Shipping builds can use a prebuilt mesh. Run `python games/warp-theft-auto/scrip
 
 ## Write and play a story
 
-Press **R** or controller **X** to choose a shared mission. **Last Ferry** has Mara walk to the curb, ride in your car and walk to the ferry after you drop her off. **Exchange Street Sprint** seats you in a designated pearl Comet Sport and times five checkpoint crossings. **The Silver Jack Contract** gives the mission owner a named target to track and shoot. **Mariner Ridge Rally** marks a red Kestrel at the eastern gravel trailhead and times eleven gates through the wooded hills. The approach from the city is untimed. Choose **Harbor dispatch** to return to the original delivery jobs.
+At the police station, read a case note with **R** or controller **X** to choose a shared mission. **Last Ferry** has Mara walk to the curb, ride in your car and walk to the ferry after you drop her off. **Exchange Street Sprint** seats you in a designated pearl Comet Sport and times five checkpoint crossings. **Mariner Ridge Rally** marks a red Kestrel at the eastern gravel trailhead and times eleven gates through the wooded hills. The approach from the city is untimed. Choose **Harbor dispatch** to return to the original delivery jobs.
 
 In the browser, click **Luau stories** or press **F2**. Pick a template, edit its Luau source and choose **Run story**. The city and the other players keep their positions. A successful edit begins the new story at its first step. Each template stores its draft in this browser. **Save .luau** downloads a script you can share, and **Open file** loads one from your device. **Restore template** brings back the shipped source.
 
@@ -201,7 +239,7 @@ In the lounge, `room.module.luau` assigns each profile and pose to a seat. `popu
 The harbor scenario exercises boarding, braking, flying, acceleration audio and the switch to night. It stages the walker at the heliport between the ground and air checks. The relay scenario stages two players near successive stops, then uses normal controls to complete and credit the job. The four-seat scenario benchmarks a warmed, fixed scene with two walkers, a driver and a pilot. The interior tour walks through the three building types and photographs a warehouse at night. Each scenario runs headlessly.
 
 ```sh
-cargo test --locked -p warp --test theft_auto --test theft_auto_interiors --test theft_auto_population --test theft_auto_panel --test theft_auto_objectives --test theft_auto_ruins --test theft_auto_combat
+cargo test --locked -p warp --test theft_auto --test theft_auto_interiors --test theft_auto_population --test theft_auto_panel --test theft_auto_objectives --test theft_auto_patrol --test theft_auto_ruins --test theft_auto_combat
 warp script games/warp-theft-auto games/warp-theft-auto/scripts/harbor-run.json --out build/theft-harbor
 warp script games/warp-theft-auto games/warp-theft-auto/scripts/crew-relay.json --players 2 --out build/theft-relay
 warp script games/warp-theft-auto games/warp-theft-auto/scripts/four-seats.json --players 4 --out build/theft-four

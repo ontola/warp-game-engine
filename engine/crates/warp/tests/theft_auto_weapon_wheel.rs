@@ -79,6 +79,12 @@ fn mouse_accumulates_small_deltas_and_dpad_cycles_in_either_direction() {
     tick(&mut game, still, Controls { held: Buttons(Buttons::LEFT_SHOULDER | Buttons::RIGHT_SHOULDER), ..still });
     check(&mut game, "assert(state.fleet.players[2].weaponChoice=='launcher' and state.fleet.players[2].walk.speed==6.5)");
     tick(&mut game, still, still);
+    check(&mut game, r#"
+        local hq=state.city.station
+        world.set(state.city.buildings[hq.room].shell,{solid=false})
+        world.place(state.fleet.players[1].body,vector.create(hq.pos.x,.98,hq.pos.z+2.6))
+    "#);
+    for _ in 0..4 { tick(&mut game, still, still); }
     tick(&mut game, Controls { pressed: Buttons(Buttons::WEST), ..still }, still);
     tick(&mut game, Controls { held: wheel, ..still }, still);
     check(&mut game, "assert(state.storyBoard.owner==1 and not state.fleet.players[1].weaponWheelOpen)");

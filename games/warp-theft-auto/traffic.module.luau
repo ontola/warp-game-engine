@@ -115,6 +115,7 @@ local function controls(fleet,car,dt)
 
 	local heading,right=util.forward(car.yaw),util.right(car.yaw)
 	local error=util.angle_diff(util.yaw_to(delta),car.yaw)
+	if d.weaving and not p and distance>12 then error+=.28*math.sin(2.6*now) end
 	if d.turning then
 		if math.abs(error)<.55 then d.turning=nil
 		else target=math.min(target,5) end

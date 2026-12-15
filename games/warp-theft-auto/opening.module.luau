@@ -13,7 +13,7 @@ local function landing(b)
 	return v(b.x,b.y or 0,b.z+room.front+.8)
 end
 
-function opening.new(city)
+function opening.new(city,review)
 	local tower = city.towers[1]
 	local lobby, suite = city.buildings[tower.rooms[0]], city.floors[tower.rooms[13]]
 	local stops = {
@@ -21,10 +21,16 @@ function opening.new(city)
 		{kind="lift", pos=landing(lobby), radius=1, text="Take the lift to floor 13.", done="FLOOR 13 REACHED"},
 		{kind="boss", pos=room.bossVisit(suite), radius=1.55, text="Meet Don Biscotti on floor 13.", done="DEAL SEALED"},
 		{kind="lift", pos=landing(suite), radius=1, text="Take the lift to the roof.", done="ROOF REACHED"},
-		{kind="heli", pos=tower.roof.pos, text="F / Y   Board the rooftop helicopter.", done="ALL ABOARD"},
+		{kind="heli", pos=tower.roof.pos, text="Board the rooftop helicopter.", done="ALL ABOARD"},
 		{kind="ship", name="Container ship", done="SHIP CLEARED"},
 		{kind="club", name="Clubhouse", done="CLUBHOUSE CLEARED"},
 	}
+	if review then
+		stops[1].text="Internal Affairs is on your tail. Report to Meridian Tower."
+		stops[3].text="Report to Commissioner Biscotti."
+		stops[3].done="HEARING CLOSED"
+		return {title="Internal Affairs",step=1,total=3,stops=stops,status="active",review=review}
+	end
 	-- Reserve this particular building before any other city events run.
 	local flight = ravioli.reserve(city)
 	return {title="The Cat's Cut", step=1, total=#stops, stops=stops, status="active",
@@ -64,7 +70,7 @@ function opening.goal(m,fleet,seat)
 	if seat.inLift and tower.car.dest then
 		local pos = if m.step<=3 then m.stops[4].pos else tower.roof.door
 		return {pos=pos,kind="ride",text=if tower.car.dest~=target then request.text
-			elseif target==13 then "Exit on floor 13 for Don Biscotti." else "Exit on the roof for the helicopter."}
+			elseif target==13 then (if m.review then "The Commissioner is waiting on 13." else "Exit on floor 13 for Don Biscotti.") else "Exit on the roof for the helicopter."}
 	end
 	if level==target and (m.step==3 or stop.kind=="heli") then return stop end
 	local b = fleet.layout.floors[seat.building] or fleet.layout.buildings[seat.building]
@@ -74,8 +80,15 @@ end
 function opening.caption(m,seat,goal)
 	local title = m.title
 	local text,progress
+	if m.review then
+		return {title="Internal Affairs   /   Unit "..(403+m.review), step=m.step,total=3,status="active",
+			objective=if seat.id~=m.review then "Your partner has been called upstairs."
+				elseif m.status=="complete" then "Two days off. Full pay."
+				elseif seat.inLift and goal.kind=="lift" then "Select floor 13 for the Commissioner."
+				else goal.text}
+	end
 	if m.status=="complete" then
-		title,text="The Cat's Cut   /   Complete","Gnocchi has his spot. Keep flying or choose a story with R / X."
+		title,text="The Cat's Cut   /   Complete","Gnocchi has his spot. More case notes await at the station."
 	elseif m.scene then
 		text = "Don Biscotti is briefing the crew."
 	elseif seat.inLift and goal.kind=="boss" then
@@ -172,7 +185,7 @@ local function pickup(m,fleet,dt)
 	if m.step==5 and craft==harbor then m.spareOffered=true end
 	local name=if onRoof then "rooftop helicopter" elseif vector.magnitude(craft.pos-m.homes[8].pos)<4 then
 		"harbor helicopter" else "marked helicopter"
-	return {kind="heli",pos=craft.pos,roof=onRoof,text="F / Y   Board the "..name.."."}
+	return {kind="heli",pos=craft.pos,roof=onRoof,text="Board the "..name.."."}
 end
 
 local function flying(fleet)
@@ -213,6 +226,7 @@ local function reached(m,fleet,round,dt)
 	end
 	for id,p in fleet.players do
 		if p.bot or p.impact or p.respawnIn then continue end
+		if m.review and id~=m.review then continue end
 		if m.step==1 then
 			if p.building==tower.rooms[0] or p.inLift==1 then return true end
 		elseif m.step==2 then
@@ -222,7 +236,7 @@ local function reached(m,fleet,round,dt)
 			if p.building~=tower.rooms[13] or p.inLift or p.weaponWheelOpen then continue end
 			local suite=city.floors[p.building]
 			if p.pos.z<suite.z+room.front+1.6 then continue end
-			m.scene=cinematic.start(id,p.building,stop.pos)
+			m.scene=cinematic.start(id,p.building,stop.pos,m.count)
 			return false
 		elseif m.step==4 then
 			local index,level = lift.location(city,p)
@@ -234,7 +248,7 @@ end
 
 function opening.tick(job,fleet,dt,round)
 	local m = job.intro
-	if not m.homes[8] then
+	if m.homes and not m.homes[8] then
 		local harbor=fleet.vehicles[8]
 		m.homes[8]={pos=harbor.pos,yaw=harbor.yaw}
 	end

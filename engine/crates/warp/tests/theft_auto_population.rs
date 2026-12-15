@@ -156,7 +156,7 @@ fn multiple_visitors_share_workers_and_four_rooms_get_moving_residents() {
     tick(&mut game, 30);
     eval(&mut game, r#"
         assert(next(state.population.rooms)==nil and next(state.population.pedestrians.active)==nil)
-        assert(humans.room("resident")==40 and humans.room("local")==4)
+        assert(humans.room("resident")==40 and humans.room("local")==3 and humans.room("partner")==1)
         assert(state.interiors.count==0)
     "#);
     eprintln!("Assigned indoor residents across four split-screen rooms: {occupants}");

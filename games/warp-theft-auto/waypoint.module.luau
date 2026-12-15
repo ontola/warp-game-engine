@@ -56,6 +56,7 @@ function waypoint.update(state)
 			if state.job.intro then
 				radius,key = goal.radius,state.job.intro.step
 				if state.job.intro.scene then pos=nil end
+			elseif state.job.shift then radius=goal.radius
 			elseif kind ~= "recover" then radius = dispatch.radius(kind) end
 		end
 	end

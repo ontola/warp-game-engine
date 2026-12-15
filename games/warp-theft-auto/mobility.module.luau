@@ -1,4 +1,5 @@
 local controller = require("kit/controller")
+local station = require("station")
 local parkour = require("parkour")
 local boarding = require("boarding")
 local cameraKit = require("kit/camera")
@@ -17,6 +18,7 @@ local QUERY = { tag="city" }
 local CABIN = { tag="lift" }
 local BOARD = 3.7
 local FAST = 2.0
+local HAIL = 10
 
 function mobility.add_car(m, pos, yaw, paint, modelId)
 	local index=(m.lastCarId or #m.vehicles)+1
@@ -48,15 +50,32 @@ function mobility.new(layout)
 	return m
 end
 
+-- Only ordinary circuit traffic has both an AI driver and that same
+-- resident seated by the traffic cast. Never hail a story or crew vehicle.
+local function civilian(car)
+	return car.driverActor and car.driver and car.auto and car.storyDriver==car.driverActor
+		and not (car.owner or car.passenger or car.storyPassenger or car.patrolLights
+			or car.burnRemaining or car.damage.disabled)
+end
+
 local function nearest(m, p)
 	local best, distance = nil, BOARD
+	local hail, range = nil, HAIL
 	for i, car in m.vehicles do
+		if car.wrecked then continue end
 		if car.kind=="helicopter" then
 			if not car.grounded or (car.owner and (not car.turret or car.gunner)) then continue end
 		elseif (car.owner and (car.passenger or car.storyPassenger)) or
 			(car.storyDriver and car.storyDriver~=car.driverActor) then continue end
-		if car.wrecked or math.abs(car.speed)>FAST then continue end
 		local d = vector.magnitude(p.pos-car.pos)
+		if m.layout.precinct and civilian(car) then
+			if car.driver.evacuate or math.abs(p.pos.y-car.pos.y)>1.5 then continue end
+			if d<range and d>.01 and not world.raycast(p.pos+HIP,car.pos-p.pos,d,QUERY) then
+				hail,range=i,d
+			end
+			continue
+		end
+		if math.abs(car.speed)>FAST then continue end
 		if car.kind=="helicopter" then
 			local cabin=car.pos+util.forward(car.yaw)*(if car.owner then 1.67 else .66)*models.apacheScale
 			local delta=p.pos-cabin
@@ -64,17 +83,27 @@ local function nearest(m, p)
 		end
 		if d < distance then best, distance = i, d end
 	end
-	return best
+	-- Keep the usual enter/exit action at a parked car or a partner's door.
+	if hail and (not best or range<distance) then return hail,true end
+	return best,false
 end
 
 function mobility.join(m, id)
 	if m.players[id] then return end
 	local pos = city.spawn(m.layout,id)
+	local yaw=0
+	local atStation=m.layout.station and m.layout.precinct
+	if atStation then
+		pos,yaw=station.spawn(m.layout,id)
+		world.set(m.layout.buildings[m.layout.station.room].shell,{solid=false})
+	end
 	local body = world.spawn("cube", {pos=pos+HIP, size=v(.64,1.7,.64), solid=false, visible=false, tag="walker"})
-	local p = { id=id, body=body, pos=pos, yaw=0, view=0, pitch=0, speed=0, mode="walk", health=100,
+	local p = { id=id, body=body, pos=pos, yaw=yaw, view=yaw, pitch=if atStation then .18 else 0, speed=0, mode="walk", health=100,
 		walk=controller.walker(body, {speed=3.8,accel=30,turn=11}), cam=cameraKit.rig(id,{smooth=10}) }
 	m.players[id] = p
-	local i = nearest(m,p)
+	p.walk.yaw=yaw
+	local i,confiscate = nearest(m,p)
+	p.nearbyConfiscate=confiscate
 	p.nearby = if i then m.vehicles[i].kind else nil
 	p.nearbyModel = if i then m.vehicles[i].modelId else nil
 	p.nearbyPassenger = i and p.nearby=="car" and m.vehicles[i].owner~=nil
@@ -141,6 +170,24 @@ function mobility.exitAt(m, car, side)
 	return nil
 end
 
+local function enter(m,p,car)
+	if car.kind=="car" and car.owner then
+		car.passenger=p.id
+	elseif car.kind=="helicopter" and car.owner then
+		car.gunner,p.flightRole=p.id,"gunner"
+		p.turretYaw,p.turretPitch=0,-.17
+	else
+		car.owner,car.auto,car.driver,car.panic=p.id,nil,nil,nil
+		if car.kind=="helicopter" and car.turret then p.flightRole="pilot" end
+	end
+	p.cam:snap()
+	p.mode = if car.kind=="helicopter" then "fly" elseif car.passenger==p.id then "ride" else "drive"
+	p.vehicle, p.nearby, p.view, p.pitch = car.index, nil, car.yaw, 0
+	p.nearbyConfiscate,p.hailed=nil,nil
+	parkour.cancel(p)
+	boarding.start(m,p,car)
+end
+
 local function interact(m,p)
 	if p.vehicle then
 		local car = m.vehicles[p.vehicle]
@@ -155,30 +202,47 @@ local function interact(m,p)
 			world.place(p.body,pos+HIP,car.yaw)
 		end
 	else
-		local i = nearest(m,p)
+		local i,confiscate = nearest(m,p)
 		if i then
 			local car = m.vehicles[i]
 			if not car.owner and car.driverActor then
 				local key=tostring(i)
+				if confiscate then
+					p.radio,p.radioUntil="POLICE! I NEED YOUR VEHICLE!",game.time()+3.6
+					if math.abs(car.speed)>FAST or vector.magnitude(p.pos-car.pos)>BOARD then
+						-- Traffic brakes in native physics and its normal exit routine
+						-- walks the same driver to a clear side of the road.
+						car.driver.evacuate=true
+						m.drivers.people[key].escapeSource=p.pos
+						p.hailed={index=i,untilTime=p.radioUntil}
+						return
+					end
+				end
 				if not m.drivers:dismount(key,true) then return end
 				m.drivers.people[key].escapeSource=p.pos
 			end
-			if car.kind=="car" and car.owner then
-				car.passenger=p.id
-			elseif car.kind=="helicopter" and car.owner then
-				car.gunner,p.flightRole=p.id,"gunner"
-				p.turretYaw,p.turretPitch=0,-.17
-			else
-				car.owner,car.auto,car.driver,car.panic=p.id,nil,nil,nil
-				if car.kind=="helicopter" and car.turret then p.flightRole="pilot" end
-			end
-			p.cam:snap()
-			p.mode = if car.kind=="helicopter" then "fly" elseif car.passenger==p.id then "ride" else "drive"
-			p.vehicle, p.nearby, p.view, p.pitch = i, nil, car.yaw, 0
-			parkour.cancel(p)
-			boarding.start(m,p,car)
+			enter(m,p,car)
 		end
 	end
+end
+
+-- A single press can complete a handover at walking distance. Once the
+-- driver is out, a more distant car stays parked for ordinary boarding.
+local function yielded(m,p)
+	local order=p.hailed
+	if not order then return false end
+	local car=m.vehicles[order.index]
+	if m.layout.precinct and car and not (car.owner or car.wrecked or car.burnRemaining or car.damage.disabled)
+		and p.mode=="walk" and not (p.inAir or p.climb or p.impact or p.respawnIn) and game.time()<=order.untilTime then
+		if car.driverActor then return false end
+		if not (car.auto or car.storyDriver or car.storyPassenger) and math.abs(car.speed)<=FAST
+			and vector.magnitude(p.pos-car.pos)<=BOARD then
+			enter(m,p,car)
+			return true
+		end
+	end
+	p.hailed=nil
+	return false
 end
 
 local function walk(p,inp,dt)
@@ -273,8 +337,9 @@ function mobility.tick(m,dt,input)
 	for _,id in ids do
 		local p, inp = m.players[id], input[id] or {}
 		p.pistolCooldown=math.max(0,(p.pistolCooldown or 0)-dt)
+		local boarded=yielded(m,p)
 		if not p.impact and not p.respawnIn then
-			if not p.climb and not p.inAir and inp.pressed and inp.pressed.north then interact(m,p) end
+			if not boarded and not p.climb and not p.inAir and inp.pressed and inp.pressed.north then interact(m,p) end
 			if not p.vehicle then walk(p,inp,dt) end
 		else
 			parkour.cancel(p)
@@ -329,7 +394,8 @@ function mobility.tick(m,dt,input)
 			else p.seatedPos,p.seatedYaw=nil,nil end
 		elseif not p.impact and not p.respawnIn then
 			p.seatedPos,p.seatedYaw=nil,nil
-			local i = nearest(m,p)
+			local i,confiscate = nearest(m,p)
+			p.nearbyConfiscate=confiscate
 			p.nearby = if i then m.vehicles[i].kind else nil
 			p.nearbyModel = if i then m.vehicles[i].modelId else nil
 			p.nearbyPassenger=i and p.nearby=="car" and m.vehicles[i].owner~=nil

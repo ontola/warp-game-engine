@@ -122,8 +122,19 @@ local function shoot(s,p,actor,dt)
 	s.shot=shot
 end
 
-function cinematic.start(id,building,mark)
-	return {id=id,room=building,mark=mark,t=0,line=0,at=0,duration=fade,bars=0,shot="company"}
+function cinematic.start(id,building,mark,count)
+	local s={id=id,room=building,mark=mark,t=0,line=0,at=0,duration=fade,bars=0,shot="company"}
+	if count then
+		local chief="Commissioner Biscotti"
+		s.hearing={
+			{chief,"You killed "..count..(if count==1 then " person." else " people.").." The press is all over this.", 2.25},
+			{if id==1 then "Frank Glaze" else "Officer "..(403+id),"Are they using my good photo?"},
+			{chief,"Everybody has a bad day. But heads have to roll.",1.8},
+			{"Gnocchi","Mrrp."},
+			{chief,"Two days of paid leave. Now get out of my office.",3.1},
+		}
+	end
+	return s
 end
 
 -- Only the participant gives up their controls. Keep the scene reference
@@ -164,7 +175,7 @@ function cinematic.tick(state,s,dt)
 			s.line,s.at,s.duration=i,s.t-line.start,line[3]
 		end
 	end
-	audio.tick(s,dt)
+	if not s.hearing then audio.tick(s,dt) end
 	local actor=state.population.avatars[s.id]
 	if s.line==2 and actor and humans.voice then humans.voice(actor,audio.level(s)) end
 	s.bars=ease((s.out or s.t)/fade)*(if s.out then 1-ease((s.t-s.out)/s.exit) else 1)
@@ -181,15 +192,15 @@ function cinematic.draw(s,x,y,w,h)
 	hud.box(x,y+h-base*s.bars,w,base*s.bars,bg)
 	if s.bars>.85 then
 		local top=y+(bar-15*scale)*.5
-		hud.text("MERIDIAN TOWER   /   13",x+18*scale,top,{color=brass,size=15*scale})
-		hud.text("F / Y   Skip",x,top,{align="right",width=w-18*scale,size=15*scale,color=ink})
+		hud.text(if s.hearing then "INTERNAL AFFAIRS   /   13" else "MERIDIAN TOWER   /   13",x+18*scale,top,{color=brass,size=15*scale})
 	end
 	if s.line>0 then
-		local line=lines[s.line]
+		local line=if s.hearing then s.hearing[s.line] else lines[s.line]
 		local caption=line[2]
-		if line[4] then
+		local cue=if s.hearing then line[3] else line[4]
+		if cue then
 			local first,second=string.match(caption,"^(.-%.) (.+)$")
-			caption=if s.at<line[4] then first else second
+			caption=if s.at<cue then first else second
 		end
 		local size=21*scale
 		local rows,row={},""

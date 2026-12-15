@@ -1,11 +1,13 @@
 -- Use the profile actually allocated by spawnAvatar, including its fitted
--- sleeve and index finger. Each local look is reserved by a single actor.
+-- sleeve and index finger. Keep a separate hand per view even if two
+-- actors share a face in the browser.
+local officer=require("officer")
 local hand={}
 function hand.build()
 	local tools,arms={},{}
 	for i=0,3 do
 		tools[i]={}
-		if humans.pointing_arm then arms[i]=humans.pointing_arm("local",i) end
+		if humans.pointing_arm then arms[i]=humans.pointing_arm(officer.profile(i)) end
 	end
 	return tools,arms
 end

@@ -1,8 +1,8 @@
 {
   "$schema": "https://raw.githubusercontent.com/ontola/gamepad-party/main/catalog/schema.json",
   "id": "warp-theft-auto",
-  "title": "Warp Theft Auto",
-  "tagline": "Explore Port Meridian on foot, by car or by helicopter. Share the city and take on delivery contracts together.",
+  "title": "Donut Patrol",
+  "tagline": "Officer Frank Glaze has a badge, a box of donuts and a very short list of people he trusts. Chase bank robbers, write tickets and explain yourself to the Commissioner.",
   "developer": "Joep Meindertsma",
   "players": {
     "min": 1,

@@ -1,4 +1,4 @@
-title = "Warp Theft Auto"
+title = "Donut Patrol"
 id = "warp-theft-auto"
 players = 1
 split = true
@@ -15,13 +15,48 @@ steps = 3600000
 memory_mb = 96
 
 [humans.local]
-anatomy = {}
+# Officer Frank Glaze and the night shift share a uniform, a tailor and
+# the familiar Warp Humans skeleton. Body zero always belongs to Frank.
+anatomy = {volume=0.81, breadth=0.42, taper=0.4, fullness=0.25}
 gripping = true
-count = 4
-reserved = 4
-variety = 4
-height = [1.63, 1.87]
-seed = 45
+count = 3
+reserved = 3
+variety = 3
+height = [1.72, 1.81]
+weight = [94, 101]
+frame = [0.72, 0.9]
+muscle = [0.29, 0.4]
+androgen = [0.81, 0.95]
+fat_distribution = [0.51, 0.66]
+shape = [0.03, 0.25]
+angularity = [0.14, 0.35]
+age = [42, 55]
+shirt = "#1e3556"
+garment = {top="jacket", fit="regular"}
+tailoring = {suit="#1e3556", shirt="#76a5cb", tie="#122137", belly=0.25, moustache=true, haircut="buzz"}
+seed = 404
+
+# Seat two uses the studio subject from human-portraits, on duty.
+[humans.partner]
+count = 1
+reserved = 1
+variety = 1
+gripping = true
+seed = 118
+height = [1.69, 1.69]
+weight = [61, 61]
+age = [28, 28]
+muscle = [0.55, 0.55]
+shape = [-0.31, -0.31]
+androgen = [0.16, 0.16]
+frame = [0.40, 0.40]
+angularity = [0.38, 0.38]
+fat_distribution = [0.35, 0.35]
+skin = "#c18666"
+shirt = "#1e3556"
+garment = {top="jacket", fit="slim"}
+tailoring = {suit="#1e3556", shirt="#76a5cb", tie="#122137", haircut="waves", makeup=true}
+anatomy = {structure=-0.57, breadth=0.29, relief=0.29, fullness=0.71, eyes=0.57, taper=1.0, volume=0.14, asymmetry=0.14}
 
 [humans.resident]
 anatomy = {}

@@ -3,19 +3,23 @@ local opening = require("opening")
 local Cast = require("story_cast")
 local passenger = require("story_passenger")
 local race = require("story_race")
-local contract = require("story_contract")
+local duty = require("duty")
+local station = require("station")
 local board = {warm=missions.warm}
 local rally = require("story_rally")
-local examples = {passenger, race, contract, rally}
-board.titles = {passenger.title, race.title, contract.title, rally.title, "Harbor dispatch"}
+local cases = {"bank","air","beat","beat"}
+local examples = {[5]=passenger,[6]=race,[7]=rally}
+board.titles = {"Bank Run","Air Support","Walking the Beat","Next street call",passenger.title,race.title,rally.title,"Undercover at the Tower","Harbor dispatch"}
 
 function board.clear(state)
 	if state.story then missions.stop(state.story, state.storyCast) end
+	duty.stop(state)
 	opening.stop(state.job)
 	state.story, state.storyCast = nil, nil
 end
 
 function board.start(state, definition, owner)
+	if state.job.review then return nil,"Report to the Commissioner first" end
 	local checked, err = missions.validate(definition)
 	if not checked then return nil, err end
 	if not owner then
@@ -31,27 +35,48 @@ function board.start(state, definition, owner)
 	return active.title
 end
 
--- A pad or keyboard can browse the same missions as the browser editor.
+-- Only officers at the physical cork board can take a slip. Elsewhere
+-- the same button toggles a personal route back to the station.
 function board.input(state, input)
+	for _,p in state.fleet.players do
+		p.atStation=p.building==state.city.station.room
+		p.byNotes=not (p.impact or p.respawnIn or p.climb or p.inAir) and station.near(state.city,p)
+		if p.byNotes or state.job.review then p.locateHQ=nil end
+	end
+	if state.job.review then state.storyBoard.owner=nil; return end
 	state.storyBoard = state.storyBoard or {choice=1}
 	local menu = state.storyBoard
-	if menu.owner and not state.fleet.players[menu.owner] then menu.owner = nil end
+	if menu.owner then
+		local reader=state.fleet.players[menu.owner]
+		if not reader or not reader.byNotes or reader.bot then menu.owner=nil end
+	end
 	for _, player in players.list() do
 		local id = player.id
 		local keys = input[id] and input[id].pressed
 		if player.bot or not keys then continue end
 		if not menu.owner then
-			if keys.west then menu.owner, menu.message = id, nil; input[id] = {} end
+			local p=state.fleet.players[id]
+			if keys.west and p and not p.inLift then
+				if p.byNotes then menu.owner,menu.message=id,nil
+				else p.locateHQ=not p.locateHQ end
+				input[id]={}
+			end
 		elseif menu.owner == id then
 			if keys.west or keys.east then menu.owner = nil
-			elseif keys.up then menu.choice = (menu.choice-2) % #board.titles + 1
-			elseif keys.down then menu.choice = menu.choice % #board.titles + 1
+			elseif keys.left then menu.choice=(menu.choice-2)%#board.titles+1
+			elseif keys.right then menu.choice=menu.choice%#board.titles+1
+			elseif keys.up then menu.choice=(menu.choice-4)%#board.titles+1
+			elseif keys.down then menu.choice=(menu.choice+2)%#board.titles+1
 			elseif keys.south then
 				if examples[menu.choice] then
 					local _, err = board.start(state, examples[menu.choice], id)
 					menu.message = err
 				else
 					board.clear(state)
+					if cases[menu.choice] then
+						duty.start(state,cases[menu.choice])
+						if menu.choice==4 then state.job.nextCall=0 end
+					elseif menu.choice==8 then state.job.intro=opening.new(state.city) end
 					menu.owner = nil
 				end
 			end

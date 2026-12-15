@@ -102,6 +102,28 @@ function ambience.lamps(city, seats, clock)
 	-- Paving and luminaires carry the full street pattern at every distance.
 	-- Reserve analytic lights for close people and cars on larger devices.
 	local lamps = {}
+	-- Bridge the daylight contrast at the cork board and the window behind
+	-- the visitor in the hearing. Share each pair across all couch views.
+	local lobby,suite=false,false
+	local tower=city.towers[1]
+	for _,p in seats do
+		if p.bot then continue end
+		if p.building==city.station.room then lobby=true end
+		if p.building==tower.rooms[13] then suite=true end
+	end
+	if lobby then
+		for _,dx in {-1.65,1.65} do
+			table.insert(lamps,{pos=city.station.pos+vector.create(dx,1.12,2.1),
+				color="#fff1df",intensity=3600,range=5.8})
+		end
+	end
+	if suite then
+		local b=city.floors[tower.rooms[13]]
+		table.insert(lamps,{pos=vector.create(b.x+3.45,b.y+2.35,b.z+2.45),
+			color="#fff0d9",intensity=1300,range=4.2})
+		table.insert(lamps,{pos=vector.create(b.x+1.6,b.y+2.22,b.z+.65),
+			color="#ffefd9",intensity=1700,range=4.6})
+	end
 	if clock.lampLevel > 0 and not phone then
 		local selected = {}
 		for _, seat in seats do
