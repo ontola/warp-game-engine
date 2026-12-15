@@ -20,11 +20,13 @@ fn hairline(p: Vec3, recede: f32) -> f32 {
     // A hairline that recedes goes back furthest above the temples.
     let corners = smooth(0.015, 0.040, p.x.abs()) * smooth(0.075, 0.050, p.x.abs());
     let front = 0.062 + recede * (0.6 + 0.9 * corners) - 0.034 * smooth(0.030, 0.072, p.x.abs());
-    let side = 0.012;
+    // Curve up to the rim of the ear (about 80 mm behind the eyes).
+    // Both slopes meet at a single tip so the sideburn narrows as it falls.
+    let side = 0.009;
     let nape = -0.072;
     let line = front + (side - front) * smooth(-0.020, -0.050, p.z);
-    let sideburn = 0.030 * smooth(-0.036, -0.046, p.z) * smooth(-0.068, -0.060, p.z);
-    line - sideburn + (nape - side) * smooth(-0.100, -0.120, p.z)
+    let sideburn = 0.024 * smooth(-0.032, -0.051, p.z) * smooth(-0.073, -0.051, p.z);
+    line - sideburn + (nape - side) * smooth(-0.090, -0.131, p.z)
 }
 
 /// How thickly hair grows at a point of the head, 0 to 1: `p` in metres
@@ -32,7 +34,9 @@ fn hairline(p: Vec3, recede: f32) -> f32 {
 /// the face).
 pub(super) fn scalp(p: Vec3, recede: f32) -> f32 {
     let line = hairline(p, recede);
-    smooth(line, line + 0.007, p.y)
+    // Fade more gradually at the temple, where the edge is nearly vertical.
+    let temple = smooth(-0.026, -0.045, p.z) * smooth(-0.074, -0.057, p.z);
+    smooth(line, line + 0.007 + 0.009 * temple, p.y)
 }
 
 /// What the seed decides about a head of hair: a cut as a hairdresser
@@ -42,6 +46,8 @@ pub(super) fn scalp(p: Vec3, recede: f32) -> f32 {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Cut {
     pub seed: u32,
+    /// Undo the fitted mesh's compensation for body breadth on the head.
+    pub head_scale: f32,
     /// Metres on top of the head.
     pub top: f32,
     /// Metres at the hairline over the ears and at the nape; `band` is how
@@ -178,6 +184,7 @@ impl Cut {
         let wavy = roll(6).powi(2);
         let short = Self {
             seed,
+            head_scale: 1.,
             top: 0.05,
             taper: 0.005 + 0.009 * roll(3),
             band: 0.75 + 0.25 * roll(12),
@@ -261,8 +268,15 @@ impl Cut {
         1. + 0.8 * self.coil
     }
 
+    /// Keep the baked scalp and the strands registered to the same ear
+    /// landmarks, even on a narrow or broad body.
+    fn scalp_point(&self, p: Vec3) -> Vec3 {
+        Vec3::new(p.x * self.head_scale, p.y, p.z * self.head_scale)
+    }
+
     /// How thickly this person's hair grows at `p`, 0 to 1.
     pub fn grows(&self, p: Vec3) -> f32 {
+        let p = self.scalp_point(p);
         let crown = Vec3::new(0., 0.118, -0.125);
         scalp(p, self.recede) * (1. - self.thin * smooth(0.085, 0.025, p.distance(crown)))
     }
@@ -275,12 +289,13 @@ impl Cut {
 
     /// The same between `from` and `to` metres behind the hairline.
     pub fn inside(&self, p: Vec3, from: f32, to: f32) -> f32 {
-        smooth(from, to, p.y - hairline(p, self.recede)) * self.grows(p) * self.full
+        smooth(from, to, p.y - hairline(self.scalp_point(p), self.recede)) * self.grows(p) * self.full
     }
 
     /// The length in metres to which hair is cut where it grows at, or lies
     /// over, `p`.
     fn length(&self, p: Vec3, crown: f32) -> f32 {
+        let p = self.scalp_point(p);
         // The front hairline is not tapered: hair there is as on top.
         let tapered = smooth(-0.015, -0.050, p.z);
         let line = hairline(p, 0.);
@@ -592,7 +607,7 @@ fn grow(root: Vec3, normal: Vec3, cut: Cut, skull: &Skull, id: u32) -> [Vec3; PO
     if cut.coil > 0.5 && along > shell {
         // At the edge of the hair nothing stands in front of the roots:
         // there every strand is drawn from the skin.
-        let inside = smooth(0.002, 0.022, root.y - hairline(root, cut.recede));
+        let inside = smooth(0.002, 0.022, root.y - hairline(cut.scalp_point(root), cut.recede));
         let start = (along - shell) * roll(19).powf(0.85) * inside;
         let from = laid.iter().position(|&a| a >= start).unwrap_or(0);
         let to = laid.iter().position(|&a| a > start + shell).unwrap_or(path.len());
@@ -654,7 +669,7 @@ pub(super) fn strands(body: &[BodyVertex], indices: &[u32], eyes: Vec3, skull: f
         .iter()
         .map(|t| {
             let p = t.map(|v| metres(v.position));
-            0.5 * (p[1] - p[0]).cross(p[2] - p[0]).length() * scalp((p[0] + p[1] + p[2]) / 3., 0.)
+            0.5 * (p[1] - p[0]).cross(p[2] - p[0]).length() * scalp(cut.scalp_point((p[0] + p[1] + p[2]) / 3.), 0.)
         })
         .sum();
     if total <= 0. {
@@ -719,6 +734,20 @@ mod tests {
 
     fn metres(strand: &[[f32; 4]], eyes: Vec3, k: usize) -> Vec3 {
         (Vec3::new(strand[k][0], strand[k][1], strand[k][2]) - eyes) * METRES
+    }
+
+    #[test]
+    fn buzz_cut_fades_to_a_narrow_tip_in_front_of_the_ear() {
+        for head_scale in [0.85, 1., 1.15] {
+            let cut = Cut { head_scale, ..Cut::styled(7, Style::Buzz) };
+            let density = |y, z| cut.grows(Vec3::new(0.072 / head_scale, y, z / head_scale));
+            let tip = density(-0.009, -0.051);
+            assert!(tip > 0.1 && tip < 0.5);
+            assert!(density(0.004, -0.051) > 0.95);
+            assert_eq!(density(-0.009, -0.060), 0.);
+            assert_eq!(density(0.006, -0.080), 0.);
+            assert!(density(0.017, -0.080) > 0.95);
+        }
     }
 
     #[test]

@@ -12,6 +12,22 @@ pub(super) const FACE: u32 = 11;
 /// Metres per unit of the normalized body, for sizing skin features.
 pub(super) const METRES: f32 = 1.75;
 
+// hm08 splits the throat from the face at the jaw. Identify the neck
+// island in the original body UVs, which survive fitting and aging. Test
+// whole triangles so the transition under the shirt never stretches a UV.
+pub(super) fn neck_vertex(v: &BodyVertex) -> bool {
+    v.material == 4 && (0.23..0.53).contains(&v.uv[0]) && v.uv[1] < 0.18
+}
+
+pub(super) fn neck(tri: [&BodyVertex; 3]) -> bool {
+    tri.into_iter().all(neck_vertex)
+}
+
+// Unused upper left of the face tile, with room for mip filtering.
+pub(super) fn neck_uv([u, v]: [f32; 2]) -> [f32; 2] {
+    [0.016 + (u - 0.23) * 0.85, 0.016 + (v - 0.02) * 0.625]
+}
+
 pub(super) struct Maps {
     pub albedo: RgbaImage,
     pub normal: RgbaImage,
@@ -134,10 +150,14 @@ fn unwrap_rows(body: &[BodyVertex], indices: &[u32], eyes: Vec3, size: usize, fi
     let s = size as f32;
     for tri in indices.chunks_exact(3) {
         let v = [0, 1, 2].map(|k| &body[tri[k] as usize]);
-        if v[0].material != FACE {
+        let is_neck = v[0].material != FACE;
+        if is_neck && !neck(v) {
             continue;
         }
-        let uv = v.map(|v| Vec2::new(v.uv[0] * s - 0.5, v.uv[1] * s - 0.5));
+        let uv = v.map(|v| {
+            let [u, v] = if is_neck { neck_uv(v.uv) } else { v.uv };
+            Vec2::new(u * s - 0.5, v * s - 0.5)
+        });
         let area = (uv[1] - uv[0]).perp_dot(uv[2] - uv[0]);
         if area.abs() < 1e-9 {
             continue;
@@ -668,9 +688,20 @@ impl FacePaint<'_> {
         let Self { base, cheek, traits, under_hair, shade, cut, brows, build } = *self;
         let mut height = 0.;
         let (u, v) = ((x as f32 + 0.5) / size as f32, (y as f32 + 0.5) / size as f32);
-        let mut painted = bilinear(base, u, v);
+        // Extend neutral skin into the gutter as well as over the neck.
+        // The body UVs have no facial pigment or painted material mask.
+        let mut painted = if u < 0.28 && v < 0.122 {
+            (cheek * 255.).extend(128.).to_array()
+        } else {
+            bilinear(base, u, v)
+        };
         let mut color = Vec3::new(painted[0], painted[1], painted[2]);
         if let Some(t) = texel {
+            // Ease the painted falloff under the jaw to the neck's base
+            // tone. Relief, pores and mottling use the same 3D point on
+            // both sides of the split.
+            let throat = smooth(-0.066, -0.097, t.p.y) * smooth(0.014, -0.006, t.p.z);
+            color = color.lerp(cheek * 255., throat);
             let lips = lip(painted.map(|c| c as u8), cheek);
             let (relief, tint) = skin(t, lips, traits, build);
             height = relief;
@@ -775,6 +806,44 @@ mod tests {
             covered += usize::from(t.is_some());
         }
         assert!(covered > size * size / 2, "the face fills most of its texture: {covered}");
+    }
+
+    #[test]
+    fn neck_shares_the_face_bake_without_overlapping_the_head() {
+        let (body, indices, eyes) = fixture(7);
+        let size = 512;
+        let mut throat = Vec::new();
+        let mut head = Vec::new();
+        for tri in indices.chunks_exact(3) {
+            let verts = [0, 1, 2].map(|i| &body[tri[i] as usize]);
+            if neck(verts) {
+                for v in verts {
+                    let [u, v] = neck_uv(v.uv);
+                    assert!((0.01..0.28).contains(&u) && (0.01..0.122).contains(&v));
+                }
+                throat.extend_from_slice(tri);
+            } else if verts[0].material == FACE {
+                head.extend_from_slice(tri);
+            }
+        }
+        let a = unwrap(&body, &head, eyes, size);
+        let b = unwrap(&body, &throat, eyes, size);
+        assert!(b.iter().flatten().count() > 1000);
+        assert!(a.iter().zip(&b).all(|(a, b)| a.is_none() || b.is_none()));
+        // The entire split loop below the jaw must have a textured
+        // triangle on both sides, including behind the ear.
+        let point = |v: &BodyVertex| (v.position * 20000.).round().as_ivec3();
+        let face: std::collections::HashSet<_> = head.iter().map(|&i| point(&body[i as usize])).collect();
+        let seam = body.iter().enumerate().filter(|(_, v)| v.material == 4 && face.contains(&point(v)));
+        let mut matched = 0;
+        for (i, v) in seam {
+            if v.uv[1] < 0.28 {
+                assert!(throat.contains(&(i as u32)), "untextured throat vertex at {:?}", v.position);
+                matched += 1;
+            }
+        }
+        // The unwrap duplicates the back of the loop at the nape.
+        assert_eq!(matched, 49);
     }
 
     #[test]

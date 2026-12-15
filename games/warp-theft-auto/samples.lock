@@ -261,3 +261,25 @@ license = "MIT"
 [[sample]]
 name = "biscotti_exchange"
 file = "biscotti_exchange"
+
+[file.arrest_frank]
+path = "assets/audio/arrest_frank.ogg"
+sha256 = "6cf492c6495ef90c68077f92424f0b931d1b154cce26a972977ed157c1a5c418"
+title = "Donut Patrol - arrest_frank"
+author = "Warp Theft Auto, synthesized with CMU Flite (rms)"
+license = "MIT"
+
+[[sample]]
+name = "arrest_frank"
+file = "arrest_frank"
+
+[file.arrest_officer]
+path = "assets/audio/arrest_officer.ogg"
+sha256 = "fbe275a7a5abce5a069c9f7e3db03315247fb62ebfdd63961d916ae1d7f5914e"
+title = "Donut Patrol - arrest_officer"
+author = "Warp Theft Auto, synthesized with CMU Flite (rms)"
+license = "MIT"
+
+[[sample]]
+name = "arrest_officer"
+file = "arrest_officer"

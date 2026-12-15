@@ -93,7 +93,15 @@ function patrol.stars(level,right,top,s)
 	end
 end
 
-function patrol.custody(t,x,y,w,h)
+function patrol.custody(id,t,x,y,w,h,s)
+	local line=arrestShot.subtitle(id,t)
+	if line then
+		local size=math.min(21*s,21*s*w*.88/math.max(1,hud.measure(line,21*s)))
+		local dx=x+(w-hud.measure(line,size))/2
+		local dy=y+h*.94
+		hud.text(line,dx+s,dy+s,{size=size,color="#0a1120"})
+		hud.text(line,dx,dy,{size=size,color=cream})
+	end
 	local fade=math.clamp((t-arrestShot.duration+1.25)/1.10,0,1)
 	if fade<=0 then return end
 	hud.box(x,y,w,h,{0,0,0,fade*fade*(3-2*fade)})

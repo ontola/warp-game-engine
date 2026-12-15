@@ -125,6 +125,7 @@ fn check_shoulder_shot(game: &mut LuaGame, seat: usize) {
     // Sample the whole move from the chase camera, including a driver
     // stepping out of the car. A good final frame can still hide a cut.
     let mut previous = game.core().roster[seat-1].cam;
+    game.core().sounds.record = Some(Vec::new());
     for _ in 0..120 {
         tick(game, 1);
         let next = game.core().roster[seat-1].cam;
@@ -132,6 +133,7 @@ fn check_shoulder_shot(game: &mut LuaGame, seat: usize) {
             && (next.fov-previous.fov).abs()<3., "camera jumped {previous:?} -> {next:?}");
         previous = next;
     }
+    game.core().hud.clear();
     eval(game, &format!(r#"
         local id={seat}
         local unit=state.fleet.internalAffairs
@@ -152,13 +154,26 @@ fn check_shoulder_shot(game: &mut LuaGame, seat: usize) {
         assert(px>fx and px<x+.9*w and py>fy and py<y+.95*h)
         draw()
     "#));
+    let (clip, greeting) = if seat == 1 { ("arrest_frank", "Sorry, Frank.") } else { ("arrest_officer", "Sorry, officer.") };
+    let caption = |game: &mut LuaGame, line: &str| {
+        assert!(game.core().hud.iter().any(|item| matches!(item, warp::api::HudItem::Text { text, .. }
+            if text == line)), "missing {line}");
+    };
+    caption(game, greeting);
     // The officer holds the pose before the fade. Only the cut to the
     // tower may release the unit, its vehicle and the cuffed player.
     tick(game, 75);
-    eval(game, "assert(state.job.custody and state.fleet.internalAffairs and not state.job.intro)");
-    for _ in 0..120 {
+    game.core().hud.clear();
+    eval(game, "assert(state.job.custody and state.fleet.internalAffairs and not state.job.intro); draw()");
+    caption(game, "I've gotta take you to see the commissioner.");
+    for _ in 0..240 {
         tick(game, 1);
-        if game.luau("return state.job.intro~=nil").unwrap()=="true" {return;}
+        if game.luau("return state.job.intro~=nil").unwrap()=="true" {
+            let events = game.core().sounds.record.take().unwrap();
+            let voices: Vec<_> = events.iter().map(|e| e.name.as_str()).filter(|s| s.starts_with("arrest_")).collect();
+            assert_eq!(voices, [clip]);
+            return;
+        }
     }
     panic!("arrest never reached the hearing");
 }

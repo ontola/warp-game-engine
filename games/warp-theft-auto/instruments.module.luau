@@ -447,7 +447,7 @@ function instruments.draw(cityState, fleet, job, player, story, menu, titles, we
 	local size=math.min(124*s,w*.26,h*.25)
 	local mx,my=left,y+h-size-margin
 	if job.custody and job.review==id then
-		patrol.custody(job.custody,x,y,w,h)
+		patrol.custody(id,job.custody,x,y,w,h,s)
 		return
 	end
 	minimap(fleet,id,goal,mx,my,size,intro,job)

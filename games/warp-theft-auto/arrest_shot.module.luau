@@ -2,11 +2,32 @@
 -- actors in the street so a second player sees the same hand contact.
 local constable=require("constable")
 local cruiser=require("cruiser")
+local audio=require("movie_sound")
 local util=require("kit/util")
 local v=vector.create
 local up=v(0,1,0)
-local shot={duration=4.65}
 local approach=1.45
+-- Leave a beat for the hand to settle during the greeting, then let
+-- the whole sentence finish before the fade. Also read by bake_movie_audio.py.
+local voiceAt=1.62
+local voiceDuration=4.05
+local greeting={
+	arrest_frank="Sorry, Frank.",
+	arrest_officer="Sorry, officer.",
+}
+local pause=1.36
+local explanation="I've gotta take you to see the commissioner."
+local shot={duration=voiceAt+voiceDuration+1.25}
+
+local function cue(id)
+	return if id==1 then "arrest_frank" else "arrest_officer"
+end
+
+function shot.subtitle(id,t)
+	local at=t-voiceAt
+	if at<0 or at>=voiceDuration then return nil end
+	return if at<pause then greeting[cue(id)] else explanation
+end
 
 local function ease(t)
 	t=math.clamp(t,0,1)
@@ -58,6 +79,12 @@ function shot.tick(fleet,p,actor,t)
 	local u=fleet.internalAffairs
 	local car=fleet.vehicles[u.index]
 	if car then cruiser.update(car,true) end
+	local at=t-voiceAt
+	if at>=0 and at<voiceDuration then
+		local clip=cue(p.id)
+		audio.play(u,clip)
+		humans.voice(u.cop.actor,audio.clipLevel(clip,at))
+	end
 	if not actor then return end
 	if not u.start then
 		u.start=u.pos

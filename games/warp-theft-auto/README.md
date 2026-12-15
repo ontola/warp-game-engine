@@ -42,6 +42,8 @@ Internal Affairs pursues one officer at a time. When you stop or go on
 foot the driver parks, gets out and tries to take you into custody. You
 can break contact before the arrest. Once caught, you see the same
 square-jawed officer put a hand on your shoulder as the camera moves in.
+He addresses Frank by name and calls the others “officer”. The two
+subtitles follow his voice in the arrested player's view.
 Your partners keep their own cameras and can carry on playing. After
 the fade to black, the camera pulls back from Gnocchi to Commissioner
 Biscotti. He asks why you're there and counts new fatalities per officer.

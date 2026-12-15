@@ -159,7 +159,8 @@ fn packaged_street_recordings_play_spatially_and_the_pistol_keeps_its_synth_fall
 
     let mut bank = Bank::new(None).with_samples(&dir);
     let messages = bank.scan();
-    for cue in ["biscotti_parking", "guest_tower", "biscotti_tins", "gnocchi_mrrp", "biscotti_exchange"] {
+    for cue in ["biscotti_parking", "guest_tower", "biscotti_tins", "gnocchi_mrrp", "biscotti_exchange",
+                "arrest_frank", "arrest_officer"] {
         assert!(bank.is_sampled(cue), "{cue}: {messages:?}");
     }
     for (group, count) in [("panic_cry", 12), ("arcade_pistol", 2), ("rifle_report", 2), ("shotgun_report", 1)] {

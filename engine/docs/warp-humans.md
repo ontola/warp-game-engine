@@ -373,7 +373,7 @@ mask for forehead, nose and lips. Sun and stadium lamps determine eye highlights
 Fitted people (players and Luau humans) rest their lids a third of a closure wider than the cooked neutral, which reads half-asleep up close; the crowd keeps the cooked opening.
 The rest of the face holds a neutral expression.
 
-A fitted person (a player or a Luau human) keeps a 64 × 64 face preview and the recipe for their detailed skin. The eyes and face share one texture layer across all actors with that appearance. Rigid body parts sample the preview for their average colour.
+A fitted person (a player or a Luau human) keeps a 64 × 64 face preview and the recipe for their detailed skin. The eyes, face and neck share one texture layer across all actors with that appearance. The neck occupies the free upper left corner. It uses the same surface relief, skin tint and sheen as the jaw, down to the collar. The scalp tint and strand roots follow the same head proportions so the sideburn tapers in front of the ear across different builds. Rigid body parts sample the preview for their average colour.
 
 At upload, the CPU bakes the detailed albedo and normal maps in 64-row strips, with one neighbouring row on each side for the normal calculation. Their source resolution is 2048 × 2048 on desktop, 1024 × 1024 in the browser and 512 × 512 on Android. The renderer encodes the mips and submits each pair to the GPU before baking the next face. After upload the scene and character retain just the previews and recipe, so rebuilding the renderer can regenerate the detail. Native interactive sessions show the preview while one background worker bakes the full pairs. Headless captures and browser sessions upload them during scene setup. The browser uses its single page thread.
 
@@ -387,7 +387,9 @@ The face seed controls the resting lid opening, smile and left/right
 asymmetry. Blinks reach the same closed target from different openings.
 Short gaze shifts alternate with longer fixations. Brows lift and the
 cheeks move with the mouth corners. These idle movements continue under
-reactions. There is no speech animation.
+reactions. On fitted characters, `humans.voice` drives a jaw joint with
+the recorded line's amplitude. Close faces also draw the lip corners in
+under the current smile. Street faces lift the brows for emphasis.
 
 Stadium spectators respond to crowd excitement and alarm. Each seat has
 seeded thresholds, a preferred arm and a different reach. Alarm suppresses

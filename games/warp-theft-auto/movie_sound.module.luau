@@ -12,9 +12,13 @@ function movie_sound.level(scene)
 		end
 		return level*.68
 	end
-	local curve=curves[clips[scene.line]]
+	return movie_sound.clipLevel(clips[scene.line],scene.at)
+end
+
+function movie_sound.clipLevel(clip,at)
+	local curve=curves[clip]
 	if not curve then return 0 end
-	local time=scene.at*25
+	local time=at*25
 	local i=math.floor(time)+1
 	if i>=#curve then return 0 end
 	local a=tonumber(string.sub(curve,i,i),16)
@@ -28,10 +32,13 @@ function movie_sound.stop(scene)
 end
 
 function movie_sound.tick(scene,dt)
-	if scene.spoken==scene.line then return end
+	movie_sound.play(scene,clips[scene.line])
+end
+
+function movie_sound.play(scene,clip)
+	if scene.spoken==clip then return end
 	movie_sound.stop(scene)
-	scene.spoken=scene.line
-	local clip=clips[scene.line]
+	scene.spoken=clip
 	if clip and sound.recorded(clip) then scene.voice=sound.play(clip,{db=-2}) end
 end
 

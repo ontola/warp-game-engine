@@ -80,7 +80,7 @@ struct Bone {
 
 // Two eye pivots and six signed translation axes reproduce the sparse lid
 // target through ordinary GPU skinning. Four more joints lift the cheeks
-// and brows independently. All twelve inherit the animated head.
+// and brows independently. The jaw follows speech under the same animated head.
 pub(super) struct FaceRig {
     /// Grown hair (warp_hair), empty for the crowd's fitted grooms.
     pub(super) strands: std::sync::Arc<Vec<[f32; 4]>>,
@@ -104,6 +104,7 @@ pub(super) struct StreetFace {
 }
 
 const LID_RANGE: f32 = 0.016;
+const JAW_TRAVEL: Vec3 = Vec3::new(0., -0.011, -0.0015);
 // Keep the timing and amplitudes in sync with expression() and gaze_at()
 // in humans.wgsl. All channels are functions of presentation time so
 // seeking, replay and split-screen views agree.
@@ -145,11 +146,14 @@ impl Expression {
         let flinch = mood.flinch.clamp(0., 1.);
         let strain = mood.strain.clamp(0., 1.).max(flinch);
         let joy = mood.greeting.clamp(0., 1.) * (1. - strain);
+        let voice = mood.voice.clamp(0., 1.);
         let intensity = 0.78 + 0.22 * (seed * 17.).fract();
         for (i, side) in [-1., 1.].into_iter().enumerate() {
             let smile = Vec3::new(0.003 * side, 0.0045, -0.0014) * intensity;
             let grimace = Vec3::new(0.0007 * side, -0.0017, 0.);
-            self.corners[i] = self.corners[i].lerp(smile, joy).lerp(grimace, strain) * (1. - asleep);
+            // Draw the corners in slightly as the jaw drops, keeping the smile.
+            let speech = Vec3::new(-0.0014 * side, 0., 0.0007) * voice;
+            self.corners[i] = (self.corners[i].lerp(smile, joy).lerp(grimace, strain) + speech) * (1. - asleep);
             self.brows[i] = (self.brows[i] + Vec3::Y * (0.0015 * joy - 0.0019 * strain)) * (1. - asleep);
         }
         let squeeze = (0.08 * joy + 0.18 * strain + 0.74 * flinch).min(1.);
@@ -241,14 +245,16 @@ impl Character {
     }
 
     pub fn pose_face_mood(&self, palette: &mut [Mat4], seconds: f32, mood: FaceMood) {
+        let jaw = Mat4::from_translation(JAW_TRAVEL * mood.voice.clamp(0., 1.) * (1. - mood.asleep.clamp(0., 1.)));
         if let Some(face) = &self.street_face {
             let head = palette[face.head];
-            palette[face.jaw] = head * Mat4::from_translation(Vec3::new(0., -0.011, -0.0015) * mood.voice.clamp(0., 1.));
+            palette[face.jaw] = head * jaw;
             palette[face.brow] = head * Mat4::from_translation(Vec3::Y * (0.004 * mood.emphasis.clamp(0., 1.)));
             return;
         }
         let Some(face) = &self.face else { return };
         let head = palette[face.head];
+        palette[face.first + 12] = head * jaw;
         let Expression { gaze, closure, corners, brows } = expression(face.phase, seconds).react(mood, face.phase);
         // A self-satisfied squint that still allows a complete blink.
         let squint = f32::from(face.caricature) / 255. * (0.08 + 0.21 * mood.greeting.clamp(0., 1.));
@@ -537,6 +543,7 @@ impl Character {
             cut.recede = 0.;
             cut.thin = 0.;
         }
+        cut.head_scale = scale.x / scale.y;
         // Coiled hair is dark: light shades of it are rare.
         let (hair, brows) = if cut.coil > 0.5 { (hair * 0.55, brows * 0.7) } else { (hair, brows) };
         let groom_hair = if procedural { hair.lerp(Vec3::splat(0.65), cut.grey) } else { hair };
@@ -575,7 +582,7 @@ impl Character {
             for axis in ["Xp","Xn","Yp","Yn","Zp","Zn"] {
                 fitted_joints.push((format!("Lid{axis}"), bind));
             }
-            for name in ["RightSmile", "LeftSmile", "RightBrow", "LeftBrow"] {
+            for name in ["RightSmile", "LeftSmile", "RightBrow", "LeftBrow", "Jaw"] {
                 fitted_joints.push((name.into(), bind));
             }
             let skull = scale.y / scale.x;
@@ -602,6 +609,8 @@ impl Character {
             fitted_joints.push(("Brows".into(), bind));
             StreetFace { head, jaw, brow: jaw + 1 }
         });
+        let jaw = face.as_ref().map(|f| (f.head, f.first + 12))
+            .or_else(|| street_face.as_ref().map(|f| (f.head, f.jaw)));
         // Keep accessories out of the texture generator and strand roots.
         let base_len = (body.len(), indices.len());
         if let Some(style) = style {
@@ -686,24 +695,27 @@ impl Character {
                     debug_assert!(inf.weights[0] >= 0.);
                 }
             }
-            if let Some(face) = &street_face
-                && matches!(v.material, warp_skin::FACE | 13)
-                && inf.joints[1] as usize == face.head
+            if let Some((head, joint)) = jaw
+                && (matches!(v.material, warp_skin::FACE | 13) || (close_face && warp_skin::neck_vertex(v)))
+                && let Some(skull) = inf.joints[..2].iter().position(|&j| j as usize == head)
             {
                 // In the normalized hm08 mesh the lip line lies at .887.
                 // Ease into the chin, holding the nose and temples still.
+                // Both copies of the split vertices under the chin must move together.
                 let drop = f32::from(caricature) / 255. * portrait::CHIN_DROP_MM / (1000. * warp_skin::METRES);
                 let jaw = ramp(0.890, 0.882, p.y) * ramp(0.852 - drop, 0.871 - drop, p.y)
                     * ramp(0.015, 0.046, p.z) * ramp(0.037, 0.014, p.x.abs());
-                let brow = if v.material == 13 { 1. } else { v.expression[1] };
-                // Reassign only the skull's share. Neither leg influences a
-                // facial vertex, leaving two slots free in its existing skin.
+                // Close-up expression vertices hold their skull weight in slot
+                // zero, plain vertices in slot one. Preserve all other morphs.
                 debug_assert!(inf.weights[6] == 0. && inf.weights[7] == 0.);
-                inf.joints[6] = face.jaw as u32;
-                inf.joints[7] = face.brow as u32;
-                inf.weights[6] = inf.weights[1] * jaw;
-                inf.weights[7] = inf.weights[1] * brow;
-                inf.weights[1] -= inf.weights[6] + inf.weights[7];
+                inf.joints[6] = joint as u32;
+                inf.weights[6] = inf.weights[skull] * jaw;
+                if let Some(face) = &street_face {
+                    let brow = if v.material == 13 { 1. } else { v.expression[1] };
+                    inf.joints[7] = face.brow as u32;
+                    inf.weights[7] = inf.weights[skull] * brow;
+                }
+                inf.weights[skull] -= inf.weights[6] + inf.weights[7];
             }
             let uv = if v.material == 6 {
                 // A fitted person's eyes are drawn into a free patch of
@@ -735,7 +747,9 @@ impl Character {
             if close_face && matches!(a.material, 13 | 20..=22) {
                 continue;
             }
-            let tag = if a.material == 3
+            let tag = if close_face && a.material == 4 && warp_skin::neck([0, 1, 2].map(|i| &body[tri[i] as usize])) {
+                warp_skin::FACE
+            } else if a.material == 3
                 && tri
                     .iter()
                     .map(|&i| body[i as usize].position.y)
@@ -806,6 +820,9 @@ impl Character {
             let generate: render::scene::GeneratedTexture = std::sync::Arc::new(move || {
                 let (mut body, indices) = person.fitted_mesh_with_anatomy(gripping, anatomy);
                 portrait::sculpt(&mut body, face_traits, composition.0, caricature);
+                if let Some(p) = anatomy {
+                    contour::fit(&mut body, p.contour(), composition);
+                }
                 let rest_eyes = eye_midpoint(&body);
                 warp_skin::settle(&mut body, &indices, rest_eyes, traits.age);
                 let size = render::frame::TEXTURE_SIZE;
@@ -813,7 +830,7 @@ impl Character {
                 (maps.albedo, maps.normal)
             });
             // The face bake includes the hairline and scalp under the strands.
-            let mut name = format!("warp-human-skin-{tile}-{seed:06x}");
+            let mut name = format!("warp-human-skin-{tile}-{seed:06x}-{:08x}", cut.head_scale.to_bits());
             // The same seed can have a different build or GPU hairstyle.
             // Key the actual cheek weight, including the effect of muscle.
             if let Some(p) = anatomy {
@@ -852,6 +869,9 @@ impl Character {
                     if remap[source] == u32::MAX {
                         remap[source] = surface.vertices.len() as u32;
                         let mut vertex = skinned[source].0;
+                        if tag == warp_skin::FACE && body[source].material == 4 {
+                            vertex.uv = warp_skin::neck_uv(body[source].uv);
+                        }
                         if matches!(tag, 15 | 16) {
                             let p = body[source].position;
                             let print = person.chest_print();
@@ -1173,6 +1193,65 @@ mod fit_tests {
             model.pose_face(&mut speech, 1.);
             assert_eq!(speech, rest);
         }
+    }
+
+    #[test]
+    fn close_speech_moves_the_jaw_under_the_pat_smile_and_releases() {
+        let rig = Character::animation_rig_from_bytes(
+            include_bytes!("../../../../assets/humans/rig/player-rig.json"),
+            include_bytes!("../../../../assets/humans/rig/player.anim.bin")).unwrap();
+        let person = Instance::person(841, Vec3::ZERO, 0., &Constraints::default());
+        let style = Tailoring { caricature: 255, ..Default::default() };
+        let model = rig.warp_human_styled(&person, None, None, false, true, Some(&style)).unwrap();
+        let face = model.face.as_ref().unwrap();
+        assert!(model.joint_count <= skinning::MAX_JOINTS);
+        let pat = |palette: &mut [Mat4], voice| {
+            model.pose_face_mood(palette, 2., FaceMood { greeting: 0.85, voice, ..Default::default() });
+        };
+        let mut quiet = vec![Mat4::IDENTITY; model.joint_count];
+        quiet[face.head] = Mat4::from_rotation_y(0.52);
+        pat(&mut quiet, 0.);
+        let mut half = quiet.clone();
+        pat(&mut half, 0.5);
+        let mut loud = half.clone();
+        pat(&mut loud, 1.);
+        // The hand, gaze and eyelids stay in place through a syllable.
+        assert_eq!(loud[..face.first + 8], quiet[..face.first + 8]);
+        for i in face.first + 8..face.first + 10 {
+            assert_ne!(loud[i], quiet[i]);
+            assert!(loud[i].w_axis.y > 0.);
+        }
+        let mut drop = 0f32;
+        let mut positions = std::collections::HashMap::new();
+        let mut seam = 0;
+        for surface in &model.surfaces {
+            for (vertex, skin) in surface.vertices.iter().zip(&surface.influences) {
+                assert!(skin.weights.iter().all(|&w| w >= 0.));
+                assert!((skin.weights.iter().sum::<f32>() - 1.).abs() < 1e-5);
+                let at = |palette: &[Mat4]| skinning::skin_position(vertex.pos.into(), skin, palette);
+                let delta = at(&loud) - at(&quiet);
+                assert!((at(&half) - at(&quiet)).distance(delta * 0.5) < 1e-5);
+                if surface.material.name != "warp-human-11" {
+                    assert_eq!(delta, Vec3::ZERO);
+                } else {
+                    // A speaking chin must stay joined to the throat across
+                    // the UV split even at the full caricature setting.
+                    let point = (Vec3::from(vertex.pos) * 20000.).round().as_ivec3();
+                    let neck = vertex.uv[0] < 0.28 && vertex.uv[1] < 0.122;
+                    if let Some((other, motion)) = positions.insert(point, (neck, delta))
+                        && other != neck
+                    {
+                        assert!(delta.distance(motion) < 1e-5);
+                        seam += 1;
+                    }
+                }
+                drop = drop.max(-delta.y);
+            }
+        }
+        assert!(seam >= 48, "{seam}");
+        assert!((0.007..0.0111).contains(&drop), "{drop}");
+        pat(&mut loud, 0.);
+        assert_eq!(loud, quiet);
     }
 
     #[test]

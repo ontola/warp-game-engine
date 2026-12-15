@@ -3,6 +3,7 @@
 local util = require("kit/util")
 local mobility = require("mobility")
 local constable = require("constable")
+local audio = require("movie_sound")
 local cruiser = require("cruiser")
 local step = require("world").STEP
 local extent = 3*step
@@ -87,6 +88,7 @@ end
 function affairs.recall(fleet)
 	local unit = fleet.internalAffairs
 	if not unit then return end
+	audio.stop(unit)
 	local car = fleet.vehicles[unit.index]
 	constable.remove(unit.cop,car)
 	if unit.body then world.remove(unit.body) end
