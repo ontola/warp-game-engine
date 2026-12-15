@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Warp Motion walkers, landing response and 1,000 GPU spiders on Mancave, 15 December](2026-12-15-warp-motion.md)
 - [SpaceRacer Ocean observatory geometry and LOD on Mancave, 14 December](2026-12-14-observatory-lod.md)
 - [Spellstorm combat, magic and boss courts on Mancave, 14 December](2026-12-14-spellstorm.md)
 - [Shared woodland trees in Warp Theft Auto, Sideways and Space Racer, 13 December](2026-12-13-shared-woodland.md)

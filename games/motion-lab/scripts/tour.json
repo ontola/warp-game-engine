@@ -1,0 +1,13 @@
+{ "size": [1280, 720], "steps": [
+    { "ticks": 2 },
+    { "ticks": 82, "capture": "spider.png" },
+    { "cmd": "lua state.detail = true", "ticks": 32, "capture": "footfalls.png" },
+    { "cmd": "lua state.view = 2", "ticks": 68, "capture": "robot.png" },
+    { "cmd": "lua state.view = 3", "ticks": 26, "capture": "run.png" },
+    { "ticks": 30, "capture": "jump.png" },
+    { "ticks": 23, "capture": "land.png" },
+    { "ticks": 42, "capture": "stop.png" },
+    { "cmd": "lua state.view = 4", "ticks": 60, "capture": "swarm.png" },
+    { "cmd": "lua state.detail = true", "ticks": 24, "capture": "swarm-close.png" },
+    { "expect": "/errors", "equals": [] }
+] }

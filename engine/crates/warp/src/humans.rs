@@ -21,6 +21,8 @@ use std::collections::BTreeMap;
 use std::f32::consts::{PI, TAU};
 use std::sync::OnceLock;
 
+mod motion;
+
 /// Share (per mille) of each pool's optional slots on phones; see `attach`.
 pub const PHONE_SHARE: usize = 250;
 
@@ -374,6 +376,9 @@ pub struct Person {
     /// strafing walks the legs sideways under a body that keeps aiming.
     legs: f32,
     prev_legs: f32,
+    pub(crate) motion: bool,
+    pub(crate) grounded: bool,
+    response: motion::Response,
     from: Gait,
     to: Gait,
     pub pose: String,
@@ -592,7 +597,7 @@ impl Pool {
 impl Person {
     /// A person standing at the origin in `gait`, for baking poses.
     fn posed(pool: &str, slot: usize, gait: Gait) -> Self {
-        Person { pool: pool.to_string(), slot, look: slot, size: Vec3::ONE, resident: None, pos: Vec3::ZERO, yaw: 0.0, visible: true, prev_pos: Vec3::ZERO, prev_yaw: 0.0, legs: 0.0, prev_legs: 0.0, from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: 0., age: 0.0, fresh: false }
+        Person { pool: pool.to_string(), slot, look: slot, size: Vec3::ONE, resident: None, pos: Vec3::ZERO, yaw: 0.0, visible: true, prev_pos: Vec3::ZERO, prev_yaw: 0.0, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, response: Default::default(), from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: 0., age: 0.0, fresh: false }
     }
 }
 
@@ -649,7 +654,7 @@ impl Humans {
         let id = self.next;
         self.next += 1;
         let age = (hash(id as u64, 7) % 1000) as f32 * 0.01;
-        self.people.insert(id, Person { pool: pool.to_string(), slot, look, size, resident, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
+        self.people.insert(id, Person { pool: pool.to_string(), slot, look, size, resident, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, response: Default::default(), from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
         Ok(Some(id))
     }
 
@@ -749,6 +754,19 @@ impl Humans {
             p.prev_legs = p.legs;
             p.legs += (want - p.legs) * (1.0 - (-dt / 0.12).exp());
             p.to = p.from.advance(rig, if back { -distance } else { distance }, dt, p.size.y, zombie, matches!(p.pose.as_str(), "crouch" | "feed"));
+            if p.motion && !teleport && matches!(p.pose.as_str(), "walk" | "idle") {
+                if !p.grounded { p.to.phase = p.from.phase; }
+                p.response.step((p.pos - p.prev_pos) / dt.max(1e-4), p.grounded, dt);
+                // While the stride is fully hidden, prepare the closer foot
+                // for contact a fraction of a cycle before midstance.
+                if p.response.extending() && speed > 0.3 {
+                    let stance = (p.from.phase * 2.).round() * 0.5;
+                    p.from.phase = stance + if back { 0.055 } else { -0.055 };
+                    p.to.phase = p.from.phase;
+                }
+            } else {
+                p.response = Default::default();
+            }
             // The jolt springs back, overshooting once: a sway, not a snap.
             p.prev_jolt = p.jolt;
             p.jolt_v += (-p.jolt * 140.0 - p.jolt_v * 11.0) * dt;
@@ -1071,7 +1089,7 @@ impl Humans {
                 let pos = online::unmm(w.pos);
                 let yaw = online::unangle(w.yaw);
                 let age = (hash(*id as u64, 7) % 1000) as f32 * 0.01;
-                self.people.insert(*id, Person { pool: w.pool.clone(), slot, look: 0, size: Vec3::ONE, resident: None, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, from: Gait::default(), to: Gait::default(), pose: String::new(), hold: Hold::default(), prev_hold: Hold::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
+                self.people.insert(*id, Person { pool: w.pool.clone(), slot, look: 0, size: Vec3::ONE, resident: None, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, response: Default::default(), from: Gait::default(), to: Gait::default(), pose: String::new(), hold: Hold::default(), prev_hold: Hold::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
                 self.next = self.next.max(id + 1);
             }
             let p = self.people.get_mut(id).unwrap();
@@ -1305,7 +1323,8 @@ fn seated_idle(rig: &Rig, body: &Skeleton, p: &Person, s: Seated, palette: &mut 
 fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palette: &mut [Mat4]) {
     let g = p.from.lerp(p.to, alpha);
     let t = (p.prev_t + (p.t - p.prev_t) * alpha).clamp(0.0, 1.0);
-    let moving = if p.pose == "sit" { 0.0 } else { g.moving() };
+    let response = p.response.sample(alpha);
+    let moving = if p.pose == "sit" { 0.0 } else { g.moving() * (1.0 - response.tuck) };
     let [w, j, r] = pose_blend(g.speed, zombie);
     let mut layers = if matches!(p.pose.as_str(), "crouch" | "feed") {
         vec![Layer { clip: rig.crouch_idle, t: p.age, looped: true, w: 1.0 - moving }, rig.crouch.layer(g.phase, moving)]
@@ -1338,6 +1357,7 @@ fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palett
         for l in &mut layers { l.w *= 1.0 - weight; }
         layers.push(Layer { clip, t: at, looped: false, w: weight });
     }
+    response.jump(rig, &mut layers);
     let pose = body.bound.pose(&rig.lib, &layers);
     for (bone, _) in JOINTS { palette[rig.joint[bone as usize]] = pose[bone as usize] * body.to_rest[bone as usize]; }
     let legs = p.prev_legs + (p.legs - p.prev_legs) * alpha;
@@ -1441,6 +1461,9 @@ fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palett
         let neck = at(Bone::Neck, palette);
         turn(palette, &[rig.joint[Bone::Neck as usize], rig.joint[Bone::Head as usize]], neck, Quat::from_rotation_y(coil * 0.6));
     }
+
+    let yaw = p.prev_yaw + ((p.yaw - p.prev_yaw + PI).rem_euclid(TAU) - PI) * alpha;
+    response.apply(rig, body, palette, yaw, legs);
 
     // A blow: the upper body jolts along it from the waist, the head
     // whips further, and both swing back.

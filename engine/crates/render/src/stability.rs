@@ -97,6 +97,10 @@ impl SunSceneBounds {
     }
     pub(crate) fn from_scene(scene:&crate::scene::Scene)->Self {
         let mut bounds=Self::default();bounds.extend_instances(&scene.instances);
+        if let Some(swarm)=scene.swarm {
+            let (origin,radius)=swarm.bounds();
+            bounds.sphere(origin,radius);
+        }
         if let Some(forest)=&scene.gpu_forest {
             for &root in &forest.roots {
                 if let Some(s)=crate::foliage_runtime::root_shadow_sphere(root,forest.nodes[root.info[0]as usize].sphere) {

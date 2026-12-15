@@ -1065,6 +1065,7 @@ impl LuaGame {
     /// both back with [`LuaGame::set_renderer_ahead`].
     pub fn scene_for_renderer(&mut self, max_storage_binding: u64) -> Result<(render::Scene, Lighting), String> {
         self.attach_plants();
+        self.attach_swarm()?;
         self.update_sky(1.0)?;
         let light = self.lighting(1.0);
         let mut c = api::lock(&self.core);
@@ -1137,6 +1138,17 @@ impl LuaGame {
         for l in lines { self.say(l); }
     }
 
+    fn attach_swarm(&self) -> Result<(), String> {
+        if let Some(s) = &self.cfg.motion_swarm {
+            let mut c = self.core();
+            if c.world.scene.swarm.is_none() {
+                render::swarm::reserve(&mut c.world.scene, s.count, s.origin.into(), s.scale)?;
+                c.world.rebuild = true;
+            }
+        }
+        Ok(())
+    }
+
     /// The sky the scripts asked for, applied to the scene and the light.
     fn update_sky(&mut self, alpha: f32) -> Result<bool, String> {
         let want = self.core().sky;
@@ -1206,7 +1218,7 @@ impl LuaGame {
         l.vignette = p.vignette;
         l.grain = p.grain;
         l.aberration = p.aberration;
-        l.time = if l.sky_volume.is_some() { c.render_time(alpha) as f32 } else { c.tick as f32 / c.tick_rate };
+        l.time = if l.sky_volume.is_some() || self.cfg.motion_swarm.is_some() { c.render_time(alpha) as f32 } else { c.tick as f32 / c.tick_rate };
         l
     }
 
@@ -1603,6 +1615,7 @@ impl Game for LuaGame {
         }
         self.core().phase = Phase::Sim;
         self.attach_plants();
+        self.attach_swarm()?;
         let daylight_changed = self.update_sky(frame.alpha)?;
         let light = self.lighting(frame.alpha);
         let mut c = api::lock(&self.core);

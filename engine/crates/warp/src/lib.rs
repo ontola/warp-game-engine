@@ -19,6 +19,7 @@ pub mod kit;
 mod editor_menus;
 pub use live::knobs;
 pub mod luajson;
+mod motion;
 pub mod online;
 #[cfg(target_arch = "wasm32")]
 pub mod online_web;

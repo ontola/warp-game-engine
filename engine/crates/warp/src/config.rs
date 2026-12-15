@@ -45,6 +45,8 @@ pub struct GameToml {
     /// Warp Humans reserved up front, by pool name (`[humans.zombie]`):
     /// `humans.spawn("zombie", ...)` takes one from that pool.
     pub humans: std::collections::BTreeMap<String, HumanPool>,
+    /// Optional GPU-only walkers on a horizontal plane, independent of world entities.
+    pub motion_swarm: Option<MotionSwarm>,
     /// HDR output on an HDR screen: true asks for it, false refuses it;
     /// unset follows `WARP_HDR`. F10 overrides it. See engine/docs/hdr-and-exposure.md.
     pub hdr: Option<bool>,
@@ -53,6 +55,14 @@ pub struct GameToml {
     pub split_layout: Option<String>,
     /// Standalone native multiplayer assigns connected pads to individual seats.
     pub gamepad_seats: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MotionSwarm {
+    pub count: u32,
+    pub origin: [f32; 3],
+    pub scale: f32,
 }
 
 /// Optional tailoring on the same anatomical body, in sRGB hex colours.
@@ -127,7 +137,7 @@ impl Default for HumanPool {
 
 impl Default for GameToml {
     fn default() -> Self {
-        GameToml { title: "Warp game".into(), id: String::new(), storage: false, room_lighting: false, tick_rate: 60.0, players: 1, split: true, bots: 0, min_players: 1, seed: 1, fresh_seed: false, max_entities: 1024, size: [1280, 720], sky: "gradient".into(), steps: 200_000, memory_mb: 64, humans: Default::default(), hdr: None, split_layout: None, gamepad_seats: false }
+        GameToml { title: "Warp game".into(), id: String::new(), storage: false, room_lighting: false, tick_rate: 60.0, players: 1, split: true, bots: 0, min_players: 1, seed: 1, fresh_seed: false, max_entities: 1024, size: [1280, 720], sky: "gradient".into(), steps: 200_000, memory_mb: 64, humans: Default::default(), motion_swarm: None, hdr: None, split_layout: None, gamepad_seats: false }
     }
 }
 
@@ -214,6 +224,11 @@ impl GameToml {
     }
 
     fn check(&self) -> Result<(), String> {
+        if let Some(s) = &self.motion_swarm {
+            if !(1..=1000).contains(&s.count) || !(0.01..=100.).contains(&s.scale) || !s.origin.iter().all(|v| v.is_finite()) {
+                return Err("game.toml: motion_swarm needs count 1 to 1000, scale 0.01 to 100 and a finite origin".into());
+            }
+        }
         if !(1.0..=1000.0).contains(&self.tick_rate) { return Err(format!("game.toml: tick_rate {} (1 to 1000)", self.tick_rate)); }
         if !(1..=4).contains(&self.players) { return Err(format!("game.toml: players {} (1 to 4)", self.players)); }
         if self.bots > 7 { return Err(format!("game.toml: bots {} (0 to 7)", self.bots)); }

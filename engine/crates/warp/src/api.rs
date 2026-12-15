@@ -891,6 +891,7 @@ fn data_file(c: &Core, name: &str) -> mlua::Result<std::path::PathBuf> {
 pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
     crate::storage::register(lua, api, core.clone())?;
     crate::vehicles::register(lua, api, core.clone())?;
+    crate::motion::register(lua, api, core.clone())?;
     let define_table = |name: &str, t: Table, fns: Vec<(&str, mlua::Function)>| -> mlua::Result<()> {
         for (k, f) in fns { t.raw_set(k, f)?; }
         t.set_readonly(true);
@@ -1983,13 +1984,15 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         ("set", f!(core, move |_, (id, opts): (u32, Table)| {
             let mut c = lock(&core);
             sim(&c, "humans.set")?;
-            let o = options(&opts, &["pos", "yaw", "pose", "t", "tired", "coil", "visible", "grip", "support", "pitch"], "humans.set")?;
+            let o = options(&opts, &["pos", "yaw", "pose", "t", "tired", "coil", "visible", "grip", "support", "pitch", "motion", "grounded"], "humans.set")?;
             let Some(p) = c.humans.people.get_mut(&id) else { return Ok(false) };
             let mut up = false;
             for (k, v) in o {
                 match k.as_str() {
                     "pos" => p.pos = vec3(&v, "humans.set pos")?,
                     "visible" => p.set_visible(boolean(&v, "humans.set visible")?),
+                    "motion" => p.motion = boolean(&v, "humans.set motion")?,
+                    "grounded" => p.grounded = boolean(&v, "humans.set grounded")?,
                     "yaw" => p.yaw = number(&v, "humans.set yaw")?,
                     "t" => p.t = number(&v, "humans.set t")?.clamp(0.0, 1.0),
                     "grip" => p.hold.grip = vec3(&v, "humans.set grip")?,

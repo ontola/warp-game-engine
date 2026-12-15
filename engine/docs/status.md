@@ -5,6 +5,13 @@ what is still open. This page is rewritten as things change, not appended
 to. Dated measurements and the reasoning behind decisions are in the
 [development log](log/README.md). Last reviewed 5 November 2026.
 
+## Warp Motion
+
+[Procedural walkers](motion.md) support custom leg layouts and static height queries.
+The [motion lab](../../games/motion-lab) exercises both presets, opt-in reactive
+Warp Humans and an optional GPU swarm. The swarm is decorative and follows
+fixed lanes on a horizontal plane. The human response layer runs locally.
+
 ## Warp Humans
 
 [Adult DNA](warp-humans.md#adult-dna) drives crowd instances and fitted actors. Games can set height, weight, muscle, shape, frame, fat distribution, androgen-related traits, facial angularity and age or leave them seeded.

@@ -749,6 +749,8 @@ pub struct Scene {
     pub debris: Option<crate::debris::DebrisSpec>,
     /// A GPU-posed crowd (`crowd::Crowd::reserve`).
     pub crowd: Option<crate::crowd::CrowdSpec>,
+    /// Eight-legged walkers posed once per frame by the GPU.
+    pub swarm: Option<crate::swarm::Spec>,
     pub textures: Vec<TextureSource>,
     /// Full-resolution sources generated at upload time. The corresponding
     /// entries in `textures` hold small previews for CPU sampling and mip tails.
@@ -803,6 +805,7 @@ impl Scene {
     pub fn same_reserved_geometry(&self, other: &Self) -> bool {
         self.graphics.sharp_sprites == other.graphics.sharp_sprites && self.graphics.instance_groups == other.graphics.instance_groups
             && self.stage_sun == other.stage_sun && self.dynamic_instances == other.dynamic_instances
+            && self.swarm == other.swarm
             && self.tree_wind_ranges == other.tree_wind_ranges && self.tree_wind_batches == other.tree_wind_batches
             && self.instances.len() == other.instances.len() && self.materials.len() == other.materials.len()
             && self.aux.len() == other.aux.len() && self.meshes.len() == other.meshes.len()

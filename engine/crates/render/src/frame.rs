@@ -1405,6 +1405,7 @@ pub struct Renderer {
     debris: Option<crate::debris::DebrisRenderer>,
     procedural_terrain: Option<crate::procedural_terrain::TerrainRenderer>,
     pub(crate) crowd: Option<crate::crowd::CrowdRenderer>,
+    swarm: Option<crate::swarm::SwarmRenderer>,
     humans: std::sync::Mutex<Option<crate::humans::ReviewRenderer>>,
     fx: crate::fx::FxSlot,
     volumetric: crate::volumetric::VolumetricSlot,
@@ -2536,7 +2537,7 @@ impl Renderer {
             && scene.part_wind.is_empty() && scene.part_attachments.is_empty()
             && scene.tree_wind_batches.is_empty() && scene.tree_wind_ranges.is_empty()
             && scene.aggregate_lod.is_none() && scene.baked_animations.is_none()
-            && scene.procedural_terrain.is_none() && scene.crowd.is_none()
+            && scene.procedural_terrain.is_none() && scene.crowd.is_none() && scene.swarm.is_none()
             && scene.instances.iter().all(|i|i.flags & (crate::scene::FOLIAGE | crate::scene::LIVE_GRASS
                 | crate::scene::WIND_GRASS | crate::scene::PART_WIND)==0);
         // The low tier (KERN_FORWARD=1): the forward renderer with per-pixel
@@ -2803,6 +2804,7 @@ impl Renderer {
         let debris = scene.debris.map(|spec| crate::debris::DebrisRenderer::new(gpu, spec, &instances));
         let procedural_terrain = scene.procedural_terrain.clone().map(|spec| crate::procedural_terrain::TerrainRenderer::new(gpu, spec, &topology, &clusters));
         let crowd = scene.crowd.map(|spec| crate::crowd::CrowdRenderer::new(gpu, &spec, &instances));
+        let swarm = scene.swarm.map(|spec| crate::swarm::SwarmRenderer::new(gpu, spec, &instances));
         startup.mark("part_wind_animation_resources");
         let grass_lighting=crate::grass_lighting::Resources::new(gpu,scene.far_grass.as_ref().zip(far_grass.as_ref()),scene.terrain_visual_offset_m);
         startup.mark("grass_lighting_resources");
@@ -3480,6 +3482,7 @@ impl Renderer {
             debris,
             procedural_terrain,
             crowd,
+            swarm,
             humans: std::sync::Mutex::new(None),
             fx: Default::default(),
             volumetric: Default::default(),
@@ -5416,6 +5419,9 @@ impl Renderer {
         if self.crowd.as_ref().is_some_and(|c| c.contains_owner_range(first, instances.len())) {
             return Err("crowd instances are posed by the GPU crowd pass".into());
         }
+        if self.swarm.as_ref().is_some_and(|s| s.contains_owner_range(first, instances.len())) {
+            return Err("swarm instances are posed by the GPU swarm pass".into());
+        }
         if self.debris.as_ref().is_some_and(|d| d.contains_owner_range(first, instances.len())) {
             return Err("debris instances are written by the GPU debris pass".into());
         }
@@ -5945,11 +5951,11 @@ impl Renderer {
         } else { None };
         // Demand changes with cameras even when the light and all casters stay
         // fixed. Old partial depth never certifies newly requested tiles.
-        let reuse = sun_needed && !self.receiver_demand.enabled()
+        let reuse = sun_needed && !self.receiver_demand.enabled() && self.swarm.is_none()
             && cache.as_ref().is_some_and(|c| c.content.reusable(svp, light.alpha_cut, shadow_lod));
         let tile_cache_enabled=self.gpu_forest.is_some() && static_sun.is_none();
         let damage_force=cache.as_ref().is_none_or(|c|!c.content.valid || c.content.alpha_cut.to_bits()!=light.alpha_cut.to_bits() || c.content.lod_pixels.to_bits()!=shadow_lod.to_bits()) || !self.reuse_sun_texture
-            || self.receiver_demand.enabled() || self.skinning.is_some() || self.crowd.is_some();
+            || self.receiver_demand.enabled() || self.skinning.is_some() || self.crowd.is_some() || self.swarm.is_some();
         let draw_main_sun = sun_needed && !clipmap_frame && held_sun.is_none() && (tile_cache_enabled || !reuse || static_plan.is_some_and(|p|p.redraw_static));
         let draw_static_sun = draw_main_sun && static_plan.is_some_and(|p|p.redraw_static);
         let static_counts = static_sun.as_ref().map_or(Default::default(),|s|s.counts());
@@ -6096,6 +6102,11 @@ impl Renderer {
             animation.encode(gpu, &mut enc, times);
             if times.is_some() { names.push("baked crowd animation"); }
         }
+        if let Some(swarm) = &self.swarm {
+            let times = self.query.as_ref().map(|(qs, _, _)| (qs, timestamp_pair(&mut ts)));
+            swarm.encode(gpu, &mut enc, light.time, times);
+            if times.is_some() { names.push("swarm animation"); }
+        }
         if let Some(skinning) = &self.skinning {
             let times = self.query.as_ref().map(|(qs, _, _)| (qs, timestamp_pair(&mut ts)));
             skinning.encode(&mut enc, times);
@@ -6229,7 +6240,7 @@ impl Renderer {
             if self.grass.is_some()||self.far_grass.is_some() {fallback|=1<<8;}
             if self.voxel_forest.is_some()||self.meadow_brick_fixture.is_some() {fallback|=1<<9;}
             if static_sun.is_some() {fallback|=1<<10;}
-            if self.part_wind.is_some()||self.baked_animations.is_some()||self.skinning.is_some()||self.debris.is_some()||self.crowd.is_some() {fallback|=1<<11;}
+            if self.part_wind.is_some()||self.baked_animations.is_some()||self.skinning.is_some()||self.debris.is_some()||self.crowd.is_some()||self.swarm.is_some() {fallback|=1<<11;}
             let time=self.query.as_ref().map(|(qs,_,_)|(qs,timestamp_pair(&mut ts)));
             if time.is_some(){names.push("shadow receiver demand");}
             self.receiver_demand.encode(gpu,&mut enc,(render_sequence as u32).wrapping_add(1).max(1),&cameras,&maps,&extra,fallback,time)?;
@@ -6349,7 +6360,7 @@ impl Renderer {
             // about them while it is not drawn.
             let policy=(light.alpha_cut.to_bits(),(light.lod_pixels*near_shadow_lod()).to_bits(),sun_camera_lod(light.sun_camera_lod).unwrap_or(0.0).to_bits());
             let mut drawn_policy=self.clipmap_policy.lock().unwrap();
-            if *drawn_policy!=Some(policy) || !self.reuse_sun_texture || self.receiver_demand.enabled() || self.skinning.is_some() || self.crowd.is_some() {
+            if *drawn_policy!=Some(policy) || !self.reuse_sun_texture || self.receiver_demand.enabled() || self.skinning.is_some() || self.crowd.is_some() || self.swarm.is_some() {
                 for slot in 1..crate::shadow_damage::MAX_MAPS {damage.invalidate_slot(slot);}
             }
             *drawn_policy=near_cached.then_some(policy);

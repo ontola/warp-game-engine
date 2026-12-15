@@ -1,0 +1,18 @@
+title = "Warp Motion"
+tick_rate = 60
+seed = 32
+size = [1440, 900]
+sky = "afternoon"
+max_entities = 640
+steps = 500000
+
+[humans.runner]
+count = 1
+variety = 1
+height = [1.78, 1.78]
+seed = 11
+
+[motion_swarm]
+origin = [-60, 0, 0]
+scale = 1.0
+count = 1000

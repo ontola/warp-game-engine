@@ -319,12 +319,28 @@ declare vehicles: {
 		parked: boolean, torque: number, load: number, slip: number, contact: number, loose: number, soft: number, wheels: { Vec } }?,
 }
 
+export type MotionRig = {
+	height: number, stride: number, lift: number, swing_time: number,
+	legs: { { hip: Vec, stance: Vec, pole: Vec, upper: number, lower: number, group: number } },
+}
+export type MotionPose = {
+	center: Vec, rot: Vec, right: Vec, up: Vec, forward: Vec,
+	legs: { { hip: Vec, knee: Vec, foot: Vec, planted: boolean } },
+}
+-- Keep one step function per actor and call it in tick. The optional ground
+-- sampler returns world-space Y at X,Z. Distances are in metres.
+declare motion: {
+	walker: (rig: "spider" | "robot" | MotionRig, learnedClearance: boolean?) ->
+		(pos: Vec, yaw: number, ground: ((number, number) -> number)?) -> MotionPose,
+}
+
 declare humans: {
 	spawn: (pool: string, opts: { pos: Vec?, yaw: number?, look: number?, resident: number? }?) -> number?,
 	-- tired 0..1: bent over, out of breath, over any pose; coil -1..1: wound up for a heavy blow (1), swung through (< 0)
 	-- hold: grip = right shoulder to wrist, support = right wrist to left wrist (+Z forward, metres before pitch).
 	-- pitch is in radians, positive up. t blends in the head following that pitch.
-	set: (id: number, opts: { pos: Vec?, yaw: number?, pose: string?, t: number?, tired: number?, coil: number?, visible: boolean?, grip: Vec?, support: Vec?, pitch: number? }) -> boolean,
+	-- Set motion to true for reactive movement, and supply grounded each tick.
+	set: (id: number, opts: { pos: Vec?, yaw: number?, pose: string?, t: number?, tired: number?, coil: number?, visible: boolean?, grip: Vec?, support: Vec?, pitch: number?, motion: boolean?, grounded: boolean? }) -> boolean,
 	-- A blow along dir (its length the strength, ~1 heavy): the upper body jolts and sways back
 	hit: (id: number, dir: Vec) -> boolean,
 	ragdoll_raycast: (id: number, origin: Vec, dir: Vec, max: number) -> number?,
