@@ -1,7 +1,9 @@
 //! Tailoring on the smooth long-sleeve block in normalized hm08 space. Sew the
 //! panels onto the actual garment before fitting it to the same skeleton.
 use super::*;
+use image::{Rgba, RgbaImage};
 use render::humans::{Garment, Top};
+use std::sync::Arc;
 
 pub(super) const LAPEL: u32 = 30;
 const SHIRT: u32 = 31;
@@ -9,6 +11,60 @@ const COLLAR: u32 = 32;
 const SILK: u32 = 33;
 const BRASS: u32 = 34;
 const WELT: u32 = 35;
+
+// Two threads over, two under, offset one thread per row. The same
+// neutral tile takes every dye. Fine relief and fibre variation average
+// out in the ordinary material mip chain as a player walks away.
+fn twill() -> &'static (Arc<RgbaImage>, RgbaImage) {
+    static MAPS: OnceLock<(Arc<RgbaImage>, RgbaImage)> = OnceLock::new();
+    MAPS.get_or_init(|| {
+        const SIDE: u32 = 64;
+        let yarn = |i| (warp_skin::hash(i) >> 24) as f32 / 127.5 - 1.;
+        let height = |x: u32, y: u32| {
+            let x = x % SIDE;
+            let y = y % SIDE;
+            let warp = ((x / 2 + y / 2) % 4) < 2;
+            let ridge = [0.6, 1., 0.6, 0., -0.6, -1., -0.6, 0.][((x + y) % 8) as usize];
+            let fibre = if warp { yarn(x) } else { yarn(SIDE + y) };
+            ridge + 0.48 * fibre + 0.36 * yarn(2 * SIDE + x + SIDE * y)
+        };
+        let albedo = RgbaImage::from_fn(SIDE, SIDE, |x, y| {
+            let l = (231. + 19. * height(x, y)) as u8;
+            Rgba([l, l, l, 255])
+        });
+        let normal = RgbaImage::from_fn(SIDE, SIDE, |x, y| {
+            let dx = height(x + 1, y) - height(x + SIDE - 1, y);
+            let dy = height(x, y + 1) - height(x, y + SIDE - 1);
+            let n = Vec3::new(-dx * 0.075, dy * 0.075, 1.).normalize();
+            let [r, g, b] = n.to_array().map(|v| ((v + 1.) * 127.5).round() as u8);
+            Rgba([r, g, b, 255])
+        });
+        (Arc::new(albedo), normal)
+    })
+}
+
+fn woven(tag: u32) -> bool {
+    matches!(tag, 12 | 14 | LAPEL | SHIRT | COLLAR | SILK | WELT)
+}
+
+pub(super) fn cloth_uv(v: &BodyVertex) -> [f32; 2] {
+    if matches!(v.material, 12 | 14) {
+        // The tailored pullover unwrap uses ~0.8 UV units per stature.
+        return v.uv.map(|x| x * 32.);
+    }
+    if !woven(v.material) {
+        return v.uv;
+    }
+    // The front panels taper to a point. Use bind-space lengths rather
+    // than stretching one repeat across each panel's changing width.
+    let p = v.position;
+    let scale = match v.material {
+        COLLAR | SHIRT => 39.,
+        SILK => 30.,
+        _ => 26.,
+    };
+    [p.x * scale, (0.8 - p.y + p.z * 0.35) * scale]
+}
 
 pub(super) fn dress(person: &Instance) -> Instance {
     person.with_garment(Garment {
@@ -37,16 +93,16 @@ pub(super) fn finish(surface: &mut Surface, tag: u32, style: &Tailoring, person:
     let [cloth, trousers, shoes] = style.clothing_colors(person).map(Vec3::from);
     let shirt = Vec3::from(style.shirt.unwrap_or([0.98, 0.96, 0.91]));
     let (color, roughness) = match tag {
-        12 => (cloth, 0.72),
-        14 => (trousers, 0.77),
+        12 => (cloth, 0.95),
+        14 => (trousers, 0.94),
         3 => (shoes, 0.32),
         17 => (Vec3::splat(0.049), 0.78),
-        LAPEL => (cloth * 1.15 + Vec3::splat(0.037), 0.40),
-        SHIRT => (shirt * 0.88, 0.74),
-        COLLAR => (shirt, 0.58),
-        SILK => (Vec3::from(style.tie.unwrap_or([0.48, 0.075, 0.115])), 0.34),
+        LAPEL => (cloth * 1.10 + Vec3::splat(0.029), 0.90),
+        SHIRT => (shirt * 0.88, 0.91),
+        COLLAR => (shirt, 0.88),
+        SILK => (Vec3::from(style.tie.unwrap_or([0.48, 0.075, 0.115])), 0.78),
         BRASS => (Vec3::new(0.94, 0.72, 0.36), 0.25),
-        WELT => (cloth * 0.72, 0.54),
+        WELT => (cloth * 0.72, 0.92),
         _ => return,
     };
     let m = &mut surface.material;
@@ -54,6 +110,15 @@ pub(super) fn finish(surface: &mut Surface, tag: u32, style: &Tailoring, person:
     m.roughness = roughness;
     if tag == BRASS {
         m.metallic = 0.72;
+    }
+    if woven(tag) {
+        let (albedo, normal) = twill();
+        surface.texture = Some(("warp-human-twill".into(), albedo.clone()));
+        // Surfaces are registered in tag order. The jacket is always the
+        // first user of this layer, so store its normal map only once.
+        if tag == 12 {
+            surface.normal = Some(normal.clone());
+        }
     }
     if (LAPEL..=WELT).contains(&tag) {
         m.two_sided = true;
@@ -392,6 +457,40 @@ mod tests {
             .iter()
             .find(|s| s.material.name == name)
             .unwrap()
+    }
+
+    #[test]
+    fn woven_uniform_shares_a_single_matte_layer_and_keeps_metal_hardware() {
+        let rig = rig();
+        let mut scene = Scene::default();
+        let style = Tailoring {
+            suit: Some([0.13, 0.2, 0.35]),
+            ..Default::default()
+        };
+        for seed in [42, 404] {
+            let person = Instance::person(seed, Vec3::ZERO, 0., &Constraints::default());
+            let fit = rig
+                .warp_human_styled(&person, None, None, false, false, Some(&style))
+                .unwrap();
+            fit.surface_materials(&mut scene);
+            let coat = &fabric(&fit, 12).texture.as_ref().unwrap().1;
+            assert_eq!(coat.dimensions(), (64, 64));
+            assert!(coat.pixels().any(|p| p[0] < 215));
+            assert!(coat.pixels().any(|p| p[0] > 245));
+            for tag in [12, 14, LAPEL, SHIRT, COLLAR, SILK, WELT] {
+                let piece = fabric(&fit, tag);
+                assert!(piece.material.roughness >= 0.78);
+                assert!(Arc::ptr_eq(coat, &piece.texture.as_ref().unwrap().1));
+            }
+            assert!(fabric(&fit, BRASS).material.metallic > 0.7);
+        }
+        let mut layers = scene
+            .textures
+            .iter()
+            .filter(|t| t.name.starts_with("warp-human-twill"));
+        let map = layers.next().unwrap().normal.as_ref().unwrap();
+        assert!(map.pixels().any(|p| p[0].abs_diff(128) > 8));
+        assert!(layers.next().is_none());
     }
 
     #[test]

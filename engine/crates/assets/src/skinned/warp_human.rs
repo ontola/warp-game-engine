@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 mod face_style;
 mod portrait;
 mod contour;
+mod sleeve;
 mod suit;
 
 /// Optional details on an ordinary anatomical Warp Human. Colours are sRGB.
@@ -601,6 +602,9 @@ impl Character {
                 face_style::build(&mut body, &mut indices, style);
             }
         }
+        if person.garment().top == render::humans::Top::Pullover {
+            sleeve::ease(&mut body[..base_len.0], &indices[..base_len.1], suited);
+        }
         let skin = |v: &BodyVertex| {
             let p = v.position;
             let (arm, leg) = &limbs[usize::from(p.x > 0.)];
@@ -700,6 +704,8 @@ impl Character {
                     cu + (v.normal.x * 0.46).clamp(-0.499, 0.499) * half,
                     cv - (v.normal.y * 0.46).clamp(-0.499, 0.499) * half,
                 ]
+            } else if suited {
+                suit::cloth_uv(v)
             } else {
                 v.uv
             };
@@ -951,7 +957,7 @@ fn surface(person: &Instance, tag: u32, skin: Vec3, hair: Vec3, brows: Vec3) -> 
             albedo_texture: None,
             albedo: tint.extend(1.).into(),
             albedo_color_space: "sRGB".into(),
-            roughness: match tag { 6 => 0.23, 11 => 0.46, 4 => 0.61, 20..=22 => 0.70, _ => 0.82 },
+            roughness: match tag { 6 => 0.23, 11 => 0.46, 4 => 0.61, 12 | 14 => 0.90, 20..=22 => 0.70, _ => 0.82 },
             metallic: 0.,
             normal_texture: None,
             normal_scale: 1.,
