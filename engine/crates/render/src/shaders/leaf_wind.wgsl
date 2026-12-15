@@ -9,15 +9,15 @@ fn blade_angles(pulse: f32, seed: f32, reach: f32) -> vec2<f32> {
     let bits = u32(-pulse);
     let t = f32(bits & 262143u) * (6.28318530718 / 262144.0);
     let offset = seed * 6.28318530718;
-    let phase = vec2<f32>(935.0 * t - offset, 523.0 * t + offset);
+    let phase = vec2<f32>(521.0 * t - offset, 307.0 * t + offset);
     let mix_slow = smoothstep(0.18, 0.90, reach);
     let weights = normalize(vec2<f32>(1.0 - mix_slow, mix_slow));
     // A soft blade catches a breeze well before the trunk bends. Keep the
     // response continuous at rest and cap the live geometry's travel.
     let drive = f32(bits >> 18u) / 63.0;
-    let gain = drive * (1.22 - 0.42 * drive);
+    let gain = drive * (0.66 - 0.22 * drive);
     let turn = vec2<f32>(dot(weights, sin(phase)), dot(weights, cos(phase)));
-    return clamp(gain * turn, vec2<f32>(-0.8), vec2<f32>(0.8));
+    return clamp(gain * turn, vec2<f32>(-0.44), vec2<f32>(0.44));
 }
 
 // Rotate the mask about the projected base, keeping the radius invariant.

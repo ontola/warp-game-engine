@@ -55,10 +55,16 @@ and age. Both detail levels draw their wood and foliage from the same plant.
 
 ### Wind on baked trees
 
-The trunk and each folded card share a slow, root-anchored shear. Within
-the card, leaves and needles turn around their own projected attachment.
-The wood painted into a card stays on the slow motion. Local movement
-scales with distance from the attachment, independently of tree height.
+On registered baked trees, the trunk and each folded card share a slow,
+root-anchored shear. The crown sways along and across the travelling
+gust at 0.36 and 0.56 Hz. Excursion increases with height and stays
+within the tree's shear limit. In strong wind this extra motion fades
+as the storm model takes over. Every branch in a baked mesh shares
+one sway phase per owner. The wood painted into a card follows it.
+Within the card, leaves and needles turn around their own projected
+attachments. Local movement scales with distance from the attachment,
+independently of tree height. For picking a single unbatched owner,
+`WindState::sample_instance_shear` reproduces the pose before camera fade.
 
 The standard cook rasterizes a 512 by 512 linear RGBA image alongside
 the colour atlas. It records the foremost blade's projected offset from
@@ -75,12 +81,13 @@ wind pass packs the travelling gust's time and strength into one negative
 integer in the fourth wind coefficient. Positive values address stand
 batches, whose triangle tags select member roots.
 
-Both baked and live blades mix 523 and 935 oscillations per 120 seconds
-(4.36 and 7.79 Hz). Longer blades favour the slower mode. Normalizing the
+Both baked and live blades mix 307 and 521 oscillations per 120 seconds
+(2.56 and 4.34 Hz). Longer blades favour the slower mode. Normalizing the
 two weights keeps mid-sized leaves active too. A moderate breeze excites
 both rates. Each projected blade swings in its plane and rolls a quarter
 cycle out of phase, so the light changes even as the tip reverses direction.
 Strength changes the excursion, which falls to zero in calm air.
+The turn parameter is capped at 0.44 for both swing and roll.
 
 With the default distance settings, fine motion on baked trees
 fades from 12 to 36 metres from the nearest camera to the crown bounds.
@@ -130,11 +137,15 @@ In the GPU forest the length a joint supports includes the farthest
 path through its children. The planted scale and the stiffness of the
 wood determine its response. Long boughs move slowly. Even the shortest
 twig stays at or below 0.8 Hz. The shared pose cache and fallback use
-the same travelling gust, local response and maximum bend.
+the same travelling gust, local response and maximum bend. Individual
+branch joints use the response `s * (1 + 0.75 * (1 - s))` for wind
+strength `s`. This gives them about 49% more travel than a linear
+response at 0.35, with the same full-wind maximum.
 
 On full-detail tree meshes, each recognized blade turns around a local
 pivot. The renderer packs the pivot and length into untextured blade UVs
-after clustering. Cull bounds include the extra travel. Grown conifer
+after clustering. Cull bounds include the extra travel up to the shared
+turn limit of 0.44. Grown conifer
 needles keep their minimum-width directions. Coarser clusters and voxel
 crowns follow the branch pose alone.
 

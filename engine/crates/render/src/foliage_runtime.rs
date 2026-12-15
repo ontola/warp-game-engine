@@ -848,7 +848,38 @@ impl Runtime {
         let cycles = branch_cycles(a[0], a[3] * scale);
         let share = 0.32 + 0.4 * (a[0] / 0.6).clamp(0.0, 1.0);
         let response = (1.0 - share) * (9.0 * local).sin() + share * (cycles * local + a[2]).sin();
-        a[0] * strength * response
+        let drive = strength * (1.0 + 0.75 * (1.0 - strength));
+        a[0] * drive * response
+    }
+
+    #[test]
+    fn branch_motion_gives_more_travel_in_a_breeze() {
+        let angle = crate::part_wind::growth_angle(Some(0), 0.6);
+        for reach in [0.42, 3.0] {
+            let a = [angle, 11., 2.75, reach];
+            for strength in [0.30, 0.35, 0.40] {
+                // Compare lateral tip excursions over a complete wind loop
+                // with a linear response to the same full-wind waveform.
+                let mut linear = 0.0;
+                let mut travel = 0.0;
+                for tick in 0..14400 {
+                    let phase = tick as f32 * (std::f32::consts::TAU / 14400.0);
+                    let at = |s| joint_angle(a, phase, s, 2.0, 1.0);
+                    let full = at(1.0);
+                    let breeze = at(strength);
+                    assert!(breeze.abs() <= full.abs());
+                    linear += reach * (strength * full).sin().abs();
+                    travel += reach * breeze.sin().abs();
+                }
+                assert!((1.44..1.54).contains(&(travel / linear)));
+            }
+        }
+        // Zero reach selects the unchanged root and basal-shear path.
+        let root = crate::part_wind::growth_angle(None, 0.6);
+        for angle in [root, 0.2] {
+            assert_eq!(joint_angle([angle, 2., 0.5, 0.], 0.25, 0.35, 2., 1.),
+                       angle * 0.35 * 1.0f32.sin());
+        }
     }
 
     #[test]
@@ -1180,8 +1211,8 @@ impl Runtime {
             let runtime=Runtime::with_pose_capacity(&gpu,&spec,&instances,&volumes,capacity).unwrap();
             let camera=crate::Camera {pos:Vec3::new(0.3,0.4,1.6),target:Vec3::new(0.3,0.4,0.),fov_y:1.,near:0.05};
             let view=crate::part_wind::AnimationView {view_projection:Mat4::perspective_infinite_reverse_rh(camera.fov_y,1.,camera.near)*Mat4::look_at_rh(camera.pos,camera.target,Vec3::Y),viewport:[512,512]};
-            for time in [0.,17.,119.] {
-                let wind=crate::wind::WindState {strength:0.7,time_seconds:time,..Default::default()}.validated().unwrap();runtime.set_wind(&wind).unwrap();
+            for (time, strength) in [(0., 0.7), (9., 0.30), (17., 0.35), (30., 0.40), (119., 1.0)] {
+                let wind=crate::wind::WindState {strength,time_seconds:time,..Default::default()}.validated().unwrap();runtime.set_wind(&wind).unwrap();
                 let mut enc=gpu.device.create_command_encoder(&Default::default());runtime.encode(&gpu,&mut enc,&[view],spec.first_owner).unwrap();gpu.queue.submit(Some(enc.finish()));
                 let data=read(&instances,scene.instances.len()as u64*std::mem::size_of::<GpuInstance>()as u64);
                 let actual:&[GpuInstance]=bytemuck::cast_slice(&data);let data=read(&runtime.residency.slots,spec.slots as u64*32);let slots:&[crate::foliage_residency::ResidentSlot]=bytemuck::cast_slice(&data);

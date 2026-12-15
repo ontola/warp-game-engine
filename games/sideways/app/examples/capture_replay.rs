@@ -281,7 +281,7 @@ fn picked_surface(scene:&render::scene::Scene,camera:&Camera,size:[u32;2],pixel:
     if triangle>=cl.tri_count {return json!({"status":"invalid_triangle"});}
     let root=Vec3::new(instance.rows[0][3],instance.rows[1][3],instance.rows[2][3]);
     let replacement=scene.voxel_forest.as_ref().is_some_and(|forest|forest.instances.iter().any(|t|t.meta[0]==owner));
-    let shear=if instance.flags&25!=0 && !replacement {wind.sample_shear(root,instance.flags&24!=0)}else{Vec2::ZERO};
+    let shear=if replacement {Vec2::ZERO}else{wind.sample_instance_shear(scene,owner as usize)};
     let packed=scene.tris[(cl.first_tri+triangle) as usize];
     let points:[Vec3;3]=std::array::from_fn(|k|{
         let local=(packed>>(8*k))&255;
@@ -1154,6 +1154,12 @@ mod replay_tests {
         let expected_normal=Vec3::new(0.0,-shear.y,1.0).normalize();
         assert!(vector(&value["surface_normal"]).unwrap().abs_diff_eq(expected_normal,1e-6));
         assert!(vector(&value["geometric_normal"]).unwrap().dot(expected_normal)>0.99999);
+        scene.tree_wind_meshes.push(id);
+        let card=wind.sample_instance_shear(&scene,owner);
+        assert!(card.distance(shear)>1e-5);
+        let value=picked_surface(&scene,&camera,[101,101],(50,50),(owner as u32,0,0),&wind,Vec3::Y,root);
+        let expected_normal=Vec3::new(0.0,-card.y,1.0).normalize();
+        assert!(vector(&value["surface_normal"]).unwrap().abs_diff_eq(expected_normal,1e-6));
         scene.instances[owner].flags|=render::scene::PART_WIND;
         assert_eq!(picked_surface(&scene,&camera,[101,101],(50,50),(owner as u32,0,0),&wind,Vec3::Y,root)["status"],
             "unsupported_gpu_articulated_pose");

@@ -135,10 +135,29 @@ fn card_leaves_flutter_inside_shared_wind_bounds() {
         .filter(|pair| pair[0][k].is_sign_positive() != pair[1][k].is_sign_positive()).count();
     eprintln!("strength 0.35, 60 intervals, long/short zero crossings: {}/{}, peak tip displacement {:.1}% of radius",
         crossings(14), crossings(15), 100. * peak / 0.01);
-    assert!((8..=9).contains(&crossings(14)) && (15..=16).contains(&crossings(15)));
+    assert!((5..=6).contains(&crossings(14)) && (8..=9).contains(&crossings(15)));
     let relative_rms = (relative / SAMPLES as f32).sqrt() / 0.01;
     eprintln!("equal-length neighbours, relative RMS {relative_rms:.3} radii, peak roll {roll:.3}");
-    assert!((0.0038..0.0065).contains(&peak));
-    assert!(relative_rms > 0.35 && roll > 0.4);
-    assert_ne!(samples[0][..2], samples[SAMPLES - 1][..2], "wood still sways");
+    assert!((0.0021..0.0033).contains(&peak));
+    assert!((0.20..0.34).contains(&relative_rms) && (0.21..0.34).contains(&roll));
+    // At 10 m above the root the supporting wood should travel several
+    // centimetres in a second, without following the fast leaf cycles.
+    let crosswind = state.direction.perp();
+    let mut low = f32::INFINITY;
+    let mut high = f32::NEG_INFINITY;
+    let mut last = Vec2::new(samples[0][0], samples[0][1]);
+    for (i, r) in samples.iter().enumerate() {
+        let wind = WindState { strength: 0.35, time_seconds: i as f64 / 60., ..state };
+        let picked = wind.sample_instance_shear(&scene, 0);
+        assert!(picked.distance(Vec2::new(r[4], r[5])) < 1e-6, "CPU/GPU card wind at {i}");
+        let tip = Vec2::new(r[0], r[1]);
+        let lateral = tip.dot(crosswind);
+        low = low.min(lateral);
+        high = high.max(lateral);
+        assert!(tip.distance(last) < 0.005, "no rapid whole-branch shake");
+        assert!(tip.length() <= 10. * 0.35 * state.tree_shear + 1e-6);
+        last = tip;
+    }
+    eprintln!("lateral wood travel at 10 m: {:.1} cm", (high - low) * 100.);
+    assert!((0.045..0.080).contains(&(high - low)));
 }

@@ -100,7 +100,10 @@ fn joint_angle(a:vec4<f32>,pivot:vec2<f32>,root_row:vec3<f32>)->f32 {
  // The common wind front carries the tree. Each joint adds a local
  // response within the original maximum bend and about the same pivot.
  let response=mix(sin(9.0*local),sin(cycles*local+a.z),0.32+0.4*flex);
- return a.x*state.wind.z*response;
+ // Give a moderate breeze about 50% more travel. This curve increases
+ // monotonically from zero to one, keeping the cooked full-wind bounds.
+ let drive=state.wind.z*(1.0+0.75*(1.0-state.wind.z));
+ return a.x*drive*response;
 }
 fn pose(root:Root,branch:u32)->array<vec4<f32>,3> {
  // Cook validation bounds ancestry at 64; branch data is shared, not copied

@@ -53,7 +53,7 @@ fn prepare_vertices(vertices: &mut [Vertex]) -> f32 {
         let uv = encode(pivot, length);
         for v in piece { v.uv = uv; }
         // Arc length bounds chord length, including half a quantization cell.
-        pad = pad.max((length + 0.0005) * 0.8);
+        pad = pad.max((length + 0.0005) * 0.44);
     }
     pad
 }
@@ -133,7 +133,7 @@ mod tests {
                 assert!(group.iter().all(|v| v.uv == group[0].uv));
                 let length = group.iter().map(|v| Vec3::from(v.pos).distance(pivot)).fold(0.0, f32::max);
                 assert!((reach * 0.16 - length).abs() < 0.0012);
-                assert!(length * 0.8 <= pad);
+                assert!(length * 0.44 <= pad);
             }
         }
         let mut spruce = Parts::for_look(&Look::norway_spruce()).tufts.remove(0);

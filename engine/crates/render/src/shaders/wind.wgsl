@@ -107,16 +107,24 @@ fn update_wind(@builtin(global_invocation_id) id: vec3<u32>) {
     let root = vec2<f32>(inst.r0.w, inst.r2.w);
     let fade = wind_fade(root, grass);
     if fade == 0.0 { return; }
-    let shear = field_shear(root, grass, fade);
+    var shear = field_shear(root, grass, fade);
     var pulse = 0.0;
-    let bound = length(shear);
     if cards && wind.amplitudes.x > 0.0 {
-        // The slow shear is the only geometry displacement. Fine motion
-        // lives inside the leaf mask and needs no additional cull padding.
         let along = dot(root, wind.field.xy);
         let phase = wind.field.w - along * (6.28318530718 / (120.0 * 12.0));
         let drive = wind.field.z * fade;
-        let gust = bound / max(wind.amplitudes.x * drive, 1e-8);
+        let limit = wind.amplitudes.x * drive;
+        let gust = length(shear) / max(limit, 1e-8);
+        // Baked trees have no joints. Carry both wood and cards through a
+        // slow flex that grows with height, independently of blade flutter.
+        // Stagger adjacent crowns across the wind front. In storm conditions
+        // the gust model already supplies its own rebound.
+        let side = vec2<f32>(-wind.field.y, wind.field.x);
+        let across = dot(root, side);
+        let flex = wind.field.xy * (0.34 * sin(43.0 * phase + 0.31 * across))
+                 + side * (0.27 * sin(67.0 * phase - 0.23 * across));
+        shear += flex * (limit * (1.0 - smoothstep(0.65, 1.0, wind.field.z)));
+        shear *= limit / max(limit, max(length(shear), 1e-8));
         // Once the individual blades are subpixel, fast changes to their
         // normals would sparkle. Fade against the nearest view of the crown
         // so all seats and shadow passes still agree on one pose.
@@ -132,6 +140,6 @@ fn update_wind(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     // Triangle vertices lie in the original instance sphere. Height above the
     // anchor is bounded by |centre.y-root.y|+radius, even for unusual meshes.
-    let displacement = (abs(inst.sphere.y-inst.r1.w)+inst.sphere.w)*bound;
+    let displacement = (abs(inst.sphere.y-inst.r1.w)+inst.sphere.w)*length(shear);
     output[owner] = vec4<f32>(shear,displacement,pulse);
 }

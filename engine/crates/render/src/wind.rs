@@ -73,12 +73,44 @@ impl WindState {
 
     /// CPU counterpart of the GPU coefficient before the optional camera fade.
     pub fn sample_shear(&self, root: Vec3, grass: bool) -> Vec2 {
+        self.shear_at(root, grass, false)
+    }
+
+    /// Reconstruct the wind of a single, non-batched owner for picking.
+    /// Like sample_shear, this is before the optional camera fade. Match
+    /// update_wind's mesh check even when a dynamic slot changes contents.
+    pub fn sample_instance_shear(&self, scene: &crate::scene::Scene, owner: usize) -> Vec2 {
+        use crate::scene::{FOLIAGE, LIVE_GRASS, PART_WIND, WIND_GRASS};
+        let Some(inst) = scene.instances.get(owner) else { return Vec2::ZERO; };
+        if inst.cluster_count == 0 || inst.flags & PART_WIND != 0 { return Vec2::ZERO; }
+        let grass = inst.flags & (LIVE_GRASS | WIND_GRASS) != 0;
+        let tree = inst.flags & FOLIAGE != 0 || scene.tree_wind_ranges.iter().any(|r| r.contains(&owner));
+        let cards = !grass && (tree || scene.dynamic_instances.iter().any(|r| r.contains(&owner)))
+            && scene.tree_wind_meshes.iter().any(|&mesh| scene.meshes.get(mesh)
+                .is_some_and(|m| m.first_cluster == inst.first_cluster));
+        if !grass && !tree && !cards { return Vec2::ZERO; }
+        let root = Vec3::new(inst.rows[0][3], inst.rows[1][3], inst.rows[2][3]);
+        self.shear_at(root, grass, cards)
+    }
+
+    fn shear_at(&self, root: Vec3, grass: bool, cards: bool) -> Vec2 {
         // Keep invalid amplitudes (including NaN) out of this multiply.
         let Ok(state) = self.validated() else { return Vec2::ZERO; };
         if !root.is_finite() || state.strength == 0.0 { return Vec2::ZERO; }
         let field = Uniform::from_state(state).field;
         let amplitude = if grass { state.grass_shear } else { state.tree_shear };
-        gust_at::<false>(Vec2::new(root.x, root.z), state.direction, field[3], state.strength).load * (state.strength * amplitude)
+        let xz = Vec2::new(root.x, root.z);
+        let gust = gust_at::<false>(xz, state.direction, field[3], state.strength);
+        let limit = state.strength * amplitude;
+        let shear = gust.load * limit;
+        if !cards || limit == 0. { return shear; }
+        // Keep in step with the baked crown flex in wind.wgsl.
+        let side = state.direction.perp();
+        let across = xz.dot(side);
+        let phase = field[3] - xz.dot(state.direction) * (std::f32::consts::TAU / (PERIOD as f32 * GUST_SPEED_MPS));
+        let flex = state.direction * (0.34 * (43. * phase + 0.31 * across).sin())
+            + side * (0.27 * (67. * phase - 0.23 * across).sin());
+        (shear + flex * (limit * (1. - gust.storm_mix))).clamp_length_max(limit)
     }
 }
 
@@ -619,6 +651,32 @@ mod tests {
         assert!(active(34, 1));
         assert!(!active(34, 0)); // Slot now contains a prop
         assert!(!active(28, 1)); // Same tree mesh, static caster
+
+        let state = WindState { strength: 0.35, time_seconds: 1.5, ..Default::default() };
+        assert_eq!(state.sample_instance_shear(&scene, 34), Vec2::ZERO);
+        for id in [28, 34] { scene.instances[id].first_cluster = scene.meshes[1].first_cluster; }
+        assert_eq!(state.sample_instance_shear(&scene, 28), Vec2::ZERO);
+        assert_ne!(state.sample_instance_shear(&scene, 34), state.sample_shear(Vec3::ZERO, false));
+    }
+
+    #[test]
+    fn baked_crown_flex_stays_in_bounds_and_yields_to_storm_rebound() {
+        let root = Vec3::new(-92., 0., 79.);
+        for strength in [0., 0.35, 0.65, 0.85, 1.] {
+            let state = WindState { strength, tree_shear: 0.045, ..Default::default() };
+            let at = |t| WindState { time_seconds: t, ..state }.shear_at(root, false, true);
+            for tick in 0..480 {
+                let t = tick as f64 * 0.25;
+                let flex = at(t);
+                assert!(flex.length() <= strength * state.tree_shear + 1e-6);
+                if strength == 1. || strength == 0. {
+                    let plain = WindState { time_seconds: t, ..state }.sample_shear(root, false);
+                    assert!(plain.distance(flex) < 1e-6);
+                }
+            }
+            let period = if strength > 0.65 { STORM_PERIOD } else { PERIOD };
+            assert!(at(period - 1e-5).distance(at(1e-5)) < 1e-5);
+        }
     }
 
     #[test]
