@@ -421,6 +421,12 @@ keyboard mapping is in `app::input`.
   [Traversal poses](motion.md#ledges-and-vehicle-seats) use `grab`, `climb`,
   `vault` and `board` for reaching a lip, pulling up, clearing an obstacle
   and getting into a car.
+  `humans.set(id, {pose="pat", grip=vector.create(0, 0.07, 0.44), pitch=-0.08, t=1})`
+  rests the open right hand on a shoulder. Use a pool with `gripping=false`.
+  `grip` is the offset from the actor's right shoulder to the wrist in metres
+  (+X left, +Y up, +Z forward). The palm extends forward and faces down.
+  Animate `t` from 0 to 1 to lift and settle the hand, then back to 0 to
+  release it. `pitch` tilts the gaze in radians (positive up).
   `tired` (0 to 1) bends anyone over, out of breath, over any pose: the
   chest heaves and the arms hang. `coil` (-1 to 1) winds up a heavy blow:
   at 1 the chest turns the right shoulder back and leans away while the

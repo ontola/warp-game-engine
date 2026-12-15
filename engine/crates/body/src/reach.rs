@@ -211,6 +211,12 @@ impl TwoHandHold {
         self.right.orient_end(pose, bind_to_grip);
     }
 
+    /// Reach with the right arm alone. Keep the animated elbow plane
+    /// without letting the support arm constrain the wrist.
+    pub fn reach_primary(&self, pose: &mut [Mat4], target: Vec3) {
+        self.right.apply(pose, target, Vec3::NEG_X, 1.0);
+    }
+
     /// Primary and secondary are wrist sockets in model space. Place the prop
     /// at the returned primary wrist, preserving its requested orientation.
     pub fn apply(&self, pose: &mut [Mat4], primary: Vec3, secondary: Vec3) -> Vec3 {

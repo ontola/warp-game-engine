@@ -446,11 +446,11 @@ function instruments.draw(cityState, fleet, job, player, story, menu, titles, we
 	local width = math.min(w*0.61, 318*s)
 	local size=math.min(124*s,w*.26,h*.25)
 	local mx,my=left,y+h-size-margin
-	minimap(fleet,id,goal,mx,my,size,intro,job)
 	if job.custody and job.review==id then
-		patrol.custody(job.custody,x,y,w,h,s)
+		patrol.custody(job.custody,x,y,w,h)
 		return
 	end
+	minimap(fleet,id,goal,mx,my,size,intro,job)
 	if seat.inLift and seat.finger then
 		focusedPanel(seat,cityState.towers[seat.inLift].car,x,y,w,h,intro)
 		return

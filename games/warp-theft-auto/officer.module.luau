@@ -33,15 +33,16 @@ end
 
 local function cap(pos,yaw,seatId)
 	-- Leave room inside the band for the partner's waves.
-	local width=if seatId==2 then 1.14 else 1
-	local root=part(disc,black,pos,v(.191*width,.054,.233),v(0,yaw,0),"duty-cap")
+	local width=if seatId==2 then 1.18 else 1
+	local depth=if seatId==2 then .255 else .233
+	local root=part(disc,black,pos,v(.191*width,.054,depth),v(0,yaw,0),"duty-cap")
 	local parts={root}
 	local function add(shape,color,offset,size,rot)
 		table.insert(parts,part(shape,color,offset,size,rot,"cap-trim",root))
 	end
 	add("sphere",navy,v(0,.044,.008),v(.225*width,.093,.268),v(-.12,0,0))
 	add(disc,black,v(0,-.025,.102),v(.177*width,.012,.16),v(.21,0,0))
-	add(disc,gold,v(0,-.014,0),v(.194*width,.009,.236))
+	add(disc,gold,v(0,-.014,0),v(.194*width,.009,depth+.003))
 	-- Broad shield over a tapered point, clear of the peak and the crown.
 	add("outline4:0.5",gold,v(0,.019,.14),v(.052,.009,.045),v(math.pi/2,0,0))
 	add("cube",gold,v(0,.034,.141),v(.052,.032,.011))
@@ -128,7 +129,8 @@ end
 
 -- Seat zero wears the plain service cap, without Glaze's number.
 function officer.fitCap(c,head,yaw,seatId)
-	local pos=head+up*.025+v(math.sin(yaw),0,math.cos(yaw))*.024
+	local offset=if seatId==2 then .006 else .024
+	local pos=head+up*.025+v(math.sin(yaw),0,math.cos(yaw))*offset
 	if not c then
 		if world.capacity()-world.count()<16 then return end
 		return cap(pos,yaw,seatId)

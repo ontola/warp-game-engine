@@ -97,13 +97,6 @@ function affairs.recall(fleet)
 	fleet.internalAffairs=nil
 end
 
-function affairs.hold(fleet)
-	local u=fleet.internalAffairs
-	local car=fleet.vehicles[u.index]
-	if car then cruiser.update(car,true) end
-	constable.foot(u.cop,u.pos,u.yaw,0,true)
-end
-
 local hip=v(0,.85,0)
 local function route(unit,target)
 	local delta=util.flat(target-unit.pos)

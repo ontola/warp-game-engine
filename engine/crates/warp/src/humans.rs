@@ -289,7 +289,7 @@ pub const JOINT_NAMES: &[(&str, Bone)] = &[("head", Bone::Head), ("neck", Bone::
     ("hand_l", Bone::HandL), ("hand_r", Bone::HandR), ("knee_l", Bone::CalfL), ("knee_r", Bone::CalfR), ("foot_l", Bone::FootL), ("foot_r", Bone::FootR)];
 
 /// The poses a game can ask for (`humans.set(id, {pose = ...})`).
-pub const POSES: &[&str] = &["walk", "idle", "sit", "crouch", "feed", "rise", "wave", "reach", "raise", "strike", "aim", "hold", "shove", "attack", "punch", "jab", "hit", "hit_head", "dead", "down", "cast", "roll", "grab", "climb", "vault", "board"];
+pub const POSES: &[&str] = &["walk", "idle", "sit", "crouch", "feed", "rise", "wave", "reach", "raise", "strike", "aim", "hold", "shove", "attack", "punch", "jab", "hit", "hit_head", "dead", "down", "cast", "roll", "grab", "climb", "vault", "board", "pat"];
 
 pub(crate) fn is_traversal(name: &str) -> bool {
     matches!(name, "grab" | "climb" | "vault" | "board")
@@ -432,6 +432,16 @@ impl Person {
     pub(crate) fn set_pose(&mut self, name: String) {
         if name != "sit" { self.seated = None; }
         self.pose = name;
+    }
+
+    fn face_mood(&self, alpha: f32) -> FaceMood {
+        let mut mood = self.prev_mood.lerp(self.mood, alpha);
+        if self.pose == "pat" {
+            // Borrow the smile and narrower lids, without the body sway
+            // or residual arm wave that a full greeting would trigger.
+            mood.greeting = 0.85 * ramp(0., 1., self.prev_t + (self.t - self.prev_t) * alpha);
+        }
+        mood
     }
 
     pub(crate) fn seated(&mut self, mode: &str, seconds: f32, gaze: f32, speaking: f32, height: f32) -> Result<bool, String> {
@@ -1058,7 +1068,7 @@ impl Humans {
             let limp = doll_pose(rig, &self.dolls, &self.mirrored_dolls, *id, alpha, &mut self.palettes[k]);
             if limp.is_none() { pose(rig, pool.skeleton(rig, &p.pool, p.slot), p, pool.zombie, alpha, &mut self.palettes[k]); }
             let age = p.prev_age + (p.age - p.prev_age) * alpha;
-            let mood = p.prev_mood.lerp(p.mood, alpha);
+            let mood = p.face_mood(alpha);
             model.pose_face_mood(&mut self.palettes[k], age, mood);
             let h = pool.actors[p.slot];
             let at = model_transform(pos, yaw) * Affine3A::from_scale(p.size) * Affine3A::from_translation(limp.unwrap_or(Vec3::ZERO));
@@ -1457,7 +1467,8 @@ fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palett
         let ribs: Vec<usize> = [Bone::Spine3, Bone::Neck, Bone::Head, Bone::ClavicleL, Bone::UpperArmL, Bone::LowerArmL, Bone::HandL, Bone::ClavicleR, Bone::UpperArmR, Bone::LowerArmR, Bone::HandR].iter().map(|b| rig.joint[*b as usize]).collect();
         turn(palette, &ribs, chest, Quat::from_rotation_x(-still * 0.012 * breath));
         let neck = at(Bone::Neck, palette);
-        let glance = (age * 0.23 + own).sin() * (age * 0.071 + own * 0.6).sin();
+        let mut glance = (age * 0.23 + own).sin() * (age * 0.071 + own * 0.6).sin();
+        if p.pose == "pat" { glance *= 1. - ramp(0., 1., t); }
         turn(palette, &[rig.joint[Bone::Neck as usize], rig.joint[Bone::Head as usize]], neck, Quat::from_rotation_y(still * 0.22 * glance * (1. - greeting)) * Quat::from_rotation_x(still * (0.012 * breath - 0.064 * greeting)) * Quat::from_rotation_z(-0.09 * greeting));
         for left in [true, false] {
             let side = if left { 1.0 } else { -1.0 };
@@ -1570,6 +1581,24 @@ fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palett
         }
         "shove" => { let a = 1.2 + 0.3 * (t * PI).sin(); raise(palette, true, a, -0.1); raise(palette, false, a, -0.1); }
         "aim" => raise(palette, false, 1.45, -0.05),
+        "pat" if t > 0. => {
+            let weight = ramp(0., 1., t);
+            let shoulder = at(Bone::UpperArmR, palette);
+            let grip = p.prev_hold.grip.lerp(p.hold.grip, alpha);
+            // Clear the other person's shoulder, then settle onto it from above.
+            let wrist = at(Bone::HandR, palette).lerp(shoulder + grip / p.size, weight)
+                + Vec3::Y * (0.26 * (PI * weight).sin());
+            let hand = arm(false)[2];
+            let start = palette[hand].to_scale_rotation_translation().1.normalize();
+            let drape = Quat::from_rotation_x(0.13) * Quat::from_rotation_z(-PI * 0.5) * rig.palms[0];
+            body.arms.reach_primary(palette, wrist);
+            // Level the palm during the lift, before the forearm points up.
+            body.arms.orient_primary(palette, start.slerp(drape, ramp(0., 0.58, t)));
+            let angle = p.prev_hold.pitch + (p.hold.pitch - p.prev_hold.pitch) * alpha;
+            let neck = at(Bone::Neck, palette);
+            turn(palette, &[rig.joint[Bone::Neck as usize], rig.joint[Bone::Head as usize]],
+                neck, Quat::from_rotation_x(-angle * weight));
+        }
         "hold" => {
             let angle = p.prev_hold.pitch + (p.hold.pitch - p.prev_hold.pitch) * alpha;
             let grip = p.prev_hold.grip.lerp(p.hold.grip, alpha);
@@ -2057,6 +2086,60 @@ mod tests {
         p.seated("chat", 0.52, 0., 1., 0.51).unwrap();
         p.react(1. / 60.);
         assert_eq!((p.mood.voice, p.mood.emphasis), (0., 0.));
+    }
+
+    #[test]
+    fn pat_places_the_open_right_hand_and_leaves_the_other_arm_at_rest() {
+        let rig = Rig::shared().unwrap();
+        // The unfitted capture skeleton has a shorter arm than an adult.
+        let person = render::humans::Instance::person(841, Vec3::ZERO, 0., &Default::default());
+        let body = &rig.skeleton_of(&person).unwrap();
+        let mut p = Person::posed("local", 0, Gait::default());
+        let mut idle = vec![Mat4::IDENTITY; rig.character.joint_count];
+        pose(rig, body, &p, false, 1., &mut idle);
+        let mut palette = idle.clone();
+        p.set_pose("pat".into());
+        p.hold.grip = Vec3::new(0.06, 0.04, 0.4);
+        p.hold.pitch = -0.12;
+        p.prev_hold = p.hold;
+        p.t = 1.;
+        let at = |b: Bone, pose: &[Mat4]| pose[rig.joint[b as usize]].transform_point3(body.rest(b));
+        for size in [Vec3::ONE, Vec3::new(1.13, 0.93, 1.08)] {
+            p.size = size;
+            pose(rig, body, &p, false, 0., &mut palette);
+            assert_eq!(palette, idle);
+            pose(rig, body, &p, false, 0.005, &mut palette);
+            assert!(at(Bone::LowerArmR, &palette).distance(at(Bone::LowerArmR, &idle)) < 0.002);
+            pose(rig, body, &p, false, 0.8, &mut palette);
+            let lifted = at(Bone::HandR, &palette);
+            pose(rig, body, &p, false, 1., &mut palette);
+            let wrist = at(Bone::HandR, &palette);
+            assert!(lifted.y > wrist.y + 0.01);
+            let offset = (wrist - at(Bone::UpperArmR, &palette)) * size;
+            assert!(offset.distance(p.hold.grip) < 0.001, "{offset:?}");
+            let hand = palette[rig.joint[Bone::HandR as usize]];
+            let frame = render::humans::hand_frame(false);
+            let fingers = hand.transform_vector3(frame * Vec3::X);
+            assert!(fingers.z > 0.98 && fingers.y < -0.05);
+            assert!(hand.transform_vector3(frame * Vec3::Y).y > 0.98);
+            assert!(palette[rig.joint[Bone::Head as usize]].transform_vector3(Vec3::Z).y < -0.1);
+            for b in [Bone::UpperArmL, Bone::LowerArmL, Bone::HandL] {
+                let i = rig.joint[b as usize];
+                assert_eq!(palette[i], idle[i]);
+            }
+        }
+    }
+
+    #[test]
+    fn pat_smiles_without_triggering_a_wave_when_released() {
+        let mut p = Person::posed("local", 0, Gait::default());
+        p.set_pose("pat".into());
+        p.t = 1.;
+        p.react(0.25);
+        assert_eq!(p.face_mood(0.).greeting, 0.);
+        assert_eq!(p.face_mood(1.).greeting, 0.85);
+        p.set_pose("idle".into());
+        assert_eq!(p.face_mood(1.).greeting, 0.);
     }
 
     #[test]

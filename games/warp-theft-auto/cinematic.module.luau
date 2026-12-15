@@ -219,6 +219,10 @@ function cinematic.draw(s,x,y,w,h)
 			hud.text(label,x,top+(21+(i-1)*25)*scale,{align="center",width=w,size=size,color=ink})
 		end
 	end
+	-- Match the street fade while the first office camera takes over.
+	if s.hearing and s.t<fade then
+		hud.box(x,y,w,h,{.02,.04,.08,1-ease((s.t-.08)/(fade-.08))})
+	end
 end
 
 return cinematic

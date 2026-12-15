@@ -15,6 +15,7 @@ end
 local function pose(cop,frame)
 	humans.set(cop.actor,frame)
 	local head=frame.visible and humans.head(cop.actor)
+	cop.feet,cop.head=frame.pos,head
 	if head then cop.cap=officer.fitCap(cop.cap,head,frame.yaw,0)
 	else uncap(cop) end
 end
@@ -55,15 +56,16 @@ function constable.exit(cop,car,pos,yaw,t)
 	if t>=1 then boarding.close(a,car); cop.exitStep=nil end
 end
 
+-- Start lifting the same hand while contact is still breakable.
+constable.prepare=.28
 function constable.foot(cop,pos,yaw,speed,arresting)
 	-- Warp Humans advances the run cycle by actual distance travelled.
 	if arresting then
 		local now=game.time()
 		cop.reach=cop.reach or now
 		local t=math.clamp((now-cop.reach)/.32,0,1)
-		local k=t*t*(3-2*t)
-		pose(cop,{pos=pos,yaw=yaw,pose="hold",visible=true,pitch=0,t=0,
-			grip=v(.035+.04*k,-.47+.10*k,.16+.28*k),support=v(.36-.16*k,.02,0)})
+		pose(cop,{pos=pos,yaw=yaw,pose="pat",visible=true,pitch=0,
+			t=constable.prepare*t,grip=v(0,.05,.44)})
 	else
 		cop.reach=nil
 		pose(cop,{pos=pos,yaw=yaw,pose=if speed>.1 then "walk" else "idle",motion=true,grounded=true,visible=true})
@@ -74,6 +76,18 @@ function constable.remove(cop,car)
 	if cop.exitStep then boarding.close(cop.exitStep,car) end
 	uncap(cop)
 	humans.remove(cop.actor)
+end
+
+-- The rig uses +Z forward and +X toward the actor's left. Track the
+-- actual shoulder each tick so an arrest fits any player's build.
+function constable.pat(cop,pos,yaw,forward,left,shoulder,eyes,blend)
+	local origin=humans.joint(cop.actor,"shoulder_r")+(pos-cop.feet)
+	local contact=shoulder+v(0,.075,0)
+	local delta=contact-origin
+	local grip=v(vector.dot(delta,left),delta.y+.015,vector.dot(delta,forward)-.079)
+	local pitch=math.clamp(math.atan2(eyes.y-cop.head.y,.49),-.21,.10)
+	pose(cop,{pos=pos,yaw=yaw,pose="pat",grip=grip,pitch=pitch,t=blend,visible=true})
+	return cop.head,contact
 end
 
 return constable

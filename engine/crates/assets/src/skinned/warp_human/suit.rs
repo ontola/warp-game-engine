@@ -508,6 +508,7 @@ mod tests {
                 makeup: false,
                 haircut: None,
                 anatomy: None,
+                caricature: 0,
             },
             Tailoring {
                 suit: Some([0.14, 0.21, 0.38]),

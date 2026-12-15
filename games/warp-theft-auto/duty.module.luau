@@ -5,6 +5,7 @@ local opening = require("opening")
 local success = require("objective_success")
 local calls = require("street_calls")
 local affairs = require("internal_affairs")
+local arrestShot = require("arrest_shot")
 local mobility = require("mobility")
 local station = require("station")
 local v=vector.create
@@ -209,8 +210,11 @@ local function booking(state,p,dt)
 	local job,fleet=state.job,state.fleet
 	if job.custody then
 		job.custody+=dt
-		affairs.hold(fleet)
-		if job.custody<2.1 then return end
+		if job.custody<arrestShot.duration then
+			arrestShot.tick(fleet,p,state.population.avatars[p.id],job.custody)
+			return
+		end
+		camera.set(p.id,{near=.05})
 		affairs.recall(fleet)
 		local suite=state.city.floors[state.city.towers[1].rooms[13]]
 		world.set(suite.shell,{solid=false})
@@ -242,6 +246,7 @@ local function review(state,dt)
 	end
 	local current=fleet.players[job.review or job.wanted]
 	if (job.review or job.wanted) and (not current or current.bot) then
+		if current and job.custody then camera.set(current.id,{near=.05}) end
 		affairs.recall(fleet)
 		opening.stop(job)
 		if current then current.cuffed,current.wanted=nil,0 end

@@ -63,17 +63,21 @@ anatomy = {structure=-0.57, breadth=0.29, relief=0.29, fullness=0.71, eyes=0.57,
 count = 1
 reserved = 1
 variety = 1
-gripping = true
+# An open hand for the shoulder tap. This same officer drives the car.
+gripping = false
 seed = 841
-height = [1.78,1.78]
-weight = [82,82]
+height = [1.81,1.81]
+weight = [88,88]
 age = [36,36]
-frame = [0.78,0.78]
+frame = [0.88,0.88]
 muscle = [0.68,0.68]
 androgen = [0.82,0.82]
+angularity = [0.85,0.85]
+anatomy = {structure=0.72, breadth=0.52, relief=0.48, asymmetry=0.15}
+skin = "#c98f68"
 shirt = "#1e3556"
 garment = {top="jacket", fit="regular"}
-tailoring = {suit="#1e3556", shirt="#76a5cb", tie="#122137", haircut="buzz"}
+tailoring = {suit="#1e3556", shirt="#76a5cb", tie="#122137", haircut="buzz", caricature=1.0}
 
 [humans.resident]
 anatomy = {}

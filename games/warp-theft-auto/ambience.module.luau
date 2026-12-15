@@ -98,10 +98,17 @@ function ambience.headlights(fleet, clock)
 end
 
 local phone = game.phone and game.phone()
-function ambience.lamps(city, seats, clock)
+function ambience.lamps(city, seats, clock, arrest)
 	-- Paving and luminaires carry the full street pattern at every distance.
 	-- Reserve analytic lights for close people and cars on larger devices.
 	local lamps = {}
+	-- Keep the arresting officer's eyes readable under the cap, even
+	-- in the shade of a tower. Both lights leave with the patrol unit.
+	if arrest and arrest.key then
+		local level=1-.68*clock.lampLevel
+		table.insert(lamps,{pos=arrest.key,color="#fff0db",intensity=1120*level,range=2.1})
+		table.insert(lamps,{pos=arrest.rim,color="#b8dbff",intensity=440*level,range=1.55})
+	end
 	-- Bridge the daylight contrast at the cork board and the window behind
 	-- the visitor in the hearing. Share each pair across all couch views.
 	local lobby,suite=false,false

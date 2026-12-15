@@ -175,6 +175,12 @@ close-up profiles, `haircut` selects a grown style such as `"swept_back"`,
 `"side_part"`, `"crop"` or `"buzz"` with the person's own hairline and greying.
 Omitting the table preserves the seeded appearance.
 
+For a comic portrait, set `tailoring = { caricature = 1.0 }`. The control
+ranges from 0 (the original face) to 1 (a long, square, projecting chin,
+a crooked smile and an arched brow). It works with or without a suit.
+The fitter reads one byte per shared profile at load time. The character
+keeps its existing mesh topology, expression weights and animation rig.
+
 ### Body proportions
 
 Weight is a visual control. Extreme weight-to-height ratios saturate to keep

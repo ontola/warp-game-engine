@@ -1,5 +1,6 @@
 -- The dispatch card doubles as the shared case log. Scale to the seat.
 local patrol = {}
+local arrestShot = require("arrest_shot")
 local navy,pink,blue,cream="#101e30f5","#ff91af","#78e1ed","#fffae9"
 
 local function line(label,x,y,w,font,color)
@@ -92,15 +93,10 @@ function patrol.stars(level,right,top,s)
 	end
 end
 
-function patrol.custody(t,x,y,w,h,s)
-	local fade=math.clamp((t-1.42)/.55,0,1)
+function patrol.custody(t,x,y,w,h)
+	local fade=math.clamp(1-(arrestShot.duration-t)/.35,0,1)
+	if fade<=0 then return end
 	hud.box(x,y,w,h,{.02,.04,.08,fade})
-	local size=32*s
-	local label="UNDER ARREST"
-	local left=x+(w-hud.measure(label,size))*.5
-	local top=y+h*.72
-	hud.text(label,left+s,top+s,{size=size,color=navy})
-	hud.text(label,left,top,{size=size,color="#ffb365"})
 end
 
 -- One short line of radio dialogue. No standing assignment card in play.

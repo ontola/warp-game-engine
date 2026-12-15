@@ -24,6 +24,8 @@ pub struct Tailoring {
     pub tie: Option<[f32; 3]>,
     /// Fullness from the original profile (0) to a rounded belly (1).
     pub belly: f32,
+    /// Square chin and crooked smile, from the seeded face (0) to full exaggeration (255).
+    pub caricature: u8,
     pub shades: Option<[f32; 3]>,
     pub moustache: bool,
     /// Pigment in the shared facial bake, independent of body shape.
@@ -87,6 +89,7 @@ pub(super) struct FaceRig {
     eyes: [Vec3; 2],
     scale: Vec3,
     phase: f32,
+    caricature: u8,
     pub(super) groom: render::humans::Groom,
     /// How wide the grown strands are drawn, in strand widths.
     pub(super) width: f32,
@@ -247,6 +250,9 @@ impl Character {
         let Some(face) = &self.face else { return };
         let head = palette[face.head];
         let Expression { gaze, closure, corners, brows } = expression(face.phase, seconds).react(mood, face.phase);
+        // A self-satisfied squint that still allows a complete blink.
+        let squint = f32::from(face.caricature) / 255. * (0.08 + 0.21 * mood.greeting.clamp(0., 1.));
+        let closure = closure + (1. - closure) * squint;
         for (i, pivot) in face.eyes.into_iter().enumerate() {
             palette[face.first+i] = head * Mat4::from_rotation_translation(gaze, pivot - gaze*pivot);
         }
@@ -538,9 +544,11 @@ impl Character {
         let brows = brows.lerp(Vec3::splat(0.62), 0.6 * cut.grey * cut.grey);
         let anatomy = style.and_then(|s| s.anatomy);
         let composition = anatomy.map_or((0., 0.), |p| p.composition(person));
+        let face_traits = anatomy.map_or([0.; 9], |p| p.face());
+        let caricature = style.map_or(0, |s| s.caricature);
         let (mut body, mut indices) = person.fitted_mesh_with_anatomy(gripping, anatomy);
+        portrait::sculpt(&mut body, face_traits, composition.0, caricature);
         if let Some(p) = anatomy {
-            portrait::sculpt(&mut body, p.face(), composition.0);
             contour::fit(&mut body, p.contour(), composition);
         }
         // The face comes down with the years.
@@ -584,7 +592,7 @@ impl Character {
             } else {
                 warp_hair::strands(&body, &indices, eye_midpoint(&body), skull, cut)
             });
-            FaceRig { strands, first, head, eyes, scale, phase: person.face_phase(), groom, width: cut.width() }
+            FaceRig { strands, first, head, eyes, scale, phase: person.face_phase(), caricature, groom, width: cut.width() }
         });
         let street_face = (retargeted && !close_face).then(|| {
             let head = core[5].joint;
@@ -684,7 +692,8 @@ impl Character {
             {
                 // In the normalized hm08 mesh the lip line lies at .887.
                 // Ease into the chin, holding the nose and temples still.
-                let jaw = ramp(0.890, 0.882, p.y) * ramp(0.852, 0.871, p.y)
+                let drop = f32::from(caricature) / 255. * portrait::CHIN_DROP_MM / (1000. * warp_skin::METRES);
+                let jaw = ramp(0.890, 0.882, p.y) * ramp(0.852 - drop, 0.871 - drop, p.y)
                     * ramp(0.015, 0.046, p.z) * ramp(0.037, 0.014, p.x.abs());
                 let brow = if v.material == 13 { 1. } else { v.expression[1] };
                 // Reassign only the skull's share. Neither leg influences a
@@ -796,7 +805,7 @@ impl Character {
             #[cfg(not(target_arch = "wasm32"))]
             let generate: render::scene::GeneratedTexture = std::sync::Arc::new(move || {
                 let (mut body, indices) = person.fitted_mesh_with_anatomy(gripping, anatomy);
-                if let Some(p) = anatomy { portrait::sculpt(&mut body, p.face(), composition.0); }
+                portrait::sculpt(&mut body, face_traits, composition.0, caricature);
                 let rest_eyes = eye_midpoint(&body);
                 warp_skin::settle(&mut body, &indices, rest_eyes, traits.age);
                 let size = render::frame::TEXTURE_SIZE;
@@ -812,6 +821,7 @@ impl Character {
             }
             if procedural && !waves { name.push_str(&format!("-groom{}", person.hair_style())); }
             if let Some(choice) = haircut { name.push_str(&format!("-{choice:?}")); }
+            if caricature != 0 { name.push_str(&format!("-caricature{caricature}")); }
             if traits.makeup { name.push_str("-makeup"); }
             (
                 name,
@@ -1071,6 +1081,33 @@ mod fit_tests {
         assert!(face.strands.is_empty());
         assert_eq!(face.groom.info[2], 7);
         eprintln!("waves: {vertices} fitted vertices, {} joints, 0 CPU strands", shaped.joint_count);
+    }
+
+    #[test]
+    fn caricature_shares_topology_and_keeps_a_distinct_skin_bake() {
+        let rig = Character::animation_rig_from_bytes(
+            include_bytes!("../../../../assets/humans/rig/player-rig.json"),
+            include_bytes!("../../../../assets/humans/rig/player.anim.bin")).unwrap();
+        let person = Instance::person(42, Vec3::ZERO, 0., &Constraints::default());
+        for close in [false, true] {
+            let fit = |caricature| rig.warp_human_styled(&person, None, None, false, close, Some(&Tailoring {
+                caricature, haircut: Some(Haircut::Waves), ..Default::default()
+            })).unwrap();
+            let plain = fit(0);
+            let stylized = fit(255);
+            assert_eq!(plain.joint_count, stylized.joint_count);
+            assert_eq!(plain.surfaces.len(), stylized.surfaces.len());
+            for (a, b) in plain.surfaces.iter().zip(&stylized.surfaces) {
+                assert_eq!(a.indices, b.indices);
+                assert_eq!(a.vertices.len(), b.vertices.len());
+                if a.material.name == "warp-human-11" {
+                    assert!(a.vertices.iter().zip(&b.vertices).any(|(x, y)| x.pos[1] - y.pos[1] > 0.03));
+                    if close {
+                        assert_ne!(a.texture.as_ref().unwrap().0, b.texture.as_ref().unwrap().0);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

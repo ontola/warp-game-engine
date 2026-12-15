@@ -2,9 +2,12 @@
 //! The same field moves skin on both sides of UV seams, brows and lid targets.
 use super::{BodyVertex, Vec3, eye_midpoint, ramp, warp_skin};
 
+pub(super) const CHIN_DROP_MM: f32 = 48.;
+
 struct Sculpt {
     traits: [f32; 9],
     soft: f32,
+    caricature: f32,
     sin: f32,
     cos: f32,
 }
@@ -78,12 +81,35 @@ impl Sculpt {
         // A slight, opposing cant of the mouth and brow. Keep the pupils level.
         let corner = band(x - 24., 22.) * band(y + 74., 23.) * ramp(-4., 13., z);
         d.y += side * bias * (1.35 * corner - 0.82 * brow);
+        if self.caricature > 0. {
+            // Pull a broad shelf forward below the lip, then blend back
+            // towards the jaw hinges and throat. Keep the centre flat.
+            let lower = ramp(-78., -113., y)
+                * ramp(-212., -128., y)
+                * ramp(-68., -2., z)
+                * ramp(88., 56., x);
+            let chin = lower * ramp(70., 32., x);
+            let width = 11. * ramp(0., 27., x) * lower + 8. * ramp(9., 54., x) * jawline;
+            d += Vec3::new(
+                side * width,
+                -(CHIN_DROP_MM - 11.) * lower - 11. * chin,
+                4. * lower + 20. * chin,
+            ) * self.caricature;
+            // Pull outwards, with a flatter lip seam between the dimples.
+            // The animated smile still adds its own lift at both corners.
+            let dimple = band(x - 29., 23.) * band(y + 72., 25.) * ramp(-6., 11., z);
+            let inner = band(x - 17., 21.) * band(y - 14., 15.) * front;
+            d.x += self.caricature * side * 8. * corner;
+            d.y += self.caricature
+                * ((3. + 2.5 * side) * dimple + (2. - 1.4 * side) * brow - 3. * inner);
+            d.z -= self.caricature * 1.5 * dimple;
+        }
         d
     }
 }
 
-pub(super) fn sculpt(body: &mut [BodyVertex], traits: [f32; 9], soft: f32) {
-    if traits == [0.; 9] && soft == 0. {
+pub(super) fn sculpt(body: &mut [BodyVertex], traits: [f32; 9], soft: f32, caricature: u8) {
+    if traits == [0.; 9] && soft == 0. && caricature == 0 {
         return;
     }
     let eyes = eye_midpoint(body);
@@ -95,6 +121,7 @@ pub(super) fn sculpt(body: &mut [BodyVertex], traits: [f32; 9], soft: f32) {
     let sculpt = Sculpt {
         traits,
         soft,
+        caricature: f32::from(caricature) / 255.,
         sin,
         cos,
     };
@@ -108,12 +135,13 @@ pub(super) fn sculpt(body: &mut [BodyVertex], traits: [f32; 9], soft: f32) {
         .fold(0., f32::max);
     let horizontal = 46. / extent.max(0.001);
     let scale = Vec3::new(horizontal, mm, horizontal);
+    let floor = if caricature == 0 { -158. } else { -212. };
     for v in body {
         if !matches!(v.material, 4 | 6 | 11 | 13) {
             continue;
         }
         let p = (v.position - eyes) * scale;
-        if p.y < -158. || p.y > 35. || p.z < -72. || p.x.abs() > 97. {
+        if p.y < floor || p.y > 35. || p.z < -72. || p.x.abs() > 97. {
             continue;
         }
         let offset = |q| sculpt.displacement(q, v.material == 6) / scale;
@@ -145,7 +173,7 @@ mod tests {
             let person = Instance::person(seed, Vec3::ZERO, 0., &Default::default());
             let (base, _) = person.fitted_mesh(false);
             let mut body = base.clone();
-            sculpt(&mut body, [0.; 9], 0.);
+            sculpt(&mut body, [0.; 9], 0., 0);
             for (a, b) in body.iter().zip(&base) {
                 assert_eq!(a.position, b.position);
                 assert_eq!(a.normal, b.normal);
@@ -153,7 +181,7 @@ mod tests {
             }
             for sign in [-1., 1.] {
                 body.copy_from_slice(&base);
-                sculpt(&mut body, [sign; 9], 0.);
+                sculpt(&mut body, [sign; 9], 0., 0);
                 let mut lids = 0;
                 let mut moved = 0;
                 for (a, b) in body.iter().zip(&base) {
@@ -184,10 +212,53 @@ mod tests {
     }
 
     #[test]
+    fn caricature_squares_the_chin_and_cocks_the_brow_opposite_the_smile() {
+        let field = Sculpt {
+            traits: [0.; 9],
+            soft: 0.,
+            caricature: 1.,
+            sin: 0.,
+            cos: 1.,
+        };
+        let at = |x, y, z| field.displacement(Vec3::new(x, y, z), false);
+        let tip = at(0., -118., 9.);
+        let edge = at(28., -118., 6.);
+        assert!(tip.y < -45. && tip.z > 20.);
+        assert_eq!((edge.y, edge.z), (tip.y, tip.z));
+        assert!(edge.x > 10.);
+        assert_eq!(at(0., -72., 29.), Vec3::ZERO);
+        assert!(at(24., -74., 17.).y > at(-24., -74., 17.).y + 4.);
+        assert!(at(-39., 16., 12.).y > at(39., 16., 12.).y + 2.);
+        assert_eq!(at(0., -133., -73.), Vec3::ZERO);
+    }
+
+    #[test]
+    fn caricature_works_without_anatomy_and_keeps_the_rig_and_eyes() {
+        let person = Instance::person(25, Vec3::ZERO, 0., &Default::default());
+        let (base, _) = person.fitted_mesh(false);
+        let mut full = base.clone();
+        sculpt(&mut full, [0.; 9], 0., 255);
+        let mut drop = 0f32;
+        for (a, b) in base.iter().zip(full) {
+            assert_eq!(a.limb_weights, b.limb_weights);
+            assert_eq!(a.head_weight, b.head_weight);
+            assert_eq!(a.expression, b.expression);
+            assert_eq!(a.uv, b.uv);
+            assert!(b.normal.is_finite());
+            if a.material == 6 {
+                assert_eq!(a.position, b.position);
+            }
+            drop = drop.max((a.position.y - b.position.y) * warp_skin::METRES);
+        }
+        assert!((0.032..0.049).contains(&drop), "chin drop: {drop} m");
+    }
+
+    #[test]
     fn cheek_and_chin_fullness_follow_build_without_changing_lids_or_lips() {
         let field = Sculpt {
             traits: [0.; 9],
             soft: 1.,
+            caricature: 0.,
             sin: 0.,
             cos: 1.,
         };
@@ -207,7 +278,7 @@ mod tests {
         let eyes = eye_midpoint(&base);
         let mm = warp_skin::METRES * 1000.;
         let mut full = base.clone();
-        sculpt(&mut full, [0.; 9], 1.);
+        sculpt(&mut full, [0.; 9], 1., 0);
         let mut cheek = 0f32;
         let mut chin = 0f32;
         for (a, b) in base.iter().zip(full) {
@@ -236,6 +307,7 @@ mod tests {
         let sculpt = Sculpt {
             traits: [1.; 9],
             soft: 0.,
+            caricature: 0.,
             sin: 0.,
             cos: 1.,
         };

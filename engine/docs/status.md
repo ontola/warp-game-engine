@@ -30,6 +30,8 @@ and resident pools opt into [correlated anatomy](warp-humans.md#correlated-adult
 Eight optional shape factors fit in four bytes. Close actors can select
 loose waves on the GPU and tinted lids and lips. The fitted and distant
 street representations continue to share the same source body.
+Donut Patrol uses the optional `tailoring.caricature` setting and the
+`pat` pose to bring the pursuing officer into close-up at arrest.
 
 [Adult DNA](warp-humans.md#adult-dna) drives crowd instances and fitted actors. Games can set height, weight, muscle, shape, frame, fat distribution, androgen-related traits, facial angularity and age or leave them seeded.
 

@@ -73,6 +73,7 @@ pub struct TailoringProfile {
     pub shirt: Option<String>,
     pub tie: Option<String>,
     pub belly: f32,
+    pub caricature: f32,
     pub shades: Option<String>,
     pub moustache: bool,
     pub makeup: bool,
@@ -85,8 +86,10 @@ impl TailoringProfile {
             crate::humans::parse_rgb(text).ok_or_else(|| format!("colour {text:?} (\"#rrggbb\")"))
         ).transpose();
         if !(0.0..=1.0).contains(&self.belly) { return Err("belly must be in 0..1".into()); }
+        if !(0.0..=1.0).contains(&self.caricature) { return Err("caricature must be in 0..1".into()); }
         Ok(assets::skinned::Tailoring {
             anatomy: None,
+            caricature: (255. * self.caricature).round() as u8,
             suit: rgb(&self.suit)?, shirt: rgb(&self.shirt)?, tie: rgb(&self.tie)?,
             belly: self.belly, shades: rgb(&self.shades)?, moustache: self.moustache,
             makeup: self.makeup,
@@ -311,14 +314,15 @@ mod tests {
 
     #[test]
     fn tailoring_is_opt_in_and_keeps_profiles_independent() {
-        let cfg = GameToml::parse("[humans.plain]\n[humans.a]\ntailoring={suit='#273854', belly=0.9, moustache=true}\n[humans.b]\ntailoring={suit='#503f28', tie='#c20a07', shades='#633724'}").unwrap();
+        let cfg = GameToml::parse("[humans.plain]\n[humans.a]\ntailoring={suit='#273854', belly=0.9, moustache=true, caricature=0.5}\n[humans.b]\ntailoring={suit='#503f28', tie='#c20a07', shades='#633724'}").unwrap();
         assert!(cfg.humans["plain"].tailoring.is_none());
         let a = cfg.humans["a"].tailoring.as_ref().unwrap().resolve().unwrap();
         let b = cfg.humans["b"].tailoring.as_ref().unwrap().resolve().unwrap();
         assert_ne!(a.suit, b.suit);
         assert!(a.belly > 0.8 && a.moustache && a.shades.is_none());
         assert!(b.belly == 0.0 && !b.moustache && b.shades.is_some());
-        for invalid in ["suit='red'", "shades='22'", "belly=-1", "belly=1.1"] {
+        assert_eq!((a.caricature, b.caricature), (128, 0));
+        for invalid in ["suit='red'", "shades='22'", "belly=-1", "belly=1.1", "caricature=-0.1", "caricature=nan", "caricature=1.01"] {
             assert!(GameToml::parse(&format!("[humans.person]\ntailoring={{ {invalid} }}")).is_err());
         }
     }

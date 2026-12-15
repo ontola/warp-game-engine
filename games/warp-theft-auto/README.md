@@ -40,8 +40,10 @@ and marks the pursuing officer in flashing red and blue.
 
 Internal Affairs pursues one officer at a time. When you stop or go on
 foot the driver parks, gets out and tries to take you into custody. You
-can break contact before the arrest. Once caught, you go directly to
-Commissioner Biscotti's office. He counts new fatalities per officer.
+can break contact before the arrest. Once caught, you see the same
+square-jawed officer put a hand on your shoulder in close-up. Your
+partners keep their own cameras and can carry on playing. The scene
+cuts to Commissioner Biscotti's office. He counts new fatalities per officer.
 After two days of paid leave you reappear by the station board.
 
 Port Meridian is a 36-block coastal city you can explore on foot, by car or by helicopter. One to four people share the streets, traffic, time of day and case notes. Each local player has a camera and a north-up map. A Splitscreen Club party can change seats during play.

@@ -121,6 +121,30 @@ fn shared_bank_pursuit_hands_off_to_air_response_then_returns_to_the_beat() {
     eval(&mut game, r#"assert(state.job.shift=="beat" and not state.job.chase)"#);
 }
 
+fn check_shoulder_shot(game: &mut LuaGame, seat: usize) {
+    tick(game, 54);
+    eval(game, &format!(r#"
+        local id={seat}
+        local unit=state.fleet.internalAffairs
+        assert(unit.cut and state.job.review==id and not state.job.intro)
+        local wrist=humans.joint(unit.cop.actor,"hand_r")
+        local shoulder=humans.joint(state.population.avatars[id],"shoulder_l")
+        local forward=vector.create(math.sin(unit.yaw),0,math.cos(unit.yaw))
+        local palm=wrist+forward*.079-vector.create(0,.015,0)
+        assert(vector.magnitude(palm-shoulder-vector.create(0,.075,0))<.02)
+        local cam=camera.get(id)
+        assert(math.abs(cam.near-.18)<.001 and camera.get(3-id).near<.18)
+        local head=humans.head(unit.cop.actor)
+        assert(vector.magnitude(cam.pos-head)<1.3)
+        local x,y,w,h=hud.view(id)
+        local fx,fy=hud.project(head+forward*.074-vector.create(0,.05,0),id)
+        local px,py=hud.project(palm,id)
+        assert(fx>x+.1*w and fx<x+.48*w and fy>y+.06*h and fy<y+.5*h)
+        assert(px>fx and px<x+.9*w and py>fy and py<y+.95*h)
+        draw()
+    "#));
+}
+
 #[test]
 fn internal_affairs_follows_the_accused_and_recalls_the_whole_unit() {
     let mut game = patrol();
@@ -169,9 +193,11 @@ fn internal_affairs_follows_the_accused_and_recalls_the_whole_unit() {
         assert(f.players[2].cuffed and not f.players[1].cuffed)
         draw()
     "#);
-    tick(&mut game, 135);
+    check_shoulder_shot(&mut game, 2);
+    tick(&mut game, 81);
     eval(&mut game, r#"
         assert(state.job.intro.scene.hearing and state.job.intro.count==1)
+        assert(camera.get(2).near<.18)
         assert(not world.exists(state.officerBody) and humans.room("constable")==1)
         assert(not state.fleet.internalAffairs and not state.fleet.vehicles[state.iaIndex])
         assert(not world.exists(state.iaBody) and not world.exists(state.iaLamp))
@@ -203,9 +229,11 @@ fn officer_reaches_the_stopped_drivers_door_and_leaves_the_partner_in_control() 
         assert(f.players[2].mode=="drive" and f.vehicles[1].owner==2)
         assert(not f.vehicles[1].passenger)
     "#);
-    tick(&mut game, 128);
+    check_shoulder_shot(&mut game, 1);
+    tick(&mut game, 74);
     eval(&mut game, r#"
         assert(state.job.intro.scene.hearing and state.job.intro.count==0)
+        assert(camera.get(1).near<.18)
         assert(not string.find(state.job.intro.scene.hearing[1][2],"killed"))
         assert(state.fleet.players[2].vehicle==1)
     "#);
