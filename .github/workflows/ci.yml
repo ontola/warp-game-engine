@@ -4,12 +4,35 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '37 2 * * *'
 permissions:
   contents: read
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      plan: ${{ steps.select.outputs.scope }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s .github/scripts
+      - name: Select affected packages, games and Splitscreen Club tests
+        id: select
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # A diff needs only the base tree, even on a multi-commit push.
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && ! "$BASE_SHA" =~ ^0+$ ]]; then
+            git fetch --no-tags --depth=1 --filter=blob:none origin "$BASE_SHA" || echo 'Base unavailable'
+          fi
+          python3 .github/scripts/ci_scope.py
   # The browser host page's scripts in headless Chromium (no wasm build):
   # any page or worker error fails it (engine/tools/test_browser_page.cjs).
   browser-page:
+    name: Splitscreen Club page and game transitions
+    needs: scope
+    if: fromJSON(needs.scope.outputs.plan).page
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -22,32 +45,49 @@ jobs:
           npm install --no-save --no-package-lock playwright@1.63.0
           npx playwright install --with-deps chromium
       - name: Page test
-        run: node --test engine/tools/test_browser_page.cjs engine/tools/test_web_catalog.cjs
-  # Every Rust test, on Linux: Mesa's lavapipe gives the GPU tests a real
+        # A concurrent browser launch can stall the worker heartbeat test.
+        run: node --test --test-concurrency=1 engine/tools/test_*.cjs
+  # Affected packages on pushes and PRs, the whole workspace nightly.
+  # Mesa's lavapipe gives the GPU tests a real
   # (software) Vulkan device, where the Windows runner's WARP adapter takes
   # hours over them. --no-fail-fast: one failing crate hides no others.
   tests:
+    name: Warp and affected games
+    needs: scope
+    if: fromJSON(needs.scope.outputs.plan).rust || fromJSON(needs.scope.outputs.plan).tools
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Toolchain, sound and pad headers, lavapipe
+        if: fromJSON(needs.scope.outputs.plan).rust
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q libasound2-dev libudev-dev mesa-vulkan-drivers
           rustup toolchain install stable --profile minimal
           rustup default stable
       - uses: Swatinem/rust-cache@v2
+        if: fromJSON(needs.scope.outputs.plan).rust
         with:
           shared-key: native-tests
           save-if: ${{ github.event_name == 'push' }}
-      - name: Rust tests
-        run: cargo test --locked --workspace --all-targets --no-fail-fast
+      - name: Rust and game tests
+        if: fromJSON(needs.scope.outputs.plan).rust
+        env:
+          CI_SCOPE: ${{ needs.scope.outputs.plan }}
+        run: python3 .github/scripts/ci_scope.py test
       - name: Tool tests
+        if: '!cancelled() && fromJSON(needs.scope.outputs.plan).tools'
         run: |
           python3 -m pip install --quiet --break-system-packages pillow
           python3 -m unittest discover -s engine/tools -p "test_*.py"
+          python3 -m unittest discover -s engine/tools/host -p "test_*.py"
+          bash -n engine/tools/host/install-play-sync.sh
+          systemd-analyze verify engine/tools/host/gamenight-play-sync.{service,timer}
   native:
+    name: Windows game packages
+    needs: scope
+    if: fromJSON(needs.scope.outputs.plan).windows
     runs-on: windows-latest
     timeout-minutes: 45
     env:

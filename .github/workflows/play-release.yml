@@ -9,12 +9,48 @@ name: Play release candidate
 on:
   push:
     branches: [main]
+    # Filter before the release concurrency group. An unrelated push must
+    # never replace a pending release. Every selected commit runs the full
+    # bundle against both browsers, including changes in coalesced pushes.
     paths:
-      - 'engine/**'
-      - 'games/**'
-      - 'lobbies/**'
+      - '.cargo/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - 'rust-toolchain*'
+      - 'engine/assets/**'
+      - 'engine/vendor/**'
+      - 'engine/crates/**'
+      - '!engine/crates/*/examples/**'
+      - '!engine/crates/*/benches/**'
+      - '!engine/crates/*/tests/**'
+      - '!engine/crates/architecture/**'
+      - '!engine/crates/warp/tools/**'
+      - 'engine/crates/warp/tests/theft_auto.rs'
+      - 'engine/crates/warp/tests/theft_auto_flight.rs'
+      - 'engine/crates/warp/tests/theft_auto_apache_combat.rs'
+      - 'engine/docs/kit.md'
+      - 'engine/tools/build-web.py'
+      - 'engine/tools/play-release.py'
+      - 'engine/tools/play-smoke*.cjs'
+      - 'engine/tools/follow-smoke.cjs'
+      - 'engine/tools/hlsl-check.py'
+      - 'engine/tools/hlsl-fixtures/**'
+      - 'lobbies/game-room/**'
+      - '!lobbies/game-room/android/**'
+      - '!lobbies/game-room/*.md'
+      # Default shelf from build-web.py (checked by test_ci_scope.py).
+      - 'games/neon-siege/**'
+      - 'games/stack-together/**'
+      - 'games/neon-trails/**'
+      - 'games/relay-keepers/**'
+      - 'games/dead-miles/**'
+      - 'games/warp-theft-auto/**'
+      - 'games/sideways/**'
+      - 'games/spellstorm/**'
+      - 'games/spaceracer/**'
+      - 'games/growing-guns/**'
+      - '!games/growing-guns/quest/**'
+      - '!games/*/README.md'
       - '.github/workflows/play-release.yml'
   workflow_dispatch:
     inputs:
@@ -55,6 +91,7 @@ jobs:
         # A manual rebuild can target an older commit without the units.
         if: github.event_name == 'push'
         run: |
+          node --test engine/tools/test_play_smoke_room.cjs
           python3 -m unittest discover -s engine/tools/host -p 'test_*.py'
           bash -n engine/tools/host/install-play-sync.sh
           systemd-analyze verify engine/tools/host/gamenight-play-sync.{service,timer}

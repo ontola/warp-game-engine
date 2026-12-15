@@ -42,6 +42,7 @@
 // check (engine/docs/play-release.md).
 'use strict';
 const http = require('http'), fs = require('fs'), path = require('path'), zlib = require('zlib');
+const { waitForRoom } = require('./play-smoke-room.cjs');
 let playwright;
 try { playwright = require('playwright'); } catch { console.error('play-smoke: needs playwright (npm i playwright)'); process.exit(2); }
 
@@ -275,6 +276,19 @@ function colours(png) {
   await page.goto(url);
   let room = await ready(0, roomTimeout, () => true);
   const roomTitle = room.title;
+  const backToRoom = async (name, snapshot) => {
+    const from = log.length, since = Date.now();
+    await within(page.evaluate(() => window.warp.back_to_room()), 120000).catch(e => problems.push('back_to_room: ' + e.message));
+    // Keep the screenshot, but never use a screenshot or elapsed time as
+    // evidence that the game is ready for Resume or the next Play.
+    if (snapshot && shots && !problems.length) {
+      await settle(3000);
+      await look(name).catch(() => {});
+    }
+    await waitForRoom({ log, from, roomTitle, problems, timeout: roomTimeout });
+    if (problems.length) return record(name, { error: problems.join('\n') }, since);
+    return true;
+  };
   if (!room.error) {
     await settle(3000);
     const n = await look('room').catch(() => -1);
@@ -354,10 +368,7 @@ function colours(png) {
       const ok = record(g.folder, r, started);
       if (!ok) { if (await fresh()) continue; break; }
       await setPhase('back-from-' + g.folder);
-      await within(page.evaluate(() => window.warp.back_to_room()), 120000).catch(e => problems.push('back_to_room: ' + e.message));
-      await settle(3000);
-      if (problems.length) { record(`back-from-${g.folder}`, { error: problems.join('\n') }, Date.now()); if (await fresh()) continue; break; }
-      if (shots) await look(`back-from-${g.folder}`).catch(() => {});
+      if (!await backToRoom('back-from-' + g.folder, true)) { if (await fresh()) continue; break; }
       // Resume from the room (Y at the TV, its card on the shelf): the paused
       // game comes back where it was, at once, without loading again. Joep,
       // 4 December 2026: resume left the Mancave in the room and no test
@@ -386,9 +397,7 @@ function colours(png) {
       if (!record(`resume-${g.folder}`, back, started)) { if (await fresh()) continue; break; }
       if (shots) await look(`resume-${g.folder}`).catch(() => {});
       await setPhase('back-again-from-' + g.folder);
-      await within(page.evaluate(() => window.warp.back_to_room()), 120000).catch(e => problems.push('back_to_room: ' + e.message));
-      await settle(2000);
-      if (problems.length) { record(`back-again-from-${g.folder}`, { error: problems.join('\n') }, Date.now()); if (await fresh()) continue; break; }
+      if (!await backToRoom('back-again-from-' + g.folder, false)) { if (await fresh()) continue; break; }
     }
   }
   const all = await page.evaluate(() => window.__warpAllGaps || []).catch(() => []);

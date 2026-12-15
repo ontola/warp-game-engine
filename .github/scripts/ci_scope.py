@@ -1,0 +1,137 @@
+"""Choose native, game and club checks. Run from the repository root."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+def workspace():
+    # Keep target-specific and test dependencies. Missing an edge is worse
+    # than running an extra small test crate on Linux.
+    data = json.loads(subprocess.check_output([
+        'cargo', 'metadata', '--format-version', '1', '--offline', '--locked', '--no-deps']))
+    root = Path(data['workspace_root'])
+    return {
+        Path(p['manifest_path']).parent.relative_to(root).as_posix(): (
+            p['name'], {d['name'] for d in p['dependencies'] if d.get('path')})
+        for p in data['packages']
+    }
+
+
+def changed(base):
+    # For a PR checkout HEAD is the tested merge. For a push, diff the
+    # whole push. Count both sides of renames, including moved-out files.
+    if not base or not base.strip('0'):
+        return None
+    diff = subprocess.run(['git', 'diff', '--name-only', '--no-renames', '-z', base, 'HEAD', '--'],
+                          capture_output=True)
+    if diff.returncode:
+        print('Diff unavailable, running all checks', file=sys.stderr)
+        return None
+    return [path for path in os.fsdecode(diff.stdout).split('\0') if path]
+
+
+def plan(paths, crates):
+    full = paths is None
+    windows = page = tools = False
+    sources, tests, games, integration = set(), set(), set(), set()
+
+    def select_crate(path):
+        owner = max((d for d in crates if path.startswith(d + '/')), key=len, default=None)
+        if owner is None:
+            return False
+        if path[len(owner) + 1:].startswith(('tests/', 'examples/', 'benches/')):
+            tests.add(crates[owner][0])
+        else:
+            sources.add(crates[owner][0])
+        return True
+
+    for path in paths or ():
+        if path in ('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'rust-toolchain',
+                    '.github/workflows/ci.yml', '.github/scripts/ci_scope.py') or path.startswith(
+                    ('.cargo/', 'engine/vendor/', 'engine/assets/', 'engine/licenses/')):
+            full = True
+        elif path.startswith('lobbies/game-room/host/web/'):
+            page = True
+        elif path.startswith('games/'):
+            folder = '/'.join(path.split('/')[:2])
+            members = {name for d, (name, _) in crates.items() if d.startswith(folder + '/')}
+            if members:
+                # Several games are compiled into the lobby. Sideways'
+                # gdcompat is also a dependency of other games.
+                if not select_crate(path):
+                    # Game assets are shared across the game's own crates.
+                    tests.update(members)
+                    windows |= folder == 'games/sideways'
+                if path.startswith('games/sideways/assets/'):
+                    tests.update(('assets', 'render'))  # test fixtures
+                if path.startswith(('games/growing-guns/sounds/', 'games/sideways/data/')):
+                    tests.add('audio')
+            elif (Path(folder) / 'main.luau').is_file():
+                games.add(folder)
+                windows |= folder in ('games/hello-warp', 'games/bombing-bugs',
+                                      'games/dead-miles', 'games/relay-keepers')
+                if folder == 'games/warp-theft-auto':
+                    tests.update(('warp', 'assets'))
+                elif folder == 'games/motion-lab':
+                    integration.add('motion_lab')
+                else:
+                    integration.add('game')
+                    if folder == 'games/hello-warp':
+                        integration.add('headless')
+                if path.endswith('.wgsl'):
+                    tests.add('render')
+            else:
+                full = True  # unknown or deleted game
+        elif path == 'engine/docs/kit.md':
+            sources.add('warp')  # include_str! in starter.rs
+        elif path in ('engine/docs/building-and-running.md', 'engine/docs/renderer-switches.md'):
+            tests.add('render')
+        elif path.startswith('engine/tools/') and not path.startswith('engine/tools/engine-generator/'):
+            tools = True
+            page |= path.endswith('.cjs') or path == 'engine/tools/build-web.py'
+        elif path.startswith(('engine/crates/', 'engine/tools/engine-generator/', 'lobbies/')):
+            if not select_crate(path):
+                full = True
+
+    # Cargo runs a selected package's tests, not its dependants' tests.
+    while True:
+        consumers = {name for name, deps in crates.values() if deps & sources}
+        if consumers <= sources:
+            break
+        sources.update(consumers)
+    tests.update(sources)
+    windows |= bool(sources & {'warp', 'cli'})
+    return dict(workspace=full, packages=sorted(tests), games=sorted(games),
+                integration=[] if full or 'warp' in tests else sorted(integration),
+                rust=full or bool(tests or games), page=full or page,
+                tools=full or tools, windows=full or windows)
+
+
+def commands(scope):
+    if scope['workspace'] or scope['packages']:
+        packages = ['--workspace'] if scope['workspace'] else [
+            arg for package in scope['packages'] for arg in ('-p', package)]
+        yield ['cargo', 'test', '--locked', *packages, '--all-targets', '--no-fail-fast']
+    if scope['integration']:
+        targets = [arg for test in scope['integration'] for arg in ('--test', test)]
+        yield ['cargo', 'test', '--locked', '-p', 'warp', '--no-fail-fast', *targets]
+    for folder in scope['games']:
+        yield ['cargo', 'run', '--locked', '-p', 'warp', '--bin', 'warp', '--', 'check', folder, '--ticks', '120']
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] == ['test']:
+        failed = False
+        for command in commands(json.loads(os.environ['CI_SCOPE'])):
+            print(' '.join(command), flush=True)
+            failed |= subprocess.run(command).returncode != 0
+        sys.exit(int(failed))
+    scope = plan(changed(os.getenv('BASE_SHA')), workspace())
+    if os.getenv('GITHUB_EVENT_NAME') == 'schedule':
+        scope['windows'] = False  # no package distribution from the nightly suite
+    print(json.dumps(scope, indent=2))
+    if os.getenv('GITHUB_OUTPUT'):
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+            print('scope=' + json.dumps(scope), file=output)

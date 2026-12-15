@@ -21,6 +21,36 @@ cargo test --locked -p cli --bin sideways
 When you filter test output through a pipe, set `set -o pipefail`, or a
 failing `cargo test` looks green.
 
+## What CI runs
+
+The [native workflow](../../.github/workflows/ci.yml) inspects the full push
+or the pull request's merge against its base. Renaming a file checks both
+locations. [The selector](../../.github/scripts/ci_scope.py) reports its
+plan in the `scope` job. A missing comparison, a manual run or a change to
+shared build configuration requests the complete suite.
+
+| Input | Checks |
+|---|---|
+| Warp crate | Its tests and those of the workspace packages that depend on it, including target-specific dependencies. Test and example edits stay with their own crate. |
+| Rust game | The changed crate and its dependants, including games compiled into the lobby. Shared assets run the game's packages and relevant engine fixtures. |
+| Luau game | Run the changed game headlessly for 120 ticks and run its integration tests. The `warp-theft-auto` suite also checks the engine's asset fixtures. |
+| Splitscreen Club | Host page scripts, catalog, audio gate, local reports, freeze monitor and pause transitions run in Node with headless Chromium and a stand-in game. Lobby Rust changes select the lobby packages. |
+| Tooling | Python tooling and deployment tests, plus the browser suite for browser tools. |
+| Windows packages | Build when the Sideways executable, Warp runtime or a packaged game's files can change. Publication requires all five artifacts from that successful main push. |
+
+The nightly run at 02:37 UTC covers all Rust targets, tool tests and browser
+page checks. It does not publish. The [browser release](play-release.md)
+has a separate queue and tests the entire public shelf on a candidate.
+
+Inspect the plan locally from the repository root, replacing `HEAD~1` with
+the desired base commit. Omitting `BASE_SHA` shows the full plan.
+
+```sh
+BASE_SHA=HEAD~1 python3 .github/scripts/ci_scope.py
+python3 -m unittest discover -s .github/scripts
+node --test --test-concurrency=1 engine/tools/test_*.cjs  # install Playwright Chromium for page tests
+```
+
 ## Run the games
 
 Growing Guns:

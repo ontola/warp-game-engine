@@ -16,8 +16,32 @@ permissions:
   contents: read
   actions: read
 jobs:
+  # A green page-, tool- or game-only run may have skipped Windows. Keep
+  # credentials and uploads behind a complete set from this exact run.
+  packages:
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ready: ${{ steps.artifacts.outputs.ready }}
+    steps:
+      - id: artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          names=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" --jq '.artifacts[] | select(.expired == false) | .name')
+          for game in sideways hello-warp dead-miles relay-keepers bombing-bugs; do
+            if ! grep -Fxq "$game-windows" <<< "$names"; then
+              echo "No complete Windows build in run $RUN_ID. Skipping publication."
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "ready=true" >> "$GITHUB_OUTPUT"
   upload:
-    if: vars.GAMENIGHT_PUBLISH_ENABLED == 'true' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success'
+    needs: packages
+    if: needs.packages.outputs.ready == 'true' && vars.GAMENIGHT_PUBLISH_ENABLED == 'true'
     uses: ./.github/workflows/publish-native-preview.yml
     secrets:
       GAMENIGHT_API_TOKEN: ${{ secrets.GAMENIGHT_API_TOKEN }}
@@ -26,7 +50,8 @@ jobs:
       sync-store: true
       entrypoint: Sideways.exe
   hello-warp:
-    if: vars.HELLO_WARP_PUBLISH_ENABLED == 'true' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success'
+    needs: packages
+    if: needs.packages.outputs.ready == 'true' && vars.HELLO_WARP_PUBLISH_ENABLED == 'true'
     uses: ./.github/workflows/publish-native-preview.yml
     secrets:
       GAMENIGHT_API_TOKEN: ${{ secrets.GAMENIGHT_API_TOKEN_HELLO_WARP }}
@@ -42,7 +67,8 @@ jobs:
   # GAMENIGHT_API_TOKEN_BOMBING_BUGS (the store's bombing-bugs, which the
   # Warp port replaces); a game without its key is skipped.
   luau-store:
-    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success'
+    needs: packages
+    if: needs.packages.outputs.ready == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

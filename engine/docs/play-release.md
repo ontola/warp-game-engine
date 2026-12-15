@@ -19,8 +19,16 @@ host timer       ──► promote-play.py auto
 
 ## 1. Candidates
 
-`.github/workflows/play-release.yml` runs on every push to main that
-touches `engine/`, `games/`, `lobbies/`, the Cargo files or the workflow.
+The [release workflow](../../.github/workflows/play-release.yml) watches
+the shared engine, web build and check tools, Game Room, games in the
+default shelf and build configuration. When adding a game to the shelf,
+include its folder in the workflow's push paths. The
+[CI selection tests](../../.github/scripts/test_ci_scope.py) compare them
+with `build-web.py`. Unrelated labs, documentation, examples and native-only
+tools stay out of the release queue. The guide to
+[native and Club checks](building-and-running.md#what-ci-runs) covers those
+changes. Every candidate still tests all games on the shelf in both
+browsers, including changes in pushes that the queue combined.
 The running release job finishes even when main moves. GitHub keeps only
 the newest waiting job. The next build can start while the optional WebKit
 test runs. A manual run (Actions, *Play release candidate*, *Run workflow*,
@@ -68,6 +76,13 @@ python3 engine/tools/play-release.py check build/web
 xvfb-run -a node engine/tools/play-smoke.cjs build/web --shots build/shots   # npm i playwright
 xvfb-run -a node engine/tools/play-smoke.cjs build/web --browser firefox    # npx playwright install firefox
 ```
+
+In each browser, Back requests an asynchronous switch. The smoke test
+waits for the host to park the game before asking for Resume or moving on
+to a new game. An older bundle can signal this with a fresh room frame.
+The resumed game must still have its original title and an active session,
+without loading again. `node --test engine/tools/test_play_smoke_room.cjs`
+replays slow return transitions using a virtual clock.
 
 `promote-play.py` refuses a candidate unless `browser:room`, `firefox:room`,
 `hlsl` and a `browser:<game>` and `firefox:<game>` for every game in the
