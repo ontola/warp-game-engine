@@ -89,6 +89,7 @@ fn material(i: u32) -> Material {
     return Material(bitcast<vec3<f32>>(a.xyz), bitcast<i32>(a.w), bitcast<f32>(b.x), b.y, bitcast<f32>(b.z), bitcast<f32>(b.w));
 }
 @group(0) @binding(6) var albedo: texture_2d_array<f32>;
+@group(0) @binding(9) var normal_tex: texture_2d_array<f32>;
 @group(0) @binding(7) var samp: sampler;
 @group(0) @binding(10) var plant_samp: sampler;
 
@@ -164,6 +165,7 @@ struct VOut {
     @location(3) @interpolate(flat) grass_opacity: f32,
     @location(4) world: vec3<f32>,
     @location(5) @interpolate(flat) instance: u32,
+    @location(6) @interpolate(flat) leaf_tag: u32,
 };
 
 @vertex
@@ -188,12 +190,20 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut 
     let packed = tri_word(cl.first_tri + tri);
     let local = (packed >> (8u * (vi % 3u))) & 0xffu;
     let v = cluster_vert(cl.first_vert + local) * 8u;
-    let p = vec4<f32>(vertex_f32(v), vertex_f32(v + 1u), vertex_f32(v + 2u), 1.0);
+    var p = vec4<f32>(vertex_f32(v), vertex_f32(v + 1u), vertex_f32(v + 2u), 1.0);
+    if (vis.x & VIRTUAL_MEMBER) != 0u && (cl.pad & LIVE_BLADE_CLUSTER) != 0u {
+        let blade_uv = vec2<f32>(vertex_f32(v + 6u), vertex_f32(v + 7u));
+        if live_leaf_uv(blade_uv) {
+            let template_id = member_template(instances[member_owner(vis.x)], vis.x);
+            let blade_pose = live_leaf_pose(blade_uv, wind_coefficients[template_id].w, vec2<f32>(inst.r0.w, inst.r2.w));
+            p = vec4<f32>(live_leaf_point(p.xyz, blade_pose), 1.0);
+        }
+    }
     let rest = vec3<f32>(dot(inst.r0, p), dot(inst.r1, p), dot(inst.r2, p));
     var w = triangle_wind_position(triangle_wind(member_slot(vis.x), inst.r1.w, packed), rest);
     w = needle_widen(w, vec2<f32>(vertex_f32(v + 6u), vertex_f32(v + 7u)), inst);
     o.pos = view.view_proj * vec4<f32>(w, 1.0);
-    o.world = w; o.instance = vis.x;
+    o.world = w; o.instance = vis.x; o.leaf_tag = packed >> 24u;
     o.id = (slot << 7u) | tri;
     o.material = cl.material;
     o.uv = vec2<f32>(vertex_f32(v + 6u), vertex_f32(v + 7u));
@@ -221,7 +231,16 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut 
     return o;
 }
 
-fn alpha_cut(in: VOut) -> bool {
+fn surface_uv(in: VOut) -> vec2<f32> {
+    if in.leaf_tag == 0u { return in.uv; }
+    let m = material(in.material);
+    if !has_leaf_map(m.flags, m.layer, m.scale) { return in.uv; }
+    let pulse = wind_coefficients[member_slot(in.instance)].w;
+    return in.uv + leaf_sample(normal_tex, samp, m.layer, in.uv, normal_lod_floor(m.layer), pulse, in.leaf_tag).xy;
+}
+
+fn alpha_cut(in: VOut, uv: vec2<f32>) -> bool {
+    // Derivatives of the stable surface, never across adjacent moving blades.
     let mip_scale = select(1.0, view.extra.z, view.extra.z > 0.0);
     let dx = dpdx(in.uv) * mip_scale;
     let dy = dpdy(in.uv) * mip_scale;
@@ -243,7 +262,7 @@ fn alpha_cut(in: VOut) -> bool {
             a = textureSampleGrad(albedo, plant_samp, in.uv, m.layer, dx * k, dy * k).a;
         } else {
             let k = albedo_grad(m.layer, dx, dy);
-            a = textureSampleGrad(albedo, samp, in.uv, m.layer, dx * k, dy * k).a;
+            a = textureSampleGrad(albedo, samp, uv, m.layer, dx * k, dy * k).a;
         }
         // Grass density is a world-cell decision, not screen-space noise.
         // Keep its photo silhouette threshold fixed while TAA jitters geometry.
@@ -255,7 +274,7 @@ fn alpha_cut(in: VOut) -> bool {
 
 @fragment
 fn fs(in: VOut) -> @location(0) u32 {
-    if alpha_cut(in) {
+    if alpha_cut(in, surface_uv(in)) {
         discard;
     }
     return in.id;
@@ -265,11 +284,12 @@ fn fs(in: VOut) -> @location(0) u32 {
 // skinning, moving weapons and the current destructible geometry.
 @fragment fn fs_broadcast(in: VOut) -> @location(0) vec4f {
     let n = normalize(cross(dpdy(in.world),dpdx(in.world)));
-    if alpha_cut(in) { discard; }
+    let mapped = surface_uv(in);
+    if alpha_cut(in, mapped) { discard; }
     let m = material(in.material);
     var base = m.tint;
     if m.layer >= 0 && (m.flags & 16384u) == 0u {
-        let uv = select(in.uv, in.world.xz*m.scale, (m.flags & 16u)!=0u);
+        let uv = select(mapped, in.world.xz*m.scale, (m.flags & 16u)!=0u);
         base *= textureSampleLevel(albedo,samp,uv,m.layer,max(2.,albedo_lod_floor(m.layer))).rgb;
     }
     let normal = select(-n,n,dot(n,view.cam.xyz-in.world)>=0.);
@@ -296,11 +316,12 @@ fn fs_opaque(in: VOut) -> @location(0) u32 {
 @fragment
 fn fs_rsm(in: VOut) -> @location(0) u32 {
     let g = cross(dpdy(in.world), dpdx(in.world));
-    if alpha_cut(in) { discard; }
+    let mapped = surface_uv(in);
+    if alpha_cut(in, mapped) { discard; }
     let m = material(in.material);
     var base = m.tint;
     if m.layer >= 0 && (m.flags & 16384u) == 0u {
-        let uv = select(in.uv, in.world.xz * m.scale, (m.flags & 16u) != 0u);
+        let uv = select(mapped, in.world.xz * m.scale, (m.flags & 16u) != 0u);
         base *= textureSampleLevel(albedo, samp, uv, m.layer, max(2.0, albedo_lod_floor(m.layer))).rgb;
     }
     base *= 1.0 - clamp(m.pad, 0.0, 1.0);
@@ -316,7 +337,7 @@ fn fs_rsm(in: VOut) -> @location(0) u32 {
 
 @fragment
 fn fs_depth(in: VOut) {
-    if alpha_cut(in) {
+    if alpha_cut(in, surface_uv(in)) {
         discard;
     }
 }
@@ -328,5 +349,5 @@ fn fs_depth(in: VOut) {
  let xy=vec2<u32>(in.pos.xy)/max(u32(view.size.x)/64u,1u);let tile=xy.y*64u+xy.x;
  let word=shadow_damage_mask[tile>>7u][(tile>>5u)&3u];
  if (word&(1u<<(tile&31u)))==0u {discard;}
- if alpha_cut(in) {discard;}
+ if alpha_cut(in, surface_uv(in)) {discard;}
 }

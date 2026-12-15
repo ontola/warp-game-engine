@@ -43,6 +43,14 @@ fn tree_bit(bit: u32) -> bool {
     return word < arrayLength(&tree_slots) && (tree_slots[word] & (1u << (bit & 31u))) != 0u;
 }
 
+// Integer-valued so these 24 bits survive a round trip through f32.
+fn leaf_pulse(phase: f32, drive: f32) -> f32 {
+    let strength = u32(round(clamp(drive * 1.65, 0.0, 1.0) * 63.0));
+    if strength == 0u { return 0.0; }
+    let tick = u32(fract(phase / 6.28318530718) * 262144.0) & 262143u;
+    return -f32(tick | (strength << 18u));
+}
+
 @compute @workgroup_size(64)
 fn update_wind(@builtin(global_invocation_id) id: vec3<u32>) {
     let owner = id.x;
@@ -60,6 +68,13 @@ fn update_wind(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let inst = wind_instances[owner];
+    // The branch owner is allocated later this frame. Its immutable tree
+    // templates already exist and keep the pulse in both motion snapshots.
+    if inst.sphere.w < 0.0 && inst.cluster_count != 0u && (inst.flags & 32u) != 0u
+        && ((inst.flags >> 24u) & 7u) == 2u {
+        output[owner].w = leaf_pulse(wind.field.w, wind.field.z);
+        return;
+    }
     if inst.cluster_count == 0u || (inst.flags & 32u) != 0u { return; }
     if owner < arrayLength(&batch_roots) {
         let batch = batch_roots[owner];
@@ -94,22 +109,26 @@ fn update_wind(@builtin(global_invocation_id) id: vec3<u32>) {
     if fade == 0.0 { return; }
     let shear = field_shear(root, grass, fade);
     var pulse = 0.0;
-    var bound = length(shear);
+    let bound = length(shear);
     if cards && wind.amplitudes.x > 0.0 {
-        // A passing gust excites fast tips even when the wind is moderate.
-        // Strength changes excursion, not frequency. The 120 s clock wraps
-        // on whole cycles and both waves travel with the 12 m/s gust field.
+        // The slow shear is the only geometry displacement. Fine motion
+        // lives inside the leaf mask and needs no additional cull padding.
         let along = dot(root, wind.field.xy);
-        let across = dot(root, vec2<f32>(-wind.field.y, wind.field.x));
         let phase = wind.field.w - along * (6.28318530718 / (120.0 * 12.0));
-        let modes = sin(phase * vec2<f32>(353.0, 467.0) + across * vec2<f32>(0.71, -1.13));
-        let peak = wind.amplitudes.x * wind.field.z * fade;
-        let drive = min(0.030 * wind.field.z * fade, peak) * (0.65 + 0.35 * bound / max(peak, 1e-8));
-        let amplitude = min(drive, max(0.0, 0.32 - bound));
-        let wave = round(modes * vec2<f32>(0.8, 0.6) * (amplitude * 65536.0));
-        let codes = vec2<u32>(wave + 2048.0);
-        pulse = -f32(codes.x | (codes.y << 12u));
-        bound += length(wave) / 65536.0;
+        let drive = wind.field.z * fade;
+        let gust = bound / max(wind.amplitudes.x * drive, 1e-8);
+        // Once the individual blades are subpixel, fast changes to their
+        // normals would sparkle. Fade against the nearest view of the crown
+        // so all seats and shadow passes still agree on one pose.
+        var fine = 1.0;
+        if freeze.params.w != 0.0 {
+            var distance_to_crown = 1e30;
+            for (var k = 0u; k < u32(freeze.params.z); k++) {
+                distance_to_crown = min(distance_to_crown, distance(inst.sphere.xz, freeze.cameras[k].xz) - inst.sphere.w);
+            }
+            fine = 1.0 - smoothstep(12.0, 36.0, distance_to_crown);
+        }
+        pulse = leaf_pulse(phase, drive * fine * (0.72 + 0.28 * gust));
     }
     // Triangle vertices lie in the original instance sphere. Height above the
     // anchor is bounded by |centre.y-root.y|+radius, even for unusual meshes.

@@ -55,29 +55,45 @@ and age. Both detail levels draw their wood and foliage from the same plant.
 
 ### Wind on baked trees
 
-One slow gust moves the wood and leaves of a planted group together.
-Two faster oscillations at 353 and 467 cycles per 120 seconds (2.94 and
-3.89 Hz) travel downwind at 12 m/s. Even in a moderate breeze these keep
-their tempo. Strength and gusts control how far the leaves move. Both
-motions fade together with distance from the nearest camera and stop in
-calm air. Displacement grows with height above the root plane.
+The trunk and each folded card share a slow, root-anchored shear. Within
+the card, leaves and needles turn around their own projected attachment.
+The wood painted into a card stays on the slow motion. Local movement
+scales with distance from the attachment, independently of tree height.
 
-At load time the engine assigns each leaf card a mix of the two waves
-from its atlas rectangle. Both triangles get the same mix regardless of
-winding or cluster boundaries. Wood keeps a zero tag. Each frame the GPU
-evaluates the waves once per tree instance and stores two signed samples
-as one negative integer in the fourth wind coefficient. Positive values
-still address stand batches, whose triangle tags select member roots.
-Rasterization, shadow casting, shading and motion vectors all use the
-same per-triangle shear. The culling radius covers both motions. No
-additional vertices or textures are required.
+The standard cook rasterizes a 512 by 512 linear RGBA image alongside
+the colour atlas. It records the foremost blade's projected offset from
+its base in RG, blade length in B and phase in A. Twigs have length zero.
+The material extra `warpLeafWind` points to this image. The importer
+shares the pair of images across arrangements and uses the existing
+normal layer, with `scale = -1` on masked thin foliage. The phone cook
+omits the companion. Neither tier needs extra faces.
+
+`Scene::register_tree_wind` adds a phase offset to each folded card using
+its atlas diagonal and local midpoint. Its two triangles share a phase
+even across cluster boundaries. Wood keeps a zero tag. Each frame the
+wind pass packs the travelling gust's time and strength into one negative
+integer in the fourth wind coefficient. Positive values address stand
+batches, whose triangle tags select member roots.
+
+Both baked and live blades mix 523 and 935 oscillations per 120 seconds
+(4.36 and 7.79 Hz). Longer blades favour the slower mode. A moderate
+breeze still excites both rates. Strength changes the excursion, which
+falls to zero in calm air. With the default distance settings, fine motion
+fades from 12 to 36 metres from the nearest camera to the crown bounds.
+Wood sway continues to fade from 60 to 90 metres.
+Raster and shadow passes inverse-rotate the
+mask lookup. Shading follows the same texture coordinates and turns
+the smooth normal. Motion vectors convert the difference between
+successive lookups back to a displacement on the triangle. The card
+remains inside the original sway bounds. This is a projection of the
+visible layer, so overlaps and silhouettes are approximate.
 
 ### Sharing the foliage atlas
 
 `bake_woodland_tree --stand CONFIG.json DIR` reads the configuration
 written by [woodland.py](../tools/woodland.py). Pass `--cards DIR` to the
 city baker to retain each species' `stand.json`, one atlas per budget
-(`cards-N.png`) and geometry per individual (`cards-N-I.json`).
+(`cards-N.png`), the standard `cards-N-wind.png` and geometry per individual (`cards-N-I.json`).
 
 - Each group gets four triangles. The baker fits two intersecting planes
   along the twigs and chooses texture pairs by relative dimensions and
@@ -100,17 +116,22 @@ in its comparison previews.
 
 ### Live growth and wind
 
-In the GPU forest, flexible terminal branches that carry thin foliage
-also flutter around their moving pivots. A branch's phase chooses a
-frequency between 2.8 and 4 Hz. Flutter takes 10 to 22 percent of the
-bend response, preserving the angle limit. Upright leaders, supporting
-branches, bare tips and grass keep their existing motion. The shared
-pose cache and the fallback evaluate the same angle.
+In the GPU forest the length a joint supports includes the farthest
+path through its children. The planted scale and the stiffness of the
+wood determine its response. Long boughs move slowly. Even the shortest
+twig stays at or below 0.8 Hz. The shared pose cache and fallback use
+the same travelling gust, local response and maximum bend.
+
+On full-detail tree meshes, each recognized blade turns around a local
+pivot. The renderer packs the pivot and length into untextured blade UVs
+after clustering. Cull bounds include the extra travel. Grown conifer
+needles keep their minimum-width directions. Coarser clusters and voxel
+crowns follow the branch pose alone.
 
 Luau's `plants.grow` API and the live `terrain_fly` assemblies support
 in-game growth and articulated wind.
 
-Jeffrey pine and Norway spruce use `plant_growth`. The spruce grows two branch orders: limbs that hang under their weight (`Species::sag`) and branchlets along them, with a flat frond of eight needle balls every 35 cm of shoot (`Species::brush_every`, `Look::flat`). Where the limbs between two wind joints of the trunk would pass half of a joint's 4,000 members, the assembly cuts the trunk there, the first cut right above the foot, so no brush is left out. The trunk bends a little at every cut (the cuts share one joint's bend), which makes it sway slowly along its whole length and carry every limb along; limbs and branchlets with a joint of their own swing faster on top, the thinner the faster (about 0.8 to 2.2 Hz). `terrain_fly` blows at strength 0.4 unless `--wind` says otherwise. A silver birch and an English oak grow by the same rules (`Species::silver_birch`, `Species::english_oak`; `terrain_fly --birch-forest`, `--oak-forest`), the oak with few wide heavy limbs that turn a little every year (`crook`) and stems as thick as what they carry (`pipe`, the pipe model, instead of wood by age); its leader gives way to three steep limbs at a share of the final height (`fork`). For both the look sets `leaf`, which makes each needle of a brush a flat ovate leaf, and a white `wood` colour, which the bark shader gives to the plates between its dark cracks. Bark is drawn at its real size on every stem piece, with finer plates on limbs. A crown with more wood than its look's `wood_share` of the placement limit (conifers 0.6, broadleaves 0.25) leaves out its finest twigs; their sprays stay. A leaf is a folded four-triangle blade and a stem under 8 mm a three-sided piece. The biomes still place `plant_species` recipe trees for every species.
+Jeffrey pine and Norway spruce use `plant_growth`. The spruce grows two branch orders: limbs that hang under their weight (`Species::sag`) and branchlets along them, with a flat frond of eight needle balls every 35 cm of shoot (`Species::brush_every`, `Look::flat`). Where the limbs between two wind joints of the trunk would pass half of a joint's 4,000 members, the assembly cuts the trunk there, the first cut right above the foot, so no brush is left out. The trunk bends a little at every cut (the cuts share one joint's bend), which makes it sway slowly along its whole length and carry every limb along; limbs and branchlets with a joint of their own swing faster on top, with a rate based on their reach and stiffness. `terrain_fly` blows at strength 0.4 unless `--wind` says otherwise. A silver birch and an English oak grow by the same rules (`Species::silver_birch`, `Species::english_oak`; `terrain_fly --birch-forest`, `--oak-forest`), the oak with few wide heavy limbs that turn a little every year (`crook`) and stems as thick as what they carry (`pipe`, the pipe model, instead of wood by age); its leader gives way to three steep limbs at a share of the final height (`fork`). For both the look sets `leaf`, which makes each needle of a brush a flat ovate leaf, and a white `wood` colour, which the bark shader gives to the plates between its dark cracks. Bark is drawn at its real size on every stem piece, with finer plates on limbs. A crown with more wood than its look's `wood_share` of the placement limit (conifers 0.6, broadleaves 0.25) leaves out its finest twigs; their sprays stay. A leaf is a folded four-triangle blade and a stem under 8 mm a three-sided piece. The biomes still place `plant_species` recipe trees for every species.
 
 ## Where we are
 

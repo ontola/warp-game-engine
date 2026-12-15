@@ -72,13 +72,22 @@ struct Uniform {
     /// triangle region starts (words into topology), skinned actor count.
     skin: [u32;4],
 }
-/// Scene geometry for skinned motion: the shared topology (vertices,
+/// Shared material and texture bindings used by visibility and shading.
+/// A renderer without leaf assets can supply only the geometry.
+#[derive(Clone)]
+pub(crate) struct LeafMaps {
+    pub tables: wgpu::Buffer,
+    pub atlas: wgpu::TextureView,
+    pub sampler: wgpu::Sampler,
+}
+/// Scene geometry for skinned and leaf motion: the shared topology (vertices,
 /// cluster vertices, triangles), the cluster table and each skinned actor's
 /// (owner instance, first vertex, vertex count).
 pub(crate) struct Geometry<'a> {
     pub topology: &'a crate::topology::Topology,
     pub clusters: &'a wgpu::Buffer,
     pub skinned: &'a [[u32;3]],
+    pub leaves: Option<LeafMaps>,
 }
 struct ViewHistory {
     key: u64,
@@ -106,6 +115,7 @@ pub struct MotionRenderer {
     topology: wgpu::Buffer,
     clusters: wgpu::Buffer,
     topology_starts: [u32;2],
+    leaves: LeafMaps,
     /// (source byte offset in topology, destination byte offset, bytes).
     skin_copies: Vec<(u64,u64,u64)>,
     skin_actors: u32,
@@ -133,10 +143,13 @@ fn empty(gpu:&Gpu,format:wgpu::TextureFormat,bytes:usize)->wgpu::TextureView {
 /// a browser one made ahead ([`warm`]) is handed back from the wgpu memo.
 fn pipeline(gpu:&Gpu)->wgpu::RenderPipeline {
         let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("surface motion"),source:wgpu::ShaderSource::Wgsl(shader_source().into())});
-        let entries=(0..18).map(|binding|wgpu::BindGroupLayoutEntry {binding,visibility:wgpu::ShaderStages::FRAGMENT,count:None,
+        let entries=(0..21).map(|binding|wgpu::BindGroupLayoutEntry {binding,visibility:wgpu::ShaderStages::FRAGMENT,count:None,
             ty:match binding {
                 0=>wgpu::BindingType::Buffer {ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:None},
-                1..=5|16|17=>wgpu::BindingType::Buffer {ty:wgpu::BufferBindingType::Storage {read_only:true},has_dynamic_offset:false,min_binding_size:None},
+                1..=5|16..=18=>wgpu::BindingType::Buffer {ty:wgpu::BufferBindingType::Storage {read_only:true},has_dynamic_offset:false,min_binding_size:None},
+                19=>wgpu::BindingType::Texture {sample_type:wgpu::TextureSampleType::Float {filterable:true},
+                    view_dimension:wgpu::TextureViewDimension::D2Array,multisampled:false},
+                20=>wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 _=>wgpu::BindingType::Texture {sample_type:match binding {
                     6|8|9=>wgpu::TextureSampleType::Uint,7=>wgpu::TextureSampleType::Depth,
                     _=>wgpu::TextureSampleType::Float {filterable:false}},view_dimension:wgpu::TextureViewDimension::D2,multisampled:false},
@@ -208,7 +221,13 @@ impl MotionRenderer {
             Some(g)=>(g.topology.buffer.clone(),g.clusters.clone(),g.topology.starts()),
             _=>(placeholder("no skinned motion topology"),placeholder("no skinned motion clusters"),[0,0]),
         };
-        Ok(Self {pipeline,current_instances:instances.clone(),current_wind:wind.clone(),
+        let leaves=geometry.as_ref().and_then(|g|g.leaves.clone()).unwrap_or_else(||LeafMaps {
+            tables:placeholder("no leaf motion materials"),
+            atlas:texture(gpu,"no leaf motion atlas",(1,1),wgpu::TextureFormat::Rgba8Unorm)
+                .create_view(&wgpu::TextureViewDescriptor {dimension:Some(wgpu::TextureViewDimension::D2Array),..Default::default()}),
+            sampler:gpu.device.create_sampler(&wgpu::SamplerDescriptor {mag_filter:wgpu::FilterMode::Linear,..Default::default()}),
+        });
+        Ok(Self {pipeline,current_instances:instances.clone(),current_wind:wind.clone(),leaves,
             previous_instances:previous("previous motion instances",instance_bytes),previous_wind,
             instance_bytes,wind_bytes,topology,clusters,topology_starts,skin_actors:if fits {skinned.len() as u32}else{0},skin_copies,
 empty_metadata:empty(gpu,wgpu::TextureFormat::Rg32Uint,8),
@@ -307,6 +326,8 @@ empty_metadata:empty(gpu,wgpu::TextureFormat::Rg32Uint,8),
             (14,wgpu::BindingResource::TextureView(inputs.meadow.map_or(&self.empty_color,|v|v.0))),
             (15,wgpu::BindingResource::TextureView(inputs.meadow.map_or(&self.empty_reprojection,|v|v.1))),
             (16,self.topology.as_entire_binding()),(17,self.clusters.as_entire_binding()),
+            (18,self.leaves.tables.as_entire_binding()),(19,wgpu::BindingResource::TextureView(&self.leaves.atlas)),
+            (20,wgpu::BindingResource::Sampler(&self.leaves.sampler)),
         ];
         let bind=gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {label:Some("surface motion"),layout:&self.pipeline.get_bind_group_layout(0),
             entries:&entries.into_iter().map(|(binding,resource)|wgpu::BindGroupEntry {binding,resource}).collect::<Vec<_>>()});
@@ -430,7 +451,7 @@ mod tests {
             bytemuck::cast_slice(&[0u32,1,2]),bytemuck::cast_slice(&[1u32<<8|2<<16]),wgpu::BufferUsages::COPY_SRC);
         let mut cluster=[0u32;20];cluster[15]=1;
         let clusters=gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {label:None,contents:bytemuck::cast_slice(&cluster),usage});
-        let motion=MotionRenderer::with_geometry(&gpu,&instances,&wind,1,Some(Geometry {topology:&topology,clusters:&clusters,skinned:&[[0,0,3]]})).unwrap();
+        let motion=MotionRenderer::with_geometry(&gpu,&instances,&wind,1,Some(Geometry {topology:&topology,clusters:&clusters,skinned:&[[0,0,3]],leaves:None})).unwrap();
         let texture=|format,usage|gpu.device.create_texture(&wgpu::TextureDescriptor {label:None,size:wgpu::Extent3d {width:N,height:N,depth_or_array_layers:1},
             mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format,usage,view_formats:&[]});
         let depth=texture(wgpu::TextureFormat::Depth32Float,wgpu::TextureUsages::TEXTURE_BINDING|wgpu::TextureUsages::RENDER_ATTACHMENT).create_view(&Default::default());
@@ -479,11 +500,11 @@ mod tests {
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(),naga::valid::Capabilities::all()).validate(&module).unwrap_or_else(|e|panic!("{}",e.emit_to_string(&source)));
         let mut bindings=module.global_variables.iter().filter_map(|(_,v)|v.binding.as_ref().map(|b|(b.group,b.binding))).collect::<Vec<_>>();
         bindings.sort_unstable();
-        assert_eq!(bindings,(0..18).map(|binding|(0,binding)).collect::<Vec<_>>());
-        assert_eq!(module.global_variables.iter().filter(|(_,v)|matches!(v.space,naga::AddressSpace::Storage {..})).count(),7,
-            "branch motion must reuse existing instance snapshots, not add per-view pose buffers; at most 8 per stage (browser.md)");
-        assert_eq!(module.global_variables.iter().filter(|(_,v)|matches!(module.types[v.ty].inner,naga::TypeInner::Image {..})).count(),10,
-            "opaque, grass, voxel and meadow motion inputs must remain below the portable16 sampled-texture budget");
+        assert_eq!(bindings,(0..21).map(|binding|(0,binding)).collect::<Vec<_>>());
+        assert_eq!(module.global_variables.iter().filter(|(_,v)|matches!(v.space,naga::AddressSpace::Storage {..})).count(),8,
+            "including the shared material table, at most 8 storage buffers per stage (browser.md)");
+        assert_eq!(module.global_variables.iter().filter(|(_,v)|matches!(module.types[v.ty].inner,naga::TypeInner::Image {..})).count(),11,
+            "including the shared blade map, stay below the portable limit of 16 sampled textures");
         assert_eq!(std::mem::size_of::<Uniform>(),272);
     }
 }

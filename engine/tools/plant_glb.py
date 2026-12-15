@@ -12,6 +12,7 @@ class Material:
     roughness: float = .91
     plate: float | None = None
     atlas: tuple | None = None
+    leaf_wind: bytes | None = None
 
 
 def scale(a, k):
@@ -91,7 +92,20 @@ class Model:
                 idx = accessor([(i,) for i in ix],"H",5123,"SCALAR")
                 prims.append({"attributes":attr,"indices":idx,"material":tones.index(tone)})
             meshes.append({"primitives":prims})
-        mats, images = [], []
+        mats, images, textures = [], [], []
+        image_ids, texture_ids = {}, {}
+
+        def embed(name, png):
+            key = name, png
+            if key not in image_ids:
+                blob.extend(bytes(-len(blob)%4))
+                views.append({"buffer":0,"byteOffset":len(blob),"byteLength":len(png)})
+                blob.extend(png)
+                image_ids[key] = len(images)
+                images.append({"name":name,"mimeType":"image/png","bufferView":len(views)-1})
+            return image_ids[key]
+
+
         for t in tones:
             spec = self.materials[t]
             pbr = {"baseColorFactor":[*spec.color, 1], "roughnessFactor":spec.roughness, "metallicFactor":0}
@@ -100,21 +114,25 @@ class Model:
             if spec.plate is not None:
                 material["extras"] = {"warpBark":spec.plate}
             if spec.atlas is None:
+                if spec.leaf_wind is not None:
+                    raise ValueError(f"{t}: leaf wind needs a foliage atlas")
                 continue
-            image, png = spec.atlas
-            if image not in [i["name"] for i in images]:
-                blob.extend(bytes(-len(blob)%4))
-                views.append({"buffer":0,"byteOffset":len(blob),"byteLength":len(png)})
-                blob.extend(png)
-                images.append({"name":image,"mimeType":"image/png","bufferView":len(views)-1})
-            material["pbrMetallicRoughness"]["baseColorTexture"] = {"index":[i["name"] for i in images].index(image)}
+            name, png = spec.atlas
+            image = embed(name, png)
+            if image not in texture_ids:
+                texture_ids[image] = len(textures)
+                textures.append({"source": image})
+            pbr["baseColorTexture"] = {"index": texture_ids[image]}
             material.update(doubleSided=True, alphaMode="MASK", alphaCutoff=.5, extras={"warpThinFoliage":True})
+            # A linear data image, indexed directly rather than a glTF normal texture.
+            if spec.leaf_wind is not None:
+                material["extras"]["warpLeafWind"] = embed(name + " wind", spec.leaf_wind)
         doc = {"asset":{"version":"2.0","generator":"Warp plant_glb.py"},"scene":0,
                "scenes":[{"nodes":[len(self.nodes)]}],
                "nodes":[*self.nodes,{"children":list(range(len(self.nodes))),"scale":size}],"meshes":meshes,
                "bufferViews":views,"accessors":accessors,"materials":mats,"buffers":[{"byteLength":len(blob)}]}
         if images:
-            doc.update(images=images, textures=[{"source":i} for i in range(len(images))])
+            doc.update(images=images, textures=textures)
         if vegetation:
             doc["asset"]["generator"] = "Warp Vegetation / bake_woodland_tree"
             doc["asset"]["extras"] = {"warpVegetation": vegetation}

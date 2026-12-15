@@ -66,11 +66,12 @@ def bake(executable, tree, directory):
     for tier in TIERS:
         budget = getattr(tree, tier)
         atlas = (directory / f"cards-{budget}.png").read_bytes()
-        result[tier] = [read_tree(tree, directory, tier, i, atlas) for i in range(len(individuals))]
+        wind = (directory / f"cards-{budget}-wind.png").read_bytes() if tier == "standard" else None
+        result[tier] = [read_tree(tree, directory, tier, i, atlas, wind) for i in range(len(individuals))]
     return result
 
 
-def read_tree(tree, directory, tier, form, png):
+def read_tree(tree, directory, tier, form, png, wind=None):
     budget = getattr(tree, tier)
     data = json.loads((directory / f"cards-{budget}-{form}.json").read_bytes())
     wood, cards = data["wood"], data["cards"]
@@ -106,7 +107,7 @@ def read_tree(tree, directory, tier, form, png):
 
     shades = (.52, .76, 1.)
     for shade in shades:
-        mesh.materials[f"{name} leaves {shade}"] = Material((shade,) * 3, roughness=.92, atlas=atlas)
+        mesh.materials[f"{name} leaves {shade}"] = Material((shade,) * 3, roughness=.92, atlas=atlas, leaf_wind=wind)
     for quad, tint in enumerate(cards["tints"]):
         shade = min(shades, key=lambda value: abs(value - tint))
         tone = f"{name} leaves {shade}"

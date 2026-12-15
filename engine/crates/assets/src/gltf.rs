@@ -145,22 +145,41 @@ pub fn read_bytes(scene: &mut Scene, bytes: &[u8], path: &Path) -> Result<Docume
             ::gltf::buffer::Source::Uri(uri) => read_uri(base, uri)?,
         });
     }
+    // This importer accepts GLBs without full glTF validation. Check image
+    // references and ranges before dereferencing them, including extras.
+    let root = g.as_json();
+    let image_bytes = |index: usize| -> Result<std::borrow::Cow<'_, [u8]>, String> {
+        let img = root.images.get(index).ok_or("missing image")?;
+        if let Some(id) = img.buffer_view {
+            let view = root.buffer_views.get(id.value()).ok_or("missing image view")?;
+            let buffer = buffers.get(view.buffer.value()).ok_or("missing image buffer")?;
+            let start = usize::try_from(view.byte_offset.unwrap_or_default().0).map_err(|_| "image offset too large")?;
+            let len = usize::try_from(view.byte_length.0).map_err(|_| "image length too large")?;
+            let data = buffer.get(start..).and_then(|b| b.get(..len)).ok_or("image view outside buffer")?;
+            Ok(std::borrow::Cow::Borrowed(data))
+        } else {
+            Ok(std::borrow::Cow::Owned(read_uri(base, img.uri.as_deref().ok_or("missing image URI")?)?))
+        }
+    };
     let image = |index: usize| -> Result<image::RgbaImage, String> {
-        let img = g.images().nth(index).ok_or("missing image")?;
-        let data = match img.source() {
-            ::gltf::image::Source::View { view, .. } => {
-                let b = &buffers[view.buffer().index()];
-                b[view.offset()..view.offset() + view.length()].to_vec()
-            }
-            ::gltf::image::Source::Uri { uri, .. } => read_uri(base, uri)?,
-        };
-        Ok(image::load_from_memory(&data).map_err(|e| format!("image {index}: {e}"))?.to_rgba8())
+        Ok(image::load_from_memory(&image_bytes(index)?).map_err(|e| format!("image {index}: {e}"))?.into_rgba8())
     };
     let key = path.display().to_string();
-    let mut atlas_keys = vec![None; g.images().len()];
+    // Hash each encoded image only once. Independent arrangements of a tree
+    // can share the layer exactly when the albedo and wind data both match.
+    let mut atlas_keys = vec![None; root.images.len()];
+    let mut atlas_key = |index: usize| -> Result<String, String> {
+        let entry = atlas_keys.get_mut(index).ok_or("missing atlas image")?;
+        if entry.is_none() {
+            let mut hash = kern::Digest::default();
+            hash.bytes(&image_bytes(index)?);
+            *entry = Some(hash.hex16());
+        }
+        Ok(entry.as_ref().unwrap().clone())
+    };
     let mut materials = Vec::new();
     let mut preserve_shading = HashSet::new();
-    for m in g.materials() {
+    for (m, raw) in g.materials().zip(&root.materials) {
         let pbr = m.pbr_metallic_roughness();
         let f = pbr.base_color_factor();
         let mut flags = 0;
@@ -179,34 +198,53 @@ pub fn read_bytes(scene: &mut Scene, bytes: &[u8], path: &Path) -> Result<Docume
                 }
             }
         }
+        let maps = raw.normal_texture.is_some() || raw.occlusion_texture.is_some()
+            || raw.pbr_metallic_roughness.metallic_roughness_texture.is_some();
+        let wind = extras.as_ref().and_then(|e| e.get("warpLeafWind")).map(|v| {
+            let index = v.as_u64().and_then(|i| usize::try_from(i).ok())
+                .ok_or("material extras.warpLeafWind must be an image index")?;
+            if flags & THIN_FOLIAGE == 0 || flags & ALPHA_TEST == 0 || maps {
+                return Err("warpLeafWind requires masked thin foliage without normal or material maps");
+            }
+            let img = root.images.get(index).ok_or("warpLeafWind image outside images")?;
+            if img.buffer_view.is_none() || img.uri.is_some() || img.mime_type.as_ref().map(|m| m.0.as_str()) != Some("image/png") {
+                return Err("warpLeafWind requires an embedded PNG");
+            }
+            Ok(index)
+        }).transpose()?;
         let mut layer = -1;
         let mut scale = 1.0;
-        if let Some(info) = pbr.base_color_texture() {
-            if let Some(source) = info.texture().source() {
-                let src = source.index();
-                // Several arrangements can reference the same foliage atlas
-                // inside a GLB. Hash the encoded view once for all its tints.
-                // Keep layers carrying companion maps local to the model.
-                let name = match source.source() {
-                    ::gltf::image::Source::View { view, .. }
-                        if flags & THIN_FOLIAGE != 0 && m.normal_texture().is_none()
-                            && pbr.metallic_roughness_texture().is_none() && m.occlusion_texture().is_none() =>
-                    {
-                        atlas_keys[src].get_or_insert_with(|| {
-                            let mut hash = kern::Digest::default();
-                            let buffer = &buffers[view.buffer().index()];
-                            hash.bytes(&buffer[view.offset()..view.offset() + view.length()]);
-                            format!("foliage#{}", hash.hex16())
-                        }).clone()
-                    }
-                    _ => format!("{key}#{src}"),
+        if let Some(info) = &raw.pbr_metallic_roughness.base_color_texture {
+            let src = root.textures.get(info.index.value()).ok_or("missing albedo texture")?.source.value();
+            // The glTF allow_empty_texture feature reserves u32::MAX for a missing source.
+            if src != u32::MAX as usize {
+                let source = root.images.get(src).ok_or("missing albedo image")?;
+                let name = if let Some(i) = wind {
+                    if i == src { return Err("warpLeafWind needs a separate image from the albedo".into()); }
+                    format!("foliage#{}#wind#{}", atlas_key(src)?, atlas_key(i)?)
+                } else if flags & THIN_FOLIAGE != 0 && !maps && source.buffer_view.is_some() {
+                    format!("foliage#{}", atlas_key(src)?)
+                } else {
+                    format!("{key}#{src}")
                 };
                 layer = match scene.textures.iter().position(|t| t.name == name) {
                     Some(l) => l as i32,
                     None => {
+                        // The companion uses all four linear channels of the
+                        // normal layer. It can have a smaller atlas resolution.
+                        let flow = wind.map(|i| {
+                            let data = image_bytes(i)?;
+                            let img = image::load_from_memory_with_format(&data, image::ImageFormat::Png)
+                                .map_err(|e| format!("warpLeafWind image {i}: {e}"))?;
+                            match img {
+                                image::DynamicImage::ImageRgba8(pixels) => Ok(pixels),
+                                _ => Err("warpLeafWind requires an RGBA8 PNG".to_string()),
+                            }
+                        }).transpose()?;
                         let l = scene.add_image(&name, image(src)?);
-                        // A normal map rides along with its albedo layer.
-                        if let Some(n) = m.normal_texture().and_then(|n| n.texture().source()).map(|s| s.index()) {
+                        if let Some(data) = flow {
+                            scene.textures[l as usize].normal = Some(data);
+                        } else if let Some(n) = m.normal_texture().and_then(|n| n.texture().source()).map(|s| s.index()) {
                             if let Ok(nrm) = image(n) { scene.textures[l as usize].normal = Some(nrm); }
                         }
                         // So does the material map: glTF's metallic-roughness
@@ -224,6 +262,10 @@ pub fn read_bytes(scene: &mut Scene, bytes: &[u8], path: &Path) -> Result<Docume
                     }
                 };
             }
+        }
+        if wind.is_some() {
+            if layer < 0 { return Err("warpLeafWind requires a base colour texture".into()); }
+            scale = -1.0; // Masked foliage uses its normal layer for leaf motion.
         }
         // A game can assign an untextured opaque material the same surface
         // kind used by Luau's world.spawn and by custom lighting.
@@ -338,6 +380,93 @@ mod tests {
         assert_eq!(flags, [ALPHA_TEST, ALPHA_TEST, ALPHA_TEST | THIN_FOLIAGE, 0]);
         let invalid = br#"{"asset":{"version":"2.0"},"materials":[{"extras":{"warpThinFoliage":"true"}}]}"#;
         assert!(read_bytes(&mut scene, invalid, Path::new("tree.gltf")).is_err());
+    }
+
+    #[test]
+    fn leaf_wind_shares_only_identical_atlas_pairs() {
+        use serde_json::json;
+        use std::io::Cursor;
+        let mut bin = Vec::new();
+        let mut views = Vec::new();
+        let mut images = Vec::new();
+        for (i, size) in [2, 1, 1].into_iter().enumerate() {
+            let rgba = image::RgbaImage::from_pixel(size, size, image::Rgba([90, 110, i as u8, 41]));
+            let start = bin.len();
+            let mut png = Cursor::new(Vec::new());
+            rgba.write_to(&mut png, image::ImageFormat::Png).unwrap();
+            bin.extend(png.into_inner());
+            views.push(json!({"buffer":0, "byteOffset":start, "byteLength":bin.len() - start}));
+            images.push(json!({"bufferView":i, "mimeType":"image/png"}));
+            bin.resize(bin.len().next_multiple_of(4), 0);
+        }
+        let mut leaf = json!({"alphaMode":"MASK", "extras":{"warpThinFoliage":true},
+            "pbrMetallicRoughness":{"baseColorTexture":{"index":0}}});
+        let mut materials = vec![leaf.clone()];
+        for i in [1, 2, 1] {
+            leaf["extras"]["warpLeafWind"] = json!(i);
+            materials.push(leaf.clone());
+        }
+        let doc = json!({"asset":{"version":"2.0"}, "materials":materials, "textures":[{"source":0}],
+            "images":images, "bufferViews":views, "buffers":[{"byteLength":bin.len()}]});
+        let glb = ::gltf::binary::Glb {
+            header: ::gltf::binary::Header { magic: *b"glTF", version: 2, length: 0 },
+            json: serde_json::to_vec(&doc).unwrap().into(), bin: Some(bin.into()),
+        }.to_vec().unwrap();
+        let mut scene = Scene::default();
+        for name in ["stand.glb", "copse.glb"] {
+            let doc = read_bytes(&mut scene, &glb, Path::new(name)).unwrap();
+            let layers: Vec<_> = doc.materials.iter().map(|&id| {
+                let m = &scene.materials[id as usize];
+                (m.layer, m.scale)
+            }).collect();
+            assert_eq!(layers, [(0, 1.), (1, -1.), (2, -1.), (1, -1.)]);
+            assert_eq!(scene.textures.len(), 3);
+            assert!(scene.textures[0].normal.is_none());
+            for i in [1, 2] {
+                let flow = scene.textures[i].normal.as_ref().unwrap();
+                assert_eq!(flow.get_pixel(0, 0).0, [90, 110, i as u8, 41]);
+            }
+        }
+    }
+
+    #[test]
+    fn leaf_wind_rejects_bad_references_and_conflicting_maps() {
+        use serde_json::json;
+        let material = json!({"alphaMode":"MASK", "extras":{"warpThinFoliage":true, "warpLeafWind":1},
+            "pbrMetallicRoughness":{"baseColorTexture":{"index":0}}});
+        let cases = [
+            ("/materials/0/alphaMode", json!("BLEND"), "requires masked thin foliage"),
+            ("/materials/0/extras/warpThinFoliage", json!(false), "requires masked thin foliage"),
+            ("/materials/0/extras/warpLeafWind", json!("1"), "must be an image index"),
+            ("/materials/0/extras/warpLeafWind", json!(0), "needs a separate image"),
+            ("/materials/0/extras/warpLeafWind", json!(2), "image outside images"),
+            ("/materials/0/pbrMetallicRoughness", json!({}), "requires a base colour texture"),
+            ("/images/1/mimeType", json!("image/jpeg"), "requires an embedded PNG"),
+            ("/images/1/bufferView", json!(10), "missing image view"),
+            ("/bufferViews/0/byteOffset", json!(99), "image view outside buffer"),
+            ("/images/1/bufferView", json!(0), "warpLeafWind image 1:"),
+        ];
+        for (pointer, value, reason) in cases {
+            // One invalid PNG byte suffices. Check the precise cause so the
+            // decode failure cannot hide an unchecked reference or flag.
+            let mut doc = json!({"asset":{"version":"2.0"}, "materials":[material], "textures":[{"source":0}],
+                "images":[{"bufferView":0,"mimeType":"image/png"},{"bufferView":0,"mimeType":"image/png"}],
+                "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":1}],
+                "buffers":[{"byteLength":1,"uri":"data:application/octet-stream;base64,AA=="}]});
+            *doc.pointer_mut(pointer).unwrap() = value;
+            let bytes = serde_json::to_vec(&doc).unwrap();
+            let err = read_bytes(&mut Scene::default(), &bytes, Path::new("bad.gltf")).err().unwrap();
+            assert!(err.contains(reason), "{pointer}: {err}");
+        }
+        for field in ["normalTexture", "occlusionTexture", "metallicRoughnessTexture"] {
+            let mut m = material.clone();
+            let texture = json!({"index":0});
+            if field == "metallicRoughnessTexture" { m["pbrMetallicRoughness"][field] = texture; }
+            else { m[field] = texture; }
+            let bytes = json!({"asset":{"version":"2.0"}, "materials":[m]}).to_string();
+            let err = read_bytes(&mut Scene::default(), bytes.as_bytes(), Path::new("bad.gltf")).err().unwrap();
+            assert!(err.contains("without normal or material maps"), "{field}: {err}");
+        }
     }
 
     #[test]

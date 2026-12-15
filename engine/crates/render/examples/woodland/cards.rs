@@ -6,7 +6,7 @@
 //! tree, the cards and the closed-surface tiers at both budgets. Everything
 //! is rasterized on the CPU, so it runs beside a game.
 use super::{profile, source, tier, wood, Mesh};
-use glam::{Mat3, Mat4, Vec3, Vec4};
+use glam::{Mat3, Mat4, Vec2, Vec3, Vec4};
 use render::plant_growth_assembly::{assemble, limits, Parts};
 use render::{plant_growth, plant_recipe, plant_species, scene::THIN_FOLIAGE};
 use std::{fs, path::Path};
@@ -75,6 +75,9 @@ struct High {
     parts: Vec<(Vec<Vec3>, Vec<Vec3>, Vec<u32>)>,
     /// Placement, normal matrix, part, needles, young twig.
     instances: Vec<(Mat4, Mat3, u32, bool, bool)>,
+    /// Grown brushes end with this many four-corner blades (broad or needle).
+    /// Other recipes do not promise a layout for individual leaves.
+    brush: Option<(usize, bool)>,
     crown_radius: f32,
     crown_top: f32,
     bark: [f32; 3],
@@ -88,6 +91,7 @@ impl High {
     fn from_plant(kind: &str, age: u32, seed: u64, size: f32, plant: Option<&plant_growth::Plant>) -> Result<Self, String> {
         let growth = profile(kind);
         let grown = growth.is_some();
+        let brush = growth.as_ref().map(|(_, look, _)| (look.brush_needles as usize, look.leaf > 0.));
         let assembly = if let Some((rules, look, _)) = growth {
             let grown;
             let plant = match plant {
@@ -137,18 +141,38 @@ impl High {
                 (m, Mat3::from_mat4(m).inverse().transpose(), i.part, needles, twig)
             })
             .collect();
-        Ok(Self { parts, instances, crown_radius, crown_top, bark, tones })
+        Ok(Self { parts, instances, brush, crown_radius, crown_top, bark, tones })
     }
     fn triangles(&self) -> usize {
         self.instances.iter().map(|i| self.parts[i.2 as usize].2.len() / 3).sum()
     }
-    fn each(&self, i: usize, mut f: impl FnMut([Vec3; 3], [Vec3; 3])) {
+    // plant_growth_assembly::tuft ends each brush with one tetrahedron per
+    // blade. The leading stalk prisms on a spruce remain rigid, even though
+    // they share its foliage material. All four faces share one pivot and phase.
+    fn blade(&self, i: usize, vertex: usize) -> Option<(Vec3, f32, f32)> {
+        let (count, broad) = self.brush?;
+        let (m, _, part, foliage, _) = self.instances[i];
+        if !foliage { return None; }
+        let positions = &self.parts[part as usize].0;
+        let first = positions.len().checked_sub(4 * count)?;
+        let blade = vertex.checked_sub(first)? / 4;
+        let v = &positions[first + blade * 4..];
+        let (base, tip) = if broad {
+            (v[0], v[2]) // folded blade's midrib
+        } else {
+            ((v[0] + v[1] + v[2]) / 3., v[3]) // centre of the needle's base
+        };
+        let length = m.transform_vector3(tip - base).length();
+        Some((m.transform_point3(base), length, hash(i as u32, blade as u32)))
+    }
+    fn each(&self, i: usize, mut f: impl FnMut([Vec3; 3], [Vec3; 3], usize)) {
         let (m, nm, part, ..) = &self.instances[i];
         let (pos, nor, idx) = &self.parts[*part as usize];
         for t in idx.chunks_exact(3) {
             f(
                 [0, 1, 2].map(|k| m.transform_point3(pos[t[k] as usize])),
                 [0, 1, 2].map(|k| (*nm * nor[t[k] as usize]).normalize_or(Vec3::Y)),
+                t[0] as usize,
             );
         }
     }
@@ -279,6 +303,7 @@ struct Atlas {
     /// Normal times coverage.
     normal: Vec<Vec3>,
     texel: f32,
+    wind: Option<image::RgbaImage>,
 }
 impl Atlas {
     /// Bilinear inside one card's rectangle.
@@ -299,6 +324,70 @@ impl Atlas {
         }
         let a = c[3].max(1e-6);
         ([c[0] / a, c[1] / a, c[2] / a], c[3], n.normalize_or(Vec3::Y))
+    }
+}
+
+// Fits even frame::NORMAL_SIZE on small-texture targets. Linear RGBA8,
+// with a neutral vector and zero length for twigs and empty atlas space.
+const WIND_SIZE: u32 = 512;
+const RIGID: [u8; 4] = [128, 128, 0, 0];
+
+fn wind_pixel(offset_uv: Vec2, length: f32, phase: f32) -> [u8; 4] {
+    let component = |x: f32| (128. + x * (16. * 255.)).round() as u8;
+    [component(offset_uv.x), component(offset_uv.y),
+     ((length / 0.16).clamp(0.1, 1.) * 255.).round() as u8, (phase * 255.).round() as u8]
+}
+
+// Select the closest visible subsample to each texel centre. Mixing a
+// foreground blade's phase or pivot with a neighbour's would pin neither.
+fn wind_tile(image: &mut image::RgbaImage, side: usize, rect: [usize; 4], raster: &Raster, hits: &[[u8; 4]]) {
+    let [x, y, w, h] = rect;
+    let ss = raster.w / w;
+    let step = side / image.width() as usize;
+    // Own only texels centred inside this rectangle, even for unaligned edges.
+    let edge = |p: usize| p.saturating_sub(step / 2).div_ceil(step);
+    let (left, top) = (edge(x), edge(y));
+    let (width, height) = (edge(x + w) - left, edge(y + h) - top);
+    let mut tile = vec![None; width * height];
+    let span = ss * step;
+    for j in 0..height {
+        for i in 0..width {
+            let (x0, y0) = ((left + i) * span, (top + j) * span);
+            let mut best = usize::MAX;
+            for sy in y0.max(y * ss)..(y0 + span).min((y + h) * ss) {
+                for sx in x0.max(x * ss)..(x0 + span).min((x + w) * ss) {
+                    let at = (sy - y * ss) * raster.w + sx - x * ss;
+                    if !raster.z[at].is_finite() { continue; }
+                    let dx = (2 * (sx - x0) + 1).abs_diff(span);
+                    let dy = (2 * (sy - y0) + 1).abs_diff(span);
+                    let d = dx * dx + dy * dy;
+                    if d < best {
+                        best = d;
+                        tile[j * width + i] = Some(hits[at]);
+                    }
+                }
+            }
+        }
+    }
+    // Extend only the motion field into a two-texel rim. Read from the
+    // original tile so a sample can neither propagate nor cross a card seam.
+    for j in 0..height {
+        for i in 0..width {
+            let mut pixel = tile[j * width + i];
+            if pixel.is_none() {
+                let mut best = 6;
+                for sy in j.saturating_sub(2)..(j + 3).min(height) {
+                    for sx in i.saturating_sub(2)..(i + 3).min(width) {
+                        let d = sx.abs_diff(i).pow(2) + sy.abs_diff(j).pow(2);
+                        if d < best && tile[sy * width + sx].is_some() {
+                            best = d;
+                            pixel = tile[sy * width + sx];
+                        }
+                    }
+                }
+            }
+            image.put_pixel((left + i) as u32, (top + j) as u32, image::Rgba(pixel.unwrap_or(RIGID)));
+        }
     }
 }
 
@@ -373,7 +462,7 @@ fn sprays(high: &High, owner: usize, foliage_triangles: usize) -> Vec<Spray> {
         // Each brush spans its shoot and its needles' reach around it.
         let mut points = Vec::new();
         for &i in brushes {
-            high.each(i, |p, _| points.extend(p));
+            high.each(i, |p, _, _| points.extend(p));
         }
         // The first axis runs along the group's twigs, tip ahead, so a twig
         // in a shared texture lies along the limb of whichever group wears it.
@@ -441,7 +530,9 @@ fn bake_family(trees: Vec<(&High, Mesh, usize)>, side: usize, textures: usize) -
         }
         texel *= 1.05;
     }
-    let mut atlas = Atlas { side, rgba: vec![[0.; 4]; side * side], normal: vec![Vec3::ZERO; side * side], texel };
+    let wind = (side == 2048 && trees[0].0.brush.is_some())
+        .then(|| image::RgbaImage::from_pixel(WIND_SIZE, WIND_SIZE, image::Rgba(RIGID)));
+    let mut atlas = Atlas { side, rgba: vec![[0.; 4]; side * side], normal: vec![Vec3::ZERO; side * side], texel, wind };
     const SS: usize = 4;
     for (index, card) in cards.iter().enumerate() {
         let spray = &sprays[chosen[index / 2]];
@@ -450,6 +541,7 @@ fn bake_family(trees: Vec<(&High, Mesh, usize)>, side: usize, textures: usize) -
         let mut raster = Raster::new(w, h);
         let mut colour = vec![[0f32; 3]; w * h];
         let mut normal = vec![Vec3::ZERO; w * h];
+        let mut hits = atlas.wind.as_ref().map(|_| vec![RIGID; w * h]);
         let scale = SS as f32 / texel;
         for &i in &spray.members {
             // A shared texture keeps only the twigs that run along the limb:
@@ -458,20 +550,32 @@ fn bake_family(trees: Vec<(&High, Mesh, usize)>, side: usize, textures: usize) -
             if textures != 0 && !needles && m.transform_vector3(Vec3::Y).normalize_or_zero().dot(card.u) < 0.9 {
                 continue;
             }
-            high.each(i, |p, n| {
-                let s = p.map(|p| {
-                    let q = p - card.corner;
-                    Vec3::new(q.dot(card.u) * scale, q.dot(card.v) * scale, -q.dot(card.n))
-                });
+            let project = |p: Vec3| {
+                let q = p - card.corner;
+                Vec3::new(q.dot(card.u) * scale, q.dot(card.v) * scale, -q.dot(card.n))
+            };
+            high.each(i, |p, n, vertex| {
+                let s = p.map(project);
+                let blade = hits.as_ref().and_then(|_| high.blade(i, vertex))
+                    .map(|(base, length, phase)| (project(base).truncate(), length, phase));
                 let albedo = high.tone(i);
                 // Normals are kept in the card's frame, so another group can wear them.
                 let n = n.map(|n| Vec3::new(n.dot(card.u), n.dot(card.v), n.dot(card.n)));
                 raster.tri(s, |at, b| {
                     colour[at] = albedo;
                     normal[at] = n[0] * b[0] + n[1] * b[1] + n[2] * b[2];
+                    if let Some(hits) = &mut hits {
+                        hits[at] = blade.map_or(RIGID, |(base, length, phase)| {
+                            let point = Vec2::new((at % w) as f32 + 0.5, (at / w) as f32 + 0.5);
+                            wind_pixel((point - base) / (side * SS) as f32, length, phase)
+                        });
+                    }
                     true
                 });
             });
+        }
+        if let (Some(wind), Some(hits)) = (&mut atlas.wind, hits) {
+            wind_tile(wind, side, card.rect, &raster, &hits);
         }
         for y in 0..card.rect[3] {
             for x in 0..card.rect[2] {
@@ -518,6 +622,50 @@ fn sharing_textures_preserves_each_sprays_shape() {
     for (a, b) in shared.cards.iter().zip(&unique.cards) {
         assert_eq!((a.corner, a.u, a.v, a.size, a.tint), (b.corner, b.u, b.v, b.size, b.tint));
     }
+}
+
+#[test]
+fn blade_wind_uses_one_pivot_and_phase_per_tetrahedron() {
+    for species in ["silver_birch", "spruce"] {
+        let high = High::grow(species, 8, 18, 1.).unwrap();
+        let i = high.instances.iter().position(|inst| inst.3).unwrap();
+        let (m, _, part, ..) = high.instances[i];
+        let pos = &high.parts[part as usize].0;
+        let first = if species == "spruce" { 6 * 8 } else { 0 };
+        let axis = high.blade(i, first).unwrap();
+        let base = if first == 0 { pos[0] } else {
+            assert!(high.blade(i, first - 1).is_none());
+            (pos[first] + pos[first + 1] + pos[first + 2]) / 3.
+        };
+        assert_eq!(axis.0, m.transform_point3(base));
+        assert!(axis.1 > 0.);
+        for corner in 1..4 {
+            assert_eq!(high.blade(i, first + corner), Some(axis));
+        }
+        assert_ne!(high.blade(i, first + 4).unwrap().2, axis.2);
+    }
+}
+
+#[test]
+fn wind_preserves_phase_and_pads_only_inside_each_tile() {
+    let a = wind_pixel(Vec2::new(0.012, -0.012), 0.08, 0.25);
+    assert_eq!(a, [177, 79, 128, 64]);
+    let b = wind_pixel(Vec2::ZERO, 0.25, 0.75);
+    assert_eq!(b, [128, 128, 255, 191]);
+    // Four source samples per axis in one output pixel. Two blades share
+    // the footprint, with a twig between it and the empty edge of the card.
+    let mut image = image::RgbaImage::from_pixel(8, 8, image::Rgba(RIGID));
+    let mut raster = Raster::new(24, 4);
+    let mut hits = vec![RIGID; 24 * 4];
+    for (x, y, value) in [(0, 0, b), (1, 1, a), (17, 1, RIGID)] {
+        let at = y * 24 + x;
+        raster.z[at] = 0.;
+        hits[at] = value;
+    }
+    wind_tile(&mut image, 32, [4, 4, 24, 4], &raster, &hits);
+    let row: Vec<_> = (0..8).map(|x| image.get_pixel(x, 1).0).collect();
+    assert_eq!(row, [RIGID, a, a, a, RIGID, RIGID, RIGID, RIGID]);
+    assert!(image.rows().next().unwrap().all(|p| p.0 == RIGID));
 }
 
 struct Camera {
@@ -568,7 +716,7 @@ impl Frame {
     }
     fn high(&mut self, camera: &Camera, high: &High) {
         for i in 0..high.instances.len() {
-            high.each(i, |p, n| {
+            high.each(i, |p, n, _| {
                 let Some(s) = camera.triangle(p) else { return };
                 let albedo = high.albedo(i, p[0]);
                 let colour = &mut self.colour;
@@ -659,6 +807,11 @@ fn export_atlas<'a>(atlas: &Atlas, cards: impl Iterator<Item = &'a Card>, path: 
             let opaque = p[3] > hash(i as u32, 0x51ed);
             image.put_pixel((i % side) as u32, (i / side) as u32, image::Rgba([c[0], c[1], c[2], if opaque { 255 } else { 0 }]));
         }
+    }
+    if let Some(wind) = &atlas.wind {
+        let mut name = path.as_os_str().to_owned();
+        name.push("-wind.png");
+        wind.save(name).map_err(|e| e.to_string())?;
     }
     image.save(path.with_extension("png")).map_err(|e| e.to_string())
 }

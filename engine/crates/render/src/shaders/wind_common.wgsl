@@ -21,7 +21,7 @@ fn triangle_wind(owner: u32, root_y: f32, packed: u32) -> vec3<f32> {
         let member = wind_coefficients[first + min(packed >> 24u, last)];
         return vec3<f32>(member.xy, member.w);
     }
-    return vec3<f32>(w.xy + leaf_shear(w.w, packed >> 24u), root_y);
+    return vec3<f32>(w.xy, root_y);
 }
 fn triangle_wind_position(w: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
     return p + vec3<f32>(w.x, 0.0, w.y) * (p.y - w.z);

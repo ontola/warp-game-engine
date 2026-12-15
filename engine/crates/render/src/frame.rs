@@ -1402,6 +1402,7 @@ pub struct Renderer {
     hair: Option<std::sync::Mutex<crate::humans::PlayerStrands>>,
     /// Topology, cluster table and skinned actor ranges for skinned motion.
     motion_geometry: (crate::topology::Topology, wgpu::Buffer, Vec<[u32; 3]>),
+    motion_leaf_maps: crate::motion::LeafMaps,
     debris: Option<crate::debris::DebrisRenderer>,
     procedural_terrain: Option<crate::procedural_terrain::TerrainRenderer>,
     pub(crate) crowd: Option<crate::crowd::CrowdRenderer>,
@@ -3480,6 +3481,9 @@ impl Renderer {
             baked_animations,
             skinning,
             hair,
+            motion_leaf_maps: crate::motion::LeafMaps {
+                tables: scene_tables.buffer.clone(), atlas: normals_view.clone(), sampler: samp.clone(),
+            },
             motion_geometry: (topology.clone(), clusters.clone(),
                 scene.skinning.actors.iter().map(|a| [a.owner, a.first_vertex, a.vertex_count]).collect()),
             debris,
@@ -4862,7 +4866,7 @@ impl Renderer {
     fn motion_renderer(&self, gpu: &Gpu) -> Result<crate::motion::MotionRenderer, String> {
         let (topology, clusters, skinned) = &self.motion_geometry;
         crate::motion::MotionRenderer::with_geometry(gpu, &self.instance_buffer, self.wind.buffer(), self.instances as usize,
-            Some(crate::motion::Geometry { topology, clusters, skinned }))
+            Some(crate::motion::Geometry { topology, clusters, skinned, leaves: Some(self.motion_leaf_maps.clone()) }))
     }
 
     pub fn upscale_status(&self) -> crate::upscale::UpscaleStatus {

@@ -1,8 +1,8 @@
 //! Bounded affine plant wind, evaluated once per instance on the GPU.
 //!
 //! All views, cluster LODs, depth shadows and deferred reconstruction consume
-//! one coefficient buffer. No CPU plant transforms or per-vertex trigonometry.
-//! Card leaves mix two faster modes over the trunk sway. Canopy and far-grass
+//! one coefficient buffer. Card geometry follows the wood. Each projected
+//! blade has its own pivot in the mask. Canopy and far-grass
 //! density remain mean rest-pose fields; experimental volume-tree owners stay
 //! static until their density sampling supports the identical deformation.
 use crate::Gpu;
@@ -282,19 +282,18 @@ impl Cache {
     }
 }
 
-// The two triangles of a folded spray share an atlas rectangle even if
-// clustering changes the corner order or puts them in separate clusters.
-// Store two signed mixing weights in the spare triangle byte. The zero
-// byte remains reserved for rigid wood. No asset or vertex format change.
-fn spray_tag(uv: [[f32; 2]; 3]) -> u32 {
-    let uv = uv.map(Vec2::from);
-    let lo = uv[0].min(uv[1]).min(uv[2]);
-    let hi = uv[0].max(uv[1]).max(uv[2]);
-    let center = (lo + hi) * 0.5;
-    let angle = (center.x * 17.0 + center.y * 31.0) * std::f32::consts::TAU;
-    let (a, b) = angle.sin_cos();
-    let digit = |x: f32| (8.0 + 7.0 * x).round() as u32;
-    (digit(a) | (digit(b) << 4)) << 24
+// Both halves of a folded spray share the long UV diagonal. Hash its
+// rest-space midpoint too: different sprays reuse the same atlas rectangle.
+// The order of the corners and the cluster split do not enter the phase.
+fn spray_tag(corners: [(Vec2, Vec3); 3]) -> u32 {
+    let (a, b) = [(0, 1), (1, 2), (2, 0)].into_iter().max_by_key(|&(a, b)| {
+        corners[a].0.distance_squared(corners[b].0).to_bits()
+    }).unwrap();
+    let uv = corners[a].0 + corners[b].0;
+    let p = corners[a].1 + corners[b].1;
+    let phase = uv.dot(Vec2::new(8.5, 15.5)) + p.dot(Vec3::new(0.71, 0.53, 1.13));
+    // Reserve zero for wood.
+    (1 + (phase.rem_euclid(1.) * 255.) as u32).min(255) << 24
 }
 
 impl crate::scene::Scene {
@@ -315,12 +314,13 @@ impl crate::scene::Scene {
             if self.materials[c.material as usize].flags & leaves != leaves { continue; }
             let start = c.first_tri as usize;
             for packed in &mut self.tris[start..start + c.tri_count as usize] {
-                let uv = [0, 8, 16].map(|shift| {
+                let corners = [0, 8, 16].map(|shift| {
                     let local = (*packed >> shift) & 255u32;
                     let v = self.cluster_verts[(c.first_vert + local) as usize];
-                    self.vertices[v as usize].uv
+                    let v = &self.vertices[v as usize];
+                    (Vec2::from(v.uv), Vec3::from(v.pos))
                 });
-                *packed = (*packed & 0x00ff_ffff) | spray_tag(uv);
+                *packed = (*packed & 0x00ff_ffff) | spray_tag(corners);
                 tagged = true;
             }
         }
@@ -578,11 +578,13 @@ mod tests {
         let mut tags = std::collections::BTreeSet::new();
         for i in 0..20 {
             let x = i as f32 * 0.045;
-            let [a,b,c,d] = [[x,0.25], [x+0.04,0.25], [x+0.04,0.5], [x,0.5]];
+            let [a,b,c,d] = [[x,0.25], [x+0.04,0.25], [x+0.04,0.5], [x,0.5]]
+                .map(|uv| (Vec2::from(uv), Vec3::ZERO));
             let tag = spray_tag([a,b,c]);
             assert_eq!(tag, spray_tag([c,d,a]));
             assert_eq!(tag, spray_tag([b,a,d]));
             assert_eq!(tag, spray_tag([d,c,b]));
+            assert_ne!(tag, spray_tag([a,b,c].map(|(uv, p)| (uv, p + Vec3::Y))));
             assert_ne!(tag, 0);
             assert_eq!(tag & 0x00ff_ffff, 0);
             tags.insert(tag);

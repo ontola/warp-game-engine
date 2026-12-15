@@ -925,6 +925,15 @@ fn shipped_trees_use_the_vegetation_cook_and_fit_the_city_triangle_budgets() {
         assert_eq!(forest.len(), 3 * assets::woodland::VARIANTS);
         assert_eq!(oaks.len(), assets::woodland::VARIANTS);
         assert_eq!(scene.textures.len(), 4, "share one atlas per species across arrangements");
+        for t in &scene.textures {
+            if tier == "standard" {
+                let map = t.normal.as_ref().expect("standard foliage needs its blade pivots");
+                assert_eq!(map.dimensions(), (512, 512));
+                assert!(map.pixels().any(|p| p[2] > 0 && p[0] != 128 && p[1] != 128));
+            } else {
+                assert!(t.normal.is_none(), "phone foliage keeps just its albedo");
+            }
+        }
     }
 }
 

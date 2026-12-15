@@ -48,6 +48,9 @@ struct Cluster {
 };
 @group(0) @binding(16) var<storage,read> topology: array<u32>;
 @group(0) @binding(17) var<storage,read> clusters: array<Cluster>;
+@group(0) @binding(18) var<storage,read> motion_tables: array<vec4<u32>>;
+@group(0) @binding(19) var blade_atlas: texture_2d_array<f32>;
+@group(0) @binding(20) var blade_sampler: sampler;
 struct MotionOut { @location(0) vector: vec2<f32>, @location(1) depth: f32, @location(2) bias: f32 };
 @vertex fn motion_vs(@builtin(vertex_index) index:u32)->@builtin(position) vec4<f32> {
     return vec4<f32>(array<vec2<f32>,3>(vec2<f32>(-1.0,-1.0),vec2<f32>(3.0,-1.0),vec2<f32>(-1.0,3.0))[index],0.0,1.0);
@@ -94,6 +97,43 @@ fn previous_skinned_local(owner:u32,local:vec3<f32>,cluster:u32,tri:u32)->vec4<f
     return vec4<f32>(old[0]*(1.0-b1-b2)+old[1]*b1+old[2]*b2,1.0);
 }
 
+// Match the card mask's inverse rotation. Find the texel visible now and
+// carry its UV displacement back through the same triangle into model space.
+// Only a moving, resident leaf map needs vertex reads and one atlas sample.
+fn previous_card_local(local: vec3<f32>, cl: Cluster, packed: u32, pulse: vec2<f32>) -> vec3<f32> {
+    let at = motion_tables[0].x + 2u * cl.material;
+    let layer = bitcast<i32>(motion_tables[at].w);
+    let params = motion_tables[at + 1u];
+    if !has_leaf_map(params.y, layer, bitcast<f32>(params.z)) { return local; }
+    // Same residency floor as normal_lod_floor in the cutout raster.
+    let maps = motion_tables[motion_tables[2].w];
+    if u32(layer) >= maps.z || bitcast<f32>(motion_tables[maps.x + u32(layer)].z) > 0.0 { return local; }
+
+    var points: array<vec3<f32>, 3>;
+    var tex: array<vec2<f32>, 3>;
+    for (var k = 0u; k < 3u; k++) {
+        let v = 8u * topology[motion.skin.y + cl.first_vert + ((packed >> (8u * k)) & 255u)];
+        points[k] = bitcast<vec3<f32>>(vec3<u32>(topology[v], topology[v+1u], topology[v+2u]));
+        tex[k] = bitcast<vec2<f32>>(vec2<u32>(topology[v+6u], topology[v+7u]));
+    }
+    let e1 = points[1] - points[0];
+    let e2 = points[2] - points[0];
+    let d1 = tex[1] - tex[0];
+    let d2 = tex[2] - tex[0];
+    let n = cross(e1, e2);
+    let area2 = dot(n, n);
+    let det = d1.x*d2.y - d1.y*d2.x;
+    if !(area2 > 1e-24 && abs(det) > 1e-12) { return local; }
+    let d = local - points[0];
+    let b1 = clamp(dot(cross(d, e2), n) / area2, 0.0, 1.0);
+    let b2 = clamp(dot(cross(e1, d), n) / area2, 0.0, 1.0 - b1);
+    let uv = tex[0] + b1*d1 + b2*d2;
+    let blade = textureSampleLevel(blade_atlas, blade_sampler, uv, layer, 0.0);
+    let tag = packed >> 24u;
+    let shift = leaf_lookup(pulse.x, tag, blade).xy - leaf_lookup(pulse.y, tag, blade).xy;
+    return local + (e1 * (shift.x*d2.y - shift.y*d2.x) + e2 * (d1.x*shift.y - d1.y*shift.x)) / det;
+}
+
 fn previous_source_point(owner:u32,world:vec3<f32>,cluster:u32,tri:u32)->vec4<f32> {
     let slot=member_slot(owner);
     if slot>=arrayLength(&current_instances) || slot>=arrayLength(&previous_instances)
@@ -110,13 +150,14 @@ fn previous_source_point(owner:u32,world:vec3<f32>,cluster:u32,tri:u32)->vec4<f3
     var prior = bitcast<vec4<f32>>(previous_wind[slot]);
     var pivot = now.r1.w;
     var prior_pivot = old.r1.w;
+    // Keep the owner pulses before a batch lookup replaces w with the
+    // planting's root height, which can also be negative.
+    let pulses = vec2<f32>(current.w, prior.w);
+    var packed = 0u;
     if current.w != 0.0 || prior.w != 0.0 {
         if cluster >= arrayLength(&clusters) || tri >= clusters[cluster].tri_count { return vec4<f32>(0.0); }
-        let member = topology[motion.skin.z + clusters[cluster].first_tri + tri] >> 24u;
-        // The same byte selects a leaf response on ordinary card trees
-        // and a planting on terminal batches. Decode before changing pivots.
-        current = vec4<f32>(current.xy + leaf_shear(current.w, member), current.zw);
-        prior = vec4<f32>(prior.xy + leaf_shear(prior.w, member), prior.zw);
+        packed = topology[motion.skin.z + clusters[cluster].first_tri + tri];
+        let member = packed >> 24u;
         if current.w > 0.0 {
             let first = u32(current.w);
             let last = u32(current_wind[first - 1u].w) - 1u;
@@ -135,6 +176,23 @@ fn previous_source_point(owner:u32,world:vec3<f32>,cluster:u32,tri:u32)->vec4<f3
     let determinant=dot(now.r0.xyz,co0);
     if !(abs(determinant)>1e-12 && abs(determinant)<1e20) {return vec4<f32>(0.0);}
     let local=(co0*rest.x+co1*rest.y+co2*rest.z)/determinant;
+    // A live blade is rigid about its own local attachment. Remove the
+    // current blade pose and apply the previous one inside the old branch.
+    if (owner & VIRTUAL_MEMBER) != 0u && cluster < arrayLength(&clusters)
+        && (clusters[cluster].pad & LIVE_BLADE_CLUSTER) != 0u && tri < clusters[cluster].tri_count {
+        let cl = clusters[cluster];
+        let first = topology[motion.skin.z + cl.first_tri + tri] & 255u;
+        let v = topology[motion.skin.y + cl.first_vert + first] * 8u;
+        let blade_uv = vec2<f32>(bitcast<f32>(topology[v+6u]), bitcast<f32>(topology[v+7u]));
+        if live_leaf_uv(blade_uv) {
+            let current_id = member_template(current_instances[slot], owner);
+            let old_id = member_template(previous_instances[slot], owner);
+            let a = live_leaf_pose(blade_uv, current_wind[current_id].w, rest_root(now).xz);
+            let b = live_leaf_pose(blade_uv, bitcast<vec4<f32>>(previous_wind[old_id]).w, rest_root(old).xz);
+            let unturned = live_leaf_point(local, vec4<f32>(a.xyz, -a.w));
+            return vec4<f32>(transform(old, live_leaf_point(unturned, b)), 1.0);
+        }
+    }
     // Skinned vertices change object-space shape: follow the triangle.
     if (now.flags&64u)!=0u {
         if cluster==0xffffffffu {return vec4<f32>(0.0);}
@@ -142,7 +200,12 @@ fn previous_source_point(owner:u32,world:vec3<f32>,cluster:u32,tri:u32)->vec4<f3
         if before.w==0.0 {return before;}
         return vec4<f32>(transform(old,before.xyz),1.0);
     }
-    return vec4<f32>(deform(transform(old,local),prior_pivot,prior.xy),1.0);
+    var old_local = local;
+    // A zero pulse on either side is a transition to or from frozen wind.
+    if (packed >> 24u) != 0u && pulses.x != pulses.y && max(pulses.x, pulses.y) <= 0.0 {
+        old_local = previous_card_local(local, clusters[cluster], packed, pulses);
+    }
+    return vec4<f32>(deform(transform(old,old_local),prior_pivot,prior.xy),1.0);
 }
 
 // Previous-frame clip position of the second visible surface under a mixed

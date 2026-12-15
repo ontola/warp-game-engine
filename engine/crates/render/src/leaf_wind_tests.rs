@@ -33,13 +33,14 @@ fn card_leaves_flutter_inside_shared_wind_bounds() {
     });
     // Record one second, then freeze, wake and disable. A second seat near
     // the tree must keep both the trunk and the leaves moving for both views.
-    const SAMPLES: usize = 25;
-    const COUNT: usize = SAMPLES + 3;
+    const SAMPLES: usize = 61;
+    const COUNT: usize = SAMPLES + 4;
     let history = buffer(COUNT as u64 * 16, Usage::COPY_DST | Usage::STORAGE);
     let far = Vec3::Z * 150.;
     let mut state = WindState { strength: 0.35, tree_shear: 0.045, ..Default::default() };
     for i in 0..COUNT {
-        let cameras = [far, Vec3::ZERO];
+        let near = if i == SAMPLES + 2 { Vec3::Z * 50. } else { Vec3::ZERO };
+        let cameras = [far, near];
         let seats = if i == SAMPLES { 1 } else { 2 };
         wind.set_freeze(&gpu, Some(WindFreeze::DEFAULT), &cameras[..seats]);
         state.time_seconds = i as f64 / (SAMPLES - 1) as f64;
@@ -55,13 +56,23 @@ fn card_leaves_flutter_inside_shared_wind_bounds() {
     // deformation as raster and shadow passes, with a single GPU readback.
     let source = format!(r#"{}
         @group(0) @binding(0) var<storage, read_write> results: array<vec4<f32>>;
-        @compute @workgroup_size(32) fn probe(@builtin(local_invocation_index) i: u32) {{
+        @compute @workgroup_size(128) fn probe(@builtin(local_invocation_index) i: u32) {{
             if i >= arrayLength(&wind_coefficients) {{ return; }}
             let tip = vec3<f32>(0., 10., 0.);
             let a = triangle_wind_position(triangle_wind(i, 0., {wood}u), tip);
             let b = triangle_wind_position(triangle_wind(i, 0., {spray}u), tip);
-            results[2u*i] = vec4<f32>(a.xz, b.xz);
-            results[2u*i+1u] = wind_coefficients[i];
+            let pulse = wind_coefficients[i].w;
+            let tag = {spray}u >> 24u;
+            let pin = vec2<f32>(128.0 / 255.0);
+            let root = leaf_lookup(pulse, tag, vec4<f32>(pin, 1.0, 0.4));
+            let blade = vec4<f32>(pin + vec2<f32>(0.16, 0.0), 1.0, 0.4);
+            let twig = leaf_lookup(pulse, tag, vec4<f32>(blade.xy, 0.0, 0.4));
+            let slow = leaf_lookup(pulse, tag, blade);
+            let fast = leaf_lookup(pulse, tag, vec4<f32>(blade.xy, 0.1, 0.4));
+            results[4u*i] = vec4<f32>(a.xz, b.xz);
+            results[4u*i+1u] = wind_coefficients[i];
+            results[4u*i+2u] = vec4<f32>(root.xy, twig.xy);
+            results[4u*i+3u] = vec4<f32>(slow.xy, slow.z, fast.z);
         }}"#, common_source());
     let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: None, source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -70,7 +81,7 @@ fn card_leaves_flutter_inside_shared_wind_bounds() {
         label: None, layout: None, module: &module, entry_point: Some("probe"),
         compilation_options: Default::default(), cache: None,
     });
-    let bytes = COUNT as u64 * 32;
+    let bytes = COUNT as u64 * 64;
     let output = buffer(bytes, Usage::STORAGE | Usage::COPY_SRC);
     let read = buffer(bytes, Usage::COPY_DST | Usage::MAP_READ);
     let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -91,22 +102,30 @@ fn card_leaves_flutter_inside_shared_wind_bounds() {
     read.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
     gpu.wait();
     let data = read.slice(..).get_mapped_range().unwrap();
-    let rows: &[[f32; 8]] = bytemuck::cast_slice(&data);
-    assert_eq!(rows[SAMPLES], [0.; 8], "frozen");
+    let rows: &[[f32; 16]] = bytemuck::cast_slice(&data);
+    assert_eq!(rows[SAMPLES], [0.; 16], "frozen");
     assert_ne!(rows[SAMPLES + 1][7], 0., "second camera wakes the leaves");
-    assert_eq!(rows[SAMPLES + 2], [0.; 8], "wind off clears both modes");
-    let mut trunk = Vec::new();
-    let mut flutter = Vec::new();
-    for &[x, z, lx, lz, sx, sz, bound, _] in &rows[..SAMPLES] {
-        let wood = Vec2::new(x, z);
-        let tip = Vec2::new(lx, lz);
-        assert!(wood.distance(Vec2::new(sx, sz) * 10.) < 1e-6, "wood must only sway");
-        assert!(tip.length() <= bound + 1e-6 && wood.length() <= bound + 1e-6);
-        trunk.push(wood);
-        flutter.push(tip - wood);
+    assert_eq!(rows[SAMPLES + 2][7], 0., "distant flutter fades first");
+    assert!(rows[SAMPLES + 2][6] > 0., "wood still sways at 50 m");
+    assert_eq!(rows[SAMPLES + 3], [0.; 16], "wind off clears both modes");
+    let samples = &rows[..SAMPLES];
+    let mut peak = 0f32;
+    for r in samples {
+        let wood = Vec2::new(r[0], r[1]);
+        assert_eq!(&r[..2], &r[2..4], "whole card follows the branch at any height");
+        assert!(wood.distance(Vec2::new(r[4], r[5]) * 10.) < 1e-6);
+        assert!(wood.length() <= r[6] + 1e-6);
+        assert!(r[7] < 0.);
+        assert_eq!(r[8..12], [0.; 4], "no flutter at the attachment or on a twig");
+        let delta = Vec2::new(r[12], r[13]);
+        assert!(((Vec2::X * 0.01 + delta).length() - 0.01).abs() < 0.00001);
+        peak = peak.max(delta.length());
     }
-    let travel = |p: &[Vec2]| p.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
-    let (slow, fast) = (travel(&trunk), travel(&flutter));
-    eprintln!("tip at 10 m, strength 0.35, 24 intervals: trunk {slow:.4} m, leaf relative to trunk {fast:.4} m");
-    assert!(slow > 0.001 && fast > 0.25 && fast > 5. * slow, "trunk {slow} m, leaf relative to trunk {fast} m");
+    let crossings = |k: usize| samples.windows(2)
+        .filter(|pair| pair[0][k].is_sign_positive() != pair[1][k].is_sign_positive()).count();
+    eprintln!("strength 0.35, 60 intervals, long/short zero crossings: {}/{}, peak tip displacement {:.1}% of radius",
+        crossings(14), crossings(15), 100. * peak / 0.01);
+    assert!((8..=9).contains(&crossings(14)) && (15..=16).contains(&crossings(15)));
+    assert!((0.001..0.0025).contains(&peak));
+    assert_ne!(samples[0][..2], samples[SAMPLES - 1][..2], "wood still sways");
 }

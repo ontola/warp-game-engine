@@ -1308,6 +1308,18 @@ fn pos_of(v: u32) -> vec3<f32> {
     return vec3<f32>(vertex_f32(v), vertex_f32(v + 1u), vertex_f32(v + 2u));
 }
 
+// Every vertex of an identified blade carries the same local pivot.
+fn source_blade_pose(id: u32, inst: Instance, flags: u32, vertex: u32) -> vec4<f32> {
+    if (id & VIRTUAL_MEMBER) != 0u && (flags & LIVE_BLADE_CLUSTER) != 0u {
+        let uv = vec2<f32>(vertex_f32(vertex + 6u), vertex_f32(vertex + 7u));
+        if live_leaf_uv(uv) {
+            let template_id = member_template(instances[member_owner(id)], id);
+            return live_leaf_pose(uv, wind_coefficients[template_id].w, vec2<f32>(inst.r0.w, inst.r2.w));
+        }
+    }
+    return vec4<f32>(0.0);
+}
+
 fn xform(inst: Instance, p: vec3<f32>) -> vec3<f32> {
     let q = vec4<f32>(p, 1.0);
     return vec3<f32>(dot(inst.r0, q), dot(inst.r1, q), dot(inst.r2, q));
@@ -3458,9 +3470,10 @@ fn full_pixel(wid: vec3<u32>, lid: vec3<u32>, local: u32) -> FullPixel {
     }
     // Match the actual deformed raster triangle before ray intersection and
     // texture derivatives. Rest-pose reconstruction would slide UVs and light.
-    let p0 = triangle_wind_position(gust, xform(inst, pos_of(vi[0])));
-    let p1 = triangle_wind_position(gust, xform(inst, pos_of(vi[1])));
-    let p2 = triangle_wind_position(gust, xform(inst, pos_of(vi[2])));
+    let blade_pose = source_blade_pose(vis.x, inst, cl.pad, vi[0]);
+    let p0 = triangle_wind_position(gust, xform(inst, live_leaf_point(pos_of(vi[0]), blade_pose)));
+    let p1 = triangle_wind_position(gust, xform(inst, live_leaf_point(pos_of(vi[1]), blade_pose)));
+    let p2 = triangle_wind_position(gust, xform(inst, live_leaf_point(pos_of(vi[2]), blade_pose)));
     // Ray-triangle intersection for perspective-correct barycentrics.
     let e1 = p1 - p0;
     let e2 = p2 - p0;
@@ -3481,6 +3494,7 @@ fn full_pixel(wid: vec3<u32>, lid: vec3<u32>, local: u32) -> FullPixel {
         n += vec3<f32>(vertex_f32(v + 3u), vertex_f32(v + 4u), vertex_f32(v + 5u)) * w[k];
         uv += vec2<f32>(vertex_f32(v + 6u), vertex_f32(v + 7u)) * w[k];
     }
+    if blade_pose.w != 0.0 { n = live_leaf_turn(n, blade_pose.w); }
     let authored_normal = n;
     n = normalize(triangle_wind_normal(gust, xform_dir(inst, n)));
     let geo_n = normalize(cross(e1, e2));
@@ -3522,6 +3536,13 @@ fn full_pixel(wid: vec3<u32>, lid: vec3<u32>, local: u32) -> FullPixel {
     fp.dy *= mip_scale;
     let duv_x = uv_at(fp.dx, e1, e2, vi) ;
     let duv_y = uv_at(fp.dy, e1, e2, vi);
+    if has_leaf_map(m.flags, m.layer, m.scale) {
+        let shift_uv = leaf_sample(normal_tex, samp, m.layer, uv, normal_lod_floor(m.layer),
+                               wind_coefficients[member_slot(vis.x)].w, packed >> 24u);
+        uv += shift_uv.xy;
+        // Transport the authored crown normal about the plane's axis.
+        n = normalize(n + shift_uv.z * cross(geo_n, n));
+    }
     if SHADE_PROBE == 2u { textureStore(out_hdr,px,vec4<f32>(n*0.5+0.5,1.0)); return out; }
     field_sun = 1.0;
     out.ok = true;
@@ -3739,15 +3760,17 @@ fn full_material(g: FullPixel) -> FullSurface {
         base = texel.rgb * m.tint;
         tex_alpha = texel.a;
         orm = orm_w(mat_layer, uv, duv_x * sharp, duv_y * sharp);
-        var frame = uv_frame(e1, e2, vi);
-        if dot(geo_n, n) < 0.0 {
-            // The far side of a two-sided card: its relief is the mirror image.
-            frame[0] = -frame[0];
-            frame[1] = -frame[1];
+        if !has_leaf_map(mat_flags, mat_layer, m.scale) {
+            var frame = uv_frame(e1, e2, vi);
+            if dot(geo_n, n) < 0.0 {
+                // The far side of a two-sided card: its relief is the mirror image.
+                frame[0] = -frame[0];
+                frame[1] = -frame[1];
+            }
+            let relief = nrm_a(mat_layer, uv, duv_x, duv_y);
+            nn = perturb(n, relief.xy, frame[0], frame[1]);
+            if FEATURE_SKIN_HAIR && (mat_flags & 0x40000000u) != 0u { gloss = relief.z; }
         }
-        let relief = nrm_a(mat_layer, uv, duv_x, duv_y);
-        nn = perturb(n, relief.xy, frame[0], frame[1]);
-        if FEATURE_SKIN_HAIR && (mat_flags & 0x40000000u) != 0u { gloss = relief.z; }
     }
     n = nn;
     // Car parts get a procedural surface (car_material.wgsl): flags bits
@@ -4413,9 +4436,10 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
     let gust = triangle_wind(member_slot(vis.x), inst.r1.w, packed);
     var points:array<vec3<f32>,3>;var normals:array<vec3<f32>,3>;var uvs:array<vec2<f32>,3>;
     var local_points:array<vec3<f32>,3>;
+    let blade_pose = source_blade_pose(vis.x, inst, cl.pad, cluster_vert(cl.first_vert+(packed&255u))*8u);
     for(var k=0u;k<3u;k++) {
         let v=cluster_vert(cl.first_vert+((packed>>(8u*k))&255u))*8u;
-        let pos=vec4<f32>(vertex_f32(v),vertex_f32(v+1u),vertex_f32(v+2u),1.0);
+        let pos=vec4<f32>(live_leaf_point(pos_of(v), blade_pose),1.0);
         local_points[k]=pos.xyz;
         points[k]=triangle_wind_position(gust,vec3<f32>(dot(inst.r0,pos),dot(inst.r1,pos),dot(inst.r2,pos)));
         normals[k]=vec3<f32>(vertex_f32(v+3u),vertex_f32(v+4u),vertex_f32(v+5u));
@@ -4425,7 +4449,8 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
     let det=dot(e1,pv);let inv=select(1.0/det,0.0,abs(det)<1e-12);let tv=view.cam.xyz-points[0];
     let b1=clamp(dot(tv,pv)*inv,0.0,1.0);let b2=clamp(dot(dir,cross(tv,e1))*inv,0.0,1.0-b1);let b0=1.0-b1-b2;
     let p=points[0]*b0+points[1]*b1+points[2]*b2;
-    let authored=normals[0]*b0+normals[1]*b1+normals[2]*b2;
+    var authored=normals[0]*b0+normals[1]*b1+normals[2]*b2;
+    if blade_pose.w != 0.0 { authored = live_leaf_turn(authored, blade_pose.w); }
     var n=normalize(triangle_wind_normal(gust,xform_dir(inst,authored)));
     if dot(n,dir)>0.0 {n=-n;}
     if SHADE_PROBE == 2u { textureStore(out_hdr,px,vec4<f32>(n*0.5+0.5,1.0)); return SimpleSurface(); }
@@ -4459,7 +4484,14 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
         sun_vis *= cloud_sun_transmittance(p, light.sun_dir.xyz, light.clouds, light.cloud_motion);
     }
     if SHADE_PROBE == 3u { textureStore(out_hdr,px,vec4<f32>(base*(0.2+sun_vis)+surface_emit,1.0)); return SimpleSurface(); }
-    if m.layer>=0 && !(terrain_lighting && (m.flags&32770u)==32770u) {let uv=uvs[0]*b0+uvs[1]*b1+uvs[2]*b2;
+    if m.layer>=0 && !(terrain_lighting && (m.flags&32770u)==32770u) {
+        var uv=uvs[0]*b0+uvs[1]*b1+uvs[2]*b2;
+        if has_leaf_map(m.flags, m.layer, m.scale) {
+            let shift_uv = leaf_sample(normal_tex, samp, m.layer, uv, normal_lod_floor(m.layer),
+                                   wind_coefficients[member_slot(vis.x)].w, packed >> 24u);
+            uv += shift_uv.xy;
+            n = safe_normalize(n + shift_uv.z * cross(safe_normalize(cross(e1, e2)), n));
+        }
         if FOOTPRINT_LOD {
             set_pixel_footprint(ndc, p, safe_normalize(cross(e1, e2)), distance(p, view.cam.xyz));
             let du1 = uvs[1] - uvs[0]; let du2 = uvs[2] - uvs[0];
