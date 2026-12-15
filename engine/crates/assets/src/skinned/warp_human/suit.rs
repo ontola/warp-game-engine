@@ -406,7 +406,9 @@ mod tests {
                 belly: 1.,
                 shades: Some([0.87, 0.67, 0.25]),
                 moustache: true,
+                makeup: false,
                 haircut: None,
+                anatomy: None,
             },
             Tailoring {
                 suit: Some([0.14, 0.21, 0.38]),

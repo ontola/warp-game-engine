@@ -399,6 +399,9 @@ keyboard mapping is in `app::input`.
   the same recipe share a cook. Set each placement’s `pos`, `yaw` and
   positive uniform `scale` to vary its position, facing and size. Scale
   defaults to 1 and applies to both the mesh preview and the full forest.
+- **Adult profiles**. Add `anatomy = {}` in a human pool to draw related
+  facial and body proportions. See [correlated profiles](warp-humans.md#correlated-adult-profiles)
+  for individual controls, portable seeds, hair and makeup.
 - **Humans**: Warp Humans, the engine's skinned people, from pools that
   game.toml reserves (`[humans.zombie] count = 40, style = "zombie"`), so
   spawning never rebuilds the renderer. Set each one's feet `pos` and

@@ -75,6 +75,7 @@ pub struct TailoringProfile {
     pub belly: f32,
     pub shades: Option<String>,
     pub moustache: bool,
+    pub makeup: bool,
     pub haircut: Option<assets::skinned::Haircut>,
 }
 
@@ -85,8 +86,10 @@ impl TailoringProfile {
         ).transpose();
         if !(0.0..=1.0).contains(&self.belly) { return Err("belly must be in 0..1".into()); }
         Ok(assets::skinned::Tailoring {
+            anatomy: None,
             suit: rgb(&self.suit)?, shirt: rgb(&self.shirt)?, tie: rgb(&self.tie)?,
             belly: self.belly, shades: rgb(&self.shades)?, moustache: self.moustache,
+            makeup: self.makeup,
             haircut: self.haircut,
         })
     }
@@ -125,6 +128,8 @@ pub struct HumanPool {
     pub hair: Option<render::humans::HairStyle>,
     pub garment: Option<render::humans::Garment>,
     pub tailoring: Option<TailoringProfile>,
+    /// Correlated face and silhouette factors. An empty table draws all eight.
+    pub anatomy: Option<render::humans::Anatomy>,
     /// Age range in years (adults); default: seeded, 18 to 78 with the
     /// young the most.
     pub age: Option<[f32; 2]>,
@@ -132,7 +137,7 @@ pub struct HumanPool {
 }
 
 impl Default for HumanPool {
-    fn default() -> Self { HumanPool { count: 8, reserved: 0, distant: 0, variety: 4, style: "person".into(), skin: None, shirt: None, gripping: false, height: [1.6, 1.9], weight: None, muscle: None, shape: None, androgen: None, frame: None, fat_distribution: None, angularity: None, hair: None, garment: None, tailoring: None, age: None, seed: 1 } }
+    fn default() -> Self { HumanPool { count: 8, reserved: 0, distant: 0, variety: 4, style: "person".into(), skin: None, shirt: None, gripping: false, height: [1.6, 1.9], weight: None, muscle: None, shape: None, androgen: None, frame: None, fat_distribution: None, angularity: None, hair: None, garment: None, tailoring: None, anatomy: None, age: None, seed: 1 } }
 }
 
 impl Default for GameToml {
@@ -292,6 +297,16 @@ mod tests {
         assert_eq!(GameToml::parse_header("--! title = \"Orb Hunt\"", "orbs").unwrap().title, "Orb Hunt");
         assert!(GameToml::parse_header("--! nonsense = 1", "x").is_err());
         assert!(GameToml::parse_header("--! players = 9", "x").is_err());
+    }
+
+    #[test]
+    fn anatomy_draws_only_unpinned_factors_and_rejects_invalid_values() {
+        let parse = |fields: &str| GameToml::parse(&format!("[humans.actor]\nanatomy={{ {fields} }}"));
+        let word = parse("structure=-1, fullness=0, asymmetry=1").unwrap().humans["actor"].anatomy.unwrap();
+        assert_eq!(word.bits(), 0xf0008001);
+        for bad in ["structure=-1.05", "eyes=1.001", "breadth=nan", "wrong=0"] {
+            assert!(parse(bad).is_err());
+        }
     }
 
     #[test]

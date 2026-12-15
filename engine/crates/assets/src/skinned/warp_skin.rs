@@ -29,6 +29,7 @@ pub(super) struct Traits {
     pub flush: f32,
     /// 0 dark to 1 fair: fair skin shows redness and freckles more.
     pub fair: f32,
+    pub makeup: bool,
 }
 
 impl Traits {
@@ -36,7 +37,7 @@ impl Traits {
         let roll = |k: u32| hash(seed ^ k.wrapping_mul(0x9e37_79b9)) as f32 / u32::MAX as f32;
         // Most people have few freckles; a few have many.
         let freckles = (roll(1).powi(3) * (0.35 + 0.65 * fair)).clamp(0., 1.);
-        Self { seed, age: roll(2).powf(1.4), freckles, flush: 0.4 + 0.6 * roll(3), fair }
+        Self { seed, age: roll(2).powf(1.4), freckles, flush: 0.4 + 0.6 * roll(3), fair, makeup: false }
     }
 
     /// The age in years these traits stand for, and the traits at an age.
@@ -557,7 +558,11 @@ fn eye(x: f32, y: f32, traits: Traits) -> Vec3 {
     // The rim of the iris is soft: the cornea's edge overlaps the white.
     // The upper lid and its lashes shade the top of the eye.
     let lid = 1. - 0.5 * smooth(0.02, 0.30, -y);
-    iris.lerp(white, smooth(0.96, 1.10, r)) * lid
+    let c = iris.lerp(white, smooth(0.96, 1.10, r)) * lid;
+    // A small soft studio reflection in the existing cornea patch. The
+    // renderer still supplies directional specular on the animated globe.
+    let glint = smooth(0.048, 0.009, (x + 0.060).hypot(y + 0.067));
+    c.lerp(Vec3::splat(0.98), glint * 0.78)
 }
 
 /// Draw the eye into its patch of the face texture.
@@ -686,6 +691,18 @@ impl FacePaint<'_> {
             // Lashes: a dark, broken line along the rim of the
             // upper lid, which travels furthest in a blink.
             let rim = smooth(0.80, 0.96, t.lid / lid_travel);
+            if traits.makeup {
+                // Follow the moving upper lid and the painted lip pigment.
+                // No extra layer, mesh or per-frame material state.
+                let at = t.p * 1000.;
+                let eye = smooth(23., 11., (at.x.abs() - 31.).abs()) * smooth(-5., 8., at.z);
+                let shadow = eye * smooth(-4., 4., at.y) * smooth(17., 4., at.y);
+                let mouth = lips * smooth(25., 14., (at.y + 72.).abs()) * smooth(35., 24., at.x.abs());
+                color *= Vec3::ONE - Vec3::new(0.31, 0.40, 0.35) * shadow;
+                color *= Vec3::ONE - Vec3::new(0.025, 0.36, 0.22) * mouth;
+                let line = smooth(0.46, 0.87, t.lid / lid_travel);
+                color = color.lerp(Vec3::new(16., 9., 8.), line * 0.94);
+            }
             let lashes = 0.55 + 0.45 * smooth(-0.3, 0.3, noise(Vec3::new(t.p.x / 0.0005, 0., 0.), 1., traits.seed ^ 0x1a5));
             color = color.lerp(Vec3::new(14., 10., 9.), 0.9 * rim * lashes);
         }
@@ -806,7 +823,7 @@ mod tests {
         let eyes = (lo + hi) * 0.5;
         eprintln!("eyes {lo} {hi}; face {face_lo} {face_hi}");
         let base = super::super::warp_human::tile(person.face_tile());
-        let traits = Traits { seed: 7, age: 0.6, freckles: 0.5, flush: 0.8, fair: 0.8 };
+        let traits = Traits { seed: 7, age: 0.6, freckles: 0.5, flush: 0.8, fair: 0.8, makeup: false };
         let start = std::time::Instant::now();
         let maps = face(&body, &indices, eyes, &base, Vec3::new(0.855, 0.659, 0.541), traits, Vec3::splat(0.2), 0.3, &super::super::warp_hair::Cut::styled(1, super::super::warp_hair::Style::SidePart), Brows { color: Vec3::splat(0.1), spans: [(Vec3::splat(1.), Vec3::splat(-1.)); 2] }, 2048);
         eprintln!("{:?}", start.elapsed());

@@ -1,0 +1,77 @@
+title = "Warp Humans — Portraits"
+id = "human-portraits"
+tick_rate = 60
+seed = 2401
+size = [1440, 900]
+sky = "afternoon:clear"
+max_entities = 96
+steps = 500000
+
+# Four directed looks. One shared template and the ordinary actor rig.
+[humans.studio]
+count = 1
+variety = 1
+seed = 118
+height = [1.69, 1.69]
+weight = [61, 61]
+age = [28, 28]
+muscle = [0.55, 0.55]
+shape = [-0.31, -0.31]
+androgen = [0.16, 0.16]
+frame = [0.40, 0.40]
+angularity = [0.38, 0.38]
+fat_distribution = [0.35, 0.35]
+skin = "#c18666"
+shirt = "#297978"
+garment = { top = "tshirt", fit = "slim", fabric = "cotton" }
+tailoring = { haircut = "waves", makeup = true }
+anatomy = { structure = -0.57, breadth = 0.29, relief = 0.29, fullness = 0.71, eyes = 0.57, taper = 1.0, volume = 0.14, asymmetry = 0.14 }
+
+[humans.senior]
+count = 1
+variety = 1
+seed = 78
+height = [1.79, 1.79]
+weight = [70, 70]
+age = [77, 77]
+androgen = [0.80, 0.80]
+angularity = [0.85, 0.85]
+shirt = "#b68857"
+garment = { top = "pullover", fit = "regular", fabric = "knit" }
+tailoring = { haircut = "side_part", moustache = true }
+anatomy = { structure = 0.86, breadth = -0.29, relief = 0.57, volume = -0.57, asymmetry = -0.71 }
+
+[humans.round]
+count = 1
+variety = 1
+seed = 25
+height = [1.62, 1.62]
+weight = [91, 91]
+age = [42, 42]
+androgen = [0.32, 0.32]
+shirt = "#af473c"
+hair = "afro"
+garment = { top = "tshirt", fit = "regular", fabric = "cotton" }
+anatomy = { breadth = 0.72, structure = -0.29, relief = -0.43, taper = -0.14, volume = 0.86 }
+
+[humans.tall]
+count = 1
+variety = 1
+seed = 59
+height = [1.94, 1.94]
+weight = [98, 98]
+age = [35, 35]
+muscle = [0.87, 0.87]
+frame = [0.76, 0.76]
+androgen = [0.72, 0.72]
+shirt = "#34506c"
+garment = { top = "jacket", fit = "regular", fabric = "denim" }
+tailoring = { haircut = "waves" }
+anatomy = { structure = 0.71, breadth = 0.43, relief = 0.14, taper = -0.43 }
+
+# Consecutive samples, no hand-picked faces.
+[humans.sample]
+count = 8
+variety = 8
+seed = 977
+anatomy = {}

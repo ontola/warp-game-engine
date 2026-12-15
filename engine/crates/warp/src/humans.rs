@@ -540,11 +540,24 @@ fn hash(a: u64, b: u64) -> u64 {
 }
 
 impl Pool {
-    /// The pool's `k`th person, from its seed and name.
-    fn person(&self, name: &str, k: usize) -> render::humans::Instance {
-        let seed = hash(hash(self.cfg.seed, name.bytes().fold(0u64, |a, b| a.wrapping_mul(31).wrapping_add(b as u64))), k as u64);
-        let mut dna = render::humans::Dna::seeded(seed, self.cfg.height);
+    fn dna(&self, name: &str, k: usize) -> (u64, render::humans::Dna) {
+        // An authored anatomy can travel from a portrait pool to a game
+        // under a different name. Preserve the legacy pool salt otherwise.
+        let family = if self.cfg.anatomy.is_some() {
+            self.cfg.seed
+        } else {
+            hash(self.cfg.seed, name.bytes().fold(0u64, |a, b| a.wrapping_mul(31).wrapping_add(b as u64)))
+        };
+        let seed = hash(family, k as u64);
+        let mut dna = if self.cfg.anatomy.is_some() {
+            render::humans::Dna::population(seed, self.cfg.height)
+        } else {
+            render::humans::Dna::seeded(seed, self.cfg.height)
+        };
         let sample = |[lo, hi]: [f32; 2], channel| {
+            if self.cfg.anatomy.is_some() {
+                return render::humans::seeded_height(hash(seed, channel), [lo, hi]);
+            }
             lo + (hi - lo) * (hash(seed, channel) % 10000) as f32 / 9999.
         };
         if let Some(range) = self.cfg.weight { dna.weight_kg = sample(range, 1); }
@@ -557,6 +570,12 @@ impl Pool {
         if let Some([lo, hi]) = self.cfg.age {
             dna.age_years = lo + (hi - lo) * (hash(self.cfg.seed ^ 0xa9e, k as u64) % 1000) as f32 / 999.;
         }
+        (seed, dna)
+    }
+
+    /// The pool's `k`th person, from its seed and name.
+    fn person(&self, name: &str, k: usize) -> render::humans::Instance {
+        let (seed, dna) = self.dna(name, k);
         let shirt = self.cfg.shirt.as_deref().and_then(parse_rgb);
         let person = render::humans::Instance::from_dna(seed, Vec3::ZERO, 0.0, dna, shirt);
         let person = self.cfg.garment.map_or(person, |g| person.with_garment(g));
@@ -876,7 +895,11 @@ impl Humans {
             let skin = pool.cfg.skin.as_deref().and_then(parse_rgb);
             let street = pool.cfg.distant > 0;
             let person = if street { pool.street_look(name, k) } else { pool.person(name, k) };
-            let style = pool.cfg.tailoring.as_ref().map(|p| p.resolve()).transpose()?;
+            let mut style = pool.cfg.tailoring.as_ref().map(|p| p.resolve()).transpose()?;
+            if let Some(factors) = pool.cfg.anatomy {
+                let (seed, dna) = pool.dna(name, k);
+                style.get_or_insert_with(Default::default).anatomy = Some(factors.resolve(seed, dna));
+            }
             let model = rig.character.warp_human_styled(
                 &person, skin, None, pool.cfg.gripping, !street, style.as_ref(),
             )?;
@@ -1566,6 +1589,30 @@ fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palett
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn anatomy_is_portable_between_pools_and_preserves_a_reduced_street_body() {
+        let mut cfg = HumanPool { count: 1, variety: 1, seed: 812, anatomy: Some(Default::default()), ..Default::default() };
+        let mut h = Humans::new(&BTreeMap::from([("studio".into(), cfg.clone())]));
+        let pool = &h.pools["studio"];
+        assert_eq!(pool.dna("studio", 0), pool.dna("local", 0));
+        assert_ne!(pool.dna("studio", 0), pool.dna("studio", 1));
+        assert!(h.fit_next().unwrap());
+        let id = h.spawn("studio", Vec3::ZERO, 0.).unwrap().unwrap();
+        let hand = h.joint(id, "hand_r").unwrap();
+        cfg.distant = 128;
+        let mut street = Humans::new(&BTreeMap::from([("local".into(), cfg)]));
+        assert!(street.fit_next().unwrap());
+        let pool = &street.pools["local"];
+        let (far, frames) = pool.street_frames(Rig::shared().unwrap(), "local", 0);
+        assert!(!frames.is_empty() && !far.indices.is_empty());
+        assert!(frames.iter().all(|(p, n)| p.len() == far.positions.len() && p.iter().chain(n).all(|v| v.is_finite())));
+        eprintln!("{} street triangles, {} cached poses", far.indices.len()/3, frames.len());
+        let id = street.spawn("local", Vec3::ZERO, 0.).unwrap().unwrap();
+        // The street palette scales the shared skeleton for each resident.
+        let expected = hand * street.people[&id].size;
+        assert!(expected.distance(street.joint(id,"hand_r").unwrap()) < 1e-5);
+    }
 
     #[test]
     fn interrupted_browser_fit_keeps_the_prefix_and_attaches_each_slot_once() {

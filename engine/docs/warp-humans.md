@@ -73,6 +73,64 @@ The Luau pool accepts ranges. Equal endpoints fix a trait.
 | angularity | angularity | 0–1, soft cheeks to more pronounced cheekbones |
 | age | age_years | 18–100 years. Defaults to 18–78, weighted toward younger adults |
 
+### Correlated adult profiles
+
+Use `anatomy = {}` to sample a fitted pool, or pin any of the eight
+factors. For example, these people have similar jaw and chin structure
+with individual features, physiques, skin, hair and clothing.
+
+```toml
+[humans.cast]
+count = 8
+variety = 8
+seed = 977
+anatomy = { structure = 0.3, asymmetry = -0.14 }
+```
+
+| Factor | Positive direction |
+| --- | --- |
+| `structure` | Wider jaw, longer chin, broader nose |
+| `breadth` | Wider cheek, nose, jaw and eye spacing, shorter chin |
+| `relief` | More pronounced cheekbones and brow arch |
+| `fullness` | Both lips together, with softer lower cheeks |
+| `eyes` | Raised outer corners and brow arch, wider eye spacing |
+| `taper` | Narrower waist relative to chest, hips and thighs |
+| `volume` | More fullness around the waist, hips, chest and thighs |
+| `asymmetry` | Slight opposing tilt of the mouth corners and brows |
+
+Each factor accepts −1 to 1. Negative values reverse the effect. Explicit
+zero pins a neutral factor. The unpinned factors use distinct streams of
+six uniform draws each, summed, centred and scaled to give a bounded
+bell-shaped distribution. Frame, build and facial DNA shift their centres.
+These are artistic correlations. The model was not calibrated against a
+population or hormone measurements. The age and colour distributions
+remain separate. Supplied body ranges other than age concentrate near
+their midpoints. The two otherwise uniform angularity and androgen
+controls also get bell-shaped draws.
+
+With this option the pool seed and zero-based body index specify a
+repeatable draw across pool names. Copy the seed and settings from
+[the portrait study](../../games/human-portraits/game.toml) to reproduce
+a particular actor. Each of the eight factors has 15 signed steps, with
+code zero reserved for sampling. `render::humans::Anatomy` packs them into
+one 32-bit word. `resolve` fills unpinned slots. `bits` and `from_bits`
+round-trip the word separately from the seed, base DNA and wardrobe.
+
+The fitter blends the four registered heads closer to their mean, then
+moves the skin, eye surfaces, eyelid targets and eyebrows together.
+It adjusts the silhouette on the common clothed body before skinning.
+The existing animation rig and per-actor pose messages are unchanged.
+The street reductions are baked from those same bodies. The GPU crowd
+record stays at 64 bytes. The separate stadium crowd shader retains
+its original shape model. A fitted body still costs its usual geometry
+and skinning memory. Limit `variety` for large crowds.
+
+On close actors, `tailoring = { haircut = "waves", makeup = true }`
+selects loose waves and tinted lips and lids. Each setting works on
+its own. Waves use the existing GPU hair springs and strand count,
+with a pigmented scalp at distance. Pigment uses the existing face bake.
+Street pools with distant actors retain their shared hairstyles.
+
 ### Fitted formalwear
 
 The optional `tailoring` table in a `[humans.NAME]` profile adds formalwear

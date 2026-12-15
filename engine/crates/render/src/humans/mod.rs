@@ -4,6 +4,8 @@ mod wardrobe;
 pub use wardrobe::{Fabric, Fit, Garment, Top};
 mod dna;
 pub use dna::Dna;
+mod anatomy;
+pub use anatomy::Anatomy;
 mod geometry;
 mod standing;
 pub use standing::StandingPose;

@@ -15,6 +15,7 @@ steps = 3600000
 memory_mb = 96
 
 [humans.local]
+anatomy = {}
 gripping = true
 count = 4
 reserved = 4
@@ -23,6 +24,7 @@ height = [1.63, 1.87]
 seed = 45
 
 [humans.resident]
+anatomy = {}
 count = 40
 distant = 768
 variety = 9

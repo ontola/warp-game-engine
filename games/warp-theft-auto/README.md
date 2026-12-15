@@ -4,6 +4,12 @@ Port Meridian is a 36-block coastal city you can explore on foot, by car or by h
 
 ## Play
 
+Local players and residents use [correlated adult profiles](../../engine/docs/warp-humans.md#correlated-adult-profiles).
+To try a particular look, copy the seed and appearance settings from
+[Human Portraits](../human-portraits/game.toml) into `[humans.local]` in a
+local package. Keep the player count, reserved slots, variety and grip.
+The `wta_climb` example accepts that game directory after the output directory.
+
 [Play Warp Theft Auto on Splitscreen Club](https://splitscreen.club/play/?game=warp-theft-auto&players=1)
 
 [Play with low material detail](https://splitscreen.club/play/?game=warp-theft-auto&players=1&detail=low) for simpler stone, glass and window interiors. On desktop set `WARP_SURFACE_DETAIL=low` before starting Warp. The regular profile shades brick bevels, recessed mortar and inset window frames in the moving sunlight. Street-level windows show people before the fully furnished room loads.

@@ -1,4 +1,4 @@
-//! cargo run --locked -p warp --example wta_climb -- <frames-directory>
+//! cargo run --locked -p warp --example wta_climb -- <frames-directory> [game-directory]
 //! Three street-level shots, one PNG per two simulation ticks (30 fps).
 use app::{Buttons, Controls, Game, Headless};
 use std::path::{Path, PathBuf};
@@ -14,7 +14,12 @@ fn main() -> Result<(), String> {
         .map(PathBuf::from)
         .ok_or("Pass a directory for the 30 fps PNG sequence")?;
     std::fs::create_dir_all(&output).map_err(|e| e.to_string())?;
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto");
+    let path = std::env::args_os()
+        .nth(2)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto")
+        });
     let options = Overrides {
         players: Some(1),
         seed: Some(1948),

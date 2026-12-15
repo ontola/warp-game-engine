@@ -97,6 +97,8 @@ pub enum Style {
     Bob,
     Shoulder,
     Long,
+    /// Loose, layered waves. Fitted heads render the locks on the GPU.
+    Waves,
 }
 
 /// No hem: the hair ends where its length does.
@@ -245,6 +247,10 @@ impl Cut {
             Style::Bob => Self { hem: -0.075 - 0.03 * roll(2), part: parted, bangs: f32::from(roll(16) < 0.25), fringe: 0.010 + 0.012 * roll(11), ..long },
             Style::Shoulder => Self { hem: -0.17 - 0.06 * roll(2), part: parted, bangs: f32::from(roll(16) < 0.25), fringe: 0.010 + 0.012 * roll(11), ..long },
             Style::Long => Self { hem: -0.26 - 0.04 * roll(2), part: parted, bangs: f32::from(roll(16) < 0.2), fringe: 0.010 + 0.012 * roll(11), ..long },
+            Style::Waves => Self {
+                part: 0.018 * side, hem: -0.29 - 0.045 * roll(2), lift: 0.22,
+                wave: 0.014, pitch: 32., ..long
+            },
         }
     }
 

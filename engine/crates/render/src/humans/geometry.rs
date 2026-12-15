@@ -414,12 +414,16 @@ impl super::Instance {
     }
 
     pub fn fitted_mesh(&self, gripping: bool) -> (Vec<BodyVertex>, Vec<u32>) {
+        self.fitted_mesh_with_anatomy(gripping, None)
+    }
+
+    pub fn fitted_mesh_with_anatomy(&self, gripping: bool, anatomy: Option<super::Anatomy>) -> (Vec<BodyVertex>, Vec<u32>) {
         let garment = self.garment();
         let hands = [hand_frame(false), hand_frame(true)];
         static BODY: std::sync::OnceLock<Mesh> = std::sync::OnceLock::new();
         let mesh = BODY.get_or_init(Mesh::anatomical);
         let hair = 20 + self.hair_mesh();
-        let weights = self.head_weights();
+        let weights = anatomy.map_or_else(|| self.head_weights(), |p| p.weights(self.head_weights()));
         let regions = self.regional_breadths();
         let (androgen, angularity) = self.facial_traits();
         let mut vertices = Vec::new();

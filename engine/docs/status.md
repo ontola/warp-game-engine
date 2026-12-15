@@ -17,6 +17,12 @@ use the existing replicated pose, progress and target fields.
 
 ## Warp Humans
 
+The [portrait study](../../games/human-portraits) and Warp Theft Auto's local
+and resident pools opt into [correlated anatomy](warp-humans.md#correlated-adult-profiles).
+Eight optional shape factors fit in four bytes. Close actors can select
+loose waves on the GPU and tinted lids and lips. The fitted and distant
+street representations continue to share the same source body.
+
 [Adult DNA](warp-humans.md#adult-dna) drives crowd instances and fitted actors. Games can set height, weight, muscle, shape, frame, fat distribution, androgen-related traits, facial angularity and age or leave them seeded.
 
 Distant and medium stadium spectators have a narrower chest and continuous trouser legs that bend around a shared knee. The `human_lod` example captures both body transitions from the front and side.

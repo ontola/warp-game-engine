@@ -155,11 +155,78 @@ fn long_fibre(id:u32,t:f32,side:f32,seed:u32,clock:f32,locs:bool)->Fibre {
     let shade=(.62+.69*strand_hash(salt+4u))*(.69+.31*depth);
     return Fibre(p,n,across,tangent,shade,side,.00051*(1.-.94*pow(t,6.)),.48+.52*depth);
 }
+// Loose waves. The first four segments sweep out from the part. The
+// remaining five follow a lock, with shorter layers around the cheekbones.
+// Each prefix of the strand IDs covers both sides and the back for LOD.
+fn waves_fibre(id:u32,t:f32,side:f32,seed:u32,clock:f32)->Fibre {
+    let salt=seed+151u*id;
+    let sx=select(-1.,1.,id%2u==0u);
+    let u=fract(.618034*f32(id/2u)+strand_hash(seed));
+    let cell=u32(u*23.);
+    let key=seed+197u*cell+53u*(id%2u);
+    let curl=strand_hash(key+1u);
+    let depth=strand_hash(salt+2u);
+    let fly=smoothstep(.94,1.,strand_hash(salt+3u));
+    // Distribute segment boundaries over the round of the crown so the
+    // ten-point strips do not all hinge along the same contour.
+    let jitter=strand_hash(salt+17u)-.5;
+    let v=t+.119*jitter*smoothstep(0.,.11,t)*(1.-smoothstep(.76,1.,t));
+    let turn=.42+.069*(curl-.5);
+    let bend=1.570796*min(v/turn,1.);
+    let fall=max(0.,(v-turn)/(1.-turn));
+    let centre=(f32(cell)+.2+.6*curl)/23.;
+    let a=sx*mix(.74,3.14159,mix(u,centre,.50*smoothstep(.22,1.,v)));
+    let around=vec3f(cos(a),0.,-sin(a));
+    let radial=vec3f(sin(a),0.,cos(a));
+    let up=vec3f(0.,1.,0.);
+    let n=sin(bend)*radial+cos(bend)*up;
+    let tangent=cos(bend)*radial-sin(bend)*up;
+    let part=.021*(strand_hash(seed+9u)-.5);
+    let front=1.-smoothstep(.0,.28,u);
+    let line=vec3f(part+sx*.008*depth,.996-.034*front-.03*smoothstep(.7,1.,u),
+                   .058*cos(3.14159*u)+.003*front);
+    let r=.052+.010*depth+.002*curl;
+    let sweep=sin(2.*bend);
+    var p=vec3f(0.,.933,0.)+sin(bend)*radial*vec3f(r,0.,r+.013)
+        +vec3f(line.x,0.,line.z)*(1.-sin(bend))
+        +up*((line.y-.933+.005*depth)*cos(bend)+(.002+.006*front)*sweep);
+    // Close the hairline from part to temple. Irregular short roots sit
+    // on the brow, then lift away to leave the eyes clear.
+    p.z+=front*(.003*sweep+.0015*jitter);
+    p.y+=front*(.006*jitter-.003*depth)*cos(bend);
+    // Let the locks divide over the shoulder. The very few directly above
+    // it end at the collar, the others flow in front or down the back.
+    let flank=smoothstep(-.05,.18,radial.z);
+    let collar=4.*flank*(1.-flank);
+    let frame=1.-smoothstep(.0,.13,u);
+    let drop=mix(.202,.231,strand_hash(seed+7u))-.045*frame
+        -.043*strand_hash(key+4u)-.022*strand_hash(salt+5u);
+    p.y-=fall*mix(drop,.078,collar);
+    let drape=smoothstep(-.08,.72,fall);
+    let z=mix(min(p.z-.017,-.082),max(p.z+.024,.073),flank);
+    p.z=mix(p.z,z,drape);
+    // Adjacent hairs share phase and bend. Change the shading tangent
+    // with the wave so highlights turn with the locks.
+    let phase=6.9*fall+5.1*u+4.7*curl+sx;
+    let size=mix(.004,.009,strand_hash(key+6u));
+    let wave=sin(phase)*radial+.67*cos(phase)*around;
+    let slope=cos(phase)*radial-.67*sin(phase)*around;
+    let loose=smoothstep(.27,.72,v);
+    p+=size*loose*wave;
+    p+=n*(.001*sweep+.004*fly*sin(3.14159*v));
+    p+=around*(.002*sin(6.283185*depth+5.*v)*v);
+    p.x+=.004*fall*fall*sin(2.1*clock-2.*fall+1.4*radial.x);
+    let axis=normalize(tangent+slope*(size*6.9*loose/max(.09,drop)));
+    let tint=(.77+.52*strand_hash(key+7u))*(.78+.49*strand_hash(salt+8u));
+    let radius=.00048*(1.-.91*pow(t,5.))*(1.-.45*fly);
+    return Fibre(p,n,around,axis,tint,side,radius,.52+.48*depth);
+}
 fn grow_strand(vid:u32,style:u32,seed:u32,weights:vec4<f32>,clock:f32)->Fibre {
     let id=vid/FIBRE_VERTICES;
     let side=strip_side(vid);
     let t=f32(strip_point(vid))/9.;
     if style==4u {return afro_fibre(id,t,side,seed,clock);}
+    if style==7u {return waves_fibre(id,t,side,seed,clock);}
     if style>=5u {return long_fibre(id,t,side,seed,clock,style==5u);}
     if style==1u {return bob_fibre(id,t,side,seed,weights,clock);}
     // Neighbours share a comb direction, with independent emergence and tips.

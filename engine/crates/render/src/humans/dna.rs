@@ -24,6 +24,14 @@ pub struct Dna {
 pub(super) const FRAME_SCALE: f32 = 0.94;
 
 impl Dna {
+    /// Centre the two otherwise uniform shape axes for a sampled population.
+    pub fn population(seed: u64, heights: [f32; 2]) -> Self {
+        let mut dna = Self::seeded(seed, heights);
+        dna.androgen = (0.5 + body_deviate(seed, 91) / 5.5).clamp(0., 1.);
+        dna.angularity = (0.5 + body_deviate(seed, 97) / 5.5).clamp(0., 1.);
+        dna
+    }
+
     pub fn seeded(seed: u64, heights: [f32; 2]) -> Self {
         let height_m = seeded_height(seed, heights);
         let bmi = 24.

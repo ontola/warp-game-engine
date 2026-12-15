@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Warp Humans portrait and population study on Mancave, 15 December](2026-12-15-warp-portraits.md)
 - [Warp Theft Auto vaults, ledge grabs and car doors on Mancave, 15 December](2026-12-15-wta-climbing.md)
 - [Woodland growth, shared foliage and matching Sideways cameras on Mancave, 15 December](2026-12-15-woodland-forms.md)
 - [Warp Motion walkers, landing response and 1,000 GPU spiders on Mancave, 15 December](2026-12-15-warp-motion.md)
