@@ -74,6 +74,8 @@ fn bumper_severity_drives_blood_and_leaves_a_targetable_body_only_for_a_hard_hit
             "{details}"
         );
         assert_eq!(game.luau("local p=state.population.street[1]; return p.dead==true and state.population.corpses[p.corpse]~=nil").unwrap(),lethal.to_string(),"{details}");
+        let charge = if lethal { "roadDeaths" } else { "injuries" };
+        assert_eq!(game.luau(&format!("return state.combat.players[1].{charge}")).unwrap(), "1");
         if !lethal {
             assert_eq!(
                 game.luau("return #world.find('combat-shard')").unwrap(),

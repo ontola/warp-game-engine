@@ -4,6 +4,10 @@ local pursuit = require("pursuit")
 local opening = require("opening")
 local success = require("objective_success")
 local calls = require("street_calls")
+local affairs = require("internal_affairs")
+local mobility = require("mobility")
+local station = require("station")
+local v=vector.create
 local duty = {warm=calls.warm}
 local incidents = {"Purse snatcher","Meter thief","Bike thief","Shoplifter","Pickpocket","Donut thief"}
 local excuses = {"Loitering with intent to loiter","Suspiciously clean shoes","Looking at my donut","Walking without a permit"}
@@ -13,8 +17,17 @@ local function notify(seat,msg)
 	seat.radio,seat.radioUntil=msg,game.time()+3.6
 end
 
+local function clearRecord(p,stats)
+	p.reviewed=(stats.defeats or 0)+(stats.roadDeaths or 0)
+	p.reviewedInjuries=stats.injuries or 0
+	p.pending,p.complaints,p.wanted=0,0,0
+end
+
 function duty.start(state,mode)
 	local job=state.job
+	if not job.shift then
+		for id,p in state.fleet.players do clearRecord(p,state.combat.players[id] or {}) end
+	end
 	state.city.precinct=true
 	job.shift,job.pause,job.success=mode,0,nil
 	job.ledger=job.ledger or {busts=0,tickets=0,donuts=0,solved=0,days=1,complaints=0,calls=0}
@@ -82,6 +95,7 @@ local function arrest(state,p)
 		success.mark(job,"SUSPECT IN CUSTODY")
 	else
 		book.complaints+=1
+		p.complaints=(p.complaints or 0)+1
 		notify(p,excuses[1+(id+book.busts)%#excuses]..". Complaint filed.")
 		success.mark(job,"QUESTIONABLE ARREST")
 	end
@@ -114,8 +128,9 @@ function duty.input(state,input,dt)
 		local held=control.held or {}
 		p.holstered=not (held.aim or held.fire or keys.fire)
 		p.donutTime=math.max(0,(p.donutTime or 0)-dt)
-		if job.review or p.mode~="walk" or p.traversing or p.impact or p.respawnIn or p.inLift or p.inAir or p.climb or p.weaponWheelOpen
-			or state.storyBoard.owner==pl.id or (job.intro and job.intro.scene) then p.donutTime=0; continue end
+		if job.custody and job.review==pl.id then input[pl.id]={}; p.holstered=true end
+		if job.review==pl.id or p.mode~="walk" or p.traversing or p.impact or p.respawnIn or p.inLift or p.inAir or p.climb or p.weaponWheelOpen
+			or state.storyBoard.owner==pl.id then p.donutTime=0; continue end
 		if p.donutTime>0 or keys.north or not p.holstered then continue end
 		if keys.left then
 			p.donutTime=2
@@ -168,55 +183,92 @@ local function closeCase(state,nextCase,label)
 	sound.play("dispatch",{db=-6})
 end
 
--- The score already attributes each fatality to its owner. A hearing uses
--- that seat's unreviewed total, never the number of hits or the crew score.
-local function review(state)
-	local job=state.job
+-- Keep cases per officer. Repeat offences raise the response level, never
+-- the death toll. Other wanted seats keep their own stars while queued.
+local function charges(p,stats)
+	local deaths=(stats.defeats or 0)+(stats.roadDeaths or 0)
+	if deaths<(p.reviewed or 0) then p.reviewed=0 end
+	p.pending=deaths-(p.reviewed or 0)
+	local injuries=math.max(0,(stats.injuries or 0)-(p.reviewedInjuries or 0))
+	local level=if p.pending>0 then p.pending+2 else 0
+	p.wanted=math.min(5,level+injuries*2+(p.complaints or 0))
+end
+
+local function arrestOfficer(state,p,at)
+	local job,unit=state.job,state.fleet.internalAffairs
+	local dir=unit.pos-at
+	local yaw=math.atan2(-dir.x,-dir.z)
+	mobility.relocate(state.fleet,p,at,yaw)
+	p.view=yaw+1.05
+	p.cuffed,p.radio=true,nil
+	job.wanted,job.review,job.custody=nil,p.id,0
+	sound.play("dispatch",{db=-5})
+end
+
+local function booking(state,p,dt)
+	local job,fleet=state.job,state.fleet
+	if job.custody then
+		job.custody+=dt
+		affairs.hold(fleet)
+		if job.custody<2.1 then return end
+		affairs.recall(fleet)
+		local suite=state.city.floors[state.city.towers[1].rooms[13]]
+		world.set(suite.shell,{solid=false})
+		mobility.relocate(fleet,p,v(suite.x-.64,suite.y+.03,suite.z-1.42),-math.pi/2,suite.id)
+		p.cuffed,p.wanted,job.custody=nil,0,nil
+		job.intro=opening.hearing(suite,p.id,p.pending)
+	elseif job.intro.status=="complete" then
+		clearRecord(p,state.combat.players[p.id] or {})
+		job.ledger.days+=2
+		job.leaveUntil=game.time()+6
+		opening.stop(job)
+		job.review=nil
+		job.pause,job.nextCase=6,"beat"
+		local pos,yaw=station.spawn(state.city,p.id)
+		world.set(state.city.buildings[state.city.station.room].shell,{solid=false})
+		mobility.relocate(fleet,p,pos,yaw)
+		success.mark(job,"TWO DAYS PAID LEAVE")
+	end
+end
+
+local function review(state,dt)
+	local job,fleet=state.job,state.fleet
 	local first
 	for _,pl in players.list() do
-		local p=state.fleet.players[pl.id]
-		local stats=state.combat.players[pl.id]
-		if not p or pl.bot or not stats then continue end
-		local count=stats.defeats or 0
-		if count<(p.reviewed or 0) then p.reviewed=0 end
-		p.pending=count-(p.reviewed or 0)
-		if p.pending>0 and not first then first=pl.id end
+		local p,stats=fleet.players[pl.id],state.combat.players[pl.id]
+		if not p or pl.bot or not stats or job.review==pl.id then continue end
+		charges(p,stats)
+		if p.wanted>0 and (not first or p.id<first.id) then first=p end
 	end
-	if job.review then
-		local p=state.fleet.players[job.review]
-		if not p or p.bot or job.intro.status=="complete" then
-			if p and not p.bot then
-				p.reviewed=(p.reviewed or 0)+p.pending
-				p.pending=0
-				job.ledger.days+=2
-				job.leaveUntil=game.time()+6
-			end
-			opening.stop(job)
-			if p and not p.bot then success.mark(job,"TWO DAYS PAID LEAVE") end
-			job.review=nil
-			job.pause,job.nextCase=6,"beat"
-		else
-			job.intro.count=p.pending
-		end
+	local current=fleet.players[job.review or job.wanted]
+	if (job.review or job.wanted) and (not current or current.bot) then
+		affairs.recall(fleet)
+		opening.stop(job)
+		if current then current.cuffed,current.wanted=nil,0 end
+		job.review,job.wanted,job.custody=nil,nil,nil
+	elseif job.review then
+		booking(state,current,dt)
 		return true
-	elseif first then
+	end
+	if first and not job.wanted then
 		calls.stop(state)
-		if job.chase then pursuit.stop(job.chase,state.fleet); job.chase=nil end
+		if job.chase then pursuit.stop(job.chase,fleet); job.chase=nil end
 		state.storyBoard.owner=nil
-		job.pause,job.nextCase,job.review=0,nil,first
-		job.intro=opening.new(state.city,first)
-		job.intro.count=state.fleet.players[first].pending
-		notify(state.fleet.players[first],"Internal Affairs. Report to the Commissioner on 13.")
+		job.shift,job.pause,job.nextCase,job.wanted="watch",0,nil,first.id
+		notify(first,"Unit "..(403+first.id)..(if first.mode=="walk" then ", stop right there!" else ", pull over!"))
 		sound.play("dispatch",{db=-4})
-		return true
 	end
-	return false
+	if not job.wanted then return false end
+	local p=fleet.players[job.wanted]
+	local at=affairs.tick(fleet,p,dt)
+	if at then arrestOfficer(state,p,at) end
+	return true
 end
 
 function duty.tick(state,dt)
 	local job=state.job
 	if not job.shift then return end
-	if review(state) then return end
+	if review(state,dt) then return end
 	if job.pause>0 then
 		job.pause=math.max(0,job.pause-dt)
 		if job.pause==0 then
@@ -241,6 +293,7 @@ function duty.tick(state,dt)
 end
 
 function duty.goal(job,fleet,seat)
+	if job.wanted or job.review then return end
 	if job.chase then
 		if job.shift=="air" and job.phase=="waiting" then
 			local heli=fleet.vehicles[8]

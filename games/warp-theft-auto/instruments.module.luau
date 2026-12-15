@@ -8,6 +8,7 @@ local success = require("objective_success")
 local sidearm = require("sidearm")
 local optics = require("apache_hud")
 local wheel = require("weapon_wheel")
+local interactions = require("interaction_hint")
 local instruments = {}
 local ink, muted, panel = "#fff6df", "#b9cbd0", "#101e26ec"
 local gold, aqua = "#ffd360", "#6bdfd0"
@@ -81,16 +82,28 @@ local function minimap(fleet, id, goal, x, y, size, intro, job)
     local layout=geography.layout()
     if mappedLayout~=layout then prepareMap(layout) end
     local me = fleet.players[id]
+    local unit=fleet.internalAffairs
+    local patrolCar=unit and fleet.vehicles[unit.index]
+    local pursuer=patrolCar and (unit.pos or patrolCar.pos)
     -- Keep the city overview around downtown. On the west approach the centre
     -- follows each player continuously and opens up to show more of the route.
     local t = math.clamp((-me.pos.x-55)/180,0,1)
     local follow = t*t*(3-2*t)
     local radius = city.BOUND+12+follow*67
     if me.mode=="fly" then radius+=math.clamp(me.pos.y*.45,0,80) end
-    if intro and goal then
+    if job.wanted==id and pursuer then
+        -- Separate the two markers at street distances. Keep enough road
+        -- ahead to plan a turn while driving.
+        local delta=pursuer-me.pos
+        radius=math.clamp(math.max(math.abs(delta.x),math.abs(delta.z))*1.45,
+            if me.mode=="walk" then 34 else 88,radius)
+        follow=1
+    elseif intro and goal then
         local delta = goal.pos-me.pos
         radius=math.clamp(math.max(math.abs(delta.x),math.abs(delta.z))*1.36,42,radius)
         follow=1
+    elseif me.atStation and not goal then
+        radius,follow=76,1
     end
     local inside = radius*.86
     local cx = math.clamp(me.pos.x*follow,me.pos.x-inside,me.pos.x+inside)
@@ -136,12 +149,12 @@ local function minimap(fleet, id, goal, x, y, size, intro, job)
         return p.x>=left and p.x<=right and p.z>=top and p.z<=bottom
     end
     for _,car in fleet.vehicles do
-        if not car.owner and onMap(car.pos) then
+        if not car.owner and car~=patrolCar and onMap(car.pos) then
             local heli = car.kind=="helicopter"
             dot(car.pos.x,car.pos.z,if heli then size*.046 else size*.025,if heli then aqua else muted)
         end
     end
-    if job.shift and not job.review then
+    if job.shift and not (job.wanted or job.review) then
         if job.call and onMap(job.call.pos) then
             dot(job.call.pos.x,job.call.pos.z,size*.052,"#ff7789")
         end
@@ -189,6 +202,10 @@ local function minimap(fleet, id, goal, x, y, size, intro, job)
         local bx,by=x+(hq.door.x-left)*zoom,y+(hq.door.z-top)*zoom
         hud.circle(bx,by,d*1.14,"#166fba")
         text("P",bx-d*.48,by-d*1.04,d*1.74,ink)
+    end
+    if pursuer and onMap(pursuer) then
+        dot(pursuer.x,pursuer.z,d*1.35,panel)
+        dot(pursuer.x,pursuer.z,d,if math.floor(game.time()*4)%2==0 then "#49adff" else "#ff3955")
     end
     dot(me.pos.x,me.pos.z,d+2,panel)
     dot(me.pos.x,me.pos.z,d,"#ffffff")
@@ -364,8 +381,8 @@ local function focusedPanel(seat,c,x,y,w,h,intro)
 	elseif f.reject and f.reject>0 and n==c.level then mark="Already here"
 	elseif n==c.level then mark=mark.."    /    Here" end
 	local goal=""
-	if intro and intro.status=="active" and not f.pressed then
-		if intro.step<=3 and n~=13 then goal=if intro.review then "13   Commissioner" else "13   Private lounge"
+	if intro and not intro.review and intro.status=="active" and not f.pressed then
+		if intro.step<=3 and n~=13 then goal="13   Private lounge"
 		elseif (intro.step==4 or intro.pickup and intro.pickup.roof) and n~=c.top then goal="R   Roof" end
 	end
 	local function strip(label,top,size,ink)
@@ -382,7 +399,7 @@ end
 -- Case details are available on pause, leaving the world clear during play.
 function instruments.caseFile(state,left,top,width,s)
 	local job,story=state.job,state.story
-	local p=state.fleet.players[job.review or 1]
+	local p=state.fleet.players[job.review or job.wanted or 1]
 	if not p then
 		for _,seat in state.fleet.players do
 			if not seat.bot and (not p or seat.id<p.id) then p=seat end
@@ -407,7 +424,7 @@ function instruments.draw(cityState, fleet, job, player, story, menu, titles, we
 		drawStories(menu,titles,x,y,w,h,math.min(w/650,h/495,1.9))
 		return
 	end
-	if seat.locateHQ and not job.review then
+	if seat.locateHQ and not job.wanted and not job.review then
 		local hq=cityState.station
 		goal={kind="station",name="Police station",pos=if seat.atStation then hq.pos else hq.door}
 	end
@@ -423,25 +440,28 @@ function instruments.draw(cityState, fleet, job, player, story, menu, titles, we
 		return
 	end
 	-- Fit labels to the individual viewport, including vertically stacked splits.
-	if seat.inLift and seat.finger then
-		focusedPanel(seat,cityState.towers[seat.inLift].car,x,y,w,h,intro)
-		return
-	end
 	local s = math.max(.49, math.min(h / 610, w / 810, 1.7))
 	local margin = 15*s
 	local left, top = x + margin, y + margin
 	local width = math.min(w*0.61, 318*s)
+	local size=math.min(124*s,w*.26,h*.25)
+	local mx,my=left,y+h-size-margin
+	minimap(fleet,id,goal,mx,my,size,intro,job)
+	if job.custody and job.review==id then
+		patrol.custody(job.custody,x,y,w,h,s)
+		return
+	end
+	if seat.inLift and seat.finger then
+		focusedPanel(seat,cityState.towers[seat.inLift].car,x,y,w,h,intro)
+		return
+	end
+	if job.shift and (seat.wanted or 0)>0 then patrol.stars(seat.wanted,x+w-margin,top,s) end
 	if seat.weaponWheelOpen and menu.owner~=id then
 		wheel.draw(seat,x,y,w,h,s)
 		success.draw(story or job,left,top,width,s)
 		return
 	end
 	local notices=success.draw(story or job,left,top,width,s)
-	local size=104*s
-	local mx,my=left,y+h-size-margin
-	if not seat.building and not seat.inLift then
-		minimap(fleet,id,goal,mx,my,size,intro,job)
-	end
 	if seat.health and seat.health<100 then
 		hud.box(mx,y+h-margin+3*s,size,3*s,panel)
 		hud.box(mx,y+h-margin+3*s,size*math.max(0,seat.health)/100,3*s,if seat.health<35 then "#ff7963" else aqua)
@@ -458,17 +478,20 @@ function instruments.draw(cityState, fleet, job, player, story, menu, titles, we
 		and not seat.impact and not seat.traversing and weapon then
 		reticle(weapon,seat,id,x,y,w,h,s)
 	end
+	interactions.draw(cityState,seat,job,menu,x,y,w,h,s)
 	if seat.inLift then
 		local c=cityState.towers[seat.inLift].car
-		local label=if c.dest then "Floor "..c.dest elseif seat.quick then "Floor "..c.choice else "Use lift panel"
-		text(label,x+(w-hud.measure(label,18*s))/2,y+h*.76,18*s,ink)
+		if c.dest or seat.quick then
+			local label="Floor "..(c.dest or c.choice)
+			text(label,x+(w-hud.measure(label,18*s))/2,y+h*.76,18*s,ink)
+		end
 		return
 	end
 	if seat.locateHQ and goal then
 		flightGuide(seat,goal,{},x,y,w,h,s,top+notices)
 	elseif intro and goal and (goal.kind=="ship" or goal.kind=="club") and seat.mode=="fly" then
 		flightGuide(seat,goal,intro.flight,x,y,w,h,s,top+notices)
-	elseif job.shift and not job.review then
+	elseif job.shift and not (job.wanted or job.review) then
 		if goal and goal.kind=="pursuit" and seat.mode~="walk" then
 			flightGuide(seat,goal,job.chase,x,y,w,h,s,top+notices)
 		end

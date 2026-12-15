@@ -185,6 +185,7 @@ end
 function station.near(city,seat)
 	local s=city.station
 	if not s or seat.building~=s.room or seat.mode~="walk" or seat.inLift then return false end
+	if seat.impact or seat.respawnIn or seat.climb or seat.inAir or seat.traversing or seat.weaponWheelOpen then return false end
 	local d=seat.pos-s.pos
 	return math.abs(d.x)<3.15 and d.z>0 and d.z<3.60
 end

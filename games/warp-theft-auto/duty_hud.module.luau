@@ -8,6 +8,8 @@ local function line(label,x,y,w,font,color)
 end
 
 local function brief(job,p,goal)
+	if job.custody then return "Under arrest","Being taken to the Commissioner." end
+	if job.wanted then return "Internal Affairs","Patrol is pursuing unit "..(403+job.wanted).."." end
 	if job.pause>0 then
 		if job.leaveUntil and game.time()<job.leaveUntil then
 			return "Two days later","Full pay. Clean record. Same parking spot."
@@ -66,6 +68,39 @@ function patrol.draw(job,seat,goal,x,y,w,s)
 		end
 	end
 	return h
+end
+
+-- Draw a ten-point outline so every font and controller has the same stars.
+local points={}
+for i=0,9 do
+	local angle=i*math.pi/5
+	local r=if i%2==0 then 1 else .46
+	table.insert(points,{math.sin(angle)*r,-math.cos(angle)*r})
+end
+
+function patrol.stars(level,right,top,s)
+	local shape={}
+	for i=1,5 do
+		local cx=right-(12+(5-i)*25)*s
+		local cy=top+13*s
+		for _,radius in {13,10.5} do
+			for j,p in points do
+				shape[2*j-1],shape[2*j]=cx+p[1]*radius*s,cy+p[2]*radius*s
+			end
+			hud.polygon(shape,if radius==13 then "#0b1727f5" elseif i<=level then "#ffce55" else "#657285")
+		end
+	end
+end
+
+function patrol.custody(t,x,y,w,h,s)
+	local fade=math.clamp((t-1.42)/.55,0,1)
+	hud.box(x,y,w,h,{.02,.04,.08,fade})
+	local size=32*s
+	local label="UNDER ARREST"
+	local left=x+(w-hud.measure(label,size))*.5
+	local top=y+h*.72
+	hud.text(label,left+s,top+s,{size=size,color=navy})
+	hud.text(label,left,top,{size=size,color="#ffb365"})
 end
 
 -- One short line of radio dialogue. No standing assignment card in play.

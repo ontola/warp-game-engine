@@ -58,6 +58,23 @@ garment = {top="jacket", fit="slim"}
 tailoring = {suit="#1e3556", shirt="#76a5cb", tie="#122137", haircut="waves", makeup=true}
 anatomy = {structure=-0.57, breadth=0.29, relief=0.29, fullness=0.71, eyes=0.57, taper=1.0, volume=0.14, asymmetry=0.14}
 
+# A patrol unit has its own uniform even with four players and a full street.
+[humans.constable]
+count = 1
+reserved = 1
+variety = 1
+gripping = true
+seed = 841
+height = [1.78,1.78]
+weight = [82,82]
+age = [36,36]
+frame = [0.78,0.78]
+muscle = [0.68,0.68]
+androgen = [0.82,0.82]
+shirt = "#1e3556"
+garment = {top="jacket", fit="regular"}
+tailoring = {suit="#1e3556", shirt="#76a5cb", tie="#122137", haircut="buzz"}
+
 [humans.resident]
 anatomy = {}
 count = 40

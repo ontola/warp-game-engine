@@ -149,7 +149,9 @@ function lift.input(state,input,dt)
 		local oldY,oldLevel=c.y,c.level
 		for _,pl in players.list() do
 			local p=state.fleet.players[pl.id]
-			if not p then continue end
+			-- The hearing places the visitor near the upper landing. Leave
+			-- the shared car where it is for anyone outside the scene.
+			if not p or state.job.review==pl.id then continue end
 			local dx,dz=math.abs(p.pos.x-c.x),p.pos.z-c.z
 			local here=math.abs(p.pos.y-c.y)<.35 and p.mode=="walk"
 			if p.inLift==index and (not here or dx>1.91 or dz>1.72 or dz< -1.7) then

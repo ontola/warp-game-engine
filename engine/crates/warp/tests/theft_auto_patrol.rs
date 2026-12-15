@@ -26,7 +26,7 @@ fn patrol() -> LuaGame {
         assert(state.job.shift=="watch" and not state.job.chase)
         draw()
     "#);
-    for key in [Buttons::WEST, Buttons::SOUTH] {
+    for key in [Buttons::NORTH, Buttons::SOUTH] {
         game.tick(&[Controls { pressed: Buttons(key), ..Default::default() }, Controls::default()]);
     }
     eval(&mut game, r#"
@@ -128,7 +128,9 @@ fn internal_affairs_follows_the_accused_and_recalls_the_whole_unit() {
     tick(&mut game, 3);
     eval(&mut game, r#"
         local f=state.fleet
-        assert(state.job.review==2 and not state.job.chase)
+        assert(state.job.wanted==2 and not state.job.chase and not state.job.intro)
+        assert(f.players[2].wanted==3 and f.players[1].wanted==0)
+        assert(humans.room("constable")==0)
         local car=f.vehicles[f.internalAffairs.index]
         assert(car.auto and car.storyDriver and car.patrolLights)
         state.iaIndex,state.iaBody,state.iaLamp=car.index,car.body,car.patrolLights.red
@@ -139,12 +141,73 @@ fn internal_affairs_follows_the_accused_and_recalls_the_whole_unit() {
         local f=state.fleet
         local car=f.vehicles[state.iaIndex]
         assert(vector.magnitude(car.pos-f.players[2].pos)<state.gap-1,"backup parked")
-        state.job.intro.status="complete"
+        assert(not state.job.review and not state.job.intro)
+        state.combat.players[2].injuries=1
     "#);
     tick(&mut game, 3);
+    eval(&mut game, "assert(state.fleet.players[2].wanted==5)");
+    for _ in 0..50 {
+        tick(&mut game, 12);
+        if game.luau("return state.fleet.internalAffairs.pos~=nil").unwrap()=="true" {break;}
+    }
     eval(&mut game, r#"
+        local u=state.fleet.internalAffairs
+        assert(u.exit and u.pos and u.body and not state.job.review)
+        state.officerBody=u.body
+        state.startingPoint=u.pos
+    "#);
+    for _ in 0..60 {
+        tick(&mut game, 12);
+        if game.luau("return state.job.custody~=nil").unwrap()=="true" {break;}
+    }
+    eval(&mut game, r#"
+        local f=state.fleet
+        local u=f.internalAffairs
+        assert(not u.exit and vector.magnitude(u.pos-state.startingPoint)>2)
+        assert(vector.magnitude(u.pos-f.players[2].pos)<1.17)
+        assert(state.job.custody and state.job.review==2 and not state.job.intro)
+        assert(f.players[2].cuffed and not f.players[1].cuffed)
+        draw()
+    "#);
+    tick(&mut game, 135);
+    eval(&mut game, r#"
+        assert(state.job.intro.scene.hearing and state.job.intro.count==1)
+        assert(not world.exists(state.officerBody) and humans.room("constable")==1)
         assert(not state.fleet.internalAffairs and not state.fleet.vehicles[state.iaIndex])
         assert(not world.exists(state.iaBody) and not world.exists(state.iaLamp))
+    "#);
+}
+
+#[test]
+fn officer_reaches_the_stopped_drivers_door_and_leaves_the_partner_in_control() {
+    let mut game = patrol();
+    eval(&mut game, r#"
+        local f=state.fleet
+        local car=f.vehicles[1]
+        car.owner,car.passenger=1,2
+        f.players[1].mode,f.players[1].vehicle="drive",1
+        f.players[2].mode,f.players[2].vehicle="ride",1
+        f.players[1].complaints=1
+    "#);
+    tick(&mut game, 3);
+    eval(&mut game, "assert(state.job.wanted==1 and not state.job.review)");
+    for _ in 0..55 {
+        tick(&mut game, 20);
+        if game.luau("return state.job.custody~=nil").unwrap()=="true" {break;}
+    }
+    eval(&mut game, r#"
+        local f=state.fleet
+        local u=f.internalAffairs
+        assert(u and u.pos and state.job.custody and state.job.review==1)
+        assert(f.players[1].cuffed and not f.players[1].vehicle)
+        assert(f.players[2].mode=="drive" and f.vehicles[1].owner==2)
+        assert(not f.vehicles[1].passenger)
+    "#);
+    tick(&mut game, 128);
+    eval(&mut game, r#"
+        assert(state.job.intro.scene.hearing and state.job.intro.count==0)
+        assert(not string.find(state.job.intro.scene.hearing[1][2],"killed"))
+        assert(state.fleet.players[2].vehicle==1)
     "#);
 }
 

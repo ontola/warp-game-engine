@@ -1,8 +1,8 @@
--- Internal Affairs sends one tail, even in split-screen. Follow the road
--- nearest the accused and wait at the curb if they leave the street.
+-- One marked car for the crew. The same officer drives, gets out and
+-- gives chase on foot. Only physical contact can start a booking.
 local util = require("kit/util")
 local mobility = require("mobility")
-local models = require("vehicles")
+local constable = require("constable")
 local cruiser = require("cruiser")
 local step = require("world").STEP
 local extent = 3*step
@@ -53,7 +53,8 @@ local function drive(car)
 	local gap = vector.magnitude(delta)
 	local speed = math.abs(car.speed)
 	local turn = util.angle_diff(util.yaw_to(delta),car.yaw)
-	local pace = math.min(17,math.max(0,(tail.distance-7)*.85))
+	if tail.park then return {brake=if speed>1 then 1 else 0,handbrake=1} end
+	local pace = math.min(tail.limit,math.max(0,(tail.distance-7)*.85))
 	if tail.corner then pace=math.min(pace,5+math.max(0,gap-8)*.48)
 	else pace=math.min(pace,math.max(0,(gap-6)*.87)) end
 	if math.abs(turn)>.5 then pace=math.min(pace,5) end
@@ -75,19 +76,20 @@ local function send(fleet,suspect,goal,eastWest)
 		car.badges=fleet.badges[2]
 		car.auto = drive
 		car.tail = {eastWest=eastWest,street=if eastWest then goal.z else goal.x}
-		local feet,yaw = models.seat(car,-1)
-		local actor = if humans.room("driver")>0 then humans.spawn("driver",{pos=feet,yaw=yaw}) else nil
-		car.storyDriver = actor or -1
-		fleet.internalAffairs = {index=car.index,actor=actor}
+		local cop=constable.spawn(car)
+		if not cop then mobility.release_car(fleet,car); return end
+		car.storyDriver=cop.actor
+		fleet.internalAffairs={index=car.index,cop=cop,id=suspect.id}
 		return car
 	end
 end
 
-local function recall(fleet)
+function affairs.recall(fleet)
 	local unit = fleet.internalAffairs
 	if not unit then return end
-	if unit.actor then humans.remove(unit.actor) end
 	local car = fleet.vehicles[unit.index]
+	constable.remove(unit.cop,car)
+	if unit.body then world.remove(unit.body) end
 	if car and car.tail then
 		cruiser.detach(car)
 		mobility.release_car(fleet,car)
@@ -95,26 +97,107 @@ local function recall(fleet)
 	fleet.internalAffairs=nil
 end
 
-function affairs.tick(fleet,id,dt)
-	local suspect = fleet.players[id]
-	if not suspect then recall(fleet); return end
-	local goal,eastWest = road(suspect.pos)
-	if util.flat_distance(suspect.pos,goal)>44 then recall(fleet); return end
+function affairs.hold(fleet)
+	local u=fleet.internalAffairs
+	local car=fleet.vehicles[u.index]
+	if car then cruiser.update(car,true) end
+	constable.foot(u.cop,u.pos,u.yaw,0,true)
+end
+
+local hip=v(0,.85,0)
+local function route(unit,target)
+	local delta=util.flat(target-unit.pos)
+	local gap=vector.magnitude(delta)
+	if gap<.02 then return util.ZERO end
+	local dir=delta/gap
+	-- A short feeler, then skirt the obstructed side until the direct
+	-- path opens. Keep the chosen side when passing a parked car.
+	local from=unit.pos+hip
+	if not world.raycast(from,dir,math.min(gap,1.35)) then
+		unit.side=nil
+		return dir
+	end
+	for _,angle in {.65,1.25,1.72,2.2} do
+		for _,sign in {unit.side or 1,-(unit.side or 1)} do
+			local detour=dir*math.cos(angle)+v(dir.z,0,-dir.x)*(sign*math.sin(angle))
+			if not world.raycast(from,detour,.93) then
+				unit.side=sign
+				return detour
+			end
+		end
+	end
+	return util.ZERO
+end
+
+local function onFoot(fleet,unit,suspect,dt)
+	local car=suspect.vehicle and fleet.vehicles[suspect.vehicle]
+	local target=suspect.pos
+	if car then
+		-- The officer must reach the occupied door of a stopped vehicle.
+		target+=util.right(car.yaw)*(if car.passenger==suspect.id then 1.55 else -1.55)
+	end
+	local delta=target-unit.pos
+	local gap=vector.magnitude(delta)
+	local accessible=not (suspect.inAir or suspect.climb or suspect.inLift or suspect.impact
+		or suspect.respawnIn or suspect.boardPose or suspect.floorId)
+		and (not car or (car.kind=="car" and math.abs(car.speed)<.8))
+	local reach=accessible and gap<1.17 and math.abs(delta.y)<.64
+		and (gap<.01 or not world.raycast(unit.pos+hip,delta,gap))
+	-- Rushing past the officer gives the player a chance to break contact.
+	unit.grab=if reach then (unit.grab or 0)+dt else 0
+	local goal=target
+	local room=fleet.layout.buildings[suspect.building]
+	if room and util.flat_distance(unit.pos,room.door)>1.1
+		and (math.abs(unit.pos.x-room.x)>room.w*.5 or math.abs(unit.pos.z-room.z)>room.d*.5) then
+		goal=room.door
+	end
+	local dir=if reach and gap<.81 then util.ZERO else route(unit,goal)
+	local pace=math.min(4.7+.36*suspect.wanted,math.max(0,(gap-.76)*9))
+	local before=unit.pos
+	world.move(unit.body,dir*pace-v(0,3,0),dt)
+	unit.pos=world.get(unit.body).pos-hip
+	local speed=util.flat_distance(before,unit.pos)/dt
+	local face=if reach then delta else dir
+	if vector.magnitude(face)>.01 then
+		unit.yaw=util.turn_towards(unit.yaw,math.atan2(face.x,face.z),dt*10)
+	end
+	constable.foot(unit.cop,unit.pos,unit.yaw,speed,reach)
+	if unit.grab>=.38 then return target end
+	unit.stuck=if speed<.25 and not reach and gap>2 then (unit.stuck or 0)+dt else 0
+end
+
+function affairs.tick(fleet,suspect,dt)
+	local room=fleet.layout.buildings[suspect.building]
+	local goal,eastWest=road(if room then room.door else suspect.pos)
 	local unit = fleet.internalAffairs
+	if unit and unit.id~=suspect.id then affairs.recall(fleet); unit=nil end
+	if util.flat_distance(suspect.pos,goal)>44 then affairs.recall(fleet); return end
 	local car = unit and fleet.vehicles[unit.index]
 	if not car then
-		recall(fleet)
+		affairs.recall(fleet)
 		car = send(fleet,suspect,goal,eastWest)
 		if not car then return end
 		unit = fleet.internalAffairs
 	end
 	cruiser.update(car,true)
-	if unit.actor then
-		local feet,yaw = models.seat(car,-1)
-		humans.set(unit.actor,{pos=feet,yaw=yaw,pose="sit",visible=not car.wrecked})
+	if car.wrecked or car.damage.disabled then affairs.recall(fleet); return end
+	if unit.pos then
+		if unit.exit then
+			unit.exit+=dt/unit.duration
+			constable.exit(unit.cop,car,unit.pos,unit.yaw,math.min(unit.exit,1))
+			if unit.exit>=1 then unit.exit=nil end
+			return
+		end
+		if util.flat_distance(unit.pos,suspect.pos)>40 or (unit.stuck or 0)>5 then
+			affairs.recall(fleet)
+			return
+		end
+		return onFoot(fleet,unit,suspect,dt)
 	end
+	constable.seated(unit.cop,car)
 	local tail = car.tail
-	tail.distance = util.flat_distance(car.pos,suspect.pos)
+	local gap=util.flat_distance(car.pos,suspect.pos)
+	tail.distance,tail.limit=gap,15+2*suspect.wanted
 	tail.goal,tail.corner = plan(car,goal)
 	-- Give other drivers and pedestrians room to cross the road.
 	local heading = util.forward(car.yaw)
@@ -132,9 +215,22 @@ function affairs.tick(fleet,id,dt)
 	for _,p in fleet.players do
 		if p.mode=="walk" then yieldFor(p.pos,1.8) end
 	end
-	-- Dispatch a replacement only after the crew has left this unit behind.
-	unit.lost = if util.flat_distance(car.pos,suspect.pos)>135 then (unit.lost or 0)+dt else 0
-	if unit.lost>3 then recall(fleet) end
+	local slow=math.abs(car.speed)<1.9
+	unit.stopped=if slow then (unit.stopped or 0)+dt else 0
+	local canApproach=suspect.mode=="walk" or (suspect.mode~="fly" and suspect.speed<2)
+	tail.park=canApproach and gap<14
+	if canApproach and slow and (gap<16 or (gap<40 and unit.stopped>1.3)) then
+		local pos=mobility.exitAt(fleet,car,-1)
+		if pos then
+			tail.park=true
+			local dir=suspect.pos-pos
+			unit.pos,unit.yaw,unit.exit=pos,math.atan2(dir.x,dir.z),0
+			unit.duration=constable.duration(car,pos)
+			unit.body=world.spawn("cube",{pos=pos+hip,size=v(.56,1.7,.56),solid=false,visible=false,tag="patrol-officer"})
+		end
+	end
+	unit.lost=if gap>135 then (unit.lost or 0)+dt else 0
+	if unit.lost>3 or unit.stopped>5 then affairs.recall(fleet) end
 end
 
 return affairs

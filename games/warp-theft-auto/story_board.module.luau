@@ -19,7 +19,7 @@ function board.clear(state)
 end
 
 function board.start(state, definition, owner)
-	if state.job.review then return nil,"Report to the Commissioner first" end
+	if state.job.wanted or state.job.review then return nil,"Case notes unavailable during a pursuit" end
 	local checked, err = missions.validate(definition)
 	if not checked then return nil, err end
 	if not owner then
@@ -35,15 +35,16 @@ function board.start(state, definition, owner)
 	return active.title
 end
 
--- Only officers at the physical cork board can take a slip. Elsewhere
--- the same button toggles a personal route back to the station.
+-- The board uses the same interact button as the lift and vehicles.
+-- The separate route shortcut only applies away from the board.
 function board.input(state, input)
+	local locked=state.job.wanted or state.job.review
 	for _,p in state.fleet.players do
 		p.atStation=p.building==state.city.station.room
-		p.byNotes=not (p.impact or p.respawnIn or p.climb or p.inAir) and station.near(state.city,p)
-		if p.byNotes or state.job.review then p.locateHQ=nil end
+		p.byNotes=station.near(state.city,p)
+		if p.byNotes or locked then p.locateHQ=nil end
 	end
-	if state.job.review then state.storyBoard.owner=nil; return end
+	if locked then state.storyBoard.owner=nil; return end
 	state.storyBoard = state.storyBoard or {choice=1}
 	local menu = state.storyBoard
 	if menu.owner then
@@ -54,15 +55,9 @@ function board.input(state, input)
 		local id = player.id
 		local keys = input[id] and input[id].pressed
 		if player.bot or not keys then continue end
-		if not menu.owner then
-			local p=state.fleet.players[id]
-			if keys.west and p and not p.inLift then
-				if p.byNotes then menu.owner,menu.message=id,nil
-				else p.locateHQ=not p.locateHQ end
-				input[id]={}
-			end
-		elseif menu.owner == id then
-			if keys.west or keys.east then menu.owner = nil
+		local p=state.fleet.players[id]
+		if menu.owner == id then
+			if keys.north or keys.east then menu.owner = nil
 			elseif keys.left then menu.choice=(menu.choice-2)%#board.titles+1
 			elseif keys.right then menu.choice=menu.choice%#board.titles+1
 			elseif keys.up then menu.choice=(menu.choice-4)%#board.titles+1
@@ -81,6 +76,13 @@ function board.input(state, input)
 				end
 			end
 			input[id] = {}
+		elseif p and p.byNotes and keys.north then
+			-- A simultaneous second press must not fall through to a vehicle.
+			if not menu.owner then menu.owner,menu.message=id,nil end
+			input[id]={}
+		elseif not menu.owner and p and not p.byNotes and not p.inLift and keys.west then
+			p.locateHQ=not p.locateHQ
+			input[id]={}
 		end
 	end
 end

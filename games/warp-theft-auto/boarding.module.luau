@@ -27,7 +27,7 @@ local function doorMask(car,mask)
 	return true
 end
 
-local function close(a,car)
+function boarding.close(a,car)
 	if not a.claimed then return end
 	if a.door and world.exists(a.door) then world.remove(a.door) end
 	a.door,a.claimed=nil,nil
@@ -39,7 +39,7 @@ end
 
 local function swing(a,car,opening)
 	if opening<=0 or bit32.btest(car.missingParts or 0,a.bit) then
-		close(a,car)
+		boarding.close(a,car)
 		return
 	end
 	if not a.door then
@@ -94,10 +94,22 @@ end
 
 local function clear(m,id)
 	local a=m.boardings[id]
-	close(a,m.vehicles[a.car])
+	boarding.close(a,m.vehicles[a.car])
 	m.boardings[id]=nil
 	local p=m.players[id]
 	if p then p.boardPose,p.boardCamera=nil,nil end
+end
+
+-- Player and patrol drivers share the same path around the bumpers, door
+-- hinge and pose. Only the player needs camera motion and input handling.
+function boarding.transition(car,side,from,heading,destination)
+	local points,length=path(destination or from,side,car)
+	return {car=car.index,body=car.body,side=side,bit=if side<0 then 4 else 8,
+		destination=destination,elapsed=0,points=points,approach=length/5.45,heading=heading}
+end
+
+function boarding.duration(a)
+	return a.approach+DURATION
 end
 
 function boarding.start(m,p,car,destination)
@@ -109,21 +121,11 @@ function boarding.start(m,p,car,destination)
 	for id,a in m.boardings do
 		if a.body==car.body and a.side==side then clear(m,id) end
 	end
-	local points,length=path(destination or p.pos,side,car)
-	m.boardings[p.id]={car=car.index,body=car.body,side=side,bit=if side<0 then 4 else 8,
-		destination=destination,elapsed=0,points=points,approach=length/5.45,heading=p.yaw+math.pi}
+	m.boardings[p.id]=boarding.transition(car,side,p.pos,p.yaw+math.pi,destination)
 end
 
-local function update(a,p,car,dt)
-	if not p or not car or car.body~=a.body or car.wrecked or p.impact or p.respawnIn or p.climb then return false end
-	if a.destination then
-		if p.vehicle or vector.magnitude(p.pos-a.destination)>.45 then return false end
-	elseif p.vehicle~=a.car or (p.mode=="ride")~=(a.side==1) then return false end
-	-- An immediate drive-away shortens the transition.
-	a.elapsed+=dt*(1+math.max(0,math.abs(car.speed)-1)*2)
-	local duration=a.approach+DURATION
-	if a.elapsed>=duration then return false end
-	local clock=if a.destination then duration-a.elapsed else a.elapsed
+function boarding.pose(a,car,dt)
+	local clock=if a.destination then boarding.duration(a)-a.elapsed else a.elapsed
 	local q=math.clamp((clock-a.approach)/DURATION,0,1)
 	local t=ease(.17,.88,q)
 	local seat,yaw=models.seat(car,a.side)
@@ -141,12 +143,25 @@ local function update(a,p,car,dt)
 	end
 	local pos=foot+(seat-foot)*ease(.31,.82,q)
 	a.heading=util.turn_towards(a.heading,heading,11*dt)
-	p.boardPose={pos=pos,yaw=a.heading,pose=pose,t=t,pitch=a.side,visible=true}
-	local weight=ease(0,.27,a.elapsed)*ease(0,.24,duration-a.elapsed)
-	local flank=math.clamp(point.x,-1,1)
-	local offset=outward*(2.9*flank)+back*2.45+v(0,1.08+1.6*(1-math.abs(flank)),0)
-	p.boardCamera={target=pos+v(0,1.08-.22*t,0),offset=offset,weight=weight}
 	swing(a,car,ease(.01,.30,q)*(1-ease(.72,.99,q)))
+	return {pos=pos,yaw=a.heading,pose=pose,t=t,pitch=a.side,visible=true},point.x,outward,back
+end
+
+local function update(a,p,car,dt)
+	if not p or not car or car.body~=a.body or car.wrecked or p.impact or p.respawnIn or p.climb then return false end
+	if a.destination then
+		if p.vehicle or vector.magnitude(p.pos-a.destination)>.45 then return false end
+	elseif p.vehicle~=a.car or (p.mode=="ride")~=(a.side==1) then return false end
+	-- An immediate drive-away shortens the transition.
+	a.elapsed+=dt*(1+math.max(0,math.abs(car.speed)-1)*2)
+	local duration=boarding.duration(a)
+	if a.elapsed>=duration then return false end
+	local pose,x,outward,back=boarding.pose(a,car,dt)
+	p.boardPose=pose
+	local weight=ease(0,.27,a.elapsed)*ease(0,.24,duration-a.elapsed)
+	local flank=math.clamp(x,-1,1)
+	local offset=outward*(2.9*flank)+back*2.45+v(0,1.08+1.6*(1-math.abs(flank)),0)
+	p.boardCamera={target=pose.pos+v(0,1.08-.22*pose.t,0),offset=offset,weight=weight}
 	return true
 end
 

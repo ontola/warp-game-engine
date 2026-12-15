@@ -32,7 +32,9 @@ end
 function health.wreck(state,car,center,radius,blocked)
 	local driver,passenger=car.owner,car.passenger
 	for id,p in state.fleet.players do
-		if p.respawnIn then continue end
+		-- The arrest has taken control of this seat until the hearing.
+		-- A wreck near the curb cannot start a second relocation.
+		if p.respawnIn or p.cuffed then continue end
 		if p.vehicle==car.index and (id==driver or id==passenger) then
 			p.health=0
 		else

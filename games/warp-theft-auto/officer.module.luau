@@ -126,6 +126,18 @@ function officer.leave(pop,id)
 	if c then clearSnack(c); show(c,false) end
 end
 
+-- Seat zero wears the plain service cap, without Glaze's number.
+function officer.fitCap(c,head,yaw,seatId)
+	local pos=head+up*.025+v(math.sin(yaw),0,math.cos(yaw))*.024
+	if not c then
+		if world.capacity()-world.count()<16 then return end
+		return cap(pos,yaw,seatId)
+	end
+	world.place(c.parts[1],pos,yaw)
+	show(c,true)
+	return c
+end
+
 function officer.update(pop,seat,actor)
 	if not actor or seat.impact or (seat.mode~="walk" and not seat.seatedPos and not seat.traversing) then
 		officer.leave(pop,seat.id)
@@ -135,18 +147,11 @@ function officer.update(pop,seat,actor)
 	if not head then officer.leave(pop,seat.id); return end
 	local pose=seat.climbPose or seat.boardPose
 	local yaw=seat.seatedYaw or (pose and pose.yaw) or (if seat.aiming then seat.view else seat.yaw)+math.pi
-	local pos=head+up*.025+v(math.sin(yaw),0,math.cos(yaw))*.024
 	-- Reuse each seat's cap through respawn, vehicle entry and rejoining.
 	pop.caps=pop.caps or {}
-	local c=pop.caps[seat.id]
-	if not c then
-		if world.capacity()-world.count()<16 then return end
-		c=cap(pos,yaw,seat.id)
-		pop.caps[seat.id]=c
-	else
-		world.place(c.parts[1],pos,yaw)
-		show(c,true)
-	end
+	local c=officer.fitCap(pop.caps[seat.id],head,yaw,seat.id)
+	if not c then return end
+	pop.caps[seat.id]=c
 	if (seat.donutTime or 0)>0 and seat.mode=="walk" and not seat.traversing then
 		eat(c,actor,yaw,head,2-seat.donutTime)
 	else clearSnack(c) end

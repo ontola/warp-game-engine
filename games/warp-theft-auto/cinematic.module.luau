@@ -127,7 +127,8 @@ function cinematic.start(id,building,mark,count)
 	if count then
 		local chief="Commissioner Biscotti"
 		s.hearing={
-			{chief,"You killed "..count..(if count==1 then " person." else " people.").." The press is all over this.", 2.25},
+			{chief,if count==0 then "My own officers had to arrest you. The press is all over this."
+				else "You killed "..count..(if count==1 then " person." else " people.").." The press is all over this.", 2.25},
 			{if id==1 then "Frank Glaze" else "Officer "..(403+id),"Are they using my good photo?"},
 			{chief,"Everybody has a bad day. But heads have to roll.",1.8},
 			{"Gnocchi","Mrrp."},

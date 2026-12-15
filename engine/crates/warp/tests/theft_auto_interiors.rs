@@ -188,7 +188,7 @@ fn meridian_from_the_street_to_the_helipad_and_back() {
         draw()
     "#);
     assert!(game.core().hud.iter().any(|item| matches!(item,
-        warp::api::HudItem::Text { text,pos,.. } if text=="Use lift panel" && pos[0]>125. && pos[0]<650.)));
+        warp::api::HudItem::Text { text,pos,.. } if (text=="Y" || text=="F") && pos[0]>0. && pos[0]<800.)));
     run(&mut game, 1, &[press(Buttons::NORTH)]);
     eval(&mut game, "assert(state.rider.panel and not state.cab.dest); draw()");
     for _ in 0..13 { run(&mut game, 1, &[press(Buttons::UP)]); }

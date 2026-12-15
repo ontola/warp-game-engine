@@ -275,7 +275,10 @@ local function recordHit(state,owner,target,dir,blast,damage)
 	local player=state.combat.players[owner]
 	if player then
 		player.hits+=1
-		if lethal then player.defeats+=1 end
+		if lethal then player.defeats+=1
+		elseif target.kind=="resident" or target.kind=="driver" then
+			player.injuries=(player.injuries or 0)+1
+		end
 		sidearm.confirmHit(player,target.point)
 	end
 	fx.hit(state.combat.effects,target.point,dir,lethal,game.tick()+owner,joints,damage)
@@ -585,6 +588,13 @@ local function roadDamage(state,hit)
 				end
 			end
 		end
+	end
+	-- Attribute the outcome once, after the collision has been resolved.
+	-- Traffic, other crew and old ragdolls cannot add civilian casualties.
+	local driver=s.players[hit.owner]
+	if driver and not hit.seat and (hit.resident or p.trafficCar) then
+		if killed then driver.roadDeaths=(driver.roadDeaths or 0)+1
+		else driver.injuries=(driver.injuries or 0)+1 end
 	end
 	fx.hit(s.effects,hit.pos,dir,killed,game.tick()+hit.owner,nil,strength)
 end

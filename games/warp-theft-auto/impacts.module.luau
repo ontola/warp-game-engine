@@ -466,7 +466,7 @@ function impacts.tick(pop,fleet,dt)
 	-- Native ragdolls receive just moving/parked colliders near their rigs.
 	for id,seat in fleet.players do
 		local actor=pop.avatars[id]
-		if actor and seat.mode=="walk" then person(pop,seat,actor,true,dt,boxes,grid)
+		if actor and seat.mode=="walk" and not seat.cuffed then person(pop,seat,actor,true,dt,boxes,grid)
 		else seat.previousFeet=nil end
 	end
 	for id,actor in pop.pedestrians.active do

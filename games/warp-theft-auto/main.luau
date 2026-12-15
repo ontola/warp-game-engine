@@ -25,7 +25,6 @@ local wheel = require("weapon_wheel")
 local duty = require("duty")
 local officer = require("officer")
 local cruiser = require("cruiser")
-local affairs = require("internal_affairs")
 local station = require("station")
 
 local function join(player)
@@ -124,7 +123,6 @@ local function tick(dt, input)
 	combat.tick(state, dt, input)
 	duty.tick(state,dt)
 	if state.city.precinct then cruiser.tick(state.fleet,state.job.chase~=nil) end
-	affairs.tick(state.fleet,state.job.review,dt)
 	if state.story then stories.tick(state, dt, input)
 	else dispatch.tick(state.job,state.fleet,dt,state) end
 	success.tick(state.story or state.job)

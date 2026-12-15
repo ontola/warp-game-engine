@@ -290,7 +290,10 @@ local function updateAvatars(pop, seats)
 			model = spawnAvatar(seat)
 			pop.avatars[id] = model
 		end
-		if model and seat.traversing and not seat.impact then
+		if model and seat.cuffed and not seat.impact then
+			humans.set(model,{pos=seat.pos,yaw=seat.yaw+math.pi,visible=true,pose="hold",pitch=0,t=0,
+				grip=vector.create(-.08,-.32,.37),support=vector.create(.16,0,0)})
+		elseif model and seat.traversing and not seat.impact then
 			humans.set(model,seat.climbPose or seat.boardPose or {
 				pos=seat.pos,yaw=seat.yaw+math.pi,pose="walk",motion=true,grounded=not seat.inAir,visible=true})
 		elseif model and not seat.impact then

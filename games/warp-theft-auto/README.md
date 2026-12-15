@@ -8,7 +8,7 @@ The package keeps the original `warp-theft-auto` ID so existing links still work
 ## First shift
 
 Start in the police station on the ground floor of Meridian Tower. Press
-**R / X** by the cork board to read the pinned notes. Use the arrows or
+**F / Y** by the cork board to read the pinned notes. Use the arrows or
 D-pad to pick one and **Space / A** to take the case for the crew. You can
 also walk out the south entrance and go on patrol. On the street, **R / X**
 marks the route back to the blue **P** on your own map.
@@ -29,10 +29,20 @@ download. Ticket an illegally parked car, or follow a speeding, weaving or
 stolen car for four seconds. The pinboard's **Next street call** starts
 the next incident immediately for a quick demo.
 
-If someone dies at an officer's hands, Internal Affairs sends a patrol car
-after that officer. Enter Meridian Tower, take the lift to 13 and report to
-Commissioner Biscotti. He counts each officer's new fatalities separately.
-Two paid days pass in a short time skip and the crew returns to the beat.
+The map stays visible during play, including inside the station and lift.
+A floating button appears over the case notes or lift panel when you can use it.
+
+Arresting an innocent earns a wanted star. Injuring a civilian earns two.
+A fatality starts at three, including deaths caused by driving. Further
+offences raise the response up to five stars. The officer in the marked
+car moves faster as the level rises. During pursuit the map zooms in
+and marks the pursuing officer in flashing red and blue.
+
+Internal Affairs pursues one officer at a time. When you stop or go on
+foot the driver parks, gets out and tries to take you into custody. You
+can break contact before the arrest. Once caught, you go directly to
+Commissioner Biscotti's office. He counts new fatalities per officer.
+After two days of paid leave you reappear by the station board.
 
 Port Meridian is a 36-block coastal city you can explore on foot, by car or by helicopter. One to four people share the streets, traffic, time of day and case notes. Each local player has a camera and a north-up map. A Splitscreen Club party can change seats during play.
 
@@ -59,7 +69,7 @@ cargo run --locked --release -p warp -- run games/warp-theft-auto --players 4
 
 At dusk each car's headlights share one beam just ahead of the bumper. It follows the chassis through pitch, roll and reversing between simulation ticks. Older Club hosts use the tick pose with extra clearance while reversing. Traffic and buildings can still cast shadows in the beam.
 
-Follow Exchange Avenue west through Lido Gardens to reach the 1.68 km paved loop. Both branches lead to the red-roofed shelter at Cape Lookout. The ochre line on the minimap marks a 907 m gravel trail connecting the two branches through Mariner Wood. Expect hairpins and a loose surface on the climb. Press R to select Mariner Ridge Rally for a timed run.
+Follow Exchange Avenue west through Lido Gardens to reach the 1.68 km paved loop. Both branches lead to the red-roofed shelter at Cape Lookout. The ochre line on the minimap marks a 907 m gravel trail connecting the two branches through Mariner Wood. Expect hairpins and a loose surface on the climb. Select Mariner Ridge Rally at the station board for a timed run.
 
 Shoot the red crate with the yellow hazard stripe across the junction from the starting cars on Exchange Avenue. There are two more crates at the eastern docks. A shot ignites the crate, damaging exposed people and cars within 14 metres. The crate returns after 15 seconds once the site is clear. For a scripted blast, add a story step such as `{op="explosion",pos=vector.create(10.7,.625,-10.8),radius=5,text="Signal from the docks"}`. It plays once when the story reaches that step.
 
@@ -77,7 +87,8 @@ Fresh rounds use a new city seed and the same officers. Explicit seeds and headl
 | Confirm a different floor | Space, F or I | A or Y |
 | Leave the panel without travelling | Backspace | B |
 | Optional shortcuts for floors, lobby and roof | Arrow keys | D-pad |
-| Locate HQ or read the case notes at the station | R, arrows and Space | X, D-pad and A |
+| Locate HQ away from the board | R | X |
+| Read a note and take the case at the board | F, arrows and Space | Y, D-pad and A |
 | Board or confiscate a nearby civilian car | F | Y |
 | Arrest a nearby pedestrian | Backspace | B |
 | Issue an $85 parking ticket | Down arrow | D-pad down |
@@ -135,7 +146,7 @@ On **13**, step out into the lounge to meet Don Biscotti and his cat, Gnocchi. T
 
 **Container ship.** Follow the **SHIP** label to the vessel moored by the Ferry Terminal. Fly above the containers until the guide turns mint. The Gnocchi Wave starts automatically. Stay close as the three red markers disappear one at a time. All pilots share one counter.
 
-**Clubhouse.** Follow **CLUBHOUSE** back to the city. Keep above the falling roofline for four automatic pulses. If everyone flies away, progress pauses until a pilot returns. The crew finishes in free flight. Press **R / X** for Stories and select **Harbor dispatch** to start the ferry run.
+**Clubhouse.** Follow **CLUBHOUSE** back to the city. Keep above the falling roofline for four automatic pulses. If everyone flies away, progress pauses until a pilot returns. The crew finishes in free flight. Press **F / Y** by the station board and select **Harbor dispatch** to start the ferry run.
 
 If the crew is back on foot during the flight objectives, follow the pickup marker to an available helicopter. An empty aircraft stranded over water or on an isolated rooftop can return to its home pad once the crew moves away and the pad is clear.
 
@@ -175,7 +186,7 @@ Shipping builds can use a prebuilt mesh. Run `python games/warp-theft-auto/scrip
 
 ## Write and play a story
 
-At the police station, read a case note with **R** or controller **X** to choose a shared mission. **Last Ferry** has Mara walk to the curb, ride in your car and walk to the ferry after you drop her off. **Exchange Street Sprint** seats you in a designated pearl Comet Sport and times five checkpoint crossings. **Mariner Ridge Rally** marks a red Kestrel at the eastern gravel trailhead and times eleven gates through the wooded hills. The approach from the city is untimed. Choose **Harbor dispatch** to return to the original delivery jobs.
+At the police station, read a case note with **F** or controller **Y** to choose a shared mission. **Last Ferry** has Mara walk to the curb, ride in your car and walk to the ferry after you drop her off. **Exchange Street Sprint** seats you in a designated pearl Comet Sport and times five checkpoint crossings. **Mariner Ridge Rally** marks a red Kestrel at the eastern gravel trailhead and times eleven gates through the wooded hills. The approach from the city is untimed. Choose **Harbor dispatch** to return to the original delivery jobs.
 
 In the browser, click **Luau stories** or press **F2**. Pick a template, edit its Luau source and choose **Run story**. The city and the other players keep their positions. A successful edit begins the new story at its first step. Each template stores its draft in this browser. **Save .luau** downloads a script you can share, and **Open file** loads one from your device. **Restore template** brings back the shipped source.
 

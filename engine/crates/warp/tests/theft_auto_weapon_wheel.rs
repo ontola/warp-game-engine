@@ -85,7 +85,7 @@ fn mouse_accumulates_small_deltas_and_dpad_cycles_in_either_direction() {
         world.place(state.fleet.players[1].body,vector.create(hq.pos.x,.98,hq.pos.z+2.6))
     "#);
     for _ in 0..4 { tick(&mut game, still, still); }
-    tick(&mut game, Controls { pressed: Buttons(Buttons::WEST), ..still }, still);
+    tick(&mut game, Controls { pressed: Buttons(Buttons::NORTH), ..still }, still);
     tick(&mut game, Controls { held: wheel, ..still }, still);
     check(&mut game, "assert(state.storyBoard.owner==1 and not state.fleet.players[1].weaponWheelOpen)");
     check(&mut game, r#"

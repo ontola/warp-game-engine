@@ -13,7 +13,7 @@ local function landing(b)
 	return v(b.x,b.y or 0,b.z+room.front+.8)
 end
 
-function opening.new(city,review)
+function opening.new(city)
 	local tower = city.towers[1]
 	local lobby, suite = city.buildings[tower.rooms[0]], city.floors[tower.rooms[13]]
 	local stops = {
@@ -25,16 +25,17 @@ function opening.new(city,review)
 		{kind="ship", name="Container ship", done="SHIP CLEARED"},
 		{kind="club", name="Clubhouse", done="CLUBHOUSE CLEARED"},
 	}
-	if review then
-		stops[1].text="Internal Affairs is on your tail. Report to Meridian Tower."
-		stops[3].text="Report to Commissioner Biscotti."
-		stops[3].done="HEARING CLOSED"
-		return {title="Internal Affairs",step=1,total=3,stops=stops,status="active",review=review}
-	end
 	-- Reserve this particular building before any other city events run.
 	local flight = ravioli.reserve(city)
 	return {title="The Cat's Cut", step=1, total=#stops, stops=stops, status="active",
 		flight=flight, homes={[9]=tower.roof}, lost={}}
+end
+
+-- A hearing starts directly in the office, with no route, trigger
+-- volume or shared mission that another player could complete.
+function opening.hearing(suite,id,count)
+	local scene=cinematic.start(id,suite.id,room.bossVisit(suite),count)
+	return {review=id,scene=scene,count=count,status="active",step=1,total=1}
 end
 
 local function release(m)
@@ -50,7 +51,7 @@ end
 
 -- Keep the door on the map for a second player still on the street.
 function opening.goal(m,fleet,seat)
-	if m.status~="active" then return nil end
+	if m.review or m.status~="active" then return nil end
 	local stop = m.pickup or m.stops[m.step]
 	if not seat or m.step==1 or stop.kind=="ship" or stop.kind=="club" then return stop end
 	local tower = fleet.layout.towers[1]
@@ -70,7 +71,7 @@ function opening.goal(m,fleet,seat)
 	if seat.inLift and tower.car.dest then
 		local pos = if m.step<=3 then m.stops[4].pos else tower.roof.door
 		return {pos=pos,kind="ride",text=if tower.car.dest~=target then request.text
-			elseif target==13 then (if m.review then "The Commissioner is waiting on 13." else "Exit on floor 13 for Don Biscotti.") else "Exit on the roof for the helicopter."}
+			elseif target==13 then "Exit on floor 13 for Don Biscotti." else "Exit on the roof for the helicopter."}
 	end
 	if level==target and (m.step==3 or stop.kind=="heli") then return stop end
 	local b = fleet.layout.floors[seat.building] or fleet.layout.buildings[seat.building]
@@ -81,11 +82,8 @@ function opening.caption(m,seat,goal)
 	local title = m.title
 	local text,progress
 	if m.review then
-		return {title="Internal Affairs   /   Unit "..(403+m.review), step=m.step,total=3,status="active",
-			objective=if seat.id~=m.review then "Your partner has been called upstairs."
-				elseif m.status=="complete" then "Two days off. Full pay."
-				elseif seat.inLift and goal.kind=="lift" then "Select floor 13 for the Commissioner."
-				else goal.text}
+		return {title="Internal Affairs   /   Unit "..(403+m.review),step=1,total=1,status="dialogue",
+			objective="Commissioner Biscotti is reviewing the arrest."}
 	end
 	if m.status=="complete" then
 		title,text="The Cat's Cut   /   Complete","Gnocchi has his spot. More case notes await at the station."
@@ -226,7 +224,6 @@ local function reached(m,fleet,round,dt)
 	end
 	for id,p in fleet.players do
 		if p.bot or p.impact or p.respawnIn then continue end
-		if m.review and id~=m.review then continue end
 		if m.step==1 then
 			if p.building==tower.rooms[0] or p.inLift==1 then return true end
 		elseif m.step==2 then
@@ -248,6 +245,10 @@ end
 
 function opening.tick(job,fleet,dt,round)
 	local m = job.intro
+	if m.review then
+		if m.scene.done then m.status="complete" end
+		return
+	end
 	if m.homes and not m.homes[8] then
 		local harbor=fleet.vehicles[8]
 		m.homes[8]={pos=harbor.pos,yaw=harbor.yaw}

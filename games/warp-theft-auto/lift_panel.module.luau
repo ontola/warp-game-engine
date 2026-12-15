@@ -13,6 +13,10 @@ local zoom=.36
 local function ease(t) return t*t*(3-2*t) end
 local function raised(f) return ease(math.clamp(3*f.y/H-1.6,0,1)) end
 
+function panel.anchor(c)
+	return v(c.x,c.y,c.z)+origin+v(0,H*scale*.5+.15,0)
+end
+
 function panel.build(c,part,material)
 	c.tools,c.arms=hand.build()
 	for n=0,c.top+1 do world.warm("cube",material(39,n)) end
