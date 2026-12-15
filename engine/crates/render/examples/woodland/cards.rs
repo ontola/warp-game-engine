@@ -70,6 +70,16 @@ impl Raster {
     }
 }
 
+// Fitting a mature broadleaf to a street-tree height can halve its leaves
+// as well as its limbs. Restore their physical size in the detailed tier,
+// keeping the same total blade area per shoot.
+fn standard_blades(look: &mut super::Look, size: f32) {
+    if look.leaf <= 0. { return; }
+    let factor = (0.95 / size).clamp(1., 2.2);
+    look.needle_length *= factor;
+    look.brush_needles = (look.brush_needles as f32 / (factor * factor)).round().max(1.) as u32;
+}
+
 /// The grown tree as the engine assembles it: every needle and stem.
 struct High {
     parts: Vec<(Vec<Vec3>, Vec<Vec3>, Vec<u32>)>,
@@ -86,10 +96,13 @@ struct High {
 }
 impl High {
     fn grow(kind: &str, age: u32, seed: u64, size: f32) -> Result<Self, String> {
-        Self::from_plant(kind, age, seed, size, None)
+        Self::from_plant(kind, age, seed, size, None, false)
     }
-    fn from_plant(kind: &str, age: u32, seed: u64, size: f32, plant: Option<&plant_growth::Plant>) -> Result<Self, String> {
-        let growth = profile(kind);
+    fn from_plant(kind: &str, age: u32, seed: u64, size: f32, plant: Option<&plant_growth::Plant>, standard: bool) -> Result<Self, String> {
+        let mut growth = profile(kind);
+        if standard && let Some((_, look, _)) = &mut growth {
+            standard_blades(look, size);
+        }
         let grown = growth.is_some();
         let brush = growth.as_ref().map(|(_, look, _)| (look.brush_needles as usize, look.leaf > 0.));
         let assembly = if let Some((rules, look, _)) = growth {
@@ -296,6 +309,19 @@ struct Card {
     tint: f32,
 }
 
+impl Card {
+    // All sprays sharing a tile need the same fractional inset, including
+    // sprays whose fitted extents differ from those of the representative.
+    fn pad(&mut self, rim: usize) {
+        let [du, dv] = [0, 1].map(|k| {
+            self.size[k] * rim as f32 / (self.rect[k + 2] - 2 * rim) as f32
+        });
+        self.corner -= self.u * du + self.v * dv;
+        self.size[0] += 2. * du;
+        self.size[1] += 2. * dv;
+    }
+}
+
 struct Atlas {
     side: usize,
     /// Colour times coverage, coverage.
@@ -330,6 +356,8 @@ impl Atlas {
 // Fits even frame::NORMAL_SIZE on small-texture targets. Linear RGBA8,
 // with a neutral vector and zero length for twigs and empty atlas space.
 const WIND_SIZE: u32 = 512;
+// At most 0.0075 UV per axis in leaf_wind.wgsl.
+const WIND_RIM: usize = 4;
 const RIGID: [u8; 4] = [128, 128, 0, 0];
 
 fn wind_pixel(offset_uv: Vec2, length: f32, phase: f32) -> [u8; 4] {
@@ -369,15 +397,15 @@ fn wind_tile(image: &mut image::RgbaImage, side: usize, rect: [usize; 4], raster
             }
         }
     }
-    // Extend only the motion field into a two-texel rim. Read from the
+    // Extend only the motion field into a four-texel rim. Read from the
     // original tile so a sample can neither propagate nor cross a card seam.
     for j in 0..height {
         for i in 0..width {
             let mut pixel = tile[j * width + i];
             if pixel.is_none() {
-                let mut best = 6;
-                for sy in j.saturating_sub(2)..(j + 3).min(height) {
-                    for sx in i.saturating_sub(2)..(i + 3).min(width) {
+                let mut best = usize::MAX;
+                for sy in j.saturating_sub(WIND_RIM)..(j + WIND_RIM + 1).min(height) {
+                    for sx in i.saturating_sub(WIND_RIM)..(i + WIND_RIM + 1).min(width) {
                         let d = sx.abs_diff(i).pow(2) + sy.abs_diff(j).pow(2);
                         if d < best && tile[sy * width + sx].is_some() {
                             best = d;
@@ -503,12 +531,23 @@ fn bake_family(trees: Vec<(&High, Mesh, usize)>, side: usize, textures: usize) -
         kinds(&shapes, textures)
     };
     let mut cards: Vec<Card> = chosen.iter().flat_map(|&g| sprays[g].pair).collect();
+    // Give detailed broadleaf masks room to rotate inside their own UVs.
+    // Keep the original one-texel packing gutter outside the transparent rim.
+    let rim = if side == 2048 && matches!(trees[0].0.brush, Some((_, true))) {
+        // A custom --cards run may request a unique tile for every spray.
+        // Leave room for at least one source texel and its outer gutters
+        // per tile, or increasing the texel size could never finish packing.
+        let across = (cards.len() as f64).sqrt().ceil() as usize;
+        let available = (side / across.max(1)).saturating_sub(3) / 2;
+        (WIND_RIM * side / WIND_SIZE as usize).min(available)
+    } else { 0 };
     // One texel size for the whole tree: the largest that fits the atlas.
     let area: f32 = cards.iter().map(|c| c.size[0] * c.size[1]).sum();
     let mut texel = (area / (0.8 * (side * side) as f32)).sqrt();
     loop {
         let mut order: Vec<usize> = (0..cards.len()).collect();
-        let dims: Vec<[usize; 2]> = cards.iter().map(|c| [(c.size[0] / texel).ceil() as usize + 2, (c.size[1] / texel).ceil() as usize + 2]).collect();
+        let dims: Vec<[usize; 2]> = cards.iter()
+            .map(|c| c.size.map(|s| (s / texel).ceil() as usize + 2 * (1 + rim))).collect();
         order.sort_by_key(|&i| std::cmp::Reverse(dims[i][1]));
         let (mut x, mut y, mut shelf, mut fits) = (0, 0, 0, true);
         for &i in &order {
@@ -543,6 +582,7 @@ fn bake_family(trees: Vec<(&High, Mesh, usize)>, side: usize, textures: usize) -
         let mut normal = vec![Vec3::ZERO; w * h];
         let mut hits = atlas.wind.as_ref().map(|_| vec![RIGID; w * h]);
         let scale = SS as f32 / texel;
+        let inset = SS * rim;
         for &i in &spray.members {
             // A shared texture keeps only the twigs that run along the limb:
             // a fork's side twig points where no other group has one.
@@ -552,7 +592,7 @@ fn bake_family(trees: Vec<(&High, Mesh, usize)>, side: usize, textures: usize) -
             }
             let project = |p: Vec3| {
                 let q = p - card.corner;
-                Vec3::new(q.dot(card.u) * scale, q.dot(card.v) * scale, -q.dot(card.n))
+                Vec3::new(q.dot(card.u) * scale + inset as f32, q.dot(card.v) * scale + inset as f32, -q.dot(card.n))
             };
             high.each(i, |p, n, vertex| {
                 let s = p.map(project);
@@ -562,6 +602,9 @@ fn bake_family(trees: Vec<(&High, Mesh, usize)>, side: usize, textures: usize) -
                 // Normals are kept in the card's frame, so another group can wear them.
                 let n = n.map(|n| Vec3::new(n.dot(card.u), n.dot(card.v), n.dot(card.n)));
                 raster.tri(s, |at, b| {
+                    // Twig geometry can extend beyond the fitted blade box.
+                    if inset > 0 && !needles && (!(inset..w - inset).contains(&(at % w))
+                        || !(inset..h - inset).contains(&(at / w))) { return false; }
                     colour[at] = albedo;
                     normal[at] = n[0] * b[0] + n[1] * b[1] + n[2] * b[2];
                     if let Some(hits) = &mut hits {
@@ -604,6 +647,7 @@ fn bake_family(trees: Vec<(&High, Mesh, usize)>, side: usize, textures: usize) -
     for (mut spray, kind) in sprays.into_iter().zip(of) {
         for (k, card) in spray.pair.iter_mut().enumerate() {
             card.rect = cards[kind * 2 + k].rect;
+            if rim > 0 { card.pad(rim); }
         }
         placed[spray.owner].extend(spray.pair);
     }
@@ -622,6 +666,29 @@ fn sharing_textures_preserves_each_sprays_shape() {
     for (a, b) in shared.cards.iter().zip(&unique.cards) {
         assert_eq!((a.corner, a.u, a.v, a.size, a.tint), (b.corner, b.u, b.v, b.size, b.tint));
     }
+}
+
+#[test]
+fn fitted_leaves_keep_area_and_card_scale() {
+    for (species, scale) in [("english_oak", 0.44), ("silver_birch", 0.9), ("pine", 0.6), ("spruce", 0.7)] {
+        let (_, mut look, _) = profile(species).unwrap();
+        let before = look;
+        standard_blades(&mut look, scale);
+        if look.leaf > 0. {
+            let area = |l: super::Look| l.needle_length.powi(2) * l.brush_needles as f32;
+            assert!((area(look) / area(before) - 1.).abs() < 0.05);
+            assert!((look.needle_length * scale - before.needle_length * 0.95).abs() < 1e-6);
+        } else {
+            assert_eq!(before.needle_length, look.needle_length);
+            assert_eq!(before.brush_needles, look.brush_needles);
+        }
+    }
+    let mut card = Card { corner: Vec3::ZERO, u: Vec3::X, v: Vec3::Y, n: Vec3::Z,
+        size: [0.6, 0.3], rect: [1, 1, 332, 182], tint: 1. };
+    card.pad(16);
+    assert!(card.corner.distance(Vec3::new(-0.032, -0.032, 0.)) < 1e-6);
+    assert!((card.size[0] - 0.664).abs() < 1e-6 && (card.size[1] - 0.364).abs() < 1e-6);
+    assert!(WIND_RIM as f32 / WIND_SIZE as f32 >= 0.0075);
 }
 
 #[test]
@@ -666,6 +733,10 @@ fn wind_preserves_phase_and_pads_only_inside_each_tile() {
     let row: Vec<_> = (0..8).map(|x| image.get_pixel(x, 1).0).collect();
     assert_eq!(row, [RIGID, a, a, a, RIGID, RIGID, RIGID, RIGID]);
     assert!(image.rows().next().unwrap().all(|p| p.0 == RIGID));
+    raster.z[24 + 17] = f32::INFINITY;
+    wind_tile(&mut image, 32, [4, 4, 24, 4], &raster, &hits);
+    assert_eq!(image.get_pixel(5, 1).0, a);
+    assert_eq!(image.get_pixel(6, 1).0, RIGID);
 }
 
 struct Camera {
@@ -882,14 +953,17 @@ pub fn stand(config: &Path, out: &Path) -> Result<(), String> {
         let plant = plant_growth::grow_in_stand(&rules, spec.age, spec.seed, spec.exposure, spec.gap);
         let mut source = super::timber(&plant, rules.fork > 0., look.needle_length, label);
         let size = fit(&mut source, cfg.height, Some(cfg.radius))?;
-        let high = High::from_plant(&cfg.species, spec.age, spec.seed, size, Some(&plant))?;
+        let grow = |standard| High::from_plant(&cfg.species, spec.age, spec.seed, size, Some(&plant), standard);
+        let high = grow(false)?;
+        let detailed = (look.leaf > 0.).then(|| grow(true)).transpose()?;
         if !high.instances.iter().any(|i| i.3) {
             return Err(format!("no foliage on {} seed {}", cfg.species, spec.seed));
         }
-        trees.push((high, source));
+        trees.push((high, source, detailed));
     }
     for (budget, side, count) in [(cfg.budgets[0], 2048, 20), (cfg.budgets[1], 1024, 10)] {
-        let inputs = trees.iter().map(|(high, source)| {
+        let inputs = trees.iter().map(|(high, source, detailed)| {
+            let high = if side == 2048 { detailed.as_ref().unwrap_or(high) } else { high };
             let trunk = wood(source, budget);
             let remaining = budget - trunk.indices.len() / 3;
             (high, trunk, remaining)
@@ -941,7 +1015,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
     for ((budget, side), textures) in budgets.into_iter().zip([2048usize, 1024]).zip(textures) {
         let trunk = wood(&source, budget);
         let wood_triangles = trunk.indices.len() / 3;
-        let baked = std::rc::Rc::new(bake(&high, trunk, budget - wood_triangles, side, textures));
+        let detailed = (side == 2048 && matches!(high.brush, Some((_, true))))
+            .then(|| High::from_plant(kind, age, seed, size, None, true)).transpose()?;
+        let baked = std::rc::Rc::new(bake(detailed.as_ref().unwrap_or(&high), trunk, budget - wood_triangles, side, textures));
         let mut rgba = image::RgbaImage::new(side as u32, side as u32);
         for (i, p) in baked.atlas.rgba.iter().enumerate() {
             let a = p[3].max(1e-6);

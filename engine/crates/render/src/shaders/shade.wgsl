@@ -1308,6 +1308,15 @@ fn pos_of(v: u32) -> vec3<f32> {
     return vec3<f32>(vertex_f32(v), vertex_f32(v + 1u), vertex_f32(v + 2u));
 }
 
+// Roll changes the light on each blade even when the authored crown
+// normal is parallel to the card normal and in-plane swing has no effect.
+fn leaf_normal(n: vec3<f32>, face: vec3<f32>, turns: vec2<f32>) -> vec3<f32> {
+    if all(turns == vec2<f32>(0.0)) { return n; }
+    let tangent = safe_normalize(cross(face, select(vec3<f32>(0.,1.,0.), vec3<f32>(1.,0.,0.), abs(face.y) > 0.9)));
+    let axis = 0.58 * turns.x * face + 0.88 * turns.y * tangent;
+    return safe_normalize(n + cross(axis, n));
+}
+
 // Every vertex of an identified blade carries the same local pivot.
 fn source_blade_pose(id: u32, inst: Instance, flags: u32, vertex: u32) -> vec4<f32> {
     if (id & VIRTUAL_MEMBER) != 0u && (flags & LIVE_BLADE_CLUSTER) != 0u {
@@ -3540,8 +3549,7 @@ fn full_pixel(wid: vec3<u32>, lid: vec3<u32>, local: u32) -> FullPixel {
         let shift_uv = leaf_sample(normal_tex, samp, m.layer, uv, normal_lod_floor(m.layer),
                                wind_coefficients[member_slot(vis.x)].w, packed >> 24u);
         uv += shift_uv.xy;
-        // Transport the authored crown normal about the plane's axis.
-        n = normalize(n + shift_uv.z * cross(geo_n, n));
+        n = leaf_normal(n, geo_n, shift_uv.zw);
     }
     if SHADE_PROBE == 2u { textureStore(out_hdr,px,vec4<f32>(n*0.5+0.5,1.0)); return out; }
     field_sun = 1.0;
@@ -4490,7 +4498,7 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
             let shift_uv = leaf_sample(normal_tex, samp, m.layer, uv, normal_lod_floor(m.layer),
                                    wind_coefficients[member_slot(vis.x)].w, packed >> 24u);
             uv += shift_uv.xy;
-            n = safe_normalize(n + shift_uv.z * cross(safe_normalize(cross(e1, e2)), n));
+            n = leaf_normal(n, safe_normalize(cross(e1, e2)), shift_uv.zw);
         }
         if FOOTPRINT_LOD {
             set_pixel_footprint(ndc, p, safe_normalize(cross(e1, e2)), distance(p, view.cam.xyz));

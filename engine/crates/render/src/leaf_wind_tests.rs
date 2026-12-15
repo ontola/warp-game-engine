@@ -69,10 +69,15 @@ fn card_leaves_flutter_inside_shared_wind_bounds() {
             let twig = leaf_lookup(pulse, tag, vec4<f32>(blade.xy, 0.0, 0.4));
             let slow = leaf_lookup(pulse, tag, blade);
             let fast = leaf_lookup(pulse, tag, vec4<f32>(blade.xy, 0.1, 0.4));
-            results[4u*i] = vec4<f32>(a.xz, b.xz);
-            results[4u*i+1u] = wind_coefficients[i];
-            results[4u*i+2u] = vec4<f32>(root.xy, twig.xy);
-            results[4u*i+3u] = vec4<f32>(slow.xy, slow.z, fast.z);
+            // Same spray, same length, different blade. A whole-card
+            // translation cannot pass this relative travel check.
+            let peer = leaf_lookup(pulse, tag, vec4<f32>(blade.xyz, 0.65));
+            let long = leaf_lookup(pulse, tag, vec4<f32>(1., 1., 1., 0.4));
+            results[5u*i] = vec4<f32>(a.xz, b.xz);
+            results[5u*i+1u] = wind_coefficients[i];
+            results[5u*i+2u] = vec4<f32>(root.xy, twig.xy);
+            results[5u*i+3u] = vec4<f32>(slow.xy, slow.z, fast.z);
+            results[5u*i+4u] = vec4<f32>(peer.xy, slow.w, length(long.xy));
         }}"#, common_source());
     let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: None, source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -81,7 +86,7 @@ fn card_leaves_flutter_inside_shared_wind_bounds() {
         label: None, layout: None, module: &module, entry_point: Some("probe"),
         compilation_options: Default::default(), cache: None,
     });
-    let bytes = COUNT as u64 * 64;
+    let bytes = COUNT as u64 * 80;
     let output = buffer(bytes, Usage::STORAGE | Usage::COPY_SRC);
     let read = buffer(bytes, Usage::COPY_DST | Usage::MAP_READ);
     let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -102,14 +107,16 @@ fn card_leaves_flutter_inside_shared_wind_bounds() {
     read.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
     gpu.wait();
     let data = read.slice(..).get_mapped_range().unwrap();
-    let rows: &[[f32; 16]] = bytemuck::cast_slice(&data);
-    assert_eq!(rows[SAMPLES], [0.; 16], "frozen");
+    let rows: &[[f32; 20]] = bytemuck::cast_slice(&data);
+    assert_eq!(rows[SAMPLES], [0.; 20], "frozen");
     assert_ne!(rows[SAMPLES + 1][7], 0., "second camera wakes the leaves");
     assert_eq!(rows[SAMPLES + 2][7], 0., "distant flutter fades first");
     assert!(rows[SAMPLES + 2][6] > 0., "wood still sways at 50 m");
-    assert_eq!(rows[SAMPLES + 3], [0.; 16], "wind off clears both modes");
+    assert_eq!(rows[SAMPLES + 3], [0.; 20], "wind off clears both modes");
     let samples = &rows[..SAMPLES];
     let mut peak = 0f32;
+    let mut relative = 0f32;
+    let mut roll = 0f32;
     for r in samples {
         let wood = Vec2::new(r[0], r[1]);
         assert_eq!(&r[..2], &r[2..4], "whole card follows the branch at any height");
@@ -120,12 +127,18 @@ fn card_leaves_flutter_inside_shared_wind_bounds() {
         let delta = Vec2::new(r[12], r[13]);
         assert!(((Vec2::X * 0.01 + delta).length() - 0.01).abs() < 0.00001);
         peak = peak.max(delta.length());
+        relative += delta.distance_squared(Vec2::new(r[16], r[17]));
+        roll = roll.max(r[18].abs());
+        assert!(r[19] <= 0.007501, "long blades stay inside the projected rim");
     }
     let crossings = |k: usize| samples.windows(2)
         .filter(|pair| pair[0][k].is_sign_positive() != pair[1][k].is_sign_positive()).count();
     eprintln!("strength 0.35, 60 intervals, long/short zero crossings: {}/{}, peak tip displacement {:.1}% of radius",
         crossings(14), crossings(15), 100. * peak / 0.01);
     assert!((8..=9).contains(&crossings(14)) && (15..=16).contains(&crossings(15)));
-    assert!((0.001..0.0025).contains(&peak));
+    let relative_rms = (relative / SAMPLES as f32).sqrt() / 0.01;
+    eprintln!("equal-length neighbours, relative RMS {relative_rms:.3} radii, peak roll {roll:.3}");
+    assert!((0.0038..0.0065).contains(&peak));
+    assert!(relative_rms > 0.35 && roll > 0.4);
     assert_ne!(samples[0][..2], samples[SAMPLES - 1][..2], "wood still sways");
 }

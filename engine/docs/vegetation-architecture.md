@@ -76,14 +76,18 @@ integer in the fourth wind coefficient. Positive values address stand
 batches, whose triangle tags select member roots.
 
 Both baked and live blades mix 523 and 935 oscillations per 120 seconds
-(4.36 and 7.79 Hz). Longer blades favour the slower mode. A moderate
-breeze still excites both rates. Strength changes the excursion, which
-falls to zero in calm air. With the default distance settings, fine motion
+(4.36 and 7.79 Hz). Longer blades favour the slower mode. Normalizing the
+two weights keeps mid-sized leaves active too. A moderate breeze excites
+both rates. Each projected blade swings in its plane and rolls a quarter
+cycle out of phase, so the light changes even as the tip reverses direction.
+Strength changes the excursion, which falls to zero in calm air.
+
+With the default distance settings, fine motion on baked trees
 fades from 12 to 36 metres from the nearest camera to the crown bounds.
-Wood sway continues to fade from 60 to 90 metres.
-Raster and shadow passes inverse-rotate the
-mask lookup. Shading follows the same texture coordinates and turns
-the smooth normal. Motion vectors convert the difference between
+Wood sway fades from 60 to 90 metres. Raster and shadow passes rotate
+the lookup around the projected base, limiting the angle on longer
+levers to keep travel inside four motion texels. Shading follows the
+same texture coordinates and tilts the smooth normal. Motion vectors convert the difference between
 successive lookups back to a displacement on the triangle. The card
 remains inside the original sway bounds. This is a projection of the
 visible layer, so overlaps and silhouettes are approximate.
@@ -103,6 +107,12 @@ city baker to retain each species' `stand.json`, one atlas per budget
 - The standard atlas is 2048 square with up to 20 pairs of views. The
   phone atlas is 1024 square with up to ten. The baker rasterizes actual
   needles, leaves and young twigs, then dithers fractional coverage.
+- When a broadleaf tree is fitted to a smaller height, the standard tier
+  preserves up to 95% of the species' blade length by compensating for
+  shrinkage up to a factor of 2.2. The number of leaves per shoot falls
+  in proportion to the increase in blade area. Each broadleaf tile includes
+  a transparent rim to let the outermost blades swing into empty space.
+  The phone tier retains the original scale and density.
 - [plant_glb.py](../tools/plant_glb.py) writes three shades of two-sided
   masked `warpThinFoliage` per species. Normals follow both the local spray
   and the crown. [Procedural bark](materials.md#procedural-bark) uses the
