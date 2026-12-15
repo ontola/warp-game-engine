@@ -22,6 +22,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
 - [Faster leaf motion in moderate wind on Mancave, 15 December](2026-12-15-leaf-wind.md)
 - [Warp Humans portrait and population study on Mancave, 15 December](2026-12-15-warp-portraits.md)
 - [Warp Humans arm fullness and muscle definition on Mancave, 15 December](2026-12-15-warp-proportions.md)
+- [Warp Humans roots and facial fullness on Mancave, 15 December](2026-12-15-warp-head.md)
 - [Warp Theft Auto vaults, ledge grabs and car doors on Mancave, 15 December](2026-12-15-wta-climbing.md)
 - [Woodland growth, shared foliage and matching Sideways cameras on Mancave, 15 December](2026-12-15-woodland-forms.md)
 - [Warp Motion walkers, landing response and 1,000 GPU spiders on Mancave, 15 December](2026-12-15-warp-motion.md)

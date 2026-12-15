@@ -95,7 +95,7 @@ anatomy = { structure = 0.3, asymmetry = -0.14 }
 | `fullness` | Both lips together, with softer lower cheeks |
 | `eyes` | Raised outer corners and brow arch, wider eye spacing |
 | `taper` | Narrower waist relative to chest, hips and thighs |
-| `volume` | More fullness around the waist, hips, chest, arms, thighs and calves |
+| `volume` | More fullness in the cheeks, under the chin and around the waist, hips, chest, arms, thighs and calves |
 | `asymmetry` | Slight opposing tilt of the mouth corners and brows |
 
 Each factor accepts −1 to 1. Negative values reverse the effect. Explicit
@@ -109,9 +109,12 @@ their midpoints. The two otherwise uniform angularity and androgen
 controls also get bell-shaped draws.
 
 The fitted body combines `volume` with breadth from weight, height
-and frame. Soft tissue rounds both arms continuously and tapers toward
-the wrists. Sleeves follow the same field as the skin. At a fixed weight,
-raising `muscle` concentrates volume at the shoulders, upper arms, upper
+and frame. The same soft tissue weight rounds the cheeks, covers the
+jawline and fills the transition from chin to upper neck. It tapers off
+before the eyes, nose and lips. The `fullness` control still shapes both
+lips and the small adjacent cheek pads. Soft tissue rounds both arms
+continuously and tapers toward the wrists. Sleeves follow the same
+field as the skin. At a fixed weight, raising `muscle` concentrates volume at the shoulders, upper arms, upper
 forearms, chest, thighs and calves and draws in the waist. The two
 effects can coexist. These are visual controls, with no measured body
 fat percentage. See the fourth view in [Human Portraits](../../games/human-portraits/README.md)
@@ -141,8 +144,12 @@ and skinning memory. Limit `variety` for large crowds.
 On close actors, `tailoring = { haircut = "waves", makeup = true }`
 selects loose waves and tinted lips and lids. Each setting works on
 its own. Waves use the existing GPU hair springs and strand count,
-with a pigmented scalp at distance. Pigment uses the existing face bake.
-Street pools with distant actors retain their shared hairstyles.
+with a pigmented scalp at distance. Close heads draw strands over a
+shaded scalp. The scalp uses the selected cut to shade the roots and
+reduce skin reflections under hair. The face texture key includes the
+procedural hairstyle and the resulting facial soft tissue weight, so
+same-seed variants can coexist. Only street heads draw the simplified
+hair shell.
 
 ### Fitted formalwear
 

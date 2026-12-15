@@ -516,7 +516,17 @@ impl Character {
         let person = straight.as_ref().unwrap_or(person);
         let procedural = waves || (haircut.is_none() && person.hair_style() >= 4);
         if procedural {
+            // The scalp bake must follow the actual GPU groom, even if
+            // this seed originally drew short or thinning hair.
+            if !waves {
+                cut = cut.restyled(match person.hair_style() {
+                    4 => Haircut::Afro,
+                    5 | 6 => Haircut::Long,
+                    _ => unreachable!(),
+                });
+            }
             cut.coil = f32::from(!waves && person.hair_style() != 6);
+            cut.full = 1.;
             cut.recede = 0.;
             cut.thin = 0.;
         }
@@ -526,10 +536,11 @@ impl Character {
         // Brows grey later and less than the head.
         let brows = brows.lerp(Vec3::splat(0.62), 0.6 * cut.grey * cut.grey);
         let anatomy = style.and_then(|s| s.anatomy);
+        let composition = anatomy.map_or((0., 0.), |p| p.composition(person));
         let (mut body, mut indices) = person.fitted_mesh_with_anatomy(gripping, anatomy);
         if let Some(p) = anatomy {
-            portrait::sculpt(&mut body, &indices, p.face());
-            contour::fit(&mut body, p.contour(), p.composition(person));
+            portrait::sculpt(&mut body, p.face(), composition.0);
+            contour::fit(&mut body, p.contour(), composition);
         }
         // The face comes down with the years.
         if close_face {
@@ -704,9 +715,9 @@ impl Character {
         let mut groups = BTreeMap::<u32, Vec<u32>>::new();
         for tri in indices.chunks_exact(3) {
             let a = &body[tri[0] as usize];
-            // Waves use the pigmented scalp at distance. The straight cut's
-            // rigid fringe would poke through the part at portrait distance.
-            if close_face && (((20..=22).contains(&a.material) && (!procedural || waves)) || a.material == 13) {
+            // The street hair shell catches unoccluded highlights. Close
+            // heads use the shaded scalp under both CPU and GPU strands.
+            if close_face && matches!(a.material, 13 | 20..=22) {
                 continue;
             }
             let tag = if a.material == 3
@@ -779,7 +790,7 @@ impl Character {
             #[cfg(not(target_arch = "wasm32"))]
             let generate: render::scene::GeneratedTexture = std::sync::Arc::new(move || {
                 let (mut body, indices) = person.fitted_mesh_with_anatomy(gripping, anatomy);
-                if let Some(p) = anatomy { portrait::sculpt(&mut body, &indices, p.face()); }
+                if let Some(p) = anatomy { portrait::sculpt(&mut body, p.face(), composition.0); }
                 let rest_eyes = eye_midpoint(&body);
                 warp_skin::settle(&mut body, &indices, rest_eyes, traits.age);
                 let size = render::frame::TEXTURE_SIZE;
@@ -788,8 +799,12 @@ impl Character {
             });
             // The face bake includes the hairline and scalp under the strands.
             let mut name = format!("warp-human-skin-{tile}-{seed:06x}");
-            // Taper and volume affect only the clothed body.
-            if let Some(p) = anatomy { name.push_str(&format!("-{:08x}", p.bits() & 0xf00f_ffff)); }
+            // The same seed can have a different build or GPU hairstyle.
+            // Key the actual cheek weight, including the effect of muscle.
+            if let Some(p) = anatomy {
+                name.push_str(&format!("-{:08x}-{:08x}", p.bits() & 0xf00f_ffff, composition.0.to_bits()));
+            }
+            if procedural && !waves { name.push_str(&format!("-groom{}", person.hair_style())); }
             if let Some(choice) = haircut { name.push_str(&format!("-{choice:?}")); }
             if traits.makeup { name.push_str("-makeup"); }
             (
@@ -1050,6 +1065,32 @@ mod fit_tests {
         assert!(face.strands.is_empty());
         assert_eq!(face.groom.info[2], 7);
         eprintln!("waves: {vertices} fitted vertices, {} joints, 0 CPU strands", shaped.joint_count);
+    }
+
+    #[test]
+    fn close_grooms_use_the_shaded_scalp_and_street_heads_keep_their_shell() {
+        use render::humans::{Anatomy, Dna, HairStyle};
+        let rig = Character::animation_rig_from_bytes(
+            include_bytes!("../../../../assets/humans/rig/player-rig.json"),
+            include_bytes!("../../../../assets/humans/rig/player.anim.bin")).unwrap();
+        let base = Dna { weight_kg: 91., muscle: 0.35, ..Dna::population(25, [1.62; 2]) };
+        let style = Tailoring { anatomy: Some(Anatomy::from_bits(0x8e88_8888)), ..Default::default() };
+        let shell = |c: &Character| c.surfaces.iter().any(|s| matches!(s.skin_hair, Some(SkinHair::Hair)));
+        let mut keys = std::collections::BTreeSet::new();
+        for hair in [HairStyle::Afro, HairStyle::Locs, HairStyle::Straight] {
+            for muscle in [0.35, 0.95] {
+                let person = Instance::from_dna(25, Vec3::ZERO, 0., Dna { muscle, ..base }, None).with_hair(hair);
+                let fit = |close| rig.warp_human_styled(&person, None, None, false, close, Some(&style)).unwrap();
+                let close = fit(true);
+                let face = close.face.as_ref().unwrap();
+                assert!(face.strands.is_empty());
+                assert_eq!(face.groom.info[2], person.hair_style());
+                assert!(!shell(&close));
+                assert!(shell(&fit(false)));
+                let skin = close.surfaces.iter().find(|s| s.material.name == "warp-human-11").unwrap();
+                assert!(keys.insert(skin.texture.as_ref().unwrap().0.clone()));
+            }
+        }
     }
 
     #[test]

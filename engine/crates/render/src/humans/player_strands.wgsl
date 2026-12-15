@@ -123,7 +123,10 @@ struct StrandOut { @builtin(position) clip:vec4<f32>, @location(0) world:vec3<f3
     let dye=mix(g.tint.rgb,vec3f(.72,.71,.69),grey/8.)*(f.tint-2.*grey);
     let lengthwise=f32(strip_point(id))/9.;
     let shade=mix(.66,1.08,smoothstep(0.,.78,lengthwise));
-    return StrandOut(cam.vp*vec4<f32>(edge,1.),world.xyz,normal,dye*shade,tangent,vec3<f32>(f.side,radius/filtered,f.exposure));
+    // Long locks leave the scalp together. Attenuate reflected light
+    // as well as pigment at the part. Curls use their own radial exposure.
+    let roots=select(1.,mix(.38,1.,smoothstep(0.,.32,lengthwise)),g.info.z>=5u);
+    return StrandOut(cam.vp*vec4<f32>(edge,1.),world.xyz,normal,dye*shade,tangent,vec3<f32>(f.side,radius/filtered,f.exposure*roots));
 }
 @fragment fn strand_light(v:StrandOut)->@location(0) vec4<f32> {
     let n=normalize(v.normal);

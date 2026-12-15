@@ -4,6 +4,7 @@ use super::{BodyVertex, Vec3, eye_midpoint, ramp, warp_skin};
 
 struct Sculpt {
     traits: [f32; 9],
+    soft: f32,
     sin: f32,
     cos: f32,
 }
@@ -50,6 +51,21 @@ impl Sculpt {
         // This eases the transition into the jaw without moving the teeth.
         let pad = band(x - 42., 28.) * band(y + 59., 37.) * ramp(-31., 3., z);
         d += Vec3::new(side * 4.1, 0., 3.2) * (lips * pad);
+        // Tissue follows the same build as the trunk and limbs. Carry it
+        // around the silhouette behind the mouth, leaving the sockets,
+        // nose, lip seam and the rim of the ear in their original places.
+        let sidewall = ramp(22., 57., x) * ramp(88., 69., x) * ramp(-72., -36., z);
+        let cheek = band(y + 62., 52.);
+        let jowl = band(y + 98., 49.);
+        d.x += side * self.soft * sidewall * (9.0 * cheek + 6.4 * jowl);
+        let cushion = band(x - 43., 27.) * band(y + 57., 42.) * ramp(-42., 0., z);
+        d.z += self.soft * 6.8 * cushion;
+        d.y -= self.soft * (1.7 * cushion + 2.8 * jowl * sidewall);
+
+        // Roll under the chin into the upper neck across the face/skin
+        // boundary. The tip of the chin remains a skeletal landmark.
+        let under = band(y + 117., 41.) * band(x, 69.) * ramp(-72., -18., z) * ramp(32., -4., z);
+        d += Vec3::new(0.14 * p.x, -10., 6.8) * (self.soft * under);
         // Expand the wings of the nose around the midline. Keep the
         // philtrum and lip corners in place when changing lip volume.
         let wing = band(x, 33.) * band(y + 38., 29.) * ramp(1., 21., z);
@@ -66,8 +82,8 @@ impl Sculpt {
     }
 }
 
-pub(super) fn sculpt(body: &mut [BodyVertex], _indices: &[u32], traits: [f32; 9]) {
-    if traits == [0.; 9] {
+pub(super) fn sculpt(body: &mut [BodyVertex], traits: [f32; 9], soft: f32) {
+    if traits == [0.; 9] && soft == 0. {
         return;
     }
     let eyes = eye_midpoint(body);
@@ -76,7 +92,12 @@ pub(super) fn sculpt(body: &mut [BodyVertex], _indices: &[u32], traits: [f32; 9]
     }
     let traits = traits.map(|t| t.clamp(-1., 1.));
     let (sin, cos) = (traits[5] * 0.096).sin_cos();
-    let sculpt = Sculpt { traits, sin, cos };
+    let sculpt = Sculpt {
+        traits,
+        soft,
+        sin,
+        cos,
+    };
     // fitted_mesh compensates for body breadth in both horizontal axes.
     // Undo that scale in the field using the shared 46 mm outer eye radius.
     let mm = warp_skin::METRES * 1000.;
@@ -122,9 +143,9 @@ mod tests {
     fn sculpt_preserves_bind_weights_and_blink_budget() {
         for seed in [7, 85, 2901] {
             let person = Instance::person(seed, Vec3::ZERO, 0., &Default::default());
-            let (base, indices) = person.fitted_mesh(false);
+            let (base, _) = person.fitted_mesh(false);
             let mut body = base.clone();
-            sculpt(&mut body, &indices, [0.; 9]);
+            sculpt(&mut body, [0.; 9], 0.);
             for (a, b) in body.iter().zip(&base) {
                 assert_eq!(a.position, b.position);
                 assert_eq!(a.normal, b.normal);
@@ -132,7 +153,7 @@ mod tests {
             }
             for sign in [-1., 1.] {
                 body.copy_from_slice(&base);
-                sculpt(&mut body, &indices, [sign; 9]);
+                sculpt(&mut body, [sign; 9], 0.);
                 let mut lids = 0;
                 let mut moved = 0;
                 for (a, b) in body.iter().zip(&base) {
@@ -163,9 +184,58 @@ mod tests {
     }
 
     #[test]
+    fn cheek_and_chin_fullness_follow_build_without_changing_lids_or_lips() {
+        let field = Sculpt {
+            traits: [0.; 9],
+            soft: 1.,
+            sin: 0.,
+            cos: 1.,
+        };
+        let at = |x, y, z| field.displacement(Vec3::new(x, y, z), false);
+        assert!(at(60., -64., -34.).x > 8.);
+        assert!(at(43., -57., 3.).z > 6.);
+        let chin = at(0., -121., -12.);
+        assert!(chin.y < -9. && chin.z > 6.);
+        assert!(at(0., -142., -35.).length() < 4.);
+        assert_eq!(at(0., -72., 29.), Vec3::ZERO);
+        assert_eq!(at(10., -38., 25.), Vec3::ZERO);
+        let mirror = Vec3::new(-1., 1., 1.);
+        assert_eq!(at(-54., -78., -15.), at(54., -78., -15.) * mirror);
+
+        let person = Instance::person(25, Vec3::ZERO, 0., &Default::default());
+        let (base, _) = person.fitted_mesh(false);
+        let eyes = eye_midpoint(&base);
+        let mm = warp_skin::METRES * 1000.;
+        let mut full = base.clone();
+        sculpt(&mut full, [0.; 9], 1.);
+        let mut cheek = 0f32;
+        let mut chin = 0f32;
+        for (a, b) in base.iter().zip(full) {
+            assert_eq!(a.limb_weights, b.limb_weights);
+            assert_eq!(a.uv, b.uv);
+            assert_eq!(a.lid_closure, b.lid_closure);
+            assert!(b.normal.is_finite());
+            let p = (a.position - eyes) * mm;
+            let d = (b.position - a.position) * mm;
+            if p.y > -10. || p.y < -158. || a.material == 6 {
+                assert_eq!(a.position, b.position);
+            }
+            if (-85. ..-45.).contains(&p.y) && p.x.abs() > 45. {
+                cheek = cheek.max(d.x.abs());
+            }
+            if p.y < -115. && p.x.abs() < 15. {
+                chin = chin.max(-d.y);
+            }
+        }
+        eprintln!("reference mesh: peak lateral cheek gain {cheek:.2} mm, under chin {chin:.2} mm");
+        assert!(cheek > 6. && chin > 5.);
+    }
+
+    #[test]
     fn signed_controls_move_their_landmarks_without_drifting_across_the_face() {
         let sculpt = Sculpt {
             traits: [1.; 9],
+            soft: 0.,
             sin: 0.,
             cos: 1.,
         };
