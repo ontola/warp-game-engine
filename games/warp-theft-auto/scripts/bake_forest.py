@@ -86,24 +86,49 @@ def arrangement(path, select):
     return json.dumps(doc, separators=(",", ":")).encode()
 
 
-def trail_nodes(nodes, cover):
+def trail_roots(roots):
     config = (GAME / "forest.module.luau").read_text().split("local trailRoots = {", 1)[1].split("\n}", 1)[0]
-    roots = re.findall(r"\{(\d+),([-\d.]+),([-\d.]+)\}", config)
-    assert len(roots) == 4
-    group = [dict(nodes[int(i)-1], translation=[float(x),0,float(z)]) for i,x,z in roots]
-    if cover is not None:
-        group.append(dict(cover, translation=[.64, 0, -.12]))
-    return group
+    group = re.findall(r"\{(\d+),([-\d.]+),([-\d.]+)\}", config)
+    assert len(group) == 4
+    return [(x, z, *roots[int(i)-1][2:]) for i, x, z in group]
+
+
+def grove(roots, specs, parts, alternate=False):
+    """Estimate shelter from neighbouring crowns and face local +X toward light."""
+    sites = [(float(x), float(z), float(size), float(heading), kind) for x,z,size,heading,kind in roots]
+    stand = Model()
+    for x, z, scale, heading, kind in sites:
+        shade = 0.
+        dx = dz = 0.
+        height = specs[kind].height * scale
+        for nx, nz, other_scale, _, neighbour in sites:
+            distance = math.hypot(x-nx, z-nz)
+            if distance < .001:
+                continue
+            # A nearby taller tree blocks more sky. The first angular
+            # moment points out of the cluster, including at the trail.
+            weight = max(0., 1.-distance/11.)**2 * min(1.6, specs[neighbour].height*other_scale/height)
+            shade += weight
+            dx += weight*(x-nx)/distance
+            dz += weight*(z-nz)/distance
+        exposure = math.exp(-.86*shade)
+        # Distinguish the typical shaded interior (about half the sky)
+        # from a clearing, even on the relatively short 15-tree patches.
+        pair = 0 if exposure < .53 else 1 if exposure < .65 else 2
+        form = 2*pair + ((int(heading) + int(alternate)) % 2)
+        yaw = math.radians(heading + (143 if alternate else 0))
+        if math.hypot(dx, dz) > .06:
+            yaw = math.atan2(-dz, dx) + .36*math.sin(yaw)
+        stand.place(parts[kind][form], (x, 0, z), yaw, size=(scale,) * 3)
+    return stand.nodes
 
 
 def write_models(roots, specs, models, tier, out):
     suffix = woodland.TIERS[tier]
     out.mkdir(parents=True, exist_ok=True)
     stand = Model(MATERIALS)
-    parts = {kind: stand.part(models[kind]) for kind in ("pine", "birch", "fir")}
-    for x, z, size, heading, kind in roots:
-        stand.place(parts[kind], (float(x), 0, float(z)), math.radians(float(heading)),
-                    size=(float(size),) * 3)
+    parts = {kind: [stand.part(mesh) for mesh in models[kind]] for kind in ("pine", "birch", "fir")}
+    stand.nodes = grove(roots, specs, parts)
     cover = None
     if tier == "standard":
         fern = stand.part(understory())
@@ -121,17 +146,29 @@ def write_models(roots, specs, models, tier, out):
         cover = stand.nodes[-1]
     forest = f"forest-stand{suffix}.glb"
     stand.save(out / forest, vegetation={"tier": tier, "trees": [specs[k].metadata() for k in parts]})
-    (out / f"trail-copse{suffix}.gltf").write_bytes(arrangement(out / forest, lambda nodes: trail_nodes(nodes, cover)))
+    other = grove(roots, specs, parts, alternate=True) + stand.nodes[len(roots):]
+    trail = grove(trail_roots(roots), specs, parts)
+    if cover is not None:
+        trail.append(dict(cover, translation=[.64, 0, -.12]))
+    (out / f"forest-stand-b{suffix}.gltf").write_bytes(arrangement(out / forest, lambda _: other))
+    (out / f"trail-copse{suffix}.gltf").write_bytes(arrangement(out / forest, lambda _: trail))
 
     street = Model(MATERIALS)
-    street.place(street.part(models["street"]), (0, 0, 0))
+    oaks = [street.part(mesh) for mesh in models["street"]]
+    street.place(oaks[4], (0, 0, 0))
     bed = Geometry()
     soil(bed, 1.12, 1.12)
     street.place(street.part(bed), (0, 0, 0), size=(.90, .875, .90))
     oak = f"street-tree{suffix}.glb"
     street.save(out / oak, vegetation={"tier": tier, "trees": [specs["street"].metadata()]})
-    # On a hillside the trunk grows directly out of the soil, without a stone lip.
-    (out / f"slope-tree{suffix}.gltf").write_bytes(arrangement(out / oak, lambda nodes: nodes[:1]))
+    # Open and partly sheltered streets keep the bed. The woodland
+    # edge has younger and more sheltered oaks, without paving.
+    for name, form in [("street-tree-b", 5), ("street-tree-c", 3), ("slope-tree", 2),
+                       ("slope-tree-b", 0), ("slope-tree-c", 1)]:
+        def select(nodes):
+            tree = dict(nodes[0], mesh=oaks[form])
+            return [tree, nodes[1]] if name.startswith("street") else [tree]
+        (out / f"{name}{suffix}.gltf").write_bytes(arrangement(out / oak, select))
 
 
 def bake_forest(get_tree, out=OUT):

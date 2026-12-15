@@ -1695,9 +1695,13 @@ impl Game for LuaGame {
             .collect();
         c.world.choose_levels(&level_views);
         c.world.flush_at(frame.gpu, r, frame.alpha)?;
-        if c.world.scene.meadow.is_some() {
-            let time = c.render_time(frame.alpha);
-            r.set_meadow_wind(&render::wind::WindState { time_seconds: time, strength: 0.35, ..Default::default() })?;
+        let sway = !c.world.scene.tree_wind_meshes.is_empty() && !r.low_tier();
+        if sway || c.world.scene.meadow.is_some() {
+            // Share the meadow gust and interpolated clock across all seats.
+            let wind = render::wind::WindState {
+                time_seconds: c.render_time(frame.alpha), strength: 0.35, tree_shear: 0.045, ..Default::default()
+            };
+            if sway { r.set_wind(gpu, &wind)?; } else { r.set_meadow_wind(&wind)?; }
         }
         if rebuild {
             c.world.set_explosion_profile(r, frame.gpu);

@@ -202,6 +202,8 @@ struct Apex {
     vigour: f32,
     /// The year this apex's limb started and the years it may live.
     limb: [u32; 2],
+    /// Neighbouring crowns on this side of the tree, shared by a whole bough.
+    shelter: f32,
 }
 
 fn hash(seed: u64, a: u64, b: u64) -> f32 {
@@ -258,9 +260,54 @@ fn foliage_above(map: &HashMap<(i32, i32, i32), f32>, at: Vec3) -> f32 {
 
 /// Grow `species` for `age` years. Deterministic in its arguments.
 pub fn grow(species: &Species, age: u32, seed: u64) -> Plant {
-    let s = species;
+    simulate(species, age, seed, None)
+}
+
+/// Grow beside neighbouring trees. Exposure runs from 0 (closed stand) to
+/// 1 (open ground). The gap in the canopy lies along (cos(a), 0, sin(a)),
+/// with a in radians. All shoots of a limb inherit its side of the stand.
+/// Even on open ground the boughs curve and their launch angles vary.
+pub fn grow_in_stand(s: &Species, age: u32, seed: u64, exposure: f32, gap_azimuth: f32) -> Plant {
+    let (z, x) = gap_azimuth.sin_cos();
+    let stand = Stand { density: 1.0 - exposure.clamp(0.0, 1.0), gap: Vec3::new(x, 0.0, z) };
+    simulate(s, age, seed, Some(stand))
+}
+
+#[derive(Clone, Copy)]
+struct Stand {
+    density: f32,
+    gap: Vec3,
+}
+
+impl Stand {
+    fn shelter(self, out: Vec3) -> f32 {
+        let facing = Vec3::new(out.x, 0.0, out.z).normalize_or_zero().dot(self.gap);
+        self.density * (0.62 - 0.38 * facing)
+    }
+
+    fn bend(self, s: &Species, apex: &Apex, axis: Vec3, year: u32, seed: u64) -> Vec3 {
+        if apex.order == 0 {
+            return (axis + self.gap * (0.009 * self.density)).normalize_or(axis);
+        }
+        // A persistent turn over several annual shoots gives each bough
+        // a sweep. A fresh random direction every year would kink the wood.
+        let key = (u64::from(apex.limb[0]) << 32) | u64::from(apex.limb[1]);
+        let phase = hash(seed, key, 102) * std::f32::consts::TAU
+            + (year - apex.limb[0]) as f32 * 0.54;
+        let (bend, rise) = phase.sin_cos();
+        let side = Vec3::Y.cross(axis) * (0.052 * bend / apex.order as f32);
+        // The main bough carries the weight of the spray. Its finer laterals
+        // hang freely, most noticeably on the high-sag Norway spruce.
+        let weight = if apex.order == 1 { 0.12 } else { 0.34 };
+        let up = 0.035 * rise - s.sag * weight;
+        let toward_light = self.gap * (0.022 * self.density);
+        (axis + side + Vec3::Y * up + toward_light).normalize_or(axis)
+    }
+}
+
+fn simulate(s: &Species, age: u32, seed: u64, stand: Option<Stand>) -> Plant {
     let mut segments: Vec<Segment> = Vec::new();
-    let mut apices = vec![Apex { at: Vec3::ZERO, axis: Vec3::Y, order: 0, segment: None, vigour: 1.0, limb: [0, u32::MAX] }];
+    let mut apices = vec![Apex { at: Vec3::ZERO, axis: Vec3::Y, order: 0, segment: None, vigour: 1.0, limb: [0, u32::MAX], shelter: 0.0 }];
     for year in 1..=age.max(1) {
         let map = shade_map(&apices);
         let mut crowd: HashMap<(i32, i32, i32), u32> = HashMap::new();
@@ -276,7 +323,8 @@ pub fn grow(species: &Species, age: u32, seed: u64) -> Plant {
             let r = reach.entry((a.at.y / SHADE_CELL).floor() as i32).or_default();
             *r = r.max(Vec3::new(a.at.x, 0.0, a.at.z).length());
         }
-        let leader_step = leader_height(s, year as f32) - leader_height(s, year as f32 - 1.0);
+        let height = leader_height(s, year as f32);
+        let leader_step = height - leader_height(s, year as f32 - 1.0);
         let maturity = (year as f32 / 120.0).min(1.0);
         let mut next = Vec::with_capacity(apices.len() * 2);
         for (index, apex) in apices.iter().enumerate() {
@@ -286,7 +334,13 @@ pub fn grow(species: &Species, age: u32, seed: u64) -> Plant {
             let top = (-s.shade * foliage_above(&map, apex.at)).exp();
             let edge = reach.get(&((apex.at.y / SHADE_CELL).floor() as i32)).copied().unwrap_or(0.0);
             let side = if edge > 0.5 { (Vec3::new(apex.at.x, 0.0, apex.at.z).length() / edge).clamp(0.0, 1.0).powi(2) } else { 1.0 };
-            let light = top + (1.0 - top) * side * 0.5;
+            let mut light = top + (1.0 - top) * side * 0.5;
+            if apex.shelter > 0.0 {
+                // Neighbours block light low down, while the top can still
+                // grow out of the shade. This affects both length and buds.
+                let depth = (1.0 - apex.at.y / height.max(0.1)).clamp(0.0, 1.0);
+                light *= 1.0 - 0.87 * depth * apex.shelter;
+            }
             let id = (year as u64) << 32 | index as u64;
             if apex.order > 0 {
                 let k = (apex.at / SHADE_CELL).floor();
@@ -302,7 +356,12 @@ pub fn grow(species: &Species, age: u32, seed: u64) -> Plant {
                 // Crown lift: a limb set low on the trunk dies once the crown has
                 // lifted past where it springs from, the whole limb at once.
                 let lift = ((year as f32 - 10.0) / (s.lift_years - 10.0).max(1.0)).clamp(0.0, 1.0);
-                let floor = leader_height(s, year as f32) * (1.0 - s.live_crown.clamp(0.0, 1.0)) * lift;
+                let mut floor = height * (1.0 - s.live_crown.clamp(0.0, 1.0)) * lift;
+                if apex.shelter > 0.0 {
+                    // Older lower boughs lose their side light as the stand closes.
+                    let closure = ((year as f32 - 5.0) / 12.0).clamp(0.0, 1.0);
+                    floor = floor.max(height * 0.34 * closure * apex.shelter);
+                }
                 let base = leader_height(s, apex.limb[0] as f32);
                 let lifted = base < floor * (0.85 + 0.3 * hash(seed, apex.limb[0] as u64 * 7919 + apex.limb[1] as u64, 71));
                 if dark || crowded || spent || lifted {
@@ -323,12 +382,13 @@ pub fn grow(species: &Species, age: u32, seed: u64) -> Plant {
                 let turn = Vec3::new(hash(seed, id, 91) - 0.5, hash(seed, id, 92) - 0.5, hash(seed, id, 93) - 0.5);
                 (apex.axis + Vec3::Y * lean + wander * 0.22 + turn * s.crook / apex.order as f32).normalize()
             };
+            let axis = stand.map_or(axis, |forest| forest.bend(s, apex, axis, year, seed));
             let to = apex.at + axis * length;
             let segment = segments.len() as u32;
             segments.push(Segment { from: apex.at, to, radius: [0.0; 2], order: apex.order, born: year, parent: apex.segment, alive: true });
             let forks = apex.order == 0 && s.fork > 0.0 && to.y >= s.fork * s.height;
             if !forks {
-                next.push(Apex { at: to, axis, order: apex.order, segment: Some(segment), vigour: apex.vigour * if apex.order == 0 { 1.0 } else { 0.985 }, limb: apex.limb });
+                next.push(Apex { at: to, axis, order: apex.order, segment: Some(segment), vigour: apex.vigour * if apex.order == 0 { 1.0 } else { 0.985 }, ..*apex });
             }
             let (u, v) = frame(axis);
             let spread = if forks { 0.5 } else { s.angle[0] + (s.angle[1] - s.angle[0]) * maturity };
@@ -338,9 +398,14 @@ pub fn grow(species: &Species, age: u32, seed: u64) -> Plant {
                     let turn = hash(seed, id, 5) * std::f32::consts::TAU;
                     for i in 0..count {
                         let a = turn + i as f32 / count as f32 * std::f32::consts::TAU + (hash(seed, id, 6 + i as u64) - 0.5) * 0.5;
+                        let spread = if stand.is_some() && !forks {
+                            spread + (hash(seed, id, 120 + u64::from(i)) - 0.5) * 0.29
+                        } else { spread };
                         let out = (u * a.cos() + v * a.sin()) * spread.sin() + axis * spread.cos();
+                        // A fork replaces the leader and must survive the crown lift.
+                        let shelter = if forks { 0.0 } else { stand.map_or(0.0, |forest| forest.shelter(out)) };
                         let life = if forks { s.limb_life[1] } else { s.limb_life[0] + (hash(seed, id, 60 + i as u64) * (s.limb_life[1] - s.limb_life[0]) as f32) as u32 };
-                        next.push(Apex { at: to, axis: out.normalize(), order: 1, segment: Some(segment), vigour: if forks { 1.25 } else { 0.75 } + 0.5 * hash(seed, id, 20 + i as u64), limb: [year, life] });
+                        next.push(Apex { at: to, axis: out.normalize(), order: 1, segment: Some(segment), vigour: if forks { 1.25 } else { 0.75 } + 0.5 * hash(seed, id, 20 + i as u64), limb: [year, life], shelter });
                     }
                 }
             } else if apex.order < s.max_order {
@@ -351,7 +416,7 @@ pub fn grow(species: &Species, age: u32, seed: u64) -> Plant {
                         let a = hash(seed, id, 40 + i) * std::f32::consts::TAU;
                         // Flattened sprays: mostly sideways, the crown stays layered.
                         let side = u * a.cos() + v * a.sin() * 0.45;
-                        next.push(Apex { at: to, axis: (axis * 0.72 + side.normalize() * 0.7).normalize(), order: apex.order + 1, segment: Some(segment), vigour: apex.vigour * (0.7 + 0.3 * hash(seed, id, 50 + i)), limb: apex.limb });
+                        next.push(Apex { at: to, axis: (axis * 0.72 + side.normalize() * 0.7).normalize(), order: apex.order + 1, segment: Some(segment), vigour: apex.vigour * (0.7 + 0.3 * hash(seed, id, 50 + i)), ..*apex });
                     }
                     count -= 1.0;
                     i += 1;
@@ -360,11 +425,11 @@ pub fn grow(species: &Species, age: u32, seed: u64) -> Plant {
         }
         apices = next;
     }
-    finish(s, age.max(1), seed, segments)
+    finish(s, age.max(1), seed, segments, stand.is_some())
 }
 
 /// Radii from years of wood, foliage on young shoots, dead limbs shed.
-fn finish(s: &Species, age: u32, seed: u64, mut segments: Vec<Segment>) -> Plant {
+fn finish(s: &Species, age: u32, seed: u64, mut segments: Vec<Segment>, break_dead: bool) -> Plant {
     let n = segments.len();
     let mut newest = vec![0u32; n];
     for i in (0..n).rev() {
@@ -387,7 +452,11 @@ fn finish(s: &Species, age: u32, seed: u64, mut segments: Vec<Segment>) -> Plant
             // shoot on a living one used to count, so a limb dead at the end
             // kept bare poles of several shoots.)
             let on_trunk = segments[i].parent.is_some_and(|p| segments[p as usize].order == 0);
-            keep[i] = dead_for < stands || (parent_alive && on_trunk && segments[i].order == 1 && hash(seed, i as u64, 90) < 0.55);
+            // Standing dead boughs can lose their outer lengths before the
+            // whole limb falls. Descendants of a snapped shoot fall with it.
+            let snapped = break_dead && !on_trunk && hash(seed, i as u64, 103) < 0.28;
+            keep[i] = (!snapped && dead_for < stands)
+                || (parent_alive && on_trunk && segments[i].order == 1 && hash(seed, i as u64, 90) < 0.55);
         }
         if let Some(p) = segments[i].parent {
             keep[i] = keep[i] && keep[p as usize];
@@ -556,6 +625,57 @@ mod tests {
         }
         let open = grow(&Species { live_crown: 1.0, ..s }, 120, 1);
         assert!(open.crown_base() < 0.2 * open.height(), "live_crown 1 keeps low limbs: {}", open.crown_base());
+    }
+
+    #[test]
+    fn stand_light_preserves_lower_limbs_on_the_gap_side() {
+        // Isolate neighbour shade from self-shading and twig crowding.
+        let s = Species {
+            max_order: 1, whorl: [8, 8], shade: 0.0, needle_years: 1, live_crown: 1.0,
+            ..Species::norway_spruce()
+        };
+        for quarter in 0..4 {
+            let angle = quarter as f32 * std::f32::consts::FRAC_PI_2;
+            let gap = Vec3::new(angle.cos(), 0.0, angle.sin());
+            let tree = grow_in_stand(&s, 30, 553, 0.0, angle);
+            let low = 0.24 * tree.height();
+            let mut lit = 0;
+            let mut shaded = 0;
+            for limb in &tree.segments {
+                if limb.order != 1 || !limb.alive || limb.from.y >= low { continue; }
+                if tree.segments[limb.parent.unwrap() as usize].order != 0 { continue; }
+                let facing = (limb.to - limb.from).normalize().dot(gap);
+                if facing > 0.65 { lit += 1; }
+                if facing < -0.65 { shaded += 1; }
+            }
+            assert!(lit > shaded, "gap {angle}: {lit} lit, {shaded} shaded");
+            assert!(tree.segments.iter().any(|b| b.order == 1 && !b.alive), "some dead wood remains");
+        }
+    }
+
+    #[test]
+    fn stand_growth_is_repeatable_and_keeps_shoots_attached() {
+        for s in [Species::norway_spruce(), Species::jeffrey_pine(), Species::silver_birch(), Species::english_oak()] {
+            let a = grow_in_stand(&s, 22, 18, 0.45, 1.2);
+            let b = grow_in_stand(&s, 22, 18, 0.45, 1.2);
+            assert_eq!(a.segments, b.segments);
+            assert_eq!(a.tufts, b.tufts);
+            assert_eq!(a.segments[0].from, Vec3::ZERO);
+            for (i, shoot) in a.segments.iter().enumerate().skip(1) {
+                let parent = shoot.parent.unwrap() as usize;
+                assert!(parent < i);
+                assert_eq!(shoot.from, a.segments[parent].to);
+                assert!(shoot.to.is_finite() && shoot.to != shoot.from);
+            }
+            assert!(!a.tufts.is_empty());
+            for tuft in &a.tufts {
+                assert!(a.segments[tuft.segment as usize].alive);
+            }
+        }
+        let s = Species::norway_spruce();
+        let open = grow_in_stand(&s, 21, 553, 1.0, 0.0);
+        assert_eq!(open.segments, grow_in_stand(&s, 21, 553, 1.0, 2.4).segments);
+        assert_ne!(open.segments, grow(&s, 21, 553).segments);
     }
 
     #[test]

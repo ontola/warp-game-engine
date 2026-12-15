@@ -24,29 +24,55 @@ To bake just a standalone bundle, run
 destinations. For just the city, run
 `python games/warp-theft-auto/scripts/bake_forest.py`.
 
-- A `Tree` describes a species, seed, age, dimensions in metres and two
-  triangle budgets. Both tiers
-  follow the same stems and foliage. The trunk flares to the requested
-  radius at the origin. Scale from that root so an asymmetric crown stays
-  aligned with the ground and collisions when changing detail.
-- Each foliage group gets four triangles. Two intersecting planes follow
-  the group's twigs and span its own leaves. Similar-sized groups share
-  texture coordinates. Each keeps its own orientation, bounds and shading.
-  The standard atlas is 2048 square with up to 16 pairs of views, the phone
-  atlas 1024 square with up to eight pairs. The baker rasterizes actual
+### Growth, placement and motion
+
+Each `Tree` preset defines a species, dimensions in metres, a seed, an age
+and two triangle budgets. `Tree.individuals()` produces two trees for each of
+three growing conditions, from sheltered to open. Each has a different seed
+and age. Both detail levels draw their wood and foliage from the same plant.
+
+- `plant_growth::grow_in_stand` takes an exposure from zero to one and an
+  azimuth towards a gap in the canopy. The local +X axis faces the gap at
+  zero radians. Shade affects shoot growth and the loss of lower limbs.
+  The boughs curve over several years and fine spruce shoots hang below
+  the supporting limb. `grow` keeps the original isolated growth rules.
+- The city baker estimates shade from the height and distance of the other
+  roots in each group and turns crowns toward open space. It keeps two
+  arrangements of the same 15 trunk positions. The roadside group uses
+  its own neighbour distances. Street and hillside oaks share a buffer.
+  The hillside forms omit the planter.
+- A standalone GLB is a collection. Load it with `assets::woodland::read`
+  to separate `form-0` through `form-5` and preserve their shared materials.
+  `assets::woodland::variant` uses exposure and a stable position hash to
+  pick a form. Sideways estimates shelter from grove density and Space
+  Racer uses canopy height and distance from the forest edge. Scale from
+  the origin to keep the root fixed when switching detail.
+- In the full Luau renderer, a mesh using both bark and masked thin foliage
+  sways in the meadow wind. A slot follows its current mesh, so a prop that
+  takes a tree's place stays still. Displacement increases with height
+  above the root plane. One group shares one gust. The phone preset and
+  forward renderer keep the rest pose. Sideways supplies its own wind
+  clock. Space Racer keeps its giant trees and attached platforms fixed.
+
+### Sharing the foliage atlas
+
+`bake_woodland_tree --stand CONFIG.json DIR` reads the configuration
+written by [woodland.py](../tools/woodland.py). Pass `--cards DIR` to the
+city baker to retain each species' `stand.json`, one atlas per budget
+(`cards-N.png`) and geometry per individual (`cards-N-I.json`).
+
+- Each group gets four triangles. The baker fits two intersecting planes
+  along the twigs and chooses texture pairs by relative dimensions and
+  density across all six trees. Each group keeps its own position, bounds
+  and shading. The exporter folds the two corners off the centre diagonal
+  for depth without adding triangles.
+- The standard atlas is 2048 square with up to 20 pairs of views. The
+  phone atlas is 1024 square with up to ten. The baker rasterizes actual
   needles, leaves and young twigs, then dithers fractional coverage.
-- [plant_glb.py](../tools/plant_glb.py) writes glTF materials and geometry.
-  Each species has three shades of two-sided, masked `warpThinFoliage`,
-  sharing one atlas. Normals follow both the local spray and the crown.
-  [Procedural bark](materials.md#procedural-bark) uses the species' wood
-  tint with smaller plates on branches. Games can apply seasonal leaf
-  tints without replacing the wood.
-- The city script reads heights, radii and root transforms from
-  `forest.module.luau`. The trail uses the stand's binary data and the
-  hillside oak uses the street tree without its planter. Add `--cards DIR`
-  to retain the atlases, JSON, three preview distances and coverage figures
-  in `stats.json`. Baked trees have a fixed pose. From inside a crown the
-  flat sprays can still be visible.
+- [plant_glb.py](../tools/plant_glb.py) writes three shades of two-sided
+  masked `warpThinFoliage` per species. Normals follow both the local spray
+  and the crown. [Procedural bark](materials.md#procedural-bark) uses the
+  species' wood tint with smaller plates on branches.
 
 For a custom specimen the underlying command is
 `bake_woodland_tree --cards SPECIES SEED AGE HEIGHT STANDARD_TRIS PHONE_TRIS OUT_DIR [STANDARD_TEXTURES PHONE_TEXTURES] [--radius METRES]`.

@@ -4,9 +4,11 @@ use super::{
     stage_mesh, stage_terrain,
     visuals::{material, quad, surface},
 };
+use assets::woodland;
 use glam::{Affine3A, Mat3, Quat, Vec3};
 use render::{
     Scene,
+    cluster::{ClusterMesh, Part},
     headlights::LocalLight,
     primitives::Primitive,
     scene::{EMISSIVE, Material},
@@ -184,14 +186,61 @@ fn vec(v: mlua::Vector) -> Vec3 {
 fn lv(v: Vec3) -> mlua::Vector {
     mlua::Vector::new(v.x, v.y, v.z)
 }
-/// Forest tree models in stage order: rules/stages.luau puts "tree0".."tree3"
-/// (conifers even, leafy trees odd). Card trees (tools/bake_trees.py): the
-/// grown trees' own needles and leaves on alpha-tested cards, which keep
-/// their look when scaled to 80-650 m.
-/// Metres kept free between a tree's crown and the road's (already padded)
-/// bounds, so the forest stands back from the track (Joep, 4 December).
+/// Metres kept free between a tree's crown and the road's padded bounds.
 const TREE_ROAD_GAP: f32 = 30.;
+/// Species order in rules/stages.luau, each with its own set of light-grown forms.
 const TREE_MODELS: [&str; 4] = ["spruce-a", "birch-a", "pine-a", "broadleaf-a"];
+
+struct TreeForm {
+    mesh: usize,
+    to_unit: Affine3A,
+    bounds: Bounds,
+}
+
+fn tree_forms(scene: &mut Scene, root: &Path) -> Result<Vec<TreeForm>, String> {
+    let tier = if crate::phone() { "-low" } else { "" };
+    let mut forms = Vec::with_capacity(TREE_MODELS.len() * woodland::VARIANTS);
+    for name in TREE_MODELS {
+        let path = root.join(format!("trees/{name}{tier}.glb"));
+        for prims in woodland::read(scene, &path)? {
+            let mut lo = Vec3::splat(f32::INFINITY);
+            let mut hi = Vec3::splat(f32::NEG_INFINITY);
+            for v in prims.iter().flat_map(|p| &p.vertices) {
+                let pos = Vec3::from(v.pos);
+                lo = lo.min(pos);
+                hi = hi.max(pos);
+            }
+            if !hi.y.is_finite() || hi.y <= 0.0 {
+                return Err(format!("{}: no tree geometry above the root", path.display()));
+            }
+            let parts: Vec<_> = prims.iter().map(|p| Part {
+                vertices: &p.vertices,
+                indices: &p.indices,
+                material: p.material,
+            }).collect();
+            // The authored root stays under the platform, even for lopsided crowns.
+            forms.push(TreeForm {
+                mesh: scene.add_mesh(&ClusterMesh::build(&parts)),
+                to_unit: Affine3A::from_scale(Vec3::splat(1.0 / hi.y)),
+                bounds: Bounds { lo, hi },
+            });
+        }
+    }
+    Ok(forms)
+}
+
+/// The tallest trees emerge above the canopy. The outer two rows of the
+/// 125 m grid also face open sky. Only use XZ and height, shared by the
+/// clearance probe and the final, slightly buried root.
+fn tree_form_index(species: usize, placement: Affine3A) -> usize {
+    let p = placement.translation;
+    let height = placement.matrix3.y_axis.length();
+    let canopy = (height - 190.0) / (650.0 - 190.0);
+    let edge = (p.x.abs().max(p.z.abs()) - 2250.0) / 250.0;
+    let exposure = canopy.max(edge).clamp(0.0, 1.0);
+    species * woodland::VARIANTS + woodland::variant(p.x, p.z, exposure)
+}
+
 /// The grown trees (render::plant_growth, as terrain_fly's swiss forest and
 /// Luau games' plants.grow) that stand in for "tree0".."tree3": the
 /// conifers become Norway spruce, the birches Jeffrey pine, two ages each.
@@ -389,21 +438,11 @@ impl Stage {
             let mesh = scene.add_mesh(&p.mesh());
             scene.add_instance(mesh, Affine3A::IDENTITY);
         }
-        let mut models = Vec::new();
-        let mut tree_xf = Vec::new();
-        if race.biome == "forest" {
-            // The same open crowns and bark materials in both card tiers.
-            let tier = if crate::phone() { "-low" } else { "" };
-            for name in TREE_MODELS {
-                let model = assets::gltf::load(scene, &root.join(format!("trees/{name}{tier}.glb")))?;
-                // The trunk sits at the origin even for lopsided crowns.
-                tree_xf.push(Affine3A::from_scale(Vec3::splat(1. / model.max.y.max(0.01))));
-                models.push(model);
-            }
-        }
-        // Each tree model's bounds at unit height, for `tree_clear`.
-        let tree_shapes: Arc<Vec<Bounds>> = Arc::new(models.iter().zip(&tree_xf)
-            .map(|(m, &t)| Bounds { lo: m.min, hi: m.max }.transformed(t)).collect());
+        let trees = Arc::new(if race.biome == "forest" {
+            tree_forms(scene, root)?
+        } else {
+            Vec::new()
+        });
         let nodes = Arc::new(race.world.track.nodes.clone());
         let road: Arc<Vec<Bounds>> = Arc::new(
             (0..nodes.len())
@@ -572,7 +611,7 @@ impl Stage {
                 )?;
                 let r = road.clone();
                 let tv = venue.clone();
-                let shapes = tree_shapes.clone();
+                let forms = trees.clone();
                 api.set(
                     "tree_clear",
                     lua.create_function(
@@ -583,12 +622,13 @@ impl Stage {
                             mlua::Vector,
                             mlua::Vector,
                         )| {
-                            let transform = xf(p, s, rot);
-                            // The model's whole crown, widened by TREE_ROAD_GAP: no
-                            // branch reaches over the road or into the stands.
-                            let shape = shapes.get(model).copied().unwrap_or(
-                                Bounds::center(Vec3::new(0., 0.7, 0.), Vec3::new(0.22, 0.3, 0.22)));
-                            let crown = shape.transformed(transform);
+                            let mut transform = xf(p, s, rot);
+                            // Match the half-metre root burial in stages.luau.
+                            transform.translation.y -= 0.5;
+                            let Some(tree) = forms.get(tree_form_index(model, transform)) else {
+                                return Ok(false);
+                            };
+                            let crown = tree.bounds.transformed(transform * tree.to_unit);
                             let crown = Bounds { lo: crown.lo - Vec3::new(TREE_ROAD_GAP, 0., TREE_ROAD_GAP),
                                 hi: crown.hi + Vec3::new(TREE_ROAD_GAP, 0., TREE_ROAD_GAP) };
                             let trunk = Bounds::center(
@@ -799,11 +839,12 @@ impl Stage {
         let mut recipe_trees = Vec::new();
         for r in requests.lock().unwrap().iter() {
             *counts.entry(r.mesh.clone()).or_insert(0) += 1;
-            let (mesh, lo, hi) = if r.mesh.starts_with("tree") {
-                let k = r.mesh[4..].parse::<usize>().unwrap_or(0);
-                let model = &models[k];
+            let tree = r.mesh.strip_prefix("tree").map(|id| {
+                &trees[tree_form_index(id.parse().unwrap_or(0), r.xf)]
+            });
+            let (mesh, lo, hi) = if let Some(tree) = tree {
                 (
-                    model.mesh,
+                    tree.mesh,
                     Vec3::new(-0.025, 0., -0.025),
                     Vec3::new(0.025, 0.5, 0.025),
                 )
@@ -891,11 +932,7 @@ impl Stage {
                 }
                 continue;
             }
-            let transform = if r.mesh.starts_with("tree") {
-                r.xf * tree_xf[r.mesh[4..].parse::<usize>().unwrap_or(0)]
-            } else {
-                r.xf
-            };
+            let transform = tree.map_or(r.xf, |tree| r.xf * tree.to_unit);
             let first = scene.instances.len();
             scene.add_instance(mesh, transform);
             if r.mesh == "membrane" {
@@ -1663,6 +1700,29 @@ mod tests {
                 assert!(Vec3::from(scene.vertices[k as usize].pos).length() <= radius);
             }
             assert!(triangles > 0 && triangles <= 256);
+        }
+    }
+
+    #[test]
+    fn forest_forms_follow_canopy_height_and_match_the_clearance_probe() {
+        for species in 0..TREE_MODELS.len() {
+            let mut seen = [false; woodland::VARIANTS];
+            for x in -12..=12 {
+                for (height, zone) in [(100.0, 0), (420.0, 1), (650.0, 2)] {
+                    let mut probe = Affine3A::from_scale_rotation_translation(
+                        Vec3::splat(height),
+                        Quat::from_rotation_y(1.2),
+                        Vec3::new(x as f32 * 125.0, 30.0, 45.0),
+                    );
+                    let index = tree_form_index(species, probe);
+                    probe.translation.y -= 0.5;
+                    assert_eq!(tree_form_index(species, probe), index);
+                    assert_eq!(index / woodland::VARIANTS, species);
+                    assert_eq!((index % woodland::VARIANTS) / 2, zone);
+                    seen[index % woodland::VARIANTS] = true;
+                }
+            }
+            assert!(seen.into_iter().all(|v| v));
         }
     }
 

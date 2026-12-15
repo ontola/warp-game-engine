@@ -538,7 +538,7 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
         for spot in &c.trees {
             let phenotype = stage.vegetation.tree(stage.noise_seed as u64, spot.pos.0, spot.pos.2);
             let family = phenotype.archetype.index();
-            let variant = mode.mesh_index(stage, spot.pos.0, spot.pos.2, family);
+            let (species, variant) = mode.placement(stage, spot.pos.0, spot.pos.2, family);
             let xf = Affine3A::from_scale_rotation_translation(
                 crate::tree_assets::native_scale(spot),
                 Quat::from_rotation_y(spot.yaw),
@@ -547,7 +547,7 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
             scene.add_classified_instance(tree_meshes[variant], xf, GeometryCategory::Trees);
             scene.mark_foliage();
             trees += 1;
-            families[family] += 1; species_counts[variant] += 1; juveniles += usize::from(phenotype.juvenile);
+            families[family] += 1; species_counts[species] += 1; juveniles += usize::from(phenotype.juvenile);
         }
     }
     if mode == Mode::Mixed {

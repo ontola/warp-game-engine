@@ -312,7 +312,8 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
             Vec3::from_array(root),
         );
         let species = crate::card_trees::stage_index(stage, tree.pos.0, tree.pos.2);
-        scene.add_classified_instance(cards[species], xf, GeometryCategory::Trees);
+        let mesh = crate::card_trees::card_index(species, tree.pos.0, tree.pos.2);
+        scene.add_classified_instance(cards[mesh], xf, GeometryCategory::Trees);
         scene.mark_foliage();
         planted += 1;
     }

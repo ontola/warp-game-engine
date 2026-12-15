@@ -384,12 +384,19 @@ local function plantingScale(s,x,z,scale,radius)
 end
 
 -- Each placement shares a small mesh. Only the woody trunk blocks movement.
-local streetTreeMesh = if game.phone and game.phone() then "assets/plants/street-tree-low.glb" else "assets/plants/street-tree.glb"
+local streetTrees = if game.phone and game.phone() then {
+    "assets/plants/street-tree-low.glb", "assets/plants/street-tree-b-low.gltf", "assets/plants/street-tree-c-low.gltf"
+} else {
+    "assets/plants/street-tree.glb", "assets/plants/street-tree-b.gltf", "assets/plants/street-tree-c.gltf"
+}
 local function streetTree(s,x,z,yaw,scale,garden)
     local spread=plantingScale(s,x,z,scale,3.75)
     if spread==0 then return end
     local pos=v(x,if garden then BLOCK_Y+.036 else sidewalk.at(x,z),z)
-    world.spawn(streetTreeMesh,{pos=pos,rot=v(0,yaw,0),
+    -- Buildings shelter narrow strips. Parks grow the two open crowns.
+    local roll=noise(s.seed,math.floor(x*4),math.floor(z*4),91)
+    local form=if not garden and (spread<.9*scale or roll<.35) then 3 elseif roll<.65 then 1 else 2
+    world.spawn(streetTrees[form],{pos=pos,rot=v(0,yaw,0),
         size=v(spread,scale,spread),solid=false,tag="street-tree"})
     obstacle(s,x,pos.y+1.65*scale,z,.38*spread,3.3*scale,.38*spread,"#635445",nil,{visible=false})
     if garden then table.insert(garden.cutouts,{pos=pos,width=1.35*scale,depth=1.35*scale}) end

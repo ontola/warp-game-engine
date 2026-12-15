@@ -1,5 +1,6 @@
 //! Sideways' forest: the Warp Vegetation card tier, one shared cluster
-//! hierarchy per species for both native road placements and the background.
+//! hierarchy per grown specimen for both native road placements and the background.
+use assets::woodland;
 use sideways::stage::Stage;
 use glam::Vec3;
 use render::{
@@ -9,7 +10,7 @@ use render::{
 };
 use serde_json::{Value, json};
 
-/// The four card species, in mesh order.
+/// The four card species, each followed by its alternatives in the mesh table.
 pub const TREE_IDS: [&str; 4] = ["spruce", "pine", "birch", "broadleaf"];
 
 pub(crate) fn mix(mut v:u64)->u64 {
@@ -73,6 +74,15 @@ pub fn stage_index(stage: &Stage, x: f32, z: f32) -> usize {
     )
 }
 
+pub const CARD_MESHES: usize = TREE_IDS.len() * woodland::VARIANTS;
+
+/// Use the same clearings as tree thinning. Avoid dependence on the live
+/// density slider so changing the count never swaps a standing tree.
+pub fn card_index(species: usize, x: f32, z: f32) -> usize {
+    let exposure = 1.0 - grove_noise([x, 0.0, z]) as f32;
+    species * woodland::VARIANTS + woodland::variant(x, z, exposure)
+}
+
 /// Baked card trees (the Warp Vegetation card tier, as Space Racer and Warp
 /// Theft Auto use): each species' own needles and leaves on crossed
 /// alpha-tested cards, so crowns and their shadows stay open at every
@@ -87,33 +97,33 @@ fn card_tier(
     path: &std::path::Path,
     height: f32,
     tint: [f32; 3],
-) -> Result<Vec<assets::gltf::Primitive>, String> {
-    let doc = assets::gltf::read(scene, path)?;
-    let mut prims: Vec<_> = doc.nodes.into_iter()
-        .flat_map(|n| n.primitives)
-        .filter(|p| !p.detached_only && !p.indices.is_empty())
-        .collect();
-    // The bake anchors the trunk at the origin. Asymmetric crowns and cards
-    // that extend below the soil give each tier a different bounding box.
-    let top = prims.iter().flat_map(|p| &p.vertices).map(|v| v.pos[1]).fold(0.0, f32::max);
-    if !top.is_finite() || top <= 0.0 {
-        return Err(format!("{}: no tree geometry above the root", path.display()));
+) -> Result<Vec<Vec<assets::gltf::Primitive>>, String> {
+    let first = scene.materials.len();
+    let mut forms = woodland::read(scene, path)?;
+    if forms.len() != woodland::VARIANTS {
+        return Err(format!("{}: expected {} tree forms, got {}", path.display(), woodland::VARIANTS, forms.len()));
     }
-    let scale = height / top;
-    for v in prims.iter_mut().flat_map(|p| &mut p.vertices) {
-        v.pos = v.pos.map(|x| x * scale);
+    for prims in &mut forms {
+        // Scale each asymmetric crown from the baked root, including the
+        // phone tier whose bounds can extend further below the soil.
+        let top = prims.iter().flat_map(|p| &p.vertices).map(|v| v.pos[1]).fold(0.0, f32::max);
+        if !top.is_finite() || top <= 0.0 {
+            return Err(format!("{}: no tree geometry above the root", path.display()));
+        }
+        let scale = height / top;
+        for v in prims.iter_mut().flat_map(|p| &mut p.vertices) {
+            v.pos = v.pos.map(|x| x * scale);
+        }
     }
-    // Both tiers carry their own bark and leaf materials. Only the foliage
-    // takes the stage's seasonal tint.
-    for id in doc.materials {
-        let m = &mut scene.materials[id as usize];
+    // Forms share a palette. Apply the stage tint once per leaf material.
+    for m in &mut scene.materials[first..] {
         if m.flags & THIN_FOLIAGE != 0 {
             for (channel, factor) in m.tint.iter_mut().zip(tint) {
                 *channel *= factor;
             }
         }
     }
-    Ok(prims)
+    Ok(forms)
 }
 
 fn fixed(prims: &[assets::gltf::Primitive], height: f32) -> ClusterMesh {
@@ -137,20 +147,24 @@ pub fn add_card_sources(
     mesh_names: &mut Vec<String>,
     dir: &std::path::Path,
 ) -> Result<(Vec<usize>, Value), String> {
-    let mut ids = Vec::with_capacity(TREE_IDS.len());
-    let mut sources = Vec::with_capacity(TREE_IDS.len());
+    let mut ids = Vec::with_capacity(CARD_MESHES);
+    let mut sources = Vec::with_capacity(CARD_MESHES);
     for (id, model) in TREE_IDS.into_iter().zip(CARD_MODELS) {
         let height = crate::plant_species::find(id)?.recipe.height;
-        let near = fixed(&card_tier(scene, &dir.join(format!("{model}.glb")), height, tint)?, height);
-        let far = fixed(&card_tier(scene, &dir.join(format!("{model}-low.glb")), height, tint)?, height);
-        let (near_tris, far_tris) = (near.tris.len(), far.tris.len());
+        let near = card_tier(scene, &dir.join(format!("{model}.glb")), height, tint)?;
+        let far = card_tier(scene, &dir.join(format!("{model}-low.glb")), height, tint)?;
         let handoff = height * CARD_HANDOFF;
-        let mut mesh = near.with_coarse(far, handoff);
-        mesh.sort_coarse_first();
-        sources.push(json!({"id":id,"model":model,"height_m":height,"near_triangles":near_tris,
-            "distant_triangles":far_tris,"handoff_error_m":handoff,"clusters":mesh.clusters.len()}));
-        ids.push(scene.add_mesh(&mesh));
-        mesh_names.push(format!("card {id}"));
+        for (form, (near, far)) in near.iter().zip(&far).enumerate() {
+            let near = fixed(near, height);
+            let far = fixed(far, height);
+            let (near_tris, far_tris) = (near.tris.len(), far.tris.len());
+            let mut mesh = near.with_coarse(far, handoff);
+            mesh.sort_coarse_first();
+            sources.push(json!({"id":id,"model":model,"form":form,"height_m":height,"near_triangles":near_tris,
+                "distant_triangles":far_tris,"handoff_error_m":handoff,"clusters":mesh.clusters.len()}));
+            ids.push(scene.add_mesh(&mesh));
+            mesh_names.push(format!("card {id} {form}"));
+        }
     }
     Ok((ids, json!({"route":"baked Warp Vegetation cards (assets/trees/cards)","species":TREE_IDS,
         "sources":sources,"shared_near_far":true})))
@@ -162,27 +176,44 @@ mod tests {
     use render::scene::{ALPHA_TEST, BARK_LAYER, TWO_SIDED};
 
     #[test]
+    fn tree_form_follows_the_grove_without_changing_species() {
+        let mut used = [false; CARD_MESHES];
+        for i in -2000..2000 {
+            let (x, z) = (i as f32 * 1.37, i as f32 * -3.49);
+            let species = tree_index(71, x, z);
+            let index = card_index(species, x, z);
+            assert_eq!(index, card_index(species, x, z));
+            assert_eq!(index / woodland::VARIANTS, species);
+            used[index] = true;
+        }
+        assert!(used.into_iter().all(|v| v));
+    }
+
+    #[test]
     fn asymmetric_crowns_keep_the_trunk_on_the_stage_root_in_both_tiers() {
         let dir = sideways::game_assets::root().join("assets/trees/cards");
         let height = crate::plant_species::find("pine").unwrap().recipe.height;
         for name in ["pine-a.glb", "pine-a-low.glb"] {
             let mut scene = Scene::default();
-            let parts = card_tier(&mut scene, &dir.join(name), height, [0.0, 1.0, 1.0]).unwrap();
-            let top = parts.iter().flat_map(|p| &p.vertices).map(|v| v.pos[1]).fold(0.0, f32::max);
-            assert!((top - height).abs() < 1e-4);
-            let mut ring = Vec::new();
-            for part in parts {
-                let material = &scene.materials[part.material as usize];
-                if material.layer == BARK_LAYER {
-                    assert!(material.tint[0] > 0.0, "leaf tint changed the wood");
-                    ring.extend(part.vertices.iter().filter(|v| v.pos[1] == 0.0).map(|v| Vec3::from_array(v.pos)));
-                } else {
-                    assert_eq!(material.tint[0], 0.0);
+            let forms = card_tier(&mut scene, &dir.join(name), height, [0.5, 1.0, 1.0]).unwrap();
+            assert_eq!(scene.textures.len(), 1, "all forms of {name} share one atlas");
+            for parts in forms {
+                let top = parts.iter().flat_map(|p| &p.vertices).map(|v| v.pos[1]).fold(0.0, f32::max);
+                assert!((top - height).abs() < 1e-4);
+                let mut ring = Vec::new();
+                for part in parts {
+                    let material = &scene.materials[part.material as usize];
+                    if material.layer == BARK_LAYER {
+                        assert!(material.tint[0] > 0.0, "leaf tint changed the wood");
+                        ring.extend(part.vertices.iter().filter(|v| v.pos[1] == 0.0).map(|v| Vec3::from_array(v.pos)));
+                    } else {
+                        assert_eq!(material.tint[0], 0.5 * material.tint[1], "apply tint once");
+                    }
                 }
+                assert!(ring.len() >= 3, "{name} has no trunk at ground level");
+                let root = ring.iter().copied().sum::<Vec3>() / ring.len() as f32;
+                assert!(root.length() < 0.005, "{name} root moved to {root:?}");
             }
-            assert!(ring.len() >= 3, "{name} has no trunk at ground level");
-            let root = ring.iter().copied().sum::<Vec3>() / ring.len() as f32;
-            assert!(root.length() < 0.005, "{name} root moved to {root:?}");
         }
     }
 
@@ -192,7 +223,8 @@ mod tests {
         let mut names = Vec::new();
         let dir = sideways::game_assets::root().join("assets/trees/cards");
         let (ids, source) = add_card_sources(&mut scene, [1.0; 3], &mut names, &dir).unwrap();
-        assert_eq!(ids.len(), TREE_IDS.len());
+        assert_eq!(ids.len(), CARD_MESHES);
+        assert_eq!(source["sources"].as_array().unwrap().len(), ids.len());
         for (&mesh, stats) in ids.iter().zip(source["sources"].as_array().unwrap()) {
             let mesh = &scene.meshes[mesh];
             let first = mesh.first_cluster as usize;

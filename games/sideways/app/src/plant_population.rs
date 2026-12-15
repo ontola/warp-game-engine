@@ -26,11 +26,13 @@ impl Mode {
     }
 
     /// Use the same world-space grove on either side of the terrain boundary.
-    pub fn mesh_index(self, stage: &Stage, x: f32, z: f32, family: usize) -> usize {
-        match self {
+    pub fn placement(self, stage: &Stage, x: f32, z: f32, family: usize) -> (usize, usize) {
+        let species = match self {
             Self::Reference => family,
             Self::Cards | Self::Mixed => stage_index(stage, x, z),
-        }
+        };
+        let mesh = if self == Self::Cards { card_trees::card_index(species, x, z) } else { species };
+        (species, mesh)
     }
 }
 

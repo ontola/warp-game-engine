@@ -18,19 +18,22 @@ fn cape_trunks_stream_for_two_seats_and_custom_routes_reach_the_lookout() {
     {
         let core = game.core();
         let suffix = if warp::phone() { "-low" } else { "" };
-        for (tag, name, ext) in [
-            ("woodland", "forest-stand", "glb"),
-            ("trail-woodland", "trail-copse", "gltf"),
-            ("woodland-tree", "slope-tree", "gltf"),
-            ("street-tree", "street-tree", "glb"),
+        let mut meshes = 0;
+        for (tag, name, ext, count) in [
+            ("woodland", "forest-stand", "glb", 2),
+            ("trail-woodland", "trail-copse", "gltf", 1),
+            ("woodland-tree", "slope-tree", "gltf", 3),
+            ("street-tree", "street-tree", "glb", 3),
         ] {
-            let asset = format!("assets/plants/{name}{suffix}.{ext}");
-            let ids = core.world.find(tag);
-            assert!(!ids.is_empty(), "the test route needs {tag}");
-            for id in ids {
-                assert_eq!(core.world.entities[&id].shape.name(), asset);
-            }
+            let forms = [format!("assets/plants/{name}{suffix}.{ext}"),
+                format!("assets/plants/{name}-b{suffix}.gltf"), format!("assets/plants/{name}-c{suffix}.gltf")];
+            let seen = core.world.find(tag).into_iter().map(|id| core.world.entities[&id].shape.name())
+                .collect::<std::collections::BTreeSet<_>>();
+            assert!(seen.iter().all(|asset| forms[..count].contains(asset)), "{tag}: {seen:?}");
+            assert_eq!(seen.len(), count, "exercise every {tag} arrangement");
+            meshes += seen.len();
         }
+        assert_eq!(core.world.scene.tree_wind_meshes.len(), if warp::phone() { 0 } else { meshes });
     }
     game.luau(r#"
         local c=state.city.cape
@@ -160,7 +163,7 @@ fn city_weather_follows_the_seed_and_survives_the_day_cycle() {
         assert!(state["sun_direction"][1].as_f64().unwrap().is_finite());
         assert_eq!(state["clouds"], clouds);
     }
-    // In a forty-minute day each 60 Hz step advances the sun by 2π / 144,000.
+    // In a forty-minute day each 60 Hz step advances the sun by 2Ï€ / 144,000.
     // Cross a former preset change and midnight during ordinary simulation ticks.
     for hour in [17.99, 23.99] {
         game.luau(&format!("state.clock.hour = {hour}")).unwrap();
@@ -808,11 +811,18 @@ fn shipped_trees_use_the_vegetation_cook_and_fit_the_city_triangle_budgets() {
         ("-low", "phone", 1_810, 468, 256),
     ] {
         let mut scene = render::Scene::default();
+        let mut forest = std::collections::BTreeSet::new();
+        let mut oaks = std::collections::BTreeSet::new();
         for (name, ext, cap) in [
             ("forest-stand", "glb", stand_cap),
+            ("forest-stand-b", "gltf", stand_cap),
             ("trail-copse", "gltf", trail_cap),
             ("street-tree", "glb", street_cap),
+            ("street-tree-b", "gltf", street_cap),
+            ("street-tree-c", "gltf", street_cap),
             ("slope-tree", "gltf", street_cap),
+            ("slope-tree-b", "gltf", street_cap),
+            ("slope-tree-c", "gltf", street_cap),
         ] {
             let path = root.join(format!("{name}{suffix}.{ext}"));
             assets::gltf::read(&mut scene, &path).unwrap();
@@ -827,9 +837,10 @@ fn shipped_trees_use_the_vegetation_cook_and_fit_the_city_triangle_budgets() {
             let doc: serde_json::Value = serde_json::from_slice(json).unwrap();
             let cook = &doc["asset"]["extras"]["warpVegetation"];
             assert_eq!(cook["tier"], tier, "{name}{suffix} needs a {tier} cook");
-            assert_eq!(cook["trees"].as_array().unwrap().len(), if name.ends_with("-tree") { 1 } else { 3 });
+            assert_eq!(cook["trees"].as_array().unwrap().len(), if name.contains("-tree") { 1 } else { 3 });
             for tree in cook["trees"].as_array().unwrap() {
                 assert_eq!(tree["source"], "cards", "{name}{suffix}");
+                assert_eq!(tree["forms"].as_array().unwrap().len(), assets::woodland::VARIANTS);
             }
             // The same materials travel with both standalone trees and
             // alternate arrangements referencing another GLB's buffer.
@@ -838,11 +849,17 @@ fn shipped_trees_use_the_vegetation_cook_and_fit_the_city_triangle_budgets() {
             assert!(materials.iter().filter(|m| m["extras"]["warpBark"].is_number()).count() >= trees);
             assert!(materials.iter().any(|m| m["alphaMode"] == "MASK"
                 && m["doubleSided"] == true && m["extras"]["warpThinFoliage"] == true));
-            if name == "slope-tree" {
+            if name.starts_with("slope-tree") {
                 assert_eq!(doc["nodes"].as_array().unwrap().len(), 1, "no paving on a slope");
             }
+            let nodes = doc["nodes"].as_array().unwrap();
+            if name.starts_with("forest-stand") {
+                forest.extend(nodes.iter().take(15).map(|n| n["mesh"].as_u64().unwrap()));
+            } else if name.contains("-tree") {
+                oaks.insert(nodes[0]["mesh"].as_u64().unwrap());
+            }
             let mut triangles = 0;
-            for node in doc["nodes"].as_array().unwrap() {
+            for node in nodes {
                 let Some(mesh) = node["mesh"].as_u64() else { continue };
                 for prim in doc["meshes"][mesh as usize]["primitives"].as_array().unwrap() {
                     let index = prim["indices"].as_u64().unwrap() as usize;
@@ -851,6 +868,8 @@ fn shipped_trees_use_the_vegetation_cook_and_fit_the_city_triangle_budgets() {
             }
             assert!(triangles > 0 && triangles <= cap, "{name}{suffix}: {triangles} triangles, budget {cap}");
         }
+        assert_eq!(forest.len(), 3 * assets::woodland::VARIANTS);
+        assert_eq!(oaks.len(), assets::woodland::VARIANTS);
         assert_eq!(scene.textures.len(), 4, "share one atlas per species across arrangements");
     }
 }

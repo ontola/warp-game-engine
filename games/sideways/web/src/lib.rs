@@ -486,8 +486,9 @@ impl Game for RallyGame {
         let seats_order = app::couch_order(&couch);
         let order: Vec<usize> = seats_order.iter().map(|&s| d.humans[s]).collect();
         let cameras = d.cameras(&poses, &order, alpha);
+        let seconds = (d.race.frame.saturating_sub(1) as f64 + f64::from(alpha)) / f64::from(HZ);
         let light = Lighting {
-            time: (d.race.frame.saturating_sub(1) as f64 + f64::from(alpha)) as f32 / HZ,
+            time: seconds as f32,
             taa: 1.0,
             ..Default::default()
         };
@@ -509,6 +510,11 @@ impl Game for RallyGame {
         }
         let gpu = frame.gpu;
         let renderer = frame.renderer_mut().expect("uploaded scene has a renderer");
+        renderer.set_wind(gpu, &render::wind::WindState {
+            time_seconds: seconds,
+            strength: 0.3,
+            ..Default::default()
+        })?;
         built.update_cars(&poses, renderer, gpu)?;
         renderer.set_exhaust(gpu, &d.exhaust.sprites())?;
         d.wheels.upload(gpu, renderer, f64::from(alpha))?;

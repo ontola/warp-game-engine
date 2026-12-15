@@ -28,6 +28,10 @@ pub fn attach(
     if !(1..=256).contains(&count) {
         return Err("SIDEWAYS_VOXEL_TREE_PATCH must be 1..256".into());
     }
+    // The volume indices below address the reference archetypes only.
+    if tree_meshes.len() != sideways::vegetation::TreeArchetype::ALL.len() {
+        return Err("SIDEWAYS_VOXEL_TREE_PATCH requires SIDEWAYS_TREE_SPECIES=reference".into());
+    }
     let started = std::time::Instant::now();
     let camera = cameras
         .first()

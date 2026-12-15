@@ -525,7 +525,7 @@ impl World {
                     let base = path.split_once('#').map_or(path.as_str(), |(base, _)| base);
                     if !self.models.contains_key(base) {
                         let file = self.asset(base)?;
-                        let model = assets::gltf::load(&mut self.scene, &file)?;
+                        let model = self.load_model(&file)?;
                         for (i, part) in model.crush_sections {
                             self.models.insert(format!("{base}#crush{i}"), ModelInfo { mesh: part.mesh, min: part.min, max: part.max, crush_hinge: part.hinge, rest:0..0, vertex_parts:Vec::new(), part_center:Vec3::ZERO, levels: Vec::new() });
                         }
@@ -570,6 +570,24 @@ impl World {
         Ok((mesh, local))
     }
 
+    fn load_model(&mut self, file: &Path) -> Result<assets::gltf::Model, String> {
+        use render::scene::{ALPHA_TEST, BARK_LAYER, THIN_FOLIAGE};
+        let model = assets::gltf::load(&mut self.scene, file)?;
+        // Both the trunk and the cutout crown must be in this mesh. Check
+        // used clusters, since a glTF can share its material list with props.
+        if !crate::phone() {
+            let mesh = &self.scene.meshes[model.mesh];
+            let first = mesh.first_cluster as usize;
+            let clusters = &self.scene.clusters[first..first + mesh.cluster_count as usize];
+            let mut used = clusters.iter().map(|c| &self.scene.materials[c.material as usize]);
+            let cards = ALPHA_TEST | THIN_FOLIAGE;
+            if used.clone().any(|m| m.layer == BARK_LAYER) && used.any(|m| m.flags & cards == cards) {
+                self.scene.tree_wind_meshes.push(model.mesh);
+            }
+        }
+        Ok(model)
+    }
+
     /// The detail levels in `NAME.lods.json` beside a model file, if any.
     fn load_levels(&mut self, file: &Path) -> Result<Vec<Level>, String> {
         let manifest = file.with_extension("lods.json");
@@ -586,7 +604,7 @@ impl World {
             if !(entry.below_px > 0.0) || levels.last().is_some_and(|l: &Level| entry.below_px > l.below_px) {
                 return Err(format!("{}: below_px must be positive and fall from level to level", manifest.display()));
             }
-            let model = assets::gltf::load(&mut self.scene, &dir.join(rel))?;
+            let model = self.load_model(&dir.join(rel))?;
             levels.push(Level { mesh: model.mesh, below_px: entry.below_px });
         }
         Ok(levels)

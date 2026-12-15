@@ -34,6 +34,11 @@ fn field_shear(root: vec2<f32>, grass: bool) -> vec2<f32> {
     return plant_gust(root, wind.field.xy, wind.field.w, wind.field.z, false).load * (amplitude * wind.field.z * still);
 }
 
+fn tree_bit(bit: u32) -> bool {
+    let word = bit >> 5u;
+    return word < arrayLength(&tree_slots) && (tree_slots[word] & (1u << (bit & 31u))) != 0u;
+}
+
 @compute @workgroup_size(64)
 fn update_wind(@builtin(global_invocation_id) id: vec3<u32>) {
     let owner = id.x;
@@ -71,10 +76,10 @@ fn update_wind(@builtin(global_invocation_id) id: vec3<u32>) {
             return;
         }
     }
-    if (inst.flags & 25u) == 0u {
-        let word = owner >> 5u;
-        if word >= arrayLength(&tree_slots) { return; }
-        if (tree_slots[word] & (1u << (owner & 31u))) == 0u { return; }
+    if (inst.flags & 25u) == 0u && !tree_bit(owner) {
+        // Mixed dynamic pools opt in by mesh, so slot reuse is safe.
+        let count = arrayLength(&wind_instances);
+        if !tree_bit(count + owner) || !tree_bit(2u * count + inst.first_cluster) { return; }
     }
     if wind_voxel_replacement[owner] != 0u
         && (wind_voxel_replacement[owner] & 0xc0000000u) != 0x40000000u { return; }

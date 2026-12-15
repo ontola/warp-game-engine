@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -22,14 +23,23 @@ class Tree:
     standard: int
     phone: int
 
+    def individuals(self):
+        # Paired younger and older crowns at three levels of competition.
+        # The local +X axis faces the largest gap between neighbours.
+        return [dict(seed=self.seed + salt, age=self.age + years, exposure=light, gap=0.)
+                for salt, years, light in [(83, -2, .30), (211, 3, .40), (41, -1, .61),
+                                           (157, 2, .72), (0, 0, .94), (337, 4, 1.)]]
+
     def metadata(self):
         return dict(species=self.species, source="cards", seed=self.seed, age=self.age,
-                    height=self.height, trunk_radius=self.radius)
+                    height=self.height, trunk_radius=self.radius, forms=self.individuals())
 
 
 # Shared specimens. A game can replace any measurements or grow another seed.
 TREES = {
-    "pine": Tree("pine", 18, 22, 10.95, .32, 850, 115),
+    # At this height the mature pine has already shed its lowest whorls.
+    # A younger spruce still carries a skirt of needles almost to the soil.
+    "pine": Tree("pine", 18, 36, 10.95, .32, 850, 115),
     "spruce": Tree("spruce", 553, 21, 12.2, .29, 715, 115),
     "birch": Tree("silver_birch", 142, 16, 9.77, .22, 680, 112),
     "broadleaf": Tree("english_oak", 142, 23, 6.2, .20, 1800, 190),
@@ -46,16 +56,23 @@ def baker(executable=None):
 
 
 def bake(executable, tree, directory):
-    subprocess.run([str(executable), "--cards", tree.species, str(tree.seed), str(tree.age),
-                    str(tree.height), str(tree.standard), str(tree.phone), str(directory),
-                    "--radius", str(tree.radius)], check=True)
-    return {tier: read_tree(tree, directory, tier) for tier in TIERS}
+    directory.mkdir(parents=True, exist_ok=True)
+    spec = directory / "stand.json"
+    individuals = tree.individuals()
+    spec.write_text(json.dumps(dict(species=tree.species, height=tree.height, radius=tree.radius,
+                                    budgets=[tree.standard, tree.phone], trees=individuals)))
+    subprocess.run([str(executable), "--stand", str(spec), str(directory)], check=True)
+    result = {}
+    for tier in TIERS:
+        budget = getattr(tree, tier)
+        atlas = (directory / f"cards-{budget}.png").read_bytes()
+        result[tier] = [read_tree(tree, directory, tier, i, atlas) for i in range(len(individuals))]
+    return result
 
 
-def read_tree(tree, directory, tier):
+def read_tree(tree, directory, tier, form, png):
     budget = getattr(tree, tier)
-    path = directory / f"cards-{budget}"
-    data = json.loads(path.with_suffix(".json").read_bytes())
+    data = json.loads((directory / f"cards-{budget}-{form}.json").read_bytes())
     wood, cards = data["wood"], data["cards"]
     triangles = (len(wood["indices"]) + len(cards["indices"])) // 3
     if not 0 < triangles <= budget:
@@ -76,7 +93,7 @@ def read_tree(tree, directory, tier):
         faces = [[v-start for v in indices[i:i+3]] for i in range(0, len(indices), 3)]
         mesh.patch(bark, wood["positions"][start:stop], wood["normals"][start:stop], faces)
 
-    atlas = name, path.with_suffix(".png").read_bytes()
+    atlas = name, png
     points, uvs = cards["positions"], cards["uvs"]
     low, high = min(p[1] for p in points), max(p[1] for p in points)
     # Bend the shading around each spray as well as around the whole crown.
@@ -96,6 +113,13 @@ def read_tree(tree, directory, tier):
         offset = quad * 4
         corners = points[offset:offset+4]
         center = [(a+b)*.5 for a,b in zip(corners[0], corners[2])]
+        # Give each spray a shallow fold about its diagonal. The spine
+        # through the centre stays attached to the limb, with no extra faces.
+        a, b = [tuple(x-y for x, y in zip(q, corners[0])) for q in (corners[1], corners[3])]
+        n = unit((a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]))
+        depth = min(math.hypot(*a), math.hypot(*b)) * (.13 if quad % 3 else -.10)
+        for i in (1, 3):
+            corners[i] = [v + depth*w for v,w in zip(corners[i], n)]
         mesh.patch(tone, corners, [outward(p, center) for p in corners],
                    [(0, 1, 2), (0, 2, 3)], uvs[offset:offset+4])
     return mesh
@@ -106,9 +130,11 @@ def write_trees(outputs, trees):
     for output in outputs:
         output.mkdir(parents=True, exist_ok=True)
     for name, tiers in trees.items():
-        for tier, mesh in tiers.items():
+        for tier, forms in tiers.items():
             model = Model()
-            model.place(model.part(mesh), (0, 0, 0))
+            for i, mesh in enumerate(forms):
+                model.place(model.part(mesh), (0, 0, 0))
+                model.nodes[-1]["name"] = f"form-{i}"
             for output in outputs:
                 model.save(output / f"{name}-a{TIERS[tier]}.glb",
                            vegetation={"tier": tier, "trees": [TREES[name].metadata()]})

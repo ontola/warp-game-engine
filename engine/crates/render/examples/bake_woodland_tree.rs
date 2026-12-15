@@ -43,10 +43,13 @@ fn source(kind: &str, age: u32, seed: u64) -> Result<Source, String> {
     let Some((rules, look, label)) = profile(kind) else {
         return recipe(kind, age, seed);
     };
-    let reach = look.needle_length;
-    let p = plant_growth::grow(&rules, age, seed);
+    let plant = plant_growth::grow(&rules, age, seed);
+    Ok(timber(&plant, rules.fork > 0., look.needle_length, label))
+}
+
+fn timber(p: &plant_growth::Plant, forked: bool, reach: f32, label: &'static str) -> Source {
     // A forked leader needs the second order to connect its broad crown.
-    let last_order = if rules.fork > 0.0 { 2 } else { 1 };
+    let last_order = if forked { 2 } else { 1 };
     let mut stems: Vec<Vec<Joint>> = Vec::new();
     let mut axes = vec![0; p.segments.len()];
     for (i, s) in p.segments.iter().enumerate() {
@@ -82,12 +85,7 @@ fn source(kind: &str, age: u32, seed: u64) -> Result<Source, String> {
             radius: reach * (0.3 + 0.7 * t.fullness),
         })
         .collect();
-    Ok(Source {
-        label,
-        model: "plant_growth",
-        stems,
-        leaves,
-    })
+    Source { label, model: "plant_growth", stems, leaves }
 }
 
 fn recipe(kind: &str, age: u32, seed: u64) -> Result<Source, String> {
@@ -585,6 +583,11 @@ fn tier(s: &Source, budget: usize) -> Tier {
 }
 
 fn run(args: &[String]) -> Result<(), String> {
+    if let [_, flag, config, dir] = args {
+        if flag == "--stand" {
+            return cards::stand(Path::new(config), Path::new(dir));
+        }
+    }
     if args.get(1).is_some_and(|a| a == "--cards") {
         return cards::run(&args[2..]);
     }

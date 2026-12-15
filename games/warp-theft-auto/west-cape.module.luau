@@ -9,8 +9,13 @@ local forest = require("forest")
 -- Older club hosts can still run the full-detail woodland.
 local phone = game.phone and game.phone()
 local standMesh = if phone then "assets/plants/forest-stand-low.glb" else "assets/plants/forest-stand.glb"
+local secondStandMesh = if phone then "assets/plants/forest-stand-b-low.gltf" else "assets/plants/forest-stand-b.gltf"
 local trailMesh = if phone then "assets/plants/trail-copse-low.gltf" else "assets/plants/trail-copse.gltf"
-local slopeMesh = if phone then "assets/plants/slope-tree-low.gltf" else "assets/plants/slope-tree.gltf"
+local slopeTrees = if phone then {
+    "assets/plants/slope-tree-low.gltf", "assets/plants/slope-tree-b-low.gltf", "assets/plants/slope-tree-c-low.gltf"
+} else {
+    "assets/plants/slope-tree.gltf", "assets/plants/slope-tree-b.gltf", "assets/plants/slope-tree-c.gltf"
+}
 local cape = {}
 local v = vector.create
 function cape.heightIn(terrain,x,z)
@@ -285,7 +290,7 @@ local function populate(c,seed,limit)
                 end)
                 if high-low<1.5 then
                     -- Seating the shared mesh at its lowest root keeps every stem planted.
-                    stage(c,standMesh,forest.options(x,low,z,yaw,scale))
+                    stage(c,if noise(i,j,22)<.5 then standMesh else secondStandMesh,forest.options(x,low,z,yaw,scale))
                     c.stands+=1
                     forest.trunks(x,z,yaw,scale,function(tx,tz,r,h)
                         trunk(tx,tz,r,low+h,cape.height(tx,tz)-.04)
@@ -298,7 +303,7 @@ local function populate(c,seed,limit)
                         local tz=z+19*(noise(i,j,n+10)-.5)
                         local y=cape.height(tx,tz)
                         local k=1.22+.78*noise(i,j,n+13)
-                        stage(c,slopeMesh,{pos=v(tx,y-.04,tz),rot=v(0,yaw+n*2.4,0),
+                        stage(c,slopeTrees[1+math.floor(noise(i,j,n+22)*3)],{pos=v(tx,y-.04,tz),rot=v(0,yaw+n*2.4,0),
                             size=v(k,k,k),solid=false,tag="woodland-tree"})
                         trunk(tx,tz,forest.streetRadius*k,y+forest.streetHeight*k,y-.04)
                         c.slopeTrees+=1

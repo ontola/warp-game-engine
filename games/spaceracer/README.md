@@ -167,7 +167,9 @@ Forest and desert use Warp's volumetric clouds and aerial perspective
 (`Lighting::sky_volume`). The [shared woodland baker](../../engine/docs/vegetation-architecture.md#baking-species-for-a-fixed-forest)
 grows spruce, silver birch, pine and English oak with procedural bark and
 alpha-tested leaf and needle cards. Space Racer scales each tree from its
-root to 80-650 m. `python games/spaceracer/tools/bake_trees.py` builds
+root to 80-650 m. Height and proximity to the forest edge select one of
+six forms per species. The clearance probe uses that exact crown.
+Trees and their attached platforms stay fixed. `python games/spaceracer/tools/bake_trees.py` builds
 just this game's bundle.
 `SPACERACER_GROWN_TREES=1` grows them on the GPU forest instead; its budgets
 are tuned for 10-15 m trees and fall back to coarse voxel balls at this

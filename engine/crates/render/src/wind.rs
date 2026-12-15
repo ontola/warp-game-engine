@@ -295,6 +295,29 @@ fn tree_slot_mask(count: usize, ranges: &[std::ops::Range<usize>]) -> Result<Vec
     Ok(mask)
 }
 
+// Mixed pools can reuse a tree slot for any other asset between frames.
+// After the unconditional slot bits, store eligible dynamic slots and mesh
+// starts. The GPU already has each live instance's first cluster. Checking
+// both keeps static shadow casters at rest even if they share the mesh.
+fn tree_mask(scene: &crate::scene::Scene) -> Result<Vec<u32>, String> {
+    let count = scene.instances.len();
+    let mut mask = tree_slot_mask(count, &scene.tree_wind_ranges)?;
+    if scene.tree_wind_meshes.is_empty() { return Ok(mask); }
+    let mut mark = |bit: usize| {
+        if bit / 32 >= mask.len() { mask.resize(bit / 32 + 1, 0); }
+        mask[bit / 32] |= 1 << (bit % 32);
+    };
+    for slot in scene.dynamic_instances.iter().cloned().flatten() {
+        if slot >= count { return Err("dynamic slot outside wind instance pool".into()); }
+        mark(count + slot);
+    }
+    for &id in &scene.tree_wind_meshes {
+        let mesh = scene.meshes.get(id).ok_or("tree wind mesh outside scene")?;
+        if mesh.cluster_count > 0 { mark(2 * count + mesh.first_cluster as usize); }
+    }
+    Ok(mask)
+}
+
 /// Up to 256 world-space roots shared by static stand meshes. Each triangle's
 /// high byte is its root index. Colour and shadow owners may share one palette.
 #[derive(Clone, Debug, PartialEq)]
@@ -345,11 +368,16 @@ impl WindRenderer {
     /// are vec4(shear_x, shear_z, conservative world displacement, reserved).
     pub fn new(gpu: &Gpu, instances: &wgpu::Buffer, replacements: &wgpu::Buffer,
         instance_count: usize) -> Result<Self, String> {
-        Self::with_tree_slots(gpu, instances, replacements, instance_count, &[], &[])
+        Self::with_tree_slots(gpu, instances, replacements, instance_count, &[0], &[])
     }
 
-    pub(crate) fn with_tree_slots(gpu: &Gpu, instances: &wgpu::Buffer, replacements: &wgpu::Buffer,
-        instance_count: usize, ranges: &[std::ops::Range<usize>], batches: &[TreeWindBatch]) -> Result<Self, String> {
+    pub(crate) fn for_scene(gpu: &Gpu, instances: &wgpu::Buffer, replacements: &wgpu::Buffer,
+        scene: &crate::scene::Scene) -> Result<Self, String> {
+        Self::with_tree_slots(gpu, instances, replacements, scene.instances.len(), &tree_mask(scene)?, &scene.tree_wind_batches)
+    }
+
+    fn with_tree_slots(gpu: &Gpu, instances: &wgpu::Buffer, replacements: &wgpu::Buffer,
+        instance_count: usize, mask: &[u32], batches: &[TreeWindBatch]) -> Result<Self, String> {
         let roots = batch_roots(instance_count, batches)?;
         let count = u32::try_from(instance_count.max(roots.len())).map_err(|_| "wind instance count exceeds u32")?;
         let bytes = u64::from(count.max(1)) * 16;
@@ -357,9 +385,8 @@ impl WindRenderer {
             || count.div_ceil(64) > gpu.limits.max_compute_workgroups_per_dimension {
             return Err("wind coefficient buffer/workgroup count exceeds this GPU's limits".into());
         }
-        let mask = tree_slot_mask(instance_count, ranges)?;
         let tree_slots = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("tree wind slot mask"), contents: bytemuck::cast_slice(&mask),
+            label: Some("tree wind slot and mesh masks"), contents: bytemuck::cast_slice(mask),
             usage: wgpu::BufferUsages::STORAGE,
         });
         let batch_roots = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -498,6 +525,27 @@ mod tests {
         assert_eq!(tree_slot_mask(120, &[30..34, 32..35, 68..69, 119..119]).unwrap(),
             [0xc0000000, 7, 16]);
         assert!(tree_slot_mask(12, &[9..13]).is_err());
+    }
+
+    #[test]
+    fn mixed_slots_follow_the_current_mesh_and_exclude_static_owners() {
+        let mut scene = crate::scene::Scene::default();
+        for m in 0..2 {
+            scene.add_mesh(&crate::primitives::cube(m).mesh());
+        }
+        let count = 35;
+        for _ in 0..count { scene.add_instance(0, glam::Affine3A::IDENTITY); }
+        scene.tree_wind_ranges.push(1..2);
+        scene.dynamic_instances.push(29..35);
+        scene.tree_wind_meshes.push(1);
+        let mask = tree_mask(&scene).unwrap();
+        let bit = |i: usize| mask.get(i / 32).is_some_and(|word| word & (1 << (i % 32)) != 0);
+        let active = |owner: usize, mesh: usize| bit(owner) ||
+            (bit(count + owner) && bit(2 * count + scene.meshes[mesh].first_cluster as usize));
+        assert!(active(1, 0)); // Dedicated tree slot
+        assert!(active(34, 1));
+        assert!(!active(34, 0)); // Slot now contains a prop
+        assert!(!active(28, 1)); // Same tree mesh, static caster
     }
 
     #[test]
