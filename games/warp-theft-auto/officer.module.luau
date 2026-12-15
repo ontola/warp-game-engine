@@ -82,7 +82,7 @@ local function smooth(t)
 	return t*t*(3-2*t)
 end
 
-local function eat(c,actor,yaw,head,t)
+local function eat(c,actor,yaw,head,t,seated)
 	local forward,left=v(math.sin(yaw),0,math.cos(yaw)),v(math.cos(yaw),0,-math.sin(yaw))
 	local shoulder=humans.joint(actor,"shoulder_r")
 	local lift=smooth(t/.59)*smooth((2-t)/.55)
@@ -92,9 +92,11 @@ local function eat(c,actor,yaw,head,t)
 	-- The head query is 8 cm above the skull joint. Aim below it and
 	-- close the gap between the hands after the first bite.
 	local span=.134+.039*size
-	local grip=v(.07,-.32,.29)*(1-lift)+v(vector.dot(mouth,left)-span*.5,mouth.y-.16+.027*bite,
+	local low=if seated then v(.075,-.21,.34) else v(.07,-.32,.29)
+	local height=if seated then .19 else .16
+	local grip=low*(1-lift)+v(vector.dot(mouth,left)-span*.5,mouth.y-height+.027*bite,
 		vector.dot(mouth,forward)+.218-.082*bite)*lift
-	humans.set(actor,{pose="hold",yaw=yaw,grip=grip,support=v(span,0,0),pitch=0,t=0})
+	humans.set(actor,{pose=if seated then "sit" else "hold",yaw=yaw,grip=grip,support=v(span,0,0),pitch=0,t=0})
 	if humans.voice then humans.voice(actor,math.max(bite*.91,lift*.38*math.abs(math.sin(t*16)))) end
 	if size<.04 then
 		if c.snack then world.remove(c.snack.root); c.snack=nil end
@@ -145,6 +147,8 @@ function officer.update(pop,seat,actor)
 		officer.leave(pop,seat.id)
 		return
 	end
+	local meal=seat.donutBreak
+	if meal then humans.seated(actor,"hold",meal,0,0,.53) end
 	local head=humans.head(actor)
 	if not head then officer.leave(pop,seat.id); return end
 	local pose=seat.climbPose or seat.boardPose
@@ -154,7 +158,9 @@ function officer.update(pop,seat,actor)
 	local c=officer.fitCap(pop.caps[seat.id],head,yaw,seat.id)
 	if not c then return end
 	pop.caps[seat.id]=c
-	if (seat.donutTime or 0)>0 and seat.mode=="walk" and not seat.traversing then
+	if meal then
+		eat(c,actor,yaw,head,math.clamp((meal-.68)*.78,0,2),true)
+	elseif (seat.donutTime or 0)>0 and seat.mode=="walk" and not seat.traversing then
 		eat(c,actor,yaw,head,2-seat.donutTime)
 	else clearSnack(c) end
 end

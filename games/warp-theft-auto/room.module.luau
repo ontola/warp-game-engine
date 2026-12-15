@@ -111,6 +111,12 @@ local function reception(depth,draw)
 	return depth*(.21+.05*draw())
 end
 
+-- The donut shop occupies the street-facing wing across the atrium.
+-- Reuse its local coordinates for the fittings, the sign and the seat.
+local function shopSeat(b)
+	return b.w*.29,b.d*.205
+end
+
 -- Reproduce the first two furnishing decisions without streaming the lobby.
 -- The board faces south on the return behind the existing reception desk.
 function room.stationLayout(b)
@@ -118,7 +124,8 @@ function room.stationLayout(b)
 	local mirror=style(b.kind,draw)
 	local board=v(b.x-mirror*b.w*.36,b.y+2,b.z-b.d*.10+.10)
 	local desk=v(b.x-mirror*b.w*.26,b.y+.46,b.z+reception(b.d,draw)+.48)
-	return board,desk
+	local x,z=shopSeat(b)
+	return board,desk,v(b.x+mirror*x,b.y,b.z+z)
 end
 
 -- These dimensions also drive the distant glaze drawn by pm_ground_floor.
@@ -319,6 +326,26 @@ local function meeting(put,activity,draw,x,z,fabric,wood)
 	end
 end
 
+local function donutShop(b,put,activity,fabric)
+	local x,z=shopSeat(b)
+	-- Leave the front of the shop open to pedestrians entering the atrium.
+	-- The pastry case and sign share a single batch with the table settings.
+	local wall=b.w/2-.30
+	put((wall+3.45)/2,1.85,z-4.05,wall-3.45,3.7,.12,CREAM)
+	put(3.45,1.85,z+.15,.14,3.7,8.48,CREAM)
+	put(3.53,1.19,z+.15,.08,.14,8.48,TEAL,false)
+	put(x,.52,z-2.35,5.75,1,.92,TEAL)
+	put(x,1.053,z-2.35,5.93,.085,1.05,LINEN)
+	activity("barista","reach",x+1.50,z-3.35,0)
+	-- A pedestal leaves room for both shins under the laminate top.
+	put(x,.38,z+.89,.17,.72,.17,STEEL)
+	put(x,.732,z+.89,1.42,.053,.93,BRASS)
+	put(x,.768,z+.89,1.44,.038,.95,LINEN)
+	chair(put,x,z-.04,-1,TEAL)
+	sofa(put,wall-1.02,z+.23,3.4,fabric)
+	activity("guest","sit",wall-1.14,z+.54,-math.pi/2)
+end
+
 local function office(b,put,pane,activity,draw,fabric,wood)
 	local w,d = b.w,b.d
 	envelope(b,put,pane,PLASTER,SLATE,OFFICE_LIGHT)
@@ -326,8 +353,11 @@ local function office(b,put,pane,activity,draw,fabric,wood)
 	desk(put,-w*.26,receptionZ,4.8,wood)
 	activity("receptionist","reach",-w*.26,receptionZ-.93,0,1)
 	activity("visitor","idle",-w*.26,receptionZ+1.0,math.pi,1)
-	sofa(put,w*.29,d*.23,4.4,fabric)
-	activity("guest","sit",w*.29-.12,d*.23,-math.pi/2)
+	if b.stationBoard then donutShop(b,put,activity,fabric)
+	else
+		sofa(put,w*.29,d*.23,4.4,fabric)
+		activity("guest","sit",w*.29-.12,d*.23,-math.pi/2)
+	end
 	-- A low return and a taller side partition enclose the conference area.
 	local meetingX, meetingZ = -w*.26,-d*(.23+.04*draw())
 	put(-w*.115,1.28,-d*.31,.18,2.56,d*.33,PLASTER)

@@ -1,0 +1,18 @@
+{
+  "size": [1280,720],
+  "steps": [
+    {"ticks": 3},
+    {
+      "note": "Start on the last tick of Biscotti's ruling, then use the normal booking, room streaming and player animation.",
+      "cmd": "lua local j=state.job; j.shift='watch'; j.ledger={days=1,donuts=0,tickets=0,busts=0,complaints=0,solved=0,calls=0}; j.review=1; j.intro={review=1,status='complete'}; state.city.precinct=true",
+      "ticks": 36,
+      "capture": "port-donuts.png"
+    },
+    {"ticks": 60,"capture": "first-bite.png"},
+    {"ticks": 48,"capture": "last-bite.png"},
+    {"ticks": 125,"capture": "aisle.png"},
+    {"expect": "/state/job/ledger/donuts","equals": 1},
+    {"expect": "/state/job/shift","equals": "beat"},
+    {"expect": "/errors","equals": []}
+  ]
+}

@@ -13,6 +13,9 @@ local launcher=require("launcher")
 local cars=require("vehicles")
 local health=require("vehicle_health")
 local traffic=require("traffic")
+local affairs=require("internal_affairs")
+local misconduct=require("misconduct")
+local suspects=require("suspects")
 local catalog=require("weapon_catalog")
 local combat={}
 local v=vector.create
@@ -96,6 +99,7 @@ end
 
 local function visitPeople(state,minimum,maximum,visit,segment)
 	local s,cast=state.combat,state.storyCast
+	affairs.visit(state,visit)
 	local drivers=state.fleet.drivers
 	if drivers then
 		for key,p in drivers.people do
@@ -220,6 +224,8 @@ local function hitTarget(state,target,ray,blast,damage,gibbed)
 	end
 	if target.kind=="resident" then
 		return impacts.shootResident(state.population,state.fleet,key,target.feet,push,gibbed,target.point,target.velocity),true
+	elseif target.kind=="constable" then
+		return affairs.down(state,target.person,push,gibbed,target.point),true
 	elseif target.kind=="driver" then
 		if not state.fleet.drivers:kill(key,push,gibbed,target.point) then return false,false end
 		traffic.driverDown(state.fleet,target.person)
@@ -269,6 +275,7 @@ local function recordHit(state,owner,target,dir,blast,damage)
 		return
 	end
 	local gibbed=blast and damage>=3
+	local suspect=suspects.isTarget(state,target.person)
 	local joints=if gibbed then fx.fragmentOrigins(target.actor,target.feet) else nil
 	local hit,lethal=hitTarget(state,target,dir,blast,damage,gibbed)
 	if not hit then return end
@@ -278,6 +285,16 @@ local function recordHit(state,owner,target,dir,blast,damage)
 		if lethal then player.defeats+=1
 		elseif target.kind=="resident" or target.kind=="driver" then
 			player.injuries=(player.injuries or 0)+1
+		end
+		local seat=state.fleet.players[owner]
+		if seat and state.job.shift and not seat.bot and state.job.review~=owner then
+			if suspect then
+				if lethal then suspects.defeat(state,target.person) end
+			elseif target.kind=="constable" then
+				if lethal then misconduct.report(seat,true,true) end
+			elseif population.witnessed(state.population,state.fleet,target.person,target.point) then
+				misconduct.report(seat,lethal)
+			end
 		end
 		sidearm.confirmHit(player,target.point)
 	end
@@ -557,7 +574,8 @@ local function roadDamage(state,hit)
 		return
 	end
 	if p.dead then return end
-	population.witnessRunOver(state.population,state.fleet,hit)
+	local witnessed=population.witnessRunOver(state.population,state.fleet,hit)
+	local suspect=suspects.isTarget(state,p)
 	local killed=false
 	if hit.lethal and not hit.seat then
 		local push=dir*math.min(speed*.5,9)+v(0,1,0)
@@ -592,6 +610,14 @@ local function roadDamage(state,hit)
 	-- Attribute the outcome once, after the collision has been resolved.
 	-- Traffic, other crew and old ragdolls cannot add civilian casualties.
 	local driver=s.players[hit.owner]
+	local seat=state.fleet.players[hit.owner]
+	if driver and seat and state.job.shift and not hit.seat and not seat.bot and state.job.review~=hit.owner then
+		if suspect then
+			if killed then suspects.defeat(state,p) end
+		elseif witnessed and (hit.resident or p.trafficCar) then
+			misconduct.report(seat,killed)
+		end
+	end
 	if driver and not hit.seat and (hit.resident or p.trafficCar) then
 		if killed then driver.roadDeaths=(driver.roadDeaths or 0)+1
 		else driver.injuries=(driver.injuries or 0)+1 end

@@ -12,15 +12,12 @@ local function brief(job,p,goal)
 	if job.custody then return "Under arrest","Being taken to the Commissioner." end
 	if job.wanted then return "Internal Affairs","Patrol is pursuing unit "..(403+job.wanted).."." end
 	if job.pause>0 then
-		if job.leaveUntil and game.time()<job.leaveUntil then
-			return "Two days later","Full pay. Clean record. Same parking spot."
-		end
 		if job.nextCase=="air" then return "Robbery cleared","The accomplices are heading for the docks." end
-		if job.nextCase=="beat" then return "Backup has the suspects","Report to the sidewalk. Bring the ticket book." end
+		if job.nextCase=="beat" then return "Pursuit complete","Report to the sidewalk. Bring the ticket book." end
 		return "Beat complete","More case notes at the station."
 	end
 	if job.shift=="watch" then
-		if job.call then return job.call.label,if job.call.suspect then "Find the pink marker and make an arrest."
+		if job.call then return job.call.label,if job.call.suspect then "Stop the suspect at the pink marker."
 			elseif job.call.park then "Ticket the marked car." else "Follow for 4 seconds or confiscate the car." end
 		if p.atStation then return "Port Meridian Police","Read the case notes or head out on patrol." end
 		return "On patrol","Listen for calls. Return to HQ for a new case."
@@ -30,7 +27,7 @@ local function brief(job,p,goal)
 		local title="Patrol   "..count.."/2 suspects   "..math.min(1,job.patrolTickets).."/1 fine"
 		if goal and goal.kind=="meter" then return title,"Walk up to the marked car and ticket it." end
 		if goal and goal.kind=="traffic" then return title,"Follow for 4 seconds or confiscate the car." end
-		if goal then return title,goal.name.." reported. Arrest on foot." end
+		if goal then return title,goal.name.." reported. Stop the suspect." end
 		return title,"Look for pink dots on the street map."
 	end
 	local title=if job.shift=="bank" then "Bank robbery" else "Air support   /   Dock crew"
@@ -114,8 +111,7 @@ function patrol.radio(seat,job,x,y,w,h,s)
 	if seat.radio and game.time()<seat.radioUntil then msg=seat.radio
 	elseif event and event.left>160 then msg="Dispatch   /   "..event.label
 	elseif job.shift=="bank" and job.chase and game.time()-job.issued<3.8 then msg="Glaze, put the donut down. The bank's been hit!"
-	elseif job.shift=="air" and job.chase and game.time()-job.issued<4.2 then msg="Dispatch   /   Take the Apache to the docks."
-	elseif job.pause>0 and job.leaveUntil and game.time()<job.leaveUntil-1.6 then msg="Two days later. Same parking spot." end
+	elseif job.shift=="air" and job.chase and game.time()-job.issued<4.2 then msg="Dispatch   /   Take the Apache to the docks." end
 	if not msg then return end
 	local size=math.min(18*s,18*s*w*.66/math.max(1,hud.measure(msg,18*s)))
 	local dx=x+(w-hud.measure(msg,size))/2

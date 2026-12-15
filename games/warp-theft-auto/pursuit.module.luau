@@ -1,6 +1,7 @@
 -- One bank alarm for the whole shift. The getaway wagon drives the same
 -- physical streets as the patrol car, even when nobody has it in view.
 local util = require("kit/util")
+local crowd = require("kit/crowd")
 local mobility = require("mobility")
 local models = require("vehicles")
 local step = require("world").STEP
@@ -72,10 +73,18 @@ local function launch(chase,fleet)
 	car.escape = {path=path,leg=leg,pace=if chase.airOnly then 16 else 13}
 	car.auto = drive
 	local feet,facing = models.seat(car,-1)
-	local driver = humans.spawn("ravioli",{pos=feet,yaw=facing,look=0})
-	-- A story driver reserves the seat even on devices without spare rigs.
-	car.storyDriver = driver or -1
-	chase.target,chase.pos,chase.driver = car.index,pos,driver
+	-- The same person occupies the seat and receives hits. Do not mark this
+	-- car as ordinary traffic, which would let officers hail it mid-pursuit.
+	local key = tostring(car.index)
+	local driver = fleet.drivers:person(key,{name="Getaway driver",pos=feet,yaw=facing,
+		look=if chase.airOnly then 1 else 0,deferWalker=true},crowd.new("ravioli"))
+	if driver then
+		driver.trafficCar=car.index
+		fleet.drivers:ride(key,car,"driver")
+	else
+		car.storyDriver=-1
+	end
+	chase.target,chase.pos,chase.suspect = car.index,pos,driver
 end
 
 function pursuit.start(fleet,airOnly)
@@ -87,7 +96,14 @@ end
 
 function pursuit.stop(chase,fleet)
 	if not chase then return end
-	if chase.driver then humans.remove(chase.driver); chase.driver=nil end
+	if chase.suspect then
+		fleet.drivers:remove(tostring(chase.target))
+		chase.suspect=nil
+	elseif chase.driver then
+		-- A live reload can inherit the old display-only driver.
+		humans.remove(chase.driver)
+		chase.driver=nil
+	end
 	local car = fleet.vehicles[chase.target]
 	if car and car.escape then
 		car.auto,car.escape,car.storyDriver = nil,nil,nil
@@ -125,14 +141,19 @@ function pursuit.tick(chase,fleet,dt)
 	local car = fleet.vehicles[chase.target]
 	if not car or not car.escape then return "waiting" end
 	chase.pos = car.pos
+	if car.wrecked or (chase.suspect and chase.suspect.dead) then
+		-- An uncredited crash must not leave the officers tracking a wreck.
+		chase.caught,chase.defeated=true,"GETAWAY STOPPED"
+		return "caught"
+	end
 	if chase.driver then
 		local feet,yaw = models.seat(car,-1)
 		humans.set(chase.driver,{pos=feet,yaw=yaw,pose="sit",visible=not car.wrecked})
 	end
 	local d = car.escape
-	if not car.wrecked then car.auto=drive end
+	car.auto=drive
 	if d.stop then
-		if math.abs(car.speed)<1.2 or car.wrecked then
+		if math.abs(car.speed)<1.2 then
 			chase.caught=true
 			return "caught"
 		end

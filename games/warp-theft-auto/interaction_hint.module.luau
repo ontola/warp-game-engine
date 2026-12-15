@@ -9,7 +9,7 @@ local function anchor(city, seat, job, menu)
 		if not (c.dest or seat.finger or seat.quick or seat.impact) then
 			return panel.anchor(c)
 		end
-	elseif not (menu.owner or job.wanted or job.review) and station.near(city,seat) then
+	elseif not (menu.owner or job.pendingReport or job.wanted or job.review) and station.near(city,seat) then
 		-- Just above the centre photograph, below the dispatch sign.
 		return city.station.pos+vector.create(.11,.52,.17)
 	end

@@ -44,6 +44,9 @@ local function schedule(state,dt)
 		if best then
 			event={car=best,park=park,progress=0,pos=best.pos}
 			if not park then
+				-- Keep the actual driver, even when a hit releases the seat
+				-- before combat reports who was stopped.
+				event.driver=state.fleet.drivers.people[tostring(best.index)]
 				event.pace=best.driver.pace
 				best.driver.pace=if kind=="reckless" then 13 else 18
 				best.driver.weaving=kind=="reckless"
@@ -73,7 +76,7 @@ function calls.stop(state)
 	if not e then return end
 	if e.suspect then
 		e.suspect.offense=e.old
-		scene.stop(e,state)
+		if not e.fleeing then scene.stop(e,state) end
 	elseif e.car.driver and e.pace then
 		e.car.driver.pace,e.car.driver.weaving=e.pace,nil
 	end
@@ -90,12 +93,21 @@ function calls.tick(state,dt)
 	if e.suspect then
 		local c=e.suspect
 		solved=c.bookedUntil~=nil
-		invalid=c.dead or c.impact or not c.active
-		if not solved and not invalid then invalid=not scene.tick(e,state,dt); e.pos=c.pos end
+		invalid=c.dead or not c.active
+		if not solved and not invalid then
+			-- A startled or fallen suspect stops acting out the scene, but
+			-- stays on dispatch while they run or get back up.
+			if not e.fleeing and (c.panic or c.impact) then
+				scene.stop(e,state)
+				e.fleeing=true
+			end
+			if not e.fleeing then invalid=not scene.tick(e,state,dt) end
+			e.pos=c.pos
+		end
 	else
 		local car=e.car
 		e.pos=car.pos
-		invalid=car.wrecked or state.fleet.vehicles[car.index]~=car
+		invalid=car.wrecked or state.fleet.vehicles[car.index]~=car or (e.driver and e.driver.dead)
 		if e.park then
 			solved=car.ticket
 			invalid=invalid or car.owner

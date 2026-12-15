@@ -42,7 +42,7 @@ function wheel.input(state,input)
 		local control=input[id] or {}
 		local held=control.held or {}
 		local down=held.left_shoulder==true
-		local blocked=seat.mode~="walk" or seat.impact or state.storyBoard.owner==id
+		local blocked=seat.mode~="walk" or seat.impact or seat.donutBreak or state.storyBoard.owner==id
 		local open=seat.weaponWheelOpen
 		if blocked then
 			if open then close(seat) end

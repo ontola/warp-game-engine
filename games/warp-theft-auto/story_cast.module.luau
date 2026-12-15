@@ -38,13 +38,16 @@ local function walkerBody(p)
 	return p.body
 end
 
-function Cast:person(key,opts)
+function Cast:person(key,opts,fitter)
 	if duplicate(self,key) then return nil,"duplicate cast name" end
 	local systems=getmetatable(self)
+	-- A mission driver can keep their own wardrobe while using the ordinary
+	-- seated cast. Remember the pool so a retained body frees the right slot.
+	fitter=fitter or systems.fitter
 	local pop=systems.population
 	local observers={}
 	for _,seat in systems.fleet.players do if not seat.bot then table.insert(observers,seat.pos) end end
-	local _,_,bodies,looks=humans.room(systems.fitter.pool)
+	local _,_,bodies,looks=humans.room(fitter.pool)
 	local look=opts.look
 	if look==nil then
 		look=0
@@ -53,15 +56,15 @@ function Cast:person(key,opts)
 	local actor
 	for offset=0,if opts.look~=nil then 0 else bodies-1 do
 		local candidate=(look+offset)%looks
-		actor=systems.fitter:allocate({pos=opts.pos,yaw=opts.yaw or 0,look=candidate},pop.residents,observers)
+		actor=fitter:allocate({pos=opts.pos,yaw=opts.yaw or 0,look=candidate},pop.residents,observers)
 		if actor then look=candidate; break end
 	end
-	if not actor and corpses.freeLook(pop,systems.fleet,systems.fitter.pool,look) then
-		actor=systems.fitter:allocate({pos=opts.pos,yaw=opts.yaw or 0,look=look},pop.residents,observers)
+	if not actor and corpses.freeLook(pop,systems.fleet,fitter.pool,look) then
+		actor=fitter:allocate({pos=opts.pos,yaw=opts.yaw or 0,look=look},pop.residents,observers)
 	end
 	if not actor then return nil,"no fitted slot available for this look" end
 	local p={name=opts.name or key,pos=opts.pos,yaw=opts.yaw or 0,look=look,actor=actor,
-		pose=opts.pose or "idle",story=true,arrived=true}
+		pose=opts.pose or "idle",story=true,arrived=true,pool=fitter.pool}
 	if not opts.deferWalker then walkerBody(p) end
 	self.people[key]=p
 	systems.fleet.storyPeople[actor]=p
@@ -242,7 +245,7 @@ function Cast:adoptDeath(key,gibbed)
 	local systems=getmetatable(self)
 	systems.fleet.storyPeople[p.actor]=nil
 	p.wasHit,p.route,p.arrived=true,nil,false
-	return corpses.retain(systems.population,systems.fleet,p,p.actor,systems.fitter.pool,gibbed or p.gibbed)
+	return corpses.retain(systems.population,systems.fleet,p,p.actor,p.pool or systems.fitter.pool,gibbed or p.gibbed)
 end
 
 function Cast:kill(key,push,gibbed,point)

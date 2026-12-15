@@ -401,7 +401,7 @@ fn a_shot_can_reach_a_distant_walker_across_a_city_block() {
         pop.selectionIn=1
         humans.distant("resident",pop.street,pop.pedestrians.active,.4)
     "#);
-    let shot=Controls {pressed: Buttons(Buttons::SOUTH), ..Default::default()};
+    let shot=Controls {pressed: Buttons(Buttons::RIGHT_TRIGGER), ..Default::default()};
     tick(&mut game,[shot,Controls::default()],1);
     check(&mut game,r#"
         local c=state.population.street[state.distantTarget]
@@ -461,12 +461,12 @@ fn copy_fixture(from: &Path, to: &Path) {
 }
 
 #[test]
-fn space_fires_and_live_module_edits_keep_the_active_cast_contract_and_effects() {
+fn trigger_fires_and_live_module_edits_keep_the_active_cast_contract_and_effects() {
     let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let dir=Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("theft-combat-{}-{stamp}",std::process::id()));
     copy_fixture(&game_folder(),&dir);
     let mut game=load_city(&dir);
-    let space=Controls{pressed:Buttons(Buttons::SOUTH),..Default::default()};
+    let fire=Controls{pressed:Buttons(Buttons::RIGHT_TRIGGER),..Default::default()};
     let cast=r#"{
         {kind="person",key="a",name="Arden",pos=vector.create(8,0,-40)},
         {kind="person",key="b",name="Bex",pos=vector.create(8,0,-46)}
@@ -485,7 +485,7 @@ fn space_fires_and_live_module_edits_keep_the_active_cast_contract_and_effects()
             p.pitch=0
         end
     "#);
-    tick(&mut game,[Controls::default(),space],1);
+    tick(&mut game,[Controls::default(),fire],1);
     check(&mut game,r#"
         assert(state.story.step==2 and state.story.status=="active" and state.story.contractPerson=="b")
         assert(state.combat.players[2].hits==1 and state.storyCast.people.a.impact)
@@ -512,18 +512,27 @@ fn space_fires_and_live_module_edits_keep_the_active_cast_contract_and_effects()
         assert(state.storyCast.people.b.body==state.keptBody and state.story.step==2)
         assert(world.exists(state.keptDrop) and state.combat.players[2].hits==1)
     "#);
-    // The first target still occupies the sightline immediately after reload.
-    tick(&mut game,[space,Controls::default()],1);
+    // The kerb raises the player. Keep both targets lined up through the
+    // first actor's actual pose immediately after reload.
+    check(&mut game,r#"
+        local actor=state.storyCast.people.a.corpse
+        local seat=state.fleet.players[1]
+        local middle=(humans.joint(actor,"hips")+humans.joint(actor,"chest"))*.5
+        local delta=middle-(seat.pos+vector.create(0,1.25,0))
+        seat.view,seat.pitch=math.atan2(-delta.x,-delta.z),math.atan2(delta.y,math.sqrt(delta.x^2+delta.z^2))
+    "#);
+    tick(&mut game,[fire,Controls::default()],1);
     check(&mut game,r#"
         local p=state.combat.players[1]
         assert(p.hitFlash>0 and p.hits==0 and state.story.status=="active")
+        assert(not state.storyCast.people.b.shot)
         local seat=state.fleet.players[1]
         local b=state.storyCast.people.b
         world.place(seat.body,b.pos+vector.create(0,.85,1.4))
         seat.view,seat.pitch=0,0
     "#);
     tick(&mut game,[Controls::default();2],30);
-    tick(&mut game,[space,Controls::default()],1);
+    tick(&mut game,[fire,Controls::default()],1);
     check(&mut game,r#"
         local p=state.combat.players[1]
         assert(state.story.status=="complete" and state.storyCast.people.b.impact,
@@ -538,7 +547,7 @@ fn space_fires_and_live_module_edits_keep_the_active_cast_contract_and_effects()
         {{op="pickup",person="a",text="Pick up Arden."}}
     }}}}"#)).unwrap();
     tick(&mut game,[Controls::default();2],20);
-    tick(&mut game,[space,Controls::default()],1);
+    tick(&mut game,[fire,Controls::default()],1);
     check(&mut game,r#"
         assert(state.story.status=="failed" and state.story.objective=="Arden was shot.")
         assert(state.storyCast.people.a.impact and state.storyCast.people.b.shot==nil)
@@ -736,7 +745,7 @@ fn each_seat_owns_its_flying_launcher_bolt_and_empty_sky_shots_expire() {
             seat.view=if id==1 then .9 else -.9
         end
     "#);
-    let fire=Controls {pressed:Buttons(Buttons::SOUTH),..Default::default()};
+    let fire=Controls {pressed:Buttons(Buttons::RIGHT_TRIGGER),..Default::default()};
     tick(&mut game,[fire;2],1);
     check(&mut game,r#"
         local s=state.combat

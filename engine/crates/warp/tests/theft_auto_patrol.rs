@@ -179,9 +179,66 @@ fn check_shoulder_shot(game: &mut LuaGame, seat: usize) {
 }
 
 #[test]
+fn only_a_witnessed_civilian_casualty_reaches_dispatch() {
+    let mut game = patrol();
+    // Two isolated incidents with identical civilian outcomes. A single
+    // pedestrian can see the second. Both still count in the combat score.
+    for (index, x) in [(1, 0), (2, 60)] {
+        eval(&mut game, &format!(r#"
+            local f,pop=state.fleet,state.population
+            local function place(id,dx)
+                local c=pop.street[id]
+                c.offense,c.path,c.delta,c.action,c.night=nil,nil,nil,"idle",true
+                c.pos,c.yaw=vector.create({x}+dx,55,0),-math.pi/2
+                c.nextPos,c.nextYaw=c.pos,c.yaw
+                return c
+            end
+            state.victim=place({index}+4,3)
+            if {index}==2 then state.witness=place(7,21) end
+            pop.selectionIn=0
+            local car=f.vehicles[{index}+1]
+            vehicles.relocate(car.native,vector.create({x},55,0),0)
+            car.active,car.fireOwner,car.burnRemaining=true,2,.001
+        "#));
+        tick(&mut game, 1);
+        eval(&mut game, &format!(r#"
+            local p=state.fleet.players[2]
+            assert(state.victim.dead and state.combat.players[2].defeats=={index})
+            assert(p.pending=={index}-1 and (p.callAt~=nil)==({index}==2))
+            assert(not state.job.wanted and p.wanted==0)
+        "#));
+    }
+    tick(&mut game, 185);
+    eval(&mut game, r#"
+        local p=state.fleet.players[2]
+        assert(not p.callAt and p.dispatchAt and p.wanted==3 and p.pending==1)
+        assert(not state.job.wanted and not state.fleet.internalAffairs)
+        assert(not state.fleet.players[1].dispatchAt and state.job.chase)
+    "#);
+    tick(&mut game, 360);
+    eval(&mut game, "assert(state.job.wanted==2 and state.fleet.internalAffairs.id==2)");
+}
+
+#[test]
 fn internal_affairs_follows_the_accused_and_recalls_the_whole_unit() {
     let mut game = patrol();
-    eval(&mut game, r#"state.combat.players[2].defeats=1"#);
+    // The combat counter alone says nothing about eyewitnesses.
+    eval(&mut game, "state.combat.players[2].defeats=1");
+    tick(&mut game, 3);
+    eval(&mut game, r#"
+        local p=state.fleet.players[2]
+        assert(not state.job.wanted and not state.fleet.internalAffairs and p.wanted==0)
+        p.pending,p.callAt=1,game.time()+3
+    "#);
+    tick(&mut game, 170);
+    eval(&mut game, "assert(not state.job.wanted and state.job.chase and state.fleet.players[2].wanted==0)");
+    tick(&mut game, 20);
+    eval(&mut game, r#"
+        local f=state.fleet
+        assert(not state.job.wanted and not f.internalAffairs and f.players[2].wanted==3)
+        assert(f.players[2].dispatchAt>game.time()+5)
+        f.players[2].dispatchAt=game.time()
+    "#);
     tick(&mut game, 3);
     eval(&mut game, r#"
         local f=state.fleet
@@ -199,7 +256,7 @@ fn internal_affairs_follows_the_accused_and_recalls_the_whole_unit() {
         local car=f.vehicles[state.iaIndex]
         assert(vector.magnitude(car.pos-f.players[2].pos)<state.gap-1,"backup parked")
         assert(not state.job.review and not state.job.intro)
-        state.combat.players[2].injuries=1
+        f.players[2].reportedInjuries=1
     "#);
     tick(&mut game, 3);
     eval(&mut game, "assert(state.fleet.players[2].wanted==5)");
@@ -246,6 +303,7 @@ fn officer_reaches_the_stopped_drivers_door_and_leaves_the_partner_in_control() 
         f.players[1].mode,f.players[1].vehicle="drive",1
         f.players[2].mode,f.players[2].vehicle="ride",1
         f.players[1].complaints=1
+        f.players[1].dispatchAt=game.time()
     "#);
     tick(&mut game, 3);
     eval(&mut game, "assert(state.job.wanted==1 and not state.job.review)");

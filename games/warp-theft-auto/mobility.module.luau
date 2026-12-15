@@ -354,6 +354,9 @@ function mobility.tick(m,dt,input)
 	for _,id in ids do
 		local p, inp = m.players[id], input[id] or {}
 		p.pistolCooldown=math.max(0,(p.pistolCooldown or 0)-dt)
+		-- A seated character's root is under the cushion, inside the chair
+		-- collider. Resume walking only once the player is in the aisle.
+		if p.donutBreak then continue end
 		local boarded=yielded(m,p)
 		if not p.impact and not p.respawnIn then
 			if not boarded and not p.climb and not p.inAir and inp.pressed and inp.pressed.north then interact(m,p) end
@@ -409,6 +412,8 @@ function mobility.tick(m,dt,input)
 				p.seatedYaw=car.yaw+math.pi
 				if gunner then models.aimTurret(car,p,input[id] or {}) else models.aimRocket(car,p) end
 			else p.seatedPos,p.seatedYaw=nil,nil end
+		elseif p.donutBreak then
+			p.seatedPos,p.seatedYaw=p.pos,0
 		elseif not p.impact and not p.respawnIn then
 			p.seatedPos,p.seatedYaw=nil,nil
 			local i,confiscate = nearest(m,p)
@@ -428,7 +433,7 @@ end
 -- Raycast after streaming, including the first frame out of the lift.
 function mobility.cameras(m,dt,input)
 	for id,p in m.players do
-		cameraFor(p,input[id] or {},dt,m.layout)
+		if not p.donutBreak then cameraFor(p,input[id] or {},dt,m.layout) end
 	end
 end
 

@@ -4,6 +4,7 @@ local lift = require("lift")
 local dispatch = require("dispatch")
 local opening = require("opening")
 local cinematic = require("cinematic")
+local donutShop = require("donut_shop")
 local success = require("objective_success")
 local sidearm = require("sidearm")
 local optics = require("apache_hud")
@@ -437,6 +438,10 @@ function instruments.draw(cityState, fleet, job, player, story, menu, titles, we
 	end
 	if intro and intro.scene and intro.scene.id==id then
 		cinematic.draw(intro.scene,x,y,w,h)
+		return
+	end
+	if seat.donutBreak then
+		donutShop.draw(seat,x,y,w,h)
 		return
 	end
 	-- Fit labels to the individual viewport, including vertically stacked splits.

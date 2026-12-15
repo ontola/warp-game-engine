@@ -19,7 +19,7 @@ function board.clear(state)
 end
 
 function board.start(state, definition, owner)
-	if state.job.wanted or state.job.review then return nil,"Case notes unavailable during a pursuit" end
+	if state.job.pendingReport or state.job.wanted or state.job.review then return nil,"Case notes unavailable during an investigation" end
 	local checked, err = missions.validate(definition)
 	if not checked then return nil, err end
 	if not owner then
@@ -38,7 +38,7 @@ end
 -- The board uses the same interact button as the lift and vehicles.
 -- The separate route shortcut only applies away from the board.
 function board.input(state, input)
-	local locked=state.job.wanted or state.job.review
+	local locked=state.job.pendingReport or state.job.wanted or state.job.review
 	for _,p in state.fleet.players do
 		p.atStation=p.building==state.city.station.room
 		p.byNotes=station.near(state.city,p)

@@ -16,6 +16,7 @@ local function pose(cop,frame)
 	humans.set(cop.actor,frame)
 	local head=frame.visible and humans.head(cop.actor)
 	cop.feet,cop.head=frame.pos,head
+	cop.pose=if frame.pose=="board" and frame.t>.5 then "sit" else frame.pose
 	if head then cop.cap=officer.fitCap(cop.cap,head,frame.yaw,0)
 	else uncap(cop) end
 end
@@ -73,9 +74,10 @@ function constable.foot(cop,pos,yaw,speed,arresting)
 end
 
 function constable.remove(cop,car)
-	if cop.exitStep then boarding.close(cop.exitStep,car) end
+	if cop.exitStep then boarding.close(cop.exitStep,car); cop.exitStep=nil end
 	uncap(cop)
-	humans.remove(cop.actor)
+	-- A fallen officer's rig now belongs to the city's ragdoll pool.
+	if not cop.dead then humans.remove(cop.actor) end
 end
 
 -- The rig uses +Z forward and +X toward the actor's left. Track the

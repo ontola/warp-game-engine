@@ -3,6 +3,7 @@
 local util = require("kit/util")
 local mobility = require("mobility")
 local constable = require("constable")
+local corpses = require("corpses")
 local audio = require("movie_sound")
 local cruiser = require("cruiser")
 local step = require("world").STEP
@@ -67,12 +68,18 @@ local function drive(car)
 	}
 end
 
-local function send(fleet,suspect,goal,eastWest)
+local function send(state,suspect,goal,eastWest)
+	local fleet=state.fleet
 	local axis = if eastWest then v(1,0,0) else v(0,0,1)
 	local direction = if vector.dot(axis,util.forward(suspect.yaw or 0))<0 then -axis else axis
 	for _,distance in {34,46,26,-34,-46,-26} do
 		local p = goal-direction*distance
 		if not clear(fleet,p) then continue end
+		-- One fitted uniform is reserved even in a full city. Keep the
+		-- previous ragdoll until the replacement actually needs its slot.
+		if humans.room("constable")==0 then
+			corpses.freeLook(state.population,fleet,"constable",0)
+		end
 		local car = mobility.add_car(fleet,p,util.yaw_to(goal-p),"pearl","sedan")
 		car.badges=fleet.badges[2]
 		car.auto = drive
@@ -87,16 +94,48 @@ end
 
 function affairs.recall(fleet)
 	local unit = fleet.internalAffairs
-	if not unit then return end
-	audio.stop(unit)
-	local car = fleet.vehicles[unit.index]
-	constable.remove(unit.cop,car)
-	if unit.body then world.remove(unit.body) end
+	if not unit and not fleet.backupCar then return end
+	local car = fleet.vehicles[unit and unit.index or fleet.backupCar]
+	if unit then
+		audio.stop(unit)
+		constable.remove(unit.cop,car)
+		if unit.body then world.remove(unit.body) end
+	end
 	if car and car.tail then
 		cruiser.detach(car)
 		mobility.release_car(fleet,car)
 	end
+	fleet.internalAffairs,fleet.backupCar,fleet.backupAt=nil,nil,nil
+end
+
+-- During the exit the walking collider waits at the kerb. Use the actual
+-- animated position instead. The shoulder shot is locked once in custody.
+function affairs.visit(state,visit)
+	local unit=state.fleet.internalAffairs
+	if not unit or not unit.pos or state.job.custody then return end
+	local cop=unit.cop
+	visit("constable",cop.actor,cop,cop.feet,cop.actor)
+end
+
+function affairs.down(state,cop,push,gibbed,point)
+	local fleet=state.fleet
+	local unit=fleet.internalAffairs
+	if not unit or not unit.pos or unit.cop~=cop or cop.dead or state.job.custody then return false end
+	if not gibbed and not humans.ragdoll_impact(cop.actor,point,push) then return false end
+	cop.pos=cop.feet
+	corpses.retain(state.population,fleet,cop,cop.actor,"constable",gibbed)
+	local car=fleet.vehicles[unit.index]
+	constable.remove(cop,car)
+	world.remove(unit.body)
+	-- Leave the parked cruiser in place while dispatch finds another unit.
+	-- As with the getaway car, -1 reserves the empty driver's seat.
+	if car then
+		car.storyDriver=-1
+		cruiser.update(car,false)
+	end
 	fleet.internalAffairs=nil
+	fleet.backupCar,fleet.backupAt=unit.index,game.time()+6
+	return true
 end
 
 local hip=v(0,.85,0)
@@ -161,7 +200,9 @@ local function onFoot(fleet,unit,suspect,dt)
 	unit.stuck=if speed<.25 and not reach and gap>2 then (unit.stuck or 0)+dt else 0
 end
 
-function affairs.tick(fleet,suspect,dt)
+function affairs.tick(state,suspect,dt)
+	local fleet=state.fleet
+	if fleet.backupAt and game.time()<fleet.backupAt then return end
 	local room=fleet.layout.buildings[suspect.building]
 	local goal,eastWest=road(if room then room.door else suspect.pos)
 	local unit = fleet.internalAffairs
@@ -170,7 +211,7 @@ function affairs.tick(fleet,suspect,dt)
 	local car = unit and fleet.vehicles[unit.index]
 	if not car then
 		affairs.recall(fleet)
-		car = send(fleet,suspect,goal,eastWest)
+		car = send(state,suspect,goal,eastWest)
 		if not car then return end
 		unit = fleet.internalAffairs
 	end

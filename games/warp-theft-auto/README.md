@@ -32,23 +32,32 @@ the next incident immediately for a quick demo.
 The map stays visible during play, including inside the station and lift.
 A floating button appears over the case notes or lift panel when you can use it.
 
-Arresting an innocent earns a wanted star. Injuring a civilian earns two.
-A fatality starts at three, including deaths caused by driving. Further
-offences raise the response up to five stars. The officer in the marked
-car moves faster as the level rises. During pursuit the map zooms in
-and marks the pursuing officer in flashing red and blue.
+Stopping a marked suspect by force also clears the incident and pays the
+crew a $250 bonus. This includes the getaway driver in either pursuit.
+A suspect's death counts toward the case, never against the officer.
+
+If a pedestrian or motorist witnesses a civilian casualty, the radio
+shows a call in progress. The call takes three seconds. Once dispatch
+receives the report, a marked unit leaves six seconds later. Each
+officer has a separate record. An injury earns two stars and a fatality
+starts at three. Wrongful arrests come with a direct complaint worth one
+star. Further offences raise the response up to five stars. During pursuit
+the map zooms in and marks the pursuing officer in flashing red and blue.
 
 Internal Affairs pursues one officer at a time. When you stop or go on
 foot the driver parks, gets out and tries to take you into custody. You
-can break contact before the arrest. Once caught, you see the same
+can break contact before the arrest. If the pursuing officer goes down
+after leaving the car, dispatch sends another unit six seconds later.
+Once caught, you see the same
 square-jawed officer put a hand on your shoulder as the camera moves in.
 He addresses Frank by name and calls the others “officer”. Each
 [recording](assets/audio/CREDITS.md#donut-patrol-arrest) drives his jaw
 and has two subtitle cues in the arrested player's view.
 Your partners keep their own cameras and can carry on playing. After
 the fade to black, the camera pulls back from Gnocchi to Commissioner
-Biscotti. He asks why you're there and counts new fatalities per officer.
-After two days of paid leave you reappear by the station board.
+Biscotti. He asks why you're there and counts reported fatalities.
+Two days later, you're eating a donut at a table in Port Donuts, across
+the atrium from the station. After the second bite, play resumes in the shop.
 
 Port Meridian is a 36-block coastal city you can explore on foot, by car or by helicopter. One to four people share the streets, traffic, time of day and case notes. Each local player has a camera and a north-up map. A Splitscreen Club party can change seats during play.
 

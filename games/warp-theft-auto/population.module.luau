@@ -204,6 +204,23 @@ local function seesImpact(fleet,feet,yaw,eyeHeight,point,ownCar)
 	return not world.raycast(eye,ray,limit,CITY) and not cars.raycast(fleet,eye,ray,limit,ownCar)
 end
 
+-- Use the same on-screen and distant residents as the street reactions.
+-- People fleeing the sound alone don't necessarily see what happened.
+function population.witnessed(pop,fleet,victim,point)
+	local seen=false
+	visitNeighbours(pop,point,WITNESS_RANGE,function(_,c,feet)
+		if seen or c==victim or c.active==false or c.dead or c.shotUntil or c.impact or c.bookedUntil then return end
+		seen=seesImpact(fleet,feet,c.yaw,if c.pose=="sit" then 1.10 else 1.54,point)
+	end)
+	if seen then return true end
+	for _,p in fleet.drivers.people do
+		local car=fleet.vehicles[p.trafficCar]
+		if p==victim or p.dead or p.impact or not car or car.owner then continue end
+		if seesImpact(fleet,p.pos,p.yaw,if p.rideId then 1.10 else 1.54,point,if p.rideId then car else nil) then return true end
+	end
+	return false
+end
+
 function population.witnessRunOver(pop,fleet,hit)
 	local victim=hit.person
 	if hit.corpse or victim.dead then return end
@@ -229,6 +246,7 @@ function population.witnessRunOver(pop,fleet,hit)
 			if not p.rideId then reactions.hear(pop,p.pos,p) end
 		end
 	end
+	return next(seen)~=nil
 end
 
 local function sample(pop, c, ahead)

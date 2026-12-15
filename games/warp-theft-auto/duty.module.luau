@@ -7,7 +7,8 @@ local calls = require("street_calls")
 local affairs = require("internal_affairs")
 local arrestShot = require("arrest_shot")
 local mobility = require("mobility")
-local station = require("station")
+local misconduct = require("misconduct")
+local donutShop = require("donut_shop")
 local v=vector.create
 local duty = {warm=calls.warm}
 local incidents = {"Purse snatcher","Meter thief","Bike thief","Shoplifter","Pickpocket","Donut thief"}
@@ -18,16 +19,10 @@ local function notify(seat,msg)
 	seat.radio,seat.radioUntil=msg,game.time()+3.6
 end
 
-local function clearRecord(p,stats)
-	p.reviewed=(stats.defeats or 0)+(stats.roadDeaths or 0)
-	p.reviewedInjuries=stats.injuries or 0
-	p.pending,p.complaints,p.wanted=0,0,0
-end
-
 function duty.start(state,mode)
 	local job=state.job
 	if not job.shift then
-		for id,p in state.fleet.players do clearRecord(p,state.combat.players[id] or {}) end
+		for _,p in state.fleet.players do misconduct.clear(p) end
 	end
 	state.city.precinct=true
 	job.shift,job.pause,job.success=mode,0,nil
@@ -41,11 +36,14 @@ end
 
 function duty.stop(state)
 	local job=state.job
+	job.pendingReport=nil
+	affairs.recall(state.fleet)
 	calls.stop(state)
 	state.city.precinct=false
 	if job.chase then pursuit.stop(job.chase,state.fleet) end
 	job.chase,job.shift,job.review,job.nextCase,job.pause,job.success=nil,nil,nil,nil,0,nil
 	for _,p in state.fleet.players do
+		if p.donutBreak then donutShop.stop(state,p) end
 		p.holstered,p.donutTime,p.report,p.radio,p.locateHQ=nil,nil,nil,nil,nil
 	end
 end
@@ -124,6 +122,7 @@ function duty.input(state,input,dt)
 	for _,pl in players.list() do
 		local p=state.fleet.players[pl.id]
 		if not p or pl.bot then continue end
+		if p.donutBreak then input[pl.id]={}; p.holstered=true; continue end
 		local control=input[pl.id] or {}
 		local keys=control.pressed or {}
 		local held=control.held or {}
@@ -184,17 +183,6 @@ local function closeCase(state,nextCase,label)
 	sound.play("dispatch",{db=-6})
 end
 
--- Keep cases per officer. Repeat offences raise the response level, never
--- the death toll. Other wanted seats keep their own stars while queued.
-local function charges(p,stats)
-	local deaths=(stats.defeats or 0)+(stats.roadDeaths or 0)
-	if deaths<(p.reviewed or 0) then p.reviewed=0 end
-	p.pending=deaths-(p.reviewed or 0)
-	local injuries=math.max(0,(stats.injuries or 0)-(p.reviewedInjuries or 0))
-	local level=if p.pending>0 then p.pending+2 else 0
-	p.wanted=math.min(5,level+injuries*2+(p.complaints or 0))
-end
-
 local function arrestOfficer(state,p,at)
 	local job,unit=state.job,state.fleet.internalAffairs
 	local dir=unit.pos-at
@@ -221,36 +209,42 @@ local function booking(state,p,dt)
 		world.set(suite.shell,{solid=false})
 		mobility.relocate(fleet,p,v(suite.x-.64,suite.y+.03,suite.z-1.42),-math.pi/2,suite.id)
 		p.cuffed,p.wanted,job.custody=nil,0,nil
-		job.intro=opening.hearing(suite,p.id,p.pending)
+		job.intro=opening.hearing(suite,p.id,p.pending or 0)
+	elseif p.donutBreak then
+		if donutShop.tick(state,p,dt) then
+			job.review=nil
+			job.pause,job.nextCase=.01,"beat"
+		end
 	elseif job.intro.status=="complete" then
-		clearRecord(p,state.combat.players[p.id] or {})
+		misconduct.clear(p)
 		job.ledger.days+=2
-		job.leaveUntil=game.time()+6
 		opening.stop(job)
-		job.review=nil
-		job.pause,job.nextCase=6,"beat"
-		local pos,yaw=station.spawn(state.city,p.id)
-		world.set(state.city.buildings[state.city.station.room].shell,{solid=false})
-		mobility.relocate(fleet,p,pos,yaw)
-		success.mark(job,"TWO DAYS PAID LEAVE")
+		donutShop.start(state,p)
 	end
 end
 
 local function review(state,dt)
 	local job,fleet=state.job,state.fleet
+	-- Changing shifts clears the case file, so keep it open while a
+	-- witness is calling or dispatch is still assigning a unit.
+	job.pendingReport=nil
 	local first
 	for _,pl in players.list() do
-		local p,stats=fleet.players[pl.id],state.combat.players[pl.id]
-		if not p or pl.bot or not stats or job.review==pl.id then continue end
-		charges(p,stats)
-		if p.wanted>0 and (not first or p.id<first.id) then first=p end
+		local p=fleet.players[pl.id]
+		if not p or pl.bot or job.review==pl.id then continue end
+		if misconduct.ready(p) and (not first or p.id<first.id) then first=p end
+		if p.callAt or p.dispatchAt then job.pendingReport=true end
 	end
 	local current=fleet.players[job.review or job.wanted]
 	if (job.review or job.wanted) and (not current or current.bot) then
 		if current and job.custody then camera.set(current.id,{near=.05}) end
 		affairs.recall(fleet)
 		opening.stop(job)
-		if current then current.cuffed,current.wanted=nil,0 end
+		if current then
+			if current.donutBreak then donutShop.stop(state,current) end
+			current.cuffed=nil
+			misconduct.clear(current)
+		end
 		job.review,job.wanted,job.custody=nil,nil,nil
 	elseif job.review then
 		booking(state,current,dt)
@@ -266,7 +260,7 @@ local function review(state,dt)
 	end
 	if not job.wanted then return false end
 	local p=fleet.players[job.wanted]
-	local at=affairs.tick(fleet,p,dt)
+	local at=affairs.tick(state,p,dt)
 	if at then arrestOfficer(state,p,at) end
 	return true
 end
@@ -289,9 +283,9 @@ function duty.tick(state,dt)
 	if job.chase then
 		job.phase=pursuit.tick(job.chase,state.fleet,dt)
 		if job.phase=="caught" then
-			job.ledger.busts+=1
+			if not job.chase.defeated then job.ledger.busts+=1 end
 			job.ledger.solved+=1
-			closeCase(state,if job.shift=="bank" then "air" else "beat","GETAWAY CREW BOOKED")
+			closeCase(state,if job.shift=="bank" then "air" else "beat",job.chase.defeated or "GETAWAY CREW BOOKED")
 		end
 	elseif job.shift=="beat" and job.patrolArrests>=2 and job.patrolTickets>=1 then
 		closeCase(state,"watch","BEAT COMPLETE")

@@ -113,7 +113,8 @@ fn street_enforcement_uses_one_booking_per_citizen_and_one_fine_per_vehicle() {
     press(&mut game, 0, Buttons::EAST);
     eval(&mut game, r#"
         assert(state.citizen.bookedUntil and state.job.ledger.complaints==1)
-        assert(state.job.wanted==1 and state.fleet.players[1].wanted==1)
+        assert(not state.job.wanted and state.fleet.players[1].wanted==1)
+        assert(state.fleet.players[1].dispatchAt>game.time()+5)
         assert(state.job.patrolArrests==0)
         local p=state.fleet.players[1]
         for id in state.population.pedestrians.active do
@@ -143,7 +144,7 @@ fn arrest_takes_only_the_responsible_officer_upstairs_and_counts_new_deaths() {
     game.core().views = vec![[0.,0.,640.,720.], [640.,0.,640.,720.]];
     eval(&mut game, "world.place(state.fleet.players[2].body,vector.create(7.3,.98,11))");
     tick(&mut game, 3);
-    eval(&mut game, "state.combat.players[2].defeats=3");
+    eval(&mut game, "local p=state.fleet.players[2]; p.pending,p.dispatchAt=3,game.time()");
     tick(&mut game, 3);
     press(&mut game, 0, Buttons::NORTH);
     eval(&mut game, r#"
@@ -210,15 +211,21 @@ fn arrest_takes_only_the_responsible_officer_upstairs_and_counts_new_deaths() {
     press(&mut game, 1, Buttons::NORTH);
     tick(&mut game, 26);
     eval(&mut game, r#"
-        assert(not state.job.review and not state.job.intro and not state.fleet.internalAffairs)
-        assert(math.abs(camera.get(2).near-.05)<.001 and camera.get(2).fov==58)
-        assert(state.fleet.players[2].reviewed==3 and state.job.ledger.days==3)
-        assert(state.fleet.players[2].byNotes and state.fleet.players[2].wanted==0)
+        local p=state.fleet.players[2]
+        assert(state.job.review==2 and not state.job.intro and not state.fleet.internalAffairs)
+        assert(p.donutBreak and not state.fleet.players[1].donutBreak)
+        assert(p.pending==0 and not p.dispatchAt and state.job.ledger.days==3)
+        assert(not p.byNotes and p.wanted==0 and state.job.ledger.donuts==1)
         draw()
-        state.job.pause=.001
     "#);
-    tick(&mut game, 3);
-    eval(&mut game, "assert(state.job.shift=='beat' and not state.job.review); state.combat.players[2].defeats+=1");
+    tick(&mut game, 265);
+    eval(&mut game, r#"
+        local p=state.fleet.players[2]
+        assert(state.job.shift=="beat" and not state.job.review)
+        assert(not p.donutBreak and not p.byNotes and not p.cuffed)
+        assert(math.abs(camera.get(2).near-.05)<.001 and camera.get(2).fov==58)
+        p.pending,p.dispatchAt=1,game.time()
+    "#);
     tick(&mut game, 2);
     eval(&mut game, "assert(state.fleet.players[2].pending==1 and state.job.wanted==2 and not state.job.review)");
 }

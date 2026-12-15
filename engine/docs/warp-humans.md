@@ -39,7 +39,10 @@ Use `"chat"` for conversation, passing the partner's direction relative
 to the actor in radians and a speaking weight from 0 to 1. Alternate
 that weight between speakers. For `"rest"`, `"phone"`, `"type"` and
 `"cat"`, pass zero for both gaze and speaking. These poses animate the
-body and hands. The game places props such as the phone using
+body and hands. Use `"hold"` to keep the actor seated while the game
+guides the hands with the `grip` and `support` fields of `humans.set`,
+as in Donut Patrol's café.
+The game places props such as the phone using
 `humans.joint(id, "hand_r")` after the call. Changing the pose away
 from `"sit"` clears the activity. The function returns false if the actor
 is missing or no longer seated.

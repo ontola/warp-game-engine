@@ -111,11 +111,12 @@ function ambience.lamps(city, seats, clock, arrest)
 	end
 	-- Bridge the daylight contrast at the cork board and the window behind
 	-- the visitor in the hearing. Share each pair across all couch views.
-	local lobby,suite=false,false
+	local lobby,suite,shop=false,false,false
 	local tower=city.towers[1]
 	for _,p in seats do
 		if p.bot then continue end
 		if p.building==city.station.room then lobby=true end
+		if p.donutBreak then shop=true end
 		if p.building==tower.rooms[13] then suite=true end
 	end
 	if lobby then
@@ -123,6 +124,12 @@ function ambience.lamps(city, seats, clock, arrest)
 			table.insert(lamps,{pos=city.station.pos+vector.create(dx,1.12,2.1),
 				color="#fff1df",intensity=3600,range=5.8})
 		end
+	end
+	if shop then
+		-- Window bounce below the cap and a warm light over the pastry case.
+		local seat=city.donutShop.seat
+		table.insert(lamps,{pos=seat+v(.58,1.65,1.48),color="#fff0db",intensity=810,range=3.1})
+		table.insert(lamps,{pos=seat+v(-.68,2.18,-1.05),color="#ffe7ca",intensity=720,range=4.2})
 	end
 	if suite then
 		local b=city.floors[tower.rooms[13]]

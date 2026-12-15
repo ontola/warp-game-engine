@@ -1,16 +1,18 @@
 -- The exterior and interior each cost one generated entity. All lettering,
 -- notes and pins share the same two immutable batches on every visit.
 local room=require("room")
+local counter=require("donut_counter")
 local station={}
 local v=vector.create
 local ink,navy,gold,white="#142238","#194467","#ffc351","#fff5d7"
 local cork,wood,shadow="#bb7e49","#613f2c","#814f32"
 local red,blue,yellow,mint,pink="#c7253a","#85cee5","#ffdf65","#9ee8ba","#ff9f91"
 local glyphs={
+	[" "]={},
 	A={2,5,7,5,5}, C={7,4,4,4,7}, D={6,5,5,5,6}, E={7,4,6,4,7},
 	H={5,5,7,5,5}, I={7,2,2,2,7}, L={4,4,4,4,7}, M={5,7,7,5,5},
 	N={5,7,7,7,5}, O={7,5,5,5,7}, P={7,5,7,4,4}, R={6,5,6,5,5},
-	S={7,4,7,1,7}, T={7,2,2,2,2},
+	S={7,4,7,1,7}, T={7,2,2,2,2}, U={5,5,5,5,7},
 }
 local function batch()
 	local parts,byColor={},{}
@@ -69,7 +71,7 @@ local function batch()
 		shield(navy,size*.81,.005)
 		for i=0,2 do plate(gold,x,y,z+.01,size*.49,size*.12,i*math.pi/3) end
 	end
-	return parts,plate,box,word,badge
+	return parts,plate,box,word,badge,face
 end
 
 local function entrance(door)
@@ -171,8 +173,10 @@ end
 
 function station.build(city)
 	local b=city.buildings[city.towers[1].rooms[0]]
-	local pos,desk=room.stationLayout(b)
+	local pos,desk,seat=room.stationLayout(b)
 	b.stationBoard=dispatch(pos,desk)
+	b.donutCounter=counter.build(batch,seat,b.door)
+	city.donutShop={room=b.id,seat=seat}
 	city.station={room=b.id,door=b.door,pos=pos,board=b.stationBoard,sign=entrance(b.door)}
 end
 

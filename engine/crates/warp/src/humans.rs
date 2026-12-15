@@ -341,7 +341,7 @@ impl Default for Hold {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SeatedActivity { Rest, Chat, Phone, Type, Cat }
+enum SeatedActivity { Rest, Chat, Phone, Type, Cat, Hold }
 
 /// Authored chair height in metres. The game supplies the resident's clock,
 /// independent of which actor slot a returning visitor sees.
@@ -451,7 +451,8 @@ impl Person {
             "phone" => SeatedActivity::Phone,
             "type" => SeatedActivity::Type,
             "cat" => SeatedActivity::Cat,
-            _ => return Err("humans.seated expects rest, chat, phone, type or cat".into()),
+            "hold" => SeatedActivity::Hold,
+            _ => return Err("humans.seated expects rest, chat, phone, type, cat or hold".into()),
         };
         if ![seconds, gaze, speaking, height].iter().all(|v| v.is_finite()) || !(0.25..=0.85).contains(&height) {
             return Err("humans.seated needs finite motion values and a seat height of 0.25..0.85 metres".into());
@@ -1367,6 +1368,7 @@ fn seated_idle(rig: &Rig, body: &Skeleton, p: &Person, s: Seated, palette: &mut 
                 * Quat::from_rotation_z(0.65 - 0.27*accent);
         }
         SeatedActivity::Rest => { gaze += 0.21*(0.38*t).sin(); }
+        SeatedActivity::Hold => { gaze = s.gaze; }
     }
 
     let joint = |b: Bone| rig.joint[b as usize];
@@ -1378,6 +1380,7 @@ fn seated_idle(rig: &Rig, body: &Skeleton, p: &Person, s: Seated, palette: &mut 
     let neck = palette[joint(Neck)].transform_point3(body.rest(Neck));
     turn(palette, &[joint(Neck),joint(Head)], neck,
         Quat::from_rotation_y(gaze*0.72) * Quat::from_rotation_x(pitch-lean*0.6));
+    if s.activity == SeatedActivity::Hold { return; }
     let wrist = |v: Vec3| (v + Vec3::Y*s.height) / p.size;
     body.arms.apply(palette, wrist(right), wrist(left));
     body.arms.orient_primary(palette, palm * rig.palms[0]);
@@ -1559,18 +1562,21 @@ fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palett
         turn(palette, &arm(left), shoulder, Quat::from_rotation_z(side * spread) * Quat::from_rotation_x(-pitch));
     };
     let reach = if zombie && !lying && !rig.clips.contains_key(p.pose.as_str()) { 1.25 } else { 0.0 };
-    match p.pose.as_str() {
+    // Plant the hips first. A seated prop uses the same interpolated wrist
+    // contacts as a standing one, measured from the new shoulder position.
+    let upper_pose = if let ("sit", Some(seat)) = (p.pose.as_str(), p.seated) {
+        sit(rig, body, palette, Some(seat.height / p.size.y));
+        seated_idle(rig, body, p, seat.sample(p.prev_seated, alpha), palette);
+        if seat.activity != SeatedActivity::Hold { return; }
+        "hold"
+    } else { p.pose.as_str() };
+    match upper_pose {
         // Wind-up: both arms high over the head.
         "raise" => { raise(palette, true, 2.5, 0.1); raise(palette, false, 2.5, 0.1); }
         // The blow: from high to low ahead over t.
         "strike" => { let a = 2.5 - 1.9 * t; raise(palette, true, a, 0.05); raise(palette, false, a, 0.05); }
         "reach" => { raise(palette, true, 1.35, 0.05); raise(palette, false, 1.35, 0.05); }
         "sit" => {
-            if let Some(seat) = p.seated {
-                sit(rig, body, palette, Some(seat.height / p.size.y));
-                seated_idle(rig, body, p, seat.sample(p.prev_seated, alpha), palette);
-                return;
-            }
             for left in [true, false] {
                 let [_, elbow, hand] = arm(left);
                 raise(palette, left, 0.40, 0.05);
