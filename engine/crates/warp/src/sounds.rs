@@ -35,7 +35,7 @@ impl Bank {
     pub fn with_samples(mut self, game: &std::path::Path) -> Self { self.game = Some(game.to_path_buf()); self }
 
     /// (Re)build the sampled sounds when the lock changed or a file arrived.
-    fn scan_samples(&mut self, out: &mut Vec<String>) {
+    pub(crate) fn scan_samples(&mut self, out: &mut Vec<String>) {
         let Some(game) = self.game.clone() else { return };
         let path = game.join(crate::samples::LOCK);
         let stamp = vfs::stamp(&path);

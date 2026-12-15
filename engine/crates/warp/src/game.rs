@@ -1523,7 +1523,14 @@ impl Game for LuaGame {
             c.tick_start();
             for p in &mut c.roster { p.cam_prev = p.cam; }
         }
-        if self.is_following() { self.follow_tick(controls); return; }
+        if self.is_following() {
+            // Followers skip script reloads, but their own recordings can
+            // finish downloading while they follow the host.
+            self.polls += 1;
+            if self.polls % POLL_TICKS == 0 { self.core().sounds.bank.scan_samples(&mut Vec::new()); }
+            self.follow_tick(controls);
+            return;
+        }
         #[cfg(target_arch = "wasm32")]
         crate::web::update_story(self);
         if let Some(mut l) = self.live.take() { l.serve(self); self.live = Some(l); }

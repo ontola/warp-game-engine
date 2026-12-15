@@ -128,8 +128,20 @@ db = 0.3             # level to one loudness
   `path = "assets/audio/alarm.ogg"` in the file entry alongside its SHA-256 and
   licence. The native runner and browser read these bytes through Warp's virtual
   filesystem and check the hash before decoding. The browser can also play
-  hash-named recordings already included under `samples/`. A remote-only entry
-  needs to be bundled before publishing a browser game.
+  hash-named recordings already included under `samples/`.
+- To host a recording independently of Git and the web release, publish
+  the encoded bytes at a stable HTTPS URL containing their SHA-256. Set
+  `url`, `sha256` and `license` on the file entry and omit `path`. Use a
+  new URL for changed bytes. The host can cache each version indefinitely.
+  A different origin needs to allow browser reads from the game's origin.
+  Keep credentials and temporary links out of the manifest.
+- The browser and Android hosts start downloading a shelf game's referenced
+  HTTPS recordings after fetching its core files. Already packaged clips
+  take priority. Each missing hash is fetched once per load and verified
+  before becoming available. Loading continues during a download or outage.
+  Use a synth patch or subtitles while `sound.recorded(name)` is false.
+  The web loader skips dataset rows and user-authored cloud projects.
+  Bundle dataset recordings and clips required for offline play.
 - `warp run` fetches missing files in the background (with the system's
   `curl`) into the user cache (`WARP_SAMPLES_CACHE` overrides it) and checks
   each hash; `warp samples DIR` does it in the foreground, `--bundle` copies

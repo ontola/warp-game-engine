@@ -175,6 +175,9 @@ pub async fn fetch_game(name: &str) -> Result<PathBuf, String> {
         vfs::insert(dir.join(rel), data);
     }
     app::web::log(&format!("{name}: {} files, {} KB in {:.0} ms", files.len(), bytes / 1024, t0.elapsed().as_secs_f32() * 1000.0));
+    // Only the published shelf may request external audio. User projects
+    // already live in the VFS and return before fetching files.json.
+    crate::samples::fetch_hosted(&dir);
     Ok(dir)
 }
 

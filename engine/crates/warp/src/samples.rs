@@ -2,7 +2,8 @@
 //! lives in git and in Atomic): each `[file.ID]` says where the recording
 //! comes from (a dataset row or a URL) and its sha256; each `[[sample]]`
 //! cuts a sound out of a file (`from`, `to`, `db`, `loop`). Remote originals are kept outside git: `warp run` (and `warp samples DIR`) fetches
-//! missing ones into a cache and checks the hash; a packaged game carries
+//! missing ones into a cache and checks the hash. Browser shelf games fetch
+//! direct HTTPS clips in the background. An offline package can carry
 //! them in its `samples/` folder (`warp samples DIR --bundle`). A small pre-edited
 //! recording can instead declare its game-relative `path` for offline and web playback.
 //!
@@ -132,10 +133,14 @@ impl File {
 
     pub fn read_clip(&self, path: &Path) -> Result<audio::sfx::Clip, String> {
         let bytes = vfs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        if sha256(&bytes) != self.sha256 {
-            return Err(format!("{}: recording differs from the SHA-256 in samples.lock", path.display()));
-        }
+        self.verify(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         audio::sfx::decode_any(&bytes)
+    }
+
+    fn verify(&self, bytes: &[u8]) -> Result<(), String> {
+        let actual = sha256(bytes);
+        if actual.eq_ignore_ascii_case(&self.sha256) { return Ok(()); }
+        Err(format!("recording differs from the SHA-256 in samples.lock: expected {}, got {actual}", self.sha256))
     }
 }
 
@@ -195,7 +200,7 @@ pub fn fetch(game: &Path, into: Option<&Path>, say: &mut dyn FnMut(String)) -> R
                 continue;
             }
         } else if f.find(game).is_some() { continue; }
-        match fetch_one(&lock, f).and_then(|b| { let h = sha256(&b); if h == f.sha256 { Ok(b) } else { Err(format!("hash {h} is not the listed {}", f.sha256)) } }) {
+        match fetch_one(&lock, f).and_then(|b| f.verify(&b).map(|_| b)) {
             Ok(b) => {
                 std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
                 let tmp = dir.join(format!("{}.part", f.sha256));
@@ -217,11 +222,43 @@ pub fn fetch_later(game: &Path) {
     let work = move || {
         if let Err(e) = fetch(&game, None, &mut |l| eprintln!("{l}")) { eprintln!("{e} (the synth versions play instead)"); }
     };
-    // No threads in a browser (and no files to fetch to): the synth plays.
+    // The browser uses fetch_hosted instead of curl and a filesystem cache.
     #[cfg(target_arch = "wasm32")]
     drop(work);
     #[cfg(not(target_arch = "wasm32"))]
     std::thread::spawn(work);
+}
+
+// Only fetch recordings a game uses. A single clip can supply several
+// variants or cuts. Local files and offline bundles take precedence.
+#[cfg(any(test, target_arch = "wasm32", target_os = "android"))]
+fn hosted<'a>(game: &Path, lock: &'a Lock) -> Vec<(&'a str, &'a File, &'a str)> {
+    let mut seen = std::collections::BTreeSet::new();
+    lock.sample.iter().filter_map(|s| {
+        let f = lock.file.get(&s.file)?;
+        let url = f.url.as_deref()?;
+        if !url.starts_with("https://") || f.find(game).is_some() || !seen.insert(&f.sha256) { return None; }
+        Some((s.file.as_str(), f, url))
+    }).collect()
+}
+
+/// A slow or offline host must never delay entry into the game. The sound
+/// bank notices new files on its regular poll, just like native downloads.
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
+pub(super) fn fetch_hosted(game: &Path) {
+    let Ok(Some(lock)) = read(game) else { return };
+    let game = game.to_owned();
+    app::web::spawn(async move {
+        for (id, file, url) in hosted(&game, &lock) {
+            match app::web::fetch(url).await {
+                Ok(bytes) => match file.verify(&bytes) {
+                    Ok(()) => vfs::insert(game.join("samples").join(&file.sha256), bytes),
+                    Err(e) => app::web::log(&format!("samples: {id}: {e}")),
+                },
+                Err(_) => app::web::log(&format!("samples: {id} unavailable, keeping fallback")),
+            }
+        }
+    });
 }
 
 /// A CREDITS text for the files (CC0 needs none, but it is kind and lets a
@@ -304,6 +341,52 @@ mod tests {
         let y = cut(&all, &one);
         assert_eq!(y[0], 0.0);
         assert!((y[sr] - all[sr + sr / 2] * 0.501).abs() < 0.01);
+    }
+
+    #[test]
+    fn hosted_clips_are_verified_and_become_playable_after_init() {
+        let dir = std::env::temp_dir().join(format!("warp-hosted-audio-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("samples")).unwrap();
+        let wav = dir.join("line.wav");
+        audio::analysis::write_wav(&wav, 32000, 1, &[0.2; 3200]).unwrap();
+        let bytes = std::fs::read(&wav).unwrap();
+        let hash = sha256(&bytes);
+        std::fs::write(dir.join(LOCK), format!(r#"
+            [file.line]
+            url = "https://example.org/{hash}.wav"
+            sha256 = "{hash}"
+            license = "MIT"
+            [file.unused]
+            url = "https://example.org/unreferenced"
+            sha256 = "{unused}"
+            license = "MIT"
+            [[sample]]
+            name = "first"
+            file = "line"
+            [[sample]]
+            name = "second"
+            file = "line"
+            to = 0.05
+        "#, unused = "a".repeat(64))).unwrap();
+        let mut lock = read(&dir).unwrap().unwrap();
+        lock.file.get_mut("line").unwrap().path = Some("line.wav".into());
+        assert!(hosted(&dir, &lock).is_empty());
+        lock.file.get_mut("line").unwrap().path = None;
+        let pending = hosted(&dir, &lock);
+        assert_eq!(pending.len(), 1);
+        let (id, file, url) = pending[0];
+        assert_eq!(id, "line");
+        assert_eq!(url, format!("https://example.org/{hash}.wav"));
+        let mut bank = crate::sounds::Bank::new(None).with_samples(&dir);
+        bank.scan();
+        assert!(!bank.is_sampled("first"));
+        assert!(file.verify(b"not the line").is_err());
+        file.verify(&bytes).unwrap();
+        std::fs::write(dir.join("samples").join(hash), bytes).unwrap();
+        assert!(hosted(&dir, &lock).is_empty());
+        bank.scan();
+        assert!(bank.is_sampled("first") && bank.is_sampled("second"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
