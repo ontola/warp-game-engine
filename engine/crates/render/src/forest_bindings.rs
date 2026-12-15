@@ -8,7 +8,7 @@ fn sources()->Vec<(&'static str,String)> {
         ("foliage_refine",crate::foliage_refine::refine_source()),
         ("foliage_select",include_str!("shaders/foliage_select.wgsl").to_owned()),
         ("foliage_residency",include_str!("shaders/foliage_residency.wgsl").to_owned()),
-        ("foliage_materialize",include_str!("shaders/foliage_materialize.wgsl").to_owned()),
+        ("foliage_materialize",crate::foliage_runtime::materialize_shader()),
         ("foliage_pose_dispatch",include_str!("shaders/foliage_pose_dispatch.wgsl").to_owned()),
         ("foliage_publish",include_str!("shaders/foliage_publish.wgsl").to_owned()),
         ("foliage_compact",crate::foliage_compact::shader_source().to_owned()),

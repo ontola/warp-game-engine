@@ -2851,7 +2851,7 @@ impl Renderer {
         let foliage_sun_pages=crate::foliage_sun_pages::Resources::new(gpu,scene).expect("foliage sun pages");
         // The terrain hierarchy is built once; the sun page table is copied in
         // again each frame it can change (frame_output_into).
-        let scene_tables = crate::scene_tables::SceneTables::new(gpu, &scene.materials, &car_list, &solids, &scene.aux, &replacement_words,
+        let scene_tables = crate::scene_tables::SceneTables::new(gpu, &scene.materials, &car_list, &solids, &scene.tree_rig, &scene.aux, &replacement_words,
             &crate::material_maps::Extension::new(layer_maps, scene), topology.starts(),
             [world_visibility.buffer.size(), foliage_sun_pages.metadata.size(), crate::clustered_lights::arena_bytes(clustered_on,clustered_budget)]);
         let clustered=crate::clustered_lights::Resources::new(gpu,clustered_on,clustered_budget,&scene_tables.buffer,scene_tables.clustered);
@@ -3600,7 +3600,7 @@ impl Renderer {
             sky_vis_bake,
             shade_tiles: std::sync::Mutex::new(Vec::new()),
             shade_game_free: game_free.clone(), shade_constants: shade_constants.clone(), shade_text, style_lighting, style_finish,
-            shader_wind_text: crate::wind::common_source(),
+            shader_wind_text: crate::wind::wind_sources(crate::shaders::source),
             shader_generation: 0,
             shade_features,
             cpu_spans: crate::cpu_spans::Collector::from_env(),
@@ -4665,7 +4665,7 @@ impl Renderer {
             return Err("procedural meadow currently requires a renderer rebuild for shader changes; no lighting pipelines were reloaded".into());
         }
         let snapshot = crate::shaders::Snapshot::load()?;
-        if format!("{}\n{}", snapshot.source("leaf_wind.wgsl"), snapshot.source("wind_common.wgsl")) != self.shader_wind_text {
+        if crate::wind::wind_sources(|name| snapshot.source(name).to_owned()) != self.shader_wind_text {
             return Err("Plant wind affects raster/cull/motion geometry; rebuild the renderer to change it".into());
         }
         let sources = snapshot.lighting(self.style_lighting.as_deref());

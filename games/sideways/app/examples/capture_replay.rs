@@ -282,11 +282,12 @@ fn picked_surface(scene:&render::scene::Scene,camera:&Camera,size:[u32;2],pixel:
     let root=Vec3::new(instance.rows[0][3],instance.rows[1][3],instance.rows[2][3]);
     let replacement=scene.voxel_forest.as_ref().is_some_and(|forest|forest.instances.iter().any(|t|t.meta[0]==owner));
     let shear=if replacement {Vec2::ZERO}else{wind.sample_instance_shear(scene,owner as usize)};
+    let branch = wind.sample_tree_branch(scene, owner as usize, cluster as usize, triangle, &[camera.pos]);
     let packed=scene.tris[(cl.first_tri+triangle) as usize];
     let points:[Vec3;3]=std::array::from_fn(|k|{
         let local=(packed>>(8*k))&255;
         let vertex=&scene.vertices[scene.cluster_verts[(cl.first_vert+local) as usize] as usize];
-        let p=Vec3::from_array(vertex.pos);
+        let p=branch.transform_point3(Vec3::from_array(vertex.pos));
         let mut world=Vec3::new(Vec3::from_slice(&instance.rows[0]).dot(p)+root.x,
             Vec3::from_slice(&instance.rows[1]).dot(p)+root.y,Vec3::from_slice(&instance.rows[2]).dot(p)+root.z);
         world+=Vec3::new(shear.x,0.0,shear.y)*(world.y-root.y);world
@@ -306,6 +307,7 @@ fn picked_surface(scene:&render::scene::Scene,camera:&Camera,size:[u32;2],pixel:
         let local=(packed>>(8*k))&255;
         Vec3::from_array(scene.vertices[scene.cluster_verts[(cl.first_vert+local)as usize]as usize].normal)*weights[k]
     }).sum::<Vec3>();
+    let local_normal = branch.transform_vector3(local_normal);
     let axes:[Vec3;3]=std::array::from_fn(|i|Vec3::new(instance.rows[0][i],instance.rows[1][i],instance.rows[2][i]));
     let mut normal=(0..3).map(|i|axes[i]*local_normal[i]/axes[i].length_squared().max(1e-8)).sum::<Vec3>();
     normal.y-=shear.dot(Vec2::new(normal.x,normal.z));normal=normal.normalize_or_zero();

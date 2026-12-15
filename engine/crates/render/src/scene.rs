@@ -651,9 +651,14 @@ pub struct Scene {
     /// also count as dynamic shadow casters, including temporarily empty slots.
     pub tree_wind_ranges: Vec<std::ops::Range<usize>>,
     /// Baked meshes tagged by register_tree_wind. Foliage instances and
-    /// mixed dynamic slots holding these meshes receive leaf flutter.
+    /// mixed dynamic slots holding these meshes receive branch and leaf motion.
     /// The minimum and forward tiers draw their rest pose.
     pub tree_wind_meshes: Vec<usize>,
+    /// Triangle attachments and local joint records shared by all instances
+    /// of the same baked tree. See wind::baked_rig and baked_branch.wgsl.
+    pub tree_rig: Vec<[u32; 4]>,
+    /// Maximum joint travel in model metres, indexed by mesh.
+    pub tree_wind_bounds: Vec<f32>,
     /// Root-indexed triangles in immutable planted stand instances.
     pub tree_wind_batches: Vec<crate::wind::TreeWindBatch>,
     pub materials: Vec<Material>,
@@ -810,6 +815,7 @@ impl Scene {
         self.graphics.sharp_sprites == other.graphics.sharp_sprites && self.graphics.instance_groups == other.graphics.instance_groups
             && self.stage_sun == other.stage_sun && self.dynamic_instances == other.dynamic_instances
             && self.swarm == other.swarm
+            && self.tree_rig == other.tree_rig && self.tree_wind_bounds == other.tree_wind_bounds
             && self.tree_wind_meshes == other.tree_wind_meshes
             && self.tree_wind_ranges == other.tree_wind_ranges && self.tree_wind_batches == other.tree_wind_batches
             && self.instances.len() == other.instances.len() && self.materials.len() == other.materials.len()

@@ -48,7 +48,7 @@ struct Cluster {
 };
 @group(0) @binding(16) var<storage,read> topology: array<u32>;
 @group(0) @binding(17) var<storage,read> clusters: array<Cluster>;
-@group(0) @binding(18) var<storage,read> motion_tables: array<vec4<u32>>;
+@group(0) @binding(18) var<storage,read> scene_tables: array<vec4<u32>>;
 @group(0) @binding(19) var blade_atlas: texture_2d_array<f32>;
 @group(0) @binding(20) var blade_sampler: sampler;
 struct MotionOut { @location(0) vector: vec2<f32>, @location(1) depth: f32, @location(2) bias: f32 };
@@ -101,13 +101,13 @@ fn previous_skinned_local(owner:u32,local:vec3<f32>,cluster:u32,tri:u32)->vec4<f
 // carry its UV displacement back through the same triangle into model space.
 // Only a moving, resident leaf map needs vertex reads and one atlas sample.
 fn previous_card_local(local: vec3<f32>, cl: Cluster, packed: u32, pulse: vec2<f32>) -> vec3<f32> {
-    let at = motion_tables[0].x + 2u * cl.material;
-    let layer = bitcast<i32>(motion_tables[at].w);
-    let params = motion_tables[at + 1u];
+    let at = scene_tables[0].x + 2u * cl.material;
+    let layer = bitcast<i32>(scene_tables[at].w);
+    let params = scene_tables[at + 1u];
     if !has_leaf_map(params.y, layer, bitcast<f32>(params.z)) { return local; }
     // Same residency floor as normal_lod_floor in the cutout raster.
-    let maps = motion_tables[motion_tables[2].w];
-    if u32(layer) >= maps.z || bitcast<f32>(motion_tables[maps.x + u32(layer)].z) > 0.0 { return local; }
+    let maps = scene_tables[scene_tables[2].w];
+    if u32(layer) >= maps.z || bitcast<f32>(scene_tables[maps.x + u32(layer)].z) > 0.0 { return local; }
 
     var points: array<vec3<f32>, 3>;
     var tex: array<vec2<f32>, 3>;
@@ -138,7 +138,7 @@ fn previous_source_point(owner:u32,world:vec3<f32>,cluster:u32,tri:u32)->vec4<f3
     let slot=member_slot(owner);
     if slot>=arrayLength(&current_instances) || slot>=arrayLength(&previous_instances)
         || slot>=arrayLength(&current_wind) || slot>=arrayLength(&previous_wind) {return vec4<f32>(0.0);}
-    let now=current_at(owner);let old=previous_at(owner);
+    var now=current_at(owner);var old=previous_at(owner);
     if old.cluster_count==0u || now.first_cluster!=old.first_cluster || now.cluster_count!=old.cluster_count
         // Category provenance cannot change geometry or motion history.
         || ((now.flags^old.flags)&~(7u<<24u))!=0u
@@ -158,6 +158,10 @@ fn previous_source_point(owner:u32,world:vec3<f32>,cluster:u32,tri:u32)->vec4<f3
         if cluster >= arrayLength(&clusters) || tri >= clusters[cluster].tri_count { return vec4<f32>(0.0); }
         packed = topology[motion.skin.z + clusters[cluster].first_tri + tri];
         let member = packed >> 24u;
+        // Invert the current posed basis and apply the previous one below.
+        // Batch root heights are not pulses, even below sea level.
+        now = baked_branch(now, clusters[cluster].pad, tri, pulses.x);
+        old = baked_branch(old, clusters[cluster].pad, tri, pulses.y);
         if current.w > 0.0 {
             let first = u32(current.w);
             let last = u32(current_wind[first - 1u].w) - 1u;

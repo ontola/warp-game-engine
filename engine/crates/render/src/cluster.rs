@@ -40,6 +40,8 @@ pub struct GpuCluster {
     /// Bit 0 (CLUSTERS_COARSE_FIRST): this mesh's clusters are sorted by
     /// parent_error, coarsest first (`ClusterMesh::sort_coarse_first`), so the
     /// cull may stop at the first cluster too fine to be needed.
+    /// Bit 1 marks live blades. For baked trees, bits 2..31 are the
+    /// one-based start of this cluster's triangle map in Scene::tree_rig.
     pub order: u32,
 }
 

@@ -90,20 +90,8 @@ fn deform(m:array<vec4<f32>,3>,axis:vec3<f32>,angle:f32,mode:u32)->array<vec4<f3
 // planting scale, since the conservative culling scale varies with yaw.
 fn joint_angle(a:vec4<f32>,pivot:vec2<f32>,root_row:vec3<f32>)->f32 {
  if a.w==0.0 {return a.x*state.wind.z*sin(state.wind.w*a.y+a.z);}
- // growth_angle maps stiffness to a maximum bend of 0.6*(1-stiffness).
- // A longer lever swings more slowly. Keep whole cycles in 120 seconds
- // for a seamless loop, and even the shortest flexible twigs below 1 Hz.
- let flex=clamp(a.x/0.6,0.0,1.0);
- let reach=max(a.w*length(root_row),0.10);
- let cycles=clamp(floor((18.0+48.0*flex)/sqrt(reach)+0.5),7.0,96.0);
  let local=state.wind.w-dot(pivot,state.wind.xy)*(6.28318530718/(120.0*12.0));
- // The common wind front carries the tree. Each joint adds a local
- // response within the original maximum bend and about the same pivot.
- let response=mix(sin(9.0*local),sin(cycles*local+a.z),0.32+0.4*flex);
- // Give a moderate breeze about 50% more travel. This curve increases
- // monotonically from zero to one, keeping the cooked full-wind bounds.
- let drive=state.wind.z*(1.0+0.75*(1.0-state.wind.z));
- return a.x*drive*response;
+ return branch_angle(a.w*length(root_row),a.x,a.z,local,state.wind.z);
 }
 fn pose(root:Root,branch:u32)->array<vec4<f32>,3> {
  // Cook validation bounds ancestry at 64; branch data is shared, not copied

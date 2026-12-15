@@ -100,7 +100,10 @@ fn update_wind(@builtin(global_invocation_id) id: vec3<u32>) {
     let grass = (inst.flags & 24u) != 0u;
     if !tree && !grass && !tree_bit(count + owner) { return; }
     // Mixed dynamic pools opt in by mesh, so slot reuse is safe.
-    let cards = !grass && tree_bit(2u * count + inst.first_cluster);
+    let mesh_at = (2u * count + 31u) / 32u + inst.first_cluster;
+    var rig = 0u;
+    if !grass && mesh_at < arrayLength(&tree_slots) { rig = tree_slots[mesh_at]; }
+    let cards = rig != 0u;
     if !tree && !grass && !cards { return; }
     if wind_voxel_replacement[owner] != 0u
         && (wind_voxel_replacement[owner] & 0xc0000000u) != 0x40000000u { return; }
@@ -115,7 +118,7 @@ fn update_wind(@builtin(global_invocation_id) id: vec3<u32>) {
         let drive = wind.field.z * fade;
         let limit = wind.amplitudes.x * drive;
         let gust = length(shear) / max(limit, 1e-8);
-        // Baked trees have no joints. Carry both wood and cards through a
+        // Carry wood, local branch joints and cards together through a
         // slow flex that grows with height, independently of blade flutter.
         // Stagger adjacent crowns across the wind front. In storm conditions
         // the gust model already supplies its own rebound.
@@ -140,6 +143,14 @@ fn update_wind(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     // Triangle vertices lie in the original instance sphere. Height above the
     // anchor is bounded by |centre.y-root.y|+radius, even for unusual meshes.
-    let displacement = (abs(inst.sphere.y-inst.r1.w)+inst.sphere.w)*length(shear);
+    let bend = length(shear);
+    var displacement = (abs(inst.sphere.y-inst.r1.w)+inst.sphere.w)*bend;
+    if pulse < 0.0 {
+        // Rotation happens before the root shear. Bound the chord of each
+        // hinge by its arc length, including any parent motion.
+        let s = f32(u32(-pulse) >> 18u) / (63.0 * 1.65);
+        let travel = bitcast<f32>(rig & 0x7fffffffu) * inst.scale;
+        displacement += travel * s * (1.0 + 0.75 * (1.0 - s)) * (1.0 + bend);
+    }
     output[owner] = vec4<f32>(shear,displacement,pulse);
 }

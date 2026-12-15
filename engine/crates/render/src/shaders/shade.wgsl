@@ -1334,8 +1334,8 @@ fn xform(inst: Instance, p: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(dot(inst.r0, q), dot(inst.r1, q), dot(inst.r2, q));
 }
 
-fn xform_dir(inst: Instance, d: vec3<f32>) -> vec3<f32> {
-    if (inst.flags & 32u) != 0u {
+fn xform_dir(inst: Instance, d: vec3<f32>, cluster_flags: u32) -> vec3<f32> {
+    if (inst.flags & 32u) != 0u || (cluster_flags >> 2u) != 0u {
         // A scaled assembly root followed by rigid child rotations can have
         // non-orthogonal columns. Match the volume's full affine inverse.
         let ax = vec3<f32>(inst.r0.x, inst.r1.x, inst.r2.x);
@@ -3153,7 +3153,7 @@ fn terrain_coarse(@builtin(global_invocation_id) gid: vec3<u32>) {
         n += vec3<f32>(vertex_f32(v + 3u), vertex_f32(v + 4u), vertex_f32(v + 5u)) * w[k];
         uv += vec2<f32>(vertex_f32(v + 6u), vertex_f32(v + 7u)) * w[k];
     }
-    n = normalize(triangle_wind_normal(gust, xform_dir(inst, n)));
+    n = normalize(triangle_wind_normal(gust, xform_dir(inst, n, cl.pad)));
     let geo_n = normalize(cross(e1, e2));
     // One full-resolution pixel's footprint, as `shade` filters there.
     let px_x = view.inv_view_proj * vec4<f32>(ndc + vec2<f32>(2.0 * view.size.z, 0.0), 1e-4, 1.0);
@@ -3469,10 +3469,11 @@ fn full_pixel(wid: vec3<u32>, lid: vec3<u32>, local: u32) -> FullPixel {
     // their index in bits 16.. and may carry low flag bits of their own).
     let terrain_class = (material(cl.material).flags & 2u) != 0u && ((material(cl.material).flags >> 16u) & 0x3fffu) == 0u;
     if SHADE_CLASS != 0u && terrain_class != (SHADE_CLASS == 1u) { return out; }
-    let inst = instance_at(vis.x);
+    let owner = instance_at(vis.x);
+    let inst = baked_branch(owner, cl.pad, tri, wind_coefficients[member_slot(vis.x)].w);
     irradiance_receiver_radius = select(0.0, 0.5, (inst.flags & 64u) != 0u);
     let packed = tri_word(cl.first_tri + tri);
-    let gust = triangle_wind(member_slot(vis.x), inst.r1.w, packed);
+    let gust = triangle_wind(member_slot(vis.x), owner.r1.w, packed);
     var vi: array<u32, 3>;
     for (var k = 0u; k < 3u; k++) {
         vi[k] = vtx(cluster_vert(cl.first_vert + ((packed >> (8u * k)) & 0xffu)));
@@ -3505,7 +3506,7 @@ fn full_pixel(wid: vec3<u32>, lid: vec3<u32>, local: u32) -> FullPixel {
     }
     if blade_pose.w != 0.0 { n = live_leaf_turn(n, blade_pose.w); }
     let authored_normal = n;
-    n = normalize(triangle_wind_normal(gust, xform_dir(inst, n)));
+    n = normalize(triangle_wind_normal(gust, xform_dir(inst, n, cl.pad)));
     let geo_n = normalize(cross(e1, e2));
     sun_receiver_tri[0]=p0;sun_receiver_tri[1]=p1;sun_receiver_tri[2]=p2;
     sun_receiver_tri_set=true;
@@ -3522,7 +3523,7 @@ fn full_pixel(wid: vec3<u32>, lid: vec3<u32>, local: u32) -> FullPixel {
         var turn = 0.0;
         for (var k = 0u; k < 3u; k++) {
             let v = vi[k];
-            let nk = normalize(xform_dir(inst, vec3<f32>(vertex_f32(v + 3u), vertex_f32(v + 4u), vertex_f32(v + 5u))));
+            let nk = normalize(xform_dir(inst, vec3<f32>(vertex_f32(v + 3u), vertex_f32(v + 4u), vertex_f32(v + 5u)), cl.pad));
             turn = max(turn, abs(dot(nk, light.sun_dir.xyz) - facing));
         }
         let sun_side = vec3<f32>(dot(p0, light.sun_dir.xyz), dot(p1, light.sun_dir.xyz), dot(p2, light.sun_dir.xyz));
@@ -4438,10 +4439,11 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
         textureStore(out_hdr,px,vec4<f32>(visible_background_radiance(dir),1.0));return SimpleSurface();
     }
     if SHADE_PROBE == 1u { textureStore(out_hdr,px,vec4<f32>(vec3<f32>(f32(id&255u)/255.0),1.0)); return SimpleSurface(); }
-    let vis=visible[id>>7u];let cl=clusters[vis.y];let inst=instance_at(vis.x);
+    let vis=visible[id>>7u];let cl=clusters[vis.y];let owner=instance_at(vis.x);
+    let inst = baked_branch(owner, cl.pad, id & 127u, wind_coefficients[member_slot(vis.x)].w);
     irradiance_receiver_radius = select(0.0, 0.5, (inst.flags & 64u) != 0u);
     let packed=tri_word(cl.first_tri+(id&127u));
-    let gust = triangle_wind(member_slot(vis.x), inst.r1.w, packed);
+    let gust = triangle_wind(member_slot(vis.x), owner.r1.w, packed);
     var points:array<vec3<f32>,3>;var normals:array<vec3<f32>,3>;var uvs:array<vec2<f32>,3>;
     var local_points:array<vec3<f32>,3>;
     let blade_pose = source_blade_pose(vis.x, inst, cl.pad, cluster_vert(cl.first_vert+(packed&255u))*8u);
@@ -4459,7 +4461,7 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
     let p=points[0]*b0+points[1]*b1+points[2]*b2;
     var authored=normals[0]*b0+normals[1]*b1+normals[2]*b2;
     if blade_pose.w != 0.0 { authored = live_leaf_turn(authored, blade_pose.w); }
-    var n=normalize(triangle_wind_normal(gust,xform_dir(inst,authored)));
+    var n=normalize(triangle_wind_normal(gust,xform_dir(inst,authored,cl.pad)));
     if dot(n,dir)>0.0 {n=-n;}
     if SHADE_PROBE == 2u { textureStore(out_hdr,px,vec4<f32>(n*0.5+0.5,1.0)); return SimpleSurface(); }
     let m=material(cl.material);var base=m.tint;

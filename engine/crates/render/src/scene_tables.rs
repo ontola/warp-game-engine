@@ -5,7 +5,7 @@
 //! where the aux words start and how many, where cluster vertices and
 //! triangles start in the topology buffer, topology.rs; where the copied
 //! terrain hierarchy, foliage sun page table, voxel crown replacement
-//! words and the material extension start), then each table packed as its
+//! words and the material extension start), then the baked tree rig, each table packed as its
 //! GPU struct, then `Scene::aux`, the voxel crown replacement words, the
 //! material extension (material_maps.rs: texture layer maps and residency,
 //! material weathering layers), then the copies, then the clustered light
@@ -38,12 +38,15 @@ pub(crate) struct SceneTables {
 }
 
 impl SceneTables {
-    pub fn new(gpu: &Gpu, materials: &[Material], cars: &[GpuCarMaterial], solids: &[GpuSolidOccluder], aux: &[u32], replacement: &[u32], extension: &crate::material_maps::Extension, topology: [u32; 2], copies: [u64; 3]) -> Self {
+    pub fn new(gpu: &Gpu, materials: &[Material], cars: &[GpuCarMaterial], solids: &[GpuSolidOccluder], tree_rig: &[[u32; 4]], aux: &[u32], replacement: &[u32], extension: &crate::material_maps::Extension, topology: [u32; 2], copies: [u64; 3]) -> Self {
         let vec4s = |bytes: usize| (bytes / 16) as u32;
         let m = vec4s(std::mem::size_of_val(materials)).max(2);
         let c = vec4s(std::mem::size_of_val(cars));
         let s = vec4s(std::mem::size_of_val(solids));
-        let aux_at = HEADER + m + c + s;
+        // Rig addresses in cluster.order start immediately after the fixed
+        // header. All other tables already use offsets from the header.
+        let materials_at = HEADER + tree_rig.len() as u32;
+        let aux_at = materials_at + m + c + s;
         let aux_vec4s = (aux.len() as u32).div_ceil(4).max(1);
         let replacement_at = aux_at + aux_vec4s;
         let extension_at = replacement_at + (replacement.len() as u32).div_ceil(4).max(1);
@@ -52,10 +55,11 @@ impl SceneTables {
         let sun_at = terrain_at + (copies[0].div_ceil(16) as u32);
         let clustered_at = sun_at + (copies[1].div_ceil(16) as u32);
         let end = clustered_at + (copies[2].div_ceil(16) as u32);
-        let header = [HEADER, HEADER + m, HEADER + m + c, solids.len() as u32, aux_at, aux.len() as u32, topology[0], topology[1], terrain_at, sun_at, replacement_at, extension_at];
+        let header = [materials_at, materials_at + m, materials_at + m + c, solids.len() as u32, aux_at, aux.len() as u32, topology[0], topology[1], terrain_at, sun_at, replacement_at, extension_at];
         let mut bytes: Vec<u8> = bytemuck::cast_slice(&header).to_vec();
+        bytes.extend_from_slice(bytemuck::cast_slice(tree_rig));
         bytes.extend_from_slice(bytemuck::cast_slice(materials));
-        bytes.resize(16 * (HEADER + m) as usize, 0);
+        bytes.resize(16 * (materials_at + m) as usize, 0);
         bytes.extend_from_slice(bytemuck::cast_slice(cars));
         bytes.extend_from_slice(bytemuck::cast_slice(solids));
         debug_assert_eq!(bytes.len(), 16 * aux_at as usize);
@@ -69,7 +73,7 @@ impl SceneTables {
         bytes.resize(16 * end as usize, 0);
         let buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("scene tables"), contents: &bytes,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST });
-        SceneTables { buffer, materials: 16 * u64::from(HEADER), cars: 16 * u64::from(HEADER + m), aux: 16 * u64::from(aux_at), aux_words: aux.len(),
+        SceneTables { buffer, materials: 16 * u64::from(materials_at), cars: 16 * u64::from(materials_at + m), aux: 16 * u64::from(aux_at), aux_words: aux.len(),
             terrain: 16 * u64::from(terrain_at), sun: 16 * u64::from(sun_at), clustered: 16 * u64::from(clustered_at),
             layer_maps: 16 * u64::from(extension_at + extension.layers_offset()),
             material_layers: 16 * u64::from(extension_at + extension.materials_offset()),

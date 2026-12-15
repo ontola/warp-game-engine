@@ -63,7 +63,7 @@ pub(crate) fn raster_source() -> String {
     format!(
         "{}\n{}\n{}\n{}",
         crate::shaders::game_mask(),
-        crate::wind::common_source(),
+        crate::wind::wind_sources(crate::shaders::source),
         include_str!("shaders/grass_common.wgsl"),
         concat!(include_str!("shaders/virtual_member.wgsl"), "\n", include_str!("shaders/lod_coverage.wgsl"), "\n", include_str!("shaders/raster.wgsl"))
     )

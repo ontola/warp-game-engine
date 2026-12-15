@@ -199,7 +199,8 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut 
             p = vec4<f32>(live_leaf_point(p.xyz, blade_pose), 1.0);
         }
     }
-    let rest = vec3<f32>(dot(inst.r0, p), dot(inst.r1, p), dot(inst.r2, p));
+    let posed = baked_branch(inst, cl.pad, tri, wind_coefficients[member_slot(vis.x)].w);
+    let rest = vec3<f32>(dot(posed.r0, p), dot(posed.r1, p), dot(posed.r2, p));
     var w = triangle_wind_position(triangle_wind(member_slot(vis.x), inst.r1.w, packed), rest);
     w = needle_widen(w, vec2<f32>(vertex_f32(v + 6u), vertex_f32(v + 7u)), inst);
     o.pos = view.view_proj * vec4<f32>(w, 1.0);

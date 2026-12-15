@@ -27,6 +27,21 @@ fn card_leaves_flutter_inside_shared_wind_bounds() {
     let storage = |contents: &[u8]| gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: None, contents, usage: Usage::STORAGE,
     });
+    // A branch and its lateral. Rig addresses are one-based relative
+    // to the end of the three-vec4 scene header, as in SceneTables.
+    scene.tree_rig = vec![
+        [0., 8., 0., 0.8f32].map(f32::to_bits),
+        [2f32.to_bits(), 0.11f32.to_bits(), 0, 0],
+        [1., 9., 0., 2.5f32].map(f32::to_bits),
+        [1f32.to_bits(), 0.15f32.to_bits(), 1, std::f32::consts::FRAC_PI_2.to_bits()],
+        [3, 3, 0, 0],
+    ];
+    let card = scene.clusters.iter().position(|c| c.material == leaf.material).unwrap();
+    scene.clusters[card].order |= 5 << 2;
+    scene.tree_wind_bounds[mesh] = 0.4;
+    let mut tables = vec![[0u32; 4]; 3];
+    tables.extend_from_slice(&scene.tree_rig);
+    let tables = storage(bytemuck::cast_slice(&tables));
     let wind = WindRenderer::for_scene(&gpu, &storage(bytemuck::cast_slice(&scene.instances)), &storage(&[0; 4]), &scene).unwrap();
     let buffer = |size, usage| gpu.device.create_buffer(&wgpu::BufferDescriptor {
         label: None, size, usage, mapped_at_creation: false,
@@ -55,6 +70,9 @@ fn card_leaves_flutter_inside_shared_wind_bounds() {
     // Treat each snapshot as an owner. Exercise the same triangle lookup and
     // deformation as raster and shadow passes, with a single GPU readback.
     let source = format!(r#"{}
+        struct Instance {{ r0: vec4<f32>, r1: vec4<f32>, r2: vec4<f32>, scale: f32 }}
+        @group(0) @binding(1) var<storage, read> scene_tables: array<vec4<u32>>;
+        {}
         @group(0) @binding(0) var<storage, read_write> results: array<vec4<f32>>;
         @compute @workgroup_size(128) fn probe(@builtin(local_invocation_index) i: u32) {{
             if i >= arrayLength(&wind_coefficients) {{ return; }}
@@ -73,12 +91,17 @@ fn card_leaves_flutter_inside_shared_wind_bounds() {
             // translation cannot pass this relative travel check.
             let peer = leaf_lookup(pulse, tag, vec4<f32>(blade.xyz, 0.65));
             let long = leaf_lookup(pulse, tag, vec4<f32>(1., 1., 1., 0.4));
-            results[5u*i] = vec4<f32>(a.xz, b.xz);
-            results[5u*i+1u] = wind_coefficients[i];
-            results[5u*i+2u] = vec4<f32>(root.xy, twig.xy);
-            results[5u*i+3u] = vec4<f32>(slow.xy, slow.z, fast.z);
-            results[5u*i+4u] = vec4<f32>(peer.xy, slow.w, length(long.xy));
-        }}"#, common_source());
+            results[6u*i] = vec4<f32>(a.xz, b.xz);
+            results[6u*i+1u] = wind_coefficients[i];
+            results[6u*i+2u] = vec4<f32>(root.xy, twig.xy);
+            results[6u*i+3u] = vec4<f32>(slow.xy, slow.z, fast.z);
+            results[6u*i+4u] = vec4<f32>(peer.xy, slow.w, length(long.xy));
+            let rest = Instance(vec4<f32>(1,0,0,0), vec4<f32>(0,1,0,0), vec4<f32>(0,0,1,0), 1.0);
+            let joint = baked_branch(rest, 5u << 2u, 0u, pulse);
+            let p = vec4<f32>(1,9,1,1);
+            let bent = vec3<f32>(dot(joint.r0,p), dot(joint.r1,p), dot(joint.r2,p));
+            results[6u*i+5u] = vec4<f32>(bent - p.xyz, 0.0);
+        }}"#, common_source(), branch_source());
     let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: None, source: wgpu::ShaderSource::Wgsl(source.into()),
     });
@@ -86,12 +109,13 @@ fn card_leaves_flutter_inside_shared_wind_bounds() {
         label: None, layout: None, module: &module, entry_point: Some("probe"),
         compilation_options: Default::default(), cache: None,
     });
-    let bytes = COUNT as u64 * 80;
+    let bytes = COUNT as u64 * 96;
     let output = buffer(bytes, Usage::STORAGE | Usage::COPY_SRC);
     let read = buffer(bytes, Usage::COPY_DST | Usage::MAP_READ);
     let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: None, layout: &pipeline.get_bind_group_layout(0), entries: &[
             wgpu::BindGroupEntry { binding: 0, resource: output.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: tables.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 12, resource: history.as_entire_binding() },
         ],
     });
@@ -107,12 +131,12 @@ fn card_leaves_flutter_inside_shared_wind_bounds() {
     read.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
     gpu.wait();
     let data = read.slice(..).get_mapped_range().unwrap();
-    let rows: &[[f32; 20]] = bytemuck::cast_slice(&data);
-    assert_eq!(rows[SAMPLES], [0.; 20], "frozen");
+    let rows: &[[f32; 24]] = bytemuck::cast_slice(&data);
+    assert_eq!(rows[SAMPLES], [0.; 24], "frozen");
     assert_ne!(rows[SAMPLES + 1][7], 0., "second camera wakes the leaves");
     assert_eq!(rows[SAMPLES + 2][7], 0., "distant flutter fades first");
     assert!(rows[SAMPLES + 2][6] > 0., "wood still sways at 50 m");
-    assert_eq!(rows[SAMPLES + 3], [0.; 20], "wind off clears both modes");
+    assert_eq!(rows[SAMPLES + 3], [0.; 24], "wind off clears both modes");
     let samples = &rows[..SAMPLES];
     let mut peak = 0f32;
     let mut relative = 0f32;
@@ -150,7 +174,12 @@ fn card_leaves_flutter_inside_shared_wind_bounds() {
         let wind = WindState { strength: 0.35, time_seconds: i as f64 / 60., ..state };
         let picked = wind.sample_instance_shear(&scene, 0);
         assert!(picked.distance(Vec2::new(r[4], r[5])) < 1e-6, "CPU/GPU card wind at {i}");
+        let rest = Vec3::new(1., 9., 1.);
+        let branch = wind.sample_tree_branch(&scene, 0, card, 0, &[]);
+        let offset = branch.transform_point3(rest) - rest;
+        assert!(offset.distance(Vec3::from_slice(&r[20..23])) < 2e-5, "CPU/GPU fork at {i}");
         let tip = Vec2::new(r[0], r[1]);
+        assert!(offset.length() + tip.length() <= r[6] + 1e-5);
         let lateral = tip.dot(crosswind);
         low = low.min(lateral);
         high = high.max(lateral);
@@ -158,6 +187,8 @@ fn card_leaves_flutter_inside_shared_wind_bounds() {
         assert!(tip.length() <= 10. * 0.35 * state.tree_shear + 1e-6);
         last = tip;
     }
+    assert!(samples.iter().any(|r| Vec3::from_slice(&r[20..23]).length() > 0.01));
+    assert_eq!(rows[SAMPLES + 2][20..23], [0.; 3], "branch stops before the trunk");
     eprintln!("lateral wood travel at 10 m: {:.1} cm", (high - low) * 100.);
     assert!((0.045..0.080).contains(&(high - low)));
 }

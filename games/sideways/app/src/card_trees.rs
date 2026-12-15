@@ -232,24 +232,38 @@ mod tests {
             let mesh = &scene.meshes[mesh];
             let first = mesh.first_cluster as usize;
             let cs = &scene.clusters[first..first + mesh.cluster_count as usize];
-            // The high byte drives only leaves. The same corner always
-            // follows the same motion, even across a cluster boundary.
+            // Both halves of a leaf card need the same phase and joint,
+            // even when a cluster boundary crosses the diagonal.
             let mut corners = std::collections::BTreeMap::new();
+            let mut wood: [std::collections::BTreeSet<u32>; 2] = Default::default();
+            let mut leaves: [std::collections::BTreeSet<u32>; 2] = Default::default();
             for c in cs {
-                let foliage = scene.materials[c.material as usize].flags & THIN_FOLIAGE != 0;
+                let material = &scene.materials[c.material as usize];
+                let foliage = material.flags & THIN_FOLIAGE != 0;
+                let tier = usize::from(c.parent_error > 1e30);
                 let start = c.first_tri as usize;
-                for &packed in &scene.tris[start..start + c.tri_count as usize] {
+                for (tri, &packed) in scene.tris[start..start + c.tri_count as usize].iter().enumerate() {
                     let tag = packed >> 24;
                     assert_eq!(tag != 0, foliage);
+                    let joint = scene.tree_branch_id(c, tri as u32);
+                    if joint != 0 {
+                        if foliage { leaves[tier].insert(joint); }
+                        if material.layer == BARK_LAYER { wood[tier].insert(joint); }
+                    }
                     for i in [0, 8, 16] {
                         let corner = c.first_vert + ((packed >> i) & 255u32);
                         let vertex = scene.cluster_verts[corner as usize];
-                        assert_eq!(*corners.entry(vertex).or_insert(tag), tag);
+                        let motion = (tag, if foliage { joint } else { 0 });
+                        assert_eq!(*corners.entry(vertex).or_insert(motion), motion, "{stats}");
                     }
                 }
             }
-            // Every cut, near and far, keeps alpha-tested cards: no closed crowns.
+            assert!(leaves[0].len() > 1, "single near crown joint in {stats}");
+            // The distant model can have just one simplified limb.
             for coarse in [false, true] {
+                let tier = usize::from(coarse);
+                assert!(!leaves[tier].is_empty(), "no mobile leaves for coarse={coarse} in {stats}");
+                assert!(leaves[tier].is_subset(&wood[tier]), "unsupported leaf for coarse={coarse} in {stats}");
                 let mut materials = cs.iter().filter(|c| (c.parent_error > 1e30) == coarse)
                     .map(|c| &scene.materials[c.material as usize]);
                 let leaf = ALPHA_TEST | THIN_FOLIAGE | TWO_SIDED;

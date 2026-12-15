@@ -55,16 +55,38 @@ and age. Both detail levels draw their wood and foliage from the same plant.
 
 ### Wind on baked trees
 
-On registered baked trees, the trunk and each folded card share a slow,
-root-anchored shear. The crown sways along and across the travelling
-gust at 0.36 and 0.56 Hz. Excursion increases with height and stays
-within the tree's shear limit. In strong wind this extra motion fades
-as the storm model takes over. Every branch in a baked mesh shares
-one sway phase per owner. The wood painted into a card follows it.
-Within the card, leaves and needles turn around their own projected
-attachments. Local movement scales with distance from the attachment,
-independently of tree height. For picking a single unbatched owner,
-`WindState::sample_instance_shear` reproduces the pose before camera fade.
+The full renderer layers three movements on a registered tree.
+
+- A root-anchored shear carries the wood and crown along and across the
+  travelling gust at 0.36 and 0.56 Hz. Excursion increases with height
+  and stays within the tree's shear limit. In strong wind this extra
+  motion fades as the storm model takes over.
+- Main branches pivot at their forks. A side branch inherits its
+  support's rotation and turns about its own base. Smaller twigs follow
+  that second joint. The GPU forest and baked trees share
+  `branch_wind.wgsl`. Reach and flexibility determine how quickly each
+  branch responds to the gust. Long branches swing more slowly.
+- Folded foliage cards follow their supporting wood. Within a card,
+  leaves and needles turn around individual projected attachments.
+  Excursion scales with distance from that attachment.
+
+`Scene::register_tree_wind` builds one rig per mesh from the woodland
+baker's connected rings of bark vertices. The flat foot stays rooted.
+The rest of the hierarchy is inferred by fitting each branch base to
+a supporting stem, visiting thicker stems first. Each pair of crossed
+cards follows the nearest stem to its centre. Separate trees in a
+stand and separate detail levels have independent assignments.
+A single trunk or geometry without recognizable sweeps keeps the
+root sway and any available leaf flutter. No extra glTF data is needed.
+
+A cluster points into the shared scene tables, where a triangle selects
+a joint and its optional parent. Rasterization, shadows and shading use
+the same rotations. Motion vectors evaluate both frame poses. Culling
+adds the maximum arc travel of both joints to the shear allowance.
+To pick a triangle on a single unbatched owner, apply
+`WindState::sample_tree_branch` in model space before the instance
+transform and root shear. An empty camera list gives the near pose.
+`WindState::sample_instance_shear` samples the shear before camera fade.
 
 The standard cook rasterizes a 512 by 512 linear RGBA image alongside
 the colour atlas. It records the foremost blade's projected offset from
@@ -89,14 +111,14 @@ cycle out of phase, so the light changes even as the tip reverses direction.
 Strength changes the excursion, which falls to zero in calm air.
 The turn parameter is capped at 0.44 for both swing and roll.
 
-With the default distance settings, fine motion on baked trees
-fades from 12 to 36 metres from the nearest camera to the crown bounds.
-Wood sway fades from 60 to 90 metres. Raster and shadow passes rotate
+With the default distance settings, branch rotations and blade flutter
+on baked trees fade from 12 to 36 metres from the nearest camera to the crown bounds.
+Root sway fades from 60 to 90 metres. Raster and shadow passes rotate
 the lookup around the projected base, limiting the angle on longer
 levers to keep travel inside four motion texels. Shading follows the
-same texture coordinates and tilts the smooth normal. Motion vectors convert the difference between
-successive lookups back to a displacement on the triangle. The card
-remains inside the original sway bounds. This is a projection of the
+same texture coordinates and tilts the smooth normal. Motion vectors
+convert the difference between successive lookups back to a displacement
+on the moving triangle. Leaf flutter stays inside the card. This is a projection of the
 visible layer, so overlaps and silhouettes are approximate.
 
 ### Sharing the foliage atlas

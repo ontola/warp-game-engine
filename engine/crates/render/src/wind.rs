@@ -11,6 +11,8 @@ use glam::{Vec2, Vec3};
 use std::sync::Mutex;
 use wgpu::util::DeviceExt;
 
+mod baked_rig;
+
 const PERIOD: f64 = 120.0;
 pub(crate) const STORM_PERIOD: f64 = 1920.0;
 
@@ -47,6 +49,19 @@ impl Default for WindState {
             strength: 0.0, tree_shear: 0.025, grass_shear: 0.4 }
     }
 }
+// CPU counterpart of branch_wind.wgsl for picking and pose diagnostics.
+pub(crate) fn branch_cycles(angle: f32, reach: f32) -> f32 {
+    let flex = (angle / 0.6).clamp(0., 1.);
+    ((18. + 48. * flex) / reach.max(0.10).sqrt() + 0.5).floor().clamp(7., 96.)
+}
+
+pub(crate) fn branch_angle(reach: f32, max_angle: f32, phase: f32, local: f32, strength: f32) -> f32 {
+    let cycles = branch_cycles(max_angle, reach);
+    let mix = 0.32 + 0.4 * (max_angle / 0.6).clamp(0., 1.);
+    let wave = (1. - mix) * (9. * local).sin() + mix * (cycles * local + phase).sin();
+    max_angle * strength * (1. + 0.75 * (1. - strength)) * wave
+}
+
 impl WindState {
     pub fn validated(&self) -> Result<Self, String> {
         if !self.time_seconds.is_finite() || !self.direction.is_finite()
@@ -76,21 +91,75 @@ impl WindState {
         self.shear_at(root, grass, false)
     }
 
-    /// Reconstruct the wind of a single, non-batched owner for picking.
-    /// Like sample_shear, this is before the optional camera fade. Match
-    /// update_wind's mesh check even when a dynamic slot changes contents.
-    pub fn sample_instance_shear(&self, scene: &crate::scene::Scene, owner: usize) -> Vec2 {
+    // Match update_wind when a moving slot swaps meshes or a static owner
+    // references the same tree. The pair selects grass and baked tree wind.
+    fn wind_kind(scene: &crate::Scene, owner: usize) -> Option<(bool, bool)> {
         use crate::scene::{FOLIAGE, LIVE_GRASS, PART_WIND, WIND_GRASS};
-        let Some(inst) = scene.instances.get(owner) else { return Vec2::ZERO; };
-        if inst.cluster_count == 0 || inst.flags & PART_WIND != 0 { return Vec2::ZERO; }
+        let inst = scene.instances.get(owner)?;
+        if inst.cluster_count == 0 || inst.flags & PART_WIND != 0 { return None; }
         let grass = inst.flags & (LIVE_GRASS | WIND_GRASS) != 0;
         let tree = inst.flags & FOLIAGE != 0 || scene.tree_wind_ranges.iter().any(|r| r.contains(&owner));
         let cards = !grass && (tree || scene.dynamic_instances.iter().any(|r| r.contains(&owner)))
             && scene.tree_wind_meshes.iter().any(|&mesh| scene.meshes.get(mesh)
                 .is_some_and(|m| m.first_cluster == inst.first_cluster));
-        if !grass && !tree && !cards { return Vec2::ZERO; }
+        (grass || tree || cards).then_some((grass, cards))
+    }
+
+    /// Reconstruct the wind of a single, non-batched owner for picking.
+    /// Like sample_shear, this is before the optional camera fade. Match
+    /// update_wind's mesh check even when a dynamic slot changes contents.
+    pub fn sample_instance_shear(&self, scene: &crate::scene::Scene, owner: usize) -> Vec2 {
+        let Some((grass, cards)) = Self::wind_kind(scene, owner) else { return Vec2::ZERO; };
+        let inst = &scene.instances[owner];
         let root = Vec3::new(inst.rows[0][3], inst.rows[1][3], inst.rows[2][3]);
         self.shear_at(root, grass, cards)
+    }
+
+    /// Branch in model space for a triangle on an ordinary baked tree.
+    /// Apply this before the owner transform and root sway. An empty camera
+    /// list samples the unfaded near pose. See baked_branch.wgsl.
+    pub fn sample_tree_branch(&self, scene: &crate::Scene, owner: usize, cluster: usize,
+        triangle: u32, cameras: &[Vec3]) -> glam::Affine3A {
+        use glam::{Affine3A, Quat};
+        use std::f32::consts::TAU;
+        let rest = Affine3A::IDENTITY;
+        let Some(inst) = scene.instances.get(owner) else { return rest; };
+        let Some(cl) = scene.clusters.get(cluster) else { return rest; };
+        if self.strength <= 0. || self.tree_shear <= 0.
+            || cluster < inst.first_cluster as usize || cluster - inst.first_cluster as usize >= inst.cluster_count as usize {
+            return rest;
+        }
+        let id = scene.tree_branch_id(cl, triangle);
+        if id == 0 || !matches!(Self::wind_kind(scene, owner), Some((_, true))) { return rest; }
+        let Ok(state) = self.validated() else { return rest; };
+        let root = Vec3::new(inst.rows[0][3], inst.rows[1][3], inst.rows[2][3]);
+        let xz = Vec2::new(root.x, root.z);
+        let mut fade = 1.;
+        if !cameras.is_empty() {
+            if let Some(freeze) = WindFreeze::configured(crate::switches::WIND_FREEZE.get().as_deref()) {
+                let [x, _, z, r] = inst.sphere;
+                let near = cameras.iter().map(|p| Vec2::new(x-p.x, z-p.z).length() - r).fold(f32::INFINITY, f32::min);
+                fade = freeze.factor(root, cameras) * (1. - smooth((near - 12.) / 24.));
+            }
+        }
+        let t = phase(&state);
+        let gust = gust_at::<false>(xz, state.direction, t, state.strength).load.length();
+        let drive = state.strength * fade * (0.72 + 0.28 * gust);
+        let strength = ((drive * 1.65).min(1.) * 63.).round() / (63. * 1.65);
+        if strength == 0. { return rest; }
+        let wave = t - xz.dot(state.direction) * (TAU / (PERIOD as f32 * GUST_SPEED_MPS));
+        let local = ((wave / TAU).rem_euclid(1.) * 262144.).floor() * (TAU / 262144.);
+        let joint = |id: u32| {
+            let [x, y, z, offset] = scene.tree_rig[id as usize - 1].map(f32::from_bits);
+            let [reach, max_angle, _, heading] = scene.tree_rig[id as usize].map(f32::from_bits);
+            let angle = branch_angle(reach * inst.scale, max_angle, offset, local, strength);
+            let axis = Vec3::new(-heading.sin(), 0., heading.cos());
+            let rot = Quat::from_axis_angle(axis, angle);
+            let pivot = Vec3::new(x, y, z);
+            Affine3A::from_rotation_translation(rot, pivot - rot * pivot)
+        };
+        let parent = scene.tree_rig[id as usize][2];
+        if parent == 0 { joint(id) } else { joint(parent) * joint(id) }
     }
 
     fn shear_at(&self, root: Vec3, grass: bool, cards: bool) -> Vec2 {
@@ -329,7 +398,16 @@ fn spray_tag(corners: [(Vec2, Vec3); 3]) -> u32 {
 }
 
 impl crate::scene::Scene {
-    /// Enable sway and local flutter on an ordinary baked tree. Only trees
+    /// Shared baked joint for a cluster-local triangle. Zero follows only
+    /// the root. The same id on wood and foliage means they move together.
+    pub fn tree_branch_id(&self, cluster: &crate::cluster::GpuCluster, triangle: u32) -> u32 {
+        let base = cluster.order >> 2;
+        if base == 0 || triangle >= cluster.tri_count { return 0; }
+        self.tree_rig.get((base - 1 + triangle / 4) as usize)
+            .map_or(0, |row| row[(triangle % 4) as usize])
+    }
+
+    /// Enable sway, branch joints and local flutter on a baked tree. Only trees
     /// with bark and leaf cards qualify. Terminal stand batches already use
     /// the upper triangle byte for member addresses and keep their own wind.
     pub fn register_tree_wind(&mut self, mesh: usize) {
@@ -357,6 +435,9 @@ impl crate::scene::Scene {
             }
         }
         if tagged && !self.tree_wind_meshes.contains(&mesh) {
+            let travel = baked_rig::register(self, mesh);
+            if self.tree_wind_bounds.len() <= mesh { self.tree_wind_bounds.resize(mesh + 1, 0.); }
+            self.tree_wind_bounds[mesh] = travel;
             self.tree_wind_meshes.push(mesh);
         }
     }
@@ -391,9 +472,16 @@ fn tree_mask(scene: &crate::scene::Scene) -> Result<Vec<u32>, String> {
         if slot >= count { return Err("dynamic slot outside wind instance pool".into()); }
         mark(count + slot);
     }
+    // Mesh starts follow the two slot bitsets. The sign bit opts in even
+    // when there's only one stem and no additional travel to reserve.
+    let starts = (2 * count).div_ceil(32);
     for &id in &scene.tree_wind_meshes {
         let mesh = scene.meshes.get(id).ok_or("tree wind mesh outside scene")?;
-        if mesh.cluster_count > 0 { mark(2 * count + mesh.first_cluster as usize); }
+        if mesh.cluster_count == 0 { continue; }
+        let at = starts + mesh.first_cluster as usize;
+        if at >= mask.len() { mask.resize(at + 1, 0); }
+        let bound = scene.tree_wind_bounds.get(id).copied().unwrap_or_default();
+        mask[at] = bound.to_bits() | 0x8000_0000;
     }
     Ok(mask)
 }
@@ -559,6 +647,15 @@ impl WindRenderer {
     }
 }
 
+pub(crate) fn branch_source() -> String {
+    format!("{}\n{}", crate::shaders::source("branch_wind.wgsl"), crate::shaders::source("baked_branch.wgsl"))
+}
+
+pub(crate) fn wind_sources(source: impl Fn(&str) -> String) -> String {
+    ["leaf_wind.wgsl", "wind_common.wgsl", "branch_wind.wgsl", "baked_branch.wgsl"].map(source).join("\n")
+}
+
+#[cfg(test)]
 pub(crate) fn common_source() -> String {
     format!("{}\n{}", crate::shaders::source("leaf_wind.wgsl"), crate::shaders::source("wind_common.wgsl"))
 }
@@ -646,7 +743,7 @@ mod tests {
         let mask = tree_mask(&scene).unwrap();
         let bit = |i: usize| mask.get(i / 32).is_some_and(|word| word & (1 << (i % 32)) != 0);
         let active = |owner: usize, mesh: usize| bit(owner) ||
-            (bit(count + owner) && bit(2 * count + scene.meshes[mesh].first_cluster as usize));
+            (bit(count + owner) && mask[(2 * count).div_ceil(32) + scene.meshes[mesh].first_cluster as usize] != 0);
         assert!(active(1, 0)); // Dedicated tree slot
         assert!(active(34, 1));
         assert!(!active(34, 0)); // Slot now contains a prop

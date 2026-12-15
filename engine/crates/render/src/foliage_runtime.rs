@@ -10,6 +10,10 @@ use wgpu::util::DeviceExt;
 #[path = "live_blades.rs"]
 mod live_blades;
 
+pub(crate) fn materialize_shader() -> String {
+    format!("{}\n{}", crate::shaders::source("branch_wind.wgsl"), include_str!("shaders/foliage_materialize.wgsl"))
+}
+
 /// World placement independent of any camera, renderer tier or CPU near pool.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RootPlacement {
@@ -579,7 +583,7 @@ impl Runtime {
                 (bind,pl)};
             let (bind,pl)=group("layout forest materialize",&[0,1,3,5,6,8,9,10,13,16]);
             let (pose_bind,pose_pl)=group("layout forest poses",&[0,1,3,5,10,13,14,16]);
-            let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("GPU forest materialization"),source:wgpu::ShaderSource::Wgsl(include_str!("shaders/foliage_materialize.wgsl").into())});
+            let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("GPU forest materialization"),source:wgpu::ShaderSource::Wgsl(materialize_shader().into())});
             let pipeline=gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {label:Some("GPU forest materialization"),layout:Some(&pl),module:&module,entry_point:Some("materialize"),compilation_options:Default::default(),cache:gpu.pipeline_cache()});
             let pose_pipelines=["prepare_root_poses","request_poses","evaluate_poses"].map(|entry|gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {label:Some(entry),layout:Some(&pose_pl),module:&module,entry_point:Some(entry),compilation_options:Default::default(),cache:gpu.pipeline_cache()}));
             let empty_depth=gpu.device.create_texture(&wgpu::TextureDescriptor {label:Some("GPU forest conservative depth"),size:wgpu::Extent3d {width:1,height:1,depth_or_array_layers:1},mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format:wgpu::TextureFormat::R32Float,usage:wgpu::TextureUsages::TEXTURE_BINDING,view_formats:&[]}).create_view(&Default::default());
@@ -836,20 +840,12 @@ impl Runtime {
         assert!(representation_raster_work([0,1,3,0],&branch,&counts).is_err());
         assert!(exact_work((1<<24)+1).is_err());assert_eq!(exact_work(1<<24).unwrap(),16777216.);
     }
-    // Reference for both the shared GPU pose cache and its serial fallback.
-    fn branch_cycles(angle: f32, length: f32) -> f32 {
-        let flex = (angle / 0.6).clamp(0.0, 1.0);
-        ((18.0 + 48.0 * flex) / length.max(0.10).sqrt() + 0.5).floor().clamp(7.0, 96.0)
-    }
 
+    // Reference for both the shared GPU pose cache and its serial fallback.
     fn joint_angle(a: [f32; 4], phase: f32, strength: f32, along: f32, scale: f32) -> f32 {
         if a[3] == 0.0 { return a[0] * strength * (phase * a[1] + a[2]).sin(); }
         let local = phase - along * (std::f32::consts::TAU / (120.0 * crate::wind::GUST_SPEED_MPS));
-        let cycles = branch_cycles(a[0], a[3] * scale);
-        let share = 0.32 + 0.4 * (a[0] / 0.6).clamp(0.0, 1.0);
-        let response = (1.0 - share) * (9.0 * local).sin() + share * (cycles * local + a[2]).sin();
-        let drive = strength * (1.0 + 0.75 * (1.0 - strength));
-        a[0] * drive * response
+        crate::wind::branch_angle(a[3] * scale, a[0], a[2], local, strength)
     }
 
     #[test]
@@ -885,6 +881,7 @@ impl Runtime {
     #[test]
     fn branch_motion_follows_supported_length_and_stiffness() {
         use super::*;
+        use crate::wind::branch_cycles;
         let mut scene = Scene::default();
         for sphere in [[0., 0.25, 0., -0.25], [0., 0., 1., -0.5]] {
             scene.instances.push(GpuInstance { sphere, ..GpuInstance::zeroed() });
@@ -1070,9 +1067,15 @@ impl Runtime {
         assert_eq!(scene.instances[spec.proxies[0].meta[0]as usize].category(),crate::scene::GeometryCategory::Grass);
     }
 
-    #[test] fn materialize_shader_validates(){for src in [include_str!("shaders/foliage_materialize.wgsl"),include_str!("shaders/foliage_pose_dispatch.wgsl")] {
-        let module=naga::front::wgsl::parse_str(src).unwrap_or_else(|e|panic!("{}",e.emit_to_string(src)));
-        naga::valid::Validator::new(naga::valid::ValidationFlags::all(),naga::valid::Capabilities::all()).validate(&module).unwrap_or_else(|e|panic!("{}",e.emit_to_string(src)));}}
+    #[test]
+    fn materialize_shader_validates() {
+        let shader = super::materialize_shader();
+        for src in [shader.as_str(), include_str!("shaders/foliage_pose_dispatch.wgsl")] {
+            let module = naga::front::wgsl::parse_str(src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(src)));
+            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+                .validate(&module).unwrap_or_else(|e| panic!("{}", e.emit_to_string(src)));
+        }
+    }
 
     #[test]
     #[ignore="exclusive GPU root consumer publication oracle"]

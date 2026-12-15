@@ -36,6 +36,62 @@ mod tests {
     use super::*;
 
     #[test]
+    fn city_trees_share_branch_joints() {
+        use render::scene::{ALPHA_TEST, BARK_LAYER, THIN_FOLIAGE};
+        use std::collections::BTreeSet;
+
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto/assets/plants");
+        let mut scene = Scene::default();
+        for file in ["street-tree.glb", "forest-stand.glb"] {
+            // Use the same combined model and registration as the Luau runtime.
+            let mesh = gltf::load(&mut scene, &dir.join(file)).unwrap().mesh;
+            let start = scene.tree_rig.len();
+            scene.register_tree_wind(mesh);
+            assert!(scene.tree_wind_meshes.contains(&mesh), "{file}");
+            let bound = scene.tree_wind_bounds[mesh];
+            assert!(bound.is_finite() && bound > 0., "{file} has no branch travel bound");
+            let mesh = &scene.meshes[mesh];
+            let first = mesh.first_cluster as usize;
+            let mut wood = BTreeSet::new();
+            let mut leaves = BTreeSet::new();
+            for c in &scene.clusters[first..first + mesh.cluster_count as usize] {
+                if c.own_error != 0. { continue; }
+                let material = &scene.materials[c.material as usize];
+                let mask = ALPHA_TEST | THIN_FOLIAGE;
+                for tri in 0..c.tri_count {
+                    let joint = scene.tree_branch_id(c, tri);
+                    if joint == 0 { continue; }
+                    if material.layer == BARK_LAYER {
+                        wood.insert(joint);
+                    } else {
+                        assert_eq!(material.flags & mask, mask, "{file} moved non-tree geometry");
+                        leaves.insert(joint);
+                    }
+                }
+            }
+            assert!(leaves.len() > 1, "{file} moves the entire crown on one joint");
+            // Both the card and every supporting joint must follow real wood.
+            for mut joint in leaves {
+                let mut path = BTreeSet::new();
+                while joint != 0 {
+                    assert!(path.insert(joint), "{file} has a cycle at joint {joint}");
+                    assert!(wood.contains(&joint), "{file} leaf joint {joint} has no supporting wood");
+                    let at = joint as usize - 1;
+                    assert!(at >= start, "{file} points into another tree's rig");
+                    let pivot = scene.tree_rig[at].map(f32::from_bits);
+                    let [reach, angle, parent, heading] = scene.tree_rig[at + 1];
+                    assert!(pivot.iter().all(|v| v.is_finite()));
+                    assert!(f32::from_bits(heading).is_finite());
+                    for v in [reach, angle].map(f32::from_bits) {
+                        assert!(v.is_finite() && v > 0., "{file} cannot move joint {joint}");
+                    }
+                    joint = parent;
+                }
+            }
+        }
+    }
+
+    #[test]
     fn exposure_selects_a_pair_and_never_switches_a_root_between_individuals() {
         for i in -64..64 {
             let at = |e| variant(i as f32, 1.25, e);

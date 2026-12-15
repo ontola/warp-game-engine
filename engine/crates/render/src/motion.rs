@@ -353,9 +353,9 @@ empty_metadata:empty(gpu,wgpu::TextureFormat::Rg32Uint,8),
 }
 
 pub(crate) fn shader_source()->String {
-    format!("{}\n{}\n{}\n{}", include_str!("shaders/grass_common.wgsl"),
+    format!("{}\n{}\n{}\n{}\n{}", include_str!("shaders/grass_common.wgsl"),
         include_str!("shaders/virtual_member.wgsl"), crate::shaders::source("leaf_wind.wgsl"),
-        include_str!("shaders/motion.wgsl"))
+        crate::wind::branch_source(), include_str!("shaders/motion.wgsl"))
 }
 
 /// Mathematical diagnostic, independent of jitter and raster sample location.
