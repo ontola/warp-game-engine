@@ -43,6 +43,7 @@ function district.impact(state,b,contract)
 			end
 		end
 		interiors.release(state.interiors,b)
+		for _,lot in b.annexes or {} do interiors.release(state.interiors,lot) end
 	end
 	return true
 end

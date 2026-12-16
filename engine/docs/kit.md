@@ -150,6 +150,24 @@ the upstairs bedroom overlooks the living room through a cut in the floor.
 See [Donut Patrol](../../games/warp-theft-auto/README.md) for a shared
 four-player pool of furnished rooms, with a cheap closed facade per lot.
 
+## kit/masonry
+
+Use `local M = require("kit/masonry")` in `init` to batch decorative geometry
+by material. `M.block(center, width, height, depth, color, surface)` adds a
+box. `M.box(center, x, y, z, color, surface)` takes three full edge vectors
+instead. Use `M.beam(a, b, width, color)` for a rail, or
+`M.face(color, surface, a, b, c, d)` for a quad (omit d for a triangle).
+The surface number is optional. The first three vertices set the normal.
+`M.flush()` emits any pending faces as a non-solid mesh tagged `craft`.
+Use building walls or other solids for physical contacts.
+
+The batch can also flush automatically at a material or vertex limit.
+To move or remove an entire facade, collect **all** its mesh IDs between
+`M.begin(callback)` and `M.finish()`. Each flush calls the callback once
+with the new ID. Finish one group before starting the next. See the
+[Old Town facades](../../games/warp-theft-auto/old_town_art.module.luau)
+for shutters, balconies, roof tiles and a terrace.
+
 ## kit/crowd
 
 `require("kit/crowd").new(pool, radius)` shares a fitted Warp Humans pool among cameras. Give each candidate a stable positive integer ID, feet `pos`, human `yaw`, and optional `active` and `pose`. IDs can have gaps as areas unload. Call `crowd:select(candidates, observerPositions)` periodically to allocate the nearest people in turns across observers. An optional third argument `rank(candidate, observerIndex, squaredDistance)` prioritizes candidates per view. Return a lower number for a higher priority or `nil` to exclude a person from that viewâ€™s selection. Call `crowd:update(candidates)` each tick to animate the selected people. The game owns their routes and schedules.

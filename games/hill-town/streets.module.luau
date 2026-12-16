@@ -1,5 +1,5 @@
 local B=require("kit/building")
-local M=require("craft")
+local M=require("kit/masonry")
 local v=vector.create
 local X,Y,Z=v(1,0,0),M.up,v(0,0,1)
 local stone,cream,iron,brick="#ae9272","#f2ddba","#403838","#ba6048"

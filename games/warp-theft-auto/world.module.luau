@@ -8,6 +8,7 @@ local cape = require("west-cape")
 local sidewalk = require("sidewalk")
 local shells = require("building_shell")
 local architecture = require("architecture")
+local oldTown = require("old_town")
 local city = { STEP = sidewalk.step, BOUND = 178, pavement = sidewalk.at }
 local v = vector.create
 local STEP = city.STEP
@@ -53,6 +54,11 @@ local function obstacle(s,x,y,z,w,h,d,color,surface,extra,model)
 end
 
 city.resetVehicles = shells.resetVehicles
+
+-- A live script reload can still be running a city built before Old Town.
+function city.groundRoom(s,id)
+    return s.buildings[id] or (s.oldTown and s.oldTown.rooms[id])
+end
 
 function city.setDamage(s,b,stage)
     if not shells.damage(s,b,stage,obstacle) then return false end
@@ -164,6 +170,7 @@ function city.district(x,z)
     end
     if x >= STEP*2 then return "East Docks" end
     if x < -STEP then return "Lido Gardens" end
+    if x>=0 and x<STEP and z>=STEP and z<2*STEP then return "Old Town" end
     if z > STEP or z < -STEP then return "Old Meridian" end
     return "Civic Center"
 end
@@ -468,7 +475,10 @@ local function plantBlock(s,ix,iz,x,z,plaza,garden,pad,lawns)
         end
     elseif not pad and ix<2 and (ix+iz)%2==0 then
         -- Behind the houses, in the furnishing strip inside the sidewalk loop.
-        local dx=7.5+2.5*noise(s.seed,ix,iz,83)
+        -- Opposite the gate the two inns have doors close to the curb.
+        -- Plant towards the middle of the block, clear of both approaches.
+        local dx=if ix==0 and iz==2 then 3.3+noise(s.seed,ix,iz,83)
+            else 7.5+2.5*noise(s.seed,ix,iz,83)
         if ix%2==0 then dx=-dx end
         streetTree(s,x+dx,z-17.9,turn,scale,nil)
         shrubBed(s,x-dx,z-17.6,0,scale,nil)
@@ -671,6 +681,7 @@ function city.build(seed,data,baked)
             elseif plaza or garden then park(s,x,z,plaza,lawns)
             elseif ix==2 then docks(s,x,z,ix,iz,seed)
             elseif (ix==-1 or ix==0 or ix==1) and (iz==-1 or iz==0) then office(s,x,z,ix,iz,seed)
+            elseif ix==0 and iz==1 then oldTown.build(s,x,BLOCK_Y,z,groundFloor,obstacle,lotSeed)
             else hotel(s,x,z,ix,iz,seed) end
             plantBlock(s,ix,iz,x,z,plaza,garden,pad,lawns)
             -- The two walking lanes stay on the flat of the pavement.
@@ -696,6 +707,7 @@ function city.build(seed,data,baked)
     end
     -- Preserve ground-floor IDs, including the window preview bit mapping.
     local floors = s.floors
+    oldTown.register(s.oldTown,#s.buildings+#floors)
     s.floors = {}
     for index,b in floors do
         b.id = #s.buildings+index

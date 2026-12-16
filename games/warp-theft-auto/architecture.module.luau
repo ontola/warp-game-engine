@@ -40,6 +40,7 @@ function architecture.court(s,b,depth,obstacle)
 end
 
 function architecture.inside(b,pos)
+	if b.plan then return F.zoneAt(b.plan,pos.x,pos.z)~=nil end
 	if b.court then return F.zoneAt(b.court.plan,pos.x,pos.z)~=nil end
 	return math.abs(pos.x-b.x)<b.w/2 and math.abs(pos.z-b.z)<b.d/2
 end

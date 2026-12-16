@@ -51,6 +51,11 @@ local function refresh(s,index)
     for _,b in s.shellBlocks[index] do
         if b.damage < 4 then
             table.insert(boxes,{pos=v(b.x,b.y+b.h/2,b.z),size=v(b.w,b.h,b.d)})
+            if b.annexes then
+                for _,lot in b.annexes do
+                    table.insert(boxes,{pos=v(lot.x,lot.y+lot.h/2,lot.z),size=v(lot.w,lot.h,lot.d),yaw=lot.yaw})
+                end
+            end
             if b.court then
                 for _,wing in b.court.wings do
                     table.insert(boxes,{pos=v(wing.x,b.y+b.h/2,wing.z),size=v(b.court.width,b.h,b.court.depth)})
@@ -67,6 +72,9 @@ function shells.resetVehicles(s)
     for _,b in s.buildings do
         if b.structure then
             table.insert(excluded,b.shell)
+            if b.annexes then
+                for _,lot in b.annexes do table.insert(excluded,lot.shell) end
+            end
             if b.court then
                 for _,wing in b.court.wings do table.insert(excluded,wing.id) end
             end
@@ -130,9 +138,26 @@ function shells.damage(s,b,stage,obstacle)
         world.remove(part.id)
     end
     table.clear(a.parts)
+    -- Retire generated geometry in place. Removing even one such mesh
+    -- rebuilds the scene for every player during the impact.
+    if b.masonry and b.damage==0 then
+        for _,id in b.masonry do world.set(id,{visible=false}) end
+        if s.oldTown.lines then
+            for _,id in s.oldTown.lines do world.set(id,{visible=false}) end
+            s.oldTown.lines=nil
+        end
+    end
     b.damage = stage
     if stage == 4 then
         unindex(block,a.base)
+        if b.annexes then
+            for _,lot in b.annexes do
+                unindex(block,lot.base)
+                lot.damage=4
+                world.set(lot.shell,{visible=false,solid=false})
+                world.set(lot.shutter,{visible=false})
+            end
+        end
         if b.court then
             for _,wing in b.court.wings do
                 unindex(block,wing.hit)

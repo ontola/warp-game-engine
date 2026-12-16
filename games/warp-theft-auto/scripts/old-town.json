@@ -1,0 +1,28 @@
+{
+  "size": [1280,720],
+  "steps": [
+    {"cmd":"lua state.clock.hour=12.4; state.lane=state.city.oldTown.houses","ticks":28},
+    {"cmd":"lua local v=vector.create; camera.set(1,{pos=v(12,44,124),target=v(28,5,84),fov=54})","bench":40},
+    {"bench":110,"capture":"roofs.png"},
+    {"expect":"/state/interiors/count","equals":0},
+    {"cmd":"lua local v=vector.create;camera.set(1,{pos=v(28.7,2,109),target=v(28,3.8,98),fov=65})","capture":"gate.png","bench":54},
+    {"cmd":"lua local v=vector.create;camera.set(1,{pos=v(28.6,2.25,92),target=v(27.95,3.4,82),fov=75})","capture":"piazza.png","bench":62},
+    {"cmd":"lua local v=vector.create;camera.set(1,{pos=v(30.7,23,56.5),target=v(28,4,82),fov=64})","capture":"terrace.png","bench":55},
+    {"cmd":"lua local v=vector.create;camera.set(1,{pos=v(28.5,1.68,76),target=v(29,2.55,86),fov=76})","capture":"lane.png","bench":65},
+    {"cmd":"lua local p,b=state.fleet.players[1],state.lane[5];world.place(p.body,b.door+vector.create(-1.85,.85,0));p.view=0","ticks":20},
+    {"mv":[1,0],"ticks":52},
+    {"expect":"/state/interiors/count","equals":1},
+    {"cmd":"lua local b=state.lane[5];assert(state.fleet.players[1].building==b.id);local v=vector.create;camera.set(1,{pos=b.door+v(.55,1.73,.65),target=v(b.x+2,1.37,b.z),fov=78})","capture":"espresso.png","bench":141},
+    {"cmd":"lua local p,b=state.fleet.players[1],state.lane[3];world.place(p.body,b.door+vector.create(1.85,.85,0));p.view=0","ticks":20},
+    {"mv":[-1,0],"ticks":52},
+    {"cmd":"lua local b=state.lane[3];assert(state.fleet.players[1].building==b.id);local v=vector.create;camera.set(1,{pos=b.door+v(-.64,1.7,-.45),target=v(b.x-2,1.25,b.z),fov=76})","capture":"cottage.png","bench":141},
+    {"expect":"/state/interiors/count","equals":1},
+    {"expect":"/room_lighting/baked","equals":1},
+    {"cmd":"lua local p,b=state.fleet.players[1],state.lane[2];world.place(p.body,b.door+vector.create(1.85,.85,0));p.view=0","ticks":20},
+    {"mv":[-1,0],"ticks":52},
+    {"cmd":"lua local b=state.lane[2];assert(state.fleet.players[1].building==b.id);local v=vector.create;camera.set(1,{pos=b.door+v(-.64,1.7,-.55),target=v(b.x-2,1.25,b.z),fov=76})","capture":"grocer.png","bench":146},
+    {"cmd":"lua world.place(state.fleet.players[1].body,vector.create(28.8,.97,63))","ticks":8},
+    {"expect":"/state/interiors/count","equals":0},
+    {"expect":"/errors","equals":[]}
+  ]
+}

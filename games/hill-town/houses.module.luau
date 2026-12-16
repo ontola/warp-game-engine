@@ -2,7 +2,7 @@
 -- Both neighbours use the very same (often oblique) party wall.
 local F=require("kit/footprint")
 local B=require("kit/building")
-local M=require("craft")
+local M=require("kit/masonry")
 local v=vector.create
 local up=M.up
 local homes={}

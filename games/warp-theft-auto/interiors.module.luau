@@ -1,8 +1,9 @@
 -- Doors and their approach paths fit within the street block that owns them.
--- Each walker looks up only that block's one or two ground floors.
+-- Each walker looks up only the ground floors on that block.
 local city = require("world")
 local room = require("room")
 local architecture = require("architecture")
+local oldTown = require("old_town")
 local don = require("biscotti")
 local interiors = {}
 local ENTER, LEAVE, OPEN = 4.5, 7, 1.25
@@ -14,6 +15,9 @@ function interiors.new(buildings)
 		local key = city.block_index(b.x, b.z)
 		lots[key] = lots[key] or {}
 		table.insert(lots[key], b.id)
+		if b.annexes then
+			for _,lot in b.annexes do table.insert(lots[key],lot.id) end
+		end
 		local surface = b.proxySurface or world.get(b.shell).surface
 		local look = b.color .. tostring(surface)
 		if not warmed[look] then
@@ -67,15 +71,14 @@ local function visit(stream, layout, seat)
 		seat.floorId = nil
 	end
 	if seat.mode ~= "walk" then return nil end
-	local buildings = layout.buildings
 	local ids = stream.lots[city.block_index(pos.x, pos.z)]
 	if not ids then return nil end
 
 	local nearest, door, best, second = nil, math.huge, math.huge, math.huge
 	for _, id in ids do
-		local b = buildings[id]
+		local b = city.groundRoom(layout,id)
 		if b.damage==4 then continue end
-		if pos.y<b.y-.5 or pos.y>b.y+(if b.court then b.h-.1 else 1.5) then continue end
+		if pos.y<b.y-.5 or pos.y>b.y+(if b.court or b.shutter then b.h-.1 else 1.5) then continue end
 		if architecture.inside(b,pos) then
 			seat.building, seat.doorBlend = id, 1
 			return id, 0
@@ -84,7 +87,8 @@ local function visit(stream, layout, seat)
 		if math.abs(pos.x-b.x)>b.w/2+radius or math.abs(pos.z-b.z)>b.d/2+radius then continue end
 		local dx, dz = pos.x-b.door.x, pos.z-b.door.z
 		local doorSq = dx*dx + dz*dz + (pos.y-b.door.y)^2
-		local distanceSq = math.min(doorSq, room.window_distance_sq(b,pos))
+		local distanceSq = if b.shutter then doorSq else math.min(doorSq, room.window_distance_sq(b,pos))
+		if b.shutter and doorSq > (if stream.active[id] then 4 else 2.6)^2 then continue end
 		if distanceSq > radius*radius then continue end
 		if distanceSq < best then
 			second, best, nearest, door = best, distanceSq, id, doorSq
@@ -172,6 +176,7 @@ function interiors.release(stream,b)
 	b.leaves,b.slide,b.mats,b.floorFinish=nil,nil,nil,nil
 	stream.contacts[id]=nil
 	local intact=b.damage~=4
+	if b.shutter then world.set(b.shutter,{visible=intact}) end
 	world.set(b.shell,{size=vector.create(b.w,b.h,b.d),visible=intact,solid=intact,
 		hide_views=stream.riders[b.lift] or 0,coverage=false})
 	if b.court then
@@ -212,7 +217,7 @@ function interiors.release_unused(stream, layout, seats)
 	-- Release first so a four-player move between city blocks never needs eight rooms.
 	for id in stream.active do
 		if not wanted[id] then
-			interiors.release(stream,layout.buildings[id] or layout.floors[id])
+			interiors.release(stream,city.groundRoom(layout,id) or layout.floors[id])
 		end
 	end
 	return wanted, views
@@ -220,7 +225,11 @@ end
 
 function interiors.load_visible(stream, layout, wanted, views)
 	for id in wanted do
-		local b = layout.buildings[id] or layout.floors[id]
+		local b = city.groundRoom(layout,id) or layout.floors[id]
+		if b.shutter then
+			if not stream.active[id] then oldTown.open(stream,b) end
+			continue
+		end
 		if not stream.active[id] then
 			local pieces,activities,panels = room.build(b)
 			if b.court then

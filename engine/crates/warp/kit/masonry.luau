@@ -3,15 +3,28 @@
 local v=vector.create
 local X,Y,Z=v(1,0,0),v(0,1,0),v(0,0,1)
 local M={up=Y}
-local parts,byLook,count
+local parts,byLook,count,emit
 local function reset() parts,byLook,count={},{},0 end
 reset()
 
 function M.flush()
 	if count>0 then
-		assert(world.mesh(parts,{solid=false,tag="craft"}))
+		local id=assert(world.mesh(parts,{solid=false,tag="craft"}))
 		reset()
+		if emit then emit(id) end
 	end
+end
+
+-- A removable facade can own several meshes if a batch fills up.
+function M.begin(callback)
+	assert(not emit,"finish the current masonry batch first")
+	M.flush()
+	emit=callback
+end
+
+function M.finish()
+	M.flush()
+	emit=nil
 end
 
 local function face(color,surface,a,b,c,d)

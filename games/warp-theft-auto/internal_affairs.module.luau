@@ -6,7 +6,9 @@ local constable = require("constable")
 local corpses = require("corpses")
 local audio = require("movie_sound")
 local cruiser = require("cruiser")
-local step = require("world").STEP
+local city = require("world")
+local architecture = require("architecture")
+local step = city.STEP
 local extent = 3*step
 local v = vector.create
 local affairs = {}
@@ -180,9 +182,9 @@ local function onFoot(fleet,unit,suspect,dt)
 	-- Rushing past the officer gives the player a chance to break contact.
 	unit.grab=if reach then (unit.grab or 0)+dt else 0
 	local goal=target
-	local room=fleet.layout.buildings[suspect.building]
+	local room=city.groundRoom(fleet.layout,suspect.building)
 	if room and util.flat_distance(unit.pos,room.door)>1.1
-		and (math.abs(unit.pos.x-room.x)>room.w*.5 or math.abs(unit.pos.z-room.z)>room.d*.5) then
+		and not architecture.inside(room,unit.pos) then
 		goal=room.door
 	end
 	local dir=if reach and gap<.81 then util.ZERO else route(unit,goal)
@@ -203,7 +205,7 @@ end
 function affairs.tick(state,suspect,dt)
 	local fleet=state.fleet
 	if fleet.backupAt and game.time()<fleet.backupAt then return end
-	local room=fleet.layout.buildings[suspect.building]
+	local room=city.groundRoom(fleet.layout,suspect.building)
 	local goal,eastWest=road(if room then room.door else suspect.pos)
 	local unit = fleet.internalAffairs
 	if unit and unit.id~=suspect.id then affairs.recall(fleet); unit=nil end

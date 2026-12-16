@@ -327,6 +327,52 @@ fn all_lots_change_roofs_and_contacts_with_four_active_rooms_in_budget() {
 }
 
 #[test]
+fn clearing_one_old_town_row_releases_only_its_rooms_and_roof_contacts() {
+    with_city(4, |game| {
+        let still = [Controls::default(); 4];
+        eval(game, r#"
+            local t=state.city.oldTown
+            assert(testCity.district(t.x,t.z)=="Old Town")
+            for i,index in {2,3,5,6} do
+                local b=t.houses[index]
+                local p=state.fleet.players[i]
+                world.place(p.body,b.door+vector.create(-b.side*1.6,.85,0))
+                local expected=b.top+(b.rise or 0)
+                assert(math.abs(testCity.roof(state.city,b.x,b.z,0)-expected)<.01)
+                local ray=assert(world.raycast(vector.create(b.x,90,b.z),vector.create(0,-1,0),95,{tag="city"}))
+                assert(math.abs(ray.point.y-expected)<.01)
+            end
+        "#);
+        run(game, 5, &still);
+        eval(game, r#"
+            local t,s=state.city.oldTown,state.interiors
+            assert(s.count==4)
+            local row=state.city.buildings[t.houses[1].id]
+            local line=t.lines[1]
+            for stage=1,4 do
+                assert(testDistrict.impact(state,row))
+                assert(not world.get(line).visible)
+                for _,id in row.masonry do assert(not world.get(id).visible) end
+                assert(s.count==(if stage==4 then 2 else 4))
+            end
+        "#);
+        run(game, 3, &still);
+        eval(game, r#"
+            local t,s=state.city.oldTown,state.interiors
+            assert(s.count==2)
+            for id,b in t.rooms do
+                if b.side<0 then
+                    assert(not s.active[id] and not world.get(b.shell).solid and not world.get(b.shutter).visible)
+                    assert(math.abs(testCity.roof(state.city,b.x,b.z,0)-b.y)<.01)
+                else
+                    assert(s.active[id] and b.damage==0)
+                end
+            end
+        "#);
+    });
+}
+
+#[test]
 fn occupied_office_releases_shared_room_and_private_facade_without_reappearing() {
     with_city(4, |game| {
         let still = [Controls::default(); 4];
