@@ -44,6 +44,16 @@ pub fn chosen() -> Option<Level> {
     std::env::var("WARP_GRAPHICS").ok().and_then(|v| Level::parse(&v))
 }
 
+/// Shared load-time choice for baked woodland, including native phone previews.
+pub fn tree_impostors() -> Option<render::tree_impostor::Mode> {
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    let light = crate::web::device_level() < Level::High;
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    let light = chosen().is_some_and(|l| l < Level::High)
+        || std::env::var("WARP_PHONE").is_ok_and(|v| v == "1");
+    render::tree_impostor::Mode::selected(light)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

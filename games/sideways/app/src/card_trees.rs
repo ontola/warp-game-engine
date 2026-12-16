@@ -153,15 +153,21 @@ pub fn add_card_sources(
         let height = crate::plant_species::find(id)?.recipe.height;
         let near = card_tier(scene, &dir.join(format!("{model}.glb")), height, tint)?;
         let far = card_tier(scene, &dir.join(format!("{model}-low.glb")), height, tint)?;
+        let terminals = woodland::terminal_lods(scene, &far, app::graphics::tree_impostors());
         let handoff = height * CARD_HANDOFF;
-        for (form, (near, far)) in near.iter().zip(&far).enumerate() {
+        for (form, ((near, far), terminal)) in near.iter().zip(&far).zip(terminals).enumerate() {
             let near = fixed(near, height);
             let far = fixed(far, height);
             let (near_tris, far_tris) = (near.tris.len(), far.tris.len());
             let mut mesh = near.with_coarse(far, handoff);
-            mesh.sort_coarse_first();
+            let strip_tris = terminal.as_ref().map(|m| m.tris.len());
+            if let Some(last) = terminal {
+                mesh = render::tree_impostor::attach(mesh, &[last], |_| true);
+            } else {
+                mesh.sort_coarse_first();
+            }
             sources.push(json!({"id":id,"model":model,"form":form,"height_m":height,"near_triangles":near_tris,
-                "distant_triangles":far_tris,"handoff_error_m":handoff,"clusters":mesh.clusters.len()}));
+                "distant_triangles":far_tris,"impostor_triangles":strip_tris,"handoff_error_m":handoff,"clusters":mesh.clusters.len()}));
             let id = scene.add_mesh(&mesh);
             scene.register_tree_wind(id);
             ids.push(id);
@@ -240,7 +246,12 @@ mod tests {
             for c in cs {
                 let material = &scene.materials[c.material as usize];
                 let foliage = material.flags & THIN_FOLIAGE != 0;
-                let tier = usize::from(c.parent_error > 1e30);
+                if c.depth == 2 {
+                    assert!(foliage && c.parent_error > 1e30 && c.tri_count <= 24);
+                    assert_eq!(scene.tree_branch_id(c, 0), 0);
+                    continue;
+                }
+                let tier = c.depth as usize;
                 let start = c.first_tri as usize;
                 for (tri, &packed) in scene.tris[start..start + c.tri_count as usize].iter().enumerate() {
                     let tag = packed >> 24;
@@ -264,7 +275,7 @@ mod tests {
                 let tier = usize::from(coarse);
                 assert!(!leaves[tier].is_empty(), "no mobile leaves for coarse={coarse} in {stats}");
                 assert!(leaves[tier].is_subset(&wood[tier]), "unsupported leaf for coarse={coarse} in {stats}");
-                let mut materials = cs.iter().filter(|c| (c.parent_error > 1e30) == coarse)
+                let mut materials = cs.iter().filter(|c| c.depth as usize == tier)
                     .map(|c| &scene.materials[c.material as usize]);
                 let leaf = ALPHA_TEST | THIN_FOLIAGE | TWO_SIDED;
                 assert!(materials.clone().any(|m| m.flags & leaf == leaf && m.layer >= 0));

@@ -42,6 +42,7 @@ fn components(scene: &Scene, clusters: &[GpuCluster]) -> Vec<Piece> {
         let mat = scene.materials[c.material as usize];
         let leaves = ALPHA_TEST | THIN_FOLIAGE;
         if (mat.layer != BARK_LAYER && mat.flags & leaves != leaves)
+            || crate::tree_impostor::is_material(scene, c.material)
             || (c.own_error > 0.0 && c.depth == 0)
         {
             continue;

@@ -202,7 +202,9 @@ fn tree_forms(scene: &mut Scene, root: &Path) -> Result<Vec<TreeForm>, String> {
     let mut forms = Vec::with_capacity(TREE_MODELS.len() * woodland::VARIANTS);
     for name in TREE_MODELS {
         let path = root.join(format!("trees/{name}{tier}.glb"));
-        for prims in woodland::read(scene, &path)? {
+        let trees = woodland::read(scene, &path)?;
+        let terminals = woodland::terminal_lods(scene, &trees, app::graphics::tree_impostors());
+        for (prims, terminal) in trees.into_iter().zip(terminals) {
             let mut lo = Vec3::splat(f32::INFINITY);
             let mut hi = Vec3::splat(f32::NEG_INFINITY);
             for v in prims.iter().flat_map(|p| &p.vertices) {
@@ -218,9 +220,13 @@ fn tree_forms(scene: &mut Scene, root: &Path) -> Result<Vec<TreeForm>, String> {
                 indices: &p.indices,
                 material: p.material,
             }).collect();
+            let mut mesh = ClusterMesh::build(&parts);
+            if let Some(last) = terminal {
+                mesh = render::tree_impostor::attach(mesh, &[last], |_| true);
+            }
             // The authored root stays under the platform, even for lopsided crowns.
             forms.push(TreeForm {
-                mesh: scene.add_mesh(&ClusterMesh::build(&parts)),
+                mesh: scene.add_mesh(&mesh),
                 to_unit: Affine3A::from_scale(Vec3::splat(1.0 / hi.y)),
                 bounds: Bounds { lo, hi },
             });

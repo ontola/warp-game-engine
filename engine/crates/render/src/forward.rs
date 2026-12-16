@@ -25,6 +25,25 @@ const PALETTE_ROWS:usize=16*64*3;
 struct Mesh {lods:Vec<(f32,Vec<Part>)>}
 /// Coarser cuts each mesh gets beside its finest one (metres of error).
 const LOD_ERRORS:[f32;4]=[0.01,0.03,0.1,0.3];
+
+/// A tree's final strip level has an authored handoff, which can fall
+/// between the ordinary samples or beyond the last one. Stop there. Keep
+/// a near cut even when the initial error already reaches the handoff.
+/// Only the lit pipeline can draw the strips with their alpha mask.
+fn lod_cuts(error: f32, terminal: Option<f32>, lit: bool) -> impl Iterator<Item = f32> {
+    let first = if terminal.is_some_and(|end| end <= error) { 0.0 } else { error };
+    std::iter::once(first)
+        .chain(LOD_ERRORS.into_iter().filter(move |&e| e > first))
+        .take_while(move |&e| terminal.is_none_or(|end| e < end))
+        .chain(terminal.filter(|_| lit))
+}
+
+impl Mesh {
+    fn lod(&self, scale: f32, px_m: f32, distance: f32) -> usize {
+        self.lods.iter().rposition(|(e, _)| e * scale * px_m / distance <= 1.0).unwrap_or(0)
+    }
+}
+
 struct Target {size:[u32;2],color:wgpu::Texture,depth:wgpu::Texture,instances:wgpu::Buffer,capacity:usize,uniform:wgpu::Buffer,bind:wgpu::BindGroup}
 /// What the low tier (`Lit`) reads from the main renderer.
 pub(crate) struct LitInputs<'a> {pub albedo:&'a wgpu::TextureView,pub headlights:&'a wgpu::Buffer,pub scene_tables:&'a wgpu::Buffer,pub instances:&'a wgpu::Buffer,pub source:String,
@@ -111,7 +130,6 @@ impl Forward {
         // Phones (Dead Miles on a Tab S9+, 10 December 2026): one finest cut
         // for every owner drew 36k-triangle bodies at any distance. Coarser
         // cuts per mesh, picked per owner by distance (`render`).
-        let levels:Vec<f32>=std::iter::once(error).chain(LOD_ERRORS.into_iter().filter(|e|*e>error)).collect();
         for mesh in &scene.meshes {
             let before=triangles;
             let clusters=&scene.clusters[mesh.first_cluster as usize..(mesh.first_cluster+mesh.cluster_count)as usize];
@@ -120,9 +138,13 @@ impl Forward {
             // same vertices still skin. Dead Miles drew nineteen 30k-triangle
             // Warp Humans at full detail on a Tab S9+ (10 December 2026).
             let fixed=clusters.iter().all(|c|c.parent_error==f32::MAX);
+            let terminal = clusters.iter().find(|c| {
+                c.parent_error == f32::MAX && c.own_error > 0.0
+                    && crate::tree_impostor::is_material(scene, c.material)
+            }).map(|c| c.own_error);
             let mut lods:Vec<(f32,Vec<Part>)>=Vec::new();let mut last=usize::MAX;
             let mut finest:BTreeMap<u32,Vec<u32>>=BTreeMap::new();
-            for (k,&level) in levels.iter().enumerate() {
+            for (k,level) in lod_cuts(error, terminal, lit.is_some()).enumerate() {
                 let mut by_material:BTreeMap<u32,Vec<u32>>=BTreeMap::new();let mut count=0usize;
                 if fixed && k>0 {
                     for (&material,list) in &finest {let out=simplify_fixed(&scene.vertices,list,level);count+=out.len()/3;by_material.insert(material,out);}
@@ -137,8 +159,9 @@ impl Forward {
                     }
                 }
                 if k==0 {triangles+=count;if fixed {finest=by_material.clone();}}
-                // A level no coarser than the one before adds nothing.
-                if k>0 && count*10>=last*9 {continue;}
+                // The authored strips reduce transparent area even when
+                // the triangle count alone would disqualify the cut.
+                if k>0 && terminal != Some(level) && count*10>=last*9 {continue;}
                 last=count;
                 let mut parts=Vec::new();
                 for (material,list) in by_material {if list.is_empty(){continue;}let start=indices.len()as u32;indices.extend(list);let flags=scene.materials[material as usize].flags;parts.push(Part{indices:start..indices.len()as u32,material,lava:flags&crate::scene::LAVA!=0,blend:flags&crate::scene::BLEND!=0,solid:flags&(crate::scene::BLEND|crate::scene::ALPHA_TEST)==0});}
@@ -272,7 +295,7 @@ impl Forward {
                 }
                 if let Some(&mesh)=self.ranges.get(&(i.first_cluster,i.cluster_count)){
                     let d=(c.distance(view.cam.pos)-r).max(0.1);let scale=i.scale.max(1e-3);
-                    let lod=self.meshes[mesh].lods.iter().rposition(|(e,_)|e*scale*px_m/d<=1.0).unwrap_or(0);
+                    let lod=self.meshes[mesh].lod(scale,px_m,d);
                     groups[mesh].push((owner,lod));
                 }
             }
@@ -565,6 +588,37 @@ impl Lit {
 
 #[cfg(test)] mod tests {
     use super::*;
+
+    #[test]
+    fn tree_lod_cuts_include_the_exact_handoff_once() {
+        let cuts = |first, end| lod_cuts(first, end, true).collect::<Vec<_>>();
+        assert_eq!(cuts(0.0, None), [0.0, 0.01, 0.03, 0.1, 0.3]);
+        assert_eq!(cuts(0.1, None), [0.1, 0.3]);
+        assert_eq!(cuts(0.1, Some(0.2)), [0.1, 0.2]);
+        assert_eq!(cuts(0.1, Some(0.3)), [0.1, 0.3]);
+        assert_eq!(cuts(0.1, Some(0.5)), [0.1, 0.3, 0.5]);
+        assert_eq!(cuts(0.1, Some(0.08)), [0.0, 0.01, 0.03, 0.08]);
+    }
+
+    #[test]
+    fn untextured_minimum_stays_below_the_tree_handoff() {
+        let cuts = |end| lod_cuts(0.1, end, false).collect::<Vec<_>>();
+        assert_eq!(cuts(None), [0.1, 0.3]);
+        assert_eq!(cuts(Some(0.5)), [0.1, 0.3]);
+        assert_eq!(cuts(Some(0.2)), [0.1]);
+        assert_eq!(cuts(Some(0.1)), [0.0, 0.01, 0.03]);
+        assert_eq!(cuts(Some(0.005)), [0.0]);
+    }
+
+    #[test]
+    fn tree_terminal_cut_uses_one_projected_pixel_per_view() {
+        let mesh = Mesh { lods: lod_cuts(0.1, Some(0.5), true).map(|e| (e, vec![])).collect() };
+        assert_eq!(mesh.lod(1.0, 500.0, 249.0), 1);
+        assert_eq!(mesh.lod(1.0, 500.0, 250.0), 2);
+        assert_eq!(mesh.lod(2.0, 500.0, 250.0), 0);
+        assert_eq!(mesh.lod(2.0, 250.0, 250.0), 2);
+    }
+
     #[test] fn minimum_preserves_per_eye_hiding_and_reactivated_owner_geometry() {
         let gpu=Gpu::new().unwrap();let mut scene=Scene::default();scene.graphics.minimal_forward=true;
         let m=scene.add_material(crate::scene::Material{tint:[1.,0.,0.],layer:-1,roughness:1.,flags:crate::scene::EMISSIVE,scale:30000.,metal:0.});

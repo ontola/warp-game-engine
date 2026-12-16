@@ -431,7 +431,10 @@ impl crate::scene::Scene {
         let leaves = ALPHA_TEST | THIN_FOLIAGE;
         let mut tagged = false;
         for c in clusters {
-            if self.materials[c.material as usize].flags & leaves != leaves { continue; }
+            // The terminal atlas holds still images of complete trees. The
+            // crossed planes share root sway but never a blade phase.
+            if self.materials[c.material as usize].flags & leaves != leaves
+                || crate::tree_impostor::is_material(self, c.material) { continue; }
             let start = c.first_tri as usize;
             for packed in &mut self.tris[start..start + c.tri_count as usize] {
                 let corners = [0, 8, 16].map(|shift| {

@@ -84,6 +84,7 @@ pub struct Node {
 /// scene, its geometry is not (build meshes from `nodes` as needed).
 pub struct Document {
     pub nodes: Vec<Node>,
+    woodland: bool,
     /// Materials whose mesh LODs retain authored shading normals and UVs.
     preserve_shading: HashSet<u32>,
     /// Warp material per glTF material, in glTF order.
@@ -98,6 +99,11 @@ fn policy(scene: &Scene, doc: &Document, part: &Part<'_>) -> SimplificationPolic
 
 /// Load a glTF file into `scene` (materials, textures and one mesh).
 pub fn load(scene: &mut Scene, path: &Path) -> Result<Model, String> {
+    load_with_tree_lod(scene, path, None)
+}
+
+/// Like `load`, with an optional final cut for tagged Warp woodland assets.
+pub fn load_with_tree_lod(scene: &mut Scene, path: &Path, mode: Option<render::tree_impostor::Mode>) -> Result<Model, String> {
     let doc = read(scene, path)?;
     let (mut min, mut max) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
     let parts: Vec<Part> = doc.nodes.iter().flat_map(|n| &n.primitives).filter(|p| !p.detached_only).map(|p| {
@@ -107,7 +113,12 @@ pub fn load(scene: &mut Scene, path: &Path) -> Result<Model, String> {
     if parts.is_empty() { return Err(format!("{}: no triangle meshes", path.display())); }
     let triangles = parts.iter().map(|p| p.indices.len() / 3).sum();
     let vertex_start = scene.vertices.len();
-    let mesh = scene.add_mesh(&ClusterMesh::build_with_policy(&parts, |part| policy(scene, &doc, part)));
+    let source = ClusterMesh::build_with_policy(&parts, |part| policy(scene, &doc, part));
+    let source = match mode {
+        Some(mode) if doc.woodland => crate::woodland::stand_lod(scene, &doc, source, mode),
+        _ => source,
+    };
+    let mesh = scene.add_mesh(&source);
     let vertex_count = scene.vertices.len() - vertex_start;
     let mut cuts = None;
     for node in &doc.nodes {
@@ -355,7 +366,9 @@ pub fn read_bytes(scene: &mut Scene, bytes: &[u8], path: &Path) -> Result<Docume
         }
         for child in node.children() { stack.push((child, world)); }
     }
-    Ok(Document { nodes, materials, preserve_shading })
+    let woodland = root.asset.extras.as_ref().and_then(|raw| serde_json::from_str::<serde_json::Value>(raw.get()).ok())
+        .is_some_and(|v| v["warpVegetation"]["trees"].is_array());
+    Ok(Document { nodes, materials, preserve_shading, woodland })
 }
 
 #[cfg(test)]

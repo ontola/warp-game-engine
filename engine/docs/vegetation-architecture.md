@@ -53,6 +53,40 @@ and age. Both detail levels draw their wood and foliage from the same plant.
   Luau phone preset and forward renderer keep the rest pose. Space
   Racer keeps its giant trees and attached platforms fixed.
 
+### Distant tree strips
+
+Warp Vegetation can add a final mesh to baked woodland without a voxel
+volume or a compute bake. At load time `app::graphics::tree_impostors`
+selects strips for low or medium graphics, the native phone preview, or
+a known low vegetation tier. Set `KERN_TREE_IMPOSTORS=strips` to force
+this path, `rectangles` for two full boxes, or `0` for the source LODs.
+Selection happens when the asset loads. It does not monitor a running
+voxel renderer for failures or change the live procedural forest.
+
+- The Luau loader uses `assets::gltf::load_with_tree_lod` for models
+  tagged with `asset.extras.warpVegetation.trees`. Sideways and Space
+  Racer use `assets::woodland::terminal_lods` for collections. The shared
+  code projects the actual tinted wood and masked leaves from two sides
+  into one RGBA atlas per family or stand (256 or 512 pixels square).
+  Unsupported trees, mixed material runs and groups larger than 32 keep
+  their source meshes. Props such as planters retain their own cuts.
+- `render::tree_impostor` takes four depth-tested samples per texel and
+  fits up to six horizontal strips per view. It pads nonzero coverage
+  by one texel and minimizes the area plus a cost per extra triangle
+  pair. Strips within a view never overlap. The two vertical views cross
+  at the trunk and share its root motion. Individual branch and leaf
+  motion stays on the source geometry. Steep overhead views can expose
+  the flat silhouette.
+- The final cut uses an error of 1/24 of the tallest projected tree's
+  height in model space. With a two-pixel tolerance this is roughly 48
+  pixels tall, or 24 in lit forward rendering at one pixel. The untextured
+  minimum renderer skips this cut because it cannot apply the alpha mask.
+  Shadows follow the scene's existing shadow LOD policy.
+
+Run `cargo run --locked -p assets --example tree_strips -- OUT_DIR` to
+compare the phone geometry, full boxes and fitted strips in a fixed view.
+The example forces one representation at a time for the whole hillside.
+
 ### Wind on baked trees
 
 The full renderer layers three movements on a registered tree.

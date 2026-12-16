@@ -94,6 +94,7 @@ pub mod procedural_terrain;
 pub mod plant_growth;
 pub mod plant_growth_assembly;
 pub mod plant_mesh_lod;
+pub mod tree_impostor;
 pub mod vegetation_style;
 pub mod vegetation_quality;
 pub mod biome;

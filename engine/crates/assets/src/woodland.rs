@@ -31,6 +31,40 @@ pub fn read(scene: &mut Scene, path: &Path) -> Result<Vec<Vec<Primitive>>, Strin
     Ok(nodes.into_iter().map(|n| n.primitives).collect())
 }
 
+/// Bake a single atlas for the whole family. The game supplies its scaled
+/// and tinted specimens. Only Warp Vegetation builds the distant cut.
+pub fn terminal_lods(scene: &mut Scene, forms: &[Vec<Primitive>],
+                     mode: Option<render::tree_impostor::Mode>) -> Vec<Option<render::cluster::ClusterMesh>> {
+    mode.and_then(|mode| {
+        let trees: Vec<_> = forms.iter().map(|form| tree_parts(form)).collect();
+        render::tree_impostor::bake(scene, &trees, mode)
+    }).map(|lods| lods.into_iter().map(Some).collect())
+      .unwrap_or_else(|| (0..forms.len()).map(|_| None).collect())
+}
+
+fn tree_parts(form: &[Primitive]) -> Vec<render::cluster::Part<'_>> {
+    form.iter().filter(|p| !p.detached_only).map(|p| render::cluster::Part {
+        vertices: &p.vertices, indices: &p.indices, material: p.material
+    }).collect()
+}
+
+pub(crate) fn stand_lod(scene: &mut Scene, doc: &gltf::Document, mesh: render::cluster::ClusterMesh,
+                       mode: render::tree_impostor::Mode) -> render::cluster::ClusterMesh {
+    use render::tree_impostor::{attach, bake, is_tree};
+    let mut trees = Vec::new();
+    let mut other = std::collections::HashSet::new();
+    for node in &doc.nodes {
+        let parts = tree_parts(&node.primitives);
+        if is_tree(scene, &parts) { trees.push(parts); }
+        else { other.extend(parts.iter().map(|p| p.material)); }
+    }
+    // Clusters are addressed by material, not by node. Don't replace
+    // mixed material runs if an unrelated prop shares the same material.
+    if trees.iter().flatten().any(|p| other.contains(&p.material)) { return mesh; }
+    let Some(far) = bake(scene, &trees, mode) else { return mesh };
+    attach(mesh, &far, |m| !other.contains(&m))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

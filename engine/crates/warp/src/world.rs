@@ -574,7 +574,8 @@ impl World {
     }
 
     fn load_model(&mut self, file: &Path) -> Result<assets::gltf::Model, String> {
-        let model = assets::gltf::load(&mut self.scene, file)?;
+        let mode = app::graphics::tree_impostors();
+        let model = assets::gltf::load_with_tree_lod(&mut self.scene, file, mode)?;
         if !crate::phone() {
             self.scene.register_tree_wind(model.mesh);
         }

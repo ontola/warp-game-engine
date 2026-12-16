@@ -188,6 +188,7 @@ pub const TRACED_REFLECTIONS: Switch = Switch::new("KERN_TRACED_REFLECTIONS");
 pub const TREE_OCCLUSION: Switch = Switch::new("KERN_TREE_OCCLUSION");
 pub const TREE_OCCLUSION_REJECT: Switch = Switch::new("KERN_TREE_OCCLUSION_REJECT");
 pub const VEGETATION_BUDGETS: Switch = Switch::new("KERN_VEGETATION_BUDGETS");
+pub const TREE_IMPOSTORS: Switch = Switch::new("KERN_TREE_IMPOSTORS");
 pub const VEGETATION_QUALITY: Switch = Switch::new("KERN_VEGETATION_QUALITY");
 pub const VIRTUAL_MEMBERS: Switch = Switch::new("KERN_VIRTUAL_MEMBERS");
 pub const VIRTUAL_SERIAL_CULL: Switch = Switch::new("KERN_VIRTUAL_SERIAL_CULL");
@@ -356,6 +357,7 @@ pub const ALL: &[&Switch] = &[
     &TREE_OCCLUSION,
     &TREE_OCCLUSION_REJECT,
     &VEGETATION_BUDGETS,
+    &TREE_IMPOSTORS,
     &VEGETATION_QUALITY,
     &VIRTUAL_MEMBERS,
     &VIRTUAL_SERIAL_CULL,
