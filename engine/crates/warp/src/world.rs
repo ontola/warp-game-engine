@@ -279,6 +279,9 @@ pub struct Filter {
     pub ignore: Vec<u32>,
     /// Include entities that are not solid.
     pub all: bool,
+    /// Only used by world.move. Ground support is rechecked by the mover.
+    pub step_height: f32,
+    pub grounded: bool,
 }
 
 impl Filter {
@@ -958,13 +961,16 @@ impl World {
             }).collect();
         let (mut pos, mut vel) = (center, vel);
         let mover = Mover { radius: radius.max(0.01), half_height: (height * 0.5).max(0.01) };
-        let contact = mover.slide(&boxes, &mut pos, &mut vel, dt, (radius * 0.5).clamp(0.05, 0.5));
+        let contact = mover.slide_with_step(&boxes, &mut pos, &mut vel, dt,
+            (radius * 0.5).clamp(0.05, 0.5), filter.step_height, filter.grounded);
         let mut grounded = contact.on_floor;
         for grid in grids {
             let Some(floor) = grid.floor(pos.x,pos.z) else { continue };
             let feet = pos.y-mover.half_height;
             // Stay planted down a shallow grade if the last step began on it.
-            let on_slope = feet-floor < 0.30 && vel.y<=0. &&
+            // A recessed heightfield beneath a solid pavement or stair
+            // must not pull a supported walker back below its tread.
+            let on_slope = !contact.on_floor && feet-floor < 0.30 && vel.y<=0. &&
                 grid.floor(center.x,center.z).is_some_and(|y| (center.y-mover.half_height-y).abs()<0.045);
             if feet<=floor || on_slope {
                 pos.y = floor+mover.half_height;

@@ -13,6 +13,8 @@ local bot = require("kit/bot")
 local timer = require("kit/timer")
 local util = require("kit/util")
 local weapon = require("kit/weapon")
+local footprint = require("kit/footprint")
+local building = require("kit/building")
 ```
 
 Use the kit before writing your own movement, cameras, HUD or match flow.
@@ -92,6 +94,11 @@ All take `spawn` (where to respawn; default where the body is),
 `kill_y` (-30: below it the body respawns) and `query` (a `world.move`
 query, `{ tag, ignore }`).
 
+For staircases, pass `step_height` in metres to `controller.walker` (default
+zero). The controller passes its previous ground contact to `world.move`.
+The mover checks support and headroom before climbing. Jumping and falling
+use ordinary sliding.
+
 `ctl:update(input, dt[, view_yaw])` moves the body and returns this
 tick's events: `jumped`, `landed`, `fell` (respawned), and `air_jumped`
 (platformer), `dashed` (walker), `bumped` (kart hit a wall fast). Fields:
@@ -99,6 +106,49 @@ tick's events: `jumped`, `landed`, `fell` (respawned), and `air_jumped`
 person), `speed` (kart). Extras: `platformer:bounce(speed?)`,
 `walker:push(impulse)`, `walker:stick(input)`, `kart:boost(seconds,
 extra?)`, `kart:speed01()`.
+
+## kit/footprint
+
+Build one floor from convex polygons in local XZ metres. Supply vertices in
+counterclockwise order in the (x, z) plane. The library ignores height.
+`F.rect(cx, cz, width, depth)` starts at the minimum x and z corner and runs
+along +X first. Model a concave floor by adding several convex pieces.
+
+```lua
+local F = require("kit/footprint")
+local floor = F.new()
+F.add(floor, F.rect(0, 0, 10, 8), "hall")
+F.add(floor, F.rect(6, 0, 4, 4), "kitchen")
+F.cut(floor, F.rect(0, 0, 4, 2)) -- open courtyard
+F.finish(floor)
+assert(F.area(floor) == 84)
+assert(F.zoneAt(floor, 0, 0) == nil)
+assert(F.zoneAt(floor, 7, 0) == "kitchen")
+```
+
+`F.add(plan, points, zone)` fills uncovered space. The zone defaults to
+`1`. Existing rooms keep their area where polygons overlap.
+`F.cut(plan, points)` removes space from every room. Both operations update
+`plan.cells`, a list of nonoverlapping convex `{points, zone}` records, and
+clear `plan.edges`. `F.area(plan)` returns square metres. On a shared wall,
+`F.zoneAt(plan, x, z)` returns the first room added.
+
+Call `F.finish(plan)` after the last edit to build `plan.edges`. Each wall
+has endpoints `a` and `b`, a `length` in metres and a unit `normal` pointing
+out of `zone`. A partition appears once with its neighbour in `other`.
+Exterior walls, including those around courtyards, have `other == nil`.
+Collinear walls join where both rooms stay the same and split where a new
+room meets them. Seams within one zone disappear. The plan is a plain
+table. All three editing functions mutate and return it.
+
+## kit/building
+
+The [building guide](building.md) covers walls, door and window openings,
+slabs, stairs and level queries. Every level takes its own footprint, base
+elevation and height. In [Borgo del Sole](../../games/hill-town/README.md)
+the upstairs bedroom overlooks the living room through a cut in the floor.
+See [Donut Patrol](../../games/warp-theft-auto/README.md) for a shared
+four-player pool of furnished rooms, with a cheap closed facade per lot.
 
 ## kit/crowd
 

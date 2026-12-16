@@ -1,0 +1,12 @@
+title = "Borgo del Sole"
+id = "hill-town"
+players = 1
+split = true
+split_layout = "side"
+gamepad_seats = true
+tick_rate = 60
+seed = 32
+sky = "afternoon:clear"
+max_entities = 2600
+steps = 8000000
+memory_mb = 128

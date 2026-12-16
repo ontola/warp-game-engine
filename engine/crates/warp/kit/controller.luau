@@ -152,6 +152,11 @@ function controller.walker(body: number, opts: { [string]: any }?)
 	c.accel = opts.accel or 45
 	c.friction = opts.friction or 40
 	c.turn = opts.turn or 14 -- radians per second towards where it walks
+	if opts.step_height and opts.step_height > 0 then
+		-- Ground contact belongs to the walker even when queries are shared.
+		c.query = table.clone(c.query or {})
+		c.query.step_height = opts.step_height
+	end
 	c.jump = opts.jump or 0 -- 0: no jumping
 	c.gravity = opts.gravity or 28
 	c.face = opts.face or "move" -- or "aim": the right stick decides (twin-stick)
@@ -195,6 +200,7 @@ function Walker:update(input, dt: number, view_yaw: number?)
 	if self.jump > 0 and was and pressed(input, "jump") then vy = self.jump; ev.jumped = true end
 	vy -= self.gravity * dt
 
+	if self.query and self.query.step_height then self.query.grounded = was end
 	local out, grounded = world.move(self.body, v(h.x, vy, h.z), dt, self.query)
 	self.vel, self.grounded = out, grounded
 	ev.landed = grounded and not was

@@ -26,8 +26,8 @@ function shells.trim(b,id)
     table.insert(b.structure.trim,id)
 end
 
-function shells.part(b,id,hit)
-    table.insert(b.structure.parts,{id=id,hit=hit})
+function shells.part(b,id,hit,solid)
+    table.insert(b.structure.parts,{id=id,hit=hit,solid=if solid==nil then hit~=nil else solid})
     if hit then b.top = math.max(b.top,hit.top) end
 end
 
@@ -42,7 +42,7 @@ end
 -- stable facade there. Replacing just this block preserves live car bodies.
 local function solids(b,ids)
     for _,part in b.structure.parts do
-        if part.hit then table.insert(ids,part.id) end
+        if part.solid then table.insert(ids,part.id) end
     end
 end
 
@@ -51,6 +51,11 @@ local function refresh(s,index)
     for _,b in s.shellBlocks[index] do
         if b.damage < 4 then
             table.insert(boxes,{pos=v(b.x,b.y+b.h/2,b.z),size=v(b.w,b.h,b.d)})
+            if b.court then
+                for _,wing in b.court.wings do
+                    table.insert(boxes,{pos=v(wing.x,b.y+b.h/2,wing.z),size=v(b.court.width,b.h,b.court.depth)})
+                end
+            end
         end
         solids(b,ids)
     end
@@ -62,6 +67,9 @@ function shells.resetVehicles(s)
     for _,b in s.buildings do
         if b.structure then
             table.insert(excluded,b.shell)
+            if b.court then
+                for _,wing in b.court.wings do table.insert(excluded,wing.id) end
+            end
             solids(b,excluded)
         end
     end
@@ -125,6 +133,12 @@ function shells.damage(s,b,stage,obstacle)
     b.damage = stage
     if stage == 4 then
         unindex(block,a.base)
+        if b.court then
+            for _,wing in b.court.wings do
+                unindex(block,wing.hit)
+                world.set(wing.id,{visible=false,solid=false})
+            end
+        end
         world.set(b.shell,{visible=false,solid=false,coverage=false,hide_views=0})
         for _,id in a.trim do world.remove(id) end
         table.clear(a.trim)

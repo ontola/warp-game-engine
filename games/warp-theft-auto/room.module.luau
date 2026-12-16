@@ -1,6 +1,7 @@
 -- Build a furnished floor from its seed and footprint when a visitor
 -- approaches a street opening or arrives by lift.
 local refuge = require("refuge")
+local building = require("kit/building")
 local voice = require("movie_sound")
 local don = require("biscotti")
 local room = {}
@@ -102,8 +103,10 @@ local function style(kind, draw)
 	return mirror, FABRICS[fabric+1], if dark then WALNUT else OAK, surface
 end
 
-function room.proxy_surface(kind, seed)
+function room.proxy_surface(kind, seed, use)
 	local _, _, _, surface = style(kind, sampler(seed))
+	-- The second set of 36 keys shares all finishes and orientations.
+	if use=="apartment" or use=="factory" or use=="openOffice" then return surface+36 end
 	return surface
 end
 
@@ -147,7 +150,8 @@ end
 function room.light_bounds(b)
 	local halfW, halfD = (b.w-WALL)/2, (b.d-WALL)/2
 	local y = b.y
-	return v(b.x-halfW,y+FLOOR/2,b.z-halfD), v(b.x+halfW,y+b.h-CEILING_SLAB/2,b.z+halfD)
+	return v(b.x-halfW,y+FLOOR/2,b.z-halfD-(if b.court then b.court.depth else 0)),
+		v(b.x+halfW,y+b.h-CEILING_SLAB/2,b.z+halfD)
 end
 
 function room.window_distance_sq(b, feet)
@@ -243,8 +247,15 @@ local function envelope(b, put, pane, wall, floor, lamp)
 		end
 		put(side*center,2.17,frontZ,width,.068,.11,STEEL)
 	end
-	put(0,h/2,(-d+thick)/2,w,h,thick,exterior)
-	put(0,h/2,-d/2+thick+lining/2,w-2*thick,h,lining,wall,false)
+	if b.court then
+		-- Keep both joins open. Only the section facing the court is exterior.
+		local gap=w-2*b.court.width
+		put(0,h/2,(-d+thick)/2,gap,h,thick,exterior)
+		put(0,h/2,-d/2+thick+lining/2,gap,h,lining,wall,false)
+	else
+		put(0,h/2,(-d+thick)/2,w,h,thick,exterior)
+		put(0,h/2,-d/2+thick+lining/2,w-2*thick,h,lining,wall,false)
+	end
 	put(0,(h+doorH)/2,(d-thick)/2,w,h-doorH,thick,exterior)
 	put(0,(h+doorH)/2,d/2-thick-lining/2,w-2*thick,h-doorH,lining,wall,false)
 	slabs(b,put,floor,lamp)
@@ -358,19 +369,29 @@ local function office(b,put,pane,activity,draw,fabric,wood)
 		sofa(put,w*.29,d*.23,4.4,fabric)
 		activity("guest","sit",w*.29-.12,d*.23,-math.pi/2)
 	end
-	-- A low return and a taller side partition enclose the conference area.
-	local meetingX, meetingZ = -w*.26,-d*(.23+.04*draw())
-	put(-w*.115,1.28,-d*.31,.18,2.56,d*.33,PLASTER)
-	local height=if b.stationBoard then 3.48 else 1.52
-	put(-w*.36,height/2,-d*.10,w*.24,height,.18,PLASTER)
-	put(meetingX,.45,meetingZ,2.9,.84,.83,STEEL)
-	put(meetingX,.93,meetingZ,4.4,.15,1.65,wood)
-	for _, side in {-1,1} do
-		for _, endOfTable in {-1,1} do
-			local seatX,seatZ = meetingX+endOfTable*1.25,meetingZ+side*1.23
-			chair(put,seatX,seatZ,side,fabric)
-			if side<0 or endOfTable<0 then
-				activity("colleague","sit",seatX,seatZ-side*.04,if side>0 then math.pi else 0,2)
+	local bayX,bayZ = -w*.26,-d*(.23+.04*draw())
+	if b.use=="openOffice" and not b.lift and not b.stationBoard then
+		-- Six desks share a low fabric screen. Keep the centre aisle clear.
+		for _,side in {-1,1} do
+			terminals(put,activity,draw,bayX,bayZ+side*.44,side,3,true)
+		end
+		put(bayX,1.01,bayZ,5.15,.54,.07,fabric,false)
+		put(bayX-3.18,FLOOR,bayZ,1,1,1,PLANT)
+		activity("colleague","idle",bayX+3.05,bayZ+1.20,-math.pi/2)
+	else
+		-- A low return and a taller side partition enclose the conference area.
+		put(-w*.115,1.28,-d*.31,.18,2.56,d*.33,PLASTER)
+		local height=if b.stationBoard then 3.48 else 1.52
+		put(-w*.36,height/2,-d*.10,w*.24,height,.18,PLASTER)
+		put(bayX,.45,bayZ,2.9,.84,.83,STEEL)
+		put(bayX,.93,bayZ,4.4,.15,1.65,wood)
+		for _, side in {-1,1} do
+			for _, endOfTable in {-1,1} do
+				local seatX,seatZ = bayX+endOfTable*1.25,bayZ+side*1.23
+				chair(put,seatX,seatZ,side,fabric)
+				if side<0 or endOfTable<0 then
+					activity("colleague","sit",seatX,seatZ-side*.04,if side>0 then math.pi else 0,2)
+				end
 			end
 		end
 	end
@@ -634,6 +655,112 @@ local function upper(b,put,pane,activity,draw,fabric,wood)
 	activity("colleague","walk",-1.14,-1.45,0,nil,-1.14,d*.31)
 end
 
+-- The two wings open directly onto the living room. The bathroom backs
+-- onto the court between them. The mirrored plan swaps the entire route,
+-- including each staircase, the furniture and the residents' anchors.
+local function apartment(b,put,pane,activity,draw,fabric,wood,stairs)
+	local c, w, d, h = b.court, b.w, b.d, b.h
+	local x, rear, run = c.offset, -d/2, c.depth
+	local far, width = rear-run, c.width-2*WALL
+	local exterior={color=b.color,surface=b.surface}
+	envelope(b,put,pane,CREAM,OAK,LIGHT)
+	for _,side in {-1,1} do
+		local cx=side*x
+		for _,edge in {-1,1} do
+			local wx=cx+edge*(c.width-WALL)/2
+			put(wx,h/2,rear-(run-WALL)/2,WALL,h,run+WALL,exterior)
+			put(wx-edge*(WALL+.04)/2,h/2,rear-(run-WALL)/2,.04,h,run+WALL,CREAM,false)
+		end
+		put(cx,h/2,far+WALL/2,width,h,WALL,exterior)
+		put(cx,h/2,far+WALL+.02,width,h,.04,PLASTER,false)
+		put(cx,FLOOR/2,rear-(run-2*WALL)/2,width,FLOOR,run,OAK,false)
+		put(cx,h-CEILING_SLAB/2,rear-run/2,c.width,CEILING_SLAB,run,CEILING)
+		put(cx,h-CEILING_SLAB-.018,rear-run*.45,1.1,.036,.48,LIGHT,false,nil,850)
+	end
+
+	-- A recessed shower, basin and mirror, with an offset doorway so the
+	-- fittings are screened from passers-by looking in through the front.
+	local bath=w-2*c.width
+	for _,side in {-1,1} do put(side*bath/2,1.65,rear+1.63,.14,3.3,3.26,CREAM) end
+	put(-.64,1.65,rear+3.22,bath-1.28,3.3,.14,CREAM)
+	put(0,.034,rear+1.7,bath-.15,.012,2.88,SLATE,false)
+	put(-bath/2+.78,.095,rear+1,1.34,.14,1.39,LINEN)
+	put(-bath/2+1.46,1.12,rear+.96,.08,2.24,1.35,TEAL)
+	put(-bath/2+.71,2.16,rear+.47,.32,.08,.42,STEEL,false)
+	put(bath/2-.75,.45,rear+.64,1.15,.85,.67,wood)
+	put(bath/2-.75,.91,rear+.64,1.23,.12,.75,LINEN)
+	put(bath/2-.75,1.68,rear+.30,.96,1.01,.07,SCREEN,false)
+
+	-- Leave the central approach and both side aisles open.
+	local lounge=d*(.19+.04*draw())
+	put(w*.25,.032,lounge,w*.34,.014,3.8,fabric,false)
+	sofa(put,w*.35,lounge,2.96,fabric)
+	activity("guest","sit",w*.35-.12,lounge,-math.pi/2)
+	put(w*.20,.28,lounge,.64,.41,1.33,wood)
+	put(w*.20,.51,lounge,.79,.07,1.49,LINEN)
+	put(w*.20,.57,lounge+.36,.34,.05,.22,TEAL,false)
+	put(-w*.29,.40,lounge,.54,.79,.62,STEEL)
+	put(-w*.29,.84,lounge,1.85,.09,1.08,wood)
+	for _,side in {-1,1} do
+		chair(put,-w*.29,lounge+side*.98,side,fabric)
+	end
+	activity("guest","sit",-w*.29,lounge-.98,0)
+	put(-w*.37,FLOOR,-.55,1,1,1,PLANT)
+	put(-.64,1.96,rear+3.31,1.16,1.38,.035,PRINTS[1],false)
+
+	-- Three shallow risers to the kitchen. A full-width landing continues
+	-- under the fitted cabinets so the last tread has no hidden lip.
+	local high, endZ=.45,rear-1.36
+	stairs(-x,rear-.16,endZ,high,width,OAK)
+	put(-x,high/2,(endZ+far)/2,width,high,endZ-far,OAK)
+	put(-x,high+.43,far+.69,width,.86,.89,wood)
+	-- Cabinet faces, enamel handles, and a tiled splashback sit clear of
+	-- the worktop. Freestanding appliances stay out of the landing.
+	put(-x,high+1.32,far+.30,width,.79,.04,SLATE,false)
+	for i=-1,1 do
+		local cx=-x+i*.69
+		put(cx,high+.47,far+1.16,.65,.76,.05,TEAL,false)
+		put(cx,high+.74,far+1.20,.26,.055,.05,BRASS,false)
+	end
+	put(-x,high+.90,far+.69,width,.09,.94,LINEN)
+	put(-x,high+.96,far+.71,.80,.04,.48,STEEL,false)
+	put(-x,high+1.13,far+.43,.06,.36,.10,BRASS,false)
+	put(-x,high+1.29,far+.55,.06,.06,.28,BRASS,false)
+	for _,s in {-1,1} do
+		local cx=-x-.53+s*.42
+		put(cx,high+2.03,far+.56,.81,.76,.53,TEAL)
+		put(cx-s*.28,high+1.89,far+.85,.05,.23,.06,BRASS,false)
+	end
+	put(-x+width/2-.45,high+1.03,far+1.62,.89,2.06,1.02,LINEN)
+	put(-x+width/2-.45,high+1.48,far+2.14,.89,.035,.04,STEEL,false)
+	put(-x+width/2-.76,high+1.12,far+2.18,.06,.49,.08,STEEL,false)
+	put(-x-width/2+.37,high+.46,far+2.35,.74,.92,2.42,wood)
+	put(-x-width/2+.37,high+.94,far+2.34,.77,.07,1.04,STEEL)
+	put(-x-width/2+.38,high+1.02,far+3.19,.28,.2,.29,RUSSET,false)
+	put(-x-width/2+.33,high+1.66,far+2.54,.56,.07,1.85,wood,false)
+	for i=-1,1 do
+		put(-x-width/2+.38,high+1.84,far+2.54+i*.36,.21,.31,.22,if i==0 then TEAL else LINEN,false)
+	end
+	put(-x,h-CEILING_SLAB-.018,far+1.43,1.1,.036,.48,LIGHT,false,nil,580)
+
+	-- A partial sleeping loft leaves a double-height opening over the
+	-- lower study. Charge the staircase and railing only to this visit.
+	local loft, edge = 2.04,rear-4.42
+	local stairX=x-width/2+.7
+	stairs(stairX,rear-.22,edge,loft,1.36,wood)
+	put(x,loft-.08,(edge+far)/2,width,.16,edge-far,wood)
+	local rail=width-1.52
+	put(x+.76,loft+.41,edge-.05,rail,.82,.10,TEAL)
+	put(x+.76,loft+.85,edge-.05,rail+.04,.07,.15,BRASS)
+	put(x+.61,loft+.19,far+1.12,1.65,.38,1.71,LINEN)
+	put(x+.61,loft+.40,far+1.40,1.68,.04,1.18,fabric,false)
+	put(x+.61,loft+.44,far+.57,1.10,.15,.41,LINEN,false)
+	put(x+.77,FLOOR,far+1.04,1,1,1,SINGLE,true,math.pi)
+	chair(put,x+.77,far+1.94,1,fabric)
+	put(x,loft-.18,far+1.48,.85,.036,.34,LIGHT,false,nil,240)
+	put(x+width/2-.34,FLOOR,rear-1.63,1,1,1,BOOKS,true,math.pi/2)
+end
+
 local function hotel(b,put,pane,activity,draw,fabric,wood)
 	local w,d = b.w,b.d
 	envelope(b,put,pane,CREAM,STONE,LIGHT)
@@ -669,6 +796,27 @@ local function hotel(b,put,pane,activity,draw,fabric,wood)
 	put(0,2.17,-d/2+.32,2.60,1.75,.065,PRINTS[2],false)
 end
 
+-- A press straddles the conveyor, with its controls facing the operator
+-- and the finished cartons passing the inspector near the loading bay.
+local function assemblyLine(put,draw,x,z,depth,side)
+	local paint=if side<0 then TEAL else RUSSET
+	put(x,.40,z,2.25,.76,depth,STEEL)
+	put(x,.83,z,1.52,.10,depth+.02,SLATE)
+	local press=z-depth*.17
+	for _,leg in {-1,1} do
+		put(x+leg*.95,1.72,press,.34,1.88,1.65,paint)
+	end
+	put(x,2.96,press,2.38,.60,1.95,paint)
+	put(x,2.18,press,.54,.96,.54,BRASS)
+	put(x,1.61,press,1.48,.18,1.38,STEEL)
+	put(x-side*1.20,1.31,press,.16,.56,.88,SCREEN)
+	put(x-side*1.29,1.39,press,.02,.14,.58,COOL_LIGHT,false)
+	local carton=CRATES[1+math.floor(draw()*#CRATES)]
+	for _,offset in {0,2.1} do
+		put(x,1.24,z+depth*.20+offset,1.20,.72,1.31,carton)
+	end
+end
+
 local function warehouse(b,put,pane,activity,draw)
 	local w,d = b.w,b.d
 	envelope(b,put,pane,PALE_GREY,CONCRETE,COOL_LIGHT)
@@ -678,19 +826,23 @@ local function warehouse(b,put,pane,activity,draw)
 		local inside = rackX-side*1.73
 		activity("picker","reach",inside,rackZ-rackD*.17,side*math.pi/2)
 		activity("stocktaker","idle",inside,rackZ+rackD*.20,side*math.pi/2)
-		for _, xEnd in {-1,1} do
-			for _, zEnd in {-1,1} do
-				put(rackX+xEnd*1.07,1.62,rackZ+zEnd*(rackD/2-.09),.15,3.24,.15,STEEL)
+		if b.use=="factory" then
+			assemblyLine(put,draw,rackX,rackZ,rackD,side)
+		else
+			for _, xEnd in {-1,1} do
+				for _, zEnd in {-1,1} do
+					put(rackX+xEnd*1.07,1.62,rackZ+zEnd*(rackD/2-.09),.15,3.24,.15,STEEL)
+				end
 			end
-		end
-		for level = 0,1 do
-			local shelfY = .29+1.58*level
-			put(rackX,shelfY,rackZ,2.30,.17,rackD,RUSSET)
-			for _,bay in {-1,1} do
-				local height = .74+.57*draw()
-				local z = rackZ+bay*rackD*(.19+.11*draw())
-				local color = CRATES[1+math.floor(draw()*#CRATES)]
-				put(rackX,shelfY+.085+height/2,z,1.46+.40*draw(),height,rackD*(.19+.10*draw()),color)
+			for level = 0,1 do
+				local shelfY = .29+1.58*level
+				put(rackX,shelfY,rackZ,2.30,.17,rackD,RUSSET)
+				for _,bay in {-1,1} do
+					local height = .74+.57*draw()
+					local z = rackZ+bay*rackD*(.19+.11*draw())
+					local color = CRATES[1+math.floor(draw()*#CRATES)]
+					put(rackX,shelfY+.085+height/2,z,1.46+.40*draw(),height,rackD*(.19+.10*draw()),color)
+				end
 			end
 		end
 		put(side*2.28,.033,0,.12,.016,d*.86,BRASS,false)
@@ -760,6 +912,12 @@ function room.build(b)
 	end
 	if (b.level or 0)>0 then upper(b,put,pane,activity,draw,fabric,wood)
 	elseif b.kind=="office" then office(b,put,pane,activity,draw,fabric,wood)
+	elseif b.use=="apartment" then
+		local function stairs(x,startZ,endZ,top,width,finish)
+			local steps=building.steps(point(x,0,startZ),point(x,0,endZ),base,base+top,width,finish)
+			for _,id in steps do table.insert(ids,id) end
+		end
+		apartment(b,put,pane,activity,draw,fabric,wood,stairs)
 	elseif b.kind=="hotel" then hotel(b,put,pane,activity,draw,fabric,wood)
 	else warehouse(b,put,pane,activity,draw) end
 	return ids, activities, panels

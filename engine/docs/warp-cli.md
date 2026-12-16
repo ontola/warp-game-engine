@@ -336,6 +336,10 @@ keyboard mapping is in `app::input`.
   boxes (`kern::collide::Mover`), and returns the
   velocity after collisions and whether it stands on something. A
   `query` is `{tag, ignore = id or {ids}, all}`.
+  For `move`, also pass `step_height` (metres, default zero) and
+  `grounded` (the previous move's floor contact, default false) to climb
+  small steps. The cylinder needs support and clearance. See
+  [kit/building](building.md) for matching stairs.
 - **Sound**: `sound.play("pickup", { at = pos, pitch = 1.2, bright = 2 })`
   plays `sounds/pickup.luau` at a world position (no `at`: 2D), with the
   patch's `bright` parameter. A parameter the patch does not have is an

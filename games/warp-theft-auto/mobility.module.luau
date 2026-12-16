@@ -99,7 +99,7 @@ function mobility.join(m, id)
 	end
 	local body = world.spawn("cube", {pos=pos+HIP, size=v(.64,1.7,.64), solid=false, visible=false, tag="walker"})
 	local p = { id=id, body=body, pos=pos, yaw=yaw, view=yaw, pitch=if atStation then .18 else 0, speed=0, mode="walk", health=100,
-		walk=controller.walker(body, {speed=3.8,accel=30,turn=11}), cam=cameraKit.rig(id,{smooth=10}) }
+		walk=controller.walker(body, {speed=3.8,accel=30,turn=11,step_height=.18}), cam=cameraKit.rig(id,{smooth=10}) }
 	m.players[id] = p
 	p.walk.yaw=yaw
 	local i,confiscate = nearest(m,p)

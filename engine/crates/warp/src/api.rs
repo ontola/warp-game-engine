@@ -764,13 +764,21 @@ fn entity_table(lua: &Lua, id: u32, e: &Entity) -> mlua::Result<Table> {
 }
 
 /// `{tag=, ignore= id or {ids}, all=}` for queries.
-fn filter(opts: Option<Table>) -> mlua::Result<Filter> {
+fn filter(opts: Option<Table>, moving: bool) -> mlua::Result<Filter> {
     let mut f = Filter::default();
     let Some(t) = opts else { return Ok(f) };
-    for (k, v) in options(&t, &["tag", "ignore", "all"], "query")? {
+    let keys = ["tag", "ignore", "all", "grounded", "step_height"];
+    for (k, v) in options(&t, if moving { &keys } else { &keys[..3] }, "query")? {
         match k.as_str() {
             "tag" => f.tag = Some(v.to_string()?),
             "all" => f.all = boolean(&v, "all")?,
+            "grounded" => f.grounded = boolean(&v, "grounded")?,
+            "step_height" => {
+                f.step_height = number(&v, "step_height")?;
+                if f.step_height < 0. || !f.step_height.is_finite() {
+                    return Err(rt("step_height: expected a finite nonnegative height"));
+                }
+            },
             "ignore" => match &v {
                 Value::Table(ids) => for id in ids.sequence_values::<u32>() { f.ignore.push(id?); },
                 other => f.ignore.push(num(other).ok_or_else(|| rt("ignore: an entity id or a list of ids"))? as u32),
@@ -1395,7 +1403,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         })),
         ("raycast", f!(core, move |lua, (origin, dir, max, opts): (Value, Value, Option<f32>, Option<Table>)| {
             let (o, d) = (vec3(&origin, "raycast origin")?, vec3(&dir, "raycast direction")?);
-            let f = filter(opts)?;
+            let f = filter(opts, false)?;
             let c = lock(&core);
             let Some(h) = c.world.raycast(o, d, max.unwrap_or(1000.0), &f) else { return Ok(Value::Nil) };
             let t = lua.create_table()?;
@@ -1407,12 +1415,12 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         })),
         ("overlap", f!(core, move |lua, (center, radius, opts): (Value, f32, Option<Table>)| {
             let p = vec3(&center, "overlap centre")?;
-            let f = filter(opts)?;
+            let f = filter(opts, false)?;
             lua.create_sequence_from(lock(&core).world.overlap(p, radius, &f))
         })),
         ("move", f!(core, move |_, (id, vel, dt, opts): (u32, Value, f32, Option<Table>)| {
             let v = vec3(&vel, "move velocity")?;
-            let mut f = filter(opts)?;
+            let mut f = filter(opts, true)?;
             f.ignore.push(id);
             let mut c = lock(&core);
             sim(&c, "world.move")?;

@@ -2,6 +2,7 @@
 -- Each walker looks up only that block's one or two ground floors.
 local city = require("world")
 local room = require("room")
+local architecture = require("architecture")
 local don = require("biscotti")
 local interiors = {}
 local ENTER, LEAVE, OPEN = 4.5, 7, 1.25
@@ -74,8 +75,8 @@ local function visit(stream, layout, seat)
 	for _, id in ids do
 		local b = buildings[id]
 		if b.damage==4 then continue end
-		if pos.y<b.y-.5 or pos.y>b.y+1.5 then continue end
-		if math.abs(pos.x-b.x)<b.w/2 and math.abs(pos.z-b.z)<b.d/2 then
+		if pos.y<b.y-.5 or pos.y>b.y+(if b.court then b.h-.1 else 1.5) then continue end
+		if architecture.inside(b,pos) then
 			seat.building, seat.doorBlend = id, 1
 			return id, 0
 		end
@@ -173,6 +174,9 @@ function interiors.release(stream,b)
 	local intact=b.damage~=4
 	world.set(b.shell,{size=vector.create(b.w,b.h,b.d),visible=intact,solid=intact,
 		hide_views=stream.riders[b.lift] or 0,coverage=false})
+	if b.court then
+		for _,wing in b.court.wings do world.set(wing.id,{visible=intact,solid=intact}) end
+	end
 	stream.active[id],stream.activities[id]=nil,nil
 	stream.count-=1
 end
@@ -219,6 +223,9 @@ function interiors.load_visible(stream, layout, wanted, views)
 		local b = layout.buildings[id] or layout.floors[id]
 		if not stream.active[id] then
 			local pieces,activities,panels = room.build(b)
+			if b.court then
+				for _,wing in b.court.wings do world.set(wing.id,{visible=false,solid=false}) end
+			end
 			-- Built once alongside the exterior sign. Stream visibility only,
 			-- so returning officers never rebuild the generated lettering.
 			if b.stationBoard then

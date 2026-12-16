@@ -7,6 +7,7 @@ local furniture = require("street_furniture")
 local cape = require("west-cape")
 local sidewalk = require("sidewalk")
 local shells = require("building_shell")
+local architecture = require("architecture")
 local city = { STEP = sidewalk.step, BOUND = 178, pavement = sidewalk.at }
 local v = vector.create
 local STEP = city.STEP
@@ -70,7 +71,8 @@ function city.roof(s,x,z,radius)
             for _,b in s.blocks[(ix-1)*6+iz] do
                 local dx = math.max(b.x0-x, 0, x-b.x1)
                 local dz = math.max(b.z0-z, 0, z-b.z1)
-                if dx*dx + dz*dz <= r*r then top = math.max(top, b.top) end
+                if dx*dx + dz*dz <= r*r and b.top>top
+                    and (not b.plan or architecture.touches(b.plan,x,z,r)) then top=b.top end
             end
         end
     end
@@ -187,18 +189,18 @@ end
 
 -- Only this ground-floor box is replaced while an interior is occupied.
 -- The index keeps its footprint for cars, rotorcraft and roof queries.
-local function groundFloor(s,kind,x,z,w,d,color,surface,seed,landmark)
+local function groundFloor(s,kind,x,z,w,d,color,surface,seed,use)
     local front = z+d/2
-    local proxySurface = room.proxy_surface(kind,seed)
+    local proxySurface = room.proxy_surface(kind,seed,use)
     local shell,base = obstacle(s,x,BLOCK_Y+GROUND_HEIGHT/2,z,w,GROUND_HEIGHT,d,color,proxySurface)
     local b = {
         id=#s.buildings+1, kind=kind, seed=seed, shell=shell, door=v(x,BLOCK_Y,front),
         x=x, y=BLOCK_Y, z=z, w=w, h=GROUND_HEIGHT, d=d, color=color, surface=surface, proxySurface=proxySurface,
-        damage=0, top=base.top,
+        damage=0, top=base.top, use=use,
     }
     table.insert(s.buildings,b)
     -- A lit transom marks the same opening before and after streaming.
-    if landmark then
+    if use=="headquarters" then
         box(x,BLOCK_Y+2.63,front+.83,8.75,.22,1.72,"#c28a4b",23)
     else
         shells.begin(s,b,base,city.block_index(x,z))
@@ -230,7 +232,13 @@ local function office(s,x,z,ix,iz,seed)
     local w = 22 + 6*noise(seed,ix,iz,2)
     local d = 22 + 7*noise(seed,ix,iz,3)
     local tone = sample(OFFICE_COLORS,noise(seed,ix,iz,4))
-    local lobby = groundFloor(s,"office",x,z,w+6,d+4,LIMESTONE,29,lotSeed(seed,ix,iz,61),landmark)
+    local use=architecture.program(city.district(x,z),"office",ix,iz,nil,noise(seed,ix,iz,71))
+    local lobby = groundFloor(s,"office",x,z,w+6,d+4,LIMESTONE,29,lotSeed(seed,ix,iz,61),use)
+    if ix==1 and iz==-1 then
+        architecture.tower(s,lobby,"flatiron",w,d,h,tone,OFFICE)
+        shells.trim(lobby,sign(x,BLOCK_Y+3.44,z+d/2+2.16,6.0,1.20,"#24616a",1))
+        return
+    end
     local tower
     if landmark then
         tower = {name="Meridian Tower", first=#s.floors, rooms={[0]=lobby.id},suite=13}
@@ -278,22 +286,48 @@ local function hotel(s,x,z,ix,iz,seed)
         local d = 18+noise(seed,ix,iz,salt+1)*10
         local w = 12+noise(seed,ix,iz,salt+2)*3.5
         local tone = sample(HOTEL_COLORS,noise(seed,ix,iz,salt+3))
-        local b = groundFloor(s,"hotel",u,z,w,d,tone,32,lotSeed(seed,ix,iz,63+side))
-        shells.body(b,tone,HOTEL,obstacle(s,u,BLOCK_Y+(h+GROUND_HEIGHT)/2,z,w,h-GROUND_HEIGHT,d,tone,HOTEL))
-        shells.part(b,obstacle(s,u,BLOCK_Y+h+.2,z,w+.5,.4,d+.55,LIMESTONE))
-        shells.trim(b,box(u,BLOCK_Y+2.78,z+d/2+.56,w*.82,.24,1.35,if side<0 then "#397c7c" else "#bc6149"))
-        shells.part(b,obstacle(s,u,BLOCK_Y+h+.95,z-2,w*.28,1.5,d*.29,"#919e99"))
-        if side < 0 then shells.trim(b,sign(u,BLOCK_Y+3.37,z+d/2+.18,w*.44,1.18,"#a34e40",if ix < -1 then 2 else 3)) end
+        local use=architecture.program(city.district(x,z),"hotel",ix,iz,side,noise(seed,ix,iz,72))
+        local home=use=="apartment"
+        local depth=if home then math.min(8.6,d*.38) else 0
+        local center=z+depth/2
+        local b = groundFloor(s,"hotel",u,center,w,d-depth,tone,32,lotSeed(seed,ix,iz,63+side),use)
+        if home then
+            h=math.max(h,9.3)
+            architecture.court(s,b,depth,obstacle)
+            architecture.wings(s,b,h-GROUND_HEIGHT,tone,HOTEL,obstacle)
+        end
+        if ix==-1 and iz==1 and side<0 then
+            h=math.max(12.4,h)
+            architecture.tower(s,b,"deco",w,d,h-GROUND_HEIGHT,tone,HOTEL)
+            shells.part(b,obstacle(s,u,BLOCK_Y+h+1.93,z-2,w*.67,3.06,d*.54,tone,HOTEL))
+            shells.part(b,obstacle(s,u,BLOCK_Y+h+3.63,z-2,w*.7,.34,d*.56,LIMESTONE))
+        else
+            shells.body(b,tone,HOTEL,obstacle(s,u,BLOCK_Y+(h+GROUND_HEIGHT)/2,center,w,h-GROUND_HEIGHT,b.d,tone,HOTEL))
+            shells.part(b,obstacle(s,u,BLOCK_Y+h+.2,center,w+.5,.4,b.d+(if home then 0 else .55),LIMESTONE))
+            shells.part(b,obstacle(s,u,BLOCK_Y+h+.95,center-2,w*.28,1.5,b.d*.29,"#919e99"))
+        end
+        if home then
+            shells.trim(b,box(u,BLOCK_Y+2.78,z+d/2+.36,3.65,.18,1.12,"#397c7c"))
+        else
+            shells.trim(b,box(u,BLOCK_Y+2.78,z+d/2+.56,w*.82,.24,1.35,if side<0 then "#397c7c" else "#bc6149"))
+            if side < 0 then shells.trim(b,sign(u,BLOCK_Y+3.37,z+d/2+.18,w*.44,1.18,"#a34e40",if ix < -1 then 2 else 3)) end
+        end
     end
 end
 
 local function docks(s,x,z,ix,iz,seed)
     local tone = sample(DOCK_COLORS,noise(seed,ix,iz,32))
     local h = 5.5 + 3*noise(seed,ix,iz,31)
-    local b = groundFloor(s,"warehouse",x-5,z-3,22,23,tone,WAREHOUSE,lotSeed(seed,ix,iz,65))
+    local use=architecture.program(city.district(x,z),"warehouse",ix,iz,nil,noise(seed,ix,iz,73))
+    local b = groundFloor(s,"warehouse",x-5,z-3,22,23,tone,WAREHOUSE,lotSeed(seed,ix,iz,65),use)
     shells.body(b,tone,WAREHOUSE,obstacle(s,x-5,BLOCK_Y+(h+GROUND_HEIGHT)/2,z-3,22,h-GROUND_HEIGHT,23,tone,WAREHOUSE))
     shells.part(b,obstacle(s,x-5,BLOCK_Y+h+.2,z-3,23,.4,24,METAL))
     shells.part(b,sign(x-5,BLOCK_Y+h-.85,z+8.7,8.5,1.4,"#365767",0))
+    if b.use=="factory" then
+        for _,side in {-1,1} do
+            shells.part(b,obstacle(s,x-5+side*4,BLOCK_Y+h+1.5,z-8,1.4,2.2,1.4,METAL))
+        end
+    end
     for i=0,2 do
         local c = sample(CONTAINERS,noise(seed,ix,iz,33+i))
         local units = if noise(seed,ix,iz,37+i)>.53 then 2 else 1

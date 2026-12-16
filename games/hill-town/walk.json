@@ -1,0 +1,30 @@
+{
+  "size": [1440,900],
+  "steps": [
+    {"press":["NORTH"],"ticks":24,"capture":"01-borgo.png"},
+    {"expect":"/state/town/open","equals":0},
+    {"press":["NORTH"],"ticks":22,"capture":"02-vicolo.png"},
+    {"mv":[0,1],"ticks":135,"capture":"03-porta.png"},
+    {"mv":[0,1],"ticks":175},
+    {"ticks":10},
+    {"look":[0.035,-0.005],"ticks":24,"capture":"04-piazza.png"},
+    {"look":[-0.035,0.005],"ticks":24},
+    {"mv":[0,1],"ticks":136},
+    {"ticks":10},
+    {"mv":[1,0],"ticks":102},
+    {"ticks":10,"capture":"05-salita.png"},
+    {"mv":[0,1],"ticks":163,"capture":"06-loggia.png"},
+    {"mv":[0,1],"ticks":55,"capture":"07-scala.png"},
+    {"mv":[0,1],"ticks":148},
+    {"ticks":18},
+    {"mv":[-1,0],"ticks":69},
+    {"ticks":10},
+    {"mv":[0,-1],"ticks":11},
+    {"ticks":10},
+    {"look":[-0.058,-0.014],"ticks":60,"capture":"08-gallery.png"},
+    {"cmd":"lua assert(state.visitors[1].gallery, 'the summit walk must finish on the mezzanine')"},
+    {"press":["NORTH"],"ticks":4},
+    {"expect":"/state/town/open","equals":0},
+    {"expect":"/errors","equals":[]}
+  ]
+}

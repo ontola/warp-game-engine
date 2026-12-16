@@ -478,6 +478,7 @@ fn pm_room_view(s: SurfaceIn, size: vec3<f32>, archetype: u32, variant: u32, aa:
     let p=origin+dir*travel;
     let hotel=archetype==1u;
     let warehouse=archetype==2u;
+    let alternate=s.kind>=100u;
     var wall=select(vec3<f32>(.51,.49,.40),vec3<f32>(.58,.42,.31),hotel);
     if warehouse { wall=vec3<f32>(.36,.42,.40); }
     var c=wall*select(.70,1.0,exits.z<exits.x);
@@ -506,6 +507,11 @@ fn pm_room_view(s: SurfaceIn, size: vec3<f32>, archetype: u32, variant: u32, aa:
             for (var side=-1; side<=1; side+=2) {
                 let x=f32(side)*size.x*.29;
                 let z=-size.z*.05;
+                if alternate {
+                    hit=pm_furniture_hit(hit,origin,inv,vec3<f32>(x,.44,z),vec3<f32>(1.12,.44,size.z*.30),vec3<f32>(.08,.14,.15));
+                    hit=pm_furniture_hit(hit,origin,inv,vec3<f32>(x,2.04,z-size.z*.10),vec3<f32>(1.16,1.20,.95),select(vec3<f32>(.07,.26,.24),vec3<f32>(.49,.16,.085),side>0));
+                    continue;
+                }
                 if SURFACE_LOW_DETAIL {
                     hit=pm_furniture_hit(hit,origin,inv,vec3<f32>(x,1.20,z),vec3<f32>(.93,1.20,size.z*.24),vec3<f32>(.40,.27,.14));
                     continue;
@@ -519,16 +525,22 @@ fn pm_room_view(s: SurfaceIn, size: vec3<f32>, archetype: u32, variant: u32, aa:
         } else {
             let desk_x=-size.x*select(.26,.285,hotel);
             let desk_z=size.z*select(.235,.23,hotel);
-            let desk_w=select(4.8,size.x*.26,hotel);
+            let flat=alternate && hotel;
+            let desk_w=select(select(4.8,size.x*.26,hotel),1.85,flat);
             hit=pm_furniture_hit(hit,origin,inv,vec3<f32>(desk_x,.46,desk_z),vec3<f32>(desk_w*.5-.11,.44,.47),wood);
-            if !SURFACE_LOW_DETAIL {
+            if !SURFACE_LOW_DETAIL && !flat {
                 hit=pm_furniture_hit(hit,origin,inv,vec3<f32>(desk_x,1.40,desk_z),vec3<f32>(.365,.215,.045),vec3<f32>(.043,.10,.10));
             }
             hit=pm_furniture_hit(hit,origin,inv,vec3<f32>(desk_x,.955,desk_z),vec3<f32>(desk_w*.5,.055,.56),vec3<f32>(.61,.55,.42));
             let sofa=vec3<f32>(size.x*select(.29,.34,hotel),.39,size.z*select(.23,.21,hotel));
             hit=pm_furniture_hit(hit,origin,inv,sofa,vec3<f32>(.515,.37,select(2.20,1.40,hotel)),fabric);
-            let back=select(vec2<f32>(-.26,-.25),vec2<f32>(.265,-.32),hotel)*size.xz;
-            hit=pm_furniture_hit(hit,origin,inv,vec3<f32>(back.x,.62,back.y),select(vec3<f32>(2.20,.34,.825),vec3<f32>(1.11,.24,1.56),hotel),select(wood,vec3<f32>(.70,.65,.51),hotel));
+            if flat {
+                hit=pm_furniture_hit(hit,origin,inv,vec3<f32>(0,1.65,lo.z+1.45),vec3<f32>(size.x*.16,1.65,1.52),wall);
+            } else {
+                let back=select(vec2<f32>(-.26,-.25),vec2<f32>(.265,-.32),hotel)*size.xz;
+                let width=select(2.20,2.58,alternate);
+                hit=pm_furniture_hit(hit,origin,inv,vec3<f32>(back.x,.62,back.y),select(vec3<f32>(width,.34,.825),vec3<f32>(1.11,.24,1.56),hotel),select(wood,vec3<f32>(.70,.65,.51),hotel));
+            }
         }
     }
     let shaded_wall=c*(.52+.48*exp(-.095*travel));
@@ -550,7 +562,12 @@ fn pm_room_view(s: SurfaceIn, size: vec3<f32>, archetype: u32, variant: u32, aa:
         var feet=vec2<f32>(0.0);
         var facing=vec2<f32>(0.0,1.0);
         var seated=false;
-        if warehouse {
+        if alternate && hotel {
+            if i>=2u { break; }
+            feet=select(vec2<f32>(size.x*.35-.12,size.z*.21),vec2<f32>(-size.x*.29,size.z*.21-.98),i==1u);
+            if i==0u { facing=vec2<f32>(-1.0,0.0); }
+            seated=true;
+        } else if warehouse {
             feet=vec2<f32>(-size.x*.29+select(1.84,3.0,i==1u),size.z*select(.37,.41,i==1u));
             facing=vec2<f32>(-1.0,0.0);
             if i==2u { feet=vec2<f32>(2.3,-size.z*.41); facing=vec2<f32>(0.0,1.0); }
@@ -746,7 +763,7 @@ fn pm_ground_floor(s: SurfaceIn, aa: f32) -> SurfaceOut {
     // Kinds 20â€“22 are the original, unparameterized ground floors.
     let encoded=select(s.kind-20u,s.kind-64u,s.kind>=64u);
     let archetype=encoded%3u;
-    let variant=encoded/3u;
+    let variant=(encoded/3u)%12u;
     let warehouse=archetype==2u;
     let hotel=archetype==1u;
     var out=pm_masonry(s,aa,hotel);
@@ -1118,7 +1135,7 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
         return out;
     }
     // Doors, rails and window proxies are measured from the level forecourt.
-    if s.kind==29u || s.kind==32u || (s.kind>=20u && s.kind<=22u) || (s.kind>=64u && s.kind<100u) {
+    if s.kind==29u || s.kind==32u || (s.kind>=20u && s.kind<=22u) || (s.kind>=64u && s.kind<136u) {
         var ground=s;
         ground.p.y-=.12;
         if s.kind==29u || s.kind==32u { return pm_masonry(ground,aa,s.kind==32u); }
