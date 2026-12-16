@@ -381,6 +381,7 @@ pub(crate) fn report_bug(game: Option<String>, title: Option<String>, shot: Opti
     #[cfg(target_arch = "wasm32")]
     app::web::report("bug-report", game.as_deref().unwrap_or("room"));
     let screenshot = shot.and_then(jpeg_data_uri);
+    let with_shot = screenshot.is_some();
     let id = uuid();
     let report = json!({
         "id": id,
@@ -402,7 +403,7 @@ pub(crate) fn report_bug(game: Option<String>, title: Option<String>, shot: Opti
                 Ok((status, reply)) if (200..300).contains(&status) => {
                     app::web::log("bug report sent");
                     let reply: Value = serde_json::from_slice(&reply).unwrap_or_default();
-                    with(|h| bug_panel(h, &origin, &id, title.as_deref(), &reply));
+                    with(|h| bug_panel(h, &origin, &id, title.as_deref(), with_shot, &reply));
                     return;
                 }
                 Ok((status, _)) if status == 400 || status == 413 => { app::web::log(&format!("bug report refused (HTTP {status})")); return; }
@@ -437,8 +438,10 @@ pub(crate) fn beta_played(game: String, title: String, version: String) {
 }
 
 /// The room's bug panel for the cloud's answer to a bug report: who to ask
-/// (`asked` phones in the app) and the describe link's QR code.
-fn bug_panel(h: &mut Host, origin: &str, id: &str, title: Option<&str>, reply: &Value) {
+/// (`asked` phones in the app) and the describe link's QR code. The kicker
+/// says when a screenshot went with the report, so the table knows what
+/// was sent (Ontola app rules: make visible what is sent along).
+fn bug_panel(h: &mut Host, origin: &str, id: &str, title: Option<&str>, with_shot: bool, reply: &Value) {
     let Some(path) = reply["link"].as_str().filter(|p| p.starts_with('/')) else { return };
     let url = format!("{origin}{path}");
     let short = url.split_once("://").map_or(url.as_str(), |(_, rest)| rest).to_string();
@@ -453,6 +456,7 @@ fn bug_panel(h: &mut Host, origin: &str, id: &str, title: Option<&str>, reply: &
     app::web::tap_opens(Some(&url), game_room::paint::BUG_SECONDS);
     h.links["bug"] = json!({
         "id": id,
+        "kicker": if with_shot { "BUG REPORTED · SCREENSHOT SENT" } else { "BUG REPORTED" },
         "title": match title { Some(t) => format!("What went wrong in {t}?"), None => "What went wrong?".to_string() },
         "line": line,
         "link": short,
