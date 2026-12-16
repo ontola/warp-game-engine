@@ -41,7 +41,8 @@ that weight between speakers. For `"rest"`, `"phone"`, `"type"` and
 `"cat"`, pass zero for both gaze and speaking. These poses animate the
 body and hands. Use `"hold"` to keep the actor seated while the game
 guides the hands with the `grip` and `support` fields of `humans.set`,
-as in Donut Patrol's café.
+as in Donut Patrol's café. For a low vehicle seat, `"ride"` uses the
+same hand targets and extends the lower legs forward into the footwell.
 The game places props such as the phone using
 `humans.joint(id, "hand_r")` after the call. Changing the pose away
 from `"sit"` clears the activity. The function returns false if the actor
@@ -75,6 +76,21 @@ The Luau pool accepts ranges. Equal endpoints fix a trait.
 | androgen | androgen | 0–1, linked shaping of chin, jaw, brow, neck, shoulders and hips. A visual control with no clinical units |
 | angularity | angularity | 0–1, soft cheeks to more pronounced cheekbones |
 | age | age_years | 18–100 years. Defaults to 18–78, weighted toward younger adults |
+
+### Measuring a roster appearance
+
+`humans.measure(pool, look)` returns a Luau table without allocating an
+actor. Use the zero-based `look` passed to `humans.spawn` or assigned by
+`kit/crowd` to a candidate. The fourth result of `humans.room(pool)` is
+the number of valid looks. The measurements work before a scene loads
+and when the pool is full.
+
+`height` gives standing metres. `breadth` is the horizontal model scale
+divided by the vertical scale, typically about 0.94. Both include the
+street appearance's scale, shared by its fitted and distant versions.
+`age` and `muscle` give the rendered body's whole years and relative
+muscularity from 0 to 1. The separate `anatomy.breadth` control below
+describes the face.
 
 ### Correlated adult profiles
 

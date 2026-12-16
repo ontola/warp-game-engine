@@ -220,6 +220,9 @@ fn sport_door_hinges_and_closes_on_both_entry_and_exit() {
             assert(not f.players[1].boardPose and not f.boardings[1])
             assert(not f.vehicles[2].openDoors and not f.vehicles[2].dentActive and #world.find("car-door")==0)
             assert((f.vehicles[2].missingParts or 0)==0)
+            local pop=state.population
+            local crown=world.get(pop.caps[1].parts[2])
+            assert(crown.visible and vector.magnitude(crown.world_pos-humans.head(pop.avatars[1]))<.1)
         "#).unwrap();
         g.luau(if entering {
             "assert(state.fleet.players[1].mode=='drive' and state.fleet.vehicles[2].owner==1)"
@@ -1074,5 +1077,85 @@ fn seated_drivers_heads_stay_under_the_roof_of_every_car_model() {
     "#).unwrap();
     println!("{report}");
     assert!(report.ends_with("BAD\n"), "{report}");
+}
+
+/// The contact profiles describe the outer shell, not the inner lining.
+/// Check the seated officers against the lower edge of the roof over each
+/// seat in the shipped meshes, including when one side is up on a kerb.
+#[test]
+fn seated_officers_and_caps_clear_the_lining_of_a_moving_or_banked_car() {
+    use glam::Vec3;
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto");
+    let mut game = LuaGame::load(&dir, &Overrides {
+        players: Some(2), seed: Some(1948), ..Default::default()
+    }, None).unwrap();
+    game.echo = false;
+    let idle = Controls::default();
+    for _ in 0..6 { game.tick(&[idle; 2]); }
+    game.luau(r#"
+        local v=vector.create
+        vehicles.set_static_region("cabins",{},{{pos=v(2000,-.5,0),size=v(400,1,400)},
+            {pos=v(2002,.08,0),size=v(4,.16,200)}})
+    "#).unwrap();
+    for (model, ceiling, seat_x) in [("sedan", 1.37, 0.44), ("sport", 1.23, 0.416), ("wagon", 1.47, 0.414)] {
+        let ids: [u32; 5] = serde_json::from_str(&game.luau(&format!(r#"
+            local f,p=state.fleet,state.population
+            local car
+            for _,c in f.vehicles do
+                if c.modelId=="{model}" and not c.auto and not c.driverActor then car=c; break end
+            end
+            if state.previousCar then
+                local old=state.previousCar
+                old.owner,old.passenger=nil,nil
+                vehicles.relocate(old.native,vector.create(1900,0,old.index*5),0)
+            end
+            state.previousCar=car
+            car.owner,car.passenger=1,2
+            f.players[1].vehicle,f.players[1].mode=car.index,"drive"
+            f.players[2].vehicle,f.players[2].mode=car.index,"ride"
+            assert(vehicles.relocate(car.native,vector.create(2040,0,0),.7))
+            return {{car.body,p.avatars[1],p.caps[1].parts[2],p.avatars[2],p.caps[2].parts[2]}}
+        "#)).unwrap()).unwrap();
+        let mut banked = false;
+        let mut moving = false;
+        let mut prev = Vec3::ZERO;
+        for step in 0..185 {
+            if step == 30 {
+                game.luau("assert(vehicles.relocate(state.previousCar.native,vector.create(2000,.16,0),0))").unwrap();
+            }
+            if step == 80 {
+                game.luau("assert(vehicles.relocate(state.previousCar.native,vector.create(2040,0,0),.7))").unwrap();
+            }
+            let driver = if step >= 80 { Controls { mv: [0., 1.], ..idle } } else { idle };
+            game.tick(&[driver, idle]);
+            assert!(game.errors().is_empty(), "{:?}", game.errors());
+            let core = game.core();
+            let (rot, pos) = core.world.get(ids[0]).unwrap().world_pose();
+            let up = rot * Vec3::Y;
+            banked |= (rot * Vec3::X).y.abs() > 0.06;
+            moving |= step > 90 && pos.distance(prev) * core.tick_rate > 3.;
+            prev = pos;
+            for (i, pair) in ids[1..].chunks_exact(2).enumerate() {
+                let head = core.humans.head(pair[0]).unwrap();
+                let cap = core.world.get(pair[1]).unwrap();
+                let (hat, crown) = cap.world_pose();
+                assert!(cap.visible && crown.distance(head) < 0.1, "{model} seat {i} cap");
+                let local = rot.conjugate() * (head - pos);
+                let x = if i == 0 { -seat_x } else { seat_x };
+                assert!((local.x - x).abs() < 0.03, "{model} seat {i} shifted to {local}");
+                // Project the cap's tilted ellipsoid onto chassis up. The
+                // mesh origin is 33 cm above the nominal road surface.
+                let radius = (hat.conjugate() * up * cap.size * 0.5).length();
+                let top = 0.33 + (local.y + 0.13).max(up.dot(crown - pos) + radius);
+                assert!((ceiling - 0.2..ceiling).contains(&top), "{model} seat {i} tick {step}: {top}");
+                for foot in ["foot_l", "foot_r"] {
+                    let ankle = core.humans.joint(pair[0], foot).unwrap();
+                    let height = 0.33 + up.dot(ankle - pos);
+                    assert!(height > 0.24, "{model} seat {i} tick {step} {foot} at {height} m");
+                }
+            }
+        }
+        assert!(banked && moving, "{model} banked={banked} moving={moving}");
+    }
 }
 

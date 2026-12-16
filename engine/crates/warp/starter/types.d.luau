@@ -364,6 +364,9 @@ declare humans: {
 	head: (id: number) -> Vec?,
 	-- head, neck, chest, hips, shoulder_l/r, elbow_l/r, hand_l/r, knee_l/r, foot_l/r
 	joint: (id: number, name: string) -> Vec?,
+	-- Zero-based appearance. Height in metres, relative breadth, age in years and muscle in 0..1.
+	measure: (pool: string, look: number) -> {height: number, breadth: number, age: number, muscle: number},
+	seated: (id: number, mode: "rest" | "chat" | "phone" | "type" | "cat" | "hold" | "ride", seconds: number, gaze: number, speaking: number, height: number) -> boolean,
 	-- Free slots, total slots, number of fitted bodies and number of complete appearances.
 	room: (pool: string, body: number?) -> (number, number, number, number),
 	hide_distant: (pool: string, resident: number) -> boolean, -- hide immediately until the next crowd snapshot

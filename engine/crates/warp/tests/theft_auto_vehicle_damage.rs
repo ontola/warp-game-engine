@@ -77,6 +77,69 @@ fn a_real_crash_dents_both_body_ends_and_streams_only_the_hit_meshes() {
 }
 
 #[test]
+fn damaged_sport_can_still_turn_brake_and_change_direction_repeatedly() {
+    #[derive(serde::Deserialize)]
+    struct Reading { speed: f64, yaw: f64, gear: i32 }
+
+    let mut game = city();
+    game.luau(r#"
+        local v=vector.create
+        vehicles.set_static_region("damage-course",{},{{pos=v(2000,-.5,0),size=v(600,1,600)}})
+        -- Both seats drive the same course, with and without a crushed nose.
+        for id,seat in state.fleet.players do
+            local car=state.combat.cast:car("sport-"..id,{model="sport",pos=v(1850+100*id,0,0)})
+            assert(car.assists and not car.missingWheels)
+            car.owner,seat.vehicle,seat.mode=id,car.index,"drive"
+            if id==2 then
+                car.damage.total=.671554
+                car.damage.zones.front,car.damage.zones.left=1,.065158
+            end
+        end
+    "#).unwrap();
+    let mut drive = |steer, pedal, ticks| {
+        let input = Controls { mv: [steer, pedal], ..Controls::default() };
+        for _ in 0..ticks { game.tick(&[input; 2]); }
+        assert!(game.errors().is_empty(), "{:?}", game.logs());
+        let data = game.luau(r#"
+            local f=state.fleet
+            local function sample(i)
+                local c=f.vehicles[f.players[i].vehicle]
+                return {speed=c.speed,yaw=c.yaw,gear=c.gear}
+            end
+            return {sample(1),sample(2)}
+        "#).unwrap();
+        eprintln!("steer={steer} pedal={pedal} ticks={ticks} clean and damaged: {data}");
+        serde_json::from_str::<[Reading; 2]>(&data).unwrap()
+    };
+    let launch = drive(0., 1., 90);
+    let stop = drive(0., -1., 90);
+    let reverse = drive(0., -1., 90);
+    let forward = drive(0., 1., 150);
+    // Repeat with partial pedals just above each automatic shift threshold.
+    let reverse_shift = drive(0., -0.55, 150);
+    let reverse_again = drive(0., -1., 60);
+    let forward_shift = drive(0., 0.45, 150);
+    let forward_again = drive(0., 1., 60);
+    let turn = drive(1., 1., 360);
+    let end = drive(1., 1., 120);
+    let [clean, dented] = launch;
+    assert!(clean.speed > 8. && dented.speed > clean.speed * 0.75 && dented.speed < clean.speed);
+    for i in 0..2 {
+        assert!(stop[i].speed < 1.);
+        assert!(reverse_shift[i].gear < 0 && forward_shift[i].gear > 0);
+        for sample in [&reverse[i], &reverse_again[i]] {
+            assert!(sample.gear < 0 && sample.speed < -3.);
+        }
+        for sample in [&forward[i], &forward_again[i]] {
+            assert!(sample.gear > 0 && sample.speed > 2.);
+        }
+        // After six seconds of full lock, still turn at least 60° in two seconds.
+        assert!(turn[i].speed > 5.5 && end[i].speed > 5.5);
+        assert!((end[i].yaw - turn[i].yaw).cos() < 0.5);
+    }
+}
+
+#[test]
 fn scripted_fleet_damage_stays_bounded_across_split_screen() {
     let mut game = city();
     game.luau(r#"

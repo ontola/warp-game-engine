@@ -1,6 +1,7 @@
 -- One incident borrows real residents from a sidewalk. Their identity,
 -- hit reactions, arrest eligibility and close/distant slot remain unchanged.
 local scene = {}
+local footpath = require("footpath")
 local v = vector.create
 local up = v(0,1,0)
 local ink,metal,cream = "#182634","#577187","#ffeabb"
@@ -37,7 +38,7 @@ local function cast(pop,seat,kind)
 		local flat=v(d.x,0,d.z)
 		local dist=vector.magnitude(flat)
 		if dist>76 then continue end
-		local fraction=((pop.elapsed+c.phase)%c.segment)/c.walkTime
+		local _,fraction=footpath.sample(pop.paths[c.path],c,pop.elapsed+c.phase)
 		local cost=math.abs(dist-17)-.28*vector.dot(flat,ahead)
 			+(if fraction<.1 or fraction>.90 then 12 else 0)
 			+(if pop.pedestrians.active[i] then 0 else 6)
@@ -71,7 +72,8 @@ local function release(pop,c)
 		local dist=vector.magnitude(leg.a+d*f-c.pos)
 		if dist<best then
 			best=dist
-			c.phase=((i-1)*c.segment+f*c.walkTime-pop.elapsed)%(4*c.segment)
+			local path=pop.paths[c.path]
+			c.phase=footpath.clock(path,c,(i-1+f)%#path)-pop.elapsed
 		end
 	end
 end

@@ -399,11 +399,12 @@ function mobility.tick(m,dt,input)
 	models.streamDamage(m,dt)
 	for _,id in ids do
 		local p = m.players[id]
+		p.cushion=nil
 		if p.vehicle then
 			local car = m.vehicles[p.vehicle]
 			p.pos, p.yaw, p.speed = car.pos, car.yaw, math.abs(car.speed)
 			if p.mode=="drive" or p.mode=="ride" then
-				p.seatedPos,p.seatedYaw=models.seat(car,if p.mode=="ride" then 1 else -1)
+				p.seatedPos,p.seatedYaw,p.cushion=models.seat(car,if p.mode=="ride" then 1 else -1,true)
 				p.vehicleTurn=util.angle_diff(car.yaw,car.prevYaw)
 			elseif p.flightRole then
 				local gunner=p.flightRole=="gunner"

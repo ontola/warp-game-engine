@@ -294,6 +294,162 @@ fn trigger_from_second_seat(game: &mut LuaGame, fire: bool) {
 }
 
 #[test]
+fn old_town_walkers_keep_individual_paces_and_space_through_an_alarm() {
+    let mut game = load(2, 1948);
+    eval(&mut game, r#"
+        local v=vector.create
+        local seats=state.fleet.players
+        world.place(seats[1].body,v(55,.97,112))
+        world.place(seats[2].body,v(56,.97,112))
+        seats[2].pitch=.75
+        -- Measure against the survey, independent of how each person's route
+        -- offsets the centre line or reverses on hearing the alarm.
+        local legs={}
+        for _,loop in state.city.walkLoops do
+            if #loop<=4 then continue end
+            for i,a in loop do
+                local d=loop[i%#loop+1]-a
+                table.insert(legs,{a=a,d=d,length=vector.magnitude(d)})
+            end
+        end
+        assert(#legs>20)
+        local function nearest(pos)
+            local best,length,margin=math.huge,0,0
+            for _,leg in legs do
+                local f=math.clamp(vector.dot(pos-leg.a,leg.d)/(leg.length*leg.length),0,1)
+                local gap=vector.magnitude(pos-(leg.a+leg.d*f))
+                if gap<best then best,length,margin=gap,leg.length,math.min(f,1-f)*leg.length end
+            end
+            return best,length,margin
+        end
+        local previous,scared={},{}
+        local stats={closest=100,branches=0}
+        for _,phase in {"walk","run","stop","resume"} do
+            stats[phase]={samples=0,pairs=0,short=0,long=0,matched=0,spread=0,slow=100,fast=0}
+        end
+        function sampleSquare()
+            local pop=state.population
+            local now={}
+            for id in pop.pedestrians.active do
+                local c=pop.street[id]
+                if not c or not c.path or c.impact or c.dead then continue end
+                local gap,length,margin=nearest(c.pos)
+                if gap>3 then continue end
+                local stride=assert(c.stride,"missing stride on an Old Town walker")
+                if c.panic and not scared[id] then
+                    if c.panic.link>0 then stats.branches+=1 end
+                    assert(c.panic.speed==stride.speed)
+                    scared[id]=true
+                end
+                local phase=if c.pose=="idle" then "stop" elseif c.panic then "run"
+                    elseif scared[id] then "resume" else "walk"
+                local s=stats[phase]
+                s.samples+=1
+                if gap>.65 then s.spread+=1 end
+                local old=previous[id]
+                if old and phase==old.phase and phase~="stop" and margin>1 then
+                    local speed=vector.magnitude(c.pos-old.pos)/(pop.elapsed-old.time)
+                    local pace=if c.panic then c.panic.speed else c.walkSpeed
+                    -- Corners and yielding are allowed. A shared time per leg
+                    -- makes speed proportional to length on these uneven lanes.
+                    if speed>pace*.72 and speed<pace*1.28 then
+                        s.matched+=1
+                        s.slow,s.fast=math.min(s.slow,speed),math.max(s.fast,speed)
+                        if length<12 then s.short+=1 end
+                        if length>15 then s.long+=1 end
+                    end
+                end
+                for other,b in now do
+                    local distance=vector.magnitude(c.pos-b.pos)
+                    if distance>1.6 then continue end
+                    s.pairs+=1
+                    if phase~=b.phase then stats[b.phase].pairs+=1 end
+                    stats.closest=math.min(stats.closest,distance)
+                    assert(distance>=stride.radius+b.radius-.02,
+                        `overlap {id}/{other} at {c.pos} ({phase}/{b.phase}), {distance} m`)
+                end
+                now[id]={pos=c.pos,time=pop.elapsed,radius=stride.radius,phase=phase}
+            end
+            previous=now
+        end
+        squareStats=stats
+    "#);
+    tick(&mut game, 36);
+    for _ in 0..35 {
+        tick(&mut game, 6);
+        eval(&mut game, "sampleSquare()");
+    }
+    for _ in 0..26 { trigger_from_second_seat(&mut game, false); }
+    trigger_from_second_seat(&mut game, true);
+    for _ in 0..115 {
+        tick(&mut game, 6);
+        eval(&mut game, "sampleSquare()");
+    }
+    let stats = eval(&mut game, "return squareStats");
+    eprintln!("Old Town belfry: {stats}");
+    let s: serde_json::Value = serde_json::from_str(&stats).unwrap();
+    for phase in ["walk", "run", "stop", "resume"] {
+        let p = &s[phase];
+        assert!(p["samples"].as_u64().unwrap() > 20 && p["pairs"].as_u64().unwrap() > 0, "{phase}: {p}");
+        if phase != "stop" {
+            assert!(p["short"].as_u64().unwrap() > 10 && p["long"].as_u64().unwrap() > 10, "{phase}: {p}");
+            assert!(p["fast"].as_f64().unwrap() - p["slow"].as_f64().unwrap() > 0.4, "{phase}: {p}");
+        }
+    }
+    assert!(s["run"]["spread"].as_u64().unwrap() > 20, "runners stuck to the original lanes: {stats}");
+    assert!(s["branches"].as_u64().unwrap() > 0, "nobody used a connecting street: {stats}");
+}
+
+#[test]
+fn fleeing_walkers_keep_their_place_when_the_observer_leaves_and_returns() {
+    let mut game = load(2, 1948);
+    eval(&mut game, r#"
+        for _,s in state.fleet.players do world.place(s.body,vector.create(56,.97,112)) end
+        state.fleet.players[2].pitch=.75
+    "#);
+    for _ in 0..30 { trigger_from_second_seat(&mut game, false); }
+    trigger_from_second_seat(&mut game, true);
+    let tracked: Vec<usize> = serde_json::from_str(&eval(&mut game, r#"
+        local pop,ids=state.population,{}
+        for id,c in pop.street do
+            if c.path and c.panic and not c.impact and not c.dead and pop.pedestrians.active[id] then
+                table.insert(ids,id)
+            end
+        end
+        runners=ids
+        return ids
+    "#)).unwrap();
+    assert!(tracked.len() >= 5);
+    let mut previous = vec![None; tracked.len()];
+    let mut returning = 0;
+    for frame in 0..130 {
+        if frame == 22 || frame == 82 {
+            let pos = if frame == 22 { "-78,.97,-30" } else { "56,.97,112" };
+            eval(&mut game, &format!("for _,s in state.fleet.players do world.place(s.body,vector.create({pos})) end; state.population.selectionIn=0"));
+        }
+        tick(&mut game, 1);
+        let actors: Vec<u32> = serde_json::from_str(&eval(&mut game, r#"
+            local active,ids=state.population.pedestrians.active,{}
+            for i,id in runners do ids[i]=active[id] or 0 end
+            return ids
+        "#)).unwrap();
+        let core = game.core();
+        for ((&id, last), actor) in tracked.iter().zip(&mut previous).zip(actors) {
+            let pos = if actor != 0 {
+                if frame == 82 { returning+=1; }
+                core.humans.people[&actor].pos
+            } else {
+                core.humans.distant_pose("resident",id,1.).unwrap().0
+            };
+            if let Some(before) = last.replace(pos) {
+                assert!(pos.distance(before)<0.42, "resident {id} jumped on frame {frame}: {before} to {pos}");
+            }
+        }
+    }
+    assert!(returning>0);
+}
+
+#[test]
 fn a_discharged_shot_scatters_nearby_walkers_then_their_schedules_resume() {
     let mut game = load(2, 1948);
     eval(&mut game, r#"

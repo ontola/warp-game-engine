@@ -2131,6 +2131,15 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             }
             Ok(lock(&core).humans.joint(id, &name).map(vector).unwrap_or(Value::Nil))
         })),
+        ("measure", f!(core, move |lua, (pool, look): (String, usize)| {
+            let [height, breadth, age, muscle] = lock(&core).humans.measure(&pool, look).map_err(rt)?;
+            let t = lua.create_table()?;
+            t.set("height", height)?;
+            t.set("breadth", breadth)?;
+            t.set("age", age)?;
+            t.set("muscle", muscle)?;
+            Ok(t)
+        })),
         ("room", f!(core, move |_, (pool, body): (String, Option<usize>)| {
             let c = lock(&core);
             let (free, all) = match body { Some(body) => c.humans.body_room(&pool, body), None => c.humans.room(&pool) }

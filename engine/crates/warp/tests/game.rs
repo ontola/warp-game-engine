@@ -101,6 +101,41 @@ fn luau_can_retire_one_vehicle_without_displacing_surviving_drivers() {
 }
 
 #[test]
+fn measuring_a_look_includes_street_scale_without_claiming_a_slot() {
+    let dir = folder("human-measure");
+    write(&dir.join("game.toml"), r#"
+[humans.solo]
+count = 1
+variety = 1
+height = [1.75, 1.75]
+weight = [73.5, 73.5]
+frame = [0.5, 0.5]
+[humans.street]
+count = 1
+variety = 1
+distant = 8
+age = [52, 52]
+muscle = [0.6, 0.6]
+"#);
+    write(&dir.join("main.luau"), "return {}");
+    let mut g = game(&dir);
+    g.luau(r#"
+        local solo = humans.measure("solo",0)
+        assert(solo.height==1.75 and math.abs(solo.breadth-.94)<.001)
+        local a,b = humans.measure("street",0),humans.measure("street",1)
+        assert(a.height~=b.height and a.breadth~=b.breadth)
+        assert(a.age==52 and b.age==52 and math.abs(b.muscle-.6)<.005)
+        assert(humans.room("street")==1)
+        assert(humans.spawn("street",{look=1}))
+        assert(humans.room("street")==0)
+        local same = humans.measure("street",1)
+        assert(same.height==b.height and same.breadth==b.breadth)
+        assert(not pcall(humans.measure,"street",8))
+        assert(not pcall(humans.measure,"unknown",0))
+    "#).unwrap();
+}
+
+#[test]
 fn a_crowd_shares_its_pool_between_separated_observers() {
     let dir = folder("crowd");
     write(&dir.join("game.toml"), "[humans.ambient]\ncount = 3\nvariety = 1");

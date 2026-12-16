@@ -100,6 +100,7 @@ local function contact(box, before, feet, dt)
 	return t,out,math.min(closing,surface),normal
 end
 
+local footpath = require("footpath")
 local function routePoint(pop,c,feet,boxes)
 	if not c.path then
 		for _,box in boxes do
@@ -121,7 +122,9 @@ local function routePoint(pop,c,feet,boxes)
 			end
 			if not blocked then
 				local d=vector.dot(point-feet,point-feet)
-				if d<best then closest,when,best=point,(i-1)*c.segment+f*c.walkTime,d end
+				if d<best then
+					closest,when,best=point,footpath.clock(pop.paths[c.path],c,(i-1+f)%#pop.paths[c.path]),d
+				end
 				break
 			end
 		end

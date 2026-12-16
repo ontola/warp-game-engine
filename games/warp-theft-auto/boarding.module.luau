@@ -157,6 +157,9 @@ local function update(a,p,car,dt)
 	local duration=boarding.duration(a)
 	if a.elapsed>=duration then return false end
 	local pose,x,outward,back=boarding.pose(a,car,dt)
+	-- The generic boarding pose ends on a chair. Duck down to the
+	-- officers' lower car seat as the inside leg crosses the sill.
+	pose.pos-=util.UP*(.16*ease(.08,.72,pose.t))
 	p.boardPose=pose
 	local weight=ease(0,.27,a.elapsed)*ease(0,.24,duration-a.elapsed)
 	local flank=math.clamp(x,-1,1)

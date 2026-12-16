@@ -4,6 +4,7 @@ local Cast=require("story_cast")
 local crowd=require("kit/crowd")
 local traffic=require("traffic")
 local models=require("vehicles")
+local stride=require("stride")
 local util=require("kit/util")
 local v=vector.create
 local drivers={}
@@ -53,7 +54,10 @@ local function leaveRoad(fleet,key,p,car,source)
 		local rank=distance+.8*gain
 		if distance>.6 and rank>score then score,best=rank,feet+dir*distance end
 	end
-	if best then fleet.drivers:walk(key,{best},4.2+(car.index%5)*.22) end
+	if best then
+		local pop=getmetatable(fleet.drivers).population
+		fleet.drivers:walk(key,{best},stride.forResident(pop,p,car.index).speed)
+	end
 end
 
 function drivers.frightenWitness(fleet,key,p,source)

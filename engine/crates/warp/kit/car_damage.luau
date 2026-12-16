@@ -87,12 +87,17 @@ function damage.controls(state,input,speed)
 	if not input or not state or state.total<=0 then return input end
 	local out=table.clone(input)
 	local z=state.zones
-	local power=if state.disabled then 0 else math.max(.12,1-.48*z.front-.35*state.total)
+	-- A single crumpled panel can saturate its zone long before the car
+	-- is worn out. Scale the handling loss by overall damage as well.
+	local wear=state.total
+	local power=if state.disabled then 0 else 1-wear*(.12*z.front+.16*wear)
 	out.throttle=(out.throttle or 0)*power
 	-- The road solver uses the brake as reverse when stopped. Keep service
 	-- braking at speed, and reduce reverse propulsion with the same power.
 	if speed<.2 then out.brake=(out.brake or 0)*power end
-	out.steer=math.clamp((out.steer or 0)*(1-.28*math.max(z.left,z.right))+.13*(z.right-z.left)*math.clamp(math.abs(speed)/8,0,1),-1,1)
+	local lock=1-.12*wear*math.max(z.left,z.right)
+	local pull=.045*wear*(z.right-z.left)*math.clamp(math.abs(speed)/8,0,1)
+	out.steer=math.clamp((out.steer or 0)*lock+pull,-1,1)
 	return out
 end
 

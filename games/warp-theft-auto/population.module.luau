@@ -1,6 +1,8 @@
 local crowd = require("kit/crowd")
 local impacts = require("impacts")
 local panic = require("panic")
+local footpath = require("footpath")
+local spacing = require("spacing")
 local reactions = require("reactions")
 local evacuation = require("evacuation")
 local seated = require("seated")
@@ -28,6 +30,7 @@ local function sidewalk(loop, lane, direction)
 		local delta = points[i%#points+1] - a
 		table.insert(legs, {a=a, delta=delta, yaw=math.atan2(delta.x, delta.z)})
 	end
+	footpath.prepare(legs)
 	return legs
 end
 
@@ -35,7 +38,10 @@ local function addBlock(pop, loop, block, seed)
 	local center = (loop[1]+loop[3])*.5
 	local firstPath = #pop.paths+1
 	for _, direction in {-1,1} do
-		for _, lane in {-.38,.40} do table.insert(pop.paths, sidewalk(loop,lane,direction)) end
+		for _, lane in {-.38,.40} do
+			table.insert(pop.paths, sidewalk(loop,lane,direction))
+			if #loop>4 then table.insert(pop.crossings,#pop.paths) end
+		end
 	end
 	local count = if math.abs(center.x)<57 and math.abs(center.z)<60 then 21
 		elseif center.x>110 then 12 else 16
@@ -52,7 +58,7 @@ local function addBlock(pop, loop, block, seed)
 			local lane = if friends then person-1 else direction/2
 			table.insert(pop.residents, {
 				role=if friends then "companions" else "commuter", path=firstPath+direction+lane,
-				phase=phase, walkTime=walkTime, segment=segment, pos=center, yaw=0,
+				phase=phase, walkSpeed=speed, walkTime=walkTime, segment=segment, pos=center, yaw=0,
 				night=sampleNoise(seed,key,15)<.54,
 			})
 		end
@@ -77,7 +83,7 @@ end
 
 function population.new(city, seed)
 	seated.warm()
-	local pop = {seed=seed, residents={}, paths={}, rooms={}, avatars={}, pedestrians=crowd.new("resident",72,seed), elapsed=0, selectionIn=0}
+	local pop = {seed=seed, residents={}, paths={}, crossings={}, rooms={}, avatars={}, pedestrians=crowd.new("resident",72,seed), elapsed=0, selectionIn=0}
 	for block, loop in city.walkLoops do addBlock(pop,loop,block,seed) end
 	social(pop,city.parks,seed)
 	-- The dense exterior roster shares the same resident objects as the fitted actors.
@@ -250,6 +256,7 @@ function population.witnessRunOver(pop,fleet,hit)
 end
 
 local function sample(pop, c, ahead)
+	c.pace=c.walkSpeed
 	if c.impact or (c.panic and c.panic.exit) then return end
 	if c.bookedUntil and pop.elapsed<c.bookedUntil and not c.dead then
 		c.pose="idle"
@@ -266,8 +273,7 @@ local function sample(pop, c, ahead)
 	end
 	if c.path then
 		local path = pop.paths[route or c.path]
-		local leg = path[1 + math.floor(t/c.segment)%#path]
-		local fraction = math.min(1,(t%c.segment)/c.walkTime)
+		local leg,fraction = footpath.sample(path,c,t)
 		c.pos, c.yaw = leg.a+leg.delta*fraction, leg.yaw
 		c.pose = if fraction<1 then "walk" else "idle"
 	elseif c.delta then
@@ -315,6 +321,12 @@ local function updateAvatars(pop, seats)
 		elseif model and seat.traversing and not seat.impact then
 			humans.set(model,seat.climbPose or seat.boardPose or {
 				pos=seat.pos,yaw=seat.yaw+math.pi,pose="walk",motion=true,grounded=not seat.inAir,visible=true})
+		elseif model and not seat.impact and seat.seatedPos and seat.cushion then
+			local driver=seat.mode=="drive"
+			humans.set(model,{pos=seat.seatedPos,yaw=seat.seatedYaw,pose="sit",visible=true,pitch=0,t=0,
+				grip=if driver then vector.create(.04,-.15,.45) else vector.create(.1,-.38,.26),
+				support=vector.create(if driver then .32 else .2,0,0)})
+			humans.seated(model,"ride",0,0,0,seat.cushion)
 		elseif model and not seat.impact then
 			-- Combat places the held prop and both wrists together for a walking player.
 			local armed=seat.mode=="walk" and not seat.bot and not seat.holstered
@@ -409,6 +421,7 @@ function population.tick(pop, city, seats, dt, hour, interiors)
 			if id <= pop.streetCount then
 				sample(pop,c,pop.selectionIn)
 				c.nextPos, c.nextYaw = c.pos, c.yaw
+				c.nextPace=if c.pose=="walk" then c.pace else 0
 			end
 			sample(pop,c)
 			c.active = onShift(pop,id,c,hour,observers)
@@ -451,6 +464,7 @@ function population.tick(pop, city, seats, dt, hour, interiors)
 				profiles[id]=nil
 			end
 		end
+		spacing.refresh(pop,dt)
 		pop.pedestrians:select(pop.residents,observers,rank)
 		humans.distant("resident",pop.street,pop.pedestrians.active,pop.selectionIn)
 		for id,c in pop.residents do
@@ -461,6 +475,7 @@ function population.tick(pop, city, seats, dt, hour, interiors)
 		end
 	else
 		for id in pop.pedestrians.active do sample(pop,pop.residents[id]) end
+		spacing.tick(pop,dt)
 	end
 	pop.pedestrians:update(pop.residents)
 	reactions.tick(pop,observers)

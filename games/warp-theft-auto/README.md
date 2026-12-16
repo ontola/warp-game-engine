@@ -125,6 +125,8 @@ Jump toward a bench to vault it. A jump toward a reachable higher edge catches i
 
 On a street car, the driver and passenger approach their own front doors and step into the seats. Occupancy changes immediately. Driving away speeds up the transition. Walking away on exit ends it early.
 
+The front seats follow the chassis as it leans. The officers bend their knees to fit the cushion height and leave clearance for their caps under the Comet's lower roof.
+
 To reproduce the bench, ledge and car tour with the same seed and camera angles, run `cargo run --locked -p warp --example wta_climb -- build/wta-climb`. It saves a 30 fps sequence of PNG images.
 
 Walk through the entrance under the lit strip to enter any office, hotel or dock warehouse. The ground floors have reception desks, conference areas, hotel suites or freight racks. You can walk back out through the same doorway.
@@ -141,7 +143,11 @@ Every player starts with the pistol equipped. The wheel also contains a grenade 
 
 A crash can dent the body or tear off a panel or wheel. Missing wheels affect steering and acceleration. When a damaged engine catches fire, slow down and get out with **F / Y**. A wreck cannot be driven. Anyone still inside loses all health, and nearby players can lose HP too. At zero HP, your view shows a countdown. You return on foot with full health after 2.5 seconds while the rest of the crew keeps playing.
 
+Panel damage reduces acceleration and steering gradually. The opposite pedal keeps its full braking input and can still request a change between forward and reverse when the car stops.
+
 Click the city to capture the mouse. Left-click or press RT to fire. Hold the right mouse button or LT for the shoulder view. The free-roam pistol reaches 75 metres, far enough to shoot across a city block. The crosshair turns coral over a person in range. A short flash at the muzzle marks each shot. A small streak can briefly catch the light along the shot path. A cross at the impact point confirms a hit. You can shoot passing pedestrians, people inside buildings, and story characters. Shooting someone needed by a delivery story can fail that mission. Nearby civilians run when any player fires, even if the shot misses. Gunfire carries 54 metres outdoors and within the same building, or 18 metres across a building boundary. Sidewalk crowds sprint around their block. Park neighbours and indoor workers seek shelter, then walk back to their activities once the shooting stops.
+
+Each resident has an individual sprint pace based on the proportions of their Warp Human and a stable variation in effort. Walkers anticipate crossings and leave shoulder room when running, stopping and returning to their routines. In Old Town they can take a clear connecting street onto another circuit. The [route clock](footpath.module.luau) accounts for uneven street lengths. [Local avoidance](spacing.module.luau) updates detailed walkers every tick and uses the existing 0.4-second samples for the distant crowd.
 
 When a moving car knocks someone over, the contact pushes back on the car at the point of impact. A hard bumper strike can dent the panel and leave a small blood mark that travels with the car. A glancing strike slows the car less. Nearby witnesses can flee a collision they see within 35 metres. A wall or an intervening car blocks their view. A second wheel contact during the same fall can alert a new witness. Nearby voices come from the people reacting. The local mix shuffles twelve calls and staggers replies from the same crowd. [Sound credits](assets/audio/CREDITS.md)
 

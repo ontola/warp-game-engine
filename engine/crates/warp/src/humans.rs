@@ -341,7 +341,7 @@ impl Default for Hold {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SeatedActivity { Rest, Chat, Phone, Type, Cat, Hold }
+enum SeatedActivity { Rest, Chat, Phone, Type, Cat, Hold, Ride }
 
 /// Authored chair height in metres. The game supplies the resident's clock,
 /// independent of which actor slot a returning visitor sees.
@@ -452,7 +452,8 @@ impl Person {
             "type" => SeatedActivity::Type,
             "cat" => SeatedActivity::Cat,
             "hold" => SeatedActivity::Hold,
-            _ => return Err("humans.seated expects rest, chat, phone, type, cat or hold".into()),
+            "ride" => SeatedActivity::Ride,
+            _ => return Err("humans.seated expects rest, chat, phone, type, cat, hold or ride".into()),
         };
         if ![seconds, gaze, speaking, height].iter().all(|v| v.is_finite()) || !(0.25..=0.85).contains(&height) {
             return Err("humans.seated needs finite motion values and a seat height of 0.25..0.85 metres".into());
@@ -754,6 +755,16 @@ impl Humans {
 
     pub(crate) fn distant_limits(&self, name: &str) -> Option<(usize, usize, usize)> {
         self.pools.get(name).map(|p| (p.cfg.distant, p.cfg.variety.max(1), p.look_count()))
+    }
+
+    /// Dimensions of the presented look, independent of an actor slot or pose.
+    pub(crate) fn measure(&self, name: &str, look: usize) -> Result<[f32; 4], String> {
+        let pool = self.pools.get(name).ok_or_else(|| format!("unknown human pool {name:?}"))?;
+        if look >= pool.look_count() { return Err(format!("look outside 0..{}", pool.look_count())); }
+        let body = pool.person(name, look % pool.cfg.variety.max(1));
+        // Distant and fitted residents apply the same per-look transform.
+        let size = body.body_scale() * pool.distant.size(look);
+        Ok([size.y, size.x / size.y, body.age_years(), body.muscle()])
     }
 
     /// Interpolated feet and appearance of a visible low-detail resident (one-based ID).
@@ -1368,7 +1379,7 @@ fn seated_idle(rig: &Rig, body: &Skeleton, p: &Person, s: Seated, palette: &mut 
                 * Quat::from_rotation_z(0.65 - 0.27*accent);
         }
         SeatedActivity::Rest => { gaze += 0.21*(0.38*t).sin(); }
-        SeatedActivity::Hold => { gaze = s.gaze; }
+        SeatedActivity::Hold | SeatedActivity::Ride => { gaze = s.gaze; }
     }
 
     let joint = |b: Bone| rig.joint[b as usize];
@@ -1380,7 +1391,7 @@ fn seated_idle(rig: &Rig, body: &Skeleton, p: &Person, s: Seated, palette: &mut 
     let neck = palette[joint(Neck)].transform_point3(body.rest(Neck));
     turn(palette, &[joint(Neck),joint(Head)], neck,
         Quat::from_rotation_y(gaze*0.72) * Quat::from_rotation_x(pitch-lean*0.6));
-    if s.activity == SeatedActivity::Hold { return; }
+    if matches!(s.activity, SeatedActivity::Hold | SeatedActivity::Ride) { return; }
     let wrist = |v: Vec3| (v + Vec3::Y*s.height) / p.size;
     body.arms.apply(palette, wrist(right), wrist(left));
     body.arms.orient_primary(palette, palm * rig.palms[0]);
@@ -1567,7 +1578,18 @@ fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palett
     let upper_pose = if let ("sit", Some(seat)) = (p.pose.as_str(), p.seated) {
         sit(rig, body, palette, Some(seat.height / p.size.y));
         seated_idle(rig, body, p, seat.sample(p.prev_seated, alpha), palette);
-        if seat.activity != SeatedActivity::Hold { return; }
+        if seat.activity == SeatedActivity::Ride {
+            // A low car seat has a footwell ahead of the knees. Swing the
+            // shins forward after fitting the pelvis, then ease the ankles
+            // back so that the toes point slightly up toward the pedals.
+            for bones in [[Bone::CalfL, Bone::FootL, Bone::BallL], [Bone::CalfR, Bone::FootR, Bone::BallR]] {
+                let joints = bones.map(|b| rig.joint[b as usize]);
+                let knee = at(bones[0], palette);
+                turn(palette, &joints, knee, Quat::from_rotation_x(-1.11));
+                let ankle = at(bones[1], palette);
+                turn(palette, &joints[1..], ankle, Quat::from_rotation_x(0.82));
+            }
+        } else if seat.activity != SeatedActivity::Hold { return; }
         "hold"
     } else { p.pose.as_str() };
     match upper_pose {

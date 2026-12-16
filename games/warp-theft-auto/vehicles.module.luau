@@ -389,7 +389,14 @@ function models.setAssists(car,on)
 end
 
 function models.damagedControls(car,controls)
-	return detachment.controls(car,damage.controls(car.damage,controls,car.speed))
+	local pedals=detachment.controls(car,damage.controls(car.damage,controls,car.speed))
+	if pedals~=controls and not car.damage.disabled and car.missingWheels~=15 then
+		-- The opposite pedal is the service brake and requests a direction
+		-- change at rest. Cutting it can strand the gearbox in either gear.
+		local brake=if car.gear<0 then "throttle" else "brake"
+		pedals[brake]=controls[brake]
+	end
+	return pedals
 end
 
 -- Height of the outer roof above car.pos (0.33 m under the chassis origin
@@ -405,19 +412,25 @@ function models.roof(car,z)
 	return .33+rows[#rows].top
 end
 
--- The tallest seated player's head top is 1.38 m above the floor anchor;
--- with the roof's skin and a little air it needs 1.43 m. A low car
--- (the Comet Sport's roof is 13 cm under the sedan's) seats its people lower.
+-- Reserve the roof skin and lining above a seated head. The Comet's
+-- lower roof needs both a lower cushion and a deeper footwell.
 models.seatedHeadroom=1.43
 
 -- Warp Humans' seated pose uses a floor anchor and faces +Z; sedans face -Z.
-function models.seat(car,side)
+function models.seat(car,side,officer)
 	local shape=coachwork[car.bodyStyle]
 	local seat=if shape then shape.seat else v(.44,.02,-.04)
-	local floor=seat.y
 	local roof=models.roof(car,seat.z)
-	if roof then floor=math.min(floor,roof-models.seatedHeadroom) end
-	return car.pos+util.right(car.yaw)*(seat.x*side)-util.forward(car.yaw)*seat.z+v(0,floor,0),car.yaw+math.pi
+	local drop=if roof then math.max(0,seat.y+models.seatedHeadroom-roof) else 0
+	-- The officers can bend their knees down to a 25 cm cushion. Story
+	-- drivers keep the fixed chair pose and its original floor height.
+	local cushion=if officer then math.max(.25,.33-drop) else nil
+	local floor=seat.y-drop+(if cushion then .33-cushion else 0)
+	-- Humans stay upright. Rotate the seat at head height with the chassis
+	-- so the low side of a banked car doesn't roll through a peaked cap.
+	local pivot=if cushion then cushion+.86 else 1.23
+	local head=detachment.worldPoint(car,v(seat.x*side,floor+pivot-.33,seat.z))
+	return head-util.UP*pivot,car.yaw+math.pi,cushion
 end
 
 function models.drive(input)

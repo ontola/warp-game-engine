@@ -180,7 +180,7 @@ impl Instance {
     // muscularity, independent of the animation, hair and face tile.
     fn traits(&self) -> u32 { (self.identity[1] * 16777216.) as u32 & 16383 }
     pub fn age_years(&self) -> f32 { 18. + (self.traits() & 127) as f32 }
-    fn muscle(&self) -> f32 { (self.traits() >> 7) as f32 / 127. }
+    pub fn muscle(&self) -> f32 { (self.traits() >> 7) as f32 / 127. }
     fn pigment(&self) -> f32 { (self.identity[1] * 1024.).floor() / 1024. }
 
     // The top 12 bits still blend the reference heads. Mask the lower
