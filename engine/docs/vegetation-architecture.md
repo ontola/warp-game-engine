@@ -53,6 +53,75 @@ and age. Both detail levels draw their wood and foliage from the same plant.
   Luau phone preset and forward renderer keep the rest pose. Space
   Racer keeps its giant trees and attached platforms fixed.
 
+### Flying through the arboretum
+
+Build the inspection set from the repository root, then fly with the
+Terrain Fly camera. Rebuild the set when the growth or cook code changes.
+
+```sh
+python engine/tools/woodland.py --arboretum --out build/arboretum
+cargo run --locked --release -p app --example terrain_fly -- --arboretum
+```
+
+WASD flies, mouse look steers, Space and Q climb and descend, and the wheel
+changes speed. F1 toggles Dev Mode. F12 opens **Bomen** for species, age,
+layout, detail, forest density and reach, winter, wind strength and heading,
+flight speed, terrain following, eye height, field of view, grass, shrubs
+and flowers. The bottom button returns to the start. F4 captures the camera
+and panel values. Pass `--from path/to/capture.json` to restore them.
+An executable named `arboretum` starts this mode directly. For a standalone
+bundle put the set in an adjacent `arboretum/` directory and the six Terrain
+Fly surface texture families in its `textures/` folder.
+
+- The baker grows two individuals per species at three ages, keeping the
+  same seed, exposure and gap for each age series. The native `.cook` files
+  preserve the original articulated stems, sprays and individual blades
+  used to project the two GLB tiers. The standard and low GLBs both use
+  cards. New bakes share the growth palette, with lighter silver birch,
+  darker oak and cooler Jeffrey pine.
+- Desktop automatic mode uses the shared GPU forest. The camera can
+  draw individual mesh branches, finer or coarser branch volumes and a
+  whole-tree volume in the same forest. Every cut comes from the same
+  fitted plant. Changing detail keeps the planting, age and seed.
+  **Mesh dichtbij** tightens the forest error target from 1 to 0.5 pixels.
+  GPU work limits still apply. The card tiers remain available through
+  **Takkaarten**, **Stroken** and **Volle vlakken**. The low profile
+  (`--profile low`) loads the low GLB and uses cards and strips on its
+  automatic setting. It needs no native plant data.
+- **Eén boom** and **Drie leeftijden** clear the surroundings and tighten
+  automatic detail. **Volle mesh** in these layouts asks for source
+  branches even at a distance, subject to the same hardware limits.
+  In winter, deciduous trees shed foliage at different thresholds across
+  the population. Bare trees use the wood from their fitted GLB.
+- The demo opts into `Spec::preload_pages`. The source and voxel caches
+  each check whether their complete catalog fits their configured arenas
+  and device limits. A cache that fits uploads its contents before drawing.
+  Otherwise it keeps the normal streaming path. Every reserved species has
+  a pinned fallback, even when the initial population is empty.
+- Trees stream on the same 8 m planting field that shades the distant
+  terrain. The valley also contains a planted grove fixed to the world.
+  Individual trees hand over to the terrain between 62% and 100% of the
+  chosen reach (default 1100 m). The sampler and terrain change centres
+  together. The GPU meadow uses a separate world-aligned height grid and
+  fades between 22 and 36 m. Shrubs and flower patches taper over 17 to 30 m.
+
+### Camera detail under load
+
+When a dense view starts with no recent camera work, the GPU error cut
+initializes its detail scales from screen height and shadow demand. It then
+uses measured utilization. A chain of voxel levels can skip intermediate
+levels, but stops before the step to source geometry. A separate admission
+attempt for the mesh can then keep the finer resident voxel if the source
+budget runs out.
+
+The camera uses the baked normal distribution for each voxel. For resolved
+wood, the local axis of lowest projected area orients a narrow strip.
+Its width carries the opacity so thin trunks keep consecutive cells.
+Resolved foliage distributes coverage across a soft footprint, with the
+same integrated weight as the small distant splats. The sun retains the
+anchored coverage filter. Distant terrain projects canopy and shadow cover
+along the local slope and filters both axes toward average stand coverage.
+
 ### Distant tree strips
 
 Warp Vegetation can add a final mesh to baked woodland without a voxel
@@ -76,7 +145,9 @@ voxel renderer for failures or change the live procedural forest.
   pair. Strips within a view never overlap. The two vertical views cross
   at the trunk and share its root motion. Individual branch and leaf
   motion stays on the source geometry. Steep overhead views can expose
-  the flat silhouette.
+  the flat silhouette. Both sides retain the same synthetic crown normals.
+  Flipping these normals toward the eye would introduce a curved boundary
+  between light and dark inside a single projection.
 - The final cut uses an error of 1/24 of the tallest projected tree's
   height in model space. With a two-pixel tolerance this is roughly 48
   pixels tall, or 24 in lit forward rendering at one pixel. The untextured
@@ -97,7 +168,11 @@ The full renderer layers three movements on a registered tree.
 - A root-anchored shear carries the wood and crown along and across the
   travelling gust at 0.36 and 0.56 Hz. Excursion increases with height
   and stays within the tree's shear limit. In strong wind this extra
-  motion fades as the storm model takes over.
+  motion fades as the storm model takes over. Above 65% strength the
+  tree shear amplitude rises smoothly to three times its base, capped at
+  0.32. At full strength the default limit is 75 cm per 10 m above the
+  root. Articulated source trunks use more of the stiff joints' angle
+  allowance in gusts. This leaves grass and leaf flutter unchanged.
 - Main branches pivot at their forks. A side branch inherits its
   support's rotation and turns about its own base. Smaller twigs follow
   that second joint. The GPU forest and baked trees share

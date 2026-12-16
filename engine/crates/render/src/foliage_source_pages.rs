@@ -146,7 +146,11 @@ impl Cache {
         let topology=crate::topology::Topology::new(gpu,"bounded forest source topology",[sizes[0],sizes[1],sizes[2]],wgpu::BufferUsages::COPY_SRC);
         let clusters=gpu.device.create_buffer(&wgpu::BufferDescriptor{label:Some("bounded forest source clusters"),size:sizes[3].max(80),usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::COPY_SRC,mapped_at_creation:false});
         let mut c=Self{deps,capacities,arenas:std::array::from_fn(|i|Arena::new(capacities[i]as u32)),resident:vec![None;pages.len()],pending:None,topology,clusters,dirty:(0..pages.len()).collect(),stats:Stats{allocated_bytes:sizes.iter().map(|s|s.max(&80)).sum(),total_pages:pages.len()as u32,..Default::default()},pages};
-        c.begin(0,0)?;if c.pending.is_none(){return Err("cannot allocate pinned source geometry".into());}c.advance(gpu,u64::MAX)?;c.stats.pinned_bytes=c.stats.uploaded_bytes;Ok(c)
+        c.begin(0,0)?;if c.pending.is_none(){return Err("cannot allocate pinned source geometry".into());}c.advance(gpu,u64::MAX)?;c.stats.pinned_bytes=c.stats.uploaded_bytes;
+        if scene.gpu_forest.as_ref().is_some_and(|s| s.preload_pages) && totals == capacities {
+            c.warm(gpu)?;
+        }
+        Ok(c)
     }
     pub fn cost(&self,id:usize)->[u64;3]{self.pages[id].cost()}
     pub fn ready(&self,rep:usize)->bool{self.deps[rep].iter().all(|&p|self.resident[p].is_some())}
@@ -186,8 +190,15 @@ impl Cache {
             if self.pending.is_some(){*remaining-=self.advance(gpu,*remaining)?;if self.pending.is_none(){*completed+=1;}}
         }Ok(())
     }
-    #[cfg(test)]
-    pub fn warm(&mut self,gpu:&Gpu)->Result<(),String>{for id in 1..self.pages.len(){self.begin(id,0)?;if self.pending.is_none(){return Err("source fixture budget too small".into());}self.advance(gpu,u64::MAX)?;}Ok(())}
+    pub(super) fn warm(&mut self, gpu: &Gpu) -> Result<(), String> {
+        for id in 1..self.pages.len() {
+            if self.resident[id].is_some() { continue; }
+            self.begin(id, 0)?;
+            if self.pending.is_none() { return Err("source cache too small to preload".into()); }
+            self.advance(gpu, u64::MAX)?;
+        }
+        Ok(())
+    }
     pub fn stats(&self)->Stats{Stats{resident_pages:self.resident.iter().filter(|r|r.is_some()).count()as u32,..self.stats}}
 }
 

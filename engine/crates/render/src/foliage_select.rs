@@ -308,8 +308,20 @@ impl Selector {
         }
         if updates.is_empty(){return Ok(());}
         let epoch=state[0][3].checked_add(1).ok_or("asset publication epoch exhausted")?;
-        for &(id,resident,generation) in updates {state[id as usize]=[u32::from(resident),0,generation,if id==0 {epoch}else{0}];gpu.queue.write_buffer(&self.asset_pages,id as u64*16,bytemuck::cast_slice(&state[id as usize]));}
-        state[0][3]=epoch;gpu.queue.write_buffer(&self.asset_pages,12,bytemuck::bytes_of(&epoch));
+        for &(id,resident,generation) in updates {
+            state[id as usize] = [u32::from(resident), 0, generation, 0];
+        }
+        state[0][3] = epoch;
+        // Initial publication covers the whole catalog. Adjacent dirty
+        // records can share one queue write on subsequent frames too.
+        for run in updates.chunk_by(|a, b| a.0 + 1 == b.0) {
+            let at = run[0].0 as usize;
+            gpu.queue.write_buffer(&self.asset_pages, at as u64 * 16,
+                bytemuck::cast_slice(&state[at..at + run.len()]));
+        }
+        if !seen.contains(&0) {
+            gpu.queue.write_buffer(&self.asset_pages, 12, bytemuck::bytes_of(&epoch));
+        }
         Ok(())
     }
     fn bind(&self,gpu:&Gpu,hzb:&wgpu::TextureView)->wgpu::BindGroup {
@@ -500,6 +512,32 @@ mod tests {
    assert_eq!((cut[76],cut[86]),(slot_refusals,0),"charge the limit that held the complete branch");
    assert_eq!(selector.fallback.read(&gpu),[0]);
   }
+ }
+ #[test]
+ #[ignore="exclusive GPU unary fallback regression"]
+ fn gpu_unary_cut_retains_fine_voxel_when_source_is_refused() {
+  let gpu=Gpu::new().unwrap();
+  let (_,trees)=fixture(1);
+  // Whole tree, single branch, finer voxel of the branch, then source.
+  // Source cannot fit. A direct jump from the branch to the source used
+  // to reject the whole refinement and strand the branch on a coarse mip.
+  let nodes=[
+   Node {sphere:[0.,0.,0.5,0.2],error:[1.,0.,1.,1.],links:[1,4,0,2]},
+   Node {sphere:[0.,0.,0.5,0.1],error:[0.6,0.,2.,2.],links:[2,4,1,0]},
+   Node {sphere:[0.,0.,0.5,0.1],error:[0.3,0.,4.,4.],links:[3,4,2,0]},
+   Node {sphere:[0.,0.,0.5,0.1],error:[0.;4],links:[NONE,4,3,4|(32<<8)]},
+  ];
+  let selector=Selector::new(&gpu,&nodes,&trees,8,8).unwrap();
+  selector.refiner.set_error_cut(true);
+  selector.set_source_cluster_budget(1).unwrap();
+  let empty=depth(&gpu,0.);
+  let view=ConsumerView::camera(crate::part_wind::AnimationView {view_projection:Mat4::IDENTITY,viewport:[128;2]});
+  let mut enc=gpu.device.create_command_encoder(&Default::default());
+  selector.union_consumers_budget(&gpu,&mut enc,&[view],1.,8,[100;2],&empty).unwrap();
+  gpu.queue.submit([enc.finish()]);
+  assert_eq!(read(&gpu,&selector.counters)[0],1);
+  assert_eq!(selector.records.read(&gpu)[1],2);
+  assert_eq!(selector.fallback.read(&gpu),[0]);
  }
  #[test]
  #[ignore="exclusive GPU error-driven cut oracle"]

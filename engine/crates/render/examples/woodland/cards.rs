@@ -7,7 +7,9 @@
 //! is rasterized on the CPU, so it runs beside a game.
 use super::{profile, source, tier, wood, Mesh};
 use glam::{Mat3, Mat4, Vec2, Vec3, Vec4};
+use render::foliage_assembly::Assembly;
 use render::plant_growth_assembly::{assemble, limits, Parts};
+use render::vegetation_asset::{CookedPlant, woodland_source_key};
 use render::{plant_growth, plant_recipe, plant_species, scene::THIN_FOLIAGE};
 use std::{fs, path::Path};
 
@@ -96,9 +98,9 @@ struct High {
 }
 impl High {
     fn grow(kind: &str, age: u32, seed: u64, size: f32) -> Result<Self, String> {
-        Self::from_plant(kind, age, seed, size, None, false)
+        Ok(Self::from_plant(kind, age, seed, size, None, false)?.0)
     }
-    fn from_plant(kind: &str, age: u32, seed: u64, size: f32, plant: Option<&plant_growth::Plant>, standard: bool) -> Result<Self, String> {
+    fn from_plant(kind: &str, age: u32, seed: u64, size: f32, plant: Option<&plant_growth::Plant>, standard: bool) -> Result<(Self, Assembly), String> {
         let mut growth = profile(kind);
         if standard && let Some((_, look, _)) = &mut growth {
             standard_blades(look, size);
@@ -154,7 +156,7 @@ impl High {
                 (m, Mat3::from_mat4(m).inverse().transpose(), i.part, needles, twig)
             })
             .collect();
-        Ok(Self { parts, instances, brush, crown_radius, crown_top, bark, tones })
+        Ok((Self { parts, instances, brush, crown_radius, crown_top, bark, tones }, assembly))
     }
     fn triangles(&self) -> usize {
         self.instances.iter().map(|i| self.parts[i.2 as usize].2.len() / 3).sum()
@@ -924,6 +926,9 @@ struct Individual {
     age: u32,
     exposure: f32,
     gap: f32,
+    // Age series can share an atlas without fitting every tree to adult size.
+    height: Option<f32>,
+    trunk_radius: Option<f32>,
 }
 
 #[derive(serde::Deserialize)]
@@ -933,31 +938,97 @@ struct Stand {
     radius: f32,
     budgets: [usize; 2],
     trees: Vec<Individual>,
+    // Optional source family for inspection alongside the two card tiers.
+    source_name: Option<String>,
+}
+
+// Keep the exact standard-tier assembly before projection. A branch rest
+// must remain rigid, so scale offsets between pivots and apply the uniform
+// scale once to each attached primitive. This reproduces High's world
+// matrices without expanding millions of individual blades into copies.
+fn fitted_source(mut assembly: Assembly, size: f32, radius: f32) -> Assembly {
+    for branch in &mut assembly.branches {
+        branch.rest.w_axis = (branch.rest.w_axis.truncate() * size).extend(1.);
+    }
+    let scale = Mat4::from_scale(Vec3::splat(size));
+    for instance in &mut assembly.instances {
+        instance.rest = scale * instance.rest;
+    }
+    // Same plate width as the card tree. Preserve the finer limb material.
+    for material in &mut assembly.materials {
+        if material.layer == render::scene::BARK_LAYER && material.scale == 0.10 {
+            material.scale = (radius * 0.40).clamp(0.01, 0.10);
+        }
+    }
+    assembly
+}
+
+#[test]
+fn source_preserves_projected_wood_and_blades() {
+    for (species, seed, age) in [("silver_birch", 142, 7), ("spruce", 553, 8)] {
+        let (rules, _, _) = profile(species).unwrap();
+        let tree = plant_growth::grow_in_stand(&rules, age, seed, 0.94, 0.);
+        let (high, assembly) = High::from_plant(species, age, seed, 0.67, Some(&tree), true).unwrap();
+        let fitted = fitted_source(assembly, 0.67, 0.065);
+        let poses = fitted.branch_transforms().unwrap();
+        for (instance, reference) in fitted.instances.iter().zip(&high.instances) {
+            let world = poses[instance.branch as usize] * instance.rest;
+            assert!(world.abs_diff_eq(reference.0, 1e-5));
+        }
+        let source = CookedPlant::cook_source(&fitted).unwrap();
+        let stats = source.stats();
+        assert_eq!(stats.placements, high.instances.len());
+        assert_eq!(stats.expanded_source_triangles, high.triangles());
+        assert!(stats.branches > 1 && stats.primitive_meshes < stats.placements);
+        assert!(fitted.materials.iter().all(|m| m.flags & render::scene::ALPHA_TEST == 0));
+        assert!(high.instances.iter().any(|i| i.3));
+    }
 }
 
 pub fn stand(config: &Path, out: &Path) -> Result<(), String> {
     let cfg: Stand = serde_json::from_slice(&fs::read(config).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
-    if !(1..=16).contains(&cfg.trees.len()) || !(0.5..=50.).contains(&cfg.height)
-        || !(0.015..=1.5).contains(&cfg.radius) || !(48..=4000).contains(&cfg.budgets[0])
+    let valid_size = |height: f32, radius: f32| (0.5..=50.).contains(&height) && (0.015..=1.5).contains(&radius);
+    if !(1..=16).contains(&cfg.trees.len()) || !valid_size(cfg.height, cfg.radius)
+        || !(48..=4000).contains(&cfg.budgets[0])
         || !(48..cfg.budgets[0]).contains(&cfg.budgets[1]) {
         return Err("unsupported woodland dimensions, count or budgets".into());
+    }
+    if let Some(name) = &cfg.source_name {
+        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') {
+            return Err("invalid woodland source name".into());
+        }
     }
     fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let (rules, look, label) = profile(&cfg.species).ok_or("stand requires a growth species")?;
     let mut trees = Vec::new();
-    for spec in &cfg.trees {
-        if !(3..=100).contains(&spec.age) || !(0.0..=1.0).contains(&spec.exposure) {
-            return Err("invalid age or exposure".into());
+    for (form, spec) in cfg.trees.iter().enumerate() {
+        let height = spec.height.unwrap_or(cfg.height);
+        let radius = spec.trunk_radius.unwrap_or(cfg.radius);
+        if !(3..=100).contains(&spec.age) || !(0.0..=1.0).contains(&spec.exposure)
+            || !spec.gap.is_finite() || !valid_size(height, radius) {
+            return Err(format!("invalid age, light or dimensions for seed {}", spec.seed));
         }
         let plant = plant_growth::grow_in_stand(&rules, spec.age, spec.seed, spec.exposure, spec.gap);
         let mut source = super::timber(&plant, rules.fork > 0., look.needle_length, label);
-        let size = fit(&mut source, cfg.height, Some(cfg.radius))?;
+        let size = fit(&mut source, height, Some(radius))?;
         let grow = |standard| High::from_plant(&cfg.species, spec.age, spec.seed, size, Some(&plant), standard);
-        let high = grow(false)?;
-        let detailed = (look.leaf > 0.).then(|| grow(true)).transpose()?;
+        let (high, assembly) = grow(false)?;
+        let (detailed, assembly) = if look.leaf > 0. {
+            let (detail, blades) = grow(true)?;
+            (Some(detail), blades)
+        } else {
+            (None, assembly)
+        };
         if !high.instances.iter().any(|i| i.3) {
             return Err(format!("no foliage on {} seed {}", cfg.species, spec.seed));
+        }
+        if let Some(name) = &cfg.source_name {
+            let plant = render::recipe_forest::cook_grown_assembly(&fitted_source(assembly, size, radius))?;
+            let stats = plant.stats();
+            eprintln!("{name} form {form}: {} joints, {} parts placed, {} source triangles",
+                stats.branches, stats.placements, stats.expanded_source_triangles);
+            plant.save(&out.join(format!("{name}-ages-a-{form}.cook")), woodland_source_key(name, form))?;
         }
         trees.push((high, source, detailed));
     }
@@ -1016,7 +1087,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         let trunk = wood(&source, budget);
         let wood_triangles = trunk.indices.len() / 3;
         let detailed = (side == 2048 && matches!(high.brush, Some((_, true))))
-            .then(|| High::from_plant(kind, age, seed, size, None, true)).transpose()?;
+            .then(|| High::from_plant(kind, age, seed, size, None, true)).transpose()?.map(|(high, _)| high);
         let baked = std::rc::Rc::new(bake(detailed.as_ref().unwrap_or(&high), trunk, budget - wood_triangles, side, textures));
         let mut rgba = image::RgbaImage::new(side as u32, side as u32);
         for (i, p) in baked.atlas.rgba.iter().enumerate() {

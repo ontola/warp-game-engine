@@ -1,4 +1,4 @@
-//! Local blade pivots for the GPU forest's full-detail virtual sprays.
+//! Local blade pivots for full-detail virtual sprays on articulated trees.
 //! Prepare after clustering, before page packing. The cook, simplification,
 //! optical voxels and authored source data keep their original UVs.
 use crate::{Scene, cluster::Vertex, scene::{GeometryCategory, PART_WIND, THIN_FOLIAGE}};
@@ -23,8 +23,11 @@ fn encode(pivot: Vec3, length: f32) -> [f32; 2] {
 /// bases and stalks must keep their widening directions.
 fn blade(v: &[Vertex]) -> Option<(usize, Vec3)> {
     let root = Vec3::from(v[0].pos);
-    if v.len() >= 4 && v[0].uv == [0.5, 0.1] && v[1].uv == [1., 0.42]
-        && v[2].uv == [0.5, 1.] && v[3].uv == [0., 0.42] {
+    // ThinPieces emits vertices in first-triangle order. An inward
+    // folded leaf reverses its first face, swapping tip and right edge.
+    if v.len() >= 4 && v[0].uv == [0.5, 0.1] && v[3].uv == [0., 0.42]
+        && ((v[1].uv == [1., 0.42] && v[2].uv == [0.5, 1.])
+            || (v[2].uv == [1., 0.42] && v[1].uv == [0.5, 1.])) {
         return Some((4, root));
     }
     if v.len() >= 26 && v[0].uv == [0.5, 0.] && v[25].uv == [0.5, 1.]
@@ -142,6 +145,40 @@ mod tests {
             assert_eq!(prepare_vertices(&mut mesh.vertices), 0.);
             assert!(mesh.vertices.iter().map(|v| v.uv).eq(uv));
         }
+    }
+
+    #[test]
+    fn standalone_source_blades_expand_the_template_and_every_planting() {
+        use crate::foliage_assembly::{Assembly, BranchGroup, Limits, Parameters, PartInstance};
+        use crate::vegetation_asset::{AttachLimits, CookedPlant, PlantInstance, SceneVegetation};
+        use glam::Mat4;
+
+        let spray = Parts::for_look(&Look::silver_birch()).tufts.remove(0);
+        let source = Assembly::from_parts(Parameters::conifer_twig(17), vec![spray],
+            vec![BranchGroup { id: 1, parent: None, rest: Mat4::IDENTITY, stiffness: 1. }],
+            vec![PartInstance { id: 2, part: 0, branch: 0, rest: Mat4::IDENTITY, material: 0 }],
+            vec![crate::scene::Material { tint: [1.; 3], layer: -1, roughness: 0.8,
+                flags: THIN_FOLIAGE, scale: 1., metal: 0. }], Limits::default()).unwrap();
+        let plant = CookedPlant::cook_source(&source).unwrap();
+        let mut scene = Scene::default();
+        let mut builder = SceneVegetation::new(&mut scene, AttachLimits {
+            virtual_members: true, ..Default::default()
+        }).unwrap();
+        for id in 1..=2 {
+            builder.append(&plant, PlantInstance { id, generation: 0,
+                root: Mat4::from_scale(Vec3::splat(id as f32)), category: GeometryCategory::Trees }).unwrap();
+        }
+        builder.finish_source().unwrap();
+        let before = scene.instances.clone();
+        assert_eq!(before.len(), 3); // one shared template and two virtual owners
+        crate::foliage_runtime::prepare_source_blades(&mut scene);
+        let pad = before[0].sphere[3] - scene.instances[0].sphere[3];
+        assert!(pad > 0.);
+        for (old, branch) in before[1..].iter().zip(&scene.instances[1..]) {
+            assert!((branch.sphere[3] - old.sphere[3] - pad * branch.scale).abs() < 1e-6);
+        }
+        assert!(scene.clusters.iter().any(|c| c.order & LIVE_BLADE_CLUSTER != 0));
+        assert!(scene.vertices.iter().any(|v| v.uv[0] >= 8.));
     }
 
     #[test]

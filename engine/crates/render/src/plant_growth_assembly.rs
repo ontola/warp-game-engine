@@ -326,7 +326,7 @@ impl Default for Look {
 
 impl Look {
     pub fn jeffrey_pine() -> Self {
-        Self { wood: [0.11, 0.065, 0.045], needles: [0.11, 0.21, 0.09], brush_needles: 90, needle_length: 0.2, brush_spread: 1.7, brush_reach: 0.3, needle_width: 0.0025, brush_round: 0.7, tip_spread: 0.5, twigs: 0, ball: 1.4, flat: 0.0, limb_bark: 1.0, leaf: 0.0, wood_share: 0.6 }
+        Self { wood: [0.11, 0.065, 0.045], needles: [0.083, 0.16, 0.08], brush_needles: 90, needle_length: 0.2, brush_spread: 1.7, brush_reach: 0.3, needle_width: 0.0025, brush_round: 0.7, tip_spread: 0.5, twigs: 0, ball: 1.4, flat: 0.0, limb_bark: 1.0, leaf: 0.0, wood_share: 0.6 }
     }
     /// The swiss conifer: each brush a flat frond, a shoot with eight short
     /// twigs in pairs left and right that hang a little, every one ending in
@@ -339,11 +339,11 @@ impl Look {
     /// The silver birch: white bark between black cracks, and on every
     /// shoot a spray of small ovate leaves instead of needles.
     pub fn silver_birch() -> Self {
-        Self { wood: [0.62, 0.62, 0.58], needles: [0.16, 0.3, 0.06], brush_needles: 55, needle_length: 0.07, brush_spread: 1.6, brush_reach: 0.4, needle_width: 0.002, brush_round: 0.5, tip_spread: 1.2, twigs: 0, ball: 1.0, flat: 0.0, limb_bark: 0.03, leaf: 0.75, wood_share: 0.25 }
+        Self { wood: [0.62, 0.62, 0.58], needles: [0.105, 0.188, 0.06], brush_needles: 55, needle_length: 0.07, brush_spread: 1.6, brush_reach: 0.4, needle_width: 0.002, brush_round: 0.5, tip_spread: 1.2, twigs: 0, ball: 1.0, flat: 0.0, limb_bark: 0.03, leaf: 0.75, wood_share: 0.25 }
     }
     /// The English oak: grey-brown furrowed bark, larger dark leaves.
     pub fn english_oak() -> Self {
-        Self { wood: [0.10, 0.085, 0.07], needles: [0.10, 0.2, 0.04], brush_needles: 45, needle_length: 0.11, brush_spread: 1.6, brush_reach: 0.4, needle_width: 0.002, brush_round: 0.6, tip_spread: 1.2, twigs: 0, ball: 1.0, flat: 0.0, limb_bark: 0.05, leaf: 0.6, wood_share: 0.25 }
+        Self { wood: [0.10, 0.085, 0.07], needles: [0.078, 0.141, 0.045], brush_needles: 45, needle_length: 0.11, brush_spread: 1.6, brush_reach: 0.4, needle_width: 0.002, brush_round: 0.6, tip_spread: 1.2, twigs: 0, ball: 1.0, flat: 0.0, limb_bark: 0.05, leaf: 0.6, wood_share: 0.25 }
     }
 }
 

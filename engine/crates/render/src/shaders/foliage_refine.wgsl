@@ -321,6 +321,10 @@ fn candidate(tree:u32,start:u32,request_pages:bool,roles:u32)->u32 {
   // than the cut meant to spend.
   if (at==best || free_levels) && (n.links.w&1u)==0u && scale.x<1e29 && scale.x*n.error.x<=view.pixels.z*level_scale && (n.error.y==0.0 || scale.x*n.error.y<=level_scale) {break;}
   let child=n.links.x;let c=node_at(child);if c.links.y!=n.links.y {break;}
+  // Keep the finest available voxel as a complete fallback. The last
+  // step to source geometry has a separate budget. Skipping it here lets
+  // the next round try that step against the actual parent cell size.
+  if free_levels && (c.links.w&4u)!=0u {break;}
   var affordable=free_levels;if !affordable {affordable=all(work(tree,child,mask(sphere(t,c),roles))<=budget);}
   // The error cut reserves what the chosen level costs (fast_round_phase),
   // so it goes straight to the level its scale asks for: one round, not one
@@ -836,7 +840,23 @@ fn fast_set_args(count:u32,early:u32,late:u32) {
 }
 @compute @workgroup_size(1) fn fast_mode() {atomicStore(&counters[STATE_BASE+80],1u);}
 @compute @workgroup_size(1) fn fast_begin() {
- let count=atomicLoad(&counters[STATE_BASE+3]);fast_set_args(count,count,count);atomicStore(&counters[STATE_BASE+7],0u);
+ let count=atomicLoad(&counters[STATE_BASE+3]);
+ // With a resident catalog the first view can request the whole forest at
+ // once. Start a busy view with conservative screen-relative costs so distant
+ // trees cannot spend the entire budget before near branches get a turn.
+ // Subsequent frames use the measured fill, including unused headroom.
+ if count>4096u && atomicLoad(&counters[STATE_BASE+84])<4096u {
+  var height=0.0;
+  for(var i=0u;i<view.consumer_count.x;i++) {
+   let c=view.consumers[i];if c.pixels.z==0.0 {height=max(height,c.pixels.y);}
+  }
+  let h=height/max(view.pixels.z,0.25);
+  atomicStore(&counters[STATE_BASE+79],bitcast<u32>(max(CAMERA_CUT_FLOOR,h/180.0)));
+  atomicStore(&counters[STATE_BASE+96],bitcast<u32>(max(CAMERA_CUT_FLOOR,h/80.0)));
+  atomicStore(&counters[STATE_BASE+85],bitcast<u32>(max(CAMERA_CUT_FLOOR,h/12.0)));
+  atomicStore(&counters[STATE_BASE+78],bitcast<u32>(max(1.0,sqrt(f32(count))*0.5)));
+ }
+ fast_set_args(count,count,count);atomicStore(&counters[STATE_BASE+7],0u);
  atomicStore(&counters[STATE_BASE+89],(max(count,atomicLoad(&counters[STATE_BASE+29]))+63u)/64u);atomicStore(&counters[STATE_BASE+90],1u);atomicStore(&counters[STATE_BASE+91],1u);
 }
 // Each round dispatches the camera and the

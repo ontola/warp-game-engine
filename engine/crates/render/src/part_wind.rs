@@ -23,7 +23,7 @@ pub const MAX_ATTACHMENTS: usize = 65_536;
 pub const HISTORY_EPOCH: u32 = 1 << 7;
 pub const MAX_ANIMATION_VIEWS: usize = 32;
 const ATTACHMENT_PAGE: usize = 256;
-use crate::wind::{gust_at, phase};
+use crate::wind::{gust_at, phase, smooth, storm_mix};
 const NONE: u32 = u32::MAX;
 
 #[derive(Clone, Copy, Debug)]
@@ -514,6 +514,7 @@ fn evaluate_poses(parts: &[PartWind], state: &WindState, result: &mut Vec<Mat4>,
     let crosswind = Vec2::new(-direction.y, direction.x);
     let flutter_dir = direction * 0.4 + crosswind * 0.9165;
     let active = field[2] > 0. && weight > 0.;
+    let storm = storm_mix(field[2]);
     let mut trace = [Vec4::ZERO; PRESSURE_STEPS + 1];
     for part in parts {
         let base = if let Some(parent) = part.parent {
@@ -541,7 +542,13 @@ fn evaluate_poses(parts: &[PartWind], state: &WindState, result: &mut Vec<Mat4>,
         // bends it around its attachment; a wind-aligned limb feels less.
         let torque = base.y_axis.truncate().normalize().cross(Vec3::new(force.x, 0.0, force.y));
         let magnitude = torque.length();
-        let angle = part.max_angle * field[2] * magnitude.min(1.0) * weight;
+        // A trunk splits its bend budget across several stiff joints. As
+        // storms build, use more of that budget with 1 - (1 - m)^3. This
+        // keeps the authored angle and all motion envelopes conservative.
+        let m = magnitude.min(1.);
+        let stiff = 1. - smooth((part.max_angle - 0.04) / 0.08);
+        let bend = m + storm * stiff * m * (1. - m) * (2. - m);
+        let angle = part.max_angle * field[2] * bend * weight;
         let rotation = if magnitude > 1e-6 {
             Quat::from_axis_angle(torque / magnitude, angle)
         } else {
@@ -879,7 +886,9 @@ mod tests {
             let root=parts.len() as u32;
             let origin=Mat4::from_translation(Vec3::new((plant/100) as f32*1000.0,0.0,-20.0));
             parts.push(PartWind {rest:origin,..Default::default()});
-            parts.push(PartWind {parent:Some(root),rest:Mat4::from_translation(Vec3::Y*2.0),max_angle:0.3,phase:0.4,..Default::default()});
+            // Exercise both stiff trunk and flexible branch pressure against CPU poses.
+            let max_angle = if plant == 0 { 0.04 } else { 0.3 };
+            parts.push(PartWind {parent:Some(root),rest:Mat4::from_translation(Vec3::Y*2.0),max_angle,phase:0.4,..Default::default()});
             // The first assembly spans two pages, exposing page-boundary bugs
             // that one-attachment-per-assembly fixtures cannot detect.
             for primitive in 0..if plant==0 {257}else{1} {
@@ -977,6 +986,22 @@ mod tests {
         }
         parts[1].parent = Some(2);
         assert!(PartWindRig::new(parts).is_err());
+    }
+
+    #[test]
+    fn storm_bends_a_stiff_trunk_above_its_fixed_foot() {
+        let trunk = PartWind {
+            parent: Some(0), rest: Mat4::from_translation(Vec3::Y),
+            max_angle: 0.025, harmonic: 17, ..Default::default()
+        };
+        let parts = [PartWind::default(), trunk];
+        let wind = WindState { strength: 1., direction: Vec2::X, time_seconds: 1.5, ..Default::default() };
+        let pose = sample_poses(&parts, &wind).unwrap();
+        assert_eq!(pose[0], Mat4::IDENTITY);
+        assert_eq!(pose[1].w_axis, Vec4::Y + Vec4::W);
+        let tip = pose[1].transform_point3(Vec3::Y * 10.);
+        let travel = tip.distance(Vec3::Y * 11.);
+        assert!((0.20..=0.25).contains(&travel), "first storm front moved the tip {travel} m");
     }
 
     #[test]

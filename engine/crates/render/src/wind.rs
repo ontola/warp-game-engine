@@ -40,6 +40,8 @@ pub struct WindState {
     pub time_seconds: f64,
     pub direction: Vec2,
     pub strength: f32,
+    /// Base tree shear. In storms the amplitude rises smoothly to three
+    /// times this value, capped at MAX_TREE_SHEAR.
     pub tree_shear: f32,
     pub grass_shear: f32,
 }
@@ -83,6 +85,13 @@ impl WindState {
             return Err("wind requires finite time, a nonzero direction, strength 0..1, tree shear 0..0.32 and grass shear 0..0.6".into());
         }
         Ok(Self { direction: self.direction.normalize(), ..*self })
+    }
+
+    // Scale tree motion before upload so culling, batched stands, shadows
+    // and picking all use the same limit. Strength still drives leaf flutter.
+    pub(crate) fn tree_amplitude(&self) -> f32 {
+        let peak = (3. * self.tree_shear).min(MAX_TREE_SHEAR);
+        self.tree_shear + (peak - self.tree_shear) * storm_mix(self.strength)
     }
 
     /// Signed horizontal canopy sway at a world position, including strength.
@@ -176,8 +185,9 @@ impl WindState {
         // Keep invalid amplitudes (including NaN) out of this multiply.
         let Ok(state) = self.validated() else { return Vec2::ZERO; };
         if !root.is_finite() || state.strength == 0.0 { return Vec2::ZERO; }
-        let field = Uniform::from_state(state).field;
-        let amplitude = if grass { state.grass_shear } else { state.tree_shear };
+        let uniform = Uniform::from_state(state);
+        let field = uniform.field;
+        let amplitude = uniform.amplitudes[grass as usize];
         let xz = Vec2::new(root.x, root.z);
         let gust = gust_at::<false>(xz, state.direction, field[3], state.strength);
         let limit = state.strength * amplitude;
@@ -200,7 +210,11 @@ pub(crate) struct Gust {
     pub storm_mix: f32,
 }
 
-fn smooth(t: f32) -> f32 {
+pub(crate) fn storm_mix(strength: f32) -> f32 {
+    smooth((strength - 0.65) / 0.35)
+}
+
+pub(crate) fn smooth(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
     t * t * (3. - 2. * t)
 }
@@ -238,7 +252,7 @@ pub(crate) fn gust_at<const PRESSURE: bool>(root: Vec2, direction: Vec2, phase: 
     let cross = Vec2::new(-direction.y, direction.x);
     let across = root.dot(cross);
     let advected = root.dot(direction) * (std::f32::consts::TAU / (PERIOD as f32 * GUST_SPEED_MPS)) - phase;
-    let storm_mix = smooth((strength - 0.65) / 0.35);
+    let storm_mix = storm_mix(strength);
     let mut gust = Gust { storm_mix, ..Default::default() };
     if storm_mix < 1.0 {
         let leading = 9.0 * advected + 0.012 * across;
@@ -305,7 +319,7 @@ impl Uniform {
         // modulo in f64 before narrowing so long sessions retain time precision.
         let phase = phase(&state);
         Self { field: [state.direction.x, state.direction.y, state.strength, phase],
-            amplitudes: [state.tree_shear, state.grass_shear, 0.0, 0.0] }
+            amplitudes: [state.tree_amplitude(), state.grass_shear, 0.0, 0.0] }
     }
 }
 /// Tree wind stops beyond a distance from every camera (Nanite's animation
@@ -770,6 +784,33 @@ mod tests {
     }
 
     #[test]
+    fn storms_raise_only_the_tree_amplitude_and_respect_the_shear_budget() {
+        let mut previous = 0.;
+        for i in 1..=100 {
+            let strength = i as f32 / 100.;
+            let wind = WindState { strength, ..Default::default() };
+            let u = Uniform::from_state(wind);
+            assert_eq!(u.field[2], strength); // blade drive
+            assert_eq!(u.amplitudes[1], wind.grass_shear);
+            if strength <= 0.65 { assert_eq!(u.amplitudes[0], wind.tree_shear); }
+            assert!(u.amplitudes[0] >= previous);
+            previous = u.amplitudes[0];
+            for tree_shear in [0., 0.045, 0.16, MAX_TREE_SHEAR] {
+                let tree = WindState { tree_shear, ..wind };
+                assert!((tree_shear..=MAX_TREE_SHEAR).contains(&tree.tree_amplitude()));
+            }
+        }
+        assert!((previous - 0.075).abs() < 1e-6);
+        let mut peak = 0f32;
+        for i in 0..600 {
+            let wind = WindState { strength: 1., time_seconds: i as f64 / 10., ..Default::default() };
+            let tip = wind.sample_shear(Vec3::ZERO, false) * 10.;
+            peak = peak.max(tip.length());
+        }
+        assert!((0.6..=0.75).contains(&peak), "10 m tree peak {peak} m");
+    }
+
+    #[test]
     fn baked_crown_flex_stays_in_bounds_and_yields_to_storm_rebound() {
         let root = Vec3::new(-92., 0., 79.);
         for strength in [0., 0.35, 0.65, 0.85, 1.] {
@@ -778,7 +819,7 @@ mod tests {
             for tick in 0..480 {
                 let t = tick as f64 * 0.25;
                 let flex = at(t);
-                assert!(flex.length() <= strength * state.tree_shear + 1e-6);
+                assert!(flex.length() <= strength * state.tree_amplitude() + 1e-6);
                 if strength == 1. || strength == 0. {
                     let plain = WindState { time_seconds: t, ..state }.sample_shear(root, false);
                     assert!(plain.distance(flex) < 1e-6);

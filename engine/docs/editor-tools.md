@@ -54,4 +54,8 @@ return {
 Use `render::editor_style::EditorButton` for buttons drawn directly in an editor viewport. Use the same rectangle for drawing and hit testing. F2 uses this widget for action buttons, navigation, toggles and steppers; it supplies the enabled and highlighted states.
 
 
-Space Racer and SpellStorm open an independent F12 scene window through `Game::scene_tuning` and `scene_tuning_mut`. F2 and F12 can be moved, resized, and closed independently. Both use the same live controls. The scene owns its `SceneTuning` and supplies the numerical controls and their defaults. A changed field shows a star and the original value. Restoring that value clears the mark. **Save changes for LLM** copies a JSON diff to the clipboard and writes a timestamped copy under `build/editor-changes/` in the working directory.
+Space Racer and SpellStorm open an independent F12 scene window through `Game::scene_tuning` and `scene_tuning_mut`. F2 and F12 can be moved, resized, and closed independently. Both use the same live controls. The scene owns its `SceneTuning` and supplies the controls and their defaults. A changed field shows a star and the original value. Restoring that value clears the mark. **Save changes for LLM** copies a JSON diff to the clipboard and writes a timestamped copy under `build/editor-changes/` in the working directory.
+
+For a named choice, give a `SceneControl` the range `0..=labels.len() - 1`, step 1 and an integer default. Call `tuning.set_choices(index, &["Oak", "Birch", "Pine"])` after creating or replacing the controls. Arrow keys cycle through the names. The snapshot includes the labels in `choices` and keeps the value and default as numeric indices.
+
+Use `tuning.set_action("Return to start")` to add one button below the settings. In the game tick, call `tuning.take_action()` to check for a press and clear it. Button presses leave the settings and saved changes untouched.

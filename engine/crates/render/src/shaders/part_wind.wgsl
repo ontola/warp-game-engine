@@ -179,6 +179,7 @@ fn update_parts(@builtin(global_invocation_id) invocation:vec3<u32>) {
     let direction = part_state.field.xy;
     let crosswind = vec2<f32>(-direction.y, direction.x);
     let animate_joints = part_state.field.z > 0.0 && schedule.animation.x > 0.0;
+    let storm = smoothstep(0.65, 1.0, part_state.field.z);
     var trace: array<vec4<f32>, 25>;
     if animate_joints {
         for (var i = 0u; i < 25u; i++) {
@@ -204,7 +205,12 @@ fn update_parts(@builtin(global_invocation_id) invocation:vec3<u32>) {
             let torque = cross(limb, vec3<f32>(force.x, 0.0, force.y));
             let magnitude = length(torque);
             if magnitude > 1e-6 {
-                let angle = part.animation.x * part_state.field.z * min(magnitude, 1.0) * schedule.animation.x;
+                // Storms load stiff trunk sections more fully without exceeding
+                // the joint's angle budget. See part_wind::evaluate_poses.
+                let m = min(magnitude, 1.0);
+                let stiff = 1.0 - smoothstep(0.04, 0.12, part.animation.x);
+                let bend = m + storm * stiff * m * (1.0 - m) * (2.0 - m);
+                let angle = part.animation.x * part_state.field.z * bend * schedule.animation.x;
                 current = part_rotate(base, torque / magnitude, angle);
             }
         }

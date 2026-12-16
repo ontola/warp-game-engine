@@ -1,4 +1,4 @@
-// Rasterized foliage voxels: one disc per listed cell, facing the view
+// Rasterized foliage voxels: one footprint per listed cell, facing the view
 // (or the sun), covering the cell's opacity. Writes the splat id;
 // depth testing leaves the nearest kept cell. Records and tree poses come
 // from voxel_splats in voxel_forest.wgsl, which documents the layout.
@@ -45,7 +45,9 @@ fn hash(x: u32) -> u32 {
     // alpha/64 in 16 bits (VOLUME_SPLAT_ALPHA_RANGE): above 1 it is a
     // sub-pixel splat standing for several, drawn larger and solid.
     let alpha = f32(record.w & 0xffffu) / 65535.0 * 64.0;
-    let solid = max(alpha, 0.25);
+    let footprint = (record.w >> 16u) & 7u;
+    let spread = f32(max(footprint,4u) - 4u) / 3.0;
+    let solid = max(alpha, mix(0.25, 1.0, spread));
     // 1.15x: kept() thins the rim of discs several pixels wide into ragged
     // leaf edges (and every disc evenly when it is tiny), losing ~24 % of
     // the area; the larger disc keeps the cell's coverage.
@@ -63,24 +65,42 @@ fn hash(x: u32) -> u32 {
     // A stable offset of up to a quarter cell: discs do not line up in rows.
     let jitter = vec2<f32>(f32(hash(out.key) & 0xffffu), f32(hash(out.key ^ 0x9e3779b9u) & 0xffffu)) / 65535.0 - 0.5;
     let shift = (right * jitter.x + up * jitter.y) * 0.5 * grid.w * scale;
-    let p = centre + shift + (right * corner.x + up * corner.y) * half;
+    var p = centre + shift + (right * corner.x + up * corner.y) * half;
+    let wood = footprint > 0u && footprint < 4u;
+    if wood {
+        // Fit a strip along the projected wood axis without cell jitter.
+        // Transfer opacity to width, preserving the disc's mean area. A
+        // small overlap along the long axis closes cracks at cell edges.
+        let i = footprint - 1u;
+        let tangent = vec3<f32>(r0[i], r1[i], r2[i]);
+        let dir = vec2<f32>(dot(tangent, right), dot(tangent, up));
+        let along = select(vec2<f32>(0.0,1.0),normalize(dir),dot(dir,dir)>1e-10);
+        let a = 0.56 * max(1.0, sqrt(alpha));
+        let b = (1.48711 * alpha) / (4.0 * a);
+        let delta = along * (corner.y * a) + vec2<f32>(along.y,-along.x) * (corner.x * b);
+        p = centre + (right * delta.x + up * delta.y) * grid.w * scale;
+    }
     out.position = view_proj * vec4<f32>(p, 1.0);
     out.splat = splat + 1u;
     // After area thinning, alpha > 1 is the coverage weight of several
     // sub-pixel cells. The enlarged footprint already represents that weight.
     // Dividing its opacity again would make distant crowns progressively thinner.
-    out.alpha = alpha / solid;
+    // Negative alpha is an opaque wood strip. Thin strips obtain
+    // sub-pixel coverage from the same projection jitter as thin meshes.
+    out.alpha = select(alpha / solid, -1.0, wood);
     out.disc = corner;
     return out;
 }
 fn kept(in: Out) -> bool {
     let r2 = dot(in.disc, in.disc);
-    if r2 > 1.0 { return false; }
-    // Disc radius in pixels: wide discs read as balls (Joep, 6 November),
-    // so their rim breaks up stochastically; small ones drop evenly.
+    // A soft separable kernel joins neighbouring cells without giving
+    // each its own opaque circular outline. Integral 1.545^2 ~ 0.76*pi,
+    // so widening the filter preserves the tiny-cell coverage.
     let radius_px = 1.0 / max(fwidth(in.disc.x), 1e-4);
-    let wide = smoothstep(1.5, 4.0, radius_px);
-    let keep = mix(0.76, 1.0 - 0.75 * smoothstep(0.3, 1.0, r2), wide);
+    if in.alpha < 0.0 { return true; }
+    let wide = smoothstep(1.0, 3.0, radius_px);
+    let w = 1.0 - smoothstep(vec2<f32>(0.545), vec2<f32>(1.0), abs(in.disc));
+    let keep = mix(select(0.0, 0.76, r2 <= 1.0), w.x * w.y, wide);
     let p = vec2<u32>(in.position.xy);
     return f32(hash(p.x ^ hash(p.y ^ hash(in.key))) >> 8u) / 16777216.0 < in.alpha * keep;
 }

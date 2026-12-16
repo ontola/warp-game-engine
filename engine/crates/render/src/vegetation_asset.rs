@@ -1151,6 +1151,12 @@ pub fn cook_key(what: &str) -> u64 {
     fnv64(fnv64(fnv64(code, &COOK_FILE_VERSION.to_le_bytes()), policy.as_bytes()), what.as_bytes())
 }
 
+/// Shared identity of a source assembly in the woodland arboretum bake.
+/// The family name and numbered form match the accompanying card models.
+pub fn woodland_source_key(name: &str, form: usize) -> u64 {
+    cook_key(&format!("woodland-aggregate-v2 {name}-ages-a-{form}"))
+}
+
 impl CookedPlant {
     /// Write this plant to `path` under `key` (cook_key), atomically.
     pub fn save(&self, path: &std::path::Path, key: u64) -> Result<(), String> {

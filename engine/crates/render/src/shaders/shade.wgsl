@@ -4470,9 +4470,13 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
     var authored=normals[0]*b0+normals[1]*b1+normals[2]*b2;
     if blade_pose.w != 0.0 { authored = live_leaf_turn(authored, blade_pose.w); }
     var n=normalize(triangle_wind_normal(gust,xform_dir(inst,authored,cl.pad)));
-    if dot(n,dir)>0.0 {n=-n;}
+    let m=material(cl.material);
+    // Keep the authored crown normal on masked thin foliage without TWO_SIDED,
+    // matching the full and forward lighting passes.
+    let crown = (m.flags & (1u | 512u | 8u)) == (1u | 512u);
+    if !crown && dot(n,dir)>0.0 {n=-n;}
     if SHADE_PROBE == 2u { textureStore(out_hdr,px,vec4<f32>(n*0.5+0.5,1.0)); return SimpleSurface(); }
-    let m=material(cl.material);var base=m.tint;
+    var base=m.tint;
     var surface_emit = vec3<f32>(0.0);
     var sun_vis = 1.0;
     if terrain_lighting {

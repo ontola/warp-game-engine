@@ -1,0 +1,880 @@
+//! F12 flight inspector. The same seeds grow through three ages, so a change
+//! of species or age only rebinds the resident meshes at stable planting sites.
+#[path = "arboretum/grass.rs"]
+mod grass;
+#[path = "arboretum/understory.rs"]
+mod understory;
+use super::{Fly, Frame, Scene, Vec2, Vec3, terrain_field};
+use app::editor::{SceneControl, SceneTuning};
+use assets::woodland;
+use glam::{Affine3A, Quat};
+use render::{
+    cluster::{ClusterMesh, Part},
+    foliage_population::WorldRoot,
+    foliage_runtime::RootPlacement,
+    forest_field, placement, procedural_terrain,
+    scene::THIN_FOLIAGE,
+    slots::Slots,
+    tree_impostor::{Mode, attach},
+    vegetation_asset::{CookedPlant, woodland_source_key},
+};
+use std::{
+    path::PathBuf,
+    sync::mpsc::{Receiver, TryRecvError, channel},
+};
+
+const SPECIES: usize = 0;
+const AGE: usize = 1;
+const LAYOUT: usize = 2;
+const DETAIL: usize = 3;
+const DENSITY: usize = 4;
+const WINTER: usize = 5;
+const WIND: usize = 6;
+const HEADING: usize = 7;
+const SPEED: usize = 8;
+const FOLLOW: usize = 9;
+const HEIGHT: usize = 10;
+const FOV: usize = 11;
+const RANGE: usize = 12;
+const GRASS: usize = 13;
+const PLANTS: usize = 14;
+const TREES: [&str; 5] = [
+    "Soortenmix",
+    "Zomereik",
+    "Zilverberk",
+    "Fijnspar",
+    "Jeffreyden",
+];
+const STAGES: [&str; 4] = ["Alle leeftijden", "Jong", "Volwassen", "Oud"];
+const LODS: [&str; 5] = [
+    "Automatisch",
+    "Mesh dichtbij",
+    "Stroken",
+    "Volle vlakken",
+    "Takkaarten",
+];
+const BARE: usize = 5;
+
+const fn control(label: &'static str, default: f64, min: f64, max: f64, step: f64) -> SceneControl {
+    SceneControl {
+        label,
+        default,
+        min,
+        max,
+        step,
+    }
+}
+const CONTROLS: &[SceneControl] = &controls(4.);
+const LOW_CONTROLS: &[SceneControl] = &controls(3.);
+const fn controls(max_lod: f64) -> [SceneControl; 15] {
+    [
+        control("Boomsoort", 0., 0., 4., 1.),
+        control("Leeftijd", 0., 0., 3., 1.),
+        control("Opstelling", 0., 0., 2., 1.),
+        control("Boom-LOD", 0., 0., max_lod, 1.),
+        control("Bosdichtheid (%)", 62., 0., 100., 1.),
+        control("Winter (%)", 0., 0., 100., 1.),
+        control("Wind (%)", 40., 0., 100., 1.),
+        control("Windrichting (°)", 20., 0., 360., 5.),
+        control("Snelheid (m/s)", 7., 1., 120., 1.),
+        control("Vliegen", 0., 0., 1., 1.),
+        control("Volghoogte (m)", 3., 1.7, 40., 0.1),
+        control("Beeldhoek (°)", 60., 30., 100., 1.),
+        control(
+            "Bosbereik (m)",
+            DEFAULT_RANGE as f64,
+            600.,
+            MAX_RANGE as f64,
+            100.,
+        ),
+        control("Gras (%)", 68., 0., 100., 1.),
+        control("Struiken en bloemen (%)", 70., 0., 100., 1.),
+    ]
+}
+
+fn low_profile() -> bool {
+    std::env::args()
+        .collect::<Vec<_>>()
+        .windows(2)
+        .any(|a| a == ["--profile", "low"])
+}
+
+pub fn enabled() -> bool {
+    std::env::args().any(|a| a == "--arboretum")
+        || std::env::current_exe()
+            .ok()
+            .and_then(|p| p.file_stem().map(|s| s == "arboretum"))
+            .unwrap_or(false)
+}
+
+pub fn data() -> PathBuf {
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|p| p.join("arboretum")))
+        .filter(|dir| dir.is_dir())
+    {
+        return dir;
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../build/arboretum")
+}
+
+pub struct Inspector {
+    pub panel: SceneTuning,
+    stand: Option<(Stand, Scene)>,
+    layout: usize,
+}
+impl Inspector {
+    pub fn new(wind: f32) -> Self {
+        let low = low_profile();
+        let mut panel = SceneTuning::new(
+            "arboretum",
+            "Bomen",
+            if low { LOW_CONTROLS } else { CONTROLS },
+        );
+        panel.set_choices(SPECIES, &TREES);
+        panel.set_choices(AGE, &STAGES);
+        panel.set_choices(LAYOUT, &["Bos", "Eén boom", "Drie leeftijden"]);
+        if low {
+            panel.set_choices(
+                DETAIL,
+                &["Automatisch", "Takkaarten", "Stroken", "Volle vlakken"],
+            );
+        } else {
+            panel.set_choices(DETAIL, &LODS);
+        }
+        panel.set_choices(FOLLOW, &["Vrij", "Volg grond"]);
+        panel.set_action("Terug naar startpunt");
+        panel.set_value(WIND, (wind * 100.).round() as f64);
+        Self {
+            panel,
+            stand: None,
+            layout: 0,
+        }
+    }
+
+    pub fn describe(&self, state: &mut serde_json::Value) {
+        use serde_json::json;
+        state["arboretum"] = self.panel.snapshot();
+        state["vegetation_backend"] = json!(if low_profile() || self.panel.value(DETAIL) > 1. {
+            "woodland"
+        } else {
+            "gpu"
+        });
+        state["grass"] = json!(
+            self.panel.value(GRASS) > 0. && self.panel.value(LAYOUT) == 0. && self.winter() < 1.
+        );
+        state["tree_density"] = json!(self.panel.value(DENSITY) / 100.);
+        state["tree_radius_m"] = json!(self.panel.value(RANGE));
+        state["gpu_tree_roots"] = json!(self.stand.as_ref().map(|(s, _)| s.roots.len()));
+        state["branch_slots"] = json!(self.stand.as_ref().map(|(s, _)| s.poses));
+        state["trees_drawn"] = json!(
+            self.stand
+                .as_ref()
+                .map(|(s, _)| s.slots.len() + s.roots.len())
+        );
+    }
+
+    pub fn restore(&mut self, state: &serde_json::Value) {
+        if let Some(rows) = state["arboretum"]["controls"].as_array() {
+            for (i, c) in CONTROLS.iter().enumerate() {
+                if let Some(v) = rows
+                    .iter()
+                    .find(|r| r["label"] == c.label)
+                    .and_then(|r| r["value"].as_f64())
+                {
+                    self.panel.set_value(i, v);
+                }
+            }
+        }
+        if state.get("pos").is_some() {
+            self.layout = self.panel.value(LAYOUT) as usize;
+            self.detail_labels(self.layout);
+        }
+    }
+
+    fn detail_labels(&mut self, layout: usize) {
+        if !low_profile() {
+            let mut labels = LODS;
+            if layout != 0 {
+                labels[1] = "Volle mesh";
+            }
+            self.panel.set_choices(DETAIL, &labels);
+        }
+    }
+
+    pub fn install(&mut self, stand: Stand, mut scene: Scene) {
+        // Keep only slot bindings and material data for seasonal edits.
+        let bindings = Scene {
+            materials: std::mem::take(&mut scene.materials),
+            instances: std::mem::take(&mut scene.instances),
+            meshes: std::mem::take(&mut scene.meshes),
+            ..Default::default()
+        };
+        self.stand = Some((stand, bindings));
+    }
+
+    pub fn update(&mut self, frame: &mut Frame, pos: Vec3) -> Result<(), String> {
+        let Some((stand, scene)) = &mut self.stand else {
+            return Ok(());
+        };
+        let centre = Vec2::new(pos.x, pos.z);
+        let state = Selection::read(&self.panel);
+        let density = |index| {
+            if state.layout == 0 {
+                self.panel.value(index) as f32 * 0.01
+            } else {
+                0.
+            }
+        };
+        let winter = state.winter as f32 * 0.01;
+        stand.grass.update(
+            frame,
+            stand.seed,
+            stand.env.biome.terrain,
+            centre,
+            density(GRASS) * (1. - winter),
+        )?;
+        let Some(renderer) = frame.renderer() else {
+            return Ok(());
+        };
+        stand.understory.update(
+            frame,
+            scene,
+            stand.seed,
+            stand.env.biome.terrain,
+            centre,
+            density(PLANTS),
+            winter,
+        )?;
+        let moved = state.layout == 0 && stand.stream(centre)?;
+        let changed = moved || Some(state) != stand.state;
+        if changed {
+            stand.update_ground(scene, state);
+            renderer.update_materials(frame.gpu, 0, &scene.materials)?;
+            stand.bind(scene, state)?;
+            if !stand.low {
+                let roots = renderer
+                    .gpu_forest_population_seed()?
+                    .prepare(&stand.roots)?;
+                renderer.commit_gpu_forest_roots(frame.gpu, roots)?;
+                if let Some(runtime) = renderer.gpu_forest_runtime() {
+                    runtime.set_error_pixels(state.error_pixels())?;
+                }
+            }
+            stand.slots.flush(frame.gpu, renderer, scene)?;
+            renderer.invalidate_shadow();
+        }
+        Ok(())
+    }
+
+    pub fn fov(&self) -> f32 {
+        (self.panel.value(FOV) as f32).to_radians()
+    }
+    pub fn winter(&self) -> f32 {
+        self.panel.value(WINTER) as f32 / 100.
+    }
+    pub fn direction(&self) -> Vec2 {
+        Vec2::from_angle((self.panel.value(HEADING) as f32).to_radians())
+    }
+    pub fn hud(&self, hud: &mut render::hud::HudDrawList) {
+        use render::hud::{FontFace, TextAlign, TextRun};
+        let p = &self.panel;
+        if p.is_open() {
+            return;
+        }
+        let [w, h] = hud.size.map(|v| v as f32);
+        let unit = (h / 1080.).clamp(0.75, 2.);
+        hud.text.push(TextRun {
+            id: 1,
+            text: "F1  Menu".into(),
+            position: [18. * unit, 16. * unit],
+            bounds: [0., 0., w, h],
+            font_size: 17. * unit,
+            color: [250, 250, 245, 220],
+            font: FontFace::Body,
+            align: TextAlign::Left,
+            width: 110. * unit,
+        });
+    }
+}
+
+impl Fly {
+    pub(super) fn tree_home(&mut self) {
+        let Some(t) = &self.inspector else { return };
+        let s = Selection::read(&t.panel);
+        let zoom = 30f32.to_radians().tan() / (t.fov() * 0.5).tan();
+        let (x, distance, height, aim) = match s.layout {
+            1 => {
+                let stage = (s.model(REFERENCE).0 % woodland::VARIANTS) / 2;
+                let top = [4., 12., 18.][stage];
+                (
+                    0.,
+                    (top * 1.25 * zoom).max(5.),
+                    (top * 0.35).max(1.7),
+                    top * 0.46,
+                )
+            }
+            2 => (4., 29. * zoom, 5., 7.),
+            _ => (0., 15., 3.4, 4.),
+        };
+        self.pos = Vec3::new(x, self.ground(x, distance) + height, distance);
+        self.prev = self.pos;
+        self.yaw = 0.;
+        self.pitch = ((self.ground(0., 0.) + aim - self.pos.y) / distance).atan();
+        self.turn = (0., 0.);
+    }
+    pub(super) fn tree_controls(&mut self) {
+        if let Some(t) = &mut self.inspector {
+            let layout = t.panel.value(LAYOUT) as usize;
+            let focus = t.panel.take_action() || (t.layout != layout && layout != 0);
+            if t.layout != layout {
+                t.detail_labels(layout);
+            }
+            t.layout = layout;
+            self.speed = t.panel.value(SPEED) as f32;
+            self.wind = t.panel.value(WIND) as f32 / 100.;
+            self.hug = (t.panel.value(FOLLOW) > 0.).then(|| t.panel.value(HEIGHT) as f32);
+            if focus {
+                self.tree_home();
+            }
+        }
+    }
+    pub(super) fn tree_speed(&mut self, speed: f32) {
+        if let Some(t) = &mut self.inspector {
+            t.panel.set_value(SPEED, speed as f64);
+            self.speed = t.panel.value(SPEED) as f32;
+        } else {
+            self.speed = speed;
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Default)]
+struct Selection {
+    species: usize,
+    age: usize,
+    layout: usize,
+    lod: usize,
+    density: u32,
+    winter: u32,
+    range: u32,
+}
+impl Selection {
+    fn read(p: &SceneTuning) -> Self {
+        Self {
+            species: p.value(SPECIES) as usize,
+            age: p.value(AGE) as usize,
+            layout: p.value(LAYOUT) as usize,
+            lod: p.value(DETAIL) as usize,
+            density: p.value(DENSITY) as u32,
+            winter: p.value(WINTER) as u32,
+            range: p.value(RANGE) as u32,
+        }
+    }
+    // An isolated specimen can request source geometry even when very
+    // small on screen. Keep a finite target and the actual GPU safety caps.
+    fn error_pixels(self) -> f32 {
+        match (self.layout, self.lod) {
+            (0, 0) => 1.,
+            (0, _) => 0.5,
+            (_, 1) => 0.0001,
+            _ => 0.25,
+        }
+    }
+
+    // Independent bits of one stable site hash. Height, heading and which of
+    // the two seedlings grew here survive every edit to age, density and LOD.
+    fn model(self, hash: u32) -> (usize, usize) {
+        let species = self.species.checked_sub(1).unwrap_or((hash & 3) as usize);
+        let age = self
+            .age
+            .checked_sub(1)
+            .unwrap_or(((hash >> 2) % 3) as usize);
+        let form = species * woodland::VARIANTS + age * 2 + ((hash >> 4) & 1) as usize;
+        // Deciduous trees shed at different points as winter deepens. A bare
+        // tree keeps its original wood, including in the shadow pass.
+        let bare = species < 2 && self.winter >= 45 + (hash >> 16) % 51;
+        (form, if bare { BARE } else { self.lod })
+    }
+}
+
+// The last cut has the same 8 m planting field as the canopy drawn on
+// distant terrain. Give the lowland a forest biome too (the Swiss default
+// specifically reserves the flat valleys for pasture).
+const DEFAULT_RANGE: f32 = 1100.;
+const MAX_RANGE: f32 = 1200.;
+const SLOPES: f32 = 0.;
+const HANDOVER: f32 = 0.62;
+pub(super) fn band(centre: Vec2) -> procedural_terrain::ForestBand {
+    procedural_terrain::ForestBand {
+        centre: centre.to_array(),
+        start: HANDOVER * DEFAULT_RANGE,
+        end: DEFAULT_RANGE,
+        density: 0.62,
+    }
+}
+
+// Separate ID spaces for the natural and planted grids, which use the
+// same placement rule and can have the same cell coordinates.
+const GROVE_BIT: u64 = 1 << 63;
+
+pub struct Stand {
+    grass: grass::Grass,
+    understory: understory::Understory,
+    low: bool,
+    models: Vec<[usize; 6]>,
+    roots: Vec<WorldRoot>,
+    poses: usize,
+    forest_styles: Vec<forest_field::ForestStyle>,
+    slots: Slots,
+    seed: u32,
+    env: render::biome::Environment,
+    ground: u32,
+    centre: Vec2,
+    grove: Vec<placement::Instance>,
+    sites: Vec<placement::Instance>,
+    pending: Option<Receiver<(Vec2, Vec<placement::Instance>)>>,
+    state: Option<Selection>,
+}
+// A mature silver birch when both selectors are mixed.
+const REFERENCE: u32 = 0x2345_0009;
+fn site_hash(id: u64) -> u32 {
+    (id.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) as u32
+}
+impl Stand {
+    pub fn form_count(&self) -> usize {
+        self.models.len()
+    }
+    pub fn load(
+        scene: &mut Scene,
+        seed: u32,
+        env: render::biome::Environment,
+        ground: u32,
+        centre: Vec2,
+        branch_slots: u32,
+    ) -> Result<Self, String> {
+        let mut models = Vec::new();
+        let mut plants = Vec::new();
+        let dir = data();
+        let low = low_profile();
+        for name in ["broadleaf", "birch", "spruce", "pine"] {
+            let suffix = if low { "-low" } else { "" };
+            let path = dir.join(format!("{name}-ages-a{suffix}.glb"));
+            if !path.is_file() {
+                return Err(format!(
+                    "Missing {}. Run python engine/tools/woodland.py --arboretum --out build/arboretum",
+                    path.display()
+                ));
+            }
+            let forms = woodland::read(scene, &path)?;
+            if !low {
+                for i in 0..forms.len() {
+                    let file = dir.join(format!("{name}-ages-a-{i}.cook"));
+                    plants.push(CookedPlant::load(&file, woodland_source_key(name, i))
+                    .map_err(|e| format!("{}: {e}. Rebuild with python engine/tools/woodland.py --arboretum --out build/arboretum",file.display()))?);
+                }
+            }
+            let strips = woodland::terminal_lods(scene, &forms, Some(Mode::Strips));
+            let boxes = woodland::terminal_lods(scene, &forms, Some(Mode::Rectangles));
+            for ((form, strips), rect) in forms.iter().zip(strips).zip(boxes) {
+                let (Some(strips), Some(rect)) = (strips, rect) else {
+                    return Err(format!("Could not project {name}"));
+                };
+                let mut parts: Vec<_> = form
+                    .iter()
+                    .map(|p| Part {
+                        vertices: &p.vertices,
+                        indices: &p.indices,
+                        material: p.material,
+                    })
+                    .collect();
+                let sphere = strips.sphere;
+                let near = ClusterMesh::build_fixed(&parts, sphere);
+                let cards = scene.add_mesh(&near);
+                scene.register_tree_wind(cards);
+                let auto = scene.add_mesh(&attach(near, std::slice::from_ref(&strips), |_| true));
+                scene.register_tree_wind(auto);
+                parts.retain(|p| scene.materials[p.material as usize].flags & THIN_FOLIAGE == 0);
+                let bare = scene.add_mesh(&ClusterMesh::build_fixed(&parts, sphere));
+                let strips = scene.add_mesh(&strips);
+                let rect = scene.add_mesh(&rect);
+                // These cuts have no animated blades, but retain root sway
+                // and take part in the same far-sun cache as full trees.
+                scene.tree_wind_meshes.extend([strips, rect, bare]);
+                // The low profile uses cards for its closest inspection cut.
+                // Desktop mode routes both of the first choices to GPU roots.
+                models.push([
+                    auto,
+                    if low { cards } else { auto },
+                    strips,
+                    rect,
+                    cards,
+                    bare,
+                ]);
+            }
+        }
+        // Every intersected cell fits in the disc plus one cell diagonal.
+        let cells = MAX_RANGE / forest_field::CELL + std::f32::consts::SQRT_2;
+        let capacity = (std::f32::consts::PI * cells * cells).ceil() as usize;
+        let grove = Self::grove(seed, env.biome.terrain);
+        let capacity = capacity + grove.len() + 3;
+        let mut forest_styles = Vec::new();
+        let poses = if low {
+            0
+        } else {
+            let forest = env.vegetation().forest;
+            for species in 0..=4 {
+                for age in 0..=3 {
+                    let proxies: Vec<_> = plants
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| {
+                            (species == 0 || i / woodland::VARIANTS + 1 == species)
+                                && (age == 0 || i % woodland::VARIANTS / 2 + 1 == age)
+                        })
+                        .filter_map(|(_, p)| p.proxy())
+                        .collect();
+                    // The proxy measures opaque area straight down. Open
+                    // tips widen the silhouette when viewed from the side.
+                    let mut style = forest.measured(&proxies);
+                    let width = 1.25;
+                    style.crown[0] *= width;
+                    style.crown[1] *= width * width;
+                    forest_styles.push(style);
+                }
+            }
+            render::foliage_runtime::plant_population(
+                scene,
+                &plants,
+                &[],
+                capacity,
+                branch_slots,
+                super::vegetation_quality_policy(),
+            )?;
+            branch_slots as usize
+        };
+        let slots = Slots::reserve(scene, capacity);
+        Ok(Self {
+            low,
+            forest_styles,
+            roots: Vec::new(),
+            understory: understory::Understory::load(scene)?,
+            grass: grass::Grass::load(
+                scene,
+                seed,
+                env.biome.terrain,
+                centre,
+                env.vegetation().meadow_dry_season,
+            )?,
+            models,
+            poses,
+            slots,
+            seed,
+            env,
+            ground,
+            centre,
+            grove,
+            sites: Self::populate(seed, env.biome.terrain, centre),
+            state: None,
+            pending: None,
+        })
+    }
+
+    // Sample the next disc off the frame thread. While in flight the
+    // renderer keeps the complete previous population until the swap.
+    fn stream(&mut self, centre: Vec2) -> Result<bool, String> {
+        if let Some(rx) = &self.pending {
+            match rx.try_recv() {
+                Ok((at, sites)) => {
+                    self.centre = at;
+                    self.sites = sites;
+                    self.pending = None;
+                    return Ok(true);
+                }
+                Err(TryRecvError::Disconnected) => return Err("Tree placement stopped".into()),
+                Err(TryRecvError::Empty) => return Ok(false),
+            }
+        }
+        if centre.distance_squared(self.centre) > 32. * 32. {
+            let (tx, rx) = channel();
+            let (seed, style) = (self.seed, self.env.biome.terrain);
+            super::background(move || {
+                let _ = tx.send((centre, Self::populate(seed, style, centre)));
+            });
+            self.pending = Some(rx);
+        }
+        Ok(false)
+    }
+
+    // Retain the arboretum's planted trees in the gaps of the natural
+    // forest. The grove is fixed to the world, not a disc following the
+    // pilot. Its edge thins tree by tree into the wider landscape.
+    fn grove(seed: u32, mut style: terrain_field::Style) -> Vec<placement::Instance> {
+        style.forest_slopes = SLOPES;
+        let land = placement::TerrainWorld {
+            seed,
+            style: &style,
+            constraints: None,
+        };
+        let mut planted = placement::tree_rule(1.);
+        planted.cell = 5.5;
+        let mut natural = placement::tree_rule(1.);
+        natural.id = placement::TREE | (1 << 8);
+        planted.avoid.push((natural.id, 3.5));
+        planted.density = Box::new(|s| {
+            let p = s.ground.pos;
+            if s.ground.water > 0.01
+                || s.ground.up < 0.72
+                || p.x.powi(2) + (p.z - p.z.clamp(0., 20.)).powi(2) < 90.
+            {
+                return 0.;
+            }
+            (0.62 + 0.38 * s.field("forest"))
+                * forest_field::handover(Vec2::new(p.x, p.z).length(), 800., DEFAULT_RANGE)
+        });
+        let mut grove = placement::place(&[natural, planted], &land, Vec2::ZERO, DEFAULT_RANGE);
+        grove.retain(|t| t.rule == placement::TREE);
+        for t in &mut grove {
+            t.variant = (site_hash(t.id) >> 8) % 100;
+        }
+        grove
+    }
+
+    fn populate(seed: u32, style: terrain_field::Style, centre: Vec2) -> Vec<placement::Instance> {
+        let mut style = style;
+        style.forest_slopes = SLOPES;
+        let land = placement::TerrainWorld {
+            seed,
+            style: &style,
+            constraints: None,
+        };
+        let mut rule = placement::tree_rule(1.);
+        let shape = rule.shape;
+        rule.shape = Box::new(move |s| {
+            // Cache the density threshold of this exact tree. The F12 slider
+            // now selects the same sites as tree_rule(density) without a cook.
+            let mut item = shape(s);
+            item.variant = (100. * s.cell.hash(3) / s.field("forest")).floor() as u32;
+            item
+        });
+        let mut sites = placement::place(&[rule], &land, centre, MAX_RANGE);
+        // Keep the approach to the reference tree clear.
+        sites.retain(|t| t.pos.x.powi(2) + (t.pos.z - t.pos.z.clamp(0., 20.)).powi(2) >= 90.);
+        sites
+    }
+
+    fn update_ground(&self, scene: &mut Scene, state: Selection) {
+        let mut env = self.env;
+        let winter = state.winter as f32 / 100.;
+        env.season = render::biome::Season(0.3 + winter * 0.5);
+        let mut palette = env.vegetation();
+        palette.ground.snow[3] = winter;
+        procedural_terrain::vegetation_style(scene, self.ground, &palette);
+        let range = state.range as f32;
+        let mut forest = if self.low {
+            let mut style = palette.forest;
+            let scale = [0.66, 0.23, 0.65, 1.1][state.age];
+            style.far[3] *= scale;
+            style.crown[0] *= scale;
+            style.crown[1] *= scale * scale;
+            style
+        } else {
+            self.forest_styles[state.species * 4 + state.age]
+        };
+        forest.far[..3].copy_from_slice(&forest.needles[..3]);
+        let density = if state.layout == 0 {
+            state.density as f32 / 100.
+        } else {
+            0.
+        };
+        procedural_terrain::far_forest_handover(
+            scene,
+            self.ground,
+            self.centre.to_array(),
+            range * HANDOVER,
+            range,
+            density,
+            &forest,
+        );
+        procedural_terrain::far_forest_slopes(scene, self.ground, SLOPES);
+    }
+
+    fn bind(&mut self, scene: &mut Scene, state: Selection) -> Result<(), String> {
+        self.slots.clear(scene);
+        self.roots.clear();
+        let range = state.range as f32;
+        let mut plant = |id: u64,
+                         s: Selection,
+                         hash: u32,
+                         pos: Vec3,
+                         scale: f32,
+                         yaw: f32|
+         -> Result<(), String> {
+            let (form, lod) = s.model(hash);
+            if !self.low && lod <= 1 {
+                self.roots.push(WorldRoot {
+                    id,
+                    placement: RootPlacement {
+                        pos,
+                        scale,
+                        yaw,
+                        up: Vec3::Y,
+                        variant: form,
+                    },
+                });
+            } else {
+                let xf = Affine3A::from_scale_rotation_translation(
+                    Vec3::splat(scale),
+                    Quat::from_rotation_y(yaw),
+                    pos,
+                );
+                self.slots
+                    .add(scene, self.models[form][lod], xf)
+                    .ok_or("Arboretum tree capacity exceeded")?;
+            }
+            Ok(())
+        };
+        let row = state.layout == 2;
+        if state.layout != 0
+            || forest_field::handover_keep(Vec3::ZERO, self.centre, range * HANDOVER, range)
+        {
+            for i in if row { -1..=1 } else { 0..=0 } {
+                let x = i as f32 * if i > 0 { 16. } else { 9. };
+                let pos = Vec3::new(
+                    x,
+                    terrain_field::height(x, 0., self.seed, &self.env.biome.terrain) - 0.07,
+                    0.,
+                );
+                let age = if row { (i + 2) as usize } else { state.age };
+                plant(
+                    (i + 1) as u64,
+                    Selection { age, ..state },
+                    REFERENCE,
+                    pos,
+                    1.,
+                    0.,
+                )?;
+            }
+        }
+        if state.layout == 0 {
+            for (id, t) in self
+                .sites
+                .iter()
+                .map(|t| (t.id, t))
+                .chain(self.grove.iter().map(|t| (t.id | GROVE_BIT, t)))
+            {
+                if t.variant >= state.density
+                    || !forest_field::handover_keep(t.pos, self.centre, range * HANDOVER, range)
+                {
+                    continue;
+                }
+                let hash = site_hash(t.id);
+                plant(id, state, hash, t.pos, t.scale.y, t.yaw)?;
+            }
+        }
+        self.state = Some(state);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn growth_reuses_each_seed_and_detail_changes_only_the_cut() {
+        for species in 1..=4 {
+            for hash in [0, 16, REFERENCE, u32::MAX] {
+                for age in 1..=3 {
+                    let s = Selection {
+                        species,
+                        age,
+                        ..Default::default()
+                    };
+                    let (form, _) = s.model(hash);
+                    assert_eq!(form / 6, species - 1);
+                    assert_eq!(form % 6 / 2, age - 1);
+                    assert_eq!(form % 2, (hash as usize >> 4) & 1);
+                    for lod in 0..LODS.len() {
+                        assert_eq!(Selection { lod, ..s }.model(hash), (form, lod));
+                        let winter = Selection {
+                            winter: 100,
+                            lod,
+                            ..s
+                        };
+                        assert_eq!(
+                            winter.model(hash),
+                            (form, if species <= 2 { BARE } else { lod })
+                        );
+                    }
+                }
+            }
+        }
+        let mixed = Selection::default();
+        assert_eq!(mixed.model(REFERENCE), (8, 0));
+    }
+
+    #[test]
+    fn feedback_restores_the_panel_and_keeps_a_comparison_camera() {
+        let mut t = Inspector::new(0.4);
+        for (i, c) in CONTROLS.iter().enumerate() {
+            t.panel.set_value(i, c.max);
+        }
+        t.detail_labels(2);
+        let mut state = serde_json::json!({"pos":[10.,7.,6.]});
+        t.describe(&mut state);
+        let mut replay = Inspector::new(0.);
+        replay.restore(&state);
+        assert_eq!(replay.panel.snapshot(), t.panel.snapshot());
+        assert_eq!(replay.layout, 2);
+        assert_eq!(replay.winter(), 1.);
+    }
+
+    #[test]
+    fn valley_keeps_real_silhouettes_beyond_the_old_cutoff() {
+        let centre = Vec2::new(228.39, -81.47);
+        let b = band(centre);
+        let mut inner = 0;
+        let mut overlap = 0;
+        for t in Stand::populate(115, terrain_field::Style::swiss(), centre) {
+            if t.variant >= 62 {
+                continue;
+            }
+            let d = Vec2::new(t.pos.x, t.pos.z).distance(centre);
+            let kept = forest_field::handover_keep(t.pos, centre, b.start, b.end);
+            if d > 240. && d < b.start {
+                assert!(kept);
+                inner += 1;
+            } else if d >= b.start && kept {
+                assert!(d < b.end);
+                overlap += 1;
+            }
+        }
+        assert!(inner > 1000 && overlap > 100);
+    }
+
+    #[test]
+    fn closeup_keeps_the_original_grown_spruce() {
+        let grove = Stand::grove(115, terrain_field::Style::swiss());
+        let target = Vec3::new(640.4284, 64.71627, 402.0781);
+        let tree = grove
+            .iter()
+            .find(|t| t.pos.distance(target) < 0.02)
+            .unwrap();
+        assert!(tree.variant < 62);
+        assert_eq!(Selection::default().model(site_hash(tree.id)), (17, 0));
+    }
+
+    #[test]
+    fn streaming_keeps_the_same_planting_in_the_overlap() {
+        let sites = |x| {
+            Stand::populate(115, terrain_field::Style::swiss(), Vec2::new(x, 0.))
+                .into_iter()
+                .filter(|s| Vec2::new(s.pos.x, s.pos.z).length() < 150.)
+                .collect::<Vec<_>>()
+        };
+        let origin = sites(0.);
+        assert!(!origin.is_empty());
+        assert_eq!(origin, sites(55.));
+    }
+}

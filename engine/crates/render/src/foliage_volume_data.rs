@@ -219,7 +219,8 @@ impl GpuForest {
     /// drops cells under 1/255 alpha and keeps cells under
     /// `SPLAT_MIN_ALPHA` with probability alpha/min (voxel_forest.wgsl
     /// volume_splat_append). Alpha is bounded by the strongest of the thirteen
-    /// directions over one cell, so this is an upper bound on the expectation.
+    /// directions over one cell. A resolved woody cell can keep its full
+    /// segment, so reserve it even when its projected area is small.
     /// Count grid entries, not unique payloads: aliases rasterize once per
     /// coordinate. Computed once for the shared asset catalog.
     pub(crate) fn raster_work_bounds(&self) -> Result<Vec<u32>, String> {
@@ -232,7 +233,8 @@ impl GpuForest {
             for &i in entries.iter().filter(|&&i| i != 0) {
                 let sigma = *kept.get(i as usize - 1).ok_or("raster work references a missing voxel cell")?;
                 let alpha = 1.0 - (-sigma.max(0.0) * size * chord).exp();
-                if alpha >= 1.0 / 255.0 { sum += f64::from((alpha / SPLAT_MIN_ALPHA).min(1.0)); }
+                if alpha >= 1.0 / 255.0 { let wood = self.cells[i as usize - 1].extinction[3][1] < 0.25;
+                    sum += if wood { 1.0 } else { f64::from((alpha / SPLAT_MIN_ALPHA).min(1.0)) }; }
             }
             Ok(sum)
         };
@@ -557,8 +559,11 @@ mod tests {
         assert_eq!(f.raster_work_bounds().unwrap(),[0],"empty optics never rasterize");
         f.cells[0].extinction[1][2]=50.;
         assert_eq!(f.raster_work_bounds().unwrap(),[2]);
-        // A faint cell is thinned to the minimum alpha: half a splat expected each.
+        // A faint leaf is thinned to the minimum alpha; thin wood must
+        // still be able to draw a continuous segment at both coordinates.
         f.cells[0].extinction[1][2]=-(1.-0.25f32).ln();
+        assert_eq!(f.raster_work_bounds().unwrap(),[2]);
+        f.cells[0].extinction[3][1]=1.;
         assert_eq!(f.raster_work_bounds().unwrap(),[1]);
         f.cells[0].extinction[1][2]=0.001;
         assert_eq!(f.raster_work_bounds().unwrap(),[0],"under 1/255 alpha is dropped");

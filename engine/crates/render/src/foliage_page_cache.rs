@@ -35,7 +35,7 @@ impl Cache {
     pub fn for_scene(gpu:&Gpu,scene:&crate::Scene)->Result<Option<Self>,String>{
         let Some(spec)=&scene.gpu_forest else{return Ok(None);};let forest=scene.voxel_forest.as_ref().ok_or("GPU forest missing voxel assets")?;
         let(deps,pinned)=spec.voxel_page_dependencies(forest.levels.len())?;
-        let mut cache=Self::new(gpu,forest,deps,pinned,spec.page_budget)?;
+        let mut cache=Self::create(gpu,forest,deps,pinned,spec.page_budget,spec.preload_pages)?;
         cache.finer=spec.voxel_page_finer();
         if cache.finer.iter().flatten().any(|&p|p>=cache.pages.len()) {return Err("finer voxel page outside catalog".into());}
         cache.source=Some(super::source::Cache::new(gpu,scene,&spec.source_page_instances(),spec.source_budget)?);
@@ -43,6 +43,10 @@ impl Cache {
     }
 
     pub fn new(gpu:&Gpu,forest:&GpuForest,deps:Vec<Vec<usize>>,pinned:Vec<bool>,budget:Budget)->Result<Self,String> {
+        Self::create(gpu, forest, deps, pinned, budget, false)
+    }
+
+    fn create(gpu:&Gpu,forest:&GpuForest,deps:Vec<Vec<usize>>,pinned:Vec<bool>,budget:Budget,preload:bool)->Result<Self,String> {
         if budget.upload_bytes<52 || budget.uploads==0 || pinned.len()!=forest.levels.len()
             || deps.iter().flatten().any(|&i|i>=forest.levels.len()) {return Err("invalid voxel cache contract/budget".into());}
         let pages=(0..forest.levels.len()).map(|i|VoxelPage::cook(forest,i).map(|mut p|{p.group_splats();p})).collect::<Result<Vec<_>,_>>()?;
@@ -50,9 +54,13 @@ impl Cache {
         // Each arena is one binding: shrink to the device's binding limit (WebGPU's
         // default is 128 MiB) rather than fail. Coarser fallbacks cover the rest.
         let limit=gpu.device.limits().max_storage_buffer_binding_size as u64;
-        let fit=[limit/4,limit/64,(limit/8).saturating_sub(2*pages.len()as u64)];
-        let capacities=[(budget.index_words as u64).min(total(|p|p.index_words())).min(fit[0])as u32,
-            (budget.cells as u64).min(total(|p|p.cells.len())).min(fit[1])as u32,(budget.splats as u64).min(total(|p|p.splats.len())).min(fit[2])as u32];
+        let headers = pages.len() as u64 * 32;
+        let fit = [limit.saturating_sub(headers) / 256 * 64, limit / 64,
+            (limit / 8).saturating_sub(2 * pages.len() as u64)];
+        let totals = [total(|p|p.index_words()), total(|p|p.cells.len()), total(|p|p.splats.len())];
+        let requested = [budget.index_words, budget.cells, budget.splats];
+        let capacities = std::array::from_fn(|i| (requested[i] as u64).min(totals[i]).min(fit[i]) as u32);
+        let preload = preload && totals == capacities.map(u64::from);
         let pinned_sizes=[pages.iter().enumerate().filter(|(i,_)|pinned[*i]).map(|(_,p)|p.index_words()as u64).sum::<u64>(),
             pages.iter().enumerate().filter(|(i,_)|pinned[*i]).map(|(_,p)|p.cells.len()as u64).sum::<u64>(),
             pages.iter().enumerate().filter(|(i,_)|pinned[*i]).map(|(_,p)|p.splats.len()as u64).sum::<u64>()];
@@ -68,8 +76,17 @@ impl Cache {
         let priority=vec![0;deps.len()];
         let mut this=Self {level_offset,finer,source:None,source_wanted:BTreeSet::from([0]),capacities,last_requested,priority,resident:vec![None;pages.len()],pages,deps,pinned,index:Arena::new(capacities[0]),cell:Arena::new(capacities[1]),splat:Arena::new(capacities[2]),pending:None,budget,buffers,publication:Vec::new(),dirty:BTreeSet::new(),cleared:Vec::new(),wanted:BTreeSet::new(),frame:0,feedback:Vec::new(),last_feedback:0,stats:Stats {allocated_bytes:sizes.iter().map(|s|(*s).max(176)).sum(),..Default::default()}};
         this.publication=vec![(true,1);this.deps.len()];
-        for id in 0..this.pages.len() {this.clear_header(gpu,id);}
         this.dirty.extend(0..this.pages.len());
+        if preload {
+            this.upload_catalog(gpu)?;
+            return Ok(this);
+        }
+        // Unpublished splat ranges are zero in the newly allocated buffer.
+        // Preserve the grid dimensions even before a level becomes resident.
+        let levels: Vec<_> = this.pages.iter().map(|p| p.level).collect();
+        if !levels.is_empty() {
+            gpu.queue.write_buffer(&this.buffers[0], level_offset, bytemuck::cast_slice(&levels));
+        }
         // Ancestors are uploaded at construction, before any selector can use
         // the cache. Startup uploads are distinct from per-frame upload budget.
         for id in 0..this.pages.len() {if this.pinned[id] {
@@ -79,6 +96,41 @@ impl Cache {
         this.stats.frame_upload_bytes=0;
         Ok(this)
     }
+    // The full catalog fits. Reuse the streaming relocations, but write
+    // directly into one queue allocation per arena instead of six per mip.
+    // The selector is only published after all three writes have been queued.
+    fn upload_catalog(&mut self, gpu: &Gpu) -> Result<(), String> {
+        let stage = |buffer: &wgpu::Buffer| {
+            gpu.queue.write_buffer_with(buffer, 0, wgpu::BufferSize::new(buffer.size()).unwrap())
+                .ok_or("cannot stage voxel catalog")
+        };
+        let mut indices = stage(&self.buffers[1])?;
+        let mut cells = stage(&self.buffers[2])?;
+        let mut splats = stage(&self.buffers[3])?;
+        let count = self.pages.len();
+        for id in 0..count {
+            self.begin(id)?;
+            let p = self.pending.take().ok_or("cannot allocate resident voxel page")?;
+            let at = p.resident.index.range.start as usize * 4;
+            indices.slice(at..at + p.indices.len()*4).copy_from_slice(bytemuck::cast_slice(&p.indices));
+            let cell = p.resident.cell.range.start as usize * 64;
+            cells.slice(cell..cell + p.cells.len()*64).copy_from_slice(bytemuck::cast_slice(&p.cells));
+            let first = 2*count + p.resident.splat.range.start as usize;
+            splats.slice(first*8..(first + p.splats.len())*8).copy_from_slice(bytemuck::cast_slice(&p.splats));
+            let level = self.level_offset as usize + id*32;
+            indices.slice(level..level + 32).copy_from_slice(bytemuck::bytes_of(&p.level));
+            let page = &self.pages[id];
+            let bricks = [p.resident.index.range.start + page.indices.len() as u32, page.splat_bricks.len() as u32];
+            splats.slice(id*8..id*8 + 8).copy_from_slice(bytemuck::bytes_of(&[first as u32, p.splats.len() as u32]));
+            let group = (count + id)*8;
+            splats.slice(group..group + 8).copy_from_slice(bytemuck::bytes_of(&bricks));
+            self.resident[id] = Some(p.resident);
+        }
+        self.stats.uploaded_bytes = self.buffers[1..].iter().map(|b| b.size()).sum();
+        self.stats.uploads = count as u64;
+        Ok(())
+    }
+
     fn begin(&mut self,id:usize)->Result<(),String> {
         if self.pending.is_some() || self.resident[id].is_some(){return Ok(());}
         let page=&self.pages[id];
@@ -148,6 +200,9 @@ impl Cache {
     }
     pub fn initialize(&mut self,gpu:&Gpu,runtime:&Selector)->Result<(),String> {
         self.publish(gpu,runtime)?;
+        if self.resident.iter().all(Option::is_some) && self.source.as_ref().is_none_or(|s|s.complete()) {
+            return Ok(());
+        }
         let size=runtime.asset_requests.size();
         self.feedback=(0..2).map(|_|Feedback {buffer:gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("async voxel asset demand"),size,usage:wgpu::BufferUsages::MAP_READ|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false}),sequence:0,pending:None}).collect();Ok(())
     }
@@ -250,6 +305,48 @@ mod tests {
     use super::*;
     use crate::{foliage_select::{Node,Instance,NONE},foliage_volume_data::{GpuLevel,GpuCell}};
     use bytemuck::Zeroable;
+    #[test]
+    #[ignore="exclusive GPU forest preload fixture"]
+    fn foliage_pages_preload_only_complete_catalogs_that_fit() {
+        use crate::foliage_runtime::{RootPlacement, plant};
+        use crate::vegetation_asset::{CookedPlant, tests::{aggregate_config, aggregate_fixture}};
+        use glam::Vec3;
+        let gpu = Gpu::new().unwrap();
+        let source = aggregate_fixture();
+        let config = aggregate_config();
+        let mut cooked = CookedPlant::cook_aggregate(&source, config).unwrap();
+        cooked.cook_proxy(&source, config, 3).unwrap();
+        let mut scene = crate::Scene::default();
+        let root = RootPlacement { pos: Vec3::ZERO, yaw: 0., scale: 1., variant: 0, up: Vec3::Y };
+        plant(&mut scene, &[cooked], &[root], 8, Default::default()).unwrap();
+        assert!(!scene.gpu_forest.as_ref().unwrap().preload_pages);
+        let cold = Cache::for_scene(&gpu, &scene).unwrap().unwrap();
+        let pinned = cold.stats().resident_pages;
+        let limit: u32 = cold.pages.iter().zip(&cold.pinned).filter(|(_, pin)| **pin)
+            .map(|(page, _)| page.cells.len() as u32).sum();
+        assert!(pinned < cold.pages.len() as u32);
+        assert!(!cold.source.as_ref().unwrap().complete());
+
+        scene.gpu_forest.as_mut().unwrap().preload_pages = true;
+        let mut full = Cache::for_scene(&gpu, &scene).unwrap().unwrap();
+        assert_eq!(full.stats().resident_pages, full.pages.len() as u32);
+        assert!(full.source.as_ref().unwrap().complete());
+        let spec = scene.gpu_forest.as_ref().unwrap();
+        let selector = Selector::new(&gpu, &spec.nodes, &spec.roots, 32, 32).unwrap();
+        full.initialize(&gpu, &selector).unwrap();
+        assert!(full.publication.iter().all(|&(ready, _)| ready));
+        full.service(&gpu, &selector).unwrap();
+        assert!(full.feedback.is_empty());
+        assert_eq!(full.stats().frame_upload_bytes, 0);
+
+        // Only the voxel catalog no longer fits. Its pinned ancestors
+        // still load and the independent source cache stays fully resident.
+        scene.gpu_forest.as_mut().unwrap().page_budget.cells = limit;
+        let partial = Cache::for_scene(&gpu, &scene).unwrap().unwrap();
+        assert_eq!(partial.stats().resident_pages, pinned);
+        assert!(partial.source.as_ref().unwrap().complete());
+    }
+
     #[test]
     #[ignore="exclusive bounded voxel page GPU fixture"]
     fn foliage_pages_gpu_budget_partial_upload_eviction_and_feedback() {

@@ -946,12 +946,14 @@ impl VoxelRenderer {
             integrator_options.antipodal_normals,if integrator_options.antipodal_normals {3}else{6});
         eprintln!("voxel global intervals: enabled={} stream_bytes_per_view={} maximum_pixel_slots={} (experimental; complete scan on overflow)",
             integrator_options.global_intervals,INTERVAL_STREAM_BYTES,INTERVAL_STREAM_PIXEL_SLOTS);
-        let raster = if integrator_options.raster { match if brick_hzb.is_some() && !paged { splat_cells_bricked(forest) } else { splat_cells(forest) } {
-            Ok(cells) if cells.len() > forest.levels.len() => {
+        // The page cache supplies its own relocated splat directory. Avoid
+        // walking the entire catalog again to build a discarded copy.
+        let raster = if integrator_options.raster { match if paged { Ok(Vec::new()) } else if brick_hzb.is_some() { splat_cells_bricked(forest) } else { splat_cells(forest) } {
+            Ok(cells) if (paged && !forest.cells.is_empty()) || cells.len() > forest.levels.len() => {
                 let requested=scene.gpu_forest.as_ref().map_or_else(||splat_capacity(forest,&cells),|spec|u64::from(spec.raster_budget));
                 let limits=gpu.device.limits();
                 let capacity=bounded_splat_capacity(requested,forest.instances.len()as u64,u64::from(limits.max_storage_buffer_binding_size).min(limits.max_buffer_size));
-                eprintln!("voxel raster: enabled cells={} splats_per_view={capacity} (stochastic opaque voxels; integrator off)", cells.len() - forest.levels.len());
+                eprintln!("voxel raster: enabled cells={} splats_per_view={capacity} (stochastic opaque voxels; integrator off)", if paged { forest.cells.len() } else { cells.len() - forest.levels.len() });
                 Some(splat_raster(gpu, &cells, capacity, &owner_layout, &data_layout[Emit], &specialized_source,page_cache.as_ref().map(|c|&c.buffers[3])))
             }
             Ok(_) => { eprintln!("voxel raster fallback: no occupied cells"); None }

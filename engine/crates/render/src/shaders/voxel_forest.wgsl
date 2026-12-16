@@ -1075,7 +1075,7 @@ fn voxel_integrate_pixel(id:vec3<u32>) {
 // also six frustum planes and direction+texel, as f32 bits; record 11 x the
 // tree count), then four records per tree drawn this view (owner rows,
 // level origin and cell, as f32 bits), then one record per splat: tree, cell
-// index, packed coord, 16-bit alpha | faces << 16 | appearance seed << 19.
+// index, packed coord, 16-bit alpha | footprint << 16 | appearance seed << 19.
 @group(2) @binding(15) var<storage,read_write> volume_splats: array<vec4<u32>>;
 // Indirect draw arguments: vertex count, instance count, first vertex, first instance.
 // Draw arguments share volume_stats[22..26] (brick culling's second draw
@@ -1284,8 +1284,17 @@ fn volume_splat_record(index:u32,pose:VolumeSplatPose,cell_ref:vec2<u32>,cell:Vo
     // Faint cells are thinned to VOLUME_SPLAT_MIN_ALPHA: kept with
     // probability alpha/min by a hash stable per tree and cell (no flicker),
     // so expected coverage holds while the raster draws far fewer quads.
+    // Silhouette wood is continuous. Dropping alternate cells of a
+    // pencil-thin trunk and inflating the survivors makes a string of beads.
+    // The local axis with the smallest projected area follows the stem.
+    var axis=0u;
+    if area_one>=1.0 && unpack2x16float(volume_cells[cell_ref.x].words[6]).y<0.25 {
+        let xy=unpack2x16float(volume_cells[cell_ref.x].words[0]);
+        let z=unpack2x16float(volume_cells[cell_ref.x].words[1]).x;
+        axis=select(select(1u,3u,z<xy.x),2u,xy.y<=min(xy.x,z));
+    }
     var kept_alpha=alpha;
-    if alpha<VOLUME_SPLAT_MIN_ALPHA {
+    if axis==0u && alpha<VOLUME_SPLAT_MIN_ALPHA {
         let h=volume_splat_hash((appearance*0x9e3779b9u)^cell_ref.y);
         if f32(h>>8u)/16777216.0>=alpha/VOLUME_SPLAT_MIN_ALPHA {return none;}
         kept_alpha=VOLUME_SPLAT_MIN_ALPHA;
@@ -1298,8 +1307,11 @@ fn volume_splat_record(index:u32,pose:VolumeSplatPose,cell_ref:vec2<u32>,cell:Vo
             kept_alpha/=keep;
         }
     }
-    let faces=select(0u,1u,toward.x>0.0)|select(0u,2u,toward.y>0.0)|select(0u,4u,toward.z>0.0);
-    return VolumeSplatRecord(true,vec4<u32>(index,cell_ref.x,cell_ref.y,u32(min(kept_alpha/VOLUME_SPLAT_ALPHA_RANGE,1.0)*65535.0+0.5)|(faces<<16u)|((volume_splat_hash(appearance)&8191u)<<19u)));
+    // 0: tiny cells and sun, 1..3: oriented wood. Resolved foliage
+    // (4..7) spreads the same coverage over its cell as the view approaches.
+    let spread=u32(round(3.0*smoothstep(4.0,36.0,area_one)));
+    let footprint=select(axis,4u+spread,axis==0u && area_one>4.0);
+    return VolumeSplatRecord(true,vec4<u32>(index,cell_ref.x,cell_ref.y,u32(min(kept_alpha/VOLUME_SPLAT_ALPHA_RANGE,1.0)*65535.0+0.5)|(footprint<<16u)|((volume_splat_hash(appearance)&8191u)<<19u)));
 }
 
 // Brick occlusion culling (KERN_SPLAT_BRICK_HZB=1), two passes as in Nanite.
@@ -1801,29 +1813,8 @@ fn voxel_splat_gbuffer(@builtin(global_invocation_id) id:vec3<u32>) {
     }
     var n=select(-direction,normalize(sum),dot(sum,sum)>1e-12);
     if dot(n,-direction)<0.0 {n=-n;}
-    // Rounded within its disc (voxel_splat_raster.wgsl, same centre, jitter
-    // and radius): half the cell's normal, half a sphere's, so a cell reads
-    // as a clump of leaves rather than one flat square.
-    {
-        let base=VOLUME_SPLAT_HEADER+record.x*4u;
-        let r0=bitcast<vec4<f32>>(volume_splats[base]);
-        let r1=bitcast<vec4<f32>>(volume_splats[base+1u]);
-        let r2=bitcast<vec4<f32>>(volume_splats[base+2u]);
-        let g=bitcast<vec4<f32>>(volume_splats[base+3u]);
-        let coord=vec3<f32>(f32(record.z&1023u),f32((record.z>>10u)&1023u),f32(record.z>>20u));
-        let local=vec4<f32>(g.xyz+(coord+0.5)*g.w,1.0);
-        let right=normalize(vec3<f32>(view.view_proj[0].x,view.view_proj[1].x,view.view_proj[2].x));
-        let up=normalize(vec3<f32>(view.view_proj[0].y,view.view_proj[1].y,view.view_proj[2].y));
-        let scale=length(vec3<f32>(r0.x,r1.x,r2.x));
-        // Match raster jitter exactly; physical slots/addresses are not appearance.
-        let key=volume_splat_hash(record.w>>19u)^record.z;
-        let jitter=vec2<f32>(f32(volume_splat_hash(key)&0xffffu),f32(volume_splat_hash(key^0x9e3779b9u)&0xffffu))/65535.0-0.5;
-        let centre=vec3<f32>(dot(r0,local),dot(r1,local),dot(r2,local))+(right*jitter.x+up*jitter.y)*0.5*g.w*scale;
-        let half=0.688*g.w*scale*sqrt(max(volume_splat_alpha(record),0.25));
-        let d=vec2<f32>(dot(p-centre,right),dot(p-centre,up))/max(half,1e-6);
-        let sphere=right*d.x+up*d.y-direction*sqrt(max(1.0-dot(d,d),0.0));
-        n=normalize(mix(n,normalize(sphere),0.5));
-    }
+    // Keep the baked normal distribution. Adding a screen-facing sphere
+    // normal here gave every cell its own moving highlight and dark rim.
     // The tree shades itself along the sun through its own cells; the sun
     // maps (which hold this tree too, at their own texel) are read where the
     // ray leaves its box, for everything else. As the resolve did.

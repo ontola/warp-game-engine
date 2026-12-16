@@ -4399,7 +4399,7 @@ impl Renderer {
     /// Call before rendering, using simulation time rather than frame count.
     pub fn set_wind(&self, gpu: &Gpu, state: &crate::wind::WindState) -> Result<(), String> {
         let state_valid=state.validated()?;
-        if self.foliage_world.as_ref().is_some_and(|f|state_valid.strength*state_valid.tree_shear>f.max_wind_shear) {
+        if self.foliage_world.as_ref().is_some_and(|f|state_valid.strength*state_valid.tree_amplitude()>f.max_wind_shear) {
             self.foliage_world_valid.store(false,std::sync::atomic::Ordering::Relaxed);
         }
         if let Some((forest,_))=&self.gpu_forest {forest.set_wind(state)?;}

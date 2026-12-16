@@ -4,7 +4,7 @@
 use crate::{
     Scene,
     cluster::{ClusterMesh, Part, Vertex},
-    scene::{ALPHA_TEST, BARK_LAYER, Material, THIN_FOLIAGE, TWO_SIDED},
+    scene::{ALPHA_TEST, BARK_LAYER, Material, THIN_FOLIAGE},
     vegetation_quality::{self, Tier},
 };
 use glam::Vec3;
@@ -199,7 +199,10 @@ pub fn bake(scene: &mut Scene, trees: &[Vec<Part<'_>>], mode: Mode) -> Option<Ve
         tint: [1.; 3],
         layer,
         roughness: 0.95,
-        flags: MASK | TWO_SIDED,
+        // Both faces rasterize. The normals describe the whole crown,
+        // so turning them towards the eye with TWO_SIDED would invert
+        // the light across a curved line inside a single projection.
+        flags: MASK,
         scale: 1.,
         metal: 0.,
     });
@@ -262,4 +265,49 @@ pub fn attach(
     result.clusters.extend(keep);
     result.sort_coarse_first();
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{primitives, scene::TWO_SIDED};
+    use bytemuck::Zeroable;
+
+    #[test]
+    fn crown_normals_stay_upright_across_the_view_tangent() {
+        let mut scene = Scene::default();
+        let layer = scene.add_image("leaves", RgbaImage::from_pixel(2, 2, image::Rgba([255; 4])));
+        let leaves = scene.add_material(Material {
+            layer,
+            flags: MASK | TWO_SIDED,
+            ..Material::zeroed()
+        });
+        let wood = scene.add_material(Material {
+            layer: BARK_LAYER,
+            ..Material::zeroed()
+        });
+        let trunk = primitives::cylinder(wood, 0.06, 0.08, 6);
+        let mut crown = primitives::cube(leaves);
+        for v in &mut crown.vertices {
+            v.pos[1] += 0.7;
+        }
+        let trees = [vec![trunk.part(), crown.part()]];
+        for mode in [Mode::Rectangles, Mode::Strips] {
+            let meshes = bake(&mut scene, &trees, mode).unwrap();
+            let mesh = &meshes[0];
+            // At eye level the two edges of the crown straddle dot(n, v) = 0.
+            // A viewer-facing material would turn one side upside down.
+            for ray in [Vec3::new(0.4, 0., 1.), Vec3::new(0.4, 0., -1.)] {
+                let facing = |v: &Vertex| Vec3::from(v.normal).dot(ray);
+                let crosses = |band: &[Vertex]| facing(&band[0]) * facing(&band[1]) < 0.;
+                assert!(mesh.vertices.chunks_exact(4).any(crosses));
+            }
+            assert!(mesh.vertices.iter().all(|v| v.normal[1] > 0.));
+            for cluster in &mesh.clusters {
+                let flags = scene.materials[cluster.material as usize].flags;
+                assert_eq!(flags & (MASK | TWO_SIDED), MASK);
+            }
+        }
+        assert_ne!(scene.materials[leaves as usize].flags & TWO_SIDED, 0);
+    }
 }

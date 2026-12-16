@@ -130,6 +130,14 @@ fn grown_aggregate_config() -> Config {
     let base = grown_config(aggregate_config());
     Config { reference_cell_size: base.reference_cell_size * 2.0, root_cell_scale: 2.0, ..base }
 }
+/// Cook the same fitted assembly that supplies the high-detail mesh and
+/// optional card fallback. Keep its actual dimensions, branching and pose.
+pub fn cook_grown_assembly(assembly: &crate::foliage_assembly::Assembly) -> Result<CookedPlant, String> {
+    let mut cooked = CookedPlant::cook_aggregate(assembly, grown_aggregate_config())?;
+    cooked.cook_proxy(assembly, grown_config(proxy_config()), PROXY_LEVELS)?;
+    Ok(cooked)
+}
+
 /// One grown plant without the cache, and the milliseconds of each stage:
 /// grow, assemble, cook_aggregate (source + voxel levels per branch and
 /// geometry group) and cook_proxy (the whole-plant voxel pyramid).

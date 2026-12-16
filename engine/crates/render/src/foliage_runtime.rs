@@ -10,6 +10,23 @@ use wgpu::util::DeviceExt;
 #[path = "live_blades.rs"]
 mod live_blades;
 
+/// Enable individual leaf motion on standalone virtual tree assemblies.
+/// Call once after [`SceneVegetation::finish_source`](crate::vegetation_asset::SceneVegetation::finish_source)
+/// and before uploading the scene. The GPU forest prepares its own templates.
+pub fn prepare_source_blades(scene: &mut Scene) {
+    let margin = live_blades::prepare(scene);
+    if margin == 0. { return; }
+    // Culling tests the entire branch before looking at its templates.
+    // The margin includes member scale, but not the planting's world scale.
+    for owner in scene.part_wind.iter().filter_map(|p| p.owner) {
+        let branch = &mut scene.instances[owner as usize];
+        if branch.cluster_count == 0 && branch.first_cluster != 0
+            && branch.category() == crate::scene::GeometryCategory::Trees {
+            branch.sphere[3] += margin * branch.scale;
+        }
+    }
+}
+
 pub(crate) fn materialize_shader() -> String {
     format!("{}\n{}", crate::shaders::source("branch_wind.wgsl"), include_str!("shaders/foliage_materialize.wgsl"))
 }
@@ -30,6 +47,9 @@ pub struct Branch {
 }
 #[derive(Clone,Debug)]
 pub struct Spec {
+    /// Upload all pages at construction for each cache that fits its physical
+    /// budget. Larger catalogs keep their ordinary demand-driven streaming.
+    pub preload_pages: bool,
     pub page_budget:crate::foliage_pages::cache::Budget,
     pub source_budget:crate::foliage_pages::source::Budget,
     pub nodes:Vec<Node>,
@@ -55,7 +75,6 @@ impl Spec {
     pub(crate) fn voxel_page_dependencies(&self,levels:usize)->Result<(Vec<Vec<usize>>,Vec<bool>),String> {
         let mut pinned=vec![false;levels];
         let range=|v:GpuTree|->Result<Vec<usize>,String>{let start=v.meta[1]as usize;let end=start.checked_add(v.meta[2]as usize).ok_or("voxel dependency overflow")?;if end>levels{return Err("voxel dependency outside catalog".into());}Ok((start..end).collect())};
-        for proxy in &self.proxies {for id in range(*proxy)?{pinned[id]=true;}}
         let deps=self.representations.iter().map(|rep|{let branch=&self.branches[if rep[3]==0 {rep[0]}else{rep[3]-1}as usize];
             if rep[1]==1 && rep[3]==0 && branch.info[0]==NONE {
                 // Direct whole-root rendering publishes exactly the chosen mip
@@ -72,6 +91,9 @@ impl Spec {
             else{let levels=range(branch.volume)?;Ok(levels.get(rep[2]as usize..).filter(|l|!l.is_empty()).ok_or("voxel mip outside catalog")?.to_vec())}
         }).collect::<Result<Vec<_>,String>>()?;
         for template in &self.templates {
+            // A streamed root can use any variant, even if the initial slots
+            // are all empty. Its emergency proxy is separate from the root mip.
+            for id in range(template.proxy)? {pinned[id]=true;}
             let node=&self.nodes[template.node as usize];
             for &id in &deps[node.links[2]as usize]{pinned[id]=true;}
         }
@@ -199,6 +221,7 @@ pub fn plant_species_population(scene:&mut Scene,species:&[Species<'_>],world:&[
     limits.pack.max_assets=poses+plants.len();// The packed branch catalog is bounded independently of world roots.
     // append_proxy uses the asset-only catalog and is not a branch group.
     limits.pack.max_instances=poses;
+    limits.max_primitive_meshes = limits.max_primitive_meshes.max(plants.iter().map(|p| p.stats().primitive_meshes).sum());
     limits.fit_voxels(plants.iter().copied());
     let mut builder=SceneVegetation::new(scene,limits)?;
     let mut handles=Vec::new();
@@ -341,7 +364,7 @@ pub fn plant_species_population(scene:&mut Scene,species:&[Species<'_>],world:&[
     // floor reserved 6.7M clusters and culling them took most of a 106 ms frame.
     let source_cluster_budget=env(&crate::switches::SOURCE_CLUSTERS,2<<20).clamp(1,crate::foliage_select::DEFAULT_SOURCE_CLUSTER_BUDGET as u64)as u32;
     scene.voxel_forest=Some(forest);scene.voxel_proxies=trees.len()as u32*2;
-    scene.gpu_forest=Some(Spec {page_budget:Default::default(),source_budget:Default::default(),nodes,source_tables,roots,branches,representations,proxies,templates,population,first_owner,slots,raster_budget,source_cluster_budget,error:policy.max_error_pixels.max(0.25)});
+    scene.gpu_forest=Some(Spec {preload_pages:false,page_budget:Default::default(),source_budget:Default::default(),nodes,source_tables,roots,branches,representations,proxies,templates,population,first_owner,slots,raster_budget,source_cluster_budget,error:policy.max_error_pixels.max(0.25)});
     Ok(())
 }
 
@@ -349,7 +372,7 @@ pub struct Runtime {
     selector:Selector,residency:Residency,uniform:wgpu::Buffer,bind:wgpu::BindGroup,pose_bind:wgpu::BindGroup,
     pose_dispatch:wgpu::ComputePipeline,pose_dispatch_bind:wgpu::BindGroup,pose_args:wgpu::Buffer,
     pipeline:wgpu::ComputePipeline,pose_pipelines:[wgpu::ComputePipeline;3],pose_cache:wgpu::Buffer,pose_work:wgpu::Buffer,pose_depth:u32,branch_count:u32,empty_depth:wgpu::TextureView,
-    pub choices:wgpu::Buffer,history_at:u64,rep_kinds:Vec<RepKind>,slots:u32,trees:u32,error:f32,raster_budget:u32,source_cluster_budget:u32,
+    pub choices:wgpu::Buffer,history_at:u64,rep_kinds:Vec<RepKind>,slots:u32,trees:u32,error:std::sync::atomic::AtomicU32,raster_budget:u32,source_cluster_budget:u32,
     wind:std::sync::Mutex<crate::wind::WindState>,
     population:std::sync::Mutex<std::sync::Arc<crate::foliage_population::Population>>,templates:std::sync::Arc<Vec<RootTemplate>>,publish_pipeline:wgpu::ComputePipeline,publish_layout:wgpu::BindGroupLayout,source_buffer:wgpu::Buffer,proxy_buffer:crate::foliage_select::Region,proxy_owners:std::sync::Arc<Vec<u32>>,
 }
@@ -591,8 +614,15 @@ impl Runtime {
             let publish_pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {label:Some("forest population publish"),bind_group_layouts:&[Some(&publish_layout)],immediate_size:0});
             let publish_module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("forest population publish"),source:wgpu::ShaderSource::Wgsl(include_str!("shaders/foliage_publish.wgsl").into())});
             let publish_pipeline=gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {label:Some("forest population publish"),layout:Some(&publish_pl),module:&publish_module,entry_point:Some("publish"),compilation_options:Default::default(),cache:gpu.pipeline_cache()});
-            Self {pose_dispatch,pose_dispatch_bind,pose_args,pose_pipelines,pose_cache,pose_work,pose_depth:max_depth,branch_count:spec.branches.len()as u32,publish_pipeline,publish_layout,source_buffer:instances.clone(),population:std::sync::Mutex::new(std::sync::Arc::new(spec.population.clone())),templates:std::sync::Arc::new(spec.templates.clone()),proxy_owners:std::sync::Arc::new(spec.proxies.iter().map(|v|v.meta[0]).collect()),proxy_buffer:proxies,selector,residency,uniform,bind,pose_bind,pipeline,empty_depth,choices,history_at,rep_kinds,slots:spec.slots,trees:spec.roots.len()as u32,error:spec.error,raster_budget,source_cluster_budget:spec.source_cluster_budget,wind:Default::default()}
+            Self {pose_dispatch,pose_dispatch_bind,pose_args,pose_pipelines,pose_cache,pose_work,pose_depth:max_depth,branch_count:spec.branches.len()as u32,publish_pipeline,publish_layout,source_buffer:instances.clone(),population:std::sync::Mutex::new(std::sync::Arc::new(spec.population.clone())),templates:std::sync::Arc::new(spec.templates.clone()),proxy_owners:std::sync::Arc::new(spec.proxies.iter().map(|v|v.meta[0]).collect()),proxy_buffer:proxies,selector,residency,uniform,bind,pose_bind,pipeline,empty_depth,choices,history_at,rep_kinds,slots:spec.slots,trees:spec.roots.len()as u32,error:std::sync::atomic::AtomicU32::new(spec.error.to_bits()),raster_budget,source_cluster_budget:spec.source_cluster_budget,wind:Default::default()}
         })
+    }
+    /// Change the projected error target for the next cut without replacing
+    /// the world population, page cache or wind state. Hardware limits remain.
+    pub fn set_error_pixels(&self, pixels:f32)->Result<(),String> {
+        if !pixels.is_finite() || pixels <= 0. {return Err("invalid forest error target".into());}
+        self.error.store(pixels.to_bits(),std::sync::atomic::Ordering::Relaxed);
+        Ok(())
     }
     pub fn set_wind(&self,state:&crate::wind::WindState)->Result<(),String>{*self.wind.lock().unwrap()=state.validated()?;Ok(())}
     pub fn population_seed(&self)->PopulationSeed {
@@ -783,7 +813,7 @@ impl Runtime {
         if let Some((q,i))=time {enc.write_timestamp(q,i);}
         // The machine's vegetation tier tightens the cut's budgets (never the
         // buffers): it can change between frames when the app steps it down.
-        let (error,slots,splats,source)=crate::vegetation_quality::apply(crate::vegetation_quality::budgets(gpu),self.error,self.slots,self.raster_budget,self.source_cluster_budget);
+        let (error,slots,splats,source)=crate::vegetation_quality::apply(crate::vegetation_quality::budgets(gpu),f32::from_bits(self.error.load(std::sync::atomic::Ordering::Relaxed)),self.slots,self.raster_budget,self.source_cluster_budget);
         self.selector.set_source_cluster_budget(source)?;
         self.selector.union_consumers_marked(gpu,enc,views,error,slots,[splats;2],&self.empty_depth,depth,split)?;
         if let Some((q,i))=split {enc.write_timestamp(q,i+6);}
@@ -1032,6 +1062,33 @@ impl Runtime {
         }
         assert!(fine>0,"detail must not all be pinned");
     }
+    #[test]
+    fn empty_population_pins_the_emergency_proxy_for_every_streamed_variant() {
+        use super::*;
+        let source = crate::vegetation_asset::tests::aggregate_fixture();
+        let config = crate::vegetation_asset::tests::aggregate_config();
+        // Different pyramid lengths keep the two proxy assets distinct.
+        let plants = [2, 3].map(|levels| {
+            let mut plant = crate::vegetation_asset::CookedPlant::cook_aggregate(&source, config).unwrap();
+            plant.cook_proxy(&source, config, levels).unwrap();
+            plant
+        });
+        let mut scene = Scene::default();
+        plant_population(&mut scene, &plants, &[], 1, 8, Default::default()).unwrap();
+        let spec = scene.gpu_forest.as_ref().unwrap();
+        let levels = scene.voxel_forest.as_ref().unwrap().levels.len();
+        let (_, pins) = spec.voxel_page_dependencies(levels).unwrap();
+        let parked = spec.proxies[0];
+        let placement = RootPlacement { pos: Vec3::ZERO, yaw: 0., scale: 1., variant: 1, up: Vec3::Y };
+        let streamed = relocated(spec.templates[placement.variant], placement, parked.meta[0], 1, false);
+        assert_ne!(parked.meta[1], streamed.proxy.meta[1]);
+        for proxy in [parked, streamed.proxy] {
+            assert_eq!(proxy.meta[2], 1);
+            assert!(pins[proxy.meta[1] as usize]);
+            assert!(!pins[proxy.meta[1] as usize - 1], "the finer proxy mip stays evictable");
+        }
+    }
+
     #[test]
     fn tilted_cell_initial_and_streamed_placements_match() {
         use super::*;

@@ -46,12 +46,13 @@ fn card_leaves_flutter_inside_shared_wind_bounds() {
     let buffer = |size, usage| gpu.device.create_buffer(&wgpu::BufferDescriptor {
         label: None, size, usage, mapped_at_creation: false,
     });
-    // Record one second, then freeze, wake and disable. A second seat near
+    // Record one second, then freeze, wake, storm and disable. A second seat near
     // the tree must keep both the trunk and the leaves moving for both views.
     const SAMPLES: usize = 61;
-    const COUNT: usize = SAMPLES + 4;
+    const COUNT: usize = SAMPLES + 5;
     let history = buffer(COUNT as u64 * 16, Usage::COPY_DST | Usage::STORAGE);
     let far = Vec3::Z * 150.;
+    let storm = WindState { strength: 1., time_seconds: 1.7, ..Default::default() };
     let mut state = WindState { strength: 0.35, tree_shear: 0.045, ..Default::default() };
     for i in 0..COUNT {
         let near = if i == SAMPLES + 2 { Vec3::Z * 50. } else { Vec3::ZERO };
@@ -60,7 +61,7 @@ fn card_leaves_flutter_inside_shared_wind_bounds() {
         wind.set_freeze(&gpu, Some(WindFreeze::DEFAULT), &cameras[..seats]);
         state.time_seconds = i as f64 / (SAMPLES - 1) as f64;
         if i == COUNT - 1 { state.strength = 0.; }
-        wind.update(&gpu, &state).unwrap();
+        wind.update(&gpu, if i == SAMPLES + 3 { &storm } else { &state }).unwrap();
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         assert!(wind.encode(&mut enc, None));
         enc.copy_buffer_to_buffer(wind.buffer(), 0, &history, i as u64 * 16, 16);
@@ -136,7 +137,12 @@ fn card_leaves_flutter_inside_shared_wind_bounds() {
     assert_ne!(rows[SAMPLES + 1][7], 0., "second camera wakes the leaves");
     assert_eq!(rows[SAMPLES + 2][7], 0., "distant flutter fades first");
     assert!(rows[SAMPLES + 2][6] > 0., "wood still sways at 50 m");
-    assert_eq!(rows[SAMPLES + 3], [0.; 24], "wind off clears both modes");
+    let crest = &rows[SAMPLES + 3];
+    let tip = Vec2::new(crest[0], crest[1]);
+    assert_eq!(&crest[..2], &crest[2..4], "wood and leaves ride the same gust");
+    assert!(tip.distance(storm.sample_instance_shear(&scene, 0) * 10.) < 1e-4);
+    assert!(tip.length() > 0.6 && tip.length() <= crest[6], "storm within the culling envelope");
+    assert_eq!(rows[SAMPLES + 4], [0.; 24], "wind off clears both modes");
     let samples = &rows[..SAMPLES];
     let mut peak = 0f32;
     let mut relative = 0f32;

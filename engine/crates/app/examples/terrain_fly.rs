@@ -32,6 +32,12 @@
 //! disc around the camera; root/ground/sun data stream without renderer rebuilds.
 //! GPU visibility and detail selection cover every root with shared recipes,
 //! articulated wind and bounded source/voxel residency.
+//!
+//! --arboretum flies through the shared game trees. Bake once with
+//! python engine/tools/woodland.py --arboretum --out build/arboretum.
+//! F1 toggles Dev Mode. F12 opens all tree and flight settings.
+#[path = "terrain_fly/arboretum.rs"]
+mod arboretum;
 use app::{Buttons, Controls, Draw, Frame, Game, Pointer};
 use glam::{Vec2, Vec3};
 use render::debug_ui::{DebugAction, DebugControl, DebugMenu, DebugValue};
@@ -100,6 +106,7 @@ struct GrassCells {
     placements: render::placement::CellCache<usize, Option<WorldRoot>>,
 }
 struct ForestArea {
+    stand: Option<arboretum::Stand>,
     centre: Vec3,
     grass: GrassCells,
 }
@@ -113,6 +120,7 @@ type Ready = Result<(Option<(render::Renderer, ProceduralTerrain)>, Scene, Light
 /// What goes into a scene besides the terrain; changing it rebuilds.
 #[derive(Clone, Copy, PartialEq)]
 struct World {
+    arboretum: bool,
     grass: bool,
     trees: bool,
     /// Share of suitable ground that grows a tree, 0..1.
@@ -134,6 +142,7 @@ const ERROR_PX: u32 = 1006;
 const BRANCH_SLOTS: u32 = 1007;
 
 struct Fly {
+    inspector: Option<arboretum::Inspector>,
     seed: u32,
     style: usize,
     pos: Vec3,
@@ -203,7 +212,7 @@ struct Fly {
 
 impl Fly {
     fn new(seed: u32, style: usize, world: World) -> Result<Self, String> {
-        let mut fly = Fly { seed, style, pos: Vec3::ZERO, prev: Vec3::ZERO, yaw: 0.6, pitch: -0.15, turn: (0.0, 0.0), speed: 40.0, last_action: "Ready".into(), hug: None, wheel: 0.0,
+        let mut fly = Fly { inspector: None, seed, style, pos: Vec3::ZERO, prev: Vec3::ZERO, yaw: 0.6, pitch: -0.15, turn: (0.0, 0.0), speed: 40.0, last_action: "Ready".into(), hug: None, wheel: 0.0,
             building: None, building_for: (seed, style), building_started: web_time::Instant::now(), shown: (seed, style), lift_on_swap: false, gpu: None, stale: false, world, built_world: world, world_at: None, sun_building:None, forest_at:None, grass_cells:GrassCells::default(), forest_building:None, forest_material:None, terrain_settings: Settings::default(), terrain: None, light: Lighting::default(), stats: Stats::default(), last_updates: [0.0;2], jumps: 0, fps: 0.0, worst_ms: 0.0, ticks: 0, wind: std::env::args().collect::<Vec<_>>().windows(2).find(|w| w[0] == "--wind").and_then(|w| w[1].parse::<f32>().ok()).unwrap_or(0.4).clamp(0.0, 1.0),
             track: std::env::args().any(|a| a == "--track"), regions: None, town: std::env::args().any(|a| a == "--town"), constraints: None,
             upscale: Default::default() };
@@ -214,10 +223,19 @@ impl Fly {
         if let Some((start, yaw)) = fly.track_start() { fly.pos = start; fly.yaw = yaw; fly.pitch = -0.05; }
         if fly.track_start().is_none() { fly.pos = Vec3::new(0.0, fly.ground(0.0, 0.0) + 60.0, 0.0); }
         fly.prev = fly.pos;
+        if world.arboretum {
+            fly.inspector = Some(arboretum::Inspector::new(fly.wind));
+            fly.tree_home();
+            fly.tree_controls();
+        }
         // --from: a JSON written by F4 (or just its "state"), to stand where the playtester stood.
         if let Some(path) = std::env::args().collect::<Vec<_>>().windows(2).find(|w| w[0] == "--from").map(|w| w[1].clone()) {
             let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?).map_err(|e| format!("{path}: {e}"))?;
             let st = v.get("state").unwrap_or(&v);
+            if st["arboretum"].is_object() && fly.inspector.is_none() {
+                fly.world = World {arboretum:true, trees:false, grass:false, ..world};
+                fly.inspector = Some(arboretum::Inspector::new(fly.wind));
+            }
             let f = |k: &str| st.get(k).and_then(|x| x.as_f64()).map(|x| x as f32);
             if let Some(name) = st.get("style").and_then(|x| x.as_str()) { fly.style = STYLES.iter().position(|n| *n == name).ok_or("unknown style")?; }
             if let Some(seed) = st.get("seed").and_then(|x| x.as_u64()) { fly.seed = seed as u32; }
@@ -227,7 +245,8 @@ impl Fly {
             }
             if let Some(y) = f("yaw_deg") { fly.yaw = y.to_radians(); }
             if let Some(p) = f("pitch_deg") { fly.pitch = p.to_radians(); }
-            if let Some(s) = f("speed") { fly.speed = s; }
+            if let Some(s) = f("speed") { fly.tree_speed(s); }
+            if let Some(t) = &mut fly.inspector { t.restore(st); fly.tree_controls(); }
         }
         fly.rebuild()?;
         Ok(fly)
@@ -365,7 +384,29 @@ impl Fly {
         // The target a long way out: 100 km from the origin pos + forward
         // rounds to ~8 mm in f32, which turned the view by up to half a
         // degree at random every frame (flashing clouds, shaking horizon).
-        Camera { pos, target: pos + forward * 1.0e4, fov_y: 65f32.to_radians(), near: 0.05 }
+        Camera { pos, target: pos + forward * 1.0e4, fov_y: self.inspector.as_ref().map_or(65f32.to_radians(), |t| t.fov()), near: 0.05 }
+    }
+
+    fn terrain_hud(&self, hud: &mut HudDrawList, pos: Vec3) {
+        let [w, h] = hud.size;
+        let s = self.sample(pos.x, pos.z);
+        let above = pos.y - s.pos.y;
+        let lines = [
+            format!("{}  seed {}  {:.0} fps  worst {:.0} ms", STYLES[self.style], self.seed, self.fps, self.worst_ms),
+            format!("x {:.0}  z {:.0}  height {:.0} m  {:.0} m above ground", pos.x, pos.z, pos.y, above),
+            format!("speed {:.0} m/s{}", self.speed, if self.hug.is_some() { "  ground hug" } else { "" }),
+            format!("patches {}  overflow {}  finest {}  lod x{:.2}", self.stats.patches, self.stats.overflow, self.stats.finest_level, self.stats.lod_scale),
+            format!("ground: rock {:.2}  scree {:.2}  snow {:.2}  water {:.2}  slope {:.0}°", s.rock, s.scree, s.snow, s.water, s.up.clamp(0.0, 1.0).acos().to_degrees()),
+            format!("{}{}", self.last_action, if self.building.is_some() {
+                format!(" - building {} seed {}: {:.0} s (takes 30-50 s){}", STYLES[self.building_for.1], self.building_for.0,
+                    self.building_started.elapsed().as_secs_f32(), if self.stale { ", then the latest request" } else { "" })
+            } else { String::new() }),
+            "F12 default  F11 lowland  F3 stats  F10 alpine  F6 next biome  F9 seed  F8 jump  F7 hug  F5 upscaling  wheel speed  F4 screenshot".to_string(),
+        ];
+        for (i, text) in lines.into_iter().enumerate() {
+            hud.text.push(TextRun { id: i as u64 + 1, text, position: [20.0, 16.0 + 26.0 * i as f32], bounds: [0.0, 0.0, w as f32, h as f32],
+                font_size: 20.0, color: [255, 255, 255, 230], font: FontFace::Body, align: TextAlign::Left, width: w as f32 });
+        }
     }
 
     fn forward(&self) -> Vec3 { look(self.yaw, self.pitch) }
@@ -395,13 +436,14 @@ impl Game for Fly {
         let dt = 1.0 / TICK_HZ;
         let c: Controls = c[0];
         self.ticks += 1;
+        self.tree_controls();
         self.prev = self.pos;
         let pitch = (self.pitch + c.look[1]).clamp(-1.5, 1.5);
         self.turn = (-c.look[0], pitch - self.pitch);
         self.yaw -= c.look[0];
         self.pitch = pitch;
         let steps = std::mem::take(&mut self.wheel) + if c.pressed.has(Buttons::UP) { 1.0 } else { 0.0 } - if c.pressed.has(Buttons::DOWN) { 1.0 } else { 0.0 };
-        self.speed = (self.speed * 1.25f32.powf(steps)).clamp(1.0, 4000.0);
+        if steps != 0. { self.tree_speed((self.speed * 1.25f32.powf(steps)).clamp(1.0, 4000.0)); }
         let boost = if c.held.has(Buttons::RIGHT_SHOULDER) { 6.0 } else { 1.0 };
         let fwd = self.forward();
         let right = Vec3::new(self.yaw.cos(), 0.0, -self.yaw.sin());
@@ -414,10 +456,20 @@ impl Game for Fly {
         }
     }
 
+    fn scene_tuning(&self) -> Option<&app::editor::SceneTuning> { self.inspector.as_ref().map(|t| &t.panel) }
+    fn scene_tuning_mut(&mut self) -> Option<&mut app::editor::SceneTuning> { self.inspector.as_mut().map(|t| &mut t.panel) }
     fn editor_shortcut(&self,key:u8)->Option<(&'static str,bool)> {
+        if let Some(t) = &self.inspector {
+            return (key == 12).then_some(("Bomen", t.panel.is_open()));
+        }
         Some(match key {11=>("Lowland",self.style==1),10=>("Alpine",self.style==2),9=>("Seed",false),8=>("Jump",false),7=>("Hug",self.hug.is_some()),6=>("Biome",false),12=>("Default",self.style==0),_=>return None})
     }
     fn function_key(&mut self, n: u8) -> bool {
+        if let Some(t) = &mut self.inspector {
+            if n != 12 { return false; }
+            t.panel.set_visible(!t.panel.is_open());
+            return true;
+        }
         let style = match n { 12 => Some(0), 11 => Some(1), 10 => Some(2), 6 => Some((self.style + 1) % STYLES.len()), _ => None };
         let result = match n {
             12 | 11 | 10 | 6 => { self.style = style.unwrap(); self.rebuild() }
@@ -467,6 +519,9 @@ impl Game for Fly {
                 Some((renderer, terrain)) => { frame.set_renderer(renderer); self.terrain = Some(terrain); }
                 None => { frame.set_scene(&scene, &light); self.terrain = Some(ProceduralTerrain::new(pool, self.terrain_settings)); }
             }
+            if let (Some(t), Some(stand)) = (&mut self.inspector, area.stand) {
+                t.install(stand, scene);
+            }
             self.light = light;
             self.world_at = world_at;
             self.shown = self.building_for;
@@ -499,7 +554,7 @@ impl Game for Fly {
                 let mut grass = std::mem::take(&mut self.grass_cells);
                 background(move || {
                     let roots = forest(seed, &style, &lands, centre, world, track.as_ref(), &mut grass);
-                    let _ = tx.send((ForestArea { centre, grass }, preparation.prepare(&roots)));
+                    let _ = tx.send((ForestArea { centre, grass, stand: None }, preparation.prepare(&roots)));
                 });
                 self.forest_building=Some(rx);
             }
@@ -518,6 +573,7 @@ impl Game for Fly {
         }
         let pos = self.prev.lerp(self.pos, frame.alpha);
         let cam = self.camera(pos, frame.alpha);
+        if let Some(t) = &mut self.inspector { t.update(frame, pos)?; }
         let [w, h] = frame.size;
         // Sharp sun shadow reaches about four times the height above the
         // ground, in steps of sqrt(2) (each step resizes the map), at most out
@@ -538,7 +594,9 @@ impl Game for Fly {
             let foot=Vec3::new(pos.x,pos.y-above,pos.z);
             let _=renderer.set_lighting_focus(&[foot]);
             // One wind field for trees and grass, on simulation time so a replay sways the same.
-            renderer.set_wind(frame.gpu,&render::wind::WindState{time_seconds:f64::from((self.ticks as f32-1.0+frame.alpha).max(0.0)/TICK_HZ),strength:self.wind,..Default::default()})?;
+            renderer.set_wind(frame.gpu,&render::wind::WindState{time_seconds:f64::from((self.ticks as f32-1.0+frame.alpha).max(0.0)/TICK_HZ),strength:self.wind,
+                direction:self.inspector.as_ref().map_or_else(|| render::wind::WindState::default().direction, |t|t.direction()),
+                ..Default::default()})?;
         }
         if let (Some(terrain), Some(renderer)) = (self.terrain.as_mut(), frame.renderer()) {
             let started=web_time::Instant::now();
@@ -549,28 +607,13 @@ impl Game for Fly {
         self.fps = frame.scene_fps;
         self.worst_ms = frame.scene_worst_ms;
 
-        let s = self.sample(pos.x, pos.z);
-        let above = pos.y - s.pos.y;
-        let lines = [
-            format!("{}  seed {}  {:.0} fps  worst {:.0} ms", STYLES[self.style], self.seed, self.fps, self.worst_ms),
-            format!("x {:.0}  z {:.0}  height {:.0} m  {:.0} m above ground", pos.x, pos.z, pos.y, above),
-            format!("speed {:.0} m/s{}", self.speed, if self.hug.is_some() { "  ground hug" } else { "" }),
-            format!("patches {}  overflow {}  finest {}  lod x{:.2}", self.stats.patches, self.stats.overflow, self.stats.finest_level, self.stats.lod_scale),
-            format!("ground: rock {:.2}  scree {:.2}  snow {:.2}  water {:.2}  slope {:.0}°", s.rock, s.scree, s.snow, s.water, s.up.clamp(0.0, 1.0).acos().to_degrees()),
-            format!("{}{}", self.last_action, if self.building.is_some() {
-                format!(" - building {} seed {}: {:.0} s (takes 30-50 s){}", STYLES[self.building_for.1], self.building_for.0,
-                    self.building_started.elapsed().as_secs_f32(), if self.stale { ", then the latest request" } else { "" })
-            } else { String::new() }),
-            "F12 default  F11 lowland  F3 stats  F10 alpine  F6 next biome  F9 seed  F8 jump  F7 hug  F5 upscaling  wheel speed  F4 screenshot".to_string(),
-        ];
         let mut hud = HudDrawList::new(frame.size);
-        // --no-hud: captures that are compared pixel by pixel.
-        let lines = if std::env::args().any(|a| a == "--no-hud") { Vec::new() } else { lines.to_vec() };
-        for (i, text) in lines.into_iter().enumerate() {
-            hud.text.push(TextRun { id: i as u64 + 1, text, position: [20.0, 16.0 + 26.0 * i as f32], bounds: [0.0, 0.0, w as f32, h as f32],
-                font_size: 20.0, color: [255, 255, 255, 230], font: FontFace::Body, align: TextAlign::Left, width: w as f32 });
+        if !std::env::args().any(|a| a == "--no-hud") {
+            if let Some(t) = &self.inspector { t.hud(&mut hud); }
+            else { self.terrain_hud(&mut hud, pos); }
         }
         let mut light = self.light.clone();
+        if let Some(t) = &self.inspector { light.snow = t.winter(); }
         light.time = (self.ticks as f32 - 1.0 + frame.alpha) / TICK_HZ;
         // KERN_LIGHT_DEBUG=N: the renderer's lighting debug view (1 sky
         // visibility, 2 albedo, 3 direct, 4 indirect, 5 specular), for crops.
@@ -579,6 +622,7 @@ impl Game for Fly {
     }
 
     fn debug(&self) -> (Vec<DebugMenu>, Vec<DebugControl>) {
+        if self.inspector.is_some() { return Default::default(); }
         let menu = vec![DebugMenu { id: MENU, parent: None, label: "Terrain fly".into(), help: "Trees, grass and terrain LOD. Trees and grass rebuild the scene in the background.".into() }];
         let toggle = |id, label: &str, value, help: &str| DebugControl { id, label: label.into(), value: DebugValue::Toggle(value), enabled: true, menu: Some(MENU), advanced: false, help: help.into() };
         let number = |id, label: &str, value: f64, (min, max, step, decimals): (f64, f64, f64, u8), unit: &str, help: &str| DebugControl {
@@ -597,6 +641,7 @@ impl Game for Fly {
     }
 
     fn debug_action(&mut self, action: DebugAction) {
+        if self.inspector.is_some() { return; }
         match action {
             DebugAction::ResetDefaults => { self.world = World::default(); self.terrain_settings = Settings::default(); }
             DebugAction::SetToggle { id: TREES, value } => self.world.trees = value,
@@ -611,7 +656,7 @@ impl Game for Fly {
         if let Some(t) = &mut self.terrain { t.settings = self.terrain_settings; }
     }
 
-    fn title(&self) -> Option<String> { Some(format!("Terrain fly: {} seed {}", STYLES[self.style], self.seed)) }
+    fn title(&self) -> Option<String> { if self.inspector.is_some() { return Some("Warp Vegetation".into()); } Some(format!("Terrain fly: {} seed {}", STYLES[self.style], self.seed)) }
 
     fn debug_stats(&self) -> Vec<(String, String)> {
         let t = &self.stats;
@@ -631,15 +676,17 @@ impl Game for Fly {
 
     fn state(&self) -> Option<String> {
         let g = self.sample(self.pos.x, self.pos.z);
-        Some(serde_json::json!({
+        let mut state = serde_json::json!({
             "style": STYLES[self.style], "seed": self.seed, "pos": self.pos.to_array(),
-            "trees": self.built_world.trees, "grass": self.built_world.grass, "tree_density": self.world.tree_density, "tree_radius_m": self.world.tree_radius, "branch_slots": self.world.branch_slots, "vegetation_backend": "gpu",
+            "trees": self.inspector.is_some() || self.built_world.trees, "grass": self.built_world.grass, "tree_density": self.world.tree_density, "tree_radius_m": self.world.tree_radius, "branch_slots": self.world.branch_slots, "vegetation_backend": "gpu",
             "yaw_deg": self.yaw.to_degrees(), "pitch_deg": self.pitch.to_degrees(),
             "above_ground_m": self.pos.y - g.pos.y, "speed": self.speed, "ground_hug": self.hug, "fps": self.fps,
             "terrain": {"patches": self.stats.patches, "overflow": self.stats.overflow, "finest_level": self.stats.finest_level, "lod_scale": self.stats.lod_scale},
             "ground": {"rock": g.rock, "scree": g.scree, "snow": g.snow, "water": g.water, "slope_deg": g.up.clamp(0.0, 1.0).acos().to_degrees()},
             "repro": format!("teleport {:.1} {:.1} {:.1} | look {:.1} {:.1}", self.pos.x, self.pos.z, self.pos.y - g.pos.y, self.yaw.to_degrees(), self.pitch.to_degrees()),
-        }).to_string())
+        });
+        if let Some(t) = &self.inspector { t.describe(&mut state); }
+        Some(state.to_string())
     }
 
     fn command(&mut self, cmd: &str) -> Result<String, String> {
@@ -676,7 +723,7 @@ impl Default for World {
     // frame and left 15-40 px voxel discs at 40-100 m (Joep: 'te grote
     // balletjes'); doubling makes them ~1.8x smaller for ~2 ms GPU at 1440p,
     // ~3 at 4K. The 2^24 splat store binds next.
-    fn default() -> Self { World { grass: false, trees: true, tree_density: 0.6, tree_radius: 2500.0, branch_slots: 65536 } }
+    fn default() -> Self { World { arboretum: false, grass: false, trees: true, tree_density: 0.6, tree_radius: 2500.0, branch_slots: 65536 } }
 }
 
 /// Terrain textures, the patch pool, the sky, and grass and trees around
@@ -733,8 +780,8 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
     // A forest of grown pines paints its far part with their measured crowns
     // (cover, height, colour) instead of the biome's generic canopy.
     let measured;
-    let palette = match (pine_forest().is_some() || pine_ages(), cooked_flora(lands)) {
-        (true, Ok(plants)) if std::env::var("KERN_FAR_FOREST_MEASURED").map_or(true, |v| v != "0") => {
+    let palette = match (world.trees && (pine_forest().is_some() || pine_ages())).then(|| cooked_flora(lands)) {
+        Some(Ok(plants)) if std::env::var("KERN_FAR_FOREST_MEASURED").map_or(true, |v| v != "0") => {
             let proxies: Vec<_> = plants.iter().filter_map(|p| p.proxy()).collect();
             measured = VegetationStyle { forest: palette.forest.measured(&proxies), ..*palette };
             eprintln!("far forest from grown pines: {:?}", measured.forest);
@@ -743,7 +790,8 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
         _ => palette,
     };
     let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../games/sideways/assets");
-    let root = assets.join("textures");
+    let root = world.arboretum.then(|| arboretum::data().join("textures"))
+        .filter(|dir| dir.is_dir()).unwrap_or_else(|| assets.join("textures"));
     let mut scene = Scene::default();
     // Layers in the order terrain_surface.wgsl reads them.
     let t0 = scene.add_texture(&root.join("grass_ground_albedo.jpg"))?;
@@ -781,6 +829,24 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
             let p:Vec<f32>=v.split(',').filter_map(|x|x.trim().parse().ok()).collect();
             (p.len()==3).then(||[p[0],p[1],p[2]])}).unwrap_or([0.6,0.85,0.5]);
         layers.grass = Some(procedural_terrain::GrassProxy { radius: GRASS_RADIUS, tint });
+    }
+    let stand = if world.arboretum {
+        layers.forest = Some(arboretum::band(Vec2::new(centre.x, centre.z)));
+        Some(arboretum::Stand::load(&mut scene, seed, *env, material, Vec2::new(centre.x, centre.z), world.branch_slots)?)
+    } else { None };
+    if world.arboretum && let Some(forest) = &mut scene.gpu_forest {
+        // Terrain writes a fixed vertex prefix after the model catalog. Keep
+        // space for both that prefix and the paged copies of all 24 forms.
+        let prefix = scene.vertices.len() as u32;
+        forest.source_budget.vertices = forest.source_budget.vertices.max(POOL * 81 + 2 * prefix);
+        // All 24 models are selectable without notice. Load their cuts before
+        // presenting the first frame if the device can fit the catalog.
+        forest.preload_pages = true;
+        forest.page_budget.cells = 4 << 20;
+        forest.page_budget.splats = 4 << 20;
+        forest.page_budget.index_words = 32 << 20;
+        forest.page_budget.uploads = 256;
+        forest.page_budget.upload_bytes = 24 << 20;
     }
     let mut pool = layers.build(&mut scene, POOL, material, seed, style);
     // The --track road: the land bends to it, and its pixels draw gravel.
@@ -820,11 +886,13 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
     light.taa = std::env::args().collect::<Vec<_>>().windows(2).find(|w| w[0] == "--taa").and_then(|w| w[1].parse().ok()).unwrap_or(if low { 0.0 } else { 1.0 });
     light.taa_blend = 0.04;
     light.sharpen = 0.2;
+    // Expose for bark and the underside of crowns at eye height.
+    if world.arboretum { light.ev100 = 13.1; }
     // --light key=value[,key=value]: Lighting::set, for look and TAA tuning.
     for kv in std::env::args().collect::<Vec<_>>().windows(2).filter(|w| w[0] == "--light").flat_map(|w| w[1].split(',').map(String::from).collect::<Vec<_>>()) {
         if let Err(e) = light.set(&kv) { eprintln!("--light {kv}: {e}"); }
     }
-    Ok((scene, light, pool, ForestArea { centre, grass }))
+    Ok((scene, light, pool, ForestArea { centre, grass, stand }))
 }
 
 /// The renderer for `scene`, built on the scene thread: the swap then
@@ -1247,9 +1315,10 @@ fn main() -> Result<(), String> {
         if std::env::var_os("KERN_SIMPLE_LIGHTING").is_none() { unsafe { std::env::set_var("KERN_SIMPLE_LIGHTING", "1"); } }
         if std::env::var_os("WARP_RENDER_HEIGHT").is_none() { unsafe { std::env::set_var("WARP_RENDER_HEIGHT", "720"); } }
     }
-    let seed = arg("--seed").map(|s| s.parse().map_err(|_| "--seed N")).transpose()?.unwrap_or(1);
+    let demo = arboretum::enabled();
+    let seed = arg("--seed").map(|s| s.parse().map_err(|_| "--seed N")).transpose()?.unwrap_or(if demo { 115 } else { 1 });
     let style = arg("--style").map(|s| STYLES.iter().position(|n| *n == s).ok_or("--style swiss|default|lowland|alpine|polder|tundra|desert")).transpose()?.unwrap_or(DEFAULT_STYLE);
-    let world = World { trees: !args.iter().any(|a| a == "--no-trees"), grass: args.iter().any(|a| a == "--grass"),
+    let world = World { arboretum: demo, trees: !demo && !args.iter().any(|a| a == "--no-trees"), grass: !demo && args.iter().any(|a| a == "--grass"),
         tree_radius: arg("--tree-radius").map(|n| n.parse().map_err(|_| "--tree-radius M")).transpose()?.unwrap_or(World::default().tree_radius),
         branch_slots: arg("--branch-slots").map(|n|n.parse().map_err(|_|"--branch-slots N")).transpose()?.unwrap_or(if low {512}else{World::default().branch_slots}), ..World::default() };
     let mut game = Fly::new(seed, style, world)?;
@@ -1265,12 +1334,16 @@ fn main() -> Result<(), String> {
     if let Some(speed) = arg("--speed") {
         let speed = speed.parse::<f32>().map_err(|_| "--speed needs metres per second")?;
         if !speed.is_finite() || !(1.0..=4000.0).contains(&speed) { return Err("--speed must be between 1 and 4000 m/s".into()); }
-        game.speed = speed;
+        game.tree_speed(speed);
     }
     // Build the exact normal world/catalog without acquiring an adapter or
     // opening a window. Useful while another game owns the GPU.
     if args.iter().any(|a|a=="--validate-world") {
-        let (_,scene,_,_,_)=game.building.take().ok_or("no scene build pending")?.recv().map_err(|e|e.to_string())??;
+        let (_,scene,_,_,area)=game.building.take().ok_or("no scene build pending")?.recv().map_err(|e|e.to_string())??;
+        if let Some(stand)=area.stand {
+            println!("{}", serde_json::json!({"validation":"arboretum","forms":stand.form_count(),"meshes":scene.meshes.len(),"gpu_rendered":false}));
+            return Ok(());
+        }
         let forest=scene.gpu_forest.as_ref();
         if world.grass && scene.meadow.is_some() {return Err("terrain grass used legacy meadow".into());}
         println!("{}",serde_json::json!({"validation":"normal_scene_cpu_only","grass":world.grass,"trees":world.trees,
@@ -1296,7 +1369,7 @@ fn main() -> Result<(), String> {
     // hitches from scene rebuilds show without a window.
     if let Some(n) = arg("--fly") {
         let [w, h] = arg("--size").and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))).unwrap_or([1280, 720]);
-        game.speed = arg("--speed").and_then(|s| s.parse().ok()).unwrap_or(80.0);
+        game.tree_speed(arg("--speed").and_then(|s| s.parse().ok()).unwrap_or(80.0));
         let upscale=arg("--upscale").unwrap_or_else(||"native".into()).parse::<render::upscale::UpscaleMode>()?;
         let gpu = render::Gpu::new()?;
         let mut headless = app::Headless::new(&gpu, [w, h], TICK_HZ)?;
@@ -1524,7 +1597,7 @@ fn main() -> Result<(), String> {
     // (Joep, 13 November: 4-7 ms GPU at 1440p for slightly softer needles).
     // Headless captures above stay native, so look reports compare like for like.
     if arg("--upscale").is_none() { game.upscale = render::upscale::UpscaleMode::TemporalQuality; }
-    app::run(app::Config { title: "Terrain fly".into(), tick_hz: TICK_HZ, fullscreen: args.iter().any(|a| a == "--fullscreen"), frames,
+    app::run(app::Config { title: if game.inspector.is_some() { "Warp Vegetation" } else { "Terrain fly" }.into(), tick_hz: TICK_HZ, fullscreen: args.iter().any(|a| a == "--fullscreen"), frames,
         // Shading dominates at 5K; WARP_RENDER_HEIGHT=0 renders native.
         max_render_height: Some(1440), ..Default::default() }, &mut game)
 }

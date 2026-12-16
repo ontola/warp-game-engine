@@ -5,6 +5,9 @@ version.workspace = true
 license.workspace = true
 description = "Warp game shell: window, fixed tick, local player input, split-screen frames, headless capture"
 
+[dev-dependencies]
+assets = { path = "../assets" }
+
 [dependencies]
 body = { path = "../body" }
 # std::time::Instant panics in a browser (wasm32); this is std's on native.
