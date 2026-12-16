@@ -5,6 +5,8 @@ the bank alarm goes off. His partner takes the second seat. Together they
 share a cork board at the station, a ticket book and a growing stack of complaints.
 The package keeps the original `warp-theft-auto` ID so existing links still work.
 
+For the planned duo and co-op story, see [Characters and story concept](CHARACTERS.md).
+
 ## First shift
 
 Start in the police station on the ground floor of Meridian Tower. Press
