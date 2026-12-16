@@ -229,6 +229,8 @@ impl Inspector {
         let winter = state.winter as f32 * 0.01;
         stand.grass.update(
             frame,
+            scene,
+            stand.ground,
             stand.seed,
             stand.env.biome.terrain,
             centre,

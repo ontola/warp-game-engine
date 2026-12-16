@@ -66,16 +66,15 @@ fn hash(x: u32) -> u32 {
     let jitter = vec2<f32>(f32(hash(out.key) & 0xffffu), f32(hash(out.key ^ 0x9e3779b9u) & 0xffffu)) / 65535.0 - 0.5;
     let shift = (right * jitter.x + up * jitter.y) * 0.5 * grid.w * scale;
     var p = centre + shift + (right * corner.x + up * corner.y) * half;
-    let wood = footprint > 0u && footprint < 4u;
+    let wood = footprint == 2u;
     if wood {
         // Fit a strip along the projected wood axis without cell jitter.
         // Transfer opacity to width, preserving the disc's mean area. A
         // small overlap along the long axis closes cracks at cell edges.
-        let i = footprint - 1u;
-        let tangent = vec3<f32>(r0[i], r1[i], r2[i]);
+        let tangent = vec3<f32>(r0.y, r1.y, r2.y);
         let dir = vec2<f32>(dot(tangent, right), dot(tangent, up));
         let along = select(vec2<f32>(0.0,1.0),normalize(dir),dot(dir,dir)>1e-10);
-        let a = 0.56 * max(1.0, sqrt(alpha));
+        let a = 0.56 * max(length(dir) / scale, sqrt(alpha));
         let b = (1.48711 * alpha) / (4.0 * a);
         let delta = along * (corner.y * a) + vec2<f32>(along.y,-along.x) * (corner.x * b);
         p = centre + (right * delta.x + up * delta.y) * grid.w * scale;

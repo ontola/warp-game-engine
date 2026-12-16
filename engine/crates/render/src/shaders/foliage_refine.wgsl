@@ -198,6 +198,15 @@ var<workgroup> seed_scan:array<vec4<u32>,256>;
   demand[tree+view.counts.x].bucket=(consumers&512u)|(shadow_rounds<<16u);demand[tree+view.counts.x].prefix=0u;
   // demand[tree].failed (camera half) carries last frame's camera record
   // count into this one: fast_round's hysteresis (CUT_HYSTERESIS).
+  // The tail of demand is private to the cut. For each group of 32
+  // source decisions carry forward only the bits actually admitted for
+  // this root and generation. An invisible tree forgets them in one frame.
+  for(var h=2u*view.counts.x+tree;h<arrayLength(&demand);h+=view.counts.x) {
+   let same=demand[h].prefix==root.info.x && demand[h].bucket==root.info.y;
+   let bits=atomicExchange(&demand[h].count,0u);
+   atomicStore(&demand[h].failed,select(0u,bits,same));
+   demand[h].prefix=root.info.x;demand[h].bucket=root.info.y;
+  }
   let previous=atomicLoad(&demand[tree].count);
   atomicStore(&demand[tree].count,0u);atomicStore(&demand[tree].failed,previous);
   atomicStore(&demand[tree+view.counts.x].count,0u);
@@ -924,9 +933,9 @@ fn fast_round_phase(at:u32,phase_late:bool)->vec4<u32> {
  if round==0u && fast_late_shadow(task,round)!=phase_late {return vec4<u32>(0u);}
  cut_scale=fast_scale(task.z);
  // Hysteresis: a tree the camera saw in detail last frame (more than one
- // record) keeps it down to CUT_HYSTERESIS times less error, so a small
- // turn or a cut-scale step no longer flips trees between voxels, levels
- // and mesh (Joep's playtest, 9 November: ~1k flips on a 20 degree turn).
+ // record) keeps its voxel detail down to CUT_HYSTERESIS times less
+ // error. The step to source below needs its own history: a voxel crown
+ // can publish exactly as many records as the fully meshed one.
  let detailed=(task.z&256u)!=0u && atomicLoad(&demand[task.x].failed)>1u;
  level_scale=cut_scale;free_levels=task.y!=NONE;
  if (task.z&256u)!=0u {level_scale=fast_level_scale();}
@@ -961,9 +970,19 @@ fn fast_round_phase(at:u32,phase_late:bool)->vec4<u32> {
  // The whole crown sets a common minimum priority for its branches so the
  // far side of a nearby tree can also keep its needles. KERN_SOURCE_PER_TREE=0
  // uses only the individual branch bound.
+ var history=0u;var bit=0u;
  if (task.z&256u)!=0u && source_leaves && task.y!=NONE && (n.links.w&1u)==0u {
   let step=source_step(t,n);
-  let s=fast_source_scale()/select(1.0,CUT_HYSTERESIS,detailed);
+  var retained=false;
+  if (n.links.w>>8u)==0u {
+   let id=node_links(task.y+catalog_nodes()).x;
+   if id!=0u {
+    history=(2u+(id-1u)/32u)*view.counts.x+task.x;
+    bit=1u<<((id-1u)&31u);
+    retained=(atomicLoad(&demand[history].failed)&bit)!=0u;
+   }
+  }
+  let s=fast_source_scale()/select(1.0,CUT_HYSTERESIS,retained);
   if step<1e29 && step*n.error.x<=view.pixels.z*s && step*n.error.y<=s {return task;}
  }
  // Shadows stay voxel: source leaves in shadow maps cost hundreds of
@@ -987,6 +1006,7 @@ fn fast_round_phase(at:u32,phase_late:bool)->vec4<u32> {
   late_children=fast_late_shadow(task,round+1u);
   out=atomicAdd(&counters[STATE_BASE+select(94u,95u,late_children)],branching);
  }
+ if bit!=0u {atomicOr(&demand[history].count,bit);}
  fast_refund(old-min(old,replacement),shadow);
  child=first;
  loop {

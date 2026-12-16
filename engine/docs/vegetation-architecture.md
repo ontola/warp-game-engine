@@ -103,7 +103,17 @@ Fly surface texture families in its `textures/` folder.
   Individual trees hand over to the terrain between 62% and 100% of the
   chosen reach (default 1100 m). The sampler and terrain change centres
   together. The GPU meadow uses a separate world-aligned height grid and
-  fades between 22 and 36 m. Shrubs and flower patches taper over 17 to 30 m.
+  fades between 22 and 36 m. Over that distance the terrain takes over
+  the blades' colour and relief. It samples the same seeded grass patches
+  as the 1 m placement grid. Smaller tufts blend into the mean as the
+  pixel footprint grows. The grass cover and quality controls update the
+  terrain coverage, roughness and shading together with the live blades.
+  The coarse terrain pass packs 10 bits for roughness and 5 for grass
+  coverage beside the blue channel. Lighting uses the interpolated cover
+  to soften the sun and sky highlights. Fine grain stays fixed on the
+  ground and fades with the pixel footprint. Paths, snow and water mask
+  the grass response.
+  Shrubs and flower patches taper over 17 to 30 m.
 
 ### Camera detail under load
 
@@ -114,10 +124,18 @@ levels, but stops before the step to source geometry. A separate admission
 attempt for the mesh can then keep the finer resident voxel if the source
 budget runs out.
 
-The camera uses the baked normal distribution for each voxel. For resolved
-wood, the local axis of lowest projected area orients a narrow strip.
-Its width carries the opacity so thin trunks keep consecutive cells.
-Resolved foliage distributes coverage across a soft footprint, with the
+The error cut tracks which groups actually stepped to source geometry.
+A voxel and mesh crown can publish the same number of branches. Each
+successful split gets its own retention bit, so a group near the threshold
+can keep its mesh when the next frame's budget shifts. The selector checks
+the root and generation before reusing those bits. It tracks up to 128
+such splits per recipe, in blocks of 32. Further splits still use the
+current frame's error target.
+
+The camera uses the baked normal distribution for each voxel. Only wood
+whose projected area is distinctly smaller along the trunk axis forms
+a narrow strip. Its width carries the opacity so thin trunks keep
+consecutive cells. Twigs and foliage use a soft footprint, with the
 same integrated weight as the small distant splats. The sun retains the
 anchored coverage filter. Distant terrain projects canopy and shadow cover
 along the local slope and filters both axes toward average stand coverage.

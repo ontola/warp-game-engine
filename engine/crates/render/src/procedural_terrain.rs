@@ -214,7 +214,35 @@ pub fn grass_proxy(scene: &mut Scene, material: u32, radius_m: f32, tint: [f32; 
     let first = style_block(scene, material);
     let m = &mut scene.materials[first + 7];
     m.tint[1] = radius_m.max(0.0);
+    m.tint[2] = 0.0;
     m.roughness = tint[0]; m.scale = tint[1]; m.metal = tint[2];
+}
+
+/// Minimum cover for a patch of procedural meadow. The same field in
+/// terrain_surface.wgsl carries the patches past the streamed blade grid.
+pub fn meadow_threshold(xz: glam::Vec2, seed: u32) -> f32 {
+    let patch = terrain_field::noised(xz / 8., seed.wrapping_add(31)).x;
+    let clump = terrain_field::noised(xz / 2.5, seed.wrapping_add(52)).x;
+    (0.42 + 0.52 * patch + 0.26 * clump).clamp(0., 0.99)
+}
+
+/// Match a streamed meadow's fade, patch coverage and live quality settings.
+/// Returns the changed material index for a partial GPU upload. Shares the
+/// grass proxy slot with the simpler tint used by static grass cells.
+pub fn meadow_proxy(scene: &mut Scene, material: u32, fade: [f32; 2], cover: f32,
+    options: crate::debug_settings::DebugRenderOptions) -> Option<usize> {
+    let at = style_block(scene, material) + 7;
+    let m = &mut scene.materials[at];
+    let enabled = options.draws_meadow() && cover > 0.;
+    let [start, end, ..] = crate::debug_settings::meadow_ranges(fade, options.meadow_distance_scale);
+    let params = if enabled {
+        [end, cover.clamp(0., 1.), start, options.meadow_density, options.meadow_size_scale]
+    } else {
+        [0.; 5]
+    };
+    if [m.tint[1], m.tint[2], m.roughness, m.scale, m.metal] == params { return None; }
+    [m.tint[1], m.tint[2], m.roughness, m.scale, m.metal] = params;
+    Some(at)
 }
 
 /// Draw the forest of `forest_field` into the terrain from `start_m` from
@@ -1080,6 +1108,28 @@ impl TerrainRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn meadow_proxy_tracks_fade_and_turns_off_without_touching_ditches() {
+        let mut scene = Scene::default();
+        let material = scene.add_material(Material {
+            tint: [1.; 3], layer: -1, roughness: 1., flags: 0, scale: 1., metal: 0.,
+        });
+        let at = style_block(&mut scene, material) + 7;
+        scene.materials[at].tint[0] = 0.4;
+        let mut options = crate::debug_settings::DebugRenderOptions {
+            meadow_distance_scale: 0.5, ..Default::default()
+        };
+        let fade = [22., 36.];
+        assert_eq!(meadow_proxy(&mut scene, material, fade, 0.68, options), Some(at));
+        assert_eq!(scene.materials[at].tint, [0.4, 18., 0.68]);
+        assert_eq!(scene.materials[at].roughness, 11.);
+        assert_eq!(meadow_proxy(&mut scene, material, fade, 0.68, options), None);
+        options.meadow_enabled = false;
+        assert_eq!(meadow_proxy(&mut scene, material, fade, 0.68, options), Some(at));
+        assert_eq!(scene.materials[at].tint, [0.4, 0., 0.]);
+        assert_eq!(meadow_proxy(&mut scene, material, fade, 0., Default::default()), None);
+    }
 
     fn terrain() -> ProceduralTerrain {
         ProceduralTerrain::new(TerrainSpec { first_instance: 0, first_cluster: 0, first_vertex: 0, capacity: 1 << 16, seed: 1, style: terrain_field::Style::default(), constraints: None }, Settings::default())

@@ -132,11 +132,11 @@ impl Region {
             usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::COPY_SRC});
         (Region {buffer:buffer.clone(),offset:0,size:nodes.len()as u64},Region {buffer,offset:at,size:trees.len()as u64})
     }
-    /// Per-tree demand (two Demand records per tree: camera, shadow) from 0 and
-    /// the fallback words from the next 256-byte boundary. Refine, select and
-    /// residency bind each range; materialize binds both read-only.
-    fn per_tree(gpu:&Gpu,trees:u32)->(Region,Region) {
-        let demand=trees as u64*32;let at=demand.div_ceil(256)*256;
+    /// Camera and shadow demand first, followed by source history planes
+    /// (one Demand per 32 source transitions). Materialize reads just the
+    /// original publications and the separately aligned fallback words.
+    fn per_tree(gpu:&Gpu,trees:u32,history_planes:u32)->(Region,Region) {
+        let demand=trees as u64*16*(2+history_planes as u64);let at=demand.div_ceil(256)*256;
         let buffer=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("forest root demand and fallbacks"),size:at+trees as u64*4,
             usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_SRC|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
         (Region {buffer:buffer.clone(),offset:0,size:demand},Region {buffer,offset:at,size:trees as u64*4})
@@ -243,19 +243,40 @@ impl Selector {
             if node.links[0]!=NONE {ends.push(node.links[1]as usize);}
         }
 
+        // Each split to source geometry gets its own hysteresis bit. A
+        // voxel has no source work table, so its first unused word can
+        // carry the one-based transition number within this recipe.
+        let mut history_planes=0u32;
+        let mut recipe_end=0;
+        let mut transition=0u32;
         let mut children=vec![0u32;nodes.len()*2];
         for (i,node) in nodes.iter().enumerate() {
+            if i==recipe_end {recipe_end=node.links[1]as usize;transition=0;}
             children[i*2]=children.len()as u32;
             if node.links[0]!=NONE {
                 let mut child=node.links[0];
-                while child<node.links[1] {children.push(child);children[i*2+1]+=1;child=nodes[child as usize].links[1];}
+                let mut to_source=false;
+                while child<node.links[1] {
+                    to_source|=nodes[child as usize].links[3]&4!=0;
+                    children.push(child);children[i*2+1]+=1;child=nodes[child as usize].links[1];
+                }
+                if node.links[3]>>8==0 {
+                    // Bound history to 64 bytes per root even for bespoke
+                    // hierarchies. Excess splits still obey the error cut.
+                    let bit=if to_source && transition<128 {
+                        transition+=1;
+                        history_planes=history_planes.max(transition.div_ceil(32));
+                        transition
+                    }else{0};
+                    uploaded[nodes.len()+i].links[0]=bit;
+                }
             }
         }
         if deferred_capacity==0 || instances.len().div_ceil(64)>gpu.device.limits().max_compute_workgroups_per_dimension as usize
             || deferred_capacity.div_ceil(64)>gpu.device.limits().max_compute_workgroups_per_dimension {
             return Err("foliage dispatch capacity exceeds device".into());
         }
-        for bytes in [work_capacity as u64*96,children.len()as u64*4,16+work_capacity as u64*8,instances.len()as u64*16,(instances.len().div_ceil(256)as u64+1)*128,std::mem::size_of_val(nodes)as u64,std::mem::size_of_val(instances)as u64,capacity as u64*16,deferred_capacity as u64*8,instances.len()as u64*4] {
+        for bytes in [instances.len()as u64*(36+16*history_planes as u64)+255,work_capacity as u64*96,children.len()as u64*4,16+work_capacity as u64*8,instances.len()as u64*16,(instances.len().div_ceil(256)as u64+1)*128,std::mem::size_of_val(nodes)as u64,std::mem::size_of_val(instances)as u64,capacity as u64*16,deferred_capacity as u64*8,instances.len()as u64*4] {
             if bytes>gpu.device.limits().max_storage_buffer_binding_size as u64 {return Err("foliage buffer exceeds device binding limit".into());}
         }
         crate::shaders::checked(gpu,|| {
@@ -284,7 +305,7 @@ impl Selector {
             // (foliage_refine.wgsl binds it whole as `selected`); each other pass
             // binds its own 256-byte-aligned range.
             let (records,record_consumers,direct)=Region::selected(gpu,capacity,instances.len()as u32);
-            let (demand,fallback)=Region::per_tree(gpu,instances.len()as u32);
+            let (demand,fallback)=Region::per_tree(gpu,instances.len()as u32,history_planes);
             let (_nodes,_instances)=Region::catalog(gpu,bytemuck::cast_slice(&uploaded),bytemuck::cast_slice(instances));
             let refiner=crate::foliage_refine::Refiner::new(gpu,work_capacity,[(record_consumers.offset/4)as u32,(direct.offset/4)as u32,(_instances.offset/16)as u32,nodes.len()as u32]);let counters=refiner.state.clone();
             Self {source_cluster_budget:std::sync::atomic::AtomicU32::new(DEFAULT_SOURCE_CLUSTER_BUDGET),seed_visibility:storage("foliage current seed visibility",instances.len()as u64*4),seed_classifier:crate::foliage_seed_visibility::Visibility::new(gpu),refiner,asset_pages,asset_requests,assets_bind,asset_state:std::sync::Mutex::new(asset_state),pinned_pages,compact_assets,children:upload("shared foliage child spans",bytemuck::cast_slice(&children)),levels,
@@ -512,6 +533,41 @@ mod tests {
    assert_eq!((cut[76],cut[86]),(slot_refusals,0),"charge the limit that held the complete branch");
    assert_eq!(selector.fallback.read(&gpu),[0]);
   }
+ }
+ #[test]
+ #[ignore="exclusive GPU camera source hysteresis"]
+ fn gpu_source_hysteresis_tracks_each_split_and_root_generation() {
+  let gpu=Gpu::new().unwrap();
+  let (_,mut trees)=fixture(1);
+  // Two visible branches, always two records. With a 128px orthographic
+  // view their source errors are 45.25 and 38.01 px respectively.
+  let node=|first,end,id,error,flags|Node {
+   sphere:[0.,0.,0.5,0.2],error:[error,0.,0.,0.],links:[first,end,id,flags],
+  };
+  let nodes=[node(1,5,0,1.,2),
+   node(2,3,1,0.5,0),node(NONE,3,2,0.,4|(1<<8)),
+   node(4,5,3,0.42,0),node(NONE,5,4,0.,4|(1<<8))];
+  let selector=Selector::new(&gpu,&nodes,&trees,8,8).unwrap();
+  selector.refiner.set_error_cut(true);
+  let empty=depth(&gpu,0.);
+  let view=ConsumerView::camera(crate::part_wind::AnimationView {view_projection:Mat4::IDENTITY,viewport:[128;2]});
+  let draw=|scale:f32| {
+   gpu.queue.write_buffer(&selector.refiner.state,crate::foliage_refine::STATE_OFFSET+85*4,bytemuck::bytes_of(&scale));
+   let mut encoder=gpu.device.create_command_encoder(&Default::default());
+   selector.union_consumers_budget(&gpu,&mut encoder,&[view],1.,8,[100;2],&empty).unwrap();
+   gpu.queue.submit([encoder.finish()]);
+   assert_eq!(read(&gpu,&selector.counters)[0],2);
+   let records=selector.records.read(&gpu);
+   let mut ids=[records[1],records[5]];ids.sort();ids
+  };
+  assert_eq!(draw(50.),[1,3]);
+  assert_eq!(draw(44.),[2,3],"the second branch is still a voxel");
+  for scale in [46.,44.,46.] {assert_eq!(draw(scale),[2,3]);}
+  assert_eq!(draw(58.),[1,3],"release detail outside the band");
+  assert_eq!(draw(36.),[2,4]);
+  trees[0].info[1]+=1;
+  selector._instances.write(&gpu,0,bytemuck::cast_slice(&trees));
+  assert_eq!(draw(46.),[1,3],"another tree in the same slot starts fresh");
  }
  #[test]
  #[ignore="exclusive GPU unary fallback regression"]

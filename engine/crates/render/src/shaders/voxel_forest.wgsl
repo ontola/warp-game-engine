@@ -1286,15 +1286,18 @@ fn volume_splat_record(index:u32,pose:VolumeSplatPose,cell_ref:vec2<u32>,cell:Vo
     // so expected coverage holds while the raster draws far fewer quads.
     // Silhouette wood is continuous. Dropping alternate cells of a
     // pencil-thin trunk and inflating the survivors makes a string of beads.
-    // The local axis with the smallest projected area follows the stem.
-    var axis=0u;
-    if area_one>=1.0 && unpack2x16float(volume_cells[cell_ref.x].words[6]).y<0.25 {
+    // A trunk has much less projected area along Y than from either
+    // side. The smallest of three projections alone cannot tell the
+    // direction of a twig: snapping it to X or Z drew bright dashes.
+    let wood=area_one>=1.0 && unpack2x16float(volume_cells[cell_ref.x].words[6]).y<0.25;
+    var stem=false;
+    if wood {
         let xy=unpack2x16float(volume_cells[cell_ref.x].words[0]);
         let z=unpack2x16float(volume_cells[cell_ref.x].words[1]).x;
-        axis=select(select(1u,3u,z<xy.x),2u,xy.y<=min(xy.x,z));
+        stem=xy.y<0.35*min(xy.x,z) && abs(toward.y)<0.92;
     }
     var kept_alpha=alpha;
-    if axis==0u && alpha<VOLUME_SPLAT_MIN_ALPHA {
+    if !wood && alpha<VOLUME_SPLAT_MIN_ALPHA {
         let h=volume_splat_hash((appearance*0x9e3779b9u)^cell_ref.y);
         if f32(h>>8u)/16777216.0>=alpha/VOLUME_SPLAT_MIN_ALPHA {return none;}
         kept_alpha=VOLUME_SPLAT_MIN_ALPHA;
@@ -1307,10 +1310,10 @@ fn volume_splat_record(index:u32,pose:VolumeSplatPose,cell_ref:vec2<u32>,cell:Vo
             kept_alpha/=keep;
         }
     }
-    // 0: tiny cells and sun, 1..3: oriented wood. Resolved foliage
-    // (4..7) spreads the same coverage over its cell as the view approaches.
+    // Thin branches keep their own opacity in the same soft kernel as
+    // foliage. Only coherent stems need a continuous narrow footprint.
     let spread=u32(round(3.0*smoothstep(4.0,36.0,area_one)));
-    let footprint=select(axis,4u+spread,axis==0u && area_one>4.0);
+    let footprint=select(select(0u,4u+spread,area_one>4.0),2u,stem);
     return VolumeSplatRecord(true,vec4<u32>(index,cell_ref.x,cell_ref.y,u32(min(kept_alpha/VOLUME_SPLAT_ALPHA_RANGE,1.0)*65535.0+0.5)|(footprint<<16u)|((volume_splat_hash(appearance)&8191u)<<19u)));
 }
 

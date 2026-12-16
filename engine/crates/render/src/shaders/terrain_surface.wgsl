@@ -491,6 +491,7 @@ struct FieldGround {
 // overlap model, crowns seen from the sun) that the view can see. 1 off the
 // forest.
 var<private> field_sun: f32 = 1.0;
+var<private> field_grass: f32 = 0.0;
 const FIELD_GROUND_DEFAULT = FieldGround(vec4<f32>(0.43, 0.55, 0.23, 0.3), vec4<f32>(0.32, 0.69, 0.28, 0.0),
     vec4<f32>(0.6, 0.72, 0.7, 0.8), vec4<f32>(0.85, 0.8, 0.75, 0.35), vec4<f32>(0.95, 0.97, 1.0, 0.5),
     vec4<f32>(1.0, 1.04, 1.1, 0.35), vec4<f32>(0.84, 0.87, 0.92, 0.0), vec4<f32>(0.0, 0.0, 0.0, 0.0));
@@ -579,12 +580,70 @@ fn grass_proxy_hash(q: vec2<i32>) -> f32 {
     h = (h ^ (h >> 12u)) * 0x297a2d39u;
     return f32((h ^ (h >> 15u)) & 0xffffu) / 65535.0;
 }
-fn grass_proxy(c: vec3<f32>, s: SurfaceIn, f: FieldAttr, meadow_w: f32, footprint: f32) -> vec3<f32> {
-    if s.scale >= 0.0 { return c; }
+struct FieldGrass { albedo: vec3<f32>, normal: vec3<f32>, cover: f32 };
+
+// A streamed meadow uses tint.z for its patch threshold control, roughness
+// for fade start and scale/metal for the live blade density/size. Continue
+// the same material beyond the grid, where no ground samples are resident.
+fn field_meadow(ground: FieldGrass, s: SurfaceIn, f: FieldAttr, m: Material, d: f32, footprint: f32) -> FieldGrass {
+    let suitable = smoothstep(0.72, 0.8, f.up) * (1.0 - smoothstep(0.3, 0.42, f.rock))
+        * (1.0 - smoothstep(0.35, 0.5, f.scree)) * (1.0 - smoothstep(0.0, 0.01, f.water))
+        * (1.0 - smoothstep(0.15, 0.3, f.snow));
+    if suitable <= 0.0 { return ground; }
+
+    let xz = s.p.xz;
+    let seed = u32(s.metal + 0.5);
+    // procedural_terrain::meadow_threshold, softened over the metre grid's
+    // support. Average the field at distance instead of aliasing its edges.
+    let swath = fs_noised(xz / 8.0, seed + 31u).x * (1.0 - smoothstep(2.0, 8.0, footprint));
+    let clump = fs_noised(xz / 2.5, seed + 52u).x * (1.0 - smoothstep(0.6, 2.5, footprint));
+    let threshold = clamp(0.42 + 0.52 * swath + 0.26 * clump, 0.0, 0.99);
+    let width = mix(0.12, 0.32, smoothstep(0.5, 6.0, footprint));
+    let habitat = smoothstep(threshold - width, threshold + width, m.tint.z);
+    // Keep some basal shade in gaps. Fill in the missing blade area over
+    // exactly the same horizontal fade used by meadow_source_vertex.
+    let fade = smoothstep(m.roughness, m.tint.y, d);
+    // Thin patches still have short turf between tall clumps. Without
+    // this base their smooth soil catches isolated bright sun reflections.
+    let turf = mix(0.72 * m.tint.z, 1.0, habitat);
+    let cover = suitable * turf * min(1.0, m.scale * m.metal) * mix(0.42, 1.0, fade);
+    if cover <= 0.0 { return ground; }
+
+    // Clumps and smaller tufts, with the same noise gradient supplying
+    // relief. Filter each scale separately, including the normal response.
+    // A grazing pixel still resolves detail across its short axis. Limit
+    // anisotropy so a long footprint at the horizon cannot strobe.
+    let fw = max(0.45 * footprint, sqrt(length(s.dx) * length(s.dy)));
+    var relief = vec3<f32>(0.0);
+    if fw < 0.45 {
+        relief = fs_noised(xz / 0.48, seed + 81u) * (0.72 * (1.0 - smoothstep(0.10, 0.45, fw)));
+        if fw < 0.12 {
+            relief += fs_noised(xz / 0.12, seed + 83u) * (1.0 - smoothstep(0.025, 0.12, fw));
+        }
+    }
+    var colour = vec3<f32>(1.0);
+    if fw < 2.5 {
+        let pigment = meadow_patch_tint(xz, seed, 0.5);
+        colour = mix(colour, pigment, 0.52 * (1.0 - smoothstep(0.7, 2.5, fw)));
+    }
+    let contrast = clamp(1.0 + relief.x * 1.15, 0.4, 1.7);
+    let albedo = ground.albedo * vec3<f32>(0.43, 0.55, 0.47) * colour * contrast;
+    // At grazing angles more of the visible blade sides face the viewer.
+    // Break up the coherent sky/sun reflection of the level substrate.
+    let slope = clamp(relief.yz, vec2<f32>(-1.6), vec2<f32>(1.6));
+    let normal = normalize(ground.normal - vec3<f32>(slope.x, 0.0, slope.y) * 0.13 - s.dir * 0.07);
+    return FieldGrass(mix(ground.albedo, albedo, cover), normalize(mix(ground.normal, normal, cover)), cover);
+}
+
+fn grass_proxy(canopy: MeadowCanopy, s: SurfaceIn, f: FieldAttr, meadow_w: f32, footprint: f32) -> FieldGrass {
+    let ground = FieldGrass(canopy.albedo, canopy.normal, 0.0);
+    if s.scale >= 0.0 { return ground; }
     let m = material(u32(-s.scale - 0.5) + 7u);
     let radius = m.tint.y;
-    if radius <= 0.0 { return c; }
+    if radius <= 0.0 { return ground; }
     let d = distance(s.p.xz, view.cam.xz);
+    if m.tint.z > 0.0 { return field_meadow(ground, s, f, m, d, footprint); }
+    let c = canopy.albedo;
     // Only past the blades: the tint darkens (it is the blades' mean, lit
     // darker than bare ground), and inside the disc it made the ground
     // between them near black (Joep playtest 5).
@@ -596,7 +655,7 @@ fn grass_proxy(c: vec3<f32>, s: SurfaceIn, f: FieldAttr, meadow_w: f32, footprin
     // (Mancave: the edge is now a texture jump more than a colour one).
     let tuft = grass_proxy_hash(vec2<i32>(floor(s.p.xz / 0.3)));
     let speckle = 1.0 + 0.5 * (tuft - 0.5) * clamp(1.0 - footprint / 0.6, 0.0, 1.0);
-    return mix(c, c * vec3<f32>(m.roughness, m.scale, m.metal) * speckle, w);
+    return FieldGrass(mix(c, c * vec3<f32>(m.roughness, m.scale, m.metal) * speckle, w), canopy.normal, 0.0);
 }
 
 // Ditches drawn into the pixels: the terrain's ditch amount (style block
@@ -740,11 +799,9 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
     // Past the meadow's blades the ground reads as a grass canopy.
     let meadow_w = (1.0 - m_soil) * (1.0 - 0.5 * m_moor) * smoothstep(0.75, 0.9, f.up);
     let canopy = meadow_canopy(c, nn, n, s.dir, wuv, footprint, s.time, u32(s.metal + 0.5), meadow_w);
-    c = canopy.albedo;
-    // Past the drawn grass cells (a disc round the camera) the ground takes
-    // the blades' mean colour, so no green circle shows from the air.
-    c = grass_proxy(c, s, f, meadow_w, footprint);
-    nn = canopy.normal;
+    let proxy = grass_proxy(canopy, s, f, meadow_w, footprint);
+    c = proxy.albedo;
+    nn = proxy.normal;
 
     // Past the trees the forest is part of the ground (forest_field).
     // At a glancing view a pixel is long and narrow: the forest filters by
@@ -861,6 +918,9 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
     // Damp ground darkens near water.
     c *= 1.0 - g.soil.w * f.wet * (1.0 - m_rock * 0.5);
     var rough = mix(0.95, 0.55, f.wet * 0.6);
+    // Unresolved blade orientations broaden the specular lobe even on wet soil.
+    let grass_share = proxy.cover * (1.0 - m_rock) * (1.0 - m_scree);
+    rough = mix(rough, 0.99, grass_share);
     rough = mix(rough, road_rough, road_cover);
 
     // Snow over everything but water: bright, fairly smooth, thinning into
@@ -918,6 +978,12 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
         nn = normalize(mix(nn, wn, w));
         rough = mix(rough, 0.04, w);
     }
+    // Looking into the sun exposes the blade shadows between tufts. The
+    // open soil would reflect a single broad highlight over the whole field.
+    field_grass = grass_share * (1.0 - road_cover) * (1.0 - m_snow) * (1.0 - w);
+    let forward = clamp(dot(s.dir, light.sun_dir.xyz), 0.0, 1.0);
+    let opposed = forward * forward;
+    field_sun *= 1.0 - 0.40 * field_grass * opposed * opposed;
     // KERN_FAR_CROWN_DEBUG=3: red where the stand field reaches this ground,
     // green its lushness, blue the stand value (0 at -1, 1 at +1).
     if FAR_CROWN_DEBUG > 2.5 {

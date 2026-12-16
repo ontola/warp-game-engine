@@ -97,7 +97,7 @@ Use these to compare against the old path. All of them are the normal route.
 | `KERN_SUN_CACHE_GUARD_METRES` | 0 | Guard band around the cached sun map (0 to 128 m). |
 | `KERN_FOLIAGE_SUN_LOD`, `KERN_FOLIAGE_SUN_PAGE_METRES` | 0.5, fine pages | Paged foliage sun (only with `KERN_PAGED_FOLIAGE_SUN=1`). |
 | `KERN_VOXEL_SELF_SHADOW_COARSER` | unset | Coarser voxel self-shadow mip. |
-| `KERN_CUT_HYSTERESIS` | 1.25 | How much less error a tree the camera drew in detail last frame keeps that detail down to, so the cut does not flip each frame (`foliage_refine.rs`; values below 1 are ignored, 1 disables it). |
+| `KERN_CUT_HYSTERESIS` | 1.25 | Retention factor for camera detail. The voxel cut uses the prior tree record count. The transition to source geometry uses each group's last successful split (`foliage_refine.rs`, values below 1 are ignored, 1 disables retention). |
 | `KERN_RASTER_FLOOR` | 8388608 | Lowest raster budget for the GPU forest (`foliage_runtime.rs`); the budget is the larger of this and the sum of the proxies' work, at most 16777216. |
 | `KERN_VEGETATION_BUDGETS` | unset | Replaces the tier's steps for tuning: `error scale,source clusters,splats,slot share`, for example `1.5,2097152,8388608,1`. |
 | `KERN_TREE_IMPOSTORS` | auto | Distant baked woodland at load time. `strips` or `1` fits up to six bands to each of two crossed views, `rectangles` uses their full boxes for comparison, `0` keeps the source LODs. Auto selects strips for low or medium graphics, the native phone preview or a known low vegetation tier. |

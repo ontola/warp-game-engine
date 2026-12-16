@@ -51,6 +51,10 @@ fn meadow_noise(p:vec2<f32>,seed:u32)->f32 {
 // patch. This is material albedo, not illumination/AO or a view-distance tint.
 // Compute once per root; every source LOD and animated blade uses that value.
 fn meadow_material_tint(xz:vec2<f32>,cell:vec2<i32>,seed:u32)->vec3<f32> {
+    return meadow_patch_tint(xz,seed,meadow_random(cell,71u,seed));
+}
+// The terrain uses the mean root variation so no cell seams appear in it.
+fn meadow_patch_tint(xz:vec2<f32>,seed:u32,root_variation:f32)->vec3<f32> {
     let broad=meadow_noise(xz/8.5+vec2<f32>(31.7,-14.2),seed);
     let local=meadow_noise(xz/2.3+vec2<f32>(-11.0,42.0),seed);
     let age=smoothstep(0.43,0.79,broad*0.78+local*0.22);
@@ -60,7 +64,7 @@ fn meadow_material_tint(xz:vec2<f32>,cell:vec2<i32>,seed:u32)->vec3<f32> {
     let living=mix(fresh,olive,smoothstep(0.25,0.77,local));
     let pigment=mix(living,straw,age*0.80);
     let vigor=0.83+0.25*meadow_noise(xz/3.7+vec2<f32>(7.0,19.0),seed)
-        +0.12*meadow_random(cell,71u,seed);
+        +0.12*root_variation;
     return pigment*vigor;
 }
 // Road/slope suitability before conservative native-terrain support rejection.

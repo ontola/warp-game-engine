@@ -3,14 +3,14 @@
 use super::{Frame, Scene, Vec2, terrain_field};
 use render::{
     foliage_assembly::MeadowBladeBudget,
-    forest_field,
+    forest_field, procedural_terrain,
     meadow_data::{MeadowField, MeadowGeometry},
 };
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 const SIDE: u32 = 128;
 const HALF: f32 = SIDE as f32 * 0.5;
-const RADIUS: f32 = 36.;
+const FADE: [f32; 2] = [22., 36.];
 const STEP: f32 = 13.;
 
 struct Ground {
@@ -35,9 +35,7 @@ impl Ground {
                 {
                     2.
                 } else {
-                    let patch = terrain_field::noised(p / 8., seed.wrapping_add(31)).x;
-                    let clump = terrain_field::noised(p / 2.5, seed.wrapping_add(52)).x;
-                    (0.42 + 0.52 * patch + 0.26 * clump).clamp(0., 0.99)
+                    procedural_terrain::meadow_threshold(p, seed)
                 };
                 points.push([s.pos.y, threshold]);
             }
@@ -85,8 +83,8 @@ impl Grass {
             seed,
             growth: 0.56,
             dry_season: dry,
-            radius: RADIUS,
-            fade_start: 22.,
+            radius: FADE[1],
+            fade_start: FADE[0],
             geometry: MeadowGeometry::cook_windswept(
                 seed as u64,
                 dry,
@@ -104,11 +102,20 @@ impl Grass {
     pub fn update(
         &mut self,
         frame: &mut Frame,
+        scene: &mut Scene,
+        material: u32,
         seed: u32,
         style: terrain_field::Style,
         centre: Vec2,
         cover: f32,
     ) -> Result<(), String> {
+        if let Some(renderer) = frame.renderer()
+            && let Some(at) = procedural_terrain::meadow_proxy(
+                scene, material, FADE, cover, renderer.debug_options(),
+            )
+        {
+            renderer.update_materials(frame.gpu, at, &scene.materials[at..=at])?;
+        }
         let mut upload = cover != self.cover;
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
