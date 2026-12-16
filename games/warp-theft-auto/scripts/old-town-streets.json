@@ -1,0 +1,20 @@
+{
+  "size": [1440,900],
+  "steps": [
+    {"cmd":"lua state.clock.hour=12.25","ticks":28},
+    {"cmd":"lua local v=vector.create; camera.set(1,{pos=v(95,102,182),target=v(56,4,112),fov=55})","bench":40},
+    {"bench":110,"capture":"district.png"},
+    {"cmd":"lua local v=vector.create;camera.set(1,{pos=v(57,114,127),target=v(56,0,112),fov=54})","capture":"streets.png","bench":64},
+    {"cmd":"lua local v=vector.create;camera.set(1,{pos=v(19,31,151),target=v(56,6,109),fov=62})","capture":"roofs.png","bench":58},
+    {"cmd":"lua local v=vector.create;camera.set(1,{pos=v(83,22,126),target=v(57,6,111),fov=64})","capture":"square.png","bench":64},
+    {"cmd":"lua local v=vector.create;camera.set(1,{pos=v(75,1.8,115.6),target=v(51,9.6,111),fov=68})","capture":"tower.png","bench":68},
+    {"cmd":"lua local v=vector.create;camera.set(1,{pos=v(56,2,69),target=v(61,3,85),fov=74})","capture":"bend.png","bench":60},
+    {"cmd":"lua local v=vector.create;camera.set(1,{pos=v(28,1.8,151),target=v(28,3.8,133),fov=70})","capture":"harbor.png","bench":66},
+    {"cmd":"lua local v=vector.create;camera.set(1,{pos=v(46,2,117.6),target=v(58,3.6,110),fov=70})","capture":"arches.png","bench":68},
+    {"expect":"/state/interiors/count","equals":0},
+    {"cmd":"lua local p=state.fleet.players[1];world.place(p.body,vector.create(56,.97,119));p.view=0","ticks":12},
+    {"mv":[0,1],"ticks":227,"capture":"walk.png","bench":60},
+    {"cmd":"lua assert(state.fleet.players[1].pos.z<106)"},
+    {"expect":"/errors","equals":[]}
+  ]
+}

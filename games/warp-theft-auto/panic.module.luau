@@ -11,7 +11,7 @@ local function distanceSq(a, b)
 end
 
 local function onLoop(path, cursor)
-	local leg = path[1 + math.floor(cursor)%4]
+	local leg = path[1 + math.floor(cursor)%#path]
 	return leg.a + leg.delta*(cursor%1), leg.yaw
 end
 
@@ -22,7 +22,7 @@ local function nearestCursor(path, feet)
 		local d = distanceSq(feet,leg.a+leg.delta*f)
 		if d<best then best,cursor=d,i-1+f end
 	end
-	return cursor%4
+	return cursor%#path
 end
 
 -- Keep both possible escape directions on the resident's own sidewalk lane.
@@ -35,12 +35,12 @@ local function sidewalkFlight(pop,c,feet,source)
 	local ahead, behind = onLoop(path,start+.15), onLoop(path,start-.15)
 	if distanceSq(behind,source)>distanceSq(ahead,source) then
 		pathId += if (pathId-1)%4<2 then 2 else -2
-		path,start = pop.paths[pathId],(-start)%4
+		path,start = pop.paths[pathId],(-start)%#path
 	end
 	local length = vector.magnitude(path[1].delta)
 	local best,limit = distanceSq(feet,source),0
 	for i,leg in path do
-		local d, forward = distanceSq(leg.a,source),(i-1-start)%4
+		local d, forward = distanceSq(leg.a,source),(i-1-start)%#path
 		if d>best or (d==best and forward<limit) then best,limit=d,forward end
 	end
 	return {path=pathId,cursor=start,legLength=length,limit=limit*length}
@@ -113,7 +113,7 @@ function panic.sample(pop,c,time,preview)
 	if time<p.started then return time+c.phase end
 	if p.cursor then
 		local distance=math.min(p.limit,p.speed*(math.min(time,p.quiet)-p.started))
-		local cursor=(p.cursor+distance/p.legLength)%4
+		local cursor=(p.cursor+distance/p.legLength)%#pop.paths[p.path]
 		if time<p.quiet then
 			c.pos,c.yaw=onLoop(pop.paths[p.path],cursor)
 			c.pose=if distance<p.limit then "walk" else "idle"

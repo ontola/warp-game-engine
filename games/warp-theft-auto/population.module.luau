@@ -19,13 +19,13 @@ end
 
 local function sidewalk(loop, lane, direction)
 	local center, points = (loop[1]+loop[3])*.5, {}
-	for i = 1, 4 do
-		local p = loop[1 + ((i-1)*direction)%4]
+	for i = 1, #loop do
+		local p = loop[1 + ((i-1)*direction)%#loop]
 		table.insert(points, p + v(math.sign(p.x-center.x)*lane, 0, math.sign(p.z-center.z)*lane))
 	end
 	local legs = {}
 	for i, a in points do
-		local delta = points[i%4+1] - a
+		local delta = points[i%#points+1] - a
 		table.insert(legs, {a=a, delta=delta, yaw=math.atan2(delta.x, delta.z)})
 	end
 	return legs
@@ -45,7 +45,7 @@ local function addBlock(pop, loop, block, seed)
 		local speed = .90 + sampleNoise(seed,key,3)*.95
 		local walkTime = vector.magnitude(loop[2]-loop[1])/speed
 		local segment = walkTime + .45 + 1.7*sampleNoise(seed,key,17)
-		local phase = 4*segment*(shift + (pair-1+.4*sampleNoise(seed,key,9))/count)
+		local phase = #loop*segment*(shift + (pair-1+.4*sampleNoise(seed,key,9))/count)
 		local direction = if pair%2==0 then 0 else 2
 		local friends = pair%6==1
 		for person=1,if friends then 2 else 1 do
@@ -265,7 +265,8 @@ local function sample(pop, c, ahead)
 		if not t then return end
 	end
 	if c.path then
-		local leg = pop.paths[route or c.path][1 + math.floor(t/c.segment)%4]
+		local path = pop.paths[route or c.path]
+		local leg = path[1 + math.floor(t/c.segment)%#path]
 		local fraction = math.min(1,(t%c.segment)/c.walkTime)
 		c.pos, c.yaw = leg.a+leg.delta*fraction, leg.yaw
 		c.pose = if fraction<1 then "walk" else "idle"

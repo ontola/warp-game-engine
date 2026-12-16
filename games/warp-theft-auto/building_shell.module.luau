@@ -38,6 +38,18 @@ function shells.body(b,tone,surface,id,hit)
     shells.part(b,id,hit)
 end
 
+-- A lane house is one solid box all the way to the eaves. Move its lower
+-- face up to the ceiling while the occupied room supplies the walls.
+function shells.expose(lot,open)
+    lot.open=open
+    local bottom=lot.y+(if open then lot.h else 0)
+    local h=lot.base.top-bottom
+    local visible=lot.damage~=4 and h>.01
+    world.set(lot.shell,{pos=v(lot.x,bottom+h/2,lot.z),size=v(lot.w,math.max(.01,h),lot.d),
+        visible=visible,solid=visible})
+    world.set(lot.shutter,{visible=not open and lot.damage~=4})
+end
+
 -- The streamed lobby can be non-solid when occupied. Cars still need a
 -- stable facade there. Replacing just this block preserves live car bodies.
 local function solids(b,ids)
@@ -53,7 +65,8 @@ local function refresh(s,index)
             table.insert(boxes,{pos=v(b.x,b.y+b.h/2,b.z),size=v(b.w,b.h,b.d)})
             if b.annexes then
                 for _,lot in b.annexes do
-                    table.insert(boxes,{pos=v(lot.x,lot.y+lot.h/2,lot.z),size=v(lot.w,lot.h,lot.d),yaw=lot.yaw})
+                    local h=lot.base.top-lot.y
+                    table.insert(boxes,{pos=v(lot.x,lot.y+h/2,lot.z),size=v(lot.w,h,lot.d),yaw=lot.yaw})
                 end
             end
             if b.court then
@@ -88,8 +101,15 @@ function shells.resetVehicles(s)
     s.vehiclesInstalled = true
 end
 
-local function unindex(block,hit)
-    table.remove(block,assert(table.find(block,hit)))
+local function unindex(s,block,hit)
+    if hit.buckets then
+        for _,key in hit.buckets do
+            local entries=s.blocks[key]
+            table.remove(entries,assert(table.find(entries,hit)))
+        end
+    else
+        table.remove(block,assert(table.find(block,hit)))
+    end
 end
 
 -- A seeded cut leaves the skyline asymmetrical. Both pieces have their
@@ -134,7 +154,7 @@ function shells.damage(s,b,stage,obstacle)
     if not a or stage<=b.damage or stage>4 or stage%1~=0 then return false end
     local block = s.blocks[a.block]
     for _,part in a.parts do
-        if part.hit then unindex(block,part.hit) end
+        if part.hit then unindex(s,block,part.hit) end
         world.remove(part.id)
     end
     table.clear(a.parts)
@@ -142,17 +162,21 @@ function shells.damage(s,b,stage,obstacle)
     -- rebuilds the scene for every player during the impact.
     if b.masonry and b.damage==0 then
         for _,id in b.masonry do world.set(id,{visible=false}) end
-        if s.oldTown.lines then
+        for _,lot in b.annexes do
+            lot.base.top=lot.y+lot.h
+            shells.expose(lot,lot.open)
+        end
+        if b.market and s.oldTown.lines then
             for _,id in s.oldTown.lines do world.set(id,{visible=false}) end
             s.oldTown.lines=nil
         end
     end
     b.damage = stage
     if stage == 4 then
-        unindex(block,a.base)
+        unindex(s,block,a.base)
         if b.annexes then
             for _,lot in b.annexes do
-                unindex(block,lot.base)
+                unindex(s,block,lot.base)
                 lot.damage=4
                 world.set(lot.shell,{visible=false,solid=false})
                 world.set(lot.shutter,{visible=false})
@@ -160,7 +184,7 @@ function shells.damage(s,b,stage,obstacle)
         end
         if b.court then
             for _,wing in b.court.wings do
-                unindex(block,wing.hit)
+                unindex(s,block,wing.hit)
                 world.set(wing.id,{visible=false,solid=false})
             end
         end

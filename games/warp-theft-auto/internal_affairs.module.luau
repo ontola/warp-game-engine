@@ -10,6 +10,7 @@ local city = require("world")
 local architecture = require("architecture")
 local step = city.STEP
 local extent = 3*step
+local squareX,squareZ = step,2*step
 local v = vector.create
 local affairs = {}
 
@@ -17,12 +18,32 @@ local function grid(x)
 	return math.clamp(math.round(x/step)*step,-extent,extent)
 end
 
+local function insideRing(pos)
+	return math.abs(pos.x-squareX)<step and math.abs(pos.z-squareZ)<step
+end
+
 local function road(pos)
 	local x,z = grid(pos.x),grid(pos.z)
-	if math.abs(x-pos.x)<math.abs(z-pos.z) then
-		return v(x,0,math.clamp(pos.z,-extent,extent)),false
+	-- The old north-south street ends at the square. At the waterfront
+	-- the only possible approach is along the southern perimeter road.
+	if pos.z>=extent and x==squareX then return v(pos.x,0,extent),true,false end
+	-- Meet pedestrians on the closest side of the four-block ring.
+	local town = insideRing(pos)
+	if town then
+		x = if pos.x<squareX then squareX-step else squareX+step
+		z = if pos.z<squareZ then squareZ-step else squareZ+step
 	end
-	return v(math.clamp(pos.x,-extent,extent),0,z),true
+	if math.abs(x-pos.x)<math.abs(z-pos.z) then
+		return v(x,0,math.clamp(pos.z,-extent,extent)),false,town
+	end
+	return v(math.clamp(pos.x,-extent,extent),0,z),true,town
+end
+
+-- Only the two streets through the former central junction are severed.
+local function crossesTown(eastWest,street,from,to)
+	if street~=(if eastWest then squareZ else squareX) then return false end
+	local middle = if eastWest then squareX else squareZ
+	return math.min(from,to)<middle+step-6 and math.max(from,to)>middle-step+6
 end
 
 local function clear(fleet,pos)
@@ -40,15 +61,28 @@ end
 -- the turn before entering the junction so we never cut across a city block.
 local function plan(car,goal)
 	local tail = car.tail
-	local along = if tail.eastWest then goal.x else goal.z
-	local across = if tail.eastWest then goal.z else goal.x
-	if math.abs(across-tail.street)<.5 then return goal,false end
-	local corner = grid(along)
-	local turn = if tail.eastWest then v(corner,0,tail.street) else v(tail.street,0,corner)
-	if util.flat_distance(turn,car.pos)>5.5 then return turn,true end
-	tail.eastWest,tail.street = not tail.eastWest,corner
-	if math.abs(corner-along)<.5 then return goal,false end
-	return if tail.eastWest then v(grid(across),0,corner) else v(corner,0,grid(across)),true
+	-- Recheck the outgoing street as well as the incoming one. If it
+	-- ends at the square, stay on the ring as far as its next corner.
+	for _=1,3 do
+		local east = tail.eastWest
+		local along = if east then goal.x else goal.z
+		local across = if east then goal.z else goal.x
+		local here = if east then car.pos.x else car.pos.z
+		local direct = math.abs(across-tail.street)<.5
+		local corner = tail.via or (if direct then along else grid(along))
+		local via
+		if crossesTown(east,tail.street,here,corner) then
+			local middle = if east then squareX else squareZ
+			corner = if here<middle then middle-step else middle+step
+			via = tail.street+(if across<tail.street then -step else step)
+		elseif direct and not tail.via then
+			return goal,false
+		end
+		local turn = if east then v(corner,0,tail.street) else v(tail.street,0,corner)
+		if util.flat_distance(turn,car.pos)>5.5 then return turn,true end
+		tail.eastWest,tail.street,tail.via = not east,corner,via
+	end
+	return goal,false
 end
 
 local function drive(car)
@@ -73,10 +107,11 @@ end
 local function send(state,suspect,goal,eastWest)
 	local fleet=state.fleet
 	local axis = if eastWest then v(1,0,0) else v(0,0,1)
+	local street = if eastWest then goal.z else goal.x
 	local direction = if vector.dot(axis,util.forward(suspect.yaw or 0))<0 then -axis else axis
 	for _,distance in {34,46,26,-34,-46,-26} do
 		local p = goal-direction*distance
-		if not clear(fleet,p) then continue end
+		if insideRing(p) or not clear(fleet,p) then continue end
 		-- One fitted uniform is reserved even in a full city. Keep the
 		-- previous ragdoll until the replacement actually needs its slot.
 		if humans.room("constable")==0 then
@@ -85,7 +120,7 @@ local function send(state,suspect,goal,eastWest)
 		local car = mobility.add_car(fleet,p,util.yaw_to(goal-p),"pearl","sedan")
 		car.badges=fleet.badges[2]
 		car.auto = drive
-		car.tail = {eastWest=eastWest,street=if eastWest then goal.z else goal.x}
+		car.tail = {eastWest=eastWest,street=street}
 		local cop=constable.spawn(car)
 		if not cop then mobility.release_car(fleet,car); return end
 		car.storyDriver=cop.actor
@@ -206,10 +241,11 @@ function affairs.tick(state,suspect,dt)
 	local fleet=state.fleet
 	if fleet.backupAt and game.time()<fleet.backupAt then return end
 	local room=city.groundRoom(fleet.layout,suspect.building)
-	local goal,eastWest=road(if room then room.door else suspect.pos)
+	local goal,eastWest,town=road(if room then room.door else suspect.pos)
+	local footRange=if town then step+20 else 40
 	local unit = fleet.internalAffairs
 	if unit and unit.id~=suspect.id then affairs.recall(fleet); unit=nil end
-	if util.flat_distance(suspect.pos,goal)>44 then affairs.recall(fleet); return end
+	if util.flat_distance(suspect.pos,goal)>footRange+4 then affairs.recall(fleet); return end
 	local car = unit and fleet.vehicles[unit.index]
 	if not car then
 		affairs.recall(fleet)
@@ -226,7 +262,7 @@ function affairs.tick(state,suspect,dt)
 			if unit.exit>=1 then unit.exit=nil end
 			return
 		end
-		if util.flat_distance(unit.pos,suspect.pos)>40 or (unit.stuck or 0)>5 then
+		if util.flat_distance(unit.pos,suspect.pos)>footRange or (unit.stuck or 0)>5 then
 			affairs.recall(fleet)
 			return
 		end
@@ -257,7 +293,7 @@ function affairs.tick(state,suspect,dt)
 	unit.stopped=if slow then (unit.stopped or 0)+dt else 0
 	local canApproach=suspect.mode=="walk" or (suspect.mode~="fly" and suspect.speed<2)
 	tail.park=canApproach and gap<14
-	if canApproach and slow and (gap<16 or (gap<40 and unit.stopped>1.3)) then
+	if canApproach and slow and (gap<16 or (gap<footRange and unit.stopped>1.3)) then
 		local pos=mobility.exitAt(fleet,car,-1)
 		if pos then
 			tail.park=true

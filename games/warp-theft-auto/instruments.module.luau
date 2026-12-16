@@ -134,19 +134,30 @@ local function minimap(fleet, id, goal, x, y, size, intro, job)
     if right > -bound and left < bound and bottom > -bound and top < bound then
         rect(-bound,-bound,bound,bound,"#283f40")
         for _,park in parks do rect(park[1]-18.5,park[2]-18.5,park[1]+18.5,park[2]+18.5,"#466349") end
-        local t = fleet.layout.oldTown
-        if t and t.x+18>left and t.x-18<right and t.z+18>top and t.z-18<bottom then
-            rect(t.x-18,t.z-18,t.x+18,t.z+18,"#846749")
-            for _,lot in t.houses do
-                local b=city.groundRoom(fleet.layout,lot.id)
-                if b.damage<4 then rect(lot.x-lot.w/2,lot.z-lot.d/2,lot.x+lot.w/2,lot.z+lot.d/2,"#cc8057") end
-            end
-        end
         local edge = math.max(.6,size*.0065)/zoom
         for n=-3,3 do
             local p = n*city.STEP
             rect(p-edge,-bound,p+edge,bound,"#738c8b")
             rect(-bound,p-edge,bound,p+edge,"#738c8b")
+        end
+        local t = fleet.layout.oldTown
+        if t and left<106 and right>6 and bottom>62 and top<162 then
+            rect(6,62,106,162,"#8a7057")
+            if t.strokes then
+                local points={}
+                for _,segment in t.strokes do
+                    for i,p in segment do
+                        points[i*2-1]=x+math.clamp((p.x-left)*zoom,0,size)
+                        points[i*2]=y+math.clamp((p.z-top)*zoom,0,size)
+                    end
+                    if points[1]~=points[5] and points[2]~=points[6] then hud.polygon(points,"#dfbc81") end
+                end
+            end
+            for _,lot in t.houses do
+                local b=city.groundRoom(fleet.layout,lot.id)
+                if b.damage<4 then rect(lot.x-lot.w/2,lot.z-lot.d/2,lot.x+lot.w/2,lot.z+lot.d/2,"#cf7954") end
+            end
+            rect(52,108,60,116,"#ffdf99")
         end
     end
     if intro and intro.step<=5 then

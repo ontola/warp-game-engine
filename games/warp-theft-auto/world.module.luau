@@ -9,6 +9,7 @@ local sidewalk = require("sidewalk")
 local shells = require("building_shell")
 local architecture = require("architecture")
 local oldTown = require("old_town")
+local townPlan = require("old_town_plan")
 local city = { STEP = sidewalk.step, BOUND = 178, pavement = sidewalk.at }
 local v = vector.create
 local STEP = city.STEP
@@ -44,10 +45,17 @@ end
 local function obstacle(s,x,y,z,w,h,d,color,surface,extra,model)
     local id = if model then world.spawn(model,{pos=v(x,y,z),size=v(w,h,d),solid=true,tag="city"})
         else box(x,y,z,w,h,d,color,surface,true,extra)
+    if extra and extra.rot then
+        local c,t=math.abs(math.cos(extra.rot.y)),math.abs(math.sin(extra.rot.y))
+        w,d=w*c+d*t,d*c+w*t
+    end
     local r = { x0=x-w/2, x1=x+w/2, z0=z-d/2, z1=z+d/2, top=y+h/2 }
+    if index(r.x0)~=index(r.x1) or index(r.z0)~=index(r.z1) then r.buckets={} end
     for ix=index(r.x0),index(r.x1) do
         for iz=index(r.z0),index(r.z1) do
-            table.insert(s.blocks[(ix-1)*6+iz],r)
+            local key=(ix-1)*6+iz
+            table.insert(s.blocks[key],r)
+            if r.buckets then table.insert(r.buckets,key) end
         end
     end
     return id,r
@@ -141,6 +149,8 @@ function city.vehicle_spawns(layout)
             local side=if (row+col)%3==0 then -1 else 1
             local curb=row*STEP+side*4.85
             local vertical=(row+col)%2==0
+            -- The disused east-west street is now the bell square.
+            if row==2 and col==1 then curb=3*STEP-4.85 end
             -- The south driveway opens onto the north parking lane.
             -- Leave half a car length beyond each flared edge.
             if not vertical and side<0 then
@@ -170,7 +180,7 @@ function city.district(x,z)
     end
     if x >= STEP*2 then return "East Docks" end
     if x < -STEP then return "Lido Gardens" end
-    if x>=0 and x<STEP and z>=STEP and z<2*STEP then return "Old Town" end
+    if townPlan.quarter(math.floor(x/STEP),math.floor(z/STEP)) then return "Old Town" end
     if z > STEP or z < -STEP then return "Old Meridian" end
     return "Civic Center"
 end
@@ -473,12 +483,15 @@ local function plantBlock(s,ix,iz,x,z,plaza,garden,pad,lawns)
             shrubBed(s,x+side*3.4,z+side*15.5,turn*.05,1.1,turf,area)
             if garden then shrubBed(s,x+side*15.7,z-side*4.8,math.pi*.5,1,turf,area) end
         end
+    elseif ix==0 and iz==2 then
+        streetTree(s,11.5,115,turn,scale,nil)
+        shrubBed(s,12.5,118.6,turn*.05,.87,nil)
+    elseif ix==1 and iz==1 then
+        streetTree(s,88,69,turn,scale,nil)
+        shrubBed(s,87.7,72.8,turn*.05,.7,nil)
     elseif not pad and ix<2 and (ix+iz)%2==0 then
         -- Behind the houses, in the furnishing strip inside the sidewalk loop.
-        -- Opposite the gate the two inns have doors close to the curb.
-        -- Plant towards the middle of the block, clear of both approaches.
-        local dx=if ix==0 and iz==2 then 3.3+noise(s.seed,ix,iz,83)
-            else 7.5+2.5*noise(s.seed,ix,iz,83)
+        local dx=7.5+2.5*noise(s.seed,ix,iz,83)
         if ix%2==0 then dx=-dx end
         streetTree(s,x+dx,z-17.9,turn,scale,nil)
         shrubBed(s,x-dx,z-17.6,0,scale,nil)
@@ -677,17 +690,19 @@ function city.build(seed,data,baked)
             local pad = (ix==2 and iz==0) or (ix==-3 and iz==-2)
             local plaza = ix==0 and iz==0
             local garden = (ix==-2 and iz==1) or (ix==1 and iz==-2)
+            local quarter = townPlan.quarter(ix,iz)
             if pad then helipad(x,z)
             elseif plaza or garden then park(s,x,z,plaza,lawns)
             elseif ix==2 then docks(s,x,z,ix,iz,seed)
             elseif (ix==-1 or ix==0 or ix==1) and (iz==-1 or iz==0) then office(s,x,z,ix,iz,seed)
-            elseif ix==0 and iz==1 then oldTown.build(s,x,BLOCK_Y,z,groundFloor,obstacle,lotSeed)
+            elseif quarter then oldTown.build(s,ix,iz,x,BLOCK_Y,z,groundFloor,obstacle,lotSeed)
             else hotel(s,x,z,ix,iz,seed) end
             plantBlock(s,ix,iz,x,z,plaza,garden,pad,lawns)
             -- The two walking lanes stay on the flat of the pavement.
             local reach=STEP/2-8
             local y=sidewalk.height
-            table.insert(s.walkLoops,{v(x-reach,y,z-reach),v(x+reach,y,z-reach),v(x+reach,y,z+reach),v(x-reach,y,z+reach)})
+            table.insert(s.walkLoops,if quarter then townPlan.walk(quarter,y) else
+                {v(x-reach,y,z-reach),v(x+reach,y,z-reach),v(x+reach,y,z+reach),v(x-reach,y,z+reach)})
             if plaza or garden then
                 -- In a lawn the trunks and their grates sit beside the diagonal paths.
                 local treeZ=if garden then 9 else 13

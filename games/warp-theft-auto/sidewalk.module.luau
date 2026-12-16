@@ -2,6 +2,7 @@
 -- private forecourts and the doorway threshold. Only the outer 1.5 m
 -- contains ramps. Pedestrians walk on the level at 7.6..8.4 m from the axis.
 local sidewalk = {step=56, height=.12}
+local town = require("old_town_plan")
 local STEP, H, KERB = sidewalk.step, sidewalk.height, 6
 local WIDTH, RISE = STEP-2*KERB, 1.5
 local v = vector.create
@@ -39,6 +40,7 @@ end
 
 function sidewalk.at(x,z)
     if math.max(math.abs(x),math.abs(z))>=STEP*3 then return 0 end
+    if x>=7.5 and x<=104.5 and z>=63.5 and z<=160.5 then return H end
     local ix,iz=math.floor(x/STEP),math.floor(z/STEP)
     local dx=WIDTH/2-math.abs(x-(ix+.5)*STEP)
     local dz=WIDTH/2-math.abs(z-(iz+.5)*STEP)
@@ -137,6 +139,10 @@ end
 
 function sidewalk.build()
     local slabs={}
+    -- One level district replaces the four pads and both interior roads.
+    -- Retain the perimeter kerbs and their lowered corner crossings.
+    local historic=world.spawn("cube",{pos=v(56,H/2,112),size=v(97,H,97),
+        color="#c9ab88",surface=24,tag="city",solid=true})
     local tiles={positions={},normals={},indices={},color="#61666a",surface=0}
     local stone={positions={},normals={},indices={},color="#dfd5ba"}
     local sides={v(1,0,0),v(-1,0,0),v(0,0,1),v(0,0,-1)}
@@ -144,10 +150,14 @@ function sidewalk.build()
         for iz=-3,2 do
             local center=v((ix+.5)*STEP,0,(iz+.5)*STEP)
             local size=WIDTH-2*RISE
-            slabs[(ix+3)*6+iz+4]=world.spawn("cube",{pos=center+v(0,H/2,0),size=v(size,H,size),
+            local old=town.quarter(ix,iz)
+            slabs[(ix+3)*6+iz+4]=if old then historic else world.spawn("cube",{pos=center+v(0,H/2,0),size=v(size,H,size),
                 color=tiles.color,surface=0,tag="city",solid=true})
             local drive=sidewalk.driveway(ix,iz)
-            for _,inward in sides do edge(tiles,stone,center,inward,drive) end
+            for _,inward in sides do
+                if old and town.quarter(ix-inward.x,iz-inward.z) then continue end
+                edge(tiles,stone,center,inward,drive)
+            end
         end
     end
     assert(world.mesh({tiles,stone},{tag="sidewalk",solid=false}))

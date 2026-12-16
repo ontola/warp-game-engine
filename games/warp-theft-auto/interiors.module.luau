@@ -4,6 +4,7 @@ local city = require("world")
 local room = require("room")
 local architecture = require("architecture")
 local oldTown = require("old_town")
+local shells = require("building_shell")
 local don = require("biscotti")
 local interiors = {}
 local ENTER, LEAVE, OPEN = 4.5, 7, 1.25
@@ -16,7 +17,19 @@ function interiors.new(buildings)
 		lots[key] = lots[key] or {}
 		table.insert(lots[key], b.id)
 		if b.annexes then
-			for _,lot in b.annexes do table.insert(lots[key],lot.id) end
+			for _,lot in b.annexes do
+				-- A former street can run through the middle of a house.
+				-- Include both the room and its approach on either side.
+				local x0,x1=lot.base.x0-4,lot.base.x1+4
+				local z0,z1=lot.base.z0-4,lot.base.z1+4
+				for ix=math.floor(x0/city.STEP),math.floor(x1/city.STEP) do
+					for iz=math.floor(z0/city.STEP),math.floor(z1/city.STEP) do
+						local k=city.block_index(ix*city.STEP,iz*city.STEP)
+						lots[k] = lots[k] or {}
+						table.insert(lots[k],lot.id)
+					end
+				end
+			end
 		end
 		local surface = b.proxySurface or world.get(b.shell).surface
 		local look = b.color .. tostring(surface)
@@ -176,9 +189,12 @@ function interiors.release(stream,b)
 	b.leaves,b.slide,b.mats,b.floorFinish=nil,nil,nil,nil
 	stream.contacts[id]=nil
 	local intact=b.damage~=4
-	if b.shutter then world.set(b.shutter,{visible=intact}) end
-	world.set(b.shell,{size=vector.create(b.w,b.h,b.d),visible=intact,solid=intact,
-		hide_views=stream.riders[b.lift] or 0,coverage=false})
+	if b.shutter then
+		shells.expose(b,false)
+	else
+		world.set(b.shell,{size=vector.create(b.w,b.h,b.d),visible=intact,solid=intact,
+			hide_views=stream.riders[b.lift] or 0,coverage=false})
+	end
 	if b.court then
 		for _,wing in b.court.wings do world.set(wing.id,{visible=intact,solid=intact}) end
 	end

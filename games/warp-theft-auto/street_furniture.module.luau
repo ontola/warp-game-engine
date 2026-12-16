@@ -151,6 +151,11 @@ function furniture.build(city, step, noise, blockIndex)
                     if basket then bin(city,basket,-towardsRoad) end
                 end
 
+                -- Inside the pedestrian district keep the public lighting
+                -- and bins, without signs or parking equipment for old roads.
+                if (vertical and street==1 and (block==1 or block==2))
+                    or (not vertical and street==2 and (block==0 or block==1)) then continue end
+
                 local curb = start-towardsRoad*6.9
                 local at = function(along) return curb+tangent*along end
                 -- Right-hand traffic: the lane beside this kerb drives along

@@ -237,8 +237,8 @@ Start with the [passenger script](story_passenger.module.luau), [checkpoint race
 
 ## How the city works
 
-- **Old Town.** Walk one block south from Exchange Clock. The terracotta block on the map has two inns flanking a stone arch on its south side. A lane connects the clock to the arch through a small square. Look for the grocer on the west side, the espresso bar on the east and two cottages at the north end. Each of the six ground floors has its own entrance. The upper windows, balconies and rooftop pergola are exterior details.
-- **Lane doors.** [Old Town](old_town.module.luau) keeps both street addresses and adds four rooms after the tower IDs. The seed varies the building angles, dimensions, plaster and roof heights. Each angled outline supplies the occupied walls, entrance, landing bounds and room lookup. The four shuttered doors open within 2.6 m on foot. Their interiors disappear after the last visitor leaves the room and moves more than 4 m from the door. They share the four-room pool with street lobbies and tower floors. Each row of three buildings shares one damage state. The square and arch stand independently.
+- **Old Town.** Walk south from Exchange Clock. Pass the market fountain and the stone gate, then take the left fork to the bell tower. You can walk through its arches in either direction. The four former blocks share a level pavement from the clock to the waterfront. Follow the winding lanes on the map past the grocers, cafés and harbour inns. The eight inns and twenty smaller houses and shops each have a walkable ground floor. Upper windows and roof terraces are exterior details.
+- **Streets and entrances.** The [district plan](old_town_plan.module.luau) supplies plots, pedestrian circuits, paving and map strokes. Ambient traffic and getaway routes use the surrounding roads. The seed varies the building angles, dimensions, plaster and roof heights. Every property keeps a stable address. The twenty lane rooms follow the tower IDs. A property crossing a former street registers its contacts and door approach in both grid cells. Ground floors and upper walls share a single solid box while vacant. Within 2.6 m of a shutter, the box shrinks to the upper storeys and the occupied room supplies its own walls. Furnishings disappear after the last visitor leaves the room and moves more than 4 m from the door. All interiors share the four-room pool. Each inn and its row share one damage state. The market, gate and bell tower stand independently.
 
 - **Architecture.** In Lido Gardens, look for a short green canopy and two wings around an open court. Walk past the dining table and the sofa to the bathroom. One wing has three steps up to the kitchen. The other has a sleeping loft over a study. The wings swap sides with the lot seed. The Civic Center has meeting rooms and open offices, including a wedge-shaped tower. The Old Meridian hotel facing the park has rounded corners and a rooftop setback. In East Docks the stacks mark a factory with presses and conveyors. Other sheds hold storage racks.
 - **Generating a lot.** `architecture.module.luau` selects a use from the district, frontage and seed. The game builds shells and roof contacts in `init` using [Warp's building kit](../../engine/docs/building.md). Empty courts remain open to pedestrians, traffic and flight queries. The street entrance loads both wings together. Multiple visitors share that room. Flying past a building requests no furnishings. A common library of shapes, materials and furniture meshes stays warm to avoid graphics rebuilds. Furniture placement, partitions, resident activities, contact shadows and lighting belong to the visit. The lift serves the upper floors in Meridian Tower. Other towers have enterable ground floors and exterior upper storeys.
@@ -259,13 +259,14 @@ The seed controls lot dimensions, building heights, facade palettes, rooflines a
 
 ## Reproduce the playtests
 
-To check the architecture, walk all 52 street entrances and four lane doors, climb
+To check the architecture, walk all 52 street entrances and twenty lane doors, climb
 the apartment steps, and test a fast flight over the blocks, run the tests
 below. The visual tour also captures a fixed aerial view after warmup and
 lets the camera adapt to indoor lighting.
 
 ```sh
 cargo test --locked -p warp --test footprint --test building --test theft_auto_architecture --test theft_auto_old_town --test theft_auto_ruins --test hill_town
+warp script games/warp-theft-auto games/warp-theft-auto/scripts/old-town-streets.json --seed 1948 --out build/old-town-streets
 warp script games/warp-theft-auto games/warp-theft-auto/scripts/old-town.json --seed 1948 --out build/old-town
 warp script games/warp-theft-auto games/warp-theft-auto/scripts/architecture.json --seed 1948 --out build/architecture
 ```

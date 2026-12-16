@@ -361,7 +361,9 @@ fn clearing_one_old_town_row_releases_only_its_rooms_and_roof_contacts() {
             local t,s=state.city.oldTown,state.interiors
             assert(s.count==2)
             for id,b in t.rooms do
-                if b.side<0 then
+                if b.quarter then
+                    assert(b.damage==0 and not s.active[id] and world.get(b.shell).solid)
+                elseif b.side<0 then
                     assert(not s.active[id] and not world.get(b.shell).solid and not world.get(b.shutter).visible)
                     assert(math.abs(testCity.roof(state.city,b.x,b.z,0)-b.y)<.01)
                 else

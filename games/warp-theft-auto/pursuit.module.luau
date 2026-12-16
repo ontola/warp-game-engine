@@ -11,10 +11,10 @@ local CITY = {tag="city"}
 local TRACK_SECONDS = 5
 
 -- Right-hand lanes. The first run heads north from the bank on Exchange.
--- Air response shadows a different circuit along the eastern docks.
+-- Stay on the ring around Old Town. Air response shadows the eastern docks.
 local function circuit(air)
-	local left, right = if air then step else 0, if air then 3*step else 2*step
-	local north, south = if air then -2*step else -step, 2*step
+	local left, right = if air then 2*step else 0, if air then 3*step else 2*step
+	local north, south = if air then -2*step else -step, if air then 2*step else 3*step
 	local lane = 1.8
 	local nw, ne = v(left+lane,0,north+lane),v(right-lane,0,north+lane)
 	local sw, se = v(left+lane,0,south-lane),v(right-lane,0,south-lane)
@@ -26,7 +26,9 @@ local function startLane(fleet, path)
 	for i,goal in path do
 		local from = path[(i-2)%4+1]
 		local dir = vector.normalize(goal-from)
+		local length = vector.magnitude(goal-from)
 		for _,distance in {32,42,20,58,78,94} do
+			if distance>=length-5.4 then continue end
 			local pos = goal-dir*distance
 			local free = true
 			for _,other in fleet.vehicles do

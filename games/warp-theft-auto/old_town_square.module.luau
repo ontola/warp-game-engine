@@ -147,7 +147,7 @@ local function stall(p,solid)
 	end
 end
 
-local function cafe(p,solid)
+local function cafe(p,solid,shade)
 	-- A shaded table and two chairs leave a clear path to the counter.
 	solid(p+Y*.41,.96,.82,.96)
 	solid(p+Y*1.63,.085,1.64,.085)
@@ -159,7 +159,7 @@ local function cafe(p,solid)
 		local l,r=radial(i-1,12)*1.32,radial(i,12)*1.32
 		local a,b=p+l+Y*2.15,p+r+Y*2.15
 		local apex=p+Y*2.75
-		local color=if i%2==1 then cream else "#c54931"
+		local color=if i%2==1 then cream else shade or "#c54931"
 		M.face(color,nil,apex,b,a)
 		M.face(color,nil,apex-Y*.025,a-Y*.025,b-Y*.025)
 		M.face(color,nil,a,b,b-Y*.16,a-Y*.16)
@@ -193,6 +193,31 @@ local function planter(p,solid)
 	end
 end
 
+-- Hang festival flags between iron standards so changing a house doesn't
+-- leave the end of a cable suspended in midair.
+local function flags(a,b,solid)
+	for _,foot in {a,b} do
+		solid(foot+Y*2.39,.16,4.78,.16)
+		M.turn(foot,.145,.45,.124,olive,6)
+		M.turn(foot+Y*.45,.072,4.33,.052,iron,6)
+		M.turn(foot+Y*4.78,.104,.18,0,brass,6)
+	end
+	local function rope(t)
+		return a+(b-a)*t+Y*(4.68-2.6*t*(1-t))
+	end
+	local count=math.floor(vector.magnitude(b-a)/.68)
+	local palette={cream,"#b73f2d","#387876","#f1a434"}
+	for i=1,count do
+		local start,last = rope((i-1)/count),rope(i/count)
+		M.beam(start,last,.024,iron)
+		local l,r=rope((i-.87)/count),rope((i-.13)/count)
+		local tip=(l+r)*.5+v(.045,-.55,.064)
+		local color=palette[1+i%4]
+		M.face(color,nil,l,r,tip)
+		M.face(color,nil,r-Y*.01,l-Y*.01,tip-Y*.01)
+	end
+end
+
 function square.build(s,x,y,z,obstacle)
 	local p = v(x,y+.01,z)
 	-- obstacle also feeds the roof query. Only register ground-supported
@@ -206,6 +231,20 @@ function square.build(s,x,y,z,obstacle)
 	cafe(p+v(3.60,0,2.42),solid)
 	gateway(p+Z*16.3,solid)
 	for _,k in {-1,1} do planter(p+v(k*3.54,0,-4.24),solid) end
+	-- The bell square and the narrow streets have different sightlines.
+	-- Leave the through routes open and group stalls in the wider pockets.
+	local function at(x,z) return v(x,y+.01,z) end
+	for _,q in {{46,100},{65.4,102.2},{49.7,119},{58.5,124.4},{88.2,105.5},
+			{51.4,72.7},{87.6,79},{34,135.3},{66,134.5},{90.2,143.5}} do
+		planter(at(q[1],q[2]),solid)
+	end
+	cafe(at(48.9,102.6),solid,"#397869")
+	cafe(at(65.2,105.5),solid)
+	stall(at(52,124),solid)
+	flags(at(47,104.7),at(47.8,113.8),solid)
+	flags(at(61.2,103.3),at(68,107.8),solid)
+	flags(at(53,72.6),at(63.3,72.2),solid)
+	flags(at(24,145.8),at(33.7,145.2),solid)
 	M.flush()
 end
 

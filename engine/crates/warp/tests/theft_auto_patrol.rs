@@ -252,6 +252,30 @@ fn only_a_witnessed_civilian_casualty_reaches_dispatch() {
 }
 
 #[test]
+fn old_town_dispatch_uses_the_perimeter_and_continues_on_foot() {
+    let mut game = patrol();
+    eval(&mut game, r#"
+        local p=state.fleet.players[2]
+        world.place(p.body,vector.create(56,.97,112))
+        p.pending,p.callAt=1,game.time()
+    "#);
+    tick(&mut game, 3);
+    eval(&mut game, "state.fleet.players[2].dispatchAt=game.time()");
+    for _ in 0..60 {
+        tick(&mut game, 10);
+        eval(&mut game, r#"
+            local f=state.fleet
+            local car=f.vehicles[assert(f.internalAffairs).index]
+            assert(car.pos.x<6 or car.pos.x>106 or car.pos.z<62 or car.pos.z>162,"on the square")
+        "#);
+        if game.luau("return state.fleet.internalAffairs.pos~=nil").unwrap()=="true" {
+            return;
+        }
+    }
+    panic!("the Old Town unit never stopped at the perimeter");
+}
+
+#[test]
 fn internal_affairs_follows_the_accused_and_recalls_the_whole_unit() {
     let mut game = patrol();
     // The combat counter alone says nothing about eyewitnesses.

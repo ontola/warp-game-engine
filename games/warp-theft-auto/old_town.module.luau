@@ -1,5 +1,5 @@
--- Two historic street lots, each extended twice into the old yard. Keep the
--- original addresses for missions and give each lane door its own room.
+-- The street addresses stay stable for missions. Each lane door has
+-- its own room, including houses which straddle an old city grid line.
 local M = require("kit/masonry")
 local F = require("kit/footprint")
 local B = require("kit/building")
@@ -7,6 +7,9 @@ local shells = require("building_shell")
 local art = require("old_town_art")
 local rooms = require("old_town_rooms")
 local square = require("old_town_square")
+local plan = require("old_town_plan")
+local belfry = require("old_town_belfry")
+local pave = require("old_town_paving")
 local town = {}
 local v = vector.create
 local Y = v(0,1,0)
@@ -38,29 +41,30 @@ local function annex(s,owner,lot,obstacle)
 	lot.plan,lot.half = outline(lot,lot.w)
 	lot.door = point(lot,-lot.side*lot.w/2,0)
 	local rot = v(0,lot.yaw,0)
-	lot.shell,lot.base = obstacle(s,lot.x,lot.y+lot.h/2,lot.z,lot.w,lot.h,lot.d,lot.color,nil,{rot=rot})
+	local height=lot.top-lot.y
+	lot.shell,lot.base = obstacle(s,lot.x,lot.y+height/2,lot.z,lot.w,height,lot.d,lot.color,nil,{rot=rot})
+	bounds(lot,lot.base,lot.plan,lot.half)
+	owner.top=math.max(owner.top,lot.top)
 	lot.shutter = world.spawn("cube",{pos=lot.door+Y*1.27,rot=rot,size=v(.12,2.54,2),
 		color="#325954",solid=false,tag="scenery"})
 	table.insert(owner.annexes,lot)
 end
 
 local function house(s,owner,lot,obstacle)
-	local h = lot.top-lot.y-lot.h
-	local id,hit = obstacle(s,lot.x,lot.top-h/2,lot.z,lot.w,h,lot.d,lot.color,nil,{rot=v(0,lot.yaw,0)})
 	if lot.index==1 then
-		shells.body(owner,lot.color,nil,id,hit)
+		local h = lot.top-lot.y-lot.h
+		shells.body(owner,lot.color,nil,obstacle(s,lot.x,lot.top-h/2,lot.z,lot.w,h,lot.d,lot.color))
 	else
-		-- Both boxes are wholly inside this one city block. The broad phase
-		-- uses the rotated bounds, the landing query uses the exact outline.
-		for _,r in {lot.base,hit} do bounds(lot,r,lot.plan,lot.half) end
-		shells.part(owner,id,hit)
+		annex(s,owner,lot,obstacle)
 	end
-	-- Three overlapping-width contacts follow the tile pitch to its ridge.
+	-- Nested contacts follow the tile pitch to its ridge. The shallower
+	-- outlying roofs can use two tiers instead of the market's three.
 	-- A single flat box would let a landing helicopter sink through the roof.
 	if lot.rise then
-		local step = lot.rise/3
-		for i=1,3 do
-			local width = lot.w*(1-(i-.5)/3)
+		local tiers = if lot.quarter then 2 else 3
+		local step = lot.rise/tiers
+		for i=1,tiers do
+			local width = lot.w*(1-(i-.5)/tiers)
 			local proxy,r = obstacle(s,lot.x,lot.top+(i-.5)*step,lot.z,width,step,lot.d,lot.color,nil,
 				{rot=v(0,lot.yaw,0),visible=false})
 			if lot.yaw~=0 then bounds(lot,r,outline(lot,width)) end
@@ -106,8 +110,38 @@ local function washing(t,a,b)
 	M.finish()
 end
 
-function town.build(s,x,y,z,groundFloor,obstacle,lotSeed)
-	local t = {x=x,z=z,houses={},rooms={}}
+local function districtRow(s,y,name,ix,iz,side,row,groundFloor,obstacle,lotSeed)
+	local owner
+	for i,site in row do
+		local seed = lotSeed(s.seed,ix,iz,270+i+side*7)
+		local x,z,index,yaw,w,d,levels = table.unpack(site)
+		local lot = {x=x,y=y,z=z,w=w,d=d,h=4.2,index=index,seed=seed,side=side,
+			quarter=name,damage=0,yaw=yaw,color=plaster[1+seed%#plaster]}
+		if index==1 then
+			owner = groundFloor(s,"hotel",x,z,w,d,lot.color,32,seed,"hotel")
+			owner.annexes,owner.masonry = {},{}
+			lot.id,lot.door = owner.id,owner.door
+		else
+			-- Vary the individual plots without moving the street junctions.
+			lot.w += .32*((seed%71)/70-.5)
+			lot.yaw += .054*((seed%53)/52-.5)
+			lot.use = if index==3 then "cottage" elseif side<0 then "grocer" else "espresso"
+		end
+		lot.top = lot.y+lot.h+3.1*levels
+		if (i+side+iz)%4~=0 then lot.rise = 1.12+.09*(seed%4) end
+		house(s,owner,lot,obstacle)
+	end
+end
+
+function town.build(s,ix,iz,x,y,z,groundFloor,obstacle,lotSeed)
+	local name = plan.quarter(ix,iz)
+	if name~="market" then
+		for i,row in plan.rows[name] do
+			districtRow(s,y,name,ix,iz,2*i-3,row,groundFloor,obstacle,lotSeed)
+		end
+		return
+	end
+	local t = {x=56,z=112,houses={},rooms={},lanes=plan.lanes,strokes=plan.strokes()}
 	s.oldTown = t
 	rooms.warm()
 	for _,side in {-1,1} do
@@ -123,6 +157,7 @@ function town.build(s,x,y,z,groundFloor,obstacle,lotSeed)
 				lot.w,lot.d = 11.6+.65*u,11.6
 				owner = groundFloor(s,"hotel",lot.x,lot.z,lot.w,lot.d,lot.color,32,seed,"hotel")
 				owner.annexes,owner.masonry = {},{}
+				owner.market = true
 				lot.id,lot.door = owner.id,owner.door
 			else
 				lot.x = x+side*(if shop then 11.15 else 9.65)+(u-.5)*.8+(if shop then 0 else .8)
@@ -130,7 +165,6 @@ function town.build(s,x,y,z,groundFloor,obstacle,lotSeed)
 				lot.w,lot.d = (if shop then 9.6 else 11)+.85*u,7.8+.4*(seed%19)/19
 				lot.yaw = if shop then .09+.094*u else -.14-.088*u
 				lot.use = if not shop then "cottage" elseif side<0 then "grocer" else "espresso"
-				annex(s,owner,lot,obstacle)
 			end
 			-- A shorter west inn and a rooftop garden interrupt the two rows.
 			local levels = if index==1 then (if side<0 then 2 else 3)
@@ -142,6 +176,8 @@ function town.build(s,x,y,z,groundFloor,obstacle,lotSeed)
 	end
 	washing(t,t.houses[2],t.houses[5])
 	square.build(s,x,y,z,obstacle)
+	belfry.build(s,56,y,112,obstacle)
+	pave.build(y)
 end
 
 function town.register(t,last)
@@ -160,7 +196,7 @@ function town.open(stream,lot)
 	for _,edge in lot.plan.edges do
 		local inset = edge.normal*.1
 		local a,b = edge.a-inset,edge.b-inset
-		if edge.normal.x*(-lot.side)>.9 then
+		if vector.dot(edge.normal,v(-lot.side*math.cos(lot.yaw),0,lot.side*math.sin(lot.yaw)))>.99 then
 			for _,id in B.opening({a=a,b=b},lot.y,lot.h,.2,nil,2,0,2.55,opts) do
 				table.insert(ids,id)
 			end
@@ -169,8 +205,7 @@ function town.open(stream,lot)
 		end
 	end
 	rooms.build(lot,ids,panels)
-	world.set(lot.shell,{visible=false,solid=false})
-	world.set(lot.shutter,{visible=false})
+	shells.expose(lot,true)
 	lights.room(lot.id,{min=v(lot.x,lot.y,lot.z)-lot.half,max=v(lot.x,lot.y+lot.h,lot.z)+lot.half,
 		entities=ids,panels=panels})
 	stream.active[lot.id] = ids
