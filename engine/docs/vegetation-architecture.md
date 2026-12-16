@@ -81,7 +81,10 @@ voxel renderer for failures or change the live procedural forest.
   height in model space. With a two-pixel tolerance this is roughly 48
   pixels tall, or 24 in lit forward rendering at one pixel. The untextured
   minimum renderer skips this cut because it cannot apply the alpha mask.
-  Shadows follow the scene's existing shadow LOD policy.
+  Under the default [sun shadow policy](rendering.md#sun-shadows), a
+  fitted tree depth map carries the shadows past the camera levels.
+  It includes trees in mutable slots and follows changes of mesh. The
+  nearby maps still draw animated foliage.
 
 Run `cargo run --locked -p assets --example tree_strips -- OUT_DIR` to
 compare the phone geometry, full boxes and fitted strips in a fixed view.

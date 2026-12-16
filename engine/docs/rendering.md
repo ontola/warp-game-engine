@@ -132,6 +132,10 @@ geometry, voxel splats, proxies) casts into:
   shadow caster moved inside it, so the shadow of a rider or a car far from
   the camera stays under it instead of trailing up to eight frames behind.
   Rust games leave it off until its cost in their scenes is measured.
+  Shadow lists reserve room for the largest possible mesh in every
+  mutable slot, including slots already occupied at upload. When levels
+  use a separate shared map, the same sample up the sun ray accounts
+  for distant blockers on both sides of each detail transition.
 - **The shared map** (4096 texels, about 180 m around the focus), behind the
   levels. In streamed GPU-forest worlds it is cached: its projection snaps to
   whole texels, so camera movement scrolls the retained depth, and
@@ -180,6 +184,19 @@ static-depth seed and dynamic source pass. The split is not a world-page
 cache: forest culling and voxel-splat generation still run on redraws. Raw
 split/full depth is tested for still frames, wind and population changes.
 
+
+Baked woodland in the visibility-buffer renderer gets a fitted, camera-
+independent depth map of the trees when there is no stage, paged or live
+forest shadow system. It holds the alpha-tested rest pose in a single
+2048 × 2048 layer (16 MiB plus caster buffers) shared by the views.
+The renderer recognizes registered tree meshes and the atlas used by
+[distant strips](vegetation-architecture.md#distant-tree-strips).
+Only slots currently occupied by those trees contribute. Swapping a tree
+for a prop removes the old shadow. Moving a prop or changing the camera
+does not redraw the layer. The renderer compares daylight against the
+last baked direction, allowing a small angular drift that decreases as
+the sun approaches the horizon. Terrain and canopy visibility still apply.
+Forward rendering skips this map.
 
 Games can set `Scene::stage_sun = true` for a camera-independent sun-shadow
 cache of the generated level. It renders source geometry/alpha once before the

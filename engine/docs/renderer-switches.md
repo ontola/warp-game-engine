@@ -60,7 +60,7 @@ Use these to compare against the old path. All of them are the normal route.
 
 | Variable | Default |
 | --- | --- |
-| `KERN_FAR_SUN_SHADOW` | On for `Scene::stage_sun` scenes and (camera-anchored) for streamed GPU-forest worlds; `0` off, `1` forces the older foliage-oriented fit. `KERN_FAR_SUN_LOD`, `KERN_FAR_SUN_REACH` (m, default 1024) tune it. |
+| `KERN_FAR_SUN_SHADOW` | On for `Scene::stage_sun` scenes, baked woodland in the full renderer (fitted to tree meshes) and streamed GPU-forest worlds (camera-anchored); `0` off, `1` forces the older foliage-oriented fit. `KERN_FAR_SUN_LOD`, `KERN_FAR_SUN_REACH` (m, default 1024) tune it. |
 | `KERN_WORLD_TERRAIN_VISIBILITY` | `Scene::world_terrain_visibility`. `KERN_TERRAIN_NODE_BUDGET` caps its traversal. |
 | `KERN_SIMPLE_LIGHTING`, `KERN_SIMPLE_CULL` | The scene's graphics settings (`terrain_fly` turns simple lighting on). |
 | `KERN_COMPACT_SHADE` | `1`: the compact shade pass (simple lighting plus game surfaces and sun shadows) even where the GPU binds enough textures for the full one. The Android phone host turns it on. |

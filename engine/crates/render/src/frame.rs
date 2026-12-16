@@ -219,6 +219,36 @@ impl FrameResources {
 pub(crate) mod texture_mips;
 
 pub const MAX_VISIBLE: u32 = 4 << 20;
+
+/// Upper bound for a shadow pass's visible cluster list. A pooled slot may
+/// change mesh after upload, even when it started occupied. Empty owners
+/// outside pools (e.g. GPU particles) can also acquire any scene mesh.
+pub(crate) fn shadow_capacity(scene: &Scene, owners: Option<&[bool]>) -> u32 {
+    let largest = scene.meshes.iter().map(|m| m.cluster_count).max().unwrap_or(1);
+    let mut pooled = vec![false; scene.instances.len()];
+    for range in scene.dynamic_instances.iter().chain(&scene.tree_wind_ranges) {
+        let end = range.end.min(pooled.len());
+        if range.start < end {
+            pooled[range.start..end].fill(true);
+        }
+    }
+    let mut count = 0u64;
+    for (id, instance) in scene.instances.iter().enumerate() {
+        if (!pooled[id] && instance.flags & crate::scene::NO_SHADOW != 0)
+            || owners.is_some_and(|mask| !mask.get(id).copied().unwrap_or(false))
+        {
+            continue;
+        }
+        let clusters = if pooled[id] || instance.cluster_count == 0 {
+            largest.max(instance.cluster_count)
+        } else {
+            instance.cluster_count
+        };
+        count += u64::from(clusters);
+    }
+    count.clamp(1, u64::from(MAX_VISIBLE)) as u32
+}
+
 /// Albedo array resolution: the Poly Haven sets are 2K.
 /// Side of every albedo array layer; `screen::Screen` draws layers at this size.
 pub const TEXTURE_SIZE: u32 = if SMALL_TEXTURES { 512 } else { 2048 };
@@ -2846,7 +2876,7 @@ impl Renderer {
         let world_visibility=crate::world_visibility::Resources::new(gpu,scene,&height_view)
             .expect("world terrain visibility resources");
         startup.mark("world_terrain_hierarchy");
-        let far_sun=crate::far_sun::Resources::new(gpu,scene);
+        let far_sun=crate::far_sun::Resources::new(gpu,scene,vb);
         startup.mark("far_sun_resources");
         let foliage_sun_pages=crate::foliage_sun_pages::Resources::new(gpu,scene).expect("foliage sun pages");
         // The terrain hierarchy is built once; the sun page table is copied in
@@ -3655,14 +3685,7 @@ impl Renderer {
             near_shadows: Default::default(),
             cluster_views: Default::default(),
             color_diagnostics: Default::default(),
-            // Upper bound: all clusters of all shadow-casting instances. An
-            // empty instance (a reserved slot, a GPU-driven particle) may later
-            // hold any mesh, so it counts as the largest one.
-            shadow_capacity: {
-                let largest = scene.meshes.iter().map(|m| m.cluster_count as u64).max().unwrap_or(1);
-                scene.instances.iter().filter(|i| i.flags & crate::scene::NO_SHADOW == 0)
-                    .map(|i| if i.cluster_count == 0 { largest } else { i.cluster_count as u64 }).sum::<u64>().clamp(1, MAX_VISIBLE as u64) as u32
-            },
+            shadow_capacity: shadow_capacity(scene, None),
         };
         if crate::switches::CULL_PROFILE.on() {cull_profile(scene);}
         let pipeline_cache=gpu.persist_pipeline_cache();
@@ -5907,7 +5930,7 @@ impl Renderer {
         let mut far_targets=self.far_sun_targets.lock().unwrap();
         if let Some((projection,true))=far_projection {
             let target=far_targets.get_or_insert_with(||self.view_targets_capacity(gpu,"far static sun",self.far_sun.capacity,RasterPass::Sun,false));
-            let size=crate::far_sun::SIZE as f32;
+            let size=self.far_sun.size as f32;
             let mut vu=view_uniform(projection.vp,projection.eye,size/(2.*projection.extent),
                 [far_lod,1.,1.,self.far_sun.capacity as f32],[size;4],light.alpha_cut);
             configure_sun_terrain_error(&mut vu,self.sun_terrain_error);
@@ -6204,7 +6227,7 @@ impl Renderer {
             // when it is redrawn, so its presence never changes the shared cut
             // (and with it the cached main sun map) from frame to frame.
             if let Some((projection,_))=far_projection.filter(|_|self.far_sun.anchored) {
-                consumers.push(crate::foliage_select::ConsumerView::shadow(crate::part_wind::AnimationView {view_projection:projection.vp,viewport:[crate::far_sun::SIZE;2]}));
+                consumers.push(crate::foliage_select::ConsumerView::shadow(crate::part_wind::AnimationView {view_projection:projection.vp,viewport:[self.far_sun.size;2]}));
             }
             // A camera cut needs deeper refinement than last frame's readback
             // says; encode the full round bound until the GPU reports again.
@@ -6455,10 +6478,10 @@ impl Renderer {
             // Streamed worlds: the GPU forest casts into the anchored map once
             // per redraw, not every frame.
             if let (true,Some((projection,_)),Some(forest))=(self.far_sun.anchored,far_projection,self.voxel_forest.as_ref().filter(|f|f.casts_sun())) {
-                let texel=2.*projection.extent/crate::far_sun::SIZE as f32;
+                let texel=2.*projection.extent/self.far_sun.size as f32;
                 let planes=view_uniform(projection.vp,projection.eye,1.,[0.;4],[0.;4],0.).planes;
                 forest.render_sun(gpu,&mut enc,&shadow_t.foliage_selection,crate::voxel_forest::SunSplatView {
-                    damage:None,depth:&self.far_sun.target,view_proj:projection.vp,planes,direction:light.sun_dir,texel_m:sun_voxel_m(texel,SHARED_SUN_VOXEL_M),map_size:crate::far_sun::SIZE},[None,None])?;
+                    damage:None,depth:&self.far_sun.target,view_proj:projection.vp,planes,direction:light.sun_dir,texel_m:sun_voxel_m(texel,SHARED_SUN_VOXEL_M),map_size:self.far_sun.size},[None,None])?;
             }
         }
         for (index,page) in page_plan.updates.iter().enumerate() {
@@ -7729,7 +7752,7 @@ impl Renderer {
             world_terrain_setup_cpu_ms:self.world_visibility.build_cpu_ms,
             far_sun_cache_updated:far_updated,
             far_sun_extent_m:far_projection.map_or(0.,|(p,_)|p.extent),
-            far_sun_texel_m:far_projection.map_or(0.,|(p,_)|2.*p.extent/crate::far_sun::SIZE as f32),
+            far_sun_texel_m:far_projection.map_or(0.,|(p,_)|2.*p.extent/self.far_sun.size as f32),
             far_sun_lod_pixels:if self.far_sun.enabled && sun_needed{far_lod}else{0.},
             foliage_sun_requested_pages:page_plan.requested,
             foliage_sun_resident_pages:page_plan.resident,
@@ -8429,6 +8452,48 @@ mod layout_tests {
     fn timestamp_overflow_fails_before_encoding_an_invalid_gpu_query() {
         let mut next = TIMESTAMP_CAPACITY;
         timestamp_pair(&mut next);
+    }
+
+    #[test]
+    fn shadow_capacity_covers_occupied_slots_after_remeshing() {
+        use super::shadow_capacity;
+        use crate::{scene::{MeshRef, Scene}, slots::Slots};
+        use glam::Affine3A;
+
+        let mut scene = Scene::default();
+        scene.meshes.push(MeshRef { first_cluster: 0, cluster_count: 1, sphere: [0.; 4] });
+        scene.meshes.push(MeshRef { first_cluster: 1, cluster_count: 6, sphere: [0.; 4] });
+        scene.add_instance(0, Affine3A::IDENTITY);
+        let mut trees = Slots::reserve(&mut scene, 2);
+        let occupied = trees.add(&mut scene, 0, Affine3A::IDENTITY).unwrap();
+        let mut grass = Slots::reserve(&mut scene, 1);
+        grass.add(&mut scene, 1, Affine3A::IDENTITY).unwrap();
+        grass.mark_no_shadow(&mut scene);
+
+        // One fixed cluster, a one-cluster strip that can switch to six,
+        // an initially empty slot and a noncaster which can be reused.
+        let capacity = shadow_capacity(&scene, None);
+        assert_eq!(capacity, 1 + 6 + 6 + 6);
+        assert_eq!(shadow_capacity(&scene, Some(&[false, true, false, true])), 12);
+        scene.instances[3].flags &= !crate::scene::NO_SHADOW;
+        trees.set(&mut scene, occupied, 1, Affine3A::IDENTITY);
+        trees.add(&mut scene, 1, Affine3A::IDENTITY).unwrap();
+        assert_eq!(shadow_capacity(&scene, None), capacity);
+        assert_eq!(scene.instances.iter().map(|i| i.cluster_count).sum::<u32>(), capacity);
+    }
+
+    #[test]
+    fn shadow_capacity_clamps_empty_and_oversized_passes() {
+        use super::{MAX_VISIBLE, shadow_capacity};
+        use crate::scene::{MeshRef, Scene};
+        use glam::Affine3A;
+
+        let mut scene = Scene::default();
+        scene.meshes.push(MeshRef { first_cluster: 0, cluster_count: u32::MAX, sphere: [0.; 4] });
+        scene.add_instance(0, Affine3A::IDENTITY);
+        scene.add_instance(0, Affine3A::IDENTITY);
+        assert_eq!(shadow_capacity(&scene, Some(&[false, false])), 1);
+        assert_eq!(shadow_capacity(&scene, None), MAX_VISIBLE);
     }
 
     #[test]

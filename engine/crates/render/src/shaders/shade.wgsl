@@ -2135,14 +2135,19 @@ fn distant_sun_visibility(p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>) -> f32
             // Compact architectural caches need half a texel of geometric
             // normal bias on grazing roofs; keep the forest policy unchanged.
             let architecture = far_sun.params.w > 0.5;
-            let bias = min(0.06, far_sun.params.x * select(0.1, 0.5, architecture));
+            // The compact woodland map resolves individual leaf cards.
+            // Offset by most of a texel to avoid striping on those cards.
+            let bias = select(min(0.06, far_sun.params.x * select(0.1, 0.5, architecture)),
+                              min(0.35, far_sun.params.x * 0.8), far_sun.params.w < 0.0);
             let receiver_n = select(n, plane_n, architecture);
             let c = far_sun.view_proj * vec4<f32>(p + (receiver_n + light.sun_dir.xyz) * bias, 1.0);
             let uv = c.xy * vec2<f32>(0.5,-0.5) + 0.5;
             if far_sun.params.w>0.5 {mapped=stage_sun_visibility(p,plane_n);}
             else {mapped = textureSampleCompareLevel(far_sun_tex, shadow_samp, uv, 0, c.z);}
         }
-        if fade <= 0.0 { return mapped; }
+        // The woodland cache contains trees only. Keep the existing
+        // distant terrain and canopy blockers in scenes that have them.
+        if fade <= 0.0 && far_sun.params.w >= 0.0 { return mapped; }
     }
     var fallback = 1.0;
     // vol_dims.w bit 4: no foliage and no heightfield, the march returns 1.
@@ -2153,6 +2158,7 @@ fn distant_sun_visibility(p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>) -> f32
     } else if gi.vol_dims.w != 0u && (gi.vol_dims.w & 4u) == 0u {
         fallback = transmittance(p + n * 0.2, light.sun_dir.xyz, 50.0);
     }
+    if far_sun.params.w < 0.0 { mapped = min(mapped, fallback); }
     return mix(mapped, fallback, fade);
 }
 
@@ -2248,19 +2254,18 @@ fn shadow_detail_receiver(p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>) -> f32
         weights[k] = near_level_weight(k, p);
         if weights[k] >= 1.0 { full = k; break; }
     }
+    // Separate levels have shallow sun boxes. Retain distant blockers
+    // from the shared map, lifted 3 m up the ray to avoid self-shadow.
+    // Apply this to both full and partial levels: the sample must still
+    // contribute just outside each full-coverage boundary. The unified
+    // clipmap already covers the scene's entire sun depth.
+    var blocker = 1.0;
+    if light.near_levels.y < 0.5 && levels > 0 && (full < levels || weights[levels - 1] > 0.0) {
+        blocker = shadow_filter(shadow_tex, light.shadow_view_proj, light.sky.w, p + light.sun_dir.xyz * 3.0, n, plane_n);
+    }
     var vis = 1.0;
     if full < levels {
-        // The clipmap's sun box is shallow: a ridge or forest far up the sun
-        // ray lies outside it, so trees on a mountain's shadow side caught
-        // full sun (Mancave sky test, Joep playtest 5). The shared map holds
-        // those; read it 3 m up the ray so its coarse copy of this very
-        // crown does not shade it again.
-        // One clipmap (near_levels.y): every level spans the scene's full
-        // sun depth, so the covering level already holds those casters.
-        vis = near_level_visibility(full, p, n, plane_n);
-        if light.near_levels.y < 0.5 {
-            vis = min(vis, shadow_filter(shadow_tex, light.shadow_view_proj, light.sky.w, p + light.sun_dir.xyz * 3.0, n, plane_n));
-        }
+        vis = min(blocker, near_level_visibility(full, p, n, plane_n));
     } else {
         vis = shadow_filter(shadow_tex, light.shadow_view_proj, light.sky.w, p, n, plane_n);
         // The outer map uses actual alpha-tested tree geometry, not the coarse
@@ -2274,7 +2279,10 @@ fn shadow_detail_receiver(p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>) -> f32
     }
     // Finer levels that cover p in part, coarsest first.
     for (var k = min(full, levels) - 1; k >= 0; k--) {
-        if weights[k] > 0.0 { vis = mix(vis, near_level_visibility(k, p, n, plane_n), weights[k]); }
+        if weights[k] > 0.0 {
+            let detail = min(blocker, near_level_visibility(k, p, n, plane_n));
+            vis = mix(vis, detail, weights[k]);
+        }
     }
     return vis;
 }
@@ -3967,9 +3975,9 @@ fn full_light(g: FullPixel, s: FullSurface) {
         ao = mix(0.45, 1.0, height);
         back = vec3<f32>(0.12, 0.16, 0.05) * max(-ndl, 0.0);
     }
-    // distant_sun_visibility reads it only past the far sun map, if any.
+    // A woodland-only map still needs terrain blockers throughout its footprint.
     if SHADE_CLASS == 1u && TERRAIN_COARSE && sun_coverage_fade(light.shadow_view_proj, p, 0.45) > 0.0
-        && (far_sun.params.z <= 0.5 || sun_coverage_fade(far_sun.view_proj, p, far_sun.params.y) > 0.0) {
+        && (far_sun.params.z <= 0.5 || far_sun.params.w < 0.0 || sun_coverage_fade(far_sun.view_proj, p, far_sun.params.y) > 0.0) {
         coarse_sun_transmittance = coarse_sun_at(px, depth);
     }
     let terrain_error=select(0.0,world_visibility.params.z,(m.flags&6u)!=0u);
