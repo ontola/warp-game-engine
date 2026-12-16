@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Arboretum flight and tree detail on Mancave, 16 December](2026-12-16-vegetation-flight.md)
 - [Baked woodland shadows across camera levels on Mancave, 16 December](2026-12-16-vegetation-shadow-handoff.md)
 - [Fitted strips for distant woodland on Mancave, 16 December](2026-12-16-vegetation-strip-lod.md)
 - [Independent branch frequencies in Lido Gardens on Mancave, 15 December](2026-12-15-vegetation-branch-frequency.md)
