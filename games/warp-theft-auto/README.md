@@ -6,6 +6,7 @@ share a cork board at the station, a ticket book and a growing stack of complain
 The package keeps the original `warp-theft-auto` ID so existing links still work.
 
 For the planned duo and co-op story, see [Characters and story concept](CHARACTERS.md).
+See also [three mission pitches](#mission-pitches) for future cases.
 
 ## First shift
 
@@ -242,6 +243,79 @@ return {
 ```
 
 Start with the [passenger script](story_passenger.module.luau), [checkpoint race](story_race.module.luau) or [contract](story_contract.module.luau) for more actions. Positions are in metres. `look` selects a persistent Warp Human appearance. Cars have their own key, name, position, heading and paint. A story supports eight named people and four named cars. The action list supports walking and driving routes, boarding or leaving a named car, a player entering a car, passenger pickups and drop-offs, ordered race gates and an arcade contract target. To ship another story template, add its module to `stories.json`. Native builds can evaluate a single-line program with the `story` console command or call `apply_story(definition)` through Warp's live Luau console.
+
+## Mission pitches
+
+These are design notes. None of the three cases is playable yet. The titles,
+routes and co-op beats are suggestions for [Frank and his partner](CHARACTERS.md).
+
+Each case starts with a slip of paper on the station cork board. Bring that
+same slip back when the officers file their report, with the original
+complaint still legible after everything they’ve done.
+
+### 1. Up in Smoke
+
+*“Smell of weed coming over the fence.”* — Foot chase and climbing
+
+A young couple are smoking weed in their back garden. Frank goes in to
+arrest them. The boyfriend picks up his bong. Give the player a clear
+view of it just before Frank yells **“HE’S GOT A GUN!”** and shoots him
+dead. His girlfriend runs, sobbing. Frank goes after her.
+
+She knows the shortcuts through the gardens. She pulls a wheelie bin
+across a gate, tips a patio table into the gap between two houses and
+knocks over a row of bikes as she runs out into the street. Every time
+she looks back, you have a second to spot what she’s about to grab.
+
+Vault the obstacle or commit to a different route. The bin blocking the
+gate can give you a step up onto the shed roof. From there you can jump
+for the next wall, catch the edge and pull yourself up while she cuts
+across the street below.
+
+**Co-op.** One officer stays close enough to see which way she turns.
+The other runs along the parallel street, looking for the right garden
+exit. On your own, the rooftops give you the same chance to get ahead.
+
+### 2. Hands Free
+
+*“Driver using a mobile phone at a red light.”* — City pursuit race
+
+Frank sees a driver glance at a phone. The light turns green. Frank
+pulls alongside to get the driver’s attention, boxes them in against
+a bus and hits the siren. The driver panics and takes the only gap
+left, straight into a busy pedestrian shopping street.
+
+Race to get ahead of the car and force a stop. The driver threads
+through a street market, crosses a packed tram stop and cuts onto the
+waterfront promenade. A gap through the crowd might already have
+closed by the time the cruiser reaches it. The road around the block
+is longer, but you can take it at speed and beat the driver to the
+next crossing.
+
+**Co-op.** One officer keeps sight of the car while the other takes
+a second vehicle around the block. The two can trade places whenever
+the driver doubles back. A solo player can risk losing sight of the car
+to take a shortcut. At the end, the phone ticket still needs a signature.
+
+### 3. Night Shift
+
+*“Complaints about fentanyl use outside the bus depot.”* — Zombie shoot ’em up
+
+People stand doubled over on the pavement, barely moving. Frank walks
+between them, trying to get a response. A bus pulls in and its doors
+hiss open. Everyone straightens up at exactly the same instant.
+Then they charge.
+
+That’s the turn into supernatural horror. The first wave of zombies
+comes down the pavement. The second pours out of the bus behind you.
+Fight through the depot to the exit, using the gaps between parked buses
+to funnel the horde. Every hiss of opening doors gives you a moment
+to turn, reload or get out of the aisle.
+
+**Co-op.** One officer clears the route forward while the other watches
+the bus doors. When a new wave cuts off the route, the rear guard
+suddenly has the lead. In solo play the sound of the doors is your
+warning to check behind you.
 
 ## How the city works
 
