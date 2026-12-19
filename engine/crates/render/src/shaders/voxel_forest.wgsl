@@ -405,7 +405,7 @@ fn volume_radiance(sample:VolumeSample,tree:VolumeTree,p:vec3<f32>,v:vec3<f32>,s
     let procedural=tree.identity.w==0xffffffffu;
     if !procedural {base*=0.82+0.3*hash2(vec2<f32>(owner.r0.w,owner.r2.w));}
     let sun_e=light.sun_color.rgb*light.sun_dir.w*shadow;
-    let bounce=gi.bounce.rgb*(gi.bounce.w*sky_vis+light.sun_dir.w*max(light.sun_dir.y,0.0)*shadow);
+    let bounce=surface_bounce(sky_vis,shadow,select(0.0,sample.leaf_fraction,procedural));
     let rough=clamp(sample.roughness,0.04,1.0);
     var direct=vec3<f32>(0.0);var indirect=vec3<f32>(0.0);var specular=vec3<f32>(0.0);
     for(var k=0u;k<VOLUME_NORMAL_COUNT;k++) {

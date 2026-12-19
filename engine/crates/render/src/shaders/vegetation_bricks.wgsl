@@ -107,7 +107,7 @@ fn brick_radiance(sample:VolumeSample,p:vec3<f32>,v:vec3<f32>)->vec3<f32> {
         }
         let sky_vis=sky_visibility(p,n);let back_vis=sky_visibility(p,-n);
         mean_sky+=sky_vis*moment.w;
-        let bounce=gi.bounce.rgb*(gi.bounce.w*sky_vis+light.sun_dir.w*max(light.sun_dir.y,0.0)*shadow);
+        let bounce=surface_bounce(sky_vis,shadow,sample.leaf_fraction);
         let front=sky_irradiance(n)*sky_vis+bounce*(1.0-sky_vis);
         let back=sky_irradiance(-n)*back_vis+bounce*(1.0-back_vis);
         let env=mix(bounce/PI,environment(reflect(-v,n),rough,bounce),sky_vis);

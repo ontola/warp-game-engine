@@ -1,7 +1,30 @@
 // Match tree_impostor::STRIP_SCALE. Strips use atlas UVs and reserve
 // the unused material repeat scale, distinct from leaf wind (-1).
 fn is_tree_strip(flags: u32, scale: f32) -> bool {
-    return (flags & 513u) == 513u && scale == -2.0;
+    return (flags & 513u) == 513u && scale <= -2.0;
+}
+
+// A linked strip stores the negative material index of the terrain's
+// FarForest parameters. Use the same horizontal band in camera and sun
+// passes. Stagger the transition by root. A small spread of pixel ranks
+// dissolves one crown at a time without putting a grid over the hillside.
+fn strip_rank(seed: vec2<u32>) -> f32 {
+    var h = (seed.x * 0x9e3779b9u) ^ (seed.y * 0x85ebca6bu);
+    h = (h ^ (h >> 16u)) * 0x7feb352du;
+    h = (h ^ (h >> 15u)) * 0x846ca68bu;
+    return f32((h ^ (h >> 16u)) >> 8u) / 16777216.0;
+}
+fn strip_discards(pixel: vec2<f32>, root: vec2<f32>, centre: vec2<f32>, start: f32, end: f32) -> bool {
+    let share = 1.0 - smoothstep(start, end, distance(root, centre));
+    if share >= 1.0 { return false; }
+    if share <= 0.0 { return true; }
+    let seed = bitcast<vec2<u32>>(root);
+    let tree = strip_rank(seed);
+    let sample = strip_rank(seed ^ vec2<u32>(pixel));
+    // Fold rather than clamp the jitter at either end so the expected
+    // fraction of visible pixels still equals the terrain's complement.
+    let rank = abs(2.0 * fract(tree + 0.08 * sample) - 1.0);
+    return rank >= share;
 }
 
 // The three planes share leaves. Preserve the frontal mask and lose

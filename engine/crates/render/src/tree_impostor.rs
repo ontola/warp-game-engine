@@ -15,7 +15,7 @@ mod project;
 
 // Tree strips use mesh UVs. Reserve the unused material repeat scale
 // for the angular coverage test, distinct from the -1 leaf motion map.
-const STRIP_SCALE: f32 = -2.;
+pub(crate) const STRIP_SCALE: f32 = -2.;
 const NAME: &str = "warp:tree-impostor/";
 const MASK: u32 = THIN_FOLIAGE | ALPHA_TEST;
 // Keep at most 24 triangles per tree, including the four crown triangles.
@@ -417,6 +417,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn only_linked_strips_follow_the_terrain_band() {
+        use crate::procedural_terrain::{StripHandover, far_forest_handover};
+        let mut scene = Scene::default();
+        let ground = scene.add_material(Material::zeroed());
+        let layer = scene.add_image(NAME, RgbaImage::new(1, 1));
+        let strip = scene.add_material(Material {
+            layer,
+            flags: MASK,
+            scale: STRIP_SCALE,
+            ..Material::zeroed()
+        }) as usize;
+        let rect = scene.add_material(Material {
+            scale: 1.,
+            ..scene.materials[strip]
+        }) as usize;
+        let link = StripHandover::new(&mut scene, ground);
+        far_forest_handover(&mut scene, ground, [1., 2.], 682., 1100., 0.62, &Default::default());
+        link.enable(&mut scene, true);
+        let at = link.move_to(&mut scene, [3., -4.]).unwrap();
+        assert_eq!(scene.materials[strip].scale, -(at as f32));
+        assert_eq!(scene.materials[rect].scale, 1.);
+        assert_eq!(scene.materials[at].tint, [682., 0.62, 3.]);
+        assert_eq!(scene.materials[at].roughness, -4.);
+        assert_eq!(scene.materials[at].scale, 1100.);
+        assert_eq!(link.move_to(&mut scene, [3., -4.]), None);
+        link.enable(&mut scene, false);
+        assert_eq!(scene.materials[strip].scale, STRIP_SCALE);
     }
 
     #[test]

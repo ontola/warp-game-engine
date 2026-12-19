@@ -34,7 +34,8 @@ struct Lit {tone:vec4<f32>,sky:vec4<f32>,gi_origin:vec4<f32>,gi_dims:vec4<f32>,m
 const PI:f32=3.14159265;
 
 struct Out {@builtin(position) pos:vec4<f32>,@location(0) world:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) uv:vec2<f32>,
- @location(3) @interpolate(flat) material:u32,@location(4) local:vec3<f32>,@location(5) @interpolate(flat) owner:u32};
+ @location(3) @interpolate(flat) material:u32,@location(4) local:vec3<f32>,@location(5) @interpolate(flat) owner:u32,
+ @location(6) @interpolate(flat) root:vec2<f32>};
 
 @vertex fn vs(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) uv:vec2<f32>,
  @location(3) r0:vec4<f32>,@location(4) r1:vec4<f32>,@location(5) r2:vec4<f32>,@location(6) material:u32,@location(7) flags:u32,@location(8) rigid:u32,@location(9) owner:u32)->Out {
@@ -46,7 +47,7 @@ struct Out {@builtin(position) pos:vec4<f32>,@location(0) world:vec3<f32>,@locat
  }
  let world=vec3<f32>(dot(r0,p),dot(r1,p),dot(r2,p));
  var out:Out;out.pos=u.vp*vec4<f32>(world,1.0);out.world=world;
- out.normal=vec3<f32>(dot(r0.xyz,bent),dot(r1.xyz,bent),dot(r2.xyz,bent));out.uv=tex;out.material=surface_material;out.local=position;out.owner=owner;
+ out.normal=vec3<f32>(dot(r0.xyz,bent),dot(r1.xyz,bent),dot(r2.xyz,bent));out.uv=tex;out.material=surface_material;out.local=position;out.owner=owner;out.root=vec2<f32>(r0.w,r2.w);
  return out;
 }
 
@@ -260,6 +261,10 @@ fn shade(in:Out)->vec4<f32> {
  if (m.flags&1u)!=0u {
   var cutoff=0.5;
   if is_tree_strip(m.flags,m.scale) {
+   if m.scale < -2.0 {
+    let band=materials[u32(-m.scale)];
+    if strip_discards(in.pos.xy,in.root,vec2<f32>(band.tint.z,band.roughness),band.tint.x,band.scale) {discard;}
+   }
    cutoff=tree_strip_cutoff(p_dx,p_dy,u.camera.xyz-in.world,false);
   }
   if alpha<cutoff {discard;}

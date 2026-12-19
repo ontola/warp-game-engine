@@ -451,7 +451,7 @@ fn shade_voxel(px: vec2<i32>, size: vec2<u32>, dir: vec3<f32>, depth: f32) {
     // No screen-space AO: a voxel's blocky depth darkened its own crown to
     // 60 % of the leaves' sky light (forest_ladder, sun_lux=0).
     let contact = contact_visibility(p + n * 0.025, n, refl, 0xffffffffu);
-    let bounce = gi.bounce.rgb * (gi.bounce.w * sky_vis + light.sun_dir.w * max(light.sun_dir.y, 0.0) * shadow);
+    let bounce = surface_bounce(sky_vis, shadow, leaf);
     let front = (sky_irradiance(n) * sky_vis + bounce * (1.0 - sky_vis)) * contact.x;
     let back = (sky_irradiance(-n) * back_sky_vis + bounce * (1.0 - back_sky_vis)) * contact.x;
     let spec_contact = mix(contact.y, contact.x, smoothstep(0.08, 0.6, rough));
@@ -1862,6 +1862,16 @@ fn irradiance_filter_radius(o: u32) -> f32 {
     var radius = 0.35 * aux_f32(o + 3u);
     if aux_word(u32(gi.params.w) + 7u) == 8u { radius = min(radius, 0.18); }
     return radius;
+}
+
+// The sky visible at a needle is a poor estimate of the sky seen by
+// the surrounding leaves that scatter light back towards it. Use the
+// sky illuminance for that return. The receiving hemisphere already
+// weights the return by its blocked fraction. Keep the local estimate
+// for opaque surfaces and interpolate at mixed wood/leaf cells.
+fn surface_bounce(sky_vis: f32, shadow: f32, leaves: f32) -> vec3<f32> {
+    let sky = gi.bounce.w * mix(sky_vis, 1.0, leaves);
+    return gi.bounce.rgb * (sky + light.sun_dir.w * max(light.sun_dir.y, 0.0) * shadow);
 }
 
 fn sky_irradiance(n: vec3<f32>) -> vec3<f32> {
@@ -4066,7 +4076,10 @@ fn full_light(g: FullPixel, s: FullSurface) {
     if SHADE_SPLIT == 2u && split_has_terms {
         contact = unpack2x16float(split_terms.y);
     } else if SHADE_PROBE != 11u {
-        let ssao = screen_space_ao(px, size, p, visibility_n, dist);
+        // Leaf and needle depth already contributes to brush extinction.
+        // Screen-space AO would count the same overlapping sprays again.
+        var ssao = 1.0;
+        if !procedural_leaf { ssao = screen_space_ao(px, size, p, visibility_n, dist); }
         contact = contact_visibility(p + visibility_n * 0.025, visibility_n, refl, vis.x) * vec2<f32>(ssao, mix(1.0, ssao, 0.65));
     }
     if SHADE_SPLIT == 3u {
@@ -4077,7 +4090,7 @@ fn full_light(g: FullPixel, s: FullSurface) {
         return;
     }
     if SHADE_PROBE == 7u { textureStore(out_hdr,px,vec4<f32>(min(base*(0.2+sun*shadow)*sky_vis*contact.x,vec3<f32>(65504.0)),1.0)); return; }
-    let bounce = gi.bounce.rgb * (gi.bounce.w * sky_vis + light.sun_dir.w * max(light.sun_dir.y, 0.0) * shadow);
+    let bounce = surface_bounce(sky_vis, shadow, select(0.0, 1.0, procedural_leaf));
     var reflection_vis = sky_vis;
     if coat > 0.0 || rough < 0.55 {
         reflection_vis = reflected_visibility(p, visibility_n, refl);
@@ -4089,8 +4102,10 @@ fn full_light(g: FullPixel, s: FullSurface) {
     if procedural_leaf {
         // Sky through the brush too, as voxels' crown_sky.
         let brush_sky=0.25+0.75*sqrt(brush_sun);
-        let sky_vis=sky_vis*brush_sky;
-        let back_sky_vis=sky_visibility(p,-visibility_n)*brush_sky;
+        // A visible spray sits partway through its coarse canopy cell.
+        // Use half its optical depth, retaining the local brush term.
+        let sky_vis=sqrt(sky_vis)*brush_sky;
+        let back_sky_vis=sqrt(sky_visibility(p,-visibility_n))*brush_sky;
         let front_ambient=(sky_irradiance(n)*sky_vis+bounce*(1.0-sky_vis))*contact.x;
         let back_ambient=(sky_irradiance(-n)*back_sky_vis+bounce*(1.0-back_sky_vis))*contact.x;
         let spec_contact=mix(contact.y,contact.x,smoothstep(0.08,0.6,rough));

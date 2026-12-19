@@ -14,11 +14,12 @@ use render::{
     foliage_runtime::RootPlacement,
     forest_field, placement, procedural_terrain,
     scene::THIN_FOLIAGE,
-    slots::Slots,
+    slots::{SlotId, Slots},
     tree_impostor::{Mode, attach},
     vegetation_asset::{CookedPlant, woodland_source_key},
 };
 use std::{
+    collections::BTreeMap,
     path::PathBuf,
     sync::mpsc::{Receiver, TryRecvError, channel},
 };
@@ -53,6 +54,7 @@ const LODS: [&str; 5] = [
     "Volle vlakken",
     "Takkaarten",
 ];
+const STRIPS: usize = 2;
 const BARE: usize = 5;
 
 const fn control(label: &'static str, default: f64, min: f64, max: f64, step: f64) -> SceneControl {
@@ -170,7 +172,7 @@ impl Inspector {
         state["trees_drawn"] = json!(
             self.stand
                 .as_ref()
-                .map(|(s, _)| s.slots.len() + s.roots.len())
+                .map(|(s, _)| s.trees.pool.len() + s.roots.len())
         );
     }
 
@@ -251,7 +253,7 @@ impl Inspector {
         let moved = state.layout == 0 && stand.stream(centre)?;
         let changed = moved || Some(state) != stand.state;
         if changed {
-            stand.update_ground(scene, state);
+            stand.update_ground(scene, state, centre);
             renderer.update_materials(frame.gpu, 0, &scene.materials)?;
             stand.bind(scene, state)?;
             if !stand.low {
@@ -263,8 +265,12 @@ impl Inspector {
                     runtime.set_error_pixels(state.error_pixels())?;
                 }
             }
-            stand.slots.flush(frame.gpu, renderer, scene)?;
+            stand.trees.pool.flush(frame.gpu, renderer, scene)?;
             renderer.invalidate_shadow();
+        } else if state.live_strips() {
+            if let Some(i) = stand.strip_handover.move_to(scene, centre.to_array()) {
+                renderer.update_materials(frame.gpu, i, &scene.materials[i..=i])?;
+            }
         }
         Ok(())
     }
@@ -362,6 +368,19 @@ struct Selection {
     range: u32,
 }
 impl Selection {
+    fn live_strips(self) -> bool {
+        self.layout == 0 && self.lod == STRIPS
+    }
+
+    fn keep(self, pos: Vec3, hash: u32, centre: Vec2) -> bool {
+        let range = self.range as f32;
+        if self.live_strips() && self.model(hash).1 == STRIPS {
+            Vec2::new(pos.x, pos.z).distance_squared(centre) <= (range + STREAM_MARGIN).powi(2)
+        } else {
+            forest_field::handover_keep(pos, centre, range * HANDOVER, range)
+        }
+    }
+
     fn read(p: &SceneTuning) -> Self {
         Self {
             species: p.value(SPECIES) as usize,
@@ -405,6 +424,11 @@ impl Selection {
 // specifically reserves the flat valleys for pasture).
 const DEFAULT_RANGE: f32 = 1100.;
 const MAX_RANGE: f32 = 1200.;
+const STREAM_STEP: f32 = 32.;
+// Keep one step for movement before requesting the next disc and one
+// for the background job. At the outer edge the strips are already gone.
+const STREAM_MARGIN: f32 = 2. * STREAM_STEP;
+const POPULATION_RADIUS: f32 = MAX_RANGE + STREAM_MARGIN;
 const SLOPES: f32 = 0.;
 const HANDOVER: f32 = 0.62;
 pub(super) fn band(centre: Vec2) -> procedural_terrain::ForestBand {
@@ -420,6 +444,61 @@ pub(super) fn band(centre: Vec2) -> procedural_terrain::ForestBand {
 // same placement rule and can have the same cell coordinates.
 const GROVE_BIT: u64 = 1 << 63;
 
+// Motion vectors and temporal history follow the instance slot. Preserve
+// overlapping sites and recycle only the slots of trees that left the disc.
+struct TreeSlots {
+    pool: Slots,
+    owners: BTreeMap<u64, (SlotId, bool)>,
+    arrivals: Vec<(u64, usize, Affine3A)>,
+}
+
+impl TreeSlots {
+    fn new(scene: &mut Scene, capacity: usize) -> Self {
+        Self {
+            pool: Slots::reserve(scene, capacity),
+            owners: BTreeMap::new(),
+            arrivals: Vec::new(),
+        }
+    }
+
+    fn plant(
+        &mut self,
+        scene: &mut Scene,
+        id: u64,
+        mesh: usize,
+        changed: bool,
+        pose: impl FnOnce() -> Affine3A,
+    ) {
+        if let Some((slot, seen)) = self.owners.get_mut(&id) {
+            *seen = true;
+            if changed {
+                self.pool.set(scene, *slot, mesh, pose());
+            }
+        } else {
+            self.arrivals.push((id, mesh, pose()));
+        }
+    }
+
+    fn finish(&mut self, scene: &mut Scene) -> Result<(), String> {
+        // Release before allocating so a full pool can move in any direction.
+        self.owners.retain(|_, (slot, seen)| {
+            if std::mem::take(seen) {
+                return true;
+            }
+            self.pool.remove(scene, *slot);
+            false
+        });
+        for (id, mesh, xf) in self.arrivals.drain(..) {
+            let slot = self
+                .pool
+                .add(scene, mesh, xf)
+                .ok_or("Arboretum tree capacity exceeded")?;
+            self.owners.insert(id, (slot, false));
+        }
+        Ok(())
+    }
+}
+
 pub struct Stand {
     grass: grass::Grass,
     understory: understory::Understory,
@@ -428,7 +507,8 @@ pub struct Stand {
     roots: Vec<WorldRoot>,
     poses: usize,
     forest_styles: Vec<forest_field::ForestStyle>,
-    slots: Slots,
+    strip_handover: procedural_terrain::StripHandover,
+    trees: TreeSlots,
     seed: u32,
     env: render::biome::Environment,
     ground: u32,
@@ -516,7 +596,7 @@ impl Stand {
             }
         }
         // Every intersected cell fits in the disc plus one cell diagonal.
-        let cells = MAX_RANGE / forest_field::CELL + std::f32::consts::SQRT_2;
+        let cells = POPULATION_RADIUS / forest_field::CELL + std::f32::consts::SQRT_2;
         let capacity = (std::f32::consts::PI * cells * cells).ceil() as usize;
         let grove = Self::grove(seed, env.biome.terrain);
         let capacity = capacity + grove.len() + 3;
@@ -555,10 +635,11 @@ impl Stand {
             )?;
             branch_slots as usize
         };
-        let slots = Slots::reserve(scene, capacity);
+        let trees = TreeSlots::new(scene, capacity);
         Ok(Self {
             low,
             forest_styles,
+            strip_handover: procedural_terrain::StripHandover::new(scene, ground),
             roots: Vec::new(),
             understory: understory::Understory::load(scene)?,
             grass: grass::Grass::load(
@@ -570,7 +651,7 @@ impl Stand {
             )?,
             models,
             poses,
-            slots,
+            trees,
             seed,
             env,
             ground,
@@ -597,7 +678,7 @@ impl Stand {
                 Err(TryRecvError::Empty) => return Ok(false),
             }
         }
-        if centre.distance_squared(self.centre) > 32. * 32. {
+        if centre.distance_squared(self.centre) > STREAM_STEP * STREAM_STEP {
             let (tx, rx) = channel();
             let (seed, style) = (self.seed, self.env.biome.terrain);
             super::background(move || {
@@ -659,13 +740,13 @@ impl Stand {
             item.variant = (100. * s.cell.hash(3) / s.field("forest")).floor() as u32;
             item
         });
-        let mut sites = placement::place(&[rule], &land, centre, MAX_RANGE);
+        let mut sites = placement::place(&[rule], &land, centre, POPULATION_RADIUS);
         // Keep the approach to the reference tree clear.
         sites.retain(|t| t.pos.x.powi(2) + (t.pos.z - t.pos.z.clamp(0., 20.)).powi(2) >= 90.);
         sites
     }
 
-    fn update_ground(&self, scene: &mut Scene, state: Selection) {
+    fn update_ground(&self, scene: &mut Scene, state: Selection, eye: Vec2) {
         let mut env = self.env;
         let winter = state.winter as f32 / 100.;
         env.season = render::biome::Season(0.3 + winter * 0.5);
@@ -689,10 +770,16 @@ impl Stand {
         } else {
             0.
         };
+        self.strip_handover.enable(scene, state.live_strips());
+        let origin = if state.live_strips() {
+            eye
+        } else {
+            self.centre
+        };
         procedural_terrain::far_forest_handover(
             scene,
             self.ground,
-            self.centre.to_array(),
+            origin.to_array(),
             range * HANDOVER,
             range,
             density,
@@ -702,16 +789,9 @@ impl Stand {
     }
 
     fn bind(&mut self, scene: &mut Scene, state: Selection) -> Result<(), String> {
-        self.slots.clear(scene);
+        let changed = self.state != Some(state);
         self.roots.clear();
-        let range = state.range as f32;
-        let mut plant = |id: u64,
-                         s: Selection,
-                         hash: u32,
-                         pos: Vec3,
-                         scale: f32,
-                         yaw: f32|
-         -> Result<(), String> {
+        let mut plant = |id: u64, s: Selection, hash: u32, pos: Vec3, scale: f32, yaw: f32| {
             let (form, lod) = s.model(hash);
             if !self.low && lod <= 1 {
                 self.roots.push(WorldRoot {
@@ -725,21 +805,18 @@ impl Stand {
                     },
                 });
             } else {
-                let xf = Affine3A::from_scale_rotation_translation(
-                    Vec3::splat(scale),
-                    Quat::from_rotation_y(yaw),
-                    pos,
-                );
-                self.slots
-                    .add(scene, self.models[form][lod], xf)
-                    .ok_or("Arboretum tree capacity exceeded")?;
+                self.trees
+                    .plant(scene, id, self.models[form][lod], changed, || {
+                        Affine3A::from_scale_rotation_translation(
+                            Vec3::splat(scale),
+                            Quat::from_rotation_y(yaw),
+                            pos,
+                        )
+                    });
             }
-            Ok(())
         };
         let row = state.layout == 2;
-        if state.layout != 0
-            || forest_field::handover_keep(Vec3::ZERO, self.centre, range * HANDOVER, range)
-        {
+        if state.layout != 0 || state.keep(Vec3::ZERO, REFERENCE, self.centre) {
             for i in if row { -1..=1 } else { 0..=0 } {
                 let x = i as f32 * if i > 0 { 16. } else { 9. };
                 let pos = Vec3::new(
@@ -755,7 +832,7 @@ impl Stand {
                     pos,
                     1.,
                     0.,
-                )?;
+                );
             }
         }
         if state.layout == 0 {
@@ -765,15 +842,14 @@ impl Stand {
                 .map(|t| (t.id, t))
                 .chain(self.grove.iter().map(|t| (t.id | GROVE_BIT, t)))
             {
-                if t.variant >= state.density
-                    || !forest_field::handover_keep(t.pos, self.centre, range * HANDOVER, range)
-                {
+                let hash = site_hash(t.id);
+                if t.variant >= state.density || !state.keep(t.pos, hash, self.centre) {
                     continue;
                 }
-                let hash = site_hash(t.id);
-                plant(id, state, hash, t.pos, t.scale.y, t.yaw)?;
+                plant(id, state, hash, t.pos, t.scale.y, t.yaw);
             }
         }
+        self.trees.finish(scene)?;
         self.state = Some(state);
         Ok(())
     }
@@ -865,6 +941,86 @@ mod tests {
             .unwrap();
         assert!(tree.variant < 62);
         assert_eq!(Selection::default().model(site_hash(tree.id)), (17, 0));
+    }
+
+    #[test]
+    fn stream_swap_preserves_motion_for_retained_trees_even_in_a_full_pool() {
+        let mut scene = Scene::default();
+        let m = scene.add_material(render::scene::Material {
+            tint: [1.; 3],
+            layer: -1,
+            roughness: 1.,
+            flags: 0,
+            scale: 1.,
+            metal: 0.,
+        });
+        let mesh = scene.add_mesh(&render::primitives::cube(m).mesh());
+        let mut trees = TreeSlots::new(&mut scene, 3);
+        for id in [1, 2, 3] {
+            trees.plant(&mut scene, id, mesh, true, || Affine3A::IDENTITY);
+        }
+        trees.finish(&mut scene).unwrap();
+        let slot = |trees: &TreeSlots, id| trees.owners[&id].0;
+        let before = [1, 2, 3].map(|id| slot(&trees, id));
+        trees.plant(&mut scene, 4, mesh, false, || Affine3A::IDENTITY);
+        for id in [3, 1] {
+            trees.plant(&mut scene, id, mesh, false, || {
+                panic!("rebound a retained tree")
+            });
+        }
+        trees.finish(&mut scene).unwrap();
+        assert_eq!([1, 4, 3].map(|id| slot(&trees, id)), before);
+        trees.finish(&mut scene).unwrap();
+        assert!(trees.pool.is_empty());
+    }
+
+    #[test]
+    fn strip_stream_swap_keeps_every_tree_visible_from_the_valley() {
+        let start = Vec2::new(2319.6594, -1097.7727);
+        let next = start + Vec2::X * (STREAM_STEP + 1.);
+        let state = Selection {
+            lod: STRIPS,
+            density: 62,
+            range: DEFAULT_RANGE as u32,
+            ..Default::default()
+        };
+        let mut overlap = 0;
+        let mut stepped = 0;
+        for t in Stand::populate(115, terrain_field::Style::swiss(), start) {
+            let at = Vec2::new(t.pos.x, t.pos.z);
+            let d = next.distance(at);
+            if t.variant >= state.density || d >= DEFAULT_RANGE {
+                continue;
+            }
+            let hash = site_hash(t.id);
+            assert!(state.keep(t.pos, hash, start) && state.keep(t.pos, hash, next));
+            let old =
+                |c| forest_field::handover_keep(t.pos, c, HANDOVER * DEFAULT_RANGE, DEFAULT_RANGE);
+            if d > HANDOVER * DEFAULT_RANGE {
+                overlap += 1;
+                stepped += usize::from(old(start) != old(next));
+            }
+        }
+        eprintln!(
+            "valley overlap {overlap}, whole trees switching with a stepped centre {stepped}"
+        );
+        assert!(overlap > 100 && stepped > 0);
+        let max = Selection {
+            range: MAX_RANGE as u32,
+            ..state
+        };
+        let edge = Vec3::X * (MAX_RANGE + STREAM_MARGIN);
+        assert!(max.keep(edge, 0, Vec2::ZERO));
+        assert!(!max.keep(edge + Vec3::X, 0, Vec2::ZERO));
+        for s in [
+            Selection { lod: 0, ..state },
+            Selection {
+                winter: 100,
+                ..state
+            },
+        ] {
+            assert!(!s.keep(Vec3::X * DEFAULT_RANGE, 0, Vec2::ZERO));
+        }
     }
 
     #[test]

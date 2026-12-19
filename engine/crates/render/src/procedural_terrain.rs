@@ -278,6 +278,44 @@ pub fn far_forest_handover(scene: &mut Scene, material: u32, centre: [f32; 2], s
         layer: scene.materials[first + 2].layer, roughness: centre[1], flags: 1, scale: end_m.max(start_m + 1e-3), metal: scene.materials[first + 2].metal };
 }
 
+/// Link this stand's strip atlases to the same handover as the terrain.
+/// Collect before dropping the texture names. Other trees and rectangular
+/// control impostors retain their normal coverage.
+pub struct StripHandover {
+    strips: Vec<usize>,
+    params: usize,
+}
+
+impl StripHandover {
+    pub fn new(scene: &mut Scene, ground: u32) -> Self {
+        let params = style_block(scene, ground) + 2;
+        // A strip uses atlas UVs. Its spare repeat scale holds either -2
+        // or the negated terrain parameter index (lod_coverage.wgsl).
+        assert!((3..1 << 24).contains(&params));
+        let strips = (0..scene.materials.len()).filter(|&i| {
+            scene.materials[i].scale == crate::tree_impostor::STRIP_SCALE
+                && crate::tree_impostor::is_material(scene, i as u32)
+        }).collect();
+        Self { strips, params }
+    }
+
+    /// Set after far_forest_handover when changing the selected cut.
+    pub fn enable(&self, scene: &mut Scene, enabled: bool) {
+        let scale = if enabled { -(self.params as f32) } else { crate::tree_impostor::STRIP_SCALE };
+        for &i in &self.strips { scene.materials[i].scale = scale; }
+    }
+
+    /// Move only the fade, leaving the streamed population in place.
+    /// Returns the single material that needs uploading, if any.
+    pub fn move_to(&self, scene: &mut Scene, centre: [f32; 2]) -> Option<usize> {
+        let p = &mut scene.materials[self.params];
+        if [p.tint[2], p.roughness] == centre { return None; }
+        p.tint[2] = centre[0];
+        p.roughness = centre[1];
+        Some(self.params)
+    }
+}
+
 /// Draw `world`'s roads into the terrain's pixels: gravel with two worn
 /// wheel lines, a ragged edge and a shoulder of loose stone, sharp at any
 /// mesh detail (terrain_surface.wgsl road_at). The roads go into data

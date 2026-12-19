@@ -268,6 +268,12 @@ fn alpha_cut(in: VOut, uv: vec2<f32>) -> bool {
             a = textureSampleGrad(albedo, samp, uv, m.layer, dx * k, dy * k).a;
         }
         if is_tree_strip(m.flags, m.scale) {
+            if m.scale < -2.0 {
+                let band = material(u32(-m.scale));
+                let tree = instance_at(in.instance);
+                if strip_discards(in.pos.xy, vec2<f32>(tree.r0.w, tree.r2.w),
+                    vec2<f32>(band.tint.z, band.roughness), band.tint.x, band.scale) { return true; }
+            }
             let ortho = view.params.z > 0.5;
             let sun = vec3<f32>(view.view_proj[0].z, view.view_proj[1].z, view.view_proj[2].z);
             let ray = select(view.cam.xyz - in.world, sun, ortho);

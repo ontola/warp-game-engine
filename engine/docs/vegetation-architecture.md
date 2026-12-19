@@ -101,8 +101,13 @@ Fly surface texture families in its `textures/` folder.
 - Trees stream on the same 8 m planting field that shades the distant
   terrain. The valley also contains a planted grove fixed to the world.
   Individual trees hand over to the terrain between 62% and 100% of the
-  chosen reach (default 1100 m). The sampler and terrain change centres
-  together. The GPU meadow uses a separate world-aligned height grid and
+  chosen reach (default 1100 m). Streamed mesh trees keep their instance
+  slots and motion history while their placement IDs remain in the stand.
+  In **Stroken**, the placement disc has a 64 m margin. The camera moves
+  the fade for both the strip masks and the painted terrain every frame,
+  independently of the 32 m placement updates. The other cuts and bare
+  wood use a per-tree decision when the population changes.
+- The GPU meadow uses a separate world-aligned height grid and
   fades between 22 and 36 m. Over that distance the terrain takes over
   the blades' colour and relief. It samples the same seeded grass patches
   as the 1 m placement grid. Smaller tufts blend into the mean as the
@@ -145,6 +150,18 @@ symmetric kernel. The guide shares the opacity field only for resolved
 cells. Tiny splats keep their full weight range and the sun retains its
 anchored coverage filter. Distant terrain projects canopy and shadow cover
 along the local slope and filters both axes toward average stand coverage.
+
+### Light inside tree crowns
+
+Procedural mesh leaves and needles use half the coarse optical depth
+for diffuse sky on both sides, then apply the local brush attenuation.
+They keep world-space contact shadows. Screen-space occlusion skips these
+surfaces because overlapping sprays already account for the local density.
+For mesh leaves, voxels and bricks the sky contribution to diffuse bounce
+uses the sky illuminance seen by the surrounding foliage. The receiving
+surface weights this return by its blocked sky fraction. Mixed cells
+interpolate with the original wood response by leaf fraction. Direct sun
+still follows the shadow maps.
 
 ### Motion detail in the GPU forest
 
@@ -205,7 +222,11 @@ voxel renderer for failures or change the live procedural forest.
   to reduce double counting of leaves. The geometric plane supplies
   the angle independently of the crown normals used for lighting.
   The material marks strips with a repeat scale of `-2` on masked thin
-  foliage. The UVs come from the atlas.
+  foliage. The UVs come from the atlas. A stand with
+  `procedural_terrain::StripHandover` enabled uses the negative index of
+  the terrain's forest parameters instead. The root position staggers
+  the fade across trees. A fixed per-pixel rank spreads the fade within
+  each crown and keeps overlapping projections on the same mask.
   All three projections share the root motion. Individual branch and
   leaf motion stays on the source geometry. Both sides of a projection
   retain the same synthetic crown normals.
