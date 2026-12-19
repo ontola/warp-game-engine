@@ -20,6 +20,36 @@ pub fn cap_storage_buffers(n: u32) { MAX_STORAGE_BUFFERS.store(n, std::sync::ato
 static WEB_TIMESTAMPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub fn set_web_timestamps(on: bool) { WEB_TIMESTAMPS.store(on, std::sync::atomic::Ordering::Relaxed); }
 
+static ADAPTER_KIND: std::sync::OnceLock<wgpu::DeviceType> = std::sync::OnceLock::new();
+
+/// The kind of GPU this process draws with: the first [`Gpu`]'s, or before
+/// one exists (natively) the adapter a [`Gpu`] would pick, asked once. A
+/// game can then choose its content before its window opens. None in a
+/// browser before the first [`Gpu`], or when no adapter answers.
+pub fn adapter_kind() -> Option<wgpu::DeviceType> {
+    if let Some(kind) = ADAPTER_KIND.get() { return Some(*kind); }
+    #[cfg(target_arch = "wasm32")]
+    { None }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let instance = instance();
+        let wanted = crate::switches::ADAPTER.get();
+        let adapter = pollster::block_on(async {
+            if let Some(w) = wanted.as_deref().filter(|w| *w != "software") {
+                for a in instance.enumerate_adapters(wgpu::Backends::all()).await {
+                    if a.get_info().name.to_lowercase().contains(&w.to_lowercase()) { return Some(a); }
+                }
+            }
+            instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                force_fallback_adapter: wanted.as_deref() == Some("software"),
+                ..Default::default()
+            }).await.ok()
+        })?;
+        Some(*ADAPTER_KIND.get_or_init(|| adapter.get_info().device_type))
+    }
+}
+
 #[derive(Clone)]
 pub struct Gpu {
     pub device: wgpu::Device,
@@ -238,6 +268,7 @@ impl Gpu {
             }));
         }
         let pipeline_cache = std::sync::Arc::new(crate::pipeline_cache::Cache::new(&device, &info));
+        let _ = ADAPTER_KIND.set(info.device_type);
         Ok((Gpu { device, queue, info, features, limits, pipeline_cache }, adapter))
     }
 
@@ -247,6 +278,7 @@ impl Gpu {
         let features = device.features();
         let limits = device.limits();
         let pipeline_cache = std::sync::Arc::new(crate::pipeline_cache::Cache::new(&device, &info));
+        let _ = ADAPTER_KIND.set(info.device_type);
         Self { device, queue, info, features, limits, pipeline_cache }
     }
 

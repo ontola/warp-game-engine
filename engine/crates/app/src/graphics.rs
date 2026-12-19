@@ -44,6 +44,20 @@ pub fn chosen() -> Option<Level> {
     std::env::var("WARP_GRAPHICS").ok().and_then(|v| Level::parse(&v))
 }
 
+/// The level a desktop machine plays on when nobody chose (see [`chosen`]):
+/// a discrete GPU high, an integrated one (Apple silicon, Intel, AMD APUs)
+/// medium, as the browser decides (`web::device_level`). A software
+/// rasteriser is a test rig and stays high, like an unknown machine: an M1
+/// Pro drew Spellstorm's full scene at 1080p in 90 ms natively, the medium
+/// one in 16 ms (19 December 2026).
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub fn native_level() -> Level {
+    chosen().unwrap_or_else(|| match render::gpu::adapter_kind() {
+        Some(wgpu::DeviceType::IntegratedGpu | wgpu::DeviceType::VirtualGpu) => Level::Medium,
+        _ => Level::High,
+    })
+}
+
 /// Shared load-time choice for baked woodland, including native phone previews.
 pub fn tree_impostors() -> Option<render::tree_impostor::Mode> {
     #[cfg(any(target_arch = "wasm32", target_os = "android"))]

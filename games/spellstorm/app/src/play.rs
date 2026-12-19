@@ -556,6 +556,98 @@ impl app::Game for Spellstorm {
         }
         r
     }
+
+    // Since 11 December (50ae4277) the methods below sat in the inherent
+    // impl, unseen by the shell: Esc, the mouse, the window title, the 60 fps
+    // target and the lighter content when frames stay too slow.
+    /// Esc: the host's overlay in a party, else the menu.
+    fn escape(&mut self) -> bool {
+        // Esc is Start: the game's own menu, which pauses (Joep: in the
+        // browser room it opened the host's panel and the run went on).
+        // Tab is Back, for the host.
+        self.menu.escape(&self.world);
+        true
+    }
+
+    fn command(&mut self, line: &str) -> Result<String, String> {
+        self.console(line)
+    }
+
+    fn wants_capture(&self) -> bool {
+        self.live_wants_capture()
+    }
+
+    fn captured(&mut self, size: [u32; 2], rgba: Vec<u8>) {
+        self.live_captured(size, rgba)
+    }
+
+    fn quit(&self) -> bool {
+        self.quit
+    }
+
+    fn title(&self) -> Option<String> {
+        Some("Spellstorm".into())
+    }
+
+    fn state(&self) -> Option<String> {
+        Some(self.world.snapshot().to_string())
+    }
+
+    /// Twin-stick aiming reads the raw sticks; Pad::dead shapes them.
+    /// Pads and keys only: the mouse is never captured, nor asked for.
+    fn mouse_capture(&self) -> Option<bool> {
+        Some(false)
+    }
+
+    /// The mouse aims at the floor (mouse.rs): the cursor and its buttons.
+    /// Only for a keyboard player (mouse::Mouse::slot): with pads alone the
+    /// cursor stays an ordinary one and never aims.
+    fn pointer(&mut self, pointer: app::Pointer, size: [u32; 2]) {
+        if crate::mouse::Mouse::slot(self.drive.len()).is_none() {
+            self.mouse.active = false;
+            self.mouse.used = false;
+            return;
+        }
+        self.mouse.pointer(pointer, size);
+    }
+
+    /// Spellstorm's keys (mouse.rs): playing, or in a menu.
+    fn key_layout(&self) -> Option<&'static [(app::KeyCode, u32)]> {
+        Some(if self.menu.open { crate::mouse::MENU } else { crate::mouse::PLAY })
+    }
+
+    /// The pointer is a crosshair while the mouse aims.
+    fn crosshair(&self) -> bool {
+        self.mouse.active && !self.menu.open
+    }
+
+    /// A browser on the medium level (Apple, integrated GPUs) chases a
+    /// steady 60 at full resolution rather than 120 at a blur: an M1 Pro
+    /// in Zen fell to 964 lines chasing 120 and still stuttered. On the low
+    /// tier (live::forward) too: chasing 120 it fell to 964 lines and drew
+    /// ~80 fps alternating 8 and 16 ms; at 60 a steady 17 ms at 1152 lines.
+    fn quality_policy(&self) -> app::QualityPolicy {
+        #[cfg(target_arch = "wasm32")]
+        let target_fps = (crate::live::lite() && !app::web::mobile()).then_some(60.0);
+        #[cfg(not(target_arch = "wasm32"))]
+        let target_fps = crate::live::lite().then_some(60.0);
+        app::QualityPolicy { target_fps, ..Default::default() }
+    }
+
+    fn content_too_heavy(&mut self) {
+        if self.heavy >= 2 { return; }
+        self.heavy += 1;
+        let line = format!("spellstorm: content too heavy, now without {}", if self.heavy == 1 { "the lamps' haze" } else { "GI" });
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        app::web::log(&line);
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        eprintln!("{line}");
+    }
+
+    fn tuning(&self, t: &mut app::Tuning) {
+        t.deadzone = 0.0;
+        t.curve = 1.0;
+    }
 }
 
 /// A frame that took too long, in the log (browser console or stderr).
@@ -700,95 +792,6 @@ impl Spellstorm {
         self.menu.keyboard = self.mouse.used || (0..self.drive.len()).any(|i| app::seat_device(i) == Some(app::Device::Keyboard));
         self.menu.draw(&mut hud, &self.world, frame.size);
         Ok(Draw { cameras: vec![self.view.camera], light: self.light(), hud })
-    }
-
-    /// Esc: the host's overlay in a party, else the menu.
-    fn escape(&mut self) -> bool {
-        // Esc is Start: the game's own menu, which pauses (Joep: in the
-        // browser room it opened the host's panel and the run went on).
-        // Tab is Back, for the host.
-        self.menu.escape(&self.world);
-        true
-    }
-
-    fn command(&mut self, line: &str) -> Result<String, String> {
-        self.console(line)
-    }
-
-    fn wants_capture(&self) -> bool {
-        self.live_wants_capture()
-    }
-
-    fn captured(&mut self, size: [u32; 2], rgba: Vec<u8>) {
-        self.live_captured(size, rgba)
-    }
-
-    fn quit(&self) -> bool {
-        self.quit
-    }
-
-    fn title(&self) -> Option<String> {
-        Some("Spellstorm".into())
-    }
-
-    fn state(&self) -> Option<String> {
-        Some(self.world.snapshot().to_string())
-    }
-
-    /// Twin-stick aiming reads the raw sticks; Pad::dead shapes them.
-    /// Pads and keys only: the mouse is never captured, nor asked for.
-    fn mouse_capture(&self) -> Option<bool> {
-        Some(false)
-    }
-
-    /// The mouse aims at the floor (mouse.rs): the cursor and its buttons.
-    /// Only for a keyboard player (mouse::Mouse::slot): with pads alone the
-    /// cursor stays an ordinary one and never aims.
-    fn pointer(&mut self, pointer: app::Pointer, size: [u32; 2]) {
-        if crate::mouse::Mouse::slot(self.drive.len()).is_none() {
-            self.mouse.active = false;
-            self.mouse.used = false;
-            return;
-        }
-        self.mouse.pointer(pointer, size);
-    }
-
-    /// Spellstorm's keys (mouse.rs): playing, or in a menu.
-    fn key_layout(&self) -> Option<&'static [(app::KeyCode, u32)]> {
-        Some(if self.menu.open { crate::mouse::MENU } else { crate::mouse::PLAY })
-    }
-
-    /// The pointer is a crosshair while the mouse aims.
-    fn crosshair(&self) -> bool {
-        self.mouse.active && !self.menu.open
-    }
-
-    /// A browser on the medium level (Apple, integrated GPUs) chases a
-    /// steady 60 at full resolution rather than 120 at a blur: an M1 Pro
-    /// in Zen fell to 964 lines chasing 120 and still stuttered. On the low
-    /// tier (live::forward) too: chasing 120 it fell to 964 lines and drew
-    /// ~80 fps alternating 8 and 16 ms; at 60 a steady 17 ms at 1152 lines.
-    fn quality_policy(&self) -> app::QualityPolicy {
-        #[cfg(target_arch = "wasm32")]
-        let target_fps = (crate::live::lite() && !app::web::mobile()).then_some(60.0);
-        #[cfg(not(target_arch = "wasm32"))]
-        let target_fps = None;
-        app::QualityPolicy { target_fps, ..Default::default() }
-    }
-
-    fn content_too_heavy(&mut self) {
-        if self.heavy >= 2 { return; }
-        self.heavy += 1;
-        let line = format!("spellstorm: content too heavy, now without {}", if self.heavy == 1 { "the lamps' haze" } else { "GI" });
-        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
-        app::web::log(&line);
-        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-        eprintln!("{line}");
-    }
-
-    fn tuning(&self, t: &mut app::Tuning) {
-        t.deadzone = 0.0;
-        t.curve = 1.0;
     }
 }
 

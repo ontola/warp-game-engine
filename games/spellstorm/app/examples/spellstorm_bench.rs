@@ -1,4 +1,6 @@
 //! Native throughput and GPU timestamps on two identical deterministic runs.
+//! `spellstorm_bench OUT.json [WIDTHxHEIGHT]`; the graphics level follows the
+//! machine (`app::graphics::native_level`) unless SPELLSTORM_* or WARP_GRAPHICS say.
 use kern::{Digest, Sim};
 use spellstorm_app::{kits::Kits, live, play::Spellstorm};
 use std::time::Instant;
@@ -12,7 +14,15 @@ fn digest(game: &Spellstorm) -> String {
 fn main() -> Result<(), String> {
     let path = std::env::args().nth(1).ok_or("output JSON path required")?;
     let gpu = render::Gpu::new()?;
-    let size = [1920, 1080];
+    // An optional WIDTHxHEIGHT after the path, such as the rungs adaptive
+    // quality picks on a Retina screen (2365x1440 down to 1583x964).
+    let size = match std::env::args().nth(2) {
+        Some(s) => {
+            let (w, h) = s.split_once('x').ok_or("size is WIDTHxHEIGHT")?;
+            [w.parse().map_err(|_| "bad width")?, h.parse().map_err(|_| "bad height")?]
+        }
+        None => [1920, 1080],
+    };
     let (warmup, n) = (180, 600);
     let mut reports = vec![];
     for (biome, seed, boss) in [(0, 11, false), (5, 3, true)] {
@@ -57,9 +67,13 @@ fn main() -> Result<(), String> {
                 digest(&game),
             )
         };
+        // The low tier records no timestamps: keep its wall time, without GPU.
         let mut game = start()?;
-        let report = app::profile::bench(&mut game, &gpu, size, warmup, n, 60.)?;
-        assert_eq!(state, digest(&game));
+        let report = match app::profile::bench(&mut game, &gpu, size, warmup, n, 60.) {
+            Ok(r) => { assert_eq!(state, digest(&game)); r }
+            Err(e) if e.contains("timestamp") => serde_json::json!({"summary": {}, "gpu_samples": 0, "errors": [e], "dropped": 0}),
+            Err(e) => return Err(e),
+        };
         let mut sorted = times.clone();
         sorted.sort_unstable_by(f64::total_cmp);
         let tail = &sorted[sorted.len() - sorted.len().div_ceil(100)..];

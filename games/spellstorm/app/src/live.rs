@@ -23,7 +23,9 @@ pub fn surface(source: &str) -> String {
 }
 
 /// The low tier (render's forward renderer at full mesh detail, no
-/// shadows): in a browser on a computer without an NVIDIA or AMD GPU. The
+/// shadows): on a computer without an NVIDIA or AMD GPU, in a browser and
+/// natively (`app::graphics::native_level`, `WARP_GRAPHICS=high` keeps the
+/// full scene). The
 /// lite scene still cost an M1 Pro in Zen 25 ms a frame at 964 lines, 18 of
 /// them in the deferred shade (Joep, 8 December 2026: "simpler shading").
 /// Phones keep the medium tier at their lower resolution; SPELLSTORM_FORWARD=1
@@ -36,9 +38,14 @@ pub fn forward() -> bool {
     {
         !app::web::mobile() && app::web::device_level() < app::graphics::Level::High
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(target_os = "android")]
     {
         false
+    }
+    // Natively the same: an Apple or integrated GPU plays the low tier.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    {
+        app::graphics::native_level() < app::graphics::Level::High
     }
 }
 
@@ -61,7 +68,7 @@ pub fn lite() -> bool {
     }
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     {
-        false
+        app::graphics::native_level() < app::graphics::Level::High
     }
 }
 

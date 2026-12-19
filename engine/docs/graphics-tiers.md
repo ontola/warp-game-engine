@@ -29,7 +29,12 @@ GPU 7.7 ms, about 104 fps.
 `app::graphics::chosen()` is the player's or tester's choice of level for a
 run: `WARP_GRAPHICS=high|medium|low` (or `3|2|1`) natively, `?graphics=` in
 the browser and on the Android host (the older `?quality=full|mobile|low`
-reads too). `None` means nobody chose; the host then picks from the device.
+reads too). `None` means nobody chose; the host then picks from the device. A native
+game that wants the browser's choice asks `app::graphics::native_level()`:
+the chosen level, else high on a discrete GPU and medium on an integrated
+one (Apple silicon, Intel), from `render::gpu::adapter_kind()`. Spellstorm
+plays its low tier there, as in the browser: an M1 Pro drew its full scene
+at 1080p in 90 ms and the low tier in 16 ms (19 December 2026).
 medium and low turn on the browser's phone preset (`app::web::mobile()`). A
 game maps the level onto its own content switches instead of adding a
 parameter of its own: Growing Guns plays FULL on high, LOW on medium and
