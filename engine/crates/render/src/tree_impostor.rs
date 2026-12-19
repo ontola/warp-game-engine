@@ -13,6 +13,9 @@ use image::RgbaImage;
 mod bands;
 mod project;
 
+// Tree strips use mesh UVs. Reserve the unused material repeat scale
+// for the angular coverage test, distinct from the -1 leaf motion map.
+const STRIP_SCALE: f32 = -2.;
 const NAME: &str = "warp:tree-impostor/";
 const MASK: u32 = THIN_FOLIAGE | ALPHA_TEST;
 // Keep at most 24 triangles per tree, including the four crown triangles.
@@ -227,11 +230,25 @@ pub fn bake(scene: &mut Scene, trees: &[Vec<Part<'_>>], mode: Mode) -> Option<Ve
         } else {
             SIDE_BANDS
         };
+        // The X view supplies depth for the Z view and vice versa.
+        // Shift both ends of a row together, including at atlas seams.
+        let offsets = [1, 0].map(|i| {
+            if mode != Mode::Strips {
+                return Vec::new();
+            }
+            let axis = faces[i];
+            project::profile(&sides[i], lo.dot(axis), hi.dot(axis), root.dot(axis))
+                .into_iter()
+                .map(|s| axis * s)
+                .collect()
+        });
         let vertical = sides
             .into_iter()
             .enumerate()
             .map(|(i, view)| (view, faces[i], Vec3::Y, root, slots[i], budget, None));
-        for (mut view, right, up, anchor, [x0, y0, size], limit, peak) in vertical.chain(crown) {
+        for (face, (mut view, right, up, anchor, [x0, y0, size], limit, peak)) in
+            vertical.chain(crown).enumerate()
+        {
             let left = lo.dot(right);
             let span = (hi - lo).dot(right);
             let height = (hi - lo).dot(up);
@@ -251,7 +268,11 @@ pub fn bake(scene: &mut Scene, trees: &[Vec<Part<'_>>], mode: Mode) -> Option<Ve
                 for (u, v) in [(l, b), (r, b), (r, t), (l, t)] {
                     let x = left + span * (u as f32 / size as f32);
                     let y = hi.dot(up) - height * (v as f32 / size as f32);
-                    let pos = anchor + right * (x - anchor.dot(right)) + up * (y - anchor.dot(up));
+                    let mut pos =
+                        anchor + right * (x - anchor.dot(right)) + up * (y - anchor.dot(up));
+                    if up == Vec3::Y && mode == Mode::Strips {
+                        pos += offsets[face][v as usize];
+                    }
                     // Vary the normal smoothly across the entire crown, not
                     // each rectangle. Keep the interpolation affine at seams.
                     let mut normal = Vec3::Y + right * ((x - center.dot(right)) / span * 1.4);
@@ -307,7 +328,11 @@ pub fn bake(scene: &mut Scene, trees: &[Vec<Part<'_>>], mode: Mode) -> Option<Ve
         // so turning them towards the eye with TWO_SIDED would invert
         // the light across a curved line inside a single projection.
         flags: MASK,
-        scale: 1.,
+        scale: if mode == Mode::Strips {
+            STRIP_SCALE
+        } else {
+            1.
+        },
         metal: 0.,
     });
     Some(out)
@@ -438,8 +463,9 @@ mod tests {
             }
             assert!(mesh.vertices.iter().all(|v| v.normal[1] > 0.));
             for cluster in &mesh.clusters {
-                let flags = scene.materials[cluster.material as usize].flags;
-                assert_eq!(flags & (MASK | TWO_SIDED), MASK);
+                let mat = scene.materials[cluster.material as usize];
+                assert_eq!(mat.flags & (MASK | TWO_SIDED), MASK);
+                assert_eq!(mat.scale == STRIP_SCALE, mode == Mode::Strips);
             }
         }
         assert_ne!(scene.materials[leaves as usize].flags & TWO_SIDED, 0);

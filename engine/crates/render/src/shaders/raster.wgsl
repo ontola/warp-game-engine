@@ -245,6 +245,8 @@ fn alpha_cut(in: VOut, uv: vec2<f32>) -> bool {
     let mip_scale = select(1.0, view.extra.z, view.extra.z > 0.0);
     let dx = dpdx(in.uv) * mip_scale;
     let dy = dpdy(in.uv) * mip_scale;
+    let px = dpdx(in.world);
+    let py = dpdy(in.world);
     if in.grass_opacity < GRASS_OPAQUE_THRESHOLD { return true; }
     if game_mask(in.world,in.instance,in.material) {return true;}
     let m = material(in.material);
@@ -264,6 +266,12 @@ fn alpha_cut(in: VOut, uv: vec2<f32>) -> bool {
         } else {
             let k = albedo_grad(m.layer, dx, dy);
             a = textureSampleGrad(albedo, samp, uv, m.layer, dx * k, dy * k).a;
+        }
+        if is_tree_strip(m.flags, m.scale) {
+            let ortho = view.params.z > 0.5;
+            let sun = vec3<f32>(view.view_proj[0].z, view.view_proj[1].z, view.view_proj[2].z);
+            let ray = select(view.cam.xyz - in.world, sun, ortho);
+            return a < tree_strip_cutoff(px, py, ray, ortho || view.extra.y > 1.5);
         }
         // Grass density is a world-cell decision, not screen-space noise.
         // Keep its photo silhouette threshold fixed while TAA jitters geometry.

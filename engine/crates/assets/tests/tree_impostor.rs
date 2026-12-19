@@ -38,6 +38,7 @@ fn check_meshes(atlas: &RgbaImage, meshes: &[ClusterMesh], strips: bool) -> Cost
         assert_eq!(mesh.vertices.len(), n * 2 - if strips { 3 } else { 0 });
         cost.triangles += n;
         let mut faces = [false; 3];
+        let mut edges = std::collections::BTreeMap::new();
         for quad in mesh.vertices.chunks_exact(4) {
             let at = |i: usize| {
                 let [u, v] = quad[i].uv;
@@ -82,8 +83,20 @@ fn check_meshes(atlas: &RgbaImage, meshes: &[ClusterMesh], strips: bool) -> Cost
             } else {
                 assert!(vertical.y > 0.);
                 cost.texels += ((r - l) * (b - t)) as usize;
-                cost.square_metres += f64::from(area);
-                faces[usize::from(horizontal.z.abs() > horizontal.x.abs())] = true;
+                // Adjacent bands must keep the same out-of-plane depth
+                // where they meet, including asymmetric crowns.
+                let axis = usize::from(horizontal.z.abs() > horizontal.x.abs());
+                for i in [0, 1, 2, 3] {
+                    let row = at(i)[1];
+                    let depth = p(i)[2 - 2 * axis];
+                    if let Some(other) = edges.insert((axis, row), depth) {
+                        assert_eq!(depth, other, "seam on axis {axis} at row {row}");
+                    }
+                }
+                let projected = horizontal.cross(vertical).abs();
+                cost.square_metres += f64::from(projected.x + projected.z);
+                cost.overhead_square_metres += f64::from(projected.y);
+                faces[axis] = true;
             }
         }
         assert_eq!(faces, [true, true, strips]);

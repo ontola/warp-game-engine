@@ -257,7 +257,13 @@ fn shade(in:Out)->vec4<f32> {
  } else {t=textureSampleGrad(albedo,samp,in.uv,max(m.layer,0),uv_dx,uv_dy);}
  var base=m.tint;var alpha=1.0;
  if m.layer>=0 {base*=t.rgb;alpha=t.a;}
- if (m.flags&1u)!=0u && alpha<0.5 {discard;}
+ if (m.flags&1u)!=0u {
+  var cutoff=0.5;
+  if is_tree_strip(m.flags,m.scale) {
+   cutoff=tree_strip_cutoff(p_dx,p_dy,u.camera.xyz-in.world,false);
+  }
+  if alpha<cutoff {discard;}
+ }
  // Blended (BLEND): the material's alpha, premultiplied; additive keeps
  // what is behind whole. Emissive blends glow unlit (transparency.wgsl).
  let blended=(m.flags&256u)!=0u;

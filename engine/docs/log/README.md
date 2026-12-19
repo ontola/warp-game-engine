@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Distant tree coverage and lighting on Mancave, 19 December](2026-12-19-forest-visibility.md)
 - [Directional forest detail and overhead tree projections on Mancave, 19 December](2026-12-19-forest-projections.md)
 - [Arboretum branch flicker and grass in backlight on Mancave, 16 December](2026-12-16-vegetation-flicker.md)
 - [Arboretum flight and tree detail on Mancave, 16 December](2026-12-16-vegetation-flight.md)

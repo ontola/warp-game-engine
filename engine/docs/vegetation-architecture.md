@@ -180,17 +180,32 @@ voxel renderer for failures or change the live procedural forest.
 - `render::tree_impostor` takes four depth-tested samples per texel and
   fits up to five horizontal strips per side. It pads nonzero coverage
   by one texel and minimizes the area plus a cost per extra triangle
-  pair. Strips within a view never overlap. The two vertical views cross
-  at the trunk. The product of their covered widths gives a profile of
-  the crown. One third of the projected mass sits above the rim of the
-  overhead mask. The first substantial cross section sets the peak,
+  pair. Strips within a view never overlap. Each strip boundary follows
+  the centre of coverage in the perpendicular side view, smoothed over
+  nearby rows. Both neighbours share the same boundary. Narrow rows and
+  the foot stay on the trunk. The product of the two covered widths gives
+  a profile of the crown. One third of the projected mass sits above
+  the rim of the overhead mask. The first substantial cross section sets the peak,
   limited to a sixth of the tree height above the rim to bound side
   fill. Four triangles join the rim to the peak, keeping the total at
   or below 24 triangles per tree.
   The side masks trim unsupported outlying tips from the overhead view.
-  Each sample of the top view retains more light and opacity near the
-  tip. A hit one crown radius below the tip gets half weight, keeping
-  gaps open between the highest branches.
+  The three views bake darker foliage below the tip and in recesses
+  behind adjacent branches. Overhead, exposure falls to half at one
+  crown radius below the tip. Leaf opacity falls with the square root
+  of exposure so lower branches remain visible through the gaps.
+  On the sides, half-covered leaf texels round up or down to preserve
+  the measured area at a half-alpha cut as closely as possible. Wood
+  retains its side colour and coverage. Full rectangles use these same
+  side images for comparison.
+- A fitted strip seen edge on can draw a bright line across the other
+  views. Both textured renderers raise the alpha threshold toward 0.99
+  as the viewing direction approaches the plane. The full renderer uses
+  the light direction in shadow passes and starts at a higher threshold
+  to reduce double counting of leaves. The geometric plane supplies
+  the angle independently of the crown normals used for lighting.
+  The material marks strips with a repeat scale of `-2` on masked thin
+  foliage. The UVs come from the atlas.
   All three projections share the root motion. Individual branch and
   leaf motion stays on the source geometry. Both sides of a projection
   retain the same synthetic crown normals.

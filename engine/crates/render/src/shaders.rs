@@ -182,7 +182,7 @@ fn forward_lit_with(surface: String) -> Result<String, String> {
 }
 
 fn forward_lit_text(surface: &str) -> String {
-    format!("{}\n{}\n{}", include_str!("shaders/forward_surface.wgsl"), surface, include_str!("shaders/forward_lit.wgsl"))
+    format!("{}\n{}\n{}\n{}", include_str!("shaders/lod_coverage.wgsl"), include_str!("shaders/forward_surface.wgsl"), surface, include_str!("shaders/forward_lit.wgsl"))
 }
 
 /// The low tier's shader with the engine's own surface: the same text in

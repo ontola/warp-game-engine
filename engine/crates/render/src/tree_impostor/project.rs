@@ -1,6 +1,10 @@
 //! Orthographic colour views for the distant tree mesh. Use the actual
 //! masked geometry so a gap between sprays can expose another spray or wood.
-use crate::{Scene, cluster::Part, scene::ALPHA_TEST};
+use crate::{
+    Scene,
+    cluster::Part,
+    scene::{ALPHA_TEST, THIN_FOLIAGE},
+};
 use glam::{Vec2, Vec3};
 use image::{Rgba, RgbaImage};
 
@@ -32,7 +36,7 @@ pub(super) fn project(
     let side = size * SS;
     let scale = Vec2::new(right_edge - left, top - bottom).recip() * side as f32;
     let front = right.cross(up);
-    let mut samples = vec![(f32::NEG_INFINITY, Vec3::ZERO); side as usize * side as usize];
+    let mut samples = vec![(f32::NEG_INFINITY, Vec3::ZERO, false); side as usize * side as usize];
     let linear: [f32; 256] = std::array::from_fn(|i| {
         let v = i as f32 / 255.;
         if v <= 0.04045 {
@@ -110,7 +114,7 @@ pub(super) fn project(
                         rgb *=
                             Vec3::new(linear[r as usize], linear[g as usize], linear[b as usize]);
                     }
-                    *hit = (z, rgb);
+                    *hit = (z, rgb, mat.flags & THIN_FOLIAGE != 0);
                 }
             }
         }
@@ -133,19 +137,54 @@ pub(super) fn project(
 
     // Average only covered colours in linear light. The output is straight
     // sRGB and coverage, suitable for the existing cutout mip chain.
-    RgbaImage::from_fn(size, size, |x, y| {
+    let mut ties = Vec::new();
+    let mut balance = 0i32;
+    let mut image = RgbaImage::from_fn(size, size, |x, y| {
         let mut sum = Vec3::ZERO;
         let mut covered = 0.0;
+        let mut leaves_only = !overhead;
         for dy in 0..SS {
             for dx in 0..SS {
-                let (z, rgb) = samples[((y * SS + dy) * side + x * SS + dx) as usize];
+                let (u, v) = (x * SS + dx, y * SS + dy);
+                let (z, rgb, leaf) = samples[(v * side + u) as usize];
                 if z.is_finite() {
                     let weight = if overhead {
                         radius / (radius + (peak - z))
                     } else {
                         1.
                     };
-                    let light = 0.32 + 0.68 * weight * weight;
+                    leaves_only &= leaf;
+                    // The sides see the same buried leaves as the overhead
+                    // view. Use height, independent of which face is visible.
+                    // Keep the original opacity of branches and stems.
+                    let exposure = if leaf && !overhead {
+                        let drop = (y * SS + dy) as f32 / scale.y;
+                        let radius = (right_edge - left) * 0.5;
+                        radius / (radius + drop)
+                    } else {
+                        weight
+                    };
+                    let mut light = 0.32 + 0.68 * exposure * exposure;
+                    if leaf {
+                        // A recessed patch sees less sky than a branch tip.
+                        // Test one output texel away, allowing one texel of
+                        // depth for local slope. Gaps never cast a shadow.
+                        let depth = z + SS as f32 / scale.min_element();
+                        for (du, dv) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                            let a = u.wrapping_add_signed(du * SS as i32);
+                            let b = v.wrapping_add_signed(dv * SS as i32);
+                            if a < side && b < side && samples[(b * side + a) as usize].0 > depth {
+                                light *= 0.80;
+                            }
+                        }
+                    }
+                    // Deep branches seen through the top already receive
+                    // less light. Keep some of their projected coverage.
+                    let weight = if overhead && leaf {
+                        weight.sqrt()
+                    } else {
+                        weight
+                    };
                     sum += rgb * (light * weight);
                     covered += weight;
                 }
@@ -154,9 +193,68 @@ pub(super) fn project(
         if covered == 0. {
             return Rgba([0; 4]);
         }
+        if leaves_only {
+            // With a 2x2 resolve, quarter-covered texels lose one
+            // subsample at the half-alpha test, three-quarters gain one.
+            match covered as u32 {
+                1 => balance += 1,
+                2 => ties.push((x, y)),
+                3 => balance -= 1,
+                _ => {}
+            }
+        }
         let [r, g, b] = (sum / covered).to_array().map(srgb);
         Rgba([r, g, b, (covered * 255. / (SS * SS) as f32).round() as u8])
-    })
+    });
+    balance_coverage(&mut image, &ties, balance);
+    image
+}
+
+// A half-covered texel rounds to 128 and would always pass the cutout.
+// Distribute just enough 127s to match the total measured leaf area.
+// The remainder is local to this chart, independent of atlas placement.
+fn balance_coverage(image: &mut RgbaImage, ties: &[(u32, u32)], balance: i32) {
+    let count = ties.len() as i32;
+    let keep = ((2 * count + balance + 2) / 4).clamp(0, count);
+    let mut accum = count / 2;
+    for &(x, y) in ties {
+        accum += keep;
+        if accum >= count {
+            accum -= count;
+        } else {
+            image.get_pixel_mut(x, y)[3] = 127;
+        }
+    }
+}
+
+/// Centre of each shared strip boundary along the depth axis, as
+/// measured in the opposite projection. The window smooths individual
+/// branch tips. Narrow rows retain the trunk position.
+pub(super) fn profile(view: &RgbaImage, lo: f32, hi: f32, root: f32) -> Vec<f32> {
+    let (w, h) = view.dimensions();
+    let radius = (h / 20).max(1);
+    let mut rows = vec![(0., 0.); h as usize];
+    for (x, y, p) in view.enumerate_pixels() {
+        let a = p[3] as f32 / 255.;
+        let row = &mut rows[y as usize];
+        row.0 += a * (x as f32 + 0.5);
+        row.1 += a;
+    }
+    (0..=h)
+        .map(|v| {
+            let start = v.saturating_sub(radius);
+            let end = (v + radius).min(h);
+            let (mut moment, mut mass) = (0., 0.);
+            for &(m, a) in &rows[start as usize..end as usize] {
+                moment += m;
+                mass += a;
+            }
+            let fill = mass / (w * (end - start)) as f32;
+            let support = ((fill - 0.06) / 0.22).clamp(0., 1.);
+            let centre = lo + (hi - lo) * (moment / mass.max(1.)) / w as f32;
+            (centre - root) * support * ((h - v) as f32 / radius as f32).min(1.)
+        })
+        .collect()
 }
 
 /// Fit the horizontal mask through the body of the crown. Each side
@@ -232,6 +330,96 @@ mod tests {
             uv: [x, 1. - y],
             ..Vertex::zeroed()
         })
+    }
+
+    #[test]
+    fn strip_profile_tracks_asymmetry_and_anchors_the_foot() {
+        let mask = RgbaImage::from_fn(40, 40, |x, y| {
+            let leaf = if y < 20 {
+                (20..40).contains(&x)
+            } else {
+                x == 15
+            };
+            Rgba([0, 0, 0, if leaf { 255 } else { 0 }])
+        });
+        let offsets = profile(&mask, -1., 3., 0.5);
+        assert_eq!(offsets.len(), 41);
+        assert!((offsets[10] - 1.5).abs() < 1e-5);
+        assert!(offsets[20] > 0. && offsets[20] < offsets[10]);
+        assert_eq!(offsets[30], 0.);
+        assert_eq!(offsets[40], 0.);
+        let empty = RgbaImage::new(1, 1);
+        assert_eq!(profile(&empty, -1., 1., 0.4), [0., 0.]);
+    }
+
+    #[test]
+    fn a_recessed_leaf_loses_light_but_keeps_its_side_coverage() {
+        let mut scene = Scene::default();
+        let material = scene.add_material(Material {
+            layer: BARK_LAYER,
+            flags: THIN_FOLIAGE,
+            tint: [1.; 3],
+            ..Material::zeroed()
+        });
+        let mut far = quad(Vec3::X, 0.);
+        let near = quad(Vec3::X, 1.);
+        for v in &mut far {
+            v.pos[0] += 1.;
+        }
+        let parts = [&far, &near].map(|vertices| Part {
+            vertices,
+            indices: &[0, 1, 2, 0, 2, 3],
+            material,
+        });
+        let draw = |n| project(&scene, &parts[..n], Vec3::X, Vec3::Y, [0., 0., 2., 1.], 8);
+        let clear = draw(1);
+        let blocked = draw(2);
+        // Only the first column behind the step has a nearer neighbour.
+        assert!(blocked.get_pixel(4, 0)[1] < clear.get_pixel(4, 0)[1]);
+        assert_eq!(blocked.get_pixel(4, 0)[3], 255);
+        assert_eq!(blocked.get_pixel(5, 0), clear.get_pixel(5, 0));
+        assert_eq!(blocked.get_pixel(3, 0), clear.get_pixel(4, 0));
+    }
+
+    #[test]
+    fn side_coverage_tracks_the_original_subsample_count() {
+        let mut scene = Scene::default();
+        let texture = RgbaImage::from_fn(16, 16, |x, y| {
+            // Alternating half, quarter and three-quarter coverage.
+            let hits = [2, 1, 3, 2, 2, 1, 2, 2][(x / 2) as usize];
+            Rgba([
+                255,
+                255,
+                255,
+                if 2 * (y % 2) + x % 2 < hits { 255 } else { 0 },
+            ])
+        });
+        let layer = scene.add_image("fractional leaf", texture);
+        let material = scene.add_material(Material {
+            layer,
+            flags: THIN_FOLIAGE | ALPHA_TEST,
+            tint: [1.; 3],
+            ..Material::zeroed()
+        });
+        let verts = quad(Vec3::X, 0.);
+        let parts = [Part {
+            vertices: &verts,
+            indices: &[0, 1, 2, 0, 2, 3],
+            material,
+        }];
+        let draw = || project(&scene, &parts, Vec3::X, Vec3::Y, [0., 0., 1., 1.], 8);
+        let mask = draw();
+        assert_eq!(draw(), mask);
+        // 15 out of 32 source samples per pair of rows, eight pairs.
+        assert_eq!(mask.pixels().filter(|p| p[3] >= 128).count(), 30);
+        assert!(mask.get_pixel(0, 7)[1] < mask.get_pixel(0, 0)[1]);
+        for (x, _, p) in mask.enumerate_pixels() {
+            match x {
+                1 | 5 => assert_eq!(p[3], 64),
+                2 => assert_eq!(p[3], 191),
+                _ => assert!(matches!(p[3], 127 | 128)),
+            }
+        }
     }
 
     #[test]

@@ -1,3 +1,19 @@
+// Match tree_impostor::STRIP_SCALE. Strips use atlas UVs and reserve
+// the unused material repeat scale, distinct from leaf wind (-1).
+fn is_tree_strip(flags: u32, scale: f32) -> bool {
+    return (flags & 513u) == 513u && scale == -2.0;
+}
+
+// The three planes share leaves. Preserve the frontal mask and lose
+// the redundant fringe smoothly as a plane turns edge on. Use geometric
+// incidence here, independent of the synthetic lighting normal.
+fn tree_strip_cutoff(dx: vec3<f32>, dy: vec3<f32>, ray: vec3<f32>, shadow: bool) -> f32 {
+    let n = cross(dx, dy);
+    let facing = clamp(abs(dot(n, ray)) * inverseSqrt(max(dot(n, n) * dot(ray, ray), 1e-30)), 0.0, 1.0);
+    let edge = 1.0 - facing;
+    return mix(select(0.5, 0.69, shadow), 0.99, edge * edge);
+}
+
 // Match scene::LOD_PROXY_LAYER_BIAS. A marked, untextured material retains
 // its original surface kind. The per-instance hit-flash byte instead holds
 // the proxy's coverage, shared by every face of the shell at this pixel.
