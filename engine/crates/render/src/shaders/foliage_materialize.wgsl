@@ -6,7 +6,7 @@ struct Node {sphere:vec4<f32>,error:vec4<f32>,links:vec4<u32>};
 struct Slot {key:vec4<u32>,history:vec4<u32>};
 // roots.w: the asset publication epoch, copied in from asset_pages[0].w
 // right before the materialize pass (foliage_runtime.rs).
-struct State {wind:vec4<f32>,counts:vec4<u32>,catalog:vec4<u32>,tables:vec4<u32>,roots:vec4<u32>};
+struct State {wind:vec4<f32>,counts:vec4<u32>,catalog:vec4<u32>,tables:vec4<u32>,roots:vec4<u32>,motion_planes:array<vec4<f32>,32>};
 @group(0) @binding(0) var<uniform> state:State;
 // The selector's hierarchy (nodes from 0) and roots (from vec4 state.catalog.x)
 // in one read-only binding (foliage_select.rs Region::catalog), read by field.
@@ -85,13 +85,35 @@ fn deform(m:array<vec4<f32>,3>,axis:vec3<f32>,angle:f32,mode:u32)->array<vec4<f3
  let shear=tangent*(sin(angle)*length(height));
  var out=m;for(var k=0u;k<3u;k++){out[k].y+=shear[k];}return out;
 }
+// Fade only the motion relative to the parent as its peak tip travel
+// becomes subpixel. Use the same envelope as branch_angle (independent
+// of the oscillator phase), including the longest path through children.
+// Evaluate once per joint, shared by every representation and shadow.
+fn motion_weight(pivot:vec3<f32>,reach:f32,max_angle:f32)->f32 {
+ if state.catalog.y==0u {return 1.0;}
+ let drive=state.wind.z*(1.0+0.75*(1.0-state.wind.z));
+ let travel=reach*abs(max_angle)*drive;
+ var metres_per_pixel=1e30;
+ for(var i=0u;i<state.catalog.y;i++){
+  let plane=state.motion_planes[i];
+  // Nearest supported depth in the most detailed camera. Preserve full
+  // motion when the camera plane crosses the joint's support.
+  let nearest=abs(dot(plane,vec4<f32>(pivot,1.0)))-length(plane.xyz)*reach;
+  if nearest<=0.0 {return 1.0;}
+  metres_per_pixel=min(metres_per_pixel,nearest);
+ }
+ return smoothstep(0.25,1.5,travel/metres_per_pixel);
+}
 // animation.w holds the supported length in tree space. Grass patches
 // and fixed roots keep their original response. Use a rest row for uniform
 // planting scale, since the conservative culling scale varies with yaw.
-fn joint_angle(a:vec4<f32>,pivot:vec2<f32>,plant:array<vec4<f32>,3>)->f32 {
+fn joint_angle(a:vec4<f32>,pivot:vec3<f32>,plant:array<vec4<f32>,3>)->f32 {
  if a.w==0.0 {return a.x*state.wind.z*sin(state.wind.w*a.y+a.z);}
- let local=state.wind.w-dot(pivot,state.wind.xy)*(6.28318530718/(120.0*12.0));
- return branch_angle(a.w*length(plant[0].xyz),a.x,a.z,local,state.wind.z,vec2<f32>(plant[0].w,plant[2].w));
+ let reach=a.w*length(plant[0].xyz);
+ let weight=motion_weight(pivot,reach,a.x);
+ if weight==0.0 {return 0.0;}
+ let local=state.wind.w-dot(pivot.xz,state.wind.xy)*(6.28318530718/(120.0*12.0));
+ return weight*branch_angle(reach,a.x,a.z,local,state.wind.z,vec2<f32>(plant[0].w,plant[2].w));
 }
 fn pose(root:Root,branch:u32)->array<vec4<f32>,3> {
  // Cook validation bounds ancestry at 64; branch data is shared, not copied
@@ -100,7 +122,7 @@ fn pose(root:Root,branch:u32)->array<vec4<f32>,3> {
  loop {stack[n]=b;n++;b=branch_info(b).x;if b==0xffffffffu || n==64u {break;}}
  var m=root.rows;let axis=normalize(vec3<f32>(-state.wind.y,0.,state.wind.x));
  loop {if n==0u {break;}n--;let part=branch_at(stack[n]);m=multiply(m,part.rest);
-  m=deform(m,axis,joint_angle(part.animation,vec2<f32>(m[0].w,m[2].w),root.rows),part.info.w);}
+  m=deform(m,axis,joint_angle(part.animation,vec3<f32>(m[0].w,m[1].w,m[2].w),root.rows),part.info.w);}
  return m;
 }
 fn cached_pose(root:u32,branch:u32)->array<vec4<f32>,3> {
@@ -144,7 +166,7 @@ fn evaluate_poses(@builtin(global_invocation_id) id:vec3<u32>) {
  let root=key/state.counts.w;let branch=key%state.counts.w;let part=branch_at(branch);
  var m=multiply(cached_pose(root,part.info.x),part.rest);
  let axis=normalize(vec3<f32>(-state.wind.y,0.,state.wind.x));
- m=deform(m,axis,joint_angle(part.animation,vec2<f32>(m[0].w,m[2].w),root_rows(root)),part.info.w);
+ m=deform(m,axis,joint_angle(part.animation,vec3<f32>(m[0].w,m[1].w,m[2].w),root_rows(root)),part.info.w);
  pose_cache[at].rows=m;atomicAdd(&pose_work[66],1u);
 }
 // Appearance identity must survive transient branch allocation and page IO.

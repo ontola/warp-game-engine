@@ -1,5 +1,5 @@
 //! Final LOD for baked woodland, independent of voxel or compute support.
-//! Two orthographic views share a root and a masked atlas. Fit each view
+//! Orthogonal views share a root and a masked atlas. Fit each view
 //! independently. A band keeps the UV mapping of its part of the full rectangle.
 use crate::{
     Scene,
@@ -15,7 +15,9 @@ mod project;
 
 const NAME: &str = "warp:tree-impostor/";
 const MASK: u32 = THIN_FOLIAGE | ALPHA_TEST;
-const BANDS: usize = 6;
+// Keep at most 24 triangles per tree, including the four crown triangles.
+const SIDE_BANDS: usize = 5;
+
 /// The ordinary two-pixel cut changes over at roughly 48 pixels of tree
 /// height. Forward lighting uses a one-pixel error, i.e. about 24 pixels.
 const ERROR: f32 = 1.0 / 24.0;
@@ -56,7 +58,7 @@ pub(crate) fn is_material(scene: &Scene, material: u32) -> bool {
         .is_some_and(|t| t.name.starts_with(NAME))
 }
 
-/// Only complete woodland nodes can become a pair of views. Keep
+/// Only complete woodland nodes can become impostors. Keep
 /// planters, ground cover, etc. in the original mesh at every distance.
 pub fn is_tree(scene: &Scene, parts: &[Part<'_>]) -> bool {
     let (mut bark, mut leaves) = (false, false);
@@ -125,23 +127,62 @@ fn bounds(scene: &Scene, parts: &[Part<'_>]) -> Option<(Vec3, Vec3, Vec3)> {
     Some((lo, hi, root / count as f32))
 }
 
-/// Produce one terminal mesh per tree with a shared albedo layer. All
-/// projections must succeed before publishing the layer and material.
+/// Side views keep the original atlas cells. Pack top views into spare
+/// cells, using four per cell when necessary (e.g. six forms in a 4x4
+/// atlas). Only fully packed stands need to reduce the cell size.
+struct Layout {
+    width: u32,
+    grid: u32,
+    sides: u32,
+}
+
+impl Layout {
+    fn new(trees: u32, mode: Mode) -> Self {
+        let sides = 2 * trees;
+        let width = if sides <= 4 { 256 } else { 512 };
+        let grid = ((sides - 1).isqrt() + 1).next_power_of_two();
+        let cells = sides
+            + if mode == Mode::Strips {
+                trees.div_ceil(4)
+            } else {
+                0
+            };
+        Self {
+            width,
+            grid: grid.max((cells - 1).isqrt() + 1),
+            sides,
+        }
+    }
+
+    /// Top-left pixel and interior extent, excluding the gutter.
+    fn tile(&self, face: u32) -> [u32; 3] {
+        let (slot, part, split) =
+            if face >= self.sides && self.sides * 3 / 2 > self.grid * self.grid {
+                let top = face - self.sides;
+                (self.sides + top / 4, top % 4, 2)
+            } else {
+                (face, 0, 1)
+            };
+        let stride = self.width / self.grid;
+        let edge = stride / split;
+        let gutter = edge / 16;
+        [
+            slot % self.grid * stride + part % split * edge + gutter,
+            slot / self.grid * stride + part / split * edge + gutter,
+            edge - 2 * gutter,
+        ]
+    }
+}
+
+/// Produce one terminal mesh per tree with a shared albedo layer. Both
+/// side projections must succeed before publishing the layer and material.
 /// One page covers up to 32 individual trees, including mixed stands.
 pub fn bake(scene: &mut Scene, trees: &[Vec<Part<'_>>], mode: Mode) -> Option<Vec<ClusterMesh>> {
     if trees.is_empty() || trees.len() > 32 {
         return None;
     }
-    let grid = (2 * trees.len() as u32).isqrt().next_power_of_two();
-    let grid = if grid * grid < trees.len() as u32 * 2 {
-        grid * 2
-    } else {
-        grid
-    };
-    let stride = (512 / grid).min(128);
-    let gutter = stride / 16;
-    let size = stride - 2 * gutter;
-    let width = grid * stride;
+    let layout = Layout::new(trees.len() as u32, mode);
+    let width = layout.width;
     let mut atlas = RgbaImage::new(width, width);
     let mut out = Vec::new();
     let material = scene.materials.len() as u32;
@@ -150,15 +191,57 @@ pub fn bake(scene: &mut Scene, trees: &[Vec<Part<'_>>], mode: Mode) -> Option<Ve
         let center = (hi + lo) * 0.5;
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
-        for (face, right) in [Vec3::X, Vec3::Z].into_iter().enumerate() {
-            let at = (tree * 2 + face) as u32;
-            let (x0, y0) = (at % grid * stride + gutter, at / grid * stride + gutter);
+        let draw = |right: Vec3, up: Vec3, tile: [u32; 3]| {
+            project::project(
+                scene,
+                parts,
+                right,
+                up,
+                [lo.dot(right), lo.dot(up), hi.dot(right), hi.dot(up)],
+                tile[2],
+            )
+        };
+        let faces = [Vec3::X, Vec3::Z];
+        let slots = [0, 1].map(|i| layout.tile(2 * tree as u32 + i));
+        let sides = [0, 1].map(|i| draw(faces[i], Vec3::Y, slots[i]));
+        let crown = if mode == Mode::Strips {
+            let tile = layout.tile(layout.sides + tree as u32);
+            let mut view = draw(Vec3::Z, Vec3::X, tile);
+            project::fit_crown(&sides, &mut view).map(|[height, peak]| {
+                let origin = Vec3::Y * (hi.y - height * (hi.y - lo.y));
+                (
+                    view,
+                    Vec3::Z,
+                    Vec3::X,
+                    origin,
+                    tile,
+                    1,
+                    Some(hi.y - peak * (hi.y - lo.y)),
+                )
+            })
+        } else {
+            None
+        };
+        let budget = if mode == Mode::Rectangles {
+            1
+        } else {
+            SIDE_BANDS
+        };
+        let vertical = sides
+            .into_iter()
+            .enumerate()
+            .map(|(i, view)| (view, faces[i], Vec3::Y, root, slots[i], budget, None));
+        for (mut view, right, up, anchor, [x0, y0, size], limit, peak) in vertical.chain(crown) {
             let left = lo.dot(right);
             let span = (hi - lo).dot(right);
-            let mut view =
-                project::project(scene, parts, right, [left, lo.y, hi.dot(right), hi.y], size);
-            let bands = bands::fit(&view, if mode == Mode::Rectangles { 1 } else { BANDS });
+            let height = (hi - lo).dot(up);
+            let bands = bands::fit(&view, limit);
             if bands.is_empty() {
+                // A source with entirely vertical leaves can have no
+                // overhead samples. It still has two valid side views.
+                if up != Vec3::Y {
+                    continue;
+                }
                 return None;
             }
             crate::cutout_mips::pad_chart_colour(&mut view);
@@ -167,11 +250,14 @@ pub fn bake(scene: &mut Scene, trees: &[Vec<Part<'_>>], mode: Mode) -> Option<Ve
                 let first = vertices.len() as u32;
                 for (u, v) in [(l, b), (r, b), (r, t), (l, t)] {
                     let x = left + span * (u as f32 / size as f32);
-                    let y = hi.y - (hi.y - lo.y) * (v as f32 / size as f32);
-                    let pos = root + right * (x - root.dot(right)) + Vec3::Y * (y - root.y);
+                    let y = hi.dot(up) - height * (v as f32 / size as f32);
+                    let pos = anchor + right * (x - anchor.dot(right)) + up * (y - anchor.dot(up));
                     // Vary the normal smoothly across the entire crown, not
                     // each rectangle. Keep the interpolation affine at seams.
-                    let normal = Vec3::Y + right * ((x - center.dot(right)) / span * 1.4);
+                    let mut normal = Vec3::Y + right * ((x - center.dot(right)) / span * 1.4);
+                    if up != Vec3::Y {
+                        normal += up * ((y - center.dot(up)) / height * 1.4);
+                    }
                     vertices.push(Vertex {
                         pos: pos.to_array(),
                         normal: normal.to_array(),
@@ -181,7 +267,25 @@ pub fn bake(scene: &mut Scene, trees: &[Vec<Part<'_>>], mode: Mode) -> Option<Ve
                         ],
                     });
                 }
-                indices.extend([0, 1, 2, 0, 2, 3].map(|i| i + first));
+                if let Some(peak) = peak {
+                    // Lift the middle of the overhead projection toward
+                    // the tip. A flat slice halfway down catches the
+                    // shadow of both crossing sides as a visible X.
+                    let [a, b] = [first, first + 2].map(|i| vertices[i as usize]);
+                    let midpoint = |x: f32, y: f32| 0.5 * (x + y);
+                    let mut pos = std::array::from_fn(|i| midpoint(a.pos[i], b.pos[i]));
+                    pos[1] = peak;
+                    vertices.push(Vertex {
+                        pos,
+                        normal: std::array::from_fn(|i| midpoint(a.normal[i], b.normal[i])),
+                        uv: std::array::from_fn(|i| midpoint(a.uv[i], b.uv[i])),
+                    });
+                    for i in 0..4 {
+                        indices.extend([first + i, first + (i + 1) % 4, first + 4]);
+                    }
+                } else {
+                    indices.extend([0, 1, 2, 0, 2, 3].map(|i| i + first));
+                }
             }
         }
         let sphere = center.extend((hi - center).length()).to_array();
@@ -274,6 +378,23 @@ mod tests {
     use bytemuck::Zeroable;
 
     #[test]
+    fn all_stands_fit_three_masks_in_the_original_page_budget() {
+        for trees in 1..=32 {
+            let layout = Layout::new(trees, Mode::Strips);
+            assert_eq!(layout.width, Layout::new(trees, Mode::Rectangles).width);
+            for i in 0..3 * trees {
+                let [x, y, edge] = layout.tile(i);
+                assert!(x > 0 && y > 0 && edge > 0);
+                assert!(x + edge < layout.width && y + edge < layout.width);
+                for j in 0..i {
+                    let [u, v, size] = layout.tile(j);
+                    assert!(x + edge < u || u + size < x || y + edge < v || v + size < y);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn crown_normals_stay_upright_across_the_view_tangent() {
         let mut scene = Scene::default();
         let layer = scene.add_image("leaves", RgbaImage::from_pixel(2, 2, image::Rgba([255; 4])));
@@ -295,6 +416,19 @@ mod tests {
         for mode in [Mode::Rectangles, Mode::Strips] {
             let meshes = bake(&mut scene, &trees, mode).unwrap();
             let mesh = &meshes[0];
+            let top: Vec<_> = mesh
+                .vertices
+                .chunks_exact(4)
+                .filter(|quad| quad[3].pos[1] == quad[0].pos[1])
+                .collect();
+            assert_eq!(!top.is_empty(), mode == Mode::Strips);
+            for plane in top {
+                assert!((plane[0].pos[1] - (1.2 - 1. / 3.)).abs() < 0.06);
+            }
+            if mode == Mode::Strips {
+                let peak = mesh.vertices.last().unwrap().pos;
+                assert!((peak[1] - 1.15).abs() < 0.06);
+            }
             // At eye level the two edges of the crown straddle dot(n, v) = 0.
             // A viewer-facing material would turn one side upside down.
             for ray in [Vec3::new(0.4, 0., 1.), Vec3::new(0.4, 0., -1.)] {

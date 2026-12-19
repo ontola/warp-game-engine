@@ -1075,7 +1075,7 @@ fn voxel_integrate_pixel(id:vec3<u32>) {
 // also six frustum planes and direction+texel, as f32 bits; record 11 x the
 // tree count), then four records per tree drawn this view (owner rows,
 // level origin and cell, as f32 bits), then one record per splat: tree, cell
-// index, packed coord, 16-bit alpha | footprint << 16 | appearance seed << 19.
+// index, packed coord, opacity payload | footprint << 16 | appearance seed << 19.
 @group(2) @binding(15) var<storage,read_write> volume_splats: array<vec4<u32>>;
 // Indirect draw arguments: vertex count, instance count, first vertex, first instance.
 // Draw arguments share volume_stats[22..26] (brick culling's second draw
@@ -1216,10 +1216,11 @@ fn volume_splat_outside(cell:VolumeSplatCell,plane:vec4<f32>)->bool {
 }
 // `toward`: local unit direction from the cell to the viewer. The thirteen
 // extinction directions are antipodal, so its sign does not change sigma.
-// Splat records carry alpha/VOLUME_SPLAT_ALPHA_RANGE in 16 bits, so a
-// sub-pixel splat can stand for several (its disc area grows with alpha).
+// Small splats carry alpha/64 so one can stand for several. Resolved
+// footprints 5..7 have area_one > 4 and therefore never grow above
+// alpha 1. Keep the same effective 10-bit opacity precision and pass
+// the six-bit projection guide in the remaining bits.
 const VOLUME_SPLAT_ALPHA_RANGE: f32 = 64.0;
-fn volume_splat_alpha(record:vec4<u32>)->f32 {return f32(record.w&0xffffu)/65535.0*VOLUME_SPLAT_ALPHA_RANGE;}
 // Disc area in pixels of a kept cell (radius 0.688 sqrt(alpha) cells) below
 // which splats are thinned by area: kept with probability area/target and
 // grown to the target, so expected coverage holds while a far crown costs
@@ -1314,7 +1315,12 @@ fn volume_splat_record(index:u32,pose:VolumeSplatPose,cell_ref:vec2<u32>,cell:Vo
     // foliage. Only coherent stems need a continuous narrow footprint.
     let spread=u32(round(3.0*smoothstep(4.0,36.0,area_one)));
     let footprint=select(select(0u,4u+spread,area_one>4.0),2u,stem);
-    return VolumeSplatRecord(true,vec4<u32>(index,cell_ref.x,cell_ref.y,u32(min(kept_alpha/VOLUME_SPLAT_ALPHA_RANGE,1.0)*65535.0+0.5)|(footprint<<16u)|((volume_splat_hash(appearance)&8191u)<<19u)));
+    var payload=u32(min(kept_alpha/VOLUME_SPLAT_ALPHA_RANGE,1.0)*65535.0+0.5);
+    if footprint>=5u {
+        let guide=volume_cells[cell_ref.x].words[15]&63u;
+        payload=u32(kept_alpha*1023.0+0.5)|(guide<<10u);
+    }
+    return VolumeSplatRecord(true,vec4<u32>(index,cell_ref.x,cell_ref.y,payload|(footprint<<16u)|((volume_splat_hash(appearance)&8191u)<<19u)));
 }
 
 // Brick occlusion culling (KERN_SPLAT_BRICK_HZB=1), two passes as in Nanite.
@@ -1432,8 +1438,8 @@ fn volume_box_hidden(ndc_min:vec2<f32>,ndc_max:vec2<f32>,nearest:f32,coarser:f32
 // One cell against the pyramid. A crown has holes at the size of a brick's
 // screen box, so the brick test let nearly every tree behind another tree
 // through: 3 to 5% of the stored splats were the nearest on any pixel
-// (Mancave, 10 December). The box is the drawn disc (half-width at most
-// 1.04 cells with jitter, sqrt(2) for the diagonal) around the centre; the
+// (Mancave, 10 December). Long corners of the stretched footprint
+// including jitter stay within 1.5 cells of the centre. The
 // nearest depth is the cell's bounding sphere towards the eye.
 fn volume_cell_hidden(cell:VolumeSplatCell,scale:f32,view_proj:mat4x4<f32>)->bool {
     let a=view_proj*vec4<f32>(cell.centre,1.0);

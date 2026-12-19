@@ -1,4 +1,4 @@
-//! Two orthographic colour views for the distant tree mesh. Use the actual
+//! Orthographic colour views for the distant tree mesh. Use the actual
 //! masked geometry so a gap between sprays can expose another spray or wood.
 use crate::{Scene, cluster::Part, scene::ALPHA_TEST};
 use glam::{Vec2, Vec3};
@@ -17,11 +17,12 @@ fn srgb(linear: f32) -> u8 {
 }
 
 /// Bounds are [left, bottom, right, top] in metres. The viewer sits on
-/// right × up, so larger depth wins. Image row zero is the top of the tree.
+/// right × up, so larger depth wins. Image row zero is at the top of the projection.
 pub(super) fn project(
     scene: &Scene,
     parts: &[Part<'_>],
     right: Vec3,
+    up: Vec3,
     [left, bottom, right_edge, top]: [f32; 4],
     size: u32,
 ) -> RgbaImage {
@@ -30,7 +31,7 @@ pub(super) fn project(
     }
     let side = size * SS;
     let scale = Vec2::new(right_edge - left, top - bottom).recip() * side as f32;
-    let front = right.cross(Vec3::Y);
+    let front = right.cross(up);
     let mut samples = vec![(f32::NEG_INFINITY, Vec3::ZERO); side as usize * side as usize];
     let linear: [f32; 256] = std::array::from_fn(|i| {
         let v = i as f32 / 255.;
@@ -57,7 +58,7 @@ pub(super) fn project(
             .iter()
             .map(|v| {
                 let p = Vec3::from(v.pos);
-                let xy = Vec2::new(p.dot(right) - left, top - p.y) * scale;
+                let xy = Vec2::new(p.dot(right) - left, top - p.dot(up)) * scale;
                 (xy, p.dot(front), Vec2::from(v.uv) * extent)
             })
             .collect();
@@ -115,26 +116,105 @@ pub(super) fn project(
         }
     }
 
+    // A deep hit seen through an opening belongs to a lower branch.
+    // Lifting it to the crown at full opacity fills the opening and
+    // lights the branch like an exposed tip. Measure depth in crown
+    // radii so translated and scaled copies have the same attenuation.
+    let overhead = front == Vec3::Y;
+    let peak = if overhead {
+        samples
+            .iter()
+            .map(|s| s.0)
+            .fold(f32::NEG_INFINITY, f32::max)
+    } else {
+        0.
+    };
+    let radius = (right_edge - left).max(top - bottom) * 0.5;
+
     // Average only covered colours in linear light. The output is straight
     // sRGB and coverage, suitable for the existing cutout mip chain.
     RgbaImage::from_fn(size, size, |x, y| {
         let mut sum = Vec3::ZERO;
-        let mut covered = 0;
+        let mut covered = 0.0;
         for dy in 0..SS {
             for dx in 0..SS {
                 let (z, rgb) = samples[((y * SS + dy) * side + x * SS + dx) as usize];
                 if z.is_finite() {
-                    sum += rgb;
-                    covered += 1;
+                    let weight = if overhead {
+                        radius / (radius + (peak - z))
+                    } else {
+                        1.
+                    };
+                    let light = 0.32 + 0.68 * weight * weight;
+                    sum += rgb * (light * weight);
+                    covered += weight;
                 }
             }
         }
-        if covered == 0 {
+        if covered == 0. {
             return Rgba([0; 4]);
         }
-        let [r, g, b] = (sum / covered as f32).to_array().map(srgb);
-        Rgba([r, g, b, ((covered * 255 + SS * SS / 2) / (SS * SS)) as u8])
+        let [r, g, b] = (sum / covered).to_array().map(srgb);
+        Rgba([r, g, b, (covered * 255. / (SS * SS) as f32).round() as u8])
     })
+}
+
+/// Fit the horizontal mask through the body of the crown. Each side
+/// contributes its occupied width at each height. The upper third of
+/// their combined mass favours full cross sections near the top.
+/// Return rim and peak depths from the top, as fractions of tree height.
+pub(super) fn fit_crown(sides: &[RgbaImage; 2], top: &mut RgbaImage) -> Option<[f32; 2]> {
+    let n = sides[0].height();
+    let weights: Vec<u64> = (0..n)
+        .map(|y| {
+            sides
+                .iter()
+                .map(|side| {
+                    (0..n)
+                        .map(|x| u64::from(side.get_pixel(x, y)[3]))
+                        .sum::<u64>()
+                })
+                .product()
+        })
+        .collect();
+    // Estimate the top from the first substantial cross section so
+    // isolated leaves above the crown cannot raise the entire mask.
+    let max = *weights.iter().max()?;
+    let peak = weights.iter().position(|&w| w > max / 64)? as u32;
+    let mut remaining = weights.iter().sum::<u64>() / 3;
+    let row = weights.iter().position(|&w| {
+        if w > remaining {
+            return true;
+        }
+        remaining -= w;
+        false
+    })? as u32;
+
+    // Projecting all branches onto one height would put outlying tips
+    // in mid-air at oblique angles. Intersect the top with both side
+    // masks around this cross section, allowing one texel for sampling.
+    let radius = (n / 12).max(1);
+    let [xs, zs] = sides.each_ref().map(|side| {
+        (0..n)
+            .map(|x| {
+                (row.saturating_sub(radius)..=(row + radius).min(n - 1)).any(|y| {
+                    (x.saturating_sub(1)..=(x + 1).min(n - 1)).any(|i| side.get_pixel(i, y)[3] > 0)
+                })
+            })
+            .collect::<Vec<_>>()
+    });
+    let edge = top.width();
+    let column = |i| ((2 * i + 1) * n / (2 * edge)) as usize;
+    // The top projection has right = +Z and up = +X.
+    for (u, v, pixel) in top.enumerate_pixels_mut() {
+        if !xs[column(edge - 1 - v)] || !zs[column(u)] {
+            pixel[3] = 0;
+        }
+    }
+    // Seen from the side both slopes draw. Bound their combined
+    // height to a sixth of the tree to retain the side fill savings.
+    let [rim, tip] = [row, peak.min(row)].map(|y| (y as f32 + 0.5) / n as f32);
+    Some([rim, tip.max(rim - 1. / 6.)])
 }
 
 #[cfg(test)]
@@ -152,6 +232,72 @@ mod tests {
             uv: [x, 1. - y],
             ..Vertex::zeroed()
         })
+    }
+
+    #[test]
+    fn crown_follows_the_dense_cross_section_and_rejects_unsupported_tips() {
+        let side = |lo, hi| {
+            RgbaImage::from_fn(48, 48, |x, y| {
+                // A thin trunk, a wide upper crown and a low outlying branch.
+                let occupied =
+                    x == 24 || ((6..14).contains(&y) && (lo..hi).contains(&x)) || y == 39;
+                Rgba([0, 0, 0, if occupied { 255 } else { 0 }])
+            })
+        };
+        let sides = [side(12, 38), side(4, 26)];
+        let mut top = RgbaImage::from_pixel(24, 24, Rgba([20, 90, 12, 255]));
+        top.get_pixel_mut(8, 10)[3] = 0;
+        top.get_pixel_mut(9, 10)[3] = 64;
+        let [height, peak] = fit_crown(&sides, &mut top).unwrap();
+        assert_eq!(peak, 6.5 / 48.);
+        assert!((6.0..14.0).contains(&(height * 48.)));
+        // +Z is right, +X is up. The top's native gaps and thin edges
+        // survive. The low branch alone cannot widen the middle crown.
+        assert_eq!(top.get_pixel(8, 10)[3], 0);
+        assert_eq!(top.get_pixel(9, 10)[3], 64);
+        assert_eq!(top.get_pixel(4, 8)[3], 255);
+        assert_eq!(top.get_pixel(18, 8)[3], 0);
+        assert_eq!(top.get_pixel(4, 21)[3], 0);
+    }
+
+    #[test]
+    fn overhead_projection_keeps_the_tip_and_opens_deep_gaps() {
+        let mut scene = Scene::default();
+        let wood = scene.add_material(Material {
+            tint: [1.; 3],
+            layer: BARK_LAYER,
+            ..Material::zeroed()
+        });
+        let render = |scale: f32, base: f32| {
+            let mut verts = Vec::new();
+            for (x, y) in [(0., 0.), (1., 1.)] {
+                for (u, v) in [(0., 0.), (1., 0.), (1., 1.), (0., 1.)] {
+                    verts.push(Vertex {
+                        pos: [scale * v, base + scale * y, scale * (x + u)],
+                        ..Vertex::zeroed()
+                    });
+                }
+            }
+            let parts = [Part {
+                vertices: &verts,
+                indices: &[0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7],
+                material: wood,
+            }];
+            project(
+                &scene,
+                &parts,
+                Vec3::Z,
+                Vec3::X,
+                [0., 0., 2. * scale, scale],
+                2,
+            )
+        };
+        let mask = render(1., 0.);
+        assert_eq!(mask, render(3., -15.));
+        assert_eq!(mask.get_pixel(1, 0).0, [255; 4]);
+        let low = mask.get_pixel(0, 0);
+        assert!(low[0] > 0 && low[0] < 255);
+        assert_eq!(low[3], 128);
     }
 
     #[test]
@@ -193,15 +339,17 @@ mod tests {
                     material: bark,
                 },
             ];
-            let single = project(&scene, &parts[..1], right, bounds, 1);
+            let single = project(&scene, &parts[..1], right, Vec3::Y, bounds, 1);
             assert_eq!(single.get_pixel(0, 0).0, [0, 92, 0, 64]);
-            let full = project(&scene, &parts, right, bounds, 2);
+            let full = project(&scene, &parts, right, Vec3::Y, bounds, 2);
             assert_eq!(full.get_pixel(0, 0).0, [0, 92, 0, 255]);
             assert_eq!(full.get_pixel(0, 1).0, [137, 0, 0, 255]);
             parts.reverse();
-            assert_eq!(full, project(&scene, &parts, right, bounds, 2));
+            assert_eq!(full, project(&scene, &parts, right, Vec3::Y, bounds, 2));
             assert_eq!(
-                project(&scene, &parts, right, bounds, 1).get_pixel(0, 0).0,
+                project(&scene, &parts, right, Vec3::Y, bounds, 1)
+                    .get_pixel(0, 0)
+                    .0,
                 [120, 46, 0, 255]
             );
         }

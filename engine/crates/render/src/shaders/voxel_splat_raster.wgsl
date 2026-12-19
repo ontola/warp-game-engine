@@ -42,10 +42,11 @@ fn hash(x: u32) -> u32 {
     // with sqrt(alpha), the same coverage), so crowns end in ragged edges
     // rather than speckled squares; below alpha 0.25 the rest is dithered.
     let scale = length(vec3<f32>(r0.x, r1.x, r2.x));
-    // alpha/64 in 16 bits (VOLUME_SPLAT_ALPHA_RANGE): above 1 it is a
-    // sub-pixel splat standing for several, drawn larger and solid.
-    let alpha = f32(record.w & 0xffffu) / 65535.0 * 64.0;
+    // Camera footprints 5..7 use alpha + guide. Other cells, including
+    // every sun splat, store alpha/64 for weighted sub-pixel coverage.
     let footprint = (record.w >> 16u) & 7u;
+    let fitted = footprint >= 5u;
+    let alpha = select(f32(record.w & 0xffffu) / 65535.0 * 64.0, f32(record.w & 1023u) / 1023.0, fitted);
     let spread = f32(max(footprint,4u) - 4u) / 3.0;
     let solid = max(alpha, mix(0.25, 1.0, spread));
     // 1.15x: kept() thins the rim of discs several pixels wide into ragged
@@ -64,8 +65,29 @@ fn hash(x: u32) -> u32 {
     out.key = hash(record.w >> 19u) ^ record.z;
     // A stable offset of up to a quarter cell: discs do not line up in rows.
     let jitter = vec2<f32>(f32(hash(out.key) & 0xffffu), f32(hash(out.key ^ 0x9e3779b9u) & 0xffffu)) / 65535.0 - 0.5;
-    let shift = (right * jitter.x + up * jitter.y) * 0.5 * grid.w * scale;
-    var p = centre + shift + (right * corner.x + up * corner.y) * half;
+    // The local guide in the source page survives wind, compaction and
+    // relocation. A twig stretches along the projected tangent. A sheet
+    // stretches perpendicular to the projected normal. The symmetric
+    // transform has eigenvalues a and 1/a, so it leaves the integrated
+    // coverage unchanged and goes smoothly to identity when seen end-on.
+    var offset = corner;
+    var scatter = 0.5;
+    let guide = (record.w >> 10u) & 63u;
+    if fitted && (guide & 15u) != 0u {
+        let k = (guide & 15u) + 13u;
+        let local_axis = vec3<f32>(vec3<u32>(k % 3u, (k / 3u) % 3u, k / 9u)) - 1.0;
+        let axis = vec3<f32>(dot(r0.xyz, local_axis), dot(r1.xyz, local_axis), dot(r2.xyz, local_axis));
+        let plane = vec2<f32>(dot(axis, right), dot(axis, up));
+        let dir = select(plane, vec2<f32>(-plane.y, plane.x), (guide & 16u) != 0u);
+        let side = clamp(dot(dir, dir) / max(dot(axis, axis), 1e-12), 0.0, 1.0);
+        let strength = side * spread * select(0.5, 1.0, (guide & 32u) != 0u);
+        let a = 1.0 + 0.28 * strength;
+        offset = corner / a + dir * (dot(corner, dir) / max(dot(dir, dir), 1e-12) * (a - 1.0 / a));
+        // Stay inside the 1.5-cell cull radius even at the long corners.
+        scatter -= 0.44 * strength;
+    }
+    let delta_xy = offset * half + jitter * (scatter * grid.w * scale);
+    var p = centre + right * delta_xy.x + up * delta_xy.y;
     let wood = footprint == 2u;
     if wood {
         // Fit a strip along the projected wood axis without cell jitter.

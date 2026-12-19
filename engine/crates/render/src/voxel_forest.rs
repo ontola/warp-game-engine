@@ -1651,8 +1651,10 @@ impl VoxelRenderer {
                 let local=(grid.truncate()+(coord+glam::Vec3::splat(0.5))*grid.w).extend(1.);
                 let centre=glam::Vec3::new(rows[0].dot(local),rows[1].dot(local),rows[2].dot(local));
                 let scale=glam::Vec3::new(rows[0].x,rows[1].x,rows[2].x).length();
-                // alpha/64 in 16 bits (VOLUME_SPLAT_ALPHA_RANGE); above 1 a thinned sub-pixel splat drawn larger.
-                let alpha=(record[3]&65535)as f32/65535.*64.;let half=0.688*grid.w*scale*alpha.max(0.25).sqrt();
+                // Equal-area disc for the profile. Large camera cells carry
+                // the projection guide alongside ten bits of opacity.
+                let alpha=if (record[3]>>16)&7>=5 {(record[3]&1023)as f32/1023.}else{(record[3]&65535)as f32/65535.*64.};
+                let half=0.688*grid.w*scale*alpha.max(0.25).sqrt();
                 let a=vp*(centre-right*half-up*half).extend(1.);let b=vp*(centre+right*half+up*half).extend(1.);
                 let diameter=if a.w<=0. || b.w<=0. {behind+=1;f32::INFINITY}else{let delta=(a.truncate()/a.w-b.truncate()/b.w).abs();(delta.x*target.size.0 as f32*0.5).max(delta.y*target.size.1 as f32*0.5)};
                 let bin=[0.5,1.,2.,4.,8.,16.,32.,64.,128.].iter().position(|&edge|diameter<=edge).unwrap_or(9);
@@ -1974,9 +1976,14 @@ mod tests {
             let half=(matrix.x_axis.abs()+matrix.y_axis.abs()+matrix.z_axis.abs())*1.5+Vec3::splat(padding);
             for x in 0..4 {for y in 0..4 {for z in 0..4 {
                 let centre=matrix*(Vec3::new(x as f32,y as f32,z as f32)-Vec3::splat(1.5));
-                // Every camera-facing billboard point fits this spherical bound.
-                let radius=2f32.sqrt()*(0.688+0.25)*matrix.x_axis.length();
-                assert!((centre.abs()+Vec3::splat(radius)).cmple(half+Vec3::splat(1e-5)).all());
+                // Bound the longest possible corner at both ends of
+                // the linear stretch and jitter ramp. Its area stays fixed.
+                for strength in [0., 1.] {
+                    let stretch = 1. + 0.28 * strength;
+                    let jitter = 0.25 - 0.22 * strength;
+                    let radius = 2f32.sqrt() * (1.15 * 0.688 * stretch + jitter) * matrix.x_axis.length();
+                    assert!((centre.abs()+Vec3::splat(radius)).cmple(half+Vec3::splat(1e-5)).all());
+                }
             }}}
         }
     }
@@ -2274,6 +2281,9 @@ mod tests {
             }
         }
         let raster=include_str!("shaders/voxel_splat_raster.wgsl");
+        let module = naga::front::wgsl::parse_str(raster).unwrap();
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+            .validate(&module).unwrap();
         assert!(raster.contains("let splat = instance + splats[11].z;"));
         assert!(raster.contains("out.splat = splat + 1u;"));
     }

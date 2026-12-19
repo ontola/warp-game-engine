@@ -17,6 +17,8 @@ struct Cost {
     triangles: usize,
     texels: usize,
     square_metres: f64,
+    overhead_square_metres: f64,
+    fan_side_square_metres: f64,
 }
 
 // Recover the emitted rectangles in atlas space. Every covered texel must
@@ -28,13 +30,14 @@ fn check_meshes(atlas: &RgbaImage, meshes: &[ClusterMesh], strips: bool) -> Cost
     for mesh in meshes {
         let n = mesh.leaf_triangles();
         assert!(if strips {
-            (4..=24).contains(&n)
+            (6..=24).contains(&n)
         } else {
             n == 4
         });
-        assert_eq!(mesh.vertices.len(), n * 2);
+        // Four triangles share the four corners and one peak of the top tile.
+        assert_eq!(mesh.vertices.len(), n * 2 - if strips { 3 } else { 0 });
         cost.triangles += n;
-        let mut faces = [false; 2];
+        let mut faces = [false; 3];
         for quad in mesh.vertices.chunks_exact(4) {
             let at = |i: usize| {
                 let [u, v] = quad[i].uv;
@@ -54,17 +57,36 @@ fn check_meshes(atlas: &RgbaImage, meshes: &[ClusterMesh], strips: bool) -> Cost
                 }
             }
             assert!(covered, "empty strip");
-            cost.texels += ((r - l) * (b - t)) as usize;
             let p = |i: usize| Vec3::from(quad[i].pos);
             let horizontal = p(1) - p(0);
             let vertical = p(3) - p(0);
             let area = horizontal.cross(vertical).length();
             assert!(area.is_finite() && area > 0.);
-            assert!(vertical.y > 0. && horizontal.y.abs() < 1e-5);
-            faces[usize::from(horizontal.z.abs() > horizontal.x.abs())] = true;
-            cost.square_metres += f64::from(area);
+            assert!(horizontal.y.abs() < 1e-5);
+            if vertical.y == 0. {
+                assert!(horizontal.cross(vertical).y > 0.);
+                let peak = mesh.vertices.last().unwrap();
+                assert!(peak.pos[1] >= p(0).y && peak.pos[1].is_finite());
+                for i in 0..2 {
+                    assert_eq!(peak.uv[i], (quad[0].uv[i] + quad[2].uv[i]) * 0.5);
+                }
+                // Sum the unsigned projections for both axial eye-level
+                // views. Include both slopes even where one hides another.
+                for i in 0..4 {
+                    let tip = Vec3::from(peak.pos);
+                    let projected = (p(i) - tip).cross(p((i + 1) % 4) - tip).abs() * 0.5;
+                    cost.fan_side_square_metres += f64::from(projected.x + projected.z);
+                    cost.overhead_square_metres += f64::from(projected.y);
+                }
+                faces[2] = true;
+            } else {
+                assert!(vertical.y > 0.);
+                cost.texels += ((r - l) * (b - t)) as usize;
+                cost.square_metres += f64::from(area);
+                faces[usize::from(horizontal.z.abs() > horizontal.x.abs())] = true;
+            }
         }
-        assert!(faces.into_iter().all(|face| face));
+        assert_eq!(faces, [true, true, strips]);
     }
     for (i, p) in atlas.pixels().enumerate() {
         assert!(p[3] == 0 || used[i], "clipped alpha at texel {i}");
@@ -100,32 +122,49 @@ fn strips_preserve_the_phone_tree_atlases_and_save_projected_area() {
         assert_eq!(rectangles.len(), trees.len());
         assert_eq!(strips.len(), trees.len());
         let atlas = &scene.textures[first].rgba;
+        let fitted_atlas = &scene.textures[first + 1].rgba;
+        assert_eq!(atlas.dimensions(), fitted_atlas.dimensions());
+        // The six forms occupy the first three rows of a 4x4 page.
+        // Overhead tiles fit in the spare row, leaving side masks intact.
+        let side_bytes = atlas.as_raw().len() * 3 / 4;
         assert!(
-            atlas == &scene.textures[first + 1].rgba,
-            "{name} atlas mismatch"
+            atlas.as_raw()[..side_bytes] == fitted_atlas.as_raw()[..side_bytes],
+            "{name} side atlas mismatch"
         );
         let a = check_meshes(atlas, &rectangles, false);
-        let b = check_meshes(atlas, &strips, true);
+        let b = check_meshes(fitted_atlas, &strips, true);
+        assert!(b.overhead_square_metres > 0.);
+        // Compare the two side projections separately. The crown
+        // projection has its own area and also contributes obliquely.
         assert!(b.texels <= a.texels && b.square_metres <= a.square_metres);
         eprintln!(
-            "{name}: {} -> {} triangles, {} -> {} atlas texels, {:.1} -> {:.1} projected m²",
-            a.triangles, b.triangles, a.texels, b.texels, a.square_metres, b.square_metres
+            "{name}: {} -> {} triangles, {} -> {} side texels, {:.1} -> {:.1} side m² + {:.1} fan side m², {:.1} overhead m²",
+            a.triangles,
+            b.triangles,
+            a.texels,
+            b.texels,
+            a.square_metres,
+            b.square_metres,
+            b.fan_side_square_metres,
+            b.overhead_square_metres
         );
         for (total, species) in [(&mut boxed, a), (&mut fitted, b)] {
             total.triangles += species.triangles;
             total.texels += species.texels;
             total.square_metres += species.square_metres;
+            total.fan_side_square_metres += species.fan_side_square_metres;
         }
     }
-    let savings = 1. - fitted.square_metres / boxed.square_metres;
+    let projected = fitted.square_metres + fitted.fan_side_square_metres;
+    let savings = 1. - projected / boxed.square_metres;
     eprintln!(
-        "all forms: {} -> {} triangles, {} -> {} atlas texels, {:.1} -> {:.1} projected m² ({:.1}% saved)",
+        "all forms: {} -> {} triangles, {} -> {} side texels, {:.1} -> {:.1} side m² ({:.1}% saved)",
         boxed.triangles,
         fitted.triangles,
         boxed.texels,
         fitted.texels,
         boxed.square_metres,
-        fitted.square_metres,
+        projected,
         100. * savings
     );
     assert!(savings > 0.10, "less than 10% area saved");
@@ -226,7 +265,8 @@ fn city_stands_keep_original_near_trees_and_surrounding_props() {
                     original.textures.len(),
                     "{name} retained a source card"
                 );
-                assert_ne!(m.flags & TWO_SIDED, 0);
+                // Both faces rasterize, keeping synthetic normals upright.
+                assert_eq!(m.flags & TWO_SIDED, 0);
                 strips += 1;
             }
         }

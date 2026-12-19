@@ -31,6 +31,30 @@ pub(crate) fn materialize_shader() -> String {
     format!("{}\n{}", crate::shaders::source("branch_wind.wgsl"), include_str!("shaders/foliage_materialize.wgsl"))
 }
 
+// One vec4 per camera, appended after the five fixed vec4s in the pose
+// uniform. The selector accepts at most 32 consumers, including lights.
+const MOTION_CAMERAS: usize = 32;
+
+/// Dotting a world position with this plane gives clip W / focal length,
+/// i.e. metres per pixel along the better resolved axis. Orthographic
+/// views have constant W. Leave the pose fully animated for a degenerate
+/// projection, or if only shadow maps requested the forest.
+fn motion_planes(views: &[crate::foliage_select::ConsumerView]) -> ([[f32; 4]; MOTION_CAMERAS], usize) {
+    let mut planes = [[0.; 4]; MOTION_CAMERAS];
+    let mut count = 0;
+    for view in views {
+        if view.kind != crate::foliage_select::ConsumerKind::Camera { continue; }
+        let vp = view.projection.view_projection;
+        let [w, h] = view.projection.viewport;
+        let focal = 0.5 * (vp.row(0).truncate().length() * w as f32)
+            .max(vp.row(1).truncate().length() * h as f32);
+        if !focal.is_finite() || focal <= 1e-6 { return (planes, 0); }
+        planes[count] = (vp.row(3) / focal).to_array();
+        count += 1;
+    }
+    (planes, count)
+}
+
 /// World placement independent of any camera, renderer tier or CPU near pool.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RootPlacement {
@@ -560,7 +584,7 @@ impl Runtime {
         let residency=Residency::new(gpu,&selector,spec.slots)?;
         crate::shaders::checked(gpu,|| {
             let upload=|label,data:&[u8]|gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {label:Some(label),contents:data,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST});
-            let uniform=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("GPU forest pose state"),size:80,usage:wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
+            let uniform=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("GPU forest pose state"),size:80+16*MOTION_CAMERAS as u64,usage:wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
             // Choices (2 words per slot) from 0, so the cull and shadow damage
             // keep reading them as their own buffer; then per-root history (two
             // consumers) and root poses (foliage_materialize.wgsl `choices`).
@@ -824,8 +848,11 @@ impl Runtime {
         let field=[wind.direction.x,wind.direction.y,wind.strength,(wind.time_seconds.rem_euclid(120.)/120.*std::f64::consts::TAU)as f32];
         gpu.queue.write_buffer(&self.uniform,0,bytemuck::cast_slice(&field));
         gpu.queue.write_buffer(&self.uniform,16,bytemuck::cast_slice(&[self.slots,first_owner,self.trees,self.branch_count]));
-        // State.catalog.x: first vec4 of the roots in the selector's catalog buffer.
-        gpu.queue.write_buffer(&self.uniform,32,bytemuck::cast_slice(&[(self.selector._instances.offset/16)as u32,0,0,0]));
+        // State.catalog: first root vec4, camera count. The remaining fixed
+        // words include the page epoch copied by the encoder below.
+        let (planes, cameras) = motion_planes(views);
+        gpu.queue.write_buffer(&self.uniform,32,bytemuck::cast_slice(&[(self.selector._instances.offset/16)as u32,cameras as u32,0,0]));
+        if cameras != 0 { gpu.queue.write_buffer(&self.uniform,80,bytemuck::cast_slice(&planes[..cameras])); }
         enc.clear_buffer(&self.pose_cache,0,None);enc.clear_buffer(&self.pose_work,0,Some(512));
         let mut pass=enc.begin_compute_pass(&Default::default());pass.set_bind_group(0,&self.pose_bind,&[0]);
         pass.set_pipeline(&self.pose_pipelines[0]);pass.dispatch_workgroups(self.trees.div_ceil(64),1,1);
@@ -1161,6 +1188,29 @@ impl Runtime {
     }
 
     #[test]
+    fn motion_planes_keep_camera_resolution_and_skip_shadow_maps() {
+        use super::*;
+        use crate::{foliage_select::ConsumerView, part_wind::AnimationView};
+        let camera = AnimationView {
+            view_projection: Mat4::perspective_infinite_reverse_rh(std::f32::consts::FRAC_PI_2, 1., 0.05)
+                * Mat4::look_at_rh(Vec3::Z * 10., Vec3::ZERO, Vec3::Y),
+            viewport: [400, 200],
+        };
+        let map = AnimationView {
+            view_projection: Mat4::orthographic_rh(-8., 8., -8., 8., 0.1, 200.),
+            viewport: [128; 2],
+        };
+        let shadow = ConsumerView::shadow(camera);
+        assert_eq!(motion_planes(&[shadow]).1, 0);
+        let (planes, count) = motion_planes(&[shadow, ConsumerView::camera(map), ConsumerView::camera(camera)]);
+        assert_eq!(count, 2);
+        assert_eq!(planes[0], [0., 0., 0., 0.125]);
+        let plane = Vec4::from_array(planes[1]);
+        assert!((plane.dot(Vec3::ZERO.extend(1.)) - 0.05).abs() < 1e-6);
+        assert!((plane.dot((Vec3::Z * 5.).extend(1.)) - 0.025).abs() < 1e-6);
+    }
+
+    #[test]
     fn materialize_shader_validates() {
         let shader = super::materialize_shader();
         for src in [shader.as_str(), include_str!("shaders/foliage_pose_dispatch.wgsl")] {
@@ -1307,9 +1357,21 @@ impl Runtime {
             let runtime=Runtime::with_pose_capacity(&gpu,&spec,&instances,&volumes,capacity).unwrap();
             let camera=crate::Camera {pos:Vec3::new(0.3,0.4,1.6),target:Vec3::new(0.3,0.4,0.),fov_y:1.,near:0.05};
             let view=crate::part_wind::AnimationView {view_projection:Mat4::perspective_infinite_reverse_rh(camera.fov_y,1.,camera.near)*Mat4::look_at_rh(camera.pos,camera.target,Vec3::Y),viewport:[512,512]};
-            for (time, strength) in [(0., 0.7), (9., 0.30), (17., 0.35), (30., 0.40), (119., 1.0)] {
+            // At 8 pixels/metre the parent joint is in the fade band and
+            // the twig is below it. A second, close camera restores both.
+            let distant = crate::part_wind::AnimationView {
+                view_projection: Mat4::orthographic_rh(-8., 8., -8., 8., 0.05, 100.)
+                    * Mat4::look_at_rh(camera.pos, camera.target, Vec3::Y),
+                viewport: [128; 2],
+            };
+            let close = &[view][..];
+            for (time, strength, views, pixels_per_metre) in [
+                (0., 0.7, close, None), (9., 0.30, close, None),
+                (9., 0.30, &[distant][..], Some(8.)), (9., 0.30, &[distant, view][..], None),
+                (17., 0.35, close, None), (30., 0.40, close, None), (119., 1.0, close, None),
+            ] {
                 let wind=crate::wind::WindState {strength,time_seconds:time,..Default::default()}.validated().unwrap();runtime.set_wind(&wind).unwrap();
-                let mut enc=gpu.device.create_command_encoder(&Default::default());runtime.encode(&gpu,&mut enc,&[view],spec.first_owner).unwrap();gpu.queue.submit(Some(enc.finish()));
+                let mut enc=gpu.device.create_command_encoder(&Default::default());runtime.encode(&gpu,&mut enc,views,spec.first_owner).unwrap();gpu.queue.submit(Some(enc.finish()));
                 let data=read(&instances,scene.instances.len()as u64*std::mem::size_of::<GpuInstance>()as u64);
                 let actual:&[GpuInstance]=bytemuck::cast_slice(&data);let data=read(&runtime.residency.slots,spec.slots as u64*32);let slots:&[crate::foliage_residency::ResidentSlot]=bytemuck::cast_slice(&data);
                 let mut compared=0;
@@ -1325,7 +1387,13 @@ impl Runtime {
                         m *= matrix(p.rest);
                         let translation = m.w_axis;
                         let along = translation.x * wind.direction.x + translation.z * wind.direction.y;
-                        let angle = joint_angle(p.animation, phase, wind.strength, along, scale, planting);
+                        let mut angle = joint_angle(p.animation, phase, wind.strength, along, scale, planting);
+                        if let Some(ppm) = pixels_per_metre.filter(|_| p.animation[3] > 0.) {
+                            let drive = strength * (1. + 0.75 * (1. - strength));
+                            let pixels = ppm * p.animation[3] * scale * p.animation[0] * drive;
+                            let t = ((pixels - 0.25) / 1.25).clamp(0., 1.);
+                            angle *= t * t * (3. - 2. * t);
+                        }
                         if p.info[3] == 1 {
                             m = basal_reference(m, wind.direction, angle);
                         } else {

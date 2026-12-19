@@ -130,7 +130,7 @@ pub struct GpuCell {
 /// Storage form, 64 bytes (sixteen words): fourteen extinction values as
 /// half floats (words 0..7, value `i` in word `i/2`, half `i%2`), colour and
 /// roughness as unorm16 (words 7, 8), six normal moments as snorm8 xyzw
-/// (words 9..15), one spare word. Do not normalize centroids before packing:
+/// (words 9..15), projection guide (word 15). Keep centroid magnitudes:
 /// their length carries the distribution's concentration. Logical/cooked
 /// cells remain f32.
 #[repr(C)]
@@ -152,6 +152,29 @@ fn half_value(h:u32)->f32 {
     let e=(h>>10)&31;let m=(h&0x3ff)as f32;
     if e==0 {m*2f32.powi(-24)} else if e==31 {if m==0. {f32::INFINITY}else{f32::NAN}} else {(1.+m/1024.)*2f32.powi(e as i32-15)}
 }
+/// Fit the strongest axis of the directional area samples to the camera
+/// footprint. A sheet has one large projection along its normal, a twig
+/// has one small end-on projection along its tangent. Over the symmetric
+/// 13-direction set the mean squared cosine is 1/3 (sheet), versus 2/3
+/// for squared sine (twig). Ignore low contrast rather than fitting noise.
+/// Bits 0..3 index the antipodal half of a 3x3x3 grid (zero = round),
+/// bit 4 marks a sheet normal and bit 5 marks strong anisotropy.
+fn projection_guide(cell: &GpuCell) -> u32 {
+    let area = &cell.extinction.as_flattened()[..13];
+    let (mut lo, mut hi, mut sum_sq) = (0, 0, 0.);
+    for (i, &v) in area.iter().enumerate() {
+        if v < area[lo] { lo = i; }
+        if v > area[hi] { hi = i; }
+        sum_sq += v * v;
+    }
+    let (min, max) = (area[lo], area[hi]);
+    if min >= 0.78 * max { return 0; }
+    let sheet = 2. * sum_sq < 13. * (min * min + max * max);
+    let direction = crate::foliage_voxel::PROJECTION_DIRECTIONS[if sheet { hi } else { lo }];
+    let [x, y, z] = direction.map(|v| v.round() as i32);
+    (x + 3 * y + 9 * z).unsigned_abs() | ((sheet as u32) << 4) | (((min < 0.4 * max) as u32) << 5)
+}
+
 impl From<&GpuCell> for PackedCell {
     fn from(cell:&GpuCell)->Self {
         let mut w=[0u32;16];
@@ -160,6 +183,7 @@ impl From<&GpuCell> for PackedCell {
         w[7]=unorm(cell.albedo_rough[0])|(unorm(cell.albedo_rough[1])<<16);w[8]=unorm(cell.albedo_rough[2])|(unorm(cell.albedo_rough[3])<<16);
         let snorm=|v:f32|(v.clamp(-1.,1.)*127.).round()as i8 as u8 as u32;
         for (i,n) in cell.normals.iter().enumerate() {w[9+i]=snorm(n[0])|(snorm(n[1])<<8)|(snorm(n[2])<<16)|(snorm(n[3])<<24);}
+        w[15] = projection_guide(cell);
         Self(w)
     }
 }
@@ -936,6 +960,33 @@ mod packed_cell_tests {
         }
         drop(bytes);read.unmap();
     }
+    #[test]
+    fn projection_guide_separates_sheets_from_twigs_without_page_identity() {
+        use crate::foliage_voxel::PROJECTION_DIRECTIONS;
+        for axis in PROJECTION_DIRECTIONS.map(Vec3::from) {
+            for sheet in [true, false] {
+                let mut cell = GpuCell::zeroed();
+                for (i, d) in PROJECTION_DIRECTIONS.iter().enumerate() {
+                    let cosine = axis.dot(Vec3::from(*d)).abs();
+                    cell.extinction[i / 4][i % 4] = if sheet { cosine } else { (1. - cosine * cosine).max(0.).sqrt() };
+                }
+                let bits = PackedCell::from(&cell).0[15];
+                let k = (bits & 15) + 13;
+                let decoded = Vec3::new((k % 3) as f32, (k / 3 % 3) as f32, (k / 9) as f32) - Vec3::ONE;
+                assert!(decoded.normalize().dot(axis).abs() > 0.999);
+                assert_eq!(bits & 16 != 0, sheet);
+                assert_eq!(bits >> 5, 1);
+                for v in &mut cell.extinction.as_flattened_mut()[..13] { *v = 0.45 + *v * 0.55; }
+                assert_eq!(projection_guide(&cell), bits & 31);
+            }
+        }
+        let mut uniform = GpuCell::zeroed();
+        assert_eq!(projection_guide(&uniform), 0);
+        uniform.extinction = [[1.; 4]; 4];
+        uniform.extinction[1][0] = 0.92;
+        assert_eq!(projection_guide(&uniform), 0);
+    }
+
     #[test]
     fn foliage_packed_moments_preserve_direction_length_and_optics() {
         assert_eq!(std::mem::size_of::<PackedCell>(),64);

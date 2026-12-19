@@ -12,7 +12,8 @@ struct VolumeCell {
 // Stored cell, 64 bytes: fourteen extinction values as half floats (value i
 // in word i/2, half i%2), colour and roughness as unorm16 (words 7, 8), six
 // normal moments as snorm8 xyzw (words 9..15). Moments keep signed direction,
-// magnitude and lobe weight. foliage_volume_data.rs PackedCell is the writer.
+// magnitude and lobe weight. Word 15 holds the projection guide for the
+// raster path. foliage_volume_data.rs PackedCell is the writer.
 struct PackedVolumeCell {
     words:array<u32,16>,
 };

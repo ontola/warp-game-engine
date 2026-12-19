@@ -135,10 +135,28 @@ current frame's error target.
 The camera uses the baked normal distribution for each voxel. Only wood
 whose projected area is distinctly smaller along the trunk axis forms
 a narrow strip. Its width carries the opacity so thin trunks keep
-consecutive cells. Twigs and foliage use a soft footprint, with the
-same integrated weight as the small distant splats. The sun retains the
+consecutive cells. During page packing, the thirteen directional areas
+identify cells with a strong twig tangent or leaf normal. A six-bit guide
+in the existing 64-byte cell records the axis, kind and contrast. Resolved
+camera splats stretch along the twig or across the leaf normal and shrink
+by the reciprocal across that direction. This keeps the soft footprint's
+integrated weight. End-on views and nearly isotropic cells keep the
+symmetric kernel. The guide shares the opacity field only for resolved
+cells. Tiny splats keep their full weight range and the sun retains its
 anchored coverage filter. Distant terrain projects canopy and shadow cover
 along the local slope and filters both axes toward average stand coverage.
+
+### Motion detail in the GPU forest
+
+The pose pass estimates peak tip travel from each joint's supported
+length, maximum angle and wind strength. It uses the nearest depth of
+that support and the most detailed camera in split screen. A joint
+inherits its parent's pose at all distances. Its additional rotation
+fades smoothly from full at 1.5 pixels of travel to zero at 0.25 pixels.
+The weight follows projected motion independently of the geometry cut
+and oscillation phase. Shadow maps use the same poses. With no camera,
+the pass keeps the full motion. Root sway and grass keep their own wind
+response.
 
 ### Distant tree strips
 
@@ -154,16 +172,28 @@ voxel renderer for failures or change the live procedural forest.
   tagged with `asset.extras.warpVegetation.trees`. Sideways and Space
   Racer use `assets::woodland::terminal_lods` for collections. The shared
   code projects the actual tinted wood and masked leaves from two sides
-  into one RGBA atlas per family or stand (256 or 512 pixels square).
+  and above into one RGBA atlas per family or stand (256 or 512 pixels
+  square). Six-form families fit the overhead masks in the spare row
+  without changing side texels. Fully occupied pages use smaller tiles.
   Unsupported trees, mixed material runs and groups larger than 32 keep
   their source meshes. Props such as planters retain their own cuts.
 - `render::tree_impostor` takes four depth-tested samples per texel and
-  fits up to six horizontal strips per view. It pads nonzero coverage
+  fits up to five horizontal strips per side. It pads nonzero coverage
   by one texel and minimizes the area plus a cost per extra triangle
   pair. Strips within a view never overlap. The two vertical views cross
-  at the trunk and share its root motion. Individual branch and leaf
-  motion stays on the source geometry. Steep overhead views can expose
-  the flat silhouette. Both sides retain the same synthetic crown normals.
+  at the trunk. The product of their covered widths gives a profile of
+  the crown. One third of the projected mass sits above the rim of the
+  overhead mask. The first substantial cross section sets the peak,
+  limited to a sixth of the tree height above the rim to bound side
+  fill. Four triangles join the rim to the peak, keeping the total at
+  or below 24 triangles per tree.
+  The side masks trim unsupported outlying tips from the overhead view.
+  Each sample of the top view retains more light and opacity near the
+  tip. A hit one crown radius below the tip gets half weight, keeping
+  gaps open between the highest branches.
+  All three projections share the root motion. Individual branch and
+  leaf motion stays on the source geometry. Both sides of a projection
+  retain the same synthetic crown normals.
   Flipping these normals toward the eye would introduce a curved boundary
   between light and dark inside a single projection.
 - The final cut uses an error of 1/24 of the tallest projected tree's
