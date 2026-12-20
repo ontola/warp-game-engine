@@ -1022,11 +1022,19 @@ impl World {
         // Joep, level 4: two wizards carrying all 32 tomes got the banner,
         // no tome and a wall that never opened. With none left, say so; the
         // shrine still counts as risen, so its wall opens.
-        self.ev(Ev::Banner {
-            title,
-            sub: if picks.is_empty() { "You carry every tome there is".into() } else { "Each wizard may take one tome".into() },
-            c: fx::rgb(0.9, 0.75, 0.4),
-        });
+        // The tomes themselves are taught under each wizard who may still
+        // take one (hud, Joep 20 Dec): no words across the screen for them.
+        // A slain boss keeps its banner; a shrine rising is a toast.
+        let every = "You carry every tome there is";
+        let gold = fx::rgb(0.9, 0.75, 0.4);
+        if k >= 2 {
+            self.ev(Ev::Banner { title, sub: if picks.is_empty() { every.into() } else { String::new() }, c: gold });
+        } else {
+            self.ev(Ev::Toast { text: title, c: gold });
+            if picks.is_empty() {
+                self.ev(Ev::Toast { text: every.into(), c: gold });
+            }
+        }
         let shrine = format!("{}_{}", self.run.biome_index, k);
         if !self.run.risen.contains(&shrine) {
             self.run.risen.push(shrine.clone());

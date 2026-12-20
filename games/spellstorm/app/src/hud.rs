@@ -146,6 +146,9 @@ struct Hints {
     gone: Option<(String, f32)>,
     /// How long something newly learned has waited behind a basic hint.
     learned_wait: f32,
+    /// A tome this wizard may still take is near: "Grab a tome" shows over
+    /// any other hint until they do (Joep, 20 Dec), then that one returns.
+    tome: Option<f32>,
 }
 /// Seconds a done hint shows its tick while it fades.
 const HINT_GONE: f32 = 1.2;
@@ -420,6 +423,11 @@ impl Hud {
             }
             h.used |= wz.used;
             h.used_el |= wz.used_el;
+            if w.tome_for(w.pos(id), &wz).is_some() {
+                *h.tome.get_or_insert(0.0) += dt;
+            } else {
+                h.tome = None;
+            }
             let done = |bit: u32, used: u32, used_el: u32| if bit == NEW_ELEMENT { new_element(&wz, used_el).is_none() } else { used & bit == bit };
             // A new skill's hint waits for its card to go (Joep).
             let cards = !self.unlocks.is_empty();
@@ -646,7 +654,11 @@ impl Hud {
             let key = if wz.player_id.is_empty() { format!("seat{}", wz.seat) } else { wz.player_id.clone() };
             let shown = self.hints.get(&key).filter(|_| a.alive && wz.bot.is_none());
             if let Some(h) = shown {
-                if let Some((_, t)) = h.now.filter(|_| !h.text.is_empty()) {
+                if let Some(t) = h.tome {
+                    // Before every other hint, at once (Joep, 20 Dec).
+                    let a = (t / 0.4).min(1.0) * (0.8 + 0.2 * (t * 3.0).sin());
+                    hint_line(&mut p, "Grab a tome: stand by it", x, y + 62.0, a, None, kb);
+                } else if let Some((_, t)) = h.now.filter(|_| !h.text.is_empty()) {
                     // In softly, then a slow pulse so it is noticed.
                     let a = (t / 0.4).min(1.0) * (0.8 + 0.2 * (t * 3.0).sin());
                     hint_line(&mut p, &h.text, x, y + 62.0, a, None, kb);
