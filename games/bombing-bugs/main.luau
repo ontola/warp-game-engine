@@ -451,7 +451,9 @@ end
 -- ── HUD ─────────────────────────────────────────────────────────────────────
 
 local function outlined(text: string, x: number, y: number, size: number, color: any, outline: any, width: number, align: string?)
-	hud.text(text, x, y, { size = size, color = color, align = align or "left", outline = width, outline_color = outline })
+	-- Centred text centres on x: hud.text centres in a box that starts there.
+	local box = if align == "center" then hud.size() * 2 else nil
+	hud.text(text, if box then x - box * 0.5 else x, y, { size = size, color = color, align = align or "left", width = box, outline = width, outline_color = outline })
 end
 
 -- Bare text on the garden: the player's colour, a dark outline, no card,
@@ -599,7 +601,8 @@ local function draw()
 		hud.tilt(px, y, deg(sin(t * 9.0) * 0.04 * (1.0 - pop * 0.6)), max(scale, 0.01))
 		local col = if pp.skull then { 0.79, 0.65, 1.0, alpha } else { 1.0, 0.94, 0.73, alpha }
 		local line = if pp.skull then { 0.23, 0.16, 0.29, alpha } else { 0.29, 0.26, 0.16, alpha }
-		hud.text(pp.text, px, y - 15 * u, { size = floor(30 * u * 0.8 + 0.5), color = col, align = "center", outline = floor(5 * u + 0.5), outline_color = line })
+		-- (Centred in a box round the bug: without a width the box runs to the screen edge.)
+		hud.text(pp.text, px - 200 * u, y - 15 * u, { size = floor(30 * u * 0.8 + 0.5), color = col, align = "center", width = 400 * u, outline = floor(5 * u + 0.5), outline_color = line })
 		hud.tilt()
 	end
 end
