@@ -2612,6 +2612,11 @@ local function draw()
 			if p.hp <= 0 and #s.players > 1 then
 				local x, y = hud.project(at(p.x, p.y, 0.15))
 				if x then
+					-- Whose ring it is: their own face inside it, breathing a little.
+					local f = (42 + 2 * math.sin(s.time * 5)) * k
+					if p.bot or not hud.face(p.id, x - f / 2, y - f / 2, f) then
+						hud.text(string.sub(p.name, 1, 1), x - f / 2, y - 14 * k, { size = 28 * k, align = "center", width = f, color = p.color })
+					end
 					-- A ring of dots fills clockwise while a teammate stays close.
 					local done = math.floor(math.min(1, p.revive / REVIVE_TIME) * 24 + 0.5)
 					for i = 1, 24 do
