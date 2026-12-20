@@ -263,6 +263,9 @@ pub struct Enemy {
     /// Called in by a boss: spills blood more often, to live through it.
     pub boss_add: bool,
     raise_t: f64,
+    /// A necromancer raising the dead: seconds of its cast left (Joep, 20
+    /// Dec: you must see that it makes the skeletons).
+    pub raise_cast: f64,
     pub dash_t: f64,
     pub dash_dir: Vec3,
     dash_hit: Vec<Id>,
@@ -319,6 +322,7 @@ impl Default for Enemy {
             master: None,
             boss_add: false,
             raise_t: 5.0,
+            raise_cast: 0.0,
             dash_t: 0.0,
             dash_dir: Vec3::ZERO,
             dash_hit: Vec::new(),
@@ -372,8 +376,15 @@ impl Enemy {
     }
 
     /// How far through the wind-up it is (0 to 1), boss patterns too, or 0.
+    /// Winding up anything: an attack, a boss move or a raising cast.
+    pub fn winding(&self) -> bool {
+        self.wind > 0.0 || self.boss_wind > 0.0 || self.raise_cast > 0.0
+    }
+
     pub fn wind_k(&self) -> f64 {
-        if self.wind > 0.0 {
+        if self.raise_cast > 0.0 {
+            1.0 - self.raise_cast / RAISE_CAST
+        } else if self.wind > 0.0 {
             1.0 - self.wind / self.wind_time()
         } else if self.boss_wind > 0.0 {
             1.0 - self.boss_wind / self.boss_wind_time.max(1e-3)
@@ -551,6 +562,8 @@ impl World {
                 if e.wind <= 0.0 {
                     self.monster_strike(id, e);
                 }
+            } else if e.raise_cast > 0.0 {
+                // Stands and casts.
             } else if let Some(keep) = c.keep {
                 if d > reach {
                     want = dir;
@@ -572,6 +585,9 @@ impl World {
             }
             want = self.unstick(id, e, t, want, d, reach, dt);
             want += self.separation(id) * 0.8;
+            if e.raise_cast > 0.0 {
+                want = Vec3::ZERO;
+            }
             if want.length() > 1.0 {
                 want = want.normalize();
             }
@@ -1230,6 +1246,21 @@ impl World {
     /// A necromancer raises two skeletons out of the ground near it now
     /// and then, never more than four at once.
     fn raise_dead(&mut self, id: Id, e: &mut Enemy, dt: f64) {
+        // Casting: green light gathers round it; stunned or felled, it is
+        // broken off. Done, it lobs a glowing skull at each spot, and the
+        // skeleton climbs out where it lands.
+        if e.raise_cast > 0.0 {
+            if !self.a(id).can_act() {
+                e.raise_cast = 0.0;
+                return;
+            }
+            e.raise_cast -= dt;
+            if e.raise_cast > 0.0 {
+                return;
+            }
+            self.raise_release(id, e);
+            return;
+        }
         e.raise_t -= dt;
         let Some(t) = e.target.filter(|&t| self.ecs.contains(t)) else {
             return;
@@ -1238,6 +1269,17 @@ impl World {
             return;
         }
         e.raise_t = self.rng.range(7.0, 9.0) as f64;
+        e.wind = 0.0;
+        e.raise_cast = RAISE_CAST;
+        let pos = self.pos(id);
+        self.ev(Ev::Ring { at: pos, c: fx::rgb(0.45, 1.0, 0.5), r: 1.6, time: RAISE_CAST as f32 });
+        self.burst(pos + Vec3::Y * 1.8, fx::rgb(0.45, 1.0, 0.5), 16, 1.2, 0.18, None);
+        self.ev(Ev::LightPop { at: pos + Vec3::Y * 1.6, c: fx::rgb(0.45, 1.0, 0.5), energy: 3.0, range: 5.0, time: RAISE_CAST as f32 });
+        self.sound(pos, "charge", None);
+    }
+
+    /// The end of a necromancer's cast: a skull lobbed at each spot.
+    fn raise_release(&mut self, id: Id, e: &mut Enemy) {
         let mine = self
             .enemies
             .iter()
@@ -1248,7 +1290,6 @@ impl World {
                     && self.alive(o)
             })
             .count();
-        e.wind = 0.0;
         let c = e.cfg();
         let (pos, max_hp) = {
             let a = self.a(id);
@@ -1260,29 +1301,39 @@ impl World {
             let at = self
                 .level
                 .clamp_inside(pos + Vec3::new(a.cos(), 0.0, a.sin()) * r);
-            let k = kind(c.raise.unwrap());
-            let o = self.add_enemy(k, at, max_hp / c.hp * 0.8, false, -1);
-            self.am(o).stun = 0.7;
-            let mut oe = self.enemy_mut(o);
-            oe.master = Some(id);
-            oe.rise_t = 0.75;
-            oe.rise_from = -1.6;
-            drop(oe);
-            self.burst(
-                at + Vec3::Y * 0.3,
-                fx::rgb(0.45, 1.0, 0.5),
-                14,
-                2.5,
-                0.2,
-                None,
-            );
-            self.ev(Ev::Ring {
-                at,
-                c: fx::rgb(0.45, 1.0, 0.5),
-                r: 1.2,
-                time: 0.5,
-            });
+            self.ev(Ev::Lob { from: pos + Vec3::Y * 1.7, to: at, el: El::Poison, time: RAISE_LOB as f32 });
+            self.later(RAISE_LOB, crate::world::Later::Raise { master: id, kind: kind(c.raise.unwrap()), at, hp_scale: max_hp / c.hp * 0.8 });
         }
+        self.sound(pos, "enemy_shot", Some(El::Poison));
+    }
+
+    /// A lobbed skull lands: a skeleton climbs out (if its raiser lives).
+    pub(crate) fn raise_land(&mut self, master: Id, k: usize, at: Vec3, hp_scale: f64) {
+        if !self.ecs.contains(master) || !self.alive(master) {
+            self.burst(at + Vec3::Y * 0.3, fx::rgb(0.45, 1.0, 0.5), 8, 2.0, 0.15, None);
+            return;
+        }
+        let o = self.add_enemy(k, at, hp_scale, false, -1);
+        self.am(o).stun = 0.7;
+        let mut oe = self.enemy_mut(o);
+        oe.master = Some(master);
+        oe.rise_t = 0.75;
+        oe.rise_from = -1.6;
+        drop(oe);
+        self.burst(
+            at + Vec3::Y * 0.3,
+            fx::rgb(0.45, 1.0, 0.5),
+            14,
+            2.5,
+            0.2,
+            None,
+        );
+        self.ev(Ev::Ring {
+            at,
+            c: fx::rgb(0.45, 1.0, 0.5),
+            r: 1.2,
+            time: 0.5,
+        });
     }
 
     /// The nearest living wizard. With every wizard down, the nearest
@@ -1600,3 +1651,6 @@ pub fn fuse_k(e: &Enemy) -> f32 {
     }
 }
 
+/// Seconds of a necromancer's raising cast, and of its skulls' flight.
+const RAISE_CAST: f64 = 0.7;
+const RAISE_LOB: f64 = 0.6;

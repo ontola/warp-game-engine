@@ -420,7 +420,7 @@ impl EnemyAnim {
         let mut pos = Vec3::new(0.0, -self.walk.sin().powi(2) * 0.026 * bob, 0.0);
         let mut rot = Vec3::new(0.0, 0.0, self.walk.sin() * 0.028 * bob);
         let mut scale = Vec3::splat(base);
-        let phase = (e.wind > 0.0 || e.boss_wind > 0.0).then(|| e.wind_k() as f32);
+        let phase = e.winding().then(|| e.wind_k() as f32);
         self.attack.step(cfg.key, phase, active, dt);
         let model = cfg.model.unwrap_or(cfg.key);
         let jitter = (seed % 97) as f32;

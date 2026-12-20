@@ -149,7 +149,7 @@ impl Skins {
         let s = &mut self.slots[i];
         let doing = Doing {
             speed: a.vel.with_y(0.0).length(),
-            wind: (e.wind > 0.0 || e.boss_wind > 0.0).then(|| (b.attack, e.wind_k() as f32)),
+            wind: e.winding().then(|| (b.attack, e.wind_k() as f32)),
             hit: a.hurt_t > s.hurt_seen + 1e-6,
             dead: dead_t.is_some(),
             held: a.frozen > 0.0 || a.stun > 0.0,

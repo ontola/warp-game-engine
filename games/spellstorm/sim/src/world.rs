@@ -188,6 +188,13 @@ pub enum Later {
         hp_scale: f64,
         champ: bool,
     },
+    /// A necromancer's lobbed skull lands: its skeleton climbs out.
+    Raise {
+        master: Id,
+        kind: usize,
+        at: Vec3,
+        hp_scale: f64,
+    },
     /// Through the portal, once the screen is black.
     Travel,
     Shake(f32),
@@ -1024,6 +1031,7 @@ impl World {
                     dmg,
                     field,
                 } => self.blow_up(id, el, r, dmg, field),
+                Later::Raise { master, kind, at, hp_scale } => self.raise_land(master, kind, at, hp_scale),
                 Later::Spawn {
                     kind,
                     at,

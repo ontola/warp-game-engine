@@ -630,3 +630,37 @@ fn a_knocked_back_orb_hurts_every_boss() {
         assert!(hp <= max * (1.0 - spellstorm::pickups::DEFLECT_BOSS) + 1e-6, "{key}: {hp} of {max}");
     }
 }
+
+/// Joep (20 Dec): you must see the necromancer make its skeletons. It
+/// stands and casts first, then lobs a skull where each one climbs out;
+/// stunned mid-cast, nothing rises.
+#[test]
+fn a_necromancer_casts_before_the_dead_rise() {
+    for stun in [false, true] {
+        let mut w = World::new(&[Seat::player(0, "Ann")], 3, Settings::default());
+        for _ in 0..3 { w.step(); }
+        w.run.encounters.clear();
+        for e in w.enemies.clone() { let hp = w.a(e).hp; w.take(e, hp + 1.0); }
+        let id = w.wizards[0];
+        let me = w.pos(id);
+        w.spawn_enemy(spellstorm::enemy::kind("necromancer"), me + glam::Vec3::new(0.0, 0.0, -9.0), false, -1);
+        let nec = *w.enemies.last().unwrap();
+        let raised = |w: &World| w.enemies.iter().filter(|&&o| w.enemy(o).master == Some(nec) && w.alive(o)).count();
+        let mut cast = false;
+        for _ in 0..60 * 20 {
+            w.am(id).pos = me;
+            let m = w.a(id).max_hp; w.am(id).hp = m;
+            w.step();
+            if w.enemy(nec).raise_cast > 0.0 { cast = true; break; }
+        }
+        assert!(cast, "it starts a cast");
+        assert_eq!(raised(&w), 0, "nothing risen while it casts");
+        if stun { w.am(nec).stun = 1.0; }
+        for _ in 0..90 { w.am(id).pos = me; let m = w.a(id).max_hp; w.am(id).hp = m; w.step(); }
+        if stun {
+            assert_eq!(raised(&w), 0, "a stunned cast raises nothing");
+        } else {
+            assert!(raised(&w) >= 1, "the skulls land and the dead rise");
+        }
+    }
+}
