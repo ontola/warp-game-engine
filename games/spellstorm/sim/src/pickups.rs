@@ -327,6 +327,7 @@ impl World {
                 if best_d < SOUL_TAKE {
                     let souls = self.a(w).mods.souls;
                     self.wiz_mut(w).add_mana(s.mana * souls);
+                    self.wiz_mut(w).used |= crate::wizard::used::SOUL;
                     let at = self.pos(w) + Vec3::Y * 1.2;
                     self.burst(at, SOUL_COLOR, 6, 2.0, 0.12, None);
                     self.sound(at, "soul", None);

@@ -158,7 +158,7 @@ const HINT_GONE: f32 = 1.2;
 /// shot, cast (clearing elements is not taught: Joep, 24 Nov), then the same for the other starting element;
 /// dodging and the sword. New skills first once learned: two elements
 /// together as soon as a second slot opens.
-const HINTS: [u32; 15] = [used::DRINK, NEW_ELEMENT, used::CAST2, used::NOVA, used::PLANT, used::ENCHANT, used::SENTRY, used::OVERLOAD, used::LOAD, used::BOLT_EL, used::CAST, used::CAST_PAIR, used::ROLL, used::SWING, used::DEFLECT];
+const HINTS: [u32; 16] = [used::DRINK, used::SOUL, NEW_ELEMENT, used::CAST2, used::NOVA, used::PLANT, used::ENCHANT, used::SENTRY, used::OVERLOAD, used::LOAD, used::BOLT_EL, used::CAST, used::CAST_PAIR, used::ROLL, used::SWING, used::DEFLECT];
 /// Not a move: an element learned and never loaded yet. After a new skill's
 /// card, its hint stays until it has been used (Joep).
 const NEW_ELEMENT: u32 = 1 << 30;
@@ -230,6 +230,7 @@ fn hint_text(bit: u32, wz: &spellstorm::wizard::Wizard, mods: &spellstorm::relic
             format!("New: {} {} and {} {}, then {{rt}} casts {}", button_of(a), a.name(), button_of(b), b.name(), name(&[a, b]))
         }
         used::DRINK => "Drink blood to heal".into(),
+        used::SOUL => "Grab the blue orbs to get mana".into(),
         used::SENTRY => {
             let (a, b) = (open.first().copied().unwrap_or(order[0]), open.get(1).copied().unwrap_or(order[1]));
             let els = [a, a, b];
@@ -435,6 +436,9 @@ impl Hud {
             // Only while hurt (Joep); healed, the hint goes until next time.
             let a = w.a(id);
             let hurt = a.hp < a.max_hp - 0.5;
+            let low_mana = wz.mana < wz.mana_max() - 0.5;
+            let me = a.pos;
+            let orbs = w.fx.iter().any(|&f| w.ecs.get::<&spellstorm::pickups::Soul>(f).is_ok_and(|s| s.pos.distance(me) < 14.0));
             let ready = |bit: u32| match bit {
                 // Only something learned later: the first elements are the
                 // basics' own hints.
@@ -448,6 +452,8 @@ impl Hud {
                 // Taught as soon as a second slot opens (Joep), after its card.
                 used::CAST2 => !cards && wz.queue.size >= 2 && u & used::CAST != 0,
                 used::DRINK => hurt,
+                // Short of mana with blue orbs about, after the first cast.
+                used::SOUL => low_mana && orbs && u & used::CAST != 0,
                 // Three slots open (Joep): a sentry of three, then a
                 // cataclysm, each once the simpler lesson is done.
                 used::SENTRY => !cards && wz.queue.size >= 3 && wz.form_open(Form::Plant) && u & used::PLANT != 0,
@@ -457,11 +463,11 @@ impl Hud {
             // Something just learned (a new element, a new move) comes before
             // whatever basic is showing, a while after its card (Joep: "press
             // X to load it" under the player too, until they do).
-            const NEW: [u32; 8] = [used::DRINK, NEW_ELEMENT, used::CAST2, used::NOVA, used::PLANT, used::ENCHANT, used::SENTRY, used::OVERLOAD];
+            const NEW: [u32; 9] = [used::DRINK, used::SOUL, NEW_ELEMENT, used::CAST2, used::NOVA, used::PLANT, used::ENCHANT, used::SENTRY, used::OVERLOAD];
             let learned = NEW.iter().copied().find(|&bit| !done(bit, h.used, h.used_el) && ready(bit));
             if let Some((bit, t)) = &mut h.now {
                 *t += dt;
-                if *bit == used::DRINK && !hurt && !done(*bit, h.used, h.used_el) {
+                if (*bit == used::DRINK && !hurt || *bit == used::SOUL && !low_mana) && !done(*bit, h.used, h.used_el) {
                     h.now = None;
                     h.text.clear();
                     h.wait = 0.0;

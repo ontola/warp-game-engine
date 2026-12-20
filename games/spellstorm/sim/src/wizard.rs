@@ -76,6 +76,8 @@ pub mod used {
     /// once a third slot opens (Joep).
     pub const SENTRY: u32 = 32768;
     pub const OVERLOAD: u32 = 65536;
+    /// Took a blue orb (a soul) for mana (Joep, 20 Dec: a tutorial step).
+    pub const SOUL: u32 = 131072;
 }
 pub const ROLL_TIME: f64 = 0.5;
 pub const ROLL_SPEED: f64 = 12.5;
