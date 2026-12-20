@@ -1,0 +1,71 @@
+# Warp Theft Auto with four players, 20 December
+
+Four people played Warp Theft Auto on the ManCave (RTX 5070 Ti, 4K 120 Hz)
+at 10 to 50 fps, and the first start took 76 s. Target: 120 fps with four
+views and a start of a few seconds. Container numbers below are relative CPU
+times on a cloud machine without a GPU (llvmpipe); only ManCave numbers say
+anything about frame rate.
+
+## Loading (c45a987)
+
+- The processed texture cache held 1.5 GiB. WTA's 72 albedo and 99 normal
+  layers, kept as mips plus BC7 blocks, were larger, so every start evicted
+  and rebuilt all layers: 21 s of albedo on the ManCave. BC7 layers now keep
+  only their blocks (looked up before any mips), the budget is 6 GiB and
+  albedo uses six workers with a work queue.
+- Warp Human faces (generated layers) baked serially at every headless
+  start: 71 s in the container. They are now cached under a key of name,
+  preview, settings and executable, and baked on several workers.
+- ManCave after the change: 95 to 71.6 s for the first start (41 s of it
+  pipeline compilation after the shader change), then 1.62 s and 1.60 s.
+
+## Tick (3662461)
+
+- Wheel cylinder casts (parry GJK) were about 35% of a four-player tick.
+  Cars more than 45 m from every player now touch the ground with one ray
+  per wheel until they come back within 35 m (`vehicles.detail`).
+- `World::raycast` and `move_body` skip entities by a bounding sphere; the
+  game state stayed identical.
+- Container 5.9 to 2.75 ms per tick (players at spawn). ManCave 8.4 to
+  5.4 ms median, p95 about 28 ms.
+
+## Tick spikes
+
+Every 24 ticks (0.4 s) the population refresh costs about 9 ms more than
+an ordinary tick in the container (median 2.2 ms, refresh ticks 10 to 12 ms).
+Timed with a temporary clock in Luau, per refresh with 696 street residents:
+
+| Part | Before | After |
+| --- | --- | --- |
+| Pedestrian spacing (`spacing.refresh`, 678 rows twice) | 5.5 ms | 3.1 to 3.5 ms |
+| of which the two solves | 2 x 1.7 to 2.2 ms | 2 x 0.9 to 1.1 ms |
+| Sampling residents | 0.8 to 1.1 ms | same |
+| Fitted slot selection | 0.9 ms | same |
+| Distant residents | 0.9 to 1.4 ms | same |
+| Whole `population.tick` on a refresh | about 9 ms | 6 to 7 ms |
+
+The solve (pair steering, pushes, wall rays) moved to Rust as
+`world.separate`. Of its remaining ~0.9 ms, the spacing itself is
+0.4 to 0.5 ms; the rest is reading the rows from Luau. Wall rays use a
+grid of the filtered entities built per call around the walkers. Rejected:
+a persistent spatial index of all entities (query_index) did not lower
+the spike, because moving entities kept invalidating it. Reusing the row
+tables between refreshes saved little (0.6 ms per build either way).
+Refresh ticks in the container: 7.6 to 11.3 ms, mostly 8 to 10.
+
+Still open: the refresh does all 696 residents in one tick. Spreading it
+over several ticks needs a per-resident sample time in the distant humans.
+
+## Rendering, ManCave per pass (2560x1440, KERN_CPU_SPANS=1, p50)
+
+| | 1 view | 4 views |
+| --- | --- | --- |
+| CPU render encode | 2.94 ms | 9.45 ms |
+| of which queue submit (finish + submit) | 2.21 ms | 6.90 ms |
+| GPU covered interval | 7.7 ms | 13.3 ms |
+| Shadow raster | 1.29 ms | 4.12 ms |
+| Shade | 3.79 ms | 1.72 ms |
+| Tick p50 / p95 | 3.0 / 25.4 ms | 4.1 / 27.9 ms |
+
+Reports: project files `wta-perf-prof1.json`, `wta-perf-prof4.json`,
+`wta-perf-prof4b.json` (`warp` example `game_profile`).

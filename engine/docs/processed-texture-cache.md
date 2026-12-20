@@ -38,16 +38,15 @@ a layer keeps only its encoded blocks (`WRPBLK01` header, same length and
 checksum checks) under a key derived from its mips' key and the encoder
 settings: a warm start looks the blocks up first and reads neither mips nor
 source processing. RGBA8 arrays (browser, phones, screen layers) keep the
-mips. Until 20 December 2026 BC7 layers kept both, four times the bytes:
-Warp Theft Auto's 170 layers alone outgrew the old 1.5 GiB budget, so each
-start evicted what the next needed and rebuilt every layer (21 s of albedo
-on the ManCave).
+mips: storing both would take four times the bytes, and a game with
+170 layers (Warp Theft Auto) would evict on every start what the next one
+needs.
 
 Generated layers (Warp Humans' faces, `Scene::generated_textures`) are cached
 the same way under a key of the layer's name, its small preview (painted by
 the same recipe, so a changed trait changes it), the settings and the
 executable (path, size, modification time): a new build bakes them again
-once. A hit skips the bake itself, which took 71 s of every WTA start.
+once. A hit skips the bake itself.
 
 A SHA-256 key includes decoded source pixels and dimensions (or explicit missing
 source), output size, UNORM versus sRGB, fallback colour, cutout alpha policy,

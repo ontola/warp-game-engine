@@ -111,6 +111,9 @@ export type Query = {
 }
 
 export type Hit = { id: number, distance: number, point: Vec, normal: Vec }
+-- A row of world.separate. base: where it stands without sidesteps (default pos);
+-- radius default 0.3 m; dt: the time this step covers (sidesteps move at most 1.35 m/s).
+export type Walker = { pos: Vec, base: Vec?, vel: Vec?, radius: number?, dt: number }
 
 -- Triangle indices are 1-based. Supply a unit normal per vertex and UVs
 -- as vector.create(u,v,0). The part's material applies to all its triangles.
@@ -166,6 +169,11 @@ declare world: {
 	count: () -> number,
 	-- The first solid entity box along a ray (max default 1000 m).
 	raycast: (origin: Vec, dir: Vec, max: number?, opts: Query?) -> Hit?,
+	-- Space a crowd of walkers in one call: neighbours steer to the shorter
+	-- side of an encounter, then overlapping pairs are pushed apart; a
+	-- sidestep from base stops at the first solid entity opts sees. Returns
+	-- the new positions in row order. Earlier rows are the neighbours of later ones.
+	separate: (rows: { Walker }, opts: Query?) -> { Vec },
 	-- Entities (solid or not) whose box touches a sphere, in id order.
 	overlap: (center: Vec, radius: number, opts: Query?) -> { number },
 	-- Move an entity by vel * dt as an upright cylinder (its box's width and

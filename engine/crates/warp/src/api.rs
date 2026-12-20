@@ -1427,6 +1427,32 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             t.raw_set("normal", vector(h.normal))?;
             Ok(Value::Table(t))
         })),
+        ("separate", f!(core, move |lua, (rows, opts): (Table, Option<Table>)| {
+            let f = filter(opts, false)?;
+            let mut walkers = Vec::with_capacity(rows.raw_len());
+            // One key string each, not one per row.
+            let [k_pos, k_base, k_vel, k_radius, k_dt] = ["pos", "base", "vel", "radius", "dt"].map(|k| lua.create_string(k));
+            let (k_pos, k_base, k_vel, k_radius, k_dt) = (k_pos?, k_base?, k_vel?, k_radius?, k_dt?);
+            for row in rows.sequence_values::<Table>() {
+                let row = row?;
+                let pos = vec3(&row.raw_get(&k_pos)?, "separate pos")?;
+                let base: Value = row.raw_get(&k_base)?;
+                let vel: Value = row.raw_get(&k_vel)?;
+                let walker = crate::world::Walker {
+                    base: if base.is_nil() { pos } else { vec3(&base, "separate base")? },
+                    pos,
+                    radius: row.raw_get::<Option<f32>>(&k_radius)?.unwrap_or(0.3),
+                    dt: row.raw_get(&k_dt)?,
+                    vel: if vel.is_nil() { Vec3::ZERO } else { vec3(&vel, "separate vel")? },
+                };
+                if !(walker.base.is_finite() && walker.pos.is_finite() && walker.vel.is_finite() && walker.radius.is_finite() && walker.dt.is_finite()) || walker.radius < 0. || walker.dt < 0. {
+                    return Err(rt("world.separate: rows need finite base, pos, vel, radius >= 0 and dt >= 0"));
+                }
+                walkers.push(walker);
+            }
+            lock(&core).world.separate(&mut walkers, &f);
+            lua.create_sequence_from(walkers.iter().map(|w| vector(w.pos)))
+        })),
         ("overlap", f!(core, move |lua, (center, radius, opts): (Value, f32, Option<Table>)| {
             let p = vec3(&center, "overlap centre")?;
             let f = filter(opts, false)?;

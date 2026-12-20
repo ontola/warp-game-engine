@@ -10,6 +10,8 @@
 mod blast;
 mod debris;
 mod dents;
+mod separate;
+pub use separate::Walker;
 pub(crate) mod geometry;
 use glam::{Affine3A, EulerRot, Quat, Vec3};
 use kern::collide::{Mover, YawBox};
@@ -281,6 +283,23 @@ fn show(slots: &mut Slots, scene: &mut Scene, e: &mut Entity) {
 /// A ray's first hit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hit { pub id: u32, pub distance: f32, pub point: Vec3, pub normal: Vec3 }
+
+/// Keep `best` the nearest hit of a unit ray against one entity.
+fn ray_entity(id: u32, e: &Entity, origin: Vec3, dir: Vec3, max: f32, best: &mut Option<Hit>) {
+    let limit = best.map_or(max, |h| h.distance);
+    if let Some((center, radius)) = e.reach() {
+        // The segment's closest point to the sphere's centre.
+        let along = (center - origin).dot(dir).clamp(0., limit);
+        if (origin + dir * along).distance_squared(center) > radius * radius { return; }
+    }
+    let hit = match e.terrain() {
+        Some(grid) => grid.ray(origin,dir,limit),
+        None => e.bounds().ray(origin,dir,limit),
+    };
+    if let Some((t, n)) = hit {
+        if best.is_none_or(|h| t < h.distance) { *best = Some(Hit { id, distance: t, point: origin + dir * t, normal: n }); }
+    }
+}
 
 /// Which entities a query sees.
 #[derive(Clone, Debug, Default)]
@@ -944,19 +963,7 @@ impl World {
         let mut best: Option<Hit> = None;
         for (&id, e) in &self.entities {
             if !filter.wants(id, e, true) { continue; }
-            let limit = best.map_or(max, |h| h.distance);
-            if let Some((center, radius)) = e.reach() {
-                // The segment's closest point to the sphere's centre.
-                let along = (center - origin).dot(dir).clamp(0., limit);
-                if (origin + dir * along).distance_squared(center) > radius * radius { continue; }
-            }
-            let hit = match e.terrain() {
-                Some(grid) => grid.ray(origin,dir,limit),
-                None => e.bounds().ray(origin,dir,limit),
-            };
-            if let Some((t, n)) = hit {
-                if best.is_none_or(|h| t < h.distance) { best = Some(Hit { id, distance: t, point: origin + dir * t, normal: n }); }
-            }
+            ray_entity(id, e, origin, dir, max, &mut best);
         }
         best
     }
