@@ -49,8 +49,10 @@ local SET_FLORA = 9000
 local BLADES = 7000
 local FLOWERS = 22
 local FLOWER_TRIS = 480
-local MOUNDS = 90
-local ROCKS = 56
+-- Together these fill the world's geometry budget (116 mounds did not fit). Of
+-- 250 large gardens the fullest had 48 rocks, and 77 mounds at 55% sand, 97 at 75%.
+local MOUNDS = 96
+local ROCKS = 50
 local PICKUPS = 24
 local PICKUP_TRIS = 1200
 local BOMBS = 26
@@ -628,24 +630,36 @@ function M.new()
 		table.clear(self.obstacles)
 		local rng = Rng.new(m.seed_value * 31 + 7)
 		local mi, ri = 0, 0
+		-- Every cell needs a mesh of its own: one placed twice leaves the first
+		-- cell blocked with nothing to see (20 Dec: 14 cells in a large garden).
+		local taken: { [number]: boolean } = {}
 		for y = 0, m.h - 1 do
 			for x = 0, m.w - 1 do
 				local c = vec(x, y, 0)
 				local value = m.cells[x + y * 64]
 				if value == 1 and m.inside(c) then
 					ri += 1
-					local id = self.rock_pool[(ri - 1) % ROCKS + 1]
+					if ri > ROCKS then
+						m.cells[x + y * 64] = 0
+						continue
+					end
+					local id = self.rock_pool[ri]
 					world.set(id, { visible = true, pos = self.world(c), rot = vec(0, rng.float() * TAU, 0), size = rng.range(0.92, 1.05) })
 					self.obstacles[x + y * 64] = id
 				elseif value == 2 then
 					mi += 1
 					-- Pick a mound by the cell, as the Godot game did, so the same garden shows the same mounds.
-					local id = self.mound_pool[(x + y * 13 + mi * 7) % MOUNDS + 1]
-					local tries = 0
-					while table.find(self.obstacles, id) and tries < MOUNDS do
-						id = self.mound_pool[(table.find(self.mound_pool, id) :: number) % MOUNDS + 1]
+					local slot, tries = (x + y * 13 + mi * 7) % MOUNDS + 1, 1
+					while taken[slot] and tries < MOUNDS do
+						slot = slot % MOUNDS + 1
 						tries += 1
 					end
+					if taken[slot] then
+						m.cells[x + y * 64] = 0 -- none left: open ground, never an invisible wall
+						continue
+					end
+					taken[slot] = true
+					local id = self.mound_pool[slot]
 					world.set(id, { visible = true, pos = self.world(c), rot = vec(0, rng.float() * TAU, 0) })
 					self.obstacles[x + y * 64] = id
 				end
