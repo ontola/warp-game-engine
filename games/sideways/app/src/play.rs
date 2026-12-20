@@ -1422,7 +1422,10 @@ impl App {
                 settings.time_label(),settings.atmosphere.label(),self.sky_controls.status(),self.host.is_some(),self.input.shared_keyboard))
         } else if self.args.hud {
             Some(crate::hud::build(&self.race,&self.view_order,&render::split_rects(shown_views,size.width,size.height).into_iter().map(|(x,y,w,h)|[x,y,w,h]).collect::<Vec<_>>(),
-                &self.race.players.iter().map(|p|p.name.clone()).collect::<Vec<_>>(),self.paused,[size.width,size.height]))
+                &self.race.players.iter().map(|p|p.name.clone()).collect::<Vec<_>>(),
+                &(0..self.race.players.len()).map(|i|if self.host.is_some(){if self.seats.get(i).is_some_and(|s|s.controller.contains(":keyboard")){app::Device::Keyboard}else{app::Device::Pad(i as u32)}}
+                    else if self.input.shared_keyboard&&i<2{app::Device::KeyHalf(i as u8)}else{app::Device::Pad(i as u32)}).collect::<Vec<_>>(),
+                self.paused,[size.width,size.height]))
         } else {None};
         if let (Some(list),Some((message,_)))=(&mut draw_list,&self.screenshot_toast){crate::hud::screenshot_toast(list,message);}
         if self.debug.ui.open {
