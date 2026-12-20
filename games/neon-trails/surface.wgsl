@@ -1,7 +1,8 @@
 // Neon Trails' own surfaces (warp: an entity with `surface = N` uses kind N).
 //
-// Kind 0, space: one big plane far below the arena with a slow nebula,
-// three depths of stars and a ringed planet. Kind 1, the deck: dark glass,
+// Kind 0, space: one big plane far below the arena with a nebula that swirls
+// around a vortex under the arena and runs through the colours, waves of
+// light rolling out of it, stars flying past, comets and a ringed planet. Kind 1, the deck: dark glass,
 // the same space seen through it, dimmed so the trails stay easy to read.
 //
 // Edit this file while the game runs: it recompiles on the next frame, and
@@ -50,6 +51,8 @@ const SP_Y: f32 = -60.0;
 const SP_GLASS: f32 = 0.45;
 const SP_PLANET: vec2<f32> = vec2<f32>(46.0, -62.0);
 const SP_PLANET_R: f32 = 15.0;
+// Where the nebula turns around, seen a little above the arena's middle.
+const SP_VORTEX: vec2<f32> = vec2<f32>(-12.0, -40.0);
 
 // Gradient noise, 0..1: the library's value noise shows its square cells
 // once it is bent by itself.
@@ -94,19 +97,70 @@ fn sp_stars(p: vec2<f32>, cell: f32, share: f32, size: f32, fw: f32, t: f32) -> 
     return tint * core * (0.75 + 0.25 * sin(t * (0.5 + 2.0 * k.z) + 40.0 * k.x));
 }
 
+// Stars flying towards you: four depths that grow from the vortex outwards,
+// each fading in far away and out again when it is close.
+fn sp_flight(q: vec2<f32>, fw: f32, t: f32) -> vec3<f32> {
+    var c = vec3<f32>(0.0);
+    for (var i = 0; i < 4; i++) {
+        let k = f32(i);
+        let z = fract(t * 0.045 + k * 0.25);
+        let run = floor(t * 0.045 + k * 0.25);
+        let zoom = mix(5.0, 0.6, z);
+        let show = smoothstep(0.0, 0.25, z) * (1.0 - smoothstep(0.8, 1.0, z));
+        c += sp_stars(q * zoom + 61.0 * k + 17.0 * run, 13.0, 0.4, 0.3, fw * zoom, t) * show * 4.5;
+    }
+    return c;
+}
+
+// Every few seconds a comet crosses, at its own angle and place.
+fn sp_comet(q: vec2<f32>, t: f32, every: f32, seed: f32) -> vec3<f32> {
+    let n = floor(t / every);
+    let f = fract(t / every) * every / 2.2;
+    if f > 1.0 { return vec3<f32>(0.0); }
+    let h = warp_h23(vec2<f32>(n, seed));
+    let an = 6.2831 * h.x;
+    let dir = vec2<f32>(cos(an), sin(an));
+    let mid = (h.yz - 0.5) * vec2<f32>(110.0, 60.0) + SP_VORTEX;
+    let o = q - mid - dir * (f - 0.5) * 190.0;
+    let along = -dot(o, dir);
+    let side = abs(dot(o, vec2<f32>(-dir.y, dir.x)));
+    let tail = exp(-max(along, 0.0) / 16.0) * step(0.0, along) * exp(-side * side / (0.10 + 0.012 * max(along, 0.0)));
+    let head = exp(-dot(o, o) / 0.5);
+    return (tail * vec3<f32>(0.35, 0.75, 1.0) + head * 3.0) * sin(3.14159 * f) * 2.0;
+}
+
+// A colour wheel: neon blue, violet, magenta and teal in turn.
+fn sp_hue(x: f32) -> vec3<f32> {
+    return 0.5 + 0.5 * cos(6.2831 * (vec3<f32>(x) + vec3<f32>(0.0, 0.36, 0.64)));
+}
+
 fn sp_space(q: vec2<f32>, fw: f32, t: f32) -> vec3<f32> {
-    // The nebula: noise bent by noise, two colours and dark lanes.
-    let p = q / 46.0 + vec2<f32>(t * 0.0025, t * 0.0012);
-    let w = vec2<f32>(sp_fbm(p + 3.1), sp_fbm(p + vec2<f32>(8.7, 2.4)));
-    let n = sp_fbm(p * 1.3 + 2.4 * w + vec2<f32>(0.0, t * 0.003));
-    let lanes = sp_fbm(p * 2.6 + 1.7 * w + 19.0);
-    let cloud = smoothstep(0.36, 0.78, n) * (1.0 - 0.75 * smoothstep(0.48, 0.72, lanes));
-    var c = vec3<f32>(0.010, 0.012, 0.035);
-    c += cloud * mix(vec3<f32>(0.10, 0.16, 0.75), vec3<f32>(0.85, 0.10, 0.60), smoothstep(0.35, 0.65, w.x));
-    c += pow(cloud, 3.0) * vec3<f32>(0.30, 0.55, 0.70);
-    c += sp_stars(q, 2.2, 0.35, 0.07, fw, t) * 1.2;
-    c += sp_stars(q + 17.0, 6.0, 0.35, 0.16, fw, t) * 2.5;
-    c += sp_stars(q + 53.0, 19.0, 0.30, 0.34, fw, t) * 5.0;
+    // Swirl: the closer to the vortex, the further it is wound up; the whole
+    // turns, and the noise underneath flows inwards.
+    let d = q - SP_VORTEX;
+    let r = length(d);
+    let an = 5.0 * exp(-r / 38.0) + t * 0.07;
+    let sw = mat2x2<f32>(cos(an), sin(an), -sin(an), cos(an)) * d;
+    let p = sw / 40.0;
+    let w = vec2<f32>(sp_fbm(p + vec2<f32>(t * 0.05, 3.1)), sp_fbm(p + vec2<f32>(8.7, -t * 0.04)));
+    let n = sp_fbm(p * 1.2 + 2.6 * w + vec2<f32>(-t * 0.03, t * 0.045));
+    let lanes = sp_fbm(p * 2.4 - 1.9 * w + vec2<f32>(19.0, t * 0.05));
+    let cloud = smoothstep(0.34, 0.74, n) * (1.0 - 0.8 * smoothstep(0.48, 0.70, lanes));
+    var c = vec3<f32>(0.010, 0.010, 0.034);
+    // The colours run through the cloud and drift over time.
+    let hue = sp_hue(w.x * 1.6 + r / 170.0 - t * 0.045);
+    c += cloud * hue * vec3<f32>(0.80, 0.38, 1.0);
+    // Glowing threads where the noise folds over.
+    let thread = pow(1.0 - abs(2.0 * n - 1.0), 22.0);
+    c += thread * (0.25 + cloud) * sp_hue(w.y * 1.6 + 0.4 + t * 0.06) * 0.9;
+    // Waves of light rolling outwards through the cloud.
+    let wave = pow(0.5 + 0.5 * sin(r * 0.16 + 5.0 * w.y - t * 1.1), 9.0);
+    c += wave * cloud * vec3<f32>(0.35, 0.60, 0.95) * 0.8;
+    // The vortex's heart breathes.
+    c += exp(-r / 7.0) * sp_hue(t * 0.05 + 0.2) * (0.5 + 0.2 * sin(t * 0.9));
+    c += sp_stars(q, 2.2, 0.30, 0.07, fw, t) * 1.2;
+    c += sp_flight(d, fw, t);
+    c += sp_comet(q, t, 5.3, 3.0) + sp_comet(q, t + 2.0, 8.9, 11.0);
 
     // The planet, lit from the upper left, with bands and a tilted ring.
     let o = (q - SP_PLANET) / SP_PLANET_R;
@@ -121,7 +175,7 @@ fn sp_space(q: vec2<f32>, fw: f32, t: f32) -> vec3<f32> {
         let nrm = vec3<f32>(o, sqrt(1.0 - r2));
         let sun = max(dot(nrm, normalize(vec3<f32>(-0.65, -0.45, 0.45))), 0.0);
         let v = (tilt * o).y;
-        let band = warp_noise(vec2<f32>(v * 9.0 + 0.5 * warp_noise(o * 5.0 + t * 0.01), 2.0));
+        let band = warp_noise(vec2<f32>(v * 9.0 + 0.9 * warp_noise(o * 5.0 + t * 0.15), 2.0));
         let body = mix(vec3<f32>(0.16, 0.30, 0.85), vec3<f32>(0.70, 0.35, 0.95), band);
         let rim = pow(1.0 - nrm.z, 3.0) * vec3<f32>(0.25, 0.65, 1.0) * (0.15 + sun);
         let edge = smoothstep(0.0, 4.0 * aa, 1.0 - sqrt(r2));
