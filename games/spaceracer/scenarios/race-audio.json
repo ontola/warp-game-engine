@@ -1,0 +1,15 @@
+{
+  "size": [640, 360],
+  "steps": [
+    {"cmd":"play","ticks":445,"audio":"grid.wav"},
+    {"cmd":["give 0 missile","fire 0"],"ticks":155,"audio":"missile.wav"},
+    {"cmd":["give 0 glidebomb","fire 0"],"ticks":170,"audio":"glidebomb.wav"},
+    {"cmd":["give 0 railgun","fire 0"],"ticks":120,"audio":"rail.wav"},
+    {"cmd":["give 0 emp","fire 0"],"ticks":160,"audio":"emp.wav"},
+    {"cmd":["give 0 warp","fire 0"],"ticks":390,"audio":"warp.wav"},
+    {"cmd":["give 0 sentry","fire 0"],"ticks":165,"audio":"sentry.wav"},
+    {"cmd":"finish 0","ticks":310,"audio":"finish.wav"},
+    {"cmd":"pause","ticks":60},
+    {"ticks":60,"audio":"pause.wav","expect":"/paused","equals":true}
+  ]
+}

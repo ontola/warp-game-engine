@@ -3,6 +3,8 @@ mod crash_fx;
 mod circuit_lights;
 mod integration_probe;
 mod jets;
+mod propulsion;
+mod race_audio;
 mod menu_view;
 mod missile_mesh;
 mod ocean_life;
@@ -36,6 +38,8 @@ use spaceracer::{
 use std::path::PathBuf;
 
 struct Racer {
+    cockpit: propulsion::Cockpit,
+    cues: Option<race_audio::Cues>,
     handling:app::editor::SceneTuning,
     race: Race,
     visuals: visuals::Visuals,
@@ -195,6 +199,13 @@ impl RaceSpec {
 const BIOMES: [&str; 5] = ["city", "forest", "cell", "desert", "ocean"];
 const DIFFICULTIES: [&str; 3] = ["easy", "normal", "hard"];
 impl Racer {
+    fn audio_mix(&mut self, rate: f32) -> Box<dyn audio::Source> {
+        let (cues, fx) = race_audio::Cues::new(rate);
+        self.cues = Some(cues);
+        Box::new(audio::Sum::limited(vec![self.cockpit.mixer(rate), Box::new(fx)], -2.0))
+    }
+
+
     fn new(
         root: PathBuf,
         players: usize,
@@ -221,6 +232,8 @@ impl Racer {
         let live_settings = preferences.live()?;
         let party = party::Party::connect(preferences.specs.clone())?;
         Ok(Self {
+            cockpit: Default::default(),
+            cues: None,
             race,
             visuals,
             root,
@@ -338,6 +351,7 @@ impl Racer {
         race.environment.landscape = Some(self.visuals.stage.landscape.clone());
         self.previous = (0..race.pilots.len()).map(|i| race.pose(i)).collect();
         self.race = race;
+        if let Some(cues) = &mut self.cues { cues.reset(); }
         // The new grid: whoever left before it was built is gone from it.
         if self.party.is_some() {
             self.players = self.next_players();
@@ -770,6 +784,12 @@ impl Game for Racer {
         }
     }
     fn tick(&mut self, controls: &[Controls]) {
+        // Publish the last completed physics step, including paused ticks.
+        let active = self.fatal.is_none() && self.loading.is_none() && self.menu.is_none()
+            && self.party.as_ref().is_none_or(|p| p.running());
+        let audible = if active { self.viewed() } else { Vec::new() };
+        if let Some(cues) = &mut self.cues { cues.update(&self.race, &audible); }
+        self.cockpit.update(&self.race, if self.race.over { &[] } else { &audible });
         if self.fatal.is_some() {
             return;
         }
@@ -1456,13 +1476,16 @@ pub fn run() -> Result<(), String> {
     if let Some(script) = arg("--script") {
         let gpu = render::Gpu::new()?;
         let out = arg("--out").unwrap_or("build/spaceracer-script".into());
+        let mix = game.audio_mix(audio::SAMPLE_RATE);
         let failed =
-            app::script::run_file(&mut game, &gpu, 120., script.as_ref(), out.as_ref(), None)?;
+            app::script::run_file(&mut game, &gpu, 120., script.as_ref(), out.as_ref(), Some(mix))?;
         if failed > 0 {
             return Err(format!("{failed} script assertions failed"));
         }
         return Ok(());
     }
+    let _speaker = app::sound::open(|rate, _| game.audio_mix(rate))
+        .map_err(|e| eprintln!("SpaceRacer audio unavailable: {e}")).ok();
     app::run(
         app::Config {
             title: "SpaceRacer / Warp".into(),

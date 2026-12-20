@@ -17,6 +17,7 @@ default = ["quest"]
 quest = []
 
 [dependencies]
+audio = { path = "../../../engine/crates/audio" }
 spaceracer = { path = "../sim" }
 app = { path = "../../../engine/crates/app" }
 render = { path = "../../../engine/crates/render" }
