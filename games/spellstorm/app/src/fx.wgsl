@@ -246,6 +246,106 @@ fn bubble(s: GameSprite) -> vec4<f32> {
     return vec4(vec3(1.0) + vec3(hi), clamp(rim * (1.0 - 0.6 * pop) + hi + fill, 0.0, 1.0));
 }
 
+// ---- Where a charging spell will land (Joep, 20 Dec: sharp, not a small
+// picture blown up, and richer) ----
+// Every line is a distance in metres, so it stays crisp at any size. Two
+// counter-turning parts: the outer rings, ticks and glyphs turn with the
+// quad, the star within turns the other way.
+
+// How far `p` is from the segment a-b.
+fn cc_seg(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
+    let pa = p - a;
+    let ba = b - a;
+    return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
+}
+
+// A line of half width `w` metres at distance `d`, its edge one pixel soft.
+fn cc_ink(d: f32, w: f32) -> f32 {
+    return 1.0 - smoothstep(w, w + 0.016, abs(d));
+}
+
+fn cc_turn(p: vec2<f32>, a: f32) -> vec2<f32> {
+    let c = cos(a);
+    let s = sin(a);
+    return vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+}
+
+fn cast_circle(s: GameSprite) -> vec4<f32> {
+    let R = s.size.x * 0.5;
+    let t = s.params.y;
+    let p = (s.uv * 2.0 - 1.0) * R;
+    let r = length(p);
+    if r > R {
+        return vec4(0.0);
+    }
+    let ang = atan2(p.y, p.x);
+    let tau = 6.2831853;
+    // Thicker lines on a big circle; fine detail only where it has room.
+    let w = clamp(R * 0.0095, 0.008, 0.03);
+    let fine = smoothstep(0.7, 1.4, R);
+
+    // The rim: a strong line, a thin one inside it, ticks between the two.
+    var a = cc_ink(r - R * 0.955, w * 1.5);
+    a = max(a, cc_ink(r - R * 0.875, w * 0.6) * 0.75);
+    let n_tick = 72.0;
+    let tick_at = (fract(ang / tau * n_tick) - 0.5) * tau * r / n_tick;
+    let major = step(0.5, 1.0 - min(abs(((floor(ang / tau * n_tick) + n_tick) % 6.0)), 1.0));
+    let tick_in = R * mix(0.915, 0.885, major);
+    let tick = cc_ink(tick_at, w * mix(0.35, 0.8, major)) * step(tick_in, r) * step(r, R * 0.95);
+    a = max(a, tick * mix(0.55 * fine, 0.9, major));
+
+    // A band of twelve glyphs, each a few strokes picked by its number.
+    let cell = ang / tau * 12.0 + 24.0;
+    let id = floor(cell) % 12.0;
+    let g = vec2((fract(cell) - 0.5) * tau / 12.0 * r, r - R * 0.785) / (R * 0.052);
+    let gw = R * 0.052;
+    let h1 = sn_hash(vec3(id, 3.0, 1.0));
+    let h2 = sn_hash(vec3(id, 7.0, 2.0));
+    let h3 = sn_hash(vec3(id, 11.0, 5.0));
+    var d = cc_seg(g, vec2(0.0, -1.0), vec2(0.0, 1.0));
+    d = min(d, mix(cc_seg(g, vec2(0.0, 1.0), vec2(0.8, 0.3)), cc_seg(g, vec2(-0.8, 1.0), vec2(0.8, 1.0)), step(0.5, h1)));
+    d = min(d, mix(cc_seg(g, vec2(0.0, 0.1), vec2(-0.8, -0.6)), cc_seg(g, vec2(-0.8, 0.5), vec2(0.8, -0.3)), step(0.5, h2)));
+    d = min(d, mix(abs(length(g - vec2(0.0, -0.1)) - 0.55), cc_seg(g, vec2(0.0, -1.0), vec2(0.8, -0.5)), step(0.4, h3)));
+    // They light up one after another.
+    let lit = 0.55 + 0.45 * pow(0.5 + 0.5 * cos((id / 12.0 - fract(t * 0.35)) * tau), 3.0);
+    a = max(a, cc_ink(d * gw, w * 0.65) * lit);
+    a = max(a, cc_ink(r - R * 0.695, w * 0.9) * 0.85);
+
+    // The star: two triangles, turning against the rim, with a small ring
+    // round each point and a smaller star the other way within.
+    let q = cc_turn(p, t * 1.1);
+    let rv = R * 0.695;
+    let qa = atan2(q.y, q.x);
+    let six = tau / 6.0;
+    let k = floor(qa / six + 0.5);
+    for (var i = -1.0; i <= 1.0; i += 1.0) {
+        let na = (k + i) * six;
+        let e = dot(q, vec2(cos(na), sin(na))) - rv * 0.5;
+        a = max(a, cc_ink(e, w * 0.75) * step(r, rv) * 0.8);
+    }
+    let pa = k * six;
+    let tip = length(q - vec2(cos(pa), sin(pa)) * rv);
+    let bead = R * 0.052;
+    a = select(a, cc_ink(tip - bead, w * 0.8), tip < bead + w);
+    a = max(a, 1.0 - smoothstep(R * 0.016, R * 0.016 + 0.016, tip));
+    a = max(a, cc_ink(r - R * 0.3475, w * 0.6) * 0.7);
+
+    // The heart: a four-pointed eye turning with the rim.
+    let z = cc_turn(p, -t * 0.9);
+    let b = abs(z);
+    let sq = R * 0.19;
+    a = max(a, cc_ink(b.x + b.y - sq * 1.2, w * 0.6) * 0.75);
+    a = max(a, cc_ink(max(b.x, b.y) - sq * 0.85, w * 0.6) * 0.75);
+    a = max(a, cc_ink(r - R * 0.075, w * 0.7));
+
+    // Light running round the rim, and a faint glow along the lines.
+    let turn = fract(ang / tau - t * 0.28 + 1.0);
+    let sweep = pow(turn, 5.0) * (1.0 - smoothstep(0.94, 1.0, turn));
+    let halo = exp(-abs(r - R * 0.955) / (R * 0.035)) * 0.22 + exp(-abs(r - R * 0.695) / (R * 0.05)) * 0.1;
+    let glow = halo * (0.6 + 0.8 * sweep);
+    return vec4(vec3(1.0 + 0.5 * sweep * a), clamp(a * (0.8 + 0.2 * sweep) + glow, 0.0, 1.0));
+}
+
 fn cell_look(s: GameSprite) -> vec4<f32> {
     switch s.effect {
         case 2u: { return flame(s); }
@@ -263,6 +363,7 @@ fn cell_look(s: GameSprite) -> vec4<f32> {
             return vec4(vec3(1.0), ink * (0.18 + 0.82 * smoothstep(0.21, 0.76, turbulence)));
         }
         case 15u: { return wisp(s); }
+        case 18u: { return cast_circle(s); }
         case 19u: { return shard(s); }
         case 20u: { return glint(s); }
         case 21u: { return ember(s); }
