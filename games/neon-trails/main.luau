@@ -135,8 +135,23 @@ local function add_score(id, n)
 	state.scores[tostring(id)] = score_of(id) + n
 end
 
+-- Space far below (surface.wgsl kind 0) and the glass deck over it (kind 1).
+-- Also run by reload, so a match already going gets them.
+local SPACE_Y = -60
+local SPACE_GLOW = 0.002
+local function backdrop()
+	if #world.find("backdrop") > 0 then return end
+	world.spawn("cube", { pos = vector.create(0, SPACE_Y, -20), size = vector.create(420, 0.1, 300), color = "#000000", emissive = SPACE_GLOW, surface = 0, solid = false, tag = "backdrop" })
+	for _, id in world.find("arena") do
+		local size = world.get(id).size
+		if size.x == W + 1 and size.z == H + 1 then world.set(id, { emissive = SPACE_GLOW, surface = 1 }) end
+	end
+	-- The old star cubes: the shader draws the stars now.
+	for _, id in world.find("space") do world.remove(id) end
+end
+
 local function init()
-	-- A glossy dark deck floating in space, a glowing rim with running
+	-- A dark glass deck floating in space, a glowing rim with running
 	-- lights, beacons on the corners and a faint grid every 8 cells.
 	world.spawn("cube", { pos = vector.create(0, -0.15, 0), size = vector.create(W + 1, 0.3, H + 1), color = "#0e1626", emissive = 0.004, roughness = 0.3, metal = 0.25, tag = "arena" })
 	for _, side in { -1, 1 } do
@@ -166,9 +181,7 @@ local function init()
 	for y = 8, H - 1, 8 do
 		world.spawn("cube", { pos = vector.create(0, 0.004, y - H / 2), size = vector.create(W, 0.01, 0.04), color = "#1d4f8f", emissive = 0.006, solid = false, tag = "arena" })
 	end
-	for _ = 1, 260 do
-		world.spawn("cube", { pos = vector.create(random.range(-90, 90), random.range(-70, -35), random.range(-60, 60)), size = random.range(0.06, 0.14), color = "#cfe0ff", emissive = 0.08, solid = false, tag = "space" })
-	end
+	backdrop()
 	state.flashes = {}
 	-- Soft neon glow, a darker frame and a little film.
 	post.set({ bloom = 0.8, bloom_radius = 3, bloom_threshold = 0.35, saturation = 1.2, contrast = 1.08, vignette = 0.55, grain = 0.2, aberration = 1.2 })
@@ -428,4 +441,4 @@ local function menu_controls(top)
 	end
 end
 
-return { init = init, tick = tick, draw = draw, menu = menu_controls, player_joined = player_joined, player_left = player_left }
+return { init = init, reload = backdrop, tick = tick, draw = draw, menu = menu_controls, player_joined = player_joined, player_left = player_left }
