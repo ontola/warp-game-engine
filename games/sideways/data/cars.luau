@@ -29,9 +29,10 @@ local base = {
 	max_steer_deg = 30.0,
 	-- Tyre scale factors on the measured tyre (physics vehicle/tyre.rs):
 	-- friction (MF LMU) and slip angle at the peak (1 / LKY). 1.0 is the
-	-- measured passenger tyre; change only from tyre data, not by feel.
-	tyre_grip_scale = 1.0,
-	lateral_peak_scale = 1.0,
+	-- measured passenger tyre. 1.3 and 0.85 are for play (Joep, 20 Dec: not
+	-- enough grip on the gravel road): gravel then holds nearly like dry asphalt.
+	tyre_grip_scale = 1.3,
+	lateral_peak_scale = 0.85,
 	brake = {1650.0, 1050.0},
 	handbrake = 2600.0,
 	drive = {0.5, 0.5},
