@@ -332,7 +332,8 @@ impl World {
     /// `k` globes on average: the whole ones, and the rest by chance.
     pub fn drop_blood(&mut self, at: Vec3, k: f64) {
         let mut n = k.floor() as usize;
-        if (self.rng.f() as f64) < k - k.floor() {
+        // No draw for a whole number: solo runs keep their old sequence.
+        if k > k.floor() && (self.rng.f() as f64) < k - k.floor() {
             n += 1;
         }
         if n > 0 {
