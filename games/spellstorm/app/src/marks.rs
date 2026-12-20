@@ -294,7 +294,8 @@ impl Marks {
             let dir = Vec3::new(w.aim_dir.x, 0.0, w.aim_dir.z).normalize_or(Vec3::NEG_Z);
             let side = Vec3::new(-dir.z, 0.0, dir.x);
             let centre = Vec3::new(at.x, 0.05, at.z) + dir * back;
-            let c = el_c(el);
+            // The caster's own colour (Joep, 20 Dec): whose spell it is.
+            let c = spellstorm::fx::lighten(w.robe, 0.35);
             let mut m = Sprite::fixed(centre, [width, len], side, dir, IMAGE, uv(Cell::Patch), linear3([c[0], c[1], c[2]]) * 1.6);
             m.additive = true;
             m.alpha_cut = 0.0;
@@ -310,8 +311,13 @@ impl Marks {
             spellstorm::Shape::Strike => s.n.radius as f32,
             _ => 0.9,
         };
-        let c = s.primary.map(el_c).unwrap_or([1.0, 0.85, 0.5, 1.0]);
+        // The circle and its glow in the caster's colour, lightened so a
+        // dark robe still shows (Joep, 20 Dec); the motes rising out of it
+        // keep the element's, so you still see what is coming.
+        let c = spellstorm::fx::lighten(w.robe, 0.35);
         let lin = linear3([c[0], c[1], c[2]]);
+        let ec = s.primary.map(el_c).unwrap_or([1.0, 0.85, 0.5, 1.0]);
+        let el_lin = linear3([ec[0], ec[1], ec[2]]);
         let fill = 0.25 + 0.75 * k;
         let centre = Vec3::new(at.x, 0.05, at.z);
         let (sn, cs) = (time * 0.6).sin_cos();
@@ -339,7 +345,7 @@ impl Marks {
             let rr = r * (0.3 + 0.55 * hash(h + 0.5).sqrt());
             let p = Vec3::new(at.x + a.cos() * rr, 0.05 + (0.4 + 0.7 * hash(h + 0.7)) * t + 0.3 * t * t, at.z + a.sin() * rr);
             let fade = smooth(0.0, 0.15, ph) * (1.0 - smooth(0.5, 1.0, ph));
-            self.sprites.push(glow(p, 0.18, Cell::Dot, lin * fade * 1.4));
+            self.sprites.push(glow(p, 0.18, Cell::Dot, el_lin * fade * 1.4));
         }
     }
 
