@@ -1,0 +1,465 @@
+{
+ "size": [
+  1280,
+  720
+ ],
+ "steps": [
+  {
+   "cmd": "menu computer players 2",
+   "note": "four people and two house bots: six seats"
+  },
+  {
+   "ticks": 30
+  },
+  {
+   "capture": "01-ready.png"
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 0
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 1
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 2
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 3
+  },
+  {
+   "ticks": 2
+  },
+  {
+   "expect": "/state/phase",
+   "equals": "play"
+  },
+  {
+   "ticks": 70
+  },
+  {
+   "capture": "02-deal.png"
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 0
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 1
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 2
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 3
+  },
+  {
+   "ticks": 150
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 0
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 1
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 2
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 3
+  },
+  {
+   "ticks": 150
+  },
+  {
+   "capture": "03-play.png",
+   "state": "03.json"
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 0
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 1
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 2
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 3
+  },
+  {
+   "ticks": 150
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 0
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 1
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 2
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 3
+  },
+  {
+   "ticks": 150
+  },
+  {
+   "capture": "04-play.png",
+   "state": "04.json"
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 0
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 1
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 2
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 3
+  },
+  {
+   "ticks": 150
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 0
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 1
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 2
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 3
+  },
+  {
+   "ticks": 150
+  },
+  {
+   "capture": "05-play.png",
+   "state": "05.json"
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 0
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 1
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 2
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 3
+  },
+  {
+   "ticks": 150
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 0
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 1
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 2
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 3
+  },
+  {
+   "ticks": 150
+  },
+  {
+   "capture": "06-play.png",
+   "state": "06.json"
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 0
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 1
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 2
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 3
+  },
+  {
+   "ticks": 150
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 0
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 1
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 2
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 3
+  },
+  {
+   "ticks": 150
+  },
+  {
+   "capture": "07-play.png",
+   "state": "07.json"
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 0
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 1
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 2
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 3
+  },
+  {
+   "ticks": 150
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 0
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 1
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 2
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 3
+  },
+  {
+   "ticks": 150
+  },
+  {
+   "capture": "08-play.png",
+   "state": "08.json"
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 0
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 1
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 2
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 3
+  },
+  {
+   "ticks": 150
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 0
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 1
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 2
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 3
+  },
+  {
+   "ticks": 150
+  },
+  {
+   "capture": "09-play.png",
+   "state": "09.json"
+  },
+  {
+   "expect": "/errors",
+   "equals": []
+  }
+ ]
+}

@@ -1,0 +1,42 @@
+# Pocket Aces: Texas Hold'em at a lounge table, ported from the Godot game
+# (github.com/joepio/pocket-aces) to a Luau game on the warp runtime. The TV
+# shows the table in slow close-ups; every player's phone holds their cards.
+title = "Pocket Aces"
+id = "pocket-aces"
+tick_rate = 60
+# Everyone looks at the same table: one view, room for six people.
+split = false
+max_people = 6
+players = 1
+# On your own, house bots fill the table.
+bots = 0
+min_players = 2
+seed = 5
+fresh_seed = true
+sky = "night:clear"
+hdr = true
+# Each player's phone: their cards, and the actions on their turn.
+companion = "phone/index.html"
+# 53 cards, chips, the room.
+max_entities = 1500
+steps = 4000000
+memory_mb = 128
+
+# The people at the table. Each wears their lobby colour (dye) and is
+# fitted once at load: six different people.
+[humans.player]
+count = 6
+variety = 6
+height = [1.6, 1.9]
+seed = 41
+dye = true
+garment = { top = "pullover", fit = "regular", fabric = "knit" }
+
+# The dealer in a waistcoat and tie.
+[humans.dealer]
+count = 1
+variety = 1
+seed = 7
+height = [1.72, 1.72]
+age = [44, 44]
+tailoring = { suit = "#1b1d24", shirt = "#ece6da", tie = "#7a1622" }
