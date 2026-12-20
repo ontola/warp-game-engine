@@ -917,7 +917,10 @@ impl StadiumVisuals {
 
     pub fn flush(&mut self, gpu: &render::Gpu, renderer: &render::Renderer, scene: &Scene, now: f32, light: &render::Lighting) -> Result<(), String> {
         if !self.enabled { return Ok(()); }
+        let t = web_time::Instant::now();
         renderer.set_screen_broadcast(self.broadcast.feed(now, &self.crowd, &self.mark_surfaces, light));
+        crate::play::hitch("stadium: broadcast", t);
+        let t = web_time::Instant::now();
         if let Some((_,grid))=scene.irradiance_volume {
             if let Some((sun, rx)) = &self.sun_job {
                 match rx.try_recv() {
@@ -954,10 +957,13 @@ impl StadiumVisuals {
             }
         }
         self.needs_initial_lighting = false;
+        crate::play::hitch("stadium: lighting", t);
+        let t = web_time::Instant::now();
         self.stands.flush(gpu, renderer, scene)?;
         self.roof.flush(gpu, renderer, scene)?;
         self.tv.flush(gpu, renderer, scene)?;
         self.marks.flush(gpu, renderer, scene)?;
+        crate::play::hitch("stadium: instances", t);
         if self.lite { return self.still.flush(gpu, renderer, scene); }
         self.crowd.flush(gpu, renderer, now)
     }

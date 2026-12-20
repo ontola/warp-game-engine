@@ -416,6 +416,25 @@ const HUMAN_SHADER: &str = concat!(
     include_str!("humans.wgsl"),
 );
 
+/// Rows of neighbouring seats keep first-detail demand cheap to check.
+fn seat_rows(actors: &[Instance]) -> Vec<(Vec3, Vec3)> {
+    actors.chunks(32).map(|row| row.iter().fold(
+        (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+        |(lo, hi), a| { let p = Vec3::from_slice(&a.pos_yaw); (lo.min(p), hi.max(p + Vec3::Y * a.size_phase[1])) },
+    )).collect()
+}
+
+fn checked_count(gpu: &Gpu, actors: &[Instance]) -> Result<u32, String> {
+    let count = u32::try_from(actors.len()).map_err(|_| "too many instances")?;
+    // SeatLight uses the high byte of its index for facial response.
+    if count == 0 || count > 1 << 24
+        || u64::from(count) * 5 * VISIBLE_SEAT_BYTES > u64::from(gpu.limits.max_storage_buffer_binding_size)
+    {
+        return Err("invalid human instance count".into());
+    }
+    Ok(count)
+}
+
 pub struct ReviewRenderer {
     compute: wgpu::ComputePipeline,
     render: wgpu::RenderPipeline,
@@ -428,6 +447,8 @@ pub struct ReviewRenderer {
     appearance: [wgpu::BindGroup; 2],
     strands: wgpu::RenderPipeline,
     strand_group: wgpu::BindGroup,
+    /// Hair guide surfaces, kept for [`Self::reseat`].
+    guides: wgpu::Buffer,
     strand_fog_groups: crate::frame::resource_cache::BindGroups<8>,
     strand_fog_layout: Option<wgpu::BindGroupLayout>,
     camera: wgpu::Buffer,
@@ -470,36 +491,49 @@ impl ReviewRenderer {
         Self::create(gpu, actors, Far::Impostor, Some((poses, first)))
     }
 
+    /// New seats for a match renderer that exists: only the identities,
+    /// the visible-seat list and their bind groups are made anew. Shader,
+    /// pipelines, meshes and the loaded detail stay, so a new round costs no
+    /// shader compile or mesh build on the draw thread.
+    pub(crate) fn reseat(&mut self, gpu: &Gpu, actors: &[Instance], poses: &wgpu::Buffer, first: u32) -> Result<(), String> {
+        if self.first_pose != Some(first) { return Err("reseat only moves the seats of the same crowd".into()); }
+        let count = checked_count(gpu, actors)?;
+        use wgpu::BufferUsages as U;
+        let old = self.resident_buffer_bytes;
+        let ids = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("human review"), size: u64::from(count) * 5 * VISIBLE_SEAT_BYTES, usage: U::STORAGE, mapped_at_creation: false,
+        });
+        let identities = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("crowd identities"), contents: bytemuck::cast_slice(actors), usage: U::STORAGE,
+        });
+        fn entry(binding: u32, b: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> { wgpu::BindGroupEntry { binding, resource: b.as_entire_binding() } }
+        self.selection = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None, layout: &self.compute.get_bind_group_layout(0),
+            entries: &[entry(0, &self.camera), entry(1, &identities), entry(2, &ids), entry(3, &self.args), entry(5, poses)],
+        });
+        self.drawing = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None, layout: &self.render.get_bind_group_layout(0),
+            entries: &[entry(0, &self.camera), entry(1, &identities), entry(4, &ids), entry(5, poses)],
+        });
+        self.strand_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("crowd strand sources"), layout: &self.strands.get_bind_group_layout(0),
+            entries: &[entry(0, &self.camera), entry(1, &identities), entry(4, &ids), entry(5, poses), entry(8, &self.guides)],
+        });
+        let before = u64::from(self.count) * (5 * VISIBLE_SEAT_BYTES + std::mem::size_of::<Instance>() as u64);
+        self.resident_buffer_bytes = old - before + ids.size() + identities.size();
+        self.count = count;
+        self.seat_bounds = seat_rows(actors);
+        Ok(())
+    }
+
     fn create(
         gpu: &Gpu,
         actors: &[Instance],
         far: Far,
         game: Option<(&wgpu::Buffer, u32)>,
     ) -> Result<Self, String> {
-        // Rows of neighbouring seats keep first-detail demand cheap to check.
-        let seat_bounds = if game.is_some() {
-            actors
-                .chunks(32)
-                .map(|row| {
-                    row.iter().fold(
-                        (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
-                        |(lo, hi), a| {
-                            let p = Vec3::from_slice(&a.pos_yaw);
-                            (lo.min(p), hi.max(p + Vec3::Y * a.size_phase[1]))
-                        },
-                    )
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let count = u32::try_from(actors.len()).map_err(|_| "too many instances")?;
-        // SeatLight uses the high byte of its index for facial response.
-        if count == 0 || count > 1 << 24
-            || u64::from(count) * 5 * VISIBLE_SEAT_BYTES > u64::from(gpu.limits.max_storage_buffer_binding_size)
-        {
-            return Err("invalid human instance count".into());
-        }
+        let seat_bounds = if game.is_some() { seat_rows(actors) } else { Vec::new() };
+        let count = checked_count(gpu, actors)?;
         use wgpu::BufferUsages as U;
         let buffer = |size, usage| {
             gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -664,7 +698,7 @@ impl ReviewRenderer {
         Ok(Self {
             strand_fog_layout: game.map(|_| strands.get_bind_group_layout(2)),
             strand_fog_groups:Default::default(),
-            strands, strand_group, appearance,
+            strands, strand_group, appearance, guides,
             light_layout: game.map(|_| compute.get_bind_group_layout(1)),
             light_groups: Default::default(),
             fog_layout: game.map(|_| render.get_bind_group_layout(2)),

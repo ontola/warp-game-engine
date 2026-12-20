@@ -194,13 +194,15 @@ impl Visuals {
                 renderer.set_sprite_image(gpu, id, &picture, render::hud::ImageFilter::Linear);
             }
         }
-        self.arena.flush(gpu, renderer, &self.scene)?;
-        self.players.flush(gpu, renderer, &self.scene)?;
-        self.guns.flush(gpu, renderer)?;
-        self.stadium.apply_hits(&mut self.scene,&mut self.fx,self.clock)?;
-        self.stadium.finish_arena_sky(&mut self.scene)?;
-        self.stadium.flush(gpu, renderer, &self.scene, self.clock, light)?;
-        self.fx.flush(gpu, renderer, &self.scene, self.clock)
+        // Each part reports alone over the hitch limit (GG_HITCH).
+        let part = |what: &str, t: web_time::Instant| crate::play::hitch(what, t);
+        let t = web_time::Instant::now(); self.arena.flush(gpu, renderer, &self.scene)?; part("vis.flush: arena", t);
+        let t = web_time::Instant::now(); self.players.flush(gpu, renderer, &self.scene)?; self.guns.flush(gpu, renderer)?; part("vis.flush: players", t);
+        let t = web_time::Instant::now(); self.stadium.apply_hits(&mut self.scene,&mut self.fx,self.clock)?; part("vis.flush: crowd hits", t);
+        let t = web_time::Instant::now(); self.stadium.finish_arena_sky(&mut self.scene)?; part("vis.flush: arena sky", t);
+        let t = web_time::Instant::now(); self.stadium.flush(gpu, renderer, &self.scene, self.clock, light)?; part("vis.flush: stadium", t);
+        let t = web_time::Instant::now(); let r = self.fx.flush(gpu, renderer, &self.scene, self.clock); part("vis.flush: effects", t);
+        r
     }
 
     /// Reconstructing a recording needs collision/spawn ordering on the GPU,

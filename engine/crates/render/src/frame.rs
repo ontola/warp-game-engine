@@ -5449,9 +5449,16 @@ impl Renderer {
     }
 
     pub(crate) fn set_crowd_humans(&self, gpu: &Gpu, actors: Option<&[crate::humans::Instance]>, first: u32, ambient_lux: Option<f32>) -> Result<(), String> {
-        *self.humans.lock().unwrap() = actors.filter(|a| !a.is_empty()).map(|a|
-            crate::humans::ReviewRenderer::for_match(gpu, a, &self.instance_buffer, first)
-                .map(|mut r| { r.ambient_lux = ambient_lux; r })).transpose()?;
+        let mut humans = self.humans.lock().unwrap();
+        let Some(actors) = actors.filter(|a| !a.is_empty()) else { *humans = None; return Ok(()) };
+        // A new round reseats the crowd: keep the compiled pipelines, meshes
+        // and detail (making them anew stalled the frame 20-300 ms).
+        if let Some(r) = humans.as_mut() && r.reseat(gpu, actors, &self.instance_buffer, first).is_ok() {
+            r.ambient_lux = ambient_lux;
+            return Ok(());
+        }
+        *humans = Some(crate::humans::ReviewRenderer::for_match(gpu, actors, &self.instance_buffer, first)
+            .map(|mut r| { r.ambient_lux = ambient_lux; r })?);
         Ok(())
     }
 
