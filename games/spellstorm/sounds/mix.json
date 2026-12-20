@@ -57,8 +57,9 @@
     "boulder": {"bus": "spells", "db": 4, "jitter": 0.04, "cooldown": 0.3, "reverb": 0.3},
     "boulder_break": {"bus": "spells", "db": 4, "jitter": 0.05, "cooldown": 0.3, "reverb": 0.3},
     "meteor_fall": {"bus": "spells", "db": 0, "jitter": 0.04, "cooldown": 0.15, "reverb": 0.2},
-    "cataclysm": {"bus": "spells", "db": -4, "jitter": 0.03, "cooldown": 0.1, "reverb": 0.2},
-    "layer": {"bus": "spells", "db": -10, "jitter": 0.03, "cooldown": 0.1, "reverb": 0.2},
+    "meteor_impact": {"bus": "spells", "db": 6, "jitter": 0.04, "cooldown": 0.2, "reverb": 0.35},
+    "cataclysm": {"bus": "spells", "db": 2, "jitter": 0.03, "cooldown": 0.1, "reverb": 0.2},
+    "layer": {"bus": "spells", "db": -5, "jitter": 0.03, "cooldown": 0.1, "reverb": 0.2},
     "beam": {"bus": "spells", "db": -8, "jitter": 0.03, "cooldown": 0.1, "reverb": 0.15},
     "detail": {"bus": "ambience", "db": -14, "jitter": 0.08, "cooldown": 2.0, "reverb": 0.3}
   }

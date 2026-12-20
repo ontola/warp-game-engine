@@ -1622,6 +1622,10 @@ impl World {
                             None,
                             1.0,
                         );
+                        // A landing you feel (Joep, 20 Dec: it barely made a sound).
+                        self.sound(o.target, "meteor_impact", Some(El::Fire));
+                        self.sound(o.target, "boom", Some(El::Fire));
+                        self.shake(0.9);
                         self.add_field(o.target, El::Fire, 3.2, 8.0, Some(caster));
                         self.burst(
                             o.target + Vec3::Y * 0.5,

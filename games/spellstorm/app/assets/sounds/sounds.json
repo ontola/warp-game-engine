@@ -136,6 +136,20 @@
     "source": "fs609950"
    }
   ],
+  "boom": [
+   {
+    "file": "boss_slam-1.ogg",
+    "gain_db": -6.6,
+    "looping": false,
+    "source": "fs366088"
+   },
+   {
+    "file": "boss_slam-2.ogg",
+    "gain_db": -2.6,
+    "looping": false,
+    "source": "fs273918"
+   }
+  ],
   "boss_slain": [
    {
     "file": "boss_slain-1.ogg",
@@ -716,6 +730,20 @@
     "source": "fs241840"
    }
   ],
+  "meteor_impact": [
+   {
+    "file": "boulder_break-1.ogg",
+    "gain_db": -0.1,
+    "looping": false,
+    "source": "fs522099"
+   },
+   {
+    "file": "boulder_break-2.ogg",
+    "gain_db": -2.4,
+    "looping": false,
+    "source": "fs522098"
+   }
+  ],
   "monster_dash": [
    {
     "file": "monster_dash-1.ogg",
@@ -876,6 +904,34 @@
     "gain_db": 12.4,
     "looping": false,
     "source": "fs471161"
+   }
+  ],
+  "slam": [
+   {
+    "file": "boss_slam-1.ogg",
+    "gain_db": -9.6,
+    "looping": false,
+    "source": "fs366088"
+   },
+   {
+    "file": "boss_slam-2.ogg",
+    "gain_db": -5.6,
+    "looping": false,
+    "source": "fs273918"
+   }
+  ],
+  "spikes": [
+   {
+    "file": "boulder_break-1.ogg",
+    "gain_db": -7.1,
+    "looping": false,
+    "source": "fs522099"
+   },
+   {
+    "file": "boulder_break-2.ogg",
+    "gain_db": -9.4,
+    "looping": false,
+    "source": "fs522098"
    }
   ],
   "splat": [
