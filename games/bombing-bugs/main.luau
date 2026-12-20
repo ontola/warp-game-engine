@@ -637,7 +637,13 @@ end
 function hide_hud()
 	G.no_hud = true
 end
-local function reload() end
+-- A saved edit shows at once: the garden and bugs live in this module's locals,
+-- which a reload empties, so build them again and start a new round.
+local function reload()
+	world.clear()
+	G.intro = false
+	init()
+end
 
 return {
 	init = init,
