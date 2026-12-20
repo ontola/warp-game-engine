@@ -19,6 +19,9 @@
 --   players_changed()    names, colours or seats changed (after joins and leaves too)
 --   couch_changed(order) the people's left-to-right couch order changed (a move in
 --                        the lobby mid-game, or a join or leave); order = players.by_couch()
+--   phone_message(p, data) a person's phone (game.toml `companion`) sent JSON data
+--   phone_changed(p, on) a person's phone page connected (true) or left (false)
+--   setting_changed(key, value) the host changed one of the exported `settings`
 -- Folder games: local lib = require("lib/name") loads lib/name.module.luau at module load time.
 -- libraries("content/cards") lists the libraries in a folder, sorted, for content
 -- collections: `for _, name in libraries("content/cards") do local card = require(name) end`.
@@ -93,6 +96,7 @@ export type Player = {
 	view: number?, -- assigned zero-based camera index, including shared split-screen views
 	seat: number?, -- the Splitscreen Club seat
 	couch: number?, -- couch position from the lobby, 0 leftmost
+	phone: boolean, -- their phone page (game.toml `companion`) is open
 }
 
 export type Entity = {
@@ -346,7 +350,8 @@ declare humans: {
 	-- grab/climb/vault use t from 0 to 1 and grip = (extra hand half-span,
 	-- height above feet, forward distance to lip). Hold climb at t=0 to hang.
 	-- board uses t from standing to seated and pitch -1/+1 for the door side.
-	set: (id: number, opts: { pos: Vec?, yaw: number?, pose: string?, t: number?, tired: number?, coil: number?, visible: boolean?, grip: Vec?, support: Vec?, pitch: number?, motion: boolean?, grounded: boolean? }) -> boolean,
+	-- shirt/skin tint a person of a `dye = true` pool (a colour; false resets to the look's own)
+	set: (id: number, opts: { pos: Vec?, yaw: number?, pose: string?, t: number?, tired: number?, coil: number?, visible: boolean?, grip: Vec?, support: Vec?, pitch: number?, motion: boolean?, grounded: boolean?, shirt: (Color | false)?, skin: (Color | false)? }) -> boolean,
 	-- A blow along dir (its length the strength, ~1 heavy): the upper body jolts and sways back
 	hit: (id: number, dir: Vec) -> boolean,
 	ragdoll_raycast: (id: number, origin: Vec, dir: Vec, max: number) -> number?,
@@ -364,6 +369,9 @@ declare humans: {
 	head: (id: number) -> Vec?,
 	-- head, neck, chest, hips, shoulder_l/r, elbow_l/r, hand_l/r, knee_l/r, foot_l/r
 	joint: (id: number, name: string) -> Vec?,
+	-- Zero-based appearance. Height in metres, relative breadth, age in years and muscle in 0..1.
+	measure: (pool: string, look: number) -> {height: number, breadth: number, age: number, muscle: number},
+	seated: (id: number, mode: "rest" | "chat" | "phone" | "type" | "cat" | "hold" | "ride", seconds: number, gaze: number, speaking: number, height: number) -> boolean,
 	-- Free slots, total slots, number of fitted bodies and number of complete appearances.
 	room: (pool: string, body: number?) -> (number, number, number, number),
 	hide_distant: (pool: string, resident: number) -> boolean, -- hide immediately until the next crowd snapshot
@@ -530,6 +538,17 @@ declare game: {
 	finish: () -> (),
 	-- A line for the room log in the Splitscreen Club app ("Joep won"), at most 120 characters.
 	log: (text: any) -> (),
+	-- The host's value for one of the exported `settings` (nil until the host sends one: use its default).
+	setting: (key: string) -> any,
+}
+
+-- Phone screens (game.toml `companion = "phone/index.html"`): each person's
+-- phone shows the game's own page, which talks JSON with the game.
+declare phone: {
+	-- To one player's phone, or every phone with nil. At most 256 a tick.
+	send: (id: number?, data: any) -> (),
+	-- Is this player's phone page open now?
+	connected: (id: number) -> boolean,
 }
 
 -- Per module, kept across reloads; main.luau's is the game's JSON state.
