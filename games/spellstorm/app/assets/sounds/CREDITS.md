@@ -3,7 +3,6 @@
 From Freesound (freesound.org), chosen by the sound judge (tools/sound_judge.py). All CC0 1.0: no attribution required, listed for provenance and thanks.
 
 - `ambience.chapel-1.ogg`: "Sand and Wind Atmo." by szegvari (https://freesound.org/s/574537/), CC0 1.0
-- `ambience.isles-1.ogg`: "Sea wind Lofoten Svolvær." by Lydmakeren (https://freesound.org/s/510908/), CC0 1.0
 - `ambience.isles-2.ogg`: "Ocean Waves." by ciccarelli (https://freesound.org/s/132736/), CC0 1.0
 - `ambience.keep-1.ogg`: "Windstorm." by Bengalboss25 (https://freesound.org/s/262243/), CC0 1.0
 - `ambience.keep-2.ogg`: "Cold wind sound effect." by yodaman170 (https://freesound.org/s/620454/), CC0 1.0
@@ -143,7 +142,6 @@ From Freesound (freesound.org), chosen by the sound judge (tools/sound_judge.py)
 - `detail.chapel-3.ogg`: "Caw." by egomassive (https://freesound.org/s/536732/), CC0 1.0
 - `detail.catacombs-1.ogg`: "Metallic clunk." by michael_grinnell (https://freesound.org/s/512475/), CC0 1.0
 - `detail.isles-1.ogg`: "Rock moving under waves." by FractalStudios (https://freesound.org/s/363114/), CC0 1.0
-- `detail.isles-2.ogg`: "seagull." by speakingmusic (https://freesound.org/s/586831/), CC0 1.0
 - `detail.caves-1.ogg`: "cave amb." by Zixem (https://freesound.org/s/69391/), CC0 1.0
 - `detail.keep-1.ogg`: "gust of wind." by Tony B kksm (https://freesound.org/s/80937/), CC0 1.0
 - `detail.pit-1.ogg`: "Low Monster Roar." by Robson220pl (https://freesound.org/s/497056/), CC0 1.0
@@ -156,8 +154,6 @@ From Freesound (freesound.org), chosen by the sound judge (tools/sound_judge.py)
 - `relic-1.ogg` (layer): "Short Choir." by Breviceps (https://freesound.org/s/444491/), CC0 1.0
 - `burning-1.ogg`: "2018 07 campfire." by arseniiv (https://freesound.org/s/459703/), CC0 1.0
 - `burning-2.ogg`: "Burning wood 2." by Zbylut (https://freesound.org/s/150862/), CC0 1.0
-- `ground.water-1.ogg`: "Dangar Island - Shoreline lapping water." by ChrisHancock (https://freesound.org/s/484489/), CC0 1.0
-- `ground.water-2.ogg`: "Water Trickle." by FractalStudios (https://freesound.org/s/363120/), CC0 1.0
 - `ground.void-1.ogg`: "41." by secondbody (https://freesound.org/s/614505/), CC0 1.0
 - `ground.void-2.ogg`: "dark movement2." by fons (https://freesound.org/s/101368/), CC0 1.0
 - `ground.poison-1.ogg`: "ambient bubbling liquid." by plamdi1 (https://freesound.org/s/95052/), CC0 1.0

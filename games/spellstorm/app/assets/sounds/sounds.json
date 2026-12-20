@@ -2,12 +2,6 @@
  "sounds": {
   "ambience.isles": [
    {
-    "file": "ambience.isles-1.ogg",
-    "gain_db": -3.0,
-    "looping": true,
-    "source": "fs510908"
-   },
-   {
     "file": "ambience.isles-2.ogg",
     "gain_db": -4.6,
     "looping": true,
@@ -404,12 +398,6 @@
     "gain_db": 14.0,
     "looping": false,
     "source": "fs363114"
-   },
-   {
-    "file": "detail.isles-2.ogg",
-    "gain_db": 11.9,
-    "looping": false,
-    "source": "fs586831"
    }
   ],
   "detail.keep": [
@@ -498,20 +486,6 @@
     "gain_db": -2.5,
     "looping": true,
     "source": "fs101368"
-   }
-  ],
-  "ground.water": [
-   {
-    "file": "ground.water-1.ogg",
-    "gain_db": 7.8,
-    "looping": true,
-    "source": "fs484489"
-   },
-   {
-    "file": "ground.water-2.ogg",
-    "gain_db": 18.9,
-    "looping": true,
-    "source": "fs363120"
    }
   ],
   "impact": [
