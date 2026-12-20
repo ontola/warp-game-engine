@@ -318,8 +318,15 @@ fn far_forest(ground: vec3<f32>, nn: vec3<f32>, n: vec3<f32>, s: SurfaceIn, f: F
     // The projected sun silhouettes shade the gaps. A crown front also
     // receives less sky and sun in a dense stand than in a clearing.
     let sun_strip = far_strip(s, sun, crowd, seed, params.style, FAR_CROWN_SIZE * FAR_SHADOW_SIZE, FAR_SHADOW_OPACITY);
-    let sky_own = (0.25 + 0.75 * sqrt(FAR_CROWN_OWN)) * (1.0 - FAR_CROWN_SKY_LOSS * crowns.mean);
-    let sun_own = FAR_CROWN_OWN * (1.0 - FAR_CROWN_SUN_LOSS * max(crowns.mean, sun_strip.mean));
+    // Eye overlap hides ground, but does not extinguish incident light.
+    // Approximate the sky by the overhead cover and use the sun projection
+    // for direct light. The visible crown is halfway through the stand's
+    // optical depth; only the gaps below it see the entire column.
+    let sky_depth = crowd * params.style.crown.y * FAR_CROWN_SIZE * FAR_CROWN_SIZE;
+    let sky_open = exp(-0.5 * sky_depth);
+    let sun_open = sqrt(max(1.0 - sun_strip.mean, 0.0));
+    let sky_own = (0.25 + 0.75 * sqrt(FAR_CROWN_OWN)) * mix(1.0, sky_open, FAR_CROWN_SKY_LOSS);
+    let sun_own = FAR_CROWN_OWN * mix(1.0, sun_open, FAR_CROWN_SUN_LOSS);
     let c = mix(gap, colour * sky_own, cover);
     // From behind the sun the crowns hide their own shadows. Account
     // for that overlap as the resolved shadows blend towards their mean.
@@ -405,6 +412,10 @@ fn far_strip(s: SurfaceIn, ray: vec3<f32>, crowd: f32, seed: u32, fs: ForestStyl
     let far = smoothstep(0.45, 1.35, pixel);
     if far >= 1.0 { return FarCover(mean, 1.0, mean, 1.0); }
     let blur = clamp(0.25 + 2.0 * FAR_CROWN_FILTER * pixel, 0.2, 0.7);
+    // Break up smooth crown rims with the same clumps in the view and
+    // shadow projections. The perturbation is centred on zero and fades
+    // before the projected clumps fall below a pixel.
+    let clumps = (field_vnoise(s.p.xz / (0.50 * fs.crown.x)) - 0.5) * (1.0 - smoothstep(0.15, 0.65, pixel));
     // Walk the cells intersecting the projection including filter support,
     // height variation and crown width variation. Overhead, include roots
     // on both sides of the sample.
@@ -455,10 +466,10 @@ fn far_strip(s: SurfaceIn, ray: vec3<f32>, crowd: f32, seed: u32, fs: ForestStyl
             // Round both ends and taper the top. The taper is odd about
             // the centre, preserving the projected area used by the mean.
             let x = dot(offset, side) / (r * sp.z * (1.0 - 0.22 * t));
-            let a = 1.0 - smoothstep(1.0 - blur, 1.0 + blur, x * x + t * t);
+            let a = 1.0 - smoothstep(1.0 - blur, 1.0 + blur, x * x + t * t - 0.78 * clumps);
             if a <= 0.0 { continue; }
             open *= 1.0 - a * alpha;
-            let lit = (1.0 + (1.0 - FAR_CROWN_BASE) * clamp(t, -1.0, 1.0)) * sp.w;
+            let lit = (1.0 + (1.0 - FAR_CROWN_BASE) * clamp(t, -1.0, 1.0)) * sp.w * (1.0 + 0.65 * clumps);
             let front = a * exp(4.0 * (depth - reach) / span);
             tint += front * lit;
             weight += front;

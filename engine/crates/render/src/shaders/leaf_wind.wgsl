@@ -49,7 +49,9 @@ fn leaf_sample(atlas: texture_2d_array<f32>, filter_sampler: sampler, layer: i32
 // its pivot and length in two unused UV mantissas (live_blades.rs).
 const LIVE_BLADE_CLUSTER: u32 = 2u;
 fn live_leaf_uv(uv: vec2<f32>) -> bool {
-    return all(uv >= vec2<f32>(8.0)) && all(uv < vec2<f32>(16.0));
+    // A negative first coordinate identifies a reshaped broadleaf.
+    let packed = vec2<f32>(abs(uv.x), uv.y);
+    return all(packed >= vec2<f32>(8.0)) && all(packed < vec2<f32>(16.0));
 }
 fn live_leaf_pose(uv: vec2<f32>, pulse: f32, origin: vec2<f32>) -> vec4<f32> {
     let code = bitcast<vec2<u32>>(uv) & vec2<u32>(0x7fffffu);

@@ -274,7 +274,7 @@ impl Refiner {
                 let bind=&binds[round as usize%2];
                 enc.copy_buffer_to_buffer(&self.state,STATE_OFFSET+32,&self.args,0,24);
                 let mut pass=enc.begin_compute_pass(&Default::default());
-                // Camera and retained shadows reserve before the other shadow tasks.
+                // Retained detail reserves before new depth requests for each consumer.
                 for (pipeline,offset) in [(18,0),(22,12)] {
                     self.set(&mut pass,bind,pipeline);
                     pass.dispatch_workgroups_indirect(&self.args,offset);

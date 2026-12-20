@@ -67,6 +67,7 @@ struct Parked { task:vec4<u32>, proposal:Proposal };
 @group(1) @binding(14) var<storage,read_write> parked:array<Parked>;
 @group(0) @binding(16) var<storage,read> seed_visibility:array<u32>;
 const NONE:u32=0xffffffffu;
+const CAMERA_DETAILED:u32=1024u;
 // Error-driven cut (fast_*): multiplier on the pixel targets, 1 = exact target.
 // The budgeted admission kernels never change it.
 var<private> cut_scale:f32=1.0;
@@ -191,13 +192,15 @@ var<workgroup> seed_scan:array<vec4<u32>,256>;
   let root=tree_at(tree);var consumers=0u;
   if root.info.w==0u {consumers=mask(sphere(root,node_at(root.info.x)),768u);}
   if view.counts.w!=0u && seed_visibility[tree]==0u {consumers&=~256u;}
-  demand[tree].bucket=consumers;demand[tree].prefix=0u;
-  // Bits 16+: the rounds this tree's shadow reserved last frame (fast_round
-  // writes them into the shadow half's failed word), its priority now.
+  // Each half remembers how deep its own reservations reached. Keep
+  // this separate from the camera's multi-record hysteresis: an entire
+  // sibling group can move between mesh and voxels at equal record count.
+  let previous=atomicExchange(&demand[tree].count,0u);
+  let camera_rounds=min(atomicExchange(&demand[tree].failed,0u),255u);
   let shadow_rounds=min(atomicLoad(&demand[tree+view.counts.x].failed),255u);
+  demand[tree].bucket=consumers|(camera_rounds<<16u)|select(0u,CAMERA_DETAILED,previous>1u);
+  demand[tree].prefix=0u;
   demand[tree+view.counts.x].bucket=(consumers&512u)|(shadow_rounds<<16u);demand[tree+view.counts.x].prefix=0u;
-  // demand[tree].failed (camera half) carries last frame's camera record
-  // count into this one: fast_round's hysteresis (CUT_HYSTERESIS).
   // The tail of demand is private to the cut. For each group of 32
   // source decisions carry forward only the bits actually admitted for
   // this root and generation. An invisible tree forgets them in one frame.
@@ -207,8 +210,6 @@ var<workgroup> seed_scan:array<vec4<u32>,256>;
    atomicStore(&demand[h].failed,select(0u,bits,same));
    demand[h].prefix=root.info.x;demand[h].bucket=root.info.y;
   }
-  let previous=atomicLoad(&demand[tree].count);
-  atomicStore(&demand[tree].count,0u);atomicStore(&demand[tree].failed,previous);
   atomicStore(&demand[tree+view.counts.x].count,0u);
   if consumers!=0u {let cost=work(tree,NONE,consumers);value=vec4<u32>(countOneBits(consumers),cost.yz,0u);}
  }
@@ -868,14 +869,13 @@ fn fast_set_args(count:u32,early:u32,late:u32) {
  fast_set_args(count,count,count);atomicStore(&counters[STATE_BASE+7],0u);
  atomicStore(&counters[STATE_BASE+89],(max(count,atomicLoad(&counters[STATE_BASE+29]))+63u)/64u);atomicStore(&counters[STATE_BASE+90],1u);atomicStore(&counters[STATE_BASE+91],1u);
 }
-// Each round dispatches the camera and the
-// shadow tasks of trees whose shadow reserved this deep last frame, then the
-// other shadow tasks. The shadow splat cap is full in a forest (~37k refusals
-// per frame): racing for it re-dealt ~3.5k trees' shadow mips every frame and
-// dirtied the cached sun maps (2-12 ms spikes, Mancave 10 November). Now the
-// trees holding the budget keep it; newcomers get what is left.
-fn fast_late_shadow(task:vec4<u32>,round:u32)->bool {
- return task.z==512u && (demand[task.x+view.counts.x].bucket>>16u)<=round;
+// Keep the initial camera root and its first split in the early phase.
+// Deeper splits compete for branch slots. Give trees admitted this deep
+// last frame first use of those slots, just as shadows retain their splat
+// budget. Visibility, error, residency and the hard caps still apply.
+fn fast_late(task:vec4<u32>,round:u32)->bool {
+ if task.z==256u {return round>=2u && (demand[task.x].bucket>>16u)<=round;}
+ return (demand[task.x+view.counts.x].bucket>>16u)<=round;
 }
 // The phase is the entry point, not a state word: a one-thread dispatch
 // that flipped it cost two extra serial dispatches per round.
@@ -930,13 +930,13 @@ fn fast_round_phase(at:u32,phase_late:bool)->vec4<u32> {
  let round=atomicLoad(&counters[STATE_BASE+87]);
  let index=select(at,refine_layout.queue.z-1u-at,phase_late && round!=0u);
  let task=queue[refine_layout.queue.x+index];
- if round==0u && fast_late_shadow(task,round)!=phase_late {return vec4<u32>(0u);}
+ if round==0u && fast_late(task,round)!=phase_late {return vec4<u32>(0u);}
  cut_scale=fast_scale(task.z);
  // Hysteresis: a tree the camera saw in detail last frame (more than one
  // record) keeps its voxel detail down to CUT_HYSTERESIS times less
  // error. The step to source below needs its own history: a voxel crown
  // can publish exactly as many records as the fully meshed one.
- let detailed=(task.z&256u)!=0u && atomicLoad(&demand[task.x].failed)>1u;
+ let detailed=(task.z&256u)!=0u && (demand[task.x].bucket&CAMERA_DETAILED)!=0u;
  level_scale=cut_scale;free_levels=task.y!=NONE;
  if (task.z&256u)!=0u {level_scale=fast_level_scale();}
  if detailed {cut_scale=cut_scale/CUT_HYSTERESIS;level_scale=level_scale/CUT_HYSTERESIS;}
@@ -993,7 +993,6 @@ fn fast_round_phase(at:u32,phase_late:bool)->vec4<u32> {
  let refusal=fast_reserve(replacement-min(replacement,old),shadow);
  if refusal==2u {atomicAdd(&counters[STATE_BASE+17],1u);return task;}
  if refusal!=0u {atomicAdd(&counters[STATE_BASE+17],1u);atomicAdd(&counters[STATE_BASE+select(select(75u,76u,!shadow),86u,refusal==3u)],1u);return task;}
- if shadow {atomicMax(&demand[task.x+view.counts.x].failed,atomicLoad(&counters[STATE_BASE+87])+1u);}
  let capacity=refine_layout.queue.z;
  var out=0u;var late_children=false;
  if branching!=0u {
@@ -1003,9 +1002,10 @@ fn fast_round_phase(at:u32,phase_late:bool)->vec4<u32> {
   if offset>capacity || branching>capacity-offset {
    fast_refund(replacement-min(replacement,old),shadow);atomicOr(&counters[STATE_BASE+15],8u);return task;
   }
-  late_children=fast_late_shadow(task,round+1u);
+  late_children=fast_late(task,round+1u);
   out=atomicAdd(&counters[STATE_BASE+select(94u,95u,late_children)],branching);
  }
+ atomicMax(&demand[task.x+select(0u,view.counts.x,shadow)].failed,round+1u);
  if bit!=0u {atomicOr(&demand[history].count,bit);}
  fast_refund(old-min(old,replacement),shadow);
  child=first;

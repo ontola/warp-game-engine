@@ -643,6 +643,8 @@ mod tests {
    selector.refiner.test_hint(2); // Drain the two children, before their leaves.
    let retained=|i:usize|[0u32,2,3][i%3];
    let history=(0..roots).map(|i|[0u32,0,0,retained(i)]).collect::<Vec<_>>();
+   let camera=(0..roots).map(|i|[0u32,0,0,retained(i+1)]).collect::<Vec<_>>();
+   selector.demand.write(&gpu,0,bytemuck::cast_slice(&camera));
    selector.demand.write(&gpu,roots as u64*16,bytemuck::cast_slice(&history));
    let state_offset=crate::foliage_refine::STATE_OFFSET;
    gpu.queue.write_buffer(&selector.refiner.state,state_offset+88*4,bytemuck::bytes_of(&512u32));
@@ -671,7 +673,8 @@ mod tests {
      assert!(!full && children.is_empty(),"overflow retained a complete parent");
     } else {
      assert_eq!(children.as_slice(),[1,4],"drain must publish every admitted sibling");
-     if i>=roots && retained(i-roots)<=2 {late_count+=2;}
+     let depth=if i<roots {retained(i+1)} else {retained(i-roots)};
+     if depth<=2 {late_count+=2;}
      if !full && i>=roots {assert_ne!(retained(i-roots),0,"new shadow overtook priority work");}
     }
    }

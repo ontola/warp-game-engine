@@ -436,8 +436,11 @@ fn shade_voxel(px: vec2<i32>, size: vec2<u32>, dir: vec3<f32>, depth: f32) {
     let local_own = min(marched, exp(-CROWN_EXTINCTION_PER_M * min(canopy, 1.5) * estimate));
     let local_crown_sky = 0.25 + 0.75 * sqrt(min(local_own, brush_own));
     let sky_lift = VOXEL_SKY_LIFT_OLD * (1.0 - VOXEL_LEAF_PARITY);
-    var sky_vis = sky_visibility(p + n * sky_lift, n) * local_crown_sky;
-    var back_sky_vis = sky_visibility(p - n * sky_lift, -n) * local_crown_sky;
+    let raw = vec2<f32>(sky_visibility(p + n * sky_lift, n), sky_visibility(p - n * sky_lift, -n));
+    let foliage = select(0.0, leaf * VOXEL_LEAF_PARITY, sky_exit >= 0.0);
+    let access = mix(raw, leaf_sky(raw.x, raw.y, n.y), foliage) * local_crown_sky;
+    var sky_vis = access.x;
+    var back_sky_vis = access.y;
     if sky_exit > 0.0 && VOXEL_LEAF_PARITY > 0.0 {
         let upper = p + vec3<f32>(0.0, sky_exit, 0.0);
         let branch_sky = 0.25 + 0.75 * sqrt(min(own_sky, brush_own));
@@ -1872,6 +1875,17 @@ fn irradiance_filter_radius(o: u32) -> f32 {
 fn surface_bounce(sky_vis: f32, shadow: f32, leaves: f32) -> vec3<f32> {
     let sky = gi.bounce.w * mix(sky_vis, 1.0, leaves);
     return gi.bounce.rgb * (sky + light.sun_dir.w * max(light.sun_dir.y, 0.0) * shadow);
+}
+
+// A leaf sees its own coarse canopy cell only partway through. Preserve
+// the relief in dense sprays, easing back to measured visibility at gaps.
+// The sky model's lower hemisphere assumes sunlit ground. An open view
+// down a shaded trunk cannot add more sky than reaches it from above.
+fn leaf_sky(front: f32, back: f32, ny: f32) -> vec2<f32> {
+    let t = vec2<f32>(front, back);
+    let access = mix(sqrt(t), t, t);
+    let down = max(vec2<f32>(-ny, ny), vec2<f32>(0.0));
+    return access - down * max(access - access.yx, vec2<f32>(0.0));
 }
 
 fn sky_irradiance(n: vec3<f32>) -> vec3<f32> {
@@ -3438,6 +3452,23 @@ fn shade_full_light(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invoca
     full_light(g, load_full_surface(g));
 }
 
+// The six local vertices of live_blades::ovate_leaves have a fixed
+// order. Reconstruct the blade coordinates without displacing its wind
+// pivot. Fade the midrib and finer veins before they become subpixel.
+fn blade_tint(packed: u32, bary: vec3<f32>, pixels: f32) -> vec3<f32> {
+    let rim = array<vec2<f32>, 6>(vec2f(0,0), vec2f(0.81,0.21), vec2f(-0.81,0.25),
+                                  vec2f(0.65,0.64), vec2f(-0.65,0.60), vec2f(0,1));
+    let ids = (vec3u(packed, packed >> 8u, packed >> 16u) & vec3u(255u)) % vec3u(6u);
+    let st = rim[ids.x] * bary.x + rim[ids.y] * bary.y + rim[ids.z] * bary.z;
+    let x = abs(st.x);
+    let rib = 1.0 - smoothstep(0.0, 0.065 - 0.045 * st.y, x);
+    let veins = abs(fract(6.0 * (st.y - 0.21 * x - 0.07 * x * x)) - 0.5);
+    let detail = (1.0 - smoothstep(0.0, 0.12, veins)) * smoothstep(48.0, 120.0, pixels);
+    let vein = rib * (1.0 - 0.5 * st.y) + 0.24 * detail * (1.0 - x);
+    let tint = vec3f(0.91 + 0.17 * st.y) + vein * vec3f(0.75, 0.51, 0.22);
+    return mix(vec3f(1.0), tint, smoothstep(15.0, 60.0, pixels));
+}
+
 // The triangle and point under the pixel of workgroup `wid`, thread `lid`.
 fn full_pixel(wid: vec3<u32>, lid: vec3<u32>, local: u32) -> FullPixel {
     var out: FullPixel;
@@ -3563,6 +3594,11 @@ fn full_pixel(wid: vec3<u32>, lid: vec3<u32>, local: u32) -> FullPixel {
     // traced around a flat triangle normal changes abruptly at every edge.
     let surface_n = n;
     let dist = distance(p, view.cam.xyz);
+    if FEATURE_FOLIAGE && (vis.x & VIRTUAL_MEMBER) != 0u && (cl.pad & LIVE_BLADE_CLUSTER) != 0u && uv.x < -7.0 {
+        let reach = f32(bitcast<u32>(vertex_f32(vi[0] + 7u)) & 127u) * (0.16 / 127.0);
+        let pixels = reach * inst.scale * view.cam.w / max(dist, 0.01);
+        if pixels > 15.0 { m.tint *= blade_tint(packed, vec3f(b0,b1,b2), pixels); }
+    }
     set_pixel_footprint(ndc, p, geo_n, dist);
     // Reconstruct output-resolution detail rather than selecting coarse
     // input-resolution mip levels. Zero retains native and shadow behavior.
@@ -4076,10 +4112,10 @@ fn full_light(g: FullPixel, s: FullSurface) {
     if SHADE_SPLIT == 2u && split_has_terms {
         contact = unpack2x16float(split_terms.y);
     } else if SHADE_PROBE != 11u {
-        // Leaf and needle depth already contributes to brush extinction.
-        // Screen-space AO would count the same overlapping sprays again.
-        var ssao = 1.0;
-        if !procedural_leaf { ssao = screen_space_ao(px, size, p, visibility_n, dist); }
+        // Restore local contrast in gaps. A dense spray already absorbs
+        // the sky, so only its open fraction needs screen-space occlusion.
+        var ssao = screen_space_ao(px, size, p, visibility_n, dist);
+        if procedural_leaf { ssao = mix(1.0, ssao, sky_vis); }
         contact = contact_visibility(p + visibility_n * 0.025, visibility_n, refl, vis.x) * vec2<f32>(ssao, mix(1.0, ssao, 0.65));
     }
     if SHADE_SPLIT == 3u {
@@ -4102,10 +4138,9 @@ fn full_light(g: FullPixel, s: FullSurface) {
     if procedural_leaf {
         // Sky through the brush too, as voxels' crown_sky.
         let brush_sky=0.25+0.75*sqrt(brush_sun);
-        // A visible spray sits partway through its coarse canopy cell.
-        // Use half its optical depth, retaining the local brush term.
-        let sky_vis=sqrt(sky_vis)*brush_sky;
-        let back_sky_vis=sqrt(sky_visibility(p,-visibility_n))*brush_sky;
+        let access=leaf_sky(sky_vis,sky_visibility(p,-visibility_n),visibility_n.y)*brush_sky;
+        let sky_vis=access.x;
+        let back_sky_vis=access.y;
         let front_ambient=(sky_irradiance(n)*sky_vis+bounce*(1.0-sky_vis))*contact.x;
         let back_ambient=(sky_irradiance(-n)*back_sky_vis+bounce*(1.0-back_sky_vis))*contact.x;
         let spec_contact=mix(contact.y,contact.x,smoothstep(0.08,0.6,rough));

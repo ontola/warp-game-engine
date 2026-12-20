@@ -153,15 +153,40 @@ along the local slope and filters both axes toward average stand coverage.
 
 ### Light inside tree crowns
 
-Procedural mesh leaves and needles use half the coarse optical depth
-for diffuse sky on both sides, then apply the local brush attenuation.
-They keep world-space contact shadows. Screen-space occlusion skips these
-surfaces because overlapping sprays already account for the local density.
-For mesh leaves, voxels and bricks the sky contribution to diffuse bounce
-uses the sky illuminance seen by the surrounding foliage. The receiving
-surface weights this return by its blocked sky fraction. Mixed cells
-interpolate with the original wood response by leaf fraction. Direct sun
-still follows the shadow maps.
+Branch voxels keep the albedo of the sampled material. Mesh leaves and
+tree voxels estimate local sky access on both sides of the leaf. At low
+visibility they use half the coarse optical depth. As the canopy opens
+they return to the measured transmittance. For a face looking down into
+a gap, the excess over the upward visibility falls with the downward
+component of the normal. This limits the contribution of the sky model's
+sunlit ground under a shaded crown. The voxel path also checks the upper
+surface of the branch through its own cells.
+
+Local brush extinction and world-space contact still apply. Mesh leaves
+use screen-space occlusion in proportion to their open sky fraction.
+Diffuse bounce uses the sky illuminance seen by the surrounding foliage
+and weights the return by the receiving surface's blocked fraction.
+Mixed cells interpolate with the wood response by leaf fraction.
+
+In the far terrain layer the sightline determines how much ground a
+stand hides. Incident light uses separate projections. Overhead crown
+area sets sky access and projected area along the sun sets direct light.
+A visible crown receives light through half the stand's optical depth,
+while the ground between trees sees the entire column. Small variations
+in the projected outline and tone follow world coordinates and fade
+with the pixel footprint.
+
+### Close broadleaf geometry
+
+The growth cook keeps each oak and birch leaf closed for volume sampling.
+Before packing source pages, the renderer recognizes complete clusters of
+these folded leaves by their topology and authored UVs. On two-sided
+surfaces the same four triangles draw a curved blade with six vertices.
+The base and tip stay fixed and the two pairs of side vertices preserve
+projected area. All six vertices share one wind pivot. The sign of
+the first UV component marks the layout. The shader interpolates blade
+coordinates from the local indices to tint the midrib and side veins
+when resolved. Coarse clusters, needle sprays and the baked optical volumes keep their own geometry.
 
 ### Motion detail in the GPU forest
 
@@ -401,10 +426,13 @@ skipped cells, so a working cull saves time instead of buying finer levels
 [Raster and culling measurements](log/2026-11-21-voxel-render-cull.md)
 
 The default forest selector preserves the order of the initial root queue.
-Later rounds store camera and retained-shadow tasks at one end of the queue
-and remaining shadow tasks at the other. Each phase dispatches over its
-own count. The separate budgeted selector allocates its proposal storage
-when first used. [Terrain Fly measurements](log/2026-11-21-terrain-fly-performance.md)
+The camera keeps early access to the root and its first split. For deeper
+camera splits and for all shadow rounds, each tree gets priority up to
+the depth it reserved for that consumer last frame. Both ends of the
+same queue grow towards the middle. Each phase dispatches over its own
+count. Every split still has to meet the current visibility, error,
+residency and budget checks. The separate budgeted selector allocates
+its proposal storage when first used. [Terrain Fly measurements](log/2026-11-21-terrain-fly-performance.md)
 
 ## 6 November (evening): near-pixel splats, urgent streaming
 
