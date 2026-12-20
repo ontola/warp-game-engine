@@ -4,6 +4,11 @@
 //! The stream lives on its own thread, which opens it again on the default
 //! device when it dies (the display sleeping takes HDMI audio with it, a
 //! headset unplugged): the game keeps its [`Speaker`] and its source.
+//! It also follows the system default: every [`FOLLOW_EVERY`] it compares
+//! the default output's endpoint id with the one it plays on, and moves to
+//! the new default when they differ. A TV that drops out for a moment
+//! breaks the stream onto a USB card; when Windows makes the TV the default
+//! again, the sound goes back to it (with its own channel count).
 //!
 //! In a browser (wasm32) cpal plays through WebAudio on the page's own
 //! thread, and the speaker holds the stream itself. Browsers start an
@@ -16,7 +21,7 @@ use std::sync::{Arc, Mutex};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc;
 #[cfg(not(target_arch = "wasm32"))]
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 type Shared = Arc<Mutex<Box<dyn crate::Source>>>;
 
@@ -102,14 +107,15 @@ pub fn open(make: impl FnOnce(f32, usize) -> Box<dyn crate::Source>) -> Result<S
         let stop = Arc::new(AtomicBool::new(false));
         #[cfg(target_arch = "wasm32")]
         {
-            let stream = play(&device, &config, &src, &Arc::new(AtomicBool::new(false)))?;
+            let stream = build(&device, &config, &src, &Arc::new(AtomicBool::new(false))).and_then(begin)?;
             Ok(Speaker { stop, thread: None, rate: rate as f32, channels, output_name, _stream: Some(stream) })
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
             let (ready, started) = mpsc::channel();
             let flag = stop.clone();
-            let thread = std::thread::Builder::new().name("audio-out".into()).spawn(move || run(device, config, src, flag, ready))
+            let id = device_id(&device);
+            let thread = std::thread::Builder::new().name("audio-out".into()).spawn(move || run(device, id, config, src, flag, ready))
                 .map_err(|e| format!("audio thread: {e}"))?;
             started.recv().map_err(|_| "audio thread ended".to_string())??;
             Ok(Speaker { stop, thread: Some(thread.thread().clone()), rate: rate as f32, channels, output_name })
@@ -117,27 +123,84 @@ pub fn open(make: impl FnOnce(f32, usize) -> Box<dyn crate::Source>) -> Result<S
     })
 }
 
-/// Hold the stream; when it fails, open the default device again (with the
-/// first device's rate and channels where it can) until it plays.
+/// How often the audio thread asks the system for its default output.
 #[cfg(not(target_arch = "wasm32"))]
-fn run(device: cpal::Device, supported: cpal::SupportedStreamConfig, src: Shared, stop: Arc<AtomicBool>, ready: mpsc::Sender<Result<(), String>>) {
+pub const FOLLOW_EVERY: Duration = Duration::from_secs(2);
+
+/// The endpoint id of a device, as the system names it now. For WASAPI's
+/// virtual default that is the endpoint the default points at right now,
+/// so read it when the stream opens.
+#[cfg(not(target_arch = "wasm32"))]
+fn device_id(device: &cpal::Device) -> Option<String> { device.id().ok().map(|id| id.to_string()) }
+
+/// The system's default output endpoint id, if there is one.
+#[cfg(not(target_arch = "wasm32"))]
+fn default_output_id() -> Option<String> { cpal::default_host().default_output_device().and_then(|d| device_id(&d)) }
+
+/// Move to the default output? Only when both ids are known and differ: no
+/// default (a TV off with nothing else) keeps the stream where it plays,
+/// and an endpoint without an id cannot be compared.
+#[cfg(not(target_arch = "wasm32"))]
+fn should_follow(in_use: Option<&str>, default: Option<&str>) -> bool {
+    matches!((in_use, default), (Some(a), Some(b)) if a != b)
+}
+
+/// Hold the stream; when it fails, open the default device again (with the
+/// first device's rate and channels where it can) until it plays. While it
+/// plays, follow the system default ([`FOLLOW_EVERY`]).
+#[cfg(not(target_arch = "wasm32"))]
+fn run(device: cpal::Device, id: Option<String>, supported: cpal::SupportedStreamConfig, src: Shared, stop: Arc<AtomicBool>, ready: mpsc::Sender<Result<(), String>>) {
     let (rate, channels) = (supported.sample_rate(), supported.channels());
-    let broken = Arc::new(AtomicBool::new(false));
-    let mut stream = match play(&device, &supported, &src, &broken) {
+    // Each stream reports its own end: a stream let go of never marks its
+    // successor broken.
+    let mut broken = Arc::new(AtomicBool::new(false));
+    let mut stream = match build(&device, &supported, &src, &broken).and_then(begin) {
         Ok(s) => { let _ = ready.send(Ok(())); Some(s) }
         Err(e) => { let _ = ready.send(Err(e)); return; }
     };
+    drop(device);
+    let mut in_use = id;
     let mut warned = false;
+    // The default we last failed to move to: warn once per endpoint.
+    let mut failed_follow: Option<String> = None;
+    let mut next_follow = Instant::now() + FOLLOW_EVERY;
     while !stop.load(Ordering::Relaxed) {
         std::thread::park_timeout(Duration::from_millis(250));
-        if !broken.load(Ordering::Relaxed) { continue; }
+        if stop.load(Ordering::Relaxed) { break; }
+        if !broken.load(Ordering::Relaxed) {
+            if Instant::now() < next_follow { continue; }
+            next_follow = Instant::now() + FOLLOW_EVERY;
+            let default = default_output_id();
+            if !should_follow(in_use.as_deref(), default.as_deref()) { failed_follow = None; continue; }
+            // Build on the new default before letting go of the old one, so
+            // the gap is only the new stream's start; the two never pull the
+            // source at once (a built stream waits for play()).
+            match reopen(rate, channels, &src) {
+                Ok(next) => {
+                    drop(stream.take());
+                    match begin(next.stream) {
+                        Ok(s) => {
+                            println!("audio: following the default output to {}", next.name);
+                            (stream, broken, in_use, failed_follow) = (Some(s), next.broken, next.id, None);
+                        }
+                        // The old stream is gone: reopen as for a lost output.
+                        Err(e) => { eprintln!("{e}"); broken.store(true, Ordering::Relaxed); }
+                    }
+                }
+                Err(e) => if failed_follow != default {
+                    eprintln!("audio: the default output changed, but it does not play ({e}); staying on the current one");
+                    failed_follow = default;
+                }
+            }
+            continue;
+        }
         // Drop the dead stream first: the source is the new one's.
         if stream.take().is_some() { eprintln!("audio: output lost; waiting for a device"); }
-        match reopen(rate, channels, &src, &broken) {
-            Ok((name, s)) => {
-                broken.store(false, Ordering::Relaxed);
-                stream = Some(s);
+        match reopen(rate, channels, &src).and_then(|next| Ok((begin(next.stream)?, next.name, next.id, next.broken))) {
+            Ok((s, name, id, flag)) => {
+                (stream, broken, in_use) = (Some(s), flag, id);
                 warned = false;
+                next_follow = Instant::now() + FOLLOW_EVERY;
                 println!("audio: playing again on {name}");
             }
             Err(e) => {
@@ -148,15 +211,20 @@ fn run(device: cpal::Device, supported: cpal::SupportedStreamConfig, src: Shared
     }
 }
 
+/// A stream built on the default output, not yet playing.
 #[cfg(not(target_arch = "wasm32"))]
-fn reopen(rate: u32, channels: u16, src: &Shared, broken: &Arc<AtomicBool>) -> Result<(String, cpal::Stream), String> {
-    with_default_output(|device| reopen_device(&device, rate, channels, src, broken))
+struct Reopened { stream: cpal::Stream, name: String, id: Option<String>, broken: Arc<AtomicBool> }
+
+#[cfg(not(target_arch = "wasm32"))]
+fn reopen(rate: u32, channels: u16, src: &Shared) -> Result<Reopened, String> {
+    with_default_output(|device| reopen_device(&device, rate, channels, src))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn reopen_device(device: &cpal::Device, rate: u32, channels: u16, src: &Shared, broken: &Arc<AtomicBool>) -> Result<(String, cpal::Stream), String> {
+fn reopen_device(device: &cpal::Device, rate: u32, channels: u16, src: &Shared) -> Result<Reopened, String> {
     let fallback = device.default_output_config().map_err(|e| format!("audio config: {e}"))?;
-    // The source was built for the first device's rate and channels.
+    // The source was built for the first device's rate and channels: a 6
+    // channel TV gets its 6 channels back after a stereo card.
     let same = device.supported_output_configs().ok().and_then(|mut all| all.find(|c| c.channels() == channels
         && matches!(c.sample_format(), cpal::SampleFormat::F32 | cpal::SampleFormat::I16)).and_then(|c| c.try_with_sample_rate(rate)));
     let config = match same {
@@ -167,10 +235,17 @@ fn reopen_device(device: &cpal::Device, rate: u32, channels: u16, src: &Shared, 
         }
     };
     let name = device.description().map(|d| d.to_string()).unwrap_or_else(|_| "the default output".into());
-    Ok((name, play(device, &config, src, broken)?))
+    let id = device_id(device);
+    let broken = Arc::new(AtomicBool::new(false));
+    Ok(Reopened { stream: build(device, &config, src, &broken)?, name, id, broken })
 }
 
-fn play(device: &cpal::Device, supported: &cpal::SupportedStreamConfig, src: &Shared, broken: &Arc<AtomicBool>) -> Result<cpal::Stream, String> {
+fn begin(stream: cpal::Stream) -> Result<cpal::Stream, String> {
+    stream.play().map_err(|e| format!("audio play: {e}"))?;
+    Ok(stream)
+}
+
+fn build(device: &cpal::Device, supported: &cpal::SupportedStreamConfig, src: &Shared, broken: &Arc<AtomicBool>) -> Result<cpal::Stream, String> {
     let config = supported.config();
     let channels = config.channels as usize;
     let flag = broken.clone();
@@ -202,7 +277,6 @@ fn play(device: &cpal::Device, supported: &cpal::SupportedStreamConfig, src: &Sh
         }
         f => return Err(format!("unsupported sample format {f:?}")),
     }.map_err(|e| format!("audio stream: {e}"))?;
-    stream.play().map_err(|e| format!("audio play: {e}"))?;
     Ok(stream)
 }
 
@@ -211,4 +285,27 @@ pub fn start(voices: usize) -> Result<(Speaker, SfxSender), String> {
     let mut tx = None;
     let speaker = open(|rate, _| { let (t, mix) = sfx(voices, rate); tx = Some(t); Box::new(mix) })?;
     Ok((speaker, tx.expect("built in open")))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn follows_only_a_different_known_default() {
+        // The TV came back as the default while the USB card plays: move.
+        assert!(should_follow(Some("usb"), Some("tv")));
+        // Still on the default: stay.
+        assert!(!should_follow(Some("tv"), Some("tv")));
+        // No default at all (TV off, nothing else): keep what plays.
+        assert!(!should_follow(Some("usb"), None));
+        // An endpoint without an id cannot be compared: never thrash.
+        assert!(!should_follow(None, Some("tv")));
+        assert!(!should_follow(None, None));
+    }
+
+    #[test]
+    fn checks_often_enough_to_notice_a_tv_coming_back() {
+        assert!(FOLLOW_EVERY >= Duration::from_secs(1) && FOLLOW_EVERY <= Duration::from_secs(2));
+    }
 }
