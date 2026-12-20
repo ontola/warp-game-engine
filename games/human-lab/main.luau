@@ -67,7 +67,9 @@ local function draw()
 		camera.set(1, { pos = pos, target = centre - vector.create(0, v.drop, 0), fov = v.fov })
 	end
 	local w = hud.size()
-	hud.text(`person {state.person}/8  {v.name}`, w - 16, 12, { size = 16, align = "right", color = "#ffffffaa" })
+	-- Right-aligned 16 px from the edge: the box is 0..w-16 (without a
+	-- width it would run from x to the edge, and the text sat on the edge).
+	hud.text(`person {state.person}/8  {v.name}`, 0, 12, { size = 16, align = "right", width = w - 16, color = "#ffffffaa" })
 end
 
 return { init = init, tick = tick, draw = draw, reload = init }
