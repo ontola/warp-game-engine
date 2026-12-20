@@ -46,6 +46,10 @@ pub struct Shrines {
     meshes: Option<Meshes>,
     /// When the practice shrine rose, for its spring up.
     shrine_t: Option<f32>,
+    /// How many of the living stand on the portal (0..1), eased, and when
+    /// it was last eased.
+    portal_k: f32,
+    portal_seen: f32,
     pub sprites: Vec<Sprite>,
     pub lights: Vec<LocalLight>,
 }
@@ -177,18 +181,36 @@ impl Shrines {
         // The portal: a glowing ring standing in the gate, the way through
         // it shimmering, and the ring to stand in before it.
         if let Some(at) = w.run.portal {
+            // It wakes up as they gather on it (Joep, 20 Dec): brighter,
+            // faster and fuller with each wizard standing in the ring, and
+            // a light in their own colour round each of them.
+            let living: Vec<_> = w.wizards.iter().copied().filter(|&id| w.alive(id)).collect();
+            let on: Vec<_> = living.iter().copied().filter(|&id| w.pos(id).distance(at) < PORTAL_R).collect();
+            let want = on.len() as f32 / living.len().max(1) as f32;
+            let dt = (time - self.portal_seen).clamp(0.0, 0.1);
+            self.portal_seen = time;
+            self.portal_k += (want - self.portal_k) * (dt / 0.3).min(1.0);
+            let k = self.portal_k;
+            for &id in &on {
+                let Ok(wz) = w.ecs.get::<&spellstorm::wizard::Wizard>(id) else { continue };
+                let c = spellstorm::fx::lighten(wz.robe, 0.35);
+                let c3 = [c[0], c[1], c[2]];
+                let p = w.pos(id);
+                self.sparks(p.with_y(0.2), 14, 0.5, 1.6, 0.8, 0.14, c3, time, id.id() as f32 * 3.1, 1.0);
+                self.lights.push(omni(p.with_y(0.8), c3, 1.2, 3.0));
+            }
             let mid = Vec3::new(at.x, 1.6, at.z - GATE_BACK);
             let xf = Mat4::from_scale_rotation_translation(Vec3::splat(1.35), Quat::from_rotation_x(FRAC_PI_2), mid);
             out.push((m.torus, crate::look::affine(xf), false));
-            let (sn, cs) = (time * 0.4).sin_cos();
+            let (sn, cs) = (time * (0.4 + 1.6 * k)).sin_cos();
             let (right, up) = (Vec3::new(cs, sn, 0.0), Vec3::new(-sn, cs, 0.0));
-            let mut disc = Sprite::fixed(mid, [2.5, 2.5], right, up, IMAGE, uv(Cell::Patch), linear3([0.2, 0.4, 1.0]) * 0.6 * 1.2);
+            let mut disc = Sprite::fixed(mid, [2.5, 2.5], right, up, IMAGE, uv(Cell::Patch), linear3([0.2, 0.4, 1.0]) * 0.6 * 1.2 * (1.0 + 2.5 * k));
             disc.additive = true;
             disc.alpha_cut = 0.0;
             self.sprites.push(disc);
-            self.portal_motes(mid, time);
-            self.lights.push(omni(mid + Vec3::Z * 0.6, PORTAL, 2.5, 7.0));
-            rings.push((at, PORTAL_R, (w.run.portal_t / PORTAL_TIME) as f32, [0.55, 0.75, 1.0], [0.55, 0.75, 1.0], 1.0));
+            self.portal_motes(mid, time, k);
+            self.lights.push(omni(mid + Vec3::Z * 0.6, PORTAL, 2.5 * (1.0 + 2.0 * k), 7.0 + 4.0 * k));
+            rings.push((at, PORTAL_R, (w.run.portal_t / PORTAL_TIME) as f32, [0.55, 0.75, 1.0], [0.55, 0.75, 1.0], 1.0 + 1.5 * k));
         }
         // Sentries (SentryFx): a stone pillar with the queue's elements in a
         // ring round its foot and the lead element's orb on top, bobbing,
@@ -381,11 +403,13 @@ impl Shrines {
     }
 
     /// The portal's motes: off its ring, drifting up.
-    fn portal_motes(&mut self, mid: Vec3, time: f32) {
-        let col = linear3(PORTAL) * 1.4;
-        for j in 0..60 {
+    /// `k`: how many stand on it (0..1): more of them, quicker and brighter.
+    fn portal_motes(&mut self, mid: Vec3, time: f32, k: f32) {
+        let col = linear3(PORTAL) * 1.4 * (1.0 + k);
+        let life = 1.2 / (1.0 + 1.5 * k);
+        for j in 0..(60.0 + 90.0 * k) as usize {
             let h = j as f32 * 2.11 + 0.5;
-            let ph = (time / 1.2 + hash(h)).fract();
+            let ph = (time / life + hash(h)).fract();
             let t = ph * 1.2;
             let a = hash(h + 0.4) * std::f32::consts::TAU;
             let r = 1.1 + 0.25 * hash(h + 0.8);
