@@ -522,7 +522,9 @@ impl Menus {
             let enabled = t >= 2.4;
             let b = match_buttons(world);
             let (bw, bh) = (260.0 * u, 46.0 * u);
-            let y0 = h * 0.5 - (b.len() as f32 * (bh + 14.0 * u)) * 0.5 + 30.0 * u;
+            // The final standings under the banner, the buttons below them.
+            let table_end = standings(d, world, hud, u, clip, a);
+            let y0 = (h * 0.5 - (b.len() as f32 * (bh + 14.0 * u)) * 0.5 + 30.0 * u).max(table_end + 18.0 * u);
             for (k, (text, _)) in b.iter().enumerate() {
                 let r = [w * 0.5 - bw * 0.5, y0 + k as f32 * (bh + 14.0 * u), bw, bh];
                 if enabled { self.hit(r, k, 0); }
@@ -972,6 +974,43 @@ fn logo_text(d: &mut HudDrawList, center: [f32; 2], height: f32, clip: [f32; 4])
         }
         lab.draw(d, word, center[0], y, clip);
     }
+}
+
+/// The final standings at match end: one row per player, best first (rounds
+/// won, then kills), big enough to read from the couch. Returns its bottom.
+fn standings(d: &mut HudDrawList, world: &World, hud: &Hud, u: f32, clip: [f32; 4], a: f32) -> f32 {
+    let w = clip[2];
+    let mut rows: Vec<usize> = (0..world.players.len()).filter(|&i| if world.coop { i < world.waves.seats } else { true }).collect();
+    rows.sort_by_key(|&i| (std::cmp::Reverse(world.players[i].score), std::cmp::Reverse(world.players[i].kills), i));
+    // Eight rows fit between the banner and the buttons at 720 lines.
+    let row = if rows.len() > 6 { 34.0 } else { 40.0 } * u;
+    let pw = 560.0 * u;
+    let pr = [w * 0.5 - pw * 0.5, 176.0 * u, pw, 40.0 * u + rows.len() as f32 * row];
+    d.rect(pr, [0.04, 0.03, 0.035, 0.86 * a], clip);
+    frame_rect(d, pr, 2.0 * u, with_alpha([1.0, 0.85, 0.4, 0.8], a), clip);
+    let (x0, x1) = (pr[0] + 18.0 * u, pr[0] + pw - 18.0 * u);
+    let head = Label::new(BODY, 14.0 * u, with_alpha([0.75, 0.72, 0.68, 1.0], a));
+    let y = pr[1] + 20.0 * u;
+    if !world.coop { head.right().draw(d, "ROUNDS", x1 - 110.0 * u, y, clip); }
+    head.right().draw(d, "KILLS", x1, y, clip);
+    let size = row * 0.62;
+    for (k, &i) in rows.iter().enumerate() {
+        let p = &world.players[i];
+        let y = pr[1] + 40.0 * u + (k as f32 + 0.5) * row;
+        if k % 2 == 0 { d.rect([pr[0] + 4.0 * u, y - row * 0.5, pw - 8.0 * u, row], [1.0, 1.0, 1.0, 0.04 * a], clip); }
+        let c = crate::view::PLAYER_COLORS_U8[i % 4].map(|v| v as f32 / 255.0);
+        let rank = Label::new(BODY, size, with_alpha(BONE, a));
+        rank.draw(d, &format!("{}.", k + 1), x0, y, clip);
+        d.rect([x0 + 40.0 * u, y - row * 0.3, 8.0 * u, row * 0.6], with_alpha(c, a), clip);
+        let name = hud.name(i);
+        let nx = x0 + 58.0 * u;
+        let ns = fit(name, BODY, size, x1 - 200.0 * u - nx);
+        Label::new(BODY, ns, with_alpha(BONE, a)).draw(d, name, nx, y, clip);
+        let gold = with_alpha([1.0, 0.85, 0.4, 1.0], a);
+        if !world.coop { Label::new(BODY, size, gold).right().draw(d, &p.score.to_string(), x1 - 110.0 * u, y, clip); }
+        Label::new(BODY, size, with_alpha(BONE, a)).right().draw(d, &p.kills.to_string(), x1, y, clip);
+    }
+    pr[1] + pr[3]
 }
 
 /// The Tab scoreboard (Godot `_build_tab_overlay`).
