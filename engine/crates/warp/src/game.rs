@@ -1658,8 +1658,16 @@ impl Game for LuaGame {
                 late = Some(format!("renderer rebuilt mid-game for new looks: {}{more} (warm them in init with world.warm, or reuse a look)", added[..added.len().min(4)].join(", ")));
             }
             let ahead = self.renderer_ahead.take().filter(|_| frame.renderer().is_none() && added.is_empty() && !self.surface.pending());
+            // Mid-game with an edit waiting: rebuild with the last good
+            // surface (its pipelines are cached), and the edit compiles on a
+            // thread from the next frame on. The low tier has no shade
+            // pipelines to make apart: its surface goes in with the rebuild.
+            let mid_game = !cfg!(target_arch = "wasm32") && frame.renderer().is_some_and(|r| !r.low_tier());
             if let Some(r) = ahead {
                 frame.set_renderer(r);
+            } else if mid_game && self.surface.busy() {
+                self.surface.defer();
+                frame.set_scene(&c.world.scene, &light);
             } else if self.surface.pending() {
                 let gpu = frame.gpu;
                 surface_line = self.surface.apply(|| render::validated(gpu, || frame.set_scene(&c.world.scene, &light)));
@@ -1677,9 +1685,20 @@ impl Game for LuaGame {
                 app::web::log(&format!("renderer built in {}", p.slowest(6)));
             }
         } else {
+            // An edited surface.wgsl compiles on a thread; frames keep the
+            // last good version until it is done (a cold compile took 13 s).
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.surface.ready() {
+                let gpu = frame.gpu;
+                surface_line = self.surface.finish(|job| frame.renderer_mut().ok_or("no renderer".to_string())?.finish_shader_reload(gpu, job));
+            }
             if self.surface.pending() {
                 let gpu = frame.gpu;
-                surface_line = self.surface.apply(|| frame.renderer_mut().ok_or("no renderer".to_string())?.reload_shaders(gpu).map(|_| ()));
+                match self.surface.begin(|| frame.renderer().ok_or("no renderer".to_string())?.begin_shader_reload(gpu)) {
+                    crate::surface::Begun::Started(line) => surface_line = Some(line),
+                    crate::surface::Begun::InFrame => surface_line = self.surface.apply(|| frame.renderer_mut().ok_or("no renderer".to_string())?.reload_shaders(gpu).map(|_| ())),
+                    crate::surface::Begun::Nothing => {}
+                }
             }
             if let Some(p) = self.sky_upload.take() {
                 let gpu = frame.gpu;

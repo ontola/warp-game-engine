@@ -60,6 +60,90 @@ impl SplitFullShade {
     fn light_kernel(&self) -> (&'static str, &'static str, f64) { if self.terms.is_some() { SPLIT_LIGHT_TERMS } else { SPLIT_LIGHT } }
 }
 
+/// Gives each [`Renderer`] its id.
+static NEXT_RENDERER_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// The opaque lighting a reload makes: the one-kernel shade (if it was
+/// made), the full split's surface, light and terms kernels, classify, the
+/// RSM gather and filters, and fog injection.
+type ShadeBuilt = (Option<wgpu::ComputePipeline>, Option<(wgpu::ComputePipeline, wgpu::ComputePipeline, Option<wgpu::ComputePipeline>)>,
+    wgpu::ComputePipeline, Option<crate::rsm::Pipelines>, Option<wgpu::ComputePipeline>);
+
+/// Everything [`ShadeBuilt`] is made from, owned, so a thread can make it
+/// while the renderer keeps drawing.
+struct ShadeJob {
+    gpu: Gpu,
+    layout: wgpu::PipelineLayout,
+    /// The one-kernel shade's entry, when the renderer made it.
+    entry: Option<&'static str>,
+    /// Surface layout, light layout and kernel, terms layout.
+    split: Option<(wgpu::PipelineLayout, wgpu::PipelineLayout, (&'static str, &'static str, f64), Option<wgpu::PipelineLayout>)>,
+    rsm: bool,
+    fog: Option<wgpu::PipelineLayout>,
+    /// The constants the renderer was made with (scene features or their
+    /// profile, lights, sky tiles, voxels, switches).
+    constants: Vec<(&'static str, f64)>,
+    text: String,
+    game_free: crate::shaders::GameFree,
+}
+
+impl ShadeJob {
+    fn build(&self) -> Result<ShadeBuilt, String> {
+        let (gpu, game_free, constants) = (&self.gpu, &self.game_free, &self.constants);
+        crate::shaders::checked(gpu, || {
+            let game_module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shade"), source: wgpu::ShaderSource::Wgsl(self.text.as_str().into()) });
+            let free_module = game_free.text.as_deref().map(|text| gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shade game-free"), source: wgpu::ShaderSource::Wgsl(text.into()) }));
+            let module_for = |entry: &str| match &free_module { Some(free) if game_free.wants(entry) => free, _ => &game_module };
+            let make = |entry: &str| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&self.layout),
+                module: module_for(entry),
+                entry_point: Some(entry),
+                compilation_options: wgpu::PipelineCompilationOptions {constants:&game_free.constants(entry, constants),..Default::default()},
+                cache: gpu.pipeline_cache(),
+            });
+            // The full split's kernels from the layouts and constants they
+            // were made with: with the split on, they are what frames run.
+            // The one-kernel shade only if it was made (else on first use,
+            // from the new text).
+            let split = self.split.as_ref().map(|(surface, light, light_kernel, terms)| {
+                let kernel = |layout: &wgpu::PipelineLayout, kernel: (&str, &str, f64)|
+                    split_full_kernel(&gpu.device, gpu.pipeline_cache(), layout, module_for(kernel.1), game_free, kernel, constants);
+                (kernel(surface, SPLIT_SURFACE), kernel(light, *light_kernel), terms.as_ref().map(|layout| kernel(layout, SPLIT_TERMS)))
+            });
+            (self.entry.map(make), split, make("classify"),
+                self.rsm.then(|| crate::rsm::Pipelines { gather: make("rsm_gather"), filters: [make("rsm_filter1"), make("rsm_filter2"), make("rsm_filter4")] }),
+                self.fog.as_ref().map(|layout| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some("fog_inject"), layout: Some(layout), module: module_for("fog_inject"), entry_point: Some("fog_inject"),
+                    compilation_options: wgpu::PipelineCompilationOptions {constants:&game_free.constants("fog_inject", constants),..Default::default()}, cache: gpu.pipeline_cache() })))
+        }).map_err(|e| format!("opaque reload: {e}"))
+    }
+}
+
+/// A shader reload compiling on its own thread
+/// ([`Renderer::begin_shader_reload`]); the renderer keeps drawing with its
+/// current pipelines until [`Renderer::finish_shader_reload`].
+#[cfg(not(target_arch = "wasm32"))]
+pub struct ShaderReload {
+    job: std::thread::JoinHandle<Result<ShadeBuilt, String>>,
+    renderer: u64,
+    generation: u64,
+    sources: crate::shaders::LightingSources,
+    game_free: crate::shaders::GameFree,
+}
+
+/// A browser compiles on its page's thread: it never begins one.
+#[cfg(target_arch = "wasm32")]
+pub struct ShaderReload { _never: std::convert::Infallible }
+
+impl ShaderReload {
+    /// The thread is done: committing it now does not wait.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn is_ready(&self) -> bool { self.job.is_finished() }
+    #[cfg(target_arch = "wasm32")]
+    pub fn is_ready(&self) -> bool { match self._never {} }
+}
+
 /// A shade-module kernel from `module` with `constants` (the shade
 /// constants before the per-entry cut), cut to what `entry` reads
 /// ([`crate::shaders::GameFree::constants`]).
@@ -1656,6 +1740,9 @@ pub struct Renderer {
     style_finish: Option<(wgpu::ComputePipeline, wgpu::BindGroupLayout)>,
     shader_wind_text: String,
     shader_generation: u64,
+    /// Unique per renderer: a [`ShaderReload`] begun on another renderer
+    /// is never committed to this one.
+    renderer_id: u64,
     shade_features: crate::shade_features::ShadeFeatures,
     cpu_spans: Option<crate::cpu_spans::Collector>,
     /// No foliage instance, forest field or heightfield: GI rays cannot be
@@ -3649,6 +3736,7 @@ impl Renderer {
             shade_game_free: game_free.clone(), shade_constants: shade_constants.clone(), shade_text, style_lighting, style_finish,
             shader_wind_text: crate::wind::wind_sources(crate::shaders::source),
             shader_generation: 0,
+            renderer_id: NEXT_RENDERER_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             shade_features,
             cpu_spans: crate::cpu_spans::Collector::from_env(),
             empty_gi_volume: scene.heightfield.heights.iter().all(|&h| h <= -1e8) && scene.voxel_forest.is_none() && scene.foliage_world.is_none()
@@ -4698,6 +4786,52 @@ impl Renderer {
     /// diagnostic ones when next asked for.
     /// Wind deformation/layout changes require a renderer rebuild.
     pub fn reload_shaders(&mut self, gpu: &Gpu) -> Result<bool, String> {
+        let (snapshot, sources, game_free, job) = self.shader_plan(gpu)?;
+        let shade = job.map(|job| job.build()).transpose()?;
+        self.commit_shader_reload(gpu, sources, game_free, shade, || snapshot.ensure_current())
+    }
+
+    /// [`Self::reload_shaders`] with the opaque lighting (the shade
+    /// pipelines, which hold the game's surface.wgsl and take seconds to
+    /// compile on a cold cache: 13 s mid-match on the Mancave, 20 December
+    /// 2026) compiled on a thread while frames keep the current pipelines.
+    /// Commit with [`Self::finish_shader_reload`] once
+    /// [`ShaderReload::is_ready`]. `None` when there is nothing to compile
+    /// away from the frame (no shade change, the low tier, a browser):
+    /// [`Self::reload_shaders`] is then cheap or the only way. Glass, grass
+    /// and voxel lighting are prepared when it commits. The shader sources
+    /// are read now: a later edit needs a new reload.
+    pub fn begin_shader_reload(&self, gpu: &Gpu) -> Result<Option<ShaderReload>, String> {
+        if cfg!(target_arch = "wasm32") { return Ok(None); }
+        let (_, sources, game_free, job) = self.shader_plan(gpu)?;
+        let Some(job) = job else { return Ok(None) };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let job = std::thread::Builder::new().name("shader reload".into()).spawn(move || job.build())
+                .map_err(|e| format!("shader reload thread: {e}"))?;
+            Ok(Some(ShaderReload { job, renderer: self.renderer_id, generation: self.shader_generation, sources, game_free }))
+        }
+        #[cfg(target_arch = "wasm32")]
+        { let _ = (sources, game_free, job); Ok(None) }
+    }
+
+    /// Commit a [`Self::begin_shader_reload`]: waits for its thread if it
+    /// has not finished. A reload begun on another renderer, or before
+    /// another reload committed, is refused and changes nothing.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn finish_shader_reload(&mut self, gpu: &Gpu, reload: ShaderReload) -> Result<bool, String> {
+        let ShaderReload { job, renderer, generation, sources, game_free } = reload;
+        let shade = job.join().map_err(|_| "shader reload thread panicked".to_string())??;
+        if renderer != self.renderer_id || generation != self.shader_generation {
+            return Err("the renderer changed while the shaders compiled; reload again".into());
+        }
+        self.commit_shader_reload(gpu, sources, game_free, Some(shade), || Ok(()))
+    }
+
+    /// What a reload compiles: the current shader sources, and the opaque
+    /// lighting's job when its text changed (and the renderer has shade
+    /// pipelines: the low tier has none).
+    fn shader_plan(&self, gpu: &Gpu) -> Result<(crate::shaders::Snapshot, crate::shaders::LightingSources, crate::shaders::GameFree, Option<ShadeJob>), String> {
         if self.foliage_world.is_some() {
             return Err("experimental world foliage currently requires a renderer rebuild for shader changes; no lighting pipelines were reloaded".into());
         }
@@ -4712,37 +4846,19 @@ impl Renderer {
         let game_free = crate::shaders::GameFree::new(&sources.shade, snapshot.shade_game_free(), snapshot.customised(self.style_lighting.as_deref()));
         // The low tier made no shade pipelines and draws with none (its own
         // forward_lit.wgsl is not reloaded either).
-        let shade = if self.minimal_forward.is_none() && (sources.shade != self.shade_text || game_free.text != self.shade_game_free.text) {
-            Some(crate::shaders::checked(gpu, || {
-                let game_module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shade"), source: wgpu::ShaderSource::Wgsl(sources.shade.as_str().into()) });
-                let free_module = game_free.text.as_deref().map(|text| gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shade game-free"), source: wgpu::ShaderSource::Wgsl(text.into()) }));
-                let module_for = |entry: &str| match &free_module { Some(free) if game_free.wants(entry) => free, _ => &game_module };
-                // The constants the renderer was made with (scene features or
-                // their profile, lights, sky tiles, voxels, switches).
-                let constants = &self.shade_constants;
-                let make = |entry: &str| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                    label: Some(entry),
-                    layout: Some(&self.shade_pl),
-                    module: module_for(entry),
-                    entry_point: Some(entry),
-                    compilation_options: wgpu::PipelineCompilationOptions {constants:&game_free.constants(entry, constants),..Default::default()},
-                    cache: gpu.pipeline_cache(),
-                });
-                // The full split's kernels from the layouts and constants
-                // they were made with: with the split on, they are what
-                // frames run. The one-kernel shade only if it was made
-                // (else on first use, from the new text).
-                let split = self.split_full_shade.as_ref().map(|split| {
-                    let kernel = |layout: &wgpu::PipelineLayout, kernel: (&str, &str, f64)|
-                        split_full_kernel(&gpu.device, gpu.pipeline_cache(), layout, module_for(kernel.1), &game_free, kernel, constants);
-                    (kernel(&split.surface_pl, SPLIT_SURFACE), kernel(&split.light_pl, split.light_kernel()),
-                        split.terms_pl.as_ref().map(|layout| kernel(layout, SPLIT_TERMS)))
-                });
-                (self.shade.get().map(|_| make(self.shade_entry)), split, make("classify"), self.rsm_gather.as_ref().map(|_| crate::rsm::Pipelines { gather: make("rsm_gather"), filters: [make("rsm_filter1"), make("rsm_filter2"), make("rsm_filter4")] }), self.fog_inject.as_ref().map(|_| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                    label: Some("fog_inject"), layout: Some(&self.fog_inject_pl), module: module_for("fog_inject"), entry_point: Some("fog_inject"),
-                    compilation_options: wgpu::PipelineCompilationOptions {constants:&game_free.constants("fog_inject", constants),..Default::default()}, cache: gpu.pipeline_cache() })))
-            }).map_err(|e| format!("opaque reload: {e}"))?)
-        } else { None };
+        let job = (self.minimal_forward.is_none() && (sources.shade != self.shade_text || game_free.text != self.shade_game_free.text)).then(|| ShadeJob {
+            gpu: gpu.clone(), layout: self.shade_pl.clone(), entry: self.shade.get().map(|_| self.shade_entry),
+            split: self.split_full_shade.as_ref().map(|split| (split.surface_pl.clone(), split.light_pl.clone(), split.light_kernel(), split.terms_pl.clone())),
+            rsm: self.rsm_gather.is_some(), fog: self.fog_inject.as_ref().map(|_| self.fog_inject_pl.clone()),
+            constants: self.shade_constants.clone(), text: sources.shade.clone(), game_free: game_free.clone(),
+        });
+        Ok((snapshot, sources, game_free, job))
+    }
+
+    /// Prepare glass, grass and voxel lighting from `sources`, then commit
+    /// everything together (`ensure` last, before any assignment).
+    fn commit_shader_reload(&mut self, gpu: &Gpu, sources: crate::shaders::LightingSources, game_free: crate::shaders::GameFree,
+            shade: Option<ShadeBuilt>, ensure: impl FnOnce() -> Result<(), String>) -> Result<bool, String> {
         // No live assignment above or below until all prepares have succeeded.
         let transparency = self.transparency.as_ref().map(|t| t.prepare_reload(gpu, sources.transparency))
             .transpose().map_err(|e| format!("glass reload: {e}"))?.flatten();
@@ -4753,7 +4869,7 @@ impl Renderer {
         let voxel = self.voxel_forest.as_ref().map(|v| v.prepare_reload(gpu, sources.voxel))
             .transpose().map_err(|e| format!("voxel reload: {e}"))?.flatten();
         let rebuilt = shade.is_some() || transparency.is_some() || grass.is_some() || far_grass.is_some() || voxel.is_some();
-        snapshot.ensure_current()?;
+        ensure()?;
         if !rebuilt { return Ok(false); }
         if let Some((pipeline, split, classify, gather, fog)) = shade {
             self.shade = pipeline.map(std::sync::OnceLock::from).unwrap_or_default();
@@ -8912,6 +9028,46 @@ mod split_unlit_tests {
             assert_eq!(until_unlit(&gpu, &c).0, "whole");
         }
         clear();
+    }
+
+    /// A game's surface edit compiles on a thread (`begin_shader_reload`)
+    /// while frames keep the old pipelines; once committed the picture is
+    /// a fresh renderer's. A reload begun on another renderer is refused.
+    #[test]
+    #[ignore = "exclusive GPU test: sets the game surface"]
+    fn a_surface_edit_compiles_on_a_thread() {
+        let gpu = Gpu::new().unwrap();
+        clear();
+        // Frame 0 of the sampling sequence each time: frames compare exactly.
+        let still = |r: &Renderer| { r.reset_capture_sampling(); frame(&gpu, r) };
+        let original = include_str!("shaders/game_surface.wgsl");
+        let edited = original.replace("vec4<f32> { return vec4<f32>(0.0); }", "vec4<f32> { return vec4<f32>(40.0, 0.0, 0.0, 1.0); }");
+        assert_ne!(edited, original);
+        crate::shaders::set_game_surface(original);
+        let mut renderer = Renderer::new(&gpu, &scene(false), &light());
+        let before = still(&renderer);
+        crate::shaders::set_game_surface(&edited);
+        let reload = renderer.begin_shader_reload(&gpu).unwrap().expect("the shade compiles on a thread");
+        crate::shaders::set_game_surface(original);
+        assert!(still(&renderer) == before, "frames keep the old pipelines while it compiles");
+        while !reload.is_ready() { std::thread::sleep(std::time::Duration::from_millis(5)); }
+        crate::shaders::set_game_surface(&edited);
+        assert!(renderer.finish_shader_reload(&gpu, reload).unwrap());
+        assert_eq!(renderer.shader_generation(), 1);
+        let after = still(&renderer);
+        let changed = before.chunks_exact(4).zip(after.chunks_exact(4)).filter(|(a, b)| a[..3] != b[..3]).count();
+        assert!(changed > 1000, "the edit reached {changed} pixels");
+        assert!(after == still(&Renderer::new(&gpu, &scene(false), &light())), "the reload differs from a fresh renderer");
+        // Nothing left to compile: no thread.
+        assert!(renderer.begin_shader_reload(&gpu).unwrap().is_none());
+        // Begun on another renderer: refused, nothing changes.
+        crate::shaders::set_game_surface(original);
+        let other = Renderer::new(&gpu, &scene(false), &light());
+        crate::shaders::set_game_surface(&edited);
+        let stale = other.begin_shader_reload(&gpu).unwrap().expect("the other renderer has the original");
+        assert!(renderer.finish_shader_reload(&gpu, stale).is_err());
+        assert_eq!(renderer.shader_generation(), 1);
+        crate::shaders::set_game_surface(original);
     }
 
     /// `reload_shaders` remakes the split kernels: a shader edit reaches
