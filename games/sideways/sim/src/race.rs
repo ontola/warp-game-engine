@@ -308,7 +308,11 @@ impl Race {
         let dir = self.stage.dir_at(a);
         let right = v3(-dir.z, 0.0, dir.x);
         pos += right * offset as f32;
-        pos.y = (self.stage.height(pos.x as f64, pos.z as f64) + 0.36) as f32;
+        // Where a stream's valley is cut under the road, the terrain lies far
+        // below the road: the car belongs on the road, not in the valley.
+        let road = pos.y as f64 - 0.08;
+        let ground = self.stage.height(pos.x as f64, pos.z as f64);
+        pos.y = (if ground < road - 0.3 { road } else { ground } + 0.36) as f32;
         let rot = Quat::from_rotation_arc(Vec3::NEG_Z, Vec3::new(dir.x, dir.y, dir.z).normalize());
         let pose = Pose3::from_parts(Vec3::new(pos.x, pos.y, pos.z), rot);
         let p = &mut self.players[i];
@@ -596,6 +600,29 @@ mod human_control_tests {
     fn control_rejects_nonfinite_and_clamps_device_ranges() {
         assert_eq!(Control { throttle: f64::NAN, brake: f64::INFINITY, steer: -4.0, handbrake: 3.0, shift: -9, recover: true }.sanitized(),
             Control { throttle: 0.0, brake: 0.0, steer: -1.0, handbrake: 1.0, shift: -1, recover: true });
+    }
+
+    #[test]
+    fn recovery_puts_the_car_on_the_road_over_a_valley() {
+        let mut spots = 0;
+        for seed in 1..=12 {
+            let settings = Settings { stage_km: 3.0, rivals: 0, bots: 1, ..Default::default() };
+            let mut race = Race::new(seed, settings, Cars::load(None).unwrap());
+            let mut along = 8.0;
+            while along < race.stage.finish - 16.0 && spots < 8 {
+                let q = race.stage.point_at(along);
+                if race.stage.height(q.x as f64, q.z as f64) < q.y as f64 - 1.5 {
+                    spots += 1;
+                    race.place(0, along, 0);
+                    let y = race.players[0].car.pose(&race.phys).translation.y;
+                    assert!((y - q.y).abs() < 0.6, "seed {seed} at {along} m: car at {y}, road at {}", q.y);
+                    along += 60.0;
+                }
+                along += 2.0;
+            }
+            if spots >= 8 { break; }
+        }
+        assert!(spots > 0, "no stage has a road over a valley");
     }
 
     #[test]
