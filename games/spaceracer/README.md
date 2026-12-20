@@ -57,6 +57,9 @@ Choose before the divider on a split. The first recharge strip stays wide,
 as do all ordinary recharge strips on Easy. On Normal and Hard, later strips
 can offer both lines if there is enough separation from the next fork.
 
+Ships only leave the road on Hard. On Easy and Normal the road closes the gaps
+and ships stay down over crests.
+
 On Hard, JUMP marks a fast branch with a short gap. Follow the chevrons at
 speed and enter straight. The launch pad carries your existing sideways
 velocity, so a late turn can send you into a rail. The repair branch stays

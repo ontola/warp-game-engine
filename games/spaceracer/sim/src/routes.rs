@@ -1,5 +1,6 @@
-//! Race overlays on the generated ribbon. Keep mandatory jumps and the first
-//! recharge strip intact, including their original approach and recovery space.
+//! Race overlays on the generated ribbon. Hard keeps its mandatory jumps; easy
+//! and normal drive over the same rise on a closed road. The first recharge
+//! strip stays intact, with its original approach and recovery space.
 use crate::generation::Generated;
 
 fn choice(side: f64) -> &'static str {
@@ -34,6 +35,18 @@ impl Generated {
         let hard = track.difficulty == "hard";
         let parity = if track.seed % 2 == 0 { 1. } else { -1. };
         let step = track.step;
+
+        // Joep (20 December 2026): flying belongs to Hard only. Elsewhere the
+        // road carries on across the gap, between rails.
+        if !hard {
+            for n in track.nodes.iter_mut().filter(|n| n.feature == "jump") {
+                n.feature = "ribbon".into();
+                n.section.clear();
+                n.air_gap = false;
+                n.rails = true;
+            }
+            self.jump_distances.clear();
+        }
 
         // Put speed on the inside of the upcoming bend, repair on the wider line.
         // Leave an uncontested strip on easy and at the start of every lap.

@@ -58,10 +58,13 @@ pub struct HandlingGains {
     /// 2026: steering felt springy, not direct; every lane change needs an
     /// exact counter-steer, harder at a high steering gain.
     pub centering: f64,
+    /// Whether the ship can leave the road on a crest or in a fast slide.
+    /// The race turns this off on every difficulty but Hard.
+    pub takeoff: bool,
 }
 impl Default for HandlingGains {
     fn default() -> Self {
-        Self { steering: 1., thrust: 1., lateral_grip: 1., yaw_assist: 1., strafe: 1., response: 1., rail_penalty: 1., rail_bounce: 1., centering: 0. }
+        Self { steering: 1., thrust: 1., lateral_grip: 1., yaw_assist: 1., strafe: 1., response: 1., rail_penalty: 1., rail_bounce: 1., centering: 0., takeoff: true }
     }
 }
 impl HandlingGains {
@@ -392,7 +395,7 @@ impl Pilot {
         self.slip = lerp(self.slip, lateral, 1.0 - (-grip * dt).exp());
         let crest = (-n.crest).max(0.0) * forward * forward * (265.0 / TOP_SPEED).powi(2);
         let hold = 230.0 * (1.0 - loose * 0.82) + planted * 180.0 + brake * 80.0;
-        let available = self.launch_cooldown == 0.0 && brake < 0.1 && self.speed > 165.0;
+        let available = gains.takeoff && self.launch_cooldown == 0.0 && brake < 0.1 && self.speed > 165.0;
         let mut demand = smooth(0.55, 1.0, loose) * smooth(120.0, 220.0, self.speed);
         if loose > 0.35 && self.speed > 260.0 {
             demand = demand.max(((crest - hold) / 180.0).clamp(0.0, 1.0));
