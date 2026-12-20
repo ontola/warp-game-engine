@@ -59,7 +59,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Settings {
         Settings {
-            ff: 0.25,
+            // Off unless the table turns it on (Joep, 20 Dec).
+            ff: 0.0,
             monster_hp: 1.0,
             monster_damage: 1.0,
             monster_count: 1.0,
@@ -80,7 +81,8 @@ impl Settings {
                     "off" => 0.0,
                     "half" => 0.5,
                     "full" => 1.0,
-                    _ => 0.25,
+                    "quarter" => 0.25,
+                    _ => 0.0,
                 }
             }
             "difficulty" => {
@@ -535,7 +537,10 @@ impl World {
         // burning, poison, chill and stun as well as its damage (Joep, 20
         // Dec: with it off you still set each other on fire). Only water
         // still puts a burning friend out.
-        let ally_k = if ally { ff.max(0.0) } else { 1.0 };
+        // Your own spells count as a friend's (Joep, 20 Dec): with
+        // friendly fire off they don't hurt you either.
+        let own = src == Some(target);
+        let ally_k = if ally || own { ff.max(0.0) } else { 1.0 };
         if a.invuln > 0.0 && !ally {
             return 0.0;
         }
@@ -640,6 +645,8 @@ impl World {
         if ally {
             dmg *= ff;
             shove *= ff.max(0.35);
+        } else if own {
+            dmg *= ff.max(0.0);
         }
         dmg *= mods.dmg * a.armor;
         if afflicted {
@@ -671,7 +678,7 @@ impl World {
         // Vampire Fang heals the striker, Bramble Mail strikes back.
         let back = if a.melee_hit { a.mods.thorns * dmg } else { 0.0 };
         drop(a);
-        if let (Some(s), false, true) = (src, ally, dmg > 0.0) {
+        if let (Some(s), false, true) = (src, ally || own, dmg > 0.0) {
             if mods.leech > 0.0 {
                 if let Ok(mut c) = self.ecs.get::<&mut Actor>(s) {
                     c.healed(dmg * mods.leech);

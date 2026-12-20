@@ -115,8 +115,8 @@ impl World {
                 continue;
             }
             // Friendly fire off: a friend's ground neither slides nor blows
-            // you about (your own still does).
-            if ff <= 0.0 && src_team == Some(team) && src != Some(a) {
+            // you about, nor does your own.
+            if ff <= 0.0 && src_team == Some(team) {
                 continue;
             }
             if firewalker {

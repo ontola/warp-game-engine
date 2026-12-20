@@ -134,6 +134,9 @@ impl World {
         self.level.rng = s.level_rng.clone();
         for (p, &(hp, broken, breakable, shape)) in self.level.props.iter_mut().zip(&s.props) {
             if p.shape.is_none() { if let Some(i) = shape { self.level.statics.put_back(i); } }
+            // And the other way: a level built again has every prop whole,
+            // so what was broken by the snapshot comes out of the statics.
+            if shape.is_none() { if let Some(i) = p.shape { self.level.statics.remove(i); } }
             p.hp = hp; p.broken = broken; p.breakable = breakable; p.shape = shape;
         }
         let r = s.rest.clone();

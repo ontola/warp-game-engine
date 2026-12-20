@@ -412,12 +412,20 @@ fn the_next_run_can_be_built_ahead_from_a_copy() {
 #[test]
 fn friendly_fire_off_sets_no_friend_alight() {
     use spellstorm::el::El;
+    assert_eq!(Settings::default().ff, 0.0, "off by default");
     for ff in [0.0, 1.0] {
         let s = Settings { ff, ..Settings::default() };
         let mut w = World::new(&[Seat::player(0, "Ann"), Seat::player(1, "Bob")], 7, s);
         let (a, b) = (w.wizards[0], w.wizards[1]);
         let mix = [(El::Fire, 1.0), (El::Poison, 1.0), (El::Frost, 1.0), (El::Lightning, 1.0)];
         w.hit(b, &mix, 1.0, Some(a), glam::Vec3::X, ff);
+        // And your own spell on yourself (Joep, 20 Dec).
+        w.hit(a, &mix, 1.0, Some(a), glam::Vec3::X, ff);
+        let me = w.a(a);
+        if ff == 0.0 {
+            assert!(me.burn == 0.0 && me.poison == 0.0 && me.hp == me.max_hp, "ff off hurts no one, yourself included");
+        }
+        drop(me);
         let t = w.a(b);
         if ff == 0.0 {
             assert!(t.burn == 0.0 && t.poison == 0.0 && t.chill == 0.0 && t.stun == 0.0 && t.frozen == 0.0, "ff off: burn {} poison {} chill {} stun {}", t.burn, t.poison, t.chill, t.stun);
