@@ -548,3 +548,24 @@ fn the_sword_cuts_what_walks_into_its_swing() {
     assert!(w.a(e).hp < 500.0, "the cut landed");
     assert_eq!(sounds, 1, "one hit sound");
 }
+
+/// Joep (20 Dec): a new element is learned by everyone at once, when the
+/// first wizard walks through its gate, not by each as they pass.
+#[test]
+fn everyone_learns_at_once() {
+    let mut w = World::new(&[Seat::player(0, "Ann"), Seat::player(1, "Bob")], 7, Settings::default());
+    for _ in 0..5 { w.step(); }
+    let Some(gate) = w.run.wards.first().cloned() else { panic!("a level with a wall") };
+    let (a, b) = (w.wizards[0], w.wizards[1]);
+    let n = w.wiz(a).unlocks + 1;
+    w.run.learn = vec![(a, n, Some(gate.clone())), (b, n, Some(gate.clone()))];
+    let past = w.level.point_at(gate.at + 6.0);
+    let before = w.level.point_at((gate.at - 10.0).max(0.0));
+    for _ in 0..10 {
+        w.am(a).pos = glam::Vec3::new(past.x, 0.0, past.y);
+        w.am(b).pos = glam::Vec3::new(before.x, 0.0, before.y);
+        w.step();
+    }
+    assert_eq!(w.wiz(a).unlocks, n);
+    assert_eq!(w.wiz(b).unlocks, n, "the one behind learned it too");
+}

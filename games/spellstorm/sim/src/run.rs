@@ -236,7 +236,7 @@ pub struct Run {
     /// stood (the gate: that wall, kept after it is gone); one with no
     /// wall waits for a calm moment (Joep: never mid-fight), `calm_t`
     /// seconds so far.
-    learn: Vec<(Id, i32, Option<Ward>)>,
+    pub learn: Vec<(Id, i32, Option<Ward>)>,
     calm_t: f64,
     /// This level's first shrine has taught.
     taught: bool,
@@ -1173,17 +1173,22 @@ impl World {
         let calm = self.near_count() == 0 && self.run.spawn_queue.is_empty() && !hurt;
         self.run.calm_t = if calm { self.run.calm_t + dt } else { 0.0 };
         let calm = self.run.calm_t >= 2.0;
+        // A gate counts as passed once any living wizard is through it:
+        // then everyone learns at once, the fallen too (Joep, 20 Dec).
+        let through = |w: &World, wd: &Ward| {
+            w.wizards.iter().any(|&id| {
+                let q = xz(w.pos(id));
+                let (d, within) = wd.past(q);
+                w.alive(id) && w.level.progress_of(q) > wd.at + 0.5 && (!within || d > 0.5)
+            })
+        };
         for (id, n, gate) in std::mem::take(&mut self.run.learn) {
             if !self.ecs.contains(id) {
                 continue;
             }
             let ready = match &gate {
                 // Through it: on along the path, and past the wall itself.
-                Some(wd) => {
-                    let q = xz(self.pos(id));
-                    let (d, within) = wd.past(q);
-                    self.alive(id) && self.level.progress_of(q) > wd.at + 0.5 && (!within || d > 0.5)
-                }
+                Some(wd) => through(self, wd),
                 None => calm,
             };
             if ready {

@@ -209,7 +209,8 @@ fn hint_text(bit: u32, wz: &spellstorm::wizard::Wizard, mods: &spellstorm::relic
             Some(n) => format!("New: {} loads {}", button_of(n), n.name()),
             None => String::new(),
         },
-        used::NOVA => format!("{} loads {}, then hold {{rb_hold}} and let go: a Nova of {} round you", button_of(e), e.name(), e.name()),
+        // Twice (Joep, 20 Dec): it comes once two slots are open.
+        used::NOVA => format!("New: {} {} loads {} twice, then hold {{rb_hold}} and let go: a Nova of {} round you", key(e), key(e), e.name(), e.name()),
         used::PLANT => "New: load elements, then click {ls} to plant them".into(),
         used::ENCHANT => "New: load elements, then click {rs} to enchant your staff".into(),
         used::LOAD => format!("{} loads {}", button_of(e), e.name()),
