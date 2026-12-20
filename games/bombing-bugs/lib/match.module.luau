@@ -16,6 +16,9 @@ local RADIUS = M.RADIUS
 local LEFT, RIGHT, UP, DOWN = vec(-1, 0, 0), vec(1, 0, 0), vec(0, -1, 0), vec(0, 1, 0)
 M.DIRS = { LEFT, RIGHT, UP, DOWN }
 local DIRS = M.DIRS
+-- Only the bang itself burns you: after these three ticks the cell is safe, also
+-- while its last fire and smoke still fade (Joep, 20 Dec; it was 0.65 s).
+local FLAME_TIME = 0.05
 M.LAYOUTS = { "Clover garden", "Seed crossroads", "Pebble islands", "Scattered stones", "Boulder field" }
 M.SIZES = { Small = vec(11, 9, 0), Medium = vec(13, 11, 0), Large = vec(15, 13, 0) }
 -- Odd sizes keep the outer wall and the classic pillar grid lined up.
@@ -422,15 +425,15 @@ function M.new()
 		local hit = self.bomb_blast(b)
 		table.insert(self.events, { type = "boom", cell = b.cell, cells = hit, owner = b.owner })
 		for _, c in hit do
-			table.insert(self.flames, { cell = c, owner = b.owner, time = 0.65 })
+			table.insert(self.flames, { cell = c, owner = b.owner, time = FLAME_TIME })
 			local k = key(c)
 			self.pickups[k] = nil
 			if self.cells[k] == 2 then
 				self.cells[k] = 0
 				table.insert(self.events, { type = "crack", cell = c })
 				if self.settings.pickups and rng.float() < 0.4 then
-					-- Only reveal after this blast has ended.
-					self.pickups[k] = { kind = power_kind(), wait = 0.7, cell = c }
+					-- Reveal it as the fire thins out.
+					self.pickups[k] = { kind = power_kind(), wait = 0.35, cell = c }
 				end
 			end
 			local chain = bomb_at(c)
