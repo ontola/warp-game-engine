@@ -7,6 +7,10 @@ use crate::fx;
 use crate::world::{Id, Mix, World, flat};
 use glam::{Vec2, Vec3};
 
+/// The share of a boss's health its own orb takes, knocked back into it
+/// (Joep, 20 Dec).
+pub const DEFLECT_BOSS: f64 = 0.035;
+
 /// A monster's bullet. A wizard's swing knocks it back; then it turns gold
 /// and hurts monsters.
 #[derive(Clone, Debug)]
@@ -199,6 +203,18 @@ impl World {
             return;
         }
         bu.pos = to;
+        // Knocked back, it bends a little towards the nearest boss.
+        if bu.hot {
+            let boss = self.enemies.iter().copied().filter(|&e| self.alive(e) && self.ecs.get::<&crate::enemy::Enemy>(e).is_ok_and(|x| x.cfg().boss)).min_by(|&x, &y| self.pos(x).distance(to).total_cmp(&self.pos(y).distance(to)));
+            if let Some(b) = boss {
+                let want = flat(self.pos(b) - to).normalize_or_zero();
+                let speed = bu.vel.length();
+                if want != Vec3::ZERO && self.pos(b).distance(to) < 25.0 {
+                    let v = bu.vel.normalize().lerp(want, (2.5 * dt as f32).min(1.0)).normalize_or(want);
+                    bu.vel = Vec3::new(v.x * speed, bu.vel.y, v.z * speed);
+                }
+            }
+        }
         for a in self.living() {
             let (alive, team, inv, ap, ar) = {
                 let ac = self.a(a);
@@ -215,6 +231,24 @@ impl World {
                     "deflect_hits"
                 });
                 let src = bu.src.filter(|&s| self.ecs.contains(s));
+                // A boss's own orb knocked back into it hurts, whatever it
+                // resists (Joep, 20 Dec): a share of its health, a stagger.
+                let boss = bu.hot && self.ecs.get::<&crate::enemy::Enemy>(a).is_ok_and(|e| e.cfg().boss);
+                if boss {
+                    let hurt = {
+                        let mut ac = self.am(a);
+                        let d = ac.max_hp * DEFLECT_BOSS;
+                        ac.stun = ac.stun.max(0.3);
+                        ac.take(d);
+                        ac.hurt(d, bu.vel.normalize());
+                        d
+                    };
+                    let _ = hurt;
+                    self.burst(to + Vec3::Y, fx::rgb(1.0, 0.85, 0.35), 30, 6.0, 0.3, None);
+                    self.shake(0.35);
+                    self.sound_power(to, "sword_hit", Some(bu.primary), 2.0);
+                    self.count("deflect_boss");
+                }
                 self.hit(
                     a,
                     &bu.mix,

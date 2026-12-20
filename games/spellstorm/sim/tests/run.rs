@@ -599,3 +599,31 @@ fn a_void_staff_shoots_a_beam() {
     for _ in 0..40 { w.step(); }
     assert_eq!(w.ecs.query::<&spellstorm::spells::Beam>().iter().count(), 0, "gone once you stop");
 }
+
+/// Joep (20 Dec): a boss's own orb knocked back into it hurts it, even of
+/// the element it fully resists.
+#[test]
+fn a_knocked_back_orb_hurts_every_boss() {
+    for key in ["gravekeeper", "abbot", "drowned_king", "warden", "pit_lord", "crystal_mother"] {
+        let mut w = World::new(&[Seat::player(0, "Ann")], 3, Settings::default());
+        for _ in 0..3 { w.step(); }
+        w.run.encounters.clear();
+        for e in w.enemies.clone() { let hp = w.a(e).hp; w.take(e, hp + 1.0); }
+        let id = w.wizards[0];
+        let me = w.pos(id);
+        w.spawn_enemy(spellstorm::enemy::kind(key), me + glam::Vec3::new(0.0, 0.0, -8.0), false, -1);
+        let boss = *w.enemies.last().unwrap();
+        let el = spellstorm::enemy::kinds()[spellstorm::enemy::kind(key)].el;
+        // Past its making (untouchable while it forms).
+        for _ in 0..240 { w.am(boss).pos = me + glam::Vec3::new(0.0, 0.0, -8.0); w.am(id).pos = me; w.step(); }
+        let max = w.a(boss).max_hp;
+        w.am(boss).hp = max;
+        w.am(boss).invuln = 0.0;
+        w.fire_bullet(boss, me + glam::Vec3::new(0.0, 0.0, -2.0), glam::Vec3::Z, 6.0, el, 1.0, 0.3, false);
+        let b = *w.bullets().last().unwrap();
+        w.deflect(b, id, glam::Vec3::NEG_Z);
+        for _ in 0..90 { w.am(id).pos = me; w.step(); }
+        let hp = w.a(boss).hp;
+        assert!(hp <= max * (1.0 - spellstorm::pickups::DEFLECT_BOSS) + 1e-6, "{key}: {hp} of {max}");
+    }
+}
