@@ -126,7 +126,12 @@ struct Jet {
     boost: f32,
     firing: bool,
     vent_gain: f32,
+    duck: f32,
 }
+
+/// Level of everything that keeps running. Joep (20 December 2026): the jets
+/// were a little too loud and the boost lacked punch.
+const ENGINE: f32 = 0.66;
 
 impl Jet {
     fn new(seat: usize) -> Self {
@@ -147,6 +152,7 @@ impl Jet {
             boost: 0.,
             firing: false,
             vent_gain: 0.,
+            duck: 0.,
         }
     }
 
@@ -154,6 +160,7 @@ impl Jet {
         if load.boost != self.firing {
             if load.boost {
                 self.ignition.0 = 0.;
+                self.duck = 1.;
             } else if load.alive {
                 self.vent.0 = 0.;
                 self.vent_gain = self.boost;
@@ -203,13 +210,16 @@ impl Jet {
             .read(&bank.burner, step * (0.89 + 0.17 * v), true);
         let blast = self.ignition.read(&bank.ignition, step * tuning, false);
         let vent = self.vent.read(&bank.vent, step * tuning, false) * self.vent_gain;
+        // The engine steps back for a moment so the ignition hit stands out.
+        self.duck -= self.duck * dt * 7.;
+        let room = ENGINE * (1. - 0.6 * self.duck);
         let body = fan * (0.108 + 0.134 * rpm)
             + whine * (0.032 + 0.10 * rpm + 0.038 * p)
             + jet * (0.045 + 0.17 * p + 0.09 * v * v)
             + blades * (0.029 + 0.092 * rpm + 0.024 * v + 0.071 * b)
             + burn * 0.49 * b;
-        let center = self.gain * (body + 0.69 * blast + 0.215 * vent);
-        let spread = self.gain * width * (0.022 + 0.058 * p + 0.064 * v + 0.10 * b);
+        let center = self.gain * (room * body + 0.80 * blast + 0.17 * vent);
+        let spread = self.gain * room * width * (0.022 + 0.058 * p + 0.064 * v + 0.10 * b);
         (center, spread)
     }
 }
