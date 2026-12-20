@@ -132,7 +132,16 @@ pub struct Fleet {
     /// Strongest hard contact per vehicle across this game tick's fixed steps.
     impacts: BTreeMap<u32, (Vec3, f32)>,
     debris: Debris,
+    /// Where someone looks from (`set_detail_points`); empty: every car in full detail.
+    detail: Vec<Vec3>,
 }
+
+/// Cars farther than this from every detail point find the ground with
+/// rays (`Car::coarse_contact`); back in full detail within `DETAIL_NEAR`.
+/// The wheel sweeps were most of Warp Theft Auto's car physics (about 4 ms
+/// of its 8.4 ms tick with four players on the ManCave, 20 December 2026).
+pub const DETAIL_FAR: f32 = 45.;
+pub const DETAIL_NEAR: f32 = 35.;
 
 /// Wheel debris (gravel, grass, sand, dust, smoke) for the cars that throw
 /// any, sampled after every fixed step. Purely visual: it never feeds back.
@@ -161,7 +170,7 @@ impl Fleet {
         world.gravity = V3::new(0., -9.8, 0.);
         world.integration_parameters.dt = (1. / HZ) as f32;
         for b in boxes { world.colliders.insert(Self::box_collider(b)); }
-        Self { world, cars: BTreeMap::new(), specs: BTreeMap::new(), contact_profiles: BTreeMap::new(), crush_grids: BTreeMap::new(), dent_templates:BTreeMap::new(), panel_surfaces:BTreeMap::new(), surfaces: Surfaces::default(), ground: FleetGround::default(), static_regions: BTreeMap::new(), next: 1, acc: 0., impacts: BTreeMap::new(), debris: Debris::default() }
+        Self { world, cars: BTreeMap::new(), specs: BTreeMap::new(), contact_profiles: BTreeMap::new(), crush_grids: BTreeMap::new(), dent_templates:BTreeMap::new(), panel_surfaces:BTreeMap::new(), surfaces: Surfaces::default(), ground: FleetGround::default(), static_regions: BTreeMap::new(), next: 1, acc: 0., impacts: BTreeMap::new(), debris: Debris::default(), detail: Vec::new() }
     }
 
     fn box_collider(b: YawBox) -> Collider {
@@ -310,9 +319,31 @@ impl Fleet {
         true
     }
 
+    /// Where the players are (or their cameras): cars far from all of them
+    /// simulate their wheels' ground contact more cheaply. An empty list
+    /// (the default) keeps every car in full detail. Part of the
+    /// simulation: pass the same points on every machine that replays it.
+    pub fn set_detail_points(&mut self, points: Vec<Vec3>) -> Result<(), String> {
+        if points.len() > 64 || points.iter().any(|p| !p.is_finite()) { return Err("at most 64 finite detail points".into()); }
+        self.detail = points;
+        Ok(())
+    }
+
+    /// Cars currently simulated with ray contacts.
+    pub fn coarse_count(&self) -> usize { self.cars.values().filter(|e| e.car.coarse_contact).count() }
+
     pub fn step(&mut self, dt: f64) {
         self.impacts.clear();
-        for entry in self.cars.values_mut() { entry.previous = entry.car.pose(&self.world); }
+        for entry in self.cars.values_mut() {
+            entry.previous = entry.car.pose(&self.world);
+            let car = &mut entry.car;
+            car.coarse_contact = !self.detail.is_empty() && {
+                let at = crate::from(entry.previous.translation);
+                let nearest = self.detail.iter().map(|p| p.distance_squared(at)).fold(f32::INFINITY, f32::min);
+                // Hysteresis: a car at the boundary must not flip every tick.
+                nearest > if car.coarse_contact { DETAIL_NEAR * DETAIL_NEAR } else { DETAIL_FAR * DETAIL_FAR }
+            };
+        }
         self.acc += dt;
         let step = 1. / HZ;
         while self.acc + 1e-10 >= step {

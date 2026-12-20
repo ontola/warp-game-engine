@@ -165,6 +165,13 @@ pub struct Car {
     engine_torque: f64,
     esc_cut: f64,
     tcs_cut: f64,
+    /// Find the ground under each wheel with one ray instead of sweeping the
+    /// tyre's cylinder: the same suspension on flat and gently curved ground,
+    /// a fraction of the cost. For cars nobody is close enough to see
+    /// (`Fleet::set_detail_points`); the tyre's edge then no longer catches
+    /// a kerb before its centre reaches it.
+    #[serde(skip)]
+    pub coarse_contact: bool,
 }
 
 fn v(x: f64, y: f64, z: f64) -> Vec3 {
@@ -240,6 +247,7 @@ impl Car {
             engine_torque: 0.0,
             esc_cut: 0.0,
             tcs_cut: 0.0,
+            coarse_contact: false,
         }
     }
 
@@ -443,8 +451,19 @@ impl Car {
             let pose = Pose3::from_parts(top, rot);
             let motion = -up * reach as f32;
             w.last_compression = w.compression;
-            let opts = ShapeCastOptions { max_time_of_impact: 1.0, target_distance: 0.0, stop_at_penetration: true, compute_impact_geometry_on_penetration: true };
-            let found = qp.cast_shape(&pose, motion, &shape, opts).map(|(h, hit)| (h, hit.time_of_impact, hit.witness1, hit.normal1));
+            let found = if self.coarse_contact {
+                // The ray from the swept cylinder's starting centre: on
+                // level ground the tyre touches down where the ray meets
+                // the ground less one radius.
+                let radius = self.spec.wheel_radius as f32;
+                let ray = Ray::new(top, -up);
+                qp.cast_ray_and_get_normal(&ray, reach as f32 + radius, true).map(|(h, hit)| {
+                    (h, (hit.time_of_impact - radius) / reach as f32, top - up * hit.time_of_impact, hit.normal)
+                })
+            } else {
+                let opts = ShapeCastOptions { max_time_of_impact: 1.0, target_distance: 0.0, stop_at_penetration: true, compute_impact_geometry_on_penetration: true };
+                qp.cast_shape(&pose, motion, &shape, opts).map(|(h, hit)| (h, hit.time_of_impact, hit.witness1, hit.normal1))
+            };
             let Some((handle, toi, point, n)) = found else {
                 w.contact = false;
                 w.compression = 0.0;

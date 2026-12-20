@@ -321,6 +321,9 @@ declare vehicles: {
 	spawn: (ground_pos: Vec, yaw: number?) -> number,
 	remove: (id: number) -> boolean,
 	drive: (id: number, controls: { throttle: number?, brake: number?, steer: number?, handbrake: number? }?) -> (),
+	-- Where the players are: cars over 45 m from all of them find the ground
+	-- with cheaper rays until they come within 35 m. Empty (default): all full.
+	detail: (points: { Vec }) -> (),
 	step: (dt: number) -> (),
 	get: (id: number) -> { pos: Vec, rot: Vec, speed: number, rpm: number, gear: number, cut: boolean,
 		parked: boolean, torque: number, load: number, slip: number, contact: number, loose: number, soft: number, wheels: { Vec } }?,

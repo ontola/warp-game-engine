@@ -48,6 +48,12 @@ world.set(chassis, { pos = pose.pos, rot = pose.rot })
 
 After `vehicles.reset`, a Luau game can register named handling profiles with `vehicles.profile(name, fields)`. Fields override the stock compact's `CarSpec`, using the same names and units as Sideways' [rally cars](../../games/sideways/data/cars.luau). Array fields such as torque curves and gear ratios replace the whole array. Pass the name as the third argument to `vehicles.spawn(feet, yaw, name)`. A spawn without a profile uses the compact. Replacing a profile affects subsequent spawns. Resetting the fleet clears the registered profiles.
 
+`vehicles.detail(points)` takes the players' positions (at most 64). A car more
+than 45 m from all of them finds the ground under each wheel with one ray
+instead of sweeping the tyre's cylinder, until it comes back within 35 m: the
+same suspension on level ground, a fraction of the cost (the sweeps were most
+of Warp Theft Auto's car physics). Without points every car stays in full detail.
+
 `vehicles.drive` accepts throttle, brake and handbrake in 0–1, plus steer in
 −1–1. Passing nil parks the car when it comes to rest. `step` accepts simulation
 seconds in 0–1 and accumulates them into 120 Hz steps. `get` returns the

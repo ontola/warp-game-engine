@@ -142,6 +142,16 @@ impl Entity {
         kern::crush::slope(self.crush_hinge, self.size)
     }
 
+    /// A sphere that holds the collision box, from fields alone (no
+    /// rotation): None for terrain, parented and crushed entities, which
+    /// queries test in full. Ray casts and moves skip far entities with it;
+    /// WTA's ~2,900 entities made every query a long scan of box math.
+    fn reach(&self) -> Option<(Vec3, f32)> {
+        if self.frame.is_some() || self.crush_hinge != Vec3::ZERO || self.terrain.is_some() { return None; }
+        let (offset, half) = self.local;
+        Some((self.pos, (offset * self.size).length() + (half * self.size.abs()).length()))
+    }
+
     /// The collision box: rotated about Y only (pitch and roll are ignored).
     pub fn bounds(&self) -> YawBox {
         let (offset, half) = self.local;
@@ -935,6 +945,11 @@ impl World {
         for (&id, e) in &self.entities {
             if !filter.wants(id, e, true) { continue; }
             let limit = best.map_or(max, |h| h.distance);
+            if let Some((center, radius)) = e.reach() {
+                // The segment's closest point to the sphere's centre.
+                let along = (center - origin).dot(dir).clamp(0., limit);
+                if (origin + dir * along).distance_squared(center) > radius * radius { continue; }
+            }
             let hit = match e.terrain() {
                 Some(grid) => grid.ray(origin,dir,limit),
                 None => e.bounds().ray(origin,dir,limit),
@@ -956,7 +971,10 @@ impl World {
     /// whether it stands on something.
     pub fn move_body(&self, center: Vec3, vel: Vec3, dt: f32, radius: f32, height: f32, filter: &Filter) -> (Vec3, Vec3, bool) {
         let mut grids = Vec::new();
+        // Nothing beyond the move, the body and a step up can be touched.
+        let reach = vel.length() * dt + radius + height + filter.step_height + 1.0;
         let boxes: Vec<YawBox> = self.entities.iter().filter(|&(&id, e)| filter.wants(id, e, true))
+            .filter(|(_, e)| e.reach().is_none_or(|(c, r)| c.distance_squared(center) <= (r + reach) * (r + reach)))
             .filter_map(|(_,e)| {
                 if let Some(grid) = e.terrain() { grids.push(grid); None } else { Some(e.bounds()) }
             }).collect();

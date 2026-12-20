@@ -184,6 +184,14 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         Ok(c.world.fleet.as_mut().is_some_and(|f| f.impulse_at(id, impulse, point)))
     })?)?;
     let c = core.clone();
+    t.set("detail", lua.create_function(move |_, points: Table| {
+        if points.raw_len() > 64 { return Err(error("vehicles.detail takes at most 64 points")); }
+        let points = points.sequence_values::<Value>().map(|p| vec3(&p?, "vehicles.detail point")).collect::<mlua::Result<Vec<_>>>()?;
+        let mut c = lock(&c);
+        sim(&c, "vehicles.detail")?;
+        c.world.fleet.as_mut().ok_or_else(|| error("call vehicles.reset before detail"))?.set_detail_points(points).map_err(|e| error(&e))
+    })?)?;
+    let c = core.clone();
     t.set("step", lua.create_function(move |_, dt: f64| {
         if !(0.0..=1.0).contains(&dt) { return Err(error("vehicles.step needs 0..1 seconds")); }
         let mut c = lock(&c);

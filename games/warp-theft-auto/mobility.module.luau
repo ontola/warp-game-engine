@@ -378,6 +378,10 @@ function mobility.tick(m,dt,input)
 			if controls then car.active=true end
 		elseif car.owner or not car.grounded then models.fly(car,inp,dt,city) end
 	end
+	-- Cars far from every player touch the ground with rays (cheaper).
+	local near={}
+	for _,id in ids do table.insert(near,m.players[id].pos) end
+	vehicles.detail(near)
 	vehicles.step(dt)
 	local contacts=vehicles.impacts()
 	for _, car in m.vehicles do
