@@ -908,7 +908,23 @@ pub struct Lighting {
     /// Its reflections are the traced reflections every glossy surface
     /// gets. Opt-in until it has been checked on real hardware.
     pub water: bool,
+    /// Tone changes for single split-screen views, by view index (night
+    /// vision, a thermal scope): views past the end keep the frame's look.
+    /// Full renderer only; automatic exposure replaces `exposure`.
+    pub view_looks: Vec<ViewLook>,
 }
+
+/// One view's tone change ([`Lighting::view_looks`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewLook {
+    /// Factor on the exposure (16: four stops brighter).
+    pub exposure: f32,
+    /// Factor on the saturation (0: grey).
+    pub saturation: f32,
+    /// Film grain added to the frame's, 0..1.
+    pub grain: f32,
+}
+impl Default for ViewLook { fn default() -> Self { Self { exposure: 1.0, saturation: 1.0, grain: 0.0 } } }
 
 impl Lighting {
     fn terrain_shadow_sun(&self) -> Option<Vec3> {
@@ -1048,6 +1064,7 @@ impl Default for Lighting {
             froxel_fog: None,
             sky_volume: None,
             water: crate::switches::WATER.on(),
+            view_looks: Vec::new(),
         }
     }
 }
@@ -6829,7 +6846,8 @@ impl Renderer {
             let bloom_strength=(debug_options.bloom_strength*light.bloom_boost.clamp(0.0,32.0)).min(2.0);
             let bloom_on=crate::bloom::active(debug_options.bloom_enabled,bloom_strength);
             let solar = solar_projection(cam, view_m, view.w as f32 / view.h as f32, light, sun_visibility);
-            let tone_buf = self.view_uniform(gpu, vi, 3, "tone", bytemuck::bytes_of(&ToneUniform { exposure, contrast: light.contrast, saturation: light.saturation, sharpen: if taa_on { light.sharpen } else { 0.0 }, offset: [view.x, view.y], bloom_strength:if bloom_on {bloom_strength}else{0.0},screen:u32::from(bloom_on&&debug_options.bloom_screen), vignette: light.vignette, grain: light.grain, aberration: light.aberration, time: light.time, sun: solar, sun_tint: [light.sun_color.x, light.sun_color.y, light.sun_color.z, 0.0], hdr: [hdr_headroom, crate::hdr::KNEE, 0.0, 0.0] }));
+            let look = light.view_looks.get(vi).copied().unwrap_or_default();
+            let tone_buf = self.view_uniform(gpu, vi, 3, "tone", bytemuck::bytes_of(&ToneUniform { exposure: exposure * look.exposure, contrast: light.contrast, saturation: light.saturation * look.saturation, sharpen: if taa_on { light.sharpen } else { 0.0 }, offset: [view.x, view.y], bloom_strength:if bloom_on {bloom_strength}else{0.0},screen:u32::from(bloom_on&&debug_options.bloom_screen), vignette: light.vignette, grain: (light.grain + look.grain).min(1.0), aberration: light.aberration, time: light.time, sun: solar, sun_tint: [light.sun_color.x, light.sun_color.y, light.sun_color.z, 0.0], hdr: [hdr_headroom, crate::hdr::KNEE, 0.0, 0.0] }));
             cpu.mark("view setup");
             if self.occlusion.enabled {
                 if let Some(selector)=&self.source_replacement {

@@ -596,13 +596,29 @@ pub(crate) fn hitch(what: &str, since: web_time::Instant) {
 /// light the arena, exposed for them.
 fn blackout_light(light: &mut Lighting) {
     light.sun_lux = 0.0;
-    light.sky_lux = 0.0;
-    light.indirect_fill_lux = 0.0;
+    // Starlight: black at the round's exposure, enough for night vision
+    // (the siege crossbow, night_vision) to show the arena.
+    light.sky_lux = BLACKOUT_STARLIGHT_LUX;
+    light.indirect_fill_lux = BLACKOUT_STARLIGHT_LUX;
     light.fog_density = 0.0;
     light.volumetric = None;
     light.ev100 = *BLACKOUT_EV100;
     light.fx_white_floor = light.fx_white_floor.max(1.0);
 }
+
+/// Blackout's sky and fill, in lux: under 0.1 % of white at EV 8.
+const BLACKOUT_STARLIGHT_LUX: f32 = 0.3;
+
+/// Night vision for a view: the siege crossbow in the dark (a blackout or a
+/// night sky). Grey, grainy and many stops brighter; the HUD tints it green.
+fn night_vision(world: &World, s: usize, blackout: bool, light: &Lighting) -> Option<render::ViewLook> {
+    let p = world.players.get(s)?;
+    if !(p.howitzer.is_some() && p.siege_crossbow) { return None; }
+    // Blackout: starlight at EV 8 needs six stops; a night sky about three.
+    let stops = if blackout { 6.0 } else if light.ev100 <= crate::sky::MIN_EV100 + 0.5 { 3.0 } else { return None };
+    Some(render::ViewLook { exposure: 2f32.powf(stops), saturation: 0.0, grain: 0.35 })
+}
+const NIGHT_VISION_TINT: [f32; 4] = [0.1, 0.9, 0.25, 0.35];
 
 /// The exposure of a blackout round (`GG_BLACKOUT_EV` overrides).
 const BLACKOUT_EV: f32 = 8.0;
@@ -1353,6 +1369,7 @@ impl app::Game for Gg {
                 let pad = k > 0 || self.no_kbm;
                 let impact = self.vis.air_impact_flash();
                 if impact > 0.0 { self.hud.screen_tint(&mut list, *rect, [1.0, 0.95, 0.86, impact * 0.92], *rect, false); }
+                if night_vision(&self.world, s, self.vis.blackout, &self.light).is_some() { self.hud.screen_tint(&mut list, *rect, NIGHT_VISION_TINT, *rect, false); }
                 self.hud.view(&mut list, &self.world, s, *rect, self.menus.get(k).map_or(0, |m| m.focus), flash, pad);
             }
             list.begin_overlay();
@@ -1376,6 +1393,9 @@ impl app::Game for Gg {
             light.bloom_boost *= 1.0 + 31.0 * glow;
             light.bloom_rounds = light.bloom_rounds.max(4);
             light.bloom_threshold = light.bloom_threshold.min(2.0 - glow);
+        }
+        if !start {
+            light.view_looks = self.view_slots().iter().map(|&s| night_vision(&self.world, s, self.vis.blackout, &self.light).unwrap_or_default()).collect();
         }
         // The lava flows on the game clock.
         light.time = (self.world.tick as f32 - 1.0 + alpha) * DT;
