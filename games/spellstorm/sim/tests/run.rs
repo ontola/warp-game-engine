@@ -514,3 +514,37 @@ fn the_boss_arena_shuts_when_the_boss_comes() {
     let q = w.pos(boss);
     assert!(w.level.progress_of(glam::Vec2::new(q.x, q.z)) > gate - 1.5, "the boss stays in its arena");
 }
+
+/// Joep (20 Dec): a monster that walks into the blade while it still
+/// sweeps is cut, once; the first tick's arc is not the whole swing.
+#[test]
+fn the_sword_cuts_what_walks_into_its_swing() {
+    use spellstorm::wizard::Pad;
+    let mut w = World::new(&[Seat::player(0, "Ann")], 3, Settings::default());
+    for _ in 0..10 { w.step(); }
+    w.run.encounters.clear();
+    for e in w.enemies.clone() { let hp = w.a(e).hp; w.take(e, hp + 1.0); }
+    for _ in 0..5 { w.step(); }
+    let id = w.wizards[0];
+    let me = w.pos(id);
+    w.spawn_enemy(spellstorm::enemy::kind("skeleton"), me + glam::Vec3::new(6.0, 0.0, 0.0), false, -1);
+    let e = *w.enemies.last().unwrap();
+    w.am(e).hp = 500.0;
+    w.am(e).max_hp = 500.0;
+    w.wiz_mut(id).input.aim = glam::Vec2::new(0.0, -1.0);
+    w.wiz_mut(id).input.held = 1 << Pad::RB;
+    w.step();
+    w.wiz_mut(id).input.held = 0;
+    assert!(!w.wiz(id).swung.contains(&e), "out of reach at the press");
+    let dir = w.wiz(id).swing_dir;
+    let mut sounds = 0;
+    for _ in 0..12 {
+        let p = w.pos(id) + dir * 1.1;
+        w.am(e).pos = p;
+        w.step();
+        sounds += w.events.iter().filter(|v| matches!(v, spellstorm::fx::Ev::Sound { key: "sword_hit", .. })).count();
+    }
+    assert_eq!(w.wiz(id).swung.iter().filter(|&&x| x == e).count(), 1, "cut once");
+    assert!(w.a(e).hp < 500.0, "the cut landed");
+    assert_eq!(sounds, 1, "one hit sound");
+}

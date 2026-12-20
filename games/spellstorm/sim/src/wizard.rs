@@ -233,6 +233,12 @@ pub struct Wizard {
     pub swing_t: f64,
     pub swing_cd: f64,
     pub swing_dir: Vec3,
+    /// Who this swing already cut: the blade is tested on every tick of the
+    /// swing, each monster at most once (Joep, 20 Dec: it went through
+    /// monsters that walked into it mid-swing without a hit).
+    pub swung: Vec<Id>,
+    /// This swing is an enchanted one (its late cuts hit with the enchant).
+    pub swing_enchanted: bool,
     pub cast_anim: f64,
     pub enchant: Option<Box<Spell>>,
     pub enchant_time: f64,
@@ -531,6 +537,7 @@ impl World {
         }
         if w.swing_t > 0.0 {
             self.deflect_sweep(id, w);
+            self.sword_sweep(id, w);
         }
         w.swing_t = (w.swing_t - dt).max(0.0);
         if w.swing_cd > 0.0 {
@@ -881,6 +888,8 @@ impl World {
         let el = if enchanted { w.enchant.as_ref().and_then(|e| e.primary) } else { None };
         self.sound_power(at, "swing", el, power);
         self.count("swings");
+        w.swung.clear();
+        w.swing_enchanted = enchanted;
         if enchanted {
             self.enchanted_swing(id, w);
         }
@@ -899,6 +908,7 @@ impl World {
                 continue;
             }
             first_hit.get_or_insert(ap);
+            w.swung.push(a);
             self.hit(
                 a,
                 &[(El::Earth, 1.0)],
@@ -948,6 +958,51 @@ impl World {
         if enchanted {
             let cost = b::enchant_swing(w.enchant.as_ref().unwrap());
             w.spend_enchant(cost);
+        }
+    }
+
+    /// The rest of a swing: a monster that comes into the arc while the
+    /// blade still sweeps is cut too, once (its first tick is melee's).
+    fn sword_sweep(&mut self, id: Id, w: &mut Wizard) {
+        let pos = self.pos(id);
+        let ench = if w.swing_enchanted { w.enchant.clone() } else { None };
+        let (reach, wide) = if ench.is_some() { (w.enchant_reach(), 0.2) } else { (swing_reach(), 0.0) };
+        let whet = self.mods(id).sword;
+        let touch = w.bolt_spell();
+        let mut cut = None;
+        // One meaty hit sound per swing (melee's, if it already cut).
+        let had = !w.swung.is_empty();
+        for a in self.living_enemies() {
+            if w.swung.contains(&a) {
+                continue;
+            }
+            let (ap, ar) = {
+                let ac = self.a(a);
+                (ac.pos, ac.radius)
+            };
+            let to = flat(ap - pos);
+            if to.length() > reach + ar || signed_angle(w.swing_dir, to).abs() > SWING_ARC + wide + ar.atan2(to.length().max(0.1)) {
+                continue;
+            }
+            w.swung.push(a);
+            cut.get_or_insert(ap);
+            let dir = to.normalize_or_zero();
+            match &ench {
+                Some(s) => {
+                    let mix = crate::world::mix_of(&s.counts);
+                    self.hit(a, &mix, b::ENCHANT_SWING, Some(id), dir, 1.0);
+                }
+                None => {
+                    self.hit(a, &[(El::Earth, 1.0)], 0.4 * whet, Some(id), dir, 1.0);
+                    self.strike(a, &touch, 2.5 * whet, id, dir);
+                    w.add_mana(b::MANA_PER_SWING);
+                }
+            }
+        }
+        if let Some(at) = cut.filter(|_| !had) {
+            let power = ench.as_ref().map_or(1.0, |e| enchant_power(&e.counts));
+            let el = ench.as_ref().and_then(|e| e.primary);
+            self.sound_power(at, "sword_hit", el, power);
         }
     }
 
@@ -1012,6 +1067,7 @@ impl World {
                 continue;
             }
             hits += 1;
+            w.swung.push(a);
             let dir = to.normalize_or_zero();
             self.hit(a, &mix, b::ENCHANT_SWING, Some(id), dir, 1.0);
             {
