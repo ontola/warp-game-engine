@@ -427,3 +427,22 @@ fn friendly_fire_off_sets_no_friend_alight() {
         }
     }
 }
+
+/// Joep (20 Dec): every tome taken restores its taker's full health.
+#[test]
+fn taking_a_tome_heals_fully() {
+    let mut w = World::new(&[Seat::player(0, "Ann")], 7, Settings::default());
+    let id = w.wizards[0];
+    w.skip_level();
+    let at = w.run.altars.first().expect("a shrine after the level").pos;
+    w.am(id).hp = 20.0;
+    for _ in 0..600 {
+        w.am(id).pos = at;
+        w.step();
+        if w.wiz(id).took.len() > 0 {
+            break;
+        }
+    }
+    assert!(!w.wiz(id).took.is_empty(), "the tome was taken");
+    assert!(w.a(id).hp >= w.a(id).max_hp - 1.0, "healed to full: {} of {}", w.a(id).hp, w.a(id).max_hp);
+}

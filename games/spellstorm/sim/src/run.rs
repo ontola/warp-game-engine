@@ -1272,6 +1272,11 @@ impl World {
                 let relic = a.relic;
                 self.wiz_mut(w).took.push(shrine);
                 self.give_relic(w, relic);
+                // Every tome taken heals its taker fully (Joep, 20 Dec).
+                {
+                    let mut t = self.am(w);
+                    t.hp = t.max_hp;
+                }
                 // A tome taken: a bright, rewarding flourish (Joep: it must
                 // sound cheerful, it is a big thing).
                 self.sound(apos, "relic", None);

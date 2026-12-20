@@ -63,7 +63,7 @@ everything it is likely to hit:
   and the dose drains a fifth of itself a second, so it fades instead of
   stopping (the last bit at 2 a second). Doses stack up to 150 on one
   monster. Nothing washes it off. No spell heals: health comes from blood
-  that monsters spill and jars hold.
+  that monsters spill and jars hold, and a tome taken heals fully.
 
 ### Damage that comes later counts less
 
@@ -243,6 +243,9 @@ A shrine offers one tome per wizard plus one. A tome changes numbers in a
 way you can say in one sentence; it never changes what a spell is. The list
 is in `mods/base/tomes.luau` (hot-reloads) and, as the built-in copy that
 `sim/tests/luau.rs` keeps equal to it, in `sim/src/relics.rs`.
+
+Taking a tome also heals its taker to full health (Joep, 20 Dec), so a
+shrine is a breather between fights.
 
 ### Only tomes you can use
 
