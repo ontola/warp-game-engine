@@ -1,0 +1,12 @@
+{
+  "size": [640, 360],
+  "steps": [
+    {"ticks": 60, "audio": "menu.wav"},
+    {"cmd": "play", "ticks": 420, "audio": "idle.wav"},
+    {"pads": 1, "device": "pad0", "triggers": [0,1], "ticks": 180, "audio": "thrust.wav"},
+    {"cmd": "boost 0 1.25", "device": "pad0", "triggers": [0,1], "ticks": 145, "audio": "boost.wav"},
+    {"ticks": 120, "audio": "coast.wav"},
+    {"cmd": "pause", "ticks": 60, "audio": "fade.wav"},
+    {"ticks": 60, "audio": "paused.wav", "expect": "/paused", "equals": true}
+  ]
+}

@@ -5821,6 +5821,7 @@ dependencies = [
  "android_logger",
  "app",
  "assets",
+ "audio",
  "fastnoise-lite",
  "flate2",
  "gdcompat",

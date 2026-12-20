@@ -336,6 +336,27 @@ cargo run --locked -p spaceracer-app --bin spaceracer -- --demo --seed 31 --play
 cargo run --locked -p spaceracer-app --bin spaceracer -- --script games/spaceracer/scenarios/native-race.json --out build/spaceracer-flow
 ```
 
+Desktop propulsion audio runs on Warp's audio callback. Each local ship has a
+turbine, throttle-driven exhaust and speed-dependent air rush. Boost pads and
+manual boosts trigger ignition, sustained thrust and a release vent. Pausing
+fades the engines out. Headless scripts can capture the same mix with an
+`audio` step. Run `scenarios/propulsion.json` with `--script` to capture
+idle, throttle, boost, coast and pause separately.
+
+The fan and compressor turn at different speeds. The compressor keeps spinning
+after throttle release. Rebuild the seven original mono stems in `app/sounds`
+with `python games/spaceracer/tools/render-jets.py` (NumPy) before compiling
+if you change the sound design. The executable embeds the WAVs.
+
+The desktop race mix shares the countdown and finish across all views.
+World effects use the closest local cockpit for distance and stereo placement.
+Run `scenarios/race-audio.json` with `--script` to capture the start sequence,
+six pickups in action, finish and pause. Regenerate the 19 effects
+in `app/sounds/cues` with `python games/spaceracer/tools/render-cues.py`
+(Windows, NumPy, Windows PowerShell and Microsoft Zira Desktop for the
+processed English countdown). Speech is baked into the game at build time.
+The combined audio output is limited to -2 dBFS.
+
 Windows packaging (builds only, does not launch or stop another game):
 
 ```powershell
