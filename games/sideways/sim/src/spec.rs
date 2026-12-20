@@ -48,10 +48,11 @@ mod tests {
     /// The shipped cars with base's two tyre scales set (None: left out).
     fn configured(grip: Option<&str>, lateral: Option<&str>) -> Result<Cars, String> {
         let mut text = DEFAULT_CARS.to_string();
-        for (line, value) in [("tyre_grip_scale = 1.0,", grip), ("lateral_peak_scale = 1.0,", lateral)] {
-            assert!(text.contains(line));
-            let key = line.split(' ').next().unwrap();
-            text = text.replace(line, &value.map(|v| format!("{key} = {v},")).unwrap_or_default());
+        for (key, value) in [("tyre_grip_scale", grip), ("lateral_peak_scale", lateral)] {
+            // Whatever the shipped number is: it is tuned by feel.
+            let start = text.find(&format!("{key} = ")).expect("base sets it");
+            let end = start + text[start..].find(',').unwrap() + 1;
+            text.replace_range(start..end, &value.map(|v| format!("{key} = {v},")).unwrap_or_default());
         }
         Cars::parse(&text)
     }
