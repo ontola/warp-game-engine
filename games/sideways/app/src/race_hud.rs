@@ -2,6 +2,8 @@
 //! Layout follows src/hud.gd. Each viewport owns its clipping rectangle, while
 //! text-cache identities follow the car when couch order changes.
 
+use super::controls::Keys;
+use app::Device;
 use render::hud::{FontFace, HudDrawList, TextAlign, TextRun};
 use sideways::race::Race;
 use sideways::stage::Note;
@@ -79,6 +81,16 @@ impl<'a> Painter<'a> {
     fn triangle(&mut self, points: [[f32; 2]; 3], color: [f32; 4]) {
         let points = points.map(|p| self.point(p));
         self.draw.triangle(points, color, self.panel.clip);
+    }
+    /// The button of `device` as the house glyph, centred on `at`.
+    fn button(&mut self, slot: u64, device: Device, button: &str, at: [f32; 2], size: f32) {
+        let pad = matches!(device, Device::Pad(_));
+        let label = app::key_label(device, button).map_or_else(|| button.to_uppercase(), str::to_owned);
+        let [x, y] = self.point(at);
+        let size = size * self.panel.scale;
+        let left = x - Keys::width(&label, pad, size) * 0.5;
+        let id = self.panel.car as u64 * 100 + slot;
+        Keys { draw: self.draw, id, clip: self.panel.clip }.glyph(&label, pad, left, y, size);
     }
     fn text(&mut self, slot: u64, text: impl Into<String>, r: [f32; 4], font_size: f32, color: [u8; 4], font: FontFace, align: TextAlign) {
         let position = self.point([r[0], r[1]]);
@@ -173,7 +185,9 @@ fn pace_note(p: &mut Painter<'_>, note: &Note, slot: usize, origin: [f32; 2], al
 /// `view_order` and `names` use canonical Race.players indices, not seat tokens.
 /// Rectangles and explicit output size are physical pixels. No glyph shaping or
 /// texture allocation happens here; the renderer caches stable TextRun IDs.
-pub fn build(race: &Race, view_order: &[usize], rects: &[[u32; 4]], names: &[String], paused: bool, size: [u32; 2]) -> HudDrawList {
+/// `devices` is what each car is driven with (a pad where it has none), for
+/// the buttons the HUD shows.
+pub fn build(race: &Race, view_order: &[usize], rects: &[[u32; 4]], names: &[String], devices: &[Device], paused: bool, size: [u32; 2]) -> HudDrawList {
     let mut draw = HudDrawList::new(size);
     let order = standings(race);
     for panel in panels(view_order, rects, race.players.len(), size) {
@@ -242,7 +256,8 @@ pub fn build(race: &Race, view_order: &[usize], rects: &[[u32; 4]], names: &[Str
         if player.off_track > 1.2 && !player.finished && !player.rival {
             let x = (w - 360.0) * 0.5; let y = h - pad - 68.0;
             p.rect([x, y, 360.0, 56.0], PLATE);
-            p.text(9, "X", [x + 18.0, y + 7.0, 36.0, 44.0], 34.0, AMBER, FontFace::Body, TextAlign::Center);
+            // The button itself, as the pause menu draws it: a pad's blue X or a key.
+            p.button(9, devices.get(index).copied().unwrap_or(Device::Pad(0)), "x", [x + 36.0, y + 28.0], 29.0);
             p.text(8, "Back on the road", [x + 67.0, y + 10.0, 280.0, 40.0], 30.0, WHITE, FontFace::Body, TextAlign::Left);
         }
 
@@ -333,7 +348,7 @@ mod tests {
         let mut race = Race::new(1, settings, sideways::spec::Cars::load(None).unwrap());
         let names = vec!["Zoë".into(), "Αλέξης Борис".into()];
         let rects = [[0, 0, 1920, 1080], [1920, 0, 1920, 1080]];
-        let hud = |race: &Race, paused| build(race, &[1, 0], &rects, &names, paused, [3840, 1080]);
+        let hud = |race: &Race, paused| build(race, &[1, 0], &rects, &names, &[], paused, [3840, 1080]);
         race.phase = "countdown"; race.clock = -2.2;
         let countdown = hud(&race, false);
         assert!(countdown.text.iter().any(|t| t.id == 130 && t.text == "3"));
@@ -344,6 +359,10 @@ mod tests {
         let recovery = hud(&race, false);
         assert!(recovery.text.iter().any(|t| t.id == 108 && t.text == "Back on the road"));
         assert!(recovery.text.iter().any(|t| t.id == 107 && t.text == "HB"));
+        // Reset is a button: dark X on a pad's disc, or the keyboard's own key.
+        assert!(recovery.text.iter().any(|t| t.id == 109 && t.text == "X" && t.color != AMBER));
+        let keys = build(&race, &[1, 0], &rects, &names, &[Device::Pad(0), Device::Keyboard], false, [3840, 1080]);
+        assert!(keys.text.iter().any(|t| t.id == 109 && t.text == "R"));
         race.players[1].finished = true; race.players[1].time = 59.999;
         let finished = hud(&race, false);
         assert!(finished.text.iter().any(|t| t.id == 131 && t.text.contains("P1")));
