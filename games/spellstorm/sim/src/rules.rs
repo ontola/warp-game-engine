@@ -29,7 +29,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 /// The base modules, for a binary run away from the repository.
-pub const BUILTIN: &[(&str, &str)] = &[("base/biomes.luau", include_str!("../../mods/base/biomes.luau")), ("base/monsters.luau", include_str!("../../mods/base/monsters.luau")), ("base/spells.luau", include_str!("../../mods/base/spells.luau")), ("base/tomes.luau", include_str!("../../mods/base/tomes.luau"))];
+pub const BUILTIN: &[(&str, &str)] = &[("base/biomes.luau", include_str!("../../mods/base/biomes.luau")), ("base/calm_mana.luau", include_str!("../../mods/base/calm_mana.luau")), ("base/monsters.luau", include_str!("../../mods/base/monsters.luau")), ("base/spells.luau", include_str!("../../mods/base/spells.luau")), ("base/tomes.luau", include_str!("../../mods/base/tomes.luau"))];
 
 /// Methods on `g`, the live world during a hook: name, Luau signature, what
 /// it does (README.md lists them).
