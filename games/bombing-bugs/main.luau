@@ -568,6 +568,24 @@ local function draw()
 			outlined(label, x + used, y + 2 * u, size, "#fff3ce", "#3d3928", floor(4 * u + 0.5))
 		end
 	end
+	-- Over every remote bomb, the button that sets it off: its owner's own (a pad's
+	-- B or their key) with their face beside it, so nobody presses for another's.
+	if G.phase == "play" then
+		for _, b in sim.bombs do
+			local p = sim.bugs[b.owner]
+			local v = garden.bombs[b.id]
+			if not (b.remote and v and p and p.human and p.alive) then continue end
+			local px, py = hud.project(v.root.pos + vec(0, 0.95, 0))
+			if not px or not py then continue end
+			local size = 24 * u
+			local grown = clamp(b.age / 0.18, 0, 1)
+			local y = py - size - (4 + 3 * sin(clock * 5)) * u
+			hud.tilt(px, y + size * 0.5, 0, max(grown, 0.01))
+			local faced = hud.face(p.id, px - size - 1 * u, y, size)
+			hud.button(p.id, "B", if faced then px + 1 * u else px - size * 0.5, y, size)
+			hud.tilt()
+		end
+	end
 	-- Pops up with a little overshoot, drifts up over the bug's head, then fades.
 	for _, pp in G.popups do
 		local v = views[pp.who]
