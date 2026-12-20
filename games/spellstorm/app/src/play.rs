@@ -674,26 +674,41 @@ impl Spellstorm {
     /// as the run begins (behind the ending's white).
     #[cfg(not(target_arch = "wasm32"))]
     fn build_ahead(&mut self, frame: &mut Frame) {
-        let ending = self.world.run.ending_t();
-        if ending.is_some_and(|t| t > 1.0) && self.ahead.is_none() && self.built {
+        use spellstorm::run::State;
+        let r = &self.world.run;
+        let ending = r.ending_t();
+        // What comes next, built on a helper thread while the party is
+        // still here, so going on never freezes the picture (Joep's rule):
+        // the next run during the ending, the next level once its portal
+        // is up (a level is its biome and the run's seed, nothing else).
+        let next_run = ending.is_some_and(|t| t > 1.0);
+        let next_level = r.state == State::Cleared && r.portal.is_some() && r.biome_index + 1 < spellstorm::biome::biomes().len();
+        if (next_run || next_level) && self.ahead.is_none() && self.built {
             let snap = self.world.save_frame();
             let gpu = frame.gpu.clone();
             self.ahead = Some(std::thread::spawn(move || {
                 let mut w = World::new(&[], 0, Settings::default());
                 w.load_frame(&snap);
-                w.new_run();
+                if next_run {
+                    w.new_run();
+                } else {
+                    w.run.biome_index += 1;
+                    w.enter_level();
+                }
                 let mut v = View::new(Kits::load(None)?);
                 v.build(&w)?;
                 let r = render::Renderer::with_generated_streaming(&gpu, &v.scene, &v.light, false);
                 Ok((v, r))
             }));
         }
-        if ending.is_some() {
+        // Used once the world is on the new level and the build is done; if
+        // it isn't done yet the loading screen builds it as before.
+        if !self.view.new_level(&self.world) {
             return;
         }
         let Some(h) = self.ahead.take() else { return };
-        // The new run is on: take what was made if it is its level.
-        if !self.view.new_level(&self.world) || !h.is_finished() {
+        if !h.is_finished() {
+            eprintln!("spellstorm: the scene built ahead was not ready in time");
             return;
         }
         match h.join() {
@@ -702,10 +717,11 @@ impl Spellstorm {
                 self.renderer_ahead = Some(r);
                 self.built = false;
                 self.prebuilt = true;
-                eprintln!("spellstorm: next run's scene was built ahead");
+                eprintln!("spellstorm: the next scene was built ahead");
             }
+            Ok(Ok(_)) => eprintln!("spellstorm: the scene built ahead was for another level"),
             Ok(Err(e)) => eprintln!("spellstorm: building ahead failed: {e}"),
-            _ => {}
+            Err(_) => eprintln!("spellstorm: building ahead panicked"),
         }
     }
 
