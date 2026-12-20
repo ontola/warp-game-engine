@@ -62,6 +62,13 @@ impl Cache {
         Self{directory}
     }
 
+    /// The entry key for this source and settings, without reading anything;
+    /// None when the cache is off or the settings cannot be cached.
+    pub fn key_of(&self,source:Option<&RgbaImage>,settings:Settings)->Option<Key> {
+        self.directory.as_ref()?;settings.byte_count()?;
+        Some(key(source,settings,algorithm_fingerprint()))
+    }
+
     pub fn load(&self,source:Option<&RgbaImage>,settings:Settings,profile:bool,stats:&mut TextureCacheProfile)
         ->(Option<Vec<RgbaImage>>,Option<Key>) {
         let Some(directory)=self.directory.as_ref() else{return(None,None);};
@@ -126,6 +133,34 @@ impl Cache {
             result
         })();
     }
+}
+
+/// A generated layer (a Warp Human's face) by what makes it: the scene's
+/// name for the layer, its small preview (painted by the same recipe, so it
+/// changes when a trait does) and the executable that bakes it (any engine
+/// change is a new build). Baking WTA's faces took 71 s of every start on
+/// the ManCave; a hit skips the bake, its mips and its compression.
+/// None when the executable cannot be identified (then nothing is cached).
+pub(crate) fn generated_key(name:&str,preview:&RgbaImage,preview_normal:Option<&RgbaImage>,settings:Settings)->Option<Key> {
+    static BUILD:OnceLock<Option<[u8;32]>>=OnceLock::new();
+    let build=BUILD.get_or_init(|| {
+        let exe=std::env::current_exe().ok()?;let meta=fs::metadata(&exe).ok()?;
+        let modified=meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+        let mut h=Sha256::new();h.update(exe.to_string_lossy().as_bytes());h.update(meta.len().to_le_bytes());
+        h.update(modified.as_nanos().to_le_bytes());Some(h.finalize().into())
+    }).as_ref()?;
+    settings.byte_count()?;
+    let mut h=Sha256::new();h.update(b"warp-generated-texture");h.update(build);h.update(algorithm_fingerprint());
+    h.update((name.len()as u64).to_le_bytes());h.update(name.as_bytes());
+    for image in [Some(preview),preview_normal] {
+        match image {
+            Some(i)=>{h.update([1]);h.update(i.width().to_le_bytes());h.update(i.height().to_le_bytes());h.update(i.as_raw());}
+            None=>h.update([0]),
+        }
+    }
+    h.update(settings.size.to_le_bytes());h.update([settings.format_code().unwrap_or(0)]);
+    h.update(settings.fill);h.update([settings.preserve_alpha as u8,settings.linear_cutout_rgb as u8]);
+    Some(Key(h.finalize().into()))
 }
 
 fn algorithm_fingerprint()->&'static [u8;32] {

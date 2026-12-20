@@ -23,7 +23,7 @@ startup. Image decoding happens in scene construction before this constructor.
 - Other platforms: `$XDG_CACHE_HOME/warp/texture-mips-v1`, falling back to
   `$HOME/.cache/warp/texture-mips-v1`.
 - Entries are reconstructible and may be removed while the game is closed.
-  All games share a 1536 MiB budget for processed textures and a separate
+  All games share a 6 GiB budget for processed textures and a separate
   512 MiB budget for Vulkan pipelines. A background worker checks each default
   directory on first use and after writes. Above budget it removes the oldest
   generated files first, targeting 87.5% of the budget to leave room for more.
@@ -34,9 +34,20 @@ startup. Image decoding happens in scene construction before this constructor.
   only to the default directories.
 
 When the texture arrays are BC7 ([materials](materials.md#compression)),
-the encoded blocks of a layer are a second entry (`WRPBLK01` header, same
-length and checksum checks) under a key derived from its mips' key and the
-encoder settings, so a warm start reads blocks instead of encoding them.
+a layer keeps only its encoded blocks (`WRPBLK01` header, same length and
+checksum checks) under a key derived from its mips' key and the encoder
+settings: a warm start looks the blocks up first and reads neither mips nor
+source processing. RGBA8 arrays (browser, phones, screen layers) keep the
+mips. Until 20 December 2026 BC7 layers kept both, four times the bytes:
+Warp Theft Auto's 170 layers alone outgrew the old 1.5 GiB budget, so each
+start evicted what the next needed and rebuilt every layer (21 s of albedo
+on the ManCave).
+
+Generated layers (Warp Humans' faces, `Scene::generated_textures`) are cached
+the same way under a key of the layer's name, its small preview (painted by
+the same recipe, so a changed trait changes it), the settings and the
+executable (path, size, modification time): a new build bakes them again
+once. A hit skips the bake itself, which took 71 s of every WTA start.
 
 A SHA-256 key includes decoded source pixels and dimensions (or explicit missing
 source), output size, UNORM versus sRGB, fallback colour, cutout alpha policy,

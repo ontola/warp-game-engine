@@ -86,7 +86,7 @@ with a number.
 ## Renderer core
 
 The default native [disk caches](processed-texture-cache.md) share a budget
-across games of 1536 MiB for processed textures and 512 MiB for Vulkan
+across games of 6 GiB for processed textures (BC7 layers keep only their blocks; generated faces are cached by recipe) and 512 MiB for Vulkan
 pipelines. Background cleanup leaves developer-specified cache directories alone.
 
 Games can opt into [artist lighting and per-view image effects](materials.md#artist-lighting-and-image-effects). The Painted Meadow example uses both.

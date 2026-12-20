@@ -2112,12 +2112,20 @@ fn texture_array_built(gpu: &Gpu, label: &'static str, images: &[Option<&image::
         let settings=crate::texture_cache::Settings{size,format,fill,preserve_alpha,linear_cutout_rgb};
         let total=enabled.then(web_time::Instant::now);
         let mut cache_profile=crate::startup_profile::TextureCacheProfile::default();
-        let (cached,key)=cache.load(src,settings,enabled,&mut cache_profile);
+        let source_size=src.map_or([0,0],|s|[s.width(),s.height()]);
+        if let Some(out)=crate::texture_stream::cached_blocks(cache.key_of(src,settings),size,encoding,&cache) {
+            cache_profile.enabled=true;cache_profile.hits=1;
+            let timing=crate::startup_profile::TextureLayerProfile{layer,source_size,output_bytes:out.iter().map(|i|i.len()as u64).sum(),
+                total_cpu_ms:crate::startup_profile::elapsed(total),cache:cache_profile,..Default::default()};
+            return (out,timing);
+        }
+        let mips_cached=crate::texture_stream::caches_mips(encoding);
+        let (cached,key)=if mips_cached {cache.load(src,settings,enabled,&mut cache_profile)} else {(None,cache.key_of(src,settings))};
         let (out,mut timing)=if let Some(out)=cached {
             (out,crate::startup_profile::TextureLayerProfile{layer,source_size:src.map_or([0,0],|s|[s.width(),s.height()]),..Default::default()})
         } else {
             let (out,timing)=texture_mips::build(src,settings,enabled,layer);
-            if let Some(key)=key {cache.store(key,settings,&out,enabled,&mut cache_profile);}
+            if mips_cached && let Some(key)=key {cache.store(key,settings,&out,enabled,&mut cache_profile);}
             (out,timing)
         };
         let out=crate::texture_stream::encode(out,encoding,key,&cache);
@@ -2129,12 +2137,27 @@ fn texture_array_built(gpu: &Gpu, label: &'static str, images: &[Option<&image::
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     // Linear RGBA scratch is 16 bytes/texel, plus resize/frontier storage.
     // Bound transient CPU memory while building large cutout colour arrays.
-    let threads = if format == wgpu::TextureFormat::Rgba8UnormSrgb { threads.min(4) } else { threads };
+    // Six of them (about 0.5 GB at 2048 texels) instead of four: Warp Theft
+    // Auto's 72 colour layers took 21 s on four of the ManCave's 24 threads.
+    let threads = if format == wgpu::TextureFormat::Rgba8UnormSrgb { threads.min(6) } else { threads };
     let build_start=enabled.then(web_time::Instant::now);
+    // Workers take the next layer as they finish one: a cached layer takes
+    // milliseconds and a rebuilt one seconds, so fixed shares left most
+    // workers idle while one ground through its misses.
+    let next = std::sync::atomic::AtomicUsize::new(0);
     let chains: Vec<(Vec<Vec<u8>>,crate::startup_profile::TextureLayerProfile)> = crate::par::scope(|sc| {
-        let per = images.len().div_ceil(threads).max(1);
-        let handles: Vec<_> = images.chunks(per).enumerate().map(|(chunk, part)| sc.spawn(move || part.iter().enumerate().map(|(index, i)| chain(*i, cutout_layers.get(chunk * per + index).copied().unwrap_or(false),chunk*per+index)).collect::<Vec<_>>())).collect();
-        handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        let (next, chain) = (&next, &chain);
+        let handles: Vec<_> = (0..threads.min(images.len()).max(1)).map(|_| sc.spawn(move || {
+            let mut done = Vec::new();
+            loop {
+                let layer = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(image) = images.get(layer) else { break done };
+                done.push((layer, chain(*image, cutout_layers.get(layer).copied().unwrap_or(false), layer)));
+            }
+        })).collect();
+        let mut all: Vec<_> = handles.into_iter().flat_map(|h| h.join().unwrap()).collect();
+        all.sort_by_key(|(layer, _)| *layer);
+        all.into_iter().map(|(_, c)| c).collect()
     });
     let build_wall_ms=crate::startup_profile::elapsed(build_start);
     let upload_start=enabled.then(web_time::Instant::now);
@@ -2810,31 +2833,54 @@ impl Renderer {
         let settings = |size, format, fill, preserve_alpha| crate::texture_cache::Settings { size, format, fill, preserve_alpha, linear_cutout_rgb };
         let encodings = [albedo_encoding, encoding];
         let mut jobs = Vec::new();
+        let mut baked_now = Vec::new();
         for (l, t) in scene.textures.iter().enumerate() {
             let layer = l as u32;
             let generate = scene.generated_textures.get(&layer).cloned();
             if pipelines_only || (!streamed[l] && generate.is_none()) { continue; }
             let (rgba, normal) = if generate.is_some() { (None, None) } else { (Some(t.rgba.clone()), t.normal.clone()) };
             let normal_settings = settings(normal_size, wgpu::TextureFormat::Rgba8Unorm, [128, 128, 255, 255], false);
+            let albedo_settings = settings(albedo_size, wgpu::TextureFormat::Rgba8UnormSrgb, [255; 4], cutout_layers[l]);
+            // A generated layer is cached by its recipe (name, preview, build).
+            let key = |s| generate.as_ref().and_then(|_| crate::texture_cache::generated_key(&t.name, &t.rgba, t.normal.as_ref(), s));
             // Non-streamed material maps were already uploaded with the ordinary normals.
             let material = material_maps[l].filter(|_| streamed[l]).map(|at| crate::texture_stream::Job {
-                source: t.orm.clone(), array_layer: at, settings: normal_settings,
+                source: t.orm.clone(), array_layer: at, settings: normal_settings, key: None,
             });
             let job = crate::texture_stream::LayerJobs {
-                layer, generate,
-                albedo: crate::texture_stream::Job { source: rgba, array_layer: layer,
-                    settings: settings(albedo_size, wgpu::TextureFormat::Rgba8UnormSrgb, [255; 4], cutout_layers[l]) },
-                normal: crate::texture_stream::Job { source: normal, array_layer: layer, settings: normal_settings },
-                material,
+                albedo: crate::texture_stream::Job { source: rgba, array_layer: layer, settings: albedo_settings, key: key(albedo_settings) },
+                normal: crate::texture_stream::Job { source: normal, array_layer: layer, settings: normal_settings, key: key(normal_settings) },
+                layer, generate, material,
             };
-            if streamed[l] {
-                jobs.push(job);
-            } else {
-                job.build(encodings).upload(gpu, &albedo, &normals, encodings);
-                // Start the transfer now so staging for all generated layers
-                // does not pile up until the first frame's submission.
-                gpu.queue.submit([]);
-            }
+            if streamed[l] { jobs.push(job); } else { baked_now.push(job); }
+        }
+        // Generated layers wanted at creation (headless captures) bake on
+        // several workers: each face bake is mostly serial (fitting, settling,
+        // normals), and WTA's took 71 s one after another on the ManCave.
+        // Each one uploads as it is done, so staging never piles up.
+        #[cfg(target_arch = "wasm32")]
+        for job in baked_now.drain(..) {
+            job.build(encodings).upload(gpu, &albedo, &normals, encodings);
+            gpu.queue.submit([]);
+        }
+        if !baked_now.is_empty() {
+            let workers = crate::par::workers().div_ceil(3).clamp(1, 8).min(baked_now.len());
+            let queue = std::sync::Mutex::new(baked_now.into_iter());
+            let (send, done) = std::sync::mpsc::sync_channel::<crate::texture_stream::Ready>(workers);
+            crate::par::scope(|sc| {
+                for _ in 0..workers {
+                    let (queue, send) = (&queue, send.clone());
+                    sc.spawn(move || loop {
+                        let Some(job) = queue.lock().unwrap().next() else { break };
+                        if send.send(job.build(encodings)).is_err() { break; }
+                    });
+                }
+                drop(send);
+                for ready in done {
+                    ready.upload(gpu, &albedo, &normals, encodings);
+                    gpu.queue.submit([]);
+                }
+            });
         }
         let texture_stream = (!jobs.is_empty()).then(|| crate::texture_stream::Stream::start(jobs, encodings, material_maps));
         let normals_view = normals.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });

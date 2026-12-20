@@ -72,13 +72,35 @@ fn bc7(mip: &RgbaImage, alpha: bool) -> Vec<u8> {
     blocks
 }
 
+/// Derived cache keys of the two BC7 presets: with alpha, opaque.
+const BLOCK_TAGS: [&[u8]; 2] = [b"bc7 alpha_ultrafast v1", b"bc7 opaque_ultra_fast v1"];
+
+/// A processed chain's compressed blocks straight from the cache, without
+/// reading (or building) its mips: a chain of `size` texels down to one.
+/// A compressed layer keeps only its blocks in the cache (a quarter of its
+/// RGBA8 mips): Warp Theft Auto's 170 layers of mips alone were larger than
+/// the cache budget, so every start evicted what the next one needed and
+/// rebuilt all of them (20 December 2026).
+pub(crate) fn cached_blocks(key: Option<crate::texture_cache::Key>, size: u32, encoding: Encoding, cache: &crate::texture_cache::Cache) -> Option<Vec<Vec<u8>>> {
+    if encoding == Encoding::Rgba8 { return None; }
+    let key = key?;
+    let sizes: Vec<usize> = (0..=size.ilog2()).map(|m| mip_bytes(size >> m, encoding)).collect();
+    let blocks = BLOCK_TAGS.iter().find_map(|tag| cache.load_blocks(key.derived(tag), sizes.iter().sum()))?;
+    let mut at = 0;
+    Some(sizes.iter().map(|&n| { at += n; blocks[at - n..at].to_vec() }).collect())
+}
+
+/// Whether the mips themselves belong in the cache: only where they are
+/// uploaded as they are (compressed layers keep their blocks instead).
+pub(crate) fn caches_mips(encoding: Encoding) -> bool { encoding == Encoding::Rgba8 }
+
 /// Upload-ready bytes of a processed chain, from its largest mip down.
 /// With a cache key, compressed blocks are read from and kept in the cache.
 pub(crate) fn encode(chain: Vec<RgbaImage>, encoding: Encoding, key: Option<crate::texture_cache::Key>, cache: &crate::texture_cache::Cache) -> Vec<Vec<u8>> {
     if encoding == Encoding::Rgba8 { return chain.into_iter().map(|m| m.into_raw()).collect(); }
     let sizes: Vec<usize> = chain.iter().map(|m| mip_bytes(m.width(), encoding)).collect();
     let alpha = chain.first().is_some_and(|m| m.pixels().any(|p| p[3] != 255));
-    let key = key.map(|k| k.derived(if alpha { b"bc7 alpha_ultrafast v1" } else { b"bc7 opaque_ultra_fast v1" }));
+    let key = key.map(|k| k.derived(BLOCK_TAGS[usize::from(!alpha)]));
     if let Some(blocks) = key.and_then(|k| cache.load_blocks(k, sizes.iter().sum())) {
         let mut at = 0;
         return sizes.iter().map(|&n| { at += n; blocks[at - n..at].to_vec() }).collect();
@@ -112,6 +134,9 @@ pub(crate) struct Job {
     pub source: Option<RgbaImage>,
     pub array_layer: u32,
     pub settings: crate::texture_cache::Settings,
+    /// The cache key of a generated layer's result (`texture_cache::generated_key`),
+    /// used in place of one from the source, which only exists once baked.
+    pub key: Option<crate::texture_cache::Key>,
 }
 
 impl Job {
@@ -119,13 +144,18 @@ impl Job {
         let cache = crate::texture_cache::Cache::from_env();
         let mut stats = Default::default();
         let source = self.source.as_ref();
-        let (cached, key) = cache.load(source, self.settings, false, &mut stats);
+        let own = self.key.filter(|_| !caches_mips(encoding));
+        let key = own.or_else(|| cache.key_of(source, self.settings));
+        if let Some(levels) = cached_blocks(key, self.settings.size, encoding, &cache) {
+            return (self.array_layer, levels);
+        }
+        let (cached, key) = if caches_mips(encoding) { cache.load(source, self.settings, false, &mut stats) } else { (None, key) };
         let chain = cached.unwrap_or_else(|| {
             let (chain, _t) = crate::frame::texture_mips::build(source, self.settings, cfg!(target_arch = "wasm32"), self.array_layer as usize);
             #[cfg(target_arch = "wasm32")]
             DETAIL.with(|d| { use std::fmt::Write; let _ = write!(d.borrow_mut(), " [{}px from {}x{}: resize {:.0}, alpha {:.0}, mips {:.0}, coverage {:.0}, copies {:.0}, linear rgb {:.0} ms]",
                 self.settings.size, _t.source_size[0], _t.source_size[1], _t.base_resize_ms, _t.alpha_analysis_ms, _t.mip_resize_ms, _t.coverage_ms, _t.chain_copy_ms, _t.linear_rgb_ms); });
-            if let Some(key) = key { cache.store(key, self.settings, &chain, false, &mut stats); }
+            if caches_mips(encoding) && let Some(key) = key { cache.store(key, self.settings, &chain, false, &mut stats); }
             chain
         });
         drop(self.source);
@@ -149,7 +179,17 @@ pub(crate) struct LayerJobs {
 }
 
 impl LayerJobs {
+    /// A generated layer baked by an earlier start of the same build.
+    fn cached(&self, encoding: [Encoding; 2]) -> Option<Ready> {
+        if self.generate.is_none() || self.material.is_some() { return None; }
+        let cache = crate::texture_cache::Cache::from_env();
+        let albedo = cached_blocks(self.albedo.key, self.albedo.settings.size, encoding[0], &cache)?;
+        let normal = cached_blocks(self.normal.key, self.normal.settings.size, encoding[1], &cache)?;
+        Some(Ready { layer: self.layer, albedo: (self.albedo.array_layer, albedo), normal: (self.normal.array_layer, normal), material: None })
+    }
+
     pub fn build(mut self, encoding: [Encoding; 2]) -> Ready {
+        if let Some(ready) = self.cached(encoding) { return ready; }
         if let Some(generate) = self.generate {
             #[cfg(target_arch = "wasm32")]
             let t = web_time::Instant::now();
@@ -335,7 +375,7 @@ mod tests {
             size: 4, format: wgpu::TextureFormat::Rgba8Unorm, fill: [255; 4],
             preserve_alpha: false, linear_cutout_rgb: false,
         };
-        let job = |layer, source| Job { array_layer: layer, settings, source };
+        let job = |layer, source| Job { array_layer: layer, settings, source, key: None };
         let layer = |generate, a, n| LayerJobs {
             layer: 2, generate, albedo: job(2, a), normal: job(2, n),
             material: Some(job(5, Some(material.clone()))),

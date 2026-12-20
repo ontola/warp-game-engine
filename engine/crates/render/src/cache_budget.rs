@@ -9,7 +9,10 @@ use std::{
 };
 
 const MIB: u64 = 1024 * 1024;
-pub(crate) static TEXTURES: Budget = Budget::new("mips", 1536 * MIB);
+// Shared by every game. Warp Theft Auto alone keeps about 1 GB of BC7
+// blocks; at 1.5 GB (and mips beside the blocks) its starts evicted each
+// other and rebuilt every layer (20 December 2026).
+pub(crate) static TEXTURES: Budget = Budget::new("mips", 6 * 1024 * MIB);
 pub(crate) static PIPELINES: Budget = Budget::new("wgpu-cache", 512 * MIB);
 
 pub(crate) struct Budget {
