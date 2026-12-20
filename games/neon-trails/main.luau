@@ -280,6 +280,7 @@ local function step()
 				if score_of(r.id) >= WIN and p and not state.winner then
 					state.winner = p.name
 					state.winner_color = p.color
+					state.winner_id = p.id
 					game.log(p.name .. " won Neon Trails")
 					game.finish()
 				end
@@ -342,6 +343,20 @@ local function tick(dt, input)
 	end
 end
 
+-- A player's lobby face with their name after it, centred on x. Without a
+-- face (a bot) just the name.
+local function name_tag(p, x, y, size, backed)
+	local w = hud.size()
+	local tw = hud.measure(p.name, size)
+	local fs = size * 1.7
+	local gap = size * 0.25
+	local full = if p.bot then tw else fs + gap + tw
+	x = math.clamp(x - full / 2, size * 0.4, w - full - size * 0.4)
+	if backed then hud.box(x - size * 0.3, y - size * 0.4, full + size * 0.6, size * 1.8, { 0, 0, 0, 0.6 }) end
+	if not p.bot and hud.face(p.id, x, y - size * 0.4, fs) then x += fs + gap end
+	hud.text(p.name, x, y, { size = size, color = p.color })
+end
+
 local function draw()
 	local w, h = hud.size()
 	local s = hud.unit()
@@ -354,25 +369,26 @@ local function draw()
 		local p = r.alive and players.get(r.id)
 		local x, y = hud.project(glide(r) + vector.create(0, 0.6, 0))
 		if p and x and y then
-			local size = 22 * s
-			local tw = hud.measure(p.name, size)
-			x = math.clamp(x - tw / 2, 4 * s, w - tw - 4 * s)
-			y -= 40 * s
-			hud.box(x - 6 * s, y - 2 * s, tw + 12 * s, size + 6 * s, { 0, 0, 0, 0.6 })
-			hud.text(p.name, x, y, { size = size, color = p.color })
+			name_tag(p, x, y - 44 * s, 22 * s, true)
 		end
 	end
 	for i, p in list do
 		local x = (i - 1) * slot
-		hud.text(p.name, x, 14 * s, { size = 24 * s, align = "center", width = slot, color = p.color })
+		name_tag(p, x + slot / 2, 14 * s, 24 * s, false)
 		hud.text(tostring(score_of(p.id)), x, 40 * s, { size = 44 * s, align = "center", width = slot, color = p.color })
 	end
 	if state.winner then
 		-- Across the screen, in the winner's colour; a long name shrinks to fit.
 		local name = string.upper(state.winner) .. "!"
 		local big = 150 * s * (1 + 0.03 * math.sin(game.time() * 4))
-		local size = math.min(big, big * w * 0.9 / math.max(hud.measure(name, big), 1))
+		local size = math.min(big, big * w * 0.52 / math.max(hud.measure(name, big), 1))
 		hud.box(0, h * 0.5 - 150 * s, w, 330 * s, { 0, 0, 0, 0.55 })
+		-- The winner's face, large, on both sides of the text.
+		if state.winner_id and players.get(state.winner_id) then
+			local f = 230 * s
+			hud.face(state.winner_id, w * 0.14 - f / 2, h * 0.5 - f * 0.45, f)
+			hud.face(state.winner_id, w * 0.86 - f / 2, h * 0.5 - f * 0.45, f)
+		end
 		hud.text("GEFELICITEERD", 0, h * 0.5 - 135 * s, { size = 92 * s, align = "center", width = w })
 		hud.text(name, 0, h * 0.5 + 30 * s - size * 0.5, { size = size, align = "center", width = w, color = state.winner_color })
 		hud.text("PRESS A TO PLAY AGAIN", 0, h * 0.5 + 130 * s, { size = 28 * s, align = "center", width = w, color = { 0.8, 0.9, 1, 0.85 } })
