@@ -591,6 +591,14 @@ pub(crate) fn hitch(what: &str, since: web_time::Instant) {
     if ms >= limit { eprintln!("hitch: {what} {ms:.0} ms"); }
 }
 
+/// The card timer is about to run out: the app then picks the highlighted
+/// card. A client does so a little early, for the trip to the host. One human
+/// alone has no timer.
+fn pick_runs_out(world: &World, age: f64, client: bool) -> bool {
+    let early = if client { 0.25 } else { 2.0 * DT as f64 };
+    world.players.iter().filter(|p| !p.bot).count() > 1 && age + early >= world.card_pick_seconds
+}
+
 /// A blackout round (Godot `game.gd`: ambient, sun and fill to zero, a
 /// near-black sky, no fog): only the flashlights and the emissive accents
 /// light the arena, exposed for them.
@@ -1212,6 +1220,10 @@ impl app::Game for Gg {
                     self.menus[k].focus = hit;
                     if pointer.pressed { i.pick = Some(hit as u8); }
                 }
+            }
+            // Out of time: the highlighted card, not the sim's random one.
+            if let Some(i) = local.get_mut(k) && i.pick.is_none() && pick_runs_out(&self.world, age, self.session.is_client()) {
+                i.pick = Some(self.menus[k].focus.min(n.saturating_sub(1)) as u8);
             }
             if let Some(i) = local.get_mut(k) { i.fire = false; i.jump = false; }
             let focus = (age >= 0.75).then(|| self.menus[k].focus);
@@ -1907,6 +1919,33 @@ pub fn run(args: &Args) -> Result<(), String> {
 mod tests {
     use super::*;
     use app::Game;
+
+    #[test]
+    fn a_pick_that_runs_out_takes_the_highlighted_card() {
+        for seed in 0..8 {
+            let mut w = World::new(seed, &[false, false]);
+            let _scripts = crate::scripts::attach(&mut w).unwrap();
+            let mut rng = growing_guns::rng::Rng::new(seed as u64);
+            let offer = w.cards.offer(&mut rng, 1.0, 3);
+            let wanted = offer[2];
+            w.players[0].offer = Some(offer);
+            let mut ticks = 0;
+            while w.players[0].offer.is_some() {
+                let mut inputs = [Input::default(); 2];
+                if pick_runs_out(&w, w.players[0].offer_age, false) { inputs[0].pick = Some(2); }
+                w.step(&inputs);
+                ticks += 1;
+                assert!(ticks < 60 * 11, "never picked");
+            }
+            assert!(ticks >= 60 * 10 - 3, "the whole {} s to choose, not {ticks} ticks", w.card_pick_seconds);
+            assert_eq!(w.players[0].cards.last(), Some(&wanted));
+        }
+        // A client's pick leaves a moment earlier; one human alone has no timer.
+        let mut w = World::new(1, &[false, false]);
+        assert!(pick_runs_out(&w, w.card_pick_seconds - 0.2, true) && !pick_runs_out(&w, w.card_pick_seconds - 0.2, false));
+        w.players[1].bot = true;
+        assert!(!pick_runs_out(&w, 60.0, false));
+    }
 
     #[test]
     fn the_start_probe_keeps_full_where_60_fps_holds_and_never_picks_minimum() {
