@@ -42,7 +42,7 @@ local FLAGS = { "kick", "ghost", "remote", "pierce", "square", "line" }
 -- players are the engine's own menu line. All apply from the next round.
 local OPTIONS = {
 	{ id = "teams", label = "Teams", values = { "Free-for-all", "Teams" }, default = "Free-for-all" },
-	{ id = "arena", label = "Garden", values = { "Surprise me", "Clover garden", "Seed crossroads", "Pebble islands", "Scattered stones", "Boulder field" }, default = "Surprise me" },
+	{ id = "arena", label = "Garden", values = { "Surprise me", "Clover garden", "Seed crossroads", "Pebble islands", "Scattered stones", "Boulder field", "Pond island", "Winding stream", "Twin ponds", "Stone fort", "Four gardens", "Diamond", "Whirlwind", "Heart pond", "Smiley garden" }, default = "Surprise me" },
 	{ id = "size", label = "Garden size", values = { "Auto", "Small", "Medium", "Large" }, default = "Auto" },
 	{ id = "friendly_fire", label = "Friendly fire", values = { "off", "on" }, default = "off" },
 	{ id = "fuse", label = "Fuse (s)", values = { "1.5", "2", "2.4", "3", "4" }, default = "2.4" },

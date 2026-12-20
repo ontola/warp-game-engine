@@ -19,7 +19,15 @@ local DIRS = M.DIRS
 -- Only the bang itself burns you: after these three ticks the cell is safe, also
 -- while its last fire and smoke still fade (Joep, 20 Dec; it was 0.65 s).
 local FLAME_TIME = 0.05
-M.LAYOUTS = { "Clover garden", "Seed crossroads", "Pebble islands", "Scattered stones", "Boulder field" }
+-- Gardens with a shape to them (see `shape`): walls, ponds, islands.
+M.SHAPES = { "Pond island", "Winding stream", "Twin ponds", "Stone fort", "Four gardens", "Diamond", "Whirlwind", "Heart pond", "Smiley garden" }
+-- The classic gardens: pillars and loose stones.
+M.CLASSICS = { "Clover garden", "Seed crossroads", "Pebble islands", "Scattered stones", "Boulder field" }
+M.LAYOUTS = table.clone(M.CLASSICS)
+for _, name in M.SHAPES do table.insert(M.LAYOUTS, name) end
+-- What a cell holds: 0 open ground, 1 rock, 2 sand, 3 water. Nothing walks or
+-- rolls over water, but a blast passes right across it.
+M.WATER = 3
 M.SIZES = { Small = vec(11, 9, 0), Medium = vec(13, 11, 0), Large = vec(15, 13, 0) }
 -- Odd sizes keep the outer wall and the classic pillar grid lined up.
 M.AUTO_SIZES = {
@@ -100,6 +108,105 @@ function M.new()
 	end
 	self.get = get
 
+	-- Two pictures, nine cells by seven: they fill a small garden and sit in the
+	-- middle of a larger one. o rock, w water, s sand.
+	local PICTURES = {
+		["Heart pond"] = {
+			".........",
+			"..ww.ww..",
+			".wwwwwww.",
+			".wwwwwww.",
+			"..wwwww..",
+			"...www...",
+			"....w....",
+		},
+		["Smiley garden"] = {
+			".........",
+			"..ww.ww..",
+			"..ww.ww..",
+			"....s....",
+			".o.....o.",
+			"..ooooo..",
+			".........",
+		},
+	}
+
+	-- What a shaped garden has on a cell: "o", "w", "s" (sand, nearly always) or
+	-- "." for the usual mix. dx, dy count from the middle; hx, hy is the last
+	-- cell inside the border, where the corners are the spawns.
+	local function shape(c: vector): string
+		local layout = self.layout
+		local dx, dy = c.x - (self.w - 1) / 2, c.y - (self.h - 1) / 2
+		local hx, hy = (self.w - 3) / 2, (self.h - 3) / 2
+		local a, b = abs(dx), abs(dy)
+		local pillar = c.x % 2 == 0 and c.y % 2 == 0
+		if layout == "Pond island" then
+			-- A moat with four fords, and an island full of sand in the middle.
+			local rx, ry = hx - 2, min(hy - 1, 3)
+			if a <= rx and b <= ry then
+				if a == rx and b == ry then return "." end
+				if a == rx or b == ry then return if dx == 0 or dy == 0 then "." else "w" end
+				return "s"
+			end
+			return if pillar and (a > rx + 1 or b > ry + 1) then "o" else "."
+		elseif layout == "Winding stream" then
+			-- A stream from top to bottom, the same turned half round, with fords.
+			local function bend(y: number): number
+				return roundi(sin(y * 1.1) * min(hx - 3, 2))
+			end
+			local function stream(x: number, y: number): boolean
+				local here, before = bend(y), bend(if y > 0 then y - 1 else y + 1)
+				return x >= min(here, before) and x <= max(here, before)
+			end
+			if stream(dx, dy) then return if dy == 0 or b == hy then "." else "w" end
+			if not pillar then return "." end
+			for oy = -1, 1 do
+				for ox = -1, 1 do
+					if stream(dx + ox, dy + oy) then return "." end
+				end
+			end
+			return "o"
+		elseif layout == "Twin ponds" then
+			local far = floor(hx / 2) + 1
+			local px, reach = a - far, if hy >= 5 then 2.3 else 1.1
+			if px * px + dy * dy <= reach * reach then return "w" end
+			if a == 0 then return if c.y % 2 == 0 then "o" else "." end
+			return if pillar and a ~= 1 and px * px + dy * dy > (reach + 1.2) * (reach + 1.2) then "o" else "."
+		elseif layout == "Stone fort" then
+			-- Thick corners, a gate in each wall, treasure sand and four pillars inside.
+			local rx, ry = hx - 2, min(hy - 1, 3)
+			if a <= rx and b <= ry then
+				if a == rx or b == ry then return if dx == 0 or dy == 0 then "s" else "o" end
+				return if a == 1 and b == 1 and rx > 2 then "o" else "s"
+			end
+			return "."
+		elseif layout == "Four gardens" then
+			-- Hedges of stone make four rooms with a door between each two.
+			local door_x, door_y = floor(hx / 2) + 1, floor(hy / 2) + 1
+			if a == 0 and b == 0 then return "o" end
+			if a == 0 then return if b == door_y then "." else "o" end
+			if b == 0 then return if a == door_x then "." else "o" end
+			return if (hx - a) % 2 == 1 and (hy - b) % 2 == 1 and a > 1 and b > 1 then "o" else "."
+		elseif layout == "Diamond" then
+			local ring = a + b
+			if ring == 0 then return "w" end
+			if ring == 3 or (ring == 6 and hx >= 6) then return if a == 0 or b == 0 then "." else "o" end
+			return if ring < 3 then "s" else "."
+		elseif layout == "Whirlwind" then
+			-- Four arms, each starting beside the middle and turning the same way.
+			if dx == 1 and dy <= -1 and b < hy then return "o" end
+			if dy == 1 and dx >= 1 and a < hx - 1 then return "o" end
+			if dx == -1 and dy >= 1 and b < hy then return "o" end
+			if dy == -1 and dx <= -1 and a < hx - 1 then return "o" end
+			return if hx >= 5 and hy >= 4 and a == hx - 2 and b == hy - 1 then "o" else "."
+		end
+		local picture = PICTURES[layout]
+		if not picture then return "." end
+		if a <= 4 and b <= 3 then return string.sub(picture[dy + 4], dx + 5, dx + 5) end
+		-- Round the picture of a large garden: loose stones one cell from the wall.
+		return if (b == 4 and hy > 4 and a == 2) or (a == 5 and hx > 5 and b == 2) then "o" else "."
+	end
+
 	local function rock(c: vector): boolean
 		local w, h = self.w, self.h
 		local pillar = c.x % 2 == 0 and c.y % 2 == 0
@@ -124,7 +231,7 @@ function M.new()
 	end
 
 	-- Every open cell must be reachable from every spawn once the sand is gone.
-	local function connected(rocks: { [number]: boolean }): boolean
+	local function connected(rocks: { [number]: number }): boolean
 		local first = spawns()[1]
 		local seen = { [key(first)] = true }
 		local queue = { first }
@@ -150,14 +257,25 @@ function M.new()
 	end
 
 	-- Rock cells for this round: the border plus the layout's interior rocks.
-	local function rocks_for(): { [number]: boolean }
+	-- Second result: the cells of a shape that want sand.
+	local function rocks_for(): ({ [number]: number }, { [number]: boolean })
 		local w, h = self.w, self.h
 		for _ = 1, 12 do
-			local rocks: { [number]: boolean } = {}
+			local rocks: { [number]: number } = {}
+			local rich: { [number]: boolean } = {}
+			local shaped = table.find(M.SHAPES, self.layout) ~= nil
 			for y = 0, h - 1 do
 				for x = 0, w - 1 do
 					local c = cell(x, y)
-					if not inside(c) or rock(c) then rocks[key(c)] = true end
+					if not inside(c) then
+						rocks[key(c)] = 1
+					elseif shaped then
+						local what = shape(c)
+						if what == "o" then rocks[key(c)] = 1 elseif what == "w" then rocks[key(c)] = M.WATER end
+						if what == "s" then rich[key(c)] = true end
+					elseif rock(c) then
+						rocks[key(c)] = 1
+					end
 				end
 			end
 			-- Random layouts mirror one quarter so every corner spawn sees the same garden.
@@ -166,9 +284,9 @@ function M.new()
 				for k in rocks do table.insert(list, k) end
 				for _, k in list do
 					local x, y = k % 64, floor(k / 64)
-					rocks[key(cell(w - 1 - x, y))] = true
-					rocks[key(cell(x, h - 1 - y))] = true
-					rocks[key(cell(w - 1 - x, h - 1 - y))] = true
+					rocks[key(cell(w - 1 - x, y))] = 1
+					rocks[key(cell(x, h - 1 - y))] = 1
+					rocks[key(cell(w - 1 - x, h - 1 - y))] = 1
 				end
 			end
 			for _, s in spawns() do
@@ -177,7 +295,7 @@ function M.new()
 					if inside(s + d) then rocks[key(s + d)] = nil end
 				end
 			end
-			if connected(rocks) then return rocks end
+			if connected(rocks) then return rocks, rich end
 		end
 		self.layout = "Clover garden"
 		return rocks_for()
@@ -202,12 +320,16 @@ function M.new()
 			size = choices[rng.int(1, #choices)]
 		end
 		self.w, self.h = size.x, size.y
-		self.layout = if table.find(M.LAYOUTS, settings.arena) then settings.arena else M.LAYOUTS[rng.int(1, #M.LAYOUTS)]
-		local rocks = rocks_for()
+		-- A surprise is a shaped garden three times out of four.
+		local pool = if rng.float() < 0.75 then M.SHAPES else M.CLASSICS
+		self.layout = if table.find(M.LAYOUTS, settings.arena) then settings.arena else pool[rng.int(1, #pool)]
+		local rocks, rich = rocks_for()
+		-- Less loose sand round a shape, so it reads.
+		local cover = settings.crates / 100 * (if table.find(M.SHAPES, self.layout) then 0.7 else 1)
 		for y = 0, self.h - 1 do
 			for x = 0, self.w - 1 do
 				local k = key(cell(x, y))
-				self.cells[k] = if rocks[k] then 1 elseif rng.float() < settings.crates / 100 then 2 else 0
+				self.cells[k] = rocks[k] or (if rng.float() < (if rich[k] then 0.9 else cover) then 2 else 0)
 			end
 		end
 		for _, s in spawns() do
@@ -250,9 +372,9 @@ function M.new()
 
 	function self.solid(c: vector, who: number): boolean
 		local value = get(c, 1)
-		-- A ghost bug wanders through sand and bombs; only rock stops it.
+		-- A ghost bug wanders through sand and bombs; only rock and water stop it.
 		local ghost = who >= 1 and who <= #self.bugs and self.bugs[who].ghost
-		if value == 1 or (value == 2 and not ghost) then return true end
+		if value == 1 or value == M.WATER or (value == 2 and not ghost) then return true end
 		local bi = bomb_at(c)
 		return bi > 0 and not ghost and not self.bombs[bi].passers[who]
 	end
