@@ -531,6 +531,11 @@ impl World {
             return 0.0;
         }
         let ally = src_team == Some(a.team) && src != Some(target);
+        // Friendly fire scales what a friend's spell does to you, its
+        // burning, poison, chill and stun as well as its damage (Joep, 20
+        // Dec: with it off you still set each other on fire). Only water
+        // still puts a burning friend out.
+        let ally_k = if ally { ff.max(0.0) } else { 1.0 };
         if a.invuln > 0.0 && !ally {
             return 0.0;
         }
@@ -596,7 +601,9 @@ impl World {
                     d *= 2.0;
                 }
                 shock_hit = true;
-                a.stun = a.stun.max(if scale > 0.2 { 0.3 } else { 0.08 });
+                if ally_k > 0.0 {
+                    a.stun = a.stun.max(if scale > 0.2 { 0.3 } else { 0.08 } * ally_k.min(1.0));
+                }
             }
             if e == El::Earth && a.frozen > 0.0 {
                 d *= 2.0;
@@ -613,7 +620,15 @@ impl World {
             }
             dmg += d;
             shove += eff.push * n * mult.max(0.0) * mods.push;
-            if a.status(&eff, n * mult.max(0.0) * mods.status) {
+            if ally_k <= 0.0 {
+                if eff.wet > 0.0 && a.burn > 0.0 {
+                    a.burn = 0.0;
+                    let at = a.pos + Vec3::Y;
+                    self.events.push(Ev::Puff { at, c: fx::el_c(El::Steam), size: 1.2 });
+                }
+                continue;
+            }
+            if a.status(&eff, n * mult.max(0.0) * mods.status * ally_k) {
                 let at = a.pos + Vec3::Y;
                 self.events.push(Ev::Puff {
                     at,
