@@ -850,7 +850,9 @@ impl World {
         }
         let a = Vec2::new(from.x, from.z);
         let mut b = Vec2::new(p.x, p.z);
-        for wd in self.run.wards.iter().filter(|w| if wizard { w.holds } else { !w.opening && !w.back }) {
+        // A boss arena's wall behind holds the monsters in too (Joep, 20
+        // Dec): it only stops a step outward, so stragglers still get in.
+        for wd in self.run.wards.iter().filter(|w| if wizard { w.holds } else { !w.opening && (!w.back || w.k == -2) }) {
             let crosses = |q: Vec2| {
                 !self.past_wall(wd, a) && self.past_wall(wd, q)
             };

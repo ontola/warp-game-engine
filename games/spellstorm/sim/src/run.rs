@@ -745,8 +745,37 @@ impl World {
             let p = self.pos(w);
             self.level.progress_of(Vec2::new(p.x, p.z)) > at + 2.5
         });
-        if !inside || self.wizards.is_empty() {
+        // Shut as soon as the boss is up (Joep, 20 Dec: fights were dragged
+        // far back into the level): whoever is still outside, standing or
+        // fallen, is brought just inside in a puff of smoke.
+        let boss = self.enemies.iter().any(|&e| self.alive(e) && self.ecs.get::<&crate::enemy::Enemy>(e).is_ok_and(|x| x.cfg().boss));
+        if (!inside && !boss) || self.wizards.is_empty() {
             return;
+        }
+        if !inside {
+            let n = self.wizards.len();
+            for (i, w) in self.wizards.clone().into_iter().enumerate() {
+                let p = self.pos(w);
+                if self.level.progress_of(Vec2::new(p.x, p.z)) > at + 2.5 {
+                    continue;
+                }
+                let on = self.level.point_at(at + 4.0);
+                let ahead = (self.level.point_at(at + 5.0) - on).normalize_or(Vec2::Y);
+                let side = Vec2::new(-ahead.y, ahead.x) * (i as f32 - (n as f32 - 1.0) * 0.5) * 1.3;
+                let q = Vec3::new(on.x + side.x, 0.0, on.y + side.y);
+                self.ev(Ev::Puff { at: p + Vec3::Y, c: fx::rgba(0.85, 0.82, 0.75, 0.6), size: 1.6 });
+                {
+                    let mut a = self.am(w);
+                    a.pos = q;
+                    a.vel = Vec3::ZERO;
+                    a.push = Vec3::ZERO;
+                }
+                // A fallen wizard's grave comes along.
+                if self.wiz(w).tomb.is_some() {
+                    self.wiz_mut(w).tomb = Some(q);
+                }
+                self.ev(Ev::Puff { at: q + Vec3::Y, c: fx::rgba(0.85, 0.82, 0.75, 0.6), size: 1.6 });
+            }
         }
         let mut wd = self.ward_wall(at);
         wd.n = -wd.n;

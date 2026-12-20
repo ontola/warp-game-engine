@@ -466,3 +466,51 @@ fn blood_grows_with_the_players() {
     let k = four.blood_scale(true);
     assert!(k > 1.6 && k < 1.8, "plain kills x{k}");
 }
+
+/// Joep (20 Dec): the boss arena shuts as soon as the boss is up, with
+/// everyone inside, even a wizard far behind or fallen outside, and the
+/// boss can't be drawn back out of it.
+#[test]
+fn the_boss_arena_shuts_when_the_boss_comes() {
+    let mut w = World::new(&(0..4).map(Seat::bot).collect::<Vec<_>>(), 5, Settings::default());
+    // On to the boss: the level's packs gone, the lead at the arena.
+    w.run.encounters.retain(|e| matches!(e.kind, spellstorm::run::EncKind::Boss));
+    for e in w.enemies.clone() {
+        let hp = w.a(e).hp;
+        w.take(e, hp + 1.0);
+    }
+    let c = w.level.clearings[2];
+    let lead = w.wizards[0];
+    let far = w.wizards[1];
+    let at = w.level.clearing_at[2];
+    let p = w.level.point_at(at);
+    w.am(lead).pos = glam::Vec3::new(p.x, 0.0, p.y);
+    let back = w.level.point_at(at - c.z - 15.0);
+    w.am(far).pos = glam::Vec3::new(back.x, 0.0, back.y);
+    let mut boss = None;
+    for _ in 0..600 {
+        for &id in &w.wizards.clone() {
+            if id != far { w.am(id).pos = glam::Vec3::new(p.x, 0.0, p.y); }
+        }
+        w.step();
+        boss = w.enemies.iter().copied().find(|&e| w.ecs.get::<&spellstorm::enemy::Enemy>(e).is_ok_and(|x| x.cfg().boss));
+        if boss.is_some() && w.run.sealed { break; }
+    }
+    let boss = boss.expect("the boss came");
+    assert!(w.run.sealed, "the arena shut with the boss up");
+    let gate = at - c.z - 0.5;
+    for &id in &w.wizards {
+        let q = w.pos(id);
+        assert!(w.level.progress_of(glam::Vec2::new(q.x, q.z)) > gate + 2.0, "everyone inside");
+    }
+    // The boss pulled back towards the way in stays inside.
+    for _ in 0..600 {
+        let q = w.pos(boss);
+        let out = back - glam::Vec2::new(q.x, q.z);
+        w.am(boss).push += glam::Vec3::new(out.x, 0.0, out.y).normalize_or_zero() * 2.0;
+        w.step();
+        if !w.alive(boss) { break; }
+    }
+    let q = w.pos(boss);
+    assert!(w.level.progress_of(glam::Vec2::new(q.x, q.z)) > gate - 1.5, "the boss stays in its arena");
+}
