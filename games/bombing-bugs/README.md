@@ -29,17 +29,30 @@ through mounds), mega bomb, remote, pierce (bores through mounds), square
 blast, a line of bombs at once, and the skull, which curses you and spreads to
 whoever you bump into.
 
-The start menu (`options` in `main.luau`) picks teams, the garden (clover
-garden, seed crossroads, pebble islands, scattered stones, boulder field or a
-surprise), its size, friendly fire, fuse time, speed, how much sand and
-whether power-ups drop.
+The start menu (`options` in `main.luau`) picks teams, the garden, its size,
+friendly fire, fuse time, speed, how much sand and whether power-ups drop.
+
+The gardens:
+
+- Classic, with pillars and loose stones: clover garden, seed crossroads,
+  pebble islands, scattered stones and boulder field.
+- With a shape, from walls, ponds and islands: pond island, winding stream,
+  twin ponds, stone fort, four gardens, diamond, whirlwind, heart pond and
+  smiley garden. Heart pond and smiley garden are pictures of nine by seven
+  cells: they fill a small garden and sit in the middle of a larger one, with
+  loose stones round them.
+- A surprise: a shaped garden three times out of four, else a classic one.
+
+Nothing walks over water, and bombs don't roll over it either, but a blast
+passes right across it. Shaped gardens get less loose sand, so the shape
+stays readable.
 
 ## How it is built
 
 | File | What |
 | --- | --- |
 | `main.luau` | Roster, rounds, camera, sound cues, fire on fallen bugs, HUD |
-| `lib/match.module.luau` | The rules, line for line from `match.gd`: grid, bombs, blasts, power-ups, curses, bots |
+| `lib/match.module.luau` | The rules, line for line from `match.gd`: grid, bombs, blasts, power-ups, curses, bots; the gardens' layouts and shapes |
 | `lib/garden.module.luau` | The garden: sand pit, bank, meadow, grass, flowers, snail, rocks, mounds, bombs, pickups, blasts, scorch marks |
 | `lib/bug.module.luau` | The four bugs (from `bug.gd`): walk, lay, eleven gloats, burn and fall apart |
 | `lib/rig.module.luau` | A small scene graph over sphere and capsule entities (the engine's parenting carries no scale) |
