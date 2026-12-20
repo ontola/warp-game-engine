@@ -241,6 +241,8 @@ pub struct Wizard {
     pub swung: Vec<Id>,
     /// This swing is an enchanted one (its late cuts hit with the enchant).
     pub swing_enchanted: bool,
+    /// The beam a void-enchanted staff shoots while fed.
+    pub void_beam: Option<Id>,
     pub cast_anim: f64,
     pub enchant: Option<Box<Spell>>,
     pub enchant_time: f64,
@@ -836,6 +838,36 @@ impl World {
             scales: b::bolt_scales(&en.counts, primary, b::ENCHANT_BOLT),
         };
         let spend = b::enchant_shot(&en, &s.scales);
+        if primary == El::Void {
+            // Void on the staff shoots a beam, not balls (Joep, 20 Dec):
+            // each shot keeps it burning a little longer, at the bolts'
+            // damage a second and their cost.
+            let rate = w.shot_rate();
+            let per_shot: f64 = s.scales.iter().map(|x| x.1).sum();
+            let counts: f64 = en.counts.iter().map(|c| c.1 as f64).sum::<f64>().max(1.0);
+            let tip = staff_tip(self.pos(id), w);
+            let live = w.void_beam.filter(|&b| self.ecs.get::<&crate::spells::Beam>(b).is_ok());
+            let b = match live {
+                Some(b) => b,
+                None => {
+                    let mut beam = (*en).clone();
+                    beam.shape = crate::grammar::Shape::Beam;
+                    beam.n.range = beam.n.range.max(14.0);
+                    beam.n.width = beam.n.width.max(0.35);
+                    beam.n.rate = per_shot / counts * rate;
+                    let b = self.start_beam(id, &beam, tip);
+                    let at = self.pos(id);
+                    self.sound_power(at, "bolt", s.primary, enchant_power(&en.counts));
+                    b
+                }
+            };
+            self.ecs.get::<&mut crate::spells::Beam>(b).unwrap().shot_ttl = 1.0 / rate + 0.12;
+            w.void_beam = Some(b);
+            World::muzzle(w, fx::el_c(El::Void));
+            self.count("shots");
+            w.spend_enchant(spend);
+            return;
+        }
         let bs = bases(&en.counts);
         let mut dirs = vec![dir];
         if bs.contains(&El::Water) {

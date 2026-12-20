@@ -569,3 +569,33 @@ fn everyone_learns_at_once() {
     assert_eq!(w.wiz(a).unlocks, n);
     assert_eq!(w.wiz(b).unlocks, n, "the one behind learned it too");
 }
+
+/// Joep (20 Dec): void on the staff shoots a beam, not balls.
+#[test]
+fn a_void_staff_shoots_a_beam() {
+    use spellstorm::el::El;
+    let mut w = World::new(&[Seat::player(0, "Ann")], 3, Settings::default());
+    for _ in 0..5 { w.step(); }
+    let id = w.wizards[0];
+    {
+        let mut wz = w.wiz_mut(id);
+        let s = spellstorm::compose(&[El::Void, El::Void], spellstorm::grammar::Form::Enchant, &Default::default());
+        wz.enchant = Some(Box::new(s));
+        wz.enchant_time = 30.0;
+        wz.enchant_store = 1000.0;
+        wz.input.aim = glam::Vec2::new(0.0, -1.0);
+        wz.input.fire = true;
+    }
+    let mut beams = 0;
+    let mut bolts = 0;
+    for _ in 0..40 {
+        w.step();
+        beams = beams.max(w.ecs.query::<&spellstorm::spells::Beam>().iter().count());
+        bolts = bolts.max(w.ecs.query::<&spellstorm::spells::Bolt>().iter().count());
+    }
+    assert_eq!(beams, 1, "one beam while shooting");
+    assert_eq!(bolts, 0, "no balls");
+    w.wiz_mut(id).input.fire = false;
+    for _ in 0..40 { w.step(); }
+    assert_eq!(w.ecs.query::<&spellstorm::spells::Beam>().iter().count(), 0, "gone once you stop");
+}

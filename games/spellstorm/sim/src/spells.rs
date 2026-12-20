@@ -196,6 +196,9 @@ pub struct Beam {
     pub from: Vec3,
     pub to: Vec3,
     pub first: Option<Id>,
+    /// A void-enchanted staff's beam (Joep, 20 Dec): no channel, it burns
+    /// while shots keep it fed, this many seconds more.
+    pub shot_ttl: f64,
 }
 
 /// A trap at your feet: arms, then goes off when a monster comes close.
@@ -906,6 +909,7 @@ impl World {
                 from: at,
                 to: at,
                 first: None,
+                shot_ttl: 0.0,
             },
             Stream {
                 caster,
@@ -996,7 +1000,12 @@ impl World {
         let mut bm: Beam = self.get(id);
         bm.t += dt;
         let n = bm.spell.n.clone();
-        if !self.alive(bm.caster) || !self.holding(bm.caster, id) || bm.t > n.duration {
+        let fed = bm.shot_ttl > 0.0;
+        if fed {
+            bm.shot_ttl -= dt;
+        }
+        let ended = if fed { bm.shot_ttl <= 0.0 } else { !self.holding(bm.caster, id) || bm.t > n.duration };
+        if !self.alive(bm.caster) || ended {
             self.gone(id);
             return;
         }
