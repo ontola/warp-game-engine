@@ -51,8 +51,9 @@ local FLOWERS = 22
 local FLOWER_TRIS = 480
 -- Together these fill the world's geometry budget (116 mounds did not fit). Of
 -- 250 large gardens the fullest had 48 rocks, and 77 mounds at 55% sand, 97 at 75%.
-local MOUNDS = 96
+local MOUNDS = 90
 local ROCKS = 50
+local BANK_TRIS, WATER_TRIS = 2400, 1600
 local PICKUPS = 24
 local PICKUP_TRIS = 1200
 local BOMBS = 26
@@ -167,6 +168,14 @@ function M.new()
 	for i = 1, ROCKS do self.rock_pool[i] = shaped(i * 104729 + 11, false) end
 	self.pickup_pool = {}
 	for i = 1, PICKUPS do self.pickup_pool[i] = { id = Clay.mesh(PICKUP_TRIS, 1.0), kind = "" } end
+	-- The ponds: a wet bank with lily pads in clay, and the water itself.
+	self.bank_mesh = Clay.mesh(BANK_TRIS, SCENERY_RADIUS)
+	do
+		local id, err = world.mesh({ { data = buffer.create(WATER_TRIS * 96), color = "#2c7f8c", roughness = 0.07 } },
+			{ reshape = SCENERY_RADIUS, solid = false, visible = false })
+		if not id then error(`water: {err}`) end
+		self.water_mesh = id
+	end
 	self.scorch_mesh = Clay.mesh(SCORCHES * 26, SCENERY_RADIUS)
 	self.bomb_pool = {}
 	for i = 1, BOMBS do self.bomb_pool[i] = new_bomb() end
@@ -619,6 +628,98 @@ function M.new()
 		b.used = false
 	end
 
+	-- The round's ponds: the water cells' own outline, rounded off and a little
+	-- ragged, cut out of a fine grid; the bank is the same a bit wider.
+	local bank_b = Clay.new(BANK_TRIS)
+	local water_buf = buffer.create(WATER_TRIS * 96)
+	local function pour(m: any)
+		local wet: { [number]: boolean } = {}
+		local any = false
+		for k, v in m.cells do
+			if v == 3 then wet[k] = true any = true end
+		end
+		world.set(self.bank_mesh, { visible = any })
+		world.set(self.water_mesh, { visible = any })
+		if not any then return end
+		bank_b.clear()
+		local used = 0
+		local origin = self.world(ZERO)
+		local FINE = 4
+		local function cut(level: number, y: number, put: (a: vector, b: vector, c: vector) -> ())
+			for cy = 0, m.h - 2 do
+				for cx = 0, m.w - 2 do
+					local f00, f10 = if wet[cx + cy * 64] then 1 else 0, if wet[cx + 1 + cy * 64] then 1 else 0
+					local f01, f11 = if wet[cx + (cy + 1) * 64] then 1 else 0, if wet[cx + 1 + (cy + 1) * 64] then 1 else 0
+					if f00 + f10 + f01 + f11 == 0 then continue end
+					local solid = f00 + f10 + f01 + f11 == 4
+					local step = if solid then FINE else 1
+					local at, fs = {}, {}
+					for j = 0, FINE, step do
+						for i = 0, FINE, step do
+							local u, v = i / FINE, j / FINE
+							local x, z = cx + u, cy + v
+							local f = (f00 * (1 - u) + f10 * u) * (1 - v) + (f01 * (1 - u) + f11 * u) * v
+							at[i + j * 8] = vec(origin.x + x, y, origin.z + z)
+							fs[i + j * 8] = f + 0.05 * sin(x * 5.3 + z * 2.1) * sin(z * 4.7 - x * 1.3) - level
+						end
+					end
+					for j = 0, FINE - 1, step do
+						for i = 0, FINE - 1, step do
+							local k = i + j * 8
+							local k1, k2, k3 = k + step * 8, k + step * 9, k + step
+							if fs[k] >= 0 and fs[k1] >= 0 and fs[k2] >= 0 and fs[k3] >= 0 then
+								put(at[k], at[k1], at[k2])
+								put(at[k], at[k2], at[k3])
+								continue
+							end
+							if fs[k] < 0 and fs[k1] < 0 and fs[k2] < 0 and fs[k3] < 0 then continue end
+							local ring = { k, k1, k2, k3 }
+							local out: { vector } = {}
+							for n = 1, 4 do
+								local p, fp = at[ring[n]], fs[ring[n]]
+								local o, fo = at[ring[n % 4 + 1]], fs[ring[n % 4 + 1]]
+								if fp >= 0 then table.insert(out, p) end
+								if (fp >= 0) ~= (fo >= 0) then table.insert(out, p + (o - p) * (fp / (fp - fo))) end
+							end
+							for n = 2, #out - 1 do put(out[1], out[n], out[n + 1]) end
+						end
+					end
+				end
+			end
+		end
+		local wet_sand, deep = pack(hex("8d6c45")), vec(0, 0, 0)
+		cut(0.24, -0.03, function(a, b, c) bank_b.tri(a, b, c, UP, UP, UP, wet_sand, wet_sand, wet_sand, 0.12) end)
+		cut(0.42, -0.018, function(a, b, c)
+			if used >= WATER_TRIS then return end
+			for n, p in { a, b, c } do
+				local at = (used * 3 + n - 1) * 32
+				buffer.writef32(water_buf, at, p.x)
+				buffer.writef32(water_buf, at + 4, p.y)
+				buffer.writef32(water_buf, at + 8, p.z)
+				buffer.writef32(water_buf, at + 12, deep.x)
+				buffer.writef32(water_buf, at + 16, 1)
+				buffer.writef32(water_buf, at + 20, 0)
+			end
+			used += 1
+		end)
+		buffer.fill(water_buf, used * 96, 0, (WATER_TRIS - used) * 96)
+		world.reshape(self.water_mesh, 1, water_buf)
+		-- Lily pads, some with a flower.
+		local rng = Rng.new(m.seed_value * 17 + 3)
+		for k in wet do
+			if rng.float() > 0.45 or bank_b.room() < 200 then continue end
+			local at = self.world(vec(k % 64, k // 64, 0)) + vec(rng.range(-0.2, 0.2), 0, rng.range(-0.2, 0.2))
+			local size = rng.range(0.26, 0.4)
+			bank_b.ball(at, vec(size, 0.035, size * 0.9), mix(hex("4f7f34"), hex("7fa04a"), rng.float()), 0.08, 10)
+			if rng.float() < 0.4 then
+				bank_b.ball(at + vec(0.03, 0.05, 0), vec(0.15, 0.09, 0.15), hex("f2b6cf"), 0.05, 6)
+				bank_b.ball(at + vec(0.03, 0.1, 0), vec(0.06, 0.05, 0.06), hex("f5d25a"), 0.05, 6)
+			end
+		end
+		bank_b.close()
+		world.reshape(self.bank_mesh, 1, bank_b.buf)
+	end
+
 	-- Put the round's rocks and sand on the cells. The garden for this size
 	-- and seed must be ready (`ready_for`).
 	function self.reset(m: any)
@@ -665,6 +766,7 @@ function M.new()
 				end
 			end
 		end
+		pour(m)
 		for _, b in self.bombs do hide_bomb(b) end
 		table.clear(self.bombs)
 		for _, b in self.bomb_pool do hide_bomb(b) end
@@ -746,7 +848,7 @@ function M.new()
 	-- cell, spreading out from the bomb, and a scorch mark on each. Every
 	-- cell is its own small engine explosion; `merge = false` keeps the
 	-- neighbours from merging into one big cloud.
-	local function blast(e: any, rng: any)
+	local function blast(e: any, rng: any, m: any)
 		local center = e.cell
 		local n = #e.cells
 		for _, c in e.cells do
@@ -758,6 +860,10 @@ function M.new()
 				fx.explosion(at + vec(0, 0.3, 0), radius, if is_center then 4.0 else 2.0, { merge = false })
 			end
 			if steps == 0 then go() else later(steps * 0.035, go) end
+			if m.cells[c.x + c.y * 64] == 3 then
+				self.burst(at, hex("a9dbe0")) -- a splash, and nothing to scorch
+				continue
+			end
 			table.insert(self.scorches, { pos = at, age = 0.0, seed = c.x * 71 + c.y * 13 + rng.int(0, 999), size = if is_center then 0.55 else 0.4 })
 		end
 		while #self.scorches > SCORCHES do table.remove(self.scorches, 1) end
@@ -870,7 +976,7 @@ function M.new()
 		end
 		local rng = Rng.new(floor(clock * 1000) + 17)
 		for _, e in m.events do
-			if e.type == "boom" then blast(e, rng) end
+			if e.type == "boom" then blast(e, rng, m) end
 			if e.type == "crack" or e.type == "out" then
 				self.burst(self.world(e.cell), if e.type == "crack" then hex("b99561") else hex("3a302a"))
 			end
