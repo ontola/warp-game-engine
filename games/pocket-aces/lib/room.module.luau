@@ -174,7 +174,7 @@ function room.build()
 		cube(p - inward * 0.04, v(0.16, 0.24, 0.16), BRASS)
 		-- A frosted shade, not a bare bulb: in a dark close-up a bright bulb
 		-- blooms into a blob behind the face.
-		world.spawn("box", { pos = p + inward * 0.08 + v(0, 0.1, 0), size = v(0.12, 0.13, 0.12), color = "#a88c64", emissive = 0.03, solid = false, tag = "room" })
+		world.spawn("box", { pos = p + inward * 0.08 + v(0, 0.1, 0), size = v(0.12, 0.13, 0.12), color = "#6e5a40", emissive = 0.02, solid = false, tag = "room" })
 	end
 	-- A side table with a whisky glass and a deck box near the bar.
 	cube(v(-3.6, 0.32, 2.4), v(0.5, 0.64, 0.5), PANEL)
@@ -193,7 +193,7 @@ function room.light(t: number)
 	table.insert(spots, { pos = v(0, 0.55, room.fire_z + 0.45), dir = v(0, 0.15, 1), color = "#ff8a3a", intensity = 260 * flicker, range = 9, angle = 70, inner = 0.3 })
 	lights.spots(spots)
 	local lamps = {}
-	for _, p in room.sconces do table.insert(lamps, { pos = p + room.inward(p) * 0.6 + v(0, 0.05, 0), color = "#ffc988", intensity = 34, range = 5.5 }) end
+	for _, p in room.sconces do table.insert(lamps, { pos = p + room.inward(p) * 0.6 + v(0, 0.05, 0), color = "#ffc988", intensity = 14, range = 5.5 }) end
 	table.insert(lamps, { pos = v(-room.W / 2 + 0.6, 1.8, -1.0), color = "#ffb060", intensity = 60, range = 4.5 })
 	table.insert(lamps, { pos = v(0, 0.5, room.fire_z + 0.3), color = "#ff7a2a", intensity = 90 * flicker, range = 5 })
 	lights.set(lamps)
