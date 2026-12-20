@@ -677,7 +677,8 @@ impl Race {
                 p.boost_cost = 22.;
                 p.boost_duration = 1.25;
             }
-            let gains = self.ships[i].tune(gains);
+            let mut gains = self.ships[i].tune(gains);
+            gains.takeoff = self.world.track.difficulty == "hard";
             if !self.grand_prix && self.infinite_boost && !d.bot && !p.finished
                 && input[i].drive.boost && input[i].drive.brake < 0.05 && !p.airborne && p.emp_time <= 0.
             {
@@ -1590,6 +1591,38 @@ mod tests {
             }
         }
         assert!(choices.iter().any(|c| c[0]&&c[1]),"drivers must sometimes pass up pickups");
+    }
+
+    #[test]
+    fn only_hard_tracks_make_ships_fly() {
+        // Full throttle, boosting, with and without hard zigzags.
+        fn flying(seed: i64, difficulty: &str, biome: &str) -> usize {
+            let mut r = Race::new(seed, difficulty, biome, 2, 1);
+            r.countdown = 0.;
+            r.infinite_boost = true;
+            let mut air = 0;
+            for tick in 0..120 * 40 {
+                let drive = |steer| Controls {
+                    drive: Input { throttle: 1., boost: true, steer, ..Default::default() },
+                    ..Default::default()
+                };
+                let sway = (tick as f64 * 0.02).sin();
+                r.step(&[drive(0.), drive(sway)]);
+                air += r.pilots.iter().filter(|p| p.airborne).count();
+            }
+            // Without steering for the gap a ship crashes on Hard.
+            assert!(difficulty == "hard" || r.pilots[0].distance > 3000., "{seed} {difficulty} {biome}");
+            air
+        }
+        for seed in 31..37 {
+            for biome in ["city", "desert"] {
+                for difficulty in ["easy", "normal"] {
+                    let air = flying(seed, difficulty, biome);
+                    assert_eq!(air, 0, "{seed} {difficulty} {biome}");
+                }
+            }
+        }
+        assert!(flying(34, "hard", "desert") > 0);
     }
 
     #[test]
