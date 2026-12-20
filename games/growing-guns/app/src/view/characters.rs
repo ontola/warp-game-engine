@@ -101,10 +101,14 @@ mod tests {
         let joint = |name| model.joints().position(|(n, _)| n == name).unwrap();
         let head = Mat4::from_rotation_translation(Quat::from_rotation_y(0.4), Vec3::new(2., 1., 3.));
         pose[joint("Head")] = head;
-        let phase = person.face_phase();
-        let period = 3.1 + 1.8 * phase;
-        let open = (1.3 - phase) * period;
-        let closed = (1.023 - phase) * period;
+        // The blink schedule is the engine's (assets warp_human `expression`):
+        // find the most open and the most closed lids over eight seconds.
+        let lid = |pose: &mut Vec<Mat4>, t: f32| { model.pose_face(pose, t); (head.inverse() * pose[joint("LidYn")]).w_axis.y };
+        let times: Vec<f32> = (0..8 * 240).map(|k| k as f32 / 240.).collect();
+        let heights: Vec<f32> = times.iter().map(|&t| lid(&mut pose, t)).collect();
+        let at = |best: fn(f32, f32) -> bool| times[(0..times.len()).fold(0, |b, k| if best(heights[k], heights[b]) { k } else { b })];
+        let open = at(|a, b| a > b);
+        let closed = at(|a, b| a < b);
         model.pose_face(&mut pose, open);
         // Open lids rest a little past the cooked neutral (assets warp_human
         // LID_OPEN): the lower-lid joint moves up, without turning.
@@ -113,7 +117,7 @@ mod tests {
         assert!(glam::Mat3::from_mat4(rest).abs_diff_eq(glam::Mat3::IDENTITY, 1e-5));
         model.pose_face(&mut pose, closed);
         let travel = head.inverse() * pose[joint("LidYn")];
-        assert!(travel.w_axis.y < -0.02);
+        assert!(travel.w_axis.y < -0.02, "{travel}");
         for eye in ["LeftEye","RightEye"] {
             let i = joint(eye);
             let pivot = model.joints().nth(i).unwrap().1.w_axis.truncate();
