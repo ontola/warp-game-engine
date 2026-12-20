@@ -28,10 +28,6 @@ local TRAIL_Y = 0.3
 local CORE_GLOW = 0.09
 local LINE_GLOW = 0.05
 
-local function dim(c)
-	return c * 0.35
-end
-
 -- Neon: deepen a colour (1 stays 1, the rest drops), so it stays a colour
 -- under the glow instead of fading to pastel.
 local function neon(v)
@@ -41,7 +37,7 @@ end
 -- Every look a round uses, spawned once (hidden) so later spawns never
 -- rebuild the renderer mid-round.
 local function warm(p)
-	for _, look in { { neon(p.color), LINE_GLOW }, { dim(neon(p.color)), 0.004 }, { neon(p.color), 0.06 } } do
+	for _, look in { { neon(p.color), LINE_GLOW }, { neon(p.color), 0.06 }, { neon(p.color), 0.03 } } do
 		world.warm("wire", { color = look[1], emissive = look[2] })
 		world.warm("cube", { color = look[1], emissive = look[2] })
 	end
@@ -222,8 +218,8 @@ local function crash(r)
 	world.remove(r.head)
 	if r.shell then world.remove(r.shell) end
 	if r.glow then
-		-- The wall goes dark: the glow dims and the white core goes out.
-		world.set(r.glow, { color = dim(r.color), emissive = 0.004 })
+		-- The wall still kills, so it keeps glowing in its colour; only the
+		-- white core goes out, which tells it from a living rider's.
 		world.set(r.core, { visible = false })
 	end
 	sound.play("crash", { at = at(r.x, r.y, 0.5) })
@@ -339,6 +335,19 @@ local function draw()
 	-- as they sit on the couch.
 	local list = players.by_couch()
 	local slot = w / math.max(#list, 1)
+	-- A name over every rider still in the round.
+	for _, r in state.riders do
+		local p = r.alive and players.get(r.id)
+		local x, y = hud.project(glide(r) + vector.create(0, 0.6, 0))
+		if p and x and y then
+			local size = 22 * s
+			local tw = hud.measure(p.name, size)
+			x = math.clamp(x - tw / 2, 4 * s, w - tw - 4 * s)
+			y -= 40 * s
+			hud.box(x - 6 * s, y - 2 * s, tw + 12 * s, size + 6 * s, { 0, 0, 0, 0.6 })
+			hud.text(p.name, x, y, { size = size, color = p.color })
+		end
+	end
 	for i, p in list do
 		local x = (i - 1) * slot
 		hud.text(p.name, x, 14 * s, { size = 24 * s, align = "center", width = slot, color = p.color })
