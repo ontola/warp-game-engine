@@ -219,6 +219,9 @@ impl Host {
     /// appears loads on the next [`Host::poll`]; one that goes away is
     /// switched off: its modules' `unload()` runs, then they drop. The
     /// Splitscreen Club host fills `dir` (docs/mods.md).
+    /// The folders [`Host::poll`] reads: the game's root and the mods folder.
+    pub fn watched_dirs(&self) -> Vec<PathBuf> { self.root.iter().chain(&self.mods).cloned().collect() }
+
     pub fn mods(&mut self, dir: impl Into<PathBuf>) -> Vec<String> {
         self.mods = Some(dir.into());
         self.poll()

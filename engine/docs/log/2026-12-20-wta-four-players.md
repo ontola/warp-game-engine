@@ -69,3 +69,16 @@ over several ticks needs a per-resident sample time in the distant humans.
 
 Reports: project files `wta-perf-prof1.json`, `wta-perf-prof4.json`,
 `wta-perf-prof4b.json` (`warp` example `game_profile`).
+
+## The 15-tick spike (ManCave only)
+
+At ba9bb8d the ManCave still showed tick p95 about 28 ms with one view as
+well as four. Per frame, the long ticks fall every 15 ticks (25 to 46 ms)
+and every 24 (the population refresh, 11 to 20 ms). In the container the
+15-tick spike does not appear, with or without Warp Humans attached. Every
+15 ticks the tick ran the hot-reload check: it lists the whole game folder
+(332 entries for WTA, assets included) and stats every script, 0.6 to
+1.0 ms on Linux. Suspected cost on Windows with Defender: the rest of the
+spike. The check now runs on a thread (`warp/src/watch.rs`); the tick only
+reloads after the thread saw a change. Container: median tick 2.22 to
+2.07 ms, p95 3.2 to 2.6 ms. Needs a ManCave run to confirm.

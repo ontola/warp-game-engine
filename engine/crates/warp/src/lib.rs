@@ -37,6 +37,8 @@ pub mod starter;
 pub mod story;
 pub mod surface;
 pub mod world;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+mod watch;
 pub mod vehicles;
 
 pub use game::{LuaGame, Overrides};

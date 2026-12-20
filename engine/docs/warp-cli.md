@@ -863,8 +863,11 @@ each kind of call and when to move a loop into Rust.
 
 ## Hot reload
 
-The game checks its files about four times a second (every 15 ticks) and
-right away on the `reload` command or tool.
+A thread watches the game's folder and the mods folder about four times a
+second; the next check (every 15 ticks) after it saw a change reloads, and
+the `reload` command or tool reloads right away. The tick itself never walks
+the folders: on Windows with a virus scanner that can take tens of milliseconds every
+quarter second. A browser or phone (files in memory) checks on the tick.
 
 - **main.luau** (or any module): an edited file loads again. Its `state`
   table and every entity stay, so the game keeps playing with the new

@@ -120,6 +120,9 @@ pub struct LuaGame {
     windowed: bool,
     /// Ticks seen, for the file checks (the game's own tick stops while paused).
     polls: u64,
+    /// Notices edits to the game's files off the tick (started on the first check).
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    watch: Option<crate::watch::Watch>,
     /// Page audio belongs to this game, including while it is parked. The
     /// shell's own menu, voice chat and the next game's preload are separate.
     #[cfg(target_arch = "wasm32")]
@@ -253,7 +256,9 @@ impl LuaGame {
         if single.is_none() { host.enable_libraries(); }
         crate::kit::install(&mut host);
         let mut g = LuaGame { dir: dir.to_path_buf(), single: single.clone(), seed: cfg.seed, fresh, cfg, host, core, inited: BTreeSet::new(), light: Lighting::default(), applied_sky: None, sky_upload: None, renderer_ahead: None, daylight: None,
-            log: VecDeque::new(), live: None, live_logs: None, default_sky, echo: true, party: None, pad_seats: Vec::new(), menu: None, menu_stick: 0.0, running_for: 0, ready_due: false, windowed: false, polls: 0, next_id: 1, quit: false, back: false, page_seats: 0, surface: GameSurface::new(dir), trial: None, editor_pages: Default::default(),
+            log: VecDeque::new(), live: None, live_logs: None, default_sky, echo: true, party: None, pad_seats: Vec::new(), menu: None, menu_stick: 0.0, running_for: 0, ready_due: false, windowed: false, polls: 0,
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))] watch: None,
+            next_id: 1, quit: false, back: false, page_seats: 0, surface: GameSurface::new(dir), trial: None, editor_pages: Default::default(),
             #[cfg(target_arch = "wasm32")] web_audio: None,
             online: Default::default(), bots_chosen: None, seats_given: (Vec::new(), false) };
         g.surface.install();
@@ -324,6 +329,22 @@ impl LuaGame {
             let f = self.host.modules()[i].exports.as_ref().and_then(|e| e.raw_get::<Option<Function>>("init").ok().flatten());
             if let Some(f) = f { self.call_one(i, "init", &f, &|| Ok(mlua::MultiValue::new())); }
         }
+    }
+
+    /// Whether the game's files may have changed since the last reload.
+    /// Natively a thread watches them ([`crate::watch`]); a browser or
+    /// phone keeps its files in memory, where looking costs nothing.
+    fn files_changed(&mut self) -> bool {
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        {
+            let dirs = self.host.watched_dirs();
+            let watch = self.watch.get_or_insert_with(|| crate::watch::Watch::new(dirs.clone()));
+            watch.set_dirs(dirs);
+            // Recordings still downloading land outside these folders.
+            watch.take() || self.core().sounds.bank.waiting_for_samples()
+        }
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        true
     }
 
     /// Reload edited scripts and sound patches now. Returns what changed.
@@ -1622,7 +1643,7 @@ impl Game for LuaGame {
         #[cfg(target_arch = "wasm32")]
         crate::web::update_story(self);
         if let Some(mut l) = self.live.take() { l.serve(self); self.live = Some(l); }
-        if self.polls % POLL_TICKS == 0 && self.polls > 0 { self.reload(); }
+        if self.polls % POLL_TICKS == 0 && self.polls > 0 && self.files_changed() { self.reload(); }
         self.polls += 1;
         let dt = 1.0 / self.cfg.tick_rate;
         #[cfg(any(target_arch = "wasm32", target_os = "android"))]

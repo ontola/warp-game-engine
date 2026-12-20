@@ -31,6 +31,9 @@ pub struct Bank {
 impl Bank {
     pub fn new(dir: Option<PathBuf>) -> Self { Bank { dir, ..Default::default() } }
 
+    /// Some listed recording has not arrived yet (it downloads to a cache).
+    pub(crate) fn waiting_for_samples(&self) -> bool { !self.waiting.is_empty() }
+
     /// Also play the recordings the game folder's `samples.lock` names.
     pub fn with_samples(mut self, game: &std::path::Path) -> Self { self.game = Some(game.to_path_buf()); self }
 
