@@ -2133,17 +2133,21 @@ impl Fx {
                 let Some(at) = o.thing else { return };
                 let dir = o.wave_dir.normalize_or(Vec3::NEG_Z);
                 let side = Vec3::new(-dir.z, 0.0, dir.x);
+                // Steam slots make it a bank of scalding steam instead of
+                // a wall of water (Joep: it looked just the same).
+                let (ns, nw) = (o.spell.count(El::Steam) as f32, o.spell.count(El::Water) as f32);
+                let steam = if ns > 0.0 { ns / (ns + nw).max(1.0) } else { 0.0 };
                 // It rears up as it sets off and sinks into a flood at the end.
                 let rise = (ot / 0.25).clamp(0.0, 1.0);
                 let sink = 1.0 - ((ot - WAVE_TIME as f32 + 0.3) / 0.3).clamp(0.0, 1.0);
-                let h = 2.7 * ((0.2 + 0.8 * rise) * sink).max(0.05);
+                let h = (2.7 + 1.3 * steam) * ((0.2 + 0.8 * rise) * sink).max(0.05);
                 // Leaning forward a little, the way it rolls.
                 let up = (Vec3::Y + dir * 0.35).normalize();
                 let mut wall = Sprite::fixed(at + up * h * 0.5, [WAVE_WIDTH, h], side, up, IMAGE, uv(Cell::Patch), Vec3::splat(1.0));
                 wall.alpha_cut = 0.0;
                 wall.depth_bias = 0.2;
                 wall.effect = crate::effects::WAVE;
-                wall.params = [t, sink, 0.0, 0.0];
+                wall.params = [t, sink, steam, 0.0];
                 self.live.push(wall);
                 // Spray torn off the crest, foam churning along its foot.
                 let white = [0.9, 0.96, 1.0, 1.0];
@@ -2155,8 +2159,32 @@ impl Fx {
                 sea.additive = false;
                 sea.depth_bias = 0.25;
                 sea.effect = crate::effects::SURGE;
-                sea.params = [t, sink, (key % 97) as f32, 0.0];
+                sea.params = [t, sink, (key % 97) as f32, steam];
                 self.live.push(sea);
+                if steam >= 0.5 {
+                    // Steam: puffs boiling up off the top and rolling out
+                    // along its foot, hot light under it.
+                    let mut puff = particles([0.95, 0.95, 0.94, 0.7], 40, 1.4, 0.9);
+                    puff.cell = Cell::Puff;
+                    puff.dir = Vec3::Y;
+                    puff.spread = 35.0;
+                    puff.v = (1.0, 3.0);
+                    puff.gravity = Vec3::new(0.0, 0.6, 0.0);
+                    puff.glow = 0.2;
+                    for k in 0..5 {
+                        let x = (k as f32 / 4.0 - 0.5) * WAVE_WIDTH * 0.9;
+                        self.stream((key, 10 + k), puff, at + side * x + Vec3::Y * h * 0.8, dt);
+                        let mut foot = particles([1.0, 0.85, 0.7, 0.6], 30, 0.9, 0.7);
+                        foot.cell = Cell::Puff;
+                        foot.dir = (Vec3::Y * 0.4 + dir).normalize();
+                        foot.v = (1.0, 3.0);
+                        foot.glow = 0.4;
+                        self.stream((key, 20 + k), foot, at + side * x + dir * 1.0 + Vec3::Y * 0.2, dt);
+                    }
+                    self.light(at + Vec3::Y * 0.6 + dir * 1.0, [1.0, 0.6, 0.3, 1.0], 2.2, 7.0);
+                    self.light(at + Vec3::Y * 2.5, [1.0, 0.97, 0.92, 1.0], 1.2, 8.0);
+                    return;
+                }
                 // Small drops, not blobs.
                 let mut spray = particles(white, 160, 0.8, 0.35);
                 spray.dir = (Vec3::Y + dir * 1.5).normalize();

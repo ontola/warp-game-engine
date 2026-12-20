@@ -5,12 +5,53 @@
 // It can use fx.wgsl's noise (sn_hash, sn_noise, sn_fbm, el_cells, lin).
 
 // ---- The tidal wave (wave.gdshader) ----
-// params: time, sink (1 standing, 0 gone into a flood).
+// params: time, sink (1 standing, 0 gone into a flood), steam (0..1: how
+// much of the wave is steam slots).
 // A wall of water: deep blue at the foot, clear green-blue up the face
 // where light comes through, white churning foam on the crest; the crest
-// heaves and tears, never a straight edge.
+// heaves and tears, never a straight edge. Made of steam it is another
+// thing (Joep: "mag er echt wel anders uitzien"): wave_steam.
 
 fn wave(s: GameSprite) -> vec4<f32> {
+    let st = clamp(s.params.z, 0.0, 1.0);
+    if st <= 0.0 {
+        return wave_water(s);
+    }
+    if st >= 1.0 {
+        return wave_steam(s);
+    }
+    return mix(wave_water(s), wave_steam(s), st);
+}
+
+// A tall rolling bank of scalding steam: no hard crest, see-through white
+// and grey billows boiling upward, lit orange from the heat at its foot,
+// with thin hissing streaks shooting up through it.
+fn wave_steam(s: GameSprite) -> vec4<f32> {
+    let t = s.params.x;
+    let x = s.uv.x;
+    let up = 1.0 - s.uv.y;
+    let k = 1.0 - pow(abs(x * 2.0 - 1.0), 2.0);
+    // Billows: noise climbing the face, a second layer faster and finer.
+    let b1 = sn_fbm(vec3(x * 5.0, up * 2.2 - t * 1.1, t * 0.35));
+    let b2 = sn_fbm(vec3(x * 11.0 + 3.0, up * 4.5 - t * 2.3, t * 0.6));
+    let billow = b1 * 0.65 + b2 * 0.35;
+    // Its top boils: a soft ragged edge well above where water would stop.
+    let top = (0.35 + 0.65 * k) * (0.8 + 0.45 * billow);
+    let body = 1.0 - smoothstep(top - 0.35, top, up);
+    let ends = smoothstep(0.0, 0.18, x) * smoothstep(0.0, 0.18, 1.0 - x);
+    // White in the lit billows, grey in their folds.
+    var c = mix(vec3(0.5, 0.52, 0.55), vec3(0.97, 0.97, 0.96), smoothstep(0.35, 0.75, billow));
+    // Heat underneath: an orange glow fading up from the foot.
+    let heat = (1.0 - smoothstep(0.0, 0.35, up)) * (0.6 + 0.4 * b2);
+    c = mix(c, vec3(1.0, 0.55, 0.22), heat * 0.55) + vec3(0.6, 0.25, 0.05) * heat * 0.6;
+    // Hiss: thin streaks racing up.
+    let streak = smoothstep(0.78, 0.95, sn_noise(vec3(x * 70.0, up * 1.5 - t * 7.0, 3.0))) * body;
+    c = c + vec3(1.0) * streak * 0.5;
+    let a = body * ends * (0.35 + 0.4 * smoothstep(0.3, 0.8, billow)) + streak * 0.25;
+    return vec4(lin(c) * 1.15, clamp(a, 0.0, 0.85));
+}
+
+fn wave_water(s: GameSprite) -> vec4<f32> {
     let t = s.params.x;
     let x = s.uv.x;
     // Lower towards both ends, like Godot's swept profile.
@@ -224,11 +265,39 @@ fn jet(s: GameSprite) -> vec4<f32> {
 }
 
 // ---- The water a tidal wave pushes (surge) ----
-// params: time, sink, seed. Flat on the floor, its top (uv.y 0) the front.
-// Deep churning water, a white rolling front edge, foam streaks dragged
-// back along the flow, thinning out behind and fraying at the ends.
+// params: time, sink, seed, steam (0..1). Flat on the floor, its top
+// (uv.y 0) the front. Deep churning water, a white rolling front edge, foam
+// streaks dragged back along the flow, thinning out behind and fraying at
+// the ends. Of steam: a low scalding mist, glowing hot at its front.
 
 fn surge(s: GameSprite) -> vec4<f32> {
+    let st = clamp(s.params.w, 0.0, 1.0);
+    if st <= 0.0 {
+        return surge_water(s);
+    }
+    if st >= 1.0 {
+        return surge_steam(s);
+    }
+    return mix(surge_water(s), surge_steam(s), st);
+}
+
+fn surge_steam(s: GameSprite) -> vec4<f32> {
+    let t = s.params.x;
+    let sink = s.params.y;
+    let x = s.uv.x;
+    let back = s.uv.y;
+    let m = vec2(x * s.size.x, back * s.size.y);
+    let n = sn_fbm(vec3(m.x * 0.5, m.y * 0.9 + t * 3.0, s.params.z + t * 0.4));
+    let ends = smoothstep(0.0, 0.15 + 0.1 * n, x) * smoothstep(0.0, 0.15 + 0.1 * n, 1.0 - x);
+    let tail = 1.0 - smoothstep(0.3, 1.0, back + (n - 0.5) * 0.4);
+    let front = 1.0 - smoothstep(0.0, 0.3, back);
+    var c = mix(vec3(0.6, 0.62, 0.64), vec3(0.95, 0.95, 0.94), n);
+    c = mix(c, vec3(1.0, 0.6, 0.3), front * 0.5) + vec3(0.5, 0.2, 0.05) * front * 0.5;
+    let a = ends * tail * (0.25 + 0.35 * n + 0.2 * front) * (0.3 + 0.7 * sink);
+    return vec4(lin(c), clamp(a, 0.0, 0.7));
+}
+
+fn surge_water(s: GameSprite) -> vec4<f32> {
     let t = s.params.x;
     let sink = s.params.y;
     let x = s.uv.x;
