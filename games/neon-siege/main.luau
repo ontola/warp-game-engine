@@ -49,9 +49,15 @@ local FINAL_WAVE = 24
 local WIDTH, HEIGHT = 1422, 800 -- arena units, 16:9
 local S = 1 / 40 -- metres per arena unit
 local LIMITS = { enemies = 96, shots = 600, hostile = 240, pickups = 36, rings = 40 }
-local AMMO = { spread = 90, pierce = 60, rapid = 300 }
+local AMMO = { spread = 90, pierce = 60, rapid = 300, laser = 60, rocket = 24, homing = 120, bounce = 120 }
 -- The order the active powers sit in under a ship.
-local POWER_ORDER = { "spread", "pierce", "rapid" }
+local POWER_ORDER = { "spread", "pierce", "rapid", "laser", "rocket", "homing", "bounce" }
+-- The look of a shot with several powers: the first of these it has.
+local SHOT_LOOKS = { "rocket", "laser", "pierce", "homing", "bounce", "spread", "rapid" }
+-- Rockets: slow to fire, slow off the rail, and they blow up everything around.
+local ROCKET = { wait = 0.42, start = 240, push = 1500, top = 900, direct = 3, blast = 6, r = 90 }
+-- The laser: a sniper's beam that crosses the arena in an instant, through everything.
+local LASER = { wait = 0.2, speed = 3600, damage = 3, hits = 10 }
 local SEGMENTS = 12
 
 local SPECS = {
@@ -161,11 +167,12 @@ local CAMERA_HEIGHT = 10.6 / math.tan(math.rad(CAMERA_FOV / 2))
 -- Grid colours per boss stage (each stage's nebula in the LÖVE sky).
 local STAGE_GRID = { { 0.3, 0.32, 1 }, { 0.95, 0.45, 0.3 }, { 1, 0.55, 0.15 }, { 0.2, 0.85, 0.75 }, { 1, 0.3, 0.7 }, { 0.62, 0.3, 1 } }
 
-local PICKUP_COLORS = { repair = { 1, 0.3, 0.42 }, spread = { 1, 0.75, 0.2 }, pierce = { 1, 0.45, 0.85 }, rapid = { 0.25, 1, 1 } }
+local PICKUP_COLORS = { repair = { 1, 0.3, 0.42 }, spread = { 1, 0.75, 0.2 }, pierce = { 1, 0.45, 0.85 }, rapid = { 0.25, 1, 1 }, laser = { 1, 0.12, 0.12 }, rocket = { 1, 0.4, 0.08 }, homing = { 0.65, 0.4, 1 }, bounce = { 0.45, 1, 0.3 } }
 -- What a pickup does, drawn inside its white ring as line segments
 -- {x1, y1, x2, y2} in arena units (y grows downwards): repair is a heart,
 -- spread a fan of three shots, pierce an arrow through a wall, rapid a
--- double chevron.
+-- double chevron, laser a beam with a cross-hair, rocket a rocket, homing a
+-- curl to a dot, bounce a zigzag between two walls.
 local PICKUP_ICONS = {
 	repair = {
 		{ 0, 7, -8, -1 }, { -8, -1, -8, -4 }, { -8, -4, -6, -7 }, { -6, -7, -3, -7 }, { -3, -7, 0, -4 },
@@ -174,8 +181,12 @@ local PICKUP_ICONS = {
 	spread = { { 0, 7, -7, -6 }, { 0, 7, 0, -8 }, { 0, 7, 7, -6 } },
 	pierce = { { -9, 0, 9, 0 }, { 9, 0, 4, -4 }, { 9, 0, 4, 4 }, { -1, -7, -1, 7 } },
 	rapid = { { -7, -6, -1, 0 }, { -1, 0, -7, 6 }, { 0, -6, 6, 0 }, { 6, 0, 0, 6 } },
+	laser = { { -10, 0, 10, 0 }, { 0, -8, 0, -4 }, { 0, 4, 0, 8 }, { -5, -5, 5, -5 }, { -5, 5, 5, 5 } },
+	rocket = { { 0, -10, 4, -4 }, { 0, -10, -4, -4 }, { 4, -4, 4, 5 }, { -4, -4, -4, 5 }, { -4, 5, 4, 5 }, { 4, 2, 8, 8 }, { -4, 2, -8, 8 }, { 0, 7, 0, 11 } },
+	homing = { { -8, 7, -7, 0 }, { -7, 0, -2, -5 }, { -2, -5, 4, -5 }, { 4, -5, 1, -9 }, { 4, -5, 1, -1 }, { 7, 3, 7, 8 }, { 4.5, 5.5, 9.5, 5.5 } },
+	bounce = { { -9, -9, 9, -9 }, { -9, 9, 9, 9 }, { -8, 6, -3, -7 }, { -3, -7, 3, 7 }, { 3, 7, 8, -6 } },
 }
-local SHOT_COLORS ={ pierce = { 1, 0.45, 0.85 }, spread = { 1, 0.75, 0.2 }, rapid = { 0.25, 1, 1 } }
+local SHOT_COLORS = PICKUP_COLORS
 local HOSTILE_COLOR = { 1, 0.62, 0.3 }
 local WHITE = { 1, 1, 1 }
 
@@ -432,8 +443,9 @@ function kill(e)
 	end
 	-- A boss's escorts carry power-ups more often: the way to beat it.
 	if #s.pickups < LIMITS.pickups and random.float() < (if e.escort then 0.35 else 0.09) then
-		local kinds = { "spread", "pierce", "rapid", "repair" }
-		table.insert(s.pickups, { x = e.x, y = e.y, kind = kinds[random.int(1, 4)], ttl = 12 })
+		-- One in four is a heart, however many kinds of shots there are.
+		local kind = if random.float() < 0.25 then "repair" else POWER_ORDER[random.int(1, #POWER_ORDER)]
+		table.insert(s.pickups, { x = e.x, y = e.y, kind = kind, ttl = 12 })
 	end
 end
 
@@ -617,31 +629,45 @@ end
 ----------------------------------------------------------------------------
 -- Pilots
 
+-- Powers add up: a rocket with spread is three rockets, with homing it seeks.
 local function shoot(p, dx, dy)
-	local angles = if p.powers.spread then { -0.30, -0.15, 0, 0.15, 0.30 } else { 0 }
-	local special = if p.powers.pierce then "pierce" elseif p.powers.spread then "spread" elseif p.powers.rapid then "rapid" else nil
+	local has = p.powers
+	local angles = if not has.spread then { 0 } elseif has.rocket then { -0.22, 0, 0.22 } else { -0.30, -0.15, 0, 0.15, 0.30 }
+	local special = nil
+	for _, kind in SHOT_LOOKS do
+		if has[kind] then special = kind break end
+	end
+	local rocket, laser = special == "rocket", special == "laser"
+	local speed = if rocket then ROCKET.start elseif laser then LASER.speed else 860
+	local hits = if rocket then 1 elseif laser then LASER.hits else 1
+	if has.pierce then hits += if rocket then 1 else 4 end
+	local damage = if rocket then ROCKET.direct elseif laser then LASER.damage else 1
+	if has.pierce then damage += 1 end
 	for _, a in angles do
 		if #s.shots >= LIMITS.shots then break end
-		a += random.range(-KNOBS.shot_jitter, KNOBS.shot_jitter)
+		a += random.range(-KNOBS.shot_jitter, KNOBS.shot_jitter) * (if laser then 0 else 1)
 		local x, y = dx * math.cos(a) - dy * math.sin(a), dx * math.sin(a) + dy * math.cos(a)
 		table.insert(s.shots, {
 			x = p.x + x * 15,
 			y = p.y + y * 15,
-			vx = x * 860,
-			vy = y * 860,
-			ttl = 1.35,
+			vx = x * speed,
+			vy = y * speed,
+			ttl = if rocket then 2.2 elseif has.bounce or has.homing then 2 else 1.35,
 			owner = p.id,
-			hits = if p.powers.pierce then 5 else 1,
-			damage = if p.powers.pierce then 2 else 1,
+			hits = hits,
+			damage = damage,
 			special = special,
+			homing = has.homing and true or nil,
+			bounces = if has.bounce then 3 else nil,
 			hit = {},
 		})
 	end
-	for _, kind in { "spread", "pierce", "rapid" } do
-		local left = p.powers[kind]
-		if left then p.powers[kind] = if left - 1 > 0 then left - 1 else nil end
+	for _, kind in POWER_ORDER do
+		local left = has[kind]
+		if left then has[kind] = if left - 1 > 0 then left - 1 else nil end
 	end
-	sfx("shot")
+	sfx(if rocket then "rocket" elseif laser then "laser" else "shot")
+	return (if rocket then ROCKET.wait elseif laser then LASER.wait else 0.095) * (if has.rapid then 0.5 else 1)
 end
 
 local function pilot_step(p, c, dt)
@@ -709,8 +735,7 @@ local function pilot_step(p, c, dt)
 	end
 	p.aimX, p.aimY = ax, ay
 	if p.fireClock <= 0 then
-		shoot(p, ax, ay)
-		p.fireClock = if p.powers.rapid then 0.045 else 0.095
+		p.fireClock = shoot(p, ax, ay)
 	end
 end
 
@@ -1240,6 +1265,50 @@ local function gravity_step(dt)
 	end
 end
 
+local function strike(e, damage)
+	if not SPECS[e.kind].armor and not shielded(e) then e.hp -= damage end
+	e.flash = 0.09
+	if e.hp <= 0 then kill(e) else sfx("hit") end
+end
+
+-- A rocket goes off: everything around it is hit.
+local function explode(x, y)
+	ring(x, y, ROCKET.r, PICKUP_COLORS.rocket)
+	burst(x, y, PICKUP_COLORS.rocket, 14)
+	burst(x, y, PICKUP_COLORS.spread, 8)
+	s.shake = math.min(5, s.shake + 0.5)
+	sfx("boom")
+	-- (A copy: a splitter's shards join the list while it is walked.)
+	for _, e in table.clone(s.enemies) do
+		if not e.dead and e.warm == 0 and len(e.x - x, e.y - y) < ROCKET.r + e.r then strike(e, ROCKET.blast) end
+	end
+end
+
+-- Turn a homing shot towards its prey; it picks the one most nearly ahead.
+local function home(b, dt)
+	local e = enemy(b.prey)
+	b.look = (b.look or 0) - dt
+	if (not e or b.hit[e.uid]) and b.look <= 0 then
+		b.look, b.prey, e = 0.1, nil, nil
+		local best = 420
+		local v = math.max(1, len(b.vx, b.vy))
+		for _, o in s.enemies do
+			if not o.dead and o.warm == 0 and not b.hit[o.uid] then
+				local dx, dy = o.x - b.x, o.y - b.y
+				local d = len(dx, dy)
+				local score = d * (1.6 - (dx * b.vx + dy * b.vy) / (v * math.max(1, d)))
+				if score < best then best, e, b.prey = score, o, o.uid end
+			end
+		end
+	end
+	if not e or b.hit[e.uid] then return end
+	local turn = math.atan2(e.y - b.y, e.x - b.x) - math.atan2(b.vy, b.vx)
+	turn = (turn + math.pi) % (2 * math.pi) - math.pi
+	turn = math.clamp(turn, -9 * dt, 9 * dt)
+	local c, n = math.cos(turn), math.sin(turn)
+	b.vx, b.vy = b.vx * c - b.vy * n, b.vx * n + b.vy * c
+end
+
 local function shots_step(dt)
 	local grid = {}
 	for _, e in s.enemies do
@@ -1251,6 +1320,12 @@ local function shots_step(dt)
 	end
 	for i = #s.shots, 1, -1 do
 		local b = s.shots[i]
+		if b.homing then home(b, dt) end
+		if b.special == "rocket" then
+			local v = math.max(1, len(b.vx, b.vy))
+			local k = math.min(ROCKET.top, v + ROCKET.push * dt) / v
+			b.vx, b.vy = b.vx * k, b.vy * k
+		end
 		local x, y = b.x + b.vx * dt, b.y + b.vy * dt
 		b.ttl -= dt
 		while b.hits > 0 do
@@ -1271,12 +1346,26 @@ local function shots_step(dt)
 			if not best then break end
 			b.hit[best.uid] = true
 			b.hits -= 1
-			if not SPECS[best.kind].armor and not shielded(best) then best.hp -= b.damage end
-			best.flash = 0.09
-			burst(b.x + (x - b.x) * t, b.y + (y - b.y) * t, { 0.8, 0.9, 1 }, 3)
-			if best.hp <= 0 then kill(best) else sfx("hit") end
+			local hx, hy = b.x + (x - b.x) * t, b.y + (y - b.y) * t
+			burst(hx, hy, { 0.8, 0.9, 1 }, 3)
+			strike(best, b.damage)
+			if b.special == "rocket" then explode(hx, hy) end
 		end
 		b.x, b.y = x, y
+		if b.bounces and b.bounces > 0 and (x < 0 or x > s.width or y < 0 or y > s.height) then
+			b.bounces -= 1
+			if x < 0 or x > s.width then b.vx = -b.vx end
+			if y < 0 or y > s.height then b.vy = -b.vy end
+			b.x, b.y = math.clamp(x, 0, s.width), math.clamp(y, 0, s.height)
+			x, y = b.x, b.y
+			b.hit, b.prey = {}, nil -- on the way back it may hit the same one again
+			burst(x, y, PICKUP_COLORS.bounce, 2)
+		end
+		-- A rocket that hits nothing goes off at the wall or when it is spent.
+		if b.special == "rocket" and b.hits > 0 and (b.ttl <= 0 or x < 0 or x > s.width or y < 0 or y > s.height) then
+			explode(math.clamp(x, 0, s.width), math.clamp(y, 0, s.height))
+			b.hits = 0
+		end
 		if b.ttl <= 0 or b.hits == 0 or x < -20 or x > s.width + 20 or y < -20 or y > s.height + 20 then
 			s.shots[i] = s.shots[#s.shots]
 			s.shots[#s.shots] = nil
@@ -2236,12 +2325,17 @@ local function sync()
 		local yaw = math.atan2(-b.vx, -b.vy)
 		local pos = at(b.x, b.y, 0.14)
 		if not b.ent then
-			local width = if b.special == "pierce" then 0.14 elseif b.special then 0.09 else 0.06
-			b.ent = world.spawn("cube", { pos = pos, rot = vector.create(0, yaw, 0), size = vector.create(width, 0.03, if b.special == "pierce" then 0.7 else 0.5), color = rgb(shot_color(b)), emissive = GLOW.shot, solid = false, tag = "shot" })
+			local width = if b.special == "rocket" then 0.2 elseif b.special == "pierce" then 0.14 elseif b.special then 0.09 else 0.06
+			local length = if b.special == "laser" then 3.2 elseif b.special == "pierce" then 0.7 elseif b.special == "rocket" then 0.5 else 0.5
+			b.ent = world.spawn("cube", { pos = pos, rot = vector.create(0, yaw, 0), size = vector.create(width, 0.03, length), color = rgb(shot_color(b)), emissive = GLOW.shot, solid = false, tag = "shot" })
 		else
 			world.place(b.ent, pos, yaw)
 		end
 		seen(b.ent)
+		-- Sparks from a rocket's tail.
+		if b.special == "rocket" and s.stamp % 3 == 0 then
+			fx.burst(at(b.x, b.y, 0.12), { color = rgb(PICKUP_COLORS.spread), count = 1, speed = 1.5, life = 0.35, emissive = FX_GLOW, size = 0.07, flat = true })
+		end
 	end
 	for _, b in s.hostile do
 		local pos = at(b.x, b.y, 0.14)
@@ -2470,16 +2564,21 @@ local function reload()
 	for _, e in s.enemies do e.mode = nil end
 end
 
-local SOUNDS = { "shot", "hit", "burst", "hurt", "death", "pulse", "pickup", "up_repair", "up_spread", "up_pierce", "up_rapid", "wave", "boss", "win" }
+local SOUNDS = { "shot", "hit", "burst", "hurt", "death", "pulse", "pickup", "up_repair", "up_spread", "up_pierce", "up_rapid", "up_laser", "up_rocket", "up_homing", "up_bounce", "laser", "rocket", "boom", "wave", "boss", "win" }
 
 local function play_sounds()
 	-- One of each per tick; shots at most every fourth tick (they repeat fast).
 	s.shotSound -= 1
+	-- A salvo of rockets is one bang, not five.
+	s.boomSound = (s.boomSound or 0) - 1
+	if s.sfx.boom then
+		if s.boomSound > 0 then s.sfx.boom = nil else s.boomSound = 5 end
+	end
 	for _, name in SOUNDS do
 		local n = s.sfx[name]
 		if n and (name ~= "shot" or s.shotSound <= 0) then
 			if name == "shot" then s.shotSound = 4 end
-			sound.play(name, { db = if name == "shot" then -8 elseif name == "hit" then -6 else 0, pitch = if name == "burst" then 0.9 + random.float() * 0.2 else 1 })
+			sound.play(name, { db = if name == "shot" then -8 elseif name == "hit" or name == "laser" or name == "rocket" then -6 elseif name == "boom" then -3 else 0, pitch = if name == "burst" or name == "boom" then 0.9 + random.float() * 0.2 else 1 })
 		end
 	end
 	s.sfx = {}

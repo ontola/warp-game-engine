@@ -8,7 +8,7 @@ hole opens on every other wave; it pulls everything in and its core kills.
 A Luau game on the `warp` runtime, ported from the LÖVE party pack
 (`ontola/gamenight-games`, `love-party/games/siege*.lua`): the same arena
 units, enemies, waves, bosses, beams, black hole, power-ups (spread,
-pierce, rapid, life), revive, scoring and bot. The simulation runs in the
+pierce, rapid, laser, rockets, homing, bounce, life), revive, scoring and bot. The simulation runs in the
 LÖVE 2D units; `sync()` shows it in 3D with one shared camera, and the
 engine draws the bursts and rings (`fx.burst`, `fx.ring`).
 
