@@ -159,6 +159,9 @@ pub enum Ev {
         el: Option<El>,
         /// Its other elements, most first: each shows its own way too.
         payload: Vec<El>,
+        /// How much fire is in it: two or more fire is a sea of flame
+        /// (Joep, 20 Dec).
+        fire: u8,
     },
     /// A bolt ending (on a monster, a wall or the floor): a small splash
     /// of its element, `size` the bolt's.

@@ -1131,6 +1131,7 @@ impl World {
             cs,
             el: primary,
             payload: payload.to_vec(),
+            fire: mix.iter().filter(|m| m.0 == El::Fire).map(|m| m.1).sum::<f64>().round() as u8,
         });
         let ff = self.ff();
         for a in self.living() {

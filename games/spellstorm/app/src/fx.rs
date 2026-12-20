@@ -351,6 +351,16 @@ fn fx_ramp(c: C) -> Ramp {
 }
 
 /// A CPUParticles3D's settings.
+/// A fire nova's sea of flame on its way (Fx::flame_seas).
+struct FlameSea {
+    at: Vec3,
+    r: f32,
+    age: f32,
+    rings: u32,
+    /// Fire beyond the first: taller columns.
+    big: f32,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Em {
     pub amount: u32,
@@ -812,6 +822,7 @@ pub struct Fx {
     em_index: HashMap<u64, u16>,
     parts: Vec<Part>,
     waves: Vec<Wave>,
+    flame_sea: Vec<FlameSea>,
     glows: Vec<Glow>,
     pops: Vec<Pop>,
     zaps: Vec<Bolt>,
@@ -889,6 +900,7 @@ impl Default for Fx {
             em_index: HashMap::new(),
             parts: vec![],
             waves: vec![],
+            flame_sea: vec![],
             glows: vec![],
             pops: vec![],
             zaps: vec![],
@@ -1163,6 +1175,52 @@ impl Fx {
     /// A burst of fire (a barrel, a fireball): the flamethrower's flames
     /// (fx.wgsl flame) welling up and out with their smoke, so fire looks
     /// the same everywhere.
+    /// The fire nova's sea of flame: a ring of tall flame columns every
+    /// 0.18 s running outward, then low flames licking over the disc while
+    /// embers rise, under a strong warm light.
+    fn flame_seas(&mut self, dt: f32) {
+        let mut seas = std::mem::take(&mut self.flame_sea);
+        for s in &mut seas {
+            s.age += dt;
+            let rings = 3;
+            while s.rings < rings && s.age >= s.rings as f32 * 0.18 {
+                let k = (s.rings as f32 + 1.0) / rings as f32;
+                let rr = s.r * (0.25 + 0.75 * k);
+                let n = (8.0 + rr * 4.0) as u32;
+                let tall = 2.4 + 0.7 * s.big;
+                for j in 0..n {
+                    let a = (j as f32 + 0.5 * s.rings as f32) / n as f32 * std::f32::consts::TAU;
+                    let at = s.at + Vec3::new(a.cos() * rr, 0.05, a.sin() * rr);
+                    let mut p = particles(el_c(El::Fire), 7, 0.75, 0.7 + 0.12 * s.big);
+                    let _ = style(&mut p, El::Fire, false);
+                    p.dir = Vec3::Y;
+                    p.spread = 7.0;
+                    p.sphere = 0.25;
+                    p.v = (tall * 1.6, tall * 2.6);
+                    p.damp = (tall * 1.4, tall * 2.2);
+                    p.gravity = Vec3::Y * 1.5;
+                    p.curve = [0.5, 1.2, 1.6];
+                    self.emit(p, at, 7);
+                }
+                // Low flames licking over the disc inside the ring.
+                let mut lick = particles(el_c(El::Fire), (rr * 10.0) as u32, 0.9, 0.55);
+                let _ = style(&mut lick, El::Fire, false);
+                lick.dir = Vec3::Y;
+                lick.spread = 40.0;
+                lick.sphere = rr * 0.9;
+                lick.flat = 0.9;
+                lick.v = (0.8, 2.2);
+                lick.gravity = Vec3::Y * 1.0;
+                self.emit(lick, s.at + Vec3::Y * 0.1, lick.amount);
+                self.gpu_extra(s.at, rr, El::Fire);
+                self.pops.push(Pop { at: s.at + Vec3::Y * 1.5, c: [1.0, 0.55, 0.18], energy: 6.0 + 2.0 * s.big, range: s.r * 3.0, age: 0.0, time: 0.6 });
+                s.rings += 1;
+            }
+        }
+        seas.retain(|s| s.age < 1.2);
+        self.flame_sea = seas;
+    }
+
     fn fire_burst(&mut self, at: Vec3, r: f32) {
         let r = r.max(0.5);
         let mut p = particles(el_c(El::Fire), (16.0 + r * 14.0) as u32, 0.7, 0.5 + r * 0.18);
@@ -1822,7 +1880,13 @@ impl Fx {
                     self.crash(at, r * 0.7, e, 0.5, true);
                 }
             }
-            Ev::Nova { at, r, ref cs, el, ref payload } => {
+            Ev::Nova { at, r, ref cs, el, ref payload, fire } => {
+                // Two fire or more: a sea of flame shooting up out of the
+                // floor in rings running outward (Joep, 20 Dec), not a blast.
+                if el == Some(El::Fire) && fire >= 2 {
+                    self.flame_sea.push(FlameSea { at, r, age: 0.0, rings: 0, big: (fire as f32 - 1.0).min(3.0) });
+                    self.shake = self.shake.max(0.35 + 0.1 * fire as f32);
+                }
                 if let Some(e) = el {
                     self.crash(at, r, e, 1.0, false);
                 }
@@ -1995,6 +2059,7 @@ impl Fx {
         for x in &mut self.waves {
             x.age += dt;
         }
+        self.flame_seas(dt);
         self.waves.retain(|x| x.age < x.time);
         for x in &mut self.glows {
             x.age += dt;
