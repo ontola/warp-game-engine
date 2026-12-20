@@ -274,11 +274,13 @@ impl World {
                 }
             }
             Spill::Globe => {
-                if self.rng.f() < 0.6 {
-                    self.drop_globes(pos, 1);
-                }
+                let k = 0.6 * self.blood_scale(false);
+                self.drop_blood(pos, k);
             }
-            Spill::Blood => self.drop_globes(pos, 2),
+            Spill::Blood => {
+                let k = 2.0 * self.blood_scale(false);
+                self.drop_blood(pos, k);
+            }
             Spill::Fire => {
                 // Burning oil splashes out: it scorches whoever stands close,
                 // sets the ground alight and breaks what is next to it.
@@ -312,6 +314,29 @@ impl World {
                 self.blast(at, 2.6, 8.0);
             }
             Spill::None => {}
+        }
+    }
+
+    /// How much more blood spills with this many wizards than alone (Joep,
+    /// 20 Dec: with more players, more blood). `per_kill`: a plain kill,
+    /// whose number already grows with the waves (2 + 1.6 a player), so it
+    /// only makes up the rest; otherwise (bosses, elites, jars) one share a
+    /// wizard. The knob blood_share scales the extra (1: each player gets
+    /// about what one gets alone).
+    pub fn blood_scale(&self, per_kill: bool) -> f64 {
+        let n = self.wizards.len().max(1) as f64;
+        let full = if per_kill { n * 3.6 / (2.0 + 1.6 * n) } else { n };
+        1.0 + crate::knobs::blood_share().max(0.0) * (full - 1.0)
+    }
+
+    /// `k` globes on average: the whole ones, and the rest by chance.
+    pub fn drop_blood(&mut self, at: Vec3, k: f64) {
+        let mut n = k.floor() as usize;
+        if (self.rng.f() as f64) < k - k.floor() {
+            n += 1;
+        }
+        if n > 0 {
+            self.drop_globes(at, n);
         }
     }
 

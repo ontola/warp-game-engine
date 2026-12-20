@@ -34,6 +34,7 @@ knobs! {
     monster_damage;
     monster_count;
     monster_speed;
+    blood_share;
     wave_gap;
     first_wave;
     first_calm;

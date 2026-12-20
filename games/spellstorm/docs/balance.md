@@ -64,6 +64,10 @@ everything it is likely to hit:
   stopping (the last bit at 2 a second). Doses stack up to 150 on one
   monster. Nothing washes it off. No spell heals: health comes from blood
   that monsters spill and jars hold, and a tome taken heals fully.
+  With more wizards more blood spills (`blood_share`, knobs.luau): a boss,
+  an elite or a jar spills about one solo share per wizard, a plain kill
+  makes up what the bigger waves (2 + 1.6 a player) don't, so each player
+  gets about the solo amount (four: plain kills x1.7, bosses x4).
 
 ### Damage that comes later counts less
 

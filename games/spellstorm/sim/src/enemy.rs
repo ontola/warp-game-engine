@@ -1416,15 +1416,18 @@ impl World {
         self.enemies.retain(|&o| o != id);
         // Health only comes from blood (no spell heals): bosses spill a lot,
         // elites always some, the rest fairly often.
+        // More with more wizards (ground.rs blood_scale).
         if c.boss {
-            self.drop_globes(pos, 6);
+            let k = 6.0 * self.blood_scale(false);
+            self.drop_blood(pos, k);
         } else if elite.is_some() {
-            let n = if self.rng.f() < 0.5 { 2 } else { 1 };
-            self.drop_globes(pos, n);
-        } else if self.rng.f() < if boss_add { 0.6 } else { 0.34 } {
+            let k = 1.5 * self.blood_scale(false);
+            self.drop_blood(pos, k);
+        } else {
             // A boss's help spills blood more often: the way to heal and
             // revive through the fight (Joep, 24 Nov).
-            self.drop_globes(pos, 1);
+            let k = if boss_add { 0.6 } else { 0.34 } * self.blood_scale(true);
+            self.drop_blood(pos, k);
         }
         self.drop_souls(pos, max_hp);
         if let Some(el) = c.burst {

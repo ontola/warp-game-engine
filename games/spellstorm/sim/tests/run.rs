@@ -446,3 +446,15 @@ fn taking_a_tome_heals_fully() {
     assert!(!w.wiz(id).took.is_empty(), "the tome was taken");
     assert!(w.a(id).hp >= w.a(id).max_hp - 1.0, "healed to full: {} of {}", w.a(id).hp, w.a(id).max_hp);
 }
+
+/// Joep (20 Dec): more players, more blood; alone it is as it was.
+#[test]
+fn blood_grows_with_the_players() {
+    let one = World::new(&[Seat::bot(0)], 7, Settings::default());
+    let four = World::new(&(0..4).map(Seat::bot).collect::<Vec<_>>(), 7, Settings::default());
+    assert_eq!(one.blood_scale(true), 1.0);
+    assert_eq!(one.blood_scale(false), 1.0);
+    assert!((four.blood_scale(false) - 4.0).abs() < 1e-9);
+    let k = four.blood_scale(true);
+    assert!(k > 1.6 && k < 1.8, "plain kills x{k}");
+}

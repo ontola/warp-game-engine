@@ -23,6 +23,7 @@ local KNOBS = {
 	monster_damage = 1, -- Scales the damage monsters do (on top of the difficulty setting).
 	monster_count = 1, -- Scales how many monsters a wave brings (on top of the difficulty setting).
 	monster_speed = 1, -- Scales monster walking speed.
+	blood_share = 1, -- With more players, how much more blood monsters and jars spill: 1 gives each player about the solo amount, 0 the same as solo.
 	wave_gap = 30, -- Metres of path between two waves.
 	first_wave = 8, -- Metres before the first wave of a level.
 	first_calm = 22, -- Metres before the first wave of a run's first level (a calm start).
