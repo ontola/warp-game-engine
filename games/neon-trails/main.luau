@@ -279,6 +279,7 @@ local function step()
 				local p = players.get(r.id)
 				if score_of(r.id) >= WIN and p and not state.winner then
 					state.winner = p.name
+					state.winner_color = p.color
 					game.log(p.name .. " won Neon Trails")
 					game.finish()
 				end
@@ -367,8 +368,14 @@ local function draw()
 		hud.text(tostring(score_of(p.id)), x, 40 * s, { size = 44 * s, align = "center", width = slot, color = p.color })
 	end
 	if state.winner then
-		hud.text(state.winner .. " wins!", 0, h * 0.42, { size = 72 * s, align = "center", width = w })
-		hud.text("PRESS A TO PLAY AGAIN", 0, h * 0.42 + 90 * s, { size = 28 * s, align = "center", width = w, color = { 0.8, 0.9, 1, 0.85 } })
+		-- Across the screen, in the winner's colour; a long name shrinks to fit.
+		local name = string.upper(state.winner) .. "!"
+		local big = 150 * s * (1 + 0.03 * math.sin(game.time() * 4))
+		local size = math.min(big, big * w * 0.9 / math.max(hud.measure(name, big), 1))
+		hud.box(0, h * 0.5 - 150 * s, w, 330 * s, { 0, 0, 0, 0.55 })
+		hud.text("GEFELICITEERD", 0, h * 0.5 - 135 * s, { size = 92 * s, align = "center", width = w })
+		hud.text(name, 0, h * 0.5 + 30 * s - size * 0.5, { size = size, align = "center", width = w, color = state.winner_color })
+		hud.text("PRESS A TO PLAY AGAIN", 0, h * 0.5 + 130 * s, { size = 28 * s, align = "center", width = w, color = { 0.8, 0.9, 1, 0.85 } })
 	elseif state.pause then
 		hud.text("LAST RIDER +3  /  NEXT ROUND", 0, h * 0.45, { size = 40 * s, align = "center", width = w })
 	end
