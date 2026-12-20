@@ -142,7 +142,7 @@ fn named_party_member_keeps_their_look_when_the_city_changes() {
     let appearance = |seed| {
         let player = warp::party::SeatInfo {
             seat: 0, name: "Test Visitor".into(), color: Some([0.3,0.6,0.9]), bot: false,
-            couch: Some(1), skin: String::new(), avatar: String::new(),
+            couch: Some(1), skin: String::new(), avatar: String::new(), profile: String::new(),
         };
         let mut game = LuaGame::load(&dir, &Overrides {
             seats: Some(vec![player]), seed: Some(seed), ..Default::default()

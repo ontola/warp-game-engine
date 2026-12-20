@@ -105,8 +105,10 @@ my-game/
 | `tick_rate` | 60 | Ticks per second; `tick(dt, input)` gets `dt = 1 / tick_rate`. |
 | `storage` | false | Enable [versioned local saves, settings and profiles](storage.md). Requires an explicit game ID and a schema such as `save-schema.json`. |
 | `id` | the folder name | The Splitscreen Club game id (lowercase letters, digits, dashes). A host's `GAMENIGHT_GAME_ID` wins. |
-| `players` | 1 | People without a party host, 1 to 4, in split screen. `--players` overrides it. |
+| `players` | 1 | People without a party host, 1 to 4 (to `max_people` with one shared view), in split screen. `--players` overrides it. |
 | `split` | true | One split-screen view per person; false gives one shared view (every `camera.set` moves that camera), as in an arena game. |
+| `max_people` | 4 | People a party host may seat, 1 to 8. Above 4 needs `split = false`. |
+| `companion` | unset | The game's phone page, relative to the folder (`"phone/index.html"`): see [Splitscreen Club](#splitscreen-club). |
 | `bots` | 0 | Bots without a party host, 0 to 7. `--bots` overrides it. |
 | `min_players` | 1 | Bots fill up to this many players, with or without a party host (a duel needs two). 1 to 8. People override it with Computer players in [the start menu](#the-start-menu). |
 | `seed` | 1 | Seed of the `random` generator. `--seed` overrides it. |
@@ -120,7 +122,7 @@ my-game/
 | `gamepad_seats` | false | In standalone desktop multiplayer, assign one connected controller per player. With one keyboard and one pad, the keyboard drives player one and the pad drives player two. A connected pad keeps its seat when another connects or leaves. Browser and phone hosts assign their own seats. |
 | `steps` | 200000 | Luau step budget per hook call (see [scripting](scripting.md#limits)). |
 | `memory_mb` | 64 | Luau memory cap. |
-| `[humans.NAME]` | none | A pool of Warp Humans: `count` (1 to 256 alive at once), `variety` (different people fitted at load, 1 to 16, default 4), `style` (`"person"` or `"zombie"`), `skin` and `shirt` (`"#rrggbb"`, default seeded), `height` (`[1.6, 1.9]` m), optional `hair` (`"afro"`, `"locs"`, `"dreads"` or `"straight"` on fitted pools without distant actors), optional [garment](warp-humans.md#garments) (`top`, `fit`, `fabric`), optional [DNA ranges](warp-humans.md#adult-dna) `weight` (25–250 kg), `muscle` (0–1), `shape` (−1 wide hips to +1 wide shoulders), `frame`, `fat_distribution`, `androgen` and `angularity` (each 0–1), `age` (`[low, high]` in years, 18 to 100; the pool's people are spread over it; default seeded, mostly young adults), `seed`. At most 256 in all. Each one costs about 2 MB of GPU skinning memory, so on a device that binds less than all pools need (128 MB on some), the engine keeps each pool’s `reserved` minimum (default 1) and shares the remaining capacity proportionally. A line in the log reports the resulting counts. |
+| `[humans.NAME]` | none | A pool of Warp Humans: `count` (1 to 256 alive at once), `variety` (different people fitted at load, 1 to 16, default 4), `style` (`"person"` or `"zombie"`), `skin` and `shirt` (`"#rrggbb"`, default seeded), `height` (`[1.6, 1.9]` m), optional `hair` (`"afro"`, `"locs"`, `"dreads"` or `"straight"` on fitted pools without distant actors), optional [garment](warp-humans.md#garments) (`top`, `fit`, `fabric`), optional [DNA ranges](warp-humans.md#adult-dna) `weight` (25–250 kg), `muscle` (0–1), `shape` (−1 wide hips to +1 wide shoulders), `frame`, `fat_distribution`, `androgen` and `angularity` (each 0–1), `age` (`[low, high]` in years, 18 to 100; the pool's people are spread over it; default seeded, mostly young adults), `seed`, `dye` (true: each person gets their own look and takes `shirt`/`skin` from `humans.set`, for lobby colours). At most 256 in all. Each one costs about 2 MB of GPU skinning memory, so on a device that binds less than all pools need (128 MB on some), the engine keeps each pool’s `reserved` minimum (default 1) and shares the remaining capacity proportionally. A line in the log reports the resulting counts. |
 
 Regular scripts outside `sounds/`, `assets/` and `scripts/` run their hooks
 in path order. Type definitions (`*.d.luau`) are skipped.
@@ -649,14 +651,32 @@ the list short (four to six rows): what each button does, not a manual.
 - Names, colours and couch places follow the lobby live
   (`players_changed`, and `couch_changed` when the order changed). A seat added
   or removed mid-game joins or leaves without a restart (`player_joined`,
-  `player_left`); at most four people play.
+  `player_left`); at most four people play, or game.toml's `max_people`
+  (up to eight, only with `split = false`: one shared view).
 - `game.finish()` tells the host the match is over, `game.log(text)` writes
   a line in the room log in the app, and `players.rumble(id, strength,
   seconds)` buzzes a person's controller. Without a host, finish and log
   only print.
 
-`state` shows `players` and `phase` (`standalone`, `waiting`, `ready`,
-`running` or `paused`).
+- Settings: export `settings = { { key = "big_blind", label = "Big blind",
+  kind = "number", default = 20, min = 2, max = 100 } }` and the host shows
+  them in the app (`declare_settings`). `game.setting(key)` reads the host's
+  value (nil until it sends one: use your default); `setting_changed(key,
+  value)` runs when it changes.
+- Phone screens: `companion = "phone/index.html"` in game.toml serves the
+  game's own page on each person's phone (it loads `/assets/companion.js`
+  and calls `GameNight.connect(receive, status)`, then `send(data)`).
+  `phone.send(id, data)` sends JSON to one person's phone (`nil` for all),
+  `phone_message(p, data)` receives, `phone_changed(p, on)` says when a
+  page opens or closes, and `phone.connected(id)` / `p.phone` say whether it
+  is open now. Without a host, the console line `phone ID on|off|JSON`
+  plays a phone, and `state.phones` shows the last message to each.
+  Pocket Aces (`games/pocket-aces`) is the example.
+- Warp Humans in a `dye = true` pool take `humans.set(id, { shirt =
+  "#e2574c", skin = ... })`: a person in a lobby colour.
+
+`state` shows `players`, `phase` (`standalone`, `waiting`, `ready`,
+`running` or `paused`) and `phones`.
 
 The session lifecycle is shared by every Rust game that a party host
 launches (Growing Guns, Spellstorm, Spaceracer and `warp`):
@@ -969,8 +989,8 @@ KERN_ADAPTER=software warp script games/hello-warp games/hello-warp/scripts/smok
   `warp run DIR --host` and `--join TICKET` ([online couches](online.md)).
   Humans, vehicles and explosions are not replicated yet.
 - `game.toml` and assets do not hot-reload.
-- Splitscreen Club party settings (`declare_settings`), phone buttons
-  (`declare_actions`) and per-player settings are not exposed to Luau yet.
+- Splitscreen Club phone buttons (`declare_actions`) and per-player settings
+  are not exposed to Luau yet.
 
 ### Native game visibility masks
 

@@ -55,6 +55,14 @@ pub struct GameToml {
     pub split_layout: Option<String>,
     /// Standalone native multiplayer assigns connected pads to individual seats.
     pub gamepad_seats: bool,
+    /// The most people who play at once, 1 to 8 (default 4, one per
+    /// split-screen view). Above 4 needs `split = false`: a card table
+    /// where everyone looks at the same picture.
+    pub max_people: usize,
+    /// The game's phone screen, a page in the game folder such as
+    /// `"phone/index.html"`: a party host serves its folder to the phones of
+    /// seated players while the game runs (see `phone` in the Luau API).
+    pub companion: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -137,15 +145,18 @@ pub struct HumanPool {
     /// young the most.
     pub age: Option<[f32; 2]>,
     pub seed: u64,
+    /// Give every person their own shirt and skin colour at runtime
+    /// (`humans.set(id, {shirt = ..., skin = ...})`): a player's lobby colour.
+    pub dye: bool,
 }
 
 impl Default for HumanPool {
-    fn default() -> Self { HumanPool { count: 8, reserved: 0, distant: 0, variety: 4, style: "person".into(), skin: None, shirt: None, gripping: false, height: [1.6, 1.9], weight: None, muscle: None, shape: None, androgen: None, frame: None, fat_distribution: None, angularity: None, hair: None, garment: None, tailoring: None, anatomy: None, age: None, seed: 1 } }
+    fn default() -> Self { HumanPool { count: 8, reserved: 0, distant: 0, variety: 4, style: "person".into(), skin: None, shirt: None, gripping: false, height: [1.6, 1.9], weight: None, muscle: None, shape: None, androgen: None, frame: None, fat_distribution: None, angularity: None, hair: None, garment: None, tailoring: None, anatomy: None, age: None, seed: 1, dye: false } }
 }
 
 impl Default for GameToml {
     fn default() -> Self {
-        GameToml { title: "Warp game".into(), id: String::new(), storage: false, room_lighting: false, tick_rate: 60.0, players: 1, split: true, bots: 0, min_players: 1, seed: 1, fresh_seed: false, max_entities: 1024, size: [1280, 720], sky: "gradient".into(), steps: 200_000, memory_mb: 64, humans: Default::default(), motion_swarm: None, hdr: None, split_layout: None, gamepad_seats: false }
+        GameToml { title: "Warp game".into(), id: String::new(), storage: false, room_lighting: false, tick_rate: 60.0, players: 1, split: true, bots: 0, min_players: 1, seed: 1, fresh_seed: false, max_entities: 1024, size: [1280, 720], sky: "gradient".into(), steps: 200_000, memory_mb: 64, humans: Default::default(), motion_swarm: None, hdr: None, split_layout: None, gamepad_seats: false, max_people: 4, companion: None }
     }
 }
 
@@ -238,7 +249,16 @@ impl GameToml {
             }
         }
         if !(1.0..=1000.0).contains(&self.tick_rate) { return Err(format!("game.toml: tick_rate {} (1 to 1000)", self.tick_rate)); }
-        if !(1..=4).contains(&self.players) { return Err(format!("game.toml: players {} (1 to 4)", self.players)); }
+        if !(1..=8).contains(&self.max_people) { return Err(format!("game.toml: max_people {} (1 to 8)", self.max_people)); }
+        if self.max_people > 4 && self.split { return Err(format!("game.toml: max_people {} needs split = false (at most four views)", self.max_people)); }
+        let most = self.max_people.max(4);
+        if !(1..=most).contains(&self.players) { return Err(format!("game.toml: players {} (1 to {most})", self.players)); }
+        if let Some(page) = &self.companion {
+            let path = Path::new(page);
+            if page.is_empty() || path.is_absolute() || path.components().any(|c| !matches!(c, std::path::Component::Normal(_))) || path.parent().is_none_or(|p| p.as_os_str().is_empty()) {
+                return Err(format!("game.toml: companion {page:?}: a page in a folder of the game, such as \"phone/index.html\""));
+            }
+        }
         if self.bots > 7 { return Err(format!("game.toml: bots {} (0 to 7)", self.bots)); }
         if !(1..=8).contains(&self.min_players) { return Err(format!("game.toml: min_players {} (1 to 8)", self.min_players)); }
         if !self.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') { return Err(format!("game.toml: id {:?}: lowercase letters, digits and dashes", self.id)); }
@@ -355,5 +375,11 @@ mod tests {
         assert!(GameToml::parse("titel = \"typo\"").unwrap_err().contains("titel"), "typos are errors");
         assert!(GameToml::parse("players = 9").is_err());
         assert!(GameToml::parse("sky = \"dusk\"").is_err());
+        assert!(GameToml::parse("max_people = 6").unwrap_err().contains("split = false"));
+        let table = GameToml::parse("max_people = 6\nsplit = false\nplayers = 6\ncompanion = \"phone/index.html\"").unwrap();
+        assert_eq!((table.max_people, table.players, table.companion.as_deref()), (6, 6, Some("phone/index.html")));
+        for page in ["index.html", "../phone/index.html", "/tmp/x.html", "phone/../../x.html"] {
+            assert!(GameToml::parse(&format!("companion = {page:?}")).is_err(), "{page}");
+        }
     }
 }

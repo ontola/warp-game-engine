@@ -99,6 +99,10 @@ pub enum Command {
     Setting { key: String, value: Value },
     PlayerSettings { player_id: String, values: Value },
     Action { key: String, player_id: String },
+    /// A player's phone screen (the game's companion page) sent `data`.
+    CompanionMessage { player_id: String, data: Value },
+    /// A player's phone screen opened (`connected`) or went away.
+    CompanionPresence { player_id: String, connected: bool },
     Disconnected(String),
     Error(String),
 }
@@ -154,12 +158,16 @@ pub struct State {
     frame_at: Option<Instant>,
     edges: BTreeMap<usize, ButtonEdges>,
     activity_at: BTreeMap<String, Instant>,
+    /// The most people [`State::seats`] lists (4: one per split-screen
+    /// view). A game on one shared view, such as a card table with phones,
+    /// raises it.
+    pub max_seats: usize,
 }
 
 impl State {
     pub fn new(game_id: String) -> Self {
         Self { game_id, session: String::new(), phase: "idle".into(), connected: false, host_sdk: None,
-            party: json!({}), frames: BTreeMap::new(), frame_at: None, edges: BTreeMap::new(), activity_at: BTreeMap::new() }
+            party: json!({}), frames: BTreeMap::new(), frame_at: None, edges: BTreeMap::new(), activity_at: BTreeMap::new(), max_seats: 4 }
     }
 
     pub fn is_running(&self) -> bool { self.connected && self.phase == "running" }
@@ -195,7 +203,7 @@ impl State {
                 skin_color: profile.map(|p| text(p, "skin_color")).unwrap_or_default(), avatar: profile.map(|p| text(p, "avatar")).unwrap_or_default(), controller: text(seat, "controller"), ai: kind == "ai", couch: profile.and_then(|p| p["couch"].as_i64()) })
         }).collect();
         seats.sort_by_key(|s| (s.couch.unwrap_or(1000), s.index));
-        seats.truncate(4);
+        seats.truncate(self.max_seats);
         seats
     }
 
@@ -328,6 +336,11 @@ impl State {
             }
             "setting_changed" => vec![Command::Setting { key: text(&msg, "key"), value: msg.get("value").cloned().unwrap_or(Value::Null) }],
             "player_settings" => vec![Command::PlayerSettings { player_id: text(&msg, "player_id"), values: msg.get("values").cloned().unwrap_or_else(|| json!({})) }],
+            "companion_message" => match msg.get("data") {
+                Some(data) if !text(&msg, "player_id").is_empty() => vec![Command::CompanionMessage { player_id: text(&msg, "player_id"), data: data.clone() }],
+                _ => vec![],
+            },
+            "companion_presence" if !text(&msg, "player_id").is_empty() => vec![Command::CompanionPresence { player_id: text(&msg, "player_id"), connected: msg["connected"].as_bool().unwrap_or(false) }],
             "action_triggered" if !self.session.is_empty() => vec![Command::Action { key: text(&msg, "key"), player_id: text(&msg, "player_id") }],
             "error" => vec![Command::Error(text(&msg, "message"))],
             _ => vec![],
@@ -433,6 +446,19 @@ impl Client {
     pub fn declare_commands(&self, description: &str, examples: &[&str], mcp: Option<&std::path::Path>) -> Result<(), String> {
         let mut msg = json!({"type":"declare_commands", "description":description, "examples":examples});
         if let Some(path) = mcp { msg["mcp"] = json!(path.to_string_lossy()); }
+        self.send_json(msg)
+    }
+    /// Offer a phone screen: the page `entry` inside the absolute folder
+    /// `root`, which the host serves to the phones of seated players while
+    /// this game runs. Send after every (re)connect.
+    pub fn declare_companion(&self, root: &str, entry: &str) -> Result<(), String> {
+        self.send_json(json!({"type":"declare_companion", "root":root, "entry":entry}))
+    }
+    /// Opaque JSON to one player's phone screen (`player_id`), or to every
+    /// phone with None.
+    pub fn companion_message(&self, player_id: Option<&str>, data: Value) -> Result<(), String> {
+        let mut msg = json!({"type":"companion_message", "data":data});
+        if let Some(id) = player_id { msg["player_id"] = json!(id); }
         self.send_json(msg)
     }
     pub fn notify_participation(&self, session: &str, instant_join: bool) -> Result<(), String> { self.send_json(json!({"type":"participation", "session":session, "instant_join":instant_join})) }
@@ -864,6 +890,31 @@ mod tests {
         assert_eq!(sent.try_recv().unwrap(), json!({"type":"declare_commands","description":"Change it live","examples":[],"mcp":"/tmp/warp-live/neon-siege.json"}));
         client.declare_commands("Items", &["give me 1 bread"], None).unwrap();
         assert!(sent.try_recv().unwrap().get("mcp").is_none());
+    }
+
+    #[test]
+    fn phone_screens_and_more_than_four_seats() {
+        let (outgoing, sent) = mpsc::channel();
+        let (_receive, incoming) = mpsc::channel();
+        let client = Client { state: State::new("pocket-aces".into()), launched_by_daemon:true, rumble_quiet: BTreeMap::new(), outgoing, incoming, held: Default::default(), loading_session: None };
+        client.declare_companion("/games/pocket-aces/phone", "index.html").unwrap();
+        assert_eq!(sent.try_recv().unwrap(), json!({"type":"declare_companion","root":"/games/pocket-aces/phone","entry":"index.html"}));
+        client.companion_message(Some("p1"), json!({"hand":[1,2]})).unwrap();
+        assert_eq!(sent.try_recv().unwrap(), json!({"type":"companion_message","player_id":"p1","data":{"hand":[1,2]}}));
+        client.companion_message(None, json!(1)).unwrap();
+        assert!(sent.try_recv().unwrap().get("player_id").is_none());
+        let mut state = running();
+        let now = Instant::now();
+        let got = state.receive(json!({"type":"companion_message","game":"sideways","player_id":"p2","data":{"action":"fold"}}), now);
+        assert!(matches!(&got[..], [Command::CompanionMessage { player_id, data }] if player_id == "p2" && data["action"] == "fold"));
+        let got = state.receive(json!({"type":"companion_presence","player_id":"p1","connected":true}), now);
+        assert!(matches!(&got[..], [Command::CompanionPresence { player_id, connected: true }] if player_id == "p1"));
+        assert!(state.receive(json!({"type":"companion_message","data":{}}), now).is_empty(), "a phone without a player is ignored");
+        let seats: Vec<Value> = (0..6).map(|i| json!({"index":i,"controller":"","occupant":{"kind":"local","player_id":format!("q{i}")}})).collect();
+        state.receive(json!({"type":"party_updated","session":"s1","seats":seats,"players":[]}), now);
+        assert_eq!(state.seats().len(), 4, "four people by default");
+        state.max_seats = 6;
+        assert_eq!(state.seats().len(), 6);
     }
 
     #[test]

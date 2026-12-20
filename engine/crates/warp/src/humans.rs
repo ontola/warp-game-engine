@@ -367,8 +367,14 @@ impl Seated {
     }
 }
 
+/// A person's own shirt and skin colour (sRGB), over their look's, in a
+/// pool with `dye = true`.
+pub type Dye = [Option<[f32; 3]>; 2];
+
 #[derive(Clone, Debug)]
 pub struct Person {
+    /// Shirt and skin colour over the look ([`Dye`]).
+    pub dye: Dye,
     pub pool: String,
     slot: usize,
     pub look: usize,
@@ -521,7 +527,8 @@ struct Pool {
     /// hold that many (then the first `cap`).
     cap: usize,
     distant: crate::distant_humans::Distant,
-    wardrobe: Vec<(assets::skinned::StreetMaterials, Option<usize>)>,
+    /// Each actor's own materials and the look and dye they are dressed in now.
+    wardrobe: Vec<(assets::skinned::StreetMaterials, Option<(usize, Dye)>)>,
     looks: Vec<render::humans::Instance>,
 }
 
@@ -658,7 +665,7 @@ impl Pool {
 impl Person {
     /// A person standing at the origin in `gait`, for baking poses.
     fn posed(pool: &str, slot: usize, gait: Gait) -> Self {
-        Person { pool: pool.to_string(), slot, look: slot, size: Vec3::ONE, resident: None, pos: Vec3::ZERO, yaw: 0.0, visible: true, prev_pos: Vec3::ZERO, prev_yaw: 0.0, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, response: Default::default(), from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: 0., age: 0.0, fresh: false }
+        Person { dye: [None; 2], pool: pool.to_string(), slot, look: slot, size: Vec3::ONE, resident: None, pos: Vec3::ZERO, yaw: 0.0, visible: true, prev_pos: Vec3::ZERO, prev_yaw: 0.0, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, response: Default::default(), from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: 0., age: 0.0, fresh: false }
     }
 }
 
@@ -715,7 +722,7 @@ impl Humans {
         let id = self.next;
         self.next += 1;
         let age = (hash(id as u64, 7) % 1000) as f32 * 0.01;
-        self.people.insert(id, Person { pool: pool.to_string(), slot, look, size, resident, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, response: Default::default(), from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
+        self.people.insert(id, Person { dye: [None; 2], pool: pool.to_string(), slot, look, size, resident, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, response: Default::default(), from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
         Ok(Some(id))
     }
 
@@ -1011,7 +1018,7 @@ impl Humans {
                 let model = &pool.models[k % pool.models.len()];
                 // Falls and reaches go outside the walking bounds.
                 let handle = model.add_actor_with_bounds(scene, model_transform(HIDDEN, 0.0), model.min.min(Vec3::new(-2.2, -0.3, -2.2)), model.max.max(Vec3::new(2.2, 2.4, 2.2)))?;
-                if pool.cfg.distant > 0 { pool.wardrobe.push((model.street_materials(scene, handle), None)); }
+                if pool.cfg.distant > 0 || pool.cfg.dye { pool.wardrobe.push((model.street_materials(scene, handle), None)); }
                 pool.actors.push(handle);
                 palettes.push(vec![Mat4::IDENTITY; model.joint_count]);
             }
@@ -1019,7 +1026,11 @@ impl Humans {
         let end = scene.instances.len();
         if end > first_instance { scene.dynamic_instances.push(first_instance..end); }
         for (name, pool) in &mut self.pools {
-            if pool.cfg.distant == 0 { continue; }
+            if pool.cfg.distant == 0 {
+                // Dyed people keep their fitted look; only the colours change.
+                if pool.cfg.dye { pool.looks = (0..pool.look_count()).map(|i| pool.person(name, i)).collect(); }
+                continue;
+            }
             pool.looks = (0..pool.look_count()).map(|i| pool.street_look(name, i)).collect();
             let bodies: Vec<_> = (0..pool.cfg.variety.max(1)).map(|b| pool.street_frames(rig, name, b)).collect();
             let style = pool.cfg.tailoring.as_ref().map(|p| p.resolve()).transpose()?.unwrap_or_default();
@@ -1067,10 +1078,11 @@ impl Humans {
             if p.slot >= pool.actors.len() { continue; }
             let k = index[&p.pool] + p.slot;
             if let Some((materials, previous)) = pool.wardrobe.get_mut(p.slot) {
-                if *previous != Some(p.look) {
-                    let range = materials.dress(scene, &pool.looks[p.look], pool.cfg.skin.as_deref().and_then(parse_rgb));
+                if *previous != Some((p.look, p.dye)) && let Some(look) = pool.looks.get(p.look) {
+                    let look = p.dye[0].map_or(*look, |shirt| look.with_shirt(shirt));
+                    let range = materials.dress(scene, &look, p.dye[1].or_else(|| pool.cfg.skin.as_deref().and_then(parse_rgb)));
                     renderer.update_materials(gpu, range.start, &scene.materials[range])?;
-                    *previous = Some(p.look);
+                    *previous = Some((p.look, p.dye));
                 }
             }
             let model = &pool.models[p.slot % pool.models.len()];
@@ -1163,7 +1175,7 @@ impl Humans {
                 let pos = online::unmm(w.pos);
                 let yaw = online::unangle(w.yaw);
                 let age = (hash(*id as u64, 7) % 1000) as f32 * 0.01;
-                self.people.insert(*id, Person { pool: w.pool.clone(), slot, look: 0, size: Vec3::ONE, resident: None, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, response: Default::default(), from: Gait::default(), to: Gait::default(), pose: String::new(), hold: Hold::default(), prev_hold: Hold::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
+                self.people.insert(*id, Person { dye: [None; 2], pool: w.pool.clone(), slot, look: 0, size: Vec3::ONE, resident: None, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, response: Default::default(), from: Gait::default(), to: Gait::default(), pose: String::new(), hold: Hold::default(), prev_hold: Hold::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
                 self.next = self.next.max(id + 1);
             }
             let p = self.people.get_mut(id).unwrap();

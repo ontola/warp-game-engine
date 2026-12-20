@@ -605,7 +605,7 @@ pub mod page {
         (0..h.bound.len()).map(|i| {
             let p = &h.party["players"][i];
             let text = |k: &str| p[k].as_str().unwrap_or_default().to_string();
-            warp::party::SeatInfo { seat: i, name: p["name"].as_str().map_or_else(|| format!("Player {}", i + 1), String::from), color: warp::party::hex(&text("color")), bot: false, couch: p["couch"].as_i64(), skin: text("skin_color"), avatar: text("avatar") }
+            warp::party::SeatInfo { seat: i, name: p["name"].as_str().map_or_else(|| format!("Player {}", i + 1), String::from), color: warp::party::hex(&text("color")), bot: false, couch: p["couch"].as_i64(), skin: text("skin_color"), avatar: text("avatar"), profile: text("id") }
         }).collect()
     }
 

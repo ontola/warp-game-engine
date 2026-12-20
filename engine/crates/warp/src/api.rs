@@ -176,11 +176,16 @@ pub struct Player {
     pub face: Option<std::sync::Arc<crate::face::Face>>,
     /// The online couch (follower) this person sits on; None: this couch.
     pub remote: Option<u64>,
+    /// The Splitscreen Club profile on the seat: where its phone screen's
+    /// messages come from and go to. Empty for bots and without a host.
+    pub profile: String,
+    /// Phone screens of this player open now (a phone can open the page twice).
+    pub phones: u32,
 }
 
 impl Player {
     pub fn new(id: u32, name: String, color: Option<[f32; 3]>, bot: bool) -> Self {
-        Player { id, name, color: color.unwrap_or(PLAYER_COLORS[(id as usize - 1) % 4]), bot, seat: None, couch: None, cam: Cam::default(), cam_prev: Cam::default(), view: None, face_src: (String::new(), String::new()), face: None, remote: None }
+        Player { id, name, color: color.unwrap_or(PLAYER_COLORS[(id as usize - 1) % 4]), bot, seat: None, couch: None, cam: Cam::default(), cam_prev: Cam::default(), view: None, face_src: (String::new(), String::new()), face: None, remote: None, profile: String::new(), phones: 0 }
     }
 
     /// Recompose the face when the profile's skin or art changed.
@@ -316,6 +321,14 @@ pub struct Core {
     pub pointer: Option<[f32; 2]>,
     pub pointer_moves: u64,
     pub crosshair: bool,
+    /// `phone.send` this tick: (player id or every phone, data), for the party host.
+    pub phone_out: Vec<(Option<u32>, serde_json::Value)>,
+    /// Messages sent to phones since the game loaded (for tests and `state`).
+    pub phone_sent: u64,
+    /// The last few messages per phone (`None` = every phone), newest last.
+    pub phone_last: Vec<(Option<u32>, serde_json::Value)>,
+    /// The host's values for the game's declared `settings` (`game.setting`).
+    pub settings: Vec<(String, serde_json::Value)>,
 }
 
 impl Core {
@@ -867,6 +880,7 @@ pub fn player_table(lua: &Lua, p: &Player) -> mlua::Result<Table> {
     if let Some(view) = p.view { t.raw_set("view", view)?; }
     if let Some(s) = p.seat { t.raw_set("seat", s)?; }
     if let Some(c) = p.couch { t.raw_set("couch", c)?; }
+    t.raw_set("phone", p.phones > 0)?;
     Ok(t)
 }
 
@@ -2000,7 +2014,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         ("set", f!(core, move |_, (id, opts): (u32, Table)| {
             let mut c = lock(&core);
             sim(&c, "humans.set")?;
-            let o = options(&opts, &["pos", "yaw", "pose", "t", "tired", "coil", "visible", "grip", "support", "pitch", "motion", "grounded"], "humans.set")?;
+            let o = options(&opts, &["pos", "yaw", "pose", "t", "tired", "coil", "visible", "grip", "support", "pitch", "motion", "grounded", "shirt", "skin"], "humans.set")?;
             let Some(p) = c.humans.people.get_mut(&id) else { return Ok(false) };
             let mut up = false;
             let mut reset_phase = false;
@@ -2017,6 +2031,11 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
                     "pitch" => p.hold.pitch = number(&v, "humans.set pitch")?.clamp(-1.45, 1.45),
                     "tired" => p.tired = number(&v, "humans.set tired")?.clamp(0.0, 1.0),
                     "coil" => p.coil = number(&v, "humans.set coil")?.clamp(-1.0, 1.0),
+                    // A pool with `dye = true` wears these; false goes back to the look's own.
+                    "shirt" | "skin" => {
+                        let dye = if matches!(v, Value::Boolean(false) | Value::Nil) { None } else { let [r, g, b, _] = color(&v, "humans.set colour")?; Some([r, g, b]) };
+                        p.dye[usize::from(k == "skin")] = dye;
+                    }
                     "pose" => {
                         let name = match &v { Value::String(s) => s.to_str()?.to_string(), _ => return Err(rt("humans.set pose: expected a string".to_string())) };
                         if !crate::humans::POSES.contains(&name.as_str()) { return Err(rt(format!("humans.set: pose {name:?} (one of {})", crate::humans::POSES.join(", ")))); }
@@ -2221,6 +2240,12 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         // What the people chose for one of the game's `options` in the
         // start menu; nil until someone changes it (the game's default).
         ("option", f!(core, move |_, id: String| Ok(lock(&core).options.iter().find(|(k, _)| *k == id).map(|(_, v)| v.clone())))),
+        // The host's value for one of the game's declared `settings`; nil
+        // until the host sends one (then the game uses its own default).
+        ("setting", f!(core, move |lua, key: String| {
+            let c = lock(&core);
+            match c.settings.iter().find(|(k, _)| *k == key) { Some((_, v)) => crate::luajson::from_json(lua, v), None => Ok(Value::Nil) }
+        })),
         ("finish", f!(core, move |_, ()| { let mut c = lock(&core); sim(&c, "game.finish")?; c.requests.finish = true; Ok(()) })),
         ("log", f!(core, move |_, text: Value| {
             let text = match &text { Value::String(s) => s.to_string_lossy(), other => other.to_string()? };
@@ -2258,6 +2283,27 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             if c.requests.rumble.len() < 16 { c.requests.rumble.push((id, s, s, seconds.unwrap_or(0.2).clamp(0.0, 5.0))); }
             Ok(())
         })),
+    ])?;
+
+    // The game's phone screen (game.toml `companion`): JSON to and from
+    // each player's phone, through the party host.
+    table("phone", vec![
+        ("send", f!(core, move |_, (id, data): (Value, Value)| {
+            let mut c = lock(&core);
+            let to = match id {
+                Value::Nil => None,
+                v => { let id = num(&v).ok_or_else(|| rt("phone.send: a player id, or nil for every phone".to_string()))? as i64; Some(c.roster[player(&c, Some(id))?].id) }
+            };
+            let data = crate::luajson::to_json(&data);
+            if c.phone_out.len() >= 256 { return Err(rt("phone.send: more than 256 messages in one tick".to_string())); }
+            c.phone_last.retain(|(t, _)| *t != to);
+            c.phone_last.push((to, data.clone()));
+            if c.phone_last.len() > 16 { c.phone_last.remove(0); }
+            c.phone_out.push((to, data));
+            c.phone_sent += 1;
+            Ok(())
+        })),
+        ("connected", f!(core, move |_, id: i64| { let c = lock(&core); Ok(c.roster.iter().any(|p| p.id as i64 == id && p.phones > 0)) })),
     ])?;
     Ok(())
 }

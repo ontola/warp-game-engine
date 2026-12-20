@@ -189,7 +189,8 @@ impl LuaGame {
         let dir = if single.is_some() { parent } else { path };
         let mut cfg = if single.is_some() { GameToml::load_file(path)? } else { GameToml::load(dir)? };
         if let Some(p) = over.players {
-            if !(1..=4).contains(&p) { return Err(format!("--players {p}: 1 to 4")); }
+            let most = cfg.max_people.max(4);
+            if !(1..=most).contains(&p) { return Err(format!("--players {p}: 1 to {most}")); }
             cfg.players = p;
         }
         if let Some(b) = over.bots {
@@ -241,6 +242,10 @@ impl LuaGame {
             pointer: None,
             pointer_moves: 0,
             crosshair: false,
+            phone_out: Vec::new(),
+            phone_sent: 0,
+            phone_last: Vec::new(),
+            settings: Vec::new(),
         }));
         let shared = core.clone();
         let mut host = Host::new(Limits { memory: cfg.memory_mb << 20, steps: cfg.steps }, move |lua, base| api::register(lua, base, shared))?;
@@ -255,7 +260,7 @@ impl LuaGame {
         match &over.seats {
             Some(seats) => { let seats = g.with_bots(seats); g.seat_all(&seats, true); }
             None => {
-                let people: Vec<SeatInfo> = (0..g.cfg.players).map(|i| SeatInfo { seat: i, name: format!("Player {}", i + 1), color: None, bot: false, couch: None, skin: String::new(), avatar: String::new() }).collect();
+                let people: Vec<SeatInfo> = (0..g.cfg.players).map(|i| SeatInfo { seat: i, name: format!("Player {}", i + 1), color: None, bot: false, couch: None, skin: String::new(), avatar: String::new(), profile: String::new() }).collect();
                 let people = g.with_bots(&people);
                 g.seat_all(&people, false);
             }
@@ -396,14 +401,71 @@ impl LuaGame {
     /// GAMENIGHT_ADDR). The game then waits for the host's `prepare`.
     pub fn connect_party(&mut self) -> bool {
         self.party = Party::connect(&self.game_id());
+        let (companion, settings) = (self.companion(), self.declared_settings());
+        if let Some(party) = &mut self.party {
+            party.set_max_seats(self.cfg.max_people);
+            party.offer_phone(companion, settings);
+        }
         if self.party.is_some() { self.say(format!("splitscreen-club: waiting for the party host ({})", self.game_id())); }
         self.party.is_some()
+    }
+
+    /// The phone screen to offer the party host: game.toml's `companion`
+    /// page as (absolute folder, page in it).
+    fn companion(&self) -> Option<(String, String)> {
+        let page = Path::new(self.cfg.companion.as_deref()?);
+        let folder = self.dir.join(page.parent()?);
+        let folder = folder.canonicalize().unwrap_or(folder);
+        Some((folder.to_string_lossy().into_owned(), page.file_name()?.to_string_lossy().into_owned()))
+    }
+
+    /// The entry module's `settings` export, as `declare_settings` sends it:
+    /// what the host (its app and session assistant) may change.
+    fn declared_settings(&self) -> Option<Json> {
+        let t = self.host.modules().iter().filter_map(|m| m.exports.as_ref()).filter_map(|e| e.raw_get::<Option<Table>>("settings").ok().flatten()).next()?;
+        Some(crate::luajson::to_json(&Value::Table(t))).filter(|j| j.as_array().is_some_and(|a| !a.is_empty()))
+    }
+
+    /// A phone screen of `profile`'s player sent `data`, or opened or
+    /// closed (`presence`): `phone_message(p, data)` or `phone_changed(p, connected)`.
+    fn phone_event(&mut self, profile: &str, data: Option<Json>, presence: Option<bool>) {
+        let found = {
+            let mut c = self.core();
+            let Some(p) = c.roster.iter_mut().find(|p| !p.bot && !p.profile.is_empty() && p.profile == profile) else { return };
+            if let Some(on) = presence { p.phones = if on { p.phones + 1 } else { p.phones.saturating_sub(1) }; }
+            p.clone()
+        };
+        let lua = self.host.lua().clone();
+        let Ok(t) = api::player_table(&lua, &found) else { return };
+        match (data, presence) {
+            (Some(data), _) => self.hook("phone_message", || Ok(mlua::MultiValue::from_vec(vec![Value::Table(t.clone()), crate::luajson::from_json(&lua, &data)?]))),
+            (None, Some(on)) => self.hook("phone_changed", || Ok(mlua::MultiValue::from_vec(vec![Value::Table(t.clone()), Value::Boolean(on)]))),
+            _ => {}
+        }
+    }
+
+    /// `phone ID JSON` / `phone ID on|off`: a player's phone as a script or
+    /// agent plays it, with or without a party host.
+    fn phone_command(&mut self, rest: &str) -> Result<String, String> {
+        let (id, what) = rest.split_once(' ').ok_or("phone ID JSON | phone ID on|off")?;
+        let id: u32 = id.trim().parse().map_err(|_| format!("phone {id}: a player id"))?;
+        let profile = {
+            let mut c = self.core();
+            let p = c.roster.iter_mut().find(|p| p.id == id && !p.bot).ok_or_else(|| format!("phone {id}: no such person"))?;
+            if p.profile.is_empty() { p.profile = format!("local-{id}"); }
+            p.profile.clone()
+        };
+        match what.trim() {
+            "on" => { self.phone_event(&profile, None, Some(true)); Ok(format!("player {id}: phone on")) }
+            "off" => { self.phone_event(&profile, None, Some(false)); Ok(format!("player {id}: phone off")) }
+            json => { let data: Json = serde_json::from_str(json).map_err(|e| format!("phone {id}: {e}"))?; self.phone_event(&profile, Some(data), None); Ok(format!("player {id}: phone sent")) }
+        }
     }
 
     /// `people` and the game's own bots (`bots` in game.toml), on seats 100 and up.
     fn with_bots(&self, people: &[SeatInfo]) -> Vec<SeatInfo> {
         people.iter().filter(|s| !s.bot).cloned()
-            .chain((0..self.bots_chosen.unwrap_or(self.cfg.bots)).map(|i| SeatInfo { seat: 100 + i, name: format!("Bot {}", i + 1), color: None, bot: true, couch: None, skin: String::new(), avatar: String::new() })).collect()
+            .chain((0..self.bots_chosen.unwrap_or(self.cfg.bots)).map(|i| SeatInfo { seat: 100 + i, name: format!("Bot {}", i + 1), color: None, bot: true, couch: None, skin: String::new(), avatar: String::new(), profile: String::new() })).collect()
     }
 
     /// The page host's seats changed ([`crate::web::set_seats`]): follow
@@ -436,13 +498,14 @@ impl LuaGame {
         // couch order whatever order the host lists its seats in.
         let mut order: Vec<&SeatInfo> = seats.iter().filter(|s| !s.bot).collect();
         order.sort_by_key(|s| s.couch.unwrap_or(i64::MAX));
-        order.truncate(4);
+        order.truncate(self.cfg.max_people);
         order.extend(seats.iter().filter(|s| s.bot));
         for s in order {
             let mut p = Player::new(self.next_id, s.name.clone(), s.color, s.bot);
             self.next_id += 1;
             if seated { p.seat = Some(s.seat); }
             p.couch = s.couch;
+            p.profile = s.profile.clone();
             roster.push(p);
         }
         let mut n = roster.iter().filter(|p| p.bot).count();
@@ -502,6 +565,7 @@ impl LuaGame {
                     p.color = color;
                     p.couch = s.couch;
                     p.set_face(&s.skin, &s.avatar);
+                    if p.profile != s.profile { p.profile = s.profile.clone(); p.phones = 0; }
                 }
             }
             let gone: Vec<usize> = c.roster.iter().enumerate().filter(|(_, p)| p.seat.is_some_and(|seat| !seats.iter().any(|s| s.seat == seat))).map(|(i, _)| i).collect();
@@ -509,7 +573,7 @@ impl LuaGame {
             let people = c.roster.iter().filter(|p| !p.bot).count();
             let mut bots = c.roster.iter().filter(|p| p.bot).count();
             for s in seats.iter().filter(|s| !c.roster.iter().any(|p| p.seat == Some(s.seat))) {
-                if !s.bot && people + joined.iter().filter(|p: &&Player| !p.bot).count() >= 4 { continue; }
+                if !s.bot && people + joined.iter().filter(|p: &&Player| !p.bot).count() >= self.cfg.max_people { continue; }
                 if s.bot && self.bots_chosen.is_some_and(|n| bots >= n) { continue; }
                 if s.bot { bots += 1; }
                 let mut p = Player::new(self.next_id, s.name.clone(), s.color, s.bot);
@@ -517,6 +581,7 @@ impl LuaGame {
                 p.seat = Some(s.seat);
                 p.couch = s.couch;
                 p.set_face(&s.skin, &s.avatar);
+                p.profile = s.profile.clone();
                 joined.push(p);
             }
             for p in &joined {
@@ -572,6 +637,18 @@ impl LuaGame {
                     if self.windowed { self.ready_due = true; } else { self.party.as_mut().expect("party").ready(); }
                 }
                 party::Ev::Seats(seats) => self.reseat(&seats),
+                party::Ev::Phone { profile, data } => self.phone_event(&profile, Some(data), None),
+                party::Ev::PhonePresence { profile, connected } => self.phone_event(&profile, None, Some(connected)),
+                party::Ev::Setting { key, value } => {
+                    self.say(format!("setting {key} = {value}"));
+                    {
+                        let mut c = self.core();
+                        c.settings.retain(|(k, _)| *k != key);
+                        c.settings.push((key.clone(), value.clone()));
+                    }
+                    let lua = self.host.lua().clone();
+                    self.hook("setting_changed", || Ok(mlua::MultiValue::from_vec(vec![Value::String(lua.create_string(&key)?), crate::luajson::from_json(&lua, &value)?])));
+                }
                 party::Ev::Dispose => {
                     self.menu = None;
                     let mut c = self.core();
@@ -815,6 +892,15 @@ impl LuaGame {
 
     /// Hand the scripts' requests to the party host (or the log without one).
     fn send_requests(&mut self) {
+        let phones: Vec<(Option<String>, Json)> = {
+            let mut c = self.core();
+            let out = std::mem::take(&mut c.phone_out);
+            out.into_iter().filter_map(|(to, data)| match to {
+                None => Some((None, data)),
+                Some(id) => c.roster.iter().find(|p| p.id == id && !p.profile.is_empty()).map(|p| (Some(p.profile.clone()), data)),
+            }).collect()
+        };
+        if let Some(party) = &self.party { for (to, data) in phones { party.phone_send(to.as_deref(), data); } }
         let r = std::mem::take(&mut self.core().requests);
         if r == Requests::default() { return; }
         let seats: Vec<(u32, Option<usize>)> = self.core().roster.iter().map(|p| (p.id, p.seat)).collect();
@@ -871,6 +957,7 @@ impl LuaGame {
             "title": c.title, "tick": c.tick, "time": c.tick as f64 / c.tick_rate as f64, "players": players, "phase": phase, "menu": menu,
             "sun_direction": match c.sky { SkyChoice::Clock {hour, ..} => Some(render::daylight::sun_at(hour).direction().to_array()), _ => None },
             "sky": c.sky.name(), "entities": c.world.entities.len(), "max_entities": c.world.capacity(), "tags": tags,
+            "phones": json!({ "sent": c.phone_sent, "last": c.phone_last.iter().map(|(to, d)| json!({ "to": to, "data": d })).collect::<Vec<_>>() }),
             "cameras": cams, "sounds": sounds, "modules": modules, "errors": errors, "state": game,
             "room_lighting": c.rooms.status(),
             "clouds": c.light.sky_volume.and_then(|v| v.clouds.map(|cloud| json!({
@@ -1019,7 +1106,7 @@ impl LuaGame {
     }
 
     pub fn help() -> &'static str {
-        "commands: story SOURCE (apply a story) | lua CODE (run Luau against the game; `state` is main.luau's, and main.luau's globals and exports are in scope) | reload (scripts and sounds now) | restart (clear the world and state, run init) | sky NAME | sounds | entities [TAG] | menu [open|close|resume|new round] | knobs | knob NAME VALUE (saved in main.luau) | trial NAME VALUE (only the running game) | keep | revert | logs | help"
+        "commands: story SOURCE (apply a story) | lua CODE (run Luau against the game; `state` is main.luau's, and main.luau's globals and exports are in scope) | reload (scripts and sounds now) | restart (clear the world and state, run init) | sky NAME | sounds | entities [TAG] | menu [open|close|resume|new round] | phone ID JSON|on|off (a player's phone screen) | knobs | knob NAME VALUE (saved in main.luau) | trial NAME VALUE (only the running game) | keep | revert | logs | help"
     }
 
     fn input(&self, lua: &mlua::Lua, controls: &[Controls]) -> mlua::Result<Table> {
@@ -1337,6 +1424,7 @@ impl LuaGame {
             }
             "logs" => Ok(self.logs().join("\n")),
             "menu" => self.menu_command(rest),
+            "phone" => self.phone_command(rest),
             "knobs" => self.knobs(),
             "knob" => { let (name, value) = rest.split_once(' ').ok_or("knob NAME VALUE")?; self.set_knob(name.trim(), value, true) }
             "trial" => { let (name, value) = rest.split_once(' ').ok_or("trial NAME VALUE")?; self.set_knob(name.trim(), value, false) }

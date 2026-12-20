@@ -1512,3 +1512,55 @@ fn street_crowd_updates_two_couches_without_restarting_a_walk() {
         assert!(seen.diff(&host.core(), 7).crowds.is_empty());
     }
 }
+
+/// Pocket Aces: the poker rules pass their checks (the port of the Godot
+/// game's tests), each phone gets only its own seat, Ready on the phones
+/// starts the deal, a phone plays its turn, and a phone that leaves never
+/// pauses the table: after 20 seconds its turn checks or folds.
+#[test]
+fn pocket_aces_rules_and_phones() {
+    let dir = repo().join("games/pocket-aces");
+    let mut g = LuaGame::load(&dir, &Overrides { players: Some(2), ..Default::default() }, None).unwrap();
+    g.echo = false;
+    let out = g.command_line("lua return debug.selftest()").unwrap();
+    let checks: u64 = out.split('\t').next().unwrap().trim().parse().unwrap_or_else(|_| panic!("rules: {out}"));
+    assert!(checks > 7000, "rules checks: {out}");
+    let idle = [Controls::default(), Controls::default()];
+    for _ in 0..10 { g.tick(&idle); }
+    let ids: Vec<u64> = state(&g)["players"].as_array().unwrap().iter().filter(|p| p["bot"] == json!(false)).map(|p| p["id"].as_u64().unwrap()).collect();
+    assert_eq!(ids.len(), 2);
+    let last = |g: &LuaGame, id: u64| state(g)["phones"]["last"].as_array().unwrap().iter().rev().find(|m| m["to"] == json!(id)).map(|m| m["data"].clone()).unwrap_or(Value::Null);
+    for id in &ids { g.command_line(&format!("phone {id} on")).unwrap(); }
+    g.tick(&idle);
+    let view = last(&g, ids[0]);
+    assert_eq!(view["setup"]["waiting"], json!(true), "{view}");
+    assert_eq!(view["you"]["id"], json!(ids[0]));
+    assert!(view["players"].as_array().unwrap().iter().all(|p| p.get("cards").is_none()), "no one else's cards on a phone: {view}");
+    for id in &ids { g.command_line(&format!("phone {id} {{\"action\":\"ready\",\"ready\":true}}")).unwrap(); }
+    for _ in 0..240 { g.tick(&idle); }
+    let s = state(&g);
+    assert_eq!(s["state"]["phase"], json!("play"), "both phones ready deals: {}", s["state"]["phase"]);
+    assert_eq!(s["errors"], json!([]), "{s}");
+    // Whoever's turn it is plays from their phone.
+    let turn_id = |g: &LuaGame| { let s = state(g); let gg = &s["state"]["g"]; let t = gg["turn"].as_u64().unwrap_or(0); if t == 0 { None } else { gg["players"][(t - 1) as usize]["id"].as_u64() } };
+    let mut waited = 0;
+    while turn_id(&g).is_none_or(|id| !ids.contains(&id)) && waited < 900 { g.tick(&idle); waited += 1; }
+    let who = turn_id(&g).expect("a person's turn");
+    let view = last(&g, who);
+    assert!(view["actions"].as_object().is_some_and(|a| !a.is_empty()), "the phone lights up on its turn: {view}");
+    let rev = view["revision"].clone();
+    let kind = if view["actions"]["check"] == json!(true) { "check" } else { "call" };
+    g.command_line(&format!("phone {who} {{\"action\":\"{kind}\",\"revision\":{rev}}}")).unwrap();
+    g.tick(&idle);
+    assert_ne!(state(&g)["state"]["g"]["revision"], rev, "the phone's {kind} moved the hand on");
+    // The next person's phone goes away: the table keeps going.
+    let mut waited = 0;
+    while turn_id(&g).is_none_or(|id| !ids.contains(&id)) && waited < 900 { g.tick(&idle); waited += 1; }
+    let away = turn_id(&g).expect("a person's turn");
+    g.command_line(&format!("phone {away} off")).unwrap();
+    let rev = state(&g)["state"]["g"]["revision"].clone();
+    for _ in 0..(21 * 60) { g.tick(&idle); }
+    let s = state(&g);
+    assert_ne!(s["state"]["g"]["revision"], rev, "an away phone's turn passes after 20 s");
+    assert_eq!(s["errors"], json!([]), "{s}");
+}

@@ -17,10 +17,12 @@ pub use splitscreen_club::party::Phase;
 
 /// A seated person or AI seat, as the game sees it.
 #[derive(Clone, Debug, PartialEq)]
-pub struct SeatInfo { pub seat: usize, pub name: String, pub color: Option<[f32; 3]>, pub bot: bool, pub couch: Option<i64>, pub skin: String, pub avatar: String }
+pub struct SeatInfo { pub seat: usize, pub name: String, pub color: Option<[f32; 3]>, pub bot: bool, pub couch: Option<i64>, pub skin: String, pub avatar: String,
+    /// The Splitscreen Club profile on the seat (its phone screen's address); empty for bots and without a host.
+    pub profile: String }
 
 impl SeatInfo {
-    fn from(s: &Seat) -> Self { SeatInfo { seat: s.index, name: s.name.clone(), color: hex(&s.color), bot: s.ai, couch: s.couch, skin: s.skin_color.clone(), avatar: s.avatar.clone() } }
+    fn from(s: &Seat) -> Self { SeatInfo { seat: s.index, name: s.name.clone(), color: hex(&s.color), bot: s.ai, couch: s.couch, skin: s.skin_color.clone(), avatar: s.avatar.clone(), profile: s.player_id.clone() } }
 }
 
 /// What the game should do after a poll.
@@ -31,6 +33,12 @@ pub enum Ev {
     /// The seats now (names, colours, joins and leaves), mid-session.
     Seats(Vec<SeatInfo>),
     Dispose,
+    /// A profile's phone screen sent this.
+    Phone { profile: String, data: serde_json::Value },
+    /// A profile's phone screen opened or went away.
+    PhonePresence { profile: String, connected: bool },
+    /// The host changed one of the game's declared settings.
+    Setting { key: String, value: serde_json::Value },
 }
 
 pub struct Party {
@@ -39,6 +47,10 @@ pub struct Party {
     /// Live control to offer the session assistant: what it can change and
     /// the token file. Declared again after every (re)connect.
     live: Option<(String, PathBuf)>,
+    /// The phone screen to offer (absolute folder, page in it) and the
+    /// settings the host may change: declared again after every (re)connect.
+    companion: Option<(String, String)>,
+    settings: Option<serde_json::Value>,
 }
 
 impl Party {
@@ -53,7 +65,7 @@ impl Party {
         // A Luau game takes people mid-match: their seat arrives as
         // `party_updated` and joins through `player_joined`.
         host.offer_joins(true);
-        Party { host, triggers: Vec::new(), live: None }
+        Party { host, triggers: Vec::new(), live: None, companion: None, settings: None }
     }
 
     pub fn phase(&self) -> Phase { self.host.phase }
@@ -97,7 +109,10 @@ impl Party {
                         out.push(Ev::Seats(Self::seats(&seats)));
                     }
                     Command::PlayersUpdated { seats } if !self.host.session.is_empty() => out.push(Ev::Seats(Self::seats(&seats))),
-                    Command::Connected => self.declare_live(),
+                    Command::Connected => { self.declare_live(); self.declare_phone(); }
+                    Command::CompanionMessage { player_id, data } => out.push(Ev::Phone { profile: player_id, data }),
+                    Command::CompanionPresence { player_id, connected } => out.push(Ev::PhonePresence { profile: player_id, connected }),
+                    Command::Setting { key, value } => out.push(Ev::Setting { key, value }),
                     Command::Disconnected(e) => { eprintln!("splitscreen-club: {e}"); self.host.disconnected(); }
                     Command::Error(e) => eprintln!("splitscreen-club: {e}"),
                     _ => {}
@@ -122,6 +137,28 @@ impl Party {
     fn declare_live(&self) {
         let Some((description, file)) = &self.live else { return };
         if let Err(e) = self.host.client.declare_commands(description, &[], Some(file)) { eprintln!("splitscreen-club: {e}"); }
+    }
+
+    /// At most `n` people (and AI seats) take part: more than four only
+    /// for a game on one shared view (game.toml `max_people`).
+    pub fn set_max_seats(&mut self, n: usize) { self.host.client.state.max_seats = n.max(1); }
+
+    /// Offer a phone screen (`root` an absolute folder, `entry` the page in
+    /// it) and the settings the host may change, now and after reconnects.
+    pub fn offer_phone(&mut self, companion: Option<(String, String)>, settings: Option<serde_json::Value>) {
+        self.companion = companion;
+        self.settings = settings;
+        if self.host.client.state.connected { self.declare_phone(); }
+    }
+
+    fn declare_phone(&self) {
+        if let Some((root, entry)) = &self.companion && let Err(e) = self.host.client.declare_companion(root, entry) { eprintln!("splitscreen-club: {e}"); }
+        if let Some(settings) = &self.settings && let Err(e) = self.host.client.declare_settings(settings.clone()) { eprintln!("splitscreen-club: {e}"); }
+    }
+
+    /// Send `data` to one profile's phone screen, or to every phone (None).
+    pub fn phone_send(&self, profile: Option<&str>, data: serde_json::Value) {
+        if let Err(e) = self.host.client.companion_message(profile, data) { eprintln!("splitscreen-club: {e}"); }
     }
 
     /// "Back to lobby" from the start menu: the host pauses this session
