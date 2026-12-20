@@ -227,10 +227,11 @@ local function alive(p)
 	return p.hp > 0
 end
 
-local function nearest(x, y)
+-- hurt: only pilots who miss a life.
+local function nearest(x, y, hurt: boolean?)
 	local best, distance = nil, math.huge
 	for _, p in s.players do
-		if alive(p) then
+		if alive(p) and not (hurt and p.hp >= s.lives) then
 			local d = (p.x - x) ^ 2 + (p.y - y) ^ 2
 			if d < distance then best, distance = p, d end
 		end
@@ -1304,7 +1305,9 @@ local function pickups_step(dt)
 	for i = #s.pickups, 1, -1 do
 		local q = s.pickups[i]
 		q.ttl -= dt
-		local p, d = nearest(q.x, q.y)
+		-- A heart only goes to someone who misses a life: with all of them you
+		-- fly straight past it, and it stays there for whoever needs it.
+		local p, d = nearest(q.x, q.y, q.kind == "repair")
 		-- Once a pickup notices you it keeps homing in and speeds up, so it
 		-- always catches you (a fixed pull trailed a fleeing pilot forever).
 		if p and (q.magnet or d < 80 ^ 2) then
