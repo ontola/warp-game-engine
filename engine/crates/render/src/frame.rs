@@ -8255,8 +8255,18 @@ mod layout_tests {
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
             .validate(&module).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
-        let guard = module.functions.iter().find(|(_, f)| f.name.as_deref() == Some("sun_visibility_required")).unwrap().0;
-        for name in ["shadow_at_surface", "grass_sun_transmittance_receiver"] {
+        let function = |name: &str| module.functions.iter().find(|(_, f)| f.name.as_deref() == Some(name)).unwrap();
+        let guard = function("sun_visibility_required").0;
+        // shadow_at_surface only forwards to shadow_at_caster, which holds
+        // the guard (shade.wgsl also calls shadow_at_caster directly).
+        let caster = function("shadow_at_caster").0;
+        let surface = function("shadow_at_surface").1;
+        assert!(surface.body.iter().all(|s| match s {
+            naga::Statement::Emit(_) | naga::Statement::Return { .. } => true,
+            naga::Statement::Call { function, .. } => *function == caster,
+            _ => false,
+        }), "shadow_at_surface must only forward to shadow_at_caster");
+        for name in ["shadow_at_caster", "grass_sun_transmittance_receiver"] {
             let f = module.functions.iter().find(|(_, f)| f.name.as_deref() == Some(name)).unwrap().1;
             let mut guard_result = None;
             let mut returned = false;
