@@ -6,7 +6,7 @@ struct MeadowSettings {
     shape:vec4<f32>, // growth, source radial bound, source height, fade start
     range:vec4<f32>, // fade end, strength, angle multiplier, current phase
     previous:vec4<f32>, // previous rendered phase, wind direction XZ, valid
-    lods:array<vec4<u32>,3>,
+    lods:array<vec4<u32>,3>, // first, count, error bits, [0].w selects 3D fade
     dispatch:vec4<i32>, // reserved origin, root grid width, root capacity
     distances:vec4<f32>, // first/second source-LOD distance, reserved
     support:vec4<f32>, // fixed basal radius, root-relative blade radius, reserved
@@ -15,6 +15,11 @@ struct MeadowSettings {
     wind_history:vec4<f32>, // prior direction/amplitude; 0 classic, 1 mixed, 2 compact windswept
     previous_camera:vec4<f32>, // previous camera XYZ and history validity
 };
+// Keep planar lawns and aggregate rings unchanged. Streamed procedural
+// blades and the terrain material both use the distance to the surface.
+fn meadow_source_distance(offset:vec3<f32>,spatial:u32)->f32 {
+    return length(vec3<f32>(offset.x,select(0.0,offset.y,spatial!=0u),offset.z));
+}
 struct MeadowPlant {
     root_scale:vec4<f32>,
     yaw:vec4<f32>, // cosine, sine, native terrain gradient X/Z

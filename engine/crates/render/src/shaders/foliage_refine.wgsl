@@ -1002,6 +1002,13 @@ fn fast_round_phase(at:u32,phase_late:bool)->vec4<u32> {
   if (n.links.w>>8u)==0u {
    let id=node_links(task.y+catalog_nodes()).x;
    if id!=0u {
+    // At a common crown priority many groups have the exact same error.
+    // Spread only the optional source step of a streamed tree. The split
+    // number is stable across pool swaps, views and page relocation.
+    if SOURCE_PER_TREE && band.w>band.z {
+     let phase=f32((id*0x9e3779b9u)>>16u)/65536.0;
+     step*=mix(0.84,1.14,phase);
+    }
     history=(2u+(id-1u)/32u)*view.counts.x+task.x;
     bit=1u<<((id-1u)&31u);
     retained=(atomicLoad(&demand[history].failed)&bit)!=0u;

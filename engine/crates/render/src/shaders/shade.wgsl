@@ -395,7 +395,7 @@ fn shade_voxel(px: vec2<i32>, size: vec2<u32>, dir: vec3<f32>, depth: f32) {
         // the same depth, so every crown half-shadowed itself. With cells
         // growing per clipmap level that darkened mid-distance trees most
         // (Joep, playtest 5).
-        others = shadow_at_surface(p + l * SUN_VOXEL_BIAS * sun_voxel_cell(p), n * sign(dot(n, l) + 1e-4), vec3<f32>(0.0), 0.0);
+        others = shadow_at_caster(p, n * sign(dot(n, l) + 1e-4), vec3<f32>(0.0), 0.0, true);
     } else if FEATURE_WORLD_TERRAIN && sun_visibility_required() {
         others = world_terrain_sun_visibility(p, n, 0.0);
     } else if far_sun.params.z > 0.5 && far_sun.params.w < 0.5 && sun_coverage_fade(far_sun.view_proj, p, far_sun.params.y) < 1.0 {
@@ -2212,28 +2212,20 @@ fn near_level_extent(k: i32) -> f32 {
 fn near_level_texel(k: i32) -> f32 {
     return 2.0 * near_level_extent(k) / f32(textureDimensions(near_shadow_tex).x);
 }
-fn near_level_visibility(k: i32, p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>) -> f32 {
-    let texel = near_level_texel(k);
-    return shadow_filter_layer(near_shadow_tex, k, near_level_projection(k), texel, p, n, plane_n);
-}
-// Match frame.rs NEAR_SUN_VOXEL_M. A sun splat lies on its cell's
-// centre plane, up to most of a cell in front of the actual surface.
+// Match frame.rs near_level_voxel_m and SHARED_SUN_VOXEL_M. Offset
+// each shadow lookup toward its own cell plane before blending levels.
+// Virtual leaves and their voxel replacements share the same casters.
 const NEAR_SUN_VOXEL_M: f32 = 0.25;
 const SUN_VOXEL_BIAS: f32 = 0.75;
-// Voxel cell size the sun map that shades p splats (frame.rs
-// near_level_voxel_m, SHARED_SUN_VOXEL_M): the finest clipmap level that
-// covers p, else the shared map's.
-fn sun_voxel_cell(p: vec3<f32>) -> f32 {
-    let levels = select(0, i32(light.near_levels.x), light.near_shadow.z > 0.5);
-    for (var k = 0; k < levels; k++) {
-        if near_level_weight(k, p) > 0.5 {
-            // The doubling ladder's level this one stands for (frame.rs
-            // extent_level): 24 m is its first.
-            let level = i32(max(round(log2(near_level_extent(k) / 24.0)), 0.0));
-            return NEAR_SUN_VOXEL_M * pow(1.41421356, f32(level)) * select(1.0, 1.42, level >= 3);
-        }
+fn near_level_visibility(k: i32, p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>, voxel_receiver: bool) -> f32 {
+    let texel = near_level_texel(k);
+    var receiver = p;
+    if voxel_receiver {
+        let level = max(round(log2(near_level_extent(k) / 24.0)), 0.0);
+        let cell = NEAR_SUN_VOXEL_M * pow(1.41421356, level) * select(1.0, 1.42, level >= 3.0);
+        receiver += light.sun_dir.xyz * (SUN_VOXEL_BIAS * cell);
     }
-    return 0.5;
+    return shadow_filter_layer(near_shadow_tex, k, near_level_projection(k), texel, receiver, n, plane_n);
 }
 // How fully the sun clipmap's levels cover p (0 when near maps are off).
 fn sun_clipmap_cover(p: vec3<f32>) -> f32 {
@@ -2272,7 +2264,7 @@ override VOXEL_OWN_IN_CLIPMAP: f32 = 0.0;
 // far_tree_cast for this pixel's terrain (-1: none, or not evaluated).
 var<private> far_tree_shadow: f32 = -1.0;
 
-fn shadow_detail_receiver(p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>) -> f32 {
+fn shadow_detail_receiver(p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>, voxel_receiver: bool) -> f32 {
     // The finest clipmap level that covers p in full; coarser ones only
     // matter outside it.
     let levels = select(0, i32(light.near_levels.x), light.near_shadow.z > 0.5);
@@ -2293,9 +2285,10 @@ fn shadow_detail_receiver(p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>) -> f32
     }
     var vis = 1.0;
     if full < levels {
-        vis = min(blocker, near_level_visibility(full, p, n, plane_n));
+        vis = min(blocker, near_level_visibility(full, p, n, plane_n, voxel_receiver));
     } else {
-        vis = shadow_filter(shadow_tex, light.shadow_view_proj, light.sky.w, p, n, plane_n);
+        let receiver = select(p, p + light.sun_dir.xyz * (0.5 * SUN_VOXEL_BIAS), voxel_receiver);
+        vis = shadow_filter(shadow_tex, light.shadow_view_proj, light.sky.w, receiver, n, plane_n);
         // The outer map uses actual alpha-tested tree geometry, not the coarse
         // density field that wrongly buried sunlit crowns in their own shadow.
         // Over the outer 55 % of the map: sharp tree shadows thin out into the
@@ -2308,7 +2301,7 @@ fn shadow_detail_receiver(p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>) -> f32
     // Finer levels that cover p in part, coarsest first.
     for (var k = min(full, levels) - 1; k >= 0; k--) {
         if weights[k] > 0.0 {
-            let detail = min(blocker, near_level_visibility(k, p, n, plane_n));
+            let detail = min(blocker, near_level_visibility(k, p, n, plane_n, voxel_receiver));
             vis = mix(vis, detail, weights[k]);
         }
     }
@@ -2328,8 +2321,11 @@ fn sun_visibility_required() -> bool {
 
 // Coverage of the camera's detailed map never removes a world terrain blocker.
 fn shadow_at_surface(p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>, representation_error:f32) -> f32 {
+    return shadow_at_caster(p,n,plane_n,representation_error,false);
+}
+fn shadow_at_caster(p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>, representation_error:f32, voxel_receiver: bool) -> f32 {
     if !sun_visibility_required() { return 1.0; }
-    let detail=shadow_detail_receiver(p,n,plane_n);
+    let detail=shadow_detail_receiver(p,n,plane_n,voxel_receiver);
     if detail<=0.0 {return 0.0;}
     // Disabled world terrain visibility answers 1 (fully visible).
     if !FEATURE_WORLD_TERRAIN { return detail; }
@@ -3914,11 +3910,14 @@ fn full_material(g: FullPixel) -> FullSurface {
                 // A tuft has many blade orientations. Suppress the continuous
                 // sky reflection and retain fine, world-locked grain across
                 // coarse quad boundaries while individual tufts resolve.
-                gloss = 1.0 - 0.82 * field_grass;
+                // At a grazing angle the visible blade sides reflect more
+                // sky. Leave the coherent sun highlight suppressed.
+                let side = 1.0 - clamp(abs(dot(si.dir, si.n)), 0.0, 1.0);
+                gloss = 1.0 - (0.82 - 0.32 * side * side) * field_grass;
                 let fw = max(0.35 * max(length(fp.dx), length(fp.dy)), sqrt(length(fp.dx) * length(fp.dy)));
                 if fw < 0.25 {
                     let grain = fs_noised(p.xz / 0.17, u32(si.metal + 0.5) + 97u).x;
-                    so.albedo *= 1.0 + grain * 1.15 * field_grass * (1.0 - smoothstep(0.05, 0.25, fw));
+                    so.albedo *= 1.0 + grain * 0.82 * field_grass * (1.0 - smoothstep(0.05, 0.25, fw));
                 }
             }
             if FAR_TREE_SHADOWS && near_sharp_cover(p) < 1.0 { far_tree_shadow = far_tree_cast(si); }
@@ -4056,6 +4055,7 @@ fn full_light(g: FullPixel, s: FullSurface) {
     // as the clipmap moves. Baked trees cast their actual triangles.
     let voxel_bark = FEATURE_FOLIAGE && (vis.x & VIRTUAL_MEMBER) != 0u && m.layer == -3 && (m.flags & (4608u | 32768u)) == 0u;
     let shadow_p = select(p, p + l * (SUN_VOXEL_BIAS * NEAR_SUN_VOXEL_M), voxel_bark);
+    let voxel_leaf = procedural_leaf && (vis.x & VIRTUAL_MEMBER) != 0u;
     var shadow = 1.0;
     // Sun visibility past the fine sun maps round p (skin_hair_direct).
     var far_shadow = 1.0;
@@ -4072,7 +4072,7 @@ fn full_light(g: FullPixel, s: FullSurface) {
         far_shadow = mix(1.0, far_shadow, light.sun_color.w);
     }
     if sun > 0.0 || needles || (gi.vol_dims.w != 0u && (gi.vol_dims.w & 4u) == 0u) || coat > 0.0 || rough_m < 0.55 || skin + hair > 0.0 {
-        var s_map = shadow_at_surface(shadow_p, surface_n * sign(dot(surface_n, l) + 1e-4), geo_n, terrain_error);
+        var s_map = shadow_at_caster(shadow_p, surface_n * sign(dot(surface_n, l) + 1e-4), geo_n, terrain_error, voxel_leaf);
         // Forest ground past the sharp sun maps: each drawn tree's own
         // shadow (far_tree_cast) instead of the coarse maps' stand blobs.
         if FAR_TREE_SHADOWS && far_tree_shadow >= 0.0 {
@@ -4349,7 +4349,7 @@ fn full_light(g: FullPixel, s: FullSurface) {
     } else if light.sky.z > 7.5 && light.sky.z < 8.5 {
         rad = vec3<f32>(shadow) * 6000.0;
     } else if light.sky.z > 8.5 && light.sky.z < 9.5 {
-        rad = vec3<f32>(shadow_at_surface(shadow_p, surface_n * sign(dot(surface_n, l) + 1e-4), geo_n, terrain_error)) * 6000.0;
+        rad = vec3<f32>(shadow_at_caster(shadow_p, surface_n * sign(dot(surface_n, l) + 1e-4), geo_n, terrain_error, voxel_leaf)) * 6000.0;
     } else if light.sky.z > 9.5 && light.sky.z < 10.5 {
         rad = vec3<f32>(grass_sun_transmittance_receiver(p,l,(m.flags & 2u)!=0u)) * 6000.0;
     } else if light.sky.z > 10.5 && light.sky.z < 11.5 {
@@ -4579,7 +4579,7 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
             n = bark.normal;
         }
         if sun_visibility_required() {
-            sun_vis = shadow_detail_receiver(p, n, plane_n);
+            sun_vis = shadow_detail_receiver(p, n, plane_n, false);
             if world_visibility.params.w > 0.5 { sun_vis = min(sun_vis, world_terrain_baked_sun(p)); }
         }
         sun_vis *= cloud_sun_transmittance(p, light.sun_dir.xyz, light.clouds, light.cloud_motion);

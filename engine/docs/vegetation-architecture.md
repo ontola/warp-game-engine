@@ -114,15 +114,21 @@ Fly surface texture families in its `textures/` folder.
   It projects the side and overhead masks onto the slope from the camera
   and the sun. The site hash and size agree with planted trees. Other
   terrain without a linked atlas retains analytical crown coverage.
-- The GPU meadow uses a separate world-aligned height grid and
-  fades between 22 and 36 m. Over that distance the terrain takes over
-  the blades' colour and relief. It samples the same seeded grass patches
-  as the 1 m placement grid. Smaller tufts blend into the mean as the
-  pixel footprint grows. The grass cover and quality controls update the
-  terrain coverage, roughness and shading together with the live blades.
+- The GPU meadow uses a separate world-aligned height grid. On
+  procedural terrain the windswept blades, their contact and the turf
+  fade together between 22 and 36 m from the camera, including height.
+  The terrain uses the mean colour of a tapered blade from the same
+  palette, including dry season and live RGB edits. The data material
+  at offset 7 packs the three linear channels into its negative layer
+  word with ten bits each. The turf follows the same seeded patches as
+  the 1 m placement grid. As the pixel footprint grows, the smallest
+  colour variations blend into the mean first. The grass cover and
+  quality controls update the terrain coverage, roughness and shading
+  together with the live blades.
   The coarse terrain pass packs 10 bits for roughness and 5 for grass
   coverage beside the blue channel. Lighting uses the interpolated cover
-  to soften the sun and sky highlights. Fine grain stays fixed on the
+  to soften highlights and retain more sky sheen at grazing angles.
+  Fine grain stays fixed on the
   ground and fades with the pixel footprint. Paths, snow and water mask
   the grass response.
   Shrubs and flower patches taper over 17 to 30 m.
@@ -137,7 +143,10 @@ attempt for the mesh can then keep the finer resident voxel if the source
 budget runs out.
 
 The error cut tracks which groups actually stepped to source geometry.
-A voxel and mesh crown can publish the same number of branches. Each
+With whole-tree priority in a streamed stand, the camera scales the
+optional source step by 0.84 to 1.14 using the stable split number.
+Groups with the same projected error then resolve over a range of
+distances. A voxel and mesh crown can publish the same number of branches. Each
 successful split gets its own retention bit, so a group near the threshold
 can keep its mesh when the next frame's budget shifts. The selector checks
 the root and generation before reusing those bits. It tracks up to 128
@@ -150,8 +159,10 @@ a narrow strip. Its width carries the opacity so thin trunks keep
 consecutive cells. The sun pass also identifies stems when camera area
 thinning is disabled. A mesh trunk receiving its own voxel shadow
 samples toward the sun by three quarters of the finest sun cell.
-This accounts for a caster centred in front of the bark. Other
-surfaces keep their usual receiver offsets.
+This accounts for a caster centred in front of the bark. Virtual leaf
+meshes and their voxel replacements sample three quarters of a cell
+toward the sun using each shadow level's own cell size. The renderer
+blends the resulting visibilities at the original surface position.
 
 During page packing, the thirteen directional areas
 identify cells with a strong twig tangent or leaf normal. A six-bit guide

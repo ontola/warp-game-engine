@@ -22,7 +22,7 @@ fn generate_meadow_contact(@builtin(global_invocation_id) id:vec3<u32>) {
     let candidate=meadow_generate_cell(cell,true);
     if !candidate.valid {return;}
     let plant=candidate.plant;
-    let distance_to_view=distance(plant.root_scale.xz,view.cam.xz);
+    let distance_to_view=meadow_source_distance(plant.root_scale.xyz-view.cam.xyz,meadow.lods[0].w);
     if distance_to_view>=meadow.range.x {return;}
     var fraction=1.0;var centre=vec3<f32>(0.0);
     if plant.road_variant_tint.x!=0u {

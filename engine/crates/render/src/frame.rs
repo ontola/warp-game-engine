@@ -6888,7 +6888,7 @@ impl Renderer {
                 view_light.sky[3] = 2.0 * clipmap_extent(outer, clipmap_bases[vi], clipmap_close) / NEAR_SHADOW_SIZE as f32;
                 view_light.near_levels[0] = outer as f32;
                 view_light.near_levels[1] = 1.0;
-                // Level 0's texel and the base level (shade.wgsl sun_voxel_cell).
+                // Level 0's texel and the base level (shade.wgsl near_level_visibility).
                 view_light.near_shadow[0] = 2.0 * clipmap_extent(0, clipmap_bases[vi], clipmap_close) / NEAR_SHADOW_SIZE as f32;
                 view_light.near_levels[2] = clipmap_bases[vi] as f32;
                 near_shadows[vi].layers[outer].clone()

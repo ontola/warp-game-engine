@@ -203,6 +203,8 @@ fn meadow_generate_cell(cell:vec2<i32>,page:bool)->MeadowCandidate {
     // Exact native-triangle support plus terrain-conforming source geometry
     // needs only a small soil inset. A 2.5 cm inset buried the basal canopy.
     let root=vec3<f32>(xz.x,ground.height-0.005,xz.y);
+    // The horizontal check above is a cheap reject before sampling ground.
+    if !page && meadow.lods[0].w!=0u && distance(root,view.cam.xyz)>=meadow.range.x {return result;}
     let ground_scale=meadow_ground_scale(ground.slope);
     let radius=(rest_radius+wind_margin)*ground_scale;
     if !page && !meadow_in_frustum(root,radius) {return result;}

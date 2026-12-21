@@ -553,15 +553,16 @@ mod tests {
   selector.refiner.set_error_cut(true);
   let empty=depth(&gpu,0.);
   let view=ConsumerView::camera(crate::part_wind::AnimationView {view_projection:Mat4::IDENTITY,viewport:[128;2]});
-  let draw=|scale:f32| {
+  let draw_at=|scale:f32,band| {
    gpu.queue.write_buffer(&selector.refiner.state,crate::foliage_refine::STATE_OFFSET+85*4,bytemuck::bytes_of(&scale));
    let mut encoder=gpu.device.create_command_encoder(&Default::default());
-   selector.union_consumers_budget(&gpu,&mut encoder,&[view],1.,8,[100;2],&empty).unwrap();
+   selector.union_consumers_marked(&gpu,&mut encoder,&[view],1.,8,[100;2],&empty,None,None,band).unwrap();
    gpu.queue.submit([encoder.finish()]);
    assert_eq!(read(&gpu,&selector.counters)[0],2);
    let records=selector.records.read(&gpu);
    let mut ids=[records[1],records[5]];ids.sort();ids
   };
+  let draw=|scale| draw_at(scale,[0.;4]);
   assert_eq!(draw(50.),[1,3]);
   assert_eq!(draw(44.),[2,3],"the second branch is still a voxel");
   for scale in [46.,44.,46.] {assert_eq!(draw(scale),[2,3]);}
@@ -570,6 +571,13 @@ mod tests {
   trees[0].info[1]+=1;
   selector._instances.write(&gpu,0,bytemuck::cast_slice(&trees));
   assert_eq!(draw(46.),[1,3],"another tree in the same slot starts fresh");
+  if !crate::switches::SOURCE_PER_TREE.off() {
+   // At 36 both groups normally refine. The streamed tree spreads the
+   // switch across the crown, then still resolves every group up close.
+   let band=[0.,0.,600.,1000.];
+   assert_eq!(draw_at(36.,band),[2,3]);
+   assert_eq!(draw_at(30.,band),[2,4]);
+  }
  }
  #[test]
  #[ignore="exclusive GPU unary fallback regression"]

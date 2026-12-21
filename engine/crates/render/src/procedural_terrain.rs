@@ -226,21 +226,32 @@ pub fn meadow_threshold(xz: glam::Vec2, seed: u32) -> f32 {
     (0.42 + 0.52 * patch + 0.26 * clump).clamp(0., 0.99)
 }
 
+// Pack linear RGB into the data material's unused layer word. Keep it
+// negative so it cannot reference a texture. See field_meadow in WGSL.
+fn meadow_blade_colour(dry: f32, edits: [f32; 3]) -> i32 {
+    let rgb = crate::meadow_windswept::mean_albedo(dry) * glam::Vec3::from_array(edits);
+    let [r, g, b] = (rgb * 4096.).round().clamp(glam::Vec3::ZERO, glam::Vec3::splat(1023.)).as_ivec3().to_array();
+    i32::MIN | r | (g << 10) | (b << 20)
+}
+
 /// Match a streamed meadow's fade, patch coverage and live quality settings.
 /// Returns the changed material index for a partial GPU upload. Shares the
 /// grass proxy slot with the simpler tint used by static grass cells.
 pub fn meadow_proxy(scene: &mut Scene, material: u32, fade: [f32; 2], cover: f32,
     options: crate::debug_settings::DebugRenderOptions) -> Option<usize> {
     let at = style_block(scene, material) + 7;
+    let dry = scene.meadow.as_ref().map_or(0., |field| field.dry_season);
     let m = &mut scene.materials[at];
     let enabled = options.draws_meadow() && cover > 0.;
+    let pigment = if enabled { meadow_blade_colour(dry, options.meadow_color_multiplier) } else { -1 };
     let [start, end, ..] = crate::debug_settings::meadow_ranges(fade, options.meadow_distance_scale);
     let params = if enabled {
         [end, cover.clamp(0., 1.), start, options.meadow_density, options.meadow_size_scale]
     } else {
         [0.; 5]
     };
-    if [m.tint[1], m.tint[2], m.roughness, m.scale, m.metal] == params { return None; }
+    if m.layer == pigment && [m.tint[1], m.tint[2], m.roughness, m.scale, m.metal] == params { return None; }
+    m.layer = pigment;
     [m.tint[1], m.tint[2], m.roughness, m.scale, m.metal] = params;
     Some(at)
 }
@@ -1176,6 +1187,7 @@ mod tests {
         });
         let at = style_block(&mut scene, material) + 7;
         scene.materials[at].tint[0] = 0.4;
+        scene.materials[at].flags = 337;
         let mut options = crate::debug_settings::DebugRenderOptions {
             meadow_distance_scale: 0.5, ..Default::default()
         };
@@ -1184,8 +1196,26 @@ mod tests {
         assert_eq!(scene.materials[at].tint, [0.4, 18., 0.68]);
         assert_eq!(scene.materials[at].roughness, 11.);
         assert_eq!(meadow_proxy(&mut scene, material, fade, 0.68, options), None);
+        let unpack = |word: i32| {
+            assert!(word < -1);
+            [0, 10, 20].map(|shift| ((word >> shift) & 1023) as f32 / 4096.)
+        };
+        let green = unpack(scene.materials[at].layer);
+        for (got, expected) in green.into_iter().zip([0.0341, 0.0577, 0.0153]) {
+            assert!((got - expected).abs() < 1. / 4096.);
+        }
+        let dry = unpack(meadow_blade_colour(1., [1.; 3]));
+        assert!(dry[0] > green[0] && dry[2] > green[2]);
+        options.meadow_color_multiplier = [0., 1., 2.];
+        assert_eq!(meadow_proxy(&mut scene, material, fade, 0.68, options), Some(at));
+        let edited = unpack(scene.materials[at].layer);
+        assert_eq!(edited[0], 0.);
+        assert_eq!(edited[1], green[1]);
+        assert!((edited[2] - 2. * green[2]).abs() <= 1. / 4096.);
         options.meadow_enabled = false;
         assert_eq!(meadow_proxy(&mut scene, material, fade, 0.68, options), Some(at));
+        assert_eq!(scene.materials[at].layer, -1);
+        assert_eq!(scene.materials[at].flags, 337);
         assert_eq!(scene.materials[at].tint, [0.4, 0., 0.]);
         assert_eq!(meadow_proxy(&mut scene, material, fade, 0., Default::default()), None);
     }

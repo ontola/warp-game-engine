@@ -693,7 +693,9 @@ impl MeadowRenderer {
                         .map(|e| e[i])
                         .fold(0.0f32, f32::max)
                         .to_bits(),
-                    0,
+                    // Flying over a procedural meadow must also clear the
+                    // blade fade vertically. Aggregates use planar rings.
+                    u32::from(i == 0 && windswept && scene.procedural_terrain.is_some()),
                 ]
             }),
             dispatch: [0, 0, dimension as i32, capacity as i32],

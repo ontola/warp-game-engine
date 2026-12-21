@@ -76,6 +76,21 @@ fn animated_cut_error(height: f32, width: f32, radius: f32, segments: usize) -> 
     (bound + 0.00001) as f32
 }
 
+fn blade_palette(dry: f32, base_mix: f32, tip_mix: f32, exposure: f32) -> (Vec3, Vec3, f32) {
+    let season = Vec3::ONE.lerp(Vec3::new(0.24 / 0.105, 0.19 / 0.18, 0.075 / 0.039), dry);
+    let base = Vec3::new(0.02, 0.075, 0.01).lerp(Vec3::new(0.025, 0.1, 0.01), base_mix);
+    let tip = Vec3::new(0.65, 0.8, 0.25).lerp(Vec3::new(0.8, 0.9, 0.4), tip_mix);
+    (base * season, tip * season, 0.75 + 0.25 * exposure)
+}
+
+/// Mean of meadow_fragment_albedo over the triangular blade at the far
+/// cut. The width at height t is proportional to 1-t, so E[AO] = 3/8
+/// and E[t^4 AO] = 1/60 + 3/112. The shader applies the local patch tint.
+pub(crate) fn mean_albedo(dry: f32) -> Vec3 {
+    let (base, tip, shade) = blade_palette(dry, 0.5, 0.5, 0.5);
+    (base * 0.375 + (tip - base) * (1. / 60. + 3. / 112.)) * shade
+}
+
 #[derive(Clone, Copy)]
 struct Blade { anchor: Vec3, height: f32, width: f32, yaw: Quat, lean: f32, branch: usize, base: Vec3, tip: Vec3, shade: f32 }
 impl Blade {
@@ -84,12 +99,10 @@ impl Blade {
         // Preserve the descriptor exactly through the atlas RGBA16F payload.
         let height = ((0.6 * (0.75 + 0.75 * random(anchor, 0xb5297a4d)) * QUANTIZATION).round()
             .clamp((0.45 * QUANTIZATION).ceil(), (0.9 * QUANTIZATION).floor())) / QUANTIZATION;
-        let dry_multiplier = Vec3::ONE.lerp(Vec3::new(0.24 / 0.105, 0.19 / 0.18, 0.075 / 0.039), dry);
+        let (base, tip, shade) = blade_palette(dry, random(anchor, 0x9e3779b9),
+            random(anchor, 0x7f4a7c15), random(anchor, 0x94d049bb));
         Self { anchor, height, width: WIDTH, yaw: Quat::from_rotation_y(random(anchor, 0x1b56c4e9) * std::f32::consts::TAU),
-            lean: lean(anchor.to_array()), branch,
-            base: Vec3::new(0.02, 0.075, 0.01).lerp(Vec3::new(0.025, 0.1, 0.01), random(anchor, 0x9e3779b9)) * dry_multiplier,
-            tip: Vec3::new(0.65, 0.8, 0.25).lerp(Vec3::new(0.8, 0.9, 0.4), random(anchor, 0x7f4a7c15)) * dry_multiplier,
-            shade: 0.75 + 0.25 * random(anchor, 0x94d049bb) }
+            lean: lean(anchor.to_array()), branch, base, tip, shade }
     }
     fn with_recipe(mut self, recipe: WindsweptRecipe) -> Self {
         // Preserve binary16-compatible heights, including exact reference

@@ -112,7 +112,7 @@ fn meadow_source_vertex(vertex:u32,owner:u32,lod:u32,capacity:u32)->MeadowVertex
         out.blade_color=vec4<f32>(meadow_windswept_tip(base,anchor.xyz),normal.w+1.0);
         out.pigment=meadow_pool[offset+11u];
     }
-    out.opacity=1.0-smoothstep(meadow.shape.w,meadow.range.x,distance(root.xz,view.cam.xz));
+    out.opacity=1.0-smoothstep(meadow.shape.w,meadow.range.x,meadow_source_distance(root.xyz-view.cam.xyz,meadow.lods[0].w));
     if meadow.support.z>0.5 {out.opacity=1.0;}
     out.position=view.view_proj*vec4<f32>(out.world,1.0);return out;
 }

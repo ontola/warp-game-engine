@@ -670,13 +670,13 @@ fn field_meadow(ground: FieldGrass, s: SurfaceIn, f: FieldAttr, m: Material, d: 
     let threshold = clamp(0.42 + 0.52 * swath + 0.26 * clump, 0.0, 0.99);
     let width = mix(0.12, 0.32, smoothstep(0.5, 6.0, footprint));
     let habitat = smoothstep(threshold - width, threshold + width, m.tint.z);
-    // Keep some basal shade in gaps. Fill in the missing blade area over
-    // exactly the same horizontal fade used by meadow_source_vertex.
+    // Distance includes height, as in meadow_source_vertex. Even through
+    // gaps in the blades the local turf keeps the same pigment.
     let fade = smoothstep(m.roughness, m.tint.y, d);
     // Thin patches still have short turf between tall clumps. Without
     // this base their smooth soil catches isolated bright sun reflections.
     let turf = mix(0.72 * m.tint.z, 1.0, habitat);
-    let cover = suitable * turf * min(1.0, m.scale * m.metal) * mix(0.42, 1.0, fade);
+    let cover = suitable * turf * min(1.0, m.scale * m.metal);
     if cover <= 0.0 { return ground; }
 
     // Clumps and smaller tufts, with the same noise gradient supplying
@@ -691,13 +691,21 @@ fn field_meadow(ground: FieldGrass, s: SurfaceIn, f: FieldAttr, m: Material, d: 
             relief += fs_noised(xz / 0.12, seed + 83u) * (1.0 - smoothstep(0.025, 0.12, fw));
         }
     }
-    var colour = vec3<f32>(1.0);
+    // Use the blade pigment itself. Multiplying the soil texture by it
+    // gave dry tufts a second green tint just outside the blade radius.
+    let bits = bitcast<u32>(m.layer);
+    let blade = vec3<f32>(vec3<u32>(bits, bits >> 10u, bits >> 20u) & vec3<u32>(1023u)) / 4096.0;
+    // A pixel starts to average different tints as individual blades
+    // disappear. Preserve the larger swaths until those too are subpixel.
+    var colour = vec3<f32>(1.23, 1.02, 1.21);
     if fw < 2.5 {
-        let pigment = meadow_patch_tint(xz, seed, 0.5);
-        colour = mix(colour, pigment, 0.52 * (1.0 - smoothstep(0.7, 2.5, fw)));
+        let local = meadow_patch_tint(xz, seed, 0.5);
+        let detail = 1.0 - 0.48 * smoothstep(0.0, 0.12, fw);
+        colour = mix(colour, local, detail * (1.0 - smoothstep(0.7, 2.5, fw)));
     }
-    let contrast = clamp(1.0 + relief.x * 1.15, 0.4, 1.7);
-    let albedo = ground.albedo * vec3<f32>(0.43, 0.55, 0.47) * colour * contrast;
+    let contrast = clamp(1.0 + relief.x * 0.85, 0.4, 1.7);
+    let basal = 1.0 - 0.22 * habitat * (1.0 - fade);
+    let albedo = blade * colour * contrast * basal;
     // At grazing angles more of the visible blade sides face the viewer.
     // Break up the coherent sky/sun reflection of the level substrate.
     let slope = clamp(relief.yz, vec2<f32>(-1.6), vec2<f32>(1.6));
@@ -711,8 +719,8 @@ fn grass_proxy(canopy: MeadowCanopy, s: SurfaceIn, f: FieldAttr, meadow_w: f32, 
     let m = material(u32(-s.scale - 0.5) + 7u);
     let radius = m.tint.y;
     if radius <= 0.0 { return ground; }
+    if m.tint.z > 0.0 { return field_meadow(ground, s, f, m, distance(s.p, view.cam.xyz), footprint); }
     let d = distance(s.p.xz, view.cam.xz);
-    if m.tint.z > 0.0 { return field_meadow(ground, s, f, m, d, footprint); }
     let c = canopy.albedo;
     // Only past the blades: the tint darkens (it is the blades' mean, lit
     // darker than bare ground), and inside the disc it made the ground
