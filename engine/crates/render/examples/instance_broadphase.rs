@@ -110,7 +110,7 @@ fn run()->Result<(),String> {
         target:Vec3::new((i as f32-1.5)*5.,0.,-25.),..cam},x:i%2*192,y:i/2*128,w:192,h:128}).collect();
     reports.push(compare(&gpu,&baseline,&candidate,&four,&light,"four-views",&out)?);
     let previous=candidate.debug_visible_clusters(&gpu,3,None)?.render_sequence;
-    let fog=Lighting{fog_height_m:0.,fog_start:2.,fog_end:15.,fog_density:1.,fog_culling:true,..light};
+    let fog=Lighting{fog_height_m:0.,fog_start:2.,fog_end:15.,fog_density:1.,fog_culling:true,..light.clone()};
     reports.push(compare(&gpu,&baseline,&candidate,&[view],&fog,"fog-hidden",&out)?);
     assert!(candidate.debug_visible_clusters(&gpu,1,None).is_err(),"4-to-1 view change must reject old pooled views");
     assert!(candidate.debug_visible_clusters(&gpu,3,None).is_err(),"old fourth view must be inactive");
