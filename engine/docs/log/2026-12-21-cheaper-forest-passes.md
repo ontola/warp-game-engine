@@ -33,15 +33,35 @@ The task counts per round and the pictures are the same as before (mean
 difference 0.00 to 0.06 except oak high, 0.7, from the faster frame's budget
 feedback).
 
-## Frame GPU ms, main / this change
+## Large trees' camera splats
+
+The low-end gap was the splat passes still running after their end
+timestamp: `terrain_fly` now writes each root pass's start and end (`spans`
+in the gpu json), and the hole sat between `voxel splats` and its raster
+(1.9 ms) and the sun map splats and theirs (2 ms). One workgroup makes each
+tree's splats; at low quality 512 branch slots leave the near trees whole, so
+64 of 7,300 trees made 43% of the splats (the largest 28,700) and those
+workgroups ran long and alone.
+
+`voxel_splat_tree_list` now gives a tree one worklist entry per 256 bricks
+(at most 64, the last takes the rest) and each workgroup takes its share of
+the brick loop. Same splats (the stored count moves with the budget feedback
+only), pictures equal to main.
+
+Tried for the sun map splats as four workgroups per tree, each taking every
+fourth run of cells: low-end gained 0.3 ms but high lost 1.8 ms, since every
+far tree paid the setup four times. That needs a list of the large casters
+first, as the camera pass has; not in this change.
+
+## Frame GPU ms, main / shadow and selection / with the splat split
 
 | forest | high | medium | low | low-end |
 | --- | --- | --- | --- | --- |
-| oak | 19.9 / 16.5 | 19.6 / 17.3 | 17.6 / 15.1 | 11.2 / 11.3 |
-| spruce | 19.0 / 18.0 | 18.4 / 16.2 | 16.3 / 14.1 | 9.8 / 8.9 |
-| birch | 21.1 / 18.6 | 20.3 / 17.8 | 15.9 / 14.8 | 10.2 / 9.5 |
-| pine | 21.4 / 19.1 | 19.5 / 17.2 | 15.8 / 13.7 | 10.2 / 9.6 |
-| biome trees | 11.4 / 11.4 | 11.3 / 11.2 | 10.4 / 10.4 | 5.7 / 5.5 |
+| oak | 19.9 / 16.5 / 16.8 | 19.6 / 17.3 / 16.2 | 17.6 / 15.1 / 14.1 | 11.2 / 11.3 / 9.1 |
+| spruce | 19.0 / 18.0 / 15.9 | 18.4 / 16.2 / 15.1 | 16.3 / 14.1 / 13.2 | 9.8 / 8.9 / 7.8 |
+| birch | 21.1 / 18.6 / 18.8 | 20.3 / 17.8 / 17.7 | 15.9 / 14.8 / 14.7 | 10.2 / 9.5 / 8.3 |
+| pine | 21.4 / 19.1 / 19.0 | 19.5 / 17.2 / 16.9 | 15.8 / 13.7 / 13.6 | 10.2 / 9.6 / 8.2 |
+| biome trees | 11.4 / 11.4 / 11.6 | 11.3 / 11.2 / 11.4 | 10.4 / 10.4 / 10.5 | 5.7 / 5.5 / 5.6 |
 
-Open: the low-end oak frame spans 11.2 ms of GPU time while its timed passes
-add up to 7.3 ms; the selection saved 1 ms there and the span did not move.
+Runs vary by about 0.3 ms; the biome trees have no grown crowns and do not
+change.

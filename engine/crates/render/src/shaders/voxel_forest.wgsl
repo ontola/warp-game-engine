@@ -1090,6 +1090,10 @@ fn voxel_integrate_pixel(id:vec3<u32>) {
 @group(2) @binding(19) var volume_gbuffer: texture_storage_2d<rgba32uint,write>;
 const VOLUME_SPLAT_HEADER: u32 = 12u;
 const VOLUME_SPLAT_NONE: u32 = 0xffffffffu;
+// Bricks per camera splat workgroup of a large tree (voxel_splat_tree_list),
+// and the most workgroups one tree takes (the last takes the rest).
+const VOLUME_PART_BRICKS: u32 = 256u;
+const VOLUME_MAX_PARTS: u32 = 64u;
 // One quad per splat (voxel_splat_raster.wgsl).
 const VOLUME_SPLAT_VERTICES: u32 = 4u;
 // Splats fainter than this are thinned (volume_splat_append). 0.5 instead
@@ -1490,11 +1494,18 @@ fn volume_splat_wanted(index:u32)->bool {
 fn voxel_splat_tree_list(@builtin(workgroup_id) group:vec3<u32>,@builtin(local_invocation_index) lane:u32) {
     let index=(group.x+group.y*65535u)*64u+lane;
     if index>=volume_consumer_count() || !volume_splat_wanted(index) {return;}
-    let slot=atomicAdd(&volume_stats[volume_config.tile_span.x+(3)],1u);
+    // A tree with many bricks gets one workgroup per VOLUME_PART_BRICKS of
+    // them. One workgroup per tree left the near trees' long cell loops
+    // running alone: at low quality (512 branch slots, near trees whole) 64
+    // trees made 43% of the splats, the largest 28,700, and the pass ran
+    // 1.9 ms past its end timestamp (Mancave, 21 December).
+    var parts=1u;
+    if VOXEL_BRICK_CULL {parts=clamp((volume_splat_brick_table(index,volume_splat_level(index)).y+VOLUME_PART_BRICKS-1u)/VOLUME_PART_BRICKS,1u,VOLUME_MAX_PARTS);}
+    let slot=atomicAdd(&volume_stats[volume_config.tile_span.x+(3)],parts);
     let capacity=volume_config.tile_span.y-4u;
-    if slot<capacity {atomicStore(&volume_stats[volume_config.tile_span.x+(4u+slot)],index);}
+    if slot+parts<=capacity {for(var k=0u;k<parts;k++) {atomicStore(&volume_stats[volume_config.tile_span.x+(4u+slot+k)],index|(k<<24u));}}
     // On overflow dispatch every tree and use the direct path. Never drop it.
-    let count=select(volume_consumer_count(),slot+1u,slot<capacity);
+    let count=select(volume_consumer_count(),slot+parts,slot+parts<=capacity);
     atomicMax(&volume_stats[volume_config.tile_span.x+(0)],min(count,65535u));
     atomicMax(&volume_stats[volume_config.tile_span.x+(1)],(count+65534u)/65535u);
     atomicMax(&volume_stats[volume_config.tile_span.x+(2)],1u);
@@ -1520,11 +1531,14 @@ fn volume_splat_range(index:u32,pose:VolumeSplatPose,range:vec2<u32>,eye_local:v
 fn voxel_splats(@builtin(workgroup_id) group:vec3<u32>,@builtin(local_invocation_index) lane:u32) {
     let work=group.x+group.y*65535u;
     var index=select(volume_config.size_count.w,work,work<volume_consumer_count());
+    // part: which VOLUME_PART_BRICKS of the tree's bricks; NONE: all of them
+    // (the direct path after a worklist overflow).
+    var part=VOLUME_SPLAT_NONE;
     if VOXEL_COMPACT {
         let count=atomicLoad(&volume_stats[volume_config.tile_span.x+(3)]);
         if count<=volume_config.tile_span.y-4u {
             index=volume_config.size_count.w;
-            if work<count {index=atomicLoad(&volume_stats[volume_config.tile_span.x+(4u+work)]);}
+            if work<count {let entry=atomicLoad(&volume_stats[volume_config.tile_span.x+(4u+work)]);index=entry&0x00ffffffu;part=entry>>24u;}
         }
     }
     if lane==0u {
@@ -1555,11 +1569,13 @@ fn voxel_splats(@builtin(workgroup_id) group:vec3<u32>,@builtin(local_invocation
         let history=volume_splats[VOLUME_HZB_VIEW+4u].x==1u;
         let previous=volume_hzb_view();
         if lane==0u {atomicStore(&volume_cell_skipped,0u);}
-        for(var batch=0u;batch<bricks.y;batch+=64u) {
+        var first_brick=0u;var to=bricks.y;
+        if part!=VOLUME_SPLAT_NONE {first_brick=part*VOLUME_PART_BRICKS;to=min(to,first_brick+VOLUME_PART_BRICKS);if part==VOLUME_MAX_PARTS-1u {to=bricks.y;}}
+        for(var batch=first_brick;batch<to;batch+=64u) {
             if lane==0u {atomicStore(&volume_brick_visible,0u);atomicStore(&volume_batch_occluded,0u);}
             workgroupBarrier();
             let b=batch+lane;
-            if b<bricks.y {
+            if b<to {
                 let brick=volume_splat_brick(bricks,b);
                 var draw=true;
                 if history && volume_brick_hidden(index,level,brick.z,previous) {
