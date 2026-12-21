@@ -124,6 +124,9 @@ pub struct FaceMood {
     pub focus: Vec3,
     /// Signed asymmetric brow lift, -1..1.
     pub brow: f32,
+    /// Additional lid closure and signed one-sided mouth lift.
+    pub lids: f32,
+    pub smirk: f32,
     pub greeting: f32,
     pub strain: f32,
     pub flinch: f32,
@@ -138,6 +141,8 @@ impl FaceMood {
         Self {
             focus: self.focus.lerp(to.focus, alpha),
             brow: mix(self.brow, to.brow),
+            lids: mix(self.lids, to.lids),
+            smirk: mix(self.smirk, to.smirk),
             greeting: mix(self.greeting, to.greeting),
             strain: mix(self.strain, to.strain),
             flinch: mix(self.flinch, to.flinch),
@@ -162,12 +167,16 @@ impl Expression {
             // Draw the corners in slightly as the jaw drops, keeping the smile.
             let speech = Vec3::new(-0.0014 * side, 0., 0.0007) * voice;
             self.corners[i] = (self.corners[i].lerp(smile, joy).lerp(grimace, strain) + speech) * (1. - asleep);
+            let curl = (side * mood.smirk).clamp(0., 1.) * (1. - asleep) * (1. - strain);
+            self.corners[i] += Vec3::new(side * 0.0016, 0.0032, -0.0007) * curl;
             let lift = (side * mood.brow).clamp(-1., 1.);
             let arch = 0.004 * lift.max(0.) + 0.001 * lift.min(0.);
             self.brows[i] = (self.brows[i] + Vec3::Y * (0.0015 * joy - 0.0019 * strain + arch)) * (1. - asleep);
         }
         let squeeze = (0.08 * joy + 0.18 * strain + 0.74 * flinch).min(1.);
         self.closure += (1. - self.closure) * (squeeze + (1. - squeeze) * asleep);
+        // A held squint still leaves the entire remaining blink travel.
+        self.closure += (1. - self.closure) * mood.lids.clamp(0., 1.);
         self.gaze = self.gaze.slerp(Quat::IDENTITY, asleep.max(flinch).max(0.8 * joy));
         if mood.focus.z > 0. {
             let weight = mood.focus.z.min(1.) * (1. - asleep.max(flinch));
@@ -1271,6 +1280,27 @@ mod fit_tests {
         assert!((0.007..0.0111).contains(&drop), "{drop}");
         pat(&mut loud, 0.);
         assert_eq!(loud, quiet);
+    }
+
+    #[test]
+    fn a_half_smile_lifts_one_corner_and_a_squint_still_blinks() {
+        let seed = 0.37;
+        let mut blink = false;
+        for i in 0..360 {
+            let t = i as f32 / 60.;
+            let pose = |smirk, lids| expression(seed, t).react(FaceMood {
+                smirk, lids, ..Default::default()
+            }, seed);
+            let rest = pose(0., 0.);
+            for (index, side) in [(0, -1.), (1, 1.)] {
+                let look = pose(side, 0.25);
+                assert!(look.corners[index].y > rest.corners[index].y + 0.003);
+                assert_eq!(look.corners[1 - index], rest.corners[1 - index]);
+                assert!((look.closure - (0.25 + 0.75 * rest.closure)).abs() < 1e-5);
+                blink |= look.closure > 0.99;
+            }
+        }
+        assert!(blink);
     }
 
     #[test]

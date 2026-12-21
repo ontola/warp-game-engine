@@ -56,7 +56,12 @@ each tick. It uses the same seat height, clock and release behaviour as
   `eyes` to extra yaw and downward pitch relative to the head, with zero
   in the third component. Blinks continue while the actor looks down.
 - Use `smile` from 0 to 1 and `brow` from -1 to 1. Its sign selects the
-  eyebrow to raise.
+  eyebrow to raise. Use `smirk` from -1 to 1 to lift one mouth corner.
+  Increase `tension` from 0 to 1 to tighten the expression and `lids`
+  from 0 to 1 to narrow or close the eyes. Natural blinks still apply.
+- Increase `chin` from 0 to 1 to bring the right hand to the chin.
+  The index finger follows the posed head. Vary `stroke` from -1 to 1
+  to move the fingertip up the jaw. Return `chin` to 0 to rest the arm.
 - Set `lean` in radians. Increase `lift` from 0 to 1 to raise the right
   hand toward the face. Increase `reach` from 0 to 1 to extend the left
   hand across the table. Use `push` from 0 to 1 to lower the right palm

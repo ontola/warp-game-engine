@@ -2088,7 +2088,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         })),
         ("at_table", f!(core, move |_, (id, seconds, height, opts): (u32, f32, f32, Table)| {
             let mut a = crate::humans::TablePose::default();
-            for (key, value) in options(&opts, &["head", "eyes", "lean", "lift", "reach", "push", "pinch", "curve", "smile", "brow"], "humans.at_table")? {
+            for (key, value) in options(&opts, &["head", "eyes", "lean", "lift", "reach", "push", "pinch", "curve", "chin", "stroke", "smile", "brow", "lids", "smirk", "tension"], "humans.at_table")? {
                 match key.as_str() {
                     "head" => a.head = vec3(&value, "head")?,
                     "eyes" => a.eyes = vec3(&value, "eyes")?,
@@ -2098,8 +2098,13 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
                     "push" => a.push = number(&value, "push")?,
                     "pinch" => a.pinch = number(&value, "pinch")?,
                     "curve" => a.curve = number(&value, "curve")?,
+                    "chin" => a.chin = number(&value, "chin")?,
+                    "stroke" => a.stroke = number(&value, "stroke")?,
                     "smile" => a.smile = number(&value, "smile")?,
                     "brow" => a.brow = number(&value, "brow")?,
+                    "lids" => a.lids = number(&value, "lids")?,
+                    "smirk" => a.smirk = number(&value, "smirk")?,
+                    "tension" => a.tension = number(&value, "tension")?,
                     _ => unreachable!(),
                 }
             }

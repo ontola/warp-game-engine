@@ -22,6 +22,7 @@ function D.cut(d, kind: string, seconds: number, subject: number?, variant: numb
 	d.t = 0
 	d.len = seconds
 	d.subject = subject
+	d.anchor = nil
 	d.variant = variant or ((d.count or 0) % 3)
 	d.count = (d.count or 0) + 1
 	d.cut = true
@@ -33,7 +34,26 @@ function D.frame(d, seats): (vector, vector, number)
 	local t = ease(d.t / math.max(0.1, d.len))
 	local kind = d.kind
 	local felt = room.FELT_Y
-	if kind == "close" or kind == "winner" or kind == "react" then
+	if kind == "study" and seats[d.subject] then
+		-- Hold the lens by the other player's eyeline. Never parent the
+		-- camera to a moving head: a small nod should read in the shot.
+		local s = seats[d.subject]
+		local head = s.head or (s.pos + v(0, 1.2, 0))
+		d.anchor = d.anchor or head
+		local centre = lerp(d.anchor, head, 0.18)
+		local front = -s.dir
+		local side = v(front.z, 0, -front.x)
+		local other = seats[d.partner]
+		local lateral = if other then vector.dot(other.pos - s.pos, side) else 0
+		local sign = if math.abs(lateral) < 0.15 then (if d.variant == 0 then -1 else 1)
+			elseif lateral > 0 then 1 else -1
+		local angle = sign * lerp(0.55, 0.41, t)
+		local line = front * math.cos(angle) + side * math.sin(angle)
+		local cam = centre + line * lerp(1.23, 1.12, t) + v(0, 0.042, 0)
+		-- Leave space on the side they look into, and below the jaw for the hand.
+		local target = centre + front * 0.075 + side * sign * 0.104 - v(0, 0.059, 0)
+		return cam, target, 22
+	elseif kind == "close" or kind == "winner" or kind == "react" then
 		local s = seats[d.subject]
 		if s then
 			local head = s.head or (s.pos + v(0, 1.2, 0))

@@ -272,7 +272,10 @@ end
 
 local function cut_for_turn()
 	local gg = state.g
-	if gg.turn > 0 then D.cut(state.dir, "close", 7, gg.turn, gg.revision % 3) end
+	if gg.turn > 0 then
+		local tight = state.stage.wager or state.stage.board or gg.revision % 3 ~= 0
+		D.cut(state.dir, if tight then "study" else "close", if tight then 4.25 else 5.2, gg.turn, gg.revision % 3)
+	end
 end
 
 -- After any change: clocks, phones, chips, cards, the camera.
@@ -280,6 +283,7 @@ local function changed(new_seats: boolean?)
 	local gg = state.g
 	local was = state.seen
 	local slide_time = Chips.record(state.felt, gg)
+	state.stage.board = #gg.board > was.board
 	state.dir.follow_at = nil
 	state.turn_time = 0
 	state.bot_time = 0
@@ -301,7 +305,7 @@ local function changed(new_seats: boolean?)
 		state.phone_peek = {}
 		state.stage.deal = game.time()
 		A.event(state.stage, 0, game.time(), "")
-		D.cut(state.dir, "wide", 5.5, nil, gg.hand % 3)
+		D.cut(state.dir, "wide", 4.45, nil, gg.hand % 3)
 	elseif #gg.board > was.board then
 		if slide_time > 0 then D.cut(state.dir, "chips", slide_time + 0.16)
 		else D.cut(state.dir, "board", 3.2, nil, #gg.board) end
@@ -383,7 +387,8 @@ local function act(id, data): string
 	local err = R.act(gg, id, data)
 	if err == "" then
 		if gg.players[who].folded then state.phone_peek[key(id)] = nil end
-		A.event(state.stage, who, game.time(), gg.players[who].action)
+		-- Advancing a street resets the text action in the rules.
+		A.event(state.stage, who, game.time(), if gg.players[who].chips == 0 and not gg.players[who].folded then "all-in" else data.action)
 		changed()
 	end
 	return err
@@ -514,10 +519,13 @@ local function direct(dt: number)
 			cut_for_turn()
 		end
 	elseif D.done(d) then
-		if d.kind == "bet" then
+		if d.kind == "wide" and gg.turn > 0 and state.stage.last == 0 and state.turn_time < 6 then
+			cut_for_turn()
+		elseif d.kind == "bet" then
 			cut_for_turn()
 		elseif d.kind == "chips" and gg.over and d.subject and d.subject > 0 then
-			D.cut(d, "winner", 6, d.subject)
+			if gg.hand % 2 == 1 then D.cut(d, "study", 4.1, d.subject, 2)
+			else D.cut(d, "winner", 6, d.subject) end
 		elseif d.kind == "chips" and not gg.over then
 			D.cut(d, "board", 3.2, nil, #gg.board)
 		elseif d.kind == "board" then
@@ -526,9 +534,9 @@ local function direct(dt: number)
 			D.cut(d, "wide", 9, nil, (d.count or 0) % 3)
 		elseif gg.turn > 0 then
 			local pick = (d.count or 0) % 4
-			if pick == 0 then
-				D.cut(d, "close", 7, gg.turn, gg.revision % 3)
-			elseif pick == 1 then
+			if pick == 0 and d.kind ~= "study" then
+				D.cut(d, "study", 4.1, gg.turn, gg.revision % 3)
+			elseif pick <= 1 then
 				D.cut(d, "shoulder", 6, gg.turn)
 			elseif pick == 2 then
 				-- Someone else at the table, watching.
@@ -546,15 +554,15 @@ local function direct(dt: number)
 	for k = 1, #gg.players do seats[k] = seat_view(k) end
 	if d.cut then
 		local last = state.stage.last
-		d.partner = if d.kind == "react" then gg.turn elseif last > 0 then last
-			elseif d.subject and #seats > 2 then A.neighbour(d.subject, #seats) else nil
+		d.partner = if d.kind == "react" then gg.turn elseif last > 0 and last ~= d.subject then last
+			elseif d.subject and (#seats > 2 or d.kind == "study") then A.neighbour(d.subject, #seats) else nil
 	end
 	local pos, target, fov = D.frame(d, seats)
 	local viewer = players.list()[1]
 	if viewer then
 		-- Portraits shoot across the table. The camera can pass through
 		-- the opposite seat as its occupant leans in during a bet.
-		local portrait = d.kind == "close" or d.kind == "react" or d.kind == "winner" or d.kind == "bet"
+		local portrait = d.kind == "study" or d.kind == "close" or d.kind == "react" or d.kind == "winner" or d.kind == "bet"
 		camera.set(viewer.id, { pos = pos, target = target, fov = fov, near = if portrait then 0.83 else 0.05 })
 		if d.cut then camera.cut(viewer.id) end
 	end

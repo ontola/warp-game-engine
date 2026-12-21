@@ -1583,6 +1583,43 @@ fn pocket_aces_heads_up() -> LuaGame {
 }
 
 #[test]
+fn pocket_aces_reactions_are_public_and_yield_to_the_phone() {
+    let mut game = pocket_aces_heads_up();
+    let mut swapped = pocket_aces_heads_up();
+    let idle = [Controls::default(), Controls::default()];
+    swapped.command_line("lua local p=state.g.players p[1].cards,p[2].cards=p[2].cards,p[1].cards").unwrap();
+    for _ in 0..180 {
+        game.tick(&idle);
+        swapped.tick(&idle);
+    }
+    let s = &state(&game)["state"];
+    let other = &state(&swapped)["state"];
+    assert_ne!(s["g"]["players"][0]["cards"], other["g"]["players"][0]["cards"]);
+    assert_eq!(s["stage"], other["stage"]);
+    assert_eq!(s["dir"]["kind"], "study");
+    assert_eq!(s["dir"]["subject"], 1);
+    let actor = &s["stage"]["people"][0];
+    assert_eq!(actor["chin"], 1);
+    assert!(actor["eye"].as_f64().unwrap() < actor["yaw"].as_f64().unwrap() - 0.1);
+    game.command_line(r#"phone 1 {"action":"peek","hand":1,"open":true}"#).unwrap();
+    for _ in 0..25 { game.tick(&idle); }
+    let actor = &state(&game)["state"]["stage"]["people"][0];
+    assert_eq!(actor["chin"], 0);
+    assert_eq!(actor["lift"], 1);
+    game.command_line(r#"phone 1 {"action":"peek","hand":1,"open":false}"#).unwrap();
+    for _ in 0..22 { game.tick(&idle); }
+    assert_eq!(state(&game)["state"]["stage"]["people"][0]["chin"], 0);
+    game.command_line(r#"phone 1 {"action":"raise","amount":120,"revision":1}"#).unwrap();
+    for _ in 0..52 { game.tick(&idle); }
+    let s = &state(&game)["state"];
+    assert_eq!(s["dir"]["subject"], 2);
+    assert!(s["stage"]["people"][1]["brow"].as_f64().unwrap() > 0.5);
+    for _ in 0..70 { game.tick(&idle); }
+    assert!(state(&game)["state"]["stage"]["people"][1]["smirk"].as_f64().unwrap() > 0.5);
+    assert_eq!(state(&game)["errors"], json!([]));
+}
+
+#[test]
 fn pocket_aces_phone_peek_only_lifts_that_seats_card_backs() {
     let mut g = pocket_aces_heads_up();
     let idle = [Controls::default(), Controls::default()];

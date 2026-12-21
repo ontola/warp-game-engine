@@ -16,7 +16,11 @@ cargo run --release -p warp -- run games/pocket-aces --players 2
 - `lib/room.module.luau` builds the room and updates the lighting.
   `surface.wgsl` draws the rain, passing lights, fire, wood and textiles.
 - `lib/acting.module.luau` controls six distinct rhythms for watching
-  opponents, reacting to bets and reaching for cards. Cards rest on the
+  opponents, reacting to bets and reaching for cards. Eyes settle before
+  the head follows. The acting uses public actions and elapsed time only.
+  A thinking player may rub their chin, tilt their head, half smile, nod
+  twice, shake their head slightly or hold their breath. A peek or a chip
+  push interrupts the chin rub. Cards rest on the
   felt between peeks. Bots glance at them occasionally. For people the
   phone toggle or controller triggers the gesture, even off turn.
   The fingers rest on the padded rail, curl to peek and release in
@@ -29,7 +33,8 @@ cargo run --release -p warp -- run games/pocket-aces --players 2
   push. A moving stack counts toward its destination only after landing.
   The game currently plays silently.
 - `lib/director.module.luau` frames the table, the board and individual
-  players. A brief tracking shot shows the real cards on each new street.
+  players. A tight portrait holds near the opponent's eyeline for reactions.
+  A brief tracking shot shows the real cards on each new street.
   Nearby opponents can share a reaction shot.
   `lib/hud.module.luau` anchors name plates, stacks and the pot to the
   felt. A turn caption takes over when the active plate is out of frame.
