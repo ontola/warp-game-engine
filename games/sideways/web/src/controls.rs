@@ -1,4 +1,6 @@
-use super::driving_controls::{AMBER, Guide, Keys, LIGHT, PANEL, guide, table, table_height};
+use super::driving_controls::{AMBER, Guide, LIGHT, PANEL, guide, table, table_height};
+// The race HUD (app/src/race_hud.rs) draws the same keys.
+pub(crate) use super::driving_controls::Keys;
 use app::{Device, key_label};
 use render::hud::{FontFace, HudDrawList, TextAlign, TextRun};
 

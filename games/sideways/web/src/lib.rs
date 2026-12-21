@@ -523,7 +523,8 @@ impl Game for RallyGame {
             .iter()
             .map(|r| r.map(|v| v as u32))
             .collect();
-        let mut hud = hud::build(&d.race, &order, &rects, &self.names, false, frame.size);
+        let seat_devices: Vec<_> = (0..d.race.players.len()).map(|i| app::seat_device(i).unwrap_or(app::Device::Pad(i as u32))).collect();
+        let mut hud = hud::build(&d.race, &order, &rects, &self.names, &seat_devices, false, frame.size);
         if let Some((seat, menu)) = &self.menu {
             let devices: Vec<_> = (0..d.humans.len()).map(app::seat_device).collect();
             controls::menu(
