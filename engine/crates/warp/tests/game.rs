@@ -1596,8 +1596,21 @@ fn pocket_aces_reactions_are_public_and_yield_to_the_phone() {
     let other = &state(&swapped)["state"];
     assert_ne!(s["g"]["players"][0]["cards"], other["g"]["players"][0]["cards"]);
     assert_eq!(s["stage"], other["stage"]);
-    assert_eq!(s["dir"]["kind"], "study");
+    assert_eq!(s["dir"]["kind"], "close");
     assert_eq!(s["dir"]["subject"], 1);
+    assert!(s["stage"]["lookAt"].is_null());
+    assert_eq!(s["stage"]["people"][0]["chin"], 0);
+    // Bring a chin rub forward to exercise the interrupt independently of the clock.
+    for g in [&mut game, &mut swapped] {
+        g.command_line("lua state.stage.nextLook=0 state.stage.nextVariant=1").unwrap();
+        for _ in 0..77 { g.tick(&idle); }
+    }
+    let s = &state(&game)["state"];
+    assert_eq!(s["stage"], state(&swapped)["state"]["stage"]);
+    assert_eq!(s["dir"]["kind"], "study");
+    let wait = s["stage"]["nextLook"].as_f64().unwrap() - s["stage"]["lookAt"].as_f64().unwrap();
+    assert!((26.0..=46.0).contains(&wait));
+    assert_ne!(s["stage"]["nextVariant"], 1);
     let actor = &s["stage"]["people"][0];
     assert_eq!(actor["chin"], 1);
     assert!(actor["eye"].as_f64().unwrap() < actor["yaw"].as_f64().unwrap() - 0.1);
@@ -1613,9 +1626,34 @@ fn pocket_aces_reactions_are_public_and_yield_to_the_phone() {
     for _ in 0..52 { game.tick(&idle); }
     let s = &state(&game)["state"];
     assert_eq!(s["dir"]["subject"], 2);
-    assert!(s["stage"]["people"][1]["brow"].as_f64().unwrap() > 0.5);
+    assert_eq!(s["dir"]["kind"], "close");
+    assert!(s["stage"]["people"][1]["brow"].as_f64().unwrap().abs() < 0.2);
     for _ in 0..70 { game.tick(&idle); }
-    assert!(state(&game)["state"]["stage"]["people"][1]["smirk"].as_f64().unwrap() > 0.5);
+    assert!(state(&game)["state"]["stage"]["lookAt"].is_null());
+    assert_eq!(state(&game)["state"]["stage"]["people"][1]["smirk"], 0);
+    assert_eq!(state(&game)["errors"], json!([]));
+}
+
+#[test]
+fn pocket_aces_spaces_reactions_across_turns_and_hands() {
+    let mut game = pocket_aces_heads_up();
+    let idle = [Controls::default(), Controls::default()];
+    let initial = &state(&game)["state"]["stage"];
+    let due = initial["nextLook"].as_f64().unwrap();
+    assert!((14.0..=24.0).contains(&(due - initial["deal"].as_f64().unwrap())));
+    for _ in 0..(24 * 60) { game.tick(&idle); }
+    let first = &state(&game)["state"]["stage"];
+    assert!((first["lookAt"].as_f64().unwrap() - due).abs() < 0.02);
+    game.command_line(r#"phone 1 {"action":"fold","revision":1}"#).unwrap();
+    for _ in 0..(11 * 60) { game.tick(&idle); }
+    let s = &state(&game)["state"];
+    assert_eq!(s["g"]["hand"], 2);
+    assert_eq!(s["stage"]["nextLook"], first["nextLook"]);
+    assert!(s["stage"]["lookAt"].is_null());
+    for _ in 0..(34 * 60) { game.tick(&idle); }
+    let next = &state(&game)["state"]["stage"];
+    assert!(next["lookAt"].as_f64().unwrap() >= first["nextLook"].as_f64().unwrap());
+    assert_eq!(next["variant"], first["nextVariant"]);
     assert_eq!(state(&game)["errors"], json!([]));
 }
 

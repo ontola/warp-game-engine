@@ -273,7 +273,7 @@ end
 local function cut_for_turn()
 	local gg = state.g
 	if gg.turn > 0 then
-		local tight = state.stage.wager or state.stage.board or gg.revision % 3 ~= 0
+		local tight = state.stage.nextLook <= game.time() + 1.5
 		D.cut(state.dir, if tight then "study" else "close", if tight then 4.25 else 5.2, gg.turn, gg.revision % 3)
 	end
 end
@@ -518,14 +518,18 @@ local function direct(dt: number)
 			d.follow_at = nil
 			cut_for_turn()
 		end
+	elseif state.stage.lookAt and game.time() - state.stage.lookAt < 0.3
+		and d.t >= 1.8 and d.kind ~= "study" and d.kind ~= "board" and d.kind ~= "chips" then
+		-- An occasional long pause deserves a portrait. Never cut twice
+		-- in quick succession or interrupt the reveal of community cards.
+		D.cut(d, "study", 4.1, gg.turn, gg.revision % 3)
 	elseif D.done(d) then
 		if d.kind == "wide" and gg.turn > 0 and state.stage.last == 0 and state.turn_time < 6 then
 			cut_for_turn()
 		elseif d.kind == "bet" then
 			cut_for_turn()
 		elseif d.kind == "chips" and gg.over and d.subject and d.subject > 0 then
-			if gg.hand % 2 == 1 then D.cut(d, "study", 4.1, d.subject, 2)
-			else D.cut(d, "winner", 6, d.subject) end
+			D.cut(d, "winner", 6, d.subject)
 		elseif d.kind == "chips" and not gg.over then
 			D.cut(d, "board", 3.2, nil, #gg.board)
 		elseif d.kind == "board" then
@@ -534,8 +538,8 @@ local function direct(dt: number)
 			D.cut(d, "wide", 9, nil, (d.count or 0) % 3)
 		elseif gg.turn > 0 then
 			local pick = (d.count or 0) % 4
-			if pick == 0 and d.kind ~= "study" then
-				D.cut(d, "study", 4.1, gg.turn, gg.revision % 3)
+			if pick == 0 and d.kind ~= "close" then
+				D.cut(d, "close", 5.2, gg.turn, gg.revision % 3)
 			elseif pick <= 1 then
 				D.cut(d, "shoulder", 6, gg.turn)
 			elseif pick == 2 then

@@ -2,6 +2,7 @@
 -- Public choreography only. Never read a rank, suit, hand strength or the
 -- bot RNG here. Replaying a hand with different pockets must look identical.
 local room = require("lib/room")
+local rules = require("lib/rules")
 local v = vector.create
 local A = {}
 
@@ -35,7 +36,14 @@ end
 function A.event(stage, seat, t, action)
 	stage.last = seat
 	stage.since = t
-	stage.serial = (stage.serial or 0) + 1
+	-- A separate stream seeded by the public deal time. The wait belongs
+	-- to the whole table and survives a new hand or a change of seats.
+	if not stage.nextLook then
+		stage.rng = 1 + math.floor(t * 60 + 0.5)
+		stage.nextLook = t + rules.rand_int(stage, 14, 24)
+		stage.nextVariant = rules.rand_int(stage, 1, 6)
+	end
+	stage.lookAt = nil
 	stage.wager = action == "raise" or action == "all-in"
 	stage.check = action == "check"
 	stage.fold = action == "fold"
@@ -54,18 +62,19 @@ end
 
 -- Alternate a jaw stroke, a sceptical look, a lopsided smile, a double
 -- nod, a small shake and a held breath. Repeat visits to a seat differ.
-local function thought(p, k, stage, own, t)
+local function thought(stage, own, busy, t)
 	if not own then return 0, 0 end
-	local age = t - stage.since
-	local first = stage.last == 0
-	local start = if first then 4.65 elseif stage.board then 4.9 else 0.94
-	local u = age - start
-	if u < 0 then return 0, 0 end
-	local lap = math.floor(u / (styles[k].pace + 4))
-	local variant = (p.decisions - 1 + (k - 1) * 2 + lap * 5) % 6
-	-- Give the opener a deliberate pause on the first deal.
-	if first and stage.serial == 1 and lap == 0 then variant = 0 end
-	return 1 + variant, u % (styles[k].pace + 4)
+	if not stage.lookAt then
+		-- Let the deal, board, or last bet settle. Spend the wait only
+		-- when someone actually performs a gesture, once at most per turn.
+		local settle = if stage.last == 0 then 4.65 elseif stage.board then 4.9 else 1.35
+		if busy or t < stage.nextLook or t - stage.since < settle then return 0, 0 end
+		stage.lookAt = t
+		stage.variant = stage.nextVariant
+		stage.nextVariant = 1 + (stage.variant - 1 + rules.rand_int(stage, 1, 5)) % 6
+		stage.nextLook = t + rules.rand_int(stage, 26, 46)
+	end
+	return stage.variant, t - stage.lookAt
 end
 
 -- Only public cues enter here. The eye target jumps between fixations.
@@ -81,11 +90,7 @@ function A.play(stage, actor, k, seats, turn, looking, push, folded, winner, t, 
 	local last = k == stage.last
 	local elapsed = t - stage.since - s.delay
 	local sign = if s.tilt > 0 then 1 else -1
-	if own and p.seen ~= stage.serial then
-		p.seen = stage.serial
-		p.decisions = (p.decisions or 0) + 1
-	end
-	local which, u = thought(p, k, stage, own, t)
+	local which, u = thought(stage, own, looking or push > 0 or p.lift > 0, t)
 	local consider = beat(u, 0, 0.36, 1.18, 0.60)
 	local doubt = if which == 2 then consider else 0
 	local amused = if which == 3 then consider else 0
@@ -126,28 +131,27 @@ function A.play(stage, actor, k, seats, turn, looking, push, folded, winner, t, 
 	local seen = turn > 0 and stage.last > 0 and not last
 	local stake = if seen and stage.wager then beat(elapsed, 0.05, 0.10, 0.37, 0.12) else 0
 	local board = if stage.board then beat(elapsed, 0.12, 0.13, 1.9, 0.29) else 0
-	local surprise = if seen and stage.wager then beat(elapsed, 0.24, 0.15, 0.25, 0.55) else 0
-	local acknowledge = if seen and stage.check and own then beat(elapsed, 0.26, 0.16, 0.02, 0.29) else 0
+	local surprise = if seen and stage.wager and own then 0.16 * beat(elapsed, 0.24, 0.15, 0.25, 0.55) else 0
+	local acknowledge = if seen and stage.check and own then 0.35 * beat(elapsed, 0.26, 0.16, 0.02, 0.29) else 0
 	local settle = if last and stage.fold then beat(elapsed, 0.03, 0.48, 0.41, 0.65) else 0
-	local cycle = (t + k * 1.77) / s.pace
-	local phase = cycle % 1 * s.pace
+	local phase = (t + k * 1.77) % (s.pace + 6)
 	local pause = beat(phase, 1.3, 0.14, 0.63 + s.delay, 0.14)
 	-- The wager already drew our gaze to the chips. Stay with the
 	-- bettor through the reaction instead of checking the pot twice.
 	local inspect = if own and not stage.wager then beat(u, 0.16, 0.10, 0.46, 0.10) else 0
 	local read = if turn == 0 then 0.38 + pause * 0.5
-		elseif own then 0.21 + 0.79 * math.max(beat(elapsed, 0.63, 0.11, 0.96, 0.2),
+		elseif own then 0.21 + 0.79 * math.max(0.55 * beat(elapsed, 0.63, 0.11, 0.96, 0.2),
 			beat(u, 0.81, 0.10, 1.62, 0.12), pause)
-		else 1 - 0.85 * pause
+		else 0.58 + 0.42 * beat(elapsed, 0.52, 0.15, 0.81, 0.34) - 0.44 * pause
 	read *= (1 - math.max(board, inspect, settle, push))
 	local aim = pot + (face - pot) * read
 	local down = 0.018 + (0.44 - 0.018) * (1 - read)
 	aim += (chips - aim) * stake
 	down += (0.29 - down) * stake
 	-- Fix on the two eyes with uneven holds, briefly dart to the hands.
-	local fix = (t * (1.14 + s.delay) + k * 0.73) % 3.7
-	local shift = if fix < 1.05 then -0.032 elseif fix < 1.46 then 0.054 elseif fix < 2.81 then 0.012 else -0.057
-	local scan = beat(phase, 3.02, 0.06, 0.27, 0.08) * read
+	local fix = (t * (0.62 + s.delay) + k * 0.73) % 3.7
+	local shift = if fix < 1.05 then -0.021 elseif fix < 1.46 then 0.029 elseif fix < 2.81 then 0.008 else -0.031
+	local scan = 0.55 * beat(phase, 3.02, 0.06, 0.27, 0.08) * read
 	local sideLook = (chips - aim) * scan
 	local reserve = 1 - peek
 	local faceAim = aim * (1 - p.chin * 0.54)
@@ -161,13 +165,12 @@ function A.play(stage, actor, k, seats, turn, looking, push, folded, winner, t, 
 	p.down = follow(p.down, down + 0.215 * scan * reserve, 33, dt)
 
 	local relief = if winner then beat(elapsed, 0.08, 0.55, 3.95, 1.5) else 0
-	local friendly = if last and stage.check then beat(elapsed, 0.13, 0.28, 0.35, 0.49) else 0
-	local blink = if stage.wager and own then beat(elapsed, 0.49, 0.06, 0.025, 0.115) else 0
+	local friendly = if last and stage.check then 0.22 * beat(elapsed, 0.13, 0.28, 0.35, 0.49) else 0
 	local grin = 0.07 * s.grin + 0.82 * relief + s.grin * (0.48 * amused + 0.46 * friendly)
 	local arch = sign * (0.86 * surprise + 0.82 * doubt - 0.40 * amused + 0.19 * p.chin)
 	p.smile = follow(p.smile, grin * reserve, 5, dt)
 	p.brow = follow(p.brow, arch * reserve, 11, dt)
-	p.lids = math.max(blink, 0.25 * doubt + 0.17 * p.chin + 0.10 * hold + 0.11 * settle)
+	p.lids = 0.25 * doubt + 0.17 * p.chin + 0.10 * hold + 0.11 * settle
 	p.smirk = sign * (0.87 * amused + 0.38 * friendly + 0.26 * relief) * reserve
 	p.tension = math.max(0.55 * hold, 0.24 * doubt, 0.32 * settle)
 	local lean = s.lean + 0.021 * math.sin(t * 0.81 + k) + 0.09 * peek + 0.077 * p.chin

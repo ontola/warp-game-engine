@@ -19,8 +19,10 @@ cargo run --release -p warp -- run games/pocket-aces --players 2
   opponents, reacting to bets and reaching for cards. Eyes settle before
   the head follows. The acting uses public actions and elapsed time only.
   A thinking player may rub their chin, tilt their head, half smile, nod
-  twice, shake their head slightly or hold their breath. A peek or a chip
-  push interrupts the chin rub. Cards rest on the
+  twice, shake their head slightly or hold their breath. The table waits
+  14–24 seconds before the first such reaction and 26–46 seconds between
+  opportunities, with at most one per turn. Peeking or pushing chips
+  interrupts the chin rub. Cards rest on the
   felt between peeks. Bots glance at them occasionally. For people the
   phone toggle or controller triggers the gesture, even off turn.
   The fingers rest on the padded rail, curl to peek and release in
