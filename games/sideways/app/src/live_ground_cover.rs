@@ -72,6 +72,7 @@ struct Tile {
     resident: u64,
 }
 impl Tile {
+    #[cfg(test)]
     fn new(ground: &Ground, tile: Cell) -> Self { Self::excluding(ground,tile,None) }
     fn excluding(ground: &Ground, tile: Cell, excluded: Option<CellRect>) -> Self {
         let mut tufts = Vec::new();
@@ -233,12 +234,7 @@ impl LiveGroundCover {
     /// Disabled pool slots have zero clusters, not zero-sized moving plants.
     pub fn reserve(scene: &mut Scene, chunks: &[Chunk], cameras: &[Vec3], root: &Path,
         mesh_names: &mut Vec<String>) -> Result<Self, String> {
-        Self::reserve_with_vegetation(scene, chunks, cameras, root, mesh_names, Default::default())
-    }
-
-    pub fn reserve_with_vegetation(scene: &mut Scene, chunks: &[Chunk], cameras: &[Vec3], root: &Path,
-        mesh_names: &mut Vec<String>, vegetation: sideways::vegetation::Vegetation) -> Result<Self, String> {
-        Self::reserve_with_exclusion(scene,chunks,cameras,root,mesh_names,vegetation,None)
+        Self::reserve_with_exclusion(scene, chunks, cameras, root, mesh_names, Default::default(), None)
     }
 
     pub(crate) fn reserve_with_exclusion(scene: &mut Scene, chunks: &[Chunk], cameras: &[Vec3], root: &Path,
@@ -278,7 +274,6 @@ impl LiveGroundCover {
             active: HashMap::with_capacity(capacity), free: (0..capacity).collect(), stats: Stats { detail_profile, capacity, ground_bytes, ..Default::default() } }
     }
 
-    pub fn detail_profile(&self) -> DistanceProfile { self.detail_profile }
     pub fn stats(&self) -> Stats { self.stats }
     pub fn summary(&self) -> String {
         format!("live ground cover: detail={}, {:.0}..{:.0} m opacity fade, {:.0} m residency; {} active / {} fixed slots, {} requested, {} clipped ({} visible), {} cached world tiles, {:.1} MiB native ground, {:.2} ms last update; same world cells, stable 3-card sizes, true opacity outer fade, no casting shadows",

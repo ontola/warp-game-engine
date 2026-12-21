@@ -43,16 +43,18 @@ pub(crate) struct ReceiverView {pub camera:Camera,pub aspect:f32}
 pub(crate) struct PageUpdate {
     pub layer:u32,pub vp:Mat4,pub eye:Vec3,pub extent:f32,pub capacity:u32,pub key:[i32;2],
 }
+// known_empty, cache_hits and texel_m: diagnostics the tests check.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct Plan {
     pub updates:Vec<PageUpdate>,
     pub requested:u32,pub resident:u32,pub missing:u32,pub known_empty:u32,
-    pub cache_hits:u32,pub virtual_pages:u32,pub revision:u32,pub texel_m:f32,
-    pub cpu_index_rebuilt:bool,pub request_candidates:u32,
+    pub cache_hits:u32,pub revision:u32,pub texel_m:f32,
+    pub cpu_index_rebuilt:bool,
     serial:u64,
 }
 impl Plan {pub(crate) fn disabled()->Self {Self{updates:Vec::new(),requested:0,resident:0,missing:0,
-    known_empty:0,cache_hits:0,virtual_pages:0,revision:0,texel_m:WORLD_TEXEL,
-    cpu_index_rebuilt:false,request_candidates:0,serial:0}}}
+    known_empty:0,cache_hits:0,revision:0,texel_m:WORLD_TEXEL,
+    cpu_index_rebuilt:false,serial:0}}}
 
 #[derive(Clone,Copy,Debug)]
 struct Bounds {lo:Vec3,hi:Vec3}
@@ -83,7 +85,7 @@ struct State {
 pub(crate) struct Resources {
     pub enabled:bool,pub lod_pixels:f32,
     pub metadata:wgpu::Buffer,pub instances:wgpu::Buffer,pub wind:wgpu::Buffer,
-    pub sampled:wgpu::TextureView,pub empty:wgpu::TextureView,pub capacity:u32,
+    pub sampled:wgpu::TextureView,pub empty:wgpu::TextureView,
     texture:wgpu::Texture,state:Mutex<State>,
 }
 
@@ -282,8 +284,8 @@ impl State {
         let known_empty=self.requests.iter().filter(|r|positions.get(&r.key).is_some_and(|&i|self.slots[i].valid&&self.slots[i].empty)).count();
         Ok(Plan{updates,requested:self.requests.len()as u32,resident:resident as u32,
             missing:(self.requests.len()-resident)as u32,known_empty:known_empty as u32,cache_hits:hits,
-            virtual_pages:self.tiles.len()as u32,revision:self.revision,texel_m:self.page_world/PAGE_INTERIOR as f32,
-            cpu_index_rebuilt:rebuilt,request_candidates:self.tiles.len()as u32,serial:self.serial})
+            revision:self.revision,texel_m:self.page_world/PAGE_INTERIOR as f32,
+            cpu_index_rebuilt:rebuilt,serial:self.serial})
     }
     fn table(&self)->Vec<PageEntry>{
         let mut entries:Vec<_>=self.slots.iter().enumerate().filter(|(_,s)|s.valid||s.pending==self.serial)
@@ -314,7 +316,6 @@ impl Resources {
         if enabled&&scene.instances.iter().enumerate().any(|(i,s)|(owners[i]||receiver_owners[i])&&!valid_sphere(s)){return Err("invalid foliage sun source bounds".into());}
         let sources:Vec<_>=scene.instances.iter().zip(&owners).map(|(&i,&own)|if own{i}else{hidden(i)}).collect();
         let receivers:Vec<_>=scene.instances.iter().zip(&receiver_owners).map(|(i,own)|if *own{receiver_record(i)}else{None}).collect();
-        let capacity=sources.iter().map(|i|i.cluster_count as u64).sum::<u64>().clamp(1,crate::frame::MAX_VISIBLE as u64)as u32;
         let data=if enabled&&!sources.is_empty(){bytemuck::cast_slice(&sources)}else{&[0u8;80]};
         let instances=gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:Some("foliage sun static sources"),contents:data,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST});
         let wind=gpu.device.create_buffer(&wgpu::BufferDescriptor{label:Some("foliage sun rest pose"),size:if enabled{(sources.len().max(1)*16)as u64}else{16},usage:wgpu::BufferUsages::STORAGE,mapped_at_creation:false});
@@ -326,7 +327,7 @@ impl Resources {
             dimension:wgpu::TextureDimension::D2,format:wgpu::TextureFormat::Depth32Float,usage:wgpu::TextureUsages::TEXTURE_BINDING,view_formats:&[]});
         let sampled=texture.create_view(&wgpu::TextureViewDescriptor{dimension:Some(wgpu::TextureViewDimension::D2Array),..Default::default()});
         let empty=empty_texture.create_view(&wgpu::TextureViewDescriptor{dimension:Some(wgpu::TextureViewDimension::D2Array),..Default::default()});
-        Ok(Self{enabled,lod_pixels,metadata,instances,wind,sampled,empty,capacity,texture,
+        Ok(Self{enabled,lod_pixels,metadata,instances,wind,sampled,empty,texture,
             state:Mutex::new(State{sources,owners,receiver_owners,receivers,dynamic_receivers:HashSet::new(),page_world,dirty:true,key:None,revision:0,serial:0,
                 world_to_light:Mat4::IDENTITY,sun:Vec3::Y,depth:[-16.,16.],tiles:BTreeMap::new(),
                 slots:vec![Slot::default();if enabled{MAX_PAGES}else{0}],last_views:Vec::new(),requests:Vec::new()})})

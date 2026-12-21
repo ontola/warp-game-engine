@@ -109,6 +109,7 @@ impl Refiner {
     }
     /// Tests keep the budgeted admission unless they ask for the error cut.
     fn default_fast()->bool {!cfg!(test) && !crate::switches::FOLIAGE_CUT.is("budget")}
+    #[cfg(test)]
     pub(crate) fn set_error_cut(&self,on:bool) {self.fast.store(on || !self.budgeted,std::sync::atomic::Ordering::Relaxed);}
     pub(crate) fn error_cut(&self)->bool {self.fast.load(std::sync::atomic::Ordering::Relaxed)}
     /// Reads finished round counts without waiting, starts a readback of the

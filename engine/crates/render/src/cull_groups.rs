@@ -189,10 +189,6 @@ impl Resources {
         if self.enabled || self.replacement_enabled {result.owner_scratch_bytes_per_view=self.scratch_bytes();}
         Ok(result)
     }
-    /// Counters from one actual solar view, never the camera's retained list.
-    pub fn sun_diagnostics(&self,words:&[u32])->Result<Diagnostics,String> {
-        self.diagnostics_for(words,self.sun_enabled)
-    }
     pub(crate) fn diagnostics_for(&self,words:&[u32],enabled:bool)->Result<Diagnostics,String> {
         validate_counters(words,self.count,self.parents)?;
         Ok(Diagnostics {enabled,total_parent_groups:self.parents,total_leaf_groups:self.leaves,owner_slots:self.count,

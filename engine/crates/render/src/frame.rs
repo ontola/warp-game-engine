@@ -1998,6 +1998,7 @@ fn sky_vis_bindings() -> [Vec<(u32, wgpu::BindingType)>; 2] {
 
 /// Every compute pipeline layout built from shade's module, by its groups'
 /// bindings (the clustered light group, 2, holds buffers only).
+#[cfg(test)]
 fn shade_compute_layouts() -> Vec<(&'static str, Vec<Vec<(u32, wgpu::BindingType)>>)> {
     let [sky_in, sky_out] = sky_vis_bindings();
     vec![
@@ -2011,6 +2012,7 @@ fn shade_compute_layouts() -> Vec<(&'static str, Vec<Vec<(u32, wgpu::BindingType
 /// The most storage textures any of shade's pipeline layouts makes visible
 /// to one stage. WebGPU counts every one a layout binds, used or not;
 /// wgpu's default (and portable) limit is 4.
+#[cfg(test)]
 pub(crate) fn shade_storage_textures() -> u32 {
     shade_compute_layouts().iter().flat_map(|(_, groups)| {
         let all: Vec<wgpu::BindGroupLayoutEntry> = groups.iter().flat_map(|g| layout_entries(g)).collect();
@@ -8253,8 +8255,18 @@ mod layout_tests {
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
             .validate(&module).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
-        let guard = module.functions.iter().find(|(_, f)| f.name.as_deref() == Some("sun_visibility_required")).unwrap().0;
-        for name in ["shadow_at_surface", "grass_sun_transmittance_receiver"] {
+        let function = |name: &str| module.functions.iter().find(|(_, f)| f.name.as_deref() == Some(name)).unwrap();
+        let guard = function("sun_visibility_required").0;
+        // shadow_at_surface only forwards to shadow_at_caster, which holds
+        // the guard (shade.wgsl also calls shadow_at_caster directly).
+        let caster = function("shadow_at_caster").0;
+        let surface = function("shadow_at_surface").1;
+        assert!(surface.body.iter().all(|s| match s {
+            naga::Statement::Emit(_) | naga::Statement::Return { .. } => true,
+            naga::Statement::Call { function, .. } => *function == caster,
+            _ => false,
+        }), "shadow_at_surface must only forward to shadow_at_caster");
+        for name in ["shadow_at_caster", "grass_sun_transmittance_receiver"] {
             let f = module.functions.iter().find(|(_, f)| f.name.as_deref() == Some(name)).unwrap().1;
             let mut guard_result = None;
             let mut returned = false;

@@ -125,6 +125,7 @@ pub(crate) fn effective_lod(configured:f32,requested:f32)->f32 {
     // ordinary distant maps no longer simplify at several world metres.
     if requested.is_finite()&&requested>=0.0 {configured.min(requested*2.0)}else{configured}
 }
+#[cfg(test)]
 fn fit(instances:&[GpuInstance],sun:Vec3,stage:bool)->Projection {fit_min(instances,sun,stage,1024.,SIZE)}
 fn fit_min(instances:&[GpuInstance],sun:Vec3,stage:bool,min_extent:f32,size:u32)->Projection {
     let z=sun.normalize_or(Vec3::Y);

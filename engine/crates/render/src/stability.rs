@@ -204,15 +204,6 @@ pub fn stable_shadow_extent_set(required: f32, previous: f32) -> f32 {
     if e > 0.0 { e } else { MIN_EXTENT }
 }
 
-/// Scroll a volume in complete world cells. The cell centres at overlapping
-/// world positions then remain identical when the volume moves a whole cell.
-/// `desired` is its lower corner, not its centre; floor also handles negatives.
-pub fn world_grid_origin(desired: Vec3, voxel: f32) -> Vec3 {
-    let voxel = if voxel.is_finite() && voxel > 0.0 { voxel } else { 1.0 };
-    let desired = if desired.is_finite() { desired } else { Vec3::ZERO };
-    (desired / voxel).floor() * voxel
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -470,18 +461,5 @@ mod tests {
             extent = next;
         }
         assert_eq!(extent, 256.0);
-    }
-
-    #[test]
-    fn scrolling_volume_keeps_absolute_cell_centres_including_negative_space() {
-        let a = world_grid_origin(Vec3::new(-0.01, 0.74, 3.2), 1.5);
-        let b = world_grid_origin(Vec3::new(0.02, 0.76, 3.7), 1.5);
-        assert_eq!(a, Vec3::new(-1.5, 0.0, 3.0));
-        assert_eq!(b, Vec3::new(0.0, 0.0, 3.0));
-        // The same centre shifts one local index when the grid scrolls.
-        let before = a + (Vec3::new(4.0, 3.0, 2.0) + Vec3::splat(0.5)) * 1.5;
-        let after = b + (Vec3::new(3.0, 3.0, 2.0) + Vec3::splat(0.5)) * 1.5;
-        assert_eq!(before, after);
-        assert_eq!(world_grid_origin(Vec3::new(0.1, 0.1, 3.1), 1.5), b);
     }
 }

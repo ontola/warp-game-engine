@@ -1,17 +1,15 @@
 //! Game-owned species selection for the live mixed forest, planted through
 //! the engine's recipe forest (full assemblies near the cameras, whole-plant
 //! voxel proxies elsewhere).
-use glam::{Affine3A, Quat, Vec3};
-use render::{Scene, scene::GeometryCategory};
+use glam::Vec3;
+use render::Scene;
 use sideways::{builder::Chunk, stage::Stage};
-
-const SHRUB_IDS: [&str; 2] = ["juniper", "shrub"];
-const MAX_SHRUBS: usize = 512;
 
 #[path = "card_trees.rs"]
 pub mod card_trees;
-pub use card_trees::{TREE_IDS, stage_index, tree_index};
-use card_trees::root_key;
+pub use card_trees::{TREE_IDS, stage_index};
+#[cfg(test)]
+use card_trees::tree_index;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -125,37 +123,6 @@ pub fn plant_forest(scene: &mut Scene, stage: &Stage, chunks: &[Chunk], cameras:
     Ok((serde_json::json!({"route":"render::recipe_forest::Pool","species":TREE_IDS,"species_counts":counts,"trees":trees.len(),
         "pool_slots_per_species":slots,"card_slots_per_species":card_slots,"card_radius_m":card_radius,"cooked_or_loaded_ms":cooked_ms,"loaded_from_cache":loaded,
         "total_ms":started.elapsed().as_secs_f64() * 1e3}), pool))
-}
-
-/// Reuse game-authored decorative fern habitat instead of inventing CPU
-/// streaming or placing plants on roads. A fixed population cap is explicit.
-pub fn add_shrubs(scene: &mut Scene, stage: &Stage, chunks: &[Chunk], meshes: &[usize]) -> usize {
-    let mut candidates: Vec<_> = chunks
-        .iter()
-        .flat_map(|c| &c.ferns)
-        .map(|spot| {
-            (
-                root_key(stage.vegetation.seed, spot.pos.0, spot.pos.2),
-                spot,
-            )
-        })
-        .collect();
-    candidates.sort_by_key(|(key, _)| *key);
-    candidates.truncate(MAX_SHRUBS);
-    for (key, spot) in &candidates {
-        let transform = Affine3A::from_scale_rotation_translation(
-            Vec3::new(spot.scale, spot.scale_y, spot.scale),
-            Quat::from_rotation_y(spot.yaw),
-            Vec3::new(spot.pos.0, spot.pos.1, spot.pos.2),
-        );
-        scene.add_classified_instance(
-            meshes[*key as usize % meshes.len()],
-            transform,
-            GeometryCategory::Other,
-        );
-        scene.mark_foliage();
-    }
-    candidates.len()
 }
 
 #[cfg(test)]

@@ -18,7 +18,7 @@ use glam::{Quat, Vec3};
 use kern::Timings;
 use render::{Camera, Gpu, Lighting, Renderer};
 use sideways::race::{Control, Race, Settings};
-use crate::splitscreen_club::{Client, Command, Seat};
+use crate::splitscreen_club::{Client, Command, RemoteControls, Seat};
 use std::{fs::OpenOptions, io::Write, path::Path, sync::Arc, time::{Duration, Instant}};
 use winit::{application::ApplicationHandler, dpi::PhysicalSize, event::{ElementState, WindowEvent, MouseButton, MouseScrollDelta}, event_loop::{ActiveEventLoop, ControlFlow, EventLoop}, keyboard::{KeyCode, PhysicalKey}, window::{Fullscreen, Window, WindowId}};
 use render::debug_ui::DebugKey;
@@ -2065,10 +2065,10 @@ pub fn run(raw:&[String])->i32{
     if let Some(s)=&mut scenario {if let Some(prepared)=&s.skies[0] {prepared.apply_scene(&mut built.scene,&mut light);sky_metadata=prepared.metadata.clone();}s.applied_section=Some(0);}
     startup_timing.mark("scenario_sky_presets");
     let now=Instant::now();
-    let host=match Client::connect_from_env(){Ok(h)=>h,Err(e)=>{eprintln!("Splitscreen Club: {e}");return 1;}};
+    let host=match Client::connect_from_env("sideways"){Ok(h)=>h,Err(e)=>{eprintln!("Splitscreen Club: {e}");return 1;}};
     if scenario.is_some()&&host.is_some(){eprintln!("scenario runs are standalone; remove Splitscreen Club host environment");return 2;}
     if a.smoke_next_stage && host.is_some(){eprintln!("--smoke-next-stage is standalone validation only");return 2;}
-    let seats:Vec<_>=(0..a.views).map(|i|Seat{index:i,player_id:format!("standalone-{i}"),name:format!("Player {}",i+1),color:String::new(),controller:String::new(),ai:false,couch:Some(i as i64)}).collect();
+    let seats:Vec<_>=(0..a.views).map(|i|Seat{index:i,player_id:format!("standalone-{i}"),name:format!("Player {}",i+1),color:String::new(),controller:String::new(),ai:false,couch:Some(i as i64),..Seat::default()}).collect();
     let sky_controls=crate::procedural_sky::LiveSky::new(&sky_metadata,&light);
     let settings=serde_json::json!({"gearbox":"automatic","stage_km":a.km,"rivals":0,"contact":true,"weather":a.weather,"upscale":a.upscale.as_str(),"sky_time":sky_controls.desired().time_key(),"sky_weather":"clear"});
     let view_order=(0..a.views).collect();

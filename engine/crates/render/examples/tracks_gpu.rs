@@ -50,7 +50,7 @@ fn run()->Result<(),String> {
     let views:Vec<_>=(0..4).map(|i|ViewRect{cam:camera,x:i%2*W,y:i/2*H,w:W,h:H}).collect();let (split,split_stats)=renderer.render_views(&gpu,&views,&light,W*2,H*2,&[]);
     render::write_png(&out.join("four-shared-marks.png"),W*2,H*2,&split)?;
     for i in 0..4 {let tile:Vec<_>=(0..H).flat_map(|y|{let at=(((y+i/2*H)*W*2+i%2*W)*4)as usize;split[at..at+(W*4)as usize].iter().copied()}).collect();if count_difference(&on,&tile)!=0{failures.push(format!("view{i} changed the shared material marks"));}}
-    let dark=Lighting{sun_lux:0.,..light};let (dark_on,_)=renderer.render(&gpu,&camera,&dark,W,H);render::write_png(&out.join("night-marks.png"),W,H,&dark_on)?;
+    let dark=Lighting{sun_lux:0.,..light.clone()};let (dark_on,_)=renderer.render(&gpu,&camera,&dark,W,H);render::write_png(&out.join("night-marks.png"),W,H,&dark_on)?;
     renderer.clear_tracks(&gpu);let (dark_off,_)=renderer.render(&gpu,&camera,&dark,W,H);let night_difference=count_difference(&dark_on,&dark_off);
     if night_difference>0 {failures.push(format!("marks emit or darken unlit geometry: {night_difference} pixels"));}
     let (cleared,_)=renderer.render(&gpu,&camera,&light,W,H);render::write_png(&out.join("stage-cleared.png"),W,H,&cleared)?;let clear_difference=count_difference(&off,&cleared);

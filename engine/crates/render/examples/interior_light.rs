@@ -23,7 +23,7 @@ fn main() {
     let fixed: Option<f32> = args.windows(2).find(|w| w[0] == "--fixed").and_then(|w| w[1].parse().ok());
 
     let mut scene = Scene::default();
-    let mut mat = |scene: &mut Scene, tint: [f32; 3], rough: f32| {
+    let mat = |scene: &mut Scene, tint: [f32; 3], rough: f32| {
         let m = scene.add_material(Material { tint, layer: -1, roughness: rough, flags: 0, scale: 1.0, metal: 0.0 });
         scene.add_mesh(&render::primitives::cube(m).mesh())
     };

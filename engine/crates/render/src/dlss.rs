@@ -19,6 +19,7 @@ pub struct Inputs<'a> {
     pub frame_time_ms: f32,
 }
 
+#[cfg(any(test, all(feature = "dlss", target_os = "windows")))]
 fn quality(mode: UpscaleMode) -> Result<u32, String> {
     match mode {
         UpscaleMode::DlssQuality => Ok(2),
@@ -28,6 +29,7 @@ fn quality(mode: UpscaleMode) -> Result<u32, String> {
     }
 }
 
+#[cfg(any(test, all(feature = "dlss", target_os = "windows")))]
 fn validate_parameters(input: (u32, u32), output: (u32, u32), jitter: [f32; 2], exposure: f32, frame_ms: f32) -> Result<(), String> {
     if input.0 == 0 || input.1 == 0 || output.0 == 0 || output.1 == 0 || input.0 > output.0 || input.1 > output.1 {
         return Err(format!("invalid DLSS input/output dimensions {input:?} -> {output:?}"));

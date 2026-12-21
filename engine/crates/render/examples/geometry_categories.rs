@@ -106,7 +106,7 @@ fn run()->Result<(),String> {
         if category==Category::Trees {
             // A known floor receiver in the tree's sun shadow must keep the
             // same received light after removing the tree's colour geometry.
-            let shadow_light=Lighting{debug:9.,..light};
+            let shadow_light=Lighting{debug:9.,..light.clone()};
             let shadow_point=Vec3::new(-3.25,0.,-0.625);
             let shadow_camera=Camera{pos:Vec3::new(-3.25,3.,-6.),target:shadow_point,..camera};
             let shadow_view=ViewRect{cam:shadow_camera,..view};

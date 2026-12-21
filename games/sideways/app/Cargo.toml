@@ -27,7 +27,7 @@ image = { version = "0.25", default-features = false, features = ["webp", "png",
 winit = "0.30"
 cpal = "0.18"
 wgpu = "30"
-tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
+splitscreen-club.workspace = true
 
 # The target Windows controller is exposed through XInput; WGI can miss it.
 [target.'cfg(windows)'.dependencies]

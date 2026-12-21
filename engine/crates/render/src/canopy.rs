@@ -24,7 +24,6 @@ use std::collections::HashMap;
 use wgpu::util::DeviceExt;
 
 pub const CANOPY_DIMS: [u32; 3] = [128, 48, 128];
-pub const CANOPY_LEVELS: usize = 3;
 /// Y slabs in the canopy texture: extinction levels 0..3, then the cached
 /// sky transmittance of each level (L1: mean and gradient).
 pub const CANOPY_SLABS: u32 = 6;
