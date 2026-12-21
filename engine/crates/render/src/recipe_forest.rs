@@ -739,6 +739,20 @@ mod voxel_cells {
             println!("{name} evidence {:?}", plant.selection_evidence(policy));
             let recipe = plant.shared_selection_recipe(policy).unwrap();
             println!("{name} recipe nodes {} of which root direct {}", recipe.nodes.len(), recipe.representations.iter().filter(|r| matches!(r, crate::vegetation_asset::SelectedRepresentation::Voxel { branch: 0, .. })).count());
+            {
+                const NONE: u32 = u32::MAX;
+                let n = &recipe.nodes;
+                let mut stack = vec![(0usize, 0usize)];
+                let mut by_depth = std::collections::BTreeMap::<usize, Vec<usize>>::new();
+                while let Some((i, d)) = stack.pop() {
+                    let (first, end) = (n[i].links[0], n[i].links[1]);
+                    if first == NONE { continue; }
+                    let mut c = first; let mut k = 0;
+                    while c != NONE && c < end { stack.push((c as usize, d + 1)); k += 1; c = n[c as usize].links[1]; }
+                    by_depth.entry(d).or_default().push(k);
+                }
+                for (d, v) in by_depth { let max = v.iter().max().unwrap(); let sum: usize = v.iter().sum(); println!("{name} depth {d}: {} parents, children mean {:.1} max {max}", v.len(), sum as f32 / v.len() as f32); }
+            }
             let mut by_cell = std::collections::BTreeMap::<u32, (usize, usize, f32)>::new();
             for a in &assets[1..] {
                 let (l, b) = (&a.levels[0], a.source_bounds);
