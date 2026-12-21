@@ -57,7 +57,18 @@ function D.frame(d, seats): (vector, vector, number)
 				lean = if vector.dot(span, side) > 0 then -1 else 1
 			end
 			local cam = head + inward * lerp(1.92, 1.68, t) + side * lean * lerp(0.74, 0.61, t)
-			return cam + v(0, 0.04, 0), head - side * lean * 0.16 - v(0, 0.18, 0), 32
+			local target = head - side * lean * 0.16
+			return cam + v(0, 0.16, 0), v(target.x, felt + 0.26, target.z), 35
+		end
+	elseif kind == "bet" then
+		-- Frame the face and the stack above the board HUD. Anchor the
+		-- camera to the chair so it doesn't bob as the player leans in.
+		local s = seats[d.subject]
+		if s then
+			local inward = -s.dir
+			local side = v(inward.z, 0, -inward.x)
+			local cam = s.pos + inward * 2.12 + side * lerp(0.85, 0.73, t)
+			return cam + v(0, felt + 0.82, 0), s.pos + inward * 0.46 + v(0, felt + 0.16, 0), 38
 		end
 	elseif kind == "shoulder" then
 		local s = seats[d.subject]
@@ -69,6 +80,9 @@ function D.frame(d, seats): (vector, vector, number)
 			local look = v(0, felt + 0.02, 0) + inward * lerp(0.1, 0.25, t)
 			return cam, look, 38
 		end
+	elseif kind == "chips" then
+		-- Stay below the shades, with both rails and the pot in view.
+		return v(lerp(-0.15, 0.15, t), 2.46, 1.18), v(0, felt, 0.10), 48
 	elseif kind == "board" then
 		local side = if d.variant == 1 then -1 else 1
 		local cam = v(lerp(-0.5, 0.5, t) * side, felt + lerp(0.26, 0.2, t), 0.62)

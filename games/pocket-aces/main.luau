@@ -10,6 +10,7 @@ local room = require("lib/room")
 local H = require("lib/hud")
 local D = require("lib/director")
 local A = require("lib/acting")
+local Chips = require("lib/chips")
 local rules_test = require("lib/rules_test")
 local v = vector.create
 
@@ -19,7 +20,6 @@ local AWAY_SECONDS = 20
 -- Seconds between hands, and how long a bot thinks.
 local BETWEEN = 10
 local BOT_THINK = 2.2
-local CHIP_H = 0.0036
 local HIDDEN = v(0, -3, 0)
 local MAX_SEATS = 6
 
@@ -62,67 +62,13 @@ local function geometry(k: number, n: number)
 	local felt = v(0, room.FELT_Y, 0)
 	return {
 		chair = edge + out * 0.43, dir = out, side = side, yaw = room.yaw_to(-out),
-		cards = edge - out * 0.27 + felt, stack = edge - out * 0.13 + side * 0.2 + felt,
+		cards = edge - out * 0.19 - side * 0.12 + felt, stack = edge - out * 0.13 + side * 0.2 + felt,
 		bet = edge - out * 0.42 + felt,
 	}
 end
 
 local DECK = v(0.32, room.FELT_Y, -room.R + 0.2)
 local MUCK = v(-0.3, room.FELT_Y, -room.R + 0.24)
-local POT = v(0, room.FELT_Y, 0.2)
-
--- ------------------------------------------------------------ the world
-
-local CHIP_COLORS = { "black", "green", "red", "white" }
-local CHIP_VALUES = { 100, 25, 5, 1 }
-local COLUMN = 12
-
-local function new_pile(): { { number } }
-	local cols = {}
-	for c, name in CHIP_COLORS do
-		local ids = {}
-		for _ = 1, COLUMN do
-			table.insert(ids, world.spawn(`assets/chips/chip_{name}.glb`, { pos = HIDDEN, visible = false, solid = false, tag = "chip" }))
-		end
-		cols[c] = ids
-	end
-	return cols
-end
-
-local function place_pile(pile, amount: number, at: vector, side: vector, jitter: number, change: boolean?)
-	local rest = math.max(0, amount)
-	for c, ids in pile do
-		local n = 0
-		if c < #CHIP_VALUES then
-			n = rest // CHIP_VALUES[c]
-			-- Leave change on the rail, even at round starting stacks.
-			if change then
-				if c == 1 and n >= 2 then n -= 2 end
-				if c == 2 and n >= 2 then n -= if rest % 25 >= 20 then 1 else 2 end
-				if c == 3 and n >= 1 then n -= 1 end
-			end
-			rest -= n * CHIP_VALUES[c]
-		else
-			n = rest
-		end
-		n = math.min(n, COLUMN)
-		local base = at + side * ((c - 2.5) * 0.046)
-		for i, id in ids do
-			if i <= n then
-				local wob = math.sin(i * 2.3 + c * 1.7 + jitter) * 0.0012
-				world.set(id, { pos = base + v(wob, CHIP_H * (i - 0.5), math.cos(i * 1.9 + c) * 0.0012), rot = v(0, i * 0.7 + c, 0), visible = true })
-			else
-				world.set(id, { visible = false })
-			end
-		end
-	end
-end
-
-local function hide_pile(pile)
-	for _, ids in pile do
-		for _, id in ids do world.set(id, { visible = false }) end
-	end
-end
 
 local function roster_now()
 	local out = {}
@@ -284,7 +230,6 @@ end
 
 local function animate_cards()
 	local now = game.time()
-	local wrists = {}
 	for c = 0, 51 do
 		local a = state.card_anim[c + 1]
 		if not a then continue end
@@ -298,52 +243,21 @@ local function animate_cards()
 		for i = 1, 5 do p[i] = a.from[i] + (a.to[i] - a.from[i]) * e end
 		local lift = math.sin(t * math.pi) * 0.05
 		local pitch = a.from_pitch * (1 - e)
-		-- Hand props have a back printed on BOTH sides. Even an over-the-
-		-- shoulder shot cannot see a private card while it is being lifted.
+		-- Pivot the double-backed cards around the far edge. The far
+		-- edge stays on the felt even as the player lifts the near edge.
 		local k = a.holder
-		if k and humans.at_table and state.actors[k] then
-			local hand = wrists[k] or humans.joint(state.actors[k], "hand_r")
-			wrists[k] = hand
-			if hand then
-				local geo = seat_geo(k)
-				local amount = state.stage.people[k].lift
-				local offset = a.slot - 1.5
-				local grip = hand - geo.dir * (0.09 - 0.036 * amount + offset * 0.01)
-					+ geo.side * (offset * 0.041 - 0.038) + v(0, 0.067 + 0.089 * amount, 0)
-				local pull = math.clamp((now - a.t0 - a.len) / 0.46, 0, 1)
-				pull = pull * pull * (3 - 2 * pull)
-				local pos = v(p[1], p[2], p[3])
-				pos += (grip - pos) * pull
-				p[1], p[2], p[3] = pos.x, pos.y + math.sin(pull * math.pi) * 0.045, pos.z
-				p[4] += offset * 0.12 * pull
-				pitch += (0.84 + 0.50 * amount) * pull
-			end
+		if k and t == 1 and state.actors[k] then
+			local half = 0.056 -- half the card length in make_assets.py
+			pitch = state.stage.people[k].lift * 0.92
+			local slide = half * (1 - math.cos(pitch))
+			p[1] += math.sin(p[4]) * slide
+			p[2] += math.sin(pitch) * half
+			p[3] += math.cos(p[4]) * slide
 		end
 		a.pitch = pitch
 		a.now = p
 		world.set(a.mask or state.cards[c + 1], { pos = v(p[1], p[2] + lift, p[3]), rot = v(pitch, p[4], p[5]), visible = true })
 	end
-end
-
-local function update_chips()
-	local gg = state.g
-	local n = #gg.players
-	for k = 1, MAX_SEATS do
-		if k <= n then
-			local s = gg.players[k]
-			local geo = seat_geo(k)
-			place_pile(state.stacks[k], s.chips, geo.stack, geo.side, k, true)
-			place_pile(state.bets[k], s.paid, geo.bet, geo.side, k + 7)
-		else
-			hide_pile(state.stacks[k])
-			hide_pile(state.bets[k])
-		end
-	end
-	local bets = 0
-	for _, s in gg.players do bets += s.paid end
-	local pot = if gg.over then 0 else R.pot(gg) - bets
-	place_pile(state.pot[1], pot // 2, POT + v(-0.11, 0, 0), v(1, 0, 0), 3)
-	place_pile(state.pot[2], pot - pot // 2, POT + v(0.11, 0, 0.03), v(1, 0, 0), 5)
 end
 
 -- ------------------------------------------------------------ the table
@@ -357,16 +271,18 @@ end
 local function changed()
 	local gg = state.g
 	local was = state.seen
+	local slide_time = Chips.record(state.felt, gg)
+	state.dir.follow_at = nil
 	state.turn_time = 0
 	state.bot_time = 0
 	if gg.over and not was.over then
+		state.phone_peek = {}
 		state.between = 0
 		local hand = if gg.winning_hand ~= "" then ` with {string.lower(gg.winning_hand)}` else ""
 		if gg.result ~= "" then game.log(string.sub(gg.result:gsub("  /  .*", "") .. hand, 1, 120)) end
-		sound.play("chips", { db = -4 })
 		local first = gg.winners and gg.winners[1]
 		local k = first and R.seat_of(gg, first) or 0
-		if k > 0 and #R.alive(gg) > 1 then D.cut(state.dir, "winner", 6, k) elseif k > 0 then D.cut(state.dir, "close", 6, k, 2) end
+		D.cut(state.dir, "chips", slide_time + 0.32, k)
 	elseif gg.hand ~= was.hand then
 		-- A card from the previous board can be dealt into a pocket.
 		-- Always start a new hand at the deck, with no old face showing.
@@ -374,25 +290,27 @@ local function changed()
 			world.set(a.mask or state.cards[i], { visible = false })
 		end
 		state.card_anim = {}
+		state.phone_peek = {}
 		state.stage.deal = game.time()
 		A.event(state.stage, 0, game.time(), "")
 		D.cut(state.dir, "wide", 5.5, nil, gg.hand % 3)
 		sound.play("shuffle", { db = -6 })
 	elseif #gg.board > was.board then
-		D.cut(state.dir, "board", 4.5, nil, #gg.board % 2)
-	elseif gg.turn ~= was.turn and gg.turn > 0 and (state.dir.kind ~= "board" or D.done(state.dir)) and state.dir.t > 1.5 then
-		cut_for_turn()
+		if slide_time > 0 then D.cut(state.dir, "chips", slide_time + 0.16)
+		else D.cut(state.dir, "board", 4.5, nil, #gg.board % 2) end
+	elseif state.dir.kind == "board" and state.dir.t > 0.85 and slide_time > 0 and state.stage.last > 0 then
+		-- The board shot is too low to see a fresh bet across the rail.
+		D.cut(state.dir, "bet", 1.85, state.stage.last)
+	elseif gg.turn ~= was.turn and gg.turn > 0 and state.dir.kind ~= "board" and state.dir.kind ~= "chips" and state.dir.t > 1.5 then
+		-- Let the push finish in the current shot before showing the reaction.
+		state.dir.follow_at = game.time() + slide_time
 	end
 	if gg.turn > 0 and gg.turn ~= was.turn then
 		local s = gg.players[gg.turn]
 		if not s.bot and type(s.id) == "number" and s.id > 0 then players.rumble(s.id, 0.35, 0.25) end
 	end
-	local bets = 0
-	for _, s in gg.players do bets += s.paid end
-	if bets > (was.bets or 0) and not gg.over then sound.play("chips", { db = -10 }) end
-	state.seen = { hand = gg.hand, board = #gg.board, turn = gg.turn, over = gg.over, bets = bets }
+	state.seen = { hand = gg.hand, board = #gg.board, turn = gg.turn, over = gg.over }
 	update_cards(true)
-	update_chips()
 	publish()
 end
 
@@ -438,6 +356,7 @@ local function deal()
 	local gg = state.g
 	reseat()
 	gg.blind = blind()
+	Chips.reset(state.felt, gg, geometry)
 	R.new_hand(gg)
 	changed()
 end
@@ -455,6 +374,7 @@ local function act(id, data): string
 	local who = gg.turn
 	local err = R.act(gg, id, data)
 	if err == "" then
+		if gg.players[who].folded then state.phone_peek[key(id)] = nil end
 		A.event(state.stage, who, game.time(), gg.players[who].action)
 		changed()
 	end
@@ -479,19 +399,20 @@ end
 
 local function new_table()
 	state.stage = { people = {}, last = 0, since = game.time(), deal = game.time() }
+	state.phone_peek = {}
 	state.g = {}
 	R.setup(state.g, roster_now(), chips(), blind(), random.int(1, 2000000000), false)
 	state.phase = "ready"
 	state.ready = {}
 	state.left = {}
 	state.raise = {}
-	state.seen = { hand = 0, board = 0, turn = 0, over = true, bets = 0 }
+	state.seen = { hand = 0, board = 0, turn = 0, over = true }
 	state.turn_time = 0
 	state.bot_time = 0
 	state.between = 0
 	place_people()
 	update_cards(false)
-	update_chips()
+	Chips.reset(state.felt, state.g, geometry)
 	-- No people at the table (a demo with bots): deal at once.
 	local _, total = ready_count()
 	if total == 0 then begin_if_ready() end
@@ -511,18 +432,16 @@ local function init()
 	world.spawn("assets/cards/card_back.glb", { pos = DECK + v(0, 0.012, 0), size = v(1, 26, 1), rot = v(0, 0.08, 0), solid = false, tag = "deck" })
 	state.card_anim = {}
 	state.backs = {}
-	state.stacks, state.bets, state.chairs, state.actors = {}, {}, {}, {}
+	state.chairs, state.actors = {}, {}
+	state.felt = Chips.new(MAX_SEATS)
 	for k = 1, MAX_SEATS do
 		state.backs[k] = {}
 		for j = 1, 2 do
 			state.backs[k][j] = world.spawn("assets/cards/card_back.glb", { pos = HIDDEN, visible = false, solid = false, tag = "pocket" })
 		end
-		state.stacks[k] = new_pile()
-		state.bets[k] = new_pile()
 		state.chairs[k] = room.chair()
 		state.actors[k] = humans.spawn("player", { pos = HIDDEN, yaw = 0 })
 	end
-	state.pot = { new_pile(), new_pile() }
 	state.dealer_actor = humans.spawn("dealer", { pos = v(0, 0, -room.R - 0.45), yaw = 0 })
 	state.had_phone = {}
 	state.dir = {}
@@ -582,8 +501,19 @@ local function direct(dt: number)
 	local d = state.dir
 	local gg = state.g
 	D.tick(d, dt)
-	if D.done(d) then
-		if state.phase == "ready" or gg.over then
+	if d.follow_at then
+		if game.time() >= d.follow_at then
+			d.follow_at = nil
+			cut_for_turn()
+		end
+	elseif D.done(d) then
+		if d.kind == "bet" then
+			cut_for_turn()
+		elseif d.kind == "chips" and gg.over and d.subject and d.subject > 0 then
+			D.cut(d, "winner", 6, d.subject)
+		elseif d.kind == "chips" and not gg.over then
+			D.cut(d, "board", 4.5, nil, #gg.board % 2)
+		elseif state.phase == "ready" or gg.over then
 			D.cut(d, "wide", 9, nil, (d.count or 0) % 3)
 		elseif gg.turn > 0 then
 			local pick = (d.count or 0) % 4
@@ -615,7 +545,7 @@ local function direct(dt: number)
 	if viewer then
 		-- Portraits shoot across the table. The camera can pass through
 		-- the opposite seat as its occupant leans in during a bet.
-		local portrait = d.kind == "close" or d.kind == "react" or d.kind == "winner"
+		local portrait = d.kind == "close" or d.kind == "react" or d.kind == "winner" or d.kind == "bet"
 		camera.set(viewer.id, { pos = pos, target = target, fov = fov, near = if portrait then 0.83 else 0.05 })
 		if d.cut then camera.cut(viewer.id) end
 	end
@@ -631,9 +561,14 @@ local function animate_people(dt)
 	for k, s in gg.players do
 		local actor = state.actors[k]
 		if not actor then continue end
-		local holding = not gg.over and not s.folded and #s.cards == 2 and t - state.stage.deal > 0.43 + 0.11 * (#seats + k)
+		local live = not gg.over and not s.folded and #s.cards == 2
+		local looking = live and (state.phone_peek[key(s.id)] or state.peek[key(s.id)])
+		if live and s.bot then looking = A.bot_peek(state.stage, k, #seats, t) end
+		-- A tap during the deal takes effect once the second card lands.
+		local second = live and state.card_anim[s.cards[2] + 1]
+		looking = looking and second and t >= second.t0 + second.len
 		local won = gg.over and gg.winners and table.find(gg.winners, s.id) ~= nil
-		A.play(state.stage, actor, k, seats, focus, holding, s.folded, won, t, dt)
+		A.play(state.stage, actor, k, seats, focus, looking, state.felt.seats[k].push, s.folded, won, t, dt)
 	end
 	local dealing = 0
 	for _, a in state.card_anim do
@@ -671,6 +606,7 @@ local function tick(dt: number, input)
 			end
 		end
 	end
+	Chips.tick(state.felt, game.time())
 	animate_people(dt)
 	animate_cards()
 	direct(dt)
@@ -681,7 +617,22 @@ end
 local function phone_message(p, data)
 	if type(data) ~= "table" then return end
 	local id = p.id
-	if data.action == "sync" then send_private(id) return end
+	if data.action == "sync" then
+		state.phone_peek[key(id)] = nil
+		send_private(id)
+		return
+	end
+	if data.action == "peek" then
+		-- Never put phone gestures into state.peek. That table is the
+		-- controller's explicit request to show card values on the TV.
+		local gg = state.g
+		local seat = gg.players[R.seat_of(gg, id)]
+		if data.hand == gg.hand and type(data.open) == "boolean" and state.phase == "play"
+			and seat and not seat.bot and not seat.folded and not gg.over and connected(id) then
+			state.phone_peek[key(id)] = data.open or nil
+		end
+		return
+	end
 	if data.action == "ready" then
 		if state.phase == "ready" and R.seat_of(state.g, id) > 0 then
 			state.ready[key(id)] = data.ready == true
@@ -702,6 +653,7 @@ local function phone_message(p, data)
 end
 
 local function phone_changed(p, on: boolean)
+	state.phone_peek[key(p.id)] = nil
 	if on then
 		state.had_phone[key(p.id)] = true
 		send_private(p.id)
@@ -731,17 +683,18 @@ end
 local function player_joined(p)
 	if state.phase == "ready" then
 		reseat()
-		update_chips()
+		Chips.reset(state.felt, state.g, geometry)
 		publish()
 	end
 end
 
 local function player_left(p)
+	state.phone_peek[key(p.id)] = nil
 	state.left[key(p.id)] = true
 	state.ready[key(p.id)] = nil
 	if state.phase == "ready" then
 		reseat()
-		update_chips()
+		Chips.reset(state.felt, state.g, geometry)
 		publish()
 		begin_if_ready()
 	end

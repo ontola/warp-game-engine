@@ -15,16 +15,23 @@ cargo run --release -p warp -- run games/pocket-aces --players 2
   -p warp --test game pocket_aces`, or the console `lua return debug.selftest()`.
 - `lib/room.module.luau` builds the room and updates the lighting.
   `surface.wgsl` draws the rain, passing lights, fire, wood and textiles.
-- `lib/acting.module.luau` controls six distinct rhythms for looking at
-  cards, watching opponents and reacting to bets. These cues use public
-  actions and elapsed time. The 3D pocket cards have backs on both sides
+- `lib/acting.module.luau` controls six distinct rhythms for watching
+  opponents, reacting to bets and reaching for cards. Cards rest on the
+  felt between peeks. Bots glance at them occasionally. For people the
+  phone toggle or controller triggers the gesture, even off turn.
+  The 3D pocket cards have backs on both sides
   throughout play and folds. Only live hands at a contested showdown
   reveal their faces on the table.
+- `lib/chips.module.luau` animates blinds, bets, collection and payouts.
+  Each seat queues transfers separately, so play can continue during a
+  push. A moving stack counts toward its destination only after landing.
 - `lib/director.module.luau` frames the table, the board and individual
   players. Nearby opponents can share a reaction shot.
   `lib/hud.module.luau` draws name plates, the board, pot and turn caption.
-- `phone/`: the phone page (same messages as the Godot game). Off turn it
-  is dark and calm; on turn it lights up and buzzes.
+- `phone/` lights up and buzzes on your turn. Tapping the cards sends
+  `{"action":"peek","hand":1,"open":true}` with the current hand number.
+  Hiding the cards sends `open: false`. These messages carry no card values,
+  never advance the turn and never reveal faces on the TV.
 - Controllers work too: A check/call, B fold, X raise (stick sets the
   amount), hold Y to peek at your cards on the TV. Before the first deal
   everyone taps Ready on the phone or presses A.

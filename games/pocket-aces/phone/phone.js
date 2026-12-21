@@ -25,7 +25,16 @@
     $('hand-toggle').setAttribute('aria-label', revealed
       ? `Hide cards: ${values.map(c => faces[c % 13] + suits[Math.floor(c / 13)]).join(', ')}` : 'Show cards');
   }
-  function hideHand() { revealed = false; renderHand(); }
+  function showHand(open) {
+    if (revealed === open) return;
+    revealed = open;
+    renderHand();
+    // This is a gesture, independent of the betting turn and its revision.
+    if (playable() && !state.over && !state.you.folded) {
+      game.send({action:'peek', hand:state.hand, open});
+    }
+  }
+  function hideHand() { showHand(false); }
   function amount(value) {
     if (!state?.actions?.raise) return;
     $('amount').value = Math.max(state.actions.min, Math.min(state.actions.max, Math.round(value)));
@@ -76,7 +85,7 @@
     if (data.type === 'error') { $('notice').textContent = data.text; pending = false; availability(); return; }
     if (data.type !== 'state' || !data.you || !online) return;
     const changed = data.revision !== previousRevision;
-    if (data.hand !== state?.hand || JSON.stringify(data.you.cards) !== JSON.stringify(state?.you?.cards) || data.paused || data.setup?.waiting) revealed = false;
+    if (data.hand !== state?.hand || data.you.id !== state?.you?.id || JSON.stringify(data.you.cards) !== JSON.stringify(state?.you?.cards) || data.paused || data.setup?.waiting) hideHand();
     state = data; synced = true;
     if (changed || waiting()) { pending = false; $('notice').textContent = ''; }
     previousRevision = data.revision;
@@ -115,7 +124,7 @@
     pending = true; availability();
     game.send({action:'ready', ready:!state.setup.ready});
   };
-  $('hand-toggle').onclick = () => { if ($('hand-toggle').disabled) return; revealed = !revealed; renderHand(); };
+  $('hand-toggle').onclick = () => { if (!$('hand-toggle').disabled) showHand(!revealed); };
   document.addEventListener('visibilitychange', () => { if (document.hidden) hideHand(); });
   window.addEventListener('blur', hideHand);
   window.addEventListener('pagehide', hideHand);

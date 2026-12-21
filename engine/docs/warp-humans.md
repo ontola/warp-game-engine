@@ -59,7 +59,9 @@ each tick. It uses the same seat height, clock and release behaviour as
   eyebrow to raise.
 - Set `lean` in radians. Increase `lift` from 0 to 1 to raise the right
   hand toward the face. Increase `reach` from 0 to 1 to extend the left
-  hand across the table. Read `humans.joint(id, "hand_r")` afterwards
+  hand across the table. Use `push` from 0 to 1 to lower the right palm
+  and slide an object away, independently of the left hand.
+  Read `humans.joint(id, "hand_r")` afterwards
   to place a prop.
 
 The [Pocket Aces example](../../games/pocket-aces/lib/acting.module.luau)

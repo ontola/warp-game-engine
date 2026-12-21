@@ -384,7 +384,7 @@ declare humans: {
 	measure: (pool: string, look: number) -> {height: number, breadth: number, age: number, muscle: number},
 	seated: (id: number, mode: "rest" | "chat" | "phone" | "type" | "cat" | "hold" | "ride", seconds: number, gaze: number, speaking: number, height: number) -> boolean,
 	-- Seated table acting. Local yaw, downward pitch and roll in radians. Eyes add to the head turn.
-	at_table: (id: number, seconds: number, height: number, pose: { head: vector?, eyes: vector?, lean: number?, lift: number?, reach: number?, smile: number?, brow: number? }) -> boolean,
+	at_table: (id: number, seconds: number, height: number, pose: { head: vector?, eyes: vector?, lean: number?, lift: number?, reach: number?, push: number?, smile: number?, brow: number? }) -> boolean,
 	-- Free slots, total slots, number of fitted bodies and number of complete appearances.
 	room: (pool: string, body: number?) -> (number, number, number, number),
 	hide_distant: (pool: string, resident: number) -> boolean, -- hide immediately until the next crowd snapshot

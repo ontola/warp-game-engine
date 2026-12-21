@@ -1513,12 +1513,7 @@ fn street_crowd_updates_two_couches_without_restarting_a_walk() {
     }
 }
 
-/// Pocket Aces: the poker rules pass their checks (the port of the Godot
-/// game's tests), each phone gets only its own seat, Ready on the phones
-/// starts the deal, a phone plays its turn, and a phone that leaves never
-/// pauses the table: after 20 seconds its turn checks or folds.
-#[test]
-fn pocket_aces_keeps_both_faces_private_on_a_fold() {
+fn pocket_aces_heads_up() -> LuaGame {
     let dir = repo().join("games/pocket-aces");
     let mut g = LuaGame::load(&dir, &Overrides { players: Some(2), ..Default::default() }, None).unwrap();
     g.echo = false;
@@ -1530,6 +1525,82 @@ fn pocket_aces_keeps_both_faces_private_on_a_fold() {
         g.command_line(&format!(r#"phone {id} {{"action":"ready","ready":true}}"#)).unwrap();
     }
     for _ in 0..180 { g.tick(&idle); }
+    g
+}
+
+#[test]
+fn pocket_aces_phone_peek_only_lifts_that_seats_card_backs() {
+    let mut g = pocket_aces_heads_up();
+    let idle = [Controls::default(), Controls::default()];
+    let open = r#"phone 2 {"action":"peek","hand":1,"open":true}"#;
+    let close = r#"phone 2 {"action":"peek","hand":1,"open":false}"#;
+    let raised = "lua local n=0 for _,a in state.card_anim do if a.mask and a.pitch>0.8 then n+=1 end end return n";
+    assert_eq!(state(&g)["state"]["g"]["turn"], json!(1));
+    assert_eq!(g.command_line(raised).unwrap().trim(), "0");
+    g.command_line(open).unwrap();
+    for _ in 0..25 { g.tick(&idle); }
+    let s = &state(&g)["state"];
+    assert_eq!(s["stage"]["people"][0]["lift"], json!(0));
+    assert_eq!(s["stage"]["people"][1]["lift"], json!(1));
+    assert_eq!(s["g"]["revision"], json!(1));
+    assert_eq!(g.command_line(raised).unwrap().trim(), "2");
+    assert_eq!(g.command_line("lua return next(state.peek)==nil").unwrap().trim(), "true");
+    g.command_line(close).unwrap();
+    g.tick(&idle);
+    g.command_line(r#"phone 2 {"action":"peek","hand":0,"open":true}"#).unwrap();
+    for _ in 0..25 { g.tick(&idle); }
+    assert_eq!(g.command_line(raised).unwrap().trim(), "0");
+    g.command_line(open).unwrap();
+    for _ in 0..15 { g.tick(&idle); }
+    g.command_line(close).unwrap();
+    g.tick(&idle);
+    g.command_line(open).unwrap();
+    for _ in 0..12 { g.tick(&idle); }
+    assert_eq!(g.command_line(raised).unwrap().trim(), "2");
+    g.command_line("phone 2 off").unwrap();
+    for _ in 0..25 { g.tick(&idle); }
+    assert_eq!(g.command_line(raised).unwrap().trim(), "0");
+    assert_eq!(state(&g)["errors"], json!([]));
+}
+
+#[test]
+fn pocket_aces_rapid_bets_conserve_chips_in_flight() {
+    let mut g = pocket_aces_heads_up();
+    let idle = [Controls::default(), Controls::default()];
+    // Let the entire betting round finish while the first push is still queued.
+    for command in [
+        r#"phone 1 {"action":"raise","amount":120,"revision":1}"#,
+        r#"phone 2 {"action":"call","revision":2}"#,
+        r#"phone 2 {"action":"raise","amount":180,"revision":3}"#,
+        r#"phone 1 {"action":"fold","revision":4}"#,
+    ] {
+        g.command_line(command).unwrap();
+        g.tick(&idle);
+    }
+    let total = "lua local f=state.felt local n=f.center assert(n>=0) \
+        for _,s in f.seats do assert(s.stack>=0 and s.bet>=0) n+=s.stack+s.bet end \
+        for _,m in f.moves do if m.started then n+=m.amount end end return n";
+    assert_eq!(state(&g)["state"]["g"]["over"], json!(true));
+    assert_ne!(g.command_line("lua return #state.felt.moves").unwrap().trim(), "0");
+    for _ in 0..240 {
+        g.tick(&idle);
+        assert_eq!(g.command_line(total).unwrap().trim(), "2000");
+    }
+    let s = state(&g);
+    let felt = &s["state"]["felt"];
+    assert_eq!(felt["center"], json!(0));
+    assert_eq!(g.command_line("lua return #state.felt.moves").unwrap().trim(), "0");
+    for i in 0..2 {
+        assert_eq!(felt["seats"][i]["bet"], json!(0));
+        assert_eq!(felt["seats"][i]["stack"], s["state"]["g"]["players"][i]["chips"]);
+    }
+    assert_eq!(s["errors"], json!([]));
+}
+
+#[test]
+fn pocket_aces_keeps_both_faces_private_on_a_fold() {
+    let mut g = pocket_aces_heads_up();
+    let idle = [Controls::default(), Controls::default()];
     let snapshot = state(&g);
     let hand = &snapshot["state"]["g"];
     assert_eq!(hand["players"].as_array().unwrap().len(), 2);
@@ -1547,6 +1618,8 @@ fn pocket_aces_keeps_both_faces_private_on_a_fold() {
     assert_eq!(state(&g)["errors"], json!([]));
 }
 
+/// Run the ported rules checks and play from two phones. A disconnected
+/// phone gets 20 seconds before an automatic check or fold.
 #[test]
 fn pocket_aces_rules_and_phones() {
     let dir = repo().join("games/pocket-aces");

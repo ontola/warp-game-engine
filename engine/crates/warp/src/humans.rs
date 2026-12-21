@@ -352,6 +352,7 @@ pub(crate) struct TablePose {
     pub lean: f32,
     pub lift: f32,
     pub reach: f32,
+    pub push: f32,
     pub smile: f32,
     pub brow: f32,
 }
@@ -364,6 +365,7 @@ impl TablePose {
             eyes: self.eyes.lerp(to.eyes, alpha),
             lean: mix(self.lean, to.lean), lift: mix(self.lift, to.lift),
             reach: mix(self.reach, to.reach), smile: mix(self.smile, to.smile),
+            push: mix(self.push, to.push),
             brow: mix(self.brow, to.brow),
         }
     }
@@ -506,7 +508,7 @@ impl Person {
 
     pub(crate) fn at_table(&mut self, seconds: f32, height: f32, mut a: TablePose) -> Result<bool, String> {
         if !a.head.is_finite() || !a.eyes.is_finite()
-            || ![seconds, height, a.lean, a.lift, a.reach, a.smile, a.brow].into_iter().all(f32::is_finite)
+            || ![seconds, height, a.lean, a.lift, a.reach, a.push, a.smile, a.brow].into_iter().all(f32::is_finite)
             || !(0.25..=0.85).contains(&height) {
             return Err("humans.at_table needs finite values and seat height 0.25..0.85 m".into());
         }
@@ -515,6 +517,7 @@ impl Person {
         a.lean = a.lean.clamp(-0.16, 0.4);
         a.lift = a.lift.clamp(0., 1.);
         a.reach = a.reach.clamp(0., 1.);
+        a.push = a.push.clamp(0., 1.);
         a.smile = a.smile.clamp(0., 1.);
         a.brow = a.brow.clamp(-1., 1.);
         self.seated = Some(Seated {activity: SeatedActivity::Table, table: a,
@@ -1448,7 +1451,9 @@ fn seated_idle(rig: &Rig, body: &Skeleton, p: &Person, s: Seated, palette: &mut 
         SeatedActivity::Table => {
             let a = s.table;
             gaze = a.head.x;
-            lean = a.lean + 0.012 * breath + 0.09 * a.reach;
+            // Bring the shoulder forward so even shorter arms can follow
+            // through without stretching the forearm past its IK limit.
+            lean = (a.lean + 0.012 * breath + 0.09 * a.reach).max(0.44 * a.push);
             pitch = a.head.y - 0.4 * lean;
             tilt = a.head.z;
             // Rest wrists at the edge, draw a small object up in the right
@@ -1461,6 +1466,18 @@ fn seated_idle(rig: &Rig, body: &Skeleton, p: &Person, s: Seated, palette: &mut 
             palm = Quat::from_rotation_y(0.24) * Quat::from_rotation_x(-0.12 - 0.76 * a.lift)
                 * Quat::from_rotation_z(-0.32 - 0.64 * (1. - a.lift));
             support = Quat::from_rotation_x(-0.07 + 0.12 * a.reach) * support;
+            // Reach over the rail, bring the palm down behind the object,
+            // then extend the forearm along the table as it slides away.
+            if a.push > 0. {
+                let contact = ramp(0., 0.48, a.push);
+                let slide = ramp(0.42, 1., a.push);
+                let pick = Vec3::new(-0.19, 0.397, 0.456);
+                right = right.lerp(pick, contact).lerp(Vec3::new(-0.116, 0.36, 0.588), slide);
+                right.y += 0.042 * (PI * contact).sin();
+                let press = Quat::from_rotation_y(0.29) * Quat::from_rotation_x(0.18)
+                    * Quat::from_rotation_z(-1.32);
+                palm = palm.slerp(press, contact);
+            }
         }
         SeatedActivity::Rest => { gaze += 0.21*(0.38*t).sin(); }
         SeatedActivity::Hold | SeatedActivity::Ride => { gaze = s.gaze; }
@@ -2307,6 +2324,12 @@ mod tests {
         assert_eq!(p.face_mood(0.5).focus, Vec3::new(0.12, 0.09, 1.));
         assert_eq!(p.face_mood(0.5).greeting, 0.4);
         assert!(h.joint(id, "hand_r").unwrap().y > wrist.y + 0.11);
+        let push = TablePose { push: 1., reach: 0.9, lean: 0.18, ..rest };
+        h.people.get_mut(&id).unwrap().at_table(0.032, 0.47, push).unwrap();
+        let pressed = h.joint(id, "hand_r").unwrap();
+        let support = h.joint(id, "hand_l").unwrap();
+        assert!(pressed.z > wrist.z + 0.15, "rest {wrist:?}, pushing {pressed:?}");
+        assert!(support.z > 0.45, "left hand {support:?}");
         let p = h.people.get_mut(&id).unwrap();
         assert!(p.at_table(0., 0.47, TablePose { brow: f32::NAN, ..rest }).is_err());
         p.set_pose("walk".into());
