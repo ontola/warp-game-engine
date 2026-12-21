@@ -3927,9 +3927,10 @@ fn full_material(g: FullPixel) -> FullSurface {
                 let side = 1.0 - clamp(abs(dot(si.dir, si.n)), 0.0, 1.0);
                 gloss = 1.0 - (0.82 - 0.32 * side * side) * field_grass;
                 let fw = max(0.35 * max(length(fp.dx), length(fp.dy)), sqrt(length(fp.dx) * length(fp.dy)));
-                if fw < 0.25 {
-                    let grain = fs_noised(p.xz / 0.17, u32(si.metal + 0.5) + 97u).x;
-                    so.albedo *= 1.0 + grain * 0.82 * field_grass * (1.0 - smoothstep(0.05, 0.25, fw));
+                if fw < 1.25 {
+                    let relief = meadow_relief(si, field_grass, fw);
+                    so.albedo *= relief.x;
+                    field_sun *= relief.y;
                 }
             }
             if FAR_TREE_SHADOWS && near_sharp_cover(p) < 1.0 { far_tree_shadow = far_tree_cast(si); }

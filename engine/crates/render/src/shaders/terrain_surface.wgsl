@@ -778,6 +778,86 @@ fn field_meadow(ground: FieldGrass, s: SurfaceIn, f: FieldAttr, m: Material, d: 
     return FieldGrass(mix(ground.albedo, albedo, cover), normalize(mix(ground.normal, normal, cover)), cover);
 }
 
+// Looking along the ground, upright blade groups remain narrow across
+// the view even when the terrain texture is strongly foreshortened.
+// Each tuft carries a short row of random light/dark blade groups.
+// Project across its own centre so neighbouring groups have different
+// spacing and lean without a pattern following the camera.
+fn meadow_fibres(s: SurfaceIn, seed: u32) -> f32 {
+    let dir = s.dir.xz;
+    let across = vec2<f32>(dir.y, -dir.x) / max(length(dir), 0.01);
+    let p = s.p.xz / 0.48;
+    let cell = vec2<i32>(floor(p));
+    let f = fract(p);
+    var value = 0.0;
+    for (var i = 0; i < 4; i++) {
+        let corner = vec2<i32>(i & 1, i >> 1);
+        let q = f - vec2<f32>(corner);
+        let h = fs_grad(cell.x + corner.x, cell.y + corner.y, seed);
+        let axis = (across + 0.18 * h.x * dir) * (18.0 + 5.0 * h.y);
+        let rate = max(abs(dot(axis, s.dx.xz)), abs(dot(axis, s.dy.xz)));
+        let window = max(1.0 - dot(q, q), 0.0);
+        // One bit per group. Interpolate the nearest two, filtering
+        // out the whole row once a pixel spans one group.
+        let row = fs_hash(cell.x + corner.x, cell.y + corner.y, seed + 1u);
+        let index = clamp(15.0 + dot(axis, q * 0.48) + h.x, 0.0, 30.0);
+        let pair = row >> u32(index);
+        let brightness = mix(f32(pair & 1u), f32((pair >> 1u) & 1u), fract(index));
+        value += window * window * (brightness - 0.5) * (1.0 - smoothstep(0.38, 1.0, rate));
+    }
+    return value;
+}
+
+// Full-resolution shading after reconstructing the coarse terrain. The
+// height variation of neighbouring tufts hides the direct sun in the gaps.
+// Keep the field in metres and let each band fall back to its mean as the
+// pixel footprint grows, including on shallow views along the slope.
+fn meadow_relief(s: SurfaceIn, cover: f32, fw: f32) -> vec2<f32> {
+    let seed = u32(s.metal + 0.5);
+    let p = s.p.xz;
+    let m = material(u32(-s.scale - 0.5) + 7u);
+    let fade = smoothstep(m.roughness, m.tint.y, distance(s.p, view.cam.xyz));
+    let sun = light.sun_dir.xyz;
+    let clump = fs_noised(p / 1.35, seed + 96u);
+    let band = 1.0 - smoothstep(0.28, 1.25, fw);
+    var height = clump.x * (0.54 * band);
+    var slope = clump.yz * (0.16 * band);
+    var shade = 0.0;
+    if fw < 0.48 {
+        // Use the same height field as the material normal. Compare the
+        // rise 20 cm along a light ray with its clearance above this slope.
+        let tuft = fs_noised(p / 0.48, seed + 81u);
+        let next = fs_noised((p + 0.20 * sun.xz) / 0.48, seed + 81u);
+        let fine = 1.0 - smoothstep(0.09, 0.48, fw);
+        let clearance = 0.20 * max(dot(s.n, sun), 0.0) / max(s.n.y, 0.5);
+        let rise = 0.36 * (next.x - tuft.x);
+        shade = 0.72 * smoothstep(-0.035, 0.085, rise - clearance) * fine;
+        height += tuft.x * (0.38 * fine);
+        slope += tuft.yz * (0.25 * fine);
+    }
+    var grain = 0.0;
+    if fw < 0.25 {
+        let tips = fs_noised(p / 0.17, seed + 97u);
+        let fine = 1.0 - smoothstep(0.05, 0.25, fw);
+        grain = tips.x * 0.82 * fine;
+        height += tips.x * (0.34 * fine);
+        slope += tips.yz * (0.16 * fine);
+    }
+    let side = 1.0 - smoothstep(0.18, 0.72, abs(dot(s.n, s.dir)));
+    let fibres = side * fade * (1.0 - smoothstep(0.10, 0.32, fw));
+    if fibres > 0.0 {
+        grain += 0.58 * fibres * meadow_fibres(s, seed + 98u);
+    }
+    // The stand's pigment already includes average occlusion. Preserve
+    // bright sides as well as dark gaps, leaving diffuse sky independent
+    // of the direction of sunlight.
+    let response = clamp(1.0 - dot(slope, sun.xz), 0.38, 1.58);
+    let direct = response * (1.0 - shade * light.sun_color.w);
+    let strength = fade * mix(0.68, 1.0, side);
+    return vec2<f32>(1.0 + cover * clamp(grain + strength * height, -0.65, 0.80),
+        mix(1.0, direct, cover * strength));
+}
+
 fn grass_proxy(canopy: MeadowCanopy, s: SurfaceIn, f: FieldAttr, meadow_w: f32, footprint: f32) -> FieldGrass {
     let ground = FieldGrass(canopy.albedo, canopy.normal, 0.0);
     if s.scale >= 0.0 { return ground; }
@@ -1122,7 +1202,7 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
     rough = mix(rough, 0.95, forest.cover);
     // Looking into the sun exposes the blade shadows between tufts. The
     // open soil would reflect a single broad highlight over the whole field.
-    field_grass = grass_share * (1.0 - road_cover) * (1.0 - m_snow) * (1.0 - w);
+    field_grass = grass_share * (1.0 - road_cover) * (1.0 - m_snow) * (1.0 - w) * (1.0 - forest.cover);
     let forward = clamp(dot(s.dir, light.sun_dir.xyz), 0.0, 1.0);
     let opposed = forward * forward;
     field_sun *= 1.0 - 0.40 * field_grass * opposed * opposed;

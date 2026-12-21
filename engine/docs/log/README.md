@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Meadow relief past the live blades, 21 December](2026-12-21-meadow-relief.md)
 - [Forest lighting and coverage in flight, 21 December](2026-12-21-forest-flight.md)
 - [Meadow colour and tree detail on approach, 21 December](2026-12-21-meadow-match.md)
 - [Valley tree silhouettes and pine trunk shadows, 21 December](2026-12-21-forest-handoff.md)

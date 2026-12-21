@@ -139,8 +139,17 @@ Fly surface texture families in its `textures/` folder.
   The coarse terrain pass packs 10 bits for roughness and 5 for grass
   coverage beside the blue channel. Lighting uses the interpolated cover
   to soften highlights and retain more sky sheen at grazing angles.
-  Fine grain stays fixed on the
-  ground and fades with the pixel footprint. Paths, snow and water mask
+  After coarse reconstruction the terrain shader resolves meadow
+  relief per pixel. The live blade fade controls how much of the
+  clump lighting takes over. At grazing angles four overlapping tufts
+  supply irregular, narrow strokes across the view. Their centres
+  stay fixed on the ground. The terrain shader filters each stroke by
+  its projected pixel width. Gradients at 17 cm, 48 cm and 1.35 m
+  orient the clumps relative to the sun. A second height
+  sample 20 cm along the light ray estimates how much direct sunlight
+  a neighbouring tuft blocks. This shadow follows the shadow strength
+  control and leaves sky light intact. Each scale fades with the pixel
+  footprint. Paths, rock, snow, water and projected tree crowns mask
   the grass response.
   Shrubs and flower patches taper over 17 to 30 m.
 
