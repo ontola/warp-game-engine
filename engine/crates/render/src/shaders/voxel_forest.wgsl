@@ -1137,8 +1137,9 @@ fn volume_proxy(index:u32)->bool {return f32(index)>=volume_config.proxy.x;}
 // bounds_min.w=1 draws nothing (a full tree, which casts itself), 2 only
 // casts sun (a card tree: every non-full tree's shadow stays these voxels,
 // so no shadow pops in where cards end). 3 is camera-only for GPU root demand.
-fn volume_proxy_shown(index:u32)->bool {let mode=volume_trees[index].bounds_min.w;return mode==0.0 || mode==3.0;}
-fn volume_proxy_casts(index:u32)->bool {let mode=volume_trees[index].bounds_min.w;return mode==0.0 || mode==2.0;}
+// The fractional part in GPU forests carries half the terrain share.
+fn volume_proxy_shown(index:u32)->bool {let mode=floor(volume_trees[index].bounds_min.w);return mode==0.0 || mode==3.0;}
+fn volume_proxy_casts(index:u32)->bool {let mode=floor(volume_trees[index].bounds_min.w);return mode==0.0 || mode==2.0;}
 fn volume_splat_level(index:u32)->u32 {
     let tree=volume_trees[index];
     if volume_proxy(index) {
@@ -1194,7 +1195,7 @@ struct VolumeSplatCell { local:vec3<f32>,centre:vec3<f32>,radius:f32,size:f32 };
 // instead of per cell (the cell loop is the largest vegetation pass): the
 // owner's pose, the level grid, a cell's bounding radius, the pose's x
 // scale and the tree's stable appearance id for the thinning hashes.
-struct VolumeSplatPose { r0:vec4<f32>,r1:vec4<f32>,r2:vec4<f32>,grid:vec4<f32>,radius:f32,scale:f32,appearance:u32 };
+struct VolumeSplatPose { r0:vec4<f32>,r1:vec4<f32>,r2:vec4<f32>,grid:vec4<f32>,radius:f32,scale:f32,appearance:u32,coverage:f32 };
 fn volume_splat_pose(index:u32,level:u32)->VolumeSplatPose {
     let tree=volume_trees[index];
     let grid=volume_level_origin(tree.identity.y+level);
@@ -1203,7 +1204,8 @@ fn volume_splat_pose(index:u32,level:u32)->VolumeSplatPose {
     let scale=length(vec3<f32>(r0.x,r1.x,r2.x));
     let radius=0.5*grid.w*(scale+length(vec3<f32>(r0.y,r1.y,r2.y))+length(vec3<f32>(r0.z,r1.z,r2.z)));
     let stable=tree.bounds_max.w;
-    return VolumeSplatPose(r0,r1,r2,grid,radius,scale,select(index,u32(max(stable-1.0,0.0)),stable>0.0));
+    let coverage=1.0-2.0*fract(tree.bounds_min.w);
+    return VolumeSplatPose(r0,r1,r2,grid,radius,scale,select(index,u32(max(stable-1.0,0.0)),stable>0.0),coverage);
 }
 fn volume_splat_cell(pose:VolumeSplatPose,coord_bits:u32)->VolumeSplatCell {
     let coord=vec3<f32>(f32(coord_bits&1023u),f32((coord_bits>>10u)&1023u),f32(coord_bits>>20u));
@@ -1290,7 +1292,9 @@ fn volume_splat_record(index:u32,pose:VolumeSplatPose,cell_ref:vec2<u32>,cell:Vo
     // A trunk has much less projected area along Y than from either
     // side. The smallest of three projections alone cannot tell the
     // direction of a twig: snapping it to X or Z drew bright dashes.
-    let wood=area_one>=1.0 && unpack2x16float(volume_cells[cell_ref.x].words[6]).y<0.25;
+    // The sun path omits camera area thinning (texel zero). It must
+    // still classify stems, or the trunk casts scattered round spots.
+    let wood=(texel==0.0 || area_one>=1.0) && unpack2x16float(volume_cells[cell_ref.x].words[6]).y<0.25;
     var stem=false;
     if wood {
         let xy=unpack2x16float(volume_cells[cell_ref.x].words[0]);
@@ -1298,7 +1302,8 @@ fn volume_splat_record(index:u32,pose:VolumeSplatPose,cell_ref:vec2<u32>,cell:Vo
         stem=xy.y<0.35*min(xy.x,z) && abs(toward.y)<0.92;
     }
     var kept_alpha=alpha;
-    if !wood && alpha<VOLUME_SPLAT_MIN_ALPHA {
+    let keep_wood=stem || (wood && area_one>=1.0);
+    if !keep_wood && alpha<VOLUME_SPLAT_MIN_ALPHA {
         let h=volume_splat_hash((appearance*0x9e3779b9u)^cell_ref.y);
         if f32(h>>8u)/16777216.0>=alpha/VOLUME_SPLAT_MIN_ALPHA {return none;}
         kept_alpha=VOLUME_SPLAT_MIN_ALPHA;
@@ -1311,6 +1316,10 @@ fn volume_splat_record(index:u32,pose:VolumeSplatPose,cell_ref:vec2<u32>,cell:Vo
             kept_alpha/=keep;
         }
     }
+    // Keep the same cells and thinning hashes throughout the handover.
+    // The projected area of each survivor (including sun and stem splats)
+    // shrinks continuously as the matching terrain canopy takes over.
+    kept_alpha*=pose.coverage;
     // Thin branches keep their own opacity in the same soft kernel as
     // foliage. Only coherent stems need a continuous narrow footprint.
     let spread=u32(round(3.0*smoothstep(4.0,36.0,area_one)));

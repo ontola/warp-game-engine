@@ -5,7 +5,7 @@ struct Node { sphere:vec4<f32>, error:vec4<f32>, links:vec4<u32> };
 struct Tree { x:vec4<f32>, y:vec4<f32>, z:vec4<f32>, scale:vec4<f32>, info:vec4<u32> };
 // info: root node, stable generation, reserved, reserved. scale.y: wind envelope.
 struct Consumer { vp:mat4x4<f32>, pixels:vec4<f32> };
-struct View { consumers:array<Consumer,32>, consumer_count:vec4<u32>, vp:mat4x4<f32>, previous_vp:mat4x4<f32>, pixels:vec4<f32>, counts:vec4<u32>, catalog:vec4<u32> };
+struct View { consumers:array<Consumer,32>, consumer_count:vec4<u32>, vp:mat4x4<f32>, previous_vp:mat4x4<f32>, pixels:vec4<f32>, counts:vec4<u32>, catalog:vec4<u32>, handover:vec4<f32> };
 
 @group(0) @binding(0) var<uniform> view:View;
 @group(0) @binding(1) var<storage,read> catalog:array<vec4<u32>>;
@@ -183,6 +183,17 @@ fn add_used(cost:vec4<u32>) {
   let old=atomicAdd(&counters[STATE_BASE+k],cost[k]);if old>NONE-cost[k] {atomicOr(&counters[STATE_BASE+15],1u);}
  }
 }
+// A single terrain share per root applies to the camera and sun, down to
+// individual branch groups. Store it in the spare low byte below role bits.
+// Invisible guard roots stay in the population but cost no refinement work.
+fn terrain_share(root:Tree)->u32 {
+ let band=view.handover;
+ if band.w<=band.z {return 0u;}
+ let d=distance(vec2<f32>(root.x.w,root.z.w),band.xy);
+ return u32(round(255.0*smoothstep(band.z,band.w,d)));
+}
+fn fading(tree:u32)->bool {return (demand[tree].bucket&255u)!=0u;}
+
 // Compact only live consumer tasks, in stable root/role order. Reserved world
 // capacity and roots invisible to every consumer never enter refinement scans.
 var<workgroup> seed_scan:array<vec4<u32>,256>;
@@ -190,7 +201,11 @@ var<workgroup> seed_scan:array<vec4<u32>,256>;
  let tree=id.x;var value=vec4<u32>(0u);
  if tree<view.counts.x {
   let root=tree_at(tree);var consumers=0u;
-  if root.info.w==0u {consumers=mask(sphere(root,node_at(root.info.x)),768u);}
+  var fade=0u;
+  if root.info.w==0u {
+   fade=terrain_share(root);
+   if fade<255u {consumers=mask(sphere(root,node_at(root.info.x)),768u);}
+  }
   if view.counts.w!=0u && seed_visibility[tree]==0u {consumers&=~256u;}
   // Each half remembers how deep its own reservations reached. Keep
   // this separate from the camera's multi-record hysteresis: an entire
@@ -198,7 +213,7 @@ var<workgroup> seed_scan:array<vec4<u32>,256>;
   let previous=atomicExchange(&demand[tree].count,0u);
   let camera_rounds=min(atomicExchange(&demand[tree].failed,0u),255u);
   let shadow_rounds=min(atomicLoad(&demand[tree+view.counts.x].failed),255u);
-  demand[tree].bucket=consumers|(camera_rounds<<16u)|select(0u,CAMERA_DETAILED,previous>1u);
+  demand[tree].bucket=fade|consumers|(camera_rounds<<16u)|select(0u,CAMERA_DETAILED,previous>1u);
   demand[tree].prefix=0u;
   demand[tree+view.counts.x].bucket=(consumers&512u)|(shadow_rounds<<16u);demand[tree+view.counts.x].prefix=0u;
   // The tail of demand is private to the cut. For each group of 32
@@ -334,7 +349,7 @@ fn candidate(tree:u32,start:u32,request_pages:bool,roles:u32)->u32 {
   // Keep the finest available voxel as a complete fallback. The last
   // step to source geometry has a separate budget. Skipping it here lets
   // the next round try that step against the actual parent cell size.
-  if free_levels && (c.links.w&4u)!=0u {break;}
+  if (c.links.w&4u)!=0u && (free_levels || fading(tree)) {break;}
   var affordable=free_levels;if !affordable {affordable=all(work(tree,child,mask(sphere(t,c),roles))<=budget);}
   // The error cut reserves what the chosen level costs (fast_round_phase),
   // so it goes straight to the level its scale asks for: one round, not one
@@ -382,6 +397,7 @@ fn endpoint_frontier(tree:u32,node:u32,old:vec4<u32>,used:vec4<u32>,request_page
  return Endpoint(cost,select(2u,1u,source_only));
 }
 fn complete_endpoint(tree:u32,node:u32,old:vec4<u32>,used:vec4<u32>,request_pages:bool)->Endpoint {
+ if fading(tree) {return Endpoint(vec4<u32>(0u),0u);}
  let mixed=endpoint_frontier(tree,node,old,used,request_pages,false);
  if mixed.mode!=0u {return mixed;}
  return endpoint_frontier(tree,node,old,used,request_pages,true);
@@ -428,6 +444,7 @@ fn complete_endpoint(tree:u32,node:u32,old:vec4<u32>,used:vec4<u32>,request_page
    if child==NONE || child>=end {break;}
    let selected=candidate(task.x,child,true,task.z);let c=node_at(selected);let consumers=mask(sphere(t,c),task.z);
    if consumers!=0u {
+    if (c.links.w&4u)!=0u && fading(task.x) {refine=false;break;}
     let resident=ready(c.links.z);refine=refine&&resident;
     p.replacement=plus(p.replacement,work(task.x,selected,consumers));
     if c.links.x!=NONE {children++;}
@@ -971,8 +988,16 @@ fn fast_round_phase(at:u32,phase_late:bool)->vec4<u32> {
  // far side of a nearby tree can also keep its needles. KERN_SOURCE_PER_TREE=0
  // uses only the individual branch bound.
  var history=0u;var bit=0u;
+ // Only volumes carry a continuous terrain fade. At extreme zoom ease
+ // source demand back to the finest available volume approaching the band.
+ if source_leaves && fading(task.x) {return task;}
  if (task.z&256u)!=0u && source_leaves && task.y!=NONE && (n.links.w&1u)==0u {
-  let step=source_step(t,n);
+  var step=source_step(t,n);
+  let band=view.handover;
+  if band.w>band.z && band.z>0.0 {
+   let d=distance(vec2<f32>(t.x.w,t.z.w),band.xy);
+   step*=1.0-smoothstep(0.85*band.z,band.z,d);
+  }
   var retained=false;
   if (n.links.w>>8u)==0u {
    let id=node_links(task.y+catalog_nodes()).x;

@@ -278,6 +278,27 @@ pub fn far_forest_handover(scene: &mut Scene, material: u32, centre: [f32; 2], s
         layer: scene.materials[first + 2].layer, roughness: centre[1], flags: 1, scale: end_m.max(start_m + 1e-3), metal: scene.materials[first + 2].metal };
 }
 
+/// Store two data materials per form, pointing at the existing strip atlas.
+/// The stand supplies its 4 species x 3 ages x 2 seedlings in site-hash
+/// order. A filtered stand can redirect several entries to the same form.
+pub fn forest_projections(scene: &mut Scene, ground: u32, forms: &[crate::tree_impostor::CrownProjection; 24]) {
+    let params = style_block(scene, ground) + 7;
+    // The grass proxy leaves flags unused. Zero selects analytical crowns.
+    if scene.materials[params].flags == 0 {
+        scene.materials[params].flags = scene.materials.len() as u32;
+        scene.materials.resize(scene.materials.len() + 2 * forms.len(), Material::zeroed());
+    }
+    let start = scene.materials[params].flags as usize;
+    for (i, p) in forms.iter().enumerate() {
+        scene.materials[start + i * 2] = Material {
+            tint: p.side, layer: p.layer, roughness: p.size.x, scale: p.size.y, metal: p.size.z, flags: 0,
+        };
+        scene.materials[start + i * 2 + 1] = Material {
+            tint: p.top, layer: -1, roughness: p.centre.x, scale: p.centre.y, metal: p.centre.z, flags: 0,
+        };
+    }
+}
+
 /// Link this stand's strip atlases to the same handover as the terrain.
 /// Collect before dropping the texture names. Other trees and rectangular
 /// control impostors retain their normal coverage.

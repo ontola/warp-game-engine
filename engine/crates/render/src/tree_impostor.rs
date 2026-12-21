@@ -177,6 +177,41 @@ impl Layout {
     }
 }
 
+/// The same side and overhead masks used by the strips, for projecting
+/// the stand onto distant terrain. Each mask has a UV origin and extent.
+#[derive(Clone, Copy)]
+pub struct CrownProjection {
+    pub(crate) side: [f32; 3],
+    pub(crate) top: [f32; 3],
+    pub(crate) layer: i32,
+    pub(crate) size: Vec3,
+    pub(crate) centre: Vec3,
+}
+
+pub fn crown_projection(
+    scene: &Scene,
+    parts: &[Part<'_>],
+    strips: &ClusterMesh,
+    form: usize,
+    count: usize,
+) -> Option<CrownProjection> {
+    if form >= count || count > 32 { return None; }
+    let (lo, hi, root) = bounds(scene, parts)?;
+    let material = strips.clusters.first()?.material;
+    if !is_material(scene, material) { return None; }
+    let m = scene.materials[material as usize];
+    if m.scale != STRIP_SCALE { return None; }
+    let layout = Layout::new(count as u32, Mode::Strips);
+    let uv = |slot| layout.tile(slot).map(|p| p as f32 / layout.width as f32);
+    Some(CrownProjection {
+        side: uv(2 * form as u32),
+        top: uv(layout.sides + form as u32),
+        layer: m.layer,
+        size: hi - lo,
+        centre: (hi + lo) * 0.5 - root,
+    })
+}
+
 /// Produce one terminal mesh per tree with a shared albedo layer. Both
 /// side projections must succeed before publishing the layer and material.
 /// One page covers up to 32 individual trees, including mixed stands.
@@ -471,6 +506,25 @@ mod tests {
         for mode in [Mode::Rectangles, Mode::Strips] {
             let meshes = bake(&mut scene, &trees, mode).unwrap();
             let mesh = &meshes[0];
+            let projection = crown_projection(&scene, &trees[0], mesh, 0, 1);
+            assert_eq!(projection.is_some(), mode == Mode::Strips);
+            if let Some(p) = projection {
+                assert!(p.size.min_element() > 0. && p.centre.is_finite());
+                let page = &scene.textures[p.layer as usize].rgba;
+                for [x, y, width] in [p.side, p.top] {
+                    let px = ((x + width * 0.5) * page.width() as f32) as u32;
+                    let py = ((y + width * 0.5) * page.height() as f32) as u32;
+                    assert!(page.get_pixel(px, py).0[3] > 0);
+                }
+                let ground = scene.add_material(Material::zeroed());
+                let forms = [p; 24];
+                crate::procedural_terrain::forest_projections(&mut scene, ground, &forms);
+                let count = scene.materials.len();
+                crate::procedural_terrain::forest_projections(&mut scene, ground, &forms);
+                assert_eq!(scene.materials.len(), count);
+                assert_eq!(scene.materials[count - 2].tint, p.side);
+                assert_eq!(scene.materials[count - 1].tint, p.top);
+            }
             let top: Vec<_> = mesh
                 .vertices
                 .chunks_exact(4)

@@ -67,7 +67,9 @@ struct Consumer {vp:[f32;16],pixels:[f32;4]}
 #[derive(Clone,Copy,Pod,Zeroable)]
 struct Uniform {consumers:[Consumer;32],consumer_count:[u32;4],vp:[f32;16],previous_vp:[f32;16],pixels:[f32;4],counts:[u32;4],
     /// x: first vec4 of the trees in the catalog buffer (Region::catalog).
-    catalog:[u32;4]}
+    catalog:[u32;4],
+    /// World XZ, start and end. Only the multi-consumer forest cut uses this.
+    handover:[f32;4]}
 
 fn validate(nodes:&[Node],instances:&[Instance],capacity:u32)->Result<(),String> {
     if nodes.is_empty() || instances.is_empty() || capacity==0 {return Err("empty foliage selection input/capacity".into());}
@@ -360,7 +362,7 @@ impl Selector {
     pub fn first(&self,gpu:&Gpu,enc:&mut wgpu::CommandEncoder,vp:Mat4,previous_vp:Mat4,size:[u32;2],error:f32,history_valid:bool,hzb:&wgpu::TextureView)->Result<(),String> {
         if !vp.is_finite() || !previous_vp.is_finite() || size.contains(&0) || !error.is_finite() || error<0. {return Err("invalid foliage selection view".into());}
         gpu.queue.write_buffer(&self.uniform,0,bytemuck::bytes_of(&Uniform {consumers:[Consumer::zeroed();32],consumer_count:[0;4],vp:vp.to_cols_array(),previous_vp:previous_vp.to_cols_array(),
-            pixels:[size[0]as f32,size[1]as f32,error,0.],counts:[self.count,self.capacity,self.deferred_capacity,u32::from(history_valid)],catalog:[(self._instances.offset/16)as u32,0,0,0]}));
+            pixels:[size[0]as f32,size[1]as f32,error,0.],counts:[self.count,self.capacity,self.deferred_capacity,u32::from(history_valid)],catalog:[(self._instances.offset/16)as u32,0,0,0],handover:[0.;4]}));
         enc.clear_buffer(&self.counters,0,Some(64));self.fallback.clear(enc);self.direct.clear(enc);self.record_consumers.clear(enc);
         let bind=self.bind(gpu,hzb);let mut pass=enc.begin_compute_pass(&Default::default());
         pass.set_bind_group(0,&bind,&[]);pass.set_pipeline(&self.first);pass.dispatch_workgroups(self.count.div_ceil(64),1,1);
@@ -393,12 +395,12 @@ impl Selector {
     /// Current seed depth must use these camera projections and current scene geometry.
     /// All camera consumers must contribute; omitted cameras are not safely occluded.
     pub(crate) fn union_consumers_budget_depth(&self,gpu:&Gpu,enc:&mut wgpu::CommandEncoder,views:&[ConsumerView],error:f32,branch_budget:u32,raster_budget:[u32;2],empty_depth:&wgpu::TextureView,current:Option<&[crate::foliage_seed_visibility::CameraDepth<'_>]>)->Result<(),String> {
-        self.union_consumers_marked(gpu,enc,views,error,branch_budget,raster_budget,empty_depth,current,None)
+        self.union_consumers_marked(gpu,enc,views,error,branch_budget,raster_budget,empty_depth,current,None,[0.;4])
     }
     /// `marks`: six encoder timestamps from index i: seed classify, refine and
     /// compact/finish begin and end (diagnostic split of the selection cost).
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn union_consumers_marked(&self,gpu:&Gpu,enc:&mut wgpu::CommandEncoder,views:&[ConsumerView],error:f32,branch_budget:u32,raster_budget:[u32;2],empty_depth:&wgpu::TextureView,current:Option<&[crate::foliage_seed_visibility::CameraDepth<'_>]>,marks:Option<(&wgpu::QuerySet,u32)>)->Result<(),String> {
+    pub(crate) fn union_consumers_marked(&self,gpu:&Gpu,enc:&mut wgpu::CommandEncoder,views:&[ConsumerView],error:f32,branch_budget:u32,raster_budget:[u32;2],empty_depth:&wgpu::TextureView,current:Option<&[crate::foliage_seed_visibility::CameraDepth<'_>]>,marks:Option<(&wgpu::QuerySet,u32)>,handover:[f32;4])->Result<(),String> {
         let mark=|enc:&mut wgpu::CommandEncoder,k:u32|if let Some((q,i))=marks {enc.write_timestamp(q,i+k);};
         mark(enc,0);
         if let Some(cameras)=current {
@@ -413,7 +415,7 @@ impl Selector {
             *dst=v.packed()?;
         }
         gpu.queue.write_buffer(&self.uniform,0,bytemuck::bytes_of(&Uniform {consumers,consumer_count:[views.len()as u32,branch_budget,raster_budget[0],raster_budget[1]],
-            vp:views[0].projection.view_projection.to_cols_array(),previous_vp:views[0].projection.view_projection.to_cols_array(),pixels:[0.,0.,error,self.source_cluster_budget.load(std::sync::atomic::Ordering::Relaxed) as f32],counts:[self.count,self.capacity,self.deferred_capacity,u32::from(current.is_some())],catalog:[(self._instances.offset/16)as u32,0,0,0]}));
+            vp:views[0].projection.view_projection.to_cols_array(),previous_vp:views[0].projection.view_projection.to_cols_array(),pixels:[0.,0.,error,self.source_cluster_budget.load(std::sync::atomic::Ordering::Relaxed) as f32],counts:[self.count,self.capacity,self.deferred_capacity,u32::from(current.is_some())],catalog:[(self._instances.offset/16)as u32,0,0,0],handover}));
         enc.clear_buffer(&self.counters,0,Some(64));self.fallback.clear(enc);self.direct.clear(enc);self.record_consumers.clear(enc);
         let bind=self.bind(gpu,empty_depth);
         mark(enc,2);

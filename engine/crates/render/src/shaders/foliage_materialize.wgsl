@@ -32,6 +32,10 @@ fn proxy_at(i:u32)->Volume {return table_volume(state.tables.y+i*6u);}
 // (from vec4 state.roots.z) in one read-only binding (Region::per_tree).
 @group(0) @binding(6) var<storage,read> per_tree:array<vec4<u32>>;
 fn publication_at(i:u32)->vec4<u32> {return per_tree[i];}
+// The low byte of camera demand holds the shared terrain fraction. Use
+// half the fractional part of low.w so its integer part keeps the draw mode
+// and high.w retains the entire appearance seed at every distance.
+fn terrain_fraction(tree:u32)->f32 {return f32(publication_at(tree).y&255u)*(0.5/255.0);}
 fn fallback_at(t:u32)->u32 {return per_tree[state.roots.z+t/4u][t%4u];}
 @group(0) @binding(8) var<storage,read_write> sources:array<Source>;
 @group(0) @binding(9) var<storage,read_write> volumes:array<Volume>;
@@ -198,6 +202,7 @@ fn materialize(@builtin(global_invocation_id) id:vec3<u32>) {
   if rep.y==1u {source.first=0u;}
   sources[owner]=source;
   var volume=bounds(branch.volume,m,branch.low.xyz,branch.high.xyz);volume.inverse=inverse(m);volume.identity.x=owner;
+  volume.low.w=terrain_fraction(slot.key.x);
   volume.high.w=appearance_seed(slot.key.x,rep.x);
   let roles=slot.history.w&768u;
   let visibility=select(1024u,0u,(roles&256u)!=0u)|select(2048u,0u,(roles&512u)!=0u);
@@ -236,7 +241,7 @@ fn materialize(@builtin(global_invocation_id) id:vec3<u32>) {
     history=direct;
    }
    volume.low.w=1.;
-   if history!=0u && (roles&role)!=0u {volume.low.w=select(3.,2.,consumer==1u);}
+   if history!=0u && (roles&role)!=0u {volume.low.w=select(3.,2.,consumer==1u)+terrain_fraction(tree);}
    volume.high.w=appearance_seed(tree,root.info.z);volumes[i+consumer*state.counts.z]=volume;
    histories[consumer]=history;
    let old=history_at(publication);let live_role=select(0u,role,history!=0u && (roles&role)!=0u);

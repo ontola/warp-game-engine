@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Valley tree silhouettes and pine trunk shadows, 21 December](2026-12-21-forest-handoff.md)
 - [Tree lighting during approach and close broadleaf geometry, 21 December](2026-12-21-forest-sun.md)
 - [Warp Theft Auto with four players: loading, tick and spikes, 20 December](2026-12-20-wta-four-players.md)
 - [Backlit crowns and streaming in the arboretum valley, 19 December](2026-12-19-forest-shade.md)

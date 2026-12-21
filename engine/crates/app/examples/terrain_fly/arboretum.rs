@@ -15,7 +15,7 @@ use render::{
     forest_field, placement, procedural_terrain,
     scene::THIN_FOLIAGE,
     slots::{SlotId, Slots},
-    tree_impostor::{Mode, attach},
+    tree_impostor::{CrownProjection, Mode, attach, crown_projection},
     vegetation_asset::{CookedPlant, woodland_source_key},
 };
 use std::{
@@ -250,6 +250,17 @@ impl Inspector {
             density(PLANTS),
             winter,
         )?;
+        if !stand.low {
+            if let Some(runtime) = renderer.gpu_forest_runtime() {
+                let range = state.range as f32;
+                runtime.set_handover(state.live_gpu(stand.low).then_some(procedural_terrain::ForestBand {
+                    centre: centre.to_array(),
+                    start: HANDOVER * range,
+                    end: range,
+                    density: state.density as f32 / 100.,
+                }));
+            }
+        }
         let moved = state.layout == 0 && stand.stream(centre)?;
         let changed = moved || Some(state) != stand.state;
         if changed {
@@ -267,7 +278,7 @@ impl Inspector {
             }
             stand.trees.pool.flush(frame.gpu, renderer, scene)?;
             renderer.invalidate_shadow();
-        } else if state.live_strips() {
+        } else if state.live_strips() || state.live_gpu(stand.low) {
             if let Some(i) = stand.strip_handover.move_to(scene, centre.to_array()) {
                 renderer.update_materials(frame.gpu, i, &scene.materials[i..=i])?;
             }
@@ -372,9 +383,14 @@ impl Selection {
         self.layout == 0 && self.lod == STRIPS
     }
 
-    fn keep(self, pos: Vec3, hash: u32, centre: Vec2) -> bool {
+    fn live_gpu(self, low: bool) -> bool {
+        !low && self.layout == 0 && self.lod <= 1
+    }
+
+    fn keep(self, pos: Vec3, hash: u32, centre: Vec2, low: bool) -> bool {
         let range = self.range as f32;
-        if self.live_strips() && self.model(hash).1 == STRIPS {
+        let lod = self.model(hash).1;
+        if (self.live_strips() && lod == STRIPS) || (self.live_gpu(low) && lod <= 1) {
             Vec2::new(pos.x, pos.z).distance_squared(centre) <= (range + STREAM_MARGIN).powi(2)
         } else {
             forest_field::handover_keep(pos, centre, range * HANDOVER, range)
@@ -507,6 +523,7 @@ pub struct Stand {
     roots: Vec<WorldRoot>,
     poses: usize,
     forest_styles: Vec<forest_field::ForestStyle>,
+    crowns: Vec<CrownProjection>,
     strip_handover: procedural_terrain::StripHandover,
     trees: TreeSlots,
     seed: u32,
@@ -537,6 +554,7 @@ impl Stand {
     ) -> Result<Self, String> {
         let mut models = Vec::new();
         let mut plants = Vec::new();
+        let mut crowns = Vec::new();
         let dir = data();
         let low = low_profile();
         for name in ["broadleaf", "birch", "spruce", "pine"] {
@@ -570,6 +588,19 @@ impl Stand {
                         material: p.material,
                     })
                     .collect();
+                let full: Vec<_> = form.iter()
+                    .filter(|p| !p.detached_only)
+                    .map(|p| Part {
+                        vertices: &p.vertices,
+                        indices: &p.indices,
+                        material: p.material,
+                    })
+                    .collect();
+                let index = crowns.len() % forms.len();
+                crowns.push(
+                    crown_projection(scene, &full, &strips, index, forms.len())
+                        .ok_or_else(|| format!("Missing crown masks for {name}"))?,
+                );
                 let sphere = strips.sphere;
                 let near = ClusterMesh::build_fixed(&parts, sphere);
                 let cards = scene.add_mesh(&near);
@@ -635,10 +666,14 @@ impl Stand {
             )?;
             branch_slots as usize
         };
+        // Reserve the mask references before the renderer uploads scene tables.
+        procedural_terrain::forest_projections(scene, ground, crowns.as_slice().try_into()
+            .map_err(|_| "Expected six forms of each of four woodland species")?);
         let trees = TreeSlots::new(scene, capacity);
         Ok(Self {
             low,
             forest_styles,
+            crowns,
             strip_handover: procedural_terrain::StripHandover::new(scene, ground),
             roots: Vec::new(),
             understory: understory::Understory::load(scene)?,
@@ -770,8 +805,14 @@ impl Stand {
         } else {
             0.
         };
+        let forms = std::array::from_fn(|i| {
+            let species = state.species.checked_sub(1).unwrap_or(i / woodland::VARIANTS);
+            let age = state.age.checked_sub(1).unwrap_or(i % woodland::VARIANTS / 2);
+            self.crowns[species * woodland::VARIANTS + age * 2 + i % 2]
+        });
+        procedural_terrain::forest_projections(scene, self.ground, &forms);
         self.strip_handover.enable(scene, state.live_strips());
-        let origin = if state.live_strips() {
+        let origin = if state.live_strips() || state.live_gpu(self.low) {
             eye
         } else {
             self.centre
@@ -816,7 +857,7 @@ impl Stand {
             }
         };
         let row = state.layout == 2;
-        if state.layout != 0 || state.keep(Vec3::ZERO, REFERENCE, self.centre) {
+        if state.layout != 0 || state.keep(Vec3::ZERO, REFERENCE, self.centre, self.low) {
             for i in if row { -1..=1 } else { 0..=0 } {
                 let x = i as f32 * if i > 0 { 16. } else { 9. };
                 let pos = Vec3::new(
@@ -843,7 +884,7 @@ impl Stand {
                 .chain(self.grove.iter().map(|t| (t.id | GROVE_BIT, t)))
             {
                 let hash = site_hash(t.id);
-                if t.variant >= state.density || !state.keep(t.pos, hash, self.centre) {
+                if t.variant >= state.density || !state.keep(t.pos, hash, self.centre, self.low) {
                     continue;
                 }
                 plant(id, state, hash, t.pos, t.scale.y, t.yaw);
@@ -993,7 +1034,7 @@ mod tests {
                 continue;
             }
             let hash = site_hash(t.id);
-            assert!(state.keep(t.pos, hash, start) && state.keep(t.pos, hash, next));
+            assert!(state.keep(t.pos, hash, start, true) && state.keep(t.pos, hash, next, true));
             let old =
                 |c| forest_field::handover_keep(t.pos, c, HANDOVER * DEFAULT_RANGE, DEFAULT_RANGE);
             if d > HANDOVER * DEFAULT_RANGE {
@@ -1010,8 +1051,8 @@ mod tests {
             ..state
         };
         let edge = Vec3::X * (MAX_RANGE + STREAM_MARGIN);
-        assert!(max.keep(edge, 0, Vec2::ZERO));
-        assert!(!max.keep(edge + Vec3::X, 0, Vec2::ZERO));
+        assert!(max.keep(edge, 0, Vec2::ZERO, true));
+        assert!(!max.keep(edge + Vec3::X, 0, Vec2::ZERO, true));
         for s in [
             Selection { lod: 0, ..state },
             Selection {
@@ -1019,8 +1060,42 @@ mod tests {
                 ..state
             },
         ] {
-            assert!(!s.keep(Vec3::X * DEFAULT_RANGE, 0, Vec2::ZERO));
+            let at = Vec3::X * DEFAULT_RANGE;
+            assert!(!s.keep(at, 0, Vec2::ZERO, true));
+            assert_eq!(s.keep(at, 0, Vec2::ZERO, false), s.lod == 0);
         }
+    }
+
+    #[test]
+    fn gpu_valley_flight_has_no_whole_tree_switch_at_a_stream_swap() {
+        let start = Vec2::new(1420.5067, 2086.7756);
+        let forward = Vec2::new(0.68130, 0.59415).normalize();
+        let next = start + forward * (STREAM_STEP + 1.);
+        let state = Selection {
+            density: 62,
+            range: DEFAULT_RANGE as u32,
+            ..Default::default()
+        };
+        let mut overlap = 0;
+        let mut switched = 0;
+        let mut old_switches = 0;
+        for t in Stand::populate(115, terrain_field::Style::swiss(), start) {
+            let at = Vec2::new(t.pos.x, t.pos.z);
+            let d = next.distance(at);
+            if t.variant >= state.density || d >= DEFAULT_RANGE || d <= HANDOVER * DEFAULT_RANGE {
+                continue;
+            }
+            overlap += 1;
+            let hash = site_hash(t.id);
+            let keep = |c| state.keep(t.pos, hash, c, false);
+            switched += usize::from(keep(start) != keep(next));
+            assert!(keep(start) && keep(next));
+            let old = |c| forest_field::handover_keep(t.pos, c, HANDOVER * DEFAULT_RANGE, DEFAULT_RANGE);
+            old_switches += usize::from(old(start) != old(next));
+        }
+        eprintln!("33 m swap: {overlap} band roots, {old_switches} hash changes, {switched} GPU changes");
+        assert!(overlap > 100 && old_switches > 0);
+        assert_eq!(switched, 0);
     }
 
     #[test]

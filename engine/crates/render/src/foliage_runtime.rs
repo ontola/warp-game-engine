@@ -398,6 +398,7 @@ pub struct Runtime {
     pipeline:wgpu::ComputePipeline,pose_pipelines:[wgpu::ComputePipeline;3],pose_cache:wgpu::Buffer,pose_work:wgpu::Buffer,pose_depth:u32,branch_count:u32,empty_depth:wgpu::TextureView,
     pub choices:wgpu::Buffer,history_at:u64,rep_kinds:Vec<RepKind>,slots:u32,trees:u32,error:std::sync::atomic::AtomicU32,raster_budget:u32,source_cluster_budget:u32,
     wind:std::sync::Mutex<crate::wind::WindState>,
+    handover:std::sync::Mutex<[f32;4]>,
     population:std::sync::Mutex<std::sync::Arc<crate::foliage_population::Population>>,templates:std::sync::Arc<Vec<RootTemplate>>,publish_pipeline:wgpu::ComputePipeline,publish_layout:wgpu::BindGroupLayout,source_buffer:wgpu::Buffer,proxy_buffer:crate::foliage_select::Region,proxy_owners:std::sync::Arc<Vec<u32>>,
 }
 /// What one consumer draws for one tree: the root history (0 a branch cut,
@@ -638,7 +639,7 @@ impl Runtime {
             let publish_pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {label:Some("forest population publish"),bind_group_layouts:&[Some(&publish_layout)],immediate_size:0});
             let publish_module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("forest population publish"),source:wgpu::ShaderSource::Wgsl(include_str!("shaders/foliage_publish.wgsl").into())});
             let publish_pipeline=gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {label:Some("forest population publish"),layout:Some(&publish_pl),module:&publish_module,entry_point:Some("publish"),compilation_options:Default::default(),cache:gpu.pipeline_cache()});
-            Self {pose_dispatch,pose_dispatch_bind,pose_args,pose_pipelines,pose_cache,pose_work,pose_depth:max_depth,branch_count:spec.branches.len()as u32,publish_pipeline,publish_layout,source_buffer:instances.clone(),population:std::sync::Mutex::new(std::sync::Arc::new(spec.population.clone())),templates:std::sync::Arc::new(spec.templates.clone()),proxy_owners:std::sync::Arc::new(spec.proxies.iter().map(|v|v.meta[0]).collect()),proxy_buffer:proxies,selector,residency,uniform,bind,pose_bind,pipeline,empty_depth,choices,history_at,rep_kinds,slots:spec.slots,trees:spec.roots.len()as u32,error:std::sync::atomic::AtomicU32::new(spec.error.to_bits()),raster_budget,source_cluster_budget:spec.source_cluster_budget,wind:Default::default()}
+            Self {pose_dispatch,pose_dispatch_bind,pose_args,pose_pipelines,pose_cache,pose_work,pose_depth:max_depth,branch_count:spec.branches.len()as u32,publish_pipeline,publish_layout,source_buffer:instances.clone(),population:std::sync::Mutex::new(std::sync::Arc::new(spec.population.clone())),templates:std::sync::Arc::new(spec.templates.clone()),proxy_owners:std::sync::Arc::new(spec.proxies.iter().map(|v|v.meta[0]).collect()),proxy_buffer:proxies,selector,residency,uniform,bind,pose_bind,pipeline,empty_depth,choices,history_at,rep_kinds,slots:spec.slots,trees:spec.roots.len()as u32,error:std::sync::atomic::AtomicU32::new(spec.error.to_bits()),raster_budget,source_cluster_budget:spec.source_cluster_budget,wind:Default::default(),handover:Default::default()}
         })
     }
     /// Change the projected error target for the next cut without replacing
@@ -649,6 +650,16 @@ impl Runtime {
         Ok(())
     }
     pub fn set_wind(&self,state:&crate::wind::WindState)->Result<(),String>{*self.wind.lock().unwrap()=state.validated()?;Ok(())}
+    /// Fade whole plants and their shadows into the terrain canopy. Use the
+    /// same horizontal centre and distances as far_forest_handover each frame.
+    /// The population must include all sites up to the end of the band.
+    pub fn set_handover(&self, band: Option<crate::procedural_terrain::ForestBand>) {
+        *self.handover.lock().unwrap() = match band {
+            Some(b) if b.start >= 0. && b.end > b.start && b.end.is_finite()
+                && b.centre.iter().all(|v| v.is_finite()) => [b.centre[0], b.centre[1], b.start, b.end],
+            _ => [0.; 4],
+        };
+    }
     pub fn population_seed(&self)->PopulationSeed {
         PopulationSeed {base:self.population.lock().unwrap().clone(),templates:self.templates.clone(),owners:self.proxy_owners.clone()}
     }
@@ -839,7 +850,8 @@ impl Runtime {
         // buffers): it can change between frames when the app steps it down.
         let (error,slots,splats,source)=crate::vegetation_quality::apply(crate::vegetation_quality::budgets(gpu),f32::from_bits(self.error.load(std::sync::atomic::Ordering::Relaxed)),self.slots,self.raster_budget,self.source_cluster_budget);
         self.selector.set_source_cluster_budget(source)?;
-        self.selector.union_consumers_marked(gpu,enc,views,error,slots,[splats;2],&self.empty_depth,depth,split)?;
+        let handover = *self.handover.lock().unwrap();
+        self.selector.union_consumers_marked(gpu,enc,views,error,slots,[splats;2],&self.empty_depth,depth,split,handover)?;
         if let Some((q,i))=split {enc.write_timestamp(q,i+6);}
         self.residency.encode(enc);
         if let Some((q,i))=split {enc.write_timestamp(q,i+7);}
@@ -1264,6 +1276,37 @@ impl Runtime {
                     assert_eq!(flags&128!=old_epoch,roles!=old_roles,"changing either root publication rejects shared owner history");
                 }}
                 previous=Some((roles,flags&128));
+            }
+        }
+
+        // Move only the terrain band. The permanent root and its thinning
+        // seed survive entering/leaving the guard, in both consumer passes.
+        let consumers = [
+            crate::foliage_select::ConsumerView::camera(view),
+            crate::foliage_select::ConsumerView::shadow(view),
+        ];
+        runtime.selector.refiner.set_error_cut(true);
+        let mut seed = None;
+        for centre in [Some(0.), Some(15.), Some(18.), Some(20.), Some(16.), None] {
+            runtime.set_handover(centre.map(|x| crate::procedural_terrain::ForestBand {
+                centre: [x, 0.], start: 10., end: 20., density: 1.,
+            }));
+            let mut enc = gpu.device.create_command_encoder(&Default::default());
+            runtime.encode_timed(&gpu, &mut enc, &consumers, spec.first_owner, None).unwrap();
+            gpu.queue.submit([enc.finish()]);
+            let data = read(&volumes);
+            let records: &[GpuTree] = bytemuck::cast_slice(&data);
+            let share = crate::forest_field::handover(centre.unwrap_or(0.), 10., 20.);
+            for (i, role) in [(0, 3.), (spec.roots.len(), 2.)] {
+                let v = &records[spec.slots as usize + i];
+                let mode = v.bounds_min[3];
+                if share == 0. {
+                    assert_eq!(mode, 1.);
+                } else {
+                    assert_eq!(mode.floor(), role);
+                    assert!((1. - 2. * mode.fract() - share).abs() < 0.002);
+                    assert_eq!(*seed.get_or_insert(v.bounds_max[3]), v.bounds_max[3]);
+                }
             }
         }
     }

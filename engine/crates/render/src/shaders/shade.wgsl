@@ -395,7 +395,7 @@ fn shade_voxel(px: vec2<i32>, size: vec2<u32>, dir: vec3<f32>, depth: f32) {
         // the same depth, so every crown half-shadowed itself. With cells
         // growing per clipmap level that darkened mid-distance trees most
         // (Joep, playtest 5).
-        others = shadow_at_surface(p + l * 0.75 * sun_voxel_cell(p), n * sign(dot(n, l) + 1e-4), vec3<f32>(0.0), 0.0);
+        others = shadow_at_surface(p + l * SUN_VOXEL_BIAS * sun_voxel_cell(p), n * sign(dot(n, l) + 1e-4), vec3<f32>(0.0), 0.0);
     } else if FEATURE_WORLD_TERRAIN && sun_visibility_required() {
         others = world_terrain_sun_visibility(p, n, 0.0);
     } else if far_sun.params.z > 0.5 && far_sun.params.w < 0.5 && sun_coverage_fade(far_sun.view_proj, p, far_sun.params.y) < 1.0 {
@@ -2216,6 +2216,10 @@ fn near_level_visibility(k: i32, p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>)
     let texel = near_level_texel(k);
     return shadow_filter_layer(near_shadow_tex, k, near_level_projection(k), texel, p, n, plane_n);
 }
+// Match frame.rs NEAR_SUN_VOXEL_M. A sun splat lies on its cell's
+// centre plane, up to most of a cell in front of the actual surface.
+const NEAR_SUN_VOXEL_M: f32 = 0.25;
+const SUN_VOXEL_BIAS: f32 = 0.75;
 // Voxel cell size the sun map that shades p splats (frame.rs
 // near_level_voxel_m, SHARED_SUN_VOXEL_M): the finest clipmap level that
 // covers p, else the shared map's.
@@ -2226,7 +2230,7 @@ fn sun_voxel_cell(p: vec3<f32>) -> f32 {
             // The doubling ladder's level this one stands for (frame.rs
             // extent_level): 24 m is its first.
             let level = i32(max(round(log2(near_level_extent(k) / 24.0)), 0.0));
-            return 0.25 * pow(1.41421356, f32(level)) * select(1.0, 1.42, level >= 3);
+            return NEAR_SUN_VOXEL_M * pow(1.41421356, f32(level)) * select(1.0, 1.42, level >= 3);
         }
     }
     return 0.5;
@@ -4046,6 +4050,12 @@ fn full_light(g: FullPixel, s: FullSurface) {
         coarse_sun_transmittance = coarse_sun_at(px, depth);
     }
     let terrain_error=select(0.0,world_visibility.params.z,(m.flags&6u)!=0u);
+    // Virtual stems are still voxel casters when the camera draws the
+    // mesh. Reject the stem's own splat along the sun ray. Limit the
+    // correction to the finest cell so nearby branch shadows stay put
+    // as the clipmap moves. Baked trees cast their actual triangles.
+    let voxel_bark = FEATURE_FOLIAGE && (vis.x & VIRTUAL_MEMBER) != 0u && m.layer == -3 && (m.flags & (4608u | 32768u)) == 0u;
+    let shadow_p = select(p, p + l * (SUN_VOXEL_BIAS * NEAR_SUN_VOXEL_M), voxel_bark);
     var shadow = 1.0;
     // Sun visibility past the fine sun maps round p (skin_hair_direct).
     var far_shadow = 1.0;
@@ -4062,7 +4072,7 @@ fn full_light(g: FullPixel, s: FullSurface) {
         far_shadow = mix(1.0, far_shadow, light.sun_color.w);
     }
     if sun > 0.0 || needles || (gi.vol_dims.w != 0u && (gi.vol_dims.w & 4u) == 0u) || coat > 0.0 || rough_m < 0.55 || skin + hair > 0.0 {
-        var s_map = shadow_at_surface(p, surface_n * sign(dot(surface_n, l) + 1e-4), geo_n, terrain_error);
+        var s_map = shadow_at_surface(shadow_p, surface_n * sign(dot(surface_n, l) + 1e-4), geo_n, terrain_error);
         // Forest ground past the sharp sun maps: each drawn tree's own
         // shadow (far_tree_cast) instead of the coarse maps' stand blobs.
         if FAR_TREE_SHADOWS && far_tree_shadow >= 0.0 {
@@ -4339,7 +4349,7 @@ fn full_light(g: FullPixel, s: FullSurface) {
     } else if light.sky.z > 7.5 && light.sky.z < 8.5 {
         rad = vec3<f32>(shadow) * 6000.0;
     } else if light.sky.z > 8.5 && light.sky.z < 9.5 {
-        rad = vec3<f32>(shadow_at_surface(p, surface_n * sign(dot(surface_n, l) + 1e-4), geo_n, terrain_error)) * 6000.0;
+        rad = vec3<f32>(shadow_at_surface(shadow_p, surface_n * sign(dot(surface_n, l) + 1e-4), geo_n, terrain_error)) * 6000.0;
     } else if light.sky.z > 9.5 && light.sky.z < 10.5 {
         rad = vec3<f32>(grass_sun_transmittance_receiver(p,l,(m.flags & 2u)!=0u)) * 6000.0;
     } else if light.sky.z > 10.5 && light.sky.z < 11.5 {

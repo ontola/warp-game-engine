@@ -105,7 +105,9 @@ fn mark_snapshot(s:Snapshot,voxel:bool,slot:bool) {
  }
  if voxel {
   let lo=bitcast<vec4<f32>>(s.words[3]);let hi=bitcast<vec4<f32>>(s.words[4]);
-  if (lo.w==0. || lo.w==2.) && s.words[5].z!=0u {mark_bounds(lo.xyz,hi.xyz);}
+  // The fractional terrain fade changes caster coverage, not its role.
+  let mode=floor(lo.w);
+  if (mode==0. || mode==2.) && s.words[5].z!=0u {mark_bounds(lo.xyz,hi.xyz);}
  }else {
   let bound=bitcast<vec4<f32>>(s.words[3]);
   // A virtual owner has its encoded member count in first_cluster. No source

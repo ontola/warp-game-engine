@@ -132,6 +132,8 @@ fn kept(in: Out) -> bool {
 // November). KERN_SUN_DITHER_TEXEL=1 restores the texel pattern.
 override SUN_DITHER_ANCHORED: bool = true;
 fn kept_sun(in: Out) -> bool {
+    // Stem coverage is already encoded by the width of the strip.
+    if in.alpha < 0.0 { return true; }
     if !SUN_DITHER_ANCHORED { return kept(in); }
     let r2 = dot(in.disc, in.disc);
     if r2 > 1.0 { return false; }

@@ -103,10 +103,17 @@ Fly surface texture families in its `textures/` folder.
   Individual trees hand over to the terrain between 62% and 100% of the
   chosen reach (default 1100 m). Streamed mesh trees keep their instance
   slots and motion history while their placement IDs remain in the stand.
-  In **Stroken**, the placement disc has a 64 m margin. The camera moves
-  the fade for both the strip masks and the painted terrain every frame,
-  independently of the 32 m placement updates. The other cuts and bare
-  wood use a per-tree decision when the population changes.
+  The desktop GPU cut and **Stroken** keep a 64 m margin around the
+  placement disc. The fade follows the camera every frame, independently
+  of the 32 m placement updates. In the GPU cut, each root supplies the
+  same eight-bit fade to its camera and sun voxels. Coverage decreases
+  after thinning so the surviving cells keep their identity throughout
+  the approach. In **Stroken** the strip masks use the terrain fade.
+  The other cuts and bare wood choose whole trees on placement updates.
+  The terrain uses the strip atlas for each species, age and seedling.
+  It projects the side and overhead masks onto the slope from the camera
+  and the sun. The site hash and size agree with planted trees. Other
+  terrain without a linked atlas retains analytical crown coverage.
 - The GPU meadow uses a separate world-aligned height grid and
   fades between 22 and 36 m. Over that distance the terrain takes over
   the blades' colour and relief. It samples the same seeded grass patches
@@ -140,7 +147,13 @@ current frame's error target.
 The camera uses the baked normal distribution for each voxel. Only wood
 whose projected area is distinctly smaller along the trunk axis forms
 a narrow strip. Its width carries the opacity so thin trunks keep
-consecutive cells. During page packing, the thirteen directional areas
+consecutive cells. The sun pass also identifies stems when camera area
+thinning is disabled. A mesh trunk receiving its own voxel shadow
+samples toward the sun by three quarters of the finest sun cell.
+This accounts for a caster centred in front of the bark. Other
+surfaces keep their usual receiver offsets.
+
+During page packing, the thirteen directional areas
 identify cells with a strong twig tangent or leaf normal. A six-bit guide
 in the existing 64-byte cell records the axis, kind and contrast. Resolved
 camera splats stretch along the twig or across the leaf normal and shrink
