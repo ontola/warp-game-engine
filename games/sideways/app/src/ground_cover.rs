@@ -165,14 +165,6 @@ pub(crate) fn photo(root: &Path) -> Result<image::RgbaImage, String> {
     }))
 }
 
-pub fn add(scene: &mut Scene, chunks: &[Chunk], cameras: &[Vec3], root: &Path, mesh_names: &mut Vec<String>) -> Result<String, String> {
-    add_with_vegetation(scene, chunks, cameras, root, mesh_names, Default::default())
-}
-
-pub fn add_with_vegetation(scene: &mut Scene, chunks: &[Chunk], cameras: &[Vec3], root: &Path, mesh_names: &mut Vec<String>, vegetation: sideways::vegetation::Vegetation) -> Result<String, String> {
-    add_with_exclusion(scene,chunks,cameras,root,mesh_names,vegetation,None)
-}
-
 pub(crate) fn add_with_exclusion(scene: &mut Scene, chunks: &[Chunk], cameras: &[Vec3], root: &Path, mesh_names: &mut Vec<String>, vegetation: sideways::vegetation::Vegetation, excluded: Option<crate::live_ground_cover::CellRect>) -> Result<String, String> {
     let t = std::time::Instant::now();
     let (mut tufts, requested) = scatter(&Field::new(chunks), cameras);

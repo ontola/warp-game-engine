@@ -31,6 +31,7 @@ fn unit(x:u64)->f32 {(hash(x)>>40)as f32/16777216.0}
 #[derive(Clone)]
 struct Input {pos:Vec3,rot:Quat,velocity:Vec3,angular:Vec3,ride:f32,model:String,rpm:f32,limit:f32,throttle:f32,cut:bool,downshift:bool}
 impl Input {
+    #[cfg(test)]
     fn origins(&self)->Vec<(Vec3,Vec3)> {
         self.moving_origins(Vec3::ZERO)
     }

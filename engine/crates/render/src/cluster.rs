@@ -1100,7 +1100,7 @@ mod thin_piece_tests {
         let (mut vertices, mut indices) = (Vec::new(), Vec::new());
         let mut seed = 0x9e37_79b9u32;
         let mut unit = move || { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; seed as f32 / u32::MAX as f32 };
-        let mut sliver = |vertices: &mut Vec<Vertex>, indices: &mut Vec<u32>, root: glam::Vec3, axis: glam::Vec3, length: f32, width: f32| {
+        let sliver = |vertices: &mut Vec<Vertex>, indices: &mut Vec<u32>, root: glam::Vec3, axis: glam::Vec3, length: f32, width: f32| {
             let side = axis.any_orthonormal_vector();
             let up = axis.cross(side);
             let b = vertices.len() as u32;

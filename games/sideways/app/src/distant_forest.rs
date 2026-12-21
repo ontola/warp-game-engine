@@ -139,6 +139,7 @@ impl Ground<'_> {
 
 struct Patch { ring: Vec<Vec3>, centre: Vec3 }
 impl Patch {
+    #[cfg(test)]
     fn height(&self, x: f32, z: f32) -> Option<f32> {
         self.surface(x, z).map(|(height, _)| height)
     }

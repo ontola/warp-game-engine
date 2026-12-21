@@ -459,7 +459,7 @@ mod tests {
         let projection=Mat4::perspective_infinite_reverse_rh(std::f32::consts::FRAC_PI_2,1.0,0.1);
         let view=MotionView {key:1,size:(N,N),inverse_jittered_view_proj:projection.inverse(),view_proj:projection,camera:Vec3::ZERO,
             split:false,grass_detail:Default::default(),reset:false};
-        let mut frame=|clear:bool|{
+        let frame=|clear:bool|{
             let mut encoder=gpu.device.create_command_encoder(&Default::default());
             if clear {let _pass=encoder.begin_render_pass(&wgpu::RenderPassDescriptor {label:None,color_attachments:&[],
                 depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment {view:&depth,depth_ops:Some(wgpu::Operations {load:wgpu::LoadOp::Clear(0.01),store:wgpu::StoreOp::Store}),stencil_ops:None}),

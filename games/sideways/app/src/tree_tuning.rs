@@ -60,8 +60,6 @@ pub struct Report {
 }
 
 use crate::plant_population::card_trees::{keep_share, root_rank};
-#[cfg(test)]
-use crate::plant_population::card_trees::grove_noise;
 fn scale_of(instance:&GpuInstance)->Result<[f32;2],String> {
     let x=glam::Vec3::new(instance.rows[0][0],instance.rows[1][0],instance.rows[2][0]);
     let y=glam::Vec3::new(instance.rows[0][1],instance.rows[1][1],instance.rows[2][1]);

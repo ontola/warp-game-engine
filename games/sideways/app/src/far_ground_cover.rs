@@ -32,6 +32,7 @@ struct PhotoProfile {
     shading: [[f32; 4]; 4],
 }
 
+#[cfg(test)]
 fn photo_profile(photo: &image::RgbaImage) -> Result<PhotoProfile, String> {
     photo_profile_with_vegetation(photo, Default::default())
 }

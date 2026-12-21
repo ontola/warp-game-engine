@@ -37,8 +37,8 @@ impl CullTables {
         }
         let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("cull tables"), size: end,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        let header = [(regions[0] / 4) as u32, (regions[1] / 4) as u32, (regions[2] / 4) as u32, (regions[3] / 16) as u32,
-            (sources[MEMBERS].size() / 4) as u32, (regions[4] / 16) as u32, (regions[5] / 16) as u32, instances];
+        let header = [(regions[TREE] / 4) as u32, (regions[MEMBERS] / 4) as u32, (regions[SUN_OWNERS] / 4) as u32, (regions[GROUPS] / 16) as u32,
+            (sources[MEMBERS].size() / 4) as u32, (regions[MATERIALS] / 16) as u32, (regions[REPLACEMENT] / 16) as u32, instances];
         gpu.queue.write_buffer(&buffer, 0, bytemuck::cast_slice(&header));
         let tables = CullTables { buffer, regions };
         let mut enc = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("cull table copies") });

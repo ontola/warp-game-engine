@@ -72,9 +72,6 @@ impl WheelEffects {
             births_expired: 0, births_dropped: 0, marks_dropped: 0, stale_contacts: 0,
             discontinuities: 0, ignored_cars: 0, births_uploaded: 0, marks_uploaded: 0, track_stats: None }
     }
-    /// Keep the constructor's A/B setting across lifecycle resets.
-    pub fn reset(&mut self, seed: u64) { *self = Self::with_enabled(seed, self.enabled); }
-
     /// Observe only after a real 120 Hz simulation step. Duplicate observations
     /// (pause, F12, split views) preserve both age and pending upload records.
     pub fn step(&mut self, race: &Race) {
@@ -179,9 +176,9 @@ impl WheelEffects {
         self.births_expired += (before-self.births.len()) as u64;
     }
     pub fn simulation_time(&self) -> f64 { self.last.map_or(0.0, |tick| tick.frame as f64 / HZ) }
-    pub fn births(&self) -> &[Birth] { &self.births }
-    pub fn marks(&self) -> &[Stamp] { &self.marks }
+    #[cfg(test)]
     pub fn clear_uploads(&mut self) { self.births.clear(); self.marks.clear(); }
+    #[cfg(test)]
     pub fn take_reset(&mut self) -> bool { std::mem::take(&mut self.reset_pending) }
 
     fn presentation_time(&mut self, alpha: f64) -> f64 {

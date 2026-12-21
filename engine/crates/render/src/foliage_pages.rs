@@ -76,7 +76,9 @@ impl VoxelPage {
     }
     fn index_words(&self)->usize {self.indices.len()+self.splat_bricks.len()*4}
     /// Cell size, then words of directory, brick records and splat bricks, then cells (diagnostics).
+    #[cfg(test)]
     pub(crate) fn sizes(&self)->(f32,[usize;4]) {(self.level.origin_cell[3],[self.directory,self.indices.len()-self.directory,self.splat_bricks.len()*4,self.cells.len()])}
+    #[cfg(test)]
     pub(crate) fn grouped(mut self)->Self {self.group_splats();self}
     /// Materialize a page at independent physical arena offsets. All address
     /// arithmetic is checked before returning any upload payload.

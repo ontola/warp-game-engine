@@ -197,18 +197,13 @@ impl Mass {
         for i in 0..6 { self.normal[i] += b.normal[i];
             for j in 0..3 { self.vectors[i][j] += b.vectors[i][j]; } }
     }
-    /// The parts of `sample` that do not depend on the normal, for `area` of
+    /// The parts of a sample that do not depend on the normal, for `area` of
     /// samples on one triangle at once.
     fn flat(&mut self, area: f64, directional: [f64; 13], material: &Material, projection_scale: f64) {
         self.area += area; self.roughness += area * f64::from(material.roughness);
         if material.flags & THIN_FOLIAGE != 0 { self.leaf += area; }
         for i in 0..13 { self.directional[i] += area * directional[i] * projection_scale; }
         for i in 0..3 { self.color[i] += area * f64::from(material.tint[i]); }
-    }
-    #[cfg(test)]
-    fn sample(&mut self, area: f64, directional: [f64; 13], normal: DVec3, material: &Material, projection_scale: f64) {
-        self.flat(area, directional, material, projection_scale);
-        self.lobes(area, normal, material);
     }
     /// The normal lobes of one sample.
     fn lobes(&mut self, area: f64, normal: DVec3, material: &Material) {

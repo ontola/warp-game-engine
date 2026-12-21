@@ -558,6 +558,7 @@ impl ParticleRenderer {
     }
 
     /// Explicit validation only: every particle and the live count.
+    #[cfg(test)]
     pub fn read_back(&self, gpu: &Gpu) -> Result<(Vec<Particle>, u32), String> {
         let bytes = self.capacity as u64 * std::mem::size_of::<Particle>() as u64;
         let read = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("gpu particles readback"), size: bytes + 16,

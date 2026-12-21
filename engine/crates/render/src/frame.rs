@@ -1998,6 +1998,7 @@ fn sky_vis_bindings() -> [Vec<(u32, wgpu::BindingType)>; 2] {
 
 /// Every compute pipeline layout built from shade's module, by its groups'
 /// bindings (the clustered light group, 2, holds buffers only).
+#[cfg(test)]
 fn shade_compute_layouts() -> Vec<(&'static str, Vec<Vec<(u32, wgpu::BindingType)>>)> {
     let [sky_in, sky_out] = sky_vis_bindings();
     vec![
@@ -2011,6 +2012,7 @@ fn shade_compute_layouts() -> Vec<(&'static str, Vec<Vec<(u32, wgpu::BindingType
 /// The most storage textures any of shade's pipeline layouts makes visible
 /// to one stage. WebGPU counts every one a layout binds, used or not;
 /// wgpu's default (and portable) limit is 4.
+#[cfg(test)]
 pub(crate) fn shade_storage_textures() -> u32 {
     shade_compute_layouts().iter().flat_map(|(_, groups)| {
         let all: Vec<wgpu::BindGroupLayoutEntry> = groups.iter().flat_map(|g| layout_entries(g)).collect();

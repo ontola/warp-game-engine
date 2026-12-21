@@ -171,6 +171,7 @@ const SPECIES: [Species; 6] = [
     },
 ];
 
+#[cfg(test)]
 pub fn catalogue() -> &'static [Species] {
     &SPECIES
 }
