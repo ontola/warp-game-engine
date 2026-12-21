@@ -39,6 +39,7 @@ pub mod emulate;
 mod frame_log;
 pub mod profile;
 pub mod frame_rate;
+pub mod machine;
 pub mod back_chord;
 pub mod bench;
 #[cfg(any(target_arch = "wasm32", test))]
@@ -1185,6 +1186,8 @@ impl Shell<'_> {
             self.fps = self.rate.fps();
             self.last_scene = Instant::now();
             self.scene_frames += 1;
+            // Play time and fps per hardware for Splitscreen Club (perf.rs).
+            splitscreen_club::perf::frame(size);
         }
         self.loop_frames += 1;
         let mut frame = Frame { gpu: &live.gpu, size, dt, alpha: (self.acc / step).clamp(0.0, 1.0), split, scene_fps: self.fps, scene_worst_ms: self.rate.worst_ms(), focused: self.focused, hdr: live.hdr.then_some(live.display), stream_generated_textures: true, renderer: &mut live.renderer };
@@ -1736,6 +1739,7 @@ impl ApplicationHandler for Shell<'_> {
             println!("{} startup: window {made} ms, instance and surface {} ms, adapter and device {} ms, swapchain and presenter {} ms", manners::stamp(), surfaced - made, devised - surfaced, t.elapsed().as_millis() - devised);
             println!("{} GPU {} ({}), {}x{}", manners::stamp(), live.gpu.info.name, live.gpu.info.backend, size.width, size.height);
             load_report::set_device(&live.gpu.info.name, &format!("{:?}", live.gpu.info.backend));
+            machine::describe(&live.gpu.info.name);
             let refresh = window.current_monitor().and_then(|m| m.refresh_rate_millihertz()).map(|mhz| f64::from(mhz) / 1000.0);
             self.screen_refresh_hz = refresh;
             let target = match self.debug.target_fps() {

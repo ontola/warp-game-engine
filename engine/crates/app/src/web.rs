@@ -1927,6 +1927,7 @@ impl Shell {
         live.out.draw(&live.gpu, renderer, &draw, size, split, &view, height)?;
         if let Some(done) = CAPTURE.with(|c| c.borrow_mut().take()) { capture(&live.gpu, &texture.texture, done); }
         live.gpu.queue.present(texture);
+        splitscreen_club::perf::frame(size);
         self.frames += 1;
         // Where "Preparing graphics" goes: the scene built on this thread,
         // then the browser compiling what it asked for (first frame below).
@@ -2134,6 +2135,7 @@ async fn setup(window: Arc<Window>) -> Result<Live, String> {
     let [bw, bh] = backing([size.width.max(1), size.height.max(1)]);
     if query_param("gputime").as_deref() == Some("on") { render::gpu::set_web_timestamps(true); }
     let (gpu, mut config, _adapter) = Gpu::for_surface_async(&instance, &surface, bw, bh).await?;
+    crate::machine::describe(&gpu.info.name);
     // The canvas can be copied from ([`capture_frame`]).
     config.usage |= wgpu::TextureUsages::COPY_SRC;
     surface.configure(&gpu.device, &config);

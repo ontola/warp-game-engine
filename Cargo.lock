@@ -1737,6 +1737,7 @@ dependencies = [
  "sideways-web",
  "spaceracer-app",
  "spellstorm-app",
+ "splitscreen-club",
  "warp",
  "wasm-bindgen",
  "wasm-bindgen-futures",

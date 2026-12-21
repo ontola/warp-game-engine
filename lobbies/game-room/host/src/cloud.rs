@@ -562,7 +562,11 @@ fn snapshot(h: &Host) -> Value {
     }).collect();
     let current = if session.is_null() { h.loading.clone().map(Value::from).unwrap_or(Value::Null) } else { session.clone() };
     let next = party["playlist"]["entries"].get(0).map(|e| e["game"].clone()).unwrap_or(Value::Null);
-    json!({"seats": h.cloud.seats, "discovery": {"games": games, "playlist": party["playlist"], "session": party["active_session"],
+    // The session with its clock (play time, frames per hardware) for the
+    // cloud's insights, as the native host's daemon sends it.
+    let mut active = party["active_session"].clone();
+    if let Some(d) = active["id"].as_str().and_then(splitscreen_club::perf::diagnostics) { active["diagnostics"] = d; }
+    json!({"seats": h.cloud.seats, "discovery": {"games": games, "playlist": party["playlist"], "session": active,
         "current": current, "next": next, "acknowledged": h.cloud.acknowledged}, "activity": h.activity, "idle": h.cloud.idle(),
         "open": open_to_strangers(&h.cloud.room_code)})
 }

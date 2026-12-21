@@ -16,6 +16,7 @@ pub mod lobby;
 pub mod artwork;
 pub mod party;
 pub mod load;
+pub mod perf;
 
 const STALE: Duration = Duration::from_millis(250);
 const BUTTON_MASK: u16 = 0x3fff;
@@ -406,6 +407,11 @@ impl Client {
             // Input-only messages still coalesce, using their receipt times.
             if !commands.is_empty() { break; }
         }
+        // The session's clock (perf.rs): play time and frames per hardware,
+        // sent to the host every 10 s of play like the Godot and Bevy SDKs.
+        let phase = match self.state.phase.as_str() { "running" => perf::Phase::Running, "paused" => perf::Phase::Paused, _ => perf::Phase::Other };
+        perf::session(&self.state.session, phase);
+        if self.state.connected && let Some(msg) = perf::due() { let _ = self.send_json(msg); }
         commands
     }
 

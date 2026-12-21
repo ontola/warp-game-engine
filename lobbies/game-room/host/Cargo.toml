@@ -21,6 +21,7 @@ app = { path = "../../../engine/crates/app" }
 game-room = { path = ".." }
 game-room-sim = { path = "../sim" }
 app = { path = "../../../engine/crates/app" }
+splitscreen-club = { path = "../../../engine/crates/splitscreen-club" }
 render = { path = "../../../engine/crates/render" }
 warp = { path = "../../../engine/crates/warp" }
 script = { path = "../../../engine/crates/script" }
@@ -46,6 +47,7 @@ web-sys = { version = "0.3", features = ["Window", "Document", "Element", "DomRe
 game-room = { path = ".." }
 game-room-sim = { path = "../sim" }
 app = { path = "../../../engine/crates/app" }
+splitscreen-club = { path = "../../../engine/crates/splitscreen-club" }
 render = { path = "../../../engine/crates/render", features = ["phone"] }
 warp = { path = "../../../engine/crates/warp" }
 script = { path = "../../../engine/crates/script" }

@@ -1037,6 +1037,7 @@ fn on_window(window: NativeWindow) -> Result<(), String> {
     surface.configure(&gpu.device, &config);
     log(&format!("GPU: {} ({:?}), {}x{}, {:?}", gpu.info.name, gpu.info.backend, config.width, config.height, config.format));
     crate::load_report::set_device(&gpu.info.name, &format!("{:?}", gpu.info.backend));
+    crate::machine::describe(&gpu.info.name);
     direct_draws(&gpu.info.name);
     let limits = gpu.device.limits();
     log(&format!("{} storage buffers, {} sampled textures per shader stage", limits.max_storage_buffers_per_shader_stage, limits.max_sampled_textures_per_shader_stage));
@@ -1411,6 +1412,7 @@ impl Shell {
         if let Some(done) = CAPTURE.with(|c| c.borrow_mut().take()) { capture(&live.gpu, &texture.texture, done); }
         let t_present = Instant::now();
         live.gpu.queue.present(texture);
+        splitscreen_club::perf::frame(size);
         // A frame that stalls (a renderer made on a helper thread froze the
         // room, round 32): where it waited.
         let whole = tick_ms + draw_ms + ms(t_out);

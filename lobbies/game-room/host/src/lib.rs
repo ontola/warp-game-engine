@@ -227,6 +227,9 @@ pub mod page {
         // One id per session, kept over pause and resume (the cloud's insights count it).
         let id = match &h.party["active_session"] { s if game.is_some_and(|g| s["game"] == g) => s["id"].clone(), _ => json!(super::cloud::uuid()) };
         h.party["active_session"] = match game { Some(g) => json!({"id": id, "game": g, "phase": phase}), None => Value::Null };
+        // Its clock: play time and frames per hardware, sent with the poll (cloud.rs).
+        let clock = match phase { "running" => splitscreen_club::perf::Phase::Running, "paused" => splitscreen_club::perf::Phase::Paused, _ => splitscreen_club::perf::Phase::Other };
+        splitscreen_club::perf::session(if game.is_some() { id.as_str().unwrap_or_default() } else { "" }, clock);
         h.dirty = true;
         h.cloud.refresh = true;
     }

@@ -38,6 +38,7 @@ and session notes are in the [development log](log/README.md).
 | [Store preview clips](store-previews.md) | A game's five-second store clip from a recipe in its folder, rendered on the GPU and published through the API with a publishing key. |
 | [Parenting and attachment points](parenting.md) | Luau entities, native model sockets and posed instance groups. |
 | [Loading progress and load times](loading-progress.md) | How a game's loading bar is measured per step (renderer sections included, cold and warm apart) and how load times reach Sentry. |
+| [Play time and fps per hardware](play-stats.md) | What every Splitscreen Club session reports about itself (play and pause time, frames, slow frames, the machine) and where it is read. |
 | [Making a game](making-a-game.md) | The `app::Game` trait, the loop, building a scene, costs and gotchas. Starts from the `hello` example. |
 | [The game kit](kit.md) | `require("kit/...")` in any Luau game: controllers (platformer, walker, third person, kart), camera rigs, HUD, round flow, bots, timers. Templates built on it (`warp new --template`). |
 | [Games in Luau: the warp executable](warp-cli.md) | `warp new`, `run`, `script`, `serve`, `check`: a game of Luau scripts, sound patches and glTF assets with hot reload and live MCP control. The Luau game API. |
