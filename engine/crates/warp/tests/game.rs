@@ -1518,6 +1518,36 @@ fn street_crowd_updates_two_couches_without_restarting_a_walk() {
 /// starts the deal, a phone plays its turn, and a phone that leaves never
 /// pauses the table: after 20 seconds its turn checks or folds.
 #[test]
+fn pocket_aces_keeps_both_faces_private_on_a_fold() {
+    let dir = repo().join("games/pocket-aces");
+    let mut g = LuaGame::load(&dir, &Overrides { players: Some(2), ..Default::default() }, None).unwrap();
+    g.echo = false;
+    let idle = [Controls::default(), Controls::default()];
+    g.tick(&idle);
+    for player in state(&g)["players"].as_array().unwrap() {
+        let id = player["id"].as_u64().unwrap();
+        g.command_line(&format!("phone {id} on")).unwrap();
+        g.command_line(&format!(r#"phone {id} {{"action":"ready","ready":true}}"#)).unwrap();
+    }
+    for _ in 0..180 { g.tick(&idle); }
+    let snapshot = state(&g);
+    let hand = &snapshot["state"]["g"];
+    assert_eq!(hand["players"].as_array().unwrap().len(), 2);
+    let turn = hand["turn"].as_u64().unwrap() as usize;
+    let id = hand["players"][turn - 1]["id"].as_u64().unwrap();
+    let rev = &hand["revision"];
+    // Both pockets must use the double-backed props through the muck
+    // animation, including the winner of an uncontested pot.
+    let masks = "lua local n=0 for _,a in state.card_anim do if a.mask then n+=1 end end return n";
+    assert_eq!(g.command_line(masks).unwrap().trim(), "4");
+    g.command_line(&format!(r#"phone {id} {{"action":"fold","revision":{rev}}}"#)).unwrap();
+    for _ in 0..12 { g.tick(&idle); }
+    assert_eq!(state(&g)["state"]["g"]["over"], json!(true));
+    assert_eq!(g.command_line(masks).unwrap().trim(), "4");
+    assert_eq!(state(&g)["errors"], json!([]));
+}
+
+#[test]
 fn pocket_aces_rules_and_phones() {
     let dir = repo().join("games/pocket-aces");
     let mut g = LuaGame::load(&dir, &Overrides { players: Some(2), ..Default::default() }, None).unwrap();

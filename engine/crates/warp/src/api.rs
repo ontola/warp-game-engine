@@ -2082,6 +2082,25 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             let Some(p) = c.humans.people.get_mut(&id) else { return Ok(false) };
             p.seated(&mode, seconds, yaw, speaking, height).map_err(rt)
         })),
+        ("at_table", f!(core, move |_, (id, seconds, height, opts): (u32, f32, f32, Table)| {
+            let mut a = crate::humans::TablePose::default();
+            for (key, value) in options(&opts, &["head", "eyes", "lean", "lift", "reach", "smile", "brow"], "humans.at_table")? {
+                match key.as_str() {
+                    "head" => a.head = vec3(&value, "head")?,
+                    "eyes" => a.eyes = vec3(&value, "eyes")?,
+                    "lean" => a.lean = number(&value, "lean")?,
+                    "lift" => a.lift = number(&value, "lift")?,
+                    "reach" => a.reach = number(&value, "reach")?,
+                    "smile" => a.smile = number(&value, "smile")?,
+                    "brow" => a.brow = number(&value, "brow")?,
+                    _ => unreachable!(),
+                }
+            }
+            let mut c = lock(&core);
+            sim(&c, "humans.at_table")?;
+            let Some(p) = c.humans.people.get_mut(&id) else { return Ok(false) };
+            p.at_table(seconds, height, a).map_err(rt)
+        })),
         ("voice", f!(core, move |_, (id, level): (u32, f32)| {
             let mut c = lock(&core);
             sim(&c, "humans.voice")?;

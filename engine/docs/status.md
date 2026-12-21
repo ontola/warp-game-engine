@@ -25,6 +25,10 @@ use the existing replicated pose, progress and target fields.
 
 ## Warp Humans
 
+[Pocket Aces](../../games/pocket-aces) opts into
+[`humans.at_table`](warp-humans.md#seated-activities-in-luau). Seated players
+can lift cards, reach forward, glance at a neighbour, smile and raise one brow.
+
 The [portrait study](../../games/human-portraits) and Donut Patrol's local
 and resident pools opt into [correlated anatomy](warp-humans.md#correlated-adult-profiles).
 Eight optional shape factors fit in four bytes. Close actors can select

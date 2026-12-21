@@ -118,6 +118,10 @@ struct Expression {
 /// Normalized presentation weights over a person's resting expression.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct FaceMood {
+    /// Eye yaw, downward pitch in the head's frame (radians), and influence.
+    pub focus: Vec3,
+    /// Signed asymmetric brow lift, -1..1.
+    pub brow: f32,
     pub greeting: f32,
     pub strain: f32,
     pub flinch: f32,
@@ -130,6 +134,8 @@ impl FaceMood {
     pub fn lerp(self, to: Self, alpha: f32) -> Self {
         let mix = |a: f32, b: f32| a + (b - a) * alpha;
         Self {
+            focus: self.focus.lerp(to.focus, alpha),
+            brow: mix(self.brow, to.brow),
             greeting: mix(self.greeting, to.greeting),
             strain: mix(self.strain, to.strain),
             flinch: mix(self.flinch, to.flinch),
@@ -154,11 +160,21 @@ impl Expression {
             // Draw the corners in slightly as the jaw drops, keeping the smile.
             let speech = Vec3::new(-0.0014 * side, 0., 0.0007) * voice;
             self.corners[i] = (self.corners[i].lerp(smile, joy).lerp(grimace, strain) + speech) * (1. - asleep);
-            self.brows[i] = (self.brows[i] + Vec3::Y * (0.0015 * joy - 0.0019 * strain)) * (1. - asleep);
+            let lift = (side * mood.brow).clamp(-1., 1.);
+            let arch = 0.004 * lift.max(0.) + 0.001 * lift.min(0.);
+            self.brows[i] = (self.brows[i] + Vec3::Y * (0.0015 * joy - 0.0019 * strain + arch)) * (1. - asleep);
         }
         let squeeze = (0.08 * joy + 0.18 * strain + 0.74 * flinch).min(1.);
         self.closure += (1. - self.closure) * (squeeze + (1. - squeeze) * asleep);
         self.gaze = self.gaze.slerp(Quat::IDENTITY, asleep.max(flinch).max(0.8 * joy));
+        if mood.focus.z > 0. {
+            let weight = mood.focus.z.min(1.) * (1. - asleep.max(flinch));
+            let down = mood.focus.y.clamp(-0.25, 0.36);
+            let aim = Quat::from_rotation_y(mood.focus.x.clamp(-0.44, 0.44)) * Quat::from_rotation_x(down);
+            self.gaze = self.gaze.slerp(aim, weight);
+            // The upper lid follows a downward glance without interrupting blinks.
+            self.closure += (1. - self.closure) * down.max(0.) * 0.75 * weight;
+        }
         self
     }
 }
@@ -1252,6 +1268,23 @@ mod fit_tests {
         assert!((0.007..0.0111).contains(&drop), "{drop}");
         pat(&mut loud, 0.);
         assert_eq!(loud, quiet);
+    }
+
+    #[test]
+    fn directed_gaze_keeps_blinks_and_lifts_one_brow() {
+        let mood = FaceMood { focus: Vec3::new(0.28, 0.22, 1.), brow: 1., ..Default::default() };
+        let mut blink = false;
+        for i in 0..360 {
+            let t = i as f32 / 60.;
+            let rest = expression(0.37, t);
+            let aimed = expression(0.37, t).react(mood, 0.37);
+            let direction = aimed.gaze * Vec3::Z;
+            assert!(direction.x > 0.25 && direction.y < -0.2);
+            assert!(aimed.brows[1].y > rest.brows[1].y && aimed.brows[0].y < rest.brows[0].y);
+            assert!(aimed.closure >= rest.closure);
+            blink |= aimed.closure > 0.99;
+        }
+        assert!(blink);
     }
 
     #[test]

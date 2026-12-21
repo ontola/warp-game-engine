@@ -48,6 +48,23 @@ The game places props such as the phone using
 from `"sit"` clears the activity. The function returns false if the actor
 is missing or no longer seated.
 
+For a seated actor at a table, call `humans.at_table(id, seconds, height, pose)`
+each tick. It uses the same seat height, clock and release behaviour as
+`humans.seated`. Each field in the pose table defaults to zero.
+
+- Set `head` to a vector of yaw, downward pitch and roll in radians. Set
+  `eyes` to extra yaw and downward pitch relative to the head, with zero
+  in the third component. Blinks continue while the actor looks down.
+- Use `smile` from 0 to 1 and `brow` from -1 to 1. Its sign selects the
+  eyebrow to raise.
+- Set `lean` in radians. Increase `lift` from 0 to 1 to raise the right
+  hand toward the face. Increase `reach` from 0 to 1 to extend the left
+  hand across the table. Read `humans.joint(id, "hand_r")` afterwards
+  to place a prop.
+
+The [Pocket Aces example](../../games/pocket-aces/lib/acting.module.luau)
+turns the eyes first and eases the head toward the same target.
+
 ## Stadium playtest
 
 Play a full desktop Growing Guns match with one local player, three bots and the procedural spectators:

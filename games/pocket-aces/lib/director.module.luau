@@ -40,11 +40,24 @@ function D.frame(d, seats): (vector, vector, number)
 			local inward = -s.dir
 			local side = v(inward.z, 0, -inward.x)
 			local lean = if d.variant == 0 then 1 elseif d.variant == 1 then -1 else 0.4
-			local dist = lerp(1.25, 0.95, t)
-			if kind == "react" then dist = lerp(1.5, 1.35, t) end
-			local cam = head + inward * dist + side * lean * lerp(0.42, 0.3, t) + v(0, lerp(-0.06, -0.12, t), 0)
-			local fov = if kind == "winner" then lerp(30, 24, t) else 28
-			return cam, head + v(0, -0.03, 0), fov
+			-- At a bend in the rail, share the frame with a neighbour.
+			-- Across the table, favour the active player and leave look room.
+			local partner = seats[d.partner]
+			if partner and partner ~= s and kind ~= "winner" then
+				local other = partner.head or partner.pos + v(0, 1.2, 0)
+				local span = other - head
+				if vector.magnitude(span) < 2.05 and vector.dot(s.dir, partner.dir) > -0.6 then
+					local axis = vector.normalize(v(span.x, 0, span.z))
+					local normal = v(axis.z, 0, -axis.x)
+					if vector.dot(normal, inward) < 0 then normal = -normal end
+					local middle = (head + other) * 0.5
+					local cam = middle + normal * lerp(2.22, 2.05, t) + axis * lerp(0.12, 0.34, t)
+					return cam + v(0, 0.05, 0), middle - axis * 0.07 - v(0, 0.20, 0), 38
+				end
+				lean = if vector.dot(span, side) > 0 then -1 else 1
+			end
+			local cam = head + inward * lerp(1.92, 1.68, t) + side * lean * lerp(0.74, 0.61, t)
+			return cam + v(0, 0.04, 0), head - side * lean * 0.16 - v(0, 0.18, 0), 32
 		end
 	elseif kind == "shoulder" then
 		local s = seats[d.subject]
@@ -66,9 +79,9 @@ function D.frame(d, seats): (vector, vector, number)
 	end
 	-- Wide: a slow crane round the table.
 	local a = math.rad(lerp(-18, 18, t) + (d.variant - 1) * 40)
-	local radius = lerp(3.6, 3.3, t)
-	local cam = v(math.sin(a) * radius, lerp(2.3, 2.1, t), math.cos(a) * radius)
-	return cam, v(0, 0.9, -0.1), 40
+	local radius = lerp(3.05, 2.82, t)
+	local cam = v(math.sin(a) * radius, lerp(2.02, 1.87, t), math.cos(a) * radius)
+	return cam, v(0, 0.94, -0.16), 39
 end
 
 function D.tick(d, dt: number)

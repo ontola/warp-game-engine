@@ -341,12 +341,39 @@ impl Default for Hold {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SeatedActivity { Rest, Chat, Phone, Type, Cat, Hold, Ride }
+enum SeatedActivity { Rest, Chat, Phone, Type, Cat, Hold, Ride, Table }
+
+/// Continuous controls for sitting at a desk or table. Head and eyes are
+/// separate so the eyes can acquire a target before the body turns.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct TablePose {
+    pub head: Vec3,
+    pub eyes: Vec3,
+    pub lean: f32,
+    pub lift: f32,
+    pub reach: f32,
+    pub smile: f32,
+    pub brow: f32,
+}
+
+impl TablePose {
+    fn lerp(self, to: Self, alpha: f32) -> Self {
+        let mix = |x: f32, y: f32| x + (y - x) * alpha;
+        Self {
+            head: self.head.lerp(to.head, alpha),
+            eyes: self.eyes.lerp(to.eyes, alpha),
+            lean: mix(self.lean, to.lean), lift: mix(self.lift, to.lift),
+            reach: mix(self.reach, to.reach), smile: mix(self.smile, to.smile),
+            brow: mix(self.brow, to.brow),
+        }
+    }
+}
 
 /// Authored chair height in metres. The game supplies the resident's clock,
 /// independent of which actor slot a returning visitor sees.
 #[derive(Clone, Copy, Debug)]
 struct Seated {
+    table: TablePose,
     activity: SeatedActivity,
     seconds: f32,
     gaze: f32,
@@ -359,6 +386,7 @@ impl Seated {
         let Some(p) = previous else { return self };
         if self.activity != p.activity || (self.seconds-p.seconds).abs() > 0.5 { return self; }
         Self {
+            table: p.table.lerp(self.table, alpha),
             seconds: p.seconds + (self.seconds - p.seconds) * alpha,
             gaze: p.gaze + (self.gaze - p.gaze) * alpha,
             speaking: p.speaking + (self.speaking - p.speaking) * alpha,
@@ -442,6 +470,12 @@ impl Person {
 
     fn face_mood(&self, alpha: f32) -> FaceMood {
         let mut mood = self.prev_mood.lerp(self.mood, alpha);
+        if let Some(s) = self.seated.filter(|s| s.activity == SeatedActivity::Table) {
+            let a = s.sample(self.prev_seated, alpha).table;
+            mood.greeting = a.smile;
+            mood.brow = a.brow;
+            mood.focus = Vec3::new(a.eyes.x, a.eyes.y, 1.);
+        }
         if self.pose == "pat" {
             // Borrow the smile and narrower lids, without the body sway
             // or residual arm wave that a full greeting would trigger.
@@ -465,8 +499,26 @@ impl Person {
             return Err("humans.seated needs finite motion values and a seat height of 0.25..0.85 metres".into());
         }
         if self.pose != "sit" { return Ok(false); }
-        self.seated = Some(Seated {activity, seconds, gaze:gaze.clamp(-1.35,1.35),
+        self.seated = Some(Seated {activity, table: TablePose::default(), seconds, gaze:gaze.clamp(-1.35,1.35),
             speaking:speaking.clamp(0.,1.), height});
+        Ok(true)
+    }
+
+    pub(crate) fn at_table(&mut self, seconds: f32, height: f32, mut a: TablePose) -> Result<bool, String> {
+        if !a.head.is_finite() || !a.eyes.is_finite()
+            || ![seconds, height, a.lean, a.lift, a.reach, a.smile, a.brow].into_iter().all(f32::is_finite)
+            || !(0.25..=0.85).contains(&height) {
+            return Err("humans.at_table needs finite values and seat height 0.25..0.85 m".into());
+        }
+        if self.pose != "sit" { return Ok(false); }
+        a.head = a.head.clamp(Vec3::new(-1.35, -0.5, -0.35), Vec3::new(1.35, 0.85, 0.35));
+        a.lean = a.lean.clamp(-0.16, 0.4);
+        a.lift = a.lift.clamp(0., 1.);
+        a.reach = a.reach.clamp(0., 1.);
+        a.smile = a.smile.clamp(0., 1.);
+        a.brow = a.brow.clamp(-1., 1.);
+        self.seated = Some(Seated {activity: SeatedActivity::Table, table: a,
+            seconds, gaze: a.head.x, speaking: 0., height});
         Ok(true)
     }
 
@@ -483,6 +535,8 @@ impl Person {
         });
         let voice = line.unwrap_or(0.);
         let target = FaceMood {
+            focus: Vec3::ZERO,
+            brow: 0.,
             greeting: f32::from(self.pose == "wave"),
             voice,
             emphasis: (voice * 1.6).min(1.),
@@ -1312,6 +1366,7 @@ fn seated_idle(rig: &Rig, body: &Skeleton, p: &Person, s: Seated, palette: &mut 
     let breath = (1.44*t + 0.21*sway).sin();
     let mut gaze = s.gaze + 0.075 * sway;
     let mut pitch = 0.04;
+    let mut tilt = 0.;
     let mut lean = 0.065 + 0.035*(t*0.41).sin() + 0.011*breath;
     let mut right = Vec3::new(-0.145, 0.235, 0.22);
     let mut left = Vec3::new(0.15, 0.235, 0.22);
@@ -1390,6 +1445,23 @@ fn seated_idle(rig: &Rig, body: &Skeleton, p: &Person, s: Seated, palette: &mut 
             support = Quat::from_rotation_y(-0.44) * Quat::from_rotation_x(0.27 - 0.30*accent)
                 * Quat::from_rotation_z(0.65 - 0.27*accent);
         }
+        SeatedActivity::Table => {
+            let a = s.table;
+            gaze = a.head.x;
+            lean = a.lean + 0.012 * breath + 0.09 * a.reach;
+            pitch = a.head.y - 0.4 * lean;
+            tilt = a.head.z;
+            // Rest wrists at the edge, draw a small object up in the right
+            // hand and extend the free hand across the surface.
+            right = Vec3::new(-0.165, 0.405, 0.371).lerp(
+                Vec3::new(-0.082, 0.535 + 0.008 * breath, 0.302), a.lift);
+            left = Vec3::new(0.175 + 0.042 * sway, 0.409, 0.386 + 0.025 * sway).lerp(
+                Vec3::new(0.094, 0.387, 0.596), a.reach);
+            left.y += 0.058 * (PI * a.reach).sin();
+            palm = Quat::from_rotation_y(0.24) * Quat::from_rotation_x(-0.12 - 0.76 * a.lift)
+                * Quat::from_rotation_z(-0.32 - 0.64 * (1. - a.lift));
+            support = Quat::from_rotation_x(-0.07 + 0.12 * a.reach) * support;
+        }
         SeatedActivity::Rest => { gaze += 0.21*(0.38*t).sin(); }
         SeatedActivity::Hold | SeatedActivity::Ride => { gaze = s.gaze; }
     }
@@ -1402,7 +1474,7 @@ fn seated_idle(rig: &Rig, body: &Skeleton, p: &Person, s: Seated, palette: &mut 
         * Quat::from_rotation_x(lean) * Quat::from_rotation_z(0.031*sway));
     let neck = palette[joint(Neck)].transform_point3(body.rest(Neck));
     turn(palette, &[joint(Neck),joint(Head)], neck,
-        Quat::from_rotation_y(gaze*0.72) * Quat::from_rotation_x(pitch-lean*0.6));
+        Quat::from_rotation_y(gaze*0.72) * Quat::from_rotation_x(pitch-lean*0.6) * Quat::from_rotation_z(tilt));
     if matches!(s.activity, SeatedActivity::Hold | SeatedActivity::Ride) { return; }
     let wrist = |v: Vec3| (v + Vec3::Y*s.height) / p.size;
     body.arms.apply(palette, wrist(right), wrist(left));
@@ -2214,6 +2286,31 @@ mod tests {
         assert!(min.x < -0.120 && max.x > -0.060, "{min:?}..{max:?}");
         assert!((0.81..0.845).contains(&min.y) && max.y - min.y > 0.026, "{min:?}..{max:?}");
         assert!(min.z > 0.38 && max.z < 0.445, "{min:?}..{max:?}");
+    }
+
+    #[test]
+    fn table_gestures_interpolate_and_release_with_the_seat() {
+        let cfg = BTreeMap::from([("guest".into(), HumanPool::default())]);
+        let mut h = Humans::new(&cfg);
+        let id = h.spawn("guest", Vec3::ZERO, 0.).unwrap().unwrap();
+        let p = h.people.get_mut(&id).unwrap();
+        let rest = TablePose::default();
+        assert!(!p.at_table(0., 0.47, rest).unwrap());
+        p.set_pose("sit".into());
+        assert!(p.at_table(0., 0.47, rest).unwrap());
+        let wrist = h.joint(id, "hand_r").unwrap();
+        h.tick_start();
+        let p = h.people.get_mut(&id).unwrap();
+        let lifted = TablePose { lift: 1., lean: 0.15, eyes: Vec3::new(0.24, 0.18, 0.),
+            head: Vec3::new(0.4, 0.2, 0.), smile: 0.8, brow: -0.5, ..rest };
+        assert!(p.at_table(0.016, 0.47, lifted).unwrap());
+        assert_eq!(p.face_mood(0.5).focus, Vec3::new(0.12, 0.09, 1.));
+        assert_eq!(p.face_mood(0.5).greeting, 0.4);
+        assert!(h.joint(id, "hand_r").unwrap().y > wrist.y + 0.11);
+        let p = h.people.get_mut(&id).unwrap();
+        assert!(p.at_table(0., 0.47, TablePose { brow: f32::NAN, ..rest }).is_err());
+        p.set_pose("walk".into());
+        assert_eq!(p.face_mood(1.).focus, Vec3::ZERO);
     }
 
     #[test]
