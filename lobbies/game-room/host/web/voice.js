@@ -19,10 +19,44 @@
 (() => {
   const q = new URLSearchParams(location.search);
   if (q.get('voice') === 'off' || q.get('online') === 'off' || q.get('cloud') === 'off' || !window.RTCPeerConnection || !navigator.mediaDevices) return;
-  const httpBase = (q.get('signal') || location.origin).replace(/^ws/, 'http').replace(/\/+$/, '');
-  const wsBase = httpBase.replace(/^http/, 'ws');
-  const follow = q.get('follow');
   const log = m => { try { window.warp?.log?.('voice: ' + m); } catch (e) {} console.info('voice: ' + m); };
+  // The signaling server: ?signal= (ws://, wss://, http://, https:// or a
+  // bare host, which gets wss://) or this page's origin. Anything else
+  // falls back to the origin, so the socket URL is always ws:// or wss://.
+  const signalBase = () => {
+    const raw = (q.get('signal') || '').trim();
+    for (const s of raw ? [/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : 'wss://' + raw, location.origin] : [location.origin]) {
+      try {
+        const u = new URL(s);
+        const ws = { 'http:': 'ws:', 'https:': 'wss:', 'ws:': 'ws:', 'wss:': 'wss:' }[u.protocol];
+        if (ws && u.host) return { ws: ws + '//' + u.host + u.pathname.replace(/\/+$/, ''), http: (ws === 'wss:' ? 'https:' : 'http:') + '//' + u.host + u.pathname.replace(/\/+$/, '') };
+      } catch (e) {}
+      if (raw && s !== location.origin) log('ignoring ?signal=: not a ws(s) or http(s) address');
+    }
+    return null;
+  };
+  const base = signalBase();
+  if (!base) { log('off: no signaling address for this page (' + location.protocol + ')'); return; }
+  const httpBase = base.http, wsBase = base.ws;
+  const follow = q.get('follow');
+  // A socket to the signaling server, or null when the browser refuses
+  // the address (SPLITSCREEN-BROWSER-HOST-1X: Chrome said "the provided URL
+  // is invalid" for a wss:// address, which native Chrome never words
+  // that way). Logs and reports the scheme and whether WebSocket is the
+  // browser's own, so the next report says which it was; voice stays off
+  // and the caller tries again later.
+  const socket = path => {
+    const url = wsBase + path;
+    try { return new WebSocket(url); } catch (e) {
+      const scheme = (/^([a-z][a-z0-9+.-]*):/i.exec(url) || [])[1] || 'none';
+      let native = 'unknown';
+      try { native = /\[native code\]/.test(Function.prototype.toString.call(window.WebSocket)) ? 'native' : 'replaced'; } catch (err) {}
+      const what = `socket refused: scheme ${scheme}, ${native} WebSocket, ?signal ${q.has('signal') ? 'set' : 'unset'}: ${e?.name || 'Error'}: ${e?.message || e}`;
+      log(what);
+      window.splitscreenReport?.('voice-socket', what, e?.stack, 'warning');
+      return null;
+    }
+  };
 
   // ---- ICE (the cloud's STUN and TURN, as the games use) ----
   let ice = null;
@@ -172,8 +206,15 @@
       sync();
       log(labelOf(id) + ' left');
     };
+    let refused = 0;
     const open = () => {
-      ws = new WebSocket(`${wsBase}/v1/signal/voice-${code}?role=host`);
+      ws = socket(`/v1/signal/voice-${code}?role=host`);
+      if (!ws) {
+        refused++;
+        setTimeout(() => { if (current === code) open(); }, Math.min(5000 * 2 ** refused, 120000));
+        return;
+      }
+      refused = 0;
       ws.onmessage = async ev => {
         let v; try { v = JSON.parse(ev.data); } catch (e) { return; }
         if (typeof v.left === 'number') return drop(v.left);
@@ -218,7 +259,8 @@
   const follower = code => {
     let ws, l = null, retry = 2000, making = null;
     const open = () => {
-      ws = new WebSocket(`${wsBase}/v1/signal/voice-${code}?role=follow`);
+      ws = socket(`/v1/signal/voice-${code}?role=follow`);
+      if (!ws) { setTimeout(open, retry); retry = Math.min(retry * 2, 30000); return; }
       ws.onmessage = async ev => {
         let v; try { v = JSON.parse(ev.data); } catch (e) { return; }
         if (typeof v.you === 'number') {

@@ -151,6 +151,13 @@ TURN comes from `/v1/ice`, as for the games. Nothing is recorded.
   `/play/?strangers=1` follows one of the first three at random, with a
   card for Next couch (`?not=` the current one) and Leave.
 
+If the browser refuses the signaling socket's address, voice.js stays off
+for that couch (the game goes on), tries again later, logs `voice: socket
+refused` with the scheme and whether `WebSocket` is the browser's own, and
+reports it once as `voice-socket` (a warning). voice.js accepts `?signal=`
+as ws(s)://, http(s):// or a bare host (gets wss://) and otherwise uses the
+page's origin.
+
 ## Not yet
 
 - **Vehicles, explosions (`fx.explosion`), plants, rooms,
