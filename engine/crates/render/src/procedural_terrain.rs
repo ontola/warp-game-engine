@@ -499,12 +499,15 @@ pub struct Settings {
     /// Seconds a patch takes to slide from the shape it replaced into its
     /// own after a change of detail (0: swap at once).
     pub morph_s: f32,
-    /// Only patches with cells up to this long (metres) slide: farther
-    /// ones change less than a pixel, and every sliding patch is rebuilt
-    /// each frame.
+    /// Only patches with cells up to this long (metres) slide. Unlimited by
+    /// default: a far patch's geometry changes by about a pixel, but its
+    /// snow and rock follow its vertices, so a far slope's snow line jumped
+    /// when its detail changed (Mancave alpine flight, 21 December).
     pub morph_max_cell: f32,
     /// At most this many patches slide at once (the finest first); the rest
-    /// swap at once. A fast flight changes thousands a second.
+    /// swap at once. A fast flight changes thousands a second. Each sliding
+    /// patch is rebuilt every frame: with 4096 the alpine flight's build
+    /// pass went from 0.10 to 0.34 ms (RTX 5070 Ti).
     pub morph_max_patches: usize,
 }
 
@@ -512,7 +515,7 @@ impl Default for Settings {
     // offscreen_factor 8 swung a 5K view between 4k and 12k patches as it
     // turned (6.9k new in one 30 degree step): mouse turns hitched.
     fn default() -> Self { Settings { cell_pixels: 24.0, error_pixels: 1.5, view_distance: 20000.0, finest: 1.0 / 16.0, root_level: 13,
-        offscreen_factor: 2.5, cone_margin_deg: 15.0, build_budget: 1024, reselect_m: 0.5, reselect_deg: 1.0, morph_s: 0.35, morph_max_cell: 2.0, morph_max_patches: 768 } }
+        offscreen_factor: 2.5, cone_margin_deg: 15.0, build_budget: 1024, reselect_m: 0.5, reselect_deg: 1.0, morph_s: 0.35, morph_max_cell: f32::INFINITY, morph_max_patches: 4096 } }
 }
 
 /// One camera as the LOD sees it.
@@ -659,17 +662,16 @@ pub struct ProceduralTerrain {
     pub settings: Settings,
     slots: HashMap<(Node, u32), u32>,
     free: Vec<u32>,
-    /// Multiplies the pixel thresholds when the views want more patches than
-    /// the pool holds; eases back towards 1 when there is room again.
-    lod: f32,
-    /// Centre height and geometric error per node: the field never changes,
-    /// and evaluating it was most of the per-frame selection time.
-    /// Node samples: this generation, then the previous one (see sample).
-    samples: std::cell::RefCell<[HashMap<Node, (f32, f32)>; 2]>,
+    /// Chooses the patches; None while it runs on the worker thread.
+    sel: Option<Selector>,
+    /// The background selection ([`Self::select_in_background`]).
+    worker: Option<SelectWorker>,
+    /// The last selection was made for another sun: choose again.
+    stale: bool,
     /// Patches built but not shown yet: slot and the instance that shows it.
     hidden: HashMap<(Node, u32), (u32, GpuInstance)>,
     /// Last balanced leaves and the stitch mask of each patch.
-    selection: Option<TerrainSelection>,
+    selection: Option<Arc<TerrainSelection>>,
     /// The selection whose patches are all built and shown: while it stands,
     /// a frame has nothing to plan.
     settled: Option<Arc<HashSet<(Node, u32)>>>,
@@ -686,6 +688,36 @@ struct TerrainSelection {
     leaves: HashSet<Node>,
     keys: Arc<HashSet<(Node, u32)>>,
     finest: u32,
+    /// Centre height of each leaf (for the patch's bounding sphere).
+    heights: HashMap<Node, f32>,
+    /// The threshold scale it was chosen at (Selector::lod).
+    lod: f32,
+}
+
+/// The patch selection: the views' quadtree, balanced and fitted to the
+/// pool. It owns the node sample cache, so it can run on a worker thread.
+struct Selector {
+    spec: TerrainSpec,
+    settings: Settings,
+    /// Sun direction used to select the current patch set.
+    sun: Option<Vec3>,
+    /// Multiplies the pixel thresholds when the views want more patches than
+    /// the pool holds; eases back towards 1 when there is room again.
+    lod: f32,
+    /// Centre height and geometric error per node: the field never changes,
+    /// and evaluating it was most of the per-frame selection time.
+    /// Node samples: this generation, then the previous one (see sample).
+    samples: std::cell::RefCell<[HashMap<Node, (f32, f32)>; 2]>,
+}
+
+/// What a background selection needs that can change between frames.
+struct SelectRequest { views: Vec<TerrainView>, settings: Settings, sun: Option<Vec3> }
+
+/// A thread that makes selections; at most one is in flight.
+struct SelectWorker {
+    requests: std::sync::mpsc::Sender<SelectRequest>,
+    results: std::sync::mpsc::Receiver<Arc<TerrainSelection>>,
+    pending: bool,
 }
 
 /// One frame of terrain changes: instance writes and patch builds.
@@ -707,10 +739,64 @@ const BUDGET: f32 = 0.9;
 impl ProceduralTerrain {
     pub fn new(spec: TerrainSpec, settings: Settings) -> Self {
         let instances = (0..spec.capacity).map(|slot| hidden_instance(&spec, slot)).collect();
-        ProceduralTerrain { sun: None, free: (0..spec.capacity).rev().collect(), instances, spec, settings, slots: HashMap::default(), lod: 1.0, samples: Default::default(),
+        let sel = Some(Selector { spec: spec.clone(), settings, sun: None, lod: 1.0, samples: Default::default() });
+        ProceduralTerrain { sun: None, free: (0..spec.capacity).rev().collect(), instances, spec, settings, slots: HashMap::default(), sel, worker: None, stale: false,
             hidden: HashMap::default(), selection: None, settled: None, morphs: HashMap::default(), clock: web_time::Instant::now() }
     }
 
+    /// Choose the patches on a worker thread from now on. A frame then plans
+    /// from the last finished selection while the next one is made, so the
+    /// shown patches trail a moving camera by a frame or two. Choosing took
+    /// 2 to 5 ms a frame flying over alpine terrain at 80 m/s, every frame
+    /// (Mancave, 21 December). Without threads (the web) it stays inline.
+    pub fn select_in_background(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(mut sel) = self.sel.take() else { return };
+            let (requests, rx) = std::sync::mpsc::channel::<SelectRequest>();
+            let (tx, results) = std::sync::mpsc::channel();
+            let mut last = self.selection.clone();
+            let spawned = std::thread::Builder::new().name("terrain select".into()).spawn(move || {
+                while let Ok(r) = rx.recv() {
+                    sel.settings = r.settings;
+                    sel.sun = r.sun;
+                    let s = Arc::new(sel.selection(&r.views, last.as_deref()));
+                    last = Some(s.clone());
+                    if tx.send(s).is_err() { break; }
+                }
+            });
+            if spawned.is_ok() { self.worker = Some(SelectWorker { requests, results, pending: false }); }
+            else {
+                // No thread: keep choosing inline, with a fresh cache.
+                self.sel = Some(Selector { spec: self.spec.clone(), settings: self.settings, sun: self.sun, lod: 1.0, samples: Default::default() });
+            }
+        }
+    }
+
+    fn cell(&self, level: u32) -> f32 { self.settings.finest * (1u32 << level) as f32 }
+    fn size(&self, level: u32) -> f32 { self.cell(level) * CELLS as f32 }
+
+    #[cfg(test)]
+    fn sample(&self, n: Node) -> (f32, f32) { self.sel.as_ref().unwrap().sample(n) }
+    #[cfg(test)]
+    fn wants_split(&self, n: Node, views: &[(TerrainView, (f32, f32))]) -> bool { self.sel.as_ref().unwrap().wants_split(n, views) }
+    #[cfg(test)]
+    fn select(&mut self, views: &[TerrainView]) -> HashSet<Node> { self.sync_selector().select(views) }
+    #[cfg(test)]
+    fn select_within_budget(&mut self, views: &[TerrainView]) -> HashSet<Node> { self.sync_selector().select_within_budget(views) }
+    #[cfg(test)]
+    fn lod(&self) -> f32 { self.sel.as_ref().unwrap().lod }
+
+    /// The inline selector with this frame's settings and sun.
+    fn sync_selector(&mut self) -> &mut Selector {
+        let sel = self.sel.as_mut().expect("selection runs on its worker");
+        sel.settings = self.settings;
+        sel.sun = self.sun;
+        sel
+    }
+}
+
+impl Selector {
     fn cell(&self, level: u32) -> f32 { self.settings.finest * (1u32 << level) as f32 }
     fn size(&self, level: u32) -> f32 { self.cell(level) * CELLS as f32 }
 
@@ -805,32 +891,67 @@ impl ProceduralTerrain {
         leaves
     }
 
-    /// The wanted patches (with their stitch masks) for these views; the
-    /// last selection while the views stay within the reselect thresholds.
-    fn wanted(&mut self, views: &[TerrainView]) -> (Arc<HashSet<(Node, u32)>>, usize, u32) {
-        let cos_turn = self.settings.reselect_deg.to_radians().cos();
-        if let Some(last) = &self.selection {
-            let same = last.views.len() == views.len() && last.views.iter().zip(views).all(|(a, b)| a.pos.distance(b.pos) <= self.settings.reselect_m
-                && a.forward.dot(b.forward) >= cos_turn && a.pixels_per_radian == b.pixels_per_radian && a.cos_half_cone == b.cos_half_cone);
-            if same { return (last.keys.clone(), last.leaves.len(), last.finest); }
-        }
+    /// This frame's selection for these views, with its stitch masks (kept
+    /// from `last` where little changed) and its leaves' centre heights.
+    fn selection(&mut self, views: &[TerrainView], last: Option<&TerrainSelection>) -> TerrainSelection {
         let leaves = self.select_within_budget(views);
         let root_level = self.settings.root_level;
-        let keys = self.selection.as_ref()
+        let keys = last
             .filter(|last| last.root_level == root_level)
             .and_then(|last| last.updated_stitches(&leaves))
             .unwrap_or_else(|| Arc::new(leaves.iter().map(|&n| (n, mask(&leaves, n, root_level))).collect()));
         let finest = leaves.iter().map(|n| n.level).min().unwrap_or(u32::MAX);
-        let count = leaves.len();
-        self.selection = Some(TerrainSelection { views: views.to_vec(), root_level, leaves, keys: keys.clone(), finest });
-        (keys, count, finest)
+        let heights = leaves.iter().map(|&n| (n, self.sample(n).0)).collect();
+        TerrainSelection { views: views.to_vec(), root_level, leaves, keys, finest, heights, lod: self.lod }
+    }
+}
+
+impl ProceduralTerrain {
+    /// A selection made for views within the reselect thresholds of these.
+    fn still_holds(&self, s: &TerrainSelection, views: &[TerrainView]) -> bool {
+        let cos_turn = self.settings.reselect_deg.to_radians().cos();
+        !self.stale && s.views.len() == views.len() && s.views.iter().zip(views).all(|(a, b)| a.pos.distance(b.pos) <= self.settings.reselect_m
+            && a.forward.dot(b.forward) >= cos_turn && a.pixels_per_radian == b.pixels_per_radian && a.cos_half_cone == b.cos_half_cone)
+    }
+
+    /// The wanted patches (with their stitch masks) for these views; the
+    /// last selection while the views stay within the reselect thresholds.
+    /// On the worker: the last finished one, and a new one is asked for.
+    fn wanted(&mut self, views: &[TerrainView]) -> Arc<TerrainSelection> {
+        if let Some(mut w) = self.worker.take() {
+            if w.pending { if let Ok(s) = w.results.try_recv() { w.pending = false; self.selection = Some(s); } }
+            let holds = self.selection.as_ref().is_some_and(|s| self.still_holds(s, views));
+            if !holds && !w.pending {
+                let sent = w.requests.send(SelectRequest { views: views.to_vec(), settings: self.settings, sun: self.sun }).is_ok();
+                w.pending = sent;
+                self.stale = false;
+                // The first selection is waited for: there is nothing to show yet.
+                if sent && self.selection.is_none() {
+                    if let Ok(s) = w.results.recv() { w.pending = false; self.selection = Some(s); }
+                }
+            }
+            self.worker = Some(w);
+            if let Some(s) = &self.selection { return s.clone(); }
+            // The worker is gone: choose inline from here on.
+            self.worker = None;
+            self.sel = Some(Selector { spec: self.spec.clone(), settings: self.settings, sun: self.sun, lod: 1.0, samples: Default::default() });
+        }
+        if let Some(s) = &self.selection { if self.still_holds(s, views) { return s.clone(); } }
+        let last = self.selection.take();
+        let s = Arc::new(self.sync_selector().selection(views, last.as_deref()));
+        self.stale = false;
+        self.selection = Some(s.clone());
+        s
     }
 
     /// The instance that shows a built patch.
     fn shown_instance(&self, n: Node, slot: u32) -> GpuInstance {
         let size = self.size(n.level);
         let origin = [n.ix as f32 * size, n.iz as f32 * size];
-        let centre_y = self.sample(n).0;
+        // Every new patch is a leaf of the current selection, which carries
+        // its height.
+        let centre_y = self.selection.as_ref().and_then(|s| s.heights.get(&n).copied())
+            .unwrap_or_else(|| self.spec.eval((n.ix as f32 + 0.5) * size, (n.iz as f32 + 0.5) * size, size).pos.y);
         let half = size * 0.5;
         let radius = (2.0 * half * half).sqrt() + size + 8.0 + terrain_field::MAX_PUSH;
         let mut inst = hidden_instance(&self.spec, slot);
@@ -848,8 +969,9 @@ impl ProceduralTerrain {
     /// built; when the views want more, they are built hidden and the shown
     /// set changes only once all of them exist (no holes, no stall).
     pub fn plan(&mut self, views: &[TerrainView]) -> Plan {
-        let (wanted, patches, finest_level) = self.wanted(views);
-        let mut stats = Stats { patches, finest_level, lod_scale: self.lod, ..Default::default() };
+        let selection = self.wanted(views);
+        let wanted = selection.keys.clone();
+        let mut stats = Stats { patches: selection.leaves.len(), finest_level: selection.finest, lod_scale: selection.lod, ..Default::default() };
         if self.settled.as_ref().is_some_and(|s| Arc::ptr_eq(s, &wanted)) {
             let morph_jobs = self.morph_jobs();
             return Plan { stats, changed: Vec::new(), jobs: Vec::new(), morph_jobs };
@@ -982,7 +1104,7 @@ impl ProceduralTerrain {
         let sun = renderer.terrain_shadow_sun();
         if self.sun != sun {
             self.sun = sun;
-            self.selection = None;
+            self.stale = true;
         }
         let Plan { stats, changed, mut jobs, morph_jobs } = self.plan(views);
         // One job per slot: a sliding patch's rebuild replaces its plain build.
@@ -1393,7 +1515,7 @@ mod tests {
                     assert_eq!(*cached, keys, "incremental stitches after split {step}");
                     reused += 1;
                 }
-                let next = TerrainSelection { views: Vec::new(), root_level: root, leaves: actual, keys: Arc::new(keys), finest: 0 };
+                let next = TerrainSelection { views: Vec::new(), root_level: root, leaves: actual, keys: Arc::new(keys), finest: 0, heights: HashMap::default(), lod: 1.0 };
                 assert!(Arc::ptr_eq(&next.keys, &next.updated_stitches(&next.leaves).unwrap()));
                 previous = Some(next);
             }
@@ -1420,7 +1542,7 @@ mod tests {
 
     #[test]
     fn selection_is_balanced_and_detailed_near_the_camera() {
-        let t = terrain();
+        let mut t = terrain();
         let y = terrain_field::height(10.0, 20.0, 1, &terrain_field::Style::default());
         let pos = Vec3::new(10.0, y + 1.7, 20.0);
         let camera = Camera { pos, target: pos + Vec3::new(1.0, -0.1, 0.3), fov_y: 1.0, near: 0.1 };
@@ -1509,7 +1631,10 @@ mod tests {
         };
         let old = worst(Settings { offscreen_factor: 8.0, cone_margin_deg: 0.0, ..Settings::default() });
         let new = worst(Settings::default());
-        assert!(new * 10 <= old * 8, "worst new patches per 30 degree turn: {new}, was {old}");
+        // 4991 against 6942 before the rock ledge error counted steep faces
+        // only (21 December); that removed fine rock patches both settings
+        // rebuilt on every turn, so now 1993 against 2370.
+        assert!(new * 10 <= old * 9, "worst new patches per 30 degree turn: {new}, was {old}");
     }
 
     #[test]
@@ -1567,6 +1692,33 @@ mod tests {
     }
 
     #[test]
+    fn background_selection_matches_the_inline_one() {
+        let make = || ProceduralTerrain::new(TerrainSpec { first_instance: 0, first_cluster: 0, first_vertex: 0, capacity: 1 << 16, seed: 1,
+            style: terrain_field::Style::default(), constraints: None }, Settings::default());
+        let (mut inline, mut background) = (make(), make());
+        background.select_in_background();
+        let mut shown = HashSet::default();
+        for step in 0..6 {
+            let view = turn_view(&inline, step as f32 * 30.0);
+            let want = inline.plan(&[view]).stats.patches;
+            assert_eq!(want, inline.selection.as_ref().unwrap().leaves.len());
+            // The first plan waits for its selection; later ones show the
+            // last finished one until the new one is in.
+            let mut frames = 0;
+            loop {
+                background.plan(&[view]);
+                let keys = background.selection.as_ref().unwrap().keys.clone();
+                if *keys == *inline.selection.as_ref().unwrap().keys { break; }
+                assert!(step > 0 && *keys == shown, "step {step}: a selection that is neither the last nor this one");
+                frames += 1;
+                assert!(frames < 10_000, "step {step}: the background selection never came");
+                std::thread::yield_now();
+            }
+            shown = (*background.selection.as_ref().unwrap().keys).clone();
+        }
+    }
+
+    #[test]
     fn alpine_views_fit_the_pool() {
         let style = terrain_field::Style::named("alpine").unwrap();
         let mut t = ProceduralTerrain::new(TerrainSpec { first_instance: 0, first_cluster: 0, first_vertex: 0, capacity: 16384, seed: 1, style, constraints: None }, Settings::default());
@@ -1586,7 +1738,7 @@ mod tests {
             let first = started.elapsed().as_secs_f64() * 1e3;
             let started = web_time::Instant::now();
             t.select_within_budget(&views);
-            eprintln!("at {pos:?}: wanted {raw}, fits {fit} at lod {:.2} in {first:.1} ms, next frame {:.1} ms", t.lod, started.elapsed().as_secs_f64() * 1e3);
+            eprintln!("at {pos:?}: wanted {raw}, fits {fit} at lod {:.2} in {first:.1} ms, next frame {:.1} ms", t.lod(), started.elapsed().as_secs_f64() * 1e3);
             assert!(fit <= 16384 * 9 / 10, "{fit} patches");
         }
     }

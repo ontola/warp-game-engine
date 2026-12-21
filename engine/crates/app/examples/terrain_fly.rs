@@ -519,6 +519,8 @@ impl Game for Fly {
                 Some((renderer, terrain)) => { frame.set_renderer(renderer); self.terrain = Some(terrain); }
                 None => { frame.set_scene(&scene, &light); self.terrain = Some(ProceduralTerrain::new(pool, self.terrain_settings)); }
             }
+            // Patch choice on its own thread: 2 to 5 ms a frame over mountains.
+            if let Some(terrain) = &mut self.terrain { terrain.select_in_background(); }
             if let (Some(t), Some(stand)) = (&mut self.inspector, area.stand) {
                 t.install(stand, scene);
             }

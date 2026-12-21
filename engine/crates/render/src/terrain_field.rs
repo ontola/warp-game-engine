@@ -50,7 +50,12 @@ impl Sample {
     /// two to four cells dominate, and their amplitude grows with length.
     pub fn error(&self, cell: f32) -> f32 {
         let rough = 0.15 + 0.85 * self.rock.max(((cell - 2.0) / 6.0).clamp(0.0, 1.0));
-        let ledges = if cell * 4.0 > 5.5 { 0.0 } else { 1.2 * self.rock };
+        // The strata ledges (eval's `push`) only stand out of steep faces
+        // (up below 0.8). Counting all rock made every rock surface within
+        // about 100 m of an alpine camera ask for the finest cells: half of
+        // a 1440p view's patches were 6 cm (Mancave, 21 December). The band
+        // starts at 0.9 so a patch whose centre is just flatter still counts.
+        let ledges = if cell * 4.0 > 5.5 { 0.0 } else { 1.2 * smooth(0.9, 0.6, self.up) };
         let fine = 0.03 * (1.4 + 1.1 * self.rock) * cell.powf(0.6);
         0.5 * cell * self.amp / BASE * rough + fine + ledges * (cell / 1.4).min(1.0) + 0.15 * self.tors * (cell / 12.0).min(1.0)
     }

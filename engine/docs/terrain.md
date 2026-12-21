@@ -66,7 +66,12 @@ splits from fine levels to coarse levels to balance the quadtree. The balanced
 leaves provide the edge and corner stitching masks directly. During small
 moves, the planner updates stitches on changed leaves and on their affected
 neighbours. A large change rebuilds the masks. Patch morphs use the geometry
-retired by that swap.
+retired by that swap: position and surface (snow, rock, water) slide from
+the old patch's into the new one's over `morph_s`, at every distance.
+
+`select_in_background` runs the selection on a worker thread (Terrain Fly
+uses it): a frame plans from the last finished selection, so the patches
+trail a moving camera by a frame or two. On the web it stays inline.
 
 ## Water at every distance
 
