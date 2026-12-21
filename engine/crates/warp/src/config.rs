@@ -126,6 +126,8 @@ pub struct HumanPool {
     pub shirt: Option<String>,
     /// Fit the fingers curled around a held prop.
     pub gripping: bool,
+    /// Give close-up hands articulated digits instead of a fixed grip.
+    pub fingers: bool,
     /// Standing height range in metres.
     pub height: [f32; 2],
     /// Optional adult DNA ranges (kg, muscularity, hip-to-shoulder balance).
@@ -151,7 +153,7 @@ pub struct HumanPool {
 }
 
 impl Default for HumanPool {
-    fn default() -> Self { HumanPool { count: 8, reserved: 0, distant: 0, variety: 4, style: "person".into(), skin: None, shirt: None, gripping: false, height: [1.6, 1.9], weight: None, muscle: None, shape: None, androgen: None, frame: None, fat_distribution: None, angularity: None, hair: None, garment: None, tailoring: None, anatomy: None, age: None, seed: 1, dye: false } }
+    fn default() -> Self { HumanPool { count: 8, reserved: 0, distant: 0, variety: 4, style: "person".into(), skin: None, shirt: None, gripping: false, fingers: false, height: [1.6, 1.9], weight: None, muscle: None, shape: None, androgen: None, frame: None, fat_distribution: None, angularity: None, hair: None, garment: None, tailoring: None, anatomy: None, age: None, seed: 1, dye: false } }
 }
 
 impl Default for GameToml {

@@ -200,10 +200,9 @@ local function card_targets()
 	return out
 end
 
-local function update_cards(noisy: boolean)
+local function update_cards()
 	local targets = card_targets()
 	local now = game.time()
-	local dealt = 0
 	for c = 0, 51 do
 		local id = state.cards[c + 1]
 		local t = targets[c + 1]
@@ -218,14 +217,12 @@ local function update_cards(noisy: boolean)
 				if mask then world.set(id, { visible = false }) end
 				state.card_anim[c + 1] = { from = from, to = to, now = table.clone(from), t0 = now + delay, len = 0.42,
 					holder = t.holder, order = t.order, slot = t.slot, mask = mask, from_pitch = if a then a.pitch or 0 else 0 }
-				dealt += 1
 			end
 		elseif a then
 			state.card_anim[c + 1] = nil
 			world.set(id, { pos = HIDDEN, visible = false })
 		end
 	end
-	if noisy and dealt > 0 then sound.play("card", { db = -8 }) end
 end
 
 local function animate_cards()
@@ -294,10 +291,9 @@ local function changed()
 		state.stage.deal = game.time()
 		A.event(state.stage, 0, game.time(), "")
 		D.cut(state.dir, "wide", 5.5, nil, gg.hand % 3)
-		sound.play("shuffle", { db = -6 })
 	elseif #gg.board > was.board then
 		if slide_time > 0 then D.cut(state.dir, "chips", slide_time + 0.16)
-		else D.cut(state.dir, "board", 4.5, nil, #gg.board % 2) end
+		else D.cut(state.dir, "board", 3.2, nil, #gg.board) end
 	elseif state.dir.kind == "board" and state.dir.t > 0.85 and slide_time > 0 and state.stage.last > 0 then
 		-- The board shot is too low to see a fresh bet across the rail.
 		D.cut(state.dir, "bet", 1.85, state.stage.last)
@@ -310,7 +306,7 @@ local function changed()
 		if not s.bot and type(s.id) == "number" and s.id > 0 then players.rumble(s.id, 0.35, 0.25) end
 	end
 	state.seen = { hand = gg.hand, board = #gg.board, turn = gg.turn, over = gg.over }
-	update_cards(true)
+	update_cards()
 	publish()
 end
 
@@ -411,7 +407,7 @@ local function new_table()
 	state.bot_time = 0
 	state.between = 0
 	place_people()
-	update_cards(false)
+	update_cards()
 	Chips.reset(state.felt, state.g, geometry)
 	-- No people at the table (a demo with bots): deal at once.
 	local _, total = ready_count()
@@ -455,7 +451,6 @@ local function controller(id, inp)
 	if state.phase == "ready" then
 		if inp.pressed.south and not state.ready[key(id)] then
 			state.ready[key(id)] = true
-			sound.play("chip", { db = -6 })
 			publish()
 			begin_if_ready()
 		end
@@ -512,7 +507,9 @@ local function direct(dt: number)
 		elseif d.kind == "chips" and gg.over and d.subject and d.subject > 0 then
 			D.cut(d, "winner", 6, d.subject)
 		elseif d.kind == "chips" and not gg.over then
-			D.cut(d, "board", 4.5, nil, #gg.board % 2)
+			D.cut(d, "board", 3.2, nil, #gg.board)
+		elseif d.kind == "board" then
+			cut_for_turn()
 		elseif state.phase == "ready" or gg.over then
 			D.cut(d, "wide", 9, nil, (d.count or 0) % 3)
 		elseif gg.turn > 0 then
@@ -706,73 +703,85 @@ end
 
 -- ------------------------------------------------------------ the TV
 
-local function caption(): (string, string?)
-	local gg = state.g
-	if state.phase == "ready" then
-		local n, total = ready_count()
-		return `Ready to deal?  {n} / {total}`, "Tap Ready on your phone, or press A"
-	end
-	if gg.over then
-		return gg.result, `Next hand in {math.max(0, math.ceil(BETWEEN - state.between))}`
-	end
-	if gg.turn > 0 then
-		local s = gg.players[gg.turn]
-		local secs = math.max(0, turn_limit() - math.floor(state.turn_time))
-		local sub = if is_away(s.id) then "phone away" else nil
-		return `{s.name}'s turn  ·  {secs}s`, sub
-	end
-	return "", nil
-end
-
 local function draw()
 	local sw, sh = hud.size()
-	H.s = sh / 1080
+	H.s = math.min(sh / 1080, sw / 1440)
 	local s = H.s
 	local gg = state.g
 	local view = R.public_view(gg)
-	if state.phase == "ready" then view.street = "" end
-	-- Brand, top left.
-	hud.text("POCKET ACES", 48 * s, 36 * s, { size = 30 * s, color = "#f4dcb0", outline = 2 * s })
-	hud.text(`Hand {math.max(1, gg.hand)}  ·  blinds {gg.blind // 2}/{gg.blind}`, 50 * s, 72 * s, { size = 18 * s, color = "#c9c3b4", outline = 1.5 * s })
-	-- Caption, top centre.
-	local title, sub = caption()
-	if title ~= "" then
-		local w = math.max(hud.measure(title, 30 * s) + 64 * s, 420 * s)
-		H.panel(sw / 2 - w / 2, 28 * s, w, (if sub then 86 else 60) * s)
-		H.center(title, sw / 2, 40 * s, { size = 30 * s, color = "#eef0fc" })
-		if sub then H.center(sub, sw / 2, 78 * s, { size = 20 * s, color = "#f2b84b" }) end
+	local waiting = state.phase == "ready"
+	local d = state.dir
+	local overview = d.kind == "wide" or d.kind == "chips"
+	local board = d.kind == "board"
+	local secs = math.max(0, turn_limit() - math.floor(state.turn_time))
+	local used = {}
+	local active = false
+	local function plate(k)
+		local seat = view.players[k]
+		local geo = seat_geo(k)
+		local note
+		if waiting then
+			if seat.bot or state.ready[key(seat.id)] then note = "Ready" else note = "Waiting" end
+		elseif is_away(seat.id) and not seat.bot then note = "Away"
+		elseif seat.folded then note = "Fold"
+		elseif seat.turn and secs <= 10 then note = `{secs}s`
+		end
+		-- Keep the plates at the ends of the table clear of the two
+		-- seated silhouettes in the foreground.
+		local offset = if geo.dir.z < -0.6 then geo.side * 0.225
+			elseif geo.dir.z > 0.6 then v(-0.19 * math.sign(geo.chair.x), 0, 0)
+			else v(0, 0, -0.045)
+		local at = geo.chair - geo.dir * 0.775 + offset + v(0, room.FELT_Y + 0.004, 0)
+		return H.plate(used, sw, sh, at, seat, note, secs / turn_limit())
 	end
-	-- Seat plates: the dealer's left (screen right in the wide shot) top down, then the left side bottom up.
-	local n = #gg.players
-	local right_n = math.ceil(n / 2)
-	local pw = 245 * s
+	if overview then
+		if gg.turn > 0 then active = plate(gg.turn) end
+		for k in view.players do
+			if k ~= gg.turn then plate(k) end
+		end
+		if not waiting then H.pot(used, sw, sh, view) end
+	end
+	if waiting then
+		local n, total = ready_count()
+		H.caption(sw, `Pocket Aces    ·    {n} / {total} ready`, "Tap Ready on your phone or press A")
+	elseif gg.over then
+		H.caption(sw, gg.result, `Next hand in {math.max(0, math.ceil(BETWEEN - state.between))}s`)
+	elseif board then
+		H.caption(sw, `{view.street}    ·    Pot {H.money(view.pot)}`)
+	elseif gg.turn > 0 and not active then
+		local turn = gg.players[gg.turn]
+		local status = if is_away(turn.id) then "Away" else `{secs}s`
+		H.caption(sw, `{turn.name}   ·   {status}   ·   Pot {H.money(view.pot)}`)
+	end
+	-- Only an explicit controller peek may show private cards here.
+	-- Keep it usable when a cut has taken the player's seat off camera.
+	local pockets = {}
 	for k, seat in view.players do
-		local right = k <= right_n
-		local row = if right then k else n - k + 1
-		local x = if right then sw - pw - 32 * s else 32 * s
-		local y = 113 * s + (row - 1) * 94 * s
-		local info = {
-			player = if type(seat.id) == "number" and seat.id > 0 then seat.id else nil,
-			away = is_away(seat.id), waiting = state.phase == "ready", ready = seat.bot or state.ready[key(seat.id)] == true,
-			peek = if state.peek and state.peek[key(seat.id)] and not gg.over then gg.players[k].cards else nil,
-			seconds = if seat.turn then math.max(0, turn_limit() - state.turn_time) else nil, limit = turn_limit(),
-		}
-		H.plate(seat, info, x, y, pw, right, view)
+		if state.peek[key(seat.id)] and not gg.over and #gg.players[k].cards == 2 then
+			table.insert(pockets, k)
+		end
 	end
-	H.board(view, sw, sh)
+	for i, k in pockets do
+		local x = sw / 2 + (i - (#pockets + 1) / 2) * 195 * s
+		local seat = gg.players[k]
+		local y = sh - 257 * s
+		H.panel(x - 90 * s, y, 180 * s, 154 * s)
+		H.center(seat.name, x, y + 6 * s, {size = 23 * s, color = "#f9edd4"})
+		for j, c in seat.cards do H.card(c, x + (if j == 1 then -78 else 4) * s, y + 38 * s, 74 * s) end
+	end
 	-- Controller prompts for whoever acts without a phone in hand.
 	if state.phase == "play" and gg.turn > 0 and not gg.over then
 		local seat = gg.players[gg.turn]
 		if not seat.bot and not connected(seat.id) then
 			local options = R.legal(gg, gg.turn)
 			local raising = state.raise[key(seat.id)]
-			local y = sh - (if #view.board == 0 then 161 else 251) * s
+			local y = sh - 85 * s
 			local w = (if raising then 620 else 535) * s
 			H.panel(sw / 2 - w / 2, y, w, 54 * s)
 			local x = sw / 2 - w / 2 + 24 * s
 			local function prompt(button: string, label: string)
 				hud.button(seat.id, button, x, y + 11 * s, 32 * s)
-				hud.text(label, x + 40 * s, y + 14 * s, { size = 22 * s, color = "#eef0fc" })
+				hud.text(label, x + 40 * s, y + 14 * s, { size = 22 * s, color = "#f9edd4" })
 				x += 40 * s + hud.measure(label, 22 * s) + 28 * s
 			end
 			if raising then

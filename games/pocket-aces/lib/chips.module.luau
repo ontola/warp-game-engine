@@ -188,12 +188,10 @@ function C.tick(x, now)
 		if t >= 0 and not move.started then
 			adjust(x, k, move.from, -move.amount)
 			move.started = true
-			if move.from == "stack" then sound.play("chip", { db = -9 }) end
 		end
 		if now >= move.at + move.duration then
 			hide_pile(pile)
 			adjust(x, k, move.to, move.amount)
-			sound.play("chips", { db = if move.from == "center" then -5 elseif move.to == "center" then -16 else -11 })
 			table.remove(x.moves, i)
 		else
 			if t >= 0 then slide(move, x.seats[k], pile, t) end

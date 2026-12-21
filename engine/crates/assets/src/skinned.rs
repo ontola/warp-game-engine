@@ -159,6 +159,7 @@ pub struct Character {
     pub triangles: usize,
     face: Option<warp_human::FaceRig>,
     street_face: Option<warp_human::StreetFace>,
+    fingers: Option<warp_human::Fingers>,
     surfaces: Vec<Surface>,
     joints: Vec<(String, Mat4)>,
 }
@@ -543,6 +544,7 @@ impl Character {
         Ok(Self {
             face: None,
             street_face: None,
+            fingers: None,
             name: manifest.name,
             joint_count: manifest.joint_count,
             clips,
@@ -580,6 +582,9 @@ impl Character {
             &mut palette[..source_count],
         )?;
         self.pose_face(palette, seconds);
+        if self.fingers.is_some() {
+            self.pose_fingers(palette, [[Vec3::ZERO; 5]; 2]);
+        }
         Ok(())
     }
 
@@ -1083,6 +1088,7 @@ mod tests {
         Character {
             face: None,
             street_face: None,
+            fingers: None,
             name: "pose bounds fixture".into(),
             joint_count: 3,
             clips: vec![Clip {

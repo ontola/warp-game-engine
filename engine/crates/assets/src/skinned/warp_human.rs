@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 mod face_style;
+mod fingers;
+pub(super) use fingers::Fingers;
 mod portrait;
 mod contour;
 mod sleeve;
@@ -924,6 +926,7 @@ impl Character {
             joint_count: fitted_joints.len(),
             face,
             street_face,
+            fingers: None,
             clips: self.clips.clone(),
             joints: fitted_joints,
             min: self.min.min(Vec3::splat(-1.0)),

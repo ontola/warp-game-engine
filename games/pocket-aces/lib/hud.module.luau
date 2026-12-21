@@ -1,13 +1,10 @@
 --!strict
--- What the TV draws over the table: the board and pot at the bottom, a
--- plate per seat down both sides (face, name in the lobby colour, chips,
--- the last action, whose turn and their clock), the caption at the top.
--- It never moves with the camera, so the hand stays readable in every shot.
+-- Warm enamel and brass, attached to the table in overview shots.
 local R = require("lib/rules")
 local H = {}
 
 local RED, INK, PAPER = "#b61628", "#181822", "#faf7ee"
-local PANEL, TEXT, MUTED, AMBER = "#130e0bd4", "#fff4db", "#dfcdb1", "#efbd68"
+local PANEL, TEXT, MUTED, AMBER = "#20150ee6", "#f9edd4", "#cfb995", "#eac382"
 
 H.s = 1
 local function S(x: number): number return x * H.s end
@@ -76,77 +73,75 @@ local function money(n: number): string
 end
 H.money = money
 
--- One seat's plate. `seat` is the table entry, `info` what the main game
--- knows about that person (face id, away, ready, peek, remaining seconds).
-function H.plate(seat, info, x: number, y: number, w: number, right: boolean, show)
-	local h = S(86)
-	local turn = seat.turn
-	local alpha = if seat.folded and not show.over then "80" else "ff"
-	H.panel(x, y, w, h, if turn then "#51331bf5" else PANEL)
-	local fx = if right then x + w - S(27) else x + S(27)
-	hud.circle(fx, y + S(29), S(15), if turn then AMBER else "#ebdbbb74")
-	hud.circle(fx, y + S(29), S(12), seat.color or "#888888")
-	local tx = if right then x + S(15) else x + S(52)
-	local tw = w - S(67)
-	local align = if right then "right" else "left"
-	hud.text(seat.name, tx, y + S(6), { size = S(25), color = (if turn then AMBER else TEXT) .. alpha, width = tw, align = align })
-	local line = money(seat.chips)
-	if seat.paid > 0 and not show.over then line ..= `  ·  bet {money(seat.paid)}` end
-	hud.text(line, tx, y + S(34), { size = S(21), color = TEXT .. alpha, width = tw, align = align })
-	local tag = seat.action
-	if info.away and not seat.bot then tag = if tag ~= "" then tag .. "  ·  phone away" else "phone away" end
-	if info.waiting then tag = if info.ready then "Ready" else "Not ready" end
-	if tag ~= "" then
-		hud.text(tag, tx, y + S(57), { size = S(17), color = (if info.waiting and info.ready then "#85d6aa" elseif turn then AMBER else MUTED) .. alpha, width = tw, align = align })
+-- Screen-facing brass plates use a point on the felt as their anchor.
+-- Reserve a little space around each plate for foreshortened views.
+local function clear(used, x, y, w, h, sw, sh)
+	if not x or not y or x - w / 2 < S(12) or x + w / 2 > sw - S(12)
+		or y < S(105) or y + h / 2 > sh - S(20) then return false end
+	for _, r in used do
+		if math.abs(x - r.x) < (r.w + w) / 2 + S(6) and math.abs(y - r.y) < (r.h + h) / 2 + S(7) then return false end
 	end
+	table.insert(used, { x = x, y = y, w = w, h = h })
+	return true
+end
+
+function H.plate(used, sw, sh, anchor, seat, note, clock)
+	local x, y = hud.project(anchor)
+	local name = seat.name
+	local size = S(24)
+	local label = note or money(seat.chips)
+	local price = hud.measure(label, size)
+	local nw = math.min(S(130), (hud.measure(name, size)))
+	if hud.measure(name, size) > nw then
+		local n = utf8.len(name) or 0
+		while n > 1 and hud.measure(name, size) > nw do
+			name = string.sub(seat.name, 1, (utf8.offset(seat.name, n) or 1) - 1) .. "…"
+			n -= 1
+		end
+	end
+	local d = if seat.dealer then S(35) else 0
+	local w, h = nw + price + S(57) + d, S(44)
+	if not clear(used, x, y, w, h, sw, sh) then return false end
+	local l, top = x - w / 2, y - h / 2
+	local hot = seat.turn
+	local rim = if hot then "#f5d69c" else "#966338"
+	local ink = if hot then "#27190e" elseif seat.folded then "#b99f84" else TEXT
+	-- Cast shadow, bevel, enamel, brass divider and a dealer's medallion.
+	hud.box(l - S(2), top + S(5), w + S(4), h, "#10080070", S(8))
+	hud.box(l, top, w, h, rim, S(6))
+	hud.box(l + S(2), top + S(2), w - S(4), h - S(4), if hot then AMBER else "#25170ff7", S(5))
+	local tx = l + S(15)
 	if seat.dealer then
-		local dx = if right then x - S(16) else x + w + S(16)
-		hud.circle(dx, y + S(18), S(14), "#f4efe2")
-		H.center("D", dx, y + S(6), { size = S(20), color = "#0d1020" })
+		hud.circle(tx + S(11), y, S(14), if hot then "#402516" else AMBER)
+		H.center("D", tx + S(11), y - S(12), {size = S(20), color = if hot then TEXT else "#24150f"})
+		tx += d
 	end
-	if turn and info.seconds then
-		local frac = math.clamp(info.seconds / math.max(1, info.limit), 0, 1)
-		hud.box(x + S(10), y + h - S(5), (w - S(20)) * frac, S(4), (if info.seconds <= 10 then "#e2574c" else AMBER), S(2))
+	hud.text(name, tx, top + S(7), {size = size, width = nw + S(2), color = ink})
+	hud.box(tx + nw + S(13), y - S(10), S(1.6), S(20), if hot then "#815228" else rim)
+	hud.text(label, tx + nw + S(27), top + S(7), {size = size, color = if hot then ink elseif seat.folded then MUTED else AMBER})
+	if hot and clock then
+		hud.box(l + S(6), top + h - S(5), (w - S(12)) * clock, S(4), "#764120", S(1))
 	end
-	-- Cards beside the plate: shown at a contested showdown, or peeked by
-	-- their owner (Y held), else nothing.
-	local cards = if #seat.cards > 0 then seat.cards elseif info.peek then info.peek else nil
-	if cards then
-		local cw = S(50)
-		local cx = if right then x - S(16) - 2 * cw - S(8) else x + w + S(16)
-		if seat.dealer then cx += if right then -S(30) else S(30) end
-		for k, c in cards do H.card(c, cx + (k - 1) * (cw + S(6)), y + h / 2 - cw * 0.7, cw, seat.folded) end
+	return true
+end
+
+-- Keep the pot with its chips. During portraits the phone has the full
+-- betting information and a single, quiet caption identifies the turn.
+function H.pot(used, sw, sh, view)
+	if view.pot <= 0 or view.over then return end
+	local x, y = hud.project(vector.create(0, 0.764, 0.30))
+	local label = "POT   " .. money(view.pot)
+	local w = hud.measure(label, S(25)) + S(30)
+	if clear(used, x, y, w, S(36), sw, sh) then
+		H.center(label, x, y - S(15), { size = S(25), color = TEXT, outline = S(2), outline_color = "#173727" })
 	end
 end
 
--- The board and pot, bottom centre.
-function H.board(view, sw: number, sh: number)
-	if view.street == "" then return end
-	if #view.board == 0 then
-		local label = `POT    {money(view.pot)}`
-		local w = hud.measure(label, S(30)) + S(64)
-		H.panel((sw - w) / 2, sh - S(95), w, S(58))
-		H.center(label, sw / 2, sh - S(84), { size = S(30), color = TEXT })
-		return
-	end
-	local cw = S(78)
-	local gap = S(10)
-	local n = 5
-	local bw = n * cw + (n - 1) * gap
-	local pw = S(220)
-	local total = bw + pw + S(64)
-	local x = sw / 2 - total / 2
-	local y = sh - S(40) - cw * 1.4 - S(32)
-	H.panel(x, y, total, cw * 1.4 + S(32))
-	for k = 1, n do
-		local cx = x + S(24) + (k - 1) * (cw + gap)
-		local card = view.board[k]
-		if card then H.card(card, cx, y + S(16), cw) else hud.box(cx, y + S(16), cw, cw * 1.4, "#00000066", cw * 0.09) end
-	end
-	local px = x + S(24) + bw + S(24)
-	hud.text("POT", px, y + S(22), { size = S(20), color = MUTED })
-	hud.text(money(view.pot), px, y + S(46), { size = S(46), color = TEXT })
-	if view.street ~= "" then hud.text(view.street, px, y + S(104), { size = S(20), color = AMBER }) end
+function H.caption(sw, title, sub)
+	local w = math.min(sw - S(50), math.max(hud.measure(title, S(30)), if sub then hud.measure(sub, S(23)) else 0) + S(64))
+	H.panel((sw - w) / 2, S(30), w, S(if sub then 92 else 59))
+	H.center(title, sw / 2, S(40), {size = S(30), color = TEXT})
+	if sub then H.center(sub, sw / 2, S(80), {size = S(23), color = AMBER}) end
 end
 
 return H

@@ -61,7 +61,7 @@ function D.frame(d, seats): (vector, vector, number)
 			return cam + v(0, 0.16, 0), v(target.x, felt + 0.26, target.z), 35
 		end
 	elseif kind == "bet" then
-		-- Frame the face and the stack above the board HUD. Anchor the
+		-- Frame the face and the stack together. Anchor the
 		-- camera to the chair so it doesn't bob as the player leans in.
 		local s = seats[d.subject]
 		if s then
@@ -84,15 +84,25 @@ function D.frame(d, seats): (vector, vector, number)
 		-- Stay below the shades, with both rails and the pot in view.
 		return v(lerp(-0.15, 0.15, t), 2.46, 1.18), v(0, felt, 0.10), 48
 	elseif kind == "board" then
-		local side = if d.variant == 1 then -1 else 1
-		local cam = v(lerp(-0.5, 0.5, t) * side, felt + lerp(0.26, 0.2, t), 0.62)
-		return cam, v(lerp(-0.12, 0.12, t) * side, felt, -0.08), 32
+		-- Centre the cards already dealt. Approach from above so the
+		-- pips and corner indices stay legible on the actual felt.
+		local count = math.clamp(d.variant, 3, 5)
+		local mid = (count - 5) * 0.0475
+		local slide = lerp(-0.047, 0.047, t)
+		local rise = 0.43 + (count - 3) * 0.054
+		return v(mid + slide, felt + rise, 0.16), v(mid + slide * 0.24, felt, -0.08), 31
 	elseif kind == "dealer" then
 		local cam = v(lerp(0.9, 0.6, t), 1.55, lerp(1.6, 1.35, t))
 		return cam, v(0, 1.05, -room.R - 0.4), 30
 	end
 	-- Wide: a slow crane round the table.
-	local a = math.rad(lerp(-18, 18, t) + (d.variant - 1) * 40)
+	if #seats > 2 then
+		-- Keep the foreground players below the betting line as we pan.
+		local a = math.rad(lerp(-6, 6, t) + (d.variant - 1) * 2)
+		local radius = lerp(2.82, 2.64, t)
+		return v(math.sin(a) * radius, lerp(2.73, 2.68, t), math.cos(a) * radius), v(0, 0.85, -0.10), 40
+	end
+	local a = math.rad(lerp(-12, 12, t) + (d.variant - 1) * 22)
 	local radius = lerp(3.05, 2.82, t)
 	local cam = v(math.sin(a) * radius, lerp(2.02, 1.87, t), math.cos(a) * radius)
 	return cam, v(0, 0.94, -0.16), 39

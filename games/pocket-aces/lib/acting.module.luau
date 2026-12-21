@@ -102,7 +102,8 @@ function A.play(stage, actor, k, seats, turn, looking, push, folded, winner, t, 
 			head = v(p.yaw, p.pitch, s.tilt * (0.28 + p.smile)),
 			eyes = v(p.eye - p.yaw, p.down - p.pitch, 0),
 			lean = lean, smile = p.smile, brow = p.brow,
-			reach = touch * (1 - 0.08 * p.lift), push = push,
+			reach = touch, pinch = p.lift, push = push,
+			curve = if math.abs(a.dir.x) > 0.01 then 1 else 0,
 			lift = if push > 0 then 0 else 0.08 * reach,
 		})
 	else

@@ -19,16 +19,22 @@ cargo run --release -p warp -- run games/pocket-aces --players 2
   opponents, reacting to bets and reaching for cards. Cards rest on the
   felt between peeks. Bots glance at them occasionally. For people the
   phone toggle or controller triggers the gesture, even off turn.
+  The fingers rest on the padded rail, curl to peek and release in
+  sequence as the player reaches to slide chips.
   The 3D pocket cards have backs on both sides
   throughout play and folds. Only live hands at a contested showdown
   reveal their faces on the table.
 - `lib/chips.module.luau` animates blinds, bets, collection and payouts.
   Each seat queues transfers separately, so play can continue during a
   push. A moving stack counts toward its destination only after landing.
+  The game currently plays silently.
 - `lib/director.module.luau` frames the table, the board and individual
-  players. Nearby opponents can share a reaction shot.
-  `lib/hud.module.luau` draws name plates, the board, pot and turn caption.
-- `phone/` lights up and buzzes on your turn. Tapping the cards sends
+  players. A brief tracking shot shows the real cards on each new street.
+  Nearby opponents can share a reaction shot.
+  `lib/hud.module.luau` anchors name plates, stacks and the pot to the
+  felt. A turn caption takes over when the active plate is out of frame.
+- `phone/` uses the TV's Barlow Condensed typeface, brass and ivory.
+  Raise opens the amount controls. Tapping the cards sends
   `{"action":"peek","hand":1,"open":true}` with the current hand number.
   Hiding the cards sends `open: false`. These messages carry no card values,
   never advance the turn and never reveal faces on the TV.
@@ -36,7 +42,7 @@ cargo run --release -p warp -- run games/pocket-aces --players 2
   amount), hold Y to peek at your cards on the TV. Before the first deal
   everyone taps Ready on the phone or presses A.
 - A phone that leaves never pauses the table: that player gets 20 seconds
-  per turn, then checks or folds, and the TV says "phone away".
+  per turn, then checks or folds, and the TV says "Away".
 - Settings from the app: starting chips, big blind, seconds per turn.
 - Headless: `KERN_ADAPTER=software cargo run --release -p warp -- script
   games/pocket-aces games/pocket-aces/scripts/shots.json --out /tmp/pa --players 4`.

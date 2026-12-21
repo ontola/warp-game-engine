@@ -217,6 +217,11 @@ impl TwoHandHold {
         self.right.apply(pose, target, Vec3::NEG_X, 1.0);
     }
 
+    /// Reach independently when the hands have separate contact points.
+    pub fn reach_support(&self, pose: &mut [Mat4], target: Vec3) {
+        self.left.apply(pose, target, Vec3::X, 1.0);
+    }
+
     /// Primary and secondary are wrist sockets in model space. Place the prop
     /// at the returned primary wrist, preserving its requested orientation.
     pub fn apply(&self, pose: &mut [Mat4], primary: Vec3, secondary: Vec3) -> Vec3 {

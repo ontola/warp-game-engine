@@ -13,7 +13,12 @@
       const c = values[i], el = document.createElement('span');
       const suit = Number.isInteger(c) && c >= 0 && c < 52 ? Math.floor(c / 13) : -1;
       el.className = `card ${suit < 0 ? 'back' : [1,2].includes(suit) ? 'red' : ''}`;
-      el.textContent = suit < 0 ? '◆' : faces[c % 13] + suits[suit];
+      if (suit >= 0) {
+        const rank = document.createElement('span'), symbol = document.createElement('span');
+        rank.className = 'rank'; rank.textContent = faces[c % 13];
+        symbol.className = 'suit'; symbol.textContent = suits[suit];
+        el.append(rank, symbol);
+      }
       target.append(el);
     }
   }
@@ -41,6 +46,12 @@
     $('amount-label').textContent = $('amount').value;
     $('raise').textContent = `Raise to ${$('amount').value}`;
   }
+  function adjust(open) {
+    $('raising').hidden = !open;
+    $('adjust').textContent = open ? 'Cancel' : 'Raise';
+    $('adjust').setAttribute('aria-expanded', String(open));
+    document.body.classList.toggle('adjusting', open);
+  }
   function availability() {
     const live = playable(), stopped = state?.paused;
     for (const b of document.querySelectorAll('#actions button, #actions input')) b.disabled = pending || !live || stopped;
@@ -50,8 +61,7 @@
     $('setup').hidden = !waiting() || !synced;
     $('reconnecting').hidden = online && synced;
     $('actions').hidden = !live || stopped || !Object.keys(state?.actions || {}).length;
-    // Off turn the phone is calm and almost empty, so nobody keeps watching it.
-    // On turn it lights up. Setup and reconnecting keep the saloon style.
+    document.body.classList.toggle('connected', online && synced);
     const myTurn = live && !stopped && Object.keys(state?.actions || {}).length > 0;
     document.body.classList.toggle('my-turn', myTurn);
     document.body.classList.toggle('idle', live && !myTurn);
@@ -90,20 +100,21 @@
     if (changed || waiting()) { pending = false; $('notice').textContent = ''; }
     previousRevision = data.revision;
     $('name').textContent = data.you.name;
-    $('chips').textContent = `${data.you.chips.toLocaleString()} chips`;
+    $('chips').textContent = data.you.chips.toLocaleString();
     $('connection').textContent = waiting() ? 'Connected' : 'Private hand';
     renderSetup(data);
     renderHand();
-    cards($('board'), waiting() ? [] : data.board, waiting() ? 0 : 5);
+    cards($('board'), waiting() ? [] : data.board);
     $('street').textContent = `Hand ${data.hand} · ${data.street}`;
     $('pot').textContent = `POT ${data.pot.toLocaleString()}`;
     const ownTurn = Object.keys(data.actions).length > 0;
     $('turn').textContent = data.paused ? 'Table paused' : data.over ? 'Hand complete' : ownTurn ? 'Your move' : `${data.turn}'s turn`;
     $('seconds').textContent = ownTurn && !data.paused ? `${data.seconds}s` : '';
     $('result').textContent = data.over ? `${data.result}. Next hand shortly.` : '';
-    $('idle-chips').textContent = data.paused ? 'Table paused' : data.you.folded ? 'Folded' : `${data.you.chips.toLocaleString()} chips`;
+    $('idle-chips').textContent = data.you.folded && !data.over ? 'Folded' : '';
     $('match').textContent = data.actions.check ? 'Check' : `Call ${data.actions.call || 0}`;
-    $('raising').hidden = !data.actions.raise;
+    $('adjust').hidden = !data.actions.raise;
+    if (changed || !data.actions.raise || data.paused) adjust(false);
     if (data.actions.raise) {
       $('amount').min = data.actions.min; $('amount').max = data.actions.max;
       amount(changed ? data.actions.min : Number($('amount').value));
@@ -112,6 +123,7 @@
   }
   const game = GameNight.connect(receive, status => {
     online = status === 'connected'; synced = false; pending = false;
+    adjust(false);
     hideHand();
     $('connection').textContent = online ? 'Connecting…' : 'Reconnecting…';
     $('reconnecting').querySelector('h2').textContent = online ? 'Taking your seat' : 'Reconnecting to the table';
@@ -133,6 +145,7 @@
     pending = true; availability();
     game.send({action, amount:amountValue, revision:state.revision});
   }
+  $('adjust').onclick = () => adjust($('raising').hidden);
   $('fold').onclick = () => act('fold');
   $('match').onclick = () => act(state.actions.check ? 'check' : 'call');
   $('raise').onclick = () => act('raise', Number($('amount').value));

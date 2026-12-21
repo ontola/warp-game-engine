@@ -1588,6 +1588,7 @@ fn pocket_aces_rapid_bets_conserve_chips_in_flight() {
     }
     let s = state(&g);
     let felt = &s["state"]["felt"];
+    assert_eq!(s["sounds"]["played"], json!(0));
     assert_eq!(felt["center"], json!(0));
     assert_eq!(g.command_line("lua return #state.felt.moves").unwrap().trim(), "0");
     for i in 0..2 {

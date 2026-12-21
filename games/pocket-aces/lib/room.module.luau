@@ -186,15 +186,17 @@ function room.build()
 	for k = -2, 2 do cube(v(k * 2.4, H - 0.12, 0), v(0.22, 0.2, D), PANEL) end
 	-- The table and its lamp.
 	world.spawn("assets/table.glb", { pos = v(0, 0, 0), solid = false, tag = "room" })
-	world.spawn("assets/lamp.glb", { pos = v(0, 1.8, 0), solid = false, tag = "room" })
+	-- Leave the dealer's face visible over the felt from the high wide shot.
+	local lamp = 2.05
+	world.spawn("assets/lamp.glb", { pos = v(0, lamp, 0), solid = false, tag = "room" })
 	for _, x in {-0.62,0,0.62} do
 		for i = 0, 15 do
 			local a = i * math.pi / 8
-			local pos = v(x + 0.168*math.sin(a),1.85,0.168*math.cos(a))
+			local pos = v(x + 0.168*math.sin(a),lamp + 0.05,0.168*math.cos(a))
 			cube(pos, v(0.068,0.014,0.012), BRASS, a)
 			cube(pos-v(0,0.009,0), v(0.068,0.005,0.009), {color="#ffc369",emissive=0.012}, a)
 		end
-		cube(v(x,2.013,0),v(0.108,0.061,0.11),BRASS)
+		cube(v(x,lamp + 0.213,0),v(0.108,0.061,0.11),BRASS)
 	end
 	-- The fireplace behind the dealer.
 	local fz = FIREPLACE_Z

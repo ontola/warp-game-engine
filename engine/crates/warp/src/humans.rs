@@ -281,6 +281,12 @@ impl Skeleton {
     }
 
     fn rest(&self, b: Bone) -> Vec3 { self.bind[b as usize] }
+
+    fn stature(&self) -> f32 {
+        // The anatomical fitter scales arms uniformly about the shoulder.
+        self.rest(Bone::HandL).distance(self.rest(Bone::LowerArmL))
+            / Vec3::new(0.0712, -0.0624, 0.0972).length()
+    }
 }
 
 /// The joints a game can ask where they are (`humans.joint`).
@@ -353,11 +359,57 @@ pub(crate) struct TablePose {
     pub lift: f32,
     pub reach: f32,
     pub push: f32,
+    pub pinch: f32,
+    pub curve: f32,
     pub smile: f32,
     pub brow: f32,
 }
 
 impl TablePose {
+    // Both hands drape over the same rounded edge. Open the thumb and
+    // adjust for the differing lengths and radii of the four pads.
+    fn fingers(self, t: f32, stature: f32) -> [[Vec3; 5]; 2] {
+        let dh = stature - 1.75;
+        let flat = 1. - self.curve;
+        let rest = [
+            Vec3::new(-0.54 - 0.15 * dh, 0.05, 0.12),
+            Vec3::new(0.27, 0.47, 0.155),
+            Vec3::new(0.30 + 0.014 * flat + 0.05 * dh, 0.56, 0.026),
+            Vec3::new(0.285 + 0.026 * flat + 0.03 * dh, 0.58, -0.058),
+            Vec3::new(0.17 + 0.031 * flat - 0.10 * dh, 0.58, -0.16),
+        ];
+        let mut hands = [rest; 2];
+        let pinch = self.pinch;
+        let grip = [
+            Vec3::new(-0.18 + 0.11 * pinch, 0.16, 0.43),
+            Vec3::new(0.42 - 0.23 * pinch, 0.50 - 0.23 * pinch, 0.18),
+            Vec3::new(0.42 - 0.25 * pinch, 0.43 - 0.16 * pinch, 0.02),
+            Vec3::new(0.45 - 0.22 * pinch, 0.49 - 0.18 * pinch, -0.03),
+            Vec3::new(0.53 - 0.24 * pinch, 0.54 - 0.18 * pinch, -0.07),
+        ];
+        let push = ramp(0., 0.48, self.push);
+        for (i, finger) in rest.into_iter().enumerate() {
+            // Stagger the release of the pads. Keep the two centre
+            // fingers straighter behind a stack while pushing.
+            let delay = 0.04 * i as f32;
+            let press = if i == 0 {
+                Vec3::new(-0.20, 0.12, 0.30)
+            } else {
+                Vec3::new(0.32 + delay, 0.34 + delay, finger.z * 0.8)
+            };
+            hands[0][i] = finger
+                .lerp(press, ramp(delay, 1., push))
+                .lerp(Vec3::new(0.48, 0.73, finger.z), self.lift);
+            hands[1][i] = finger.lerp(grip[i], ramp(delay, 1., self.reach));
+        }
+        // Brief, uneven index taps with the wrist and other pads planted.
+        let beat = (t + 0.35 * (t * 0.63).sin()).rem_euclid(9.7);
+        let tap = |at| ramp(at, at + 0.15, beat) * (1. - ramp(at + 0.15, at + 0.24, beat));
+        hands[0][1].x -= (0.105 * tap(1.0) + 0.058 * tap(1.33)) * (1. - push.max(self.lift));
+        hands[1][1].x -= 0.065 * tap(6.7) * (1. - self.reach);
+        hands
+    }
+
     fn lerp(self, to: Self, alpha: f32) -> Self {
         let mix = |x: f32, y: f32| x + (y - x) * alpha;
         Self {
@@ -366,6 +418,8 @@ impl TablePose {
             lean: mix(self.lean, to.lean), lift: mix(self.lift, to.lift),
             reach: mix(self.reach, to.reach), smile: mix(self.smile, to.smile),
             push: mix(self.push, to.push),
+            pinch: mix(self.pinch, to.pinch),
+            curve: mix(self.curve, to.curve),
             brow: mix(self.brow, to.brow),
         }
     }
@@ -506,10 +560,21 @@ impl Person {
         Ok(true)
     }
 
-    pub(crate) fn at_table(&mut self, seconds: f32, height: f32, mut a: TablePose) -> Result<bool, String> {
-        if !a.head.is_finite() || !a.eyes.is_finite()
-            || ![seconds, height, a.lean, a.lift, a.reach, a.push, a.smile, a.brow].into_iter().all(f32::is_finite)
-            || !(0.25..=0.85).contains(&height) {
+    pub(crate) fn at_table(
+        &mut self,
+        seconds: f32,
+        height: f32,
+        mut a: TablePose,
+    ) -> Result<bool, String> {
+        if !a.head.is_finite()
+            || !a.eyes.is_finite()
+            || ![
+                seconds, height, a.lean, a.lift, a.reach, a.push, a.pinch, a.curve, a.smile, a.brow,
+            ]
+            .into_iter()
+            .all(f32::is_finite)
+            || !(0.25..=0.85).contains(&height)
+        {
             return Err("humans.at_table needs finite values and seat height 0.25..0.85 m".into());
         }
         if self.pose != "sit" { return Ok(false); }
@@ -518,6 +583,8 @@ impl Person {
         a.lift = a.lift.clamp(0., 1.);
         a.reach = a.reach.clamp(0., 1.);
         a.push = a.push.clamp(0., 1.);
+        a.pinch = a.pinch.clamp(0., 1.);
+        a.curve = a.curve.clamp(0., 1.);
         a.smile = a.smile.clamp(0., 1.);
         a.brow = a.brow.clamp(-1., 1.);
         self.seated = Some(Seated {activity: SeatedActivity::Table, table: a,
@@ -1003,9 +1070,18 @@ impl Humans {
             if let Some(profile) = pool.anatomy(name, k) {
                 style.get_or_insert_with(Default::default).anatomy = Some(profile);
             }
-            let model = rig.character.warp_human_styled(
-                &person, skin, None, pool.cfg.gripping, !street, style.as_ref(),
+            let fingers = pool.cfg.fingers && !street;
+            let mut model = rig.character.warp_human_styled(
+                &person,
+                skin,
+                None,
+                pool.cfg.gripping && !fingers,
+                !street,
+                style.as_ref(),
             )?;
+            if fingers {
+                model.articulate_fingers(person.body_scale().y)?;
+            }
             pool.models.push(model);
             return Ok(true);
         }
@@ -1151,6 +1227,17 @@ impl Humans {
             let age = p.prev_age + (p.age - p.prev_age) * alpha;
             let mood = p.face_mood(alpha);
             model.pose_face_mood(&mut self.palettes[k], age, mood);
+            if pool.cfg.fingers && pool.cfg.distant == 0 {
+                let seat = p
+                    .seated
+                    .filter(|s| s.activity == SeatedActivity::Table && limp.is_none());
+                let angles = seat.map_or([[Vec3::ZERO; 5]; 2], |s| {
+                    let s = s.sample(p.prev_seated, alpha);
+                    s.table
+                        .fingers(s.seconds, pool.skeleton(rig, &p.pool, p.slot).stature())
+                });
+                model.pose_fingers(&mut self.palettes[k], angles);
+            }
             let h = pool.actors[p.slot];
             let at = model_transform(pos, yaw) * Affine3A::from_scale(p.size) * Affine3A::from_translation(limp.unwrap_or(Vec3::ZERO));
             scene.update_instance(h.instance, h.mesh, at);
@@ -1456,26 +1543,41 @@ fn seated_idle(rig: &Rig, body: &Skeleton, p: &Person, s: Seated, palette: &mut 
             lean = (a.lean + 0.012 * breath + 0.09 * a.reach).max(0.44 * a.push);
             pitch = a.head.y - 0.4 * lean;
             tilt = a.head.z;
-            // Rest wrists at the edge, draw a small object up in the right
-            // hand and extend the free hand across the surface.
-            right = Vec3::new(-0.165, 0.405, 0.371).lerp(
-                Vec3::new(-0.082, 0.535 + 0.008 * breath, 0.302), a.lift);
-            left = Vec3::new(0.175 + 0.042 * sway, 0.409, 0.386 + 0.025 * sway).lerp(
-                Vec3::new(0.094, 0.387, 0.596), a.reach);
+            // Plant the knuckles over the crown, taking hand length and
+            // the bend of the rail into account. Breathing stays above
+            // the elbow. Neither wrist drifts when the other hand moves.
+            let h = body.stature();
+            let z = 0.390 + 0.016 * a.curve - 0.058 * h * p.size.z;
+            let angle = 0.10 + 0.135 * a.curve;
+            right = Vec3::new(-0.18, 0.395, z)
+                .lerp(Vec3::new(-0.082, 0.535 + 0.008 * breath, 0.302), a.lift);
+            left = Vec3::new(0.18, 0.395, z).lerp(
+                Vec3::new(0.135, 0.392, 0.610 - 0.079 * h + 0.018 * a.pinch),
+                a.reach,
+            );
             left.y += 0.058 * (PI * a.reach).sin();
-            palm = Quat::from_rotation_y(0.24) * Quat::from_rotation_x(-0.12 - 0.76 * a.lift)
-                * Quat::from_rotation_z(-0.32 - 0.64 * (1. - a.lift));
-            support = Quat::from_rotation_x(-0.07 + 0.12 * a.reach) * support;
+            palm = (Quat::from_rotation_y(angle) * palm).slerp(
+                Quat::from_rotation_y(0.24)
+                    * Quat::from_rotation_x(-0.88)
+                    * Quat::from_rotation_z(-0.32),
+                a.lift,
+            );
+            support = Quat::from_rotation_y(-angle + (angle - 0.06) * a.reach)
+                * Quat::from_rotation_x((0.335 - 0.315 * a.pinch) * a.reach)
+                * support;
             // Reach over the rail, bring the palm down behind the object,
             // then extend the forearm along the table as it slides away.
             if a.push > 0. {
                 let contact = ramp(0., 0.48, a.push);
                 let slide = ramp(0.42, 1., a.push);
-                let pick = Vec3::new(-0.19, 0.397, 0.456);
-                right = right.lerp(pick, contact).lerp(Vec3::new(-0.116, 0.36, 0.588), slide);
-                right.y += 0.042 * (PI * contact).sin();
-                let press = Quat::from_rotation_y(0.29) * Quat::from_rotation_x(0.18)
-                    * Quat::from_rotation_z(-1.32);
+                let pick = Vec3::new(-0.20, 0.397, 0.43);
+                right = right
+                    .lerp(pick, contact)
+                    .lerp(Vec3::new(-0.116, 0.368, 0.588), slide);
+                right.y += 0.052 * (PI * contact).sin();
+                let press = Quat::from_rotation_y(0.21)
+                    * Quat::from_rotation_x(0.20)
+                    * Quat::from_rotation_z(-PI * 0.5);
                 palm = palm.slerp(press, contact);
             }
         }
@@ -1490,11 +1592,24 @@ fn seated_idle(rig: &Rig, body: &Skeleton, p: &Person, s: Seated, palette: &mut 
     turn(palette, &upper, waist, Quat::from_rotation_y(gaze*0.28)
         * Quat::from_rotation_x(lean) * Quat::from_rotation_z(0.031*sway));
     let neck = palette[joint(Neck)].transform_point3(body.rest(Neck));
-    turn(palette, &[joint(Neck),joint(Head)], neck,
-        Quat::from_rotation_y(gaze*0.72) * Quat::from_rotation_x(pitch-lean*0.6) * Quat::from_rotation_z(tilt));
-    if matches!(s.activity, SeatedActivity::Hold | SeatedActivity::Ride) { return; }
-    let wrist = |v: Vec3| (v + Vec3::Y*s.height) / p.size;
-    body.arms.apply(palette, wrist(right), wrist(left));
+    turn(
+        palette,
+        &[joint(Neck), joint(Head)],
+        neck,
+        Quat::from_rotation_y(gaze * 0.72)
+            * Quat::from_rotation_x(pitch - lean * 0.6)
+            * Quat::from_rotation_z(tilt),
+    );
+    if matches!(s.activity, SeatedActivity::Hold | SeatedActivity::Ride) {
+        return;
+    }
+    let wrist = |v: Vec3| (v + Vec3::Y * s.height) / p.size;
+    if s.activity == SeatedActivity::Table {
+        body.arms.reach_primary(palette, wrist(right));
+        body.arms.reach_support(palette, wrist(left));
+    } else {
+        body.arms.apply(palette, wrist(right), wrist(left));
+    }
     body.arms.orient_primary(palette, palm * rig.palms[0]);
     body.arms.orient_support(palette, support * rig.palms[1]);
 }
@@ -2305,6 +2420,72 @@ mod tests {
         assert!(min.z > 0.38 && max.z < 0.445, "{min:?}..{max:?}");
     }
 
+    #[test]
+    fn finger_pads_follow_the_rounded_edge_through_a_head_turn() {
+        let cfg = HumanPool {
+            count: 6,
+            variety: 6,
+            seed: 41,
+            anatomy: Some(Default::default()),
+            fingers: true,
+            ..Default::default()
+        };
+        let mut h = Humans::new(&BTreeMap::from([("player".into(), cfg)]));
+        while h.fit_next().unwrap() {}
+        let rig = Rig::shared().unwrap();
+        let pool = &h.pools["player"];
+        for (slot, model) in pool.models.iter().enumerate() {
+            let body = pool.skeleton(rig, "player", slot);
+            let mesh = model.far_mesh(model.triangles, |tag| (tag == 4).then_some(0), None);
+            let mut p = Person::posed("player", 0, Gait::default());
+            p.set_pose("sit".into());
+            let mut palette = vec![Mat4::IDENTITY; model.joint_count];
+            for (curve, yaw) in [(0., -1.), (1., 1.)] {
+                let a = TablePose {
+                    curve,
+                    head: Vec3::X * yaw,
+                    lean: 0.13,
+                    ..TablePose::default()
+                };
+                p.at_table(0., 0.47, a).unwrap();
+                pose(rig, body, &p, false, 1., &mut palette);
+                model.pose_fingers(&mut palette, a.fingers(0., body.stature()));
+                let (pos, _) = mesh.pose(&palette);
+                // Distance to the elliptical leather rail for each fingertip.
+                let mut gap = [f32::INFINITY; 10];
+                let base = model.joint_count - 20;
+                for (&q, inf) in pos.iter().zip(&mesh.influences) {
+                    if inf.weights[6] < 0.9 || inf.joints[6] < base as u32 {
+                        continue;
+                    }
+                    let k = (inf.joints[6] as usize - base) / 2;
+                    let d = if curve == 0. {
+                        q.z - 0.39
+                    } else {
+                        q.x.hypot(1.15 - q.z) - 0.76
+                    };
+                    let leather = 0.79 + 0.05625 * (1. - (d / 0.075).powi(2)).max(0.).sqrt();
+                    gap[k] = gap[k].min(q.y - leather);
+                }
+                let mut worst = 0.;
+                for tri in mesh.indices.chunks_exact(3) {
+                    for i in 0..3 {
+                        let (u, v) = (tri[i] as usize, tri[(i + 1) % 3] as usize);
+                        let stretch =
+                            pos[u].distance(pos[v]) - mesh.positions[u].distance(mesh.positions[v]);
+                        if stretch > worst
+                            && (mesh.influences[u].joints[5] as usize >= base
+                                || mesh.influences[v].joints[5] as usize >= base)
+                        {
+                            worst = stretch;
+                        }
+                    }
+                }
+                assert!(worst < 0.010, "slot {slot} torn finger seam {worst}");
+                assert!(gap.iter().all(|m| (-0.003..0.009).contains(m)), "{gap:?}");
+            }
+        }
+    }
     #[test]
     fn table_gestures_interpolate_and_release_with_the_seat() {
         let cfg = BTreeMap::from([("guest".into(), HumanPool::default())]);

@@ -63,6 +63,11 @@ each tick. It uses the same seat height, clock and release behaviour as
   and slide an object away, independently of the left hand.
   Read `humans.joint(id, "hand_r")` afterwards
   to place a prop.
+- For a full-detail pool, `fingers = true` adds two joints per digit in
+  place of the fixed prop grip. Set `curve` to 0 for a straight rail or 1
+  for its rounded ends. Animate `reach` first and increase `pinch` from
+  0 to 1 as the left fingers pick up the edge of a card. The right
+  fingers follow `push` independently.
 
 The [Pocket Aces example](../../games/pocket-aces/lib/acting.module.luau)
 turns the eyes first and eases the head toward the same target.
