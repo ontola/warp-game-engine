@@ -687,8 +687,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sideways",
+ "splitscreen-club",
  "toml",
- "tungstenite",
  "wgpu",
  "winit",
 ]
