@@ -865,6 +865,10 @@ fn fast_set_args(count:u32,early:u32,late:u32) {
  atomicStore(&counters[STATE_BASE+92],early);atomicStore(&counters[STATE_BASE+93],late);
  atomicStore(&counters[STATE_BASE+94],0u);atomicStore(&counters[STATE_BASE+95],0u);
 }
+// Children per task judged together (fan-out of a grown crown: 32), and
+// children per workgroup (8 KiB of workgroup memory).
+const FAMILY_CACHE:u32=32u;
+const FAMILY_SHARED:u32=2048u;
 @compute @workgroup_size(1) fn fast_mode() {atomicStore(&counters[STATE_BASE+80],1u);}
 @compute @workgroup_size(1) fn fast_begin() {
  let count=atomicLoad(&counters[STATE_BASE+3]);
@@ -905,11 +909,49 @@ fn fast_late(task:vec4<u32>,round:u32)->bool {
 // KERN_REFINE_WAVE_PUBLISH=0 publishes per task as before).
 var<workgroup> wave_counts:array<atomic<u32>,3>;
 var<workgroup> wave_base:u32;
+// A task's children are judged by the whole workgroup (fast_family_share),
+// then each lane finishes its own task with their choices.
+var<workgroup> family_start:array<u32,64>;
+var<workgroup> family_setup:array<vec4<u32>,64>;
+var<workgroup> family_task:array<vec4<u32>,64>;
+var<workgroup> family_total:u32;
+var<workgroup> family_choice:array<u32,FAMILY_SHARED>;
 fn fast_round_wave(at:u32,lane:u32,phase_late:bool) {
- if !WAVE_PUBLISH {let task=fast_round_phase(at,phase_late);publish(task);return;}
+ let family=fast_family(at,phase_late);
+ // Every task with more than one child, so the walk below is shared.
+ var count=0u;
+ if family.status==2u {
+  var child=family.first;
+  loop {if child==NONE || child>=family.end || count>=FAMILY_CACHE {break;}count++;child=node_links(child).y;}
+ }
+ if lane==0u {family_total=0u;}
  if lane<3u {atomicStore(&wave_counts[lane],0u);}
  workgroupBarrier();
- let task=fast_round_phase(at,phase_late);
+ if family.status!=0u {if WAVE_PUBLISH {atomicAdd(&wave_counts[2],1u);} else {atomicAdd(&counters[4],1u);}}
+ // Lane order prefix, serial on lane 0 like the brick lists in voxel_forest.
+ family_task[lane]=family.task;family_setup[lane]=family.setup;family_start[lane]=count;
+ workgroupBarrier();
+ if lane==0u {var total=0u;for(var k=0u;k<64u;k++) {let n=family_start[k];family_start[k]=min(total,FAMILY_SHARED);total+=n;}family_total=min(total,FAMILY_SHARED);}
+ workgroupBarrier();
+ // Each lane writes its children's node ids, then any lane judges any child.
+ if count!=0u {
+  var child=family.first;var o=family_start[lane];
+  loop {if child==NONE || child>=family.end || o>=FAMILY_SHARED || o>=family_start[lane]+count {break;}family_choice[o]=child;o++;child=node_links(child).y;}
+ }
+ let total=workgroupUniformLoad(&family_total);
+ for(var j=lane;j<total;j+=64u) {
+  var low=0u;var high=64u;
+  while high-low>1u {let mid=(low+high)/2u;if family_start[mid]<=j {low=mid;} else {high=mid;}}
+  // Lanes with no children share their start with the next lane: the last
+  // lane at or before j is the owner.
+  let owner_task=family_task[low];let s=family_setup[low];
+  cut_scale=bitcast<f32>(s.x);level_scale=bitcast<f32>(s.y);free_levels=s.z!=0u;request_urgency=s.w;
+  family_choice[j]=candidate(owner_task.x,family_choice[j],true,owner_task.z);
+ }
+ workgroupBarrier();
+ let at_shared=family_start[lane];
+ let task=fast_family_finish(family,at_shared,min(count,FAMILY_SHARED-at_shared));
+ if !WAVE_PUBLISH {publish(task);return;}
  let slot=publish_reserve(task);
  workgroupBarrier();
  if lane==0u {
@@ -940,14 +982,18 @@ fn publish_write(task:vec4<u32>,at:u32) {
  if at<view.counts.y {set_record(at,vec4<u32>(task.x,task.y,node_links(task.y).z,tree_info(task.x).y),task.z);}
  else {atomicOr(&fallback[task.x],1u);atomicAdd(&counters[3],1u);}
 }
-// Returns the task to publish (z 0: none). Children that are leaves still
-// publish directly (few: near trees only).
-fn fast_round_phase(at:u32,phase_late:bool)->vec4<u32> {
- if at>=atomicLoad(&counters[STATE_BASE+select(92u,93u,phase_late)]) {return vec4<u32>(0u);}
+// A task's setup up to its children. status 0: nothing to publish, 1:
+// publish `task` as it is, 2: judge the children first[..end).
+// setup: cut scale, level scale (f32 bits), free levels, page urgency.
+struct Family {task:vec4<u32>,status:u32,first:u32,end:u32,setup:vec4<u32>};
+fn fast_family(at:u32,phase_late:bool)->Family {
+ var f=Family(vec4<u32>(0u),0u,NONE,NONE,vec4<u32>(0u));
+ if at>=atomicLoad(&counters[STATE_BASE+select(92u,93u,phase_late)]) {return f;}
  let round=atomicLoad(&counters[STATE_BASE+87]);
  let index=select(at,refine_layout.queue.z-1u-at,phase_late && round!=0u);
  let task=queue[refine_layout.queue.x+index];
- if round==0u && fast_late(task,round)!=phase_late {return vec4<u32>(0u);}
+ if round==0u && fast_late(task,round)!=phase_late {return f;}
+ f.task=task;f.status=1u;
  cut_scale=fast_scale(task.z);
  // Hysteresis: a tree the camera saw in detail last frame (more than one
  // record) keeps its voxel detail down to CUT_HYSTERESIS times less
@@ -958,22 +1004,42 @@ fn fast_round_phase(at:u32,phase_late:bool)->vec4<u32> {
  if (task.z&256u)!=0u {level_scale=fast_level_scale();}
  if detailed {cut_scale=cut_scale/CUT_HYSTERESIS;level_scale=level_scale/CUT_HYSTERESIS;}
  let t=tree_at(task.x);let node_id=select(task.y,t.info.x,task.y==NONE);let n=node_at(node_id);
- if WAVE_PUBLISH {atomicAdd(&wave_counts[2],1u);} else {atomicAdd(&counters[4],1u);}
  let scale=projected(t,n,task.z);
  // A node with one child steps to a finer level of the same group: no slot.
  var step_scale=cut_scale;
  if n.links.x!=NONE && node_links(n.links.x).y==n.links.y {step_scale=level_scale;}
  let wanted=task.y==NONE || (n.links.x!=NONE && ((n.links.w&1u)!=0u || scale.x>=1e29 || scale.x*n.error.x>view.pixels.z*step_scale || scale.x*n.error.y>step_scale));
- if !wanted {return task;}
- var first=node_id;var end=node_id+1u;
- if task.y!=NONE {first=n.links.x;end=n.links.y;}
- var replacement=vec4<u32>(0u);var resident=true;var branching=0u;var child=first;var source_leaves=false;
+ if !wanted {return f;}
+ f.status=2u;f.first=node_id;f.end=node_id+1u;
+ if task.y!=NONE {f.first=n.links.x;f.end=n.links.y;}
  // Pages for a coarse cut close to the camera come first: urgency is the
  // pixel error waiting on them (x16), x4 for camera tasks.
  request_urgency=u32(clamp(min(scale.x,1e8)*n.error.x*16.0*select(1.0,4.0,(task.z&256u)!=0u),1.0,1e9));
+ f.setup=vec4<u32>(bitcast<u32>(cut_scale),bitcast<u32>(level_scale),u32(free_levels),request_urgency);
+ return f;
+}
+// Returns the task to publish (z 0: none). Children that are leaves still
+// publish directly (few: near trees only). The first `shared_count`
+// children's choices are in family_choice from `shared_at`: judging a
+// child walks its chain of levels and projects each into every consumer,
+// and one thread did all 32 limb groups of a crown, twice. That round took
+// 1.3 to 2.5 ms of the selection's 2.3 with 3,000 to 6,000 threads busy
+// (Mancave, 21 December).
+fn fast_family_finish(f:Family,shared_at:u32,shared_count:u32)->vec4<u32> {
+ if f.status!=2u {return select(vec4<u32>(0u),f.task,f.status==1u);}
+ let task=f.task;let round=atomicLoad(&counters[STATE_BASE+87]);
+ cut_scale=bitcast<f32>(f.setup.x);level_scale=bitcast<f32>(f.setup.y);free_levels=f.setup.z!=0u;request_urgency=f.setup.w;
+ let t=tree_at(task.x);let node_id=select(task.y,t.info.x,task.y==NONE);let n=node_at(node_id);
+ let first=f.first;let end=f.end;
+ var replacement=vec4<u32>(0u);var resident=true;var branching=0u;var child=first;var source_leaves=false;
+ // Each child's mask, so the second walk below does not repeat it.
+ var masks:array<u32,FAMILY_CACHE>;var k=0u;
  loop {
   if child==NONE || child>=end {break;}
-  let selected=candidate(task.x,child,true,task.z);let c=node_at(selected);let consumers=mask(sphere(t,c),task.z);
+  var selected=0u;
+  if k<shared_count {selected=family_choice[shared_at+k];} else {selected=candidate(task.x,child,true,task.z);}
+  let c=node_at(selected);let consumers=mask(sphere(t,c),task.z);
+  if k<FAMILY_CACHE {masks[k]=consumers;}k++;
   if consumers!=0u {
    resident=ready(c.links.z)&&resident;
    replacement=plus(replacement,work(task.x,selected,consumers));
@@ -1040,10 +1106,14 @@ fn fast_round_phase(at:u32,phase_late:bool)->vec4<u32> {
  atomicMax(&demand[task.x+select(0u,view.counts.x,shadow)].failed,round+1u);
  if bit!=0u {atomicOr(&demand[history].count,bit);}
  fast_refund(old-min(old,replacement),shadow);
- child=first;
+ child=first;k=0u;
  loop {
   if child==NONE || child>=end {break;}
-  let selected=candidate(task.x,child,true,task.z);let c=node_at(selected);let consumers=mask(sphere(t,c),task.z);
+  var selected=0u;
+  if k<shared_count {selected=family_choice[shared_at+k];} else {selected=candidate(task.x,child,true,task.z);}
+  let c=node_at(selected);var consumers=0u;
+  if k<FAMILY_CACHE {consumers=masks[k];} else {consumers=mask(sphere(t,c),task.z);}
+  k++;
   if consumers!=0u {
    let replacement_task=vec4<u32>(task.x,selected,consumers,0u);
    if c.links.x==NONE {publish(replacement_task);}else{
