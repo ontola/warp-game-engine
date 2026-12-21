@@ -98,7 +98,7 @@ function D.frame(d, seats): (vector, vector, number)
 	-- Wide: a slow crane round the table.
 	if #seats > 2 then
 		-- Keep the foreground players below the betting line as we pan.
-		local a = math.rad(lerp(-6, 6, t) + (d.variant - 1) * 2)
+		local a = math.rad(lerp(-3.5, 3.5, t) + (d.variant - 1))
 		local radius = lerp(2.82, 2.64, t)
 		return v(math.sin(a) * radius, lerp(2.73, 2.68, t), math.cos(a) * radius), v(0, 0.85, -0.10), 40
 	end

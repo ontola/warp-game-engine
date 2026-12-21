@@ -33,6 +33,10 @@ cargo run --release -p warp -- run games/pocket-aces --players 2
   Nearby opponents can share a reaction shot.
   `lib/hud.module.luau` anchors name plates, stacks and the pot to the
   felt. A turn caption takes over when the active plate is out of frame.
+- Splitscreen Club supplies each name, sweater colour and pixel portrait.
+  The portrait on the phone and TV uses the same colour ring as the
+  sweater. Bots have a spade. The phone receives rendered PNGs keyed by
+  session player ID on connection, sync and roster changes.
 - `phone/` uses the TV's Barlow Condensed typeface, brass and ivory.
   Raise opens the amount controls. Tapping the cards sends
   `{"action":"peek","hand":1,"open":true}` with the current hand number.

@@ -6770,6 +6770,7 @@ dependencies = [
  "app",
  "assets",
  "audio",
+ "base64 0.22.1",
  "body",
  "bytemuck",
  "directories",

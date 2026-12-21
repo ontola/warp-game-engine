@@ -85,13 +85,25 @@ local function clear(used, x, y, w, h, sw, sh)
 	return true
 end
 
+-- The lobby colour stays visible around the portrait even on the gold
+-- turn plate. House players get a suit instead of a human profile.
+local function portrait(seat, x, y, size)
+	hud.circle(x, y, size * 0.53, "#180f09")
+	hud.circle(x, y, size * 0.48, seat.color or AMBER)
+	local r = size * 0.37
+	if seat.bot or seat.id <= 0 or not hud.face(seat.id, x - r, y - r, r * 2) then
+		hud.circle(x, y, r, "#25170f")
+		H.suit(3, x, y, size * 0.54, TEXT)
+	end
+end
+
 function H.plate(used, sw, sh, anchor, seat, note, clock)
 	local x, y = hud.project(anchor)
 	local name = seat.name
 	local size = S(24)
 	local label = note or money(seat.chips)
 	local price = hud.measure(label, size)
-	local nw = math.min(S(130), (hud.measure(name, size)))
+	local nw = math.min(S(114), (hud.measure(name, size)))
 	if hud.measure(name, size) > nw then
 		local n = utf8.len(name) or 0
 		while n > 1 and hud.measure(name, size) > nw do
@@ -99,8 +111,8 @@ function H.plate(used, sw, sh, anchor, seat, note, clock)
 			n -= 1
 		end
 	end
-	local d = if seat.dealer then S(35) else 0
-	local w, h = nw + price + S(57) + d, S(44)
+	local d = if seat.dealer then S(32) else 0
+	local w, h = nw + price + S(78) + d, S(50)
 	if not clear(used, x, y, w, h, sw, sh) then return false end
 	local l, top = x - w / 2, y - h / 2
 	local hot = seat.turn
@@ -110,15 +122,16 @@ function H.plate(used, sw, sh, anchor, seat, note, clock)
 	hud.box(l - S(2), top + S(5), w + S(4), h, "#10080070", S(8))
 	hud.box(l, top, w, h, rim, S(6))
 	hud.box(l + S(2), top + S(2), w - S(4), h - S(4), if hot then AMBER else "#25170ff7", S(5))
-	local tx = l + S(15)
+	portrait(seat, l + S(24), y, S(39))
+	local tx = l + S(50)
 	if seat.dealer then
-		hud.circle(tx + S(11), y, S(14), if hot then "#402516" else AMBER)
-		H.center("D", tx + S(11), y - S(12), {size = S(20), color = if hot then TEXT else "#24150f"})
-		tx += d
+		local dx = l + w - S(20)
+		hud.circle(dx, y, S(13), if hot then "#402516" else AMBER)
+		H.center("D", dx, y - S(12), {size = S(20), color = if hot then TEXT else "#24150f"})
 	end
-	hud.text(name, tx, top + S(7), {size = size, width = nw + S(2), color = ink})
-	hud.box(tx + nw + S(13), y - S(10), S(1.6), S(20), if hot then "#815228" else rim)
-	hud.text(label, tx + nw + S(27), top + S(7), {size = size, color = if hot then ink elseif seat.folded then MUTED else AMBER})
+	hud.text(name, tx, top + S(10), {size = size, width = nw + S(2), color = ink})
+	hud.box(tx + nw + S(8), y - S(10), S(1.6), S(20), if hot then "#815228" else rim)
+	hud.text(label, tx + nw + S(17), top + S(10), {size = size, color = if hot then ink elseif seat.folded then MUTED else AMBER})
 	if hot and clock then
 		hud.box(l + S(6), top + h - S(5), (w - S(12)) * clock, S(4), "#764120", S(1))
 	end
@@ -129,18 +142,25 @@ end
 -- betting information and a single, quiet caption identifies the turn.
 function H.pot(used, sw, sh, view)
 	if view.pot <= 0 or view.over then return end
-	local x, y = hud.project(vector.create(0, 0.764, 0.30))
 	local label = "POT   " .. money(view.pot)
-	local w = hud.measure(label, S(25)) + S(30)
-	if clear(used, x, y, w, S(36), sw, sh) then
-		H.center(label, x, y - S(15), { size = S(25), color = TEXT, outline = S(2), outline_color = "#173727" })
+	local w = hud.measure(label, S(25)) + S(14)
+	-- A long name can fill the gap between the near plates.
+	for _, z in { 0.30, 0.49 } do
+		local x, y = hud.project(vector.create(0, 0.764, z))
+		if clear(used, x, y, w, S(36), sw, sh) then
+			H.center(label, x, y - S(15), { size = S(25), color = TEXT, outline = S(2), outline_color = "#173727" })
+			return
+		end
 	end
 end
 
-function H.caption(sw, title, sub)
-	local w = math.min(sw - S(50), math.max(hud.measure(title, S(30)), if sub then hud.measure(sub, S(23)) else 0) + S(64))
+function H.caption(sw, title, sub, seat)
+	local badge = if seat then S(50) else 0
+	local line = hud.measure(title, S(30)) + badge
+	local w = math.min(sw - S(50), math.max(line, if sub then hud.measure(sub, S(23)) else 0) + S(64))
 	H.panel((sw - w) / 2, S(30), w, S(if sub then 92 else 59))
-	H.center(title, sw / 2, S(40), {size = S(30), color = TEXT})
+	if seat then portrait(seat, (sw - line) / 2 + S(19), S(59), S(41)) end
+	H.center(title, (sw + badge) / 2, S(40), {size = S(30), color = TEXT})
 	if sub then H.center(sub, sw / 2, S(80), {size = S(23), color = AMBER}) end
 end
 

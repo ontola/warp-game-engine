@@ -128,11 +128,22 @@ local function ready_count(): (number, number)
 	return n, total
 end
 
-local function send_private(id)
-	if type(id) ~= "number" or id <= 0 then return end
+-- Send the public portraits on connection and lobby edits, never with
+-- every tick of the turn clock. Keys are session ids, not profile ids.
+local function portraits()
+	local faces = {}
+	for _, p in players.list() do
+		if not p.bot then faces[key(p.id)] = players.face_png(p.id) end
+	end
+	return faces
+end
+
+local function send_private(id, faces)
+	if type(id) ~= "number" or id <= 0 or state.left[key(id)] then return end
 	local view = R.private_view(state.g, id)
 	if not view then return end
 	view.you.id = id
+	view.faces = faces
 	view.paused = false
 	local count, total = ready_count()
 	local waiting = state.phase == "ready"
@@ -145,8 +156,8 @@ local function send_private(id)
 	phone.send(id, view)
 end
 
-local function publish()
-	for _, s in human_seats() do send_private(s.id) end
+local function publish(faces)
+	for _, s in human_seats() do send_private(s.id, faces) end
 end
 
 -- ------------------------------------------------------------ visuals
@@ -265,7 +276,7 @@ local function cut_for_turn()
 end
 
 -- After any change: clocks, phones, chips, cards, the camera.
-local function changed()
+local function changed(new_seats: boolean?)
 	local gg = state.g
 	local was = state.seen
 	local slide_time = Chips.record(state.felt, gg)
@@ -307,7 +318,7 @@ local function changed()
 	end
 	state.seen = { hand = gg.hand, board = #gg.board, turn = gg.turn, over = gg.over }
 	update_cards()
-	publish()
+	publish(if new_seats then portraits() else nil)
 end
 
 -- Seats that left go, people who came sit down: between hands only.
@@ -326,7 +337,7 @@ local function reseat()
 	for _, p in players.list() do
 		if #gg.players >= MAX_SEATS then break end
 		if R.seat_of(gg, p.id) == 0 then
-			table.insert(gg.players, { id = p.id, name = p.name, color = hex(p.color), bot = p.bot, chips = gg.starting_chips,
+			table.insert(gg.players, { id = p.id, name = R.player_name(p.name), color = hex(p.color), bot = p.bot, chips = gg.starting_chips,
 				cards = {}, folded = false, paid = 0, total = 0, action = "" })
 			changed_seats = true
 		end
@@ -346,15 +357,16 @@ local function reseat()
 	end
 	if gg.dealer > #gg.players then gg.dealer = #gg.players end
 	if changed_seats then place_people() end
+	return changed_seats
 end
 
 local function deal()
 	local gg = state.g
-	reseat()
+	local new_seats = reseat()
 	gg.blind = blind()
 	Chips.reset(state.felt, gg, geometry)
 	R.new_hand(gg)
-	changed()
+	changed(new_seats)
 end
 
 local function begin_if_ready()
@@ -616,7 +628,7 @@ local function phone_message(p, data)
 	local id = p.id
 	if data.action == "sync" then
 		state.phone_peek[key(id)] = nil
-		send_private(id)
+		send_private(id, portraits())
 		return
 	end
 	if data.action == "peek" then
@@ -653,7 +665,7 @@ local function phone_changed(p, on: boolean)
 	state.phone_peek[key(p.id)] = nil
 	if on then
 		state.had_phone[key(p.id)] = true
-		send_private(p.id)
+		send_private(p.id, portraits())
 	elseif state.phase == "ready" then
 		-- A phone that leaves before the deal is no longer ready.
 		state.ready[key(p.id)] = nil
@@ -669,12 +681,12 @@ local function players_changed()
 		local k = R.seat_of(state.g, p.id)
 		if k > 0 then
 			local s = state.g.players[k]
-			s.name = string.sub(p.name, 1, 32)
+			s.name = R.player_name(p.name)
 			s.color = hex(p.color)
 			if state.actors[k] then humans.set(state.actors[k], { shirt = s.color }) end
 		end
 	end
-	publish()
+	publish(portraits())
 end
 
 local function player_joined(p)
@@ -728,9 +740,9 @@ local function draw()
 		end
 		-- Keep the plates at the ends of the table clear of the two
 		-- seated silhouettes in the foreground.
-		local offset = if geo.dir.z < -0.6 then geo.side * 0.225
-			elseif geo.dir.z > 0.6 then v(-0.19 * math.sign(geo.chair.x), 0, 0)
-			else v(0, 0, -0.045)
+		local offset = if geo.dir.z < -0.6 then geo.side * 0.19 - geo.dir * 0.04
+			elseif geo.dir.z > 0.6 then v(-0.235 * math.sign(geo.chair.x), 0, -0.055)
+			else v(-0.10 * math.sign(geo.chair.x), 0, -0.02)
 		local at = geo.chair - geo.dir * 0.775 + offset + v(0, room.FELT_Y + 0.004, 0)
 		return H.plate(used, sw, sh, at, seat, note, secs / turn_limit())
 	end
@@ -745,13 +757,14 @@ local function draw()
 		local n, total = ready_count()
 		H.caption(sw, `Pocket Aces    ·    {n} / {total} ready`, "Tap Ready on your phone or press A")
 	elseif gg.over then
-		H.caption(sw, gg.result, `Next hand in {math.max(0, math.ceil(BETWEEN - state.between))}s`)
+		local winner = gg.winners and #gg.winners == 1 and gg.players[R.seat_of(gg, gg.winners[1])]
+		H.caption(sw, gg.result, `Next hand in {math.max(0, math.ceil(BETWEEN - state.between))}s`, winner)
 	elseif board then
 		H.caption(sw, `{view.street}    ·    Pot {H.money(view.pot)}`)
 	elseif gg.turn > 0 and not active then
 		local turn = gg.players[gg.turn]
 		local status = if is_away(turn.id) then "Away" else `{secs}s`
-		H.caption(sw, `{turn.name}   ·   {status}   ·   Pot {H.money(view.pot)}`)
+		H.caption(sw, `{turn.name}'s turn   ·   {status}   ·   Pot {H.money(view.pot)}`, nil, turn)
 	end
 	-- Only an explicit controller peek may show private cards here.
 	-- Keep it usable when a cut has taken the player's seat off camera.

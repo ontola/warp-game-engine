@@ -47,6 +47,13 @@ local function copy(list)
 	return table.clone(list)
 end
 
+-- Keep the lobby name valid UTF-8 when limiting it for the table.
+function R.player_name(name: string?): string
+	local text = if name and name ~= "" then name else "Guest"
+	local limit = utf8.offset(text, 33)
+	return if limit then string.sub(text, 1, limit - 1) else text
+end
+
 -- roster: { {id, name, color, bot}, ... } (two to six seats).
 function R.setup(g, roster, chips: number?, big_blind: number?, seed: number?, deal_now: boolean?)
 	g.players = {}
@@ -70,7 +77,7 @@ function R.setup(g, roster, chips: number?, big_blind: number?, seed: number?, d
 	g.rng = bit32.bor((seed or 1) % 2147483647, 1)
 	for i, p in roster do
 		if i > 6 then break end
-		table.insert(g.players, { id = p.id, name = string.sub(p.name or "Guest", 1, 32), color = p.color, bot = p.bot == true,
+		table.insert(g.players, { id = p.id, name = R.player_name(p.name), color = p.color, bot = p.bot == true,
 			chips = g.starting_chips, cards = {}, folded = false, paid = 0, total = 0, action = "" })
 	end
 	assert(#g.players >= 2, "two players at least")
@@ -349,7 +356,7 @@ function R.public_view(g)
 	local contested = g.over and #R.alive(g) > 1
 	for i, p in g.players do
 		local reveal = contested and not p.folded
-		table.insert(seats, { id = p.id, name = p.name, color = p.color, chips = p.chips, paid = p.paid, folded = p.folded, action = p.action,
+		table.insert(seats, { id = p.id, name = p.name, color = p.color, bot = p.bot, chips = p.chips, paid = p.paid, folded = p.folded, action = p.action,
 			cards = if reveal then copy(p.cards) else {}, dealer = i == g.dealer, turn = i == g.turn })
 	end
 	return { type = "state", revision = g.revision, hand = g.hand, street = if g.over then "Showdown" else R.STREETS[g.street],
@@ -364,7 +371,7 @@ function R.private_view(g, id)
 	local i = seat_of(g, id)
 	if i == 0 then return nil end
 	local p = g.players[i]
-	view.you = { name = p.name, chips = p.chips, cards = copy(p.cards), folded = p.folded }
+	view.you = { name = p.name, color = p.color, chips = p.chips, cards = copy(p.cards), folded = p.folded }
 	view.actions = R.legal(g, i)
 	return view
 end

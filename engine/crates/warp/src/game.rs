@@ -526,6 +526,7 @@ impl LuaGame {
             self.next_id += 1;
             if seated { p.seat = Some(s.seat); }
             p.couch = s.couch;
+            if !s.bot { p.set_face(&s.skin, &s.avatar); }
             p.profile = s.profile.clone();
             roster.push(p);
         }
@@ -572,6 +573,8 @@ impl LuaGame {
     /// When the people's left-to-right order on the couch changed (a move in
     /// the lobby, or a join or leave), `couch_changed(order)` runs last.
     fn reseat(&mut self, seats: &[SeatInfo]) {
+        // A restart from the bot menu must retain the latest lobby profiles.
+        self.seats_given = (seats.to_vec(), true);
         let (mut joined, mut left) = (Vec::new(), Vec::new());
         let mut changed = false;
         let before = api::couch_ids(&self.core().roster);
@@ -585,7 +588,7 @@ impl LuaGame {
                     p.name = s.name.clone();
                     p.color = color;
                     p.couch = s.couch;
-                    p.set_face(&s.skin, &s.avatar);
+                    if !p.bot { changed |= p.set_face(&s.skin, &s.avatar); }
                     if p.profile != s.profile { p.profile = s.profile.clone(); p.phones = 0; }
                 }
             }
@@ -601,7 +604,7 @@ impl LuaGame {
                 self.next_id += 1;
                 p.seat = Some(s.seat);
                 p.couch = s.couch;
-                p.set_face(&s.skin, &s.avatar);
+                if !p.bot { p.set_face(&s.skin, &s.avatar); }
                 p.profile = s.profile.clone();
                 joined.push(p);
             }

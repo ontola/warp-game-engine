@@ -3,6 +3,21 @@
   const $ = id => document.getElementById(id);
   let state = null, pending = false, online = false, synced = false, previousRevision = -1;
   let revealed = false, wasTurn = false;
+  let portraits = {};
+  function portrait(el, player) {
+    const color = /^#[0-9a-f]{6}$/i.test(player.color) ? player.color : 'var(--brass)';
+    el.style.setProperty('--seat', color);
+    const src = portraits[player.id];
+    if (!player.bot && typeof src === 'string' && src.startsWith('data:image/png;base64,')) {
+      if (el.firstElementChild?.getAttribute('src') === src) return;
+      const img = document.createElement('img');
+      img.alt = '';
+      img.src = src;
+      el.replaceChildren(img);
+    } else {
+      el.textContent = player.bot ? '♠' : Array.from(player.name || '?')[0].toUpperCase();
+    }
+  }
   const faces = ['2','3','4','5','6','7','8','9','10','J','Q','K','A'];
   const suits = ['♣','♦','♥','♠'];
   const waiting = () => state?.setup?.waiting === true;
@@ -79,9 +94,8 @@
       const own = player.id === data.you.id;
       row.className = player.bot || player.ready ? 'player is-ready' : 'player';
       avatar.className = 'avatar';
-      avatar.textContent = player.name.slice(0, 1).toUpperCase();
-      // Server colors are optional; CSS rejects values that are not colors.
-      if (typeof player.color === 'string') avatar.style.backgroundColor = player.color;
+      avatar.setAttribute('aria-hidden', 'true');
+      portrait(avatar, player);
       name.className = 'player-name'; name.textContent = player.name + (own ? ' · You' : '');
       status.className = 'player-status';
       status.textContent = player.bot ? 'House bot' : !player.connected ? 'Connecting…' : player.ready ? '✓ Ready' : 'Not ready';
@@ -99,15 +113,20 @@
     state = data; synced = true;
     if (changed || waiting()) { pending = false; $('notice').textContent = ''; }
     previousRevision = data.revision;
+    if (data.faces) portraits = data.faces;
+    portrait($('me'), data.you);
     $('name').textContent = data.you.name;
-    $('chips').textContent = data.you.chips.toLocaleString();
+    $('chips').textContent = data.you.chips.toLocaleString('en-US');
     $('connection').textContent = waiting() ? 'Connected' : 'Private hand';
     renderSetup(data);
     renderHand();
     cards($('board'), waiting() ? [] : data.board);
     $('street').textContent = `Hand ${data.hand} · ${data.street}`;
-    $('pot').textContent = `POT ${data.pot.toLocaleString()}`;
+    $('pot').textContent = `POT ${data.pot.toLocaleString('en-US')}`;
     const ownTurn = Object.keys(data.actions).length > 0;
+    const actor = !ownTurn && !data.over && !data.paused && data.players?.find(p => p.turn);
+    $('actor').hidden = !actor;
+    if (actor) portrait($('actor'), actor);
     $('turn').textContent = data.paused ? 'Table paused' : data.over ? 'Hand complete' : ownTurn ? 'Your move' : `${data.turn}'s turn`;
     $('seconds').textContent = ownTurn && !data.paused ? `${data.seconds}s` : '';
     $('result').textContent = data.over ? `${data.result}. Next hand shortly.` : '';
@@ -123,6 +142,7 @@
   }
   const game = GameNight.connect(receive, status => {
     online = status === 'connected'; synced = false; pending = false;
+    portraits = {};
     adjust(false);
     hideHand();
     $('connection').textContent = online ? 'Connecting…' : 'Reconnecting…';

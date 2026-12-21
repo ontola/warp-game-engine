@@ -212,6 +212,8 @@ declare players: {
 	-- put mid-game, see by_couch), then bots.
 	list: () -> { Player },
 	get: (id: number) -> Player?,
+	-- hud.face as a PNG data URL for phones. Nil for bots and unknown players.
+	face_png: (id: number) -> string?,
 	count: () -> number,
 	-- Rumble a person's controller: strength 0..1 for `seconds` (default 0.2).
 	-- Only under Splitscreen Club while the game runs; otherwise nothing happens.

@@ -44,6 +44,34 @@ pub fn compose(art: &str, skin: &str, rim: [f32; 3]) -> Face {
 }
 
 impl Face {
+    /// The same square crop as hud.face, capped at the native avatar
+    /// size for companion messages. Never pass through uploaded data.
+    pub fn png_url(&self) -> Result<String, image::ImageError> {
+        use base64::Engine as _;
+        use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
+
+        let [left, top, width, _] = self.bounds();
+        let size = width.min(48);
+        let sample = |i| (2 * i + 1) * width / (2 * size);
+        let mut pixels = Vec::with_capacity((size * size * 4) as usize);
+        for y in 0..size {
+            for x in 0..size {
+                let (u, v) = (left + sample(x), top + sample(y));
+                let pixel = if u < self.side && v < self.side {
+                    self.px[(v * self.side + u) as usize]
+                } else {
+                    [0; 4]
+                };
+                pixels.extend_from_slice(&pixel);
+            }
+        }
+        let mut bytes = Vec::new();
+        PngEncoder::new(&mut bytes).write_image(&pixels, size, size, ExtendedColorType::Rgba8)?;
+        let mut url = String::from("data:image/png;base64,");
+        base64::engine::general_purpose::STANDARD.encode_string(bytes, &mut url);
+        Ok(url)
+    }
+
     /// Rectangles (x, y, w, h in face pixels, colour 0..1) covering the face:
     /// runs along each row, so a HUD draws it with boxes.
     pub fn runs(&self) -> Vec<([f32; 4], [f32; 4])> {

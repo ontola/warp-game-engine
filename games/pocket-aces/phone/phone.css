@@ -35,11 +35,11 @@ header,.table-info,#turn-line,label,.identity,.player,.brand { display:flex; ali
 header { padding-bottom:14px; border-bottom:1px solid var(--line) }
 .brand { color:var(--brass); text-transform:uppercase; letter-spacing:.13em; font-size:16px; white-space:nowrap; gap:7px }
 .brand span { font:24px Georgia,serif }
-.identity { min-width:0; gap:12px }
+.identity { min-width:0; gap:8px }
 #name,.player-name,#turn { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 #name { max-width:30vw }
 #chips,#seconds,#pot,#amount-label { color:var(--brass); white-space:nowrap }
-#chips { border-left:1px solid var(--line); padding-left:12px }
+#chips { border-left:1px solid var(--line); padding-left:9px }
 #connection,.table-info,#idle-chips,#ready-hint,#reconnecting p,.player-status { color:var(--muted); font-size:17px }
 body:not(.connected) .identity, body.connected #connection { display:none }
 h2 { font-size:29px; font-weight:600; color:var(--ivory) }
@@ -49,7 +49,15 @@ h2 { font-size:29px; font-weight:600; color:var(--ivory) }
 #ready-hint,#reconnecting p,#result { margin-top:12px }
 ul { list-style:none; margin:18px 0 30px }
 .player { border-top:1px solid var(--line); padding:14px 0 }
-.avatar { width:10px; height:10px; border-radius:50%; color:transparent; overflow:hidden; flex-shrink:0 }
+.avatar {
+  display:grid; place-items:center; flex:0 0 auto;
+  width:32px; height:32px; border-radius:50%;
+  background:var(--walnut); color:var(--ivory);
+  border:3px solid var(--seat, var(--brass)); box-shadow:0 0 0 1px #110c08;
+  font-size:17px; line-height:1;
+}
+.avatar img { width:100%; height:100%; image-rendering:pixelated }
+.identity .avatar, #actor { width:28px; height:28px }
 .player-status { margin-left:auto; white-space:nowrap }
 .is-ready .player-status { color:var(--brass) }
 #gameplay { display:flex; flex:1; flex-direction:column }
@@ -122,6 +130,8 @@ button:focus-visible,input:focus-visible { outline:3px solid var(--ivory); outli
   header { padding-bottom:8px }
   .brand { font-size:14px; letter-spacing:.08em }
   .identity { font-size:17px }
+  .identity .avatar { width:24px; height:24px; border-width:2px }
+  .player { padding:9px 0 }
   #turn-line,#actions,#raising { padding-top:8px }
   .table-info,#board { margin-top:9px }
   #hand-toggle { margin:6px 0 }

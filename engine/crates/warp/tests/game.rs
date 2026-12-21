@@ -596,6 +596,7 @@ local function init()
     state.ticks = 0
     state.names = {}
     state.joined = {}
+    state.face = players.face_png(1)
     for _, p in players.list() do table.insert(state.names, p.name) end
 end
 local function tick(dt, input)
@@ -605,6 +606,7 @@ local function tick(dt, input)
 end
 local function players_changed()
     state.names = {}
+    state.face = players.face_png(1)
     for _, p in players.list() do table.insert(state.names, p.name) end
 end
 local function player_joined(p) table.insert(state.joined, p.name) end
@@ -645,6 +647,8 @@ return { init = init, tick = tick, players_changed = players_changed, player_joi
                 Ok("release") => send(&mut ws, json!({"type":"controller_frame","controllers":[{"controller":"pad-a","buttons":0,"axes":[0,0,0,0,0,0]}]})),
                 Ok("drive") => send(&mut ws, json!({"type":"controller_frame","controllers":[{"controller":"pad-a","buttons":0,"axes":[0,-32767,0,0,0,0]}]})),
                 Ok("rename") => send(&mut ws, json!({"type":"players_updated","session":"s1","players":[{"id":"p1","name":"Joep B","color":"#ff0000","couch":0}]})),
+                Ok("recolour") => send(&mut ws, json!({"type":"players_updated","session":"s1","players":[{"id":"p1","name":"Joep B","color":"#0088ff","couch":0}]})),
+                Ok("portrait") => send(&mut ws, json!({"type":"players_updated","session":"s1","players":[{"id":"p1","name":"Joep B","color":"#0088ff","couch":0,"avatar":json!({"v":1,"w":1,"h":1,"px":["#990044"]}).to_string()}]})),
                 Ok("join") => send(&mut ws, json!({"type":"party_updated","session":"s1",
                     "seats":[{"index":0,"controller":"pad-a","occupant":{"kind":"local","player_id":"p1"}},{"index":1,"occupant":{"kind":"ai"}},{"index":2,"controller":"pad-b","occupant":{"kind":"local","player_id":"p2"}}],
                     "players":[{"id":"p1","name":"Joep B","couch":0},{"id":"p2","name":"Polle","couch":1}]})),
@@ -698,6 +702,19 @@ return { init = init, tick = tick, players_changed = players_changed, player_joi
     go.send("rename").unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while state(&g)["state"]["names"][0] != json!("Joep B") { g.tick(&[Controls::default()]); std::thread::sleep(std::time::Duration::from_millis(2)); assert!(std::time::Instant::now() < deadline); }
+    // The game receives an updated portrait for a rim-only change, then
+    // for an art-only change, with no rename or seat movement.
+    for edit in ["recolour", "portrait"] {
+        let previous = state(&g)["state"]["face"].clone();
+        assert!(previous.as_str().unwrap().starts_with("data:image/png;base64,"));
+        go.send(edit).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while state(&g)["state"]["face"] == previous {
+            g.tick(&[Controls::default()]);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            assert!(std::time::Instant::now() < deadline, "no update after {edit}");
+        }
+    }
     go.send("join").unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while state(&g)["state"]["joined"] != json!(["Polle"]) { g.tick(&[Controls::default()]); std::thread::sleep(std::time::Duration::from_millis(2)); assert!(std::time::Instant::now() < deadline, "{}", state(&g)); }
@@ -1511,6 +1528,43 @@ fn street_crowd_updates_two_couches_without_restarting_a_walk() {
         assert_eq!(x(client, 1), None);
         assert!(seen.diff(&host.core(), 7).crowds.is_empty());
     }
+}
+
+#[test]
+fn pocket_aces_uses_the_lobby_profile_on_first_deal_and_phone_sync() {
+    let art = json!({"v":1,"w":1,"h":1,"px":["#119922"]}).to_string();
+    let color = [0.2, 0.6, 0.8];
+    let seat = warp::party::SeatInfo {
+        seat: 3, name: "Zoë".into(), color: Some(color), bot: false, couch: Some(0),
+        skin: "#906341".into(), avatar: art.clone(), profile: "test-profile".into(),
+    };
+    let opts = Overrides { seats: Some(vec![seat]), seed: Some(5), ..Default::default() };
+    let mut g = LuaGame::load(&repo().join("games/pocket-aces"), &opts, None).unwrap();
+    g.tick(&[Controls::default()]);
+    g.command_line("phone 1 on").unwrap();
+    let s = state(&g);
+    let phone = &s["phones"]["last"][0]["data"];
+    assert_eq!(phone["you"]["name"], "Zoë");
+    assert_eq!(phone["you"]["color"], "#3399cc");
+    let id = s["state"]["actors"][0].as_u64().unwrap() as u32;
+    assert_eq!(g.core().humans.people[&id].dye[0], Some(color));
+    let expected = warp::face::compose(&art, "#906341", color);
+    assert_eq!(g.core().roster[0].face.as_deref(), Some(&expected));
+    let png = splitscreen_club::artwork::data_url(phone["faces"]["1"].as_str().unwrap()).unwrap();
+    let img = image::load_from_memory(&png).unwrap().to_rgba8();
+    assert!(img.pixels().any(|p| p.0 == [17, 153, 34, 255]));
+    assert!(phone["faces"]["2"].is_null(), "no human portrait for a bot");
+    assert!(!phone.to_string().contains("test-profile"));
+    g.command_line(r#"phone 1 {"action":"ready","ready":true}"#).unwrap();
+    g.tick(&[Controls::default()]);
+    assert!(state(&g)["phones"]["last"][0]["data"]["faces"].is_null());
+    g.command_line(r#"phone 1 {"action":"sync"}"#).unwrap();
+    let snapshot = state(&g);
+    let sync = &snapshot["phones"]["last"][0]["data"];
+    assert_eq!(sync["faces"], phone["faces"]);
+    assert_eq!(sync["you"]["cards"].as_array().unwrap().len(), 2);
+    assert!(sync["players"][1]["cards"].is_null());
+    assert_eq!(snapshot["errors"], json!([]));
 }
 
 fn pocket_aces_heads_up() -> LuaGame {

@@ -172,7 +172,7 @@ pub struct Player {
     /// The split-screen view this player looks through (people only).
     pub view: Option<usize>,
     /// The Splitscreen Club face (`hud.face`): its sources and the composed art.
-    pub face_src: (String, String),
+    pub face_src: (String, String, [f32; 3]),
     pub face: Option<std::sync::Arc<crate::face::Face>>,
     /// The online couch (follower) this person sits on; None: this couch.
     pub remote: Option<u64>,
@@ -185,15 +185,22 @@ pub struct Player {
 
 impl Player {
     pub fn new(id: u32, name: String, color: Option<[f32; 3]>, bot: bool) -> Self {
-        Player { id, name, color: color.unwrap_or(PLAYER_COLORS[(id as usize - 1) % 4]), bot, seat: None, couch: None, cam: Cam::default(), cam_prev: Cam::default(), view: None, face_src: (String::new(), String::new()), face: None, remote: None, profile: String::new(), phones: 0 }
+        Player { id, name, color: color.unwrap_or(PLAYER_COLORS[(id as usize - 1) % 4]), bot, seat: None, couch: None, cam: Cam::default(), cam_prev: Cam::default(), view: None, face_src: Default::default(), face: None, remote: None, profile: String::new(), phones: 0 }
     }
 
-    /// Recompose the face when the profile's skin or art changed.
-    pub fn set_face(&mut self, skin: &str, art: &str) {
-        let src = (skin.to_string(), art.to_string());
-        if self.face.is_some() && self.face_src == src { return; }
+    /// Notify the game even if only the artwork or the rim changed.
+    pub fn set_face(&mut self, skin: &str, art: &str) -> bool {
+        let (old_skin, old_art, rim) = &self.face_src;
+        if self.face.is_some() && old_skin == skin && old_art == art && *rim == self.color { return false; }
         self.face = Some(std::sync::Arc::new(crate::face::compose(art, skin, self.color)));
-        self.face_src = src;
+        self.face_src = (skin.to_owned(), art.to_owned(), self.color);
+        true
+    }
+
+    fn portrait(&mut self) -> Option<std::sync::Arc<crate::face::Face>> {
+        if self.bot { return None; }
+        if self.face.is_none() { self.set_face("", ""); }
+        self.face.clone()
     }
 }
 
@@ -1768,10 +1775,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         })),
         ("face", f!(core, move |_, (id, x, y, size): (u32, f32, f32, f32)| {
             let mut c = lock(&core);
-            let Some(p) = c.roster.iter_mut().find(|p| p.id == id) else { return Ok(false) };
-            if p.bot { return Ok(false); }
-            if p.face.is_none() { p.set_face("", ""); }
-            let face = p.face.clone().expect("face");
+            let Some(face) = c.roster.iter_mut().find(|p| p.id == id).and_then(Player::portrait) else { return Ok(false) };
             let [bx, by, bs, _] = face.bounds();
             let k = size / bs.max(1) as f32;
             for (r, col) in face.runs() {
@@ -2320,6 +2324,10 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         ("get", f!(core, move |lua, id: i64| {
             let c = lock(&core);
             match c.roster.iter().find(|p| p.id as i64 == id) { Some(p) => Ok(Value::Table(player_table(lua, p)?)), None => Ok(Value::Nil) }
+        })),
+        ("face_png", f!(core, move |_, id: i64| {
+            let face = lock(&core).roster.iter_mut().find(|p| i64::from(p.id) == id).and_then(Player::portrait);
+            face.map(|f| f.png_url()).transpose().map_err(|e| rt(e.to_string()))
         })),
         ("count", f!(core, move |_, ()| Ok(lock(&core).roster.len()))),
         ("rumble", f!(core, move |_, (id, strength, seconds): (i64, f64, Option<f64>)| {

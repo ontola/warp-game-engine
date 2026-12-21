@@ -12,7 +12,7 @@
   <header>
     <div class="brand"><span aria-hidden="true">♠</span> Pocket Aces</div>
     <span id="connection" role="status">Connecting</span>
-    <div class="identity"><span id="name"></span><span id="chips"></span></div>
+    <div class="identity"><span id="me" class="avatar" aria-hidden="true"></span><span id="name"></span><span id="chips"></span></div>
   </header>
   <div id="notice" role="status" aria-live="polite"></div>
   <section id="reconnecting" role="status">
@@ -31,7 +31,7 @@
       <span id="hand" aria-hidden="true"></span><span id="hand-hint">Tap to show cards</span>
     </button>
     <section class="move">
-      <h2 id="turn-line"><span id="turn"></span> <span id="seconds"></span></h2>
+      <h2 id="turn-line"><span id="actor" class="avatar" aria-hidden="true" hidden></span><span id="turn"></span> <span id="seconds"></span></h2>
       <p id="result"></p>
       <section id="actions" hidden aria-label="Poker actions">
         <div class="buttons">
