@@ -106,14 +106,25 @@ Fly surface texture families in its `textures/` folder.
   The desktop GPU cut and **Stroken** keep a 64 m margin around the
   placement disc. The fade follows the camera every frame, independently
   of the 32 m placement updates. In the GPU cut, each root supplies the
-  same eight-bit fade to its camera and sun voxels. Coverage decreases
-  after thinning so the surviving cells keep their identity throughout
-  the approach. In **Stroken** the strip masks use the terrain fade.
+  same eight-bit fade to its camera and sun voxels. Camera splats keep
+  their projected area. All overlapping cells compare that fade with
+  one common pixel threshold. Each projected root in the terrain uses
+  the opposite comparison at the same pixel. This keeps several layers
+  of branches from filling the silhouette together at low coverage.
+  Sun splats scale their projected area after thinning. In **Stroken**
+  the strip masks use the terrain fade.
   The other cuts and bare wood choose whole trees on placement updates.
   The terrain uses the strip atlas for each species, age and seedling.
   It projects the side and overhead masks onto the slope from the camera
-  and the sun. The site hash and size agree with planted trees. Other
-  terrain without a linked atlas retains analytical crown coverage.
+  and the sun. The site hash and size agree with planted trees. Each
+  resolved mask uses the linear pigment of that form's cooked voxel
+  model when available. Subpixel stands approach the stand mean.
+  The automatic GPU cut stores one bit per natural planting cell in
+  the material table. The map updates with the placement disc and on
+  panel changes. It lets a crown hide a bare slope or reflective water
+  behind it. The projection blends back to the statistical stand
+  between 85% and 100% of the disc's usable radius, before the streaming
+  margin. Terrain without a linked atlas retains analytical coverage.
 - The GPU meadow uses a separate world-aligned height grid. On
   procedural terrain the windswept blades, their contact and the turf
   fade together between 22 and 36 m from the camera, including height.
@@ -161,8 +172,10 @@ thinning is disabled. A mesh trunk receiving its own voxel shadow
 samples toward the sun by three quarters of the finest sun cell.
 This accounts for a caster centred in front of the bark. Virtual leaf
 meshes and their voxel replacements sample three quarters of a cell
-toward the sun using each shadow level's own cell size. The renderer
-blends the resulting visibilities at the original surface position.
+toward the sun using each near shadow level's cell size up to 0.5 m.
+The default near filter uses only this offset for voxel casters. Adding
+the triangle normal bias would skip neighbouring leaves on coarse levels.
+The renderer blends visibilities at the original surface position.
 
 During page packing, the thirteen directional areas
 identify cells with a strong twig tangent or leaf normal. A six-bit guide
@@ -183,8 +196,12 @@ visibility they use half the coarse optical depth. As the canopy opens
 they return to the measured transmittance. For a face looking down into
 a gap, the excess over the upward visibility falls with the downward
 component of the normal. This limits the contribution of the sky model's
-sunlit ground under a shaded crown. The voxel path also checks the upper
-surface of the branch through its own cells.
+sunlit ground under a shaded crown. The sky cache blends across the
+fine volume for GPU leaves. At coarser levels the cached gap fraction
+describes the stand, so leaves inside a crown also take half a chord
+of local extinction. Both cuts sample sky at the receiver. Voxel leaves
+average front and back sunlight over the visible projected areas of
+their normal lobes before evaluating diffuse reflection and transmission.
 
 Local brush extinction and world-space contact still apply. Mesh leaves
 use screen-space occlusion in proportion to their open sky fraction.

@@ -950,6 +950,8 @@ impl VoxelRenderer {
         // walking the entire catalog again to build a discarded copy.
         let raster = if integrator_options.raster { match if paged { Ok(Vec::new()) } else if brick_hzb.is_some() { splat_cells_bricked(forest) } else { splat_cells(forest) } {
             Ok(cells) if (paged && !forest.cells.is_empty()) || cells.len() > forest.levels.len() => {
+                // Camera splats carry the terrain share in the high byte of the tree index.
+                assert!(forest.instances.len() <= 1 << 24, "voxel raster exceeds 24-bit tree indices");
                 let requested=scene.gpu_forest.as_ref().map_or_else(||splat_capacity(forest,&cells),|spec|u64::from(spec.raster_budget));
                 let limits=gpu.device.limits();
                 let capacity=bounded_splat_capacity(requested,forest.instances.len()as u64,u64::from(limits.max_storage_buffer_binding_size).min(limits.max_buffer_size));
@@ -1643,7 +1645,7 @@ impl VoxelRenderer {
             // splats alone (triangles and terrain in front are not counted).
             let (w,h)=(target.size.0 as usize,target.size.1 as usize);let mut nearest=vec![(f32::INFINITY,u32::MAX);w*h];let mut splats:Vec<(u32,f32,u32)>=Vec::new();
             for record in &data[first..first+count as usize] {
-                let index=record[0]as usize;if index>=self.count as usize{return Err("splat profile invalid tree index".into());}
+                let index=(record[0] & 0x00ff_ffff) as usize;if index>=self.count as usize{return Err("splat profile invalid tree index".into());}
                 unique.insert(index);let start=12+index*4;
                 let rows=[glam::Vec4::from_array(data[start].map(f32::from_bits)),glam::Vec4::from_array(data[start+1].map(f32::from_bits)),glam::Vec4::from_array(data[start+2].map(f32::from_bits))];
                 let grid=glam::Vec4::from_array(data[start+3].map(f32::from_bits));

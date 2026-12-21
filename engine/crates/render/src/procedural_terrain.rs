@@ -227,11 +227,14 @@ pub fn meadow_threshold(xz: glam::Vec2, seed: u32) -> f32 {
 }
 
 // Pack linear RGB into the data material's unused layer word. Keep it
-// negative so it cannot reference a texture. See field_meadow in WGSL.
-fn meadow_blade_colour(dry: f32, edits: [f32; 3]) -> i32 {
-    let rgb = crate::meadow_windswept::mean_albedo(dry) * glam::Vec3::from_array(edits);
-    let [r, g, b] = (rgb * 4096.).round().clamp(glam::Vec3::ZERO, glam::Vec3::splat(1023.)).as_ivec3().to_array();
+// negative so it cannot reference a texture. See field_albedo in WGSL.
+fn pack_field_albedo(rgb: Vec3) -> i32 {
+    let [r, g, b] = (rgb * 4096.).round().clamp(Vec3::ZERO, Vec3::splat(1023.)).as_ivec3().to_array();
     i32::MIN | r | (g << 10) | (b << 20)
+}
+
+fn meadow_blade_colour(dry: f32, edits: [f32; 3]) -> i32 {
+    pack_field_albedo(crate::meadow_windswept::mean_albedo(dry) * Vec3::from_array(edits))
 }
 
 /// Match a streamed meadow's fade, patch coverage and live quality settings.
@@ -293,6 +296,14 @@ pub fn far_forest_handover(scene: &mut Scene, material: u32, centre: [f32; 2], s
 /// The stand supplies its 4 species x 3 ages x 2 seedlings in site-hash
 /// order. A filtered stand can redirect several entries to the same form.
 pub fn forest_projections(scene: &mut Scene, ground: u32, forms: &[crate::tree_impostor::CrownProjection; 24]) {
+    forest_projections_with_albedo(scene, ground, &forms.map(|mask| (mask, None)));
+}
+
+/// As [`forest_projections`], with optional linear albedos measured from
+/// the same plants as the stand mean. Unmeasured forms use the stand tint.
+pub fn forest_projections_with_albedo(
+    scene: &mut Scene, ground: u32, forms: &[(crate::tree_impostor::CrownProjection, Option<Vec3>); 24],
+) {
     let params = style_block(scene, ground) + 7;
     // The grass proxy leaves flags unused. Zero selects analytical crowns.
     if scene.materials[params].flags == 0 {
@@ -300,12 +311,13 @@ pub fn forest_projections(scene: &mut Scene, ground: u32, forms: &[crate::tree_i
         scene.materials.resize(scene.materials.len() + 2 * forms.len(), Material::zeroed());
     }
     let start = scene.materials[params].flags as usize;
-    for (i, p) in forms.iter().enumerate() {
+    for (i, (p, albedo)) in forms.iter().enumerate() {
         scene.materials[start + i * 2] = Material {
             tint: p.side, layer: p.layer, roughness: p.size.x, scale: p.size.y, metal: p.size.z, flags: 0,
         };
         scene.materials[start + i * 2 + 1] = Material {
-            tint: p.top, layer: -1, roughness: p.centre.x, scale: p.centre.y, metal: p.centre.z, flags: 0,
+            tint: p.top, layer: albedo.map_or(-1, pack_field_albedo),
+            roughness: p.centre.x, scale: p.centre.y, metal: p.centre.z, flags: 0,
         };
     }
 }
@@ -316,6 +328,7 @@ pub fn forest_projections(scene: &mut Scene, ground: u32, forms: &[crate::tree_i
 pub struct StripHandover {
     strips: Vec<usize>,
     params: usize,
+    sites: Option<(usize, i32, f32)>,
 }
 
 impl StripHandover {
@@ -328,13 +341,50 @@ impl StripHandover {
             scene.materials[i].scale == crate::tree_impostor::STRIP_SCALE
                 && crate::tree_impostor::is_material(scene, i as u32)
         }).collect();
-        Self { strips, params }
+        Self { strips, params, sites: None }
+    }
+
+    /// Reserve before upload. One bit per natural forest cell, stored as
+    /// three exact 24-bit integers per data material (44 KiB for 1.26 km).
+    /// The margin keeps a moving camera inside the completed disc.
+    pub fn reserve_sites(&mut self, scene: &mut Scene, radius: f32, margin: f32) {
+        assert!(self.sites.is_none() && radius > margin && margin >= 0.);
+        let at = scene.materials.len();
+        let side = 2 * (radius / forest_field::CELL).ceil() as i32 + 1;
+        let words = (side as usize).pow(2).div_ceil(72);
+        scene.materials.resize(at + 1 + words, Material { layer: -1, ..Material::zeroed() });
+        self.sites = Some((at, side, radius - margin));
+    }
+
+    /// Match the projected crowns to planted cells, including over water
+    /// and bare rock where the point behind the tree cannot grow one.
+    pub fn update_sites(&self, scene: &mut Scene, centre: glam::Vec2, roots: impl Iterator<Item = Vec3>) {
+        let Some((at, side, reach)) = self.sites else { return };
+        let first = (centre / forest_field::CELL).floor().as_ivec2() - glam::IVec2::splat(side / 2);
+        scene.materials[at].tint = [first.x as f32, first.y as f32, side as f32];
+        scene.materials[at].scale = reach;
+        scene.materials[self.params].flags |= (at as u32) << 2;
+        let table = &mut scene.materials[at + 1..][..(side as usize).pow(2).div_ceil(72)];
+        for m in table.iter_mut() { m.tint = [0.; 3]; }
+        for pos in roots {
+            let cell = (glam::Vec2::new(pos.x, pos.z) / forest_field::CELL).floor().as_ivec2() - first;
+            if cell.min_element() < 0 || cell.max_element() >= side { continue; }
+            let bit = (cell.y * side + cell.x) as usize;
+            let word = &mut table[bit / 72].tint[(bit / 24) % 3];
+            *word = (*word as u32 | (1 << (bit % 24))) as f32;
+        }
     }
 
     /// Set after far_forest_handover when changing the selected cut.
     pub fn enable(&self, scene: &mut Scene, enabled: bool) {
         let scale = if enabled { -(self.params as f32) } else { crate::tree_impostor::STRIP_SCALE };
         for &i in &self.strips { scene.materials[i].scale = scale; }
+    }
+
+    /// Call after far_forest_handover. Rasterized volumes share one
+    /// coverage decision per camera pixel with the projected stand.
+    pub fn pair_voxels(&self, scene: &mut Scene) {
+        scene.materials[self.params].flags |= 2;
     }
 
     /// Move only the fade, leaving the streamed population in place.
@@ -1178,6 +1228,59 @@ impl TerrainRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn projected_sites_track_negative_cells_and_clear_on_stream_swap() {
+        let mut scene = Scene::default();
+        let ground = scene.add_material(Material { layer: -1, ..Material::zeroed() });
+        let mut handover = StripHandover::new(&mut scene, ground);
+        handover.reserve_sites(&mut scene, 40., 8.);
+        let count = scene.materials.len();
+        let centre = glam::Vec2::new(-1., 1.);
+        // 11 by 11, first cell (-6,-5). Cross both component and material boundaries.
+        let roots = [0, 23, 24, 71, 72, 120].into_iter().map(|bit| {
+            Vec3::new((bit % 11 - 6) as f32 * 8. + 1., 0., (bit / 11 - 5) as f32 * 8. + 1.)
+        });
+        handover.update_sites(&mut scene, centre, roots);
+        let at = (scene.materials[handover.params].flags >> 2) as usize;
+        assert_eq!(scene.materials[at].tint, [-6., -5., 11.]);
+        assert_eq!(scene.materials[at].scale, 32.);
+        assert_eq!(scene.materials[at + 1].tint, [8388609., 1., 8388608.]);
+        assert_eq!(scene.materials[at + 2].tint, [1., 0., 1.]);
+        handover.update_sites(&mut scene, glam::Vec2::ZERO, std::iter::once(Vec3::splat(-200.)));
+        assert_eq!(scene.materials.len(), count);
+        assert_eq!(scene.materials[at].tint, [-5., -5., 11.]);
+        assert_eq!(scene.materials[at + 1].tint, [0.; 3]);
+        assert_eq!(scene.materials[at + 2].tint, [0.; 3]);
+    }
+
+    #[test]
+    fn projected_stand_preserves_form_colour_and_resets_pairing() {
+        let mut scene = Scene::default();
+        let ground = scene.add_material(Material { layer: -1, ..Material::zeroed() });
+        let mask = crate::tree_impostor::CrownProjection {
+            side: [0.; 3], top: [0.; 3], layer: 7, size: Vec3::ONE, centre: Vec3::ZERO,
+        };
+        let mut forms = [(mask, None); 24];
+        forms[23].1 = Some(Vec3::new(0.125, 0.0625, 0.25));
+        forest_projections_with_albedo(&mut scene, ground, &forms);
+        let at = style_block(&mut scene, ground);
+        let first = scene.materials[at + 7].flags as usize;
+        assert_eq!(scene.materials[first + 1].layer, -1);
+        assert_eq!(scene.materials[first + 46].layer, 7);
+        assert_eq!(scene.materials[first + 47].layer, i32::MIN | 512 | (256 << 10) | (1023 << 20));
+        let handover = StripHandover::new(&mut scene, ground);
+        let reset = |scene: &mut Scene| {
+            far_forest_handover(scene, ground, [0.; 2], 680., 1100., 0.62, &Default::default());
+        };
+        reset(&mut scene);
+        handover.pair_voxels(&mut scene);
+        assert_eq!(scene.materials[at + 2].flags, 3);
+        reset(&mut scene);
+        assert_eq!(scene.materials[at + 2].flags, 1);
+        forest_projections(&mut scene, ground, &[mask; 24]);
+        assert_eq!(scene.materials[first + 47].layer, -1);
+    }
 
     #[test]
     fn meadow_proxy_tracks_fade_and_turns_off_without_touching_ditches() {

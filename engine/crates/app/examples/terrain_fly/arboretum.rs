@@ -523,7 +523,7 @@ pub struct Stand {
     roots: Vec<WorldRoot>,
     poses: usize,
     forest_styles: Vec<forest_field::ForestStyle>,
-    crowns: Vec<CrownProjection>,
+    crowns: Vec<(CrownProjection, Option<Vec3>)>,
     strip_handover: procedural_terrain::StripHandover,
     trees: TreeSlots,
     seed: u32,
@@ -597,10 +597,15 @@ impl Stand {
                     })
                     .collect();
                 let index = crowns.len() % forms.len();
-                crowns.push(
-                    crown_projection(scene, &full, &strips, index, forms.len())
-                        .ok_or_else(|| format!("Missing crown masks for {name}"))?,
-                );
+                let mask = crown_projection(scene, &full, &strips, index, forms.len())
+                    .ok_or_else(|| format!("Missing crown masks for {name}"))?;
+                // Keep each mask paired with its own plant, including when
+                // the inspector filters the stand to one age or species.
+                let albedo = plants.get(crowns.len()).and_then(CookedPlant::proxy).map(|proxy| {
+                    let [r, g, b, _] = env.vegetation().forest.measured(&[proxy]).needles;
+                    Vec3::new(r, g, b)
+                });
+                crowns.push((mask, albedo));
                 let sphere = strips.sphere;
                 let near = ClusterMesh::build_fixed(&parts, sphere);
                 let cards = scene.add_mesh(&near);
@@ -667,14 +672,18 @@ impl Stand {
             branch_slots as usize
         };
         // Reserve the mask references before the renderer uploads scene tables.
-        procedural_terrain::forest_projections(scene, ground, crowns.as_slice().try_into()
+        procedural_terrain::forest_projections_with_albedo(scene, ground, crowns.as_slice().try_into()
             .map_err(|_| "Expected six forms of each of four woodland species")?);
         let trees = TreeSlots::new(scene, capacity);
+        let mut strip_handover = procedural_terrain::StripHandover::new(scene, ground);
+        if !low {
+            strip_handover.reserve_sites(scene, POPULATION_RADIUS, STREAM_MARGIN);
+        }
         Ok(Self {
             low,
             forest_styles,
             crowns,
-            strip_handover: procedural_terrain::StripHandover::new(scene, ground),
+            strip_handover,
             roots: Vec::new(),
             understory: understory::Understory::load(scene)?,
             grass: grass::Grass::load(
@@ -810,7 +819,7 @@ impl Stand {
             let age = state.age.checked_sub(1).unwrap_or(i % woodland::VARIANTS / 2);
             self.crowns[species * woodland::VARIANTS + age * 2 + i % 2]
         });
-        procedural_terrain::forest_projections(scene, self.ground, &forms);
+        procedural_terrain::forest_projections_with_albedo(scene, self.ground, &forms);
         self.strip_handover.enable(scene, state.live_strips());
         let origin = if state.live_strips() || state.live_gpu(self.low) {
             eye
@@ -826,6 +835,11 @@ impl Stand {
             density,
             &forest,
         );
+        if state.live_gpu(self.low) {
+            self.strip_handover.pair_voxels(scene);
+            self.strip_handover.update_sites(scene, self.centre,
+                self.sites.iter().filter(|t| t.variant < state.density).map(|t| t.pos));
+        }
         procedural_terrain::far_forest_slopes(scene, self.ground, SLOPES);
     }
 

@@ -12,6 +12,7 @@ struct Out {
     @location(2) @interpolate(flat) key: u32,
     // Position on the disc, -1..1 across it.
     @location(3) disc: vec2<f32>,
+    @location(4) @interpolate(flat) terrain: f32,
 };
 fn hash(x: u32) -> u32 {
     var h = x * 747796405u + 2891336453u;
@@ -27,10 +28,12 @@ fn hash(x: u32) -> u32 {
     let limit = select(arrayLength(&splats), splats[11].w, splats[11].w != 0u);
     if first + splat >= limit { out.position = vec4<f32>(0.0, 0.0, -1.0, 1.0); return out; }
     let record = splats[first + splat];
-    let r0 = tree(record.x, 0u);
-    let r1 = tree(record.x, 1u);
-    let r2 = tree(record.x, 2u);
-    let grid = tree(record.x, 3u);
+    let index = record.x & 0xffffffu;
+    out.terrain = f32(record.x >> 24u) / 255.0;
+    let r0 = tree(index, 0u);
+    let r1 = tree(index, 1u);
+    let r2 = tree(index, 2u);
+    let grid = tree(index, 3u);
     let coord = vec3<f32>(f32(record.z & 1023u), f32((record.z >> 10u) & 1023u), f32(record.z >> 20u));
     let local = vec4<f32>(grid.xyz + (coord + 0.5) * grid.w, 1.0);
     let centre = vec3<f32>(dot(r0, local), dot(r1, local), dot(r2, local));
@@ -118,6 +121,12 @@ fn kept(in: Out) -> bool {
     // each its own opaque circular outline. Integral 1.545^2 ~ 0.76*pi,
     // so widening the filter preserves the tiny-cell coverage.
     let radius_px = 1.0 / max(fwidth(in.disc.x), 1e-4);
+    // One screen-space threshold for all layers along this sightline.
+    // The terrain uses the complementary mask in far_forest.
+    if in.terrain > 0.0 {
+        let rank = fract(52.9829189 * fract(dot(floor(in.position.xy), vec2<f32>(0.06711056, 0.00583715))));
+        if rank < in.terrain { return false; }
+    }
     if in.alpha < 0.0 { return true; }
     let wide = smoothstep(1.0, 3.0, radius_px);
     let w = 1.0 - smoothstep(vec2<f32>(0.545), vec2<f32>(1.0), abs(in.disc));

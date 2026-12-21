@@ -355,25 +355,23 @@ fn shade_voxel(px: vec2<i32>, size: vec2<u32>, dir: vec3<f32>, depth: f32) {
     let p = hit.xyz / hit.w;
     let dist = distance(p, view.cam.xyz);
     // voxel_splat_gbuffer: albedo, roughness and leaf fraction (unorm8), the
-    // octahedral normal, height to the branch's upper boundary (fp16), and
-    // its local transmittance towards the sun and sky (unorm8 each).
+    // octahedral normal, projected front/back sun cosines, local sun
+    // transmittance and ground-cover flag (unorm8 each).
     let g = textureLoad(voxel_surface, px, 0);
     let base = vec3<f32>(unpack2x16float(g.x), unpack2x16float(g.y & 0xffffu).x);
     let n = oct_decode(unpack2x16snorm(g.z));
     let rough = clamp(f32((g.y >> 16u) & 255u) / 255.0, 0.04, 1.0);
     let leaf = f32(g.y >> 24u) / 255.0;
-    // The local sun path and the canopy beyond the sun map control direct
-    // shadows. A negative sky height marks a ground-cover receiver.
-    let marched = f32((g.w >> 16u) & 255u) / 255.0;
-    let sky_exit = unpack2x16float(g.w & 65535u).x;
-    let canopy = select(crown_depth(p), 0.0, sky_exit < 0.0);
+    let optical = unpack4x8unorm(g.w);
+    let marched = optical.z;
+    let ground = optical.w > 0.5;
+    let canopy = select(crown_depth(p), 0.0, ground);
     // Inside the sun clipmap the maps hold every caster (mesh leaves and
     // voxel cells) at a fine texel, so the crown shades itself through
     // shadow_at_surface exactly as a mesh tree does: one lighting source at
     // every distance. The canopy estimate only covers the gap beyond it.
     let estimate = 1.0 - sun_clipmap_cover(p);
     let own = min(marched, exp(-CROWN_EXTINCTION_PER_M * canopy * estimate));
-    let own_sky = f32(g.w >> 24u) / 255.0;
     let l = light.sun_dir.xyz;
     let v = -dir;
     // Other casters from the sun maps past this tree, its own crown from
@@ -428,38 +426,30 @@ fn shade_voxel(px: vec2<i32>, size: vec2<u32>, dir: vec3<f32>, depth: f32) {
     shadow *= brush_own;
     shadow *= cloud_sun_transmittance(p, l, light.clouds, light.cloud_motion);
     let sun_e = light.sun_color.rgb * light.sun_dir.w * shadow;
-    // The canopy clipmap combines neighbouring trees with this tree's coarse
-    // crown. A leaf may see the sky through a gap inside that coarse shape.
-    // Keep incident light visible at the actual receiver, including side
-    // light under a bough. Also test the upper edge of this branch, reached
-    // through its cooked needle cells. Both positions are in world space.
-    let local_own = min(marched, exp(-CROWN_EXTINCTION_PER_M * min(canopy, 1.5) * estimate));
-    let local_crown_sky = 0.25 + 0.75 * sqrt(min(local_own, brush_own));
+    // Use the receiver's sky in every representation. Looking up the
+    // top of the selected volume changes the light on a branch when
+    // the same leaves are grouped into a larger volume.
     let sky_lift = VOXEL_SKY_LIFT_OLD * (1.0 - VOXEL_LEAF_PARITY);
-    let raw = vec2<f32>(sky_visibility(p + n * sky_lift, n), sky_visibility(p - n * sky_lift, -n));
-    let foliage = select(0.0, leaf * VOXEL_LEAF_PARITY, sky_exit >= 0.0);
-    let access = mix(raw, leaf_sky(raw.x, raw.y, n.y), foliage) * local_crown_sky;
-    var sky_vis = access.x;
-    var back_sky_vis = access.y;
-    if sky_exit > 0.0 && VOXEL_LEAF_PARITY > 0.0 {
-        let upper = p + vec3<f32>(0.0, sky_exit, 0.0);
-        let branch_sky = 0.25 + 0.75 * sqrt(min(own_sky, brush_own));
-        let upper_front = sky_visibility(upper + n * sky_lift, n) * branch_sky;
-        let upper_back = sky_visibility(upper - n * sky_lift, -n) * branch_sky;
-        let parity = clamp(VOXEL_LEAF_PARITY, 0.0, 1.0);
-        sky_vis = mix(sky_vis, max(sky_vis, upper_front), parity);
-        back_sky_vis = mix(back_sky_vis, max(back_sky_vis, upper_back), parity);
-    }
+    let foliage = select(leaf * VOXEL_LEAF_PARITY, 0.0, ground);
+    let raw = vec2<f32>(receiver_sky(p + n * sky_lift, n, foliage), receiver_sky(p - n * sky_lift, -n, foliage));
+    let local_own = min(marched, exp(-CROWN_EXTINCTION_PER_M * min(canopy, 1.5) * estimate));
+    let brush_sky = 0.25 + 0.75 * sqrt(mix(min(local_own, brush_own), brush_own, foliage));
+    let access = mix(raw, leaf_sky(raw.x, raw.y, n.y), foliage) * brush_sky;
+    let sky_vis = access.x;
+    let back_sky_vis = access.y;
     let refl = reflect(dir, n);
     // No screen-space AO: a voxel's blocky depth darkened its own crown to
     // 60 % of the leaves' sky light (forest_ladder, sun_lux=0).
     let contact = contact_visibility(p + n * 0.025, n, refl, 0xffffffffu);
-    let bounce = surface_bounce(sky_vis, shadow, leaf);
+    let incoming_sky = mix(sky_vis, raw.x, foliage);
+    let bounce = surface_bounce(incoming_sky, shadow, leaf);
     let front = (sky_irradiance(n) * sky_vis + bounce * (1.0 - sky_vis)) * contact.x;
     let back = (sky_irradiance(-n) * back_sky_vis + bounce * (1.0 - back_sky_vis)) * contact.x;
     let spec_contact = mix(contact.y, contact.x, smoothstep(0.08, 0.6, rough));
-    let env = mix(bounce / PI, environment(refl, rough, bounce), sky_vis) * spec_contact;
-    let response = thin_foliage_response(base, n, v, rough, leaf, leaf, sun_e, front, back, env);
+    let env = mix(bounce / PI, environment(refl, rough, bounce), incoming_sky) * spec_contact;
+    let ndl = dot(n, l);
+    let incident = mix(max(vec2<f32>(ndl, -ndl), vec2<f32>(0.0)), optical.xy, foliage);
+    let response = thin_foliage_lighting(base, n, v, rough, leaf, leaf, sun_e, front, back, env, incident);
     var rad = response.direct + response.indirect + response.specular;
     let style = styled_light(-1, 512u, p, n, base, rad, shadow);
     rad = apply_distance_fog(style.radiance, dist, dir);
@@ -881,7 +871,7 @@ const CANOPY_SLABS: f32 = 6.0;
 // L1 coefficients of the transmittance towards each direction w,
 // T(w) = a0 + dot(b, w), baked by `bake_sky_visibility` whenever a level's
 // extinction is rebuilt, and blended across levels as `foliage` blends.
-fn cached_transmittance(p: vec3<f32>) -> vec4<f32> {
+fn cached_transmittance(p: vec3<f32>, crown: f32) -> vec4<f32> {
     let d = vec3<f32>(gi.vol_dims.xyz);
     var remaining = 1.0;
     var sum = vec4<f32>(0.0);
@@ -889,11 +879,23 @@ fn cached_transmittance(p: vec3<f32>) -> vec4<f32> {
         let origin = gi.vol_origins[level];
         let delta = abs((p - gi.vol_anchors[level].xyz) / origin.w);
         let weights = 1.0 - smoothstep(d * 0.5 - 13.0, d * 0.5 - 5.0, delta);
-        let weight = min(weights.x, min(weights.y, weights.z));
+        var weight = min(weights.x, min(weights.y, weights.z));
+        // A 6 m or coarser cell stores the stand's gap fraction. A leaf
+        // is known to be inside a crown. Include the missing half chord
+        // until the 1.5 m cells resolve its own occlusion. Blend across
+        // the fine volume, including flights above its shallow Y slab.
+        var own = 1.0;
+        if level == 0u {
+            let edge = delta / (d * 0.5 - 5.0);
+            let detail = 1.0 - smoothstep(0.35, 1.0, max(edge.x, max(edge.y, edge.z)));
+            weight = mix(weight, min(weight, detail), crown);
+        } else {
+            own = mix(1.0, sqrt(NEEDLE_BRUSH_OWN), crown);
+        }
         if weight <= 0.0 { continue; }
         let local = clamp((p - origin.xyz) / origin.w, vec3<f32>(0.5), d - 0.5);
         let uv = vec3<f32>(local.x / d.x, (local.y + (3.0 + f32(level)) * d.y) / (CANOPY_SLABS * d.y), local.z / d.z);
-        sum += remaining * weight * textureSampleLevel(canopy_tex, canopy_sampler, uv, 0.0);
+        sum += remaining * weight * own * textureSampleLevel(canopy_tex, canopy_sampler, uv, 0.0);
         remaining *= 1.0 - weight;
         if remaining <= 0.0001 { break; }
     }
@@ -903,12 +905,15 @@ fn cached_transmittance(p: vec3<f32>) -> vec4<f32> {
 
 // Fraction of the sky a surface sees: five cones around its normal.
 fn sky_visibility(p: vec3<f32>, n: vec3<f32>) -> f32 {
+    return receiver_sky(p, n, 0.0);
+}
+fn receiver_sky(p: vec3<f32>, n: vec3<f32>, crown: f32) -> f32 {
     if gi.vol_dims.w == 0u || (gi.vol_dims.w & 4u) != 0u {
         return 1.0;
     }
     if (gi.vol_dims.w & 8u) != 0u {
         // Cosine-weighted hemisphere integral of the L1 transmittance.
-        let c = cached_transmittance(p + n * 0.15);
+        let c = cached_transmittance(p + n * 0.15, crown);
         return clamp(c.x + dot(c.yzw, n) * (2.0 / 3.0), 0.0, 1.0);
     }
     let t1 = normalize(select(cross(n, vec3<f32>(0.0, 0.0, 1.0)), cross(n, vec3<f32>(1.0, 0.0, 0.0)), abs(n.x) < 0.9));
@@ -930,7 +935,7 @@ fn reflected_visibility(p: vec3<f32>, n: vec3<f32>, r: vec3<f32>) -> f32 {
     if (gi.vol_dims.w & 8u) != 0u {
         // The canopy from the cache along r; the terrain still marched (cheap:
         // a few heightfield loads, none outside the field).
-        let c = cached_transmittance(o);
+        let c = cached_transmittance(o, 0.0);
         var t = 0.25;
         for (var k = 0; k < 20; k++) {
             let q = o + r * t;
@@ -2223,9 +2228,12 @@ fn near_level_visibility(k: i32, p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>,
     if voxel_receiver {
         let level = max(round(log2(near_level_extent(k) / 24.0)), 0.0);
         let cell = NEAR_SUN_VOXEL_M * pow(1.41421356, level) * select(1.0, 1.42, level >= 3.0);
-        receiver += light.sun_dir.xyz * (SUN_VOXEL_BIAS * cell);
+        // This is the bias for the splat plane. The mesh normal bias
+        // would move the receiver past other leaves on coarse levels.
+        receiver += light.sun_dir.xyz * (SUN_VOXEL_BIAS * min(cell, 0.5));
     }
-    return shadow_filter_layer(near_shadow_tex, k, near_level_projection(k), texel, receiver, n, plane_n);
+    let bias = select(texel, 0.0, voxel_receiver && light.near_shadow.w <= 0.5);
+    return shadow_filter_layer(near_shadow_tex, k, near_level_projection(k), bias, receiver, n, plane_n);
 }
 // How fully the sun clipmap's levels cover p (0 when near maps are off).
 fn sun_clipmap_cover(p: vec3<f32>) -> f32 {
@@ -2876,12 +2884,16 @@ struct ThinFoliageResponse {direct:vec3<f32>,indirect:vec3<f32>,specular:vec3<f3
 // budget. There is no fixed green backlight, world-up normal or night glow.
 fn thin_foliage_response(base:vec3<f32>,n:vec3<f32>,v:vec3<f32>,rough:f32,leaf_fraction:f32,unresolved_leaf:f32,
     sun_e:vec3<f32>,front_irradiance:vec3<f32>,back_irradiance:vec3<f32>,env:vec3<f32>)->ThinFoliageResponse {
+    let ndl=dot(n,light.sun_dir.xyz);
+    return thin_foliage_lighting(base,n,v,rough,leaf_fraction,unresolved_leaf,sun_e,front_irradiance,back_irradiance,env,max(vec2<f32>(ndl,-ndl),vec2<f32>(0.0)));
+}
+fn thin_foliage_lighting(base:vec3<f32>,n:vec3<f32>,v:vec3<f32>,rough:f32,leaf_fraction:f32,unresolved_leaf:f32,
+    sun_e:vec3<f32>,front_irradiance:vec3<f32>,back_irradiance:vec3<f32>,env:vec3<f32>,incident:vec2<f32>)->ThinFoliageResponse {
     let f0=vec3<f32>(0.04);
     let specular_weight=clamp(env_brdf(f0,rough,max(dot(n,v),1e-4)),vec3<f32>(0.0),vec3<f32>(1.0));
     let budget=clamp(base,vec3<f32>(0.0),vec3<f32>(1.0))*(1.0-specular_weight)/PI;
     let transmission=0.25*clamp(leaf_fraction,0.0,1.0);
     let reflection=1.0-transmission;
-    let ndl=dot(n,light.sun_dir.xyz);
     var result:ThinFoliageResponse;
     // Light through a leaf comes out deeper and more saturated than light
     // off it (it crossed the chlorophyll once more), and most of it keeps
@@ -2895,7 +2907,7 @@ fn thin_foliage_response(base:vec3<f32>,n:vec3<f32>,v:vec3<f32>,rough:f32,leaf_f
     let f90 = mix(vec3<f32>(1.0), max(f0, vec3<f32>(1.0 - rough)), unresolved_leaf);
     let highlight_area = mix(1.0, clamp(dot(n, v), 0.0, 1.0), unresolved_leaf);
     let sun_gloss = ggx_lobe(n, v, light.sun_dir.xyz, rough, f0, f90) * highlight_area;
-    result.direct=sun_e*(budget*reflection*max(ndl,0.0)+deep*transmission*forward*max(-ndl,0.0))
+    result.direct=sun_e*(budget*reflection*incident.x+deep*transmission*forward*incident.y)
         +sun_e*sun_gloss;
     result.indirect=budget*(reflection*front_irradiance+transmission*back_irradiance);
     result.specular=env*specular_weight;
@@ -4108,7 +4120,7 @@ fn full_light(g: FullPixel, s: FullSurface) {
     // Use the continuous surface hemisphere, unaffected by texture grain.
     // The triangle normal is only for intersection and texture derivatives.
     let visibility_n = surface_n;
-    let sky_vis = sky_visibility(p, visibility_n);
+    let sky_vis = receiver_sky(p, visibility_n, select(0.0, 1.0, voxel_leaf));
     if SHADE_PROBE == 6u { textureStore(out_hdr,px,vec4<f32>(min(base*(0.2+sun*shadow)*sky_vis,vec3<f32>(65504.0)),1.0)); return; }
     var meadow_edge=vec2<f32>(1.0);
     if FEATURE_MEADOW && (m.flags&6u)!=0u {meadow_edge=meadow_edge_visibility(p,surface_n,l);}
@@ -4148,7 +4160,7 @@ fn full_light(g: FullPixel, s: FullSurface) {
     if procedural_leaf {
         // Sky through the brush too, as voxels' crown_sky.
         let brush_sky=0.25+0.75*sqrt(brush_sun);
-        let access=leaf_sky(sky_vis,sky_visibility(p,-visibility_n),visibility_n.y)*brush_sky;
+        let access=leaf_sky(sky_vis,receiver_sky(p,-visibility_n,select(0.0,1.0,voxel_leaf)),visibility_n.y)*brush_sky;
         let sky_vis=access.x;
         let back_sky_vis=access.y;
         let front_ambient=(sky_irradiance(n)*sky_vis+bounce*(1.0-sky_vis))*contact.x;

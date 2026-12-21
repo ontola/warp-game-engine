@@ -1074,7 +1074,7 @@ fn voxel_integrate_pixel(id:vec3<u32>) {
 // Header (VOLUME_SPLAT_HEADER records: view-projection columns; for the sun
 // also six frustum planes and direction+texel, as f32 bits; record 11 x the
 // tree count), then four records per tree drawn this view (owner rows,
-// level origin and cell, as f32 bits), then one record per splat: tree, cell
+// level origin and cell, as f32 bits), then one record per splat: tree | terrain share << 24, cell
 // index, packed coord, opacity payload | footprint << 16 | appearance seed << 19.
 @group(2) @binding(15) var<storage,read_write> volume_splats: array<vec4<u32>>;
 // Indirect draw arguments: vertex count, instance count, first vertex, first instance.
@@ -1316,10 +1316,13 @@ fn volume_splat_record(index:u32,pose:VolumeSplatPose,cell_ref:vec2<u32>,cell:Vo
             kept_alpha/=keep;
         }
     }
-    // Keep the same cells and thinning hashes throughout the handover.
-    // The projected area of each survivor (including sun and stem splats)
-    // shrinks continuously as the matching terrain canopy takes over.
-    kept_alpha*=pose.coverage;
+    // Keep camera footprints intact. The rasterizer chooses between the
+    // complete stand and the terrain once per pixel. Independently fading
+    // all overlapping cells makes a dense crown opaque almost immediately.
+    // Shadow maps still integrate projected area in light space.
+    let camera=texel>0.0;
+    let terrain=select(0u,u32(round(255.0*(1.0-pose.coverage))),camera);
+    if !camera {kept_alpha*=pose.coverage;}
     // Thin branches keep their own opacity in the same soft kernel as
     // foliage. Only coherent stems need a continuous narrow footprint.
     let spread=u32(round(3.0*smoothstep(4.0,36.0,area_one)));
@@ -1329,7 +1332,7 @@ fn volume_splat_record(index:u32,pose:VolumeSplatPose,cell_ref:vec2<u32>,cell:Vo
         let guide=volume_cells[cell_ref.x].words[15]&63u;
         payload=u32(kept_alpha*1023.0+0.5)|(guide<<10u);
     }
-    return VolumeSplatRecord(true,vec4<u32>(index,cell_ref.x,cell_ref.y,payload|(footprint<<16u)|((volume_splat_hash(appearance)&8191u)<<19u)));
+    return VolumeSplatRecord(true,vec4<u32>(index|(terrain<<24u),cell_ref.x,cell_ref.y,payload|(footprint<<16u)|((volume_splat_hash(appearance)&8191u)<<19u)));
 }
 
 // Brick occlusion culling (KERN_SPLAT_BRICK_HZB=1), two passes as in Nanite.
@@ -1764,38 +1767,6 @@ fn volume_self_transmittance(tree:VolumeTree,grid:vec4<f32>,p:vec3<f32>,sun:vec3
     return exp(-tau);
 }
 
-// Optical depth above this receiver, from the cooked directional cells of
-// the same branch. Select a mip covering the span in at most four intervals.
-fn volume_sky_transmittance(tree: VolumeTree, p: vec3<f32>, world_height: f32) -> f32 {
-    let finest = volume_level_origin(tree.identity.y).w;
-    let local_up = vec3<f32>(tree.inverse[0].y, tree.inverse[1].y, tree.inverse[2].y);
-    let extent = world_height * length(local_up);
-    // The thin-brush response already represents the receiver's own needles.
-    if extent <= finest { return 1.0; }
-    let thickness = extent - finest;
-    let direction = normalize(local_up);
-    let mip = min(u32(floor(log2(max(thickness / (4.0 * finest), 1.0)))), tree.identity.z - 1u);
-    let level = volume_level_at(tree.identity.y + mip);
-    let optical_direction = volume_direction(direction);
-    let stride = max(level.origin_cell.w, thickness * 0.25);
-    let local = vec3<f32>(dot(tree.inverse[0], vec4<f32>(p, 1.0)),
-                          dot(tree.inverse[1], vec4<f32>(p, 1.0)),
-                          dot(tree.inverse[2], vec4<f32>(p, 1.0)));
-    var tau = 0.0;
-    for (var i = 0u; i < 4u; i++) {
-        let start = f32(i) * stride;
-        let width = min(stride, thickness - start);
-        if width <= 0.0 { break; }
-        let midpoint = local + direction * (finest + start + 0.5 * width);
-        let c = vec3<i32>(floor((midpoint - level.origin_cell.xyz) / level.origin_cell.w));
-        if all(c >= vec3<i32>(0)) && all(c < vec3<i32>(level.dims_offset.xyz)) {
-            let address = volume_cell_address(level, vec3<u32>(c));
-            if address != 0u { tau += volume_cell_sigma(address - 1u, optical_direction) * width; }
-        }
-    }
-    return exp(-tau);
-}
-
 @compute @workgroup_size(8,8)
 fn voxel_splat_gbuffer(@builtin(global_invocation_id) id:vec3<u32>) {
     if any(id.xy>=volume_config.size_count.xy) {return;}
@@ -1808,7 +1779,8 @@ fn voxel_splat_gbuffer(@builtin(global_invocation_id) id:vec3<u32>) {
     let p=hit.xyz/hit.w;
     let direction=normalize(p-view.cam.xyz);
     let record=volume_splats[volume_splat_first()+splat-1u];
-    let tree=volume_trees[record.x];
+    let tree_index=record.x&0xffffffu;
+    let tree=volume_trees[tree_index];
     let cell=unpack_volume_cell(volume_cells[record.y]);
     let d=vec4<f32>(direction,0.0);
     let local_d=vec3<f32>(dot(tree.inverse[0],d),dot(tree.inverse[1],d),dot(tree.inverse[2],d));
@@ -1819,6 +1791,9 @@ fn voxel_splat_gbuffer(@builtin(global_invocation_id) id:vec3<u32>) {
     // leaf. A per-pixel random lobe (as Nanite foliage picks) read as noise
     // under motion even with TAA.
     var sum=vec3<f32>(0.0);
+    // Integrate reflected and transmitted light before averaging normals.
+    // Normalizing a mixture of leaf orientations points it at the camera.
+    var incident=vec3<f32>(0.0);
     for(var k=0u;k<VOLUME_NORMAL_COUNT;k++) {
         let w=max(sample.normals[k].w,0.0);
         if w<=0.0 {continue;}
@@ -1828,28 +1803,26 @@ fn voxel_splat_gbuffer(@builtin(global_invocation_id) id:vec3<u32>) {
         var wn=normalize(world_n);
         if dot(wn,-direction)<0.0 {wn=-wn;}
         sum+=wn*w;
+        let cosine=dot(wn,light.sun_dir.xyz);
+        incident+=vec3<f32>(max(cosine,0.0),max(-cosine,0.0),1.0)*w*max(dot(wn,-direction),0.0);
     }
     var n=select(-direction,normalize(sum),dot(sum,sum)>1e-12);
     if dot(n,-direction)<0.0 {n=-n;}
     // Keep the baked normal distribution. Adding a screen-facing sphere
     // normal here gave every cell its own moving highlight and dark rim.
-    // The tree shades itself along the sun through its own cells; the sun
-    // maps (which hold this tree too, at their own texel) are read where the
-    // ray leaves its box, for everything else. As the resolve did.
-    let grid=bitcast<vec4<f32>>(volume_splats[VOLUME_SPLAT_HEADER+record.x*4u+3u]);
+    let grid=bitcast<vec4<f32>>(volume_splats[VOLUME_SPLAT_HEADER+tree_index*4u+3u]);
     let sun=light.sun_dir.xyz;
     // Only a whole plant (a proxy): a branch volume's own cells hold one
     // branch, and the sun maps carry its neighbours at this very point.
-    var exit=0.0;var own=1.0;
-    if volume_proxy(record.x) {
-        exit=clamp(max(volume_interval(tree,p,sun,1e4).y,0.0)+volume_sun_texel(p)*2.0,0.0,63.0);
+    var ground=false;
+    var own=1.0;
+    if volume_proxy(tree_index) {
         own=clamp(volume_self_transmittance(tree,grid,p,sun),0.0,1.0);
     } else {
-        // Ground cover (a volume under 1.2 m tall, e.g. a meadow cell):
-        // exit 63.75 tells shade_voxel to skip the canopy-depth crown term,
-        // which counted the tree above as its own crown.
+        // Short ground cover skips the canopy-depth term. Otherwise
+        // the shader counts the tree above as the cell's own crown.
         let per_m=length(vec3<f32>(tree.inverse[0].y,tree.inverse[1].y,tree.inverse[2].y));
-        if (tree.bounds_max.y-tree.bounds_min.y)/max(per_m,1e-6)<1.2 {exit=63.75;}
+        ground=(tree.bounds_max.y-tree.bounds_min.y)/max(per_m,1e-6)<1.2;
         // The sun maps resolve a cell, not the leaves inside it: a mesh
         // crown shows its needles shading each other, a disc only its lit
         // mean (voxels read brighter than the mesh, Joep playtest 5). The
@@ -1858,25 +1831,17 @@ fn voxel_splat_gbuffer(@builtin(global_invocation_id) id:vec3<u32>) {
         let ls=normalize(vec3<f32>(dot(tree.inverse[0].xyz,sun),dot(tree.inverse[1].xyz,sun),dot(tree.inverse[2].xyz,sun)));
         let tau=max(volume_sigma(cell,volume_direction(ls)),0.0)*grid.w;
         // Not ground cover: grass voxels already matched their blades.
-        if exit<63.0 {own=select(1.0,(1.0-exp(-tau))/tau,tau>1e-4);}
+        if !ground {own=select(1.0,(1.0-exp(-tau))/tau,tau>1e-4);}
     }
     // Branch and whole-tree cells store the source albedo. The sun and
     // sky paths already account for occlusion inside the crown; a tint
     // based on branch bounds changes both lights at every cut.
     let albedo=sample.albedo;
     let rough_leaf=u32(round(clamp(sample.roughness,0.0,1.0)*255.0))|(u32(round(clamp(sample.leaf_fraction,0.0,1.0)*255.0))<<8u);
-    // The branch grid resolves its own needles. Begin the neighbour sky
-    // query at its upper surface and retain the optical path to that surface.
-    var sky_exit = select(0.0, -1.0, exit >= 63.5);
-    var sky_through = 1.0;
-    if sky_exit >= 0.0 && sample.leaf_fraction > 0.0 && VOXEL_LEAF_PARITY > 0.0 {
-        sky_exit = max(tree.bounds_max.y - p.y, 0.0);
-        if sky_exit > 0.0 {
-            sky_through = volume_sky_transmittance(tree, p, sky_exit);
-        }
-    }
-    let optical = (pack2x16float(vec2<f32>(sky_exit, 0.0)) & 65535u)
-        | (u32(round(own * 255.0)) << 16u) | (u32(round(sky_through * 255.0)) << 24u);
+    let cosine=dot(n,sun);
+    let response=select(max(vec2<f32>(cosine,-cosine),vec2<f32>(0.0)),
+        incident.xy/max(incident.z,1e-6),incident.z>1e-6);
+    let optical=pack4x8unorm(vec4<f32>(response,own,select(0.0,1.0,ground)));
     textureStore(volume_gbuffer,px,vec4<u32>(pack2x16float(albedo.rg),
         (pack2x16float(vec2<f32>(albedo.b,0.0))&0xffffu)|(rough_leaf<<16u),
         pack2x16snorm(oct_encode(n)),optical));
@@ -1901,7 +1866,8 @@ fn voxel_splat_resolve(@builtin(global_invocation_id) id:vec3<u32>) {
     let p=hit.xyz/hit.w;
     let direction=normalize(p-view.cam.xyz);
     let record=volume_splats[volume_splat_first()+splat-1u];
-    let tree=volume_trees[record.x];
+    let tree_index=record.x&0xffffffu;
+    let tree=volume_trees[tree_index];
     let cell=unpack_volume_cell(volume_cells[record.y]);
     let d=vec4<f32>(direction,0.0);
     let local_d=vec3<f32>(dot(tree.inverse[0],d),dot(tree.inverse[1],d),dot(tree.inverse[2],d));
@@ -1913,7 +1879,7 @@ fn voxel_splat_resolve(@builtin(global_invocation_id) id:vec3<u32>) {
     // up inside the crown made whole crowns shadow themselves black. Its own
     // cells shade it along the sun instead; the maps add everything else
     // from just outside its box.
-    let grid=bitcast<vec4<f32>>(volume_splats[VOLUME_SPLAT_HEADER+record.x*4u+3u]);
+    let grid=bitcast<vec4<f32>>(volume_splats[VOLUME_SPLAT_HEADER+tree_index*4u+3u]);
     let sun=light.sun_dir.xyz;
     let exit=max(volume_interval(tree,p,sun,1e4).y,0.0);
     let others=shadow_at(p+sun*(exit+volume_sun_texel(p)*2.0),up);
