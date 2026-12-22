@@ -1396,8 +1396,15 @@ fn panel(p: &mut Painter, w: &World, id: spellstorm::world::Id, at: Vec2, mirror
             p.arc(hc, 27.0, -PI * 0.5, -PI * 0.5 + TAU * sk, 3.0, lighten(el_c(e), 0.4));
         }
     }
-    let hp = if a.alive { format!("{}", a.hp.ceil() as i64) } else { "✝".into() };
-    p.text(&hp, hc.x, hc.y + 1.0, tf, 15.0, [1.0, 0.92, 0.85, 1.0], TextAlign::Center, 0.0);
+    let bone = [1.0, 0.92, 0.85, 1.0];
+    if a.alive {
+        p.text(&format!("{}", a.hp.ceil() as i64), hc.x, hc.y + 1.0, tf, 15.0, bone, TextAlign::Center, 0.0);
+    } else {
+        // A cross, drawn: no font here has the sign, and asking for it
+        // loaded every installed font at the moment of death.
+        p.round_rect([hc.x - 1.75, hc.y - 10.0, 3.5, 20.0], 1.0, bone);
+        p.round_rect([hc.x - 6.0, hc.y - 5.0, 12.0, 3.5], 1.0, bone);
+    }
     // Name, then the queue: three sockets, filled in order.
     let sx0 = x(74.0);
     let align = if mirrored { TextAlign::Right } else { TextAlign::Left };
