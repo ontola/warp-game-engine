@@ -472,7 +472,7 @@ pub fn build() -> RoomBuild {
     r.switch = first..r.dump.instances.len();
     r.hidden.extend(r.switch.clone());
     r.prompt("privacy", &[("Y", "Private")], Vec3::new(l::SWITCH as f32, 2.55, SWITCH_Z + 0.4));
-    r.prompt("music", &[("LB", "Previous"), ("Y", "Pause"), ("RB", "Next")], Vec3::new(l::JUKEBOX as f32, 3.35, BACK + 1.2));
+    r.prompt("music", &[("LB", "Previous"), ("Y", "Pause"), ("X", "Crossfade"), ("RB", "Next")], Vec3::new(l::JUKEBOX as f32, 3.35, BACK + 1.2));
     r.prompt("exit", &[("Y", "Leave")], Vec3::new(l::EXIT_DOOR as f32, 3.0, BACK + 0.4));
     for (i, x) in l::PROFILE_DOORS.iter().map(|&x| x as f32).enumerate() {
         r.prompt(&format!("door{i}"), &[("Y", "Pick up")], Vec3::new(x, 3.15, BACK + 0.4));

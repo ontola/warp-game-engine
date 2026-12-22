@@ -342,6 +342,10 @@ impl Host {
         match self.party.get("update_ready") { None | Some(Value::Null) => String::new(), Some(v) => s(v) }
     }
 
+    /// How loud the games are next to the host's music (0 to 100), on a host
+    /// that can set it and with music to weigh them against.
+    pub fn game_volume(&self) -> Option<u8> { self.party["game_volume"].as_u64().filter(|_| self.has_track()).map(|v| v.min(100) as u8) }
+
     pub fn has_track(&self) -> bool { self.party["now_playing"].as_object().is_some_and(|o| !o.is_empty()) }
 
     pub fn issue(&self, game: &str) -> String {
