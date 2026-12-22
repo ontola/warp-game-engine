@@ -2977,11 +2977,13 @@ fn sun_through_skin(p: vec3<f32>, plane_n: vec3<f32>, reach: f32, margin: f32, s
     let f = fract(q);
     let row_z = vec3<f32>(projection[0].z, projection[1].z, projection[2].z);
     let metres = 1.0 / max(length(row_z), 1e-12);
-    // Sixteen taps over a disc of 1.8 texels: skin
-    // spreads light sideways over millimetres, and a shadow's edge drawn
-    // from fewer taps shows the map's grid as teeth where the surface runs
-    // along the sun. Each tap compares the map with the receiver's own
-    // plane there, so a lit slope is not in its own way. The plane is the
+    // Ten taps over a disc of 1.8 texels: skin spreads light sideways over
+    // millimetres, and a shadow's edge drawn from fewer taps shows the map's
+    // grid as teeth where the surface runs along the sun. A tap is what gets
+    // through at the four texels round it, blended: blending their depths
+    // instead makes each tap's edge a hard step, and up close a shadow is a
+    // stack of outlines. Each texel compares with the receiver's own plane
+    // there, so a lit slope is not in its own way. The plane is the
     // surface only as far as the triangle reaches along the sun (`reach`,
     // metres): where the taps would leave that, they close up along the
     // slope and stay spread across it.
@@ -2997,28 +2999,31 @@ fn sun_through_skin(p: vec3<f32>, plane_n: vec3<f32>, reach: f32, margin: f32, s
     let downhill = slope / max(steep, 1e-12);
     let squeeze = 1.0 - min(1.0, reach / max(steep * 1.8, 1e-12));
     var through = vec3<f32>(0.0);
-    for (var i = 0; i < 16; i++) {
+    for (var i = 0; i < 10; i++) {
         // A golden-angle spiral: closed up along any slope, its taps still
-        // lie at sixteen different places across it (a square lattice
+        // lie at ten different places across it (a square lattice
         // leaves four, and the edge shows as four bands).
         let turn = f32(i) * 2.39996323;
-        var offset = 1.8 * sqrt((f32(i) + 0.5) / 16.0) * vec2<f32>(cos(turn), sin(turn));
+        var offset = 1.8 * sqrt((f32(i) + 0.5) / 10.0) * vec2<f32>(cos(turn), sin(turn));
         offset -= downhill * dot(downhill, offset) * squeeze;
         let at = q + offset;
         let cell = vec2<i32>(floor(at));
         let t = at - vec2<f32>(cell);
-        var d: array<f32, 4>;
         for (var k = 0; k < 4; k++) {
-            let texel = clamp(cell + vec2<i32>(k & 1, k >> 1), vec2<i32>(0), size - 1);
+            let corner = vec2<i32>(k & 1, k >> 1);
+            let texel = clamp(cell + corner, vec2<i32>(0), size - 1);
+            var occluder = 0.0;
             if level >= 0 {
-                d[k] = textureLoad(near_shadow_tex, texel, level, 0);
+                occluder = textureLoad(near_shadow_tex, texel, level, 0);
             } else {
-                d[k] = textureLoad(shadow_tex, texel, 0);
+                occluder = textureLoad(shadow_tex, texel, 0);
             }
+            var plane = vec2<f32>(cell + corner) - q;
+            plane -= downhill * dot(downhill, plane - offset) * squeeze;
+            let thickness = max((c.z - occluder) * metres + dot(slope, plane) + world_texel * margin - slack, 0.0);
+            let share = mix(vec2<f32>(1.0) - t, t, vec2<f32>(corner));
+            through += exp(-vec3<f32>(thickness) / SKIN_PATH) * (share.x * share.y / 10.0);
         }
-        let occluder = mix(mix(d[0], d[1], t.x), mix(d[2], d[3], t.x), t.y);
-        let thickness = max((c.z - occluder) * metres + dot(slope, offset) + world_texel * margin - slack, 0.0);
-        through += exp(-vec3<f32>(thickness) / SKIN_PATH) / 16.0;
     }
     return vec4<f32>(through, world_texel);
 }

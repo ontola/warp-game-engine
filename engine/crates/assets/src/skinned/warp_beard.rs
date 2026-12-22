@@ -142,13 +142,13 @@ impl Whiskers {
             Beard::Goatee => moustache.max(chin),
             Beard::Stubble | Beard::Full => whole,
         };
-        kept * (1. - smooth(0.15, 0.6, lips))
+        kept * (1. - smooth(0.04, 0.35, lips))
     }
 
     /// Pigment of cut hairs in the skin at `p`, 0 to 1: single hairs in
     /// stubble, a shade under shaven skin, dense under a beard.
     pub fn painted(&self, p: Vec3, lips: f32) -> f32 {
-        let whole = self.regions(p)[2] * (1. - smooth(0.15, 0.6, lips));
+        let whole = self.regions(p)[2] * (1. - smooth(0.04, 0.35, lips));
         let worn = self.worn(p, lips);
         if whole <= 0. {
             return 0.;
