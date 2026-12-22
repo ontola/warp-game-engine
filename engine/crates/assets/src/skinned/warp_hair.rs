@@ -642,6 +642,11 @@ fn grow(root: Vec3, normal: Vec3, cut: Cut, skull: &Skull, id: u32) -> [Vec3; PO
     // Off the top hair lies down the head, except at a front that is
     // combed back: down from the hairline is over the face.
     let mut lie = flat(comb.lerp(Vec3::NEG_Y, (1. - top) * (1. - fore * back.min(1.)) * (1. - bangs)), normal);
+    // Hair worn forward keeps its heading over the round of the forehead:
+    // following the slope down it would part from the middle to both sides.
+    let onward = forward.max(bangs) * smooth(-0.075, -0.040, root.z) * (1. - cut.coil);
+    let aside = Vec3::Y.cross(comb).normalize_or(Vec3::X);
+    lie = (lie - aside * lie.dot(aside) * onward).normalize_or(lie);
     // Tousled hair: every lock lies a little its own way.
     let stray = (lock(31) - 0.5) * 2.4 * cut.mess * (0.3 + 0.7 * top);
     lie = (lie * stray.cos() + normal.cross(lie) * stray.sin()).normalize_or(lie);
@@ -654,6 +659,7 @@ fn grow(root: Vec3, normal: Vec3, cut: Cut, skull: &Skull, id: u32) -> [Vec3; PO
     // Coiled hair is not combed any way at all.
     let lift = lift + (1. - lift) * cut.coil;
     let mut dir = (normal * lift + lie * (1. - lift)).normalize();
+    let heading = dir.dot(aside);
     let across = dir.cross(normal).normalize_or(Vec3::X);
     let phase = std::f32::consts::TAU * lock(17);
     let swing = |s: f32| cut.wave * (cut.pitch * s + phase).sin() * (s / 0.04).clamp(0., 1.);
@@ -747,6 +753,8 @@ fn grow(root: Vec3, normal: Vec3, cut: Cut, skull: &Skull, id: u32) -> [Vec3; PO
             // Coiled hair stands off whatever is under it.
             dir = flat(dir, out).lerp(dir, 0.2 + 0.8 * cut.coil).normalize();
         }
+        // (Its own share of the way aside, from the comb and the mess.)
+        dir = (dir + aside * (heading - dir.dot(aside)) * onward * (step / 0.006).min(1.)).normalize();
         // Cut at the hem, and where it would come down over the face (a
         // fringe across the forehead; beside the face it hangs free).
         let over_face = rested.z > face.0 && rested.x.abs() < face.1;
@@ -809,7 +817,9 @@ fn grow(root: Vec3, normal: Vec3, cut: Cut, skull: &Skull, id: u32) -> [Vec3; PO
 /// A strand's shade carries how grey it is: 2 is added for every eighth
 /// (player_strands.wgsl takes them apart again).
 pub(super) const GREY: f32 = 2.;
-const GREYS: f32 = 8.;
+pub(super) const GREYS: f32 = 8.;
+/// Added to the shade of a strand on the face, until it is packed.
+pub(super) const WHISKER: f32 = 32.;
 
 /// The greatest optical depth a point can carry (player_strands.wgsl
 /// `grown_within`): so deep that a sun just past the edge of the head stays
@@ -919,13 +929,15 @@ impl Shade {
 }
 
 /// Strands as the renderer reads them (player_strands.wgsl `grown_point`):
-/// position, colour and depth in the hair, 16 bytes a point.
-pub(super) fn packed(points: &[[f32; 4]], cords: &[Vec3], eyes: Vec3, skull: f32, triangles: &[[Vec3; 3]], cut: &Cut) -> Vec<[u32; 4]> {
+/// position, colour, depth in the hair and how far the jaw takes it along
+/// (`jaw`, at a point of the body) and its width, 16 bytes a point.
+pub(super) fn packed(points: &[[f32; 4]], cords: &[Vec3], jaw: impl Fn(Vec3) -> f32, eyes: Vec3, skull: f32, triangles: &[[Vec3; 3]], cut: &Cut) -> Vec<[u32; 4]> {
     if points.is_empty() {
         return Vec::new();
     }
     let metres: Vec<Vec3> = points.iter().map(|p| (Vec3::new(p[0] * skull, p[1], p[2] * skull) - eyes) * METRES).collect();
-    let shade = Shade::of(&metres, &Skull::of(triangles), 0.00037 * cut.width());
+    let head = Skull::of(triangles);
+    let shade = Shade::of(&metres, &head, 0.00037 * cut.width());
     let snorm = |v: f32| ((v * 2.).clamp(-1., 1.) * 32767.).round() as i32 as u32 & 0xffff;
     // A loc is far denser than the grid can tell: across a cord light goes
     // through a solid cylinder, so each is lit round on its own.
@@ -939,20 +951,28 @@ pub(super) fn packed(points: &[[f32; 4]], cords: &[Vec3], eyes: Vec3, skull: f32
         .zip(&metres)
         .enumerate()
         .map(|(i, (p, &m))| {
+            let whisker = p[3] >= WHISKER;
+            let p = [p[0], p[1], p[2], p[3] % WHISKER];
             let grey = (p[3] / GREY).floor();
             let tone = ((p[3] - GREY * grey) * 0.5 * 255.).round() as u32;
-            let mut d = shade.at(m);
-            if let Some(&cord) = cords.get(i) {
+            // The grid is too coarse for the hollows of a face: a beard is read
+            // a little off the skin.
+            let mut d = shade.at(if whisker { m + (m - head.centre).normalize_or_zero() * 0.005 } else { m });
+            if let Some(&cord) = cords.get(i).filter(|c| c.is_finite()) {
                 for (side, d) in d.iter_mut().enumerate() {
                     *d += through_cord(cord, side);
                 }
             }
+            // A whole strand moves as its root does.
+            let jaw = (jaw(Vec3::from_slice(&points[i / POINTS * POINTS]) * Vec3::new(skull, 1., skull)) * 255.).round() as u32;
+            // Drawn as wide as the hair of the head, or as straight hair is.
+            let fine = if whisker { (255. / cut.width()).round() as u32 } else { 255 };
             let d = d.map(|d| ((d / DEEPEST).min(1.).sqrt() * 255.).round() as u32);
             [
                 snorm(p[0]) | snorm(p[1] - 0.85) << 16,
                 snorm(p[2]) | tone << 16 | (grey as u32) << 24,
                 d[0] | d[1] << 8 | d[2] << 16 | d[3] << 24,
-                d[4] | d[5] << 8,
+                d[4] | d[5] << 8 | jaw << 16 | fine << 24,
             ]
         })
         .collect()
@@ -1052,13 +1072,13 @@ pub(super) fn strands(body: &[BodyVertex], indices: &[u32], eyes: Vec3, skull: f
             }
         }
     }
-    (scattered(&out), scattered(&cords))
+    (out, cords)
 }
 
 /// The strands in an order in which every first so many lie all over the
 /// head: what a far head draws, and what casts into a sun map
 /// (player_strands.wgsl `choose`).
-fn scattered<T: Copy>(points: &[T]) -> Vec<T> {
+pub(super) fn scattered<T: Copy>(points: &[T]) -> Vec<T> {
     let n = points.len() / POINTS;
     let shares = |mut a: usize, mut b: usize| {
         while b > 0 {
@@ -1226,6 +1246,7 @@ mod tests {
     fn any_share_of_the_strands_covers_the_whole_head() {
         let (body, indices, eyes) = person(7);
         let (hair, _) = strands(&body, &indices, eyes, 1., Cut::styled(5, Style::Crop));
+        let hair = scattered(&hair);
         let n = hair.len() / POINTS;
         let mean = |to: usize| (0..to).map(|i| metres(&hair[i * POINTS..], eyes, 0)).sum::<Vec3>() / to as f32;
         let spread = |to: usize| (0..to).map(|i| metres(&hair[i * POINTS..], eyes, 0).distance_squared(mean(to))).sum::<f32>() / to as f32;

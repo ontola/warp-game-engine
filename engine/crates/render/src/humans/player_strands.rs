@@ -73,6 +73,10 @@ impl PlayerStrands {
             .map(|&(actor, head, mut groom)| {
                 groom.info[0] = actors[actor].owner;
                 groom.info[1] = offsets[actor] + head as u32;
+                // The jaw, which a beard goes along with.
+                if groom.info[2] == 3 {
+                    groom.weights[2] += offsets[actor] as f32;
+                }
                 groom
             })
             .collect();

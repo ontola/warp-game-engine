@@ -10,8 +10,10 @@ use render::{
     skinning::{self, Influence},
 };
 use serde::Deserialize;
+mod warp_beard;
 mod warp_hair;
 mod warp_human;
+pub use warp_beard::Beard;
 pub use warp_hair::Style as Haircut;
 pub use warp_human::{FaceMood, StreetMaterials, Tailoring};
 mod warp_skin;
@@ -1057,6 +1059,7 @@ impl Character {
                 groom.info[3] = (scene.hair_strands.len() / warp_hair::POINTS) as u32;
                 groom.weights[0] = (face.strands.len() / warp_hair::POINTS) as f32;
                 groom.weights[1] = face.width;
+                groom.weights[2] = face.jaw as f32;
                 scene.hair_strands.extend_from_slice(&face.strands);
             }
             scene.hair_grooms.push((actor, face.head, groom));
