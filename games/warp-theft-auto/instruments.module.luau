@@ -235,7 +235,7 @@ end
 local verbs = {recover = "Take marked car ", drive = "Drive to ", fly = "Land at ", walk = "Meet on foot at "}
 -- Close-up of the nine pinned slips. Only the reader's view changes.
 local descriptions={
-	"Silent alarm. Follow the red wagon until the crew pulls over.",
+	"Alarm on Exchange Avenue. Follow the red wagon until the crew pulls over.",
 	"Take the Apache. Keep the dock crew in sight.",
 	"Arrest two wanted suspects and write one parking ticket.",
 	"Take the next radio call. Even movie piracy gets a response.",

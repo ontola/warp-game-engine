@@ -2,6 +2,7 @@
 -- notes and pins share the same two immutable batches on every visit.
 local room=require("room")
 local counter=require("donut_counter")
+local shells=require("building_shell")
 local station={}
 local v=vector.create
 local ink,navy,gold,white="#142238","#194467","#ffc351","#fff5d7"
@@ -9,8 +10,8 @@ local cork,wood,shadow="#bb7e49","#613f2c","#814f32"
 local red,blue,yellow,mint,pink="#c7253a","#85cee5","#ffdf65","#9ee8ba","#ff9f91"
 local glyphs={
 	[" "]={},
-	A={2,5,7,5,5}, C={7,4,4,4,7}, D={6,5,5,5,6}, E={7,4,6,4,7},
-	H={5,5,7,5,5}, I={7,2,2,2,7}, L={4,4,4,4,7}, M={5,7,7,5,5},
+	A={2,5,7,5,5}, B={6,5,6,5,6}, C={7,4,4,4,7}, D={6,5,5,5,6}, E={7,4,6,4,7},
+	H={5,5,7,5,5}, I={7,2,2,2,7}, K={5,5,6,5,5}, L={4,4,4,4,7}, M={5,7,7,5,5},
 	N={5,7,7,7,5}, O={7,5,5,5,7}, P={7,5,7,4,4}, R={6,5,6,5,5},
 	S={7,4,7,1,7}, T={7,2,2,2,2}, U={5,5,5,5,7},
 }
@@ -88,6 +89,25 @@ local function entrance(door)
 	word("MERIDIAN",white,0,-.82,1.43,.035)
 	for _,s in {-1,1} do plate(gold,2.4*s,-.82,1.43,3.54,.038) end
 	return assert(world.mesh(parts,{pos=door+v(0,3.46,.36),tag="station-sign",solid=false}))
+end
+
+-- The bank behind Bank Run fills the southern shop front on Exchange.
+local function bank(city)
+	local b
+	for _,other in city.buildings do if other.x==28 and other.z==-28 then b=other; break end end
+	if not b then return end
+	local parts,plate,box,word=batch()
+	box(ink,v(0,0,0),5.6,1.30,.10)
+	plate(navy,0,0,.055,5.44,1.14)
+	word("BANK",white,0,0,.064,.17)
+	for _,s in {-1,1} do
+		plate(gold,0,s*.58,.06,5.44,.035)
+		for i=-1,1 do plate(gold,s*(2.05+i*.17),0,.064,.075,.72) end
+		plate(gold,s*2.05,.42,.064,.58,.09)
+		plate(gold,s*2.05,-.42,.064,.58,.09)
+	end
+	local id=world.mesh(parts,{pos=v(b.x-b.w/2-.40,.12+3.61,-18),rot=v(0,-math.pi/2,0),tag="bank-sign",solid=false})
+	if id and b.structure then shells.trim(b,id) end
 end
 
 local function dispatch(pos,desk)
@@ -175,6 +195,7 @@ function station.build(city)
 	local b=city.buildings[city.towers[1].rooms[0]]
 	local pos,desk,seat=room.stationLayout(b)
 	b.stationBoard=dispatch(pos,desk)
+	bank(city)
 	b.donutCounter=counter.build(batch,seat,b.door)
 	city.donutShop={room=b.id,seat=seat}
 	city.station={room=b.id,door=b.door,pos=pos,board=b.stationBoard,sign=entrance(b.door)}

@@ -1,6 +1,7 @@
 -- A single world-space objective for the shared city. Children are in metres
 -- relative to the target so a moving actor keeps the same marker in every view.
 local dispatch = require("dispatch")
+local director = require("director")
 local waypoint = {}
 local v = vector.create
 local gold = {color="#ffc244", emissive=.68, roughness=1}
@@ -60,6 +61,8 @@ function waypoint.update(state)
 			elseif kind ~= "recover" then radius = dispatch.radius(kind) end
 		end
 	end
+
+	if director.everyone(state) then pos=nil end
 
 	local current = state.waypoint
 	-- Replace the geometry between objectives so interpolation never sweeps a

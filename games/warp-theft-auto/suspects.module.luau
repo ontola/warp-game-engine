@@ -9,6 +9,7 @@ local function assignment(state,p)
 	local job=state.job
 	if not job.shift or not p or p.bookedUntil then return end
 	if job.chase and job.chase.suspect==p then return "getaway" end
+	if job.chase and job.chase.partner==p then return "partner" end
 	local e=job.call
 	if e and (e.suspect==p or e.driver==p) then return "call" end
 	if p.offense then return "report" end
