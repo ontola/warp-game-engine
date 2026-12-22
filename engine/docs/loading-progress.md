@@ -52,7 +52,8 @@ as `lobby_progress` and move the bar of the Windows launcher's loading
 screen, until the first `lobby_ready`. The host sets
 `GAMENIGHT_LOBBY_PROGRESS=1` when it understands that message.
 
-Compiled pipelines are kept per program in
+Compiled pipelines are kept per game (its title, whatever the executable is
+called) in
 `%LOCALAPPDATA%\Warp\Cache\pipelines-v1` (`render::pipeline_cache`). A blob
 over 128 MB is dropped, with a line in the log, and starts over.
 
