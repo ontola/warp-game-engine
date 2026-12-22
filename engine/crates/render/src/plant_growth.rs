@@ -91,6 +91,9 @@ pub struct Species {
     pub frond: f32,
     /// Share of a frond's length, from the trunk, that is bare stalk.
     pub petiole: f32,
+    /// Lianas hanging from limbs high in the crown down to the ground (a
+    /// rainforest tree's), on trees taller than 10 m.
+    pub vines: u32,
 }
 
 impl Default for Species {
@@ -108,7 +111,7 @@ impl Species {
             // Limbs a third of the trunk's wood: at the old 0.62 a whorl of
             // limbs was as thick as the trunk it sat on.
             order_wood: [0.38, 0.2, 0.1, 0.05],
-            plumes: 2.0, live_crown: 0.6, lift_years: 60.0, brush_every: 0.5, sag: 0.15, crook: 0.0, pipe: 0.0, fork: 0.0, frond: 0.0, petiole: 0.0,
+            plumes: 2.0, live_crown: 0.6, lift_years: 60.0, brush_every: 0.5, sag: 0.15, crook: 0.0, pipe: 0.0, fork: 0.0, frond: 0.0, petiole: 0.0, vines: 0,
         }
     }
 
@@ -125,7 +128,7 @@ impl Species {
             // At 40 years: trunk 0.4 m at the base as in the photos, limbs 7 cm,
             // branches 3 cm.
             order_wood: [0.165, 0.09, 0.00525, 0.0],
-            plumes: 1.0, live_crown: 0.92, lift_years: 90.0, brush_every: 0.35, sag: 0.3, crook: 0.0, pipe: 0.0, fork: 0.0, frond: 0.0, petiole: 0.0,
+            plumes: 1.0, live_crown: 0.92, lift_years: 90.0, brush_every: 0.35, sag: 0.3, crook: 0.0, pipe: 0.0, fork: 0.0, frond: 0.0, petiole: 0.0, vines: 0,
         }
     }
 
@@ -138,7 +141,7 @@ impl Species {
             limb_step: 0.42, side_length: 0.7, limb_life: [40, 90], crowding: 40, angle: [0.7, 1.15], rise: 0.06, droop: 0.05,
             needle_years: 1, shade: 0.02, min_light: 0.15, tip_radius: 0.002, wood: 0.0045, limb_wood: 0.5, dead_years: 4,
             order_wood: [0.3, 0.12, 0.04, 0.0],
-            plumes: 2.0, live_crown: 0.7, lift_years: 40.0, brush_every: 0.15, sag: 0.2, crook: 0.15, pipe: 0.0, fork: 0.0, frond: 0.0, petiole: 0.0,
+            plumes: 2.0, live_crown: 0.7, lift_years: 40.0, brush_every: 0.15, sag: 0.2, crook: 0.15, pipe: 0.0, fork: 0.0, frond: 0.0, petiole: 0.0, vines: 0,
         }
     }
 
@@ -151,7 +154,7 @@ impl Species {
             limb_step: 0.6, side_length: 0.8, limb_life: [120, 300], crowding: 40, angle: [0.95, 1.4], rise: 0.035, droop: 0.01,
             needle_years: 1, shade: 0.02, min_light: 0.12, tip_radius: 0.003, wood: 0.009, limb_wood: 0.6, dead_years: 2,
             order_wood: [0.55, 0.25, 0.08, 0.0],
-            plumes: 2.0, live_crown: 0.75, lift_years: 60.0, brush_every: 0.2, sag: 0.1, crook: 0.45, pipe: 2.5, fork: 0.3, frond: 0.0, petiole: 0.0,
+            plumes: 2.0, live_crown: 0.75, lift_years: 60.0, brush_every: 0.2, sag: 0.1, crook: 0.45, pipe: 2.5, fork: 0.3, frond: 0.0, petiole: 0.0, vines: 0,
         }
     }
 
@@ -164,7 +167,7 @@ impl Species {
             limb_step: 1.1, side_length: 0.75, limb_life: [80, 250], crowding: 40, angle: [1.35, 1.55], rise: 0.03, droop: 0.008,
             needle_years: 1, shade: 0.02, min_light: 0.1, tip_radius: 0.003, wood: 0.014, limb_wood: 0.6, dead_years: 2,
             order_wood: [0.4, 0.16, 0.05, 0.0],
-            plumes: 2.0, live_crown: 0.3, lift_years: 25.0, brush_every: 0.2, sag: 0.05, crook: 0.35, pipe: 2.5, fork: 0.6, frond: 0.0, petiole: 0.0,
+            plumes: 2.0, live_crown: 0.3, lift_years: 25.0, brush_every: 0.2, sag: 0.05, crook: 0.35, pipe: 2.5, fork: 0.6, frond: 0.0, petiole: 0.0, vines: 10,
         }
     }
 
@@ -176,7 +179,7 @@ impl Species {
             limb_step: 0.55, side_length: 0.8, limb_life: [60, 200], crowding: 45, angle: [0.85, 1.3], rise: 0.04, droop: 0.01,
             needle_years: 1, shade: 0.018, min_light: 0.1, tip_radius: 0.003, wood: 0.01, limb_wood: 0.6, dead_years: 2,
             order_wood: [0.45, 0.2, 0.06, 0.0],
-            plumes: 2.0, live_crown: 0.5, lift_years: 30.0, brush_every: 0.18, sag: 0.08, crook: 0.4, pipe: 2.5, fork: 0.5, frond: 0.0, petiole: 0.0,
+            plumes: 2.0, live_crown: 0.5, lift_years: 30.0, brush_every: 0.18, sag: 0.08, crook: 0.4, pipe: 2.5, fork: 0.5, frond: 0.0, petiole: 0.0, vines: 6,
         }
     }
 
@@ -188,7 +191,7 @@ impl Species {
             limb_step: 0.7, side_length: 0.6, limb_life: [10, 25], crowding: 20, angle: [0.7, 1.0], rise: 0.09, droop: 0.0,
             needle_years: 1, shade: 0.02, min_light: 0.15, tip_radius: 0.008, wood: 0.006, limb_wood: 0.5, dead_years: 1,
             order_wood: [0.35, 0.15, 0.0, 0.0],
-            plumes: 1.0, live_crown: 0.35, lift_years: 12.0, brush_every: 0.0, sag: 0.0, crook: 0.1, pipe: 0.0, fork: 0.0, frond: 0.0, petiole: 0.0,
+            plumes: 1.0, live_crown: 0.35, lift_years: 12.0, brush_every: 0.0, sag: 0.0, crook: 0.1, pipe: 0.0, fork: 0.0, frond: 0.0, petiole: 0.0, vines: 0,
         }
     }
 
@@ -203,7 +206,7 @@ impl Species {
             limb_step: 1.4, side_length: 1.0, limb_life: [3, 5], crowding: 60, angle: [0.45, 1.1], rise: 0.0, droop: 0.05,
             needle_years: 5, shade: 0.005, min_light: 0.02, tip_radius: 0.012, wood: 0.012, limb_wood: 0.15, dead_years: 0,
             order_wood: [0.12, 0.0, 0.0, 0.0],
-            plumes: 1.0, live_crown: 0.12, lift_years: 11.0, brush_every: 0.14, sag: 0.45, crook: 0.0, pipe: 0.0, fork: 0.0, frond: 4.5, petiole: 0.2,
+            plumes: 1.0, live_crown: 0.12, lift_years: 11.0, brush_every: 0.14, sag: 0.45, crook: 0.0, pipe: 0.0, fork: 0.0, frond: 4.5, petiole: 0.2, vines: 0,
         }
     }
 
@@ -225,7 +228,7 @@ impl Species {
             limb_step: 0.9, side_length: 1.0, limb_life: [2, 3], crowding: 60, angle: [0.35, 0.8], rise: 0.0, droop: 0.02,
             needle_years: 3, shade: 0.005, min_light: 0.02, tip_radius: 0.01, wood: 0.02, limb_wood: 0.3, dead_years: 0,
             order_wood: [0.2, 0.0, 0.0, 0.0],
-            plumes: 1.0, live_crown: 0.5, lift_years: 11.0, brush_every: 0.0, sag: 0.35, crook: 0.05, pipe: 0.0, fork: 0.0, frond: 2.2, petiole: 0.3,
+            plumes: 1.0, live_crown: 0.5, lift_years: 11.0, brush_every: 0.0, sag: 0.35, crook: 0.05, pipe: 0.0, fork: 0.0, frond: 2.2, petiole: 0.3, vines: 0,
         }
     }
 }
@@ -539,6 +542,41 @@ fn simulate(s: &Species, age: u32, seed: u64, stand: Option<Stand>) -> Plant {
     finish(s, age.max(1), seed, segments, stand.is_some())
 }
 
+/// Lianas (`Species::vines`): each hangs from the end of a living limb in
+/// the upper crown to just above the ground, bellying out a little and
+/// turning slowly as it falls, in pieces of about 1.3 m. They are pushed
+/// after every grown segment; returns the index of the first.
+fn add_vines(s: &Species, age: u32, seed: u64, segments: &mut Vec<Segment>, keep: &mut Vec<bool>) -> usize {
+    let first = segments.len();
+    let height = segments.iter().map(|g| g.to.y).fold(0.0, f32::max);
+    if s.vines == 0 || height < 10.0 { return first; }
+    let hosts: Vec<usize> = (0..first).filter(|&i| keep[i] && segments[i].order == 1 && segments[i].to.y > 0.55 * height).collect();
+    if hosts.is_empty() { return first; }
+    for v in 0..u64::from(s.vines) {
+        let host = hosts[(hash(seed, v, 140) * hosts.len() as f32) as usize % hosts.len()];
+        let top = segments[host].to;
+        let out = Vec3::new(top.x, 0.0, top.z).normalize_or(Vec3::X);
+        let bottom = 0.2 + 1.5 * hash(seed, v, 141);
+        let drop = top.y - bottom;
+        let pieces = (drop / 1.3).ceil().clamp(3.0, 40.0) as u32;
+        let (turn, belly) = (hash(seed, v, 142) * std::f32::consts::TAU, 0.3 + 1.2 * hash(seed, v, 143));
+        let radius = 0.025 + 0.06 * hash(seed, v, 144);
+        let (mut at, mut parent) = (top, host as u32);
+        for k in 1..=pieces {
+            let t = k as f32 / pieces as f32;
+            let a = turn + 2.5 * t;
+            let next = Vec3::new(top.x, top.y - drop * t, top.z) + out * (belly * (t * std::f32::consts::PI).sin())
+                + Vec3::new(a.cos(), 0.0, a.sin()) * (0.5 * t);
+            let order = segments[host].order + 1;
+            segments.push(Segment { from: at, to: next, radius: [radius * (1.0 - 0.3 * t); 2], order, born: age, parent: Some(parent), alive: true });
+            keep.push(true);
+            parent = segments.len() as u32 - 1;
+            at = next;
+        }
+    }
+    first
+}
+
 /// Radii from years of wood, foliage on young shoots, dead limbs shed.
 fn finish(s: &Species, age: u32, seed: u64, mut segments: Vec<Segment>, break_dead: bool) -> Plant {
     let n = segments.len();
@@ -576,6 +614,9 @@ fn finish(s: &Species, age: u32, seed: u64, mut segments: Vec<Segment>, break_de
     if s.sag > 0.0 {
         sag(s, age, &mut segments);
     }
+    let vines = add_vines(s, age, seed, &mut segments, &mut keep);
+    newest.resize(segments.len(), age);
+    let n = segments.len();
     // Shoot from each segment's far end to the tip of its axis.
     let mut to_tip = vec![0.0f32; n];
     for i in (0..n).rev() {
@@ -616,8 +657,16 @@ fn finish(s: &Species, age: u32, seed: u64, mut segments: Vec<Segment>, break_de
         let grew = newest[i].saturating_sub(seg.born) as f32;
         let share = s.order_wood.get(seg.order.wrapping_sub(1) as usize).copied().filter(|&w| w > 0.0);
         let wood = s.wood * if seg.order == 0 { 1.0 } else { share.unwrap_or_else(|| s.limb_wood.powi(seg.order as i32)) };
-        let r = if s.pipe > 0.0 { carried[i].powf(1.0 / s.pipe) } else { s.tip_radius + wood * grew.powf(0.93) };
+        let vine = i >= vines;
+        let r = if vine { seg.radius[0] } else if s.pipe > 0.0 { carried[i].powf(1.0 / s.pipe) } else { s.tip_radius + wood * grew.powf(0.93) };
         segments[i].radius = [r, r * 0.97];
+        // A liana carries a leaf spray on every other piece.
+        if vine {
+            if (i - vines) % 2 == 1 {
+                tufts.push(Tuft { at: seg.to, axis: (seg.to - seg.from).normalize_or(Vec3::NEG_Y), fullness: 0.8, segment: i as u32 });
+            }
+            continue;
+        }
         let length = seg.from.distance(seg.to);
         let brush = s.brush_every <= 0.0 || to_tip[i] == 0.0 || (to_tip[i] / s.brush_every).floor() != ((to_tip[i] + length) / s.brush_every).floor();
         // A frond carries leaflets past its bare stalk.
@@ -704,6 +753,25 @@ mod tests {
             eprintln!("age {age}: tufts {} height {:.1}", p.tufts.len(), by[0].2);
             for (o, b) in by.iter().enumerate() { eprintln!("  order {o}: max diameter {:.3} m, segments {}", b.0 * 2.0, b.1); }
         }
+    }
+
+    #[test]
+    fn lianas_hang_from_the_upper_crown_to_the_ground() {
+        let s = Species::kapok();
+        let tree = grow(&s, 70, 3);
+        let height = tree.segments.iter().map(|g| g.to.y).fold(0.0, f32::max);
+        // Only a liana ends near the ground.
+        let ends: Vec<_> = (0..tree.segments.len())
+            .filter(|&i| tree.segments[i].order >= 2 && !tree.segments.iter().any(|g| g.parent == Some(i as u32)))
+            .filter(|&i| tree.segments[i].to.y < 2.0).collect();
+        assert_eq!(ends.len(), s.vines as usize, "one end on the ground per liana");
+        for e in ends {
+            // Climb to the host, high in the crown.
+            let mut i = e;
+            while tree.segments[tree.segments[i].parent.unwrap() as usize].order >= 2 { i = tree.segments[i].parent.unwrap() as usize; }
+            assert!(tree.segments[i].from.y > 0.5 * height, "hangs from the upper crown: {}", tree.segments[i].from.y);
+        }
+        assert!(tree.tufts.iter().any(|t| t.at.y < 0.4 * height), "leaves along a liana");
     }
 
     #[test]

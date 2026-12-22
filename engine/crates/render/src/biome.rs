@@ -133,10 +133,12 @@ impl Biome {
             // the recipe species stand in elsewhere.
             "jungle" => Biome { name: "jungle",
                 terrain: Style { mountains: 0.3, peaks: 0.0, hills: 1.4, rivers: 1.0, streams: 1.0, rocks: 0.25, boulders: 0.4, forest_slopes: 1.0,
-                    moor: 0.0, grass: 1.0, snow_line: 6000.0, ponds: 0.3, ..Style::lowland() },
+                    moor: 0.75, grass: 1.0, snow_line: 6000.0, ponds: 0.3, ..Style::lowland() },
                 vegetation: VegetationStyle {
+                    // The moor layer is brown leaf litter, with green
+                    // patches between (terrain moor 0.75).
                     ground: GroundStyle { grass_dry: [0.5, 1.05, 0.4, 0.0], grass_lush: [0.4, 1.15, 0.5, 0.0],
-                        soil: [0.62, 0.5, 0.38, 0.6], ..base.ground },
+                        moor: [0.62, 0.5, 0.38, 0.6], soil: [0.62, 0.5, 0.38, 0.6], ..base.ground },
                     forest: ForestStyle { far: [0.04, 0.085, 0.03, 26.0], ..base.forest },
                     meadow_dry_season: 0.0 },
                 tree_density: 1.0, deciduous: 0.0,
