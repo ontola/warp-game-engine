@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Lighting without TAA in rooms and the jungle, 22 December](2026-12-22-lighting-spatial.md)
 - [Native vegetation without TAA, 22 December](2026-12-22-vegetation-spatial-aa.md)
 - [A dark forest floor, 22 December](2026-12-22-dark-forest-floor.md)
 - [Leaf light under a closed canopy, 22 December](2026-12-22-leaf-light.md)
