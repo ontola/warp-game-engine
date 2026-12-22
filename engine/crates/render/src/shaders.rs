@@ -231,24 +231,43 @@ pub(crate) struct GameFree {
     /// The game-free text, when it differs from the game's own.
     pub text: Option<String>,
     customised: Hooks,
+    /// The full split's surface kernel is the game-free one, and the game's
+    /// own materials get a kernel of their own ([`split_game_surface`]).
+    game_surface: bool,
     tables: std::sync::Arc<Tables>,
 }
+
+/// KERN_SPLIT_GAME_SURFACE: where the full shade is split, a game with its
+/// own surface uses the game-free surface kernel (the room's) and a small
+/// second one for the pixels of its own materials. Default on in a browser,
+/// where load time is the point; off natively until a GPU A/B.
+fn split_game_surface() -> bool {
+    let sw = &crate::switches::SPLIT_GAME_SURFACE;
+    if sw.on() { true } else if sw.off() { false } else { cfg!(target_arch = "wasm32") }
+}
+
 impl GameFree {
     /// `game` is the game's shade text, `free` the game-free one. The
     /// game-free text is parsed once per process (it is the same for every
     /// game) for its call graph and the override constants of each entry.
     pub(crate) fn new(game: &str, free: String, customised: Hooks) -> Self {
         let tables = tables(&free);
-        Self { text: (game != free).then_some(free), customised, tables }
+        let text = (game != free).then_some(free);
+        Self { game_surface: text.is_some() && customised.surface && split_game_surface(), text, customised, tables }
     }
     /// For a renderer that makes no shade pipeline (the low tier): no
     /// game-free text, nothing parsed.
     pub(crate) fn unused() -> Self {
-        Self { text: None, customised: Hooks::default(), tables: Default::default() }
+        Self { text: None, customised: Hooks::default(), game_surface: false, tables: Default::default() }
     }
+    /// The full split runs `shade_full_game_surface` after the surface kernel.
+    pub(crate) fn game_surface(&self) -> bool { self.game_surface }
     /// Whether `entry` may be made from the game-free module: it reaches no
     /// hook the game changed, and the texts differ.
     pub(crate) fn wants(&self, entry: &str) -> bool {
+        // Its game materials are written over, and the split draws no
+        // voxels, its only way to the styled lighting.
+        if self.game_surface && entry == "shade_full_surface" { return true; }
         self.text.is_some() && self.tables.hooks.get(entry).is_some_and(|r| !(r.surface && self.customised.surface)
             && !(r.glow && self.customised.glow) && !(r.lighting && self.customised.lighting))
     }
@@ -809,7 +828,7 @@ mod game_free {
             // stage's body, so it reaches the glow and styled light too.
             // Styled light is reached by every kernel of full_pixel (its
             // voxel pixels, shade_voxel).
-            ("shade_full_surface", SURFACE_LIGHT),
+            ("shade_full_surface", SURFACE_LIGHT), ("shade_full_game_surface", SURFACE_LIGHT),
             ("shade_full_terms", GLOW_LIGHT), ("shade_full_light", GLOW_LIGHT), ("shade_full_light_terms", GLOW_LIGHT),
             ("shade", ALL), ("shade_simple", ALL), ("shade_compact", ALL), ("shade_compact_surface", ALL),
         ] {

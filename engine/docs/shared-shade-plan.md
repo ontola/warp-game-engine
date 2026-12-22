@@ -132,6 +132,13 @@ the loading report must show it.
 5. **Small game surface kernel.** The game's surface kernel is made from a
    short module (surface inputs, the library, the game's file), not the
    whole chain.
+   *22 December 2026* (`KERN_SPLIT_GAME_SURFACE`, on in a browser): the
+   surface kernel is the game-free one, the same pipeline as the room's, and
+   `shade_full_game_surface` writes the pixels of the game's own materials
+   over it. The small kernel still comes from the whole chain, with
+   `GAME_PIXELS` compiling the engine's materials, sky and skin out of it:
+   on lavapipe 1.1 s to create for Neon Siege instead of 2.6 s. Only where
+   the full shade is split; `shade_compact_surface` is still one per game.
 6. **Shared WGSL library.** Noise, fbm, cells and common materials (brick,
    asphalt, concrete, wood, plaster) in one engine file every game surface
    can call, on all three tiers. Games move to it only where the picture

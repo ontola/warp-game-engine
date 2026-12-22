@@ -135,6 +135,7 @@ pub const ALBEDO_LOD_BIAS: Switch = Switch::new("KERN_ALBEDO_LOD_BIAS");
 pub const SPLIT_SHADE: Switch = Switch::new("KERN_SPLIT_SHADE");
 pub const SPLIT_FULL_SHADE: Switch = Switch::new("KERN_SPLIT_FULL_SHADE");
 pub const SPLIT_UNLIT: Switch = Switch::new("KERN_SPLIT_UNLIT");
+pub const SPLIT_GAME_SURFACE: Switch = Switch::new("KERN_SPLIT_GAME_SURFACE");
 /// The low tier: the forward renderer (forward.rs) for plain mesh scenes,
 /// whatever the game asked for (1 on, 0 off; `auto`, the Android host's
 /// default: on when the scene has no terrain and its game surface compiles there).
@@ -310,6 +311,7 @@ pub const ALL: &[&Switch] = &[
     &SPLIT_SHADE,
     &SPLIT_FULL_SHADE,
     &SPLIT_UNLIT,
+    &SPLIT_GAME_SURFACE,
     &FORWARD,
     &SHADOW_DISTANCE_LOD,
     &SUN_CAMERA_LOD,
