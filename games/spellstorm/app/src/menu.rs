@@ -3,6 +3,7 @@
 //! A confirms, B or Start closes. The game's logo on top, Resume and Start
 //! new run first, the controls on the left (only in this menu), the wizards
 //! and their tomes on the right.
+use crate::beat::{MODES, Music};
 use crate::hud::{body, title};
 use app::{Buttons, Controls};
 use glam::Vec2;
@@ -36,6 +37,7 @@ enum Row {
     FriendlyFire,
     Difficulty,
     Unlocks,
+    Music,
     Quit,
 }
 
@@ -123,7 +125,7 @@ impl Menu {
         if !self.standalone {
             self.rows.push(Row::Lobby);
         }
-        self.rows.extend([Row::Level, Row::FriendlyFire, Row::Difficulty, Row::Unlocks]);
+        self.rows.extend([Row::Level, Row::FriendlyFire, Row::Difficulty, Row::Unlocks, Row::Music]);
         if self.standalone {
             self.rows.push(Row::Quit);
         }
@@ -132,7 +134,7 @@ impl Menu {
     }
 
     /// One tick of the humans' controls. Returns what the game should do.
-    pub fn update(&mut self, w: &mut World, pads: &[Controls], dt: f32) -> Action {
+    pub fn update(&mut self, w: &mut World, music: &mut Music, pads: &[Controls], dt: f32) -> Action {
         if !self.open {
             if pads.iter().any(|c| c.pressed.has(Buttons::START)) {
                 self.show(false, w);
@@ -181,10 +183,10 @@ impl Menu {
             self.sel = (self.sel as i32 + dy).rem_euclid(self.rows.len() as i32) as usize;
         }
         if dx != 0 {
-            self.change(w, self.rows[self.sel], dx);
+            self.change(w, music, self.rows[self.sel], dx);
         }
         if ok {
-            return self.confirm(w, self.rows[self.sel]);
+            return self.confirm(w, music, self.rows[self.sel]);
         }
         if back && !self.title_mode {
             self.open = false;
@@ -202,7 +204,7 @@ impl Menu {
         }
     }
 
-    fn change(&mut self, w: &mut World, row: Row, dx: i32) {
+    fn change(&mut self, w: &mut World, music: &mut Music, row: Row, dx: i32) {
         match row {
             Row::Level => self.biome = (self.biome + 1 + dx).rem_euclid(biomes().len() as i32 + 1) - 1,
             Row::FriendlyFire => {
@@ -217,11 +219,12 @@ impl Menu {
                 let v = if w.settings.unlock_all { "earned" } else { "all" };
                 w.set_option("unlocks", v);
             }
+            Row::Music => { music.set("music_beat", step(&MODES, music.mode(), dx)); }
             _ => {}
         }
     }
 
-    fn confirm(&mut self, w: &mut World, row: Row) -> Action {
+    fn confirm(&mut self, w: &mut World, music: &mut Music, row: Row) -> Action {
         match row {
             Row::Resume => {
                 self.open = false;
@@ -231,8 +234,8 @@ impl Menu {
                 self.open = false;
                 Action::StartAt(self.biome)
             }
-            Row::FriendlyFire | Row::Difficulty | Row::Unlocks => {
-                self.change(w, row, 1);
+            Row::FriendlyFire | Row::Difficulty | Row::Unlocks | Row::Music => {
+                self.change(w, music, row, 1);
                 Action::None
             }
             Row::Lobby => {
@@ -243,7 +246,7 @@ impl Menu {
         }
     }
 
-    fn label(&self, w: &World, row: Row) -> (&'static str, String) {
+    fn label(&self, w: &World, music: &Music, row: Row) -> (&'static str, String) {
         match row {
             Row::Start => ("Start", String::new()),
             Row::Resume => ("Resume", String::new()),
@@ -252,12 +255,13 @@ impl Menu {
             Row::FriendlyFire => ("Friendly fire", cap(ff_name(w))),
             Row::Difficulty => ("Difficulty", cap(difficulty_name(w))),
             Row::Unlocks => ("Unlocks", if w.settings.unlock_all { "All".into() } else { "Earned".into() }),
+            Row::Music => ("Move to the music", music.label()),
             Row::Lobby => ("Back to lobby", String::new()),
             Row::Quit => ("Quit", String::new()),
         }
     }
 
-    pub fn draw(&self, d: &mut HudDrawList, w: &World, size: [u32; 2]) {
+    pub fn draw(&self, d: &mut HudDrawList, w: &World, music: &Music, size: [u32; 2]) {
         if !self.open {
             return;
         }
@@ -308,7 +312,7 @@ impl Menu {
         };
         p.frame([cx - pw * 0.5, y - 50.0, pw, self.rows.len() as f32 * 64.0 + 40.0]);
         for (i, &row) in self.rows.iter().enumerate() {
-            let (name, value) = self.label(w, row);
+            let (name, value) = self.label(w, music, row);
             let on = i == self.sel;
             let col = if on { [1.0, 0.82, 0.4, 1.0] } else { [0.72, 0.66, 0.56, 1.0] };
             // Godot draws at the baseline; these centre on the line.

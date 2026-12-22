@@ -87,6 +87,8 @@ impl Party {
             {"key": "friendly_fire", "label": "Friendly fire", "kind": "choice", "default": "off", "options": ["off", "quarter", "half", "full"]},
             {"key": "difficulty", "label": "Difficulty", "kind": "choice", "default": "normal", "options": ["easy", "normal", "hard"]},
             {"key": "unlocks", "label": "Unlocks", "kind": "choice", "default": "earned", "options": ["earned", "all"]},
+            {"key": "music_beat", "label": "Move to the music", "kind": "choice", "default": "dance and shoot", "options": crate::beat::MODES},
+            {"key": "beat_offset", "label": "Beat later or earlier (ms)", "kind": "number", "default": 0, "min": -200, "max": 200},
         ]));
         let _ = self.host.client.declare_actions(json!([
             {"key": "new_run", "label": "New run", "description": "Ends this run for everyone and starts a fresh one.", "confirm": true},
@@ -139,7 +141,9 @@ impl Party {
                         }
                     }
                     Command::Setting { key, value } => {
-                        if let Some(v) = value.as_str() {
+                        if let Some(v) = value.as_f64() {
+                            out.push(Ev::Setting(key, v.to_string()));
+                        } else if let Some(v) = value.as_str() {
                             out.push(Ev::Setting(key, v.to_string()));
                         }
                     }

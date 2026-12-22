@@ -145,6 +145,8 @@ pub struct View {
     /// How many wizards the scene was built with: one joining mid-run
     /// rebuilds it.
     built_wizards: usize,
+    /// The music everyone moves to (beat.rs).
+    pub dance: anim::Dance,
     wizard_anims: Vec<anim::WizardAnim>,
     enemy_anims: HashMap<hecs::Entity, anim::EnemyAnim>,
     /// The monsters' motion-captured clips, and each kit's rig.
@@ -224,6 +226,7 @@ impl View {
             probes: vec![],
             wizard_pieces: HashMap::new(),
             built_wizards: 0,
+            dance: Default::default(),
             wizard_anims: vec![],
             dolls: Default::default(),
             enemy_dolls: Default::default(),
@@ -609,7 +612,7 @@ impl View {
             let wz = w.wiz(id);
             let Some(pieces) = self.wizard_pieces.get(&i) else { continue };
             let Some(kit) = self.kits.kit("wizard") else { continue };
-            let pose = self.wizard_anims[i].pose(kit, &a, &wz, dt);
+            let pose = self.wizard_anims[i].pose(kit, &a, &wz, self.dance, dt);
             let at = Mat4::from_translation(a.pos);
             // A fallen wizard goes limp: a ragdoll thrown as it stood, with
             // its momentum and the killing blow (Joep).
@@ -693,7 +696,7 @@ impl View {
             let bound = self.bounds.get(&name).and_then(|b| b.as_ref()).zip(self.rig.as_ref());
             let seed = id.id();
             let ea = self.enemy_anims.entry(id).or_default();
-            let model = ea.model(kit.base_scale, &a, &e, time, seed, dt, bound.is_some());
+            let model = ea.model(kit.base_scale, &a, &e, time, seed, self.dance, dt, bound.is_some());
             if e.cfg().boss && a.alive {
                 self.fx.boss_cue(e.cfg().key, a.pos, a.yaw, e.cfg().size,
                     ea.attack.tell(), ea.attack.released);

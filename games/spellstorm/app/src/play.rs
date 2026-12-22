@@ -63,6 +63,8 @@ pub struct Spellstorm {
     loading: Loading,
     /// The keyboard player's mouse (mouse.rs).
     pub mouse: crate::mouse::Mouse,
+    /// The music everyone moves to (beat.rs).
+    pub beat: crate::beat::Music,
     /// How often the shell found the content too heavy ([`Spellstorm::light`]).
     heavy: u8,
 }
@@ -175,7 +177,7 @@ impl Spellstorm {
         let _ = humans;
         Spellstorm { world, view: View::new(kits), hud, menu, humans, drive: (0..humans).collect(), party, party_seats: vec![], keyboard_seats: vec![], quit: false, built: false, prebuilt: false, renderer_ahead: None, #[cfg(not(target_arch = "wasm32"))] ahead: None, ready_after_build: false, interp: Default::default(), tuning, shader, live: None, scan_t: 0, online: None, sound: None,
             #[cfg(target_arch = "wasm32")] pending_sound: None,
-            loading: Loading::Idle, mouse: Default::default(), heavy: 0 }
+            loading: Loading::Idle, mouse: Default::default(), beat: Default::default(), heavy: 0 }
     }
 
     /// The party's seats (main.gd _on_prepared): a wizard for each, couch
@@ -294,7 +296,7 @@ impl Spellstorm {
                         }
                     }
                 }
-                PartyEv::Setting(k, v) => self.world.set_option(&k, &v),
+                PartyEv::Setting(k, v) => if !self.beat.set(&k, &v) { self.world.set_option(&k, &v) },
                 PartyEv::NewRun => self.world.new_run(),
                 PartyEv::Dispose => self.menu.open = false,
             }
@@ -337,7 +339,7 @@ impl Spellstorm {
         let was_open = self.menu.open;
         let before = self.world.save_frame();
         let settings = self.world.settings.clone();
-        if let crate::menu::Action::Quit = self.menu.update(&mut self.world, controls, spellstorm::world::DT as f32) { self.quit = true; }
+        if let crate::menu::Action::Quit = self.menu.update(&mut self.world, &mut self.beat, controls, spellstorm::world::DT as f32) { self.quit = true; }
         // A setting changed on one couch only would split the runs.
         if self.world.settings != settings { self.world.load_frame(&before); }
         let idle = self.menu.open || was_open;
@@ -425,7 +427,7 @@ impl Spellstorm {
         let controls = from_party.as_deref().unwrap_or(controls);
         let host_paused = self.party.as_ref().is_some_and(|p| !p.running());
         let was_open = self.menu.open;
-        match self.menu.update(&mut self.world, controls, spellstorm::world::DT as f32) {
+        match self.menu.update(&mut self.world, &mut self.beat, controls, spellstorm::world::DT as f32) {
             crate::menu::Action::StartAt(b) => self.world.start_at(b),
             crate::menu::Action::Quit => self.quit = true,
             crate::menu::Action::Lobby => {
@@ -454,6 +456,8 @@ impl Spellstorm {
             }
         }
         self.interp.keep(&mut self.world);
+        let playing = !self.world.paused;
+        self.world.beat = self.beat.tick(spellstorm::world::DT).filter(|_| playing);
         self.world.step();
         if let Some(p) = &mut self.party {
             for e in &self.world.events {
@@ -742,7 +746,7 @@ impl Spellstorm {
             self.loading = Loading::Shown(Instant::now());
             let mut hud = HudDrawList::new(frame.size);
             self.hud.draw(&mut hud, &self.world, &self.view.camera, frame.size);
-            self.menu.draw(&mut hud, &self.world, frame.size);
+            self.menu.draw(&mut hud, &self.world, &self.beat, frame.size);
             return Ok(Draw { cameras: vec![self.view.camera], light: self.light(), hud });
         }
         // Built, yet no renderer: the host drew a stand-in frame and dropped
@@ -791,6 +795,7 @@ impl Spellstorm {
         self.interp.ease(&mut self.world, frame.alpha);
         // Paused, nothing moves: no animation, particle or effect clock runs.
         let dt = if self.world.paused { 0.0 } else { frame.dt };
+        if !self.world.paused { self.view.dance = self.beat.dance(frame.alpha); }
         let posed = self.view.pose(frame.gpu, r, &self.world, dt);
         let mut hud = HudDrawList::new(frame.size);
         // SPELLSTORM_NO_HUD=1: the picture alone (store videos), no HUD,
@@ -806,7 +811,7 @@ impl Spellstorm {
         self.interp.restore(&mut self.world);
         posed?;
         self.menu.keyboard = self.mouse.used || (0..self.drive.len()).any(|i| app::seat_device(i) == Some(app::Device::Keyboard));
-        self.menu.draw(&mut hud, &self.world, frame.size);
+        self.menu.draw(&mut hud, &self.world, &self.beat, frame.size);
         Ok(Draw { cameras: vec![self.view.camera], light: self.light(), hud })
     }
 }

@@ -51,6 +51,26 @@ fn recoil_local(a: &Actor, yaw: f32) -> Vec3 {
     Quat::from_rotation_y(-yaw) * a.hurt_dir.with_y(0.0) * (a.hurt_k as f32 * (kick - 0.17 * settle))
 }
 
+/// The music's beat as the bodies move to it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Dance {
+    /// Beats so far, whole on a beat.
+    pub beats: f32,
+    /// How much of the dance there is: eased in as music is heard, 0 without.
+    pub amount: f32,
+}
+
+impl Dance {
+    /// (down, side): how deep the knees bend, 1 on the beat and easing up
+    /// between; and which hip the weight is on, -1 to 1, changing every beat.
+    pub fn step(&self) -> (f32, f32) {
+        let on = self.beats.fract();
+        // Down fast onto the beat, slower back up.
+        let down = if on < 0.72 { 1.0 - smoothstep(0.0, 0.72, on) } else { smoothstep(0.72, 1.0, on) };
+        (down * self.amount, (self.beats * PI + 0.5 * PI).sin() * self.amount)
+    }
+}
+
 /// The bits of a wizard's look that build up over frames.
 #[derive(Clone, Debug)]
 pub struct WizardAnim {
@@ -78,7 +98,7 @@ impl Default for WizardAnim {
 
 impl WizardAnim {
     /// The wizard's pose this frame (Wizard._visuals and _limbs).
-    pub fn pose(&mut self, kit: &Kit, a: &Actor, w: &Wizard, dt: f32) -> Pose {
+    pub fn pose(&mut self, kit: &Kit, a: &Actor, w: &Wizard, dance: Dance, dt: f32) -> Pose {
         let node = |k: &str| kit.tree.node(k);
         let mut pose = Pose::new();
         let velocity = a.vel.with_y(0.0);
@@ -101,6 +121,12 @@ impl WizardAnim {
         let breath = (t * 2.1).sin() * still;
         let sway = (t * 0.8).sin() * still;
         let upright = if w.roll_t > 0.0 { 0.0 } else { 1.0 };
+        // To the music: knees, hips and shoulders, fully where they stand, a
+        // bounce in the step on the move. The staff stays where the sim
+        // aims it. Neighbours lean opposite ways.
+        let (down, side) = dance.step();
+        let groove = upright * (0.4 + 0.6 * still);
+        let (down, side) = (down * groove, side * groove * if w.seat % 2 == 0 { 1.0 } else { -1.0 });
         let inv = Quat::from_rotation_y(-self.body_yaw);
         let direction = inv * velocity.normalize_or_zero();
         let push = velocity.clamp_length_max(5.0) * (0.2 * upright);
@@ -119,9 +145,9 @@ impl WizardAnim {
         let cut = smoothstep(0.0, 0.23, sweep) * (1.0 - smoothstep(0.34, 1.0, sweep));
         let shift = -0.062 * swing;
         let mut body_pos = Vec3::Y * (0.014 * breath - 0.061 * step * step - 0.034 * cast
-            - 0.04 * brake.length() - 0.036 * prepare - 0.052 * cut)
-            + inv.inverse() * (Vec3::new(shift, 0., 0.085 * cut) + 0.058 * brake + 0.043 * hit);
-        let mut body_rot = Vec3::new(0.016 * breath, self.body_yaw, 0.025 * sway);
+            - 0.04 * brake.length() - 0.036 * prepare - 0.052 * cut - 0.075 * down)
+            + inv.inverse() * (Vec3::new(shift + 0.06 * side, 0., 0.085 * cut) + 0.058 * brake + 0.043 * hit);
+        let mut body_rot = Vec3::new(0.016 * breath, self.body_yaw, 0.025 * sway - 0.05 * side);
         // Keep the feet under the hips while the chest drives the opposite
         // shoulder forward. Aim and spell origins stay in body space.
         let pivot = |y: f32, angles: Vec3| {
@@ -133,13 +159,13 @@ impl WizardAnim {
         // while strafing, with the forearms balancing sideways travel.
         let reach_step = self.walk.sin() * (self.travel.z + 0.45 * self.travel.x);
         let twist = 0.29 * reach_step - 0.24 * cast + 0.17 * recoil + 0.46 * self.turn
-            - 0.18 * prepare + 0.32 * cut + 0.21 * hit.x;
+            - 0.18 * prepare + 0.32 * cut + 0.21 * hit.x + 0.2 * side;
         let lean = 0.19 * self.travel.z + 0.16 * cast - 0.29 * recoil + 0.026 * breath
-            + 0.32 * hit.z - 0.17 * brake.z + 0.15 * cut - 0.09 * prepare + 0.11 * self.cast_follow;
-        let bank = -0.15 * self.travel.x + 0.087 * swing - 0.16 * self.turn - 0.34 * hit.x + 0.17 * brake.x;
+            + 0.32 * hit.z - 0.17 * brake.z + 0.15 * cut - 0.09 * prepare + 0.11 * self.cast_follow + 0.1 * down;
+        let bank = -0.15 * self.travel.x + 0.087 * swing - 0.16 * self.turn - 0.34 * hit.x + 0.17 * brake.x + 0.13 * side;
         let chest = pivot(0.76, Vec3::new(lean, twist, bank));
-        let head = chest * pivot(1.23, Vec3::new(-0.55 * lean + 0.035 * swing, -0.77 * twist + self.turn, -0.56 * bank));
-        let hips = pivot(0.66, Vec3::new(0.0, -0.16 * reach_step - 0.28 * self.turn, -0.045 * swing));
+        let head = chest * pivot(1.23, Vec3::new(-0.55 * lean + 0.035 * swing + 0.16 * down, -0.77 * twist + self.turn, -0.56 * bank));
+        let hips = pivot(0.66, Vec3::new(0.0, -0.16 * reach_step - 0.28 * self.turn - 0.16 * side, -0.045 * swing - 0.1 * side));
         let trailing = self.stride * (self.walk - 1.12).sin();
         let cloth_target = Vec3::new(self.travel.z, self.turn, -self.travel.x)
             + Vec3::new(0.42 * hit.z, 0.2 * twist, -0.42 * hit.x);
@@ -219,7 +245,7 @@ impl WizardAnim {
         let local = self.travel.clamp_length_max(self.stride);
         let tuck = if w.roll_t > 0.0 { ((1.0 - (w.roll_t / ROLL_TIME) as f32) * PI).sin() } else { 0.0 };
         for (leg, knee, side) in [("leg_l", "knee_l", -1.0), ("leg_r", "knee_r", 1.0)] {
-            let bend = (self.walk.cos() * side).max(0.0) * self.stride * 0.84 + brake.length() * 0.24;
+            let bend = (self.walk.cos() * side).max(0.0) * self.stride * 0.84 + brake.length() * 0.24 + 0.55 * down;
             if let Some(l) = node(leg) {
                 let rot = Vec3::new(-self.walk.sin() * side * local.z * 0.49 - bend * 0.53 - tuck * 1.35, 0.0, self.walk.sin() * side * local.x * 0.35);
                 pose.insert(l, hips * kit.nodes[l].xf * Mat4::from_mat3(euler(rot)));
@@ -402,7 +428,7 @@ impl EnemyAnim {
     /// The model's transform under the monster's root (Enemy._animate).
     /// `rigged`: its clips move the body, so the whole-body bob, wind-up lean
     /// and toppling are left to them.
-    pub fn model(&mut self, base: f32, a: &Actor, e: &Enemy, time: f32, seed: u32, dt: f32, rigged: bool) -> Mat4 {
+    pub fn model(&mut self, base: f32, a: &Actor, e: &Enemy, time: f32, seed: u32, dance: Dance, dt: f32, rigged: bool) -> Mat4 {
         let cfg = e.cfg();
 
         self.born += dt;
@@ -456,6 +482,17 @@ impl EnemyAnim {
             rot.x += 0.10 * drive - 0.026 * check.z;
             pos.z += 0.078 * drive * base.min(1.8);
             pos.y -= (0.05 * brace + 0.009 * check.length()) * base.min(1.8);
+        }
+        // To the music: a bounce and a rock from side to side, neighbours
+        // opposite. Never while it winds up: that is its warning.
+        if active && !e.under && phase.is_none() {
+            let (down, side) = dance.step();
+            let side = if seed % 2 == 0 { side } else { -side };
+            scale.y *= 1.0 - 0.07 * down;
+            scale.x *= 1.0 + 0.025 * down;
+            scale.z *= 1.0 + 0.025 * down;
+            rot.z += 0.07 * side;
+            rot.y += 0.1 * side;
         }
         if a.alive {
             let local = self.deflection;
@@ -602,7 +639,7 @@ mod tests {
                 w.roll_dir = Vec3::X;
                 w.roll_t = ROLL_TIME * ((90 - frame) as f64 / 30.0);
             }
-            let pose = anim.pose(kit, &a, &w, 1.0 / 60.0);
+            let pose = anim.pose(kit, &a, &w, Dance::default(), 1.0 / 60.0);
             let xf = |key| posed(kit, &pose, node(key));
             for (arm, fore, grip) in [("arm_r", "fore_r", "staff"), ("arm_l", "fore_l", "sword")] {
                 let end = Vec3::NEG_Y * 0.25;
@@ -630,7 +667,7 @@ mod tests {
         let mut max = f32::NEG_INFINITY;
         let local = |pose: &Pose, name| pose[&kit.tree.node(name).unwrap()];
         for _ in 0..90 {
-            let pose = anim.pose(kit, &a, &w, 1.0 / 60.0);
+            let pose = anim.pose(kit, &a, &w, Dance::default(), 1.0 / 60.0);
             let arm = local(&pose, "arm_r").w_axis.z;
             min = min.min(arm);
             max = max.max(arm);
@@ -639,9 +676,9 @@ mod tests {
         assert!(max - min > 0.09);
         w.staff_z = 0.43;
         w.staff_rx = 0.95;
-        let before = anim.pose(kit, &a, &w, 0.0);
+        let before = anim.pose(kit, &a, &w, Dance::default(), 0.0);
         w.bloom = 1.0;
-        let after = anim.pose(kit, &a, &w, 0.0);
+        let after = anim.pose(kit, &a, &w, Dance::default(), 0.0);
         assert_ne!(local(&before, "chest"), local(&after, "chest"));
         assert_eq!(local(&before, "staff"), local(&after, "staff"));
     }

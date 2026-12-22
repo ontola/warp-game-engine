@@ -66,7 +66,7 @@ pub fn build(
             let mut wizard = spellstorm::wizard::Wizard::default();
             wizard.aim_dir = Vec3::Z;
             wizard.staff_z = 0.18;
-            crate::anim::WizardAnim::default().pose(kit, &actor, &wizard, 0.5)
+            crate::anim::WizardAnim::default().pose(kit, &actor, &wizard, Default::default(), 0.5)
         });
         let mut beat = crate::attacks::Beat::default();
         let bones = phase.and_then(|t| {

@@ -236,6 +236,9 @@ pub struct World {
     pub(crate) dmg_t: f64,
     /// The host paused the game or a menu is open: nothing moves.
     pub paused: bool,
+    /// The music's beat this tick, set by the app before each step
+    /// (crate::tempo); None plays exactly as without music.
+    pub beat: Option<crate::tempo::Beat>,
     /// The run's seed; each new run takes the next one.
     pub seed: u64,
     /// Runs this session that ended in a wipe or a win (the HUD's run
@@ -270,6 +273,7 @@ impl World {
             confluence_t: BTreeMap::new(),
             dmg_t: 0.0,
             paused: false,
+            beat: None,
             seed,
             runs_ended: 0,
             ids: Default::default(),

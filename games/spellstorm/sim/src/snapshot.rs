@@ -103,6 +103,7 @@ struct Rest {
     confluence_t: std::collections::BTreeMap<(u64, u64), f64>,
     dmg_t: f64,
     paused: bool,
+    beat: Option<crate::tempo::Beat>,
     seed: u64,
     runs_ended: u32,
     ids: Ids,
@@ -122,7 +123,7 @@ impl World {
                 wizards: w.wizards.clone(), enemies: w.enemies.clone(), corpses: w.corpses.clone(), later: w.later.clone(),
                 fields: w.fields.clone(), fx: w.fx.clone(), next_order: w.next_order, stats: w.stats.clone(),
                 grimoire: w.grimoire.clone(), confluences: w.confluences.clone(), confluence_t: w.confluence_t.clone(),
-                dmg_t: w.dmg_t, paused: w.paused, seed: w.seed, runs_ended: w.runs_ended, ids: w.ids.clone(),
+                dmg_t: w.dmg_t, paused: w.paused, beat: w.beat, seed: w.seed, runs_ended: w.runs_ended, ids: w.ids.clone(),
             },
         }
     }
@@ -144,7 +145,7 @@ impl World {
         self.wizards = r.wizards; self.enemies = r.enemies; self.corpses = r.corpses; self.later = r.later;
         self.fields = r.fields; self.fx = r.fx; self.next_order = r.next_order; self.stats = r.stats;
         self.grimoire = r.grimoire; self.confluences = r.confluences; self.confluence_t = r.confluence_t;
-        self.dmg_t = r.dmg_t; self.paused = r.paused; self.seed = r.seed; self.runs_ended = r.runs_ended; self.ids = r.ids;
+        self.dmg_t = r.dmg_t; self.paused = r.paused; self.beat = r.beat; self.seed = r.seed; self.runs_ended = r.runs_ended; self.ids = r.ids;
         self.events.clear();
     }
 }

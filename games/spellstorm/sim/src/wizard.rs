@@ -216,7 +216,11 @@ pub struct Wizard {
     pub charge_need: f64,
     /// Where a winding-up spell would land (the charge mark).
     pub mark: Option<Vec3>,
-    bolt_t: f64,
+    /// The staff's bolts, on the beat when music plays.
+    pace: crate::tempo::Pace,
+    /// Ammo shot but not yet taken: a bolt that waited longer for the beat
+    /// is worth more of it.
+    ammo_used: f64,
     pub roll_t: f64,
     roll_cd: f64,
     pub roll_dir: Vec3,
@@ -729,11 +733,11 @@ impl World {
             }
             w.rs_t = -1.0;
         }
-        w.bolt_t -= dt;
+        w.pace.tick(dt);
         // Swinging the sword stops the bolts for a moment.
-        if w.pad.fire && w.bolt_t <= 0.0 && !w.busy(self) && w.swing_t <= 0.0 {
-            w.bolt_t = 1.0 / w.shot_rate();
-            self.shoot(id, w);
+        if w.pad.fire && w.pace.ready(dt) && !w.busy(self) && w.swing_t <= 0.0 {
+            let worth = w.pace.shoot(1.0 / w.shot_rate(), self.beat, dt);
+            self.shoot(id, w, worth);
         }
         if w.pad.pressed(Pad::UP) && !w.last_cast.is_empty() {
             let s = w.last_cast.clone();
@@ -792,16 +796,18 @@ impl World {
         w.bloom = w.bloom.max(0.3);
     }
 
-    fn shoot(&mut self, id: Id, w: &mut Wizard) {
+    /// One bolt, `worth` times what a bolt at the staff's own rate is
+    /// (crate::tempo): in damage, ammo and enchantment.
+    fn shoot(&mut self, id: Id, w: &mut Wizard, worth: f64) {
         w.used |= used::BOLT;
         if !w.queue.is_empty() {
             w.used |= used::BOLT_EL;
         }
         let dir = yaw_rot(w.aim_dir, self.rng.range(-0.03, 0.03));
         // Fired steadily, the staff stays up instead of bobbing.
-        w.cast_anim = w.cast_anim.max(1.0 / w.shot_rate() + 0.1);
+        w.cast_anim = w.cast_anim.max(w.pace.gap() + 0.1);
         if w.enchant_time > 0.0 && w.enchant.is_some() {
-            self.enchanted_shot(id, w, dir);
+            self.enchanted_shot(id, w, dir, worth);
             return;
         }
         let bs = w.bolt_spell();
@@ -809,16 +815,22 @@ impl World {
         let c = bs.primary.map(fx::el_c).unwrap_or(fx::WHITE);
         let plain = w.queue.is_empty();
         self.sound(at, "bolt", bs.primary);
-        self.fire_bolt(Bolt::new(id, bs, dir, at, Vec::new(), 1.0, true));
+        self.fire_bolt(Bolt::new(id, bs, dir, at, Vec::new(), 1.0, true).worth(worth));
         if plain {
             World::muzzle_plain(w, c);
         } else {
             World::muzzle(w, c);
         }
         if !w.queue.is_empty() {
-            w.ammo -= 1;
+            w.ammo_used += worth;
+            // A hair of slack, so that whole parts of a beat add up.
+            let whole = (w.ammo_used + 1e-6).floor();
+            w.ammo_used -= whole;
+            w.ammo -= whole as i32;
             if w.ammo <= 0 {
                 let gone = w.queue.slots.remove(0);
+                // What this bolt took too much comes off the next element.
+                w.ammo_used -= w.ammo as f64;
                 w.ammo = w.full_ammo();
                 let at = self.pos(id) + Vec3::Y * 2.1;
                 self.burst(at, fx::el_c(gone), 8, 2.0, 0.2, None);
@@ -829,7 +841,7 @@ impl World {
 
     /// An enchanted staff shoots its element's own way: fire bolts burst,
     /// frost shards pierce, water sprays three, lightning jumps on.
-    fn enchanted_shot(&mut self, id: Id, w: &mut Wizard, dir: Vec3) {
+    fn enchanted_shot(&mut self, id: Id, w: &mut Wizard, dir: Vec3, worth: f64) {
         let en = w.enchant.clone().unwrap();
         let primary = en.primary.unwrap_or(El::Fire);
         let mut s = BoltSpell {
@@ -837,7 +849,7 @@ impl World {
             primary: en.primary,
             scales: b::bolt_scales(&en.counts, primary, b::ENCHANT_BOLT),
         };
-        let spend = b::enchant_shot(&en, &s.scales);
+        let spend = b::enchant_shot(&en, &s.scales) * worth;
         if primary == El::Void {
             // Void on the staff shoots a beam, not balls (Joep, 20 Dec):
             // each shot keeps it burning a little longer, at the bolts'
@@ -861,7 +873,7 @@ impl World {
                     b
                 }
             };
-            self.ecs.get::<&mut crate::spells::Beam>(b).unwrap().shot_ttl = 1.0 / rate + 0.12;
+            self.ecs.get::<&mut crate::spells::Beam>(b).unwrap().shot_ttl = w.pace.gap() + 0.12;
             w.void_beam = Some(b);
             World::muzzle(w, fx::el_c(El::Void));
             self.count("shots");
@@ -895,7 +907,7 @@ impl World {
                 1.0 / n as f64,
                 d == dir,
             );
-            self.fire_bolt(bolt);
+            self.fire_bolt(bolt.worth(worth));
         }
         World::muzzle(w, s.primary.map(fx::el_c).unwrap_or(fx::WHITE));
         let at = staff_tip(self.pos(id), w);

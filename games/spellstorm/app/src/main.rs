@@ -4,7 +4,7 @@
 //!   spellstorm play [--players 1] [--bots 0] [--seed 7] [--fullscreen]
 //!   spellstorm shot --out-dir DIR [--from T] [--every N] [--count C]   (a PNG sequence; SPELLSTORM_NO_HUD=1 hides the HUD)
 //!   spellstorm shot --out frame.png [--portrait | --bestiary] [--seed 7] [--bots 3] [--ticks 240] [--size 1920x1080] [--menu]
-//!                   [--cast fire,fire [--cast-at T]] [--bolts frost] [--lua CODE [--lua-at TICK]]
+//!                   [--cast fire,fire [--cast-at T]] [--bolts frost] [--lua CODE [--lua-at TICK]] [--beat BPM]
 //!
 //! The sim is games/spellstorm/sim (hecs, the Godot game's rules); the look
 //! comes from the Godot game's own models and materials (assets/kits).
@@ -40,6 +40,7 @@ fn run() -> Result<(), String> {
             let mut game = play::Spellstorm::with_party(kits::Kits::load(None)?, humans, numf("--bots", 0.0) as usize, seed, party);
             game.live = live::start(&game, &args, live::game_dir().as_deref())?.map(Box::new);
             if !flag("--mute") { game.start_sound(); }
+            game.beat.listen();
             let cfg = app::Config { title: "Spellstorm".into(), size: [1920, 1080], tick_hz: 60.0, fullscreen: !flag("--windowed"), keyboard: true, pointer: false, frames: numf("--frames", 0.0) as u64, max_render_height: None, target_fps: None };
             app::run(cfg, &mut game)
         }
@@ -52,6 +53,8 @@ fn run() -> Result<(), String> {
             game.view.steady_camera = flag("--steady-camera");
             game.view.bestiary = flag("--bestiary");
             game.view.bestiary_phase = arg("--bestiary-phase").map(|_| numf("--bestiary-phase", 0.).clamp(0., 1.));
+            // --beat BPM: everyone moves to a metronome (beat.rs).
+            if let Some(bpm) = arg("--beat").and_then(|v| v.parse().ok()) { game.beat.metronome(bpm); }
             // Seats nobody drives would sit in the start menu.
             game.menu.open = false;
             // --biome N: start at level N+1 (0 chapel .. 5 pit).

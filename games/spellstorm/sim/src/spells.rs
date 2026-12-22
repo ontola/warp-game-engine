@@ -68,6 +68,8 @@ pub struct Bolt {
     pierced: Vec<Id>,
     /// This bolt's part of an enchanted volley.
     pub share: f64,
+    /// Its strength for the time it waited for the beat (crate::tempo).
+    pub worth: f64,
     /// Only the middle bolt of a volley leaves a pool of poison.
     pub lead: bool,
     /// How big it looks: a plain spark small, a full queue a fireball.
@@ -123,9 +125,14 @@ impl Bolt {
             charmed,
             pierced: Vec::new(),
             share,
+            worth: 1.0,
             lead,
             size,
         }
+    }
+
+    pub fn worth(self, worth: f64) -> Bolt {
+        Bolt { worth, ..self }
     }
 }
 
@@ -237,7 +244,7 @@ pub struct Sentry {
     pub spell: Spell,
     pub pos: Vec3,
     pub t: f64,
-    shot_t: f64,
+    pace: crate::tempo::Pace,
     pub head_yaw: f32,
 }
 
@@ -438,7 +445,7 @@ impl World {
                 continue;
             }
             let dir = bo.vel.normalize();
-            self.strike(a, &bo.spell, 1.0, bo.caster, dir);
+            self.strike(a, &bo.spell, bo.worth, bo.caster, dir);
             let n = (3.0 + 6.0 * bo.size) as u32;
             self.burst(
                 to,
@@ -499,7 +506,7 @@ impl World {
                 }
                 let Some(best) = best else { break };
                 let p = self.pos(best) + Vec3::Y * 0.9;
-                let s = b::bolt_scale(El::Lightning) * 1.2 * bo.share;
+                let s = b::bolt_scale(El::Lightning) * 1.2 * bo.share * bo.worth;
                 self.hit(
                     best,
                     &one(El::Lightning),
@@ -564,7 +571,7 @@ impl World {
         }
         if let Some(h) = hit {
             to_pt = self.pos(h) + Vec3::Y * 0.9;
-            self.strike(h, &bo.spell, 1.0, bo.caster, dir);
+            self.strike(h, &bo.spell, bo.worth, bo.caster, dir);
             if !bo.charmed.is_empty() {
                 self.charm_hit(bo, h, to_pt);
             }
@@ -735,7 +742,7 @@ impl World {
         } else {
             s.scale(El::Steam)
         };
-        f.max(b::bolt_scale(El::Fire) * bo.share) * 0.5
+        f.max(b::bolt_scale(El::Fire) * bo.share) * 0.5 * bo.worth
     }
 
     // --- Thrown solids ---------------------------------------------------
@@ -1281,7 +1288,7 @@ impl World {
             spell: s.clone(),
             pos: at,
             t: 0.0,
-            shot_t: 0.0,
+            pace: Default::default(),
             head_yaw: 0.0,
         })
     }
@@ -1437,7 +1444,7 @@ impl World {
             self.gone(id);
             return;
         }
-        se.shot_t -= dt;
+        se.pace.tick(dt);
         let caster_team = self.team(se.caster);
         let mut best = None;
         let mut bd = n.range as f32;
@@ -1459,13 +1466,13 @@ impl World {
         };
         let to = flat(self.pos(best) - se.pos);
         se.head_yaw = crate::world::lerp_angle(se.head_yaw, to.x.atan2(to.z), (10.0 * dt) as f32);
-        if se.shot_t <= 0.0
+        if se.pace.ready(dt)
             && self
                 .ecs
                 .satisfies::<&crate::wizard::Wizard>(se.caster)
                 .unwrap_or(false)
         {
-            se.shot_t = n.interval;
+            let worth = se.pace.shoot(n.interval, self.beat, dt);
             let scales = se
                 .spell
                 .counts
@@ -1479,7 +1486,7 @@ impl World {
             };
             let dir = to.normalize();
             let at = se.pos + Vec3::Y * 1.65 + dir * 0.5;
-            let bolt = Bolt::new(se.caster, bs, dir, at, Vec::new(), 1.0, true);
+            let bolt = Bolt::new(se.caster, bs, dir, at, Vec::new(), 1.0, true).worth(worth);
             self.fire_bolt(bolt);
         }
         self.put(id, se);

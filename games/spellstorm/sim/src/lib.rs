@@ -25,6 +25,7 @@ pub mod sim;
 pub mod snapshot;
 pub mod net;
 pub mod spells;
+pub mod tempo;
 pub mod wizard;
 pub mod world;
 
