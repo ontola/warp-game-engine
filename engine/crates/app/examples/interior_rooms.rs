@@ -647,6 +647,55 @@ impl Game for Rooms {
     }
 }
 
+// Fixed exposure isolates the response of the light from eye adaptation.
+fn flashlight_pulse(game: &mut Rooms, mut capture: impl FnMut(u32, &[u8]) -> Result<(), String>) -> Result<(), String> {
+    let gpu = render::Gpu::new()?;
+    let mut headless = app::Headless::new(&gpu, [1280, 720], TICK_HZ)?;
+    game.light.auto_exposure = None;
+    game.light.ev100 = 5.0;
+    game.flash_dir = game.forward();
+    for i in 0..128 {
+        game.flashlight = !(48..96).contains(&i);
+        game.t = 1.0;
+        game.tick(&[Controls::default()]);
+        let rgba = headless.frame(game)?;
+        if matches!(i, 46..=49 | 52 | 63 | 95..=97 | 127) { capture(i, &rgba)?; }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "serial GPU fixture, native resolution"]
+fn native_flashlight_responds_in_one_frame() -> Result<(), String> {
+    let mut game = Rooms::new();
+    game.pos = Vec3::new(-6.5, 1.65, -13.5);
+    game.prev = game.pos;
+    game.yaw = std::f32::consts::FRAC_PI_2;
+    game.pitch = -0.05;
+    for i in 0..4 { game.toggle(i); }
+    game.set_fog(true);
+    game.light.taa = 0.0;
+    // Inside the beam, clear of the HUD and the reflective boxes.
+    let mut luma = [0.0f64; 128];
+    flashlight_pulse(&mut game, |i, pixels| {
+        let mut sum = 0.0;
+        for row in pixels.chunks_exact(1280 * 4).skip(350).take(270) {
+            for p in row[600 * 4..900 * 4].chunks_exact(4) {
+                sum += 0.2126 * p[0] as f64 + 0.7152 * p[1] as f64 + 0.0722 * p[2] as f64;
+            }
+        }
+        luma[i as usize] = sum / (300.0 * 270.0);
+        Ok(())
+    })?;
+    let range = luma[47] - luma[95];
+    assert!(range > 60.0, "missing beam or dark interval: {range}");
+    for (first, settled) in [(48, 95), (96, 127)] {
+        let residual = (luma[first] - luma[settled]).abs() / range;
+        assert!(residual < 0.05, "frame {first}: {residual} of the light change still pending");
+    }
+    Ok(())
+}
+
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
     let arg = |k: &str| args.windows(2).find(|w| w[0] == k).map(|w| w[1].clone());
@@ -705,12 +754,45 @@ fn main() -> Result<(), String> {
         }
         return Ok(());
     }
+    // --pulse DIR: switch a stationary flashlight off and on with exposure
+    // and pendant held still. Changes on an unlit wall isolate afterglow.
+    if let Some(dir) = arg("--pulse") {
+        let out = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+        return flashlight_pulse(&mut game, |i, rgba| {
+            render::write_png(&out.join(format!("{i}.png")), 1280, 720, rgba)
+        });
+    }
+    // Measure the actual GPU intervals. app::bench's first return value is
+    // frames/s including readback, which is not the GPU duration.
     if let Some(frames) = arg("--bench").and_then(|f| f.parse::<u32>().ok()) {
-        // GPU time per frame at 4K, headless (`--at`/`--yaw` pick the view).
+        let [w, h] = match arg("--size").as_deref().unwrap_or("3840x2160").split_once('x') {
+            Some((w, h)) => [w.parse().map_err(|_| "bad width")?, h.parse().map_err(|_| "bad height")?],
+            None => return Err("expected --size WxH".into()),
+        };
+        if w == 0 || h == 0 || frames == 0 { return Err("expected a positive width, height and frame count".into()); }
         let gpu = render::Gpu::new()?;
-        let (ms, passes) = app::bench(&mut game, &gpu, [3840, 2160], frames, TICK_HZ)?;
-        println!("bench: {ms:.3} ms per frame at 3840x2160 over {frames} frames");
-        for (name, ms) in passes { println!("  {name}: {ms:.3} ms"); }
+        let mut headless = app::Headless::new(&gpu, [w, h], TICK_HZ)?;
+        let mut times = Vec::new();
+        let mut passes = std::collections::BTreeMap::new();
+        for _ in 0..u64::from(frames) + 32 {
+            game.tick(&[Controls::default()]);
+            headless.frame(&mut game)?;
+            let Some(renderer) = headless.renderer() else { continue };
+            renderer.set_async_gpu_profiling(&gpu, true)?;
+            for sample in renderer.drain_gpu_profiles(&gpu).samples {
+                if sample.render_sequence < 30 || times.len() >= frames as usize { continue; }
+                times.push(sample.covered_interval_ms);
+                for (name, ms) in sample.gpu_ms { passes.entry(name).or_insert_with(Vec::new).push(ms); }
+            }
+        }
+        if times.is_empty() { return Err("no GPU timestamps".into()); }
+        times.sort_by(f64::total_cmp);
+        println!("bench: {w}x{h}, {} GPU samples, median {:.3} ms, p95 {:.3} ms", times.len(), times[times.len()/2], times[times.len()*95/100]);
+        for (name, mut ms) in passes {
+            ms.sort_by(f64::total_cmp);
+            println!("  {name}: {:.3} ms", ms[ms.len()/2]);
+        }
         return Ok(());
     }
     if let Some(file) = arg("--suite") {

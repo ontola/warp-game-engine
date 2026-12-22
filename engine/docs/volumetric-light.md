@@ -191,7 +191,10 @@ Nothing else: no fog boxes per light or per wing.
 (`terrain_fly --style jungle --grown --hour 11`). Under a forest the ambient
 light in the air is scaled by the canopy's stored sky light. `ambient` (1 is
 physical) lowers it further: an even glow in the air hides the shafts. The
-forest preset uses 0.15. Live keys: `froxel_fog=0|1`, `froxel_density`,
+forest preset uses 0.15. In the closed jungle, `terrain_fly` uses 0.22,
+a cooler scattering tint, warmer low sun and 85% eye adaptation. Use
+`--upscale native --taa 0` for spatial fog and foliage filtering.
+Live keys include `froxel_fog=0|1`, `froxel_density`,
 `froxel_ambient`, `froxel_anisotropy`, `froxel_far`.
 
 ```rust
@@ -199,8 +202,15 @@ light.froxel_fog = Some(FroxelFog { density: 0.15, albedo: Vec3::splat(0.9), ani
     far_m: 32.0, bounds: FogBounds::Rooms });
 ```
 
-- `fog_inject` (compiled with shade, so the air is lit as surfaces are), one
-  workgroup per column of cells: each cell, at a point jittered across it
+- At native resolution with TAA off, the camera reads fog at pixel centres.
+  Injection samples the visible part of each slice at alternating two-point
+  Gauss nodes. Integration pairs each sample with the four adjacent columns
+  at complementary depth, excluding masked cells and clear air. Near a bulb
+  six subsegments resolve cone and phase changes for that light. Room
+  columns interleave four sun tests each to resolve narrow shafts. The fog
+  responds immediately when the lamp moves or switches off.
+- In temporal modes, `fog_inject` runs one workgroup per column of cells.
+  Each cell, at a point jittered across it
   every frame (golden-ratio steps per cell, so a cell's samples spread over
   it; along the slice from interleaved gradient noise, so neighbouring cells
   sample different depths), gets the light scattered towards the camera (Henyey-Greenstein)
@@ -248,6 +258,7 @@ light.froxel_fog = Some(FroxelFog { density: 0.15, albedo: Vec3::splat(0.9), ani
   surface there would; emissive blends are only dimmed (their in-scattering
   is already in the image behind).
 - Reflection probe captures have no grid of their own: shade marches each
-  capture ray from the probe to its surface in 16 steps through the same
+  capture ray from the probe to its surface in six steps at native
+  resolution with TAA off, or 16 in temporal modes, through the same
   medium (`fog_medium`, the light `fog_inject` puts in a cell), offset per
   texel; the capture's prefilter averages the offsets.

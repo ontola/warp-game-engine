@@ -677,13 +677,10 @@ fn dfao_visibility(p: vec3<f32>, n: vec3<f32>, refl: vec3<f32>) -> vec2<f32> {
     return vec2<f32>(diffuse, specular);
 }
 
-// Fast 4-tap Screen-Space Ambient Occlusion (SSAO) in reversed-Z hardware depth,
-// with thickness rejection so foreground edges never cast dark halos.
-// Horizon-based ambient occlusion (the idea of GTAO, as Call of Duty uses
-// it): along two screen directions, rotated per pixel and frame for TAA to
-// average, four depth samples each way within 0.6 m of p. Each side's
-// horizon is the steepest sample above the surface plane; its elevation
-// occludes. Samples further away than the radius fade out, so a silhouette
+// Horizon-based ambient occlusion (GTAO) takes four depth samples each
+// way along two screen directions within 0.6 m of p. The steepest sample
+// above the surface plane sets each side's horizon and its occlusion.
+// Samples further away than the radius fade out, so a silhouette
 // in front (a wall edge, the gun) does not darken what is behind it, and
 // flat surfaces never occlude themselves. Room corners, the floor under a
 // couch and creases darken; a three-way ceiling corner stays continuous.
@@ -696,17 +693,23 @@ fn screen_space_ao(px: vec2<i32>, size: vec2<u32>, p: vec3<f32>, n: vec3<f32>, d
     let radius_px = min(radius * view.cam.w / max(dist, 0.3), 64.0);
     if radius_px < 1.5 { return 1.0; }
     let max_px = vec2<i32>(size) - vec2<i32>(1);
-    let xi = trace_hash(px, light.fog_sampling.x * 16.0 + 7.0);
+    // At native resolution without TAA, keep the sampling pattern fixed
+    // between frames while evaluating the current depth and normals.
+    let temporal = light.fog_sampling.y != 0.0;
+    let xi = trace_hash(px, select(7.0, light.fog_sampling.x * 16.0 + 7.0, temporal));
     var occlusion = 0.0;
     for (var dir_i = 0u; dir_i < 2u; dir_i++) {
         let angle = (xi.x + f32(dir_i) * 0.5) * PI;
         let dir = vec2<f32>(cos(angle), sin(angle));
         for (var side = 0u; side < 2u; side++) {
             let sign = select(-1.0, 1.0, side == 0u);
+            // Stagger the four native rays within each radial interval so
+            // they cannot all skip the contact end or the outer edge at once.
+            let phase = select(fract(xi.y + 0.5 * f32(dir_i) + 0.25 * f32(side)), xi.y, temporal);
             var horizon = 0.0;
             for (var k = 0u; k < 4u; k++) {
                 // Steps jittered along the ray, denser near the pixel.
-                let t = (f32(k) + xi.y) / 4.0;
+                let t = (f32(k) + phase) / 4.0;
                 let offset = dir * sign * max(t * t * radius_px, 1.0);
                 let q_px = clamp(px + vec2<i32>(round(offset)), vec2<i32>(0), max_px);
                 let depth = textureLoad(depth_tex, q_px, 0);
@@ -1903,6 +1906,14 @@ fn irradiance_tap(o: u32, p: vec3<f32>, moved_to: vec3<f32>, n: vec3<f32>) -> Ir
 // ceiling panel.
 fn irradiance_filter_radius(o: u32) -> f32 {
     if !FEATURE_IRRADIANCE || o == 0u { return 0.0; }
+    // Gradient probes already reconstruct a smooth field. One centred
+    // evaluation preserves the wall tests and the local gradient, without
+    // spreading a lit patch over four more points. Keep the planar filter
+    // for trilinear grids, including streamed rooms.
+    if light.fog_sampling.y == 0.0 && !GI_PHONE && gi.trace.w > 0.5 {
+        let count = aux_word(o + 4u) * aux_word(o + 5u) * aux_word(o + 6u);
+        if aux_word(u32(gi.trace.w) + count * 81u) == 1u { return 0.0; }
+    }
     var radius = 0.35 * aux_f32(o + 3u);
     if aux_word(u32(gi.params.w) + 7u) == 8u { radius = min(radius, 0.18); }
     return radius;

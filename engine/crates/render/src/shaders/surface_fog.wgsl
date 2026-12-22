@@ -26,7 +26,7 @@ struct Light {
     near_shadow: vec4<f32>, // world texel size, blend-start radius, enabled
     night_stars: vec4<f32>, // peak radiance, zenith optical depth, zero-sun fast path, seed
     anim: vec4<f32>,        // x: seconds for animated procedural materials, y: emission scale, z: radiance shown as white
-    fog_sampling: vec4<f32>, // x: sequence phase, y: temporal accumulation enabled, z: diffuse room return (lux), w: water optics (Lighting::water)
+    fog_sampling: vec4<f32>, // x: sequence phase, y: native 0 / TAA 1 / temporal upscale -1, z: diffuse room return (lux), w: water optics (Lighting::water)
     near_levels_view_proj: array<mat4x4<f32>, 7>, // sun clipmap levels 1..7 (frame.rs near_levels)
     near_levels: vec4<f32>, // x: levels drawn, y: one clipmap (the shared map is its outermost level), z: first level (clipmap_base)
     clouds: vec4<f32>,       // cloud layer (cloud_weather.wgsl): coverage, base m, thickness m, extinction per m

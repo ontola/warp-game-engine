@@ -898,8 +898,15 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
     // the open-sky exposure the understory was near black, and followed in
     // full its deep shade looked like an overcast field.
     if world.trees && style.forest_cover > 0.5 {
-        light.auto_exposure = Some(render::auto_exposure::AutoExposure { adaptation: 0.8, ..Default::default() });
-        light.froxel_fog = Some(render::froxel_fog::FroxelFog::forest());
+        scene.spatial_vegetation_aa = true;
+        light.auto_exposure = Some(render::auto_exposure::AutoExposure { adaptation: 0.85, ..Default::default() });
+        // Warm shafts at low sun, cooler scattered light in the understory.
+        let low_sun = (1.0 - light.sun_dir.y).clamp(0.0, 1.0);
+        light.sun_color *= Vec3::ONE.lerp(Vec3::new(1.0, 0.83, 0.60), low_sun);
+        light.froxel_fog = Some(render::froxel_fog::FroxelFog {
+            albedo: Vec3::new(0.80, 0.96, 1.0), ambient: 0.22,
+            ..render::froxel_fog::FroxelFog::forest()
+        });
         light.sun_bounce = 1.5; // sunlit spots, and some for the light's further bounces
     }
     for kv in std::env::args().collect::<Vec<_>>().windows(2).filter(|w| w[0] == "--light").flat_map(|w| w[1].split(',').map(String::from).collect::<Vec<_>>()) {

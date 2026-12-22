@@ -13,8 +13,8 @@
 // * d^2 * (the texel's solid angle), the same light model shade uses
 // directly, so no gain is tuned. Visibility between patch and pixel is an
 // exact walk through a voxel grid of the scene's surfaces (`rsm.rs`
-// `Voxels`). The result is blended with last frame's (reprojected, rejected
-// where the depth changed) and shade reads it with a depth-aware 2x2
+// `Voxels`). Temporal modes also blend with the reprojected gather. After
+// the spatial filter shade reads it with a depth-aware 2x2
 // upsample (`rsm_irradiance`), adding it to the diffuse ambient.
 @group(1) @binding(23) var rsm_surface: texture_2d_array<u32>;
 @group(1) @binding(24) var rsm_out: texture_storage_2d<rgba16float, write>;
@@ -173,7 +173,7 @@ fn rsm_rand(seed: ptr<function, u32>) -> f32 {
 }
 
 // Irradiance at p (normal n) from light i's first bounce: `count` texels.
-fn rsm_light(i: u32, p: vec3<f32>, n: vec3<f32>, count: u32, seed: ptr<function, u32>) -> vec3<f32> {
+fn rsm_light(i: u32, p: vec3<f32>, n: vec3<f32>, count: u32, seed: ptr<function, u32>, pixel: vec2<u32>) -> vec3<f32> {
     let lamp = clustered_lamp(i);
     let packed = u32(lamp.source.w);
     let faces = packed & 7u;
@@ -213,7 +213,23 @@ fn rsm_light(i: u32, p: vec3<f32>, n: vec3<f32>, count: u32, seed: ptr<function,
         let radius = tile * 0.25;
         let has_local = centre.x > -1e8;
         var texel: vec2<f32>;
-        if has_local && rsm_rand(seed) < 0.5 {
+        if light.fog_sampling.y == 0.0 && count == 8u {
+            // Eight samples per receiver. Each group of four covers all
+            // quadrants. Interleave a 4x4 grid within each quadrant over
+            // adjacent receivers, so the spatial filter sees 64 strata
+            // per strategy without reusing last frame's light.
+            let quadrant = vec2<u32>(s & 1u, (s >> 1u) & 1u);
+            let bits = pcg_hash(i * 8u + s);
+            let tile_xy = (pixel ^ vec2<u32>(bits, bits >> 2u)) & vec2<u32>(3u);
+            let sub = ((tile_xy & vec2<u32>(1u)) << vec2<u32>(1u)) | (tile_xy >> vec2<u32>(1u));
+            let xi = (vec2<f32>(quadrant * 4u + sub) + vec2<f32>(rsm_rand(seed), rsm_rand(seed))) * 0.125;
+            if has_local && s >= 4u {
+                let a = xi.y * 6.2831853;
+                texel = floor(centre + vec2<f32>(cos(a), sin(a)) * (xi.x * radius));
+            } else {
+                texel = floor(xi * tile);
+            }
+        } else if has_local && rsm_rand(seed) < 0.5 {
             let r = rsm_rand(seed) * radius;
             let a = rsm_rand(seed) * 6.2831853;
             texel = floor(centre + vec2<f32>(cos(a), sin(a)) * r);
@@ -311,7 +327,7 @@ fn rsm_gather(@builtin(global_invocation_id) gid: vec3<u32>) {
             let i = clustered_index(cell, k);
             let w = u32(bitcast<vec4<f32>>(scene_tables[light_grid.offsets.w + i * 5u + 3u]).w);
             if (w & 65536u) == 0u { continue; }
-            e += rsm_light(i, p, n, u32(gi.rsm.w), &seed);
+            e += rsm_light(i, p, n, u32(gi.rsm.w), &seed, gid.xy);
         }
     }
     // Blend with last frame's where the same surface was (its view depth

@@ -4,8 +4,8 @@
 // the medium scatters towards the camera there and its extinction: every
 // clustered light with its shadow, cookie and profile, the sun through its
 // shadow maps, and the room's ambient light (the irradiance volume, sky
-// through openings included), at a position jittered along the cell each
-// frame and blended with last frame's cell (reprojected). `froxel_integrate`
+// through openings included). Native without TAA stratifies over nearby
+// columns. Temporal modes jitter and reproject last frame. `froxel_integrate`
 // (froxel_fog.rs) sums the cells front to back; shade dims every pixel by
 // the transmittance to it and adds the light scattered in front of it.
 
@@ -168,6 +168,8 @@ fn fog_inject(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_i
     // frames the cell averages the air it holds.
     let jxy = fract(vec2<f32>(fog_rand(cell.x ^ (cell.y << 8u) ^ (cell.z << 16u)), fog_rand((cell.x * 7919u) ^ (cell.y * 104729u) ^ (cell.z * 1299709u))) + f32(frame % 4096u) * vec2<f32>(0.7548777, 0.5698403));
     var uv = (vec2<f32>(cell.xy) + jxy) / vec2<f32>(FOG_GRID.xy);
+    let spatial = light.fog_sampling.y == 0.0;
+    if spatial { uv = (vec2<f32>(cell.xy) + 0.5) / vec2<f32>(FOG_GRID.xy); }
     let start = fog_slice_depth(f32(cell.z));
     // A cell wholly behind the column's farthest surface holds no air any
     // pixel of this column sees. It is marked (a < 0) rather than filled:
@@ -175,7 +177,12 @@ fn fog_inject(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_i
     // sees farther (past a wall's edge, the ground towards the horizon),
     // darkened that column's fog; the lookups leave marked cells out.
     if start >= surface { textureStore(fog_out, cell, vec4<f32>(0.0, 0.0, 0.0, FOG_BEHIND)); return; }
-    let w = min(fog_slice_depth(f32(cell.z) + jitter), mix(start, surface, 0.999));
+    let w_end = min(fog_slice_depth(f32(cell.z) + 1.0), mix(start, surface, 0.999));
+    // Alternate the two Gauss nodes in neighbouring columns and slices.
+    // Integrate pairs in space, over the visible length of the segment.
+    let odd = ((cell.x ^ cell.y ^ cell.z) & 1u) != 0u;
+    let node = select(0.21132487, 0.78867513, odd);
+    let w = select(min(fog_slice_depth(f32(cell.z) + jitter), mix(start, surface, 0.999)), mix(start, w_end, node), spatial);
     // Air the camera cannot see (behind the surface at the sample's own
     // pixel: above a ceiling, outside a wall in a tile that also shows the
     // far side of a room) is not the cell's: such a sample moves to the
@@ -183,7 +190,9 @@ fn fog_inject(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_i
     // (w is in front of it), so every frame adds visible air.
     let spx = min(vec2<u32>(uv * vec2<f32>(size)), size - 1u);
     let pd = textureLoad(depth_tex, vec2<i32>(spx), 0);
-    if pd > 0.0 && w > view.params.y / pd {
+    // The local-light quadrature needs the whole segment in front of
+    // the surface, even if the primary depth already fits.
+    if pd > 0.0 && select(w, w_end, spatial) > view.params.y / pd {
         let k = fog_tile_pixel[0];
         uv = (vec2<f32>(lo + vec2<u32>(k % (hi - lo).x, k / (hi - lo).x)) + 0.5) / vec2<f32>(size);
     }
@@ -198,8 +207,7 @@ fn fog_inject(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_i
     // The cell's stretch of that ray (in front of the surface), over which
     // the lights' inverse square is averaged.
     let along = 1.0 / max(dot(dir, forward), 1e-3);
-    let w_end = min(fog_slice_depth(f32(cell.z) + 1.0), mix(start, surface, 0.999));
-    var cur = fog_medium(p, to_eye, view.cam.xyz + dir * (start * along), view.cam.xyz + dir * (w_end * along));
+    var cur = fog_medium(p, to_eye, view.cam.xyz + dir * (start * along), view.cam.xyz + dir * (w_end * along), odd);
     // Last frame's value where the cell's centre was, 0.9 kept. The centre,
     // not the jittered sample: history read at the sample's point blends
     // in a random share of the neighbouring cells every frame, a random
@@ -230,33 +238,7 @@ fn fog_inject(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_i
 // of a capture march): a clustered light's inverse square, which varies
 // most along it near the lamp, is replaced by its exact mean over the
 // segment, and the rest (cone, profile, shadow, phase) is taken at p.
-fn fog_medium(p: vec3<f32>, to_eye: vec3<f32>, seg_a: vec3<f32>, seg_b: vec3<f32>) -> vec4<f32> {
-    let g = gi.fog.y;
-    var lin = vec3<f32>(0.0);
-    // Clustered lights, shadowed, with cookies and profiles.
-    let c = clustered_cell(p);
-    if FEATURE_CLUSTERED_LIGHTS && c != NO_CELL {
-        let count = scene_tables[c].x;
-        for (var k = 0u; k < count; k++) {
-            let lamp = clustered_lamp(clustered_index(c, k));
-            var s = local_light_at(lamp, p);
-            if all(s.irradiance == vec3<f32>(0.0)) { continue; }
-            if u32(lamp.source.w) >= 8u { s.irradiance *= light_shape(lamp, -s.direction); }
-            if lamp.source.z > 0.5 { s.irradiance *= fog_light_shadow(lamp, p); }
-            s.irradiance *= fog_inverse_square_mean(lamp, p, seg_a, seg_b);
-            lin += s.irradiance * fog_hg(dot(-s.direction, to_eye), g);
-        }
-    }
-    // The sun, through its shadow maps.
-
-    if light.sun_dir.w > 0.0 {
-        let l = light.sun_dir.xyz;
-        let sh = shadow_at_surface(p, l, l, 0.0);
-        lin += light.sun_color.rgb * light.sun_dir.w * sh * fog_hg(dot(-l, to_eye), g);
-    }
-    // Ambient (isotropic): the mean radiance of the two hemispheres.
-    lin += (fog_ambient_irradiance(p, vec3<f32>(0.0, 1.0, 0.0)) + fog_ambient_irradiance(p, vec3<f32>(0.0, -1.0, 0.0))) / (2.0 * PI) * gi.fog_bounds[1].w;
-    lin += sun_bounce_fluence(p) / (4.0 * PI);
+fn fog_medium(p: vec3<f32>, to_eye: vec3<f32>, seg_a: vec3<f32>, seg_b: vec3<f32>, odd: bool) -> vec4<f32> {
     // The medium fills its bounds: everywhere (w 0), a box (w 1), or the
     // rooms the scene declares (w 2, room_presence: the reflection probes'
     // boxes, fading out over ROOM_FADE_M; everywhere when it declares none),
@@ -271,6 +253,54 @@ fn fog_medium(p: vec3<f32>, to_eye: vec3<f32>, seg_a: vec3<f32>, seg_b: vec3<f32
         inside = select(0.0, 1.0, all(p >= gi.fog_bounds[0].xyz) && all(p <= gi.fog_bounds[1].xyz));
     }
     let sigma_t = gi.fog.x * inside;
+    if sigma_t <= 0.0 { return vec4<f32>(0.0); }
+    let g = gi.fog.y;
+    var lin = vec3<f32>(0.0);
+    // Clustered lights, shadowed, with cookies and profiles.
+    let c = clustered_cell(p);
+    if FEATURE_CLUSTERED_LIGHTS && c != NO_CELL {
+        let count = scene_tables[c].x;
+        for (var k = 0u; k < count; k++) {
+            let lamp = clustered_lamp(clustered_index(c, k));
+            // Close to a bulb even the cone and phase vary sharply across
+            // one slice. Subdivide only that light in the spatial view.
+            let ab = seg_b - seg_a;
+            let delta = lamp.position_range.xyz - p;
+            let near = dot(delta, delta) < 36.0 * dot(ab, ab);
+            let n = select(1u, 6u, near && light.fog_sampling.y == 0.0 && gi.fog.w < 2.5);
+            let step = ab / f32(n);
+            for (var i = 0u; i < n; i++) {
+                let a = seg_a + f32(i) * step;
+                let q = select(p, a + 0.5 * step, n > 1u);
+                var s = local_light_at(lamp, q);
+                if all(s.irradiance == vec3<f32>(0.0)) { continue; }
+                if u32(lamp.source.w) >= 8u { s.irradiance *= light_shape(lamp, -s.direction); }
+                if lamp.source.z > 0.5 { s.irradiance *= fog_light_shadow(lamp, q); }
+                s.irradiance *= fog_inverse_square_mean(lamp, q, a, a + step);
+                lin += s.irradiance * (fog_hg(dot(-s.direction, to_eye), g) / f32(n));
+            }
+        }
+    }
+    // The sun, through its shadow maps.
+
+    if light.sun_dir.w > 0.0 {
+        let l = light.sun_dir.xyz;
+        // A shaft through a doorway can be thinner than one slice. Share
+        // eight depth samples across adjacent room columns. Only repeat
+        // the sun test, and keep outdoor volumes and captures at one tap.
+        let room = mode == 2.0 && light.fog_sampling.y == 0.0 && gi.fog.w < 2.5;
+        let taps = select(1u, 4u, room);
+        var sh = 0.0;
+        for (var k = 0u; k < taps; k++) {
+            let t = (f32(k) + select(0.25, 0.75, odd)) * 0.25;
+            let q = select(p, mix(seg_a, seg_b, t), room);
+            sh += shadow_at_surface(q, l, l, 0.0) / f32(taps);
+        }
+        lin += light.sun_color.rgb * light.sun_dir.w * sh * fog_hg(dot(-l, to_eye), g);
+    }
+    // Ambient (isotropic): the mean radiance of the two hemispheres.
+    lin += (fog_ambient_irradiance(p, vec3<f32>(0.0, 1.0, 0.0)) + fog_ambient_irradiance(p, vec3<f32>(0.0, -1.0, 0.0))) / (2.0 * PI) * gi.fog_bounds[1].w;
+    lin += sun_bounce_fluence(p) / (4.0 * PI);
     return vec4<f32>(lin * gi.fog_albedo.rgb * sigma_t, sigma_t);
 }
 
@@ -285,12 +315,15 @@ fn fog_capture(origin: vec3<f32>, end: vec3<f32>, px: vec2<i32>) -> vec4<f32> {
     let len = length(seg);
     if len < 1e-4 { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
     let dir = seg / len;
-    let step = len / f32(FOG_CAPTURE_STEPS);
+    // At 128 pixels per cube face the roughness prefilter integrates many
+    // stratified rays. Use fewer steps here, never in the main view.
+    let steps = select(FOG_CAPTURE_STEPS, 6u, light.fog_sampling.y == 0.0);
+    let step = len / f32(steps);
     let offset = fog_rand((u32(px.x) * 73856093u) ^ (u32(px.y) * 19349663u));
     var light = vec3<f32>(0.0);
     var through = 1.0;
-    for (var k = 0u; k < FOG_CAPTURE_STEPS; k++) {
-        let m = fog_medium(origin + dir * (step * (f32(k) + offset)), -dir, origin + dir * (step * f32(k)), origin + dir * (step * f32(k + 1u)));
+    for (var k = 0u; k < steps; k++) {
+        let m = fog_medium(origin + dir * (step * (f32(k) + offset)), -dir, origin + dir * (step * f32(k)), origin + dir * (step * f32(k + 1u)), false);
         let sigma = max(m.a, 1e-7);
         let st = exp(-sigma * step);
         light += through * (m.rgb - m.rgb * st) / sigma;
@@ -303,6 +336,9 @@ fn fog_capture(origin: vec3<f32>, end: vec3<f32>, px: vec2<i32>) -> vec4<f32> {
 // towards the camera, a the transmittance.
 fn froxel_fog(px: vec2<i32>, size: vec2<u32>, w: f32) -> vec4<f32> {
     if !fog_on() { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
+    if light.fog_sampling.y == 0.0 {
+        return froxel_fog_uv((vec2<f32>(px) + 0.5) / vec2<f32>(size), w);
+    }
     // Each pixel reads the volume up to half a cell off its own spot, a
     // different way each frame (interleaved gradient noise moved per frame,
     // Jimenez 2014), and TAA averages it: an edge of the light that crosses

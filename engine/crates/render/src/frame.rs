@@ -789,7 +789,8 @@ struct LightUniform {
     night_stars: [f32; 4],
     /// x: seconds for animated procedural materials (Lighting::time).
     anim: [f32; 4],
-    /// Fog integration sequence phase and temporal accumulation enabled.
+    /// x is the fog integration phase. y selects native spatial (0),
+    /// TAA (1) or temporal upscaling (-1).
     fog_sampling: [f32; 4],
     /// Sun clipmap levels 1.. (level 0 is near_shadow_view_proj).
     near_levels_view_proj: [[[f32; 4]; 4]; NEAR_LEVELS_MAX - 1],
@@ -6364,7 +6365,7 @@ impl Renderer {
             night_stars: [light.night_stars[0], light.night_stars[1],
                 if self.zero_sun_fast_path {1.0} else {0.0}, light.night_stars[3]],
             anim: [light.time, light.emissive_scale(), 1.2 * 2f32.powf(light.ev100), if light.sun_disc {light.sun_radius} else {0.0}],
-            fog_sampling: [((frame % 16) * 7 % 16) as f32 / 16.0, if taa_on { 1.0 } else { 0.0 }, light.indirect_fill_lux.max(0.0), if light.water { 1.0 } else { 0.0 }],
+            fog_sampling: [((frame % 16) * 7 % 16) as f32 / 16.0, if taa_on { 1.0 } else if dlss_on { -1.0 } else { 0.0 }, light.indirect_fill_lux.max(0.0), if light.water { 1.0 } else { 0.0 }],
             near_levels_view_proj: [Mat4::IDENTITY.to_cols_array_2d(); NEAR_LEVELS_MAX - 1],
             near_levels: [0.0; 4],
             clouds: cloud_uniforms.0,
@@ -6846,7 +6847,7 @@ impl Renderer {
                 .and_then(|f| f.validated().ok()).map(|f| {
                 let projection = camera.projection;
                 (f, self.froxels.lock().unwrap().begin(gpu, vi, camera.view_projection,
-                    (1.0 / projection.x_axis.x, 1.0 / projection.y_axis.y), f.far_m))
+                    (1.0 / projection.x_axis.x, 1.0 / projection.y_axis.y), f.far_m, plain_history))
             });
             let sun_bounce_on = self.sun_bounce.is_some() && light.sun_bounce > 0.0 && light.gi > 0.0 && !self.empty_gi_volume
                 && near_enabled && light.sun_lux > 0.0;
@@ -6868,12 +6869,12 @@ impl Renderer {
                 // w: the probe visibility maps' aux offset (0: none).
                 trace: [if trace_prev.is_some() { if sssr_on { 2.0 } else { 1.0 } } else { 0.0 }, TRACE_ROUGHNESS_CUT, TRACE_REACH_M, if self.visibility_uploaded.load(std::sync::atomic::Ordering::Relaxed) { self.probe_visibility.map_or(0.0, |o| o as f32) } else { 0.0 }],
                 rsm: [if self.voxels_uploaded.load(std::sync::atomic::Ordering::Relaxed) && !crate::switches::RSM.is("open") { self.bounce_voxels.map_or(0.0, |(o, _)| o as f32) } else { 0.0 },
-                    rsm_frame.as_ref().map_or(0.0, |f| if f.prev_view_proj.is_some() { 2.0 } else { 1.0 }),
-                    rsm_frame.as_ref().map_or(0.0, |f| (f.frame & 0xff_ffff) as f32), crate::rsm::TEXELS as f32],
+                    rsm_frame.as_ref().map_or(0.0, |f| if !plain_history && f.prev_view_proj.is_some() { 2.0 } else { 1.0 }),
+                    rsm_frame.as_ref().filter(|_| !plain_history).map_or(0.0, |f| (f.frame & 0xff_ffff) as f32), crate::rsm::TEXELS as f32],
                 rsm_prev: rsm_frame.as_ref().and_then(|f| f.prev_view_proj).unwrap_or(Mat4::IDENTITY).to_cols_array_2d(),
                 probes: [0.0, probe_count as f32, if probes_on { 1.0 } else { 0.0 }, 0.0],
                 probe_boxes,
-                fog: fog_frame.as_ref().map_or([0.0; 4], |(m, f)| [m.density, m.anisotropy, m.far_m, if f.prev_view_proj.is_some() { 2.0 } else { 1.0 }]),
+                fog: fog_frame.as_ref().map_or([0.0; 4], |(m, f)| [m.density, m.anisotropy, m.far_m, if !plain_history && f.prev_view_proj.is_some() { 2.0 } else { 1.0 }]),
                 fog_albedo: fog_frame.as_ref().map_or([0.0; 4], |(m, f)| m.albedo.extend((f.frame & 0xff_ffff) as f32).to_array()),
                 fog_prev: fog_frame.as_ref().and_then(|(_, f)| f.prev_view_proj).unwrap_or(Mat4::IDENTITY).to_cols_array_2d(),
                 fog_bounds: match fog_frame.as_ref().map(|(m, _)| m.bounds) {

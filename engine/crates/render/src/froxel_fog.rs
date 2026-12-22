@@ -12,8 +12,8 @@
 //!   cookie and profile, from the sun through its shadow maps, and from the
 //!   room's ambient light (the irradiance volume, sky through openings
 //!   included), times the scattering coefficient; and the extinction. It is
-//!   blended with last frame's cell where the point was (reprojected, 0.9
-//!   kept), so the jitter averages out.
+//!   blended with last frame's cell in temporal modes. Native without TAA
+//!   samples complementary depths across adjacent columns instead.
 //! - `integrate` (below): per column, front to back, the light scattered
 //!   in front of each slice and the transmittance to it (Hillaire's energy-
 //!   conserving step).
@@ -90,7 +90,7 @@ impl FroxelFog {
 }
 
 const INTEGRATE: &str = "
-struct U { tan_half: vec4<f32> };
+struct U { tan_half: vec4<f32>, spatial: u32 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var cells: texture_3d<f32>;
 @group(0) @binding(2) var out: texture_storage_3d<rgba16float, write>;
@@ -110,10 +110,25 @@ fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
     var w0 = u.tan_half.z;
     for (var z = 0u; z < dims.z; z++) {
         let w1 = slice_depth(f32(z + 1u));
-        let c = textureLoad(cells, vec3<u32>(id.xy, z), 0);
+        var c = textureLoad(cells, vec3<u32>(id.xy, z), 0);
         // Behind the column's farthest surface (froxel_fog.wgsl's FOG_BEHIND):
         // marked on, for the lookups to leave out.
         if c.a < 0.0 { textureStore(out, vec3<u32>(id.xy, z), vec4<f32>(light, c.a)); w0 = slice_depth(f32(z + 1u)); continue; }
+        if u.spatial != 0u && c.a > 0.0 {
+            // The four adjacent columns sample the complementary depth.
+            // Combine their source radiance at this column's density. A
+            // masked cell or clear air across the boundary adds no weight.
+            var sum = vec4<f32>(0.0);
+            for (var k = 0; k < 4; k++) {
+                let offset = array<vec2<i32>, 4>(vec2(-1,0), vec2(1,0), vec2(0,-1), vec2(0,1))[k];
+                let q = vec2<i32>(id.xy) + offset;
+                if all(q >= vec2<i32>(0)) && all(q < vec2<i32>(dims.xy)) {
+                    let tap = textureLoad(cells, vec3<i32>(q, i32(z)), 0);
+                    if tap.a > 0.0 { sum += tap; }
+                }
+            }
+            if sum.a > 0.0 { c = vec4<f32>(mix(c.rgb, sum.rgb * (c.a / sum.a), 0.5), c.a); }
+        }
         let ds = (w1 - w0) * along;
         let sigma = max(c.a, 1e-7);
         let step = exp(-sigma * ds);
@@ -171,20 +186,20 @@ impl FroxelVolumes {
     /// Swap view `index`'s cell volumes for a frame seen through
     /// `view_proj` (unjittered), with a horizontal and vertical half field
     /// of view `tan_half` and the grid reaching `far_m`.
-    pub fn begin(&mut self, gpu: &Gpu, index: usize, view_proj: Mat4, tan_half: (f32, f32), far_m: f32) -> Frame {
+    pub fn begin(&mut self, gpu: &Gpu, index: usize, view_proj: Mat4, tan_half: (f32, f32), far_m: f32, spatial: bool) -> Frame {
         if self.views.len() <= index { self.views.resize_with(index + 1, || None); }
         let slot = &mut self.views[index];
         let rw = wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING;
         let v = slot.get_or_insert_with(|| View {
             cells: [volume(gpu, "froxel fog cells a", GRID, rw), volume(gpu, "froxel fog cells b", GRID, rw)],
             integrated: volume(gpu, "froxel fog", GRID, rw),
-            uniform: gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("froxel fog integrate"), size: 16,
+            uniform: gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("froxel fog integrate"), size: 32,
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
             cur: 0, prev_vp: None, frame: 0 });
         v.cur = 1 - v.cur;
         v.frame = v.frame.wrapping_add(1);
         let prev_view_proj = v.prev_vp.replace(view_proj);
-        gpu.queue.write_buffer(&v.uniform, 0, bytemuck::cast_slice(&[tan_half.0, tan_half.1, NEAR, far_m]));
+        gpu.queue.write_buffer(&v.uniform, 0, bytemuck::cast_slice(&[tan_half.0.to_bits(), tan_half.1.to_bits(), NEAR.to_bits(), far_m.to_bits(), u32::from(spatial)]));
         let view = |t: &wgpu::Texture| t.create_view(&Default::default());
         let cells_out = view(&v.cells[v.cur]);
         let integrated = view(&v.integrated);
