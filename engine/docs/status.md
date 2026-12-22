@@ -166,6 +166,7 @@ Games can opt into [artist lighting and per-view image effects](materials.md#art
 - Procedural terrain from one height function with CPU and WGSL copies,
   GPU patches by projected error ([terrain](terrain.md)).
 - [Exposed stone](terrain.md#exposed-stone) follows outcrop joints.
+  Near rock shelves keep a stable crest and carry fine relief in shading.
   Loose boulders limit their exposed area as the mesh gets coarser.
   [Distant slopes](terrain.md#distant-slopes) retain the lighting of
   terrain folds up to 128 m across through the surface material.

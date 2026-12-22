@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Rock movement on approach, 22 December](2026-12-22-rock-motion.md)
 - [Swiss meadow rocks and distant slopes, 22 December](2026-12-22-meadow-rocks.md)
 - [Terrain pop-in and CPU time, 22 December](2026-12-22-terrain-pop-and-cpu.md)
 - [Cheaper forest passes: shadow damage marks and wide crown families, 21 December](2026-12-21-cheaper-forest-passes.md)

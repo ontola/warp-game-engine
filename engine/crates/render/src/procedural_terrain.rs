@@ -1541,6 +1541,28 @@ mod tests {
     }
 
     #[test]
+    fn swiss_shelf_resolves_before_the_approach() {
+        let mut t = ProceduralTerrain::new(TerrainSpec { first_instance: 0, first_cluster: 0, first_vertex: 0, capacity: 24576,
+            seed: 115, style: terrain_field::Style::swiss(), constraints: None }, Settings::default());
+        let start = Vec3::new(1393.572, 91.529, -1549.1415);
+        let forward = Vec3::new(0.955, -0.118, 0.274);
+        for metres in [0.0, 14.0, 28.0, 42.0] {
+            let pos = start + metres * forward;
+            let camera = Camera { pos, target: pos + forward, fov_y: 60f32.to_radians(), near: 0.05 };
+            let leaves = t.select_within_budget(&[TerrainView::new(&camera, 1600, 842)]);
+            // The crest crosses several patch boundaries. A coarse
+            // neighbour here can drag an otherwise settled face down.
+            for x in 1444..1454 {
+                for z in -1539..-1530 {
+                    let at = Node { level: 0, ix: (x as f32 / t.size(0)).floor() as i32, iz: (z as f32 / t.size(0)).floor() as i32 };
+                    let n = covering(&leaves, at, t.settings.root_level).unwrap();
+                    assert!(t.cell(n.level) <= 0.25, "coarse rock at {x},{z} after {metres} m: {n:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn selection_is_balanced_and_detailed_near_the_camera() {
         let mut t = terrain();
         let y = terrain_field::height(10.0, 20.0, 1, &terrain_field::Style::default());
@@ -1631,9 +1653,6 @@ mod tests {
         };
         let old = worst(Settings { offscreen_factor: 8.0, cone_margin_deg: 0.0, ..Settings::default() });
         let new = worst(Settings::default());
-        // 4991 against 6942 before the rock ledge error counted steep faces
-        // only (21 December); that removed fine rock patches both settings
-        // rebuilt on every turn, so now 1993 against 2370.
         assert!(new * 10 <= old * 9, "worst new patches per 30 degree turn: {new}, was {old}");
     }
 

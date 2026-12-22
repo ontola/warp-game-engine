@@ -81,6 +81,19 @@ The rise of an outcrop before terracing sets how much bedrock shows.
 Joints cut into both the height and the exposed patch. Gentle ground
 has less ridged relief than a steep cliff.
 
+At cell sizes of a metre and below, the width and joints of the
+outcrop stay fixed. On fully exposed, gently sloping shelves the
+geometric roughness stops at the 0.5 m sampling cut. A single height
+offset preserves the crest. Finer creases affect the shading normal
+at fixed world positions. Steep faces keep geometric detail. These
+rules also apply to collision and plant placement through the shared
+height field.
+
+For cells from 0.25 to 1 m the terrain selector gives shallow exposed
+outcrops a minimum error of 0.14 m. This resolves the edges and gaps
+earlier in a flight. Finer splits still use the ordinary error bound,
+and the patch budget still applies.
+
 A boulder adds a tilted cap with two broken faces to the local soil.
 A coarse mesh widens the height sample to catch nearby vertices.
 The exposed fraction falls with the square of the original radius

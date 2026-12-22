@@ -329,7 +329,8 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
     let tor_fade = tf_fade(12.0, cut);
     let tor_amp = (5.0 + 9.0 * mountains) * bedrock * tor_zone * tf_smooth(30.0, 80.0, near_water);
     let tor_h = tor_amp * tf_fade(48.0, cut);
-    let tor_w = 0.3 + 0.054 * cut;
+    // Keep the outline fixed through the near mesh levels.
+    let tor_w = 0.3 + 0.054 * max(cut - 1.0, 0.0);
     let tt = clamp((tor_n.x - 0.15) / tor_w, 0.0, 1.0);
     let tor = tt * tt * (3.0 - 2.0 * tt);
     // Horizontal sheets about 2.5 m thick and vertical joints split the
@@ -342,7 +343,7 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
         let tb = clamp((s - fl - 0.5) / 0.5, 0.0, 1.0);
         th = 2.5 * (fl + 0.5 * (s - fl) + 0.5 * tb * tb * (3.0 - 2.0 * tb)) * tf_fade(5.0, cut) + th * (1.0 - tf_fade(5.0, cut));
         let joint = min(tf_line(tf_noised(p * 110.0, seed + 14u), 110.0), tf_line(tf_noised(p * 70.0 + vec2<f32>(4.1, 0.7), seed + 15u), 70.0));
-        let split = (1.0 - tf_smooth(0.3, 1.6, joint)) * tf_fade(3.0, cut);
+        let split = (1.0 - tf_smooth(0.3, 1.6, joint)) * tf_fade(4.0, cut);
         th *= 1.0 - 0.6 * split;
         exposure *= 1.0 - 0.75 * split;
     }
@@ -391,15 +392,22 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
     // 0.8 m at 16 m: hummocks a hand high on pasture. Rock breaks into
     // sharp creases, only where the mesh has the vertices to hold them
     // (a crease between vertices shows as a dotted grid).
+    // Folding the noise adds positive height at each finer cut. On
+    // exposed shelves keep the same crest, including its mean rise,
+    // and leave sub-metre relief to the material. Steep cliffs keep
+    // their geometric creases. Loose boulders enter rock below.
+    let shelf = tf_smooth(0.80, 0.96, up) * tf_smooth(0.0, 0.35, rock);
+    let detail_cut = max(cut, 0.5 * shelf);
+    y += 0.20 * rock * shelf * (0.35 + 0.65 * open);
     let ridge = mix(1.7, 2.5, tf_smooth(0.98, 0.76, up));
     var da = 0.8 * mix(0.6 + 0.8 * tf_smooth(0.97, 0.8, up0) + 0.3 * moor, ridge, rock);
     for (var i = 7; i < 17; i++) {
-        let w = tf_fade(wl, cut);
+        let w = tf_fade(wl, detail_cut);
         if w <= 0.0 { break; }
         let n = tf_noised(q, seed + 10u + u32(i));
         d += n.yz;
         let e = 1.0 / (1.0 + 0.25 * (d.x * d.x + d.y * d.y));
-        y += (db * n.x * rough + da * mix(n.x, 0.45 - abs(n.x), rock * tf_fade(0.5 * wl, cut))) * e * w * (0.35 + 0.65 * open);
+        y += (db * n.x * rough + da * mix(n.x, 0.45 - abs(n.x), rock * tf_fade(0.5 * wl, detail_cut))) * e * w * (0.35 + 0.65 * open);
         db *= 0.5;
         da *= 0.6597539;
         wl *= 0.5;
