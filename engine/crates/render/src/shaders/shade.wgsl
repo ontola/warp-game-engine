@@ -3028,6 +3028,61 @@ fn sun_through_skin(p: vec3<f32>, plane_n: vec3<f32>, reach: f32, margin: f32, s
     return vec4<f32>(through, world_texel);
 }
 
+// Millimetres of face across a Warp Human's skin texture, about: its texels
+// are a third of one, and those of its relief two thirds.
+const SKIN_MM: f32 = 680.0;
+
+fn skin_hash(c: vec2<f32>) -> vec3<f32> {
+    var q = vec3<u32>(vec2<u32>(vec2<i32>(c)), 0x9e3779b9u) * vec3<u32>(1597334673u, 3812015801u, 2798796415u);
+    let h = (q.x ^ q.y ^ q.z) * vec3<u32>(1597334673u, 3812015801u, 2798796415u);
+    return vec3<f32>(h >> vec3<u32>(8u)) / 16777216.0;
+}
+
+// What the skin texture is too coarse for, at `at` millimetres over the
+// face: the fine lines that divide skin into small fields, and pores. The
+// slope to add to the normal map's, and how much light the hollow keeps.
+// `porous`: how deep the pores are, most where the skin is oily.
+fn skin_detail(at: vec2<f32>, porous: f32) -> vec3<f32> {
+    // Lines run along the borders between the fields' middles.
+    let warped = at + 0.16 * sin(at.yx * 2.3 + 1.7 * sin(at * 0.9)) + 0.05 * sin(at.yx * 9.0);
+    let p = warped / 0.95;
+    let cell = floor(p);
+    var r1 = vec2<f32>(9.0); var r2 = vec2<f32>(9.0);
+    var d1 = 99.0; var d2 = 99.0;
+    var c1 = vec2<f32>(0.0); var c2 = vec2<f32>(0.0);
+    for (var i = 0; i < 9; i++) {
+        let c = cell + vec2<f32>(f32(i % 3) - 1.0, f32(i / 3) - 1.0);
+        let r = c + 0.1 + 0.8 * skin_hash(c).xy - p;
+        let d = dot(r, r);
+        if d < d1 { d2 = d1; r2 = r1; c2 = c1; d1 = d; r1 = r; c1 = c; } else if d < d2 { d2 = d; r2 = r; c2 = c; }
+    }
+    let across = normalize(r2 - r1 + vec2<f32>(1e-5, 0.0));
+    let edge = dot(0.5 * (r1 + r2), across) / 0.13;
+    // Each border its own depth, many hardly there: cracked mud has them all.
+    let deep = skin_hash(c1 + c2 + 91.0).x;
+    let line = exp(-edge * edge) * (0.12 + 0.88 * deep * deep);
+    // Down towards the border: the height falls along `across`.
+    var grad = -across * line * edge * 0.40;
+    var shut = 0.15 * line;
+    // Pores, each its own size.
+    let q = at / 1.6;
+    let home = floor(q);
+    for (var i = 0; i < 9; i++) {
+        let c = home + vec2<f32>(f32(i % 3) - 1.0, f32(i / 3) - 1.0);
+        let h = skin_hash(c + 517.0);
+        let r = q - (c + 0.1 + 0.8 * h.xy);
+        let size = 0.07 + 0.10 * h.z * h.z;
+        let t = length(r) / size;
+        if t < 2.5 {
+            let hole = exp(-t * t) * porous;
+            grad += r / size * hole * 0.55;
+            shut = max(shut, hole * (0.18 + 0.24 * h.z));
+        }
+    }
+    // The map's x runs against the slope along u, its y with that along v.
+    return vec3<f32>(-grad.x, grad.y, shut);
+}
+
 // Kajiya-Kay strand highlight around tangent t, normalised so that its
 // peak follows the exponent like a microfacet lobe.
 fn strand_lobe(t: vec3<f32>, h: vec3<f32>, exponent: f32) -> f32 {
@@ -3856,8 +3911,20 @@ fn full_material(g: FullPixel) -> FullSurface {
                 frame[1] = -frame[1];
             }
             let relief = nrm_a(mat_layer, uv, duv_x, duv_y);
-            nn = perturb(n, relief.xy, frame[0], frame[1]);
-            if FEATURE_SKIN_HAIR && (mat_flags & 0x40000000u) != 0u { gloss = relief.z; }
+            var slope = relief.xy;
+            if FEATURE_SKIN_HAIR && (mat_flags & 0x40000000u) != 0u {
+                gloss = relief.z;
+                // Open skin of a face with its own map; its lips have creases instead.
+                let bare = smoothstep(0.35, 0.5, gloss) * (1.0 - smoothstep(0.970, 0.985, gloss));
+                let close = bare * (1.0 - smoothstep(0.16, 0.42, max(length(duv_x), length(duv_y)) * SKIN_MM));
+                if close > 0.0 {
+                    let fine = skin_detail(uv * SKIN_MM, mix(0.25, 0.9, smoothstep(0.69, 0.84, gloss)));
+                    slope += fine.xy * close;
+                    base *= 1.0 - fine.z * close * vec3<f32>(0.8, 1.05, 1.1);
+                    gloss = mix(gloss, max(gloss - 0.35 * fine.z, 0.5), close);
+                }
+            }
+            nn = perturb(n, slope, frame[0], frame[1]);
         }
     }
     n = nn;
