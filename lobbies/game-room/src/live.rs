@@ -152,6 +152,9 @@ pub struct Lobby {
     bots: HashMap<String, Bot>,
     rng: Pcg,
     uploaded: bool,
+    /// The room's sound effects (opened with the first drawn frame).
+    pub(crate) sound: Option<crate::sound::RoomSound>,
+    sound_tried: bool,
     pub(crate) props: Props,
     board: crate::board::Board,
     events: Vec<world::Event>,
@@ -328,7 +331,7 @@ impl Lobby {
         let mut lobby = Self {
             build, stage, actors_view: actors_view.expect("actor meshes"), world: World::new(7), host: Host::new(&lobby_id), client, profiles: vec![], actors: HashMap::new(),
             next_order: 0, sheets_dirty: true, screen: None, show: Show::default(), prompts: HashMap::new(), prompt_active: HashMap::new(), nudges: Default::default(), started_once: false, prompt_glow: HashMap::new(),
-            mood: Mood::default(), animated, time: 0.0, load_error: None, since_paint: 0.0, screens_dirty: true, local: vec![], bots: HashMap::new(), rng: Pcg::new(42), uploaded: false,
+            mood: Mood::default(), animated, time: 0.0, load_error: None, since_paint: 0.0, screens_dirty: true, local: vec![], bots: HashMap::new(), rng: Pcg::new(42), uploaded: false, sound: None, sound_tried: false,
             props: props.expect("props"), board: board.expect("board"), events: vec![], controllers: HashMap::new(), held: HashMap::new(), input_blocked: HashSet::new(), menus: HashMap::new(),
             pending_leaves: HashMap::new(),
             bench: vec![], phones: vec![], lost_since: HashMap::new(), toasts: vec![], unjoined: HashMap::new(), table: Default::default(), jukebox_gone: false, visit_shown: false, holds: HashMap::new(), station_cooldown: HashMap::new(),
@@ -887,7 +890,15 @@ impl Game for Lobby {
         }
         self.update(delta);
         let glows = self.place_actors(frame.alpha, delta);
-        for e in std::mem::take(&mut self.events) { self.props.event(&e); }
+        if !self.sound_tried {
+            self.sound_tried = true;
+            self.sound = crate::sound::RoomSound::open().map_err(|e| eprintln!("room sound: {e}")).ok();
+        }
+        crate::sound::drawn();
+        for e in std::mem::take(&mut self.events) {
+            self.props.event(&e);
+            if let Some(s) = &mut self.sound { s.event(&e, self.time); }
+        }
         self.props.camera(&mut self.stage.room.camera, self.time, delta);
         let light = self.stage.options.tuning.light;
         let depths: HashMap<String, f32> = self.actors.keys().map(|id| (id.clone(), self.actor_depth(id))).collect();
