@@ -21,6 +21,9 @@
 //! [`finish`] when the game is on screen. It keeps its history in the
 //! host's own storage ([`set_store`]: localStorage, the app's files).
 //!
+//! The desktop's lobby uses it too, before the host shows it: its steps go
+//! out as `lobby_progress` ([`lobby_step`]) and move the launcher's bar.
+//!
 //! What is measured also goes to a report sink ([`set_report`]): the app
 //! shell sends it to Sentry as a transaction with one span per step, so load
 //! times per game, step, device and cold/warm can be compared.
@@ -91,13 +94,16 @@ struct Clock {
 struct Global {
     clock: Option<Clock>,
     out: Option<Sender<Value>>,
+    /// This process is the host's lobby: progress is the lobby's own, not a
+    /// game session's.
+    lobby: bool,
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     ticker: bool,
 }
 
 fn global() -> &'static Mutex<Global> {
     static G: OnceLock<Mutex<Global>> = OnceLock::new();
-    G.get_or_init(|| Mutex::new(Global { clock: None, out: None, ticker: false }))
+    G.get_or_init(|| Mutex::new(Global { clock: None, out: None, lobby: false, ticker: false }))
 }
 type Sink = Box<dyn Fn(Report) + Send + Sync>;
 fn sink() -> &'static Mutex<Option<Sink>> { static S: OnceLock<Mutex<Option<Sink>>> = OnceLock::new(); S.get_or_init(|| Mutex::new(None)) }
@@ -144,6 +150,17 @@ pub fn step(game: &str, name: &str, session: Option<&str>, out: &Sender<Value>) 
     let percent = p.unwrap_or(g.clock.as_ref().unwrap().sent.0);
     start_ticker(&mut g);
     percent
+}
+
+/// A step of the lobby's own start, before its first frame: goes to the
+/// host as `lobby_progress` when `out` is given (the host understands it).
+pub fn lobby_step(lobby: &str, name: &str, out: Option<&Sender<Value>>) {
+    // `step` also starts the ticker, which reads `lobby` under the lock.
+    global().lock().unwrap_or_else(|e| e.into_inner()).lobby = out.is_some();
+    match out {
+        Some(out) => { step(lobby, name, None, out); }
+        None => { step(lobby, name, None, &std::sync::mpsc::channel().0); }
+    }
 }
 
 /// A renderer section ended (render::startup_profile's marks).
@@ -233,8 +250,15 @@ fn normalize(text: &str) -> String {
 }
 
 fn send(g: &Global, percent: &u32, label: &str) {
-    let (Some(out), Some(session)) = (&g.out, g.clock.as_ref().and_then(|c| c.session.as_ref())) else { return };
-    let _ = out.send(json!({"type":"progress", "session":session, "percent":percent, "text":label}));
+    let session = g.clock.as_ref().and_then(|c| c.session.as_deref());
+    if let (Some(out), Some(m)) = (&g.out, message(g.lobby, session, *percent, label)) { let _ = out.send(m); }
+}
+
+/// What the host reads. The step is `label`: it was `text` until 22 December
+/// 2026, which the desktop host ignored, so its room only said "Preparing game".
+fn message(lobby: bool, session: Option<&str>, percent: u32, label: &str) -> Option<Value> {
+    if lobby { return Some(json!({"type":"lobby_progress", "percent":percent, "label":label})); }
+    Some(json!({"type":"progress", "session":session?, "percent":percent, "label":label}))
 }
 
 #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
@@ -289,20 +313,23 @@ impl Clock {
         }
     }
     fn expected_ms(&self, key: &str) -> Option<f64> { self.expected.iter().find(|e| e.0 == key).map(|e| e.1) }
-    /// The step running now, by the expected order: the first expected
-    /// step after the last one done that has not happened yet; a renderer
-    /// section runs inside the current step, any other expected step that
-    /// did not come this time is skipped for the step announced now.
+    /// The step running now, by the expected order. A renderer section runs
+    /// inside the step announced now and is learned right before it, since it
+    /// ends first: the announced step's own sections come first, then the
+    /// step itself. Expected steps before those did not come this time.
+    /// (Until 22 December 2026 those sections counted as skipped, so a learned
+    /// load stood still through the shader compile.)
     fn running(&self) -> Option<&(String, f64)> {
         let last = self.done.iter().rev().find_map(|d| self.expected.iter().position(|e| e.0 == d.0));
-        let from = last.map_or(0, |i| i + 1).min(self.expected.len());
-        let next = self.expected[from..].iter().find(|e| self.done.iter().all(|d| d.0 != e.0));
+        let mut from = last.map_or(0, |i| i + 1).min(self.expected.len());
         let current = self.current.as_ref().map(|c| c.0.as_str());
         let announced = current.and_then(|k| self.expected.iter().position(|e| e.0 == k));
-        // Sections expected before the step announced now did not come (a
-        // renderer made ahead): skipped too.
-        let past = announced.is_some_and(|i| i > from && self.done.iter().all(|d| Some(d.0.as_str()) != current));
-        if !past && next.is_some_and(|n| n.0.starts_with(SCENE) || Some(n.0.as_str()) == current) { return next; }
+        if let Some(i) = announced.filter(|i| *i > from) {
+            let own = self.expected[from..i].iter().rev().take_while(|e| e.0.starts_with(SCENE)).count();
+            from = i - own;
+        }
+        let next = self.expected[from..].iter().find(|e| self.done.iter().all(|d| d.0 != e.0));
+        if next.is_some_and(|n| n.0.starts_with(SCENE) || Some(n.0.as_str()) == current) { return next; }
         announced.map(|i| &self.expected[i]).or(next)
     }
     /// The bar now: 0..=99 and a label.
@@ -448,13 +475,28 @@ mod tests {
     }
 
     #[test]
-    fn sections_that_do_not_come_are_skipped() {
-        let mut c = clock(&[("building the scene", 100.0), ("scene/shade_pipeline", 8000.0), ("preparing explosions", 1000.0)]);
+    fn steps_that_do_not_come_are_skipped() {
+        let mut c = clock(&[("dressing the people", 500.0), ("scene/shade_pipeline", 8000.0), ("building the scene", 100.0), ("preparing explosions", 1000.0)]);
         c.current = Some(("building the scene".into(), 0.0));
-        assert_eq!(c.running().unwrap().0, "building the scene");
+        assert_eq!(c.running().unwrap().0, "scene/shade_pipeline", "nobody to dress");
         c.end_current(100.0);
         c.current = Some(("preparing explosions".into(), 100.0));
         assert_eq!(c.running().unwrap().0, "preparing explosions", "renderer made ahead: no shaders compiled");
+    }
+
+    #[test]
+    fn a_learned_load_moves_through_its_sections() {
+        // As History::learn stores it: a section ends, so is listed, before
+        // the step it ran in.
+        let mut c = clock(&[("preparing the screen", 1000.0), ("scene/albedo_array", 1000.0), ("scene/shade_pipeline", 7000.0), ("building the scene", 1000.0)]);
+        c.current = Some(("preparing the screen".into(), 0.0));
+        c.end_current(1000.0);
+        c.current = Some(("building the scene".into(), 1000.0));
+        assert_eq!(c.progress(at(&c, 1500.0)), (15, "preparing textures".into()));
+        c.done.push(("scene/albedo_array".into(), 1000.0, 1000.0)); c.boundary = 2000.0;
+        assert_eq!(c.progress(at(&c, 5500.0)), (55, "compiling shaders".into()));
+        c.done.push(("scene/shade_pipeline".into(), 2000.0, 7000.0)); c.boundary = 9000.0;
+        assert_eq!(c.progress(at(&c, 9500.0)), (95, "building the scene".into()));
     }
 
     #[test]
@@ -481,6 +523,13 @@ mod tests {
         assert_eq!(label("scene/shade_pipeline"), Some("compiling shaders"));
         assert_eq!(label("scene/albedo_array#2"), Some("preparing textures"));
         assert_eq!(label("dressing the people"), None);
+    }
+
+    #[test]
+    fn the_host_gets_the_step_as_label() {
+        assert_eq!(message(true, None, 40, "compiling shaders"), Some(json!({"type":"lobby_progress","percent":40,"label":"compiling shaders"})));
+        assert_eq!(message(false, Some("s1"), 40, "x"), Some(json!({"type":"progress","session":"s1","percent":40,"label":"x"})));
+        assert_eq!(message(false, None, 40, "x"), None, "no session yet: nothing to report against");
     }
 
     #[test]

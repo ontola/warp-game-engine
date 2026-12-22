@@ -43,6 +43,16 @@ history yet the clock uses rough defaults from the Mancave.
 The room (`lobbies/game-room/src/host.rs`, `update_loading`) eases toward
 what is reported and creeps at most 3 points past it between reports.
 
+The desktop's Game Room uses the same clock for its own start, before the
+host shows it (`splitscreen_club::lobby::Lobby::loading`): its steps go out
+as `lobby_progress` and move the bar of the Windows launcher's loading
+screen, until the first `lobby_ready`. The host sets
+`GAMENIGHT_LOBBY_PROGRESS=1` when it understands that message.
+
+Compiled pipelines are kept per program in
+`%LOCALAPPDATA%\Warp\Cache\pipelines-v1` (`render::pipeline_cache`). A blob
+over 128 MB is dropped, with a line in the log, and starts over.
+
 `WARP_LOAD_CLOCK=off` goes back to the fixed percentages games pass in.
 
 ## Load times in Sentry

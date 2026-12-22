@@ -299,7 +299,9 @@ impl Lobby {
     }
 
     pub fn connect_with(options: Options, config: splitscreen_club::lobby::Config) -> Result<Self, String> {
-        Self::build(options, Some(splitscreen_club::lobby::Lobby::connect(config)))
+        let client = splitscreen_club::lobby::Lobby::connect(config);
+        client.loading("setting up the room");
+        Self::build(options, Some(client))
     }
 
     fn build(options: Options, client: Option<splitscreen_club::lobby::Lobby>) -> Result<Self, String> {
@@ -823,6 +825,10 @@ impl Lobby {
 impl Game for Lobby {
     fn local_players(&self) -> usize { self.local.len() }
 
+    /// The shell's steps, for the launcher's loading screen (the desktop
+    /// lobby; the browser and Android hosts have no client).
+    fn loading(&mut self, _percent: u32, step: &str) { if let Some(c) = &self.client { c.loading(step); } }
+
     /// 60 fps at (nearly) full resolution in a browser and on a phone.
     /// Chasing 120 dropped the room to 722 of 1200 lines and read blurry
     /// (Joep's Xiaomi, 25 November); on a 120 Hz Mac the browser room chased
@@ -881,6 +887,7 @@ impl Game for Lobby {
         if !self.uploaded || frame.renderer().is_none() {
             self.sheets_dirty = true;
             frame.set_scene(&self.stage.scene, &self.stage.light);
+            if let Some(c) = &self.client { c.loading("furnishing the room"); }
             let mut screen = Screen::new(frame.gpu)?;
             self.stage.upload(frame.gpu, frame.renderer().unwrap(), &mut screen)?;
             self.props.renderer_ready(frame.gpu, frame.renderer().unwrap())?;
