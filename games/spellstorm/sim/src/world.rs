@@ -527,6 +527,27 @@ impl World {
         dir: Vec3,
         ff: f64,
     ) -> f64 {
+        self.hit_with(target, mix, scale, src, dir, ff, false)
+    }
+
+    /// A boss's orb knocked back into it: the orb's own damage, whatever the
+    /// boss resists or drinks (Joep, 20 and 22 Dec: it always hurts, never
+    /// heals, and is no share of the boss's health). A weakness still counts.
+    pub fn hit_back(&mut self, target: Id, mix: &[(El, f64)], scale: f64, src: Option<Id>, dir: Vec3) -> f64 {
+        self.hit_with(target, mix, scale, src, dir, 1.0, true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn hit_with(
+        &mut self,
+        target: Id,
+        mix: &[(El, f64)],
+        scale: f64,
+        src: Option<Id>,
+        dir: Vec3,
+        ff: f64,
+        pierce: bool,
+    ) -> f64 {
         let scale = crate::rules::hit(self, target, src, mix, scale);
         let (src_team, mods) =
             match src.and_then(|s| self.ecs.get::<&Actor>(s).ok().map(|a| (a.team, a.mods))) {
@@ -588,22 +609,24 @@ impl World {
             let n = count * scale * mods.el[e.idx()] * if src_team == Some(WIZARDS) { crate::knobs::spell_damage() } else { 1.0 };
             let eff = e.effect();
             let mult = 1.0 - a.resistance(e);
+            // What its damage meets; its statuses still meet the resistance.
+            let bite = if pierce { mult.max(1.0) } else { mult };
             if eff.dmg > 0.0 {
-                if mult > 1.05 {
+                if bite > 1.05 {
                     a.shown.weak = true;
-                } else if mult < 0.95 {
+                } else if bite < 0.95 {
                     a.shown.resist = true;
                 }
             }
-            if a.heals_from.is_some_and(|h| e.contains(h)) {
+            if !pierce && a.heals_from.is_some_and(|h| e.contains(h)) {
                 heal += eff.dmg * n;
                 continue;
             }
-            if e == El::Void && a.undead {
+            if !pierce && e == El::Void && a.undead {
                 heal += eff.dmg * n * 0.5;
                 continue;
             }
-            let mut d = eff.dmg * n * mult;
+            let mut d = eff.dmg * n * bite;
             if d > top_d {
                 top_d = d;
                 top_el = Some(e);

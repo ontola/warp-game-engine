@@ -3,13 +3,9 @@
 
 use crate::El;
 use crate::balance as b;
-use crate::fx;
+use crate::fx::{self, Ev};
 use crate::world::{Id, Mix, World, flat};
 use glam::{Vec2, Vec3};
-
-/// The share of a boss's health its own orb takes, knocked back into it
-/// (Joep, 20 Dec).
-pub const DEFLECT_BOSS: f64 = 0.035;
 
 /// A monster's bullet. A wizard's swing knocks it back; then it turns gold
 /// and hurts monsters.
@@ -47,6 +43,9 @@ pub struct Globe {
 pub const GLOBE_HEAL: f64 = 30.0;
 pub const GLOBE_MAGNET: f32 = 2.2;
 pub const GLOBE_TAKE: f32 = 0.8;
+/// Seconds between two camera jolts of orbs knocked back into a boss.
+const STRUCK_GAP: f64 = 0.25;
+
 pub const GLOBE_LIFE: f64 = 30.0;
 pub const GLOBE_SLURP: f64 = 0.5;
 
@@ -231,38 +230,39 @@ impl World {
                     "deflect_hits"
                 });
                 let src = bu.src.filter(|&s| self.ecs.contains(s));
-                // A boss's own orb knocked back into it hurts, whatever it
-                // resists (Joep, 20 Dec): a share of its health, a stagger.
                 let boss = bu.hot && self.ecs.get::<&crate::enemy::Enemy>(a).is_ok_and(|e| e.cfg().boss);
+                let dir = bu.vel.normalize();
                 if boss {
-                    let hurt = {
-                        let mut ac = self.am(a);
-                        let d = ac.max_hp * DEFLECT_BOSS;
-                        ac.stun = ac.stun.max(0.3);
-                        ac.take(d);
-                        ac.hurt(d, bu.vel.normalize());
-                        d
-                    };
-                    let _ = hurt;
-                    self.burst(to + Vec3::Y, fx::rgb(1.0, 0.85, 0.35), 30, 6.0, 0.3, None);
-                    self.shake(0.35);
-                    self.sound_power(to, "sword_hit", Some(bu.primary), 2.0);
-                    self.count("deflect_boss");
+                    self.hit_back(a, &bu.mix, bu.scale * bu.power, src, dir);
+                    self.struck_back(a, to, bu.primary);
+                } else {
+                    self.hit(a, &bu.mix, bu.scale * bu.power, src, dir, 1.0);
                 }
-                self.hit(
-                    a,
-                    &bu.mix,
-                    bu.scale * bu.power,
-                    src,
-                    bu.vel.normalize(),
-                    1.0,
-                );
                 self.burst(to, fx::el_c(bu.primary), 8, 3.0, 0.2, None);
                 self.despawn(id);
                 return;
             }
         }
         *self.ecs.get::<&mut Bullet>(id).unwrap() = bu;
+    }
+
+    /// An orb knocked back into a boss lands so the whole couch sees it: a
+    /// flash, a ring and a burst in the orb's colour, a jolt of the camera
+    /// and a heavy blow. A volley coming back is one jolt, not twenty.
+    fn struck_back(&mut self, boss: Id, at: Vec3, el: El) {
+        let c = fx::el_c(el);
+        let at = at.with_y(1.2);
+        self.burst(at, fx::lighten(c, 0.4), 24, 6.0, 0.3, Some(el));
+        if self.time - self.enemy(boss).struck_at < STRUCK_GAP {
+            return;
+        }
+        self.enemy_mut(boss).struck_at = self.time;
+        self.ev(Ev::Flash { at, c: fx::lighten(c, 0.5), size: 2.6, time: 0.22 });
+        self.ev(Ev::LightPop { at, c, energy: 5.0, range: 8.0, time: 0.3 });
+        self.ev(Ev::Ring { at: at.with_y(0.05), c, r: 2.4, time: 0.35 });
+        self.shake(0.35);
+        self.sound_power(at, "sword_hit", Some(el), 2.0);
+        self.count("deflect_boss");
     }
 
     fn globe_step(&mut self, id: Id, dt: f64) {

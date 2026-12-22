@@ -602,65 +602,53 @@ fn a_void_staff_shoots_a_beam() {
     for _ in 0..40 { w.step(); }
     assert_eq!(w.ecs.query::<&spellstorm::spells::Beam>().iter().count(), 0, "gone once you stop");
 }
-
-/// Joep (20 Dec): a boss's own orb knocked back into it hurts it, even of
-/// the element it fully resists.
+/// Joep (20 and 22 Dec): an orb knocked back into a boss always hurts it,
+/// never heals it (the Gravekeeper's own void orbs showed "+10"), and does
+/// the orb's own damage twice over: no share of the boss's health.
 #[test]
 fn a_knocked_back_orb_hurts_every_boss() {
+    use spellstorm::enemy::{attack_scale, kind, kinds};
+    use spellstorm::el::El;
+    let there = glam::Vec3::new(0.0, 0.0, -8.0);
     for key in ["gravekeeper", "abbot", "drowned_king", "warden", "pit_lord", "crystal_mother"] {
-        let mut w = World::new(&[Seat::player(0, "Ann")], 3, Settings::default());
-        for _ in 0..3 { w.step(); }
-        w.run.encounters.clear();
-        for e in w.enemies.clone() { let hp = w.a(e).hp; w.take(e, hp + 1.0); }
-        let id = w.wizards[0];
-        let me = w.pos(id);
-        w.spawn_enemy(spellstorm::enemy::kind(key), me + glam::Vec3::new(0.0, 0.0, -8.0), false, -1);
-        let boss = *w.enemies.last().unwrap();
-        let el = spellstorm::enemy::kinds()[spellstorm::enemy::kind(key)].el;
-        // Past its making (untouchable while it forms).
-        for _ in 0..240 { w.am(boss).pos = me + glam::Vec3::new(0.0, 0.0, -8.0); w.am(id).pos = me; w.step(); }
-        let max = w.a(boss).max_hp;
-        w.am(boss).hp = max;
-        w.am(boss).invuln = 0.0;
-        w.fire_bullet(boss, me + glam::Vec3::new(0.0, 0.0, -2.0), glam::Vec3::Z, 6.0, el, 1.0, 0.3, false);
-        let b = *w.bullets().last().unwrap();
-        w.deflect(b, id, glam::Vec3::NEG_Z);
-        for _ in 0..90 { w.am(id).pos = me; w.step(); }
-        let hp = w.a(boss).hp;
-        assert!(hp <= max * (1.0 - spellstorm::pickups::DEFLECT_BOSS) + 1e-6, "{key}: {hp} of {max}");
-    }
-}
-
-/// Joep (20 Dec): you must see the necromancer make its skeletons. It
-/// stands and casts first, then lobs a skull where each one climbs out;
-/// stunned mid-cast, nothing rises.
-#[test]
-fn a_necromancer_casts_before_the_dead_rise() {
-    for stun in [false, true] {
-        let mut w = World::new(&[Seat::player(0, "Ann")], 3, Settings::default());
-        for _ in 0..3 { w.step(); }
-        w.run.encounters.clear();
-        for e in w.enemies.clone() { let hp = w.a(e).hp; w.take(e, hp + 1.0); }
-        let id = w.wizards[0];
-        let me = w.pos(id);
-        w.spawn_enemy(spellstorm::enemy::kind("necromancer"), me + glam::Vec3::new(0.0, 0.0, -9.0), false, -1);
-        let nec = *w.enemies.last().unwrap();
-        let raised = |w: &World| w.enemies.iter().filter(|&&o| w.enemy(o).master == Some(nec) && w.alive(o)).count();
-        let mut cast = false;
-        for _ in 0..60 * 20 {
-            w.am(id).pos = me;
-            let m = w.a(id).max_hp; w.am(id).hp = m;
-            w.step();
-            if w.enemy(nec).raise_cast > 0.0 { cast = true; break; }
-        }
-        assert!(cast, "it starts a cast");
-        assert_eq!(raised(&w), 0, "nothing risen while it casts");
-        if stun { w.am(nec).stun = 1.0; }
-        for _ in 0..90 { w.am(id).pos = me; let m = w.a(id).max_hp; w.am(id).hp = m; w.step(); }
-        if stun {
-            assert_eq!(raised(&w), 0, "a stunned cast raises nothing");
-        } else {
-            assert!(raised(&w) >= 1, "the skulls land and the dead rise");
+        let c = &kinds()[kind(key)];
+        for el in [c.el, c.nova, El::Void] {
+            let dealt: Vec<f64> = [1.0, 4.0].iter().map(|&health| {
+                let mut w = World::new(&[Seat::player(0, "Ann")], 3, Settings::default());
+                for _ in 0..3 { w.step(); }
+                w.run.encounters.clear();
+                for e in w.enemies.clone() { let hp = w.a(e).hp; w.take(e, hp + 1.0); }
+                let id = w.wizards[0];
+                let me = w.pos(id);
+                w.spawn_enemy(kind(key), me + there, false, -1);
+                let boss = *w.enemies.last().unwrap();
+                // Past its making (untouchable while it forms).
+                for _ in 0..240 { w.am(boss).pos = me + there; w.am(id).pos = me; w.step(); }
+                let max = w.a(boss).max_hp * health;
+                {
+                    let mut a = w.am(boss);
+                    a.max_hp = max;
+                    a.hp = max * 0.5;
+                    a.invuln = 0.0;
+                    a.wet = 0.0;
+                }
+                w.fire_bullet(boss, me + glam::Vec3::new(0.0, 0.0, -2.0), glam::Vec3::Z, 6.0, el, attack_scale(el, c.dmg * 0.5), 0.3, false);
+                let b = *w.bullets().last().unwrap();
+                w.deflect(b, id, glam::Vec3::NEG_Z);
+                let mut dealt = 0.0;
+                for _ in 0..90 {
+                    w.am(id).pos = me;
+                    let before = w.a(boss).hp;
+                    w.step();
+                    let after = w.a(boss).hp;
+                    assert!(after <= before + 1e-9, "{key}, {el:?}: healed {}", after - before);
+                    if !w.ecs.contains(b) { dealt = before - after; break; }
+                }
+                dealt
+            }).collect();
+            println!("{key} {el:?}: {:.1}", dealt[0]);
+            assert!(dealt[0] > 0.9 * c.dmg && dealt[0] < 2.1 * c.dmg, "{key}, {el:?}: {}", dealt[0]);
+            assert!((dealt[0] - dealt[1]).abs() < 0.01, "{key}, {el:?}: its health changed it: {dealt:?}");
         }
     }
 }

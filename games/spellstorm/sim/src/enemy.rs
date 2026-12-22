@@ -266,6 +266,8 @@ pub struct Enemy {
     /// A necromancer raising the dead: seconds of its cast left (Joep, 20
     /// Dec: you must see that it makes the skeletons).
     pub raise_cast: f64,
+    /// When an orb knocked back into it last jolted the camera (a boss).
+    pub struck_at: f64,
     pub dash_t: f64,
     pub dash_dir: Vec3,
     dash_hit: Vec<Id>,
@@ -323,6 +325,7 @@ impl Default for Enemy {
             boss_add: false,
             raise_t: 5.0,
             raise_cast: 0.0,
+            struck_at: -1.0,
             dash_t: 0.0,
             dash_dir: Vec3::ZERO,
             dash_hit: Vec::new(),
