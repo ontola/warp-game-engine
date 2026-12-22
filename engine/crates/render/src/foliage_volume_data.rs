@@ -409,7 +409,7 @@ fn pack_cell(voxel: &Voxel, cell_size: f32) -> Result<GpuCell, String> {
         || !voxel.roughness.is_finite()
         || !(0.0..=1.0).contains(&voxel.roughness)
         || !voxel.leaf_fraction.is_finite()
-        || !(0.0..=1.0).contains(&voxel.leaf_fraction)
+        || !(0.0..=2.0).contains(&voxel.leaf_fraction)
     {
         return Err("volume cell has invalid optical/material data".into());
     }

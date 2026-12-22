@@ -423,7 +423,7 @@ impl Look {
     /// A paddle blade along each stalk's outer part: wide leaflets close
     /// enough to read as one blade, torn between them as a banana's are.
     pub fn banana() -> Self {
-        Self { wood: [0.07, 0.1, 0.04], needles: [0.08, 0.2, 0.05], brush_needles: 4, needle_length: 0.42, brush_spread: 0.3, brush_reach: 0.3,
+        Self { wood: [0.15, 0.21, 0.07], needles: [0.08, 0.2, 0.05], brush_needles: 4, needle_length: 0.42, brush_spread: 0.3, brush_reach: 0.3,
             needle_width: 0.01, brush_round: 0.2, tip_spread: 0.2, twigs: 0, ball: 1.0, flat: 1.0, limb_bark: 0.5, leaf: 1.0, wood_share: 0.25, pinnate: 1.2, joined: 1.0, bark: 1.0 }
     }
 }
@@ -886,7 +886,9 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
         // Bark is never metal: the word carries its kind.
         metal: if plate > 0.0 { look.bark } else { 0.0 },
     };
-    let needles = Material { tint: look.needles, layer: -1, roughness: 0.8, flags: THIN_FOLIAGE | TWO_SIDED, scale: 1.0, metal: 0.0 };
+    let needles = Material { tint: look.needles, layer: -1, roughness: 0.8, flags: THIN_FOLIAGE | TWO_SIDED, scale: 1.0,
+        // Broad leaves pass more light than needles (shade.wgsl broad_leaf).
+        metal: if look.leaf > 0.0 { 1.0 } else { 0.0 } };
     let geometry = parts.stems.iter().chain(std::iter::once(&parts.collar)).chain(&parts.tufts).cloned().collect();
     let parameters = Parameters { seed, archetype: Archetype::ConiferTwig, growth: 1.0, season: 0.5, density: placed.max(1) as u32 };
     let assembly = Assembly::from_parts(parameters, geometry, branches, instances, vec![bark(0.10), needles, bark(0.0), bark(0.035)], limits)?;

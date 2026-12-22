@@ -354,14 +354,17 @@ fn shade_voxel(px: vec2<i32>, size: vec2<u32>, dir: vec3<f32>, depth: f32) {
     let hit = view.inv_view_proj * vec4<f32>(ndc, depth, 1.0);
     let p = hit.xyz / hit.w;
     let dist = distance(p, view.cam.xyz);
-    // voxel_splat_gbuffer: albedo, roughness and leaf fraction (unorm8), the
+    // voxel_splat_gbuffer: albedo, roughness and half the leaf fraction (unorm8), the
     // octahedral normal, projected front/back sun cosines, local sun
     // transmittance and ground-cover flag (unorm8 each).
     let g = textureLoad(voxel_surface, px, 0);
     let base = vec3<f32>(unpack2x16float(g.x), unpack2x16float(g.y & 0xffffu).x);
     let n = oct_decode(unpack2x16snorm(g.z));
     let rough = clamp(f32((g.y >> 16u) & 255u) / 255.0, 0.04, 1.0);
-    let leaf = f32(g.y >> 24u) / 255.0;
+    // 0 wood, 1 needles, 2 broad leaves (thin_foliage_lighting).
+    let leaf_kind = f32(g.y >> 24u) / 127.5;
+    let leaf = min(leaf_kind, 1.0);
+    let broad = max(leaf_kind - 1.0, 0.0);
     let optical = unpack4x8unorm(g.w);
     let marched = optical.z;
     let ground = optical.w > 0.5;
@@ -422,7 +425,7 @@ fn shade_voxel(px: vec2<i32>, size: vec2<u32>, dir: vec3<f32>, depth: f32) {
     // A cell's leaves are needle brushes: their own needles shade each other below
     // the cell size, as NEEDLE_BRUSH_OWN does for the mesh (outside the shadow
     // strength, like the mesh). Bark (leaf 0) keeps full sun.
-    let brush_own = mix(1.0, NEEDLE_BRUSH_OWN, leaf * VOXEL_LEAF_PARITY);
+    let brush_own = mix(1.0, NEEDLE_BRUSH_OWN, leaf * VOXEL_LEAF_PARITY * (1.0 - broad));
     shadow *= brush_own;
     shadow *= cloud_sun_transmittance(p, l, light.clouds, light.cloud_motion);
     let sun_e = light.sun_color.rgb * light.sun_dir.w * shadow;
@@ -442,14 +445,14 @@ fn shade_voxel(px: vec2<i32>, size: vec2<u32>, dir: vec3<f32>, depth: f32) {
     // 60 % of the leaves' sky light (forest_ladder, sun_lux=0).
     let contact = contact_visibility(p + n * 0.025, n, refl, 0xffffffffu);
     let incoming_sky = mix(sky_vis, raw.x, foliage);
-    let bounce = surface_bounce(incoming_sky, shadow, leaf);
-    let front = (sky_irradiance(n) * sky_vis + bounce * (1.0 - sky_vis)) * contact.x;
-    let back = (sky_irradiance(-n) * back_sky_vis + bounce * (1.0 - back_sky_vis)) * contact.x;
+    let bounce = surface_bounce(select(mix(raw.x, 0.5 * (raw.x + raw.y), foliage), sky_vis, ground), shadow);
+    let front = (sky_irradiance(n) * sky_vis + bounce * canopy_bounce(n.y, broad, access) * (1.0 - sky_vis)) * contact.x;
+    let back = (sky_irradiance(-n) * back_sky_vis + bounce * canopy_bounce(-n.y, broad, access) * (1.0 - back_sky_vis)) * mix(contact.x, 1.0, broad);
     let spec_contact = mix(contact.y, contact.x, smoothstep(0.08, 0.6, rough));
     let env = mix(bounce / PI, environment(refl, rough, bounce), incoming_sky) * spec_contact;
     let ndl = dot(n, l);
     let incident = mix(max(vec2<f32>(ndl, -ndl), vec2<f32>(0.0)), optical.xy, foliage);
-    let response = thin_foliage_lighting(base, n, v, rough, leaf, leaf, sun_e, front, back, env, incident);
+    let response = thin_foliage_lighting(base, n, v, rough, leaf_kind, leaf, sun_e, front, back, env, incident);
     var rad = response.direct + response.indirect + response.specular;
     let style = styled_light(-1, 512u, p, n, base, rad, shadow);
     rad = apply_distance_fog(style.radiance, dist, dir);
@@ -867,6 +870,15 @@ fn transmittance(p: vec3<f32>, dir: vec3<f32>, max_t: f32) -> f32 {
 // the cached directional sky transmittance of each level.
 const CANOPY_SLABS: f32 = 6.0;
 
+// Diffuse light that gets through a canopy of straight-line transmittance t.
+// Leaves stand in clumps with gaps between them (clumping index about 0.6) and
+// pass light on to each other (root of the absorbed share, about 0.87), so deep
+// shade is about the square root of what evenly spread leaves would leave.
+// Everything under the canopy reads this one curve.
+fn canopy_light(t: f32) -> f32 {
+    return mix(sqrt(t), t, t);
+}
+
 // Cached sky transmittance at p (gi.vol_dims.w bit 3): per canopy level,
 // L1 coefficients of the transmittance towards each direction w,
 // T(w) = a0 + dot(b, w), baked by `bake_sky_visibility` whenever a level's
@@ -924,7 +936,7 @@ fn receiver_sky(p: vec3<f32>, n: vec3<f32>, crown: f32) -> f32 {
     v += transmittance(o, normalize(n - t1 * 1.2), 40.0);
     v += transmittance(o, normalize(n + t2 * 1.2), 40.0);
     v += transmittance(o, normalize(n - t2 * 1.2), 40.0);
-    return v / 6.0;
+    return canopy_light(v / 6.0);
 }
 
 // Only glossy surfaces need this longer direction-aware query. A diffuse
@@ -1872,25 +1884,27 @@ fn irradiance_filter_radius(o: u32) -> f32 {
     return radius;
 }
 
-// The sky visible at a needle is a poor estimate of the sky seen by
-// the surrounding leaves that scatter light back towards it. Use the
-// sky illuminance for that return. The receiving hemisphere already
-// weights the return by its blocked fraction. Keep the local estimate
-// for opaque surfaces and interpolate at mixed wood/leaf cells.
-fn surface_bounce(sky_vis: f32, shadow: f32, leaves: f32) -> vec3<f32> {
-    let sky = gi.bounce.w * mix(sky_vis, 1.0, leaves);
+// Light returned by the surroundings, as strong as the sky light that gets
+// here (canopy_light). Leaves, bark and ground share it: with full sky for
+// leaves at any depth, low plants in deep shade were the brightest green in
+// the picture (Joep, 22 December). A leaf passes the mean of its two sides.
+fn surface_bounce(sky_vis: f32, shadow: f32) -> vec3<f32> {
+    let sky = gi.bounce.w * sky_vis;
     return gi.bounce.rgb * (sky + light.sun_dir.w * max(light.sun_dir.y, 0.0) * shadow);
 }
 
-// A leaf sees its own coarse canopy cell only partway through. Preserve
-// the relief in dense sprays, easing back to measured visibility at gaps.
 // The sky model's lower hemisphere assumes sunlit ground. An open view
 // down a shaded trunk cannot add more sky than reaches it from above.
 fn leaf_sky(front: f32, back: f32, ny: f32) -> vec2<f32> {
-    let t = vec2<f32>(front, back);
-    let access = mix(sqrt(t), t, t);
+    let access = vec2<f32>(front, back);
     let down = max(vec2<f32>(-ny, ny), vec2<f32>(0.0));
     return access - down * max(access - access.yx, vec2<f32>(0.0));
+}
+
+/// Light scattered down through a closed canopy comes mostly from above: a
+/// share for a broad leaf's side facing `n`, its mean over all sides 1.
+fn canopy_bounce(ny: f32, broad: f32, sky: vec2<f32>) -> f32 {
+    return 1.0 + 0.6 * ny * broad * (1.0 - clamp(max(sky.x, sky.y), 0.0, 1.0));
 }
 
 fn sky_irradiance(n: vec3<f32>) -> vec3<f32> {
@@ -2899,6 +2913,12 @@ fn vnoise(p: vec2<f32>) -> f32 {
     return mix(mix(hash2(i), hash2(i + vec2<f32>(1.0, 0.0)), u.x), mix(hash2(i + vec2<f32>(0.0, 1.0)), hash2(i + vec2<f32>(1.0, 1.0)), u.x), u.y);
 }
 
+/// How much a thin-foliage material is broad leaves (its metal word,
+/// scene.rs THIN_FOLIAGE): 0 needles, 1 a flat blade.
+fn broad_leaf(m: Material) -> f32 {
+    return select(0.0, clamp(m.metal, 0.0, 1.0), FEATURE_FOLIAGE && (m.flags & 512u) != 0u && m.layer == -1);
+}
+
 struct ThinFoliageResponse {direct:vec3<f32>,indirect:vec3<f32>,specular:vec3<f32>};
 // Shared by actual procedural blades and their normal-distribution voxels.
 // A modest diffuse-transmission fraction is a material approximation, not
@@ -2914,7 +2934,12 @@ fn thin_foliage_lighting(base:vec3<f32>,n:vec3<f32>,v:vec3<f32>,rough:f32,leaf_f
     let f0=vec3<f32>(0.04);
     let specular_weight=clamp(env_brdf(f0,rough,max(dot(n,v),1e-4)),vec3<f32>(0.0),vec3<f32>(1.0));
     let budget=clamp(base,vec3<f32>(0.0),vec3<f32>(1.0))*(1.0-specular_weight)/PI;
-    let transmission=0.25*clamp(leaf_fraction,0.0,1.0);
+    // leaf_fraction: 0 wood, 1 needles, above 1 broad leaves, up to 2. A flat
+    // blade passes nearly as much green light as it reflects (Joep, 22
+    // December, against photographs: the undersides were too dark); a needle
+    // is thick.
+    let broad=clamp(leaf_fraction-1.0,0.0,1.0);
+    let transmission=mix(0.25*clamp(leaf_fraction,0.0,1.0),0.45,broad);
     let reflection=1.0-transmission;
     var result:ThinFoliageResponse;
     // Light through a leaf comes out deeper and more saturated than light
@@ -2922,7 +2947,10 @@ fn thin_foliage_lighting(base:vec3<f32>,n:vec3<f32>,v:vec3<f32>,rough:f32,leaf_f
     // going forward: looking toward the sun through a crown it glows
     // (Unreal's two-sided foliage, as Joep asked). A few ALU ops, no pass;
     // the sun's shadow at the leaf already gates it.
-    let deep=budget*clamp(base/max(max(base.r,max(base.g,base.b)),1e-4),vec3<f32>(0.0),vec3<f32>(1.0));
+    // Photographs of backlit banana leaves (22 December): red over green 0.27
+    // to 0.89 and next to no blue. A broad leaf's light turns yellower.
+    let deep=mix(budget*clamp(base/max(max(base.r,max(base.g,base.b)),1e-4),vec3<f32>(0.0),vec3<f32>(1.0)),
+        budget*vec3<f32>(1.4,1.0,0.25),broad);
     let forward=1.0+3.0*pow(max(dot(-v,light.sun_dir.xyz),0.0),6.0);
     // A projected spray represents many leaf orientations. At grazing angles
     // only a fraction of its visible area can reflect the sun coherently.
@@ -2931,7 +2959,7 @@ fn thin_foliage_lighting(base:vec3<f32>,n:vec3<f32>,v:vec3<f32>,rough:f32,leaf_f
     let sun_gloss = ggx_lobe(n, v, light.sun_dir.xyz, rough, f0, f90) * highlight_area;
     result.direct=sun_e*(budget*reflection*incident.x+deep*transmission*forward*incident.y)
         +sun_e*sun_gloss;
-    result.indirect=budget*(reflection*front_irradiance+transmission*back_irradiance);
+    result.indirect=budget*reflection*front_irradiance+mix(budget,deep,broad)*transmission*back_irradiance;
     result.specular=env*specular_weight;
     return result;
 }
@@ -3625,8 +3653,11 @@ fn full_pixel(wid: vec3<u32>, lid: vec3<u32>, local: u32) -> FullPixel {
         skin_facet_reach = 0.5 * (max(sun_side.x, max(sun_side.y, sun_side.z)) - min(sun_side.x, min(sun_side.y, sun_side.z)));
         skin_facet_slack = max(length(p1 - p0), max(length(p2 - p1), length(p0 - p2))) * turn * SKIN_FACET;
     }
-    // Two-sided cards and backfaces face the viewer.
-    if dot(n, dir) > 0.0 && (m.flags & 8u) != 0u && (m.flags & 64u) == 0u {
+    // Two-sided cards and backfaces face the viewer. A broad leaf takes the
+    // side its triangle shows: its normals bend over the blade, and by the
+    // normal alone a leaf seen from just above was lit as its underside.
+    let away = select(dot(n, dir), dot(n, geo_n) * dot(geo_n, dir), broad_leaf(m) > 0.0);
+    if away > 0.0 && (m.flags & 8u) != 0u && (m.flags & 64u) == 0u {
         n = -n;
     }
     // Keep the smooth authored normal before texture relief. Visibility
@@ -3925,8 +3956,9 @@ fn full_material(g: FullPixel) -> FullSurface {
             n = dent.xyz;
         }
     }
-    // Bark's metal word is its kind (scene.rs BARK_LAYER).
-    var metal = select(m.metal * orm.z, 0.0, mat_layer == -3 && (mat_flags & (4608u | 32768u)) == 0u);
+    // Bark's metal word is its kind (scene.rs BARK_LAYER), a leaf's its
+    // breadth (THIN_FOLIAGE).
+    var metal = select(m.metal * orm.z, 0.0, (mat_layer == -3 && (mat_flags & (4608u | 32768u)) == 0u) || (mat_flags & 512u) != 0u);
     var coat = select(0.0, 1.0, (mat_flags & 32u) != 0u);
     var coat_rough = 0.04;
     var coat_n = n;
@@ -4155,7 +4187,9 @@ fn full_light(g: FullPixel, s: FullSurface) {
     if FEATURE_MEADOW && (m.flags&6u)!=0u {meadow_edge=meadow_edge_visibility(p,surface_n,l);}
     // A projected spray already includes the overlap of its source needles.
     // Keep the sub-cell brush extinction for individual needle geometry.
-    let brush_sun = select(NEEDLE_BRUSH_OWN, 1.0, (m.flags & 1u) != 0u);
+    // A broad leaf is drawn whole: no needles inside it shade each other.
+    let broad = broad_leaf(m);
+    let brush_sun = select(mix(NEEDLE_BRUSH_OWN, 1.0, broad), 1.0, (m.flags & 1u) != 0u);
     if procedural_leaf {shadow*=brush_sun;}
     let sun_e = light.sun_color.rgb * light.sun_dir.w * shadow * meadow_edge.y * field_sun;
     let refl = reflect(dir, n);
@@ -4177,7 +4211,9 @@ fn full_light(g: FullPixel, s: FullSurface) {
         return;
     }
     if SHADE_PROBE == 7u { textureStore(out_hdr,px,vec4<f32>(min(base*(0.2+sun*shadow)*sky_vis*contact.x,vec3<f32>(65504.0)),1.0)); return; }
-    let bounce = surface_bounce(sky_vis, shadow, select(0.0, 1.0, procedural_leaf));
+    var leaf_back_sky = sky_vis;
+    if procedural_leaf { leaf_back_sky = receiver_sky(p, -visibility_n, select(0.0, 1.0, voxel_leaf)); }
+    let bounce = surface_bounce(0.5 * (sky_vis + leaf_back_sky), shadow);
     var reflection_vis = sky_vis;
     if coat > 0.0 || rough < 0.55 {
         reflection_vis = reflected_visibility(p, visibility_n, refl);
@@ -4189,15 +4225,15 @@ fn full_light(g: FullPixel, s: FullSurface) {
     if procedural_leaf {
         // Sky through the brush too, as voxels' crown_sky.
         let brush_sky=0.25+0.75*sqrt(brush_sun);
-        let access=leaf_sky(sky_vis,receiver_sky(p,-visibility_n,select(0.0,1.0,voxel_leaf)),visibility_n.y)*brush_sky;
+        let access=leaf_sky(sky_vis,leaf_back_sky,visibility_n.y)*brush_sky;
         let sky_vis=access.x;
         let back_sky_vis=access.y;
-        let front_ambient=(sky_irradiance(n)*sky_vis+bounce*(1.0-sky_vis))*contact.x;
-        let back_ambient=(sky_irradiance(-n)*back_sky_vis+bounce*(1.0-back_sky_vis))*contact.x;
+        let front_ambient=(sky_irradiance(n)*sky_vis+bounce*canopy_bounce(n.y,broad,access)*(1.0-sky_vis))*contact.x;
+        let back_ambient=(sky_irradiance(-n)*back_sky_vis+bounce*canopy_bounce(-n.y,broad,access)*(1.0-back_sky_vis))*mix(contact.x,1.0,broad);
         let spec_contact=mix(contact.y,contact.x,smoothstep(0.08,0.6,rough));
         let env=mix(bounce/PI,environment(refl,rough,bounce),reflection_vis)*spec_contact;
         let unresolved_leaf = select(0.0, 1.0, (m.flags & 1u) != 0u);
-        let response=thin_foliage_response(base,n,v,rough,1.0,unresolved_leaf,sun_e,front_ambient,back_ambient,env);
+        let response=thin_foliage_response(base,n,v,rough,1.0+broad,unresolved_leaf,sun_e,front_ambient,back_ambient,env);
         direct=response.direct;indirect=response.indirect*occlusion;specular=response.specular;
     } else if FEATURE_GRASS && grass {
         let height=clamp((p.y-inst.r1.w)/max(inst.scale*0.5,1e-4),0.0,1.0);
@@ -4457,12 +4493,20 @@ fn bake_sky_visibility(@builtin(global_invocation_id) gid: vec3<u32>) {
     if any(cell >= gi.vol_dims.xyz) { return; }
     let origin = gi.vol_origins[sky_vis_level.x];
     let p = origin.xyz + (vec3<f32>(cell) + 1.0) * origin.w;
-    let px = transmittance(p, vec3<f32>(1.0, 0.0, 0.0), 50.0);
-    let nx = transmittance(p, vec3<f32>(-1.0, 0.0, 0.0), 50.0);
-    let py = transmittance(p, vec3<f32>(0.0, 1.0, 0.0), 50.0);
-    let ny = transmittance(p, vec3<f32>(0.0, -1.0, 0.0), 50.0);
-    let pz = transmittance(p, vec3<f32>(0.0, 0.0, 1.0), 50.0);
-    let nz = transmittance(p, vec3<f32>(0.0, 0.0, -1.0), 50.0);
+    // Sky light from a side comes from above the horizon. A level ray stayed
+    // between the trunks for its 50 m and then counted as open sky, so low
+    // plants in deep shade saw more sky than the crowns over them. 30 degrees
+    // up is the mean elevation of a side's upper half.
+    let px = canopy_light(transmittance(p, vec3<f32>(0.866, 0.5, 0.0), 50.0));
+    let nx = canopy_light(transmittance(p, vec3<f32>(-0.866, 0.5, 0.0), 50.0));
+    let py = canopy_light(transmittance(p, vec3<f32>(0.0, 1.0, 0.0), 50.0));
+    // Below is ground, and it returns only what reaches it from above. A
+    // streamed world has no heightfield to stop this ray: under a closed
+    // canopy it saw open sky below, which lit leaves on edge and left level
+    // ones no sky at all.
+    let ny = canopy_light(transmittance(p, vec3<f32>(0.0, -1.0, 0.0), 50.0)) * py;
+    let pz = canopy_light(transmittance(p, vec3<f32>(0.0, 0.5, 0.866), 50.0));
+    let nz = canopy_light(transmittance(p, vec3<f32>(0.0, 0.5, -0.866), 50.0));
     let value = vec4<f32>((px + nx + py + ny + pz + nz) / 6.0, (px - nx) * 0.5, (py - ny) * 0.5, (pz - nz) * 0.5);
     for (var k = 0u; k < 8u; k++) {
         let c = cell + vec3<u32>(k & 1u, (k >> 1u) & 1u, k >> 2u);
