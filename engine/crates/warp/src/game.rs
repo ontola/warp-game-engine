@@ -77,6 +77,69 @@ fn fresh_seed(last: u64) -> u64 {
     (x ^ (x >> 31)) % 1_000_000_000 + 1
 }
 
+/// A game's full tier while the low one draws it (`app::web::light_first`).
+#[cfg(target_arch = "wasm32")]
+struct FullTier {
+    behind: app::web::Behind,
+    name: String,
+    /// The scene was rebuilt since: it may need other pipelines.
+    stale: bool,
+    /// When a frame first found the pipelines ready, and the last frame.
+    ready: Option<web_time::Instant>,
+    drawn: Option<web_time::Instant>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl FullTier {
+    /// The game's surface must be installed.
+    fn compile(gpu: &render::Gpu, name: &str, scene: &render::Scene, light: &Lighting, explosions: bool) -> Self {
+        let tier = render::frame::force_forward();
+        render::frame::set_force_forward(false);
+        let behind = app::web::compile_behind(gpu, name, || {
+            let r = render::Renderer::with_generated_streaming(gpu, scene, light, true);
+            r.warm_later_pipelines(gpu);
+            // What the frame that moves to the full tier makes besides.
+            if explosions && let Err(e) = r.prepare_explosions(gpu) { app::web::log(&format!("{name}: explosions on the full tier: {e}")); }
+            r
+        });
+        render::frame::set_force_forward(tier);
+        FullTier { behind, name: name.into(), stale: false, ready: None, drawn: None }
+    }
+}
+
+/// How long the move to the full tier waits for a quiet moment.
+#[cfg(target_arch = "wasm32")]
+const FULL_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Whether this frame moves the game to the full tier. Its pipelines must be
+/// compiled for the scene as it is now, or the browser compiles them in the
+/// frame (Neon Trails: no frames for 32-55 s, 10 December 2026): a scene
+/// rebuilt since compiles in the background again first. The move itself
+/// takes a frame of 0.1 s (Neon Siege) to 0.5 s (Dead Miles), so it waits up to
+/// [`FULL_WAIT`] for one nobody plays: the first, the menu, coming back
+/// from the room.
+#[cfg(target_arch = "wasm32")]
+fn full_now(full: &mut Option<FullTier>, world: &crate::world::World, surface: &GameSurface, menu: bool, frame: &Frame, light: &Lighting) -> bool {
+    let Some(f) = full else { return false };
+    let now = web_time::Instant::now();
+    let first = frame.renderer().is_none();
+    let back = f.drawn.replace(now).is_some_and(|t| now - t > std::time::Duration::from_secs(1));
+    // The first frame marks its own scene for a rebuild too: the one compiled.
+    if (world.rebuild && !first) || !world.added.is_empty() || surface.pending() { f.stale = true; return false; }
+    if !f.behind.ready() { return false; }
+    if f.stale {
+        surface.install();
+        *f = FullTier::compile(frame.gpu, &f.name, &world.scene, light, world.explosions_prepared.is_some());
+        return false;
+    }
+    let ready = *f.ready.get_or_insert(now);
+    if !(first || menu || back || now - ready >= FULL_WAIT) { return false; }
+    app::web::log(&format!("{}: moving to the full renderer", f.name));
+    let _ = app::web::made_since();
+    *full = None;
+    true
+}
+
 pub struct LuaGame {
     pub dir: PathBuf,
     /// A one-file game: its file name in `dir` (the only module).
@@ -93,6 +156,9 @@ pub struct LuaGame {
     /// The renderer made on a helper thread before the first frame
     /// ([`LuaGame::scene_for_renderer`]): that frame only takes it.
     renderer_ahead: Option<render::Renderer>,
+    /// The game draws on the low tier while its full tier compiles.
+    #[cfg(target_arch = "wasm32")]
+    full: Option<FullTier>,
     daylight: Option<render::daylight::DaylightCycle>,
     log: VecDeque<String>,
     pub live: Option<live::Live>,
@@ -260,6 +326,7 @@ impl LuaGame {
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))] watch: None,
             next_id: 1, quit: false, back: false, page_seats: 0, surface: GameSurface::new(dir), trial: None, editor_pages: Default::default(),
             #[cfg(target_arch = "wasm32")] web_audio: None,
+            #[cfg(target_arch = "wasm32")] full: None,
             online: Default::default(), bots_chosen: None, seats_given: (Vec::new(), false) };
         g.surface.install();
         match &over.seats {
@@ -1221,6 +1288,15 @@ impl LuaGame {
         self.renderer_ahead = Some(renderer);
     }
 
+    /// Start compiling the full tier's pipelines for `scene`, which draws on
+    /// the low tier until they are done ([`full_now`]).
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn compile_full(&mut self, gpu: &render::Gpu, name: &str, scene: &render::Scene, light: &Lighting) {
+        self.surface.install();
+        let explosions = api::lock(&self.core).world.explosions_prepared.is_some();
+        self.full = Some(FullTier::compile(gpu, name, scene, light, explosions));
+    }
+
     fn attach_plants(&mut self) {
         let mut lines = Vec::new();
         let mut sky_again = false;
@@ -1756,7 +1832,11 @@ impl Game for LuaGame {
             c.world.rebuild = true;
             steps.push(format!("people {} ms", t.elapsed().as_millis()));
         }
-        let rebuild = std::mem::take(&mut c.world.rebuild) || frame.renderer().is_none();
+        #[cfg(target_arch = "wasm32")]
+        let full = full_now(&mut self.full, &c.world, &self.surface, self.menu.is_some(), frame, &light);
+        #[cfg(not(target_arch = "wasm32"))]
+        let full = false;
+        let rebuild = std::mem::take(&mut c.world.rebuild) || frame.renderer().is_none() || full;
         if rebuild {
             #[cfg(target_arch = "wasm32")]
             render::startup_profile::force(true);
@@ -1775,7 +1855,11 @@ impl Game for LuaGame {
             // thread from the next frame on. The low tier has no shade
             // pipelines to make apart: its surface goes in with the rebuild.
             let mid_game = !cfg!(target_arch = "wasm32") && frame.renderer().is_some_and(|r| !r.low_tier());
-            if let Some(r) = ahead {
+            if full {
+                #[cfg(target_arch = "wasm32")]
+                self.surface.install();
+                frame.set_scene_full(&c.world.scene, &light);
+            } else if let Some(r) = ahead {
                 frame.set_renderer(r);
             } else if mid_game && self.surface.busy() {
                 self.surface.defer();
@@ -1790,7 +1874,7 @@ impl Game for LuaGame {
                 frame.set_scene(&c.world.scene, &light);
             }
             self.sky_upload = None;
-            steps.push(format!("scene {} ms", t.elapsed().as_millis()));
+            steps.push(format!("{} {} ms", if full { "full renderer" } else { "scene" }, t.elapsed().as_millis()));
             // A browser build has no KERN_STARTUP_PROFILE: name the slow parts.
             #[cfg(any(target_arch = "wasm32", target_os = "android"))]
             if let Some(p) = frame.renderer().and_then(|r| r.startup_profile()) && p.total_cpu_ms >= 500.0 {
@@ -1880,6 +1964,11 @@ impl Game for LuaGame {
         if let Some(line) = surface_line { self.say(line); }
         if let Some(line) = late { self.say(line); }
         if (loading || cfg!(target_arch = "wasm32")) && !steps.is_empty() { self.say(format!("{} loading: {}", app::manners::stamp(), steps.join(", "))); }
+        #[cfg(target_arch = "wasm32")]
+        if full {
+            let made = app::web::made_since();
+            if !made.is_empty() { self.say(format!("the move to the full renderer compiled: {}", made.join(", "))); }
+        }
         let hud = self.hud(frame.size);
         if std::mem::take(&mut self.ready_due) && let Some(p) = self.party.as_mut() { p.ready(); }
         Ok(Draw { cameras, light, hud })

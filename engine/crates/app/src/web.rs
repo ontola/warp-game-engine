@@ -963,6 +963,44 @@ pub async fn prewarm_with<T>(gpu: &render::Gpu, name: &str, build: impl FnOnce()
     Some(kept)
 }
 
+/// The pipelines the browser was asked for since the last call that it had
+/// not made before: each one a compile in the frame that needed it.
+pub fn made_since() -> Vec<String> { wgpu::webgpu::made_labels() }
+
+/// Pipelines compiling behind a scene that already draws with others
+/// ([`compile_behind`]).
+pub struct Behind {
+    kept: Rc<RefCell<Option<wasm_bindgen::JsValue>>>,
+}
+
+impl Behind {
+    /// They are all compiled: a renderer made now finds them.
+    pub fn ready(&self) -> bool { self.kept.borrow().is_some() }
+}
+
+/// [`prewarm_with`] without waiting: `build` runs now with stand-in
+/// pipelines and the browser compiles them while the caller goes on. No
+/// progress is shown. Hold what this returns until the real pipelines are
+/// made (the browser forgets a cached pipeline with its last user).
+pub fn compile_behind<T>(gpu: &render::Gpu, name: &str, build: impl FnOnce() -> T) -> Behind {
+    let t = Instant::now();
+    wgpu::webgpu::set_prewarm(true); render::frame::set_pipelines_only(true);
+    let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    drop(build());
+    drop(scope.pop());
+    wgpu::webgpu::set_prewarm(false); render::frame::set_pipelines_only(false);
+    let (all, n) = wgpu::webgpu::prewarm_take();
+    log(&format!("{name}: full renderer compiling in the background, {n} pipelines (stand-ins made in {:.0} ms)", t.elapsed().as_secs_f32() * 1000.0));
+    let kept = Rc::new(RefCell::new(None));
+    let (done, name, t) = (kept.clone(), name.to_string(), Instant::now());
+    spawn(async move {
+        let all = wasm_bindgen_futures::JsFuture::from(all).await.unwrap_or(wasm_bindgen::JsValue::UNDEFINED);
+        log(&format!("{name}: full renderer compiled in {:.0} ms", t.elapsed().as_secs_f32() * 1000.0));
+        *done.borrow_mut() = Some(all);
+    });
+    Behind { kept }
+}
+
 use wgpu::webgpu::now_ms;
 
 thread_local! {
@@ -1094,14 +1132,14 @@ pub fn game_compact() -> bool {
     }
 }
 
-/// The room on the low tier (graphics-tiers.md: the forward renderer, as the
-/// phone hosts draw it): everywhere but a GPU the browser names as NVIDIA or
-/// AMD. It keeps the room smooth at full resolution on Apple and integrated
-/// GPUs and in Firefox, which names none (Joep, 7 December 2026: "smooth on
-/// all hardware, not too low res"; an M1 in Zen drew ~3200 lines). Games
-/// keep their own tier. `?graphics=high` (or `?tier=full`) the full one.
-fn room_forward() -> bool {
-    if IN_GAME.with(std::cell::Cell::get) { return false; }
+/// The room stays on the low tier (graphics-tiers.md: the forward renderer,
+/// as the phone hosts draw it): everywhere but a GPU the browser names as
+/// NVIDIA or AMD. It keeps the room smooth at full resolution on Apple and
+/// integrated GPUs and in Firefox, which names none (Joep, 7 December 2026:
+/// "smooth on all hardware, not too low res"; an M1 in Zen drew ~3200
+/// lines). Games keep their own tier. `?graphics=high` (or `?tier=full`)
+/// the full one.
+fn room_stays_forward() -> bool {
     match query_param("tier").as_deref() {
         Some("full") => return false,
         Some("low") => return true,
@@ -1109,6 +1147,25 @@ fn room_forward() -> bool {
     }
     if crate::graphics::chosen() == Some(Level::High) { return false; }
     adapter() != Adapter::Discrete
+}
+
+/// Whether the room and the games that can be drawn on the low tier start on
+/// it where they end up on the full one, which compiles meanwhile
+/// ([`compile_behind`]): on an RTX 5070 Ti in Chrome the full tier's first
+/// start took 13 s for the room and 18-36 s for Neon Siege and Neon Trails,
+/// the low one's 3.4 s and 0.4-2 s (December 2026). Not in Firefox, which
+/// compiles on the thread that draws. `?tier=full` or `?light_first=off`
+/// waits for the full tier.
+pub fn light_first() -> bool {
+    if query_param("light_first").as_deref() == Some("off") || query_param("tier").as_deref() == Some("full") { return false; }
+    prewarm() && !firefox() && !room_stays_forward()
+}
+
+/// The room's frames now draw on the low tier: for good
+/// ([`room_stays_forward`]), or until its full lighting is compiled.
+fn room_forward() -> bool {
+    if IN_GAME.with(std::cell::Cell::get) { return false; }
+    room_stays_forward() || (light_first() && room_shade_later() && ROOM_LIGHTING.get() != RoomLighting::FullActive)
 }
 
 /// The room in Firefox (and Zen) makes its pipelines only when it first
@@ -1377,7 +1434,7 @@ pub fn in_game() -> bool { IN_GAME.with(std::cell::Cell::get) }
 /// could set the global render hooks the room's next renderer reads.
 pub fn room_lighting_settled() -> bool {
     // A forward-only room never schedules the FullActive transition.
-    ROOM_LIGHTING.get() == RoomLighting::FullActive || !room_shade_later() || room_forward() || !prewarm()
+    ROOM_LIGHTING.get() == RoomLighting::FullActive || !room_shade_later() || room_stays_forward() || !prewarm()
 }
 
 /// Opt-ins specific to an intentionally marked local playtest bundle.
@@ -1795,12 +1852,13 @@ impl Shell {
         // the background (a stand-in scene, as above), then swap renderers.
         let lobby_has_renderer = !IN_GAME.get() && live.renderer.is_some();
         if lobby_has_renderer && ROOM_LIGHTING.get() == RoomLighting::Compact
-            && room_shade_later() && !room_forward() && prewarm() && room_steady()
+            && room_shade_later() && !room_stays_forward() && prewarm() && room_steady()
         {
             ROOM_LIGHTING.set(RoomLighting::CompilingFull);
             let t = Instant::now();
             wgpu::webgpu::set_prewarm(true); render::frame::set_pipelines_only(true);
             render::frame::set_force_compact_shade(false);
+            render::frame::set_force_forward(false);
             let scope = live.gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
             let mut stand_in = None;
             let mut frame = Frame { gpu: &live.gpu, size, dt, alpha, split, scene_fps: 0.0, scene_worst_ms: 0.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut stand_in };
