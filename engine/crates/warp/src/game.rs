@@ -1660,6 +1660,9 @@ impl Game for LuaGame {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn beside(&mut self) -> Option<&mut (dyn Game + Send)> { Some(self) }
+
     /// The people; bots need no controls.
     fn local_players(&self) -> usize { self.core().roster.iter().filter(|p| !p.bot && p.remote.is_none()).count().max(1) }
     fn devices(&mut self, devices: &[(app::Device, Controls)]) {

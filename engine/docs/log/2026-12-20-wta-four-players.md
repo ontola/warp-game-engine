@@ -140,3 +140,21 @@ The median is unchanged; p95 while idle or driving rises by about 1 ms, since
 three ticks now share the work. Endpoint jumps and overlaps of distant walkers
 stayed the same over 88 refreshes. Jumps of up to 1 m exist in both versions
 once events force refreshes.
+
+## First 4K tour on the ManCave (22 December)
+
+f5007b1, before the pedestrian change: 3840x2160 native, four players, RTX
+5070 Ti, one run, p50 / p99 ms. CI used up to 4.7 cores in the first seconds
+of idle, and a cargo build may overlap the end.
+
+| phase | GPU | CPU frame | tick | render encode | game draw |
+| --- | --- | --- | --- | --- | --- |
+| idle | 15.4 / 17.1 | 13.2 / 24.0 | 4.0 / 14.4 | 6.4 / 9.6 | 2.3 / 3.4 |
+| fight | 15.6 / 16.6 | 15.4 / 26.5 | 6.1 / 17.1 | 6.7 / 9.4 | 2.3 / 2.7 |
+| mixed | 13.4 / 14.7 | 16.3 / 26.3 | 6.2 / 16.0 | 7.0 / 11.6 | 2.6 / 3.1 |
+| drive | 12.3 / 12.7 | 15.9 / 26.1 | 5.8 / 17.7 | 6.9 / 9.3 | 2.7 / 3.2 |
+
+A window on a 4K screen starts from 1440p, so there the GPU has less to do and
+the CPU is the first limit. Nearly every tick above 9 ms is one pedestrian
+refresh, 24 ticks apart. The tick and the encoding do not need each other, so
+the tick now runs beside it (`Game::beside`); not yet measured on the ManCave.
