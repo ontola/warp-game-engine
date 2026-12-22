@@ -219,7 +219,7 @@ fn main(){if let Err(error)=run(){eprintln!("receiver shadow demand: {error}");s
         let wide=scene.instances.last().unwrap();assert_eq!(wide.category(),GeometryCategory::Terrain);assert!(wide.sphere[3]>450.);
         assert_eq!(wide.cluster_count,7);assert!(scene.clusters[wide.first_cluster as usize..][..wide.cluster_count as usize].iter().all(|c|c.cull[3]<4.));
         let cam=camera(Vec3::new(0.,7.,14.),Vec3::new(0.,0.,-7.));
-        let p=Mat4::perspective_infinite_reverse_rh(cam.fov_y,W as f32/H as f32,cam.near)*Mat4::look_at_rh(cam.pos,cam.target,Vec3::Y);
+        let p=glam::Mat4::perspective_infinite_reverse_rh(cam.fov_y,W as f32/H as f32,cam.near)*glam::Mat4::look_at_rh(cam.pos,cam.target,Vec3::Y);
         let s=scene.instances[blocker as usize].sphere;let q=p.project_point3(Vec3::from_slice(&s[..3]));assert!(q.x>1.);
     }
     #[test]fn requested_depth_oracle_ignores_only_unrequested_tiles() {

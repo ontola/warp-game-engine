@@ -16,6 +16,8 @@ fn load_city(folder: &Path) -> LuaGame {
         None,
     ).unwrap();
     game.echo = false;
+    // Logic tests drive the controls the mission shots would pause.
+    game.luau("state.cutscenes=false").unwrap();
     tick(&mut game, [Controls::default(); 2], 2);
     game
 }
@@ -218,6 +220,8 @@ fn muzzle_flashes_follow_each_of_four_guns_and_release_their_street_light_slots(
         None,
     ).unwrap();
     game.echo = false;
+    // Logic tests drive the controls the mission shots would pause.
+    game.luau("state.cutscenes=false").unwrap();
     game.tick(&[Controls::default(); 4]);
     check(&mut game, r#"
         local guns={"pistol","uzi","shotgun","launcher"}

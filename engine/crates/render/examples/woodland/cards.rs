@@ -975,7 +975,7 @@ fn source_preserves_projected_wood_and_blades() {
             let world = poses[instance.branch as usize] * instance.rest;
             assert!(world.abs_diff_eq(reference.0, 1e-5));
         }
-        let source = CookedPlant::cook_source(&fitted).unwrap();
+        let source = render::vegetation_asset::CookedPlant::cook_source(&fitted).unwrap();
         let stats = source.stats();
         assert_eq!(stats.placements, high.instances.len());
         assert_eq!(stats.expanded_source_triangles, high.triangles());
