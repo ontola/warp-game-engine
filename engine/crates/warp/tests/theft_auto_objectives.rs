@@ -13,6 +13,8 @@ fn two_seats() -> LuaGame {
         None,
     ).unwrap();
     game.echo = false;
+    // Logic tests drive the controls the mission shots would pause.
+    game.luau("state.cutscenes=false").unwrap();
     tick(&mut game, 2);
     game
 }
@@ -48,6 +50,8 @@ fn street_enforcement_uses_one_booking_per_citizen_and_one_fine_per_vehicle() {
         players: Some(2), fresh: true, ..Default::default()
     }, None).unwrap();
     game.echo = false;
+    // Logic tests drive the controls the mission shots would pause.
+    game.luau("state.cutscenes=false").unwrap();
     tick(&mut game, 3);
     eval(&mut game, r#"
         local p=state.fleet.players[1]
@@ -140,6 +144,8 @@ fn arrest_takes_only_the_responsible_officer_upstairs_and_counts_new_deaths() {
         players: Some(2), fresh: true, ..Default::default()
     }, None).unwrap();
     game.echo = false;
+    // Logic tests drive the controls the mission shots would pause.
+    game.luau("state.cutscenes=false").unwrap();
     tick(&mut game, 2);
     game.core().views = vec![[0.,0.,640.,720.], [640.,0.,640.,720.]];
     eval(&mut game, "world.place(state.fleet.players[2].body,vector.create(7.3,.98,11))");
@@ -237,6 +243,8 @@ fn undercover_meets_the_don_and_finishes_both_waves_in_the_air_before_opting_int
         players: Some(2), fresh: true, ..Default::default()
     }, None).unwrap();
     game.echo = false;
+    // Logic tests drive the controls the mission shots would pause.
+    game.luau("state.cutscenes=false").unwrap();
     tick(&mut game, 2);
     undercover(&mut game);
     // One crew member can finish the mission while the other stays outside.
@@ -494,6 +502,8 @@ fn flight_recovery_marks_a_spare_and_waits_for_a_clear_pad() {
         players: Some(2), fresh: true, ..Default::default()
     }, None).unwrap();
     game.echo = false;
+    // Logic tests drive the controls the mission shots would pause.
+    game.luau("state.cutscenes=false").unwrap();
     tick(&mut game, 3);
     undercover(&mut game);
     eval(&mut game, r#"
@@ -531,6 +541,8 @@ fn private_lounge_finishes_without_input_and_plays_once() {
         players: Some(1), fresh: true, ..Default::default()
     }, None).unwrap();
     game.echo = false;
+    // Logic tests drive the controls the mission shots would pause.
+    game.luau("state.cutscenes=false").unwrap();
     let solo = |game: &mut LuaGame, count: usize| {
         for _ in 0..count { game.tick(&[Controls::default()]); }
         assert!(game.errors().is_empty(), "{:?}", game.errors());

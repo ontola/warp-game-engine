@@ -22,6 +22,8 @@ fn patrol() -> LuaGame {
     let options = Overrides { players: Some(2), fresh: true, ..Default::default() };
     let mut game = LuaGame::load(&dir, &options, None).unwrap();
     game.echo = false;
+    // Logic tests drive the controls the mission shots would pause.
+    game.luau("state.cutscenes=false").unwrap();
     tick(&mut game, 3);
     eval(&mut game, r#"
         local p=state.fleet.players[1]

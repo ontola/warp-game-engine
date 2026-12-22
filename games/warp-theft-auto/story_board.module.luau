@@ -7,6 +7,7 @@ local duty = require("duty")
 local station = require("station")
 local board = {warm=missions.warm}
 local rally = require("story_rally")
+local shots = require("mission_shots")
 local cases = {"bank","air","beat","beat"}
 local examples = {[5]=passenger,[6]=race,[7]=rally}
 board.titles = {"Bank Run","Air Support","Walking the Beat","Next street call",passenger.title,race.title,rally.title,"Undercover at the Tower","Harbor dispatch"}
@@ -32,6 +33,7 @@ function board.start(state, definition, owner)
 	board.clear(state)
 	state.storyCast, state.story = cast, active
 	state.storyBoard.owner = nil
+	shots.storyStart(state, active)
 	return active.title
 end
 
@@ -69,7 +71,7 @@ function board.input(state, input)
 				else
 					board.clear(state)
 					if cases[menu.choice] then
-						duty.start(state,cases[menu.choice])
+						duty.start(state,cases[menu.choice],menu.choice==4)
 						if menu.choice==4 then state.job.nextCall=0 end
 					elseif menu.choice==8 then state.job.intro=opening.new(state.city) end
 					menu.owner = nil
@@ -93,7 +95,9 @@ end
 
 function board.tick(state, dt, input)
 	if not state.story then return end
+	local before = state.story.status
 	missions.tick(state.story, state.fleet, state.storyCast, dt, input)
+	if before == "active" and state.story.status ~= "active" then shots.storyEnd(state, state.story) end
 end
 
 return board

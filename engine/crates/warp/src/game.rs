@@ -116,6 +116,8 @@ pub struct LuaGame {
     running_for: u32,
     /// A `prepare` was handled; tell the host ready after the next frame.
     ready_due: bool,
+    /// A view had depth of field last frame (`camera.set` f_stop).
+    lens_open: std::cell::Cell<bool>,
     /// A window shell reported startup ([`app::Game::loading`]).
     windowed: bool,
     /// Ticks seen, for the file checks (the game's own tick stops while paused).
@@ -256,7 +258,7 @@ impl LuaGame {
         if single.is_none() { host.enable_libraries(); }
         crate::kit::install(&mut host);
         let mut g = LuaGame { dir: dir.to_path_buf(), single: single.clone(), seed: cfg.seed, fresh, cfg, host, core, inited: BTreeSet::new(), light: Lighting::default(), applied_sky: None, sky_upload: None, renderer_ahead: None, daylight: None,
-            log: VecDeque::new(), live: None, live_logs: None, default_sky, echo: true, party: None, pad_seats: Vec::new(), menu: None, menu_stick: 0.0, running_for: 0, ready_due: false, windowed: false, polls: 0,
+            log: VecDeque::new(), live: None, live_logs: None, default_sky, echo: true, party: None, pad_seats: Vec::new(), menu: None, menu_stick: 0.0, running_for: 0, ready_due: false, lens_open: Default::default(), windowed: false, polls: 0,
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))] watch: None,
             next_id: 1, quit: false, back: false, page_seats: 0, surface: GameSurface::new(dir), trial: None, editor_pages: Default::default(),
             #[cfg(target_arch = "wasm32")] web_audio: None,
@@ -1851,6 +1853,10 @@ impl Game for LuaGame {
             c.world.explosions_prepared = Some(true);
             steps.push(format!("explosions {} ms", t.elapsed().as_millis()));
         }
+        if c.world.lens_prepared.is_some_and(|prepared| rebuild || !prepared) {
+            r.prepare_depth_of_field(frame.gpu);
+            c.world.lens_prepared = Some(true);
+        }
         let blast_time = c.render_time(frame.alpha) as f32;
         let blast_lights = if let Some(explosions) = &mut c.world.explosions {
             if rebuild { explosions.renderer_replaced(); }
@@ -1869,13 +1875,20 @@ impl Game for LuaGame {
             let c = &mut *c;
             c.humans.draw_for_views(frame.gpu, r, &mut c.world.scene, frame.alpha, &level_views)?;
         }
-        let mut seen: Vec<(usize, Cam)> = c.roster.iter().filter_map(|p| p.view.map(|v| (v, p.cam_prev.towards(&p.cam, frame.alpha)))).collect();
+        let mut seen: Vec<(usize, Cam, crate::api::Lens)> = c.roster.iter().filter_map(|p| p.view.map(|v| (v, p.cam_prev.towards(&p.cam, frame.alpha), p.lens))).collect();
         // Players sharing a view: the first one's camera.
-        seen.sort_by_key(|(v, _)| *v);
-        seen.dedup_by_key(|(v, _)| *v);
-        if seen.is_empty() { seen.push((0, Cam::default())); }
+        seen.sort_by_key(|(v, _, _)| *v);
+        seen.dedup_by_key(|(v, _, _)| *v);
+        if seen.is_empty() { seen.push((0, Cam::default(), Default::default())); }
         seen.truncate(shown);
-        let cameras = seen.into_iter().map(|(_, k)| k).map(|k| Camera { pos: k.pos, target: k.target, fov_y: k.fov.to_radians(), near: k.near }).collect();
+        // One lens per view, in view order. Nothing is allocated until a
+        // script opens an aperture; closing every lens skips the passes.
+        let lenses: Vec<_> = seen.iter().map(|(_, _, l)| l.settings()).collect();
+        let open = lenses.iter().any(|l| l.active());
+        if open || self.lens_open.replace(open) {
+            r.set_depth_of_field(frame.gpu, &lenses);
+        }
+        let cameras = seen.into_iter().map(|(_, k, _)| k).map(|k| Camera { pos: k.pos, target: k.target, fov_y: k.fov.to_radians(), near: k.near }).collect();
         drop(c);
         if let Some(line) = surface_line { self.say(line); }
         if let Some(line) = late { self.say(line); }

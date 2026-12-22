@@ -25,6 +25,22 @@ marks the route back to the blue **P** on your own map.
    Follow the pink dots. Arresting an innocent adds a complaint. Frank can
    even fine his own cruiser.
 
+Each case opens with a short film. Bank Run cranes up on the getaway wagon
+idling outside the bank while the alarm bell rings, cuts to the driver
+through the side glass, then lands on Frank. Air Support circles the waiting
+Apache and finds the accomplices through a long lens at the docks. Walking
+the Beat orbits the officer on the pavement. When the getaway wagon gives up,
+the camera drops to its front wheel and circles it while **GETAWAY CREW
+BOOKED** comes up. A wreck gets a slow long-lens push instead. Stories open
+and close the same way, and a new street call cuts to the security camera
+that saw it, for officers on foot or standing still. The shots use letterbox
+bars, title cards and a real lens with depth of field. Your controls rest
+while a shot plays (a driver brakes, a pilot hovers). Press **F / Y** to skip
+back to play; each seat skips on its own. The shots live in
+[mission_shots.module.luau](mission_shots.module.luau) and play through
+[director.module.luau](director.module.luau). Logic tests set `state.cutscenes=false` to keep straight play. Render them headless with
+`warp script games/warp-theft-auto games/warp-theft-auto/scripts/mission-shots.json --out OUT`.
+
 Dispatch sends the first street call about 22 seconds into patrol, then
 another every 4½ to 5½ minutes while on duty. Intervene in a shop robbery,
 street robbery, fight, drug deal, graffiti incident or an illegal movie

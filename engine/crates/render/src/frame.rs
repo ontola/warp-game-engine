@@ -5032,6 +5032,13 @@ impl Renderer {
         if let Some(dof)=dof.as_mut() {dof.settings=settings.to_vec();}
     }
 
+    /// Build the depth of field pipelines ahead of the first open lens.
+    pub fn prepare_depth_of_field(&self, gpu: &Gpu) {
+        if self.minimal_forward.is_some() { return; }
+        let mut dof=self.depth_of_field.lock().unwrap();
+        if dof.is_none() { *dof=Some(crate::depth_of_field::Resources::new(gpu)); }
+    }
+
     /// Select an explicit reconstruction mode. Failure keeps the prior mode.
     /// Native allocates no DLSS feature; motion history is optional for blur.
     /// The low tier draws at its output size and refuses any mode but

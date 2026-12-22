@@ -1,0 +1,95 @@
+{
+ "size": [
+  1280,
+  720
+ ],
+ "steps": [
+  {
+   "ticks": 40
+  },
+  {
+   "note": "Bank Run as the pinboard starts it: crane on the wagon, the driver, then Frank.",
+   "cmd": "lua local j=state.job; j.shift='watch'; j.pause=.01; j.nextCase='bank'; j.ledger=j.ledger or {busts=0,tickets=0,donuts=0,solved=0,days=1,complaints=0,calls=0}; j.nextCall=999; state.city.precinct=true",
+   "ticks": 50,
+   "capture": "bank-1-crane.png"
+  },
+  {
+   "ticks": 110,
+   "capture": "bank-2-card.png"
+  },
+  {
+   "ticks": 90,
+   "capture": "bank-3-driver.png"
+  },
+  {
+   "ticks": 70,
+   "capture": "bank-4-frank.png"
+  },
+  {
+   "ticks": 130,
+   "capture": "bank-5-play.png"
+  },
+  {
+   "expect": "/state/director",
+   "equals": {}
+  },
+  {
+   "note": "The wagon gives up: brake to a stop and film it.",
+   "cmd": "lua local c=state.job.chase; local car=state.fleet.vehicles[c.target]; car.escape.running=true; car.escape.stop=true",
+   "ticks": 40,
+   "capture": "takedown-1-wheel.png"
+  },
+  {
+   "ticks": 130,
+   "capture": "takedown-2-card.png"
+  },
+  {
+   "until": "/state/job/shift",
+   "equals": "air",
+   "max_ticks": 900
+  },
+  {
+   "ticks": 60,
+   "capture": "air-1-crane.png"
+  },
+  {
+   "ticks": 150,
+   "capture": "air-2-docks.png"
+  },
+  {
+   "ticks": 160
+  },
+  {
+   "cmd": "lua local j=state.job; j.pause=.01; j.nextCase='beat'",
+   "ticks": 90,
+   "capture": "beat-1-orbit.png"
+  },
+  {
+   "ticks": 160
+  },
+  {
+   "cmd": "lua state.director={}; state.job.nextCall=0",
+   "ticks": 60,
+   "capture": "call-cctv.png"
+  },
+  {
+   "ticks": 200
+  },
+  {
+   "cmd": "story local v = vector.create\nreturn {\n\tid=\"passenger\", title=\"Last Ferry\",\n\tcast={{kind=\"person\",key=\"mara\",name=\"Mara Vale\",look=19,pos=v(8,0,31),yaw=math.pi}},\n\tsteps={\n\t\t{op=\"walk\",person=\"mara\",points={v(8,0,24),v(8,0,17)},speed=1.5,\n\t\t\ttext=\"Meet Mara at the Exchange curb.\"},\n\t\t{op=\"pickup\",person=\"mara\",radius=8,text=\"Stop a car beside Mara and let her board.\"},\n\t\t{op=\"dropoff\",person=\"mara\",pos={place=\"ferryTerminal\",offset={-55.5,1}},radius=7,\n\t\t\ttext=\"Drive Mara to the Harbor curb and stop.\"},\n\t\t{op=\"walk\",person=\"mara\",points={{place=\"ferryTerminal\",offset={-44.5,3}},{place=\"ferryTerminal\",offset={-44.5,14}}},speed=1.7,\n\t\t\ttext=\"See Mara to the ferry entrance.\"},\n\t},\n}",
+   "ticks": 70,
+   "capture": "story-start.png"
+  },
+  {
+   "ticks": 160,
+   "capture": "story-card.png"
+  },
+  {
+   "ticks": 120
+  },
+  {
+   "expect": "/errors",
+   "equals": []
+  }
+ ]
+}

@@ -39,6 +39,22 @@ impl Default for Cam {
     fn default() -> Self { Cam { pos: Vec3::new(0.0, 6.0, 12.0), target: Vec3::new(0.0, 1.0, 0.0), fov: 60.0, near: 0.05 } }
 }
 
+/// A view's optional thin-lens depth of field, set with `camera.set`
+/// (`f_stop`, `focus`, `film`). `f_stop` 0 (the default) keeps it off.
+/// Kept apart from `Cam` so online camera packets stay unchanged.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lens { pub f_stop: f32, pub focus: f32, pub film: f32 }
+
+impl Default for Lens {
+    fn default() -> Self { Lens { f_stop: 0.0, focus: 0.0, film: 24.0 } }
+}
+
+impl Lens {
+    pub fn settings(&self) -> render::depth_of_field::Settings {
+        render::depth_of_field::Settings { f_stop: self.f_stop, focus_m: self.focus, sensor_mm: self.film, ..Default::default() }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum HudItem {
     /// `outline`: a stroke of that many pixels around the letters in `ink` (0: none).
@@ -169,6 +185,8 @@ pub struct Player {
     /// The camera at the start of the current tick: frames between ticks
     /// are drawn from here towards `cam` (smooth at 120 Hz on a 60 Hz tick).
     pub cam_prev: Cam,
+    /// Depth of field for this player's view (cutscenes, photo modes).
+    pub lens: Lens,
     /// The split-screen view this player looks through (people only).
     pub view: Option<usize>,
     /// The Splitscreen Club face (`hud.face`): its sources and the composed art.
@@ -185,7 +203,7 @@ pub struct Player {
 
 impl Player {
     pub fn new(id: u32, name: String, color: Option<[f32; 3]>, bot: bool) -> Self {
-        Player { id, name, color: color.unwrap_or(PLAYER_COLORS[(id as usize - 1) % 4]), bot, seat: None, couch: None, cam: Cam::default(), cam_prev: Cam::default(), view: None, face_src: Default::default(), face: None, remote: None, profile: String::new(), phones: 0 }
+        Player { id, name, color: color.unwrap_or(PLAYER_COLORS[(id as usize - 1) % 4]), bot, seat: None, couch: None, cam: Cam::default(), cam_prev: Cam::default(), lens: Lens::default(), view: None, face_src: Default::default(), face: None, remote: None, profile: String::new(), phones: 0 }
     }
 
     /// Notify the game even if only the artwork or the rim changed.
@@ -1605,17 +1623,24 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             let mut c = lock(&core);
             let i = player(&c, Some(p))?;
             let i = viewer(&c, i);
-            let mut cam = c.roster[i].cam;
-            for (k, v) in options(&opts, &["pos", "target", "fov", "near"], "camera.set")? {
+            let (mut cam, mut lens) = (c.roster[i].cam, c.roster[i].lens);
+            for (k, v) in options(&opts, &["pos", "target", "fov", "near", "f_stop", "focus", "film"], "camera.set")? {
                 match k.as_str() {
                     "pos" => cam.pos = vec3(&v, "camera pos")?,
                     "target" => cam.target = vec3(&v, "camera target")?,
                     "fov" => cam.fov = number(&v, "fov")?.clamp(5.0, 170.0),
                     "near" => cam.near = number(&v, "near")?.clamp(0.01, 50.0),
+                    // Depth of field: f-number (0 turns it off), focus
+                    // distance in metres (0: autofocus on the view centre)
+                    // and film height in millimetres (24 is full frame).
+                    "f_stop" => lens.f_stop = number(&v, "f_stop")?.clamp(0.0, 64.0),
+                    "focus" => lens.focus = number(&v, "focus")?.clamp(0.0, 10000.0),
+                    "film" => lens.film = number(&v, "film")?.clamp(8.0, 120.0),
                     _ => unreachable!(),
                 }
             }
             c.roster[i].cam = cam;
+            c.roster[i].lens = lens;
             Ok(())
         })),
         // A deliberate cut starts interpolation at the new shot. The
@@ -1649,6 +1674,12 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             for p in &mut c.roster { if let Some(v) = p.view { p.view = used.iter().position(|u| *u == v); } }
             Ok(())
         })),
+        // Compile the depth of field passes now, so the first shot that
+        // opens a lens (`f_stop`) never stalls a frame.
+        ("warm_lens", f!(core, move |_, ()| {
+            lock(&core).world.lens_prepared.get_or_insert(false);
+            Ok(())
+        })),
         ("get", f!(core, move |lua, p: Option<i64>| {
             let c = lock(&core);
             let cam = c.roster[viewer(&c, player(&c, p)?)].cam;
@@ -1657,6 +1688,10 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             t.raw_set("target", vector(cam.target))?;
             t.raw_set("fov", cam.fov)?;
             t.raw_set("near", cam.near)?;
+            let lens = c.roster[viewer(&c, player(&c, p)?)].lens;
+            t.raw_set("f_stop", lens.f_stop)?;
+            t.raw_set("focus", lens.focus)?;
+            t.raw_set("film", lens.film)?;
             Ok(t)
         })),
     ])?;
