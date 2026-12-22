@@ -79,7 +79,8 @@ PROFILES = {
     # Chrome with the full shade as one kernel (?split_shade=0).
     "browser-one": {"KERN_WEBGPU_LIMITS": "browser", "KERN_SPLIT_FULL_SHADE": "0"},
     # The browser with feature profiles on the full shade as well.
-    "browser-split": {"KERN_WEBGPU_LIMITS": "browser", "KERN_SPLIT_FULL_SHADE": "2", "KERN_SHADE_PROFILES": "1", "KERN_SPLIT_UNLIT": "1"},
+    "browser-split": {"KERN_WEBGPU_LIMITS": "browser", "KERN_SPLIT_FULL_SHADE": "2", "KERN_SHADE_PROFILES": "1", "KERN_SPLIT_UNLIT": "1",
+                      "KERN_SPLIT_GAME_SURFACE": "1"},
     "compact": {"KERN_WEBGPU_LIMITS": "browser", "KERN_SPLIT_FULL_SHADE": "0", "KERN_COMPACT_SHADE": "1"},
     "native": {},
     "forward": {"KERN_WEBGPU_LIMITS": "browser", "KERN_SPLIT_FULL_SHADE": "0", "KERN_COMPACT_SHADE": "1",

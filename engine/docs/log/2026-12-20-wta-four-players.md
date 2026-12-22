@@ -115,3 +115,28 @@ strings per row: 1.1 -> 0.3 ms. Population refresh in the container
 start of this work). Rejected: Luau native code generation (mlua
 `luau-jit`) gave no measurable tick gain; rebuilding the spacing rows
 without the second walker scan gave identical state and no gain.
+
+## Played tour and the pedestrian refresh (22 December)
+
+`profile/four-players.json` plays four phases with all seats at once (idle,
+fight, mixed, drive); see [native-profiling](../native-profiling.md).
+
+The refresh of about 700 residents every 24 ticks took about 5 ms on one tick
+in a cloud container, 3 ms of it spacing. The look-ahead half now runs on the
+two ticks before: one samples routes, one spaces them. A calm distant walker
+then starts from the endpoint it already reached. Refreshes forced by an event
+(a death, a room streaming in) still do everything at once.
+
+Same container, same tour, tick ms before and after (relative numbers only):
+
+| phase | p99 | max |
+| --- | --- | --- |
+| idle | 7.1 → 4.6 | 7.3 → 4.8 |
+| fight | 9.3 → 7.1 | 10.8 → 9.0 |
+| mixed | 10.1 → 6.5 | 11.0 → 8.6 |
+| drive | 9.9 → 6.3 | 10.3 → 7.1 |
+
+The median is unchanged; p95 while idle or driving rises by about 1 ms, since
+three ticks now share the work. Endpoint jumps and overlaps of distant walkers
+stayed the same over 88 refreshes. Jumps of up to 1 m exist in both versions
+once events force refreshes.

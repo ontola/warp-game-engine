@@ -35,6 +35,8 @@ struct SplitShade {
 /// `split_target` and the `split_emit` buffer, then the light from them.
 struct SplitFullShade {
     surface: wgpu::ComputePipeline,
+    /// The game's own materials over it (KERN_SPLIT_GAME_SURFACE).
+    game_surface: Option<wgpu::ComputePipeline>,
     light: wgpu::ComputePipeline,
     write_layout: wgpu::BindGroupLayout,
     read_layout: wgpu::BindGroupLayout,
@@ -51,6 +53,7 @@ struct SplitFullShade {
 
 /// The kernels of the full split: (label, entry point, `SHADE_SPLIT`).
 const SPLIT_SURFACE: (&str, &str, f64) = ("shade surface", "shade_full_surface", 1.0);
+const SPLIT_GAME_SURFACE: (&str, &str, f64) = ("shade game surface", "shade_full_game_surface", 1.0);
 const SPLIT_TERMS: (&str, &str, f64) = ("shade terms", "shade_full_terms", 3.0);
 const SPLIT_LIGHT_TERMS: (&str, &str, f64) = ("shade", "shade_full_light_terms", 2.0);
 const SPLIT_LIGHT: (&str, &str, f64) = ("shade", "shade_full_light", 2.0);
@@ -64,9 +67,9 @@ impl SplitFullShade {
 static NEXT_RENDERER_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// The opaque lighting a reload makes: the one-kernel shade (if it was
-/// made), the full split's surface, light and terms kernels, classify, the
+/// made), the full split's surface, game surface, light and terms kernels, classify, the
 /// RSM gather and filters, and fog injection.
-type ShadeBuilt = (Option<wgpu::ComputePipeline>, Option<(wgpu::ComputePipeline, wgpu::ComputePipeline, Option<wgpu::ComputePipeline>)>,
+type ShadeBuilt = (Option<wgpu::ComputePipeline>, Option<(wgpu::ComputePipeline, Option<wgpu::ComputePipeline>, wgpu::ComputePipeline, Option<wgpu::ComputePipeline>)>,
     wgpu::ComputePipeline, Option<crate::rsm::Pipelines>, Option<wgpu::ComputePipeline>);
 
 /// Everything [`ShadeBuilt`] is made from, owned, so a thread can make it
@@ -109,7 +112,7 @@ impl ShadeJob {
             let split = self.split.as_ref().map(|(surface, light, light_kernel, terms)| {
                 let kernel = |layout: &wgpu::PipelineLayout, kernel: (&str, &str, f64)|
                     split_full_kernel(&gpu.device, gpu.pipeline_cache(), layout, module_for(kernel.1), game_free, kernel, constants);
-                (kernel(surface, SPLIT_SURFACE), kernel(light, *light_kernel), terms.as_ref().map(|layout| kernel(layout, SPLIT_TERMS)))
+                (kernel(surface, SPLIT_SURFACE), game_free.game_surface().then(|| kernel(surface, SPLIT_GAME_SURFACE)), kernel(light, *light_kernel), terms.as_ref().map(|layout| kernel(layout, SPLIT_TERMS)))
             });
             (self.entry.map(make), split, make("classify"),
                 self.rsm.then(|| crate::rsm::Pipelines { gather: make("rsm_gather"), filters: [make("rsm_filter1"), make("rsm_filter2"), make("rsm_filter4")] }),
@@ -159,7 +162,8 @@ fn shade_kernel(device: &wgpu::Device, cache: Option<&wgpu::PipelineCache>, layo
 /// One kernel of the full split ([`shade_kernel`] with its `SHADE_SPLIT`).
 fn split_full_kernel(device: &wgpu::Device, cache: Option<&wgpu::PipelineCache>, layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule,
         game_free: &crate::shaders::GameFree, (label, entry, split): (&str, &str, f64), constants: &[(&str, f64)]) -> wgpu::ComputePipeline {
-    let constants: Vec<(&str, f64)> = constants.iter().copied().chain([("SHADE_SPLIT", split)]).collect();
+    let constants: Vec<(&str, f64)> = constants.iter().copied().chain([("SHADE_SPLIT", split)])
+        .chain((entry == SPLIT_GAME_SURFACE.1).then_some(("GAME_PIXELS", 1.0))).collect();
     shade_kernel(device, cache, layout, module, game_free, label, entry, &constants)
 }
 
@@ -2631,6 +2635,10 @@ impl Renderer {
             pass.set_bind_group(3, write, &[]);
             pass.set_pipeline(&split.surface);
             pass.dispatch_workgroups(groups, groups, 1);
+            if let Some(pipe) = &split.game_surface {
+                pass.set_pipeline(pipe);
+                pass.dispatch_workgroups(groups, groups, 1);
+            }
             if let Some((pipe, _)) = &split.terms {
                 pass.set_bind_group(3, terms, &[]);
                 pass.set_pipeline(pipe);
@@ -3495,7 +3503,7 @@ impl Renderer {
             let terms_layout = with_terms.then(|| layout(gpu, "shade full terms", &[surface_in, (38, buffer(true)), (39, buffer(false))]));
             let terms_pl = terms_layout.as_ref().map(group3_pl);
             let terms = terms_layout.map(|terms_layout| (make(terms_pl.as_ref().unwrap(), SPLIT_TERMS), terms_layout));
-            SplitFullShade { surface: make(&surface_pl, SPLIT_SURFACE), light: make(&light_pl, if with_terms { SPLIT_LIGHT_TERMS } else { SPLIT_LIGHT }),
+            SplitFullShade { surface: make(&surface_pl, SPLIT_SURFACE), game_surface: game_free.game_surface().then(|| make(&surface_pl, SPLIT_GAME_SURFACE)), light: make(&light_pl, if with_terms { SPLIT_LIGHT_TERMS } else { SPLIT_LIGHT }),
                 write_layout, read_layout, terms, surface_pl, light_pl, terms_pl }
         });
         // The one-kernel shade. With the full split and KERN_SPLIT_UNLIT no
@@ -4929,8 +4937,9 @@ impl Renderer {
         if !rebuilt { return Ok(false); }
         if let Some((pipeline, split, classify, gather, fog)) = shade {
             self.shade = pipeline.map(std::sync::OnceLock::from).unwrap_or_default();
-            if let (Some(live), Some((surface, light, terms))) = (self.split_full_shade.as_mut(), split) {
+            if let (Some(live), Some((surface, game_surface, light, terms))) = (self.split_full_shade.as_mut(), split) {
                 live.surface = surface;
+                live.game_surface = game_surface;
                 live.light = light;
                 if let (Some(t), Some(terms)) = (live.terms.as_mut(), terms) { t.0 = terms; }
             }
@@ -7290,6 +7299,9 @@ impl Renderer {
             let shade_scene = self.compact_shade_scene.as_ref().unwrap_or(&self.scene_bind);
             if let Some((split, write, read, terms)) = &split_full {
                 passes.push(("shade surface", &split.surface, vec![shade_scene, &shade_bind, &self.clustered.bind, write]));
+                if let Some(pipe) = &split.game_surface {
+                    passes.push(("shade game surface", pipe, vec![shade_scene, &shade_bind, &self.clustered.bind, write]));
+                }
                 // Without local lights (KERN_SPLIT_UNLIT) their own terms
                 // (when that kernel reads them) and light kernels.
                 if let Some((pipe, bind)) = terms {
@@ -9043,7 +9055,7 @@ mod split_unlit_tests {
     fn set(vars: &[(&str, Option<&str>)]) {
         for (k, v) in vars { unsafe { match v { Some(v) => std::env::set_var(k, v), None => std::env::remove_var(k) } } }
     }
-    const SWITCHES: [&str; 5] = ["KERN_SPLIT_FULL_SHADE", "KERN_SPLIT_UNLIT", "KERN_SHADE_PROFILES", "KERN_SHADE_UNLIT", "KERN_SHADER_DIR"];
+    const SWITCHES: [&str; 6] = ["KERN_SPLIT_FULL_SHADE", "KERN_SPLIT_UNLIT", "KERN_SPLIT_GAME_SURFACE", "KERN_SHADE_PROFILES", "KERN_SHADE_UNLIT", "KERN_SHADER_DIR"];
     fn clear() { set(&SWITCHES.map(|k| (k, None))); }
 
     /// A plain scene: a floor and a box; `foliage` adds an alpha-tested
@@ -9160,6 +9172,52 @@ mod split_unlit_tests {
         assert!(renderer.finish_shader_reload(&gpu, stale).is_err());
         assert_eq!(renderer.shader_generation(), 1);
         crate::shaders::set_game_surface(original);
+    }
+
+    /// KERN_SPLIT_GAME_SURFACE: the game-free surface kernel plus the game's
+    /// own small one draw exactly what one surface kernel with the game's
+    /// materials in it draws, beside engine materials, with a reflection
+    /// probe, and after a surface edit is reloaded.
+    #[test]
+    #[ignore = "exclusive GPU test: sets the game surface, KERN_SPLIT_FULL_SHADE, KERN_SPLIT_UNLIT, KERN_SPLIT_GAME_SURFACE"]
+    fn the_game_surface_kernel_draws_the_same_picture() {
+        let gpu = Gpu::new().unwrap();
+        clear();
+        set(&[("KERN_SPLIT_FULL_SHADE", Some("2")), ("KERN_SPLIT_UNLIT", Some("1")), ("KERN_SHADE_UNLIT", Some("0"))]);
+        let mut scene = scene(false);
+        let own = scene.add_material(Material { tint: [0.3, 0.6, 0.9], layer: -3, roughness: 0.4, flags: crate::scene::SURFACE, scale: 1.0, metal: 0.2 });
+        let cube = scene.add_mesh(&crate::primitives::cube(own).mesh());
+        scene.add_instance(cube, Affine3A::from_translation(Vec3::new(1.2, 0.5, 0.0)));
+        let original = include_str!("shaders/game_surface.wgsl");
+        let stripes = |color: &str| {
+            let text = original.replace("return SurfaceOut(s.tint, s.n, s.rough, s.metal, vec3<f32>(0.0));",
+                &format!("let on = fract(s.p.y * 5.0) > 0.5; return SurfaceOut(select(s.tint, {color}, on), s.n, s.rough, s.metal, vec3<f32>(select(0.0, 30.0, on)));"));
+            assert_ne!(text, original);
+            text
+        };
+        let (first, second) = (stripes("vec3<f32>(0.9, 0.1, 0.1)"), stripes("vec3<f32>(0.1, 0.9, 0.1)"));
+        let draw = |r: &Renderer| {
+            r.set_reflection_probes(&[crate::reflection_probes::ProbeBox { capture: Vec3::new(0.0, 1.0, 0.0), min: Vec3::splat(-4.0), max: Vec3::splat(4.0) }]).unwrap();
+            for _ in 0..8 { frame(&gpu, r); }
+            r.reset_capture_sampling();
+            frame(&gpu, r)
+        };
+        let fresh = |text: &str, on: &str| {
+            crate::shaders::set_game_surface(text);
+            set(&[("KERN_SPLIT_GAME_SURFACE", Some(on))]);
+            let r = Renderer::new(&gpu, &scene, &light());
+            assert_eq!(r.split_full_shade.as_ref().unwrap().game_surface.is_some(), on == "1" && text != original);
+            r
+        };
+        let mut renderer = fresh(&first, "1");
+        let picture = draw(&renderer);
+        assert!(picture == draw(&fresh(&first, "0")), "two surface kernels differ from one");
+        assert!(picture != draw(&fresh(original, "1")), "the game's surface shows");
+        fresh(&second, "1");
+        assert!(renderer.reload_shaders(&gpu).unwrap());
+        assert!(draw(&renderer) == draw(&fresh(&second, "0")), "the reload differs from a fresh renderer");
+        crate::shaders::set_game_surface(original);
+        clear();
     }
 
     /// `reload_shaders` remakes the split kernels: a shader edit reaches
