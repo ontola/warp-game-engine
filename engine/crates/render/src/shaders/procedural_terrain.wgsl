@@ -42,6 +42,10 @@ var<workgroup> attr: array<vec4<f32>, 121>;
 var<workgroup> attr2: array<vec3<f32>, 121>;
 // The old shape at each point while a patch slides into its own.
 var<workgroup> start: array<vec3<f32>, 121>;
+// Its surface (attr, attr2) there: snow, rock and water slide with the
+// shape, or a far slope's snow line jumps when its detail changes.
+var<workgroup> start_attr: array<vec4<f32>, 121>;
+var<workgroup> start_attr2: array<vec3<f32>, 121>;
 
 fn cell(i: i32, j: i32) -> i32 { return (j + 1) * B + (i + 1); }
 
@@ -94,6 +98,8 @@ fn build(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index)
         // film over its share of them (terrain_surface.wgsl WATER_FILM).
         attr2[t] = vec3<f32>(max(e.water, 0.04 * e.film), e.moor, e.snow);
         start[t] = e.pos;
+        start_attr[t] = attr[t];
+        start_attr2[t] = attr2[t];
         // Geomorph: a patch that replaces a coarser one starts in that
         // patch's shape (its points at its cut, ours between them on its
         // triangles), one that replaces finer ones at their cut, and slides
@@ -105,7 +111,10 @@ fn build(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index)
             let even = (i & 1) == 0 && (j & 1) == 0;
             if dir == 2u || even {
                 let f = select(2.0, 0.5, dir == 2u);
-                start[t] = terrain_eval_world(x, z, f * cut_at(i, j, s, job.mask), params.seed, params.style).pos;
+                let o = terrain_eval_world(x, z, f * cut_at(i, j, s, job.mask), params.seed, params.style);
+                start[t] = o.pos;
+                start_attr[t] = vec4<f32>(o.rock, o.scree, o.wet, o.up);
+                start_attr2[t] = vec3<f32>(max(o.water, 0.04 * o.film), o.moor, o.snow);
             }
         }
     }
@@ -113,31 +122,42 @@ fn build(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index)
     // Coarser parent: points between its points sit on its triangles.
     let sliding = (job.morph & 3u) != 0u && job.morph_t < 1.0;
     var p = vec3<f32>(0.0);
+    var pa = vec4<f32>(0.0);
+    var pb = vec3<f32>(0.0);
     if t < 121u {
         let i = i32(t % 11u) - 1;
         let j = i32(t / 11u) - 1;
         let odd_i = (i & 1) == 1;
         let odd_j = (j & 1) == 1;
         p = start[t];
+        pa = start_attr[t];
+        pb = start_attr2[t];
         if sliding && (job.morph & 3u) == 1u && slides(i, j, job.morph) && (odd_i || odd_j) {
+            // The two parent points this one lies between.
+            var a = cell(i, j - 1);
+            var b = cell(i, j + 1);
             if odd_i && odd_j {
                 // The parent cell's diagonal (procedural_terrain.rs reserve):
                 // b-c on even cells, a-d on odd ones.
                 if (((i - 1) / 2 + (j - 1) / 2) & 1) == 0 {
-                    p = 0.5 * (start[cell(i + 1, j - 1)] + start[cell(i - 1, j + 1)]);
+                    a = cell(i + 1, j - 1); b = cell(i - 1, j + 1);
                 } else {
-                    p = 0.5 * (start[cell(i - 1, j - 1)] + start[cell(i + 1, j + 1)]);
+                    a = cell(i - 1, j - 1); b = cell(i + 1, j + 1);
                 }
             } else if odd_i {
-                p = 0.5 * (start[cell(i - 1, j)] + start[cell(i + 1, j)]);
-            } else {
-                p = 0.5 * (start[cell(i, j - 1)] + start[cell(i, j + 1)]);
+                a = cell(i - 1, j); b = cell(i + 1, j);
             }
+            p = 0.5 * (start[a] + start[b]);
+            pa = 0.5 * (start_attr[a] + start_attr[b]);
+            pb = 0.5 * (start_attr2[a] + start_attr2[b]);
         }
     }
     workgroupBarrier();
     if t < 121u && sliding {
-        pos[t] = mix(p, pos[t], clamp(job.morph_t, 0.0, 1.0));
+        let k = clamp(job.morph_t, 0.0, 1.0);
+        pos[t] = mix(p, pos[t], k);
+        attr[t] = mix(pa, attr[t], k);
+        attr2[t] = mix(pb, attr2[t], k);
     }
     workgroupBarrier();
     // Odd vertices on a coarser edge sit on that edge's straight segment.
