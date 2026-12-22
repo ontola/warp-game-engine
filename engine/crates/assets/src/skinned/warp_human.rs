@@ -30,6 +30,8 @@ pub struct Tailoring {
     pub caricature: u8,
     pub shades: Option<[f32; 3]>,
     pub moustache: bool,
+    /// What a close-up face wears; from the seed unless given.
+    pub beard: Option<Beard>,
     /// Pigment in the shared facial bake, independent of body shape.
     pub makeup: bool,
     /// A named strand cut for close-up faces. Overrides the seeded groom.
@@ -93,6 +95,7 @@ pub(super) struct FaceRig {
     phase: f32,
     caricature: u8,
     pub(super) groom: render::humans::Groom,
+    pub(super) jaw: usize,
     /// How wide the grown strands are drawn, in strand widths.
     pub(super) width: f32,
 }
@@ -584,6 +587,15 @@ impl Character {
             let eyes = eye_midpoint(&body);
             warp_skin::settle(&mut body, &indices, eyes, traits.age);
         }
+        // A comic or made-up face has a beard only when asked for.
+        let wanted = style.and_then(|s| {
+            s.beard.or(s.moustache.then_some(Beard::Moustache)).or((s.caricature != 0 || s.makeup).then_some(Beard::None))
+        });
+        let mut whiskers = warp_beard::Whiskers::new(
+            seed, person.androgen(), traits.years(), &cut, &body, eye_midpoint(&body), wanted,
+        );
+        whiskers.color = (hair.lerp(Vec3::splat(0.62), whiskers.grey) * 0.62 * CHEEKS[person.face_tile()]
+            / skin_color.max(Vec3::splat(0.05))).min(Vec3::ONE);
         let face = close_face.then(|| {
             let first = fitted_joints.len();
             let eyes = [false, true].map(|positive| {
@@ -616,9 +628,18 @@ impl Character {
             };
             // Hair grown from the seed out of this person's own scalp.
             let eyes_at = eye_midpoint(&body);
-            let (grown, cords) = warp_hair::strands(&body, &indices, eyes_at, skull, cut);
-            let strands = std::sync::Arc::new(warp_hair::packed(&grown, &cords, eyes_at, skull, &warp_hair::head_triangles(&body, &indices, eyes_at), &cut));
-            FaceRig { strands, first, head, eyes, scale, phase: person.face_phase(), caricature, groom, width: cut.width() }
+            let (mut grown, mut cords) = warp_hair::strands(&body, &indices, eyes_at, skull, cut);
+            let tile = person.face_tile();
+            grown.extend(whiskers.strands(&body, &indices, eyes_at, skull, |[u, v]| {
+                warp_skin::lip(warp_skin::bilinear(&shared_tiles()[tile], u, v).map(|c| c as u8), CHEEKS[tile])
+            }));
+            // A beard has no cords, also under locs.
+            if !cords.is_empty() {
+                cords.resize(grown.len(), Vec3::INFINITY);
+            }
+            let (grown, cords) = (warp_hair::scattered(&grown), warp_hair::scattered(&cords));
+            let strands = std::sync::Arc::new(warp_hair::packed(&grown, &cords, |p| jaw_weight(p, caricature), eyes_at, skull, &warp_hair::head_triangles(&body, &indices, eyes_at), &cut));
+            FaceRig { strands, first, head, eyes, scale, phase: person.face_phase(), caricature, groom, width: cut.width(), jaw: first + 12 }
         });
         let street_face = (retargeted && !close_face).then(|| {
             let head = core[5].joint;
@@ -635,7 +656,10 @@ impl Character {
         if let Some(style) = style {
             suit::build(&mut body, &mut indices, style);
             if style.shades.is_some() || style.moustache {
-                face_style::build(&mut body, &mut indices, style);
+                // Up close a moustache is hairs (warp_beard).
+                let mut worn = *style;
+                worn.moustache &= !close_face;
+                face_style::build(&mut body, &mut indices, &worn);
             }
         }
         if person.garment().top == render::humans::Top::Pullover {
@@ -721,9 +745,7 @@ impl Character {
                 // In the normalized hm08 mesh the lip line lies at .887.
                 // Ease into the chin, holding the nose and temples still.
                 // Both copies of the split vertices under the chin must move together.
-                let drop = f32::from(caricature) / 255. * portrait::CHIN_DROP_MM / (1000. * warp_skin::METRES);
-                let jaw = ramp(0.890, 0.882, p.y) * ramp(0.852 - drop, 0.871 - drop, p.y)
-                    * ramp(0.015, 0.046, p.z) * ramp(0.037, 0.014, p.x.abs());
+                let jaw = jaw_weight(p, caricature);
                 // Close-up expression vertices hold their skull weight in slot
                 // zero, plain vertices in slot one. Preserve all other morphs.
                 debug_assert!(inf.weights[6] == 0. && inf.weights[7] == 0.);
@@ -820,7 +842,7 @@ impl Character {
             };
             let bake = move |body: &[BodyVertex], indices: &[u32], size| warp_skin::face(
                 body, indices, eyes, &shared_tiles()[tile], CHEEKS[tile], traits,
-                under_hair, shade, &cut, brow_hairs, size,
+                under_hair, shade, &cut, brow_hairs, &whiskers, size,
             );
             // CPU consumers (e.g. rigid-part colours) and the streaming tail
             // use this small painted face. The recipe holds only parameters.
@@ -857,6 +879,7 @@ impl Character {
             }
             if choice.is_some() && !waves { name.push_str(&format!("-groom{}", person.hair_style())); }
             if let Some(choice) = haircut { name.push_str(&format!("-{choice:?}")); }
+            if wanted.is_some() { name.push_str(&format!("-{:?}", whiskers.kind)); }
             if caricature != 0 { name.push_str(&format!("-caricature{caricature}")); }
             if traits.makeup { name.push_str("-makeup"); }
             (
@@ -946,7 +969,7 @@ const CHEEKS: [Vec3; 3] = [
 ];
 
 /// The point between a body's eyes, in its normalized units.
-fn eye_midpoint(body: &[BodyVertex]) -> Vec3 {
+pub(super) fn eye_midpoint(body: &[BodyVertex]) -> Vec3 {
     let mut lo = Vec3::splat(f32::INFINITY);
     let mut hi = Vec3::splat(f32::NEG_INFINITY);
     for v in body.iter().filter(|v| v.material == 6) {
@@ -954,6 +977,13 @@ fn eye_midpoint(body: &[BodyVertex]) -> Vec3 {
         hi = hi.max(v.position);
     }
     (lo + hi) * 0.5
+}
+
+/// How far the skin at `p` (normalized units) goes with the jaw in speech.
+fn jaw_weight(p: Vec3, caricature: u8) -> f32 {
+    let drop = f32::from(caricature) / 255. * portrait::CHIN_DROP_MM / (1000. * warp_skin::METRES);
+    ramp(0.890, 0.882, p.y) * ramp(0.852 - drop, 0.871 - drop, p.y)
+        * ramp(0.015, 0.046, p.z) * ramp(0.037, 0.014, p.x.abs())
 }
 
 fn ramp(lo: f32, hi: f32, x: f32) -> f32 {

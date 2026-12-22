@@ -84,6 +84,7 @@ pub struct TailoringProfile {
     pub caricature: f32,
     pub shades: Option<String>,
     pub moustache: bool,
+    pub beard: Option<assets::skinned::Beard>,
     pub makeup: bool,
     pub haircut: Option<assets::skinned::Haircut>,
 }
@@ -99,7 +100,7 @@ impl TailoringProfile {
             anatomy: None,
             caricature: (255. * self.caricature).round() as u8,
             suit: rgb(&self.suit)?, shirt: rgb(&self.shirt)?, tie: rgb(&self.tie)?,
-            belly: self.belly, shades: rgb(&self.shades)?, moustache: self.moustache,
+            belly: self.belly, shades: rgb(&self.shades)?, moustache: self.moustache, beard: self.beard,
             makeup: self.makeup,
             haircut: self.haircut,
         })

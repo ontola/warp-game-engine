@@ -188,6 +188,11 @@ impl Instance {
     // The top 12 bits still blend the reference heads. Mask the lower
     // bits before tile selection so a slider never changes the skin texture.
     fn face_mix(&self) -> f32 { (self.identity[3] * 4096.).floor() / 4096. }
+    /// How androgenic the face and build are, 0 to 1 (`Dna::androgen`).
+    pub fn androgen(&self) -> f32 {
+        0.5 + 0.5 * self.facial_traits().0
+    }
+
     fn facial_traits(&self) -> (f32, f32) {
         let bits = (self.identity[3] * 16777216.) as u32;
         let unpack = |v: u32| (v & 63) as f32 / 31.5 - 1.;

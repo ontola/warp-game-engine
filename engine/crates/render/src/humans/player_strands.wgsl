@@ -1,5 +1,6 @@
 const PI:f32=3.14159265;
-const STRAND_LIMIT:u32=16384u;
+// A full head of hair (16384) and a beard (8000).
+const STRAND_LIMIT:u32=24576u;
 // A grown strand is a curve through its ten points, two segments to each
 // span: 19 pairs of edges and the two that join the strips.
 const GROWN_VERTICES:u32=40u;
@@ -21,7 +22,7 @@ struct HairView { vp:mat4x4<f32>, focal:f32, slot:u32, clock:f32, heads:u32 }
 @group(0) @binding(4) var<storage,read_write> arguments:array<vec4<u32>>;
 // Grown hair (assets warp_hair::packed): ten points per strand. A groom of
 // style 3 draws these; info.w is its first strand, weights.x how many it
-// has, weights.y how wide they are drawn.
+// has, weights.y how wide they are drawn, weights.z the jaw's bone.
 @group(0) @binding(9) var<storage,read> grown:array<vec4<u32>>;
 fn grown_at(i:u32)->vec3f {
     let q=grown[i].xy;
@@ -33,7 +34,7 @@ fn grown_within(i:u32)->Within {
     let a=unpack4x8unorm(grown[i].z); let b=unpack4x8unorm(grown[i].w).xy;
     return Within(64.*a*a,64.*b*b);
 }
-struct Grown { fibre:Fibre, lengthwise:f32, within:Within, hash:f32, free:f32 }
+struct Grown { fibre:Fibre, lengthwise:f32, within:Within, hash:f32, free:f32, jaw:f32 }
 fn grown_fibre(vid:u32,first:u32,width:f32,share:f32)->Grown {
     let vertices=grown_vertices(share);
     let edge=clamp(vid%vertices,1u,vertices-2u)-1u;
@@ -54,7 +55,7 @@ fn grown_fibre(vid:u32,first:u32,width:f32,share:f32)->Grown {
     let normal=normalize(p-vec3<f32>(0.,.925,-.008));
     let t=(f32(k)+f)/9.;
     let hash=strand_hash(base);
-    let radius=mix(.00013,.00024,hash)*(1.-.9*t*t*t)*width/share;
+    let radius=mix(.00013,.00024,hash)*(1.-.9*t*t*t)*width*unpack4x8unorm(grown[base].w).w/share;
     // Nearby locks share a gust. Use distance from the root, so a cut
     // strand's repeated endpoint stays coincident and short cuts stay still.
     let root=grown_at(base);
@@ -66,7 +67,15 @@ fn grown_fibre(vid:u32,first:u32,width:f32,share:f32)->Grown {
     let within=Within(mix(w0.a,w1.a,f),mix(w0.b,w1.b,f));
     let tone=grown[base].y>>16u;
     let tint=f32(tone&255u)/127.5+2.*f32(tone>>8u);
-    return Grown(Fibre(p,normal,cross(tangent,normal),tangent,tint,side,radius,1.),t,within,hash,free);
+    return Grown(Fibre(p,normal,cross(tangent,normal),tangent,tint,side,radius,1.),t,within,hash,free,unpack4x8unorm(grown[base].w).z);
+}
+// Where the head has a point of grown hair, before the body's own place: a
+// beard goes with the jaw.
+fn grown_world(g:Groom,own:Grown)->vec4f {
+    let p=g.fit*vec4f(own.fibre.p,1.);
+    let head=affine(bones[g.info.y],p);
+    if own.jaw==0. {return head;}
+    return mix(head,affine(bones[u32(g.weights.z)],p),own.jaw);
 }
 @group(1) @binding(0) var<uniform> view:View;
 @group(1) @binding(2) var<uniform> light:Light;
@@ -155,7 +164,7 @@ const SUN_SHARE:f32=.25;
     let g=heads[id/VERTICES_PER_HEAD]; let r=owners[g.info.x].r; let b=bones[g.info.y];
     let own=grown_fibre(id%VERTICES_PER_HEAD,g.info.w,SUN_SHARE*g.weights.y,SUN_SHARE);
     let f=own.fibre;
-    let world=affine(r,affine(b,g.fit*vec4<f32>(f.p,1.)));
+    let world=affine(r,grown_world(g,own));
     let lag=.75*own.free*poses_hair[id/VERTICES_PER_HEAD].lag.xyz;
     let tangent=affine(r,affine(b,g.fit*vec4<f32>(f.tangent,0.))).xyz;
     let towards=vec3<f32>(cam.vp[0].z,cam.vp[1].z,cam.vp[2].z);
@@ -196,6 +205,7 @@ fn through(depth:f32,tint:vec3f)->vec3f {
         own.hash=strand_hash(g.info.w+vid/FIBRE_VERTICES);
     }
     var world=affine(r,affine(b,g.fit*vec4<f32>(f.p,1.)));
+    if is_grown {world=affine(r,grown_world(g,own));}
     if g.info.z>=4u {
         let free=select(1.-smoothstep(.75,.95,f.p.y),smoothstep(.05,.101,length(f.p-vec3f(0.,.943,-.005))),g.info.z==4u);
         world+=vec4f(poses_hair[id/VERTICES_PER_HEAD].lag.xyz*free,0.);
