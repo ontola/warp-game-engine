@@ -73,7 +73,12 @@ impl Music {
         if bpm != self.told {
             // One line per tempo, so a playtest's log tells what was heard.
             if bpm.zip(self.told).is_none_or(|(a, b)| (a - b).abs() > 2) {
-                match bpm { Some(b) => eprintln!("spellstorm: moving to {b} BPM"), None => eprintln!("spellstorm: no beat to move to") }
+                let (at, why) = self.ears.as_ref().map_or((0.0, ""), |e| (e.now(), e.lost()));
+                match bpm {
+                    Some(b) => eprintln!("spellstorm: {at:.1} s: moving to {b} BPM"),
+                    None if self.mode == 2 => eprintln!("spellstorm: {at:.1} s: moving to the music is off"),
+                    None => eprintln!("spellstorm: {at:.1} s: no beat to move to ({why})"),
+                }
                 self.told = bpm;
             }
         }
@@ -88,7 +93,7 @@ impl Music {
         let Some((beats, period)) = self.follow.now else { return Dance::default() };
         let beats = beats - (1.0 - alpha as f64) * spellstorm::world::DT / period;
         // Two beats make a full sway: keep the count small enough for f32.
-        Dance { beats: beats.rem_euclid(1024.0) as f32, amount: self.amount }
+        Dance { beats: beats.rem_euclid(1024.0) as f32, period: period as f32, amount: self.amount }
     }
 }
 

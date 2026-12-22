@@ -19,12 +19,14 @@ const LOOK: f64 = 0.4;
 const BPM: (f64, f64) = (70.0, 180.0);
 /// Looks in a row that must agree before a beat is believed or replaced.
 const AGREE: u32 = 4;
-/// Looks without a clear beat before it is let go.
-const LOSE: u32 = 12;
+/// Looks without a clear beat before it is let go: a break of some bars.
+const LOSE: u32 = 30;
 /// Seconds of silence after which the music has stopped.
 const SILENCE: f64 = 0.7;
 /// Below this, onsets do not repeat clearly enough to dance to (0 to 1).
 const CLEAR: f64 = 0.22;
+/// A beat already held needs less than a new one.
+const STILL_CLEAR: f64 = 0.14;
 /// Slots a beat is folded into to find its phase.
 const SLOTS: usize = 48;
 /// From the middle of the window to the hit whose onset it shows strongest
@@ -49,6 +51,7 @@ pub struct Tracker {
     /// The latest answer that is not the held beat, and how often in a row.
     rival: Option<(Beat, u32)>,
     unclear: u32,
+    lost: &'static str,
 }
 
 impl Tracker {
@@ -58,11 +61,14 @@ impl Tracker {
             window: (0..FFT).map(|i| 0.5 - 0.5 * (TAU * i as f64 / FFT as f64).cos()).collect(),
             pending: vec![], clock: None, level: [0.0; BANDS], before: VecDeque::new(),
             full: VecDeque::new(), bass: VecDeque::new(), last: 0.0, look_at: 0.0, loud_at: f64::MIN,
-            beat: None, rival: None, unclear: 0,
+            beat: None, rival: None, unclear: 0, lost: "nothing heard yet",
         }
     }
 
     pub fn beat(&self) -> Option<Beat> { self.beat }
+
+    /// Why there is no beat, for a log.
+    pub fn lost(&self) -> &'static str { self.lost }
 
     /// `mono` was heard up to `now` (seconds). Call it with nothing in
     /// silence too, so that the beat stops.
@@ -87,6 +93,7 @@ impl Tracker {
         if now - self.loud_at > SILENCE {
             self.beat = None;
             self.rival = None;
+            self.lost = "silence";
             self.full.clear();
             self.bass.clear();
         }
@@ -156,13 +163,17 @@ impl Tracker {
     /// One look at the last seconds.
     fn look(&mut self) {
         let Some((beat, clear)) = self.estimate() else { return };
-        if clear < CLEAR {
+        // Half or double the held tempo is the same music counted otherwise.
+        let beat = self.beat.map_or(beat, |held| octave(&held, beat, self.last));
+        let known = self.beat.and_then(|held| same(&held, &beat, self.last));
+        if clear < if known.is_some() { STILL_CLEAR } else { CLEAR } {
             self.unclear += 1;
-            if self.unclear >= LOSE { self.beat = None; self.rival = None; }
+            self.rival = None;
+            if self.unclear >= LOSE || self.beat.is_none() { self.beat = None; self.lost = "no steady beat"; }
             return;
         }
         self.unclear = 0;
-        if let Some(held) = self.beat && let Some(off) = same(&held, &beat, self.last) {
+        if let Some(held) = self.beat && let Some(off) = known {
             let bpm = held.bpm + (beat.bpm - held.bpm) * 0.3;
             // Turn about now, not about a beat long ago.
             let phase = held.beats(self.last) + off * 0.3;
@@ -242,6 +253,17 @@ impl Tracker {
         let (_, bpm, phase) = top;
         Some((Beat { bpm, at: self.last + phase * 60.0 / bpm }, clear))
     }
+}
+
+/// `b` counted as `held` is, when it goes at about half or double its tempo.
+fn octave(held: &Beat, b: Beat, now: f64) -> Beat {
+    let near = |k: f64| (b.bpm * k / held.bpm - 1.0).abs() < 0.03;
+    if near(2.0) { return Beat { bpm: b.bpm * 2.0, at: b.at }; }
+    if !near(0.5) { return b; }
+    // Every other of its beats is one of ours: the ones nearest to them.
+    let slow = Beat { bpm: b.bpm * 0.5, at: b.at };
+    let off = slow.beats(now) - held.beats(now);
+    if (off - off.round()).abs() > 0.25 { Beat { at: slow.at + b.period(), ..slow } } else { slow }
 }
 
 /// How far `b` is ahead of `a` at `now` in beats, when they are the same beat.
@@ -368,6 +390,28 @@ mod tests {
         assert_eq!(t.beat(), None, "paused music");
         play(&mut t, &vec![0.0; 48_000 * 3], now2 + 1.0);
         assert_eq!(t.beat(), None);
+    }
+
+    #[test]
+    fn a_beat_keeps_its_octave_and_outlasts_a_break() {
+        let held = Beat { bpm: 140.0, at: 1.0 };
+        let half = octave(&held, Beat { bpm: 70.0, at: 1.0 + held.period() }, 9.0);
+        assert!(same(&held, &half, 9.0).unwrap().abs() < 1e-6);
+        let double = octave(&held, Beat { bpm: 280.0, at: 1.0 + held.period() / 2.0 }, 9.0);
+        assert!(same(&held, &double, 9.0).unwrap().abs() < 1e-6);
+        assert_eq!(octave(&held, Beat { bpm: 93.0, at: 0.0 }, 9.0).bpm, 93.0);
+        // Eight seconds of only the pad, then the drums again.
+        let mut t = Tracker::new(RATE);
+        let now = play(&mut t, &song(120.0, 0.0, 14.0), 0.0);
+        let mut s = song(120.0, 8.0, 14.0);
+        for x in &mut s { *x += 1e-3; }
+        let mut end = now;
+        for c in s.chunks(480) {
+            end += 0.01;
+            t.push(end, c);
+            assert!(t.beat().is_some(), "let go at {end}");
+        }
+        assert!(off(&t.beat().unwrap(), end, 120.0, 0.0).abs() < 0.02);
     }
 
     #[test]

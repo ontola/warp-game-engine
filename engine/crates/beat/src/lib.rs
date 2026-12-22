@@ -44,6 +44,7 @@ pub struct Listener {
 #[derive(Default)]
 struct Heard {
     beat: Option<Beat>,
+    lost: &'static str,
     error: Option<String>,
 }
 
@@ -58,7 +59,8 @@ impl Listener {
                 let mut tracker = Tracker::new(capture::RATE as f64);
                 let ended = capture::run(&stop, |mono| {
                     tracker.push(start.elapsed().as_secs_f64(), mono);
-                    heard.lock().unwrap().beat = tracker.beat();
+                    let mut h = heard.lock().unwrap();
+                    (h.beat, h.lost) = (tracker.beat(), tracker.lost());
                 });
                 let mut h = heard.lock().unwrap();
                 h.beat = None;
@@ -80,6 +82,9 @@ impl Listener {
         if let Some(bpm) = self.metronome { return Some(Beat { bpm, at: 0.0 }); }
         self.heard.lock().unwrap().beat
     }
+
+    /// Why there is no beat now, for a log.
+    pub fn lost(&self) -> &'static str { self.heard.lock().unwrap().lost }
 
     /// Why nothing can be heard, once.
     pub fn take_error(&self) -> Option<String> { self.heard.lock().unwrap().error.take() }
