@@ -29,14 +29,23 @@ fn hairline(p: Vec3, recede: f32) -> f32 {
     line - sideburn + (nape - side) * smooth(-0.090, -0.131, p.z)
 }
 
+/// Metres over the skin from the hairline to `p`, negative on bare skin.
+/// The line runs level over the forehead and nearly upright at the temples:
+/// the height over it alone would make a wall of the hair there.
+fn behind(p: Vec3, recede: f32) -> f32 {
+    let over = |p: Vec3| p.y - hairline(p, recede);
+    let step = 0.002;
+    let slope = |d: Vec3| (over(p + d * step) - over(p - d * step)) / (2. * step);
+    // No hairline is drawn with a ruler.
+    let ragged = 0.0035 * noise(p, 0.007, 0x71) + 0.0025 * noise(p, 0.020, 0x72);
+    over(p) / (1. + slope(Vec3::X).powi(2) + slope(Vec3::Z).powi(2)).sqrt() + ragged
+}
+
 /// How thickly hair grows at a point of the head, 0 to 1: `p` in metres
 /// from the point between the eyes (x to the person's left, y up, z out of
-/// the face).
+/// the face). It thickens over the first centimetre.
 pub(super) fn scalp(p: Vec3, recede: f32) -> f32 {
-    let line = hairline(p, recede);
-    // Fade more gradually at the temple, where the edge is nearly vertical.
-    let temple = smooth(-0.026, -0.045, p.z) * smooth(-0.074, -0.057, p.z);
-    smooth(line, line + 0.007 + 0.009 * temple, p.y)
+    smooth(-0.001, 0.011, behind(p, recede))
 }
 
 /// What the seed decides about a head of hair: a cut as a hairdresser
@@ -79,6 +88,8 @@ pub(super) struct Cut {
     /// Tightly coiled hair (1) or not (0): it stands off the head in
     /// small spirals and does not hang.
     pub coil: f32,
+    /// Matted into locs: every lock is one cord with its own hang.
+    pub locs: bool,
     /// Metres the hairline has gone back at the forehead, and how bare the
     /// crown is (0 full to 1 bald).
     pub recede: f32,
@@ -103,8 +114,10 @@ pub enum Style {
     Bob,
     Shoulder,
     Long,
-    /// Loose, layered waves. Fitted heads render the locks on the GPU.
+    /// Loose, layered waves.
     Waves,
+    /// Cords of matted hair, shoulder length or shorter.
+    Locs,
 }
 
 /// No hem: the hair ends where its length does.
@@ -199,6 +212,7 @@ impl Cut {
             wave: 0.006 * wavy,
             pitch: 12. + 25. * roll(10),
             coil: 0.,
+            locs: false,
             recede: 0.,
             thin: 0.,
             grey: 0.,
@@ -258,6 +272,10 @@ impl Cut {
                 part: 0.018 * side, hem: -0.29 - 0.045 * roll(2), lift: 0.22,
                 wave: 0.014, pitch: 32., ..long
             },
+            Style::Locs => Self {
+                hem: -0.08 - 0.13 * roll(2), part: 0.012 * side * roll(5), locs: true,
+                lift: 0.30, mess: 0.8, wave: 0.004, pitch: 60., ..long
+            },
         }
     }
 
@@ -265,7 +283,7 @@ impl Cut {
     /// coiled hair stands apart, so the same strands have more room to fill
     /// and each stands for more hairs.
     pub fn width(&self) -> f32 {
-        1. + 0.8 * self.coil
+        if self.locs { 1.6 } else { 1. + 0.8 * self.coil }
     }
 
     /// Keep the baked scalp and the strands registered to the same ear
@@ -289,7 +307,7 @@ impl Cut {
 
     /// The same between `from` and `to` metres behind the hairline.
     pub fn inside(&self, p: Vec3, from: f32, to: f32) -> f32 {
-        smooth(from, to, p.y - hairline(self.scalp_point(p), self.recede)) * self.grows(p) * self.full
+        smooth(from, to, behind(self.scalp_point(p), self.recede)) * self.grows(p) * self.full
     }
 
     /// The length in metres to which hair is cut where it grows at, or lies
@@ -319,6 +337,12 @@ struct Skull {
     centre: Vec3,
     radii: Vec3,
     reach: Vec<f32>,
+    /// The same before the ears and the nape are smoothed over: where the
+    /// head itself is, for what stands in the light.
+    solid: Vec<f32>,
+    /// The height of the neck, the shoulders and what is worn over them,
+    /// seen from above; empty without a body.
+    shoulders: Vec<f32>,
 }
 
 impl Skull {
@@ -358,6 +382,7 @@ impl Skull {
                 }
             }
         }
+        let solid = reach.clone();
         // Hair lies over an ear as over a soft rise, not into its folds:
         // every direction takes the furthest skin near it, smoothed.
         for _ in 0..2 {
@@ -375,7 +400,60 @@ impl Skull {
             let furthest: Vec<f32> = (0..AROUND * UPWARD).map(|i| near(&reach, i % AROUND, i / AROUND, f32::max, 0.)).collect();
             reach = (0..AROUND * UPWARD).map(|i| near(&furthest, i % AROUND, i / AROUND, |a, b| a + b, 0.) / 9.).collect();
         }
-        Self { centre, radii, reach }
+        Self { centre, radii, reach, solid, shoulders: Vec::new() }
+    }
+
+    /// Cells of the shoulders' map across x and z, and metres a cell.
+    const LAP: [usize; 2] = [120, 100];
+    const LAP_CELL: f32 = 0.004;
+
+    /// Where in the shoulders' map a point lies.
+    fn lap(&self, p: Vec3) -> (f32, f32) {
+        (
+            p.x / Self::LAP_CELL + 0.5 * Self::LAP[0] as f32,
+            (p.z - self.centre.z) / Self::LAP_CELL + 0.5 * Self::LAP[1] as f32,
+        )
+    }
+
+    /// Let hair rest on a body under the head: its triangles, in metres.
+    fn over(mut self, body: impl Iterator<Item = [Vec3; 3]>) -> Self {
+        self.shoulders = vec![f32::MIN; Self::LAP[0] * Self::LAP[1]];
+        for t in body.filter(|t| t.iter().all(|p| p.y < -0.06 && p.y > -0.5)) {
+            let at = t.map(|p| self.lap(p));
+            let area = (at[1].0 - at[0].0) * (at[2].1 - at[0].1) - (at[2].0 - at[0].0) * (at[1].1 - at[0].1);
+            if area.abs() < 1e-6 {
+                continue;
+            }
+            let span = |v: [f32; 3], n: usize| {
+                let (lo, hi) = (v[0].min(v[1]).min(v[2]).floor().max(0.), v[0].max(v[1]).max(v[2]).ceil().min(n as f32 - 1.));
+                lo as usize..=hi.max(0.) as usize
+            };
+            for j in span(at.map(|a| a.1), Self::LAP[1]) {
+                for i in span(at.map(|a| a.0), Self::LAP[0]) {
+                    let (x, z) = (i as f32 + 0.5, j as f32 + 0.5);
+                    let u = ((x - at[0].0) * (at[2].1 - at[0].1) - (at[2].0 - at[0].0) * (z - at[0].1)) / area;
+                    let v = ((at[1].0 - at[0].0) * (z - at[0].1) - (x - at[0].0) * (at[1].1 - at[0].1)) / area;
+                    // A little over the edges, so that no cell between two
+                    // triangles is missed.
+                    if u < -0.05 || v < -0.05 || u + v > 1.05 {
+                        continue;
+                    }
+                    let y = t[0].y + (t[1].y - t[0].y) * u + (t[2].y - t[0].y) * v;
+                    let cell = &mut self.shoulders[i + j * Self::LAP[0]];
+                    *cell = cell.max(y);
+                }
+            }
+        }
+        self
+    }
+
+    /// The height of the shoulders under `p`, if there are any.
+    fn shoulder(&self, p: Vec3) -> f32 {
+        let (x, z) = self.lap(p);
+        if self.shoulders.is_empty() || x < 0. || z < 0. || x as usize >= Self::LAP[0] || z as usize >= Self::LAP[1] {
+            return f32::MIN;
+        }
+        self.shoulders[x as usize + z as usize * Self::LAP[0]]
     }
 
     /// Where direction `d` falls in the map, in cells.
@@ -390,11 +468,15 @@ impl Skull {
 
     /// How far the skin reaches from the middle in direction `d`.
     fn skin(&self, d: Vec3) -> f32 {
+        Self::read(&self.reach, d)
+    }
+
+    fn read(reach: &[f32], d: Vec3) -> f32 {
         let (x, y) = Self::cell(d);
         let (x, y) = (x - 0.5, (y - 0.5).clamp(0., UPWARD as f32 - 1.));
         let (x0, y0) = (x.floor(), y.floor());
         let at = |i: f32, j: f32| {
-            self.reach[(i.rem_euclid(AROUND as f32)) as usize % AROUND + (j as usize).min(UPWARD - 1) * AROUND]
+            reach[(i.rem_euclid(AROUND as f32)) as usize % AROUND + (j as usize).min(UPWARD - 1) * AROUND]
         };
         let (fx, fy) = (x - x0, y - y0);
         (at(x0, y0) * (1. - fx) + at(x0 + 1., y0) * fx) * (1. - fy) + (at(x0, y0 + 1.) * (1. - fx) + at(x0 + 1., y0 + 1.) * fx) * fy
@@ -426,8 +508,58 @@ impl Skull {
 /// point than this many times the length of the hair that grows there.
 const BLEND: f32 = 1.1;
 
+/// Which loc the hair at `root` is matted into, and the middle of its patch.
+fn loc_at(root: Vec3, seed: u32) -> (u32, Vec3) {
+    let astray = Vec3::new(noise(root, 0.02, seed ^ 0xa1), noise(root, 0.02, seed ^ 0xa2), noise(root, 0.02, seed ^ 0xa3));
+    let cell = (root / LOC + astray * 0.6).floor();
+    let key = hash3([cell.x as i32, cell.y as i32, cell.z as i32], seed ^ 0x10c5);
+    // One middle for the whole patch: its hairs follow one line.
+    let off = Vec3::new(unit(hash(key ^ 11)), unit(hash(key ^ 12)), unit(hash(key ^ 13))) - 0.5;
+    (key, (cell + 0.5 + off * 0.4) * LOC)
+}
+
+/// A strand of a loc: the hairs of one patch of scalp follow one centreline,
+/// wound round it. With it where in the cord every point lies: from its
+/// middle, in cord radii.
+fn grow_loc(root: Vec3, cut: Cut, skull: &Skull, id: u32) -> ([Vec3; POINTS], [Vec3; POINTS]) {
+    let (key, middle) = loc_at(root, cut.seed);
+    let of = |k: u32| unit(hash(key ^ k));
+    let way = (middle - skull.centre).normalize_or(Vec3::Y);
+    let middle = skull.centre + way * skull.skin(way);
+    // Patches cut by the hairline belong to no lock.
+    if scalp(cut.scalp_point(middle), cut.recede) < 0.4 {
+        return ([root; POINTS], [Vec3::ZERO; POINTS]);
+    }
+    let line = grow(middle, skull.outward(middle), Cut { locs: false, ..cut }, skull, key);
+    let roll = |k: u32| unit(hash(id.wrapping_mul(0x85eb_ca6b) ^ k));
+    let thick = 0.0036 + 0.0014 * of(1);
+    let (angle, depth) = (std::f32::consts::TAU * roll(1), 0.55 + 0.45 * roll(2).sqrt());
+    let mut side = Vec3::X;
+    let mut along = 0.;
+    let mut within = [Vec3::ZERO; POINTS];
+    let points = std::array::from_fn(|k| {
+        let dir = (line[(k + 1).min(POINTS - 1)] - line[k.saturating_sub(1)]).normalize_or(Vec3::NEG_Y);
+        side = (side - dir * side.dot(dir)).normalize_or(dir.any_orthonormal_vector());
+        if k > 0 {
+            along += line[k].distance(line[k - 1]);
+        }
+        // Matted unevenly, wound slowly, and blunt at the end.
+        let lump = 1. + 0.22 * noise(line[k], 0.012, key);
+        let end = if k == POINTS - 1 { 0.6 } else { 1. };
+        let turn = angle + along * 35. * if key & 1 == 0 { 1. } else { -1. };
+        within[k] = (side * turn.cos() + dir.cross(side) * turn.sin()) * depth;
+        let cord = line[k] + within[k] * (thick * lump * end);
+        // The hairs of the patch come together over the first centimetre.
+        root.lerp(cord, smooth(0., 0.012, along))
+    });
+    (points, within)
+}
+
 /// One strand from a root: POINTS positions in metres from the eye midpoint.
 fn grow(root: Vec3, normal: Vec3, cut: Cut, skull: &Skull, id: u32) -> [Vec3; POINTS] {
+    if cut.locs {
+        return grow_loc(root, cut, skull, id).0;
+    }
     let roll = |k: u32| unit(hash(id.wrapping_mul(0x85eb_ca6b) ^ k));
     // Hair lies as its lock does: neighbours share length and bend.
     let lock = |k: u32| 0.5 + 0.5 * noise(root, 0.012, cut.seed ^ k);
@@ -451,8 +583,29 @@ fn grow(root: Vec3, normal: Vec3, cut: Cut, skull: &Skull, id: u32) -> [Vec3; PO
         let to = centre - root;
         (to - normal * to.dot(normal)) * 0.45 * cut.coil
     };
-    let uneven = (0.78 + 0.2 * lock(11) + 0.12 * roll(1)) * (1. - cut.coil) + (0.92 + 0.10 * of_tuft(7)) * cut.coil;
+    // Straight hair hangs in locks: its hairs draw together towards their
+    // ends, some locks more than others.
+    let pinch = {
+        let cell = (root / LOCK + astray * 1.2).floor();
+        let key = hash3([cell.x as i32, cell.y as i32, cell.z as i32], cut.seed ^ 0xd7);
+        let to = (cell + Vec3::splat(0.5) - astray * 1.2) * LOCK - root;
+        (to - normal * to.dot(normal)) * (0.25 + 0.6 * unit(key)) * (1. - cut.coil)
+    };
+    // And every hair strays a little from its lock, one in twenty a lot.
+    let astray_by = (if roll(31) < 0.05 { 0.16 } else { 0.03 }) * (0.4 + 0.6 * roll(32)) * (1. - cut.coil);
+    let astray_to = Vec3::new(roll(33) - 0.5, roll(34) - 0.5, roll(35) - 0.5).normalize_or(Vec3::X);
+    let uneven = (0.78 + 0.2 * lock(11) + 0.12 * roll(1) - 0.25 * roll(37).powi(2)) * (1. - cut.coil) + (0.92 + 0.10 * of_tuft(7)) * cut.coil;
     let length = cut.length(root, skull.centre.y + skull.radii.y) * uneven;
+    // The first hairs behind the hairline are short and fine, more of them
+    // the closer to it.
+    let edge = behind(cut.scalp_point(root), cut.recede);
+    let length = if cut.coil > 0.5 {
+        length * (0.5 + 0.5 * smooth(0., 0.012, edge))
+    } else if roll(38) > smooth(-0.002, 0.012, edge) {
+        length.min(0.004 + 0.014 * roll(39))
+    } else {
+        length
+    };
     let top = smooth(0.05, 0.85, normal.y);
     // The comb: away from the parting on top, back or forward at the front,
     // down everywhere else.
@@ -495,6 +648,9 @@ fn grow(root: Vec3, normal: Vec3, cut: Cut, skull: &Skull, id: u32) -> [Vec3; PO
     // Hair stands up most on top; at the sides it lies down the head.
     // Coiled hair stands off the head all round.
     let lift = (cut.lift * ((0.7 + 0.6 * lock(13)) * (1. - cut.coil) + cut.coil) * (0.5 + 0.5 * top.max(cut.coil))).clamp(0.03, 0.9);
+    // Beside the face it lies on the skin where it begins.
+    let beside = smooth(-0.015, -0.040, root.z) * (1. - smooth(0.002, 0.030, edge));
+    let lift = (lift * (1. - 0.75 * beside)).max(0.03);
     // Coiled hair is not combed any way at all.
     let lift = lift + (1. - lift) * cut.coil;
     let mut dir = (normal * lift + lie * (1. - lift)).normalize();
@@ -528,6 +684,8 @@ fn grow(root: Vec3, normal: Vec3, cut: Cut, skull: &Skull, id: u32) -> [Vec3; PO
         let turn = spiral.1 * along + spiral.2;
         (u * turn.cos() + v * turn.sin()) * (spiral.0 * cut.coil * (along / 0.004).min(1.))
     };
+    // Each hair at its own length, so where they end is no line.
+    let blend = BLEND * (1. - 0.65 * roll(36) * (1. - cut.coil));
     let mut path = Vec::with_capacity(64);
     let mut laid = Vec::with_capacity(64);
     path.push(root);
@@ -565,7 +723,18 @@ fn grow(root: Vec3, normal: Vec3, cut: Cut, skull: &Skull, id: u32) -> [Vec3; PO
             let (from, to) = ((q - skull.centre).length(), (rested - skull.centre).length());
             if to > rise.max(from) { skull.centre + (rested - skull.centre) * (rise.max(from) / to) } else { rested }
         };
-        let rested = risen(next, clear);
+        let mut rested = risen(next, clear);
+        // Long hair comes to lie on the shoulders, and ends there; what
+        // hangs before or behind them goes on down.
+        let lap = skull.shoulder(rested) + 0.003 + 0.006 * roll(41);
+        if rested.y < lap {
+            if lap - rested.y > 0.015 || cut.coil > 0.5 {
+                break;
+            }
+            rested.y = lap;
+            dir = (flat(dir, Vec3::Y) + 0.15 * Vec3::Y).normalize();
+            limit = limit.min(along + 0.004 + 0.02 * roll(42));
+        }
         let (from, to) = ((next - skull.centre).length(), (rested - skull.centre).length());
         // Coiled hair does not lie along what it meets (an ear, the neck):
         // it ends there.
@@ -590,10 +759,11 @@ fn grow(root: Vec3, normal: Vec3, cut: Cut, skull: &Skull, id: u32) -> [Vec3; PO
             break;
         }
         p = rested;
-        path.push(risen(p + gather * smooth(0., 0.006, along) + wind(along, dir, side), 0.001));
+        let drawn = pinch * smooth(0.1, 1., along / length.min(0.18)) + astray_to * astray_by * along.min(0.08) * smooth(0., 0.03, along);
+        path.push(risen(p + gather * smooth(0., 0.006, along) + drawn + wind(along, dir, side), 0.001));
         laid.push(along);
         // Lying over shorter hair, it is cut to blend with it.
-        limit = limit.min(along + BLEND * cut.length(p, skull.centre.y + skull.radii.y) * uneven);
+        limit = limit.min(along + blend * cut.length(p, skull.centre.y + skull.radii.y) * uneven);
     }
     // Ten points along what was laid, closer together where it bends
     // (over the head) than where it hangs straight: a radian of bend
@@ -607,7 +777,7 @@ fn grow(root: Vec3, normal: Vec3, cut: Cut, skull: &Skull, id: u32) -> [Vec3; PO
     if cut.coil > 0.5 && along > shell {
         // At the edge of the hair nothing stands in front of the roots:
         // there every strand is drawn from the skin.
-        let inside = smooth(0.002, 0.022, root.y - hairline(cut.scalp_point(root), cut.recede));
+        let inside = smooth(0.002, 0.022, edge);
         let start = (along - shell) * roll(19).powf(0.85) * inside;
         let from = laid.iter().position(|&a| a >= start).unwrap_or(0);
         let to = laid.iter().position(|&a| a > start + shell).unwrap_or(path.len());
@@ -641,23 +811,179 @@ fn grow(root: Vec3, normal: Vec3, cut: Cut, skull: &Skull, id: u32) -> [Vec3; PO
 pub(super) const GREY: f32 = 2.;
 const GREYS: f32 = 8.;
 
+/// The greatest optical depth a point can carry (player_strands.wgsl
+/// `grown_within`): so deep that a sun just past the edge of the head stays
+/// dark behind it.
+const DEEPEST: f32 = 64.;
+
+/// Metres of scalp whose hair makes one loc.
+const LOC: f32 = 0.015;
+
+/// Metres of scalp whose hair hangs in one lock.
+const LOCK: f32 = 0.010;
+
 /// Metres across a tuft of coiled hair.
 const TUFT: f32 = 0.007;
 /// How much of a long coiled hair is drawn, in metres.
 const SHELL: f32 = 0.02;
 
+/// How much hair and head stand between every point of a groom and the
+/// light, along the six axes of the head: the optical depth through the
+/// drawn strands as a fog of the same density. What shades hair inside
+/// itself, at any light and for the price of a lookup.
+struct Shade {
+    low: Vec3,
+    size: [usize; 3],
+    /// +x, -x, +y, -y, +z, -z.
+    depth: [Vec<f32>; 6],
+}
+
+impl Shade {
+    /// Metres across a cell.
+    const CELL: f32 = 0.004;
+
+    /// `points` in metres from the eyes, POINTS per strand; `width` how wide
+    /// a strand is drawn, in metres.
+    fn of(points: &[Vec3], skull: &Skull, width: f32) -> Self {
+        let (mut lo, mut hi) = (skull.centre - skull.radii, skull.centre + skull.radii);
+        for &p in points {
+            (lo, hi) = (lo.min(p), hi.max(p));
+        }
+        let low = lo - 2. * Self::CELL;
+        let size = ((hi - low) / Self::CELL).ceil().to_array().map(|n| n as usize + 3);
+        let [nx, ny, nz] = size;
+        let at = |x: usize, y: usize, z: usize| x + nx * (y + ny * z);
+        let mut fog = vec![0f32; nx * ny * nz];
+        // Hairs in all directions show pi/4 of their width times length.
+        let per_metre = width * std::f32::consts::FRAC_PI_4 / Self::CELL.powi(3);
+        for strand in points.chunks_exact(POINTS) {
+            for pair in strand.windows(2) {
+                let length = pair[0].distance(pair[1]);
+                let n = (length / (0.6 * Self::CELL)).ceil() as usize;
+                for i in 0..n {
+                    let q = (pair[0].lerp(pair[1], (i as f32 + 0.5) / n as f32) - low) / Self::CELL - 0.5;
+                    let (c, f) = (q.floor(), q - q.floor());
+                    for corner in 0..8 {
+                        let on = [corner & 1, corner >> 1 & 1, corner >> 2];
+                        let w = |k: usize| if on[k] == 1 { f[k] } else { 1. - f[k] };
+                        fog[at(c.x as usize + on[0], c.y as usize + on[1], c.z as usize + on[2])] += w(0) * w(1) * w(2) * per_metre * length / n as f32;
+                    }
+                }
+            }
+        }
+        // The head itself lets nothing through.
+        for z in 0..nz {
+            for y in 0..ny {
+                for x in 0..nx {
+                    let p = low + (Vec3::new(x as f32, y as f32, z as f32) + 0.5) * Self::CELL;
+                    let d = p - skull.centre;
+                    if p.y > -0.06 && d.length() < Skull::read(&skull.solid, d) - 0.006 {
+                        fog[at(x, y, z)] += 400.;
+                    }
+                }
+            }
+        }
+        let strides = [1, nx, nx * ny];
+        let depth = std::array::from_fn(|side| {
+            let (axis, up) = (side / 2, side % 2 == 0);
+            let (step, n) = (strides[axis], size[axis]);
+            let mut out = vec![0f32; fog.len()];
+            for start in (0..fog.len()).filter(|i| i / step % n == 0) {
+                let mut sum = 0.;
+                for k in 0..n {
+                    let i = start + step * if up { n - 1 - k } else { k };
+                    let half = 0.5 * fog[i] * Self::CELL;
+                    out[i] = sum + half;
+                    sum += 2. * half;
+                }
+            }
+            out
+        });
+        Self { low, size, depth }
+    }
+
+    fn at(&self, p: Vec3) -> [f32; 6] {
+        let q = (p - self.low) / Self::CELL - 0.5;
+        let (c, f) = (q.floor(), q - q.floor());
+        let mut out = [0f32; 6];
+        for corner in 0..8 {
+            let on = [corner & 1, corner >> 1 & 1, corner >> 2];
+            let i = c.x as usize + on[0] + self.size[0] * (c.y as usize + on[1] + self.size[1] * (c.z as usize + on[2]));
+            let w: f32 = (0..3).map(|k| if on[k] == 1 { f[k] } else { 1. - f[k] }).product();
+            for (o, depth) in out.iter_mut().zip(&self.depth) {
+                *o += w * depth[i];
+            }
+        }
+        out
+    }
+}
+
+/// Strands as the renderer reads them (player_strands.wgsl `grown_point`):
+/// position, colour and depth in the hair, 16 bytes a point.
+pub(super) fn packed(points: &[[f32; 4]], cords: &[Vec3], eyes: Vec3, skull: f32, triangles: &[[Vec3; 3]], cut: &Cut) -> Vec<[u32; 4]> {
+    if points.is_empty() {
+        return Vec::new();
+    }
+    let metres: Vec<Vec3> = points.iter().map(|p| (Vec3::new(p[0] * skull, p[1], p[2] * skull) - eyes) * METRES).collect();
+    let shade = Shade::of(&metres, &Skull::of(triangles), 0.00037 * cut.width());
+    let snorm = |v: f32| ((v * 2.).clamp(-1., 1.) * 32767.).round() as i32 as u32 & 0xffff;
+    // A loc is far denser than the grid can tell: across a cord light goes
+    // through a solid cylinder, so each is lit round on its own.
+    const CORD: f32 = 2.5;
+    let through_cord = |o: Vec3, side: usize| {
+        let ahead = o[side / 2] * if side % 2 == 0 { 1. } else { -1. };
+        CORD * ((1. - o.length_squared() + ahead * ahead).max(0.).sqrt() - ahead)
+    };
+    points
+        .iter()
+        .zip(&metres)
+        .enumerate()
+        .map(|(i, (p, &m))| {
+            let grey = (p[3] / GREY).floor();
+            let tone = ((p[3] - GREY * grey) * 0.5 * 255.).round() as u32;
+            let mut d = shade.at(m);
+            if let Some(&cord) = cords.get(i) {
+                for (side, d) in d.iter_mut().enumerate() {
+                    *d += through_cord(cord, side);
+                }
+            }
+            let d = d.map(|d| ((d / DEEPEST).min(1.).sqrt() * 255.).round() as u32);
+            [
+                snorm(p[0]) | snorm(p[1] - 0.85) << 16,
+                snorm(p[2]) | tone << 16 | (grey as u32) << 24,
+                d[0] | d[1] << 8 | d[2] << 16 | d[3] << 24,
+                d[4] | d[5] << 8,
+            ]
+        })
+        .collect()
+}
+
+/// The head's skin in metres from the eye midpoint.
+pub(super) fn head_triangles(body: &[BodyVertex], indices: &[u32], eyes: Vec3) -> Vec<[Vec3; 3]> {
+    indices
+        .chunks_exact(3)
+        .map(|t| [0, 1, 2].map(|k| &body[t[k] as usize]))
+        .filter(|t| t[0].material == FACE)
+        .map(|t| t.map(|v| (v.position - eyes) * METRES))
+        .collect()
+}
+
 /// The strands of one person: POINTS points each, as [x, y, z, shade] in
 /// the fitted body's normalized units, for a groom whose fit scales x and z
-/// by `skull`. `eyes` is the eye midpoint in the same units.
-pub(super) fn strands(body: &[BodyVertex], indices: &[u32], eyes: Vec3, skull: f32, cut: Cut) -> Vec<[f32; 4]> {
+/// by `skull`. `eyes` is the eye midpoint in the same units. Of locs also
+/// where in its cord every point lies (`grow_loc`).
+pub(super) fn strands(body: &[BodyVertex], indices: &[u32], eyes: Vec3, skull: f32, cut: Cut) -> (Vec<[f32; 4]>, Vec<Vec3>) {
     let metres = |p: Vec3| (p - eyes) * METRES;
     let triangles: Vec<[&BodyVertex; 3]> = indices
         .chunks_exact(3)
         .map(|t| [0, 1, 2].map(|k| &body[t[k] as usize]))
         .filter(|t| t[0].material == FACE)
         .collect();
-    let head: Vec<[Vec3; 3]> = triangles.iter().map(|t| t.map(|v| metres(v.position))).collect();
-    let skull_shape = Skull::of(&head);
+    let below = indices
+        .chunks_exact(3)
+        .filter(|t| body[t[0] as usize].material != FACE)
+        .map(|t| [0, 1, 2].map(|k| metres(body[t[k] as usize].position)));
+    let skull_shape = Skull::of(&head_triangles(body, indices, eyes)).over(below);
     // Hair-bearing area, to share the strands out evenly.
     let cover = |t: &[&BodyVertex; 3]| {
         let p = t.map(|v| metres(v.position));
@@ -672,8 +998,9 @@ pub(super) fn strands(body: &[BodyVertex], indices: &[u32], eyes: Vec3, skull: f
             0.5 * (p[1] - p[0]).cross(p[2] - p[0]).length() * scalp(cut.scalp_point((p[0] + p[1] + p[2]) / 3.), 0.)
         })
         .sum();
+    let mut cords = Vec::new();
     if total <= 0. {
-        return Vec::new();
+        return (Vec::new(), cords);
     }
     let mut out = Vec::with_capacity(STRANDS * POINTS);
     let mut owed = 0.;
@@ -695,26 +1022,55 @@ pub(super) fn strands(body: &[BodyVertex], indices: &[u32], eyes: Vec3, skull: f
             }
             let normal = (t[0].normal * w + t[1].normal * u + t[2].normal * v).normalize_or(Vec3::Y);
             let mut shade = 0.62 + 0.55 * unit(hash(id ^ 0x99)) * (0.6 + 0.4 * noise(root, 0.01, cut.seed ^ 5).abs());
+            // A loc is one colour through and through.
+            let lock = if cut.locs { loc_at(root, cut.seed).0 } else { id };
+            if cut.locs {
+                shade = 0.62 + 0.45 * unit(hash(lock ^ 0x99)) + 0.14 * unit(hash(id ^ 0x99));
+            }
             // A strand stands for many hairs, so greying mixes into its
             // colour: first at the temples, in streaks lock by lock, never
             // as single white strands among dark ones.
             let temples = smooth(0.03, 0.07, root.x.abs()) * smooth(-0.10, -0.03, root.z);
             let share = (cut.grey * (0.7 + 0.8 * temples)).min(1.);
-            let streak = noise(root, 0.016, cut.seed ^ 0x6e) + 0.25 * (unit(hash(id ^ 0x6e)) - 0.5);
+            let streak = noise(root, 0.016, cut.seed ^ 0x6e) + 0.25 * (unit(hash(lock ^ 0x6e)) - 0.5);
             let grey = (share + 1.1 * share * (1. - share) * streak).clamp(0., 1.);
             shade += GREY * (grey * GREYS).round();
-            let grown = grow(root, normal, cut, &skull_shape, id);
+            let (grown, within) = if cut.locs {
+                let (points, within) = grow_loc(root, cut, &skull_shape, id);
+                (points, Some(within))
+            } else {
+                (grow(root, normal, cut, &skull_shape, id), None)
+            };
             // A strand cut at its root is no hair.
             if grown[1] == grown[0] {
                 continue;
             }
+            cords.extend(within.into_iter().flatten());
             for p in grown {
                 let q = p / METRES + eyes;
                 out.push([q.x / skull, q.y, q.z / skull, shade]);
             }
         }
     }
-    out
+    (scattered(&out), scattered(&cords))
+}
+
+/// The strands in an order in which every first so many lie all over the
+/// head: what a far head draws, and what casts into a sun map
+/// (player_strands.wgsl `choose`).
+fn scattered<T: Copy>(points: &[T]) -> Vec<T> {
+    let n = points.len() / POINTS;
+    let shares = |mut a: usize, mut b: usize| {
+        while b > 0 {
+            (a, b) = (b, a % b);
+        }
+        a > 1
+    };
+    let mut step = (n as f64 * 0.618_034) as usize;
+    while n > 1 && shares(step.max(1), n) {
+        step += 1;
+    }
+    (0..n).flat_map(|i| &points[i * step.max(1) % n * POINTS..][..POINTS]).copied().collect()
 }
 
 #[cfg(test)]
@@ -741,20 +1097,86 @@ mod tests {
         for head_scale in [0.85, 1., 1.15] {
             let cut = Cut { head_scale, ..Cut::styled(7, Style::Buzz) };
             let density = |y, z| cut.grows(Vec3::new(0.072 / head_scale, y, z / head_scale));
-            let tip = density(-0.009, -0.051);
-            assert!(tip > 0.1 && tip < 0.5);
-            assert!(density(0.004, -0.051) > 0.95);
-            assert_eq!(density(-0.009, -0.060), 0.);
-            assert_eq!(density(0.006, -0.080), 0.);
-            assert!(density(0.017, -0.080) > 0.95);
+            assert!(density(0.004, -0.051) > 0.7, "{}", density(0.004, -0.051));
+            assert!(density(-0.013, -0.051) < density(-0.002, -0.051));
+            assert_eq!(density(-0.024, -0.051), 0.);
+            assert_eq!(density(-0.009, -0.064), 0.);
+            assert!(density(0.003, -0.080) < 0.2);
+            assert!(density(0.027, -0.080) > 0.95);
         }
+    }
+
+    /// Hair thickens over about a centimetre of skin wherever the line runs,
+    /// also at the temples, where it stands nearly upright.
+    #[test]
+    fn the_hairline_is_as_soft_at_the_temples_as_over_the_forehead() {
+        let width = |from: Vec3, to: Vec3| {
+            let n = 400;
+            let half = (0..n).filter(|&i| {
+                let d = scalp(from.lerp(to, i as f32 / n as f32), 0.);
+                d > 0.05 && d < 0.95
+            }).count();
+            half as f32 / n as f32 * from.distance(to)
+        };
+        for x in [0.0, 0.01, 0.02] {
+            let forehead = width(Vec3::new(x, 0.03, 0.), Vec3::new(x, 0.11, 0.));
+            assert!((0.004..0.025).contains(&forehead), "forehead {forehead}");
+        }
+        for y in [0.013, 0.02] {
+            let temple = width(Vec3::new(0.072, y, 0.), Vec3::new(0.072, y, -0.08));
+            assert!((0.004..0.030).contains(&temple), "temple {temple}");
+        }
+    }
+
+    /// The hairs of a loc hang together in one cord to their ends.
+    #[test]
+    fn a_loc_is_one_cord() {
+        let (body, indices, eyes) = person(7);
+        let cut = Cut::styled(5, Style::Locs);
+        let (hair, cords) = strands(&body, &indices, eyes, 1., cut);
+        assert_eq!(hair.len(), cords.len());
+        let mut tips: std::collections::HashMap<[i32; 3], Vec<Vec3>> = Default::default();
+        for s in hair.chunks_exact(POINTS) {
+            let long = metres(s, eyes, 0).distance(metres(s, eyes, POINTS - 1)) > 0.05;
+            if long {
+                let patch = (loc_at(metres(s, eyes, 0), cut.seed).1 * 1e5).as_ivec3().to_array();
+                tips.entry(patch).or_default().push(metres(s, eyes, POINTS / 2));
+            }
+        }
+        tips.retain(|_, t| t.len() > 20);
+        assert!((60..700).contains(&tips.len()), "{} locs", tips.len());
+        for t in tips.values() {
+            let middle = t.iter().sum::<Vec3>() / t.len() as f32;
+            // (A root on the edge of a patch may be read as its neighbour's.)
+            let apart = t.iter().filter(|p| p.distance(middle) > 0.012).count();
+            assert!(apart * 20 <= t.len(), "{apart} of {} hairs lie outside their loc", t.len());
+        }
+    }
+
+    /// Long hair ends on the shoulders and does not go into them.
+    #[test]
+    fn long_hair_rests_on_the_shoulders() {
+        let (body, indices, eyes) = person(7);
+        let worn: Vec<[Vec3; 3]> = indices.chunks_exact(3).filter(|t| body[t[0] as usize].material != FACE)
+            .map(|t| [0, 1, 2].map(|k| (body[t[k] as usize].position - eyes) * METRES)).collect();
+        let skull = Skull::of(&head_triangles(&body, &indices, eyes)).over(worn.into_iter());
+        let inside = |indices: &[u32]| {
+            let (hair, _) = strands(&body, indices, eyes, 1., Cut::styled(5, Style::Long));
+            hair.chunks_exact(POINTS).filter(|s| {
+                let tip = metres(s, eyes, POINTS - 1);
+                tip.y < skull.shoulder(tip) - 0.012
+            }).count()
+        };
+        let head: Vec<u32> = indices.chunks_exact(3).filter(|t| body[t[0] as usize].material == FACE).flatten().copied().collect();
+        let (with, without) = (inside(&indices), inside(&head));
+        assert!(with * 5 < without, "{with} strands end inside the shoulders, {without} without a body");
     }
 
     #[test]
     fn hair_grows_from_the_scalp_and_stays_outside_the_head() {
         let (body, indices, eyes) = person(7);
         let cut = Cut::styled(3, Style::SidePart);
-        let hair = strands(&body, &indices, eyes, 1., cut);
+        let (hair, _) = strands(&body, &indices, eyes, 1., cut);
         assert!(hair.len() > STRANDS * POINTS * 8 / 10, "a full head: {} points", hair.len());
         assert_eq!(hair.len() % POINTS, 0);
         let mut face = 0;
@@ -775,7 +1197,7 @@ mod tests {
     fn short_cuts_taper_to_the_hairline() {
         let (body, indices, eyes) = person(7);
         for style in [Style::Crop, Style::SidePart, Style::SweptBack, Style::Fringe] {
-            let hair = strands(&body, &indices, eyes, 1., Cut::styled(5, style));
+            let (hair, _) = strands(&body, &indices, eyes, 1., Cut::styled(5, style));
             for strand in hair.chunks_exact(POINTS) {
                 let tip = metres(strand, eyes, POINTS - 1);
                 if tip.z < -0.05 {
@@ -790,7 +1212,7 @@ mod tests {
     fn long_cuts_end_at_the_hem() {
         let (body, indices, eyes) = person(7);
         let cut = Cut::styled(5, Style::Bob);
-        let hair = strands(&body, &indices, eyes, 1., cut);
+        let (hair, _) = strands(&body, &indices, eyes, 1., cut);
         let mut at_hem = 0;
         for strand in hair.chunks_exact(POINTS) {
             let tip = metres(strand, eyes, POINTS - 1);
@@ -798,6 +1220,21 @@ mod tests {
             at_hem += usize::from(tip.y < cut.hem + 0.04);
         }
         assert!(at_hem > hair.len() / POINTS / 2, "{at_hem} strands reach the hem");
+    }
+
+    #[test]
+    fn any_share_of_the_strands_covers_the_whole_head() {
+        let (body, indices, eyes) = person(7);
+        let (hair, _) = strands(&body, &indices, eyes, 1., Cut::styled(5, Style::Crop));
+        let n = hair.len() / POINTS;
+        let mean = |to: usize| (0..to).map(|i| metres(&hair[i * POINTS..], eyes, 0)).sum::<Vec3>() / to as f32;
+        let spread = |to: usize| (0..to).map(|i| metres(&hair[i * POINTS..], eyes, 0).distance_squared(mean(to))).sum::<f32>() / to as f32;
+        for share in [4, 16] {
+            let apart = mean(n / share).distance(mean(n));
+            assert!(apart < 0.004, "the first {}th lies {apart} m aside", share);
+            let ratio = spread(n / share) / spread(n);
+            assert!((0.9..1.1).contains(&ratio), "the first {share}th spreads {ratio} of the whole");
+        }
     }
 
     #[test]
@@ -817,7 +1254,7 @@ mod tests {
         assert!(grey(20.) == 0. && grey(50.) < 0.25 && grey(80.) > 0.6, "{} at 20, {} at 50, {} at 80", grey(20.), grey(50.), grey(80.));
         let (body, indices, eyes) = person(7);
         let cut = Cut { coil: 1., ..Cut::styled(9, Style::Afro) };
-        let hair = strands(&body, &indices, eyes, 1., cut);
+        let (hair, _) = strands(&body, &indices, eyes, 1., cut);
         // An afro stands off the head: its tips are well outside the roots.
         let middle = Vec3::new(0., 0.02, -0.09);
         let out: f32 = hair.chunks_exact(POINTS).map(|s| metres(s, eyes, POINTS - 1).distance(middle) - metres(s, eyes, 0).distance(middle)).sum::<f32>() / (hair.len() / POINTS) as f32;
@@ -835,7 +1272,7 @@ mod tests {
         for style in [Style::Afro, Style::Crop] {
             let cut = Cut { coil: 1., ..Cut::new(9, 0.2, 30.) };
             let cut = Cut { top: Cut::styled(9, style).top * if style == Style::Crop { 0.55 } else { 1. }, taper: Cut::styled(9, style).taper, band: Cut::styled(9, style).band, fade: Cut::styled(9, style).fade, ..cut };
-            let hair = strands(&body, &indices, eyes, 1., cut);
+            let (hair, _) = strands(&body, &indices, eyes, 1., cut);
             // Seen from behind: 0.2 mm cells, ribbons 0.37 mm wide.
             const N: usize = 500;
             let mut grid = vec![0f32; N * N];
