@@ -21,6 +21,12 @@ pub(super) struct Turned { entries: HashMap<Key, Entry>, clock: u64, next: u64, 
 struct Mask { x: i32, y: i32, w: u32, h: u32, data: Vec<u8> }
 
 impl Turned {
+    /// Forget every picture: the fonts changed.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes = 0;
+    }
+
     /// `list` with every turned run replaced by a picture quad in the same
     /// layer, at its place among that layer's shapes. None: nothing is turned.
     pub fn convert(&mut self, list: &HudDrawList, fonts: &mut FontCache, swash: &mut SwashCache, context: &mut swash::scale::ScaleContext) -> Option<HudDrawList> {
@@ -114,10 +120,10 @@ impl Turned {
 /// The run's letters in `fill` over a stroke of `outline` pixels in `ink`,
 /// and where the picture's corner lies from the run's position.
 fn raster(fonts: &mut FontCache, swash: &mut SwashCache, context: &mut swash::scale::ScaleContext, run: &TextRun, outline: f32, fill: [u8; 3], ink: [u8; 4]) -> Option<(crate::picture::Picture, [f32; 2])> {
-    let mut buffer = fonts.buffer(&run.text, run.font, run.font_size, run.width, run.align, Wrap::None);
-    if buffer.layout_runs().any(|r| r.glyphs.iter().any(|g| g.glyph_id == 0)) && !fonts.system_fallback {
-        fonts.load_fallback();
-        buffer = fonts.buffer(&run.text, run.font, run.font_size, run.width, run.align, Wrap::None);
+    let buffer = fonts.buffer(&run.text, run.font, run.font_size, run.width, run.align, Wrap::None);
+    // Drawn as it is until the installed fonts are in (then `clear`).
+    if buffer.layout_runs().any(|r| r.glyphs.iter().any(|g| g.glyph_id == 0)) {
+        fonts.load_fallback(vec![(run.text.clone(), run.font)]);
     }
     let (mut fills, mut strokes) = (Vec::new(), Vec::new());
     for line in buffer.layout_runs() {

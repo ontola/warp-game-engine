@@ -44,11 +44,14 @@ impl Labels {
         }
         Ok(Some(out))
     }
+    /// Forget every bitmap: the fonts changed.
+    pub fn clear(&mut self){self.entries.clear();self.bytes=0;}
     pub fn ids(&self)->HashSet<HudImage>{self.entries.values().map(|v|v.id).collect()}
 }
 fn raster(fonts:&mut FontCache,swash:&mut SwashCache,key:&Key)->Option<(crate::picture::Picture,[f32;2],f32)> {
     let mut buffer=fonts.buffer(&key.text,key.font,key.size as f32,1e6,TextAlign::Left,Wrap::None);
-    if buffer.layout_runs().any(|r|r.glyphs.iter().any(|g|g.glyph_id==0))&&!fonts.system_fallback {fonts.load_fallback();buffer=fonts.buffer(&key.text,key.font,key.size as f32,1e6,TextAlign::Left,Wrap::None);}
+    // Drawn as it is until the installed fonts are in (then `clear`).
+    if buffer.layout_runs().any(|r|r.glyphs.iter().any(|g|g.glyph_id==0)) {fonts.load_fallback(vec![(key.text.clone(),key.font)]);}
     let width=buffer.layout_runs().map(|r|r.line_w).fold(0.,f32::max);
     if key.align!=TextAlign::Left {buffer=fonts.buffer(&key.text,key.font,key.size as f32,width.max(1.),key.align,Wrap::None);}
     let mut glyphs=Vec::new();let (mut minx,mut miny,mut maxx,mut maxy)=(0i32,0i32,1i32,1i32);

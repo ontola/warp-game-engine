@@ -57,6 +57,15 @@ pub fn measure(text: &str, face: FontFace, size: f32) -> [f32; 2] {
     for run in buffer.layout_runs() { w = w.max(run.line_w); lines += 1; }
     [w, lines.max(1) as f32 * size * 1.2]
 }
+/// Whether `face` has every letter of `text` itself. Text it lacks draws
+/// boxes until the installed fonts are loaded, so a game checks its own.
+pub fn covers(text: &str, face: FontFace) -> bool {
+    let Ok(mut cache) = FontCache::new() else { return false };
+    let buffer = cache.buffer(text, face, 32.0, 1.0e6, TextAlign::Left, Wrap::None);
+    let covered = buffer.layout_runs().all(|run| run.glyphs.iter().all(|g| g.glyph_id != 0));
+    covered
+}
+
 /// Distance from a run's `position` (layout top) down to the first line's
 /// baseline, for callers that place text by its baseline (as Godot does).
 pub fn baseline(face: FontFace, size: f32) -> f32 {
@@ -429,8 +438,13 @@ struct FontCache {
     /// Registered faces loaded so far: family, weight, style.
     custom: Vec<(String, Weight, Style)>,
     buffers: HashMap<u64,CachedText>,
-    system_fallback: bool,
+    fallback: SystemFallback,
 }
+
+/// The installed fonts, for glyphs the bundled and registered ones lack.
+/// Scanning them takes up to half a second, so a thread does it: until it
+/// is done such a glyph draws as the font's empty box and no frame waits.
+enum SystemFallback { Unused, Loading(std::sync::Mutex<std::sync::mpsc::Receiver<FontCache>>), Loaded }
 
 impl FontCache {
     fn new() -> Result<Self,String> {
@@ -440,7 +454,7 @@ impl FontCache {
         let body_ids:HashSet<_>=db.faces().map(|f|f.id).collect();
         db.load_font_data(TITLE_FONT.to_vec());
         let title_family=db.faces().find(|f|!body_ids.contains(&f.id)).and_then(|f|f.families.first()).map(|f|f.0.clone()).ok_or("bundled HUD title font failed to load")?;
-        let mut cache=Self{fonts:FontSystem::new_with_locale_and_db("en-US".into(),db),body_family,title_family,custom:Vec::new(),buffers:HashMap::new(),system_fallback:false};
+        let mut cache=Self{fonts:FontSystem::new_with_locale_and_db("en-US".into(),db),body_family,title_family,custom:Vec::new(),buffers:HashMap::new(),fallback:SystemFallback::Unused};
         cache.sync_registered();
         Ok(cache)
     }
@@ -487,15 +501,49 @@ impl FontCache {
         changed
     }
 
-    fn missing_glyphs(&self)->bool {self.buffers.values().any(|b|b.buffer.layout_runs().any(|line|line.glyphs.iter().any(|g|g.glyph_id==0)))}
+    #[cfg(test)]
+    fn missing_glyphs(&self)->bool {!self.missing_text().is_empty()}
 
-    fn load_fallback(&mut self) {
-        // Packaged Latin is deterministic. Only consult installed fonts when an
-        // actual requested Unicode glyph cannot be shaped by the two fonts.
-        let mut db=self.fonts.db().clone();db.load_system_fonts();
-        self.fonts=FontSystem::new_with_locale_and_db("en-US".into(),db);
-        self.buffers.clear();self.system_fallback=true;
+    /// The text among the shaped runs that needs a glyph no loaded font has.
+    fn missing_text(&self)->Vec<(String,FontFace)> {
+        self.buffers.values().filter(|b|b.buffer.layout_runs().any(|line|line.glyphs.iter().any(|g|g.glyph_id==0))).map(|b|(b.text.clone(),b.font)).collect()
+    }
+
+    /// Packaged Latin is deterministic. Only consult installed fonts when an
+    /// actual requested Unicode glyph cannot be shaped by the loaded fonts.
+    /// `texts` are shaped on the thread too, so the faces they need are open.
+    fn load_fallback(&mut self,texts:Vec<(String,FontFace)>) {
+        if !matches!(self.fallback,SystemFallback::Unused) {return;}
+        let db=self.fonts.db().clone();
+        let (body_family,title_family,custom)=(self.body_family.clone(),self.title_family.clone(),self.custom.clone());
+        let load=move || {
+            let mut db=db;db.load_system_fonts();
+            let mut cache=FontCache{fonts:FontSystem::new_with_locale_and_db("en-US".into(),db),body_family,title_family,custom,buffers:HashMap::new(),fallback:SystemFallback::Loaded};
+            for (text,face) in texts {cache.buffer(&text,face,32.0,1.0e6,TextAlign::Left,Wrap::None);}
+            cache
+        };
+        let (send,receive)=std::sync::mpsc::channel();
+        // A browser has no installed fonts to scan, and no threads here.
+        #[cfg(target_arch="wasm32")]
+        let _=send.send(load());
+        #[cfg(not(target_arch="wasm32"))]
+        if let Err(e)=std::thread::Builder::new().name("system fonts".into()).spawn(move||{let _=send.send(load());}) {
+            eprintln!("HUD: no system font fallback: {e}");
+        }
+        self.fallback=SystemFallback::Loading(std::sync::Mutex::new(receive));
+    }
+
+    /// Take the installed fonts once their thread has them. True when they
+    /// came in: everything shaped and rasterized before is stale.
+    fn take_fallback(&mut self)->bool {
+        let SystemFallback::Loading(receive)=&self.fallback else {return false};
+        let got=receive.lock().unwrap_or_else(|e|e.into_inner()).try_recv();
+        let Ok(cache)=got else {return false};
+        *self=cache;
+        // Faces a game registered meanwhile.
+        self.sync_registered();
         eprintln!("HUD: enabling system font fallback for requested non-bundled glyphs");
+        true
     }
 }
 
@@ -614,6 +662,7 @@ impl HudRenderer {
 
     pub fn prepare(&mut self,gpu:&Gpu,list:&HudDrawList)->Result<HudStats,String> {
         // Turned text becomes pictures first, so every path below draws it.
+        if self.text.take_fallback() {self.swash=SwashCache::new();self.warmed.clear();self.cached_labels.clear();self.turned_text.clear();}
         let turned=self.turned_text.convert(list,&mut self.text,&mut self.swash,&mut self.stroke_context);
         let alive=self.turned_text.ids();
         for id in self.turned_ids.difference(&alive) {self.images.remove(id);self.provided.remove(id);}
@@ -678,10 +727,10 @@ impl HudRenderer {
         }
         if !bytes.is_empty(){gpu.queue.write_buffer(&self.vertices,0,bytes);}
         let uploaded=Instant::now();
-        let mut reshaped=self.text.update(&list.text);
-        if !self.text.system_fallback && self.text.missing_glyphs() {
-            self.text.load_fallback();self.swash=SwashCache::new();self.warmed.clear();
-            reshaped+=self.text.update(&list.text);
+        let reshaped=self.text.update(&list.text);
+        if reshaped>0 && matches!(self.text.fallback,SystemFallback::Unused) {
+            let missing=self.text.missing_text();
+            if !missing.is_empty() {self.text.load_fallback(missing);}
         }
         let shaped=Instant::now();self.text_phase_ms.fill(0.);
         // A full glyph atlas (huge titles at 4K) starts a fresh one once; if
@@ -994,7 +1043,26 @@ mod tests {
     fn bundled_fonts_shape_latin_without_system_dependencies() {
         let mut cache=FontCache::new().unwrap();let mut text=run();
         for font in [FontFace::Body,FontFace::Title] {text.font=font;assert_eq!(cache.update(&[text.clone()]),1);assert!(!cache.missing_glyphs());}
-        assert!(!cache.system_fallback);assert!(FONT_LICENSE.contains("SIL OPEN FONT LICENSE"));
+        assert!(matches!(cache.fallback,SystemFallback::Unused));assert!(FONT_LICENSE.contains("SIL OPEN FONT LICENSE"));
+    }
+    /// A glyph no bundled font has never holds up the frame that asks for it.
+    #[test]
+    fn installed_fonts_load_off_the_frame_thread() {
+        let mut cache=FontCache::new().unwrap();let mut text=run();text.text="\u{271d} \u{4e2d}".into();
+        cache.update(&[text.clone()]);
+        let missing=cache.missing_text();assert_eq!(missing.len(),1);
+        cache.load_fallback(missing);
+        assert!(matches!(cache.fallback,SystemFallback::Loading(_)));
+        // Text goes on meanwhile, and a game may register a face.
+        let face=register_font(include_bytes!("../../../assets/fonts/Barlow-SemiBold.ttf"));
+        let begin=Instant::now();
+        while !cache.take_fallback() {
+            assert!(begin.elapsed().as_secs()<60,"the installed fonts never came");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(matches!(cache.fallback,SystemFallback::Loaded)&&cache.buffers.is_empty());
+        let FontFace::Custom(k)=face else {panic!()};assert!((k as usize)<cache.custom.len());
+        assert_eq!(cache.update(&[text]),1);
     }
     #[test]
     fn text_cache_ignores_position_color_and_clip_but_tracks_layout_changes() {
