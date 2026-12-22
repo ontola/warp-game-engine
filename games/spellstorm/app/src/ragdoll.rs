@@ -155,4 +155,43 @@ impl Dolls {
         let d = self.dolls.get(i)?.as_ref()?;
         Some(d.rig.delta(*d.parts.get(j)?, alpha) * *d.initial.get(j)?)
     }
+
+    /// Fallen wizard `i` being raised (Joep): `k` of the way (0 as it lies,
+    /// 1 on its feet) from the limp body to the pieces standing at `stand`.
+    /// First it floats up as it lies, then it turns upright in the air, and
+    /// last it comes down on its feet; run backwards it sinks again. The
+    /// body turns as one round its middle, its limbs folding in meanwhile.
+    pub fn raised(&self, i: usize, stand: &[Mat4], k: f32, bob: f32, alpha: f32) -> Option<Vec<Mat4>> {
+        let d = self.dolls.get(i)?.as_ref()?;
+        let trunk = d.parts.iter().position(|&p| p == 0)?;
+        let rigid = |m: Mat4| {
+            let (_, q, t) = m.to_scale_rotation_translation();
+            (q, t)
+        };
+        let lying: Vec<Mat4> = (0..stand.len()).map(|j| self.piece(i, j, alpha)).collect::<Option<_>>()?;
+        let ((q0, t0), (q1, t1)) = (rigid(lying[trunk]), rigid(*stand.get(trunk)?));
+        let (from, to) = (Mat4::from_rotation_translation(q0, t0), Mat4::from_rotation_translation(q1, t1));
+        let middle = from.inverse().transform_point3(d.rig.root_position(alpha));
+        let (float, turn, land) = (ease(0.0, 0.4, k), ease(0.2, 0.92, k), ease(0.75, 1.0, k));
+        let (low, high) = (from.transform_point3(middle), to.transform_point3(middle));
+        let mut at = low.lerp(high, turn);
+        at.y = low.y + (high.y - low.y) * float + (HOVER + bob) * float * (1.0 - land);
+        let q = q0.slerp(q1, turn);
+        let body = Mat4::from_rotation_translation(q, at - q * middle);
+        let (from, to) = (from.inverse(), to.inverse());
+        Some(lying.iter().zip(stand).map(|(&l, &s)| {
+            let (s0, r0, p0) = (from * l).to_scale_rotation_translation();
+            let (s1, r1, p1) = (to * s).to_scale_rotation_translation();
+            body * Mat4::from_scale_rotation_translation(s0.lerp(s1, turn), r0.slerp(r1, turn), p0.lerp(p1, turn))
+        }).collect())
+    }
 }
+
+/// How high a wizard being raised hovers over where it will stand.
+const HOVER: f32 = 0.45;
+
+fn ease(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+

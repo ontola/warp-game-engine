@@ -4,7 +4,7 @@
 //!   spellstorm play [--players 1] [--bots 0] [--seed 7] [--fullscreen]
 //!   spellstorm shot --out-dir DIR [--from T] [--every N] [--count C]   (a PNG sequence; SPELLSTORM_NO_HUD=1 hides the HUD)
 //!   spellstorm shot --out frame.png [--portrait | --bestiary] [--seed 7] [--bots 3] [--ticks 240] [--size 1920x1080] [--menu]
-//!                   [--cast fire,fire [--cast-at T]] [--bolts frost] [--lua CODE [--lua-at TICK]] [--beat BPM]
+//!                   [--fall-at T (a revive, with --humans 2)] [--cast fire,fire [--cast-at T]] [--bolts frost] [--lua CODE [--lua-at TICK]] [--beat BPM]
 //!
 //! The sim is games/spellstorm/sim (hecs, the Godot game's rules); the look
 //! comes from the Godot game's own models and materials (assets/kits).
@@ -185,6 +185,17 @@ fn run() -> Result<(), String> {
                 // --join-at TICK: a player picks up a controller mid-run.
                 if arg("--join-at").and_then(|v| v.parse::<u32>().ok()) == Some(t) {
                     eprintln!("join: {}", game.try_join_player(None, None));
+                }
+                // --fall-at TICK: the first wizard falls and the second goes
+                // to stand by the body (a look at a revive).
+                if arg("--fall-at").and_then(|v| v.parse::<u32>().ok()) == Some(t) {
+                    let w = &mut game.world;
+                    let (a, b) = (w.wizards[0], *w.wizards.get(1).ok_or("--fall-at needs --humans 2")?);
+                    let hp = w.a(a).hp;
+                    w.am(a).last_dir = glam::Vec3::X;
+                    w.take(a, hp + 1.0);
+                    let at = w.pos(a) + glam::Vec3::new(-1.6, 0.0, 0.3);
+                    w.am(b).pos = at;
                 }
                 if lua_at == Some(t) && let Some(code) = arg("--lua") {
                     eprintln!("lua: {}", spellstorm::rules::console(&mut game.world, &code)?);

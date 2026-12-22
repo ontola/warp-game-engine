@@ -125,7 +125,7 @@ impl WizardAnim {
         // bounce in the step on the move. The staff stays where the sim
         // aims it. Neighbours lean opposite ways.
         let (down, side) = dance.step();
-        let groove = upright * (0.4 + 0.6 * still);
+        let groove = if a.alive { upright * (0.4 + 0.6 * still) } else { 0.0 };
         // Between beats they are up on their toes: the camera is high and far.
         let up = dance.amount * groove - down * groove;
         let (down, side) = (down * groove, side * groove * if w.seat % 2 == 0 { 1.0 } else { -1.0 });
