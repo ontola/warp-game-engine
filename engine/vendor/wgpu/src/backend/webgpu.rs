@@ -305,17 +305,32 @@ fn memo_map_set(map: &js_sys::Map, key: &JsValue, value: &JsValue) {
     MEMO_SET.with(|f| { let _ = f.call3(&JsValue::NULL, map, key, value); });
 }
 
-/// Warp: `promise` (a createXPipelineAsync for `desc`) with its pipeline
-/// kept by [`memo`] once it resolves: the real pipeline made after the
-/// prewarm is that one, not a second compile (Firefox has no cache).
-fn memo_async(device: &webgpu_sys::GpuDevice, kind: &str, desc: &JsValue, promise: JsValue) -> JsValue {
-    let Some((map, key)) = memo_slot(device, kind, desc) else { return promise };
-    let keep = Closure::once(move |p: JsValue| -> JsValue {
-        if p.is_object() && !memo_map_get(&map, &key).is_object() { memo_map_set(&map, &key, &p); }
-        p
-    }).into_js_value();
-    let then = js_sys::Reflect::get(&promise, &JsValue::from_str("then")).ok().and_then(|f| f.dyn_into::<js_sys::Function>().ok());
-    then.and_then(|f| f.call1(&promise, &keep).ok()).unwrap_or(promise)
+/// Warp: `ask` (a createXPipelineAsync for `desc`) with its pipeline kept by
+/// [`memo`] once it resolves: the real pipeline made after the prewarm is
+/// that one, not a second compile (Firefox has no cache). While an equal one
+/// is still compiling its promise is handed back instead of asking again:
+/// the room's full lighting took 24 s in Chrome, and a game opened meanwhile
+/// compiled the same four light kernels a second time (December 2026).
+fn memo_async(device: &webgpu_sys::GpuDevice, kind: &str, desc: &JsValue, ask: impl FnOnce() -> JsValue) -> JsValue {
+    std::thread_local! {
+        static PENDING: js_sys::Function = js_sys::Function::new_with_args("m, k", "return m.__warpPending && m.__warpPending.get(k);");
+        static KEEP: js_sys::Function = js_sys::Function::new_with_args("m, k, asked, get, set", r#"
+            const pending = m.__warpPending || (m.__warpPending = new Map());
+            const p = Promise.resolve(asked).then(
+                v => { pending.delete(k); if (v && !get(m, k)) set(m, k, v); return v; },
+                e => { pending.delete(k); throw e; });
+            pending.set(k, p);
+            return p;"#);
+    }
+    let Some((map, key)) = memo_slot(device, kind, desc) else { return ask() };
+    let pending = PENDING.with(|f| f.call2(&JsValue::NULL, &map, &key).unwrap_or(JsValue::UNDEFINED));
+    if pending.is_object() {
+        MEMO_HITS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        return pending;
+    }
+    let asked = ask();
+    let args = MEMO_GET.with(|get| MEMO_SET.with(|set| [map.into(), key, asked.clone(), get.into(), set.into()].iter().collect::<js_sys::Array>()));
+    KEEP.with(|f| f.apply(&JsValue::NULL, &args)).unwrap_or(asked)
 }
 
 /// Warp: the object [`memo`] made before for an equal `desc`, if any.
@@ -427,7 +442,7 @@ pub fn finish_lazy() -> u32 {
         let Some(lazy) = weak.upgrade() else { continue };
         if lazy.made.get().is_some() { continue; }
         asked += 1;
-        let promise = memo_async(&lazy.device, lazy.kind, &lazy.desc, create_async(&lazy.device, lazy.kind, &lazy.desc));
+        let promise = memo_async(&lazy.device, lazy.kind, &lazy.desc, || create_async(&lazy.device, lazy.kind, &lazy.desc));
         let weak = alloc::rc::Rc::downgrade(&lazy);
         let keep = Closure::once(move |p: JsValue| -> JsValue {
             if let Some(lazy) = weak.upgrade() { if p.is_object() { let _ = lazy.made.set(p.clone()); } }
@@ -446,8 +461,7 @@ pub fn finish_lazy() -> u32 {
 fn make_pipeline(device: &webgpu_sys::GpuDevice, kind: &str, desc: &JsValue, label: Option<&str>) -> JsValue {
     let known = if prewarm_on() { memo_get(device, kind, desc) } else { None };
     if prewarm_on() && known.is_none() {
-        made_label(kind, label);
-        prewarm_push(memo_async(device, kind, desc, create_async(device, kind, desc)), label);
+        prewarm_push(memo_async(device, kind, desc, || { made_label(kind, label); create_async(device, kind, desc) }), label);
         // The stand-in: an entry point that does not exist (no compile).
         let stage = js_sys::Reflect::get(desc, &JsValue::from_str(if kind == "render" { "vertex" } else { "compute" })).unwrap_or(JsValue::UNDEFINED);
         let _ = js_sys::Reflect::set(&stage, &JsValue::from_str("entryPoint"), &JsValue::from_str("warp_prewarm_stand_in"));
