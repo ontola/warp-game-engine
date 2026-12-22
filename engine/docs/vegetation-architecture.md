@@ -151,7 +151,15 @@ Fly surface texture families in its `textures/` folder.
   control and leaves sky light intact. Each scale fades with the pixel
   footprint. Paths, rock, snow, water and projected tree crowns mask
   the grass response.
-  Shrubs and flower patches taper over 17 to 30 m.
+- In the arboretum, shrubs and flower patches stay at full size
+  through the entire live grass range. Each planting site has a
+  stable taper based on horizontal distance. Shrubs start tapering
+  at 42 to 50 m over 26 m, flowers at 36 to 42 m over 16 m.
+  The winter and density controls act independently of distance.
+  After 8 m of travel a background worker samples the next planting
+  area. A 16 m margin covers the swap. A jump outside the margin
+  samples the new area immediately. Plants in the overlap keep
+  their positions and wind history.
 
 ### Camera detail under load
 
