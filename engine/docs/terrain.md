@@ -73,6 +73,45 @@ the old patch's into the new one's over `morph_s`, at every distance.
 uses it): a frame plans from the last finished selection, so the patches
 trail a moving camera by a frame or two. On the web it stays inline.
 
+## Exposed stone
+
+Outcrops and loose boulders are part of the height field. Collision,
+plant placement and the rendered terrain sample the same shapes.
+The rise of an outcrop before terracing sets how much bedrock shows.
+Joints cut into both the height and the exposed patch. Gentle ground
+has less ridged relief than a steep cliff.
+
+A boulder adds a tilted cap with two broken faces to the local soil.
+A coarse mesh widens the height sample to catch nearby vertices.
+The exposed fraction falls with the square of the original radius
+divided by the widened radius, so the stone keeps approximately the
+same visible area until it fades out.
+
+The terrain material projects the rock texture and its normals with
+the same random turns. Fine seams have shaded edges that fade as the
+pixel footprint grows. On gentle slopes the mineral pattern controls
+lichen. Loose chips and darker stone meet the soil where grass thins out.
+Across those faces a tilted 4.8 m pattern bends the normals and darkens
+the cracks, so the blocks still catch light once fine seams filter out.
+
+## Distant slopes
+
+The terrain material fills the gap between what a patch can represent
+and what a pixel can resolve. It follows the height field's warp, noise
+seeds and rotation for folds 128, 64 and 32 m across, then the finer
+roughness from 16 m down. It estimates cell spacing from camera range
+and the default 24 pixel cell limit at up to 1440p. Slope controls the
+strength of the broad folds and roads suppress them. The same noise
+gives hollows a darker tone even in mountain shade. The shading changes
+the direction each face presents to the sun, leaving the skyline and
+collision surface alone.
+
+The pixel filter accounts for both axes at shallow angles, so detail
+can survive across a slope even when it projects to a narrow strip
+along the view. As grass blade colours average out, the meadow keeps
+the terrain's larger light and dark patches. Each scale fades to its
+mean when pixels grow too large to show it.
+
 ## Water at every distance
 
 Ditches, streams and rivers are carved into the height function, but a
