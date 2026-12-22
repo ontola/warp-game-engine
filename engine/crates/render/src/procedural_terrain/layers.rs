@@ -49,7 +49,7 @@ impl TerrainLayers<'_> {
                 f.density,
                 &self.palette.forest,
             );
-            far_forest_slopes(scene, material, style.forest_slopes);
+            far_forest_site(scene, material, &style);
         }
         if let Some(g) = self.grass {
             grass_proxy(scene, material, g.radius, g.tint);

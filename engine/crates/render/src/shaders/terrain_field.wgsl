@@ -47,7 +47,7 @@ struct TerrainStyle {
     ditches: f32,
     ponds: f32,
     forest_slopes: f32,
-    pad1: f32,
+    forest_cover: f32,
     pad2: f32,
 };
 

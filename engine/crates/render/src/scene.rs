@@ -89,7 +89,8 @@ pub const fn car_tag(flags: u32) -> u32 { (flags & CAR_MASK) >> CAR_SHIFT }
 
 /// Material layer of procedural bark (shade.wgsl bark_surface) on wood that
 /// has no texture: `scale` is the plate size in metres, `tint` the plates'
-/// and furrows' mean (what voxels of the wood take).
+/// and furrows' mean (what voxels of the wood take), `metal` the kind of
+/// bark (plant_growth_assembly::Look::bark); the wood itself is never metal.
 pub const BARK_LAYER: i32 = -3;
 
 /// One procedural car surface: paint, or another part of a car, with its

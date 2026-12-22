@@ -160,11 +160,13 @@ fn preview_limits() -> render::foliage_assembly::Limits {
     render::foliage_assembly::Limits { max_instances: 1 << 20, max_vertices: u32::MAX as usize / 4, max_indices: u32::MAX as usize / 4, max_source_bytes: usize::MAX / 4, ..render::plant_growth_assembly::limits() }
 }
 
-/// The parts for a look's brushes, made once per needle count and length.
+/// The parts for a look's brushes, made once per look.
 fn parts(look: &Look) -> &'static Parts {
-    static PARTS: OnceLock<std::sync::Mutex<HashMap<[u32; 6], &'static Parts>>> = OnceLock::new();
+    static PARTS: OnceLock<std::sync::Mutex<HashMap<String, &'static Parts>>> = OnceLock::new();
     let mut map = PARTS.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
-    *map.entry([look.brush_needles, look.needle_length.to_bits(), look.brush_spread.to_bits(), look.brush_reach.to_bits(), look.needle_width.to_bits(), look.brush_round.to_bits()])
+    // The whole look: a key of some fields gave two looks that differ only in
+    // the others (leaf, flat, pinnate, twigs) one brush.
+    *map.entry(format!("{look:?}"))
         .or_insert_with(|| Box::leak(Box::new(Parts::for_look(look))))
 }
 
@@ -340,6 +342,15 @@ mod tests {
 
     fn pine(age: u32, x: f32) -> Plant {
         Plant { species: Species::jeffrey_pine(), look: Look::jeffrey_pine(), age, seed: 1, pos: Vec3::new(x, 0.0, 0.0), yaw: 0.0, scale: 1.0, full: false }
+    }
+
+    #[test]
+    fn each_look_gets_its_own_brush() {
+        let palm = Look::palm();
+        let id = |l: &Look| parts(l).tufts[0].id;
+        assert_ne!(id(&palm), id(&Look { pinnate: 0.0, ..palm }));
+        assert_ne!(id(&palm), id(&Look { leaf: 0.5, ..palm }));
+        assert_eq!(id(&palm), id(&palm));
     }
 
     #[test]

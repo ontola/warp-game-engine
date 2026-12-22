@@ -97,13 +97,17 @@ pub struct Style {
     /// gentle ground), 1 puts it on the steep valley sides and leaves the
     /// gentle ground to pasture (swiss). forest_field::site reads it.
     pub forest_slopes: f32,
-    pub _pad: [f32; 2],
+    /// How far the forest closes over the clearings: 0 leaves stands and
+    /// open ground, 1 a closed canopy nearly everywhere a tree can grow
+    /// (rainforest). forest_field::site reads it.
+    pub forest_cover: f32,
+    pub _pad: f32,
 }
 
 impl Default for Style {
     fn default() -> Self {
         Style { mountains: 0.5, peaks: 0.5, snow_line: 1500.0, hills: 1.0, rivers: 0.5, streams: 0.5, rocks: 0.5, boulders: 1.0, moor: 0.5, grass: 1.0,
-            dunes: 0.0, ditches: 0.0, ponds: 0.0, forest_slopes: 0.0, _pad: [0.0; 2] }
+            dunes: 0.0, ditches: 0.0, ponds: 0.0, forest_slopes: 0.0, forest_cover: 0.0, _pad: 0.0 }
     }
 }
 

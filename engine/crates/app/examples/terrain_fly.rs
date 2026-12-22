@@ -782,9 +782,12 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
     // A forest of grown pines paints its far part with their measured crowns
     // (cover, height, colour) instead of the biome's generic canopy.
     let measured;
-    let palette = match (world.trees && (pine_forest().is_some() || pine_ages())).then(|| cooked_flora(lands)) {
+    let palette = match (world.trees && (pine_forest().is_some() || pine_ages() || grown())).then(|| cooked_flora(lands)) {
         Some(Ok(plants)) if std::env::var("KERN_FAR_FOREST_MEASURED").map_or(true, |v| v != "0") => {
-            let proxies: Vec<_> = plants.iter().filter_map(|p| p.proxy()).collect();
+            // The canopy only: a flora's understory is not seen from afar.
+            let canopy: Vec<bool> = lands.biomes.iter().filter_map(|b| b.flora.grown)
+                .flat_map(|g| [vec![true; g.trees.len()], vec![false; g.shrubs.len()]].concat()).collect();
+            let proxies: Vec<_> = plants.iter().enumerate().filter(|(i, _)| !grown() || canopy[*i]).filter_map(|(_, p)| p.proxy()).collect();
             measured = VegetationStyle { forest: palette.forest.measured(&proxies), ..*palette };
             eprintln!("far forest from grown pines: {:?}", measured.forest);
             &measured
@@ -893,7 +896,7 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
     // --light key=value[,key=value]: Lighting::set, for look and TAA tuning.
     // Under a closed rainforest canopy the eye adapts: at the open-sky
     // exposure the understory was near black.
-    if jungle_forest() { light.auto_exposure = Some(render::auto_exposure::AutoExposure { compensation: -0.4, ..Default::default() }); }
+    if world.trees && style.forest_cover > 0.5 { light.auto_exposure = Some(render::auto_exposure::AutoExposure { compensation: -0.4, ..Default::default() }); }
     for kv in std::env::args().collect::<Vec<_>>().windows(2).filter(|w| w[0] == "--light").flat_map(|w| w[1].split(',').map(String::from).collect::<Vec<_>>()) {
         if let Err(e) = light.set(&kv) { eprintln!("--light {kv}: {e}"); }
     }
@@ -926,87 +929,29 @@ fn forest_ages() -> [u32; 8] { if spruce_forest() { SPRUCE_AGES } else { FOREST_
 /// the spruce's own rules.
 fn pine_forest() -> Option<PathBuf> {
     let args: Vec<String> = std::env::args().collect();
-    let at = args.iter().position(|a| a == "--pine-forest" || a == "--spruce-forest" || a == "--birch-forest" || a == "--oak-forest" || a == "--jungle-forest")?;
+    let at = args.iter().position(|a| a == "--pine-forest" || a == "--spruce-forest" || a == "--birch-forest" || a == "--oak-forest")?;
     Some(args.get(at + 1).filter(|a| !a.starts_with("--")).map(PathBuf::from)
-        .unwrap_or_else(|| if spruce_forest() || birch_forest() || oak_forest() || jungle_forest() { PathBuf::new() } else { PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../games/pine-lab/tuning.json") }))
+        .unwrap_or_else(|| if spruce_forest() || birch_forest() || oak_forest() { PathBuf::new() } else { PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../games/pine-lab/tuning.json") }))
 }
 fn spruce_forest() -> bool { std::env::args().any(|a| a == "--spruce-forest") }
 /// --birch-forest [TUNING.json]: the same with grown silver birch.
 fn birch_forest() -> bool { std::env::args().any(|a| a == "--birch-forest") }
 /// --oak-forest [TUNING.json]: the same with grown English oak.
 fn oak_forest() -> bool { std::env::args().any(|a| a == "--oak-forest") }
-/// --jungle-forest: grown rainforest plants, best with --style jungle. The
-/// forest's roots become canopy plants (JUNGLE entries with `under` false)
-/// and its shrubs, which the jungle grows under the canopy as thickly as in
-/// the open, the understory (`under` true); each picks by its share.
-fn jungle_forest() -> bool { std::env::args().any(|a| a == "--jungle-forest") }
-/// The jungle's grown plants: species, age, understory, share of its layer.
-/// Entries of one species stand together: they are cooked together.
-const JUNGLE: [(&str, u32, bool, f32); 16] = [
-    ("kapok", 70, false, 0.07), ("kapok", 100, false, 0.06),
-    ("canopy", 35, false, 0.2), ("canopy", 55, false, 0.22), ("canopy", 80, false, 0.15), ("canopy", 9, true, 0.1),
-    ("cecropia", 14, false, 0.1), ("cecropia", 22, false, 0.1),
-    ("palm", 16, true, 0.12), ("palm", 32, false, 0.1), ("palm", 24, true, 0.08),
-    // A five-year tree fern is a rosette on the ground: the forest floor's fern.
-    ("fern", 5, true, 0.16), ("fern", 14, true, 0.14), ("fern", 26, true, 0.12),
-    ("banana", 3, true, 0.2), ("banana", 5, true, 0.18),
-];
-fn jungle_species(name: &str) -> (render::plant_growth::Species, render::plant_growth_assembly::Look) {
-    use render::{plant_growth::Species, plant_growth_assembly::Look};
-    match name {
-        "kapok" => (Species::kapok(), Look::kapok()),
-        "canopy" => (Species::canopy_tree(), Look::canopy_tree()),
-        "cecropia" => (Species::cecropia(), Look::cecropia()),
-        "palm" => (Species::palm(), Look::palm()),
-        "fern" => (Species::tree_fern(), Look::tree_fern()),
-        _ => (Species::banana(), Look::banana()),
-    }
-}
-/// A jungle variant for a root: a stable pick by share within its layer.
-fn jungle_pick(id: u64, under: bool) -> usize {
-    let roll = ((id.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40) as f32) / (1u64 << 24) as f32;
-    let layer: Vec<usize> = (0..JUNGLE.len()).filter(|&i| JUNGLE[i].2 == under).collect();
-    let total: f32 = layer.iter().map(|&i| JUNGLE[i].3).sum();
-    let mut acc = 0.0;
-    for &i in &layer {
-        acc += JUNGLE[i].3 / total;
-        if roll < acc { return i; }
-    }
-    *layer.last().unwrap()
-}
-/// How many grown variants the forest cooks.
-fn grown_count() -> usize { if jungle_forest() { JUNGLE.len() } else { FOREST_AGES.len() } }
+/// --grown: the biomes' own grown floras (render::biome::Flora::grown,
+/// render::grown_flora) instead of the recipe trees and shrubs. The jungle
+/// and temperate styles have one.
+fn grown() -> bool { std::env::args().any(|a| a == "--grown") }
 
 /// How many tree and shrub variants the forest uses (grass follows them).
 fn flora_count(lands: &render::biome::Lands) -> usize {
-    if pine_ages() { PINE_AGES.len() } else if pine_forest().is_some() { grown_count() } else { lands.species().len() }
+    if pine_ages() { PINE_AGES.len() } else if pine_forest().is_some() { FOREST_AGES.len() } else if grown() { lands.grown().len() } else { lands.species().len() }
 }
 
 fn cooked_flora(lands: &render::biome::Lands) -> Result<&'static Vec<CookedPlant>, String> {
     if let Some(path) = pine_forest() {
         static FOREST: std::sync::OnceLock<Result<Vec<CookedPlant>, String>> = std::sync::OnceLock::new();
         let cache = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../build/cook-cache");
-        if jungle_forest() {
-            return FOREST.get_or_init(|| {
-                let started = web_time::Instant::now();
-                let mut out = Vec::new();
-                let mut at = 0;
-                while at < JUNGLE.len() {
-                    let name = JUNGLE[at].0;
-                    let end = (at..JUNGLE.len()).find(|&i| JUNGLE[i].0 != name).unwrap_or(JUNGLE.len());
-                    let (species, look) = jungle_species(name);
-                    let variants: Vec<_> = JUNGLE[at..end].iter().map(|e| (species, e.1, 1)).collect();
-                    let cooked = recipe_forest::cook_grown(&variants, &render::plant_growth_assembly::Parts::for_look(&look), look, Some(&cache))?;
-                    for (c, e) in cooked.iter().zip(&JUNGLE[at..end]) {
-                        eprintln!("jungle {} age {}: {} in {:.0} ms", e.0, e.1, if c.loaded { "loaded" } else { "cooked" }, c.millis);
-                    }
-                    out.extend(cooked.into_iter().map(|c| c.plant));
-                    at = end;
-                }
-                eprintln!("jungle: {} variants in {:.1} s", out.len(), started.elapsed().as_secs_f64());
-                Ok(out)
-            }).as_ref().map_err(|e| e.clone());
-        }
         return FOREST.get_or_init(|| {
             let (mut species, mut look) = if spruce_forest() {
                 (render::plant_growth::Species::norway_spruce(), render::plant_growth_assembly::Look::norway_spruce())
@@ -1053,9 +998,20 @@ fn cooked_flora(lands: &render::biome::Lands) -> Result<&'static Vec<CookedPlant
     type Flora = Vec<CookedPlant>;
     static COOKED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, &'static Flora>>> = std::sync::OnceLock::new();
     let mut map = COOKED.get_or_init(Default::default).lock().unwrap();
-    let key = lands.biomes.iter().map(|b| b.name).collect::<Vec<_>>().join("+");
+    let key = format!("{}{}", if grown() { "grown " } else { "" }, lands.biomes.iter().map(|b| b.name).collect::<Vec<_>>().join("+"));
     if let Some(&flora) = map.get(&key) { return Ok(flora); }
     let cache = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../build/cook-cache");
+    if grown() {
+        let plants = lands.grown();
+        if plants.is_empty() { return Err(format!("--grown: {key} has no grown flora (jungle and temperate do)")); }
+        let started = web_time::Instant::now();
+        let cooked = render::grown_flora::cook(&plants, Some(&cache))?;
+        let loaded = cooked.iter().filter(|c| c.loaded).count();
+        eprintln!("{key}: {} plants in {:.1} s, {loaded} from the cache", cooked.len(), started.elapsed().as_secs_f64());
+        let flora: &'static Flora = Box::leak(Box::new(cooked.into_iter().map(|c| c.plant).collect()));
+        map.insert(key, flora);
+        return Ok(flora);
+    }
     let species = lands.species();
     let recipes: Vec<_> = species.iter().map(|(_, r)| (*r, 1)).collect();
     let cooked = recipe_forest::cook_variants(&recipes, Some(&cache))?;
@@ -1101,12 +1057,12 @@ fn recipe_spruces(scene:&mut Scene,lands:&render::biome::Lands,season:f32,world:
         scene.gpu_forest.as_mut().unwrap().raster_budget=budget;
         println!("Requested vegetation splat budget per consumer class: {budget}; bounded by GPU record capacity");
     }
-    // The jungle's fifteen plants need about 3850 voxel pages in a ground
-    // view (630 MB): at the default 256 MiB, and at 512, every frame missed
-    // pages and near plants stayed coarse voxel clouds. The low profile's
-    // view keeps about 1950.
-    let jungle_cache=jungle_forest().then(||if args.windows(2).any(|a|a[0]=="--profile"&&a[1]=="low") {"512"} else {"1024"}.to_string());
-    if let Some(value)=args.windows(2).find(|a|a[0]=="--voxel-cache-mib").map(|a|a[1].clone()).or(jungle_cache) {
+    // A flora of many big plants needs more voxel pages than the default
+    // cache holds; the low profile's view keeps about half as many.
+    let grown_cache=(world.trees&&grown()).then(||{
+        let mib=render::grown_flora::voxel_cache_mib(lands.grown().len());
+        if args.windows(2).any(|a|a[0]=="--profile"&&a[1]=="low") {(mib/2).max(256)} else {mib}.to_string()});
+    if let Some(value)=args.windows(2).find(|a|a[0]=="--voxel-cache-mib").map(|a|a[1].clone()).or(grown_cache) {
         let mib=value.parse::<u32>().map_err(|_|"--voxel-cache-mib needs a positive integer")?;
         let bytes=mib.checked_mul(1024*1024).filter(|n|*n>0).ok_or("voxel cache budget overflow/zero")?;
         // Cells are 128 bytes packed; grow the index and splat arenas with them
@@ -1134,7 +1090,7 @@ fn forest(seed: u32, style: &Style, lands: &render::biome::Lands, centre: Vec3, 
     let land = TerrainWorld { seed, style, constraints: track.map(Arc::as_ref) };
     // Each region grows its own biome's flora (render::biome::Lands).
     // No forest in a town (--town: render::zones).
-    let (trees, shrubs): (Vec<_>, Vec<_>) = placement::thinned(lands.rules(), "zone:town").into_iter().partition(|r| placement::base_rule(r.id) == placement::TREE);
+    let (trees, shrubs): (Vec<_>, Vec<_>) = placement::thinned(if grown() { lands.grown_rules() } else { lands.rules() }, "zone:town").into_iter().partition(|r| placement::base_rule(r.id) == placement::TREE);
     // Trees out to the painted forest, handed over to it tree by tree;
     // shrubs only near, where a knee-high bush is more than a pixel.
     // --overrides FILE (render::overrides): removed, moved and added objects
@@ -1163,7 +1119,7 @@ fn forest(seed: u32, style: &Style, lands: &render::biome::Lands, centre: Vec3, 
         // full tree, so no shrubs: as trees they stood only within
         // SHRUB_RADIUS of the forest centre, and each recentre popped whole
         // trees in and out at 250-550 m (Joep's playtest, 9 November).
-        .chain(if pine_forest().is_some() && !jungle_forest() {Vec::new()} else {edited(placement::place(&shrubs, &land, c, world.tree_radius.min(SHRUB_RADIUS)),&shrubs,world.tree_radius.min(SHRUB_RADIUS))})
+        .chain(if pine_forest().is_some() {Vec::new()} else {edited(placement::place(&shrubs, &land, c, world.tree_radius.min(SHRUB_RADIUS)),&shrubs,world.tree_radius.min(SHRUB_RADIUS))})
         .map(|t|WorldRoot {id:t.id,placement:RootPlacement {up:Vec3::Y,pos:t.pos,yaw:t.yaw,scale:t.scale.y,variant:t.variant as usize}}).collect()} else {Vec::new()};
     // One pine per age in a row 30 m north of the start, spaced by size.
     let woody:Vec<WorldRoot>=if world.trees && pine_ages() {
@@ -1183,18 +1139,16 @@ fn forest(seed: u32, style: &Style, lands: &render::biome::Lands, centre: Vec3, 
     // --pine-solo V[,X,Z]: only one grown pine, variant V (FOREST_AGES), at
     // X,Z (default 0,0): its forest counters are that tree's representation.
     let solo=std::env::args().skip_while(|a|a!="--pine-solo").nth(1);
-    let woody:Vec<WorldRoot>=if let (true,Some(s))=(world.trees && pine_forest().is_some(),solo) {
+    let woody:Vec<WorldRoot>=if let (true,Some(s))=(world.trees && (pine_forest().is_some() || grown()),solo) {
         let n:Vec<f32>=s.split(',').filter_map(|v|v.parse().ok()).collect();
         let (v,x,z)=(n.first().copied().unwrap_or(0.) as usize,n.get(1).copied().unwrap_or(0.),n.get(2).copied().unwrap_or(0.));
-        vec![WorldRoot {id:render::placement::instance_id(3000,v as i32,0),placement:RootPlacement {up:Vec3::Y,pos:placement::World::ground(&land,x,z).pos,yaw:0.,scale:1.,variant:v.min(grown_count()-1)}}]
+        vec![WorldRoot {id:render::placement::instance_id(3000,v as i32,0),placement:RootPlacement {up:Vec3::Y,pos:placement::World::ground(&land,x,z).pos,yaw:0.,scale:1.,variant:v.min(flora_count(lands).max(1)-1)}}]
     } else {woody};
     // Every tree and shrub becomes a grown pine of a stable random age.
-    let jungle_trees=lands.biomes.iter().map(|b|b.flora.trees.iter().filter(|e|e.1>0.).count()).max().unwrap_or(0);
     let woody:Vec<WorldRoot>=if world.trees && pine_forest().is_some() && !std::env::args().any(|a|a=="--pine-solo") {
         woody.into_iter().map(|mut r|{
             let h=r.id.wrapping_mul(0x9e37_79b9_7f4a_7c15)>>40;
-            // The jungle's shrubs (variants past the trees) are its understory.
-            r.placement.variant=if jungle_forest() {jungle_pick(r.id,r.placement.variant>=jungle_trees)} else {(h as usize)%FOREST_AGES.len()};r.placement.scale=1.;r
+            r.placement.variant=(h as usize)%FOREST_AGES.len();r.placement.scale=1.;r
         }).collect()
     } else {woody};
     if !world.grass {return woody;}

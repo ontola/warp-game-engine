@@ -488,15 +488,16 @@ declare cells: {
 }
 
 declare plants: {
-	-- A grown plant (a Jeffrey pine unless `species` changes its rules): its
+	-- A grown plant: `kind` names its species (one of plants.kinds(), default
+	-- "jeffrey_pine"), `species` and `look` change its rules. Its
 	-- age in years sets how many shoots, limbs and needle brushes it has, not
 	-- its scale. It cooks on a background thread and appears when done.
 	-- `scale` multiplies the cooked plant at this placement (default 1).
-	-- `species` and `look` override fields of plants.defaults() (unknown
+	-- `species` and `look` override fields of plants.defaults(kind) (unknown
 	-- names are an error). `full` also cooks the voxel levels and proxies
 	-- (LOD and far views; minutes for an old tree); without it a preview of
 	-- the source meshes takes a fraction of a second. Returns the plant's id.
-	grow: (opts: { age: number, seed: number?, pos: Vec?, yaw: number?, scale: number?, full: boolean?, species: { [string]: any }?, look: { [string]: any }? }) -> number,
+	grow: (opts: { kind: string?, age: number, seed: number?, pos: Vec?, yaw: number?, scale: number?, full: boolean?, species: { [string]: any }?, look: { [string]: any }? }) -> number,
 	remove: (id: number) -> boolean,
 	clear: () -> (),
 	-- Plants placed, shown, still cooking with nothing to show, failed (and the
@@ -504,7 +505,13 @@ declare plants: {
 	-- full (voxel) cook is done.
 	status: () -> { placed: number, shown: number, cooking: number, failed: number, upgrading: number, error: string? },
 	-- The default growth rules and colours, with what each field is in render::plant_growth::Species.
-	defaults: () -> { species: { [string]: any }, look: { [string]: any } },
+	defaults: (kind: string?) -> { species: { [string]: any }, look: { [string]: any } },
+	-- Every plant that can grow by name: pines and oaks, palm, banana...
+	kinds: () -> { string },
+	-- What a biome ("jungle", "temperate") grows: canopy trees and understory
+	-- shrubs, each with its age and its share of its layer (shares add up to
+	-- 1). nil when the biome has no grown plants.
+	flora: (biome: string) -> { trees: { { kind: string, age: number, share: number } }, shrubs: { { kind: string, age: number, share: number } } }?,
 	-- A JSON file NAME.json in the game folder: save a table, load it back (nil when missing).
 	save: (name: string, value: any) -> (),
 	load: (name: string) -> any,

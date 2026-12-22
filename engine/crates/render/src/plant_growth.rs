@@ -543,7 +543,7 @@ fn simulate(s: &Species, age: u32, seed: u64, stand: Option<Stand>) -> Plant {
 }
 
 /// Lianas (`Species::vines`): each hangs from the end of a living limb in
-/// the upper crown to just above the ground, bellying out a little and
+/// the upper crown into the ground, bellying out a little and
 /// turning slowly as it falls, in pieces of about 1.3 m. They are pushed
 /// after every grown segment; returns the index of the first.
 fn add_vines(s: &Species, age: u32, seed: u64, segments: &mut Vec<Segment>, keep: &mut Vec<bool>) -> usize {
@@ -556,7 +556,9 @@ fn add_vines(s: &Species, age: u32, seed: u64, segments: &mut Vec<Segment>, keep
         let host = hosts[(hash(seed, v, 140) * hosts.len() as f32) as usize % hosts.len()];
         let top = segments[host].to;
         let out = Vec3::new(top.x, 0.0, top.z).normalize_or(Vec3::X);
-        let bottom = 0.2 + 1.5 * hash(seed, v, 141);
+        // Rooted below the ground, deep enough for a slope under the crown:
+        // ends above it hung in the air like sawn-off posts.
+        let bottom = -1.0 - hash(seed, v, 141);
         let drop = top.y - bottom;
         let pieces = (drop / 1.3).ceil().clamp(3.0, 40.0) as u32;
         let (turn, belly) = (hash(seed, v, 142) * std::f32::consts::TAU, 0.3 + 1.2 * hash(seed, v, 143));

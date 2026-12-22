@@ -31,6 +31,7 @@ pub mod debug_timing;
 pub mod cpu_time;
 pub mod cpu_spans;
 pub mod gpu;
+pub mod grown_flora;
 pub mod gpu_profile;
 pub mod geometry_diagnostics;
 pub mod startup_profile;
