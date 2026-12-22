@@ -1,0 +1,138 @@
+{
+ "phases": [
+  {
+   "name": "idle",
+   "warmup": 240,
+   "frames": 240
+  },
+  {
+   "name": "fight",
+   "warmup": 120,
+   "frames": 480,
+   "setup": [
+    "lua state.cutscenes=false state.tour={far={},last={},shells={},fired={}} local fleet,tour=state.fleet,state.tour tour.drive=function(id,slot) local p,car=fleet.players[id],fleet.vehicles[fleet.traffic[slot]] local driver,auto=car.driver,car.auto if car.driverActor then fleet.drivers:dismount(tostring(car.index),false,true) end car.owner,car.driver,car.auto=id,driver,auto p.mode,p.vehicle,p.view,p.pitch=\"drive\",car.index,car.yaw,0 p.cam:snap() end tour.arm=function(id,weapon,yaw,pitch) local p=fleet.players[id] p.weapon,p.view,p.pitch=weapon,yaw,pitch end tour.keep=function() local now=game.time() for _,shot in state.combat.projectiles do if not tour.shells[shot] then tour.shells[shot]=true tour.fired[shot.owner]=(tour.fired[shot.owner] or 0)+1 end end for id,p in fleet.players do p.health,p.respawnIn=100,nil local car=p.vehicle and fleet.vehicles[p.vehicle] if car then if car.driver then car.panic={source=car.pos+vector.create(200,0,200),start=now-5,untilTime=now+60,swerve=0} end if tour.last[id] then tour.far[id]=(tour.far[id] or 0)+vector.magnitude(car.pos-tour.last[id]) end tour.last[id]=car.pos end end end",
+    "lua state.tour.arm(1,\"uzi\",0,-.05)",
+    "lua state.tour.arm(2,\"launcher\",0,-.06)",
+    "lua state.tour.arm(3,\"launcher\",math.pi,-.06)",
+    "lua state.tour.arm(4,\"uzi\",math.pi,-.05)"
+   ],
+   "seats": [
+    {
+     "hold": [
+      "LT",
+      "RT"
+     ],
+     "look": [
+      0.004,
+      0
+     ]
+    },
+    {
+     "hold": [
+      "LT"
+     ],
+     "tap": [
+      "RT"
+     ],
+     "tap_every": 60,
+     "look": [
+      0.004,
+      0
+     ]
+    },
+    {
+     "hold": [
+      "LT"
+     ],
+     "tap": [
+      "RT"
+     ],
+     "tap_every": 60,
+     "look": [
+      -0.004,
+      0
+     ]
+    },
+    {
+     "hold": [
+      "LT",
+      "RT"
+     ],
+     "look": [
+      -0.004,
+      0
+     ]
+    }
+   ],
+   "check": [
+    "lua for _,id in {1,4} do assert((state.combat.players[id].shotNumber or 0)>8,`seat {id} fired {state.combat.players[id].shotNumber}`) end",
+    "lua for _,id in {2,3} do assert((state.tour.fired[id] or 0)>=8,`seat {id} launched {state.tour.fired[id]}`) end"
+   ],
+   "every": 10,
+   "repeat": [
+    "lua state.tour.keep()"
+   ]
+  },
+  {
+   "name": "mixed",
+   "warmup": 120,
+   "frames": 300,
+   "setup": [
+    "lua state.tour.drive(1,1)",
+    "lua state.tour.drive(2,3)"
+   ],
+   "seats": [
+    {},
+    {},
+    {
+     "hold": [
+      "LT"
+     ],
+     "tap": [
+      "RT"
+     ],
+     "tap_every": 60,
+     "look": [
+      -0.004,
+      0
+     ]
+    },
+    {
+     "hold": [
+      "LT",
+      "RT"
+     ],
+     "look": [
+      -0.004,
+      0
+     ]
+    }
+   ],
+   "check": [
+    "lua for _,id in {1,2} do assert((state.tour.far[id] or 0)>60,`seat {id} drove {state.tour.far[id]} m`) end",
+    "lua for _,id in {3} do assert((state.tour.fired[id] or 0)>=12,`seat {id} launched {state.tour.fired[id]}`) end"
+   ],
+   "every": 10,
+   "repeat": [
+    "lua state.tour.keep()"
+   ]
+  },
+  {
+   "name": "drive",
+   "warmup": 120,
+   "frames": 300,
+   "setup": [
+    "lua state.tour.far,state.tour.last={},{}",
+    "lua state.tour.drive(3,5)",
+    "lua state.tour.drive(4,6)"
+   ],
+   "check": [
+    "lua for _,id in {1,2,3,4} do assert((state.tour.far[id] or 0)>60,`seat {id} drove {state.tour.far[id]} m`) end"
+   ],
+   "every": 10,
+   "repeat": [
+    "lua state.tour.keep()"
+   ]
+  }
+ ]
+}

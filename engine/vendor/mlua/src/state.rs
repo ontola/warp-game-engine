@@ -872,7 +872,40 @@ impl Lua {
         let lua = self.lock();
         unsafe {
             let _old_callback = (*lua.extra.get()).interrupt_callback.replace(XRc::new(callback));
+            (*lua.extra.get()).step_budget = None;
             (*ffi::lua_callbacks(lua.main_state())).interrupt = Some(interrupt_proc);
+        }
+    }
+
+    /// Warp: an interrupt that only counts down `budget` and raises a runtime
+    /// error with `message` when it reaches zero (then stays at zero). The
+    /// same as `set_interrupt` with a counting callback, without entering
+    /// a protected Rust callback on every interrupt: for a step budget that
+    /// is checked at every call and loop iteration, that cost more than half
+    /// of the time scripts spent running.
+    #[cfg(any(feature = "luau", doc))]
+    #[cfg_attr(docsrs, doc(cfg(feature = "luau")))]
+    pub fn set_step_budget(&self, budget: std::sync::Arc<std::sync::atomic::AtomicU32>, message: &'static str) {
+        unsafe extern "C-unwind" fn budget_proc(state: *mut ffi::lua_State, gc: c_int) {
+            use std::sync::atomic::Ordering;
+            if gc >= 0 {
+                return;
+            }
+            let extra = crate::state::extra::ExtraData::get(state);
+            let Some((budget, message)) = &(*extra).step_budget else { return };
+            if budget.fetch_sub(1, Ordering::Relaxed) != 0 {
+                return;
+            }
+            budget.store(0, Ordering::Relaxed);
+            let message = *message;
+            callback_error_ext(state, extra, false, move |_, _| -> Result<()> { Err(Error::runtime(message)) });
+        }
+
+        let lua = self.lock();
+        unsafe {
+            let _old_callback = (*lua.extra.get()).interrupt_callback.take();
+            (*lua.extra.get()).step_budget = Some((budget, message));
+            (*ffi::lua_callbacks(lua.main_state())).interrupt = Some(budget_proc);
         }
     }
 
@@ -885,6 +918,7 @@ impl Lua {
         let lua = self.lock();
         unsafe {
             let _old_callback = (*lua.extra.get()).interrupt_callback.take();
+            (*lua.extra.get()).step_budget = None;
             (*ffi::lua_callbacks(lua.main_state())).interrupt = None;
         }
     }

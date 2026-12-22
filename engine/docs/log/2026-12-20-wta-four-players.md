@@ -97,3 +97,21 @@ whole frame was one encoder. Each view now records into its own encoder and
 the parts finish on parallel threads (`segments.rs`). WTA and hello-warp
 with four players render byte-identical captures before and after
 (container, llvmpipe). Speed needs a ManCave run.
+
+## Results of 22 December
+
+ManCave, four players, 3793d40 -> f204c8f (alternating runs): submit
+8.2/6.5 -> 3.8/3.6 ms p50, render encode 10.9/8.9 -> 6.4/6.1 ms, CPU per
+frame with tick 18.1/15.6 -> 13.3/12.8 ms, GPU unchanged at ~10.8 ms. With
+one player the split was slightly slower (submit 2.3 -> 2.7 ms), so one
+view now keeps one encoder (b9a9a7f).
+
+Luau step budget: the interrupt went through mlua's protected callback on
+every loop iteration and call, more than half of WTA's time in the VM. A
+plain counting interrupt (`Lua::set_step_budget`, vendored mlua) takes the
+empty loop iteration from 35 to 7 ns. `humans.distant` made its field-name
+strings per row: 1.1 -> 0.3 ms. Population refresh in the container
+5.8 -> 4.9 ms; refresh ticks 7 ms against a 2.1 ms median (11 ms at the
+start of this work). Rejected: Luau native code generation (mlua
+`luau-jit`) gave no measurable tick gain; rebuilding the spacing rows
+without the second walker scan gave identical state and no gain.

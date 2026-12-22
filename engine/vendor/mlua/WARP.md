@@ -15,3 +15,12 @@ Changes, which only matter on wasm32:
 
 Luau's C++ itself is compiled by `engine/tools/build-web.py` (see
 `engine/docs/browser.md`, "Luau").
+
+Warp's own addition (all targets):
+
+- `Lua::set_step_budget(budget, message)` (`src/state.rs`, field
+  `step_budget` in `src/state/extra.rs`): an interrupt that only counts an
+  `AtomicU32` down and raises a runtime error with `message` at zero. It
+  replaces a `set_interrupt` callback that did the same through
+  `callback_error_ext` on every interrupt, which cost more than half of the
+  time Luau games spent running scripts.

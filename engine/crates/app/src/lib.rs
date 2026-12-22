@@ -38,6 +38,7 @@ pub mod graphics;
 pub mod emulate;
 mod frame_log;
 pub mod profile;
+pub mod tour;
 pub mod frame_rate;
 pub mod machine;
 pub mod back_chord;

@@ -137,22 +137,27 @@ fn tf_boulders(x: f32, z: f32, density: f32, cut: f32, seed: u32) -> vec2<f32> {
             let oz = (f32(cz + j) + 0.15 + 0.7 * f32((h >> 18u) & 255u) / 255.0) * cell;
             let k = f32((h >> 26u) & 63u) / 63.0;
             let r = 0.4 + 1.5 * k * k;
-            // Height preserving across LOD (terrain_field.rs boulders).
+            // Keep a vertex on the cap as cells grow, but conserve its
+            // exposed area. A wider height sample carries less stone.
             let w = clamp((4.0 * r - cut) / (2.0 * r), 0.0, 1.0);
             if w <= 0.0 { continue; }
             let height = r * (0.22 + 0.2 * f32((h2 >> 16u) & 255u) / 255.0);
-            let rr = max(r, 1.5 * cut);
+            let rr = max(r, min(1.5 * cut, 2.5 * r));
             let dx = (x - ox) * (0.75 + 0.5 * f32(h2 & 255u) / 255.0);
             let dz = (z - oz) * (0.75 + 0.5 * f32((h2 >> 8u) & 255u) / 255.0);
-            // Skewed, half-buried and rounded: a low cap with a soft foot,
-            // not a bell with walls the texture smears down.
-            let skew = f32((h2 >> 24u) & 255u) / 255.0 - 0.5;
-            let d2 = dx * dx + dz * dz;
-            let s = d2 / (rr * rr) * (1.0 + 0.6 * skew * dx * dz / (d2 + 1e-6));
-            if s < 1.0 {
-                let b = height * sqrt(1.0 - s) * tf_smooth(0.0, 0.25, 1.0 - s) * w;
-                best = max(best, b);
-                cover = max(cover, tf_smooth(0.0, 0.3, 1.0 - s) * w);
+            let d2 = (dx * dx + dz * dz) / (rr * rr);
+            if d2 < 1.0 {
+                // A tilted crown and two broken faces in the stone's own frame.
+                let axis = tf_grad(cx + i, cz + j, seed + 79u);
+                let span = rr * sqrt(max(axis.x * axis.x + axis.y * axis.y, 0.01));
+                let u = (dx * axis.x + dz * axis.y) / span;
+                let v = (dz * axis.x - dx * axis.y) / span;
+                let face = min(2.4 * (0.78 - u), 1.8 * (0.90 + v - 0.25 * u));
+                let crown = min(0.94 - 0.22 * u + 0.13 * v, 1.0);
+                let cap = max(min(min(crown, face), 1.4 * (1.0 - d2)), 0.0);
+                let share = r / rr;
+                best = max(best, height * cap * w);
+                cover = max(cover, tf_smooth(0.0, 0.32, cap) * w * share * share);
             }
         }
     }
@@ -330,13 +335,16 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
     // Horizontal sheets about 2.5 m thick and vertical joints split the
     // outcrop into blocks.
     var th = tor_h * (tor + 0.5 * max(tor_n.x - 0.3, 0.0) * tor_fade);
+    var exposure = tor * tor_h;
     if th > 0.0 {
         let s = th / 2.5;
         let fl = floor(s);
         let tb = clamp((s - fl - 0.5) / 0.5, 0.0, 1.0);
         th = 2.5 * (fl + 0.5 * (s - fl) + 0.5 * tb * tb * (3.0 - 2.0 * tb)) * tf_fade(5.0, cut) + th * (1.0 - tf_fade(5.0, cut));
         let joint = min(tf_line(tf_noised(p * 110.0, seed + 14u), 110.0), tf_line(tf_noised(p * 70.0 + vec2<f32>(4.1, 0.7), seed + 15u), 70.0));
-        th *= 1.0 - 0.6 * (1.0 - tf_smooth(0.3, 1.6, joint)) * tf_fade(3.0, cut);
+        let split = (1.0 - tf_smooth(0.3, 1.6, joint)) * tf_fade(3.0, cut);
+        th *= 1.0 - 0.6 * split;
+        exposure *= 1.0 - 0.75 * split;
     }
     y += th;
     g += tor_n.yz * (tor_h * 6.0 * tt * (1.0 - tt) / tor_w * (55.0 / TF_BASE));
@@ -360,8 +368,10 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
     let steep = sqrt(g.x * g.x + g.y * g.y);
     let up = 1.0 / sqrt(1.0 + steep * steep);
 
+    // Use the unstepped rise for exposure. Terraces fade
+    // at a different cut and would change the stone footprint twice.
     var rock = clamp(tf_smooth(0.8, 0.6, up) + 0.7 * bedrock * tf_smooth(0.95, 0.85, up) + 0.5 * mountains * tf_smooth(0.85, 0.7, up)
-        + tf_smooth(st.snow_line - 500.0, st.snow_line, y) * tf_smooth(0.93, 0.8, up) + tf_smooth(0.0, 0.15, tor * tor_h), 0.0, 1.0);
+        + tf_smooth(st.snow_line - 500.0, st.snow_line, y) * tf_smooth(0.93, 0.8, up) + tf_smooth(0.035, 0.30, exposure), 0.0, 1.0);
     let scree = tf_smooth(0.85, 0.72, up) * (1.0 - tf_smooth(0.65, 0.55, up)) * (0.4 + 0.6 * bedrock) * mountains
         + 0.9 * tf_smooth(2.0, 0.6, stream) * notch + 0.8 * rf * tf_smooth(ch_w + 2.5, ch_w, ch) * tf_smooth(-0.1, 0.2, tf_noised(p * 40.0, seed + 16u).x);
 
@@ -370,7 +380,6 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
     let boulder_density = clamp(0.02 + 0.45 * tor_foot + 0.2 * crag + 0.3 * tf_smooth(5.0, 1.0, stream) + 0.25 * tf_smooth(ch_w + 3.0, ch_w, ch), 0.0, 0.6);
     let bo = tf_boulders(x, z, min(boulder_density * st.boulders, 0.8), cut, seed);
     y += bo.x;
-    rock = max(rock, bo.y);
 
     // Fine relief, far rougher on rock; calm on valley floors.
     let rough = 0.15 + 0.85 * rock;
@@ -382,7 +391,8 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
     // 0.8 m at 16 m: hummocks a hand high on pasture. Rock breaks into
     // sharp creases, only where the mesh has the vertices to hold them
     // (a crease between vertices shows as a dotted grid).
-    var da = 0.8 * mix(0.6 + 0.8 * tf_smooth(0.97, 0.8, up0) + 0.3 * moor, 2.5, rock);
+    let ridge = mix(1.7, 2.5, tf_smooth(0.98, 0.76, up));
+    var da = 0.8 * mix(0.6 + 0.8 * tf_smooth(0.97, 0.8, up0) + 0.3 * moor, ridge, rock);
     for (var i = 7; i < 17; i++) {
         let w = tf_fade(wl, cut);
         if w <= 0.0 { break; }
@@ -395,6 +405,10 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
         wl *= 0.5;
         q = tf_rotate(q);
     }
+
+    // Loose stones sit on the same relief as the surrounding soil.
+    // Exposing one must not turn its entire footprint into a cliff.
+    rock = max(rock, bo.y);
 
     // Water: the bed stays where it is; the surface is level.
     // Ditches round long parcels on flat land, on a grid turned by the seed.

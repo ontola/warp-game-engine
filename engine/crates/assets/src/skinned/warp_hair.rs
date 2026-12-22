@@ -820,6 +820,9 @@ pub(super) const GREY: f32 = 2.;
 pub(super) const GREYS: f32 = 8.;
 /// Added to the shade of a strand on the face, until it is packed.
 pub(super) const WHISKER: f32 = 32.;
+/// The same for a hair of a brow and for a lash (warp_brow).
+pub(super) const BROW: f32 = 64.;
+pub(super) const LASH: f32 = 128.;
 
 /// The greatest optical depth a point can carry (player_strands.wgsl
 /// `grown_within`): so deep that a sun just past the edge of the head stays
@@ -929,9 +932,10 @@ impl Shade {
 }
 
 /// Strands as the renderer reads them (player_strands.wgsl `grown_point`):
-/// position, colour, depth in the hair and how far the jaw takes it along
-/// (`jaw`, at a point of the body) and its width, 16 bytes a point.
-pub(super) fn packed(points: &[[f32; 4]], cords: &[Vec3], jaw: impl Fn(Vec3) -> f32, eyes: Vec3, skull: f32, triangles: &[[Vec3; 3]], cut: &Cut) -> Vec<[u32; 4]> {
+/// position, colour, depth in the hair, its width and what it moves with, 16
+/// bytes a point: the jaw (`jaw`, at a point of the body), or for brows and
+/// lashes the brow and the lid (`rides`, of every point, as `warp_brow`).
+pub(super) fn packed(points: &[[f32; 4]], cords: &[Vec3], rides: &[Vec3], jaw: impl Fn(Vec3) -> f32, eyes: Vec3, skull: f32, triangles: &[[Vec3; 3]], cut: &Cut) -> Vec<[u32; 4]> {
     if points.is_empty() {
         return Vec::new();
     }
@@ -951,7 +955,8 @@ pub(super) fn packed(points: &[[f32; 4]], cords: &[Vec3], jaw: impl Fn(Vec3) -> 
         .zip(&metres)
         .enumerate()
         .map(|(i, (p, &m))| {
-            let whisker = p[3] >= WHISKER;
+            let kind = p[3];
+            let whisker = kind >= WHISKER;
             let p = [p[0], p[1], p[2], p[3] % WHISKER];
             let grey = (p[3] / GREY).floor();
             let tone = ((p[3] - GREY * grey) * 0.5 * 255.).round() as u32;
@@ -964,13 +969,23 @@ pub(super) fn packed(points: &[[f32; 4]], cords: &[Vec3], jaw: impl Fn(Vec3) -> 
                 }
             }
             // A whole strand moves as its root does.
-            let jaw = (jaw(Vec3::from_slice(&points[i / POINTS * POINTS]) * Vec3::new(skull, 1., skull)) * 255.).round() as u32;
+            let ride = rides.get(i).copied().unwrap_or_default();
+            let (part, jaw) = if kind >= LASH {
+                // The three directions a lid travels, one at each of the first points.
+                let far = if i % POINTS < 3 { ride[i % POINTS] / METRES / super::warp_human::LID_RANGE } else { 0. };
+                (2, (far.clamp(-1., 1.) * 127.).round() as i32 as u32 & 0xff)
+            } else if kind >= BROW {
+                (1, (ride.x.clamp(0., 1.) * 255.).round() as u32)
+            } else {
+                (0, (jaw(Vec3::from_slice(&points[i / POINTS * POINTS]) * Vec3::new(skull, 1., skull)) * 255.).round() as u32)
+            };
             // Drawn as wide as the hair of the head, or as straight hair is.
-            let fine = if whisker { (255. / cut.width()).round() as u32 } else { 255 };
+            let thin = if kind >= BROW { 0.55 } else { 1. };
+            let fine = if whisker { (255. * thin / cut.width()).round() as u32 } else { 255 };
             let d = d.map(|d| ((d / DEEPEST).min(1.).sqrt() * 255.).round() as u32);
             [
                 snorm(p[0]) | snorm(p[1] - 0.85) << 16,
-                snorm(p[2]) | tone << 16 | (grey as u32) << 24,
+                snorm(p[2]) | tone << 16 | (grey as u32 | part << 6) << 24,
                 d[0] | d[1] << 8 | d[2] << 16 | d[3] << 24,
                 d[4] | d[5] << 8 | jaw << 16 | fine << 24,
             ]

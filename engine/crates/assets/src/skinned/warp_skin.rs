@@ -214,9 +214,9 @@ fn lid_travel(body: &[BodyVertex], indices: &[u32], eyes: Vec3, size: usize, scr
     longest
 }
 
-/// Relief in metres (negative into the skin) and what the albedo is
-/// multiplied by, at one point of the face.
-fn skin(t: &Texel, lips: f32, traits: Traits, build: Build) -> (f32, Vec3) {
+/// Relief in metres (negative into the skin), what the albedo is multiplied
+/// by and how much the skin shines (0 to 1), at one point of the face.
+fn skin(t: &Texel, lips: f32, traits: Traits, build: Build) -> (f32, Vec3, f32) {
     let p = t.p;
     let q = build.reference(p);
     let seed = traits.seed;
@@ -238,10 +238,10 @@ fn skin(t: &Texel, lips: f32, traits: Traits, build: Build) -> (f32, Vec3) {
     let open = 0.35 + 0.65 * unit(pore_id);
     let pore = (1. - smooth(0.10 * cell, 0.42 * cell, g1)) * open * (0.35 + 0.65 * nose.max(cheeks));
     let depth = 1. + 0.9 * traits.age;
-    let mut height = -(0.000_045 * furrow + 0.000_11 * pore) * depth * skin;
+    let mut height = -(0.000_12 * furrow + 0.000_30 * pore) * depth * skin;
     // Slow unevenness under the fine relief.
-    height += 0.000_05 * noise(p, 0.004, 41) * skin;
-    height += 0.000_12 * noise(p, 0.012, 43) * skin * (0.4 + 0.6 * traits.age);
+    height += 0.000_10 * noise(p, 0.004, 41) * skin;
+    height += 0.000_17 * noise(p, 0.012, 43) * skin * (0.4 + 0.6 * traits.age);
 
     // Lips: creases run across them, top to bottom.
     let crease = noise(Vec3::new(p.x * 9., p.y * 0.8, p.z), 0.004, 53)
@@ -304,7 +304,10 @@ fn skin(t: &Texel, lips: f32, traits: Traits, build: Build) -> (f32, Vec3) {
     // the cheeks, nose and ears of fair skin; pigment gathers in freckles
     // and the odd mole.
     let mut tint = Vec3::ONE;
-    tint *= 1. - (0.035 * furrow + 0.12 * pore) * skin;
+    // Little light leaves a pore or a furrow. On skin that faces the sun
+    // this shows the relief; its slopes hardly change the light there.
+    let shut = (0.10 * furrow + 0.38 * pore) * skin;
+    tint *= Vec3::ONE - shut * Vec3::new(0.8, 1.05, 1.1);
     let red = Vec3::new(1.04, 0.93, 0.90);
     let blotch = 0.5 + 0.5 * noise(p, 0.009, 71) + 0.25 * noise(p, 0.003, 73);
     let ears = smooth(0.062, 0.075, p.x.abs()) * smooth(-0.11, -0.07, p.z);
@@ -312,8 +315,35 @@ fn skin(t: &Texel, lips: f32, traits: Traits, build: Build) -> (f32, Vec3) {
         * (0.25 * blotch + 0.55 * cheeks + 0.5 * nose + 0.6 * ears))
         .clamp(0., 1.);
     tint *= Vec3::ONE.lerp(red * red, blood * skin);
+    // Blood stands closer to the surface round the wings of the nose, on
+    // the chin and in patches; the forehead and the sides of the face are
+    // more yellow. Without this every cheek is one flat colour.
+    let patch = noise(p, 0.014, seed ^ 0x201) + 0.6 * noise(p, 0.006, seed ^ 0x202) + 0.35 * noise(p, 0.0028, seed ^ 0x203);
+    let wings = smooth(0.012, 0.004, Vec2::new(q.x.abs() - 0.018, (q.y + 0.044) * 0.8).length()) * front;
+    let chin = smooth(0.022, 0.006, Vec2::new(q.x, q.y + 0.104).length()) * front;
+    let warm = (0.8 * patch + 0.7 * wings + 0.3 * chin - 0.15 * forehead) * skin;
+    tint *= Vec3::ONE + warm * Vec3::new(0.035, -0.050, -0.055).lerp(Vec3::new(-0.045, -0.060, -0.060), 0.7 * (1. - traits.fair));
+    // Thin skin under the eye shows the veins.
+    let under = smooth(0.013, 0.004, Vec2::new((q.x.abs() - 0.030) * 0.6, q.y + 0.017).length()) * front;
+    tint *= Vec3::ONE - under * Vec3::new(0.09, 0.11, 0.08) * (0.6 + 0.6 * unit(hash(seed ^ 0x204)));
     // Melanin mottling: a few percent everywhere.
-    tint *= 1. + 0.035 * noise(p, 0.0025, 79) * skin;
+    tint *= 1. + 0.065 * (noise(p, 0.0025, 79) + 0.8 * noise(p, 0.0011, 80)) * skin;
+    // Spots that are healing or have just come up, and pale little scars.
+    let (d, _, id) = worley(p, 0.017, seed ^ 0x205);
+    let troubled = 0.10 + 0.30 * unit(hash(seed ^ 0x206)) * smooth(0.5, 0.1, traits.age);
+    if unit(id) < troubled * (cheeks.max(chin).max(forehead) * front).max(0.2) {
+        let radius = 0.0008 + 0.0014 * unit(hash(id));
+        let edge = radius * (1. + 0.35 * noise(p, 0.0012, id));
+        let spot = (1. - smooth(edge * 0.2, edge * 1.5, d)) * skin;
+        if unit(hash(id ^ 5)) < 0.7 {
+            let sore = Vec3::new(0.93, 0.70, 0.68).lerp(Vec3::new(0.66, 0.58, 0.56), 1. - traits.fair);
+            tint *= Vec3::ONE.lerp(sore, spot * (0.35 + 0.5 * unit(hash(id ^ 6))));
+            height += 0.000_10 * spot;
+        } else {
+            tint *= Vec3::ONE.lerp(Vec3::new(1.06, 1.05, 1.05), spot);
+            height -= 0.000_09 * spot;
+        }
+    }
     if traits.freckles > 0.02 {
         let (d, _, id) = worley(p, 0.0042, seed ^ 83);
         let sun = (0.25 + 0.75 * nose.max(cheeks)).max(0.5 * forehead) * front;
@@ -350,7 +380,11 @@ fn skin(t: &Texel, lips: f32, traits: Traits, build: Build) -> (f32, Vec3) {
     }
     // Lips: darker in the creases.
     tint *= 1. - 0.18 * smooth(0.05, 0.75, crease.abs()) * lips;
-    (height, tint)
+    // Oil gathers on the nose, the forehead and the middle of the cheeks;
+    // it lies on the ridges and not in the pores.
+    let oily = 0.42 + 0.40 * nose.max(0.75 * forehead * smooth(0.055, 0.02, p.x.abs())).max(0.45 * cheeks) + 0.10 * patch;
+    let shine = (oily * (1. - 0.75 * pore - 0.35 * furrow)).clamp(0.05, 1.);
+    (height, tint, shine + (1. - shine) * lips)
 }
 
 /// Distance from `p` to the segment from `a` to `b`.
@@ -495,35 +529,49 @@ pub(super) struct Brows {
     pub spans: [(Vec3, Vec3); 2],
 }
 
-/// How much brow hair covers a point of the face, 0 to 1: single hairs a
-/// quarter of a millimetre wide, steep at the nose and lying outward along
-/// the arch, thinning to the tail.
-fn brow(p: Vec3, brows: &Brows, seed: u32) -> f32 {
-    let (lo, hi) = brows.spans[usize::from(p.x > 0.)];
-    if lo.x > hi.x || p.z < lo.z - 0.015 {
-        return 0.;
+impl Brows {
+    pub fn of(body: &[BodyVertex], eyes: Vec3, color: Vec3) -> Self {
+        let spans = [false, true].map(|left| {
+            let mut lo = Vec3::splat(f32::MAX);
+            let mut hi = Vec3::splat(f32::MIN);
+            for v in body.iter().filter(|v| v.material == 13 && (v.position.x > eyes.x) == left) {
+                let p = (v.position - eyes) * METRES;
+                (lo, hi) = (lo.min(p), hi.max(p));
+            }
+            (lo, hi)
+        });
+        Self { color, spans }
     }
-    let (inner, outer) = (lo.x.abs().min(hi.x.abs()), lo.x.abs().max(hi.x.abs()));
-    let u = (p.x.abs() - inner) / (outer - inner).max(1e-4);
-    if !(-0.1..=1.1).contains(&u) {
-        return 0.;
+
+    /// Where `p` lies in its brow: from the nose (0) to the tail (1), from
+    /// its lower (-1) to its upper edge (1), and how thickly hair grows.
+    pub fn place(&self, p: Vec3) -> Option<(f32, f32, f32)> {
+        let (lo, hi) = self.spans[usize::from(p.x > 0.)];
+        if lo.x > hi.x || p.z < lo.z - 0.015 {
+            return None;
+        }
+        let (inner, outer) = (lo.x.abs().min(hi.x.abs()), lo.x.abs().max(hi.x.abs()));
+        let u = (p.x.abs() - inner) / (outer - inner).max(1e-4);
+        if !(-0.1..=1.1).contains(&u) {
+            return None;
+        }
+        let h = hi.y - lo.y;
+        let middle = lo.y + h * (0.40 + 0.25 * smooth(0., 0.65, u) - 0.35 * smooth(0.65, 1., u));
+        let half = (h * 0.5).max(0.0045) * (1. - 0.5 * u.clamp(0., 1.));
+        let off = (p.y - middle) / half.max(1e-4);
+        let body = smooth(1., 0.45, off.abs()) * smooth(-0.06, 0.06, u) * smooth(1.06, 0.82, u);
+        (body > 0.).then_some((u, off, body))
     }
-    let h = hi.y - lo.y;
-    let middle = lo.y + h * (0.40 + 0.25 * smooth(0., 0.65, u) - 0.35 * smooth(0.65, 1., u));
-    let half = (h * 0.5).max(0.0045) * (1. - 0.5 * u.clamp(0., 1.));
-    let body = smooth(1., 0.45, (p.y - middle).abs() / half.max(1e-4)) * smooth(-0.06, 0.06, u) * smooth(1.06, 0.82, u);
-    if body <= 0. {
-        return 0.;
+
+    /// Which way the hairs lie at `u`, radians up from straight outward.
+    pub fn angle(u: f32) -> f32 {
+        (1.15 - 1.5 * u).clamp(-0.3, 1.15)
     }
-    let angle = (1.15 - 1.5 * u).clamp(-0.3, 1.15);
-    let (along, across) = (
-        p.x.abs() * angle.cos() + p.y * angle.sin(),
-        -p.x.abs() * angle.sin() + p.y * angle.cos(),
-    );
-    let side = if p.x > 0. { 7. } else { 0. };
-    let hairs = smooth(-0.25, 0.2, noise(Vec3::new(along / 0.004, across / 0.0003, side), 1., seed ^ 0xb20));
-    let thick = 0.75 + 0.25 * unit(hash(seed ^ 0xb21));
-    (body * (0.5 + 0.5 * hairs) * thick).clamp(0., 1.)
+
+    /// The shade under the hairs (warp_brow): the skin seen between them.
+    fn painted(&self, p: Vec3) -> f32 {
+        self.place(p).map_or(0., |(_, _, body)| 0.38 * body)
+    }
 }
 
 /// Iris colours (sRGB): brown is by far the most common, and the only one
@@ -646,7 +694,7 @@ impl FacePaint<'_> {
         let capacity = (strip_rows + 2).min(size) * size;
         let mut points = vec![None; capacity];
         let lid_travel = lid_travel(body, indices, eyes, size, &mut points);
-        let mut heights = vec![0f32; capacity];
+        let mut heights = vec![[0f32; 2]; capacity];
         let mut albedo = RgbaImage::new(size as u32, size as u32);
         let mut normal = RgbaImage::from_pixel(size as u32, size as u32, image::Rgba([128, 128, 255, 255]));
         let workers = render::par::workers();
@@ -668,9 +716,9 @@ impl FacePaint<'_> {
                     scope.spawn(move || {
                         for (i, ((texel, h), rgba)) in texels.iter().zip(heights).zip(colors.chunks_exact_mut(4)).enumerate() {
                             let at = k * per_worker + i;
-                            let (color, height) = self.sample(at % size, first + at / size, size, texel.as_ref(), lid_travel);
+                            let (color, height, shine) = self.sample(at % size, first + at / size, size, texel.as_ref(), lid_travel);
                             rgba.copy_from_slice(&color);
-                            *h = height;
+                            *h = [height, shine];
                         }
                     });
                 }
@@ -686,9 +734,10 @@ impl FacePaint<'_> {
         Maps { albedo, normal }
     }
 
-    fn sample(&self, x: usize, y: usize, size: usize, texel: Option<&Texel>, lid_travel: f32) -> ([u8; 4], f32) {
+    fn sample(&self, x: usize, y: usize, size: usize, texel: Option<&Texel>, lid_travel: f32) -> ([u8; 4], f32, f32) {
         let Self { base, cheek, traits, under_hair, shade, cut, brows, whiskers, build } = *self;
         let mut height = 0.;
+        let mut shine = 1.;
         let (u, v) = ((x as f32 + 0.5) / size as f32, (y as f32 + 0.5) / size as f32);
         // Extend neutral skin into the gutter as well as over the neck.
         // The body UVs have no facial pigment or painted material mask.
@@ -705,8 +754,9 @@ impl FacePaint<'_> {
             let throat = smooth(-0.066, -0.097, t.p.y) * smooth(0.014, -0.006, t.p.z);
             color = color.lerp(cheek * 255., throat);
             let lips = lip(painted.map(|c| c as u8), cheek);
-            let (relief, tint) = skin(t, lips, traits, build);
+            let (relief, tint, oil) = skin(t, lips, traits, build);
             height = relief;
+            shine = oil;
             color *= tint;
             // Under the hair the scalp is seen through it, in
             // its shade.
@@ -723,7 +773,7 @@ impl FacePaint<'_> {
             let deep = cut.under(t.p) * open;
             color = color.lerp(under_hair * 255. * (1. - shade), deep);
             painted[3] *= 1. - cut.under(t.p) * smooth(0.002, 0.012, cut.top);
-            color = color.lerp(brows.color * 255., brow(t.p, &brows, traits.seed));
+            color = color.lerp(brows.color * 255., brows.painted(t.p));
             // Cut hairs of a beard, or the shade of a shaven one.
             let beard = whiskers.painted(t.p, lips);
             color = color.lerp(whiskers.color * 255., beard);
@@ -744,17 +794,17 @@ impl FacePaint<'_> {
                 color = color.lerp(Vec3::new(16., 9., 8.), line * 0.94);
             }
             let lashes = 0.55 + 0.45 * smooth(-0.3, 0.3, noise(Vec3::new(t.p.x / 0.0005, 0., 0.), 1., traits.seed ^ 0x1a5));
-            color = color.lerp(Vec3::new(14., 10., 9.), 0.9 * rim * lashes);
+            color = color.lerp(Vec3::new(14., 10., 9.), 0.6 * rim * lashes);
         }
         let [r, g, b] = color.to_array().map(|c| c.clamp(0., 255.) as u8);
-        ([r, g, b, painted[3] as u8], height)
+        ([r, g, b, painted[3] as u8], height, shine)
     }
 }
 
 /// Tangent-space normal from relief along u and the image rows, using the
 /// true distance between neighbouring texels on the face.
-fn surface_normal(texels: &[Option<Texel>], height: &[f32], i: usize, size: usize, cut: &super::warp_hair::Cut) -> image::Rgba<u8> {
-    let at = |i: usize| texels[i].as_ref().map(|t| (t.p, height[i]));
+fn surface_normal(texels: &[Option<Texel>], height: &[[f32; 2]], i: usize, size: usize, cut: &super::warp_hair::Cut) -> image::Rgba<u8> {
+    let at = |i: usize| texels[i].as_ref().map(|t| (t.p, height[i][0]));
     let slope = |a: Option<(Vec3, f32)>, b: Option<(Vec3, f32)>| match (a, b) {
         (Some((pa, ha)), Some((pb, hb))) => {
             let d = pa.distance(pb);
@@ -769,12 +819,12 @@ fn surface_normal(texels: &[Option<Texel>], height: &[f32], i: usize, size: usiz
     // t = dP/du, b = -dP/dv (shade.wgsl `perturb`).
     let n = Vec3::new(-du, dv, 1.).normalize();
     let [r, g, b] = n.to_array().map(|c| ((c * 0.5 + 0.5) * 255.).round() as u8);
-    // Alpha: how much of the skin's sheen shows (the shader's
-    // `gloss`). None where hair stands over it: that scalp is in
+    // Alpha (the shader's `gloss`): the upper half is how oily the
+    // skin is. 0 where hair stands over it: that scalp is in
     // the hair's shade and reflects neither sun nor sky. At the
     // hairline the skin is in plain view and still skin.
     let bare = texels[i].as_ref().map_or(1., |t| 1. - cut.under(t.p) * smooth(0.002, 0.012, cut.top));
-    image::Rgba([r, g, b, (bare * 255.) as u8])
+    image::Rgba([r, g, b, (bare * (0.5 + 0.49 * height[i][1]) * 255.) as u8])
 }
 
 #[cfg(test)]
