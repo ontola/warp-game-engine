@@ -237,13 +237,15 @@ fn field_detail_relief(pos: vec3<f32>, seed: u32, fw: f32, f: FieldAttr, road: f
 // scale >= 0 means no forest (and the default ground, field_ground).
 // start..end: the handover band from drawn trees to the layer, measured
 // from `centre` (where the trees were placed) when `centred`, else the camera.
-// slopes: terrain_field Style::forest_slopes (forest_field ff_site).
-struct FarForest { style: ForestStyle, start: f32, density: f32, end: f32, centre: vec2<f32>, centred: bool, paired: bool, sites: u32, slopes: f32 };
+// slopes, cover: terrain_field Style::forest_slopes and forest_cover
+// (forest_field ff_site).
+struct FarForest { style: ForestStyle, start: f32, density: f32, end: f32, centre: vec2<f32>, centred: bool, paired: bool, sites: u32, slopes: f32, cover: f32 };
 fn far_forest_params(at: u32) -> FarForest {
     let a = material(at); let b = material(at + 1u); let c = material(at + 2u);
     let fs = ForestStyle(vec4<f32>(a.tint, bitcast<f32>(a.layer)), vec4<f32>(a.roughness, bitcast<f32>(a.flags), a.scale, a.metal),
         vec4<f32>(b.tint, bitcast<f32>(b.layer)), vec4<f32>(b.roughness, bitcast<f32>(b.flags), b.scale, b.metal));
-    return FarForest(fs, c.tint.x, c.tint.y, c.scale, vec2<f32>(c.tint.z, c.roughness), (c.flags & 1u) != 0u, (c.flags & 2u) != 0u, c.flags >> 2u, select(bitcast<f32>(c.layer), 0.0, c.layer == -1));
+    let site = select(unpack2x16snorm(bitcast<u32>(c.layer)), vec2<f32>(0.0), c.layer == -1);
+    return FarForest(fs, c.tint.x, c.tint.y, c.scale, vec2<f32>(c.tint.z, c.roughness), (c.flags & 1u) != 0u, (c.flags & 2u) != 0u, c.flags >> 2u, site.x, site.y);
 }
 // Whether this ground lies past the drawn trees where the painted ones
 // stand: those are shaded per pixel, not by the 2x2 coarse material
@@ -261,7 +263,7 @@ fn forest_ground(s: SurfaceIn, f: FieldAttr, footprint: f32) -> vec2<f32> {
     if s.scale >= 0.0 { return vec2<f32>(-2.0, 0.0); }
     let params = far_forest_params(u32(-s.scale - 0.5));
     if params.density <= 0.0 { return vec2<f32>(-2.0, 0.0); }
-    let stand = ff_stand(s.p.x, s.p.z, u32(s.metal + 0.5), ff_site(f.up, f.wet, params.slopes), footprint);
+    let stand = ff_stand(s.p.x, s.p.z, u32(s.metal + 0.5), ff_site(f.up, f.wet, params.slopes, params.cover), footprint);
     return vec2<f32>(stand, min(params.density * 1.25, 1.0) * ff_grows_soft(f, footprint));
 }
 // How far the ground's lushness follows the stands (1: only them).
@@ -293,7 +295,7 @@ fn far_tree_cast(s: SurfaceIn) -> f32 {
     if sun.y <= 0.0 { return 0.0; }
     let f = field_attr(s);
     let seed = u32(s.metal + 0.5);
-    let site = ff_site(f.up, f.wet, params.slopes);
+    let site = ff_site(f.up, f.wet, params.slopes, params.cover);
     let footprint = sqrt(length(s.dx) * length(s.dy));
     // Only where trees can stand: the drawn trees follow forest_field's
     // site rules, so bare rock and steep slopes get no statistical shadows.
@@ -338,7 +340,7 @@ fn far_forest(ground: vec3<f32>, nn: vec3<f32>, n: vec3<f32>, s: SurfaceIn, f: F
     let exact = site_weight(params, s.p.xz);
     if grows <= 0.0 && exact <= 0.0 { return ForestSurface(ground, nn, 0.0); }
     let seed = u32(s.metal + 0.5);
-    let site = ff_site(f.up, f.wet, params.slopes);
+    let site = ff_site(f.up, f.wet, params.slopes, params.cover);
     let sun = light.sun_dir.xyz;
     // Project the same crowns along the sightline and the light.
     let eye = normalize(view.cam.xyz - s.p);
@@ -1037,7 +1039,10 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
     grass = mix(grass, grass * vec3<f32>(0.32, 0.27, 0.3), litter);
     // Layers a pixel holds none of are not sampled (moor, soil, gravel):
     // their weights come first.
-    let m_moor = smoothstep(0.25, 0.8, clamp(f.moor + (broad - 0.5) * 0.7 + (mottle - 0.5) * 0.3, 0.0, 1.0));
+    // Inside a stand the moor layer is the forest's fallen leaves
+    // (GroundStyle::reserved.y), thinner in patches where moss shows.
+    let fallen = g.reserved.y * smoothstep(-0.10, 0.15, stands) * woods.y * smoothstep(0.15, 0.45, 0.6 * broad + 0.4 * mottle);
+    let m_moor = max(smoothstep(0.25, 0.8, clamp(f.moor + (broad - 0.5) * 0.7 + (mottle - 0.5) * 0.3, 0.0, 1.0)), fallen);
     // Worn soil only on steep banks and the odd bare patch.
     let m_soil = clamp(smoothstep(0.9, 0.75, f.up) * 0.35 + smoothstep(0.7, 0.85, mottle) * 0.25, 0.0, 1.0);
     let road = road_at(p.xz, s.scale);

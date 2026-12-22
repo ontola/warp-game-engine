@@ -1228,6 +1228,38 @@ fn libraries_lists_a_content_folder_in_order() {
 }
 
 #[test]
+fn a_game_grows_plants_by_name_and_reads_a_biomes_flora() {
+    let dir = folder("grown-plants");
+    write(&dir.join("main.luau"), "return {}");
+    let mut g = game(&dir);
+    g.luau(r##"
+        assert(table.find(plants.kinds(), "palm"))
+        assert(plants.defaults("palm").species.frond > 0 and plants.defaults().species.frond == 0)
+        local jungle = plants.flora("jungle")
+        for _, layer in {jungle.trees, jungle.shrubs} do
+            local total = 0
+            for _, p in layer do total += p.share; assert(table.find(plants.kinds(), p.kind)) end
+            assert(math.abs(total - 1) < 1e-3)
+        end
+        assert(plants.flora("desert") == nil)
+        assert(not pcall(plants.flora, "moon"))
+        assert(not pcall(plants.grow, {kind = "plastic_palm", age = 3}))
+        plants.grow {kind = "banana", age = 3}
+        plants.grow {kind = "tree_fern", age = 5, pos = vector.create(4, 0, 0), look = {leaf = 0.4}}
+    "##).unwrap();
+    let started = std::time::Instant::now();
+    loop {
+        let mut core = g.core();
+        core.plants.poll();
+        assert!(core.plants.error().is_none(), "{:?}", core.plants.error());
+        if core.plants.status() == (2, 2, 0, 0) { break; }
+        assert!(started.elapsed().as_secs() < 60, "{:?}", core.plants.status());
+        drop(core);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
 fn save_slots_survive_restart_migration_conflicts_and_aborted_writes() {
     use warp::storage::Location;
     let dir = folder("storage-game");

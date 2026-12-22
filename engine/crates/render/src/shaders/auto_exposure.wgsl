@@ -18,7 +18,7 @@ struct Params {
     center: f32,        // 0: every sample counts the same, 1: the centre counts 16x
     initial_ev: f32,    // EV100 used before the first measurement
     reset: f32,         // 1: snap to the target, no adaptation
-    pad: f32,
+    adaptation: f32,    // share of the way to a scene darker than daylight
     samples: vec2<u32>, // the sample grid over the view
     pad2: vec2<u32>,
 };
@@ -31,6 +31,7 @@ struct State {
 };
 
 const BINS: u32 = 128u;
+const DAY_EV: f32 = 14.0; // auto_exposure.rs DAY_EV100
 const MIN_LOG2: f32 = -10.0; // log2 luminance of the lowest bin
 const RANGE_LOG2: f32 = 32.0;
 
@@ -71,6 +72,11 @@ fn bin_log2(i: u32) -> f32 {
     return MIN_LOG2 + (f32(i) + 0.5) / f32(BINS) * RANGE_LOG2;
 }
 
+fn settled_ev(metered: f32) -> f32 {
+    let ev = clamp(metered, p.min_ev, p.max_ev);
+    return ev + (1.0 - p.adaptation) * max(DAY_EV - ev, 0.0) - p.compensation;
+}
+
 @compute @workgroup_size(128)
 fn adapt(@builtin(local_invocation_index) li: u32) {
     counts[li] = atomicLoad(&bins[li]);
@@ -78,7 +84,7 @@ fn adapt(@builtin(local_invocation_index) li: u32) {
     workgroupBarrier();
     if li != 0u { return; }
     let fresh = p.reset > 0.5 || state.ready < 0.5;
-    var ev = select(state.ev100, clamp(p.initial_ev, p.min_ev, p.max_ev) - p.compensation, fresh);
+    var ev = select(state.ev100, settled_ev(p.initial_ev), fresh);
     var metered = state.metered_ev100;
     var total = 0.0;
     for (var i = 0u; i < BINS; i++) { total += f32(counts[i]); }
@@ -99,7 +105,7 @@ fn adapt(@builtin(local_invocation_index) li: u32) {
         // Average luminance to EV100 with the usual meter constant:
         // EV100 = log2(L * 100 / 12.5).
         metered = sum / weight + 3.0;
-        let target_ev = clamp(metered, p.min_ev, p.max_ev) - p.compensation;
+        let target_ev = settled_ev(metered);
         if fresh || p.dt <= 0.0 {
             ev = target_ev;
         } else {

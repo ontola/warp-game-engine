@@ -270,12 +270,14 @@ pub fn far_forest(scene: &mut Scene, material: u32, start_m: f32, density: f32, 
         layer: -1, roughness: 0.0, flags: 0, scale: start_m.max(0.0), metal: 0.0 };
 }
 
-/// The far forest's `terrain_field::Style::forest_slopes` (after far_forest
-/// or far_forest_handover), so the painted forest and the ground's colour
-/// keep to the same slopes as the placed trees. (The params' layer, -1 for 0.)
-pub fn far_forest_slopes(scene: &mut Scene, material: u32, slopes: f32) {
+/// The far forest's `terrain_field::Style::forest_slopes` and
+/// `forest_cover` (after far_forest or far_forest_handover), so the painted
+/// forest and the ground's colour keep to the same sites as the placed
+/// trees. (The params' layer, two snorm16; its unset -1 reads as 0, 0.)
+pub fn far_forest_site(scene: &mut Scene, material: u32, style: &terrain_field::Style) {
     let first = style_block(scene, material);
-    scene.materials[first + 2].layer = slopes.to_bits() as i32;
+    let word = |x: f32| u32::from((x.clamp(-1.0, 1.0) * 32767.0).round() as i16 as u16);
+    scene.materials[first + 2].layer = (word(style.forest_slopes) | word(style.forest_cover) << 16) as i32;
 }
 
 /// far_forest for trees placed around `centre` (x, z) and handed over in the

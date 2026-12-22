@@ -19,7 +19,13 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Lighting without TAA in rooms and the jungle, 22 December](2026-12-22-lighting-spatial.md)
 - [Native vegetation without TAA, 22 December](2026-12-22-vegetation-spatial-aa.md)
+- [A dark forest floor, 22 December](2026-12-22-dark-forest-floor.md)
+- [Leaf light under a closed canopy, 22 December](2026-12-22-leaf-light.md)
+- [Grown floras and the closed jungle, 22 December](2026-12-22-grown-flora.md)
+- [Jungle floor and lianas, 22 December](2026-12-22-jungle-floor-and-lianas.md)
+- [A dense, varied jungle, 22 December](2026-12-22-jungle.md)
 - [Small plants in the meadow, 22 December](2026-12-22-plant-visibility.md)
 - [Rock movement on approach, 22 December](2026-12-22-rock-motion.md)
 - [Swiss meadow rocks and distant slopes, 22 December](2026-12-22-meadow-rocks.md)

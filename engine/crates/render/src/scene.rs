@@ -30,6 +30,7 @@ pub const NO_AMBIENT_OCCLUSION: u32 = 128;
 /// Drawn by the sorted forward pass, never the opaque or shadow raster pass.
 pub const BLEND: u32 = 256;
 /// Leaf or needle material with diffuse transmission. May also use alpha-tested coverage.
+/// `metal` is its breadth: 0 needles, 1 broad leaves, which pass more light.
 pub const THIN_FOLIAGE: u32 = 512;
 /// Self-lit surface (lava, lamps, tracers): adds `tint * scale` nits of
 /// radiance; `scale` is the emission, not a repeat. With a texture `layer`
@@ -89,7 +90,8 @@ pub const fn car_tag(flags: u32) -> u32 { (flags & CAR_MASK) >> CAR_SHIFT }
 
 /// Material layer of procedural bark (shade.wgsl bark_surface) on wood that
 /// has no texture: `scale` is the plate size in metres, `tint` the plates'
-/// and furrows' mean (what voxels of the wood take).
+/// and furrows' mean (what voxels of the wood take), `metal` the kind of
+/// bark (plant_growth_assembly::Look::bark); the wood itself is never metal.
 pub const BARK_LAYER: i32 = -3;
 
 /// One procedural car surface: paint, or another part of a car, with its

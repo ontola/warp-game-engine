@@ -292,6 +292,9 @@ pub(crate) struct ViewInput<'a> {
     pub light: &'a crate::Lighting,
     /// Restart temporal accumulation (camera cut, resize).
     pub reset: bool,
+    /// The canopy texture, its sampler and the view's Gi uniform (canopy.rs):
+    /// how much sky light the air under a forest gets.
+    pub canopy: (&'a wgpu::TextureView, &'a wgpu::Sampler, &'a wgpu::Buffer),
 }
 
 /// The default atmosphere's tables (baked once), for scenes without a
@@ -405,7 +408,8 @@ impl SkyVolumeSlot {
         };
         let uniform = t.uniform.as_entire_binding();
         let froxel_bind = bind(&passes.froxels, "sky volume froxels", &[(0, uniform.clone()), (2, R::TextureView(&tv.transmittance)),
-            (3, R::TextureView(&tv.multi)), (4, R::Sampler(&passes.clamp)), (8, R::TextureView(&froxels))]);
+            (3, R::TextureView(&tv.multi)), (4, R::Sampler(&passes.clamp)), (8, R::TextureView(&froxels)),
+            (19, view.canopy.2.as_entire_binding()), (20, R::TextureView(view.canopy.0)), (21, R::Sampler(view.canopy.1))]);
         let composite_bind = bind(&passes.composite, "sky volume composite", &[(0, uniform.clone()), (1, R::TextureView(view.depth)),
             (4, R::Sampler(&passes.clamp)), (9, R::TextureView(&froxels)), (13, R::TextureView(&cloud_depth)),
             (14, R::TextureView(&history_cur)), (16, R::TextureView(&input_v)), (17, R::TextureView(&output))]);

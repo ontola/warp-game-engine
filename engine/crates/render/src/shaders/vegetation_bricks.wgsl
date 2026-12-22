@@ -107,11 +107,11 @@ fn brick_radiance(sample:VolumeSample,p:vec3<f32>,v:vec3<f32>)->vec3<f32> {
         }
         let sky_vis=sky_visibility(p,n);let back_vis=sky_visibility(p,-n);
         mean_sky+=sky_vis*moment.w;
-        let bounce=surface_bounce(sky_vis,shadow,sample.leaf_fraction);
+        let bounce=surface_bounce(sky_vis,shadow);
         let front=sky_irradiance(n)*sky_vis+bounce*(1.0-sky_vis);
         let back=sky_irradiance(-n)*back_vis+bounce*(1.0-back_vis);
         let env=mix(bounce/PI,environment(reflect(-v,n),rough,bounce),sky_vis);
-        let response=thin_foliage_response(base,n,v,rough,sample.leaf_fraction,sample.leaf_fraction,
+        let response=thin_foliage_response(base,n,v,rough,sample.leaf_fraction,min(sample.leaf_fraction,1.0),
             light.sun_color.rgb*light.sun_dir.w*shadow,front,back,env);
         direct+=response.direct*moment.w;indirect+=response.indirect*moment.w;specular+=response.specular*moment.w;
         for(var lamp=0u;lamp<incident_light_count(p);lamp++) {

@@ -840,7 +840,7 @@ impl Stand {
             self.strip_handover.update_sites(scene, self.centre,
                 self.sites.iter().filter(|t| t.variant < state.density).map(|t| t.pos));
         }
-        procedural_terrain::far_forest_slopes(scene, self.ground, SLOPES);
+        procedural_terrain::far_forest_site(scene, self.ground, &render::terrain_field::Style { forest_slopes: SLOPES, ..Default::default() });
     }
 
     fn bind(&mut self, scene: &mut Scene, state: Selection) -> Result<(), String> {

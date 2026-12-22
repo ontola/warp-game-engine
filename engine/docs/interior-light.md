@@ -112,26 +112,22 @@ ray set, and the result is averaged with the neighbours each probe sees
 (never through a wall) after every bounce and twice more at the end, the
 direct sky included. Light that reaches a room along a few rays only
 (through a doorway, off a sun patch next door) would otherwise show as
-blotches at the probe spacing. In shading (with TAA) the probe lookup is
-offset per pixel and frame by up to 0.35 of a cell in the surface's plane,
-so TAA turns the trilinear cell steps into a smooth filter at no extra
-fetches. The wall tests (backface, separation planes, the latter without
-their 15 cm blend) stay at the surface point; where the moved point finds
-no valid probe at all (a corner) the lookup is repeated unmoved, rather
-than falling back to probes that ignore the walls. A move into the next
-probe cell is kept only if none of that cell's probes is inside geometry;
-otherwise it stays in the surface point's cell, so at a room's edges it cannot
-reach the probes beyond the adjoining wall. With probe visibility (below)
-that cell rule is off: it clamped every move along a wall at the cell
-boundary (the next cell always holds the wall's buried probes), so pixels
-just either side of a boundary averaged only one way and the wall showed a
-step of the gradient times the mean offset at every cell (about 7 % on the
-room 2 wall). Instead a moved lookup counts for the surface point with the share of its
-trilinear weight whose probes see that point (`irradiance_coverage`); for the rest
-the unmoved lookup is used, chosen per pixel and frame. Renormalising the
-moved lookup alone would turn the faint Chebyshev visibility of probes
-behind a corner's next wall into full daylight; this way their weight stays
-faint. On an open wall the share is 1 and the blur is symmetric.
+blotches at the probe spacing.
+
+At native resolution with TAA off, a full grid with visibility and
+gradients uses a single centred evaluation of the eight surrounding
+probes. Their gradients and smooth weights reconstruct the field. The
+reach and wall tests still apply. The horizon-based contact shadows use
+the current depth with a fixed pattern per pixel and staggered radial
+steps along the four rays.
+
+Trilinear grids, including streamed rooms, and temporal modes use four
+fixed taps in the surface plane within 0.35 of a cell. Wall tests stay at
+the surface point. Without probe visibility, a tap stays in its own cell
+if it would cross into a cell containing a buried probe. With visibility,
+each moved tap has the share of its weight whose probes see the surface
+point (`irradiance_coverage`). The centred lookup supplies the rest. On an
+open wall the share is one and the filter stays symmetric.
 
 Probe visibility (DDGI): `Scene::reserve_probe_visibility` and
 `Renderer::set_probe_visibility` with `room_bake::bake_visibility`,
@@ -388,8 +384,10 @@ renderer.set_clustered_lights(&[ClusteredLight::shadowed(torch, 20).with_bounce(
   Walks for texels worth less than the mean so far are taken with
   probability value / mean (at least 1 in 8) and weighted by its inverse
   (Russian roulette, unbiased).
-- The gather is blended with last frame's (reprojected, 0.9 kept where the
-  view depth matches within 4 %), then filtered: three a-trous passes
+- At native resolution with TAA off, the gather uses only this frame.
+  Interleaved groups of 4×4 pixels stratify the eight samples across the
+  tile and local disc. Temporal modes keep 90% of the reprojected gather
+  where view depth matches within 4%. Both paths run three a-trous passes
   (5x5 B3 spline, steps 1, 2, 4; Dammertz et al. 2010) weighted by how far
   each tap lies off the centre's plane. Shade adds it to the diffuse
   ambient through a depth-aware 2x2 upsample.
@@ -408,3 +406,11 @@ renderer.set_clustered_lights(&[ClusteredLight::shadowed(torch, 20).with_bounce(
   0.090 mean display luminance; 30 % with the first, conservative 10 cm
   grid). What remains comes from patches within 7 cm of the door.
 - `KERN_RSM=0` turns it off, `KERN_RSM=open` drops the visibility walk.
+
+For a headless check, set `ROOMS_LIGHT=taa=0` and run the `app` example
+`interior_rooms` with `--at -6.5,1.65,-13.5 --yaw 1.5708 --pitch -0.05 --off 0,1,2,3 --flashlight --fog`.
+Add `--pulse DIR` to hold exposure at EV 5 and save images around the
+switch-off at frame 48 and switch-on at 96. Use `--bench 120 --size 1920x1080`
+instead for median and p95 GPU intervals after warmup. Glossy screen-space
+reflections keep their own history and cube faces refresh over several frames.
+The serial GPU check runs with `cargo test --locked -p app --example interior_rooms native_flashlight_responds_in_one_frame -- --ignored`.

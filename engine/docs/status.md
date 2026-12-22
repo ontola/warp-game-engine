@@ -234,8 +234,9 @@ Owned by the foliage work; its working checklist is
   volumes for interiors, opt-in [volumetric light](volumetric-light.md).
 - Opt-in [froxel fog](volumetric-light.md#froxel-fog) (`Lighting::froxel_fog`):
   a medium in a camera froxel grid lit by every shadowed clustered light, the
-  sun and the irradiance volume, temporally filtered, applied in shade. About
-  0.6 ms at 4K. Glass reads it at its own depth; reflection probe captures
+  sun and the irradiance volume, applied in shade. With native rendering
+  and TAA off, both fog and moving-light diffuse bounce use spatial filtering
+  within one frame. Glass reads the fog at its own depth. Reflection probe captures
   march it along their rays.
 - Luau spotlights can mount on a world entity. Their beams and shadow maps follow its interpolated position and rotation between simulation ticks. [Luau lights](warp-cli.md#functions)
 - Luau games can opt into four independently streamed room bakes, shadowed ceiling panels and per-room reflections. [Streamed lighting](interior-light.md#streamed-ground-floors-in-luau)

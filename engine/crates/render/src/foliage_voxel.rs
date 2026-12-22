@@ -91,7 +91,8 @@ pub struct Voxel {
     /// Coverage-weighted linear RGB, with the source material tint applied.
     pub albedo: [f32; 3],
     pub roughness: f32,
-    /// Fraction of covered surface authored as thin foliage, not bark. This
+    /// Fraction of covered surface authored as thin foliage, not bark; broad
+    /// leaves count twice (1 is all needles, 2 all broad leaves). This
     /// material moment survives mip aggregation; it is not baked illumination.
     pub leaf_fraction: f32,
     /// Nonnegative partition weights in six signed hemispheres; sum to one.
@@ -482,7 +483,7 @@ pub fn bake(parts: &[Part<'_>], materials: &[Material], textures: &[TextureSourc
                 let covered = sample_area * texel[3] as f64;
                 cell.area += covered;
                 cell.roughness += covered * material.roughness.clamp(0.0, 1.0) as f64;
-                if material.flags & THIN_FOLIAGE != 0 { cell.leaf_area += covered; }
+                if material.flags & THIN_FOLIAGE != 0 { cell.leaf_area += covered * f64::from(1.0 + material.metal.clamp(0.0, 1.0)); }
                 for k in 0..3 {
                     cell.projected[k] += covered * geometric[k].abs() as f64 * projection_scale;
                     cell.color[k] += sample_area * texel[k] as f64 * material.tint[k] as f64;

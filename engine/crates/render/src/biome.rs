@@ -13,6 +13,7 @@
 //! let (elevation, azimuth) = env.sun_degrees();       // SolarState::from_degrees
 //! ```
 use crate::forest_field::ForestStyle;
+use crate::grown_flora::{GrownFlora, GrownPlant};
 use crate::terrain_field::Style;
 use crate::vegetation_style::{GroundStyle, VegetationStyle};
 
@@ -43,17 +44,24 @@ pub struct Flora {
     pub shrubs: [(&'static str, f32); 2],
     /// Share of open ground cells (3 m) with a shrub.
     pub shrub_density: f32,
+    /// How far the forest's stands thin the shrubs: 0.7 leaves 30 % under a
+    /// closed canopy; 0 grows them there as thickly as in the open (a
+    /// rainforest's understory).
+    pub shrub_shade: f32,
+    /// The same layers as grown plants (`Biome::grown_rules`), for a game
+    /// that takes their cost; None when the biome has none yet.
+    pub grown: Option<GrownFlora>,
 }
 
 const NONE: (&str, f32) = ("", 0.0);
 
 impl Flora {
     const TEMPERATE: Flora = Flora { trees: [("spruce", 0.55), ("pine", 0.15), ("birch", 0.15), ("broadleaf", 0.15)], tree_scale: 1.0,
-        tree_rows: false, shrubs: [("shrub", 0.6), ("juniper", 0.4)], shrub_density: 0.03 };
+        tree_rows: false, shrubs: [("shrub", 0.6), ("juniper", 0.4)], shrub_density: 0.03, shrub_shade: 0.7, grown: None };
 }
 
 /// Every preset, for menus and tests.
-pub const NAMES: [&str; 7] = ["swiss", "temperate", "alpine", "lowland", "polder", "tundra", "desert"];
+pub const NAMES: [&str; 8] = ["swiss", "temperate", "alpine", "lowland", "polder", "tundra", "desert", "jungle"];
 
 impl Biome {
     /// A preset: temperate (the engine's default), alpine, lowland, polder,
@@ -63,7 +71,7 @@ impl Biome {
         let terrain = Style::default();
         Some(match name {
             "temperate" | "default" => Biome { name: "temperate", terrain, vegetation: base, tree_density: 0.6, deciduous: 0.2,
-                flora: Flora::TEMPERATE },
+                flora: Flora { grown: Some(GrownFlora::TEMPERATE), ..Flora::TEMPERATE } },
             // Swiss valleys (Joep, 9 November, a Grindelwald photo): fresh
             // green pasture on rolling low ground, dense dark spruce in
             // clear stands with loose trees between, rugged grey rock and
@@ -122,6 +130,26 @@ impl Biome {
                     meadow_dry_season: 1.0, ..base },
                 tree_density: 0.0, deciduous: 0.0,
                 flora: Flora { trees: [NONE; 4], shrubs: [("desert_shrub", 1.0), NONE], shrub_density: 0.04, ..Flora::TEMPERATE } },
+            // Lowland rainforest: steep wet hills cut by rivers and streams,
+            // the forest closed everywhere it can stand, and under it a
+            // second layer of palms, tree ferns and big-leaf plants as thick
+            // as in the open. `Flora::grown` holds the real plants; the
+            // recipe species stand in where a game does not grow them.
+            "jungle" => Biome { name: "jungle",
+                terrain: Style { mountains: 0.3, peaks: 0.0, hills: 1.4, rivers: 1.0, streams: 1.0, rocks: 0.25, boulders: 0.4, forest_cover: 1.0,
+                    moor: 0.1, grass: 1.0, snow_line: 6000.0, ponds: 0.3, ..Style::lowland() },
+                vegetation: VegetationStyle {
+                    // The moor layer is brown leaf litter, laid under the
+                    // stands (reserved.y); clearings stay green.
+                    ground: GroundStyle { grass_dry: [0.5, 1.05, 0.4, 0.0], grass_lush: [0.4, 1.15, 0.5, 0.0],
+                        moor: [0.62, 0.5, 0.38, 0.6], soil: [0.62, 0.5, 0.38, 0.6], reserved: [0.0, 1.0, 0.0, 0.0], ..base.ground },
+                    forest: ForestStyle { far: [0.04, 0.085, 0.03, 26.0], ..base.forest },
+                    meadow_dry_season: 0.0 },
+                // About 90 canopy trees a hectare: their crowns are wider than
+                // the 8 m tree spots, so this already closes.
+                tree_density: 0.6, deciduous: 0.0,
+                flora: Flora { trees: [("broadleaf", 0.7), ("willow", 0.3), NONE, NONE], shrubs: [("shrub", 1.0), NONE],
+                    shrub_density: 0.55, shrub_shade: 0.0, grown: Some(GrownFlora::RAINFOREST), ..Flora::TEMPERATE } },
             _ => return None,
         })
     }
@@ -163,20 +191,38 @@ impl Biome {
     /// rows along wet banks), then shrubs on open ground. Instances carry
     /// the species index (`species`) as their variant.
     pub fn rules(&self) -> Vec<crate::placement::Rule> {
+        let shares = |list: &[(&'static str, f32)]| list.iter().map(|e| e.1).filter(|w| *w > 0.0).collect();
+        self.layered(shares(&self.flora.trees), shares(&self.flora.shrubs), false)
+    }
+
+    /// The biome's grown plants (`Flora::grown`), trees then shrubs: what
+    /// `grown_flora::cook` makes and `grown_rules`' variants index. Empty
+    /// when the biome has none.
+    pub fn grown(&self) -> Vec<GrownPlant> { self.flora.grown.map_or(Vec::new(), |g| g.plants()) }
+
+    /// `rules` for the grown plants: the same spots, each a grown plant of
+    /// its layer. A plant's age gives its size, so scales stay near 1.
+    pub fn grown_rules(&self) -> Vec<crate::placement::Rule> {
+        let Some(g) = self.flora.grown else { return Vec::new() };
+        let shares = |list: &[GrownPlant]| list.iter().map(|p| p.share).collect();
+        self.layered(shares(g.trees), shares(g.shrubs), true)
+    }
+
+    /// The placement rules of a tree and a shrub layer, each a list of
+    /// positive shares; variants number the trees, then the shrubs.
+    fn layered(&self, tree_shares: Vec<f32>, shrub_shares: Vec<f32>, grown: bool) -> Vec<crate::placement::Rule> {
         use crate::placement::{Rule, Shape, TREE};
         let flora = self.flora;
-        let pick = |list: &[(&'static str, f32)], first: u32, roll: f32| -> u32 {
-            let total: f32 = list.iter().map(|e| e.1).sum();
+        fn pick(shares: &[f32], first: u32, roll: f32) -> u32 {
+            let total: f32 = shares.iter().sum();
             let mut acc = 0.0;
-            let mut index = first;
-            for e in list.iter().filter(|e| e.1 > 0.0) {
-                acc += e.1 / total.max(1e-6);
-                if roll < acc { return index; }
-                index += 1;
+            for (i, w) in shares.iter().enumerate() {
+                acc += w / total;
+                if roll < acc { return first + i as u32; }
             }
-            index.saturating_sub(1)
-        };
-        let trees = flora.trees.iter().filter(|e| e.1 > 0.0).count() as u32;
+            first + shares.len() as u32 - 1
+        }
+        let trees = tree_shares.len() as u32;
         let mut rules = Vec::new();
         if trees > 0 && self.tree_density > 0.0 {
             let mut tree = crate::placement::tree_rule(self.tree_density);
@@ -193,25 +239,27 @@ impl Biome {
             }
             let scale = flora.tree_scale;
             tree.shape = Box::new(move |s| {
-                let width = (0.75 + 0.5 * s.cell.hash(4)) * scale;
-                Shape { yaw: s.cell.hash(6) * std::f32::consts::TAU, scale: glam::Vec3::new(width, width * (0.9 + 0.25 * s.cell.hash(5)), width),
-                    variant: pick(&flora.trees, 0, s.cell.hash(7)), lift: -0.2 }
+                let (width, height) = if grown { let w = (0.88 + 0.24 * s.cell.hash(4)) * scale; (w, w) }
+                    else { let w = (0.75 + 0.5 * s.cell.hash(4)) * scale; (w, w * (0.9 + 0.25 * s.cell.hash(5))) };
+                Shape { yaw: s.cell.hash(6) * std::f32::consts::TAU, scale: glam::Vec3::new(width, height, width),
+                    variant: pick(&tree_shares, 0, s.cell.hash(7)), lift: if grown { 0.0 } else { -0.2 } }
             });
             rules.push(tree);
         }
-        if flora.shrub_density > 0.0 && flora.shrubs.iter().any(|e| e.1 > 0.0) {
-            let d = flora.shrub_density;
+        if flora.shrub_density > 0.0 && !shrub_shares.is_empty() {
+            let (d, shade) = (flora.shrub_density, flora.shrub_shade);
             rules.push(Rule { id: SHRUB, name: "shrub", cell: 3.0, salt: 0x5348_5255, cap: d,
                 density: Box::new(move |s| {
                     let g = &s.ground;
                     if g.water > 0.01 || g.snow > 0.3 || g.up < 0.8 { return 0.0; }
                     // Open ground and forest edges; little in the stands' shade.
-                    d * (1.0 - smooth(0.2, 0.6, g.rock)) * (1.0 - 0.7 * smooth(0.3, 0.8, s.field("forest"))) * crate::placement::off_road(s, 0.5)
+                    d * (1.0 - smooth(0.2, 0.6, g.rock)) * (1.0 - shade * smooth(0.3, 0.8, s.field("forest"))) * crate::placement::off_road(s, 0.5)
                 }),
                 shape: Box::new(move |s| {
-                    let size = 0.6 + 0.8 * s.cell.hash(4);
-                    Shape { yaw: s.cell.hash(6) * std::f32::consts::TAU, scale: glam::Vec3::new(size, size * (0.8 + 0.4 * s.cell.hash(5)), size),
-                        variant: pick(&flora.shrubs, trees, s.cell.hash(7)), lift: -0.05 }
+                    let (size, height) = if grown { let w = 0.8 + 0.4 * s.cell.hash(4); (w, w) }
+                        else { let w = 0.6 + 0.8 * s.cell.hash(4); (w, w * (0.8 + 0.4 * s.cell.hash(5))) };
+                    Shape { yaw: s.cell.hash(6) * std::f32::consts::TAU, scale: glam::Vec3::new(size, height, size),
+                        variant: pick(&shrub_shares, trees, s.cell.hash(7)), lift: if grown { 0.0 } else { -0.05 } }
                 }),
                 avoid: vec![(TREE, 1.5)] });
         }
@@ -253,6 +301,18 @@ impl Lands {
         let map = std::sync::Arc::new(map);
         crate::placement::regional(self.biomes.iter().map(|b| b.rules()).collect(),
             move |kind, v| map[kind as usize].get(v as usize).copied().unwrap_or(v))
+    }
+
+    /// Every biome's grown plants (`Biome::grown`), one list after the
+    /// other. `grown_rules`' variants index it.
+    pub fn grown(&self) -> Vec<GrownPlant> { self.biomes.iter().flat_map(|b| b.grown()).collect() }
+
+    /// Every biome's grown rules, scaled by its region's share. A biome
+    /// without a grown flora grows nothing here.
+    pub fn grown_rules(&self) -> Vec<crate::placement::Rule> {
+        let first: Vec<u32> = self.biomes.iter().scan(0, |n, b| { let at = *n; *n += b.grown().len() as u32; Some(at) }).collect();
+        let first = std::sync::Arc::new(first);
+        crate::placement::regional(self.biomes.iter().map(|b| b.grown_rules()).collect(), move |kind, v| first[kind as usize] + v)
     }
 }
 
@@ -366,7 +426,7 @@ mod tests {
         fn field(&self, name: &str, x: f32, z: f32, g: &crate::terrain_field::Sample) -> f32 {
             let grows = crate::forest_field::grows(g, &self.0.terrain);
             match name {
-                "forest" if grows => crate::forest_field::share(x, z, 1, crate::forest_field::site(g.up, g.wet, self.0.terrain.forest_slopes), 0.0),
+                "forest" if grows => crate::forest_field::share(x, z, 1, crate::forest_field::site(g.up, g.wet, &self.0.terrain), 0.0),
                 "grows" => f32::from(u8::from(grows)),
                 _ => 0.0,
             }
@@ -390,6 +450,33 @@ mod tests {
                 _ => assert!(count(crate::placement::TREE) > 100),
             }
         }
+    }
+
+    /// The rainforest closes over nearly all the ground trees can stand on,
+    /// its grown layers keep apart, and both layers use all their plants.
+    #[test]
+    fn the_jungle_is_closed_and_grows_two_layers() {
+        use crate::placement::{self, World};
+        let jungle = Biome::named("jungle").unwrap();
+        let land = Land(jungle);
+        let (mut can, mut stands) = (0, 0.0);
+        for i in 0..60 { for j in 0..60 {
+            let (x, z) = ((i - 30) as f32 * 20.0, (j - 30) as f32 * 20.0);
+            let g = land.ground(x, z);
+            if land.field("grows", x, z, &g) > 0.0 { can += 1; stands += land.field("forest", x, z, &g); }
+        } }
+        let share = stands / can as f32;
+        assert!(share > 0.9 && share < 1.0, "forest share {share}");
+        let plants = jungle.grown();
+        let trees = jungle.flora.grown.unwrap().trees.len();
+        let placed = placement::place(&jungle.grown_rules(), &land, glam::Vec2::ZERO, 300.0);
+        assert!(placed.iter().all(|p| ((p.variant as usize) < trees) == (p.rule == placement::TREE)), "a layer's plants stay in it");
+        for v in 0..plants.len() { assert!(placed.iter().any(|p| p.variant as usize == v), "{:?} never grows", plants[v]); }
+        // Two biomes' lists follow each other.
+        let lands = Lands { biomes: vec![Biome::named("temperate").unwrap(), jungle] };
+        assert_eq!(lands.grown().len(), Biome::named("temperate").unwrap().grown().len() + plants.len());
+        assert_eq!(lands.grown_rules().len(), 3);
+        assert!(Biome::named("desert").unwrap().grown_rules().is_empty());
     }
 
     /// One biome as Lands places exactly what the biome places; two biomes

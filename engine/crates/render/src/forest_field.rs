@@ -154,10 +154,13 @@ fn band(scale: f32, footprint: f32) -> f32 {
 /// the other way round, forest on dry slopes and meadow in damp hollows).
 /// `slopes` (terrain_field::Style::forest_slopes): 1 puts the forest on the
 /// steep valley sides and leaves gentle ground to pasture (swiss).
-pub fn site(up: f32, wet: f32, slopes: f32) -> f32 {
+/// `cover` (Style::forest_cover) lifts every site: at 1 only the deepest
+/// dips of the stands' noise stay open.
+pub fn site(up: f32, wet: f32, style: &Style) -> f32 {
+    let slopes = style.forest_slopes;
     let steep = 1.0 - smooth(0.86, 0.97, up);
     let slope = -0.7 * steep + (0.1 * steep - 0.5 * smooth(0.96, 0.995, up) + 0.7 * steep) * slopes;
-    0.05 + 0.6 * wet - 1.6 * (wet - 0.75).max(0.0) + slope
+    0.05 + 0.6 * wet - 1.6 * (wet - 0.75).max(0.0) + slope + 0.8 * style.forest_cover
 }
 
 /// Hedgerows: stretches of the edges of 110 by 80 m fields (on a grid
@@ -220,7 +223,7 @@ fn patch(x: f32, z: f32, seed: u32, amount: f32) -> f32 {
 /// The forest at (x, z).
 pub fn forest(x: f32, z: f32, seed: u32, style: &Style, density: f32, fs: &ForestStyle) -> Forest {
     let s = terrain_field::eval(x, z, CUT, seed, style);
-    let site = if grows(&s, style) { site(s.up, s.wet, style.forest_slopes) } else { NO_FOREST };
+    let site = if grows(&s, style) { site(s.up, s.wet, style) } else { NO_FOREST };
     let cover = share(x, z, seed, site, 0.0) * density;
     let tone = (stand(x, z, seed, site.max(-1.0), 0.0) * 0.5 + 0.5).clamp(0.0, 1.0);
     let colour = Vec3::from_slice(&fs.needles[..3]).lerp(Vec3::from_slice(&fs.far[..3]), patch(x, z, seed, fs.crown[3]));
@@ -238,7 +241,7 @@ pub fn tree(i: i32, j: i32, seed: u32, style: &Style, density: f32) -> Option<Tr
     let (x, z) = ((i as f32 + hash(i, j, 1, seed)) * CELL, (j as f32 + hash(i, j, 2, seed)) * CELL);
     let s = terrain_field::eval(x, z, CUT, seed, style);
     if !grows(&s, style) { return None; }
-    if roll >= share(x, z, seed, site(s.up, s.wet, style.forest_slopes), 0.0) * density { return None; }
+    if roll >= share(x, z, seed, site(s.up, s.wet, style), 0.0) * density { return None; }
     let width = 0.75 + 0.5 * hash(i, j, 4, seed);
     let height = width * (0.9 + 0.25 * hash(i, j, 5, seed));
     Some(Tree {
@@ -485,7 +488,11 @@ mod tests {
     #[test]
     fn gpu_matches_cpu() {
         let Ok(gpu) = crate::Gpu::new() else { return };
-        let style = Style::named("alpine").unwrap();
+        compare_forest_grid(&gpu, Style::named("alpine").unwrap());
+        compare_forest_grid(&gpu, crate::biome::Biome::named("jungle").unwrap().terrain);
+    }
+
+    fn compare_forest_grid(gpu: &crate::Gpu, style: Style) {
         let (seed, density, n) = (3u32, 0.6f32, 64i32);
         let cells: Vec<[i32; 2]> = (0..n * n).map(|k| [k % n - n / 2, k / n - n / 2]).collect();
         let shader = format!("{}\n{}\n{}", terrain_field::WGSL, WGSL, r#"
