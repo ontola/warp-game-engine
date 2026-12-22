@@ -241,6 +241,13 @@ pub struct Sentry {
     pub head_yaw: f32,
 }
 
+impl Sentry {
+    /// Seconds since its last shot (long ago before the first).
+    pub fn since_shot(&self) -> f64 {
+        if self.shot_t <= 0.0 && self.t < self.spell.n.interval { 1e3 } else { self.spell.n.interval - self.shot_t }
+    }
+}
+
 pub const OVERLOAD_REACH: f32 = 7.0;
 pub const WAVE_WIDTH: f32 = 7.2;
 pub const WAVE_START: f32 = 1.5;
