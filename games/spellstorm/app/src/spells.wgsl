@@ -370,6 +370,38 @@ fn trap(s: GameSprite) -> vec4<f32> {
     return vec4(vec3(k), a);
 }
 
+// ---- The venom cannon's rope ----
+// params: when the near and the far end left the staff, seed, length. Its
+// top (uv.y 0) is the far end. Thick glossy venom, round like a tube: dark
+// at the rims, sickly green inside, a wet glint along its back, lumps and
+// bubbles that ride outward with the liquid.
+
+fn venom(s: GameSprite) -> vec4<f32> {
+    let born = mix(s.params.y, s.params.x, s.uv.y);
+    let seed = s.params.z;
+    let x = s.uv.x * 2.0 - 1.0;
+    // The liquid leaves at some 16 m/s, so this runs in metres of rope.
+    let m = born * 16.0;
+    let lump = sn_noise(vec3(m * 1.1, seed, 0.0));
+    let w = 0.62 + 0.36 * lump;
+    let ragged = 0.12 * (sn_noise(vec3(m * 4.0, x * 1.5, seed + 5.0)) - 0.5);
+    let r = abs(x) / w + ragged;
+    if r > 1.0 {
+        return vec4(0.0);
+    }
+    let round = sqrt(max(1.0 - r * r, 0.0));
+    let n = sn_fbm(vec3(x * 2.2, m * 1.4, seed + 2.0));
+    var c = mix(vec3(0.07, 0.24, 0.03), vec3(0.36, 0.78, 0.12), round * (0.65 + 0.5 * n));
+    // Light through its thin side, a hard wet glint on the other.
+    c += vec3(0.25, 0.4, 0.05) * smoothstep(0.35, 0.95, x / w) * 0.5;
+    let glint = smoothstep(0.16, 0.0, abs(x / w + 0.34 + 0.1 * (n - 0.5))) * smoothstep(0.3, 0.62, sn_noise(vec3(m * 2.2, seed, 9.0)));
+    c = mix(c, vec3(0.93, 1.0, 0.8), glint * 0.85);
+    // Bubbles in it.
+    let b = sn_noise(vec3(x * 5.0, m * 3.2, seed + 11.0));
+    c = mix(c, vec3(0.62, 0.95, 0.3), smoothstep(0.72, 0.82, b) * 0.6);
+    return vec4(lin(c), smoothstep(1.0, 0.86, r));
+}
+
 fn game_sprite(s: GameSprite) -> vec4<f32> {
     switch s.effect {
         case 66u: { return wave(s); }
@@ -381,6 +413,7 @@ fn game_sprite(s: GameSprite) -> vec4<f32> {
         case 72u: { return lane(s); }
         case 73u: { return trap(s); }
         case 74u: { return boulder(s); }
+        case 75u: { return venom(s); }
         default: { return fx_sprite(s); }
     }
 }

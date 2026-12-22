@@ -1858,12 +1858,23 @@ impl World {
         }
         let tip = self.staff_tip(caster);
         o.thing = Some(tip);
+        if o.t < VENOM_TIME {
+            // It kicks: the wizard leans into it, shaking.
+            if let Ok(mut w) = self.ecs.get::<&mut crate::wizard::Wizard>(caster) {
+                w.bloom = w.bloom.max(0.75 + 0.25 * (o.t * 47.0).sin().abs() as f32);
+            }
+        }
         o.next_t -= dt;
         while o.next_t <= 0.0 && o.t < VENOM_TIME {
             o.next_t += VENOM_EVERY;
             o.strikes += 1;
-            let a = self.rng.range(-VENOM_CONE, VENOM_CONE);
-            let d = VENOM_NEAR + (VENOM_FAR - VENOM_NEAR) * self.rng.f().sqrt();
+            // It whips from side to side and in and out, over the same
+            // ground evenly, each glob next to the last: one hose of venom
+            // (Joep: globs landing at random beside the jet looked wrong).
+            let at = o.strikes as f64 * VENOM_EVERY;
+            let swing = |period: f64, from: f64| ((at / period + from) * std::f64::consts::TAU).sin() as f32;
+            let a = VENOM_CONE * swing(0.8, 0.0);
+            let d = VENOM_NEAR + (VENOM_FAR - VENOM_NEAR) * (0.5 + 0.5 * swing(1.7, 0.1)).sqrt();
             let to = flat(self.level.clamp_inside(flat(tip) + yaw_rot(o.wave_dir, a) * d));
             let flight = 0.2 + d as f64 * 0.03;
             self.ev(Ev::Lob { from: tip, to, el: El::Poison, time: flight as f32 });

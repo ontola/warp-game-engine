@@ -53,6 +53,9 @@ pub const LANE: u32 = 72;
 pub const TRAP: u32 = 73;
 /// The rolling boulder: params (seed, turned in radians, roll dir x, z).
 pub const BOULDER: u32 = 74;
+/// A piece of the venom cannon's rope: params (when its near and its far end
+/// left the staff, in seconds of the jet, seed, length in metres).
+pub const VENOM: u32 = 75;
 
 struct State {
     /// The game's app/src, where fx.wgsl and spells.wgsl are.

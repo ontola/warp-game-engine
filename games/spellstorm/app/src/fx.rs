@@ -799,6 +799,26 @@ struct Lob {
     el: El,
     age: f32,
     time: f32,
+    /// The venom cannon it left (its id bits) and when in its jet: drawn
+    /// strung to its neighbours, not as a glob of its own.
+    jet: Option<(u64, f32)>,
+}
+
+impl Lob {
+    fn pos(&self) -> Vec3 {
+        let k = (self.age / self.time).clamp(0.0, 1.0);
+        let d = self.from.distance(self.to);
+        // A jet is flatter than a thrown glob.
+        let h = if self.jet.is_some() { 0.5 + d * 0.1 } else { 1.0 + d * 0.35 };
+        self.from.lerp(self.to, k) + Vec3::Y * (4.0 * h * k * (1.0 - k))
+    }
+
+    /// The liquid `f` of the way from this glob to the next one of its jet.
+    fn between(&self, next: &Lob, f: f32) -> Lob {
+        let l = |a: f32, b: f32| a + (b - a) * f;
+        let jet = self.jet.zip(next.jet).map(|(a, b)| (a.0, l(a.1, b.1)));
+        Lob { from: self.from.lerp(next.from, f), to: self.to.lerp(next.to, f), el: self.el, age: l(self.age, next.age), time: l(self.time, next.time), jet }
+    }
 }
 
 /// A mark a hit leaves on the floor for a few seconds: scorch, a frost
@@ -1797,7 +1817,10 @@ impl Fx {
                 p.v = (1.5, 4.0);
                 p.gravity = Vec3::new(0.0, -14.0, 0.0);
                 self.emit(p, at + Vec3::Y * 0.1, if big { 18 } else { 10 });
-                self.waves.push(Wave { at, c, r: if big { 1.4 } else { 0.8 }, age: 0.0, time: 0.4, cell: Cell::Ring, glow: 1.2 });
+                // The venom cannon lands twenty a second: only its big ones ring.
+                if big || el != El::Poison {
+                    self.waves.push(Wave { at, c, r: if big { 1.4 } else { 0.8 }, age: 0.0, time: 0.4, cell: Cell::Ring, glow: 1.2 });
+                }
             }
             Ev::Shaken { at, ref els, .. } => {
                 // Shaken out: each loaded element spills off the gem as a
@@ -1983,7 +2006,13 @@ impl Fx {
                     self.death(w.pos(e), how, s.max(0.4) / 0.5);
                 }
             }
-            Ev::Lob { from, to, el, time } => self.lobs.push(Lob { from, to, el, age: 0.0, time }),
+            Ev::Lob { from, to, el, time } => {
+                let jet = (el == El::Poison).then(|| w.fx.iter().find_map(|&id| {
+                    let o = w.ecs.get::<&spellstorm::spells::Overload>(id).ok()?;
+                    (o.spell.primary == Some(El::Poison) && o.thing.is_some_and(|tip| tip.distance_squared(from) < 0.01)).then(|| (id.to_bits().get(), o.t as f32))
+                })).flatten();
+                self.lobs.push(Lob { from, to, el, age: 0.0, time, jet });
+            }
             Ev::Spikes { at, el, r, .. } => {
                 let mut p = particles(el_c(el), (8.0 + r * 6.0) as u32, 0.7, 0.5);
                 p.dir = Vec3::Y;
@@ -2081,11 +2110,15 @@ impl Fx {
         for x in &mut self.lobs {
             x.age += dt;
             if x.age >= x.time {
-                landed.push((x.to, x.el));
+                landed.push((x.to, x.el, x.jet.is_some()));
             }
         }
         self.lobs.retain(|x| x.age < x.time);
-        for (at, el) in landed {
+        for (at, el, jet) in landed {
+            // A jet's globs splash by themselves (Ev::Splat).
+            if jet {
+                continue;
+            }
             self.burst(at, el_c(el), 10, 3.0, 0.4, Some(el));
         }
         self.live(w, dt);
@@ -2305,37 +2338,85 @@ impl Fx {
                 self.stream((key, 41), mist, at + Vec3::Y * 0.5, dt);
                 self.light(at + Vec3::Y * 3.0, [0.6, 0.8, 1.0, 1.0], 1.6, 10.0);
             }
-            // The venom cannon: a thick jet of green liquid hosed from the
-            // staff, drooping as it goes, spitting drops (the globs that land
-            // are the lobs).
+            // The venom cannon: one thick rope of venom hosed from the staff
+            // to where it lands. Its globs are the lobs; the liquid between
+            // them is drawn here, so what you see is what hits (Joep: the
+            // old jet stood out behind the wizard too and the globs flew
+            // past it).
             Some(El::Poison) => {
                 let Some(tip) = o.thing else { return };
-                if ot >= spellstorm::spells::VENOM_TIME as f32 {
-                    return;
-                }
+                let end = spellstorm::spells::VENOM_TIME as f32;
                 let dir = o.wave_dir.normalize_or(Vec3::NEG_Z);
-                let on = smooth(0.0, 0.15, ot);
-                let mut jet = particles(c, 260, 0.45, 0.3);
-                jet.cell = Cell::Drop;
-                jet.glow = 1.6;
-                jet.dir = (dir + Vec3::Y * 0.35).normalize();
-                jet.spread = 14.0;
-                jet.v = (9.0, 15.0);
-                jet.gravity = Vec3::new(0.0, -16.0, 0.0);
-                jet.stretch = 0.6;
-                jet.amount = (260.0 * on) as u32;
-                self.stream((key, 40), jet, tip, dt);
-                // A wetter, darker core of bigger blobs.
-                let mut core = particles(rgba(0.25, 0.55, 0.08, 1.0), 90, 0.55, 0.5);
-                core.cell = Cell::Bubble;
-                core.glow = 0.9;
-                core.dir = (dir + Vec3::Y * 0.3).normalize();
-                core.spread = 8.0;
-                core.v = (8.0, 12.0);
-                core.gravity = Vec3::new(0.0, -14.0, 0.0);
-                self.stream((key, 41), core, tip, dt);
-                self.halo(tip, c, 1.4, 0.7 * on);
-                self.light(tip + dir * 2.0, c, 2.2 * on, 8.0);
+                let mut globs: Vec<Lob> = self.lobs.iter().filter(|l| l.jet.is_some_and(|j| j.0 == key)).map(|l| Lob { ..*l }).collect();
+                globs.sort_by(|a, b| a.jet.unwrap().1.total_cmp(&b.jet.unwrap().1));
+                if ot < end && let Some(l) = globs.last() {
+                    // Still pouring: joined to the staff.
+                    globs.push(Lob { from: tip, to: l.to, el: l.el, age: 0.0, time: l.time, jet: Some((key, ot)) });
+                }
+                const CUTS: usize = 6;
+                let gap = |a: &Lob, b: &Lob| b.jet.unwrap().1 - a.jet.unwrap().1 > spellstorm::spells::VENOM_EVERY as f32 * 1.7;
+                for (i, pair) in globs.windows(2).enumerate() {
+                    let (a, b) = (&pair[0], &pair[1]);
+                    // A gap: the globs between them have landed.
+                    if gap(a, b) {
+                        continue;
+                    }
+                    // Its loose ends run to a point.
+                    let head = i == 0 || gap(&globs[i - 1], a);
+                    let tail = ot >= end && globs.get(i + 2).is_none_or(|n| gap(b, n));
+                    for c in 0..CUTS {
+                        let f = (c as f32 + 0.5) / CUTS as f32;
+                        let ends = if head { f.sqrt() } else { 1.0 } * if tail { (1.0 - f).sqrt() } else { 1.0 };
+                        let (p, q) = (a.between(b, c as f32 / CUTS as f32), a.between(b, (c + 1) as f32 / CUTS as f32));
+                        let (from, to, born) = (q.pos(), p.pos(), q.jet.unwrap().1);
+                        let axis = to - from;
+                        let len = axis.length();
+                        if len < 1e-3 {
+                            continue;
+                        }
+                        // It swells as it flies, and sputters out at the end.
+                        let k = p.age / p.time;
+                        let dying = smooth(end - 0.55, end, born);
+                        let sputter = 1.0 - dying * (0.35 + 0.45 * (born * 61.0).sin().abs());
+                        let width = (0.42 + 0.4 * k) * smooth(0.0, 0.12, born).max(0.35) * sputter * ends;
+                        let mut rope = Sprite::shaft((from + to) * 0.5, [width, len * 1.05 + width * 0.3], axis / len, IMAGE, uv(Cell::Patch), Vec3::splat(LIT * 2.6));
+                        rope.additive = false;
+                        rope.depth_bias = 0.3;
+                        rope.effect = crate::effects::VENOM;
+                        rope.params = [q.jet.unwrap().1, p.jet.unwrap().1, (key % 97) as f32, len];
+                        self.live.push(rope);
+                    }
+                }
+                // Drops flung off it on the way, and dripping from the staff
+                // when it is spent.
+                let mut drops = particles(c, 26, 0.5, 0.11);
+                drops.cell = Cell::Drop;
+                drops.glow = 1.1;
+                drops.stretch = 0.04;
+                drops.gravity = Vec3::new(0.0, -14.0, 0.0);
+                if ot < end {
+                    let mid: Vec<Vec3> = globs.iter().map(Lob::pos).collect();
+                    for (i, at) in mid.iter().enumerate().step_by(2) {
+                        drops.dir = (dir + Vec3::Y * 0.5).normalize();
+                        drops.spread = 40.0;
+                        drops.v = (2.0, 5.0);
+                        self.stream((key, 60 + i as u8 % 16), drops, *at, dt);
+                    }
+                    let mut spit = drops;
+                    spit.amount = 40;
+                    spit.life = 0.3;
+                    spit.spread = 24.0;
+                    spit.v = (4.0, 8.0);
+                    self.stream((key, 40), spit, tip, dt);
+                    self.halo(tip, c, 0.9, 0.45);
+                    self.light(tip + dir * 2.0, c, 1.6, 8.0);
+                } else {
+                    drops.amount = 14;
+                    drops.dir = Vec3::NEG_Y;
+                    drops.spread = 25.0;
+                    drops.v = (0.2, 1.0);
+                    self.stream((key, 41), drops, tip, dt);
+                }
             }
             // The boulder: a great rock over the caster's head, thrown, then
             // rolling down its lane in a cloud of grit (spells.wgsl `boulder`).
@@ -3225,7 +3306,14 @@ impl Fx {
                     // A poison pool breathes out a low green cloud.
                     if f.kind == El::Poison && self.f() < dt / 1.6 {
                         let q = at + Vec3::new(self.range(-0.5, 0.5), 0.0, self.range(-0.5, 0.5)) * r;
-                        self.smoke(q, 0.4 + r * 0.4, [0.36, 0.58, 0.16], 0.35 * fade);
+                        // (Not `smoke`: that opens with a blast's orange flash.)
+                        if let Some(mut gas) = haze(El::Poison, 1.0 + r * 0.7) {
+                            gas.sphere = r * 0.3;
+                            gas.dir = Vec3::Y;
+                            gas.v = (0.2, 0.6);
+                            gas.gravity = Vec3::Y * 0.1;
+                            self.emit(gas, q + Vec3::Y * 0.25, 2 + (2.0 * fade) as u32);
+                        }
                     }
                     if f.kind == El::Poison || f.kind == El::Void {
                         let mut p = particles(c, (r * r) as u32 + 2, 1.2, 0.3);
@@ -3247,14 +3335,7 @@ impl Fx {
         let alive: std::collections::HashSet<u64> = w.fx.iter().chain(&w.fields).map(|e| e.to_bits().get()).collect();
         self.debt.0.retain(|k, _| alive.contains(&k.0));
         // Lobs in the air.
-        let lobs: Vec<(Vec3, El)> = self
-            .lobs
-            .iter()
-            .map(|l| {
-                let k = (l.age / l.time).clamp(0.0, 1.0);
-                let h = 1.0 + l.from.distance(l.to) * 0.35;
-                (l.from.lerp(l.to, k) + Vec3::Y * (4.0 * h * k * (1.0 - k)), l.el)
-            })
+        let lobs: Vec<(Vec3, El)> = self.lobs.iter().filter(|l| l.jet.is_none()).map(|l| (l.pos(), l.el))
             .collect();
         for (i, (at, el)) in lobs.into_iter().enumerate() {
             let c = el_c(el);
