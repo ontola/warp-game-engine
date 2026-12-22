@@ -405,7 +405,7 @@ fn volume_radiance(sample:VolumeSample,tree:VolumeTree,p:vec3<f32>,v:vec3<f32>,s
     let procedural=tree.identity.w==0xffffffffu;
     if !procedural {base*=0.82+0.3*hash2(vec2<f32>(owner.r0.w,owner.r2.w));}
     let sun_e=light.sun_color.rgb*light.sun_dir.w*shadow;
-    let bounce=surface_bounce(sky_vis,shadow,select(0.0,sample.leaf_fraction,procedural));
+    let bounce=surface_bounce(sky_vis,shadow);
     let rough=clamp(sample.roughness,0.04,1.0);
     var direct=vec3<f32>(0.0);var indirect=vec3<f32>(0.0);var specular=vec3<f32>(0.0);
     for(var k=0u;k<VOLUME_NORMAL_COUNT;k++) {
@@ -428,7 +428,7 @@ fn volume_radiance(sample:VolumeSample,tree:VolumeTree,p:vec3<f32>,v:vec3<f32>,s
             let back=sky_irradiance(-n)*sky_vis+bounce*(1.0-sky_vis);
             let refl=reflect(-v,n);
             let env=mix(bounce/PI,environment(refl,rough,bounce),sky_vis);
-            let response=thin_foliage_response(base,n,v,rough,sample.leaf_fraction,sample.leaf_fraction,sun_e,front,back,env);
+            let response=thin_foliage_response(base,n,v,rough,sample.leaf_fraction,min(sample.leaf_fraction,1.0),sun_e,front,back,env);
             direct+=response.direct*weight;indirect+=response.indirect*weight;specular+=response.specular*weight;
             continue;
         }
@@ -1853,7 +1853,7 @@ fn voxel_splat_gbuffer(@builtin(global_invocation_id) id:vec3<u32>) {
     // sky paths already account for occlusion inside the crown; a tint
     // based on branch bounds changes both lights at every cut.
     let albedo=sample.albedo;
-    let rough_leaf=u32(round(clamp(sample.roughness,0.0,1.0)*255.0))|(u32(round(clamp(sample.leaf_fraction,0.0,1.0)*255.0))<<8u);
+    let rough_leaf=u32(round(clamp(sample.roughness,0.0,1.0)*255.0))|(u32(round(clamp(sample.leaf_fraction*0.5,0.0,1.0)*255.0))<<8u);
     let cosine=dot(n,sun);
     let response=select(max(vec2<f32>(cosine,-cosine),vec2<f32>(0.0)),
         incident.xy/max(incident.z,1e-6),incident.z>1e-6);

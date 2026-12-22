@@ -29,6 +29,21 @@ pub struct Parts {
 
 const TAPERS: [f32; 4] = [1.0, 0.94, 0.86, 0.72];
 
+/// How far below the ground a root flare starts, in trunk radii.
+const FLARE_BELOW: f32 = 1.5;
+
+/// A root flare's two rings of taper 0.72: their base radii and their
+/// heights above the ground, upper ring first. `trunk` is the trunk's own
+/// radius at a height. Each ring ends exactly at the width of what it stands
+/// on: 7 % wider, the lower one ended in a ledge, a dark circle round the
+/// foot of every thick trunk.
+fn flare(radius: f32, trunk: impl Fn(f32) -> f32) -> ([f32; 2], [f32; 2]) {
+    let (high, low, below) = (radius * 2.4, radius * 0.9, radius * FLARE_BELOW);
+    let upper = trunk(high) / 0.72;
+    let there = upper * (1.0 - 0.28 * (low + below) / (high + below));
+    ([upper, there / 0.72], [high, low])
+}
+
 fn stem(id: u64, sides: u32, taper: f32) -> PartGeometry {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
@@ -130,6 +145,7 @@ fn tuft(id: u64, variant: u64, b: &Look) -> PartGeometry {
     let spread = b.brush_spread.clamp(0.2, 3.0);
     let (width, round) = (b.needle_width.clamp(0.0005, 0.02), b.brush_round.clamp(0.0, 1.0));
     let b_leaf = b.leaf.clamp(0.0, 2.0);
+    let joined = b.joined.clamp(0.0, 1.5);
     // The shoot (+Y, ending at the origin) and `twigs` side twigs leaving it
     // forward and outward: the needles on a spruce spray then fan away from
     // one another instead of meeting at the shoot's tip (Joep, 9 November:
@@ -181,19 +197,30 @@ fn tuft(id: u64, variant: u64, b: &Look) -> PartGeometry {
         // Fascicles along the shoot, denser near its tip:
         // `tip_spread` from the shoot at the tip, splaying out to `spread`
         // further back, a starburst round the bud as on a Jeffrey pine.
-        let back = len * unit(variant, v, 5).powf(b.ball.clamp(0.5, 8.0));
+        let pinnate = b.pinnate > 0.0 && twigs == 0;
+        let strip = pinnate && joined > 0.0;
+        let pairs = needles.div_ceil(2) as f32;
+        let back = if strip { len * ((v / 2) as f32 + 0.5) / pairs }
+            else if pinnate { len * ((v / 2) as f32 + 0.5 * unit(variant, v, 5)) / ((needles + 1) / 2) as f32 }
+            else { len * unit(variant, v, 5).powf(b.ball.clamp(0.5, 8.0)) };
         let t = back / len;
         let along = -back;
         let tip_spread = b.tip_spread.clamp(0.05, spread);
-        let tilt = (tip_spread + (spread - tip_spread) * t.sqrt() + 0.3 * (unit(variant, v, 1) - 0.5)).max(0.05);
-        let around = unit(variant, v, 2) * TAU;
+        let tilt = if pinnate { b.pinnate + if strip { 0.05 } else { 0.15 } * (unit(variant, v, 1) - 0.5) }
+            else { (tip_spread + (spread - tip_spread) * t.sqrt() + 0.3 * (unit(variant, v, 1) - 0.5)).max(0.05) };
+        // Pinnate: left (-x) and right (+x) in turn, a little above level
+        // (+z after assemble lays the brush flat): a shallow V.
+        let around = if pinnate { TAU * if v % 2 == 0 { 0.25 - 0.03 } else { 0.75 + 0.03 } } else { unit(variant, v, 2) * TAU };
         // Relative to the needle's own shoot.
         let (ds, du) = { let s = dir.cross(if dir.y.abs() < 0.9 { Vec3::Y } else { Vec3::X }).normalize(); (s, dir.cross(s).normalize()) };
         let axis = (dir * tilt.cos() + (ds * around.cos() + du * around.sin()) * tilt.sin()).normalize();
-        let side = axis.cross(if axis.y.abs() < 0.9 { Vec3::Y } else { Vec3::X }).normalize();
+        // A leaflet's blade widens along its shoot (lying in the frond's
+        // plane); a needle's or leaf's sideways.
+        let side = if pinnate { (dir - axis * dir.dot(axis)).normalize_or(Vec3::Y) }
+            else { axis.cross(if axis.y.abs() < 0.9 { Vec3::Y } else { Vec3::X }).normalize() };
         let up = axis.cross(side).normalize();
         let root = start + dir * (len + along) + axis * 0.006;
-        let long = length * (0.7 + 0.5 * unit(variant, v, 3));
+        let long = length * if strip { 0.92 + 0.12 * unit(variant, v, 3) } else { 0.7 + 0.5 * unit(variant, v, 3) };
         let tip = root + axis * long - Vec3::Y * 0.12 * long * unit(variant, v, 4);
         // A closed sliver (three-sided base, one tip): foliage optics need
         // every edge shared by two faces.
@@ -212,9 +239,26 @@ fn tuft(id: u64, variant: u64, b: &Look) -> PartGeometry {
             let face = side.cross(reach).normalize_or(up);
             let half = long * b_leaf * 0.5;
             let fold = face * half * 0.08;
-            let corners = [root + reach * 0.1 - fold, root + reach * 0.42 + side * half + fold, tip - fold, root + reach * 0.42 - side * half + fold];
-            for (corner, uv) in corners.iter().zip([[0.5, 0.1], [1.0, 0.42], [0.5, 1.0], [0.0, 0.42]]) {
-                vertices.push(Vertex { pos: corner.to_array(), normal: bend(face).to_array(), uv });
+            let mut corners = [root + reach * 0.1 - fold, root + reach * 0.42 + side * half + fold, tip - fold, root + reach * 0.42 - side * half + fold];
+            let mut normals = [bend(face); 4];
+            // Across and along the blade, for its veins (shade.wgsl leaf_veins).
+            let mut uvs = [[0.5, 0.1], [1.0, 0.42], [0.5, 1.0], [0.0, 0.42]];
+            if strip {
+                // Across from 2: side by side veins, no midrib of its own.
+                uvs = [[2.0, 0.0], [3.0, 0.0], [3.0, 1.0], [2.0, 1.0]];
+                // Feet along the shoot, the outer edge parallel to them:
+                // the next strip starts where this one ends.
+                let foot = dir * (0.5 * joined * len / pairs);
+                let thin = face * 0.002;
+                corners = [root - foot - thin, root + foot + thin, tip + foot * 0.94 - thin, tip - foot * 0.94 + thin];
+                // The blade arches from the rib and hangs at its edge, all
+                // strips alike, so the shading runs on across them.
+                let upper = if face.z < 0.0 { -face } else { face };
+                let (rib, edge) = ((upper - axis * 0.35).normalize(), (upper + axis * 0.35).normalize());
+                normals = [rib, rib, edge, edge];
+            }
+            for ((corner, normal), uv) in corners.iter().zip(normals).zip(uvs) {
+                vertices.push(Vertex { pos: corner.to_array(), normal: normal.to_array(), uv });
             }
             let inward = (corners[1] - corners[0]).cross(corners[2] - corners[0]).dot(corners[3] - corners[0]) > 0.0;
             for [p, q, r] in [[0u32, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]] {
@@ -247,7 +291,7 @@ impl Parts {
         // The brush's shape is part of its identity (and so of every cook key).
         // 2: needle base uvs carry the widening direction.
         let mut h = TUFT ^ 2;
-        for x in [u64::from(look.brush_needles), u64::from(look.needle_length.to_bits()), u64::from(look.brush_spread.to_bits()), u64::from(look.brush_reach.to_bits()), u64::from(look.needle_width.to_bits()), u64::from(look.brush_round.to_bits()), u64::from(look.tip_spread.to_bits()), u64::from(look.twigs), u64::from(look.ball.to_bits()), u64::from(look.flat.to_bits()), u64::from(look.leaf.to_bits())] {
+        for x in [u64::from(look.brush_needles), u64::from(look.needle_length.to_bits()), u64::from(look.brush_spread.to_bits()), u64::from(look.brush_reach.to_bits()), u64::from(look.needle_width.to_bits()), u64::from(look.brush_round.to_bits()), u64::from(look.tip_spread.to_bits()), u64::from(look.twigs), u64::from(look.ball.to_bits()), u64::from(look.flat.to_bits()), u64::from(look.leaf.to_bits()), u64::from(look.pinnate.to_bits()), u64::from(look.joined.to_bits())] {
             h = (h ^ x).wrapping_mul(0x100_0000_01b3).rotate_left(17);
         }
         let tuft_id = (h & !0xff) | (TUFT & 0xff);
@@ -318,6 +362,19 @@ pub struct Look {
     /// twigs are left out (their sprays stay, on their own stalks). Twig
     /// pieces cannot thin with distance, sprays can.
     pub wood_share: f32,
+    /// Above 0: leaflets in pairs left and right of the shoot, this far
+    /// from it (radians), spread evenly along `brush_reach`: the leaflets
+    /// of a palm or fern frond, with `flat` laying them level.
+    pub pinnate: f32,
+    /// Above 0, on pinnate leaflets: each is a strip whose foot covers this
+    /// share of its stretch of shoot, instead of a blade from one point. At
+    /// 1 neighbours join into one paddle leaf, split between the strips
+    /// (a banana's), for the same four triangles a leaflet.
+    pub joined: f32,
+    /// The bark's kind: 0 furrowed plates (pine, oak), 1 smooth with lichen
+    /// (most rainforest trees), 2 smooth with a palm's leaf scars round it.
+    /// Between, one turns into the next.
+    pub bark: f32,
 }
 
 impl Default for Look {
@@ -326,7 +383,7 @@ impl Default for Look {
 
 impl Look {
     pub fn jeffrey_pine() -> Self {
-        Self { wood: [0.11, 0.065, 0.045], needles: [0.083, 0.16, 0.08], brush_needles: 90, needle_length: 0.2, brush_spread: 1.7, brush_reach: 0.3, needle_width: 0.0025, brush_round: 0.7, tip_spread: 0.5, twigs: 0, ball: 1.4, flat: 0.0, limb_bark: 1.0, leaf: 0.0, wood_share: 0.6 }
+        Self { wood: [0.11, 0.065, 0.045], needles: [0.083, 0.16, 0.08], brush_needles: 90, needle_length: 0.2, brush_spread: 1.7, brush_reach: 0.3, needle_width: 0.0025, brush_round: 0.7, tip_spread: 0.5, twigs: 0, ball: 1.4, flat: 0.0, limb_bark: 1.0, leaf: 0.0, wood_share: 0.6, pinnate: 0.0, joined: 0.0, bark: 0.0 }
     }
     /// The swiss conifer: each brush a flat frond, a shoot with eight short
     /// twigs in pairs left and right that hang a little, every one ending in
@@ -334,16 +391,44 @@ impl Look {
     /// references show branch ends (9 November). Needles are drawn long:
     /// true spruce length left the limbs and trunk showing.
     pub fn norway_spruce() -> Self {
-        Self { wood: [0.09, 0.06, 0.045], needles: [0.07, 0.125, 0.04], brush_needles: 420, needle_length: 0.15, brush_spread: 1.9, brush_reach: 0.55, needle_width: 0.0012, brush_round: 0.8, tip_spread: 0.45, twigs: 8, ball: 3.5, flat: 1.0, limb_bark: 1.0, leaf: 0.0, wood_share: 0.6 }
+        Self { wood: [0.09, 0.06, 0.045], needles: [0.07, 0.125, 0.04], brush_needles: 420, needle_length: 0.15, brush_spread: 1.9, brush_reach: 0.55, needle_width: 0.0012, brush_round: 0.8, tip_spread: 0.45, twigs: 8, ball: 3.5, flat: 1.0, limb_bark: 1.0, leaf: 0.0, wood_share: 0.6, pinnate: 0.0, joined: 0.0, bark: 0.0 }
     }
     /// The silver birch: white bark between black cracks, and on every
     /// shoot a spray of small ovate leaves instead of needles.
     pub fn silver_birch() -> Self {
-        Self { wood: [0.62, 0.62, 0.58], needles: [0.105, 0.188, 0.06], brush_needles: 55, needle_length: 0.07, brush_spread: 1.6, brush_reach: 0.4, needle_width: 0.002, brush_round: 0.5, tip_spread: 1.2, twigs: 0, ball: 1.0, flat: 0.0, limb_bark: 0.03, leaf: 0.75, wood_share: 0.25 }
+        Self { wood: [0.62, 0.62, 0.58], needles: [0.105, 0.188, 0.06], brush_needles: 55, needle_length: 0.07, brush_spread: 1.6, brush_reach: 0.4, needle_width: 0.002, brush_round: 0.5, tip_spread: 1.2, twigs: 0, ball: 1.0, flat: 0.0, limb_bark: 0.03, leaf: 0.75, wood_share: 0.25, pinnate: 0.0, joined: 0.0, bark: 0.0 }
     }
     /// The English oak: grey-brown furrowed bark, larger dark leaves.
     pub fn english_oak() -> Self {
-        Self { wood: [0.10, 0.085, 0.07], needles: [0.078, 0.141, 0.045], brush_needles: 45, needle_length: 0.11, brush_spread: 1.6, brush_reach: 0.4, needle_width: 0.002, brush_round: 0.6, tip_spread: 1.2, twigs: 0, ball: 1.0, flat: 0.0, limb_bark: 0.05, leaf: 0.6, wood_share: 0.25 }
+        Self { wood: [0.10, 0.085, 0.07], needles: [0.078, 0.141, 0.045], brush_needles: 45, needle_length: 0.11, brush_spread: 1.6, brush_reach: 0.4, needle_width: 0.002, brush_round: 0.6, tip_spread: 1.2, twigs: 0, ball: 1.0, flat: 0.0, limb_bark: 0.05, leaf: 0.6, wood_share: 0.25, pinnate: 0.0, joined: 0.0, bark: 0.0 }
+    }
+    /// Rainforest broadleaves: large glossy dark leaves, few to a shoot.
+    pub fn kapok() -> Self {
+        Self { wood: [0.15, 0.135, 0.105], needles: [0.05, 0.12, 0.035], brush_needles: 30, needle_length: 0.16, leaf: 0.55, bark: 1.0, ..Self::english_oak() }
+    }
+    pub fn canopy_tree() -> Self {
+        Self { wood: [0.115, 0.092, 0.066], needles: [0.045, 0.105, 0.03], brush_needles: 38, needle_length: 0.15, leaf: 0.5, bark: 1.0, ..Self::english_oak() }
+    }
+    /// Cecropia: a few huge pale-green leaves at each limb end.
+    pub fn cecropia() -> Self {
+        Self { wood: [0.15, 0.12, 0.1], needles: [0.09, 0.17, 0.06], brush_needles: 9, needle_length: 0.55, brush_spread: 1.4, brush_reach: 0.25,
+            tip_spread: 1.3, leaf: 0.9, bark: 1.5, ..Self::english_oak() }
+    }
+    /// A palm frond's leaflets: each brush a level pair of long narrow
+    /// blades, left and right of the rachis.
+    pub fn palm() -> Self {
+        Self { wood: [0.11, 0.08, 0.06], needles: [0.07, 0.15, 0.04], brush_needles: 10, needle_length: 0.7, brush_spread: 1.5, brush_reach: 0.3,
+            needle_width: 0.004, brush_round: 0.3, tip_spread: 1.4, twigs: 0, ball: 1.0, flat: 1.0, limb_bark: 0.5, leaf: 0.12, wood_share: 0.25, pinnate: 1.25, joined: 0.0, bark: 2.0 }
+    }
+    /// Tree fern fronds: finely cut, light green.
+    pub fn tree_fern() -> Self {
+        Self { wood: [0.07, 0.045, 0.03], needles: [0.08, 0.18, 0.05], brush_needles: 14, needle_length: 0.3, brush_reach: 0.2, leaf: 0.3, bark: 1.6, ..Self::palm() }
+    }
+    /// A paddle blade along each stalk's outer part: wide leaflets close
+    /// enough to read as one blade, torn between them as a banana's are.
+    pub fn banana() -> Self {
+        Self { wood: [0.15, 0.21, 0.07], needles: [0.08, 0.2, 0.05], brush_needles: 4, needle_length: 0.42, brush_spread: 0.3, brush_reach: 0.3,
+            needle_width: 0.01, brush_round: 0.2, tip_spread: 0.2, twigs: 0, ball: 1.0, flat: 1.0, limb_bark: 0.5, leaf: 1.0, wood_share: 0.25, pinnate: 1.2, joined: 1.0, bark: 1.0 }
     }
 }
 
@@ -723,8 +808,9 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
             // curve: two rings of taper 0.72 that start 1.5 radii below the
             // surface, so a slope shows no gap. The upper one ends at the
             // trunk's width, the lower one ends flush on the upper one.
-            for (k, (wide, tall)) in [(1.0 / 0.72, 2.4), (1.71, 0.9)].into_iter().enumerate() {
-                piece(0x5246 + k as u64, 7, Vec3::new(radius * wide, radius * (tall + 1.5), radius * wide), from - axis * radius * 1.5);
+            let ([upper, lower], [high, low]) = flare(radius, |d| radius * (1.0 - (1.0 - TAPERS[taper]) * (d / length).min(1.0)));
+            for (k, (wide, tall)) in [(upper, high), (lower, low)].into_iter().enumerate() {
+                piece(0x5246 + k as u64, 7, Vec3::new(wide, tall + radius * FLARE_BELOW, wide), from - axis * radius * FLARE_BELOW);
             }
         }
         if first && plant.segments[segment as usize].order > 0 {
@@ -801,9 +887,14 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
         roughness: 0.96,
         flags: 0,
         scale: if plate > 0.0 { plate } else { 1.0 },
-        metal: 0.0,
+        // Bark is never metal: the word carries its kind.
+        metal: if plate > 0.0 { look.bark } else { 0.0 },
     };
-    let needles = Material { tint: look.needles, layer: -1, roughness: 0.8, flags: THIN_FOLIAGE | TWO_SIDED, scale: 1.0, metal: 0.0 };
+    // A broad leaf has a waxy skin that mirrors the light over it; a needle
+    // spray scatters it.
+    let needles = Material { tint: look.needles, layer: -1, roughness: if look.leaf > 0.0 { 0.45 } else { 0.8 }, flags: THIN_FOLIAGE | TWO_SIDED, scale: 1.0,
+        // Broad leaves pass more light than needles (shade.wgsl broad_leaf).
+        metal: if look.leaf > 0.0 { 1.0 } else { 0.0 } };
     let geometry = parts.stems.iter().chain(std::iter::once(&parts.collar)).chain(&parts.tufts).cloned().collect();
     let parameters = Parameters { seed, archetype: Archetype::ConiferTwig, growth: 1.0, season: 0.5, density: placed.max(1) as u32 };
     let assembly = Assembly::from_parts(parameters, geometry, branches, instances, vec![bark(0.10), needles, bark(0.0), bark(0.035)], limits)?;
@@ -812,6 +903,34 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn joined_leaflets_make_one_blade() {
+        // Down one side, each strip's foot starts where the next one ends,
+        // and nothing but its length sets its edge apart.
+        let look = Look { brush_needles: 6, ..Look::banana() };
+        let blade = tuft(1, 0, &look);
+        assert_eq!((blade.vertices.len(), blade.indices.len()), (6 * 4, 6 * 12), "a strip costs what a leaflet costs");
+        let foot = |strip: usize, corner: usize| Vec3::from(blade.vertices[strip * 4 + corner].pos);
+        for strip in [0, 2] {
+            assert!(foot(strip, 0).distance(foot(strip + 2, 1)) < 0.01, "a gap after strip {strip}");
+        }
+        // shade.wgsl leaf_veins tells a strip from a leaf with a midrib by u.
+        assert!(blade.vertices.iter().all(|v| v.uv[0] >= 2.0), "a strip's u starts at 2");
+        let leaf = tuft(1, 0, &Look { joined: 0.0, ..look });
+        assert!(leaf.vertices.iter().all(|v| (0.0..=1.0).contains(&v.uv[0])), "a leaf's u runs over 0..1");
+    }
+
+    #[test]
+    fn a_root_flare_has_no_ledges() {
+        let trunk = |d: f32| 0.6 * (1.0 - 0.06 * d / 2.0);
+        let ([upper, lower], [high, low]) = super::flare(0.6, trunk);
+        let below = 0.6 * super::FLARE_BELOW;
+        let at = |base: f32, top: f32, y: f32| base * (1.0 - 0.28 * (y + below) / (top + below));
+        assert!((at(upper, high, high) - trunk(high)).abs() < 1e-4, "upper ring meets the trunk");
+        assert!((at(lower, low, low) - at(upper, high, low)).abs() < 1e-4, "lower ring meets the upper one");
+        assert!(at(lower, low, 0.0) > 1.25 * trunk(0.0), "it widens into the ground");
+    }
+
     #[test]
     fn needle_base_uvs_decode_to_their_direction() {
         // The decode in raster.wgsl needle_widen.

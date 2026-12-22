@@ -450,7 +450,7 @@ impl Rooms {
         // Smoke everywhere (`Lighting::froxel_fog`): every lamp, the
         // flashlight and the daylight through the doors scatter in it, the
         // walls and furniture shadow it, and the far side of a room hazes.
-        self.light.froxel_fog = on.then(|| render::froxel_fog::FroxelFog { density: 0.15, albedo: Vec3::splat(0.9), anisotropy: 0.4, far_m: 32.0,
+        self.light.froxel_fog = on.then(|| render::froxel_fog::FroxelFog { density: 0.15, albedo: Vec3::splat(0.9), anisotropy: 0.4, ambient: 1.0, far_m: 32.0,
             // In the rooms (their probe boxes); ROOMS_FOG_OUTSIDE=1: outdoors too.
             bounds: if std::env::var_os("ROOMS_FOG_OUTSIDE").is_some() { render::froxel_fog::FogBounds::Everywhere } else { render::froxel_fog::FogBounds::Rooms } });
     }

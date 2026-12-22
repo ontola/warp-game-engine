@@ -58,7 +58,10 @@ light.auto_exposure = Some(render::AutoExposure {
 
 [`render::AutoExposure`](../crates/render/src/auto_exposure.rs) also has the
 meter's percentiles (`low`, `high`: by default the darkest half and the
-brightest 5 % of samples are ignored), `center` (how much more the middle of
+brightest 5 % of samples are ignored), `adaptation` (how far the eye follows a
+scene darker than daylight, EV 14: 1, the default, shows shade as bright as the
+open; 0.8 leaves a fifth of the difference in stops, so a forest or a cave
+stays darker than the field outside), `center` (how much more the middle of
 the view counts) and separate `speed_light`/`speed_dark`. `Lighting::set`
 takes the same fields by name (`auto_exposure=1`, `auto_min_ev100=4`, ...),
 so they can be tuned live.

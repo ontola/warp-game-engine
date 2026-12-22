@@ -31,7 +31,10 @@ pub struct GroundStyle {
     pub rock: [f32; 4],
     /// Lying snow; w: seasonal snow on open ground, 0..1 (biome.rs).
     pub snow: [f32; 4],
-    /// Unused, keeps the layout a whole number of data materials.
+    /// x: where the region colours are (procedural_terrain::region_ground
+    /// writes it), 0 for none; y: how much of the ground inside forest
+    /// stands lies under fallen leaves, drawn with the moor layer and tint
+    /// (a rainforest's floor); zw unused.
     pub reserved: [f32; 4],
 }
 

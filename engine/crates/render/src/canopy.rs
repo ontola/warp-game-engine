@@ -25,8 +25,9 @@ use wgpu::util::DeviceExt;
 
 pub const CANOPY_DIMS: [u32; 3] = [128, 48, 128];
 /// Y slabs in the canopy texture: extinction levels 0..3, then the cached
-/// sky transmittance of each level (L1: mean and gradient).
-pub const CANOPY_SLABS: u32 = 6;
+/// sky transmittance of each level (L1: mean and gradient). Optional
+/// sun bounce occupies 24 extra rows (3 MiB per supported view).
+const CANOPY_SLABS: u32 = 6;
 pub const CANOPY_SNAP_CELLS: f32 = 8.0;
 /// Half the snap displacement plus one trilinear-filter cell.
 pub const CANOPY_SUPPORT_GUARD_CELLS: f32 = 5.0;
@@ -145,14 +146,14 @@ struct ViewResources {
     indirect: wgpu::Buffer,
 }
 
-fn view_resources(gpu: &Gpu, layout: &wgpu::BindGroupLayout, source_buffer: &wgpu::Buffer, compact_support: bool) -> ViewResources {
+fn view_resources(gpu: &Gpu, layout: &wgpu::BindGroupLayout, source_buffer: &wgpu::Buffer, compact_support: bool, height: u32) -> ViewResources {
     let atomic = gpu.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("canopy clipmap mass/support"), size: (COUNT * 3 * if compact_support { 3 } else { 1 } + LARGE_WORDS) * 4,
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false,
     });
     let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("canopy clipmap extinction"),
-        size: wgpu::Extent3d { width: 128, height: 48 * CANOPY_SLABS, depth_or_array_layers: 128 },
+        size: wgpu::Extent3d { width: 128, height, depth_or_array_layers: 128 },
         mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D3,
         format: wgpu::TextureFormat::Rgba16Float,
         usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
@@ -344,7 +345,7 @@ pub(crate) struct ProxyBudget {
 }
 
 impl CanopyClipmap {
-    pub fn new(gpu: &Gpu, scene: &Scene, scene_layout: &wgpu::BindGroupLayout, used: bool) -> Result<Self, String> {
+    pub fn new(gpu: &Gpu, scene: &Scene, scene_layout: &wgpu::BindGroupLayout, used: bool, bounce_rows: u32) -> Result<Self, String> {
         let source_bounds = crate::switches::SOURCE_CROWN_BOUNDS.on();
         let compact_support = crate::switches::CANOPY_COMPACT_SUPPORT.on();
         let source_crowns = Arc::new(if source_bounds || compact_support {
@@ -418,7 +419,7 @@ impl CanopyClipmap {
         let source_buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("shared source crown bounds"), contents: bytemuck::cast_slice(&source_crowns.packed()), usage: wgpu::BufferUsages::STORAGE,
         });
-        let resources = view_resources(gpu, &layout, &source_buffer, compact_support);
+        let resources = view_resources(gpu, &layout, &source_buffer, compact_support, CANOPY_DIMS[1] * CANOPY_SLABS + bounce_rows);
         Ok(Self { texture: resources.texture, view: resources.view, scratch: resources.scratch, atomic: resources.atomic,
             uniform: resources.uniform, bind: resources.bind, indirect: resources.indirect, bind_layout: layout,
             pipelines, cache: Mutex::new(Cache::default()),
@@ -431,7 +432,7 @@ impl CanopyClipmap {
     /// camera's position, target and lookahead, never the other players.
     /// Cache state starts empty: no inherited union/spread-dependent pitch.
     pub fn fork_view(&self, gpu: &Gpu) -> Self {
-        let resources = view_resources(gpu, &self.bind_layout, &self.source_buffer, self.compact_support);
+        let resources = view_resources(gpu, &self.bind_layout, &self.source_buffer, self.compact_support, self.texture.height());
         Self { texture: resources.texture, view: resources.view, scratch: resources.scratch, atomic: resources.atomic,
             uniform: resources.uniform, bind: resources.bind, indirect: resources.indirect, bind_layout: self.bind_layout.clone(),
             pipelines: crate::frame::VbOnly(self.pipelines.0.clone()), cache: Mutex::new(Cache::default()),

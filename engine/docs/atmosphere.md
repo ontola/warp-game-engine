@@ -39,6 +39,9 @@ on; `None` (the default) adds no pass and changes nothing.
   bake's ground seen from ground level) fades with the air up to where the
   ray meets the planet. While it is on, the shade pass's distance fog is off
   (its extinction is set to zero) so the scene is not fogged twice.
+  Air inside a forest scatters only the light that reaches it: near the
+  camera (up to 1 km) each step reads the canopy's stored sky light
+  (`canopy_air_light`). Without a forest volume nothing changes.
 - **Clouds.** One cumulus layer (`Clouds`: coverage, base, thickness,
   extinction, wind, shadow strength, steps), raymarched at half the depth
   resolution up to the scene depth with 64 samples, sun light through the

@@ -26,6 +26,10 @@ pub struct AutoExposure {
     pub max_ev100: f32,
     /// Exposure compensation in stops: +1 shows every scene twice as bright.
     pub compensation: f32,
+    /// How far the eye follows a scene darker than daylight ([`DAY_EV100`]):
+    /// 1 shows shade as bright as the open, 0.8 leaves a fifth of the
+    /// difference, in stops. Walking into a forest then gets darker.
+    pub adaptation: f32,
     /// How fast the eye adapts to a brighter scene, per second (3: most of
     /// the way in about a second). 0 or less adapts at once.
     pub speed_light: f32,
@@ -45,7 +49,7 @@ pub struct AutoExposure {
 
 impl Default for AutoExposure {
     fn default() -> Self {
-        AutoExposure { min_ev100: 2.0, max_ev100: 16.0, compensation: 0.0, speed_light: 3.0, speed_dark: 1.0, low: 0.5, high: 0.95, center: 0.5 }
+        AutoExposure { min_ev100: 2.0, max_ev100: 16.0, compensation: 0.0, adaptation: 1.0, speed_light: 3.0, speed_dark: 1.0, low: 0.5, high: 0.95, center: 0.5 }
     }
 }
 
@@ -57,6 +61,7 @@ impl AutoExposure {
             "auto_min_ev100" => self.min_ev100 = value,
             "auto_max_ev100" => self.max_ev100 = value,
             "auto_compensation" => self.compensation = value,
+            "auto_adaptation" if (0.0..=1.0).contains(&value) => self.adaptation = value,
             "auto_speed_light" => self.speed_light = value,
             "auto_speed_dark" => self.speed_dark = value,
             "auto_low" if (0.0..=1.0).contains(&value) => self.low = value,
@@ -76,6 +81,7 @@ impl AutoExposure {
         AutoExposure {
             min_ev100: a.min(b), max_ev100: a.max(b),
             compensation: finite(self.compensation, 0.0).clamp(-16.0, 16.0),
+            adaptation: finite(self.adaptation, 1.0).clamp(0.0, 1.0),
             speed_light: finite(self.speed_light, d.speed_light), speed_dark: finite(self.speed_dark, d.speed_dark),
             low, high: finite(self.high, d.high).clamp(low, 1.0), center: finite(self.center, d.center).clamp(0.0, 1.0),
         }
@@ -117,10 +123,19 @@ pub fn metered_ev100(counts: &[u32; BINS], low: f32, high: f32) -> Option<f32> {
     (weight > 0.0).then(|| (sum / weight) as f32 + 3.0)
 }
 
+/// Daylight: scenes at least this bright are always followed in full.
+pub const DAY_EV100: f32 = 14.0;
+
+/// The exposure the eye settles at for a metered scene (as the shader).
+pub fn settled_ev100(settings: &AutoExposure, metered: f32) -> f32 {
+    let ev = metered.clamp(settings.min_ev100, settings.max_ev100);
+    ev + (1.0 - settings.adaptation) * (DAY_EV100 - ev).max(0.0) - settings.compensation
+}
+
 /// One adaptation step, as the shader takes it: from `ev` towards the
 /// metered scene over `dt` seconds.
 pub fn adapt(settings: &AutoExposure, ev: f32, metered: f32, dt: f32) -> f32 {
-    let target = metered.clamp(settings.min_ev100, settings.max_ev100) - settings.compensation;
+    let target = settled_ev100(settings, metered);
     if dt <= 0.0 { return target; }
     let speed = if target > ev { settings.speed_light } else { settings.speed_dark };
     if speed <= 0.0 { return target; }
@@ -132,7 +147,7 @@ pub fn adapt(settings: &AutoExposure, ev: f32, metered: f32, dt: f32) -> f32 {
 struct Params {
     min_ev: f32, max_ev: f32, compensation: f32, dt: f32,
     speed_light: f32, speed_dark: f32, low: f32, high: f32,
-    center: f32, initial_ev: f32, reset: f32, pad: f32,
+    center: f32, initial_ev: f32, reset: f32, adaptation: f32,
     samples: [u32; 2], pad2: [u32; 2],
 }
 
@@ -240,7 +255,7 @@ impl AutoExposureGpu {
         if reset {
             // Never a zero exposure, even on the frames that copy the state
             // before this view's first measurement (TAA reads last frame's).
-            let ev = initial_ev.clamp(s.min_ev100, s.max_ev100) - s.compensation;
+            let ev = settled_ev100(&s, initial_ev);
             gpu.queue.write_buffer(&v.state, 0, bytemuck::cast_slice(&[exposure(ev), ev, initial_ev, 0.0f32]));
         }
         v.active = true;
@@ -248,7 +263,7 @@ impl AutoExposureGpu {
         gpu.queue.write_buffer(&v.params, 0, bytemuck::bytes_of(&Params {
             min_ev: s.min_ev100, max_ev: s.max_ev100, compensation: s.compensation, dt,
             speed_light: s.speed_light, speed_dark: s.speed_dark, low: s.low, high: s.high,
-            center: s.center, initial_ev, reset: if reset { 1.0 } else { 0.0 }, pad: 0.0, samples, pad2: [0; 2] }));
+            center: s.center, initial_ev, reset: if reset { 1.0 } else { 0.0 }, adaptation: s.adaptation, samples, pad2: [0; 2] }));
         if !v.binds.iter().any(|(t, _)| t == input) {
             let source = input.create_view(&Default::default());
             let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("auto exposure"), layout: &self.layout, entries: &[
@@ -386,6 +401,9 @@ mod tests {
         assert_eq!(adapt(&s, 10.0, -30.0, 0.0), s.min_ev100);
         let c = AutoExposure { compensation: 1.0, ..s };
         assert_eq!(adapt(&c, 10.0, 12.0, 0.0), 11.0, "+1 stop shows the scene brighter: one EV lower");
+        let part = AutoExposure { adaptation: 0.75, ..s };
+        assert_eq!(adapt(&part, 10.0, DAY_EV100 - 8.0, 0.0), DAY_EV100 - 6.0, "a quarter of eight stops of shade stays");
+        assert_eq!(adapt(&part, 10.0, DAY_EV100 + 1.0, 0.0), DAY_EV100 + 1.0, "daylight is followed in full");
         let up = adapt(&s, 10.0, 12.0, 0.1) - 10.0;
         let down = 10.0 - adapt(&s, 10.0, 8.0, 0.1);
         assert!(up > down && up > 0.0 && down > 0.0, "{up} {down}");

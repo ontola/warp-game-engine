@@ -916,6 +916,12 @@ fn short_json<T: serde::Serialize>(v: &T) -> mlua::Result<serde_json::Value> {
     serde_json::from_str(&serde_json::to_string(v).map_err(rt)?).map_err(rt)
 }
 
+/// A grown species by name (render::grown_flora), a Jeffrey pine for nil.
+fn grown_kind(kind: &Value, what: &str) -> mlua::Result<(render::plant_growth::Species, render::plant_growth_assembly::Look)> {
+    let name = match kind { Value::Nil => "jeffrey_pine".to_string(), Value::String(s) => s.to_str()?.to_string(), _ => return Err(rt(format!("{what}: expected a name"))) };
+    render::grown_flora::named(&name).ok_or_else(|| rt(format!("{what}: unknown plant {name:?} (one of {})", render::grown_flora::NAMES.join(", "))))
+}
+
 fn merged<T: serde::Serialize + serde::de::DeserializeOwned>(base: &T, over: &Value, what: &str) -> mlua::Result<T> {
     let mut j = short_json(base)?;
     if !over.is_nil() {
@@ -982,16 +988,17 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
 
     table("plants", vec![
         ("grow", f!(core, move |_, opts: Table| {
-            let o = options(&opts, &["age", "seed", "pos", "yaw", "scale", "full", "species", "look"], "plants.grow")?;
+            let o = options(&opts, &["kind", "age", "seed", "pos", "yaw", "scale", "full", "species", "look"], "plants.grow")?;
             let get = |k: &str| o.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or(Value::Nil);
             let age = num(&get("age")).ok_or_else(|| rt("plants.grow: needs age (years)"))?;
             if !(0.0..=2000.0).contains(&age) { return Err(rt("plants.grow: age 0 to 2000 years")); }
             let pos = match get("pos") { Value::Nil => Vec3::ZERO, v => vec3(&v, "plants.grow pos")? };
             let scale = match get("scale") { Value::Nil => 1.0, v => number(&v, "plants.grow scale")? };
             if !scale.is_finite() || scale <= 0.0 { return Err(rt("plants.grow scale: expected a positive finite number")); }
+            let (species, look) = grown_kind(&get("kind"), "plants.grow kind")?;
             let p = crate::plants::Plant {
-                species: merged(&render::plant_growth::Species::jeffrey_pine(), &get("species"), "plants.grow species")?,
-                look: merged(&render::plant_growth_assembly::Look::jeffrey_pine(), &get("look"), "plants.grow look")?,
+                species: merged(&species, &get("species"), "plants.grow species")?,
+                look: merged(&look, &get("look"), "plants.grow look")?,
                 age: age.round() as u32,
                 seed: num(&get("seed")).map_or(1, |s| s.max(0.0) as u64),
                 pos,
@@ -1015,12 +1022,30 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             if let Some(e) = c.plants.error() { t.raw_set("error", e)?; }
             Ok(t)
         })),
-        ("defaults", f!(core, move |lua, ()| {
+        ("defaults", f!(core, move |lua, kind: Value| {
             let _ = &core;
+            let (species, look) = grown_kind(&kind, "plants.defaults")?;
             let t = lua.create_table()?;
-            t.raw_set("species", crate::luajson::from_json(lua, &short_json(&render::plant_growth::Species::jeffrey_pine())?)?)?;
-            t.raw_set("look", crate::luajson::from_json(lua, &short_json(&render::plant_growth_assembly::Look::jeffrey_pine())?)?)?;
+            t.raw_set("species", crate::luajson::from_json(lua, &short_json(&species)?)?)?;
+            t.raw_set("look", crate::luajson::from_json(lua, &short_json(&look)?)?)?;
             Ok(t)
+        })),
+        ("kinds", f!(core, move |_, ()| { let _ = &core; Ok(render::grown_flora::NAMES.to_vec()) })),
+        ("flora", f!(core, move |lua, biome: String| {
+            let _ = &core;
+            let b = render::biome::Biome::named(&biome).ok_or_else(|| rt(format!("plants.flora: unknown biome {biome:?} (one of {})", render::biome::NAMES.join(", "))))?;
+            let Some(g) = b.flora.grown else { return Ok(Value::Nil) };
+            let t = lua.create_table()?;
+            for (name, layer) in [("trees", g.trees), ("shrubs", g.shrubs)] {
+                let list = lua.create_table()?;
+                for p in layer {
+                    let e = lua.create_table()?;
+                    e.raw_set("kind", p.species)?; e.raw_set("age", p.age)?; e.raw_set("share", p.share)?;
+                    list.push(e)?;
+                }
+                t.raw_set(name, list)?;
+            }
+            Ok(Value::Table(t))
         })),
         ("save", f!(core, move |_, (name, value): (String, Value)| {
             let file = data_file(&lock(&core), &name)?;

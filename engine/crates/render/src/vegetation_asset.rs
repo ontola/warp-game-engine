@@ -1028,16 +1028,29 @@ impl<'a> SceneVegetation<'a> {
             foliage_volume_data::pack_bricks(&mut forest,foliage_volume_data::MAX_PACKED_BRICKS_PER_LEVEL)?;
             forest
         };
-        // Whole-plant proxies follow, densely indexed: they are larger than
-        // a 128-brick branch cluster and only the rasterized path draws them.
+        // Whole-plant proxies follow, bricked without a per-level limit:
+        // they are larger than a 128-brick branch cluster and only the
+        // rasterized path draws them. One asset at a time, so only one
+        // dense grid exists while packing.
         if !self.proxy_bindings.is_empty() {
-            let cells=self.proxy_assets.iter().flat_map(|a|&a.levels).map(|l|l.voxels.len()).sum();
-            let packed=foliage_volume_data::pack_assets(&self.proxy_assets,foliage_volume_data::AssetPackLimits {
-                max_assets:self.proxy_assets.len(),levels_per_asset:crate::foliage_representation::MAX_LEVELS,first_level_bounds:false,
-                max_dense_indices:1<<28,max_sparse_cells:cells})?;
-            let mut proxies=packed.forest.clone();
+            let mut proxies=foliage_volume_data::GpuForest::default();
+            let mut packed=Vec::with_capacity(self.proxy_assets.len());
+            for asset in &self.proxy_assets {
+                let cells=asset.levels.iter().map(|l|l.voxels.len()).sum();
+                let mut one=foliage_volume_data::pack_assets(std::slice::from_ref(asset),foliage_volume_data::AssetPackLimits {
+                    max_assets:1,levels_per_asset:crate::foliage_representation::MAX_LEVELS,first_level_bounds:false,
+                    max_dense_indices:1<<28,max_sparse_cells:cells})?;
+                // Later instance packing needs only this asset's spans.
+                let mut grid=std::mem::take(&mut one.forest);
+                foliage_volume_data::pack_proxy_bricks(&mut grid)?;
+                packed.push((proxies.levels.len() as u32,one));
+                proxies.append(grid)?;
+            }
             for binding in &self.proxy_bindings {
-                proxies.instances.push(packed.instance(*binding,&self.scene.instances[binding.owner as usize])?);
+                let (base,one)=packed.get(binding.asset as usize).ok_or("proxy binding names a missing asset")?;
+                let mut tree=one.instance(foliage_volume_data::VolumeBinding {asset:0,..*binding},&self.scene.instances[binding.owner as usize])?;
+                tree.meta[1]+=base;
+                proxies.instances.push(tree);
             }
             forest.append(proxies)?;
         }
@@ -2254,10 +2267,10 @@ pub(crate) mod tests {
             let w=far.transform_point3((poses[p.branch as usize]*p.rest).transform_point3(Vec3::from(v.pos)));
             assert!(w.cmpge(Vec3::from_slice(&tree.bounds_min)-1e-4).all() && w.cmple(Vec3::from_slice(&tree.bounds_max)+1e-4).all());
         }}
-        // Both proxies share one dense asset after the bricked branch groups.
+        // Both proxies share one asset after the branch groups, bricked too.
         let [a,b]=[forest.instances.len()-2,forest.instances.len()-1].map(|i|forest.instances[i].meta[1]);
         assert_eq!(a,b);
-        assert_eq!(forest.levels[a as usize].dims_offset[3]&foliage_volume_data::BRICK_INDIRECTION,0);
+        assert_ne!(forest.levels[a as usize].dims_offset[3]&foliage_volume_data::BRICK_INDIRECTION,0);
         crate::aggregate_lod::validate_scene(&scene).unwrap();
         crate::foliage_representation::validate_bindings(&scene).unwrap();
     }

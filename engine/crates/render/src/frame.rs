@@ -1002,6 +1002,10 @@ pub struct Lighting {
     /// Opt-in in-scattering from local lights with a scatter weight
     /// (`Renderer::set_local_lights_scattering`); `None` adds no pass.
     pub volumetric: Option<crate::volumetric::Volumetric>,
+    /// How strongly sunlit spots light what stands around them
+    /// (`shaders/sun_bounce.wgsl`): 0 (default) off, 1 physical. Needs a
+    /// forest volume and the near sun shadows.
+    pub sun_bounce: f32,
     /// A participating medium in a camera froxel grid, lit by every
     /// clustered light (shadowed), the sun and the room's ambient light
     /// (`froxel_fog`); `None` (default) for none.
@@ -1068,6 +1072,14 @@ impl Lighting {
             "fog_density" => self.fog_density = f,
             "fog_height_m" if f.is_finite() && f >= 0.0 => self.fog_height_m = f,
             "fog_phase_g" if f.is_finite() && f.abs() < 0.99 => self.fog_phase_g = f,
+            "sun_bounce" if f.is_finite() && f >= 0.0 => self.sun_bounce = f,
+            // `froxel_fog=0|1` and its medium (froxel_fog::FroxelFog).
+            "froxel_fog" if f == 0.0 || f == 1.0 => self.froxel_fog = (f == 1.0).then(|| self.froxel_fog.unwrap_or_default()),
+            "froxel_density" | "froxel_ambient" | "froxel_anisotropy" | "froxel_far" => {
+                let mut next = self.froxel_fog.unwrap_or_default();
+                match k { "froxel_density" => next.density = f, "froxel_ambient" => next.ambient = f, "froxel_anisotropy" => next.anisotropy = f, _ => next.far_m = f }
+                self.froxel_fog = Some(next.validated()?);
+            }
             "fog_culling" if f == 0.0 || f == 1.0 => self.fog_culling = f == 1.0,
             "contrast" => self.contrast = f,
             "saturation" => self.saturation = f,
@@ -1168,6 +1180,7 @@ impl Default for Lighting {
             wetness: 0.0,
             snow: 0.0,
             volumetric: None,
+            sun_bounce: 0.0,
             froxel_fog: None,
             sky_volume: None,
             water: crate::switches::WATER.on(),
@@ -1744,6 +1757,8 @@ pub struct Renderer {
     /// texture, so shading reads it instead of marching per pixel
     /// (`KERN_SKY_VIS_CACHE=0` keeps the per-pixel march).
     sky_vis_bake: Option<SkyVisBake>,
+    /// Light from sunlit spots; made when a frame first asks for it.
+    sun_bounce: Option<SunBounce>,
     /// Per view: tile list (count first) and the indirect dispatch
     /// arguments copied from it (a buffer cannot be storage and indirect in
     /// one dispatch).
@@ -2010,6 +2025,13 @@ fn terrain_coarse_out_bindings() -> Vec<(u32, wgpu::BindingType)> {
 /// only the fog writes.
 fn fog_out_bindings() -> Vec<(u32, wgpu::BindingType)> { vec![storage_3d_out(28)] }
 
+/// Group 3 of `sun_bounce_inject` and `sun_bounce_gather` (sun_bounce.wgsl).
+fn sun_bounce_bindings() -> Vec<(u32, wgpu::BindingType)> { vec![(35, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }), storage_3d_out(36)] }
+/// The grid's cells and its bytes (sun_bounce.wgsl: 1 m and 2 m cells, two words each).
+const SUN_BOUNCE_GRID: [u32; 3] = [64, 24, 64];
+const SUN_BOUNCE_BYTES: u64 = (64 * 24 * 64 + 32 * 12 * 32) * 8;
+struct SunBounce { inject: wgpu::ComputePipeline, gather: wgpu::ComputePipeline, layout: wgpu::BindGroupLayout, cells: wgpu::Buffer }
+
 /// Groups 1 and 3 of `bake_sky_visibility` (shade.wgsl).
 fn sky_vis_bindings() -> [Vec<(u32, wgpu::BindingType)>; 2] {
     [vec![
@@ -2029,6 +2051,7 @@ fn shade_compute_layouts() -> Vec<(&'static str, Vec<Vec<(u32, wgpu::BindingType
         ("shade, classify, rsm, voxels", vec![scene_layout_bindings(), shade_layout_bindings()]),
         ("terrain coarse", vec![scene_layout_bindings(), shade_layout_bindings(), vec![], terrain_coarse_out_bindings()]),
         ("fog inject", vec![scene_layout_bindings(), shade_layout_bindings(), vec![], fog_out_bindings()]),
+        ("sun bounce", vec![scene_layout_bindings(), shade_layout_bindings(), vec![], sun_bounce_bindings()]),
         ("bake sky visibility", vec![vec![], sky_in, vec![], sky_out]),
     ]
 }
@@ -2563,6 +2586,7 @@ impl Renderer {
         gi.trace[0] = 0.0;
         gi.prev_view_proj = Mat4::IDENTITY.to_cols_array_2d();
         gi.rsm[1] = 0.0;
+        gi.vol_anchors[0][3] = 0.0; // the grid stands around the player's camera
         gi.rsm_prev = Mat4::IDENTITY.to_cols_array_2d();
         gi.probes[0] = 1.0;
         // Fog: no froxel grid for a capture; shade marches each capture ray
@@ -3194,7 +3218,15 @@ impl Renderer {
         for entry in &mut view_raster_entries { if entry.binding != 0 { entry.visibility = wgpu::ShaderStages::VERTEX; } }
         let view_raster_layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("view raster"), entries: &view_raster_entries });
         let shade_layout = layout(gpu, "shade", &shade_subset(&shade_layout_bindings(), compact_shade, COMPACT_SHADE_VIEW));
-        let canopy = crate::canopy::CanopyClipmap::new(gpu, scene, &scene_layout, vb)
+        let simple_lighting=compact_shade || crate::switches::SIMPLE_LIGHTING.var().map_or(scene.graphics.simple_lighting,|v|v=="1");
+        let empty_gi_volume = scene.heightfield.heights.iter().all(|&h| h <= -1e8) && scene.voxel_forest.is_none() && scene.foliage_world.is_none()
+            && !scene.instances.iter().any(|i| i.flags & crate::scene::FOLIAGE != 0);
+        // The atomic grid adds one storage buffer to the full shade layout.
+        // Reserve only its 24 rows and only where the pipelines can run.
+        let can_bounce_sun = vb && !simple_lighting && !empty_gi_volume && !crate::switches::SKY_VIS_CACHE.off()
+            && gpu.limits.max_storage_buffers_per_shader_stage > crate::portable::FULL_STORAGE_BUFFERS;
+        let bounce_rows = if can_bounce_sun { SUN_BOUNCE_GRID[1] } else { 0 };
+        let canopy = crate::canopy::CanopyClipmap::new(gpu, scene, &scene_layout, vb, bounce_rows)
             .expect("scene exceeds the bounded canopy representation");
         startup.mark("scene_bindings_canopy_resources");
         let tone_layout = layout(
@@ -3285,7 +3317,6 @@ impl Renderer {
         // Constructor-time switches permit same-binary ABBA comparisons with
         // identical assets, LOD thresholds, lighting and camera inputs.
         let cluster_buckets = !crate::switches::CLUSTER_BUCKETS.off();
-        let simple_lighting=compact_shade || crate::switches::SIMPLE_LIGHTING.var().map_or(scene.graphics.simple_lighting,|v|v=="1");
         let occlusion = crate::occlusion::Resources::new(gpu,cluster_buckets,scene.gpu_forest.is_some(),vb);
         let simple_cull=crate::switches::SIMPLE_CULL.var().map_or(scene.graphics.simple_mesh_culling,|v|v=="1")
             && plain_meshes && !instance_groups.allocated() && !cluster_traversal.enabled && !occlusion.enabled
@@ -3595,6 +3626,16 @@ impl Renderer {
             let levels = [0u32, 1, 2].map(|l| buffer(gpu, "sky transmittance level", bytemuck::cast_slice(&[l, 0, 0, 0]), wgpu::BufferUsages::UNIFORM));
             SkyVisBake { pipeline, inputs, output, levels }
         });
+        let sun_bounce = can_bounce_sun.then(|| {
+            let bounce_layout = layout(gpu, "sun bounce", &sun_bounce_bindings());
+            let bounce_pl = pl(&[lighting_scene_layout, &shade_layout, &clustered.layout, &bounce_layout]);
+            let make = |entry: &str| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry), layout: Some(&bounce_pl), module: shade_mod_for(entry), entry_point: Some(entry),
+                compilation_options: wgpu::PipelineCompilationOptions { constants: &game_free.constants(entry, &shade_constants), ..Default::default() }, cache: gpu.pipeline_cache() });
+            SunBounce { inject: make("sun_bounce_inject"), gather: make("sun_bounce_gather"),
+                cells: gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("sun bounce cells"), size: SUN_BOUNCE_BYTES,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }), layout: bounce_layout }
+        });
         startup.mark("shade_pipeline");
         // Tonemap and TAA read their neighbourhoods from a shared tile;
         // KERN_TILED_POST=0 selects the direct versions (same image).
@@ -3819,6 +3860,7 @@ impl Renderer {
             terrain_coarse_layout,
             empty_bind,
             sky_vis_bake,
+            sun_bounce,
             shade_tiles: std::sync::Mutex::new(Vec::new()),
             shade_game_free: game_free.clone(), shade_constants: shade_constants.clone(), shade_text, style_lighting, style_finish,
             shader_wind_text: crate::wind::wind_sources(crate::shaders::source),
@@ -3826,8 +3868,7 @@ impl Renderer {
             renderer_id: NEXT_RENDERER_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             shade_features,
             cpu_spans: crate::cpu_spans::Collector::from_env(),
-            empty_gi_volume: scene.heightfield.heights.iter().all(|&h| h <= -1e8) && scene.voxel_forest.is_none() && scene.foliage_world.is_none()
-                && !scene.instances.iter().any(|i| i.flags & crate::scene::FOLIAGE != 0),
+            empty_gi_volume,
             scene_tables,
             car_material_count: car_list.len(),
             materials,
@@ -6807,9 +6848,13 @@ impl Renderer {
                 (f, self.froxels.lock().unwrap().begin(gpu, vi, camera.view_projection,
                     (1.0 / projection.x_axis.x, 1.0 / projection.y_axis.y), f.far_m))
             });
+            let sun_bounce_on = self.sun_bounce.is_some() && light.sun_bounce > 0.0 && light.gi > 0.0 && !self.empty_gi_volume
+                && near_enabled && light.sun_lux > 0.0;
+            let fog_ambient = fog_frame.as_ref().map_or(1.0, |(m, _)| m.ambient);
             let gi_u = GiUniform {
                 vol_origins: canopy.origins,
-                vol_anchors: canopy.anchors,
+                // The first anchor's w: the strength of sun_bounce.wgsl, 0 off.
+                vol_anchors: { let mut a = canopy.anchors; a[0][3] = if sun_bounce_on { light.sun_bounce } else { 0.0 }; a },
                 vol_dims: [canopy.dims[0], canopy.dims[1], canopy.dims[2], if light.gi>0.0 {1|((canopy.compact_support as u32)<<1)|((self.empty_gi_volume as u32)<<2)
                     |((self.sky_vis_bake.is_some() as u32)<<3)} else {0}],
                 hf: [self.hf.origin[0], self.hf.origin[1], self.hf.cell.max(1e-3),
@@ -6832,9 +6877,10 @@ impl Renderer {
                 fog_albedo: fog_frame.as_ref().map_or([0.0; 4], |(m, f)| m.albedo.extend((f.frame & 0xff_ffff) as f32).to_array()),
                 fog_prev: fog_frame.as_ref().and_then(|(_, f)| f.prev_view_proj).unwrap_or(Mat4::IDENTITY).to_cols_array_2d(),
                 fog_bounds: match fog_frame.as_ref().map(|(m, _)| m.bounds) {
-                    Some(crate::froxel_fog::FogBounds::Box(lo, hi)) => [lo.extend(1.0).to_array(), hi.extend(0.0).to_array()],
-                    Some(crate::froxel_fog::FogBounds::Rooms) => [[0.0, 0.0, 0.0, 2.0], [0.0; 4]],
-                    _ => [[0.0; 4]; 2],
+                    Some(crate::froxel_fog::FogBounds::Box(lo, hi)) => [lo.extend(1.0).to_array(), hi.extend(fog_ambient).to_array()],
+                    Some(crate::froxel_fog::FogBounds::Rooms) => [[0.0, 0.0, 0.0, 2.0], [0.0, 0.0, 0.0, fog_ambient]],
+                    Some(crate::froxel_fog::FogBounds::Forest) => [[0.0, 0.0, 0.0, 3.0], [0.0, 0.0, 0.0, fog_ambient]],
+                    _ => [[0.0; 4], [0.0, 0.0, 0.0, fog_ambient]],
                 },
             };
             let gi_buf = self.view_uniform(gpu, vi, 0, "gi", bytemuck::bytes_of(&gi_u));
@@ -7247,6 +7293,27 @@ impl Renderer {
             let coarse_binds = coarse_target.as_ref().map(|t| (shade_bind_with(resources, &self.terrain_coarse_fallback, rsm_shade),
                 gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("terrain coarse out"), layout: &self.terrain_coarse_layout,
                     entries: &[wgpu::BindGroupEntry { binding: 32, resource: wgpu::BindingResource::TextureView(&t.1) }] })));
+            // Before every pass that lights a surface or the air.
+            if let Some(sb) = self.sun_bounce.as_ref().filter(|_| sun_bounce_on) {
+                enc.clear_buffer(&sb.cells, 0, None);
+                let out = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("sun bounce"), layout: &sb.layout, entries: &[
+                    wgpu::BindGroupEntry { binding: 35, resource: sb.cells.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 36, resource: wgpu::BindingResource::TextureView(&canopy.scratch) }] });
+                let [x, y, z] = SUN_BOUNCE_GRID;
+                {
+                    let time = self.query.as_ref().map(|(qs, _, _)| { names.push("sun bounce"); (qs, timestamp_pair(&mut ts)) });
+                    let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("sun bounce"),
+                        timestamp_writes: time.map(|(query_set, i)| wgpu::ComputePassTimestampWrites { query_set, beginning_of_pass_write_index: Some(i), end_of_pass_write_index: Some(i + 1) }) });
+                    for (k, b) in [&self.scene_bind, &shade_bind, &self.clustered.bind, &out].into_iter().enumerate() { pass.set_bind_group(k as u32, b, &[]); }
+                    pass.set_pipeline(&sb.inject);
+                    pass.dispatch_workgroups(64, 64, 1);
+                    pass.set_pipeline(&sb.gather);
+                    pass.dispatch_workgroups(x / 4, y / 4, z / 4);
+                }
+                enc.copy_texture_to_texture(canopy.scratch.texture().as_image_copy(), wgpu::TexelCopyTextureInfo {
+                    texture: &canopy.texture, mip_level: 0, origin: wgpu::Origin3d { x: 0, y: canopy.dims[1] * 6, z: 0 }, aspect: wgpu::TextureAspect::All },
+                    wgpu::Extent3d { width: x, height: y, depth_or_array_layers: z });
+            }
             let mut passes: Vec<(&'static str, &wgpu::ComputePipeline, Vec<&wgpu::BindGroup>)> = Vec::new();
             if let (Some(coarse), Some((bind, out))) = (&self.terrain_coarse, &coarse_binds) { passes.push(("terrain coarse", coarse, vec![&self.scene_bind, bind, &self.empty_bind, out])); }
             if let (Some(p), Some(binds)) = (&self.rsm_gather, &rsm_binds) {
@@ -7720,7 +7787,8 @@ impl Renderer {
                     let time = self.query.as_ref().filter(|_|gpu.features.contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)).map(|(qs, _, _)| { names.push("sky volume"); (qs, timestamp_pair(&mut ts)) });
                     if let Some((qs, i)) = time { enc.write_timestamp(qs, i); }
                     let out = self.sky_volume.render(gpu, &mut enc, settings, crate::sky_volume::ViewInput { index: vi, input: &resolved,
-                        depth: &depth_v, depth_size: (w, h), camera: cam.pos, depth_vp: vp, view_proj: camera.view_projection, light, reset: layout_changed })?;
+                        depth: &depth_v, depth_size: (w, h), camera: cam.pos, depth_vp: vp, view_proj: camera.view_projection, light, reset: layout_changed,
+                        canopy: (&density_view, &self.density_sampler, &gi_buf) })?;
                     if let Some((qs, i)) = time { enc.write_timestamp(qs, i + 1); }
                     (out.0, Some(out.1))
                 }
@@ -8395,8 +8463,27 @@ mod layout_tests {
         }
     }
     #[test]
+    fn sun_bounce_grid_matches_its_shader() {
+        let source = include_str!("shaders/sun_bounce.wgsl");
+        let [x, y, z] = super::SUN_BOUNCE_GRID;
+        assert!(source.contains(&format!("vec3<u32>({x}u, {y}u, {z}u)")));
+        assert!(source.contains(&format!("SUN_BOUNCE_CELLS: u32 = {}u", x * y * z)));
+        assert_eq!(super::SUN_BOUNCE_BYTES, u64::from(x * y * z + x * y * z / 8) * 8);
+        let mut light = super::Lighting::default();
+        assert_eq!(light.sun_bounce, 0.0, "other scenes keep their light");
+        light.set("sun_bounce=1.5").unwrap();
+        assert_eq!(light.sun_bounce, 1.5);
+        assert!(light.set("sun_bounce=-1").is_err());
+    }
+
+    #[test]
     fn camera_fog_cull_has_exact_linear_cutoff_and_no_exponential_approximation() {
         let mut light = super::Lighting::default();
+        light.set("froxel_density=0.01").unwrap();
+        assert_eq!(light.froxel_fog.unwrap().density, 0.01);
+        assert!(light.set("froxel_density=-1").is_err());
+        light.set("froxel_fog=0").unwrap();
+        assert!(light.froxel_fog.is_none());
         light.set("fog_culling=0").unwrap();
         assert_eq!(super::camera_fog_cull(&light),[0.0;4]);
         light.set("fog_culling=1").unwrap();
