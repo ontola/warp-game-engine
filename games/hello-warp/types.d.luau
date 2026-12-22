@@ -212,6 +212,8 @@ declare players: {
 	-- put mid-game, see by_couch), then bots.
 	list: () -> { Player },
 	get: (id: number) -> Player?,
+	-- hud.face as a PNG data URL for phones. Nil for bots and unknown players.
+	face_png: (id: number) -> string?,
 	count: () -> number,
 	-- Rumble a person's controller: strength 0..1 for `seconds` (default 0.2).
 	-- Only under Splitscreen Club while the game runs; otherwise nothing happens.
@@ -383,6 +385,8 @@ declare humans: {
 	-- Zero-based appearance. Height in metres, relative breadth, age in years and muscle in 0..1.
 	measure: (pool: string, look: number) -> {height: number, breadth: number, age: number, muscle: number},
 	seated: (id: number, mode: "rest" | "chat" | "phone" | "type" | "cat" | "hold" | "ride", seconds: number, gaze: number, speaking: number, height: number) -> boolean,
+	-- Seated table acting. Local yaw, downward pitch and roll in radians. Eyes add to the head turn.
+	at_table: (id: number, seconds: number, height: number, pose: { head: vector?, eyes: vector?, lean: number?, lift: number?, reach: number?, push: number?, pinch: number?, curve: number?, chin: number?, stroke: number?, smile: number?, brow: number?, lids: number?, smirk: number?, tension: number? }) -> boolean,
 	-- Free slots, total slots, number of fitted bodies and number of complete appearances.
 	room: (pool: string, body: number?) -> (number, number, number, number),
 	hide_distant: (pool: string, resident: number) -> boolean, -- hide immediately until the next crowd snapshot
