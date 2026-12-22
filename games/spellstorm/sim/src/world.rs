@@ -246,6 +246,13 @@ pub struct World {
     pub(crate) ids: crate::snapshot::Ids,
 }
 
+/// From this strength (actor::impact, about 4 damage at once) a hit is a
+/// blow that throws a monster back; from the second (about 20) it also bursts.
+const BLOW: f64 = 0.3;
+const HEAVY_BLOW: f64 = 0.7;
+/// And from here (40 damage) it is heard as well, over the spell's own sound.
+const CRUSHING_BLOW: f64 = 1.0;
+
 impl World {
     pub fn new(seats: &[Seat], seed: u64, settings: Settings) -> World {
         let mut w = World {
@@ -695,6 +702,32 @@ impl World {
             a.last_melee = a.melee_hit;
             a.take(dmg);
             a.hurt(dmg, dir);
+            // One rule for every blow: the more it really did, the further a
+            // monster is thrown (heavy ones less) and the bigger the hit
+            // looks and sounds. Streams and fires do a little every tick, so
+            // they never count as a blow; and a blow tops the push up to its
+            // own strength instead of adding, so many can't pin or launch.
+            let s = crate::actor::impact(dmg);
+            if s >= BLOW && !ally && !own {
+                let way = Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero();
+                if !a.wizard {
+                    let want = (crate::knobs::hit_knockback() * (s - BLOW) / a.mass.max(0.5)) as f32;
+                    let have = a.push.dot(way);
+                    a.push += way * (want - have).max(0.0);
+                }
+                if s >= HEAVY_BLOW {
+                    let at = a.pos - way * a.radius * 0.6 + Vec3::Y;
+                    let size = (0.4 + 0.7 * s) as f32;
+                    if s >= CRUSHING_BLOW {
+                        // Its sparks and its element's impact sound.
+                        self.events.push(Ev::Impact { at, el: top_el, size });
+                    } else {
+                        // Sparks only: a middling hit has its own sound.
+                        let c = fx::lighten(top_el.map_or(fx::rgb(1.0, 0.85, 0.5), fx::el_c), 0.3);
+                        self.events.push(Ev::Burst { at, c, n: (12.0 * s) as _, speed: 3.0 + 2.0 * s as f32, size: 0.12 + 0.08 * s as f32, el: None });
+                    }
+                }
+            }
             if shock_hit {
                 a.flash = 0.12;
             }

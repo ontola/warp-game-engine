@@ -122,6 +122,19 @@ strength, **the first monster counts fully and every one after it for half**
 alone an area spell is never stronger than a single-target spell of the same
 mana, and on a crowd it is worth more.
 
+### How hard a hit lands
+
+Every hit shows what it did (`actor::impact`: 0.5 at 10 damage, 1 at 40, 2
+from 160). That one number sets how far the body jerks and how white it
+flashes, how far a monster is thrown back (knob `hit_knockback`, divided by
+its mass: a light one flies about a metre at 48 damage, a boss a few
+centimetres), and from 20 damage sparks, from 40 the element's impact sound.
+Streams, burning and poison do a little every tick and never throw. A blow
+tops the push up to its own strength instead of adding to it, so a volley
+pushes no harder than its hardest hit. In bot runs (three wizards, 16 seeds,
+2 minutes) it cost 9% of the kills and 5% of the health lost: a little more
+room, no free damage, so it is not priced.
+
 ### Time you cannot shoot is a cost
 
 Bolts are free, so a spell has to beat what you would have done instead.

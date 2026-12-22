@@ -71,6 +71,8 @@ pub struct Actor {
     pub hurt_t: f64,
     pub hurt_dir: Vec3,
     pub hurt_k: f64,
+    /// `impact` of the hit being shown: how white the body flashes.
+    pub hurt_s: f64,
     pub hurt_acc: f64,
     pub haste: f64,
     pub invuln: f64,
@@ -94,6 +96,14 @@ pub struct Actor {
     pub open_t: f64,
     /// Set by a death; World handles what follows after the current step.
     pub dying: bool,
+}
+
+/// How strong a hit looks and feels, from the damage it really did (Joep, 22
+/// Dec: one rule for every hit): 0.5 at 10 damage, 1 at 40, 2 from 160 on.
+/// It drives the jerk and flash of the body, the knockback, the sparks and
+/// the weight of the sound.
+pub fn impact(dmg: f64) -> f64 {
+    (dmg.max(0.0) / 40.0).sqrt().min(2.0)
 }
 
 impl Actor {
@@ -134,6 +144,7 @@ impl Actor {
             hurt_t: 0.0,
             hurt_dir: Vec3::ZERO,
             hurt_k: 0.0,
+            hurt_s: 0.0,
             hurt_acc: 0.0,
             haste: 1.0,
             invuln: 0.0,
@@ -179,10 +190,13 @@ impl Actor {
     /// A hit lands: for HURT_TIME the body flashes and jerks away.
     pub fn hurt(&mut self, dmg: f64, dir: Vec3) {
         self.hurt_acc += dmg;
-        if self.hurt_acc < 1.0 || self.hurt_t > HURT_TIME * 0.35 {
+        let s = impact(self.hurt_acc);
+        // Little ones wait for the last jerk to end; a much harder one cuts in.
+        if self.hurt_acc < 1.0 || (self.hurt_t > HURT_TIME * 0.35 && s < self.hurt_s + 0.4) {
             return;
         }
-        self.hurt_k = (0.45 + self.hurt_acc / 12.0).clamp(0.45, 1.3) / self.mass.max(1.0).sqrt();
+        self.hurt_s = s;
+        self.hurt_k = (0.4 + 0.9 * s).min(2.0) / self.mass.max(1.0).sqrt();
         self.hurt_acc = 0.0;
         self.hurt_t = HURT_TIME;
         self.hurt_dir = Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero();

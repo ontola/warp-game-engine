@@ -707,3 +707,44 @@ fn fire_and_poison_prices_match_the_knobs() {
         assert_eq!(k::value(name), Some(v), "{name}");
     }
 }
+
+/// Joep (22 Dec): how far a body flies back shows how much a hit did. One
+/// rule for all: more damage throws further, heavy bodies less, bosses
+/// barely; streams never shove, and a volley can't add up to a launch.
+#[test]
+fn a_harder_hit_throws_further() {
+    use spellstorm::El;
+    let thrown = |key: &str, scale: f64, times: usize, every: u32| {
+        let mut w = World::new(&[Seat::player(0, "A")], 3, Settings::default());
+        let me = w.wizards[0];
+        let at = w.a(me).pos + glam::Vec3::new(3.0, 0.0, 0.0);
+        w.spawn_enemy(spellstorm::enemy::kind(key), at, false, -1);
+        let id = *w.enemies.last().unwrap();
+        {
+            let mut a = w.am(id);
+            (a.hp, a.max_hp, a.resist) = (1e6, 1e6, [0.0; 13]);
+        }
+        // Void brings no push or status of its own; not on the undead.
+        w.am(id).undead = false;
+        let (mut moved, mut dmg, mut top) = (0.0, 0.0, 0.0f32);
+        for t in 0..90 {
+            if t % every == 0 && (t / every) < times as u32 {
+                dmg += w.hit(id, &[(El::Void, 1.0)], scale, Some(me), glam::Vec3::X, 1.0);
+            }
+            let p = w.a(id).push.x;
+            top = top.max(p);
+            moved += p / 60.0;
+            w.am(id).push *= (-5.0f32 / 60.0).exp();
+        }
+        (moved, dmg, top)
+    };
+    let (small, mid, big) = (thrown("imp", 0.8, 1, 90), thrown("imp", 3.0, 1, 90), thrown("imp", 10.0, 1, 90));
+    let boss = thrown("gravekeeper", 10.0, 1, 90);
+    let stream = thrown("imp", 0.05, 90, 1);
+    let volley = thrown("imp", 3.0, 6, 1);
+    println!("small {small:?} mid {mid:?} big {big:?} boss {boss:?} stream {stream:?} volley {volley:?}");
+    assert!(small.0 < mid.0 * 0.6 && mid.0 < big.0 * 0.8);
+    assert!(big.0 < 3.0 && boss.0 < big.0 * 0.25);
+    assert_eq!(stream.0, 0.0, "a stream never shoves");
+    assert!(volley.2 <= mid.2 * 1.01, "a volley pushes as hard as its hardest hit");
+}

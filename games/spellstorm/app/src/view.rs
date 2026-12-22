@@ -1228,7 +1228,7 @@ fn hit_flash(a: &spellstorm::actor::Actor) -> f32 {
         return 0.0;
     }
     let k = (a.hurt_t / spellstorm::actor::HURT_TIME) as f32;
-    0.52 * k * k
+    (0.36 + 0.3 * a.hurt_s as f32).min(0.9) * k * k
 }
 
 pub fn facing(cam: &Camera) -> Mat3 {

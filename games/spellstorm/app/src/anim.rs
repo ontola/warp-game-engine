@@ -578,7 +578,7 @@ mod tests {
     #[test]
     fn impacts_are_relative_to_facing_and_settle() {
         let mut a = Actor::new(0, Vec3::ZERO, 100., 0.3, 5.);
-        a.hurt(10., Vec3::X);
+        a.hurt(40., Vec3::X);
         a.hurt_t *= 0.76;
         assert!(recoil_local(&a, 0.).x > 0.9);
         assert!(recoil_local(&a, PI).x < -0.9);
