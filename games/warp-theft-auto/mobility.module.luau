@@ -333,7 +333,17 @@ local function cameraFor(p, inp, dt, layout)
 		cam = target+vector.normalize(offset)*math.max(.18,hit.distance-.23)
 		p.cam:snap()
 	end
-	p.cam:look(cam,target,dt,if fly then 65 elseif drive then 62 else 58)
+	-- A pursuit pulls the lens wide with speed and lets the road through.
+	p.heat=util.damp(p.heat or 0,if drive then p.chaseHeat or 0 else 0,2.2,dt)
+	local heat=p.heat
+	p.cam:look(cam,target,dt,if fly then 65 elseif drive then 62+15*heat else 58)
+	if heat>.05 then
+		local t=game.time()
+		local k=.028*heat*heat
+		local jolt=v(math.sin(t*31)+.6*math.sin(t*53+1),math.sin(t*37+2)+.6*math.sin(t*61),0)*k
+		local eye,aim=p.cam.pos,p.cam.target
+		camera.set(p.id,{pos=eye+jolt*.35,target=aim+jolt})
+	end
 end
 
 -- A story car currently driven by a player belongs to that player until

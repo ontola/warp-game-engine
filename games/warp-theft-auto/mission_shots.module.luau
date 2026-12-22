@@ -2,6 +2,7 @@
 -- Every shot follows live actors, so the getaway wagon, the Apache and
 -- the officers are where the simulation has them. Nothing is staged.
 local director=require("director")
+local heist=require("heist")
 local models=require("vehicles")
 local util=require("kit/util")
 local v=vector.create
@@ -24,12 +25,46 @@ end
 
 -- A shot on the officer who takes the case: a slow push-in on Frank's
 -- face, turned three quarters, before the view hands back to play.
+-- Seconds of clear view from the lens to a face, given how the people on
+-- the pavement walk. A passer-by who fills the lens ruins a close-up.
+local function openView(state,eye,face,len)
+	local ray=util.flat(face-eye)
+	local reach=vector.magnitude(ray)
+	if reach<.1 then return 0 end
+	local dir=ray/reach
+	for step=0,6 do
+		local t=len*step/6
+		for _,c in state.population.street do
+			if not c.pos or math.abs(c.pos.y-face.y)>2.5 then continue end
+			local pos=c.pos
+			if c.pose=="walk" and c.delta and c.walkTime then
+				pos+=c.delta*((if c.yaw==c.heading then 1 else -1)*t/c.walkTime)
+			end
+			local gap=util.flat(pos-eye)
+			local along=vector.dot(gap,dir)
+			if along>-.4 and along<reach-.3 and vector.magnitude(gap-dir*along)<.6 then return t end
+		end
+	end
+	return len+1
+end
+
 local function officerShot(state,len,side)
-	return {len=len,frame=function(u,_,p)
+	local sides={}
+	return {len=len,key=1,frame=function(u,_,p)
 		local face=head(state,p.id,p)
 		local f,r=util.forward(p.walk and p.walk.yaw or p.yaw),util.right(p.walk and p.walk.yaw or p.yaw)
 		local k=ease(u)
-		local eye=face+f*(1.55-.35*k)+r*(side or .55)-up*(.06-.04*k)
+		-- Choose the lens side once per viewer, on the first frame.
+		local lean=sides[p.id]
+		if not lean then
+			local best=-1
+			for _,x in {side or .55,-(side or .55),1.15,-1.15} do
+				local open=openView(state,face+f*1.4+r*x,face,len)
+				if open>best then best,lean=open,x end
+			end
+			sides[p.id]=lean
+		end
+		local eye=face+f*(1.55-.35*k)+r*lean-up*(.06-.04*k)
 		eye=director.clear(face,eye,.25)
 		return {eye=eye,target=face-up*.05,fov=30-3*k,f_stop=1.8,film=36}
 	end}
@@ -54,37 +89,51 @@ local function viewerCount(state)
 	return n
 end
 
--- Case 01. The alarm bell, the wagon idling outside the bank, the
--- driver at the wheel, then Frank.
+-- Case 01. The robber bursts out of the bank and makes the car, the
+-- wagon tears away past the lens, then the radio finds Frank.
 function shots.bank(state,job)
 	local chase=job.chase
 	local car=chase and chase.target and state.fleet.vehicles[chase.target]
-	if not car then return 0 end
-	local driverHead=function()
-		local feet=models.seat(car,-1)
-		return feet+up*1.12
+	if not car or state.cutscenes==false then return 0 end
+	local robbed=heist.open(chase,state.fleet)
+	local start,forward,right=carFrame(car)
+	local film={}
+	if robbed then
+		local thief=chase.partner
+		-- Across the street, over the roof of the wagon, with the bank sign above the run.
+		table.insert(film,{len=1.9,frame=function(u)
+			local k=ease(u)
+			local eye=start-right*(4.6-.4*k)+forward*(6.2-1.6*k)+up*(2.75-.35*k)
+			local target=util.lerp(v(13,2.6,-18.4),thief.pos+up*1.1,.4+.5*k)
+			return {eye=eye,target=target,fov=43-5*k,f_stop=5.6,film=36}
+		end})
+		-- Run with him to the door. The driver waits in focus behind.
+		table.insert(film,{len=1.35,drift=.009,frame=function(u)
+			local eye=start+forward*(5.2-.8*u)+right*(3.1+.2*u)+up*.95
+			return {eye=eye,target=start+right*1.0+up*1.0,fov=42-4*u,f_stop=2.8,film=36}
+		end})
+	else
+		table.insert(film,{len=3.0,frame=function(u)
+			local pos,f,r=carFrame(car)
+			local k=ease(u)
+			local eye=director.clear(pos+up,pos+f*(15-3*k)-r*(5.5-1.2*k)+up*(.45+1.9*k))
+			return {eye=eye,target=pos+up*(.9+.3*k)-f*(1.5*k),fov=33-4*k,f_stop=2,film=36}
+		end})
 	end
+	if robbed then
+		-- Headlight height on the lane ahead: it launches at us and the cut lands
+		-- as it whips by.
+		table.insert(film,{len=1.75,drift=.006,frame=function(u)
+			local eye=start+forward*12.5-right*2.9+up*.95
+			return {eye=eye,target=car.pos+up*.85,fov=30+14*ease(u),f_stop=2.8,film=36}
+		end})
+	end
+	table.insert(film,officerShot(state,2.9,.55))
+	local radio=if robbed then 5.0 else 3.0
 	return director.play(state,{name="bank",sound="bank_alarm",db=-9,
-		card={kicker="CASE 01   /   DOWNTOWN",title="BANK RUN",line="Silent alarm on Exchange Avenue   "..hour(state),at=.5,len=3.1},
-		shots={
-			-- Crane up from the kerb while the wagon waits with its doors shut.
-			{len=3.3,frame=function(u)
-				local pos,f,r=carFrame(car)
-				local k=ease(u)
-				local eye=pos+f*(15-3*k)-r*(5.5-1.2*k)+up*(.45+1.9*k)
-				eye=director.clear(pos+up,eye)
-				return {eye=eye,target=pos+up*(.9+.3*k)-f*(1.5*k),fov=33-4*k,f_stop=2,film=36}
-			end},
-			-- The driver through the side glass. The street falls away behind.
-			{len=1.9,frame=function(u)
-				local _,f,r=carFrame(car)
-				local face=driverHead()
-				local k=ease(u)
-				local eye=face-r*(2.9-.5*k)+f*(.9-.2*k)+up*.05
-				return {eye=eye,target=face,fov=24-2*k,f_stop=1.6,film=36}
-			end},
-			officerShot(state,2.2,.55),
-		}})
+		card={kicker="CASE 01   /   DOWNTOWN",title="BANK RUN",line="Exchange Avenue   "..hour(state),at=.5,len=2.6},
+		lines={{at=radio+.15,len=2.4,who="DISPATCH",text="Glaze, put the donut down. The bank's been hit!"}},
+		shots=film})
 end
 
 -- Case 02. A crane around the waiting Apache, then a long lens on the
@@ -96,7 +145,8 @@ function shots.air(state,job)
 	if heli and (heli.wrecked or heli.owner) then heli=state.fleet.vehicles[9] end
 	if not car or not heli then return 0 end
 	return director.play(state,{name="air",sound="stinger",db=-8,
-		card={kicker="CASE 02   /   EASTERN DOCKS",title="AIR SUPPORT",line="The accomplices are moving the cash   "..hour(state),at=.4,len=3.2},
+		lines={{at=5.45,len=1.6,who="DISPATCH",text="Take the Apache to the docks."}},
+		card={kicker="CASE 02   /   EASTERN DOCKS",title="AIR SUPPORT",line="The accomplice is moving the cash   "..hour(state),at=.4,len=3.2},
 		shots={
 			{len=3.0,frame=function(u)
 				local k=ease(u)
@@ -133,24 +183,30 @@ function shots.beat(state,job)
 		}})
 end
 
--- The wagon gives up: low by the front wheel as it brakes, then a slow
--- orbit while the case card comes up.
+-- The wagon gives up: low by the front wheel as it brakes, the doors as
+-- the crew climbs out, then a slow push on raised hands. A unit parked
+-- behind the wagon flashes red and blue in the back of the frame.
 function shots.takedown(state,job)
 	local chase=job.chase
 	local car=chase and chase.target and state.fleet.vehicles[chase.target]
 	if not car then return 0 end
 	local case=if job.shift=="air" then "CASE 02" else "CASE 01"
 	return director.play(state,{name="takedown",sound="stinger",db=-6,
-		card={kicker=case.."   /   CLOSED",title="GETAWAY CREW BOOKED",line="Pulled over at "..hour(state),at=1.5,len=2.8},
+		card={kicker=case.."   /   CLOSED",title=if chase.airOnly then "ACCOMPLICE BOOKED" else "GETAWAY CREW BOOKED",line="Pulled over at "..hour(state),at=3.5,len=2.8},
+		lines={{at=1.7,len=1.7,who="LOUDSPEAKER",text="Out of the car! Hands where I can see them!"}},
 		shots={
-			trackCar(car,1.6,{v(1.9,.42,5.6),v(1.7,.40,4.9)},v(0,.75,0),{30,27},2),
-			{len=3.2,frame=function(u)
+			trackCar(car,1.7,{v(1.9,.42,5.6),v(1.7,.40,4.9)},v(0,.75,0),{30,27},2),
+			{len=1.7,drift=.007,frame=function(u)
+				local pos,f,r=carFrame(car)
 				local k=ease(u)
-				local centre=car.pos+up*.9
-				local yaw=car.yaw+.55+1.0*k
-				local eye=centre+util.forward(yaw)*(7.5-1.0*k)+up*(.9+.8*k)
-				eye=director.clear(centre,eye)
-				return {eye=eye,target=centre,fov=34-3*k,f_stop=2.4,film=36}
+				local eye=director.clear(pos+up,pos+f*(4.3+.4*k)-r*(4.0-.3*k)+up*1.25)
+				return {eye=eye,target=pos-r*.9+up*1.0,fov=38,f_stop=2.8,film=36}
+			end},
+			{len=3.4,frame=function(u)
+				local pos,f,r=carFrame(car)
+				local k=ease(u)
+				local eye=director.clear(pos+up*1.2,pos+f*(9.2-1.7*k)+r*(.9-.6*k)+up*(.75+.25*k))
+				return {eye=eye,target=pos+up*1.12,fov=34,f_stop=2.8,film=36}
 			end},
 		}})
 end

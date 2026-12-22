@@ -82,3 +82,18 @@ and every 24 (the population refresh, 11 to 20 ms). In the container the
 spike. The check now runs on a thread (`warp/src/watch.rs`); the tick only
 reloads after the thread saw a change. Container: median tick 2.22 to
 2.07 ms, p95 3.2 to 2.6 ms. Needs a ManCave run to confirm.
+
+## Command encoding at four views (22 December)
+
+ManCave at 3793d40, GPU free, standing still: tick p50/p95 4.4/5.8 ms with
+four players (15-tick spike gone), CPU per frame p50 18.0 ms, p95 22.5 ms;
+queue submit 8.0 ms against 2.2 ms with one player, render encode 10.7 ms,
+GPU covered interval 10.9 ms, shadow raster 3.1 ms. A second four-player run
+had CPU p50 34 ms with the same GPU time: something else used the CPU (CI
+runners suspected), so CPU numbers are upper bounds.
+
+wgpu 30 does its real encoding work in `CommandEncoder::finish`, and the
+whole frame was one encoder. Each view now records into its own encoder and
+the parts finish on parallel threads (`segments.rs`). WTA and hello-warp
+with four players render byte-identical captures before and after
+(container, llvmpipe). Speed needs a ManCave run.

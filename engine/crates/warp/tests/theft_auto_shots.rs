@@ -99,3 +99,38 @@ fn cutscenes_off_keeps_straight_play() {
     }
     eval(&mut game, r#"assert(state.job.shift=="bank" and next(state.director or {})==nil)"#);
 }
+
+#[test]
+fn the_robber_makes_the_car_and_the_crew_gives_up_on_foot() {
+    let mut game = bank_run();
+    eval(&mut game, r#"
+        local c=state.job.chase
+        state.wagon=c.target
+        assert(c.partner and c.bag,"a robber leaves the bank with the bag")
+        assert(not state.waypoint,"no floating marker in the film")
+    "#);
+    tick(&mut game, 60 * 5);
+    eval(&mut game, r#"
+        local c=state.job.chase
+        assert(c.partner.rideId and not c.bag,"the robber boarded")
+        assert(vector.magnitude(state.fleet.vehicles[c.target].pos-c.partner.pos)<4)
+    "#);
+    tick(&mut game, 60 * 4);
+    eval(&mut game, r#"
+        local c=state.job.chase
+        assert(state.waypoint and not c.caught)
+        assert(not state.fleet.vehicles[c.target].escape.running,"the wagon lies low until a unit rolls out")
+        state.fleet.vehicles[c.target].escape.stop=true
+    "#);
+    tick(&mut game, 60 * 4);
+    eval(&mut game, r#"
+        local people=state.fleet.drivers.people
+        for _,key in {tostring(state.wagon),"loot"} do
+            assert(people[key].pose=="raise" and not people[key].rideId,key.." surrenders on foot")
+        end
+    "#);
+    tick(&mut game, 60 * 4);
+    eval(&mut game, r#"
+        assert(not state.job.chase and not state.fleet.drivers.people.loot)
+    "#);
+}

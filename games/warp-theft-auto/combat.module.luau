@@ -16,6 +16,7 @@ local traffic=require("traffic")
 local affairs=require("internal_affairs")
 local misconduct=require("misconduct")
 local suspects=require("suspects")
+local director=require("director")
 local catalog=require("weapon_catalog")
 local combat={}
 local v=vector.create
@@ -54,7 +55,7 @@ local function removeMarker(enemy)
 	if enemy.marker then world.remove(enemy.marker); enemy.marker=nil end
 end
 
-local function updateRivals(s,fleet,dt)
+local function updateRivals(s,fleet,dt,filmed)
 	s.cast:tick(dt)
 	for _,route in routes do
 		local enemy=s.enemies[route.key]
@@ -92,7 +93,7 @@ local function updateRivals(s,fleet,dt)
 				s.cast:walk(route.key,{if enemy.returning then route.a else route.b},1.1)
 				enemy.returning=not enemy.returning
 			end
-			world.set(enemy.marker,{pos=actor.pos+v(0,2.35,0),visible=not actor.impact})
+			world.set(enemy.marker,{pos=actor.pos+v(0,2.35,0),visible=not actor.impact and not filmed})
 		end
 	end
 end
@@ -632,7 +633,7 @@ function combat.tick(state,dt,input)
 	fx.tick(s.effects,dt)
 	stains.tick(s.effects,fleet,dt)
 	for _,hit in state.population.roadHits or {} do roadDamage(state,hit) end
-	updateRivals(s,fleet,dt)
+	updateRivals(s,fleet,dt,director.everyone(state))
 	for id,player in s.players do
 		if not fleet.players[id] or fleet.players[id].bot then
 			-- A departing player's grenade still lands. A later occupant of this
