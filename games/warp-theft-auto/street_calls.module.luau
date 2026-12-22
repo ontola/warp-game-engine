@@ -69,7 +69,10 @@ local function schedule(state,dt)
 	-- Average five minutes between calls, independent of simulation FPS.
 	job.nextCall=270+(state.population.seed+index*47)%61
 	sound.play("dispatch",{db=-7})
-	shots.streetCall(state,event)
+	-- The camera feed introduces each kind of incident once. Later calls of
+	-- that kind stay on the radio, so nobody sits through the same cutaway.
+	job.seenCalls=job.seenCalls or {}
+	if not job.seenCalls[kind] and shots.streetCall(state,event)>0 then job.seenCalls[kind]=true end
 end
 
 function calls.stop(state)

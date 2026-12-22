@@ -2,7 +2,8 @@
 -- card and a real lens. Each viewer runs their own copy, so one player
 -- can skip while a partner keeps watching. The player's rig keeps
 -- tracking underneath, and the last shot hands back to it: a short
--- blend when the shot ends nearby, a clean cut when it ends across town.
+-- blend when the shot ends nearby, a clean cut when it ends across town or
+-- on the far side of the player.
 local util=require("kit/util")
 local v=vector.create
 local director={}
@@ -67,6 +68,7 @@ function director.play(state,spec)
 		list[id]={spec=spec,t=0,total=total,shot=0,id=id}
 		played=true
 	end
+	if played and spec.lines then sound.play("radio_click",{db=-13}) end
 	if played and spec.sound then sound.play(spec.sound,{db=spec.db or -6}) end
 	return if played then total else 0
 end
@@ -74,6 +76,18 @@ end
 function director.active(state,id)
 	local r=state.director and state.director[id]
 	return r~=nil and not r.done
+end
+
+-- True while every player at the couch is watching a film. Floating
+-- objective and rival markers stay out of those frames.
+function director.everyone(state)
+	local any=false
+	for _,p in state.fleet.players do
+		if p.bot then continue end
+		if not director.active(state,p.id) then return false end
+		any=true
+	end
+	return any
 end
 
 function director.stopAll(state)
@@ -111,7 +125,13 @@ local function shotAt(r,p)
 	for i,s in spec.shots do
 		if t<start+s.len or i==#spec.shots then
 			local u=math.clamp((t-start)/s.len,0,1)
-			return i,s.frame(u,t-start,p)
+			local shot=s.frame(u,t-start,p)
+			shot.key=s.key
+			-- A breath of handheld drift keeps a held frame alive.
+			local reach=vector.magnitude(shot.target-shot.eye)
+			local k=(s.drift or .0035)*reach
+			shot.target+=v(math.sin(t*1.3)+.5*math.sin(t*2.9+1),.8*math.sin(t*1.7+2)+.4*math.sin(t*3.7),math.sin(t*1.1+4))*k
+			return i,shot
 		end
 		start+=s.len
 	end
@@ -144,7 +164,10 @@ function director.tick(state,dt)
 		-- blend when the two are close; across town a cut reads better.
 		local left=r.total-r.t
 		local reye,rtarget,rfov=rig(p)
-		if left<BLEND and reye and vector.magnitude(reye-eye)<(r.spec.blendRange or 28) then
+		-- From a face to the view behind that head, a blend would fly
+		-- straight through it. That also takes a cut.
+		local facing=reye and vector.dot(util.flat(eye-target),util.flat(reye-target))<0
+		if left<BLEND and reye and (r.blended or not facing and vector.magnitude(reye-eye)<(r.spec.blendRange or 28)) then
 			local e=ease(1-left/BLEND)
 			eye,target,fov=util.lerp(eye,reye,e),util.lerp(target,rtarget,e),util.lerp(fov,rfov,e)
 			-- Stop the lens down as the view returns: a higher f-number is sharper.
@@ -154,11 +177,37 @@ function director.tick(state,dt)
 		local shot={pos=eye,target=target,fov=fov,near=s.near or .12}
 		if LENS then shot.f_stop,shot.focus,shot.film=f_stop,focus,s.film or 36 end
 		camera.set(id,shot)
+		r.lamps=nil
+		if s.key then
+			local back=vector.normalize(util.flat(s.eye-s.target))
+			local side=v(back.z,0,-back.x)
+			-- Daylight needs a strong fill. The same lamp would burn out a
+			-- face at night, when the exposure opens up.
+			local level=s.key*(1-.95*state.clock.lampLevel)
+			r.lamps={
+				{pos=s.target+back*.95+side*.5+v(0,.02,0),color="#fff0db",intensity=68000*level,range=2.8},
+				{pos=s.target-back*.62-side*.44+v(0,.34,0),color="#b8dbff",intensity=34000*level,range=2},
+			}
+		end
 		if i~=r.shot then
+			state.relight=true
 			camera.cut(id)
 			r.shot=i
 		end
 	end
+end
+
+-- Every close-up's lamps, and whether they changed on a cut this tick.
+function director.lights(state)
+	local film
+	if state.director then
+		for _,r in state.director do
+			if r.lamps then film=film or {}; for _,lamp in r.lamps do table.insert(film,lamp) end end
+		end
+	end
+	local change=state.relight or (state.filmLit and not film)
+	state.relight,state.filmLit=nil,film~=nil
+	return film,change
 end
 
 local ink,brass,red="#fff7e6","#efc071","#ff5a4e"
@@ -239,8 +288,17 @@ function director.draw(state,id,x,y,w,h)
 	-- 2.39:1 letterbox, never more than a fifth of a narrow split.
 	local f=bars(r)
 	local bar=math.clamp((h-w/2.39)*.5,h*.07,h*.2)*f
-	hud.box(x,y,w,bar,"#05080af2")
-	hud.box(x,y+h-bar,w,bar,"#05080af2")
+	hud.box(x,y,w,bar,"#020304")
+	hud.box(x,y+h-bar,w,bar,"#020304")
+	for _,line in r.spec.lines or {} do
+		local at=r.t-line.at
+		if at<0 or at>line.len or r.skip then continue end
+		local a=ease(at/.18)*(1-ease((at-line.len+.2)/.2))
+		local size=math.min(18*s,18*s*w*.72/math.max(1,hud.measure(line.text,18*s)))
+		local top=y+h-bar*.5-size*.55
+		hud.text(line.who,x,top-size*.95,{size=size*.66,width=w,align="center",color={.94,.75,.44,a}})
+		hud.text(line.text,x,top,{size=size,width=w,align="center",color={1,.97,.9,a}})
+	end
 	if c then card(c,r.t,x,y,w,h,s,bar) end
 	if r.t>.6 and not r.skip and r.total-r.t>1 then
 		local hint="F / Y   SKIP"

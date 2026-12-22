@@ -11,6 +11,7 @@ local misconduct = require("misconduct")
 local donutShop = require("donut_shop")
 local shots = require("mission_shots")
 local director = require("director")
+local heist = require("heist")
 local v=vector.create
 local duty = {warm=calls.warm}
 local incidents = {"Purse snatcher","Meter thief","Bike thief","Shoplifter","Pickpocket","Donut thief"}
@@ -285,6 +286,10 @@ function duty.tick(state,dt)
 	end
 	calls.tick(state,dt)
 	reports(state)
+	-- The chase camera widens and rattles with speed while a unit is on it.
+	for _,p in state.fleet.players do
+		p.chaseHeat=if job.chase and job.phase=="chasing" and p.mode=="drive" then math.clamp((math.abs(p.speed or 0)-6)/20,0,1) else nil
+	end
 	if job.chase then
 		local chase=job.chase
 		job.phase=pursuit.tick(chase,state.fleet,dt)
@@ -293,6 +298,7 @@ function duty.tick(state,dt)
 		local car=chase.target and state.fleet.vehicles[chase.target]
 		if not chase.filmed and (chase.caught or (car and car.escape and car.escape.stop)) then
 			chase.filmed=true
+			if not chase.defeated and state.cutscenes~=false then heist.surrender(chase,state.fleet) end
 			local len=if chase.defeated then shots.wreck(state,job,chase.defeated) else shots.takedown(state,job)
 			job.closing=len
 		end
