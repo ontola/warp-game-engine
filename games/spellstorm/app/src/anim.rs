@@ -126,6 +126,8 @@ impl WizardAnim {
         // aims it. Neighbours lean opposite ways.
         let (down, side) = dance.step();
         let groove = upright * (0.4 + 0.6 * still);
+        // Between beats they are up on their toes: the camera is high and far.
+        let up = dance.amount * groove - down * groove;
         let (down, side) = (down * groove, side * groove * if w.seat % 2 == 0 { 1.0 } else { -1.0 });
         let inv = Quat::from_rotation_y(-self.body_yaw);
         let direction = inv * velocity.normalize_or_zero();
@@ -145,9 +147,9 @@ impl WizardAnim {
         let cut = smoothstep(0.0, 0.23, sweep) * (1.0 - smoothstep(0.34, 1.0, sweep));
         let shift = -0.062 * swing;
         let mut body_pos = Vec3::Y * (0.014 * breath - 0.061 * step * step - 0.034 * cast
-            - 0.04 * brake.length() - 0.036 * prepare - 0.052 * cut - 0.075 * down)
-            + inv.inverse() * (Vec3::new(shift + 0.06 * side, 0., 0.085 * cut) + 0.058 * brake + 0.043 * hit);
-        let mut body_rot = Vec3::new(0.016 * breath, self.body_yaw, 0.025 * sway - 0.05 * side);
+            - 0.04 * brake.length() - 0.036 * prepare - 0.052 * cut + 0.1 * up - 0.05 * down)
+            + inv.inverse() * (Vec3::new(shift + 0.11 * side, 0., 0.085 * cut) + 0.058 * brake + 0.043 * hit);
+        let mut body_rot = Vec3::new(0.016 * breath, self.body_yaw, 0.025 * sway - 0.1 * side);
         // Keep the feet under the hips while the chest drives the opposite
         // shoulder forward. Aim and spell origins stay in body space.
         let pivot = |y: f32, angles: Vec3| {
@@ -159,12 +161,12 @@ impl WizardAnim {
         // while strafing, with the forearms balancing sideways travel.
         let reach_step = self.walk.sin() * (self.travel.z + 0.45 * self.travel.x);
         let twist = 0.29 * reach_step - 0.24 * cast + 0.17 * recoil + 0.46 * self.turn
-            - 0.18 * prepare + 0.32 * cut + 0.21 * hit.x + 0.2 * side;
+            - 0.18 * prepare + 0.32 * cut + 0.21 * hit.x + 0.36 * side;
         let lean = 0.19 * self.travel.z + 0.16 * cast - 0.29 * recoil + 0.026 * breath
-            + 0.32 * hit.z - 0.17 * brake.z + 0.15 * cut - 0.09 * prepare + 0.11 * self.cast_follow + 0.1 * down;
-        let bank = -0.15 * self.travel.x + 0.087 * swing - 0.16 * self.turn - 0.34 * hit.x + 0.17 * brake.x + 0.13 * side;
+            + 0.32 * hit.z - 0.17 * brake.z + 0.15 * cut - 0.09 * prepare + 0.11 * self.cast_follow + 0.16 * down;
+        let bank = -0.15 * self.travel.x + 0.087 * swing - 0.16 * self.turn - 0.34 * hit.x + 0.17 * brake.x + 0.2 * side;
         let chest = pivot(0.76, Vec3::new(lean, twist, bank));
-        let head = chest * pivot(1.23, Vec3::new(-0.55 * lean + 0.035 * swing + 0.16 * down, -0.77 * twist + self.turn, -0.56 * bank));
+        let head = chest * pivot(1.23, Vec3::new(-0.55 * lean + 0.035 * swing + 0.26 * down, -0.77 * twist + self.turn, -0.56 * bank));
         let hips = pivot(0.66, Vec3::new(0.0, -0.16 * reach_step - 0.28 * self.turn - 0.16 * side, -0.045 * swing - 0.1 * side));
         let trailing = self.stride * (self.walk - 1.12).sin();
         let cloth_target = Vec3::new(self.travel.z, self.turn, -self.travel.x)
@@ -488,11 +490,11 @@ impl EnemyAnim {
         if active && !e.under && phase.is_none() {
             let (down, side) = dance.step();
             let side = if seed % 2 == 0 { side } else { -side };
-            scale.y *= 1.0 - 0.07 * down;
-            scale.x *= 1.0 + 0.025 * down;
-            scale.z *= 1.0 + 0.025 * down;
-            rot.z += 0.07 * side;
-            rot.y += 0.1 * side;
+            scale.y *= 1.0 - 0.11 * down;
+            scale.x *= 1.0 + 0.04 * down;
+            scale.z *= 1.0 + 0.04 * down;
+            rot.z += 0.12 * side;
+            rot.y += 0.16 * side;
         }
         if a.alive {
             let local = self.deflection;
@@ -694,5 +696,15 @@ mod tests {
                 assert!(lower.transform_point3(end).distance(hand) < 1e-5);
             }
         }
+    }
+
+    #[test]
+    fn a_dance_is_lowest_on_the_beat_and_nothing_without_music() {
+        assert_eq!(Dance::default().step(), (0.0, 0.0));
+        let at = |beats| Dance { beats, amount: 1.0 }.step();
+        assert!(at(4.0).0 > 0.99 && at(4.6).0 < 0.1);
+        assert!(at(4.0).1 > 0.99 && at(5.0).1 < -0.99, "the weight changes hip every beat");
+        // No jump where one beat ends and the next begins.
+        assert!((at(4.999).0 - at(5.0).0).abs() < 0.01 && (at(4.999).1 - at(5.0).1).abs() < 0.01);
     }
 }
