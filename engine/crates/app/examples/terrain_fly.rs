@@ -1417,6 +1417,8 @@ fn main() -> Result<(), String> {
                 for sample in samples {
                     gpu_samples.push(serde_json::json!({"frame":sample.render_sequence,"output":sample.output_size,"views":sample.views,
                         "covered_ms":sample.covered_interval_ms,"passes":sample.gpu_ms,
+                        // Where each root pass sat in the frame: the gaps between them are untimed GPU work or idle.
+                        "spans":sample.intervals.iter().filter(|s|s.parent.is_none()).map(|s|(s.name,s.start_ms,s.end_ms)).collect::<Vec<_>>(),
                         "upscale":renderer.upscale_status().mode.as_str(),
                         "reconstruction_views":renderer.upscale_status().views.iter().map(|v|serde_json::json!({"input":v.input,"output":v.output})).collect::<Vec<_>>()}));
                 }
