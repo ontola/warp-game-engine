@@ -3182,6 +3182,118 @@ fn skin_detail(at: vec2<f32>, porous: f32) -> vec3<f32> {
     return vec3<f32>(-grad.x, grad.y, shut);
 }
 
+// Where a face texture holds its eyes, and how much of that an eyeball's
+// radius takes (assets warp_skin EYE_PATCH, EYE_SPAN).
+const EYE_CENTRE: vec2<f32> = vec2<f32>(0.914, 0.086);
+const EYE_HALF: f32 = 0.066;
+const EYE_RADIUS: f32 = 0.066 * 0.94;
+// The iris, in radii of the eyeball.
+const IRIS: f32 = 0.37;
+
+struct EyeSurface { base: vec3<f32>, n: vec3<f32>, rough: f32, open: f32 };
+
+// How much of what surrounds it a point of the eye sees past the lids: they
+// stand a millimetre or two in front of it, at the depth the picture has.
+fn eye_open(p: vec3<f32>, up: vec3<f32>, size: vec2<u32>) -> f32 {
+    let far = distance(p, view.cam.xyz);
+    var shut = 0.0;
+    for (var side = 0; side < 2; side++) {
+        let towards = up * select(-1.0, 1.0, side == 0);
+        // To the first of six steps a lid stands over, then halves to its edge.
+        var clear = 0.0;
+        var under = 0.0;
+        for (var i = 1; i <= 6; i++) {
+            under = 0.0009 * f32(i);
+            if lid_over(p + towards * under, far, size) { break; }
+            clear = under;
+        }
+        if clear == under { continue; }
+        for (var i = 0; i < 4; i++) {
+            let mid = 0.5 * (clear + under);
+            if lid_over(p + towards * mid, far, size) { under = mid; } else { clear = mid; }
+        }
+        shut = max(shut, select(0.45, 1.0, side == 0) * (1.0 - under / 0.0054));
+    }
+    return 1.0 - 0.72 * shut;
+}
+
+// Whether the picture has something 0.6 to 16 mm in front of the eye there.
+fn lid_over(q: vec3<f32>, far: f32, size: vec2<u32>) -> bool {
+    let clip = view.view_proj * vec4<f32>(q, 1.0);
+    let px = vec2<i32>((clip.xy / clip.w * vec2<f32>(0.5, -0.5) + 0.5) * vec2<f32>(size));
+    if any(px < vec2<i32>(0)) || any(px >= vec2<i32>(size)) { return false; }
+    let ndc = (vec2<f32>(px) + 0.5) / vec2<f32>(size) * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0);
+    let hit = view.inv_view_proj * vec4<f32>(ndc, textureLoad(depth_tex, px, 0), 1.0);
+    let gap = far - distance(hit.xyz / hit.w, view.cam.xyz);
+    return gap > 0.0006 && gap < 0.016;
+}
+
+fn eye_corner(v: u32) -> vec3<f32> {
+    let d = (vec2<f32>(vertex_f32(v + 6u), vertex_f32(v + 7u)) - EYE_CENTRE) / EYE_RADIUS * vec2<f32>(1.0, -1.0);
+    return vec3<f32>(d, sqrt(max(1.0 - dot(d, d), 0.0)));
+}
+
+// The eye's own axes in the world: its side, up and where it looks. The
+// texture says where on the unit eye a triangle's corners lie, so its edges
+// are known in both.
+fn eye_axes(e1: vec3<f32>, e2: vec3<f32>, vi: array<u32, 3>) -> mat3x3<f32> {
+    let c0 = eye_corner(vi[0]);
+    let own1 = safe_normalize(eye_corner(vi[1]) - c0);
+    let own3 = safe_normalize(cross(own1, eye_corner(vi[2]) - c0));
+    let own2 = cross(own3, own1);
+    let to1 = safe_normalize(e1);
+    let to3 = safe_normalize(cross(e1, e2));
+    let to2 = cross(to3, to1);
+    return mat3x3<f32>(to1, to2, to3) * transpose(mat3x3<f32>(own1, own2, own3));
+}
+
+// A Warp Human's eye up close: the iris is a disc behind the clear dome of
+// the cornea, seen refracted through it, with fibres and a pupil as sharp as
+// the picture; the white has vessels, and the lids shade it. `base`: what
+// the texture has there, which is all of it from further away.
+fn eye_surface(layer: i32, uv: vec2<f32>, duv_x: vec2<f32>, duv_y: vec2<f32>, axes: mat3x3<f32>, n: vec3<f32>, p: vec3<f32>,
+    base: vec3<f32>, size: vec2<u32>) -> EyeSurface {
+    // The point of the unit eye, x to its side, y up, z where it looks.
+    let d = (uv - EYE_CENTRE) / EYE_RADIUS * vec2<f32>(1.0, -1.0);
+    let z = sqrt(max(1.0 - dot(d, d), 0.04));
+    let r = length(d) / IRIS;
+    let pixel = max(length(duv_x), length(duv_y)) / (EYE_RADIUS * IRIS);
+    let close = 1.0 - smoothstep(0.06, 0.16, pixel);
+    let cornea = 1.0 - smoothstep(0.86, 1.06, r);
+    let x = axes[0]; let y = axes[1]; let look = axes[2];
+    // The cornea is rounder than the eye: its normals lean out further.
+    let lean = d * (1.0 + 0.8 * cornea);
+    let local_n = vec3<f32>(lean, sqrt(max(1.0 - dot(lean, lean), 0.04)));
+    let out_n = safe_normalize(n + axes * (local_n - vec3<f32>(d, z)));
+    var color = base;
+    if close > 0.0 {
+        let v = safe_normalize(view.cam.xyz - p);
+        let into = refract(-vec3<f32>(dot(v, x), dot(v, y), dot(v, look)), normalize(local_n), 1.0 / 1.336);
+        let hit = d + into.xy * max(z - 0.88, 0.0) / max(-into.z, 0.3);
+        let seen = mix(d, hit, 1.0 - smoothstep(0.92, 1.0, r));
+        let q = length(seen) / IRIS;
+        let at = EYE_CENTRE + seen * vec2<f32>(1.0, -1.0) * EYE_RADIUS;
+        var fine = tex_w(layer, at, duv_x, duv_y).rgb;
+        let ray = seen / max(length(seen), 1e-4);
+        // Fibres: ridges from the pupil outward that split and wander.
+        let wander = 0.5 * vnoise(seen * 14.0 + 7.0);
+        let strands = 0.6 * abs(2.0 * vnoise(ray * (9.0 + wander) + q * 0.9 + 31.0) - 1.0) + 0.4 * abs(2.0 * vnoise(ray * 21.0 + q * 2.2 + wander + 57.0) - 1.0);
+        let iris = 1.0 - smoothstep(0.93, 1.02, q);
+        fine *= mix(1.0, 0.62 + 1.05 * strands, iris * smoothstep(0.30, 0.42, q));
+        let soft = max(0.02, pixel);
+        fine = mix(fine, vec3<f32>(0.004), 1.0 - smoothstep(0.31 - soft, 0.31 + soft, q));
+        // Vessels in the white, finer and more towards the corners.
+        let bend = vec2<f32>(vnoise(d * 5.0 + 3.0), vnoise(d * 5.0 + 19.0)) * 0.9;
+        let vessel = 1.0 - smoothstep(0.0, 0.07, abs(vnoise(d * vec2<f32>(4.0, 9.0) + bend + 11.0) - 0.5));
+        let thin = 1.0 - smoothstep(0.0, 0.05, abs(vnoise(d * vec2<f32>(9.0, 19.0) + bend * 2.0 + 41.0) - 0.5));
+        let red = (1.0 - iris) * clamp(0.45 * vessel + 0.3 * thin, 0.0, 0.6) * smoothstep(1.15, 2.4, r);
+        fine *= mix(vec3<f32>(1.0), vec3<f32>(0.86, 0.42, 0.36), red);
+        color = mix(base, fine, close);
+    }
+    let open = mix(0.8, eye_open(p, y, size), close);
+    return EyeSurface(color * mix(open, 1.0, 0.25), out_n, mix(0.17, 0.07, cornea), open);
+}
+
 // Kajiya-Kay strand highlight around tangent t, normalised so that its
 // peak follows the exponent like a microfacet lobe.
 fn strand_lobe(t: vec3<f32>, h: vec3<f32>, exponent: f32) -> f32 {
@@ -3496,6 +3608,12 @@ fn classify(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invoca
 // kernel. One kernel spilled 3 KiB of registers a thread on an M5 Pro
 // (27 November 2026).
 override SHADE_SPLIT: u32 = 0u;
+// KERN_SPLIT_GAME_SURFACE: `shade_full_surface` comes from the game-free
+// module and is the same pipeline for every game; `shade_full_game_surface`
+// then writes the pixels of the game's own materials (SURFACE) over it, and
+// calls nothing it does not need (`game_pixel`, `game_material`).
+// GAME_PIXELS: that kernel, in the code both share.
+override GAME_PIXELS: bool = false;
 // The surface kernel's result: the surface in surface_out (rgba32uint, see
 // `shade_full_surface`), its emission as a buffer, not a fifth storage
 // texture (WebGPU allows 4).
@@ -3573,8 +3691,18 @@ fn shade(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) li
 @compute @workgroup_size(8, 8)
 fn shade_full_surface(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>, @builtin(local_invocation_index) local:u32) {
     let g = full_pixel(wid, lid, local);
-    if !g.ok { return; }
-    let s = full_material(g);
+    if g.ok { store_full_surface(g, full_material(g)); }
+}
+
+// The game's own materials over what `shade_full_surface` stored
+// (GAME_PIXELS, made from the game's module).
+@compute @workgroup_size(8, 8)
+fn shade_full_game_surface(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+    let g = game_pixel(wid, lid);
+    if g.ok { store_full_surface(g, game_material(g)); }
+}
+
+fn store_full_surface(g: FullPixel, s: FullSurface) {
     if SHADE_PROBE == 3u { textureStore(out_hdr,g.px,vec4<f32>(min(s.base,vec3<f32>(65504.0)),1.0)); return; }
     textureStore(surface_out, g.px, vec4<u32>(pack2x16float(s.base.rg), pack2x16float(vec2<f32>(s.base.b, s.tex_alpha)),
         pack2x16snorm(oct_encode(s.n)), pack4x8unorm(vec4<f32>(s.rough, s.metal, s.occlusion * s.bark_ao, s.gloss))));
@@ -3689,6 +3817,31 @@ fn full_pixel(wid: vec3<u32>, lid: vec3<u32>, local: u32) -> FullPixel {
         if !VOXEL_PASS { shade_voxel(px, size, dir, depth); }
         return out;
     }
+    return pixel_point(px, size, ndc, dir, depth, id);
+}
+
+// `full_pixel` for the game's own materials only (`shade_full_game_surface`):
+// no sky, no voxels, so none of their code is in that kernel. A browser's
+// compiler goes through all a kernel can call, run or not.
+fn game_pixel(wid: vec3<u32>, lid: vec3<u32>) -> FullPixel {
+    var none: FullPixel;
+    let gid = wid.xy * 8u + lid.xy;
+    let size = vec2<u32>(view.size.xy);
+    if any(gid >= size) { return none; }
+    let px = vec2<i32>(gid);
+    let depth = textureLoad(depth_tex, px, 0);
+    if depth <= 0.0 { return none; }
+    let id = textureLoad(vis_tex, px, 0).r;
+    // TERRAIN + SURFACE is the engine's terrain, not the game's surface.
+    if (material(clusters[visible[id >> 7u].y].material).flags & (32768u | 2u)) != 32768u { return none; }
+    let ndc = vec2<f32>((f32(gid.x) + 0.5) / view.size.x * 2.0 - 1.0, 1.0 - (f32(gid.y) + 0.5) / view.size.y * 2.0);
+    let far = view.inv_view_proj * vec4<f32>(ndc, 1e-4, 1.0);
+    return pixel_point(px, size, ndc, normalize(far.xyz / far.w - view.cam.xyz), depth, id);
+}
+
+// The point under the pixel `px` on the triangle `id` (vis_tex).
+fn pixel_point(px: vec2<i32>, size: vec2<u32>, ndc: vec2<f32>, dir: vec3<f32>, depth: f32, id: u32) -> FullPixel {
+    var out: FullPixel;
     let vis = visible[id >> 7u];
     let tri = id & 127u;
     let cl = clusters[vis.y];
@@ -3744,7 +3897,7 @@ fn full_pixel(wid: vec3<u32>, lid: vec3<u32>, local: u32) -> FullPixel {
     if SHADE_PROBE == 12u { m.layer = -1; m.flags = (m.flags & 0xc0000009u) | 1024u; }
     skin_facet_slack = 0.0;
     skin_facet_reach = 0.0;
-    if FEATURE_SKIN_HAIR && (m.flags & 0x40000000u) != 0u {
+    if FEATURE_SKIN_HAIR && !GAME_PIXELS && (m.flags & 0x40000000u) != 0u {
         let outward = geo_n * select(-1.0, 1.0, dot(geo_n, n) >= 0.0);
         let facing = dot(outward, light.sun_dir.xyz);
         var turn = 0.0;
@@ -4027,6 +4180,12 @@ fn full_material(g: FullPixel) -> FullSurface {
                 }
             }
             nn = perturb(n, slope, frame[0], frame[1]);
+            if FEATURE_SKIN_HAIR && (mat_flags & 0xc0000000u) == 0xc0000000u && all(abs(uv - EYE_CENTRE) < vec2<f32>(EYE_HALF)) {
+                let eye = eye_surface(mat_layer, uv, duv_x, duv_y, eye_axes(e1, e2, vi), n, p, base, g.size);
+                base = eye.base;
+                nn = eye.n;
+                orm = vec3<f32>(orm.x * eye.open, eye.rough / max(m.roughness, 1e-3), orm.z);
+            }
         }
     }
     n = nn;
@@ -4083,12 +4242,7 @@ fn full_material(g: FullPixel) -> FullSurface {
     var car_debug = vec3<f32>(0.0);
     var surface_emit = vec3<f32>(0.0);
     if (mat_flags & 32768u) != 0u {
-        var local = vec3<f32>(0.0);
-        for (var k = 0u; k < 3u; k++) { local += pos_of(vi[k]) * w[k]; }
-        let corner = array<vec2<f32>, 3>(vec2<f32>(vertex_f32(vi[0] + 6u), vertex_f32(vi[0] + 7u)),
-            vec2<f32>(vertex_f32(vi[1] + 6u), vertex_f32(vi[1] + 7u)), vec2<f32>(vertex_f32(vi[2] + 6u), vertex_f32(vi[2] + 7u)));
-        let si = SurfaceIn(u32(max(-2 - source_layer(mat_layer), 0)), vis.x, p, local, n, dir, vec3<f32>(b0, b1, b2),
-            corner[0], corner[1], corner[2], fp.dx, fp.dy, m.tint, rough_m, metal, m.scale, light.anim.x);
+        let si = surface_in_at(g, n, rough_m, metal);
         // TERRAIN + SURFACE: the engine's procedural terrain, not the game's.
         var so: SurfaceOut;
         if SHADE_CLASS != 2u && (mat_flags & 2u) != 0u {
@@ -4131,6 +4285,34 @@ fn full_material(g: FullPixel) -> FullSurface {
         glint = cs.glint;
         car_debug = cs.debug;
     }
+    return finish_material(g, FullSurface(base, tex_alpha, n, rough_m, metal, orm.x, bark_ao, gloss, surface_emit, coat, coat_rough, coat_n, glint, car_debug, meadow_ground_sky), car != 0u);
+}
+
+// What the game's `game_surface` reads at the point `g`.
+fn surface_in_at(g: FullPixel, n: vec3<f32>, rough: f32, metal: f32) -> SurfaceIn {
+    let vi = g.vi;
+    let w = g.bary;
+    let local = pos_of(vi[0]) * w.x + pos_of(vi[1]) * w.y + pos_of(vi[2]) * w.z;
+    let corner = array<vec2<f32>, 3>(vec2<f32>(vertex_f32(vi[0] + 6u), vertex_f32(vi[0] + 7u)),
+        vec2<f32>(vertex_f32(vi[1] + 6u), vertex_f32(vi[1] + 7u)), vec2<f32>(vertex_f32(vi[2] + 6u), vertex_f32(vi[2] + 7u)));
+    return SurfaceIn(u32(max(-2 - source_layer(g.m.layer), 0)), g.vis.x, g.p, local, n, g.dir, w,
+        corner[0], corner[1], corner[2], fp.dx, fp.dy, g.m.tint, rough, metal, g.m.scale, light.anim.x);
+}
+
+// `full_material` for a pixel of `game_pixel`: the game's surface, then the
+// same wounds and weather.
+fn game_material(g: FullPixel) -> FullSurface {
+    let so = game_surface(surface_in_at(g, g.n, g.m.roughness, g.m.metal));
+    let coat = select(0.0, 1.0, (g.m.flags & 32u) != 0u);
+    return finish_material(g, FullSurface(so.albedo, 1.0, so.normal, so.rough, so.metal, 1.0, 1.0, 1.0, so.emission,
+        coat, 0.04, so.normal, vec3<f32>(0.0), vec3<f32>(0.0), 1.0), ((g.m.flags >> 16u) & 0x3fffu) != 0u);
+}
+
+// The last of every material: wounds, then moss, wet and snow.
+fn finish_material(g: FullPixel, made: FullSurface, car: bool) -> FullSurface {
+    let inst = g.inst; let vi = g.vi; let p = g.p; let surface_n = g.n; let mat_flags = g.m.flags;
+    let b0 = g.bary.x; let b1 = g.bary.y; let b2 = g.bary.z;
+    var base = made.base; var n = made.n; var rough_m = made.rough; var metal = made.metal; var coat = made.coat;
     // Wounds (instance bits 27..31): wet blood stains in the body's own
     // space, spreading from a few blotches to most of it.
     let wounds = f32(inst.flags >> 27u) / 31.0;
@@ -4149,8 +4331,8 @@ fn full_material(g: FullPixel) -> FullSurface {
     // Weathering layers (material_maps.rs): moss always, wet and snow by
     // Lighting::wetness and Lighting::snow. Roads and verges keep their own wet look;
     // cars, skin, hair, lava and emissive surfaces take none.
-    if (mat_flags & (4u | 1024u | 4096u | 0xc0000000u)) == 0u && car == 0u {
-        let wx = material_weather(cl_material);
+    if (mat_flags & (4u | 1024u | 4096u | 0xc0000000u)) == 0u && !car {
+        let wx = material_weather(g.cl_material);
         // The road-side terrain (TERRAIN without SURFACE) has its own wet look.
         let wet = select(light.fog.w * wx.x, 0.0, (mat_flags & 32770u) == 2u);
         let snow = light.sh[0].w * wx.y;
@@ -4158,7 +4340,7 @@ fn full_material(g: FullPixel) -> FullSurface {
             let up = surface_n.y;
             let grain = vnoise(p.xz * 2.3 + vec2<f32>(p.y * 1.7, 0.0)) * 0.65 + vnoise(p.xz * 9.1 - vec2<f32>(0.0, p.y * 5.3)) * 0.35;
             // Moss: upward and sheltered faces, broken up by the grain.
-            let moss = wx.z * smoothstep(0.1, 0.6, up + (grain - 0.5) * 0.9) * smoothstep(0.0, 0.35, orm.x);
+            let moss = wx.z * smoothstep(0.1, 0.6, up + (grain - 0.5) * 0.9) * smoothstep(0.0, 0.35, made.occlusion);
             if moss > 0.0 {
                 let moss_col = mix(vec3<f32>(0.035, 0.06, 0.012), vec3<f32>(0.10, 0.13, 0.03), grain);
                 base = mix(base, moss_col, moss);
@@ -4186,7 +4368,9 @@ fn full_material(g: FullPixel) -> FullSurface {
             }
         }
     }
-    return FullSurface(base, tex_alpha, n, rough_m, metal, orm.x, bark_ao, gloss, surface_emit, coat, coat_rough, coat_n, glint, car_debug, meadow_ground_sky);
+    var out = made;
+    out.base = base; out.n = n; out.rough = rough_m; out.metal = metal; out.coat = coat;
+    return out;
 }
 
 // Light the surface `s` at the point `g` and write the pixel; with

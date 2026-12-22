@@ -1,0 +1,98 @@
+{
+ "blaster": [
+  {
+   "file": "blaster-1.ogg",
+   "gain_db": 6.9,
+   "source": "fs164683"
+  },
+  {
+   "file": "blaster-2.ogg",
+   "gain_db": 9.3,
+   "source": "fs164684"
+  }
+ ],
+ "boom": [
+  {
+   "file": "boom-1.ogg",
+   "gain_db": -11.9,
+   "source": "fs207322"
+  }
+ ],
+ "bounce": [
+  {
+   "file": "bounce-1.ogg",
+   "gain_db": -1.1,
+   "source": "fs505628"
+  },
+  {
+   "file": "bounce-2.ogg",
+   "gain_db": 5.4,
+   "source": "fs49961"
+  },
+  {
+   "file": "bounce-3.ogg",
+   "gain_db": 3.6,
+   "source": "fs514640"
+  }
+ ],
+ "confirm": [
+  {
+   "file": "confirm-1.ogg",
+   "gain_db": 5.2,
+   "source": "fs67132"
+  }
+ ],
+ "hit": [
+  {
+   "file": "hit-1.ogg",
+   "gain_db": 2.1,
+   "source": "fs388035"
+  },
+  {
+   "file": "hit-2.ogg",
+   "gain_db": 3.7,
+   "source": "fs346695"
+  },
+  {
+   "file": "hit-3.ogg",
+   "gain_db": 4.8,
+   "source": "fs388031"
+  }
+ ],
+ "land": [
+  {
+   "file": "land-1.ogg",
+   "gain_db": -5.9,
+   "source": "fs449955"
+  },
+  {
+   "file": "land-2.ogg",
+   "gain_db": 3.7,
+   "source": "fs536766"
+  }
+ ],
+ "popcorn": [
+  {
+   "file": "popcorn-1.ogg",
+   "gain_db": -0.1,
+   "source": "fs66393"
+  },
+  {
+   "file": "popcorn-2.ogg",
+   "gain_db": -0.9,
+   "source": "fs575527"
+  },
+  {
+   "file": "popcorn-3.ogg",
+   "gain_db": -2.2,
+   "source": "fs468875"
+  }
+ ],
+ "slash": [
+  {
+   "file": "slash-1.ogg",
+   "gain_db": 6.9,
+   "source": "fs575836"
+  }
+ ]
+}

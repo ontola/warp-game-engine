@@ -57,7 +57,15 @@ impl Sample {
         // starts at 0.9 so a patch whose centre is just flatter still counts.
         let ledges = if cell * 4.0 > 5.5 { 0.0 } else { 1.2 * smooth(0.9, 0.6, self.up) };
         let fine = 0.03 * (1.4 + 1.1 * self.rock) * cell.powf(0.6);
-        0.5 * cell * self.amp / BASE * rough + fine + ledges * (cell / 1.4).min(1.0) + 0.15 * self.tors * (cell / 12.0).min(1.0)
+        let error = 0.5 * cell * self.amp / BASE * rough + fine + ledges * (cell / 1.4).min(1.0) + 0.15 * self.tors * (cell / 12.0).min(1.0);
+        // Resolve shallow shelf rims and gaps before the camera reaches
+        // them. A 14 cm error brings them in at ~68 m at 842p, 60°.
+        // Leave the finest splits and steep faces to the regular bound.
+        if (0.25..=1.0).contains(&cell) && self.tors > 0.0 && self.up > 0.96 && self.rock > 0.05 {
+            error.max(0.14)
+        } else {
+            error
+        }
     }
 }
 
@@ -383,7 +391,8 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
     let tor_fade = fade(12.0, cut);
     let tor_amp = (5.0 + 9.0 * mountains) * bedrock * tor_zone * smooth(30.0, 80.0, near_water);
     let tor_h = tor_amp * fade(48.0, cut);
-    let tor_w = 0.3 + 0.054 * cut;
+    // Keep the outline fixed through the near mesh levels.
+    let tor_w = 0.3 + 0.054 * (cut - 1.0).max(0.0);
     let tt = ((tor_n.x - 0.15) / tor_w).clamp(0.0, 1.0);
     let tor = tt * tt * (3.0 - 2.0 * tt);
     let mut th = tor_h * (tor + 0.5 * (tor_n.x - 0.3).max(0.0) * tor_fade);
@@ -394,7 +403,7 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
         let tb = ((s - fl - 0.5) / 0.5).clamp(0.0, 1.0);
         th = 2.5 * (fl + 0.5 * (s - fl) + 0.5 * tb * tb * (3.0 - 2.0 * tb)) * fade(5.0, cut) + th * (1.0 - fade(5.0, cut));
         let joint = line(noised(p * 110.0, sd(14)), 110.0).min(line(noised(p * 70.0 + Vec2::new(4.1, 0.7), sd(15)), 70.0));
-        let split = (1.0 - smooth(0.3, 1.6, joint)) * fade(3.0, cut);
+        let split = (1.0 - smooth(0.3, 1.6, joint)) * fade(4.0, cut);
         th *= 1.0 - 0.6 * split;
         exposure *= 1.0 - 0.75 * split;
     }
@@ -439,15 +448,22 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
     // 0.8 m at 16 m: hummocks a hand high on pasture. Rock breaks into
     // sharp creases, only where the mesh has the vertices to hold them
     // (a crease between vertices shows as a dotted grid).
+    // Folding the noise adds positive height at each finer cut. On
+    // exposed shelves keep the same crest, including its mean rise,
+    // and leave sub-metre relief to the material. Steep cliffs keep
+    // their geometric creases. Loose boulders enter rock below.
+    let shelf = smooth(0.80, 0.96, up) * smooth(0.0, 0.35, rock);
+    let detail_cut = cut.max(0.5 * shelf);
+    y += 0.20 * rock * shelf * (0.35 + 0.65 * open);
     let ridge = mix(1.7, 2.5, smooth(0.98, 0.76, up));
     let mut da = 0.8 * mix(0.6 + 0.8 * smooth(0.97, 0.8, up0) + 0.3 * moor, ridge, rock);
     for i in 7..17u32 {
-        let w = fade(wl, cut);
+        let w = fade(wl, detail_cut);
         if w <= 0.0 { break; }
         let n = noised(q, sd(10 + i));
         d += Vec2::new(n.y, n.z);
         let e = 1.0 / (1.0 + 0.25 * (d.x * d.x + d.y * d.y));
-        y += (db * n.x * rough + da * mix(n.x, 0.45 - n.x.abs(), rock * fade(0.5 * wl, cut))) * e * w * (0.35 + 0.65 * open);
+        y += (db * n.x * rough + da * mix(n.x, 0.45 - n.x.abs(), rock * fade(0.5 * wl, detail_cut))) * e * w * (0.35 + 0.65 * open);
         db *= 0.5;
         da *= 0.659_753_9;
         wl *= 0.5;
@@ -535,6 +551,29 @@ mod tests {
             assert!(a.pos.is_finite() && a.pos.y.abs() < MAX_ABS_HEIGHT, "{a:?}");
             assert!((a.pos.x - x).abs() <= MAX_PUSH && (a.pos.z - z).abs() <= MAX_PUSH);
         }
+    }
+
+    #[test]
+    fn shelf_vertices_stay_put_through_near_splits() {
+        // Swiss meadow approach. Compare shared world points, as a
+        // change in mean colour can miss a rising or receding face.
+        let st = Style::swiss();
+        let mut points = 0;
+        for i in 0..48 {
+            for j in 0..32 {
+                let x = 1432.0 + 0.5 * i as f32;
+                let z = -1543.0 + 0.5 * j as f32;
+                let fine = eval(x, z, 0.0625, 115, &st);
+                if fine.rock < 0.5 { continue; }
+                points += 1;
+                for cut in [0.125, 0.25, 0.5] {
+                    let s = eval(x, z, cut, 115, &st);
+                    assert!(s.pos.distance(fine.pos) < 0.001, "shelf moved at {x},{z}, cut {cut}");
+                    assert!((s.rock - fine.rock).abs() < 0.001, "exposure at {x},{z}, cut {cut}");
+                }
+            }
+        }
+        assert!(points > 500, "only {points} shelf points");
     }
 
     #[test]

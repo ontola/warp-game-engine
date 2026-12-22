@@ -188,7 +188,10 @@ fn field_detail_relief(pos: vec3<f32>, seed: u32, fw: f32, f: FieldAttr, road: f
     // the same 1440p ceiling as procedural_terrain. A grazing footprint
     // can span many cells and would add folds the mesh already carries.
     let pixel = distance(pos, view.cam.xyz) * max(1.0, view.size.y / 1440.0) / max(view.cam.w, 1.0);
-    let cut = max(0.001, 17.0 * pixel);
+    // Match the near shelf cutoff in terrain_field. The fine bands
+    // stay in the normal even when the mesh has very small cells.
+    let shelf = smoothstep(0.80, 0.96, f.up) * smoothstep(0.0, 0.35, f.rock);
+    let cut = max(max(0.001, 17.0 * pixel), 0.5 * shelf);
     let steep = smoothstep(0.98, 0.76, f.up);
     let fold = mix(0.08, 0.23, steep) * (1.0 - road);
     let ridge = mix(1.7, 2.5, steep);
@@ -203,7 +206,9 @@ fn field_detail_relief(pos: vec3<f32>, seed: u32, fw: f32, f: FieldAttr, road: f
         if w > 0.0 {
             let n = fs_noised(q, seed + 10u + i);
             var k = f.rock;
-            var amplitude = da * 0.6;
+            // Replace the fine creases left off the shelf mesh with
+            // stronger normal detail at the same world coordinates.
+            var amplitude = da * (0.6 + select(0.0, 0.55 * shelf, wl <= 1.0));
             if i < 7u {
                 // Approximate mountain strength from slope for the 128 m
                 // ridge. The 64 and 32 m bands use signed noise. Centre

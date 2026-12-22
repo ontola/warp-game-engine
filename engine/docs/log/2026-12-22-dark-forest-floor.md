@@ -90,8 +90,19 @@ one side. Leaves now shine near openings and stay green deep in the forest.
 A Swiss and a default landscape did not change (mean difference below 0.01 of
 255).
 
-The cost of the light from sunlit spots and of the shine is not measured yet: a
-game was using the card.
+Speed, without and with the light from sunlit spots in turns, two runs each (GPU
+ms, median), both with shafts and shine:
+
+| quality | without | with |
+| --- | --- | --- |
+| high | 21.1, 20.9 | 21.2, 21.2 |
+| medium | 18.3, 18.7 | 19.1, 19.1 |
+| low | 16.0, 15.9 | 16.2, 16.2 |
+| high, moving 6 m/s | 21.6, 21.3 | 22.0, 21.5 |
+
+So 0.2 to 0.6 ms in the total. The `sun bounce` timer itself reads 0.01 ms, too
+little for what the pass does; do not trust it. The shine was not measured
+apart. `shade` with it (0.9 to 1.1 ms) is no slower than before it.
 
 ## Open
 

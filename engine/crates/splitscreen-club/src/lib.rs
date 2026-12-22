@@ -475,7 +475,7 @@ impl Client {
     }
     /// Loading progress shown in the lobby while a session prepares.
     pub fn notify_progress(&self, session: &str, percent: u32, text: &str) -> Result<(), String> {
-        self.send_json(json!({"type":"progress", "session":session, "percent":percent.min(100), "text":text}))
+        self.send_json(json!({"type":"progress", "session":session, "percent":percent.min(100), "label":text}))
     }
     pub fn notify_finished(&self, session: &str) -> Result<(), String> { self.send_json(json!({"type":"finished", "session":session})) }
     pub fn request_overlay(&self) -> Result<(), String> { self.send_json(json!({"type":"request_overlay"})) }
@@ -879,7 +879,7 @@ mod tests {
         receive.send(Incoming::Json(prepare(), Instant::now())).unwrap();
         client.loading(35, "starting the graphics card");
         let progress = sent.try_recv().unwrap();
-        assert_eq!((progress["type"].as_str(), progress["session"].as_str(), progress["text"].as_str()), (Some("progress"), Some("s1"), Some("starting the graphics card")));
+        assert_eq!((progress["type"].as_str(), progress["session"].as_str(), progress["label"].as_str()), (Some("progress"), Some("s1"), Some("starting the graphics card")));
         assert!(progress["percent"].as_u64().unwrap() < 100, "measured, below done");
         assert_eq!(client.state.phase, "idle", "read ahead, not handled");
         let mut prepared = false;

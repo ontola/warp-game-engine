@@ -394,6 +394,52 @@ local function markAbsent(masks, pop, buildings, index)
 	if bit>=0 and bit<3 then masks[id]=bit32.bor(masks[id] or 0,2^bit) end
 end
 
+-- A refresh samples and spaces hundreds of residents. The half that looks
+-- ahead only depends on their routes, so it runs on the two ticks before: one
+-- samples, one spaces. A refresh forced by an event finds no plan for its
+-- moment and does everything at once. Outside `pop`: saves never hold it.
+local INTERVAL=.40
+local planning=setmetatable({},{__mode="k"})
+local pathsEnd=setmetatable({},{__mode="k"})
+
+local function planAhead(pop,dt)
+	local plan=planning[pop]
+	if pop.selectionIn>2.5*dt then return end
+	local due=pop.elapsed+pop.selectionIn
+	if plan and math.abs(plan.due-due)<.5*dt then
+		if not plan.spaced then
+			spacing.solveAhead(plan.of)
+			plan.spaced=true
+		end
+		return
+	end
+	local of={}
+	local ahead=pop.selectionIn+INTERVAL
+	for _,c in pop.street do
+		local panicked=c.panic
+		if not c.path or not c.nextPos or not spacing.walker(c) or (panicked and panicked.exit) then continue end
+		local pos,yaw,pose,pace=c.pos,c.yaw,c.pose,c.pace
+		sample(pop,c,ahead)
+		of[c]={pos=c.pos,yaw=c.yaw,pace=if c.pose=="walk" then c.pace else 0,pose=c.pose,
+			panic=panicked,quiet=panicked and panicked.quiet,path=c.path}
+		c.pos,c.yaw,c.pose,c.pace=pos,yaw,pose,pace
+	end
+	spacing.collect(pop,of,INTERVAL)
+	planning[pop]={due=due,of=of}
+end
+
+-- The plans that still hold at the refresh they were made for, or nil.
+local function plansDue(pop,dt)
+	local plan=planning[pop]
+	planning[pop]=nil
+	if not plan or not plan.spaced or math.abs(plan.due-pop.elapsed)>.75*dt then return nil end
+	for c,p in plan.of do
+		if c.panic~=p.panic or (p.panic and p.panic.quiet~=p.quiet) or c.path~=p.path
+			or not spacing.walker(c) then plan.of[c]=nil end
+	end
+	return plan.of
+end
+
 function population.tick(pop, city, seats, dt, hour, interiors)
 	pop.elapsed += dt
 	pop.selectionIn -= dt
@@ -401,6 +447,11 @@ function population.tick(pop, city, seats, dt, hour, interiors)
 	local changed = localResidents(pop,interiors,city)
 	evacuation.tick(pop,city,interiors,seats,dt)
 	if changed or pop.selectionIn<=0 then
+		local plans=if changed then nil else plansDue(pop,dt)
+		planning[pop]=nil
+		-- Something may have postponed this refresh past the last paths.
+		local arrived=pathsEnd[pop] and math.abs(pathsEnd[pop]-pop.elapsed)<.75*dt
+		pathsEnd[pop]=pop.elapsed+INTERVAL
 		local windowAbsences = {}
 		for id,worker in pop.absentWorkers do
 			local expired
@@ -415,15 +466,27 @@ function population.tick(pop, city, seats, dt, hour, interiors)
 			if expired then pop.absentWorkers[id]=nil
 			else markAbsent(windowAbsences,pop,city.buildings,id) end
 		end
-		pop.selectionIn = .40
+		pop.selectionIn = INTERVAL
 		pop.streetRevision = (pop.streetRevision or 0)+1
 		for id, c in pop.residents do
-			if id <= pop.streetCount then
+			local plan=plans and plans[c]
+			-- A calm distant walker stands where its last path ended.
+			local carried=plan and arrived and not plan.panic and c.endPose and not pop.pedestrians.active[id]
+			if carried then
+				plan.carried=true
+				c.pos,c.yaw,c.dodge=c.nextPos,c.nextYaw,c.nextDodge
+				c.pose,c.pace=c.endPose,c.walkSpeed
+			end
+			if plan then
+				c.nextPos,c.nextYaw,c.nextPace,c.nextDodge=plan.pos,plan.yaw,plan.pace,plan.dodge
+				c.endPose=plan.pose
+			elseif id <= pop.streetCount then
 				sample(pop,c,pop.selectionIn)
 				c.nextPos, c.nextYaw = c.pos, c.yaw
 				c.nextPace=if c.pose=="walk" then c.pace else 0
+				c.endPose=c.pose
 			end
-			sample(pop,c)
+			if not carried then sample(pop,c) end
 			c.active = onShift(pop,id,c,hour,observers)
 			if c.building and (not c.active or c.panic or c.impact) then
 				markAbsent(windowAbsences,pop,city.buildings,id)
@@ -464,7 +527,7 @@ function population.tick(pop, city, seats, dt, hour, interiors)
 				profiles[id]=nil
 			end
 		end
-		spacing.refresh(pop,dt)
+		spacing.refresh(pop,dt,plans)
 		pop.pedestrians:select(pop.residents,observers,rank)
 		humans.distant("resident",pop.street,pop.pedestrians.active,pop.selectionIn)
 		for id,c in pop.residents do
@@ -476,6 +539,7 @@ function population.tick(pop, city, seats, dt, hour, interiors)
 	else
 		for id in pop.pedestrians.active do sample(pop,pop.residents[id]) end
 		spacing.tick(pop,dt)
+		planAhead(pop,dt)
 	end
 	pop.pedestrians:update(pop.residents)
 	reactions.tick(pop,observers)
