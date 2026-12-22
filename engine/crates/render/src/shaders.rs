@@ -265,8 +265,7 @@ impl GameFree {
     /// Whether `entry` may be made from the game-free module: it reaches no
     /// hook the game changed, and the texts differ.
     pub(crate) fn wants(&self, entry: &str) -> bool {
-        // Its game materials are written over, and the split draws no
-        // voxels, its only way to the styled lighting.
+        // Its game materials are written over.
         if self.game_surface && entry == "shade_full_surface" { return true; }
         self.text.is_some() && self.tables.hooks.get(entry).is_some_and(|r| !(r.surface && self.customised.surface)
             && !(r.glow && self.customised.glow) && !(r.lighting && self.customised.lighting))
@@ -811,7 +810,7 @@ mod game_free {
     const LIGHT: Hooks = Hooks { surface: false, glow: false, lighting: true };
     const GLOW_LIGHT: Hooks = Hooks { surface: false, glow: true, lighting: true };
     const ALL: Hooks = Hooks { surface: true, glow: true, lighting: true };
-    const SURFACE_LIGHT: Hooks = Hooks { surface: true, glow: false, lighting: true };
+    const SURFACE: Hooks = Hooks { surface: true, glow: false, lighting: false };
 
     #[test]
     fn shade_kernels_reach_these_hooks() {
@@ -823,13 +822,10 @@ mod game_free {
             ("shade_compact_light", GLOW_LIGHT), ("shade_compact_lamps", GLOW_LIGHT),
             ("shade_voxels", LIGHT),
             // The full split in stages: only the surface kernel runs the
-            // material (full_material, game_surface), only the light stage
-            // (full_light) the glow; the terms kernel shares the light
-            // stage's body, so it reaches the glow and styled light too.
-            // Styled light is reached by every kernel of full_pixel (its
-            // voxel pixels, shade_voxel).
-            ("shade_full_surface", SURFACE_LIGHT), ("shade_full_game_surface", Hooks { surface: true, glow: false, lighting: false }),
-            ("shade_full_terms", GLOW_LIGHT), ("shade_full_light", GLOW_LIGHT), ("shade_full_light_terms", GLOW_LIGHT),
+            // material (object_material, game_surface), only the light stage
+            // (full_light) the glow and the styled light.
+            ("shade_full_surface", SURFACE), ("shade_full_game_surface", SURFACE), ("shade_full_terrain_surface", NONE),
+            ("shade_full_terms", NONE), ("shade_full_light", GLOW_LIGHT), ("shade_full_light_terms", GLOW_LIGHT),
             ("shade", ALL), ("shade_simple", ALL), ("shade_compact", ALL), ("shade_compact_surface", ALL),
         ] {
             assert_eq!(t.get(entry), Some(&hooks), "{entry}");
@@ -950,7 +946,7 @@ mod game_free {
         assert_eq!(with_surface(&glow).customised(None), Hooks { surface: false, glow: true, lighting: false });
         let g = GameFree::new(&with_surface(&glow).shade(), base.shade(), with_surface(&glow).customised(None));
         assert!(g.wants("classify") && g.wants("shade_compact_ambient") && !g.wants("shade_compact_light") && g.wants("shade_voxels"));
-        assert!(!g.wants("shade_full_light") && !g.wants("shade_full_terms") && g.wants("shade_full_surface"));
+        assert!(!g.wants("shade_full_light") && g.wants("shade_full_terms") && g.wants("shade_full_surface"));
     }
 
     /// Every override each entry point of the game-free module can read
@@ -1001,7 +997,7 @@ mod game_free {
         assert!(features("shade").len() >= 16, "shade: {:?}", features("shade"));
         // The split kernels read only their own stage's features, a subset
         // of the unsplit kernel's.
-        for entry in ["shade_full_surface", "shade_full_terms", "shade_full_light", "shade_full_light_terms"] {
+        for entry in ["shade_full_surface", "shade_full_terrain_surface", "shade_full_terms", "shade_full_light", "shade_full_light_terms"] {
             assert!(features(entry).iter().all(|f| features("shade").contains(f)), "{entry}: {:?}", features(entry));
             assert!(features(entry).len() < features("shade").len(), "{entry}: {:?}", features(entry));
         }
@@ -1036,7 +1032,7 @@ mod game_free {
             let text = s.lighting(lighting.as_deref()).shade;
             let module = naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}: {}", game.display(), e.emit_to_string(&text)));
             let own = override_table(&module);
-            for entry in ["shade_full_surface", "shade_full_terms", "shade_full_light", "shade_full_light_terms"] {
+            for entry in ["shade_full_surface", "shade_full_terrain_surface", "shade_full_terms", "shade_full_light", "shade_full_light_terms"] {
                 assert_eq!(reads(&own, entry), reads(&base, entry), "{} {entry}", game.display());
             }
             texts += 1;
@@ -1044,21 +1040,39 @@ mod game_free {
         assert!(texts >= 4, "{texts}");
     }
 
+    /// The expressions of every function each of `entries` can call: what a
+    /// browser compiles, whatever the override constants switch off.
+    fn sizes<const N: usize>(source: &str, entries: [&str; N]) -> [usize; N] {
+        let module = naga::front::wgsl::parse_str(source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+        let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+            .validate(&module).unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+        entries.map(|entry| {
+            let (cut, _) = naga::back::pipeline_constants::process_overrides(&module, &info, Some((naga::ShaderStage::Compute, entry)), &Default::default()).unwrap();
+            cut.functions.iter().map(|(_, f)| f.expressions.len()).sum::<usize>() + cut.entry_points.iter().map(|e| e.function.expressions.len()).sum::<usize>()
+        })
+    }
+
     /// `shade_full_game_surface` is the shader a browser compiles for each
     /// game: it must not reach the engine's own materials, sky or voxels.
     #[test]
     fn the_game_surface_kernel_is_small() {
         let s = with_surface(&built_in_surface_with("vec3<f32>(1.0, 0.0, 0.0)"));
-        let module = naga::front::wgsl::parse_str(&s.shade()).unwrap();
-        let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap();
-        // The expressions of every function the entry can call.
-        let size = |entry: &str| {
-            let (cut, _) = naga::back::pipeline_constants::process_overrides(&module, &info, Some((naga::ShaderStage::Compute, entry)), &Default::default()).unwrap();
-            cut.functions.iter().map(|(_, f)| f.expressions.len()).sum::<usize>() + cut.entry_points.iter().map(|e| e.function.expressions.len()).sum::<usize>()
-        };
-        let (whole, game) = (size("shade_full_surface"), size("shade_full_game_surface"));
+        let [whole, game] = sizes(&s.shade(), ["shade_full_surface", "shade_full_game_surface"]);
         println!("surface kernel {whole} expressions, game surface kernel {game}");
         assert!(game * 3 < whole, "{game} of {whole}");
+    }
+
+    /// The kernels of the full split hold their own stage only: the light
+    /// kernel after a terms pass none of the shadow maps' and contact code,
+    /// the terms kernel no light, the terrain no objects.
+    #[test]
+    fn the_split_kernels_hold_their_own_stage() {
+        let [whole, surface, terrain, terms, light] = sizes(&Snapshot::read(None).unwrap().shade_game_free(),
+            ["shade", "shade_full_surface", "shade_full_terrain_surface", "shade_full_terms", "shade_full_light_terms"]);
+        println!("shade {whole} expressions: surface {surface}, terrain {terrain}, terms {terms}, light {light}");
+        for (name, size) in [("surface", surface), ("terrain", terrain), ("terms", terms), ("light", light)] {
+            assert!(size * 3 < whole * 2, "{name}: {size} of {whole}");
+        }
     }
 
     /// The game-free module validates on its own, and every kernel made
@@ -1072,12 +1086,10 @@ mod game_free {
             .validate(&module).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
         for entry in ["classify", "bake_sky_visibility", "fog_inject", "terrain_coarse", "rsm_gather", "rsm_filter1", "rsm_filter2", "rsm_filter4",
             "shade_compact_ambient", "shade_compact_light", "shade_compact_lamps", "shade_voxels",
-            "shade_full_terms", "shade_full_light", "shade_full_light_terms"] {
+            "shade_full_surface", "shade_full_terrain_surface", "shade_full_terms", "shade_full_light", "shade_full_light_terms"] {
             for light_tiles in [0.0, 1.0] {
                 let mut constants = naga::back::PipelineConstants::default();
                 constants.insert("LIGHT_TILES".into(), light_tiles);
-                let split = match entry { "shade_full_terms" => 3.0, "shade_full_light" | "shade_full_light_terms" => 2.0, _ => 0.0 };
-                constants.insert("SHADE_SPLIT".into(), split);
                 constants.insert("SHADE_DIAGNOSTICS".into(), 0.0);
                 naga::back::pipeline_constants::process_overrides(&module, &info, Some((naga::ShaderStage::Compute, entry)), &constants)
                     .unwrap_or_else(|e| panic!("{entry}: {e}"));

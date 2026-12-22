@@ -134,3 +134,34 @@ dropped the split. The split without the light loop is not measured there
 yet, and neither is an M5 Pro. To compare: `KERN_SPLIT_UNLIT=0` against the
 default in a scene without lamps, twice in alternating order, without the
 first 100 frames (`KERN_PIPELINE_LOG` shows when the pipelines are in).
+
+## Status 22 December 2026: terrain and cars
+
+`KERN_SPLIT_CLASSES` (on in a browser, off natively until a GPU A/B) splits
+scenes with cars, terrain, grass, tracks, a meadow or voxel trees (those in
+their own pass). Kernels: `shade_full_surface` (everything but terrain),
+`shade_full_terrain_surface`, `shade_full_terms`, `shade_full_light_terms`.
+There is no `SHADE_SPLIT` any more: each entry point calls only its own
+stage. `full_light` gets the sun shadow and contact terms from outside
+(`sun_shadows`, `contact_terms`), and `Lighting::debug` is a function of its
+own (`shade_diagnostics`).
+
+Expressions each kernel can reach (naga, what a browser has to compile):
+
+| Kernel | Before | Now |
+| --- | --- | --- |
+| `shade` (one kernel) | | 34196 |
+| surface | 21769 | 9025 |
+| terrain surface | | 11274 |
+| terms | | 8347 |
+| light after terms | | 18182 |
+
+No more memory: a car part has no albedo alpha and no emission of its own,
+terrain no albedo alpha and no coat, so their extra values go in those words
+(`store_full_surface`). A car part with the game's own surface would need
+both; a scene with one keeps the one-kernel shade.
+
+Pictures, lavapipe: neon-siege and dead-miles identical to the build before.
+Sideways (960x540, 16 frames) split against one kernel: mean difference
+0.05 of 255, 120 of 518400 pixels more than 2 off, 12 more than 8 off (glints on
+car edges), from the rounding of the stored surface.
