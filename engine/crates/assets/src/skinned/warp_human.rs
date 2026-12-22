@@ -683,6 +683,9 @@ impl Character {
                 face_style::build(&mut body, &mut indices, &worn);
             }
         }
+        if close_face {
+            round_eyes(&mut body, &mut indices, base_len, scale.x / scale.y);
+        }
         if person.garment().top == render::humans::Top::Pullover {
             sleeve::ease(&mut body[..base_len.0], &indices[..base_len.1], suited);
         }
@@ -784,9 +787,10 @@ impl Character {
                 // A fitted person's eyes are drawn into a free patch of
                 // their own face texture; others share the eye tile.
                 let ([cu, cv], half) = if close_face { warp_skin::EYE_PATCH } else { ([0.5; 2], 1.) };
+                let span = if close_face { warp_skin::EYE_SPAN } else { 0.46 };
                 [
-                    cu + (v.normal.x * 0.46).clamp(-0.499, 0.499) * half,
-                    cv - (v.normal.y * 0.46).clamp(-0.499, 0.499) * half,
+                    cu + (v.normal.x * span).clamp(-0.99, 0.99) * half,
+                    cv - (v.normal.y * span).clamp(-0.99, 0.99) * half,
                 ]
             } else if suited {
                 suit::cloth_uv(v)
@@ -808,6 +812,10 @@ impl Character {
             // The street hair shell catches unoccluded highlights. Close
             // heads use the shaded scalp under both CPU and GPU strands.
             if close_face && matches!(a.material, 13 | 20..=22) {
+                continue;
+            }
+            // round_eyes stands in for the body's own.
+            if close_face && a.material == 6 && (tri[0] as usize) < base_len.0 {
                 continue;
             }
             let tag = if close_face && a.material == 4 && warp_skin::neck([0, 1, 2].map(|i| &body[tri[i] as usize])) {
@@ -915,6 +923,10 @@ impl Character {
                     // brings its normal map (flat over the eyes).
                     surface.normal = Some(normal.clone());
                     surface.generated = Some(generate.clone());
+                    // Neither skin nor hair (the texture's alpha is 1 there),
+                    // but the shader knows an eye by this and its place in
+                    // the texture.
+                    surface.skin_hair = Some(SkinHair::PackedMask);
                 }
                 let mut remap = vec![u32::MAX; body.len()];
                 for index in &mut indices {
@@ -988,6 +1000,68 @@ pub(super) fn eye_midpoint(body: &[BodyVertex]) -> Vec3 {
         hi = hi.max(v.position);
     }
     (lo + hi) * 0.5
+}
+
+/// Round eyeballs over the first `of` vertices and indices of a body. Its own
+/// have some thirty vertices in view whose normals lie up to twelve degrees
+/// off: the iris and what mirrors in the eye came out with corners. `wide`:
+/// how much wider than high the skeleton makes a head (1: as modelled), which
+/// would draw the iris out to an oval.
+fn round_eyes(body: &mut Vec<BodyVertex>, indices: &mut Vec<u32>, of: (usize, usize), wide: f32) {
+    let wide = Vec3::new(wide, 1., wide);
+    const RINGS: u32 = 10;
+    const SPOKES: u32 = 28;
+    for left in [false, true] {
+        let own: Vec<BodyVertex> = body[..of.0].iter().filter(|v| v.material == 6 && (v.position.x > 0.) == left).copied().collect();
+        if own.is_empty() {
+            continue;
+        }
+        let (lo, hi) = own.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), v| (lo.min(v.position), hi.max(v.position)));
+        let centre = (lo + hi) * 0.5;
+        let mut reach: Vec<f32> = own.iter().map(|v| (v.position - centre) * wide).filter(|p| p.z > 0.).map(Vec3::length).collect();
+        reach.sort_by(f32::total_cmp);
+        let radius = reach[reach.len() / 2];
+        // As far out as the body's own surface that way, on which its lids
+        // rest: a true ball comes through the bags under old eyes.
+        let faces: Vec<[Vec3; 3]> = indices[..of.1].chunks_exact(3).map(|t| [0, 1, 2].map(|k| body[t[k] as usize]))
+            .filter(|t| t.iter().all(|v| v.material == 6 && (v.position.x > 0.) == left))
+            .map(|t| t.map(|v| (v.position - centre) * wide)).collect();
+        let out = |way: Vec3| faces.iter().filter_map(|&[a, b, c]| {
+            let sides = [a.cross(b).dot(way), b.cross(c).dot(way), c.cross(a).dot(way)];
+            let across = (b - a).cross(c - a);
+            (sides.iter().all(|s| *s >= 0.) || sides.iter().all(|s| *s <= 0.)).then(|| a.dot(across) / way.dot(across))
+                .filter(|r| r.is_finite() && *r > radius * 0.7)
+        }).fold(None, |far: Option<f32>, r| Some(far.map_or(r, |f| f.max(r)))).unwrap_or(radius);
+        let first = body.len() as u32;
+        for ring in 0..=RINGS {
+            // From where it looks to a little past its middle.
+            let (s, c) = (ring as f32 / RINGS as f32 * 1.7).sin_cos();
+            for spoke in 0..SPOKES {
+                let (y, x) = (spoke as f32 / SPOKES as f32 * std::f32::consts::TAU).sin_cos();
+                let normal = Vec3::new(x * s, y * s, c);
+                body.push(BodyVertex { position: normal * out(normal), normal, ..own[0] });
+            }
+        }
+        // Without the corners of that surface.
+        let rough: Vec<(Vec3, f32)> = body[first as usize..].iter().map(|v| (v.normal, v.position.length())).collect();
+        for v in &mut body[first as usize..] {
+            let (sum, weight) = rough.iter().fold((0., 0.), |(sum, weight), (n, r)| {
+                let w = (-n.distance_squared(v.normal) / (2. * 0.12 * 0.12)).exp();
+                (sum + w * r, weight + w)
+            });
+            v.position = centre + v.normal * (sum / weight) / wide;
+        }
+        for ring in 0..RINGS {
+            for spoke in 0..SPOKES {
+                let [a, b] = [spoke, (spoke + 1) % SPOKES].map(|k| first + ring * SPOKES + k);
+                let (c, d) = (a + SPOKES, b + SPOKES);
+                if ring > 0 {
+                    indices.extend([a, d, b]);
+                }
+                indices.extend([a, c, d]);
+            }
+        }
+    }
 }
 
 /// How far the skin at `p` (normalized units) goes with the jaw in speech.
@@ -1188,6 +1262,30 @@ mod fit_tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn close_eyes_are_round_where_the_skeleton_leaves_a_head_narrow() {
+        let person = Instance::person(6, Vec3::ZERO, 0., &Default::default());
+        let (mut body, mut indices) = person.fitted_mesh(false);
+        let of = (body.len(), indices.len());
+        let wide = Vec3::new(0.85, 1., 0.85);
+        round_eyes(&mut body, &mut indices, of, wide.x);
+        for left in [false, true] {
+            let eye: Vec<_> = body[of.0..].iter().filter(|v| (v.position.x > 0.) == left).collect();
+            assert_eq!(eye.len(), 11 * 28);
+            let centre = eye[0].position - Vec3::Z * eye.iter().map(|v| v.position.x - eye[0].position.x).fold(0., f32::max);
+            // The iris reaches as far to the side as up, as drawn.
+            let rim = |way: Vec3| eye.iter().filter(|v| v.normal.z > 0.88 && v.normal.z < 0.96 && v.normal.dot(way) > 0.25)
+                .map(|v| ((v.position - centre) * wide).dot(way) / v.normal.dot(way)).fold(0., f32::max);
+            let (side, up) = (rim(Vec3::X), rim(Vec3::Y));
+            assert!((side / up - 1.).abs() < 0.07, "{side} {up}");
+        }
+        for t in indices[of.1..].chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|k| &body[t[k] as usize]);
+            let across = (b.position - a.position).cross(c.position - a.position);
+            assert!(across.dot(a.normal + b.normal + c.normal) > 0.);
         }
     }
 

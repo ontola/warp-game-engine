@@ -519,6 +519,9 @@ pub(super) fn bilinear(image: &RgbaImage, u: f32, v: f32) -> [f32; 4] {
 /// Where the eyes are drawn in the face texture: a square the unwrap leaves
 /// free in a corner (centre and half size, in UV).
 pub(super) const EYE_PATCH: ([f32; 2], f32) = ([0.914, 0.086], 0.066);
+/// How far across the patch the eyeball's outline lies (1 is its edge). The
+/// shader finds the point of the eye from these (shade.wgsl `EYE_CENTRE`).
+pub(super) const EYE_SPAN: f32 = 0.94;
 
 /// Where a person's eyebrows grow and what the face texture holds there.
 #[derive(Clone, Copy)]
@@ -596,12 +599,14 @@ fn iris_color(traits: Traits) -> Vec3 {
 }
 
 /// One eye, looking out of the texture: `x`, `y` in -1..1 across the
-/// eyeball's front (its outline at 1/0.46, as the eye's UV maps it).
+/// eyeball's front, its outline at EYE_SPAN. Close to the camera
+/// shade.wgsl `eye_surface` puts the iris behind the cornea and adds what
+/// this is too coarse for.
 fn eye(x: f32, y: f32, traits: Traits) -> Vec3 {
     let seed = traits.seed;
-    // The iris is 0.49 of the eyeball's radius; the eye's UV shows 0.46 of
-    // the unit normal per half tile.
-    let r = x.hypot(y) / 0.46 / 0.49;
+    // The iris is 0.37 of the eyeball's radius.
+    let (x, y) = (x / EYE_SPAN, y / EYE_SPAN);
+    let r = x.hypot(y) / 0.37;
     let angle = y.atan2(x);
     let at = Vec3::new(angle.cos(), angle.sin(), 0.);
     // Fibres run from the pupil outward, in two layers.
@@ -619,18 +624,14 @@ fn eye(x: f32, y: f32, traits: Traits) -> Vec3 {
     // The white: not white. Warmer and pinker towards the corners, with a
     // few fine vessels.
     let p = Vec3::new(x, y, 0.);
-    let vessel = 1. - smooth(0.0, 0.10, noise(p * 4., 1., seed ^ 9).abs());
-    let edge = smooth(1.2, 2.2, r);
-    let mut white = Vec3::new(0.80, 0.77, 0.74).lerp(Vec3::new(0.76, 0.58, 0.54), 0.55 * edge);
-    white = white.lerp(Vec3::new(0.72, 0.36, 0.32), 0.22 * vessel * smooth(1.05, 1.6, r));
+    let vessel = 1. - smooth(0.0, 0.10, noise(p * 1.9, 1., seed ^ 9).abs());
+    let edge = smooth(1.15, 2.4, r);
+    let mut white = Vec3::new(0.76, 0.735, 0.71).lerp(Vec3::new(0.70, 0.50, 0.46), 0.6 * edge);
+    white = white.lerp(Vec3::new(0.72, 0.36, 0.32), 0.22 * vessel * smooth(1.05, 2.0, r));
     // The rim of the iris is soft: the cornea's edge overlaps the white.
     // The upper lid and its lashes shade the top of the eye.
-    let lid = 1. - 0.5 * smooth(0.02, 0.30, -y);
-    let c = iris.lerp(white, smooth(0.96, 1.10, r)) * lid;
-    // A small soft studio reflection in the existing cornea patch. The
-    // renderer still supplies directional specular on the animated globe.
-    let glint = smooth(0.048, 0.009, (x + 0.060).hypot(y + 0.067));
-    c.lerp(Vec3::splat(0.98), glint * 0.78)
+    let lid = 1. - 0.5 * smooth(0.04, 0.65, -y);
+    iris.lerp(white, smooth(0.95, 1.08, r)) * lid
 }
 
 /// Draw the eye into its patch of the face texture.
@@ -726,7 +727,7 @@ impl FacePaint<'_> {
             for y in start.max(1)..stop.min(size - 1) {
                 for x in 1..size - 1 {
                     let i = (y - first) * size + x;
-                    normal.put_pixel(x as u32, y as u32, surface_normal(texels, &heights, i, size, self.cut));
+                    normal.put_pixel(x as u32, y as u32, surface_normal(texels, &heights, i, size, self.cut, lid_travel));
                 }
             }
         }
@@ -778,9 +779,16 @@ impl FacePaint<'_> {
             let beard = whiskers.painted(t.p, lips);
             color = color.lerp(whiskers.color * 255., beard);
             painted[3] *= 1. - 0.6 * beard;
+            // The lower lid's edge against the eye is wet and pink.
+            let at = t.p * 1000.;
+            let wet = smooth(0.45, 0.70, t.n.y) * smooth(-13., -10., at.y) * smooth(3., 0., at.y) * smooth(18., 21., at.x.abs())
+                * smooth(48., 45., at.x.abs()) * smooth(1., 4., at.z);
+            let under = lid_underside(t, lid_travel);
+            color *= Vec3::ONE - Vec3::new(0.02, 0.24, 0.24) * wet.max(0.5 * under);
+            shine += (1. - shine) * wet;
             // Lashes: a dark, broken line along the rim of the
             // upper lid, which travels furthest in a blink.
-            let rim = smooth(0.80, 0.96, t.lid / lid_travel);
+            let rim = smooth(0.80, 0.96, t.lid / lid_travel) * (1. - under);
             if traits.makeup {
                 // Follow the moving upper lid and the painted lip pigment.
                 // No extra layer, mesh or per-frame material state.
@@ -801,9 +809,15 @@ impl FacePaint<'_> {
     }
 }
 
+/// How much of a point is the underside of the upper lid, two millimetres
+/// deep, against the eye.
+fn lid_underside(t: &Texel, lid_travel: f32) -> f32 {
+    smooth(-0.35, -0.65, t.n.y) * smooth(0.08, 0.3, t.lid / lid_travel)
+}
+
 /// Tangent-space normal from relief along u and the image rows, using the
 /// true distance between neighbouring texels on the face.
-fn surface_normal(texels: &[Option<Texel>], height: &[[f32; 2]], i: usize, size: usize, cut: &super::warp_hair::Cut) -> image::Rgba<u8> {
+fn surface_normal(texels: &[Option<Texel>], height: &[[f32; 2]], i: usize, size: usize, cut: &super::warp_hair::Cut, lid_travel: f32) -> image::Rgba<u8> {
     let at = |i: usize| texels[i].as_ref().map(|t| (t.p, height[i][0]));
     let slope = |a: Option<(Vec3, f32)>, b: Option<(Vec3, f32)>| match (a, b) {
         (Some((pa, ha)), Some((pb, hb))) => {
@@ -823,7 +837,10 @@ fn surface_normal(texels: &[Option<Texel>], height: &[[f32; 2]], i: usize, size:
     // skin is. 0 where hair stands over it: that scalp is in
     // the hair's shade and reflects neither sun nor sky. At the
     // hairline the skin is in plain view and still skin.
-    let bare = texels[i].as_ref().map_or(1., |t| 1. - cut.under(t.p) * smooth(0.002, 0.012, cut.top));
+    // The underside of the upper lid sees little but the eye below it.
+    let bare = texels[i].as_ref().map_or(1., |t| {
+        (1. - cut.under(t.p) * smooth(0.002, 0.012, cut.top)) * (1. - 0.6 * lid_underside(t, lid_travel))
+    });
     image::Rgba([r, g, b, (bare * (0.5 + 0.49 * height[i][1]) * 255.) as u8])
 }
 

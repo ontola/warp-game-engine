@@ -279,6 +279,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
 - [Warp Humans middle age and old age, 19 November](2026-11-19-warp-humans-ageing.md)
 - [Warp Humans shine through an afro, 20 November](2026-11-20-warp-humans-scalp-shine.md)
 - [Warp Humans hair shadow, 20 November](2026-11-20-warp-humans-hair-shadow.md)
+- [Warp Humans: round, clear eyes, 22 December](2026-12-22-warp-humans-eyes.md)
 - [Warp Humans: brows, lashes and sharp skin, 22 December](2026-12-22-warp-humans-brows.md)
 - [Warp Humans: skin that is less smooth, 22 December](2026-12-22-warp-humans-skin.md)
 - [Warp Humans: a mouth with teeth, 22 December](2026-12-22-warp-humans-mouth.md)
