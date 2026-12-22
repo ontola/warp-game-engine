@@ -184,7 +184,8 @@ const SUN_SHARE:f32=.25;
     let towards=vec3<f32>(cam.vp[0].z,cam.vp[1].z,cam.vp[2].z);
     let projected=cross(towards,tangent);
     let across=projected*inverseSqrt(max(dot(projected,projected),1.e-12));
-    let radius=max(f.radius*length(g.fit[1].xyz),.5/cam.focal)*step(1.e-6,dot(tangent,tangent));
+    // A lash a texel wide would darken the whole hollow under the eye.
+    let radius=max(f.radius*length(g.fit[1].xyz),.5/cam.focal)*step(1.e-6,dot(tangent,tangent))*select(1.,0.,own.part==2u);
     return cam.vp*vec4<f32>(world.xyz+lag+across*(f.side*radius),1.);
 }
 struct StrandOut {
