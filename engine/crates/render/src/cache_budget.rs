@@ -13,7 +13,8 @@ const MIB: u64 = 1024 * 1024;
 // blocks; at 1.5 GB (and mips beside the blocks) its starts evicted each
 // other and rebuilt every layer (20 December 2026).
 pub(crate) static TEXTURES: Budget = Budget::new("mips", 6 * 1024 * MIB);
-pub(crate) static PIPELINES: Budget = Budget::new("wgpu-cache", 512 * MIB);
+// One blob per program (pipeline_cache.rs), each at most 128 MB.
+pub(crate) static PIPELINES: Budget = Budget::new("wgpu-cache", 1536 * MIB);
 
 pub(crate) struct Budget {
     extension: &'static str,

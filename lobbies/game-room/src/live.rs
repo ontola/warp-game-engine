@@ -176,6 +176,7 @@ pub struct Lobby {
     jukebox_gone: bool,
     visit_shown: bool,
     pub(crate) holds: HashMap<String, (String, f32)>,
+    pub(crate) crossfade: crate::lobby::Crossfade,
     pub(crate) station_cooldown: HashMap<String, f64>,
     pub(crate) pickup_cooldown: f64,
     pub(crate) item_presses: HashMap<u32, (world::Kind, Vec3, f32)>,
@@ -234,8 +235,9 @@ pub struct Lobby {
     pub embedded: Option<crate::embed::Embedded>,
 }
 
-/// Width of every prompt screen in the live lobby.
-pub(crate) const PROMPT_WIDTH: u32 = 1024;
+/// Width of every prompt screen in the live lobby: the jukebox's four
+/// buttons fit.
+pub(crate) const PROMPT_WIDTH: u32 = 1280;
 /// The room's button prompts drawn this much bigger than built (they read
 /// small on a laptop).
 pub(crate) const PROMPT_SCALE: f32 = 1.3;
@@ -299,7 +301,9 @@ impl Lobby {
     }
 
     pub fn connect_with(options: Options, config: splitscreen_club::lobby::Config) -> Result<Self, String> {
-        Self::build(options, Some(splitscreen_club::lobby::Lobby::connect(config)))
+        let client = splitscreen_club::lobby::Lobby::connect(config);
+        client.loading("setting up the room");
+        Self::build(options, Some(client))
     }
 
     fn build(options: Options, client: Option<splitscreen_club::lobby::Lobby>) -> Result<Self, String> {
@@ -334,7 +338,7 @@ impl Lobby {
             mood: Mood::default(), animated, time: 0.0, load_error: None, since_paint: 0.0, screens_dirty: true, local: vec![], bots: HashMap::new(), rng: Pcg::new(42), uploaded: false, sound: None, sound_tried: false,
             props: props.expect("props"), board: board.expect("board"), events: vec![], controllers: HashMap::new(), held: HashMap::new(), input_blocked: HashSet::new(), menus: HashMap::new(),
             pending_leaves: HashMap::new(),
-            bench: vec![], phones: vec![], lost_since: HashMap::new(), toasts: vec![], unjoined: HashMap::new(), table: Default::default(), jukebox_gone: false, visit_shown: false, holds: HashMap::new(), station_cooldown: HashMap::new(),
+            bench: vec![], phones: vec![], lost_since: HashMap::new(), toasts: vec![], unjoined: HashMap::new(), table: Default::default(), jukebox_gone: false, visit_shown: false, holds: HashMap::new(), crossfade: Default::default(), station_cooldown: HashMap::new(),
             pickup_cooldown: 0.0, item_presses: HashMap::new(), pressed_flash: HashMap::new(), claims: HashMap::new(), pop_box: None, featured_visible: false,
             bumpers_visible: false, display_active: None, had_focus: false, switch_keys_at: -10.0, display_at: web_time::Instant::now(), beta_seen: HashMap::new(), beta_told: HashSet::new(), quit: false, web_tx, web_rx, links_due: 0.0, last_queue: vec![], featured, bumpers, key_dips: vec![0.0; keyboard.len()], keyboard, key_hop: 99.0, keyboard_shown: false, join_with: JoinWith::Pad, key_activity: 0.0, deeper, catalog: Default::default(), visit: Default::default(), card: Default::default(), notice: None, notice_pressed: vec![], hud_size: [1920, 1080], mouse: Default::default(), embedded: None,
         };
@@ -791,6 +795,7 @@ impl Lobby {
         self.remove_lost(delta);
         self.update_sleep();
         self.update_holds();
+        self.update_crossfade(delta);
         self.mood.pad_activity = (self.mood.pad_activity - delta).max(0.0);
         self.key_activity = (self.key_activity - delta).max(0.0);
         self.mood.pad_hop += delta;
@@ -822,6 +827,10 @@ impl Lobby {
 
 impl Game for Lobby {
     fn local_players(&self) -> usize { self.local.len() }
+
+    /// The shell's steps, for the launcher's loading screen (the desktop
+    /// lobby; the browser and Android hosts have no client).
+    fn loading(&mut self, _percent: u32, step: &str) { if let Some(c) = &self.client { c.loading(step); } }
 
     /// 60 fps at (nearly) full resolution in a browser and on a phone.
     /// Chasing 120 dropped the room to 722 of 1200 lines and read blurry
@@ -881,6 +890,7 @@ impl Game for Lobby {
         if !self.uploaded || frame.renderer().is_none() {
             self.sheets_dirty = true;
             frame.set_scene(&self.stage.scene, &self.stage.light);
+            if let Some(c) = &self.client { c.loading("furnishing the room"); }
             let mut screen = Screen::new(frame.gpu)?;
             self.stage.upload(frame.gpu, frame.renderer().unwrap(), &mut screen)?;
             self.props.renderer_ready(frame.gpu, frame.renderer().unwrap())?;
@@ -894,7 +904,7 @@ impl Game for Lobby {
             self.sound_tried = true;
             self.sound = crate::sound::RoomSound::open().map_err(|e| eprintln!("room sound: {e}")).ok();
         }
-        crate::sound::drawn();
+        if let Some(s) = &mut self.sound { s.frame(self.time); }
         for e in std::mem::take(&mut self.events) {
             self.props.event(&e);
             if let Some(s) = &mut self.sound { s.event(&e, self.time); }

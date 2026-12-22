@@ -1,6 +1,10 @@
 //! Application-owned wgpu pipeline blobs. Vulkan only; never import raw Vulkan
 //! data or third-party caches. The driver keys entries by shader + pipeline state,
 //! so shader edits add new entries rather than incorrectly reusing old programs.
+//! Each program has its own blob. They shared one until 22 December 2026: every
+//! build of every game added to it, a Vulkan cache never drops an entry, and at
+//! MAX_BYTES new pipelines were silently never saved again. On the ManCave the
+//! blob was 22 KB short of that and the Game Room compiled for 50 s.
 //! A loaded blob is NOT evidence of a per-pipeline hit (wgpu exposes no hit count).
 use sha2::{Digest, Sha256};
 use std::{fs::{self, File, OpenOptions}, io::{self, Read, Write, BufReader, BufWriter},
@@ -61,7 +65,7 @@ pub(crate) struct Cache {
 impl Cache {
     pub fn new(device: &wgpu::Device, info: &wgpu::AdapterInfo) -> Self {
         let enabled = !crate::switches::PIPELINE_CACHE.off();
-        let key = compatibility_key(info, implementation_fingerprint());
+        let key = compatibility_key(info, implementation_fingerprint(), program());
         let supported = key.is_some() && device.features().contains(wgpu::Features::PIPELINE_CACHE);
         let directory = if enabled && supported { cache_directory() } else { None };
         let mut profile = Profile { enabled, supported, active:false, blob_state:if !enabled {"disabled"} else if !supported {"unsupported"} else {"no_directory"},
@@ -102,8 +106,8 @@ impl Cache {
                 profile.blob_state="device_error";None
             } else {profile.active=true;Some(cache)}
         } else {None};
-        eprintln!("pipeline cache: enabled={} supported={} active={} blob={} bytes={} (driver hits not observable)",
-            profile.enabled,profile.supported,profile.active,profile.blob_state,profile.loaded_bytes);
+        eprintln!("pipeline cache: program={} enabled={} supported={} active={} blob={} bytes={} (driver hits not observable)",
+            program(),profile.enabled,profile.supported,profile.active,profile.blob_state,profile.loaded_bytes);
         Self {handle,directory,key,requests:AtomicU64::new(0),state:Mutex::new(State {profile,saved_requests:0,saved_digest})}
     }
 
@@ -123,7 +127,15 @@ impl Cache {
                 let start=Instant::now();let data=handle.get_data();
                 state.profile.extract_cpu_ms+=start.elapsed().as_secs_f64()*1000.;
                 if let Some(data)=data {
-                    if data.is_empty() || data.len() as u64>MAX_BYTES {state.profile.save_state="size_rejected";}
+                    if data.is_empty() {state.profile.save_state="size_rejected";}
+                    else if data.len() as u64>MAX_BYTES {
+                        // Mostly pipelines of older builds, which cannot be
+                        // taken out: the next start begins an empty blob (one
+                        // slow start) instead of never saving again.
+                        state.profile.save_state="size_rejected";state.saved_requests=requested;
+                        eprintln!("pipeline cache: {} is full ({} of {MAX_BYTES} bytes); starting over at the next start",program(),data.len());
+                        discard(directory,key);
+                    }
                     else {
                         let start=Instant::now();let digest:[u8;32]=Sha256::digest(&data).into();
                         if state.saved_digest==Some(digest) {state.profile.save_state="unchanged";state.saved_requests=requested;}
@@ -139,6 +151,19 @@ impl Cache {
             }
         }
         state.profile.clone()
+    }
+}
+
+/// The blob's owner: the executable's name, the same for every build of it.
+fn program() -> &'static str {
+    static VALUE:OnceLock<String>=OnceLock::new();
+    VALUE.get_or_init(|| std::env::current_exe().ok()
+        .and_then(|p|p.file_stem().map(|s|s.to_string_lossy().to_lowercase())).unwrap_or_default())
+}
+
+fn discard(directory:&Path,key:Key) {
+    if let Err(e)=fs::remove_file(directory.join(key.filename())) && e.kind()!=io::ErrorKind::NotFound {
+        eprintln!("pipeline cache: could not remove the full blob: {e}");
     }
 }
 
@@ -173,9 +198,10 @@ fn implementation_fingerprint() -> &'static [u8;32] {
     })
 }
 
-fn compatibility_key(info:&wgpu::AdapterInfo, implementation:&[u8;32]) -> Option<Key> {
+fn compatibility_key(info:&wgpu::AdapterInfo, implementation:&[u8;32], program:&str) -> Option<Key> {
     let base=wgpu::util::pipeline_cache_key(info)?;
-    let mut hash=Sha256::new();hash.update(implementation);hash.update(base.as_bytes());
+    let mut hash=Sha256::new();hash.update(implementation);
+    hash.update((program.len() as u64).to_le_bytes());hash.update(program.as_bytes());hash.update(base.as_bytes());
     // Exact driver information, device/subgroup details, and backend. wgpu's
     // own header additionally checks driver pipelineCacheUUID during import.
     hash.update(format!("{info:?}").as_bytes());Some(Key(hash.finalize().into()))
@@ -237,14 +263,15 @@ mod tests {
         transient_saves_memory:None,limit_bucket:None}}
     #[test]
     fn pipeline_cache_key_separates_driver_device_backend_and_implementation() {
-        let a=adapter();let key=compatibility_key(&a,&[1;32]).unwrap();
-        assert_eq!(Some(key),compatibility_key(&a.clone(),&[1;32]));
-        assert_ne!(Some(key),compatibility_key(&a,&[2;32]));
+        let a=adapter();let key=compatibility_key(&a,&[1;32],"room").unwrap();
+        assert_eq!(Some(key),compatibility_key(&a.clone(),&[1;32],"room"));
+        assert_ne!(Some(key),compatibility_key(&a,&[2;32],"room"));
+        assert_ne!(Some(key),compatibility_key(&a,&[1;32],"spellstorm"),"every program its own blob");
         for changed in [wgpu::AdapterInfo {driver_info:"2.0".into(),..a.clone()},
             wgpu::AdapterInfo {device:3,..a.clone()},wgpu::AdapterInfo {vendor:4,..a.clone()}] {
-            assert_ne!(Some(key),compatibility_key(&changed,&[1;32]));
+            assert_ne!(Some(key),compatibility_key(&changed,&[1;32],"room"));
         }
-        assert_eq!(None,compatibility_key(&wgpu::AdapterInfo {backend:wgpu::Backend::Dx12,..a},&[1;32]));
+        assert_eq!(None,compatibility_key(&wgpu::AdapterInfo {backend:wgpu::Backend::Dx12,..a},&[1;32],"room"));
     }
     #[test]
     fn pipeline_cache_envelope_rejects_mutation_truncation_trailing_and_wrong_key() {
@@ -263,6 +290,16 @@ mod tests {
         let file=File::create(&path).unwrap();file.set_len(MAX_BYTES+HEADER_BYTES+1).unwrap();
         assert_eq!(read_entry(&path,key),Err(ReadFailure::Corrupt));
         assert_eq!(read_entry(&dir.0.join("absent"),key),Err(ReadFailure::Missing));
+    }
+    #[test]
+    fn pipeline_cache_full_blob_goes_and_the_next_start_saves_again() {
+        let dir=TestDir::new();let (key,other)=(Key([8;32]),Key([9;32]));
+        save(&dir.0,key,b"full");save(&dir.0,other,b"other");
+        discard(&dir.0,key);discard(&dir.0,key);
+        assert_eq!(read_entry(&dir.0.join(key.filename()),key),Err(ReadFailure::Missing));
+        save(&dir.0,key,b"fresh");
+        assert_eq!(read_entry(&dir.0.join(key.filename()),key).unwrap(),b"fresh");
+        assert_eq!(read_entry(&dir.0.join(other.filename()),other).unwrap(),b"other");
     }
     #[test]
     fn pipeline_cache_atomic_publication_replaces_and_survives_competing_writers() {

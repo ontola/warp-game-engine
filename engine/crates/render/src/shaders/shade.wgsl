@@ -3509,6 +3509,12 @@ fn classify(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invoca
 // kernel. One kernel spilled 3 KiB of registers a thread on an M5 Pro
 // (27 November 2026).
 override SHADE_SPLIT: u32 = 0u;
+// KERN_SPLIT_GAME_SURFACE: `shade_full_surface` comes from the game-free
+// module and is the same pipeline for every game; `shade_full_game_surface`
+// then writes the pixels of the game's own materials (SURFACE) over it, and
+// calls nothing it does not need (`game_pixel`, `game_material`).
+// GAME_PIXELS: that kernel, in the code both share.
+override GAME_PIXELS: bool = false;
 // The surface kernel's result: the surface in surface_out (rgba32uint, see
 // `shade_full_surface`), its emission as a buffer, not a fifth storage
 // texture (WebGPU allows 4).
@@ -3586,8 +3592,18 @@ fn shade(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) li
 @compute @workgroup_size(8, 8)
 fn shade_full_surface(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>, @builtin(local_invocation_index) local:u32) {
     let g = full_pixel(wid, lid, local);
-    if !g.ok { return; }
-    let s = full_material(g);
+    if g.ok { store_full_surface(g, full_material(g)); }
+}
+
+// The game's own materials over what `shade_full_surface` stored
+// (GAME_PIXELS, made from the game's module).
+@compute @workgroup_size(8, 8)
+fn shade_full_game_surface(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+    let g = game_pixel(wid, lid);
+    if g.ok { store_full_surface(g, game_material(g)); }
+}
+
+fn store_full_surface(g: FullPixel, s: FullSurface) {
     if SHADE_PROBE == 3u { textureStore(out_hdr,g.px,vec4<f32>(min(s.base,vec3<f32>(65504.0)),1.0)); return; }
     textureStore(surface_out, g.px, vec4<u32>(pack2x16float(s.base.rg), pack2x16float(vec2<f32>(s.base.b, s.tex_alpha)),
         pack2x16snorm(oct_encode(s.n)), pack4x8unorm(vec4<f32>(s.rough, s.metal, s.occlusion * s.bark_ao, s.gloss))));
@@ -3702,6 +3718,31 @@ fn full_pixel(wid: vec3<u32>, lid: vec3<u32>, local: u32) -> FullPixel {
         if !VOXEL_PASS { shade_voxel(px, size, dir, depth); }
         return out;
     }
+    return pixel_point(px, size, ndc, dir, depth, id);
+}
+
+// `full_pixel` for the game's own materials only (`shade_full_game_surface`):
+// no sky, no voxels, so none of their code is in that kernel. A browser's
+// compiler goes through all a kernel can call, run or not.
+fn game_pixel(wid: vec3<u32>, lid: vec3<u32>) -> FullPixel {
+    var none: FullPixel;
+    let gid = wid.xy * 8u + lid.xy;
+    let size = vec2<u32>(view.size.xy);
+    if any(gid >= size) { return none; }
+    let px = vec2<i32>(gid);
+    let depth = textureLoad(depth_tex, px, 0);
+    if depth <= 0.0 { return none; }
+    let id = textureLoad(vis_tex, px, 0).r;
+    // TERRAIN + SURFACE is the engine's terrain, not the game's surface.
+    if (material(clusters[visible[id >> 7u].y].material).flags & (32768u | 2u)) != 32768u { return none; }
+    let ndc = vec2<f32>((f32(gid.x) + 0.5) / view.size.x * 2.0 - 1.0, 1.0 - (f32(gid.y) + 0.5) / view.size.y * 2.0);
+    let far = view.inv_view_proj * vec4<f32>(ndc, 1e-4, 1.0);
+    return pixel_point(px, size, ndc, normalize(far.xyz / far.w - view.cam.xyz), depth, id);
+}
+
+// The point under the pixel `px` on the triangle `id` (vis_tex).
+fn pixel_point(px: vec2<i32>, size: vec2<u32>, ndc: vec2<f32>, dir: vec3<f32>, depth: f32, id: u32) -> FullPixel {
+    var out: FullPixel;
     let vis = visible[id >> 7u];
     let tri = id & 127u;
     let cl = clusters[vis.y];
@@ -3757,7 +3798,7 @@ fn full_pixel(wid: vec3<u32>, lid: vec3<u32>, local: u32) -> FullPixel {
     if SHADE_PROBE == 12u { m.layer = -1; m.flags = (m.flags & 0xc0000009u) | 1024u; }
     skin_facet_slack = 0.0;
     skin_facet_reach = 0.0;
-    if FEATURE_SKIN_HAIR && (m.flags & 0x40000000u) != 0u {
+    if FEATURE_SKIN_HAIR && !GAME_PIXELS && (m.flags & 0x40000000u) != 0u {
         let outward = geo_n * select(-1.0, 1.0, dot(geo_n, n) >= 0.0);
         let facing = dot(outward, light.sun_dir.xyz);
         var turn = 0.0;
@@ -4096,12 +4137,7 @@ fn full_material(g: FullPixel) -> FullSurface {
     var car_debug = vec3<f32>(0.0);
     var surface_emit = vec3<f32>(0.0);
     if (mat_flags & 32768u) != 0u {
-        var local = vec3<f32>(0.0);
-        for (var k = 0u; k < 3u; k++) { local += pos_of(vi[k]) * w[k]; }
-        let corner = array<vec2<f32>, 3>(vec2<f32>(vertex_f32(vi[0] + 6u), vertex_f32(vi[0] + 7u)),
-            vec2<f32>(vertex_f32(vi[1] + 6u), vertex_f32(vi[1] + 7u)), vec2<f32>(vertex_f32(vi[2] + 6u), vertex_f32(vi[2] + 7u)));
-        let si = SurfaceIn(u32(max(-2 - source_layer(mat_layer), 0)), vis.x, p, local, n, dir, vec3<f32>(b0, b1, b2),
-            corner[0], corner[1], corner[2], fp.dx, fp.dy, m.tint, rough_m, metal, m.scale, light.anim.x);
+        let si = surface_in_at(g, n, rough_m, metal);
         // TERRAIN + SURFACE: the engine's procedural terrain, not the game's.
         var so: SurfaceOut;
         if SHADE_CLASS != 2u && (mat_flags & 2u) != 0u {
@@ -4144,6 +4180,34 @@ fn full_material(g: FullPixel) -> FullSurface {
         glint = cs.glint;
         car_debug = cs.debug;
     }
+    return finish_material(g, FullSurface(base, tex_alpha, n, rough_m, metal, orm.x, bark_ao, gloss, surface_emit, coat, coat_rough, coat_n, glint, car_debug, meadow_ground_sky), car != 0u);
+}
+
+// What the game's `game_surface` reads at the point `g`.
+fn surface_in_at(g: FullPixel, n: vec3<f32>, rough: f32, metal: f32) -> SurfaceIn {
+    let vi = g.vi;
+    let w = g.bary;
+    let local = pos_of(vi[0]) * w.x + pos_of(vi[1]) * w.y + pos_of(vi[2]) * w.z;
+    let corner = array<vec2<f32>, 3>(vec2<f32>(vertex_f32(vi[0] + 6u), vertex_f32(vi[0] + 7u)),
+        vec2<f32>(vertex_f32(vi[1] + 6u), vertex_f32(vi[1] + 7u)), vec2<f32>(vertex_f32(vi[2] + 6u), vertex_f32(vi[2] + 7u)));
+    return SurfaceIn(u32(max(-2 - source_layer(g.m.layer), 0)), g.vis.x, g.p, local, n, g.dir, w,
+        corner[0], corner[1], corner[2], fp.dx, fp.dy, g.m.tint, rough, metal, g.m.scale, light.anim.x);
+}
+
+// `full_material` for a pixel of `game_pixel`: the game's surface, then the
+// same wounds and weather.
+fn game_material(g: FullPixel) -> FullSurface {
+    let so = game_surface(surface_in_at(g, g.n, g.m.roughness, g.m.metal));
+    let coat = select(0.0, 1.0, (g.m.flags & 32u) != 0u);
+    return finish_material(g, FullSurface(so.albedo, 1.0, so.normal, so.rough, so.metal, 1.0, 1.0, 1.0, so.emission,
+        coat, 0.04, so.normal, vec3<f32>(0.0), vec3<f32>(0.0), 1.0), ((g.m.flags >> 16u) & 0x3fffu) != 0u);
+}
+
+// The last of every material: wounds, then moss, wet and snow.
+fn finish_material(g: FullPixel, made: FullSurface, car: bool) -> FullSurface {
+    let inst = g.inst; let vi = g.vi; let p = g.p; let surface_n = g.n; let mat_flags = g.m.flags;
+    let b0 = g.bary.x; let b1 = g.bary.y; let b2 = g.bary.z;
+    var base = made.base; var n = made.n; var rough_m = made.rough; var metal = made.metal; var coat = made.coat;
     // Wounds (instance bits 27..31): wet blood stains in the body's own
     // space, spreading from a few blotches to most of it.
     let wounds = f32(inst.flags >> 27u) / 31.0;
@@ -4162,8 +4226,8 @@ fn full_material(g: FullPixel) -> FullSurface {
     // Weathering layers (material_maps.rs): moss always, wet and snow by
     // Lighting::wetness and Lighting::snow. Roads and verges keep their own wet look;
     // cars, skin, hair, lava and emissive surfaces take none.
-    if (mat_flags & (4u | 1024u | 4096u | 0xc0000000u)) == 0u && car == 0u {
-        let wx = material_weather(cl_material);
+    if (mat_flags & (4u | 1024u | 4096u | 0xc0000000u)) == 0u && !car {
+        let wx = material_weather(g.cl_material);
         // The road-side terrain (TERRAIN without SURFACE) has its own wet look.
         let wet = select(light.fog.w * wx.x, 0.0, (mat_flags & 32770u) == 2u);
         let snow = light.sh[0].w * wx.y;
@@ -4171,7 +4235,7 @@ fn full_material(g: FullPixel) -> FullSurface {
             let up = surface_n.y;
             let grain = vnoise(p.xz * 2.3 + vec2<f32>(p.y * 1.7, 0.0)) * 0.65 + vnoise(p.xz * 9.1 - vec2<f32>(0.0, p.y * 5.3)) * 0.35;
             // Moss: upward and sheltered faces, broken up by the grain.
-            let moss = wx.z * smoothstep(0.1, 0.6, up + (grain - 0.5) * 0.9) * smoothstep(0.0, 0.35, orm.x);
+            let moss = wx.z * smoothstep(0.1, 0.6, up + (grain - 0.5) * 0.9) * smoothstep(0.0, 0.35, made.occlusion);
             if moss > 0.0 {
                 let moss_col = mix(vec3<f32>(0.035, 0.06, 0.012), vec3<f32>(0.10, 0.13, 0.03), grain);
                 base = mix(base, moss_col, moss);
@@ -4199,7 +4263,9 @@ fn full_material(g: FullPixel) -> FullSurface {
             }
         }
     }
-    return FullSurface(base, tex_alpha, n, rough_m, metal, orm.x, bark_ao, gloss, surface_emit, coat, coat_rough, coat_n, glint, car_debug, meadow_ground_sky);
+    var out = made;
+    out.base = base; out.n = n; out.rough = rough_m; out.metal = metal; out.coat = coat;
+    return out;
 }
 
 // Light the surface `s` at the point `g` and write the pixel; with

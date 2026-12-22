@@ -632,3 +632,48 @@ fn the_pages_notice_is_a_card_under_the_controller_card_with_buttons() {
     lobby.update(1.0 / 60.0);
     assert_eq!(lobby.notice_pressed, vec!["b1".to_string()], "a click goes back to the page");
 }
+
+/// Holding X at the jukebox fades from both in full to music only, and the
+/// next hold back; without a track or on a host that can't, X does nothing.
+#[test]
+fn holding_x_at_the_jukebox_crossfades() {
+    let party = json!({
+        "players": [{"id": "p0", "name": "Sanne", "color": "#e36c76"}],
+        "seats": [{"index": 0, "occupant": {"kind": "local", "player_id": "p0"}, "controller": "pad-a"}],
+        "library": [], "playlist": {"entries": [], "current": null},
+        "now_playing": {"title": "Song", "artist": "Band", "playing": true, "source": "Spotify"}, "game_volume": 100,
+    });
+    let (url, _to_lobby, from_lobby) = fake_host(party);
+    let config = splitscreen_club::lobby::Config { url, lobby_id: "game-room".into(), token: "secret".into(), links_base: String::new() };
+    let mut lobby = Lobby::connect_with(options(), config).unwrap();
+    run_until(&mut lobby, |l| l.accepts_input() && l.world.player("p0").is_some() && l.host.game_volume() == Some(100));
+    let x = game_room_sim::layout::stand_x(game_room_sim::layout::JUKEBOX);
+    let hold = |lobby: &mut Lobby, buttons: u32, ticks: u32| for _ in 0..ticks {
+        if let Some(p) = lobby.world.player_mut("p0") { p.x = x; p.y = 0.0; p.vx = 0.0; p.grounded = true; }
+        lobby.input("p0", buttons, [0.0; 2]);
+        lobby.update(1.0 / 60.0);
+    };
+    let volumes = |from: &mpsc::Receiver<Value>| {
+        std::thread::sleep(Duration::from_millis(300));
+        from.try_iter().filter(|m| m["type"] == "set_game_volume").map(|m| m["volume"].as_u64().unwrap()).collect::<Vec<_>>()
+    };
+    for _ in 0..30 { if let Some(p) = lobby.world.player_mut("p0") { p.x = x; } tick(&mut lobby); }
+    hold(&mut lobby, 0, 2);
+    assert_eq!(lobby.prompt_active.get("music"), Some(&true), "stands at the jukebox");
+    assert!(lobby.prompts["music"].items.iter().any(|i| i.0 == "X"), "{:?}", lobby.prompts["music"].items);
+    hold(&mut lobby, game_room_sim::world::BTN_X, 90);
+    hold(&mut lobby, 0, 5);
+    let down = volumes(&from_lobby);
+    assert!(down.len() > 5 && down.is_sorted_by(|a, b| a > b), "{down:?}");
+    assert!((40..=60).contains(down.last().unwrap()), "half way after half the time: {down:?}");
+    hold(&mut lobby, game_room_sim::world::BTN_X, 30);
+    hold(&mut lobby, 0, 5);
+    let up = volumes(&from_lobby);
+    assert!(up.is_sorted_by(|a, b| a < b) && up.first() > down.last(), "the next hold goes back: {up:?}");
+    hold(&mut lobby, game_room_sim::world::BTN_X, 1);
+    hold(&mut lobby, 0, 1);
+    hold(&mut lobby, game_room_sim::world::BTN_X, 1);
+    hold(&mut lobby, 0, 1);
+    hold(&mut lobby, game_room_sim::world::BTN_X, 240);
+    assert_eq!(volumes(&from_lobby).last().map(|v| v % 100), Some(0), "stops at an end");
+}
