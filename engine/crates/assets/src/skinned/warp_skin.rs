@@ -529,35 +529,49 @@ pub(super) struct Brows {
     pub spans: [(Vec3, Vec3); 2],
 }
 
-/// How much brow hair covers a point of the face, 0 to 1: single hairs a
-/// quarter of a millimetre wide, steep at the nose and lying outward along
-/// the arch, thinning to the tail.
-fn brow(p: Vec3, brows: &Brows, seed: u32) -> f32 {
-    let (lo, hi) = brows.spans[usize::from(p.x > 0.)];
-    if lo.x > hi.x || p.z < lo.z - 0.015 {
-        return 0.;
+impl Brows {
+    pub fn of(body: &[BodyVertex], eyes: Vec3, color: Vec3) -> Self {
+        let spans = [false, true].map(|left| {
+            let mut lo = Vec3::splat(f32::MAX);
+            let mut hi = Vec3::splat(f32::MIN);
+            for v in body.iter().filter(|v| v.material == 13 && (v.position.x > eyes.x) == left) {
+                let p = (v.position - eyes) * METRES;
+                (lo, hi) = (lo.min(p), hi.max(p));
+            }
+            (lo, hi)
+        });
+        Self { color, spans }
     }
-    let (inner, outer) = (lo.x.abs().min(hi.x.abs()), lo.x.abs().max(hi.x.abs()));
-    let u = (p.x.abs() - inner) / (outer - inner).max(1e-4);
-    if !(-0.1..=1.1).contains(&u) {
-        return 0.;
+
+    /// Where `p` lies in its brow: from the nose (0) to the tail (1), from
+    /// its lower (-1) to its upper edge (1), and how thickly hair grows.
+    pub fn place(&self, p: Vec3) -> Option<(f32, f32, f32)> {
+        let (lo, hi) = self.spans[usize::from(p.x > 0.)];
+        if lo.x > hi.x || p.z < lo.z - 0.015 {
+            return None;
+        }
+        let (inner, outer) = (lo.x.abs().min(hi.x.abs()), lo.x.abs().max(hi.x.abs()));
+        let u = (p.x.abs() - inner) / (outer - inner).max(1e-4);
+        if !(-0.1..=1.1).contains(&u) {
+            return None;
+        }
+        let h = hi.y - lo.y;
+        let middle = lo.y + h * (0.40 + 0.25 * smooth(0., 0.65, u) - 0.35 * smooth(0.65, 1., u));
+        let half = (h * 0.5).max(0.0045) * (1. - 0.5 * u.clamp(0., 1.));
+        let off = (p.y - middle) / half.max(1e-4);
+        let body = smooth(1., 0.45, off.abs()) * smooth(-0.06, 0.06, u) * smooth(1.06, 0.82, u);
+        (body > 0.).then_some((u, off, body))
     }
-    let h = hi.y - lo.y;
-    let middle = lo.y + h * (0.40 + 0.25 * smooth(0., 0.65, u) - 0.35 * smooth(0.65, 1., u));
-    let half = (h * 0.5).max(0.0045) * (1. - 0.5 * u.clamp(0., 1.));
-    let body = smooth(1., 0.45, (p.y - middle).abs() / half.max(1e-4)) * smooth(-0.06, 0.06, u) * smooth(1.06, 0.82, u);
-    if body <= 0. {
-        return 0.;
+
+    /// Which way the hairs lie at `u`, radians up from straight outward.
+    pub fn angle(u: f32) -> f32 {
+        (1.15 - 1.5 * u).clamp(-0.3, 1.15)
     }
-    let angle = (1.15 - 1.5 * u).clamp(-0.3, 1.15);
-    let (along, across) = (
-        p.x.abs() * angle.cos() + p.y * angle.sin(),
-        -p.x.abs() * angle.sin() + p.y * angle.cos(),
-    );
-    let side = if p.x > 0. { 7. } else { 0. };
-    let hairs = smooth(-0.25, 0.2, noise(Vec3::new(along / 0.004, across / 0.0003, side), 1., seed ^ 0xb20));
-    let thick = 0.75 + 0.25 * unit(hash(seed ^ 0xb21));
-    (body * (0.5 + 0.5 * hairs) * thick).clamp(0., 1.)
+
+    /// The shade under the hairs (warp_brow): the skin seen between them.
+    fn painted(&self, p: Vec3) -> f32 {
+        self.place(p).map_or(0., |(_, _, body)| 0.38 * body)
+    }
 }
 
 /// Iris colours (sRGB): brown is by far the most common, and the only one
@@ -759,7 +773,7 @@ impl FacePaint<'_> {
             let deep = cut.under(t.p) * open;
             color = color.lerp(under_hair * 255. * (1. - shade), deep);
             painted[3] *= 1. - cut.under(t.p) * smooth(0.002, 0.012, cut.top);
-            color = color.lerp(brows.color * 255., brow(t.p, &brows, traits.seed));
+            color = color.lerp(brows.color * 255., brows.painted(t.p));
             // Cut hairs of a beard, or the shade of a shaven one.
             let beard = whiskers.painted(t.p, lips);
             color = color.lerp(whiskers.color * 255., beard);
@@ -780,7 +794,7 @@ impl FacePaint<'_> {
                 color = color.lerp(Vec3::new(16., 9., 8.), line * 0.94);
             }
             let lashes = 0.55 + 0.45 * smooth(-0.3, 0.3, noise(Vec3::new(t.p.x / 0.0005, 0., 0.), 1., traits.seed ^ 0x1a5));
-            color = color.lerp(Vec3::new(14., 10., 9.), 0.9 * rim * lashes);
+            color = color.lerp(Vec3::new(14., 10., 9.), 0.6 * rim * lashes);
         }
         let [r, g, b] = color.to_array().map(|c| c.clamp(0., 255.) as u8);
         ([r, g, b, painted[3] as u8], height, shine)

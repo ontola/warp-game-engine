@@ -1,6 +1,6 @@
 const PI:f32=3.14159265;
-// A full head of hair (16384) and a beard (8000).
-const STRAND_LIMIT:u32=24576u;
+// A full head of hair (16384), a beard (8000), brows and lashes (3280).
+const STRAND_LIMIT:u32=27904u;
 // A grown strand is a curve through its ten points, two segments to each
 // span: 19 pairs of edges and the two that join the strips.
 const GROWN_VERTICES:u32=40u;
@@ -34,7 +34,7 @@ fn grown_within(i:u32)->Within {
     let a=unpack4x8unorm(grown[i].z); let b=unpack4x8unorm(grown[i].w).xy;
     return Within(64.*a*a,64.*b*b);
 }
-struct Grown { fibre:Fibre, lengthwise:f32, within:Within, hash:f32, free:f32, jaw:f32 }
+struct Grown { fibre:Fibre, lengthwise:f32, within:Within, hash:f32, free:f32, part:u32, ride:vec3f }
 fn grown_fibre(vid:u32,first:u32,width:f32,share:f32)->Grown {
     let vertices=grown_vertices(share);
     let edge=clamp(vid%vertices,1u,vertices-2u)-1u;
@@ -66,16 +66,30 @@ fn grown_fibre(vid:u32,first:u32,width:f32,share:f32)->Grown {
     let w0=grown_within(base+k); let w1=grown_within(base+k+1u);
     let within=Within(mix(w0.a,w1.a,f),mix(w0.b,w1.b,f));
     let tone=grown[base].y>>16u;
-    let tint=f32(tone&255u)/127.5+2.*f32(tone>>8u);
-    return Grown(Fibre(p,normal,cross(tangent,normal),tangent,tint,side,radius,1.),t,within,hash,free,unpack4x8unorm(grown[base].w).z);
+    let tint=f32(tone&255u)/127.5+2.*f32((tone>>8u)&15u);
+    // What it moves with: the jaw (0), its brow (1) or its lid (2).
+    let part=tone>>14u;
+    var ride=vec3f(unpack4x8unorm(grown[base].w).z,0.,0.);
+    if part==2u {
+        // The tip of a lash comes down further than its root: it turns.
+        ride=vec3f(unpack4x8snorm(grown[base].w).z,unpack4x8snorm(grown[base+1u].w).z,unpack4x8snorm(grown[base+2u].w).z)*(1.+.6*t);
+    }
+    return Grown(Fibre(p,normal,cross(tangent,normal),tangent,tint,side,radius,1.),t,within,hash,free,part,ride);
 }
 // Where the head has a point of grown hair, before the body's own place: a
-// beard goes with the jaw.
+// beard goes with the jaw, brows and lashes with the bones before it
+// (warp_human FaceRig: six of the lids, two smiles, two brows, the jaw).
 fn grown_world(g:Groom,own:Grown)->vec4f {
     let p=g.fit*vec4f(own.fibre.p,1.);
     let head=affine(bones[g.info.y],p);
-    if own.jaw==0. {return head;}
-    return mix(head,affine(bones[u32(g.weights.z)],p),own.jaw);
+    let jaw=u32(g.weights.z);
+    if own.part==2u {
+        return head+own.ride.x*(affine(bones[jaw-10u],p)-head)+own.ride.y*(affine(bones[jaw-8u],p)-head)
+            +own.ride.z*(affine(bones[jaw-6u],p)-head);
+    }
+    if own.ride.x==0. {return head;}
+    if own.part==1u {return mix(head,affine(bones[jaw-select(2u,1u,p.x>0.)],p),.5*own.ride.x);}
+    return mix(head,affine(bones[jaw],p),own.ride.x);
 }
 @group(1) @binding(0) var<uniform> view:View;
 @group(1) @binding(2) var<uniform> light:Light;
@@ -177,7 +191,7 @@ struct StrandOut {
     @builtin(position) clip:vec4<f32>, @location(0) world:vec3<f32>, @location(1) normal:vec3<f32>,
     @location(2) color:vec3<f32>, @location(3) tangent:vec3<f32>,
     // Side of the ribbon, how much of its pixels it covers, the crowd cuts'
-    // own exposure, and which strand it is (0 to 1).
+    // own exposure (2: a hair of a brow or a lash), and which strand it is (0 to 1).
     @location(4) edge:vec4<f32>,
     // Grown hair: optical depth towards the sun (-1 for the crowd's cuts)
     // and the irradiance of the sky that reaches it, per unit of tint.
@@ -260,12 +274,13 @@ fn through(depth:f32,tint:vec3f)->vec3f {
     // as well as pigment at the part. Curls use their own radial exposure.
     let roots=select(1.,mix(.38,1.,smoothstep(0.,.32,lengthwise)),g.info.z>=5u);
     return StrandOut(cam.vp*vec4<f32>(edge,1.),world.xyz,normal,dye*shade,tangent,
-        vec4<f32>(f.side,radius/filtered,f.exposure*roots,own.hash),within);
+        vec4<f32>(f.side,radius/filtered,select(f.exposure*roots,2.,is_grown && own.part!=0u),own.hash),within);
 }
 // The front of the hair, solid and in the depth buffer: a strand thinner
 // than a pixel is in it or not as a whole, as often as it covers its pixels.
 @fragment fn strand_front(v:StrandOut)->@location(0) vec4<f32> {
-    if abs(v.edge.x)>.7 || .88*v.edge.y<v.edge.w {discard;}
+    // Brows and lashes are single hairs on bright skin, not a mass: soft only.
+    if v.edge.z>1.5 || abs(v.edge.x)>.7 || .88*v.edge.y<v.edge.w {discard;}
     return vec4f(strand_radiance(v),1.);
 }
 // And the strands within AHEAD of it, soft at their edges.
