@@ -54,7 +54,8 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 LUAU_GAMES = ["hello-warp", "neon-siege", "neon-trails", "stack-together", "downhill-rush",
-              "dead-miles", "warp-theft-auto", "relay-keepers"]
+              "dead-miles", "warp-theft-auto", "relay-keepers", "bombing-bugs", "pocket-aces",
+              "hollowhearth", "hill-town", "painted-meadow"]
 # Rust games with a headless shot: (name, binary, arguments; {out} is the image path).
 RUST_GAMES = [
     ("sideways", "sideways", ["shot", "{out}", "--size", "640x360", "--frames", "{ticks}"]),
