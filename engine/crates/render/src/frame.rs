@@ -9052,7 +9052,7 @@ mod split_unlit_tests {
     fn set(vars: &[(&str, Option<&str>)]) {
         for (k, v) in vars { unsafe { match v { Some(v) => std::env::set_var(k, v), None => std::env::remove_var(k) } } }
     }
-    const SWITCHES: [&str; 5] = ["KERN_SPLIT_FULL_SHADE", "KERN_SPLIT_UNLIT", "KERN_SHADE_PROFILES", "KERN_SHADE_UNLIT", "KERN_SHADER_DIR"];
+    const SWITCHES: [&str; 6] = ["KERN_SPLIT_FULL_SHADE", "KERN_SPLIT_UNLIT", "KERN_SPLIT_GAME_SURFACE", "KERN_SHADE_PROFILES", "KERN_SHADE_UNLIT", "KERN_SHADER_DIR"];
     fn clear() { set(&SWITCHES.map(|k| (k, None))); }
 
     /// A plain scene: a floor and a box; `foliage` adds an alpha-tested
@@ -9169,6 +9169,52 @@ mod split_unlit_tests {
         assert!(renderer.finish_shader_reload(&gpu, stale).is_err());
         assert_eq!(renderer.shader_generation(), 1);
         crate::shaders::set_game_surface(original);
+    }
+
+    /// KERN_SPLIT_GAME_SURFACE: the game-free surface kernel plus the game's
+    /// own small one draw exactly what one surface kernel with the game's
+    /// materials in it draws, beside engine materials, with a reflection
+    /// probe, and after a surface edit is reloaded.
+    #[test]
+    #[ignore = "exclusive GPU test: sets the game surface, KERN_SPLIT_FULL_SHADE, KERN_SPLIT_UNLIT, KERN_SPLIT_GAME_SURFACE"]
+    fn the_game_surface_kernel_draws_the_same_picture() {
+        let gpu = Gpu::new().unwrap();
+        clear();
+        set(&[("KERN_SPLIT_FULL_SHADE", Some("2")), ("KERN_SPLIT_UNLIT", Some("1")), ("KERN_SHADE_UNLIT", Some("0"))]);
+        let mut scene = scene(false);
+        let own = scene.add_material(Material { tint: [0.3, 0.6, 0.9], layer: -3, roughness: 0.4, flags: crate::scene::SURFACE, scale: 1.0, metal: 0.2 });
+        let cube = scene.add_mesh(&crate::primitives::cube(own).mesh());
+        scene.add_instance(cube, Affine3A::from_translation(Vec3::new(1.2, 0.5, 0.0)));
+        let original = include_str!("shaders/game_surface.wgsl");
+        let stripes = |color: &str| {
+            let text = original.replace("return SurfaceOut(s.tint, s.n, s.rough, s.metal, vec3<f32>(0.0));",
+                &format!("let on = fract(s.p.y * 5.0) > 0.5; return SurfaceOut(select(s.tint, {color}, on), s.n, s.rough, s.metal, vec3<f32>(select(0.0, 30.0, on)));"));
+            assert_ne!(text, original);
+            text
+        };
+        let (first, second) = (stripes("vec3<f32>(0.9, 0.1, 0.1)"), stripes("vec3<f32>(0.1, 0.9, 0.1)"));
+        let draw = |r: &Renderer| {
+            r.set_reflection_probes(&[crate::reflection_probes::ProbeBox { capture: Vec3::new(0.0, 1.0, 0.0), min: Vec3::splat(-4.0), max: Vec3::splat(4.0) }]).unwrap();
+            for _ in 0..8 { frame(&gpu, r); }
+            r.reset_capture_sampling();
+            frame(&gpu, r)
+        };
+        let fresh = |text: &str, on: &str| {
+            crate::shaders::set_game_surface(text);
+            set(&[("KERN_SPLIT_GAME_SURFACE", Some(on))]);
+            let r = Renderer::new(&gpu, &scene, &light());
+            assert_eq!(r.split_full_shade.as_ref().unwrap().game_surface.is_some(), on == "1" && text != original);
+            r
+        };
+        let mut renderer = fresh(&first, "1");
+        let picture = draw(&renderer);
+        assert!(picture == draw(&fresh(&first, "0")), "two surface kernels differ from one");
+        assert!(picture != draw(&fresh(original, "1")), "the game's surface shows");
+        fresh(&second, "1");
+        assert!(renderer.reload_shaders(&gpu).unwrap());
+        assert!(draw(&renderer) == draw(&fresh(&second, "0")), "the reload differs from a fresh renderer");
+        crate::shaders::set_game_surface(original);
+        clear();
     }
 
     /// `reload_shaders` remakes the split kernels: a shader edit reaches
