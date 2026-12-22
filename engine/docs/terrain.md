@@ -73,6 +73,25 @@ the old patch's into the new one's over `morph_s`, at every distance.
 uses it): a frame plans from the last finished selection, so the patches
 trail a moving camera by a frame or two. On the web it stays inline.
 
+## Exposed stone
+
+Outcrops and loose boulders are part of the height field. Collision,
+plant placement and the rendered terrain sample the same shapes.
+The rise of an outcrop before terracing sets how much bedrock shows.
+Joints cut into both the height and the exposed patch. Gentle ground
+has less ridged relief than a steep cliff.
+
+A boulder adds a tilted cap with two broken faces to the local soil.
+A coarse mesh widens the height sample to catch nearby vertices.
+The exposed fraction falls with the square of the original radius
+divided by the widened radius, so the stone keeps approximately the
+same visible area until it fades out.
+
+The terrain material projects the rock texture and its normals with
+the same random turns. Fine seams have shaded edges that fade as the
+pixel footprint grows. On gentle slopes the mineral pattern controls
+lichen. Loose chips and darker stone meet the soil where grass thins out.
+
 ## Water at every distance
 
 Ditches, streams and rivers are carved into the height function, but a
