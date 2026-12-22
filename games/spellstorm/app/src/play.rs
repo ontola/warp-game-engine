@@ -38,6 +38,8 @@ pub struct Spellstorm {
     /// The renderer for the prebuilt scene, made on a helper thread while
     /// the host's loading card moves ([`Spellstorm::set_renderer_ahead`]).
     renderer_ahead: Option<render::Renderer>,
+    /// `renderer_ahead` has the view's uploads already ([`View::upload`]).
+    uploaded: bool,
     /// The next run's scene and renderer, built on a helper thread while the
     /// ending plays (never freeze: no loading screen after it).
     #[cfg(not(target_arch = "wasm32"))]
@@ -175,7 +177,7 @@ impl Spellstorm {
         // Straight into the first level, no title screen (Joep); Start
         // opens the menu.
         let _ = humans;
-        Spellstorm { world, view: View::new(kits), hud, menu, humans, drive: (0..humans).collect(), party, party_seats: vec![], keyboard_seats: vec![], quit: false, built: false, prebuilt: false, renderer_ahead: None, #[cfg(not(target_arch = "wasm32"))] ahead: None, ready_after_build: false, interp: Default::default(), tuning, shader, live: None, scan_t: 0, online: None, sound: None,
+        Spellstorm { world, view: View::new(kits), hud, menu, humans, drive: (0..humans).collect(), party, party_seats: vec![], keyboard_seats: vec![], quit: false, built: false, prebuilt: false, renderer_ahead: None, uploaded: false, #[cfg(not(target_arch = "wasm32"))] ahead: None, ready_after_build: false, interp: Default::default(), tuning, shader, live: None, scan_t: 0, online: None, sound: None,
             #[cfg(target_arch = "wasm32")] pending_sound: None,
             loading: Loading::Idle, mouse: Default::default(), beat: Default::default(), heavy: 0 }
     }
@@ -702,6 +704,14 @@ impl Spellstorm {
                 let mut v = View::new(Kits::load(None)?);
                 v.build(&w)?;
                 let r = render::Renderer::with_generated_streaming(&gpu, &v.scene, &v.light, false);
+                // Its pictures, blast smoke and effect pipelines too: done at
+                // the swap they held one frame 82-132 ms (Mancave, 22
+                // December 2026).
+                v.upload(&gpu, &r)?;
+                // And one small picture nobody sees: a renderer's first draw
+                // makes what it still lacks, also for a larger one later.
+                let (pw, ph) = (320, 180);
+                r.render_texture(&gpu, &[render::ViewRect { cam: v.camera, x: 0, y: 0, w: pw, h: ph }], &v.light, pw, ph);
                 Ok((v, r))
             }));
         }
@@ -717,10 +727,13 @@ impl Spellstorm {
         }
         match h.join() {
             Ok(Ok((v, r))) if !v.stale(&self.world) => {
-                self.view = v;
+                let old = std::mem::replace(&mut self.view, v);
                 self.renderer_ahead = Some(r);
+                self.uploaded = true;
                 self.built = false;
                 self.prebuilt = true;
+                // Freeing a whole level takes time as well: off the frame.
+                std::thread::spawn(move || drop(old));
                 eprintln!("spellstorm: the next scene was built ahead");
             }
             Ok(Ok(_)) => eprintln!("spellstorm: the scene built ahead was for another level"),
@@ -760,16 +773,30 @@ impl Spellstorm {
                 self.prebuilt = false;
             } else if !std::mem::take(&mut self.prebuilt) || self.view.stale(&self.world) {
                 self.renderer_ahead = None;
+                self.uploaded = false;
                 self.view.build(&self.world)?;
             }
             let t1 = Instant::now();
+            let uploaded = std::mem::take(&mut self.uploaded) && self.renderer_ahead.is_some();
             match self.renderer_ahead.take() {
-                Some(r) => frame.set_renderer(r),
+                Some(r) => {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if let Some(now) = frame.renderer_mut() {
+                        let old = std::mem::replace(now, r);
+                        std::thread::spawn(move || drop(old));
+                    } else {
+                        frame.set_renderer(r);
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    frame.set_renderer(r);
+                }
                 None => frame.set_scene(&self.view.scene, &self.view.light),
             }
             let t2 = Instant::now();
             let r = frame.renderer().ok_or("no renderer")?;
-            self.view.upload(frame.gpu, r)?;
+            if !uploaded {
+                self.view.upload(frame.gpu, r)?;
+            }
             self.built = true;
             let ms = |a: Instant, b: Instant| (b - a).as_secs_f32() * 1000.0;
             let line = format!("spellstorm: scene {:.0} ms, renderer {:.0} ms, upload {:.0} ms", ms(t0, t1), ms(t1, t2), ms(t2, Instant::now()));

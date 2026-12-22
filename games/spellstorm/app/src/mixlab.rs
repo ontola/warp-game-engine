@@ -32,9 +32,11 @@ pub struct Capture {
 /// Play `name` with bots for `seconds` and record it with `mix`.
 pub fn render(name: &str, mix: &MixCfg, seconds: f32) -> Result<Capture, String> {
     // The scenarios are fixed fights the mix is judged on: blood as it was
-    // when they were chosen, so more blood for more players (blood_share)
-    // doesn't turn them into other fights.
+    // when they were chosen, and no knockback from damage
+    // (hit_knockback), or the bots end up in other fights with other spells
+    // (calm went from under 70% to 81% spells by that alone).
     spellstorm::knobs::set("blood_share", 0.0);
+    spellstorm::knobs::set("hit_knockback", 0.0);
     let seats: Vec<Seat> = (0..3).map(Seat::bot).collect();
     let mut w = World::new(&seats, 7, Settings::default());
     // Where each scenario starts listening.

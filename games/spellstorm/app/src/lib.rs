@@ -27,5 +27,6 @@ pub mod rig;
 pub mod shrines;
 pub mod skins;
 pub mod sound;
+mod totem;
 pub mod view;
 pub mod web;

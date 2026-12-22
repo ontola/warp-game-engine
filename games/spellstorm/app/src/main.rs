@@ -85,6 +85,18 @@ fn run() -> Result<(), String> {
                     game.world.spawn_enemy(kind, at + glam::Vec3::new(x, 0.0, -5.0), false, -1);
                 }
             }
+            // --burn 10,60,120 / --poison 10,60,150: that much of it on each
+            // spawned monster in turn (a look at how heavy it shows).
+            for (flag, fire) in [("--burn", true), ("--poison", false)] {
+                let Some(list) = arg(flag) else { continue };
+                let from = game.world.enemies.len().saturating_sub(arg("--spawn").map_or(0, |l| l.split(',').count()));
+                for (v, &id) in list.split(',').zip(&game.world.enemies.clone()[from..]) {
+                    let v: f64 = v.parse().map_err(|_| format!("{flag}: {v} is no number"))?;
+                    let mut a = game.world.am(id);
+                    a.hp = 1e5;
+                    *(if fire { &mut a.burn } else { &mut a.poison }) = v;
+                }
+            }
             // --enchant fire,fire,...: the first wizard's sword enchanted with
             // that queue (a look at the blade).
             if let Some(list) = arg("--enchant") {
@@ -136,6 +148,23 @@ fn run() -> Result<(), String> {
                     _ => {}
                 }
             };
+            // --plant fire,fire,fire/frost,frost,frost: those queues planted
+            // side by side before the first wizard (traps and sentries).
+            if let Some(lists) = arg("--plant") {
+                game.step(&[]);
+                let id = game.world.wizards[0];
+                let mods = game.world.a(id).mods.clone();
+                let n = lists.split('/').count();
+                for (i, list) in lists.split('/').enumerate() {
+                    let els: Vec<spellstorm::El> = list.split(',').filter_map(|k| spellstorm::el::ALL.iter().copied().find(|e| format!("{e:?}").eq_ignore_ascii_case(k))).collect();
+                    let s = spellstorm::compose(&els, spellstorm::Form::Plant, &mods);
+                    let at = game.world.pos(id) + glam::Vec3::new((i as f32 - (n as f32 - 1.0) * 0.5) * 2.6, 0.0, -2.2);
+                    eprintln!("plant: {} {:?}", s.name, s.shape);
+                    if s.shape == spellstorm::Shape::Sentry {
+                        game.world.plant_sentry(id, &s, at);
+                    }
+                }
+            }
             if let Some(list) = arg("--cast").filter(|_| cast_at.is_none()) {
                 game.step(&[]);
                 cast(&mut game, &list);

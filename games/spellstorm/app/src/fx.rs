@@ -3182,10 +3182,16 @@ impl Fx {
             } else if let Ok(s) = w.ecs.get::<&Sentry>(id) {
                 let e = s.spell.primary.unwrap_or(El::Fire);
                 let c = el_c(e);
-                let at = s.pos + Vec3::Y * 1.2;
+                let at = s.pos + Vec3::Y * crate::totem::CORE;
                 let h = heft(&s.spell);
-                self.live.push(glow_sprite(at, 0.4 * h, Cell::Spark, linear3([c[0], c[1], c[2]]) * 2.5));
-                self.halo(at, c, 1.6 * h, 0.6);
+                // Not until it has risen, nor as it comes apart (totem.rs).
+                if s.t < 0.6 || s.t > s.spell.n.duration - 0.4 { continue; }
+                if crate::totem::Totem::has_core(e) {
+                    self.halo(at, c, 0.9 * h, 0.22);
+                } else {
+                    self.live.push(glow_sprite(at, 0.4 * h, Cell::Spark, linear3([c[0], c[1], c[2]]) * 2.5));
+                    self.halo(at, c, 1.6 * h, 0.6);
+                }
                 self.light(at, c, 0.8 * h, 4.0 + 1.5 * (h - 1.0));
                 for (i, (e2, _)) in others(&s.spell).into_iter().enumerate() {
                     let c2 = el_c(e2);
