@@ -531,8 +531,9 @@ impl EnemyAnim {
         }
         // To the music: a bounce and a rock from side to side, neighbours
         // opposite. Winding up a blow it only keeps a small bounce, turned
-        // nowhere: where it aims is its warning.
-        let want = if !active || e.under { 0.0 } else if phase.is_some() { 0.45 } else { 1.0 };
+        // nowhere: where it aims is its warning. Thrown back by a blow it
+        // flies first, so that the blow is seen.
+        let want = if !active || e.under || a.push.length() > 2.0 { 0.0 } else if phase.is_some() { 0.45 } else { 1.0 };
         self.groove = lerp(self.groove, want, 1.0 - (-10.0 * dt).exp());
         let (down, side) = self.moves(dance, seed);
         scale.y *= 1.0 + 0.05 * dance.amount * self.groove - 0.16 * down;

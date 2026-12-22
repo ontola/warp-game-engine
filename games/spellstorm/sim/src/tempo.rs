@@ -64,6 +64,9 @@ impl Pace {
     /// Seconds from the last shot to the next.
     pub fn gap(&self) -> f64 { self.waited }
 
+    /// Seconds since the last shot; None before the first.
+    pub fn since(&self) -> Option<f64> { (self.waited > 0.0).then(|| self.waited - self.left) }
+
     pub fn tick(&mut self, dt: f64) { self.left -= dt; }
 
     /// Half a tick early is nearer the line than half a tick late, but only

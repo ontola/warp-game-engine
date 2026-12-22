@@ -251,7 +251,7 @@ pub struct Sentry {
 impl Sentry {
     /// Seconds since its last shot (long ago before the first).
     pub fn since_shot(&self) -> f64 {
-        if self.shot_t <= 0.0 && self.t < self.spell.n.interval { 1e3 } else { self.spell.n.interval - self.shot_t }
+        self.pace.since().unwrap_or(1e3)
     }
 }
 
