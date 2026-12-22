@@ -35,6 +35,7 @@ pub fn fullscreen(args: &[String]) -> bool { !args.iter().any(|a|a=="--windowed"
 
 pub fn init(title: &str, png: Option<&[u8]>) {
     let _ = TITLE.set(title.to_owned());
+    render::set_program(title);
     let prev = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         note_exit(&format!("panic: {info}"));

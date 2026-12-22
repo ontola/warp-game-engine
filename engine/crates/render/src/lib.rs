@@ -41,6 +41,7 @@ mod texture_stream;
 #[cfg(target_arch = "wasm32")]
 pub use texture_stream::take_slow_lines as slow_texture_lines;
 mod pipeline_cache;
+pub use pipeline_cache::set_program;
 pub mod grass;
 pub mod meadow;
 pub mod meadow_data;
