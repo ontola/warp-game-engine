@@ -61,11 +61,12 @@ actors:
   The mask becomes the albedo alpha (resized to the texture), and the
   material gets `SKIN | HAIR`. Not for alpha-tested surfaces.
 
-A `SKIN` surface's normal map carries in its alpha how much of the sheen
-shows there (255 all of it, the default of any normal map; 0 none): it
-scales the skin's and hair's sun highlights and the reflection of the
-surroundings, not the diffuse light. Warp Humans write 0 on the scalp under
-grown hair, which stands in the hair's shade.
+A `SKIN` surface's normal map says two things in its alpha. From 0 to 127:
+how far the skin lies open. 0 is scalp in the shade of grown hair, with no
+sheen and a third of the sun. From 128 to 254: how oily it is, from dry (a
+broad, weak highlight) to oily (narrow and strong). 255, the default of any
+normal map, is skin without such a map: one even sheen. Warp Humans write
+both from the seed.
 
 ## Growing Guns
 

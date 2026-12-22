@@ -3041,7 +3041,7 @@ fn strand_lobe(t: vec3<f32>, h: vec3<f32>, exponent: f32) -> f32 {
 // sun's visibility, `sun_open` the sun's illuminance without it.
 fn skin_hair_direct(albedo: vec3<f32>, n: vec3<f32>, surface_n: vec3<f32>, geo_n: vec3<f32>, v: vec3<f32>, l: vec3<f32>,
     p: vec3<f32>, uv: vec2<f32>, up: vec3<f32>, ahead: vec3<f32>, shadow: f32, far_shadow: f32, sun_open: vec3<f32>,
-    skin: f32, hair: f32, gloss: f32) -> vec3<f32> {
+    skin: f32, hair: f32, gloss: f32, skin_rough: f32) -> vec3<f32> {
     let ndl = dot(n, l);
     var out = vec3<f32>(0.0);
     if skin > 0.0 {
@@ -3069,7 +3069,7 @@ fn skin_hair_direct(albedo: vec3<f32>, n: vec3<f32>, surface_n: vec3<f32>, geo_n
         }
         // Two specular lobes: a thin oily sheen over the broader skin.
         let f0 = vec3<f32>(0.028);
-        let spec = mix(ggx(n, v, l, min(SKIN_ROUGHNESS * 1.3, 1.0), f0), ggx(n, v, l, SKIN_ROUGHNESS * 0.6, f0), 0.3);
+        let spec = mix(ggx(n, v, l, min(skin_rough * 1.3, 1.0), f0), ggx(n, v, l, skin_rough * 0.6, f0), 0.3);
         rad += sun_open * lit * spec * gloss;
         out += rad * skin;
     }
@@ -4025,18 +4025,29 @@ fn full_light(g: FullPixel, s: FullSurface) {
     let dist = g.dist; let duv_x = g.duv_x; let duv_y = g.duv_y;
     let surface_n = g.n;
     var base = s.base; let tex_alpha = s.tex_alpha; var n = s.n; var rough_m = s.rough; var metal = s.metal;
-    let occlusion = s.occlusion; let bark_ao = s.bark_ao; let gloss = s.gloss; let surface_emit = s.emit;
+    let occlusion = s.occlusion; let bark_ao = s.bark_ao; var gloss = s.gloss; let surface_emit = s.emit;
     let coat = s.coat; let coat_rough = s.coat_rough; let coat_n = s.coat_n; let glint = s.glint; let car_debug = s.car_debug;
     let meadow_ground_sky = s.meadow_ground_sky;
     // Skin and hair shares of this point (SKIN 1<<30, HAIR 1<<31).
     var skin = 0.0;
     var hair = 0.0;
+    // A SKIN surface's gloss says two things (assets warp_skin): from 0 to a
+    // half how far the skin lies open, above that how oily it is. 1 is skin
+    // without such a map.
+    var open_skin = 1.0;
+    var skin_rough = SKIN_ROUGHNESS;
+    if FEATURE_SKIN_HAIR && (m.flags & 0x40000000u) != 0u && gloss < 0.998 {
+        open_skin = min(gloss * 2.0, 1.0);
+        let oil = max(gloss * 2.0 - 1.0, 0.0);
+        skin_rough = mix(SKIN_ROUGHNESS + 0.12, SKIN_ROUGHNESS - 0.24, oil);
+        gloss = open_skin * mix(0.35, 1.9, oil);
+    }
     if FEATURE_SKIN_HAIR && (m.flags & 0xc0000000u) != 0u {
         let shares = skin_hair_shares(m.flags, tex_alpha);
         skin = shares.x;
         hair = shares.y;
         // Skin is a moist dielectric (IOR 1.4); hair a rough cuticle.
-        rough_m = mix(rough_m, SKIN_ROUGHNESS, skin);
+        rough_m = mix(rough_m, skin_rough, skin);
         rough_m = mix(rough_m, HAIR_ROUGHNESS, hair);
         metal *= 1.0 - skin - hair;
     }
@@ -4242,13 +4253,13 @@ fn full_light(g: FullPixel, s: FullSurface) {
             let sun_open=light.sun_color.rgb*light.sun_dir.w*meadow_edge.y*field_sun;
             let up=normalize(vec3<f32>(inst.r0.y,inst.r1.y,inst.r2.y));
             let ahead=normalize(vec3<f32>(inst.r0.z,inst.r1.z,inst.r2.z));
-            let sh=skin_hair_direct(base*(1.0-metal),n,surface_n,geo_n,v,l,p,uv,up,ahead,shadow,far_shadow,sun_open,skin,hair,gloss);
+            let sh=skin_hair_direct(base*(1.0-metal),n,surface_n,geo_n,v,l,p,uv,up,ahead,shadow,far_shadow,sun_open,skin,hair,gloss,skin_rough);
             direct=direct*(1.0-skin-hair)+sh;
         }
         // Skin without its sheen is scalp under a head of hair (assets
         // warp_skin): the strands over it, finer than any sun map, let
         // about a third of the sun through.
-        if FEATURE_SKIN_HAIR && (m.flags & 0x40000000u) != 0u { direct*=mix(0.3,1.0,min(gloss,1.0)); }
+        if FEATURE_SKIN_HAIR && (m.flags & 0x40000000u) != 0u { direct*=mix(0.3,1.0,open_skin); }
         // Authored diffuse room return; retain crevice and contact occlusion.
         // z is irradiance in lux, independent of exposure and direct shadow bias.
         ambient += vec3<f32>(1.0,0.97,0.92)*light.fog_sampling.z*ao*contact.x;
