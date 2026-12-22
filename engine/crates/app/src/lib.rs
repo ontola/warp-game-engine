@@ -151,7 +151,7 @@ impl<'a> Frame<'a> {
         *self.renderer = Some(Renderer::with_generated_streaming(self.gpu, scene, light, self.stream_generated_textures));
         render::frame::set_force_forward(before);
         let ms = t.elapsed().as_millis();
-        if ms >= 100 { println!("{} renderer: scene built in {ms} ms", manners::stamp()); }
+        if ms >= 100 { println!("{} {} renderer: scene built in {ms} ms", manners::stamp(), manners::process()); }
     }
     /// [`Frame::set_scene`] on the full tier, whatever tier the game started
     /// on: once the full tier's pipelines are compiled
@@ -228,6 +228,10 @@ pub trait Game {
     fn local_players(&self) -> usize;
     /// One fixed simulation step.
     fn tick(&mut self, controls: &[Controls]);
+    /// This game, if it may tick on another thread while the shell encodes
+    /// and presents the picture [`Game::draw`] just described. Its tick must
+    /// not use the renderer or state bound to one thread.
+    fn beside(&mut self) -> Option<&mut (dyn Game + Send)> { None }
     /// Free cursor input, delivered just before each tick, in physical pixels.
     fn pointer(&mut self, _pointer: Pointer, _size: [u32; 2]) {}
     /// Some(true) captures during play, Some(false) releases for UI. None keeps
@@ -495,6 +499,50 @@ pub fn seat_controls(game: &mut dyn Game, devices: &[(Device, Controls)]) -> Vec
     input::route(devices, seats.as_deref(), game.local_players())
 }
 
+/// `WARP_TICK_BESIDE=0`: tick and draw after each other, to compare.
+pub(crate) fn beside_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !cfg!(target_arch = "wasm32") && std::env::var("WARP_TICK_BESIDE").as_deref() != Ok("0"))
+}
+
+/// Run `encode` here while the game ticks once with `next` on another
+/// thread. Returns the tick's milliseconds; None without `next` or for a
+/// game that cannot ([`Game::beside`]), which then did not tick.
+fn tick_beside<R>(game: &mut dyn Game, next: Option<&[Controls]>, encode: impl FnOnce() -> R) -> (R, Option<f64>) {
+    let Some((controls, game)) = next.filter(|_| beside_enabled()).and_then(|c| Some((c, game.beside()?))) else { return (encode(), None) };
+    std::thread::scope(|s| {
+        let tick = std::thread::Builder::new().name("game tick".into()).stack_size(8 << 20).spawn_scoped(s, move || {
+            let started = Instant::now();
+            game.tick(controls);
+            started.elapsed().as_secs_f64() * 1000.0
+        }).expect("the game tick thread starts");
+        let drawn = encode();
+        (drawn, Some(tick.join().unwrap_or_else(|e| std::panic::resume_unwind(e))))
+    })
+}
+
+/// Whether the next frame will need a tick: `acc` seconds are left over
+/// after this frame's, and the next lasts about as long as this one's `dt`.
+fn tick_due_next(acc: f32, dt: f32, step: f32) -> bool { acc + dt >= step }
+
+/// The controls of the next tick, after telling the game where the pointer is.
+#[allow(clippy::too_many_arguments)]
+fn tick_controls(game: &mut dyn Game, devices: &mut Devices, windows: &render::editor_window::WindowStack, pointer_owner: &mut Option<Option<u64>>, pressed_mouse_buttons: u8, stats: &mut stats::Stats, debug: &debug::EngineDebug, size: [u32; 2], step: f32) -> Vec<Controls> {
+    let pointer = devices.pointer();
+    let target=pointer_owner.unwrap_or_else(||windows.hit(pointer.position,size));
+    let owned=match target {
+        Some(editor::scene_tuning::WINDOW_ID) => game.scene_tuning().is_some_and(|t|t.ui.open),
+        Some(render::debug_ui::WINDOW_ID) => debug.open(),
+        Some(stats::WINDOW_ID) if stats.open() => { stats.pointer(pointer,size); true }
+        _ => false,
+    };
+    game.pointer(if owned { Pointer::default() } else { pointer }, size);
+    if pressed_mouse_buttons==0 { *pointer_owner = None; }
+    devices.layout = game.key_layout();
+    let gathered = devices.device_controls(step);
+    seat_controls(game, &gathered)
+}
+
 /// What the game wants from its window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Screen {
@@ -720,6 +768,12 @@ impl<'g> Headless<'g> {
     /// Submit a native-resolution frame without copying its pixels to the CPU.
     /// Timings measure CPU wall time; GPU completion is deliberately separate.
     pub fn render_at(&mut self, game: &mut dyn Game, alpha: f32) -> Result<profile::DrawTimings, String> {
+        self.render_beside(game, alpha, None).map(|(timings, _)| timings)
+    }
+    /// [`Headless::render_at`], running the next tick with `next` beside the
+    /// encoding as the window does ([`Game::beside`]). Also returns that
+    /// tick's milliseconds, or None when the game did not tick.
+    pub fn render_beside(&mut self, game: &mut dyn Game, alpha: f32, next: Option<&[Controls]>) -> Result<(profile::DrawTimings, Option<f64>), String> {
         if !alpha.is_finite() || !(0.0..=1.0).contains(&alpha) { return Err("alpha must be in 0..1".into()); }
         let split = game.split();
         let mut frame = Frame { gpu: self.gpu, size: self.size, dt: 1.0 / self.tick_hz, alpha, split, scene_fps: self.tick_hz, scene_worst_ms: 1000.0 / self.tick_hz, focused: true, hdr: None, stream_generated_textures: false, renderer: &mut self.renderer };
@@ -736,7 +790,9 @@ impl<'g> Headless<'g> {
             let game = &*game;
             self.stats.draw(&mut draw.hud, || game.debug_stats());
         }
-        self.out.draw(self.gpu, renderer, &draw, self.size, split, &self.target.create_view(&Default::default()), self.max_height)?;
+        let target = self.target.create_view(&Default::default());
+        let (drawn, tick_ms) = tick_beside(game, next, || self.out.draw(self.gpu, renderer, &draw, self.size, split, &target, self.max_height));
+        drawn?;
         if self.stats.open() {
             let now = Instant::now();
             let t = self.out.timings;
@@ -751,7 +807,7 @@ impl<'g> Headless<'g> {
             self.emulator.scene(self.gpu, ms);
         }
         self.last_draw_timings = profile::DrawTimings { game_ms, ..self.out.timings };
-        Ok(self.last_draw_timings)
+        Ok((self.last_draw_timings, tick_ms))
     }
     /// Draw one more frame through the measuring path, which waits for the GPU
     /// and returns its counters (clusters, triangles, shadow work, pass times).
@@ -994,6 +1050,10 @@ struct Shell<'g> {
     rebuilt: Option<Instant>,
     /// The last frame found the surface occluded; see [`OCCLUDED_FRAME`].
     occluded: bool,
+    /// The game ran its next tick beside the last picture ([`tick_beside`]):
+    /// its time is still to come out of `acc`, and until then the picture
+    /// holds at the tick before.
+    ticked_ahead: bool,
 }
 
 /// Without a game's own cap, adaptive quality scales down from at most this
@@ -1018,7 +1078,7 @@ pub fn run(cfg: Config, game: &mut dyn Game) -> Result<(), String> {
     println!("{}: {} local players, {} gamepads", cfg.title, game.local_players(), devices.pad_count());
     let stats=stats::Stats::from_env();
     let dev_mode=debug.open() || stats.open() || game.editor_windows_open();
-    let mut shell = Shell { stats, dev_mode, dev_bar:Default::default(), bar_press:false, devices, cfg, game, live: None, window: None, screen: Screen::Normal, manners: manners::Manners::new(), focused: true, acc: 0.0, last: Instant::now(), last_frame_end: Instant::now(), hidden_drawn: None, mouse_events: 0, mouse_delta: [0.0; 2], mouse_peak: 0.0, cursor_events: 0, windows: Default::default(), cursor_position:None, pointer_owner:None, pressed_mouse_buttons:0, hidden_layout:None, started: Instant::now(), frames: 0, screenshot: false, crop_requested: false, crop: None, picker: None, feedback_writer: None, shift_down: false, toast: None, fps: 0.0, rate: FrameRate::new(), debug, quality, screen_refresh_hz: None, last_scene: Instant::now(), probe: None, probed: None, emulator: Default::default(), scene_frames: 0, loop_frames: 0, stats_at: Instant::now(), error: None, modifiers: ModifiersState::empty(), composing: false, ime: false, zero_size: false, rebuilt: None, occluded: false };
+    let mut shell = Shell { stats, dev_mode, dev_bar:Default::default(), bar_press:false, devices, cfg, game, live: None, window: None, screen: Screen::Normal, manners: manners::Manners::new(), focused: true, acc: 0.0, last: Instant::now(), last_frame_end: Instant::now(), hidden_drawn: None, mouse_events: 0, mouse_delta: [0.0; 2], mouse_peak: 0.0, cursor_events: 0, windows: Default::default(), cursor_position:None, pointer_owner:None, pressed_mouse_buttons:0, hidden_layout:None, started: Instant::now(), frames: 0, screenshot: false, crop_requested: false, crop: None, picker: None, feedback_writer: None, shift_down: false, toast: None, fps: 0.0, rate: FrameRate::new(), debug, quality, screen_refresh_hz: None, last_scene: Instant::now(), probe: None, probed: None, emulator: Default::default(), scene_frames: 0, loop_frames: 0, stats_at: Instant::now(), error: None, modifiers: ModifiersState::empty(), composing: false, ime: false, zero_size: false, rebuilt: None, occluded: false, ticked_ahead: false };
     let events = EventLoop::new().map_err(|e| e.to_string())?;
     events.run_app(&mut shell).map_err(|e| e.to_string())?;
     shell.error.map_or(Ok(()), Err)
@@ -1138,23 +1198,18 @@ impl Shell<'_> {
         let tick_started=Instant::now();
         let mut steps = 0;
         let mut input_look = Vec::new();
+        // This tick already ran beside the last picture.
+        if self.ticked_ahead && self.acc >= step {
+            self.acc -= step;
+            steps += 1;
+            self.ticked_ahead = false;
+            self.sync_capture();
+        }
         while self.acc >= step && steps < 6 {
             self.acc -= step;
             steps += 1;
             let size = self.live.as_ref().map_or(self.cfg.size, |l| [l.config.width, l.config.height]);
-            let pointer = self.devices.pointer();
-            let target=self.pointer_owner.unwrap_or_else(||self.windows.hit(pointer.position,size));
-            let owned=match target {
-                Some(editor::scene_tuning::WINDOW_ID) => self.game.scene_tuning().is_some_and(|t|t.ui.open),
-                Some(render::debug_ui::WINDOW_ID) => self.debug.open(),
-                Some(stats::WINDOW_ID) if self.stats.open() => { self.stats.pointer(pointer,size); true }
-                _ => false,
-            };
-            self.game.pointer(if owned { Pointer::default() } else { pointer }, size);
-            if self.pressed_mouse_buttons==0 { self.pointer_owner=None; }
-            self.devices.layout = self.game.key_layout();
-            let devices = self.devices.device_controls(step);
-            let controls = seat_controls(self.game, &devices);
+            let controls = tick_controls(&mut *self.game, &mut self.devices, &self.windows, &mut self.pointer_owner, self.pressed_mouse_buttons, &mut self.stats, &self.debug, size, step);
             if frame_log::enabled() { input_look.push(controls.iter().map(|c| c.look).collect::<Vec<_>>()); }
             self.game.tick(&controls);
             self.sync_capture();
@@ -1202,7 +1257,7 @@ impl Shell<'_> {
             splitscreen_club::perf::frame(size);
         }
         self.loop_frames += 1;
-        let mut frame = Frame { gpu: &live.gpu, size, dt, alpha: (self.acc / step).clamp(0.0, 1.0), split, scene_fps: self.fps, scene_worst_ms: self.rate.worst_ms(), focused: self.focused, hdr: live.hdr.then_some(live.display), stream_generated_textures: true, renderer: &mut live.renderer };
+        let mut frame = Frame { gpu: &live.gpu, size, dt, alpha: if self.ticked_ahead { 0.0 } else { (self.acc / step).clamp(0.0, 1.0) }, split, scene_fps: self.fps, scene_worst_ms: self.rate.worst_ms(), focused: self.focused, hdr: live.hdr.then_some(live.display), stream_generated_textures: true, renderer: &mut live.renderer };
         let draw_started=Instant::now();
         let mut draw = self.game.draw(&mut frame)?;
         draw.hud.begin_screen_space();
@@ -1453,37 +1508,53 @@ impl Shell<'_> {
             return Ok(());
         }
         let present_started=Instant::now();
-        match live.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(tex) | wgpu::CurrentSurfaceTexture::Suboptimal(tex) => {
-                let view = tex.texture.create_view(&Default::default());
-                // A device lost mid-frame panics inside the text renderer
-                // (glyphon unwraps a mapped buffer): rebuild instead of crashing.
-                let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| live.out.draw_with(&live.gpu, renderer, &draw, size, split, &view, render_height, scene)));
-                match drawn {
-                    Ok(r) => r?,
-                    Err(_) => {
-                        eprintln!("{} drawing the frame panicked; rebuilding the GPU device", manners::stamp());
-                        live.lost.store(true, std::sync::atomic::Ordering::Relaxed);
-                        return Ok(());
+        // The next tick, when one is due, runs while this thread encodes and
+        // presents: the picture is already described, and neither side needs
+        // the other. Not while a picture is being captured for the game.
+        let ahead = beside_enabled() && !self.ticked_ahead && !to_game && self.crop.is_none() && self.screen != Screen::Hidden
+            && tick_due_next(self.acc, dt, step) && self.game.beside().is_some();
+        let next = ahead.then(|| {
+            self.devices.poll();
+            tick_controls(&mut *self.game, &mut self.devices, &self.windows, &mut self.pointer_owner, self.pressed_mouse_buttons, &mut self.stats, &self.debug, size, step)
+        });
+        if frame_log::enabled() && let Some(c) = &next { input_look.push(c.iter().map(|c| c.look).collect::<Vec<_>>()); }
+        let (presented, beside_ms) = tick_beside(&mut *self.game, next.as_deref(), || -> Result<bool, String> {
+            match live.surface.get_current_texture() {
+                wgpu::CurrentSurfaceTexture::Success(tex) | wgpu::CurrentSurfaceTexture::Suboptimal(tex) => {
+                    let view = tex.texture.create_view(&Default::default());
+                    // A device lost mid-frame panics inside the text renderer
+                    // (glyphon unwraps a mapped buffer): rebuild instead of crashing.
+                    let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| live.out.draw_with(&live.gpu, renderer, &draw, size, split, &view, render_height, scene)));
+                    match drawn {
+                        Ok(r) => r?,
+                        Err(_) => {
+                            eprintln!("{} drawing the frame panicked; rebuilding the GPU device", manners::stamp());
+                            live.lost.store(true, std::sync::atomic::Ordering::Relaxed);
+                            return Ok(false);
+                        }
                     }
+                    if let Some(w) = &self.window { w.pre_present_notify(); }
+                    live.gpu.queue.present(tex);
+                    if scene { self.emulator.scene(&live.gpu, self.debug.last_gpu_ms.take()); }
+                    if let Some(w) = &self.window { self.manners.presented(w, size); }
+                    self.occluded = false;
                 }
-                if let Some(w) = &self.window { w.pre_present_notify(); }
-                live.gpu.queue.present(tex);
-                if scene { self.emulator.scene(&live.gpu, self.debug.last_gpu_ms.take()); }
-                if let Some(w) = &self.window { self.manners.presented(w, size); }
-                self.occluded = false;
+                wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => live.surface.configure(&live.gpu.device, &live.config),
+                wgpu::CurrentSurfaceTexture::Occluded => {
+                    if let Some(w) = &self.window { self.manners.occluded(w); }
+                    self.occluded = true;
+                }
+                _ => {}
             }
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => live.surface.configure(&live.gpu.device, &live.config),
-            wgpu::CurrentSurfaceTexture::Occluded => {
-                if let Some(w) = &self.window { self.manners.occluded(w); }
-                self.occluded = true;
-            }
-            _ => {}
-        }
+            Ok(true)
+        });
+        self.ticked_ahead |= beside_ms.is_some();
+        // The device was lost: the next frame rebuilds it.
+        if !presented? { return Ok(()); }
         if frame_log::enabled() {
             frame_log::frame(self.frames, frame_interval_ms, tick_ms, draw_ms, present_started.elapsed().as_secs_f64()*1000.0, render_height.unwrap_or(size[1]), self.focused,
                 serde_json::json!({"frame_ms": frame_started.elapsed().as_secs_f64()*1000.0, "event_gap_ms": event_gap_ms,
-                    "window_ms": window_ms, "input_ms": input_ms, "profile_ms": profile_ms,
+                    "beside_tick_ms": beside_ms, "window_ms": window_ms, "input_ms": input_ms, "profile_ms": profile_ms,
                     "mouse_events": self.mouse_events, "cursor_events": self.cursor_events,
                     "mouse_delta": self.mouse_delta, "mouse_peak": self.mouse_peak, "captured": self.devices.mouse_captured,
                     "input_look": input_look, "alpha": self.acc / step,
@@ -1498,7 +1569,7 @@ impl Shell<'_> {
             let presenting = present_started.elapsed().as_secs_f64() * 1000.0;
             self.stats.cpu(frame_interval_ms, &[("window + input", window_ms + input_ms), ("game ticks", tick_ms), ("game draw", draw_ms),
                 ("render encode + submit", t.render_ms), ("HUD", t.hud_ms), ("acquire + present", (presenting - t.render_ms - t.hud_ms).max(0.0)),
-                ("GPU timestamp readback", profile_ms)]);
+                ("GPU timestamp readback", profile_ms), ("(game tick beside the picture)", beside_ms.unwrap_or(0.0))]);
         }
         self.emulator.cpu(frame_started);
         self.last_frame_end = Instant::now();
@@ -2041,6 +2112,47 @@ impl ApplicationHandler for Shell<'_> {
         // yet a warm or paused game must keep answering its host, and a new
         // window must draw the first frame it appears with.
         if self.window.is_some() && self.manners.offscreen() && !event_loop.exiting() { self.redraw(event_loop); }
+    }
+}
+
+#[cfg(test)]
+mod beside_tests {
+    use super::*;
+
+    struct Counts { ticks: u32, beside: bool }
+    impl Game for Counts {
+        fn local_players(&self) -> usize { 1 }
+        fn tick(&mut self, _: &[Controls]) { self.ticks += 1; }
+        fn beside(&mut self) -> Option<&mut (dyn Game + Send)> { if self.beside { Some(self) } else { None } }
+        fn draw(&mut self, _: &mut Frame) -> Result<Draw, String> { Err("not drawn here".into()) }
+    }
+
+    #[test]
+    fn a_tick_runs_beside_the_picture_only_where_the_game_allows_it() {
+        let controls = [Controls::default()];
+        let mut game = Counts { ticks: 0, beside: true };
+        let (drawn, ms) = tick_beside(&mut game, Some(&controls), || 7);
+        assert_eq!((drawn, ms.is_some(), game.ticks), (7, true, 1));
+        assert!(tick_beside(&mut game, None, || ()).1.is_none());
+        game.beside = false;
+        assert!(tick_beside(&mut game, Some(&controls), || ()).1.is_none());
+        assert_eq!(game.ticks, 1);
+    }
+
+    #[test]
+    fn every_tick_is_run_once_whatever_the_frame_rate() {
+        // The shell's bookkeeping: time comes in, whole steps go out.
+        for hz in [47.0f32, 60.0, 90.0, 120.0, 240.0] {
+            let (step, dt) = (1.0 / 60.0, 1.0 / hz);
+            let (mut acc, mut ahead, mut ticks) = (0.0f32, false, 0);
+            for _ in 0..(hz as usize * 10) {
+                acc += dt;
+                if ahead && acc >= step { acc -= step; ahead = false; }
+                while acc >= step { acc -= step; ticks += 1; }
+                if !ahead && tick_due_next(acc, dt, step) { ticks += 1; ahead = true; }
+            }
+            assert!((599..=601).contains(&ticks), "{ticks} ticks in 10 s at {hz} fps");
+        }
     }
 }
 

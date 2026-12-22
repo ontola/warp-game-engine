@@ -1,0 +1,10 @@
+{
+ "boom":    {"db": -5,  "jitter": 0.05, "gap": 0.08},
+ "hit":     {"db": -7,  "jitter": 0.06, "gap": 0.05},
+ "land":    {"db": -12, "jitter": 0.08, "gap": 0.08},
+ "bounce":  {"db": -11, "jitter": 0.06, "gap": 0.08},
+ "blaster": {"db": -10, "jitter": 0.06, "gap": 0.08},
+ "popcorn": {"db": -12, "jitter": 0.10, "gap": 0.05},
+ "slash":   {"db": -9,  "jitter": 0.06, "gap": 0.10},
+ "confirm": {"db": -12, "jitter": 0.02, "gap": 0.10}
+}

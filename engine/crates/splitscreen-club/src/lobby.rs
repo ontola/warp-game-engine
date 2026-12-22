@@ -66,13 +66,15 @@ pub struct Lobby {
     incoming: Option<Receiver<Incoming>>,
     retry_at: Option<Instant>,
     ready_due: bool,
+    /// Until the first `lobby_ready`: loading steps go to the host.
+    starting: bool,
 }
 
 impl Lobby {
     pub fn connect_from_env(lobby_id: &str) -> Self { Self::connect(Config::from_env(lobby_id)) }
 
     pub fn connect(config: Config) -> Self {
-        let mut lobby = Self { config, party: json!({}), active: false, connected: false, outgoing: None, incoming: None, retry_at: None, ready_due: false };
+        let mut lobby = Self { config, party: json!({}), active: false, connected: false, outgoing: None, incoming: None, retry_at: None, ready_due: false, starting: true };
         lobby.open();
         lobby
     }
@@ -96,7 +98,7 @@ impl Lobby {
 
     /// Call once per frame. Reconnects after a failure.
     pub fn poll(&mut self) -> Vec<Event> {
-        if self.ready_due { self.ready_due = false; self.send(json!({"type":"lobby_ready"})); }
+        if self.ready_due { self.ready_due = false; self.started(); self.send(json!({"type":"lobby_ready"})); }
         if self.incoming.is_none() {
             if self.retry_at.is_some_and(|at| Instant::now() >= at) { self.open(); }
             return vec![];
@@ -118,6 +120,22 @@ impl Lobby {
             }
         }
         events
+    }
+
+    /// A step of this lobby's own start (opening its window, building its
+    /// scene): measured, and shown in the launcher's loading screen until
+    /// the first `lobby_ready`. Free to call later; it then does nothing.
+    /// The host says with GAMENIGHT_LOBBY_PROGRESS=1 that it understands
+    /// `lobby_progress`; an older one would answer with an error.
+    pub fn loading(&self, step: &str) {
+        if !self.starting || !crate::load::enabled() { return; }
+        let told = std::env::var("GAMENIGHT_LOBBY_PROGRESS").as_deref() == Ok("1");
+        crate::load::lobby_step(&self.config.lobby_id, step, self.outgoing.as_ref().filter(|_| told));
+    }
+
+    /// The first frame is up: the load ends, is learned and reported.
+    fn started(&mut self) {
+        if std::mem::take(&mut self.starting) && crate::load::enabled() { crate::load::finish(); }
     }
 
     fn receive(&mut self, message: Value) -> Vec<Event> {
@@ -320,7 +338,7 @@ mod tests {
             requests
         });
         let lobby = Lobby { config: Config { url: "ws://x".into(), lobby_id: "l".into(), token: String::new(), links_base: base },
-            party: json!({}), active: false, connected: false, outgoing: None, incoming: None, retry_at: None, ready_due: false };
+            party: json!({}), active: false, connected: false, outgoing: None, incoming: None, retry_at: None, ready_due: false, starting: false };
         assert_eq!(lobby.player_links().unwrap(), json!({"room":{}}));
         assert_eq!(serde_json::from_slice::<Value>(&http(&lobby.config.links_base, "GET", "/x", &[]).unwrap()).unwrap(), json!({"a":1}));
         assert!(lobby.room_pickup("p/../1", "me", true).unwrap_err().contains("409"));

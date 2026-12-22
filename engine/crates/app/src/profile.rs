@@ -58,7 +58,8 @@ pub fn bench(
     })
 }
 
-/// One simulation tick per rendered frame. `drive` returns every seat's
+/// One simulation tick per rendered frame, beside the encoding for a game
+/// that allows it ([`Game::beside`]), as in the window. `drive` returns every seat's
 /// controls for a frame and may set up the scene; it runs outside the timed
 /// interval. No screenshot enters the sample set.
 pub fn bench_driven(
@@ -90,10 +91,17 @@ pub fn bench_driven(
             renderer.set_gpu_profile_frame_id(u64::from(id));
         }
         let controls = drive(game, id)?;
+        // The first picture needs a tick before it.
+        let beside = id > 0 && crate::beside_enabled() && game.beside().is_some();
         let started = Instant::now();
-        game.tick(&controls);
-        let tick_ms = started.elapsed().as_secs_f64() * 1000.;
-        let draw = headless.render_at(game, 1.)?;
+        let (draw, tick_ms) = if beside {
+            let (draw, tick_ms) = headless.render_beside(game, 1., Some(&controls))?;
+            (draw, tick_ms.unwrap_or(0.))
+        } else {
+            game.tick(&controls);
+            let tick_ms = started.elapsed().as_secs_f64() * 1000.;
+            (headless.render_at(game, 1.)?, tick_ms)
+        };
         let cpu_ms = started.elapsed().as_secs_f64() * 1000.;
         let waiting = Instant::now();
         gpu.wait();
@@ -165,7 +173,7 @@ pub fn bench_driven(
     }
     let summary: BTreeMap<_, _> = columns.iter().map(|(k, v)| (k, distribution(v))).collect();
     Ok(
-        serde_json::json!({"schema":"warp.native-profile.v1","size":size,"reconstruction":"native","tick_hz":tick_hz,"warmup":warmup,"frames":frames,
+        serde_json::json!({"schema":"warp.native-profile.v1","size":size,"reconstruction":"native","tick_hz":tick_hz,"tick_beside":crate::beside_enabled() && game.beside().is_some(),"warmup":warmup,"frames":frames,
         "gpu_samples":gpu_frames.len(),"dropped":drops,"errors":errors,"pending":pending,"summary":summary,"cpu_frames":cpu,"gpu_frames":gpu_frames,
         "note":"Native output; no dynamic resolution or pixel readback. CPU wall time includes scheduling/driver work. GPU timestamps exclude HUD/presentation. Serialized completion wait is not gameplay FPS; CPU and GPU costs are not additive."}),
     )

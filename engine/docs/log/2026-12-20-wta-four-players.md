@@ -140,3 +140,45 @@ The median is unchanged; p95 while idle or driving rises by about 1 ms, since
 three ticks now share the work. Endpoint jumps and overlaps of distant walkers
 stayed the same over 88 refreshes. Jumps of up to 1 m exist in both versions
 once events force refreshes.
+
+## First 4K tour on the ManCave (22 December)
+
+f5007b1, before the pedestrian change: 3840x2160 native, four players, RTX
+5070 Ti, one run, p50 / p99 ms. CI used up to 4.7 cores in the first seconds
+of idle, and a cargo build may overlap the end.
+
+| phase | GPU | CPU frame | tick | render encode | game draw |
+| --- | --- | --- | --- | --- | --- |
+| idle | 15.4 / 17.1 | 13.2 / 24.0 | 4.0 / 14.4 | 6.4 / 9.6 | 2.3 / 3.4 |
+| fight | 15.6 / 16.6 | 15.4 / 26.5 | 6.1 / 17.1 | 6.7 / 9.4 | 2.3 / 2.7 |
+| mixed | 13.4 / 14.7 | 16.3 / 26.3 | 6.2 / 16.0 | 7.0 / 11.6 | 2.6 / 3.1 |
+| drive | 12.3 / 12.7 | 15.9 / 26.1 | 5.8 / 17.7 | 6.9 / 9.3 | 2.7 / 3.2 |
+
+A window on a 4K screen starts from 1440p, so there the GPU has less to do and
+the CPU is the first limit. Nearly every tick above 9 ms is one pedestrian
+refresh, 24 ticks apart. The tick and the encoding do not need each other, so
+the tick now runs beside it (`Game::beside`); not yet measured on the ManCave.
+
+## Sun levels that take turns (22 December)
+
+124de52c on the ManCave (4K, four players, one run each; median / p99 ms):
+
+| Phase | CPU per frame, tick first | CPU per frame, tick beside | GPU |
+| --- | --- | --- | --- |
+| idle | 9.1 / 17.3 | 9.0 / 12.0 | 15.5 / 16.1 |
+| fight | 13.9 / 21.3 | 8.9 / 15.1 | 15.5 / 16.4 |
+| mixed | 14.8 / 20.1 | 9.3 / 13.5 | 13.4 / 14.5 |
+| drive | 10.4 / 15.0 | 8.8 / 11.8 | 12.2 / 12.6 |
+
+(The idle and drive scenes of the tick-first run differed somewhat.) The GPU
+is the limit. `shadows_follow_movers` redrew all twelve outer sun maps on
+every frame: something always moves in a street.
+
+Rejected: redraw a level only once the shadow of a mover that the view can see
+had drifted a pixel. In a short idle run in the container every level of every
+view still redrew on every frame, also after leaving out movers that the finer
+level covers. Traffic crosses a pixel in one frame.
+
+Kept: with three or more views, each view draws one of its 24 m and 48 m
+levels per frame. A shadow there is one frame late at most. GPU gain: to be
+measured.

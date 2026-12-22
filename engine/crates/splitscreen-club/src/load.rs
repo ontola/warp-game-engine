@@ -21,6 +21,9 @@
 //! [`finish`] when the game is on screen. It keeps its history in the
 //! host's own storage ([`set_store`]: localStorage, the app's files).
 //!
+//! The desktop's lobby uses it too, before the host shows it: its steps go
+//! out as `lobby_progress` ([`lobby_step`]) and move the launcher's bar.
+//!
 //! What is measured also goes to a report sink ([`set_report`]): the app
 //! shell sends it to Sentry as a transaction with one span per step, so load
 //! times per game, step, device and cold/warm can be compared.
@@ -91,13 +94,16 @@ struct Clock {
 struct Global {
     clock: Option<Clock>,
     out: Option<Sender<Value>>,
+    /// This process is the host's lobby: progress is the lobby's own, not a
+    /// game session's.
+    lobby: bool,
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     ticker: bool,
 }
 
 fn global() -> &'static Mutex<Global> {
     static G: OnceLock<Mutex<Global>> = OnceLock::new();
-    G.get_or_init(|| Mutex::new(Global { clock: None, out: None, ticker: false }))
+    G.get_or_init(|| Mutex::new(Global { clock: None, out: None, lobby: false, ticker: false }))
 }
 type Sink = Box<dyn Fn(Report) + Send + Sync>;
 fn sink() -> &'static Mutex<Option<Sink>> { static S: OnceLock<Mutex<Option<Sink>>> = OnceLock::new(); S.get_or_init(|| Mutex::new(None)) }
@@ -112,6 +118,13 @@ pub fn set_store(read: Read, write: Write) { let _ = STORE.set((read, write)); }
 /// What identifies this build when the executable does not (the page's
 /// `data-version`): a new one is a cold load. Once per process.
 pub fn set_build(stamp: &str) { let _ = BUILD.set(stamp.to_string()); }
+
+static LEARNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Loads in this process are real ones: keep their times for the next.
+/// The app shell says so. Without it nothing is stored: a game's own tests
+/// play a whole session with no window or renderer, and on the ManCave those
+/// 59 ms replaced Growing Guns' measured load (22 December 2026).
+pub fn learn_loads() { LEARNING.store(true, std::sync::atomic::Ordering::Relaxed); }
 
 /// Measured progress is on unless WARP_LOAD_CLOCK=off.
 pub fn enabled() -> bool { std::env::var("WARP_LOAD_CLOCK").map_or(true, |v| v != "off" && v != "0") }
@@ -146,6 +159,17 @@ pub fn step(game: &str, name: &str, session: Option<&str>, out: &Sender<Value>) 
     percent
 }
 
+/// A step of the lobby's own start, before its first frame: goes to the
+/// host as `lobby_progress` when `out` is given (the host understands it).
+pub fn lobby_step(lobby: &str, name: &str, out: Option<&Sender<Value>>) {
+    // `step` also starts the ticker, which reads `lobby` under the lock.
+    global().lock().unwrap_or_else(|e| e.into_inner()).lobby = out.is_some();
+    match out {
+        Some(out) => { step(lobby, name, None, out); }
+        None => { step(lobby, name, None, &std::sync::mpsc::channel().0); }
+    }
+}
+
 /// A renderer section ended (render::startup_profile's marks).
 pub fn section(name: &str) {
     let mut g = global().lock().unwrap_or_else(|e| e.into_inner());
@@ -172,7 +196,7 @@ pub fn finish() -> Option<Report> {
         let expected_ms = if c.learned { c.expected.iter().map(|e| e.1).sum() } else { 0.0 };
         Report { game: c.game.clone(), kind: c.kind, started_unix: c.began_unix, total_ms: at, steps: c.done.clone(), shown: c.shown_at_done.clone(), expected_ms }
     };
-    History::learn(&report);
+    if LEARNING.load(std::sync::atomic::Ordering::Relaxed) { History::learn(&report); }
     eprintln!("load: {} {} in {:.0} ms (expected {:.0}); slowest {}", report.game, report.kind.name(), report.total_ms, report.expected_ms, report.slowest(5));
     if let Some(f) = sink().lock().unwrap_or_else(|e| e.into_inner()).as_ref() { f(report.clone()); }
     Some(report)
@@ -233,8 +257,15 @@ fn normalize(text: &str) -> String {
 }
 
 fn send(g: &Global, percent: &u32, label: &str) {
-    let (Some(out), Some(session)) = (&g.out, g.clock.as_ref().and_then(|c| c.session.as_ref())) else { return };
-    let _ = out.send(json!({"type":"progress", "session":session, "percent":percent, "text":label}));
+    let session = g.clock.as_ref().and_then(|c| c.session.as_deref());
+    if let (Some(out), Some(m)) = (&g.out, message(g.lobby, session, *percent, label)) { let _ = out.send(m); }
+}
+
+/// What the host reads. The step is `label`: it was `text` until 22 December
+/// 2026, which the desktop host ignored, so its room only said "Preparing game".
+fn message(lobby: bool, session: Option<&str>, percent: u32, label: &str) -> Option<Value> {
+    if lobby { return Some(json!({"type":"lobby_progress", "percent":percent, "label":label})); }
+    Some(json!({"type":"progress", "session":session?, "percent":percent, "label":label}))
 }
 
 #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
@@ -268,7 +299,8 @@ impl Clock {
         let history = History::read(game);
         let stamp = build_stamp();
         let kind = if again { Kind::Again } else if history.as_ref().is_some_and(|h| h["build"].as_str() == Some(stamp.as_str())) { Kind::Warm } else { Kind::Cold };
-        let learned = history.as_ref().and_then(|h| steps_of(&h[kind.name()]).or_else(|| steps_of(&h["warm"])).or_else(|| steps_of(&h["cold"])));
+        let steps = |k: &str| history.as_ref().and_then(|h| steps_of(&h[k])).filter(|s| STORE.get().is_some() || whole(s));
+        let learned = steps(kind.name()).or_else(|| steps("warm")).or_else(|| steps("cold"));
         let began_unix = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
         Clock { game: game.into(), kind, began: now, began_unix, done: vec![], shown_at_done: vec![], current: None, boundary: 0.0,
             learned: learned.is_some(), expected: learned.unwrap_or_else(defaults), finished: false, sent: (0, String::new()), session: None }
@@ -289,20 +321,23 @@ impl Clock {
         }
     }
     fn expected_ms(&self, key: &str) -> Option<f64> { self.expected.iter().find(|e| e.0 == key).map(|e| e.1) }
-    /// The step running now, by the expected order: the first expected
-    /// step after the last one done that has not happened yet; a renderer
-    /// section runs inside the current step, any other expected step that
-    /// did not come this time is skipped for the step announced now.
+    /// The step running now, by the expected order. A renderer section runs
+    /// inside the step announced now and is learned right before it, since it
+    /// ends first: the announced step's own sections come first, then the
+    /// step itself. Expected steps before those did not come this time.
+    /// (Until 22 December 2026 those sections counted as skipped, so a learned
+    /// load stood still through the shader compile.)
     fn running(&self) -> Option<&(String, f64)> {
         let last = self.done.iter().rev().find_map(|d| self.expected.iter().position(|e| e.0 == d.0));
-        let from = last.map_or(0, |i| i + 1).min(self.expected.len());
-        let next = self.expected[from..].iter().find(|e| self.done.iter().all(|d| d.0 != e.0));
+        let mut from = last.map_or(0, |i| i + 1).min(self.expected.len());
         let current = self.current.as_ref().map(|c| c.0.as_str());
         let announced = current.and_then(|k| self.expected.iter().position(|e| e.0 == k));
-        // Sections expected before the step announced now did not come (a
-        // renderer made ahead): skipped too.
-        let past = announced.is_some_and(|i| i > from && self.done.iter().all(|d| Some(d.0.as_str()) != current));
-        if !past && next.is_some_and(|n| n.0.starts_with(SCENE) || Some(n.0.as_str()) == current) { return next; }
+        if let Some(i) = announced.filter(|i| *i > from) {
+            let own = self.expected[from..i].iter().rev().take_while(|e| e.0.starts_with(SCENE)).count();
+            from = i - own;
+        }
+        let next = self.expected[from..].iter().find(|e| self.done.iter().all(|d| d.0 != e.0));
+        if next.is_some_and(|n| n.0.starts_with(SCENE) || Some(n.0.as_str()) == current) { return next; }
         announced.map(|i| &self.expected[i]).or(next)
     }
     /// The bar now: 0..=99 and a label.
@@ -337,6 +372,10 @@ fn steps_of(v: &Value) -> Option<Vec<(String, f64)>> {
     let s: Vec<_> = a.iter().filter_map(|e| Some((e[0].as_str()?.to_string(), e[1].as_f64()?))).collect();
     (!s.is_empty()).then_some(s)
 }
+
+/// A stored load that started a graphics card or built a scene. One without
+/// is a test's (see [`learn_loads`]), left by a build from before that check.
+fn whole(steps: &[(String, f64)]) -> bool { steps.iter().any(|(k, _)| k.starts_with(SCENE) || k == "starting the graphics card") }
 
 /// A first load on this machine: rough costs (ms) measured on the Mancave,
 /// in the order they come.
@@ -448,13 +487,28 @@ mod tests {
     }
 
     #[test]
-    fn sections_that_do_not_come_are_skipped() {
-        let mut c = clock(&[("building the scene", 100.0), ("scene/shade_pipeline", 8000.0), ("preparing explosions", 1000.0)]);
+    fn steps_that_do_not_come_are_skipped() {
+        let mut c = clock(&[("dressing the people", 500.0), ("scene/shade_pipeline", 8000.0), ("building the scene", 100.0), ("preparing explosions", 1000.0)]);
         c.current = Some(("building the scene".into(), 0.0));
-        assert_eq!(c.running().unwrap().0, "building the scene");
+        assert_eq!(c.running().unwrap().0, "scene/shade_pipeline", "nobody to dress");
         c.end_current(100.0);
         c.current = Some(("preparing explosions".into(), 100.0));
         assert_eq!(c.running().unwrap().0, "preparing explosions", "renderer made ahead: no shaders compiled");
+    }
+
+    #[test]
+    fn a_learned_load_moves_through_its_sections() {
+        // As History::learn stores it: a section ends, so is listed, before
+        // the step it ran in.
+        let mut c = clock(&[("preparing the screen", 1000.0), ("scene/albedo_array", 1000.0), ("scene/shade_pipeline", 7000.0), ("building the scene", 1000.0)]);
+        c.current = Some(("preparing the screen".into(), 0.0));
+        c.end_current(1000.0);
+        c.current = Some(("building the scene".into(), 1000.0));
+        assert_eq!(c.progress(at(&c, 1500.0)), (15, "preparing textures".into()));
+        c.done.push(("scene/albedo_array".into(), 1000.0, 1000.0)); c.boundary = 2000.0;
+        assert_eq!(c.progress(at(&c, 5500.0)), (55, "compiling shaders".into()));
+        c.done.push(("scene/shade_pipeline".into(), 2000.0, 7000.0)); c.boundary = 9000.0;
+        assert_eq!(c.progress(at(&c, 9500.0)), (95, "building the scene".into()));
     }
 
     #[test]
@@ -484,12 +538,28 @@ mod tests {
     }
 
     #[test]
+    fn the_host_gets_the_step_as_label() {
+        assert_eq!(message(true, None, 40, "compiling shaders"), Some(json!({"type":"lobby_progress","percent":40,"label":"compiling shaders"})));
+        assert_eq!(message(false, Some("s1"), 40, "x"), Some(json!({"type":"progress","session":"s1","percent":40,"label":"x"})));
+        assert_eq!(message(false, None, 40, "x"), None, "no session yet: nothing to report against");
+    }
+
+    #[test]
     fn a_load_is_learned_and_weights_the_next() {
-        let r = Report { game: "learn-test".into(), kind: Kind::Cold, started_unix: 0.0, total_ms: 10.0, steps: vec![("a".into(), 0.0, 4.0), ("b".into(), 4.0, 6.0)], shown: vec![0, 0], expected_ms: 0.0 };
+        let r = Report { game: "learn-test".into(), kind: Kind::Cold, started_unix: 0.0, total_ms: 10.0, steps: vec![("starting the graphics card".into(), 0.0, 4.0), ("b".into(), 4.0, 6.0)], shown: vec![0, 0], expected_ms: 0.0 };
         History::learn(&r);
         let c = Clock::new("learn-test", false, Instant::now());
         assert_eq!(c.kind, Kind::Warm, "same executable");
         assert!(c.learned);
-        assert_eq!(c.expected, vec![("a".to_string(), 4.0), ("b".to_string(), 6.0)]);
+        assert_eq!(c.expected, vec![("starting the graphics card".to_string(), 4.0), ("b".to_string(), 6.0)]);
+    }
+
+    #[test]
+    fn a_tests_load_without_a_window_is_no_history() {
+        let r = Report { game: "poisoned-test".into(), kind: Kind::Cold, started_unix: 0.0, total_ms: 59.0, steps: vec![("setting up the match".into(), 0.0, 59.0)], shown: vec![0], expected_ms: 0.0 };
+        History::learn(&r);
+        let c = Clock::new("poisoned-test", false, Instant::now());
+        assert!(!c.learned);
+        assert_eq!(c.expected, defaults());
     }
 }

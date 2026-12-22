@@ -1038,3 +1038,91 @@ fn crowd_launch_arcs_to_solid_ground_and_releases_on_contact() {
         assert!(w.players[0].vel.y > 0.0);
     }
 }
+
+/// How far player `i` looks away from its nearest opponent, in radians.
+/// Symmetric spawns can put two at the same distance: either will do.
+fn off_target(w: &World, i: usize) -> f32 {
+    let from = w.players[i].pos;
+    let to: Vec<Vec3> = w.players.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, p)| (p.pos - from).with_y(0.0)).collect();
+    let nearest = to.iter().map(|t| t.length()).fold(f32::MAX, f32::min);
+    let look = crate::look_dir(w.players[i].yaw, 0.0);
+    to.iter().filter(|t| t.length() < nearest + 0.5).map(|t| look.angle_between(*t)).fold(f32::MAX, f32::min)
+}
+
+fn entrance(seed: u64, players: usize, sniper: bool, island: bool) -> World {
+    World::new_with(seed, &vec![false; players], |w| {
+        w.modifier_chance = 0.0;
+        w.forced_modifier = sniper.then_some(Modifier::SniperFight);
+        w.force_island = island;
+    })
+}
+
+#[test]
+fn everyone_gets_up_facing_the_nearest_opponent_on_every_map() {
+    let mut variants = std::collections::BTreeMap::<String, u32>::new();
+    let mut backs = 0;
+    for players in 2..=4 {
+        for (sniper, island) in [(false, false), (true, false), (false, true)] {
+            for seed in 0..40 {
+                let mut w = entrance(seed, players, sniper, island);
+                *variants.entry(format!("{:?}", w.arena.variant)).or_default() += 1;
+                let seated: Vec<_> = w.players.iter().map(|p| (p.yaw, p.pitch)).collect();
+                while w.cage_left().is_some() {
+                    w.step(&[]);
+                    assert!(w.players.iter().map(|p| (p.yaw, p.pitch)).eq(seated.iter().copied()), "the view turned in the air");
+                }
+                backs += (0..players).filter(|&i| off_target(&w, i) > 1.6).count();
+                let mut fastest = 0.0f32;
+                for _ in 0..(crate::flow::RISE_SECONDS * TICK_HZ as f32).ceil() as u32 {
+                    let before: Vec<_> = w.players.iter().map(|p| p.yaw).collect();
+                    w.step(&[]);
+                    for (p, b) in w.players.iter().zip(before) { fastest = fastest.max((p.yaw - b).abs()); }
+                }
+                for i in 0..players {
+                    assert!(off_target(&w, i) < 0.02, "seed {seed}, {players} players, {:?}: {i} looks {:.2} rad away, players at {:?}", w.arena.variant, off_target(&w, i), w.players.iter().map(|p| p.pos).collect::<Vec<_>>());
+                    assert!(w.players[i].pitch.abs() < 1e-4);
+                }
+                assert!(fastest < 0.12, "the turn snaps: {fastest} rad in a tick");
+                let still: Vec<_> = w.players.iter().map(|p| p.yaw).collect();
+                w.step(&[]);
+                assert!(w.players.iter().map(|p| p.yaw).eq(still), "the turn never ends");
+            }
+        }
+    }
+    println!("{variants:?}, {backs} landed with their back to the opponent");
+    assert_eq!(variants.len(), 4, "every arena variant: {variants:?}");
+    assert!(backs > 0, "no landing needed the turn");
+}
+
+#[test]
+fn looking_firing_or_a_headset_keeps_the_view_while_getting_up() {
+    let inputs = [Input { look: [0.01, 0.0], ..Default::default() }, Input { fire: true, ..Default::default() }, Input { head: Some([2.0, 0.1]), ..Default::default() }];
+    for input in inputs {
+        let mut w = entrance(5, 2, false, false);
+        while w.cage_left().is_some() { w.step(&[]); }
+        for _ in 0..10 { w.step(&[]); }
+        w.step(&[input]);
+        let yaw = w.players[0].yaw;
+        for _ in 0..90 { w.step(&[Input { head: input.head, ..Default::default() }]); }
+        assert_eq!(w.players[0].yaw, yaw, "{input:?}");
+    }
+}
+
+#[test]
+fn players_who_appear_mid_round_face_the_nearest_opponent() {
+    for seed in 0..40 {
+        for players in 2..=4 {
+            let mut w = entrance(seed, players, false, seed % 4 == 0);
+            w.release_cage();
+            for i in 0..players { assert!(off_target(&w, i) < 0.01, "entrance skipped"); }
+            w.place_on_spawns();
+            for i in 0..players { assert!(off_target(&w, i) < 0.01, "placed"); }
+            let bot = w.add_bot();
+            assert!(off_target(&w, bot) < 0.01, "joined");
+            w.players[0].phoenix = Some((w.players[0].pos, crate::player::PHOENIX_TICKS - 1));
+            w.bots_paused = true;
+            w.step(&[]);
+            assert!(w.players[0].launching.is_some() && off_target(&w, 0) < 0.01, "phoenix");
+        }
+    }
+}

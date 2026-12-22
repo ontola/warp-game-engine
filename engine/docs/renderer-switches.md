@@ -155,6 +155,7 @@ note linked says why. They are candidates for removal from the code.
 | `KERN_VIRTUAL_SERIAL_CULL` | `=1` restores the old serial per-template loop for virtual branch owners in the cull (the default gives each lane its own template; was ~10 ms at 1440p) | |
 | `KERN_SPLIT_CULL_TIMING` | `=1` times the camera cull's finalize and cluster scatter in their own passes (diagnostic) | |
 | `KERN_CULL_PROFILE` | `=1` prints the cull's owner, cluster and virtual branch distribution at startup | |
+| `KERN_SUN_MOVERS_EVERY` | 1, 2 with three or more views | In games whose shadows follow movers (every Luau game): a sun level past 12 m with something moving in it redraws every N frames, and the levels of a view take turns. `1` redraws it every frame. |
 | `KERN_SUN_RECEIVER_PLANE`, `KERN_SUN_TERRAIN_ERROR`, `KERN_SUN_SURFACE_SOURCE`, `KERN_ROCK_VARIATION` | Low-sun shadow and rock variants | [sun shadow diagnostics](log/sun-shadow-diagnostics.md) |
 | `KERN_OWNER_RANGE_INDEX` | Indexed owner ranges | [terrain forest streaming](log/terrain-forest-streaming-2026-11-03.md) |
 | `KERN_RASTER_LARGE_FIRST` | Raster large clusters first | [handoff log](log/handoff.md) |
