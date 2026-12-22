@@ -23,6 +23,8 @@ fn patrol() -> LuaGame {
     };
     let mut game = LuaGame::load(&dir, &options, None).unwrap();
     game.echo = false;
+    // Logic tests drive the controls the mission shots would pause.
+    game.luau("state.cutscenes=false").unwrap();
     for _ in 0..3 {
         tick(&mut game, 0);
     }

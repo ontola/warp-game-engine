@@ -152,6 +152,17 @@ impl<'a> Frame<'a> {
         let ms = t.elapsed().as_millis();
         if ms >= 100 { println!("{} renderer: scene built in {ms} ms", manners::stamp()); }
     }
+    /// [`Frame::set_scene`] on the full tier, whatever tier the game started
+    /// on: once the full tier's pipelines are compiled
+    /// (`app::web::compile_behind`), or a browser compiles them here, with
+    /// no frames until it is done.
+    pub fn set_scene_full(&mut self, scene: &Scene, light: &Lighting) {
+        *self.renderer = None;
+        let before = render::frame::force_forward();
+        render::frame::set_force_forward(false);
+        self.set_scene(scene, light);
+        render::frame::set_force_forward(before);
+    }
     /// Use a renderer the game built itself, e.g. on another thread with a
     /// clone of [`Frame::gpu`], so a scene swap does not stall the frame.
     pub fn set_renderer(&mut self, renderer: Renderer) { *self.renderer = Some(renderer); }

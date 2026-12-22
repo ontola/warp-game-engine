@@ -35,6 +35,10 @@
 // --browser runs this and reports which pipelines each game shares with the
 // room and the games before it.
 //
+// With --gpu hardware a start slower than its limit fails too, and a game
+// that starts on the light renderer is watched until it moves to the full
+// one (play-smoke-load.cjs).
+//
 // Needs Playwright (npm i playwright, its Chromium) and a display: run it
 // under `xvfb-run -a` on a server. Headless Chromium loses the SwiftShader
 // device after a few frames ("Device was destroyed"); a real (virtual)
@@ -43,6 +47,7 @@
 'use strict';
 const http = require('http'), fs = require('fs'), path = require('path'), zlib = require('zlib');
 const { waitForRoom } = require('./play-smoke-room.cjs');
+const { SWITCH_PAUSE_MS, measure, overLimit } = require('./play-smoke-load.cjs');
 let playwright;
 try { playwright = require('playwright'); } catch { console.error('play-smoke: needs playwright (npm i playwright)'); process.exit(2); }
 
@@ -264,6 +269,25 @@ function colours(png) {
     if (shots) { fs.mkdirSync(shots, { recursive: true }); fs.writeFileSync(path.join(shots, name + '.png'), png); }
     return colours(png);
   };
+  // A game that started on the light renderer moves to the full one once
+  // that is compiled: the picture after it, and no freeze on the way.
+  const toFull = async (name, from) => {
+    const said = text => log.slice(from).some(l => l.startsWith(`${name}: ${text}`));
+    if (!said('full renderer compiling in the background')) return {};
+    const end = Date.now() + gameTimeout;
+    await page.evaluate(() => { window.__warpAllGaps = []; }).catch(() => {});
+    while (!said('moving to the full renderer')) {
+      if (problems.length) return { error: problems.join('\n') };
+      if (Date.now() > end) return { error: `still on the light renderer after ${gameTimeout / 1000} s` };
+      await page.waitForTimeout(250);
+    }
+    await settle(3000);
+    const pause = await page.evaluate(() => Math.max(0, ...(window.__warpAllGaps || []).map(g => g[1]))).catch(() => -1);
+    await look(name + '-full').catch(() => -1);
+    if (problems.length) return { error: problems.join('\n') };
+    if (hardware && pause > SWITCH_PAUSE_MS) return { error: `a pause of ${pause} ms on the way to the full renderer, over the limit of ${SWITCH_PAUSE_MS} ms` };
+    return { detail: `full renderer in play, longest pause ${pause > 0 ? pause : 'under 250'} ms` };
+  };
   const settle = async (ms) => { const end = Date.now() + ms; while (Date.now() < end && !problems.length) await page.waitForTimeout(250); };
   const record = (name, r, started) => {
     const ok = !r.error;
@@ -296,6 +320,8 @@ function colours(png) {
     else if (n < 0) room = { error: 'no picture within 180 s (screenshot timed out)' };
     else if (n < 8) room = { error: `the room's picture is nearly one colour (${n} colours)` };
     else room.detail = `first frame after ${room.ms} ms, ${n} colours`;
+    const slow = hardware && !room.error && overLimit('room', { ms: room.ms, pipelines: measure(roomTitle, log).pipelines });
+    if (slow) room = { error: slow };
   }
   // A broken game can leave the engine unusable for the next, so after a
   // failure the page loads again and the room comes back before the next
@@ -364,6 +390,12 @@ function colours(png) {
         // The GPU confirmed the first frame; SwiftShader can take minutes per
         // frame of a forest game, too slow to capture one more.
         else r.detail = `${r.title}: first frame after ${r.ms} ms, ` + (n < 0 ? 'picture not checked (software GPU too slow)' : `${n} colours`);
+      }
+      if (!r.error) {
+        const slow = hardware && overLimit(g.folder, measure(g.folder, log.slice(from)));
+        const full = slow ? { error: slow } : await toFull(g.folder, from);
+        if (full.error) r = { error: full.error };
+        else if (full.detail) r.detail += `, ${full.detail}`;
       }
       const ok = record(g.folder, r, started);
       if (!ok) { if (await fresh()) continue; break; }

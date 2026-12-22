@@ -16,6 +16,8 @@ fn officer_eats_at_the_table_then_walks_away() {
     let options = Overrides { players: Some(2), fresh: true, ..Default::default() };
     let mut game = LuaGame::load(&dir, &options, None).unwrap();
     game.echo = false;
+    // Logic tests drive the controls the mission shots would pause.
+    game.luau("state.cutscenes=false").unwrap();
     let idle = Controls::default();
     run(&mut game, 3, idle, idle);
     game.core().views = vec![[0., 0., 640., 720.], [640., 0., 640., 720.]];

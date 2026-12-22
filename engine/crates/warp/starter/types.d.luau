@@ -224,8 +224,14 @@ declare camera: {
 	-- A player's camera (each person has a view). fov is vertical, in degrees (default 60).
 	-- near clips everything closer, in metres (default 0.05): a close-up can clip grass in front.
 	-- Bots' cameras are kept but not shown.
-	set: (player: number, opts: { pos: Vec?, target: Vec?, fov: number?, near: number? }) -> (),
-	get: (player: number?) -> { pos: Vec, target: Vec, fov: number, near: number },
+	-- f_stop above 0 opens a depth of field lens for that view (0 closes it), focus in
+	-- metres (0: autofocus on the view centre), film height in mm (default 24).
+	set: (player: number, opts: { pos: Vec?, target: Vec?, fov: number?, near: number?, f_stop: number?, focus: number?, film: number? }) -> (),
+	-- The next frame starts at this shot, with no blend from the last one.
+	cut: (player: number) -> (),
+	-- Compile the depth of field passes in init, before the first open lens.
+	warm_lens: () -> (),
+	get: (player: number?) -> { pos: Vec, target: Vec, fov: number, near: number, f_stop: number, focus: number, film: number },
 }
 
 declare sound: {

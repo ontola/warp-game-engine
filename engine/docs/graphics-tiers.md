@@ -172,11 +172,37 @@ tier until the low tier supports it.
 Compare with the same shot without the switch. What carries gameplay (an
 attack's telegraph, a pickup's glow) must stay visible on every tier.
 
+## Light first, then full (browser)
+
+On a GPU the browser names as NVIDIA or AMD, in Chrome, Edge and desktop
+Safari, the Game Room and Luau games start on the low tier and move to the
+full one once (`app::web::light_first`). The full tier's pipelines take
+Chrome 13-36 s on a first start, the low tier's 0.4-3 s.
+
+- The game's scene builds the full tier's pipelines as stand-ins under the
+  loading card (`app::web::compile_behind`); the browser compiles them while
+  people play.
+- Once they are ready the game waits up to 10 s for a moment nobody plays:
+  its first frame, the menu, or coming back from the room. Then it makes its
+  renderer again on the full tier (`warp::game::full_now`), in one longer
+  frame.
+- A scene rebuilt meanwhile (a new look) compiles in the background again
+  first. Moving with a pipeline missing would freeze the page while the
+  browser compiles it.
+- A scene the low tier cannot draw (foliage, wind, a crowd, debris, or a
+  game surface that does not compile there) starts on the full tier, as Warp
+  Theft Auto does. The built-in Rust games choose their own level.
+- `?light_first=off` or `?tier=full` waits for the full tier; use it for
+  comparisons and captures.
+
+The GPU checks hold every game to a limit on its first start
+(`engine/tools/play-smoke-load.cjs`).
+
 ## The quality slider
 
 The graphics level above is chosen once, at start: it decides which
 pipelines and content a game builds, and changing it would rebuild them
-(a hitch). On top of it sits the quality slider (`app::quality::Slider`),
+(a hitch). The one exception is the move above, which nobody waits for. On top of it sits the quality slider (`app::quality::Slider`),
 which only moves knobs that rebuild nothing: the 3D render resolution
 (through the upscaler, the HUD stays sharp), grass reach and count,
 contact occlusion and bloom. These are the rungs of `app::quality::LADDER`,

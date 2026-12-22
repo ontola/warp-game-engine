@@ -2,6 +2,7 @@
 -- pedestrians and traffic. They never add a second simulation of the city.
 local scene=require("street_scene")
 local success=require("objective_success")
+local shots=require("mission_shots")
 local calls={warm=scene.warm}
 local list={
 	{"snatch","Street robbery"}, {"speed","Speeding"}, {"graffiti","Graffiti"},
@@ -68,6 +69,7 @@ local function schedule(state,dt)
 	-- Average five minutes between calls, independent of simulation FPS.
 	job.nextCall=270+(state.population.seed+index*47)%61
 	sound.play("dispatch",{db=-7})
+	shots.streetCall(state,event)
 end
 
 function calls.stop(state)

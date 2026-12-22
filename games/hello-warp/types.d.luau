@@ -212,6 +212,8 @@ declare players: {
 	-- put mid-game, see by_couch), then bots.
 	list: () -> { Player },
 	get: (id: number) -> Player?,
+	-- hud.face as a PNG data URL for phones. Nil for bots and unknown players.
+	face_png: (id: number) -> string?,
 	count: () -> number,
 	-- Rumble a person's controller: strength 0..1 for `seconds` (default 0.2).
 	-- Only under Splitscreen Club while the game runs; otherwise nothing happens.
@@ -222,8 +224,14 @@ declare camera: {
 	-- A player's camera (each person has a view). fov is vertical, in degrees (default 60).
 	-- near clips everything closer, in metres (default 0.05): a close-up can clip grass in front.
 	-- Bots' cameras are kept but not shown.
-	set: (player: number, opts: { pos: Vec?, target: Vec?, fov: number?, near: number? }) -> (),
-	get: (player: number?) -> { pos: Vec, target: Vec, fov: number, near: number },
+	-- f_stop above 0 opens a depth of field lens for that view (0 closes it), focus in
+	-- metres (0: autofocus on the view centre), film height in mm (default 24).
+	set: (player: number, opts: { pos: Vec?, target: Vec?, fov: number?, near: number?, f_stop: number?, focus: number?, film: number? }) -> (),
+	-- The next frame starts at this shot, with no blend from the last one.
+	cut: (player: number) -> (),
+	-- Compile the depth of field passes in init, before the first open lens.
+	warm_lens: () -> (),
+	get: (player: number?) -> { pos: Vec, target: Vec, fov: number, near: number, f_stop: number, focus: number, film: number },
 }
 
 declare sound: {
@@ -383,6 +391,8 @@ declare humans: {
 	-- Zero-based appearance. Height in metres, relative breadth, age in years and muscle in 0..1.
 	measure: (pool: string, look: number) -> {height: number, breadth: number, age: number, muscle: number},
 	seated: (id: number, mode: "rest" | "chat" | "phone" | "type" | "cat" | "hold" | "ride", seconds: number, gaze: number, speaking: number, height: number) -> boolean,
+	-- Seated table acting. Local yaw, downward pitch and roll in radians. Eyes add to the head turn.
+	at_table: (id: number, seconds: number, height: number, pose: { head: vector?, eyes: vector?, lean: number?, lift: number?, reach: number?, push: number?, pinch: number?, curve: number?, chin: number?, stroke: number?, smile: number?, brow: number?, lids: number?, smirk: number?, tension: number? }) -> boolean,
 	-- Free slots, total slots, number of fitted bodies and number of complete appearances.
 	room: (pool: string, body: number?) -> (number, number, number, number),
 	hide_distant: (pool: string, resident: number) -> boolean, -- hide immediately until the next crowd snapshot
