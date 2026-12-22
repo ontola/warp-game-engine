@@ -5,7 +5,7 @@
 
 use crate::dump::{billboard, linear, Room};
 use crate::godot::Color;
-use crate::kit::{self, Kit, FIREBALLS, SABER_BLADES};
+use crate::kit::{self, Kit, SABER_BLADES};
 use crate::room::{CAMERA_BASE, CAMERA_TARGET};
 use game_room_sim::world::{self, Ev, Event, Kind, World, ITEM_LIFE};
 use gdcompat::Pcg;

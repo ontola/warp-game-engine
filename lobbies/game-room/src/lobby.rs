@@ -68,7 +68,9 @@ impl Lobby {
     pub fn toast(&mut self, message: impl Into<String>, color: Color) {
         let text = message.into();
         // A reconnect loop repeats the same refusal; keep one, refreshed.
+        let fresh = !self.toasts.iter().any(|t| t.text == text);
         self.toasts.retain(|t| t.text != text);
+        if fresh { let time = self.time; if let Some(s) = &mut self.sound { s.ui("toast", -6.0, time); } }
         self.toasts.push(Toast { text, color, until: self.time + 3.5 });
         if self.toasts.len() > 3 { self.toasts.remove(0); }
     }
@@ -647,7 +649,11 @@ impl Lobby {
     fn celebrate_as(&mut self, id: Option<&str>, station: &str) {
         match id {
             Some(id) => self.celebrate(id, station),
-            None => { self.pressed_flash.insert(station.into(), self.time); }
+            None => {
+                self.pressed_flash.insert(station.into(), self.time);
+                let time = self.time;
+                if let Some(s) = &mut self.sound { s.ui("confirm", -6.0, time); }
+            }
         }
     }
 
@@ -657,6 +663,8 @@ impl Lobby {
         p.cheer = 0.45;
         let (x, y) = (p.x as f32, p.y as f32);
         self.props.confetti(glam::Vec3::new(x, y + 1.6, 0.3));
+        let time = self.time;
+        if let Some(s) = &mut self.sound { s.play("confirm", x, -4.0, 0.1, time, &[]); }
         self.props.flash_at(glam::Vec3::new(x, 1.2, 1.0), AMBER, 4.0, 4.0);
     }
 

@@ -519,6 +519,8 @@ impl Game for Fly {
                 Some((renderer, terrain)) => { frame.set_renderer(renderer); self.terrain = Some(terrain); }
                 None => { frame.set_scene(&scene, &light); self.terrain = Some(ProceduralTerrain::new(pool, self.terrain_settings)); }
             }
+            // Patch choice on its own thread: 2 to 5 ms a frame over mountains.
+            if let Some(terrain) = &mut self.terrain { terrain.select_in_background(); }
             if let (Some(t), Some(stand)) = (&mut self.inspector, area.stand) {
                 t.install(stand, scene);
             }
@@ -1415,6 +1417,8 @@ fn main() -> Result<(), String> {
                 for sample in samples {
                     gpu_samples.push(serde_json::json!({"frame":sample.render_sequence,"output":sample.output_size,"views":sample.views,
                         "covered_ms":sample.covered_interval_ms,"passes":sample.gpu_ms,
+                        // Where each root pass sat in the frame: the gaps between them are untimed GPU work or idle.
+                        "spans":sample.intervals.iter().filter(|s|s.parent.is_none()).map(|s|(s.name,s.start_ms,s.end_ms)).collect::<Vec<_>>(),
                         "upscale":renderer.upscale_status().mode.as_str(),
                         "reconstruction_views":renderer.upscale_status().views.iter().map(|v|serde_json::json!({"input":v.input,"output":v.output})).collect::<Vec<_>>()}));
                 }

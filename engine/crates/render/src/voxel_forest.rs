@@ -1701,7 +1701,13 @@ impl VoxelRenderer {
                     }
                 }
             }
-            output.push(serde_json::json!({"by_distance_upper_m":edges,"by_distance_stored_nearest_behind_own_behind_other_offscreen_box1_box2_box3":by_distance,"nearest_on_a_pixel":winners,"pixels_with_a_splat":covered,"viewport":target.size,"requested_splats":d.raster_splats,"stored_splats":count,"capacity":d.raster_capacity,"missing_records":u64::from(d.raster_splats).saturating_sub(count),"unique_stored_volumes":unique.len(),"diameter_bin_upper_px":[0.5,1.,2.,4.,8.,16.,32.,64.,128.,null],"largest_submitted_cells":largest.into_iter().map(|(_,v)|v).collect::<Vec<_>>(),"articulated_group_bins":bins[0],"whole_root_bins":bins[1],"near_plane_crossings":behind,"scope":"stored records only; screen-aligned diameter excludes sub-cell jitter; explicit offline readback"}));
+            // Stored splats per tree: one workgroup makes each tree's, so the
+            // largest trees set the pass's tail.
+            let mut per_tree=std::collections::HashMap::<u32,u64>::new();for s in &splats {*per_tree.entry(s.0).or_default()+=1;}
+            let mut per_tree:Vec<u64>=per_tree.into_values().collect();per_tree.sort_unstable_by(|a,b|b.cmp(a));
+            let tree_share=|n:usize|per_tree.iter().take(n).sum::<u64>();
+            let per_tree_json=serde_json::json!({"trees":per_tree.len(),"largest":per_tree.iter().take(8).collect::<Vec<_>>(),"top_64_share":tree_share(64) as f64/splats.len().max(1) as f64});
+            output.push(serde_json::json!({"splats_per_tree":per_tree_json,"by_distance_upper_m":edges,"by_distance_stored_nearest_behind_own_behind_other_offscreen_box1_box2_box3":by_distance,"nearest_on_a_pixel":winners,"pixels_with_a_splat":covered,"viewport":target.size,"requested_splats":d.raster_splats,"stored_splats":count,"capacity":d.raster_capacity,"missing_records":u64::from(d.raster_splats).saturating_sub(count),"unique_stored_volumes":unique.len(),"diameter_bin_upper_px":[0.5,1.,2.,4.,8.,16.,32.,64.,128.,null],"largest_submitted_cells":largest.into_iter().map(|(_,v)|v).collect::<Vec<_>>(),"articulated_group_bins":bins[0],"whole_root_bins":bins[1],"near_plane_crossings":behind,"scope":"stored records only; screen-aligned diameter excludes sub-cell jitter; explicit offline readback"}));
         }
         Ok(output)
     }

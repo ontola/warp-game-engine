@@ -80,8 +80,12 @@ fn mark(m:u32,low:vec3<f32>,high:vec3<f32>) {
  if any(hi<vec2<f32>(0.)) || any(lo>vec2<f32>(1.)) || zhi<0. || zlo>1. {return;}
  let a=vec2<u32>(clamp(floor(lo*64.),vec2<f32>(0.),vec2<f32>(63.)));
  let b=vec2<u32>(clamp(floor(hi*64.),vec2<f32>(0.),vec2<f32>(63.)));
- for(var y=a.y;y<=b.y;y++){for(var x=a.x;x<=b.x;x++) {
-  let tile=y*64u+x;atomicOr(&damage[m*128u+(tile>>5u)],1u<<(tile&31u));
+ // One atomic per touched 32-tile word of each row, not one per tile: a
+ // swaying crown marks its whole box in every clipmap level each frame.
+ for(var y=a.y;y<=b.y;y++){for(var w=a.x/32u;w<=b.x/32u;w++) {
+  let first=max(a.x,w*32u)-w*32u;let last=min(b.x,w*32u+31u)-w*32u;
+  let bits=select((2u<<last)-1u,0xffffffffu,last==31u)&~((1u<<first)-1u);
+  atomicOr(&damage[m*128u+y*2u+w],bits);
  }}
 }
 fn mark_bounds(low:vec3<f32>,high:vec3<f32>) {
