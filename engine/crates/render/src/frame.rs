@@ -9411,7 +9411,7 @@ mod split_unlit_tests {
         clear();
     }
 
-    /// KERN_SPLIT_CLASSES: terrain, a road, a car part and plain things drawn
+    /// KERN_SPLIT_CLASSES: terrain, a car part, leaves and plain things drawn
     /// by the split look as they do from the one-kernel shade (within the
     /// rounding of the stored surface), also after a reload, and that shade
     /// is not made.
@@ -9432,6 +9432,12 @@ mod split_unlit_tests {
         for (material, x) in [(ground, -1.4), (paint, 1.4)] {
             let cube = scene.add_mesh(&crate::primitives::cube(material).mesh());
             scene.add_instance(cube, Affine3A::from_translation(Vec3::new(x, 0.5, 0.0)));
+        }
+        // A needle card and a broad leaf (THIN_FOLIAGE's metal word).
+        for (breadth, x) in [(0.0, -0.4), (1.0, 0.6)] {
+            let leaf = scene.add_material(Material { tint: [0.1, 0.3, 0.05], layer: -1, roughness: 0.5, flags: crate::scene::THIN_FOLIAGE | 8, scale: 1.0, metal: breadth });
+            let card = scene.add_mesh(&crate::primitives::quad(leaf).mesh());
+            scene.add_instance(card, Affine3A::from_translation(Vec3::new(x, 1.3, 1.0)));
         }
         let draw = |r: &Renderer| {
             for _ in 0..4 { frame(&gpu, r); }
