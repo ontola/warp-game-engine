@@ -322,13 +322,20 @@ pub async fn prepare_graphics(name: &str, game: &mut crate::LuaGame, wanted: Opt
         // the stand-ins and the real renderer alike, or the real one
         // compiles a pipeline the stand-ins never asked for.
         let compact = app::web::game_compact();
+        // Simple games start on the low tier and move to the full one once
+        // it is compiled (app::web::light_first, LuaGame::full_now). A
+        // scene the low tier can't draw gets the full tier from here.
+        let light_first = app::web::light_first();
+        let tier = render::frame::force_forward();
         let kept = app::web::prewarm_with(&gpu, name, || {
             if interrupted() { return None; }
             game.surface_ahead();
             render::frame::set_force_compact_shade(compact);
+            render::frame::set_force_forward(light_first || tier);
             let r = render::Renderer::with_generated_streaming(&gpu, &scene, &light, true);
             r.warm_later_pipelines(&gpu);
             render::frame::set_force_compact_shade(false);
+            render::frame::set_force_forward(tier);
             Some(r)
         }).await;
         app::web::yield_to_browser().await;
@@ -342,12 +349,15 @@ pub async fn prepare_graphics(name: &str, game: &mut crate::LuaGame, wanted: Opt
         // Warp Theft Auto's "meadow aggregate draw" layout wants 18 sampled
         // textures in the vertex stage, over a 16-texture device's limit.
         render::frame::set_force_compact_shade(compact);
+        render::frame::set_force_forward(light_first || tier);
         let renderer = render::validated(&gpu, || render::Renderer::with_generated_streaming(&gpu, &scene, &light, true));
         render::frame::set_force_compact_shade(false);
+        render::frame::set_force_forward(tier);
         render::startup_profile::force(false);
         let renderer = renderer?;
         drop(kept);
         if let Some(p) = renderer.startup_profile() { app::web::log(&format!("{name}: renderer made ahead in {:.0} ms: {}", t2.elapsed().as_secs_f32() * 1000.0, p.slowest(6))); }
+        if light_first && renderer.low_tier() { game.compile_full(&gpu, name, &scene, &light); }
         game.set_renderer_ahead(renderer, scene);
         app::web::prepared();
     }

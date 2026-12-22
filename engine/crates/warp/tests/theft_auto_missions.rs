@@ -10,7 +10,9 @@ const CONTRACT: &str = include_str!("../../../../games/warp-theft-auto/story_con
 fn load() -> LuaGame {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto");
     let mut g=LuaGame::load(&dir,&Overrides {seed:Some(1948),players:Some(1),..Default::default()},None).unwrap();
-    g.echo=false;
+    g.echo = false;
+    // Logic tests drive the controls the mission shots would pause.
+    g.luau("state.cutscenes=false").unwrap();
     g.tick(&[Controls::default()]);
     g
 }
@@ -202,6 +204,8 @@ fn a_story_can_equip_and_rebuild_one_players_growing_gun() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto");
     let mut g = LuaGame::load(&dir,&Overrides {seed:Some(1948),players:Some(2),..Default::default()},None).unwrap();
     g.echo = false;
+    // Logic tests drive the controls the mission shots would pause.
+    g.luau("state.cutscenes=false").unwrap();
     let idle = [Controls::default();2];
     g.tick(&idle);
     let source = include_str!("../../../../games/warp-theft-auto/story_loadout.module.luau");

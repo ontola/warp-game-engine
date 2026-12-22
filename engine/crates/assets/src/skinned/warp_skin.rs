@@ -385,7 +385,7 @@ impl Build {
     }
 
     /// `p` (metres from the eye midpoint) on the reference head.
-    fn reference(&self, p: Vec3) -> Vec3 {
+    pub fn reference(&self, p: Vec3) -> Vec3 {
         Vec3::new(p.x / self.wide, p.y / self.long, p.z / self.long)
     }
 }
@@ -462,14 +462,14 @@ pub(super) fn settle(body: &mut [BodyVertex], indices: &[u32], eyes: Vec3, age: 
 
 /// How much of a texel of the painted face is lip, from its colour against
 /// the cheek's: lips are redder (less green and blue for their red).
-fn lip(color: [u8; 4], cheek: Vec3) -> f32 {
+pub(super) fn lip(color: [u8; 4], cheek: Vec3) -> f32 {
     let c = Vec3::new(color[0] as f32, color[1] as f32, color[2] as f32) / 255.;
     let ratio = (c.y + c.z) / (2. * c.x).max(1e-3);
     let cheek_ratio = (cheek.y + cheek.z) / (2. * cheek.x);
     smooth(0.86, 0.72, ratio / cheek_ratio)
 }
 
-fn bilinear(image: &RgbaImage, u: f32, v: f32) -> [f32; 4] {
+pub(super) fn bilinear(image: &RgbaImage, u: f32, v: f32) -> [f32; 4] {
     let (w, h) = (image.width() as f32, image.height() as f32);
     let (x, y) = ((u * w - 0.5).clamp(0., w - 1.), (v * h - 0.5).clamp(0., h - 1.));
     let (x0, y0) = (x.floor() as u32, y.floor() as u32);
@@ -620,9 +620,10 @@ pub(super) fn face(
     shade: f32,
     cut: &super::warp_hair::Cut,
     brows: Brows,
+    whiskers: &super::warp_beard::Whiskers,
     size: usize,
 ) -> Maps {
-    let paint = FacePaint { base, cheek, traits, under_hair, shade, cut, brows, build: Build::of(body, eyes) };
+    let paint = FacePaint { base, cheek, traits, under_hair, shade, cut, brows, whiskers, build: Build::of(body, eyes) };
     paint.bake(body, indices, eyes, size, 64)
 }
 
@@ -634,6 +635,7 @@ struct FacePaint<'a> {
     shade: f32,
     cut: &'a super::warp_hair::Cut,
     brows: Brows,
+    whiskers: &'a super::warp_beard::Whiskers,
     build: Build,
 }
 
@@ -685,7 +687,7 @@ impl FacePaint<'_> {
     }
 
     fn sample(&self, x: usize, y: usize, size: usize, texel: Option<&Texel>, lid_travel: f32) -> ([u8; 4], f32) {
-        let Self { base, cheek, traits, under_hair, shade, cut, brows, build } = *self;
+        let Self { base, cheek, traits, under_hair, shade, cut, brows, whiskers, build } = *self;
         let mut height = 0.;
         let (u, v) = ((x as f32 + 0.5) / size as f32, (y as f32 + 0.5) / size as f32);
         // Extend neutral skin into the gutter as well as over the neck.
@@ -712,13 +714,20 @@ impl FacePaint<'_> {
             // longer hair it does not, and what is seen there
             // is lit as hair: no sheen of skin in the sun.
             let hair = cut.grows(t.p);
-            color = color.lerp(under_hair * 255., 0.7 * hair * cut.inside(t.p, 0., 0.016));
+            // Longer hair leans away from its roots: the first centimetre
+            // behind the line lies open and is plain skin.
+            let open = smooth(0.005, 0.03, cut.top);
+            color = color.lerp(under_hair * 255., 0.88 * hair * cut.inside(t.p, 0.008 * open, 0.016 + 0.014 * open));
             // Deeper in, the hair stands over it: darker, the
             // more the less light the hair lets through.
-            let deep = cut.under(t.p) * smooth(0.005, 0.03, cut.top);
+            let deep = cut.under(t.p) * open;
             color = color.lerp(under_hair * 255. * (1. - shade), deep);
             painted[3] *= 1. - cut.under(t.p) * smooth(0.002, 0.012, cut.top);
             color = color.lerp(brows.color * 255., brow(t.p, &brows, traits.seed));
+            // Cut hairs of a beard, or the shade of a shaven one.
+            let beard = whiskers.painted(t.p, lips);
+            color = color.lerp(whiskers.color * 255., beard);
+            painted[3] *= 1. - 0.6 * beard;
             // Lashes: a dark, broken line along the rim of the
             // upper lid, which travels furthest in a blink.
             let rim = smooth(0.80, 0.96, t.lid / lid_travel);
@@ -853,15 +862,16 @@ mod tests {
         let cheek = Vec3::new(0.855, 0.659, 0.541);
         let cut = super::super::warp_hair::Cut::styled(1, super::super::warp_hair::Style::SidePart);
         let brows = Brows { color: Vec3::splat(0.1), spans: [(Vec3::splat(1.), Vec3::splat(-1.)); 2] };
+        let whiskers = super::super::warp_beard::Whiskers::new(1, 0.9, 40., &cut, &body, eyes, None);
         let paint = FacePaint {
             base: &base, cheek, traits: Traits::new(1, 0.8), under_hair: Vec3::splat(0.2),
-            shade: 0.3, cut: &cut, brows, build: Build::of(&body, eyes),
+            shade: 0.3, cut: &cut, brows, whiskers: &whiskers, build: Build::of(&body, eyes),
         };
         let a = paint.bake(&body, &indices, eyes, 256, 41);
         let whole = paint.bake(&body, &indices, eyes, 256, 256);
         assert_eq!(a.albedo.as_raw(), whole.albedo.as_raw());
         assert_eq!(a.normal.as_raw(), whole.normal.as_raw());
-        let b = face(&body, &indices, eyes, &base, cheek, Traits::new(2, 0.8), Vec3::splat(0.2), 0.3, &cut, brows, 256);
+        let b = face(&body, &indices, eyes, &base, cheek, Traits::new(2, 0.8), Vec3::splat(0.2), 0.3, &cut, brows, &whiskers, 256);
         assert_ne!(a.albedo.as_raw(), b.albedo.as_raw());
         let bent = a.normal.pixels().filter(|p| p[0].abs_diff(128) > 2 || p[1].abs_diff(128) > 2).count();
         assert!(bent > 256 * 256 / 20, "relief bends the normals: {bent}");
@@ -894,7 +904,7 @@ mod tests {
         let base = super::super::warp_human::tile(person.face_tile());
         let traits = Traits { seed: 7, age: 0.6, freckles: 0.5, flush: 0.8, fair: 0.8, makeup: false };
         let start = std::time::Instant::now();
-        let maps = face(&body, &indices, eyes, &base, Vec3::new(0.855, 0.659, 0.541), traits, Vec3::splat(0.2), 0.3, &super::super::warp_hair::Cut::styled(1, super::super::warp_hair::Style::SidePart), Brows { color: Vec3::splat(0.1), spans: [(Vec3::splat(1.), Vec3::splat(-1.)); 2] }, 2048);
+        let maps = face(&body, &indices, eyes, &base, Vec3::new(0.855, 0.659, 0.541), traits, Vec3::splat(0.2), 0.3, &super::super::warp_hair::Cut::styled(1, super::super::warp_hair::Style::SidePart), Brows { color: Vec3::splat(0.1), spans: [(Vec3::splat(1.), Vec3::splat(-1.)); 2] }, &super::super::warp_beard::Whiskers::new(1, 0.9, 40., &super::super::warp_hair::Cut::styled(1, super::super::warp_hair::Style::SidePart), &body, eyes, None), 2048);
         eprintln!("{:?}", start.elapsed());
         let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../build/human-skin");
         std::fs::create_dir_all(&out).unwrap();

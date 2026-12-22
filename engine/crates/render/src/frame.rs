@@ -2751,6 +2751,14 @@ impl Renderer {
             let layer = scene.materials[material as usize].layer;
             if layer >= 0 { cutout_layers[layer as usize] = false; }
         }
+        // Nor is the alpha of SKIN with HAIR a hole: it says which of the two a
+        // texel is, and hair (0) keeps its own colour. Taken for a cutout, a
+        // head's scalp was filled in with the skin round it.
+        for m in &scene.materials {
+            if m.layer >= 0 && m.flags & (crate::scene::SKIN | crate::scene::HAIR) == crate::scene::SKIN | crate::scene::HAIR {
+                cutout_layers[m.layer as usize] = false;
+            }
+        }
         // BC7 where the device has it; screen layers are drawn into (RGBA8).
         let encoding = crate::texture_stream::compression(gpu);
         let albedo_encoding = if scene.screen_layers.is_empty() { encoding } else { crate::texture_stream::Encoding::Rgba8 };
@@ -5032,6 +5040,13 @@ impl Renderer {
         if let Some(dof)=dof.as_mut() {dof.settings=settings.to_vec();}
     }
 
+    /// Build the depth of field pipelines ahead of the first open lens.
+    pub fn prepare_depth_of_field(&self, gpu: &Gpu) {
+        if self.minimal_forward.is_some() { return; }
+        let mut dof=self.depth_of_field.lock().unwrap();
+        if dof.is_none() { *dof=Some(crate::depth_of_field::Resources::new(gpu)); }
+    }
+
     /// Select an explicit reconstruction mode. Failure keeps the prior mode.
     /// Native allocates no DLSS feature; motion history is optional for blur.
     /// The low tier draws at its output size and refuses any mode but
@@ -6859,6 +6874,15 @@ impl Renderer {
                     if let Some((forest,_))=&self.gpu_forest {enc.copy_buffer_to_buffer(&forest.choices,forest.choice_table_bytes(),&targets.foliage_selection,0,forest.choice_table_bytes());}
                     let label = if k == 0 { "near shadow cull" } else { "sun clipmap cull" };
                     self.cull_and_raster_pass(&mut enc, gpu, targets, None, &texture_view, &mut ts, &mut names, label,RasterPass::Sun,None,false,level_damage.as_ref(),None);
+                    // Grown hair casts its strands into the levels fine
+                    // enough to hold them (texels up to 1.2 cm).
+                    if let Some(hair) = self.hair.as_ref().filter(|_| extent <= 12.0) {
+                        let timer = self.query.as_ref().filter(|_| gpu.features.contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS))
+                            .map(|(qs,_,_)| { names.push("hair sun shadow"); (qs,timestamp_pair(&mut ts)) });
+                        if let Some((qs,i))=timer { enc.write_timestamp(qs,i); }
+                        hair.lock().unwrap().cast(gpu,&mut enc,near_vp,NEAR_SHADOW_SIZE as f32 / (2.0 * extent),light.time,&texture_view);
+                        if let Some((qs,i))=timer { enc.write_timestamp(qs,i+1); }
+                    }
                     // Whole-plant proxies have no source to cast here.
                     if let Some(forest)=self.voxel_forest.as_ref().filter(|f|f.has_proxies()||voxel_casters) {
                         let times=(if k == 0 {["voxel near sun splats","voxel near sun splat raster"]} else {["voxel sun clipmap splats","voxel sun clipmap splat raster"]})

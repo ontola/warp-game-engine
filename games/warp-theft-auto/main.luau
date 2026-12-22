@@ -16,6 +16,7 @@ local daycycle = require("kit/daycycle")
 local ambience = require("ambience")
 local dispatch = require("dispatch")
 local cinematic = require("cinematic")
+local director = require("director")
 local success = require("objective_success")
 local instruments = require("instruments")
 local stories = require("story_board")
@@ -46,6 +47,7 @@ end
 
 local function init()
 	fx.warm_explosions()
+	director.warm()
 	state.seed = random.int(1, 1000000)
 	local layout, baked = map.initial(state)
 	state.city = city.build(state.seed, layout, baked)
@@ -99,6 +101,7 @@ local function tick(dt, input)
 	health.tick(state,dt)
 	daycycle.tick(state.clock, dt)
 	local movie = cinematic.input(state,input)
+	director.input(state,input)
 	lift.input(state,input,dt)
 	wheel.input(state, input)
 	stories.input(state, input)
@@ -114,6 +117,7 @@ local function tick(dt, input)
 	lift.doors(state.city,state.interiors.active)
 	mobility.cameras(state.fleet,dt,input)
 	cinematic.tick(state,movie,dt)
+	director.tick(state,dt)
 	state.population.scene = if movie and not movie.done then movie else nil
 	population.tick(state.population, state.city, state.fleet.players, dt, state.clock.hour, state.interiors)
 	room.animatePets(state.interiors,state.population,dt)
@@ -141,7 +145,9 @@ end
 
 local function draw()
 	for _, player in players.list() do
-		if not player.bot then instruments.draw(state.city, state.fleet, state.job, player, state.story, state.storyBoard, stories.titles, state.combat.players[player.id]) end
+		if player.bot then continue end
+		local x,y,w,h=hud.view(player.id)
+		if not director.draw(state,player.id,x,y,w,h) then instruments.draw(state.city, state.fleet, state.job, player, state.story, state.storyBoard, stories.titles, state.combat.players[player.id]) end
 	end
 end
 

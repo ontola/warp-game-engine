@@ -96,6 +96,7 @@ jobs:
         if: github.event_name == 'push'
         run: |
           node --test engine/tools/test_play_smoke_room.cjs
+          node --test engine/tools/test_play_smoke_load.cjs
           python3 -m unittest discover -s engine/tools/host -p 'test_*.py'
           bash -n engine/tools/host/install-play-sync.sh
           systemd-analyze verify engine/tools/host/gamenight-play-sync.{service,timer}

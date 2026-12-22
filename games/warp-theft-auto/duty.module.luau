@@ -9,6 +9,8 @@ local arrestShot = require("arrest_shot")
 local mobility = require("mobility")
 local misconduct = require("misconduct")
 local donutShop = require("donut_shop")
+local shots = require("mission_shots")
+local director = require("director")
 local v=vector.create
 local duty = {warm=calls.warm}
 local incidents = {"Purse snatcher","Meter thief","Bike thief","Shoplifter","Pickpocket","Donut thief"}
@@ -19,7 +21,7 @@ local function notify(seat,msg)
 	seat.radio,seat.radioUntil=msg,game.time()+3.6
 end
 
-function duty.start(state,mode)
+function duty.start(state,mode,quiet)
 	local job=state.job
 	if not job.shift then
 		for _,p in state.fleet.players do misconduct.clear(p) end
@@ -32,6 +34,8 @@ function duty.start(state,mode)
 	job.issued=game.time()
 	if mode=="bank" or mode=="air" then job.chase=pursuit.start(state.fleet,mode=="air") end
 	sound.play("dispatch",{db=-7})
+	job.closing=nil
+	if shots[mode] and not quiet then shots[mode](state,job) end
 end
 
 function duty.stop(state)
@@ -41,7 +45,8 @@ function duty.stop(state)
 	calls.stop(state)
 	state.city.precinct=false
 	if job.chase then pursuit.stop(job.chase,state.fleet) end
-	job.chase,job.shift,job.review,job.nextCase,job.pause,job.success=nil,nil,nil,nil,0,nil
+	director.stopAll(state)
+	job.chase,job.shift,job.review,job.nextCase,job.pause,job.success,job.closing=nil,nil,nil,nil,0,nil,nil
 	for _,p in state.fleet.players do
 		if p.donutBreak then donutShop.stop(state,p) end
 		p.holstered,p.donutTime,p.report,p.radio,p.locateHQ=nil,nil,nil,nil,nil
@@ -281,14 +286,26 @@ function duty.tick(state,dt)
 	calls.tick(state,dt)
 	reports(state)
 	if job.chase then
-		job.phase=pursuit.tick(job.chase,state.fleet,dt)
-		if job.phase=="caught" then
+		local chase=job.chase
+		job.phase=pursuit.tick(chase,state.fleet,dt)
+		-- Film the end of the chase before the case closes and the wagon
+		-- leaves the streets. Braking to a stop or a wreck both count.
+		local car=chase.target and state.fleet.vehicles[chase.target]
+		if not chase.filmed and (chase.caught or (car and car.escape and car.escape.stop)) then
+			chase.filmed=true
+			local len=if chase.defeated then shots.wreck(state,job,chase.defeated) else shots.takedown(state,job)
+			job.closing=len
+		end
+		if job.closing and job.closing>0 then job.closing-=dt end
+		if job.phase=="caught" and not (job.closing and job.closing>0) then
+			job.closing=nil
 			if not job.chase.defeated then job.ledger.busts+=1 end
 			job.ledger.solved+=1
 			closeCase(state,if job.shift=="bank" then "air" else "beat",job.chase.defeated or "GETAWAY CREW BOOKED")
 		end
 	elseif job.shift=="beat" and job.patrolArrests>=2 and job.patrolTickets>=1 then
 		closeCase(state,"watch","BEAT COMPLETE")
+		shots.closed(state,"CASE 03   /   CLOSED","BEAT COMPLETE",string.format("%d arrests and %d tickets   %s",job.patrolArrests,job.patrolTickets,director.clock(state.clock and state.clock.hour)))
 	end
 end
 

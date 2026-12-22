@@ -86,7 +86,7 @@ impl HairPalette {
         // Near-black, espresso, chestnut, light brown, honey and pale blond.
         let thresholds = [(0.52, 0.14), (0.87, 0.42), (0.96, 0.66), (0.988, 0.80), (0.997, 0.94)];
         let shade = thresholds.iter().filter(|&&(dark, fair)| roll >= dark + light * (fair-dark)).count();
-        let natural = [0x211, 0x321, 0x543, 0x764, 0xa86, 0xcb9];
+        let natural = [0x211, 0x321, 0x543, 0x754, 0xa86, 0xcb9];
         let dyed = [0x586, 0x867, 0x659, 0xa65];
         let groom = if (entropy >> 12) & 255 < 6 {
             dyed[((entropy >> 20) & 3) as usize]
@@ -188,6 +188,11 @@ impl Instance {
     // The top 12 bits still blend the reference heads. Mask the lower
     // bits before tile selection so a slider never changes the skin texture.
     fn face_mix(&self) -> f32 { (self.identity[3] * 4096.).floor() / 4096. }
+    /// How androgenic the face and build are, 0 to 1 (`Dna::androgen`).
+    pub fn androgen(&self) -> f32 {
+        0.5 + 0.5 * self.facial_traits().0
+    }
+
     fn facial_traits(&self) -> (f32, f32) {
         let bits = (self.identity[3] * 16777216.) as u32;
         let unpack = |v: u32| (v & 63) as f32 / 31.5 - 1.;

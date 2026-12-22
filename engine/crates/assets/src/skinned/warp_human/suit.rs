@@ -505,6 +505,7 @@ mod tests {
                 belly: 1.,
                 shades: Some([0.87, 0.67, 0.25]),
                 moustache: true,
+                beard: None,
                 makeup: false,
                 haircut: None,
                 anatomy: None,
