@@ -33,6 +33,7 @@ pub struct Totem {
     claws: usize,
     /// Three signs for each element, a hand high, facing +Z.
     runes: Vec<(El, [usize; 3])>,
+    /// Fire: the same crystal in amber, burning at its crown.
     ember: usize,
     /// Frost and ice: a long crystal, and a splinter that circles it.
     crystal: usize,
@@ -123,15 +124,17 @@ impl Totem {
                 (e, SIGNS.map(|s| scene.add_mesh(&sign(s))))
             })
             .collect();
-        let hot = glowing(scene, linear3([1.0, 0.36, 0.06]) * 2.4);
-        let ember = scene.add_mesh(&primitives::hewn_block(hot, 3, 0.4, 0.12, 5).mesh());
         // Lit, not glowing: its facets make it a crystal. The light inside is
         // fx.rs' halo and lamp.
         let ice = scene.add_material(Material { tint: linear3([0.62, 0.88, 1.0]).to_array(), layer: -1, roughness: 0.18, flags: 0, scale: 1.0, metal: 0.0 });
-        let crystal = scene.add_mesh(&carve(vec![
-            (primitives::cylinder(ice, 0.0, 0.5, 6), at(Vec3::Y * 0.32, Quat::IDENTITY, Vec3::new(1.0, 0.76, 1.0))),
-            (primitives::cylinder(ice, 0.5, 0.0, 6), at(Vec3::Y * -0.27, Quat::IDENTITY, Vec3::new(1.0, 0.42, 1.0))),
-        ]));
+        let amber = scene.add_material(Material { tint: linear3([1.0, 0.36, 0.08]).to_array(), layer: -1, roughness: 0.18, flags: 0, scale: 1.0, metal: 0.0 });
+        let mut gem = |m| {
+            scene.add_mesh(&carve(vec![
+                (primitives::cylinder(m, 0.0, 0.5, 6), at(Vec3::Y * 0.32, Quat::IDENTITY, Vec3::new(1.0, 0.76, 1.0))),
+                (primitives::cylinder(m, 0.5, 0.0, 6), at(Vec3::Y * -0.27, Quat::IDENTITY, Vec3::new(1.0, 0.42, 1.0))),
+            ]))
+        };
+        let (crystal, ember) = (gem(ice), gem(amber));
         Totem { foot, stones, claws, runes, ember, crystal }
     }
 
@@ -193,19 +196,22 @@ impl Totem {
         let mid = sn.pos + Vec3::Y * (CORE + 0.05 * (time * 2.6).sin() - TALL * (1.0 - up).max(0.0)) + aim * 0.12 * flare;
         match e {
             El::Fire => {
-                let turn = Quat::from_rotation_y(time * 1.3) * Quat::from_rotation_x(time * 0.9);
-                out.push((self.ember, affine(at(mid - Vec3::Y * 0.1, turn, Vec3::splat(0.36 * k * (1.0 + 0.15 * flare)))), false));
-                let n = 30;
+                let lean = Quat::from_rotation_arc(Vec3::Y, (Vec3::Y + aim * (0.35 + 0.5 * flare)).normalize());
+                let size = Vec3::new(0.56, 0.95, 0.56) * k * (1.0 + 0.2 * flare);
+                out.push((self.ember, affine(at(mid, lean * Quat::from_rotation_y(time * 0.9), size)), true));
+                // Few and small, off its rim and crown: the crystal has to show
+                // through (on a real GPU thirty big ones hid it).
+                let n = 15;
                 for j in 0..n {
                     let h = j as f32 * 1.73 + sn.pos.x;
                     let ph = (time / 0.55 + hash(h)).fract();
                     let a = hash(h + 0.2) * TAU + time * 0.8;
-                    let r = 0.34 * hash(h + 0.5).sqrt() * (1.0 - 0.75 * ph);
-                    let p = mid + Vec3::new(a.cos() * r, -0.12 + ph * (0.62 + 0.25 * flare), a.sin() * r) + aim * ph * ph * (0.1 + 0.5 * flare);
+                    let r = (0.24 + 0.12 * hash(h + 0.5)) * (1.0 - 0.7 * ph);
+                    let p = mid + Vec3::new(a.cos() * r, 0.05 + ph * (0.6 + 0.25 * flare), a.sin() * r) + aim * ph * ph * (0.1 + 0.5 * flare);
                     let fade = smooth(0.0, 0.12, ph) * (1.0 - smooth(0.5, 1.0, ph)) * k;
                     let c = linear3([1.0, 0.72, 0.22]).lerp(linear3([1.0, 0.22, 0.04]), smooth(0.05, 0.75, ph));
-                    let size = (0.56 - 0.28 * ph) * (1.0 + 0.35 * flare) * k;
-                    let mut s = Sprite::billboard(p, [size, size * 1.35], IMAGE, uv(Cell::Flame), c * (1.5 + 1.2 * flare) * fade);
+                    let size = (0.36 - 0.18 * ph) * (1.0 + 0.35 * flare) * k;
+                    let mut s = Sprite::billboard(p, [size, size * 1.35], IMAGE, uv(Cell::Flame), c * (1.0 + 1.2 * flare) * fade);
                     s.additive = true;
                     s.alpha_cut = 0.0;
                     sprites.push(s);
