@@ -119,6 +119,13 @@ pub fn set_store(read: Read, write: Write) { let _ = STORE.set((read, write)); }
 /// `data-version`): a new one is a cold load. Once per process.
 pub fn set_build(stamp: &str) { let _ = BUILD.set(stamp.to_string()); }
 
+static LEARNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Loads in this process are real ones: keep their times for the next.
+/// The app shell says so. Without it nothing is stored: a game's own tests
+/// play a whole session with no window or renderer, and on the ManCave those
+/// 59 ms replaced Growing Guns' measured load (22 December 2026).
+pub fn learn_loads() { LEARNING.store(true, std::sync::atomic::Ordering::Relaxed); }
+
 /// Measured progress is on unless WARP_LOAD_CLOCK=off.
 pub fn enabled() -> bool { std::env::var("WARP_LOAD_CLOCK").map_or(true, |v| v != "off" && v != "0") }
 
@@ -189,7 +196,7 @@ pub fn finish() -> Option<Report> {
         let expected_ms = if c.learned { c.expected.iter().map(|e| e.1).sum() } else { 0.0 };
         Report { game: c.game.clone(), kind: c.kind, started_unix: c.began_unix, total_ms: at, steps: c.done.clone(), shown: c.shown_at_done.clone(), expected_ms }
     };
-    History::learn(&report);
+    if LEARNING.load(std::sync::atomic::Ordering::Relaxed) { History::learn(&report); }
     eprintln!("load: {} {} in {:.0} ms (expected {:.0}); slowest {}", report.game, report.kind.name(), report.total_ms, report.expected_ms, report.slowest(5));
     if let Some(f) = sink().lock().unwrap_or_else(|e| e.into_inner()).as_ref() { f(report.clone()); }
     Some(report)
@@ -292,7 +299,8 @@ impl Clock {
         let history = History::read(game);
         let stamp = build_stamp();
         let kind = if again { Kind::Again } else if history.as_ref().is_some_and(|h| h["build"].as_str() == Some(stamp.as_str())) { Kind::Warm } else { Kind::Cold };
-        let learned = history.as_ref().and_then(|h| steps_of(&h[kind.name()]).or_else(|| steps_of(&h["warm"])).or_else(|| steps_of(&h["cold"])));
+        let steps = |k: &str| history.as_ref().and_then(|h| steps_of(&h[k])).filter(|s| STORE.get().is_some() || whole(s));
+        let learned = steps(kind.name()).or_else(|| steps("warm")).or_else(|| steps("cold"));
         let began_unix = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
         Clock { game: game.into(), kind, began: now, began_unix, done: vec![], shown_at_done: vec![], current: None, boundary: 0.0,
             learned: learned.is_some(), expected: learned.unwrap_or_else(defaults), finished: false, sent: (0, String::new()), session: None }
@@ -364,6 +372,10 @@ fn steps_of(v: &Value) -> Option<Vec<(String, f64)>> {
     let s: Vec<_> = a.iter().filter_map(|e| Some((e[0].as_str()?.to_string(), e[1].as_f64()?))).collect();
     (!s.is_empty()).then_some(s)
 }
+
+/// A stored load that started a graphics card or built a scene. One without
+/// is a test's (see [`learn_loads`]), left by a build from before that check.
+fn whole(steps: &[(String, f64)]) -> bool { steps.iter().any(|(k, _)| k.starts_with(SCENE) || k == "starting the graphics card") }
 
 /// A first load on this machine: rough costs (ms) measured on the Mancave,
 /// in the order they come.
@@ -534,11 +546,20 @@ mod tests {
 
     #[test]
     fn a_load_is_learned_and_weights_the_next() {
-        let r = Report { game: "learn-test".into(), kind: Kind::Cold, started_unix: 0.0, total_ms: 10.0, steps: vec![("a".into(), 0.0, 4.0), ("b".into(), 4.0, 6.0)], shown: vec![0, 0], expected_ms: 0.0 };
+        let r = Report { game: "learn-test".into(), kind: Kind::Cold, started_unix: 0.0, total_ms: 10.0, steps: vec![("starting the graphics card".into(), 0.0, 4.0), ("b".into(), 4.0, 6.0)], shown: vec![0, 0], expected_ms: 0.0 };
         History::learn(&r);
         let c = Clock::new("learn-test", false, Instant::now());
         assert_eq!(c.kind, Kind::Warm, "same executable");
         assert!(c.learned);
-        assert_eq!(c.expected, vec![("a".to_string(), 4.0), ("b".to_string(), 6.0)]);
+        assert_eq!(c.expected, vec![("starting the graphics card".to_string(), 4.0), ("b".to_string(), 6.0)]);
+    }
+
+    #[test]
+    fn a_tests_load_without_a_window_is_no_history() {
+        let r = Report { game: "poisoned-test".into(), kind: Kind::Cold, started_unix: 0.0, total_ms: 59.0, steps: vec![("setting up the match".into(), 0.0, 59.0)], shown: vec![0], expected_ms: 0.0 };
+        History::learn(&r);
+        let c = Clock::new("poisoned-test", false, Instant::now());
+        assert!(!c.learned);
+        assert_eq!(c.expected, defaults());
     }
 }

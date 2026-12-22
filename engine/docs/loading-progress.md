@@ -31,6 +31,9 @@ with the last time, in three kinds:
 - `warm`: the same executable again,
 - `again`: a later load in the same process (a new session after the lobby).
 
+Only a process with the app shell stores times (`load::learn_loads`): a
+game's tests play sessions without a window, in no time.
+
 The next load's bar is weighted by those durations: 50% is half the time the
 load is expected to take. A thread sends the bar five times a second, so it
 moves through a long step while the main thread is blocked in it (linear to

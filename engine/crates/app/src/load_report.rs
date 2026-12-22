@@ -30,6 +30,7 @@ pub fn set_device(gpu: &str, backend: &str) { let _ = DEVICE.set((gpu.to_string(
 pub fn install() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
+        splitscreen_club::load::learn_loads();
         render::startup_profile::set_section_hook(splitscreen_club::load::section);
         // The history in the host's own storage; the page's build says cold or warm.
         #[cfg(any(target_arch = "wasm32", target_os = "android"))]
