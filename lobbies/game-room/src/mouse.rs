@@ -194,7 +194,7 @@ impl Lobby {
     fn in_zone(&self, station: &Station, at: [f32; 2], size: [u32; 2]) -> bool {
         let name = prompt_name(station);
         let Some(def) = self.build_prompts().iter().find(|p| p.name == name).map(|p| p.pos) else { return false };
-        let half = crate::live::PROMPT_WIDTH as f32 * PROMPT_PX * 0.5 * 0.8 + if station.kind == "shelf" { 0.5 } else { 0.2 };
+        let half = if station.kind == "music" { crate::live::PROMPT_WIDTH as f32 } else { 1024.0 } * PROMPT_PX * 0.5 * 0.8 + if station.kind == "shelf" { 0.5 } else { 0.2 };
         let view_proj = crate::hud::view_proj(&self.stage.room.camera, size);
         let floor = Vec3::new(def.x, 0.0, def.z);
         let (Some(a), Some(b)) = (crate::hud::to_screen(view_proj, size, Vec3::new(def.x - half, def.y + 0.45, def.z)),
@@ -210,6 +210,7 @@ impl Lobby {
                 self.press_prompt("shelf", key);
                 self.browse(if key == "LB" { -1 } else { 1 });
             }
+            ("music", "X") => self.step_crossfade(),
             ("music", "LB" | "RB") => self.skip_music_as(None, if key == "LB" { -1 } else { 1 }),
             ("tv", "LB" | "RB") => self.skip_game(None, if key == "LB" { -1 } else { 1 }),
             ("exit", _) => {

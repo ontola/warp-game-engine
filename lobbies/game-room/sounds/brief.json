@@ -1,0 +1,133 @@
+{
+ "_about": "What each Game Room sound must be. Real recordings only (CC0), chosen with tools/pick_sounds.py. Few on purpose: an action without a really good recording stays silent. 'fade_from': the tail fades away from there (seconds).",
+ "style": "A cosy neon living room at night, seen from the side on one shared TV, where 1-8 friends goof around between games: small round characters hop on furniture and throw toys at each other. People are talking, so sounds are warm, tactile, short and close: soft toys, wood, cloth, felt, rubber, cork, nerf darts, a real table. Playful through good foley, never cartoon comedy, never beeps, synths, retro or 8-bit, never harsh, bright or loud. High-end foley like a well-made indie platformer. No voices, no background noise, no hiss, no room rumble.",
+ "sounds": {
+  "boom": {
+   "what": "a small bomb goes off in the room: a round, deep, satisfying thump with a short tail; big but warm, not a war film, no debris rain",
+   "role": "the one big moment",
+   "len": [
+    0.6,
+    1.8
+   ],
+   "q": [
+    "explosion short",
+    "firework explosion",
+    "explosion low",
+    "deep boom explosion",
+    "cannon shot"
+   ],
+   "fade_from": 0.35
+  },
+  "hit": {
+   "what": "someone is hit by a pillow-soft punch or toy: a padded, full thump",
+   "role": "frequent",
+   "len": [
+    0.08,
+    0.35
+   ],
+   "rapid": true,
+   "q": [
+    "pillow hit",
+    "cushion hit",
+    "punch soft",
+    "body thump",
+    "boxing bag punch"
+   ]
+  },
+  "land": {
+   "what": "a small character lands from a high jump on a wooden floor or rug: one soft, dull, full thud of both feet",
+   "role": "frequent, quiet",
+   "len": [
+    0.08,
+    0.35
+   ],
+   "rapid": true,
+   "q": [
+    "jump landing wood",
+    "footstep carpet",
+    "landing thud",
+    "wood floor thud",
+    "jump land"
+   ]
+  },
+  "bounce": {
+   "what": "a rubber or leather ball bounces once on a wooden floor",
+   "role": "frequent, quiet",
+   "len": [
+    0.08,
+    0.4
+   ],
+   "rapid": true,
+   "q": [
+    "ball bounce",
+    "basketball bounce",
+    "rubber ball bounce",
+    "football bounce"
+   ]
+  },
+  "blaster": {
+   "what": "a foam-dart toy blaster fires: a soft, dull, springy thwip or plop of air, close and dry; not a crack, not a gunshot, no bright click, no room echo",
+   "role": "very frequent, quiet",
+   "len": [
+    0.05,
+    0.2
+   ],
+   "rapid": true,
+   "q": [
+    "blowgun",
+    "blow dart",
+    "air puff short",
+    "tube pop",
+    "plunger pop",
+    "suction cup pop",
+    "slingshot",
+    "rubber band snap"
+   ]
+  },
+  "popcorn": {
+   "what": "a single popcorn kernel or cork pops: a tiny round pop",
+   "role": "very frequent",
+   "len": [
+    0.04,
+    0.2
+   ],
+   "rapid": true,
+   "q": [
+    "popcorn pop",
+    "cork pop",
+    "mouth pop",
+    "bottle pop"
+   ]
+  },
+  "slash": {
+   "what": "a stick is swung fast through the air: one clean short swoosh, no metal",
+   "role": "frequent",
+   "len": [
+    0.12,
+    0.45
+   ],
+   "rapid": true,
+   "q": [
+    "stick swing",
+    "bamboo swing whoosh",
+    "swoosh fast",
+    "sword swing air"
+   ]
+  },
+  "confirm": {
+   "what": "a real, chunky, satisfying button or switch is pressed on an appliance: one tactile click-clunk",
+   "role": "every use of a room station",
+   "len": [
+    0.05,
+    0.35
+   ],
+   "q": [
+    "button press clunk",
+    "switch click",
+    "cassette button",
+    "light switch",
+    "cassette player button"
+   ]
+  }
+ }
+}

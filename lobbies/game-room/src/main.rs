@@ -5,7 +5,7 @@
 //!   game-room play [--players 1] [--bots 3] [--fullscreen]
 //!   game-room bake-light --out room-light.bin
 //!   game-room loading-shot --out loading.png [--size 2400x1080] [--css 2.75] [--pads N] [--ready N] [--code K7MQ2X] [--fraction 0.4] [--no-poster] [--nod 0.5]
-//!   game-room live-shot --out room.png [--ticks 180] [--bots 3] [--items] [--fx [--fx-ticks 8]] [--mouse X,Y] [--mouse-menu] [--pending NAME] [--queue TITLE] [--loading TITLE] [--keys] [--catalog] [--back-menu] [--keyboard] [--shelf] [--bug]
+//!   game-room live-shot --out room.png [--ticks 180] [--bots 3] [--items] [--fx [--fx-ticks 8]] [--mouse X,Y] [--mouse-menu] [--pending NAME] [--queue TITLE] [--loading TITLE] [--keys] [--catalog] [--back-menu] [--keyboard] [--shelf] [--crossfade] [--bug]
 //!
 //! For now the room comes from the Godot lobby's export (tools/
 //! warp_export.gd in gamenight/lobbies/game-room), so both engines draw the
@@ -189,6 +189,8 @@ fn run() -> Result<(), String> {
                 if t + numf("--drop", 12.0) as u32 == ticks { lobby.set_idle_controllers(b); }
             }
             if flag("--mouse-menu") && t == 0 { app::Game::escape(&mut lobby); }
+            // `--crossfade`: the jukebox balance moved a step towards the music.
+            if flag("--crossfade") && t + 10 == ticks { lobby.step_crossfade(); }
             // `--shelf`: the first player stands at the game shelf.
             if flag("--shelf") && t < 3 {
                 for x in (0..40).map(|k| -10.5 + k as f64 * 0.1) {
