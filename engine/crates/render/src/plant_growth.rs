@@ -83,6 +83,14 @@ pub struct Species {
     /// limbs that carry the crown on (an oak's fork). 0: the leader runs
     /// to the top.
     pub fork: f32,
+    /// Above 0: the leader's side shoots are fronds this long (metres), as
+    /// on a palm, tree fern or banana. A frond unrolls at full length in
+    /// the year it appears, arches out and hangs lower each year it lives
+    /// (`needle_years`, by `sag`); it never branches, and its leaflets sit
+    /// along it past the bare stalk. 0: limbs grow year by year.
+    pub frond: f32,
+    /// Share of a frond's length, from the trunk, that is bare stalk.
+    pub petiole: f32,
 }
 
 impl Default for Species {
@@ -100,7 +108,7 @@ impl Species {
             // Limbs a third of the trunk's wood: at the old 0.62 a whorl of
             // limbs was as thick as the trunk it sat on.
             order_wood: [0.38, 0.2, 0.1, 0.05],
-            plumes: 2.0, live_crown: 0.6, lift_years: 60.0, brush_every: 0.5, sag: 0.15, crook: 0.0, pipe: 0.0, fork: 0.0,
+            plumes: 2.0, live_crown: 0.6, lift_years: 60.0, brush_every: 0.5, sag: 0.15, crook: 0.0, pipe: 0.0, fork: 0.0, frond: 0.0, petiole: 0.0,
         }
     }
 
@@ -117,7 +125,7 @@ impl Species {
             // At 40 years: trunk 0.4 m at the base as in the photos, limbs 7 cm,
             // branches 3 cm.
             order_wood: [0.165, 0.09, 0.00525, 0.0],
-            plumes: 1.0, live_crown: 0.92, lift_years: 90.0, brush_every: 0.35, sag: 0.3, crook: 0.0, pipe: 0.0, fork: 0.0,
+            plumes: 1.0, live_crown: 0.92, lift_years: 90.0, brush_every: 0.35, sag: 0.3, crook: 0.0, pipe: 0.0, fork: 0.0, frond: 0.0, petiole: 0.0,
         }
     }
 
@@ -130,7 +138,7 @@ impl Species {
             limb_step: 0.42, side_length: 0.7, limb_life: [40, 90], crowding: 40, angle: [0.7, 1.15], rise: 0.06, droop: 0.05,
             needle_years: 1, shade: 0.02, min_light: 0.15, tip_radius: 0.002, wood: 0.0045, limb_wood: 0.5, dead_years: 4,
             order_wood: [0.3, 0.12, 0.04, 0.0],
-            plumes: 2.0, live_crown: 0.7, lift_years: 40.0, brush_every: 0.15, sag: 0.2, crook: 0.15, pipe: 0.0, fork: 0.0,
+            plumes: 2.0, live_crown: 0.7, lift_years: 40.0, brush_every: 0.15, sag: 0.2, crook: 0.15, pipe: 0.0, fork: 0.0, frond: 0.0, petiole: 0.0,
         }
     }
 
@@ -143,7 +151,81 @@ impl Species {
             limb_step: 0.6, side_length: 0.8, limb_life: [120, 300], crowding: 40, angle: [0.95, 1.4], rise: 0.035, droop: 0.01,
             needle_years: 1, shade: 0.02, min_light: 0.12, tip_radius: 0.003, wood: 0.009, limb_wood: 0.6, dead_years: 2,
             order_wood: [0.55, 0.25, 0.08, 0.0],
-            plumes: 2.0, live_crown: 0.75, lift_years: 60.0, brush_every: 0.2, sag: 0.1, crook: 0.45, pipe: 2.5, fork: 0.3,
+            plumes: 2.0, live_crown: 0.75, lift_years: 60.0, brush_every: 0.2, sag: 0.1, crook: 0.45, pipe: 2.5, fork: 0.3, frond: 0.0, petiole: 0.0,
+        }
+    }
+
+    /// Ceiba, the kapok of the rainforest: an emergent that stands clear of
+    /// the canopy on a tall bare trunk, a few near-level crooked limbs at the
+    /// top spreading into a flat umbrella of leaves.
+    pub fn kapok() -> Self {
+        Self {
+            height: 48.0, pace: 45.0, shape: 1.25, first_whorl: 6, whorl: [1, 3], laterals: 2.6, max_order: 3,
+            limb_step: 1.1, side_length: 0.75, limb_life: [80, 250], crowding: 40, angle: [1.35, 1.55], rise: 0.03, droop: 0.008,
+            needle_years: 1, shade: 0.02, min_light: 0.1, tip_radius: 0.003, wood: 0.014, limb_wood: 0.6, dead_years: 2,
+            order_wood: [0.4, 0.16, 0.05, 0.0],
+            plumes: 2.0, live_crown: 0.3, lift_years: 25.0, brush_every: 0.2, sag: 0.05, crook: 0.35, pipe: 2.5, fork: 0.6, frond: 0.0, petiole: 0.0,
+        }
+    }
+
+    /// A broadleaf of the closed canopy (a fig or mahogany): straight trunk,
+    /// a high fork into steep crooked limbs, a deep dense dome.
+    pub fn canopy_tree() -> Self {
+        Self {
+            height: 30.0, pace: 28.0, shape: 1.1, first_whorl: 4, whorl: [1, 3], laterals: 2.5, max_order: 3,
+            limb_step: 0.55, side_length: 0.8, limb_life: [60, 200], crowding: 45, angle: [0.85, 1.3], rise: 0.04, droop: 0.01,
+            needle_years: 1, shade: 0.018, min_light: 0.1, tip_radius: 0.003, wood: 0.01, limb_wood: 0.6, dead_years: 2,
+            order_wood: [0.45, 0.2, 0.06, 0.0],
+            plumes: 2.0, live_crown: 0.5, lift_years: 30.0, brush_every: 0.18, sag: 0.08, crook: 0.4, pipe: 2.5, fork: 0.5, frond: 0.0, petiole: 0.0,
+        }
+    }
+
+    /// Cecropia, the pioneer of gaps and river banks: a slim pale stem and a
+    /// few candelabra limbs, each ending in a cluster of huge hand leaves.
+    pub fn cecropia() -> Self {
+        Self {
+            height: 17.0, pace: 12.0, shape: 1.0, first_whorl: 4, whorl: [2, 4], laterals: 0.6, max_order: 2,
+            limb_step: 0.7, side_length: 0.6, limb_life: [10, 25], crowding: 20, angle: [0.7, 1.0], rise: 0.09, droop: 0.0,
+            needle_years: 1, shade: 0.02, min_light: 0.15, tip_radius: 0.008, wood: 0.006, limb_wood: 0.5, dead_years: 1,
+            order_wood: [0.35, 0.15, 0.0, 0.0],
+            plumes: 1.0, live_crown: 0.35, lift_years: 12.0, brush_every: 0.0, sag: 0.0, crook: 0.1, pipe: 0.0, fork: 0.0, frond: 0.0, petiole: 0.0,
+        }
+    }
+
+    /// A feather palm: an unbranched ringed trunk and, at its top, the last
+    /// few years' fronds, long and arching, older ones lower and hanging.
+    /// Each frond is a limb that never branches; its leaflets are the
+    /// brushes along it (plant_growth_assembly::Look::palm). The crown
+    /// lift sheds every frond below the top few metres.
+    pub fn palm() -> Self {
+        Self {
+            height: 18.0, pace: 30.0, shape: 1.0, first_whorl: 1, whorl: [3, 4], laterals: 0.0, max_order: 1,
+            limb_step: 1.4, side_length: 1.0, limb_life: [3, 5], crowding: 60, angle: [0.45, 1.1], rise: 0.0, droop: 0.05,
+            needle_years: 5, shade: 0.005, min_light: 0.02, tip_radius: 0.012, wood: 0.012, limb_wood: 0.15, dead_years: 0,
+            order_wood: [0.12, 0.0, 0.0, 0.0],
+            plumes: 1.0, live_crown: 0.12, lift_years: 11.0, brush_every: 0.14, sag: 0.45, crook: 0.0, pipe: 0.0, fork: 0.0, frond: 4.5, petiole: 0.2,
+        }
+    }
+
+    /// A tree fern: a short furry stem and a spreading rosette of finely cut
+    /// fronds, the palm's rules at a third of its size and twice the fronds.
+    pub fn tree_fern() -> Self {
+        Self {
+            height: 4.5, pace: 18.0, whorl: [5, 7], angle: [0.85, 1.45], live_crown: 0.2, brush_every: 0.07,
+            tip_radius: 0.006, wood: 0.009, sag: 0.4, frond: 2.6, petiole: 0.15, needle_years: 3,
+            ..Self::palm()
+        }
+    }
+
+    /// The big-leaf understory (wild banana, heliconia): a clump of stalks,
+    /// each carrying one huge paddle leaf at its end.
+    pub fn banana() -> Self {
+        Self {
+            height: 2.6, pace: 4.0, shape: 1.0, first_whorl: 1, whorl: [2, 3], laterals: 0.0, max_order: 1,
+            limb_step: 0.9, side_length: 1.0, limb_life: [2, 3], crowding: 60, angle: [0.35, 0.8], rise: 0.0, droop: 0.02,
+            needle_years: 3, shade: 0.005, min_light: 0.02, tip_radius: 0.01, wood: 0.02, limb_wood: 0.3, dead_years: 0,
+            order_wood: [0.2, 0.0, 0.0, 0.0],
+            plumes: 1.0, live_crown: 0.5, lift_years: 11.0, brush_every: 0.0, sag: 0.35, crook: 0.05, pipe: 0.0, fork: 0.0, frond: 2.2, petiole: 0.3,
         }
     }
 }
@@ -391,6 +473,35 @@ fn simulate(s: &Species, age: u32, seed: u64, stand: Option<Stand>) -> Plant {
                 next.push(Apex { at: to, axis, order: apex.order, segment: Some(segment), vigour: apex.vigour * if apex.order == 0 { 1.0 } else { 0.985 }, ..*apex });
             }
             let (u, v) = frame(axis);
+            if apex.order == 0 && s.frond > 0.0 {
+                if year >= s.first_whorl {
+                    // Fronds: whole at birth, shaped for the years they will
+                    // have hung by `age`.
+                    let count = s.whorl[0] + (hash(seed, id, 4) * (s.whorl[1] - s.whorl[0] + 1) as f32) as u32;
+                    let turn = hash(seed, id, 5) * std::f32::consts::TAU;
+                    let old = ((age.max(1) - year) as f32 / s.needle_years.max(1) as f32).min(1.0);
+                    let pieces = (s.frond / 0.3).ceil().clamp(4.0, 16.0) as u32;
+                    for i in 0..count {
+                        let a = turn + (i as f32 + 0.35 * hash(seed, id, 6 + i as u64)) / count as f32 * std::f32::consts::TAU;
+                        let out = u * a.cos() + v * a.sin();
+                        let lift = (s.angle[0] + (s.angle[1] - s.angle[0]) * old).min(1.5);
+                        let mut pitch = std::f32::consts::FRAC_PI_2 - lift;
+                        let droop = s.sag * (0.5 + 1.5 * old) / pieces as f32;
+                        let length = s.frond * (0.8 + 0.3 * hash(seed, id, 20 + i as u64)) / pieces as f32;
+                        let (mut at, mut parent) = (to, segment);
+                        for _ in 0..pieces {
+                            let dir = out * pitch.cos() + Vec3::Y * pitch.sin();
+                            let next = at + dir * length;
+                            parent = segments.len() as u32;
+                            segments.push(Segment { from: at, to: next, radius: [0.0; 2], order: 1, born: year, parent: Some(if at == to { segment } else { parent - 1 }), alive: true });
+                            at = next;
+                            pitch -= droop * (1.0 + pitch.cos());
+                        }
+                        let _ = parent;
+                    }
+                }
+                continue;
+            }
             let spread = if forks { 0.5 } else { s.angle[0] + (s.angle[1] - s.angle[0]) * maturity };
             if apex.order == 0 {
                 if year >= s.first_whorl || forks {
@@ -456,7 +567,7 @@ fn finish(s: &Species, age: u32, seed: u64, mut segments: Vec<Segment>, break_de
             // whole limb falls. Descendants of a snapped shoot fall with it.
             let snapped = break_dead && !on_trunk && hash(seed, i as u64, 103) < 0.28;
             keep[i] = (!snapped && dead_for < stands)
-                || (parent_alive && on_trunk && segments[i].order == 1 && hash(seed, i as u64, 90) < 0.55);
+                || (s.frond == 0.0 && parent_alive && on_trunk && segments[i].order == 1 && hash(seed, i as u64, 90) < 0.55);
         }
         if let Some(p) = segments[i].parent {
             keep[i] = keep[i] && keep[p as usize];
@@ -482,6 +593,17 @@ fn finish(s: &Species, age: u32, seed: u64, mut segments: Vec<Segment>, break_de
             }
         }
     }
+    // Each frond's whole length, from its first piece (on the trunk).
+    let mut frond = vec![0.0f32; n];
+    if s.frond > 0.0 {
+        for i in 0..n {
+            let g = segments[i];
+            frond[i] = match g.parent {
+                Some(p) if g.order > 0 && segments[p as usize].order == g.order => frond[p as usize],
+                _ => to_tip[i] + g.from.distance(g.to),
+            };
+        }
+    }
     let mut tufts = Vec::new();
     for i in 0..n {
         let seg = segments[i];
@@ -498,7 +620,11 @@ fn finish(s: &Species, age: u32, seed: u64, mut segments: Vec<Segment>, break_de
         segments[i].radius = [r, r * 0.97];
         let length = seg.from.distance(seg.to);
         let brush = s.brush_every <= 0.0 || to_tip[i] == 0.0 || (to_tip[i] / s.brush_every).floor() != ((to_tip[i] + length) / s.brush_every).floor();
-        if years < s.needle_years && brush {
+        // A frond carries leaflets past its bare stalk.
+        let stalk = s.frond > 0.0 && seg.order > 0 && to_tip[i] + length > frond[i] * (1.0 - s.petiole);
+        // A frond keeps its leaflets until it falls.
+        let leafy = years < s.needle_years || (s.frond > 0.0 && seg.order > 0 && years <= s.needle_years);
+        if leafy && brush && !stalk {
             let axis = (seg.to - seg.from).normalize_or_zero();
             let fullness = 1.0 - years as f32 / s.needle_years as f32 * 0.65;
             tufts.push(Tuft { at: seg.to, axis, fullness, segment: i as u32 });
@@ -578,6 +704,34 @@ mod tests {
             eprintln!("age {age}: tufts {} height {:.1}", p.tufts.len(), by[0].2);
             for (o, b) in by.iter().enumerate() { eprintln!("  order {o}: max diameter {:.3} m, segments {}", b.0 * 2.0, b.1); }
         }
+    }
+
+    #[test]
+    fn a_palm_carries_whole_fronds_that_hang_lower_with_age_and_fall() {
+        let s = Species::palm();
+        let (age, palm) = (30, grow(&Species::palm(), 30, 5));
+        assert!(palm.segments.iter().all(|g| g.order <= 1), "fronds never branch");
+        // Fronds: the first piece springs from the trunk, the rest follow it.
+        let mut fronds: Vec<Vec<usize>> = Vec::new();
+        for (i, g) in palm.segments.iter().enumerate().filter(|(_, g)| g.order == 1) {
+            match g.parent.map(|p| palm.segments[p as usize].order) {
+                Some(0) => fronds.push(vec![i]),
+                _ => fronds.iter_mut().find(|f| Some(*f.last().unwrap() as u32) == g.parent).expect("a frond piece follows its frond").push(i),
+            }
+        }
+        assert!(fronds.len() >= 3 * (s.needle_years as usize + 1) && fronds.len() <= 4 * (s.needle_years as usize + 1), "{} fronds", fronds.len());
+        let mut droop = [0.0f32; 2];
+        for f in &fronds {
+            let born = palm.segments[f[0]].born;
+            assert!(age - born <= s.needle_years, "a frond falls after its years");
+            let length: f32 = f.iter().map(|&i| palm.segments[i].from.distance(palm.segments[i].to)).sum();
+            assert!(length > 0.75 * s.frond && length < 1.15 * s.frond, "whole at birth: {length}");
+            assert!(!palm.tufts.iter().any(|t| t.segment as usize == f[0]), "the stalk is bare");
+            let (base, tip) = (palm.segments[f[0]].from, palm.segments[*f.last().unwrap()].to);
+            if born == age { droop[0] += tip.y - base.y; }
+            if age - born == s.needle_years { droop[1] += tip.y - base.y; }
+        }
+        assert!(droop[1] < droop[0], "old fronds hang lower than new ones: {droop:?}");
     }
 
     #[test]

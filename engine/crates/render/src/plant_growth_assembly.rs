@@ -181,16 +181,24 @@ fn tuft(id: u64, variant: u64, b: &Look) -> PartGeometry {
         // Fascicles along the shoot, denser near its tip:
         // `tip_spread` from the shoot at the tip, splaying out to `spread`
         // further back, a starburst round the bud as on a Jeffrey pine.
-        let back = len * unit(variant, v, 5).powf(b.ball.clamp(0.5, 8.0));
+        let pinnate = b.pinnate > 0.0 && twigs == 0;
+        let back = if pinnate { len * ((v / 2) as f32 + 0.5 * unit(variant, v, 5)) / ((needles + 1) / 2) as f32 }
+            else { len * unit(variant, v, 5).powf(b.ball.clamp(0.5, 8.0)) };
         let t = back / len;
         let along = -back;
         let tip_spread = b.tip_spread.clamp(0.05, spread);
-        let tilt = (tip_spread + (spread - tip_spread) * t.sqrt() + 0.3 * (unit(variant, v, 1) - 0.5)).max(0.05);
-        let around = unit(variant, v, 2) * TAU;
+        let tilt = if pinnate { b.pinnate + 0.15 * (unit(variant, v, 1) - 0.5) }
+            else { (tip_spread + (spread - tip_spread) * t.sqrt() + 0.3 * (unit(variant, v, 1) - 0.5)).max(0.05) };
+        // Pinnate: left (-x) and right (+x) in turn, a little above level
+        // (+z after assemble lays the brush flat): a shallow V.
+        let around = if pinnate { TAU * if v % 2 == 0 { 0.25 - 0.03 } else { 0.75 + 0.03 } } else { unit(variant, v, 2) * TAU };
         // Relative to the needle's own shoot.
         let (ds, du) = { let s = dir.cross(if dir.y.abs() < 0.9 { Vec3::Y } else { Vec3::X }).normalize(); (s, dir.cross(s).normalize()) };
         let axis = (dir * tilt.cos() + (ds * around.cos() + du * around.sin()) * tilt.sin()).normalize();
-        let side = axis.cross(if axis.y.abs() < 0.9 { Vec3::Y } else { Vec3::X }).normalize();
+        // A leaflet's blade widens along its shoot (lying in the frond's
+        // plane); a needle's or leaf's sideways.
+        let side = if pinnate { (dir - axis * dir.dot(axis)).normalize_or(Vec3::Y) }
+            else { axis.cross(if axis.y.abs() < 0.9 { Vec3::Y } else { Vec3::X }).normalize() };
         let up = axis.cross(side).normalize();
         let root = start + dir * (len + along) + axis * 0.006;
         let long = length * (0.7 + 0.5 * unit(variant, v, 3));
@@ -247,7 +255,7 @@ impl Parts {
         // The brush's shape is part of its identity (and so of every cook key).
         // 2: needle base uvs carry the widening direction.
         let mut h = TUFT ^ 2;
-        for x in [u64::from(look.brush_needles), u64::from(look.needle_length.to_bits()), u64::from(look.brush_spread.to_bits()), u64::from(look.brush_reach.to_bits()), u64::from(look.needle_width.to_bits()), u64::from(look.brush_round.to_bits()), u64::from(look.tip_spread.to_bits()), u64::from(look.twigs), u64::from(look.ball.to_bits()), u64::from(look.flat.to_bits()), u64::from(look.leaf.to_bits())] {
+        for x in [u64::from(look.brush_needles), u64::from(look.needle_length.to_bits()), u64::from(look.brush_spread.to_bits()), u64::from(look.brush_reach.to_bits()), u64::from(look.needle_width.to_bits()), u64::from(look.brush_round.to_bits()), u64::from(look.tip_spread.to_bits()), u64::from(look.twigs), u64::from(look.ball.to_bits()), u64::from(look.flat.to_bits()), u64::from(look.leaf.to_bits()), u64::from(look.pinnate.to_bits())] {
             h = (h ^ x).wrapping_mul(0x100_0000_01b3).rotate_left(17);
         }
         let tuft_id = (h & !0xff) | (TUFT & 0xff);
@@ -318,6 +326,10 @@ pub struct Look {
     /// twigs are left out (their sprays stay, on their own stalks). Twig
     /// pieces cannot thin with distance, sprays can.
     pub wood_share: f32,
+    /// Above 0: leaflets in pairs left and right of the shoot, this far
+    /// from it (radians), spread evenly along `brush_reach`: the leaflets
+    /// of a palm or fern frond, with `flat` laying them level.
+    pub pinnate: f32,
 }
 
 impl Default for Look {
@@ -326,7 +338,7 @@ impl Default for Look {
 
 impl Look {
     pub fn jeffrey_pine() -> Self {
-        Self { wood: [0.11, 0.065, 0.045], needles: [0.083, 0.16, 0.08], brush_needles: 90, needle_length: 0.2, brush_spread: 1.7, brush_reach: 0.3, needle_width: 0.0025, brush_round: 0.7, tip_spread: 0.5, twigs: 0, ball: 1.4, flat: 0.0, limb_bark: 1.0, leaf: 0.0, wood_share: 0.6 }
+        Self { wood: [0.11, 0.065, 0.045], needles: [0.083, 0.16, 0.08], brush_needles: 90, needle_length: 0.2, brush_spread: 1.7, brush_reach: 0.3, needle_width: 0.0025, brush_round: 0.7, tip_spread: 0.5, twigs: 0, ball: 1.4, flat: 0.0, limb_bark: 1.0, leaf: 0.0, wood_share: 0.6, pinnate: 0.0 }
     }
     /// The swiss conifer: each brush a flat frond, a shoot with eight short
     /// twigs in pairs left and right that hang a little, every one ending in
@@ -334,16 +346,44 @@ impl Look {
     /// references show branch ends (9 November). Needles are drawn long:
     /// true spruce length left the limbs and trunk showing.
     pub fn norway_spruce() -> Self {
-        Self { wood: [0.09, 0.06, 0.045], needles: [0.07, 0.125, 0.04], brush_needles: 420, needle_length: 0.15, brush_spread: 1.9, brush_reach: 0.55, needle_width: 0.0012, brush_round: 0.8, tip_spread: 0.45, twigs: 8, ball: 3.5, flat: 1.0, limb_bark: 1.0, leaf: 0.0, wood_share: 0.6 }
+        Self { wood: [0.09, 0.06, 0.045], needles: [0.07, 0.125, 0.04], brush_needles: 420, needle_length: 0.15, brush_spread: 1.9, brush_reach: 0.55, needle_width: 0.0012, brush_round: 0.8, tip_spread: 0.45, twigs: 8, ball: 3.5, flat: 1.0, limb_bark: 1.0, leaf: 0.0, wood_share: 0.6, pinnate: 0.0 }
     }
     /// The silver birch: white bark between black cracks, and on every
     /// shoot a spray of small ovate leaves instead of needles.
     pub fn silver_birch() -> Self {
-        Self { wood: [0.62, 0.62, 0.58], needles: [0.105, 0.188, 0.06], brush_needles: 55, needle_length: 0.07, brush_spread: 1.6, brush_reach: 0.4, needle_width: 0.002, brush_round: 0.5, tip_spread: 1.2, twigs: 0, ball: 1.0, flat: 0.0, limb_bark: 0.03, leaf: 0.75, wood_share: 0.25 }
+        Self { wood: [0.62, 0.62, 0.58], needles: [0.105, 0.188, 0.06], brush_needles: 55, needle_length: 0.07, brush_spread: 1.6, brush_reach: 0.4, needle_width: 0.002, brush_round: 0.5, tip_spread: 1.2, twigs: 0, ball: 1.0, flat: 0.0, limb_bark: 0.03, leaf: 0.75, wood_share: 0.25, pinnate: 0.0 }
     }
     /// The English oak: grey-brown furrowed bark, larger dark leaves.
     pub fn english_oak() -> Self {
-        Self { wood: [0.10, 0.085, 0.07], needles: [0.078, 0.141, 0.045], brush_needles: 45, needle_length: 0.11, brush_spread: 1.6, brush_reach: 0.4, needle_width: 0.002, brush_round: 0.6, tip_spread: 1.2, twigs: 0, ball: 1.0, flat: 0.0, limb_bark: 0.05, leaf: 0.6, wood_share: 0.25 }
+        Self { wood: [0.10, 0.085, 0.07], needles: [0.078, 0.141, 0.045], brush_needles: 45, needle_length: 0.11, brush_spread: 1.6, brush_reach: 0.4, needle_width: 0.002, brush_round: 0.6, tip_spread: 1.2, twigs: 0, ball: 1.0, flat: 0.0, limb_bark: 0.05, leaf: 0.6, wood_share: 0.25, pinnate: 0.0 }
+    }
+    /// Rainforest broadleaves: large glossy dark leaves, few to a shoot.
+    pub fn kapok() -> Self {
+        Self { wood: [0.17, 0.13, 0.10], needles: [0.05, 0.12, 0.035], brush_needles: 30, needle_length: 0.16, leaf: 0.55, ..Self::english_oak() }
+    }
+    pub fn canopy_tree() -> Self {
+        Self { wood: [0.12, 0.085, 0.065], needles: [0.045, 0.105, 0.03], brush_needles: 38, needle_length: 0.15, leaf: 0.5, ..Self::english_oak() }
+    }
+    /// Cecropia: a few huge pale-green leaves at each limb end.
+    pub fn cecropia() -> Self {
+        Self { wood: [0.15, 0.12, 0.1], needles: [0.09, 0.17, 0.06], brush_needles: 9, needle_length: 0.55, brush_spread: 1.4, brush_reach: 0.25,
+            tip_spread: 1.3, leaf: 0.9, ..Self::english_oak() }
+    }
+    /// A palm frond's leaflets: each brush a level pair of long narrow
+    /// blades, left and right of the rachis.
+    pub fn palm() -> Self {
+        Self { wood: [0.11, 0.08, 0.06], needles: [0.07, 0.15, 0.04], brush_needles: 10, needle_length: 0.7, brush_spread: 1.5, brush_reach: 0.3,
+            needle_width: 0.004, brush_round: 0.3, tip_spread: 1.4, twigs: 0, ball: 1.0, flat: 1.0, limb_bark: 0.5, leaf: 0.12, wood_share: 0.25, pinnate: 1.25 }
+    }
+    /// Tree fern fronds: finely cut, light green.
+    pub fn tree_fern() -> Self {
+        Self { wood: [0.07, 0.045, 0.03], needles: [0.08, 0.18, 0.05], brush_needles: 14, needle_length: 0.3, brush_reach: 0.2, leaf: 0.3, ..Self::palm() }
+    }
+    /// A paddle blade along each stalk's outer part: wide leaflets close
+    /// enough to read as one blade, torn between them as a banana's are.
+    pub fn banana() -> Self {
+        Self { wood: [0.07, 0.1, 0.04], needles: [0.08, 0.2, 0.05], brush_needles: 4, needle_length: 0.42, brush_spread: 0.3, brush_reach: 0.28,
+            needle_width: 0.01, brush_round: 0.2, tip_spread: 0.2, twigs: 0, ball: 1.0, flat: 1.0, limb_bark: 0.5, leaf: 1.6, wood_share: 0.25, pinnate: 1.45 }
     }
 }
 

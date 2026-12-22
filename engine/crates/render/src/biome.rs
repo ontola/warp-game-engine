@@ -43,17 +43,21 @@ pub struct Flora {
     pub shrubs: [(&'static str, f32); 2],
     /// Share of open ground cells (3 m) with a shrub.
     pub shrub_density: f32,
+    /// How far the forest's stands thin the shrubs: 0.7 leaves 30 % under a
+    /// closed canopy; 0 grows them there as thickly as in the open (a
+    /// rainforest's understory).
+    pub shrub_shade: f32,
 }
 
 const NONE: (&str, f32) = ("", 0.0);
 
 impl Flora {
     const TEMPERATE: Flora = Flora { trees: [("spruce", 0.55), ("pine", 0.15), ("birch", 0.15), ("broadleaf", 0.15)], tree_scale: 1.0,
-        tree_rows: false, shrubs: [("shrub", 0.6), ("juniper", 0.4)], shrub_density: 0.03 };
+        tree_rows: false, shrubs: [("shrub", 0.6), ("juniper", 0.4)], shrub_density: 0.03, shrub_shade: 0.7 };
 }
 
 /// Every preset, for menus and tests.
-pub const NAMES: [&str; 7] = ["swiss", "temperate", "alpine", "lowland", "polder", "tundra", "desert"];
+pub const NAMES: [&str; 8] = ["swiss", "temperate", "alpine", "lowland", "polder", "tundra", "desert", "jungle"];
 
 impl Biome {
     /// A preset: temperate (the engine's default), alpine, lowland, polder,
@@ -122,6 +126,22 @@ impl Biome {
                     meadow_dry_season: 1.0, ..base },
                 tree_density: 0.0, deciduous: 0.0,
                 flora: Flora { trees: [NONE; 4], shrubs: [("desert_shrub", 1.0), NONE], shrub_density: 0.04, ..Flora::TEMPERATE } },
+            // Lowland rainforest: steep wet hills cut by rivers and streams,
+            // the forest closed everywhere it can stand, and under it a
+            // second layer of palms, tree ferns and big-leaf plants as thick
+            // as in the open. Its grown look is terrain_fly's --jungle-forest;
+            // the recipe species stand in elsewhere.
+            "jungle" => Biome { name: "jungle",
+                terrain: Style { mountains: 0.3, peaks: 0.0, hills: 1.4, rivers: 1.0, streams: 1.0, rocks: 0.25, boulders: 0.4, forest_slopes: 1.0,
+                    moor: 0.0, grass: 1.0, snow_line: 6000.0, ponds: 0.3, ..Style::lowland() },
+                vegetation: VegetationStyle {
+                    ground: GroundStyle { grass_dry: [0.5, 1.05, 0.4, 0.0], grass_lush: [0.4, 1.15, 0.5, 0.0],
+                        soil: [0.62, 0.5, 0.38, 0.6], ..base.ground },
+                    forest: ForestStyle { far: [0.04, 0.085, 0.03, 26.0], ..base.forest },
+                    meadow_dry_season: 0.0 },
+                tree_density: 1.0, deciduous: 0.0,
+                flora: Flora { trees: [("broadleaf", 0.7), ("willow", 0.3), NONE, NONE], shrubs: [("shrub", 1.0), NONE],
+                    shrub_density: 0.55, shrub_shade: 0.0, ..Flora::TEMPERATE } },
             _ => return None,
         })
     }
@@ -200,13 +220,13 @@ impl Biome {
             rules.push(tree);
         }
         if flora.shrub_density > 0.0 && flora.shrubs.iter().any(|e| e.1 > 0.0) {
-            let d = flora.shrub_density;
+            let (d, shade) = (flora.shrub_density, flora.shrub_shade);
             rules.push(Rule { id: SHRUB, name: "shrub", cell: 3.0, salt: 0x5348_5255, cap: d,
                 density: Box::new(move |s| {
                     let g = &s.ground;
                     if g.water > 0.01 || g.snow > 0.3 || g.up < 0.8 { return 0.0; }
                     // Open ground and forest edges; little in the stands' shade.
-                    d * (1.0 - smooth(0.2, 0.6, g.rock)) * (1.0 - 0.7 * smooth(0.3, 0.8, s.field("forest"))) * crate::placement::off_road(s, 0.5)
+                    d * (1.0 - smooth(0.2, 0.6, g.rock)) * (1.0 - shade * smooth(0.3, 0.8, s.field("forest"))) * crate::placement::off_road(s, 0.5)
                 }),
                 shape: Box::new(move |s| {
                     let size = 0.6 + 0.8 * s.cell.hash(4);

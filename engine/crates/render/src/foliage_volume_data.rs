@@ -222,19 +222,30 @@ pub struct GpuForest {
 }
 
 impl GpuForest {
-    /// Append another densely indexed forest's levels, cells and trees,
-    /// rebasing its indices. Trees keep their order after this forest's.
+    /// Append another forest's levels, cells and trees, rebasing its
+    /// indices; its levels may be dense or bricked (64-word bricks, not
+    /// COMPACT_BRICKS). Trees keep their order after this forest's.
     pub fn append(&mut self, other: GpuForest) -> Result<(), String> {
-        if other.levels.iter().any(|l| l.dims_offset[3] & BRICK_INDIRECTION != 0) {
-            return Err("only dense volume levels can be appended".into());
+        if other.levels.iter().any(|l| l.dims_offset[3] & COMPACT_BRICKS != 0) {
+            return Err("compact-brick volume levels cannot be appended".into());
         }
         let (levels, indices, cells) = (self.levels.len(), self.indices.len(), self.cells.len());
         if [levels + other.levels.len(), indices + other.indices.len(), cells + other.cells.len()].iter()
-            .any(|&n| n >= BRICK_INDIRECTION as usize) {
-            return Err("appended volume forest exceeds 31-bit addressing".into());
+            .any(|&n| n >= COMPACT_BRICKS as usize) {
+            return Err("appended volume forest exceeds 30-bit addressing".into());
         }
-        self.levels.extend(other.levels.into_iter().map(|mut l| { l.dims_offset[3] += indices as u32; l }));
-        self.indices.extend(other.indices.into_iter().map(|i| if i == 0 { 0 } else { i + cells as u32 }));
+        // A bricked level's directory holds addresses into the indices
+        // (rebased by their offset); every other word is a cell reference.
+        let mut address = vec![false; other.indices.len()];
+        for level in other.levels.iter().filter(|l| l.dims_offset[3] & BRICK_INDIRECTION != 0) {
+            let count = level.dims_offset[..3].iter().map(|d| d.div_ceil(4) as usize).product::<usize>();
+            let base = (level.dims_offset[3] & !BRICK_INDIRECTION) as usize;
+            address.get_mut(base..base + count).ok_or("appended brick directory outside its indices")?.fill(true);
+        }
+        self.levels.extend(other.levels.into_iter().map(|mut l| {
+            l.dims_offset[3] = ((l.dims_offset[3] & !BRICK_INDIRECTION) + indices as u32) | (l.dims_offset[3] & BRICK_INDIRECTION); l }));
+        self.indices.extend(other.indices.into_iter().zip(address).map(|(i, address)|
+            if i == 0 { 0 } else if address { i + indices as u32 } else { i + cells as u32 }));
         self.cells.extend(other.cells);
         self.instances.extend(other.instances.into_iter().map(|mut t| { t.meta[1] += levels as u32; t }));
         Ok(())
@@ -334,6 +345,17 @@ pub(crate) fn cell_index(forest:&GpuForest,level:&GpuLevel,c:[u32;3])->Option<u3
 pub const MAX_PACKED_BRICKS_PER_LEVEL: usize = 4096;
 pub fn pack_bricks(forest:&mut GpuForest,max_bricks_per_level:usize)->Result<Vec<usize>,String> {
     if max_bricks_per_level==0||max_bricks_per_level>MAX_PACKED_BRICKS_PER_LEVEL {return Err("aggregate brick limit must be 1..MAX_PACKED_BRICKS_PER_LEVEL".into());}
+    brick_levels(forest,max_bricks_per_level)
+}
+
+/// Brick every level, however many bricks it holds: whole-plant proxies,
+/// whose raster splits a tree's bricks into parts (voxel_forest.wgsl
+/// VOLUME_PART_BRICKS). Densely indexed, a big crown's finest level was a
+/// grid of tens of millions of words, mostly empty air: a closed jungle's
+/// fifteen proxies came to 268M (1 GB) and failed to pack.
+pub fn pack_proxy_bricks(forest:&mut GpuForest)->Result<Vec<usize>,String> {brick_levels(forest,usize::MAX)}
+
+fn brick_levels(forest:&mut GpuForest,max_bricks_per_level:usize)->Result<Vec<usize>,String> {
     let mut indices=Vec::new();let mut levels=forest.levels.clone();let mut counts=Vec::new();
     for level in &mut levels {
         let dims=[level.dims_offset[0],level.dims_offset[1],level.dims_offset[2]];
@@ -529,7 +551,7 @@ pub fn pack_assets(assets: &[VoxelAsset], limits: AssetPackLimits) -> Result<Pac
                 count.checked_mul(dimension as usize)).ok_or("volume dimensions overflow")?;
             let index_end = forest.indices.len().checked_add(count).ok_or("volume index count overflow")?;
             if index_end > limits.max_dense_indices || index_end > u32::MAX as usize {
-                return Err("volume dense-indirection budget exceeded".into());
+                return Err(format!("volume dense-indirection budget exceeded: asset {asset_index} level {level_index} ({dimensions:?} cells of {} m) ends at {index_end} of {}", level.cell_size, limits.max_dense_indices));
             }
             let sparse_end = forest.cells.len().checked_add(level.voxels.len()).ok_or("volume sparse count overflow")?;
             if sparse_end > limits.max_sparse_cells || sparse_end >= u32::MAX as usize {
@@ -817,28 +839,40 @@ mod tests {
         assert_eq!(bytemuck::cast_slice::<_,u8>(&a.instances),bytemuck::cast_slice::<_,u8>(&b.instances));
     }
 
-    #[test]
-    fn appended_dense_forest_keeps_every_cell_after_a_bricked_one() {
-        let mut forest=brick_fixture();pack_bricks(&mut forest,128).unwrap();
-        let before=forest.clone();let other=brick_fixture();
-        forest.append(other.clone()).unwrap();
-        assert_eq!(forest.instances.len(),before.instances.len()+other.instances.len());
+    /// Every cell of `other` reads the same from `forest`, which appended it
+    /// after `levels` levels and `trees` trees.
+    fn assert_appended(forest:&GpuForest,levels:usize,trees:usize,other:&GpuForest) {
+        assert_eq!(forest.instances.len(),trees+other.instances.len());
         for (i,tree) in other.instances.iter().enumerate() {
-            let moved=forest.instances[before.instances.len()+i];
-            assert_eq!(moved.meta[1],tree.meta[1]+before.levels.len() as u32);
+            let moved=forest.instances[trees+i];
+            assert_eq!(moved.meta[1],tree.meta[1]+levels as u32);
             for l in 0..tree.meta[2] {
                 let (a,b)=(&other.levels[(tree.meta[1]+l)as usize],&forest.levels[(moved.meta[1]+l)as usize]);
                 let [x,y,z]=[a.dims_offset[0],a.dims_offset[1],a.dims_offset[2]];
                 for c in (0..x).flat_map(|i|(0..y).flat_map(move|j|(0..z).map(move|k|[i,j,k]))) {
-                    let (old,new)=(cell_index(&other,a,c).unwrap(),cell_index(&forest,b,c).unwrap());
+                    let (old,new)=(cell_index(other,a,c).unwrap(),cell_index(forest,b,c).unwrap());
                     assert_eq!(old==0,new==0);
                     if old!=0 {assert_eq!(bytemuck::bytes_of(&other.cells[old as usize-1]),bytemuck::bytes_of(&forest.cells[new as usize-1]));}
                 }
             }
         }
-        // The bricked part is untouched; bricked input cannot be appended.
+    }
+
+    #[test]
+    fn appended_dense_forest_keeps_every_cell_after_a_bricked_one() {
+        let mut forest=brick_fixture();pack_bricks(&mut forest,128).unwrap();
+        let before=forest.clone();let other=brick_fixture();
+        forest.append(other.clone()).unwrap();
+        assert_appended(&forest,before.levels.len(),before.instances.len(),&other);
+        // The bricked part is untouched.
         assert_eq!(bytemuck::cast_slice::<_,u8>(&forest.levels[..before.levels.len()]),bytemuck::cast_slice::<_,u8>(&before.levels));
-        assert!(forest.clone().append(before).is_err());
+        // A bricked forest appends too (whole-plant proxies): its directory
+        // addresses move with the indices, its cell references with the cells.
+        let (levels,trees)=(forest.levels.len(),forest.instances.len());
+        forest.append(before.clone()).unwrap();
+        assert_appended(&forest,levels,trees,&before);
+        let mut compact=before.clone();compact.levels[0].dims_offset[3]|=COMPACT_BRICKS;
+        assert!(forest.clone().append(compact).is_err());
     }
 
     #[test]
