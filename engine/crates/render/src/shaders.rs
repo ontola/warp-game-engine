@@ -828,7 +828,7 @@ mod game_free {
             // stage's body, so it reaches the glow and styled light too.
             // Styled light is reached by every kernel of full_pixel (its
             // voxel pixels, shade_voxel).
-            ("shade_full_surface", SURFACE_LIGHT), ("shade_full_game_surface", SURFACE_LIGHT),
+            ("shade_full_surface", SURFACE_LIGHT), ("shade_full_game_surface", Hooks { surface: true, glow: false, lighting: false }),
             ("shade_full_terms", GLOW_LIGHT), ("shade_full_light", GLOW_LIGHT), ("shade_full_light_terms", GLOW_LIGHT),
             ("shade", ALL), ("shade_simple", ALL), ("shade_compact", ALL), ("shade_compact_surface", ALL),
         ] {
@@ -1042,6 +1042,23 @@ mod game_free {
             texts += 1;
         }
         assert!(texts >= 4, "{texts}");
+    }
+
+    /// `shade_full_game_surface` is the shader a browser compiles for each
+    /// game: it must not reach the engine's own materials, sky or voxels.
+    #[test]
+    fn the_game_surface_kernel_is_small() {
+        let s = with_surface(&built_in_surface_with("vec3<f32>(1.0, 0.0, 0.0)"));
+        let module = naga::front::wgsl::parse_str(&s.shade()).unwrap();
+        let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap();
+        // The expressions of every function the entry can call.
+        let size = |entry: &str| {
+            let (cut, _) = naga::back::pipeline_constants::process_overrides(&module, &info, Some((naga::ShaderStage::Compute, entry)), &Default::default()).unwrap();
+            cut.functions.iter().map(|(_, f)| f.expressions.len()).sum::<usize>() + cut.entry_points.iter().map(|e| e.function.expressions.len()).sum::<usize>()
+        };
+        let (whole, game) = (size("shade_full_surface"), size("shade_full_game_surface"));
+        println!("surface kernel {whole} expressions, game surface kernel {game}");
+        assert!(game * 3 < whole, "{game} of {whole}");
     }
 
     /// The game-free module validates on its own, and every kernel made
