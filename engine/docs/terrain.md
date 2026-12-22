@@ -91,6 +91,26 @@ The terrain material projects the rock texture and its normals with
 the same random turns. Fine seams have shaded edges that fade as the
 pixel footprint grows. On gentle slopes the mineral pattern controls
 lichen. Loose chips and darker stone meet the soil where grass thins out.
+Across those faces a tilted 4.8 m pattern bends the normals and darkens
+the cracks, so the blocks still catch light once fine seams filter out.
+
+## Distant slopes
+
+The terrain material fills the gap between what a patch can represent
+and what a pixel can resolve. It follows the height field's warp, noise
+seeds and rotation for folds 128, 64 and 32 m across, then the finer
+roughness from 16 m down. It estimates cell spacing from camera range
+and the default 24 pixel cell limit at up to 1440p. Slope controls the
+strength of the broad folds and roads suppress them. The same noise
+gives hollows a darker tone even in mountain shade. The shading changes
+the direction each face presents to the sun, leaving the skyline and
+collision surface alone.
+
+The pixel filter accounts for both axes at shallow angles, so detail
+can survive across a slope even when it projects to a narrow strip
+along the view. As grass blade colours average out, the meadow keeps
+the terrain's larger light and dark patches. Each scale fades to its
+mean when pixels grow too large to show it.
 
 ## Water at every distance
 

@@ -173,40 +173,55 @@ fn fs_noised(p: vec2<f32>, seed: u32) -> vec3<f32> {
     return vec3<f32>(v, dx, dz);
 }
 
-// Slope (d/dx, d/dz) of the terrain function's fine roughness octaves that
-// the mesh is too coarse to carry but a pixel can still show: the same
-// octaves terrain_field.wgsl adds as geometry closer in. The mesh cell is
-// taken as ~24 pixels (procedural_terrain::Settings::cell_pixels).
-fn field_detail_slope(xz: vec2<f32>, seed: u32, footprint: f32, rock: f32, up: f32, moor: f32) -> vec2<f32> {
-    // Pixels too large for the first octave (the loop's first break) need
-    // neither the warp nor the rotations.
-    if clamp(16.0 / (4.0 * footprint) - 1.0, 0.0, 1.0) <= 0.0 { return vec2<f32>(0.0); }
-    let p = xz / 2048.0;
+// Recover slopes (xy) and relative elevation (z) of the folds the mesh
+// has filtered out but a pixel can still see.
+// Reuse terrain_field's warped coordinates, rotation and per-octave seed.
+fn field_detail_relief(pos: vec3<f32>, seed: u32, fw: f32, f: FieldAttr, road: f32) -> vec3<f32> {
+    if fw >= 32.0 { return vec3<f32>(0.0); }
+    let p = pos.xz / 2048.0;
     let warp = vec2<f32>(fs_noised(p * 1.5 + vec2<f32>(5.2, 1.3), seed + 3u).x, fs_noised(p * 1.5 + vec2<f32>(1.7, 9.2), seed + 3u).x);
     var q = p + warp * 0.12;
     let r = mat2x2<f32>(vec2<f32>(1.6, 1.2), vec2<f32>(-1.2, 1.6));
     var j = mat2x2<f32>(vec2<f32>(1.0 / 2048.0, 0.0), vec2<f32>(0.0, 1.0 / 2048.0));
-    for (var i = 0; i < 7; i++) { q = r * q; j = r * j; }
-    let cut = 24.0 * footprint;
-    var wl = 16.0;
-    let ridge = mix(1.7, 2.5, smoothstep(0.98, 0.76, up));
-    var da = 0.8 * mix(0.6 + 0.8 * smoothstep(0.97, 0.8, up) + 0.3 * moor, ridge, rock);
+    for (var i = 0; i < 4; i++) { q = r * q; j = r * j; }
+    // Estimate a typical cell between splits at the 24 px limit, with
+    // the same 1440p ceiling as procedural_terrain. A grazing footprint
+    // can span many cells and would add folds the mesh already carries.
+    let pixel = distance(pos, view.cam.xyz) * max(1.0, view.size.y / 1440.0) / max(view.cam.w, 1.0);
+    let cut = max(0.001, 17.0 * pixel);
+    let steep = smoothstep(0.98, 0.76, f.up);
+    let fold = mix(0.08, 0.23, steep) * (1.0 - road);
+    let ridge = mix(1.7, 2.5, steep);
+    var da = 0.8 * mix(0.6 + 0.8 * smoothstep(0.97, 0.8, f.up) + 0.3 * f.moor, ridge, f.rock);
+    var wl = 128.0;
     var g = vec2<f32>(0.0);
-    for (var i = 7u; i < 17u; i++) {
-        let w_pix = clamp(wl / (4.0 * footprint) - 1.0, 0.0, 1.0);
+    var height = 0.0;
+    for (var i = 4u; i < 17u; i++) {
+        let w_pix = clamp(wl / (4.0 * fw) - 1.0, 0.0, 1.0);
         if w_pix <= 0.0 { break; }
         let w = w_pix * (1.0 - clamp(wl / (2.0 * cut) - 1.0, 0.0, 1.0));
         if w > 0.0 {
             let n = fs_noised(q, seed + 10u + i);
-            let dq = mix(n.yz, -sign(n.x) * n.yz, rock);
-            g += transpose(j) * dq * (da * 0.6 * w);
+            var k = f.rock;
+            var amplitude = da * 0.6;
+            if i < 7u {
+                // Approximate mountain strength from slope for the 128 m
+                // ridge. The 64 and 32 m bands use signed noise. Centre
+                // the folded noise so its mean stays neutral in the haze.
+                k = select(0.0, 0.8 * steep, i == 4u);
+                height += w * mix(n.x, 0.17 - abs(n.x), k);
+                amplitude = wl * fold;
+            }
+            let dq = mix(n.yz, -sign(n.x) * n.yz, k);
+            g += transpose(j) * dq * (amplitude * w);
         }
-        da *= 0.6597539;
+        if i >= 7u { da *= 0.6597539; }
         wl *= 0.5;
         q = r * q;
         j = r * j;
     }
-    return g;
+    let tone = height * (1.0 - road) * mix(0.35, 0.65, steep);
+    return vec3<f32>(g, clamp(tone, -0.40, 0.40));
 }
 
 // The forest where single trees end, as forest_field.wgsl places them:
@@ -1043,7 +1058,11 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
     let meadow_w = (1.0 - m_soil) * (1.0 - 0.5 * m_moor) * smoothstep(0.75, 0.9, f.up);
     let canopy = meadow_canopy(c, nn, n, s.dir, wuv, footprint, s.time, u32(s.metal + 0.5), meadow_w);
     let proxy = grass_proxy(canopy, s, f, meadow_w, footprint);
-    c = proxy.albedo;
+    // Keep broad patches of darker and lighter pasture once the blade
+    // colours average out. Both noise fields filter to a mean of 0.5.
+    let fw = max(0.35 * footprint, sqrt(length(s.dx) * length(s.dy)));
+    let patches = 0.60 * (broad - 0.5) + 0.36 * (mottle - 0.5);
+    c = proxy.albedo * (1.0 + proxy.cover * smoothstep(0.25, 1.5, fw) * patches);
     nn = proxy.normal;
 
     // Loose stone fills the gap where the grass roots end at 0.3
@@ -1074,20 +1093,33 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
         let stone_luma = dot(bare0, vec3<f32>(0.3, 0.59, 0.11));
         let bare = mix(vec3<f32>(stone_luma), bare0, g.rock.w) * g.rock.rgb * (0.85 + 0.3 * broad);
         let mossy = triplanar(layer + 5, p, tw, 3.5, rot, 0.37);
+        // Broad blocks still catch the sun after the narrow seams and
+        // normal map have filtered away. The same tilted fracture splits
+        // the colour and the normal, with less light in its recesses.
+        let blocks = pasture * (1.0 - smoothstep(0.52, 2.25, fw));
+        var relief = vec3<f32>(0.0);
+        var cleft = 0.0;
+        if blocks > 0.0 {
+            let slab = fs_noised((p.xz + p.y * vec2<f32>(0.34, -0.21)) / 4.8, u32(s.metal + 0.5) + 108u);
+            let grad = vec3<f32>(slab.y, 0.34 * slab.y - 0.21 * slab.z, slab.z);
+            let bank = clamp(slab.x * 9.0, -1.0, 1.0);
+            relief = (grad - n * dot(grad, n)) * (0.50 * bank * blocks);
+            cleft = (1.0 - smoothstep(0.0, 0.18, abs(slab.x))) * blocks;
+        }
         // Pasture outcrops collect soil and lichen near the buried edge.
         let foot = pasture * (1.0 - smoothstep(0.42, 0.94, f.rock));
         // Use the mineral pattern already present in the scanned stone.
         let mineral = clamp(0.5 + 2.8 * (0.16 - stone_luma), 0.0, 1.0);
-        let patina = smoothstep(0.40, 0.75, mineral + 0.35 * (mottle - 0.5) + 0.20 * foot);
+        let patina = smoothstep(0.40, 0.75, mineral + 0.35 * (mottle - 0.5) + 0.20 * (foot + cleft));
         let moss = smoothstep(0.55, 0.9, n.y) * (0.5 + 0.5 * f.moor) * smoothstep(0.3, 0.7, broad);
         let m_moss = mix(moss, 0.15 * moss + 0.70 * patina, pasture);
         var seam = vec4<f32>(0.0);
         if footprint < 0.16 { seam = stone_bedding(p, n, u32(s.metal + 0.5), footprint); }
         let stain = mix(vec3<f32>(1.0), vec3<f32>(0.74, 0.78, 0.63), patina * pasture);
         let rc = mix(bare, mossy, m_moss) * stain * (1.0 - 0.24 * pasture - 0.30 * foot)
-            * (1.0 - 0.42 * (mineral - 0.5) - 0.43 * seam.w);
+            * (1.0 - 0.42 * (mineral - 0.5) - 0.32 * seam.w) * (1.0 - 0.36 * cleft);
         let bare_n = hex_triplanar_n(layer + 3, p, n, tw, 7.0);
-        let rn = normalize(mix(bare_n, triplanar_n(layer + 5, p, n, tw, 3.5, rot, 0.37), m_moss) - seam.xyz);
+        let rn = normalize(mix(bare_n, triplanar_n(layer + 5, p, n, tw, 3.5, rot, 0.37), m_moss) - seam.xyz - relief);
         c = mix(c, rc, m_rock);
         nn = normalize(mix(nn, rn, m_rock));
     }
@@ -1164,8 +1196,10 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
 
     // Roughness finer than the mesh, from the terrain function itself (the
     // material's metal carries the seed: terrain is never metal).
-    let ds = field_detail_slope(p.xz, u32(s.metal + 0.5), footprint, f.rock, f.up, f.moor);
-    nn = normalize(nn + vec3<f32>(-ds.x, 0.0, -ds.y));
+    let detail = field_detail_relief(p, u32(s.metal + 0.5), fw, f, road_cover);
+    nn = normalize(nn + vec3<f32>(-detail.x, 0.0, -detail.y));
+    // Sheltered hollows stay darker even on the side away from the sun.
+    c *= 1.0 + detail.z;
 
     // Damp ground darkens near water.
     c *= 1.0 - g.soil.w * f.wet * (1.0 - m_rock * 0.5);

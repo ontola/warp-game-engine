@@ -167,6 +167,8 @@ Games can opt into [artist lighting and per-view image effects](materials.md#art
   GPU patches by projected error ([terrain](terrain.md)).
 - [Exposed stone](terrain.md#exposed-stone) follows outcrop joints.
   Loose boulders limit their exposed area as the mesh gets coarser.
+  [Distant slopes](terrain.md#distant-slopes) retain the lighting of
+  terrain folds up to 128 m across through the surface material.
 - Done on 5 November: [regions](terrain-regions.md) (step 1 of the
   constrained-generation roadmap), [zones and footprints](terrain-zones.md)
   (step 2), [world overrides](world-overrides.md) (step 3, CPU only).
