@@ -9205,8 +9205,9 @@ mod split_unlit_tests {
             let (a, b) = (Renderer::new(&gpu, &scene(false), &light()), Renderer::new(&gpu, &scene(true), &light()));
             // The kernels without local lights have one key in both scenes.
             let constants = a.unlit_split_constants();
+            // Only the light kernel: the terms kernel has no light loop.
             assert_eq!(constants.iter().map(|c| c.0).collect::<Vec<_>>(),
-                if split == "2" { vec!["shade_full_terms", "shade_full_light_terms"] } else { vec!["shade_full_light"] }, "split {split}");
+                [if split == "2" { "shade_full_light_terms" } else { "shade_full_light" }], "split {split}");
             assert!(constants.iter().all(|(_, c)| c.get("FEATURE_LOCAL_LIGHTS") == Some(&0f64.to_bits())), "{constants:?}");
             assert_eq!(constants, b.unlit_split_constants(), "split {split}");
             // No frame path needs the one-kernel shade: not made with the
