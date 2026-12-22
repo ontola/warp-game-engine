@@ -151,7 +151,7 @@ impl<'a> Frame<'a> {
         *self.renderer = Some(Renderer::with_generated_streaming(self.gpu, scene, light, self.stream_generated_textures));
         render::frame::set_force_forward(before);
         let ms = t.elapsed().as_millis();
-        if ms >= 100 { println!("{} renderer: scene built in {ms} ms", manners::stamp()); }
+        if ms >= 100 { println!("{} {} renderer: scene built in {ms} ms", manners::stamp(), manners::process()); }
     }
     /// [`Frame::set_scene`] on the full tier, whatever tier the game started
     /// on: once the full tier's pipelines are compiled
