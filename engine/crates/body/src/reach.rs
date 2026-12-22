@@ -200,6 +200,14 @@ impl TwoHandHold {
         self
     }
 
+    /// Both arms at `scale` times the skeleton's own segment lengths, for a
+    /// character whose arms grow while it is on screen.
+    pub fn set_arm_length(&mut self, scale: f32) {
+        assert!(scale.is_finite() && scale > 0.0);
+        self.left.length_scale = [scale; 2];
+        self.right.length_scale = [scale; 2];
+    }
+
     /// Orient a support palm after solving the wrists. The rotation maps the
     /// model's bind-space hand to the desired grip in posed model space.
     pub fn orient_support(&self, pose: &mut [Mat4], bind_to_grip: Quat) {

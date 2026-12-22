@@ -247,10 +247,10 @@ impl Guns {
             pose.lift * (1. - super::pov_arms::ease(0., 0.16, flight)))
     }
 
-    pub(super) fn entrance_wrists(&self, world: &World, i: usize, flight: f32) -> [Affine3A; 2] {
+    pub(super) fn entrance_wrists(&self, i: usize, flight: f32) -> [Affine3A; 2] {
         let seated = self.spectator(i);
         [0, 1].map(|side| super::pov_arms::flight_wrist(i, side, flight,
-            seated.map(|pose| pose.wrists[side]), world.players[i].eye_height() + growing_guns::HALF_HEIGHT))
+            seated.map(|pose| pose.wrists[side]), growing_guns::EYE + growing_guns::HALF_HEIGHT))
     }
 
     fn pickup(&self, world: &World, i: usize, alpha: f32) -> Option<(f32, Vec3)> {
@@ -327,7 +327,7 @@ impl Guns {
                         // flailing and reaching poses follow the view during flight.
                         let upright = Affine3A::from_rotation_translation(rot, cam.pos);
                         let flight = world.entrance_flight_at(alpha);
-                        arms.fly(scene, upright, view, flight, self.entrance_wrists(world, i, flight), self.spectator(i).is_some());
+                        arms.fly(scene, upright, view, flight, self.entrance_wrists(i, flight), self.spectator(i).is_some());
                     }
                 }
             }
@@ -789,7 +789,7 @@ mod xr_tests {
         let seat = Seat { pos: Vec3::ZERO, yaw: 0., scale: 1.8, width: 0.9,
             phase: 0.25, tempo: 0.75, hop: 0.4, body: 0, arms: 0 };
         let person = Instance::spectator(3, 0, &seat);
-        let airborne = guns.entrance_wrists(&world, 0, 0.5);
+        let airborne = guns.entrance_wrists(0, 0.5);
         let mut raised = [f32::MIN; 2];
         let mut lowered = [f32::MAX; 2];
         for frame in 0..240 {
@@ -797,14 +797,14 @@ mod xr_tests {
             guns.spectators[0] = Some(pose);
             assert_eq!(guns.crowd_lift(0, 0.), pose.lift);
             assert_eq!(guns.crowd_lift(0, 0.5), 0.);
-            let seated = guns.entrance_wrists(&world, 0, 0.);
+            let seated = guns.entrance_wrists(0, 0.);
             for side in 0..2 {
                 let height = pose.wrists[side].translation.y;
                 raised[side] = raised[side].max(height);
                 lowered[side] = lowered[side].min(height);
                 let expected = height * 1.8 - world.players[0].eye_height() - growing_guns::HALF_HEIGHT;
                 assert!((seated[side].translation.y - expected).abs() < 1e-5);
-                let flying = guns.entrance_wrists(&world, 0, 0.5)[side];
+                let flying = guns.entrance_wrists(0, 0.5)[side];
                 assert!(flying.abs_diff_eq(airborne[side], 1e-5));
             }
         }
