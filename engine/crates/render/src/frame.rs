@@ -177,13 +177,10 @@ fn unlit_constants(constants: &[(&'static str, f64)]) -> Vec<(&'static str, f64)
 
 /// KERN_SPLIT_UNLIT: where the full shade is split, frames without local
 /// lights run the split too, with terms and light kernels without local
-/// lights, and the unsplit `shade` is made only when asked for. Default on
-/// in a browser, where load time is the point (`?split_shade=0` turns the
-/// split off there); off natively until a GPU A/B (shade-split-plan.md).
-fn split_unlit() -> bool {
-    let sw = &crate::switches::SPLIT_UNLIT;
-    if sw.on() { true } else if sw.off() { false } else { cfg!(target_arch = "wasm32") }
-}
+/// lights, and the unsplit `shade` is made only when asked for. On by
+/// default (`=0` turns it off): on an RTX 5070 Ti the unsplit kernel without
+/// lights cost more than the split one with them (shade-split-plan.md).
+fn split_unlit() -> bool { !crate::switches::SPLIT_UNLIT.off() }
 
 /// Makes the [`UnlitShade`] pipelines: on a thread natively, in place in a
 /// browser (no threads there, and its GPU objects are not `Send`).

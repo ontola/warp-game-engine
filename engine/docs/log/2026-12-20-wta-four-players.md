@@ -180,5 +180,15 @@ view still redrew on every frame, also after leaving out movers that the finer
 level covers. Traffic crosses a pixel in one frame.
 
 Kept: with three or more views, each view draws one of its 24 m and 48 m
-levels per frame. A shadow there is one frame late at most. GPU gain: to be
-measured.
+levels per frame. A shadow there is one frame late at most. ManCave at
+7d0d69b1, GPU median ms, `KERN_SUN_MOVERS_EVERY=1` then the default: idle 16.5
+to 15.4, fight 15.6 to 14.5, mixed 13.4 to 12.7, drive 12.2 to 11.6. In 4K
+stills the shadow edges differed by thin lines a few pixels wide.
+
+## Shading without lamps (22 December)
+
+Idle's `shade` took 2.9 ms in some runs and 6.9 in others, and drive always
+the latter. Not the scene: without local lights the renderer swapped the
+split shade for one unsplit kernel, as soon as that had compiled. The split
+passes together cost about 1.2 ms a frame less. Now the split stays
+(`KERN_SPLIT_UNLIT`, [plan](../shade-split-plan.md)). To be measured.

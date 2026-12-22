@@ -266,7 +266,7 @@ Owned by the foliage work; its working checklist is
   median 20.2 to 18.1 ms, p95 32.4 to 24.8 ms. Open: the browser keeps
   one kernel until measured on WebGPU (`?split_shade=2` opts in); scenes
   with cars, terrain, grass, tracks or meadow still use one kernel. With
-  `KERN_SPLIT_UNLIT` (browser default, off natively until a GPU A/B)
+  `KERN_SPLIT_UNLIT` (default)
   frames without local lights run the split too and the unsplit `shade`
   is made only on demand.
 - **Opt-in static/dynamic sun split:** retains GPU source and voxel tree

@@ -105,8 +105,8 @@ surface). The unsplit `shade` is then not made with the renderer: frames
 never run it (`Lighting::debug` has its own diagnostic pipeline,
 reflection probe captures run the split through a face-sized surface
 target); `Renderer::shade_pipeline` makes it on first use. With the switch
-off everything is made and run as before. Default on in a browser (where
-the split itself is opt-in, `?split_shade=2`), off natively.
+off everything is made and run as before. Default on, natively since
+22 December 2026 (below).
 `reload_shaders` rebuilds the split kernels (either way).
 
 Pictures, lavapipe, 640x360, hello-warp, neon-siege, dead-miles,
@@ -119,27 +119,18 @@ from the unsplit kernel without local lights, which they replace, by at
 most 1/255: the known split against one kernel difference (27 November).
 Details: `log/2026-12-10-split-shade-sharing.md`.
 
-A/B before the native default changes (M5 Pro, release, nothing else on
-the GPU, this commit or later; `KERN_SPLIT_FULL_SHADE` at its default 2):
+Native default since 22 December 2026. Warp Theft Auto on an RTX 5070 Ti,
+four views of 1920x1080, ms per view, the same idle scene in different runs
+(the pipelines without local lights come in on a thread, so some runs never
+got them):
 
-1. A game with lights, as control (frames with lights run the same
-   kernels either way): `KERN_SPLIT_UNLIT=0` and `=1`,
-   `growing-guns bench --size 2560x1440 --frames 600 --light full`:
-   GPU median and p95, `shade surface` + `shade terms` + `shade` ms.
-2. The same without local lights, the case that changes:
-   `growing-guns bench --size 2560x1440 --frames 600 --light full
-   --no-local-lights`, `=0` (one `shade` without local lights) against
-   `=1` (the split without them): shade ms (sum of the three passes for
-   `=1`), GPU median and p95.
-3. A Luau game without lights at 1440p, hello-warp and Downhill Rush:
-   `warp script games/downhill-rush bench.json --out OUT` with
-   `{"size": [2560, 1440], "steps": [{"ticks": 120}, {"bench": 600}]}`,
-   `=0` against `=1`: `gpu_wait_ms` median and p95; per-pass shade ms from
-   the F3 overlay in `warp run games/downhill-rush --size 2560x1440`
-   (`WARP_STATS=2`).
+| Kernels | surface | terms | light | sum |
+| --- | --- | --- | --- | --- |
+| Split, with the light loop | 0.23 to 0.27 | 0.43 to 0.44 | 0.65 to 0.82 | 1.32 to 1.52 |
+| One kernel, without it | | | 1.63 to 1.82 | 1.63 to 1.82 |
 
-Run each twice in alternating order and drop the first 100 frames (the
-kernels without local lights come in on a thread after the first frame;
-`KERN_PIPELINE_LOG` shows when). Make `KERN_SPLIT_UNLIT` the native default
-if (2) and (3) are no slower in median and p95 (the split already won with
-lights: 18.10/24.75 against 20.18/32.41 ms GPU above).
+So dropping the light loop cost about 1.2 ms a frame, because it also
+dropped the split. The split without the light loop is not measured there
+yet, and neither is an M5 Pro. To compare: `KERN_SPLIT_UNLIT=0` against the
+default in a scene without lamps, twice in alternating order, without the
+first 100 frames (`KERN_PIPELINE_LOG` shows when the pipelines are in).
