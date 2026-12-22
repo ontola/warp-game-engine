@@ -135,9 +135,11 @@ the loading report must show it.
    *22 December 2026* (`KERN_SPLIT_GAME_SURFACE`, on in a browser): the
    surface kernel is the game-free one, the same pipeline as the room's, and
    `shade_full_game_surface` writes the pixels of the game's own materials
-   over it. The small kernel still comes from the whole chain, with
-   `GAME_PIXELS` compiling the engine's materials, sky and skin out of it:
-   on lavapipe 1.1 s to create for Neon Siege instead of 2.6 s. Only where
+   over it. That kernel comes from the whole chain but calls only what it
+   needs (`game_pixel`, `game_material`): a first version that switched the
+   engine's materials off by constants still took 6.5 to 8.6 s in Chrome on
+   an RTX 5070 Ti, because the compiler goes through everything a kernel
+   can call. The test `the_game_surface_kernel_is_small` guards it. Only where
    the full shade is split; `shade_compact_surface` is still one per game.
 6. **Shared WGSL library.** Noise, fbm, cells and common materials (brick,
    asphalt, concrete, wood, plaster) in one engine file every game surface
