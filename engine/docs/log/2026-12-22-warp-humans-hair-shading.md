@@ -49,7 +49,9 @@ The sun shadow is 0.08 to 0.13 ms of it. The small heads of the row cost more
 than one that fills the screen: every strand was drawn at any distance. Now a
 head draws a share of its strands by its height in pixels, each as much
 wider, and fewer points per strand: in that row a tenth of the vertices, with
-no difference to see.
+no difference to see. The row of eight went from 4.03 to 2.75 ms at 1440p
+(player hair 1.77 to 0.40) and from 6.43 to 5.54 at 2160p (1.61 to 0.26), as
+fast as before the new hair; the bob's face from 2.96 to 2.86.
 
 The strands used to lie in the order of the head's triangles, so a share of
 them (the sun shadow's quarter, a far head) covered one side of the head
