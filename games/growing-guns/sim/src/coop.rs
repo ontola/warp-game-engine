@@ -460,7 +460,7 @@ impl World {
     }
 
     /// Godot `finish_phoenix_revive` for a downed human: a sky drop over
-    /// where they fell, facing the centre, at full coop health.
+    /// where they fell, facing the nearest enemy, at full coop health.
     fn revive(&mut self, i: usize, corpse: Vec3) {
         let at = self.sky_drop_spot(i, corpse);
         let health = self.coop_human_max_health(i);
@@ -469,10 +469,9 @@ impl World {
         p.phoenix = None;
         p.pos = at;
         p.vel = Vec3::ZERO;
-        let to = -Vec2::new(at.x, at.z);
-        p.yaw = if to.length_squared() > 1e-4 { (-to.x).atan2(-to.y) } else { p.yaw };
         p.health = health;
         p.launching = Some(SKY_DROP_SPEED);
+        self.face_nearest_opponent(i);
     }
 
     /// Godot `clear_coop_downed_state` for everyone down.

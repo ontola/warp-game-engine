@@ -472,6 +472,26 @@ impl CloseCasterChanges {
         })
     }
 }
+/// How often a level with movers in it redraws (Graphics::shadows_follow_movers).
+/// The 3 m and 12 m levels always follow. Farther out, with three or more
+/// views on the screen, each view draws its levels in turn: a shadow over
+/// about 5 m away is then one frame late at most.
+/// KERN_SUN_MOVERS_EVERY=N sets it for any number of views, 1 follows on
+/// every frame.
+fn movers_every(views: usize) -> u64 {
+    static EVERY: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    EVERY.get_or_init(|| crate::switches::SUN_MOVERS_EVERY.parse::<u64>().filter(|n| *n > 0))
+        .unwrap_or(if views > 2 { 2 } else { 1 })
+}
+/// Whether level `k` of view `view` takes its turn among levels with movers.
+fn movers_turn(k: usize, view: usize, frame: u64, every: u64) -> bool {
+    k < 2 || (frame + (view + k) as u64) % every == 0
+}
+/// Whether the retained depth of a level no longer stands in for `now`: the
+/// view jumped (a respawn, a camera cut), by a tenth of the level's width.
+fn level_jumped(drawn: Mat4, now: Mat4) -> bool {
+    (now.w_axis - drawn.w_axis).truncate().truncate().abs().max_element() > 0.2
+}
 /// Finest voxel cell level `k` splats: half a pixel's growth per level.
 /// Level 0 redraws every frame, level 1 every other frame, level 2 every
 /// fourth and level 3 every eighth (on different frames): at most two levels
@@ -621,6 +641,8 @@ struct NearShadow {
     /// The projection each level was last drawn with: outer levels redraw
     /// on alternate frames (near_level_due) and keep shading with it.
     drawn: [std::cell::Cell<Option<Mat4>>; NEAR_LEVELS_MAX],
+    /// Something moved in the level since it was drawn (movers_every).
+    stale: [std::cell::Cell<bool>; NEAR_LEVELS_MAX],
 }
 
 #[derive(Default)]
@@ -6565,7 +6587,7 @@ impl Renderer {
                 let array = tex.create_view(&wgpu::TextureViewDescriptor { label: Some("sun clipmap"),
                     dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
                 near_shadows.push(NearShadow {
-                    tex, layers, array, drawn: Default::default(),
+                    tex, layers, array, drawn: Default::default(), stale: Default::default(),
                     targets: self.view_targets_capacity(gpu, "near sun view", self.shadow_capacity,RasterPass::Sun,self.instance_groups.sun_enabled),
                     outer: (1..self.near_levels()).map(|_| self.view_targets_capacity(gpu, "sun clipmap view", self.shadow_capacity,RasterPass::Sun,self.instance_groups.sun_enabled)).collect(),
                 });
@@ -6586,7 +6608,12 @@ impl Renderer {
             for (vi,vps) in near_vps.iter().enumerate() {
                 if clipmap_close {level_dirty[vi][1]=changes.touches(vps[1],CLOSE_LADDER[1]);}
                 if self.shadows_follow_movers {
-                    for k in 1..self.near_levels() {level_dirty[vi][k]=changes.touches(vps[k],clipmap_extent(k,clipmap_bases[vi],clipmap_close));}
+                    let Some(near)=near_shadows.get(vi) else {continue;};
+                    for k in 1..self.near_levels() {
+                        if changes.touches(vps[k],clipmap_extent(k,clipmap_bases[vi],clipmap_close)) {near.stale[k].set(true);}
+                        level_dirty[vi][k]=near.stale[k].get() && movers_turn(k,vi,render_sequence,movers_every(views.len()))
+                            || near.drawn[k].get().is_some_and(|drawn|level_jumped(drawn,vps[k]));
+                    }
                 }
             }
             changes.changed.clear();
@@ -6865,6 +6892,7 @@ impl Renderer {
                     let near_vp = near_vps[vi][k];
                     let level_damage = if near_cached {shadow_damage.as_ref().map(|d|d.raster_bind(clipmap_slot(vi,k)).clone())} else {None};
                     near.drawn[k].set(Some(near_vp));
+                    near.stale[k].set(false);
                     let mut near_uniform=view_uniform(
                         near_vp, sun_eye(close_level_centre(near_centre,cam,extent,close_ahead)), NEAR_SHADOW_SIZE as f32 / (2.0 * extent),
                         [light.lod_pixels * near_shadow_lod(), 1.0, 1.0, self.shadow_capacity as f32], [NEAR_SHADOW_SIZE as f32; 4], light.alpha_cut);
@@ -8734,6 +8762,21 @@ mod layout_tests {
         assert_eq!(shadow_capacity(&scene, None), MAX_VISIBLE);
     }
 
+    #[test]
+    fn far_levels_with_movers_take_turns_and_near_ones_always_follow() {
+        use super::{level_jumped, movers_turn};
+        use glam::{Mat4, Vec3};
+        for view in 0..4 {for frame in 0..8 {
+            assert!(movers_turn(1, view, frame, 2));
+            // One of a view's two outer levels a frame, and all when not shared.
+            assert_ne!(movers_turn(2, view, frame, 2), movers_turn(3, view, frame, 2));
+            assert_ne!(movers_turn(2, view, frame, 2), movers_turn(2, view, frame + 1, 2));
+            assert!((2..4).all(|k| movers_turn(k, view, frame, 1)));
+        }}
+        let level = Mat4::from_scale(Vec3::splat(1.0 / 48.0));
+        let moved = |m: f32| level * Mat4::from_translation(Vec3::new(m, 0.0, 0.0));
+        assert!(!level_jumped(level, moved(2.0)) && level_jumped(level, moved(20.0)));
+    }
     #[test]
     fn close_caster_changes_cover_old_and_new_silhouettes_per_view() {
         use super::CloseCasterChanges;

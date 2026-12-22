@@ -7,6 +7,7 @@ use render::{Gpu, Renderer, Scene};
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 use std::path::PathBuf;
 mod locomotion;
+pub(crate) mod shape;
 use locomotion::{Locomotion, Stride};
 use super::character_ragdoll::Corpse;
 use physics::Physics;
@@ -53,6 +54,7 @@ const RIGID_CELL: f32 = 0.035;
 
 pub struct Characters {
     locomotion: Locomotion,
+    shaper: shape::Shaper,
     animation: crate::hand_animation::HandAnimation,
     models: Vec<Character>,
     actors: Vec<Actor>,
@@ -243,6 +245,8 @@ mod tests {
     }
 }
 
+pub(crate) use shape::body_transform;
+
 pub fn model_transform(pos: Vec3, yaw: f32) -> Affine3A {
     Affine3A::from_rotation_translation(
         Quat::from_rotation_y(yaw + std::f32::consts::PI), pos - Vec3::Y * 0.9)
@@ -290,8 +294,9 @@ impl Characters {
             Ok::<_, String>(model)
         }).collect::<Result<Vec<_>, _>>()?;
         let locomotion = Locomotion::bind(models.first().ok_or("empty player roster")?)?;
+        let shaper = shape::Shaper::bind(&models[0])?;
         crate::say(&format!("characters: {count} seeded Warp Humans, roster seed {seed}, {} triangles each", models[0].triangles));
-        Ok(Self { locomotion, animation: crate::hand_animation::HandAnimation::load()?, rigid_meshes: vec![None; count], pieces: Vec::new(), rigid_frame: Vec::new(), models, actors: Vec::new(), lava: Vec::new(), hands: Vec::new() })
+        Ok(Self { locomotion, shaper, animation: crate::hand_animation::HandAnimation::load()?, rigid_meshes: vec![None; count], pieces: Vec::new(), rigid_frame: Vec::new(), models, actors: Vec::new(), lava: Vec::new(), hands: Vec::new() })
     }
 
     pub fn models(&self) -> &[Character] { &self.models }
@@ -342,7 +347,7 @@ impl Characters {
         for (i, (model, actor)) in self.pieces.iter().zip(&self.actors).enumerate() {
             let body = world.players.get(i).and_then(|p| if p.alive && !p.ghost {
                 let drawn = crate::view::pose(world, i, prev, alpha);
-                Some(model_transform(drawn.pos + Vec3::Y * guns.crowd_lift(i, world.entrance_flight_at(alpha)), drawn.yaw))
+                Some(body_transform(drawn.pos + Vec3::Y * guns.crowd_lift(i, world.entrance_flight_at(alpha)), drawn.yaw, &p.weapon))
             } else { actor.corpse_transform });
             let Some(transform) = body else { continue };
             self.rigid_frame.push(render::scene::RigidActor { model: *model, transform, palette: actor.palette.clone(), hidden_views: hide.get(i).copied().unwrap_or(0) });
@@ -370,11 +375,13 @@ impl Characters {
         Some((twin.handle.instance, twin.handle.mesh))
     }
 
-    pub(super) fn pose_lava_twin(&mut self, i: usize, [right, left]: [Vec3; 2]) {
+    pub(super) fn pose_lava_twin(&mut self, i: usize, w: &growing_guns::Weapon, [right, left]: [Vec3; 2]) {
         let Some(twin) = self.lava.get_mut(i).and_then(Option::as_mut) else { return };
-        let actor = &self.actors[i];
+        let actor = &mut self.actors[i];
         actor.motion.sample(&self.locomotion, 1., &mut twin.palette);
-        if let Some(arms) = &actor.arms {
+        self.shaper.apply(&mut twin.palette, w);
+        if let Some(arms) = &mut actor.arms {
+            arms.set_arm_length(shape::Shaper::arm_length(w));
             arms.apply(&mut twin.palette, right, left);
         }
         self.models[i % self.models.len()].pose_face(&mut twin.palette, actor.motion.idle);
@@ -428,19 +435,21 @@ impl Characters {
             let m = &actor.motion;
             let socket = m.sample(&self.locomotion, alpha, &mut actor.palette);
             let drawn = crate::view::pose(world, i, prev, alpha);
-            let body = model_transform(drawn.pos, drawn.yaw);
+            let body = body_transform(drawn.pos, drawn.yaw, &p.weapon);
+            if let Some(arms) = &mut actor.arms { arms.set_arm_length(shape::Shaper::arm_length(&p.weapon)); }
             if let Some(pose) = guns.and_then(|guns| guns.spectator(i)) {
                 let weight = 1. - super::pov_arms::ease(0., 0.16, world.entrance_flight_at(alpha));
                 self.locomotion.cheer(&mut actor.palette, pose, weight);
             }
             self.locomotion.look(&mut actor.palette, drawn.pitch);
+            self.shaper.apply(&mut actor.palette, &p.weapon);
             model.pose_face(&mut actor.palette, (m.idle + (alpha - 1.) * DT).max(0.));
             if world.awaiting_rifle(i) {
                 if let (Some(arms), Some(guns)) = (&actor.arms, guns) {
-                    let wrists = guns.entrance_wrists(world, i, world.entrance_flight_at(alpha));
+                    let wrists = guns.entrance_wrists(i, world.entrance_flight_at(alpha));
                     let [right, left] = wrists.map(|wrist| {
                         let offset = wrist.translation;
-                        Vec3::new(-offset.x, p.eye_height() + growing_guns::HALF_HEIGHT + offset.y, -offset.z)
+                        Vec3::new(-offset.x, growing_guns::EYE + growing_guns::HALF_HEIGHT + offset.y, -offset.z)
                     });
                     arms.apply(&mut actor.palette, right, left);
                 }
@@ -456,9 +465,10 @@ impl Characters {
                 let hand = hand + Quat::from_rotation_y(drawn.yaw) * (reload.lift * 0.55);
                 let support = support.lerp(contacts.magazine - Vec3::Y * reload.hand_drop, reach);
                 let base = super::guns::Guns::held_transform(hand, drawn.yaw, pitch, contacts.primary);
-                let aim = (body.inverse() * base).to_scale_rotation_translation().1;
-                let primary = body.inverse().transform_point3(hand);
-                let wrist = arms.apply(&mut actor.palette, primary, primary + aim * (support - contacts.primary));
+                // Both contacts go into model space, so a stretched body still
+                // reaches the unscaled gun.
+                let into = body.inverse();
+                let wrist = arms.apply(&mut actor.palette, into.transform_point3(hand), into.transform_point3(base.transform_point3(support)));
                 let pitch_rotation = Quat::from_rotation_x(-pitch);
                 arms.orient_primary(&mut actor.palette, pitch_rotation * self.locomotion.palms[0]);
                 arms.orient_support(&mut actor.palette, pitch_rotation * Quat::from_rotation_z(roll * (1. - reach)) * self.locomotion.palms[1]);
@@ -475,8 +485,9 @@ impl Characters {
         // the last tick (headless runs and multiple simulation ticks per draw).
         actor.motion.sample(&self.locomotion, 1., &mut actor.palette);
         self.locomotion.look(&mut actor.palette, p.pitch);
+        self.shaper.apply(&mut actor.palette, &p.weapon);
         model.pose_face(&mut actor.palette, actor.motion.idle);
-        actor.corpse = Some(Corpse::spawn(model, &actor.palette, model_transform(p.pos, p.yaw), actor.velocity, direction, player, headless, physics)?);
+        actor.corpse = Some(Corpse::spawn(model, &actor.palette, body_transform(p.pos, p.yaw, &p.weapon), actor.velocity, direction, player, headless, physics)?);
         self.hands[player] = None;
         Ok(())
     }

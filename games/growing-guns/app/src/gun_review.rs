@@ -5,6 +5,7 @@ use render::{Camera, Gpu, Renderer};
 
 pub fn run(args: &crate::Args) -> Result<(), String> {
     if args.flag("--grip") { return grip(args); }
+    if args.flag("--bodies") { return bodies(args); }
     if args.flag("--growth") { return growth(args); }
     let out = std::path::Path::new(args.value("--out").unwrap_or("build/gun-review"));
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
@@ -152,6 +153,55 @@ fn apply_graphics(scene: &mut render::Scene) {
     scene.graphics.simple_lighting = g.simple_lighting;
     scene.graphics.simple_mesh_culling = g.simple_blocks;
 }
+/// The body cards side by side, through the runtime character and gun path:
+/// a plain player, then one owner of each card, from the front and the side.
+fn bodies(args: &crate::Args) -> Result<(), String> {
+    use crate::view::{characters::Characters, guns::Guns};
+    let out = std::path::Path::new(args.value("--out").unwrap_or("build/body-review"));
+    std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    let (w, h) = args.size((1600, 800));
+    if !(64..=4096).contains(&w) || !(64..=4096).contains(&h) { return Err("invalid preview size".into()); }
+    let cards = [None, Some("big_head"), Some("slenderman"), Some("flatfish"), Some("chonky")];
+    let mut world = growing_guns::World::new_with(3, &[false; 5], |w| w.modifier_chance = 0.0);
+    let _scripts = crate::scripts::attach(&mut world)?;
+    world.release_cage();
+    for (i, card) in cards.into_iter().enumerate() {
+        if let Some(card) = card { let id = world.cards.find(card).ok_or_else(|| format!("missing card {card}"))?; world.give(i, id); }
+    }
+    let gpu = Gpu::new()?;
+    let light = render::Lighting { sun_dir: Vec3::new(-0.5, 0.9, -0.7).normalize(),
+        sky_lux: 4500.0, sun_lux: 9000.0, ev100: 12.0, taa: 0.0, fog_density: 0.0, ..Default::default() };
+    for (view, yaw) in [("front", 0.0f32), ("side", std::f32::consts::FRAC_PI_2)] {
+        for (i, p) in world.players.iter_mut().enumerate() {
+            (p.pos, p.vel, p.yaw, p.pitch) = (Vec3::new((2.0 - i as f32) * 1.5, growing_guns::HALF_HEIGHT, 0.0), Vec3::ZERO, yaw, 0.0);
+        }
+        let mut scene = render::Scene::default();
+        apply_graphics(&mut scene);
+        // Every player is seen from outside: no own views to hide.
+        let mut players = Characters::load_roster(3, 1, &[])?;
+        let first = scene.instances.len();
+        let meshes = (0..world.players.len()).map(|i| players.reserve_actor(&mut scene, i)).collect::<Result<Vec<_>, _>>()?;
+        let mut guns = Guns::reserve(&mut scene, world.players.len());
+        let fx = crate::view::effects::EffectsView::reserve(&mut scene, 3);
+        let floor = scene.add_material(render::scene::Material { tint: [0.32, 0.34, 0.38], layer: -1, roughness: 0.95, flags: 0, scale: 1.0, metal: 0.0 });
+        let cube = scene.add_mesh(&render::primitives::cube(floor).mesh());
+        scene.add_instance(cube, Affine3A::from_scale_rotation_translation(Vec3::new(40.0, 0.1, 40.0), Quat::IDENTITY, Vec3::Y * -0.05));
+        guns.tick(&world, growing_guns::DT);
+        players.pose(&world, &[], 1.0, Some(&guns));
+        guns.pose(&mut scene, &world, &[], 1.0, &fx, &players.hands);
+        for (i, p) in world.players.iter().enumerate() {
+            scene.update_instance(first + i, meshes[i], crate::view::characters::body_transform(p.pos, p.yaw, &p.weapon));
+        }
+        let renderer = Renderer::new(&gpu, &scene, &light);
+        players.flush(&gpu, &renderer)?;
+        let target = Vec3::new(0.0, 1.15, 0.0);
+        let camera = Camera { pos: target + Vec3::new(0.0, 0.35, -9.0), target, fov_y: 26f32.to_radians(), near: 0.05 };
+        let (rgba, _) = renderer.try_render_views(&gpu, &[render::ViewRect { cam: camera, x: 0, y: 0, w, h }], &light, w, h, &[])?;
+        render::write_png(&out.join(format!("bodies-{view}.png")), w, h, &rgba)?;
+    }
+    Ok(())
+}
+
 fn grip(args: &crate::Args) -> Result<(), String> {
     use crate::view::guns::Guns;
     use std::path::Path;

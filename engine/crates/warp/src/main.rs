@@ -64,6 +64,8 @@ fn main() {
     // Packaged Luau games get their own name and optional icon, not "Warp".
     let path=if args.first().is_some_and(|a|a=="run") {args.get(1).map(PathBuf::from)}
         else if args.first().is_some_and(|a|is_game(Path::new(a))) {args.first().map(PathBuf::from)}
+        // `warp shot GAME`: the game's own name, so its pipelines are the game's.
+        else if args.get(1).is_some_and(|a|is_game(Path::new(a))) {args.get(1).map(PathBuf::from)}
         else if args.is_empty() {bundled()}else{None};
     let metadata=path.as_ref().and_then(|p|if p.is_file(){warp::config::GameToml::load_file(p).ok()}else{warp::config::GameToml::load(p).ok()});
     let icon=path.as_ref().and_then(|p| {

@@ -154,11 +154,27 @@ impl Cache {
     }
 }
 
-/// The blob's owner: the executable's name, the same for every build of it.
+static PROGRAM:OnceLock<String>=OnceLock::new();
+
+/// Whose blob this process uses, before its first `Gpu`: the game's title, as
+/// the app shell knows it (app::startup::init). A renamed or versioned
+/// executable then keeps its pipelines, and the Luau games, which all run in
+/// one executable, each have their own. On the ManCave a build warmed as
+/// ready.exe compiled for 38 s again as spellstorm.exe (22 December 2026).
+pub fn set_program(name:&str) {
+    let name=slug(name);
+    if !name.is_empty() {let _=PROGRAM.set(name);}
+}
+
+/// "Growing Guns" -> "growing-guns".
+fn slug(name:&str) -> String {
+    name.split(|c:char|!c.is_alphanumeric()).filter(|w|!w.is_empty()).collect::<Vec<_>>().join("-").to_lowercase()
+}
+
+/// The blob's owner; a tool that never said uses its executable's name.
 fn program() -> &'static str {
-    static VALUE:OnceLock<String>=OnceLock::new();
-    VALUE.get_or_init(|| std::env::current_exe().ok()
-        .and_then(|p|p.file_stem().map(|s|s.to_string_lossy().to_lowercase())).unwrap_or_default())
+    PROGRAM.get_or_init(|| std::env::current_exe().ok()
+        .and_then(|p|p.file_stem().map(|s|slug(&s.to_string_lossy()))).unwrap_or_default())
 }
 
 fn discard(directory:&Path,key:Key) {
@@ -290,6 +306,13 @@ mod tests {
         let file=File::create(&path).unwrap();file.set_len(MAX_BYTES+HEADER_BYTES+1).unwrap();
         assert_eq!(read_entry(&path,key),Err(ReadFailure::Corrupt));
         assert_eq!(read_entry(&dir.0.join("absent"),key),Err(ReadFailure::Missing));
+    }
+    #[test]
+    fn pipeline_cache_program_is_the_title_as_a_slug() {
+        assert_eq!(slug("Growing Guns"),"growing-guns");
+        assert_eq!(slug("Spellstorm"),"spellstorm");
+        assert_eq!(slug(" Warp: Theft_Auto! "),"warp-theft-auto");
+        assert_eq!(slug("..."),"");
     }
     #[test]
     fn pipeline_cache_full_blob_goes_and_the_next_start_saves_again() {

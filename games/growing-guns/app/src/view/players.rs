@@ -421,9 +421,10 @@ impl PlayersView {
                 }
             }
             if let Some((instance, mesh)) = c.twin {
-                let body = characters::model_transform(at, c.yaw);
+                let weapon = &world.players[c.victim].weapon;
+                let body = characters::body_transform(at, c.yaw, weapon);
                 if let Some(characters) = &mut self.characters {
-                    characters.pose_lava_twin(c.victim, wrists.map(|w| body.inverse().transform_point3(w.translation.into())));
+                    characters.pose_lava_twin(c.victim, weapon, wrists.map(|w| body.inverse().transform_point3(w.translation.into())));
                 }
                 pose_instance(scene, instance, mesh, body);
                 scene.instances[instance].hide_in_views(owner);
@@ -485,7 +486,7 @@ impl PlayersView {
         if let Some(characters) = &mut self.characters { characters.pose(world, prev, alpha, Some(guns)); }
         let mut slot = self.first;
         for (i, m) in self.meshes.iter().enumerate() {
-            let Some(_p) = world.players.get(i).filter(|p| p.alive) else {
+            let Some(p) = world.players.get(i).filter(|p| p.alive) else {
                 // Rigid characters draw their corpse themselves.
                 let corpse = world.players.get(i).filter(|_| !crate::graphics::get().rigid_characters).and_then(|_| self.characters.as_ref().and_then(|c| c.corpse_transform(i)));
                 for (part, mesh) in [m.body, m.head, m.eyes].into_iter().enumerate() {
@@ -500,11 +501,15 @@ impl PlayersView {
             let pos = drawn.pos + Vec3::Y * guns.crowd_lift(i, world.entrance_flight_at(alpha));
             let rot = Quat::from_rotation_y(drawn.yaw);
             let (body, head, eyes) = if m.skinned {
-                (if crate::graphics::get().rigid_characters {Affine3A::from_translation(HIDDEN)} else {characters::model_transform(pos, drawn.yaw)}, Affine3A::from_translation(HIDDEN), Affine3A::from_translation(HIDDEN))
+                (if crate::graphics::get().rigid_characters {Affine3A::from_translation(HIDDEN)} else {characters::body_transform(pos, drawn.yaw, &p.weapon)}, Affine3A::from_translation(HIDDEN), Affine3A::from_translation(HIDDEN))
             } else {
-                (Affine3A::from_scale_rotation_translation(BODY, rot, pos + Vec3::Y * -0.25),
-                 Affine3A::from_scale_rotation_translation(Vec3::splat(HEAD), rot, pos + Vec3::Y * 0.55),
-                 Affine3A::from_scale_rotation_translation(Vec3::new(0.2, 0.07, 0.05), rot, pos + Vec3::Y * 0.6 + rot * Vec3::new(0.0, 0.0, -0.27)))
+                // The blob takes the body cards as the character does.
+                let grown = Affine3A::from_translation(pos - Vec3::Y * growing_guns::HALF_HEIGHT) * Affine3A::from_quat(rot)
+                    * Affine3A::from_scale(characters::shape::body_scale(&p.weapon)) * Affine3A::from_translation(Vec3::Y * growing_guns::HALF_HEIGHT);
+                let head = grown * Affine3A::from_translation(Vec3::Y * 0.55) * Affine3A::from_scale(Vec3::splat(p.weapon.head_scale.max(0.1)));
+                (grown * Affine3A::from_scale_rotation_translation(BODY, Quat::IDENTITY, Vec3::Y * -0.25),
+                 head * Affine3A::from_scale(Vec3::splat(HEAD)),
+                 head * Affine3A::from_scale_rotation_translation(Vec3::new(0.2, 0.07, 0.05), Quat::IDENTITY, Vec3::new(0.0, 0.05, -0.27)))
             };
             for (mesh, xf) in [(m.body, body), (m.head, head), (m.eyes, eyes)] {
                 pose_instance(scene, slot, mesh, xf);

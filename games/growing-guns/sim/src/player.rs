@@ -62,6 +62,7 @@ impl World {
         if self.players[i].bot { self.bot_physics(i); return; }
         self.cooldowns(i);
         self.decay_recoil(i);
+        self.rise_tick(i, &input);
         self.move_player(i, input);
         self.combat_input(i, input, special_edge, fire_edge);
         if self.players[i].alive && self.players[i].pos.y < FELL_OFF_Y {
@@ -370,6 +371,7 @@ impl World {
             let p = &mut self.players[i];
             p.pos = at;
             p.launching = Some(SKY_DROP_SPEED);
+            self.face_nearest_opponent(i);
             if self.coop { self.coop_spawn_health(i); }
         }
     }

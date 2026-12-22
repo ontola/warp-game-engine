@@ -51,6 +51,16 @@ $env:KERN_CPU_SPANS='1'
 cargo run --release --locked -p warp --example game_profile -- games/warp-theft-auto 4 3840 2160 build/tour.json games/warp-theft-auto/profile/four-players.json
 ```
 
+## A tick beside the picture
+
+A game that returns itself from `Game::beside` (every native Luau game) runs
+its next tick on another thread while the shell encodes and presents the
+picture that `Game::draw` just described. The profile does the same and says so
+in `tick_beside`: `cpu.tick_ms` then overlaps `cpu.render_encode_ms`, and
+`cpu.submit_total_ms` is the whole frame, up to the slower of the two.
+`WARP_TICK_BESIDE=0` runs them after each other, to compare. That tick reads
+the controls when encoding starts, so input can be up to one frame older.
+
 ## Interpretation
 
 CPU values are wall time, including OS scheduling and driver work, not core

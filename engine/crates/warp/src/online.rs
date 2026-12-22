@@ -477,9 +477,20 @@ impl Meter {
 /// What a host's transport reports.
 pub enum LinkEvent { Joined(u64), Message(u64, Up), Left(u64) }
 
+/// What a link needs to live in a game that ticks on another thread than it
+/// draws on ([`app::Game::beside`]). A browser's data channels stay on theirs.
+#[cfg(not(target_arch = "wasm32"))]
+pub trait LinkThread: Send {}
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: Send + ?Sized> LinkThread for T {}
+#[cfg(target_arch = "wasm32")]
+pub trait LinkThread {}
+#[cfg(target_arch = "wasm32")]
+impl<T: ?Sized> LinkThread for T {}
+
 /// A host's side of the connections to follower couches: iroh on native
 /// builds ([`iroh_link`]), WebRTC data channels in a browser (`online_web`).
-pub trait HostLink {
+pub trait HostLink: LinkThread {
     fn poll(&mut self) -> Option<LinkEvent>;
     /// False when that couch can no longer be reached.
     fn send(&mut self, client: u64, msg: Down) -> bool;
@@ -490,7 +501,7 @@ pub trait HostLink {
 pub enum Got { Msg(Down), Empty, Closed }
 
 /// A follower's connection to its host.
-pub trait FollowLink {
+pub trait FollowLink: LinkThread {
     fn send(&mut self, msg: Up);
     fn poll(&mut self) -> Got;
 }
@@ -500,7 +511,7 @@ pub trait FollowLink {
 /// [`Shared::host_side`] or [`Shared::follow_side`], so the couches stay
 /// connected between games. Lobby messages never reach a game, and game
 /// messages that arrive while no game holds a side are dropped.
-pub struct Shared<L: ?Sized>(std::rc::Rc<std::cell::RefCell<SharedState<L>>>);
+pub struct Shared<L: ?Sized>(std::sync::Arc<std::sync::Mutex<SharedState<L>>>);
 
 pub struct SharedState<L: ?Sized> {
     /// The couches connected (host side), in the order they came.
@@ -520,12 +531,12 @@ impl<L: ?Sized> Clone for Shared<L> { fn clone(&self) -> Self { Shared(self.0.cl
 
 impl<L: ?Sized> Shared<L> {
     pub fn new(link: Box<L>) -> Self {
-        Shared(std::rc::Rc::new(std::cell::RefCell::new(SharedState { clients: Vec::new(), gone: Vec::new(), lobby: Default::default(), game: Default::default(), in_game: false, closed: false, link })))
+        Shared(std::sync::Arc::new(std::sync::Mutex::new(SharedState { clients: Vec::new(), gone: Vec::new(), lobby: Default::default(), game: Default::default(), in_game: false, closed: false, link })))
     }
-    pub fn state(&self) -> std::cell::RefMut<'_, SharedState<L>> { self.0.borrow_mut() }
+    pub fn state(&self) -> std::sync::MutexGuard<'_, SharedState<L>> { self.0.lock().unwrap_or_else(|e| e.into_inner()) }
     /// Whether the game holding a side is on screen (false: paused or gone;
     /// its messages are dropped meanwhile).
-    pub fn set_in_game(&self, on: bool) { let mut s = self.0.borrow_mut(); s.in_game = on; s.game.clear(); }
+    pub fn set_in_game(&self, on: bool) { let mut s = self.state(); s.in_game = on; s.game.clear(); }
 }
 
 impl Shared<dyn HostLink> {
@@ -540,23 +551,23 @@ impl Shared<dyn HostLink> {
         }
     }
     /// The page's messages from couches, and who joined and left.
-    pub fn poll_lobby(&self) -> Vec<(u64, String)> { let mut s = self.0.borrow_mut(); Self::pump(&mut s); s.lobby.drain(..).collect() }
-    pub fn send(&self, client: u64, msg: Down) -> bool { self.0.borrow_mut().link.send(client, msg) }
-    pub fn ticket(&self) -> String { self.0.borrow().link.ticket() }
+    pub fn poll_lobby(&self) -> Vec<(u64, String)> { let mut s = self.state(); Self::pump(&mut s); s.lobby.drain(..).collect() }
+    pub fn send(&self, client: u64, msg: Down) -> bool { self.state().link.send(client, msg) }
+    pub fn ticket(&self) -> String { self.state().link.ticket() }
     /// The link for a game this page hosts.
-    pub fn host_side(&self) -> Box<dyn HostLink> { { let mut s = self.0.borrow_mut(); s.in_game = true; s.game.clear(); } Box::new(self.clone()) }
+    pub fn host_side(&self) -> Box<dyn HostLink> { { let mut s = self.state(); s.in_game = true; s.game.clear(); } Box::new(self.clone()) }
 }
 
 impl HostLink for Shared<dyn HostLink> {
     fn poll(&mut self) -> Option<LinkEvent> {
-        let mut s = self.0.borrow_mut();
+        let mut s = self.state();
         Self::pump(&mut s);
         loop {
             match s.game.pop_front()? { SharedMsg::Host(ev) => return Some(ev), SharedMsg::Follow(_) => {} }
         }
     }
-    fn send(&mut self, client: u64, msg: Down) -> bool { self.0.borrow_mut().link.send(client, msg) }
-    fn ticket(&self) -> String { self.0.borrow().link.ticket() }
+    fn send(&mut self, client: u64, msg: Down) -> bool { self.state().link.send(client, msg) }
+    fn ticket(&self) -> String { self.state().link.ticket() }
 }
 
 impl Shared<dyn FollowLink> {
@@ -570,18 +581,18 @@ impl Shared<dyn FollowLink> {
             }
         }
     }
-    pub fn poll_lobby(&self) -> Vec<(u64, String)> { let mut s = self.0.borrow_mut(); Self::pump(&mut s); s.lobby.drain(..).collect() }
-    pub fn send(&self, msg: Up) { self.0.borrow_mut().link.send(msg) }
+    pub fn poll_lobby(&self) -> Vec<(u64, String)> { let mut s = self.state(); Self::pump(&mut s); s.lobby.drain(..).collect() }
+    pub fn send(&self, msg: Up) { self.state().link.send(msg) }
     /// The host is gone (or never answered).
-    pub fn closed(&self) -> bool { self.0.borrow().closed }
+    pub fn closed(&self) -> bool { self.state().closed }
     /// The link for a game this page follows.
-    pub fn follow_side(&self) -> Box<dyn FollowLink> { { let mut s = self.0.borrow_mut(); s.in_game = true; s.game.clear(); } Box::new(self.clone()) }
+    pub fn follow_side(&self) -> Box<dyn FollowLink> { { let mut s = self.state(); s.in_game = true; s.game.clear(); } Box::new(self.clone()) }
 }
 
 impl FollowLink for Shared<dyn FollowLink> {
-    fn send(&mut self, msg: Up) { self.0.borrow_mut().link.send(msg) }
+    fn send(&mut self, msg: Up) { self.state().link.send(msg) }
     fn poll(&mut self) -> Got {
-        let mut s = self.0.borrow_mut();
+        let mut s = self.state();
         Self::pump(&mut s);
         loop {
             match s.game.pop_front() {

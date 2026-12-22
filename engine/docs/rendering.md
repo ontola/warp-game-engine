@@ -131,6 +131,8 @@ geometry, voxel splats, proxies) casts into:
   (on in every Luau game) a level also redraws on any frame in which a
   shadow caster moved inside it, so the shadow of a rider or a car far from
   the camera stays under it instead of trailing up to eight frames behind.
+  With three or more views the levels past 12 m take turns, so a far
+  shadow is at most one frame late (`KERN_SUN_MOVERS_EVERY`).
   Rust games leave it off until its cost in their scenes is measured.
   Shadow lists reserve room for the largest possible mesh in every
   mutable slot, including slots already occupied at upload. When levels

@@ -64,7 +64,7 @@ impl Plates {
         let total = (ROW[1] * MAX_TAGS as u32) as f32;
         let mut sprites: Vec<Sprite> = tagged.iter().enumerate().map(|(k, &i)| {
             let p = &world.players[i];
-            let lift = 1.4 * p.weapon.body_scale.max(0.1) * p.weapon.body_scale_axes.y.max(0.1);
+            let lift = crate::view::characters::shape::head_top(&p.weapon) + 0.47;
             let mut s = Sprite::billboard(pos[i] + glam::Vec3::Y * lift, [w, h], IMAGE, [0.0, k as f32 * ROW[1] as f32 / total, 1.0, ROW[1] as f32 / total], glam::Vec3::splat(NITS));
             s.alpha_cut = 0.0;
             s
