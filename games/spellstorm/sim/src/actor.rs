@@ -50,6 +50,8 @@ pub struct Actor {
     pub alive: bool,
     pub armor: f64,
     pub wet: f64,
+    /// The fire on it, as damage still to come: it stacks like poison but
+    /// burns out fast (World::tick_status). On a wizard it burns evenly.
     pub burn: f64,
     pub poison: f64,
     pub chill: f64,
@@ -201,7 +203,8 @@ impl Actor {
             if self.wet > 0.0 {
                 self.wet = (self.wet - eff.burn * n * 5.0).max(0.0);
             } else {
-                self.burn = (self.burn + eff.burn * n * 4.0).min(b::BURN_MAX);
+                let (dose, cap) = if self.wizard { (b::WIZARD_BURN_DOSE, b::WIZARD_BURN_CAP) } else { (crate::knobs::burn_dose(), crate::knobs::burn_cap()) };
+                self.burn = (self.burn + eff.burn * n * dose).min(cap);
             }
             if self.frozen > 0.0 || self.chill > 0.0 {
                 self.frozen = 0.0;
@@ -222,7 +225,7 @@ impl Actor {
             self.slow = self.slow.max(3.0 * eff.slow * (n * 4.0).min(1.0));
         }
         if eff.poison > 0.0 {
-            self.poison = (self.poison + eff.poison * n * b::POISON_DOSE).min(b::POISON_CAP);
+            self.poison = (self.poison + eff.poison * n * crate::knobs::poison_dose()).min(crate::knobs::poison_cap());
         }
         doused
     }

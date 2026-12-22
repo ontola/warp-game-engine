@@ -652,3 +652,58 @@ fn a_knocked_back_orb_hurts_every_boss() {
         }
     }
 }
+
+/// Joep (22 Dec): fire adds up like poison. More fire burns a monster
+/// harder, not only longer; it is soon over, and water puts all of it out.
+/// A wizard's fire stays as it was: 7 a second, 6 s at most.
+#[test]
+fn fire_adds_up_on_monsters_not_on_wizards() {
+    use spellstorm::balance as b;
+    let burnt = |wizard: bool, doses: usize| {
+        let mut w = World::new(&[Seat::player(0, "A")], 3, Settings::default());
+        let id = if wizard { w.wizards[0] } else {
+            w.spawn_enemy(spellstorm::enemy::kind("skeleton"), glam::Vec3::new(0.0, 0.0, 6.0), false, -1);
+            *w.enemies.last().unwrap()
+        };
+        {
+            let mut a = w.am(id);
+            a.max_hp = 1e4;
+            a.hp = 1e4;
+            a.resist = [0.0; 13];
+            a.armor = 1.0;
+            a.wet = 0.0;
+            for _ in 0..doses {
+                a.status(&spellstorm::El::Fire.effect(), 1.0);
+            }
+        }
+        let mut lost = [0.0; 2];
+        for t in 0..60 * 20 {
+            let was = w.a(id).hp;
+            w.tick_status(id, 1.0 / 60.0);
+            let d = was - w.a(id).hp;
+            lost[1] += d;
+            if t < 60 {
+                lost[0] += d;
+            }
+        }
+        assert_eq!(w.a(id).burn, 0.0, "it burns out");
+        lost
+    };
+    let (one, three) = (burnt(false, 1), burnt(false, 3));
+    println!("one dose {one:?}, three {three:?}");
+    assert!((one[1] - b::BURN_DOSE).abs() < 0.1 && (three[1] - 3.0 * b::BURN_DOSE).abs() < 0.1);
+    assert!(three[0] > 2.5 * one[0], "three times the fire burns about three times as hard");
+    assert!((burnt(false, 50)[1] - b::BURN_CAP).abs() < 0.1, "capped");
+    let (one, many) = (burnt(true, 1), burnt(true, 50));
+    assert!((one[0] - 7.0).abs() < 0.1 && (many[0] - 7.0).abs() < 0.1, "a wizard burns as before: {one:?} {many:?}");
+    assert!((many[1] - 42.0).abs() < 0.1);
+}
+
+/// The prices assume the numbers the knobs ship with.
+#[test]
+fn fire_and_poison_prices_match_the_knobs() {
+    use spellstorm::{balance as b, knobs as k};
+    for (name, v) in [("burn_dose", b::BURN_DOSE), ("burn_time", b::BURN_TIME), ("burn_cap", b::BURN_CAP), ("poison_dose", b::POISON_DOSE), ("poison_time", b::POISON_TIME), ("poison_cap", b::POISON_CAP)] {
+        assert_eq!(k::value(name), Some(v), "{name}");
+    }
+}

@@ -35,6 +35,12 @@ knobs! {
     monster_count;
     monster_speed;
     blood_share;
+    burn_dose;
+    burn_time;
+    burn_cap;
+    poison_dose;
+    poison_time;
+    poison_cap;
     wave_gap;
     first_wave;
     first_calm;

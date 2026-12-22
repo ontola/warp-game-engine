@@ -52,9 +52,11 @@ everything it is likely to hit:
 - **Direct damage:** `El.EFFECT` dmg × the count of each element × how much
   of the spell lands. A spray lands every second of its duration, a
   thunderbolt or a nova once.
-- **Burn:** 7 damage a second, at most 6 seconds past the last hit. More
-  hits add time up to that, never more damage a second. Water or frost puts
-  it out.
+- **Burn:** a pile of damage like poison, but a fast one: each unit of
+  scale adds 28, and it loses 1/2.5 of itself a second (at least 4), so more
+  fire burns harder and is soon over. At most 120 on one monster. Water
+  puts all of it out. On a wizard fire doesn't pile up: 7 a second, at most
+  6 seconds.
 - **Freeze:** worth 12 damage, since it holds a monster still.
 - **Utility, in damage per unit:** push 1, wet 1, slow 3, shock 2. Wet and
   shock are combo enablers (shock does double on wet), so they count, but
@@ -69,23 +71,31 @@ everything it is likely to hit:
   makes up what the bigger waves (2 + 1.6 a player) don't, so each player
   gets about the solo amount (four: plain kills x1.7, bosses x4).
 
+The fire and poison numbers are knobs (`burn_dose`, `burn_time`, `burn_cap`,
+`poison_dose`, `poison_time`, `poison_cap` in mods/base/knobs.luau). The
+prices keep the shipped values, in balance.rs; a test holds the two equal.
+How much a body carries shows on it: from a few flames or bubbles to
+covered in them.
+
 ### Damage that comes later counts less
 
 A monster burning for six seconds may die of something else first, walk
 out of reach or be doused. So damage over time is credited by when it lands:
-damage t seconds after the hit counts `exp(-t / PATIENCE)`, PATIENCE 4 s.
+damage t seconds after the hit counts `exp(-t / PATIENCE)`, PATIENCE 4 s;
+a pile that seeps out over T seconds counts PATIENCE / (PATIENCE + T).
 While a lasting spell keeps it topped up it counts in full, like any hit;
 only what runs on after counts less.
 
-- A full 6 s burn deals 42 and is credited 31.
+- Fire comes out on average 2.5 s late and is credited 4/6.5 of itself: a
+  dose of 28 is credited 17.
 - A poison dose comes out on average 5 s late and is credited 4/9 of itself:
   a dose of 100 is credited 44.
 
 The budget pays for credited damage, so the longer an effect lasts, the more
 it really deals per mana. Poison lasts longest and is the strongest element:
 `tests/balance_test.gd` prints real damage per mana for spells led by each
-element and fails when poison is not on top (now poison 1.30, fire 1.07,
-the rest 0.8 to 1.0).
+element and fails when poison is not on top (now poison 1.34, fire 1.24,
+the rest 0.7 to 1.0).
 
 ### How many monsters a shape hits
 

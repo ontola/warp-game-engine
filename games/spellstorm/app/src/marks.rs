@@ -79,10 +79,15 @@ impl Marks {
         for wd in &w.run.wards {
             self.ward(wd, time);
         }
+        // How many flames and bubbles one body may have, so a whole crowd on
+        // fire stays affordable.
+        let bodies = || w.wizards.iter().chain(&w.enemies).filter_map(|&id| w.actor(id)).filter(|a| a.alive);
+        let most = |n: usize| (900.0 / n.max(1) as f32).clamp(6.0, 48.0);
+        let most = [most(bodies().filter(|a| a.burn > 0.0).count()), most(bodies().filter(|a| a.poison > 0.0).count())];
         for &id in w.wizards.iter().chain(&w.enemies) {
             if let Some(a) = w.actor(id) {
                 if a.alive {
-                    self.status(&a, id.id() as f32, time);
+                    self.status(&a, id.id() as f32, time, most);
                 }
             }
         }
@@ -109,11 +114,17 @@ impl Marks {
     /// licking up while it burns, sickly bubbles while poisoned, and one
     /// tint over it, the strongest first: the white of a fresh hit, then
     /// frozen, chilled, wet, mired, poisoned.
-    fn status(&mut self, a: &spellstorm::actor::Actor, seed: f32, time: f32) {
+    fn status(&mut self, a: &spellstorm::actor::Actor, seed: f32, time: f32, most: [f32; 2]) {
         let r = a.radius;
         if a.burn > 0.0 {
-            let c = linear3(spellstorm::el::El::Fire.color()) * 1.4;
-            for j in 0..24 {
+            let red = linear3(spellstorm::el::El::Fire.color()) * 1.4;
+            let gold = linear3([1.0, 0.62, 0.16]) * 1.7;
+            // The more fire on it, the more and the bigger its flames (Joep):
+            // a few licks at first, a torch at the cap. Each comes and goes
+            // by itself as the fire grows and burns out.
+            let heat = if a.wizard { 0.5 } else { (a.burn / spellstorm::knobs::burn_cap().max(1.0)).clamp(0.0, 1.0) as f32 };
+            let n = (3.0 + 45.0 * heat).min(most[0]);
+            for j in 0..n.ceil() as usize {
                 let h = seed * 3.1 + j as f32 * 1.73;
                 let ph = (time / 0.6 + hash(h)).fract();
                 let t = ph * 0.6;
@@ -121,8 +132,9 @@ impl Marks {
                 let o = Vec3::new(ang.cos(), (hash(h + 0.4) - 0.5) * 1.2, ang.sin()) * r * hash(h + 0.6).sqrt();
                 let p = a.pos + Vec3::Y * 0.8 + o + Vec3::Y * ((0.5 + hash(h + 0.8)) * t + t * t);
                 let k = smooth(0.0, 0.15, ph) * (1.0 - smooth(0.4, 1.0, ph));
-                let size = 0.35 * (1.0 - 0.5 * ph);
-                let mut s = Sprite::billboard(p, [size, size * 1.3], IMAGE, uv(Cell::Flame), c * k);
+                let k = k * (n - j as f32).min(1.0);
+                let size = (0.26 + 0.24 * heat) * (1.0 - 0.5 * ph);
+                let mut s = Sprite::billboard(p, [size, size * 1.3], IMAGE, uv(Cell::Flame), gold.lerp(red, smooth(0.1, 0.8, ph)) * k);
                 s.additive = true;
                 s.alpha_cut = 0.0;
                 self.sprites.push(s);
@@ -130,7 +142,11 @@ impl Marks {
         }
         if a.poison > 0.0 {
             let c = linear3(spellstorm::el::El::Poison.color()) * 1.4;
-            for j in 0..10 {
+            // More poison, more and bigger bubbles, up to a body seething
+            // with them.
+            let dose = (a.poison / spellstorm::knobs::poison_cap().max(1.0)).clamp(0.0, 1.0) as f32;
+            let n = (2.0 + 40.0 * dose).min(most[1]);
+            for j in 0..n.ceil() as usize {
                 let h = seed * 5.7 + j as f32 * 2.31;
                 let ph = (time / 0.9 + hash(h)).fract();
                 let t = ph * 0.9;
@@ -138,7 +154,9 @@ impl Marks {
                 let o = Vec3::new(ang.cos(), 0.0, ang.sin()) * r * hash(h + 0.5).sqrt();
                 let p = a.pos + Vec3::Y * 0.9 + o + Vec3::Y * ((0.2 + 0.4 * hash(h + 0.7)) * t + 0.4 * t * t);
                 let k = smooth(0.0, 0.2, ph) * (1.0 - smooth(0.6, 1.0, ph));
-                let mut s = Sprite::billboard(p, [0.12, 0.12], IMAGE, uv(Cell::Drop), c * k);
+                let k = k * (n - j as f32).min(1.0);
+                let size = 0.1 + 0.08 * dose * hash(h + 0.9);
+                let mut s = Sprite::billboard(p, [size, size], IMAGE, uv(Cell::Drop), c * k);
                 s.additive = true;
                 s.alpha_cut = 0.0;
                 self.sprites.push(s);

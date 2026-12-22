@@ -772,16 +772,26 @@ impl World {
             }
         }
         if a.burn > 0.0 {
-            a.burn -= dt;
+            // A big fire burns hard and is soon over; a wizard's burns evenly.
+            let rate = if a.wizard {
+                crate::balance::WIZARD_BURN_DPS
+            } else {
+                (a.burn / crate::knobs::burn_time().max(0.1)).max(crate::balance::BURN_FLOOR)
+            };
+            let lost = a.burn.min(rate * dt);
+            a.burn -= lost;
+            if a.burn < 0.01 {
+                a.burn = 0.0;
+            }
             a.last_el = Some(El::Fire);
             a.last_melee = false;
-            let d = crate::balance::BURN_DPS * dt * (1.0 - a.resistance(El::Fire)) * a.armor;
+            let d = lost * (1.0 - a.resistance(El::Fire)) * a.armor;
             a.take(d);
         }
         if a.poison > 0.0 {
             // The dose seeps out: fast while it is big, the last of it slowly.
             let seep = a.poison.min(
-                (a.poison / crate::balance::POISON_TIME).max(crate::balance::POISON_FLOOR) * dt,
+                (a.poison / crate::knobs::poison_time().max(0.1)).max(crate::balance::POISON_FLOOR) * dt,
             );
             a.poison -= seep;
             if a.poison < 0.01 {

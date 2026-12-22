@@ -185,6 +185,7 @@ fn balance_band() {
             .map(|(_, r, w)| w.real / w.total.max(0.001) * r)
             .sum::<f64>()
             / led.len() as f64;
+        println!("{} led: {avg:.2} real damage per credited", e.name());
         if avg > best.1 {
             best = (Some(e), avg);
         }

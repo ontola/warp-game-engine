@@ -64,8 +64,19 @@ fn base_flight(e: El) -> Option<Flight> {
 }
 
 pub const AMMO_TIME: f64 = 2.25;
-pub const BURN_DPS: f64 = 7.0;
-pub const BURN_MAX: f64 = 6.0;
+/// Fire on a monster: damage per unit of burn, how fast it burns out (a
+/// 1/BURN_TIME part of it a second, at least BURN_FLOOR) and the most one
+/// monster carries. These and the poison numbers are what the prices assume;
+/// the game reads the knobs of the same names (a test keeps them equal).
+pub const BURN_DOSE: f64 = 28.0;
+pub const BURN_TIME: f64 = 2.5;
+pub const BURN_CAP: f64 = 120.0;
+pub const BURN_FLOOR: f64 = 4.0;
+pub const BURN_CREDIT: f64 = PATIENCE / (PATIENCE + BURN_TIME);
+/// Fire on a wizard doesn't pile up: 7 a second, at most 6 s.
+pub const WIZARD_BURN_DPS: f64 = 7.0;
+pub const WIZARD_BURN_DOSE: f64 = 28.0;
+pub const WIZARD_BURN_CAP: f64 = 42.0;
 pub const POISON_DOSE: f64 = 25.0;
 pub const POISON_TIME: f64 = 5.0;
 pub const POISON_CAP: f64 = 150.0;
@@ -220,15 +231,15 @@ pub fn worth(s: &Spell) -> Worth {
         dmg += shock_dmg * d.time / (d.time + 0.4);
     }
     let per_target = dmg * d.scale;
-    let burn_s = (d.time + BURN_MAX).min(4.0 * burn * d.scale);
-    let burn_worth = over_time(BURN_DPS, burn_s, d.time);
+    let fire = (BURN_DOSE * burn * d.scale).min(BURN_CAP * (1.0 + d.time / BURN_TIME));
+    let burn_worth = fire * BURN_CREDIT;
     let freezes = (chill * d.scale / 3.0).min(1.0 + d.time / 4.0);
     let freeze_worth = FREEZE_WORTH * freezes.floor();
     let utility_worth = util * d.scale;
     let dose = (POISON_DOSE * poison * d.scale).min(POISON_CAP * (1.0 + d.time / POISON_TIME));
     let poison_worth = dose * POISON_CREDIT;
     let total = (per_target + burn_worth + poison_worth + freeze_worth + utility_worth) * d.targets;
-    let real = (per_target + BURN_DPS * burn_s + dose) * d.targets;
+    let real = (per_target + fire + dose) * d.targets;
     Worth {
         total,
         hit: per_target,
@@ -239,14 +250,6 @@ pub fn worth(s: &Spell) -> Worth {
         targets: d.targets,
         real,
     }
-}
-
-/// What `seconds` of damage over time at `dps` is worth: in full while the
-/// spell itself runs (`kept`), credited at PATIENCE after.
-pub fn over_time(dps: f64, seconds: f64, kept: f64) -> f64 {
-    let now = seconds.min(kept);
-    let tail = (seconds - now).max(0.0);
-    dps * (now + PATIENCE * (1.0 - (-tail / PATIENCE).exp()))
 }
 
 pub fn ratio(s: &Spell) -> f64 {
@@ -361,7 +364,7 @@ pub fn shot_worth(e: El, scale: f64, rate: f64) -> f64 {
     let mut w = eff.dmg * scale;
     w += utility(&eff, scale);
     if eff.burn > 0.0 {
-        w += BURN_DPS * (eff.burn * scale * rate).min(1.0) / rate;
+        w += (BURN_DOSE * eff.burn * scale).min(BURN_CAP / (BURN_TIME * rate)) * BURN_CREDIT;
     }
     if eff.poison > 0.0 {
         w += (POISON_DOSE * eff.poison * scale).min(POISON_CAP / (POISON_TIME * rate))
@@ -477,7 +480,7 @@ pub fn enchant_swing(s: &Spell) -> f64 {
         let n = c as f64 * ENCHANT_SWING;
         w += eff.dmg * n;
         w += utility(&eff, n);
-        w += over_time(BURN_DPS, BURN_MAX.min(4.0 * eff.burn * n), 0.0);
+        w += BURN_CAP.min(BURN_DOSE * eff.burn * n) * BURN_CREDIT;
         w += POISON_CAP.min(POISON_DOSE * eff.poison * n) * POISON_CREDIT;
         w += FREEZE_WORTH * (eff.chill * n / 3.0).min(1.0).floor();
     }

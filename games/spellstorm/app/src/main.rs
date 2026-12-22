@@ -82,6 +82,18 @@ fn run() -> Result<(), String> {
                     game.world.spawn_enemy(kind, at + glam::Vec3::new(x, 0.0, -5.0), false, -1);
                 }
             }
+            // --burn 10,60,120 / --poison 10,60,150: that much of it on each
+            // spawned monster in turn (a look at how heavy it shows).
+            for (flag, fire) in [("--burn", true), ("--poison", false)] {
+                let Some(list) = arg(flag) else { continue };
+                let from = game.world.enemies.len().saturating_sub(arg("--spawn").map_or(0, |l| l.split(',').count()));
+                for (v, &id) in list.split(',').zip(&game.world.enemies.clone()[from..]) {
+                    let v: f64 = v.parse().map_err(|_| format!("{flag}: {v} is no number"))?;
+                    let mut a = game.world.am(id);
+                    a.hp = 1e5;
+                    *(if fire { &mut a.burn } else { &mut a.poison }) = v;
+                }
+            }
             // --enchant fire,fire,...: the first wizard's sword enchanted with
             // that queue (a look at the blade).
             if let Some(list) = arg("--enchant") {
