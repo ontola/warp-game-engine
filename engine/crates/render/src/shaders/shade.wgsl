@@ -3534,6 +3534,8 @@ override GAME_PIXELS: bool = false;
 // the material and light stages. `ok` is false when the pixel is done
 // (outside the view, background, voxel, another class, probe 2).
 struct FullPixel {
+    // A voxel, for `shade` to light (without VOXEL_PASS); `ok` is false.
+    voxel: bool,
     ok: bool,
     px: vec2<i32>,
     size: vec2<u32>,
@@ -3584,6 +3586,7 @@ struct FullSurface {
 @compute @workgroup_size(8, 8)
 fn shade(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>, @builtin(local_invocation_index) local:u32) {
     let g = full_pixel(wid, lid, local);
+    if VOXEL_SURFACE && g.voxel { shade_voxel(g.px, g.size, g.dir, g.depth); }
     if !g.ok { return; }
     let s = full_material(g);
     if SHADE_PROBE == 3u { textureStore(out_hdr,g.px,vec4<f32>(min(s.base,vec3<f32>(65504.0)),1.0)); return; }
@@ -3760,7 +3763,8 @@ fn full_pixel(wid: vec3<u32>, lid: vec3<u32>, local: u32) -> FullPixel {
     if VOXEL_OCCLUSION && textureLoad(voxel_depth, px, 0) > depth { return out; }
     let id = textureLoad(vis_tex, px, 0).r;
     if VOXEL_SURFACE && (id & 0x80000000u) != 0u {
-        if !VOXEL_PASS { shade_voxel(px, size, dir, depth); }
+        out.voxel = !VOXEL_PASS;
+        out.px = px; out.size = size; out.dir = dir; out.depth = depth;
         return out;
     }
     return pixel_point(px, size, ndc, dir, depth, id);

@@ -150,18 +150,20 @@ Expressions each kernel can reach (naga, what a browser has to compile):
 
 | Kernel | Before | Now |
 | --- | --- | --- |
-| `shade` (one kernel) | | 34196 |
+| `shade` (one kernel) | | 34211 |
 | surface | 21769 | 9025 |
 | terrain surface | | 11274 |
 | terms | | 8347 |
-| light after terms | | 18182 |
+| light after terms | | 16916 |
 
 No more memory: a car part has no albedo alpha and no emission of its own,
 terrain no albedo alpha and no coat, so their extra values go in those words
 (`store_full_surface`). A car part with the game's own surface would need
 both; a scene with one keeps the one-kernel shade.
 
-Pictures, lavapipe: neon-siege and dead-miles identical to the build before.
+Pictures, lavapipe: neon-siege, dead-miles, hill-town, spellstorm and
+growing-guns identical; painted-meadow, warp-theft-auto and spaceracer differ
+as much as two runs of the same build.
 Sideways (960x540, 16 frames) split against one kernel: mean difference
 0.05 of 255, 120 of 518400 pixels more than 2 off, 12 more than 8 off (glints on
 car edges), from the rounding of the stored surface.

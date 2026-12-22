@@ -108,7 +108,7 @@ the loading report must show it.
    the terms and light kernels take all pixels. What a car part and terrain
    store on top (coat, glint; field sun, grass cover, tree shadow) fits in
    words their pixels leave unused. The kernels also hold only their own
-   stage now: the terms kernel no light, the light kernel after it no shadow
+   stage now: the terms kernel no light, the light kernel after it no sun shadow
    maps and no contact code, the surface kernels no sky (test
    `the_split_kernels_hold_their_own_stage`).
 4. **Feature profiles.** Replace the exact per-scene `FEATURE_*` sets on the
