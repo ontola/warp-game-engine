@@ -477,7 +477,8 @@ mod forward_surfaces {
     /// 7 December 2026).
     #[test]
     fn forward_lit_samples_before_branching() {
-        let src = include_str!("shaders/forward_lit.wgsl");
+        // A Windows checkout has CRLF line ends.
+        let src = include_str!("shaders/forward_lit.wgsl").replace("\r\n", "\n");
         let shade = &src[src.find("fn shade(").unwrap()..];
         let body = &shade[..shade.find("\n}\n").unwrap()];
         let first_if = body.find(" if ").unwrap();

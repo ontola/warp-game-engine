@@ -2,7 +2,7 @@
 //! receiver_shadow_demand_gpu --out FRESH_DIRECTORY
 //! Same scene/current wind/reference LOD in two renderers. Compare every raw
 //! depth texel of every requested tile, plus final native images. Not an FPS test.
-use glam::{Affine3A,Vec3};
+use glam::{Affine3A,Mat4,Vec3};
 use render::{Camera,Gpu,Lighting,Renderer,Scene,ViewRect};
 use render::cluster::{ClusterMesh,Part,Vertex};
 use render::scene::{GeometryCategory,Material,TWO_SIDED,ALPHA_TEST,FOLIAGE,NO_SHADOW};

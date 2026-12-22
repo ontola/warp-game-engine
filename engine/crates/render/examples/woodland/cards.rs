@@ -9,7 +9,7 @@ use super::{profile, source, tier, wood, Mesh};
 use glam::{Mat3, Mat4, Vec2, Vec3, Vec4};
 use render::foliage_assembly::Assembly;
 use render::plant_growth_assembly::{assemble, limits, Parts};
-use render::vegetation_asset::woodland_source_key;
+use render::vegetation_asset::{woodland_source_key, CookedPlant};
 use render::{plant_growth, plant_recipe, plant_species, scene::THIN_FOLIAGE};
 use std::{fs, path::Path};
 
