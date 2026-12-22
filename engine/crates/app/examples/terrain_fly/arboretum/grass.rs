@@ -93,6 +93,7 @@ impl Grass {
         };
         field.validate()?;
         scene.meadow = Some(field);
+        scene.spatial_vegetation_aa = true;
         Ok(Self {
             ground,
             cover: 0.,

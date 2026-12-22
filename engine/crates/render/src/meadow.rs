@@ -125,6 +125,8 @@ pub struct MeadowStats {
     /// Explicit request; the shading filter only runs for native source-only
     /// authored blades, with neither temporal reconstruction nor motion output.
     pub spatial_filter_requested: bool,
+    /// Number of coverage samples in the last source raster pass.
+    pub source_samples: u32,
     /// The last encoded composite used the filter; individual near/empty
     /// pixels may remain unchanged. This is not a changed-pixel counter.
     pub spatial_filter_enabled: bool,
@@ -189,8 +191,35 @@ fn initial_draw_args(vertices: [u32; 3]) -> [u32; DRAW_WORDS * 3] {
         }
     })
 }
+const MEADOW_SAMPLES: u32 = 4;
+struct MultisamplePipelines {
+    seed: half::DepthSeed,
+    depth: wgpu::RenderPipeline,
+    color: wgpu::RenderPipeline,
+}
+struct MultisampleTargets {
+    depth: wgpu::TextureView,
+    color: wgpu::TextureView,
+    opaque: BindGroups<1>,
+}
+impl MultisampleTargets {
+    fn new(gpu: &Gpu, size: (u32, u32)) -> Self {
+        let make = |format, usage| gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("meadow coverage"),
+            size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+            mip_level_count: 1, sample_count: MEADOW_SAMPLES, dimension: wgpu::TextureDimension::D2,
+            format, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage, view_formats: &[],
+        }).create_view(&Default::default());
+        Self {
+            depth: make(wgpu::TextureFormat::Depth32Float, wgpu::TextureUsages::empty()),
+            color: make(wgpu::TextureFormat::Rgba16Float, wgpu::TextureUsages::TRANSIENT_ATTACHMENT),
+            opaque: Default::default(),
+        }
+    }
+}
 struct Targets {
     size: (u32, u32),
+    multisample: Option<MultisampleTargets>,
     color_texture: wgpu::Texture,
     color: wgpu::TextureView,
     depth: wgpu::Texture,
@@ -249,7 +278,7 @@ fn consume_prepared_visibility(prepared:&mut Option<((u32,u32),Settings)>,size:(
     Ok(())
 }
 struct AggregateResources {
-    half_depth: Option<half::DepthReduce>,
+    half_depth: Option<half::DepthSeed>,
     sample_prune_enabled: bool,
     dimension: u32,
     capacity: u32,
@@ -315,6 +344,7 @@ pub struct MeadowRenderer {
     generate_view_layout: wgpu::BindGroupLayout,
     draw_layout: wgpu::BindGroupLayout,
     view_layout: wgpu::BindGroupLayout,
+    multisample: Option<MultisamplePipelines>,
     depth_pipeline: wgpu::RenderPipeline,
     pipelines: [wgpu::RenderPipeline; 2],
     visibility: Option<visibility::Renderer>,
@@ -861,8 +891,13 @@ impl MeadowRenderer {
                 ],
                 immediate_size: 0,
             });
-        let pipeline = |motion: bool, depth: bool, aggregate: bool| {
+        let spatial_filter_requested = crate::switches::MEADOW_SPATIAL_FILTER.on();
+        let spatial = scene.spatial_vegetation_aa && windswept && visibility.is_none()
+            && !spatial_filter_requested;
+        let width = if spatial { spatial_filter::source_dimensions(&field.geometry).map(|d| d[0]) } else { None };
+        let pipeline = |motion: bool, depth: bool, aggregate: bool, samples: u32| {
             let constants = [
+                ("MEADOW_SPATIAL_WIDTH", if samples > 1 { f64::from(width.unwrap_or(0.0)) } else { 0.0 }),
                 ("MEADOW_AGGREGATE_HALF_RES", if aggregate && aggregate_half {1.0} else {0.0}),
                 ("MEADOW_AGGREGATE_SAMPLE_PRUNE", if aggregate && aggregate_sample_prune {1.0} else {0.0}),
             ];
@@ -949,7 +984,7 @@ impl MeadowRenderer {
                         stencil: Default::default(),
                         bias: Default::default(),
                     }),
-                    multisample: Default::default(),
+                    multisample: wgpu::MultisampleState { count: samples, ..Default::default() },
                     fragment: Some(wgpu::FragmentState {
                         module: &ds,
                         entry_point: Some(if aggregate && depth && motion {
@@ -972,8 +1007,13 @@ impl MeadowRenderer {
                     cache: gpu.pipeline_cache(),
                 })
         };
-        let depth_pipeline = pipeline(false, true, false);
-        let pipelines = [pipeline(false, false, false), pipeline(true, false, false)];
+        let depth_pipeline = pipeline(false, true, false, 1);
+        let pipelines = [pipeline(false, false, false, 1), pipeline(true, false, false, 1)];
+        let multisample = width.map(|_| MultisamplePipelines {
+            seed: half::DepthSeed::new(gpu, MEADOW_SAMPLES),
+            depth: pipeline(false, true, false, MEADOW_SAMPLES),
+            color: pipeline(false, false, false, MEADOW_SAMPLES),
+        });
         let aggregate = atlas.map(|(atlas,cook_ms)| {
             let resolve_layout=layout(gpu,"meadow aggregate illumination",&[
                 (0,uniform()),(1,storage(true)),(2,storage(true)),(3,uniform()),
@@ -1018,9 +1058,9 @@ impl MeadowRenderer {
             eprintln!("GPU meadow surface aggregate: {}–180 m, {} candidates/view, {} pool bytes/view, {} atlas+bounds bytes, {:.2} ms CPU cook; hardware filtered source material, one lighting resolve per pixel, NOT voxel transport",field.fade_start,aggregate_capacity,aggregate_pool_bytes,recipe_bytes,cook_ms);
             eprintln!("GPU meadow aggregate half resolution: {aggregate_half}; reduced depth/material/lighting, full source/merge; spatial reconstruction approximation");
             eprintln!("GPU meadow aggregate sample pruning: {aggregate_sample_prune}; exact-zero angular reads skipped, representative point/anchor fetched once; unchanged resolution/coverage/pose");
-            AggregateResources {half_depth:aggregate_half.then(||half::DepthReduce::new(gpu)),sample_prune_enabled:aggregate_sample_prune,dimension:aggregate_dimension,capacity:aggregate_capacity,pool_bytes:aggregate_pool_bytes,
+            AggregateResources {half_depth:aggregate_half.then(||half::DepthSeed::new(gpu,1)),sample_prune_enabled:aggregate_sample_prune,dimension:aggregate_dimension,capacity:aggregate_capacity,pool_bytes:aggregate_pool_bytes,
                 recipe_bytes,cook_ms,atlas_base,
-                depth:[pipeline(false,true,true),pipeline(true,true,true)],pipeline:pipeline(false,false,true),
+                depth:[pipeline(false,true,true,1),pipeline(true,true,true,1)],pipeline:pipeline(false,false,true,1),
                 merge_layout,merge,transition,atlas,draw_layout:aggregate_draw_layout,resolve_layout,resolve}
         });
         let composite_layout = layout(
@@ -1082,7 +1122,6 @@ impl MeadowRenderer {
         } else {None};
         let edge_shadow = contact::Renderer::new(gpu, field, &ground, &recipe,
             &generate_layout, &generate_view_layout);
-        let spatial_filter_requested = crate::switches::MEADOW_SPATIAL_FILTER.on();
         let spatial_filter = if spatial_filter_requested && aggregate.is_none() {
             spatial_filter::source_dimensions(&field.geometry).map(|dimensions| spatial_filter::Filter::new(gpu,dimensions))
         } else {None};
@@ -1109,6 +1148,7 @@ impl MeadowRenderer {
             generate_view_layout,
             draw_layout,
             view_layout,
+            multisample,
             depth_pipeline,
             pipelines,
             visibility,
@@ -1182,6 +1222,9 @@ impl MeadowRenderer {
                 for other in [resources.opaque_view.stats(), resources.placement_bind.stats(),
                     resources.lighting_bind.stats(), resources.resolve_bind.stats(), resources.merge_bind.stats()] {
                     stats.add(other);
+                }
+                if let Some(ms) = resources.targets.as_ref().and_then(|t| t.multisample.as_ref()) {
+                    stats.add(ms.opaque.stats());
                 }
                 if let Some(pyramid) = &resources.pyramid { stats.add(pyramid.resource_cache_stats()); }
                 if let Some(opaque) = resources.targets.as_ref().and_then(|t| t.reduced_opaque.as_ref()) {
@@ -1484,6 +1527,7 @@ impl MeadowRenderer {
         });
         Targets {
             size,
+            multisample: None,
             color_texture,
             color,
             depth,
@@ -1722,6 +1766,13 @@ impl MeadowRenderer {
         );}
         let t = v.targets.as_mut().unwrap();
         Self::ensure_motion(gpu, t, motion);
+        let ms = self.multisample.as_ref().filter(|_| !motion
+            && !self.spatial_filter_temporal_active.load(std::sync::atomic::Ordering::Relaxed));
+        if ms.is_some() {
+            t.multisample.get_or_insert_with(|| MultisampleTargets::new(gpu, size));
+        } else {
+            t.multisample = None;
+        }
         if !prepared {
         // Shader derives integer grid origin from the camera already in View.
         gpu.queue
@@ -1763,15 +1814,12 @@ impl MeadowRenderer {
             pass.set_bind_group(1, &gen_view, &[]);
             pass.dispatch_workgroups(self.dimension.div_ceil(8), self.dimension.div_ceil(8), 1);
         }
-        enc.copy_texture_to_texture(
-            opaque_depth.as_image_copy(),
-            t.depth.as_image_copy(),
-            wgpu::Extent3d {
-                width: size.0,
-                height: size.1,
-                depth_or_array_layers: 1,
-            },
-        );
+        if ms.is_none() {
+            enc.copy_texture_to_texture(
+                opaque_depth.as_image_copy(), t.depth.as_image_copy(),
+                wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+            );
+        }
         }
         let view = v.lighting_bind.get(gpu, &self.view_layout, "meadow lights", bindings);
         if let Some(visibility) = &self.visibility {
@@ -1793,16 +1841,19 @@ impl MeadowRenderer {
                 return Ok(());
             }
         } else { for depth in [true, false] {
+            let samples = t.multisample.as_mut();
             let mut attachments = if depth {
                 vec![]
             } else {
                 vec![Some(wgpu::RenderPassColorAttachment {
-                    view: &t.color,
+                    // Hardware resolve averages premultiplied HDR and opacity
+                    // together, including uncovered samples cleared to zero.
+                    view: samples.as_ref().map_or(&t.color, |s| &s.color),
                     depth_slice: None,
-                    resolve_target: None,
+                    resolve_target: ms.map(|_| &t.color),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
+                        store: if ms.is_some() { wgpu::StoreOp::Discard } else { wgpu::StoreOp::Store },
                     },
                 })]
             };
@@ -1825,10 +1876,10 @@ impl MeadowRenderer {
                 }),
                 color_attachments: &attachments,
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &t.depth_view,
+                    view: samples.as_ref().map_or(&t.depth_view, |s| &s.depth),
                     depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
+                        load: if depth && ms.is_some() { wgpu::LoadOp::Clear(0.0) } else { wgpu::LoadOp::Load },
+                        store: if !depth && ms.is_some() { wgpu::StoreOp::Discard } else { wgpu::StoreOp::Store },
                     }),
                     stencil_ops: None,
                 }),
@@ -1840,11 +1891,19 @@ impl MeadowRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(if depth {
+            let pipeline = if let (Some(pipes), Some(samples)) = (ms, samples) {
+                if depth {
+                    pipes.seed.broadcast(gpu, &mut pass, &opaque_view, &mut samples.opaque);
+                    &pipes.depth
+                } else {
+                    &pipes.color
+                }
+            } else if depth {
                 &self.depth_pipeline
             } else {
                 &self.pipelines[usize::from(motion)]
-            });
+            };
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, scene, &[]);
             pass.set_bind_group(1, &view, &[]);
             for lod in 0..3 {
@@ -2297,6 +2356,7 @@ impl MeadowRenderer {
                 visibility_invalid_ids: coverage.as_ref().map_or(0, |c| c.invalid),
                 skip_hidden_shade_enabled:self.skip_hidden_shade,
                 spatial_filter_requested:self.spatial_filter_requested,
+                source_samples: if v.targets.as_ref().is_some_and(|t| t.multisample.is_some()) { MEADOW_SAMPLES } else { 1 },
                 spatial_filter_enabled:v.spatial_filter_enabled,
                 spatial_filter_max_strength:if v.spatial_filter_enabled {spatial_filter::MAX_STRENGTH} else {0.0},
                 spatial_filter_blade_width_m:self.spatial_filter.as_ref().map_or(0.0,|filter|filter.blade_width*self.settings.shape[0]*v.size_scale),
@@ -2625,6 +2685,61 @@ mod tests {
         let correct = union(&vec![1.0; 50]) * 0.02;
         assert!((correct - 0.02).abs() < 1e-14);
     }
+    #[test]
+    #[ignore = "serial GPU fixture; requires an idle adapter"]
+    fn native_meadow_resolves_partial_coverage_and_respects_opaque_depth() {
+        use crate::foliage_assembly::MeadowBladeBudget;
+        use crate::meadow_data::{MeadowField, MeadowGeometry};
+        use crate::{Camera, Gpu, Lighting, Renderer, Scene};
+        use glam::{Affine3A, Vec3};
+
+        let gpu = Gpu::new().unwrap();
+        let mut scene = Scene {
+            spatial_vegetation_aa: true,
+            meadow: Some(MeadowField {
+                origin: [-8.; 2], cell: 1., width: 17, height: 17,
+                samples: vec![[0., 100., 1., 0.]; 17 * 17],
+                seed: 115, growth: 0.56, dry_season: 0.,
+                // No distance fade in the field. Intermediate alpha must
+                // come entirely from subpixel coverage.
+                radius: 32., fade_start: 26.,
+                geometry: MeadowGeometry::cook_windswept(115, 0., MeadowBladeBudget::Blades120).unwrap(),
+            }),
+            ..Default::default()
+        };
+        let wall = scene.add_material(crate::scene::Material {
+            tint: [0.2; 3], layer: -1, roughness: 1., flags: 0, scale: 1., metal: 0.,
+        });
+        let mesh = scene.add_mesh(&crate::primitives::cube(wall).mesh());
+        scene.add_instance(mesh, Affine3A::from_translation(Vec3::new(0., 1.4, 4.5)));
+        let cam = Camera {
+            pos: Vec3::new(0., 1.8, 6.), target: Vec3::new(0., 0.2, 0.),
+            fov_y: 60f32.to_radians(), near: 0.05,
+        };
+        let mut light = Lighting { taa: 0., gi: 0., shadow_strength: 0., ..Default::default() };
+        let renderer = Renderer::new(&gpu, &scene, &light);
+        for (taa, w, h, count) in [(0., 192, 112, 4), (1., 192, 112, 1), (0., 193, 113, 4)] {
+            light.taa = taa;
+            renderer.render(&gpu, &cam, &light, w, h);
+            assert_eq!(renderer.meadow_diagnostics(&gpu).unwrap()[0].source_samples, count);
+            let texture = renderer.meadow_source_fixture_layers().pop().unwrap();
+            let rgba = gpu.read_rgba16f(&texture);
+            let mut partial = 0;
+            for (index, pixel) in rgba.chunks_exact(4).enumerate() {
+                let x = index as u32 % w;
+                let y = index as u32 / w;
+                let alpha = crate::hdr::half_to_f32(pixel[3]);
+                assert!((0.0..=1.0).contains(&alpha));
+                assert_eq!((alpha * count as f32).fract(), 0.);
+                if x.abs_diff(w / 2) < 10 && y.abs_diff(h / 2) < 10 {
+                    assert_eq!(alpha, 0., "grass leaked through the wall at {x},{y}");
+                }
+                partial += usize::from(alpha > 0. && alpha < 1.);
+            }
+            assert_eq!(partial > 0, count == 4);
+        }
+    }
+
     #[test]
     fn shaders_validate() {
         for source in [

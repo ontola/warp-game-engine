@@ -35,12 +35,14 @@ impl OpaqueTarget {
         Self {texture,view,source:Default::default()}
     }
 }
-pub(super) struct DepthReduce {
+pub(super) struct DepthSeed {
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
 }
-impl DepthReduce {
-    pub fn new(gpu: &Gpu) -> Self {
+impl DepthSeed {
+    /// One sample reduces to half resolution. Four broadcast the full-size
+    /// opaque pixel to all meadow depth samples before rasterization.
+    pub fn new(gpu: &Gpu, samples: u32) -> Self {
         let layout=gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label:Some("half meadow depth input"),entries:&[wgpu::BindGroupLayoutEntry {
                 binding:0,visibility:wgpu::ShaderStages::FRAGMENT,
@@ -48,21 +50,29 @@ impl DepthReduce {
             }],
         });
         let pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label:Some("half meadow depth reduction"),bind_group_layouts:&[Some(&layout)],immediate_size:0,
+            label:Some("meadow depth seed"),bind_group_layouts:&[Some(&layout)],immediate_size:0,
         });
         let shader=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label:Some("half meadow depth reduction"),source:wgpu::ShaderSource::Wgsl(include_str!("shaders/meadow_half_depth.wgsl").into()),
+            label:Some("meadow depth seed"),source:wgpu::ShaderSource::Wgsl(include_str!("shaders/meadow_half_depth.wgsl").into()),
         });
         let pipeline=gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label:Some("half meadow depth reduction"),layout:Some(&pl),
+            label:Some("meadow depth seed"),layout:Some(&pl),
             vertex:wgpu::VertexState {module:&shader,entry_point:Some("vs"),compilation_options:Default::default(),buffers:&[]},
             primitive:Default::default(),
             depth_stencil:Some(wgpu::DepthStencilState {format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(true),depth_compare:Some(wgpu::CompareFunction::Always),stencil:Default::default(),bias:Default::default()}),
-            multisample:Default::default(),
-            fragment:Some(wgpu::FragmentState {module:&shader,entry_point:Some("fs"),compilation_options:Default::default(),targets:&[]}),
+            multisample:wgpu::MultisampleState { count:samples, ..Default::default() },
+            fragment:Some(wgpu::FragmentState {module:&shader,entry_point:Some(if samples == 1 { "fs" } else { "broadcast" }),compilation_options:Default::default(),targets:&[]}),
             multiview_mask:None,cache:gpu.pipeline_cache(),
         });
         Self {layout,pipeline}
+    }
+    pub fn broadcast(&self, gpu: &Gpu, pass: &mut wgpu::RenderPass<'_>,
+        source: &wgpu::TextureView, cache: &mut crate::frame::resource_cache::BindGroups<1>) {
+        let bind = cache.get(gpu, &self.layout, "meadow depth broadcast",
+            &[(0, wgpu::BindingResource::TextureView(source))]);
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &bind, &[]);
+        pass.draw(0..3, 0..1);
     }
     /// Starts the existing aggregate-depth interval. The actual far depth pass
     /// ends it, so reduction and the seed copy are included in measured work.

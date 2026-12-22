@@ -4,16 +4,20 @@
 @group(2) @binding(1) var<storage,read> meadow_pool:array<u32>;
 @group(2) @binding(2) var<storage,read> meadow_recipe:array<vec4<f32>>;
 @group(2) @binding(3) var<uniform> meadow_draw:vec4<u32>;
+// Nonzero only on the native multisampled meadow. Interpolate at covered
+// samples so a thin blade cannot extrapolate its bright tip past the triangle.
+override MEADOW_SPATIAL_WIDTH:f32=0.0;
 struct MeadowVertex {
     @builtin(position) position:vec4<f32>,
-    @location(0) world:vec3<f32>,
+    @location(0) @interpolate(perspective, centroid) world:vec3<f32>,
     @location(1) previous_world:vec3<f32>,
-    @location(2) normal:vec3<f32>,
-    @location(3) color:vec4<f32>,
+    @location(2) @interpolate(perspective, centroid) normal:vec3<f32>,
+    @location(3) @interpolate(perspective, centroid) color:vec4<f32>,
     @location(4) @interpolate(flat) opacity:f32,
     // Windswept: tip before AO/clamping and t+1. Zero W selects legacy RGB.
-    @location(5) blade_color:vec4<f32>,
+    @location(5) @interpolate(perspective, centroid) blade_color:vec4<f32>,
     @location(6) @interpolate(flat) pigment:u32,
+    @location(7) @interpolate(flat) unresolved:f32,
 };
 // Analytic source material helpers are shared by raster and visibility resolve.
 // The basal baked colour is never clamped by the supported seasonal palette;
@@ -111,6 +115,13 @@ fn meadow_source_vertex(vertex:u32,owner:u32,lod:u32,capacity:u32)->MeadowVertex
         out.color=vec4<f32>(base,color.w);
         out.blade_color=vec4<f32>(meadow_windswept_tip(base,anchor.xyz),normal.w+1.0);
         out.pigment=meadow_pool[offset+11u];
+        if MEADOW_SPATIAL_WIDTH>0.0 {
+            // The projected mean width of the tapered triangle is half its
+            // basal width. Keep the weight constant across the tuft and LODs.
+            let z=max((view.view_proj*vec4<f32>(root.xyz,1.0)).w,0.001);
+            let pixels=0.5*MEADOW_SPATIAL_WIDTH*root.w*view.cam.w/z;
+            out.unresolved=1.0-smoothstep(0.25,1.5,pixels);
+        }
     }
     out.opacity=1.0-smoothstep(meadow.shape.w,meadow.range.x,meadow_source_distance(root.xyz-view.cam.xyz,meadow.lods[0].w));
     if meadow.support.z>0.5 {out.opacity=1.0;}
@@ -146,7 +157,19 @@ fn meadow_color_with_geometric(in:MeadowVertex,geometric:vec3<f32>)->vec4<f32> {
     let p=in.world;let v=meadow_safe_normal(view.cam.xyz-p);
     var n=meadow_safe_normal(in.normal);if dot(n,v)<0.0 {n=-n;}
     let geo_n=geometric*select(-1.0,1.0,dot(geometric,n)>=0.0);
-    let base=meadow_fragment_albedo(in.color,in.blade_color,in.pigment,meadow.edits.rgb);let rough=clamp(in.color.w,0.04,1.0);
+    var base=meadow_fragment_albedo(in.color,in.blade_color,in.pigment,meadow.edits.rgb);
+    let rough=clamp(in.color.w,0.04,1.0);
+    if MEADOW_SPATIAL_WIDTH>0.0 && in.blade_color.w>0.0 {
+        // Integrate pigment and occlusion over 2*(1-t), the same source
+        // area as meadow_windswept::mean_albedo. Retain the local tint.
+        let mean=in.color.rgb*0.375+(in.blade_color.rgb-in.color.rgb)*(1.0/60.0+3.0/112.0);
+        let tinted_mean=mean*meadow_unpack_tint(in.pigment)*meadow.edits.rgb;
+        // Interpolate in perceptual space: linear RGB interpolation lets
+        // small bright tips wash out the lower blade before tone mapping.
+        let average=clamp(tinted_mean,vec3<f32>(0.0),vec3<f32>(1.0));
+        let filtered=mix(sqrt(base),sqrt(average),0.85*in.unresolved);
+        base=filtered*filtered;
+    }
     let l=light.sun_dir.xyz;var shadow=1.0;
     if light.sun_dir.w>0.0 {
         shadow=mix(1.0,shadow_at_surface(p,n*sign(dot(n,l)+1e-4),geo_n,0.0),light.sun_color.w);

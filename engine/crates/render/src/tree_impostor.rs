@@ -438,6 +438,99 @@ mod tests {
     use bytemuck::Zeroable;
 
     #[test]
+    #[ignore = "serial GPU fixture; requires an idle adapter"]
+    fn native_leaf_mask_matches_a_full_pixel_footprint_without_taa() {
+        use crate::{Camera, Gpu, Lighting, Renderer, ViewRect};
+        use glam::{Affine3A, Quat};
+
+        // Same dithered spray on both halves of the viewport, sampled at
+        // identical subpixel positions. A plain cutout is the reference
+        // for full gradients. Compare visibility before reconstruction.
+        let gpu = Gpu::new().unwrap();
+        let mut scene = Scene::default();
+        scene.spatial_vegetation_aa = true;
+        let image = RgbaImage::from_fn(256, 256, |x, y| {
+            let rank = crate::forest_field::hash(x as i32, y as i32, 0, 42);
+            let alpha = if rank < 0.5 { 255 } else { 0 };
+            image::Rgba([38, 120, 64, alpha])
+        });
+        let layer = scene.add_image("dithered leaves", image);
+        for (x, flags) in [(-2., ALPHA_TEST), (2., MASK)] {
+            let material = scene.add_material(Material {
+                tint: [1.; 3],
+                layer,
+                roughness: 1.,
+                flags,
+                scale: 1.,
+                metal: 0.,
+            });
+            let mesh = scene.add_mesh(&primitives::quad(material).mesh());
+            scene.add_instance(
+                mesh,
+                Affine3A::from_scale_rotation_translation(
+                    Vec3::splat(3.),
+                    Quat::IDENTITY,
+                    Vec3::X * x,
+                ),
+            );
+        }
+        let cam = Camera {
+            pos: 2. * Vec3::Z,
+            target: Vec3::ZERO,
+            fov_y: std::f32::consts::FRAC_PI_2,
+            near: 0.05,
+        };
+        let views = [ViewRect {
+            cam,
+            x: 0,
+            y: 0,
+            w: 128,
+            h: 64,
+        }];
+        let mut light = Lighting {
+            taa: 0.,
+            alpha_cut: 0.5,
+            gi: 0.,
+            shadow_strength: 0.,
+            ..Default::default()
+        };
+        let renderer = Renderer::new(&gpu, &scene, &light);
+        let masks = |light: &Lighting| {
+            let (_, stats) = renderer
+                .capture_visibility(&gpu, &views, light, 128, 64)
+                .unwrap();
+            let mut halves = [Vec::new(), Vec::new()];
+            for (i, id) in stats.visibility[0].ids.chunks_exact(4).enumerate() {
+                halves[(i % 128) / 64].push(id != [255; 4]);
+            }
+            halves
+        };
+        let changes = |a: &[bool], b: &[bool]| a.iter().zip(b).filter(|(x, y)| x != y).count();
+        let [reference, native] = masks(&light);
+        let covered = reference.iter().filter(|&&hit| hit).count();
+        assert!(
+            (200..2100).contains(&covered),
+            "reference coverage {covered}"
+        );
+        assert!(
+            changes(&reference, &native) < 8,
+            "leaf footprint differs from full gradients"
+        );
+
+        // Two temporal phases move both masks by exactly the same fraction
+        // of a pixel. The finer temporal mask should flip more samples.
+        light.taa = 1.;
+        let [full_a, sharp_a] = masks(&light);
+        let [full_b, sharp_b] = masks(&light);
+        let full = changes(&full_a, &full_b);
+        let sharp = changes(&sharp_a, &sharp_b);
+        assert!(
+            full > 0 && full < sharp,
+            "visibility flips: full {full}, sharp {sharp}"
+        );
+    }
+
+    #[test]
     fn all_stands_fit_three_masks_in_the_original_page_budget() {
         for trees in 1..=32 {
             let layout = Layout::new(trees, Mode::Strips);

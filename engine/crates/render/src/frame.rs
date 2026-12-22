@@ -857,7 +857,7 @@ struct ToneUniform {
     time: f32,
     sun: [f32; 4], // view UV, angular footprint in UV-y, exposed flare strength
     sun_tint: [f32; 4],
-    hdr: [f32; 4], // display headroom (1 or less: no HDR copy), knee
+    hdr: [f32; 4], // display headroom (1 or less: no HDR copy), knee, per-neighbour forest weight
 }
 
 /// Project a direction (w=0), so camera translation cannot move the distant sun.
@@ -1577,6 +1577,7 @@ pub struct Renderer {
     meadow_substrate_buffer: wgpu::Buffer,
     meadow_substrate_settings: crate::meadow_substrate::Uniform,
     grass_detail: crate::vegetation_detail::DistanceProfile,
+    spatial_vegetation_aa: bool,
     far_grass: Option<crate::far_grass::FarGrassRenderer>,
     voxel_forest: Option<crate::voxel_forest::VoxelRenderer>,
     foliage_world: Option<crate::foliage_world_render::WorldRenderer>,
@@ -3210,6 +3211,8 @@ impl Renderer {
                 (4, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
                 (5, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
                 (6, wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format: wgpu::TextureFormat::Rgba16Float, view_dimension: wgpu::TextureViewDimension::D2 }),
+                (7, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Uint, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }),
+                (8, storage(true)),
             ],
         );
         let float_tex = |filterable| wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false };
@@ -3723,6 +3726,7 @@ impl Renderer {
             meadow_substrate_buffer: meadow_substrate,
             meadow_substrate_settings,
             grass_detail: scene.grass_detail,
+            spatial_vegetation_aa: scene.spatial_vegetation_aa,
             far_grass,
             voxel_forest,
             foliage_world,source_replacement,source_readiness,
@@ -7019,7 +7023,10 @@ impl Renderer {
             let vp = jittered * view_m;
             let mut main_uniform = view_uniform(vp, cam.pos, px_scale, [light.lod_pixels, cam.near, 0.0, MAX_VISIBLE as f32], [w as f32, h as f32, 1.0 / w as f32, 1.0 / h as f32], cut);
             main_uniform.extra[1] = if views.len() > 1 { 1.0 } else { 0.0 };
-            main_uniform.extra[2] = if dlss_on { h as f32 / view.h as f32 } else { 0.0 };
+            // Zero and one both mean native mip scale. Reserve zero on the
+            // main camera for the spatial leaf filter, never a temporal view.
+            main_uniform.extra[2] = if dlss_on { h as f32 / view.h as f32 }
+                else if self.spatial_vegetation_aa && !taa_on { 0.0 } else { 1.0 };
             main_uniform.extra[3] = light.grass_reference;
             let grass_band = self.grass_detail.for_views(views.len());
             main_uniform.grass = [grass_band.fade_start, grass_band.fade_end, (vi + 1) as f32, 0.0];
@@ -7082,7 +7089,9 @@ impl Renderer {
             let bloom_on=crate::bloom::active(debug_options.bloom_enabled,bloom_strength);
             let solar = solar_projection(cam, view_m, view.w as f32 / view.h as f32, light, sun_visibility);
             let look = light.view_looks.get(vi).copied().unwrap_or_default();
-            let tone_buf = self.view_uniform(gpu, vi, 3, "tone", bytemuck::bytes_of(&ToneUniform { exposure: exposure * look.exposure, contrast: light.contrast, saturation: light.saturation * look.saturation, sharpen: if taa_on { light.sharpen } else { 0.0 }, offset: [view.x, view.y], bloom_strength:if bloom_on {bloom_strength}else{0.0},screen:u32::from(bloom_on&&debug_options.bloom_screen), vignette: light.vignette, grain: (light.grain + look.grain).min(1.0), aberration: light.aberration, time: light.time, sun: solar, sun_tint: [light.sun_color.x, light.sun_color.y, light.sun_color.z, 0.0], hdr: [hdr_headroom, crate::hdr::KNEE, 0.0, 0.0] }));
+            // Native automatic forests mix splats and virtual mesh branches in the main ID buffer.
+            let forest_weight = if self.spatial_vegetation_aa && self.voxel_surface && !taa_on && !dlss_on { 0.125 } else { 0.0 };
+            let tone_buf = self.view_uniform(gpu, vi, 3, "tone", bytemuck::bytes_of(&ToneUniform { exposure: exposure * look.exposure, contrast: light.contrast, saturation: light.saturation * look.saturation, sharpen: if taa_on { light.sharpen } else { 0.0 }, offset: [view.x, view.y], bloom_strength:if bloom_on {bloom_strength}else{0.0},screen:u32::from(bloom_on&&debug_options.bloom_screen), vignette: light.vignette, grain: (light.grain + look.grain).min(1.0), aberration: light.aberration, time: light.time, sun: solar, sun_tint: [light.sun_color.x, light.sun_color.y, light.sun_color.z, 0.0], hdr: [hdr_headroom, crate::hdr::KNEE, forest_weight, 0.0] }));
             cpu.mark("view setup");
             if self.occlusion.enabled {
                 if let Some(selector)=&self.source_replacement {
@@ -7849,7 +7858,8 @@ impl Renderer {
             let tone_bind = resources.tone.get(gpu, &self.tone_layout, "cached tone view", &[
                 (0, wgpu::BindingResource::TextureView(&result_view)),
                 (1, wgpu::BindingResource::TextureView(&ldr_v)), (2, tone_buf.as_entire_binding()),
-                (3,wgpu::BindingResource::TextureView(&bloom_view)),(4,wgpu::BindingResource::Sampler(&self.bloom.sampler)),(5,wgpu::BindingResource::TextureView(&depth_v)),(6,wgpu::BindingResource::TextureView(&hdr_out_v))]);
+                (3,wgpu::BindingResource::TextureView(&bloom_view)),(4,wgpu::BindingResource::Sampler(&self.bloom.sampler)),(5,wgpu::BindingResource::TextureView(&depth_v)),(6,wgpu::BindingResource::TextureView(&hdr_out_v)),
+                (7, wgpu::BindingResource::TextureView(&vis_v)), (8, main.visible.as_entire_binding())]);
             let t = self.query.as_ref().map(|(qs, _, _)| {
                 names.push("tonemap"); (qs, timestamp_pair(&mut ts))
             });

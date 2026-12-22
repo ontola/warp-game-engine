@@ -151,6 +151,28 @@ Fly surface texture families in its `textures/` folder.
   control and leaves sky light intact. Each scale fades with the pixel
   footprint. Paths, rock, snow, water and projected tree crowns mask
   the grass response.
+- The arboretum sets `Scene::spatial_vegetation_aa`. With temporal
+  reconstruction off, the camera samples foliage cutouts using the full
+  pixel footprint. Pixel art and shadow passes keep their own mask filters.
+  On the direct windswept meadow path, four coverage samples per pixel
+  share a depth test against the opaque scene. The hardware resolve
+  averages premultiplied colour and alpha, including empty samples.
+  As the projected mean blade width falls from 1.5 to 0.25 pixels, the
+  pigment approaches the blade's area average, keeping its local tint.
+  Roots, wind, geometry and the distance fade stay the same.
+  `MeadowStats::source_samples` reports the sample count. Motion output,
+  TAA, DLSS, visibility rendering, aggregate rendering and the explicit
+  meadow spatial filter retain the single-sample source path. The extra
+  colour and depth targets are allocated only for active multisampled
+  views and released on the next single-sample draw.
+- In the automatic forest with voxel surfaces, the native path also
+  checks the main visibility buffer during tone mapping. A pixel with a
+  voxel splat or a live plant's virtual mesh exchanges one eighth of its
+  display colour with each of its four direct neighbours in square-root
+  space. The weight applies in both directions so sky gaps cannot brighten
+  the crowns. The stencil stops at the view boundary. Pixels with no
+  forest hit in the cross keep their own colour. This uses the current
+  frame only and turns off with TAA or upscaling.
 - In the arboretum, shrubs and flower patches stay at full size
   through the entire live grass range. Each planting site has a
   stable taper based on horizontal distance. Shrubs start tapering

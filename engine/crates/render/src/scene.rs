@@ -669,6 +669,10 @@ pub struct Scene {
     pub grass_ranges: Vec<crate::grass::GrassRange>,
     /// GPU-generated ground cover: terrain/settings/recipes once, no CPU tuft stream.
     pub meadow: Option<crate::meadow_data::MeadowField>,
+    /// Native views without temporal reconstruction can multisample the
+    /// windswept meadow, use a full pixel footprint for leaf cutouts and
+    /// filter pixels touching visible voxel forest branches.
+    pub spatial_vegetation_aa: bool,
     /// Optional bounds enclosing authored meadow coverage in world metres.
     /// Each rectangle is [min_x, min_z, max_x, max_z]. An empty list uses the full field.
     pub meadow_footprints: Vec<[f32; 4]>,

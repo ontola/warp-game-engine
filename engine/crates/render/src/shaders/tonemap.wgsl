@@ -16,7 +16,7 @@ struct Tone {
     time: f32,      // seconds, moves the grain
     sun: vec4<f32>, // UV, radius in vertical UV, exposed optical strength
     sun_tint: vec4<f32>,
-    hdr: vec4<f32>, // display headroom over SDR white (1 or less: no HDR copy), knee, unused, unused
+    hdr: vec4<f32>, // display headroom over SDR white (1 or less: no HDR copy), knee, per-neighbour forest weight, unused
 };
 
 @group(0) @binding(0) var hdr: texture_2d<f32>;
@@ -27,6 +27,8 @@ struct Tone {
 @group(0) @binding(5) var scene_depth: texture_depth_2d;
 // Linear, 1.0 = SDR white: the same picture for an HDR screen.
 @group(0) @binding(6) var hdr_out: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(7) var visibility: texture_2d<u32>;
+@group(0) @binding(8) var<storage, read> visible: array<vec2<u32>>;
 var<workgroup> sun_visibility: f32;
 
 // One sixteen-tap solar-disc test per tile, on the GPU. The depth image and
@@ -196,9 +198,47 @@ fn store(pixel: vec2<i32>, linear: vec3<f32>) {
     if tone.hdr.x > 1.0 { textureStore(hdr_out, pixel, vec4<f32>(expand_hdr(linear), 1.0)); }
 }
 
-var<workgroup> tile: array<vec3<f32>, 100>;
+// The fourth lane fits in the existing vec3 padding. Cache the forest
+// flag with the display colour so each tile entry looks up its owner once.
+var<workgroup> tile: array<vec4<f32>, 100>;
 
-fn tile_at(l: vec2<i32>) -> vec3<f32> { return tile[u32(l.y * 10 + l.x)]; }
+fn tile_pixel(l: vec2<i32>) -> vec4<f32> { return tile[u32(l.y * 10 + l.x)]; }
+fn tile_at(l: vec2<i32>) -> vec3<f32> { return tile_pixel(l).rgb; }
+
+fn forest_at(p: vec2<i32>) -> bool {
+    let q = clamp(p, vec2<i32>(0), vec2<i32>(textureDimensions(visibility)) - 1);
+    let id = textureLoad(visibility, q, 0).r;
+    // Cleared sky, voxel splat, then a cluster slot with a 7-bit triangle
+    // index. The top bit of the instance is VIRTUAL_MEMBER for live plants.
+    if id == 0xffffffffu { return false; }
+    if (id & 0x80000000u) != 0u { return true; }
+    return (visible[id >> 7u].x & 0x80000000u) != 0u;
+}
+
+// Stochastic crown coverage leaves alternating sky and leaf pixels.
+// Exchange equal amounts of perceptual colour across each pair touching
+// a tree. Filtering just the hits would bias crowns towards the sky.
+// The four weights sum to at most half. No history or extra render pass.
+fn resolve_forest(p: vec2<i32>, l: vec2<i32>, c: vec3<f32>, tiled: bool) -> vec3<f32> {
+    let offsets = array<vec2<i32>, 4>(vec2<i32>(-1,0), vec2<i32>(1,0), vec2<i32>(0,-1), vec2<i32>(0,1));
+    var hit: bool;
+    if tiled { hit = tile_pixel(l).w > 0.0; } else { hit = forest_at(p); }
+    let center = sqrt(c);
+    var filtered = center;
+    var active_pair = false;
+    for (var i = 0u; i < 4u; i++) {
+        let d = offsets[i];
+        var neighbour: bool;
+        if tiled { neighbour = tile_pixel(l + d).w > 0.0; } else { neighbour = forest_at(p + d); }
+        if hit || neighbour {
+            var other: vec3<f32>;
+            if tiled { other = tile_at(l + d); } else { other = display(p + d); }
+            filtered += tone.hdr.z * (sqrt(other) - center);
+            active_pair = true;
+        }
+    }
+    return select(c, filtered * filtered, active_pair);
+}
 
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wg: vec3<u32>) {
@@ -207,19 +247,26 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
     let size = textureDimensions(hdr);
     let inside = gid.x < size.x && gid.y < size.y;
     let p = vec2<i32>(gid.xy);
-    if tone.sharpen <= 0.0 {
+    if tone.sharpen <= 0.0 && tone.hdr.z == 0.0 {
         if inside { store(p + vec2<i32>(tone.offset), display(p)); }
         return;
     }
     // Uniform branch: every invocation reaches both barriers.
     let origin = vec2<i32>(wg.xy) * 8 - 1;
     for (var k = li; k < 100u; k += 64u) {
-        tile[k] = display(origin + vec2<i32>(i32(k % 10u), i32(k / 10u)));
+        let q = origin + vec2<i32>(i32(k % 10u), i32(k / 10u));
+        var forest = 0.0;
+        if tone.hdr.z > 0.0 { forest = select(0.0, 1.0, forest_at(q)); }
+        tile[k] = vec4<f32>(display(q), forest);
     }
     workgroupBarrier();
     if !inside { return; }
     let l = vec2<i32>(gid.xy) - origin;
     var out = tile_at(l);
+    if tone.hdr.z > 0.0 {
+        store(p + vec2<i32>(tone.offset), resolve_forest(p, l, out, true));
+        return;
+    }
     // Contrast-adaptive sharpening (after AMD's CAS): sharpen less
     // where the neighbourhood already has contrast; never overshoot it.
     let n = tile_at(l + vec2<i32>(0, -1));
@@ -246,6 +293,7 @@ fn main_direct(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_inv
     }
     let p = vec2<i32>(gid.xy);
     var out = display(p);
+    if tone.hdr.z > 0.0 { out = resolve_forest(p, vec2<i32>(0), out, false); }
     if tone.sharpen > 0.0 {
         // Contrast-adaptive sharpening (after AMD's CAS): sharpen less
         // where the neighbourhood already has contrast; never overshoot it.

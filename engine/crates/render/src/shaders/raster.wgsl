@@ -254,9 +254,14 @@ fn alpha_cut(in: VOut, uv: vec2<f32>) -> bool {
     if (m.flags & 1u) != 0u && m.layer >= 0 {
         // PIXEL_ART keeps the top mip's hard silhouette.
         // Leaf and needle masks have mips balanced at a half-alpha cut.
-        // Keep some fine gaps in a spray when its plane is oblique.
+        // A single camera sample needs the same footprint for the mask as
+        // for its colour. The sharper mask leaves unresolved gaps flickering
+        // between hits and misses as the camera moves. Keep it for temporal
+        // reconstruction and shadow maps. Only main views carry a seat index
+        // in grass.z (perspective lights reuse it with extra.y = 2).
         let foliage = (m.flags & 512u) != 0u;
-        let sharp = select(select(1.0, 0.55, foliage), 0.0, (m.flags & 8192u) != 0u);
+        let spatial = view.grass.z > 0.5 && view.extra.y < 1.5 && view.extra.z == 0.0;
+        let sharp = select(select(1.0, 0.55, foliage && !spatial), 0.0, (m.flags & 8192u) != 0u);
         let dx = dx * sharp;
         let dy = dy * sharp;
         var a: f32;
