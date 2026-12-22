@@ -6723,7 +6723,8 @@ impl Renderer {
         let (probe_boxes, probe_count) = self.probes.uniform();
         let mut probe_ctx: Option<(wgpu::Buffer, wgpu::TextureView, wgpu::TextureView, wgpu::TextureView, GiUniform)> = None;
         for (vi, view) in views.iter().enumerate() {
-            segments.cut(&gpu.device, &mut enc);
+            // One view finishes faster alone than split across threads.
+            if views.len() > 1 { segments.cut(&gpu.device, &mut enc); }
             let resources = &mut frame_resources[vi];
             let timing_start = names.len();
             let (w, h) = up.render_size((view.w, view.h))?;
