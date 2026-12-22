@@ -83,6 +83,7 @@ pub mod sky_occlusion;
 pub mod hud_profile;
 pub mod present;
 pub mod scene;
+mod segments;
 pub mod terrain_field;
 pub mod forest_field;
 pub mod placement;

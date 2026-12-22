@@ -51,6 +51,12 @@ wait does not give interactive FPS. The headless runner intentionally waits for
 completion each frame to bound queued work and attribute samples; it does not
 reproduce a swapchain, controller latency or frame pacing.
 
+The `submit` span is mostly command encoding, not the submit call: wgpu 30
+records passes as commands and validates, tracks and encodes them in
+`CommandEncoder::finish`. The renderer records each view into its own
+encoder and finishes them on parallel threads (`render/src/segments.rs`),
+then submits all of them once, in order.
+
 Keep raw reports. Compare identical seed/biome/difficulty, race tick, player
 count, sample count, resolution, effects and environment. Include later race
 moments, boosts, dense effects and split screen. Inspect before/after imagery

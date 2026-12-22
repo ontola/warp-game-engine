@@ -6308,8 +6308,9 @@ impl Renderer {
             self.scene_tables.copy_in(&mut enc, &self.foliage_sun_pages.metadata, self.scene_tables.sun);
         }
         // wgpu30 requires native API commands on a separate encoder. All
-        // tracked and native segments still submit once, in queue order.
-        let mut segments = Vec::new();
+        // tracked and native segments still submit once, in queue order;
+        // each view records into its own part, finished in parallel.
+        let mut segments = crate::segments::Segments::default();
         let mut ts = 0u32;
         let mut names = Vec::new();
         let mut timing_views = Vec::with_capacity(views.len());
@@ -6722,6 +6723,7 @@ impl Renderer {
         let (probe_boxes, probe_count) = self.probes.uniform();
         let mut probe_ctx: Option<(wgpu::Buffer, wgpu::TextureView, wgpu::TextureView, wgpu::TextureView, GiUniform)> = None;
         for (vi, view) in views.iter().enumerate() {
+            segments.cut(&gpu.device, &mut enc);
             let resources = &mut frame_resources[vi];
             let timing_start = names.len();
             let (w, h) = up.render_size((view.w, view.h))?;
@@ -7622,13 +7624,15 @@ impl Renderer {
                     names.push("dlss"); (qs, timestamp_pair(&mut ts))
                 });
                 if let Some((qs, i)) = dlss_time { enc.write_timestamp(qs, i); }
-                let result = up.backend.as_mut().unwrap().evaluate(gpu, &mut enc, &mut segments, vi, mode,
+                let mut native = Vec::new();
+                let result = up.backend.as_mut().unwrap().evaluate(gpu, &mut enc, &mut native, vi, mode,
                     (w, h), (view.w, view.h), crate::dlss::Inputs {
                         color: &hdr, depth: &motion.depth, motion: &motion.vectors, bias: Some(&motion.bias),
                         // Projection Z offsets move geometry by (-jx,+jy) pixels.
                         jitter: [-jx, jy], reset: motion.reset, exposure,
                         frame_time_ms: f32::from_bits(self.frame_time_ms.load(std::sync::atomic::Ordering::Relaxed)),
                     })?;
+                for buffer in native { segments.push(buffer); }
                 if let Some((qs, i)) = dlss_time { enc.write_timestamp(qs, i + 1); }
                 result
             } else if taa_on {
@@ -7891,8 +7895,7 @@ impl Renderer {
                 Some(shadow_validation.as_mut().unwrap().encode(gpu,&mut enc,&pages)
                     .ok_or("foliage page validation queue unexpectedly full")?)
             };
-            segments.push(enc.finish());
-            gpu.queue.submit(segments);
+            gpu.queue.submit(segments.finish(enc));
             if exposure_mirrored { self.auto_exposure.submitted(); }
             cpu.mark("submit");
             if let Some(ticket)=page_validation {shadow_validation.as_mut().unwrap().submitted(ticket);}
@@ -7939,8 +7942,7 @@ impl Renderer {
             if async_ticket.is_none() { enc.resolve_query_set(qs, 0..ts, resolve, 0); }
             enc.copy_buffer_to_buffer(resolve, 0, read, 0, 8 * ts as u64);
         }
-        segments.push(enc.finish());
-        gpu.queue.submit(segments);
+        gpu.queue.submit(segments.finish(enc));
         if exposure_mirrored { self.auto_exposure.submitted(); }
         *self.sun_diagnostics.lock().unwrap()=crate::shadow_diagnostics::State {context:Some(profile_context),passes:solar_passes};
         *self.headlight_diagnostics.lock().unwrap()=crate::shadow_diagnostics::State {context:Some(profile_context),passes:lamp_passes};
