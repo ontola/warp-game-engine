@@ -714,10 +714,13 @@ impl FacePaint<'_> {
             // longer hair it does not, and what is seen there
             // is lit as hair: no sheen of skin in the sun.
             let hair = cut.grows(t.p);
-            color = color.lerp(under_hair * 255., 0.88 * hair * cut.inside(t.p, 0., 0.016));
+            // Longer hair leans away from its roots: the first centimetre
+            // behind the line lies open and is plain skin.
+            let open = smooth(0.005, 0.03, cut.top);
+            color = color.lerp(under_hair * 255., 0.88 * hair * cut.inside(t.p, 0.008 * open, 0.016 + 0.014 * open));
             // Deeper in, the hair stands over it: darker, the
             // more the less light the hair lets through.
-            let deep = cut.under(t.p) * smooth(0.005, 0.03, cut.top);
+            let deep = cut.under(t.p) * open;
             color = color.lerp(under_hair * 255. * (1. - shade), deep);
             painted[3] *= 1. - cut.under(t.p) * smooth(0.002, 0.012, cut.top);
             color = color.lerp(brows.color * 255., brow(t.p, &brows, traits.seed));

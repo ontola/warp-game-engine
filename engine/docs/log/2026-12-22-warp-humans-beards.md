@@ -25,5 +25,5 @@ heading there.
 
 Also open on these faces: pale patches on the neck behind the jaw (a seam in
 the neck's texture, older than this), and bare scalp along the hairline of an
-afro on a receding hairline. No GPU timing of a bearded head yet; it adds at
-most half as many strands as the head has.
+afro on a receding hairline. GPU times of
+bearded heads are in the [mouth log](2026-12-22-warp-humans-mouth.md).
