@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [A dark forest floor, 22 December](2026-12-22-dark-forest-floor.md)
 - [Leaf light under a closed canopy, 22 December](2026-12-22-leaf-light.md)
 - [Grown floras and the closed jungle, 22 December](2026-12-22-grown-flora.md)
 - [Jungle floor and lianas, 22 December](2026-12-22-jungle-floor-and-lianas.md)

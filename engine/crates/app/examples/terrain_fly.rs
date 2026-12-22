@@ -894,9 +894,10 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
     // Expose for bark and the underside of crowns at eye height.
     if world.arboretum { light.ev100 = 13.1; }
     // --light key=value[,key=value]: Lighting::set, for look and TAA tuning.
-    // Under a closed rainforest canopy the eye adapts: at the open-sky
-    // exposure the understory was near black.
-    if world.trees && style.forest_cover > 0.5 { light.auto_exposure = Some(render::auto_exposure::AutoExposure { compensation: -0.4, ..Default::default() }); }
+    // Under a closed rainforest canopy the eye adapts, but not all the way: at
+    // the open-sky exposure the understory was near black, and followed in
+    // full its deep shade looked like an overcast field.
+    if world.trees && style.forest_cover > 0.5 { light.auto_exposure = Some(render::auto_exposure::AutoExposure { adaptation: 0.8, ..Default::default() }); }
     for kv in std::env::args().collect::<Vec<_>>().windows(2).filter(|w| w[0] == "--light").flat_map(|w| w[1].split(',').map(String::from).collect::<Vec<_>>()) {
         if let Err(e) = light.set(&kv) { eprintln!("--light {kv}: {e}"); }
     }

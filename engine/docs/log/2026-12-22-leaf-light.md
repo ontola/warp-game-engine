@@ -35,6 +35,9 @@ The leaf itself:
 6. A blade seen from just above could be lit as its underside, because its
    bent normal picked the side. Broad leaves now use the triangle's side.
 
+Broad leaves had no veins, and the photographs show them clearly. They now
+have them from the blade's uv (`leaf_veins`), without triangles or textures.
+
 Ruled out: needle self-shadow (`KERN_NEEDLE_BRUSH_OWN=1` changed almost
 nothing here). Needles keep their values.
 
@@ -64,6 +67,11 @@ compare.
 - Two values are chosen, not measured: the exponent of `canopy_light` (from
   textbook clumping and leaf absorption) and the 0.6 of `canopy_bounce`, the
   share by which light under a canopy comes from above.
-- No sun flecks reach the floor of the closed jungle. Photographs of forest
-  interiors have them, and stronger contrast.
-- Broad leaves have no veins, and the photographs show them clearly.
+- The test view has the sun at 28 degrees, where it crosses twice as much
+  canopy and no sun reaches the floor. Judge sun flecks with `--hour 12`: they
+  are there, on the ground and on leaves.
+- The headless Warp tests default to `KERN_ADAPTER=software`. On Windows that
+  is Microsoft's rasteriser: drawing one 160x90 picture ran for ten minutes and
+  grew to 57 GB before it was stopped. Not yet known whether main does the same.
+  With `KERN_ADAPTER=5070` (part of the name of the real card) the four tests
+  pass in 42 s with 1.2 GB.

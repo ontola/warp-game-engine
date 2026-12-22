@@ -241,7 +241,11 @@ fn tuft(id: u64, variant: u64, b: &Look) -> PartGeometry {
             let fold = face * half * 0.08;
             let mut corners = [root + reach * 0.1 - fold, root + reach * 0.42 + side * half + fold, tip - fold, root + reach * 0.42 - side * half + fold];
             let mut normals = [bend(face); 4];
+            // Across and along the blade, for its veins (shade.wgsl leaf_veins).
+            let mut uvs = [[0.5, 0.1], [1.0, 0.42], [0.5, 1.0], [0.0, 0.42]];
             if strip {
+                // Across from 2: side by side veins, no midrib of its own.
+                uvs = [[2.0, 0.0], [3.0, 0.0], [3.0, 1.0], [2.0, 1.0]];
                 // Feet along the shoot, the outer edge parallel to them:
                 // the next strip starts where this one ends.
                 let foot = dir * (0.5 * joined * len / pairs);
@@ -253,7 +257,7 @@ fn tuft(id: u64, variant: u64, b: &Look) -> PartGeometry {
                 let (rib, edge) = ((upper - axis * 0.35).normalize(), (upper + axis * 0.35).normalize());
                 normals = [rib, rib, edge, edge];
             }
-            for ((corner, normal), uv) in corners.iter().zip(normals).zip([[0.5, 0.1], [1.0, 0.42], [0.5, 1.0], [0.0, 0.42]]) {
+            for ((corner, normal), uv) in corners.iter().zip(normals).zip(uvs) {
                 vertices.push(Vertex { pos: corner.to_array(), normal: normal.to_array(), uv });
             }
             let inward = (corners[1] - corners[0]).cross(corners[2] - corners[0]).dot(corners[3] - corners[0]) > 0.0;
@@ -908,6 +912,10 @@ mod tests {
         for strip in [0, 2] {
             assert!(foot(strip, 0).distance(foot(strip + 2, 1)) < 0.01, "a gap after strip {strip}");
         }
+        // shade.wgsl leaf_veins tells a strip from a leaf with a midrib by u.
+        assert!(blade.vertices.iter().all(|v| v.uv[0] >= 2.0), "a strip's u starts at 2");
+        let leaf = tuft(1, 0, &Look { joined: 0.0, ..look });
+        assert!(leaf.vertices.iter().all(|v| (0.0..=1.0).contains(&v.uv[0])), "a leaf's u runs over 0..1");
     }
 
     #[test]

@@ -7669,7 +7669,8 @@ impl Renderer {
                     let time = self.query.as_ref().filter(|_|gpu.features.contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)).map(|(qs, _, _)| { names.push("sky volume"); (qs, timestamp_pair(&mut ts)) });
                     if let Some((qs, i)) = time { enc.write_timestamp(qs, i); }
                     let out = self.sky_volume.render(gpu, &mut enc, settings, crate::sky_volume::ViewInput { index: vi, input: &resolved,
-                        depth: &depth_v, depth_size: (w, h), camera: cam.pos, depth_vp: vp, view_proj: camera.view_projection, light, reset: layout_changed })?;
+                        depth: &depth_v, depth_size: (w, h), camera: cam.pos, depth_vp: vp, view_proj: camera.view_projection, light, reset: layout_changed,
+                        canopy: (&density_view, &self.density_sampler, &gi_buf) })?;
                     if let Some((qs, i)) = time { enc.write_timestamp(qs, i + 1); }
                     (out.0, Some(out.1))
                 }

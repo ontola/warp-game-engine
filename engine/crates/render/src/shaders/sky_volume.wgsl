@@ -58,6 +58,12 @@ struct U {
 @group(0) @binding(16) var colour_in: texture_2d<f32>;
 @group(0) @binding(17) var colour_out: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(18) var noise_out: texture_storage_3d<rgba8unorm, write>;
+// The forest's stored sky light (shade.wgsl cached_transmittance): the head of
+// its Gi uniform, and the canopy texture.
+struct CanopyLevels { origins: array<vec4<f32>, 3>, anchors: array<vec4<f32>, 3>, dims: vec4<u32> };
+@group(0) @binding(19) var<uniform> canopy: CanopyLevels;
+@group(0) @binding(20) var canopy_tex: texture_3d<f32>;
+@group(0) @binding(21) var canopy_samp: sampler;
 
 const PI: f32 = 3.14159265;
 const SLICES: u32 = 32u;
@@ -161,6 +167,27 @@ fn slice_distance(i: f32) -> f32 {
     return u.extent.y * s * s;
 }
 
+// Share of the open sky's light that reaches the air at world p: the mean over
+// all directions, blended over the levels as cached_transmittance does.
+fn canopy_air_light(p: vec3<f32>) -> f32 {
+    if (canopy.dims.w & 8u) == 0u || (canopy.dims.w & 4u) != 0u { return 1.0; }
+    let d = vec3<f32>(canopy.dims.xyz);
+    var remaining = 1.0;
+    var sum = 0.0;
+    for (var level = 0u; level < 3u; level++) {
+        let origin = canopy.origins[level];
+        let delta = abs((p - canopy.anchors[level].xyz) / origin.w);
+        let w = 1.0 - smoothstep(d * 0.5 - 13.0, d * 0.5 - 5.0, delta);
+        let weight = min(w.x, min(w.y, w.z));
+        if weight <= 0.0 { continue; }
+        let local = clamp((p - origin.xyz) / origin.w, vec3<f32>(0.5), d - 0.5);
+        let at = vec3<f32>(local.x / d.x, (local.y + (3.0 + f32(level)) * d.y) / (6.0 * d.y), local.z / d.z);
+        sum += remaining * weight * textureSampleLevel(canopy_tex, canopy_samp, at, 0.0).r;
+        remaining *= 1.0 - weight;
+    }
+    return clamp(sum + remaining, 0.0, 1.0);
+}
+
 @compute @workgroup_size(8, 8)
 fn froxels(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id.xy >= vec2<u32>(SLICES)) { return; }
@@ -188,9 +215,19 @@ fn froxels(@builtin(global_invocation_id) id: vec3<u32>) {
                 let world = u.camera.xyz + d * (0.5 * (a + b) * 1000.0);
                 sun *= cloud_sun_transmittance(world, l, u.cloud, u.cloud_motion);
             }
+            // Air under a canopy gets the light the leaves around it get. In
+            // full sun it hung a grey haze between the trunks, stronger the
+            // more the exposure opened up for the shade.
+            var lit = 1.0;
+            if a < 1.0 {
+                lit = 0.0;
+                for (var q = 0u; q < 4u; q++) {
+                    lit += 0.25 * canopy_air_light(u.camera.xyz + d * mix(a, b, (f32(q) + 0.5) * 0.25) * 1000.0);
+                }
+            }
             let scattering = m.rayleigh + vec3<f32>(m.mie);
             let source = ((m.rayleigh * phase_r + vec3<f32>(m.mie * phase_m)) * sun
-                + scattering * multi_scatter(p, l)) * u.solar.rgb;
+                + scattering * multi_scatter(p, l)) * u.solar.rgb * lit;
             let step = exp(-m.extinction * ds);
             let integral = select(vec3<f32>(ds), (1.0 - step) / m.extinction, m.extinction > vec3<f32>(1e-7));
             radiance += transmittance * source * integral;

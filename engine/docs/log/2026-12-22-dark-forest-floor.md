@@ -1,0 +1,54 @@
+# A dark forest floor, 22 December
+
+Joep, on the jungle after the [leaf light](2026-12-22-leaf-light.md) work: the
+light is still odd, it should be darker low down, what is Warp missing? Same
+scene, card and command as that log.
+
+## Causes
+
+Found by drawing the stored sky light per pixel in steps of one stop, and by
+switching haze and automatic exposure off one at a time.
+
+1. **Haze lit as in the open.** Aerial perspective lit the air between the
+   trunks with the full sun and sky. Under a canopy that is far brighter than
+   anything around it, and it lay as a grey veil over the whole picture. Each
+   step of the first kilometre now reads the canopy's stored sky light, the
+   same cache the leaves use (`canopy_air_light` in `sky_volume.wgsl`).
+2. **Exposure followed the shade in full.** Any light level came out equally
+   bright. `AutoExposure::adaptation` is the share the eye follows below
+   daylight (EV 14). The default is 1, so games do not change; the jungle in
+   `terrain_fly` uses 0.8.
+3. **Shade stopped adding up at 2 %.** `foliage()` ended its ray there, so under
+   a closed canopy low plants shaded neither each other nor the ground. It now
+   goes on to 0.05 %.
+4. **No ambient occlusion on leaves in deep shade.** It was scaled by the sky
+   light, because a needle spray already absorbs inside itself. A broad leaf
+   does not, so it now gets it in full.
+
+## Result
+
+The grey veil is gone, trunks and plants separate by depth, and the floor is
+darker than the crowns. Mean image change at one view each, together with the
+leaf light work: swiss at most 1.1 %, temperate at most 1.7 % per channel.
+
+Speed, before and after in turns, two runs each of 160 frames in two directions
+(GPU ms, median). "Before" already has the leaf veins. Other work ran on the
+PC during some of them, which is where the slow runs come from:
+
+| quality | before | after |
+| --- | --- | --- |
+| high | 21.8, 23.9 | 23.2, 21.8 |
+| medium | 19.5, 26.9 | 20.2, 19.4 |
+| low | 18.0, 18.9 | 19.9, 17.8 |
+
+The passes that changed cost the same in the quiet runs: `sky volume` 0.21 ms
+everywhere, `shade` 1.3 to 1.4 ms, `shade terrain` 1.15 ms. The camera stood
+still, so refilling the canopy's sky cache while moving was not measured. The
+veins cost nothing measurable either (high: 21.8 and 21.7 without, 21.7 and
+21.8 with).
+
+## Open
+
+- 0.8 is chosen by eye against photographs of forest interiors, not measured.
+- The haze reads sky light only. Sun shafts through gaps in the canopy do not
+  light the air yet.

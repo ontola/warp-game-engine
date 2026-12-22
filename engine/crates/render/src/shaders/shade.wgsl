@@ -857,7 +857,9 @@ fn transmittance(p: vec3<f32>, dir: vec3<f32>, max_t: f32) -> f32 {
         let step = min(max(t * 0.45, 0.6), max_t - t);
         tr *= exp(-foliage(q) * 0.9 * step);
         t += step;
-        if t >= max_t || tr < 0.02 {
+        // Low enough that each leaf layer over the ground still counts: at
+        // 0.02 a closed forest was equally dark from its floor to its crowns.
+        if t >= max_t || tr < 0.0005 {
             break;
         }
     }
@@ -2919,6 +2921,30 @@ fn broad_leaf(m: Material) -> f32 {
     return select(0.0, clamp(m.metal, 0.0, 1.0), FEATURE_FOLIAGE && (m.flags & 512u) != 0u && m.layer == -1);
 }
 
+/// Veins of a broad leaf, as a factor on its colour with mean about 1: a vein is
+/// thicker and passes less light. uv from plant_growth_assembly::tuft: u in
+/// 0..1 a leaf with a midrib and side veins, 2..3 a strip of a banana's blade
+/// with veins side by side. Each fades out before it is finer than a pixel.
+fn leaf_veins(uv: vec2<f32>, duv_x: vec2<f32>, duv_y: vec2<f32>) -> f32 {
+    let strip = uv.x > 1.5;
+    let off = abs(uv.x - 0.5);
+    // Side veins leave the midrib forward, so they run back towards it.
+    let x = select((uv.y - 0.7 * off) * 9.0, (uv.x - 2.0) * 16.0, strip);
+    let across = vec2<f32>(length(vec2<f32>(duv_x.x, duv_y.x)), length(vec2<f32>(duv_x.y, duv_y.y)));
+    let w = select((across.y + 0.7 * across.x) * 9.0, across.x * 16.0, strip);
+    let near = 1.0 - smoothstep(0.3, 0.8, w);
+    // A raised cosine to the fourth: a narrow line, 3/8 on average.
+    let c = 0.5 + 0.5 * cos(6.2831853 * x);
+    // No two veins alike: each has its own strength (its number, hashed).
+    let own = 0.45 + 1.1 * hash2(vec2<f32>(floor(x + 0.5), select(3.0, 7.0, strip)));
+    var k = 1.0 + 0.26 * near * own * (0.375 - c * c);
+    // Broader folds stay visible further off.
+    let folds = 1.0 - smoothstep(0.3, 0.8, w * 0.1875);
+    if strip { k *= 1.0 + 0.07 * folds * cos(6.2831853 * x * 0.1875); }
+    else { k *= 1.0 - 0.3 * (1.0 - smoothstep(0.02, 0.04 + across.x, off)) * (1.0 - smoothstep(0.1, 0.3, across.x)); }
+    return k;
+}
+
 struct ThinFoliageResponse {direct:vec3<f32>,indirect:vec3<f32>,specular:vec3<f32>};
 // Shared by actual procedural blades and their normal-distribution voxels.
 // A modest diffuse-transmission fraction is a material approximation, not
@@ -3956,6 +3982,7 @@ fn full_material(g: FullPixel) -> FullSurface {
             n = dent.xyz;
         }
     }
+    if FEATURE_FOLIAGE && broad_leaf(m) > 0.0 { base *= leaf_veins(uv, duv_x, duv_y); }
     // Bark's metal word is its kind (scene.rs BARK_LAYER), a leaf's its
     // breadth (THIN_FOLIAGE).
     var metal = select(m.metal * orm.z, 0.0, (mat_layer == -3 && (mat_flags & (4608u | 32768u)) == 0u) || (mat_flags & 512u) != 0u);
@@ -4200,7 +4227,8 @@ fn full_light(g: FullPixel, s: FullSurface) {
         // Restore local contrast in gaps. A dense spray already absorbs
         // the sky, so only its open fraction needs screen-space occlusion.
         var ssao = screen_space_ao(px, size, p, visibility_n, dist);
-        if procedural_leaf { ssao = mix(1.0, ssao, sky_vis); }
+        // A broad leaf is a surface like any other: nothing in it absorbs yet.
+        if procedural_leaf { ssao = mix(1.0, ssao, max(sky_vis, broad)); }
         contact = contact_visibility(p + visibility_n * 0.025, visibility_n, refl, vis.x) * vec2<f32>(ssao, mix(1.0, ssao, 0.65));
     }
     if SHADE_SPLIT == 3u {
