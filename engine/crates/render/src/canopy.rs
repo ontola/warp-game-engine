@@ -25,8 +25,9 @@ use wgpu::util::DeviceExt;
 
 pub const CANOPY_DIMS: [u32; 3] = [128, 48, 128];
 /// Y slabs in the canopy texture: extinction levels 0..3, then the cached
-/// sky transmittance of each level (L1: mean and gradient).
-pub const CANOPY_SLABS: u32 = 6;
+/// sky transmittance of each level (L1: mean and gradient), then the light
+/// sunlit spots return (`sun_bounce.wgsl`).
+pub const CANOPY_SLABS: u32 = 7;
 pub const CANOPY_SNAP_CELLS: f32 = 8.0;
 /// Half the snap displacement plus one trilinear-filter cell.
 pub const CANOPY_SUPPORT_GUARD_CELLS: f32 = 5.0;

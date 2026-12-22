@@ -446,16 +446,23 @@ fn shade_voxel(px: vec2<i32>, size: vec2<u32>, dir: vec3<f32>, depth: f32) {
     let contact = contact_visibility(p + n * 0.025, n, refl, 0xffffffffu);
     let incoming_sky = mix(sky_vis, raw.x, foliage);
     let bounce = surface_bounce(select(mix(raw.x, 0.5 * (raw.x + raw.y), foliage), sky_vis, ground), shadow);
-    let front = (sky_irradiance(n) * sky_vis + bounce * canopy_bounce(n.y, broad, access) * (1.0 - sky_vis)) * contact.x;
-    let back = (sky_irradiance(-n) * back_sky_vis + bounce * canopy_bounce(-n.y, broad, access) * (1.0 - back_sky_vis)) * mix(contact.x, 1.0, broad);
+    let front = (sky_irradiance(n) * sky_vis + bounce * canopy_bounce(n.y, broad, access) * (1.0 - sky_vis) + sun_bounce(p, n)) * contact.x;
+    let back = (sky_irradiance(-n) * back_sky_vis + bounce * canopy_bounce(-n.y, broad, access) * (1.0 - back_sky_vis) + sun_bounce(p, -n)) * mix(contact.x, 1.0, broad);
     let spec_contact = mix(contact.y, contact.x, smoothstep(0.08, 0.6, rough));
-    let env = mix(bounce / PI, environment(refl, rough, bounce), incoming_sky) * spec_contact;
+    var mirrored_sky = incoming_sky;
+    if broad > 0.0 && rough < 0.55 { mirrored_sky = leaf_mirror_sky(p, refl, incoming_sky); }
+    let env = mix(bounce / PI, environment(refl, rough, bounce), mirrored_sky) * spec_contact;
     let ndl = dot(n, l);
     let incident = mix(max(vec2<f32>(ndl, -ndl), vec2<f32>(0.0)), optical.xy, foliage);
     let response = thin_foliage_lighting(base, n, v, rough, leaf_kind, leaf, sun_e, front, back, env, incident);
     var rad = response.direct + response.indirect + response.specular;
     let style = styled_light(-1, 512u, p, n, base, rad, shadow);
     rad = apply_distance_fog(style.radiance, dist, dir);
+    // The same air as in front of every other surface (`shade`).
+    if fog_on() && gi.fog.w <= 2.5 {
+        let fw = froxel_fog(px, size, view.params.y / max(depth, 1e-9));
+        rad = rad * fw.a + fw.rgb;
+    }
     if light.sky.z > 1.5 && light.sky.z < 2.5 { rad = base * 6000.0; }
     textureStore(out_hdr, px, vec4<f32>(min(rad, vec3<f32>(65504.0)), style_alpha(style.tag)));
 }
@@ -502,7 +509,8 @@ struct Gi {
     fog: vec4<f32>,
     fog_albedo: vec4<f32>,
     fog_prev: mat4x4<f32>,
-    // Where the medium is: min (w 1 a box, 2 the probes' room boxes), max.
+    // Where the medium is: min (w 1 a box, 2 the probes' room boxes, 3 under
+    // the forest), max (w the share of ambient light it takes).
     fog_bounds: array<vec4<f32>, 2>,
 };
 // Last frame's resolved radiance (the TAA history), for traced reflections.
@@ -870,7 +878,7 @@ fn transmittance(p: vec3<f32>, dir: vec3<f32>, max_t: f32) -> f32 {
 
 // The canopy texture's Y slabs: three extinction levels, then (canopy.rs)
 // the cached directional sky transmittance of each level.
-const CANOPY_SLABS: f32 = 6.0;
+const CANOPY_SLABS: f32 = 7.0;
 
 // Diffuse light that gets through a canopy of straight-line transmittance t.
 // Leaves stand in clumps with gaps between them (clumping index about 0.6) and
@@ -970,6 +978,21 @@ fn reflected_visibility(p: vec3<f32>, n: vec3<f32>, r: vec3<f32>) -> f32 {
         if t > 250.0 || tr < 0.02 { break; }
     }
     return tr;
+}
+
+// The sky a waxy leaf mirrors along r. The cache holds a mean and a gradient,
+// which gives a level ray the mean although a forest closes it off. A slanted
+// ray crosses 1 / r.y times the canopy a vertical one does (Beer-Lambert).
+// Taken at the middle and both edges of the lobe, some 25 degrees to a side:
+// its upper edge finds most of the light under a closed crown. The level
+// part of the gradient is zero in even forest, and points at a clearing.
+fn leaf_mirror_sky(p: vec3<f32>, r: vec3<f32>, fallback: f32) -> f32 {
+    if gi.vol_dims.w == 0u || (gi.vol_dims.w & 4u) != 0u || (gi.vol_dims.w & 8u) == 0u { return fallback; }
+    let c = cached_transmittance(p, 0.0);
+    let up = clamp(c.x + c.z, 0.0, 1.0);
+    let height = clamp(r.y + vec3<f32>(-0.4, 0.0, 0.4), vec3<f32>(0.02), vec3<f32>(1.0));
+    let through = pow(vec3<f32>(up), 1.0 / height);
+    return clamp(dot(through, vec3<f32>(0.25, 0.5, 0.25)) + max(dot(c.yw, r.xz), 0.0), 0.0, 1.0);
 }
 
 const PI: f32 = 3.14159265;
@@ -4319,10 +4342,14 @@ fn full_light(g: FullPixel, s: FullSurface) {
     if SHADE_PROBE == 7u { textureStore(out_hdr,px,vec4<f32>(min(base*(0.2+sun*shadow)*sky_vis*contact.x,vec3<f32>(65504.0)),1.0)); return; }
     var leaf_back_sky = sky_vis;
     if procedural_leaf { leaf_back_sky = receiver_sky(p, -visibility_n, select(0.0, 1.0, voxel_leaf)); }
-    let bounce = surface_bounce(0.5 * (sky_vis + leaf_back_sky), shadow);
+    var bounce = surface_bounce(0.5 * (sky_vis + leaf_back_sky), shadow);
+    // Sunlit spots nearby. A leaf takes them on each side by itself.
+    let spots = sun_bounce(p, visibility_n);
+    if !procedural_leaf { bounce += spots; }
     var reflection_vis = sky_vis;
     if coat > 0.0 || rough < 0.55 {
-        reflection_vis = reflected_visibility(p, visibility_n, refl);
+        if procedural_leaf { reflection_vis = leaf_mirror_sky(p + visibility_n * 0.06, refl, sky_vis); }
+        else { reflection_vis = reflected_visibility(p, visibility_n, refl); }
     }
     if SHADE_PROBE == 8u { textureStore(out_hdr,px,vec4<f32>(min(base*(0.2+sun*shadow)*sky_vis*contact.x*reflection_vis,vec3<f32>(65504.0)),1.0)); return; }
     var direct:vec3<f32>;
@@ -4334,10 +4361,11 @@ fn full_light(g: FullPixel, s: FullSurface) {
         let access=leaf_sky(sky_vis,leaf_back_sky,visibility_n.y)*brush_sky;
         let sky_vis=access.x;
         let back_sky_vis=access.y;
-        let front_ambient=(sky_irradiance(n)*sky_vis+bounce*canopy_bounce(n.y,broad,access)*(1.0-sky_vis))*contact.x;
-        let back_ambient=(sky_irradiance(-n)*back_sky_vis+bounce*canopy_bounce(-n.y,broad,access)*(1.0-back_sky_vis))*mix(contact.x,1.0,broad);
+        let front_ambient=(sky_irradiance(n)*sky_vis+bounce*canopy_bounce(n.y,broad,access)*(1.0-sky_vis)+spots)*contact.x;
+        let back_ambient=(sky_irradiance(-n)*back_sky_vis+bounce*canopy_bounce(-n.y,broad,access)*(1.0-back_sky_vis)+sun_bounce(p,-visibility_n))*mix(contact.x,1.0,broad);
+        let shine=bounce+spots;
         let spec_contact=mix(contact.y,contact.x,smoothstep(0.08,0.6,rough));
-        let env=mix(bounce/PI,environment(refl,rough,bounce),reflection_vis)*spec_contact;
+        let env=mix(shine/PI,environment(refl,rough,shine),reflection_vis)*spec_contact;
         let unresolved_leaf = select(0.0, 1.0, (m.flags & 1u) != 0u);
         let response=thin_foliage_response(base,n,v,rough,1.0+broad,unresolved_leaf,sun_e,front_ambient,back_ambient,env);
         direct=response.direct;indirect=response.indirect*occlusion;specular=response.specular;

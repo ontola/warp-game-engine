@@ -115,6 +115,27 @@ Known limits of the screen trace:
 - The depth buffer has no thickness: a ray passing within a pixel's depth
   change behind a thin object (a pole, a branch) can still count as a hit.
 
+## Light from sunlit spots (`Lighting::sun_bounce`)
+
+A surface in shade gets no light from a sunlit spot beside it: the general
+bounce (`surface_bounce`) only asks whether the surface itself is in the sun.
+Under a closed canopy those spots are most of the light low down.
+`sun_bounce.wgsl` fills that in, every frame and without history:
+
+1. `sun_bounce_inject` reads 512x512 texels of the sun's shadow map. Each holds
+   the point where a beam lands. Its area goes to a grid of 64x24x64 cells of
+   1 m around the camera and one of 2 m cells, apart for ground and leaves (the
+   canopy volume tells which).
+2. `sun_bounce_gather` spreads each cell over the next 4.5 m, thinned by the
+   leaves between, into a slab of the canopy texture.
+3. Shade adds it to surfaces and voxels, `froxel_fog` to the air. Light from the
+   ground goes up: undersides get the most, other ground none.
+
+`0` (default) is off, `1` physical for one bounce; `terrain_fly` uses 1.5 in
+the jungle, to stand in for further bounces. It needs the canopy volume and
+the near sun shadows. Set it live with `--light sun_bounce=<x>`. The colours
+of ground and leaves are constants in the shader, not the scene's own.
+
 ## Reflection probes
 
 Indoors, what the frame does not show (the wall behind the camera, the

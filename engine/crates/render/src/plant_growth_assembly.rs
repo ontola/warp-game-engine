@@ -890,7 +890,9 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
         // Bark is never metal: the word carries its kind.
         metal: if plate > 0.0 { look.bark } else { 0.0 },
     };
-    let needles = Material { tint: look.needles, layer: -1, roughness: 0.8, flags: THIN_FOLIAGE | TWO_SIDED, scale: 1.0,
+    // A broad leaf has a waxy skin that mirrors the light over it; a needle
+    // spray scatters it.
+    let needles = Material { tint: look.needles, layer: -1, roughness: if look.leaf > 0.0 { 0.45 } else { 0.8 }, flags: THIN_FOLIAGE | TWO_SIDED, scale: 1.0,
         // Broad leaves pass more light than needles (shade.wgsl broad_leaf).
         metal: if look.leaf > 0.0 { 1.0 } else { 0.0 } };
     let geometry = parts.stems.iter().chain(std::iter::once(&parts.collar)).chain(&parts.tufts).cloned().collect();

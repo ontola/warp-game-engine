@@ -181,7 +181,7 @@ fn canopy_air_light(p: vec3<f32>) -> f32 {
         let weight = min(w.x, min(w.y, w.z));
         if weight <= 0.0 { continue; }
         let local = clamp((p - origin.xyz) / origin.w, vec3<f32>(0.5), d - 0.5);
-        let at = vec3<f32>(local.x / d.x, (local.y + (3.0 + f32(level)) * d.y) / (6.0 * d.y), local.z / d.z);
+        let at = vec3<f32>(local.x / d.x, (local.y + (3.0 + f32(level)) * d.y) / (7.0 * d.y), local.z / d.z); // canopy.rs CANOPY_SLABS
         sum += remaining * weight * textureSampleLevel(canopy_tex, canopy_samp, at, 0.0).r;
         remaining *= 1.0 - weight;
     }

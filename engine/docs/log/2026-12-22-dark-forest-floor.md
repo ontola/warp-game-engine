@@ -47,8 +47,52 @@ still, so refilling the canopy's sky cache while moving was not measured. The
 veins cost nothing measurable either (high: 21.8 and 21.7 without, 21.7 and
 21.8 with).
 
+## Sun shafts
+
+Froxel fog already lit air by the sun through its shadow maps, but only indoor
+scenes used it. For the jungle it needed four things:
+
+- its ambient light took the open sky at any depth; it now takes the canopy's
+  stored share
+- `FogBounds::Forest`: damp air under the canopy, none above it
+- foliage drawn as voxels ignored the fog, which cut dark patches into it
+- `FroxelFog::ambient`. With all its ambient light the air became an even grey
+  that hid the shafts. The forest preset keeps 0.15 of it. That is a choice of
+  look: real mist does glow like that.
+
+Density is 0.005 per metre. At 0.008 and 0.012 the large gaps turned white.
+
+Speed, without and with shafts in turns, two runs each (GPU ms, median):
+
+| quality | without | with |
+| --- | --- | --- |
+| high | 23.1, 21.3 | 21.8, 21.5 |
+| medium | 19.7, 18.5 | 18.8, 18.9 |
+| low | 18.9, 16.8 | 17.5, 16.4 |
+| high, moving 6 m/s | 20.5, 20.6 | 20.7, 20.6 |
+
+The fog itself takes 0.12 ms. Moving, the canopy's sky cache takes 0.06 ms.
+
+## What sunlight does to its surroundings
+
+A sun fleck lit nothing around it, see
+[sunlit spots](../dynamic-gi.md#light-from-sunlit-spots-lightingsun_bounce).
+The first version lit the ground beside a fleck orange: ground cannot light
+other level ground, so light from ground and from leaves are now kept apart.
+
+Broad leaves had the roughness of a needle spray (0.8) and never shone. They now
+have 0.45. At first whole leaves turned grey: the canopy's cache holds a mean and
+a gradient, so a leaf that mirrors the horizon got the mean sky where there is
+only forest. `leaf_mirror_sky` lengthens the path through the canopy with the
+ray's slant, over the width of the reflection, and adds light from a clearing to
+one side. Leaves now shine near openings and stay green deep in the forest.
+
+A Swiss and a default landscape did not change (mean difference below 0.01 of
+255).
+
+The cost of the light from sunlit spots and of the shine is not measured yet: a
+game was using the card.
+
 ## Open
 
 - 0.8 is chosen by eye against photographs of forest interiors, not measured.
-- The haze reads sky light only. Sun shafts through gaps in the canopy do not
-  light the air yet.

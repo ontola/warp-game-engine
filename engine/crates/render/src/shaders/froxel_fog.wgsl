@@ -76,10 +76,18 @@ fn fog_light_shadow(lamp: LocalLight, p: vec3<f32>) -> f32 {
     return textureSampleCompareLevel(headlight_depth, shadow_samp, rect.xy + local * rect.z, i32(rect.w), ndc.z - 1e-4);
 }
 
+// Share of the open sky's light that reaches the air at p, from all
+// directions (1 where the scene has no forest volume).
+fn fog_canopy_light(p: vec3<f32>) -> f32 {
+    if (gi.vol_dims.w & 8u) == 0u || (gi.vol_dims.w & 4u) != 0u { return 1.0; }
+    return clamp(cached_transmittance(p, 0.0).x, 0.0, 1.0);
+}
+
 // Irradiance at p from direction n's hemisphere of ambient light: the room's
 // irradiance volume where it has one (as shade's ambient), the sky outside.
 fn fog_ambient_irradiance(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
-    let open = sky_irradiance(n);
+    // Under a canopy, the share of the sky that comes through it.
+    let open = sky_irradiance(n) * fog_canopy_light(p);
     if !FEATURE_IRRADIANCE { return open; }
     let s = irradiance_sample(p, n);
     let room = s.value;
@@ -247,13 +255,17 @@ fn fog_medium(p: vec3<f32>, to_eye: vec3<f32>, seg_a: vec3<f32>, seg_b: vec3<f32
         lin += light.sun_color.rgb * light.sun_dir.w * sh * fog_hg(dot(-l, to_eye), g);
     }
     // Ambient (isotropic): the mean radiance of the two hemispheres.
-    lin += (fog_ambient_irradiance(p, vec3<f32>(0.0, 1.0, 0.0)) + fog_ambient_irradiance(p, vec3<f32>(0.0, -1.0, 0.0))) / (2.0 * PI);
+    lin += (fog_ambient_irradiance(p, vec3<f32>(0.0, 1.0, 0.0)) + fog_ambient_irradiance(p, vec3<f32>(0.0, -1.0, 0.0))) / (2.0 * PI) * gi.fog_bounds[1].w;
+    lin += sun_bounce_fluence(p) / (4.0 * PI);
     // The medium fills its bounds: everywhere (w 0), a box (w 1), or the
     // rooms the scene declares (w 2, room_presence: the reflection probes'
-    // boxes, fading out over ROOM_FADE_M; everywhere when it declares none).
+    // boxes, fading out over ROOM_FADE_M; everywhere when it declares none),
+    // or the forest (w 3): the damp air its canopy shades.
     var inside = 1.0;
     let mode = gi.fog_bounds[0].w;
-    if mode > 1.5 {
+    if mode > 2.5 {
+        inside = 1.0 - smoothstep(0.1, 0.5, fog_canopy_light(p));
+    } else if mode > 1.5 {
         if u32(gi.probes.y) > 0u { inside = room_presence(p); }
     } else if mode > 0.5 {
         inside = select(0.0, 1.0, all(p >= gi.fog_bounds[0].xyz) && all(p <= gi.fog_bounds[1].xyz));

@@ -13,9 +13,9 @@
 use std::path::PathBuf;
 
 /// The built-in copies of every file that can be read from disk.
-pub(crate) const SHARED_NAMES: [&str; 29] = ["lod_coverage.wgsl", "game_lighting_types.wgsl", "game_lighting.wgsl", "cloud_weather.wgsl", "game_surface.wgsl", "terrain_field.wgsl", "forest_field.wgsl", "terrain_surface.wgsl", "leaf_wind.wgsl", "wind_common.wgsl", "branch_wind.wgsl", "baked_branch.wgsl", "terrain_trace.wgsl", "meadow_field.wgsl", "meadow_canopy.wgsl", "foliage_volume.wgsl", "surface_fog.wgsl", "shade.wgsl",
-    "world_visibility.wgsl", "foliage_sun_pages.wgsl", "car_material.wgsl", "grass_lighting.wgsl", "incident_lights.wgsl", "headlights.wgsl", "clustered_lights.wgsl", "rsm.wgsl", "froxel_fog.wgsl", "car_lamps.wgsl", "procedural_surface.wgsl"];
-const BUILT_IN: [(&str, &str); 33] = [
+pub(crate) const SHARED_NAMES: [&str; 30] = ["lod_coverage.wgsl", "game_lighting_types.wgsl", "game_lighting.wgsl", "cloud_weather.wgsl", "game_surface.wgsl", "terrain_field.wgsl", "forest_field.wgsl", "terrain_surface.wgsl", "leaf_wind.wgsl", "wind_common.wgsl", "branch_wind.wgsl", "baked_branch.wgsl", "terrain_trace.wgsl", "meadow_field.wgsl", "meadow_canopy.wgsl", "foliage_volume.wgsl", "surface_fog.wgsl", "shade.wgsl",
+    "world_visibility.wgsl", "foliage_sun_pages.wgsl", "car_material.wgsl", "grass_lighting.wgsl", "incident_lights.wgsl", "headlights.wgsl", "clustered_lights.wgsl", "rsm.wgsl", "sun_bounce.wgsl", "froxel_fog.wgsl", "car_lamps.wgsl", "procedural_surface.wgsl"];
+const BUILT_IN: [(&str, &str); 34] = [
     ("lod_coverage.wgsl", include_str!("shaders/lod_coverage.wgsl")),
     ("game_lighting_types.wgsl", include_str!("shaders/game_lighting_types.wgsl")),
     ("game_lighting.wgsl", include_str!("shaders/game_lighting.wgsl")),
@@ -44,6 +44,7 @@ const BUILT_IN: [(&str, &str); 33] = [
     ("headlights.wgsl", include_str!("shaders/headlights.wgsl")),
     ("clustered_lights.wgsl", include_str!("shaders/clustered_lights.wgsl")),
     ("rsm.wgsl", include_str!("shaders/rsm.wgsl")),
+    ("sun_bounce.wgsl", include_str!("shaders/sun_bounce.wgsl")),
     ("froxel_fog.wgsl", include_str!("shaders/froxel_fog.wgsl")),
     ("transparency.wgsl", include_str!("shaders/transparency.wgsl")),
     ("grass_transition.wgsl", include_str!("shaders/grass_transition.wgsl")),

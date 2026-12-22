@@ -184,10 +184,18 @@ over 0.5 m as the probes' reflections do, through `room_presence` in
 rsm.wgsl, the one definition of a room both use). Rooms joined by a door
 must reach through the opening to the door's leaf, as `architecture`
 builds them; otherwise the doorway between two boxes holds no smoke.
+`Forest` is the damp air a forest's canopy shades, and none above it.
 Nothing else: no fog boxes per light or per wing.
 
+`FroxelFog::forest()` is a preset for sun shafts under a closed canopy
+(`terrain_fly --style jungle --grown --hour 11`). Under a forest the ambient
+light in the air is scaled by the canopy's stored sky light. `ambient` (1 is
+physical) lowers it further: an even glow in the air hides the shafts. The
+forest preset uses 0.15. Live keys: `froxel_fog=0|1`, `froxel_density`,
+`froxel_ambient`, `froxel_anisotropy`, `froxel_far`.
+
 ```rust
-light.froxel_fog = Some(FroxelFog { density: 0.15, albedo: Vec3::splat(0.9), anisotropy: 0.4,
+light.froxel_fog = Some(FroxelFog { density: 0.15, albedo: Vec3::splat(0.9), anisotropy: 0.4, ambient: 1.0,
     far_m: 32.0, bounds: FogBounds::Rooms });
 ```
 

@@ -897,7 +897,11 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
     // Under a closed rainforest canopy the eye adapts, but not all the way: at
     // the open-sky exposure the understory was near black, and followed in
     // full its deep shade looked like an overcast field.
-    if world.trees && style.forest_cover > 0.5 { light.auto_exposure = Some(render::auto_exposure::AutoExposure { adaptation: 0.8, ..Default::default() }); }
+    if world.trees && style.forest_cover > 0.5 {
+        light.auto_exposure = Some(render::auto_exposure::AutoExposure { adaptation: 0.8, ..Default::default() });
+        light.froxel_fog = Some(render::froxel_fog::FroxelFog::forest());
+        light.sun_bounce = 1.5; // sunlit spots, and some for the light's further bounces
+    }
     for kv in std::env::args().collect::<Vec<_>>().windows(2).filter(|w| w[0] == "--light").flat_map(|w| w[1].split(',').map(String::from).collect::<Vec<_>>()) {
         if let Err(e) = light.set(&kv) { eprintln!("--light {kv}: {e}"); }
     }

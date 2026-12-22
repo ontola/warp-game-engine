@@ -44,6 +44,8 @@ pub enum FogBounds {
     /// door's leaf, as `architecture` builds them), or the doorway between
     /// the two boxes holds no smoke. Everywhere when no box is declared.
     Rooms,
+    /// Under a forest's canopy: the damp air it shades, and none above it.
+    Forest,
 }
 
 /// `Lighting::froxel_fog`: a homogeneous medium.
@@ -55,6 +57,9 @@ pub struct FroxelFog {
     pub albedo: Vec3,
     /// Henyey-Greenstein g, -0.9..0.9 (0 isotropic, positive: forward).
     pub anisotropy: f32,
+    /// Share of the ambient light the medium scatters (1 is physical). Lower it
+    /// where an even glow in the air would hide the beams in it.
+    pub ambient: f32,
     /// How far the grid reaches (view depth, metres); beyond it the last
     /// slice holds.
     pub far_m: f32,
@@ -64,14 +69,21 @@ pub struct FroxelFog {
 }
 
 impl Default for FroxelFog {
-    fn default() -> Self { Self { density: 0.05, albedo: Vec3::splat(0.9), anisotropy: 0.3, far_m: 48.0, bounds: FogBounds::Everywhere } }
+    fn default() -> Self { Self { density: 0.05, albedo: Vec3::splat(0.9), anisotropy: 0.3, ambient: 1.0, far_m: 48.0, bounds: FogBounds::Everywhere } }
 }
 
 impl FroxelFog {
+    /// Humid air under a closed canopy: thin, and brightest towards the sun,
+    /// so light that comes through a gap shows as a shaft.
+    pub fn forest() -> Self {
+        Self { density: 0.005, albedo: Vec3::splat(0.98), anisotropy: 0.5, ambient: 0.15, far_m: 80.0, bounds: FogBounds::Forest }
+    }
+
     pub fn validated(self) -> Result<Self, String> {
         if !(self.density.is_finite() && self.density >= 0.0) { return Err("froxel fog density must be finite and not negative".into()); }
         if !self.albedo.is_finite() || self.albedo.min_element() < 0.0 { return Err("froxel fog albedo must be finite and not negative".into()); }
         if !(self.anisotropy.abs() < 0.95) { return Err("froxel fog anisotropy must be within -0.95..0.95".into()); }
+        if !(self.ambient.is_finite() && self.ambient >= 0.0) { return Err("froxel fog ambient must be finite and not negative".into()); }
         if !(self.far_m > NEAR * 2.0 && self.far_m.is_finite()) { return Err("froxel fog far_m must be beyond 0.2 m".into()); }
         Ok(self)
     }
