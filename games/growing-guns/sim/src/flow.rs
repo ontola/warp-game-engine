@@ -14,6 +14,8 @@ pub const BOT_PICK_DELAY: f64 = 1.2;
 pub const ROUND_WIN_TO_PICK: f64 = 0.35;
 const SEAT_HOLD: f64 = 0.8;
 const ROUND_ENTRANCE: f64 = 2.75;
+/// Seconds from touchdown until the player stands with the rifle up.
+pub const RISE_SECONDS: f32 = 0.90;
 pub const SPAWN_SPACING: f32 = 8.0;
 pub const LAVA_LEAK_START: f64 = 30.0;
 pub const LAVA_LEAK_SPREAD: f32 = 20.0;
@@ -88,6 +90,10 @@ impl LavaLeak {
     pub fn surface(&self) -> f32 { 0.09 + self.rise }
 }
 
+/// A landed player turning to the opponent that was nearest at touchdown.
+#[derive(Clone, Copy, Debug)]
+struct Rise { player: usize, opponent: Option<usize>, age: f32 }
+
 /// Bookkeeping for the round in progress.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct State {
@@ -98,6 +104,8 @@ pub(crate) struct State {
     /// Counting down to the card picks after a win.
     end_timer: Option<f64>,
     entrance_elapsed: Option<f64>,
+    /// Not in the snapshot: only the host turns players, clients see their yaw.
+    rising: Vec<Rise>,
     pub(super) landing_spots: Vec<Vec3>,
     round_elapsed: f64,
     pickup_timer: f64,
@@ -325,7 +333,7 @@ impl World {
                     self.events.push(Event::RifleCollected { player: i });
                 }
             }
-            if t + 1e-9 >= ROUND_ENTRANCE { self.flow.entrance_elapsed = None; }
+            if t + 1e-9 >= ROUND_ENTRANCE { self.flow.entrance_elapsed = None; self.start_rising(); }
         }
         if let Some(t) = self.flow.end_timer.as_mut() {
             *t -= DT64;
@@ -656,9 +664,9 @@ impl World {
             used.push(pick);
             let p = &mut self.players[i];
             (p.pos, p.vel, p.frozen, p.lava_accum) = (pick, Vec3::ZERO, false, 0.0);
-            let to = -Vec2::new(pick.x, pick.z);
-            p.yaw = if to.length_squared() > 1e-4 { (-to.x).atan2(-to.y) } else { 0.0 };
         }
+        for i in 0..self.players.len() { self.face_nearest_opponent(i); }
+        self.flow.rising.clear();
         self.flow.entrance_elapsed = None;
         self.flow.landing_spots = used;
     }
@@ -666,14 +674,75 @@ impl World {
     /// Skip the entrance and place the participants on their spawns (tests, debug).
     pub fn release_cage(&mut self) {
         let landing = self.flow.entrance_elapsed.take().is_some();
+        let mut landed = Vec::new();
         for (i, p) in self.players.iter_mut().enumerate() {
             if landing && p.alive && p.frozen && let Some(&ground) = self.flow.landing_spots.get(i) {
                 p.pos = ground;
                 p.vel = Vec3::ZERO;
                 p.on_floor = true;
                 p.frozen = false;
+                landed.push(i);
             }
         }
+        for i in landed { self.face_nearest_opponent(i); }
+    }
+
+    /// The living opponent closest to player `i`, on the ground plane.
+    fn nearest_opponent(&self, i: usize) -> Option<usize> {
+        let from = self.players[i].pos;
+        (0..self.players.len())
+            .filter(|&j| j != i && self.players[j].targetable() && !self.players[j].downed && !self.allied(i, j))
+            .min_by(|&a, &b| {
+                let d = |j: usize| (self.players[j].pos - from).with_y(0.0).length_squared();
+                d(a).total_cmp(&d(b))
+            })
+    }
+
+    /// The yaw from player `i` to `opponent`, or to the middle of the arena
+    /// without one (co-op between waves). None when standing right on it.
+    fn yaw_to(&self, i: usize, opponent: Option<usize>) -> Option<f32> {
+        let to = opponent.and_then(|j| self.players.get(j)).map_or(Vec3::ZERO, |p| p.pos) - self.players[i].pos;
+        (to.with_y(0.0).length_squared() > 0.25).then(|| (-to.x).atan2(-to.z))
+    }
+
+    /// Look at the nearest opponent at once: for a player who appears
+    /// somewhere new, where there is no view to keep.
+    pub(crate) fn face_nearest_opponent(&mut self, i: usize) {
+        if let Some(yaw) = self.yaw_to(i, self.nearest_opponent(i)) { self.players[i].yaw = yaw; }
+        self.players[i].pitch = 0.0;
+    }
+
+    /// Everyone has touched down. The flight leaves the view alone, so
+    /// players may land with their back to the fight; they turn getting up.
+    fn start_rising(&mut self) {
+        self.flow.rising = (0..self.players.len()).filter(|&i| self.players[i].alive && !self.players[i].bot)
+            .map(|player| Rise { player, opponent: self.nearest_opponent(player), age: 0.0 }).collect();
+    }
+
+    /// One tick of the turn while getting up. It moves the real aim, since
+    /// the player can already walk and shoot. Looking around or firing hands
+    /// the view over for good; a headset's view is never turned.
+    pub(crate) fn rise_tick(&mut self, i: usize, input: &Input) {
+        let Some(k) = self.flow.rising.iter().position(|r| r.player == i) else { return };
+        let steered = input.look.iter().any(|l| l.abs() > 1e-3) || input.fire || input.special;
+        if steered || input.head.is_some() || input.tracked.is_some() || self.tracked_aims.get(i).is_some_and(Option::is_some) {
+            self.flow.rising.swap_remove(k);
+            return;
+        }
+        let ease = |age: f32| { let t = (age / RISE_SECONDS).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
+        let Rise { opponent, age, .. } = self.flow.rising[k];
+        let next = age + DT;
+        // The part of what is left to turn, so a walking opponent is followed.
+        let part = if next >= RISE_SECONDS - 1e-4 { 1.0 } else { (ease(next) - ease(age)) / (1.0 - ease(age)) };
+        let target = self.yaw_to(i, opponent);
+        let p = &mut self.players[i];
+        if let Some(target) = target {
+            use std::f32::consts::{PI, TAU};
+            p.yaw += ((target - p.yaw + PI).rem_euclid(TAU) - PI) * part;
+        }
+        p.pitch -= p.pitch * part;
+        self.flow.rising[k].age = next;
+        if part >= 1.0 { self.flow.rising.swap_remove(k); }
     }
 
     /// Reserve the destination of each player who is still in flight.
@@ -707,8 +776,6 @@ impl World {
             p.ammo = p.mag_size();
             p.phoenix_charges = p.weapon.phoenix_revives;
             p.jumps_left = 2 + p.weapon.extra_jumps;
-            let to = -Vec2::new(pick.x, pick.z);
-            p.yaw = if to.length_squared() > 1e-4 { (-to.x).atan2(-to.y) } else { 0.0 };
             if let Some(elapsed) = self.flow.entrance_elapsed {
                 let pick = landing_spot(&self.arena, pick);
                 p.pos = entrance_position(&self.arena, pick, i, elapsed);
@@ -719,6 +786,7 @@ impl World {
                 p.pos = pick;
                 p.frozen = false;
                 p.iframes = 1.5;
+                self.face_nearest_opponent(i);
             }
             if self.coop { self.coop_spawn_health(i); }
         } else if self.phase == Phase::Picking && self.flow.eliminated.contains(&i) && !self.flow.completed.contains(&i) {
@@ -734,8 +802,6 @@ impl World {
         if let Some(m) = self.modifier { modifier_weapon(m, &mut p.weapon); }
         p.health = p.max_health();
         p.ammo = p.mag_size();
-        let to = -Vec2::new(pick.x, pick.z);
-        p.yaw = if to.length_squared() > 1e-4 { (-to.x).atan2(-to.y) } else { 0.0 };
         if let Some(elapsed) = self.flow.entrance_elapsed {
             let pick = landing_spot(&self.arena, pick);
             p.pos = entrance_position(&self.arena, pick, i, elapsed);
@@ -747,6 +813,7 @@ impl World {
         }
         self.players.push(p);
         self.brains.push(crate::bot::Brain::new(self.arena.seed ^ ((i as u64 + 1) * 0x9E37)));
+        if self.flow.entrance_elapsed.is_none() { self.face_nearest_opponent(i); }
         i
     }
 
@@ -759,6 +826,7 @@ impl World {
         self.players.pop();
         self.brains.truncate(last);
         self.flow.landing_spots.truncate(last);
+        self.flow.rising.retain(|r| r.player < last && r.opponent != Some(last));
         self.flow.eliminated.retain(|&i| i < last);
         self.flow.completed.retain(|&i| i < last);
         if self.flow.winner == Some(last) { self.flow.winner = None; }

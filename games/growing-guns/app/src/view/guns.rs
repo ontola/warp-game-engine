@@ -19,7 +19,7 @@ struct GunFeel { phase: f32, bob: f32, bump: f32, tilt: f32, kick: f32, inspect:
 // Seconds from touchdown. The first wrist takes the weight and the second starts the morph.
 pub(super) const TRIGGER_GRIP: f32 = 0.18;
 pub(super) const SUPPORT_GRIP: f32 = 0.30;
-pub(super) const PICKUP_LIFT_SECONDS: f32 = 0.90;
+pub(super) const PICKUP_LIFT_SECONDS: f32 = growing_guns::RISE_SECONDS;
 
 pub struct Guns {
     pub(crate) detail: gun::Detail,

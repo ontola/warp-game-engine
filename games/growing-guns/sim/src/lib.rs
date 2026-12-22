@@ -26,7 +26,7 @@ pub use arena::Arena;
 pub use blast::{Blast, Los};
 pub use coop::{Archetype, Waves};
 pub use destruct::{Breakage, Carve, Chunk};
-pub use flow::{Modifier, Phase, PickupKind, CARD_PICK_TIMEOUT, MODIFIERS, PICKUPS, ROUNDS_TO_WIN};
+pub use flow::{RISE_SECONDS, Modifier, Phase, PickupKind, CARD_PICK_TIMEOUT, MODIFIERS, PICKUPS, ROUNDS_TO_WIN};
 pub use player::{PHOENIX_TICKS, HOWITZER_RELOAD};
 pub use specials::{AIR_STRIKE_TRAVEL, ION_CHARGE};
 pub use weapon::{Special, Weapon};
