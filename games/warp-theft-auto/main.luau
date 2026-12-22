@@ -136,9 +136,10 @@ local function tick(dt, input)
 		outdoorExposure(state.clock)
 		city.set_clock(state.city, state.clock.hour)
 	end
-	if game.tick() % 4 == 0 then
+	local film,relight=director.lights(state)
+	if relight or game.tick() % 4 == 0 then
 		ambience.tick(state.fleet)
-		ambience.lamps(state.city,state.fleet.players,state.clock,state.job.custody and state.fleet.internalAffairs)
+		ambience.lamps(state.city,state.fleet.players,state.clock,state.job.custody and state.fleet.internalAffairs,film)
 	end
 	ambience.weaponLights(state.clock,state.combat.players)
 end

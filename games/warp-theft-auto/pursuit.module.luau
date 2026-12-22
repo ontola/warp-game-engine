@@ -4,6 +4,7 @@ local util = require("kit/util")
 local crowd = require("kit/crowd")
 local mobility = require("mobility")
 local models = require("vehicles")
+local heist = require("heist")
 local step = require("world").STEP
 local v = vector.create
 local pursuit = {}
@@ -98,6 +99,7 @@ end
 
 function pursuit.stop(chase,fleet)
 	if not chase then return end
+	heist.stop(chase,fleet)
 	if chase.suspect then
 		fleet.drivers:remove(tostring(chase.target))
 		chase.suspect=nil
@@ -138,6 +140,7 @@ local function contact(chase,fleet)
 end
 
 function pursuit.tick(chase,fleet,dt)
+	heist.tick(chase,fleet,dt)
 	if chase.caught then return "caught" end
 	if not chase.target then launch(chase,fleet) end
 	local car = fleet.vehicles[chase.target]
@@ -162,6 +165,7 @@ function pursuit.tick(chase,fleet,dt)
 		return "chasing"
 	end
 	local deployed,officer,air = contact(chase,fleet)
+	chase.deployed=deployed
 	if deployed then d.running=true end
 	chase.tracking = officer~=nil
 	if officer then

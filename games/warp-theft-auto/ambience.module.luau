@@ -98,10 +98,12 @@ function ambience.headlights(fleet, clock)
 end
 
 local phone = game.phone and game.phone()
-function ambience.lamps(city, seats, clock, arrest)
+function ambience.lamps(city, seats, clock, arrest, film)
 	-- Paving and luminaires carry the full street pattern at every distance.
 	-- Reserve analytic lights for close people and cars on larger devices.
 	local lamps = {}
+	-- Mission close-ups bring their own key and rim light.
+	if film then for _,lamp in film do table.insert(lamps,lamp) end end
 	-- Keep the arresting officer's eyes readable under the cap, even
 	-- in the shade of a tower. Both lights leave with the patrol unit.
 	if arrest and arrest.key then

@@ -209,25 +209,27 @@ fn boulders(x: f32, z: f32, density: f32, cut: f32, seed: u32) -> (f32, f32) {
             let oz = ((cz + j) as f32 + 0.15 + 0.7 * ((h >> 18) & 255) as f32 / 255.0) * cell;
             let k = ((h >> 26) & 63) as f32 / 63.0;
             let r = 0.4 + 1.5 * k * k;
-            // Height preserving across LOD: a boulder finer than the mesh
-            // keeps its height as a wider, lower-sloped cap (radius at least
-            // 1.5 cells) and fades out only between cut 2r and 4r. It used
-            // to rise from nothing to full height within one patch level.
+            // Keep a vertex on the cap as cells grow, but conserve its
+            // exposed area. A wider height sample carries less stone.
             let w = ((4.0 * r - cut) / (2.0 * r)).clamp(0.0, 1.0);
             if w <= 0.0 { continue; }
             let height = r * (0.22 + 0.2 * ((h2 >> 16) & 255) as f32 / 255.0);
-            let r = r.max(1.5 * cut);
+            let rr = r.max((1.5 * cut).min(2.5 * r));
             let dx = (x - ox) * (0.75 + 0.5 * (h2 & 255) as f32 / 255.0);
             let dz = (z - oz) * (0.75 + 0.5 * ((h2 >> 8) & 255) as f32 / 255.0);
-            // Skewed, half-buried and rounded: a low cap with a soft foot,
-            // not a bell with walls the texture smears down.
-            let skew = ((h2 >> 24) & 255) as f32 / 255.0 - 0.5;
-            let d2 = dx * dx + dz * dz;
-            let s = d2 / (r * r) * (1.0 + 0.6 * skew * dx * dz / (d2 + 1e-6));
-            if s < 1.0 {
-                let b = height * (1.0 - s).sqrt() * smooth(0.0, 0.25, 1.0 - s) * w;
-                best = best.max(b);
-                cover = cover.max(smooth(0.0, 0.3, 1.0 - s) * w);
+            let d2 = (dx * dx + dz * dz) / (rr * rr);
+            if d2 < 1.0 {
+                // A tilted crown and two broken faces in the stone's own frame.
+                let axis = grad(cx + i, cz + j, seed.wrapping_add(79));
+                let span = rr * (axis.x * axis.x + axis.y * axis.y).max(0.01).sqrt();
+                let u = (dx * axis.x + dz * axis.y) / span;
+                let v = (dz * axis.x - dx * axis.y) / span;
+                let face = (2.4 * (0.78 - u)).min(1.8 * (0.90 + v - 0.25 * u));
+                let crown = (0.94 - 0.22 * u + 0.13 * v).min(1.0);
+                let cap = crown.min(face).min(1.4 * (1.0 - d2)).max(0.0);
+                let share = r / rr;
+                best = best.max(height * cap * w);
+                cover = cover.max(smooth(0.0, 0.32, cap) * w * share * share);
             }
         }
     }
@@ -385,13 +387,16 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
     let tt = ((tor_n.x - 0.15) / tor_w).clamp(0.0, 1.0);
     let tor = tt * tt * (3.0 - 2.0 * tt);
     let mut th = tor_h * (tor + 0.5 * (tor_n.x - 0.3).max(0.0) * tor_fade);
+    let mut exposure = tor * tor_h;
     if th > 0.0 {
         let s = th / 2.5;
         let fl = s.floor();
         let tb = ((s - fl - 0.5) / 0.5).clamp(0.0, 1.0);
         th = 2.5 * (fl + 0.5 * (s - fl) + 0.5 * tb * tb * (3.0 - 2.0 * tb)) * fade(5.0, cut) + th * (1.0 - fade(5.0, cut));
         let joint = line(noised(p * 110.0, sd(14)), 110.0).min(line(noised(p * 70.0 + Vec2::new(4.1, 0.7), sd(15)), 70.0));
-        th *= 1.0 - 0.6 * (1.0 - smooth(0.3, 1.6, joint)) * fade(3.0, cut);
+        let split = (1.0 - smooth(0.3, 1.6, joint)) * fade(3.0, cut);
+        th *= 1.0 - 0.6 * split;
+        exposure *= 1.0 - 0.75 * split;
     }
     y += th;
     g += Vec2::new(tor_n.y, tor_n.z) * (tor_h * 6.0 * tt * (1.0 - tt) / tor_w * (55.0 / BASE));
@@ -413,8 +418,10 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
     let steep = (g.x * g.x + g.y * g.y).sqrt();
     let up = 1.0 / (1.0 + steep * steep).sqrt();
 
+    // Use the unstepped rise for exposure. Terraces fade
+    // at a different cut and would change the stone footprint twice.
     let mut rock = (smooth(0.8, 0.6, up) + 0.7 * bedrock * smooth(0.95, 0.85, up) + 0.5 * mountains * smooth(0.85, 0.7, up)
-        + smooth(st.snow_line - 500.0, st.snow_line, y) * smooth(0.93, 0.8, up) + smooth(0.0, 0.15, tor * tor_h)).clamp(0.0, 1.0);
+        + smooth(st.snow_line - 500.0, st.snow_line, y) * smooth(0.93, 0.8, up) + smooth(0.035, 0.30, exposure)).clamp(0.0, 1.0);
     let scree = smooth(0.85, 0.72, up) * (1.0 - smooth(0.65, 0.55, up)) * (0.4 + 0.6 * bedrock) * mountains
         + 0.9 * smooth(2.0, 0.6, stream) * notch + 0.8 * rf * smooth(ch_w + 2.5, ch_w, ch) * smooth(-0.1, 0.2, noised(p * 40.0, sd(16)).x);
 
@@ -422,7 +429,6 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
     let boulder_density = (0.02 + 0.45 * tor_foot + 0.2 * crag + 0.3 * smooth(5.0, 1.0, stream) + 0.25 * smooth(ch_w + 3.0, ch_w, ch)).clamp(0.0, 0.6);
     let (bh, bc) = boulders(x, z, (boulder_density * st.boulders).min(0.8), cut, seed);
     y += bh;
-    rock = rock.max(bc);
 
     let rough = 0.15 + 0.85 * rock;
     // The smooth ground, before its fine relief: still water stands level on it.
@@ -433,7 +439,8 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
     // 0.8 m at 16 m: hummocks a hand high on pasture. Rock breaks into
     // sharp creases, only where the mesh has the vertices to hold them
     // (a crease between vertices shows as a dotted grid).
-    let mut da = 0.8 * mix(0.6 + 0.8 * smooth(0.97, 0.8, up0) + 0.3 * moor, 2.5, rock);
+    let ridge = mix(1.7, 2.5, smooth(0.98, 0.76, up));
+    let mut da = 0.8 * mix(0.6 + 0.8 * smooth(0.97, 0.8, up0) + 0.3 * moor, ridge, rock);
     for i in 7..17u32 {
         let w = fade(wl, cut);
         if w <= 0.0 { break; }
@@ -446,6 +453,10 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
         wl *= 0.5;
         q = rotate(q);
     }
+
+    // Loose stones sit on the same relief as the surrounding soil.
+    // Exposing one must not turn its entire footprint into a cliff.
+    rock = rock.max(bc);
 
     // Ditches round long parcels on flat land, on a grid turned by the seed.
     let flat = smooth(0.97, 0.995, up0);
@@ -524,6 +535,48 @@ mod tests {
             assert!(a.pos.is_finite() && a.pos.y.abs() < MAX_ABS_HEIGHT, "{a:?}");
             assert!((a.pos.x - x).abs() <= MAX_PUSH && (a.pos.z - z).abs() <= MAX_PUSH);
         }
+    }
+
+    #[test]
+    fn boulder_coverage_does_not_grow_with_the_mesh() {
+        // Integrate over the same ground for each cut, independent of
+        // the patch grid. A missed vertex should not decide this test.
+        let area = |cut| {
+            let mut sum = 0.0;
+            for x in -128..128 {
+                for z in -128..128 {
+                    let (_, cover) = boulders(x as f32 * 0.5, z as f32 * 0.5, 0.25, cut, 115);
+                    sum += cover;
+                }
+            }
+            sum * 0.25
+        };
+        let full = area(0.05);
+        assert!(full > 0.0);
+        for cut in [0.5, 1.0, 2.0, 4.0] {
+            let coarse = area(cut);
+            assert!(coarse <= 1.05 * full, "cut {cut}: {coarse} vs {full}");
+            if cut <= 1.0 { assert!(coarse > 0.85 * full, "cut {cut}: {coarse} vs {full}"); }
+        }
+        assert_eq!(area(8.0), 0.0);
+    }
+
+    #[test]
+    fn boulder_height_is_additive_on_dry_ground() {
+        let st = Style { mountains: 0.0, hills: 0.1, rivers: 0.0, streams: 0.0, boulders: 8.0, ..Style::default() };
+        let soil = Style { boulders: 0.0, ..st };
+        let mut raised = 0;
+        for i in 0..4096 {
+            let x = (i % 64) as f32 * 1.75;
+            let z = (i / 64) as f32 * 1.75;
+            let a = eval(x, z, 0.05, 115, &st);
+            let b = eval(x, z, 0.05, 115, &soil);
+            // The tallest cap has a radius of 1.9 m and a height of 0.42 radii.
+            let delta = a.pos.y - b.pos.y;
+            assert!((-0.001..=0.80).contains(&delta), "height change {delta} at {x},{z}");
+            if delta > 0.01 { raised += 1; }
+        }
+        assert!(raised > 0);
     }
 
     /// The biome terms (dunes, ditches, ponds) on CPU and GPU: heights and

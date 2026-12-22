@@ -109,7 +109,7 @@ pub(super) struct StreetFace {
     brow: usize,
 }
 
-const LID_RANGE: f32 = 0.016;
+pub(super) const LID_RANGE: f32 = 0.016;
 const JAW_TRAVEL: Vec3 = Vec3::new(0., -0.011, -0.0015);
 // Keep the timing and amplitudes in sync with expression() and gaze_at()
 // in humans.wgsl. All channels are functions of presentation time so
@@ -597,6 +597,8 @@ impl Character {
         );
         whiskers.color = (hair.lerp(Vec3::splat(0.62), whiskers.grey) * 0.62 * CHEEKS[person.face_tile()]
             / skin_color.max(Vec3::splat(0.05))).min(Vec3::ONE);
+        let brow_hairs = warp_skin::Brows::of(&body, eye_midpoint(&body),
+            (brows * 0.8 * CHEEKS[person.face_tile()] / skin_color.max(Vec3::splat(0.05))).min(Vec3::ONE));
         let mouth = if close_face { mouth::Mouth::of(&body, &indices, caricature) } else { None };
         if let Some(mouth) = &mouth {
             mouth.clear(&body, &mut indices);
@@ -643,8 +645,20 @@ impl Character {
             if !cords.is_empty() {
                 cords.resize(grown.len(), Vec3::INFINITY);
             }
-            let (grown, cords) = (warp_hair::scattered(&grown), warp_hair::scattered(&cords));
-            let strands = std::sync::Arc::new(warp_hair::packed(&grown, &cords, jaw_at, eyes_at, skull, &warp_hair::head_triangles(&body, &indices, eyes_at), &cut));
+            let level = |c: Vec3| Vec3::from_array(c.to_array().map(srgb_to_linear)).dot(Vec3::new(0.3, 0.59, 0.11));
+            let (fine, mut rides) = warp_brow::strands(&body, &indices, eyes_at, skull, &brow_hairs, warp_brow::Look {
+                seed,
+                brow: (level(brows * 0.8) / level(hair).max(1e-4)).clamp(0.3, 1.3),
+                lash: (0.004 / level(hair).max(1e-4)).clamp(0.12, 1.),
+                grey: 0.7 * cut.grey * cut.grey,
+            });
+            rides.splice(0..0, std::iter::repeat_n(Vec3::ZERO, grown.len()));
+            grown.extend(fine);
+            if !cords.is_empty() {
+                cords.resize(grown.len(), Vec3::INFINITY);
+            }
+            let (grown, cords, rides) = (warp_hair::scattered(&grown), warp_hair::scattered(&cords), warp_hair::scattered(&rides));
+            let strands = std::sync::Arc::new(warp_hair::packed(&grown, &cords, &rides, jaw_at, eyes_at, skull, &warp_hair::head_triangles(&body, &indices, eyes_at), &cut));
             FaceRig { strands, first, head, eyes, scale, phase: person.face_phase(), caricature, groom, width: cut.width(), jaw: first + 12 }
         });
         let street_face = (retargeted && !close_face).then(|| {
@@ -836,18 +850,6 @@ impl Character {
             let under_hair = (hair.lerp(Vec3::splat(0.6), cut.grey) * 0.7 * CHEEKS[tile]
                 / skin_color.max(Vec3::splat(0.05))).min(Vec3::ONE);
             let shade = 0.6 * (1. - hair.lerp(Vec3::splat(0.6), cut.grey).max_element()).powi(2);
-            let brow_hairs = warp_skin::Brows {
-                color: (brows * 0.8 * CHEEKS[tile] / skin_color.max(Vec3::splat(0.05))).min(Vec3::ONE),
-                spans: [false, true].map(|left| {
-                    let mut lo = Vec3::splat(f32::MAX);
-                    let mut hi = Vec3::splat(f32::MIN);
-                    for v in body.iter().filter(|v| v.material == 13 && (v.position.x > eyes.x) == left) {
-                        let p = (v.position - eyes) * warp_skin::METRES;
-                        (lo, hi) = (lo.min(p), hi.max(p));
-                    }
-                    (lo, hi)
-                }),
-            };
             let bake = move |body: &[BodyVertex], indices: &[u32], size| warp_skin::face(
                 body, indices, eyes, &shared_tiles()[tile], CHEEKS[tile], traits,
                 under_hair, shade, &cut, brow_hairs, &whiskers, size,

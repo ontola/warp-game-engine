@@ -8,25 +8,25 @@
    "ticks": 40
   },
   {
-   "note": "Bank Run as the pinboard starts it: crane on the wagon, the driver, then Frank.",
+   "note": "Bank Run as the pinboard starts it: the robber's run, the launch, then Frank.",
    "cmd": "lua local j=state.job; j.shift='watch'; j.pause=.01; j.nextCase='bank'; j.ledger=j.ledger or {busts=0,tickets=0,donuts=0,solved=0,days=1,complaints=0,calls=0}; j.nextCall=999; state.city.precinct=true",
-   "ticks": 50,
-   "capture": "bank-1-crane.png"
+   "ticks": 60,
+   "capture": "bank-1-robber.png"
   },
   {
-   "ticks": 110,
-   "capture": "bank-2-card.png"
-  },
-  {
-   "ticks": 90,
-   "capture": "bank-3-driver.png"
-  },
-  {
-   "ticks": 70,
-   "capture": "bank-4-frank.png"
+   "ticks": 80,
+   "capture": "bank-2-door.png"
   },
   {
    "ticks": 130,
+   "capture": "bank-3-launch.png"
+  },
+  {
+   "ticks": 110,
+   "capture": "bank-4-frank.png"
+  },
+  {
+   "ticks": 160,
    "capture": "bank-5-play.png"
   },
   {
@@ -36,12 +36,16 @@
   {
    "note": "The wagon gives up: brake to a stop and film it.",
    "cmd": "lua local c=state.job.chase; local car=state.fleet.vehicles[c.target]; car.escape.running=true; car.escape.stop=true",
-   "ticks": 40,
+   "ticks": 70,
    "capture": "takedown-1-wheel.png"
   },
   {
-   "ticks": 130,
-   "capture": "takedown-2-card.png"
+   "ticks": 80,
+   "capture": "takedown-2-out.png"
+  },
+  {
+   "ticks": 160,
+   "capture": "takedown-3-card.png"
   },
   {
    "until": "/state/job/shift",

@@ -43,8 +43,8 @@ fn require_native(status: &render::upscale::UpscaleStatus) -> Result<(), String>
     Ok(())
 }
 
-/// One simulation tick per rendered frame. The caller supplies initial state
-/// and controls through Game (e.g. demo AI); no screenshot enters the sample set.
+/// [`bench_driven`] with idle controllers: the game's initial state (e.g. demo
+/// AI) is the scenario.
 pub fn bench(
     game: &mut dyn Game,
     gpu: &Gpu,
@@ -52,6 +52,23 @@ pub fn bench(
     warmup: u32,
     frames: u32,
     tick_hz: f32,
+) -> Result<serde_json::Value, String> {
+    bench_driven(game, gpu, size, warmup, frames, tick_hz, &mut |game, _| {
+        Ok(vec![Controls::default(); game.local_players()])
+    })
+}
+
+/// One simulation tick per rendered frame. `drive` returns every seat's
+/// controls for a frame and may set up the scene; it runs outside the timed
+/// interval. No screenshot enters the sample set.
+pub fn bench_driven(
+    game: &mut dyn Game,
+    gpu: &Gpu,
+    size: [u32; 2],
+    warmup: u32,
+    frames: u32,
+    tick_hz: f32,
+    drive: &mut dyn FnMut(&mut dyn Game, u32) -> Result<Vec<Controls>, String>,
 ) -> Result<serde_json::Value, String> {
     if frames == 0 || warmup == 0 || size.contains(&0) || !tick_hz.is_finite() || tick_hz <= 0. {
         return Err(
@@ -62,7 +79,6 @@ pub fn bench(
         .checked_add(frames)
         .ok_or("profile frame count overflow")?;
     let mut headless = Headless::new(gpu, size, tick_hz)?;
-    let controls = vec![Controls::default(); game.local_players()];
     let mut cpu = Vec::new();
     let mut gpu_frames = Vec::new();
     let mut columns: BTreeMap<String, Vec<f64>> = BTreeMap::new();
@@ -73,6 +89,7 @@ pub fn bench(
         if let Some(renderer) = headless.renderer() {
             renderer.set_gpu_profile_frame_id(u64::from(id));
         }
+        let controls = drive(game, id)?;
         let started = Instant::now();
         game.tick(&controls);
         let tick_ms = started.elapsed().as_secs_f64() * 1000.;

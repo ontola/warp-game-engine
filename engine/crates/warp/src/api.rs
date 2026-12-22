@@ -2288,7 +2288,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             sim(&c, "humans.hide_distant")?;
             Ok(c.humans.hide_distant(&pool, id))
         })),
-        ("distant", f!(core, move |_, (pool, rows, fitted, seconds): (String, Table, Table, f32)| {
+        ("distant", f!(core, move |lua, (pool, rows, fitted, seconds): (String, Table, Table, f32)| {
             let mut c = lock(&core);
             sim(&c, "humans.distant")?;
             let (limit, _, variety) = c.humans.distant_limits(&pool).ok_or_else(|| rt(format!("humans.distant: no pool {pool:?}")))?;
@@ -2296,22 +2296,26 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             if count > limit { return Err(rt(format!("humans.distant: {count} exceeds the {limit} reserved slots"))); }
             if !seconds.is_finite() || seconds <= 0. { return Err(rt("humans.distant: expected a positive interval".to_string())); }
             let mut samples = Vec::with_capacity(count);
+            // One key string each, not one per row (hundreds of rows a call).
+            let keys = ["pos", "yaw", "nextPos", "look", "nextYaw", "active"].map(|k| lua.create_string(k));
+            let [k_pos, k_yaw, k_next, k_look, k_next_yaw, k_active] = keys;
+            let (k_pos, k_yaw, k_next, k_look, k_next_yaw, k_active) = (k_pos?, k_yaw?, k_next?, k_look?, k_next_yaw?, k_active?);
             for id in 1..=count {
                 let row: Table = rows.raw_get(id)?;
-                let pos = vec3(&row.raw_get("pos")?, "humans.distant pos")?;
-                let yaw = row.raw_get::<Option<f32>>("yaw")?.unwrap_or(0.);
-                let next = match row.raw_get::<Value>("nextPos")? {
+                let pos = vec3(&row.raw_get(&k_pos)?, "humans.distant pos")?;
+                let yaw = row.raw_get::<Option<f32>>(&k_yaw)?.unwrap_or(0.);
+                let next = match row.raw_get::<Value>(&k_next)? {
                     Value::Nil => pos, v => vec3(&v, "humans.distant nextPos")?,
                 };
-                let look = row.raw_get::<Option<usize>>("look")?.unwrap_or((id - 1) % variety);
+                let look = row.raw_get::<Option<usize>>(&k_look)?.unwrap_or((id - 1) % variety);
                 if look >= variety { return Err(rt(format!("humans.distant: look outside 0..{variety}"))); }
-                let next_yaw = row.raw_get::<Option<f32>>("nextYaw")?.unwrap_or(yaw);
+                let next_yaw = row.raw_get::<Option<f32>>(&k_next_yaw)?.unwrap_or(yaw);
                 if !pos.is_finite() || !next.is_finite() || !yaw.is_finite() || !next_yaw.is_finite() {
                     return Err(rt(format!("humans.distant: resident {id} needs finite positions and headings")));
                 }
                 samples.push(crate::distant_humans::Sample {
                     pos, yaw, next, look, next_yaw,
-                    active: row.raw_get::<Option<bool>>("active")?.unwrap_or(true),
+                    active: row.raw_get::<Option<bool>>(&k_active)?.unwrap_or(true),
                     fitted: fitted.raw_get::<Option<u32>>(id)?.is_some(),
                 });
             }

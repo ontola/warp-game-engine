@@ -40,6 +40,17 @@ build for final timings. `WARP_TARGET_FPS=0 WARP_RENDER_HEIGHT=0` disables
 adaptation and uses native rendering in an explicitly requested windowed test.
 The headless profile always uses native rendering regardless of those settings.
 
+Any Luau game runs through the `game_profile` example. Without a tour the
+players stand still for 180 frames; a tour (`app::tour`) plays phases in which
+all seats act at once and writes one report per phase. Its `check` commands
+fail the run when the action did not happen. Donut Patrol has one with idle,
+fighting with explosions, mixed and driving phases:
+
+```powershell
+$env:KERN_CPU_SPANS='1'
+cargo run --release --locked -p warp --example game_profile -- games/warp-theft-auto 4 3840 2160 build/tour.json games/warp-theft-auto/profile/four-players.json
+```
+
 ## Interpretation
 
 CPU values are wall time, including OS scheduling and driver work, not core
@@ -50,6 +61,12 @@ GPU work. CPU and GPU can overlap: adding their costs or inverting completion
 wait does not give interactive FPS. The headless runner intentionally waits for
 completion each frame to bound queued work and attribute samples; it does not
 reproduce a swapchain, controller latency or frame pacing.
+
+The `submit` span is mostly command encoding, not the submit call: wgpu 30
+records passes as commands and validates, tracks and encodes them in
+`CommandEncoder::finish`. The renderer records each view into its own
+encoder and finishes them on parallel threads (`render/src/segments.rs`),
+then submits all of them once, in order.
 
 Keep raw reports. Compare identical seed/biome/difficulty, race tick, player
 count, sample count, resolution, effects and environment. Include later race

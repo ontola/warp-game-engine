@@ -25,7 +25,7 @@ executable](warp-cli.md).
 | | Luau | Rust | GPU (WGSL) |
 | --- | --- | --- | --- |
 | Edit to live | ~0.25 s, keeps the session ([hot reload](scripting.md#hot-reload)) | a rebuild and a restart: about 5 s for a game crate, 16 s after an engine edit, then the session is gone ([what a Rust change costs](#what-a-rust-change-costs)) | next frame for a game's `surface.wgsl` ([your own shader](warp-cli.md#your-own-shader)); engine shaders need a Rust rebuild |
-| Cost of one step | ~35 ns per loop iteration, ~120 ns per call | ~1 ns | spread over thousands of threads |
+| Cost of one step | ~7 ns per loop iteration, ~35-50 ns per call | ~1 ns | spread over thousands of threads |
 | Who may change it | players, modders, designers, an AI over MCP | developers | developers; a game's own surface shader |
 | Safety | sandbox, step budget, memory cap: a bad edit cannot crash or hang the game | full access | a bad shader keeps the last good one (game surface only) |
 | Types | `types.d.luau`, checked by `warp check` and editors | the compiler | naga at load |
@@ -53,9 +53,9 @@ executable](warp-cli.md).
 - **It loops over many things every tick.** Anything that does work for
   each of more than a few hundred entities, 60 times a second: movement,
   steering, collision, flocking, pathfinding, visibility, physics.
-  At ~35 ns per Luau loop iteration and ~120 ns per call into Rust, a loop
+  At ~7 ns per Luau loop iteration and ~50 ns per call into Rust, a loop
   over 2,000 entities that makes three engine calls each costs about a
-  millisecond before it does any real work. The same loop in Rust costs
+  third of a millisecond before it does any real work. The same loop in Rust costs
   microseconds.
 - **It is an algorithm, not a rule.** Track generation from a recipe,
   terrain height, tree growth, mesh building, spatial queries. Luau
@@ -85,28 +85,32 @@ executable](warp-cli.md).
 ## What a crossing costs
 
 Measured with `cargo run --release -p script --example call_cost`, inside
-the real `script::Host` (sandbox and step budget on), on a 4-core 2.1 GHz
-Xeon cloud VM. A desktop is roughly twice as fast; the ratios hold.
+the real `script::Host` (sandbox and step budget on), on a cloud VM
+(22 December 2026). A desktop is roughly twice as fast; the ratios hold.
 
 | Operation | ns |
 | --- | ---: |
-| Empty Luau loop iteration | 35 |
-| Luau vector add and scale (`v += d * 0.016`) | 39 |
-| Luau arithmetic with `math.sqrt` | 118 |
-| Luau function calling a Luau function | 123 |
-| Luau calling Rust, numbers in and out | 116 |
-| Luau calling Rust, a vector in and out | 125 |
-| Luau calling Rust that returns a new table (like `world.raycast`) | 1,780 |
-| One Rust call over a list, per element | 80 |
-| Rust calling a Luau hook (`Host::run`) | 137 |
+| Empty Luau loop iteration | 7 |
+| Luau vector add and scale (`v += d * 0.016`) | 11 |
+| Luau arithmetic with `math.sqrt` | 50 |
+| Luau function calling a Luau function | 34 |
+| Luau calling Rust, numbers in and out | 48 |
+| Luau calling Rust, a vector in and out | 54 |
+| Luau calling Rust that returns a new table (like `world.raycast`) | 1,214 |
+| One Rust call over a list, per element | 39 |
+| Rust calling a Luau hook (`Host::run`) | 75 |
 
 What the numbers say:
 
-- **The step budget dominates tight Luau loops.** It is an interrupt at
-  every loop iteration and call. Without it (plain mlua) an empty
-  iteration is 4 ns instead of 35, and a call to Rust 52 ns instead of
-  116. The budget is what makes a runaway loop stop at the same point on
-  every machine, so it stays; count with it.
+- **The step budget costs a few nanoseconds.** It is an interrupt at
+  every loop iteration and call that only counts down
+  (`Lua::set_step_budget` in the vendored mlua). Without it an empty
+  iteration is 3 ns instead of 7. The budget is what makes a runaway loop
+  stop at the same point on every machine, so it stays.
+- **Name a field once when Rust reads many tables.** `table.raw_get("pos")`
+  makes the Lua string `"pos"` on every call. Over hundreds of rows that
+  is most of the cost: `humans.distant` read 700 residents in 1.1 ms, and
+  0.3 ms with its keys made once per call (`lua.create_string`).
 - **A call into Rust costs about as much as a Luau call.** Calling the
   engine is not the problem. Calling it 10,000 times a tick is.
 - **Tables made in Rust are expensive.** A call that answers with a fresh
@@ -309,9 +313,6 @@ So:
 Known gaps, so nobody mistakes them for rules:
 
 - **No Luau timing in the stats overlay.** A slow hook is hard to find.
-- **The step budget's interrupt costs ~30 ns per loop iteration**
-  (measured above). A cheaper counter would make tight Luau loops several
-  times faster.
 - **The `warp` API builds its answer tables under the memory cap**
   (`world.get`, `world.raycast`, `world.overlap`), so Luau games pay the
   slow path described above on every query.

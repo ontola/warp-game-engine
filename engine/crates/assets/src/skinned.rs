@@ -11,6 +11,7 @@ use render::{
 };
 use serde::Deserialize;
 mod warp_beard;
+mod warp_brow;
 mod warp_hair;
 mod warp_human;
 pub use warp_beard::Beard;

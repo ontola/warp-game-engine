@@ -17,7 +17,7 @@
 //!
 //! Each module has a `state` table that survives reloads, so a running match
 //! keeps what its scripts remembered while their code is replaced.
-use mlua::{Function, Lua, LuaOptions, StdLib, Table, Value, VmState};
+use mlua::{Function, Lua, LuaOptions, StdLib, Table, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -170,14 +170,7 @@ impl Host {
         let lua = Lua::new_with(libs, LuaOptions::default()).map_err(err)?;
         lua.set_memory_limit(limits.memory).map_err(err)?;
         let steps = Arc::new(AtomicU32::new(limits.steps));
-        let budget = steps.clone();
-        lua.set_interrupt(move |_| {
-            if budget.fetch_sub(1, Ordering::Relaxed) == 0 {
-                budget.store(0, Ordering::Relaxed);
-                return Err(mlua::Error::runtime("step budget used up (a loop that never ends?)"));
-            }
-            Ok(VmState::Continue)
-        });
+        lua.set_step_budget(steps.clone(), "step budget used up (a loop that never ends?)");
         let log = Arc::new(Mutex::new(Vec::new()));
         let base = (|| -> mlua::Result<Table> {
             let g = lua.globals();
