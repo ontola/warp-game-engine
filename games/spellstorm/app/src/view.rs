@@ -170,6 +170,9 @@ pub struct View {
     /// How long each wizard has lain fallen.
     /// The fallen wizards as ragdolls.
     dolls: crate::ragdoll::Dolls,
+    /// How far each fallen wizard is drawn back on its feet (0 lying, 1
+    /// standing): the revive circle, smoothed.
+    raised: Vec<f32>,
     /// Fallen monsters as ragdolls (Joep: they collapse, not stand and sink).
     enemy_dolls: crate::ragdoll::Dolls,
     /// The level's even ambient light (lux), for what is lit game-side.
@@ -226,6 +229,7 @@ impl View {
             built_wizards: 0,
             wizard_anims: vec![],
             dolls: Default::default(),
+            raised: Vec::new(),
             enemy_dolls: Default::default(),
             ambient: Vec3::ZERO,
             wizard_hurt: vec![],
@@ -295,6 +299,7 @@ impl View {
         self.debris.clear();
         self.wizard_pieces.clear();
         self.dolls = Default::default();
+        self.raised.clear();
         self.enemy_dolls = Default::default();
         self.enemy_anims.clear();
 
@@ -598,6 +603,7 @@ impl View {
         let mut making: Vec<(Option<std::ops::Range<usize>>, Option<usize>, f32, f32, f32, Vec3)> = Vec::new();
         let time = w.time as f32;
         self.wizard_hurt.resize(w.wizards.len(), 0.0);
+        self.raised.resize(w.wizards.len(), 0.0);
         self.blade_len.resize(w.wizards.len(), STEEL_LEN);
         self.wizard_anims.resize_with(w.wizards.len(), Default::default);
         // Where each staff's gem is as the staff moves: its light and orbs sit there.
@@ -613,16 +619,39 @@ impl View {
             let at = Mat4::from_translation(a.pos);
             // A fallen wizard goes limp: a ragdoll thrown as it stood, with
             // its momentum and the killing blow (Joep).
-            let fallen = self.dolls.dolls.get(i).is_some_and(Option::is_some);
+            let mut fallen = self.dolls.dolls.get(i).is_some_and(Option::is_some);
             if !a.alive && !fallen {
+                self.raised[i] = 0.0;
                 let xfs: Vec<Mat4> = pieces.iter().map(|p| at * anim::posed(kit, &pose, p.node)).collect();
                 let force = 3.0 + (a.overkill as f32 * 0.08).min(4.0);
                 let blow = if a.last_dir.length_squared() > 1e-4 { a.last_dir } else { a.hurt_dir };
                 let node = |n: usize| at * anim::posed(kit, &pose, n);
                 self.dolls.fall(i, kit, &node, pieces, &xfs, &self.scene.meshes, a.vel, blow, force);
-            } else if a.alive && fallen {
-                self.dolls.clear(i);
+            } else if fallen {
+                let up = &mut self.raised[i];
+                if a.alive {
+                    // Raised by a friend, the last of the way is quick and
+                    // ends in the living wizard. Raised by a shrine or a new
+                    // level (it may be elsewhere) it just stands there.
+                    *up += dt / 0.25;
+                    if *up < 0.6 || *up >= 1.0 {
+                        self.dolls.clear(i);
+                        fallen = false;
+                    }
+                } else {
+                    let need = spellstorm::knobs::revive_need().max(1.0);
+                    let k = (wz.revive / need).clamp(0.0, 1.0) as f32;
+                    *up += (k - *up) * (1.0 - (-12.0 * dt).exp());
+                }
             }
+            // A friend at the grave: the body floats up and onto its feet
+            // as the circle fills, and sinks back as it empties (Joep).
+            let rising = if fallen && self.raised[i] > 0.002 {
+                let stand: Vec<Mat4> = pieces.iter().map(|p| at * anim::posed(kit, &pose, p.node)).collect();
+                self.dolls.raised(i, &stand, self.raised[i], (time * 2.6).sin() * 0.05, doll_alpha)
+            } else {
+                None
+            };
             // The blade grows with the enchantment, as far as the swing then
             // reaches: what you see is what it hits (Wizard._size_sword).
             let enchanted = wz.enchant_time > 0.0;
@@ -636,9 +665,13 @@ impl View {
             let from = out.len();
             let mut steel_xf = None;
             for (j, p) in pieces.iter().enumerate() {
-                let xf = if a.alive { None } else { self.dolls.piece(i, j, doll_alpha) };
+                let xf = match &rising {
+                    Some(r) => Some(r[j]),
+                    None if a.alive => None,
+                    None => self.dolls.piece(i, j, doll_alpha),
+                };
                 let mut xf = xf.unwrap_or_else(|| at * anim::posed(kit, &pose, p.node));
-                if a.alive && Some(p.node) == steel {
+                if a.alive && rising.is_none() && Some(p.node) == steel {
                     xf *= Mat4::from_scale(Vec3::new(1.0, stretch, 1.0));
                     steel_xf = Some(xf);
                 }
@@ -1180,8 +1213,10 @@ impl View {
         // SPELLSTORM_ZOOM=0.3: the camera that much as high (a close look,
         // for shots of effects).
         let zoom = std::env::var("SPELLSTORM_ZOOM").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0).clamp(0.05, 4.0);
+        // SPELLSTORM_AHEAD=0: how far ahead of the party that look is, m.
+        let ahead = std::env::var("SPELLSTORM_AHEAD").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(5.0);
         let h = self.cam_height * zoom;
-        let c = if zoom < 1.0 { c.lerp(self.cam_center + Vec3::new(0.0, 0.0, -5.0), 1.0 - zoom) } else { c };
+        let c = if zoom < 1.0 { c.lerp(self.cam_center + Vec3::new(0.0, 0.0, -ahead), 1.0 - zoom) } else { c };
         self.camera = Camera { pos: c + Vec3::new(0.0, h, h * 0.55), target: c, fov_y: 42f32.to_radians(), near: 0.1 };
     }
 }
